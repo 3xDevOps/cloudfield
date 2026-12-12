@@ -8738,7 +8738,9 @@ The **Agents** page (`src/routes/agents/`) and onboarding's Agent step
 share `src/components/agents/`. In the page header **Compare modes** opens
 the Standard and Enhanced cards (`ModeOverview`). **Add agent…** registers
 a custom CLI where the gateway serves `agent.register`. **All agents**
-returns from setup or registration.
+returns from setup or registration. Leaving registration with **Cancel**
+or **All agents** returns focus to **Add agent…**. Closing the comparison
+returns focus to **Compare modes**.
 
 While `agent.list` is pending, three row skeletons appear after 200ms.
 Before the first install, **Available agents** lists each CLI, its modes
@@ -8812,7 +8814,10 @@ adds "default login signed out" when `login_blocks_launch` is set and
 any login works. An added login counts when the list reads its kind
 and names no `problem`. **Manage logins** moves focus to **Claude Code
 logins** below the agent list, where `agent-logins.tsx` shows
-`agent.login.list` in priority order. The same **Add login** button appears
+`agent.login.list` in priority order. Each switch's accessible name includes
+the login, for example “Automatic, work” or “Use for shares, work”.
+Cancelling removal returns focus to that login's **Remove** button.
+The same **Add login** button appears
 below the list. The introduction distinguishes launch selection from a
 running session's automatic switch, which requires fallback and a recognized
 usage-limit response. Everything owner-only there, the list and its reads,

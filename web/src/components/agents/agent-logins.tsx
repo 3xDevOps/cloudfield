@@ -19,6 +19,7 @@ import {
 import type { Api } from '@/lib/api'
 import { useClock } from '@/lib/clock'
 import { message } from '@/lib/format'
+import { useReturnFocus } from '@/lib/hooks'
 import type { AgentLogin, AgentLoginListResult, Member, UsageProvider } from '@/lib/types'
 import { currentWindows, limitWords, UsageMeters } from '@/routes/settings/usage'
 import { cn, focusRing } from '@/lib/utils'
@@ -187,6 +188,7 @@ const teammateSessions = "of your teammates' sessions"
 
 export function RemoveLogin({ login, client, onChanged, onClose }: { login: AgentLogin; client: LoginsClient; onChanged: () => void; onClose: () => void }) {
   const navigate = useStore((s) => s.navigate)
+  const returnFocus = useReturnFocus()
   const [busy, setBusy] = useState(false)
   const late = usePastDeadline(busy)
   const [error, setError] = useState<string | null>(null)
@@ -198,7 +200,7 @@ export function RemoveLogin({ login, client, onChanged, onClose }: { login: Agen
   const who = [login.email, login.organization_name].filter(Boolean).join(' · ')
   return (
     <AlertDialog open onOpenChange={() => !busy && onClose()}>
-      <AlertDialogContent>
+      <AlertDialogContent {...returnFocus}>
         <AlertDialogHeader>
           <AlertDialogTitle className="break-words">Remove the login “{login.name}”?</AlertDialogTitle>
           <AlertDialogDescription className="break-words">
@@ -250,7 +252,7 @@ export function RemoveLogin({ login, client, onChanged, onClose }: { login: Agen
 }
 
 /** A login's switch; `detail` says what it does for this login, and `disabled` why it cannot be changed, in its place. */
-export function SwitchRow({ label, detail, disabled, checked, pending = false, onChange }: { label: string; detail?: string; disabled?: string; checked: boolean; pending?: boolean; onChange: (on: boolean) => void }) {
+export function SwitchRow({ label, loginName, detail, disabled, checked, pending = false, onChange }: { label: string; loginName?: string; detail?: string; disabled?: string; checked: boolean; pending?: boolean; onChange: (on: boolean) => void }) {
   const id = useId()
   const said = disabled ?? detail
   return (
@@ -265,6 +267,7 @@ export function SwitchRow({ label, detail, disabled, checked, pending = false, o
           id={id}
           checked={checked}
           disabled={disabled !== undefined}
+          aria-label={loginName ? `${label}, ${loginName}` : undefined}
           aria-disabled={pending || undefined}
           aria-describedby={said ? `${id}-detail` : undefined}
           className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50 disabled:border-icon-faint disabled:bg-icon-faint/40 disabled:data-[state=checked]:border-icon-faint disabled:data-[state=checked]:bg-icon-faint/40 disabled:*:bg-icon-faint disabled:*:data-[state=checked]:bg-icon-faint"
@@ -416,8 +419,8 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
           )}
         </div>
         <div className="col-span-2 flex min-w-0 flex-col coarse:pr-3.5 [&_[data-slot=switch]]:after:absolute pointer-fine:[&_[data-slot=switch]]:after:-inset-1.75 coarse:[&_[data-slot=switch]]:after:-inset-y-3.75 @2xl:col-span-1 @2xl:col-start-3 @2xl:row-span-3 @2xl:row-start-1">
-          <SwitchRow label="Automatic" detail={automatic ?? undefined} checked={login.automatic} pending={!!pending.automatic} onChange={onAutomatic} />
-          <SwitchRow label="Use for shares" detail={shares ?? undefined} checked={login.shared} pending={!!pending.shared} onChange={onShare} />
+          <SwitchRow label="Automatic" loginName={login.name} detail={automatic ?? undefined} checked={login.automatic} pending={!!pending.automatic} onChange={onAutomatic} />
+          <SwitchRow label="Use for shares" loginName={login.name} detail={shares ?? undefined} checked={login.shared} pending={!!pending.shared} onChange={onShare} />
         </div>
         {(perUseWindows || usageError || windows.length > 0) && (
           <div className="col-span-2 min-w-0">

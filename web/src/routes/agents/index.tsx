@@ -14,7 +14,7 @@ import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { CountBadge } from '@/components/ui/count-badge'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { EmptyState } from '@/components/ui/empty-state'
@@ -122,7 +122,6 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
   const [screen, setScreen] = useState('')
   const [focus, setFocus] = useState<{ name: string; identity: string | null; waitForInstall: boolean } | null>(null)
   const [github, setGithub] = useState<GitHubConnectResult | null>(null)
-  const [compare, setCompare] = useState(false)
   const [removing, setRemoving] = useState<AgentInfo | null>(null)
   const addButton = useRef<HTMLButtonElement>(null)
   const loginsHeading = useRef<HTMLHeadingElement>(null)
@@ -178,13 +177,14 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
   const loading = useDelayed(agents === null && error === null)
   const settingUp = agents?.find((agent) => agent.name === screen)
   const close = () => {
-    if (settingUp) setFocus({ name: settingUp.name, identity, waitForInstall: false })
+    if (settingUp || screen === addScreen) setFocus({ name: screen, identity, waitForInstall: false })
     setScreen('')
   }
   // Done returns before agent.list moves the new installation out of More agents.
   const returnFocusTo = focus && focus.identity === identity && (!focus.waitForInstall || installed?.some((agent) => agent.name === focus.name))
     ? focus.name : undefined
   useEffect(() => {
+    if (returnFocusTo === addScreen) addButton.current?.focus()
     if (focus && (returnFocusTo || error || screen || focus.identity !== identity)) setFocus(null)
   }, [focus, returnFocusTo, error, screen, identity])
 
@@ -228,7 +228,18 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
         actions={screen
           ? <Button size="sm" variant="ghost" onClick={close}><ArrowLeft />All agents</Button>
           : <>
-              <Button size="sm" variant="secondary" onClick={() => setCompare(true)}><Columns2 />Compare modes</Button>
+              <Dialog>
+                <DialogTrigger asChild>
+                  <Button size="sm" variant="secondary"><Columns2 />Compare modes</Button>
+                </DialogTrigger>
+                <DialogContent className="sm:max-w-3xl">
+                  <DialogHeader>
+                    <DialogTitle>Standard or Enhanced</DialogTitle>
+                    <DialogDescription>Two ways a session can show the same agent. You pick one per session; the default is set per agent.</DialogDescription>
+                  </DialogHeader>
+                  <ModeOverview />
+                </DialogContent>
+              </Dialog>
               {caps.hasMethod('agent.register') && (
                 <Button ref={addButton} size="sm" variant="secondary" onClick={() => setScreen(addScreen)}><Plus />Add agent…</Button>
               )}
@@ -352,15 +363,6 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
         </PageBody>
       </div>
       {removing && <RemoveAgent agent={removing} client={client} onRemoved={reload} focusAfterRemoval={() => focusAfterRemoval(removing)} onClose={() => setRemoving(null)} />}
-      <Dialog open={compare} onOpenChange={setCompare}>
-        <DialogContent className="sm:max-w-3xl">
-          <DialogHeader>
-            <DialogTitle>Standard or Enhanced</DialogTitle>
-            <DialogDescription>Two ways a session can show the same agent. You pick one per session; the default is set per agent.</DialogDescription>
-          </DialogHeader>
-          <ModeOverview />
-        </DialogContent>
-      </Dialog>
     </div>
   )
 }

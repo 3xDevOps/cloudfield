@@ -197,14 +197,18 @@ describe('agents page', () => {
     expect(document.querySelector('input[type=password]')).toBeNull()
   })
 
-  it('explains Standard and Enhanced in a dialog', async () => {
+  it('explains Standard and Enhanced and returns focus to Compare modes on Escape', async () => {
+    const user = userEvent.setup()
     mount()
     await flush()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Compare modes' }))
+    const compare = screen.getByRole('button', { name: 'Compare modes' })
+    await user.click(compare)
     const dialog = within(screen.getByRole('dialog', { name: 'Standard or Enhanced' }))
     expect(dialog.getByText('Works with every agent.')).toBeDefined()
     expect(dialog.queryByRole('radio')).toBeNull()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(document.activeElement).toBe(compare))
   })
 
   it('keeps a default mode per agent without making it the most recent launch', async () => {
@@ -307,14 +311,19 @@ describe('agents page', () => {
     expect(screen.queryByRole('menuitem', { name: 'Remove…' })).toBeNull()
   })
 
-  it('adds a custom agent from the header', async () => {
+  it.each(['Cancel', 'All agents'])('returns focus to Add agent after leaving registration with %s', async (exit) => {
+    const user = userEvent.setup()
     mount()
     await flush()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Add agent…' }))
-    expect(screen.getByRole('form', { name: 'Add agent' })).toBeDefined()
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    screen.getByRole('button', { name: 'Add agent…' }).focus()
+    await user.keyboard('{Enter}')
+    const form = within(screen.getByRole('form', { name: 'Add agent' }))
+    expect(document.activeElement).toBe(form.getByRole('textbox', { name: 'Name' }))
+    screen.getByRole('button', { name: exit }).focus()
+    await user.keyboard('{Enter}')
     expect(screen.getByRole('list', { name: 'Agents' })).toBeDefined()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add agent…' }))
   })
 
   it('keeps git identity, GitHub and agent config files collapsed', async () => {
@@ -415,11 +424,11 @@ describe('Claude Code logins', () => {
     const row = within(screen.getByRole('region', { name: 'Claude Code logins' })).getByRole('listitem', { name: 'Login default' })
     expect(within(row).queryByRole('button', { name: 'Rename default' })).toBeNull()
     expect(within(row).queryByRole('button', { name: 'Remove default' })).toBeNull()
-    expect(within(row).getByRole('switch', { name: 'Use for shares' }).getAttribute('aria-checked')).toBe('true')
+    expect(within(row).getByRole('switch', { name: 'Use for shares, default' }).getAttribute('aria-checked')).toBe('true')
     const logins = screen.getByRole('region', { name: 'Claude Code logins' })
     expect(logins.textContent).toContain('Your only login has Automatic off, so a session that names no login is refused until you turn Automatic on, here or with cloudfield agent logins auto default on.')
     expect(logins.textContent).not.toContain('A running session can switch')
-    const automatic = within(row).getByRole('switch', { name: 'Automatic' })
+    const automatic = within(row).getByRole('switch', { name: 'Automatic, default' })
     expect(automatic.getAttribute('aria-checked')).toBe('false')
     automatic.focus()
     // Turned back on, the server drops the lone row and lists the default it makes up, with both switches on.
@@ -698,7 +707,7 @@ describe('Claude Code logins', () => {
       await flush()
       await answer(0)
       fireEvent.click(within(row('default')).getByRole('button', { name: 'Move default down' }))
-      fireEvent.click(within(row('console')).getByRole('switch', { name: 'Automatic' }))
+      fireEvent.click(screen.getByRole('switch', { name: 'Automatic, console' }))
       await act(async () => ordered())
       await act(async () => switched())
       expect(reads).toHaveLength(3)

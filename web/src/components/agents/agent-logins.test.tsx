@@ -80,7 +80,7 @@ describe('login list', () => {
     expect(client.agentLoginOrder).toHaveBeenCalledWith('claude', ['default', 'lgn-console0001', 'lgn-work0000001'])
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1))
 
-    await user.click(within(row('console')).getByRole('switch', { name: 'Automatic' }))
+    await user.click(screen.getByRole('switch', { name: 'Automatic, console' }))
     expect(client.agentLoginAutomatic).toHaveBeenCalledWith('claude', 'lgn-console0001', true)
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(2))
 
@@ -191,11 +191,11 @@ describe('login list', () => {
     const refusal = 'you have no login "lgn-work0000001"'
     const share = vi.fn<Api['agentLoginShare']>().mockResolvedValueOnce({}).mockRejectedValueOnce(new Error(refusal))
     const { client, onChanged } = show({ agentLoginShare: share })
-    expect(within(row('work')).getByRole('switch', { name: 'Use for shares' }).getAttribute('aria-checked')).toBe('false')
-    await user.click(within(row('work')).getByRole('switch', { name: 'Use for shares' }))
+    expect(screen.getByRole('switch', { name: 'Use for shares, work' }).getAttribute('aria-checked')).toBe('false')
+    await user.click(screen.getByRole('switch', { name: 'Use for shares, work' }))
     expect(client.agentLoginShare).toHaveBeenCalledWith('claude', 'lgn-work0000001', true)
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1))
-    await user.click(within(row('default')).getByRole('switch', { name: 'Use for shares' }))
+    await user.click(screen.getByRole('switch', { name: 'Use for shares, default' }))
     expect(client.agentLoginShare).toHaveBeenLastCalledWith('claude', 'default', false)
     expect((await screen.findByRole('alert')).textContent).toBe(refusal)
     expect(onChanged).toHaveBeenCalledTimes(2)
@@ -240,13 +240,27 @@ describe('login list', () => {
     expect(within(row('console')).getByTitle('Billed per use to login console')).toBeDefined()
   })
 
-  it('associates the billing and sharing details with their switches at every width', () => {
+  it('names each switch by login and keeps its billing or sharing description', async () => {
     const client = fakeApi()
     const shared = logins.map((login) => ({ ...login, automatic: true }))
-    const describedBy = (name: string) => within(row('console')).getByRole('switch', { name }).getAttribute('aria-describedby')
     render(<LoginList logins={shared} sharedWith={[bob]} client={client} onChanged={async () => true} />)
-    expect(document.getElementById(describedBy('Automatic')!)!.textContent).toBe('Sessions can move here when the automatic logins above it run out, charged per use to Alice API.')
-    expect(document.getElementById(describedBy('Use for shares')!)!.textContent).toBe(`Sessions of the teammates you share your account with (${bob.display_name}) can run on this login too, charged per use to Alice API.`)
+    expect(await screen.findByRole('switch', {
+      name: 'Automatic, console',
+      description: 'Sessions can move here when the automatic logins above it run out, charged per use to Alice API.',
+    })).toBeDefined()
+    expect(screen.getByRole('switch', {
+      name: 'Use for shares, console',
+      description: `Sessions of the teammates you share your account with (${bob.display_name}) can run on this login too, charged per use to Alice API.`,
+    })).toBeDefined()
+  })
+
+  it('returns focus to the right login after cancelling removal', async () => {
+    const user = userEvent.setup()
+    show()
+    const remove = screen.getByRole('button', { name: 'Remove work' })
+    await user.click(remove)
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(document.activeElement).toBe(remove))
   })
 
   it('confirms a removal, says Anthropic keeps the sign-in, and shows a refusal verbatim with ways to act on it', async () => {
@@ -324,7 +338,7 @@ describe('login list', () => {
     await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1))
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
-    await user.click(within(row('work')).getByRole('switch', { name: 'Use for shares' }))
+    await user.click(screen.getByRole('switch', { name: 'Use for shares, work' }))
     expect((await screen.findByRole('alert')).textContent).toBe('agent.login.share: server did not answer agent.login.share within 1m0s')
     expect(onChanged).toHaveBeenCalledTimes(2)
   })
@@ -338,28 +352,28 @@ describe('login list', () => {
       agentLoginShare: vi.fn(() => new Promise<unknown>((resolve) => { answer = () => resolve({}) })),
       agentLoginOrder: vi.fn(() => new Promise<unknown>(() => {})),
     })
-    await user.click(within(row('work')).getByRole('switch', { name: 'Use for shares' }))
+    await user.click(screen.getByRole('switch', { name: 'Use for shares, work' }))
     expect(within(row('work')).getByRole('status').textContent).toBe('Saving…')
     // Locked, it keeps its focus, and a second press sends nothing.
-    expect(document.activeElement).toBe(within(row('work')).getByRole('switch', { name: 'Use for shares' }))
-    await user.click(within(row('work')).getByRole('switch', { name: 'Use for shares' }))
+    expect(document.activeElement).toBe(screen.getByRole('switch', { name: 'Use for shares, work' }))
+    await user.click(screen.getByRole('switch', { name: 'Use for shares, work' }))
     expect(client.agentLoginShare).toHaveBeenCalledTimes(1)
-    expect(within(row('work')).getByRole('switch', { name: 'Use for shares' }).getAttribute('aria-disabled')).toBe('true')
-    expect(within(row('work')).getByRole('switch', { name: 'Automatic' }).getAttribute('aria-disabled')).toBe(null)
-    expect(within(row('default')).getByRole('switch', { name: 'Use for shares' }).getAttribute('aria-disabled')).toBe(null)
+    expect(screen.getByRole('switch', { name: 'Use for shares, work' }).getAttribute('aria-disabled')).toBe('true')
+    expect(screen.getByRole('switch', { name: 'Automatic, work' }).getAttribute('aria-disabled')).toBe(null)
+    expect(screen.getByRole('switch', { name: 'Use for shares, default' }).getAttribute('aria-disabled')).toBe(null)
     expect(within(row('work')).getByRole('button', { name: 'Move work up' })).toHaveProperty('disabled', false)
     expect(within(row('console')).getByRole('button', { name: 'Remove console' })).toHaveProperty('disabled', false)
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
     expect(within(row('work')).getByRole('status').textContent).toBe(stillWaiting)
     await act(async () => answer())
     expect(within(row('work')).queryByRole('status')).toBeNull()
-    expect(within(row('work')).getByRole('switch', { name: 'Use for shares' }).getAttribute('aria-disabled')).toBe(null)
+    expect(screen.getByRole('switch', { name: 'Use for shares, work' }).getAttribute('aria-disabled')).toBe(null)
 
     await user.click(within(row('console')).getByRole('button', { name: 'Move console up' }))
     expect(client.agentLoginOrder).toHaveBeenCalledWith('claude', ['default', 'lgn-console0001', 'lgn-work0000001'])
     expect(within(row('console')).getByRole('status').textContent).toBe('Moving…')
     expect(within(row('default')).getByRole('button', { name: 'Move default down' })).toHaveProperty('disabled', true)
-    expect(within(row('default')).getByRole('switch', { name: 'Automatic' }).getAttribute('aria-disabled')).toBe(null)
+    expect(screen.getByRole('switch', { name: 'Automatic, default' }).getAttribute('aria-disabled')).toBe(null)
     expect(within(row('work')).getByRole('button', { name: 'Rename work' })).toHaveProperty('disabled', false)
   })
 })
