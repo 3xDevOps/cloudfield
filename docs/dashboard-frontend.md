@@ -5364,16 +5364,18 @@ Details sheet and focuses the card; on other views it lists the cards. `routes/r
 **Retry Enhanced** and **Open in Standard**, which starts a new Standard
 session when the switch is refused with `session_not_reported`. For a
 [named Codex login](agents.md#named-codex-logins), only the owner sees
-**Open in Standard**. The confirmation names the private login. The new
-session requests its ID with `no_fallback`. A refusal leaves this session open.
-On a sign-in failure the steps open with the full error. The owner ends
-the sessions using that login, frees their sandboxes, then runs
-`cloudfield agent login codex --as work --replace` on their computer
-for a ChatGPT login named `work`, or
-`cloudfield agent login codex --as work --with-api-key --replace` for
-a key. They start a new session with `--login work`. If the name is
-missing or invalid, the steps point to `cloudfield agent logins codex --json`.
-Other viewers are directed to the owner.
+**Open in Standard**. The confirmation names the private login, says when
+it is billed per use and explains that there is no fallback. The new session
+requests the login ID with `no_fallback`. A refusal leaves this session open.
+On a sign-in failure the row opens with the steps above the full error.
+The owner ends sessions on that login and frees their sandboxes.
+**Copy sign-in command** copies just the command to run on their computer.
+For a login named `work` it copies `cloudfield agent login codex --as work --replace`
+for ChatGPT or `cloudfield agent login codex --as work --replace --with-api-key`
+for a key. The owner then starts a new session with `--login work`.
+If the name is missing or invalid, the steps point to
+`cloudfield agent logins codex --json` and omit the copy button.
+Other viewers see a request to contact the owner.
 
 For other logins a sign-in failure shows the
 agent's auth methods, plus **Retry Enhanced** when the agent failed to start,

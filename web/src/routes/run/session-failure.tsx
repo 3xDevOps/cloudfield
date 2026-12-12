@@ -1,6 +1,6 @@
 import { signedOutTitle } from '@/components/agents/agent-copy'
 import { agentLabel } from '@/components/launch/modes'
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import {
   AlertDialog,
@@ -16,7 +16,8 @@ import { AskAssistantButton } from '@/components/assistant/ask'
 import { CloseWarnings, useCloseCheck, warningScroll } from '@/components/close-warnings'
 import { Button } from '@/components/ui/button'
 import { CalloutRow } from '@/components/ui/callout'
-import { Code } from '@/components/ui/code'
+import { Code, CodeBlock } from '@/components/ui/code'
+import { CopyButton } from '@/components/ui/copy-button'
 import { api, ApiError } from '@/lib/api'
 import { closeWarned } from '@/lib/close-check'
 import { errorSentence } from '@/lib/format'
@@ -124,8 +125,12 @@ function OpenInStandard({ run, switchable, nav, codexLogin }: { run: RunRecord; 
           <AlertDialogHeader>
             <AlertDialogTitle>Start a Standard session instead?</AlertDialogTitle>
             <AlertDialogDescription>
-              Cloudfield cannot move this conversation to Standard. It starts a new Standard session with the same task and closes this one without merging. The conversation so far stays in this session’s history.
-              {codexLogin && <> The new session uses only your private Codex login <Code className="wrap-anywhere">{runLoginName(run)}</Code>. If the launch is refused, this session stays open.</>}
+              {codexLogin ? (
+                <>
+                  Standard uses your private Codex <span className="inline-block max-w-full">login <Code className="wrap-anywhere">{runLoginName(run)}</Code></span>{run.account_login_per_use && ' (billed per use)'} with no fallback. If the launch is refused, this session stays open.
+                  <span className="mt-2 block">The new session starts the same task. This one closes without merging and keeps the conversation in its history.</span>
+                </>
+              ) : 'Cloudfield cannot move this conversation to Standard. It starts a new Standard session with the same task and closes this one without merging. The conversation so far stays in this session’s history.'}
             </AlertDialogDescription>
           </AlertDialogHeader>
           {check ? <CloseWarnings check={check} run={run} onLeave={() => setConfirm(false)} className={warningScroll} /> : <p className="text-ui-sm text-muted">Checking what closing affects…</p>}
@@ -185,6 +190,7 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
   nav: RunNavigation
 }) {
   const [retrying, setRetrying] = useState(false)
+  const commandSource = useRef<HTMLPreElement>(null)
   const viewer = useStore((s) => s.info?.member.id)
   const own = (run.account_member_id || run.member_id) === viewer
   const agent = useStore((s) => (s.agentList?.identity === s.identityKey ? s.agentList.agents.find((item) => item.name === run.harness) : undefined))
@@ -223,31 +229,43 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
   if (failure.kind === 'auth') {
     if (codexLogin) {
       const name = run.account_login_name
-      const valid = name && !loginNameProblem(name, [])
+      const command = codexOwner && name && !loginNameProblem(name, [])
+        ? `cloudfield agent login codex --as ${name} --replace${run.account_login_per_use ? ' --with-api-key' : ''}`
+        : undefined
       const detail = failure.detail || session?.state?.auth?.authStatus?.label
       return (
         <CalloutRow
           key={codexLogin}
           tone="needs-you"
-          title={valid ? `Codex sign-in failed for ${name}` : 'Private Codex sign-in failed'}
+          title={command ? <>Codex sign-in failed for login <Code>{name}</Code></> : 'Private Codex sign-in failed'}
           inline={detail}
           defaultOpen
+          opensUp={false}
           actions={null}
         >
           {codexOwner ? (
-            <ol className="list-decimal pl-4">
-              {!valid && <li>On your computer, run <Code className="select-all">cloudfield agent logins codex --json</Code> to find this session’s login name and sign-in method.</li>}
-              <li>End all sessions using this login and free their sandboxes.</li>
-              <li>
-                {valid ? (
-                  <>
-                    On your computer, run <Code className="wrap-anywhere select-all">cloudfield agent login codex --as {name}{run.account_login_per_use && ' --with-api-key'} --replace</Code>.
-                    {run.account_login_per_use ? ' Enter the key at the hidden prompt.' : ' Use the device code with the same ChatGPT account.'}
-                  </>
-                ) : <>Repeat the original sign-in command with <Code>--replace</Code>, keeping the same name and method.</>}
-              </li>
-              <li>Start a new session{valid ? <> with <Code>--login {name}</Code></> : ' on that login'}.</li>
-            </ol>
+            <>
+              <p>Cloudfield can’t replace a login while a session or sandbox uses it.</p>
+              <ol className="mt-1 list-decimal space-y-1">
+                {!command && <li>On your computer, run <Code className="select-all">cloudfield agent logins codex --json</Code> to find this session’s login name and sign-in method.</li>}
+                <li>End sessions on this login and free their sandboxes.</li>
+                <li>
+                  {command ? (
+                    <>
+                      Run this command on your computer.
+                      <div className="my-1 flex min-w-0 items-center gap-1">
+                        <CodeBlock ref={commandSource} aria-label="Sign-in command" className="min-w-0 flex-1 p-2 whitespace-pre-wrap select-all">
+                          {command.split(' ').map((arg, i) => <Fragment key={i}>{i > 0 && ' '}<span className="whitespace-nowrap">{arg}</span></Fragment>)}
+                        </CodeBlock>
+                        <CopyButton text={command} label="Copy sign-in command" source={commandSource} />
+                      </div>
+                      {run.account_login_per_use ? 'Enter the key at the hidden prompt.' : 'Use the device code with the same ChatGPT account.'}
+                    </>
+                  ) : <>Repeat the original sign-in command with <Code>--replace</Code>, keeping the same name and method.</>}
+                </li>
+                <li>Start a new session{command ? <> with <Code>--login {name}</Code></> : ' on that login'}.</li>
+              </ol>
+            </>
           ) : <p>Ask the owner of this private Codex login to sign in again and start a new session.</p>}
           {detail && <pre className="mt-1 max-h-40 overflow-y-auto font-code text-ui-sm break-words whitespace-pre-wrap text-muted">{detail}</pre>}
         </CalloutRow>
