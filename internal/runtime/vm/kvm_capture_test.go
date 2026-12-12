@@ -138,3 +138,109 @@ func TestKVMTheEndOfAHaltedVMFreezesItsSession(t *testing.T) {
 		t.Fatalf("the capture's commit holds tick %q, want %q", got, frozen)
 	}
 }
+
+// TestKVMTheEndOfASavedVM ends a session VM a sleep saved while its writer
+// ran, step by step as the end job does: the capture boot restores the
+// saved memory with the session frozen, the commit holds what the session
+// last wrote and is published, and once the VM is removed its checkout
+// disk goes, the work on the session's branch.
+func TestKVMTheEndOfASavedVM(t *testing.T) {
+	h := newCheckoutHost(t)
+	ws := domain.WorkspaceID("wssavedend")
+	base := h.workspace(t, ws, 10)
+	key := fmt.Sprintf("run-vmse-%x", time.Now().Unix())
+	h.session(t, ws, key, base)
+	run, ctx := domain.RunID(key), t.Context()
+	capture := runtime.ForCapture(ctx)
+	h.sh(t, key, "echo work > work.txt; date +%s%N > tick; (while :; do date +%s%N > tick.new && mv tick.new tick; sleep 0.05; done) >/dev/null 2>&1 &")
+	if err := h.e.save(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	h.git.StopDiffWatch(run)
+	rt, id := &Runtime{vms: h.e}, runtime.ID(idPrefix+key)
+	if err := rt.BootForCapture(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { rt.EndCapture(id) })
+	// A restored guest runs from the saved memory file, which stays until
+	// the guest stops; a boot from the disks drops it.
+	if _, err := os.Stat(h.e.path(key, snapshotDir)); err != nil {
+		t.Fatalf("the capture boot did not restore the saved memory: %v", err)
+	}
+	if rec, err := h.e.load(key); err != nil || !rec.Frozen {
+		t.Fatalf("the session of a saved VM booted for capture reads frozen %v, %v; want frozen", rec != nil && rec.Frozen, err)
+	}
+	tick := func() string {
+		t.Helper()
+		got, err := h.git.FilesRead(capture, ws, run, "", "tick", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(got.Content))
+	}
+	frozen := tick()
+	time.Sleep(300 * time.Millisecond)
+	if now := tick(); now != frozen {
+		t.Fatalf("a saved VM booted for capture runs its session on: tick %q then %q", frozen, now)
+	}
+	commit, err := h.git.CommitAll(capture, run, "cloudfield: a task", keptMember, nil)
+	if err != nil || commit == "" {
+		t.Fatalf("commit of a saved VM booted for capture = %q, %v", commit, err)
+	}
+	if published, publishErr := h.git.PublishRunBranch(capture, run); publishErr != nil || published != commit {
+		t.Fatalf("publish of the end's commit %s = %s, %v", commit, published, publishErr)
+	}
+	if err = h.git.CheckUncarried(capture, run); err != nil {
+		t.Fatal(err)
+	}
+	rt.EndCapture(id)
+	if err = h.e.destroy(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	if err = h.git.RemoveRunCheckout(ctx, run); err != nil {
+		t.Fatalf("RemoveRunCheckout of a checkout whose work is published = %v, want it removed", err)
+	}
+	if _, err = os.Stat(filepath.Join(filepath.Dir(h.repos), "checkouts", key, "disk.qcow2")); !os.IsNotExist(err) {
+		t.Fatalf("the removed checkout's disk: %v, want it gone", err)
+	}
+	repo := filepath.Join(h.repos, string(ws)+".git")
+	for name, want := range map[string]string{"work.txt": "work", "tick": frozen} {
+		if got := hostGit(t, repo, "show", commit+":"+name); got != want {
+			t.Errorf("the session's branch holds %s %q, want %q", name, got, want)
+		}
+	}
+}
+
+// TestKVMSavedMemoryThatWillNotLoadFallsBackToTheDisks ends a saved session
+// VM whose saved memory no longer loads: the capture boot starts it from
+// its disks instead, which hold what the session wrote before the save,
+// since a save syncs the guest first.
+func TestKVMSavedMemoryThatWillNotLoadFallsBackToTheDisks(t *testing.T) {
+	h := newCheckoutHost(t)
+	ws := domain.WorkspaceID("wsnoload")
+	base := h.workspace(t, ws, 10)
+	key := fmt.Sprintf("run-vmnl-%x", time.Now().Unix())
+	h.session(t, ws, key, base)
+	run, ctx := domain.RunID(key), t.Context()
+	h.sh(t, key, "echo work > work.txt")
+	if err := h.e.save(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	h.git.StopDiffWatch(run)
+	if err := os.Remove(filepath.Join(h.e.path(key, snapshotDir), "config.json")); err != nil {
+		t.Fatal(err)
+	}
+	rt, id := &Runtime{vms: h.e}, runtime.ID(idPrefix+key)
+	if err := rt.BootForCapture(ctx, id); err != nil {
+		t.Fatalf("capture boot of a VM whose saved memory does not load = %v, want it started from its disks", err)
+	}
+	t.Cleanup(func() { rt.EndCapture(id) })
+	commit, err := h.git.CommitAll(runtime.ForCapture(ctx), run, "cloudfield: a task", keptMember, nil)
+	if err != nil || commit == "" {
+		t.Fatalf("commit of a VM started from its disks for capture = %q, %v", commit, err)
+	}
+	store := filepath.Join(filepath.Dir(h.repos), "checkouts", key+".diffsnap")
+	if got := hostGit(t, store, "show", commit+":work.txt"); got != "work" {
+		t.Fatalf("the commit holds work.txt %q, want what the session wrote before its save", got)
+	}
+}
