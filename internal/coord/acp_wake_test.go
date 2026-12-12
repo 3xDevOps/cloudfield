@@ -493,6 +493,84 @@ func TestWakeLeavesMailToAnInboxWait(t *testing.T) {
 	}
 }
 
+// inboxGateMail holds an inbox call at its last store call, after its final
+// read, and can cancel it at the read before it sleeps.
+type inboxGateMail struct {
+	store.MessageStore
+	store.UnackedRunMessageIDsStore
+	cancelWait context.CancelFunc
+	reads      atomic.Int32
+	counting   chan struct{}
+	resume     chan struct{}
+}
+
+func (m *inboxGateMail) DeliverRunMessages(ctx context.Context, to domain.RunID, token string, limit int) ([]*store.RunMessage, string, bool, error) {
+	msgs, next, acked, err := m.MessageStore.DeliverRunMessages(ctx, to, token, limit)
+	if m.reads.Add(1) == 2 && m.cancelWait != nil {
+		m.cancelWait()
+	}
+	return msgs, next, acked, err
+}
+
+func (m *inboxGateMail) CountUndeliveredRunMessages(ctx context.Context, to domain.RunID) (int, error) {
+	m.counting <- struct{}{}
+	<-m.resume
+	return m.MessageStore.CountUndeliveredRunMessages(context.WithoutCancel(ctx), to)
+}
+
+// Mail that arrives as an inbox wait ends empty, or is cancelled, wakes the
+// session once the reader leaves, and only once.
+func TestMailArrivingAsAnInboxWaitEndsWakesTheSession(t *testing.T) {
+	for _, cancelled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("cancelled=%t", cancelled), func(t *testing.T) {
+			waker := newFakeWaker()
+			gate := &inboxGateMail{counting: make(chan struct{}), resume: make(chan struct{})}
+			h := newHarness(t, 2, func(c *Config) {
+				gate.MessageStore = c.Mail
+				gate.UnackedRunMessageIDsStore = c.Mail.(store.UnackedRunMessageIDsStore)
+				c.Mail, c.WakeAdmission, c.Waker = gate, allowHookWake, waker
+			})
+			a, b := h.run(0), h.run(1)
+			h.peers.pair(a, b, "shared.go")
+			waker.endTurn(b)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if cancelled {
+				gate.cancelWait = cancel
+			}
+			taken := make(chan int, 1)
+			go func() {
+				got, _ := h.svc.Inbox(ctx, b, protocol.CoordInboxParams{WaitSeconds: 1})
+				taken <- len(got.Messages)
+			}()
+			<-gate.counting
+			if _, err := h.svc.Send(t.Context(), a, sendParams(b, "as the wait ends")); err != nil {
+				t.Fatal(err)
+			}
+			h.svc.wakeEnhanced(b)
+			close(gate.resume)
+			if n := <-taken; n != 0 {
+				t.Fatalf("the inbox wait took %d messages, want 0", n)
+			}
+			if got, want := waker.next(t), protocol.CoordInboxContext(1)+protocol.CoordReportReminder; got != want {
+				t.Fatalf("wake prompt %q, want %q", got, want)
+			}
+			for range 3 {
+				waker.endTurn(b)
+				h.svc.wakeEnhanced(b)
+			}
+			if n := waker.count(); n != 1 {
+				t.Fatalf("the same mail woke the session %d times, want 1", n)
+			}
+			h.svc.mu.Lock()
+			defer h.svc.mu.Unlock()
+			if len(h.svc.inboxConsumers) != 0 || len(h.svc.inboxWaiters) != 0 {
+				t.Fatalf("the inbox wait left consumers %v, waiters %v", h.svc.inboxConsumers, h.svc.inboxWaiters)
+			}
+		})
+	}
+}
+
 // Like the hooks, the server tells a working agent once about each new set
 // of overlapping edits, and leaves an idle one alone.
 func TestWakeSteersOverlapsIntoAWorkingSession(t *testing.T) {
