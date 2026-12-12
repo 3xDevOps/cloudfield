@@ -506,5 +506,8 @@ func (s *Server) runAutoAllow(ctx context.Context, run *domain.Run) (on *protoco
 		}
 		return nil, a.From, lostBy
 	}
+	if a.Source == domain.AutoAllowSourceDefault && (s.cfg.Runs == nil || !s.cfg.Runs.DefaultAutoAllowActive(run)) {
+		return nil, "", ""
+	}
 	return &protocol.AutoAllow{From: a.From, SetBy: string(a.SetBy), SetAt: a.SetAt.Format(time.RFC3339), Source: a.Source, Client: a.Client}, "", ""
 }

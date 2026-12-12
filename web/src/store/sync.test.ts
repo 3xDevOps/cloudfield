@@ -15,6 +15,7 @@ import { stateContextOf } from '@/store/selectors'
 import { saveSnapshot } from '@/lib/snapshot-cache'
 import { applyEvent, connect, hydrate } from '@/store/sync'
 import { splitTile } from '@/store/tiles'
+import { item, state } from '@/test/acp-stream'
 import {
   alice,
   bob,
@@ -1767,6 +1768,24 @@ describe('applyEvent', () => {
     expect(client.runGet).toHaveBeenCalledWith('run_1')
     expect(store.getState().runs.run_1.auto_allow).toEqual(auto)
   })
+  it('refreshes Always allow on account fallback and return, even if a pre-move snapshot lands late', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    store.getState().setInfo({ ...serverInfoFixture, features: ['auto-allow', 'permission-prompt-defaults'] })
+    const own = run({ mode: 'acp', acp: true, auto_allow: { from: 'member', source: 'default' } })
+    const shared = run({ mode: 'acp', acp: true, account_member_id: bob.id, requested_account_member_id: alice.id })
+    store.getState().upsertRun(own)
+    const client = fakeApi({ runGet: vi.fn().mockResolvedValueOnce(shared).mockResolvedValueOnce(own) })
+    for (const [seq, before, after] of [[5, own, shared], [6, shared, own]] as const) {
+      const payload = { previous_account_member_id: before.account_member_id, account_member_id: after.account_member_id, requested_account_member_id: after.requested_account_member_id }
+      expect(await applyEvent(store, statusEvent({ id: `evt_${seq}`, seq, type: 'run.account', payload }), client)).toBe(true)
+      expect(store.getState().runs.run_1.auto_allow).toEqual(after.auto_allow)
+      store.getState().addRuns([before])
+      expect(store.getState().runs.run_1.account_member_id).toBe(after.account_member_id)
+      expect(store.getState().runs.run_1.auto_allow).toEqual(after.auto_allow)
+    }
+    expect(client.runGet).toHaveBeenCalledTimes(2)
+  })
   it('reads Always allow once when an automatic answer lands on a session shown as asking', async () => {
     const store = createRootStore()
     await hydrate(store, fakeApi())
@@ -2549,6 +2568,34 @@ describe('connect', () => {
   function deliver(socket: StubSocket, ev: Event) {
     socket.onmessage?.({ data: JSON.stringify(ev) })
   }
+
+  it('refreshes Always allow when the agent opens without bypass and when its ACP mode changes', async () => {
+    const store = createRootStore()
+    const active = run({ mode: 'acp', acp: true, auto_allow: { from: 'member', source: 'default' } })
+    const asking = run({ mode: 'acp', acp: true })
+    const runGet = vi.fn().mockResolvedValueOnce(asking).mockResolvedValueOnce(active).mockResolvedValueOnce(asking)
+    const stop = connect(store, fakeApi({
+      serverInfo: async () => ({ ...serverInfoFixture, features: ['auto-allow', 'permission-prompt-defaults'] }),
+      runList: async () => ({ runs: [active] }),
+      runGet,
+    }))
+    try {
+      await subscribe()
+      await vi.waitFor(() => expect(store.getState().hydrated).toBe(true))
+      const s = store.getState()
+      s.acpAck(active.id, { ok: true, seq: 0, epoch: 0, replay: 0, live: true, has_control: false, state: state({ mode: 'default' }) })
+      s.acpStream(active.id, 'live')
+      await vi.waitFor(() => expect(store.getState().runs.run_1.auto_allow).toBeUndefined())
+      s.acpFrames(active.id, [{ item: item('mode_change', 1, { mode: 'bypassPermissions' }) }])
+      await vi.waitFor(() => expect(store.getState().runs.run_1.auto_allow).toEqual(active.auto_allow))
+      s.acpFrames(active.id, [{ item: item('turn_start', 1) }])
+      s.acpFrames(active.id, [{ item: item('mode_change', 1, { mode: 'default' }) }])
+      await vi.waitFor(() => expect(store.getState().runs.run_1.auto_allow).toBeUndefined())
+      expect(runGet).toHaveBeenCalledTimes(3)
+    } finally {
+      stop()
+    }
+  })
 
   it('applies queued input closure after an older hydration snapshot', async () => {
     const store = createRootStore()

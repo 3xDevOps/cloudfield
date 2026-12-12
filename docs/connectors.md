@@ -677,8 +677,10 @@ extra repositories within 60 seconds returns your earlier session, unless it
 failed, was interrupted or was abandoned, instead
 of starting another, except an Enhanced session that is not running yet on
 a server with Always allow, whose record does not yet show the choice it
-was launched with, and any launch that sets `permission_prompts`; so does an
-identical launch still starting, or one that failed in the last 60 seconds
+was launched with, and any launch that sets `permission_prompts`. On a server
+with `permission-prompt-defaults`, a different native prompt setting or
+skipping saved defaults also prevents a match to a recent session. A retry
+still reuses the key of an identical launch still starting, or one that failed in the last 60 seconds
 without saying whether it started. A message without a key reuses the key of the
 same message to the same session still being sent or sent within 60 seconds, so a
 retry is delivered once and its result has `duplicate: true`; one the session

@@ -1011,8 +1011,8 @@ func (s *Scheduler) freshen(ctx context.Context, run *domain.Run) *domain.Run {
 // agent with no instructions route carries the run instructions and
 // brief, unless packed, where the launch's context pack takes their
 // place once the session exists (taskPack).
-func (s *Scheduler) command(ctx context.Context, workspace domain.WorkspaceID, member, account domain.MemberID, harnessName string, mode domain.LaunchMode, packed bool, task, model, effort string, extras ...domain.RunRepo) (argv []string, profile harness.Profile, acp bool, err error) {
-	return s.sessionCommand(ctx, workspace, member, account, harnessName, mode, "", packed, task, model, effort, extras...)
+func (s *Scheduler) command(ctx context.Context, workspace domain.WorkspaceID, member, account domain.MemberID, harnessName string, mode domain.LaunchMode, packed bool, task, model, effort string) (argv []string, profile harness.Profile, acp bool, err error) {
+	return s.sessionCommand(ctx, workspace, member, account, harnessName, mode, "", packed, task, model, effort)
 }
 
 func (s *Scheduler) sessionCommand(ctx context.Context, workspace domain.WorkspaceID, member, account domain.MemberID, harnessName string, mode domain.LaunchMode, prompts domain.PermissionPrompts, packed bool, task, model, effort string, extras ...domain.RunRepo) (argv []string, profile harness.Profile, acp bool, err error) {

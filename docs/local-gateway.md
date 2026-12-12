@@ -757,7 +757,7 @@ calls below; a server without it drops `always` and asks, and refuses a
 | `run.input.respond` or `run.input.answer` with `"always":"session"` | Answers the request, then turns auto-allow on for the session and the sessions under it |
 | The same with `"always":"member"` | Answers, then turns the caller's own setting on: every session they launched and own, and every one they launch later. When something else still decides for that session (its own `off`, a parent's, or another member's choice), also turns the session itself on, as `"always":"session"` does: it covers the sessions under it and replaces their own choices, and turning the setting off later does not turn it off |
 | `run.auto_allow.set` `{"run_id":"...","state":"on"\|"off"\|"inherit","was":"on"\|"off"\|"inherit"}`; Steer | Sets the session's own choice, or with `inherit`, which only the session's owner may send, removes it so the session follows its parent or its owner's setting. Returns `{"run": Run}` |
-| `member.permission_prompts.set` `{"state":"ask"\|"allow","was":"ask"\|"allow","client":"dashboard"}`; Launch | Sets the caller's own setting. A previously unset member, including one who deleted the old off setting, implicitly defaults to `allow` with no `set_at`; an explicit Ask is stored. The change affects future ACP cards of running sessions, not their native flags. Returns `{"state","set_at","sessions"}`; `sessions` counts the caller's running Enhanced sessions turning it on covers |
+| `member.permission_prompts.set` `{"state":"ask"\|"allow","was":"ask"\|"allow","client":"dashboard"}`; Launch | Sets the caller's own setting. An unset member gets `allow` without `set_at`. Older servers deleted the row on Ask. After upgrade, those members get the new default until they choose Ask again. The server now stores Ask. The change affects future ACP cards of running sessions, not their native flags. Returns `{"state","set_at","sessions"}`; `sessions` counts the caller's running Enhanced sessions turning it on covers |
 | `run.launch` with `"permission_prompts":"allow"\|"ask"` | Records the choice on the new session in Standard, Enhanced or Background. Ask removes the agent's native bypass where possible. Omitted, a new session uses the launcher's setting |
 
 - `always` goes only with the `allow_once` option of a pending agent
@@ -840,7 +840,11 @@ session's own `off` keeps this one asking. `auto_allow_lost_by` is the
 member whose choice ended because they may no longer steer the session,
 while that `off` is the session's own. Only turning the session on removes
 it: an `off` sent on it changes nothing, and `inherit` is `-32002`.
-An implicit own-account default appears as `auto_allow.from: "member"` with
+`prompt_policy` records the launch-time setting for the agent, independent of
+live changes. A session from before the upgrade omits it. When the agent
+refuses its bypass mode or switches away from it, the implicit default
+stops and `auto_allow` is absent until that mode returns or someone explicitly
+turns Always allow on. An active implicit own-account default appears as `auto_allow.from: "member"` with
 `source: "default"`. A shared-account session does not get that implicit ACP
 answer; an explicit session, parent or member choice can cover it. Custom
 command definitions receive no new implicit automatic answers.

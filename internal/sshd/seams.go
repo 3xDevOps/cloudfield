@@ -191,6 +191,7 @@ type RunController interface {
 	AskSideQuestion(ctx context.Context, run domain.RunID, request scheduler.SideQuestionRequest) (string, error)
 	ReadImage(ctx context.Context, runID domain.RunID, reference string) ([]byte, string, error)
 	ACPSubscribe(run domain.RunID, afterSeq int64) (scheduler.ACPStream, error)
+	DefaultAutoAllowActive(run *domain.Run) bool
 	// ACPPending lists an enhanced run's open requests with their options;
 	// nil without a live session.
 	ACPPending(run domain.RunID) []acphost.Request

@@ -1923,6 +1923,9 @@ Removal also repairs the selection and open route before any refresh awaits.
   never carries the state.
   A `run.status` that takes a held session into or out of running reads its
   `auto_allow` and `auto_allow_off` again, which that event does not carry.
+  A `run.account` event, a live ACP stream opening or a change of agent mode
+  also refreshes the choice. A shared account or a mode that refuses the
+  agent’s native bypass can suspend the implicit default.
   The server ends a choice whose member can no longer steer the session, so
   the events that change who may steer read the state of every
   running Enhanced session using that workspace, as its own or an extra

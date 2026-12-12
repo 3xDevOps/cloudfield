@@ -45,6 +45,9 @@ type Run struct {
 	ModelError   string `json:"model_error,omitempty"`
 	Effort       string `json:"effort,omitempty"`
 	Permission   string `json:"permission"`
+	// PromptPolicy is the launch-time permission setting, independent
+	// of changes to live Enhanced approvals.
+	PromptPolicy string `json:"prompt_policy,omitempty"`
 	// AutoAllow is set while the session's agent permission requests are
 	// answered without a person. LaunchedBy is the member who launched the
 	// session, whose own setting can cover it while they still own it.
@@ -359,6 +362,7 @@ func RunFromDomain(r *domain.Run) Run {
 		ModelError:          r.ModelError,
 		Effort:              r.Effort,
 		Permission:          string(r.Permission),
+		PromptPolicy:        string(r.PromptPolicy),
 		Via:                 r.Via,
 		ACP:                 r.ACP,
 		Status:              string(r.Status),

@@ -6,6 +6,7 @@ import { backoff, connectEvents, onWake } from '@/lib/stream'
 import { allowSnapshot, clearSnapshot, forgetTerminalHistory, keptInBrowser, paintSnapshot, refuseSnapshot, saveSnapshot } from '@/lib/snapshot-cache'
 import { redirectRoute } from '@/lib/url-state'
 import { clearLaunchDraft } from '@/components/launch/draft'
+import { autoAllowFeature, autoAllowLive, permissionPromptDefaultsFeature } from '@/routes/run/auto-allow'
 import type {
   CoordMessageAckedPayload,
   CoordMessagePayload,
@@ -55,7 +56,7 @@ import { laneEventTypes } from '@/store/lanes'
 import { scheduleBudgetRead, type BudgetPayload } from '@/store/cost'
 import { touchChildren } from '@/store/child-touches'
 import { readRunList, readRunsByID, rereadRuns, watchActiveHistory } from '@/store/run-history'
-import { sameRequests } from '@/store/runs'
+import { autoAllowFields, sameRequests } from '@/store/runs'
 import { inMessageScope, loadMessagePage, unreadMessageScopes } from '@/store/messages'
 import { watchOutcomeSeen } from '@/store/outcome-seen'
 import { serverUpdateApplying, type UnreachableKind } from '@/store/server'
@@ -209,11 +210,10 @@ async function readRun(store: RootStore, client: Api, runID: string, signal: Abo
  * and only while the member who chose it may steer. A failed read is retried like any other.
  */
 async function readAutoAllow(store: RootStore, client: Api, runID: string, signal: AbortSignal | undefined): Promise<boolean> {
-  if (!store.getState().info?.features?.includes('auto-allow') || !store.getState().runs[runID]) return true
+  if (!store.getState().info?.features?.includes(autoAllowFeature) || !store.getState().runs[runID]) return true
   try {
     const fresh = await client.runGet(runID)
-    const current = store.getState().runs[runID]
-    if (current && !signal?.aborted) store.getState().upsertRun({ ...current, auto_allow: fresh.auto_allow, auto_allow_off: fresh.auto_allow_off, auto_allow_lost_by: fresh.auto_allow_lost_by })
+    if (!signal?.aborted) store.getState().patchRun(runID, autoAllowFields(fresh))
   } catch (err) {
     if (err instanceof ApiError && err.status === 404) return true
     noteUnreachable(store, client, err, signal)
@@ -228,7 +228,7 @@ async function readAutoAllow(store: RootStore, client: Api, runID: string, signa
  */
 async function readAutoAllowIn(store: RootStore, client: Api, ws: string, signal: AbortSignal | undefined): Promise<boolean> {
   const ids = Object.values(store.getState().runs)
-    .filter((r) => r.acp && r.mode !== 'headless' && (r.status === 'running' || r.status === 'needs-attention')
+    .filter((r) => autoAllowLive(r)
       && (r.workspace_id === ws || r.repos?.some((repo) => repo.workspace_id === ws)))
     .map((r) => r.id)
   for (const id of ids) {
@@ -684,6 +684,8 @@ export async function applyEvent(
     case 'run.account': {
       const p = ev.payload as RunAccountPayload
       store.getState().applyRunAccount(ev.run_id, p)
+      const run = store.getState().runs[ev.run_id]
+      if (run && autoAllowLive(run) && !(await readAutoAllow(store, client, ev.run_id, signal))) return false
       break
     }
     case 'run.archived': {
@@ -979,6 +981,7 @@ export function connect(store: RootStore, client: Api = api): () => void {
   let retryTimer: ReturnType<typeof setTimeout> | null = null
   let subscribed = false
   const queue: Event[] = []
+  const modeReads = new Set<string>()
   let chain: Promise<void> = Promise.resolve()
   let stopStream: () => void = () => {}
   let selectionWrite = Promise.resolve()
@@ -1023,6 +1026,14 @@ export function connect(store: RootStore, client: Api = api): () => void {
       void load()
       return
     }
+    for (const id of modeReads) {
+      if (signal.aborted || hydrating) return
+      modeReads.delete(id)
+      if (!(await readAutoAllow(store, client, id, signal))) {
+        void load()
+        return
+      }
+    }
     // Once per burst, and inside it: the events that arrive meanwhile queue behind this drain.
     if (signal.aborted || hydrating || !store.getState().runsStale) return
     await rereadRuns(store, client, signal).catch((err: unknown) => {
@@ -1035,6 +1046,23 @@ export function connect(store: RootStore, client: Api = api): () => void {
     chain = chain.then(drain).catch(ignore)
     chain = chain.then(scheduleSave)
   }
+
+  // Only the ACP stream reports the agent's opening mode and later changes.
+  // Order these reads with run.account and Always allow notes on the event stream.
+  const stopModes = store.subscribe((state, previous) => {
+    if (state.acpSessions === previous.acpSessions || !state.info?.features?.includes(permissionPromptDefaultsFeature)) return
+    for (const id in state.acpSessions) {
+      const session = state.acpSessions[id]
+      const before = previous.acpSessions[id]
+      if (session === before || !session.live || session.stream !== 'live') continue
+      if (before?.live && before.stream === 'live' && before.state?.mode === session.state?.mode) continue
+      const run = state.runs[id]
+      if (run && autoAllowLive(run)) {
+        modeReads.add(id)
+        pump()
+      }
+    }
+  })
 
   // A long live session would otherwise save once, at its first load.
   let saveTimer: ReturnType<typeof setTimeout> | null = null
@@ -1217,6 +1245,7 @@ export function connect(store: RootStore, client: Api = api): () => void {
 
   return () => {
     lifecycle.abort()
+    stopModes()
     stopWake()
     stopRole()
     document.removeEventListener('visibilitychange', onHide)

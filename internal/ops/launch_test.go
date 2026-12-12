@@ -389,6 +389,26 @@ func TestKeylessLaunchSkipsAnEnhancedSessionNotYetRunning(t *testing.T) {
 	}
 }
 
+func TestKeylessLaunchRespectsNativePromptPolicy(t *testing.T) {
+	for _, mode := range []string{"tui", "headless", "acp"} {
+		for _, policy := range []string{"allow", "ask"} {
+			r := testRun
+			r.CreatedAt, r.Status = time.Now().UTC().Format(time.RFC3339), "running"
+			r.Mode, r.ACP, r.PromptPolicy = mode, mode != "tui", policy
+			f := newFake(t)
+			f.answers[protocol.MethodServerInfo] = returns(protocol.ServerInfoResult{Features: []string{protocol.FeatureAutoAllow, protocol.FeaturePermissionPromptDefaults}})
+			f.answers[protocol.MethodLaunchDefaultsGet] = returns(protocol.LaunchDefaultsResult{PermissionPrompts: protocol.PermissionPromptsResult{State: "ask"}})
+			f.answers[protocol.MethodRunList] = returns(protocol.RunListResult{Runs: []protocol.Run{r}})
+			f.answers[protocol.MethodRunLaunch] = returns(protocol.RunLaunchResult{Run: protocol.Run{ID: "run-9", Status: "queued"}})
+			_, out := run(t, connectorSession(t, f, ScopeWrite), "aether_launch_session",
+				map[string]any{"workspace_id": "ws-1", "harness": "claude", "mode": mode, "task": r.Task})
+			if dup := out["duplicate"] == true; dup != (policy == "ask") {
+				t.Errorf("%s with prior %s, duplicate = %v", mode, policy, dup)
+			}
+		}
+	}
+}
+
 func TestLaunchPermissionPromptsNeedsLaunchFlagSupport(t *testing.T) {
 	f := newFake(t)
 	f.answers[protocol.MethodServerInfo] = returns(protocol.ServerInfoResult{Features: []string{protocol.FeatureAutoAllow}})

@@ -322,10 +322,12 @@ func waitingForRoom(tool, key string, w *protocol.LaunchWaiting) (string, any, e
 // account, fallback policy, extra repositories, child-run setting,
 // permission tier and Linear issue. An omitted mode or
 // model matches any; an omitted account is self, the member's own.
-func recentLaunch(ctx context.Context, read Call, in connectorLaunchInput, self string, now time.Time, choices bool) (protocol.Run, bool, error) {
-	// A session's record does not say what its launch chose, so a launch
-	// that chooses is never taken for an earlier one.
-	if in.Prompts != "" {
+func recentLaunch(ctx context.Context, read Call, in connectorLaunchInput, self string, now time.Time, features []string, prompts string) (protocol.Run, bool, error) {
+	choices := slices.Contains(features, protocol.FeatureAutoAllow)
+	native := slices.Contains(features, protocol.FeaturePermissionPromptDefaults)
+	// Neither a live answer setting nor a matching task tells us which
+	// native flags a previous session started with.
+	if in.Prompts != "" || native && prompts == "" {
 		return protocol.Run{}, false, nil
 	}
 	params := struct {
@@ -344,6 +346,9 @@ func recentLaunch(ctx context.Context, read Call, in connectorLaunchInput, self 
 		}
 	}
 	for _, r := range res.Runs {
+		if native && (r.PromptPolicy == protocol.PermissionPromptsAsk) != (prompts == protocol.PermissionPromptsAsk) {
+			continue
+		}
 		var extras []string
 		for _, repo := range r.Repos {
 			if !repo.Primary {
@@ -418,7 +423,7 @@ func launchRun(ctx context.Context, c calls, in connectorLaunchInput) (string, a
 		fingerprint := params
 		fingerprint.Permission = cmp.Or(params.Permission, string(domain.PermissionDefault))
 		params.IdempotencyKey, dup, found, done, err = keyless(info.Member.ID, protocol.MethodRunLaunch, fingerprint, func() (ok bool, err error) {
-			prior, ok, err = recentLaunch(ctx, c.read, in, book.self(), time.Now(), slices.Contains(info.Features, protocol.FeatureAutoAllow))
+			prior, ok, err = recentLaunch(ctx, c.read, in, book.self(), time.Now(), info.Features, saved.PermissionPrompts.State)
 			return ok, err
 		})
 		if err != nil {

@@ -45,16 +45,19 @@ describe('a session Always allow covers', () => {
     expect(api.runAutoAllowSet).toHaveBeenCalledWith('run_1', 'off', 'inherit')
   })
 
-  it('can turn on future Enhanced requests without assuming the implicit setting covers this session', async () => {
+  it.each(['off', 'inherit'] as const)('can turn on future Enhanced requests from %s without assuming the implicit setting covers this session', async (was) => {
     useStore.setState({ info: { ...serverInfo, features: ['auto-allow', 'permission-prompt-defaults'] } })
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'allow', sessions: 0 } })
     vi.mocked(api.runAutoAllowSet).mockResolvedValue(on())
-    render(<AutoAllowStatus run={run({ mode: 'acp', acp: true, launched_by: alice.id, auto_allow_off: 'session' })} />)
+    const asking = run({ mode: 'acp', acp: true, launched_by: alice.id, auto_allow_off: was === 'off' ? 'session' : undefined })
+    render(<><AutoAllowStatus run={asking} /><AutoAllowBadge run={asking} /></>)
     await waitFor(() => expect(useLaunchDefaults.getState().result).not.toBeNull())
+    expect(screen.getByText('Asks you')).toBeDefined()
+    expect(screen.queryByText('Always allow on')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Follow my setting' })).toBeNull()
     expect(screen.getByText(/only future Enhanced tool requests/)).toBeDefined()
     await userEvent.click(screen.getByRole('button', { name: 'Turn Always allow on in this session' }))
-    expect(api.runAutoAllowSet).toHaveBeenCalledWith('run_1', 'on', 'off')
+    expect(api.runAutoAllowSet).toHaveBeenCalledWith('run_1', 'on', was)
   })
 
   it('says who turned it on, when and from where, and turns it off', async () => {

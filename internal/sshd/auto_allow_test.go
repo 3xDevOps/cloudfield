@@ -18,6 +18,28 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
+func TestSuspendedDefaultAsksUntilExplicitlyEnabled(t *testing.T) {
+	e := newTestEnv(t, nil)
+	run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, HomeMemberID: e.member.ID, AccountMemberID: e.member.ID,
+		Harness: "claude", Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning, PromptPolicy: domain.PermissionPromptsAllow}
+	if err := e.store.CreateRun(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	if a := autoAllowOf(t, e, run.ID); a.Source != domain.AutoAllowSourceDefault {
+		t.Fatalf("expected a default choice, got %+v", a)
+	}
+	if got := e.srv.runSnapshot(run); got.AutoAllow != nil || got.AutoAllowOff != "" {
+		t.Fatal("a suspended default must show as asking with no session override")
+	}
+	if _, perr := callJSON(t, e, e.member.ID, protocol.MethodRunAutoAllowSet, protocol.RunAutoAllowSetParams{
+		RunID: string(run.ID), State: protocol.AutoAllowOn, Was: protocol.AutoAllowInherit}); perr != nil {
+		t.Fatal(perr)
+	}
+	if got := e.srv.runSnapshot(run); got.AutoAllow == nil || got.AutoAllow.From != domain.AutoAllowSession {
+		t.Fatal("an explicit choice should still be visible")
+	}
+}
+
 func pendingPermission(e *testEnv, run domain.RunID) {
 	e.runs.mu.Lock()
 	defer e.runs.mu.Unlock()

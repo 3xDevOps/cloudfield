@@ -53,6 +53,17 @@ func (s *Scheduler) launchPrompts(ctx context.Context, member domain.MemberID, a
 	return "", nil
 }
 
+// DefaultAutoAllowActive is false when the adapter refused its bypass
+// mode or the user switched away from it.
+func (s *Scheduler) DefaultAutoAllowActive(run *domain.Run) bool {
+	profile, ok := harness.Lookup(run.Harness)
+	if !ok || profile.ACPMode == "" {
+		return ok
+	}
+	session := s.acp.session(run.ID)
+	return session != nil && session.State().Mode == profile.ACPMode
+}
+
 // autoAnswer decides one permission request of run without a person: only
 // while a person's choice covers the session, that person may still steer
 // it, and nobody else holds its control. The choice is read and the answer
@@ -81,12 +92,9 @@ func (s *Scheduler) autoAnswer(run domain.RunID, req acphost.Request, cancelled 
 		}
 		why := "on by default"
 		if choice.Source == domain.AutoAllowSourceDefault {
-			// A refused bypass or a subsequent mode switch must still ask.
-			if profile, ok := harness.Lookup(r.Harness); ok && profile.ACPMode != "" {
-				if session := s.acp.session(run); session == nil || session.State().Mode != profile.ACPMode {
-					choice = store.AutoAllow{}
-					return nil
-				}
+			if !s.DefaultAutoAllowActive(r) {
+				choice = store.AutoAllow{}
+				return nil
 			}
 		} else {
 			name := string(choice.SetBy)

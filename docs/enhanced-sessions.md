@@ -675,6 +675,14 @@ answer beat turns nothing on. When an adapter refuses the requested bypass
 mode, or you switch away from it, the implicit default leaves requests for you.
 An explicit Always allow choice still applies.
 
+**Upgrading with Always allow turned off.** Older servers deleted the
+member setting when you turned it off. After upgrade, new sessions on your
+own account answer eligible tool requests automatically until you choose
+**Ask me** again. To save Ask for future launches, turn off **Settings →
+Launch → Always allow tool requests**. Cloudfield now stores that choice.
+The upgrade leaves existing sessions, their recorded agent modes and
+requests already waiting alone.
+
 | Choice | Where | What it covers |
 | --- | --- | --- |
 | **Always allow in this session** | A permission card; `cfd answer <session-id> <request-id> <option-id> --always`; `cfd session set <session-id> --permission-prompts allow`; `always` on a connector's `aether_decide_approval` | Every later request it can answer, of the session and of every [subsession](teams.md#subsessions) under it, replacing their own choices except one the server ended ([below](#when-the-chooser-can-no-longer-steer)) |
@@ -1280,8 +1288,8 @@ The Chat view of such a session has no composer ("Background sessions take no
 input."). The task is the only prompt. By default, Cloudfield gives an
 eligible ACP tool request a single `allow_once` and refuses other permission
 requests. It never chooses a persistent allow option. With **Ask me**, ACP
-tool requests wait in **Needs you**. A headless CLI can refuse a request it
-cannot handle without input. Questions and link requests keep their own
+tool requests wait in **Needs you**. A [headless CLI](harnesses.md#what-ask-me-does-in-background)
+can refuse a request it cannot handle without input. Questions and link requests keep their own
 controls.
 
 When the turn ends, the session finishes like any Background session: commit, publish and

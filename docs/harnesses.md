@@ -936,6 +936,25 @@ The task is optional in Standard and Enhanced mode. Launch without one and you
 land in the agent's terminal with an empty prompt, or an Enhanced session waits for
 your first message. Background mode requires a task.
 
+### What Ask me does in Background
+
+With **Ask me**, a Background session using ACP waits in **Needs you** for
+tool approvals. A headless command has no Cloudfield approval card for its
+tools. Its own policies still apply. Refusing one action need not fail the
+whole task.
+
+| Headless command | When an action needs approval |
+| --- | --- |
+| [`claude -p`](https://code.claude.com/docs/en/headless) | Claude Code can deny a tool call that needs an answer. |
+| [`codex exec`](https://github.com/openai/codex/blob/rust-v0.173.0/codex-rs/exec/src/lib.rs#L643-L648) | Codex defaults to never requesting approvals. A command that needs permissions beyond `workspace-write` can fail. |
+| [`omp -p`](https://github.com/can1357/oh-my-pi/blob/v19.5.1/packages/coding-agent/src/tools/approval.ts#L1104-L1125) | oh-my-pi denies the call without an interactive UI or an approval handler. |
+| [`opencode run`](https://github.com/anomalyco/opencode/blob/v2.4.5/packages/cli/src/run/noninteractive.ts#L97-L111) | OpenCode rejects an outstanding permission request. |
+| [`copilot --prompt`](https://docs.github.com/en/copilot/concepts/prompting-and-context/programmatic-tool-calling) | Copilot refuses a program it has no approval to run. |
+| [`gemini --prompt`](https://geminicli.com/docs/reference/policy-engine/#decisions) | Gemini treats an ask rule as a denial. |
+| `agent -p` (Cursor 2026.12.10-bbb5732) | Cursor can reject requests such as a web fetch. Omitting `--force` does not make the session read-only. |
+| [`agy --print`](https://antigravity.google/docs/cli/headless/#permissions-in-headless-mode) | Antigravity denies the action, reports it on stderr and can still exit successfully. |
+| [`pi -p`](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/security.md) | Pi has no built-in tool approval prompt. Extensions decide their own behavior. |
+
 ### Agents in session VMs
 
 With `session-runtime` set to `vm` ([environments.md](environments.md#sessions-in-virtual-machines)),
