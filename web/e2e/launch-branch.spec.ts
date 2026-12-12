@@ -15,14 +15,15 @@ test('a protected branch name is refused in the server\'s words and a free one i
   await page.goto(alice.url)
   await page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session' }).click()
   const dialog = page.getByRole('dialog', { name: 'New session' })
-  await expect(dialog.getByLabel('Branch name')).toHaveAttribute('placeholder', 'Blank: the agent names it')
+  await expect(dialog.getByLabel('New branch name')).toHaveAttribute('placeholder', 'Leave blank to let the agent name it')
+  await expect(dialog.locator('#launch-branch-help')).toHaveText('A new branch off main, named exactly this. The agent cannot rename it.')
   await dialog.getByLabel('Task').fill('fix the login redirect')
-  await dialog.getByLabel('Branch name').fill('main')
+  await dialog.getByLabel('New branch name').fill('main')
   await dialog.getByRole('button', { name: 'Launch', exact: true }).click()
   await expect(dialog.getByRole('alert').filter({ hasText: 'Launch failed' })).toContainText('invalid branch name "main": it is a protected branch name')
   await expect(dialog.getByLabel('Task')).toHaveValue('fix the login redirect')
 
-  await dialog.getByLabel('Branch name').fill('fix/Login-redirect')
+  await dialog.getByLabel('New branch name').fill('fix/Login-redirect')
   const answered = page.waitForResponse((response) => response.url().endsWith('/api/v1/run.launch'))
   await dialog.getByRole('button', { name: 'Launch', exact: true }).click()
   const response = await answered

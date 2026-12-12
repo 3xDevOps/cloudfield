@@ -615,7 +615,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   )
   const permissionChoice = permissionOffered && <PermissionControl value={permission} onChange={choosePermission} disabled={launching} />
   const childRunsChoice = childRunsOffered && <ChildRunsSwitch value={childRuns} onChange={setChildRuns} enabled={childSettings?.enabled} settings={childSettings} readError={childReadError} unavailable={mode === 'headless' ? 'Background sessions cannot start subsessions.' : undefined} disabled={launching} />
-  const branchChoice = <BranchField value={branch} onChange={(next) => { setError(null); setBranch(next) }} extras={reposOffered && pickedExtras.length > 0} disabled={launching} />
+  const branchChoice = <BranchField value={branch} onChange={(next) => { setError(null); setBranch(next) }} base={workspace?.base_branch} extras={reposOffered && pickedExtras.length > 0} disabled={launching} />
   const reposChoice = reposOffered && <ExtraRepos options={extraOptions} value={extras} onChange={setExtras} disabled={launching} />
   const limitsChoice = limitsOffered && <RunLimitsOption value={limits} onChange={setLimits} effective={serverLimits.limits?.effective} disabled={launching} />
   const launchLabel = (
@@ -666,9 +666,9 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
             {permissionChoice}
             {promptsChoice}
             {childRunsChoice}
-            {branchChoice}
             {reposChoice}
             {limitsChoice}
+            <div className={group}>{branchChoice}</div>
           </>
         }
         notes={notes}
@@ -732,10 +732,10 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
           </div>
           <div className={group}>
             {childRunsChoice}
-            {branchChoice}
             {reposChoice}
             {limitsChoice}
           </div>
+          <div className={group}>{branchChoice}</div>
           {failure}
         </form>
         <DialogFooter className="sm:items-center">

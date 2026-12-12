@@ -206,21 +206,23 @@ export function ChildRunsSwitch({ value, onChange, enabled, settings, readError,
 }
 
 /** The session's branch name, sent as typed; blank lets the agent name it. */
-export function BranchField({ value, onChange, extras, disabled }: {
+export function BranchField({ value, onChange, base, extras, disabled }: {
   value: string
   onChange: (value: string) => void
+  /** The branch the session starts from, unknown without a workspace. */
+  base: string | undefined
   /** Extra repositories are picked, which keep their automatic names. */
   extras: boolean
   disabled?: boolean
 }) {
   return (
     <div className="flex flex-col gap-1">
-      <Label htmlFor="launch-branch">Branch name</Label>
+      <Label htmlFor="launch-branch">New branch name</Label>
       <Input
         id="launch-branch"
         aria-describedby="launch-branch-help"
-        className="font-code"
-        placeholder="Blank: the agent names it"
+        className="font-code placeholder:font-sans"
+        placeholder="Leave blank to let the agent name it"
         autoComplete="off"
         autoCapitalize="off"
         spellCheck={false}
@@ -229,7 +231,8 @@ export function BranchField({ value, onChange, extras, disabled }: {
         onChange={(event) => onChange(event.target.value)}
       />
       <p id="launch-branch-help" className="text-ui-sm text-muted">
-        {`Used exactly as typed: no prefix is added, and the agent cannot rename it.${extras ? ' Extra repos keep automatic names.' : ''}`}
+        {base ? <>A new branch off <code className="font-code">{base}</code>, named exactly this.</> : 'A new branch, named exactly as typed.'}
+        {' The agent cannot rename it.'}{extras && ' Extra repos keep automatic names.'}
       </p>
     </div>
   )

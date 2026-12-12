@@ -425,7 +425,7 @@ top to bottom:
    state; a change saves the member setting at once with `child.settings`
    `choice`, one save after another, and **Settings → Subsessions** shows the
    same menu. An account whose agents could not be listed is named, with the
-   server's error, below the row (`choices_error`). **Branch name**, empty by
+   server's error, below the row (`choices_error`). **New branch name**, last and behind its own seam, empty by
    default, sends what is typed, trimmed, as `branch` on `run.launch`, as the
    whole branch name; no prefix is added. Left blank, the agent
    [names the branch](coordination.md#name-the-session-branch). A name the
@@ -3499,8 +3499,8 @@ Below 768px the same form is a bottom sheet (`phone-launch.tsx`): **Task**
 first, focused; then the **Repository** chip, the base
 branch as muted text ("from main"; sessions always start from it) and the
 **Agent** chip; then **Launch** pinned under the form. Mode, Model, Effort,
-the account and fallback, Permission, Subsessions, Branch name, extra repositories and
-Session limits sit under **More options**, whose caption names the mode
+the account and fallback, Permission, Subsessions, extra repositories, Session limits and
+**New branch name** sit under **More options**, whose caption names the mode
 and, on a shared account, "<owner>'s account", only the name truncated.
 The Agent chip's list ends with **Install more agents…**, as on desktop.
 Closing the sheet returns focus to what opened it. The repository starts

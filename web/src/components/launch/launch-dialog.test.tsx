@@ -809,8 +809,9 @@ describe('new run', () => {
 
   it('sends a typed branch name trimmed, none while blank, and shows the server refusing it', async () => {
     await open()
-    const field = screen.getByLabelText('Branch name') as HTMLInputElement
-    expect(field.placeholder).toBe('Blank: the agent names it')
+    const field = screen.getByLabelText('New branch name') as HTMLInputElement
+    expect(field.placeholder).toBe('Leave blank to let the agent name it')
+    expect(document.getElementById('launch-branch-help')?.textContent).toBe('A new branch off main, named exactly this. The agent cannot rename it.')
     await userEvent.type(screen.getByLabelText('Task'), 'fix the login redirect')
     await userEvent.type(field, '   ')
     await userEvent.click(launchButton())
@@ -822,7 +823,7 @@ describe('new run', () => {
     vi.mocked(api.runLaunch).mockRejectedValueOnce(new Error(refusal))
     await open()
     await userEvent.type(screen.getByLabelText('Task'), 'fix the login redirect')
-    await userEvent.type(screen.getByLabelText('Branch name'), ' main ')
+    await userEvent.type(screen.getByLabelText('New branch name'), ' main ')
     await userEvent.click(launchButton())
     await waitFor(() => expect(api.runLaunch).toHaveBeenLastCalledWith(expect.objectContaining({ branch: 'main' })))
     expect((await screen.findByRole('alert')).textContent).toContain(refusal)
