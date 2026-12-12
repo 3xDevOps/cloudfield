@@ -1,0 +1,146 @@
+$ cloudfield session Fix the login redirect --agent mock --branch fix/login-redirect
+session run-vaxpsq5727 running
+[exit 0]
+
+$ cloudfield wait run-vaxpsq5727 --timeout 3m
+session run-vaxpsq5727 Waiting: turn ended without a report
+  cloudfield message run-vaxpsq5727 "<reply>"
+cloudfield: session run-vaxpsq5727 is parked and waits for a message
+[exit 4]
+
+$ cloudfield sessions run-vaxpsq5727
+run        run-vaxpsq5727
+status     Waiting
+reason     turn ended without a report
+workspace  project (ws-3szm86f6dg)
+branch     fix/login-redirect
+state      needs-attention
+agent      mock
+mode       enhanced
+[exit 0]
+
+$ cloudfield pull run-vaxpsq5727
+Branch fix/login-redirect is ready. Switch with: git -C /tmp/cfv-0RS7hP/repos/project switch fix/login-redirect
+[exit 0]
+
+$ cloudfield session Fix the login redirect again --agent mock --branch main
+cloudfield: rpc error -32602: invalid branch name "main": it is a protected branch name
+[exit 1]
+
+$ cloudfield session Fix the login redirect again --agent mock --branch fix/login-redirect
+cloudfield: rpc error -32602: invalid branch name "fix/login-redirect": a branch of that name already exists
+[exit 1]
+
+$ cloudfield session Fix the login redirect again --agent mock --branch fix
+cloudfield: rpc error -32602: invalid branch name "fix": it nests with the branch fix/login-redirect, and git cannot hold both
+[exit 1]
+
+$ cloudfield session Fix the login redirect again --agent mock --branch HEAD/x
+cloudfield: rpc error -32602: invalid branch name "HEAD/x": it starts with HEAD/, which nests with origin/HEAD in every clone of the repository
+[exit 1]
+
+$ cloudfield session Fix the login redirect again --agent mock --branch aether-prepared
+cloudfield: rpc error -32602: invalid branch name "aether-prepared": it is the branch a session VM's checkout is prepared on
+[exit 1]
+
+$ cloudfield session Fix the login redirect again --agent mock --branch refs/heads/x
+cloudfield: rpc error -32602: invalid branch name "refs/heads/x": it starts with refs/; give the branch name without it
+[exit 1]
+
+$ cloudfield session Fix the login redirect again --agent mock --branch=-x
+cloudfield: rpc error -32602: invalid branch name "-x": it starts with -
+[exit 1]
+
+$ cloudfield session Fix the login redirect again --agent mock --branch aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+cloudfield: rpc error -32602: invalid branch name "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": it is longer than 200 bytes
+[exit 1]
+
+$ cloudfield session Credit the contributor --agent mock --branch Team/O'Brien
+session run-smdp4c3knk running
+[exit 0]
+
+$ cloudfield wait run-smdp4c3knk --timeout 3m
+session run-smdp4c3knk Waiting: turn ended without a report
+  cloudfield message run-smdp4c3knk "<reply>"
+cloudfield: session run-smdp4c3knk is parked and waits for a message
+[exit 4]
+
+$ cloudfield sessions run-smdp4c3knk
+run        run-smdp4c3knk
+status     Waiting
+reason     turn ended without a report
+workspace  project (ws-3szm86f6dg)
+branch     Team/O'Brien
+state      needs-attention
+agent      mock
+mode       enhanced
+[exit 0]
+
+$ cloudfield pull run-smdp4c3knk
+Branch Team/O'Brien is ready. Switch with: git -C /tmp/cfv-0RS7hP/repos/project switch 'Team/O'\''Brien'
+[exit 0]
+
+$ cloudfield session Update the README badges --agent mock --branch   
+session run-35sw5h0kes running
+[exit 0]
+
+$ cloudfield wait run-35sw5h0kes --timeout 3m
+session run-35sw5h0kes Waiting: turn ended without a report
+  cloudfield message run-35sw5h0kes "<reply>"
+cloudfield: session run-35sw5h0kes is parked and waits for a message
+[exit 4]
+
+$ cloudfield sessions run-35sw5h0kes
+run        run-35sw5h0kes
+status     Waiting
+reason     turn ended without a report
+workspace  project (ws-3szm86f6dg)
+branch     cloudfield/update-the-readme-badges
+state      needs-attention
+agent      mock
+mode       enhanced
+[exit 0]
+
+$ cloudfield message run-vaxpsq5727 run: cloudfield-internal branch other-name
+message room-d193br5phz delivered to session run-vaxpsq5727
+[exit 0]
+
+$ cloudfield logs run-vaxpsq5727
+user: Fix the login redirect
+assistant: pong
+user: Report your state with aether_report or aether-internal report (answered, waiting, needs-input, blocked, success or failure) before ending the turn.
+assistant: nothing to report
+user: run: cloudfield-internal branch other-name
+assistant: {"schema_version":"v3","ok":false,"error":{"code":-32002,"message":"run.branch.name: the branch fix/login-redirect keeps its name: it was named at launch [cloudfield error -32002]"}}  exit status 3
+[exit 0]
+
+$ cloudfield sessions run-vaxpsq5727
+run        run-vaxpsq5727
+status     Waiting
+reason     turn ended without a report
+workspace  project (ws-3szm86f6dg)
+branch     fix/login-redirect
+state      needs-attention
+agent      mock
+mode       enhanced
+[exit 0]
+
+bob$ cloudfield session Take over the login redirect --agent mock --branch fix/login-redirect
+cloudfield: rpc error -32602: invalid branch name "fix/login-redirect": a branch of that name already exists
+[exit 1]
+
+$ cloudfield sessions run-vaxpsq5727
+run        run-vaxpsq5727
+status     Waiting
+reason     turn ended without a report
+workspace  project (ws-3szm86f6dg)
+branch     fix/login-redirect
+state      needs-attention
+agent      mock
+mode       enhanced
+[exit 0]
+
+$ cloudfield message run-smdp4c3knk demo edit
+message room-swmqkwjfeg delivered to session run-smdp4c3knk
+[exit 0]
+
