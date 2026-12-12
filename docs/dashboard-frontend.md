@@ -5361,12 +5361,19 @@ Escape already closes sheets and an accidental reject cancels the tool call.
 The header's **Answer** focuses the docked card on every screen. While Session shows the dock, Details' **Needs
 you** shows one link, "1 request, shown below the timeline", that closes a
 Details sheet and focuses the card; on other views it lists the cards. `routes/run/session-failure.tsx` shows an adapter failure with
-**Retry Enhanced** and **Open in Standard**, which starts a new Standard
-session when the switch is refused with `session_not_reported`. For a
-[named Codex login](agents.md#named-codex-logins), only the owner sees
-**Open in Standard**. The confirmation names the private login, says when
-it is billed per use and explains that there is no fallback. The new session
-requests the login ID with `no_fallback`. A refusal leaves this session open.
+**Retry Enhanced** and **Open in Standard**. The latter switches the current
+session when possible. Otherwise, including on `session_not_reported`, it
+offers to start a new session. For a [named Codex login](agents.md#named-codex-logins)
+only the owner can switch. A named ChatGPT login serves one session at a time.
+When a switch is impossible the row gives the owner steps instead of a
+launch button. End this session, free its sandbox, then start a new session
+on the same login. **Copy Standard command** copies an example such as
+`cloudfield session "review the tests" --agent codex --mode standard --login work --no-fallback`.
+Replace the example task with yours.
+A named API key allows a second session. The confirmation names the private
+login, explains per-use billing and rules out fallback. The new session
+requests the login ID with `no_fallback`. Canceling or a refused launch
+leaves the original session open.
 On a sign-in failure the row opens with the steps above the full error.
 The owner ends sessions on that login and frees their sandboxes.
 **Copy sign-in command** copies just the command to run on their computer.

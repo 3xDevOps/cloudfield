@@ -325,25 +325,86 @@ async function startStandard() {
 }
 
 describe('open in Standard', () => {
-  const adapterFailure = { turns: [{ items: [{ kind: 'notice', notice: { title: 'Enhanced agent failed' } }] }], live: false } as unknown as AcpSession
+  const adapterFailure = { turns: [{ items: [{ kind: 'notice', notice: { title: 'Enhanced agent failed', description: 'The adapter exited' } }] }], live: false } as unknown as AcpSession
+  const namedKey = { ...namedCodex, account_login_per_use: true }
 
   beforeEach(() => {
     vi.spyOn(api, 'runCloseCheck').mockResolvedValue([{ run_id: 'run_1', warnings: [] }])
   })
 
-  it.each([[false, true], [true, false]])('confirms and pins the private Codex login, keeping the session on refusal (switchable %s, per use %s)', async (switchable, perUse) => {
+  it.each([false, true])('shows Standard steps instead of launching a second named ChatGPT session (switchable %s)', async (switchable) => {
+    atViewport(360, { pointer: 'coarse' })
+    useStore.setState({ info: serverInfo })
+    const user = userEvent.setup()
+    const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
+    const change = vi.spyOn(api, 'runModeSwitch').mockRejectedValue(new ApiError(200, 'no conversation', -32002, { reason: 'session_not_reported' }))
+    const launch = vi.spyOn(api, 'runLaunch')
+    const close = vi.spyOn(api, 'runClose')
+    renderCallout(adapterFailure, { ...namedCodex, account_login_per_use: switchable ? false : undefined }, switchable)
+    if (switchable) {
+      screen.getByRole('button', { name: 'Open in Standard' }).focus()
+      await user.keyboard('{Enter}')
+    }
+    expect(change).toHaveBeenCalledTimes(switchable ? 1 : 0)
+    expect(api.runCloseCheck).not.toHaveBeenCalled()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Open in Standard' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Retry Enhanced' })).toBeDefined()
+    expect(screen.getByText('The adapter exited', { selector: 'pre' })).toBeDefined()
+    expect(screen.getByText(/End this session and free its sandbox/i)).toBeDefined()
+    screen.getByRole('button', { name: 'Copy Standard command' }).focus()
+    await user.keyboard('{Enter}')
+    expect(copy).toHaveBeenCalledExactlyOnceWith('cloudfield session "review the tests" --agent codex --mode standard --login work --no-fallback')
+    expect(launch).not.toHaveBeenCalled()
+    expect(close).not.toHaveBeenCalled()
+  })
+
+  it.each([undefined, 'work; echo bad'])('only offers a lookup for a missing or invalid ChatGPT login name (%s)', (name) => {
+    useStore.setState({ info: serverInfo })
+    const view = renderCallout(adapterFailure, { ...namedCodex, account_login_name: name })
+    expect(screen.getByText('cloudfield agent logins codex --json')).toBeDefined()
+    expect(view.container.textContent).not.toMatch(/lgn-|echo bad|cloudfield session/)
+    expect(screen.queryByRole('button', { name: /Copy|Open in Standard/ })).toBeNull()
+    expect(api.runCloseCheck).not.toHaveBeenCalled()
+  })
+
+  it('switches a reported ChatGPT conversation in place on the same login', async () => {
+    useStore.setState({ info: serverInfo })
+    const change = vi.spyOn(api, 'runModeSwitch').mockResolvedValue(run({ ...namedCodex, mode: 'tui' }))
+    const launch = vi.spyOn(api, 'runLaunch')
+    renderCallout(adapterFailure, namedCodex, true)
+    fireEvent.click(screen.getByRole('button', { name: 'Open in Standard' }))
+    await waitFor(() => expect(useStore.getState().runs.run_1?.account_login).toBe(namedCodex.account_login))
+    expect(change).toHaveBeenCalledWith('run_1', 'tui', undefined)
+    expect(api.runCloseCheck).not.toHaveBeenCalled()
+    expect(launch).not.toHaveBeenCalled()
+  })
+
+  it('keeps the named key session on cancel', async () => {
+    useStore.setState({ info: serverInfo })
+    const launch = vi.spyOn(api, 'runLaunch')
+    const close = vi.spyOn(api, 'runClose')
+    renderCallout(adapterFailure, namedKey)
+    fireEvent.click(screen.getByRole('button', { name: 'Open in Standard' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep this session' }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(launch).not.toHaveBeenCalled()
+    expect(close).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])('confirms and pins the named Codex key, keeping the session on refusal (switchable %s)', async (switchable) => {
     useStore.setState({ info: serverInfo })
     const user = userEvent.setup()
     vi.spyOn(api, 'runModeSwitch').mockRejectedValue(new ApiError(200, 'no conversation', -32002, { reason: 'session_not_reported' }))
     const launch = vi.spyOn(api, 'runLaunch').mockRejectedValue(new Error('private login unavailable'))
     const close = vi.spyOn(api, 'runClose')
     const error = vi.spyOn(toast, 'error')
-    renderCallout(adapterFailure, { ...namedCodex, account_login_per_use: perUse, fallback_account_member_ids: ['mem_bob'] }, switchable)
+    renderCallout(adapterFailure, { ...namedKey, fallback_account_member_ids: ['mem_bob'] }, switchable)
     screen.getByRole('button', { name: 'Open in Standard' }).focus()
     await user.keyboard('{Enter}')
     const dialog = await screen.findByRole('alertdialog')
     expect(dialog.textContent).toMatch(/private Codex login work.*no fallback.*this session stays open.*same task.*without merging.*history/i)
-    expect(dialog.textContent?.includes('billed per use')).toBe(perUse)
+    expect(dialog.textContent).toContain('billed per use')
     const start = screen.getByRole<HTMLButtonElement>('button', { name: 'Start a Standard session' })
     await waitFor(() => expect(start.disabled).toBe(false))
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Keep this session' }))
@@ -355,9 +416,10 @@ describe('open in Standard', () => {
     expect(close).not.toHaveBeenCalled()
   })
 
-  it('does not offer a replacement on another member’s private Codex login', () => {
+  it.each([namedCodex, namedKey])('does not offer a replacement on another member’s private Codex login %#', (login) => {
     useStore.setState({ info: serverInfo })
-    renderCallout(adapterFailure, { ...namedCodex, member_id: 'mem_bob', account_member_id: 'mem_bob' })
+    const view = renderCallout(adapterFailure, { ...login, member_id: 'mem_bob', account_member_id: 'mem_bob' })
+    expect(view.container.textContent).not.toMatch(/cloudfield (session|agent)/)
     expect(screen.queryByRole('button', { name: 'Open in Standard' })).toBeNull()
     expect(screen.getByText(/owner/i)).toBeDefined()
   })
@@ -366,10 +428,10 @@ describe('open in Standard', () => {
     useStore.setState({ info: serverInfo })
     vi.spyOn(api, 'runGet').mockImplementation(async () => {
       useStore.setState({ info: null })
-      return run(namedCodex)
+      return run(namedKey)
     })
     const launch = vi.spyOn(api, 'runLaunch').mockRejectedValue(new Error('unexpected launch'))
-    renderCallout(adapterFailure, { ...namedCodex, task_bytes: 1000 })
+    renderCallout(adapterFailure, { ...namedKey, task_bytes: 1000 })
     fireEvent.click(screen.getByRole('button', { name: 'Open in Standard' }))
     await startStandard()
     await screen.findByText(/owner/i)

@@ -63,12 +63,37 @@ function sessionFailure(session: AcpSession | undefined): SessionFailure | null 
   return null
 }
 
+function RecoveryCommand({ command, standard = false }: { command: string; standard?: boolean }) {
+  const source = useRef<HTMLPreElement>(null)
+  return (
+    <div className="my-1 flex min-w-0 items-center gap-1">
+      <CodeBlock ref={source} aria-label={standard ? 'Standard command' : 'Sign-in command'} className="min-w-0 flex-1 p-2 whitespace-pre-wrap select-all">
+        {command.split(' ').map((arg, i) => <Fragment key={i}>{i > 0 && ' '}<span className="whitespace-nowrap">{arg}</span></Fragment>)}
+      </CodeBlock>
+      <CopyButton text={command} label={standard ? 'Copy Standard command' : 'Copy sign-in command'} source={source} />
+    </div>
+  )
+}
+
 function OpenInStandard({ run, switchable, nav, codexLogin }: { run: RunRecord; switchable: boolean; nav: RunNavigation; codexLogin?: string }) {
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
+  const singleSession = !!codexLogin && !run.account_login_per_use
   // A switch needs a conversation the agent reported, which one that never started has not.
-  const [fresh, setFresh] = useState(!switchable)
-  const check = useCloseCheck(confirm ? run.id : null, 'abandoned')
+  const [fresh, setFresh] = useState(!switchable && !singleSession)
+  const check = useCloseCheck(confirm && !singleSession ? run.id : null, 'abandoned')
+  if (singleSession && (!switchable || fresh)) {
+    const name = run.account_login_name
+    const valid = name && !loginNameProblem(name, [])
+    return (
+      <div role="status" className="order-last min-w-0 basis-full">
+        <p>This ChatGPT login can run only one session at a time.</p>
+        {!valid && <p>Find the login name with <Code>cloudfield agent logins codex --json</Code> on your computer.</p>}
+        <p>End this session and free its sandbox. Then start a new Standard session{valid ? ' on your computer. Replace the example task with yours.' : ' with the verified login name.'}</p>
+        {valid && <RecoveryCommand standard command={`cloudfield session "review the tests" --agent codex --mode standard --login ${name} --no-fallback`} />}
+      </div>
+    )
+  }
   const act = async () => {
     setBusy(true)
     try {
@@ -103,7 +128,7 @@ function OpenInStandard({ run, switchable, nav, codexLogin }: { run: RunRecord; 
     } catch (err) {
       if (!fresh && err instanceof ApiError && err.data?.reason === 'session_not_reported') {
         setFresh(true)
-        setConfirm(true)
+        if (!singleSession) setConfirm(true)
       } else toast.error(`Open in Standard failed: ${errorSentence(err)}`)
     } finally {
       setBusy(false)
@@ -127,7 +152,7 @@ function OpenInStandard({ run, switchable, nav, codexLogin }: { run: RunRecord; 
             <AlertDialogDescription>
               {codexLogin ? (
                 <>
-                  Standard uses your private Codex <span className="inline-block max-w-full">login <Code className="wrap-anywhere">{runLoginName(run)}</Code></span>{run.account_login_per_use && ' (billed per use)'} with no fallback. If the launch is refused, this session stays open.
+                  Standard uses your private Codex <span className="inline-block max-w-full">login <Code className="wrap-anywhere">{runLoginName(run)}</Code></span> (billed per use) with no fallback. If the launch is refused, this session stays open.
                   <span className="mt-2 block">The new session starts the same task. This one closes without merging and keeps the conversation in its history.</span>
                 </>
               ) : 'Cloudfield cannot move this conversation to Standard. It starts a new Standard session with the same task and closes this one without merging. The conversation so far stays in this session’s history.'}
@@ -190,7 +215,6 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
   nav: RunNavigation
 }) {
   const [retrying, setRetrying] = useState(false)
-  const commandSource = useRef<HTMLPreElement>(null)
   const viewer = useStore((s) => s.info?.member.id)
   const own = (run.account_member_id || run.member_id) === viewer
   const agent = useStore((s) => (s.agentList?.identity === s.identityKey ? s.agentList.agents.find((item) => item.name === run.harness) : undefined))
@@ -253,12 +277,7 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
                   {command ? (
                     <>
                       Run this command on your computer.
-                      <div className="my-1 flex min-w-0 items-center gap-1">
-                        <CodeBlock ref={commandSource} aria-label="Sign-in command" className="min-w-0 flex-1 p-2 whitespace-pre-wrap select-all">
-                          {command.split(' ').map((arg, i) => <Fragment key={i}>{i > 0 && ' '}<span className="whitespace-nowrap">{arg}</span></Fragment>)}
-                        </CodeBlock>
-                        <CopyButton text={command} label="Copy sign-in command" source={commandSource} />
-                      </div>
+                      <RecoveryCommand command={command} />
                       {run.account_login_per_use ? 'Enter the key at the hidden prompt.' : 'Use the device code with the same ChatGPT account.'}
                     </>
                   ) : <>Repeat the original sign-in command with <Code>--replace</Code>, keeping the same name and method.</>}
