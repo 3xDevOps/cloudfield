@@ -1169,16 +1169,16 @@ describe('new run', () => {
     useStore.setState({ info: { ...serverInfo, features: ['auto-allow', 'permission-prompt-defaults'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
   }
 
-  it('leaves permission prompts to the server across shared account fallback unless explicitly picked', async () => {
+  it('shows automatic approval by default on a shared account and omits the launch override', async () => {
     enablePromptDefaults()
     vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob], shared_with: [] })
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: { account_member_id: bob.id }, permission_prompts: { state: 'allow', sessions: 0 } })
     await open()
     const group = within(await screen.findByRole('radiogroup', { name: 'Permission prompts' }))
     expect(group.getByRole('radio', { name: 'Default' }).getAttribute('aria-checked')).toBe('true')
-    expect(screen.getByText(/Shared accounts, including fallbacks, still ask/)).toBeDefined()
+    expect(screen.getByText(/Allow once for eligible tool requests on your own and shared accounts, even after fallback/)).toBeDefined()
     await userEvent.click(group.getByRole('radio', { name: 'Always allow' }))
-    expect(screen.getByText(/on any account, including shared accounts/)).toBeDefined()
+    expect(group.getByRole('radio', { name: 'Always allow' }).getAttribute('aria-checked')).toBe('true')
     await userEvent.click(group.getByRole('radio', { name: 'Default' }))
     fireEvent.click(launchButton())
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith({ workspace_id: workspace.id, harness: 'claude', mode: 'acp', account_member_id: bob.id }))
@@ -1200,7 +1200,7 @@ describe('new run', () => {
     await userEvent.click(group.getByRole('radio', { name: label }))
     if (state === 'ask') expect(screen.getByText(/keeps its permission bypass, even with Ask me/)).toBeDefined()
     if (mode === 'tui') expect(screen.getByText(/only applies if you switch to Enhanced/)).toBeDefined()
-    if (mode === 'headless' && state === 'ask') expect(screen.getByText(/wait in Needs you/)).toBeDefined()
+    if (mode !== 'tui' && state === 'ask') expect(screen.getByText(/wait in Needs you/)).toBeDefined()
     fireEvent.click(launchButton())
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ mode, permission_prompts: state, client: 'dashboard' })))
   })

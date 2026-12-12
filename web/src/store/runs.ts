@@ -232,10 +232,6 @@ function merged(run: Run, current: RunRecord | undefined): RunRecord {
   // event can be told only by a status change since; until then the event stands.
   if (current?.accountSeq !== undefined && run.status_seq <= current.accountSeq) {
     for (const field of accountFields) Object.assign(next, { [field]: current[field] })
-    // The implicit default depends on the account. Keep accepting choices read on the new account.
-    if (run.account_member_id !== current.account_member_id || run.account_login !== current.account_login) {
-      Object.assign(next, autoAllowFields(current))
-    }
   }
   return next
 }

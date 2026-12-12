@@ -118,12 +118,13 @@ describe('saved launch defaults settings', () => {
     await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'))
   })
 
-  it('distinguishes the default from an explicit allow that covers shared accounts', async () => {
+  it('defaults to allow on shared accounts and offers to include existing sessions and custom commands', async () => {
     const info = { ...serverInfo, features: ['auto-allow', 'permission-prompt-defaults'] }
     const client = show(['*'], { ...saved, permission_prompts: { state: 'allow', sessions: 1 } }, info)
     const toggle = await screen.findByRole('switch', { name: 'Always allow tool requests' })
     expect(toggle.getAttribute('aria-checked')).toBe('true')
-    expect(screen.getByText(/^On by default.*Shared accounts/)).toBeDefined()
+    expect(screen.getByText(/^On by default.*new Enhanced sessions on your own and shared accounts/)).toBeDefined()
+    expect(screen.getByText(/also covers custom commands and 1 running session.*clears your Ask choices/)).toBeDefined()
     const explicit = { state: 'allow' as const, set_at: '2026-11-28T10:00:00Z', sessions: 1 }
     vi.mocked(client.permissionPromptsSet).mockResolvedValue(explicit)
     vi.mocked(client.launchDefaultsGet).mockResolvedValue({ ...saved, permission_prompts: explicit })
@@ -135,7 +136,7 @@ describe('saved launch defaults settings', () => {
     await userEvent.click(toggle)
     expect(client.permissionPromptsSet).toHaveBeenCalledWith('ask', 'allow')
     await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'))
-    expect(screen.getByText(/Off.*keep their permission bypass.*wait for you/)).toBeDefined()
+    expect(screen.getByText(/Off.*keep their permission bypass.*wait in Needs you/)).toBeDefined()
   })
 
   it('shows no Always allow setting on a server without auto-allow', async () => {

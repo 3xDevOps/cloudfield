@@ -684,8 +684,6 @@ export async function applyEvent(
     case 'run.account': {
       const p = ev.payload as RunAccountPayload
       store.getState().applyRunAccount(ev.run_id, p)
-      const run = store.getState().runs[ev.run_id]
-      if (run && autoAllowLive(run) && !(await readAutoAllow(store, client, ev.run_id, signal))) return false
       break
     }
     case 'run.archived': {
@@ -1048,7 +1046,7 @@ export function connect(store: RootStore, client: Api = api): () => void {
   }
 
   // Only the ACP stream reports the agent's opening mode and later changes.
-  // Order these reads with run.account and Always allow notes on the event stream.
+  // Order these reads with Always allow notes on the event stream.
   const stopModes = store.subscribe((state, previous) => {
     if (state.acpSessions === previous.acpSessions || !state.info?.features?.includes(permissionPromptDefaultsFeature)) return
     for (const id in state.acpSessions) {

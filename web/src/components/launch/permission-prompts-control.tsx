@@ -17,17 +17,15 @@ function promptDetail(agent: AgentInfo | undefined, mode: LaunchMode, choice: St
     : agent.name === 'pi'
       ? 'Pi has no built-in permission prompts.'
       : 'The agent keeps its permission bypass, even with Ask me.'
+  if (mode === 'tui') return `${native} This choice only applies if you switch to Enhanced.`
+  const ask = 'Tool requests sent to Cloudfield wait in Needs you.'
   if (mode === 'headless') {
-    const acp = choice === 'ask' ? 'Adapter requests wait in Needs you.' : 'Cloudfield allows eligible adapter requests once each.'
+    const acp = choice === 'ask' ? ask : 'Cloudfield allows eligible adapter requests once each.'
     return `${native} ${acp} This choice has no effect without an adapter.`
   }
-  if (mode !== 'acp') return `${native} This choice only applies if you switch to Enhanced.`
-  if (choice === 'ask') return `${native} Tool requests sent to Cloudfield wait for your answer.`
+  if (choice === 'ask') return `${native} ${ask}`
   if (!choice && agent?.source !== 'shipped') return `${native} Choose Always allow to let Cloudfield answer eligible tool requests.`
-  const scope = choice === 'allow'
-    ? 'Cloudfield chooses Allow once for eligible tool requests on any account, including shared accounts.'
-    : 'Cloudfield chooses Allow once for eligible tool requests on your account. Shared accounts, including fallbacks, still ask.'
-  return `${native} ${scope} ${stillAsked}`
+  return `${native} Cloudfield chooses Allow once for eligible tool requests on your own and shared accounts, even after fallback. ${stillAsked}`
 }
 
 export function PermissionPromptsControl({ value, setting, mode, agent, defaults, onChange, disabled }: {

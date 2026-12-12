@@ -56,14 +56,13 @@ function AlwaysAllowRow({ client, result }: { client: Api; result: LaunchDefault
       labelFor="settings-always-allow"
       help={defaults ? (
         <>
-          {on ? status : 'Off'}. Built-in agents keep their permission bypass either way.{' '}
+          {on ? status : 'Off'}. Built-in agents keep their permission bypass.{' '}
+          {on
+            ? 'Cloudfield allows eligible tool requests in new Enhanced sessions on your own and shared accounts. Background adapters allow each eligible request once. '
+            : 'Tool requests sent to Cloudfield wait in Needs you. '}
           {implicit
-            ? 'Cloudfield allows eligible Enhanced tool requests on your account. Shared accounts, including fallbacks, still ask. '
-            : on
-              ? 'Cloudfield allows eligible Enhanced tool requests on all accounts. '
-              : 'Tool requests sent to Cloudfield wait for you. '}
-          {on && 'Background adapters allow eligible requests once on any account. '}
-          {on && !implicit ? `This covers ${sessions}. ` : `Allowing in all sessions would cover ${sessions}. `}
+            ? `Allow in all my sessions also covers custom commands and ${sessions}. It clears your Ask choices on running top-level sessions. `
+            : on ? `This covers ${sessions}. ` : `Turning it on would cover ${sessions}. `}
           In running sessions, changes affect only future Enhanced requests. {stillAsked}
         </>
       ) : on
