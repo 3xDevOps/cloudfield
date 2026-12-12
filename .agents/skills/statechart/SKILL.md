@@ -20,7 +20,7 @@ Work in a scratch folder outside the repo, write a TLA+ spec and its config, and
 <skill dir>/scripts/statechart SPEC.tla [--config FILE] [--view FILE] [--out DIR]
 ```
 
-The first TLA+ run installs TLC and Java with mise and needs network access. `--tactics` applies only to `.lean` files and exits 2 on `.tla` inputs.
+The first TLA+ run installs TLC and Java with mise and needs network access. Without mise, set `TLA2TOOLS` to the path of `tla2tools.jar` and `JAVA` to a Java 11 or later binary. In a Cloudfield session the install fails with `failed to sync dir: ~/.local/share/mise/installs: Operation not supported (os error 95)`, because the home is a shared mount: set `MISE_DATA_DIR` to a folder on the session's own disk, such as one under `/tmp`. `--tactics` applies only to `.lean` files and exits 2 on `.tla` inputs.
 
 ### Lean 4 proofs
 
