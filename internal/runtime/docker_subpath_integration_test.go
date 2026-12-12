@@ -781,7 +781,7 @@ func TestNamedCodexDockerHomes(t *testing.T) {
 		writeTree(t, base, map[string]string{marker: filepath.Base(base)})
 	}
 	launch := func(base string) ID {
-		spec := subpathSpec("codex", h.home(), Mount{HostPath: base, Subpath: ".codex", ContainerPath: target})
+		spec := subpathSpec("codex", h.home(), Mount{HostPath: base, Subpath: ".codex", ContainerPath: target, Kind: MountCodexLogin})
 		spec.Env = map[string]string{"HOME": "/root", "CODEX_HOME": target}
 		id := createContainer(t, d, spec)
 		if err := d.Start(ctx, id); err != nil {

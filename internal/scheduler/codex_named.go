@@ -169,29 +169,48 @@ func (s *Scheduler) checkCodexPlan(run *domain.Run, env map[string]string, purpo
 }
 
 func (s *Scheduler) checkCodexSelection(ctx context.Context, member domain.MemberID, account domain.Account, workspace domain.WorkspaceID, permission domain.Permission, except domain.RunID) error {
-	if err := s.checkCodexSource(ctx, member, account, workspace, permission); err != nil {
+	if err := s.checkCodexSource(ctx, member, account, permission); err != nil {
+		return err
+	}
+	if err := s.checkCodexWorkspace(ctx, workspace, account.Login); err != nil {
 		return err
 	}
 	return s.codexAvailable(ctx, account, except)
 }
 
-func (s *Scheduler) checkCodexSource(ctx context.Context, member domain.MemberID, account domain.Account, workspace domain.WorkspaceID, permission domain.Permission) error {
-	if member != account.Member || permission != "" && permission != domain.PermissionDefault && permission != domain.PermissionRoot {
-		return errors.New("a named Codex login requires its owner's Default or Root session")
-	}
-	if err := s.checkAddedLogin(ctx, member, account, "codex", false); err != nil {
-		return err
-	}
+// Changes to workspace variables apply when building the next container.
+// A surviving container is checked against its own environment and mount.
+func (s *Scheduler) checkCodexWorkspace(ctx context.Context, workspace domain.WorkspaceID, login domain.LoginID) error {
 	profile, _ := harness.Lookup("codex")
 	env, err := s.workspaceVariables(ctx, workspace, profile)
 	if err != nil {
 		return err
 	}
 	if conflict := codexConflict(env); conflict != "" {
-		return EnvironmentPays(account.Login, conflict)
+		return EnvironmentPays(login, conflict)
 	}
-	_, err = s.cfg.Logins.CodexConfig(account)
+	return nil
+}
+
+func (s *Scheduler) checkCodexSource(ctx context.Context, member domain.MemberID, account domain.Account, permission domain.Permission) error {
+	if member != account.Member || permission != "" && permission != domain.PermissionDefault && permission != domain.PermissionRoot {
+		return errors.New("a named Codex login requires its owner's Default or Root session")
+	}
+	if err := s.checkAddedLogin(ctx, member, account, "codex", false); err != nil {
+		return err
+	}
+	_, err := s.cfg.Logins.CodexConfig(account)
 	return err
+}
+
+func (s *Scheduler) checkCodexReuse(ctx context.Context, run *domain.Run) error {
+	if run.MemberID != run.HomeMember() {
+		return errors.New("a named Codex login requires its owner's home")
+	}
+	if err := s.checkCodexSource(ctx, run.MemberID, run.Account(), run.Permission); err != nil {
+		return err
+	}
+	return s.codexAvailable(ctx, run.Account(), run.ID)
 }
 
 // Codex locks the commit of refreshed tokens, not their redemption.
@@ -218,7 +237,7 @@ func (s *Scheduler) checkMountedCodex(ctx context.Context, run *domain.Run, cid 
 	if run.MemberID != run.HomeMember() || home == "" {
 		return errors.New("a named Codex login requires its owner's home")
 	}
-	if err := s.checkCodexSource(ctx, run.MemberID, run.Account(), run.WorkspaceID, run.Permission); err != nil {
+	if err := s.checkCodexSource(ctx, run.MemberID, run.Account(), run.Permission); err != nil {
 		return err
 	}
 	dir, err := s.cfg.Logins.Path(run.AccountMember(), "codex", run.AccountLogin)

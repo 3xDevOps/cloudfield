@@ -75,7 +75,7 @@ func (s *Scheduler) ResumeSession(ctx context.Context, run domain.RunID, actor d
 		return s.freshen(ctx, old), nil
 	}
 	if old.Harness == "codex" && old.AccountLogin.Added() {
-		if err = s.checkCodexSelection(ctx, old.MemberID, old.Account(), old.WorkspaceID, old.Permission, old.ID); err != nil {
+		if err = s.checkCodexReuse(ctx, old); err != nil {
 			return nil, err
 		}
 	}
@@ -117,6 +117,11 @@ func (s *Scheduler) ResumeSession(ctx context.Context, run domain.RunID, actor d
 		reopened, keptErr := s.resumeKept(ctx, old, entry, actor, opts.Detach)
 		if !errors.Is(keptErr, errSandboxMissing) {
 			return reopened, keptErr
+		}
+	}
+	if old.Harness == "codex" && old.AccountLogin.Added() {
+		if err = s.checkCodexWorkspace(ctx, old.WorkspaceID, old.AccountLogin); err != nil {
+			return nil, err
 		}
 	}
 	return s.resumeFresh(ctx, run, actor, login, opts.Detach)

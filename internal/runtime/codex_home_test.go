@@ -24,13 +24,15 @@ func TestNamedCodexHomeProbe(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, target, home, tools string
+		extraEnv                  []string
 		wantErr                   bool
 	}{
-		{"rename and lock", dir, dir, "/usr/bin:/bin", false},
-		{"wrong environment", dir, t.TempDir(), "/usr/bin:/bin", true},
-		{"missing mount", t.TempDir(), "", "/usr/bin:/bin", true},
-		{"no flock", dir, dir, t.TempDir(), true},
-		{"no rename", dir, dir, noRename, true},
+		{"rename and lock", dir, dir, "/usr/bin:/bin", nil, false},
+		{"conflicting runtime variable", dir, dir, "/usr/bin:/bin", []string{"OPENAI_API_KEY=conflict"}, true},
+		{"wrong environment", dir, t.TempDir(), "/usr/bin:/bin", nil, true},
+		{"missing mount", t.TempDir(), "", "/usr/bin:/bin", nil, true},
+		{"no flock", dir, dir, t.TempDir(), nil, true},
+		{"no rename", dir, dir, noRename, nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.home == "" {
@@ -39,7 +41,7 @@ func TestNamedCodexHomeProbe(t *testing.T) {
 			err := probeCodexHome(dir, tc.target, func(argv []string) error {
 				cmd := exec.CommandContext(t.Context(), argv[0], argv[1:]...)
 				cmd.Dir = dir
-				cmd.Env = []string{"PATH=" + tc.tools, "CODEX_HOME=" + tc.home}
+				cmd.Env = append([]string{"PATH=" + tc.tools, "CODEX_HOME=" + tc.home}, tc.extraEnv...)
 				return cmd.Run()
 			})
 			if (err != nil) != tc.wantErr {

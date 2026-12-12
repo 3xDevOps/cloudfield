@@ -856,7 +856,7 @@ func (s *Scheduler) thaw(ctx context.Context, entry *supervised, actor domain.Me
 		if selected, err = s.cfg.Store.GetRun(ctx, run); err != nil {
 			return err
 		}
-		if err = s.checkCodexSelection(ctx, selected.MemberID, selected.Account(), workspace, selected.Permission, run); err != nil {
+		if err = s.checkCodexReuse(ctx, selected); err != nil {
 			return err
 		}
 	}

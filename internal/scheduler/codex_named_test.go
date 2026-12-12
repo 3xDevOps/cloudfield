@@ -55,7 +55,7 @@ func (r *namedTestRuntime) CheckCodexHome(_ context.Context, id runtime.ID, base
 		return err
 	}
 	for _, m := range c.spec.Mounts {
-		if m.HostPath == base && m.Subpath == ".codex" && m.ContainerPath == target && !m.ReadOnly && c.spec.Env["CODEX_HOME"] == target {
+		if m.Kind == runtime.MountCodexLogin && m.HostPath == base && m.Subpath == ".codex" && m.ContainerPath == target && !m.ReadOnly && c.spec.Env["CODEX_HOME"] == target {
 			return nil
 		}
 	}
@@ -206,7 +206,11 @@ func TestNamedCodexStandard(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitAwake(t, e.sched, first.ID)
+	survivor := e.rt.byName(string(runs[1].ID))
 	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.SetWorkspaceEnvironment(ctx, e.ws.ID, domain.WorkspaceEnvironment{Variables: map[string]string{"OPENAI_API_KEY": "future"}}); err != nil {
 		t.Fatal(err)
 	}
 	rt.mu.Lock()
@@ -214,7 +218,18 @@ func TestNamedCodexStandard(t *testing.T) {
 	rt.mu.Unlock()
 	s2 := e.newScheduler(t, e.cfg.Runtime, newFakePTY())
 	startScheduler(t, s2)
+	select {
+	case <-s2.RecoveryReady():
+	case <-time.After(10 * time.Second):
+		t.Fatal("restart timed out")
+	}
+	if e.rt.byName(string(runs[1].ID)) != survivor {
+		t.Fatal("future environment change lost the running container")
+	}
 	rt.bridge(t, prior+2)
+	if _, buildErr := s2.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.member.ID, "new", "codex", domain.LaunchTUI, domain.LaunchOptions{AccountLogin: runs[1].AccountLogin}); buildErr == nil || !strings.Contains(buildErr.Error(), "OPENAI_API_KEY") {
+		t.Fatalf("new launch on conflicting workspace: %v", buildErr)
+	}
 	for _, run := range runs {
 		stored, err := e.db.GetRun(ctx, run.ID)
 		if err != nil || stored.Account() != run.Account() {
@@ -277,7 +292,10 @@ func TestNamedCodexAdapters(t *testing.T) {
 		adapter bool
 	}{{"enhanced", domain.LaunchACP, true}, {"background-acp", domain.LaunchHeadless, true}, {"background-exec", domain.LaunchHeadless, false}} {
 		t.Run(tc.name, func(t *testing.T) {
-			e, _ := newACPEnv(t, namedTestConfig(t))
+			e, _ := newACPEnv(t, namedTestConfig(t), func(cfg *Config) {
+				cfg.RunSleepAfter = time.Nanosecond
+				cfg.sleepAnyAgent = true
+			})
 			namedReady(t, e)
 			home, err := e.cfg.Homes.Path(e.member.ID)
 			if err != nil {
@@ -308,6 +326,16 @@ func TestNamedCodexAdapters(t *testing.T) {
 			}
 			if run.ACP != tc.adapter || c.spec.Env["CODEX_HOME"] != filepath.Join(c.spec.Env["HOME"], ".codex") || !strings.Contains(hostPathAt(t, c.spec, ".codex"), string(login.ID)) {
 				t.Fatalf("wrong launch, ACP=%v", run.ACP)
+			}
+			if tc.mode == domain.LaunchACP {
+				waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+				e.sleepRun(t, run.ID)
+				if err = e.db.SetWorkspaceEnvironment(t.Context(), e.ws.ID, domain.WorkspaceEnvironment{Variables: map[string]string{"OPENAI_API_KEY": "future"}}); err != nil {
+					t.Fatal(err)
+				}
+				if err = e.sched.WakeRun(t.Context(), run.ID, e.member.ID); err != nil || e.rt.byName(string(run.ID)) != c {
+					t.Fatalf("future environment change blocked waking the same container: %v", err)
+				}
 			}
 		})
 	}

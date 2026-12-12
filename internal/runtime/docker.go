@@ -339,7 +339,7 @@ func (d *Docker) containerConfig(spec Spec, containerRuntime string) (*container
 		sentinel := newSetupSentinel()
 		cfg.Entrypoint = gateEntrypoint(sentinel)
 		for _, m := range spec.Mounts {
-			if m.Subpath == ".codex" {
+			if m.Kind == MountCodexLogin {
 				cfg.Labels[labelCodexLogin] = m.HostPath
 				// /dev/shm starts empty on every start, unlike the setup sentinel.
 				cfg.Entrypoint = gateEntrypoint("/dev/shm/" + filepath.Base(sentinel))

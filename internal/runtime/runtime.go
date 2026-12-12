@@ -238,8 +238,7 @@ type Mount struct {
 	// overlay whose writes land in Overlay/upper, so they never reach
 	// HostPath. Overlay is a directory the caller owns and removes.
 	Overlay string
-	// Kind tells the VM runtime, which keeps a session on disks of its own,
-	// what the mount holds; Docker binds every kind alike.
+	// Kind identifies mounts that need special handling by a runtime.
 	Kind MountKind `json:",omitempty"`
 	// Port, for a directory holding one socket, is where programs in a
 	// session VM also reach that socket: 127.0.0.1:Port. Docker ignores it.
@@ -250,6 +249,8 @@ type Mount struct {
 type MountKind string
 
 const (
+	// MountCodexLogin requires a verified private directory on every start.
+	MountCodexLogin MountKind = "codex-login"
 	// MountScratch is space only this container uses, such as /tmp.
 	MountScratch MountKind = "scratch"
 	// MountCache is a pool of tool caches the member's containers share;
@@ -462,6 +463,9 @@ func (s Spec) Validate() error {
 		}
 		if !path.IsAbs(m.ContainerPath) {
 			errs = append(errs, fmt.Errorf("mount %d container path %q must be absolute", i, m.ContainerPath))
+		}
+		if m.Kind == MountCodexLogin && (m.ReadOnly || m.Subpath != ".codex" || m.ContainerPath != s.Env["CODEX_HOME"] || m.ContainerPath != path.Join(s.Env["HOME"], ".codex")) {
+			errs = append(errs, fmt.Errorf("mount %d must be a writable named Codex home", i))
 		}
 		if m.Subpath != "" {
 			if err := validateSubpath(m.Subpath); err != nil {
