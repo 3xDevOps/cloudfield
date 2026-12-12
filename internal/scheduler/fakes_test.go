@@ -470,6 +470,10 @@ func (r *fakeRuntime) attachForExec(ctx context.Context, id runtime.ID, _ []stri
 }
 
 func (r *fakeRuntime) Exec(ctx context.Context, id runtime.ID, argv []string, workDir string) (int, string, string, error) {
+	// As a container's exec, which a cancelled context stops.
+	if err := ctx.Err(); err != nil {
+		return 0, "", "", err
+	}
 	r.mu.Lock()
 	r.execRunCalls = append(r.execRunCalls, fakeExecCall{id: id, argv: slices.Clone(argv), workDir: workDir})
 	handler := r.execHandler
@@ -861,7 +865,9 @@ type fakeGit struct {
 	// PublishRunBranch.
 	commitFail  error
 	publishHook func(run domain.RunID)
-	// renamed runs as RenameRunBranch returns a name it moved.
+	// moved runs once RenameRunBranch has moved the repository's branch,
+	// before the checkout's; renamed runs as it returns a name it moved.
+	moved func()
 	renamed func()
 	// vm makes every checkout a session VM's.
 	vm bool
@@ -944,7 +950,11 @@ func (g *fakeGit) RenameRunBranch(_ context.Context, run domain.RunID, prefix, n
 	g.mu.Lock()
 	old := g.branches[run]
 	g.branches[run] = renamed
+	moved := g.moved
 	g.mu.Unlock()
+	if moved != nil {
+		moved()
+	}
 	if inCheckout != nil {
 		if err := inCheckout(old, renamed); err != nil {
 			return renamed, err
