@@ -175,7 +175,7 @@ func printWorkspaceSettings(ws protocol.Workspace) {
 	switch {
 	case ws.BranchPrefix == nil:
 	case *ws.BranchPrefix == "":
-		fmt.Println("branch prefix   none (new sessions' branches are named at the top level)")
+		fmt.Println("branch prefix   none (new sessions' branches are named <name>, with no prefix)")
 	default:
 		fmt.Printf("branch prefix   %s (new sessions' branches are named %s<name>)\n", *ws.BranchPrefix, *ws.BranchPrefix)
 	}

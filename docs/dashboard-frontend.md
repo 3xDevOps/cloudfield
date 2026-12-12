@@ -9925,8 +9925,9 @@ budget with **Set budget…** (`budget.set`) and who may message others'
 sessions with **Change…** (`workspace.settings`), whose dialog also has a
 **Questions** switch, shown only when the workspace carries `questions` and
 sent only when changed, and a **Session branch prefix** field with an example
-name, shown only when it carries `branch_prefix`, sent only when changed, and
-showing the server's refusal where the dialog shows save errors; and, where the server offers
+name, shown only when it carries `branch_prefix`, sent only when changed; a
+refusal that names the session branch prefix shows under the field, which is
+marked invalid and focused; and, where the server offers
 `workspace.child_limits`, the subsession limit ("8 subsessions busy at once per parent session"). The
 admin's **Change…** dialog edits it as **Busy at once**, saving with
 `workspace.child_limits`. Last, for the workspace's admin, **Danger zone**

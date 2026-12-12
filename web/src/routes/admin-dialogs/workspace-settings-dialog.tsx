@@ -1,6 +1,6 @@
 // steer_others mirrors protocol.WorkspaceSettingsParams: "" is the permissive default.
 
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { message } from '@/lib/format'
 import { Button } from '@/components/ui/button'
@@ -61,6 +61,14 @@ export function WorkspaceSettingsDialog({
   const [savedLimits, setSavedLimits] = useState<ChildLimits | null>(null)
   const [limits, setLimits] = useState<Record<keyof ChildLimits, string> | null>(null)
   const [limitsError, setLimitsError] = useState<string | null>(null)
+  const prefixField = useRef<HTMLInputElement>(null)
+  const prefixError = error?.includes('session branch prefix') ? error : null
+
+  useEffect(() => {
+    if (!prefixError) return
+    prefixField.current?.scrollIntoView({ block: 'nearest' })
+    prefixField.current?.focus()
+  }, [prefixError])
 
   useEffect(() => {
     if (!limitsOffered) return
@@ -125,21 +133,27 @@ export function WorkspaceSettingsDialog({
             <div className="min-w-0 space-y-1 text-ui">
               <Label htmlFor="workspace-branch-prefix">Session branch prefix</Label>
               <Input
+                ref={prefixField}
                 id="workspace-branch-prefix"
-                className="font-code"
+                className="font-code placeholder:font-sans aria-[invalid=true]:focus-visible:outline-state-failed"
                 value={branchPrefix}
+                placeholder="No prefix"
                 autoCapitalize="none"
                 autoComplete="off"
                 autoCorrect="off"
                 spellCheck={false}
-                aria-describedby="workspace-branch-prefix-example workspace-branch-prefix-help"
+                aria-invalid={prefixError ? true : undefined}
+                aria-describedby={`${prefixError ? 'workspace-branch-prefix-error ' : ''}workspace-branch-prefix-example workspace-branch-prefix-help`}
                 onChange={(event) => setBranchPrefix(event.target.value)}
               />
-              <p id="workspace-branch-prefix-example" className="break-all text-ui-sm text-muted">
-                New branches are named like <code className="font-code text-text">{branchPrefix}fix-login-redirect</code>.
+              {prefixError && <p id="workspace-branch-prefix-error" role="alert" className="text-ui-sm text-state-failed">{prefixError}</p>}
+              <p id="workspace-branch-prefix-example" className="text-ui-sm text-muted">
+                {branchPrefix === '' || /[/-]$/.test(branchPrefix)
+                  ? <>New branches are named like<code className="block font-code text-text">{`${branchPrefix}fix-login-redirect`.split(/(?<=[/-])/).map((part, i) => <Fragment key={i}>{i > 0 && <wbr />}{part}</Fragment>)}</code></>
+                  : <>Add <code className="font-code">/</code> or <code className="font-code">-</code> at the end, for example <code className="font-code">team/</code>.</>}
               </p>
               <p id="workspace-branch-prefix-help" className="text-ui-sm text-muted">
-                Starts the branch names Cloudfield gives new sessions. It ends in <code className="font-code">/</code> or <code className="font-code">-</code>; empty means no prefix. Sessions already named keep their names.
+                Put in front of each new session&apos;s branch name. Must end in <code className="font-code">/</code> or <code className="font-code">-</code>. Leave empty for no prefix. Sessions that already have a branch keep it.
               </p>
             </div>
           )}
@@ -203,7 +217,7 @@ export function WorkspaceSettingsDialog({
               ))}
             </fieldset>
           )}
-          {error && (
+          {error && !prefixError && (
             <p role="alert" className="text-ui-sm text-state-failed">
               {error}
             </p>

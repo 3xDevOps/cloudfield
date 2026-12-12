@@ -79,7 +79,7 @@ func TestWorkspaceSettingsBranchPrefix(t *testing.T) {
 		arg, line string
 	}{
 		{"team/", "branch prefix   team/ (new sessions' branches are named team/<name>)"},
-		{"", "branch prefix   none (new sessions' branches are named at the top level)"},
+		{"", "branch prefix   none (new sessions' branches are named <name>, with no prefix)"},
 	} {
 		current := protocol.Workspace{ID: "ws-1", Name: "app", BranchPrefix: prefix("cloudfield/")}
 		set := current

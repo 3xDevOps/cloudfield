@@ -94,7 +94,7 @@ export function WorkspaceView({ params, client = api }: RouteProps & { client?: 
             <SettingsSection title="Session branch prefix" heading="h2">
               <SettingRow
                 label={workspace.branch_prefix ? <Code>{workspace.branch_prefix}</Code> : 'No prefix'}
-                help={<>New sessions&apos; branches are named {workspace.branch_prefix ? <Code>{workspace.branch_prefix}&lt;name&gt;</Code> : 'at the top level'}. Sessions already named keep their names.</>}
+                help={<>New sessions&apos; branches are named {workspace.branch_prefix ? <Code>{workspace.branch_prefix}&lt;name&gt;</Code> : <><Code>&lt;name&gt;</Code>, with no prefix</>}. Sessions that already have a branch keep it.</>}
                 control={isAdmin && caps.hasMethod('workspace.settings') && (
                   <Button size="sm" variant="secondary" onClick={() => setDialog('settings')}>Change…</Button>
                 )}

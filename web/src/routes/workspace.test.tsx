@@ -56,7 +56,7 @@ describe('repository page', () => {
     const { unmount } = render(<WorkspaceView params={{ workspaceId: workspace.id }} client={fakeApi()} />)
     let section = within(screen.getByRole('region', { name: 'Session branch prefix' }))
     expect(section.getByText('team/')).toBeDefined()
-    expect(section.getByText((_, el) => el?.tagName === 'DIV' && el.textContent === "New sessions' branches are named team/<name>. Sessions already named keep their names.")).toBeDefined()
+    expect(section.getByText((_, el) => el?.tagName === 'DIV' && el.textContent === "New sessions' branches are named team/<name>. Sessions that already have a branch keep it.")).toBeDefined()
     expect(section.getByRole('button', { name: 'Change…' })).toBeDefined()
     unmount()
 
@@ -64,7 +64,7 @@ describe('repository page', () => {
     const second = render(<WorkspaceView params={{ workspaceId: workspace.id }} client={fakeApi()} />)
     section = within(screen.getByRole('region', { name: 'Session branch prefix' }))
     expect(section.getByText('No prefix')).toBeDefined()
-    expect(section.getByText(/named at the top level\./)).toBeDefined()
+    expect(section.getByText((_, el) => el?.tagName === 'DIV' && el.textContent === "New sessions' branches are named <name>, with no prefix. Sessions that already have a branch keep it.")).toBeDefined()
     expect(section.queryByRole('button', { name: 'Change…' })).toBeNull()
     second.unmount()
 

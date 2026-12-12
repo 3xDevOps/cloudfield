@@ -152,8 +152,13 @@ describe('workspace settings branch prefix', () => {
     fireEvent.change(field, { target: { value: 'team/' } })
     expect(dialog.getByText('team/fix-login-redirect')).toBeDefined()
     expect(
-      dialog.getByText((_, el) => el?.id === 'workspace-branch-prefix-help' && el.textContent === 'Starts the branch names Cloudfield gives new sessions. It ends in / or -; empty means no prefix. Sessions already named keep their names.'),
+      dialog.getByText((_, el) => el?.id === 'workspace-branch-prefix-help' && el.textContent === "Put in front of each new session's branch name. Must end in / or -. Leave empty for no prefix. Sessions that already have a branch keep it."),
     ).toBeDefined()
+    fireEvent.change(field, { target: { value: 'team' } })
+    expect(dialog.getByText((_, el) => el?.id === 'workspace-branch-prefix-example' && el.textContent === 'Add / or - at the end, for example team/.')).toBeDefined()
+    fireEvent.change(field, { target: { value: '' } })
+    expect(field.placeholder).toBe('No prefix')
+    expect(dialog.getByText('fix-login-redirect')).toBeDefined()
   })
 
   it.each(['team/', ''])('sends branch_prefix %j alone', async (value) => {
@@ -165,17 +170,35 @@ describe('workspace settings branch prefix', () => {
     expect(client.workspaceSettings).toHaveBeenCalledWith({ workspace_id: workspace.id, branch_prefix: value })
   })
 
-  it('shows the server refusal and stays open', async () => {
-    const refusal = 'invalid session branch prefix "team": it must end in / or -'
+  it('shows a prefix refusal at the field, focused and marked invalid, and stays open', async () => {
+    const refusal = 'workspace.settings: invalid session branch prefix "team": it must end in / or -'
     const onClose = vi.fn()
     const client = fakeApi({ workspaceSettings: vi.fn(async () => { throw new Error(refusal) }) })
     useStore.setState({ workspaces: { [withPrefix.id]: withPrefix }, activeWorkspace: withPrefix.id })
     render(<WorkspaceSettingsDialog workspaceID={withPrefix.id} client={client} onClose={onClose} />)
     const dialog = within(await screen.findByRole('dialog'))
-    fireEvent.change(dialog.getByLabelText('Session branch prefix'), { target: { value: 'team' } })
+    const field = dialog.getByLabelText('Session branch prefix')
+    fireEvent.change(field, { target: { value: 'team' } })
     fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
-    expect((await dialog.findByRole('alert')).textContent).toBe(refusal)
+    const alert = await dialog.findByRole('alert')
+    expect(alert.textContent).toBe(refusal)
+    expect(alert.id).toBe('workspace-branch-prefix-error')
+    expect(field.getAttribute('aria-invalid')).toBe('true')
+    expect(field.getAttribute('aria-describedby')).toContain('workspace-branch-prefix-error')
+    expect(document.activeElement).toBe(field)
     expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('keeps an error about another setting at the bottom', async () => {
+    const refusal = 'workspace.settings: permission denied'
+    const client = fakeApi({ workspaceSettings: vi.fn(async () => { throw new Error(refusal) }) })
+    const dialog = await open(client)
+    await pickOption(dialog.getByLabelText(/Who may message/), 'admins only')
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    const alert = await dialog.findByRole('alert')
+    expect(alert.textContent).toBe(refusal)
+    expect(alert.id).toBe('')
+    expect(dialog.getByLabelText('Session branch prefix').getAttribute('aria-invalid')).toBeNull()
   })
 
   it('has no field when the server sends no prefix', async () => {
