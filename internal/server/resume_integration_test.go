@@ -19,16 +19,18 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-// An ended Enhanced session on real Docker and real git, on a server that
-// keeps no sandbox, resumes three times. With its checkout still on disk it
-// is reused as it was, ignored file included, and the restore asks the
-// agent for the recorded conversation. Once the checkout is gone and a
-// person pushed to the branch, a start whose setup script fails leaves the
-// session open with no sandbox and the script's error, a message sent then
-// is held, and the next resume builds a new checkout at the branch's tip,
-// over the same fork point, whose agent takes the held message. The name
-// stays short: t.TempDir holds it, and the data directory under it holds
-// unix sockets, whose paths are capped at 107 bytes.
+// An ended Enhanced session on real Docker and real git resumes three
+// times. A stash in its checkout, which no commit carries, keeps the
+// checkout at its end and lists it as kept; the resume reuses it as it was,
+// ignored file included, and the restore asks the agent for the recorded
+// conversation. Once the stash is popped, the next end commits what it held
+// and removes the checkout. After a person pushed to the branch, a start
+// whose setup script fails leaves the session open with no sandbox and the
+// script's error, a message sent then is held, and the next resume builds a
+// new checkout at the branch's tip, over the same fork point, whose agent
+// takes the held message. The name stays short: t.TempDir holds it, and the
+// data directory under it holds unix sockets, whose paths are capped at 107
+// bytes.
 func TestIntegrationResumeInANewSandbox(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 	defer cancel()
@@ -78,10 +80,14 @@ func TestIntegrationResumeInANewSandbox(t *testing.T) {
 			t.Fatalf("run.resume answered %s, want the session open and needing attention", resumed.Run.Status)
 		}
 	}
-	closeRun := func(id string) {
+	closeRun := func(id string) protocol.Run {
 		t.Helper()
 		call(protocol.MethodRunClose, protocol.RunCloseParams{RunID: id, Outcome: string(domain.RunMerged)}, nil)
+		ended := waitRun(id, "end", func(r protocol.Run) bool {
+			return r.Status == string(domain.RunMerged) && r.Sandbox != nil && r.Sandbox.State == protocol.SandboxNone
+		})
 		waitDestroyed(ctx, t, env.srv, domain.RunID(id))
+		return ended
 	}
 	setup := func(script string) {
 		t.Helper()
@@ -100,12 +106,21 @@ func TestIntegrationResumeInANewSandbox(t *testing.T) {
 		t.Fatalf("the session's recorded conversation: %+v, %v", row, err)
 	}
 	recorded, branch, fork := row.HarnessSessionID, row.Branch, row.BaseCommit
-	closeRun(id)
-
 	checkout := filepath.Join(env.data, "checkouts", id)
+	hostGit := func(args ...string) string {
+		t.Helper()
+		return runGit(t, checkout, nil, append([]string{"-c", "safe.directory=*", "-c", "user.name=Person", "-c", "user.email=person@localhost"}, args...)...)
+	}
+	writeFile(t, filepath.Join(checkout, "parked.txt"), "parked\n")
+	hostGit("add", "parked.txt")
+	hostGit("stash", "-q")
+	ended := closeRun(id)
+	if len(ended.PublishRefusals) != 1 || !ended.PublishRefusals[0].Kept || !strings.Contains(ended.PublishRefusals[0].Error, "a stash") {
+		t.Fatalf("the ended session lists %+v, want its checkout kept for the stash", ended.PublishRefusals)
+	}
 	kept, err := os.Stat(checkout)
 	if err != nil {
-		t.Fatalf("the ended session's checkout: %v", err)
+		t.Fatalf("the checkout kept for its stash: %v", err)
 	}
 	ada, err := env.srv.Store().GetMemberByTailnetLogin(ctx, "ada@example.com")
 	if err != nil {
@@ -127,19 +142,24 @@ func TestIntegrationResumeInANewSandbox(t *testing.T) {
 	if _, err = os.Stat(filepath.Join(checkout, "notes.log")); err != nil {
 		t.Errorf("the reused checkout lost the file git ignores: %v", err)
 	}
-	closeRun(id)
+	hostGit("stash", "pop", "-q")
+	if ended = closeRun(id); len(ended.PublishRefusals) != 0 {
+		t.Errorf("the ended session lists %+v once nothing but its branch holds its work, want nothing kept", ended.PublishRefusals)
+	}
+	if _, err = os.Stat(checkout); !os.IsNotExist(err) {
+		t.Fatalf("the checkout after an end with all its work on the branch: %v, want it removed", err)
+	}
 	if err = os.Remove(lost); err != nil {
 		t.Fatal(err)
 	}
 
-	if err = env.srv.git.RemoveRunCheckout(ctx, domain.RunID(id)); err != nil {
-		t.Fatalf("remove the ended session's checkout: %v", err)
-	}
 	person := t.TempDir()
 	gitEnv := append(os.Environ(), "GIT_SSH_COMMAND=ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes")
 	runGit(t, person, gitEnv, "clone", "-q", "--branch", branch, fmt.Sprintf("ssh://aether@%s/%s.git", env.srv.SSHAddr(), env.ws.ID), ".")
-	if work, readErr := os.ReadFile(filepath.Join(person, "work.txt")); readErr != nil || string(work) != "resume-work\n" {
-		t.Fatalf("the published branch holds work.txt %q, %v; want the session's work", work, readErr)
+	for name, want := range map[string]string{"work.txt": "resume-work\n", "parked.txt": "parked\n"} {
+		if work, readErr := os.ReadFile(filepath.Join(person, name)); readErr != nil || string(work) != want {
+			t.Fatalf("the published branch holds %s %q, %v; want the session's work", name, work, readErr)
+		}
 	}
 	writeFile(t, filepath.Join(person, "person.txt"), "resume-person\n")
 	runGit(t, person, gitEnv, "add", "person.txt")

@@ -236,6 +236,7 @@ func TestIntegrationCoordinationCLIFromShellHarnesses(t *testing.T) {
 			}
 			return closed.Run.Status == string(domain.RunMerged) && closed.Run.Sandbox != nil && closed.Run.Sandbox.State == protocol.SandboxNone
 		})
+		waitDestroyed(ctx, t, srv.srv, domain.RunID(run.ID))
 	}
 }
 

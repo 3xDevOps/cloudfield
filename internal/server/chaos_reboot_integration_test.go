@@ -4,6 +4,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"os"
@@ -139,11 +140,12 @@ func TestIntegrationChaosRebootSurvivingContainer(t *testing.T) {
 	}
 }
 
-// TestIntegrationChaosRebootRetainedTUI proves that an explicitly closed TUI
-// row keeps ownership of its checkout and paused container across a server
-// restart. Relaunch must reopen that exact retained run and container rather
-// than provision a replacement.
-func TestIntegrationChaosRebootRetainedTUI(t *testing.T) {
+// TestIntegrationChaosRebootDuringAnEnd is the server SIGKILLed while it
+// ends a TUI session. A close records the end before it stops the agent, so
+// the next server finishes that end from the step it reached: the agent's
+// work is on the session's branch, and its container, checkout and record
+// are gone.
+func TestIntegrationChaosRebootDuringAnEnd(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 	defer cancel()
 	env := newChaosEnv(ctx, t)
@@ -151,7 +153,7 @@ func TestIntegrationChaosRebootRetainedTUI(t *testing.T) {
 	ctrl, client := env.connect(t)
 	var launched protocol.RunResult
 	if err := ctrl.Call(protocol.MethodRunLaunch, protocol.RunLaunchParams{
-		WorkspaceID: string(env.ws.ID), Task: "chaos reboot retained", Harness: "fake",
+		WorkspaceID: string(env.ws.ID), Task: "chaos reboot ending", Harness: "fake",
 		Mode: string(domain.LaunchTUI),
 	}, &launched); err != nil {
 		t.Fatalf("run.launch: %v", err)
@@ -160,121 +162,82 @@ func TestIntegrationChaosRebootRetainedTUI(t *testing.T) {
 	branch := launched.Run.Branch
 	env.sweepContainer(t, runID)
 	worktree := filepath.Join(env.dataDir, "checkouts", runID)
-	worktreeInfo, err := os.Stat(worktree)
-	if err != nil {
-		t.Fatalf("stat retained checkout: %v", err)
-	}
-	containerID := env.containerID(t, runID)
+	record := filepath.Join(env.dataDir, "scheduler", runID+".json")
 
 	att := openAttach(t, client, runID)
 	waitOutput(t, att, "agent-ready")
+	if err := ctrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
+		RunID: runID, Message: "end-probe", IdempotencyKey: "reboot-ending-1",
+	}, nil); err != nil {
+		t.Fatalf("run.inject: %v", err)
+	}
+	waitOutput(t, att, "got:end-probe")
+	waitOutput(t, att, "[cloudfield] the agent exited with code 0")
 	att.close()
 
-	var closed protocol.RunResult
-	if err := ctrl.Call(protocol.MethodRunClose, protocol.RunCloseParams{
-		RunID: runID, Outcome: string(domain.RunMerged),
-	}, &closed); err != nil {
-		t.Fatalf("run.close retained TUI run: %v", err)
+	// The kill lands as soon as the end is on disk, while the end still
+	// stops the agent and saves the work.
+	closed := make(chan error, 1)
+	go func() {
+		closed <- ctrl.Call(protocol.MethodRunClose, protocol.RunCloseParams{RunID: runID, Outcome: string(domain.RunMerged)}, nil)
+	}()
+	for deadline := time.Now().Add(time.Minute); !endRecorded(record); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("run.close never recorded the end of %s in %s", runID, record)
+		}
 	}
-	if closed.Run.Status != string(domain.RunMerged) ||
-		closed.Run.Mode != string(domain.LaunchTUI) {
-		t.Fatalf("closed retained run = status %q mode %q, want merged TUI",
-			closed.Run.Status, closed.Run.Mode)
-	}
-
-	// The retained container is paused, but Docker still reports it as
-	// running; its identity must survive the hard server outage.
 	env.hardKill(t)
-	if !env.containerRunning(t, runID) {
-		t.Fatal("the retained run container did not survive the server's death")
-	}
-	if got := env.containerID(t, runID); got != containerID {
-		t.Fatalf("container after server death = %q, want retained %q", got, containerID)
+	<-closed
+	if !endRecorded(record) {
+		t.Fatal("the end finished before the server was killed; this scenario needs it cut off")
 	}
 	env.start(t)
 
-	ctrl, client = env.connect(t)
-	var retained protocol.RunResult
-	if err := ctrl.Call(protocol.MethodRunGet, protocol.RunIDParams{RunID: runID}, &retained); err != nil {
-		t.Fatalf("run.get retained row after reboot: %v", err)
+	ctrl, _ = env.connect(t)
+	deadline := time.Now().Add(2 * time.Minute)
+	for {
+		var got protocol.RunResult
+		if err := ctrl.Call(protocol.MethodRunGet, protocol.RunIDParams{RunID: runID}, &got); err != nil {
+			t.Fatalf("run.get after reboot: %v", err)
+		}
+		if got.Run.Status == string(domain.RunMerged) && got.Run.Sandbox != nil && got.Run.Sandbox.State == protocol.SandboxNone {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("after the reboot session %s stayed %q with sandbox %+v, want its end finished: merged with no sandbox",
+				runID, got.Run.Status, got.Run.Sandbox)
+		}
+		time.Sleep(250 * time.Millisecond)
 	}
-	if retained.Run.ID != runID || retained.Run.Branch != branch ||
-		retained.Run.Status != string(domain.RunMerged) ||
-		retained.Run.Mode != string(domain.LaunchTUI) {
-		t.Fatalf("retained row after reboot = %+v, want the same merged TUI row", retained.Run)
+	if out, err := exec.Command("docker", "inspect", "-f", "{{.Id}}", containerName(runID)).CombinedOutput(); err == nil {
+		t.Errorf("container %s of the ended session is still listed", strings.TrimSpace(string(out)))
 	}
-	if got := env.containerID(t, runID); got != containerID {
-		t.Fatalf("container after reboot = %q, want retained %q", got, containerID)
+	for name, path := range map[string]string{"checkout": worktree, "record": record} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("the ended session's %s %s: %v, want it removed", name, path, err)
+		}
 	}
-	if after, statErr := os.Stat(worktree); statErr != nil {
-		t.Fatalf("retained checkout after reboot: %v", statErr)
-	} else if !os.SameFile(worktreeInfo, after) {
-		t.Fatalf("checkout after reboot is not the retained checkout %s", worktree)
-	}
-
-	var reopened protocol.RunResult
-	if err := ctrl.Call(protocol.MethodRunRelaunch, protocol.RunIDParams{RunID: runID}, &reopened); err != nil {
-		t.Fatalf("run.relaunch retained TUI run: %v", err)
-	}
-	if reopened.Run.ID != runID || reopened.Run.Status != string(domain.RunNeedsAttention) ||
-		reopened.Run.Mode != string(domain.LaunchTUI) {
-		t.Fatalf("reopened run = %+v, want the same TUI row, open and needing attention", reopened.Run)
-	}
-	if got := env.containerID(t, runID); got != containerID {
-		t.Fatalf("container after relaunch = %q, want retained %q", got, containerID)
-	}
-	if after, statErr := os.Stat(worktree); statErr != nil {
-		t.Fatalf("retained checkout after relaunch: %v", statErr)
-	} else if !os.SameFile(worktreeInfo, after) {
-		t.Fatalf("checkout after relaunch is not the retained checkout %s", worktree)
-	}
-	att = waitAttach(t, client, runID)
-
-	if err := ctrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
-		RunID: runID, Message: "resume-probe", IdempotencyKey: "reboot-resume-2",
-	}, nil); err != nil {
-		t.Fatalf("run.inject after retained relaunch: %v", err)
-	}
-	waitOutput(t, att, "got:resume-probe")
-	// The harness exits cleanly, but the TUI supervisor keeps the container
-	// alive in its reusable login-shell loop.
-	waitOutput(t, att, "[cloudfield] the agent exited with code 0")
-	if _, err := att.stdin.Write([]byte("printf 'reboot-login-shell-ready\\n'\n")); err != nil {
-		t.Fatalf("type in the retained login shell: %v", err)
-	}
-	waitOutput(t, att, "reboot-login-shell-ready")
-	att.close()
-
-	var active protocol.RunResult
-	if err := ctrl.Call(protocol.MethodRunGet, protocol.RunIDParams{RunID: runID}, &active); err != nil {
-		t.Fatalf("run.get after retained harness exit: %v", err)
-	}
-	if domain.RunStatus(active.Run.Status).Terminal() {
-		t.Fatalf("run after the retained agent's exit = %q, want it open in the login-shell loop",
-			active.Run.Status)
-	}
-
-	var finalized protocol.RunResult
-	if err := ctrl.Call(protocol.MethodRunClose, protocol.RunCloseParams{
-		RunID: runID, Outcome: string(domain.RunMerged),
-	}, &finalized); err != nil {
-		t.Fatalf("run.close after retained relaunch: %v", err)
-	}
-	if finalized.Run.Status != string(domain.RunMerged) ||
-		finalized.Run.Mode != string(domain.LaunchTUI) {
-		t.Fatalf("finalized retained run = status %q mode %q, want merged TUI",
-			finalized.Run.Status, finalized.Run.Mode)
-	}
-	env.waitStatus(t, ctrl, runID, domain.RunMerged)
-
 	head := env.fetchBranch(t, branch)
-	if !strings.Contains(head.message, "cloudfield:") {
-		t.Errorf("run branch head message = %q, want the clean-exit \"cloudfield:\" commit", head.message)
+	if !strings.HasPrefix(head.message, "cloudfield:") {
+		t.Errorf("run branch head message = %q, want the close's \"cloudfield:\" commit", head.message)
 	}
-	if head.files["result.txt"] != "hello-from-agent\n" {
-		t.Errorf("result.txt on the published branch = %q, want the retained agent's result",
-			head.files["result.txt"])
+	if head.files["progress.txt"] != "partial work\n" || head.files["result.txt"] != "hello-from-agent\n" {
+		t.Errorf("progress.txt %q and result.txt %q on the published branch, want the agent's work",
+			head.files["progress.txt"], head.files["result.txt"])
 	}
+}
+
+// endRecorded reports whether the session record at path holds an end
+// under way.
+func endRecorded(path string) bool {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	var record struct {
+		Ending json.RawMessage `json:"ending"`
+	}
+	return json.Unmarshal(data, &record) == nil && len(record.Ending) > 0 && string(record.Ending) != "null"
 }
 
 // TestIntegrationChaosRebootLostContainer drives the other half of the
@@ -616,15 +579,6 @@ func (e *chaosEnv) containerRunning(t *testing.T, runID string) bool {
 		return false
 	}
 	return strings.TrimSpace(string(out)) == "true"
-}
-
-func (e *chaosEnv) containerID(t *testing.T, runID string) string {
-	t.Helper()
-	out, err := exec.Command("docker", "inspect", "-f", "{{.Id}}", containerName(runID)).CombinedOutput()
-	if err != nil {
-		t.Fatalf("docker inspect %s: %v (%s)", containerName(runID), err, out)
-	}
-	return strings.TrimSpace(string(out))
 }
 
 func (e *chaosEnv) removeContainer(t *testing.T, runID string) {
