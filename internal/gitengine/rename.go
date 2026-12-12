@@ -250,28 +250,55 @@ func (e *Engine) settleRename(ctx context.Context, run domain.RunID, meta runMet
 	return meta, e.writeRunMeta(run, meta)
 }
 
+// RunBranch returns the branch of session run as its identity records it,
+// first ending a rename a server stopped in.
+func (e *Engine) RunBranch(ctx context.Context, run domain.RunID) (string, error) {
+	meta, err := e.readRunMeta(run)
+	if err != nil {
+		return "", err
+	}
+	if meta.Rename == "" {
+		return meta.Branch, nil
+	}
+	repo, err := e.existingRepoPath(meta.Workspace)
+	if err != nil {
+		return "", err
+	}
+	meta, err = e.settleRename(ctx, run, meta, repo)
+	return meta.Branch, err
+}
+
 // SettleRenames ends every rename a stopped server left, before anything
 // can launch a session or push a branch: a later launch or push could
 // take the old name back, and the session would then hold another's
-// branch.
-func (e *Engine) SettleRenames(ctx context.Context) {
+// branch. It returns the branch each session's identity names after,
+// spares left out, for the store to follow.
+func (e *Engine) SettleRenames(ctx context.Context) map[domain.RunID]string {
 	paths, err := filepath.Glob(filepath.Join(e.cfg.CheckoutsDir, "*.json"))
 	if err != nil {
 		slog.Warn("gitengine: list sessions to settle their renames", "error", err)
-		return
+		return nil
 	}
+	branches := make(map[domain.RunID]string, len(paths))
 	for _, path := range paths {
 		run := domain.RunID(strings.TrimSuffix(filepath.Base(path), ".json"))
 		meta, err := e.readRunMeta(run)
-		if err != nil || meta.Rename == "" {
+		if err != nil {
 			continue
 		}
-		repo, err := e.existingRepoPath(meta.Workspace)
-		if err == nil {
-			_, err = e.settleRename(ctx, run, meta, repo)
+		if meta.Rename != "" {
+			repo, repoErr := e.existingRepoPath(meta.Workspace)
+			if repoErr == nil {
+				meta, repoErr = e.settleRename(ctx, run, meta, repo)
+			}
+			if repoErr != nil {
+				slog.Warn("gitengine: settle a stopped rename", "run", string(run), "error", repoErr)
+				continue
+			}
 		}
-		if err != nil {
-			slog.Warn("gitengine: settle a stopped rename", "run", string(run), "error", err)
+		if !meta.Spare {
+			branches[run] = meta.Branch
 		}
 	}
+	return branches
 }

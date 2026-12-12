@@ -700,6 +700,24 @@ func (d *DB) BranchFinal(ctx context.Context, id domain.RunID) (string, error) {
 	return "", nil
 }
 
+// SetRunBranches records each session's branch as branches names it, for
+// a server that stopped after a rename moved the branch and before the
+// store took the name; spares keep theirs. It returns how many changed.
+func (d *DB) SetRunBranches(ctx context.Context, branches map[domain.RunID]string) (int, error) {
+	changed := 0
+	for id, branch := range branches {
+		res, err := d.db.ExecContext(ctx,
+			`UPDATE runs SET branch = ? WHERE id = ? AND spare = 0 AND branch <> ?`, branch, id, branch)
+		if err != nil {
+			return changed, fmt.Errorf("store: set the branch of session %s: %w", id, err)
+		}
+		if n, err := res.RowsAffected(); err == nil {
+			changed += int(n)
+		}
+	}
+	return changed, nil
+}
+
 func (d *DB) SetRunCheckout(ctx context.Context, id domain.RunID, worktree, branch string) error {
 	err := notFoundOnZeroRows(d.db.ExecContext(ctx,
 		`UPDATE runs SET worktree = ?, branch = ? WHERE id = ?`, worktree, branch, id))

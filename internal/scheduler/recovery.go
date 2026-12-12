@@ -1501,6 +1501,11 @@ func (s *Scheduler) attachAndSupervise(ctx context.Context, r *domain.Run, sc si
 	s.settleSwitch(ctx, entry)
 	att, err := s.cfg.Runtime.Attach(ctx, cid)
 	if err == nil {
+		entry.branchMu.Lock()
+		if berr := s.settleBranch(ctx, entry, r); berr != nil {
+			slog.Warn("scheduler: settle the session's branch after the restart", "run", r.ID, "error", berr)
+		}
+		entry.branchMu.Unlock()
 		if werr := s.cfg.Git.StartDiffWatch(ctx, r.WorkspaceID, r.ID); werr != nil {
 			slog.Warn("scheduler: restart diff watch", "run", r.ID, "error", werr)
 		}

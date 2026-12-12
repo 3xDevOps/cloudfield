@@ -59,3 +59,34 @@ func TestBranchSourceMigrationFromV161(t *testing.T) {
 		t.Fatalf("BranchFinal after a subsession = %q, %v", why, finalErr)
 	}
 }
+
+// A server that stopped after a rename moved a session's branch brings the
+// stored name to it at start; a spare's placeholder is left alone.
+func TestSetRunBranchesFollowsTheRepository(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	if _, err := db.db.ExecContext(ctx, `
+		INSERT INTO members (id, display_name, public_key, color, role, created_at)
+			VALUES ('m1', 'Ada', ?, '#e6194b', 'admin', 1);
+		INSERT INTO workspaces (id, name, created_at, environment, base_branch, steer_others, origin)
+			VALUES ('w1', 'proj', 1, '{}', 'main', '', '');
+		INSERT INTO runs (id, workspace_id, member_id, account_member_id, task, harness, mode, status, branch, worktree, created_at, spare)
+			VALUES ('r-moved', 'w1', 'm1', 'm1', 'a', 'claude', 'tui', 'running', 'cloudfield/a-task', 'w', 1, 0),
+			       ('r-same', 'w1', 'm1', 'm1', 'b', 'claude', 'tui', 'running', 'cloudfield/b-task', 'w', 1, 0),
+			       ('r-spare', 'w1', 'm1', 'm1', '', 'claude', 'acp', 'running', 'cloudfield/run-spare', 'w', 1, 1);`, testKey(t, "")); err != nil {
+		t.Fatalf("seed rows: %v", err)
+	}
+	changed, err := db.SetRunBranches(ctx, map[domain.RunID]string{
+		"r-moved": "cloudfield/fix-login", "r-same": "cloudfield/b-task", "r-spare": "cloudfield/other", "r-gone": "cloudfield/x",
+	})
+	if err != nil || changed != 1 {
+		t.Fatalf("SetRunBranches = %d, %v; want one session changed", changed, err)
+	}
+	for id, want := range map[string]string{"r-moved": "cloudfield/fix-login", "r-same": "cloudfield/b-task", "r-spare": "cloudfield/run-spare"} {
+		var branch string
+		if err = db.db.QueryRowContext(ctx, `SELECT branch FROM runs WHERE id = ?`, id).Scan(&branch); err != nil || branch != want {
+			t.Fatalf("branch of %s = %q, %v; want %q", id, branch, err, want)
+		}
+	}
+}

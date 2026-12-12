@@ -34,6 +34,9 @@ func (s *Scheduler) NameBranch(ctx context.Context, run domain.RunID, name strin
 	if err != nil {
 		return "", err
 	}
+	if err = s.settleBranch(ctx, entry, row); err != nil {
+		return "", err
+	}
 	why, err := s.branchFinal(ctx, entry, row.Branch)
 	if err != nil {
 		return "", err
@@ -57,6 +60,13 @@ func (s *Scheduler) FinalizeBranch(ctx context.Context, run domain.RunID) error 
 	if entry != nil {
 		entry.branchMu.Lock()
 		defer entry.branchMu.Unlock()
+		row, err := s.cfg.Store.GetRun(ctx, run)
+		if err != nil {
+			return err
+		}
+		if err = s.settleBranch(ctx, entry, row); err != nil {
+			return err
+		}
 		if entry.branchFinal {
 			return nil
 		}
@@ -107,6 +117,9 @@ func (s *Scheduler) nameBranchAtTurnEnd(entry *supervised) {
 	ctx, cancel := context.WithTimeout(s.superCtx, time.Minute)
 	defer cancel()
 	row, err := s.cfg.Store.GetRun(ctx, entry.runID)
+	if err == nil {
+		err = s.settleBranch(ctx, entry, row)
+	}
 	if err != nil {
 		slog.Warn("scheduler: name the session's branch at the end of its turn", "run", entry.runID, "error", err)
 		return
@@ -215,6 +228,30 @@ func (s *Scheduler) renameBranch(ctx context.Context, entry *supervised, row *do
 			Payload: events.GitBranchRenamedPayload{From: row.Branch, To: branch}})
 	}
 	return branch, err
+}
+
+// settleBranch brings the store and the checkout of row's session, entry's,
+// to the branch name the repository records for it, which differs from
+// row.Branch when a server stopped in a rename, and sets row.Branch to it.
+// The caller holds entry.branchMu.
+func (s *Scheduler) settleBranch(ctx context.Context, entry *supervised, row *domain.Run) error {
+	branch, err := s.cfg.Git.RunBranch(ctx, row.ID)
+	if err != nil || branch == row.Branch {
+		return err
+	}
+	s.mu.Lock()
+	cid := entry.containerID
+	s.mu.Unlock()
+	if err = s.renameInCheckout(ctx, cid, row.Branch, branch); err != nil {
+		return fmt.Errorf("settle the rename of the session's branch %s to %s: %w", row.Branch, branch, err)
+	}
+	if err = s.cfg.Store.SetRunCheckout(ctx, row.ID, row.Worktree, branch); err != nil {
+		return err
+	}
+	s.publish(ctx, events.Event{WorkspaceID: row.WorkspaceID, RunID: row.ID,
+		Payload: events.GitBranchRenamedPayload{From: row.Branch, To: branch}})
+	row.Branch = branch
+	return nil
 }
 
 // renameInCheckout renames branch old to renamed in the checkout of the
