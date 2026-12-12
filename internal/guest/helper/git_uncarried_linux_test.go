@@ -6,9 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 )
 
 // TestAVMCheckoutIsDeletedOnlyWhenRuleFivePasses ends a VM session as the
@@ -174,6 +177,44 @@ func TestAVMCheckoutIsDeletedOnlyWhenRuleFivePasses(t *testing.T) {
 				t.Fatalf("removal = %v with the disk's stat %v; want it kept, naming %q", err, statErr, tc.kept)
 			}
 		})
+	}
+}
+
+// uncarriedReturns is the git service, saying when its Uncarried returns.
+type uncarriedReturns struct {
+	*gitService
+	returned chan struct{}
+}
+
+func (g uncarriedReturns) Uncarried(ctx context.Context, req *guestpb.UncarriedRequest) (*guestpb.UncarriedReply, error) {
+	defer close(g.returned)
+	return g.gitService.Uncarried(ctx, req)
+}
+
+// The guest's check ends with its call: cut at its deadline, here over a
+// FIFO named .gitignore that no one writes, its git stops and its handler
+// returns, and the checkout is kept as a check that did not finish in time.
+func TestAGuestCheckEndsWithItsCall(t *testing.T) {
+	returned := make(chan struct{})
+	p := newGitPair(t, func(real *gitService) guestpb.GitServer { return uncarriedReturns{real, returned} })
+	runGit(t, p.checkout, "worktree", "add", "-q", "--detach", "wt")
+	if err := syscall.Mkfifo(filepath.Join(p.checkout, "wt", ".gitignore"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := p.host.CheckUncarried(ctx, testRun); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("check = %v, want it cut at its deadline", err)
+	}
+	select {
+	case <-returned:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the guest's check still runs half a minute after its call ended")
+	}
+	p.gone.Store(true)
+	err := p.host.RemoveRunCheckout(context.WithoutCancel(testContext(t)), testRun)
+	if !errors.Is(err, gitengine.ErrCheckoutKept) || !strings.Contains(err.Error(), "the check for work a commit cannot carry did not finish in time") {
+		t.Fatalf("removal = %v; want the disk kept, the check not finished in time", err)
 	}
 }
 

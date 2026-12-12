@@ -350,6 +350,10 @@ forbids mounts, cannot set up a view and needs
 is no longer limited to the checkout's own objects, every start logs
 `staging git is not confined` and `cfd-server status` says so.
 A session VM's git service runs its git the same way inside the VM.
+The check at a session's end for work a commit cannot carry runs git over
+files the session controls, so it gets a minute and a server stop ends it:
+its git is then killed, inside a VM too, and the checkout is kept
+([A kept checkout](failure-handling.md#a-kept-checkout)).
 
 ## Permission tiers
 

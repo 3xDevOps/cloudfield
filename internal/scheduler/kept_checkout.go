@@ -1,11 +1,13 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -117,7 +119,7 @@ func (s *Scheduler) removeCheckoutByRule(ctx context.Context, r *domain.Run, evi
 			return fmt.Errorf("scheduler: session %s's checkout is kept: open session %s works in it", r.ID, a.ID)
 		}
 	}
-	if err = s.cfg.Git.CheckUncarried(ctx, r.ID); err != nil {
+	if err = s.checkUncarried(ctx, r.ID); err != nil {
 		return fmt.Errorf("scheduler: check session %s's checkout for work a commit cannot carry: %w", r.ID, err)
 	}
 	err = s.captureEvidence(ctx, r.ID, store.EvidenceFinish, evidenceKey, func(cleanupCtx context.Context) error {
@@ -162,6 +164,26 @@ func (s *Scheduler) removeCheckoutByRule(ctx context.Context, r *domain.Run, evi
 	return errors.Join(err, s.clearWorktree(ctx, r))
 }
 
+// checkUncarried checks run's checkouts for work a commit cannot carry on
+// the check's budget, which a server stop ends at once: git over the files
+// the session wrote can run for ever. It counts the checks of run in a row
+// that ran out of it.
+func (s *Scheduler) checkUncarried(ctx context.Context, run domain.RunID) error {
+	ctx, cancel := context.WithTimeout(ctx, s.cfg.uncarriedCheck)
+	defer cancel()
+	stop := context.AfterFunc(s.superCtx, cancel)
+	defer stop()
+	err := s.cfg.Git.CheckUncarried(ctx, run)
+	s.publishRefusedMu.Lock()
+	if errors.Is(err, context.DeadlineExceeded) {
+		s.slowChecks[run]++
+	} else {
+		delete(s.slowChecks, run)
+	}
+	s.publishRefusedMu.Unlock()
+	return err
+}
+
 // clearWorktree forgets r's checkout, which is gone, unless r's row has
 // moved on to another.
 func (s *Scheduler) clearWorktree(ctx context.Context, r *domain.Run) error {
@@ -182,7 +204,8 @@ func (s *Scheduler) clearWorktree(ctx context.Context, r *domain.Run) error {
 // one session at a time that has no sandbox, and none starting or ending,
 // it publishes what it can, commits again a failed commit of a checkout on
 // the server, and removes each checkout that holds nothing its branch
-// lacks. Shutdown cancels it.
+// lacks. A session whose checks ran out their budget goes after the others.
+// Shutdown cancels it.
 func (s *Scheduler) goRetryKept(ctx context.Context) {
 	runs, err := s.keptRuns(ctx)
 	if err != nil {
@@ -192,6 +215,7 @@ func (s *Scheduler) goRetryKept(ctx context.Context) {
 	s.publishRefusedMu.Lock()
 	busy := s.publishRetrying
 	s.publishRetrying = len(runs) > 0 || busy
+	slices.SortStableFunc(runs, func(a, b domain.RunID) int { return cmp.Compare(s.slowChecks[a], s.slowChecks[b]) })
 	s.publishRefusedMu.Unlock()
 	if busy || len(runs) == 0 {
 		return

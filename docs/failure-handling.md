@@ -2809,7 +2809,11 @@ capture that fails, keeps them all:
   reads `it holds work a commit cannot carry:` with each, such as `a stash
   ("stash@{0}") at <commit>, which no branch or tag of the workspace holds`.
   A check that could not run keeps the checkout with `the check for work a
-  commit cannot carry did not run: <error>`.
+  commit cannot carry did not run: <error>`. Each check gets a minute, and a
+  server stop ends it: one that runs out its minute, such as over a FIFO
+  the session left where git reads `.gitignore`, keeps the checkout with
+  `the check for work a commit cannot carry did not finish in time:
+  <error>`, and the hourly pass below tries it again after the others.
 - **Commits no ref holds.** The branch is at a commit that does not hold
   the checkout's HEAD (`its branch <branch> is at <commit>, which does not
   hold its HEAD <commit>`), or was deleted and no other ref holds the HEAD

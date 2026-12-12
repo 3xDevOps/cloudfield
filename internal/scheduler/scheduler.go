@@ -185,14 +185,16 @@ type Config struct {
 	// hostMemory of the memory guard's /proc/meminfo read, wakeWaited,
 	// called when Wake's wait for a wake under way ends,
 	// reattachTimeout of acpReattachTimeout, spareDepth of how many
-	// spares of a kind a member keeps, and cachesSwept, called when Start's
-	// first cache sweep ends.
+	// spares of a kind a member keeps, uncarriedCheck of
+	// uncarriedCheckTimeout, and cachesSwept, called when Start's first
+	// cache sweep ends.
 	sleepAnyAgent        bool
 	agentSettle          time.Duration
 	spareDepth           int
 	reattachTimeout      time.Duration
 	turnTail             time.Duration
 	captureAnswer        time.Duration
+	uncarriedCheck       time.Duration
 	harnessUpdateContext func(context.Context, time.Duration) (context.Context, context.CancelFunc)
 	filesystemCapacity   func(string) (disk.Usage, error)
 	hostMemory           func() (total, available uint64, err error)
@@ -380,10 +382,13 @@ type Scheduler struct {
 	// publishRefused holds what the bound refused of the last publish of a
 	// run that has not ended, for the run's rows once it ends: none when
 	// that publish succeeded. publishRetrying is whether a pass over the
-	// kept checkouts is running. Both are guarded by publishRefusedMu,
-	// which may be taken under mu.
+	// kept checkouts is running. slowChecks counts, per session, the checks
+	// for work a commit cannot carry in a row that ran out their budget;
+	// the pass takes the sessions with the fewest first. All are guarded by
+	// publishRefusedMu, which may be taken under mu.
 	publishRefused   map[domain.RunID][]domain.PublishRefusal
 	publishRetrying  bool
+	slowChecks       map[domain.RunID]int
 	publishRefusedMu sync.Mutex
 	// captureBoots backs off boots of stopped VMs to capture their work.
 	// Guarded by mu. captureBootGate lets one such boot run at a time.
@@ -1028,6 +1033,9 @@ func New(cfg Config) (*Scheduler, error) {
 	if cfg.captureAnswer <= 0 {
 		cfg.captureAnswer = captureAnswerWait
 	}
+	if cfg.uncarriedCheck <= 0 {
+		cfg.uncarriedCheck = uncarriedCheckTimeout
+	}
 	if cfg.ExitProbeTimeout <= 0 {
 		cfg.ExitProbeTimeout = defaultExitProbeTimeout
 	}
@@ -1082,6 +1090,7 @@ func New(cfg Config) (*Scheduler, error) {
 		credentialUsers:      make(map[*credentialUserReservation]struct{}),
 		unstartableImages:    make(map[string]string),
 		publishRefused:       make(map[domain.RunID][]domain.PublishRefusal),
+		slowChecks:           make(map[domain.RunID]int),
 		parked:               make(map[domain.RunID]*parked),
 	}
 	s.cfg.Git = refusalRecordingGit{GitEngine: cfg.Git, s: s}

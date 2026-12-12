@@ -364,12 +364,16 @@ func (e *Engine) worktreeDirty(ctx context.Context, key domain.RunID, checkout, 
 // nothing more. A checkout in a VM is listed by its guest, so the VM must
 // run; one whose VM the runtime no longer has is left as it is. A check
 // that cannot run is recorded as the reason to keep the checkout and
-// returned: guest.ErrGuestCheckOutdated for a guest older than the check.
+// returned: guest.ErrGuestCheckOutdated for a guest older than the check,
+// and ctx's error, around git's, for one ctx ended.
 func (e *Engine) CheckUncarried(ctx context.Context, run domain.RunID) error {
 	one := func(key domain.RunID) error {
 		found, checked, err := e.uncarried(ctx, key)
 		if !checked {
 			return err
+		}
+		if err != nil && ctx.Err() != nil {
+			err = fmt.Errorf("%w: %w", ctx.Err(), err)
 		}
 		return errors.Join(err, e.recordUncarried(key, found, err))
 	}
@@ -424,11 +428,15 @@ func (e *Engine) uncarried(ctx context.Context, key domain.RunID) (found []Uncar
 	}), true, nil
 }
 
-// recordUncarried writes found, and failure when the check failed, as the
-// reason to keep key's checkout, or forgets the reason when both are empty.
+// recordUncarried writes found, and failure when the check failed or ran
+// out of time, as the reason to keep key's checkout, or forgets the reason
+// when both are empty.
 func (e *Engine) recordUncarried(key domain.RunID, found []UncarriedWork, failure error) error {
 	var reasons []string
-	if failure != nil {
+	switch {
+	case errors.Is(failure, context.DeadlineExceeded):
+		reasons = append(reasons, "the check for work a commit cannot carry did not finish in time: "+failure.Error())
+	case failure != nil:
 		reasons = append(reasons, "the check for work a commit cannot carry did not run: "+failure.Error())
 	}
 	for i, w := range found {

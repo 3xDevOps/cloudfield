@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -373,6 +375,161 @@ func TestAnOldGuestIsBootedAgainForTheCheck(t *testing.T) {
 	if vr.boots.Load() != 1 || !og.rebooted.Load() || len(e.git.commitsFor(run.ID)) != 1 || e.rt.byName(string(run.ID)) != nil {
 		t.Fatalf("%d boots, rebooted %v, commits %q, VM kept %v; want the work committed, one boot for the check and the VM gone",
 			vr.boots.Load(), og.rebooted.Load(), e.git.commitsFor(run.ID), e.rt.byName(string(run.ID)) != nil)
+	}
+}
+
+// stuckCheckGit is fakeGit whose check for work a commit cannot carry runs,
+// for each session marked stuck, until its context ends, as git over a FIFO
+// named .gitignore does. entered hears each stuck check that starts.
+type stuckCheckGit struct {
+	*fakeGit
+	entered chan domain.RunID
+	mu      sync.Mutex
+	stuck   map[domain.RunID]bool
+	checked []domain.RunID
+}
+
+func newStuckCheckGit(g *fakeGit) *stuckCheckGit {
+	return &stuckCheckGit{fakeGit: g, entered: make(chan domain.RunID, 8), stuck: map[domain.RunID]bool{}}
+}
+
+func (g *stuckCheckGit) CheckUncarried(ctx context.Context, run domain.RunID) error {
+	g.mu.Lock()
+	g.checked = append(g.checked, run)
+	stuck := g.stuck[run]
+	g.mu.Unlock()
+	if !stuck {
+		return nil
+	}
+	select {
+	case g.entered <- run:
+	default:
+	}
+	<-ctx.Done()
+	return fmt.Errorf("fake git: git status over a FIFO named .gitignore: %w", ctx.Err())
+}
+
+func (g *stuckCheckGit) setStuck(run domain.RunID, stuck bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.stuck[run] = stuck
+}
+
+// takeChecked returns the sessions checked since it last did, in order.
+func (g *stuckCheckGit) takeChecked() []domain.RunID {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	checked := g.checked
+	g.checked = nil
+	return checked
+}
+
+// A check that does not finish holds up nothing past its budget: the end
+// goes on, writes the status, removes the sandbox and keeps the checkout;
+// the drain then runs the next end; and the hourly pass checks such a
+// checkout after the others.
+func TestAnEndWhoseCheckDoesNotFinishGoesOn(t *testing.T) {
+	t.Parallel()
+	var g *stuckCheckGit
+	e := newTestEnv(t, func(cfg *Config) {
+		cfg.captureAnswer = 50 * time.Millisecond
+		cfg.uncarriedCheck = 200 * time.Millisecond
+		g = newStuckCheckGit(cfg.Git.(*fakeGit))
+		cfg.Git = g
+	})
+	ctx := t.Context()
+	closed, _ := e.launchFake(t, "a FIFO named .gitignore")
+	g.setStuck(closed.ID, true)
+	row := closeEnded(t, e, closed)
+	if _, err := os.Stat(row.Worktree); err != nil || e.rt.byName(string(closed.ID)) != nil {
+		t.Fatalf("after the end: checkout %v, sandbox kept %v; want the checkout kept and the sandbox gone", err, e.rt.byName(string(closed.ID)) != nil)
+	}
+
+	stuck, _ := e.launchFake(t, "kept, a FIFO named .gitignore")
+	other, _ := e.launchFake(t, "kept")
+	g.setStuck(stuck.ID, true)
+	e.failRemoval(errors.New("gitengine: remove checkout: device busy"))
+	leftByAnOlderServer(t, e, stuck, other)
+	s2 := e.newScheduler(t, e.rt, newFakePTY())
+	if err := s2.recoverRuns(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		s2.drainOne(ctx)
+		waitFor(t, "the end the drain started to stop", func() bool {
+			s2.mu.Lock()
+			defer s2.mu.Unlock()
+			for _, entry := range s2.runs {
+				if entry.endDone != nil {
+					return false
+				}
+			}
+			return true
+		})
+	}
+	for _, run := range []domain.RunID{stuck.ID, other.ID} {
+		waitEnded(t, s2, run)
+		if e.rt.byName(string(run)) != nil {
+			t.Fatalf("the sandbox of %s is still there after two passes of the drain", run)
+		}
+	}
+
+	pass := func() []domain.RunID {
+		t.Helper()
+		g.takeChecked()
+		s2.goRetryKept(ctx)
+		waitFor(t, "the hourly pass to finish", func() bool {
+			s2.publishRefusedMu.Lock()
+			defer s2.publishRefusedMu.Unlock()
+			return !s2.publishRetrying
+		})
+		return g.takeChecked()
+	}
+	pass()
+	if checked := pass(); len(checked) != 3 || checked[0] != other.ID {
+		t.Fatalf("the pass checked %v; want %s first, then the two whose checks did not finish", checked, other.ID)
+	}
+}
+
+// A server stop ends a check that has not finished at once, not at the end
+// of its budget, and the end goes on after the restart from its save.
+func TestAStopEndsACheckThatHasNotFinished(t *testing.T) {
+	t.Parallel()
+	var g *stuckCheckGit
+	e := newTestEnv(t, func(cfg *Config) {
+		cfg.captureAnswer = 50 * time.Millisecond
+		g = newStuckCheckGit(cfg.Git.(*fakeGit))
+		cfg.Git = g
+	})
+	run, _ := e.launchFake(t, "a FIFO named .gitignore")
+	g.setStuck(run.ID, true)
+	if err := e.end(t, run.ID, "close"); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	select {
+	case <-g.entered:
+	case <-time.After(waitTimeout):
+		t.Fatal("the end never reached its check")
+	}
+	stopped := make(chan error, 1)
+	go func() { stopped <- e.sched.Close() }()
+	select {
+	case <-stopped:
+	case <-time.After(waitTimeout):
+		t.Fatal("the server's stop waited for the check")
+	}
+	if sc, err := e.sched.readSidecar(run.ID); err != nil || sc.Ending == nil || sc.Ending.Step != protocol.SandboxStepSave {
+		t.Fatalf("record after the stop = %+v, %v; want the end at its save, to go on after the restart", sc, err)
+	}
+	g.setStuck(run.ID, false)
+	s2 := e.newScheduler(t, e.rt, newFakePTY())
+	if err := s2.recoverRuns(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s2.drainOne(t.Context())
+	waitEnded(t, s2, run.ID)
+	if row, err := e.db.GetRun(t.Context(), run.ID); err != nil || row.Status != domain.RunAbandoned || row.Worktree != "" || e.rt.byName(string(run.ID)) != nil {
+		t.Fatalf("after the end = %+v, %v, sandbox kept %v; want it abandoned, its checkout and sandbox gone", row, err, e.rt.byName(string(run.ID)) != nil)
 	}
 }
 

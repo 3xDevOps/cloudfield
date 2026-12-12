@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
@@ -367,6 +368,80 @@ func TestACheckoutIsDeletedOnlyWhenRuleFivePasses(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A check git cannot finish, here over a FIFO named .gitignore that no one
+// writes, ends at its deadline with its git, and keeps the checkout as a
+// check that did not finish in time.
+func TestACheckCutShortAtItsDeadlineKeepsTheCheckout(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// repo makes in checkout the folder whose files the check reads.
+		repo func(t *testing.T, checkout string) string
+	}{
+		{
+			name: "a linked worktree",
+			repo: func(t *testing.T, checkout string) string {
+				runCheckoutGit(t, checkout, "worktree", "add", "-q", "--detach", "wt")
+				return filepath.Join(checkout, "wt")
+			},
+		},
+		{
+			name: "a nested repository",
+			repo: func(t *testing.T, checkout string) string {
+				lib := filepath.Join(checkout, "vendor", "lib")
+				if err := os.MkdirAll(lib, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				runCheckoutGit(t, lib, "init", "-q")
+				runCheckoutGit(t, lib, append(strings.Fields(testAuthor), "commit", "-q", "--allow-empty", "-m", "patch")...)
+				runCheckoutGit(t, checkout, "add", "vendor/lib")
+				return lib
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, _, _ := boundEngine(t)
+			checkout, _, err := e.CreateRunCheckout(t.Context(), "ws1", "run1", "main", "a task", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := tc.repo(t, checkout)
+			if err = makeFIFO(filepath.Join(dir, ".gitignore")); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			start := time.Now()
+			if err = e.CheckUncarried(ctx, "run1"); !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > time.Minute {
+				t.Fatalf("check = %v after %s, want it cut at its deadline", err, time.Since(start))
+			}
+			if left := processesNaming(t, dir); len(left) > 0 {
+				t.Fatalf("git still runs over %s: %q", dir, left)
+			}
+			err = e.RemoveRunCheckout(context.WithoutCancel(t.Context()), "run1")
+			if _, statErr := os.Stat(checkout); !errors.Is(err, ErrCheckoutKept) || statErr != nil ||
+				!strings.Contains(err.Error(), "the check for work a commit cannot carry did not finish in time") {
+				t.Fatalf("removal = %v with the checkout's stat %v; want it kept, the check not finished in time", err, statErr)
+			}
+		})
+	}
+}
+
+// processesNaming lists the command lines that name dir.
+func processesNaming(t *testing.T, dir string) []string {
+	t.Helper()
+	files, err := filepath.Glob("/proc/[0-9]*/cmdline")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found []string
+	for _, f := range files {
+		if line, readErr := os.ReadFile(f); readErr == nil && strings.Contains(string(line), dir) {
+			found = append(found, strings.ReplaceAll(string(line), "\x00", " "))
+		}
+	}
+	return found
 }
 
 // A session that runs again starts with no reason to keep its checkout: the

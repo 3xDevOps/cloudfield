@@ -340,7 +340,8 @@ func (s *Scheduler) stopForEnd(ctx context.Context, entry *supervised, cid runti
 // cannot carry, booting a VM that does not run for it. freeVM lets go of
 // that boot once the VM is removed. saved is false when the VM did not
 // boot: the no-boot exit, which keeps the checkout. stopped is set when the
-// boot waits for host memory or the server stopped.
+// boot waits for host memory or the server stopped, in the boot or in the
+// check.
 func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *endIntent, cid runtime.ID, asleep, spare bool) (freeVM func(), saved, stopped bool) {
 	freeVM, saved = func() {}, true
 	if spare {
@@ -390,9 +391,9 @@ func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *e
 	if stopped {
 		return freeVM, saved, true
 	}
-	err := s.cfg.Git.CheckUncarried(ctx, run)
+	err := s.checkUncarried(ctx, run)
 	if errors.Is(err, guest.ErrVMNotRunning) && canBoot && boot() {
-		err = s.cfg.Git.CheckUncarried(ctx, run)
+		err = s.checkUncarried(ctx, run)
 	}
 	if errors.Is(err, guest.ErrGuestCheckOutdated) && canBoot && saved && !stopped {
 		// The guest's helper predates the check: a boot from the VM's disks
@@ -403,13 +404,13 @@ func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *e
 			slog.Warn("scheduler: stop a VM whose guest is too old for the check", "run", run, "error", stopErr)
 		}
 		if boot() {
-			err = s.cfg.Git.CheckUncarried(ctx, run)
+			err = s.checkUncarried(ctx, run)
 		}
 	}
 	if err != nil {
 		slog.Warn("scheduler: check what a commit cannot carry", "run", run, "error", err)
 	}
-	return freeVM, saved, stopped
+	return freeVM, saved, stopped || err != nil && s.superCtx.Err() != nil
 }
 
 // errEndWaits is a boot for an end that host memory refused: the end waits
