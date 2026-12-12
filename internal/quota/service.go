@@ -271,9 +271,8 @@ func (s *Service) readCredentials(ctx context.Context, account domain.Account) (
 	}, nil
 }
 
-// loginCredentials reads an added login of Claude Code from its own
-// directory. A keyless Console login is billed by the API and has no usage
-// windows.
+// loginCredentials reads an added Claude Code or Codex login from its
+// own directory. API billing has no subscription usage windows.
 func (s *Service) loginCredentials(account domain.Account) credentials {
 	identity, err := s.logins.Identity(account.Member, "claude", account.Login)
 	recorded, codexErr := s.logins.Identity(account.Member, "codex", account.Login)
