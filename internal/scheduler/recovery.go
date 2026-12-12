@@ -1498,6 +1498,15 @@ func (s *Scheduler) attachAndSupervise(ctx context.Context, r *domain.Run, sc si
 		}
 		s.mu.Unlock()
 	}
+	if !sc.Paused {
+		if err := s.checkMountedCodex(ctx, r, cid, sc.Home); err != nil {
+			s.publishTimeline(ctx, r.WorkspaceID, r.ID, "", events.TimelineNote, "cannot recover the named Codex login: "+err.Error())
+			if ctx.Err() == nil {
+				s.cleanupFailedRecoveryAttachment(ctx, entry, cid)
+			}
+			return
+		}
+	}
 	s.settleSwitch(ctx, entry)
 	att, err := s.cfg.Runtime.Attach(ctx, cid)
 	if err == nil {

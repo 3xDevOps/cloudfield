@@ -28,6 +28,8 @@ func (s *Scheduler) subscriptionRun(ctx context.Context, id domain.RunID, owner 
 		return nil, err
 	}
 	switch {
+	case run.Harness == "codex" && run.AccountLogin.Added():
+		return nil, fmt.Errorf("%w: a named Codex session cannot switch subscriptions", ErrInvalidTransition)
 	case run.MemberID != owner:
 		return nil, fmt.Errorf("%w: only the session owner can switch subscriptions", permissions.ErrDenied)
 	case run.HomeMemberID == "" || (run.Mode != domain.LaunchACP && run.Mode != domain.LaunchTUI) ||
@@ -73,6 +75,9 @@ func (s *Scheduler) SubscriptionChoices(ctx context.Context, id domain.RunID, ow
 			logins = []domain.AgentLogin{{ID: domain.DefaultLogin, Shared: true, Automatic: true}}
 		}
 		for _, login := range logins {
+			if run.Harness == "codex" && login.ID.Added() {
+				continue
+			}
 			if owner != member && (!login.Shared || !login.Automatic) {
 				continue
 			}
@@ -110,6 +115,9 @@ func (s *Scheduler) checkSubscriptionRun(ctx context.Context, run *domain.Run) e
 }
 
 func (s *Scheduler) checkSubscriptionLogin(ctx context.Context, run *domain.Run, account domain.Account) error {
+	if run.Harness == "codex" && (run.AccountLogin.Added() || account.Login.Added()) {
+		return errors.New("select a named Codex login only on a new session")
+	}
 	workspaces := runWorkspaces(run)
 	members := slices.Compact([]domain.MemberID{run.MemberID, run.HomeMember(), runLauncher(run)})
 	for _, member := range members {
