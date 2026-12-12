@@ -1,6 +1,8 @@
 package scheduler
 
 import (
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -50,6 +52,23 @@ func TestASessionIdleForSevenDaysIsClosedAndCanBeRelaunched(t *testing.T) {
 	reopened, err := e.sched.ResumeSession(t.Context(), asleep.ID, e.member.ID, ResumeOptions{})
 	if err != nil || reopened.Status.Terminal() {
 		t.Fatalf("resume of the idle-closed session = %+v, %v; want it open", reopened, err)
+	}
+}
+
+// An idle close whose end could not commit the work does not say it did.
+func TestAnIdleCloseClaimsNoCommitItCouldNotMake(t *testing.T) {
+	t.Parallel()
+	e, _, _ := newSaveEnv(t, true)
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	e.git.mu.Lock()
+	e.git.commitFail = errors.New("fatal: Unable to create index.lock: File exists")
+	e.git.mu.Unlock()
+	sub := e.subscribe(t)
+	e.sched.closeIdleRuns(t.Context(), time.Now().UTC().Add(idleCloseAfter+time.Hour))
+	e.waitEnded(t, run.ID)
+	if note := timelineNote(t, sub, run.ID, "Closed after 7 days without activity"); strings.Contains(note, "committed") {
+		t.Fatalf("the idle close notes %q though its commit failed", note)
 	}
 }
 

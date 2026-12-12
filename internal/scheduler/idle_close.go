@@ -17,8 +17,8 @@ const idleCloseAfter = 7 * 24 * time.Hour
 const finishedCloseAfter = 24 * time.Hour
 
 const (
-	idleClosedNote     = "Closed after 7 days without activity, as its owner's Close would: its work is committed and published to its branch, and its sandbox is removed. Resume starts a new sandbox on the branch."
-	finishedClosedNote = "Closed 24 hours after it reported success, with no activity since, as its owner's Close would: its work is committed and published to its branch, and its sandbox is removed. Resume starts a new sandbox on the branch."
+	idleClosedNote     = "Closed after 7 days without activity, as its owner's Close would. Resume starts a new sandbox."
+	finishedClosedNote = "Closed 24 hours after it reported success, with no activity since, as its owner's Close would. Resume starts a new sandbox."
 )
 
 // goCloseIdleRuns runs closeIdleRuns off the supervisor loop, which closing

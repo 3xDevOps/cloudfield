@@ -219,6 +219,37 @@ func TestAnEndMakesRoomForItsBoot(t *testing.T) {
 	}
 }
 
+// An idle close whose VM does not boot says the checkout is kept, and never
+// that the work is on the branch.
+func TestAnIdleCloseWithNoBootSaysTheCheckoutIsKept(t *testing.T) {
+	t.Parallel()
+	e, vr, _, _ := newVMEnv(t, func(cfg *Config) { cfg.captureAnswer = 50 * time.Millisecond })
+	sub := e.subscribe(t)
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, run.ID)
+	vr.mu.Lock()
+	vr.bootErr = errors.New("boot: no space left on device")
+	vr.mu.Unlock()
+	e.sched.closeIdleRuns(t.Context(), time.Now().UTC().Add(idleCloseAfter+time.Hour))
+	e.waitEnded(t, run.ID)
+	noBoot, closed := false, false
+	for {
+		msg := waitTimelineEvent(t, sub, run.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message
+		if strings.Contains(msg, "committed") {
+			t.Fatalf("an idle close whose VM did not boot notes %q", msg)
+		}
+		noBoot = noBoot || strings.Contains(msg, "could not boot")
+		closed = closed || msg == idleClosedNote
+		if strings.HasPrefix(msg, endEvidenceNote) {
+			break
+		}
+	}
+	if !noBoot || !closed {
+		t.Fatalf("the idle close noted the failed boot %v and why it closed %v; want both", noBoot, closed)
+	}
+}
+
 // A delete of a session whose end waits for host memory is answered at
 // once with the refusal, and a delete again spends no boot try.
 func TestADeleteWhileTheEndWaitsForMemoryAnswersAtOnce(t *testing.T) {
