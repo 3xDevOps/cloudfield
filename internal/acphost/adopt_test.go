@@ -88,6 +88,9 @@ func TestAnAnswerBeforeTheKeepersReplayReachesTheAgent(t *testing.T) {
 	m := newMockAgent(t, loadFixture(t, "claude"))
 	s, _ := startMock(t, m, Config{LogPath: pendingLog(t), Adopt: &Adoption{
 		Initialize: m.fix.Initialize, Session: m.fix.SessionNew, SessionID: m.sessionID(), PromptTurn: 1, ReplayWait: time.Minute,
+	}, AutoAnswer: func(Request, <-chan struct{}) (AutoAnswer, bool) {
+		t.Error("consulted AutoAnswer about a replayed request")
+		return AutoAnswer{}, false
 	}})
 	if err := s.Answer("req-1", "allow", nil); !errors.Is(err, ErrUnknownRequest) {
 		t.Fatalf("answer without waiting for the replay = %v", err)
