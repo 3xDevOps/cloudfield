@@ -125,6 +125,50 @@ func TestACheckoutIsDeletedOnlyWhenRuleFivePasses(t *testing.T) {
 			},
 			kept: `"a rebase" is in progress`,
 		},
+		{
+			name: "a nested repository with its own commit",
+			work: func(t *testing.T, checkout, _ string) context.Context {
+				lib := filepath.Join(checkout, "vendor", "lib")
+				if err := os.MkdirAll(lib, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				runCheckoutGit(t, lib, "init", "-q")
+				write(t, lib, "a.txt", "patched\n")
+				runCheckoutGit(t, lib, "add", "a.txt")
+				runCheckoutGit(t, lib, append(agent, "commit", "-q", "-m", "patch")...)
+				return t.Context()
+			},
+			kept: `nested repository "vendor/lib"`,
+		},
+		{
+			name: "a submodule with uncommitted edits",
+			work: func(t *testing.T, checkout, _ string) context.Context {
+				upstream := t.TempDir()
+				runCheckoutGit(t, upstream, "init", "-q")
+				write(t, upstream, "a.txt", "upstream\n")
+				runCheckoutGit(t, upstream, "add", "a.txt")
+				runCheckoutGit(t, upstream, append(agent, "commit", "-q", "-m", "upstream")...)
+				runCheckoutGit(t, checkout, append(agent, "-c", "protocol.file.allow=always", "submodule", "add", "-q", upstream, "lib")...)
+				runCheckoutGit(t, checkout, append(agent, "commit", "-q", "-m", "add lib")...)
+				write(t, filepath.Join(checkout, "lib"), "a.txt", "edited\n")
+				return t.Context()
+			},
+			kept: `nested repository "lib"`,
+		},
+		{
+			name: "a submodule never checked out",
+			work: func(t *testing.T, checkout, _ string) context.Context {
+				upstream := t.TempDir()
+				runCheckoutGit(t, upstream, "init", "-q")
+				write(t, upstream, "a.txt", "upstream\n")
+				runCheckoutGit(t, upstream, "add", "a.txt")
+				runCheckoutGit(t, upstream, append(agent, "commit", "-q", "-m", "upstream")...)
+				runCheckoutGit(t, checkout, append(agent, "-c", "protocol.file.allow=always", "submodule", "add", "-q", upstream, "lib")...)
+				runCheckoutGit(t, checkout, "submodule", "deinit", "-q", "-f", "lib")
+				write(t, checkout, "work.txt", "work\n")
+				return t.Context()
+			},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e, _, repo := boundEngine(t)

@@ -29,6 +29,7 @@ const (
 	uncarriedWorktree      = "worktree"
 	uncarriedDirtyWorktree = "dirty worktree"
 	uncarriedOperation     = "operation in progress"
+	uncarriedNestedRepo    = "nested repository"
 )
 
 const (
@@ -59,8 +60,10 @@ var checkoutOperations = []struct{ file, name string }{
 // that a commit of it cannot carry and its HEAD does not reach: each stash,
 // each local branch other than HEAD's and each linked worktree at a commit
 // HEAD does not reach, each linked worktree inside the checkout whose files
-// differ from its HEAD, and each merge, rebase, cherry-pick or revert in
-// progress. Refs and records are read as inert data.
+// differ from its HEAD, each merge, rebase, cherry-pick or revert in
+// progress, and each repository present at a gitlink path of its index,
+// whose commits and files a commit records only as a commit id. Refs and
+// records are read as inert data.
 func (e *Engine) ListUncarried(ctx context.Context, key domain.RunID) ([]UncarriedWork, error) {
 	checkout, err := e.existingCheckoutPath(key)
 	if err != nil {
@@ -135,6 +138,25 @@ func (e *Engine) ListUncarried(ctx context.Context, key domain.RunID) ([]Uncarri
 		}
 		if dirty {
 			found = append(found, UncarriedWork{Kind: uncarriedDirtyWorktree, Name: label})
+		}
+	}
+	call, release, err := e.checkoutGit(ctx, key, checkout)
+	if err != nil {
+		return nil, err
+	}
+	gitlinks, err := e.indexGitlinks(ctx, call)
+	release()
+	if err != nil {
+		return nil, err
+	}
+	tree, err := e.openCheckoutTree(checkout)
+	if err != nil {
+		return nil, fmt.Errorf("gitengine: open checkout for nested repositories: %w", err)
+	}
+	defer func() { _ = tree.root.Close() }()
+	for _, gitlink := range gitlinks {
+		if _, repo := tree.repoAt(gitlink.path); repo {
+			found = append(found, UncarriedWork{Kind: uncarriedNestedRepo, Name: gitlink.path})
 		}
 	}
 	return slices.DeleteFunc(found, func(w UncarriedWork) bool {
@@ -429,6 +451,8 @@ func describeUncarried(w UncarriedWork) string {
 		return fmt.Sprintf("linked worktree %q has uncommitted files", w.Name)
 	case uncarriedOperation:
 		return fmt.Sprintf("%q is in progress", w.Name)
+	case uncarriedNestedRepo:
+		return fmt.Sprintf("nested repository %q, of which the branch records only a commit id, not its commits or uncommitted files", w.Name)
 	}
 	return fmt.Sprintf("%q %q%s", w.Kind, w.Name, held)
 }

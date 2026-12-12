@@ -2763,8 +2763,14 @@ capture that fails, keeps them all:
   workspace was deleted keeps nothing.
 - **Work a commit cannot carry** that no branch or tag of the workspace
   holds: a stash, a local branch other than the session's, a linked worktree
-  at another commit or with uncommitted files, and a merge, rebase,
-  cherry-pick or revert in progress. The check writes what it found to
+  at another commit or with uncommitted files, a merge, rebase,
+  cherry-pick or revert in progress, and a repository inside the checkout at
+  a path its index records as a gitlink: a submodule someone checked out, or
+  a repository cloned or created there. A commit records such a repository
+  as a commit id only, without its commits or uncommitted files, so the
+  reason reads `nested repository "<path>", of which the branch records only
+  a commit id, not its commits or uncommitted files`; a submodule never
+  checked out keeps nothing. The check writes what it found to
   `checkouts/<run-id>.diffsnap/uncarried`, at most 20 items, and the reason
   reads `it holds work a commit cannot carry:` with each, such as `a stash
   ("stash@{0}") at <commit>, which no branch or tag of the workspace holds`.

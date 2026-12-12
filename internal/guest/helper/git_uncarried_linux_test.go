@@ -57,6 +57,20 @@ func TestAVMCheckoutIsDeletedOnlyWhenRuleFivePasses(t *testing.T) {
 			kept: `linked worktree "wt" has uncommitted files`,
 		},
 		{
+			name: "a nested repository with its own commit",
+			work: func(t *testing.T, p *gitPair) {
+				lib := filepath.Join(p.checkout, "vendor", "lib")
+				if err := os.MkdirAll(lib, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				runGit(t, lib, "init", "-q")
+				write(t, lib, "a.txt", "patched\n")
+				runGit(t, lib, "add", "a.txt")
+				runGit(t, lib, "commit", "-q", "-m", "patch")
+			},
+			kept: `nested repository "vendor/lib"`,
+		},
+		{
 			name: "a VM that will not boot",
 			work: func(t *testing.T, p *gitPair) { p.down.Store(true) },
 			kept: "the check for work a commit cannot carry did not run",
