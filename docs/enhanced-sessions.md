@@ -692,9 +692,8 @@ It never answers:
   ([Sudo in a Default session](security.md#sudo-in-a-default-session));
 - approving a plan, or any other change of the agent's mode;
 - a question, with or without a form, or a request to open a link;
-- a request whose tool kind is missing or not one ACP names, that has no
-  allow once option, or whose first allow once option has no id or shares
-  its id with another option;
+- a request missing a tool id or a known tool kind, a Pi extension question,
+  or a request without exactly one allow once option with a unique, nonblank id;
 - Cloudfield's own approvals, such as the [assistant](assistant.md)'s cards:
   Always allow is not the assistant's
   [Auto-approval](assistant.md#auto-approval).
@@ -1264,9 +1263,9 @@ six without the server, use the agent's headless command line. Claude Code keeps
 `claude -p`.
 
 The Chat view of such a session has no composer ("Background sessions take no
-input."). The task is the only prompt. A permission request that still arrives is
-answered with `allow_once`, or the first `allow_*` option if there is none, and
-never with `allow_always`.
+input."). The task is the only prompt. Cloudfield answers an eligible ACP
+tool request with a single `allow_once`. It refuses other permission requests
+and never chooses a persistent allow option.
 
 When the turn ends, the session finishes like any Background session: commit, publish and
 `completed` or `failed`, with the reason `agent exited; results committed` or

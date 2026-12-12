@@ -37,6 +37,10 @@ export type RunRecord = Omit<Run, 'status_changed_at' | 'subsessions'> & {
 
 const accountFields = ['account_member_id', 'requested_account_member_id', 'account_login', 'account_login_name', 'account_login_per_use', 'accountSeq'] as const
 
+export function autoAllowFields(run: Run) {
+  return { auto_allow: run.auto_allow, auto_allow_off: run.auto_allow_off, auto_allow_lost_by: run.auto_allow_lost_by }
+}
+
 export function toRecord(snapshot: Run, previous?: RunRecord): RunRecord {
   // A snapshot read before an applied status event must not undo what that event set.
   const run: Run = previous && snapshot.status_seq < previous.status_seq
@@ -58,9 +62,7 @@ export function toRecord(snapshot: Run, previous?: RunRecord): RunRecord {
         started_at: previous.started_at,
         status_changed_at: undefined,
         // Read when the status changed, since a snapshot carries them only while the session runs.
-        auto_allow: previous.auto_allow,
-        auto_allow_off: previous.auto_allow_off,
-        auto_allow_lost_by: previous.auto_allow_lost_by,
+        ...autoAllowFields(previous),
       }
     : previous && snapshot.status_seq === previous.status_seq
       // Only a status change sets an outcome flag; a read from before the owner opened the run must not set it again.

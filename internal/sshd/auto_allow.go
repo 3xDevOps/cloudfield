@@ -97,6 +97,14 @@ func (s *Server) checkAlways(ctx context.Context, member domain.MemberID, run do
 			return nil, perr
 		}
 	}
+	r, err := s.cfg.Store.GetRun(ctx, run)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	if !r.ACP || r.Mode != domain.LaunchACP || !r.Status.Live() {
+		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
+			"%s: Always allow requires a running Enhanced session. Session %s has mode %s and status %s", method, run, r.Mode, r.Status)}
+	}
 	return &always{scope: scope, client: client}, nil
 }
 

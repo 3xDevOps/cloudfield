@@ -74,7 +74,11 @@ export function setupMode(agent: AgentInfo, remembered: LaunchMode | undefined):
   return defaultMode(agent, remembered) === 'acp' ? 'acp' : 'tui'
 }
 
-export function permissionNote(agent: AgentInfo): string {
+export function permissionNote(agent: AgentInfo, promptDefaults: boolean): string {
+  if (promptDefaults && agent.source === 'shipped') {
+    const native = agent.name === 'pi' ? 'Pi has no built-in permission prompts.' : 'The agent keeps its permission bypass.'
+    return `${native} Ask me only affects tool requests sent to Cloudfield.`
+  }
   return (agent.source === 'shipped' && permissionNotes[agent.name]) || "Permissions follow the agent's enhanced command."
 }
 

@@ -56,7 +56,7 @@ func (e *Engine) createVMCheckout(ctx context.Context, repo string, ws domain.Wo
 	}
 	release := func() {
 		_ = os.RemoveAll(checkoutPath)
-		if _, delErr := e.git(ctx, repo, "update-ref", "-d", ref, baseCommit); delErr != nil {
+		if delErr := e.updateRefs(ctx, repo, "", deleteRefLines(ref, baseCommit)...); delErr != nil {
 			slog.Warn("gitengine: release reserved run branch", "run", run, "branch", branch, "error", delErr)
 		}
 	}

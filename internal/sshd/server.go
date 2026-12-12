@@ -694,5 +694,5 @@ func (s *Server) directIdentity(_ context.Context, sconn *ssh.ServerConn) (connI
 	if member == "" {
 		return connIdentity{}, errors.New("sshd: connection authenticated without a member")
 	}
-	return connIdentity{member: member, device: domain.DeviceID(ext[deviceIDExtension])}, nil
+	return connIdentity{member: member, device: domain.DeviceID(ext[deviceIDExtension]), direct: true}, nil
 }

@@ -244,8 +244,11 @@ func (e *Engine) NameRunBranch(ctx context.Context, run domain.RunID, task strin
 		if err = e.writeRunMeta(run, meta); err != nil {
 			return "", err
 		}
-		transaction := "start\ncreate refs/heads/" + name + " " + tip + "\ndelete " + hidden + " " + tip + "\nprepare\ncommit\n"
-		if _, err = e.gitInput(ctx, repo, e.gitEnv(), []byte(transaction), "update-ref", "--stdin"); err != nil {
+		marker, markerErr := e.markerObject(ctx, repo)
+		if markerErr != nil {
+			return "", markerErr
+		}
+		if err = e.updateRefs(ctx, repo, "", append(createRefLines("refs/heads/"+name, tip, marker), deleteRefLines(hidden, tip)...)...); err != nil {
 			if taken, existsErr = e.branchExists(ctx, repo, name); existsErr == nil && taken {
 				continue
 			}
@@ -303,7 +306,7 @@ func (e *Engine) ReleaseSpareBranch(ctx context.Context, ws domain.WorkspaceID, 
 			return err
 		}
 	}
-	if _, err = e.git(ctx, repo, "update-ref", "-d", ref); err != nil {
+	if err = e.updateRefs(ctx, repo, "", deleteRefLines(ref, "")...); err != nil {
 		return fmt.Errorf("gitengine: release %s of spare session %s: %w", ref, run, err)
 	}
 	if !hidden {

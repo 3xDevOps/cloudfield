@@ -15,6 +15,7 @@ import { stateContextOf } from '@/store/selectors'
 import { saveSnapshot } from '@/lib/snapshot-cache'
 import { applyEvent, connect, hydrate } from '@/store/sync'
 import { splitTile } from '@/store/tiles'
+import { item, state } from '@/test/acp-stream'
 import {
   alice,
   bob,
@@ -2549,6 +2550,34 @@ describe('connect', () => {
   function deliver(socket: StubSocket, ev: Event) {
     socket.onmessage?.({ data: JSON.stringify(ev) })
   }
+
+  it('refreshes Always allow when the agent opens without bypass and when its ACP mode changes', async () => {
+    const store = createRootStore()
+    const active = run({ mode: 'acp', acp: true, auto_allow: { from: 'member', source: 'default' } })
+    const asking = run({ mode: 'acp', acp: true })
+    const runGet = vi.fn().mockResolvedValueOnce(asking).mockResolvedValueOnce(active).mockResolvedValueOnce(asking)
+    const stop = connect(store, fakeApi({
+      serverInfo: async () => ({ ...serverInfoFixture, features: ['auto-allow', 'permission-prompt-defaults'] }),
+      runList: async () => ({ runs: [active] }),
+      runGet,
+    }))
+    try {
+      await subscribe()
+      await vi.waitFor(() => expect(store.getState().hydrated).toBe(true))
+      const s = store.getState()
+      s.acpAck(active.id, { ok: true, seq: 0, epoch: 0, replay: 0, live: true, has_control: false, state: state({ mode: 'default' }) })
+      s.acpStream(active.id, 'live')
+      await vi.waitFor(() => expect(store.getState().runs.run_1.auto_allow).toBeUndefined())
+      s.acpFrames(active.id, [{ item: item('mode_change', 1, { mode: 'bypassPermissions' }) }])
+      await vi.waitFor(() => expect(store.getState().runs.run_1.auto_allow).toEqual(active.auto_allow))
+      s.acpFrames(active.id, [{ item: item('turn_start', 1) }])
+      s.acpFrames(active.id, [{ item: item('mode_change', 1, { mode: 'default' }) }])
+      await vi.waitFor(() => expect(store.getState().runs.run_1.auto_allow).toBeUndefined())
+      expect(runGet).toHaveBeenCalledTimes(3)
+    } finally {
+      stop()
+    }
+  })
 
   it('applies queued input closure after an older hydration snapshot', async () => {
     const store = createRootStore()

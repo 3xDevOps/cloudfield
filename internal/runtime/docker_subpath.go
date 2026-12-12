@@ -167,7 +167,7 @@ func codexProbeError(code int) error {
 	}
 }
 
-const codexProbe = `for f in /etc/codex/config.toml /etc/codex/requirements.toml "$PWD/.codex/config.toml"; do
+const codexProbe = `for f in /etc/codex/config.toml /etc/codex/managed_config.toml /etc/codex/requirements.toml "$PWD/.codex/config.toml"; do
     if [ "$f" != "$1/config.toml" ] && { [ -e "$f" ] || [ -L "$f" ]; }; then exit 10; fi
 done
 cd "$1" || exit 21
