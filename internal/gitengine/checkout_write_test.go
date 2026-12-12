@@ -818,6 +818,7 @@ func TestFetchAfterTheWorkspaceDroppedTheForkPoint(t *testing.T) {
 	gitFileTest(t, work, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-q", "-m", "unrelated")
 	gitFileTest(t, work, "push", "-q", "--force", repo, "main:main", "main:feature")
 	gitFileTest(t, repo, "update-ref", "-d", "refs/heads/"+branch)
+	gitFileTest(t, repo, "update-ref", "-d", ownedRef("refs/heads/"+branch))
 	gitFileTest(t, repo, "reflog", "expire", "--expire=now", "--all")
 	gitFileTest(t, repo, "gc", "-q", "--prune=now")
 	if out, err := exec.Command("git", "-C", repo, "cat-file", "-e", base).CombinedOutput(); err == nil {
