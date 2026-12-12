@@ -16,9 +16,9 @@ import { codexDevice, codexMethod, serverChanged, useCodexLogin, useNamedCodex }
 import { CodexSignIn, keyLoginFailure } from './codex-sign-in'
 import { AddedTerminal, LoginName, NothingAdded, RunningSignIn, type SignInOutcome, StepBody, useSignInResult } from './sign-in-parts'
 
-export function NamedCodexSignIn({ client, target }: { client: Api; target: SignInTarget }) {
+export function NamedCodexSignIn({ client, target, onSaving }: { client: Api; target: SignInTarget; onSaving: (pending: boolean) => void }) {
   const enabled = useNamedCodex()
-  const { read, stillHere, changed, local, link } = useCodexLogin(client, true, true)
+  const { read, stillHere, changed, local, link } = useCodexLogin(client, true, 'named')
   const { logins, signIn, error, addedRefused, reload } = useAgentLogins(client, enabled, 'codex')
   const [agent, setAgent] = useState<AgentInfo>()
   const [name, setName] = useState('')
@@ -43,13 +43,17 @@ export function NamedCodexSignIn({ client, target }: { client: Api; target: Sign
   }, [read, enabled])
 
   const resume = target.mode === 'add' && target.login !== undefined
-  const device = running ?? (resume && signIn?.login_id === target.login ? signIn : undefined)
+  const returning = resume && target.login?.startsWith('lgn-') && target.name
+    ? { login_id: target.login, name: target.name, replaces: target.replaces ?? undefined } : undefined
+  const device = running ?? returning
+  const listed = signIn?.login_id === device?.login_id ? signIn : undefined
   const replace = target.mode === 'again'
   const replacing = replace ? logins?.find((item) => item.id === target.login) : undefined
   const problem = loginNameProblem(name, logins?.map((item) => item.name) ?? [])
   const deviceSupported = useStore((s) => codexDevice(capability(s.capabilities)))
-  const id = deviceSupported ? device?.login_id ?? signIn?.login_id : undefined
-  useSignInResult(client, 'codex', agent && !outcome && !changed ? id : undefined, (result) => {
+  const id = device?.login_id ?? (resume ? undefined : signIn?.login_id)
+  const canWait = deviceSupported && enabled && agent && logins && !changed && !outcome
+  useSignInResult(client, 'codex', canWait ? id : undefined, (result) => {
     if (!device) void reload()
     else if ('login' in result && (result.login.id !== (device.replaces ?? device.login_id) || result.login.kind !== 'subscription')) {
       setFailure('Cloudfield could not confirm the ChatGPT login. Check your Codex logins.')
@@ -76,6 +80,7 @@ export function NamedCodexSignIn({ client, target }: { client: Api; target: Sign
       if (key !== undefined) {
         if (!caps.hasMethod('agent.login.api_key') || insecurePage() || (local && !link) || !current.api_key_login || (replace && fresh?.kind !== 'api_key')) throw new Error(serverChanged)
         savingKey = true
+        onSaving(true)
         const login = await client.codexNamedKey(key, replacing ? { login_id: replacing.id } : { name: chosen }, link)
         if (!active()) return
         if (login.kind !== 'api_key' || !login.id.startsWith('lgn-') || (replacing ? login.id !== replacing.id : login.name !== chosen)) throw new Error()
@@ -92,6 +97,7 @@ export function NamedCodexSignIn({ client, target }: { client: Api; target: Sign
       if (savingKey && err instanceof ApiError && err.code === codeInvalidState) setFailure(serverChanged)
       else setFailure(savingKey ? `API key save unconfirmed. ${keyLoginFailure(err)}` : message(err))
     } finally {
+      if (savingKey) onSaving(false)
       if (active()) setBusy(false)
     }
   }
@@ -101,7 +107,7 @@ export function NamedCodexSignIn({ client, target }: { client: Api; target: Sign
   const title = again ? `Sign in to ${device?.name ?? target.name} again` : chosen || device ? `Sign in to ${device?.name ?? chosen}` : 'Add a Codex login'
   const header = <DialogHeader><DialogTitle className="wrap-anywhere">{title}</DialogTitle></DialogHeader>
   const unavailable = !enabled || changed ? serverChanged
-    : failure || error || (!device && addedRefused)
+    : failure || (!running && error) || (!device && addedRefused)
       || ((signIn || device) && !deviceSupported && 'This gateway cannot attach to the running device sign-in.')
       || (logins && resume && !device && 'This sign-in is no longer running. Check your Codex logins.')
       || (logins && replace && (!replacing?.id.startsWith('lgn-') || replacing.name !== target.name ||
@@ -127,6 +133,7 @@ export function NamedCodexSignIn({ client, target }: { client: Api; target: Sign
     )
   }
   if (!agent || !logins || busy) return <>{header}<p role="status">{busy ? 'Starting sign-in…' : 'Checking Codex logins…'}</p></>
+  if (returning && !running && !listed) return <>{header}<p role="status">Checking the sign-in result…</p></>
   if (signIn && !device) {
     return <>{header}<RunningSignIn client={client} agent="codex" signIn={signIn} onReturn={() => setRunning(signIn)} onCancelled={() => void reload()} /></>
   }
@@ -135,7 +142,11 @@ export function NamedCodexSignIn({ client, target }: { client: Api; target: Sign
       {header}
       <StepIndicator steps={steps} current={again ? 0 : chosen || device ? 1 : 0} />
       {device ? (
-        <AddedTerminal client={client} agent="codex" id={device.login_id} endsAt={signIn?.ends_at} onAttached={() => { setRunning(device); void reload() }} onClose={closeSignIn} />
+        <>
+          {error && <Callout tone="failed" role="alert">{error}</Callout>}
+          <AddedTerminal client={client} agent="codex" id={device.login_id} endsAt={listed?.ends_at}
+            onAttached={() => { setRunning(device); void reload() }} onClose={() => { if (active()) closeSignIn() }} />
+        </>
       ) : chosen || replacing ? (
         <CodexSignIn agent={agent} named={{ name: replacing?.name ?? chosen, replacing }} initial={replacing?.kind === 'api_key' ? 'key' : 'device'}
           missingLink={local && !link} optionsChanged={false} onClose={closeSignIn} onStart={start} />

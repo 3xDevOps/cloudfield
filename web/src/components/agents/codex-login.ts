@@ -56,13 +56,18 @@ export function sameCodexLogin(a: AgentInfo, b: AgentInfo) {
     && a.api_key_login === b.api_key_login && a.login_command === b.login_command
 }
 
-// A reconnect can update link.status before it refreshes the displayed member.
-export function useCodexLogin(client: Api, enabled: boolean, named = false) {
-  const [opening] = useState(() => {
-    const { identityKey, connectionEpoch, capabilities, linkStatus, info } = useStore.getState()
-    return { identityKey, connectionEpoch, gateway: capabilities?.gateway, link: linkStatus?.link_key, member: info?.member.id, host: info?.tailnet_hostname }
-  })
-  const local = opening.gateway === 'local'
+function captureBinding() {
+  const { identityKey, connectionEpoch, capabilities, linkStatus, info } = useStore.getState()
+  return { identityKey, connectionEpoch, gateway: capabilities?.gateway, link: linkStatus?.link_key, member: info?.member.id, host: info?.tailnet_hostname }
+}
+
+// A restored draft can mount before live hydration supplies the local link.
+export function useCodexLogin(client: Api, enabled: boolean, mode: 'default' | 'named' | 'picker' = 'default') {
+  const named = mode !== 'default'
+  const waiting = useStore((s) => mode === 'picker' && (s.staleSince !== null || !s.info || !s.capabilities
+    || (s.capabilities.gateway === 'local' && !s.linkStatus?.link_key)))
+  const [opening, setOpening] = useState(() => mode === 'picker' ? undefined : captureBinding())
+  const local = opening?.gateway === 'local'
   const [changed, setChanged] = useState(false)
   const invalid = useRef(false)
   const invalidate = useCallback(() => {
@@ -70,7 +75,18 @@ export function useCodexLogin(client: Api, enabled: boolean, named = false) {
     setChanged(true)
   }, [])
   useLayoutEffect(() => {
-    if (!enabled) return
+    if (!enabled) {
+      if (mode === 'picker') {
+        setOpening(undefined)
+        invalid.current = false
+        setChanged(false)
+      }
+      return
+    }
+    if (!opening) {
+      if (!waiting) setOpening(captureBinding())
+      return
+    }
     const observe = (s: RootState) => {
       if (named && (s.connectionEpoch !== opening.connectionEpoch || !namedSupported(s.info) || !capability(s.capabilities).hasMethod('agent.login.list'))) invalidate()
       if (s.identityKey !== opening.identityKey || s.capabilities?.gateway !== opening.gateway || s.staleSince !== null
@@ -79,10 +95,11 @@ export function useCodexLogin(client: Api, enabled: boolean, named = false) {
     }
     observe(useStore.getState())
     return useStore.subscribe(observe)
-  }, [enabled, opening, local, invalidate, named])
+  }, [enabled, opening, local, invalidate, named, mode, waiting])
   const stillHere = useCallback(() => !invalid.current, [])
 
   const read = useCallback(async (checkSwitch = false) => {
+    if (!opening || invalid.current) return
     const list = await client.agentList()
     if (invalid.current) return
     const agent = list.find((item) => item.name === 'codex')
@@ -98,5 +115,5 @@ export function useCodexLogin(client: Api, enabled: boolean, named = false) {
     }
     if (!invalid.current) return list
   }, [client, local, opening, invalidate, named])
-  return { read, stillHere, changed, invalidate, link: local ? opening.link : undefined, local }
+  return { read, stillHere, changed, invalidate, link: local ? opening?.link : undefined, local, waiting, bound: !!opening }
 }

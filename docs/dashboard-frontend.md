@@ -3803,8 +3803,11 @@ Standard, Enhanced and Background send the ID as `run.launch` `login`
 with `no_fallback: true` and no fallback list.
 
 The draft keeps the private login ID, name, method and owner separately
-from Claude Code's choice. Launch waits for a fresh list on reopen and
-checks the login, shipped agent, server and member again on submit.
+from Claude Code's choice. A restored draft waits for live hydration and
+the local gateway link before binding a choice. Clearing it after a
+connection change lets the caller choose again from a fresh list. Launch
+rereads the list on reopen and checks the login, shipped agent, server
+and member again on submit.
 A missing or changed login, a failed read, `problem`, `added_refused` or
 Isolated permission blocks the choice. Switching agents or accounts leaves
 Launch disabled until the selection matches again or the caller chooses
@@ -9214,13 +9217,16 @@ keeps the method. ChatGPT sends `agent.login.add` with `name` to add or
 `replace` set to the existing ID, omitting `shared` and `console`. The
 returned `login_id` opens the dedicated terminal and identifies the
 `agent.login.result` and `agent.login.cancel` calls. A listed `sign_in`
-offers **Return to the sign-in** and **Cancel sign-in**.
+offers **Return to the sign-in** and **Cancel sign-in**. Returning after
+completion reads the retained result by the original ID. A failed list
+refresh leaves the attached terminal and cancellation available.
 
 Keys use the same masked field and link checks as the default. On entry
 and submission the dialog checks the server feature, member and agent.
 It reads the list again before sending `agent.login.api_key` with either
 `name` or both `login_id` and `replace: true`. A stale connection or changed
-target stops submission. A named save must return a matching login record.
+target stops submission. Once the request is sent, the dialog stays open
+until the save answers. A named save must return a matching login record.
 
 **Other shipped agents.** The default sign-in step and setup show the
 agent's native sign-in and its named environment alternative from

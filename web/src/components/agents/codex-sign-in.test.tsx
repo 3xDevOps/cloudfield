@@ -552,4 +552,105 @@ describe('named Codex sign-in', () => {
     expect(await screen.findByText('Signed in again')).toBeDefined()
     expect(client.agentLoginAdd).not.toHaveBeenCalled()
   })
+
+  it.each(['Escape', 'Close'])('holds a dispatched key save through %s until its answer', async (action) => {
+    const result = Promise.withResolvers<typeof work>()
+    let sent = false
+    named(true, { codexNamedKey: async () => { sent = true; return result.promise } })
+    fireEvent.click(await screen.findByRole('checkbox'))
+    fillKey()
+    fireEvent.click(save())
+    await waitFor(() => expect(sent).toBe(true))
+    if (action === 'Escape') fireEvent.keyDown(document, { key: 'Escape' })
+    else {
+      const close = screen.queryByRole('button', { name: 'Close' })
+      if (close) fireEvent.click(close)
+    }
+    await act(async () => {})
+    expect(!!useSignInDialog.getState().target).toBe(true)
+    await act(async () => {
+      if (action === 'Escape') result.resolve(work)
+      else result.reject(new Error('fixture failure'))
+    })
+    if (action === 'Escape') expect(screen.getByText('Signed in again')).toBeDefined()
+    else expect(screen.getByRole('alert').textContent).toContain('API key save unconfirmed')
+  })
+
+  it('explains a pending Claude sign-in without repeating an echoed key', async () => {
+    const value = crypto.randomUUID()
+    named(false, { codexNamedKey: async (input) => {
+      throw new ApiError(409, 'finish the pending sign-in with cloudfield agent login claude --attach lgn-pending ' + input, -32003)
+    } })
+    await chooseName()
+    await selectKey()
+    fireEvent.change(screen.getByLabelText('OpenAI API key', { selector: 'input' }), { target: { value } })
+    fireEvent.click(save())
+    await act(async () => {})
+    expect(document.body.textContent?.includes(value)).toBe(false)
+    expect(screen.queryByRole('alert')?.textContent?.includes('Finish or cancel')).toBe(true)
+  })
+
+  const reservation = { login_id: 'lgn-device', name: 'project', ends_at: new Date(Date.now() + 60_000).toISOString() }
+  const project = { ...work, id: reservation.login_id, name: reservation.name, kind: 'subscription' as const, per_use: false }
+  function resume(over: Partial<Api>) {
+    StubSocket.install()
+    const client = named(false, {
+      agentLoginState: vi.fn(async () => ({ agent: 'codex', logins: [work], sign_in: reservation })),
+      agentLoginResult: vi.fn(() => new Promise<never>(() => {})),
+      ...over,
+    })
+    act(() => openSignIn({ agent: 'codex', mode: 'add', login: reservation.login_id, name: reservation.name, replaces: null }))
+    return client
+  }
+
+  it('keeps the attached terminal, cancellation and result after a failed list refresh', async () => {
+    const result = Promise.withResolvers<typeof project>()
+    const client = resume({ agentLoginResult: vi.fn(() => result.promise) })
+    await waitFor(() => expect(client.agentLoginSocket).toHaveBeenCalledWith(reservation.login_id))
+    vi.mocked(client.agentLoginState).mockRejectedValue(new Error('refresh failed'))
+    const socket = StubSocket.last()
+    await act(async () => {
+      socket.onopen?.()
+      socket.onmessage?.({ data: JSON.stringify({ ok: true, has_control: true, cols: 80, rows: 24, replay: 0 }) })
+    })
+    expect(socket.closed).toBe(false)
+    expect(screen.getByRole('button', { name: 'Cancel sign-in' })).toBeDefined()
+    await act(async () => result.resolve(project))
+    expect(screen.getByText('Login added')).toBeDefined()
+  })
+
+  it.each([true, false])('reads the retained device outcome on return even after completion (success %s)', async (success) => {
+    const client = resume({
+      agentLoginState: vi.fn(async () => ({ agent: 'codex', logins: [work], sign_in: success ? undefined : { ...reservation, login_id: 'lgn-other' } })),
+      agentLoginResult: vi.fn(async () => {
+        if (!success) throw new ApiError(409, 'Device sign-in refused', -32003)
+        return project
+      }),
+    })
+    await act(async () => {})
+    expect(client.agentLoginResult).toHaveBeenCalledWith('codex', reservation.login_id, expect.any(AbortSignal))
+    expect(client.agentLoginSocket).not.toHaveBeenCalled()
+    expect(screen.getByText(success ? 'Login added' : 'Device sign-in refused')).toBeDefined()
+  })
+
+  it.each(['stale', 'other member'])('never resumes a device result on a %s connection', async (why) => {
+    if (why === 'stale') useStore.setState({ staleSince: Date.now() })
+    const client = resume(why === 'stale' ? {} : { serverInfo: vi.fn(async () => ({ ...info, member: bob })) })
+    await act(async () => {})
+    expect(client.agentLoginResult).not.toHaveBeenCalled()
+    expect(client.agentLoginSocket).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert').textContent).toContain('same server and account')
+  })
+
+  it('leaves a later dialog open when cancellation settles after Close', async () => {
+    const cancel = Promise.withResolvers<unknown>()
+    const client = resume({ agentLoginCancel: vi.fn(() => cancel.promise) })
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel sign-in' }))
+    expect(client.agentLoginCancel).toHaveBeenCalledWith('codex', reservation.login_id)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Close' })[0]!)
+    const next = { agent: 'codex', mode: 'first' as const }
+    act(() => openSignIn(next))
+    await act(async () => cancel.resolve({}))
+    expect(useSignInDialog.getState().target).toBe(next)
+  })
 })

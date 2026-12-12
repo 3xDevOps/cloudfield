@@ -27,18 +27,19 @@ export function useCodexPicker({ agent, owner, account, permission, open, initia
   const [pick, setPick] = useState(initial)
   const [attempt, setAttempt] = useState(0)
   const supported = useNamedCodex() && caps.hasMethod('run.launch')
-  const offered = open && supported && account === owner && agent?.name === 'codex' && agent.source === 'shipped' && agent.installed === true
-  const binding = useCodexLogin(api, !!pick, true)
+  const binding = useCodexLogin(api, !!pick, 'picker')
+  const offered = open && !binding.waiting && supported && account === owner && agent?.name === 'codex' && agent.source === 'shipped' && agent.installed === true
   const read = useOwnLogins(api, offered, attempt, 'codex')
   const named = read?.logins?.filter((item) => item.id.startsWith('lgn-')) ?? []
   const selected = named.find((item) => item.id === pick?.id && item.kind === pick.kind && item.name === pick.name)
   const incompatible = !!pick && (!offered || binding.changed || pick.owner !== owner)
   const reason = !pick ? undefined
     : binding.changed ? 'The connection or account changed. Reload Cloudfield to check this login or clear it.'
+    : binding.waiting ? 'Waiting for the live Cloudfield connection to check this login.'
     : incompatible ? 'A private Codex login requires the same server, your account and the shipped Codex agent. Restore that selection or clear the login.'
       : permission === 'isolated' ? 'Named Codex logins require Default or Root permission. Change Permission or choose the default login.'
         : read?.addedRefused || selected?.problem || (read?.logins && !selected ? `Login ${pick.name} was removed or changed. Pick another login.` : undefined)
-  const blocked = !!pick && (!!reason || !selected)
+  const blocked = !!pick && (!binding.bound || !!reason || !selected)
   const metered = !blocked && caps.hasMethod('account.usage') && selected?.kind === 'subscription' ? selected : undefined
   const usage = useLoginUsage(api, metered ? [metered] : undefined, false, 'codex')
   const row = metered && usage[metered.id]
@@ -57,7 +58,11 @@ export function useCodexPicker({ agent, owner, account, permission, open, initia
       throw new Error(list.added_refused || current?.problem || `Login ${pick.name} was removed or changed. Check your Codex logins.`)
     }
   }
-  const clear = () => { setPick(undefined); onChange() }
+  const clear = () => {
+    if (binding.changed) setAttempt((n) => n + 1)
+    setPick(undefined)
+    onChange()
+  }
   const field = (pick || offered && (named.length || read?.error)) ? (
     <div className="flex min-w-0 flex-col gap-1">
       {incompatible || !read?.logins ? (

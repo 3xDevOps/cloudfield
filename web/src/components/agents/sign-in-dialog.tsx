@@ -371,22 +371,25 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
 export function SignInDialog({ client = api }: { client?: Api }) {
   const target = useSignInDialog((s) => s.target)
   const identity = useStore((s) => s.identityKey)
+  const [saving, setSaving] = useState<SignInTarget>()
   if (!target) return null
+  const onSaving = (pending: boolean) => setSaving((current) => pending ? target : current === target ? undefined : current)
   const added = target.agent === loginAgent && (target.mode === 'add' || (target.mode === 'again' && !!target.login && target.login !== 'default'))
   return (
-    <SignInSheet codex={target.agent === 'codex'} onClose={closeSignIn}>
+    <SignInSheet codex={target.agent === 'codex'} onClose={closeSignIn} saving={saving === target}>
       {target.agent === 'codex' && (target.mode === 'add' || target.login !== undefined)
-        ? <NamedCodexSignIn key={`${identity}:${target.mode}:${target.login ?? ''}`} target={target} client={client} />
+        ? <NamedCodexSignIn key={`${identity}:${target.mode}:${target.login ?? ''}`} target={target} client={client} onSaving={onSaving} />
         : added ? <AddedSignIn key={`${identity}:${target.mode}:${target.login ?? ''}`} target={target} client={client} />
         : <DefaultSignIn key={`${identity}:${target.agent}`} target={target} client={client} />}
     </SignInSheet>
   )
 }
 
-export function SignInSheet({ children, onClose, codex }: { children: ReactNode; onClose: () => void; codex?: boolean }) {
+export function SignInSheet({ children, onClose, codex, saving }: { children: ReactNode; onClose: () => void; codex?: boolean; saving?: boolean }) {
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
+    <Dialog open onOpenChange={(open) => { if (!open && !saving) onClose() }}>
       <DialogContent
+        showCloseButton={!saving}
         aria-describedby={undefined}
         className={cn(
           'flex flex-col',
