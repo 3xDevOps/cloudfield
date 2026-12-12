@@ -60,7 +60,7 @@ function DefaultMode({ agent }: { agent: AgentInfo }) {
   )
 }
 
-function AgentRows({ agents, ...actions }: { agents: AgentInfo[] } & Pick<ComponentProps<typeof AgentList>, 'onSetUp' | 'onRun' | 'onRemove' | 'onSignIn' | 'switchAccount' | 'primary' | 'returnFocusTo' | 'below' | 'logins'>) {
+function AgentRows({ agents, ...actions }: { agents: AgentInfo[] } & Pick<ComponentProps<typeof AgentList>, 'onSetUp' | 'canInstall' | 'onRun' | 'onRemove' | 'onSignIn' | 'switchAccount' | 'primary' | 'returnFocusTo' | 'below' | 'logins'>) {
   const list = (shown: AgentInfo[], label?: string) => (
     <AgentList
       agents={shown}
@@ -157,7 +157,6 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
   // The phone tab bar's New stays unfilled while this page shows its own filled button.
   useHeaderPrimary(!screen && ((canSignIn && firstSignIn !== undefined) || (!!signIn && loginsServer && claudeInstalled)))
   const loading = useDelayed(agents === null && error === null)
-  const canSetUp = caps.hasMethod('agent.install') || caps.hasWS('terminal')
   const settingUp = agents?.find((agent) => agent.name === screen)
   const close = () => setScreen('')
   const openSetup = (name: string) => {
@@ -214,11 +213,18 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
               {agents && agents.length > 0 && (
                 <AgentRows
                   agents={agents}
-                  onSetUp={canSetUp ? (agent) => openSetup(agent.name) : undefined}
+                  canInstall={caps.hasMethod('agent.install') || canSignIn}
+                  onSetUp={(agent) => openSetup(agent.name)}
                   onRun={caps.hasMethod('run.launch') ? run : undefined}
                   onRemove={caps.hasMethod('agent.remove') ? setRemoving : undefined}
                   onSignIn={canSignIn ? (agent) => openSignIn({ agent: agent.name, mode: agent.login_problem ? 'again' : 'first' }) : undefined}
-                  switchAccount={canSignIn && !shown ? (agent) => (agent.name === loginAgent && agent.login_found === true && agent.console_login_command ? () => openSignIn(switchDefault) : undefined) : undefined}
+                  switchAccount={(agent) => {
+                    if (!agent.login_found || agent.login_problem) return
+                    if (canSignIn && !shown && agent.name === loginAgent && agent.console_login_command) return () => openSignIn(switchDefault)
+                    if (agent.name === 'codex' && agent.source === 'shipped' && agent.api_key_login && caps.hasMethod('agent.login.check') && (canSignIn || caps.hasMethod('agent.login.api_key'))) {
+                      return () => openSignIn({ agent: 'codex', mode: 'again', switching: true })
+                    }
+                  }}
                   primary={firstSignIn}
                   logins={(agent) => (agent.name === loginAgent ? logins.logins ?? undefined : undefined)}
                   below={(agent) => agent.name === loginAgent && agent.installed === true && (

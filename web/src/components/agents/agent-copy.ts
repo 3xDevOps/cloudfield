@@ -7,28 +7,33 @@ const adapters: Record<string, string> = {
   pi: 'an experimental community adapter',
 }
 
-const logins: Record<string, { command: string; hint: string }> = {
-  claude: { command: 'claude', hint: 'Start Claude Code, then type /login.' },
+type Login = { command: string; hint: string; alternative?: string }
+
+const logins: Record<string, Login> = {
+  claude: { command: 'claude', hint: 'Start Claude Code, then type /login.', alternative: 'For a separate API key, use ANTHROPIC_API_KEY.' },
   codex: {
     command: 'codex login --device-auth',
     hint: 'Open the printed URL and enter the code. Device code login must be on in ChatGPT’s security settings, or in your ChatGPT workspace’s permissions.',
   },
-  pi: { command: 'pi', hint: 'Start pi, then type /login.' },
-  omp: { command: 'omp', hint: 'Start oh-my-pi and follow its login.' },
-  opencode: { command: 'opencode auth login', hint: 'Pick your provider.' },
+  pi: { command: 'pi', hint: 'Use /login in pi to choose a provider.', alternative: 'Use ANTHROPIC_API_KEY or OPENAI_API_KEY.' },
+  omp: { command: 'omp', hint: 'Use /login in omp to choose a provider.', alternative: 'Use ANTHROPIC_API_KEY or OPENAI_API_KEY.' },
+  opencode: { command: 'opencode auth login', hint: 'Pick your provider.', alternative: 'Use ANTHROPIC_API_KEY or OPENAI_API_KEY.' },
   copilot: {
     command: 'copilot login --device-code',
     hint: 'Open the printed URL and enter the code. The Environment has no keychain, so answer y to store the token in ~/.copilot/config.json.',
+    alternative: 'Use COPILOT_GITHUB_TOKEN with a fine-grained token that has Copilot Requests permission.',
   },
   gemini: {
     command: 'NO_BROWSER=true gemini',
-    hint: 'Gemini CLI needs a paid Gemini API key or Gemini Code Assist Standard or Enterprise. For a key, put GEMINI_API_KEY=<key> in ~/.gemini/.env instead. Google sign-in works only with Code Assist Standard or Enterprise; personal Google accounts moved to Antigravity CLI on 2026-06-18.',
+    hint: 'For Code Assist Standard or Enterprise, choose Sign in with Google and set GOOGLE_CLOUD_PROJECT in ~/.gemini/.env.',
+    alternative: 'Use GEMINI_API_KEY with a paid Gemini key.',
   },
   antigravity: {
     command: 'agy',
-    hint: 'Choose Google OAuth, open the printed URL, and paste the code here. For an API key, set GEMINI_API_KEY and "modelProvider":"gemini" in ~/.gemini/antigravity-cli/settings.json.',
+    hint: 'Choose Google OAuth or a Google Cloud project in agy and follow the browser prompt.',
+    alternative: 'Use GEMINI_API_KEY and set "modelProvider":"gemini" in ~/.gemini/antigravity-cli/settings.json.',
   },
-  cursor: { command: 'NO_OPEN_BROWSER=1 agent login', hint: 'Cursor CLI runs as agent. Open the printed URL in your browser.' },
+  cursor: { command: 'NO_OPEN_BROWSER=1 agent login', hint: 'Open the printed URL in your browser.', alternative: 'Use CURSOR_API_KEY.' },
 }
 
 const switchToAsk = 'Runs with full permissions by default, like Standard; switch its mode in the session to be asked.'
@@ -77,8 +82,12 @@ export function supportWords(agent: AgentInfo): string {
   return enhancedSupported(agent) ? 'Standard · Enhanced' : 'Standard'
 }
 
-export function loginFor(agent: AgentInfo): { command: string; hint: string } | null {
-  return agent.source === 'shipped' ? logins[agent.name] ?? null : null
+export function loginFor(agent: AgentInfo): Login | null {
+  if (agent.source !== 'shipped') return null
+  if (agent.name === 'claude' && agent.login_command) {
+    return { ...logins.claude, hint: 'Follow the browser prompt to sign in with your Claude subscription.' }
+  }
+  return logins[agent.name] ?? null
 }
 
 /** A login file that cannot sign the agent in is signed out; an agent's refusal alone may be a stale copy of a sound login. */

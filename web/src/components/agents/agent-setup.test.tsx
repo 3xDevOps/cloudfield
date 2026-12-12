@@ -206,6 +206,48 @@ describe('agent setup', () => {
     expect(screen.getByRole('button', { name: 'Check again' })).toBeDefined()
   })
 
+  it('shows both Codex methods before starting any terminal and gates CLI key fallback on the server', () => {
+    useStore.setState({ capabilities: { ...caps, methods: ['agent.install', 'agent.list'] } })
+    setUp({ ...codex, api_key_login: true, login_found: true })
+    expect(screen.getByText('cloudfield agent login codex --with-api-key --replace')).toBeDefined()
+    expect(screen.getByText('cloudfield agent login codex')).toBeDefined()
+    expect(terminalDock).not.toHaveBeenCalled()
+  })
+
+  it('keeps the device route on an old server and suggests updating for keys', () => {
+    useStore.setState({ capabilities: { ...caps, ws: ['terminal'] } })
+    setUp(codex)
+    expect(screen.getByRole('button', { name: 'ChatGPT device code' })).toBeDefined()
+    expect(screen.getByText(/For OpenAI API key sign-in/)).toBeDefined()
+    expect(document.body.textContent).not.toContain('--with-api-key')
+    expect(terminalDock).not.toHaveBeenCalled()
+  })
+
+  it('offers Claude subscription, Console and the separate workspace key', () => {
+    setUp({ ...claude, installed: true, login_command: 'claude auth login', console_login_command: 'claude auth login --console' })
+    expect(screen.getByRole('radio', { name: 'Claude subscription' })).toBeDefined()
+    fireEvent.click(screen.getByRole('radio', { name: 'Anthropic Console' }))
+    expect(screen.getByText(/cloudfield terminal/).textContent).toContain('claude auth login --console')
+    expect(screen.getByText(/ANTHROPIC_API_KEY/).textContent).toContain('workspace secret')
+  })
+
+  it.each([
+    ['pi', '/login', 'OPENAI_API_KEY'],
+    ['omp', '/login', 'ANTHROPIC_API_KEY'],
+    ['opencode', 'opencode auth login', 'OPENAI_API_KEY'],
+    ['copilot', 'Copilot Requests', 'COPILOT_GITHUB_TOKEN'],
+    ['cursor', 'agent login', 'CURSOR_API_KEY'],
+    ['gemini', 'Code Assist Standard or Enterprise', 'paid Gemini key'],
+    ['antigravity', 'Google OAuth', '"modelProvider":"gemini"'],
+  ])('names the native route and environment alternative for %s', (name, native, alternative) => {
+    setUp(agentInfo({ name }))
+    const step = screen.getByRole('region', { name: 'Install and log in' })
+    expect(step.textContent).toContain(native)
+    expect(step.textContent).toContain(alternative)
+    expect(step.textContent).toContain('workspace secret')
+    expect(step.querySelector('input[type=password]')).toBeNull()
+  })
+
   it('names the login command for the agent once it is installed', () => {
     setUp({ ...claude, installed: true })
     expect(screen.getByText(/Start Claude Code, then type \/login/)).toBeDefined()
@@ -232,10 +274,11 @@ describe('agent setup', () => {
 
 
 describe('copying setup commands', () => {
+  const opencode = agentInfo({ name: 'opencode', display_name: 'OpenCode' })
   afterEach(() => vi.unstubAllGlobals())
 
   it.each([
-    ['login', codex, 'Copy login command', 'codex login --device-auth', ['*']],
+    ['login', opencode, 'Copy login command', 'opencode auth login', ['*']],
     ['install', { ...codex, installed: false, enhanced_installed: false }, 'Copy install command', codex.install_script!, []],
   ] as const)('copies the exact %s command without submitting terminal input', async (_kind, agent, label, command, methods) => {
     const writeText = vi.fn().mockResolvedValue(undefined)
@@ -257,10 +300,10 @@ describe('copying setup commands', () => {
   it('selects the displayed login command when clipboard access fails', async () => {
     vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn().mockRejectedValue(new Error('Clipboard denied')) } })
     useStore.setState({ capabilities: { ...caps, ws: ['terminal'] } })
-    setUp(codex)
+    setUp(opencode)
 
     fireEvent.click(screen.getByRole('button', { name: 'Copy login command' }))
 
-    await waitFor(() => expect(window.getSelection()?.toString()).toBe('codex login --device-auth'))
+    await waitFor(() => expect(window.getSelection()?.toString()).toBe('opencode auth login'))
   })
 })

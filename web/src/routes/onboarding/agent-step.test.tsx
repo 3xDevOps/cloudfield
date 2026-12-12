@@ -120,6 +120,29 @@ describe('the agent the step set up', () => {
     expect(useStore.getState().launchDefaults.claude?.mode).toBe('tui')
   })
 
+  it('saves the Codex key through the opening local link and finishes without the app shell or a terminal', async () => {
+    const codex = agentInfo({ name: 'codex', display_name: 'Codex', login_found: false, api_key_login: true, login_command: 'codex login --device-auth' })
+    const client = fakeApi({
+      agentList: vi.fn(async () => [codex]),
+      localLinkStatus: vi.fn(async () => ({ server_configured: true, linked: true, addr: 'host', user: 'alice', repo: '', link_key: 'link-a' })),
+    })
+    renderStep(client, { ...localCaps, ws: [] })
+    fireEvent.click(await screen.findByRole('button', { name: 'Log in Codex' }))
+    expect(screen.getByText('cloudfield agent login codex')).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'OpenAI API key' }))
+    const input = await screen.findByLabelText('OpenAI API key', { selector: 'input' })
+    fireEvent.change(input, { target: { value: 'fabricated' } })
+    vi.mocked(client.agentList).mockResolvedValue([{ ...codex, login_found: true }])
+    fireEvent.click(screen.getByRole('button', { name: 'Save API key' }))
+    expect(await screen.findByText('API key saved')).toBeDefined()
+    expect(client.agentLoginApiKey).toHaveBeenCalledExactlyOnceWith('fabricated', false, 'link-a')
+    expect(client.terminalSocket).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    expect(await screen.findByText('Login found')).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    expect(await screen.findByRole('button', { name: 'Run Codex' })).toBeDefined()
+  })
+
   it('remembers Run as the agent the first run starts on and moves on', async () => {
     const client = fakeApi({
       agentList: vi.fn(async () => [agentInfo({ display_name: 'Claude Code', login_found: true })]),

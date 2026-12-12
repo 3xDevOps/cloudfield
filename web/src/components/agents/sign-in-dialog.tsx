@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react'
+import { type ReactNode, useEffect, useId, useState } from 'react'
 import { AddedSwitches, loginAgent, shareReach, SwitchRow, useAgentLogins } from '@/components/agents/agent-logins'
 import { DefaultSignIn } from '@/components/agents/sign-in-default'
 import { ConsoleDetail, LeaveNote, LoginFacts, NothingAdded, RunningSignIn, signInCommand, type SignInKind, SignInKindChoice, type SignInOutcome, StepBody, useCancelSignIn, useSignInResult } from '@/components/agents/sign-in-parts'
@@ -413,7 +413,17 @@ export function SignInDialog({ client = api }: { client?: Api }) {
   if (!target) return null
   const added = target.agent === loginAgent && (target.mode === 'add' || (target.mode === 'again' && !!target.login && target.login !== 'default'))
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) closeSignIn() }}>
+    <SignInSheet onClose={closeSignIn}>
+      {added
+        ? <AddedSignIn key={`${identity}:${target.mode}:${target.login ?? ''}`} target={target} client={client} />
+        : <DefaultSignIn key={`${identity}:${target.agent}`} target={target} client={client} />}
+    </SignInSheet>
+  )
+}
+
+export function SignInSheet({ children, onClose }: { children: ReactNode; onClose: () => void }) {
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
       <DialogContent
         aria-describedby={undefined}
         className={cn(
@@ -421,9 +431,7 @@ export function SignInDialog({ client = api }: { client?: Api }) {
           'max-md:h-[calc(100dvh-var(--keyboard-inset,0px))] max-md:max-h-none max-md:rounded-none max-md:border-0 max-md:pt-[calc(1rem+var(--safe-top))]',
         )}
       >
-        {added
-          ? <AddedSignIn key={`${identity}:${target.mode}:${target.login ?? ''}`} target={target} client={client} />
-          : <DefaultSignIn key={`${identity}:${target.agent}`} target={target} client={client} />}
+        {children}
       </DialogContent>
     </Dialog>
   )

@@ -26,6 +26,7 @@ export function AgentList({
   agents,
   label: listLabel = 'Agents',
   onSetUp,
+  canInstall = true,
   onRun,
   onRemove,
   onSignIn,
@@ -39,6 +40,7 @@ export function AgentList({
   agents: AgentInfo[]
   label?: string
   onSetUp?: (agent: AgentInfo) => void
+  canInstall?: boolean
   onRun?: (agent: AgentInfo) => void
   onRemove?: (agent: AgentInfo) => void
   /** Signs the agent's default login in, where it has a login command. */
@@ -68,6 +70,7 @@ export function AgentList({
         const usable = ready(agent) || (agent.installed === true && addedLoginFound(shown))
         const runnable = usable && onRun
         const removable = onRemove && (agent.source === 'member' || agent.installed === true)
+        const setup = canInstall || (agent.installed && agent.source === 'shipped') ? onSetUp : undefined
         const signIn = onSignIn && agent.installed === true && agent.login_command ? onSignIn : undefined
         const signInWords = agent.login_problem ? 'Sign in again' : 'Sign in'
         const switching = runnable ? switchAccount?.(agent) : undefined
@@ -93,20 +96,20 @@ export function AgentList({
                 <Button size="sm" variant="secondary" aria-label={`Sign in again to ${name}`} onClick={() => signIn(agent)}>Sign in again</Button>
               )}
               {switching && <Button size="sm" variant="secondary" aria-label={`Switch the account of ${name}`} onClick={switching}>Switch account</Button>}
-              {(runnable || signIn || onSetUp) && (
+              {(runnable || signIn || setup) && (
                 <Button
                   size="sm"
                   variant={agent.name === primary ? 'primary' : 'secondary'}
                   data-agent-action={agent.name}
                   aria-label={!runnable && signIn ? `${signInWords} to ${name}` : `${action} ${name}`}
-                  onClick={() => (runnable ? onRun(agent) : signIn ? signIn(agent) : onSetUp?.(agent))}
+                  onClick={() => (runnable ? onRun(agent) : signIn ? signIn(agent) : setup?.(agent))}
                 >
                   {action}
                 </Button>
               )}
             </span>
             {/* On a phone the overflow menu stays on the title line and the buttons wrap under it. */}
-            {((runnable && onSetUp) || removable) && (
+            {((runnable && setup) || removable) && (
               <Menu>
                 <MenuTrigger asChild>
                   <Button size="icon" variant="ghost" label={`More for ${name}`}>
@@ -114,7 +117,7 @@ export function AgentList({
                   </Button>
                 </MenuTrigger>
                 <MenuContent align="end">
-                  {runnable && onSetUp && <MenuItem onSelect={() => onSetUp(agent)}>Set up again</MenuItem>}
+                  {runnable && setup && <MenuItem onSelect={() => setup(agent)}>Set up again</MenuItem>}
                   {removable && <MenuItem onSelect={() => onRemove(agent)}>Remove…</MenuItem>}
                 </MenuContent>
               </Menu>

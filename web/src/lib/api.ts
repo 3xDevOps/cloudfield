@@ -379,7 +379,8 @@ async function refusal(res: Response, label: string): Promise<ApiError> {
   // knowledge refusal as the wire words it.
   const text = err.message.startsWith(`${label}: `) || label.startsWith('knowledge.') ? err.message : `${label}: ${err.message}`
   const refused = new ApiError(res.status, text, err.code, err.data)
-  const required = upgradeRequired(refused)
+  // A gateway may echo a secret in an error. Keep key-login responses out of the global upgrade notice.
+  const required = label === 'agent.login.api_key' ? null : upgradeRequired(refused)
   if (required) upgradeListener(required)
   return refused
 }
@@ -424,6 +425,7 @@ async function call<T>(method: string, params: unknown = {}, signal?: AbortSigna
     body: JSON.stringify(params),
     signal,
     ...(keepalive ? { keepalive } : {}),
+    ...(method === 'agent.login.api_key' && { redirect: 'error' }),
   })
   if (!res.ok) throw await refusal(res, method)
   return (await res.json()) as T
@@ -1160,6 +1162,8 @@ export const api = {
   agentLoginCancel: (agent: string, loginID: string) => call<unknown>('agent.login.cancel', { agent, login_id: loginID }),
   /** Refuses, in the server's words, while sessions use the default login; an older server answers method not found. */
   agentLoginCheck: (agent: string) => call<unknown>('agent.login.check', { agent }),
+  agentLoginApiKey: (apiKey: string, replace: boolean, gatewayLink?: string) =>
+    call<unknown>('agent.login.api_key', { agent: 'codex', api_key: apiKey, gateway_link: gatewayLink, ...(replace ? { replace: true } : {}) }),
   agentLoginRename: (agent: string, loginID: string, name: string) => call<unknown>('agent.login.rename', { agent, login_id: loginID, name }),
   agentLoginRemove: (agent: string, loginID: string) => call<unknown>('agent.login.remove', { agent, login_id: loginID }),
   /** Names every login once, `default` included, first to last. */

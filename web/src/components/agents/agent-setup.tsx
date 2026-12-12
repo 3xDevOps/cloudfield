@@ -1,6 +1,11 @@
 import { type ReactNode, useRef, useState } from 'react'
 import { enhancedSupported, label, loginFor, ready, setupMode, signedOutState } from '@/components/agents/agent-copy'
 import { ModeComparison, type SetupMode } from '@/components/agents/mode-comparison'
+import type { CodexMethod } from '@/components/agents/codex-sign-in'
+import { DefaultSignIn } from '@/components/agents/sign-in-default'
+import { SignInSheet } from '@/components/agents/sign-in-dialog'
+import { LoginAlternative, type SignInKind, SignInKindChoice, signInCommand } from '@/components/agents/sign-in-parts'
+import { KeyRound, MonitorSmartphone } from '@/components/icons'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -40,6 +45,51 @@ function Fact({ ok, children }: { ok: boolean; children: ReactNode }) {
   )
 }
 
+function CodexSetup({ agent, client, check }: { agent: AgentInfo; client: Api; check: () => void }) {
+  const [method, setMethod] = useState<CodexMethod | null>(null)
+  const caps = useCapability()
+  const cli = useCommandName()
+  const switching = !!(agent.api_key_login && agent.login_found && !agent.login_problem)
+  const canStart = !switching || caps.hasMethod('agent.login.check')
+  const device = canStart && caps.hasWS('terminal')
+  const key = canStart && agent.api_key_login && caps.hasMethod('agent.login.api_key')
+  const close = () => {
+    setMethod(null)
+    check()
+  }
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="text-ui font-medium text-text">{switching ? 'Switch account' : 'Sign in to Codex'}</p>
+      <p className="text-ui-sm text-muted">
+        Use your ChatGPT plan or pay separately for API usage. Signing in replaces your default Codex login.
+        {(!device || !key) && ' To keep both accounts, use a separate home or Cloudfield installation.'}
+      </p>
+      <div className="flex flex-wrap gap-2 empty:hidden">
+        {device && <Button variant="secondary" onClick={() => setMethod('device')}><MonitorSmartphone />ChatGPT device code</Button>}
+        {key && <Button variant="secondary" onClick={() => setMethod('key')}><KeyRound />OpenAI API key</Button>}
+      </div>
+      {!device && (
+        <p className="text-ui-sm text-muted">For a ChatGPT device code, run <Code>{cli} agent login codex</Code> on your computer.</p>
+      )}
+      {!agent.api_key_login ? (
+        <p className="text-ui-sm text-muted">For OpenAI API key sign-in, ask an administrator to update Cloudfield.</p>
+      ) : !key && (
+        <p className="text-ui-sm text-muted">For an OpenAI API key, run <Code>{cli} agent login codex --with-api-key{agent.login_found && ' --replace'}</Code> on your computer.</p>
+      )}
+      {method && (
+        <SignInSheet onClose={close}>
+          <DefaultSignIn
+            client={client}
+            setup={{ agent, method }}
+            target={{ agent: 'codex', mode: agent.login_problem || switching ? 'again' : 'first', switching }}
+            onClose={close}
+          />
+        </SignInSheet>
+      )}
+    </div>
+  )
+}
+
 export function AgentSetup({
   agent: initial,
   client,
@@ -70,9 +120,14 @@ export function AgentSetup({
   const canInstall = shipped && !!agent.install_script && caps.hasMethod('agent.install')
   const needsInstall = agent.installed !== true || (enhanced && agent.enhanced_installed !== true)
   const hasTerminal = caps.hasWS('terminal')
+  const identity = useStore((s) => s.identityKey)
+  const [kind, setKind] = useState<SignInKind>('subscription')
   const login = loginFor(agent)
+  const loginCommand = signInCommand(agent, kind) ?? login?.command
+  const showLogin = !!login && agent.installed && (canInstall || !needsInstall)
+  const codex = shipped && agent.name === 'codex' && agent.installed
   const typedInstall = enhanced ? agent.enhanced_install_script ?? agent.install_script : agent.install_script
-  const setupCommand = canInstall ? login?.command : typedInstall
+  const setupCommand = showLogin ? loginCommand : typedInstall
 
   const check = async () => {
     setChecking(true)
@@ -149,7 +204,7 @@ export function AgentSetup({
               )}
             </div>
           </>
-        ) : (
+        ) : !showLogin && (
           <p className="text-ui text-text">
             {typedInstall
               ? <>Run <Code ref={commandSource}>{typedInstall}</Code> in your Environment terminal below.</>
@@ -171,12 +226,15 @@ export function AgentSetup({
             </CollapsibleContent>
           </Collapsible>
         )}
-        {(agent.installed === true || !canInstall) && (
+        {codex && !installing && <CodexSetup key={identity} agent={agent} client={client} check={check} />}
+        {showLogin && agent.console_login_command && <SignInKindChoice value={kind} onChange={setKind} use="default" />}
+        {showLogin && login?.alternative && <LoginAlternative text={login.alternative} />}
+        {(!codex || !showLogin) && (agent.installed === true || !canInstall) && (
           hasTerminal ? (
             <>
-              {login && (
+              {showLogin && login && (
                 <p className="text-ui text-text">
-                  Log in once by running <Code ref={canInstall ? commandSource : undefined}>{login.command}</Code> in your environment terminal. {login.hint}
+                  Log in once by running <Code ref={commandSource}>{loginCommand}</Code> in your environment terminal. {!agent.console_login_command && login.hint}
                 </p>
               )}
               {setupCommand && (
@@ -187,7 +245,7 @@ export function AgentSetup({
                     variant="secondary"
                     onClick={() => void copyText(setupCommand, commandSource.current)}
                   >
-                    {canInstall ? 'Copy login command' : 'Copy install command'}
+                    {showLogin ? 'Copy login command' : 'Copy install command'}
                   </Button>
                 </>
               )}
@@ -195,8 +253,8 @@ export function AgentSetup({
             </>
           ) : (
             <>
-              <p className="text-ui text-text">Open your environment terminal from a computer with the CLI, then {canInstall ? `log in. ${login?.hint ?? ''}` : 'install the agent:'}</p>
-              <CodeBlock>{[`${cli} terminal`, canInstall ? login?.command : typedInstall].filter(Boolean).join('\n')}</CodeBlock>
+              <p className="text-ui text-text">Open your environment terminal from a computer with the CLI, then {showLogin ? `log in. ${agent.console_login_command ? '' : login?.hint ?? ''}` : 'install the agent:'}</p>
+              <CodeBlock>{[`${cli} terminal`, setupCommand].filter(Boolean).join('\n')}</CodeBlock>
             </>
           )
         )}

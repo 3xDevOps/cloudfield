@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { SignInDialog } from '@/components/agents/sign-in-dialog'
 import { type Api, ApiError } from '@/lib/api'
@@ -40,8 +40,8 @@ const inputs = (socket: StubSocket) => socket.frames().filter((frame) => (frame 
 beforeEach(() => {
   StubSocket.install()
   closeSignIn()
-  useStore.setState({ hydrated: true, agentList: null, info: { ...serverInfo, features: ['logins', 'logins-per-use-unshared', 'logins-share-choice'] } })
-  onTestFinished(() => { useStore.setState({ hydrated: false, agentList: null, info: null }) })
+  useStore.setState({ capabilities: { gateway: 'server', methods: ['*'], ws: ['terminal'] }, hydrated: true, agentList: null, info: { ...serverInfo, features: ['logins', 'logins-per-use-unshared', 'logins-share-choice'] } })
+  onTestFinished(() => { useStore.setState({ capabilities: null, hydrated: false, agentList: null, info: null }) })
 })
 
 function show(over: Parameters<typeof fakeApi>[0] = {}) {
@@ -531,6 +531,7 @@ describe('sign-in dialog: default login', () => {
     show({ agentList: vi.fn(async () => [codex]) })
     act(() => openSignIn({ agent: 'codex', mode: 'first' }))
     const dialog = await screen.findByRole('dialog', { name: 'Sign in to Codex' })
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Start device sign-in' }))
     await waitFor(() => expect(tabSockets()).toHaveLength(1))
     expect(tabSockets()[0]!.url).toMatch(/tab=login-codex-[a-z0-9]{6}(&|$)/)
     accept(tabSockets()[0]!)
@@ -538,11 +539,27 @@ describe('sign-in dialog: default login', () => {
     expect(within(dialog).queryByRole('textbox', { name: 'Paste code' })).toBeNull()
   })
 
+  it('cannot confirm a Codex account changed just because a login still exists', async () => {
+    const codex = agentInfo({ name: 'codex', display_name: 'Codex', login_command: 'codex login --device-auth', login_found: true, api_key_login: true })
+    const client = show({ agentList: vi.fn(async () => [codex]) })
+    act(() => openSignIn({ agent: 'codex', mode: 'again', switching: true }))
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Replace my existing Codex login' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Start device sign-in' }))
+    await waitFor(() => expect(tabSockets()).toHaveLength(1))
+    expect(client.agentLoginCheck).toHaveBeenCalledTimes(2)
+    accept(tabSockets()[0]!)
+    act(() => tabSockets()[0]!.onclose?.({ code: 1000 }))
+    expect(await screen.findByText('Account change unconfirmed')).toBeDefined()
+    expect(screen.queryByText('Login found')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Start again' })).toBeDefined()
+  })
+
   it('offers Cancel sign-in only once the terminal attached, so the command is not started after a cancel', async () => {
     const codex = agentInfo({ name: 'codex', display_name: 'Codex', login_command: 'codex login --device-auth', login_found: false })
     show({ agentList: vi.fn(async () => [codex]) })
     act(() => openSignIn({ agent: 'codex', mode: 'first' }))
     const dialog = await screen.findByRole('dialog')
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Start device sign-in' }))
     await waitFor(() => expect(tabSockets()).toHaveLength(1))
     expect(within(dialog).getByRole('button', { name: 'Cancel sign-in' })).toHaveProperty('disabled', true)
     accept(tabSockets()[0]!)
@@ -554,6 +571,7 @@ describe('sign-in dialog: default login', () => {
     show({ agentList: vi.fn(async () => [copilot]) })
     act(() => openSignIn({ agent: 'copilot', mode: 'first' }))
     const dialog = await screen.findByRole('dialog')
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Start sign-in' }))
     await waitFor(() => expect(tabSockets()).toHaveLength(1))
     act(() => { expect(xterm.onLink!('https://github.com/login/device')).toBe(true) })
     expect(within(dialog).getByText('https://github.com/login/device').closest('p')!.textContent).toBe('Not opened: Cloudfield opens only the sign-in pages it knows, and it knows none for Copilot. Copy the link from the terminal: https://github.com/login/device')
@@ -565,6 +583,7 @@ describe('sign-in dialog: default login', () => {
     useStore.setState({ info: { ...serverInfo, features: ['logins', 'logins-per-use-unshared', 'logins-share-choice'] } })
     act(() => openSignIn({ agent: 'claude', mode: 'first' }))
     const dialog = await screen.findByRole('dialog')
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Start sign-in' }))
     await waitFor(() => expect(tabSockets()).toHaveLength(1))
     accept(tabSockets()[0]!)
     vi.mocked(client.agentList).mockResolvedValue([{ ...claude, login_found: true }])
@@ -582,6 +601,7 @@ describe('sign-in dialog: default login', () => {
     const client = show({ agentList: vi.fn(async () => [claude]) })
     act(() => openSignIn({ agent: 'claude', mode: 'first' }))
     const dialog = await screen.findByRole('dialog')
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Start sign-in' }))
     await waitFor(() => expect(tabSockets()).toHaveLength(1))
     accept(tabSockets()[0]!)
     vi.mocked(client.agentList).mockResolvedValue([{ ...claude, login_found: true }])
@@ -602,6 +622,7 @@ describe('sign-in dialog: default login', () => {
     const client = show({ agentList: vi.fn(async () => [codex]) })
     act(() => openSignIn({ agent: 'codex', mode: 'first' }))
     const dialog = await screen.findByRole('dialog')
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Start device sign-in' }))
     await waitFor(() => expect(tabSockets()).toHaveLength(1))
     accept(tabSockets()[0]!)
     vi.mocked(client.agentList).mockResolvedValue([{ ...codex, login_found: true, login_problem: '~/.codex/auth.json: no token' }])

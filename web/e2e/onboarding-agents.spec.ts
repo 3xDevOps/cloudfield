@@ -1,6 +1,6 @@
 // The Agent step's setup: the Standard and Enhanced comparison, the
-// server-side install through agent.install, the environment terminal the
-// login happens in, and the check that reads agent.list back. A stub `npm`
+// server-side install through agent.install, the sign-in choices and
+// the check that reads agent.list back. A stub `npm`
 // in the member's environment home stands in for the registry; the install
 // command, the container it runs in and everything agent.list reports are
 // real.
@@ -44,10 +44,14 @@ test('setting an agent up installs it, opens its login, and checks it', async ({
   await expect(agent.section).toContainText('Chosen when the session starts')
 
   await agent.install('Codex').click()
-  // The terminal opens for the login once the agent is there, with the
-  // vendor's login command typed. The container starts on first open.
-  await expect(agent.section).toContainText('codex login', { timeout: 5 * 60 * 1000 })
-  await expect(agent.containerStarting()).toHaveCount(0, { timeout: 3 * 60 * 1000 })
+  await expect(agent.section.getByRole('button', { name: 'ChatGPT device code' })).toBeVisible({ timeout: 5 * 60 * 1000 })
+  await agent.section.getByRole('button', { name: 'OpenAI API key' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Sign in to Codex' })
+  await expect(dialog.locator('input[type=password]')).toBeVisible()
+  await dialog.getByRole('radio', { name: 'ChatGPT device code' }).click()
+  await expect(dialog).toContainText('codex login --device-auth')
+  await expect(page.locator('[data-sign-in-terminal]')).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
   const status = agent.status('Codex')
   await expect(status).toContainText('Installed')
   await expect(status).toContainText('No login found')
@@ -55,8 +59,7 @@ test('setting an agent up installs it, opens its login, and checks it', async ({
   await expect(agent.done()).toHaveCount(0)
   expect(readFileSync(path.join(home, 'npm-calls.log'), 'utf8')).toBe('install -g --prefix /root/.local @openai/codex\n')
 
-  // The login a person finishes in that terminal, written where agent.list
-  // looks for it.
+  // Stand in for a completed sign-in outside the dashboard.
   aether.giveCodexLogin(id)
   await agent.check().click()
   await expect(status).toContainText('Login found')

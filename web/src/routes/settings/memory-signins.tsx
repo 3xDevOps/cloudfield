@@ -11,6 +11,7 @@ import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ApiError, type Api, codeUnavailable, readFileBase64 } from '@/lib/api'
 import { errorSentence } from '@/lib/format'
+import { insecurePage, useGatewayBinding } from '@/lib/gateway-binding'
 import { makePassphrase } from '@/lib/passphrase'
 import { useLeaveWarning } from '@/lib/use-leave-warning'
 import type { AuditEntry, MemberSignInImport, MemberSignInsExportResult, MemberSignInsImportResult } from '@/lib/types'
@@ -32,11 +33,6 @@ export const signInsConsequences = [
 
 export const insecureWords = 'This page is not a secure context (plain HTTP), so the dashboard does not ask for or send a sign-ins passphrase here. Open the dashboard over https or on localhost.'
 
-/** Plain HTTP other than localhost: a passphrase typed or sent here crosses the network in the clear. */
-export function insecurePage(): boolean {
-  return window.isSecureContext === false
-}
-
 /** cloudfield gui's words when the call may have reached the server but no answer came back: the connection failed, or its watchdog stopped waiting. */
 const noAnswer = /^(?:(?:server|network) unreachable: |server did not answer )/
 
@@ -44,29 +40,6 @@ const noAnswer = /^(?:(?:server|network) unreachable: |server did not answer )/
 export function outcomeUnknown(err: unknown): boolean {
   if (!(err instanceof ApiError)) return true
   return err.code === undefined || (err.code === codeUnavailable && noAnswer.test(errorSentence(err)))
-}
-
-export type GatewayBinding = { ready: boolean; error?: string; params: { gateway_link?: string } }
-
-/** Under cloudfield gui, the link this dialog opened against, sent with each call that carries the passphrase: a relink in a terminal afterwards makes the gateway refuse it instead of sending it to another server. Without the link, no passphrase is sent. */
-export function useGatewayBinding(client: Api): GatewayBinding {
-  const local = useStore((s) => s.capabilities?.gateway === 'local')
-  const [read, setRead] = useState<{ link?: string; error?: string } | null>(null)
-  useEffect(() => {
-    if (!local) return
-    let live = true
-    client.localLinkStatus().then(
-      (status) => live && setRead(status.link_key
-        ? { link: status.link_key }
-        : { error: 'this cloudfield gui does not report which server it reaches (link.status has no link_key), so the dashboard sends no passphrase through it; update cloudfield, then open this dialog again' }),
-      (err: unknown) => live && setRead({ error: `${errorSentence(err)}; without the server cloudfield gui reaches, the dashboard sends no passphrase` }),
-    )
-    return () => {
-      live = false
-    }
-  }, [client, local])
-  if (!local) return { ready: true, params: {} }
-  return { ready: read?.link !== undefined, ...(read?.error && { error: read.error }), params: read?.link ? { gateway_link: read.link } : {} }
 }
 
 /** A passphrase the person types twice, or one made for them and shown once. */

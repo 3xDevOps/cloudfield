@@ -43,7 +43,7 @@ export function AgentStep({
   const { agents, error, reload } = useAgentList(client, true)
   const [github, setGithub] = useState<GitHubConnectResult | null>(null)
   const loading = useDelayed(agents === null && error === null)
-  const canSetUp = caps.hasMethod('agent.install') || caps.hasWS('terminal')
+  const canInstall = caps.hasMethod('agent.install') || caps.hasWS('terminal')
   const cli = useCommandName()
   const settingUp = agents?.find((agent) => agent.name === setup)
   const [returnFocusTo, setReturnFocusTo] = useState('')
@@ -94,7 +94,8 @@ export function AgentStep({
             <div className="self-stretch">
               <AgentList
                 agents={agents}
-                onSetUp={canSetUp ? (agent) => openSetup(agent.name) : undefined}
+                canInstall={canInstall}
+                onSetUp={(agent) => openSetup(agent.name)}
                 returnFocusTo={returnFocusTo}
                 primary={installed ? undefined : (agents.find((agent) => agent.name === 'claude') ?? agents.find((agent) => agent.name === 'codex') ?? agents[0]).name}
                 onRun={(agent) => {
@@ -109,7 +110,7 @@ export function AgentStep({
               Add agent…
             </Button>
           )}
-          {!canSetUp && (
+          {!canInstall && (
             <p className="text-ui-sm text-muted">
               This gateway cannot install agents; run <code className="font-code">{cli} agent add</code> from a terminal instead.
             </p>
