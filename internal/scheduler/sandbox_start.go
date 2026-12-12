@@ -418,7 +418,7 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	if err = context.Cause(ctx); err != nil {
 		return err
 	}
-	profile, _, err := s.profileForPrompts(ctx, home.ID, run.AccountMember(), run.Harness, run.PromptPolicy)
+	profile, _, err := s.launchProfile(ctx, home.ID, run.AccountMember(), run.Harness)
 	if err != nil {
 		return err
 	}

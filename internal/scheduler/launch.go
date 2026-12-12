@@ -303,11 +303,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 	if err != nil {
 		return nil, err
 	}
-	prompts, err := s.launchPrompts(ctx, member, harness, opts)
-	if err != nil {
-		return nil, err
-	}
-	argv, profile, acp, err := s.sessionCommand(ctx, workspace, member, account, harness, mode, prompts, sp == nil && s.packsIn(ws), task, opts.Model, opts.Effort, extraRepos...)
+	argv, profile, acp, err := s.command(ctx, workspace, member, account, harness, mode, sp == nil && s.packsIn(ws), task, opts.Model, opts.Effort, extraRepos...)
 	if err != nil {
 		return nil, err
 	}
@@ -370,7 +366,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 	// the claim needs it, and takes no admission of its own.
 	var run *domain.Run
 	if sp == nil && (reserved != "" || reservedID == "" && s.spareReady(member)) {
-		if run, err = s.launchRun(ctx, workspace, member, account, task, harness, mode, prompts, acp, perUse, extraRepos, opts); err != nil {
+		if run, err = s.launchRun(ctx, workspace, member, account, task, harness, mode, acp, perUse, extraRepos, opts); err != nil {
 			return nil, err
 		}
 		claimed, kind, claimErr := s.claimFor(ctx, run, reserved, parent, ws, actor, profile, opts)
@@ -407,7 +403,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 	defer func() { s.acp.afterOpening(launched, release) }()
 	runtime.Step(ctx, "admission")
 	if run == nil {
-		if run, err = s.launchRun(ctx, workspace, member, account, task, harness, mode, prompts, acp, perUse, extraRepos, opts); err != nil {
+		if run, err = s.launchRun(ctx, workspace, member, account, task, harness, mode, acp, perUse, extraRepos, opts); err != nil {
 			return nil, err
 		}
 	}
@@ -1011,18 +1007,14 @@ func (s *Scheduler) freshen(ctx context.Context, run *domain.Run) *domain.Run {
 // agent with no instructions route carries the run instructions and
 // brief, unless packed, where the launch's context pack takes their
 // place once the session exists (taskPack).
-func (s *Scheduler) command(ctx context.Context, workspace domain.WorkspaceID, member, account domain.MemberID, harnessName string, mode domain.LaunchMode, packed bool, task, model, effort string) (argv []string, profile harness.Profile, acp bool, err error) {
-	return s.sessionCommand(ctx, workspace, member, account, harnessName, mode, "", packed, task, model, effort)
-}
-
-func (s *Scheduler) sessionCommand(ctx context.Context, workspace domain.WorkspaceID, member, account domain.MemberID, harnessName string, mode domain.LaunchMode, prompts domain.PermissionPrompts, packed bool, task, model, effort string, extras ...domain.RunRepo) (argv []string, profile harness.Profile, acp bool, err error) {
+func (s *Scheduler) command(ctx context.Context, workspace domain.WorkspaceID, member, account domain.MemberID, harnessName string, mode domain.LaunchMode, packed bool, task, model, effort string, extras ...domain.RunRepo) (argv []string, profile harness.Profile, acp bool, err error) {
 	if err = domain.ValidModel(model); err != nil {
 		return nil, harness.Profile{}, false, fmt.Errorf("scheduler: %w", err)
 	}
 	if err = domain.ValidEffort(effort); err != nil {
 		return nil, harness.Profile{}, false, fmt.Errorf("scheduler: %w", err)
 	}
-	profile, argvs, err := s.profileForPrompts(ctx, member, account, harnessName, prompts)
+	profile, argvs, err := s.launchProfile(ctx, member, account, harnessName)
 	if err != nil {
 		return nil, harness.Profile{}, false, err
 	}
@@ -1083,7 +1075,7 @@ func (s *Scheduler) taskPack(ctx context.Context, entry *supervised, run *domain
 		still = still && pack != nil
 	}
 	if run.Task != "" && (packed && !still || !packed && launch) {
-		off, _, _, err := s.sessionCommand(ctx, run.WorkspaceID, run.MemberID, run.AccountMember(), run.Harness, run.Mode, run.PromptPolicy, false, run.Task, run.Model, run.Effort, run.Extras...)
+		off, _, _, err := s.command(ctx, run.WorkspaceID, run.MemberID, run.AccountMember(), run.Harness, run.Mode, false, run.Task, run.Model, run.Effort, run.Extras...)
 		return off, err
 	}
 	if pack == nil || pack.channel != channelFirstMessage {
@@ -1093,7 +1085,7 @@ func (s *Scheduler) taskPack(ctx context.Context, entry *supervised, run *domain
 	if err != nil {
 		return nil, err
 	}
-	argv, _, _, err = s.sessionCommand(ctx, run.WorkspaceID, run.MemberID, run.AccountMember(), run.Harness, run.Mode, run.PromptPolicy, true,
+	argv, _, _, err = s.command(ctx, run.WorkspaceID, run.MemberID, run.AccountMember(), run.Harness, run.Mode, true,
 		withInstructions(run.Task, text), run.Model, run.Effort, run.Extras...)
 	return argv, err
 }

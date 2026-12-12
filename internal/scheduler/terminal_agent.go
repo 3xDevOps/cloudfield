@@ -122,7 +122,7 @@ func (s *Scheduler) recordedConversation(ctx context.Context, entry *supervised)
 	if err != nil {
 		return nil, harness.Profile{}, "", fmt.Errorf("load session: %w", err)
 	}
-	profile, _, err := s.profileForPrompts(ctx, run.MemberID, run.AccountMember(), run.Harness, run.PromptPolicy)
+	profile, _, err := s.launchProfile(ctx, run.MemberID, run.AccountMember(), run.Harness)
 	if err != nil {
 		return nil, harness.Profile{}, "", err
 	}
@@ -396,7 +396,7 @@ func (s *Scheduler) startAgent(ctx context.Context, entry *supervised, actor dom
 	if err != nil {
 		return err
 	}
-	fresh, _, _, err := s.sessionCommand(ctx, run.WorkspaceID, run.MemberID, run.AccountMember(), run.Harness, domain.LaunchTUI, run.PromptPolicy, false, "", run.Model, run.Effort)
+	fresh, _, _, err := s.command(ctx, run.WorkspaceID, run.MemberID, run.AccountMember(), run.Harness, domain.LaunchTUI, false, "", run.Model, run.Effort)
 	if err != nil {
 		return err
 	}
