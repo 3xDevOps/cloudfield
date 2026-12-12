@@ -17,13 +17,17 @@ func checkoutMissing(run domain.RunID) error {
 	return fmt.Errorf("evidence: retain git state: %w: %s", gitengine.ErrCheckoutNotFound, run)
 }
 
-// The Nov 3 incident: a merged session lost its checkout, and its pending
-// cleanup kept "<unknown>" reserved against every launch.
+// The Nov 3 incident: a merged session lost its checkout and its container,
+// and its pending cleanup kept "<unknown>" reserved against every launch.
+// Recovery itself settles it.
 func TestRecoveryFinishesClosedRunWithoutCheckout(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
 	ctx := t.Context()
 	run := syntheticDestroyPendingRun(t, e, "merged session lost its checkout")
+	if err := e.rt.Destroy(ctx, e.rt.byName(string(run.ID)).id); err != nil {
+		t.Fatalf("remove container: %v", err)
+	}
 	sc, err := e.sched.readSidecar(run.ID)
 	if err != nil {
 		t.Fatalf("read sidecar: %v", err)
@@ -40,8 +44,12 @@ func TestRecoveryFinishesClosedRunWithoutCheckout(t *testing.T) {
 	if err := recovered.recoverRuns(ctx); err != nil {
 		t.Fatalf("recoverRuns: %v", err)
 	}
-	recovered.drainOne(ctx)
-	waitEnded(t, recovered, run.ID)
+	recovered.mu.Lock()
+	owner := recovered.runs[run.ID]
+	recovered.mu.Unlock()
+	if owner != nil {
+		t.Fatalf("recovery left an owner: %+v", owner)
+	}
 	if _, err := os.Stat(recovered.sidecarPath(run.ID)); !os.IsNotExist(err) {
 		t.Fatalf("sidecar after cleanup: %v", err)
 	}
@@ -90,10 +98,11 @@ func TestGoneContainerReleasesHomeWhileCleanupRetries(t *testing.T) {
 	capture.refusal = nil
 	capture.mu.Unlock()
 	recovered.cleanupTerminalSidecars(ctx)
-	recovered.drainOne(ctx)
-	waitEnded(t, recovered, run.ID)
-	if _, err := os.Stat(recovered.sidecarPath(run.ID)); !os.IsNotExist(err) {
-		t.Fatalf("record after the capture went through: %v", err)
+	recovered.mu.Lock()
+	owner = recovered.runs[run.ID]
+	recovered.mu.Unlock()
+	if _, err := os.Stat(recovered.sidecarPath(run.ID)); owner != nil || !os.IsNotExist(err) {
+		t.Fatalf("owner = %+v, record %v after the capture went through; want neither", owner, err)
 	}
 }
 

@@ -236,8 +236,8 @@ func (s *Scheduler) cleanupTerminalSidecars(ctx context.Context) {
 
 // adoptTerminalSidecar installs ended session run's record with its end
 // due, unless the session has a record installed or is open again. A
-// record that names no sandbox, end or pending work is removed once the
-// session's evidence is captured.
+// record that names no sandbox or end is removed once the session's
+// evidence is captured, and holds no member's home meanwhile.
 func (s *Scheduler) adoptTerminalSidecar(ctx context.Context, run domain.RunID) error {
 	sc, err := s.readSidecar(run)
 	if err == nil && sc.RunID != string(run) {
@@ -272,7 +272,7 @@ func (s *Scheduler) adoptTerminalSidecar(ctx context.Context, run domain.RunID) 
 		s.mu.Unlock()
 		return err
 	}
-	if sc.ContainerID == "" && !sc.DestroyPending && !sc.EvidencePending && sc.Ending == nil {
+	if sc.ContainerID == "" && !sc.DestroyPending && sc.Ending == nil {
 		s.mu.Unlock()
 		return s.cleanupLeftoverContainer(ctx, "", run)
 	}
