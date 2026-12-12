@@ -549,7 +549,7 @@ func (d *Docker) Start(ctx context.Context, id ID) error {
 		return fmt.Errorf("runtime: inspect container: %w", err)
 	}
 	wasRunning := info.Container.State != nil && info.Container.State.Running
-	if _, err := d.cli.ContainerStart(ctx, string(id), client.ContainerStartOptions{}); err != nil {
+	if _, err = d.cli.ContainerStart(ctx, string(id), client.ContainerStartOptions{}); err != nil {
 		// The daemon may have started it despite the error (a cancelled ctx
 		// mid-request).
 		if !wasRunning {
@@ -561,7 +561,7 @@ func (d *Docker) Start(ctx context.Context, id ID) error {
 		}
 		return fmt.Errorf("runtime: start container: %w", err)
 	}
-	if err := d.checkSubpathMounts(ctx, id, info.Container.HostConfig.Mounts); err != nil {
+	if err = d.checkSubpathMounts(ctx, id, info.Container.HostConfig.Mounts); err != nil {
 		if !wasRunning {
 			_, _ = d.cli.ContainerKill(context.WithoutCancel(ctx), string(id), client.ContainerKillOptions{Signal: "KILL"})
 		}

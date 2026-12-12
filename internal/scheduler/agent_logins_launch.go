@@ -47,7 +47,7 @@ func (s *Scheduler) addedLoginMounts(run *domain.Run, launcher domain.MemberID, 
 		if launcher != run.AccountMemberID || isolated {
 			return nil, errors.New("a named Codex login requires its owner's Default or Root session")
 		}
-		if err := s.checkCodexPlan(run, env, purpose); err != nil {
+		if err = s.checkCodexPlan(run, env, purpose); err != nil {
 			return nil, err
 		}
 		if err = s.cfg.Homes.PrepareLoginMountpoint(launcher, memberhome.CodexHome, true); err != nil {

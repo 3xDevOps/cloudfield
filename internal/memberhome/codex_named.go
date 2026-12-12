@@ -46,7 +46,7 @@ func CodexIdentity(data []byte) (LoginIdentity, error) {
 			return LoginIdentity{Kind: LoginSubscription, CodexAccount: hex.EncodeToString(digest[:])}, nil
 		}
 	}
-	return LoginIdentity{}, errors.New("Codex auth.json does not hold a single complete ChatGPT or API key login")
+	return LoginIdentity{}, errors.New("the Codex auth.json file must hold exactly one complete ChatGPT or API key login")
 }
 
 func (l *Logins) CodexConfig(account domain.Account) ([]byte, error) {

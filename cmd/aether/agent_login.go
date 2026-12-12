@@ -56,7 +56,7 @@ func agentLogin(args []string) error {
 		return domain.ValidateLoginName(*as)
 	case name == "codex" && adding && given["console"]:
 		return errors.New("--console is for Claude Code only")
-	case given["replace"] && !*apiKey && !(adding && name == "codex"):
+	case given["replace"] && !*apiKey && (!adding || name != "codex"):
 		return errors.New("--replace requires --with-api-key")
 	case *apiKey && (name != "codex" || attaching || given["console"]):
 		return errors.New(named("--with-api-key needs Codex without --console or --attach. Run cloudfield agent login codex --with-api-key"))

@@ -37,7 +37,7 @@ func (s *Scheduler) codexReplaceReady(ctx context.Context, member domain.MemberI
 		return fmt.Errorf("%w: replace a named Codex login with the same sign-in method", store.ErrConflict)
 	}
 	account := domain.Account{Member: member, Login: id}
-	if _, err := s.cfg.Logins.CodexConfig(account); err != nil {
+	if _, err = s.cfg.Logins.CodexConfig(account); err != nil {
 		return err
 	}
 	used, err := s.LoginInUse(ctx, account, "codex")
@@ -101,7 +101,7 @@ func (s *Scheduler) settleCodex(ctx context.Context, sign *loginSignIn, identity
 	if sign.apiKey {
 		kind = memberhome.LoginAPIKey
 	} else if identity.Kind == "" {
-		return domain.AgentLogin{}, fmt.Errorf("Codex device sign-in ended without saving a login in auth.json. Retry with %s", sign.codexDeviceCommand())
+		return domain.AgentLogin{}, fmt.Errorf("the Codex device sign-in ended without saving a login in auth.json. Retry with %s", sign.codexDeviceCommand())
 	}
 	if identity.Kind != kind {
 		return domain.AgentLogin{}, errors.New("Codex did not save the requested login in auth.json")

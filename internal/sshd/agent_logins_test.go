@@ -746,11 +746,11 @@ func TestNamedCodexProtocol(t *testing.T) {
 	}
 	request := protocol.RunLaunchParams{WorkspaceID: string(e.ws.ID), Harness: "codex", Task: "test", Login: id}
 	type legacy struct{ RunController }
-	if _, err := launchWithOptions(ctx, legacy{e.runs}, e.ws.ID, member, member, "test", "codex", domain.LaunchTUI, domain.LaunchOptions{AccountLogin: id}); !errors.Is(err, errLaunchOptionsUnsupported) {
+	if _, launchErr := launchWithOptions(ctx, legacy{e.runs}, e.ws.ID, member, member, "test", "codex", domain.LaunchTUI, domain.LaunchOptions{AccountLogin: id}); !errors.Is(launchErr, errLaunchOptionsUnsupported) {
 		t.Fatal("controller without launch options dropped named login")
 	}
 	body, _ := json.Marshal(request)
-	if _, perr := e.srv.AssistantLocal(member).Call(ctx, protocol.MethodRunLaunch, body); perr == nil {
+	if _, callErr := e.srv.AssistantLocal(member).Call(ctx, protocol.MethodRunLaunch, body); callErr == nil {
 		t.Fatal("assistant selected a named Codex login")
 	}
 	for _, method := range []string{protocol.MethodAgentLoginShare, protocol.MethodAgentLoginAutomatic, protocol.MethodAgentLoginOrder} {

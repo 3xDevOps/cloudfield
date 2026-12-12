@@ -411,12 +411,12 @@ func (s *Scheduler) startSignInContainer(ctx context.Context, sign *loginSignIn,
 		if c == nil {
 			return nil, errors.New("the server cannot stage the Codex API key sign-in helper")
 		}
-		_, bin, err := c.stage()
-		if err != nil {
-			return nil, fmt.Errorf("stage the Codex API key sign-in helper: %w", err)
+		_, bin, stageErr := c.stage()
+		if stageErr != nil {
+			return nil, fmt.Errorf("stage the Codex API key sign-in helper: %w", stageErr)
 		}
 		mounts := cliMounts(bin)
-		if err := checkCoordinationMounts(mounts); err != nil {
+		if err = checkCoordinationMounts(mounts); err != nil {
 			return nil, err
 		}
 		plan.Mounts = append(plan.Mounts, mounts...)
@@ -636,7 +636,7 @@ func (s *Scheduler) CancelLoginSignIn(ctx context.Context, member domain.MemberI
 	if !ending {
 		reason := errors.New("the sign-in was cancelled; nothing was added")
 		if sign.agent == "codex" && !sign.apiKey {
-			reason = fmt.Errorf("Codex device sign-in was cancelled. Retry with %s", sign.codexDeviceCommand())
+			reason = fmt.Errorf("the Codex device sign-in was cancelled. Retry with %s", sign.codexDeviceCommand())
 		}
 		if err := s.cancelLoginSignIn(ctx, sign, reason); err != nil {
 			return fmt.Errorf("scheduler: cancel the sign-in of login %s: %w", id, err)

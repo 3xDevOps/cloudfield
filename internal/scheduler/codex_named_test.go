@@ -105,9 +105,9 @@ func namedDevice(t *testing.T, e *testEnv, name, auth string, replace domain.Log
 		if !slices.Equal(argv, []string{"codex", "login", "--device-auth"}) {
 			return nil, errors.New("wrong login command")
 		}
-		c, err := e.rt.get(cid)
-		if err != nil {
-			return nil, err
+		c, getErr := e.rt.get(cid)
+		if getErr != nil {
+			return nil, getErr
 		}
 		dir := hostPathAt(t, c.spec, ".codex")
 		if c.spec.Env["CODEX_HOME"] != filepath.Join(c.spec.Env["HOME"], ".codex") || !strings.HasPrefix(dir, e.cfg.Logins.Root()+"/") {
@@ -199,10 +199,10 @@ func TestNamedCodexStandard(t *testing.T) {
 		t.Fatal("retained replacement permitted")
 	}
 	other := runs[1].Account()
-	if _, err = e.sched.ResumeSession(ctx, first.ID, e.member.ID, ResumeOptions{Account: &other}); err == nil {
+	if _, err := e.sched.ResumeSession(ctx, first.ID, e.member.ID, ResumeOptions{Account: &other}); err == nil {
 		t.Fatal("resume changed login")
 	}
-	if _, err = e.sched.ResumeSession(ctx, first.ID, e.member.ID, ResumeOptions{}); err != nil {
+	if _, err := e.sched.ResumeSession(ctx, first.ID, e.member.ID, ResumeOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	waitAwake(t, e.sched, first.ID)
@@ -288,7 +288,7 @@ func TestNamedCodexAdapters(t *testing.T) {
 				for _, name := range []string{"codex", p.ACPArgs[0]} {
 					file := filepath.Join(".local/bin", name)
 					writeHomeFile(t, home, file, "fake")
-					if err := os.Chmod(filepath.Join(home, file), 0700); err != nil {
+					if err = os.Chmod(filepath.Join(home, file), 0700); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -352,10 +352,10 @@ func TestNamedCodexRefreshAndReplace(t *testing.T) {
 	}
 	next := fakeCodexAuth(t, "work")
 	issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, err := e.sched.LaunchWithOptions(r.Context(), e.ws.ID, e.member.ID, e.member.ID, "contender", "codex", domain.LaunchTUI, domain.LaunchOptions{AccountLogin: login.ID}); err == nil || !strings.Contains(err.Error(), "refresh") {
+		if _, launchErr := e.sched.LaunchWithOptions(r.Context(), e.ws.ID, e.member.ID, e.member.ID, "contender", "codex", domain.LaunchTUI, domain.LaunchOptions{AccountLogin: login.ID}); launchErr == nil || !strings.Contains(launchErr.Error(), "refresh") {
 			t.Error("a second session could redeem during refresh")
 		}
-		if _, err := e.sched.ChildLogin(r.Context(), e.ws.ID, e.member.ID, e.member.ID, login.ID, "codex", domain.LaunchHeadless, domain.PermissionDefault); err == nil {
+		if _, childErr := e.sched.ChildLogin(r.Context(), e.ws.ID, e.member.ID, e.member.ID, login.ID, "codex", domain.LaunchHeadless, domain.PermissionDefault); childErr == nil {
 			t.Error("a child could redeem during refresh")
 		}
 		_, _ = io.WriteString(w, next)
@@ -386,10 +386,10 @@ func TestNamedCodexRefreshAndReplace(t *testing.T) {
 	if _, err = namedDevice(t, e, "", "", login.ID); err == nil || !strings.Contains(err.Error(), "cloudfield agent login codex --as work --replace") {
 		t.Fatalf("interrupted replacement: %v", err)
 	}
-	if stored, err := e.cfg.Logins.List(e.member.ID); err != nil || len(stored) != 1 || stored[0].ID != login.ID {
+	if stored, listErr := e.cfg.Logins.List(e.member.ID); listErr != nil || len(stored) != 1 || stored[0].ID != login.ID {
 		t.Fatal("interrupted sign-in left a directory")
 	}
-	if got, err := e.cfg.Logins.ReadCredential(e.member.ID, "codex", login.ID, 4096); err != nil || string(got) != next {
+	if got, readErr := e.cfg.Logins.ReadCredential(e.member.ID, "codex", login.ID, 4096); readErr != nil || string(got) != next {
 		t.Fatal("failed replacement changed the login")
 	}
 	replaced, err := namedDevice(t, e, "", fakeCodexAuth(t, "work"), login.ID)
@@ -509,7 +509,7 @@ func TestNamedCodexDenied(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("missing login")
-	if _, err = e.sched.ChildLogin(ctx, e.ws.ID, e.member.ID, e.member.ID, login.ID, "codex", domain.LaunchHeadless, domain.PermissionDefault); err == nil {
+	if _, err := e.sched.ChildLogin(ctx, e.ws.ID, e.member.ID, e.member.ID, login.ID, "codex", domain.LaunchHeadless, domain.PermissionDefault); err == nil {
 		t.Fatal("missing child login fell back")
 	}
 }

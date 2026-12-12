@@ -405,7 +405,7 @@ func TestNamedCodexResume(t *testing.T) {
 			t.Fatal("reselected on resume")
 		}
 	}
-	if err = w.db.DeleteAgentLogin(ctx, member, "codex", login.ID); err != nil {
+	if err := w.db.DeleteAgentLogin(ctx, member, "codex", login.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ResolveRunResume(ctx, w.db, member, run, workspaces, nil); err == nil {

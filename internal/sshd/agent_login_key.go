@@ -76,9 +76,9 @@ func (s *Server) agentLoginAPIKey(ctx context.Context, member domain.MemberID, r
 				return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: "no such named Codex login"}
 			}
 		}
-		login, err := s.cfg.LoginSignIns.SignInCodexKey(ctx, member, p.Name, domain.LoginID(p.LoginID), p.APIKey)
-		if err != nil {
-			return nil, rpcError(err)
+		login, signInErr := s.cfg.LoginSignIns.SignInCodexKey(ctx, member, p.Name, domain.LoginID(p.LoginID), p.APIKey)
+		if signInErr != nil {
+			return nil, rpcError(signInErr)
 		}
 		noteChange(ctx)
 		return s.agentLoginWire(login), nil
