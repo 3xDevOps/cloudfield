@@ -12,7 +12,8 @@ wt="$parent/wt"
 trap 'git -C "$repo" worktree remove --force "$wt" 2>/dev/null || true; rm -rf "$parent"' EXIT
 
 git -C "$repo" worktree add --quiet --detach "$wt" HEAD
-git -C "$repo" diff HEAD -- internal | git -C "$wt" apply --allow-empty
+git -C "$repo" diff HEAD -- internal >"$parent/changes.patch"
+git -C "$wt" apply --allow-empty "$parent/changes.patch"
 cp "$skill/mail_wake_test.go.txt" "$wt/internal/coord/verify_mail_wake_test.go"
 
 status=0

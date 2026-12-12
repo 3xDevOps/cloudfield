@@ -111,7 +111,7 @@ added to your checkout.
 - `TestVerifyMailWakeMailArrivingAsAnInboxWaitEndsIsWoken`,
   `TestVerifyMailWakeMailOfAFailedInboxCallIsWoken` and
   `TestVerifyMailWakeMailLeftOutOfAFullBatchIsWoken` are
-  `WokenMailWasHanded`, one per route in [The known break](#the-known-break).
+  `WokenMailWasHanded`, one per route to it.
   Each holds an inbox call inside `CountUndeliveredRunMessages`, after its
   last read and before `releaseWaiter`, lets the 50 ms test sweep run, and
   wants a wake. The pause only widens a window the code has.
@@ -258,7 +258,8 @@ same change as the fix, or right after it:
    `WokenMailWasHanded` Go tests must fail. Drop the scratch change.
 5. **Text.** Delete the CLO-159 paragraph at the top, the
    `MailWakeFixShape.cfg` line in [Files](#files),
-   [The known break](#the-known-break), this section, and the known-break
+   [The known break](#the-known-break), this section, the
+   reference to that section in the list of Go tests, and the known-break
    item and the run-2 item in
    [Tell the known break from a new one](#tell-the-known-break-from-a-new-one):
    from then on any broken rule is a new break.
