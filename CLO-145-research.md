@@ -2,6 +2,8 @@
 
 12 December 2026 · [Cloudfield dcc5c1fdd](https://github.com/3xDevOps/cloudfield/tree/dcc5c1fdd) · [Before screenshots](CLO-145-before.png)
 
+**Follow-up** · [Per-process Codex homes, execution tests and the proposed implementation](CLO-145-codex-homes.md)
+
 ## What failed
 
 On a private server and gateway built from that commit, with invented logins and a stand-in executable, **Agents → Sign in to Codex** immediately sent `codex login --device-auth`. **Set up again** offered only that command. I checked both in dark Chromium at 1280×720 and 412×839. No browser visited a vendor sign-in page. The dashboard has its own copy in `web/src/components/agents/agent-copy.ts`, separate from `internal/harness/harness.go`. The CLI on that same instance returned the following.
@@ -30,7 +32,7 @@ I could not reproduce `--device-login`. No match in tracked text with `git grep 
 
 See `internal/scheduler/agent_login.go` (environmentSignsIn and signInKeys), `internal/harness/harness.go`, [Codex exec](https://github.com/openai/codex/blob/rust-v0.173.0/codex-rs/exec/src/lib.rs#L821-L825) and [Cloudfield Background sessions](https://github.com/3xDevOps/cloudfield/blob/dcc5c1fdd/docs/enhanced-sessions.md#background-sessions). OPENAI_API_KEY is not a general replacement for the login. Workspace secrets are readable by workspace sessions and are a different scope from a personal login.
 
-Cloudfield's scheduler counts the variable for Background generally, even though [app-server disables that override](https://github.com/openai/codex/blob/rust-v0.177.1/codex-rs/app-server/src/lib.rs#L602-L604). The [adapter checks for an explicit authentication request](https://github.com/agentclientprotocol/codex-acp/blob/v2.13.0/src/CodexAcpServer.ts#L1225-L1242). I found no DEFAULT_AUTH_REQUEST in Cloudfield's internal packages. This is a source finding. I did not run any installed vendor client against an account. The Assistant has a separate environment and login, outside the agent setup path.
+Cloudfield's scheduler counts the variable for Background generally, even though [app-server disables that override](https://github.com/openai/codex/blob/rust-v0.177.1/codex-rs/app-server/src/lib.rs#L602-L604). The [adapter checks for an explicit authentication request](https://github.com/agentclientprotocol/codex-acp/blob/v2.13.0/src/CodexAcpServer.ts#L1225-L1242). I found no DEFAULT_AUTH_REQUEST in Cloudfield's internal packages. The [offline comparison](CLO-145-codex-homes.md) confirms which setting won with two invented logins. The Assistant has a separate environment and login, outside the agent setup path.
 
 ## Separate Codex homes work
 
