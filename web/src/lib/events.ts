@@ -36,7 +36,6 @@ export const eventLabel = {
   'workspace.presence': 'Presence',
   'workspace.budget': 'Budget',
   'git.branch': 'Branch updates',
-  'git.branch.renamed': 'Branch renames',
   'run.pr': 'Pull requests',
   'sync.conflict': 'Sync conflicts',
   'server.update': 'Server updates',
