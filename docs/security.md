@@ -24,7 +24,7 @@ credentials out of the report.
 | --- | --- | --- |
 | [Session sandbox](#the-agent-container) | Keeps agents off the host, out of the host Docker daemon and out of other members' homes. Sessions and environments cannot connect to each other. Agents run unprivileged. | A container shares the host's kernel. A session can read and change everything mounted into it: your home, the checkout and the workspace secrets. |
 | [Permission tiers](#permission-tiers) | A Default session's `sudo` waits for its owner or an admin of its workspace. Isolated keeps every change outside the checkout inside the session. | Root access runs sudo without asking. Docker inside a Default session gives root in the container without asking. |
-| [Always allow](#always-allow) | A member's login turns it on, never a session's own credentials: for one session, a member who may answer its permission requests; for all of a member's own sessions, that member. It ends for good where that member can no longer steer the session, and every automatic answer is recorded. | With it on, nobody reads a request it answers before the tool runs. A session that holds its owner's CLI login or connector token can turn it on as them. |
+| [Always allow](#always-allow) | New Enhanced sessions on your own or a shared account use it by default. A member may change it; a session's own credentials cannot. It ends where its chooser can no longer steer, and every automatic answer is recorded. | With it on, nobody reads an eligible request before the tool runs. A session holding its owner's CLI login or connector token can change the choice as them. |
 | [Egress control](environments.md#egress-control) | Off by default. When on, a workspace's sessions reach only its listed hosts, through the server's proxy, and never a private, loopback or metadata address. | An allowed host receives whatever the agent sends: with `github.com` allowed, the launcher's gh token can push anywhere it can write. Sessions still reach the server host. |
 | [Member home and environment](#the-agent-container) | Your home is mounted only into your own environment and your own sessions. | Every session you launch can read and replace your agent logins and gh token, and sign with your commit signing key. |
 | [Who can act on a session](#who-can-see-and-act-on-a-session) | Viewers can only watch. Every action is attributed on the workspace timeline. | By default every collaborator can type into, message and kill your sessions, which hold your home. |
@@ -375,7 +375,9 @@ member who may launch a session may pick any tier.
   tier sets, and an agent can still ask for checks it never skips
   ([Permissions and input](enhanced-sessions.md#permissions-and-input)).
   [Always allow](#always-allow) answers eligible tool requests in Enhanced
-  sessions, at any tier, only where a member chose it.
+  sessions, at any tier. It defaults on for new sessions on your own or a
+  shared account unless you chose Ask, including after account fallback.
+  Existing sessions retain their behavior.
 - In every tier the agent runs as uid `1000`, or as the image's own user when
   that is not root. An image whose user is root, such as an environment you
   saved, still runs as `1000:1000`, with your home at `/root` so paths saved
@@ -504,9 +506,21 @@ is the agent's: read it before you allow it.
 
 ### Always allow
 
-[Always allow](enhanced-sessions.md#always-allow) removes a human check on
-purpose: Cloudfield answers an Enhanced session's agent requests to use a tool
-without a person. What keeps it a person's choice:
+[Always allow](enhanced-sessions.md#always-allow) answers eligible ACP tool
+requests in a new Enhanced session on your own or a shared account by default,
+including after account fallback. The launcher's setting decides. If you
+share an account, your **Ask me** choice does not apply to sessions your
+teammates launch on it.
+
+**Ask me** leaves tool requests sent to Cloudfield for you to answer. Agents
+keep their native permission bypass and can act without sending a request.
+Existing sessions keep their recorded behavior.
+
+Custom command definitions receive no implicit Enhanced answer. A tool
+request can come from an agent following instructions in a file or message.
+With Always allow, Cloudfield can approve that request even when an agent’s
+own rule asked for confirmation. The [permission tier](#permission-tiers)
+still applies. Use **Ask me** when you need to review such requests.
 
 - **Who.** Turning a session on, by a card answer or `run.auto_allow.set`,
   needs the right to steer it with nobody else holding its control; a launch
@@ -519,11 +533,12 @@ without a person. What keeps it a person's choice:
   on only with an answer or a launch, each needing its `control` scope, and
   cannot change the member setting
   ([Always allow](local-gateway.md#always-allow)).
-- **When it answers.** Each request is decided as it arrives, a member's
-  setting as much as a session's choice: only while the member whose choice
-  decides may still steer that session and nobody else holds its control,
-  and never a request of no or unknown tool kind. A deciding choice whose
-  member loses that right ends for good; giving it back restores nothing
+- **When it answers.** Each request is decided as it arrives, an implicit
+  default as much as an explicit choice: only while the member whose choice
+  decides may still steer that session and nobody else holds its control.
+  Cloudfield uses only an unambiguous `allow_once` for a known ACP tool kind;
+  sudo, plans, questions and uncertain requests still need a person. If
+  the chooser loses the right to steer, the choice ends permanently
   ([When the chooser can no longer steer](enhanced-sessions.md#when-the-chooser-can-no-longer-steer)).
 - **The record.** Each automatic answer is a timeline note; no note, no
   answer. Each choice the server ends, each change of a session's own choice

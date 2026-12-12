@@ -11,9 +11,12 @@ const (
 	MethodPermissionPromptsSet = "member.permission_prompts.set"
 )
 
-// FeatureAutoAllow marks a server that takes run.launch's permission_prompts
-// and run.input.respond's always; an older one drops both and asks.
+// FeatureAutoAllow marks a server that accepts Always allow in Enhanced sessions.
 const FeatureAutoAllow = "auto-allow"
+
+// FeaturePermissionPromptDefaults marks a server that applies permission_prompts
+// to ACP tool requests and defaults to allow on any account.
+const FeaturePermissionPromptDefaults = "permission-prompt-defaults"
 
 const (
 	AutoAllowOn      = "on"
@@ -37,7 +40,8 @@ const (
 // person. From is "session" for its own choice, "parent" for the choice of
 // a session above it and "member" for its owner's setting. SetBy is the
 // member who chose, SetAt RFC 3339 and Client "dashboard", "cli" or
-// "connector". It is absent while the session asks.
+// "connector". For source "default", SetBy is the owner, SetAt the launch
+// time and Client empty. It is absent while the session asks.
 type AutoAllow struct {
 	From   string `json:"from"`
 	SetBy  string `json:"set_by"`
@@ -69,7 +73,7 @@ type PermissionPromptsSetParams struct {
 }
 
 // PermissionPromptsResult is the caller's setting: State "ask" or "allow",
-// SetAt when they chose "allow", and Sessions how many of their running
+// SetAt empty for the implicit "allow", and Sessions how many of their running
 // sessions "allow" covers.
 type PermissionPromptsResult struct {
 	State    string `json:"state"`

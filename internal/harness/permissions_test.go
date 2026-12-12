@@ -68,7 +68,7 @@ func TestEveryShippedAgentRunsWithoutPermissionPrompts(t *testing.T) {
 				t.Fatal("no way to turn its permission prompts off")
 			}
 			if want.flag != "" {
-				argvs := map[string][]string{"tui": p.TUIArgs, "headless": p.HeadlessArgs}
+				argvs := map[string][]string{"tui": p.TUIArgs, "headless": p.HeadlessArgs, "headless resume": p.HeadlessResumeArgs}
 				// A terminal resuming through the app-server keeps the
 				// session's permissions.
 				if !p.Capabilities.Steer {

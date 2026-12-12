@@ -167,6 +167,8 @@ func (f *fakeRuns) ACPSubscribe(run domain.RunID, afterSeq int64) (scheduler.ACP
 	return stream, nil
 }
 
+func (f *fakeRuns) DefaultAutoAllowActive(*domain.Run) bool { return false }
+
 func (f *fakeRuns) ACPPending(run domain.RunID) []acphost.Request {
 	f.mu.Lock()
 	defer f.mu.Unlock()

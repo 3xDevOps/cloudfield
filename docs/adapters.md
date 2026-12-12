@@ -35,13 +35,13 @@ one entry to the `profiles` map:
 
 Rules that are easy to get wrong:
 
-- **Turn permission prompts off in every mode.** Put the agent's flag in
-  `TUIArgs`, `HeadlessArgs`, `ResumeArgs` and a native `ACPArgs`, set
-  `ACPMode` for an adapter, or use `PermissionEnv`. Auto-permission is the
-  default stance: the container is the isolation boundary, and an agent
-  stopping to ask for approval in a headless fleet is a hang, not a
-  safeguard. `TestEveryShippedAgentRunsWithoutPermissionPrompts` fails until
-  the new agent's setting is listed in it.
+- **Bypass native tool permission prompts in every mode.** Set the
+  native flag in `TUIArgs`, `HeadlessArgs`, `ResumeArgs`, `HeadlessResumeArgs`
+  and native `ACPArgs` where supported, or use `ACPMode` or `PermissionEnv`.
+  Keep these settings for **Ask me** too. That choice only stops Cloudfield
+  [answering eligible ACP tool requests](enhanced-sessions.md#always-allow).
+  List the new agent’s bypass in
+  `TestEveryShippedAgentRunsWithoutPermissionPrompts`.
 - **`LocalRoot` names native configuration, not login storage.** OpenCode uses
   `.config/opencode` for configuration and `.local/share/opencode/auth.json`
   for account sharing. Registry roots are home-relative defaults, not

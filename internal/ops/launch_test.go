@@ -389,6 +389,35 @@ func TestKeylessLaunchSkipsAnEnhancedSessionNotYetRunning(t *testing.T) {
 	}
 }
 
+func TestKeylessLaunchRespectsLaunchPromptPolicy(t *testing.T) {
+	for _, mode := range []string{"tui", "headless", "acp"} {
+		for _, tc := range []struct {
+			saved, member, prior string
+		}{
+			{"apply", "ask", "ask"},
+			{"apply", "ask", "allow"},
+			{"ignore", "ask", "ask"},
+			{"ignore", "ask", "allow"},
+			{"ignore", "allow", "allow"},
+			{"ignore", "allow", "ask"},
+		} {
+			r := testRun
+			r.CreatedAt, r.Status = time.Now().UTC().Format(time.RFC3339), "running"
+			r.Mode, r.ACP, r.PromptPolicy = mode, mode != "tui", tc.prior
+			f := newFake(t)
+			f.answers[protocol.MethodServerInfo] = returns(protocol.ServerInfoResult{Features: []string{protocol.FeatureAutoAllow, protocol.FeaturePermissionPromptDefaults}})
+			f.answers[protocol.MethodLaunchDefaultsGet] = returns(protocol.LaunchDefaultsResult{PermissionPrompts: protocol.PermissionPromptsResult{State: tc.member}})
+			f.answers[protocol.MethodRunList] = returns(protocol.RunListResult{Runs: []protocol.Run{r}})
+			f.answers[protocol.MethodRunLaunch] = returns(protocol.RunLaunchResult{Run: protocol.Run{ID: "run-9", Status: "queued"}})
+			_, out := run(t, connectorSession(t, f, ScopeWrite), "aether_launch_session",
+				map[string]any{"workspace_id": "ws-1", "harness": "claude", "mode": mode, "task": r.Task, "saved_defaults": tc.saved})
+			if dup := out["duplicate"] == true; dup != (tc.prior == tc.member) || dup == (len(called(f, protocol.MethodRunLaunch)) != 0) {
+				t.Errorf("%s %+v, duplicate = %v, launches = %d", mode, tc, dup, len(called(f, protocol.MethodRunLaunch)))
+			}
+		}
+	}
+}
+
 // permission_prompts is refused on a server that would drop it and ask.
 func TestLaunchPermissionPromptsNeedsAlwaysAllow(t *testing.T) {
 	f := newFake(t)

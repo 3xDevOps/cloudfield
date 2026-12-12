@@ -60,7 +60,7 @@ func runRun(args []string) error {
 	mode := fs.String("mode", "", launchModeHelp+" (default: "+defaultModeHelp+")")
 	model := fs.String("model", "", modelHelp)
 	effort := fs.String("effort", "", effortHelp)
-	prompts := fs.String("permission-prompts", "", "ask or allow: allow makes Cloudfield answer the agent's own permission requests in this Enhanced session and its subsessions without you; sudo requests, plan approvals and questions still ask (default: your setting, changed in the dashboard under Settings > Launch)")
+	prompts := fs.String("permission-prompts", "", "ask leaves tool requests sent to Cloudfield for you. allow approves eligible ones once each. Built-in agents keep their own permission bypass either way. By default, Cloudfield approves eligible Enhanced and Background ACP requests on any account, including shared accounts. Standard leaves terminal prompts unchanged. Attached subsessions can inherit the choice. It also applies if you switch to Enhanced. Excludes sudo, plans and questions.")
 	permission := fs.String("permission", "", "root, default or isolated: root lets sudo run without asking, default asks you before each sudo, isolated keeps every change outside the checkout to the session (default: default)")
 	workspace := fs.String("workspace", "", "workspace ID or name (default: the only workspace)")
 	account := fs.String("account", "", "member ID whose shared agent account to use")

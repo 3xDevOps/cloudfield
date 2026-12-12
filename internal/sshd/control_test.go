@@ -37,6 +37,9 @@ func TestAuthKnownKeyAndServerInfo(t *testing.T) {
 	if info.ProtocolVersion != protocol.Version {
 		t.Errorf("protocol_version = %q, want %q", info.ProtocolVersion, protocol.Version)
 	}
+	if !slices.Contains(info.Features, protocol.FeatureAutoAllow) || !slices.Contains(info.Features, protocol.FeaturePermissionPromptDefaults) {
+		t.Fatalf("server.info features = %v", info.Features)
+	}
 	if info.Member.ID != string(e.member.ID) {
 		t.Errorf("member.id = %q, want %q (the caller)", info.Member.ID, e.member.ID)
 	}
@@ -312,6 +315,64 @@ func TestControlLaunchTaskOptionalOnlyInTUI(t *testing.T) {
 	}, nil)
 	if !errors.As(err, &pe) || pe.Code != protocol.CodeInvalidParams {
 		t.Fatalf("taskless headless launch = %v, want CodeInvalidParams", err)
+	}
+}
+
+func TestLaunchPermissionPromptsInEveryMode(t *testing.T) {
+	e := newTestEnv(t, nil)
+	c := controlClient(t, e)
+	p := protocol.RunLaunchParams{WorkspaceID: string(e.ws.ID), Harness: "claude", Task: "t"}
+	for _, mode := range []domain.LaunchMode{domain.LaunchTUI, domain.LaunchACP, domain.LaunchHeadless} {
+		p.Mode = string(mode)
+		for _, choice := range []string{"", protocol.PermissionPromptsAsk, protocol.PermissionPromptsAllow} {
+			p.PermissionPrompts = choice
+			if err := c.Call(protocol.MethodRunLaunch, p, nil); err != nil {
+				t.Fatalf("%s launch with permission_prompts %q: %v", mode, choice, err)
+			}
+			client := domain.AutoAllowClientCLI
+			if choice == "" {
+				client = ""
+			}
+			calls := e.runs.LaunchOptions()
+			if opts := calls[len(calls)-1]; string(opts.PermissionPrompts) != choice || opts.PermissionPromptsClient != client {
+				t.Fatalf("%s launch forwarded %q from %q, want %q from %q", mode, opts.PermissionPrompts, opts.PermissionPromptsClient, choice, client)
+			}
+		}
+	}
+	p.PermissionPrompts = "sometimes"
+	var pe *protocol.Error
+	if err := c.Call(protocol.MethodRunLaunch, p, nil); !errors.As(err, &pe) || pe.Code != protocol.CodeInvalidParams {
+		t.Fatalf("unknown permission_prompts = %v, want CodeInvalidParams", err)
+	}
+}
+
+func TestMemberPermissionPromptDefaults(t *testing.T) {
+	e := newTestEnv(t, nil)
+	c := controlClient(t, e)
+	var defaults protocol.LaunchDefaultsResult
+	if err := c.Call(protocol.MethodLaunchDefaultsGet, struct{}{}, &defaults); err != nil {
+		t.Fatal(err)
+	}
+	if got := defaults.PermissionPrompts; got.State != protocol.PermissionPromptsAllow || got.SetAt != "" {
+		t.Fatalf("implicit permission prompts = %+v", got)
+	}
+
+	set := protocol.PermissionPromptsSetParams{State: protocol.PermissionPromptsAllow, Was: protocol.PermissionPromptsAsk, Client: protocol.ClientDashboard}
+	var pe *protocol.Error
+	if err := c.Call(protocol.MethodPermissionPromptsSet, set, nil); !errors.As(err, &pe) || pe.Code != protocol.CodeConflict {
+		t.Fatalf("stale update over implicit allow = %v, want CodeConflict", err)
+	}
+	set.Was = defaults.PermissionPrompts.State
+	for _, choice := range []string{protocol.PermissionPromptsAllow, protocol.PermissionPromptsAsk, protocol.PermissionPromptsAllow} {
+		var got protocol.PermissionPromptsResult
+		set.State = choice
+		if err := c.Call(protocol.MethodPermissionPromptsSet, set, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.State != choice || got.SetAt == "" {
+			t.Fatalf("explicit %s = %+v", choice, got)
+		}
+		set.Was = got.State
 	}
 }
 

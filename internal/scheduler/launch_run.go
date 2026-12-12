@@ -18,7 +18,10 @@ func (s *Scheduler) launchRun(ctx context.Context, workspace domain.WorkspaceID,
 	if bases == nil {
 		return nil, errors.New("scheduler: base capture is not configured")
 	}
-	var err error
+	prompts, err := s.launchPrompts(ctx, member, harness, opts)
+	if err != nil {
+		return nil, err
+	}
 	var extrasCh chan extraCapture
 	if len(opts.ExtraWorkspaces) > 0 {
 		extrasCh = make(chan extraCapture, 1)
@@ -58,6 +61,7 @@ func (s *Scheduler) launchRun(ctx context.Context, workspace domain.WorkspaceID,
 		Model:           opts.Model,
 		Effort:          opts.Effort,
 		Permission:      opts.Permission,
+		PromptPolicy:    prompts,
 		Limits:          opts.Limits,
 		Via:             domain.ViaFrom(ctx),
 		ACP:             acp,
