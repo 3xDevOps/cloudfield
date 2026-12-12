@@ -49,7 +49,7 @@ async function plant(page: Page, aether: Aether, refusals: Record<string, unknow
   return sent
 }
 
-const shown = (page: Page) => page.getByRole('status').filter({ hasText: 'Branch not published' })
+const shown = (page: Page, title = 'Branch not published') => page.getByRole('status').filter({ hasText: title })
 
 test('an ended session shows the branch Cloudfield did not publish under its header', async ({ page, aether }) => {
   await plant(page, aether, [{
@@ -74,20 +74,22 @@ for (const open of [false, true]) {
       retry_reason: 'Cloudfield keeps the session\'s checkout for what it holds, and publishing again does not change that. Resume the session to work in the checkout, or discard it.',
     }], open ? { status: 'needs-attention', reason: 'agent exited', finished_at: null } : {})
 
-    await expect(shown(page)).toContainText(`Cloudfield keeps the session's checkout of branch ${branch}. The server said:`)
-    await expect(shown(page).locator('pre')).toHaveText(stash)
-    await expect(shown(page).getByRole('button', { name: 'Publish again' })).toHaveCount(0)
-    await shown(page).getByRole('button', { name: 'Resume', exact: true }).click()
+    const box = shown(page, 'Checkout kept')
+    await expect(box).toContainText(`The session's checkout holds work that branch ${branch} lacks, so Cloudfield keeps it:`)
+    await expect(box.locator('pre')).toHaveText(stash.slice(stash.indexOf('it holds work')))
+    await expect(box).toContainText('Resume starts a new sandbox with this checkout. Discard deletes it and that work.')
+    await expect(box.getByRole('button', { name: 'Publish again' })).toHaveCount(0)
+    await box.getByRole('button', { name: 'Resume', exact: true }).click()
     await expect.poll(() => sent).toEqual(['run.resume {"run_id":"run-export-retry-1"}'])
 
-    await shown(page).getByRole('button', { name: 'Discard…' }).click()
+    await box.getByRole('button', { name: 'Discard…' }).click()
     const dialog = page.getByRole('alertdialog', { name: 'Discard this session’s kept checkout?' })
     const listed = dialog.getByRole('list', { name: 'What discarding deletes' })
-    await expect(listed).toContainText(`Branch ${branch}: the server keeps its checkout, commit 5f3e2a1c9b`)
+    await expect(listed).toContainText(`In the checkout of ${branch}:it holds work a commit cannot carry`)
     await expect(listed).toContainText('a stash ("stash@{0}:')
     await dialog.getByRole('button', { name: 'Discard', exact: true }).click()
     await expect(dialog).toHaveCount(0)
-    await expect(shown(page)).toHaveCount(0)
+    await expect(box).toHaveCount(0)
     expect(sent).toEqual(['run.resume {"run_id":"run-export-retry-1"}', 'run.discard {"run_id":"run-export-retry-1"}'])
   })
 }

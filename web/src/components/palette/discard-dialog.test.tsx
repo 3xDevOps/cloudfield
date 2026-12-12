@@ -14,7 +14,10 @@ vi.mock('@/lib/api', async (importOriginal) => {
 })
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
-const stash: PublishRefusal = { branch: 'cloudfield/run_1', outcome: 'checkout-kept', head: '9f3c2a1b', size: 0, whole: true, bound: 0, error: 'it holds work a commit cannot carry: a stash', note: '', kept: true }
+const stash: PublishRefusal = {
+  branch: 'cloudfield/run_1', outcome: 'checkout-kept', head: '9f3c2a1b', size: 0, whole: true, bound: 0, note: '', kept: true,
+  error: 'gitengine: keep the checkout of session run_1, which holds work its branch lacks: it holds work a commit cannot carry: a stash',
+}
 const extra: PublishRefusal = { branch: 'cloudfield/run_1-docs', outcome: 'publish-failed', head: '41d07e5c', size: 0, whole: true, bound: 0, error: 'remote: rejected', note: '', kept: true }
 
 beforeEach(() => {
@@ -34,9 +37,10 @@ describe('discard dialog', () => {
     const dialog = within(screen.getByRole('alertdialog', { name: 'Discard this session’s kept checkout?' }))
     expect(dialog.getByRole('button', { name: 'Discard' })).toHaveProperty('disabled', true)
     expect(dialog.getByRole('button', { name: 'Cancel' })).toBe(document.activeElement)
+    expect(screen.getByRole('alertdialog').textContent).toContain('Discarding deletes the session’s kept checkout and the work below, which no branch holds. The branches and the session’s history stay, and Resume then starts a new sandbox on the branch, without this work.')
     await act(async () => read.resolve(run({ id: 'run_1', status: 'abandoned', publish_refusals: [stash, extra] })))
     expect(dialog.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
-      'Branch cloudfield/run_1: the server keeps its checkout, commit 9f3c2a1bit holds work a commit cannot carry: a stash',
+      'In the checkout of cloudfield/run_1:it holds work a commit cannot carry: a stash',
       'Branch cloudfield/run_1-docs: the final publish failed, commit 41d07e5cremote: rejected',
     ])
     fireEvent.click(dialog.getByRole('button', { name: 'Discard' }))

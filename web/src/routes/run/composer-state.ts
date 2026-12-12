@@ -141,9 +141,8 @@ export function composerBlock(run: RunRecord, maySteer: boolean, canResume: bool
   if (run.sandbox?.state === 'ending' && !canResume) return 'The session is closing and takes no messages.'
   if (isTerminal(run.status)) {
     if (canResume) {
-      return run.container_retained_until
-        ? 'This session has finished. Resume reopens it in its kept sandbox.'
-        : 'This session has finished. Resume starts a new sandbox on its branch; running processes and installed packages do not come back.'
+      if (run.container_retained_until) return 'This session has finished. Resume reopens it in its kept sandbox.'
+      return `This session has finished. Resume starts a new sandbox ${run.publish_refusals?.some((r) => r.kept) ? 'with the checkout Cloudfield kept' : 'on its branch'}; running processes and installed packages do not come back.`
     }
     if (run.mode === 'headless') return 'This session has finished. A Background session cannot resume; launch a new session on its branch.'
     if (!maySteer) return run.protected ? 'This session has finished. Only its owner or an admin can resume it.' : 'This session has finished. You can view it but not resume it.'

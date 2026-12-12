@@ -131,6 +131,12 @@ describe('composerBlock for a finished run', () => {
     expect(composerBlock(finished('closed'), true, false)).toBe('This session has finished.')
   })
 
+  it('says Resume starts a new sandbox with the checkout Cloudfield kept', () => {
+    const kept = { branch: 'cloudfield/run_1', outcome: 'checkout-kept', head: '', size: 0, whole: true, bound: 0, note: '', kept: true } as const
+    expect(composerBlock(toRecord(run({ status: 'merged', sandbox: { state: 'none' }, publish_refusals: [kept] })), true, true))
+      .toBe('This session has finished. Resume starts a new sandbox with the checkout Cloudfield kept; running processes and installed packages do not come back.')
+  })
+
   it('takes no message while the session closes, open or already ended, unless its end waits and Resume takes it over', () => {
     const closing = 'The session is closing and takes no messages.'
     expect(composerBlock(toRecord(run({ status: 'needs-attention', sandbox: { state: 'ending', step: 'Saving work' } })), true, false)).toBe(closing)

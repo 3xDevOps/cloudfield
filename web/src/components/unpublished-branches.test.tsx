@@ -125,14 +125,46 @@ describe('UnpublishedBranches', () => {
     expect(screen.queryByRole('button', { name: 'Publish again' })).toBeNull()
   })
 
-  it('shows a kept checkout with the server\'s error and why it is not tried, with no Publish again', () => {
+  it('titles a kept checkout as kept, shows the reason without the server\'s prefix and copies the whole error, with no Publish again', async () => {
     const reason = 'Cloudfield keeps the session\'s checkout for what it holds, and publishing again does not change that.'
     const error = 'gitengine: keep the checkout of session run_1, which holds work its branch lacks: it holds work a commit cannot carry: a stash'
+    const copy = vi.fn(async () => undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: copy }, configurable: true })
     show([{ ...publishFailed, outcome: 'checkout-kept', head: '', error, retry: false, retry_reason: reason }])
-    expect(said()).toContain('Cloudfield keeps the session\'s checkout of branch cloudfield/run-export-1. The server said:')
-    expect(screen.getByRole('status').querySelector('pre')?.textContent).toBe(error)
-    expect(said()).toContain(reason)
+    expect(said()).toMatch(/^Checkout kept/)
+    expect(said()).not.toContain('Branch not published')
+    expect(said()).toContain('The session\'s checkout holds work that branch cloudfield/run-export-1 lacks, so Cloudfield keeps it:')
+    expect(screen.getByRole('status').querySelector('pre')?.textContent).toBe('it holds work a commit cannot carry: a stash')
+    expect(said()).toContain('Resume starts a new sandbox with this checkout. Discard deletes it and that work.')
+    expect(said()).not.toContain(reason)
     expect(screen.queryByRole('button', { name: 'Publish again' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Copy error' }))
+    await waitFor(() => expect(copy).toHaveBeenCalledWith(error))
+    Reflect.deleteProperty(navigator, 'clipboard')
+  })
+
+  it('trims the shorter prefix of a checkout kept for objects the server refused', () => {
+    show([{ ...publishFailed, outcome: 'checkout-kept', head: '', error: 'gitengine: keep the checkout of session run_1: objects refused: too large', retry: false }])
+    expect(screen.getByRole('status').querySelector('pre')?.textContent).toBe('objects refused: too large')
+  })
+
+  it('shows why the VM of the last end did not boot, from that end\'s note, and not an earlier end\'s', async () => {
+    const note = (time: string, cause: string) => ({
+      id: `evt-${cause}`, seq: 1, time, workspace_id: workspace.id, run_id: 'run_1', actor_id: '', type: 'workspace.timeline',
+      payload: { kind: 'note', message: `Cloudfield could not boot this session's VM before removing it, so it keeps the session's checkout: ${cause}. Resume starts a new sandbox with that checkout, and Discard deletes it.` },
+    })
+    vi.mocked(api.workspaceTimeline).mockResolvedValueOnce({
+      events: [note('2026-08-14T09:00:00Z', 'boot: an earlier end'), note('2026-08-14T11:00:00Z', 'boot: no space left on device')], next_seq: 0, more: false,
+    } as never)
+    const error = 'gitengine: keep the checkout of session run_1, which holds work its branch lacks: its VM is gone and stopped before the session\'s final commit'
+    show([{ ...publishFailed, outcome: 'checkout-kept', head: '', error, retry: false }], 'admin', { started_at: '2026-08-14T10:00:00Z' })
+    await waitFor(() => expect(said()).toContain('The VM did not boot: boot: no space left on device'))
+    expect(screen.getByText('boot: no space left on device').tagName).toBe('CODE')
+    expect(api.workspaceTimeline).toHaveBeenCalledWith({ workspace_id: workspace.id, run_id: 'run_1', types: ['workspace.timeline'], newest: true })
+    cleanup()
+    vi.mocked(api.workspaceTimeline).mockClear()
+    show([publishFailed])
+    expect(api.workspaceTimeline).not.toHaveBeenCalled()
   })
 
   it('offers no Publish again for a row the server does not say it tries', () => {

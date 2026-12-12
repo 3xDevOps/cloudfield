@@ -1,4 +1,4 @@
-import { type ReactNode, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { TriangleAlert } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -13,6 +13,7 @@ import { useResumeAction } from '@/routes/run/resume-action'
 import { useStore } from '@/store'
 import { useCapability, useSelf } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
+import type { TimelinePayload } from '@/store/sessions'
 
 const kib = 1024
 const mib = kib * kib
@@ -21,6 +22,39 @@ const mib = kib * kib
 function readableSize(bytes: number): string {
   const [unit, name] = bytes < mib ? [kib, 'KiB'] : [mib, 'MiB']
   return bytes % unit === 0 ? `${bytes / unit} ${name}` : `${(bytes / unit).toFixed(1)} ${name}`
+}
+
+// The prefix gitengine starts a kept checkout's reason with, which the words around the reason already say.
+const keptPrefix = /^gitengine: keep the checkout of session [^\s,:]+(?:, which holds work its branch lacks)?: /
+
+/** A kept checkout's reason without that prefix; Copy keeps the server's whole text. */
+export function keptReason(error: string): string {
+  return error.replace(keptPrefix, '')
+}
+
+// Mirrors noBootNote in internal/scheduler/end_job.go.
+const noBootNote = /^Cloudfield could not boot this session's VM before removing it, so it keeps the session's checkout: (.+)\. Resume starts/s
+
+/** Why the VM of the session's last end did not boot, from the note that end left on its timeline; read once while `on`. */
+function useNoBootCause(run: RunRecord, on: boolean): string | undefined {
+  const [cause, setCause] = useState<string>()
+  useEffect(() => {
+    if (!on) return
+    let live = true
+    api
+      .workspaceTimeline({ workspace_id: run.workspace_id, run_id: run.id, types: ['workspace.timeline'], newest: true })
+      .then((page) => {
+        // A note from before the session last started belongs to an earlier end.
+        const since = run.started_at ? Date.parse(run.started_at) : 0
+        const causes = page.events.filter((e) => Date.parse(e.time) >= since).map((e) => noBootNote.exec(((e.payload ?? {}) as TimelinePayload).message ?? '')?.[1])
+        if (live) setCause(causes.filter(Boolean).at(-1))
+      })
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [run.workspace_id, run.id, run.started_at, on])
+  return cause
 }
 
 type Republish = { branch: string; pending: boolean; error?: string }
@@ -45,6 +79,7 @@ function Refusals({ run, refusals, className }: { run: RunRecord; refusals: Publ
   const [republish, setRepublish] = useState<Republish | null>(null)
   const mayKill = allowed('kill', self, { owner: run.member_id, protected: run.protected, steerOthers })
   const kept = refusals.some((refusal) => refusal.kept)
+  const noBoot = useNoBootCause(run, refusals.some((refusal) => refusal.outcome === 'checkout-kept'))
   const mayDiscard = kept && mayKill && discardServer && cap.hasMethod('run.discard')
   const again = (branch: string) => {
     const identity = useStore.getState().identityKey
@@ -91,21 +126,21 @@ function Refusals({ run, refusals, className }: { run: RunRecord; refusals: Publ
             {mine?.error && <p role="alert" className="min-w-0 basis-full break-words text-state-failed">Publish again failed: {mine.error}</p>}
           </>
         )
-        return <UnpublishedBranch key={refusal.branch} refusal={refusal} actions={actions || undefined} />
+        return <UnpublishedBranch key={refusal.branch} refusal={refusal} noBoot={noBoot} actions={actions || undefined} />
       })}
       {resume.dialog}
     </div>
   )
 }
 
-function UnpublishedBranch({ refusal, actions }: { refusal: PublishRefusal; actions?: ReactNode }) {
+function UnpublishedBranch({ refusal, noBoot, actions }: { refusal: PublishRefusal; noBoot?: string; actions?: ReactNode }) {
   const commandRef = useRef<HTMLPreElement>(null)
   const errorRef = useRef<HTMLPreElement>(null)
   const { branch, outcome, head, size, whole, bound, command, error, retry, retry_reason: reason } = refusal
-  const title = <span className="flex items-center gap-1.5"><TriangleAlert className="size-3.5 shrink-0" aria-hidden />Branch not published</span>
+  const title = <span className="flex items-center gap-1.5"><TriangleAlert className="size-3.5 shrink-0" aria-hidden />{outcome === 'checkout-kept' ? 'Checkout kept' : 'Branch not published'}</span>
   const gitError = error && (
     <div className="mt-1 flex min-w-0 items-start gap-1">
-      <CodeBlock ref={errorRef} className="max-h-64 min-w-0 flex-1 overflow-y-auto px-2 py-1.5 break-words whitespace-pre-wrap">{error}</CodeBlock>
+      <CodeBlock ref={errorRef} className="max-h-64 min-w-0 flex-1 overflow-y-auto px-2 py-1.5 break-words whitespace-pre-wrap">{outcome === 'checkout-kept' ? keptReason(error) : error}</CodeBlock>
       <CopyButton text={error} label="Copy error" source={errorRef} />
     </div>
   )
@@ -136,9 +171,10 @@ function UnpublishedBranch({ refusal, actions }: { refusal: PublishRefusal; acti
   if (outcome === 'checkout-kept') {
     return (
       <Callout tone="needs-you" role="status" title={title} actions={actions}>
-        <p>Cloudfield keeps the session&apos;s checkout of branch <Code>{branch}</Code>. The server said:</p>
+        <p>The session&apos;s checkout holds work that branch <Code>{branch}</Code> lacks, so Cloudfield keeps it:</p>
         {gitError}
-        {untried}
+        {noBoot && <p className="mt-1">The VM did not boot: <Code>{noBoot}</Code></p>}
+        <p className="mt-1">Resume starts a new sandbox with this checkout. Discard deletes it and that work.</p>
       </Callout>
     )
   }

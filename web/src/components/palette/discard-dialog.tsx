@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Code, CodeBlock } from '@/components/ui/code'
 import { Spinner } from '@/components/ui/spinner'
+import { keptReason } from '@/components/unpublished-branches'
 import { api } from '@/lib/api'
 import { errorSentence } from '@/lib/format'
 import { useReturnFocus } from '@/lib/hooks'
@@ -78,7 +79,7 @@ export function DiscardDialog() {
           <AlertDialogTitle>Discard this session’s kept checkout?</AlertDialogTitle>
           {run && <p className="truncate text-ui-sm font-medium" title={runLabel(run)}>{runLabel(run)}</p>}
           <AlertDialogDescription>
-            Cloudfield kept the checkout because it holds work the session’s branches lack. Discarding deletes the checkout and that work; the branches and the session’s history stay.
+            Discarding deletes the session’s kept checkout and the work below, which no branch holds. The branches and the session’s history stay, and Resume then starts a new sandbox on the branch, without this work.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <div className="flex min-h-0 min-w-0 flex-col gap-2 overflow-y-auto text-ui-sm">
@@ -90,9 +91,11 @@ export function DiscardDialog() {
               {held.map((refusal) => (
                 <li key={refusal.branch} className="flex min-w-0 flex-col gap-1">
                   <span className="break-words">
-                    Branch <Code>{refusal.branch}</Code>: {kept[refusal.outcome]}{refusal.head && <>, commit <Code>{refusal.head}</Code></>}
+                    {refusal.outcome === 'checkout-kept'
+                      ? <>In the checkout of <Code>{refusal.branch}</Code>:</>
+                      : <>Branch <Code>{refusal.branch}</Code>: {kept[refusal.outcome]}{refusal.head && <>, commit <Code>{refusal.head}</Code></>}</>}
                   </span>
-                  {refusal.error && <CodeBlock className="max-h-40 overflow-y-auto px-2 py-1.5 break-words whitespace-pre-wrap">{refusal.error}</CodeBlock>}
+                  {refusal.error && <CodeBlock className="max-h-40 overflow-y-auto px-2 py-1.5 break-words whitespace-pre-wrap">{keptReason(refusal.error)}</CodeBlock>}
                 </li>
               ))}
             </ul>
