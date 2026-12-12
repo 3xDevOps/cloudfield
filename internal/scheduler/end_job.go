@@ -195,7 +195,12 @@ func (s *Scheduler) endJob(entry *supervised, done chan struct{}) {
 	defer func() {
 		s.mu.Lock()
 		entry.endDone = nil
+		waits := s.runs[entry.runID] == entry && entry.end != nil
 		s.mu.Unlock()
+		// The sandbox reads as waiting, with why, only once the job stopped.
+		if waits {
+			s.publishSleep(entry)
+		}
 		close(done)
 	}()
 	entry.lifecycleMu.Lock()

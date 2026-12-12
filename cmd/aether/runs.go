@@ -289,6 +289,9 @@ func printRunView(w io.Writer, v runView, controller string) error {
 	switch {
 	case ending(v.Sandbox):
 		_, _ = fmt.Fprintf(tw, "sandbox\tending: %s\n", v.Sandbox.Step)
+		if v.Sandbox.Error != "" {
+			_, _ = fmt.Fprintf(tw, "end failed\t%s\ntries again\tfrom %s\n", printable(v.Sandbox.Error), v.Sandbox.RetryAt)
+		}
 	case v.AsleepSince != nil:
 		held := "its container is stopped"
 		switch {

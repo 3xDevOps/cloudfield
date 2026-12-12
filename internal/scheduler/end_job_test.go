@@ -250,6 +250,43 @@ func TestADeleteWhoseSandboxWillNotGoAnswersAtOnce(t *testing.T) {
 	}
 }
 
+// An end that waits after its sandbox's removal failed says why and from
+// when it tries again, on a read of the session and in the event that
+// updates the page once the end's job has stopped.
+func TestAnEndThatWaitsSaysWhyAndWhenItTriesAgain(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	sub := e.subscribe(t)
+	run, _ := e.launchFake(t, "removal fails")
+	busy := "driver overlay2 failed to remove root filesystem: device or resource busy"
+	e.rt.mu.Lock()
+	e.rt.destroyErr = errors.New(busy)
+	e.rt.mu.Unlock()
+	_ = e.end(t, run.ID, "close")
+	waitFor(t, "the end to wait after the failed removal", func() bool {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		entry := e.sched.runs[run.ID]
+		return entry != nil && entry.end != nil && entry.end.RemoveError != "" && entry.endDone == nil
+	})
+	got := e.sched.Sandbox(run.ID)
+	if _, err := time.Parse(time.RFC3339, got.RetryAt); got.State != protocol.SandboxEnding || got.Step != protocol.SandboxStepRemove || !strings.Contains(got.Error, busy) || err != nil {
+		t.Fatalf("sandbox while the end waits = %+v (retry_at %v); want ending at %q with the runtime's error and the time of the next try", got, err, protocol.SandboxStepRemove)
+	}
+	waitFor(t, "the page told why the end waits", func() bool {
+		for {
+			select {
+			case ev := <-sub.Events():
+				if p, ok := ev.Payload.(events.RunSleepPayload); ok && ev.RunID == run.ID && p.Sandbox != nil && *p.Sandbox == got {
+					return true
+				}
+			default:
+				return false
+			}
+		}
+	})
+}
+
 // A person's end waiting for the one capture boot goes ahead of a
 // background boot that waited first.
 func TestAPersonsEndGoesAheadOfABackgroundCapture(t *testing.T) {

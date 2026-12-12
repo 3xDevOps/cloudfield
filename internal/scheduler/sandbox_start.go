@@ -118,10 +118,19 @@ func (s *Scheduler) Sandbox(run domain.RunID) SandboxState {
 	case entry.starting != nil:
 		state.State, state.Step = protocol.SandboxStarting, entry.starting.Step
 	case entry.end != nil:
-		state.State, state.Step = protocol.SandboxEnding, entry.end.Step
-		// An earlier server's end, or one whose boot host memory refused.
-		if entry.endDone == nil && entry.end.Step == protocol.SandboxStepSave {
+		end := entry.end
+		state.State, state.Step, state.Error = protocol.SandboxEnding, end.Step, ""
+		if entry.endDone != nil {
+			break
+		}
+		switch {
+		case end.Step == protocol.SandboxStepSave && end.BootTries > 0:
+			state.Step = protocol.SandboxStepWaitForMemory
+		case end.Step == protocol.SandboxStepSave:
 			state.Step = protocol.SandboxStepWaitToSave
+		}
+		if failed := cmp.Or(end.RemoveError, end.BootError); failed != "" && !end.RetryAt.IsZero() {
+			state.Error, state.RetryAt = failed, end.RetryAt.UTC().Format(time.RFC3339)
 		}
 	case entry.gone:
 		state.State = protocol.SandboxNone

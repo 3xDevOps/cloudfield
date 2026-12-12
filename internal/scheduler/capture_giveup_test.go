@@ -147,9 +147,12 @@ func TestAnEndRetriesAfterARefusalForMemory(t *testing.T) {
 		return got == 1
 	})
 	// The end waits with its job stopped, so nothing holds the session.
-	waitFor(t, "the end to wait", func() bool { return e.sched.Sandbox(run.ID).Step == protocol.SandboxStepWaitToSave })
-	if got := e.sched.Sandbox(run.ID); got.State != protocol.SandboxEnding || vr.boots.Load() != 0 {
-		t.Fatalf("sandbox %+v after %d boots; want it ending with no boot", got, vr.boots.Load())
+	waitFor(t, "the end to wait", func() bool { return e.sched.Sandbox(run.ID).Step == protocol.SandboxStepWaitForMemory })
+	e.sched.mu.Lock()
+	retryAt := e.sched.runs[run.ID].end.RetryAt.UTC().Format(time.RFC3339)
+	e.sched.mu.Unlock()
+	if got := e.sched.Sandbox(run.ID); got.State != protocol.SandboxEnding || !strings.Contains(got.Error, ErrMemoryPressure.Error()) || got.RetryAt != retryAt || vr.boots.Load() != 0 {
+		t.Fatalf("sandbox %+v after %d boots; want it ending with no boot, the refusal and its next try at %s", got, vr.boots.Load(), retryAt)
 	}
 	short.Store(false)
 	e.sched.drainOne(t.Context())
@@ -207,7 +210,7 @@ func TestAnEndMakesRoomForItsBoot(t *testing.T) {
 	}
 	waitFor(t, "the end to finish or wait", func() bool {
 		_, ending := e.bootTries(run.ID)
-		return !ending || e.sched.Sandbox(run.ID).Step == protocol.SandboxStepWaitToSave
+		return !ending || e.sched.Sandbox(run.ID).Step == protocol.SandboxStepWaitForMemory
 	})
 	if tries, ending := e.bootTries(run.ID); ending {
 		t.Fatalf("the end waits after %d refused boots; want it to make room and boot", tries)

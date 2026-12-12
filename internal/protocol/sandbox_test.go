@@ -15,6 +15,8 @@ func TestTheWireNamesAnEndAndAKeptCheckout(t *testing.T) {
 		want  string
 	}{
 		{RunSandbox{State: SandboxEnding, Step: SandboxStepSave}, `{"state":"ending","step":"Saving work"}`},
+		{RunSandbox{State: SandboxEnding, Step: SandboxStepWaitForMemory, Error: "short", RetryAt: "2026-12-12T10:00:00Z"},
+			`{"state":"ending","step":"Waiting for memory to save work","error":"short","retry_at":"2026-12-12T10:00:00Z"}`},
 		{PublishRefusal{Branch: "b", Outcome: "commit-failed", Kept: true}, `{` + refusal + `,"kept":true}`},
 		{PublishRefusal{Branch: "b", Outcome: "commit-failed"}, `{` + refusal + `}`},
 	} {

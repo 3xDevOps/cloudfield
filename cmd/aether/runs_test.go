@@ -476,4 +476,13 @@ func TestASessionThatIsEndingSaysSo(t *testing.T) {
 	if !strings.Contains(buf.String(), "r1  Closed (ending)  claude") {
 		t.Errorf("sessions =\n%s\nwant r1 Closed (ending)", buf.String())
 	}
+
+	buf.Reset()
+	r.Sandbox = &protocol.RunSandbox{State: protocol.SandboxEnding, Step: protocol.SandboxStepRemove, Error: "device or resource busy", RetryAt: "2026-12-08T10:00:00Z"}
+	if err := printRunView(&buf, viewOf(r, "demo", nil, nil), ""); err != nil {
+		t.Fatal(err)
+	}
+	if want := "sandbox      ending: Removing the sandbox\nend failed   device or resource busy\ntries again  from 2026-12-08T10:00:00Z\n"; !strings.Contains(buf.String(), want) {
+		t.Errorf("sessions r1 while its end waits =\n%s\nwant %q", buf.String(), want)
+	}
 }
