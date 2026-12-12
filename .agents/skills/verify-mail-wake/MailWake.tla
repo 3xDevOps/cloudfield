@@ -262,10 +262,11 @@ WakeAdmitted ==
   /\ UNCHANGED <<mailVars, turnVars, readVars, inboxVars, spawned, sweeps, ids>>
 
 \* With an inbox call consuming, the callback writes no mail prompt and
-\* returns nil. Otherwise Waker.Wake hands the prompt to a session still
-\* wakeable, which starts a turn unless one is in flight (a steer); a
-\* refusal (domain.ErrPromptRefused) counts as handed. inboxAdmissionLock
-\* is released.
+\* returns nil, and the wake returns without marking. Otherwise
+\* Waker.Wake hands the prompt to a session still wakeable, which starts a
+\* turn unless one is in flight (a steer); a refusal
+\* (domain.ErrPromptRefused) counts as handed. inboxAdmissionLock is
+\* released.
 WakePrompt ==
   /\ wpc = "prompt"
   /\ reading \/ Wakeable
@@ -273,7 +274,7 @@ WakePrompt ==
   /\ IF ~reading /\ turn = 0
        THEN turnNo' = turnNo + 1 /\ turn' = turnNo + 1
        ELSE UNCHANGED <<turnNo, turn>>
-  /\ wpc' = "mark"
+  /\ wpc' = IF reading THEN "idle" ELSE "mark"
   /\ UNCHANGED <<kind, unsent, unread, announced, woken, batch, tokenHeld, normal, starts, readVars, inboxVars, spawned, sweeps, ids, reading>>
 
 \* Waker.Wake fails another way, or the session is no longer wakeable:
@@ -283,7 +284,7 @@ WakePromptFails ==
   /\ wpc' = "idle"
   /\ UNCHANGED <<mailVars, turnVars, readVars, inboxVars, spawned, sweeps, ids, reading>>
 
-\* markWokenLocked under s.mu.
+\* markWokenLocked under s.mu, after a callback that saw no inbox call.
 WakeMark ==
   /\ wpc = "mark"
   /\ woken' = woken \cup ids
