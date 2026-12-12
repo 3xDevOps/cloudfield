@@ -213,20 +213,39 @@ type Request struct {
 	// RPCID is the agent's JSON-RPC id for the request, which the keeper
 	// sends again unchanged.
 	RPCID string `json:"rpc_id,omitempty"`
-	// ToolKind is the ACP kind of the tool call a permission request is
-	// about, such as execute, edit or switch_mode.
+	// ToolKind is the ACP kind of the tool call, omitted for extension
+	// questions sent as permission requests.
 	ToolKind string `json:"tool_kind,omitempty"`
 	// Auto is set on a permission request answered without a person.
 	Auto *AutoAnswer `json:"auto,omitempty"`
 }
 
-// AutoAnswerable reports whether r is a request auto-allow may answer: an
-// agent's permission request to use a tool of one of ACP's tool kinds.
-// Approving a plan or another change of mode (switch_mode) is a person's
-// decision each time, and so is a request of no kind or one ACP does not
-// name.
+// AutoAnswerable reports whether Always allow may answer this request.
 func (r Request) AutoAnswerable() bool {
-	return r.Kind == RequestPermission && domain.AutoAllowToolKind(r.ToolKind)
+	return r.allowOnce() != ""
+}
+
+func (r Request) allowOnce() string {
+	if r.Kind != RequestPermission || !domain.AutoAllowToolKind(r.ToolKind) {
+		return ""
+	}
+	return r.uniqueOption("allow_once")
+}
+
+func (r Request) uniqueOption(kind string) string {
+	var id string
+	for _, o := range r.Options {
+		if o.Kind == kind {
+			if id != "" || strings.TrimSpace(o.ID) == "" {
+				return ""
+			}
+			id = o.ID
+		}
+	}
+	if !r.OneOption(id) {
+		return ""
+	}
+	return id
 }
 
 // OneOption reports whether exactly one of r's options has id, which is not

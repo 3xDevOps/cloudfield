@@ -752,8 +752,14 @@ func (c *Conn) permission(ctx context.Context, params json.RawMessage, rpcID str
 		ToolCallID string `json:"toolCallId"`
 		Title      string `json:"title"`
 		Kind       string `json:"kind"`
+		Name       string `json:"name"`
 	}
-	_ = json.Unmarshal(p.ToolCall, &tc)
+	err = json.Unmarshal(p.ToolCall, &tc)
+	// Pi extension questions and Claude's EnterPlanMode both arrive as
+	// "other". Tool arguments alone cannot identify a question.
+	if err != nil || strings.TrimSpace(tc.ToolCallID) == "" || strings.HasPrefix(tc.ToolCallID, "pi-ui-") || tc.Name == "EnterPlanMode" {
+		tc.Kind = ""
+	}
 	if u := toolCallUpdateFrom(p.ToolCall); u != nil {
 		c.events.update(parent, u)
 	}
@@ -768,40 +774,34 @@ func (c *Conn) permission(ctx context.Context, params json.RawMessage, rpcID str
 	if err != nil {
 		return map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}, nil
 	}
+	var allow string
 	if refused != "" {
 		if err := c.events.notice(Notice{Severity: "info", Title: refused}); err != nil {
 			c.logger.Warn("acphost: the refusal's notice was not recorded", "tool_call", tc.ToolCallID, "err", err)
 		}
-		reject := slices.IndexFunc(req.Options, func(o Option) bool { return o.Kind == "reject_once" })
-		if reject < 0 {
-			reject = slices.IndexFunc(req.Options, func(o Option) bool { return strings.HasPrefix(o.Kind, "reject_") })
+	} else if !c.fromBeforeRestart(rpcID) {
+		allow = req.allowOnce()
+	}
+	if refused != "" || c.autoAllow {
+		answer := allow
+		if answer == "" {
+			answer = req.uniqueOption("reject_once")
 		}
-		if reject < 0 {
+		if answer == "" {
 			return map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}, nil
 		}
-		req.ID, req.Status, req.Answer = rand.Text(), RequestAnswered, req.Options[reject].ID
+		req.ID, req.Status, req.Answer = rand.Text(), RequestAnswered, answer
 		c.events.requestClosed(req)
 		return map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": req.Answer}}, nil
 	}
-	// allow_always can persist a rule into settings the run commits.
-	i := slices.IndexFunc(req.Options, func(o Option) bool { return o.Kind == "allow_once" })
-	if i < 0 {
-		i = slices.IndexFunc(req.Options, func(o Option) bool { return strings.HasPrefix(o.Kind, "allow_") })
-	}
-	if c.autoAllow && i >= 0 {
-		req.ID, req.Status, req.Answer = rand.Text(), RequestAnswered, req.Options[i].ID
-		c.events.requestClosed(req)
-		return map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": req.Answer}}, nil
-	}
-	if i >= 0 && req.Options[i].Kind == "allow_once" && req.AutoAnswerable() && req.OneOption(req.Options[i].ID) &&
-		c.autoAnswer != nil && !c.fromBeforeRestart(rpcID) {
+	if allow != "" && c.autoAnswer != nil {
 		if auto, ok := c.autoAnswer(req, cancelled); ok {
 			select {
 			case <-cancelled:
 				return map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}, nil
 			default:
 			}
-			req.ID, req.Status, req.Answer, req.Auto = rand.Text(), RequestAnswered, req.Options[i].ID, &auto
+			req.ID, req.Status, req.Answer, req.Auto = rand.Text(), RequestAnswered, allow, &auto
 			c.events.requestClosed(req)
 			return map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": req.Answer}}, nil
 		}

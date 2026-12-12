@@ -3576,6 +3576,19 @@ ALTER TABLE runs ADD COLUMN sandbox_released_at INTEGER;
 ALTER TABLE room_messages ADD COLUMN cause TEXT NOT NULL DEFAULT ''
 	CHECK (cause IN ('', 'sandbox', 'agent_not_running', 'conversation_not_open'));
 `,
+	// v160: when the edge last vouched for a device (sshd/device_lease.go),
+	// which a direct or tailnet connection of it needs within the lease. A
+	// device from before counts as vouched for at the upgrade.
+	`
+ALTER TABLE member_devices ADD COLUMN signed_in_at INTEGER NOT NULL DEFAULT 0;
+UPDATE member_devices SET signed_in_at = unixepoch() * 1000000000;
+`,
+	// v161: existing sessions keep their launch behavior. Every existing
+	// member choice was on; an explicit off now survives too.
+	`
+ALTER TABLE runs ADD COLUMN prompt_policy TEXT NOT NULL DEFAULT '' CHECK (prompt_policy IN ('', 'ask', 'allow'));
+ALTER TABLE member_auto_allow ADD COLUMN state TEXT NOT NULL DEFAULT 'on' CHECK (state IN ('on', 'off'));
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

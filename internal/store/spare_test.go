@@ -179,7 +179,7 @@ func TestClaimedSpareMatchesAColdLaunch(t *testing.T) {
 	ada, bob := mustCreateMember(t, db), mustCreateTeammate(t, db)
 	launch := func() *domain.Run {
 		return &domain.Run{WorkspaceID: w.ID, MemberID: ada.ID, Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunQueued,
-			Permission: domain.PermissionRoot, Limits: domain.RunLimits{CPUs: 2}, BaseCommit: "abc123", BaseBranch: "main",
+			Permission: domain.PermissionRoot, PromptPolicy: domain.PermissionPromptsAllow, Limits: domain.RunLimits{CPUs: 2}, BaseCommit: "abc123", BaseBranch: "main",
 			Worktree: "/srv/checkouts/one", Branch: "cloudfield/run-one",
 			Task: "fix the auth bug", Model: "opus", Effort: "high",
 			Fallback: domain.AccountFallback{Order: []domain.MemberID{bob.ID}}, BaseSource: "mirror", BaseCheckedAt: time.Unix(1_800_000_000, 0).UTC()}
@@ -219,6 +219,9 @@ func TestClaimedSpareMatchesAColdLaunch(t *testing.T) {
 	}
 	for _, r := range []*domain.Run{want, got} {
 		r.ID, r.CreatedAt, r.StartedAt, r.StatusChangedAt = "", time.Time{}, nil, nil
+	}
+	if a, err := db.RunAutoAllow(ctx, spare.ID); err != nil || a.Source != domain.AutoAllowSourceDefault || !a.SetAt.Equal(claim.CreatedAt) {
+		t.Errorf("claimed spare default = %+v, %v, want the claim time", a, err)
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("claimed spare = %+v\ncold launch   = %+v", got, want)

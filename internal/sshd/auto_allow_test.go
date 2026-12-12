@@ -16,6 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 func pendingPermission(e *testEnv, run domain.RunID) {
@@ -118,6 +119,65 @@ func TestAnswerWithAlwaysTurnsAutoAllowOnForTheSession(t *testing.T) {
 	}
 	if got.Run.AutoAllow == nil || got.Run.AutoAllow.SetBy != string(e.member.ID) || got.Run.AutoAllow.From != domain.AutoAllowSession || got.Run.AutoAllow.SetAt == "" {
 		t.Fatalf("the session's record = %+v", got.Run.AutoAllow)
+	}
+}
+
+func TestAlwaysRequiresARunningEnhancedSessionBeforeAnswering(t *testing.T) {
+	for _, run := range []*domain.Run{
+		{Mode: domain.LaunchHeadless, ACP: true, Status: domain.RunNeedsAttention},
+		{Mode: domain.LaunchACP, ACP: true, Status: domain.RunCompleted},
+	} {
+		t.Run(string(run.Mode), func(t *testing.T) {
+			s, member := newAgentTestServer(t)
+			s.cfg.Store = storetest.Unscoped{DB: testDB(s.cfg.Store)}
+			e := &testEnv{srv: s, store: s.cfg.Store, runs: s.cfg.Runs.(*fakeRuns)}
+			ws := &domain.Workspace{Name: "proj", BaseBranch: domain.DefaultBaseBranch}
+			if err := e.store.CreateWorkspace(t.Context(), ws); err != nil {
+				t.Fatal(err)
+			}
+			run.WorkspaceID, run.MemberID, run.Task, run.Harness = ws.ID, member.ID, "test", "codex"
+			if err := e.store.CreateRun(t.Context(), run); err != nil {
+				t.Fatal(err)
+			}
+			pendingPermission(e, run.ID)
+			p := protocol.RunInputRespondParams{RunID: string(run.ID), RequestID: "r1", OptionID: "allow", Always: protocol.AlwaysMember}
+			if _, perr := cliCall(t, e, member.ID, protocol.MethodRunInputRespond, p); perr == nil || perr.Code != protocol.CodeDenied {
+				t.Errorf("CLI member choice = %v, want CodeDenied", perr)
+			}
+			for _, method := range []string{protocol.MethodRunInputRespond, protocol.MethodRunInputAnswer} {
+				for _, scope := range []string{protocol.AlwaysSession, protocol.AlwaysMember} {
+					p.Always = scope
+					if _, perr := callJSON(t, e, member.ID, method, p); perr == nil || perr.Code != protocol.CodeInvalidState {
+						t.Errorf("%s with always %s = %v, want CodeInvalidState", method, scope, perr)
+					}
+				}
+			}
+			if calls := e.runs.Calls(); len(calls) != 0 {
+				t.Errorf("refused answers reached the agent: %v", calls)
+			}
+			if a := autoAllowOf(t, e, run.ID); a != (store.AutoAllow{}) {
+				t.Errorf("refused answers changed the session choice: %+v", a)
+			}
+			if a, err := e.store.MemberAutoAllow(t.Context(), member.ID); err != nil || a != (store.AutoAllowRow{}) {
+				t.Errorf("member setting after refusal = %+v, %v", a, err)
+			}
+			if run.Mode == domain.LaunchHeadless {
+				p.Always = ""
+				if _, perr := callJSON(t, e, member.ID, protocol.MethodRunInputRespond, p); perr != nil {
+					t.Fatal(perr)
+				}
+				if calls := e.runs.Calls(); len(calls) != 1 || !strings.HasPrefix(calls[0], "acp.answer:"+p.RunID+":r1:allow:") {
+					t.Fatalf("one-time answer reached the agent as %v", calls)
+				}
+			}
+			p.RequestID, p.Always = "gone", protocol.AlwaysSession
+			e.runs.setErr(acphost.ErrAlreadyAnswered)
+			raw, perr := callJSON(t, e, member.ID, protocol.MethodRunInputRespond, p)
+			var got protocol.RunInputRespondResult
+			if perr != nil || json.Unmarshal(raw, &got) != nil || got.Status != protocol.RunInputRespondAlreadyAnswered {
+				t.Fatalf("replayed answer = %s, %v", raw, perr)
+			}
+		})
 	}
 }
 

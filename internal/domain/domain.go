@@ -958,6 +958,9 @@ type Run struct {
 	ModelError   string
 	Effort       string
 	Permission   Permission
+	// PromptPolicy records the launch choice for Cloudfield's ACP tool approvals.
+	// Empty keeps the behavior of older sessions and custom agents.
+	PromptPolicy PermissionPrompts
 	// ACP is true when the server drives the agent over the Agent Client
 	// Protocol: every LaunchACP run, and a LaunchHeadless run whose agent
 	// serves ACP. Such a run has a session item log.
