@@ -460,12 +460,13 @@ describe('Claude Code logins', () => {
   it('offers a Codex switch even when Claude shows its list of logins', async () => {
     vi.mocked(api.agentList).mockResolvedValue([
       agentInfo({ display_name: 'Claude Code', login_found: true }),
-      agentInfo({ name: 'codex', display_name: 'Codex', login_found: true, api_key_login: true, login_command: 'codex login --device-auth' }),
+      agentInfo({ name: 'codex', display_name: 'Codex', login_found: true, api_key_login: true, saved_login_kind: 'API key', login_command: 'codex login --device-auth' }),
     ])
     vi.mocked(api.agentLoginState).mockResolvedValue(listed(two))
     mount()
     await flush()
     expect(screen.getByRole('listitem', { name: 'Login work' })).toBeDefined()
+    expect(screen.getByText('Installed · Login found · API key')).toBeDefined()
     fireEvent.click(screen.getByRole('button', { name: 'Switch the account of Codex' }))
     expect(useSignInDialog.getState().target).toEqual({ agent: 'codex', mode: 'again', switching: true })
   })

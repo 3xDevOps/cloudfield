@@ -123,6 +123,7 @@ describe('agent setup', () => {
 
   it('starts on Enhanced for an agent that prefers it before its adapter is installed', () => {
     setUp({ ...codex, installed: false, enhanced_installed: false, default_mode: 'tui', enhanced_default: true })
+    expect(useStore.getState().headerPrimaries).toBe(1)
     expect(screen.getByRole('radio', { name: 'Enhanced' }).getAttribute('aria-checked')).toBe('true')
   })
 

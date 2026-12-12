@@ -1,6 +1,8 @@
 import { useCallback, useId, useRef, useState } from 'react'
+import { loginInUse, savedCodexKind } from '@/components/agents/codex-login'
 import { loginFor } from '@/components/agents/agent-copy'
 import { SignInChoices, StepBody } from '@/components/agents/sign-in-parts'
+import { Shield, TriangleAlert } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -9,7 +11,7 @@ import { dialogFooterClass } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ApiError, codeMethodNotFound, codeUpgradeRequired } from '@/lib/api'
-import { type GatewayBinding, insecurePage } from '@/lib/gateway-binding'
+import { insecurePage } from '@/lib/gateway-binding'
 import type { AgentInfo } from '@/lib/types'
 import { useCapability, useCommandName } from '@/store/hooks'
 
@@ -28,16 +30,16 @@ export function keyLoginFailure(err: unknown): string {
     }
     if (err.code === -32003) {
       if (err.message.includes('your account is shared')) return 'Cloudfield cannot save the key while your account is shared.'
-      if (err.message.includes('your default login is in use')) return 'Sessions are using your default Codex login. Try again once they release it.'
-      return 'The Codex login or gateway link may have changed. Reopen Sign in and check the current login before replacing it.'
+      if (err.message.includes('your default login is in use')) return loginInUse
+      return 'The Codex login may have changed. Check the current login before replacing it.'
     }
   }
-  return 'Could not confirm that Codex saved the key. Check your connection and Codex installation, then reopen Sign in.'
+  return 'Check your connection and Codex installation before trying again.'
 }
 
-export function CodexSignIn({ agent, bound, initial = 'device', onStart, onClose }: {
+export function CodexSignIn({ agent, missingLink, initial = 'device', onStart, onClose }: {
   agent: AgentInfo
-  bound: GatewayBinding
+  missingLink: boolean
   initial?: CodexMethod
   onStart: (key?: string) => void
   onClose: () => void
@@ -56,22 +58,23 @@ export function CodexSignIn({ agent, bound, initial = 'device', onStart, onClose
   const [method, setMethod] = useState(initial)
   const [confirmed, setConfirmed] = useState(false)
   const [invalid, setInvalid] = useState(false)
+  const [hasValue, setHasValue] = useState(false)
+  const kind = savedCodexKind(agent)
   const key = method === 'key'
   const supported = !key || !!agent.api_key_login
-  const blocked = key && (insecurePage() ? 'Open Cloudfield over HTTPS or on localhost to enter an API key.' : bound.error)
-  const available = supported && !blocked && (key ? caps.hasMethod('agent.login.api_key') : caps.hasWS('terminal'))
-  const pending = key && available && !bound.ready
-  const here = available && !pending
+  const blocked = key && (insecurePage() ? 'Open Cloudfield over HTTPS or on localhost to enter an API key.' : missingLink && 'Update Cloudfield and reload. This gateway reports no link_key.')
+  const here = supported && !blocked && (key ? caps.hasMethod('agent.login.api_key') : caps.hasWS('terminal'))
   const replace = agent.login_found === true
-  const ready = here && (!replace || confirmed)
+  const ready = here && (!key || hasValue) && (!replace || confirmed)
   return (
-    <form className="flex min-h-0 flex-col gap-3 max-md:flex-1" autoComplete="off" onSubmit={(event) => {
+    <form className="flex min-h-0 flex-col gap-3" autoComplete="off" onSubmit={(event) => {
       event.preventDefault()
       if (!ready) return
       if (!key) return onStart()
       const field = input.current!
       const value = field.value.trim()
       field.value = ''
+      setHasValue(false)
       if (!/^[!-~]{1,4096}$/.test(value)) {
         setInvalid(true)
         field.focus()
@@ -82,62 +85,70 @@ export function CodexSignIn({ agent, bound, initial = 'device', onStart, onClose
       <StepBody>
         <SignInChoices options={choices} value={method} onChange={(next) => {
           setMethod(next)
+          setHasValue(false)
           setInvalid(false)
           setConfirmed(false)
         }} />
-        <p className="text-ui-sm text-muted">
-          Cloudfield currently keeps one Codex login. Signing in replaces your default across workspaces. To keep both accounts, use a separate home or Cloudfield installation.
-        </p>
-        {key ? (
+        {key && here && (
           <>
-            <p id={id} className="text-ui-sm text-muted">
-              Your Standard, Enhanced and Background sessions use the saved key. Anyone with access to your home can read it. Cloudfield blocks saving while the account is shared or the login is in use.
-            </p>
-            {here && (
-              <div className="flex flex-col gap-1">
-                <Label htmlFor={`${id}-key`}>OpenAI API key</Label>
-                <Input
-                  ref={bindInput}
-                  className="[&::-ms-reveal]:hidden"
-                  id={`${id}-key`}
-                  type="password"
-                  autoComplete="new-password"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  aria-invalid={invalid}
-                  aria-describedby={id}
-                  required
-                  onChange={() => setInvalid(false)}
-                  onCopy={(event) => event.preventDefault()}
-                  onCut={(event) => event.preventDefault()}
-                  onDragStart={(event) => event.preventDefault()}
-                />
-                {invalid && <p role="alert" className="text-ui-sm text-state-failed">Enter one key of up to 4096 printable ASCII characters without spaces.</p>}
-              </div>
-            )}
+            <div className="flex flex-col gap-1">
+              <Label htmlFor={`${id}-key`}>OpenAI API key</Label>
+              <Input
+                ref={bindInput}
+                className="max-w-lg [&::-ms-reveal]:hidden"
+                id={`${id}-key`}
+                type="password"
+                placeholder="Paste your API key"
+                autoComplete="new-password"
+                autoCapitalize="none"
+                spellCheck={false}
+                aria-invalid={invalid}
+                aria-describedby={id}
+                required
+                onChange={(event) => { setHasValue(!!event.target.value.trim()); setInvalid(false) }}
+                onCopy={(event) => event.preventDefault()}
+                onCut={(event) => event.preventDefault()}
+                onDragStart={(event) => event.preventDefault()}
+              />
+              {invalid && <p role="alert" className="text-ui-sm text-state-failed">Enter one key of up to 4096 printable ASCII characters without spaces.</p>}
+              <p id={id} className="flex items-start gap-1.5 text-ui-sm text-text">
+                <Shield className="size-4 shrink-0 text-state-needs-you" />
+                Masked here. Anyone with access to your Cloudfield home can read the saved key.
+              </p>
+            </div>
             <p className="text-ui-sm text-muted">
-              The <Code>CODEX_API_KEY</Code> variable only works with Background <Code>codex exec</Code>. Background sessions using an adapter may ignore it.
+              Standard and Enhanced use the saved key. For Background <Code>codex exec</Code> sessions, <Code>CODEX_API_KEY</Code> overrides the saved key. Adapters may ignore the variable.
+              Verify access with a request using the saved login.
             </p>
           </>
-        ) : (
+        )}
+        {!key && (
           <p className="text-ui-sm text-muted">
             {here && <>Runs <Code>{agent.login_command ?? loginFor(agent)?.command}</Code> in a new Environment terminal tab. </>}
             {loginFor(agent)?.hint}
           </p>
         )}
         {!supported ? (
-          <Callout tone="needs-you">This server does not offer API key sign-in. Ask an administrator to update Cloudfield or choose ChatGPT device code.</Callout>
-        ) : pending ? (
-          <p role="status" className="text-ui-sm text-muted">Checking which server this gateway reaches…</p>
+          <Callout tone="needs-you">
+            <p className="flex items-start gap-2"><TriangleAlert className="size-4 shrink-0" />This server does not offer API key sign-in. Choose ChatGPT device code or ask an admin to update Cloudfield.</p>
+          </Callout>
         ) : !here ? (
           <p className="text-ui-sm text-muted">
             {blocked || 'This gateway cannot start this sign-in.'} On your computer, run <Code>{cli} agent login codex{key && ` --with-api-key${replace ? ' --replace' : ''}`}</Code>.
           </p>
-        ) : replace && (
-          <Label className="flex items-center gap-2 py-2">
-            <Checkbox checked={confirmed} onCheckedChange={(checked) => setConfirmed(checked === true)} />
-            Replace my existing Codex login
-          </Label>
+        ) : replace ? (
+          <div className="flex flex-col gap-1">
+            <p className="text-ui-sm text-muted">
+              This replaces your default Codex login{kind && <> ({kind})</>} across workspaces.
+              To keep both, use a separate home or Cloudfield installation.
+            </p>
+            <Label className="flex items-center gap-2 py-2">
+              <Checkbox checked={confirmed} onCheckedChange={(checked) => setConfirmed(checked === true)} />
+              Replace my existing Codex login
+            </Label>
+          </div>
+        ) : (
+          <p className="text-ui-sm text-muted">This becomes your default Codex login across workspaces.</p>
         )}
       </StepBody>
       <div className={dialogFooterClass}>

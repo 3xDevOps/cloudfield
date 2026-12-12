@@ -8835,16 +8835,20 @@ the launch dialog picks. The store holds only that, never anything typed, and
 is not persisted. Terminal sign-in needs the gateway's terminal socket
 (`useCanSignIn`). An uninstalled agent offers **Open Agents** for setup.
 The dialog is a portal over the page, so the signed-out
-band coming or going above the page never resizes its terminal. Below 768px the dialog is a full-height sheet whose
-actions stay at its bottom, above the keyboard, while the step's body
-scrolls; wider, it is 576px, and 768px on the Sign in step. A
+band coming or going above the page never resizes its terminal. Below
+768px the actions stay above the keyboard while the body scrolls.
+Codex uses a bottom sheet sized to its contents. Its terminal and other
+agents use the full height. On wider screens the dialog is up to 576px
+wide, or 768px for Codex and any terminal step. A
 `StepIndicator` (`ui/step-indicator.tsx`) shows Name, Sign in and Done for
 `add`, Sign in and Done otherwise, each step checked once done; a sign-in
 that added nothing crosses out the last step and names it "Not added".
 
 **Codex.** **Sign in**, **Sign in again** and **Switch account** offer
-two methods before anything runs. Cloudfield currently keeps one default
-Codex login across workspaces. Confirm **Replace my existing Codex login**
+two methods before anything runs. Cloudfield keeps one default Codex
+login across workspaces. When the server reports `saved_login_kind`,
+the Agents row and replacement prompt show **API key** or **ChatGPT
+sign-in**. Confirm **Replace my existing Codex login**
 to overwrite it, even if the old login has expired. To keep both, use a
 separate home or Cloudfield installation.
 
@@ -8860,19 +8864,25 @@ separate home or Cloudfield installation.
   private standard input and checks that Codex saved it. OpenAI checks it
   on use. Anyone with access to that home can read the key. Active shares
   or sessions using the login can block the save. The saved login works in
-  Standard, Enhanced and Background. The `CODEX_API_KEY` variable works
-  only with Background `codex exec`. An adapter may ignore it.
+  Standard, Enhanced and Background. In Background sessions running
+  `codex exec`, `CODEX_API_KEY` overrides the saved login. An adapter may
+  ignore that variable. Verify the saved key with a request that uses it.
 
 Only shipped Codex with `api_key_login` in `agent.list` offers key entry
-and **Switch account** beside **Run**. Switching checks `agent.login.check`
-on open and again before starting. Signed-out recovery skips that preflight
-so a session waiting for a device sign-in can resume. The server still
-checks key saves. The password field requires a secure context and a
-gateway that serves the method. For `cloudfield gui`, `useGatewayBinding`
-reads the opening link's `link_key` from `link.status` and sends it as
-`gateway_link`. Without it the field stays hidden. Submission, changing
-method or closing the dialog clears the field. Key errors show fixed
-messages so a response cannot echo any part of the key.
+and **Switch account** beside **Run**. The dialog reads `agent.list`
+on open and again on **Start device sign-in** or **Save API key**.
+A healthy existing login requires `agent.login.check` each time.
+A changed login requires a fresh choice. Signed-out recovery skips the
+session check so a waiting session can resume. The server checks key saves.
+
+The masked field requires a secure context and a gateway that serves
+`agent.login.api_key`. **Save API key** stays disabled until the field has
+a value and any replacement is confirmed. For `cloudfield gui` the dialog
+matches the displayed member and link against `server.info` and
+`link.status` before entry and submission. It sends the opening
+`link_key` as `gateway_link`. A changed server requires a reload and a
+new sign-in. Submission, changing methods and closing clear the field.
+Key errors use fixed messages.
 
 Where a gateway cannot start the selected method, run
 `cloudfield agent login codex` on your computer for ChatGPT. On a server
@@ -9034,7 +9044,7 @@ For a default login through the terminal, the agent's
 chosen, runs in a fresh Environment terminal tab
 (`login-<agent>-<6 characters>`) as `<command>; exit`, so nothing typed
 after the agent exits reaches a shell. The description above names the
-command. Opened with `switching`, it first calls `agent.login.check`:
+command before start. For Claude Code, opening with `switching` first calls `agent.login.check`:
 "Checking the sessions on your default login…", then the refusal verbatim
 with **Retry** and **Cancel**, or the choice. Only Claude Code accepts
 method not found from an older server. **Start sign-in** checks again, showing a refusal the same
@@ -9116,7 +9126,9 @@ else `default_mode`.
 **Install and log in** calls `agent.install` with `enhanced` set when Enhanced
 is chosen and shows the answer: the log tail in an **Install output**
 disclosure, open when `error` is set, and **Install failed** with the error.
-Once Codex is installed, **ChatGPT device code** and **OpenAI API key**
+While **Install** or **Done** is filled, the phone’s **New** tab stays plain.
+Once Codex is installed, **Codex sign-in** replaces the step heading.
+**ChatGPT device code** and **OpenAI API key**
 open the same sign-in sheet with the chosen method selected. Setup mounts
 the sheet locally so it also works in onboarding without `AppShell`.
 Closing it refreshes **Check**. A gateway without a terminal can still

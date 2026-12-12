@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { codexCheckFailure, sameCodexLogin, serverChanged, useCodexLogin } from '@/components/agents/codex-login'
 import { CodexSignIn, type CodexMethod, keyLoginFailure } from '@/components/agents/codex-sign-in'
 import { label, loginFor } from '@/components/agents/agent-copy'
 import { AddedSwitches, loginAgent, useAgentLogins } from '@/components/agents/agent-logins'
@@ -9,8 +10,7 @@ import { Callout } from '@/components/ui/callout'
 import { ServerText } from '@/components/ui/server-text'
 import { DialogDescription, DialogHeader, DialogTitle, dialogFooterClass } from '@/components/ui/dialog'
 import { StepIndicator } from '@/components/ui/step-indicator'
-import { type Api, ApiError, codeMethodNotFound } from '@/lib/api'
-import { useGatewayBinding } from '@/lib/gateway-binding'
+import { type Api, ApiError, codeInvalidState, codeMethodNotFound } from '@/lib/api'
 import { message } from '@/lib/format'
 import type { AgentInfo, AgentLogin } from '@/lib/types'
 import { useAgentList } from '@/routes/agents/use-agents'
@@ -55,14 +55,18 @@ function kindMismatch(chosen: SignInKind, kind: AgentLogin['kind']): string | nu
 export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: {
   target: SignInTarget
   client: Api
-  setup?: { agent: AgentInfo; method: CodexMethod }
+  setup?: CodexMethod
   onClose?: () => void
 }) {
-  const { agents, error, reload } = useAgentList(client)
-  const agent = setup?.agent ?? agents?.find((item) => item.name === target.agent)
+  const isCodex = target.agent === 'codex'
+  const { agents, error, reload } = useAgentList(isCodex ? null : client)
+  const { read, stillHere, changed, invalidate, link, local } = useCodexLogin(client, isCodex)
+  const [current, setCurrent] = useState<AgentInfo>()
+  const [method, setMethod] = useState(setup)
+  const agent = isCodex ? current : agents?.find((item) => item.name === target.agent)
   const loginInfo = agent && loginFor(agent)
   const codex = agent?.source === 'shipped' && agent.name === 'codex'
-  const bound = useGatewayBinding(client, target.agent === 'codex' && 'API key')
+  const switching = codex ? !!agent.login_found && !agent.login_problem : target.switching
   const [saving, setSaving] = useState(false)
   const [previousLogin, setPreviousLogin] = useState(false)
   const claude = target.agent === loginAgent
@@ -85,7 +89,7 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
   // Cancel is offered from the attach on: the command is typed at the attach, so a Ctrl-C before it would be lost.
   const [attached, setAttached] = useState(false)
   const input = useRef<SignInInput | null>(null)
-  const name = agent ? label(agent) : target.agent
+  const name = agent ? label(agent) : isCodex ? 'Codex' : target.agent
   const [chosen, setChosen] = useState<SignInKind | null>(null)
   // The command Start ran, so nothing read afterwards changes what the terminal types or the heading names.
   const [startedCommand, setStartedCommand] = useState<string | null>(null)
@@ -99,49 +103,69 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
   // A switch's default login as listed at Start: a sign-in that failed, or signed in to the same account, reads back the same.
   const [before, setBefore] = useState<AgentLogin | undefined>()
   // Switching waits for agent.login.check: 'checking', null once it answers, else its refusal verbatim. An older server has no check.
-  const [check, setCheck] = useState<string | null>(target.switching ? 'checking' : null)
+  const [check, setCheck] = useState<string | null>(isCodex || target.switching ? 'checking' : null)
   const mounted = useRef(false)
   useLayoutEffect(() => {
     mounted.current = true
     return () => { mounted.current = false }
   }, [])
-  // Recheck at Start. A switch cancelled while the check runs must never submit its key.
-  const runCheck = useCallback((onPass?: () => void) => {
+  const runCheck = useCallback(async (onPass?: () => void, displayed?: AgentInfo) => {
     setCheck('checking')
     const same = sameIdentity()
-    client.agentLoginCheck(target.agent).then(
-      () => {
-        if (!mounted.current || !same()) return
+    const active = () => mounted.current && same() && stillHere()
+    try {
+      if (isCodex) {
+        const list = await read(true)
+        if (!active() || !list) return
+        const fresh = list.find((item) => item.name === 'codex')
+        if (!fresh || (displayed && fresh.source !== 'shipped')) {
+          setCheck('Codex is no longer available. Reload Cloudfield to check your agents.')
+          return
+        }
+        setCurrent(fresh)
         setCheck(null)
-        onPass?.()
-      },
-      (err: unknown) => {
-        if (!mounted.current || !same()) return
-        const passed = target.agent === loginAgent && err instanceof ApiError && err.code === codeMethodNotFound
-        setCheck(passed ? null : message(err))
-        if (passed) onPass?.()
-      },
-    )
-  }, [client, target.agent])
+        if (displayed && sameCodexLogin(displayed, fresh)) onPass?.()
+        return
+      }
+      await client.agentLoginCheck(target.agent)
+    } catch (err) {
+      if (!active()) return
+      const legacy = target.agent === loginAgent && err instanceof ApiError && err.code === codeMethodNotFound
+      if (!legacy) {
+        setCheck(isCodex ? codexCheckFailure(err) : message(err))
+        return
+      }
+    }
+    if (!active()) return
+    setCheck(null)
+    onPass?.()
+  }, [client, target.agent, isCodex, read, stillHere])
   useEffect(() => {
-    if (target.switching) runCheck()
-  }, [target.switching, runCheck])
+    if (isCodex || target.switching) void runCheck()
+  }, [isCodex, target.switching, runCheck])
 
   useEffect(() => {
     if (!exited) return
     let live = true
     const at = useStore.getState().identityKey
-    client.agentList().then(
+    const unconfirmed = 'Cloudfield could not confirm the saved login. Check Codex before trying again.'
+    const result = isCodex ? read() : client.agentList()
+    result.then(
       (list) => {
+        if (!live || !list || !stillHere() || useStore.getState().identityKey !== at) return
+        const found = list.find((item) => item.name === target.agent)
+        if (saving && (!found?.login_found || found.login_problem || found.source !== 'shipped' || found.saved_login_kind === 'ChatGPT sign-in')) {
+          setEnded({ error: unconfirmed })
+          return
+        }
         useStore.getState().setAgentList(at, list)
-        const read = list.find((item) => item.name === target.agent)
-        if (live) setEnded(read ? { agent: read } : { error: `agent.list no longer lists ${target.agent}` })
+        setEnded(found ? { agent: found } : { error: `agent.list no longer lists ${target.agent}` })
       },
-      (err: unknown) => live && setEnded({ error: message(err) }),
+      (err: unknown) => live && setEnded({ error: saving ? unconfirmed : message(err) }),
     )
     if (loginsOn) readLogins()
     return () => { live = false }
-  }, [client, exited, target.agent, loginsOn, readLogins])
+  }, [client, exited, target.agent, loginsOn, readLogins, isCodex, read, stillHere, saving])
   useEffect(() => {
     if (!cancelling || exited) return
     const timer = setTimeout(() => input.current?.send('\x15exit\r'), exitAfterMs)
@@ -159,18 +183,28 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
     setAttached(false)
     setEnded(null)
     setAttempt((n) => n + 1)
-    if (target.switching) runCheck()
+    if (isCodex || target.switching) void runCheck()
   }
   const header = (
     <DialogHeader>
-      <DialogTitle>{target.switching ? `Switch ${name} account` : <>Sign in to {name}{target.mode === 'again' && ' again'}</>}</DialogTitle>
-      {command && !ended && agent?.installed !== false && (!codex || startedCommand) && (
+      <DialogTitle>{switching ? `Switch ${name} account` : <>Sign in to {name}{target.mode === 'again' && ' again'}</>}</DialogTitle>
+      {command && !ended && agent?.installed !== false && !codex && (
         <DialogDescription>
           Runs <span className="font-code">{command}</span> in a new tab of your Environment terminal. The login it saves is your default login, in your home.
         </DialogDescription>
       )}
     </DialogHeader>
   )
+
+  if (changed) {
+    return (
+      <>
+        {header}
+        <Callout tone="needs-you" role="alert">{serverChanged}</Callout>
+        <div className={dialogFooterClass}><Button variant="secondary" onClick={onClose}>Close</Button></div>
+      </>
+    )
+  }
 
   if (agent?.installed === false) {
     return (
@@ -193,7 +227,7 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
     )
   }
 
-  if (agents && !agent?.login_command && !codex) {
+  if ((isCodex ? current : agents) && !agent?.login_command && !codex) {
     return (
       <>
         {header}
@@ -207,7 +241,6 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
     const read = 'agent' in ended ? ended.agent : null
     const failure = 'error' in ended ? ended.error
       : read!.login_problem ? `${name} is still signed out: ${read!.login_problem}`
-        : saving && !read!.login_found ? 'The server saved the key, but agent.list could not confirm a login.'
         : read!.login_found === false || (codex && !read!.login_found) ? `${command} ended, but no login was found in your home` : null
     const login = loginsOn && loginsRead === 'read' ? logins.logins?.find((item) => item.id === 'default') : undefined
     const uncertain = codex && previousLogin && !saving
@@ -220,7 +253,15 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
         {header}
         <StepIndicator steps={failure ? [steps[0]!, saving ? 'Save unconfirmed' : 'Not signed in'] : steps} current={1} failed={!!failure} />
         {failure ? (
-          <NothingAdded text={failure} onClose={onClose} onAgain={again} />
+          saving ? (
+            <>
+              <StepBody><Callout tone="failed" role="alert" title="API key save unconfirmed">{failure}</Callout></StepBody>
+              <div className={dialogFooterClass}>
+                <Button variant="secondary" onClick={onClose}>Close</Button>
+                <Button onClick={again}>Start again</Button>
+              </div>
+            </>
+          ) : <NothingAdded text={failure} onClose={onClose} onAgain={again} />
         ) : (
           <>
             <StepBody>
@@ -263,10 +304,10 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
         <StepIndicator steps={steps} current={0} />
         <StepBody>
           {check === 'checking'
-            ? <p role="status" className="text-ui-sm text-muted">Checking the sessions on your default login…</p>
+            ? <p role="status" className="text-ui-sm text-muted">{isCodex ? 'Checking your Codex login…' : 'Checking the sessions on your default login…'}</p>
             : (
                 <Callout tone="failed" role="alert" actions={<Button size="sm" variant="secondary" onClick={() => runCheck()}>Retry</Button>}>
-                  <span className="font-code"><ServerText text={check} /></span>
+                  {isCodex ? check : <span className="font-code"><ServerText text={check} /></span>}
                 </Callout>
               )}
         </StepBody>
@@ -286,21 +327,24 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
       <>
         {header}
         <StepIndicator steps={steps} current={0} />
-        <CodexSignIn key={String(agent.login_found)} agent={agent} bound={bound} initial={setup?.method} onClose={onClose} onStart={(key) => {
-          const start = () => {
+        <CodexSignIn agent={agent} missingLink={local && !link} initial={method} onClose={onClose} onStart={(key) => {
+          setMethod(key ? 'key' : 'device')
+          void runCheck(() => {
             if (!key) {
               setPreviousLogin(!!agent.login_found || target.mode === 'again')
               setStartedCommand(agent.login_command ?? loginInfo!.command)
               return
             }
             setSaving(true)
-            client.agentLoginApiKey(key, agent.login_found === true, bound.params.gateway_link).then(
-              () => setExited(true),
-              (err: unknown) => setEnded({ error: keyLoginFailure(err) }),
+            client.agentLoginApiKey(key, agent.login_found === true, link).then(
+              () => { if (mounted.current && stillHere()) setExited(true) },
+              (err: unknown) => {
+                if (!mounted.current || !stillHere()) return
+                if (err instanceof ApiError && err.code === codeInvalidState) invalidate()
+                else setEnded({ error: keyLoginFailure(err) })
+              },
             )
-          }
-          if (target.switching) runCheck(start)
-          else start()
+          }, agent)
         }} />
       </>
     )

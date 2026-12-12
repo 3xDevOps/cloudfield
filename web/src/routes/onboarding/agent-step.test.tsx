@@ -1,6 +1,7 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
-import type { Api } from '@/lib/api'
+import { ApiError, type Api } from '@/lib/api'
+import { StubSocket } from '@/test/stub-socket'
 import { configPrompt } from '@/lib/config-prompt'
 import type { GatewayCapabilities } from '@/lib/types'
 import { OnboardingRoute } from '@/routes/onboarding'
@@ -120,11 +121,61 @@ describe('the agent the step set up', () => {
     expect(useStore.getState().launchDefaults.claude?.mode).toBe('tui')
   })
 
-  it('saves the Codex key through the opening local link and finishes without the app shell or a terminal', async () => {
-    const codex = agentInfo({ name: 'codex', display_name: 'Codex', login_found: false, api_key_login: true, login_command: 'codex login --device-auth' })
+  const codex = agentInfo({ name: 'codex', display_name: 'Codex', login_found: false, api_key_login: true, login_command: 'codex login --device-auth' })
+  const link = { server_configured: true, linked: true, addr: 'host', user: 'alice', repo: '', link_key: 'link-a' }
+
+  it('blocks key entry from setup after a local relink', async () => {
+    useStore.setState({ linkStatus: link })
     const client = fakeApi({
       agentList: vi.fn(async () => [codex]),
-      localLinkStatus: vi.fn(async () => ({ server_configured: true, linked: true, addr: 'host', user: 'alice', repo: '', link_key: 'link-a' })),
+      localLinkStatus: vi.fn(async () => ({ ...link, link_key: 'link-b' })),
+    })
+    renderStep(client)
+    fireEvent.click(await screen.findByRole('button', { name: 'Log in Codex' }))
+    fireEvent.click(screen.getByRole('button', { name: 'OpenAI API key' }))
+    await waitFor(() => expect(client.localLinkStatus).toHaveBeenCalled())
+    expect(document.querySelector('input[type=password]')).toBeNull()
+    expect((await screen.findByRole('alert')).textContent).toMatch(/server changed.*reload/i)
+    expect(client.agentLoginApiKey).not.toHaveBeenCalled()
+    vi.mocked(client.agentList).mockResolvedValue([{ ...codex, login_found: true }])
+    fireEvent.click(screen.getByText('Close', { selector: 'button' }))
+    expect((await screen.findByRole('alert')).textContent).toMatch(/server changed.*reload/i)
+    expect(screen.queryByText('Login found')).toBeNull()
+  })
+
+  it('checks a device login finished after Close before replacing it from the same setup', async () => {
+    StubSocket.install()
+    useStore.setState({ linkStatus: link })
+    const client = fakeApi({
+      agentList: vi.fn(async () => [codex]),
+      localLinkStatus: vi.fn(async () => link),
+      agentLoginCheck: vi.fn().mockResolvedValueOnce({}).mockRejectedValueOnce(new ApiError(409, 'your default login is in use', -32003)),
+    })
+    renderStep(client)
+    fireEvent.click(await screen.findByRole('button', { name: 'Log in Codex' }))
+    const device = screen.getByRole('button', { name: 'ChatGPT device code' })
+    fireEvent.click(device)
+    fireEvent.click(await screen.findByRole('button', { name: 'Start device sign-in' }))
+    await waitFor(() => expect(StubSocket.opened).toHaveLength(1))
+    fireEvent.click(screen.getByText('Close', { selector: 'button' }))
+    await screen.findByText('No login found')
+    vi.mocked(client.agentList).mockResolvedValue([{ ...codex, login_found: true }])
+    fireEvent.click(device)
+    const dialog = within(await screen.findByRole('dialog'))
+    const start = await dialog.findByRole('button', { name: 'Start device sign-in' })
+    expect(start).toHaveProperty('disabled', true)
+    fireEvent.click(dialog.getByRole('checkbox', { name: 'Replace my existing Codex login' }))
+    fireEvent.click(start)
+    expect((await dialog.findByRole('alert')).textContent).toMatch(/sessions are using|in use/i)
+    expect(client.agentLoginCheck).toHaveBeenCalledTimes(2)
+    expect(StubSocket.opened).toHaveLength(1)
+  })
+
+  it('saves the Codex key through the opening local link and finishes without the app shell or a terminal', async () => {
+    useStore.setState({ linkStatus: link })
+    const client = fakeApi({
+      agentList: vi.fn(async () => [codex]),
+      localLinkStatus: vi.fn(async () => link),
     })
     renderStep(client, { ...localCaps, ws: [] })
     fireEvent.click(await screen.findByRole('button', { name: 'Log in Codex' }))
@@ -132,7 +183,7 @@ describe('the agent the step set up', () => {
     fireEvent.click(screen.getByRole('button', { name: 'OpenAI API key' }))
     const input = await screen.findByLabelText('OpenAI API key', { selector: 'input' })
     fireEvent.change(input, { target: { value: 'fabricated' } })
-    vi.mocked(client.agentList).mockResolvedValue([{ ...codex, login_found: true }])
+    vi.mocked(client.agentList).mockResolvedValueOnce([codex]).mockResolvedValue([{ ...codex, login_found: true }])
     fireEvent.click(screen.getByRole('button', { name: 'Save API key' }))
     expect(await screen.findByText('API key saved')).toBeDefined()
     expect(client.agentLoginApiKey).toHaveBeenCalledExactlyOnceWith('fabricated', false, 'link-a')

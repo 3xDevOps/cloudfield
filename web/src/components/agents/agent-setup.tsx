@@ -1,6 +1,7 @@
 import { type ReactNode, useRef, useState } from 'react'
 import { enhancedSupported, label, loginFor, ready, setupMode, signedOutState } from '@/components/agents/agent-copy'
 import { ModeComparison, type SetupMode } from '@/components/agents/mode-comparison'
+import { codexCheckFailure, serverChanged, useCodexLogin } from '@/components/agents/codex-login'
 import type { CodexMethod } from '@/components/agents/codex-sign-in'
 import { DefaultSignIn } from '@/components/agents/sign-in-default'
 import { SignInSheet } from '@/components/agents/sign-in-dialog'
@@ -20,7 +21,7 @@ import type { AgentInfo, AgentInstallResult } from '@/lib/types'
 import { TerminalDock } from '@/routes/environment/terminal-dock'
 import { useStore } from '@/store'
 import { rememberChoice } from '@/store/launch-defaults'
-import { useCapability, useCommandName } from '@/store/hooks'
+import { useCapability, useCommandName, useHeaderPrimary } from '@/store/hooks'
 
 function SetupStep({ number, title, children }: { number: number; title: string; children: ReactNode }) {
   return (
@@ -59,10 +60,10 @@ function CodexSetup({ agent, client, check }: { agent: AgentInfo; client: Api; c
   }
   return (
     <div className="flex flex-col gap-2">
-      <p className="text-ui font-medium text-text">{switching ? 'Switch account' : 'Sign in to Codex'}</p>
       <p className="text-ui-sm text-muted">
-        Use your ChatGPT plan or pay separately for API usage. Signing in replaces your default Codex login.
-        {(!device || !key) && ' To keep both accounts, use a separate home or Cloudfield installation.'}
+        Use your ChatGPT plan or pay separately for API usage.
+        {agent.login_found && ' Signing in replaces your default Codex login.'}
+        {agent.login_found && (!device || !key) && ' To keep both accounts, use a separate home or Cloudfield installation.'}
       </p>
       <div className="flex flex-wrap gap-2 empty:hidden">
         {device && <Button variant="secondary" onClick={() => setMethod('device')}><MonitorSmartphone />ChatGPT device code</Button>}
@@ -77,10 +78,10 @@ function CodexSetup({ agent, client, check }: { agent: AgentInfo; client: Api; c
         <p className="text-ui-sm text-muted">For an OpenAI API key, run <Code>{cli} agent login codex --with-api-key{agent.login_found && ' --replace'}</Code> on your computer.</p>
       )}
       {method && (
-        <SignInSheet onClose={close}>
+        <SignInSheet codex onClose={close}>
           <DefaultSignIn
             client={client}
-            setup={{ agent, method }}
+            setup={method}
             target={{ agent: 'codex', mode: agent.login_problem || switching ? 'again' : 'first', switching }}
             onClose={close}
           />
@@ -125,7 +126,9 @@ export function AgentSetup({
   const login = loginFor(agent)
   const loginCommand = signInCommand(agent, kind) ?? login?.command
   const showLogin = !!login && agent.installed && (canInstall || !needsInstall)
-  const codex = shipped && agent.name === 'codex' && agent.installed
+  const isCodex = shipped && agent.name === 'codex'
+  const codex = isCodex && agent.installed
+  const { read, changed } = useCodexLogin(client, isCodex)
   const typedInstall = enhanced ? agent.enhanced_install_script ?? agent.install_script : agent.install_script
   const setupCommand = showLogin ? loginCommand : typedInstall
 
@@ -133,12 +136,14 @@ export function AgentSetup({
     setChecking(true)
     setError(null)
     try {
-      const listed = (await client.agentList()).find((item) => item.name === agent.name)
+      const list = isCodex ? await read() : await client.agentList()
+      if (!list) return
+      const listed = list.find((item) => item.name === agent.name)
       if (!listed) throw new Error(`agent.list no longer lists ${agent.name}`)
       setAgent(listed)
       setChecked(true)
     } catch (err) {
-      setError(message(err))
+      setError(isCodex ? codexCheckFailure(err) : message(err))
     } finally {
       setChecking(false)
     }
@@ -167,6 +172,10 @@ export function AgentSetup({
   }
 
   const installed = agent.installed === true && (!enhanced || agent.enhanced_installed === true)
+  const done = checked && installed && ready(agent)
+  useHeaderPrimary(!changed && ((canInstall && needsInstall) || done))
+
+  if (changed) return <Callout tone="needs-you" role="alert">{serverChanged}</Callout>
 
   return (
     <section aria-label={`Set up ${name}`} className="flex min-w-0 flex-col gap-6">
@@ -184,7 +193,7 @@ export function AgentSetup({
         </SetupStep>
       )}
 
-      <SetupStep number={first} title={canInstall ? 'Install and log in' : 'Install and log in in your environment'}>
+      <SetupStep number={first} title={codex ? 'Codex sign-in' : canInstall ? 'Install and log in' : 'Install and log in in your environment'}>
         {canInstall ? (
           <>
             <p className="text-ui text-text">
@@ -275,7 +284,7 @@ export function AgentSetup({
         )}
         {error && <Callout tone="failed" role="alert">{error}</Callout>}
         <div className="flex flex-wrap items-center gap-2">
-          {checked && installed && ready(agent) ? (
+          {done ? (
             <Button onClick={finish}>Done</Button>
           ) : (
             <Button variant="secondary" disabled={checking} onClick={() => void check()}>

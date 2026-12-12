@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useRef } from 'react'
 import { enhancedSupported, label, ready, signedOutState, supportWords } from '@/components/agents/agent-copy'
+import { savedCodexKind } from '@/components/agents/codex-login'
 import { Ellipsis } from '@/components/icons'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Button } from '@/components/ui/button'
@@ -17,8 +18,10 @@ function addedLoginFound(logins: AgentLogin[] | undefined): boolean {
 function facts(agent: AgentInfo, logins: AgentLogin[] | undefined): string {
   if (agent.installed !== true) return 'Not installed'
   if (logins && logins.length > 1) return agent.login_problem ? `Installed · ${logins.length} logins · default login ${signedOutState(agent).toLowerCase()}` : `Installed · ${logins.length} logins`
-  if (agent.login_problem) return signedOutState(agent)
+  const kind = savedCodexKind(agent)
+  if (agent.login_problem) return kind ? `${signedOutState(agent)} · ${kind}` : signedOutState(agent)
   if (agent.login_found === undefined) return 'Installed'
+  if (kind) return `Installed · Login found · ${kind}`
   return agent.login_found ? 'Installed · Login found' : 'Installed · No login found'
 }
 
