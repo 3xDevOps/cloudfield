@@ -548,6 +548,9 @@ func TestMailArrivingAsAnInboxWaitEndsWakesTheSession(t *testing.T) {
 				t.Fatal(err)
 			}
 			h.svc.wakeEnhanced(b)
+			if n := waker.count(); n != 0 {
+				t.Fatalf("mail was announced while the inbox wait could still take it: %d wakes", n)
+			}
 			close(gate.resume)
 			if n := <-taken; n != 0 {
 				t.Fatalf("the inbox wait took %d messages, want 0", n)
