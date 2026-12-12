@@ -16,6 +16,22 @@ const SideQuestionFail = "fail"
 // that ends meanwhile cancels it.
 const sideQuestionThinks = 20 * time.Millisecond
 
+// ServeOMPSideQuestion plays the btw command of omp --mode=rpc.
+func ServeOMPSideQuestion(in io.Reader, out io.Writer) {
+	var req struct{ Type, ID, Question string }
+	var prompt struct{ Question string }
+	if json.NewDecoder(in).Decode(&req) != nil || req.Type != "btw" || json.Unmarshal([]byte(req.Question), &prompt) != nil {
+		return
+	}
+	enc := json.NewEncoder(out)
+	_ = enc.Encode(map[string]any{"id": req.ID, "type": "response", "command": "btw", "success": true})
+	record := map[string]string{"status": "complete", "answer": "Side answer: " + prompt.Question}
+	if prompt.Question == SideQuestionFail {
+		record = map[string]string{"status": "error", "error": "acpmock: the side question failed as asked"}
+	}
+	_ = enc.Encode(map[string]any{"type": "btw_record", "record": record})
+}
+
 // ServeSideQuestions plays Claude Code's stream-json control protocol
 // (claude -p --input-format stream-json) on in and out as far as side
 // questions go: it answers initialize, each side_question with "Side

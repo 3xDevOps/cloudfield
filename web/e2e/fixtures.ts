@@ -80,11 +80,12 @@ export interface Aether {
    * Installs acpmock as `claude`'s Enhanced adapter (`claude-agent-acp`)
    * and as `claude`, so a `claude` Enhanced run gets the shipped profile's
    * background-task tracking and side questions. Adds the words `hold in
-   * background` and `release background`. As `claude` it answers a side
-   * question with `Side answer: <question>`, fails the question `fail`, and
-   * exits at once for anything else.
+   * background` and `release background`. With `--cli` the adapter answers
+   * a side question with `Side answer: <question>` and fails `fail`.
    */
   installClaudeACPMock: (memberID: string) => void
+  /** Installs acpmock as both the Enhanced agent and RPC-mode `omp`. */
+  installOMPACPMock: (memberID: string) => void
 }
 
 let acpMock: string | undefined
@@ -259,6 +260,11 @@ export const test = base.extend<{ aether: Aether; serverOptions: ServerOptions }
         mkdirSync(bin, { recursive: true })
         copyFileSync(buildACPMock(), path.join(bin, 'claude'))
         copyFileSync(buildACPMock(), path.join(bin, 'claude-agent-acp'))
+      },
+      installOMPACPMock: (memberID) => {
+        const bin = path.join(server.memberHome(memberID), '.local', 'bin')
+        mkdirSync(bin, { recursive: true })
+        copyFileSync(buildACPMock(), path.join(bin, 'omp'))
       },
       giveCodexLogin: (memberID) => {
         const dir = path.join(server.memberHome(memberID), '.codex')

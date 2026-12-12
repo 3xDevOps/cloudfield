@@ -15,8 +15,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
-// sideRuntime runs serve as each exec of claude, the CLI that answers side
-// questions, and every other exec as acpRuntime does.
+// sideRuntime runs serve for side questions and acpRuntime for the main agent.
 type sideRuntime struct {
 	*acpRuntime
 	mu    sync.Mutex
@@ -35,7 +34,7 @@ func (e *sideExec) Attachment() runtime.Attachment { return e }
 func (e *sideExec) Stderr() io.Reader              { return e.stderr }
 
 func (r *sideRuntime) StartExecPipe(ctx context.Context, id runtime.ID, spec runtime.ExecSpec) (runtime.ManagedExec, error) {
-	if spec.Argv[0] != "claude" {
+	if !strings.HasPrefix(spec.CreationKey, "side-") {
 		return r.acpRuntime.StartExecPipe(ctx, id, spec)
 	}
 	cliIn, hostOut := io.Pipe()
@@ -145,7 +144,7 @@ func TestAskSideQuestion(t *testing.T) {
 	}
 	side.mu.Lock()
 	defer side.mu.Unlock()
-	if want := []string{"claude", "-p", "--resume", stored.HarnessSessionID}; !slices.Equal(side.specs[0].Argv[:4], want) ||
+	if want := "claude-agent-acp --cli -p --resume " + stored.HarnessSessionID; !strings.Contains(strings.Join(side.specs[0].Argv, " "), want) ||
 		side.specs[0].WorkingDir != "/workspace" || !slices.Contains(side.specs[0].Env, enhancedExecEnv[0]) {
 		t.Fatalf("exec = %+v, want %v... in the checkout with the Enhanced environment", side.specs[0], want)
 	}

@@ -37,7 +37,7 @@ What each agent can do:
 | `copilot` | none | hooks and typed idle wake | built in | no | no | no | no | Enhanced |
 | `cursor` | none | hooks you install and typed idle wake | built in | no | no | no | no | Enhanced |
 | `gemini` | none | hooks you install and typed idle wake | built in | no | no | no | no | Enhanced |
-| `omp` | turn start and end | hooks and idle wake | built in | yes | no | no | no | Enhanced |
+| `omp` | turn start and end | hooks and idle wake | built in | yes | no | no | yes | Enhanced |
 | `opencode` | turn start and end | hooks and idle wake | built in | no | no | no | no | Enhanced |
 | `pi` | turn start and end | hooks and idle wake | adapter | no | no | no | no | Standard |
 

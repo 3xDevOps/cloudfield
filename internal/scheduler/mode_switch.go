@@ -36,6 +36,8 @@ var ErrSwitching = errors.New("scheduler: the session is switching between Stand
 // Standard to count: a CLI that cannot resume the session exits at once.
 const tuiSettle = 3 * time.Second
 
+const switchedFromStandard = "Switched from Standard"
+
 func modeName(mode domain.LaunchMode) string {
 	if mode == domain.LaunchACP {
 		return "Enhanced"
@@ -264,7 +266,7 @@ func (m modeSwitch) toEnhanced(ctx context.Context) error {
 	if err := m.s.swapChild(ctx, m.cid, nonce, 0); err != nil {
 		return errors.Join(fmt.Errorf("stop the agent's terminal: %w", err), m.restoreStandard(ctx))
 	}
-	m.s.acp.switchNotice(m.entry.runID, "info", "Switched from Standard",
+	m.s.acp.switchNotice(m.entry.runID, "info", switchedFromStandard,
 		"Turns the agent took in its terminal are not shown here.")
 	if err := m.s.acp.openRestored(ctx, m.entry, openSwitch); err != nil {
 		m.s.acp.switchNotice(m.entry.runID, "error", "Switch to Enhanced failed", err.Error())

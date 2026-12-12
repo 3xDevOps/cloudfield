@@ -233,6 +233,58 @@ mkdir -p "$dir" && printf '{"version":"%s"}' "${last##*@}" > "$dir/package.json"
 	}
 }
 
+func TestOMPSideQuestionRequiresToolFreeRPC(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("agents run in Linux sandboxes")
+	}
+	p, _ := Lookup("omp")
+	bin := t.TempDir()
+	stub := `#!/bin/sh
+if [ "$1" = --version ]; then echo "omp/$VERSION"; exit; fi
+case " $* " in *" --mode=rpc --no-session --no-tools "*) echo started;; esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "omp"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range []string{"18.20.3", "19.1.9", "unknown", "19.2.0", "19.5.1"} {
+		argv := p.SideQuestionCommand("s1", "", "")
+		cmd := exec.CommandContext(t.Context(), argv[0], argv[1:]...)
+		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "VERSION=" + version}
+		out, err := cmd.CombinedOutput()
+		if version == "19.2.0" || version == "19.5.1" {
+			if err != nil || string(out) != "started\n" {
+				t.Errorf("omp %s: %s, %v", version, out, err)
+			}
+		} else if err == nil || !strings.Contains(string(out), "omp update") {
+			t.Errorf("omp %s: %s, %v; wanted refusal before starting RPC", version, out, err)
+		}
+	}
+}
+
+func TestSideQuestionUsesTheEnhancedClaudeCLI(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("adapters run in Linux containers")
+	}
+	profile, _ := Lookup("claude")
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "claude-agent-acp"), []byte("#!/bin/sh\necho \"${CLAUDE_CODE_EXECUTABLE:-bundled} $*\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ version, want string }{{"", "bundled"}, {"1.0.0", "bundled"}, {"99.0.0", filepath.Join(bin, "claude")}} {
+		if c.version != "" {
+			if err := os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\necho '"+c.version+" (Claude Code)'\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cmd := exec.CommandContext(t.Context(), "/usr/bin/env", profile.SideQuestionCommand("s1", "opus", "low")...)
+		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
+		out, err := cmd.CombinedOutput()
+		if want := c.want + ` --cli -p --resume s1 --no-session-persistence --input-format stream-json --output-format stream-json --verbose --settings {"disableAllHooks":true} --strict-mcp-config --model opus --effort low`; err != nil || strings.TrimSpace(string(out)) != want {
+			t.Fatalf("with native version %q: %s, %v; want %s", c.version, out, err, want)
+		}
+	}
+}
+
 // An Enhanced Claude Code or Codex session runs the CLI on PATH, which Aether
 // updates, rather than the one the pinned adapter installs, unless that CLI is
 // older than the adapter's. A version the server read from the home decides

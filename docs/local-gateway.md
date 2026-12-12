@@ -1561,15 +1561,21 @@ that was deleted answers without its text and attachments.
 
 #### Side questions
 
-`run.side.ask` asks the agent of an Enhanced Claude Code session a side
-question, as Claude Code's `/btw` does: the agent answers from its
-conversation while it works, and neither the question nor the answer enters
-that conversation. The server starts
-`claude -p --resume <session> --no-session-persistence --input-format stream-json --output-format stream-json --verbose --settings '{"disableAllHooks":true}' --strict-mcp-config`,
-with the session's model and effort, in the session's sandbox, sends it the
-question and, of the session's newest 20 answered side questions, those
-asked about the same conversation, and stops it once it answered. It runs
-no hook and starts no MCP server. A sleeping session wakes for it.
+`run.side.ask` asks an Enhanced Claude Code or oh-my-pi session a side
+question while the agent works. Neither the question nor the answer enters
+its conversation. The server starts a second CLI in the session's sandbox
+with its model and effort, sends the question and, of the newest 20 answered
+side questions, those about the same conversation, and stops the CLI after
+it answers. A sleeping session wakes for it.
+
+- Claude Code: `claude-agent-acp --cli -p --resume <session> --no-session-persistence --input-format stream-json --output-format stream-json --verbose --settings '{"disableAllHooks":true}' --strict-mcp-config`
+  uses the [Enhanced CLI selection](harnesses.md#enhanced-adapters), including
+  the adapter's copy when `claude` is missing or older. It runs no hook and
+  starts no MCP server.
+- oh-my-pi: the `btw` command of `omp --mode=rpc --no-session --no-tools`
+  gets up to 32 KiB of text from the newest 256 main Chat messages since the
+  last reset or switch from Standard, plus up to 32 KiB of recent complete
+  side exchanges. It does not open the main session for writing.
 
 The call returns at once with the question `pending`. A `run.side_question`
 event `{id, state}` is published when it is stored and again when it is
@@ -1583,12 +1589,12 @@ exited without an answer, `no answer within 2m0s`,
 `the server restarted before the answer arrived` for one a restart cut off.
 The event stays out of the workspace timeline. Side questions are not counted
 in [cost reports](insights.md#cost) or [workspace budgets](teams.md#budgets):
-the server does not read that `claude` process's usage.
+the server does not read the second CLI's usage.
 
 A session answers one side question at a time: another while one is
 pending answers `-32003` `A side question is still being answered.` A
 session that is not Enhanced, or whose agent has no side questions, answers
-`-32002`; a server whose `--agent-definitions` replace `claude` stores the
+`-32002`; a server whose `--agent-definitions` replace `claude` or `omp` stores the
 question and fails it instead. Repeating the call with the same `idempotency_key` returns the
 stored question and asks nothing. An agent's `agent.list` entry carries
 `side_questions: true` when the agent can answer them; an older server never
