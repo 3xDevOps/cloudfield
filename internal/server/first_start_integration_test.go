@@ -61,7 +61,7 @@ func TestIntegrationAFirstStartDrainsOldKeptSandboxes(t *testing.T) {
 
 	// What the older server's close left: a frozen container, the record
 	// marked kept, and the row ended with the retained reason at schema
-	// v159, before the migration that rewrites it.
+	// v162, before the migration that rewrites it.
 	writeFile(t, filepath.Join(checkout(stashed), "parked.txt"), "parked\n")
 	runGit(t, checkout(stashed), nil, "-c", "safe.directory=*", "add", "parked.txt")
 	runGit(t, checkout(stashed), nil, "-c", "safe.directory=*", "-c", "user.name=Agent", "-c", "user.email=agent@localhost", "stash", "-q")
@@ -104,7 +104,7 @@ func TestIntegrationAFirstStartDrainsOldKeptSandboxes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = raw.Exec(`DELETE FROM schema_migrations WHERE version = 160`); err != nil {
+	if _, err = raw.Exec(`DELETE FROM schema_migrations WHERE version = 163`); err != nil {
 		t.Fatal(err)
 	}
 	if err = raw.Close(); err != nil {
