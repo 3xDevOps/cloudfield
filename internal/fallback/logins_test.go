@@ -432,6 +432,34 @@ func TestNamedCodexLeavesDefaultFallbackUnchanged(t *testing.T) {
 	}
 }
 
+func TestNamedCodexDefaultResumeAfterHandoff(t *testing.T) {
+	w := newLoginWorld(t)
+	ctx := t.Context()
+	ada, bo := w.ids["Ada"], w.ids["Bo"]
+	run := &domain.Run{MemberID: bo, HomeMemberID: ada, AccountMemberID: ada, Harness: "codex"}
+	check := func() {
+		t.Helper()
+		workspaces := []domain.WorkspaceID{w.ws}
+		if got, err := ResolveRunResume(ctx, w.db, ada, run, workspaces, nil); err != nil || got != run.Account() {
+			t.Errorf("Ada resuming her default login: %v", err)
+		}
+		if _, err := ResolveRunResume(ctx, w.db, bo, run, workspaces, nil); !errors.Is(err, permissions.ErrDenied) {
+			t.Errorf("Bo without a share: %v", err)
+		}
+	}
+	check()
+	if _, err := w.db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: ada, ID: "lgn-work000000", Agent: "codex", Name: "work", CreatedAt: time.Now()}, ""); err != nil {
+		t.Fatal(err)
+	}
+	check()
+	if err := w.db.SetAgentLoginShared(ctx, ada, "codex", domain.DefaultLogin, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ResolveRunResume(ctx, w.db, w.ids["Lena"], run, []domain.WorkspaceID{w.ws}, nil); !errors.Is(err, ErrOffForShares) {
+		t.Error("default login sharing switch ignored")
+	}
+}
+
 func TestNamedCodexResume(t *testing.T) {
 	w := newLoginWorld(t)
 	ctx := t.Context()

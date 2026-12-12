@@ -74,16 +74,16 @@ func (s *Scheduler) ResumeSession(ctx context.Context, run domain.RunID, actor d
 		}
 		return s.freshen(ctx, old), nil
 	}
-	if old.Harness == "codex" && old.AccountLogin.Added() {
-		if err = s.checkCodexReuse(ctx, old); err != nil {
-			return nil, err
-		}
-	}
 	if !old.Mode.Interactive() {
 		return nil, fmt.Errorf("%w: a background session ends with its task and takes no further turn; launch a new session on its branch", ErrInvalidTransition)
 	}
 	if opts.Allowed != nil {
 		if err = opts.Allowed(old); err != nil {
+			return nil, err
+		}
+	}
+	if old.Harness == "codex" && old.AccountLogin.Added() {
+		if err = s.checkCodexReuse(ctx, old); err != nil {
 			return nil, err
 		}
 	}

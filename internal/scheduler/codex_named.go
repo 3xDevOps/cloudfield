@@ -233,7 +233,7 @@ func (s *Scheduler) codexAvailable(ctx context.Context, account domain.Account, 
 	}
 	delete(used, except)
 	if len(used) > 0 {
-		return fmt.Errorf("%w: named ChatGPT login %s is in use, simultaneous sessions could refresh it twice. End the session and free its sandbox, or start a new session on another login", store.ErrConflict, account.Login)
+		return fmt.Errorf("%w: named ChatGPT login %s is in use. Concurrent sessions could refresh it twice. Use a different login for a separate session", store.ErrConflict, account.Login)
 	}
 	return nil
 }

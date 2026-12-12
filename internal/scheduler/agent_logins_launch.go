@@ -55,7 +55,11 @@ func (s *Scheduler) addedLoginMounts(run *domain.Run, launcher domain.MemberID, 
 		}
 		target := path.Join(home, memberhome.CodexHome)
 		env["CODEX_HOME"] = target
-		return []runtime.Mount{{HostPath: dir, Subpath: memberhome.CodexHome, ContainerPath: target, Kind: runtime.MountCodexLogin}}, nil
+		kind := runtime.MountCodexLogin
+		if purpose == EnvironmentPurposeLogin {
+			kind = runtime.MountCodexSignIn
+		}
+		return []runtime.Mount{{HostPath: dir, Subpath: memberhome.CodexHome, ContainerPath: target, Kind: kind}}, nil
 	}
 	member := launcher
 	// A session's login is mounted by what its files hold now, which must
