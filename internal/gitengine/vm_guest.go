@@ -91,8 +91,9 @@ func (e *Engine) FinishWatch(ctx context.Context, key domain.RunID) {
 }
 
 // ForgetCheckoutHistory stops the diff watch of key's checkout without a
-// last snapshot and removes its snapshot store, for a checkout about to
-// move to another base: what was recorded of it counts from the old one.
+// last snapshot and the check of its packs, and removes its snapshot store
+// with what was checked into it, for a checkout about to move to another
+// base: what was recorded of it counts from the old one.
 func (e *Engine) ForgetCheckoutHistory(ctx context.Context, key domain.RunID) error {
 	e.stopDiffWatch(key, false)
 	lock := e.snapshotLock(key)
@@ -108,6 +109,23 @@ func (e *Engine) ForgetCheckoutHistory(ctx context.Context, key domain.RunID) er
 	}
 	defer unlock()
 	e.mu.Lock()
+	check := e.objectChecks[key]
+	e.mu.Unlock()
+	if check != nil {
+		check.mu.Lock()
+		done, stop := check.done, check.stop
+		check.mu.Unlock()
+		if done != nil {
+			stop()
+			select {
+			case <-done:
+			case <-ctx.Done():
+				return fmt.Errorf("gitengine: wait for the pack check of session %s to stop: %w", key, ctx.Err())
+			}
+		}
+	}
+	e.mu.Lock()
+	delete(e.objectChecks, key)
 	delete(e.captureIDs, key)
 	e.mu.Unlock()
 	return os.RemoveAll(store)

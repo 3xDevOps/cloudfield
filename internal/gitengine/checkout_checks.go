@@ -105,11 +105,13 @@ type packResult struct {
 }
 
 // objectCheck records a session's checked packs by copyKey and its running
-// check, if any, which closes done with err; turn holds its one check.
+// check, if any, which closes done with err and ends at stop; turn holds its
+// one check.
 type objectCheck struct {
 	mu      sync.Mutex
 	checked map[string]packResult
 	done    chan struct{}
+	stop    context.CancelFunc
 	started time.Time
 	err     error
 	turn    chan struct{}
@@ -188,10 +190,12 @@ func (e *Engine) awaitPackCheck(ctx context.Context, run domain.RunID, checkout 
 		e.prunesRunning.Add(1)
 		e.mu.Unlock()
 		done := make(chan struct{})
-		c.done, c.started = done, time.Now()
+		checkCtx, stop := context.WithCancel(e.pruneCtx)
+		c.done, c.stop, c.started = done, stop, time.Now()
 		go func() {
 			defer e.prunesRunning.Done()
-			err := e.checkPacks(run, checkout, c)
+			err := e.checkPacks(checkCtx, run, checkout, c)
+			stop()
 			c.mu.Lock()
 			c.done, c.err = nil, err
 			c.mu.Unlock()
@@ -272,8 +276,7 @@ func (e *Engine) untilChecked(ctx context.Context, run domain.RunID, read func()
 
 // checkPacks records each pack that passed or was refused, a check past its
 // limit as a refusal; any other error fails only this check.
-func (e *Engine) checkPacks(run domain.RunID, checkout string, c *objectCheck) error {
-	ctx := e.pruneCtx
+func (e *Engine) checkPacks(ctx context.Context, run domain.RunID, checkout string, c *objectCheck) error {
 	store, err := e.snapshotStorePath(run)
 	if err != nil {
 		return err
@@ -341,7 +344,10 @@ func (e *Engine) checkPacks(run domain.RunID, checkout string, c *objectCheck) e
 				checkErr = fmt.Errorf("%w: %w", ErrObjectsRefused, checkErr)
 			}
 		}
-		if checkErr != nil && (ctx.Err() != nil || !errors.Is(checkErr, ErrObjectsRefused)) {
+		if checkErr != nil && ctx.Err() != nil {
+			return fmt.Errorf("gitengine: %w: %w", ErrObjectsChecking, ctx.Err())
+		}
+		if checkErr != nil && !errors.Is(checkErr, ErrObjectsRefused) {
 			return checkErr
 		}
 		c.mu.Lock()
