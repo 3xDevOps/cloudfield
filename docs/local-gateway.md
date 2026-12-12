@@ -746,7 +746,8 @@ drops it and runs the agent as root. Session snapshots carry `permission`, and
 Auto-allow makes the server answer an Enhanced session's unambiguous ACP tool
 request with `allow_once` without a person. `server.info` lists
 `permission-prompt-defaults` for new Enhanced sessions that default to
-automatic tool approvals on the launcher's own account. Older sessions retain
+automatic tool approvals on the launcher's own or a shared account, including
+after account fallback. The launcher's setting decides. Older sessions retain
 their recorded behavior. A client checks the feature before relying on the
 new launch default. `auto-allow` remains the feature for the set and answer
 calls below; a server without it drops `always` and asks, and refuses a
@@ -845,10 +846,10 @@ it: an `off` sent on it changes nothing, and `inherit` is `-32002`.
 of live changes and native launch settings. A session from before the upgrade
 omits it. When the agent refuses its bypass mode or switches away from it, the implicit default
 stops and `auto_allow` is absent until that mode returns or someone explicitly
-turns Always allow on. An active implicit own-account default appears as `auto_allow.from: "member"` with
-`source: "default"`. A shared-account session does not get that implicit ACP
-answer; an explicit session, parent or member choice can cover it. Custom
-command definitions receive no new implicit automatic answers.
+turns Always allow on. An active implicit default appears as
+`auto_allow.from: "member"` with `source: "default"` on the launcher's own or a
+shared account. Account fallback does not change the launcher's choice.
+Custom command definitions receive no new implicit automatic answers.
 `launched_by` is the member who
 launched it, empty on a
 session from before launchers were recorded, which no member setting covers.

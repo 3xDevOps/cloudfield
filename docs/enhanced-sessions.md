@@ -25,10 +25,10 @@ first to install and sign in to an agent. Other terms are in the
 `antigravity` has no Enhanced mode ([Agents](harnesses.md#antigravity-cli)).
 
 Like Standard, a new Enhanced session starts with the agent's native bypass
-where available. On your own account, Cloudfield also answers eligible ACP
-tool requests by default. **Ask me** leaves those requests for you without
-changing the agent's native bypass. An agent's policy and safety checks can
-still ask.
+where available. Cloudfield also answers eligible ACP tool requests by default
+on your own or a shared account, including after account fallback. **Ask me**
+leaves those requests for you without changing the agent's native bypass. An
+agent's policy and safety checks can still ask.
 
 `claude`, `codex` and `pi` need their adapter installed: `cfd agent add
 <name> --enhanced` installs the agent and its adapter
@@ -663,11 +663,10 @@ session gets no mail about it.
 ### Always allow
 
 Always allow makes Cloudfield answer the agent's own permission requests to
-use a tool in a running Enhanced session. New sessions on your own account
-start with it on unless you explicitly chose Ask. Sessions on an account
-shared with you start with it off unless a session, parent or member choice
-turns it on. Custom command definitions get no implicit ACP answer. Existing
-sessions keep their behavior. Cloudfield picks the
+use a tool in a running Enhanced session. New sessions on your own or a shared
+account start with it on unless you explicitly chose Ask. Account fallback
+keeps the launcher's choice. Custom command definitions get no implicit ACP
+answer. Existing sessions keep their behavior. Cloudfield picks the
 request's allow once option as the request arrives, never the agent's own
 always option. Turning it on answers no request already waiting; an answer
 with an Always allow choice answers its own request only, and one another
@@ -677,8 +676,8 @@ An explicit Always allow choice still applies.
 
 **Upgrading with Always allow turned off.** Older servers deleted the
 member setting when you turned it off. After upgrade, new sessions on your
-own account answer eligible tool requests automatically until you choose
-**Ask me** again. To save Ask for future launches, turn off **Settings →
+own or a shared account answer eligible tool requests automatically until
+you choose **Ask me** again. To save Ask for future launches, turn off **Settings →
 Launch → Always allow tool requests**. Cloudfield now stores that choice.
 The upgrade leaves existing sessions, their recorded agent modes and
 requests already waiting alone.
@@ -686,7 +685,7 @@ requests already waiting alone.
 | Choice | Where | What it covers |
 | --- | --- | --- |
 | **Always allow in this session** | A permission card; `cfd answer <session-id> <request-id> <option-id> --always`; `cfd session set <session-id> --permission-prompts allow`; `always` on a connector's `aether_decide_approval` | Every later request it can answer, of the session and of every [subsession](teams.md#subsessions) under it, replacing their own choices except one the server ended ([below](#when-the-chooser-can-no-longer-steer)) |
-| **Always allow in all my sessions** | A permission card of a session you launched and own, or **Always allow tool requests** in **Settings → Launch**; only the dashboard | Your setting, defaulting to allow for new sessions on your own account, is the fallback for an Enhanced session when you launched and own it and every session above it, and no nearer choice decides. An explicit Ask is stored. A card answer can also turn that session itself on, which outlives your setting |
+| **Always allow in all my sessions** | A permission card of a session you launched and own, or **Always allow tool requests** in **Settings → Launch**; only the dashboard | Your setting, defaulting to allow for new sessions on your own or a shared account, is the fallback for an Enhanced session when you launched and own it and every session above it, and no nearer choice decides. It follows the launcher after account fallback. An explicit Ask is stored. A card answer can also turn that session itself on, which outlives your setting |
 | **Permission prompts**: **Ask me** or **Always allow** | The launch dialog in every mode; `cfd session "<task>" --agent <name> --mode enhanced --permission-prompts ask\|allow`; `permission_prompts` on a connector's `aether_launch_session` | A launch choice is recorded for the new session. Ask leaves eligible ACP tool requests for a person in Enhanced and ACP Background sessions, including subsessions. Native bypass stays in place. Untouched, the session follows your setting; an explicit pick is its own choice |
 
 On the **Needs you** page, a permission request with one allow once and one
@@ -815,8 +814,9 @@ To see it and turn it off:
   session** only where it can tell that would stop the session asking.
 - The **Always allow tool requests** switch in **Settings → Launch**
   turns your setting off. When it says **On by default**, **Allow in all my
-  sessions** extends automatic answers to shared accounts and existing
-  sessions too. A session with its own on stays on until it is
+  sessions** extends automatic answers to existing sessions and custom
+  commands too, and clears ordinary Ask choices you made on your running
+  top-level sessions. A session with its own on stays on until it is
   turned off there, ended or closed: one turned on with **Always allow in this session**, launched with **Always
   allow** picked, or turned on by a card answer with **Always allow in all
   my sessions** (the table).

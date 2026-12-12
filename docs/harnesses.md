@@ -883,7 +883,8 @@ installed on the launch's account, and Standard otherwise.
 New sessions in every mode use the agent's native permission bypass where
 available. Ask and Always allow keep the same native flags, environment and
 adapter modes. In Enhanced mode, Cloudfield also answers eligible ACP tool
-requests with `allow_once` by default on your own account
+requests with `allow_once` by default on your own or a shared account,
+including after account fallback, following the launcher's setting
 ([Always allow](enhanced-sessions.md#always-allow)). Choose **Ask me** at
 launch, or pass `--permission-prompts ask`, to leave those requests for a
 person. The [sandbox](security.md) still limits what the agent can do.
