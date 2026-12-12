@@ -2,6 +2,7 @@ import { act, render, screen } from '@testing-library/react'
 import { createElement } from 'react'
 import { Toaster, toast } from 'sonner'
 import { ApiError } from '@/lib/api'
+import { closedWork } from '@/lib/status'
 import { bindRouteToUrl, historyDepth } from '@/lib/url-state'
 import type { Event, GatewayCapabilities, LinkStatus, Run, RunListResult } from '@/lib/types'
 import { board } from '@/routes/board/selectors'
@@ -1366,7 +1367,16 @@ describe('applyEvent', () => {
     await applyEvent(store, statusEvent({ seq: 7, type: 'run.sleep', payload: { sandbox: failed } }), fakeApi({ runGet: vi.fn(async () => run({ sandbox: failed })) }))
     expect(store.getState().runs.run_1?.sandbox).toEqual(failed)
     await applyEvent(store, statusEvent({ seq: 8, payload: { from: 'needs-attention', to: 'completed', status_seq: 91 } }), fakeApi())
-    expect(store.getState().runs.run_1?.sandbox).toBeUndefined()
+    expect(store.getState().runs.run_1?.sandbox).toEqual({ state: 'none' })
+  })
+
+  it('keeps where an ended session\'s work is through a status change its end did not make, such as Close as merged', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    store.getState().upsertRun(run({ status: 'completed', review: 'ready', branch: 'cloudfield/run-1', last_commit: '0123456789abcdef', status_seq: 4, sandbox: { state: 'none' } }))
+    await applyEvent(store, statusEvent({ payload: { from: 'completed', to: 'merged', status_seq: 5 } }), fakeApi())
+    expect(store.getState().runs.run_1?.sandbox).toEqual({ state: 'none' })
+    expect(closedWork(store.getState().runs.run_1!)).toBe('Work is on cloudfield/run-1 at 01234567.')
   })
 
   it('takes the sandbox an older server keeps from run.retention, and forgets it when the session reopens', async () => {

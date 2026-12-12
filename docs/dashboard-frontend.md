@@ -5453,7 +5453,9 @@ reads **Waits for the agent** in the chat (**Sends when the agent runs
 again** from an older server, which gives no `cause`).
 
 A session's `sandbox` block (`run.get`, `run.list`, patched from
-`run.sleep` and dropped when the session ends) says whether it has a sandbox
+`run.sleep`) says whether it has a sandbox; when the session ends it is
+dropped unless it reads `ending` or `none`, and a `none` loses the fields
+only an open session uses
 ([Resuming an ended session](failure-handling.md#resuming-an-ended-session)).
 `sleep-callout.tsx` shows a start under way as one line with a spinner, the
 `step` and, after 10 seconds, the time since this page first saw the start,

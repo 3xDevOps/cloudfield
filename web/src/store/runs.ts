@@ -494,7 +494,9 @@ export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
         next.pending_inputs = []
         // No run.sleep clears these for a session that ends, but the one its end publishes once the sandbox is gone.
         delete next.conversation_error
-        if (next.sandbox?.state !== 'ending') delete next.sandbox
+        // An ended session's none carries none of an open one's start error, release time or earlier status.
+        if (next.sandbox?.state === 'none') next.sandbox = { state: 'none' }
+        else if (next.sandbox?.state !== 'ending') delete next.sandbox
       } else {
         next.finished_at = null
         delete next.container_retained_until
