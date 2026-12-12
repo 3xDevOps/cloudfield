@@ -368,7 +368,8 @@ func TestSweepSkipsReopenedCheckoutFromStaleTerminalSnapshot(t *testing.T) {
 }
 
 // TestKillRacingAgentExit pins that a Kill made while an exit's end saves
-// the work is answered as ending, and the session ends as it exited.
+// the work succeeds, as it does for an ended session, and the session ends
+// as it exited.
 func TestKillRacingAgentExit(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
@@ -387,10 +388,11 @@ func TestKillRacingAgentExit(t *testing.T) {
 	c.exitNow(0)
 	<-inCommit // finalize is past its early snapshot, blocked in CommitAll
 
-	if err := e.sched.Kill(ctx, run.ID, e.member.ID); !errors.Is(err, errEnding) {
-		t.Fatalf("Kill of a session whose exit is ending it = %v, want %v", err, errEnding)
-	}
+	err := e.sched.Kill(ctx, run.ID, e.member.ID)
 	close(release)
+	if err != nil {
+		t.Fatalf("Kill of a session whose exit is ending it = %v, want success", err)
+	}
 
 	waitStatusEvent(t, sub, run.ID, domain.RunCompleted)
 	e.waitStoreStatus(t, run.ID, domain.RunCompleted)

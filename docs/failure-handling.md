@@ -2729,9 +2729,12 @@ the step, `cfd sessions` marks the session `(ending)`, and `cfd sessions
 failed boot or sandbox removal, the dashboard's line and `cfd sessions
 <session-id>` also show that failure and when the end tries again, the
 latter as `end failed  <error>` and `tries again  from <time>`.
-Meanwhile a wake, a pause, a terminal, an exec or a port forward, a start
-and a second end are refused with `the session is ending: Cloudfield is
-saving its work and removing its sandbox`. While the end runs, **Resume**
+Meanwhile a wake, a pause, a terminal, an exec or a port forward and a
+start are refused with `the session is ending: Cloudfield is saving its
+work and removing its sandbox`, and so is a close as another outcome, which
+adds `it ends <outcome>: close it as <outcome> once it has ended`. A kill,
+a parent's stop and a close as the end's own outcome succeed, and the end
+goes on as it started. While the end runs, **Resume**
 is refused with `session <id> is still ending; try again`. An ended
 session whose end waits is not refused: the resume runs that end itself,
 saving the sandbox's work before it builds the new one

@@ -132,8 +132,9 @@ func TestAnEndFinishesAfterItsCallerLeft(t *testing.T) {
 	}
 }
 
-// While an end runs, a wake, a pause, a resume and a second end are each
-// answered at once that the session is ending.
+// While an end runs, a wake, a pause, a resume and a close as another
+// outcome are each answered at once that the session is ending. A second
+// kill, a parent's stop and a close as the end's outcome succeed at once.
 func TestAWakeDuringAnEndIsAnsweredAtOnce(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, func(cfg *Config) { cfg.captureAnswer = 50 * time.Millisecond })
@@ -147,12 +148,11 @@ func TestAWakeDuringAnEndIsAnsweredAtOnce(t *testing.T) {
 		"wake":   func(ctx context.Context) error { return e.sched.WakeRun(ctx, run.ID, e.member.ID) },
 		"pause":  func(ctx context.Context) error { return e.sched.Pause(ctx, run.ID, e.member.ID) },
 		"resume": func(ctx context.Context) error { return e.sched.Resume(ctx, run.ID, e.member.ID) },
-		"kill":   func(ctx context.Context) error { return e.sched.Kill(ctx, run.ID, e.member.ID) },
 		"open a conversation": func(ctx context.Context) error {
 			_, err := e.sched.OpenConversation(ctx, run.ID, e.member.ID, false)
 			return err
 		},
-		"close": func(ctx context.Context) error {
+		"close as merged": func(ctx context.Context) error {
 			return e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged)
 		},
 	} {
@@ -161,6 +161,20 @@ func TestAWakeDuringAnEndIsAnsweredAtOnce(t *testing.T) {
 		cancel()
 		if !errors.Is(err, errEnding) {
 			t.Errorf("%s during the end = %v, want %v at once", what, err, errEnding)
+		}
+	}
+	for what, call := range map[string]func(context.Context) error{
+		"kill":            func(ctx context.Context) error { return e.sched.Kill(ctx, run.ID, e.member.ID) },
+		"a parent's stop": func(ctx context.Context) error { return e.sched.StopForParent(ctx, run.ID, "run-parent", nil) },
+		"close as abandoned": func(ctx context.Context) error {
+			return e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunAbandoned)
+		},
+	} {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		err := call(ctx)
+		cancel()
+		if err != nil {
+			t.Errorf("%s during the end = %v, want success at once", what, err)
 		}
 	}
 	release()

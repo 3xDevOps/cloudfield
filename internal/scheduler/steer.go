@@ -73,12 +73,9 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 		}
 		defer entry.lifecycleMu.Unlock()
 		return s.retryDestroyPendingLocked(ctx, entry)
-	case entry.end != nil && entry.status.Terminal():
-		s.mu.Unlock()
-		return s.dismissFinished(ctx, run, actor)
 	case entry.end != nil:
 		s.mu.Unlock()
-		return errEnding
+		return s.dismissFinished(ctx, run, actor)
 	case entry.finalizing || entry.status == domain.RunProvisioning:
 		s.mu.Unlock()
 		again, err := s.stopOwned(ctx, entry, actor, by, allowed)
@@ -95,7 +92,7 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 	}
 	s.mu.Unlock()
 	done, err := s.startEnd(entry, intent, allowed)
-	if errors.Is(err, errRecordGone) {
+	if errors.Is(err, errRecordGone) || errors.Is(err, errEnding) {
 		return s.kill(ctx, run, actor, by, allowed)
 	}
 	if err != nil {
@@ -1301,6 +1298,19 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 	})
 	if errors.Is(err, errRecordGone) {
 		return s.closeRun(ctx, run, spec)
+	}
+	if errors.Is(err, errEnding) {
+		s.mu.Lock()
+		end, current, ended := entry.end, s.runs[run] == entry, entry.status.Terminal()
+		s.mu.Unlock()
+		switch {
+		case !current || end != nil && ended:
+			return s.closeRun(ctx, run, spec)
+		case end != nil && end.Outcome == outcome && !spec.accept:
+			return nil
+		case end != nil:
+			return fmt.Errorf("%w; it ends %s: close it as %s once it has ended", err, end.Outcome, outcome)
+		}
 	}
 	if err != nil {
 		return err
