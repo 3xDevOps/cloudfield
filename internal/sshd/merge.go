@@ -134,36 +134,7 @@ func (s *Server) memberMergePreview(ctx context.Context, member domain.MemberID,
 	if err != nil {
 		return nil, mergeError(err)
 	}
-	if perr := s.refuseRetainedRuns(ctx, ms, plan.Minted.Member.ID, member); perr != nil {
-		return nil, perr
-	}
 	return s.planToWire(plan)
-}
-
-// refuseRetainedRuns refuses a merge while a finished run of either member
-// keeps its container: a relaunch would resume it with the agent logins it
-// mounted, the absorbed member's included, after a merge.
-func (s *Server) refuseRetainedRuns(ctx context.Context, ms store.MergeStore, a, b domain.MemberID) *protocol.Error {
-	runs, err := ms.FinishedRunsOf(ctx, a, b)
-	if err != nil {
-		return rpcError(err)
-	}
-	var kept []string
-	for _, r := range runs {
-		info, err := s.cfg.Runs.Retention(r)
-		if err != nil {
-			return rpcError(err)
-		}
-		if info.CleanupPending || (info.RetainedUntil != nil && time.Now().Before(*info.RetainedUntil)) {
-			kept = append(kept, string(r.ID))
-		}
-	}
-	if len(kept) == 0 {
-		return nil
-	}
-	return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-		"stop these first, then merge: finished sessions %s still keep their sandboxes, which mount the members' agent logins; merge once the server releases them, or delete the sessions (cloudfield delete <session-id>)",
-		strings.Join(kept, ", "))}
 }
 
 func (s *Server) memberMergePropose(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
@@ -264,9 +235,6 @@ func (s *Server) memberMergeAccept(ctx context.Context, member domain.MemberID, 
 	}
 	pm, perr := acceptable(pending, p, member)
 	if perr != nil {
-		return nil, perr
-	}
-	if perr = s.refuseRetainedRuns(ctx, ms, pm.Minted, pm.Proposer); perr != nil {
 		return nil, perr
 	}
 	absorbed, other := pm.Minted, pm.Proposer

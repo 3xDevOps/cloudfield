@@ -37,7 +37,7 @@ const (
 // ConfirmedMethods wait for the member to decide the assistant's card for
 // them, so a call outlasts the card; internal/assistant/tools checks every
 // method it confirms is here.
-var ConfirmedMethods = []string{protocol.MethodRunKill, protocol.MethodRunClose, protocol.MethodEnvSave, protocol.MethodRunLaunch, protocol.MethodRunInject,
+var ConfirmedMethods = []string{protocol.MethodRunKill, protocol.MethodRunClose, protocol.MethodRunDiscard, protocol.MethodEnvSave, protocol.MethodRunLaunch, protocol.MethodRunInject,
 	protocol.MethodRunInputRespond, protocol.MethodRunRoomPost,
 	protocol.MethodRunRelaunch, protocol.MethodRunResume, protocol.MethodRunModeSwitch, protocol.MethodRunProtect, protocol.MethodRunArchive, protocol.MethodRunHandoff,
 	protocol.MethodRunPRCreate, protocol.MethodRunPRMerge,

@@ -46,7 +46,7 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 	s.mu.Lock()
 	dashboardURL, dashboardErr := s.tailnetDashboardURL, s.tailnetDashboardErr
 	s.mu.Unlock()
-	features := []string{protocol.FeatureMultiRepo, protocol.FeaturePermission, protocol.FeatureWorkspaceAccess, protocol.FeatureLaunchWait, protocol.FeatureAutoAllow, protocol.FeatureLaunchLimits, protocol.FeatureFileOps, protocol.FeatureFileSearch, protocol.FeatureSubscriptionSwitch, protocol.FeatureLinkMember, protocol.FeatureSandbox}
+	features := []string{protocol.FeatureMultiRepo, protocol.FeaturePermission, protocol.FeatureWorkspaceAccess, protocol.FeatureLaunchWait, protocol.FeatureAutoAllow, protocol.FeatureLaunchLimits, protocol.FeatureFileOps, protocol.FeatureFileSearch, protocol.FeatureSubscriptionSwitch, protocol.FeatureLinkMember, protocol.FeatureSandbox, protocol.FeatureDiscard}
 	if s.dictationInstalled() {
 		features = append(features, protocol.FeatureDictation, protocol.FeatureDictationLive)
 	}
@@ -591,15 +591,6 @@ func (s *Server) runSnapshot(run *domain.Run) protocol.Run {
 			out.NeedsYouSince = &since
 		}
 		out.Switching = string(s.cfg.Runs.Switching(run.ID))
-		retention, err := s.cfg.Runs.Retention(run)
-		if retention.RetainedUntil != nil {
-			until := retention.RetainedUntil.UTC().Format(time.RFC3339Nano)
-			out.ContainerRetainedUntil = &until
-		}
-		out.CleanupPending, out.CleanupError = retention.CleanupPending, retention.CleanupError
-		if err != nil {
-			out.CleanupError = "Runtime retention could not be checked; resources remain protected"
-		}
 		out.PublishRefusals = s.cfg.Runs.PublishRefusals(context.Background(), run)
 	}
 	if s.cfg.Control != nil {
@@ -845,14 +836,8 @@ func (s *Server) runClose(ctx context.Context, member domain.MemberID, params js
 		return nil, invalidParams(`outcome must be "merged" or "abandoned"`)
 	}
 	id := domain.RunID(p.RunID)
-	var closeErr error
-	if p.Acknowledged != "" {
-		closeErr = s.cfg.Runs.CloseRunAnyway(ctx, id, member, outcome, p.Acknowledged)
-	} else {
-		closeErr = s.cfg.Runs.CloseRun(ctx, id, member, outcome)
-	}
-	if closeErr != nil {
-		return nil, rpcError(closeErr)
+	if err := s.cfg.Runs.CloseRun(ctx, id, member, outcome); err != nil {
+		return nil, rpcError(err)
 	}
 	run, err := s.cfg.Store.GetRun(ctx, id)
 	if err != nil {

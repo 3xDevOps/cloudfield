@@ -118,10 +118,6 @@ type Run struct {
 	// Sandbox comes from the scheduler; absent from a server without
 	// FeatureSandbox.
 	Sandbox *RunSandbox `json:"sandbox,omitempty"`
-	// Runtime retention is enriched from scheduler ownership, not run-row age.
-	ContainerRetainedUntil *string `json:"container_retained_until,omitempty"`
-	CleanupPending         bool    `json:"cleanup_pending,omitempty"`
-	CleanupError           string  `json:"cleanup_error,omitempty"`
 	// PublishRefusals are the branches Cloudfield has not published, apart
 	// from Reason, of a session that has ended or whose sandbox is none or
 	// ending.
@@ -932,13 +928,10 @@ type RunInjectParams struct {
 	ControlGeneration uint64 `json:"control_generation,omitempty"`
 }
 
-// RunCloseParams.Outcome is "merged" or "abandoned". Acknowledged is the
-// boot_error of run.close_check's warning a person was shown: while the
-// session still holds that error, it closes without the work in its VM.
+// RunCloseParams.Outcome is "merged" or "abandoned".
 type RunCloseParams struct {
-	RunID        string `json:"run_id"`
-	Outcome      string `json:"outcome"`
-	Acknowledged string `json:"acknowledged,omitempty"`
+	RunID   string `json:"run_id"`
+	Outcome string `json:"outcome"`
 }
 
 type RunHandoffParams struct {
