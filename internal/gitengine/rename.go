@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -110,7 +111,7 @@ func (e *Engine) RenameRunBranch(ctx context.Context, run domain.RunID, prefix, 
 		return "", err
 	}
 	old := meta.Branch
-	candidates := []string{prefix + name, prefix + name + "-" + shortID(run), prefix + name + "-" + string(run)}
+	candidates := renameNames(prefix, name, run)
 	if candidates[0] == old {
 		return old, nil
 	}
@@ -161,6 +162,24 @@ func (e *Engine) RenameRunBranch(ctx context.Context, run domain.RunID, prefix, 
 	}
 	e.setRegistryBranch(run, branch)
 	return branch, nil
+}
+
+// renameNames are the names RenameRunBranch tries, in order, for session
+// run's branch named name under prefix.
+func renameNames(prefix, name string, run domain.RunID) []string {
+	return []string{prefix + name, prefix + name + "-" + shortID(run), prefix + name + "-" + string(run)}
+}
+
+// RenamedTo reports whether branch is a name RenameRunBranch gives session
+// run's branch for name, normalized, under prefix or a prefix that gives
+// way to (runPrefix).
+func RenamedTo(run domain.RunID, prefix, name, branch string) bool {
+	for _, p := range []string{prefix, legacyRunBranchPrefix, ""} {
+		if slices.Contains(renameNames(p, name, run), branch) {
+			return true
+		}
+	}
+	return false
 }
 
 func (e *Engine) setRegistryBranch(run domain.RunID, branch string) {

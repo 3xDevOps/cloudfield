@@ -49,7 +49,7 @@ func (s *Scheduler) NameBranch(ctx context.Context, run domain.RunID, name strin
 		if wsErr != nil {
 			return "", wsErr
 		}
-		if normalized, normErr := gitengine.NormalizeBranchName(name); normErr == nil && row.Branch == ws.BranchPrefix+normalized {
+		if normalized, normErr := gitengine.NormalizeBranchName(name); normErr == nil && gitengine.RenamedTo(row.ID, ws.BranchPrefix, normalized, row.Branch) {
 			return row.Branch, nil
 		}
 		return "", &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("the branch %s keeps its name: %s", row.Branch, why)}
