@@ -557,7 +557,7 @@ export interface RunLaunchParams {
   model?: string
   effort?: string
   permission?: Permission
-  /** Sent only when the person changed it from their own setting, and only to a server with the auto-allow feature. */
+  /** Omitted to follow the server default or member setting. Older auto-allow servers accept it only in Enhanced mode. */
   permission_prompts?: 'ask' | 'allow'
   client?: 'dashboard'
   account_member_id?: string

@@ -22,8 +22,8 @@ one entry to the `profiles` map:
 | `HeadlessArgs` | Argv for the machine-readable mode. Same placeholder. |
 | `EnvPassthrough` | Environment variables copied from the server process into session sandboxes when set. Only API keys and the base URLs that point the CLI at a model gateway. |
 | `Env` | Fixed environment variables the CLI needs to start at all or to run under Cloudfield, applied after the workspace's own so a workspace cannot break the launch: `claude` sets `IS_SANDBOX=1`, and `DISABLE_AUTOUPDATER=1` because the server updates the CLI. Not for configuration a member chooses. |
-| `ACPMode` | The session mode a new Enhanced session starts in: the adapter's mode that acts without asking (`bypassPermissions` for Claude Code). Empty keeps the agent's default. |
-| `PermissionEnv` | Variables that turn the agent's permission prompts off in every launch mode, for an agent with no flag for it. OpenCode's `OPENCODE_CONFIG_CONTENT` is merged key by key with the workspace's value. |
+| `ACPMode` | Initial Enhanced mode, such as Claude Code’s `bypassPermissions` by default or `default` with **Ask me**. Empty keeps the agent's default. |
+| `PermissionEnv` | Permission defaults for the selected launch setting. OpenCode's `OPENCODE_CONFIG_CONTENT` is merged key by key with the workspace's value. |
 | `CredentialPaths` | Home-relative files or directories holding native login state, strictly below the home. They persist in the member home like everything else there. An account share mounts exactly these paths, read-write, from the owner's home into a recipient's session, so name the login file itself, not its configuration directory. |
 | `InstallPaths` | Home-relative directories the CLI's `~/.local/bin` launcher links into, outside `~/.local/bin` and `~/.local/lib`; `claude` names `.local/share/claude`, where its native installer puts the versions it links to. A recipient's session that borrows the owner's installation mounts each read-only from the owner's home at the same path. Leave empty for an npm install (under `~/.local/lib`) or a single binary in `~/.local/bin`. |
 | `UpdateScript` | Optional. The command that updates the CLI in `~/.local/bin` when a session launches ([harnesses.md](harnesses.md#updates-before-launch)). Make it a cheap no-op when the CLI is current, and update only the program. A launch can start the CLI while the update runs, so swap the new version in atomically. |
@@ -35,13 +35,14 @@ one entry to the `profiles` map:
 
 Rules that are easy to get wrong:
 
-- **Turn permission prompts off in every mode.** Put the agent's flag in
-  `TUIArgs`, `HeadlessArgs`, `ResumeArgs` and a native `ACPArgs`, set
-  `ACPMode` for an adapter, or use `PermissionEnv`. Auto-permission is the
-  default stance: the container is the isolation boundary, and an agent
-  stopping to ask for approval in a headless fleet is a hang, not a
-  safeguard. `TestEveryShippedAgentRunsWithoutPermissionPrompts` fails until
-  the new agent's setting is listed in it.
+- **Bypass tool permission prompts by default in every mode.** Set the
+  native flag in `TUIArgs`, `HeadlessArgs`, `ResumeArgs`, `HeadlessResumeArgs`
+  and native `ACPArgs` where supported, or use `ACPMode` or `PermissionEnv`.
+  In `internal/harness/permissions.go`, make `Profile.WithPrompts` remove or
+  replace those grants for **Ask me** without changing the registry. Check
+  both settings in `internal/harness/permissions_test.go`. Cloudfield
+  [answers eligible ACP tool requests](enhanced-sessions.md#always-allow)
+  separately from these flags.
 - **`LocalRoot` names native configuration, not login storage.** OpenCode uses
   `.config/opencode` for configuration and `.local/share/opencode/auth.json`
   for account sharing. Registry roots are home-relative defaults, not

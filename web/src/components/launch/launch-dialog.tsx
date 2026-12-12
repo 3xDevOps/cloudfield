@@ -28,7 +28,7 @@ import { Kbd } from '@/components/ui/kbd'
 import { SlideOut } from '@/components/ui/slide-out'
 import { api, ApiError, codeUnavailable, type RunLaunchParams } from '@/lib/api'
 import { launchWaitFeature, type PermissionPrompts } from '@/lib/types'
-import { autoAllowFeature } from '@/routes/run/auto-allow'
+import { autoAllowFeature, permissionPromptDefaultsFeature } from '@/routes/run/auto-allow'
 import { useClock } from '@/lib/clock'
 import { mobileScreen, useIsMobile } from '@/lib/breakpoints'
 import { message } from '@/lib/format'
@@ -123,7 +123,6 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   const [permission, setPermission] = useState<Permission>(restored?.permission ?? 'default')
   // A saved choice read after the member picked a tier must not replace it.
   const permissionPicked = useRef(false)
-  // Null follows the member's own setting; a Background session never asks, so it gets no choice.
   const [prompts, setPrompts] = useState<PermissionPrompts['state'] | null>(null)
   const choice = useAgentChoice({ account, ownAccountID, saved: savedRead, hold: preset === 'pending', pick, fallback: last?.harness, initial: restored ?? undefined, open })
   const { agents, agentError, harness, mode, model, effort, noAgents } = choice
@@ -216,9 +215,20 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   const ownForm = severalLogins || (listMatters && !ownLogins)
   const accountName = accounts.find((member) => member.id === account)?.display_name ?? account
   const taskMissing = needsTask(mode, task)
-  const promptSetting = saved?.permission_prompts?.state
-  const promptsOffered = (features?.includes(autoAllowFeature) ?? false) && promptSetting !== undefined && mode === 'acp'
-  const promptsChoice = promptsOffered && <PermissionPromptsControl value={prompts ?? promptSetting} setting={promptSetting} onChange={setPrompts} disabled={launching} />
+  const promptSetting = saved?.permission_prompts
+  const promptDefaults = features?.includes(permissionPromptDefaultsFeature) ?? false
+  const promptsOffered = promptDefaults || (promptSetting && mode === 'acp' && features?.includes(autoAllowFeature))
+  const promptsChoice = promptsOffered && (
+    <PermissionPromptsControl
+      value={prompts}
+      setting={promptSetting}
+      mode={mode}
+      agent={choice.agent}
+      defaults={promptDefaults}
+      onChange={setPrompts}
+      disabled={launching}
+    />
+  )
   useWarmBase(open && cap.hasMethod('workspace.mirror.warm') ? workspaceID : '', task)
   const dictating = useDictating()
   useEffect(() => {

@@ -48,7 +48,7 @@ type connectorLaunchInput struct {
 	Model           string `json:"model,omitempty"`
 	Children        string `json:"children,omitempty" jsonschema:"may the agent start subsessions; default your setting"`
 	Permission      string `json:"permission,omitempty" jsonschema:"default your saved tier"`
-	Prompts         string `json:"permission_prompts,omitempty" jsonschema:"allow: the agent's permission requests are allowed without asking; default the user's setting"`
+	Prompts         string `json:"permission_prompts,omitempty" jsonschema:"ask removes native tool bypass where supported. allow uses it and allows eligible tool requests. Omit to follow the user's setting."`
 	SavedDefaults   string `json:"saved_defaults,omitempty" jsonschema:"ignore sends only the given fields"`
 	LinearIssueURL  string `json:"linear_issue_url,omitempty" jsonschema:"https://linear.app/<workspace>/issue/<TEAM>-<number>; default the first such link in task"`
 	accountChoice
@@ -401,8 +401,8 @@ func launchRun(ctx context.Context, c calls, in connectorLaunchInput) (string, a
 	if err != nil {
 		return "", nil, err
 	}
-	if in.Prompts != "" && !slices.Contains(info.Features, protocol.FeatureAutoAllow) {
-		return "", nil, invalid("permission_prompts: server %s has no Always allow and asks every time; its administrator updates it", info.ServerVersion)
+	if in.Prompts != "" && !slices.Contains(info.Features, protocol.FeaturePermissionPromptDefaults) {
+		return "", nil, invalid("permission_prompts: server %s cannot apply this choice to the agent's launch flags. Ask its administrator to update it", info.ServerVersion)
 	}
 	l := links(info.DashboardURL)
 	params := protocol.RunLaunchParams{WorkspaceID: in.WorkspaceID, Task: in.Task, Harness: in.Harness, Mode: in.Mode, Model: in.Model,

@@ -975,8 +975,11 @@ sharing an id, is refused. With `always`,
 an allow also turns on [Always allow](local-gateway.md#always-allow) for
 that session and every subsession under it, replacing their own choices
 except one the server ended because its member could no longer steer it; the member-wide setting is not offered to
-a connector. `aether_launch_session` takes `permission_prompts`, and `allow`
-needs the `control` scope. Any other tool call is cut off
+a connector. `aether_launch_session` accepts `permission_prompts` in every
+mode. Omit it to follow the member’s setting, which defaults to bypassing
+tool prompts on new sessions. Use `ask` to remove native bypass where
+supported and leave ACP tool requests for a person. Explicit `allow` needs
+the `control` scope. See [launch settings](harnesses.md#modes-and-what-the-session-container-does). Any other tool call is cut off
 after 40 seconds, inside ChatGPT's wait, and answers within 2 seconds of that
 even when the server is still working on it (7 seconds for
 `aether_launch_session` and `aether_ask_assistant`, whose own early answers

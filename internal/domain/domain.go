@@ -396,6 +396,8 @@ type LaunchOptions struct {
 	PermissionPromptsClient string
 	// ReservedRunID creates the run under an ID minted beforehand.
 	ReservedRunID RunID
+	// PromptParent supplies the attached parent whose prompt choice a child inherits at launch.
+	PromptParent RunID
 	// Retry marks a launch tried again unasked after the server had no
 	// room for it: it reclaims no disk, and its refusals are counted apart
 	// from first attempts.
@@ -958,6 +960,9 @@ type Run struct {
 	ModelError   string
 	Effort       string
 	Permission   Permission
+	// PromptPolicy freezes the agent's native permission prompts at launch.
+	// Empty keeps the behavior of older sessions and custom agents.
+	PromptPolicy PermissionPrompts
 	// ACP is true when the server drives the agent over the Agent Client
 	// Protocol: every LaunchACP run, and a LaunchHeadless run whose agent
 	// serves ACP. Such a run has a session item log.

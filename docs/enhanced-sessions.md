@@ -14,7 +14,7 @@ first to install and sign in to an agent. Other terms are in the
 | --- | --- | --- |
 | `claude` | adapter `claude-agent-acp` | session mode `bypassPermissions` |
 | `codex` | adapter `codex-acp` | session mode `agent-full-access` |
-| `pi` | adapter `pi-acp` | pi never asks |
+| `pi` | adapter `pi-acp` | no native per-tool prompt gate; extensions can ask |
 | `omp` | `omp acp --auto-approve` | the `--auto-approve` flag |
 | `opencode` | `opencode acp` | `{"permission":"allow"}` in `OPENCODE_CONFIG_CONTENT` |
 | `copilot` | `copilot --acp --allow-all` | the `--allow-all` flag, which the session cannot take back |
@@ -24,8 +24,11 @@ first to install and sign in to an agent. Other terms are in the
 
 `antigravity` has no Enhanced mode ([Agents](harnesses.md#antigravity-cli)).
 
-Like Standard, an Enhanced session acts without asking by default. You can switch
-the session to a mode that asks (Claude Code, Codex and Gemini offer one).
+Like Standard, a new Enhanced session starts with the agent's native bypass
+where available. On your own account, Cloudfield also answers eligible ACP
+tool requests by default. **Ask me** at launch removes the native bypass
+where possible and leaves ACP requests for you. An agent's policy and safety
+checks can still ask.
 
 `claude`, `codex` and `pi` need their adapter installed: `cfd agent add
 <name> --enhanced` installs the agent and its adapter
@@ -660,18 +663,23 @@ session gets no mail about it.
 ### Always allow
 
 Always allow makes Cloudfield answer the agent's own permission requests to
-use a tool, in a running Enhanced session, so the session does not stop on
-each one. It picks the request's allow once option as the request arrives,
-never the agent's own always option, so turning it on answers no request
-already waiting; an answer with an Always allow choice answers its own
-request only, and one another answer beat turns nothing on. No session has
-it unless a member's login chose it.
+use a tool in a running Enhanced session. New sessions on your own account
+start with it on unless you explicitly chose Ask. Sessions on an account
+shared with you start with it off unless a session, parent or member choice
+turns it on. Custom command definitions get no implicit ACP answer. Existing
+sessions keep their behavior. Cloudfield picks the
+request's allow once option as the request arrives, never the agent's own
+always option. Turning it on answers no request already waiting; an answer
+with an Always allow choice answers its own request only, and one another
+answer beat turns nothing on. When an adapter refuses the requested bypass
+mode, or you switch away from it, the implicit default leaves requests for you.
+An explicit Always allow choice still applies.
 
 | Choice | Where | What it covers |
 | --- | --- | --- |
 | **Always allow in this session** | A permission card; `cfd answer <session-id> <request-id> <option-id> --always`; `cfd session set <session-id> --permission-prompts allow`; `always` on a connector's `aether_decide_approval` | Every later request it can answer, of the session and of every [subsession](teams.md#subsessions) under it, replacing their own choices except one the server ended ([below](#when-the-chooser-can-no-longer-steer)) |
-| **Always allow in all my sessions** | A permission card of a session you launched and own, or the switch of that name in **Settings → Launch**; only the dashboard | Your setting, the fallback for an Enhanced session, now or later, when you launched and own it and every session above it, and no choice of its own or of a session above it decides. Every turn-on, and every card answer with it, deletes the ask you set on your running top-level sessions (**Turn off in this session**, `--permission-prompts ask`, **Ask me** at launch); a teammate's ask and one on a subsession stay. A card answer then also turns that session itself on whenever the choice deciding for it is not an on of yours, as **Always allow in this session** does, and that on outlives your setting |
-| **Permission prompts**: **Ask me** or **Always allow** | The launch dialog of an Enhanced session, which starts on your setting; `cfd session "<task>" --agent <name> --mode enhanced --permission-prompts ask\|allow`; `permission_prompts` on a connector's `aether_launch_session` | The new session and its subsessions. Left untouched in the dialog, the session follows your setting; a pick, even of the option shown, is its own choice |
+| **Always allow in all my sessions** | A permission card of a session you launched and own, or **Always allow tool requests** in **Settings → Launch**; only the dashboard | Your setting, defaulting to allow for new sessions on your own account, is the fallback for an Enhanced session when you launched and own it and every session above it, and no nearer choice decides. An explicit Ask is stored. A card answer can also turn that session itself on, which outlives your setting |
+| **Permission prompts**: **Ask me** or **Always allow** | The launch dialog in every mode; `cfd session "<task>" --agent <name> --mode enhanced --permission-prompts ask\|allow`; `permission_prompts` on a connector's `aether_launch_session` | A launch choice is recorded for the new session. Ask removes native bypass where possible. In Enhanced mode, it also controls future ACP tool answers for the session and its subsessions. Untouched, the session follows your setting; an explicit pick is its own choice |
 
 On the **Needs you** page, a permission request with one allow once and one
 reject once option, each with an id no other option has, is answered on the
@@ -692,15 +700,17 @@ It never answers:
   ([Sudo in a Default session](security.md#sudo-in-a-default-session));
 - approving a plan, or any other change of the agent's mode;
 - a question, with or without a form, or a request to open a link;
-- a request whose tool kind is missing or not one ACP names, that has no
-  allow once option, or whose first allow once option has no id or shares
-  its id with another option;
+- a request missing a tool id or a known tool kind, a Pi extension question,
+  or a request without exactly one allow once option with a unique, nonblank id;
 - Cloudfield's own approvals, such as the [assistant](assistant.md)'s cards:
   Always allow is not the assistant's
   [Auto-approval](assistant.md#auto-approval).
 
-A Standard session asks in its own terminal, where Cloudfield cannot answer,
-and a Background session's agent never asks a person: neither offers it.
+A Standard session asks in its own terminal, where Cloudfield cannot answer.
+[Background](#background-sessions) can ask through ACP. A headless command
+can refuse a request that needs input. `cfd session set <session-id> --permission-prompts ask|allow|follow`
+changes future ACP answers in a running Enhanced session only, not its native
+launch flags.
 
 Who may turn it on, and its limits:
 
@@ -760,8 +770,8 @@ It is recorded:
 
 - The session's history shows each request it answered as "Allowed
   automatically".
-- Each automatic answer is a note on the session's timeline naming who
-  turned it on, with the request's title as the agent sent it ("Permission
+- Each automatic answer is a note on the session's timeline saying it was
+  on by default or naming who turned it on, with the request's title as the agent sent it ("Permission
   requested" when it sent none); one whose note cannot be written is not
   given. Each change of the session's own choice, with who made it and,
   after launch, from which client (dashboard, CLI or connector), and each
@@ -782,18 +792,21 @@ To see it and turn it off:
 
 - While it covers a session, the header shows **Always allow on**, and
   **Details → Permission prompts** says whether it is set on this session,
-  inherited from its parent session or from a member's setting, who turned
-  it on and when.
+  inherited from its parent session, taken from a member’s setting or on
+  by default. For explicit choices it names who turned it on and when.
 - **Turn off in this session** there, or
   `cfd session set <session-id> --permission-prompts ask`, makes the
-  session and the subsessions under it ask until it is turned on again or,
-  for an ask you set on your own top-level session, your setting is next
-  turned on. `--permission-prompts follow`, from its owner while nobody else
+  session and the subsessions under it ask. Turning your member setting on
+  again also clears ordinary Ask choices you made on your running top-level
+  sessions. Native flags stay as launched.
+  `--permission-prompts follow`, from its owner while nobody else
   holds its control, removes the session's own choice, on or off; the
   dashboard offers it as **Follow my setting** or **Follow its parent
   session** only where it can tell that would stop the session asking.
-- The **Always allow in all my sessions** switch in **Settings → Launch**
-  turns your setting off. A session with its own on stays on until it is
+- The **Always allow tool requests** switch in **Settings → Launch**
+  turns your setting off. When it says **On by default**, **Allow in all my
+  sessions** extends automatic answers to shared accounts and existing
+  sessions too. A session with its own on stays on until it is
   turned off there, ended or closed: one turned on with **Always allow in this session**, launched with **Always
   allow** picked, or turned on by a card answer with **Always allow in all
   my sessions** (the table).
@@ -1264,9 +1277,12 @@ six without the server, use the agent's headless command line. Claude Code keeps
 `claude -p`.
 
 The Chat view of such a session has no composer ("Background sessions take no
-input."). The task is the only prompt. A permission request that still arrives is
-answered with `allow_once`, or the first `allow_*` option if there is none, and
-never with `allow_always`.
+input."). The task is the only prompt. By default, Cloudfield gives an
+eligible ACP tool request a single `allow_once` and refuses other permission
+requests. It never chooses a persistent allow option. With **Ask me**, ACP
+tool requests wait in **Needs you**. A headless CLI can refuse a request it
+cannot handle without input. Questions and link requests keep their own
+controls.
 
 When the turn ends, the session finishes like any Background session: commit, publish and
 `completed` or `failed`, with the reason `agent exited; results committed` or

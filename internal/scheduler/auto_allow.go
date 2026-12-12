@@ -12,9 +12,46 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
+
+// Native flags are fixed before the agent starts. Later changes to Always
+// allow govern the requests the running agent sends to Cloudfield.
+func (s *Scheduler) launchPrompts(ctx context.Context, member domain.MemberID, agent string, opts domain.LaunchOptions) (domain.PermissionPrompts, error) {
+	choice := opts.PermissionPrompts
+	if opts.PromptParent != "" {
+		parent, err := AutoAllowNow(ctx, s.cfg.Store, s.cfg.Bus, opts.PromptParent)
+		if err != nil {
+			return "", fmt.Errorf("scheduler: read parent permission prompts: %w", err)
+		}
+		if parent.From != "" {
+			choice = domain.PermissionPromptsAsk
+			if parent.On {
+				choice = domain.PermissionPromptsAllow
+			}
+		}
+	}
+	if choice == "" {
+		setting, err := s.cfg.Store.MemberAutoAllow(ctx, member)
+		if err != nil {
+			return "", fmt.Errorf("scheduler: read member permission prompts: %w", err)
+		}
+		if setting.SetBy != "" && !setting.On {
+			choice = domain.PermissionPromptsAsk
+		}
+	}
+	if choice == domain.PermissionPromptsAsk {
+		return choice, nil
+	}
+	if _, override := s.harnesses[agent]; !override {
+		if _, shipped := harness.Lookup(agent); shipped && agent != "custom" {
+			return domain.PermissionPromptsAllow, nil
+		}
+	}
+	return "", nil
+}
 
 // autoAnswer decides one permission request of run without a person: only
 // while a person's choice covers the session, that person may still steer
@@ -42,13 +79,25 @@ func (s *Scheduler) autoAnswer(run domain.RunID, req acphost.Request, cancelled 
 		if err != nil {
 			return err
 		}
-		name := string(choice.SetBy)
-		if m, gerr := s.cfg.Store.GetMember(ctx, choice.SetBy); gerr == nil {
-			name = m.DisplayName
+		why := "on by default"
+		if choice.Source == domain.AutoAllowSourceDefault {
+			// A refused bypass or a subsequent mode switch must still ask.
+			if profile, ok := harness.Lookup(r.Harness); ok && profile.ACPMode != "" {
+				if session := s.acp.session(run); session == nil || session.State().Mode != profile.ACPMode {
+					choice = store.AutoAllow{}
+					return nil
+				}
+			}
+		} else {
+			name := string(choice.SetBy)
+			if m, gerr := s.cfg.Store.GetMember(ctx, choice.SetBy); gerr == nil {
+				name = m.DisplayName
+			}
+			why = "turned on by " + name
 		}
 		// No record, no automatic answer.
 		_, err = s.cfg.Bus.Publish(ctx, events.Event{WorkspaceID: r.WorkspaceID, RunID: run, Payload: events.TimelinePayload{
-			Kind: events.TimelineNote, Message: "allowed automatically (Always allow, turned on by " + name + "): " + req.Title,
+			Kind: events.TimelineNote, Message: "allowed automatically (Always allow, " + why + "): " + req.Title,
 		}})
 		return err
 	}

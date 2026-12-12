@@ -28,6 +28,8 @@ func ownPrompts(r protocol.Run) string {
 // running Enhanced session on a server with Always allow; empty otherwise.
 func promptsLine(r protocol.Run) string {
 	switch a := r.AutoAllow; {
+	case a != nil && a.Source == domain.AutoAllowSourceDefault:
+		return fmt.Sprintf(named("always allow by default on the owner's account since %s. Use cloudfield session set %s --permission-prompts ask to review future tool requests"), a.SetAt, r.ID)
 	case a != nil && a.From == domain.AutoAllowMember:
 		return fmt.Sprintf(named("always allow, from %s's setting since %s; a person changes that setting in the dashboard under Settings > Launch, and cloudfield session set %s --permission-prompts ask turns it off for this session"), a.SetBy, a.SetAt, r.ID)
 	case a != nil && a.From == domain.AutoAllowParent:
@@ -91,6 +93,6 @@ func setPermissionPrompts(c *protocol.Client, w io.Writer, runID, state string) 
 	default:
 		line = "ask"
 	}
-	_, err = fmt.Fprintf(w, "session %s permission prompts: %s\n", r.ID, line)
+	_, err = fmt.Fprintf(w, "session %s permission prompts: %s\nOnly future Enhanced tool requests change. The agent keeps its launch flags.\n", r.ID, line)
 	return err
 }

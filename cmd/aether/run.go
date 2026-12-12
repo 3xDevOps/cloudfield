@@ -60,7 +60,7 @@ func runRun(args []string) error {
 	mode := fs.String("mode", "", launchModeHelp+" (default: "+defaultModeHelp+")")
 	model := fs.String("model", "", modelHelp)
 	effort := fs.String("effort", "", effortHelp)
-	prompts := fs.String("permission-prompts", "", "ask or allow: allow makes Cloudfield answer the agent's own permission requests in this Enhanced session and its subsessions without you; sudo requests, plan approvals and questions still ask (default: your setting, changed in the dashboard under Settings > Launch)")
+	prompts := fs.String("permission-prompts", "", "ask or allow in any mode. Ask restores agent prompts where possible. Allow skips them and approves eligible Enhanced tool requests once each. Cloudfield still asks about sudo, plans and questions. By default agents skip prompts on all accounts and Cloudfield approves tools only on your own account (Settings > Launch)")
 	permission := fs.String("permission", "", "root, default or isolated: root lets sudo run without asking, default asks you before each sudo, isolated keeps every change outside the checkout to the session (default: default)")
 	workspace := fs.String("workspace", "", "workspace ID or name (default: the only workspace)")
 	account := fs.String("account", "", "member ID whose shared agent account to use")
@@ -165,8 +165,8 @@ func runRun(args []string) error {
 		if *permission != "" && !slices.Contains(info.Features, protocol.FeaturePermission) {
 			return fmt.Errorf("--permission: server %s runs every agent as root and has no permission tiers; update the server with %s", info.ServerVersion, serverUpdateCommand(info))
 		}
-		if *prompts != "" && !slices.Contains(info.Features, protocol.FeatureAutoAllow) {
-			return fmt.Errorf("--permission-prompts: server %s has no Always allow and asks every time; update the server with %s", info.ServerVersion, serverUpdateCommand(info))
+		if *prompts != "" && !slices.Contains(info.Features, protocol.FeaturePermissionPromptDefaults) {
+			return fmt.Errorf("--permission-prompts: server %s cannot apply this choice to the agent's launch flags. Update the server with %s", info.ServerVersion, serverUpdateCommand(info))
 		}
 		if *login != "" {
 			if err := requireLogins(info, "--login"); err != nil {

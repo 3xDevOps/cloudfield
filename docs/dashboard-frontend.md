@@ -1596,7 +1596,8 @@ What gives way first:
   state's label, then its pull request into **More**, then its panel switches
   into a **Panels** menu ([Header](#header)).
   Above that the mode, the permission badge, the **Always allow on** badge
-  (while `auto_allow` is set; its title says who turned it on and when; a
+  (while `auto_allow` is set; its title names the source, and gives a time
+  for an explicit choice; a
   phone's subtitle puts "· Always allow on" after the state instead),
   the fallback account and
   "Launched via" drop whole, last first, and the reason truncates last, never
@@ -3603,18 +3604,17 @@ each change through `launch.defaults.set` at once, and goes on the wire as
 `permission`. A server without the feature gets no field and no `permission`.
 
 **Permission prompts** (`PermissionPromptsControl` in
-`src/components/launch/permission-prompts-control.tsx`) follows it when
-`server.info` lists `auto-allow` and `launch.defaults.get` returned
-`permission_prompts`: **Ask me** or **Always allow**, starting on the member's
-setting, which is marked **Your setting**. While **Always allow** is chosen, a
-line under it says what still asks (`stillAsked` in `routes/run/auto-allow.ts`,
-the one sentence the card and Settings also use). The launch sends
-`permission_prompts` with `client: "dashboard"` whenever the person picked
-one, the setting's own value included, so the pick holds if the setting changes elsewhere; untouched, it
-sends neither and the session follows the setting. A
-launch that is not Enhanced hides the field and sends neither: the server
-refuses it for Background, and `allow` for Standard. It is not saved in the
-draft.
+`src/components/launch/permission-prompts-control.tsx`) follows it in every
+mode when `server.info` lists `permission-prompt-defaults`. Without a saved
+choice, **Default** starts with native bypass where possible and automatic
+Enhanced answers on the member’s own account. **Always allow** explicitly
+covers shared accounts too. **Ask me** removes native bypass where possible.
+A saved choice starts selected and is marked **Your setting**. While **Always allow** is chosen, a line names what still asks
+(`stillAsked` in `routes/run/auto-allow.ts`). The launch sends
+`permission_prompts` with `client: "dashboard"` when the person picks one,
+including the shown setting value; untouched, it sends neither and the
+session follows the setting. It is not saved in the draft. A live change
+affects future Enhanced ACP cards only.
 
 Where the gateway offers `launch.defaults.get`, the form starts from the
 member's [saved launch choices](teams.md#saved-launch-choices) on the
@@ -7295,7 +7295,8 @@ and applies again once there is room. Sections (`details.tsx`):
   with `auto-allow`, while `auto_allow` is set or the session is a running
   Enhanced one: "Always allow on · set on this session", "inherited from its
   parent session", "from your setting" or "from *name*'s setting", "· turned
-  on by *name*" and when, with **Turn off in this session**, which sends
+  on by *name*" and when for an explicit choice, or "default" with no time
+  for implicit allow, with **Turn off in this session**, which sends
   `run.auto_allow.set` `off`, and a line that the setting or the parent
   stays on for other sessions. When the server ended a choice because its
   member could no longer steer the session (`auto_allow_lost_by`), "Always
@@ -9902,7 +9903,7 @@ while one of its entries is visible, so the nav and search never disagree.
 | Group | Category (`id`) | Sections and rows (anchor ids) |
 |---|---|---|
 | You | General (`general`) | Appearance: Theme (`theme`), Text size (`text-size`); Keyboard (`keyboard`); Profile (`profile`); Setup guide (`setup-guide`) |
-| You | Launch (`launch`) | Saved defaults (`saved-launch-defaults`): Always allow in all my sessions, on a server with `auto-allow`, a switch that sends `member.permission_prompts.set` `allow` or `ask` with `client: "dashboard"` and says since when it is on and how many running sessions it covers |
+| You | Launch (`launch`) | Saved defaults (`saved-launch-defaults`): Always allow tool requests, on a server with `permission-prompt-defaults`, a switch that sends `member.permission_prompts.set` `allow` or `ask` with `client: "dashboard"`; implicit allow has no `set_at` and offers **Allow in all my sessions**. Explicit Ask is stored. The switch says how many running Enhanced sessions its ACP setting covers. Native flags change only for new sessions |
 | You | Connections (`connections`) | ChatGPT and Claude (`connectors`); GitHub (`github`) |
 | You | Notifications (`notifications`) | Push notifications (`push`); Watch notifications: push devices (`watch-push`), Quiet hours (`quiet-hours`); Slack (`slack`) |
 | You | Watches (`watches`) | Watches (`watch-list`) |

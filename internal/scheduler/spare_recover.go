@@ -214,7 +214,7 @@ func (s *Scheduler) spareAllowed(ctx context.Context, run *domain.Run, sp *spare
 	if err != nil {
 		return err
 	}
-	_, profile, _, err := s.command(ctx, run.WorkspaceID, member, account, run.Harness, run.Mode, false, "", "", "")
+	_, profile, _, err := s.sessionCommand(ctx, run.WorkspaceID, member, account, run.Harness, run.Mode, run.PromptPolicy, false, "", "", "")
 	if err != nil {
 		return err
 	}

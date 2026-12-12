@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -421,9 +422,11 @@ func TestARequestEndsAnInheritedChoiceOnTheSessionItReached(t *testing.T) {
 	if _, err := e.db.SetMemberRole(ctx, ada, domain.RoleCollaborator, e.root.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.db.SetMemberAutoAllow(ctx, store.AutoAllowRow{SetBy: ada}); err != nil {
+	setting.On = false
+	if err := e.db.SetMemberAutoAllow(ctx, setting); err != nil {
 		t.Fatal(err)
 	}
+	setting.On = true
 	if err := e.db.SetMemberAutoAllow(ctx, setting); err != nil {
 		t.Fatal(err)
 	}
@@ -677,5 +680,89 @@ func TestASweepGoesOnPastASessionItCannotJudge(t *testing.T) {
 	}
 	if !e.ended(t, good, e.bob.ID) {
 		t.Fatal("the sweep stopped before the session after the one it could not judge")
+	}
+}
+
+func TestShippedSessionPromptDefaults(t *testing.T) {
+	e, _ := newACPEnv(t)
+	ctx := t.Context()
+	launch := func(opts domain.LaunchOptions) *domain.Run {
+		t.Helper()
+		run := e.launchClaude(t, acpmock.PromptAskPermission, opts)
+		e.opened(t, run.ID)
+		return run
+	}
+	asks := func(run *domain.Run) {
+		t.Helper()
+		waitFor(t, "a permission card", func() bool {
+			return len(e.sched.ACPPending(run.ID)) == 1
+		})
+		if got := e.sched.acp.session(run.ID).State().Mode; got != "default" {
+			t.Fatalf("agent mode %q, want default", got)
+		}
+	}
+
+	run := launch(domain.LaunchOptions{})
+	waitItems(t, e.sched, run.ID, "automatic tool answer", assistantSaid("permission: allow"))
+	if choice, err := e.db.RunAutoAllow(ctx, run.ID); err != nil || !choice.On || choice.Source != domain.AutoAllowSourceDefault {
+		t.Fatalf("new session choice %+v, error %v", choice, err)
+	}
+	if err := e.sched.acp.session(run.ID).SetMode(ctx, "default"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.sched.Inject(ctx, run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptAskPermission}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	asks(run)
+
+	ask := launch(domain.LaunchOptions{PermissionPrompts: domain.PermissionPromptsAsk, PermissionPromptsClient: domain.AutoAllowClientCLI})
+	asks(ask)
+	if policy, err := e.sched.launchPrompts(ctx, e.member.ID, "omp", domain.LaunchOptions{PromptParent: ask.ID}); err != nil || policy != domain.PermissionPromptsAsk {
+		t.Fatalf("subsession policy %q, error %v", policy, err)
+	}
+	if err := e.db.SetMemberAutoAllow(ctx, store.AutoAllowRow{SetBy: e.member.ID, SetAt: time.Now(), Source: domain.AutoAllowSourceSettings, Client: domain.AutoAllowClientDashboard}); err != nil {
+		t.Fatal(err)
+	}
+	asks(launch(domain.LaunchOptions{}))
+	override := launch(domain.LaunchOptions{PermissionPrompts: domain.PermissionPromptsAllow, PermissionPromptsClient: domain.AutoAllowClientCLI})
+	waitItems(t, e.sched, override.ID, "explicit launch allow", assistantSaid("permission: allow"))
+}
+
+func TestBackgroundAskWaitsForOneToolAnswer(t *testing.T) {
+	e, _ := newBackgroundEnv(t, enhancedAgent, true)
+	run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, acpmock.PromptAskPermission, enhancedAgent, domain.LaunchHeadless,
+		domain.LaunchOptions{PermissionPrompts: domain.PermissionPromptsAsk, PermissionPromptsClient: domain.AutoAllowClientCLI})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "a background permission request", func() bool { return len(e.sched.ACPPending(run.ID)) == 1 })
+	request := e.sched.ACPPending(run.ID)[0]
+	if err := e.sched.ACPAnswer(run.ID, request.ID, "reject", nil); err != nil {
+		t.Fatal(err)
+	}
+	e.waitStoreStatus(t, run.ID, domain.RunCompleted)
+}
+
+func TestAskLaunchDoesNotClaimBypassedSpare(t *testing.T) {
+	e, _ := newSpareEnv(t)
+	e.launchClaude(t, "say pong", domain.LaunchOptions{})
+	spare := e.waitSpare(t)
+	run := e.launchClaude(t, "say pong", domain.LaunchOptions{PermissionPrompts: domain.PermissionPromptsAsk, PermissionPromptsClient: domain.AutoAllowClientCLI})
+	if run.ID == spare || run.PromptPolicy != domain.PermissionPromptsAsk {
+		t.Fatalf("ask launch %s, policy %q, bypassed spare %s", run.ID, run.PromptPolicy, spare)
+	}
+}
+
+func TestAskLaunchSetsOpenCodePermissionBeforeStartingTheAgent(t *testing.T) {
+	e := newTestEnv(t, nil)
+	for _, mode := range []domain.LaunchMode{domain.LaunchTUI, domain.LaunchHeadless} {
+		run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "write a file", "opencode", mode,
+			domain.LaunchOptions{PermissionPrompts: domain.PermissionPromptsAsk, PermissionPromptsClient: domain.AutoAllowClientCLI})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := e.rt.byName(string(run.ID)).spec.Env["OPENCODE_CONFIG_CONTENT"]; got != `{"permission":"ask"}` {
+			t.Fatalf("%s OPENCODE_CONFIG_CONTENT = %q", mode, got)
+		}
 	}
 }

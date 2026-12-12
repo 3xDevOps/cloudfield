@@ -1381,8 +1381,11 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		// Decided before the agent starts: a prompt cannot arrive between.
 		ReplaceLost: unprompted,
 		Logger:      slog.Default().With("run", runID),
-		AutoAllow:   oneShot,
+		AutoAllow:   oneShot && run.PromptPolicy != domain.PermissionPromptsAsk,
 		AutoAnswer: func(req acphost.Request, cancelled <-chan struct{}) (acphost.AutoAnswer, bool) {
+			if oneShot {
+				return acphost.AutoAnswer{}, false
+			}
 			return d.s.autoAnswer(runID, req, cancelled)
 		},
 		SystemPrompt:    systemPrompt,

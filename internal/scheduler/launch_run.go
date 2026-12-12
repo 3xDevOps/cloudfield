@@ -11,7 +11,7 @@ import (
 )
 
 // launchRun captures the base of a launch and returns the row it creates.
-func (s *Scheduler) launchRun(ctx context.Context, workspace domain.WorkspaceID, member, account domain.MemberID, task, harness string, mode domain.LaunchMode, acp, perUse bool, extraRepos []domain.RunRepo, opts domain.LaunchOptions) (*domain.Run, error) {
+func (s *Scheduler) launchRun(ctx context.Context, workspace domain.WorkspaceID, member, account domain.MemberID, task, harness string, mode domain.LaunchMode, prompts domain.PermissionPrompts, acp, perUse bool, extraRepos []domain.RunRepo, opts domain.LaunchOptions) (*domain.Run, error) {
 	s.mu.Lock()
 	bases := s.cfg.Bases
 	s.mu.Unlock()
@@ -58,6 +58,7 @@ func (s *Scheduler) launchRun(ctx context.Context, workspace domain.WorkspaceID,
 		Model:           opts.Model,
 		Effort:          opts.Effort,
 		Permission:      opts.Permission,
+		PromptPolicy:    prompts,
 		Limits:          opts.Limits,
 		Via:             domain.ViaFrom(ctx),
 		ACP:             acp,

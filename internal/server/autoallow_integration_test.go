@@ -22,9 +22,6 @@ func askedCommand(name string) string {
 	return "mkdir -p /tmp/aether-x && cd /tmp/aether-x && rm -rf * && echo " + name + "-$((40+2))"
 }
 
-// An Enhanced Claude Code session stops on a permission request no launch
-// setting turns off. Answering it with always makes Cloudfield answer the
-// next one, and turning that off makes the session ask again.
 func TestIntegrationAlwaysAllowAnswersClaudeCodesPermissionRequests(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
@@ -88,16 +85,31 @@ func TestIntegrationAlwaysAllowAnswersClaudeCodesPermissionRequests(t *testing.T
 		}
 	}
 
-	first := turn("asks", 0)
+	automatic := turn("default", 0)
+	a.waitFor(ctx, t, "the command allowed by default", func() bool {
+		if request := pending(); request != nil {
+			t.Fatalf("permission asked on a new session: %+v", request)
+		}
+		return ran(automatic)
+	})
+	a.waitIdle(ctx, t, 0)
+	if got := a.get(t).AutoAllow; got == nil || got.Source != domain.AutoAllowSourceDefault {
+		t.Fatalf("new session's auto allow = %+v", got)
+	}
+	if err := r.ctrl.Call(protocol.MethodRunAutoAllowSet, protocol.RunAutoAllowSetParams{RunID: a.run.ID, State: protocol.AutoAllowOff, Was: protocol.AutoAllowInherit}, nil); err != nil {
+		t.Fatalf("run.auto_allow.set off: %v", err)
+	}
+	seq := a.get(t).StatusSeq
+	first := turn("asks", 1)
 	answer(asked(first), protocol.AlwaysSession)
 	a.waitFor(ctx, t, "the allowed command's output", func() bool { return ran(first) })
-	a.waitIdle(ctx, t, 0)
+	a.waitIdle(ctx, t, seq)
 	if got := a.get(t).AutoAllow; got == nil || got.From != domain.AutoAllowSession || got.SetBy != string(r.e.ada.id) || got.Client != domain.AutoAllowClientCLI {
 		t.Fatalf("the session's auto allow = %+v", got)
 	}
 
-	seq := a.get(t).StatusSeq
-	second := turn("allowed", 1)
+	seq = a.get(t).StatusSeq
+	second := turn("allowed", 2)
 	a.waitFor(ctx, t, "the command to run with nobody answering", func() bool {
 		if request := pending(); request != nil {
 			t.Fatalf("with Always allow on, the session still asked: %+v", request)
@@ -120,7 +132,7 @@ func TestIntegrationAlwaysAllowAnswersClaudeCodesPermissionRequests(t *testing.T
 	if err := r.ctrl.Call(protocol.MethodRunAutoAllowSet, protocol.RunAutoAllowSetParams{RunID: a.run.ID, State: protocol.AutoAllowOff, Was: protocol.AutoAllowOn}, nil); err != nil {
 		t.Fatalf("run.auto_allow.set off: %v", err)
 	}
-	third := turn("asks-again", 2)
+	third := turn("asks-again", 3)
 	answer(asked(third), "")
 	a.waitFor(ctx, t, "the command allowed once", func() bool { return ran(third) })
 	if got := a.get(t).AutoAllow; got != nil {

@@ -880,9 +880,15 @@ installed on the launch's account, and Standard otherwise.
   ([Background sessions](enhanced-sessions.md#background-sessions)). Claude Code keeps
   `claude -p`.
 
-In all modes the agent runs with its permission prompts turned off. The
-container is the boundary ([security.md](security.md)). Standard and Background
-launches pass these flags:
+New sessions in every mode start with the agent's native permission bypass
+where it has one. In Enhanced mode, Cloudfield also answers eligible ACP tool
+requests with `allow_once` by default on your own account
+([Always allow](enhanced-sessions.md#always-allow)). Existing sessions keep
+their recorded behavior. Choose **Ask me** at launch, or pass
+`--permission-prompts ask`, to remove the native bypass where the agent allows
+it and leave Enhanced requests for a person. This cannot add a tool gate to pi
+or override an agent's own policy. The container remains the boundary
+([security.md](security.md)). Default Standard and Background launches use:
 
 | `--agent` | Standard | Background |
 | --- | --- | --- |
@@ -899,10 +905,32 @@ launches pass these flags:
 A Standard Codex session attaches its command to `codex app-server`
 ([Codex](#codex)).
 
-OpenCode has no such flag, so every OpenCode launch gets
+Cloudfield supplies OpenCode’s default bypass with
 `{"permission":"allow"}` in `OPENCODE_CONFIG_CONTENT`. Your workspace's own
 value of that variable is merged over it key by key, so a workspace that sets
 `permission` keeps its rules.
+
+`--permission-prompts ask|allow` applies at launch in Standard, Enhanced and
+Background modes. In a running Enhanced session, `cfd session set
+<session-id> --permission-prompts ask|allow|follow` changes how Cloudfield
+answers future ACP cards; it cannot change the agent's launch flags or answer
+a request already waiting. Standard asks stay in the agent's terminal.
+In Background, ACP requests wait in **Needs you** with **Ask me**. A
+headless agent can refuse a request it cannot handle unattended. Cloudfield
+keeps custom commands verbatim. Overrides of shipped names can inherit
+the shipped environment and ACP mode.
+
+| Agent | Native changes with `--permission-prompts ask` |
+| --- | --- |
+| Claude Code | `--permission-mode default`, ACP mode `default` |
+| Codex | `--sandbox workspace-write` and, in Standard, `--ask-for-approval on-request`. ACP mode `workspace-write`. A resumed app-server thread keeps its permissions |
+| pi | No native tool prompt setting |
+| oh-my-pi | `--approval-mode always-ask` |
+| OpenCode | `{"permission":"ask"}` with the same workspace precedence |
+| Copilot | Omit `--allow-all` and the `COPILOT_ALLOW_ALL` grant |
+| Gemini | `--approval-mode=default`, ACP mode `default` |
+| Cursor | Omit `--force`, keep workspace trust |
+| Antigravity | Omit `--dangerously-skip-permissions` |
 
 The task is optional in Standard and Enhanced mode. Launch without one and you
 land in the agent's terminal with an empty prompt, or an Enhanced session waits for

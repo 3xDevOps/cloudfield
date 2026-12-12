@@ -38,7 +38,7 @@ const logins: Record<string, Login> = {
 
 const switchToAsk = 'Runs with full permissions by default, like Standard; switch its mode in the session to be asked.'
 
-const permissionNotes: Record<string, string> = {
+const legacyPermissionNotes: Record<string, string> = {
   claude: switchToAsk,
   codex: switchToAsk,
   omp: 'Runs with full permissions; its ACP mode has no asking option.',
@@ -47,6 +47,19 @@ const permissionNotes: Record<string, string> = {
   copilot: 'Runs with full permissions through --allow-all, which a session cannot take back.',
   gemini: switchToAsk,
   cursor: "Runs with full permissions through --force, unless your Cursor team's auto-run controls forbid it; switch to plan or ask in the session for read-only.",
+}
+
+const launchChoice = 'Use Ask me at launch to start without the permission bypass.'
+
+const permissionNotes: Record<string, string> = {
+  claude: launchChoice,
+  codex: launchChoice,
+  omp: 'Ask me at launch sets --approval-mode always-ask.',
+  pi: 'Pi has no built-in permission prompts.',
+  opencode: 'Ask me at launch sets OpenCode permissions to ask. Workspace rules still apply.',
+  copilot: 'Ask me at launch omits --allow-all. You cannot remove it from a running session.',
+  gemini: launchChoice,
+  cursor: 'Ask me at launch omits --force. Your team’s auto-run controls still apply.',
 }
 
 export function label(agent: AgentInfo): string {
@@ -74,8 +87,9 @@ export function setupMode(agent: AgentInfo, remembered: LaunchMode | undefined):
   return defaultMode(agent, remembered) === 'acp' ? 'acp' : 'tui'
 }
 
-export function permissionNote(agent: AgentInfo): string {
-  return (agent.source === 'shipped' && permissionNotes[agent.name]) || "Permissions follow the agent's enhanced command."
+export function permissionNote(agent: AgentInfo, promptDefaults: boolean): string {
+  const notes = promptDefaults ? permissionNotes : legacyPermissionNotes
+  return (agent.source === 'shipped' && notes[agent.name]) || "Permissions follow the agent's enhanced command."
 }
 
 export function supportWords(agent: AgentInfo): string {

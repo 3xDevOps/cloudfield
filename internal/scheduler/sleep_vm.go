@@ -540,7 +540,7 @@ func (s *Scheduler) setBootCommand(ctx context.Context, entry *supervised, saver
 		how.unproven = !s.resumes(run.Harness)
 		return nil, saver.SetCommand(ctx, cid, wrapTUICommand(dir, nil))
 	}
-	_, profile, _, err := s.command(ctx, run.WorkspaceID, run.MemberID, run.AccountMember(), run.Harness, domain.LaunchTUI, false, "", run.Model, run.Effort)
+	_, profile, _, err := s.sessionCommand(ctx, run.WorkspaceID, run.MemberID, run.AccountMember(), run.Harness, domain.LaunchTUI, run.PromptPolicy, false, "", run.Model, run.Effort)
 	if err != nil {
 		return nil, err
 	}

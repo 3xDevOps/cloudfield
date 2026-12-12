@@ -1085,7 +1085,7 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 	}
 	next := *run
 	next.AccountMemberID, next.AccountLogin = to.Member, to.Login
-	profile, _, err := s.launchProfile(ctx, home.ID, to.Member, run.Harness)
+	profile, _, err := s.profileForPrompts(ctx, home.ID, to.Member, run.Harness, run.PromptPolicy)
 	if err != nil {
 		return failed(err)
 	}

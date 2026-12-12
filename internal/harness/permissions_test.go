@@ -3,10 +3,13 @@ package harness
 import (
 	"encoding/json"
 	"maps"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 type noPrompt struct {
@@ -68,7 +71,7 @@ func TestEveryShippedAgentRunsWithoutPermissionPrompts(t *testing.T) {
 				t.Fatal("no way to turn its permission prompts off")
 			}
 			if want.flag != "" {
-				argvs := map[string][]string{"tui": p.TUIArgs, "headless": p.HeadlessArgs}
+				argvs := map[string][]string{"tui": p.TUIArgs, "headless": p.HeadlessArgs, "headless resume": p.HeadlessResumeArgs}
 				// A terminal resuming through the app-server keeps the
 				// session's permissions.
 				if !p.Capabilities.Steer {
@@ -103,6 +106,93 @@ func TestEveryShippedAgentRunsWithoutPermissionPrompts(t *testing.T) {
 			}
 			if !slices.Contains(modes, want.acpMode) {
 				t.Errorf("%s does not offer mode %q", p.Name, want.acpMode)
+			}
+		})
+	}
+}
+
+func TestWithPrompts(t *testing.T) {
+	ask := map[string]struct {
+		tui, headless, acp, mode, resume, headlessResume string
+	}{
+		"claude": {
+			tui:      "claude --permission-mode default task",
+			headless: "claude -p --output-format stream-json --verbose --permission-mode default task",
+			acp:      "claude-agent-acp", mode: "default",
+			resume:         "claude --permission-mode default --resume s1 task",
+			headlessResume: "claude -p --output-format stream-json --verbose --permission-mode default --resume s1 task",
+		},
+		"codex": {
+			tui:      "codex --sandbox workspace-write --ask-for-approval on-request task",
+			headless: "codex exec --json --sandbox workspace-write task",
+			acp:      "codex-acp", mode: "workspace-write", resume: "codex resume s1 task",
+		},
+		"omp": {
+			tui:      "omp --approval-mode always-ask task",
+			headless: "omp -p --approval-mode always-ask task",
+			acp:      "omp acp --approval-mode always-ask",
+			resume:   "omp --approval-mode always-ask --resume=s1 task",
+		},
+		"opencode": {
+			tui: "opencode --prompt=task", headless: "opencode run task",
+			acp: "opencode acp", resume: "opencode --session=s1",
+		},
+		"pi":      {tui: "pi task", headless: "pi -p task", acp: "pi-acp"},
+		"copilot": {tui: "copilot --interactive=task", headless: "copilot --prompt=task", acp: "copilot --acp"},
+		"gemini": {
+			tui:      "gemini --approval-mode=default --prompt-interactive=task",
+			headless: "gemini --approval-mode=default --prompt=task",
+			acp:      "gemini --acp", mode: "default",
+		},
+		"cursor":      {tui: "agent --trust task", headless: "agent -p --trust task", acp: "agent acp"},
+		"antigravity": {tui: "agy --prompt-interactive=task", headless: "agy --print=task"},
+	}
+	for _, p := range Profiles() {
+		if p.Name == "custom" {
+			continue
+		}
+		t.Run(p.Name, func(t *testing.T) {
+			want := ask[p.Name]
+			original := p
+			original.TUIArgs = slices.Clone(p.TUIArgs)
+			original.HeadlessArgs = slices.Clone(p.HeadlessArgs)
+			original.ACPArgs = slices.Clone(p.ACPArgs)
+			original.ResumeArgs = slices.Clone(p.ResumeArgs)
+			original.HeadlessResumeArgs = slices.Clone(p.HeadlessResumeArgs)
+			original.Env = maps.Clone(p.Env)
+			original.PermissionEnv = maps.Clone(p.PermissionEnv)
+
+			got := p.WithPrompts(domain.PermissionPromptsAsk)
+			for _, choice := range []domain.PermissionPrompts{"", domain.PermissionPromptsAllow} {
+				if !reflect.DeepEqual(p.WithPrompts(choice), original) {
+					t.Errorf("WithPrompts(%q) after ask changed the shipped launch", choice)
+				}
+			}
+			check := func(label string, argv []string, command string) {
+				t.Helper()
+				if !slices.Equal(argv, strings.Fields(command)) {
+					t.Errorf("%s = %q, want %q", label, argv, command)
+				}
+			}
+			check("TUI", Argv(got.TUIArgs, "task", nil), want.tui)
+			check("headless", Argv(got.HeadlessArgs, "task", nil), want.headless)
+			check("ACP", got.ACPArgs, want.acp)
+			check("resume", got.ResumeCommand("s1", "task", "", ""), want.resume)
+			check("headless resume", got.HeadlessResumeCommand("s1", "task", "", ""), want.headlessResume)
+			if got.ACPMode != want.mode {
+				t.Errorf("ACPMode = %q, want %q", got.ACPMode, want.mode)
+			}
+			if p.Name == "copilot" {
+				delete(original.Env, "COPILOT_ALLOW_ALL")
+			}
+			if !maps.Equal(got.Env, original.Env) {
+				t.Errorf("Env = %v, want %v", got.Env, original.Env)
+			}
+			if p.Name == "opencode" {
+				original.PermissionEnv["OPENCODE_CONFIG_CONTENT"] = `{"permission":"ask"}`
+			}
+			if !maps.Equal(got.PermissionEnv, original.PermissionEnv) {
+				t.Errorf("PermissionEnv = %v, want %v", got.PermissionEnv, original.PermissionEnv)
 			}
 		})
 	}

@@ -14,7 +14,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
   return { ...actual, api: fakeApi() }
 })
 
-const on = (over: Partial<NonNullable<Run['auto_allow']>> = {}): Run => run({
+const on = (over: Partial<Pick<NonNullable<Run['auto_allow']>, 'from' | 'set_by'>> = {}): Run => run({
   mode: 'acp', acp: true, launched_by: alice.id,
   auto_allow: { from: 'session', set_by: bob.id, set_at: '2026-11-29T10:00:00Z', source: 'card', client: 'dashboard', ...over },
 })
@@ -29,10 +29,34 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  useStore.setState(useStore.getInitialState(), true)
+  act(() => useStore.setState(useStore.getInitialState(), true))
 })
 
 describe('a session Always allow covers', () => {
+  it('shows an implicit default without attributing a choice and turns it off as inherited', async () => {
+    useStore.setState({ info: { ...serverInfo, features: ['auto-allow', 'permission-prompt-defaults'] } })
+    const covered = run({ mode: 'acp', acp: true, launched_by: alice.id, auto_allow: { from: 'member', source: 'default' } })
+    vi.mocked(api.runAutoAllowSet).mockResolvedValue({ ...covered, auto_allow: undefined, auto_allow_off: 'session' })
+    render(<><AutoAllowStatus run={covered} /><AutoAllowBadge run={covered} /></>)
+    expect(screen.getByText(/Cloudfield default/)).toBeDefined()
+    expect(screen.queryByText(/turned on by|your setting/i)).toBeNull()
+    expect(screen.getByTitle(/On by default/).title).not.toMatch(/turned on by|invalid date/i)
+    await userEvent.click(screen.getByRole('button', { name: 'Turn off in this session' }))
+    expect(api.runAutoAllowSet).toHaveBeenCalledWith('run_1', 'off', 'inherit')
+  })
+
+  it('can turn on future Enhanced requests without assuming the implicit setting covers this session', async () => {
+    useStore.setState({ info: { ...serverInfo, features: ['auto-allow', 'permission-prompt-defaults'] } })
+    vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'allow', sessions: 0 } })
+    vi.mocked(api.runAutoAllowSet).mockResolvedValue(on())
+    render(<AutoAllowStatus run={run({ mode: 'acp', acp: true, launched_by: alice.id, auto_allow_off: 'session' })} />)
+    await waitFor(() => expect(useLaunchDefaults.getState().result).not.toBeNull())
+    expect(screen.queryByRole('button', { name: 'Follow my setting' })).toBeNull()
+    expect(screen.getByText(/only future Enhanced tool requests/)).toBeDefined()
+    await userEvent.click(screen.getByRole('button', { name: 'Turn Always allow on in this session' }))
+    expect(api.runAutoAllowSet).toHaveBeenCalledWith('run_1', 'on', 'off')
+  })
+
   it('says who turned it on, when and from where, and turns it off', async () => {
     const off = run({ mode: 'acp', acp: true, launched_by: alice.id })
     vi.mocked(api.runAutoAllowSet).mockResolvedValue(off)
@@ -77,7 +101,7 @@ describe('a session Always allow covers', () => {
     const parent = on({ from: 'session', set_by: bob.id })
     useStore.getState().upsertRun(parent)
     const child = run({ id: 'run_2', mode: 'acp', acp: true, launched_by: alice.id, auto_allow_off: 'session', parent_run_id: 'run_1' })
-    vi.mocked(api.runAutoAllowSet).mockResolvedValue({ ...child, auto_allow_off: undefined, auto_allow: { ...parent.auto_allow!, from: 'parent' } })
+    vi.mocked(api.runAutoAllowSet).mockResolvedValue({ ...child, auto_allow_off: undefined, auto_allow: on({ from: 'parent' }).auto_allow })
     render(<AutoAllowStatus run={child} />)
     expect(await screen.findByText(/its parent session has Always allow on, turned on by Bob .*; this session does not follow it/)).toBeDefined()
     expect(screen.queryByRole('button', { name: 'Follow my setting' })).toBeNull()
@@ -147,6 +171,13 @@ describe('a session Always allow covers', () => {
     expect(screen.queryByRole('button', { name: 'Follow my setting' })).toBeNull()
   })
 
+  it('does not report an implicit default as a confirmed all-sessions choice', async () => {
+    useStore.setState({ info: { ...serverInfo, features: ['auto-allow', 'permission-prompt-defaults'] } })
+    vi.mocked(api.runGet).mockResolvedValue(on())
+    vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'allow', sessions: 1 } })
+    expect((await readAfterAlways('run_1', 'member')).setting).toBeUndefined()
+  })
+
   it("reports the member setting only from the read the answer started, not a newer one's", async () => {
     vi.mocked(api.runGet).mockResolvedValue(on())
     let reply: (value: Awaited<ReturnType<typeof api.launchDefaultsGet>>) => void = () => {}
@@ -196,7 +227,7 @@ describe('a session Always allow covers', () => {
     expect(screen.getByText('Always allow on')).toBeDefined()
     rerender(<AutoAllowBadge run={run({ mode: 'acp', acp: true })} />)
     expect(screen.queryByText('Always allow on')).toBeNull()
-    useStore.setState({ info: serverInfo })
+    act(() => useStore.setState({ info: serverInfo }))
     rerender(<AutoAllowBadge run={on()} />)
     expect(screen.queryByText('Always allow on')).toBeNull()
   })

@@ -286,8 +286,8 @@ type Profile struct {
 	ACPArgs []string
 	// ACPInstall is the adapter package for an agent whose CLI does not serve ACP itself.
 	ACPInstall *ACPInstall
-	// ACPMode is the session mode a new enhanced session starts in: the
-	// agent's mode that acts without asking. Empty keeps the agent's default.
+	// ACPMode is the starting mode for a new Enhanced session.
+	// Empty keeps the agent's default.
 	ACPMode string
 	// ACPSystemPrompt marks an ACP server that appends session/new,
 	// session/resume and session/load _meta.systemPrompt.append to the
@@ -320,7 +320,7 @@ type Profile struct {
 	// Env are fixed variables the CLI needs to start at all; a workspace
 	// variable never overrides them.
 	Env map[string]string
-	// PermissionEnv turns off the prompts of an agent with no flag for it.
+	// PermissionEnv sets permission defaults before workspace overrides.
 	PermissionEnv map[string]string
 	// CredentialPaths is the allowlist of paths an account share exposes from
 	// the owner's home. Resolve them with LoginPaths.

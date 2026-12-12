@@ -46,7 +46,7 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 	s.mu.Lock()
 	dashboardURL, dashboardErr := s.tailnetDashboardURL, s.tailnetDashboardErr
 	s.mu.Unlock()
-	features := []string{protocol.FeatureMultiRepo, protocol.FeaturePermission, protocol.FeatureWorkspaceAccess, protocol.FeatureLaunchWait, protocol.FeatureAutoAllow, protocol.FeatureLaunchLimits, protocol.FeatureFileOps, protocol.FeatureFileSearch, protocol.FeatureSubscriptionSwitch, protocol.FeatureLinkMember, protocol.FeatureSandbox}
+	features := []string{protocol.FeatureMultiRepo, protocol.FeaturePermission, protocol.FeatureWorkspaceAccess, protocol.FeatureLaunchWait, protocol.FeatureAutoAllow, protocol.FeaturePermissionPromptDefaults, protocol.FeatureLaunchLimits, protocol.FeatureFileOps, protocol.FeatureFileSearch, protocol.FeatureSubscriptionSwitch, protocol.FeatureLinkMember, protocol.FeatureSandbox}
 	if s.dictationInstalled() {
 		features = append(features, protocol.FeatureDictation, protocol.FeatureDictationLive)
 	}
@@ -192,9 +192,6 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 	}
 	if note, ok := ctx.Value(auditNoteKey{}).(*auditNote); ok && prompts != "" {
 		note.always = true
-	}
-	if prompts != "" && mode == domain.LaunchHeadless {
-		return nil, invalidParams("permission_prompts does not apply to a background session, which never asks a person")
 	}
 	// A launch that waited for room is tried again with the client its
 	// first try recorded here.
@@ -468,11 +465,6 @@ func (s *Server) launchRun(ctx, caller context.Context, member domain.MemberID, 
 		if mode, err = s.cfg.Runs.DefaultMode(ctx, member, requested, p.Harness); err != nil {
 			return nil, rpcError(err)
 		}
-	}
-	// A Standard session asks in its own terminal, where Cloudfield cannot
-	// answer, and would show no state to turn off.
-	if p.PermissionPrompts == protocol.PermissionPromptsAllow && mode != domain.LaunchACP {
-		return nil, invalidParams(fmt.Sprintf("permission_prompts allow needs an Enhanced session, where Cloudfield answers the agent's requests; this launch is %s", mode))
 	}
 	chosen, excluded := fallback.Select(ctx, s.cfg.Store, measured, member, domain.Account{Member: requested, Login: login}, p.Harness, workspaces, policy,
 		Launchable(s.cfg.Runs, payer, member, requested, p.Harness, mode, permission))

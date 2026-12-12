@@ -1414,6 +1414,10 @@ var errMemberDefinitionOnly = errors.New("is your own agent definition, which ru
 // registry. Only server-controlled CredentialPaths decide what a share
 // exposes, so member's own definition is refused on another member's account.
 func (s *Scheduler) launchProfile(ctx context.Context, member, account domain.MemberID, harnessName string) (harness.Profile, map[domain.LaunchMode][]string, error) {
+	return s.profileForPrompts(ctx, member, account, harnessName, "")
+}
+
+func (s *Scheduler) profileForPrompts(ctx context.Context, member, account domain.MemberID, harnessName string, prompts domain.PermissionPrompts) (harness.Profile, map[domain.LaunchMode][]string, error) {
 	profile, inRegistry := harness.Lookup(harnessName)
 	var tui, headless, acp []string
 	spec, ok := s.harnesses[harnessName]
@@ -1454,6 +1458,7 @@ func (s *Scheduler) launchProfile(ctx context.Context, member, account domain.Me
 		profile.HeadlessResumeArgs = nil
 		profile.SideQuestionArgs = nil
 	case inRegistry:
+		profile = profile.WithPrompts(prompts)
 		tui, headless, acp = profile.TUIArgs, profile.HeadlessArgs, profile.ACPArgs
 	default:
 		return harness.Profile{}, nil, fmt.Errorf("scheduler: unknown harness %q; register it with: cloudfield agent add %s", harnessName, harnessName)

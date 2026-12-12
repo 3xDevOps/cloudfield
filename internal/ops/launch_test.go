@@ -389,14 +389,14 @@ func TestKeylessLaunchSkipsAnEnhancedSessionNotYetRunning(t *testing.T) {
 	}
 }
 
-// permission_prompts is refused on a server that would drop it and ask.
-func TestLaunchPermissionPromptsNeedsAlwaysAllow(t *testing.T) {
+func TestLaunchPermissionPromptsNeedsLaunchFlagSupport(t *testing.T) {
 	f := newFake(t)
+	f.answers[protocol.MethodServerInfo] = returns(protocol.ServerInfoResult{Features: []string{protocol.FeatureAutoAllow}})
 	f.answers[protocol.MethodRunLaunch] = returns(protocol.RunLaunchResult{Run: protocol.Run{ID: "run-9", Status: "queued"}})
 	text, _, failed := try(t, connectorSession(t, f, ScopeWrite), "aether_launch_session",
-		map[string]any{"workspace_id": "ws-1", "harness": "claude", "task": "t", "permission_prompts": "allow"})
-	if !failed || !strings.Contains(text, "has no Always allow") || len(called(f, protocol.MethodRunLaunch)) != 0 {
-		t.Fatalf("permission_prompts on a server without Always allow = %q, run.launch %v", text, called(f, protocol.MethodRunLaunch))
+		map[string]any{"workspace_id": "ws-1", "harness": "claude", "task": "t", "permission_prompts": "ask"})
+	if !failed || !strings.Contains(text, "launch flags") || len(called(f, protocol.MethodRunLaunch)) != 0 {
+		t.Fatalf("permission_prompts on an older server = %q, run.launch %v", text, called(f, protocol.MethodRunLaunch))
 	}
 }
 
