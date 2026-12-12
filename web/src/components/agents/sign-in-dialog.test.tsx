@@ -844,7 +844,7 @@ describe('sign-in dialog: Claude subscription or Anthropic Console', () => {
 
 describe('sign-in dialog: switching the default login', () => {
   const claude = agentInfo({ display_name: 'Claude Code', login_command: 'claude auth login', console_login_command: 'claude auth login --console', login_found: true })
-  const refusal = 'agent.login.check: your default login is in use by your sessions run-test000001 (end them, or free the sandbox of one that has ended), and signing it in again rewrites the files they sign in with; sign it in again once no session uses it'
+  const refusal = 'agent.login.check: your default login is in use by your sessions run-test000001 (they hold it until they end and their sandboxes are removed), and signing it in again rewrites the files they sign in with; sign it in again once no session uses it'
 
   async function signInWith(client: Api, kind: string, after: AgentLogin) {
     const user = userEvent.setup()
