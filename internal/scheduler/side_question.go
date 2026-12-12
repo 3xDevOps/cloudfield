@@ -40,10 +40,8 @@ type SideExchange struct {
 var errSideQuestionExited = errors.New("the agent's CLI exited before it answered")
 
 // AskSideQuestion answers question from the conversation of run's agent
-// without adding to it, as Claude Code's /btw does: a second CLI in the
-// session's sandbox resumes the conversation without saving to it and is
-// asked there, while the agent works. history is the earlier exchanges,
-// oldest first.
+// without adding to it. A second CLI in the sandbox answers while the agent
+// works. history is the earlier exchanges, oldest first.
 func (s *Scheduler) AskSideQuestion(ctx context.Context, id domain.RunID, question string, history []SideExchange) (string, error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, sideQuestionTimeout, fmt.Errorf("no answer within %s", sideQuestionTimeout))
 	defer cancel()
@@ -80,8 +78,22 @@ func (s *Scheduler) AskSideQuestion(ctx context.Context, id domain.RunID, questi
 	if !ok {
 		return "", fmt.Errorf("%w: the runtime cannot run a managed exec", runtime.ErrExecUnavailable)
 	}
+	model := run.Model
+	var prompt []byte
+	if profile.Name == "omp" {
+		if session := s.acp.session(id); session != nil {
+			if session.SessionID() != run.HarnessSessionID {
+				return "", errors.New("the agent's conversation changed before the side question could be asked")
+			}
+			model = cmp.Or(session.Model(), model)
+		}
+		prompt, err = s.ompSidePrompt(id, question, history)
+		if err != nil {
+			return "", err
+		}
+	}
 	exec, err := managed.StartExecPipe(ctx, live.ContainerID, runtime.ExecSpec{
-		Argv:       profile.SideQuestionCommand(run.HarnessSessionID, run.Model, run.Effort),
+		Argv:       profile.SideQuestionCommand(run.HarnessSessionID, model, run.Effort),
 		WorkingDir: s.cfg.WorktreeMount, Env: slices.Clone(enhancedExecEnv), CreationKey: "side-" + rand.Text(),
 	})
 	if err != nil {
@@ -104,11 +116,15 @@ func (s *Scheduler) AskSideQuestion(ctx context.Context, id domain.RunID, questi
 		err    error
 	}
 	answered := make(chan result, 1)
-	// The CLI's input stays open until the answer is read: the CLI cancels
-	// a side question whose input ends.
 	go func() {
-		answer, askErr := askSideQuestion(att.Stdin(), att.Stdout(), question, history)
-		answered <- result{answer, askErr}
+		var r result
+		if prompt != nil {
+			r.answer, r.err = askOMPSideQuestion(att.Stdin(), att.Stdout(), prompt)
+		} else {
+			// Claude Code cancels a side question whose input ends.
+			r.answer, r.err = askSideQuestion(att.Stdin(), att.Stdout(), question, history)
+		}
+		answered <- r
 	}()
 	select {
 	case r := <-answered:
@@ -177,16 +193,23 @@ func askSideQuestion(in io.Writer, out io.Reader, question string, history []Sid
 			return "", fmt.Errorf("read the agent's answer: %w", err)
 		}
 		// A synthetic answer is the CLI's error message.
-		switch {
-		case answer.Synthetic:
+		if answer.Synthetic {
 			return "", errors.New(truncateRunes(answer.Response, sideQuestionErrorMax))
-		case len(answer.Response) > protocol.SideQuestionAnswerMaxBytes:
-			return "", fmt.Errorf("the answer is longer than %d bytes", protocol.SideQuestionAnswerMaxBytes)
 		}
-		return answer.Response, nil
+		return sideQuestionAnswer(answer.Response)
 	}
 	if err := lines.Err(); err != nil {
 		return "", fmt.Errorf("read the agent's CLI: %w", err)
 	}
 	return "", errSideQuestionExited
+}
+
+func sideQuestionAnswer(text string) (string, error) {
+	if len(text) > protocol.SideQuestionAnswerMaxBytes {
+		return "", fmt.Errorf("the answer is longer than %d bytes", protocol.SideQuestionAnswerMaxBytes)
+	}
+	if strings.TrimSpace(text) == "" {
+		return "", errSideQuestionExited
+	}
+	return text, nil
 }

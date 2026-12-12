@@ -682,7 +682,7 @@ make test-integration INTEGRATION_PKGS='./internal/scheduler ./internal/server' 
   INTEGRATION_RUN='TestIntegrationEnhancedRun'
 ```
 
-Run as `claude`, acpmock answers a side question with
+Run as `claude-agent-acp --cli` or `omp --mode=rpc`, acpmock answers a side question with
 `Side answer: <question>` and fails the question `fail`.
 
 `TestACPAdapterInstall` installs the pinned Claude Code and Codex adapters

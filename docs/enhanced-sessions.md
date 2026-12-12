@@ -547,9 +547,11 @@ still being answered." Side questions are not counted in the session's
 
 `/btw` is offered in an Enhanced session whose agent's entry in the agent
 catalogue (`agent.list`) has `side_questions`, also while the session sleeps or
-starts. Only Claude Code answers side questions for now: the server asks a
-second Claude Code CLI in the session's sandbox, and the other agents have no
-such request.
+starts. Claude Code and oh-my-pi answer them. Claude Code reads its saved
+conversation through the Enhanced adapter, even when there is no standalone
+`claude` on `PATH`. oh-my-pi answers from recent Chat text and earlier side
+answers, not tool output or attachments. It needs an `omp` with the `btw`
+RPC command (18.6.3 or newer). Both run a second CLI in the session's sandbox.
 
 ## Permissions and input
 

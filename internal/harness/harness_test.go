@@ -396,6 +396,7 @@ func TestArgvModel(t *testing.T) {
 
 func TestArgvEffort(t *testing.T) {
 	claude, _ := Lookup("claude")
+	omp, _ := Lookup("omp")
 	codex, _ := Lookup("codex")
 	copilot, _ := Lookup("copilot")
 	tests := []struct {
@@ -411,10 +412,8 @@ func TestArgvEffort(t *testing.T) {
 			[]string{"claude", "--dangerously-skip-permissions", "--resume", "s1", "--effort", "low"}},
 		{"claude before a headless resume's prompt", claude.HeadlessResumeCommand("s1", "go on", "", "low"),
 			[]string{"claude", "-p", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions", "--resume", "s1", "--effort", "low", "go on"}},
-		{"claude appended to a side question", claude.SideQuestionCommand("s1", "opus", "low"),
-			[]string{"claude", "-p", "--resume", "s1", "--no-session-persistence", "--input-format", "stream-json",
-				"--output-format", "stream-json", "--verbose", "--settings", `{"disableAllHooks":true}`, "--strict-mcp-config",
-				"--model", "opus", "--effort", "low"}},
+		{"omp side questions use the session's model and effort but not its writable session", omp.SideQuestionCommand("s1", "anthropic/sonnet", "low"),
+			append(slices.Clone(omp.SideQuestionArgs), "--model=anthropic/sonnet", "--thinking=low")},
 		{"codex before the task", Argv(codex.HeadlessArgs, "do it", codex.LaunchArgs("", "xhigh")),
 			[]string{"codex", "exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "-c", "model_reasoning_effort=xhigh", "do it"}},
 		{"codex appended without a task", Argv(codex.TUIArgs, "", codex.LaunchArgs("", "low")),

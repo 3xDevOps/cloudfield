@@ -89,7 +89,16 @@ func resumeArgv(template []string, session, prompt string, launch []string) []st
 
 // SideQuestionCommand starts the CLI that answers side questions about session.
 func (p Profile) SideQuestionCommand(session, model, effort string) []string {
-	return append(expand(p.SideQuestionArgs, SessionPlaceholder, session), p.LaunchArgs(model, effort)...)
+	if len(p.SideQuestionArgs) == 0 || session == "" {
+		return nil
+	}
+	args := append(expand(p.SideQuestionArgs, SessionPlaceholder, session), p.LaunchArgs(model, effort)...)
+	if p.ACPInstall != nil {
+		// A separate exec does not inherit the adapter's CLI selection. Ask
+		// inside the running sandbox, where the installation may have changed.
+		return p.ACPCommand(args, p.TUIArgs[0], "")
+	}
+	return args
 }
 
 // ACPCommand is the argv that starts adapter. An adapter with a bundled CLI
