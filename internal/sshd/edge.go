@@ -44,6 +44,9 @@ type connIdentity struct {
 	// instead of a pairing code: it has no device, so refuseEdgeSignIn
 	// refuses it the steps that would outlive its cut-offs.
 	edgeSignIn bool
+	// direct marks a direct or tailnet connection, whose device holds only
+	// within its lease (deviceLease).
+	direct bool
 }
 
 // connIdentityKey carries a connection's connIdentity in the context of its
@@ -303,9 +306,8 @@ func deviceLabel(grant edgeproto.Grant, key ssh.PublicKey) string {
 }
 
 // deviceRefusal refuses a revoked device. Any other device is admitted
-// on every path: the edge vouched for its member's account when it was
-// registered, so it also authenticates that member on a direct or tailnet
-// connection.
+// through the edge, which vouches for it on each connection, and on a
+// direct or tailnet connection within its lease.
 func deviceRefusal(dev *domain.Device) error {
 	if dev.Status != domain.DeviceRevoked {
 		return nil
@@ -315,9 +317,10 @@ func deviceRefusal(dev *domain.Device) error {
 }
 
 // directDevice admits an edge device key on a direct or tailnet
-// connection, so a link with both an address and an edge reaches the
-// server either way. It only reads: it also runs for unsigned probes.
-func (s *Server) directDevice(ctx context.Context, key ssh.PublicKey) (*ssh.Permissions, bool, error) {
+// connection while the edge has vouched for it within deviceLease, so a
+// link with both an address and an edge reaches the server either way.
+// It only reads: it also runs for unsigned probes.
+func (s *Server) directDevice(ctx context.Context, cm ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, bool, error) {
 	ids, ok := s.cfg.Store.(store.IdentityStore)
 	if !ok || key.Type() != ssh.KeyAlgoED25519 {
 		return nil, false, nil
@@ -331,6 +334,9 @@ func (s *Server) directDevice(ctx context.Context, key ssh.PublicKey) (*ssh.Perm
 	}
 	if err := deviceRefusal(dev); err != nil {
 		return nil, true, err
+	}
+	if leaseRunOut(dev) {
+		return nil, true, s.leaseRefusal(cm, dev)
 	}
 	return devicePermissions(dev.Member, dev), true, nil
 }
@@ -665,6 +671,9 @@ func (s *Server) claimServer(ctx context.Context, grant edgeproto.Grant, key ssh
 	dev, err := s.claimDevice(ctx, ids, m.ID, account, edgeproto.DeviceKeyLine(key), deviceLabel(grant, key))
 	if err != nil {
 		return nil, err
+	}
+	if err := ids.TouchDevice(ctx, dev.ID, time.Now().UTC()); err != nil {
+		return nil, fmt.Errorf("sshd: claim: %w", err)
 	}
 	s.notifyDirectory()
 	slog.Info("sshd: claimed through the edge", "member", m.ID, "device", dev.ID,
@@ -1070,7 +1079,8 @@ func (s *Server) closeMemberConns(member domain.MemberID) {
 }
 
 // checkConnIdentity re-reads that the member exists and, on a connection
-// that authenticated with an edge device, that the device is not revoked.
+// that authenticated with an edge device, that the device is not revoked
+// and, on a direct or tailnet connection, that its lease has not run out.
 func (s *Server) checkConnIdentity(ctx context.Context, id connIdentity) error {
 	if _, err := s.memberFor(ctx, id.member); errors.Is(err, errMemberRemoved) {
 		return GrantRefused{Err: err}
@@ -1094,14 +1104,17 @@ func (s *Server) checkConnIdentity(ctx context.Context, id connIdentity) error {
 	if deviceRefusal(dev) != nil {
 		return GrantRefused{Err: fmt.Errorf("sshd: device %s is %s", id.device, dev.Status)}
 	}
+	if id.direct && leaseRunOut(dev) {
+		return GrantRefused{Err: fmt.Errorf("sshd: device %s: the edge last vouched for it at %s", id.device, vouchedAt(dev))}
+	}
 	return nil
 }
 
 // watchDevice closes a connection that authenticated with an edge device
 // once the device stops admitting it: revoked or removed by another
 // process, such as `aether-server device review`, which cannot reach this
-// server's connections. A revocation through this server closes them at
-// once instead.
+// server's connections, or its lease ran out on a direct or tailnet
+// connection. A revocation through this server closes them at once instead.
 func (s *Server) watchDevice(ctx context.Context, id connIdentity, abort func()) {
 	ticker := time.NewTicker(s.cfg.revalidateInterval)
 	defer ticker.Stop()

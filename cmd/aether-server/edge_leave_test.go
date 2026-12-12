@@ -101,9 +101,9 @@ func TestEdgeLeaveAnswers(t *testing.T) {
 		{"other refusal", false, other, false, []string{
 			"the edge kept this server: the edge closed the control connection (status 1008): frame 0: bad signature\nedge-url is unchanged\n" + unset,
 		}, "Servers page"},
-		{"applied", false, applied, true, []string{"left <url>; members keep direct and tailnet access\n"}, "did not answer"},
-		{"already removed", false, unlisted, true, []string{"left <url>; members keep direct and tailnet access\nthe edge no longer lists this server\n"}, "did not answer"},
-		{"no answer", false, nil, true, []string{"left <url>; members keep direct and tailnet access\n" +
+		{"applied", false, applied, true, []string{"left <url>; devices keep direct and tailnet access for 24 hours after their last connection through an edge\n"}, "did not answer"},
+		{"already removed", false, unlisted, true, []string{"left <url>; devices keep direct and tailnet access for 24 hours after their last connection through an edge\nthe edge no longer lists this server\n"}, "did not answer"},
+		{"no answer", false, nil, true, []string{"left <url>; devices keep direct and tailnet access for 24 hours after their last connection through an edge\n" +
 			"the edge did not answer within 200ms, so it may still list this server; its owner can remove it with Remove on the edge's Servers page\n"}, ""},
 	} {
 		t.Run(row.name, func(t *testing.T) {

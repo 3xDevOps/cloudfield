@@ -237,8 +237,9 @@ cfd link <server-id> --addr 192.168.1.50:2222
 
 The device key from `cfd login` signs in at the address exactly as through
 the edge, and the host key must derive the server id on both paths. This is
-the shorter path on a LAN or VPN, and the way in while the edge is down.
-Anything else, such as an SSH key or invite code from before GitHub sign-in,
+the shorter path on a LAN or VPN, and the way in while the edge is down, for
+24 hours after the device last connected through the edge
+([edge.md](edge.md#device-lease)). Anything else, such as an SSH key or invite code from before GitHub sign-in,
 is refused, on a fresh server too, with
 
 ```

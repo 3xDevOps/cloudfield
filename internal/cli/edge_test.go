@@ -340,6 +340,36 @@ func TestDialLinkedKeepsDirectRefusalBannerForFailure(t *testing.T) {
 	}
 }
 
+// A direct refusal for the device's lease is shown whole, beside the edge
+// that carried the connection instead and so renewed it; without an edge
+// it is the error.
+func TestDialLinkedShowsTheLeaseRefusal(t *testing.T) {
+	w := newEdgeWorld(t)
+	lease := &edgeproto.Refused{Kind: edgeproto.RefusedDeviceLease, Device: "laptop", Refusal: edgeproto.Refusal(
+		`the edge has not vouched for device "laptop" in the last 24 hours (last at 2026-01-02T03:04:05Z), so this server admits it ` +
+			"only through the edge until it connects through the edge again; to do that now, run: cloudfield link " + w.serverID())}
+	addr := (&edgeWorld{host: w.host, device: w.device, refusal: lease.Banner()}).listen(t)
+	edge := w.edge(t, "")
+	w.signIn(t, edge.URL)
+	stderr := captureStderr(t)
+	conn, err := Dial(Config{Addr: addr, EdgeURL: edge.URL, ServerID: w.serverID()})
+	out := stderr()
+	if err != nil {
+		t.Fatalf("Dial with the address refusing the lease: %v", err)
+	}
+	_ = conn.Close()
+	want := fmt.Sprintf("cloudfield: %s refused this device's lease for direct connections: %s\n"+
+		"cloudfield: reached server %s through %s instead, which renews the lease\n", addr, lease.Refusal, w.serverID(), edge.URL)
+	if out != want {
+		t.Fatalf("stderr = %q, want %q", out, want)
+	}
+
+	_, err = Dial(Config{Addr: addr, ServerID: w.serverID()})
+	if err == nil || err.Error() != string(lease.Refusal) {
+		t.Fatalf("Dial with no edge = %v, want the refusal %q", err, lease.Refusal)
+	}
+}
+
 func TestDialLinkedReportsBothCauses(t *testing.T) {
 	w := newEdgeWorld(t)
 	edge := w.edge(t, edgeproto.RefusalNotConnected)

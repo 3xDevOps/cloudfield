@@ -95,8 +95,8 @@ type MergeSettings struct {
 }
 
 // MergeSnapshot is one member as a merge plan read it. Devices carry no
-// approval code and no last-seen time. SharedWithMe lists the members
-// sharing their agent account with it, OpenInvitations the open
+// approval code, last-seen time or signed-in time. SharedWithMe lists the
+// members sharing their agent account with it, OpenInvitations the open
 // invitations it created or that link to it. The workspaces it owns and
 // was granted go to the survivor.
 type MergeSnapshot struct {
@@ -507,7 +507,7 @@ func mergeSnapshot(ctx context.Context, tx *sql.Tx, id domain.MemberID) (*MergeS
 		return nil, err
 	}
 	for _, dev := range snap.Devices {
-		dev.ApprovalCode, dev.LastSeenAt = "", nil
+		dev.ApprovalCode, dev.LastSeenAt, dev.SignedInAt = "", nil, time.Time{}
 	}
 	if err = tx.QueryRowContext(ctx, `SELECT
 		(SELECT COUNT(*) FROM visible_runs WHERE member_id = ?1), (SELECT COUNT(*) FROM schedules WHERE member_id = ?1)`, id).

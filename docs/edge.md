@@ -28,7 +28,8 @@ flowchart LR
 The edge splices the two outbound connections. SSH runs end to end between
 client and server, so the edge cannot read it. The edge says who signed in; the
 server alone decides what that person may do. A device's link to the
-server's own address or tailnet name, the tailnet logins of members from a
+server's own address or tailnet name, within the device's
+[lease](#device-lease), the tailnet logins of members from a
 release that let tailnet logins join, and `cfd gui` keep working beside the
 edge; nobody joins any other way.
 
@@ -61,7 +62,7 @@ another edge. Otherwise use the config key:
 
 ```sh
 sudo cfd-server config set edge-url https://edge.cloudfield.ai
-sudo cfd-server config set edge-url ""     # off: nobody new joins; tailnet logins and signed-in devices reach it at its address
+sudo cfd-server config set edge-url ""     # off: nobody new joins; tailnet logins reach it at its address, signed-in devices for 24 hours (see Device lease)
 sudo systemctl restart cloudfield-server      # apply the change
 ```
 
@@ -89,7 +90,8 @@ sudo cfd-server edge claim-code --admin <member id>   # or, from a super admin's
 
 Leaving an edge, or trusting a new key, after the edge or its key was
 compromised does not undo what it admitted: every device it registered keeps
-working on the direct and tailnet port. Review them with `sudo cfd-server
+working on the direct and tailnet port until its [lease](#device-lease) runs
+out. Review them with `sudo cfd-server
 device review`, which shows when each was first seen, and revoke those first
 seen since the compromise could have begun.
 
@@ -427,13 +429,13 @@ the server; the edge's Servers page shows whether it is still listed. The edge
 had already removed the server when it closes
 with status 1008 and `server is no longer enrolled at this edge`. In both cases
 `edge leave` forgets the owner, empties `edge-url` and prints `left <url>;
-members keep direct and tailnet access`, followed in the second by `the edge no
-longer lists this server`. Any other close kept the server: `edge leave`
+devices keep direct and tailnet access for 24 hours after their last
+connection through an edge` ([Device lease](#device-lease)), followed in the
+second by `the edge no longer lists this server`. Any other close kept the server: `edge leave`
 prints the edge's reason followed by `edge-url is unchanged`, and changes
 neither `edge-url` nor the owner. An edge that does not answer within 15
 seconds gets the leave as before: `edge leave` forgets the owner, empties
-`edge-url` and prints, after `left <url>; members keep direct and tailnet
-access`:
+`edge-url` and prints, after the `left <url>` line:
 
 ```
 the edge did not answer within 15s, so it may still list this server; its owner can remove it with Remove on the edge's Servers page
@@ -803,9 +805,8 @@ On a server `cfd servers` marks invited, `cfd link <server id>` and
 and pin this server? [y/N]`. Compare the host key with `sudo ssh-keygen -lf
 /var/lib/aether/ssh/host_ed25519_key` on the server. Without a terminal it needs
 `--yes`. `--addr host:2222` tries a direct address first (3-second timeout) and
-falls back to the edge. The direct path admits every device key the server
-registered when its account signed in through the edge, until it is revoked
-on the server; it never asks the edge again.
+falls back to the edge. The direct path admits the device key within its
+[lease](#device-lease).
 
 `cfd link` points the repository's `aether` remote at
 `<server id>.edge.aether.invalid` and sets `core.sshCommand` to `cloudfield
@@ -825,6 +826,30 @@ device "dana-laptop", signed in as github account dana, is waiting for approval:
 
 When the old server sent an approval code for `sudo aether-server device
 approve <code>`, the last line names that command instead.
+
+#### Device lease
+
+A device key the server registered when its account signed in through the
+edge also works on the direct address and on the address the server
+announces on its tailnet, for 24 hours after the edge last vouched for it:
+its lease. Every connection of the device through the edge renews the lease,
+the client's own fallback to the edge included, and so does a claim. A device
+registered before an upgrade to a release with the lease has a full lease
+from the upgrade. Past the lease the direct path refuses the device:
+
+```
+the edge has not vouched for device "laptop" in the last 24 hours (last at 2026-12-10T09:00:00Z), so this server admits it only through the edge until it connects through the edge again; to do that now, run: cloudfield link <server id>
+```
+
+A link with `--addr` and an edge shows that refusal on stderr, after
+`cloudfield: <address> refused this device's lease for direct connections:`,
+then `cloudfield: reached server <server id> through <edge> instead, which
+renews the lease`. Through the tailnet address the fallback is silent. A link
+with an address and no edge fails with the refusal. An open direct or tailnet
+connection closes within 3 seconds after its lease runs out; connections
+through the edge are not held to it. A sign-out or revocation at the edge
+therefore ends a device's direct and tailnet access within 24 hours, and
+`cfd device revoke <id>` on the server ends it at once.
 
 #### When the address you signed in at is retiring
 
@@ -938,7 +963,7 @@ revoked, so that account needs a new invitation.
 | The GitHub account an open invitation names, by login or verified email | Joins with the invited role by signing in, until the invitation is used, revoked or expires after 7 days. Whoever holds that login then joins: someone who took it over after a rename, or the stranger a mistyped login names. The server asks for the join link instead only when a member identity or device on it still records that login or email under another GitHub account; removing that member, or deleting their account at the edge, forgets the record. It also asks for the link from an account the server let go (its member removed, the account unlinked, or deleted at the edge) until that account joins by a link |
 | An account an invitation links to an existing member | Refused without the join link: `<account> is invited to this server; open the invitation link the admin sent, or run: aether link <link>` |
 | A compromised edge or its signing key | Forges a grant for any member's account and reaches every server on the edge as that member. Joins through any open invitation that adds a member, with its role and workspaces |
-| A stolen device key | Reaches the direct address until the device is revoked on the server. Through the edge it also needs the token or the edge |
+| A stolen device key | Reaches the direct address until the device is revoked on the server or its [lease](#device-lease) runs out, 24 hours after it last connected through the edge. Through the edge it also needs the token or the edge |
 | A stolen device token | Nothing: the server also requires the device key |
 
 A compromised edge cannot read SSH, impersonate a server to a linked
@@ -972,9 +997,9 @@ traffic is the exception to end to end encryption.
 | `cfd member remove <id>`, `cfd device revoke <id>` | Closed at once | Closed at once |
 | `cfd member unlink <member-id> github:<user id>` | Closed at once: the account's devices are revoked | Closed at once |
 | Revoking in `sudo cfd-server device review` | Closed within 3 seconds | The same |
-| `cfd logout`, or revoking on the edge's Devices page | Closed at once | Stay open, and new ones are admitted: the device key is still registered on the server, so revoke it there too |
+| `cfd logout`, or revoking on the edge's Devices page | Closed at once | Closed, and new ones refused, once the device's [lease](#device-lease) runs out: within 24 hours. Revoke it on the server to end them at once |
 | Deleting the account ([Deleting an account](#deleting-an-account)) | Closed at once | Closed: each server removes the account's edge devices (when it next connects to the edge, if it is offline) |
-| `aether-edge accounts block` or `delete` by the edge's operator | Stay open until they end or the edge restarts | `delete` reaches each server at its next enrollment |
+| `aether-edge accounts block` or `delete` by the edge's operator | Stay open until they end or the edge restarts | Closed within 24 hours, once the lease runs out; `delete` reaches each server sooner, at its next enrollment |
 
 When you revoke the device, unlink the account or remove the member your own
 connection signed in with, that connection closes right after the server
@@ -994,8 +1019,8 @@ expires. A sign-in code lasts 10 minutes, an edge session 30 days after last use
 an invitation 7 days and a claim code 30 minutes. If the edge cannot be reached,
 `cfd logout` keeps the token so you can retry. It never deletes the device key
 or a link. With the token revoked, a link fails through the edge with `device
-token revoked`, and its `--addr` path still works with the registered device key.
-Tailnet identities are unaffected.
+token revoked`, and its `--addr` path still works with the registered device key
+until its [lease](#device-lease) runs out. Tailnet identities are unaffected.
 
 ### During an edge outage
 
@@ -1006,6 +1031,12 @@ Tailnet identities are unaffected.
   outage at the latest. A regional relay keeps no connection up without the
   edge. Links with `--addr`, tailnet members, `cfd gui` and the tailnet
   dashboard work as before. Nobody can sign in for the first time.
+- A device keeps its direct and tailnet access until its
+  [lease](#device-lease) runs out, 24 hours after its last connection
+  through the edge. An outage longer than that locks out of those paths
+  every device that has not connected through the edge since the outage
+  began, until it does. Tailnet logins and the server's console are
+  unaffected.
 - Every revocation made on a server works.
 - `cfd login`, `cfd servers`, `cfd logout` and account deletion fail with
   the edge's error.

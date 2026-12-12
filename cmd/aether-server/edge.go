@@ -705,7 +705,7 @@ func edgeLeave(w io.Writer, dataDir, edgeURL, configPath string, wait time.Durat
 	if err != nil {
 		return fmt.Errorf("%w\nto stop using the edge without telling it, run:\n  %s config set%s edge-url \"\"", err, selfupdate.ServerCommand(), configFlag(configPath))
 	}
-	_, _ = fmt.Fprintf(w, "left %s; members keep direct and tailnet access\n", edgeURL)
+	_, _ = fmt.Fprintf(w, "left %s; devices keep direct and tailnet access for 24 hours after their last connection through an edge\n", edgeURL)
 	switch answer {
 	case edgeagent.LeaveUnanswered:
 		_, _ = fmt.Fprintf(w, "the edge did not answer within %s, so it may still list this server; its owner can remove it with Remove on the edge's Servers page\n", wait)
