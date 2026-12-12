@@ -18,6 +18,17 @@ func ownedRef(ref string) string {
 	return ownedRefRoot + strings.TrimPrefix(ref, "refs/")
 }
 
+// isSessionBranch reports whether branch of repo is a session's: it has an
+// owned marker, or a name every session branch made before markers had. A
+// marker that cannot be read counts as none.
+func (e *Engine) isSessionBranch(ctx context.Context, repo, branch string) bool {
+	if strings.HasPrefix(branch, idRunBranchPrefix) || strings.HasPrefix(branch, legacyRunBranchPrefix) {
+		return true
+	}
+	marked, err := e.refExists(ctx, repo, ownedRef("refs/heads/"+branch))
+	return err == nil && marked
+}
+
 func isBranchRef(ref string) bool {
 	return strings.HasPrefix(ref, "refs/heads/")
 }

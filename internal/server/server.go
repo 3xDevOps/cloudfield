@@ -955,6 +955,7 @@ func (s *Server) Run(ctx context.Context) error {
 	// Before the services, the scheduler, SSH and the dashboard start,
 	// which clone and write the repositories.
 	s.git.CompactWorkspaceRepos(ctx, ids)
+	s.git.SettleRenames(ctx)
 	if err := s.adapters.Start(ctx); err != nil {
 		return errors.Join(fmt.Errorf("server: adapter manager: %w", err), s.Close())
 	}

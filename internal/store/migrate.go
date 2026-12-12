@@ -3589,6 +3589,15 @@ UPDATE member_devices SET signed_in_at = unixepoch() * 1000000000;
 ALTER TABLE runs ADD COLUMN prompt_policy TEXT NOT NULL DEFAULT '' CHECK (prompt_policy IN ('', 'ask', 'allow'));
 ALTER TABLE member_auto_allow ADD COLUMN state TEXT NOT NULL DEFAULT 'on' CHECK (state IN ('on', 'off'));
 `,
+	// v162: who named a session's branch (store/runs.go): empty while the
+	// name may still change, agent, fallback (the server, at the end of the
+	// first turn, when something outside took the name or when the session
+	// ended), or launch. The sessions before it keep the names they have.
+	`
+ALTER TABLE runs ADD COLUMN branch_source TEXT NOT NULL DEFAULT ''
+	CHECK (branch_source IN ('', 'agent', 'fallback', 'launch'));
+UPDATE runs SET branch_source = 'fallback' WHERE spare = 0;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

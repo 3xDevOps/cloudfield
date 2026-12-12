@@ -73,13 +73,16 @@ func pull(repo, remote, url, branch string) (PullResult, error) {
 func advanceBranch(repo, remote, branch string, track bool) (bool, string, error) {
 	current := currentBranch(repo) == branch
 	tracking := remote + "/" + branch
+	ctx, cancel := context.WithTimeout(context.Background(), pushTimeout)
+	defer cancel()
 	if !current {
 		if held := branchWorktree(repo, branch); held != nil {
 			return false, "", pushRefusal{held.refusal(repo, tracking, branch)}
 		}
+		if err := checkFastForward(ctx, repo, tracking, branch); err != nil {
+			return false, "", err
+		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), pushTimeout)
-	defer cancel()
 	var out []byte
 	var err error
 	if current {
@@ -113,6 +116,31 @@ func advanceBranch(repo, remote, branch string, track bool) (bool, string, error
 		return current, string(out), fmt.Errorf("git %s: %w: %s", action, err, strings.TrimSpace(string(out)))
 	}
 	return current, string(out), nil
+}
+
+// checkFastForward refuses to move local branch, when it exists, to
+// tracking unless that only adds commits to it: a branch of the same name
+// can be the member's own work.
+func checkFastForward(ctx context.Context, repo, tracking, branch string) error {
+	local := "refs/heads/" + branch
+	if err := exec.CommandContext(ctx, "git", "-C", repo, "show-ref", "--verify", "--quiet", local).Run(); err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			return nil
+		}
+		return fmt.Errorf("git show-ref %s: %w", local, err)
+	}
+	out, err := exec.CommandContext(ctx, "git", "-C", repo, "merge-base", "--is-ancestor", local, tracking).CombinedOutput()
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &exit) && exit.ExitCode() == 1:
+		return pushRefusal{fmt.Sprintf("your local branch %s has commits that %s does not, so it was left as it is. "+
+			"Rename yours with `git branch -m %s <new-name>`, then pull again",
+			branch, tracking, shellquote.Quote(branch))}
+	}
+	return fmt.Errorf("git merge-base --is-ancestor %s %s: %w: %s", local, tracking, err, strings.TrimSpace(string(out)))
 }
 
 // heldWorktree is the worktree that holds a branch this repository may

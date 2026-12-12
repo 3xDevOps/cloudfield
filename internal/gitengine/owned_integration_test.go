@@ -60,7 +60,7 @@ func TestSessionBranchMarkerGoesWithItsBranch(t *testing.T) {
 	if _, _, err = e.CreateRunCheckout(ctx, "ws1", failed, "main", "Fix the Auth bug!", ""); err == nil {
 		t.Fatal("checkout with an unwritable sidecar path succeeded, want a failure")
 	}
-	if ownedMarkerExists(t, e, "ws1", "cloudfield/run-fix-the-auth-bug-nq0jf3") {
+	if ownedMarkerExists(t, e, "ws1", "cloudfield/fix-the-auth-bug") {
 		t.Fatal("a released branch name kept its owned marker")
 	}
 

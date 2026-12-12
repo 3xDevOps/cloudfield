@@ -601,6 +601,9 @@ func TestRunCRUDRoundTripsEveryField(t *testing.T) {
 		t.Fatal("CreateRun did not assign an ID")
 	}
 	r.Branch = "aether/run-" + string(r.ID) + "-auth-fix"
+	if err := db.SetRunBranch(ctx, r.ID, r.Branch, domain.BranchByAgent); err != nil {
+		t.Fatalf("SetRunBranch: %v", err)
+	}
 	r.Worktree = "/var/lib/aether/worktrees/" + string(r.ID)
 	r.LastCommit = strings.Repeat("a", 40)
 	lastCommitAt := time.Date(2026, 8, 9, 10, 31, 0, 123456789, time.UTC)
@@ -627,6 +630,9 @@ func TestRunCRUDRoundTripsEveryField(t *testing.T) {
 	r.Harness = "codex"
 	r.StartedAt = &started
 	r.FinishedAt = &finished
+	// A snapshot read before a rename must not take the old name back.
+	named := r.Branch
+	r.Branch = "aether/run-stale"
 	if uerr := db.UpdateRun(ctx, r); uerr != nil {
 		t.Fatalf("UpdateRun: %v", uerr)
 	}
@@ -634,6 +640,7 @@ func TestRunCRUDRoundTripsEveryField(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetRun after update: %v", err)
 	}
+	r.Branch = named
 	assertRunEqual(t, r, got)
 
 	if err := db.DeleteRun(ctx, r.ID); err != nil {

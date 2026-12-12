@@ -240,8 +240,8 @@ func TestRecoveryDestroysProvisioningContainer(t *testing.T) {
 		t.Fatalf("CreateRunCheckout: %v", err)
 	}
 	r.Worktree, r.Branch = path, branch
-	if uerr := e.db.UpdateRun(ctx, r); uerr != nil {
-		t.Fatalf("UpdateRun: %v", uerr)
+	if uerr := e.db.SetRunCheckout(ctx, r.ID, r.Worktree, r.Branch); uerr != nil {
+		t.Fatalf("SetRunCheckout: %v", uerr)
 	}
 	if _, uerr := e.db.UpdateRunStatus(ctx, r.ID, domain.RunProvisioning, "", "", nil, nil); uerr != nil {
 		t.Fatalf("UpdateRunStatus: %v", uerr)
@@ -304,8 +304,8 @@ func TestSweepSkipsCheckoutSharedWithActiveRun(t *testing.T) {
 		t.Fatalf("CreateRunCheckout: %v", err)
 	}
 	old.Worktree, old.Branch = path, branch
-	if uerr := e.db.UpdateRun(ctx, old); uerr != nil {
-		t.Fatalf("UpdateRun: %v", uerr)
+	if uerr := e.db.SetRunCheckout(ctx, old.ID, old.Worktree, old.Branch); uerr != nil {
+		t.Fatalf("SetRunCheckout: %v", uerr)
 	}
 	finished := time.Now().UTC().Add(-2 * time.Hour)
 	if _, uerr := e.db.UpdateRunStatus(ctx, old.ID, domain.RunInterrupted, "", "", nil, &finished); uerr != nil {
@@ -356,8 +356,8 @@ func TestSweepSkipsReopenedCheckoutFromStaleTerminalSnapshot(t *testing.T) {
 		t.Fatalf("CreateRunCheckout: %v", err)
 	}
 	run.Worktree, run.Branch = path, branch
-	if updateErr := e.db.UpdateRun(ctx, run); updateErr != nil {
-		t.Fatalf("UpdateRun: %v", updateErr)
+	if updateErr := e.db.SetRunCheckout(ctx, run.ID, run.Worktree, run.Branch); updateErr != nil {
+		t.Fatalf("SetRunCheckout: %v", updateErr)
 	}
 	finished := time.Now().UTC().Add(-2 * time.Hour)
 	if _, statusErr := e.db.UpdateRunStatus(ctx, run.ID, domain.RunInterrupted, "", "", nil, &finished); statusErr != nil {

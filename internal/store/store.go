@@ -208,6 +208,11 @@ type Store interface {
 	// SetRunCheckout records only the run's checkout path and branch,
 	// leaving every other field untouched.
 	SetRunCheckout(ctx context.Context, id domain.RunID, worktree, branch string) error
+	// SetRunBranch records only the run's branch and who named it.
+	SetRunBranch(ctx context.Context, id domain.RunID, branch string, source domain.BranchSource) error
+	// BranchFinal is why the run's branch may no longer be renamed, as
+	// the store records it; empty when nothing it holds says so.
+	BranchFinal(ctx context.Context, id domain.RunID) (string, error)
 	SetRunRepos(ctx context.Context, id domain.RunID, repos []domain.RunRepo) error
 	// RunsWithExtraRepo lists the runs that mount a workspace as an extra repository.
 	RunsWithExtraRepo(ctx context.Context, workspace domain.WorkspaceID) ([]domain.RunID, error)
