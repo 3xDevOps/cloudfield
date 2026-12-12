@@ -1,30 +1,29 @@
-import { type ComponentProps, useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { AddAgent } from '@/components/agents/add-agent'
 import { firstAutomaticLogin, LoginList, loginAgent, useAgentLogins, useLoginEdits } from '@/components/agents/agent-logins'
 import { defaultMode, enhancedSupported, label } from '@/components/agents/agent-copy'
 import { AgentExtras } from '@/components/agents/agent-extras'
-import { AgentList, usable } from '@/components/agents/agent-list'
+import { agentAction, usable } from '@/components/agents/agent-list'
 import { useLoginUsage } from '@/components/agents/agent-usage'
 import { RemainingMeters } from '@/components/agents/remaining-meters'
 import { savedCodexKind } from '@/components/agents/codex-login'
 import { useClock } from '@/lib/clock'
 import { currentWindows, limitWords } from '@/routes/settings/usage'
 import { agentLabels } from './labels'
+import { Directory } from './directory'
 import { AgentSetup } from '@/components/agents/agent-setup'
 import { RemoveAgent } from '@/components/agents/remove-agent'
 import { ModeOverview } from '@/components/agents/mode-comparison'
 import { RunningSignIn, useSignInResult } from '@/components/agents/sign-in-parts'
 import { modes } from '@/components/launch/modes'
-import { ArrowLeft, ArrowRightLeft, Bot, ChevronRight, Columns2, Gauge, MessagesSquare, Plus, SquareTerminal } from '@/components/icons'
+import { ArrowLeft, ArrowRightLeft, Bot, ChevronRight, Columns2, Gauge, MessagesSquare, Play, Plus, SlidersHorizontal, SquareTerminal, X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
-import { CountBadge } from '@/components/ui/count-badge'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { EmptyState } from '@/components/ui/empty-state'
-import { SectionLabel } from '@/components/ui/section-label'
 import { PageBody } from '@/components/ui/page-body'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ViewHeader } from '@/components/view-header'
@@ -69,40 +68,6 @@ function DefaultMode({ agent }: { agent: AgentInfo }) {
   )
 }
 
-function AgentRows({ agents, headline, ...actions }: ComponentProps<typeof AgentList> & { headline: string }) {
-  const installHint = actions.installCli && 'This gateway cannot install agents. Use the CLI on your computer.'
-  const installed = agents.filter((agent) => agent.installed === true)
-  const more = agents.filter((agent) => agent.installed !== true)
-  return (
-    <section className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <SectionLabel as="h2" className="flex items-center gap-1.5">
-          {installed.length ? headline : <>Available agents <CountBadge>{more.length}</CountBadge></>}
-        </SectionLabel>
-        <span className="text-ui-sm text-muted">
-          {installed.length ? 'Available in all workspaces' : installHint || 'Install a coding CLI once for all workspaces.'}
-        </span>
-      </div>
-      <AgentList agents={installed.length ? installed : more} {...actions} />
-      {installed.length > 0 && more.length > 0 && (
-        <Collapsible defaultOpen={more.some((agent) => agent.name === actions.returnFocusTo)}>
-          <CollapsibleTrigger aria-label={`More agents (${more.length})`} className="group gap-1.5">
-            More agents
-            <CountBadge>{more.length}</CountBadge>
-            <span className="min-w-0 flex-1 truncate text-ui-sm text-muted group-data-[state=open]:hidden">{more.map(label).join(', ')}</span>
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <div className="pt-2">
-              {installHint && <p className="mb-2 text-ui-sm text-muted">{installHint}</p>}
-              <AgentList agents={more} {...actions} label="More agents" />
-            </div>
-          </CollapsibleContent>
-        </Collapsible>
-      )}
-    </section>
-  )
-}
-
 function AgentsSkeleton() {
   return (
     <div role="status" aria-label="Loading agents">
@@ -136,6 +101,9 @@ function AgentsPage({ client }: { client: Api }) {
   const [github, setGithub] = useState<GitHubConnectResult | null>(null)
   const [removing, setRemoving] = useState<AgentInfo | null>(null)
   const addButton = useRef<HTMLButtonElement>(null)
+  const [editing, setEditing] = useState(false)
+  const scroll = useRef<HTMLDivElement>(null)
+  const manage = useRef<HTMLButtonElement>(null)
   const loginsHeading = useRef<HTMLHeadingElement>(null)
   const claude = agents?.find((agent) => agent.name === loginAgent && agent.installed === true)
   const loginsServer = useLoginsServer()
@@ -198,6 +166,9 @@ function AgentsPage({ client }: { client: Api }) {
   }, [focus, returnFocusTo, error, screen, identity])
 
   const loginList = shown && logins.logins
+  const detail = editing && !screen && loginList && claude
+  const inspecting = !!detail
+  const wasInspecting = useRef(false)
   const edits = useLoginEdits(logins.logins, logins.reload)
   useClock()
   const now = Date.now()
@@ -229,6 +200,19 @@ function AgentsPage({ client }: { client: Api }) {
     if (agent === claude && signIn) return 'Sign-in in progress'
     if (issues.includes(agent)) return 'Needs attention'
   }
+  useEffect(() => {
+    if (inspecting) {
+      if (scroll.current) scroll.current.scrollTop = 0
+      loginsHeading.current?.focus({ preventScroll: true })
+    } else if (wasInspecting.current) {
+      setEditing(false)
+      if (!screen) {
+        const target = manage.current ?? document.querySelector<HTMLElement>(`[data-agent-action="${loginAgent}"]`)
+        target?.focus()
+      }
+    }
+    wasInspecting.current = inspecting
+  }, [inspecting, screen])
   const readError = logins.error && (
     <Callout tone="failed" role="alert" actions={<Button size="sm" variant="secondary" onClick={logins.reload}>Retry</Button>}>
       Logins not read: <span className="font-code">{logins.error}</span>
@@ -260,6 +244,22 @@ function AgentsPage({ client }: { client: Api }) {
     state.openPaletteDialog('launch')
   }
 
+  const settingsPanel = (
+    <Collapsible defaultOpen={!!github} className="@container/extras border-t border-seam pt-3">
+      <CollapsibleTrigger aria-label="Agent settings" className="gap-3 py-3 [&>svg:first-child]:order-last [&>svg:first-child]:size-4">
+        <span className="grid size-8 place-items-center text-muted"><SlidersHorizontal className="size-4" /></span>
+        <span className="flex min-w-0 flex-1 flex-col gap-1">
+          <span className="font-medium">Agent settings</span>
+          <span className="text-ui-sm text-muted">
+            {[caps.hasMethod('member.git') && 'Git identity', 'GitHub', caps.hasMethod('config.roots') && caps.hasMethod('config.import') && 'Agent config files'].filter(Boolean).join(', ')}
+          </span>
+        </span>
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <AgentExtras client={client} caps={caps} identity github={github} onConnectGitHub={() => setScreen(githubScreen)} />
+      </CollapsibleContent>
+    </Collapsible>
+  )
   const notices = (
     <>
       {signIn && loginsServer && (
@@ -271,11 +271,44 @@ function AgentsPage({ client }: { client: Api }) {
           onCancelled={() => void logins.reload()}
         />
       )}
-      {!loginList && readError}
+      {readError}
       {logins.addedRefused && (
         <span id={addedRefusedID} className="text-ui-sm wrap-anywhere text-muted">Added logins cannot run on this server: <span className="font-code">{logins.addedRefused}</span></span>
       )}
     </>
+  )
+  const inspector = detail && loginList && (
+    <LoginList
+      edits={edits}
+      firstAutomatic={first ? first.id : undefined}
+      headingRef={loginsHeading}
+      usage={usage}
+      back={<Button size="icon" label="All agents" variant="ghost" className="-ml-2.5 size-11 coarse:min-h-11 coarse:min-w-11 @min-[900px]/agents:ml-0 @min-[900px]/agents:size-8.5"
+        onClick={() => setEditing(false)}>
+        <ArrowLeft className="@min-[900px]/agents:hidden" /><X className="hidden @min-[900px]/agents:block" />
+      </Button>}
+      mode={<DefaultMode agent={detail} />}
+      launch={caps.hasMethod('run.launch') && !needsSignIn(detail) && (
+        <Button variant="ghost" className={cn('h-11 min-w-21 font-semibold', agentAction)} aria-label={`Run ${label(detail)}`} onClick={() => run(detail)}><Play />Run</Button>
+      )}
+      logins={loginList}
+      readError={notices}
+      addLogin={addLogin}
+      defaultProblem={detail.login_problem}
+      sharedWith={sharedWith.members}
+      sharedError={sharedWith.error}
+      client={client}
+      onChanged={logins.reload}
+      onSignIn={canSignIn ? (login) => {
+        const target = login.id !== 'default'
+          ? { agent: loginAgent, mode: 'again', login: login.id, name: login.name } as const
+          : detail.login_problem ? { agent: loginAgent, mode: 'again' } as const
+            : login.kind === undefined ? { agent: loginAgent, mode: 'first' } as const
+              : detail.console_login_command ? switchDefault : null
+        return target ? () => openSignIn(target) : undefined
+      } : undefined}
+      addedRefusedBy={logins.addedRefused ? addedRefusedID : undefined}
+    />
   )
   const summary = (agent: AgentInfo) => {
     if (agent !== claude && agent !== codex) return null
@@ -291,10 +324,10 @@ function AgentsPage({ client }: { client: Api }) {
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 text-ui-sm @min-[27rem]/list:text-ui">
             {automaticOff && <span className="text-state-needs-you">Automatic off</span>}
             {first && <span className="wrap-anywhere"><span className="text-muted">Automatic · </span>Tries {first.name} first</span>}
-            <Button variant="link" aria-label={`Manage logins, ${count}`} className="min-h-11 @min-[27rem]/list:min-h-8.5 @min-[27rem]/list:coarse:min-h-11"
+            <Button ref={manage} variant="link" aria-label={`Manage logins, ${count}`} className="min-h-11 @min-[27rem]/list:min-h-8.5 @min-[27rem]/list:coarse:min-h-11"
               onClick={() => {
-                loginsHeading.current?.focus()
-                loginsHeading.current?.scrollIntoView()
+                if (detail) loginsHeading.current?.focus()
+                else setEditing(true)
               }}>
               {count}<ChevronRight />
             </Button>
@@ -337,8 +370,8 @@ function AgentsPage({ client }: { client: Api }) {
               )}
             </>}
       />
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <PageBody width="lg" className="gap-6">
+      <div ref={scroll} className="@container/agents min-h-0 flex-1 overflow-y-auto">
+        <PageBody width="lg" className={cn('gap-6', !screen && agents?.length && 'min-h-full max-w-none p-0 sm:px-0 [&>div]:grow', inspecting && '@min-[900px]/agents:h-full')}>
           {screen === githubScreen ? (
             <GitHubConnect client={client} caps={caps} onConnected={setGithub} onClose={close} />
           ) : screen === addScreen ? (
@@ -364,13 +397,18 @@ function AgentsPage({ client }: { client: Api }) {
                   {caps.hasMethod('agent.register') && 'Use Add agent… to register a custom CLI.'}
                 </EmptyState>
               )}
+              {(agents?.length === 0 || (!agents && error)) && settingsPanel}
               {agents && agents.length > 0 && (
-                <AgentRows
+                <Directory
+                  attention={!!signIn || !!issues.length}
                   headline={headline}
+                  settingsPanel={settingsPanel}
                   summary={summary}
                   warning={warning}
+                  selected={detail ? loginAgent : undefined}
+                  detail={inspector}
                   mode={(agent) => <DefaultMode agent={agent} />}
-                  agents={agents}
+                  agents={focus?.waitForInstall && !returnFocusTo ? agents.filter((agent) => agent.name !== focus.name) : agents}
                   canInstall={canInstall}
                   installCli={canInstall ? undefined : cli}
                   onSetUp={(agent) => setScreen(agent.name)}
@@ -397,39 +435,10 @@ function AgentsPage({ client }: { client: Api }) {
                   primary={primary}
                   logins={agentLogins}
                   addedRefused={logins.addedRefused}
-                  below={(agent) => agent.name === loginAgent && notices}
+                  below={(agent) => agent.name === loginAgent && !detail && notices}
                   returnFocusTo={returnFocusTo}
                 />
               )}
-              {claude && loginList && (
-                <LoginList
-                  edits={edits}
-                  firstAutomatic={first ? first.id : undefined}
-                  usage={usage}
-                  headingRef={loginsHeading}
-                  logins={loginList}
-                  readError={readError}
-                  addLogin={addLogin}
-                  defaultProblem={claude.login_problem}
-                  sharedWith={sharedWith.members}
-                  sharedError={sharedWith.error}
-                  client={client}
-                  onChanged={logins.reload}
-                  onSignIn={canSignIn ? (login) => {
-                    const target = login.id !== 'default'
-                      ? { agent: loginAgent, mode: 'again', login: login.id, name: login.name } as const
-                      : claude.login_problem ? { agent: loginAgent, mode: 'again' } as const
-                        : login.kind === undefined ? { agent: loginAgent, mode: 'first' } as const
-                          : claude.console_login_command ? switchDefault : null
-                    return target ? () => openSignIn(target) : undefined
-                  } : undefined}
-                  addedRefusedBy={logins.addedRefused ? addedRefusedID : undefined}
-                />
-              )}
-              <section className="@container/extras flex flex-col gap-2">
-                <SectionLabel as="h2">Agent settings</SectionLabel>
-                <AgentExtras client={client} caps={caps} identity github={github} onConnectGitHub={() => setScreen(githubScreen)} />
-              </section>
             </>
           )}
         </PageBody>

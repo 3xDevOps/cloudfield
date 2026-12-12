@@ -8747,15 +8747,16 @@ returns focus to **Compare modes**.
 While `agent.list` is pending, three row skeletons appear after 200ms.
 Before the first install, **Available agents** lists each CLI, its modes
 and **Set up** where available. After the first install, the heading
-counts agents ready to run or needing attention. **More agents** previews the remaining
-names beside a `CountBadge` and expands to show their setup actions.
+counts agents ready to run or needing attention. **More agents** shows
+the remaining setup actions beside the installed agents at 900 px of
+page width and below them on narrower screens. The phone shortcut moves
+focus to the gallery heading.
 If the gateway offers neither `agent.install` nor a terminal socket, both
 catalogs show a command to run on your computer for each uninstalled
 shipped agent, such as `cloudfield agent add codex`. The command uses
 `useCommandName` and the exact `agent.name`. Custom agents get no command.
 
-**All agents** returns focus to the agent's action, opening **More agents**
-if needed.
+**All agents** returns focus to the agent's action.
 After installation, **Done** waits for the refreshed list before focusing
 the installed agent's action.
 
@@ -8776,7 +8777,7 @@ beside it only with sign-in support and an explicit `login_problem` on
 the default login. If the default login is simply missing, **Sign in**
 is on its row in the login list when sign-in is available. When the server
 refuses added logins, only the default login can make **Run** available
-on the agent row.
+on the agent row or in the login panel.
 The first setup action is primary before any install.
 Missing logins get equally prominent **Sign in** actions. A running sign-in takes precedence over both.
 
@@ -8816,7 +8817,9 @@ adds "default login signed out" when `login_blocks_launch` is set and
 "default login sign-in refused" otherwise. The row offers **Run** while
 any login works. An added login counts when the list reads its kind
 and names no `problem`. **Manage logins** moves focus to **Claude Code
-logins** below the agent list. The list shows `agent.login.list` in priority order.
+logins**, replacing the gallery on desktop and opening a dedicated view
+with the mode picker, **Run** and **Add named login** on phone. **All agents**
+returns to the count. The list shows `agent.login.list` in priority order.
 Each switch's accessible name includes the login, for example “Automatic,
 work”. Cancelling removal returns focus to that login's **More** button.
 
@@ -9185,7 +9188,7 @@ has no event, so it reads again every 60 seconds while the page is visible,
 on window focus, and when one of the member's runs gets a new
 `enhanced turn failed: ` or `enhanced session failed: ` reason.
 
-Under **Agent settings**, `AgentExtras` always shows **GitHub**.
+Expand **Agent settings** to see **GitHub** and the other available controls.
 On the Agents page, **Git identity** appears when the gateway serves
 `member.git`. It explains that agents commit with the name and email in
 the member's Profile and opens it with **Set it in Profile**.
