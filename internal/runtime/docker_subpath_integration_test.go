@@ -857,4 +857,14 @@ func TestNamedCodexDockerHomes(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustSh(t, d, again, `exec 9< "$CODEX_HOME/lock"; flock -n 9`)
+	mustSh(t, d, again, `mkdir -p /etc/codex && echo 'model_provider = "fixture"' > /etc/codex/managed_config.toml`)
+	if err = d.CheckCodexHome(ctx, again, h.owner, target); err == nil || !strings.Contains(err.Error(), "system Codex configuration") {
+		t.Error("expected the system configuration refusal on reuse")
+	}
+	if err = d.Stop(ctx, again, 2*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err = d.Start(ctx, again); err == nil || !strings.Contains(err.Error(), "system Codex configuration") {
+		t.Error("expected the system configuration refusal on restart")
+	}
 }
