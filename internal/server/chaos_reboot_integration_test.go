@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -352,6 +353,8 @@ type chaosEnv struct {
 	keyPath string
 	signer  ssh.Signer
 	ws      *domain.Workspace
+	// log takes a copy of the server's output, read once the server stopped.
+	log io.Writer
 
 	mu  sync.Mutex
 	cmd *exec.Cmd
@@ -432,13 +435,19 @@ func (e *chaosEnv) repoURL() string {
 	return fmt.Sprintf("ssh://aether@%s/%s.git", e.addr, e.ws.ID)
 }
 
-// start brings the server child up on the reserved address and waits for
-// its SSH transport to answer a real handshake.
-func (e *chaosEnv) start(t *testing.T) {
+// start brings the server child up on the reserved address, with serve's
+// flags args, and waits for its SSH transport to answer a real handshake.
+func (e *chaosEnv) start(t *testing.T, args ...string) {
 	t.Helper()
-	cmd := exec.CommandContext(e.ctx, e.bin, "serve", "--data-dir", e.dataDir, "--addr", e.addr)
+	cmd := exec.CommandContext(e.ctx, e.bin, append([]string{"serve", "--data-dir", e.dataDir, "--addr", e.addr}, args...)...)
 	cmd.Env = append(os.Environ(), "AETHER_FAKE_AGENT=sh /workspace/agent.sh")
-	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+	out := io.Writer(os.Stderr)
+	if e.log != nil {
+		out = io.MultiWriter(os.Stderr, e.log)
+	}
+	cmd.Stdout, cmd.Stderr = out, out
+	// A process the server leaves behind keeps the copied output open.
+	cmd.WaitDelay = 5 * time.Second
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start aether-server: %v", err)
 	}
