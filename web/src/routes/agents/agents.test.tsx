@@ -8,6 +8,7 @@ import { api } from '@/lib/api'
 import { configPrompt } from '@/lib/config-prompt'
 import { lookupRoute } from '@/routes/registry'
 import '@/routes/agents'
+import { agentLabels } from './labels'
 import { useStore } from '@/store'
 import { useLaunchDefaults } from '@/store/launch-defaults'
 import { useSignInDialog } from '@/store/sign-in-dialog'
@@ -76,18 +77,18 @@ describe('agents page', () => {
     expect(useStore.getState().agentList?.identity).toBe('alice')
   })
 
-  it('lists installed agents first and folds the rest under More agents', async () => {
+  it('lists installed agents first and shows the setup gallery alongside them', async () => {
     mount()
     await flush()
 
     const rows = within(screen.getByRole('list', { name: 'Agents' })).getAllByRole('listitem')
     expect(rows).toHaveLength(1)
     expect(rows[0].textContent).toContain('Claude Code')
-    expect(rows[0].textContent).toContain('Login found')
-    expect(screen.getByRole('heading', { name: 'Installed 1' })).toBeDefined()
+    expect(rows[0].textContent).toContain('Ready')
+    expect(screen.getByRole('heading', { name: '1 ready to run' })).toBeDefined()
     expect(within(rows[0]).getByRole('button', { name: 'Run Claude Code' })).toBeDefined()
     expect(within(rows[0]).getByRole('combobox', { name: 'Default mode for Claude Code' })).toBeDefined()
-    expect(screen.queryByRole('list', { name: 'More agents' })).toBeNull()
+    expect(screen.getByRole('list', { name: 'More agents' })).toBeDefined()
 
     fireEvent.click(screen.getByRole('button', { name: 'More agents (1)' }))
     const more = within(screen.getByRole('list', { name: 'More agents' })).getAllByRole('listitem')
@@ -154,7 +155,7 @@ describe('agents page', () => {
     await act(async () => refresh.resolve(ready))
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Run Claude Code' }))
     expect(staleSetup).toBeNull()
-    expect(screen.getByRole('button', { name: 'More agents (1)' }).getAttribute('aria-expanded')).toBe('false')
+    expect(screen.getByRole('list', { name: 'More agents' })).toBeDefined()
     fireEvent.click(screen.getByRole('button', { name: 'Add agent…' }))
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(document.activeElement).not.toBe(screen.getByRole('button', { name: 'Run Claude Code' }))
@@ -175,6 +176,7 @@ describe('agents page', () => {
     mount()
     expect(await screen.findByRole('heading', { name: 'This server lists no agents' })).toBeDefined()
     expect(screen.getByRole('button', { name: 'Add agent…' })).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Agent settings' }))
     expect(screen.getByRole('button', { name: /^Git identity/ })).toBeDefined()
   })
 
@@ -197,14 +199,18 @@ describe('agents page', () => {
     expect(document.querySelector('input[type=password]')).toBeNull()
   })
 
-  it('explains Standard and Enhanced in a dialog', async () => {
+  it('explains Standard and Enhanced and returns focus to Compare modes on Escape', async () => {
+    const user = userEvent.setup()
     mount()
     await flush()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Compare modes' }))
+    const compare = screen.getByRole('button', { name: 'Compare modes' })
+    await user.click(compare)
     const dialog = within(screen.getByRole('dialog', { name: 'Standard or Enhanced' }))
     expect(dialog.getByText('Works with every agent.')).toBeDefined()
     expect(dialog.queryByRole('radio')).toBeNull()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(document.activeElement).toBe(compare))
   })
 
   it('keeps a default mode per agent without making it the most recent launch', async () => {
@@ -307,20 +313,26 @@ describe('agents page', () => {
     expect(screen.queryByRole('menuitem', { name: 'Remove…' })).toBeNull()
   })
 
-  it('adds a custom agent from the header', async () => {
+  it.each(['Cancel', 'All agents'])('returns focus to Add agent after leaving registration with %s', async (exit) => {
+    const user = userEvent.setup()
     mount()
     await flush()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Add agent…' }))
-    expect(screen.getByRole('form', { name: 'Add agent' })).toBeDefined()
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    screen.getByRole('button', { name: 'Add agent…' }).focus()
+    await user.keyboard('{Enter}')
+    const form = within(screen.getByRole('form', { name: 'Add agent' }))
+    expect(document.activeElement).toBe(form.getByRole('textbox', { name: 'Name' }))
+    screen.getByRole('button', { name: exit }).focus()
+    await user.keyboard('{Enter}')
     expect(screen.getByRole('list', { name: 'Agents' })).toBeDefined()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add agent…' }))
   })
 
   it('keeps git identity, GitHub and agent config files collapsed', async () => {
     mount()
     await flush()
 
+    fireEvent.click(screen.getByRole('button', { name: 'Agent settings' }))
     fireEvent.click(screen.getByRole('button', { name: /^Git identity/ }))
     expect(screen.queryByRole('form', { name: 'Git identity' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Set it in Profile' })).toBeDefined()
@@ -340,12 +352,14 @@ describe('agents page', () => {
     mount()
     await flush()
 
+    fireEvent.click(screen.getByRole('button', { name: 'Agent settings' }))
     expect(screen.queryByRole('button', { name: /^Agent config files/ })).toBeNull()
   })
 })
 
 describe('Claude Code logins', () => {
   const claudeRow = () => within(screen.getByRole('list', { name: 'Agents' })).getAllByRole('listitem')[0]
+  const manageLogins = () => fireEvent.click(within(claudeRow()).getByRole('button', { name: /^Manage logins, / }))
   const loginsServer = () => useStore.setState({ info: { ...serverInfo, features: ['logins', 'logins-per-use-unshared'] } })
 
   beforeEach(() => {
@@ -364,7 +378,7 @@ describe('Claude Code logins', () => {
     ])
     vi.mocked(api.agentLoginState).mockResolvedValue(listed([]))
     mount()
-    const add = await screen.findByRole('button', { name: 'Add login' })
+    const add = await screen.findByRole('button', { name: agentLabels.addLogin })
     screen.getByRole('button', { name: 'Run Claude Code' }).focus()
     for (const control of [
       screen.getByRole('button', { name: 'More for Claude Code' }),
@@ -383,7 +397,7 @@ describe('Claude Code logins', () => {
     vi.mocked(api.agentLoginState).mockClear()
     mount()
     await flush()
-    expect(within(claudeRow()).queryByRole('button', { name: 'Add login' })).toBeNull()
+    expect(within(claudeRow()).queryByRole('button', { name: agentLabels.addLogin })).toBeNull()
     expect(screen.queryByRole('region', { name: 'Claude Code logins' })).toBeNull()
     expect(api.agentLoginState).not.toHaveBeenCalled()
   })
@@ -393,15 +407,15 @@ describe('Claude Code logins', () => {
     const view = mount()
     await flush()
     const before = claudeRow().textContent
-    expect(within(claudeRow()).queryByRole('button', { name: 'Add login' })).toBeNull()
+    expect(within(claudeRow()).queryByRole('button', { name: agentLabels.addLogin })).toBeNull()
     view.unmount()
 
     loginsServer()
     mount()
     await flush()
     expect(api.agentLoginState).toHaveBeenCalledWith('claude')
-    expect(within(claudeRow()).getByRole('button', { name: 'Add login' })).toBeDefined()
-    expect(claudeRow().textContent?.replace('Add login', '')).toBe(before)
+    expect(within(claudeRow()).getByRole('button', { name: agentLabels.addLogin })).toBeDefined()
+    expect(claudeRow().textContent?.replace(agentLabels.addLogin, '')).toBe(before)
     expect(screen.queryByRole('region', { name: 'Claude Code logins' })).toBeNull()
     expect(api.accountList).not.toHaveBeenCalled()
   })
@@ -412,14 +426,15 @@ describe('Claude Code logins', () => {
     vi.mocked(api.accountList).mockResolvedValue({ accounts: [], shared_with: [] })
     mount()
     await flush()
+    manageLogins()
     const row = within(screen.getByRole('region', { name: 'Claude Code logins' })).getByRole('listitem', { name: 'Login default' })
     expect(within(row).queryByRole('button', { name: 'Rename default' })).toBeNull()
     expect(within(row).queryByRole('button', { name: 'Remove default' })).toBeNull()
-    expect(within(row).getByRole('switch', { name: 'Use for shares' }).getAttribute('aria-checked')).toBe('true')
+    expect(within(row).getByRole('switch', { name: 'Use for shares, default' }).getAttribute('aria-checked')).toBe('true')
     const logins = screen.getByRole('region', { name: 'Claude Code logins' })
     expect(logins.textContent).toContain('Your only login has Automatic off, so a session that names no login is refused until you turn Automatic on, here or with cloudfield agent logins auto default on.')
     expect(logins.textContent).not.toContain('A running session can switch')
-    const automatic = within(row).getByRole('switch', { name: 'Automatic' })
+    const automatic = within(row).getByRole('switch', { name: 'Automatic, default' })
     expect(automatic.getAttribute('aria-checked')).toBe('false')
     automatic.focus()
     // Turned back on, the server drops the lone row and lists the default it makes up, with both switches on.
@@ -430,10 +445,10 @@ describe('Claude Code logins', () => {
     await flush()
     expect(automatic.isConnected).toBe(true)
     expect(document.activeElement).toBe(automatic)
-    expect(logins.textContent).toContain('At launch, Cloudfield considers automatic logins in order and checks usage. ')
+    expect(logins.textContent).toContain('At launch, Cloudfield considers automatic logins in order and checks usage.')
   })
 
-  it('jumps from Claude Code to its logins after the agent list and names the teammates shares reach', async () => {
+  it('opens Claude Code logins beside the agent list and names the teammates shares reach', async () => {
     vi.mocked(api.agentLoginState).mockResolvedValue(listed([
       { id: 'default', name: 'default', kind: 'subscription', automatic: true, shared: true, position: 0 },
       { id: 'lgn-work0000001', name: 'work', kind: 'subscription', automatic: true, shared: true, position: 1 },
@@ -441,18 +456,19 @@ describe('Claude Code logins', () => {
     vi.mocked(api.accountList).mockResolvedValue({ accounts: [], shared_with: [{ id: 'mem-bob', display_name: 'Bob' } as never] })
     mount()
     await flush()
+    expect(screen.queryByRole('region', { name: 'Claude Code logins' })).toBeNull()
+    manageLogins()
     const logins = screen.getByRole('region', { name: 'Claude Code logins' })
     expect(claudeRow().contains(logins)).toBe(false)
-    fireEvent.click(within(claudeRow()).getByRole('button', { name: 'Manage logins' }))
     expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Claude Code logins' }))
     expect(within(logins).getAllByRole('listitem').map((item) => item.getAttribute('aria-label'))).toEqual(['Login default', 'Login work'])
-    const footer = within(logins).getByRole('button', { name: 'Add login' })
-    expect(within(claudeRow()).getAllByRole('button', { name: 'Add login' })).toHaveLength(1)
+    const footer = within(logins).getByRole('button', { name: agentLabels.addLogin })
+    expect(within(claudeRow()).getAllByRole('button', { name: agentLabels.addLogin })).toHaveLength(1)
     fireEvent.click(footer)
     expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'add' })
     await waitFor(() => expect(logins.textContent).toContain('Your account is shared with Bob'))
     expect(claudeRow().textContent).toContain('2 logins')
-    expect(within(logins).getAllByRole('link').map((link) => link.textContent)).toEqual(['How logins work'])
+    expect(within(logins).getAllByRole('link').map((link) => link.textContent?.trim())).toEqual(['How logins work'])
   })
 
   const two = [
@@ -460,12 +476,93 @@ describe('Claude Code logins', () => {
     { id: 'lgn-work0000001', name: 'work', kind: 'subscription' as const, email: 'alice@work.example.test', automatic: true, shared: true, position: 1 },
   ]
 
+  it.each([
+    ['temporary refusal', false, undefined, 'default'],
+    ['blocking problem', true, undefined, 'work'],
+    ['added logins refused', false, 'unsupported', 'default'],
+  ] as const)('keeps the first login consistent with launch eligibility under %s', async (_, blocked, refused, expected) => {
+    vi.mocked(api.agentList).mockResolvedValue([agentInfo({ login_found: true, login_problem: refused ? undefined : 'refused', login_blocks_launch: blocked })])
+    vi.mocked(api.agentLoginState).mockResolvedValue({ ...listed(refused ? [two[1]!, two[0]!] : two), added_refused: refused })
+    mount()
+    await flush()
+    expect(claudeRow().textContent).toContain(`Tries ${expected} first`)
+    manageLogins()
+    expect(within(screen.getByRole('listitem', { name: `Login ${expected}` })).getByText('Tried first')).toBeDefined()
+  })
+
+  it('offers sign-in instead of Run on both surfaces when only a refused added login exists', async () => {
+    vi.mocked(api.agentList).mockResolvedValue([agentInfo({ display_name: 'Claude Code', login_found: false, login_command: 'fixture' })])
+    vi.mocked(api.agentLoginState).mockResolvedValue({ ...listed([{ ...two[0]!, kind: undefined }, two[1]!]), added_refused: 'unsupported' })
+    mount()
+    await flush()
+    expect(screen.queryByText('1 ready to run')).toBeNull()
+    expect(within(claudeRow()).queryByText('Ready')).toBeNull()
+    expect(claudeRow().textContent).not.toContain('Tries work first')
+    expect(screen.getByRole('heading', { name: '1 needs sign-in' })).toBeDefined()
+    expect(within(claudeRow()).queryByRole('button', { name: 'Run Claude Code' })).toBeNull()
+    expect(within(claudeRow()).getByRole('button', { name: 'Sign in to Claude Code' })).toBeDefined()
+    manageLogins()
+    const detail = within(screen.getByRole('region', { name: 'Claude Code logins' }))
+    expect(detail.queryByRole('button', { name: 'Run Claude Code' })).toBeNull()
+    expect(detail.getByRole('button', { name: 'Sign in to default' })).toHaveProperty('disabled', false)
+  })
+
+  it('keeps Run on both surfaces when added logins are refused but the default works', async () => {
+    vi.mocked(api.agentList).mockResolvedValue([agentInfo({ display_name: 'Claude Code', login_found: true })])
+    vi.mocked(api.agentLoginState).mockResolvedValue({ ...listed(two), added_refused: 'unsupported' })
+    mount()
+    await flush()
+    expect(within(claudeRow()).getByRole('button', { name: 'Run Claude Code' })).toBeDefined()
+    manageLogins()
+    const detail = within(screen.getByRole('region', { name: 'Claude Code logins' }))
+    expect(detail.getByRole('button', { name: 'Run Claude Code' })).toBeDefined()
+  })
+
+  it('shares current usage between the list and detail and returns to the selected agent', async () => {
+    vi.mocked(api.agentLoginState).mockResolvedValue(listed(two))
+    const read = vi.mocked(api.accountUsage).mockClear()
+    read.mockImplementation(async ({ login } = {}) => ({
+      account_member_id: 'alice',
+      providers: [{ provider: 'claude', status: 'ok', checked_at: '2026-11-26T10:00:00Z',
+        windows: [{ id: 'five_hour', label: '5 hours', used_percent: login ? 95 : 42 }] }],
+    }))
+    onTestFinished(() => { read.mockResolvedValue({ account_member_id: 'alice', providers: [] }) })
+    mount()
+    await flush()
+    expect(claudeRow().textContent).toContain('Tries default first')
+    expect(claudeRow().textContent).toContain('work · At its limit (5 hours)')
+    expect(within(claudeRow()).getByText('Needs attention')).toBeDefined()
+    expect(within(claudeRow()).queryByText('Ready')).toBeNull()
+    expect(screen.getByRole('meter', { name: 'Claude Code 5 hours left', value: { now: 58 } })).toBeDefined()
+    manageLogins()
+    expect(screen.getByRole('meter', { name: 'Login default 5 hours left', value: { now: 58 } })).toBeDefined()
+    expect(read).toHaveBeenCalledTimes(2)
+    fireEvent.click(screen.getByRole('button', { name: 'All agents' }))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Manage logins, 2 logins' }))
+  })
+
+  it('shows a Codex subscription window by its server label, never for an API key', async () => {
+    const codex = agentInfo({ name: 'codex', display_name: 'Codex', login_found: true, saved_login_kind: 'ChatGPT sign-in' })
+    vi.mocked(api.agentList).mockResolvedValue([codex])
+    vi.mocked(api.accountUsage).mockResolvedValueOnce({
+      account_member_id: 'alice',
+      providers: [{ provider: 'codex', status: 'ok', checked_at: '2026-11-26T10:00:00Z',
+        windows: [{ id: 'primary', label: '5 hours', used_percent: 24 }] }],
+    })
+    mount()
+    await flush()
+    expect(screen.getByRole('meter', { name: 'Codex 5 hours left', value: { now: 76 } })).toBeDefined()
+    act(() => useStore.getState().setAgentList(useStore.getState().identityKey, [{ ...codex, saved_login_kind: 'API key' }]))
+    expect(screen.queryByRole('meter')).toBeNull()
+  })
+
   it("shows nothing of the member the gateway was bound to before once it is bound to another", async () => {
     useStore.setState({ identityKey: 'member:alice' })
     vi.mocked(api.agentLoginState).mockResolvedValue(listed(two))
     vi.mocked(api.accountList).mockResolvedValue({ accounts: [], shared_with: [] })
     mount()
     await flush()
+    manageLogins()
     expect(screen.getByRole('region', { name: 'Claude Code logins' }).textContent).toContain('alice@work.example.test')
 
     vi.mocked(api.agentLoginState).mockReturnValue(new Promise(() => {}))
@@ -480,6 +577,7 @@ describe('Claude Code logins', () => {
     vi.mocked(api.accountList).mockRejectedValue(new Error('account.list: server unreachable: dial tcp: connection refused'))
     mount()
     await flush()
+    manageLogins()
     const logins = screen.getByRole('region', { name: 'Claude Code logins' })
     await waitFor(() => expect(logins.textContent).toContain('Whom your account is shared with was not read: account.list: server unreachable: dial tcp: connection refused'))
     expect(logins.textContent).not.toContain('not shared')
@@ -494,6 +592,7 @@ describe('Claude Code logins', () => {
     expect(within(claudeRow()).getByRole('button', { name: 'Run Claude Code' })).toBeDefined()
     expect(within(claudeRow()).queryByRole('button', { name: 'Log in Claude Code' })).toBeNull()
     expect(within(claudeRow()).queryByRole('button', { name: /Sign in/ })).toBeNull()
+    manageLogins()
     expect(screen.getByRole('button', { name: 'Sign in to default' })).toBeDefined()
     view.unmount()
 
@@ -501,12 +600,13 @@ describe('Claude Code logins', () => {
     useStore.setState({ agentList: null })
     mount()
     await flush()
-    expect(claudeRow().textContent).toContain('2 logins · default login signed out')
-    expect(within(claudeRow()).getByRole('button', { name: 'Run Claude Code' }).className).not.toContain('bg-action')
-    expect(within(claudeRow()).getByRole('button', { name: 'Sign in again to Claude Code' }).className).toContain('bg-action')
+    expect(claudeRow().textContent).toContain('default login signed out')
+    expect(claudeRow().textContent).toContain('2 logins')
+    expect(within(claudeRow()).getByRole('button', { name: 'Run Claude Code' }).className).toContain('bg-accent')
+    expect(within(claudeRow()).getByRole('button', { name: 'Sign in again to Claude Code' }).className).not.toContain('bg-accent')
 
     act(() => useStore.setState({ capabilities: { gateway: 'local', methods: ['*'], ws: ['events'] } }))
-    expect(screen.queryByRole('button', { name: 'Add login' })).toBeNull()
+    expect(screen.queryByRole('button', { name: agentLabels.addLogin })).toBeNull()
     expect(screen.queryByRole('button', { name: /Sign in again/ })).toBeNull()
     expect(within(claudeRow()).getByRole('button', { name: 'Run Claude Code' })).toBeDefined()
   })
@@ -517,14 +617,15 @@ describe('Claude Code logins', () => {
     vi.mocked(api.accountList).mockResolvedValue({ accounts: [], shared_with: [] })
     mount()
     await flush()
-    const add = screen.getAllByRole('button', { name: 'Add login' })
+    manageLogins()
+    const add = screen.getAllByRole('button', { name: agentLabels.addLogin })
     expect(add).toHaveLength(2)
     for (const button of add) expect(button).toHaveProperty('disabled', true)
     const again = screen.getByRole('button', { name: 'Sign in again to work' })
     expect(again).toHaveProperty('disabled', true)
     for (const button of add) expect(button.getAttribute('aria-describedby')).toBe(again.getAttribute('aria-describedby'))
     expect(document.getElementById(again.getAttribute('aria-describedby')!)!.textContent).toBe("Added logins cannot run on this server: only Claude Code keeps added logins: this server runs claude from its --agent-definitions entry, whose executable leaves no place for an added login")
-    expect(within(claudeRow()).getAllByText("only Claude Code keeps added logins: this server runs claude from its --agent-definitions entry, whose executable leaves no place for an added login").length).toBe(1)
+    expect(screen.getAllByText("only Claude Code keeps added logins: this server runs claude from its --agent-definitions entry, whose executable leaves no place for an added login").length).toBe(1)
     expect(screen.getByRole('button', { name: 'Sign in to default' })).toHaveProperty('disabled', false)
   })
 
@@ -534,6 +635,7 @@ describe('Claude Code logins', () => {
     vi.mocked(api.accountList).mockResolvedValue({ accounts: [], shared_with: [] })
     mount()
     await flush()
+    manageLogins()
     const work = screen.getByRole('listitem', { name: 'Login work' })
     fireEvent.click(within(work).getByRole('button', { name: 'Sign in again to work' }))
     expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'again', login: 'lgn-work0000001', name: 'work' })
@@ -550,6 +652,7 @@ describe('Claude Code logins', () => {
     vi.mocked(api.accountList).mockResolvedValue({ accounts: [], shared_with: [] })
     const view = mount()
     await flush()
+    manageLogins()
     expect(screen.getByRole('listitem', { name: 'Login default' })).toBeDefined()
     expect(within(claudeRow()).queryByRole('button', { name: /^Switch the account/ })).toBeNull()
     view.unmount()
@@ -586,8 +689,9 @@ describe('Claude Code logins', () => {
     vi.mocked(api.agentLoginState).mockResolvedValue(listed(two))
     mount()
     await flush()
+    manageLogins()
     expect(screen.getByRole('listitem', { name: 'Login work' })).toBeDefined()
-    expect(screen.getByText('Login found · API key')).toBeDefined()
+    expect(screen.getByText('Default login · API key')).toBeDefined()
     fireEvent.click(screen.getByRole('button', { name: 'Switch the account of Codex' }))
     expect(useSignInDialog.getState().target).toEqual({ agent: 'codex', mode: 'again', switching: true })
   })
@@ -613,8 +717,9 @@ describe('Claude Code logins', () => {
     expect(claude!.textContent).toContain('OAuth token has expired')
     fireEvent.click(within(claude!).getByRole('button', { name: 'Sign in again to Claude Code' }))
     expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'again' })
-    expect(within(codex!).getByRole('button', { name: 'Sign in to Codex' }).className).toContain('bg-action')
-    // One filled button on screen: the phone tab bar's New draws unfilled.
+    expect(within(codex!).getByRole('button', { name: 'Sign in to Codex' }).className).toContain('bg-accent')
+    expect(within(codex!).getByText(agentLabels.codexLogin)).toBeDefined()
+    // The phone tab bar's New yields to sign-in prompts.
     expect(useStore.getState().headerPrimaries).toBe(1)
     fireEvent.click(within(codex!).getByRole('button', { name: 'Sign in to Codex' }))
     expect(useSignInDialog.getState().target).toEqual({ agent: 'codex', mode: 'first' })
@@ -625,12 +730,13 @@ describe('Claude Code logins', () => {
     vi.mocked(api.accountList).mockResolvedValue({ accounts: [], shared_with: [] })
     mount()
     await flush()
+    manageLogins()
     const work = screen.getByRole('listitem', { name: 'Login work' })
     expect(work.textContent).toContain('it holds no sign-in right now')
     fireEvent.click(within(work).getByRole('button', { name: 'Sign in again to work' }))
     expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'again', login: 'lgn-work0000001', name: 'work' })
     expect(screen.getByRole('listitem', { name: 'Login default' }).textContent).toContain('Your default login, kept in your home.')
-    fireEvent.click(within(claudeRow()).getByRole('button', { name: 'Add login' }))
+    fireEvent.click(within(claudeRow()).getByRole('button', { name: agentLabels.addLogin }))
     expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'add' })
   })
 
@@ -697,13 +803,15 @@ describe('Claude Code logins', () => {
       mount()
       await flush()
       await answer(0)
+      manageLogins()
       fireEvent.click(within(row('default')).getByRole('button', { name: 'Move default down' }))
-      fireEvent.click(within(row('console')).getByRole('switch', { name: 'Automatic' }))
+      fireEvent.click(screen.getByRole('switch', { name: 'Automatic, console' }))
       await act(async () => ordered())
       await act(async () => switched())
       expect(reads).toHaveLength(3)
       // The move's read answers last but one, and is dropped for the switch's newer read.
       await answer(1)
+      manageLogins()
       expect(shownOrder()).toEqual(['Login default', 'Login work', 'Login console'])
       expect(arrows().every((arrow) => arrow.hasAttribute('disabled'))).toBe(true)
       await answer(2)
@@ -722,6 +830,7 @@ describe('Claude Code logins', () => {
       expect(alert.textContent).toContain('agent.login.list: connection refused')
       fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
       await answer(1)
+      manageLogins()
       expect(shownOrder()).toEqual(['Login default', 'Login work', 'Login console'])
     })
 
@@ -734,7 +843,7 @@ describe('Claude Code logins', () => {
       mount()
       await flush()
       await answer(0)
-      fireEvent.click(within(claudeRow()).getByRole('button', { name: 'Manage logins' }))
+      fireEvent.click(within(claudeRow()).getByRole('button', { name: /^Manage logins, / }))
       const region = screen.getByRole('region', { name: 'Claude Code logins' })
       fireEvent.click(within(row('default')).getByRole('button', { name: 'Move default down' }))
       await waitFor(() => expect(reads).toHaveLength(2))
@@ -746,7 +855,10 @@ describe('Claude Code logins', () => {
       expect(within(row('default')).queryByRole('status')).toBeNull()
       expect(arrows().every((arrow) => arrow.hasAttribute('disabled'))).toBe(true)
 
-      fireEvent.click(within(failed).getByRole('button', { name: 'Retry' }))
+      fireEvent.click(screen.getByRole('button', { name: 'All agents' }))
+      manageLogins()
+      expect(arrows().every((arrow) => arrow.hasAttribute('disabled'))).toBe(true)
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
       await answer(2)
       expect(shownOrder()).toEqual(['Login work', 'Login default', 'Login console'])
       expect(within(row('default')).getByRole('button', { name: 'Move default down' })).toHaveProperty('disabled', false)
@@ -770,6 +882,7 @@ describe('agent config files', () => {
   async function open() {
     mount()
     await flush()
+    fireEvent.click(screen.getByRole('button', { name: 'Agent settings' }))
     fireEvent.click(screen.getByRole('button', { name: /^Agent config files/ }))
     return within(screen.getByRole('region', { name: 'Agent config files' }))
   }

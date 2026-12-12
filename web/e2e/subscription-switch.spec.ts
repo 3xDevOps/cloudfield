@@ -1,3 +1,4 @@
+import { agentLabels } from '../src/routes/agents/labels'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { expect, test } from './fixtures'
@@ -22,7 +23,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 412, height: 839 
     } }), { mode: 0o600 })
 
     await openAgents(page, alice)
-    await claudeRow(page).getByRole('button', { name: 'Add login' }).click()
+    await claudeRow(page).getByRole('button', { name: agentLabels.addLogin }).click()
     const signIn = signInDialog(page)
     await chooseKind(signIn, 'Claude subscription')
     const start = signIn.getByRole('button', { name: 'Start sign-in' })

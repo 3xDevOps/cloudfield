@@ -1,3 +1,4 @@
+import { agentLabels } from '../src/routes/agents/labels'
 // What the sign-in dialog specs share: a member whose Claude Code is the
 // stand-in `claude` (.agents/skills/verify-cloudfield/stand-ins/claude),
 // which prints a claude.ai link, waits for a pasted code and writes a
@@ -56,7 +57,7 @@ export async function chooseKind(dialog: Locator, kind: SignInKind) {
 
 /** Names a new login and starts its sign-in as `kind`, waiting for the sign-in page it printed. */
 export async function startAdd(page: Page, name: string, kind: SignInKind = 'Claude subscription') {
-  await claudeRow(page).getByRole('button', { name: 'Add login' }).click()
+  await claudeRow(page).getByRole('button', { name: agentLabels.addLogin }).click()
   const dialog = signInDialog(page)
   await dialog.getByRole('textbox', { name: 'Name' }).fill(name)
   await chooseKind(dialog, kind)

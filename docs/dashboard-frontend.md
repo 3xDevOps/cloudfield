@@ -8738,27 +8738,32 @@ The **Agents** page (`src/routes/agents/`) and onboarding's Agent step
 share `src/components/agents/`. In the page header **Compare modes** opens
 the Standard and Enhanced cards (`ModeOverview`). **Add agent…** registers
 a custom CLI where the gateway serves `agent.register`. **All agents**
-returns from setup or registration.
+returns from setup or registration. Leaving registration with **Cancel**
+or **All agents** returns focus to **Add agent…**. Closing the comparison
+returns focus to **Compare modes**.
 
 While `agent.list` is pending, three row skeletons appear after 200ms.
 Before the first install, **Available agents** lists each CLI, its modes
-and **Set up** where available. After the first install, **Installed**
-lists agents across all workspaces. **More agents** previews the remaining
-names beside a `CountBadge` and expands to show their setup actions.
+and **Set up** where available. After the first install, the heading
+counts agents ready to run or needing attention. **More agents** shows
+the remaining setup actions beside the installed agents at 900 px of
+page width and below them on narrower screens. The phone shortcut moves
+focus to the gallery heading.
 If the gateway offers neither `agent.install` nor a terminal socket, both
 catalogs show a command to run on your computer for each uninstalled
 shipped agent, such as `cloudfield agent add codex`. The command uses
 `useCommandName` and the exact `agent.name`. Custom agents get no command.
 
-**All agents** returns focus to the agent's action, opening **More agents**
-if needed.
+**All agents** returns focus to the agent's action.
 After installation, **Done** waits for the refreshed list before focusing
 the installed agent's action.
 
-`AgentList` uses an `InsetList` with a coloured `AgentGlyph` in an `IconTile`.
-Each installed agent shows "Login found" or "No login found" from
-`login_found`, or "Installed" if the field is absent. A needs-you dot marks
-"Signed out" or "Sign-in refused" with `login_problem` verbatim below.
+Installed rows pair a coloured `AgentGlyph` with "Ready", "No login found"
+or "Installed" when the agent reports no login status. Gateways without
+launch access show "Login found" in place of "Ready". A usage limit or
+login warning marks the row that needs attention. "Signed out" and
+"Sign-in refused" keep `login_problem` below unless it repeats the status.
+The Codex row explains that only the default login can be managed here.
 Onboarding and Settings keep the installation status and supported modes
 on each row.
 
@@ -8768,10 +8773,11 @@ ready or **Log in** for setup. With a terminal socket and `login_command`,
 When an added login makes **Run** available, **Sign in again** appears
 beside it only with sign-in support and an explicit `login_problem` on
 the default login. If the default login is simply missing, **Sign in**
-is on its row in the login list when sign-in is available.
+is on its row in the login list when sign-in is available. When the server
+refuses added logins, only the default login can make **Run** available
+on the agent row or in the login panel.
 The first setup action is primary before any install.
-After installation, the first missing login takes priority, then a
-sign-in problem. A running sign-in takes precedence over both.
+Missing logins get equally prominent **Sign in** actions. A running sign-in takes precedence over both.
 
 **More** holds **Set up again** for runnable agents. Where the gateway
 serves `agent.remove`, it also offers **Remove…** for an installed agent
@@ -8781,9 +8787,8 @@ deleted (`~/.local/bin/<executable>`, plus the Enhanced adapter's link, or the
 member's definition) and what stays; a refusal appears in the open dialog, and
 success reloads the shared agent list, so the launcher's picker updates too.
 
-The main action and **More** precede the default mode and login controls
-in tab order. Those controls wrap below the name when the list is narrower
-than 48rem. Agents without Enhanced support show "No Enhanced mode"
+The main action and **More** precede the login and mode controls
+in tab order. Mode moves below the name on narrow rows. Agents without Enhanced support show "No Enhanced mode"
 beside **Default mode** and keep Standard and Background available.
 **Default mode** writes `launchDefaults` without changing
 which agent **New session** preselects.
@@ -8797,11 +8802,10 @@ signed in offers its terminal login method, typed as the ACP server command
 (`agent_command` in the session state) with the method's args.
 
 **Several logins.** With the `logins` feature in `server.info` and a
-terminal socket, **Add login** beside Claude Code's default mode opens
-the sign-in dialog. A member with only the default
-login sees nothing else new, unless a switch of that login is off: the server
-keeps its row then, and the list below shows it with its switches, so they can
-be turned back on. With Automatic off there, the list's lead says that a
+terminal socket, **Add named login** on the Claude Code row opens
+the sign-in dialog. **Sign in** still signs in the default login.
+The login count opens the list when there are several logins or a lone
+default login has a switch off. With Automatic off there, the list's lead says that a
 session that names no login is refused until Automatic is on, here or with
 `cfd agent logins auto default on`, since the launch dialog's
 **Automatic** names none. Turned back on, the server drops the row; the page keeps
@@ -8811,17 +8815,25 @@ adds "default login signed out" when `login_blocks_launch` is set and
 "default login sign-in refused" otherwise. The row offers **Run** while
 any login works. An added login counts when the list reads its kind
 and names no `problem`. **Manage logins** moves focus to **Claude Code
-logins** below the agent list, where `agent-logins.tsx` shows
-`agent.login.list` in priority order. The same **Add login** button appears
-below the list. The introduction distinguishes launch selection from a
+logins**, replacing the gallery on desktop and opening a dedicated view
+with the mode picker, **Run** and **Add named login** on phone. **All agents**
+returns to the count. The list shows `agent.login.list` in priority order.
+Each switch's accessible name includes the login, for example “Automatic,
+work”. Cancelling removal returns focus to that login's **More** button.
+
+The overview and list share `account.usage` reads. The overview shows
+the first eligible automatic login before usage is weighed and the
+percentage left in its current 5-hour and 7-day windows. Codex uses the
+provider's window labels. Missing, expired and stale windows supply no
+overview meter. The list retains stale usage with its error.
+The introduction distinguishes launch selection from a
 running session's automatic switch, which requires fallback and a recognized
 usage-limit response. Everything owner-only there, the list and its reads,
-whom the account is shared with, **Add login** and its outcome and the
+whom the account is shared with, **Add named login** and its outcome and the
 running sign-in, belongs to the signed-in identity: a gateway bound to
 another member shows none of it, and an answer read for the previous one
-never lands. Each login has its rank (1, 2, 3) with framed
-**Move <name> up** and **Move <name> down** arrows under it, the disabled
-one at either end drawn without a frame
+never lands. Each login has its rank (1, 2, 3) beside
+**Move <name> up** and **Move <name> down**, disabled at the ends
 (`agent.login.order`, every id). Each control is a server-decided action
 (see [Actions](#actions)): while its call and the read of the list after it
 are pending, it alone is locked (a switch with `aria-disabled`, so it keeps
@@ -8834,9 +8846,8 @@ an order call until a list read after it lands, since the next move is built
 from the order the server keeps. If that read fails, the arrows stay off
 until **Retry** lands a list. "Logins not read" and **Retry** appear above
 the login list or on the Claude Code row when no list is visible.
-Each login shows its name, kind and plan, "· tried
-first" in the same muted text on the first login with Automatic on (the login a launch that
-names none starts from before usage is weighed), a **Billed per use** badge,
+Each login shows its name, kind and plan, "Tried first" on the
+first eligible automatic login, a **Billed per use** badge,
 and, in the needs-you colour with a gauge icon, "At its limit (<window>) ·
 resets in …" while its 5-hour or 7-day window is at 95% or more (the
 server's `ExhaustedPercent`) in a current (`ok`) read, naming the window that
@@ -8852,11 +8863,11 @@ kept as an API key or a Console profile, which has no file a share mounts.
 The teammates line is left out while `account.list` is unanswered, whose
 error the list's lead shows verbatim, and when the account is shared with
 nobody, which the lead says. The other two do not wait for it.
-**How logins work** beside the heading links to [agents.md](agents.md#several-logins).
+**How logins work** below the heading links to [agents.md](agents.md#several-logins).
 The badge's tooltip and accessible name name the payer, "Billed
 per use to <organisation>"; its
 **Automatic** (`agent.login.automatic`) and **Use for shares**
-(`agent.login.share`) switches, each a row of its own; and its usage windows
+(`agent.login.share`) switches; and its usage windows
 (`account.usage` with `login`), whose reset reads in days and hours past 24
 hours ("resets in 1d 16h"), as the launch dialog's limit lines do; Settings →
 Usage reads hours ("resets in 76h"). A Console login, whose usage the server
@@ -8865,7 +8876,7 @@ read error shows verbatim, and windows kept from a refresh that failed (`stale`)
 add "Last read, not current:" with its error. A login billed per use with Automatic on, below
 the first automatic login, adds "Sessions can move here when the automatic
 logins above it run out, charged per use to <organisation>." An added login has **Rename** (inline,
-`agent.login.rename`) and **Remove** as icon buttons on its name line;
+`agent.login.rename`) and **Remove** under **More** on its name line;
 **Remove** confirms first, naming the email and organisation recorded for
 the login when there are any and saying it does not sign the login out at
 Anthropic (`agent.login.remove`). **Save** of a rename and **Remove** close
@@ -9108,8 +9119,8 @@ device, says "Login <name> is no longer in your logins." with **Close**.
 
 When `agent.login.list` carries `added_refused`, the server starts no
 added login of this agent (on a server whose `--agent-definitions` entry
-gives `claude` its own executable, for one): **Add login** and each added login's **Sign in again** show
-disabled, and one line under **Add login**, "Added logins cannot run on
+gives `claude` its own executable, for one): **Add named login** and each added login's **Sign in again** show
+disabled, and one line under **Add named login**, "Added logins cannot run on
 this server:" and the reason verbatim, describes them all
 (`aria-describedby`). The dialog opened in add or again mode shows the
 title "Added logins cannot run on this server", the reason verbatim and
@@ -9175,7 +9186,7 @@ has no event, so it reads again every 60 seconds while the page is visible,
 on window focus, and when one of the member's runs gets a new
 `enhanced turn failed: ` or `enhanced session failed: ` reason.
 
-Under **Agent settings**, `AgentExtras` always shows **GitHub**.
+Expand **Agent settings** to see **GitHub** and the other available controls.
 On the Agents page, **Git identity** appears when the gateway serves
 `member.git`. It explains that agents commit with the name and email in
 the member's Profile and opens it with **Set it in Profile**.
