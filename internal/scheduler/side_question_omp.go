@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -14,15 +15,45 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// omp --resume opens the live session for writing. Give a separate,
-// ephemeral invocation just the recent main chat instead, never thoughts,
-// tool output, attachments or messages from before a conversation reset.
-func (s *Scheduler) ompSidePrompt(ctx context.Context, id domain.RunID, question string, history []SideExchange) ([]byte, error) {
+const sideContextBytes = 32 << 10
+
+type sideMessage struct {
+	Role string `json:"role"`
+	Text string `json:"text"`
+}
+
+// A Standard terminal may hold passwords or unsent input. Use only the
+// session task, messages delivered to the agent and its published summary.
+func (s *Scheduler) sidePrompt(ctx context.Context, run *domain.Run, question string, history []SideExchange) ([]byte, error) {
+	if run.Mode == domain.LaunchTUI {
+		since, _ := s.standardSideConversation(run.ID, run.HarnessSessionID)
+		var chat []sideMessage
+		if since.IsZero() {
+			chat = append(chat, sideMessage{"task", truncateRunes(run.Task, briefTextMax)})
+		}
+		messages, _, err := s.peopleWrote(ctx, run)
+		if err != nil {
+			return nil, fmt.Errorf("read sent messages: %w", err)
+		}
+		for _, m := range messages {
+			if !m.CreatedAt.Before(since) {
+				chat = append(chat, sideMessage{"user", truncateRunes(m.Body, briefTextMax)})
+			}
+		}
+		report, err := s.cfg.Store.LatestReportOfAnyOutcome(ctx, run.ID)
+		if err == nil && !report.CreatedAt.Before(since) {
+			chat = append(chat, sideMessage{"latest report", truncateRunes(report.Summary, briefTextMax)})
+		} else if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return nil, fmt.Errorf("read the last report: %w", err)
+		}
+		return encodeSidePrompt(chat, question, history)
+	}
 	var prompt []byte
-	err := s.withItemLog(id, func(log *acphost.Log) (err error) {
-		prompt, err = ompSideInput(ctx, log, question, history)
+	err := s.withItemLog(run.ID, func(log *acphost.Log) (err error) {
+		prompt, err = chatSideInput(ctx, log, question, history)
 		return err
 	})
 	if err != nil {
@@ -31,13 +62,8 @@ func (s *Scheduler) ompSidePrompt(ctx context.Context, id domain.RunID, question
 	return prompt, nil
 }
 
-func ompSideInput(ctx context.Context, log *acphost.Log, question string, history []SideExchange) ([]byte, error) {
-	const maxBytes = 32 << 10
-	type message struct {
-		Role string `json:"role"`
-		Text string `json:"text"`
-	}
-	var chat []message
+func chatSideInput(ctx context.Context, log *acphost.Log, question string, history []SideExchange) ([]byte, error) {
+	var chat []sideMessage
 	var parts []string
 	var id string
 	flush := func() {
@@ -49,7 +75,7 @@ func ompSideInput(ctx context.Context, log *acphost.Log, question string, histor
 	}
 	// Page past thoughts and tool output: a single command can fill several
 	// pages without adding a word to Chat. Message segments span pages too.
-	left := maxBytes
+	left := sideContextBytes
 scan:
 	for before := int64(math.MaxInt64); ; {
 		if err := ctx.Err(); err != nil {
@@ -68,7 +94,7 @@ scan:
 				break scan
 			}
 			m := item.Message
-			if item.Kind != acphost.KindMessage || m == nil || m.ParentID != "" || m.Text == "" {
+			if item.Kind != acphost.KindMessage || m == nil || m.ParentID != "" || m.Text == "" || m.Role != "user" && m.Role != "assistant" {
 				continue
 			}
 			if len(chat) == 0 || id != m.MessageID || m.Role != chat[len(chat)-1].Role {
@@ -76,7 +102,7 @@ scan:
 				if len(chat) == 256 {
 					break scan
 				}
-				chat = append(chat, message{Role: m.Role})
+				chat = append(chat, sideMessage{Role: m.Role})
 				id = m.MessageID
 			}
 			text := m.Text[max(0, len(m.Text)-left):]
@@ -93,8 +119,12 @@ scan:
 	}
 	flush()
 	slices.Reverse(chat)
+	return encodeSidePrompt(chat, question, history)
+}
+
+func encodeSidePrompt(chat []sideMessage, question string, history []SideExchange) ([]byte, error) {
 	// Keep the most recent complete exchanges that fit alongside the chat.
-	left = maxBytes
+	left := sideContextBytes
 	for i, exchange := range slices.Backward(history) {
 		left -= len(exchange.Question) + len(exchange.Response)
 		if left < 0 {
@@ -103,7 +133,7 @@ scan:
 		}
 	}
 	data, err := json.Marshal(struct {
-		Conversation []message      `json:"conversation"`
+		Conversation []sideMessage  `json:"conversation"`
 		History      []SideExchange `json:"history,omitempty"`
 		Question     string         `json:"question"`
 	}{chat, history, question})

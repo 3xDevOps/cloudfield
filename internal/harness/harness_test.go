@@ -412,7 +412,7 @@ func TestArgvEffort(t *testing.T) {
 			[]string{"claude", "--dangerously-skip-permissions", "--resume", "s1", "--effort", "low"}},
 		{"claude before a headless resume's prompt", claude.HeadlessResumeCommand("s1", "go on", "", "low"),
 			[]string{"claude", "-p", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions", "--resume", "s1", "--effort", "low", "go on"}},
-		{"omp side questions use the session's model and effort but not its writable session", omp.SideQuestionCommand("s1", "anthropic/sonnet", "low"),
+		{"omp side questions use the session's model and effort but not its writable session", omp.SideQuestionCommand("s1", "anthropic/sonnet", "low", true),
 			append(slices.Clone(omp.SideQuestionArgs), "--model=anthropic/sonnet", "--thinking=low")},
 		{"codex before the task", Argv(codex.HeadlessArgs, "do it", codex.LaunchArgs("", "xhigh")),
 			[]string{"codex", "exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "-c", "model_reasoning_effort=xhigh", "do it"}},

@@ -14,8 +14,10 @@ function Extra({ title, summary, open, children }: { title: string; summary: str
     <div className="border-t border-seam py-1">
       <Collapsible defaultOpen={open}>
         <CollapsibleTrigger>
-          <span className="font-medium">{title}</span>
-          <span className="min-w-0 truncate text-muted">{summary}</span>
+          <span className="contents @max-md/extras:flex @max-md/extras:min-w-0 @max-md/extras:flex-col">
+            <span className="font-medium">{title}</span>
+            <span className="min-w-0 truncate text-muted @max-md/extras:text-ui-sm @max-md/extras:whitespace-normal">{summary}</span>
+          </span>
         </CollapsibleTrigger>
         <CollapsibleContent className="pt-2 pb-3 pl-5">{children}</CollapsibleContent>
       </Collapsible>

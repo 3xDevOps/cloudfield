@@ -349,6 +349,11 @@ func (s *Scheduler) recordReportedSessionLocked(entry *supervised, session strin
 	if session == "" || entry.launchMode != domain.LaunchTUI || session == entry.agentSessionID {
 		return false
 	}
+	if b := entry.sideBoundary; b != nil && b.Previous != "" {
+		// The replacement has identified itself. The user can now select
+		// the old conversation again inside the CLI.
+		entry.sideBoundary = &standardSideBoundary{Since: b.Since}
+	}
 	entry.replacedSession = cmp.Or(entry.replacedSession, entry.agentSessionID)
 	entry.agentSessionID, entry.agentCost, entry.agentCostUnknown = session, 0, false
 	if err := s.writeSidecar(entry.sidecar()); err != nil {

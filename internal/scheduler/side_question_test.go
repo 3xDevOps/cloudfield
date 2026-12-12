@@ -127,7 +127,8 @@ func TestAskSideQuestion(t *testing.T) {
 		side.mu.Lock()
 		side.serve = c.serve
 		side.mu.Unlock()
-		answer, err := e.sched.AskSideQuestion(t.Context(), run.ID, c.question, []SideExchange{{Question: "Which file?", Response: "main.go"}})
+		answer, err := e.sched.AskSideQuestion(t.Context(), run.ID, SideQuestionRequest{Mode: run.Mode, Harness: run.Harness, Conversation: stored.HarnessSessionID,
+			Question: c.question, History: []SideExchange{{Question: "Which file?", Response: "main.go"}}})
 		switch {
 		case c.err == "" && (err != nil || answer != c.answer):
 			t.Errorf("%s: answer %.80q, error %v; want %.80q", c.name, answer, err, c.answer)
@@ -155,6 +156,52 @@ func TestAskSideQuestion(t *testing.T) {
 	}
 }
 
+func TestAssistantSideQuestionHasNoAccessToTheConversationOrTools(t *testing.T) {
+	t.Parallel()
+	side := &sideRuntime{serve: serveMock}
+	e, _ := newACPEnv(t, func(cfg *Config) {
+		side.acpRuntime = cfg.Runtime.(*acpRuntime)
+		cfg.Runtime = side
+	})
+	id := runtime.ExecIdentity{ContainerID: "assistant"}
+	answer, err := e.sched.AnswerAssistantSideQuestion(t.Context(), id, "sonnet", []byte("Which tests?"))
+	if err != nil || answer != "Side answer: Which tests?" {
+		t.Fatalf("answer = %s, %v", answer, err)
+	}
+	side.mu.Lock()
+	defer side.mu.Unlock()
+	spec := side.specs[0]
+	tools := slices.Index(spec.Argv, "--tools")
+	if tools < 0 || spec.Argv[tools+1] != "" || spec.WorkingDir != AssistantCwd || !slices.Contains(spec.Argv, "--no-session-persistence") ||
+		!slices.Contains(spec.Argv, "--strict-mcp-config") || !slices.Contains(spec.Argv, "sonnet") || slices.Contains(spec.Argv, "--resume") || !side.execs[0].exited() {
+		t.Fatalf("unexpected Assistant exec: %+v", spec)
+	}
+}
+
+func TestStandardSideQuestionUsesTaskWithoutTerminalAccess(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, AccountMemberID: e.member.ID, Task: "Check the parser", Harness: "antigravity", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+	if err := e.db.CreateRun(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	req := SideQuestionRequest{Mode: run.Mode, Harness: run.Harness, Question: "What is it doing?", History: []SideExchange{{Question: "What failed?", Response: "Parser tests"}}, Assistant: func(_ context.Context, prompt []byte) (string, error) {
+		asked++
+		if !strings.Contains(string(prompt), "Check the parser") || !strings.Contains(string(prompt), "Parser tests") {
+			t.Fatalf("missing session task or earlier answer on an ID-less session: %s", prompt)
+		}
+		return "Checking the parser.", nil
+	}}
+	if got, err := e.sched.AskSideQuestion(t.Context(), run.ID, req); err != nil || got != "Checking the parser." {
+		t.Fatalf("side answer = %s, %v", got, err)
+	}
+	req.Conversation = "obsolete"
+	if _, err := e.sched.AskSideQuestion(t.Context(), run.ID, req); err == nil || asked != 1 {
+		t.Fatal("sent context for a different conversation")
+	}
+}
+
 // A session whose agent has not opened its conversation has nothing to
 // answer from.
 func TestAskSideQuestionNeedsAConversation(t *testing.T) {
@@ -165,7 +212,7 @@ func TestAskSideQuestionNeedsAConversation(t *testing.T) {
 	if err := e.db.CreateRun(t.Context(), run); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.sched.AskSideQuestion(t.Context(), run.ID, "What is left?", nil); err == nil ||
+	if _, err := e.sched.AskSideQuestion(t.Context(), run.ID, SideQuestionRequest{Mode: run.Mode, Harness: run.Harness, Question: "What is left?"}); err == nil ||
 		err.Error() != "the agent has not started its conversation yet" {
 		t.Fatalf("ask = %v", err)
 	}

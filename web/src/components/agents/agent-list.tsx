@@ -1,13 +1,14 @@
 import { type ReactNode, useEffect, useRef } from 'react'
 import { enhancedSupported, label, ready, signedOutState, supportWords } from '@/components/agents/agent-copy'
 import { savedCodexKind } from '@/components/agents/codex-login'
-import { Ellipsis } from '@/components/icons'
+import { Ellipsis, LogIn, Play } from '@/components/icons'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Button } from '@/components/ui/button'
 import { IconTile } from '@/components/ui/icon-tile'
 import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu'
 import { StatusDot } from '@/components/ui/status-dot'
+import { cn } from '@/lib/utils'
 import type { AgentInfo, AgentLogin } from '@/lib/types'
 
 /** An added login that can sign its agent in: one with the kind it read at sign-in and no signed-out problem. */
@@ -15,14 +16,14 @@ function addedLoginFound(logins: AgentLogin[] | undefined): boolean {
   return logins?.some((login) => login.id !== 'default' && login.kind !== undefined && !login.problem) ?? false
 }
 
-function facts(agent: AgentInfo, logins: AgentLogin[] | undefined): string {
+function facts(agent: AgentInfo, logins: AgentLogin[] | undefined, grouped: boolean): string {
   if (agent.installed !== true) return 'Not installed'
-  if (logins && logins.length > 1) return agent.login_problem ? `Installed · ${logins.length} logins · default login ${signedOutState(agent).toLowerCase()}` : `Installed · ${logins.length} logins`
+  if (logins && logins.length > 1) return agent.login_problem ? `${logins.length} logins · default login ${signedOutState(agent).toLowerCase()}` : `${logins.length} logins`
   const kind = savedCodexKind(agent)
   if (agent.login_problem) return kind ? `${signedOutState(agent)} · ${kind}` : signedOutState(agent)
   if (agent.login_found === undefined) return 'Installed'
-  if (kind) return `Installed · Login found · ${kind}`
-  return agent.login_found ? 'Installed · Login found' : 'Installed · No login found'
+  const login = kind ? `Login found · ${kind}` : agent.login_found ? 'Login found' : 'No login found'
+  return grouped ? login : `Installed · ${login}`
 }
 
 export function AgentList({
@@ -30,11 +31,11 @@ export function AgentList({
   label: listLabel = 'Agents',
   onSetUp,
   canInstall = true,
+  installCli,
   onRun,
   onRemove,
   onSignIn,
-  switchAccount,
-  extra,
+  settings,
   below,
   logins,
   returnFocusTo,
@@ -44,14 +45,13 @@ export function AgentList({
   label?: string
   onSetUp?: (agent: AgentInfo) => void
   canInstall?: boolean
+  installCli?: string
   onRun?: (agent: AgentInfo) => void
   onRemove?: (agent: AgentInfo) => void
   /** Signs the agent's default login in, where it has a login command. */
   onSignIn?: (agent: AgentInfo) => void
-  /** Signs a signed-in default login in again to change its account, for the agents that offer it here. */
-  switchAccount?: (agent: AgentInfo) => (() => void) | undefined
-  extra?: (agent: AgentInfo) => ReactNode
-  /** Full-width content under the row, such as Claude Code's logins. */
+  /** The Agents page groups installed agents and puts their settings after the main action. */
+  settings?: (agent: AgentInfo, runnable: boolean) => ReactNode
   below?: (agent: AgentInfo) => ReactNode
   /** The agent's logins, where it keeps added ones. */
   logins?: (agent: AgentInfo) => AgentLogin[] | undefined
@@ -65,54 +65,63 @@ export function AgentList({
     Array.from(actions).find((action) => action.dataset.agentAction === returnFocusTo)?.focus()
   }, [returnFocusTo])
   return (
-    <InsetList ref={list} aria-label={listLabel}>
+    <InsetList ref={list} aria-label={listLabel} className={settings ? '@container/list' : undefined}>
       {agents.map((agent) => {
         const name = label(agent)
+        const installed = agent.installed === true
+        const catalog = settings && !installed
+        const showCommand = catalog && installCli && agent.source === 'shipped'
         const shown = logins?.(agent)
         // Another login that is found can run the agent while the default one cannot.
-        const usable = ready(agent) || (agent.installed === true && addedLoginFound(shown))
+        const usable = ready(agent) || (installed && addedLoginFound(shown))
         const runnable = usable && onRun
-        const removable = onRemove && (agent.source === 'member' || agent.installed === true)
-        const setup = canInstall || (agent.installed && agent.source === 'shipped') ? onSetUp : undefined
-        const signIn = onSignIn && agent.installed === true && agent.login_command ? onSignIn : undefined
+        const removable = onRemove && (agent.source === 'member' || installed)
+        const setup = canInstall || (installed && agent.source === 'shipped') ? onSetUp : undefined
+        const signIn = onSignIn && installed && agent.login_command ? onSignIn : undefined
         const signInWords = agent.login_problem ? 'Sign in again' : 'Sign in'
-        const switching = runnable ? switchAccount?.(agent) : undefined
-        const action = runnable ? 'Run' : signIn ? signInWords : agent.installed === true ? 'Log in' : 'Set up'
+        const problem = installed && agent.login_problem
+        const recover = runnable && signIn && problem
+        const action = runnable ? 'Run' : signIn ? signInWords : installed ? 'Log in' : 'Set up'
         return (
-          <InsetListItem key={agent.name} className="flex-wrap gap-y-2">
+          <InsetListItem key={agent.name} className={cn('flex-wrap gap-y-2', settings && '@container gap-x-1 py-3 @xs/list:gap-x-2')}>
             <IconTile className="size-8">
               <AgentGlyph agent={agent.glyph ?? agent.name} colored className="size-5" />
             </IconTile>
-            <span className="flex min-w-48 flex-1 flex-col">
-              <span className="truncate text-ui font-medium text-text">{name}</span>
-              <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-ui-sm text-muted">
-                <StatusDot tone={agent.installed === true && agent.login_problem ? 'needs-you' : usable ? 'done' : 'neutral'} />
-                <span>{facts(agent, shown)}</span>
-                <span aria-hidden>·</span>
-                <span aria-label={enhancedSupported(agent) ? 'Supports Standard and Enhanced' : 'Supports Standard only'}>{supportWords(agent)}</span>
+            <span className={cn('flex flex-1 flex-col', settings ? 'min-w-0' : 'min-w-48', catalog && '@3xl/list:contents')}>
+              <span className={cn('text-ui font-medium text-text', settings ? 'wrap-anywhere' : 'truncate', catalog && '@3xl/list:min-w-0 @3xl/list:flex-1')}>{name}</span>
+              <span className={cn('flex min-w-0 flex-wrap items-center gap-x-1.5 text-ui-sm text-muted', settings && installed && 'flex-nowrap wrap-anywhere', settings && problem && 'text-state-needs-you', catalog && '@3xl/list:order-last @3xl/list:basis-1/2 @3xl/list:pl-3')}>
+                {(!settings || installed) && (
+                  <>
+                    <StatusDot tone={problem ? 'needs-you' : usable ? 'done' : 'neutral'} />
+                    <span>{facts(agent, shown, !!settings)}</span>
+                  </>
+                )}
+                {!settings && <span aria-hidden>·</span>}
+                {(!settings || !installed) && (
+                  <span aria-label={enhancedSupported(agent) ? 'Supports Standard and Enhanced' : 'Supports Standard only'}>{supportWords(agent)}</span>
+                )}
+                {showCommand && (
+                  <code className="mt-1 min-w-0 basis-full font-code wrap-anywhere text-text select-all">{installCli} agent add {agent.name}</code>
+                )}
               </span>
-              {agent.installed === true && agent.login_problem && <span className="font-code text-ui-sm break-words text-muted">{agent.login_problem}</span>}
+              {!settings && problem && <span className="font-code text-ui-sm break-words text-muted">{problem}</span>}
             </span>
-            <span className="ml-auto flex flex-wrap items-center justify-end gap-2 max-sm:order-1">
-              {extra?.(agent)}
-              {runnable && signIn && agent.login_problem && (
-                <Button size="sm" variant="secondary" aria-label={`Sign in again to ${name}`} onClick={() => signIn(agent)}>Sign in again</Button>
-              )}
-              {switching && <Button size="sm" variant="secondary" aria-label={`Switch the account of ${name}`} onClick={switching}>Switch account</Button>}
+            <span className={settings ? 'contents' : 'ml-auto flex flex-wrap items-center justify-end gap-2 max-sm:order-1'}>
               {(runnable || signIn || setup) && (
                 <Button
-                  size="sm"
-                  variant={agent.name === primary ? 'primary' : 'secondary'}
+                  size={settings ? 'md' : 'sm'}
+                  variant={agent.name === primary && !recover ? 'primary' : 'secondary'}
+                  className={settings ? cn('min-w-21 coarse:min-w-22 coarse:px-2', (runnable || signIn) && 'justify-start') : undefined}
                   data-agent-action={agent.name}
                   aria-label={!runnable && signIn ? `${signInWords} to ${name}` : `${action} ${name}`}
                   onClick={() => (runnable ? onRun(agent) : signIn ? signIn(agent) : setup?.(agent))}
                 >
+                  {settings && (runnable ? <Play /> : signIn ? <LogIn className={problem ? 'hidden @xs:block' : undefined} /> : null)}
                   {action}
                 </Button>
               )}
             </span>
-            {/* On a phone the overflow menu stays on the title line and the buttons wrap under it. */}
-            {((runnable && setup) || removable) && (
+            {(runnable && setup) || removable ? (
               <Menu>
                 <MenuTrigger asChild>
                   <Button size="icon" variant="ghost" label={`More for ${name}`}>
@@ -124,8 +133,21 @@ export function AgentList({
                   {removable && <MenuItem onSelect={() => onRemove(agent)}>Remove…</MenuItem>}
                 </MenuContent>
               </Menu>
+            ) : settings && !showCommand && <span aria-hidden className="size-7 shrink-0 coarse:size-11" />}
+            {settings && installed && (
+              <>
+                <div className="flex min-w-0 basis-full flex-wrap items-center gap-2 @md:pl-10 @3xl/list:basis-1/2 @3xl/list:pl-3 [&>button]:min-h-7 coarse:[&>button]:min-h-11">
+                  {recover && (
+                    <Button variant={agent.name === primary ? 'primary' : 'secondary'} aria-label={`Sign in again to ${name}`} onClick={() => signIn(agent)}>Sign in again</Button>
+                  )}
+                  {settings(agent, !!runnable)}
+                </div>
+                <div className="flex min-w-0 basis-full flex-col gap-2 empty:hidden @md:pl-10">
+                  {problem && <span className="font-code text-ui-sm wrap-anywhere text-muted">{problem}</span>}
+                  {below?.(agent)}
+                </div>
+              </>
             )}
-            <div className="order-2 flex basis-full flex-col gap-2 empty:hidden">{below?.(agent)}</div>
           </InsetListItem>
         )
       })}

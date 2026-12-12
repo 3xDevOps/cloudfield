@@ -466,6 +466,7 @@ type fakeRuns struct {
 	sharedLaunches map[string]scheduler.SharedLaunch
 	sharedRefusals map[string]string
 	unswitchable   map[string]bool
+	overridden     map[string]bool
 	switchErr      error
 	acpStream      scheduler.ACPStream
 	acpPending     map[domain.RunID][]acphost.Request
@@ -638,6 +639,8 @@ func (f *fakeRuns) LoginProblem(domain.MemberID, domain.MemberID, string, harnes
 func (f *fakeRuns) WakeRefusal(agent string, mode domain.LaunchMode) error {
 	return harness.WakeRefusal(agent, mode)
 }
+
+func (f *fakeRuns) AgentOverridden(name string) bool { return f.overridden[name] }
 
 func (f *fakeRuns) AgentSwitchable(_ context.Context, _, _ domain.MemberID, harness string) (bool, error) {
 	f.mu.Lock()

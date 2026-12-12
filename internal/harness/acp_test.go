@@ -247,7 +247,7 @@ case " $* " in *" --mode=rpc --no-session --no-tools "*) echo started;; esac
 		t.Fatal(err)
 	}
 	for _, version := range []string{"18.20.3", "19.1.9", "unknown", "19.2.0", "19.5.1"} {
-		argv := p.SideQuestionCommand("s1", "", "")
+		argv := p.SideQuestionCommand("s1", "", "", true)
 		cmd := exec.CommandContext(t.Context(), argv[0], argv[1:]...)
 		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "VERSION=" + version}
 		out, err := cmd.CombinedOutput()
@@ -276,7 +276,7 @@ func TestSideQuestionUsesTheEnhancedClaudeCLI(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		cmd := exec.CommandContext(t.Context(), "/usr/bin/env", profile.SideQuestionCommand("s1", "opus", "low")...)
+		cmd := exec.CommandContext(t.Context(), "/usr/bin/env", profile.SideQuestionCommand("s1", "opus", "low", true)...)
 		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
 		out, err := cmd.CombinedOutput()
 		if want := c.want + ` --cli -p --resume s1 --no-session-persistence --input-format stream-json --output-format stream-json --verbose --settings {"disableAllHooks":true} --strict-mcp-config --model opus --effort low`; err != nil || strings.TrimSpace(string(out)) != want {

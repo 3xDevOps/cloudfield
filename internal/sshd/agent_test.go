@@ -426,13 +426,13 @@ func TestAgentListDescribesSharedAccountLaunches(t *testing.T) {
 	}
 	for name, want := range map[string]protocol.AgentInfo{
 		"claude": {Name: "claude", DisplayName: "Claude Code", Glyph: "claude", Source: "shipped", Installed: true, Executable: "claude",
-			Enhanced: "adapter", Switchable: true, SideQuestions: true, DefaultMode: "tui", LoginMissing: true, EffortLevels: levels("claude")},
+			Enhanced: "adapter", Switchable: true, SideQuestions: true, StandardSideQuestions: true, DefaultMode: "tui", LoginMissing: true, EffortLevels: levels("claude")},
 		"codex": {Name: "codex", DisplayName: "Codex", Glyph: "codex", Source: "shipped", Installed: true, Executable: "codex",
-			Enhanced: "adapter", DefaultMode: "tui", EnhancedDefault: true, EffortLevels: levels("codex")},
+			Enhanced: "adapter", AssistantSideQuestions: true, DefaultMode: "tui", EnhancedDefault: true, EffortLevels: levels("codex")},
 		"ownbot": {Name: "ownbot", DisplayName: "ownbot", Glyph: "custom", Source: "member", Installed: true, Executable: "ownbot",
 			Enhanced: "none", DefaultMode: "tui", OwnAccountOnly: true},
 		"omp": {Name: "omp", DisplayName: "oh-my-pi", Glyph: "omp", Source: "shipped", Installed: false, Executable: "omp",
-			Enhanced: "native", Switchable: true, SideQuestions: true, DefaultMode: "tui", EnhancedDefault: true, Unavailable: refusal, EffortLevels: levels("omp")},
+			Enhanced: "native", Switchable: true, SideQuestions: true, StandardSideQuestions: true, DefaultMode: "tui", EnhancedDefault: true, Unavailable: refusal, EffortLevels: levels("omp")},
 	} {
 		got := agents[name]
 		got.InstallScript, got.EnhancedInstallScript, got.LoginCommand, got.LoginKind, got.ConsoleLoginCommand = "", "", "", "", ""

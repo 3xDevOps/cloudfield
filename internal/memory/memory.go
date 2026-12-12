@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -411,17 +412,43 @@ func (s *Service) Search(ctx context.Context, member domain.MemberID, p protocol
 		return protocol.MemorySearchResult{}, invalid(method,
 			fmt.Sprintf("limit must be between 1 and %d; got %d", protocol.MemorySearchMaxLimit, p.Limit))
 	}
+	var page *store.MemoryPage
+	limit := p.Limit
+	if p.Cursor != nil {
+		if p.Words != "" || p.File != "" {
+			return protocol.MemorySearchResult{}, invalid(method, "cursor cannot be combined with words or file")
+		}
+		page = &store.MemoryPage{}
+		if *p.Cursor != "" {
+			stamp, id, _ := strings.Cut(*p.Cursor, ":")
+			created, err := strconv.ParseInt(stamp, 10, 64)
+			if err != nil || id == "" {
+				return protocol.MemorySearchResult{}, invalid(method, "invalid cursor")
+			}
+			page.Created, page.ID = created, id
+		}
+		limit++
+	}
 	reach, err := s.reach(ctx, member)
 	if err != nil {
 		return protocol.MemorySearchResult{}, fail(method, err)
 	}
 	notes, err := s.cfg.Store.SearchMemory(ctx, store.MemoryQuery{Workspace: domain.WorkspaceID(p.WorkspaceID), Workspaces: reach,
 		Words: p.Words, Kind: store.MemoryKind(p.Kind), Source: store.MemorySource(p.Source), File: strings.TrimSpace(p.File),
-		All: p.All, Replaced: p.Replaced, Pinned: p.Pinned, Limit: p.Limit})
+		All: p.All, Replaced: p.Replaced, Pinned: p.Pinned, Limit: limit, Page: page})
 	if err != nil {
 		return protocol.MemorySearchResult{}, fail(method, err)
 	}
-	return protocol.MemorySearchResult{Items: items(notes)}, nil
+	var next *string
+	if page != nil {
+		next = new(string)
+		if len(notes) > p.Limit {
+			notes = notes[:p.Limit]
+			last := notes[len(notes)-1]
+			*next = strconv.FormatInt(last.CreatedAt.UnixNano(), 10) + ":" + last.ID
+		}
+	}
+	return protocol.MemorySearchResult{Items: items(notes), NextCursor: next}, nil
 }
 
 // Show returns one note and its supersede chain as member reads them.

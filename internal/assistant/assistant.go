@@ -196,6 +196,10 @@ type member struct {
 	sentAfter int64
 	// queue serializes sending queued prompts.
 	queue sync.Mutex
+	// Side questions hold queue and op. Lifecycle changes cancel them
+	// before waiting for op and bar new ones meanwhile, under mu.
+	sideCancel context.CancelCauseFunc
+	sideBlocks int
 	// modelChoice is the stored model choice applyModel last read, and
 	// modelNoted keys the last model failure noted in this conversation;
 	// both under op.
@@ -832,6 +836,7 @@ func (s *Service) resetLocked(ctx context.Context, m *member) error {
 // Remove, so a member being removed cannot recreate it.
 func (s *Service) Fence(ctx context.Context, id domain.MemberID) error {
 	m := s.member(id)
+	defer m.blockSideQuestions(ErrRemoving)()
 	m.op.Lock()
 	defer m.op.Unlock()
 	m.fence(true)
@@ -875,6 +880,7 @@ func (s *Service) Remove(ctx context.Context, id domain.MemberID) error {
 
 func (s *Service) Reset(ctx context.Context, id domain.MemberID) (protocol.AssistantStatus, error) {
 	m := s.member(id)
+	defer m.blockSideQuestions(ErrNotRunning)()
 	m.op.Lock()
 	err := s.resetLocked(ctx, m)
 	m.op.Unlock()

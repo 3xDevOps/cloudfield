@@ -892,10 +892,12 @@ export interface MemorySearchParams {
   replaced?: boolean
   pinned?: boolean
   limit?: number
+  cursor?: string
 }
 
 export interface MemorySearchResult {
   items: MemoryItem[]
+  next_cursor?: string
 }
 
 /** `chain` is every note it replaced or was replaced by, in replacement order. */
@@ -907,6 +909,10 @@ export interface MemoryShowResult {
 /** `text` is empty when there is nothing to brief. */
 export interface MemoryBriefResult {
   text: string
+  context?: {
+    pins?: { id: string; title: string; scope: MemoryScope }[]
+    recent?: string[]
+  }
 }
 
 /** `warnings` name what failed after the change was stored, such as its Activity entry. */
@@ -1746,6 +1752,10 @@ export interface AgentInfo {
   switchable?: boolean
   /** Whether the agent's Enhanced sessions answer side questions (`/btw`). */
   side_questions?: boolean
+  /** Whether the agent's Standard sessions answer side questions from the composer (`/btw`). */
+  standard_side_questions?: boolean
+  /** Allows an explicit, per-question request to the asker's own Claude Code Assistant. */
+  assistant_side_questions?: boolean
   /** Shared account: refused because its owner has no login for this agent. */
   login_missing?: boolean
   /** Shared account: refused because the caller's own definition runs only on their account. */

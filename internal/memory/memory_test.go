@@ -670,6 +670,10 @@ func TestBriefDropsPinsOnlyPastBudgets(t *testing.T) {
 		!strings.Contains(text, " more pinned notes did not fit\n") || strings.Contains(text, "Recent sessions") {
 		t.Fatalf("brief over the pin budgets is %d bytes:\n%s", len(text), text)
 	}
+	result, err := svc.DescribeBrief(ctx, f.ws.ID, f.dana.ID, f.dana.ID)
+	if err != nil || result.Context == nil || len(result.Context.Recent) != 0 || len(result.Context.Pins) != strings.Count(text, "- note-") {
+		t.Fatalf("brief parts include dropped lines: %+v, %v", result.Context, err)
+	}
 }
 
 // The pin budgets (1024 + 512) leave 512 bytes of the 3072-byte brief for
@@ -680,6 +684,29 @@ func TestBriefFrameFitsItsShare(t *testing.T) {
 	if size := len(head) + len("Pinned:\n") + len("Recent sessions (48h):\n") + len(tail); size > 512 {
 		t.Fatalf("frame is %d bytes, over 512:\n%s%s", size, head, tail)
 	}
+}
+
+func TestSearchPagesAcrossNewerWrites(t *testing.T) {
+	f := newFixture(t)
+	add := func(text string) string {
+		return f.memberAdd(f.dana, protocol.MemoryAddParams{Kind: protocol.MemoryKindDecision, Text: text}).Item.ID
+	}
+	old, middle, latest := add("First"), add("Second"), add("Third")
+	ctx := context.Background()
+	p := protocol.MemorySearchParams{WorkspaceID: string(f.ws.ID), Limit: 2, Cursor: new(string)}
+	first, err := f.svc.Search(ctx, f.dana.ID, p)
+	if err != nil || first.NextCursor == nil || *first.NextCursor == "" || len(first.Items) != 2 || first.Items[0].ID != latest || first.Items[1].ID != middle {
+		t.Fatalf("first page = %+v, %v", first, err)
+	}
+	add("Another note")
+	p.Cursor = first.NextCursor
+	last, err := f.svc.Search(ctx, f.dana.ID, p)
+	if err != nil || last.NextCursor == nil || *last.NextCursor != "" || len(last.Items) != 1 || last.Items[0].ID != old {
+		t.Fatalf("last page = %+v, %v", last, err)
+	}
+	p.Words = "First"
+	_, err = f.svc.Search(ctx, f.dana.ID, p)
+	wantError(t, err, protocol.CodeInvalidParams, "memory.search: cursor cannot be combined with words or file")
 }
 
 func TestSearchFiltersSourceAndReplaced(t *testing.T) {
@@ -853,6 +880,14 @@ func TestMemoryLeavesOutSessionsWithAnUnreachableWorkspace(t *testing.T) {
 		found, searchErr := scoped.Search(ctx, tc.who.ID, protocol.MemorySearchParams{WorkspaceID: string(f.ws.ID), Words: "private"})
 		if searchErr != nil || (len(found.Items) == 1) != tc.sees {
 			t.Errorf("%s search = %+v, %v; want the report note %v", tc.who.DisplayName, found.Items, searchErr, tc.sees)
+		}
+		page, pageErr := scoped.Search(ctx, tc.who.ID, protocol.MemorySearchParams{WorkspaceID: string(f.ws.ID), All: true, Cursor: new(string)})
+		if pageErr != nil || (len(page.Items) == 1) != tc.sees {
+			t.Errorf("%s page = %+v, %v; want the report note %v", tc.who.DisplayName, page.Items, pageErr, tc.sees)
+		}
+		result, describeErr := scoped.DescribeBrief(ctx, f.ws.ID, tc.who.ID, tc.who.ID)
+		if describeErr != nil || result.Context == nil || (len(result.Context.Recent) == 1) != tc.sees {
+			t.Errorf("%s brief parts = %+v, %v; want the session %v", tc.who.DisplayName, result.Context, describeErr, tc.sees)
 		}
 		_, err = scoped.Show(ctx, tc.who.ID, protocol.MemoryShowParams{WorkspaceID: string(f.ws.ID), ID: report})
 		if (err == nil) != tc.sees || (err != nil && !strings.Contains(err.Error(), "not found")) {
