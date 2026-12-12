@@ -320,14 +320,14 @@ func waitingForRoom(tool, key string, w *protocol.LaunchWaiting) (string, any, e
 // recentLaunch is the member's run in the workspace, created within
 // duplicateWindow and not stopped, with the same task, agent, mode, model,
 // account, fallback policy, extra repositories, child-run setting,
-// permission tier and Linear issue. An omitted mode or
+// permission tier, native prompt policy and Linear issue. An omitted mode or
 // model matches any; an omitted account is self, the member's own.
 func recentLaunch(ctx context.Context, read Call, in connectorLaunchInput, self string, now time.Time, features []string, prompts string) (protocol.Run, bool, error) {
 	choices := slices.Contains(features, protocol.FeatureAutoAllow)
 	native := slices.Contains(features, protocol.FeaturePermissionPromptDefaults)
 	// Neither a live answer setting nor a matching task tells us which
 	// native flags a previous session started with.
-	if in.Prompts != "" || native && prompts == "" {
+	if in.Prompts != "" {
 		return protocol.Run{}, false, nil
 	}
 	params := struct {
@@ -346,9 +346,6 @@ func recentLaunch(ctx context.Context, read Call, in connectorLaunchInput, self 
 		}
 	}
 	for _, r := range res.Runs {
-		if native && (r.PromptPolicy == protocol.PermissionPromptsAsk) != (prompts == protocol.PermissionPromptsAsk) {
-			continue
-		}
 		var extras []string
 		for _, repo := range r.Repos {
 			if !repo.Primary {
@@ -374,6 +371,21 @@ func recentLaunch(ctx context.Context, read Call, in connectorLaunchInput, self 
 			// an Enhanced session's record shows no choice until it runs, so one not yet running may hide one.
 			(r.AutoAllow == nil || r.AutoAllow.From != domain.AutoAllowSession) && r.AutoAllowOff != domain.AutoAllowSession &&
 			(!choices || !r.ACP || r.Mode == string(domain.LaunchHeadless) || domain.RunStatus(r.Status).Live()) {
+			// Even with saved_defaults ignored, the server applies the
+			// member's prompt policy. Read it only for a possible match.
+			if native && prompts == "" {
+				var defaults protocol.LaunchDefaultsResult
+				if err := read(ctx, protocol.MethodLaunchDefaultsGet, nil, &defaults); err != nil {
+					return protocol.Run{}, false, fmt.Errorf("check prompt policy for a recent launch: %w", err)
+				}
+				prompts = defaults.PermissionPrompts.State
+				if prompts == "" {
+					return protocol.Run{}, false, nil
+				}
+			}
+			if native && (r.PromptPolicy == protocol.PermissionPromptsAsk) != (prompts == protocol.PermissionPromptsAsk) {
+				continue
+			}
 			return r, true, nil
 		}
 	}

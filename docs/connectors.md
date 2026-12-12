@@ -678,8 +678,9 @@ failed, was interrupted or was abandoned, instead
 of starting another, except an Enhanced session that is not running yet on
 a server with Always allow, whose record does not yet show the choice it
 was launched with, and any launch that sets `permission_prompts`. On a server
-with `permission-prompt-defaults`, a different native prompt setting or
-skipping saved defaults also prevents a match to a recent session. A retry
+with `permission-prompt-defaults`, the earlier session must also have the
+same native prompt setting. Even with `saved_defaults: "ignore"`, the server
+applies your prompt setting, so the connector checks it for a possible match. A retry
 still reuses the key of an identical launch still starting, or one that failed in the last 60 seconds
 without saying whether it started. A message without a key reuses the key of the
 same message to the same session still being sent or sent within 60 seconds, so a
