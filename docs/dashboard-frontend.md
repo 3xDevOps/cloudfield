@@ -7909,7 +7909,8 @@ bordered from 640px and full-bleed below that.
 **Search notes** and **Add note** sit above the filters. Search sends the
 words to `memory.search` 250 ms after typing stops. Switching filters keeps
 the words. Escape in the field or **Clear search** clears just the words.
-When nothing matches, **Reset filters** clears both and focuses search.
+When nothing matches, **Reset filters** clears both and focuses search or,
+if the composer is open, the draft.
 
 - **Show**, a radio group of pills: **All**, **Pinned**, **Agent notes**,
   **Outcomes**, **Answers** and **Superseded**, which `memory.search` applies
