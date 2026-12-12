@@ -1,6 +1,6 @@
 # What prevents duplicate work and collisions?
 
-**Cloudfield's radar warns about shared files. It cannot prevent duplicate
+**Cloudfield's radar warns about shared files. It cannot enforce a division of
 work** (`docs/coordination.md:3-7`, `internal/overlap/index.go:392-417`).
 For one person's sessions and across teammates, judge prevention by whether
 two simultaneous requests for one implementation can both start. A shared
@@ -50,7 +50,8 @@ Treat similar goals as candidates for review.
 - **Agent coordination.** The [ParallACT preprint][agents] (§§3.1–3.3,
   table 10) tested Claude Opus 4.8 on 50 constructed pairs requiring
   incompatible edits. Both requirements passed in 20% of parallel trials
-  with free-form messaging versus 54% when the second agent inherited the
+  with messaging, 16% unaware and 30% with the Redis messaging variant.
+  The rate was 54% when the second agent inherited the
   first agent's edits (A then B). Parallel trials counted a pass if any of
   three merge methods worked. This comparison covers one model.
 - **Enforcement.** [GitLab default branch locks][locks] restrict other users'
