@@ -133,6 +133,9 @@ func (s *Server) ListAgents(ctx context.Context, member, account domain.MemberID
 		if err != nil {
 			return protocol.AgentInfo{}, fmt.Errorf("check agent %q: %w", profile.Name, err)
 		}
+		if source == "shipped" && profile.Name == "codex" && member == account && signInsInPerson(ctx) {
+			info.APIKeyLogin = s.cfg.Homes != nil && s.cfg.LoginSignIns != nil && s.cfg.LoginSignIns.SupportsCodexAPIKey()
+		}
 		if info.Switchable {
 			if info.Switchable, err = s.cfg.Runs.AgentSwitchable(ctx, member, account, profile.Name); err != nil {
 				return protocol.AgentInfo{}, fmt.Errorf("check agent %q switch: %w", profile.Name, err)

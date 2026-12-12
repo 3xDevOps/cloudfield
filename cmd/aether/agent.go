@@ -23,6 +23,9 @@ func init() {
 		usage: "cloudfield agent list [--json]\n" +
 			"cloudfield agent models <name> [--account <member-id>] [--refresh] [--json]\n" +
 			"cloudfield agent login <name> [--console] [--as <login>]\n" +
+			"cloudfield agent login codex [--with-api-key [--replace]]\n" +
+			"  Use a ChatGPT device code by default. For API billing, enter the key at the hidden prompt or pipe it on stdin.\n" +
+			"  To replace a login across all workspaces, add --replace. Sharing your account later can expose the key.\n" +
 			"cloudfield agent login <name> --attach <login-id>\n" +
 			"cloudfield agent logins [<agent>] [--json]\n" +
 			"cloudfield agent logins rename <login> <new-name>\n" +
@@ -34,6 +37,8 @@ func init() {
 			"cloudfield agent remove <name>",
 		example: "cloudfield agent list --json\n" +
 			"cloudfield agent models claude --refresh\n" +
+			"cloudfield agent login codex\n" +
+			"cloudfield agent login codex --with-api-key\n" +
 			"cloudfield agent login claude\n" +
 			"cloudfield agent login claude --as work\n" +
 			"cloudfield agent login claude --console\n" +
@@ -42,7 +47,7 @@ func init() {
 			"cloudfield agent add codex --enhanced\n" +
 			"cloudfield agent remove codex",
 		guides: map[string]string{
-			"agent login":  "docs/agents.md#several-logins",
+			"agent login":  "docs/agents.md#sign-in-from-the-dashboard",
 			"agent logins": "docs/agents.md#several-logins",
 		},
 		run: runAgent,
@@ -348,6 +353,9 @@ func agentAdd(args []string) error {
 		}
 		if !interactive {
 			_, err = fmt.Fprintf(os.Stdout, named("sign in with: cloudfield agent login %s\n"), selected.Name)
+		}
+		if hint := loginHint(selected); err == nil && hint != "" {
+			_, err = fmt.Fprintln(os.Stderr, hint)
 		}
 		return err
 	}

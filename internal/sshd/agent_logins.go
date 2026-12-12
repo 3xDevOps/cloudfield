@@ -26,6 +26,7 @@ func init() {
 	registerMethod(protocol.MethodAgentLoginResult, (*Server).agentLoginResult)
 	registerMethod(protocol.MethodAgentLoginCancel, (*Server).agentLoginCancel)
 	registerMethod(protocol.MethodAgentLoginCheck, (*Server).agentLoginCheck)
+	registerMethod(protocol.MethodAgentLoginAPIKey, (*Server).agentLoginAPIKey)
 	registerMethod(protocol.MethodAgentLoginRename, (*Server).agentLoginRename)
 	registerMethod(protocol.MethodAgentLoginRemove, (*Server).agentLoginRemove)
 	registerMethod(protocol.MethodAgentLoginOrder, (*Server).agentLoginOrder)
@@ -36,6 +37,8 @@ func init() {
 // LoginSignIns runs the sign-ins of new logins, each in a container of its
 // own; the scheduler implements it beside RunController.
 type LoginSignIns interface {
+	SupportsCodexAPIKey() bool
+	StageCodexAPIKey(ctx context.Context, member domain.MemberID, key string) ([]byte, error)
 	BeginLoginSignIn(ctx context.Context, member domain.MemberID, agent, name string, shared, console bool, added func(domain.AgentLogin)) (domain.LoginID, error)
 	BeginLoginReplace(ctx context.Context, member domain.MemberID, agent string, replaces domain.LoginID, console bool, replaced func(domain.AgentLogin)) (domain.LoginID, error)
 	// LockLogins orders removing one of member's logins with a sign-in
@@ -276,27 +279,38 @@ func (s *Server) agentLoginCheck(ctx context.Context, member domain.MemberID, ra
 	if perr := signInInPerson(ctx, protocol.MethodAgentLoginCheck); perr != nil {
 		return nil, perr
 	}
-	p, perr := decodeParams[protocol.AgentLoginParams](raw)
+	p, perr := decodeLaunchParams[struct {
+		Agent string `json:"agent"`
+	}](raw)
 	if perr != nil {
 		return nil, perr
 	}
-	if _, perr = s.agentLoginCaller(ctx, member, p.Agent); perr != nil {
-		return nil, perr
+	if p.Agent != "claude" && p.Agent != "codex" {
+		return nil, invalidParams("agent must be claude or codex")
 	}
-	signIns, perr := s.loginSignIns()
-	if perr != nil {
-		return nil, perr
+	if !signInsInPerson(ctx) {
+		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: "only you can check your default login"}
 	}
-	s.authorizationMu.Lock()
-	inUse, err := signIns.LoginInUse(ctx, domain.Account{Member: member}, p.Agent)
-	s.authorizationMu.Unlock()
-	if err != nil {
+	if err := s.checkMember(ctx, member); err != nil {
 		return nil, rpcError(err)
 	}
-	if len(inUse) > 0 {
-		return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("your default login is in use by %s, and signing it in again rewrites the files they sign in with; sign it in again once no session uses it", inUseBy(member, inUse))}
+	if s.cfg.LoginSignIns == nil {
+		return nil, errNoAddedLogins
 	}
-	return struct{}{}, nil
+	s.authorizationMu.Lock()
+	defer s.authorizationMu.Unlock()
+	return struct{}{}, s.defaultLoginInUse(ctx, member, p.Agent)
+}
+
+func (s *Server) defaultLoginInUse(ctx context.Context, member domain.MemberID, agent string) *protocol.Error {
+	inUse, err := s.cfg.LoginSignIns.LoginInUse(ctx, domain.Account{Member: member}, agent)
+	if err != nil {
+		return rpcError(err)
+	}
+	if len(inUse) > 0 {
+		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("your default login is in use by %s, and signing it in again rewrites the files they sign in with; sign it in again once no session uses it", inUseBy(member, inUse))}
+	}
+	return nil
 }
 
 // inUseBy names the sessions on one of member's logins as member may see

@@ -1,0 +1,155 @@
+package sshd
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/signinfile"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+type codexKeySeam struct {
+	fakeLoginSignIns
+	stage func()
+}
+
+func (*fakeLoginSignIns) SupportsCodexAPIKey() bool { return false }
+func (*codexKeySeam) SupportsCodexAPIKey() bool     { return true }
+func (f *codexKeySeam) StageCodexAPIKey(_ context.Context, _ domain.MemberID, key string) ([]byte, error) {
+	f.stage()
+	return json.Marshal(map[string]string{"OPENAI_API_KEY": key})
+}
+
+func TestCodexKeyInPersonOnly(t *testing.T) {
+	e := newLoginEnv(t)
+	e.srv.cfg.LoginSignIns = &codexKeySeam{}
+	member := e.member.ID
+	ctx := t.Context()
+	local := e.srv.Local(member)
+	connector := e.srv.ConnectorLocal(ConnectorGrant{Member: member}, "con-test", "ChatGPT", []string{ConnectorScopeRead, ConnectorScopeWrite, ConnectorScopeControl})
+	for _, caller := range []struct {
+		c   *Local
+		ctx context.Context
+	}{{e.srv.AssistantLocal(member), ctx}, {connector, ctx}, {local, domain.WithVia(ctx, "Slack")}} {
+		for _, method := range []string{protocol.MethodAgentLoginAPIKey, protocol.MethodAgentLoginCheck} {
+			if _, perr := caller.c.Call(caller.ctx, method, json.RawMessage(`{"agent":"codex"}`)); perr == nil || perr.Code != protocol.CodeDenied {
+				t.Fatalf("%s did not refuse an indirect caller", method)
+			}
+		}
+	}
+	const marker = "fabricated-input"
+	for _, raw := range []string{
+		`{"agent":"claude","api_key":"fabricated-input"}`,
+		`{"agent":"codex","api_key":"fabricated-input","account_member_id":"another"}`,
+		`{"agent":"codex","api_key":"fabricated-input","login_id":"fabricated-input"}`,
+		`{"agent":"codex","api_key":"fabricated-input","fabricated-input":true}`,
+		`{"agent":"codex","api_key":"fabricated-input","replace":"fabricated-input"}`,
+		`{"agent":"codex","api_key":"fabricated-input\nextra"}`,
+		`{"agent":"codex","api_key":""}`,
+		`{"agent":"codex","api_key":"` + strings.Repeat("x", 4097) + `"}`,
+	} {
+		if _, perr := local.Call(ctx, protocol.MethodAgentLoginAPIKey, json.RawMessage(raw)); perr == nil || perr.Code != protocol.CodeInvalidParams || strings.Contains(perr.Message, marker) {
+			t.Fatal("invalid key request accepted or echoed")
+		}
+	}
+	entries, err := e.db.ListAudit(ctx, store.AuditQuery{Member: member, Limit: 50})
+	if err != nil || len(entries) == 0 {
+		t.Fatal("missing login audit")
+	}
+	for _, entry := range entries {
+		if entry.Method == protocol.MethodAgentLoginAPIKey && entry.Target != "" {
+			t.Fatal("a key request populated the audit target")
+		}
+	}
+	_, other := addMember(t, e.testEnv, "Other", domain.RoleCollaborator, false)
+	for _, account := range []domain.MemberID{member, other.ID} {
+		agents, err := e.srv.ListAgents(ctx, member, account)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range agents {
+			if a.APIKeyLogin != (a.Name == "codex" && account == member) {
+				t.Fatalf("wrong api_key_login on %s", a.Name)
+			}
+		}
+	}
+}
+
+func TestCodexKeySaveRechecksAccountAndLogin(t *testing.T) {
+	e := newLoginEnv(t)
+	member := e.member.ID
+	home, err := e.srv.cfg.Homes.Path(member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, home, ".local/bin/codex", "fixture")
+	if err := os.Chmod(filepath.Join(home, ".local/bin/codex"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, other := addMember(t, e.testEnv, "Other", domain.RoleCollaborator, false)
+	seam := &codexKeySeam{}
+	e.srv.cfg.LoginSignIns = seam
+	p := protocol.AgentLoginAPIKeyParams{Agent: "codex", APIKey: "fabricated-input"}
+	call := func(want string) {
+		t.Helper()
+		out, perr := e.call(t, member, protocol.MethodAgentLoginAPIKey, p)
+		if want == "" {
+			if perr != nil || string(out) != "{}" {
+				t.Fatalf("save failed or returned data, error %v", perr)
+			}
+		} else if perr == nil || perr.Code != protocol.CodeConflict || !strings.Contains(perr.Message, want) {
+			t.Fatalf("wanted conflict containing %q", want)
+		}
+	}
+	checkFile := func(want string) {
+		t.Helper()
+		got, err := e.srv.cfg.Homes.ReadExistingCredential(member, signinfile.CodexFile, signInFileLimit)
+		if err != nil || string(got) != want {
+			t.Fatal("wrong credential saved")
+		}
+	}
+	seam.inUseErr = errors.New("unread kept session")
+	if _, perr := e.call(t, member, protocol.MethodAgentLoginAPIKey, p); perr == nil || perr.Message != "unread kept session" {
+		t.Fatal("unread kept session should stop sign-in")
+	}
+	seam.inUseErr = nil
+	seam.stage = func() {}
+	call("")
+	const saved = `{"OPENAI_API_KEY":"fabricated-input"}`
+	checkFile(saved)
+	p.APIKey = "next"
+	seam.stage = func() { t.Fatal("vendor called before consent") }
+	call("--replace")
+	p.Replace = true
+	seam.stage = func() { seam.inUse = map[domain.RunID]domain.MemberID{"run-teammate": other.ID} }
+	call("in use")
+	checkFile(saved)
+	if _, perr := e.call(t, member, protocol.MethodAgentLoginCheck, protocol.AgentLoginParams{Agent: "codex"}); perr == nil || perr.Code != protocol.CodeConflict || strings.Contains(perr.Message, "run-teammate") || seam.agents[len(seam.agents)-1] != "codex" {
+		t.Fatal("check must protect Codex without naming a teammate's session")
+	}
+	seam.inUse = nil
+	seam.stage = func() { writeFixture(t, home, signinfile.CodexFile, "different") }
+	call("changed")
+	checkFile("different")
+	seam.stage = func() {}
+	call("")
+	seam.stage = func() {
+		if _, err := e.db.ShareAccount(t.Context(), member, other.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call("shared")
+	seam.stage = func() { t.Fatal("vendor called for a shared account") }
+	call("shared")
+	checkFile(`{"OPENAI_API_KEY":"next"}`)
+	if shared, err := e.db.AccountSharedWith(t.Context(), member, other.ID); err != nil || !shared {
+		t.Fatal("share changed")
+	}
+}

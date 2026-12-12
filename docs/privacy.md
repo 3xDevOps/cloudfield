@@ -1226,7 +1226,7 @@ Passphrase (input hidden):
 from: exported 2026-12-03, format 1, sha256 <sha256 of the file>
 claude   imported   subscription; the file says max, ada@example.com  would add as login "imported", not shared; MOVES
 claude   work       subscription; the file says team, ada@example.com, Work Org  would add as login "work", not shared; MOVES
-codex    default    API key  would skip: sign in again here: in cloudfield terminal, run codex login --with-api-key, which reads the key from stdin
+codex    default    API key  would skip: sign in again here: run cloudfield agent login codex --with-api-key
 github   octo-test  gh token  would skip: sign in again here: run cloudfield github connect
 linear   default    API key  would save as your Linear key
 sign in again here: codex, github
@@ -1270,7 +1270,7 @@ What happens to each sign-in:
   without showing it. No home is needed.
 - **Codex and GitHub** are left out, to be signed in again here: a Codex
   ChatGPT sign-in with `cfd agent login codex`, a Codex API key with
-  `codex login --with-api-key` in `cfd terminal`
+  `cfd agent login codex --with-api-key`
   ([harnesses.md](harnesses.md#codex)), and GitHub with
   `cfd github connect`.
 - **Linear**: the file's key is saved as your Linear key

@@ -285,8 +285,9 @@ the vendor's own login. Your **home** there persists, so this is done once.
    can be made to ask.
 3. Click **Install `<agent>`**. It runs the vendor's install command in your
    environment. A failure shows **Install failed** and the command's output.
-4. Log in, in the terminal that opens. The login command is already typed, for
-   example `claude` (then `/login`) or `codex login --device-auth`.
+4. Sign in. For Codex, choose ChatGPT device sign-in or an OpenAI API
+   key when offered. For Claude Code, choose a subscription or Anthropic
+   Console. Follow the prompts.
 5. Click **Check**.
 
 It worked if the dialog shows **Installed** and **Login found**, and after
@@ -303,11 +304,17 @@ cfd agent list
 cfd account usage
 ```
 
+For API billing, run `cfd agent login codex --with-api-key` instead of
+`cfd agent login codex`. Enter the key at the hidden prompt or supply it on
+stdin. The saved login works across workspaces in all modes. Review
+[replacement and sharing](harnesses.md#codex) before adding `--replace`.
+
 Without a terminal (an agent's shell, CI), `agent add` installs the agent and
-prints the end of the install log. `agent login` prints a device code for
-Codex; Claude Code and the others need the human at a terminal, or an API key
-([harnesses.md](harnesses.md#use-an-api-key)). `cfd account usage` asks the
-vendor whether the login works. Logins and limits per agent:
+prints the end of the install log. By default `agent login` prints a device
+code for Codex. Other agents need a human at a terminal or a provider key
+([harnesses.md](harnesses.md#use-an-api-key)). `cfd account usage` checks
+subscriptions. A saved API key still needs a successful request to verify
+access. Logins and limits per agent:
 [harnesses.md](harnesses.md).
 
 ### Upload agent configuration

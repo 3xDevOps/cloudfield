@@ -19,11 +19,11 @@ agent once without input, commits the result and exits.
 | --- | --- | --- | --- |
 | `antigravity` | Antigravity CLI (runs as `agy`) | run `agy` | None known |
 | `claude` | Claude Code | `claude auth login`, or `/login` inside `claude` | Set up suggests Standard until the Enhanced adapter is installed: it runs on the Claude Agent SDK |
-| `codex` | OpenAI Codex CLI | `codex login --device-auth` | Standard sessions need Codex 0.131.0 or newer; subagents do not nest in Enhanced |
+| `codex` | OpenAI Codex CLI | `codex login --device-auth` or [save an API key](#codex) | Standard sessions need Codex 0.131.0 or newer; subagents do not nest in Enhanced |
 | `copilot` | GitHub Copilot CLI | `copilot login --device-code` | Enhanced sessions cannot take back `--allow-all` |
 | `cursor` | Cursor CLI (runs as `agent`) | `NO_OPEN_BROWSER=1 agent login` | A Cursor admin policy can bring back approval prompts |
 | `gemini` | Gemini CLI | API key, or `NO_BROWSER=true gemini` | Serves paid API keys and Code Assist only |
-| `omp` | oh-my-pi | log in inside `omp` | Sharing an account shares a whole directory |
+| `omp` | oh-my-pi | `/login` inside `omp` | Sharing an account shares a whole directory |
 | `opencode` | OpenCode | `opencode auth login` | Never auto-updated; reports no usage |
 | `pi` | pi | `/login` inside `pi` | None known |
 
@@ -110,14 +110,14 @@ You do this once per agent, per person.
    `--enhanced` to install the Enhanced adapter too (see
    [Enhanced adapters](#enhanced-adapters)). In the dashboard, **Set up** on the
    **Agents** page or onboarding's **Agent** step does the same: it lets you
-   pick Standard or Enhanced, installs the agent, and opens a terminal. Use
-   **Copy login command**, paste at a shell prompt, review it, then press Enter.
+   pick Standard or Enhanced, installs the agent and offers sign-in.
 
    The environment has no `cfd` command, so run
    `cfd` commands on your computer, never in this shell.
 
 2. Sign in. In the dashboard, **Agents** > **Sign in** on the agent's row opens
-   the sign-in dialog ([agents.md](agents.md#sign-in-from-the-dashboard)); it runs
+   the sign-in dialog ([agents.md](agents.md#sign-in-from-the-dashboard)).
+   [Codex API key sign-in](#codex) needs no terminal. Otherwise the dialog runs
    the agent's own sign-in command (the **Sign in** column above, such as
    `claude auth login`) in a new tab of your environment terminal. The dialog
    does not forward ports. Its **Copy link** and **Open sign-in page** buttons
@@ -147,8 +147,8 @@ You do this once per agent, per person.
 
    Device-code logins need no forward.
 
-   Without a terminal, only a device-code sign-in, which needs nothing typed
-   back, can run. Today that is Codex: `cfd agent login codex` runs
+   Without a terminal, Codex accepts a [key on stdin](#codex) or a
+   device code. By default `cfd agent login codex` runs
    `codex login --device-auth` in a new terminal tab, `login-codex-<id>`,
    prints its output as plain text as it arrives, so the URL and code reach
    you, and waits for it to end. It then prints
@@ -165,7 +165,8 @@ You do this once per agent, per person.
    ```text
    cloudfield: claude signs in with claude auth login, which needs typed input, so it needs a terminal. The human runs this in their own terminal:
      cloudfield agent login claude
-   An API key stored as a workspace secret works instead: docs/harnesses.md#use-an-api-key
+   Use a Claude subscription, --console for Anthropic Console, or ANTHROPIC_API_KEY.
+   For one workspace use cloudfield workspace env set --secret <NAME>. Anyone who can launch or message a session there can read it.
    ```
 
    The dashboard's **Agents** > **Sign in** needs no terminal of your own.
@@ -188,8 +189,7 @@ You do this once per agent, per person.
    sign the agent in ([When a login is signed out](#when-a-login-is-signed-out)). `--json` prints the agents as `agent.list` returns them
    ([local-gateway.md](local-gateway.md)). The **Agents** page shows the same
    checks as **Installed** and **Login found**. The agent itself verifies the
-   login when it starts. For Claude Code and Codex, ask the vendor whether it
-   accepts the login:
+   login when it starts. To check a Claude Code or Codex subscription, run
 
    ```sh
    cfd account usage
@@ -217,17 +217,18 @@ them it fails with `timeout: not found` and exit status 127.
 
 ### Use an API key
 
-A key stored as a workspace secret replaces the agent's login in that
-workspace's sessions. The human runs this on their own computer, for example:
+For [Codex](#codex), save the key for all session modes with
+`cfd agent login codex --with-api-key`.
+
+For an agent that reads a key from the environment, a workspace secret
+supplies it to sessions in one workspace. For example, for Claude Code run
 
 ```sh
 cfd workspace env set --secret ANTHROPIC_API_KEY
 ```
 
 The value is read from stdin; on a terminal the command prompts with input
-hidden. Codex ignores `OPENAI_API_KEY` and reads `CODEX_API_KEY` in
-Background sessions only; for every Codex mode, run `codex login --with-api-key`
-in `cfd terminal`. Each agent's key is under
+hidden. Each agent's key is under
 [Per-agent setup](#per-agent-setup). Pick another workspace with `--workspace
 <name-or-id>`. Never pass a key as `NAME=value`: that puts it on the command
 line and stores a plain variable that `cfd workspace env list` shows.
@@ -294,7 +295,8 @@ login, which a restart or a new session cures. Relaunching or resuming an
 existing session is not checked. A workspace variable that signs the agent in
 (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`,
 `CLAUDE_CODE_USE_BEDROCK` or `CLAUDE_CODE_USE_VERTEX` for Claude Code;
-`CODEX_API_KEY` for a Background Codex session) lets the launch through. A
+`CODEX_API_KEY` for a Background Codex session) lets the launch through.
+The [Codex adapter](#codex) may still need a saved login. A
 usage fallback skips an account whose login file is signed out. A sign-in
 the server cannot see, such as an `apiKeyHelper` or `env` in
 `~/.claude/settings.json`, does not lift the refusal: remove the dead OAuth
@@ -501,15 +503,40 @@ shows in an Enhanced session's chat.
 
 #### Codex
 
-Run `codex login --device-auth`. It prints a URL and a one-time code and needs
-nothing typed back. Device code login must be on first: in ChatGPT's security
-settings for a personal account, or in the workspace permissions for a ChatGPT
-workspace ([OpenAI](https://learn.chatgpt.com/docs/auth)). The login lands in
-`~/.codex/auth.json`. For an API key, `codex login --with-api-key` reads one
-from stdin into the same file, which every session mode uses. `CODEX_API_KEY` in
-the server's environment signs in Background sessions only. Codex ignores
-`OPENAI_API_KEY` there, except that its sign-in screen's **Use an OpenAI API
-key** comes filled in with it. Codex reads no base-URL variable; for a gateway,
+From your computer, choose one sign-in for your Cloudfield account.
+
+```sh
+cfd agent login codex                  # ChatGPT device code
+cfd agent login codex --with-api-key   # OpenAI API billing
+```
+
+The first runs `codex login --device-auth`. Open the URL and enter the
+one-time code. Enable device codes in your ChatGPT security settings or
+your ChatGPT workspace permissions ([OpenAI](https://learn.chatgpt.com/docs/auth)).
+
+The second prompts with input hidden or reads one key from stdin (up to
+4096 printable ASCII bytes without spaces, with an optional final newline).
+Never pass the key as an argument. Cloudfield runs
+[`codex login --with-api-key`](https://developers.openai.com/codex/cli/reference/)
+with a pipe in your environment. It checks that Codex saved the supplied
+key. Only a successful request proves that OpenAI accepts it.
+`cfd account usage` reports `unsupported` for API keys.
+
+Both save the default login in `~/.codex/auth.json` for Standard, Enhanced
+and Background sessions across workspaces. Completing device sign-in replaces
+the current login. To replace a saved login with a key, add `--replace`.
+End Codex sessions using it and free any sandboxes they keep first.
+
+Cloudfield refuses to save an API key while your account is shared.
+`cfd account list` shows who has access. Sharing later can let teammates
+read the key and charge usage to it. Saving a key changes no shares.
+
+`CODEX_API_KEY` works for `codex exec` in Background only. A
+[Background session](enhanced-sessions.md#background-sessions) can use the
+installed adapter and app-server instead, where that variable alone is
+unreliable. `OPENAI_API_KEY` does not sign Codex in.
+
+Codex reads no base-URL variable; for a gateway,
 set `openai_base_url` in `~/.codex/config.toml`.
 
 A Standard Codex session starts `codex app-server` in the session's sandbox and
@@ -556,7 +583,7 @@ gateway, set the provider's `baseUrl` in `~/.pi/agent/models.json`.
 
 oh-my-pi is a fork of pi with its own executable and home. The install command
 is `curl -fsSL https://omp.sh/install | sh`, which puts `omp` in
-`~/.local/bin`. Start `omp` and log in through its own flow. The login lands in
+`~/.local/bin`. Start `omp` and use `/login` to pick a provider. The login lands in
 the agent database under `~/.omp/agent/`. `ANTHROPIC_API_KEY` or
 `OPENAI_API_KEY` in the server's environment is the API-key alternative, and
 `ANTHROPIC_BASE_URL` sends Anthropic requests to a gateway.

@@ -170,7 +170,7 @@ func TestSignInsFileImportsOnAnotherServer(t *testing.T) {
 	want := []string{
 		"claude imported add ",
 		"claude work add ",
-		"codex default skip " + "sign in again here: in cloudfield terminal, run codex login --with-api-key, which reads the key from stdin",
+		"codex default skip " + "sign in again here: run cloudfield agent login codex --with-api-key",
 		"github octo-test skip " + "sign in again here: run cloudfield github connect",
 		"linear default add ",
 	}
@@ -239,7 +239,7 @@ func TestSignInsFileImportsOnAnotherServer(t *testing.T) {
 	if want := []string{
 		`claude imported skip you have a login named "imported": ` + scheduler.ErrLoginKept.Error(),
 		`claude work skip you have a login named "work": ` + scheduler.ErrLoginKept.Error(),
-		"codex default skip " + "sign in again here: in cloudfield terminal, run codex login --with-api-key, which reads the key from stdin",
+		"codex default skip " + "sign in again here: run cloudfield agent login codex --with-api-key",
 		"github octo-test skip " + "sign in again here: run cloudfield github connect",
 		"linear default skip " + linearKept,
 	}; !slices.Equal(again, want) {

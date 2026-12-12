@@ -457,23 +457,26 @@ func linkKey(cfg cli.Config) string {
 	return strings.Join([]string{cfg.Addr, cfg.User, cfg.EdgeURL, cfg.ServerID}, "|")
 }
 
-// checkBinding refuses a sign-ins call carrying a passphrase unless its
+// checkBinding refuses a call carrying a passphrase or API key unless its
 // gateway_link names the link of the connection it would go out on: a relink
-// saved in a terminal after the dialog opened would otherwise hand the file
-// and passphrase to another server.
+// after the dialog opened could otherwise send it to another server.
 func checkBinding(method string, params json.RawMessage, cfg cli.Config) *protocol.Error {
-	if method != protocol.MethodMemberSignInsImport && method != protocol.MethodMemberSignInsExport {
+	if method != protocol.MethodMemberSignInsImport && method != protocol.MethodMemberSignInsExport && method != protocol.MethodAgentLoginAPIKey {
 		return nil
 	}
 	var p struct {
 		Passphrase  string  `json:"passphrase"`
 		GatewayLink *string `json:"gateway_link"`
 	}
-	if err := json.Unmarshal(params, &p); err != nil || p.Passphrase == "" {
+	secret := "a passphrase"
+	err := json.Unmarshal(params, &p)
+	if method == protocol.MethodAgentLoginAPIKey {
+		secret = "an API key"
+	} else if err != nil || p.Passphrase == "" {
 		return nil
 	}
-	if p.GatewayLink == nil {
-		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: method + ": cloudfield gui sends a passphrase only with the gateway_link the dialog opened against; nothing was sent"}
+	if err != nil || p.GatewayLink == nil {
+		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: method + ": cloudfield gui sends " + secret + " only with the gateway_link the dialog opened against; nothing was sent"}
 	}
 	if *p.GatewayLink != linkKey(cfg) {
 		return &protocol.Error{Code: protocol.CodeInvalidState, Message: method + ": cloudfield gui now points at another server than the one this dialog opened against, so nothing was sent; close the dialog and open it again"}
@@ -557,6 +560,7 @@ var noReplay = map[string]bool{
 	protocol.MethodMemberSignInsImport: true,
 	protocol.MethodMemberSignInsExport: true,
 
+	protocol.MethodAgentLoginAPIKey:    true,
 	protocol.MethodAgentLoginAdd:       true,
 	protocol.MethodAgentLoginCancel:    true,
 	protocol.MethodAgentLoginRename:    true,
