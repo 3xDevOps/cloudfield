@@ -267,9 +267,18 @@ func (s *Scheduler) holdForEnd(ctx context.Context, run domain.RunID) (context.C
 
 // stopForEnd stops what runs in entry's sandbox and freezes the sandbox
 // unless it stands still already, so nothing changes its files while the
-// end saves them. A spare's sandbox ends at once: nothing of it is kept.
+// end saves them. A spare's sandbox ends first, without a word from its
+// guest, whose vCPUs are stopped while it waits: nothing of it is kept.
 func (s *Scheduler) stopForEnd(ctx context.Context, entry *supervised, cid runtime.ID, still, spare bool) {
 	run := entry.runID
+	if spare {
+		if ender, ok := s.cfg.Runtime.(runtime.EndRuntime); ok && cid != "" {
+			if err := ender.End(ctx, cid); err != nil && !errors.Is(err, runtime.ErrNotFound) {
+				slog.Warn("scheduler: end a spare's sandbox", "run", run, "error", err)
+			}
+		}
+		still = true
+	}
 	s.cfg.Git.StopDiffWatch(run)
 	// A sandbox that stands still runs nothing to stop, and the guest of a
 	// VM that does not run answers nothing: the stops wait for it briefly.
@@ -287,16 +296,7 @@ func (s *Scheduler) stopForEnd(ctx context.Context, entry *supervised, cid runti
 	if err := s.prepareDevelopmentClose(stopCtx, run); err != nil {
 		slog.Warn("scheduler: stop the terminals of an ending session", "run", run, "error", err)
 	}
-	if cid == "" {
-		return
-	}
-	if ender, ok := s.cfg.Runtime.(runtime.EndRuntime); ok && spare {
-		if err := ender.End(ctx, cid); err != nil && !errors.Is(err, runtime.ErrNotFound) {
-			slog.Warn("scheduler: end a spare's sandbox", "run", run, "error", err)
-		}
-		return
-	}
-	if still {
+	if cid == "" || still {
 		return
 	}
 	if err := s.cfg.Runtime.Pause(ctx, cid); err != nil {
