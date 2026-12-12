@@ -59,7 +59,7 @@ describe('login list', () => {
     expect(within(row('default')).getByRole('button', { name: 'Move default up' }).className).not.toContain('shadow-button')
     expect(within(row('default')).getByRole('button', { name: 'Move default down' }).className).toContain('shadow-button')
     expect(within(row('console')).getByRole('button', { name: 'Move console down' })).toHaveProperty('disabled', true)
-    expect(screen.getByRole('region', { name: 'Claude Code logins' }).textContent).toContain('Sessions use the first automatic login with usage left.')
+    expect(screen.getByRole('region', { name: 'Claude Code logins' }).textContent).toContain('At launch, Cloudfield considers automatic logins in order and checks usage.')
     expect(within(screen.getByRole('region', { name: 'Claude Code logins' })).getByRole('link', { name: 'How logins work' }).getAttribute('href')).toBe('https://github.com/3xDevOps/cloudfield/blob/main/docs/agents.md#several-logins')
   })
 
@@ -128,6 +128,23 @@ describe('login list', () => {
     await user.click(within(row('work')).getByRole('button', { name: 'Move work down' }))
     expect((await screen.findByRole('alert')).textContent).toBe('login_ids must name each of your logins once, default included')
     expect(onChanged).toHaveBeenCalledTimes(2)
+  })
+
+  it('distinguishes a 95% launch warning from a running session switching logins', async () => {
+    show({
+      accountUsage: vi.fn(async (params: { login?: string } = {}) => ({
+        account_member_id: alice.id,
+        login: params.login,
+        providers: [{ provider: 'claude' as const, status: 'ok' as const, windows: [
+          { id: 'five_hour', label: '5 hours', used_percent: params.login ? 20 : 95 },
+        ], checked_at: new Date().toISOString() }],
+      })),
+    })
+    expect(await within(row('default')).findByText(/At its limit/)).toBeDefined()
+    expect(await within(row('work')).findByText('20% used')).toBeDefined()
+    const guide = screen.getByRole('region', { name: 'Claude Code logins' }).textContent
+    expect(guide).toContain('At launch')
+    expect(guide).toContain('only with fallback enabled and a recognized usage-limit response')
   })
 
   it('says which login is at its limit and when it serves again, in days past 24 hours', async () => {

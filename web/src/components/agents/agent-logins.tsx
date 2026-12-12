@@ -380,7 +380,7 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
           <ArrowDown />
         </Button>
       </div>
-      <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 gap-y-2 @2xl:grid-cols-[minmax(0,1fr)_auto_minmax(12rem,35%)] @2xl:gap-x-4">
+      <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 gap-y-2 @2xl:grid-cols-[minmax(0,1fr)_auto_minmax(12rem,35%)] @2xl:gap-x-6">
         <div className="col-start-1 row-start-1 flex min-h-6 min-w-0 items-center coarse:min-h-11">
           {renaming ?? (
             <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -408,7 +408,7 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
           {problem && <span className="font-code text-ui-sm break-words text-muted">{problem}</span>}
           {/* The vendor can reject an added login whose files look fine, which no problem shows, so every added login offers it. */}
           {onSignIn && (
-            <span className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-1">
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-1 [&>button]:min-h-7">
               {added || problem || login.kind === undefined
                 ? <Button size="sm" variant="secondary" disabled={added && !!signInRefusedBy} aria-describedby={added ? signInRefusedBy : undefined} aria-label={`${added || problem ? 'Sign in again' : 'Sign in'} to ${login.name}`} onClick={onSignIn}>{added || problem ? 'Sign in again' : 'Sign in'}</Button>
                 : <Button size="sm" variant="secondary" aria-label={`Switch the account of ${login.name}`} onClick={onSignIn}>Switch account</Button>}
@@ -424,11 +424,7 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
             {perUseWindows && <span className="text-ui-sm text-muted">No usage windows</span>}
             {usageError && <span className="text-ui-sm text-muted">Usage not read: <span className="font-code">{usageError}</span></span>}
             {staleError && <span className="text-ui-sm text-muted">Last read, not current: <span className="font-code">{staleError}</span></span>}
-            {windows.length > 0 && (
-              <div className="max-w-sm">
-                <UsageMeters label={`Login ${login.name}`} windows={windows} now={now} days />
-              </div>
-            )}
+            {windows.length > 0 && <UsageMeters label={`Login ${login.name}`} windows={windows} now={now} days />}
           </div>
         )}
       </div>
@@ -437,8 +433,10 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
 }
 
 /** The member's logins of Claude Code in priority order, each with its controls beside it. */
-export function LoginList({ headingRef, logins, defaultProblem, sharedWith, sharedError, client, onChanged, onSignIn, addedRefusedBy }: {
+export function LoginList({ headingRef, readError, addLogin, logins, defaultProblem, sharedWith, sharedError, client, onChanged, onSignIn, addedRefusedBy }: {
   headingRef?: Ref<HTMLHeadingElement>
+  readError?: ReactNode
+  addLogin?: ReactNode
   logins: AgentLogin[]
   /** Why the default login cannot sign Claude Code in: agent.list's login_problem. */
   defaultProblem?: string
@@ -477,18 +475,19 @@ export function LoginList({ headingRef, logins, defaultProblem, sharedWith, shar
   return (
     <section aria-label="Claude Code logins" className="@container flex min-w-0 flex-col gap-3 wrap-anywhere">
       <div className="flex flex-wrap items-center justify-between gap-x-3">
-        <SectionLabel as="h2" ref={headingRef} tabIndex={-1} className={cn(focusRing, 'scroll-mt-4')}>Claude Code logins</SectionLabel>
-        <a href={loginsGuide} target="_blank" rel="noreferrer" className={cn(focusRing, 'inline-flex min-h-7 items-center text-ui-sm text-accent underline-offset-2 hover:underline coarse:min-h-11')}>How logins work</a>
+        <SectionLabel as="h2" ref={headingRef} tabIndex={-1} className={cn(focusRing, 'scroll-mt-4 text-text')}>Claude Code logins</SectionLabel>
+        <a href={loginsGuide} target="_blank" rel="noreferrer" className={cn(focusRing, 'inline-flex min-h-7 items-center text-ui-sm text-muted underline-offset-2 hover:text-accent hover:underline focus-visible:underline coarse:min-h-11')}>How logins work</a>
       </div>
       <p className="text-ui-sm text-muted">
         {lone && !lone.automatic
           ? <>Your only login has Automatic off, so a session that names no login is refused until you turn Automatic on, here or with <span className="font-code">{cli} agent logins auto {lone.name} on</span>.</>
-          : `Sessions use the first automatic login with usage left.${lone ? '' : ' At its limit, they switch to the next available automatic login. Choose other logins at launch.'}`}
+          : `At launch, Cloudfield considers automatic logins in order and checks usage.${lone ? '' : ' A running session can switch automatically only with fallback enabled and a recognized usage-limit response.'}`}
         {sharedWith && (sharedWith.length > 0
           ? ` Your account is shared with ${names(sharedWith)}: logins on for shares serve their sessions too.`
           : ' Your account is not shared with anyone.')}
         {!sharedWith && sharedError && <> Whom your account is shared with was not read: <span className="font-code">{sharedError}</span></>}
       </p>
+      {readError}
       {error && <Callout tone="failed" role="alert"><span className="font-code">{error}</span></Callout>}
       <ol aria-label="Claude Code logins in priority order" className="flex flex-col divide-y divide-seam rounded-panel border border-seam">
         {logins.map((login, index) => (
@@ -517,6 +516,7 @@ export function LoginList({ headingRef, logins, defaultProblem, sharedWith, shar
           />
         ))}
       </ol>
+      {addLogin}
       {removing && (
         <RemoveLogin
           login={removing}

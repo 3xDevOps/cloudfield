@@ -8707,8 +8707,10 @@ While `agent.list` is pending, three row skeletons appear after 200ms.
 Before the first install, **Available agents** lists each CLI, its modes
 and **Set up** where available. After that, **Installed** lists agents
 across all workspaces. **More agents** previews the remaining names beside
-a `CountBadge` and expands to show their setup actions. Returning from
-setup restores focus to the agent's button, opening **More agents** if needed.
+a `CountBadge` and expands to show their setup actions. **All agents**
+returns focus to the agent's action, opening **More agents** if needed.
+After installation, **Done** waits for the refreshed list before focusing
+the installed agent's action.
 
 `AgentList` uses an `InsetList` with a coloured `AgentGlyph` in an `IconTile`.
 Each installed agent shows "Login found" or "No login found" from
@@ -8720,8 +8722,11 @@ on each row.
 On the Agents page the first control beside the name is **Run** when
 ready or **Log in** for setup. With a terminal socket and `login_command`,
 **Sign in** or **Sign in again** opens the dialog for the default login.
-If another login can run the agent, the row offers both **Run** and
-**Sign in again**. The first setup action is primary before any install.
+When an added login makes **Run** available, **Sign in again** appears
+beside it only with sign-in support and an explicit `login_problem` on
+the default login. If the default login is simply missing, **Sign in**
+is on its row in the login list when sign-in is available.
+The first setup action is primary before any install.
 After installation, the first missing login takes priority, then a
 sign-in problem. A running sign-in takes precedence over both.
 
@@ -8735,7 +8740,9 @@ success reloads the shared agent list, so the launcher's picker updates too.
 
 The main action and **More** precede the default mode and login controls
 in tab order. Those controls wrap below the name when the list is narrower
-than 48rem. **Default mode** writes `launchDefaults` without changing
+than 48rem. Agents without Enhanced support show "No Enhanced mode"
+beside **Default mode** and keep Standard and Background available.
+**Default mode** writes `launchDefaults` without changing
 which agent **New session** preselects.
 **Run** remembers the agent and its default mode and opens **New session** on it;
 in onboarding it moves to First session with that agent preselected. **Add
@@ -8762,7 +8769,10 @@ adds "default login signed out" when `login_blocks_launch` is set and
 any login works. An added login counts when the list reads its kind
 and names no `problem`. **Manage logins** moves focus to **Claude Code
 logins** below the agent list, where `agent-logins.tsx` shows
-`agent.login.list` in priority order. Everything owner-only there, the list and its reads,
+`agent.login.list` in priority order. The same **Add login** button appears
+below the list. The introduction distinguishes launch selection from a
+running session's automatic switch, which requires fallback and a recognized
+usage-limit response. Everything owner-only there, the list and its reads,
 whom the account is shared with, **Add login** and its outcome and the
 running sign-in, belongs to the signed-in identity: a gateway bound to
 another member shows none of it, and an answer read for the previous one
@@ -8778,8 +8788,10 @@ deadline. Any outcome of a change, an answer, a refusal or a failure that
 may hide a committed change, reads the list again, and only the newest read
 of the list lands; a call waits for that newest read. Every arrow waits for
 an order call until a list read after it lands, since the next move is built
-from the order the server keeps: if that read fails, the arrows stay off
-under the "Logins not read" error until **Retry** lands a list. Each login shows its name, kind and plan, "· tried
+from the order the server keeps. If that read fails, the arrows stay off
+until **Retry** lands a list. "Logins not read" and **Retry** appear above
+the login list or on the Claude Code row when no list is visible.
+Each login shows its name, kind and plan, "· tried
 first" in the same muted text on the first login with Automatic on (the login a launch that
 names none starts from before usage is weighed), a **Billed per use** badge,
 and, in the needs-you colour with a gauge icon, "At its limit (<window>) ·

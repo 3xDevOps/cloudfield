@@ -9,7 +9,7 @@ import { RemoveAgent } from '@/components/agents/remove-agent'
 import { ModeOverview } from '@/components/agents/mode-comparison'
 import { RunningSignIn, useSignInResult } from '@/components/agents/sign-in-parts'
 import { modes } from '@/components/launch/modes'
-import { ArrowDown, ArrowLeft, Bot, Columns2, Plus } from '@/components/icons'
+import { ArrowDown, ArrowLeft, ArrowRightLeft, Bot, Columns2, Plus } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { CountBadge } from '@/components/ui/count-badge'
@@ -114,7 +114,7 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
   const { agents, error, reload } = useAgentList(client, true)
   useLaunchDefaultsRead(client)
   const [screen, setScreen] = useState('')
-  const [returnFocusTo, setReturnFocusTo] = useState('')
+  const [focus, setFocus] = useState<{ name: string; identity: string | null; waitForInstall: boolean } | null>(null)
   const [github, setGithub] = useState<GitHubConnectResult | null>(null)
   const [compare, setCompare] = useState(false)
   const [removing, setRemoving] = useState<AgentInfo | null>(null)
@@ -170,11 +170,35 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
   useHeaderPrimary(!screen && (primary !== undefined || (!!signIn && loginsServer && !!claude)))
   const loading = useDelayed(agents === null && error === null)
   const settingUp = agents?.find((agent) => agent.name === screen)
-  const close = () => setScreen('')
-  const openSetup = (name: string) => {
-    setReturnFocusTo(name)
-    setScreen(name)
+  const close = () => {
+    if (settingUp) setFocus({ name: settingUp.name, identity, waitForInstall: false })
+    setScreen('')
   }
+  // Done returns before agent.list moves the new installation out of More agents.
+  const returnFocusTo = focus && focus.identity === identity && (!focus.waitForInstall || installed?.some((agent) => agent.name === focus.name))
+    ? focus.name : undefined
+  useEffect(() => {
+    if (focus && (returnFocusTo || error || screen || focus.identity !== identity)) setFocus(null)
+  }, [focus, returnFocusTo, error, screen, identity])
+
+  const loginList = shown && logins.logins
+  const readError = logins.error && (
+    <Callout tone="failed" role="alert" actions={<Button size="sm" variant="secondary" onClick={logins.reload}>Retry</Button>}>
+      Logins not read: <span className="font-code">{logins.error}</span>
+    </Callout>
+  )
+  const addLogin = canAddLogin && (
+    <Button
+      size="sm"
+      variant="secondary"
+      className="min-h-7 self-start"
+      disabled={!!logins.addedRefused}
+      aria-describedby={logins.addedRefused ? addedRefusedID : undefined}
+      onClick={() => openSignIn({ agent: loginAgent, mode: 'add' })}
+    >
+      <Plus />Add login
+    </Button>
+  )
 
   // A shipped agent keeps its row and its Set up button; a member agent's row goes, and Add agent… brings it back.
   const focusAfterRemoval = (agent: AgentInfo) => {
@@ -197,7 +221,7 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
         actions={screen
           ? <Button size="sm" variant="ghost" onClick={close}><ArrowLeft />All agents</Button>
           : <>
-              <Button size="sm" variant="ghost" onClick={() => setCompare(true)}><Columns2 />Compare modes</Button>
+              <Button size="sm" variant="secondary" onClick={() => setCompare(true)}><Columns2 />Compare modes</Button>
               {caps.hasMethod('agent.register') && (
                 <Button ref={addButton} size="sm" variant="secondary" onClick={() => setScreen(addScreen)}><Plus />Add agent…</Button>
               )}
@@ -208,10 +232,14 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
           {screen === githubScreen ? (
             <GitHubConnect client={client} caps={caps} onConnected={setGithub} onClose={close} />
           ) : screen === addScreen ? (
-            <AddAgent client={client} onAdded={(agent) => { reload(); openSetup(agent.name) }} onCancel={close} />
+            <AddAgent client={client} onAdded={(agent) => { reload(); setScreen(agent.name) }} onCancel={close} />
           ) : screen ? (
             settingUp
-              ? <AgentSetup key={settingUp.name} agent={settingUp} client={client} onDone={() => { reload(); close() }} />
+              ? <AgentSetup key={settingUp.name} agent={settingUp} client={client} onDone={(agent) => {
+                  setFocus({ name: agent.name, identity, waitForInstall: true })
+                  reload()
+                  setScreen('')
+                }} />
               : <AgentsSkeleton />
           ) : (
             <>
@@ -230,7 +258,7 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
                 <AgentRows
                   agents={agents}
                   canInstall={canInstall}
-                  onSetUp={(agent) => openSetup(agent.name)}
+                  onSetUp={(agent) => setScreen(agent.name)}
                   onRun={caps.hasMethod('run.launch') ? run : undefined}
                   onRemove={caps.hasMethod('agent.remove') ? setRemoving : undefined}
                   onSignIn={canSignIn ? (agent) => openSignIn({ agent: agent.name, mode: agent.login_problem ? 'again' : 'first' }) : undefined}
@@ -242,18 +270,23 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
                     return (
                       <>
                         <DefaultMode agent={agent} />
-                        {canSwitch && (switchClaude || switchCodex) && (
-                          <Button variant="link" size="sm" aria-label={`Switch the account of ${label(agent)}`} onClick={() => openSignIn(switchClaude ? switchDefault : { agent: 'codex', mode: 'again', switching: true })}>Switch account</Button>
-                        )}
-                        {agent.name === loginAgent && shown && logins.logins && (
-                          <Button variant="link" size="sm" onClick={() => {
-                            loginsHeading.current?.focus()
-                            loginsHeading.current?.scrollIntoView()
-                          }}>Manage logins<ArrowDown className="hidden @sm:block" /></Button>
-                        )}
-                        {agent.name === loginAgent && canAddLogin && (
-                          <Button size="sm" variant="link" disabled={!!logins.addedRefused} aria-describedby={logins.addedRefused ? addedRefusedID : undefined} onClick={() => openSignIn({ agent: loginAgent, mode: 'add' })}><Plus className="hidden @sm:block" />Add login</Button>
-                        )}
+                        {!enhancedSupported(agent) && <span className="text-ui-sm text-muted">No Enhanced mode</span>}
+                        <div className="flex min-w-0 flex-wrap items-center gap-2 empty:hidden">
+                          {canSwitch && (switchClaude || switchCodex) && (
+                            <Button variant="secondary" size="sm" className="min-h-7" aria-label={`Switch the account of ${label(agent)}`} onClick={() => openSignIn(switchClaude ? switchDefault : { agent: 'codex', mode: 'again', switching: true })}>
+                              <ArrowRightLeft />Switch account
+                            </Button>
+                          )}
+                          {agent.name === loginAgent && loginList && (
+                            <Button variant="secondary" size="sm" className="min-h-7" onClick={() => {
+                              loginsHeading.current?.focus()
+                              loginsHeading.current?.scrollIntoView()
+                            }}>
+                              <ArrowDown />Manage logins
+                            </Button>
+                          )}
+                          {agent.name === loginAgent && addLogin}
+                        </div>
                       </>
                     )
                   }}
@@ -270,11 +303,7 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
                           onCancelled={() => void logins.reload()}
                         />
                       )}
-                      {logins.error && (
-                        <Callout tone="failed" role="alert" actions={<Button size="sm" variant="secondary" onClick={logins.reload}>Retry</Button>}>
-                          Logins not read: <span className="font-code">{logins.error}</span>
-                        </Callout>
-                      )}
+                      {!loginList && readError}
                       {logins.addedRefused && (
                         <span id={addedRefusedID} className="text-ui-sm wrap-anywhere text-muted">Added logins cannot run on this server: <span className="font-code">{logins.addedRefused}</span></span>
                       )}
@@ -283,11 +312,13 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
                   returnFocusTo={returnFocusTo}
                 />
               )}
-              {claude && shown && logins.logins && (
+              {claude && loginList && (
                 <LoginList
                   key={identity}
                   headingRef={loginsHeading}
-                  logins={logins.logins}
+                  logins={loginList}
+                  readError={readError}
+                  addLogin={addLogin}
                   defaultProblem={claude.login_problem}
                   sharedWith={sharedWith.members}
                   sharedError={sharedWith.error}

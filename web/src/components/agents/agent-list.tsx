@@ -67,6 +67,7 @@ export function AgentList({
       {agents.map((agent) => {
         const name = label(agent)
         const installed = agent.installed === true
+        const catalog = settings && !installed
         const shown = logins?.(agent)
         // Another login that is found can run the agent while the default one cannot.
         const usable = ready(agent) || (installed && addedLoginFound(shown))
@@ -79,13 +80,13 @@ export function AgentList({
         const recover = runnable && signIn && problem
         const action = runnable ? 'Run' : signIn ? signInWords : installed ? 'Log in' : 'Set up'
         return (
-          <InsetListItem key={agent.name} className={cn('flex-wrap gap-y-2', settings && '@container gap-x-2 py-3')}>
+          <InsetListItem key={agent.name} className={cn('flex-wrap gap-y-2', settings && '@container gap-x-1 py-3 @xs/list:gap-x-2')}>
             <IconTile className="size-8">
               <AgentGlyph agent={agent.glyph ?? agent.name} colored className="size-5" />
             </IconTile>
-            <span className={cn('flex flex-1 flex-col', settings ? 'min-w-0' : 'min-w-48')}>
-              <span className={cn('text-ui font-medium text-text', settings ? 'wrap-anywhere' : 'truncate')}>{name}</span>
-              <span className={cn('flex min-w-0 flex-wrap items-center gap-x-1.5 text-ui-sm text-muted', settings && installed && 'flex-nowrap wrap-anywhere', settings && problem && 'text-state-needs-you')}>
+            <span className={cn('flex flex-1 flex-col', settings ? 'min-w-0' : 'min-w-48', catalog && '@3xl/list:contents')}>
+              <span className={cn('text-ui font-medium text-text', settings ? 'wrap-anywhere' : 'truncate', catalog && '@3xl/list:min-w-0 @3xl/list:flex-1')}>{name}</span>
+              <span className={cn('flex min-w-0 flex-wrap items-center gap-x-1.5 text-ui-sm text-muted', settings && installed && 'flex-nowrap wrap-anywhere', settings && problem && 'text-state-needs-you', catalog && '@3xl/list:order-last @3xl/list:basis-1/2 @3xl/list:pl-3')}>
                 {(!settings || installed) && (
                   <>
                     <StatusDot tone={problem ? 'needs-you' : usable ? 'done' : 'neutral'} />
@@ -104,16 +105,17 @@ export function AgentList({
                 <Button
                   size={settings ? 'md' : 'sm'}
                   variant={agent.name === primary && !recover ? 'primary' : 'secondary'}
+                  className={settings ? cn('min-w-21 coarse:min-w-22 coarse:px-2', (runnable || signIn) && 'justify-start') : undefined}
                   data-agent-action={agent.name}
                   aria-label={!runnable && signIn ? `${signInWords} to ${name}` : `${action} ${name}`}
                   onClick={() => (runnable ? onRun(agent) : signIn ? signIn(agent) : setup?.(agent))}
                 >
-                  {settings && (runnable ? <Play /> : signIn ? <LogIn className="hidden @xs:block" /> : null)}
+                  {settings && (runnable ? <Play /> : signIn ? <LogIn className={problem ? 'hidden @xs:block' : undefined} /> : null)}
                   {action}
                 </Button>
               )}
             </span>
-            {((runnable && setup) || removable) && (
+            {(runnable && setup) || removable ? (
               <Menu>
                 <MenuTrigger asChild>
                   <Button size="icon" variant="ghost" label={`More for ${name}`}>
@@ -125,10 +127,10 @@ export function AgentList({
                   {removable && <MenuItem onSelect={() => onRemove(agent)}>Remove…</MenuItem>}
                 </MenuContent>
               </Menu>
-            )}
+            ) : settings && <span aria-hidden className="size-7 shrink-0 coarse:size-11" />}
             {settings && installed && (
               <>
-                <div className="flex min-w-0 basis-full flex-wrap items-center gap-x-2 gap-y-1 @sm:gap-x-4 @md:pl-10 @3xl/list:basis-1/2 @3xl/list:pl-3 [&>button]:min-h-7 coarse:[&>button]:min-h-11">
+                <div className="flex min-w-0 basis-full flex-wrap items-center gap-2 @md:pl-10 @3xl/list:basis-1/2 @3xl/list:pl-3 [&>button]:min-h-7 coarse:[&>button]:min-h-11">
                   {recover && (
                     <Button variant={agent.name === primary ? 'primary' : 'secondary'} aria-label={`Sign in again to ${name}`} onClick={() => signIn(agent)}>Sign in again</Button>
                   )}
