@@ -1,6 +1,7 @@
 package sshd
 
 import (
+	"encoding/json"
 	"errors"
 	"os/exec"
 	"path/filepath"
@@ -86,8 +87,9 @@ func TestWorkspaceSettingsBranchPrefix(t *testing.T) {
 	}
 }
 
-// A branch_prefix of null is refused and changes neither the prefix nor
-// who may steer sessions.
+// A branch_prefix of null, in any key case and when it is the last of
+// duplicate keys, is refused and changes no setting: not the prefix, not
+// who may steer sessions, not questions.
 func TestWorkspaceSettingsNullBranchPrefix(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
@@ -98,17 +100,36 @@ func TestWorkspaceSettingsNullBranchPrefix(t *testing.T) {
 	if err := e.store.SetWorkspaceBranchPrefix(ctx, e.ws.ID, "team/"); err != nil {
 		t.Fatal(err)
 	}
-	var res protocol.WorkspaceSettingsResult
-	err := controlClient(t, e).Call(protocol.MethodWorkspaceSettings, map[string]any{"workspace_id": string(e.ws.ID), "branch_prefix": nil}, &res)
-	var perr *protocol.Error
-	if !errors.As(err, &perr) || perr.Code != protocol.CodeInvalidParams {
-		t.Fatalf("branch_prefix null = %v, want invalid params", err)
+	admin := controlClient(t, e)
+	call := func(body string) error {
+		var res protocol.WorkspaceSettingsResult
+		return admin.Call(protocol.MethodWorkspaceSettings, json.RawMessage(`{"workspace_id":"`+string(e.ws.ID)+`",`+body+`}`), &res)
 	}
-	ws, err := e.store.GetWorkspace(ctx, e.ws.ID)
-	if err != nil {
-		t.Fatal(err)
+	check := func(body, prefix string) {
+		t.Helper()
+		ws, err := e.store.GetWorkspace(ctx, e.ws.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ws.BranchPrefix != prefix || ws.SteerOthers != domain.SteerOthersAdminsOnly || !ws.Questions {
+			t.Fatalf("after %s the workspace has prefix %q, steer_others %q, questions %v", body, ws.BranchPrefix, ws.SteerOthers, ws.Questions)
+		}
 	}
-	if ws.BranchPrefix != "team/" || ws.SteerOthers != domain.SteerOthersAdminsOnly {
-		t.Fatalf("after branch_prefix null the workspace has prefix %q and steer_others %q", ws.BranchPrefix, ws.SteerOthers)
+	for _, body := range []string{
+		`"branch_prefix":null`,
+		`"BRANCH_PREFIX":null`,
+		`"Branch_Prefix":null,"questions":false`,
+		`"branch_prefix":"x/","BRANCH_PREFIX":null`,
+	} {
+		var perr *protocol.Error
+		if err := call(body); !errors.As(err, &perr) || perr.Code != protocol.CodeInvalidParams {
+			t.Fatalf("%s = %v, want invalid params", body, err)
+		}
+		check(body, "team/")
 	}
+	body := `"BRANCH_PREFIX":null,"branch_prefix":"x/"`
+	if err := call(body); err != nil {
+		t.Fatalf("%s = %v, want x/ set", body, err)
+	}
+	check(body, "x/")
 }

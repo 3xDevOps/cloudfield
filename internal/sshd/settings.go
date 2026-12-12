@@ -42,11 +42,17 @@ func (s *Server) workspaceSettings(ctx context.Context, member domain.MemberID, 
 	if !domain.ValidSteerOthers(policy) {
 		return nil, invalidParams(`steer_others must be "" or "admins_only"`)
 	}
-	var keys map[string]json.RawMessage
-	_ = json.Unmarshal(params, &keys)
-	if _, named := keys["branch_prefix"]; named && p.BranchPrefix == nil {
+	// Decoded by the same field match as p, any key case and the last of
+	// duplicates, so a null here is the null p read as no prefix.
+	var raw struct {
+		BranchPrefix json.RawMessage `json:"branch_prefix"`
+	}
+	_ = json.Unmarshal(params, &raw)
+	if string(raw.BranchPrefix) == "null" {
 		return nil, invalidParams(`branch_prefix must be a string; "" names branches at the top level`)
 	}
+	var keys map[string]json.RawMessage
+	_ = json.Unmarshal(params, &keys)
 	s.authorizationMu.Lock()
 	defer s.authorizationMu.Unlock()
 	actor, err := resolveActor(ctx, s.cfg.Store, member)
