@@ -103,8 +103,10 @@ func (s *Scheduler) reclaimDiskLocked(ctx context.Context, keep domain.MemberID)
 		terminals: make(map[domain.MemberID]runtime.ID, len(s.terminals)),
 		keep:      keep,
 	}
+	now, ends := s.cfg.Now(), false
 	for id, e := range s.runs {
 		pass.runs[id] = reclaimRun{sandbox: e.containerID, saved: s.savedLocked(e)}
+		ends = ends || e.end != nil && e.containerID != "" && e.end.RemoveError == "" && !now.Before(e.end.RetryAt)
 	}
 	for member, terminal := range s.terminals {
 		pass.terminals[member] = terminal.containerID
@@ -124,6 +126,14 @@ func (s *Scheduler) reclaimDiskLocked(ctx context.Context, keep domain.MemberID)
 		if level, ok = s.reclaimLevel(ctx, 100); !ok || !level.short || s.reclaimKeptDisks(level, floor) {
 			return
 		}
+	}
+	// An end saves its session's work before it removes the sandbox, so
+	// sandboxes whose ends can run go before anything open sessions or
+	// members lose. A failed removal, or a boot that backs off, holds
+	// nothing here.
+	if ends {
+		s.drainOne(ctx)
+		return
 	}
 	if s.reclaimSessions(ctx, keep, floor) {
 		return

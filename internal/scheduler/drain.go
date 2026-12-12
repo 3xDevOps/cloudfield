@@ -102,6 +102,18 @@ func (s *Scheduler) goEndLocked(entry *supervised) <-chan struct{} {
 	go func() {
 		defer s.wg.Done()
 		s.endJob(entry, done)
+		// Disk reclaim below the reclaim line waits for these ends, so the
+		// next starts as one finishes; one that did not finish waits for a
+		// pass.
+		s.mu.Lock()
+		finished := s.runs[entry.runID] != entry
+		s.mu.Unlock()
+		if !finished || s.cfg.MinFreeBytes < 0 {
+			return
+		}
+		if level, ok := s.reclaimLevel(s.superCtx, 100); ok && level.low {
+			s.drainOne(s.superCtx)
+		}
 	}()
 	return done
 }

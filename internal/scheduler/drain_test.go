@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
@@ -461,6 +462,77 @@ func TestASandboxThatWillNotGoDoesNotHoldTheDrain(t *testing.T) {
 	}
 	if !stillEnding || e.rt.byName(string(stuck)) == nil {
 		t.Fatalf("the sandbox that will not go: ending %v, sandbox %v; want it still waiting to be removed", stillEnding, e.rt.byName(string(stuck)) != nil)
+	}
+}
+
+// Below the reclaim line, sandboxes an earlier server kept for ended
+// sessions go before an open session's saved memory: disk reclaim leaves the
+// saved memory while their ends can run, starts them, and each starts the
+// next as it finishes, with no pass of the loop between them.
+func TestALowDiskEndsKeptSandboxesBeforeDroppingSavedMemory(t *testing.T) {
+	t.Parallel()
+	e, _, sr := newSaveEnv(t, true)
+	ctx := t.Context()
+	open := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, open.ID, "the open session's turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, open.ID)
+	saved := e.cid(t, open.ID)
+	first, _ := e.launchFake(t, "kept one")
+	second, _ := e.launchFake(t, "kept two")
+	leftByAnOlderServer(t, e, first, second)
+	e.cfg.filesystemCapacity = func(string) (disk.Usage, error) { return disk.Usage{TotalBytes: 100 << 30, FreeBytes: 1 << 30}, nil }
+	s2 := e.newScheduler(t, sr, newFakePTY())
+	if err := s2.recoverRuns(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(s2.savedByAge()) != 1 {
+		t.Fatal("the open session's saved memory was not recovered")
+	}
+	s2.reclaimDisk(ctx, "")
+	if !sr.isSaved(saved) {
+		t.Fatal("disk reclaim dropped the open session's saved memory while the kept sandboxes' ends could still run")
+	}
+	waitEnded(t, s2, first.ID)
+	waitEnded(t, s2, second.ID)
+	if e.rt.byName(string(first.ID)) != nil || e.rt.byName(string(second.ID)) != nil {
+		t.Fatal("the kept sandboxes' ends finished and left a sandbox")
+	}
+	s2.reclaimDisk(ctx, "")
+	if sr.isSaved(saved) {
+		t.Fatal("disk reclaim kept the open session's saved memory with no end left to run and the disk still short")
+	}
+}
+
+// A kept sandbox whose removal failed holds disk reclaim back no longer: a
+// low disk then takes the open session's saved memory as before.
+func TestALowDiskDropsSavedMemoryPastASandboxThatWillNotGo(t *testing.T) {
+	t.Parallel()
+	e, _, sr := newSaveEnv(t, true)
+	ctx := t.Context()
+	open := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, open.ID, "the open session's turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, open.ID)
+	saved := e.cid(t, open.ID)
+	kept, _ := e.launchFake(t, "kept one")
+	leftByAnOlderServer(t, e, kept)
+	e.cfg.filesystemCapacity = func(string) (disk.Usage, error) { return disk.Usage{TotalBytes: 100 << 30, FreeBytes: 1 << 30}, nil }
+	s2 := e.newScheduler(t, sr, newFakePTY())
+	if err := s2.recoverRuns(ctx); err != nil {
+		t.Fatal(err)
+	}
+	e.rt.mu.Lock()
+	e.rt.destroyErr = errors.New("driver overlay2 failed to remove root filesystem: device or resource busy")
+	e.rt.mu.Unlock()
+	s2.reclaimDisk(ctx, "")
+	waitFor(t, "the kept sandbox's removal to fail", func() bool {
+		s2.mu.Lock()
+		defer s2.mu.Unlock()
+		entry := s2.runs[kept.ID]
+		return entry != nil && entry.end.RemoveError != "" && entry.endDone == nil
+	})
+	s2.reclaimDisk(ctx, "")
+	if sr.isSaved(saved) {
+		t.Fatal("a sandbox that will not go kept disk reclaim from the open session's saved memory")
 	}
 }
 
