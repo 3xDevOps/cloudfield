@@ -25,6 +25,7 @@ const filterTypes: EventType[] = [
   'run.overlap',
   'coord.message',
   'git.branch',
+  'git.branch.renamed',
   'run.protected',
   'sync.conflict',
   'server.update',
@@ -54,6 +55,7 @@ export const runTypes = new Set<string>([
   'run.overlap',
   'coord.message',
   'git.branch',
+  'git.branch.renamed',
   'run.protected',
   'sync.conflict',
 ])
