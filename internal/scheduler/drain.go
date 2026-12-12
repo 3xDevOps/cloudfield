@@ -36,7 +36,8 @@ func (s *Scheduler) adoptEnding(r *domain.Run, sc sidecar) *supervised {
 // earlier server left, or one whose boot or sandbox removal is to be tried
 // again. It starts none while an end runs, so ends go one at a time and a
 // person's end never waits behind them. An open session's end goes first,
-// then the largest measured sandbox, then the session that started first.
+// then the end whose last try failed longest ago or that never ran, then
+// the largest measured sandbox, then the session that started first.
 func (s *Scheduler) drainOne(ctx context.Context) {
 	s.mu.Lock()
 	next := s.nextEndLocked(nil)
@@ -69,6 +70,10 @@ func (s *Scheduler) nextEndLocked(size map[runtime.ID]int64) *supervised {
 		case e.end == nil || s.cfg.Now().Before(e.end.RetryAt):
 		case next == nil || e.status.Terminal() != next.status.Terminal():
 			if next == nil || next.status.Terminal() {
+				next = e
+			}
+		case !e.end.RetryAt.Equal(next.end.RetryAt):
+			if e.end.RetryAt.Before(next.end.RetryAt) {
 				next = e
 			}
 		case size[e.containerID] > size[next.containerID] ||

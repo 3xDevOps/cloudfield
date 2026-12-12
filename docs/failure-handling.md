@@ -2726,8 +2726,10 @@ whose boot the host refused for want of memory, tried again 15 minutes
 later and then after twice as long each time, up to 6 hours; one whose
 sandbox removal it could not confirm; and one a server stop cut short.
 These go one at a time, at most one per poll (`--poll-interval`) and none
-while another end runs: an open session's first, then the sandbox that
-uses the most disk, then the session that started first.
+while another end runs: an open session's first, then the end whose last
+try failed longest ago or that has not run yet, so a sandbox whose removal
+keeps failing does not hold up the others, then the sandbox that uses the
+most disk, then the session that started first.
 
 When the VM does not boot, or the host refuses it a sixth time, the end
 goes on without the commit. It removes the VM, keeps the checkout disk by

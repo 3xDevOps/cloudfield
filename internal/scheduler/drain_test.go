@@ -362,6 +362,61 @@ func TestADrainedSessionSaysItsSandboxWasRemoved(t *testing.T) {
 	}
 }
 
+// A sandbox whose removal keeps failing goes behind the ends that wait, so
+// the drain still saves and removes every other sandbox.
+func TestASandboxThatWillNotGoDoesNotHoldTheDrain(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	ctx := t.Context()
+	first, _ := e.launchFake(t, "kept one")
+	second, _ := e.launchFake(t, "kept two")
+	leftByAnOlderServer(t, e, first, second)
+	s2 := e.newScheduler(t, e.rt, newFakePTY())
+	if err := s2.recoverRuns(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s2.mu.Lock()
+	next := s2.nextEndLocked(nil)
+	stuck, sandbox := next.runID, next.containerID
+	s2.mu.Unlock()
+	other := first.ID
+	if stuck == first.ID {
+		other = second.ID
+	}
+	e.rt.mu.Lock()
+	e.rt.destroyHook = func(id runtime.ID) {
+		e.rt.mu.Lock()
+		defer e.rt.mu.Unlock()
+		e.rt.destroyErr = nil
+		if id == sandbox {
+			e.rt.destroyErr = errors.New("driver overlay2 failed to remove root filesystem: device or resource busy")
+		}
+	}
+	e.rt.mu.Unlock()
+	for range 3 {
+		s2.drainOne(ctx)
+		waitFor(t, "the end the pass started to stop", func() bool {
+			s2.mu.Lock()
+			defer s2.mu.Unlock()
+			for _, entry := range s2.runs {
+				if entry.endDone != nil {
+					return false
+				}
+			}
+			return true
+		})
+	}
+	s2.mu.Lock()
+	left, stillEnding := s2.runs[other], s2.runs[stuck] != nil && s2.runs[stuck].end != nil
+	s2.mu.Unlock()
+	if left != nil || e.rt.byName(string(other)) != nil {
+		t.Fatalf("after three passes the other session's record %v, sandbox %v; want both gone", left != nil, e.rt.byName(string(other)) != nil)
+	}
+	if !stillEnding || e.rt.byName(string(stuck)) == nil {
+		t.Fatalf("the sandbox that will not go: ending %v, sandbox %v; want it still waiting to be removed", stillEnding, e.rt.byName(string(stuck)) != nil)
+	}
+}
+
 // An open session's end that waits, as for host memory, is run again before
 // any sandbox an earlier server kept, whatever their sizes.
 func TestAnOpenSessionsEndGoesAheadOfTheDrain(t *testing.T) {
