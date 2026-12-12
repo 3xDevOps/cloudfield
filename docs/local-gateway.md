@@ -3636,7 +3636,17 @@ These tell a client what to re-read; none carries the full state.
 
   ```json
   {"type":"git.branch","run_id":"run_...","payload":{"workspace_id":"ws_...",
-   "branch":"cloudfield/run-...","commit":"<sha>","previous":"<sha>","forced":false}}
+   "branch":"cloudfield/fix-login-redirect","commit":"<sha>","previous":"<sha>","forced":false}}
+  ```
+
+- `git.branch.renamed`: the session's branch took another name, the one its
+  agent gave or the server's at the end of the first turn
+  ([Name the session branch](coordination.md#name-the-session-branch)).
+  Re-read the session.
+
+  ```json
+  {"type":"git.branch.renamed","run_id":"run_...","payload":{"from":"cloudfield/add-a-health-check",
+   "to":"cloudfield/fix-login-redirect"}}
   ```
 
 - `run.pr`: a pull request recorded for the session was opened through

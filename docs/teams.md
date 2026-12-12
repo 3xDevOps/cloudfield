@@ -390,13 +390,16 @@ client keeps one linked clone per workspace: linking another clone of it
 replaces the first, and `cfd status` lists them.
 
 Session branches belong to the server and cannot be force-pushed or deleted:
-`cloudfield/run-*` for new sessions, and `aether/run-*` for sessions created
-before the rename and in a workspace whose repository has a branch named
-`cloudfield`. The server recognizes a session branch by a hidden marker it
-writes beside the branch, `refs/aether/owned/heads/<branch>`, in the same ref
-transaction that creates the branch and again whenever a publish moves it;
-branches made before the marker existed are recognized by those two name
-patterns. Pushes cannot write `refs/aether/` and fetches do not see it. Every
+`cloudfield/<name>` for new sessions, whose agent
+[names the branch](coordination.md#name-the-session-branch);
+`cloudfield/run-*` for sessions from before that; and `aether/run-*` for
+sessions created before the rename and in a workspace whose repository has a
+branch named `cloudfield`. The server recognizes a session branch by a hidden
+marker it writes beside the branch, `refs/aether/owned/heads/<branch>`, in the
+same ref transaction that creates, renames or claims the branch and again
+whenever a publish moves it; branches made before the marker existed are
+recognized by the two `run-*` name patterns. A session's rename moves only
+its own branch, to a name no ref holds. Pushes cannot write `refs/aether/` and fetches do not see it. Every
 other branch behaves like a normal git remote, except that git refuses a
 branch named `cloudfield` or `aether` once session branches under that name
 exist, in the server's repository or in the publish destination.
