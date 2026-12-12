@@ -127,6 +127,52 @@ func TestDeviceLeaseHiddenBeforeTheSignature(t *testing.T) {
 	}
 }
 
+// Before the signature the server answers a revoked device's key as it
+// answers an admitted one; once the client signs, it refuses the revoked
+// device by its label and fingerprint.
+func TestRevokedDeviceAnsweredAfterTheSignature(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleCollaborator})
+	laptop := newSigner(t)
+	_ = e.mustDialEdge(t, octo, laptop, "laptop").Close()
+	query := func() string {
+		t.Helper()
+		var banner strings.Builder
+		if _, err := e.dialWith(publicKeyOnly{laptop}, &banner); !errors.Is(err, errNoPrivateKey) {
+			t.Fatalf("dial with only the public key = %v (banner %q), want the server to accept the key and the client to fail signing", err, banner.String())
+		}
+		return banner.String()
+	}
+	admitted := query()
+	ids := identities(t, e)
+	dev, err := ids.GetDeviceByCredential(context.Background(), edgeproto.DeviceKeyLine(laptop.PublicKey()))
+	if err != nil {
+		t.Fatalf("device: %v", err)
+	}
+	if err = ids.RevokeDevice(context.Background(), dev.ID, ""); err != nil {
+		t.Fatalf("RevokeDevice: %v", err)
+	}
+	revoked := query()
+	if revoked != admitted {
+		t.Fatalf("banner for the revoked device's key = %q, want the admitted one's: %q", revoked, admitted)
+	}
+	if strings.Contains(revoked, string(edgeproto.RefusedDeviceRevoked)) || strings.Contains(revoked, "laptop") ||
+		strings.Contains(revoked, ssh.FingerprintSHA256(laptop.PublicKey())) {
+		t.Fatalf("banner before the signature names the device: %q", revoked)
+	}
+
+	var banner strings.Builder
+	if _, err = e.dialWith(laptop, &banner); err == nil {
+		t.Fatal("signed dial with a revoked device succeeded")
+	}
+	refused, ok := edgeproto.ParseRefusedBanner(banner.String())
+	if !ok || refused.Kind != edgeproto.RefusedDeviceRevoked || refused.Device != "laptop" ||
+		refused.Fingerprint != ssh.FingerprintSHA256(laptop.PublicKey()) {
+		t.Fatalf("signed refusal = %+v from banner %q, want %s for laptop", refused, banner.String(), edgeproto.RefusedDeviceRevoked)
+	}
+}
+
 // An open direct connection closes once its device's lease runs out; a
 // connection through the edge, which vouches for each one, stays.
 func TestDeviceLeaseClosesDirectConnectionsOnly(t *testing.T) {
