@@ -1,6 +1,7 @@
 import { expect, test, type Aether } from './fixtures'
 import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
+import { holdEnd } from './held-end'
 import { SessionViews } from './pages/session-views'
 
 // The run may still be provisioning, which includes up to 25 seconds of the
@@ -94,12 +95,13 @@ test('a reported success waits in Finished, never Needs you, until answered, Not
   }).toBe('running')
 })
 
-test('Mark complete closes a reported success as completed', async ({ page, aether }) => {
+test('Mark complete shows the session closing while the server saves its work, then closes it as completed', async ({ page, aether }) => {
   const task = 'an agent whose success is accepted'
   const { alice, run } = await launch(aether, task)
   const read = async () => (await alice.api.rpc<{ run: Reviewed }>('run.get', { run_id: run.id })).run
 
   await page.setViewportSize({ width: 1568, height: 1000 })
+  const releaseEnd = await holdEnd(page)
   await page.goto(alice.url)
   const card = (column: string) =>
     page.getByRole('region', { name: column }).getByRole('article').filter({ hasText: task })
@@ -107,6 +109,10 @@ test('Mark complete closes a reported success as completed', async ({ page, aeth
   await card('Finished').click({ position: { x: 16, y: 12 } })
   const prompt = page.getByRole('region', { name: 'Finish' })
   await prompt.getByRole('button', { name: 'Mark complete' }).click()
+  await expect(page.getByRole('status').filter({ hasText: /^Closing$/ })).toBeVisible({ timeout: 60_000 })
+  await expect(page.locator('[data-slot="callout"]').filter({ hasText: 'Closing… Saving work.', visible: true })).toBeVisible()
+  await expect(prompt).toHaveCount(0)
+  releaseEnd()
   await expect(prompt).toContainText('Marked complete', { timeout: 60_000 })
   await expect(page.getByRole('status').filter({ hasText: 'Completed' })).toBeVisible({ timeout: 60_000 })
   await expect.poll(async () => {

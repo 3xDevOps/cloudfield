@@ -1,14 +1,16 @@
 // A session the server ended on a phone, against a real server and gateway;
 // e2e/ended-session.ts plants it. The phone counts and lists what the
 // server's attention.list says, so the count clears when opening the
-// session makes the list read again. Then a real session that kept nothing
-// of its sandbox: Resume in the phone header, a failed start with Retry and
-// Close session in reach, and Retry through the start's step to an answer.
+// session makes the list read again. Then a real session closed from the
+// phone header: the end saving its work, then Resume in reach beside the
+// closed session, a failed start with Retry and Close session in reach, and
+// Retry through the start's step to an answer.
 
 import { endedReason, plantEnded } from './ended-session'
 import { dockerReachable } from './harness/server'
+import { holdEnd } from './held-end'
 import { expect, test } from './mobile'
-import { closedSession, failSetup, holdSetup } from './new-sandbox'
+import { answeredSession, failSetup, holdSetup } from './new-sandbox'
 
 test('a session the server ended is counted and listed on a phone until opened', async ({ page, aether }) => {
   const { url, planted } = await plantEnded(page, aether, false)
@@ -31,16 +33,35 @@ test('a session the server ended is counted and listed on a phone until opened',
   await expect(page.getByText('Nothing needs you')).toBeVisible()
 })
 
-test.describe('a session that kept no sandbox', () => {
+test.describe('a session closed from the phone header', () => {
   test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
   test.use({ colorScheme: 'dark' })
 
-  test('resumes from the phone header, and Retry after a failed start goes through its step to an answer', async ({ page, aether }, testInfo) => {
-    const { member, workspace, home, read } = await closedSession(page, aether)
+  test('shows its work being saved, then Resume in reach beside the closed session, and Retry after a failed start goes through its step to an answer', async ({ page, aether }, testInfo) => {
+    const releaseEnd = await holdEnd(page)
+    const { member, workspace, home, read } = await answeredSession(page, aether)
+    const header = page.locator('[data-slot="pane-header"]')
+    const resume = header.getByRole('button', { name: 'Resume', exact: true })
     const callout = (text: string) => page.locator('[data-slot="callout"]').filter({ hasText: text, visible: true })
 
+    await header.getByRole('button', { name: /^More(,|$)/ }).tap()
+    await page.getByRole('menuitem', { name: 'Close session…', exact: true }).tap()
+    await page.getByRole('dialog', { name: 'Close this session?' }).getByRole('button', { name: 'Close as abandoned', exact: true }).tap()
+    await expect(callout('Closing… Saving work.')).toBeInViewport()
+    await expect(header.getByRole('status')).toHaveText('Closing')
+    await page.screenshot({ path: testInfo.outputPath('session-closing-phone.png'), animations: 'disabled' })
+
+    releaseEnd()
+    await expect(callout('Closing…')).toHaveCount(0, { timeout: 60_000 })
+    await expect(page.getByRole('region', { name: 'Finish' })).toContainText('Closed without merging')
+    await expect(resume).toBeInViewport()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)
+    await page.screenshot({ path: testInfo.outputPath('session-closed-phone.png'), animations: 'disabled' })
+    const ended = await read()
+    expect([ended.status, ended.sandbox?.state]).toEqual(['abandoned', 'none'])
+
     await failSetup(member, workspace)
-    await page.locator('[data-slot="pane-header"]').getByRole('button', { name: 'Resume', exact: true }).tap()
+    await resume.tap()
     const failed = callout('Sandbox did not start')
     await expect(failed).toContainText('setup script exited 3', { timeout: 60_000 })
     await expect(failed.getByRole('button', { name: 'Retry', exact: true })).toBeInViewport()
