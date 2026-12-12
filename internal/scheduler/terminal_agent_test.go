@@ -599,6 +599,12 @@ func TestStandardSideConversationRejectsRetainedIDAcrossRestart(t *testing.T) {
 	if _, ok := s.standardSideConversation(run, "sess-1"); ok {
 		t.Fatal("a caller with the stale row could resume the previous conversation")
 	}
+	if err := s.ReportAgentState(t.Context(), run, agentstatus.Report{State: agentstatus.Working, SessionID: "sess-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.standardSideConversation(run, "sess-1"); !ok {
+		t.Fatal("the user resumed the previous conversation inside the agent but side questions remained blocked")
+	}
 }
 
 func TestStandardSideConversationWithoutID(t *testing.T) {

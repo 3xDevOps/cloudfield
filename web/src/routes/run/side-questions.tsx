@@ -37,8 +37,10 @@ export function sideQuestionOf(body: string): string | null {
 export function useSideQuestionMode(mode: string | undefined) {
   const entry = useRunAgent()?.agentEntry
   const available = useAssistantAvailable()
-  // Only a known unsupported agent can receive /btw as ordinary text.
-  if (!entry || (mode !== 'tui' && mode !== 'acp')) return 'unknown'
+  const loaded = useStore((s) => s.agentList?.identity === s.identityKey && s.agentList != null)
+  // A custom agent may not be listed in this viewer's catalogue at all.
+  if (!entry) return loaded ? 'unsupported' : 'unknown'
+  if (mode !== 'tui' && mode !== 'acp') return 'unknown'
   if (mode === 'tui' ? entry.standard_side_questions : entry.side_questions) return 'native'
   if (entry.source === 'shipped' && entry.assistant_side_questions) return available ? 'assistant' : 'history'
   return 'unsupported'

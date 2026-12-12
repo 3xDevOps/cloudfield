@@ -109,7 +109,11 @@ func (s *Server) answerSideQuestion(sides store.SideQuestionStore, q *store.Side
 		var history []scheduler.SideExchange
 		for _, a := range answered {
 			if a.Conversation == q.Conversation {
-				history = append(history, scheduler.SideExchange{Question: a.Question, Response: a.Answer})
+				exchange := scheduler.SideExchange{Question: a.Question, Response: a.Answer}
+				if run.Mode == domain.LaunchTUI {
+					exchange.AskedAt = a.CreatedAt
+				}
+				history = append(history, exchange)
 			}
 		}
 		req := scheduler.SideQuestionRequest{Mode: run.Mode, Harness: run.Harness, Conversation: q.Conversation, Question: q.Question, History: history}

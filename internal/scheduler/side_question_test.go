@@ -186,10 +186,10 @@ func TestStandardSideQuestionUsesTaskWithoutTerminalAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	asked := 0
-	req := SideQuestionRequest{Mode: run.Mode, Harness: run.Harness, Question: "What is it doing?", Assistant: func(_ context.Context, prompt []byte) (string, error) {
+	req := SideQuestionRequest{Mode: run.Mode, Harness: run.Harness, Question: "What is it doing?", History: []SideExchange{{Question: "What failed?", Response: "Parser tests"}}, Assistant: func(_ context.Context, prompt []byte) (string, error) {
 		asked++
-		if !strings.Contains(string(prompt), "Check the parser") {
-			t.Fatalf("missing session task: %s", prompt)
+		if !strings.Contains(string(prompt), "Check the parser") || !strings.Contains(string(prompt), "Parser tests") {
+			t.Fatalf("missing session task or earlier answer on an ID-less session: %s", prompt)
 		}
 		return "Checking the parser.", nil
 	}}

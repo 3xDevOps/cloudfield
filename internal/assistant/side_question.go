@@ -146,9 +146,8 @@ func (s *Service) sideQuestionLocked(ctx context.Context, m *member, live *sessi
 		if err = s.stop(ctx, m); err != nil {
 			return "", errSideQuestionFailed
 		}
-	} else if row.ExecIdentity != "" {
-		// An unobserved adapter may still have work in flight.
-		return "", errSideQuestionBusy
+	} else if err = s.stopStale(ctx, m, row); err != nil {
+		return "", errSideQuestionFailed
 	}
 	if ctx.Err() != nil || s.ctx.Err() != nil {
 		return "", errSideQuestionFailed

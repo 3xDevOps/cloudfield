@@ -158,6 +158,20 @@ func TestSideQuestionColdIdle(t *testing.T) {
 	}
 }
 
+func TestSideQuestionAfterAssistantServerRestart(t *testing.T) {
+	h := &questionHost{}
+	s, id := questionAssistant(t, h)
+	if err := s.cfg.Store.PutAssistantSession(t.Context(), &store.AssistantSession{MemberID: id, Agent: "claude", ExecIdentity: `{"container_id":"old","exec_id":"gone"}`}); err != nil {
+		t.Fatal(err)
+	}
+	h.answer = func(context.Context, runtime.ExecIdentity, string, []byte) (string, error) { return "answer", nil }
+	for range 2 {
+		if got, err := s.AnswerSideQuestion(t.Context(), id, []byte("ask")); err != nil || got != "answer" {
+			t.Fatalf("side question after restart = %q, %v", got, err)
+		}
+	}
+}
+
 func TestSideQuestionRejectsStaleContainer(t *testing.T) {
 	h := &questionHost{}
 	s, id := questionAssistant(t, h)
@@ -214,7 +228,7 @@ func TestSideQuestionRejectsUnsafeStarts(t *testing.T) {
 	if err := s.cfg.Store.PutAssistantSession(t.Context(), &store.AssistantSession{MemberID: id, Agent: "claude", ExecIdentity: "unknown"}); err != nil {
 		t.Fatal(err)
 	}
-	check(errSideQuestionBusy)
+	check(errSideQuestionFailed)
 }
 
 // Even a preparation which succeeds after cancellation must not receive

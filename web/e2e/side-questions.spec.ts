@@ -74,7 +74,7 @@ test('Standard OMP answers /btw from the dashboard without sending it to the ter
   const box = page.getByRole('textbox', { name: 'Message the agent' })
   await box.fill('/btw what is left?')
   await expect(page.getByRole('button', { name: 'Ask', exact: true })).toBeVisible()
-  await expect(page.getByText(/using the launch model/)).toBeVisible()
+  await expect(page.getByText(/Uses the model the session started with/)).toBeVisible()
   await box.press('Enter')
   const panel = page.getByRole('complementary', { name: 'Side questions' })
   await expect(panel.getByRole('listitem')).toContainText('Side answer: what is left?', { timeout: 30_000 })
@@ -87,6 +87,12 @@ for (const [harness, mode] of [['codex', 'acp'], ['antigravity', 'tui']] as cons
   test(`${harness} /btw requires consent for each question and keeps Assistant failures separate`, async ({ page, aether }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
     const session = await launchSideSession(aether, harness, mode)
+    // A stale sign-in indicator cannot authorize a model call. Only the
+    // browser sees a ready Claude; the server has no Assistant login.
+    await page.route('**/api/v1/assistant.status', (route) => route.fulfill({ json: {
+      state: 'idle', agent: 'claude', use_assistant: true, agents: [{ name: 'claude', display_name: 'Claude Code', ready: true }],
+      confirmations: [], auto_approve: false, suggest_auto_approve: false, share_view: true,
+    } }))
     await page.goto(session.url)
     const chat = mode === 'acp' ? page.getByRole('log', { name: 'Chat' }) : page.locator('.xterm-rows:not([data-aether-frozen-view] *)')
     await expect(chat).toContainText(mode === 'acp' ? 'Finished' : 'Ready', { timeout: 60_000 })

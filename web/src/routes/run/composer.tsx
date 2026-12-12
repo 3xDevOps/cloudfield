@@ -365,7 +365,7 @@ function useSideQuestionDraft(run: RunRecord, draft: ComposerDraft) {
   useEffect(() => {
     if (review && !reviewing) setReview(undefined)
   }, [review, reviewing])
-  const ready = useStore((s) => reviewing && s.assistantStatus?.agents.some((agent) => agent.name === 'claude' && agent.ready))
+  const ready = useStore((s) => reviewing && (!s.assistantStatus?.agent || s.assistantStatus.agent === 'claude') && s.assistantStatus?.agents.some((agent) => agent.name === 'claude' && agent.ready))
   const ask = () => {
     const latest = composerDraft(run.id)
     if (!sideQuestions || side === null || latest.body !== draft.body || latest.busy || latest.uploading || review) return
@@ -385,13 +385,12 @@ function useSideQuestionDraft(run: RunRecord, draft: ComposerDraft) {
       title="Ask your Claude Code Assistant?"
       description={(
         <>
-          This sends your question, {assistantQuestionContext(run.mode === 'tui')} and earlier side questions and answers to Claude Code. No terminal captures are shared.
-          {' '}Your Assistant runs without tools and usage is charged to your own Claude Code sign-in.
-          {' '}Everyone with access to this session can see the question and answer. You decide each time.
+          <span className="block">Claude Code receives your question, {assistantQuestionContext(run.mode === 'tui')} and earlier side questions and answers. No terminal captures or tools.</span>
+          <span className="mt-2 block">Usage is charged to your own Claude Code sign-in. Everyone with access to this session can see the question and answer.</span>
         </>
       )}
-      action="Ask my Assistant"
-      pending="Asking…"
+      action={ready ? 'Ask my Assistant' : 'Open Assistant settings'}
+      pending={ready ? 'Asking…' : 'Opening…'}
       onClose={() => setReview(undefined)}
       onConfirm={async () => {
         const latest = composerDraft(run.id)
@@ -399,17 +398,21 @@ function useSideQuestionDraft(run: RunRecord, draft: ComposerDraft) {
         if (latest.body !== draft.body || latest.images.length || latest.busy || latest.uploading) {
           throw new Error('The draft changed. Review it before asking again.')
         }
+        if (!ready) {
+          useStore.getState().navigate('settings', { section: 'assistant' })
+          return
+        }
         await sendSideQuestion(run.id, latest, side, true)
       }}
     >
-      <p className="max-h-32 overflow-y-auto text-ui-sm break-words whitespace-pre-wrap">{side}</p>
-      {!ready && <p className="text-ui-sm text-muted">To set up, turn on the Assistant and sign in to Claude Code in Settings &gt; Assistant.</p>}
+      <blockquote className="max-h-32 overflow-y-auto rounded-md bg-chrome p-3 text-ui-sm break-words whitespace-pre-wrap">{side}</blockquote>
+      {!ready && <p className="text-ui-sm text-muted">Set up Claude Code for your Assistant first. Your draft stays here.</p>}
     </Confirm>
   ) : null
   const hint = askDisabled ? 'Side questions are unavailable right now. Your draft won’t be sent to the agent.'
     : side === '' ? 'Opens Side questions without asking a question.'
     : assistant ? 'Review what to share with your Claude Code Assistant before asking.'
-    : run.mode === 'tui' ? 'Asks a side question using the launch model and effort or CLI defaults. Later model switches in the terminal don’t apply.'
+    : run.mode === 'tui' ? 'Uses the model the session started with, not changes made in the terminal.'
     : pillHint.ask
   return { sideQuestions, reserved, side, askDisabled, holdSideQuestion, ask, confirmation, hint, assistant }
 }

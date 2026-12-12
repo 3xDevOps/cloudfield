@@ -36,7 +36,7 @@ for (const [harness, mode] of [['claude', 'acp'], ['omp', 'acp'], ['pi', 'acp'],
 }
 
 for (const [harness, mode] of [['codex', 'acp'], ['antigravity', 'tui']] as const) {
-  test(`phone ${harness} /btw waits for consent and shows the stored Assistant setup failure`, async ({ page, aether }) => {
+  test(`phone ${harness} /btw offers setup instead of sending without an Assistant login`, async ({ page, aether }) => {
     const session = await launchSideSession(aether, harness, mode)
     await page.goto(session.url)
     const chat = mode === 'acp' ? page.getByRole('log', { name: 'Chat' }) : page.locator('.xterm-rows:not([data-aether-frozen-view] *)')
@@ -54,18 +54,11 @@ for (const [harness, mode] of [['codex', 'acp'], ['antigravity', 'tui']] as cons
     expect(await session.questions()).toEqual([])
 
     await ask.tap()
-    await consent.getByRole('button', { name: 'Ask my Assistant' }).tap()
-    const sheet = page.getByRole('dialog', { name: 'Side questions' })
-    const item = sheet.getByRole('listitem')
-    await expect(item).toContainText('private phone question')
-    await expect(item).toContainText('Not answered', { timeout: 30_000 })
-    const setup = /open the Assistant and start a conversation with Claude Code|Settings → Assistant → Use the Assistant/
-    await expect(item).toContainText(setup)
-    expect(await session.questions()).toMatchObject([
-      { question: 'private phone question', state: 'failed', error: expect.stringMatching(setup) },
-    ])
-    await sheet.getByRole('button', { name: 'Close side questions' }).tap()
-    await expect(box).toHaveValue('')
+    await expect(consent.getByRole('button', { name: 'Ask my Assistant' })).toHaveCount(0)
+    await expect(consent.getByRole('button', { name: 'Open Assistant settings' })).toBeVisible()
+    await consent.getByRole('button', { name: 'Cancel' }).tap()
+    expect(await session.questions()).toEqual([])
+    await expect(box).toHaveValue('/btw private phone question')
     await expect(chat).not.toContainText('private phone question')
     expect(await session.chat()).not.toContain('private phone question')
   })

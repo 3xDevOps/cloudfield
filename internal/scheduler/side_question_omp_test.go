@@ -88,7 +88,7 @@ func TestOMPSideInputKeepsOnlyRecentMainChat(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	data, err := chatSideInput(t.Context(), log, "Done?", []SideExchange{{"old", strings.Repeat("x", 64<<10)}, {"Which?", "A"}})
+	data, err := chatSideInput(t.Context(), log, "Done?", []SideExchange{{Question: "old", Response: strings.Repeat("x", 64<<10)}, {Question: "Which?", Response: "A"}})
 	if want := `{"conversation":[{"role":"user","text":"build it"},{"role":"assistant","text":"testing"}],"history":[{"question":"Which?","response":"A"}],"question":"Done?"}`; err != nil || string(data) != want {
 		t.Fatalf("prompt = %.400s, %v; want %s", data, err, want)
 	}

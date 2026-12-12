@@ -32,8 +32,9 @@ const (
 // SideExchange is an earlier side question and its answer, which the
 // agent's CLI takes as context for the next.
 type SideExchange struct {
-	Question string `json:"question"`
-	Response string `json:"response"`
+	Question string    `json:"question"`
+	Response string    `json:"response"`
+	AskedAt  time.Time `json:"-"`
 }
 
 // errSideQuestionExited is the CLI's output ending before its answer.
@@ -70,8 +71,13 @@ func (s *Scheduler) AskSideQuestion(ctx context.Context, id domain.RunID, req Si
 		return "", errors.New("side questions are not available for a server-defined agent")
 	}
 	if run.Mode == domain.LaunchTUI {
-		_, current := s.standardSideConversation(id, run.HarnessSessionID)
-		if !current {
+		since, current := s.standardSideConversation(id, run.HarnessSessionID)
+		// Some Standard agents never report an ID. Their fresh start time
+		// is the only boundary between the two sets of side answers.
+		for len(req.History) > 0 && req.History[0].AskedAt.Before(since) {
+			req.History = req.History[1:]
+		}
+		if !current && run.HarnessSessionID != "" {
 			if run.Harness == "claude" {
 				return "", errors.New("the agent has not reported its new conversation yet")
 			}

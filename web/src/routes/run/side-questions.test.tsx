@@ -188,7 +188,7 @@ describe('/btw in Standard', () => {
     expect(field.getAttribute('placeholder')).toContain('/btw')
     await userEvent.type(field, '/btw Why is the build red?')
     expect(screen.getByRole('button', { name: 'Ask' })).toBeDefined()
-    expect(screen.getByText(/Asks a side question using the launch model and effort or CLI defaults\. Later model switches in the terminal don’t apply/)).toBeDefined()
+    expect(screen.getByText(/Uses the model the session started with, not changes made in the terminal/)).toBeDefined()
     expect(api.runSideAsk).not.toHaveBeenCalled()
     await userEvent.keyboard('{Enter}')
     const aside = await panel()
@@ -240,6 +240,13 @@ describe('/btw in Standard', () => {
     expect(api.runSideAsk).not.toHaveBeenCalled()
   })
 
+  it('passes /btw through to a custom wrapper absent from a loaded catalogue', async () => {
+    showSession(run({ harness: 'custom', mode: 'tui', acp: false, controller_member_id: bob.id }))
+    await userEvent.type(screen.getByRole('textbox', { name: 'Message the agent' }), '/btw hello{Enter}')
+    expect(api.runRoomPost).toHaveBeenCalledWith(expect.objectContaining({ kind: 'steer_request', body: '/btw hello' }))
+    expect(api.runSideAsk).not.toHaveBeenCalled()
+  })
+
   it('leaves /btw as ordinary text for an Enhanced-only catalogue entry', async () => {
     showSession(run({ mode: 'tui', acp: false, controller_member_id: bob.id }))
     const field = screen.getByRole('textbox', { name: 'Message the agent' })
@@ -260,7 +267,7 @@ describe('/btw in Standard', () => {
 
 describe('explicit Assistant side questions', () => {
   beforeEach(() => {
-    useStore.setState({ assistantStatus: assistantOn, agentList: { identity: null, agents: [agentInfo({ assistant_side_questions: true })] } })
+    useStore.setState({ assistantStatus: { ...assistantOn, agent: 'claude', agents: [{ name: 'claude', display_name: 'Claude Code', ready: true }] }, agentList: { identity: null, agents: [agentInfo({ assistant_side_questions: true })] } })
   })
 
   const off = { ...assistantOn, use_assistant: false }
@@ -327,6 +334,19 @@ describe('explicit Assistant side questions', () => {
     })
   }
 
+  it('offers setup without submitting a side question or clearing the draft when Claude Code is not ready', async () => {
+    useStore.setState({ assistantStatus: assistantOn })
+    open()
+    const field = await box()
+    await userEvent.type(field, `${privateDraft}{Enter}`)
+    const dialog = await screen.findByRole('alertdialog')
+    expect(within(dialog).queryByRole('button', { name: 'Ask my Assistant' })).toBeNull()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Open Assistant settings' }))
+    expect(api.runSideAsk).not.toHaveBeenCalled()
+    expect(api.runInject).not.toHaveBeenCalled()
+    expect(field).toHaveProperty('value', privateDraft)
+  })
+
   it('drops approval when the member opts out and does not restore it on re-enable', async () => {
     open()
     const field = await box()
@@ -371,7 +391,7 @@ describe('explicit Assistant side questions', () => {
     expect(dialog.textContent).toContain('No terminal captures')
     expect(dialog.textContent).toContain('your own Claude Code sign-in')
     expect(dialog.textContent).toContain('Everyone with access to this session')
-    expect(dialog.textContent).toContain('Settings > Assistant')
+    expect(dialog.textContent).not.toContain('Set up Claude Code')
     expect(api.runSideAsk).not.toHaveBeenCalled()
     expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Cancel' }))
     await userEvent.keyboard('{Enter}')
