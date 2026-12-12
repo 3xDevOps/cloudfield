@@ -146,6 +146,76 @@ func TestIntegrationFetchRunsFetchesNamedBranches(t *testing.T) {
 	}
 }
 
+// A session branch named outside cloudfield/ syncs too, and a rename away
+// from such a name prunes its remote-tracking ref.
+func TestIntegrationFetchRunsFetchesAnyName(t *testing.T) {
+	bare, local := newRepoPair(t)
+	nested := serverCommit(t, bare, "fix/login", "nested.txt")
+	top := serverCommit(t, bare, "clo-147-names", "top.txt")
+	gitc(t, local, "remote", "set-head", "aether", "main")
+	d, err := New(Config{Server: "unused:1", RepoPath: local})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = d.fetchRuns(context.Background()); err != nil {
+		t.Fatalf("fetchRuns: %v", err)
+	}
+	for ref, want := range map[string]string{"fix/login": nested, "clo-147-names": top} {
+		if got := gitc(t, local, "rev-parse", "--verify", "--quiet", "refs/remotes/aether/"+ref); got != want {
+			t.Errorf("remote-tracking ref of %s = %q, want %s", ref, got, want)
+		}
+	}
+	if out := gitc(t, local, "branch", "--list", "fix/*", "clo-147-*"); out != "" {
+		t.Errorf("fetch created local branches:\n%s", out)
+	}
+
+	gitc(t, bare, "update-ref", "-d", "refs/heads/clo-147-names")
+	gitc(t, bare, "update-ref", "refs/heads/clo-147-names-v2", top)
+	if err = d.fetchRuns(context.Background()); err != nil {
+		t.Fatalf("fetchRuns after the rename: %v", err)
+	}
+	if out := gitc(t, local, "for-each-ref", "refs/remotes/aether/clo-147-names"); out != "" {
+		t.Errorf("old name's remote-tracking ref survived the rename: %s", out)
+	}
+	if got := gitc(t, local, "rev-parse", "refs/remotes/aether/clo-147-names-v2"); got != top {
+		t.Errorf("renamed branch's remote-tracking ref = %s, want %s", got, top)
+	}
+	if out := gitc(t, local, "symbolic-ref", "refs/remotes/aether/HEAD"); out != "refs/remotes/aether/main" {
+		t.Errorf("refs/remotes/aether/HEAD = %q, want refs/remotes/aether/main", out)
+	}
+}
+
+// A remote whose own fetch mapping writes the base branch leaves the local
+// base branch alone, checked out or not, and session branches still sync.
+func TestIntegrationFetchRunsIgnoresRemoteFetchMapping(t *testing.T) {
+	for _, checkedOut := range []bool{false, true} {
+		bare, local := newRepoPair(t)
+		gitc(t, local, "config", "remote.aether.fetch", "+refs/heads/main:refs/heads/main")
+		if err := os.WriteFile(filepath.Join(local, "f.txt"), []byte("unpushed\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gitc(t, local, "commit", "-am", "unpushed base work")
+		tip := gitc(t, local, "rev-parse", "HEAD")
+		if !checkedOut {
+			gitc(t, local, "checkout", "-b", "other")
+		}
+		sha := serverCommit(t, bare, "fix/login", "agent.txt")
+		d, err := New(Config{Server: "unused:1", RepoPath: local})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = d.fetchRuns(context.Background()); err != nil {
+			t.Fatalf("checked out %v: fetchRuns: %v", checkedOut, err)
+		}
+		if got := gitc(t, local, "rev-parse", "refs/heads/main"); got != tip {
+			t.Errorf("checked out %v: local main = %s, want the unpushed %s", checkedOut, got, tip)
+		}
+		if got := gitc(t, local, "rev-parse", "refs/remotes/aether/fix/login"); got != sha {
+			t.Errorf("checked out %v: session branch's remote-tracking ref = %s, want %s", checkedOut, got, sha)
+		}
+	}
+}
+
 func TestIntegrationPushBase(t *testing.T) {
 	bare, local := newRepoPair(t)
 	d, err := New(Config{Server: "unused:1", RepoPath: local})
