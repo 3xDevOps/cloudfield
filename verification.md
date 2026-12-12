@@ -1,14 +1,12 @@
 # Cloudfield permission prompts · private verification
 
-The verification used the real Cloudfield CLI, gateway, server, dashboard and Docker sessions in a local combined build (`17a09b07d`, Git tree `9c7d58d201ceb29bba811207e46b507c505c73b8`). The [before pictures](proof/before-settings-desktop.png) use [`c99c11f69`](https://github.com/3xDevOps/cloudfield/commit/c99c11f69bb8aac870a40586f2e47ae2ae081b8a) on main. Both runs used `verify-cloudfield` with two made-up members, Alice (shown as admin) and Bob.
-
-The build combined [#2626 on main](https://github.com/3xDevOps/cloudfield/commit/7529643dffc8c418a61d9bb9f046f05830a4029c), [#2627](https://github.com/3xDevOps/cloudfield/commit/6b53ab34121b5373f00afdcb5375301b27454665), [#2633](https://github.com/3xDevOps/cloudfield/commit/0f993f67581e29e1a5f2faa6913d5d70371cb725) and the remaining 31 files from [#2621](https://github.com/3xDevOps/cloudfield/commit/e97fe591e01844fdfb22d80c1b574bd7764ff134). The dashboard source and tests match #2627 byte for byte. The local build commit was never pushed. The [older-server check](compatibility/README.md) and [one-time option check](one-time.md) ran separately.
+The verification used the real Cloudfield CLI, gateway, server, dashboard and Docker sessions at [`758c11aad`](https://github.com/3xDevOps/cloudfield/commit/758c11aadb37a46e20178af45edcbffb5b66523e). The [before pictures](proof/before-settings-desktop.png) use [`c99c11f69`](https://github.com/3xDevOps/cloudfield/commit/c99c11f69bb8aac870a40586f2e47ae2ae081b8a) on main. Both runs used `verify-cloudfield` with two made-up members, Alice (shown as admin) and Bob.
 
 A scripted ACP mock stood in for the Claude Code adapter and oh-my-pi. A shell stand-in for Claude Code recorded whether it received the native bypass flag in Standard and direct Background. No vendor service or real account participated. The mock reports simulated tool results, including `npm test`. The sudo request went through Cloudfield’s real Default-tier approval flow inside the test container.
 
 ## Enhanced in the dashboard
 
-Some headers show “Reply with exactly the word pong…” because the [mock session list](https://github.com/3xDevOps/cloudfield/blob/7529643dffc8c418a61d9bb9f046f05830a4029c/internal/acphost/acpmock/fixtures/claude.json#L457) supplies a fixed title. Details shows the launch task. The driver matched each session by the ID returned from launch.
+Some headers show “Reply with exactly the word pong…” because the [mock session list](https://github.com/3xDevOps/cloudfield/blob/758c11aadb37a46e20178af45edcbffb5b66523e/internal/acphost/acpmock/fixtures/claude.json#L457) supplies a fixed title. Details shows the launch task. The driver matched each session by the ID returned from launch.
 
 The browser drove New session in dark mode at 1280 × 720 and 412 × 839. After each launch the driver checked the session record against the selected account and compared the visible response with Needs you.
 
@@ -22,7 +20,7 @@ The browser drove New session in dark mode at 1280 × 720 and 412 × 839. After 
 
 On the phone, Bob launched **after** Alice saved Ask. Alice’s account was still shared. Bob got his own automatic default until he chose Ask for the next session.
 
-The driver scrolled the [desktop permission card](proof/scrolled-desktop.png) to check both choices. The phone screenshot of the denied command shows Chat after reopening the session. The first shared Ask phone capture also showed a failed fetch in the Changes panel. A second launch reproduced the same Ask and Reject result without that message. The screenshot shows the second launch.
+The driver scrolled the [desktop permission card](proof/scrolled-desktop.png) to check both choices. On the phone it closed Details after denying the root command and checked the result in Chat.
 
 | Other launch checks | Desktop | Phone |
 | --- | --- | --- |
@@ -46,28 +44,41 @@ phone ask  {"mode": "acp", "policy": "ask", "own": true, "permission": "default"
 
 ```
 
+## Changing an existing shared session
+
+Bob checked a session he launched on Alice’s shared account. The CLI described the default, then Bob changed that session to Ask. The server showed a session override, no active automatic choice and an unchanged launch policy.
+
+```text
+$ cloudfield sessions run-d7a1nvm3e5
+permission prompts  always allow by default since 2026-12-12T10:35:32Z, following the launcher's setting even on shared accounts. Use cloudfield session set run-d7a1nvm3e5 --permission-prompts ask to review future tool requests
+$ cloudfield session set run-d7a1nvm3e5 --permission-prompts ask
+session run-d7a1nvm3e5 permission prompts: ask, set on this session
+Only future Enhanced tool requests change. The agent keeps its launch flags.
+run.get  prompt_policy=allow  auto_allow_off=session
+```
+
 ## Standard and direct Background
 
 Each launch omitted the permission option. The driver read the argument receipt from the stand-in’s `mock-launch.txt` in each new checkout using `files.read`. Terminal logs can be empty even after the stand-in records its arguments.
 
 ```text
 $ cloudfield session "Review the invoice example in standard" --agent claude --mode standard --no-wait
-session run-1rzfwxhw8n running
+session run-jq6cgne856 running
 run.get  mode=tui  prompt_policy=allow
 files.read  Scripted mock Standard, native bypass flag --dangerously-skip-permissions
 
 $ cloudfield session "Review the invoice example in background" --agent claude --mode background --no-wait
-session run-qajf0m8mqj running
+session run-7rz0c5vnk1 running
 run.get  mode=headless  prompt_policy=allow
 files.read  Scripted mock Background, native bypass flag --dangerously-skip-permissions
 
 $ cloudfield session "Review the invoice example in standard" --agent claude --mode standard --no-wait
-session run-d9r09faa9f running
+session run-9ebv7ccr7y running
 run.get  mode=tui  prompt_policy=ask
 files.read  Scripted mock Standard, native bypass flag --dangerously-skip-permissions
 
 $ cloudfield session "Review the invoice example in background" --agent claude --mode background --no-wait
-session run-srjq1x07a3 running
+session run-n2rftfnann running
 run.get  mode=headless  prompt_policy=ask
 files.read  Scripted mock Background, native bypass flag --dangerously-skip-permissions
 
@@ -75,26 +86,26 @@ files.read  Scripted mock Background, native bypass flag --dangerously-skip-perm
 
 ## Background with an adapter
 
-The first run completed with no human answer. After Alice saved Ask, the second run appeared in Needs you until the driver chose Reject through the CLI. These CLI excerpts restore shell quoting and replace the disposable request ID with `<request>`.
+The first run completed with no human answer. The server recorded `allow` (`allow_once`) for the simulated `npm test` request even though the adapter offered `allow-always` first. After Alice saved Ask, the second run appeared in Needs you until the driver chose Reject through the CLI. These CLI excerpts restore shell quoting and replace the disposable request ID with `<request>`.
 
 ```text
 $ cloudfield session "Round invoice totals to cents and keep the tests passing." --agent omp --mode background --no-wait
-session run-07d9g0xwdy running
+session run-ex5m6j2tvh running
 run.get  mode=headless  acp=true  prompt_policy=allow
-$ cloudfield logs run-07d9g0xwdy
+$ cloudfield logs run-ex5m6j2tvh
 tool completed: npm test (exit 0)
 request answered: npm test
 
 $ cloudfield session "Round invoice totals to cents and keep the tests passing." --agent omp --mode background --no-wait
-session run-81tn0xb5dm running
+session run-g6v3fqpt77 running
 run.get  mode=headless  acp=true  prompt_policy=ask
-$ cloudfield sessions run-81tn0xb5dm
+$ cloudfield sessions run-g6v3fqpt77
 status     Needs you
 pending    permission <request>
-run-81tn0xb5dm permission <request>: npm test
-$ cloudfield answer run-81tn0xb5dm <request> reject
-session run-81tn0xb5dm permission <request>: answered reject (Reject)
-$ cloudfield logs run-81tn0xb5dm
+run-g6v3fqpt77 permission <request>: npm test
+$ cloudfield answer run-g6v3fqpt77 <request> reject
+session run-g6v3fqpt77 permission <request>: answered reject (Reject)
+$ cloudfield logs run-g6v3fqpt77
 tool failed: npm test
 request answered: npm test
 assistant: The edit is in, but the tests were not run.
@@ -103,4 +114,6 @@ assistant: The edit is in, but the tests were not run.
 
 ## Scope
 
-The browser exercised a deliberately selected shared account. Account fallback in both directions was checked separately by `TestRunAutoAllowDefaultCoversSharedAccountsAndFallback`. The browser did not simulate a vendor outage. The launch matrix in the pull request describes other agents from source and focused tests.
+All 16 driver runs passed. The browser exercised a deliberately selected shared account. Account fallback in both directions was checked separately by `TestRunAutoAllowDefaultCoversSharedAccountsAndFallback`. The browser did not simulate a vendor outage. The launch matrix in the pull request describes other agents from source and focused tests.
+
+The [older-server check](compatibility/README.md) and [one-time option check](one-time.md) ran separately. The private server, containers and test homes were removed.
