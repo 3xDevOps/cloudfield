@@ -790,8 +790,19 @@ login.
 Only the member in person can call `agent.login.api_key` to save a
 [Codex API key](harnesses.md#codex) in their own account. The server passes
 the key to Codex over a pipe, discards command output and checks the saved
-key before publishing the login. It refuses while that account is shared.
-Sharing it later can expose the key to teammates.
+key before publishing the login. It refuses to save a default key while
+that account is shared. Sharing it later can expose the default key to
+teammates.
+
+A [named Codex login](agents.md#named-codex-logins) stays outside the
+member home in its own [login directory](privacy.md#agent-logins).
+Only the selected `.codex` directory is mounted over the owner's default
+one. Docker must support rename and shared file locks there. Cloudfield
+checks the mount before releasing the agent and when reattaching.
+The writable directory also persists settings that a later session can
+load. Use it only with trusted code. Isolated sessions cannot use it,
+and the VM runtime lacks this mount check. The login does not change
+who can steer the session.
 
 Only the member signs a login in, or imports one from a sign-ins file
 they made (`cfd import --logins`,

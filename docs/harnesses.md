@@ -503,7 +503,7 @@ shows in an Enhanced session's chat.
 
 #### Codex
 
-From your computer, choose one sign-in for your Cloudfield account.
+From your computer, choose how to sign in to your default Codex account.
 
 ```sh
 cfd agent login codex                  # ChatGPT device code
@@ -529,11 +529,11 @@ Before saving a key, end Codex sessions using your login or your home
 and free any sandboxes they keep. This includes sessions you launched on
 a teammate's account, even for your first save.
 
-Cloudfield refuses to save an API key while your account is shared.
+Cloudfield refuses to save a default API key while your account is shared.
 `cfd account list` shows who has access. Sharing later can let teammates
 read the key and charge usage to it. Saving a key changes no shares.
 
-In Background `codex exec`, `CODEX_API_KEY` overrides the saved login.
+In Background `codex exec`, `CODEX_API_KEY` overrides the default login.
 The environment key pays for the request. To verify the saved key, use
 it in a session without that override. A [Background session](enhanced-sessions.md#background-sessions)
 can use the installed adapter and app-server, which may ignore `CODEX_API_KEY`.
@@ -541,6 +541,20 @@ can use the installed adapter and app-server, which may ignore `CODEX_API_KEY`.
 
 Codex reads no base-URL variable; for a gateway,
 set `openai_base_url` in `~/.codex/config.toml`.
+
+To keep a second login, add `--as <name>` to either sign-in command and
+[select the login at launch](agents.md#named-codex-logins). Cloudfield
+sets `CODEX_HOME` before starting Standard's app-server, Enhanced's
+adapter or either Background path. The selected directory covers
+`~/.codex` and has its own settings and conversation history.
+
+Named logins require Docker Engine API 1.45 or later, `mv` and `flock`
+in the image, and a writable directory supporting atomic rename and locks
+shared with the server. Cloudfield refuses conflicting settings such as
+`CODEX_API_KEY`, `OPENAI_API_KEY`, a custom provider, project or system
+Codex configuration or a credential store other than `file`. Use a
+workspace without overrides or start a separate session on the default
+login if you need those settings.
 
 A Standard Codex session starts `codex app-server` in the session's sandbox and
 attaches the Codex terminal to it with `codex --remote`. Cloudfield follows the

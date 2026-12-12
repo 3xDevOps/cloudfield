@@ -1032,7 +1032,7 @@ consequences below; with `--dry-run` it stops there and writes nothing.
 | --- | --- | --- | --- |
 | Claude Code subscription login in your home | `~/.claude/.credentials.json` | `claudeAiOauth`: `accessToken`, `refreshToken`, `expiresAt`, `refreshTokenExpiresAt`, `scopes`, `subscriptionType`, `rateLimitTier`, `clientId`; the plan, email and organisation Claude Code cached | Moves |
 | Each added Claude Code subscription login | `<data-dir>/logins/<member-id>/claude/<login-id>/credentials.json` | The same fields, the login's name, the plan from those fields' `subscriptionType`, and the email and organisation in its `identity.json` | Moves |
-| Codex | `~/.codex/auth.json` | The login Codex uses, never both: `OPENAI_API_KEY`, or `tokens` (`id_token`, `access_token`, `refresh_token`, `account_id`) and `last_refresh`; with `auth_mode` (`chatgpt` or `apikey`) | A ChatGPT sign-in moves; an API key is a copy |
+| Default Codex login | `~/.codex/auth.json` | The login Codex uses, never both: `OPENAI_API_KEY`, or `tokens` (`id_token`, `access_token`, `refresh_token`, `account_id`) and `last_refresh`; with `auth_mode` (`chatgpt` or `apikey`) | A ChatGPT sign-in moves; an API key is a copy |
 | GitHub | `~/.config/gh/hosts.yml` | The `github.com` entry's `oauth_token`, `user` and `git_protocol` | Copy |
 | Linear | `<data-dir>/linear/<member-id>.key` | The key | Copy |
 
@@ -1050,11 +1050,11 @@ with no key or token is skipped. A file that does not parse is
 left out and listed. An empty login file holds no sign-in and is skipped,
 such as the placeholder a teammate's shared account is mounted over.
 
-Left out, to sign in again on the other server: a Claude Code Console
-sign-in, in the home or as an added login; every other agent's login, since
-no list of its fields exists yet, including each agent you added with
-`cfd agent add --login`, named without reading its files; your
-assistant's sign-in. Your commit
+The export skips [named Codex logins](agents.md#named-codex-logins).
+Sign in again on the other server.
+It also skips Claude Code Console sign-ins, your assistant's sign-in and
+logins for agents outside the table. The export lists agents you added
+with `cfd agent add --login` without reading their files. Your commit
 signing key is left out too: `cfd github connect` makes a new one
 there. Never included: accounts teammates share with you, workspace secrets
 and the server's keys.
@@ -1334,6 +1334,13 @@ a plain entry. An import `cfd gui` refused because its import
 slots were busy never reached the server and has no entry.
 
 ## Agent logins
+
+A [named Codex login](agents.md#named-codex-logins) lives under
+`<data-dir>/logins/<member-id>/codex/<login-id>/`. Its `.codex/`
+directory holds `auth.json`, settings and conversation history.
+`identity.json` outside that directory records the method and a SHA-256
+digest of the ChatGPT account ID or API key. The server uses the digest
+to check the login before launch. Removing the login deletes this directory.
 
 A Claude Code login added with `cfd agent login claude --as <name>`
 ([agents.md](agents.md#several-logins)) is kept on your server, in
