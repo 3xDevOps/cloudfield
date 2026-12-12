@@ -2367,9 +2367,13 @@ too:
 ```sh
 cd ~/code/myproject
 git branch --set-upstream-to=origin/main main
-git branch -D $(git branch --format='%(refname:short)' --list 'cloudfield/run-*' 'aether/run-*')
+git branch -d $(git branch --format='%(refname:short)' --list 'cloudfield/*' 'aether/run-*')
 git remote remove aether
 ```
+
+`-d` deletes a session branch you pulled, which its `aether` upstream holds,
+and refuses a branch of your own under `cloudfield/` with commits nothing
+else holds; git names each one it kept.
 
 An interrupted `cfd sync --live` can leave `*.aether-conflict` files next
 to your originals, holding local edits from when it paused.
