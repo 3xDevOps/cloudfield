@@ -24,11 +24,21 @@ import (
 )
 
 type namedTestRuntime struct {
+	staged   atomic.Int32
 	missing  atomic.Bool
 	attempts atomic.Int32
 	attaches atomic.Int32
 	runtime.Runtime
 	runtime.ManagedExecRuntime
+}
+
+func (r *namedTestRuntime) Create(ctx context.Context, spec runtime.Spec) (runtime.ID, error) {
+	for _, m := range spec.Mounts {
+		if m.Kind == runtime.MountCodexSignIn && strings.HasPrefix(spec.Name, "login-") && m.ContainerPath == spec.Env["CODEX_HOME"] {
+			r.staged.Add(1)
+		}
+	}
+	return r.Runtime.Create(ctx, spec)
 }
 
 func (r *namedTestRuntime) Attach(ctx context.Context, id runtime.ID) (runtime.Attachment, error) {
@@ -57,7 +67,7 @@ func (r *namedTestRuntime) CheckCodexHome(_ context.Context, id runtime.ID, base
 	}
 	for _, m := range c.spec.Mounts {
 		if m.Kind == runtime.MountCodexLogin && m.HostPath == base && m.Subpath == ".codex" && m.ContainerPath == target && !m.ReadOnly && c.spec.Env["CODEX_HOME"] == target {
-			return nil
+			return memberhome.CheckCodexSetup(base)
 		}
 	}
 	return errors.New("missing selected mount")
@@ -180,7 +190,12 @@ func TestNamedCodexStandard(t *testing.T) {
 		}
 		if inherited, err := e.sched.ChildLogin(ctx, e.ws.ID, e.member.ID, e.member.ID, login.ID, "codex", domain.LaunchTUI, domain.PermissionDefault); err == nil || inherited != "" {
 			t.Fatalf("child: %v", err)
+		} else if !errors.Is(err, store.ErrConflict) || !strings.Contains(err.Error(), "refresh") || strings.Contains(err.Error(), "End the session") {
+			t.Error("child refusal should explain contention without asking the parent to end its own session")
 		}
+	}
+	if e.cfg.Runtime.(*namedTestRuntime).staged.Load() != 2 {
+		t.Error("device sign-in needs a staging mount")
 	}
 	if used, err := e.sched.LoginInUse(ctx, domain.AccountOf(e.member.ID), "codex"); err != nil || len(used) != 0 {
 		t.Fatal("default blocked by a named login")
@@ -282,7 +297,56 @@ func TestNamedCodexMissingMount(t *testing.T) {
 			if gate.attempts.Load() == checks || gate.attaches.Load() != attaches {
 				t.Fatal("reattached before checking the named login")
 			}
+			if where == "resume" {
+				checks = gate.attempts.Load()
+				if err = e.sched.WakeRun(ctx, run.ID, e.member.ID); err == nil || !strings.Contains(err.Error(), "missing selected mount") {
+					t.Errorf("missing mount on wake: %v", err)
+				}
+				cid := e.rt.byName(string(run.ID)).id
+				info, inspectErr := gate.Inspect(ctx, cid)
+				if inspectErr != nil || !info.Paused || gate.attempts.Load() == checks || gate.attaches.Load() != attaches {
+					t.Fatal("wake did not recheck and freeze before attachment")
+				}
+				gate.missing.Store(false)
+				if err = e.sched.WakeRun(ctx, run.ID, e.member.ID); err != nil {
+					t.Fatal(err)
+				}
+				waitAwake(t, e.sched, run.ID)
+				if gate.attaches.Load() <= attaches {
+					t.Fatal("retry did not reattach")
+				}
+			}
 		})
+	}
+}
+
+func TestNamedCodexResumeDenial(t *testing.T) {
+	e, _, _ := newCodexEnv(t, namedTestConfig(t))
+	namedReady(t, e)
+	ctx := t.Context()
+	login, err := namedDevice(t, e, "work", fakeCodexAuth(t, "work"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	create := func(id domain.LoginID, status domain.RunStatus) domain.RunID {
+		t.Helper()
+		r := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, AccountMemberID: e.member.ID, AccountLogin: id, Harness: "codex", Task: "test", Mode: domain.LaunchTUI, Status: status}
+		if createErr := e.db.CreateRun(ctx, r); createErr != nil {
+			t.Fatal(createErr)
+		}
+		return r.ID
+	}
+	create(login.ID, domain.RunRunning)
+	denied := errors.New("caller refused")
+	for _, id := range []domain.LoginID{login.ID, "lgn-missing000"} {
+		ended := create(id, domain.RunMerged)
+		opts := ResumeOptions{Allowed: func(*domain.Run) error { return denied }}
+		if _, err = e.sched.ResumeSession(ctx, ended, e.member.ID, opts); !errors.Is(err, denied) {
+			t.Error("did not return the caller's refusal first")
+		}
+		if got, getErr := e.db.GetRun(ctx, ended); getErr != nil || got.Status != domain.RunMerged || e.rt.byName(string(ended)) != nil {
+			t.Fatal("refused session reopened")
+		}
 	}
 }
 
@@ -477,6 +541,9 @@ func TestNamedCodexKey(t *testing.T) {
 	login, err := e.sched.SignInCodexKey(ctx, e.member.ID, "work", "", rand.Text())
 	if err != nil || login.Shared || login.Automatic || !login.ID.Added() {
 		t.Fatalf("private key login: %v", err)
+	}
+	if e.cfg.Runtime.(*namedTestRuntime).staged.Load() != 1 {
+		t.Error("key sign-in needs a staging mount")
 	}
 	_, err = e.sched.SignInCodexKey(ctx, e.member.ID, "work", "", rand.Text())
 	if len(rt.started) != 1 || len(rt.input) != 1 {

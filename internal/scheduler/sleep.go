@@ -465,7 +465,11 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, 
 			s.noteKeptSave(ctx, entry, err)
 		}
 	}()
-	if err = s.checkWakeLogin(ctx, entry); err != nil {
+	run, err := s.cfg.Store.GetRun(ctx, entry.runID)
+	if err != nil {
+		return woke{}, err
+	}
+	if err = s.checkWakeLogin(ctx, entry, run); err != nil {
 		return woke{}, err
 	}
 	s.mu.Lock()
@@ -517,7 +521,12 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, 
 	}
 	how.started = true
 	up, stop := s.untilExit(ctx, cid)
-	err = s.reattach(up, entry, how.restored)
+	if how.thawed {
+		err = s.checkMountedCodex(up, run, cid, entry.home)
+	}
+	if err == nil {
+		err = s.reattach(up, entry, how.restored)
+	}
 	s.endStartPriority(cid)
 	runtime.Step(ctx, "reattach")
 	exited := context.Cause(up)
@@ -584,11 +593,7 @@ func (s *Scheduler) recordAwake(entry *supervised) error {
 // of an account with added logins that its launcher or owner may no longer
 // use, and hands the session to the revoke path, which stops it. Caller
 // holds entry.lifecycleMu.
-func (s *Scheduler) checkWakeLogin(ctx context.Context, entry *supervised) error {
-	run, err := s.cfg.Store.GetRun(ctx, entry.runID)
-	if err != nil {
-		return err
-	}
+func (s *Scheduler) checkWakeLogin(ctx context.Context, entry *supervised, run *domain.Run) error {
 	if run.Harness == "codex" && run.AccountLogin.Added() {
 		return s.checkCodexReuse(ctx, run)
 	}

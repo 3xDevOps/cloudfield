@@ -650,11 +650,10 @@ var (
 // ResolveRunResume returns the login actor's resume of run builds its
 // sandbox on: chosen, or the login the session records when actor names
 // none. The sandbox mounts the login again, so it must still exist, and
-// when its owner keeps login rows, actor, the session's owner and the
-// member whose home it mounts each need ResolveLoginUse. A member who keeps
-// none has only the default login, which needs the share of actor and of
-// the member whose home it mounts, as the build checks. A refusal of the
-// recorded login lists the logins a resume may name in its place.
+// actor and the member whose home it mounts need access. With login rows,
+// ResolveLoginUse also checks the session's owner, except on the default
+// Codex login, whose rules stay the same when a private login is added.
+// A refusal lists any other logins a resume may name.
 func ResolveRunResume(ctx context.Context, st store.Store, actor domain.MemberID, run *domain.Run, workspaces []domain.WorkspaceID, chosen *domain.Account) (domain.Account, error) {
 	if run.Harness == "codex" && (run.AccountLogin.Added() || chosen != nil && chosen.Login.Added()) {
 		if chosen != nil {
@@ -726,7 +725,13 @@ func resumeLoginUse(ctx context.Context, st store.Store, actor domain.MemberID, 
 		}
 		return nil
 	}
-	for _, member := range []domain.MemberID{actor, run.MemberID, run.HomeMember()} {
+	members := []domain.MemberID{actor, run.MemberID, run.HomeMember()}
+	// Adding a private Codex login also creates a default row. Preserve
+	// the default session's share checks across a handoff.
+	if run.Harness == "codex" && !account.Login.Added() {
+		members = []domain.MemberID{actor, run.HomeMember()}
+	}
+	for _, member := range members {
 		if err := ResolveLoginUse(ctx, st, member, account, run.Harness, workspaces); err != nil {
 			return err
 		}

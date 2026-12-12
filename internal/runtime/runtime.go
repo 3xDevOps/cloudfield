@@ -251,6 +251,8 @@ type MountKind string
 const (
 	// MountCodexLogin requires a verified private directory on every start.
 	MountCodexLogin MountKind = "codex-login"
+	// MountCodexSignIn is a new private directory for provisioning only.
+	MountCodexSignIn MountKind = "codex-sign-in"
 	// MountScratch is space only this container uses, such as /tmp.
 	MountScratch MountKind = "scratch"
 	// MountCache is a pool of tool caches the member's containers share;
@@ -457,6 +459,7 @@ func (s Spec) Validate() error {
 			errs = append(errs, fmt.Errorf("invalid env var name %q", k))
 		}
 	}
+	codexHome := false
 	for i, m := range s.Mounts {
 		if !path.IsAbs(m.HostPath) {
 			errs = append(errs, fmt.Errorf("mount %d host path %q must be absolute", i, m.HostPath))
@@ -464,8 +467,14 @@ func (s Spec) Validate() error {
 		if !path.IsAbs(m.ContainerPath) {
 			errs = append(errs, fmt.Errorf("mount %d container path %q must be absolute", i, m.ContainerPath))
 		}
-		if m.Kind == MountCodexLogin && (m.ReadOnly || m.Subpath != ".codex" || m.ContainerPath != s.Env["CODEX_HOME"] || m.ContainerPath != path.Join(s.Env["HOME"], ".codex")) {
-			errs = append(errs, fmt.Errorf("mount %d must be a writable named Codex home", i))
+		if m.Kind == MountCodexLogin || m.Kind == MountCodexSignIn {
+			if codexHome {
+				errs = append(errs, errors.New("multiple named Codex homes"))
+			}
+			codexHome = true
+			if m.ReadOnly || m.Subpath != ".codex" || m.ContainerPath != s.Env["CODEX_HOME"] || m.ContainerPath != path.Join(s.Env["HOME"], ".codex") {
+				errs = append(errs, fmt.Errorf("mount %d must be a writable named Codex home", i))
+			}
 		}
 		if m.Subpath != "" {
 			if err := validateSubpath(m.Subpath); err != nil {

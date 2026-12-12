@@ -246,3 +246,32 @@ func TestNamedCodexConversationAndSetup(t *testing.T) {
 		t.Fatal("read a linked login")
 	}
 }
+
+func TestNamedCodexIdentityExactFields(t *testing.T) {
+	for _, tc := range []struct {
+		name, original, changed string
+	}{
+		{"key", `{"OPENAI_API_KEY":"first"}`, `{"OPENAI_API_KEY":"other","openai_api_key":"first"}`},
+		{"account", `{"tokens":{"access_token":"a","refresh_token":"b","account_id":"first"}}`, `{"tokens":{"access_token":"a","refresh_token":"b","account_id":"other","ACCOUNT_ID":"first"}}`},
+		{"tokens", `{"tokens":{"access_token":"a","refresh_token":"b","account_id":"first"}}`, `{"tokens":{"access_token":"a","refresh_token":"b","account_id":"other"},"Tokens":{"account_id":"first"}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before, err := CodexIdentity([]byte(tc.original))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if after, err := CodexIdentity([]byte(tc.changed)); err == nil && after == before {
+				t.Fatal("case variant masked a changed identity")
+			}
+		})
+	}
+	for _, data := range []string{
+		`{"auth_mode":"apikey","openai_api_key":"fabricated"}`,
+		`{"tokens":{"access_token":"a","refresh_token":"b","ACCOUNT_ID":"only"}}`,
+		`{"tokens":{"Access_Token":"a","refresh_token":"b","account_id":"only"}}`,
+	} {
+		if _, err := CodexIdentity([]byte(data)); err == nil {
+			t.Error("accepted an alias in place of a required field")
+		}
+	}
+}
