@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { useShallow } from 'zustand/react/shallow'
+import { Plus, Settings } from '@/components/icons'
 import { useConnectionProblem } from '@/components/shell/connection'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -12,16 +13,15 @@ import { useIsMobile } from '@/lib/breakpoints'
 import { useLayoutGlide } from '@/lib/flip'
 import { message } from '@/lib/format'
 import { prefersReducedMotion, useDelayed } from '@/lib/hooks'
-import { formatKeys } from '@/lib/keybindings'
 import { type Motion, play, playEntrance } from '@/lib/motion'
 import { allowed } from '@/lib/permissions'
 import type { MemoryAddResult, MemoryItem } from '@/lib/types'
 import { agentDisplayNames, useAgentList } from '@/routes/agents/use-agents'
-import { AddNoteButton, Composer } from '@/routes/memory/add-note'
+import { Composer } from '@/routes/memory/add-note'
 import { BriefRegion, BriefToggle } from '@/routes/memory/brief'
 import { FooterBand, hintKey, Line, RowHint, UndoBar } from '@/routes/memory/footer'
 import { NoteList } from '@/routes/memory/list'
-import { byteLength, capNotice, listed, noteMaxBytes, tabCounts, type Filter } from '@/routes/memory/model'
+import { capNotice, listed, tabCounts, type Filter } from '@/routes/memory/model'
 import { NoteDialog } from '@/routes/memory/note'
 import { NoteRow } from '@/routes/memory/row'
 import { ShowBar } from '@/routes/memory/toolbar'
@@ -29,7 +29,7 @@ import { useNotes } from '@/routes/memory/use-notes'
 import { useRemoval } from '@/routes/memory/use-removal'
 import { registerRoute, type RouteProps } from '@/routes/registry'
 import { useStore } from '@/store'
-import { useCapability, useSelf } from '@/store/hooks'
+import { useCapability, useHeaderPrimary, useSelf } from '@/store/hooks'
 
 const searchDelay = 250
 const noticeMs = 4000
@@ -63,10 +63,9 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
   const [typed, setTyped] = useState('')
   const [words, setWords] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
-  const [searching, setSearching] = useState(false)
   const [open, setOpen] = useState<string | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
-  const [writing, setWriting] = useState({ text: '', edited: false })
+  const [edited, setEdited] = useState(false)
   const [briefOpen, setBriefOpen] = useState(false)
   const [lookID, setLookID] = useState<string | null>(null)
   const [notice, setNotice] = useState('')
@@ -76,8 +75,9 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
 
   const listRef = useRef<HTMLDivElement>(null)
   const addRef = useRef<HTMLButtonElement>(null)
-  const searchRef = useRef<HTMLButtonElement>(null)
-  const refocus = useRef<'add' | 'search' | null>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
+  const noteRef = useRef<HTMLTextAreaElement>(null)
+  const refocusAdd = useRef(false)
   const glideKind = useRef<keyof typeof glides>('pin')
   const capture = useLayoutGlide(listRef, glides[glideKind.current])
   const glide = useCallback((kind: keyof typeof glides) => {
@@ -103,11 +103,10 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
   }, [workspaceID])
 
   useEffect(() => {
-    const target = refocus.current === 'add' ? addRef.current : refocus.current === 'search' ? searchRef.current : null
-    if (!target || (refocus.current === 'add' && draft) || (refocus.current === 'search' && searching)) return
-    refocus.current = null
-    target.focus()
-  }, [draft, searching])
+    if (draft || !refocusAdd.current) return
+    refocusAdd.current = false
+    addRef.current?.focus()
+  }, [draft])
 
   const items = useMemo(
     () => (load.kind === 'ready' ? listed(load.items).filter((item) => !removal.hidden.has(item.id)) : []),
@@ -141,6 +140,7 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
     }
     if (!before || !listRef.current) return
     if (before.key !== key) {
+      listRef.current.scrollTop = 0
       playEntrance(listRef.current, { motion: { duration: '--duration-220', easing: '--ease-enter', delay: '--duration-100' }, rise: 3 })
       return
     }
@@ -177,13 +177,13 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
 
   const remove = useCallback((item: MemoryItem) => {
     const row = listItem(item.id)
-    const next = row?.contains(document.activeElement) ? nearest(row, addRef.current) : null
+    const next = row?.contains(document.activeElement) ? nearest(row, addRef.current ?? noteRef.current) : null
     hide(item)
     next?.focus()
   }, [hide, listItem])
 
   const draftHeld = useRef(false)
-  draftHeld.current = Boolean(draft) && writing.edited
+  draftHeld.current = Boolean(draft) && edited
   // Swapping the open composer would throw away what the viewer typed.
   const keepDraft = useCallback(() => {
     if (draftHeld.current) toast('Finish or cancel the note you are writing first.')
@@ -205,7 +205,7 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
   }
 
   const closeDraft = useCallback(() => {
-    refocus.current = 'add'
+    refocusAdd.current = true
     setDraft(null)
   }, [])
 
@@ -226,10 +226,9 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
     refresh()
   }
 
-  const openSearch = () => setSearching(true)
-  const closeSearch = () => {
-    refocus.current = 'search'
-    setSearching(false)
+  const clearSearch = () => {
+    const target = searchRef.current ?? noteRef.current
+    target?.focus()
     setTyped('')
     setWords('')
   }
@@ -237,12 +236,6 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
   const look = lookID ? items.find((item) => item.id === lookID) : undefined
   const footer = (() => {
     if (removal.pending) return { key: `undo\n${removal.pending.id}`, node: <UndoBar item={removal.pending} onUndo={undo} /> }
-    if (draft) {
-      return {
-        key: 'draft',
-        node: <Line>{formatKeys('$mod+Enter')} adds · Esc cancels · <span aria-hidden>{byteLength(writing.text)} of {noteMaxBytes} bytes</span></Line>,
-      }
-    }
     if (notice) return { key: `notice\n${notice}`, node: <Line>{notice}</Line> }
     if (look) return { key: `look\n${hintKey(look)}`, node: <RowHint item={look} /> }
     if (load.kind !== 'ready' || items.length === 0) return { key: '', node: null }
@@ -253,11 +246,13 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
     return { key: text, node: <Line>{text}</Line> }
   })()
 
+  const ready = Boolean(workspaceID) && load.kind !== 'unsupported' && !notes.waiting
+  useHeaderPrimary(ready && canWrite)
   const controls = workspaceID && (
     <>
       {workspaces.length > 1 && (
         <Select value={workspaceID} onValueChange={setPicked}>
-          <SelectTrigger aria-label="Workspace" className="w-40 max-w-full">
+          <SelectTrigger aria-label="Workspace" className="w-36 max-w-full">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -265,19 +260,23 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
           </SelectContent>
         </Select>
       )}
+      {ready && hasPreferences && (
+        <Button variant="ghost" size="sm" hint="Settings → Memory" onClick={() => useStore.getState().navigate('settings', { section: 'memory' })}>
+          <Settings aria-hidden />
+          <span className="sm:max-lg:sr-only">Private preferences</span>
+        </Button>
+      )}
       {load.kind !== 'unsupported' && <BriefToggle brief={notes.brief} open={briefOpen} onToggle={() => setBriefOpen((o) => !o)} />}
     </>
   )
-
-  const ready = Boolean(workspaceID) && load.kind !== 'unsupported' && !notes.waiting
 
   return (
     <div className="flex h-full min-w-0 flex-col">
       <ViewHeader title="Memory" actions={(!mobile && controls) || undefined} />
       <div className="flex min-h-0 flex-1 flex-col pb-[var(--keyboard-inset,0px)] sm:px-6 sm:py-4">
-        <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col overflow-hidden bg-canvas sm:rounded-panel sm:border sm:border-seam">
+        <div className="mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col overflow-hidden bg-canvas sm:rounded-panel sm:border sm:border-seam">
           {mobile && controls && (
-            <div role="toolbar" aria-label="Memory actions" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-seam px-4 py-2">{controls}</div>
+            <div role="toolbar" aria-label="Memory actions" className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 border-b border-seam px-3 py-1">{controls}</div>
           )}
           {notes.waiting && (
             <Callout tone="neutral" role="status" className="m-4">{problem ?? 'Connecting'}. Team memory loads once the server connection is live.</Callout>
@@ -288,24 +287,37 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
           )}
           {ready && (
             <>
-              {hasPreferences && (
-                <p className="shrink-0 border-b border-seam px-4 py-2 text-ui-sm text-muted">
-                  Your private preferences are in{' '}
-                  <Button variant="link" size="sm" onClick={() => useStore.getState().navigate('settings', { section: 'memory' })}>Settings → Memory</Button>
-                </p>
-              )}
               <BriefRegion brief={notes.brief} open={briefOpen} onRetry={() => void notes.readBrief()} />
-              <ShowBar
-                filter={filter}
-                onFilter={setFilter}
-                counts={counts}
-                searching={searching}
-                typed={typed}
-                onTyped={setTyped}
-                onOpenSearch={openSearch}
-                onCloseSearch={closeSearch}
-                searchRef={searchRef}
-              />
+              {canWrite && draft ? (
+                <Composer
+                  key={draft.replaces?.id ?? 'new'}
+                  workspaceID={workspaceID}
+                  client={client}
+                  replaces={draft.replaces}
+                  onAdded={added}
+                  onRefresh={refresh}
+                  onCancel={closeDraft}
+                  noteRef={noteRef}
+                  onChange={setEdited}
+                />
+              ) : (
+                <ShowBar
+                  filter={filter}
+                  onFilter={setFilter}
+                  counts={words ? undefined : counts}
+                  typed={typed}
+                  onTyped={setTyped}
+                  onClear={clearSearch}
+                  searchRef={searchRef}
+                >
+                  {canWrite && (
+                    <Button ref={addRef} onClick={() => setDraft({ reopen: false })}>
+                      <Plus aria-hidden />
+                      Add note
+                    </Button>
+                  )}
+                </ShowBar>
+              )}
               <NoteList
                 load={load}
                 items={items}
@@ -313,6 +325,10 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
                 skeleton={skeleton}
                 listRef={listRef}
                 onRetry={() => void notes.readList()}
+                onReset={() => {
+                  setFilter('all')
+                  clearSearch()
+                }}
                 row={(item) => (
                   <NoteRow
                     item={item}
@@ -326,20 +342,6 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
                   />
                 )}
               />
-              {canWrite && (draft
-                ? (
-                  <Composer
-                    key={draft.replaces?.id ?? 'new'}
-                    workspaceID={workspaceID}
-                    client={client}
-                    replaces={draft.replaces}
-                    onAdded={added}
-                    onRefresh={refresh}
-                    onCancel={closeDraft}
-                    onChange={setWriting}
-                  />
-                )
-                : <AddNoteButton ref={addRef} onOpen={() => setDraft({ reopen: false })} />)}
               <FooterBand swapKey={footer.key}>{footer.node}</FooterBand>
             </>
           )}
@@ -362,7 +364,7 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
           }}
           onRemove={(item) => {
             const row = listItem(item.id)
-            if (row) afterDialog.current = nearest(row, addRef.current)
+            if (row) afterDialog.current = nearest(row, addRef.current ?? noteRef.current)
             setOpen(null)
             hide(item)
           }}

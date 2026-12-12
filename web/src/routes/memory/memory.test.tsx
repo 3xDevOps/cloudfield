@@ -20,7 +20,6 @@ function pins(count: number): MemoryItem[] {
 }
 
 function openSearch(words: string) {
-  fireEvent.click(screen.getByRole('button', { name: 'Search notes' }))
   fireEvent.change(screen.getByRole('searchbox', { name: 'Search notes' }), { target: { value: words } })
 }
 
@@ -29,14 +28,14 @@ describe('memory page', () => {
     seed()
     const client = fakeApi({ memorySearch: vi.fn(async (params: MemorySearchParams) => search(params)) })
     render(<MemoryRoute params={{}} client={client} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Settings → Memory' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Private preferences' }))
     expect(useStore.getState().route).toEqual({ name: 'settings', params: { section: 'memory' } })
     cleanup()
 
     useStore.setState({ capabilities: { gateway: 'remote', methods: ['memory.search'], ws: [] } })
     render(<MemoryRoute params={{}} client={client} />)
     await screen.findByRole('list', { name: 'Notes' })
-    expect(screen.queryByRole('button', { name: 'Settings → Memory' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Private preferences' })).toBeNull()
   })
 
   it('lists pinned notes first, then the newest, with kind, source, author, agent, one link and age', async () => {
@@ -56,6 +55,7 @@ describe('memory page', () => {
 
     const card = within(rowOf(agentNote.title))
     expect(await card.findByText(/^Gotcha · Agent note · You · Claude Code$/)).toBeDefined()
+    expect(card.getByText('Take the lease before reading the container state.')).toBeDefined()
     expect(card.getByRole('link', { name: 'PR #312 (merged)' }).getAttribute('href')).toBe(agentNote.pr_url)
     expect(card.queryByRole('button', { name: 'Fix the reattach race' })).toBeNull()
     expect(card.queryByText(/reattach\.go/)).toBeNull()
@@ -63,6 +63,14 @@ describe('memory page', () => {
 
     fireEvent.click(within(rowOf(outcome.title)).getByRole('button', { name: 'Fix the reattach race' }))
     expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_1' } })
+  })
+
+  it('previews the continuation when the stored title differs from the first line', async () => {
+    seed()
+    const item = memoryItem({ title: 'Build instructions', body: 'Build instructions  \r\nRun make dashboard.' })
+    render(<MemoryRoute params={{}} client={fakeApi({ memorySearch: vi.fn(async () => ({ items: [item] })) })} />)
+    await screen.findByRole('list', { name: 'Notes' })
+    expect(within(rowOf(item.title)).getByText('Run make dashboard.')).toBeDefined()
   })
 
   it('counts each filter from the unfiltered read, and leaves Superseded uncounted', async () => {
@@ -141,7 +149,7 @@ describe('memory page', () => {
     await waitFor(() => expect(footer()).toBe('The 100 best pinned matches.'))
   })
 
-  it('closes search on Escape, dropping the words and returning focus to Search', async () => {
+  it('clears search on Escape and keeps the field ready for the next query', async () => {
     seed()
     const memorySearch = vi.fn(async (params: MemorySearchParams) => search(params))
     render(<MemoryRoute params={{}} client={fakeApi({ memorySearch })} />)
@@ -151,10 +159,41 @@ describe('memory page', () => {
     await waitFor(() => expect(footer()).toBe('5 matches for “lease”'))
     expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['Pinned', 'Best matches'])
 
-    fireEvent.keyDown(screen.getByRole('searchbox', { name: 'Search notes' }), { key: 'Escape' })
-    expect(screen.queryByRole('searchbox')).toBeNull()
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Search notes' })))
+    const field = screen.getByRole<HTMLInputElement>('searchbox', { name: 'Search notes' })
+    fireEvent.keyDown(field, { key: 'Escape' })
+    expect(field.value).toBe('')
+    expect(document.activeElement).toBe(field)
     await waitFor(() => expect(memorySearch).toHaveBeenLastCalledWith({ workspace_id: workspace.id, limit: 100 }))
+  })
+
+  it('keeps the query when switching filters and recovers from an empty search in one step', async () => {
+    seed()
+    const memorySearch = vi.fn(async (params: MemorySearchParams) => params.words && params.source === 'agent' ? { items: [] } : search(params))
+    render(<MemoryRoute params={{}} client={fakeApi({ memorySearch })} />)
+    await screen.findByRole('list', { name: 'Notes' })
+    openSearch('lease')
+    await waitFor(() => expect(footer()).toBe('5 matches for “lease”'))
+    expect(screen.getByRole('radio', { name: 'All' })).toBeDefined()
+    showFilter('Agent notes')
+    fireEvent.click(await screen.findByRole('button', { name: 'Reset filters' }))
+    expect(memorySearch).toHaveBeenCalledWith({ workspace_id: workspace.id, limit: 100, words: 'lease', source: 'agent' })
+    expect(document.activeElement).toBe(screen.getByRole('searchbox'))
+    await waitFor(() => expect(footer()).toBe('5 notes · 2 pinned'))
+  })
+
+  it('returns focus to the draft when resetting an empty list during composition', async () => {
+    seed()
+    const memorySearch = vi.fn(async (params: MemorySearchParams) => params.source ? { items: [] } : search(params))
+    render(<MemoryRoute params={{}} client={fakeApi({ memorySearch })} />)
+    await screen.findByRole('list', { name: 'Notes' })
+    showFilter('Agent notes')
+    const reset = await screen.findByRole('button', { name: 'Reset filters' })
+    fireEvent.click(screen.getByRole('button', { name: 'Add note' }))
+    const note = screen.getByRole('textbox', { name: 'Note' })
+    reset.focus()
+    fireEvent.click(reset)
+    await screen.findByRole('list', { name: 'Notes' })
+    expect(document.activeElement).toBe(note)
   })
 
   it('lists fewer than 100 pins with counts instead of a notice', async () => {
@@ -298,6 +337,7 @@ describe('memory page', () => {
     expect(toolbar.closest('header')).toBeNull()
     expect(within(toolbar).getByRole('combobox', { name: 'Workspace' })).toBeDefined()
     expect(await within(toolbar).findByRole('button', { name: /^Brief/ })).toBeDefined()
+    expect(useStore.getState().headerPrimaries).toBe(1)
   })
 
   it('offers no writes to a viewer', async () => {
