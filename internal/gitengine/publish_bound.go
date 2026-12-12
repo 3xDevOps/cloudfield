@@ -200,8 +200,8 @@ func PublishRefusals(err error) []domain.PublishRefusal {
 }
 
 // FinalFailure is the failed commit or publish of one repository of a
-// session, other than a refusal, or its checkout kept as its commits are
-// not published: its Key and Branch, the Outcome (commit-failed,
+// session, other than a refusal, or its checkout kept as it holds work its
+// branch lacks: its Key and Branch, the Outcome (commit-failed,
 // publish-failed or checkout-kept) and, for a publish, the Head it was to
 // publish, with the error.
 type FinalFailure struct {

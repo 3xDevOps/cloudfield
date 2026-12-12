@@ -167,7 +167,7 @@ func TestVMCleanupKeepsAnUnpublishedCommit(t *testing.T) {
 	}
 	p.host.StopDiffWatch(testRun)
 	p.down.Store(true)
-	if err = p.host.RemoveRunCheckout(ctx, testRun); err == nil || !strings.Contains(err.Error(), "not published") {
+	if err = p.host.RemoveRunCheckout(ctx, testRun); !errors.Is(err, gitengine.ErrCheckoutKept) || !strings.Contains(err.Error(), "over 20000 bytes") {
 		t.Fatalf("RemoveRunCheckout = %v, want the checkout kept for its refused commit", err)
 	}
 	runGit(t, p.repo, "config", "receive.maxInputSize", "10m")
@@ -218,7 +218,7 @@ func TestAStoppedVMKeepsAndPublishesTheAgentsRefusedCommit(t *testing.T) {
 		t.Fatalf("PublishRunBranch = %v, want a refusal at the bound", err)
 	}
 	p.down.Store(true)
-	if err := p.host.RemoveRunCheckout(ctx, testRun); err == nil || !strings.Contains(err.Error(), "not published") {
+	if err := p.host.RemoveRunCheckout(ctx, testRun); !errors.Is(err, gitengine.ErrCheckoutKept) || !strings.Contains(err.Error(), "over 20000 bytes") {
 		t.Fatalf("RemoveRunCheckout = %v, want the checkout kept for the refused commit", err)
 	}
 	runGit(t, p.repo, "config", "receive.maxInputSize", "10m")
@@ -425,14 +425,14 @@ func TestAStoppedVMsCleanupLeavesAMembersBranchAndKeepsTheDisk(t *testing.T) {
 	runGit(t, work, "push", "--quiet", "origin", p.branch)
 	p.down.Store(true)
 	runGit(t, p.repo, "config", "receive.maxInputSize", "10m")
-	if err := p.host.RemoveRunCheckout(ctx, testRun); err == nil || !strings.Contains(err.Error(), "not published") {
+	if err := p.host.RemoveRunCheckout(ctx, testRun); !errors.Is(err, gitengine.ErrCheckoutKept) || !strings.Contains(err.Error(), "which does not hold its HEAD") {
 		t.Fatalf("RemoveRunCheckout beside a member's push = %v, want the disk kept", err)
 	}
 	if got := runGitQuiet(p.repo, "rev-parse", "refs/heads/"+p.branch); got != member {
 		t.Fatalf("%s = %s after cleanup, want the member's %s", p.branch, got, member)
 	}
 	runGit(t, p.repo, "update-ref", "-d", "refs/heads/"+p.branch)
-	if err := p.host.RemoveRunCheckout(ctx, testRun); err == nil || !strings.Contains(err.Error(), "not published") {
+	if err := p.host.RemoveRunCheckout(ctx, testRun); !errors.Is(err, gitengine.ErrCheckoutKept) || !strings.Contains(err.Error(), "is gone and no other ref holds its HEAD") {
 		t.Fatalf("RemoveRunCheckout after a member deleted the branch = %v, want the disk kept", err)
 	}
 	if got := runGitQuiet(p.repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+p.branch); got != "" {
@@ -459,7 +459,7 @@ func TestAStoppedVMsCleanupKeepsTheDiskWhenItsStoreCannotBeRead(t *testing.T) {
 	if err = os.WriteFile(config, append(good, "[broken\n"...), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err = p.host.RemoveRunCheckout(ctx, testRun); err == nil || !strings.Contains(err.Error(), "not published") {
+	if err = p.host.RemoveRunCheckout(ctx, testRun); !errors.Is(err, gitengine.ErrCheckoutKept) || !strings.Contains(err.Error(), "bad config line") {
 		t.Fatalf("RemoveRunCheckout = %v, want the disk kept: what the VM staged could not be read", err)
 	}
 }
@@ -527,7 +527,7 @@ func TestAStoppedVMKeepsItsDiskWhileItsHeadNeverReachedTheServer(t *testing.T) {
 		t.Fatal("PublishRunBranch with a failing copy = nil, want its error")
 	}
 	p.down.Store(true)
-	if err := p.host.RemoveRunCheckout(ctx, testRun); err == nil || !strings.Contains(err.Error(), "not published") {
+	if err := p.host.RemoveRunCheckout(ctx, testRun); !errors.Is(err, gitengine.ErrCheckoutKept) || !strings.Contains(err.Error(), "which was never copied to the server") {
 		t.Fatalf("RemoveRunCheckout = %v, want the disk kept for a HEAD that never reached the server", err)
 	}
 }
@@ -674,7 +674,7 @@ func TestAStoppedVMKeepsItsDiskWhileItsCommitWasRefused(t *testing.T) {
 		t.Fatalf("CommitAll = %v, want a refusal at the bound", err)
 	}
 	p.down.Store(true)
-	if err := p.host.RemoveRunCheckout(ctx, testRun); err == nil || !strings.Contains(err.Error(), "not published") {
+	if err := p.host.RemoveRunCheckout(ctx, testRun); !errors.Is(err, gitengine.ErrCheckoutKept) || !strings.Contains(err.Error(), "the server's commit of its changes failed") {
 		t.Fatalf("RemoveRunCheckout = %v, want the disk kept for the refused commit", err)
 	}
 	p.down.Store(false)
