@@ -25,6 +25,8 @@ function facts(agent: AgentInfo): string {
   return `Installed · ${login}`
 }
 
+export const agentAction = 'bg-accent text-on-accent hover:not-aria-disabled:bg-(--accent-text) hover:not-aria-disabled:text-on-accent hover:not-aria-disabled:shadow-button-hover'
+
 export function AgentList({
   agents,
   label: listLabel = 'Agents',
@@ -38,7 +40,7 @@ export function AgentList({
   mode,
   summary,
   selected,
-  addedRefused,
+  warning,
   below,
   logins,
   returnFocusTo,
@@ -58,7 +60,7 @@ export function AgentList({
   mode?: (agent: AgentInfo) => ReactNode
   summary?: (agent: AgentInfo) => ReactNode
   selected?: string
-  addedRefused?: boolean
+  warning?: (agent: AgentInfo) => string | undefined
   below?: (agent: AgentInfo) => ReactNode
   /** The agent's logins, where it keeps added ones. */
   logins?: (agent: AgentInfo) => AgentLogin[] | undefined
@@ -88,7 +90,7 @@ export function AgentList({
         const problem = installed && agent.login_problem
         const recover = runnable && signIn && problem
         const action = runnable ? 'Run' : signIn ? signInWords : installed ? 'Log in' : 'Set up'
-        const accent = settings && (runnable || (signIn && !problem))
+        const accent = settings && installed && (runnable || signIn)
         const button = (runnable || signIn || setup) && (
           <Button
             size={settings ? 'md' : 'sm'}
@@ -96,9 +98,7 @@ export function AgentList({
             className={settings ? cn(
               'h-11 min-w-21 coarse:min-h-11',
               installed ? 'gap-2 px-3.5 font-semibold @min-[27rem]/list:h-8.5 @min-[27rem]/list:min-w-20' : 'sm:h-8',
-              accent && (runnable
-                ? 'bg-selection text-accent hover:not-aria-disabled:bg-accent hover:not-aria-disabled:text-on-accent'
-                : 'bg-accent text-on-accent hover:not-aria-disabled:bg-(--accent-text) hover:not-aria-disabled:text-on-accent'),
+              accent && agentAction,
             ) : undefined}
             data-agent-action={agent.name}
             aria-label={!runnable && signIn ? `${signInWords} to ${name}` : `${action} ${name}`}
@@ -161,11 +161,12 @@ export function AgentList({
             </li>
           )
         }
-        const needsLogin = !available || !!problem || !!(shown && addedRefused && !ready(agent))
+        const issue = warning?.(agent)
+        const needsLogin = !available || !!problem || !!issue
         const StateIcon = needsLogin ? CircleAlert : CircleCheck
         const status = problem
           ? shown && shown.length > 1 ? `default login ${signedOutState(agent).toLowerCase()}` : signedOutState(agent)
-          : needsLogin ? 'No login found' : agent.login_found === undefined ? 'Installed' : 'Ready'
+          : !available ? 'No login found' : issue ?? (agent.login_found === undefined ? 'Installed' : onRun ? 'Ready' : 'Login found')
         return (
           <li key={agent.name} className={cn(
             'grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 border-t border-seam py-3.5 @max-[19rem]/list:grid-cols-1',
@@ -188,7 +189,7 @@ export function AgentList({
               {more}
             </div>
             <div className="col-span-full flex min-w-0 flex-col gap-2 empty:hidden @min-[27rem]/list:pl-14">
-              {problem && <span className="font-code text-ui-sm wrap-anywhere text-muted">{problem}</span>}
+              {problem && problem.toLowerCase() !== status.toLowerCase() && <span className="font-code text-ui-sm wrap-anywhere text-muted">{problem}</span>}
               {summary?.(agent)}
             </div>
             <div className="col-span-full flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 @min-[27rem]/list:contents">
@@ -202,7 +203,7 @@ export function AgentList({
               )}
               <div className="col-span-full contents min-w-0 flex-wrap items-center gap-x-4 gap-y-1 empty:hidden @min-[27rem]/list:mt-0.5 @min-[27rem]/list:flex @min-[27rem]/list:pl-14">
                 {recover && (
-                  <Button variant={agent.name === primary ? 'primary' : 'secondary'} className="h-11 coarse:min-h-11 @min-[27rem]/list:h-8.5" aria-label={`Sign in again to ${name}`} onClick={() => signIn(agent)}>Sign in again</Button>
+                  <Button variant="secondary" className="h-11 coarse:min-h-11 @min-[27rem]/list:h-8.5" aria-label={`Sign in again to ${name}`} onClick={() => signIn(agent)}>Sign in again</Button>
                 )}
                 {settings(agent, !!runnable)}
               </div>

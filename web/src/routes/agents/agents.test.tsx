@@ -513,6 +513,8 @@ describe('Claude Code logins', () => {
     await flush()
     expect(claudeRow().textContent).toContain('Tries default first')
     expect(claudeRow().textContent).toContain('work · At its limit (5 hours)')
+    expect(within(claudeRow()).getByText('Needs attention')).toBeDefined()
+    expect(within(claudeRow()).queryByText('Ready')).toBeNull()
     expect(screen.getByRole('meter', { name: 'Claude Code 5 hours left', value: { now: 58 } })).toBeDefined()
     manageLogins()
     expect(screen.getByRole('meter', { name: 'Login default 5 hours left', value: { now: 58 } })).toBeDefined()
@@ -582,8 +584,8 @@ describe('Claude Code logins', () => {
     await flush()
     expect(claudeRow().textContent).toContain('default login signed out')
     expect(claudeRow().textContent).toContain('2 logins')
-    expect(within(claudeRow()).getByRole('button', { name: 'Run Claude Code' }).className).not.toContain('bg-action')
-    expect(within(claudeRow()).getByRole('button', { name: 'Sign in again to Claude Code' }).className).toContain('bg-action')
+    expect(within(claudeRow()).getByRole('button', { name: 'Run Claude Code' }).className).toContain('bg-accent')
+    expect(within(claudeRow()).getByRole('button', { name: 'Sign in again to Claude Code' }).className).not.toContain('bg-accent')
 
     act(() => useStore.setState({ capabilities: { gateway: 'local', methods: ['*'], ws: ['events'] } }))
     expect(screen.queryByRole('button', { name: agentLabels.addLogin })).toBeNull()
@@ -699,7 +701,7 @@ describe('Claude Code logins', () => {
     expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'again' })
     expect(within(codex!).getByRole('button', { name: 'Sign in to Codex' }).className).toContain('bg-accent')
     expect(within(codex!).getByText(agentLabels.codexLogin)).toBeDefined()
-    // One filled button on screen: the phone tab bar's New draws unfilled.
+    // The phone tab bar's New yields to sign-in prompts.
     expect(useStore.getState().headerPrimaries).toBe(1)
     fireEvent.click(within(codex!).getByRole('button', { name: 'Sign in to Codex' }))
     expect(useSignInDialog.getState().target).toEqual({ agent: 'codex', mode: 'first' })

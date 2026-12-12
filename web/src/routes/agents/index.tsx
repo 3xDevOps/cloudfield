@@ -3,7 +3,7 @@ import { AddAgent } from '@/components/agents/add-agent'
 import { firstAutomaticLogin, LoginList, loginAgent, useAgentLogins, useLoginEdits } from '@/components/agents/agent-logins'
 import { defaultMode, enhancedSupported, label } from '@/components/agents/agent-copy'
 import { AgentExtras } from '@/components/agents/agent-extras'
-import { usable } from '@/components/agents/agent-list'
+import { agentAction, usable } from '@/components/agents/agent-list'
 import { useLoginUsage } from '@/components/agents/agent-usage'
 import { RemainingMeters } from '@/components/agents/remaining-meters'
 import { savedCodexKind } from '@/components/agents/codex-login'
@@ -147,13 +147,10 @@ function AgentsPage({ client }: { client: Api }) {
   const cli = useCommandName()
   const canInstall = caps.hasMethod('agent.install') || canSignIn
   const installed = agents?.filter((agent) => agent.installed === true)
-  const needsLogin = installed?.find((agent) => agent.login_command && agent.login_found === false)
-    ?? installed?.find((agent) => agent.login_command && agent.login_problem)
-  const primary = installed?.length
-    ? canSignIn && !signIn ? needsLogin?.name : undefined
-    : canInstall ? agents?.[0]?.name : undefined
-  // The phone tab bar's New stays unfilled while this page shows its own filled button.
-  useHeaderPrimary(!screen && (primary !== undefined || (!!signIn && loginsServer && !!claude)))
+  const primary = !installed?.length && canInstall ? agents?.[0]?.name : undefined
+  // The phone tab bar yields to setup and sign-in prompts.
+  const prompt = canSignIn && installed?.some((agent) => agent.login_command && (agent.login_found === false || agent.login_problem))
+  useHeaderPrimary(!screen && (primary !== undefined || !!prompt || (!!signIn && loginsServer && !!claude)))
   const loading = useDelayed(agents === null && error === null)
   const settingUp = agents?.find((agent) => agent.name === screen)
   const close = () => {
@@ -191,11 +188,17 @@ function AgentsPage({ client }: { client: Api }) {
   const automaticOff = loginList && !loginList.some((login) => login.automatic)
   const needsSignIn = (agent: AgentInfo) => !usable(agent, agent === claude && !logins.addedRefused ? logins.logins : null)
   const issues = installed?.filter((agent) => needsSignIn(agent) || agent.login_problem || (agent === codex && codexLimit)
-    || (agent === claude && (limits.length || logins.error || automaticOff || loginList && loginList.some((login) => login.problem)))) ?? []
+    || (agent === claude && (limits.length || logins.error || logins.addedRefused || automaticOff || loginList && loginList.some((login) => login.problem)))) ?? []
   const need = issues.every(needsSignIn) ? 'sign-in' : 'attention'
+  const readyCount = (installed?.length ?? 0) - issues.length
+  const readyText = readyCount && caps.hasMethod('run.launch') ? `${readyCount} ready to run` : ''
   const headline = signIn ? 'Sign-in in progress' : issues.length
-    ? `${issues.length} ${issues.length === 1 ? 'needs' : 'need'} ${need}`
-    : !caps.hasMethod('run.launch') ? 'Installed' : `${installed?.length} ready to run`
+    ? [readyText, `${issues.length} ${issues.length === 1 ? 'needs' : 'need'} ${need}`].filter(Boolean).join(' · ')
+    : readyText || 'Installed'
+  const warning = (agent: AgentInfo) => {
+    if (agent === claude && signIn) return 'Sign-in in progress'
+    if (issues.includes(agent)) return 'Needs attention'
+  }
   useEffect(() => {
     if (inspecting) {
       if (scroll.current) scroll.current.scrollTop = 0
@@ -285,7 +288,7 @@ function AgentsPage({ client }: { client: Api }) {
       </Button>}
       mode={<DefaultMode agent={detail} />}
       launch={caps.hasMethod('run.launch') && usable(detail, loginList) && (
-        <Button variant="ghost" className="h-11 min-w-21 bg-selection text-accent" aria-label={`Run ${label(detail)}`} onClick={() => run(detail)}><Play />Run</Button>
+        <Button variant="ghost" className={cn('h-11 min-w-21 font-semibold', agentAction)} aria-label={`Run ${label(detail)}`} onClick={() => run(detail)}><Play />Run</Button>
       )}
       logins={loginList}
       readError={notices}
@@ -400,7 +403,7 @@ function AgentsPage({ client }: { client: Api }) {
                   headline={headline}
                   settingsPanel={settingsPanel}
                   summary={summary}
-                  addedRefused={!!logins.addedRefused}
+                  warning={warning}
                   selected={detail ? loginAgent : undefined}
                   detail={inspector}
                   mode={(agent) => <DefaultMode agent={agent} />}

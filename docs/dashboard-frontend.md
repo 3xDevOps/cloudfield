@@ -8759,9 +8759,11 @@ After installation, **Done** waits for the refreshed list before focusing
 the installed agent's action.
 
 Installed rows pair a coloured `AgentGlyph` with "Ready", "No login found"
-or "Installed" when the agent reports no login status. "Signed out" and
-"Sign-in refused" keep `login_problem` verbatim below. The Codex row
-explains that only the default login can be managed here.
+or "Installed" when the agent reports no login status. Gateways without
+launch access show "Login found" in place of "Ready". A usage limit or
+login warning marks the row that needs attention. "Signed out" and
+"Sign-in refused" keep `login_problem` below unless it repeats the status.
+The Codex row explains that only the default login can be managed here.
 Onboarding and Settings keep the installation status and supported modes
 on each row.
 

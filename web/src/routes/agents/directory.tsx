@@ -18,7 +18,7 @@ export function Directory({ agents, headline, attention, detail, settingsPanel, 
   const title = first ? 'Available agents' : 'More agents'
   const State = attention ? CircleAlert : CircleCheck
   const catalog = more.length > 0 && (
-    <section className={cn('px-5 py-6 sm:p-8', !first && 'bg-chrome')}>
+    <section className={cn('px-5 py-6 sm:p-8', !first && 'bg-chrome sm:px-6')}>
       <h2 ref={gallery} tabIndex={-1} className={cn(focusRing, 'mb-4 flex scroll-mt-5 items-center gap-2 text-[length:calc(var(--title-size)+4px)] font-semibold')}>
         {title} <span className="text-(length:--title-size) font-normal text-muted">{more.length}</span>
       </h2>
@@ -30,7 +30,7 @@ export function Directory({ agents, headline, attention, detail, settingsPanel, 
   )
   return (
     <div className={cn('mx-auto min-h-full w-full max-w-3xl', split && 'max-w-7xl @min-[900px]/agents:grid',
-      detail ? '@min-[900px]/agents:h-full @min-[900px]/agents:grid-cols-2' : '@min-[900px]/agents:grid-cols-[minmax(0,1fr)_minmax(21rem,42.5%)]')}>
+      detail ? '@min-[900px]/agents:h-full @min-[900px]/agents:grid-cols-2' : '@min-[900px]/agents:grid-cols-[minmax(0,1fr)_minmax(21rem,38%)]')}>
       <div className={cn('min-w-0 pb-6', detail && 'hidden @min-[900px]/agents:block @min-[900px]/agents:overflow-y-auto')}>
         {first && catalog}
         <div className={cn('px-5 sm:px-8', detail && 'sm:px-6')}>
@@ -42,7 +42,7 @@ export function Directory({ agents, headline, attention, detail, settingsPanel, 
                 </span>
                 <div className={cn('flex min-w-0 flex-wrap items-baseline gap-x-4', attention && 'flex-col')}>
                   <h2 className={cn('text-(length:--title-size) font-semibold @min-[900px]/agents:text-[length:calc(var(--title-size)+4px)]', attention && 'text-[length:calc(var(--title-size)+4px)] @min-[900px]/agents:text-stat')}>{headline}</h2>
-                  <span className="text-ui-sm text-muted @min-[900px]/agents:text-ui">Available in all workspaces</span>
+                  {!attention && <span className="text-ui-sm text-muted @min-[900px]/agents:text-ui">Available in all workspaces</span>}
                 </div>
                 {more.length > 0 && !detail && (
                   <Button variant="link" className="ml-auto min-h-11 text-ui-sm @min-[900px]/agents:hidden" aria-label={`More agents (${more.length})`}
