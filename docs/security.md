@@ -674,8 +674,8 @@ another hard link, is not a JSON object, or is over 64 MiB refuses the launch
 with the read error.
 
 What the session changes in its copy lasts until its container is recreated: a
-move to another account and a resume in a new sandbox recreate it, while
-resuming a closed session in its kept sandbox keeps it. Claude Code writes backups of the copy, which name your account once it
+move to another account and a resume of an ended session recreate it.
+Claude Code writes backups of the copy, which name your account once it
 has fetched your profile, to their `~/.claude/backups/`, and the `cp -f`
 restore command it prints for a damaged config can point at one of them.
 
@@ -767,7 +767,7 @@ and reads them through paths that refuse a symlink
 ([privacy.md](privacy.md#agent-logins)); it does not set the modes of files
 Claude Code writes there. A login's tokens are bearer secrets. They exist
 there, in the sign-in's container while it runs, and in the container of every
-session on the login, a closed session's kept container included. The server
+session on the login, until a session's end removes it. The server
 reads a login to learn its usage, its kind and whether it is signed out; no RPC
 returns its content but a [sign-ins export](privacy.md#sign-ins) you make,
 encrypted. `agent.login.list` gives an added login's signed-out
@@ -851,16 +851,16 @@ What they do not stop:
   mounted, and its refreshes go there, not to the new sign-in. The old
   Anthropic profile directory is moved to
   `<data-dir>/logins/<member-id>/claude/<login-id>.replaced/` and removed
-  once no session or kept container is on the login: at the server's next
+  once no session is on the login: at the server's next
   start, when the login is signed in again or removed, or when another
-  sign-in adds a login. A session started afterwards mounts the new files;
-  a closed session reopened while still paused resumes with the old ones.
+  sign-in adds a login. A session started or resumed afterwards mounts the
+  new files.
   A session VM's file service resolves the login's files by path, so on a
   server that runs sessions as VMs the sign-in is moved whole to
   `<login-id>.gen-<sign-in-id>/` beside the login, and
-  `<login-id>.current` names it; running, sleeping and kept VMs keep
+  `<login-id>.current` names it; running and sleeping VMs keep
   serving the directory they booted with, which is removed at the same
-  points once no session or kept VM is on the login. Once a login has
+  points once no session is on the login. Once a login has
   `<login-id>.current`, every later sign-in again moves the new one in the
   same way, whatever runtime the server runs then, so a VM that outlived a
   switch to containers keeps its files. The
@@ -1329,7 +1329,8 @@ a shell, file transfer and port forwarding inside a session's sandbox.
   64 forwards.
 - Processes you start stop when the session ends. For a paused session the stop
   waits for resume, and a server restart in between forgets it, leaving them
-  running. Only **Free sandbox…** on a finished session is certain to end them.
+  running. Ending the session is certain to end them: its end removes the
+  sandbox.
 - Your `ssh` must be OpenSSH 9.6 or a build patched for CVE-2023-51385. Older
   clients can run a command on your computer when they open a crafted
   `*.aether` or `*.cloudfield` host name, for example from a git submodule URL.

@@ -410,13 +410,13 @@ The connector has these tools and no others:
 | `aether_watches` | Your [watches](watches.md), each with its state, conditions and last notice; with `watch_id`, one watch with its 10 newest notices and where each was delivered | `read` |
 | `aether_launch_session` | Start a session, from a task or a saved [template](teams.md#task-templates-and-schedules), on any account you may use, with a fallback policy and extra repositories | `write` |
 | `aether_message_session`, `aether_answer` | Message a session; answer an agent's or a teammate's question, or, where the workspace's questions setting is on, a session's question to its owner (`ask` items; `control` for a `blocking` one, never an `in_person` one: [Where a person sees a question](coordination.md#where-a-person-sees-a-question)) | `write` |
-| `aether_pause_session`, `aether_resume_session`, `aether_mark_reviewed` | Freeze an awake live session, which keeps its memory, or resume it, which also reopens an ended session in its kept sandbox or a new one on its branch; accept a reported success, which closes the session, put it off, or say the work is not finished | `write` |
+| `aether_pause_session`, `aether_resume_session`, `aether_mark_reviewed` | Freeze an awake live session, which keeps its memory, or resume it, which also reopens an ended session in a new sandbox on its branch; accept a reported success, which closes the session, put it off, or say the work is not finished | `write` |
 | `aether_session_lifecycle` | Relaunch an ended session, as `aether_resume_session` does, protect or unprotect it, archive or restore it | `write` |
 | `aether_memory_add`, `aether_memory_pin` | Add a team memory note; pin or unpin one | `write` |
 | `aether_ask_assistant`, `aether_decide_assistant_card` | Send a prompt to your [assistant](assistant.md) and read its reply; approve or decline a card its turn raised ([Ask your assistant](#ask-your-assistant)) | `write` |
 | `aether_watch`, `aether_unwatch` | Watch a session (`run_id`) or pull request (`pr`: `owner/name#7` or its GitHub URL) for `conditions`, optionally relaying each notice into up to 4 sessions (`relay_to`), or with `watch_id` change its conditions, `relay_to` or `expires_at`, or pause or resume it; delete a watch and its notices | `write` |
 | `aether_decide_approval` | Allow or deny a permission request, once, or with `always` allow it and the session's later ones | `control` |
-| `aether_stop_session` | End a session. Without `outcome` it is killed, and without `acknowledge` that is refused with what a kill loses: a live session normally ends abandoned and loses its sandbox, and resuming it builds a new one on its branch. With `outcome` it is closed as merged or abandoned; a live Standard or Enhanced session can then keep its sandbox, for a time | `control` |
+| `aether_stop_session` | End a session: its work is committed to its branch and its sandbox removed, and resuming it builds a new one on its branch. Without `outcome` it is killed, a live session normally ending abandoned, and without `acknowledge` that is refused with what a kill loses. With `outcome` it is closed as merged or abandoned | `control` |
 | `aether_switch_session_mode` | Switch a live session to Standard or Enhanced, discarding the turn in progress | `control` |
 | `aether_handoff_session` | Give a session to a teammate, who then owns and controls it | `control` |
 | `aether_pr_create`, `aether_pr_merge` | Open a pull request from a session's pushed branch; merge it on GitHub | `control` |
@@ -891,25 +891,18 @@ Two tools take a session out of work, in three ways that are not alike:
   does not apply to a Background session, which stays frozen, holding its
   memory; a pause does not keep the server from finishing one that has
   already reported its outcome.
-- `aether_stop_session` with `outcome` closes a session as merged or abandoned
-  and lists it as finished. A live Standard or Enhanced session normally keeps
-  its sandbox, so that `aether_resume_session` reopens it there; the
-  server's settings and a full disk can remove it sooner, and a resume then
-  builds a new sandbox on its branch. A Background
-  session keeps none, and closing a session that had already ended gives it
-  no new sandbox and no more time. This is the nearest thing to parking: the
-  close normally stops a session in a VM, and one launched as Enhanced, which
-  frees its memory. A session in a container that was launched as Standard
-  stays frozen with its memory.
-- `aether_stop_session` without `outcome` kills a session. A live one normally
-  ends as abandoned. Its sandbox is removed, also one a finished session had
-  kept, unless the server could not save the session's final state, and a
-  resume builds a new sandbox on its branch. The tool answers once the server has taken the kill,
-  so the state it returns can still be the old one. This is never a way to
-  park a session, and the tool refuses it without `acknowledge: true`.
+- `aether_stop_session` ends a session: its work is committed to its branch
+  and its sandbox removed, with the files git ignores and the processes in
+  it, and `aether_resume_session` reopens it in a new sandbox on the branch.
+  With `outcome` it closes the session as merged or abandoned and lists it as
+  finished. Without `outcome` it kills the session, and a live one normally
+  ends as abandoned; the tool refuses that without `acknowledge: true`.
+  Neither is a way to park a session. The tool answers once the server has
+  taken the end, so the state it returns can still be the old one, or the
+  session ending.
 
 [What stays after a session ends](failure-handling.md#what-stays-after-a-session-ends)
-has what a close and a kill keep, and for how long.
+has what a close and a kill keep.
 
 `aether_mark_reviewed` completes only a session whose agent reported success and
 awaits your review; to end any other session, use `aether_stop_session` under
@@ -920,43 +913,15 @@ subsessions: one with warnings fails with `closing session <id> has warnings
 for a stop without `outcome`, until the call repeats with
 `acknowledge: true`, so the assistant shows you what each stop or close
 affects first. A stop without `outcome` and without `acknowledge` is refused
-whether or not the session has warnings: `killing session <id> ends it for
-good: ...` says what a kill loses and names the close and the pause.
+whether or not the session has warnings: `killing session <id> ends it
+abandoned: ...` says what a kill loses and names the pause.
 `acknowledge` is the caller's word that it showed them; the server keeps no
 record of a refusal and does not tie `acknowledge` to the warnings it
 returned, so a first call with `acknowledge: true` kills or closes at once.
-The exception is a close of a session whose own `cleanup_pending` warning
-carries a `boot_error`, which says what closing over it loses, such as work
-Cloudfield could not capture; only a person chooses that. Unless the close
-only relabels a closed session as another outcome, which loses nothing, it
-is refused with or without `acknowledge`, as `closing session <id> over its
-boot error gives up what that error says is lost, ...`, with the warnings
-and the boot error in full under `untrusted.warnings`, and names the two
-ways a person who may close the session, such as its owner or an admin,
-closes it: **Close session…** in the dashboard, or `cloudfield close <id>
---outcome <outcome> --force`
-([failure-handling.md](failure-handling.md#close-a-session-whose-vm-cannot-boot)).
-`run.close` writes the outcome before it boots the stopped VM to commit
-its work. When that boot fails, `aether_stop_session` reads
-`run.close_check` and `run.get` again and, if the session is now stored
-as the outcome and holds that `boot_error`, answers `session <id> was
-closed as <outcome>, but booting its stopped VM to commit its work
-failed. ...`, with the same two ways
-and the boot error in full, and no close warnings. Otherwise it returns
-the server's error as it is: before Cloudfield has stopped the VM and
-stored the error, for a session whose removal is pending or that has no
-sandbox owner, whose error is no `boot_error`, for a relabel, and when
-either read fails. `aether_stop_session` reads
-`run.close_check` before an acknowledged close too, and `run.get` when a
-`boot_error` is there; when the
-warnings cannot be read, the close goes ahead as a plain one, which never
-gives a capture up. When the warnings cannot be read, a call
+When the warnings cannot be read, a call
 without `acknowledge` fails with that error and ends nothing; a stop without
 `outcome` then still says what a kill loses, unless the session is missing,
-not yours to see, or the call is malformed. A close of a sleeping session
-answers with `run.close`'s own error when the server cannot end it in time,
-such as `... Cloudfield has been waking the VM since <time> to end it, and
-gives up by <time>`. The warnings sit under
+not yours to see, or the call is malformed. The warnings sit under
 `untrusted` because they quote session titles agents wrote. The dashboard
 assistant's close card lists the same warnings
 ([failure-handling.md](failure-handling.md#before-a-close)). A message to your own session that no one

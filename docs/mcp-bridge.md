@@ -271,8 +271,8 @@ records the staged digest and coordination directory in the session sidecar befo
 creating the container, and recovery rebuilds the listener from surviving
 sidecars.
 
-Active sessions and retained terminal TUI sessions keep their socket, unread mailbox,
-and MCP assets through a server restart. When the container is destroyed,
+Active sessions, and ended ones whose end has not removed the sandbox yet,
+keep their socket, unread mailbox, and MCP assets through a server restart. When the container is destroyed,
 Cloudfield releases the coordination directory and mailbox after required
 evidence capture.
 The coordination disable setting remains effective. When it is off, no session
@@ -299,7 +299,7 @@ with `mine` filters to the socket's member.
 | --- | --- |
 | Read | `aether_list_sessions`, `aether_get_session`, `aether_session_history`, `aether_needs_attention`, `aether_activity_summary`, `aether_session_changes`, `aether_pr_status`, `aether_overlaps`, `aether_memory_search`, `aether_watches`, `aether_list_workspaces`, `aether_get_workspace`, `aether_launch_options`, `aether_changes`, `aether_usage`, `aether_environment_status`, `aether_docs`, `aether_view_context` |
 | Reversible | `aether_pause_session`, `aether_resume_session`, `aether_watch` |
-| Confirmed | `aether_launch_session`, `aether_message_session`, `aether_answer`, `aether_decide_approval`, `aether_stop_session`, `aether_save_environment`, `aether_save_launch_defaults`, `aether_session_lifecycle`, `aether_switch_session_mode`, `aether_handoff_session`, `aether_pr_create`, `aether_pr_merge`, `aether_memory_add`, `aether_memory_pin`, `aether_unwatch` |
+| Confirmed | `aether_launch_session`, `aether_message_session`, `aether_answer`, `aether_decide_approval`, `aether_stop_session`, `aether_save_environment`, `aether_save_launch_defaults`, `aether_session_lifecycle`, `aether_switch_session_mode`, `aether_handoff_session`, `aether_discard_checkout`, `aether_pr_create`, `aether_pr_merge`, `aether_memory_add`, `aether_memory_pin`, `aether_unwatch` |
 
 A confirmed call blocks until the member approves it in the dashboard, or runs
 at once when the member turned on [auto-approval](assistant.md#auto-approval),

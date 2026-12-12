@@ -324,7 +324,7 @@ nothing and omits `acked`. With `"ack_only": true` the call acknowledges the
 token's batch and delivers nothing: the result has no `messages`, `more`
 counts every message not yet delivered, and `ack_token` names a batch still
 outstanding. An empty inbox has no token. Tokens are durable across server restarts while the
-session's sandbox and coordination data are retained.
+session's sandbox and coordination data are there.
 
 The batch is frozen until acknowledged. New arrivals can increase `status`
 unread counts or native observer IDs without changing the current inbox batch.
@@ -1871,7 +1871,7 @@ its result. Under a parent that completed but is not yet accepted, such a
 subsession stays under the parent and closes with it. A subsession that
 shows its reported success and sees no activity for 24 hours is closed as
 its owner's **Close** would close it, with its work committed and published
-and its sandbox kept to resume in; one that still runs or waits for
+and its sandbox removed; one that still runs or waits for
 something is not ([What stays after a session
 ends](failure-handling.md#what-stays-after-a-session-ends)). Its parent is
 not mailed, as it has the result: `subsession list` still shows it
@@ -1987,10 +1987,8 @@ What a report does depends on the session:
   input request. A report does not start a retention timer or publish a
   result commit. Use the normal Git workflow to deliver changes, then
   **Close** when finished with the session. Close commits and publishes
-  remaining work and keeps the sandbox to resume in: by default 30
-  days, or 7 for a container that stays frozen in memory
-  (`--run-container-ttl`). **Resume** reopens the session there, or in a
-  new sandbox on its branch once that is gone
+  remaining work and removes the sandbox. **Resume** reopens the session in
+  a new sandbox on its branch
   ([Resuming an ended session](failure-handling.md#resuming-an-ended-session)).
 - **Background session** (`headless`). Success or failure still finishes the session
   after its turn ends, or on process exit. For an agent without a status
@@ -2230,16 +2228,12 @@ agent's serialized PTY input path and records the delivery separately.
 
 ## Retention and shutdown
 
-Active sessions and explicitly closed Standard sessions keep their
-socket, unread mailbox, and timeline entries through a server restart.
-Closed sessions retain their exact paused (or already exited) container, or
-their stopped VM's disks, with the checkout, row, and member account for at most `--run-container-ttl` (default
-30 days, or 7 for a container that stays frozen in memory), and less once the server's disk is 85% full.
-The session's dashboard view, transcript, Changes and Captures remain available;
-retention does not grant live input or wake authority. Explicit Kill, Delete,
-and subsession cancellation still destroy the
-container; a negative TTL requests immediate cleanup. Recovery rebinds
-`coord3.sock` for retained sessions, and for a
+Active sessions, and ended ones whose end has not removed the sandbox yet,
+keep their socket, unread mailbox, and timeline entries through a server
+restart. A session's end removes its sandbox once its work is committed
+([How a session ends](failure-handling.md#how-a-session-ends)); the
+session's dashboard view, transcript, Changes and Captures remain
+available. Recovery rebinds `coord3.sock` for those sessions, and for a
 [spare session](enhanced-sessions.md#spare-sessions) the last server left
 waiting. When a session's sandbox is destroyed,
 Cloudfield releases the coordination directory and retires the session's unread

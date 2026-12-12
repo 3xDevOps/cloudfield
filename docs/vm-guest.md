@@ -1587,9 +1587,10 @@ self-contained clone at the base commit on the branch `aether-prepared`, owned
 by the session's user. The first session on a base builds it (1.7 seconds for
 40,000 files on local NVMe); every later one gets a qcow2 disk over it in
 `<data dir>/checkouts/<run-id>/disk.qcow2` in constant time (17 ms). That disk
-follows the checkout's retention, not the VM's. A session that resumes in a
-new sandbox uses its disk as it is while the disk is there; once it is gone,
-the new disk is cut over the prepared disk of the base branch's current
+goes with the checkout, not the VM: a session's end keeps it only while it
+holds work the branch lacks
+([A kept checkout](failure-handling.md#a-kept-checkout)). A session that
+resumes uses a kept disk as it is; otherwise the new disk is cut over the prepared disk of the base branch's current
 commit, and its first boot puts the session's branch at its tip
 ([Resuming an ended session](failure-handling.md#resuming-an-ended-session)).
 
@@ -1667,6 +1668,7 @@ port
 | `Tree`, `ReadFile`, `WriteFile`, `RenamePath`, `RemovePath`, `FileDiff` | The Files view on the checkout, including uploads, renames and deletes; between a helper and a server that both have `Counted`, the Files diff goes through it. A helper from before `RenamePath` and `RemovePath` answers them `Unimplemented`, which the server reports as a guest older than itself. |
 | `Find`, `Search` | List every file of the checkout and search their contents, for `files.find` and `files.search`, with the server's own code and limits. `Search` reads one file at a time through a line buffer of at most 1 MiB, so it stays within the git service's memory cap. The server checks every path and line it gets and refuses a reply of over 50,000 paths, 8 MiB of paths or 1,000 lines, a path over 4,096 bytes, or a match that lies outside its line's text. A helper from before them answers `Unimplemented`, which the server reports as a guest older than itself. |
 | `Sync` | Serves a live overlay's endpoint (`cfd sync --live`) at the checkout. |
+| `Uncarried` | Lists what the checkout holds that a commit of it cannot carry, with the server's own code: each stash, each local branch and linked worktree at a commit its HEAD does not hold, each linked worktree with uncommitted files, and a merge, rebase, cherry-pick or revert in progress. A session's end asks it before the checkout can go; a guest that predates it answers unimplemented, and the end boots the VM again from its disks so the current helper answers ([How a session ends](failure-handling.md#how-a-session-ends)). |
 
 The server treats every reply as data from the session. It copies a
 snapshot's tree and HEAD into the session's `<run-id>.diffsnap/` store with
@@ -1757,7 +1759,7 @@ The server records the committed tree; while the VM does not run,
 evidence retains that tree. Without one, since only the VM can read the
 checkout's disk, the server boots the VM with an idle main process and no
 setup script to make the commit
-([What stays after a session ends](failure-handling.md#what-stays-after-a-session-ends)). Pausing a VM whose
+([How a session ends](failure-handling.md#how-a-session-ends)). Pausing a VM whose
 checkouts live on its own disks freezes the session cgroup with the
 helper's `FreezeSession`, as Docker's pause freezes a container's, and
 leaves the VM running: the git service is outside the session, so Close
