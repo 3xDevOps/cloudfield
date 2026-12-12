@@ -421,9 +421,11 @@ func TestARequestEndsAnInheritedChoiceOnTheSessionItReached(t *testing.T) {
 	if _, err := e.db.SetMemberRole(ctx, ada, domain.RoleCollaborator, e.root.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.db.SetMemberAutoAllow(ctx, store.AutoAllowRow{SetBy: ada}); err != nil {
+	setting.On = false
+	if err := e.db.SetMemberAutoAllow(ctx, setting); err != nil {
 		t.Fatal(err)
 	}
+	setting.On = true
 	if err := e.db.SetMemberAutoAllow(ctx, setting); err != nil {
 		t.Fatal(err)
 	}
