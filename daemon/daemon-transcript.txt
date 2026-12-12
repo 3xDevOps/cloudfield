@@ -1,0 +1,220 @@
+## alice's clone runs: cloudfield daemon run --repo <alice's clone> (pid 13865)
+$ git for-each-ref '--format=%(refname) %(objectname:short)' refs/remotes/aether/
+refs/remotes/aether/main c2c54ce
+[exit 0]
+
+$ git branch --list
+* main
+[exit 0]
+
+$ git status --short
+[exit 0]
+
+## bob pushes fix/login and clo-147-names to the workspace repository
+bob$ git fetch aether
+From ssh://zfbc43a2vam3g4olxwin5zow6o.edge.aether.invalid/ws-xm23h3hw4c
+ * [new branch]      main       -> aether/main
+[exit 0]
+
+bob$ git switch -c fix/login aether/main
+Switched to a new branch 'fix/login'
+branch 'fix/login' set up to track 'aether/main'.
+[exit 0]
+
+bob$ git -c user.name=bob -c 'user.email=bob@example.invalid' commit --allow-empty -m 'fix the login'
+[fix/login 7df50eb] fix the login
+[exit 0]
+
+bob$ git push aether fix/login
+To ssh://zfbc43a2vam3g4olxwin5zow6o.edge.aether.invalid/ws-xm23h3hw4c.git
+ * [new branch]      fix/login -> fix/login
+[exit 0]
+
+bob$ git switch -c clo-147-names aether/main
+Switched to a new branch 'clo-147-names'
+branch 'clo-147-names' set up to track 'aether/main'.
+[exit 0]
+
+bob$ git -c user.name=bob -c 'user.email=bob@example.invalid' commit --allow-empty -m 'name things'
+[clo-147-names 8dd9572] name things
+[exit 0]
+
+bob$ git push aether clo-147-names
+To ssh://zfbc43a2vam3g4olxwin5zow6o.edge.aether.invalid/ws-xm23h3hw4c.git
+ * [new branch]      clo-147-names -> clo-147-names
+[exit 0]
+
+# no fetch in alice's clone; waiting 20 s
+$ git for-each-ref '--format=%(refname) %(objectname:short)' refs/remotes/aether/
+refs/remotes/aether/main c2c54ce
+[exit 0]
+
+## a session branch and its rename
+$ cloudfield session 'Add a health check endpoint' --agent mock
+session run-5mx9dwsje9 running
+[exit 0]
+$ cloudfield wait run-5mx9dwsje9 --timeout 3m
+session run-5mx9dwsje9 Waiting: turn ended without a report
+  cloudfield message run-5mx9dwsje9 "<reply>"
+cloudfield: session run-5mx9dwsje9 is parked and waits for a message
+[exit 4]
+
+$ cloudfield sessions run-5mx9dwsje9
+run        run-5mx9dwsje9
+status     Waiting
+reason     turn ended without a report
+workspace  project (ws-xm23h3hw4c)
+branch     cloudfield/add-a-health-check-endpoint
+state      needs-attention
+agent      mock
+mode       enhanced
+[exit 0]
+
+$ git for-each-ref '--format=%(refname) %(objectname:short)' refs/remotes/aether/
+refs/remotes/aether/main c2c54ce
+[exit 0]
+
+$ cloudfield message run-5mx9dwsje9 'run: cloudfield-internal branch health-check-renamed'
+message room-aqnntr2jd4 delivered to session run-5mx9dwsje9
+[exit 0]
+
+$ cloudfield logs run-5mx9dwsje9
+user: Add a health check endpoint
+assistant: pong
+user: Report your state with aether_report or aether-internal report (answered, waiting, needs-input, blocked, success or failure) before ending the turn.
+assistant: nothing to report
+user: run: cloudfield-internal branch health-check-renamed
+assistant: {"schema_version":"v3","ok":false,"error":{"code":-32603,"message":"run.branch.name: git for-each-ref in the session's checkout exited 127:  [cloudfield error -32603]"}}  exit status 1
+user: Report your state with aether_report or aether-internal report (answered, waiting, needs-input, blocked, success or failure) before ending the turn.
+assistant: nothing to report
+[exit 0]
+
+$ cloudfield sessions run-5mx9dwsje9
+run        run-5mx9dwsje9
+status     Waiting
+reason     turn ended without a report
+workspace  project (ws-xm23h3hw4c)
+branch     cloudfield/add-a-health-check-endpoint
+state      needs-attention
+agent      mock
+mode       enhanced
+[exit 0]
+
+$ git for-each-ref '--format=%(refname) %(objectname:short)' refs/remotes/aether/
+refs/remotes/aether/main c2c54ce
+[exit 0]
+
+## local branches and the working tree are untouched
+$ git branch --list
+* main
+[exit 0]
+
+$ git status --short
+[exit 0]
+
+## after the daemon's next catch-up (no fetch run by hand)
+# daemon started 2026-12-12 22:17:30 local time
+$ git for-each-ref '--format=%(refname) %(objectname:short)' refs/remotes/aether/
+refs/remotes/aether/clo-147-names 8dd9572
+refs/remotes/aether/cloudfield/add-a-health-check-endpoint c2c54ce
+refs/remotes/aether/fix/login 7df50eb
+refs/remotes/aether/main c2c54ce
+[exit 0]
+
+$ git reflog show --date=iso refs/remotes/aether/fix/login
+7df50eb refs/remotes/aether/fix/login@{2026-12-12 22:22:30 +0000}: fetch --quiet --no-tags --prune --refmap= aether +refs/heads/*:refs/remotes/aether/*: storing head
+[exit 0]
+
+$ git reflog show --date=iso refs/remotes/aether/clo-147-names
+8dd9572 refs/remotes/aether/clo-147-names@{2026-12-12 22:22:30 +0000}: fetch --quiet --no-tags --prune --refmap= aether +refs/heads/*:refs/remotes/aether/*: storing head
+[exit 0]
+
+$ git branch --list
+* main
+[exit 0]
+
+$ git status --short
+[exit 0]
+
+## a remote fetch mapping onto local main
+$ git config remote.aether.fetch '+refs/heads/main:refs/heads/main'
+[exit 0]
+
+$ git config --get-all remote.aether.fetch
++refs/heads/main:refs/heads/main
+[exit 0]
+
+$ git switch -c side
+Switched to a new branch 'side'
+branch 'side' set up to track 'aether/main'.
+[exit 0]
+
+# server main moves on (bob)
+bob$ git fetch aether
+From ssh://zfbc43a2vam3g4olxwin5zow6o.edge.aether.invalid/ws-xm23h3hw4c
+ * [new branch]      cloudfield/add-a-health-check-endpoint -> aether/cloudfield/add-a-health-check-endpoint
+[exit 0]
+
+bob$ git switch -c bob-main aether/main
+Switched to a new branch 'bob-main'
+branch 'bob-main' set up to track 'aether/main'.
+[exit 0]
+
+bob$ git -c user.name=bob -c 'user.email=bob@example.invalid' commit --allow-empty -m 'server main moves on'
+[bob-main 54b0e50] server main moves on
+[exit 0]
+
+bob$ git push aether HEAD:refs/heads/main
+To ssh://zfbc43a2vam3g4olxwin5zow6o.edge.aether.invalid/ws-xm23h3hw4c.git
+   c2c54ce..54b0e50  HEAD -> main
+[exit 0]
+
+# alice commits on main while side is checked out (commit-tree + update-ref)
+$ L=$(git -c user.name=alice -c user.email=alice@example.invalid commit-tree -p main -m 'local work on main' 'main^{tree}')
+$ git update-ref refs/heads/main ff5ed63401420034fbb664ae0fadf8c724996886
+[exit 0]
+
+$ git log --oneline -2 main
+ff5ed63 local work on main
+c2c54ce seed
+[exit 0]
+
+# a new server branch appears (bob)
+bob$ git switch -c clo-147-after aether/main
+Switched to a new branch 'clo-147-after'
+branch 'clo-147-after' set up to track 'aether/main'.
+[exit 0]
+
+bob$ git -c user.name=bob -c 'user.email=bob@example.invalid' commit --allow-empty -m after
+[clo-147-after 1baa875] after
+[exit 0]
+
+bob$ git push aether clo-147-after
+To ssh://zfbc43a2vam3g4olxwin5zow6o.edge.aether.invalid/ws-xm23h3hw4c.git
+ * [new branch]      clo-147-after -> clo-147-after
+[exit 0]
+
+# waiting for the daemon to fetch it, no fetch by hand
+# fetched after 277 s
+$ git for-each-ref '--format=%(refname) %(objectname:short)' refs/remotes/aether/
+refs/remotes/aether/clo-147-after 1baa875
+refs/remotes/aether/clo-147-names 8dd9572
+refs/remotes/aether/cloudfield/add-a-health-check-endpoint c2c54ce
+refs/remotes/aether/fix/login 7df50eb
+refs/remotes/aether/main 54b0e50
+[exit 0]
+
+$ git rev-parse main refs/remotes/aether/main
+ff5ed63401420034fbb664ae0fadf8c724996886
+54b0e5045851749510dc58bbc5ece2bfae49d071
+[exit 0]
+
+# local commit L = ff5ed63401420034fbb664ae0fadf8c724996886
+$ git branch --list
+  main
+* side
+[exit 0]
+
+$ git status --short
+[exit 0]
+
