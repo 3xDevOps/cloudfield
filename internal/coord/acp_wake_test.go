@@ -518,8 +518,8 @@ func (m *inboxGateMail) CountUndeliveredRunMessages(ctx context.Context, to doma
 	return m.MessageStore.CountUndeliveredRunMessages(context.WithoutCancel(ctx), to)
 }
 
-// Mail that arrives as an inbox wait ends empty, or is cancelled, wakes the
-// session once the reader leaves, and only once.
+// Mail that arrives as an inbox wait ends empty, or is cancelled, stays owed:
+// the next wake after the reader leaves prompts for it, and only once.
 func TestMailArrivingAsAnInboxWaitEndsWakesTheSession(t *testing.T) {
 	for _, cancelled := range []bool{false, true} {
 		t.Run(fmt.Sprintf("cancelled=%t", cancelled), func(t *testing.T) {
@@ -552,6 +552,7 @@ func TestMailArrivingAsAnInboxWaitEndsWakesTheSession(t *testing.T) {
 			if n := <-taken; n != 0 {
 				t.Fatalf("the inbox wait took %d messages, want 0", n)
 			}
+			h.svc.wakeEnhanced(b)
 			if got, want := waker.next(t), protocol.CoordInboxContext(1)+protocol.CoordReportReminder; got != want {
 				t.Fatalf("wake prompt %q, want %q", got, want)
 			}

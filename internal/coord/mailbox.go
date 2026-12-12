@@ -470,12 +470,11 @@ func (s *Service) Inbox(ctx context.Context, run domain.RunID, p protocol.CoordI
 		return protocol.CoordInboxResult{AckToken: token, Acked: acked, More: more}, nil
 	}
 	var waiter chan struct{}
-	handed := false
 	if p.WaitSeconds > 0 {
 		// Register before the first read so Release cannot race with a
 		// waiter that has not yet installed its wake channel.
 		waiter = s.waiter(run)
-		defer func() { s.releaseWaiter(run, waiter, handed) }()
+		defer s.releaseWaiter(run, waiter)
 	}
 	msgs, token, acked, err := s.cfg.Mail.DeliverRunMessages(ctx, run, p.AckToken, protocol.CoordMaxUnread)
 	if err != nil {
@@ -547,7 +546,6 @@ func (s *Service) Inbox(ctx context.Context, run domain.RunID, p protocol.CoordI
 		return protocol.CoordInboxResult{}, internalError(method, err)
 	}
 	s.noteRead(ctx, run, begun, out)
-	handed = len(out) > 0
 	return protocol.CoordInboxResult{Messages: out, AckToken: token, Acked: acked, More: more}, nil
 }
 
@@ -1475,17 +1473,12 @@ func (s *Service) waiter(run domain.RunID) chan struct{} {
 	return waiter.ch
 }
 
-// A wait that ends with nothing handed leaves the wake for mail it missed
-// owed, so the last one out offers it again.
-func (s *Service) releaseWaiter(run domain.RunID, ch chan struct{}, handed bool) {
+func (s *Service) releaseWaiter(run domain.RunID, ch chan struct{}) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.inboxConsumers[run]--
 	if s.inboxConsumers[run] <= 0 {
 		delete(s.inboxConsumers, run)
-		if !handed {
-			s.wakeEnhancedLocked(run)
-		}
 	}
 	waiter := s.inboxWaiters[run]
 	if waiter == nil || waiter.ch != ch {
