@@ -205,7 +205,7 @@ func (e *Engine) createRunCheckout(ctx context.Context, ws domain.WorkspaceID, r
 	// run of the same task onto the full-ID form forever.
 	cleanup = func() {
 		_ = os.RemoveAll(checkoutPath)
-		if _, delErr := e.git(ctx, repo, "update-ref", "-d", ref, baseCommit); delErr != nil {
+		if delErr := e.updateRefs(ctx, repo, "", deleteRefLines(ref, baseCommit)...); delErr != nil {
 			slog.Warn("gitengine: release reserved run branch",
 				"run", run, "branch", branch, "error", delErr)
 		}
@@ -303,12 +303,11 @@ func (e *Engine) runPrefix(ctx context.Context, repo string) (string, error) {
 	return legacyRunBranchPrefix, nil
 }
 
-// claimBranch creates refs/heads/<branch> at base, reporting false when
-// the ref already exists. The all-zero old value makes this a create-only
-// update: git rejects it rather than moving an existing ref.
+// claimBranch creates refs/heads/<branch> at base, with its owned marker,
+// reporting false when the branch already exists. The create is
+// create-only: git rejects it rather than moving an existing ref.
 func (e *Engine) claimBranch(ctx context.Context, repo, branch, base string) (bool, error) {
-	const zero = "0000000000000000000000000000000000000000"
-	_, err := e.git(ctx, repo, "update-ref", "refs/heads/"+branch, base, zero)
+	err := e.updateRefs(ctx, repo, "", createRefLines("refs/heads/"+branch, base)...)
 	if err == nil {
 		return true, nil
 	}
