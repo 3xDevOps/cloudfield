@@ -176,8 +176,9 @@ const (
 	CauseDisconnect RunStatusCause = "disconnect"
 )
 
-// RunRetentionPayload replaces the runtime retention metadata. Omitted fields
-// clear their previous values; this event never changes the execution outcome.
+// RunRetentionPayload is what an older server published about a sandbox it
+// kept after its session ended. No server publishes it now; the type stays so
+// those events in a stored log still read.
 type RunRetentionPayload struct {
 	ContainerRetainedUntil string `json:"container_retained_until,omitempty"`
 	CleanupPending         bool   `json:"cleanup_pending,omitempty"`

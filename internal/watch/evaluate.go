@@ -433,7 +433,6 @@ func inputKey(r *domain.RunInputRequest) string {
 // is the same finish. The caller clears prev when the run went back to
 // work since, so a later finish is a new one.
 func runFinish(run *domain.Run, prev string) (key, body string, ok bool) {
-	reason := strings.TrimSuffix(run.Reason, domain.RetainedReasonSuffix)
 	if run.Status == domain.RunCompleted && strings.HasPrefix(prev, "reported|live|") {
 		return prev, "Agent reported done", true
 	}
@@ -443,14 +442,14 @@ func runFinish(run *domain.Run, prev string) (key, body string, ok bool) {
 	case domain.RunAbandoned:
 		return "abandoned", "Closed as abandoned", true
 	case domain.RunFailed:
-		if reason == "" {
+		if run.Reason == "" {
 			return "failed", "Failed", true
 		}
-		return "failed", "Failed: " + reason, true
+		return "failed", "Failed: " + run.Reason, true
 	case domain.RunInterrupted:
 		return "interrupted", "Stopped", true
 	case domain.RunCompleted:
-		if reason != domain.ReportedSuccessReason {
+		if run.Reason != domain.ReportedSuccessReason {
 			return "completed|" + changedAt(run), "Completed", true
 		}
 	}

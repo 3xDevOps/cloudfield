@@ -163,8 +163,8 @@ func sweeps(e *testEnv, run domain.RunID) map[string]func(context.Context) {
 			s.reclaimMu.Unlock()
 			s.cfg.filesystemCapacity = capacity
 		},
-		"trySweepCheckouts":       func(ctx context.Context) { s.trySweepCheckouts(ctx, time.Now().UTC()) },
-		"goRetryRefusedPublishes": s.goRetryRefusedPublishes,
+		"retryKept":               func(ctx context.Context) { s.sweepKept(e.t, ctx) },
+		"drainOne":                s.drainOne,
 		"cleanupTerminalSidecars": s.cleanupTerminalSidecars,
 		"closeIdleRuns":           func(ctx context.Context) { s.closeIdleRuns(ctx, time.Now().UTC()) },
 		"sweepScratch":            s.sweepScratch,
@@ -212,9 +212,7 @@ func noSandboxEnv(t *testing.T) (*testEnv, *watchedRuntime, *domain.Run) {
 		rt = &watchedRuntime{fakeRuntime: cfg.Runtime.(*fakeRuntime)}
 		cfg.Runtime = rt
 		cfg.Control = control.New(control.Config{})
-		cfg.RunContainerTTL = -time.Second
 		cfg.RunSleepAfter, cfg.VMSleepAfter, cfg.VMUnloadAfter = time.Minute, time.Minute, time.Minute
-		cfg.CheckoutTTL = time.Hour
 	})
 	run, _ := e.launchFake(t, "open with no sandbox")
 	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
@@ -335,6 +333,32 @@ func TestEverySweepLeavesARecordWithNoSandboxAlone(t *testing.T) {
 		t.Fatalf("Resume: %v", err)
 	}
 	waitAwake(t, e.sched, run.ID)
+
+	// The same sweeps while an end saves the session's work.
+	saving, releaseEnd := e.holdCommits()
+	done, err := e.sched.startEnd(e.entryOf(run.ID), endIntent{Outcome: domain.RunMerged, Reason: "closed", Actor: e.member.ID, Cause: causeMember, Prefix: completedCommitPrefix}, nil)
+	if err != nil {
+		t.Fatalf("start the end: %v", err)
+	}
+	<-saving
+	ageRecord(e, run.ID)
+	ended := e.entryOf(run.ID).containerID
+	rt.taken()
+	if ending := e.sched.Sandbox(run.ID); ending.State != protocol.SandboxEnding {
+		t.Fatalf("sandbox during the end = %+v; want it ending", ending)
+	}
+	for name, sweep := range sweeps(e, run.ID) {
+		t.Run("ending/"+name, func(t *testing.T) {
+			before := factsOf(t, e, run.ID)
+			sweep(ctx)
+			check(t, "ending", before, ended)
+		})
+	}
+	releaseEnd()
+	<-done
+	if row := e.waitTerminal(t, run.ID); row.Status != domain.RunMerged {
+		t.Fatalf("status after the end = %s; want merged", row.Status)
+	}
 }
 
 func TestACallThatNeedsASandboxAnswersTheStateOfASessionWithNone(t *testing.T) {

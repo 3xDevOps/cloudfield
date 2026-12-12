@@ -124,8 +124,6 @@ type Config struct {
 	StreamQuietGrace     time.Duration // default 5m; see Config.stallLimit
 	PollInterval         time.Duration
 	StopGrace            time.Duration // default 10s
-	CheckoutTTL          time.Duration // default 72h; negative disables GC
-	RunContainerTTL      time.Duration // default 720h, 168h for a container kept frozen; negative destroys on close/completion
 	// RunSleepAfter is how long an Enhanced session of an agent with
 	// harness.Capabilities.Sleep stays idle before its
 	// container is stopped; zero keeps every session awake. VMSleepAfter is
@@ -202,11 +200,6 @@ type Config struct {
 	cachesSwept          func()
 }
 
-const (
-	DefaultRunContainerTTL = 30 * 24 * time.Hour
-	defaultFrozenTTL       = 7 * 24 * time.Hour
-)
-
 // DefaultServerBinary is the running server binary, /proc/self/exe rather
 // than os.Args[0].
 const DefaultServerBinary = "/proc/self/exe"
@@ -247,10 +240,7 @@ type Scheduler struct {
 	launchHolds map[domain.RunID]func()
 	packFiles   map[domain.RunID]*packFileLock
 
-	cfg Config
-	// frozenTTL is RunContainerTTL for a closed session's container that
-	// stays frozen with its memory.
-	frozenTTL time.Duration
+	cfg       Config
 	harnesses map[string]HarnessSpec
 	// ompFront serves session VMs' omp logins; nil without session VMs.
 	ompFront *ompbroker.Front
@@ -352,8 +342,6 @@ type Scheduler struct {
 	// loginImports are the added logins an import is creating, whose
 	// directories have no row yet.
 	loginImports map[domain.LoginID]bool
-	// retentionPublished tracks only nonempty runtime metadata under mu.
-	retentionPublished map[domain.RunID]events.RunRetentionPayload
 	// archiveMu serializes SetArchived against Relaunch restoring an archived run.
 	archiveMu sync.Mutex
 	// workspaceLocks fence launch and retained relaunch during deletion.
@@ -391,25 +379,16 @@ type Scheduler struct {
 	evidenceUnavailable map[domain.RunID]string
 	// publishRefused holds what the bound refused of the last publish of a
 	// run that has not ended, for the run's rows once it ends: none when
-	// that publish succeeded. publishRetrying is whether a pass is retrying
-	// ended runs' refused publishes. Both are guarded by publishRefusedMu,
+	// that publish succeeded. publishRetrying is whether a pass over the
+	// kept checkouts is running. Both are guarded by publishRefusedMu,
 	// which may be taken under mu.
 	publishRefused   map[domain.RunID][]domain.PublishRefusal
 	publishRetrying  bool
 	publishRefusedMu sync.Mutex
-	// publishRetries holds, per run, the retry of its unpublished branches
-	// that runs, the hourly pass's or a person's (RetryPublish), until it
-	// is closed. Guarded by publishRefusedMu.
-	publishRetries map[domain.RunID]chan struct{}
-	// cleanupRetries backs off checkout cleanups that failed. Guarded by mu.
-	cleanupRetries map[domain.RunID]cleanupRetry
-	// sweeping holds each ended run with no lifecycle whose checkout the
-	// sweep is removing; a resume of it is refused meanwhile. Guarded by mu.
-	sweeping map[domain.RunID]bool
 	// captureBoots backs off boots of stopped VMs to capture their work.
 	// Guarded by mu. captureBootGate lets one such boot run at a time.
 	captureBoots    map[domain.RunID]cleanupRetry
-	captureBootGate chan struct{}
+	captureBootGate *bootGate
 	// holds holds each run some path holds (runHold). captureFailed holds
 	// the error of each run's capture job that failed after its starter
 	// stopped waiting for it, for the run's next capture. captureBooting
@@ -417,12 +396,8 @@ type Scheduler struct {
 	holds          map[domain.RunID]*runHold
 	captureFailed  map[domain.RunID]error
 	captureBooting *captureJob
-	// checkoutSweepGate lets one checkout sweep run at a time, so no checkout
-	// is retried before its backoff is recorded. A waiter can leave on its
-	// context.
-	checkoutSweepGate chan struct{}
-	titleMu           sync.Mutex
-	titleUpdates      map[domain.RunID]*pendingRunTitle
+	titleMu        sync.Mutex
+	titleUpdates   map[domain.RunID]*pendingRunTitle
 	// coordination is nil when new containers get no coordination assets.
 	coordination *coordination
 	// waits is nil when runs register no wait conditions.
@@ -485,7 +460,7 @@ type credentialUserReservation struct {
 // runs on the same login block a run on that login with another mapping.
 // holder names the reservation's owner in a conflict; the caller holds s.mu.
 func (r *credentialUserReservation) holder() string {
-	if r.run != nil && r.run.destroyPending {
+	if r.run != nil && (r.run.destroyPending || r.run.end != nil) {
 		return "session " + string(r.run.runID) + " (cleanup pending)"
 	}
 	return r.owner
@@ -588,12 +563,14 @@ type supervised struct {
 	// replacement; a sudo command runs only from a connection accepted
 	// after it. It keeps the monotonic clock reading, so never UTC().
 	sandboxFrom time.Time
-	// closing is set while closeLiveLocked runs, so DecideSudo refuses
-	// before the pause that freezes the agent a Relaunch can thaw.
-	closing bool
-	// stopping is set while kill stops the run. Unlike killRequested, it
-	// does not outlive a kill that failed and left the session live.
+	// stopping is set while a stop acts on the container of a session its
+	// launch, exit or move ends. Unlike killRequested, it does not outlive
+	// a stop that failed.
 	stopping bool
+	// end is the end under way or waiting to go on (endIntent), and endDone
+	// closes as its job stops; nil while none runs.
+	end     *endIntent
+	endDone chan struct{}
 	// lastWorking is when the agent last said it was working. The hook leaves
 	// no other trace, so the stall detector counts it as activity.
 	lastWorking time.Time
@@ -603,22 +580,17 @@ type supervised struct {
 	postParkActivity time.Time
 	launchMode       domain.LaunchMode
 	acp              bool
-	retained         bool
-	retainedUntil    *time.Time
 	destroyPending   bool
 	// evidencePending persists a completed terminalization whose required
 	// evidence capture did not finish, so a same-status retry resolves it first.
 	evidencePending bool
-	// finalizing reserves the post-exit transition briefly; finalize's work
-	// runs without lifecycleMu so Kill can still record cancellation.
+	// finalizing is the claim on the session's end: set with end, and by an
+	// exit or a move to another account before either records one.
 	finalizing   bool
 	cleanupError string
 	done         chan struct{}
 	doneOnce     sync.Once
-	// kept, made by a delete that waits for done, closes when a failed
-	// capture keeps the sandbox instead. Guarded by Scheduler.mu.
-	kept        chan struct{}
-	waitStarted bool
+	waitStarted  bool
 	// lifecycleMu serializes close, relaunch, expiry and steering admission for
 	// this container. It is separate from Scheduler.mu: runtime and git calls
 	// must not run under the scheduler lock.
@@ -814,9 +786,6 @@ type supervised struct {
 	moving    bool
 	moveFrom  runtime.ID
 	replacing bool
-	// reclaimed is set once disk reclaim picks the retained container, and
-	// stays through a failed removal so the retry says why.
-	reclaimed bool
 	// captureRetry backs off the periodic tries at the evidence capture this
 	// session's sandbox is kept for, and ends them once spent. captureWaived
 	// is set once the sandbox may go without that capture: it was given up,
@@ -824,10 +793,6 @@ type supervised struct {
 	// The sidecar keeps both across a restart; a relaunch clears them.
 	captureRetry  cleanupRetry
 	captureWaived bool
-	// relaunching counts the Relaunch calls under way, whose capacity
-	// reservation may run a disk reclaim that must leave this run's
-	// container.
-	relaunching int
 	// waitYielded is set when the wait for the container's exit returned
 	// because a move held the claim: nothing waits on the container until
 	// the move finalizes it or restarts supervision. exitYielded stays set
@@ -994,11 +959,12 @@ func (s *Scheduler) closeDone(entry *supervised) {
 	}
 }
 
-// RetainsContainer reports whether a durable terminal row still owns a
-// container. It ignores in-memory state, TTL and close reason: coordination
-// recovery calls it on a fresh boot, and a sidecar with a container ID stays
-// an ownership reference until destruction is confirmed. A row on another
-// machine counts as retained whatever its status: this server cannot tell.
+// RetainsContainer reports whether an ended session's record still names a
+// sandbox or an end, which saves its work and removes the sandbox.
+// Coordination recovery asks on a fresh boot, so it reads the record file
+// and no in-memory state: a VM booted to be saved mounts the session's
+// coordination directory. A row on another machine counts whatever its
+// status: this server cannot tell.
 func (s *Scheduler) RetainsContainer(ctx context.Context, run domain.RunID) bool {
 	r, err := s.cfg.Store.GetRun(ctx, run)
 	if err != nil {
@@ -1011,14 +977,7 @@ func (s *Scheduler) RetainsContainer(ctx context.Context, run domain.RunID) bool
 		return false
 	}
 	sc, err := s.readSidecar(run)
-	if err != nil {
-		return false
-	}
-	if sc.RunID != string(run) ||
-		(sc.ContainerID == "" && !sc.DestroyPending) {
-		return false
-	}
-	return true
+	return err == nil && sc.RunID == string(run) && (sc.ContainerID != "" || sc.DestroyPending || sc.Ending != nil)
 }
 
 // New validates cfg, applies defaults, and prepares the state directory.
@@ -1062,13 +1021,6 @@ func New(cfg Config) (*Scheduler, error) {
 	if cfg.StopGrace <= 0 {
 		cfg.StopGrace = 10 * time.Second
 	}
-	if cfg.CheckoutTTL == 0 {
-		cfg.CheckoutTTL = 72 * time.Hour
-	}
-	frozenTTL := cfg.RunContainerTTL
-	if cfg.RunContainerTTL == 0 {
-		cfg.RunContainerTTL, frozenTTL = DefaultRunContainerTTL, defaultFrozenTTL
-	}
 	if cfg.captureAnswer <= 0 {
 		cfg.captureAnswer = captureAnswerWait
 	}
@@ -1109,12 +1061,10 @@ func New(cfg Config) (*Scheduler, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Scheduler{
 		cfg:                  cfg,
-		frozenTTL:            frozenTTL,
 		harnesses:            harnesses,
 		capacityGate:         make(chan struct{}, 1),
 		capacityCounts:       make(chan capacityCount, capacityCountBacklog),
-		checkoutSweepGate:    make(chan struct{}, 1),
-		captureBootGate:      make(chan struct{}, 1),
+		captureBootGate:      newBootGate(),
 		superCtx:             ctx,
 		superCancel:          cancel,
 		recoveryReady:        make(chan struct{}),
@@ -1244,10 +1194,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 	}
 	sweep := time.NewTicker(interval)
 	defer sweep.Stop()
-	if s.cfg.CheckoutTTL > 0 {
-		s.trySweepCheckouts(ctx, time.Now().UTC().Add(-s.cfg.CheckoutTTL))
-	}
-	s.goRetryRefusedPublishes(ctx)
+	s.goRetryKept(ctx)
 	s.sweepCaches(ctx, false)
 	if s.cfg.cachesSwept != nil {
 		s.cfg.cachesSwept()
@@ -1269,6 +1216,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 			s.refreshActivities(ctx)
 			s.finishOverdueReports()
 			s.sweepRetained(ctx)
+			s.drainOne(ctx)
 			s.drainEvidencePublications(ctx)
 			s.tickUpdates(ctx)
 			s.checkOOMKills(ctx)
@@ -1278,10 +1226,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 				s.reclaimMu.Unlock()
 			}
 		case <-gc.C:
-			if s.cfg.CheckoutTTL > 0 {
-				s.trySweepCheckouts(ctx, time.Now().UTC().Add(-s.cfg.CheckoutTTL))
-			}
-			s.goRetryRefusedPublishes(ctx)
+			s.goRetryKept(ctx)
 			s.cleanupTerminalSidecars(ctx)
 			s.goCloseIdleRuns()
 			s.sweepScratch(ctx)

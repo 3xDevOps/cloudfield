@@ -6,7 +6,7 @@ import type { RootState } from '@/store'
 import type { SliceCreator } from '@/store/slice'
 
 /** Every form the shell hosts; sweep this list rather than keep a copy. */
-export const paletteDialogs = ['launch', 'inject', 'forward', 'close', 'clear-done', 'release-finished', 'watch'] as const
+export const paletteDialogs = ['launch', 'inject', 'forward', 'close', 'discard', 'clear-done', 'watch'] as const
 
 export type PaletteDialog = (typeof paletteDialogs)[number]
 

@@ -415,7 +415,7 @@ func TestAddedLoginSignInStopsOnTheServersRefusal(t *testing.T) {
 // refusal while sessions use it. A signed-out or missing default login,
 // another agent and a server without agent.login.check are not stopped.
 func TestDefaultSignInStopsOnTheServersCheck(t *testing.T) {
-	const refusal = "your default login is in use by your sessions run-test000001 (end them, or free the sandbox of one that has ended), and signing it in again rewrites the files they sign in with; sign it in again once no session uses it"
+	const refusal = "your default login is in use by your sessions run-test000001 (they hold it until they end and their sandboxes are removed), and signing it in again rewrites the files they sign in with; sign it in again once no session uses it"
 	found, missing := true, false
 	healthy := protocol.AgentInfo{Name: "claude", LoginCommand: "claude auth login", Installed: true, LoginFound: &found}
 	refusing := fakeControlMethods(t, map[string]*fakeReply{

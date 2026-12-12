@@ -1,6 +1,8 @@
 // A right-click on Chat opens the session's More menu at the cursor, and
 // Leave a comment, from there or from More, puts the cursor in the note field.
-// A right-click on the session's sidebar row opens its menu there, closing verbs first.
+// A right-click on the session's sidebar row opens its menu there, closing
+// verbs first: Kill saves the work to the branch and ends the session, Resume
+// starts it again in a new sandbox, and Delete removes it.
 
 import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
@@ -13,7 +15,7 @@ const task = 'write the result file'
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
-test('right-click on Chat opens the session menu at the cursor', async ({ page, aether }, info) => {
+test('right-click on Chat opens the session menu at the cursor, and the sidebar row’s menu kills, resumes and deletes the session', async ({ page, aether }, info) => {
   await page.emulateMedia({ colorScheme: 'dark' })
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
@@ -56,11 +58,26 @@ test('right-click on Chat opens the session menu at the cursor', async ({ page, 
   await page.waitForTimeout(300)
   await expect(note).toBeFocused()
 
+  const { runs } = await alice.api.rpc<{ runs: { id: string; task: string }[] }>('run.list')
+  const id = runs.find((run) => run.task === task)!.id
+  const read = async () => (await alice.api.rpc<{ run: { finished_at: string | null; sandbox?: { state: string } } }>('run.get', { run_id: id })).run
   const row = page.locator('#sidebar-runs [data-run-row]').filter({ hasText: task })
   await row.click({ button: 'right' })
   const rowMenu = page.getByRole('menu', { name: 'Session actions' })
   await expect(rowMenu.getByRole('menuitem').first()).toHaveText('Close session…')
   await page.screenshot({ path: info.outputPath('sidebar-menu.png') })
+  await rowMenu.getByRole('menuitem', { name: 'Kill session' }).click()
+  const kill = page.getByRole('alertdialog', { name: 'Kill this session?' })
+  await expect(kill).toContainText('Its work is committed to the session branch, then its sandbox is removed with the files git ignores and the processes in it. Resume starts a new sandbox on that branch.')
+  await kill.getByRole('button', { name: 'Kill session' }).click()
+  await expect(page.getByRole('region', { name: 'Finish' })).toContainText(/Closed without merging .*Work is on \S+ at [0-9a-f]{8}\./, { timeout: 60_000 })
+  await page.locator('[data-slot="pane-header"]').getByRole('button', { name: 'Resume', exact: true }).click()
+  await expect.poll(async () => {
+    const resumed = await read()
+    return [resumed.sandbox?.state, resumed.finished_at]
+  }, { timeout: 60_000 }).toEqual(['awake', null])
+
+  await row.click({ button: 'right' })
   await rowMenu.getByRole('menuitem', { name: 'Delete session' }).click()
   await page.getByRole('alertdialog').getByRole('button', { name: 'Delete session' }).click()
   await expect(row).toHaveCount(0)

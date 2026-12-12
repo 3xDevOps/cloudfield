@@ -118,12 +118,9 @@ type Run struct {
 	// Sandbox comes from the scheduler; absent from a server without
 	// FeatureSandbox.
 	Sandbox *RunSandbox `json:"sandbox,omitempty"`
-	// Runtime retention is enriched from scheduler ownership, not run-row age.
-	ContainerRetainedUntil *string `json:"container_retained_until,omitempty"`
-	CleanupPending         bool    `json:"cleanup_pending,omitempty"`
-	CleanupError           string  `json:"cleanup_error,omitempty"`
-	// PublishRefusals are the branches of the ended session Cloudfield has
-	// not published, apart from Reason.
+	// PublishRefusals are the branches Cloudfield has not published, apart
+	// from Reason, of a session that has ended or whose sandbox is none or
+	// ending.
 	PublishRefusals []PublishRefusal `json:"publish_refusals,omitempty"`
 	// ControllerMemberID holds the run's control lease; empty means nobody
 	// does. No omitempty, so absence still means a gateway too old to say.
@@ -310,15 +307,17 @@ func rfc3339ValuePtr(t time.Time) *string {
 	return &s
 }
 
-// PublishRefusal is a branch of an ended session Cloudfield has not
-// published. Outcome is refused, branch-moved, branch-deleted,
-// commit-failed, publish-failed or checkout-kept; Error is git's error for
-// a failed commit or publish, and the removal's for a kept checkout.
-// Size, at least that many bytes unless Whole, and Bound describe a
-// refusal; Command raises the bound enough for it, with "<bytes>" when Size
-// is a lower bound. Note is the whole of it in words, as the session's
-// timeline gives it. Retry says run.republish tries it again; otherwise
-// RetryReason says why not.
+// PublishRefusal is a branch Cloudfield has not published, of a session that
+// has ended or whose sandbox is none or ending. Outcome is refused,
+// branch-moved, branch-deleted, commit-failed, publish-failed or
+// checkout-kept; Error is git's error for a failed commit or publish, and
+// what keeps the checkout for checkout-kept. Size, at least that many bytes
+// unless Whole, and Bound describe a refusal; Command raises the bound
+// enough for it, with "<bytes>" when Size is a lower bound. Note is the
+// whole of it in words, as the session's timeline gives it. Retry says
+// run.republish tries it again; otherwise RetryReason says why not. Kept
+// says the server keeps the branch's checkout: run.resume takes it up, and
+// run.discard deletes it.
 type PublishRefusal struct {
 	Branch      string `json:"branch"`
 	Outcome     string `json:"outcome"`
@@ -331,6 +330,7 @@ type PublishRefusal struct {
 	Note        string `json:"note"`
 	Retry       bool   `json:"retry"`
 	RetryReason string `json:"retry_reason,omitempty"`
+	Kept        bool   `json:"kept,omitempty"`
 }
 
 // RunRepublishTimeout bounds the try of one run.republish: a failed
@@ -928,13 +928,10 @@ type RunInjectParams struct {
 	ControlGeneration uint64 `json:"control_generation,omitempty"`
 }
 
-// RunCloseParams.Outcome is "merged" or "abandoned". Acknowledged is the
-// boot_error of run.close_check's warning a person was shown: while the
-// session still holds that error, it closes without the work in its VM.
+// RunCloseParams.Outcome is "merged" or "abandoned".
 type RunCloseParams struct {
-	RunID        string `json:"run_id"`
-	Outcome      string `json:"outcome"`
-	Acknowledged string `json:"acknowledged,omitempty"`
+	RunID   string `json:"run_id"`
+	Outcome string `json:"outcome"`
 }
 
 type RunHandoffParams struct {

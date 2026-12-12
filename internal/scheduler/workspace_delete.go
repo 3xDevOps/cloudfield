@@ -46,7 +46,7 @@ func (s *Scheduler) WithInactiveWorkspace(ctx context.Context, id domain.Workspa
 		}
 		s.mu.Lock()
 		entry := s.runs[run.ID]
-		busy := s.pending[run.ID] != nil || (entry != nil && (!entry.status.Terminal() || entry.finalizing || entry.destroyPending || !entry.retained))
+		busy := s.pending[run.ID] != nil || entry != nil
 		s.mu.Unlock()
 		if busy {
 			return fmt.Errorf("%w: session %s is still active or cleaning up", ErrInvalidTransition, run.ID)

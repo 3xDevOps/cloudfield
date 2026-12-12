@@ -18,8 +18,8 @@ func TestStorageRetentionUsesLiveOwnerAfterSidecarWriteFailure(t *testing.T) {
 	}{
 		{"evidence", &supervised{evidencePending: true}, "Evidence preservation pending"},
 		{"destroy", &supervised{destroyPending: true}, "Execution cleanup pending"},
-		{"container", &supervised{containerID: "live-container"}, "Retained execution environment"},
-		{"finalizing", &supervised{finalizing: true}, "Session finalization in progress"},
+		{"container", &supervised{containerID: "live-container"}, "Sandbox of an ended session"},
+		{"ending", &supervised{end: &endIntent{Kind: endKindEnding, Outcome: domain.RunCompleted}, finalizing: true}, "Session ending"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newTestEnv(t, nil)
@@ -28,8 +28,7 @@ func TestStorageRetentionUsesLiveOwnerAfterSidecarWriteFailure(t *testing.T) {
 			if err := e.db.CreateRun(t.Context(), run); err != nil {
 				t.Fatal(err)
 			}
-			old := sidecar{RunID: string(run.ID), ContainerID: "stale-container", RetainedUntil: &finished}
-			if err := e.sched.writeSidecar(old); err != nil {
+			if err := e.sched.writeSidecar(sidecar{RunID: string(run.ID), ContainerID: "stale-container"}); err != nil {
 				t.Fatal(err)
 			}
 			marker := e.sched.sidecarPath(run.ID)
@@ -37,9 +36,8 @@ func TestStorageRetentionUsesLiveOwnerAfterSidecarWriteFailure(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			deadline := time.Now().UTC().Add(time.Hour)
 			entry := tc.entry
-			entry.runID, entry.retainedUntil = run.ID, &deadline
+			entry.runID = run.ID
 			e.sched.mu.Lock()
 			e.sched.runs[run.ID] = entry
 			e.sched.mu.Unlock()
@@ -51,27 +49,14 @@ func TestStorageRetentionUsesLiveOwnerAfterSidecarWriteFailure(t *testing.T) {
 			// Force an actual persistence failure without changing the older marker.
 			stateDir := e.sched.cfg.StateDir
 			e.sched.cfg.StateDir = marker
-			err = e.sched.writeSidecar(sidecar{RunID: string(run.ID), RetainedUntil: &deadline, EvidencePending: entry.evidencePending, DestroyPending: entry.destroyPending})
+			err = e.sched.writeSidecar(sidecar{RunID: string(run.ID), EvidencePending: entry.evidencePending, DestroyPending: entry.destroyPending})
 			e.sched.cfg.StateDir = stateDir
 			if err == nil {
 				t.Fatal("expected sidecar persistence failure")
 			}
-			until, reason, err := e.sched.StorageRetention(t.Context(), run.ID)
-			info, retentionErr := e.sched.Retention(run)
-			wantPending := entry.evidencePending || entry.destroyPending || entry.finalizing
-			if retentionErr != nil || info.RetainedUntil == nil || !info.RetainedUntil.Equal(deadline) ||
-				info.CleanupPending != wantPending {
-				t.Fatalf("public live retention = %+v, %v", info, retentionErr)
-			}
-			if err != nil || !strings.Contains(reason, tc.want) || until == nil || !until.Equal(deadline) {
-				t.Fatalf("live ownership lost to stale marker: %v, %q, %v", until, reason, err)
-			}
-			if until == entry.retainedUntil {
-				t.Fatal("retention returned mutable lifecycle deadline pointer")
-			}
-			*until = finished
-			if !entry.retainedUntil.Equal(deadline) {
-				t.Fatal("caller mutated lifecycle deadline")
+			reason, err := e.sched.StorageRetention(t.Context(), run.ID)
+			if err != nil || !strings.Contains(reason, tc.want) {
+				t.Fatalf("live ownership lost to stale marker: %q, %v", reason, err)
 			}
 			after, err := os.ReadFile(marker)
 			if err != nil || !bytes.Equal(before, after) {
@@ -91,7 +76,6 @@ func TestRetentionSidecarOwnershipIsReadOnlyAndExplicit(t *testing.T) {
 		raw     string
 		status  domain.RunStatus
 		pending bool
-		cause   string
 		wantErr bool
 	}{
 		{name: "missing", status: domain.RunCompleted},
@@ -99,10 +83,11 @@ func TestRetentionSidecarOwnershipIsReadOnlyAndExplicit(t *testing.T) {
 		{name: "wrong owner", raw: `{"run_id":"another","destroy_pending":true}`, status: domain.RunCompleted, wantErr: true},
 		{name: "unknown owner", raw: `{}`, status: domain.RunCompleted, wantErr: true},
 		{name: "expired", raw: `{"run_id":"retention","container_id":"owned","retained_until":"2000-01-01T00:00:00Z"}`, status: domain.RunCompleted, pending: true},
+		{name: "ending", raw: `{"run_id":"retention","ending":{"kind":"ending","outcome":"merged","prefix":"wip: ","step":"Saving work"}}`, status: domain.RunMerged, pending: true},
 		{name: "evidence without container", raw: `{"run_id":"retention","evidence_pending":true}`, status: domain.RunCompleted, pending: true},
 		{name: "active retry", raw: `{"run_id":"retention","destroy_pending":true}`, status: domain.RunProvisioning, pending: true},
 		{name: "reopened", raw: `{"run_id":"retention","container_id":"owned","retained_until":"2000-01-01T00:00:00Z"}`, status: domain.RunRunning},
-		{name: "private diagnostic", raw: `{"run_id":"retention","destroy_pending":true,"cleanup_error":"/srv/private secret=token"}`, status: domain.RunCompleted, pending: true, cause: cleanupUnknownError},
+		{name: "private diagnostic", raw: `{"run_id":"retention","destroy_pending":true,"cleanup_error":"/srv/private secret=token"}`, status: domain.RunCompleted, pending: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// Deliberately no Store or Runtime: this API must only read ownership.
@@ -114,12 +99,9 @@ func TestRetentionSidecarOwnershipIsReadOnlyAndExplicit(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			info, err := s.Retention(run)
-			if (err != nil) != tc.wantErr || info.CleanupPending != tc.pending || info.CleanupError != tc.cause {
-				t.Fatalf("Retention = %+v, %v", info, err)
-			}
-			if !run.Status.Terminal() && info.RetainedUntil != nil {
-				t.Fatal("active session exposed a stale retention deadline")
+			reason, err := s.storageReason(run)
+			if pending := reason != "" && reason != "Active session"; (err != nil) != tc.wantErr || pending != tc.pending {
+				t.Fatalf("storageReason = %q, %v", reason, err)
 			}
 			if tc.raw != "" {
 				after, err := os.ReadFile(path)

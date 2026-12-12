@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { toast } from 'sonner'
 import { CloseConfirmation } from '@/components/close-warnings'
 import { api, ApiError } from '@/lib/api'
@@ -22,7 +22,7 @@ const reported = (over: Partial<Run> = {}) =>
 function seed(over: Partial<Run> = {}, more: Run[] = []) {
   const records = [reported(over), ...more].map((r) => toRecord(r))
   useStore.setState({
-    info: { ...serverInfo, member: alice },
+    info: { ...serverInfo, member: alice, features: [...(serverInfo.features ?? []), 'sandbox'] },
     capabilities: { gateway: 'remote', methods: ['*'], ws: [] },
     members: { [alice.id]: alice, [bob.id]: bob },
     runs: Object.fromEntries(records.map((record) => [record.id, record])),
@@ -80,11 +80,25 @@ describe('FinishBox', () => {
     const complete = await screen.findByRole('button', { name: 'Mark complete' })
     expect(box()?.textContent).toContain('Finished · no unmerged commits')
     await waitFor(() => expect(box()?.textContent).toContain('checkout rewritten and tested'))
-    expect(document.getElementById(complete.getAttribute('aria-describedby') ?? '')?.textContent).toBe('Mark complete commits any uncommitted files to cloudfield/run_1 and closes the session. The branch stays; Resume reopens the session.')
+    expect(document.getElementById(complete.getAttribute('aria-describedby') ?? '')?.textContent).toBe('Mark complete commits any uncommitted files to cloudfield/run_1, closes the session and removes its sandbox with the files git ignores. The branch stays; Resume starts a new sandbox on it.')
     expect(document.activeElement).not.toBe(complete)
     fireEvent.click(complete)
     await waitFor(() => expect(api.runReview).toHaveBeenCalledWith('run_1', 'complete'))
-    expect(useStore.getState().runs.run_1).toMatchObject({ review: 'accepted', status: 'completed' })
+  })
+
+  it('waits for the server’s end, then says where the work is', async () => {
+    seed()
+    const answer = Promise.withResolvers<Run>()
+    vi.mocked(api.runReview).mockReturnValueOnce(answer.promise)
+    render(<Box />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark complete' }))
+    await waitFor(() => expect(button('Closing…')).toHaveProperty('disabled', true))
+    expect(useStore.getState().runs.run_1).toMatchObject({ review: 'ready', status: 'needs-attention' })
+    act(() => useStore.getState().patchRun('run_1', { sandbox: { state: 'ending', step: 'Saving work' } }))
+    expect(box()).toBeNull()
+    await act(async () => answer.resolve(reported({ sandbox: { state: 'ending', step: 'Saving work' } })))
+    act(() => useStore.getState().patchRun('run_1', { status: 'completed', state: '', review: 'accepted', finished_at: '2026-08-14T10:20:00Z', last_commit: '9f3c2a1b7d4e', sandbox: { state: 'none', released_at: '2026-08-14T10:20:05Z' } }))
+    expect(box()?.textContent).toMatch(/^Marked complete .* · Work is on cloudfield\/run_1 at 9f3c2a1b\./)
   })
 
   it('shows a session with no recorded review, which the sidebar lists as Finished: review, without a Review later that would do nothing', async () => {
@@ -101,7 +115,7 @@ describe('FinishBox', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Close anyway…' }))
     expect(box()?.textContent).toContain('Write the backoff testCommits on cloudfield/run_1 are not merged into main')
     fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Close this session anyway?' })).getByRole('button', { name: 'Close anyway' }))
-    await waitFor(() => expect(api.runClose).toHaveBeenCalledWith('run_1', 'merged', ''))
+    await waitFor(() => expect(api.runClose).toHaveBeenCalledWith('run_1', 'merged'))
   })
 
   it('does not record a merged close while another pull request of the session is open', async () => {
@@ -140,7 +154,7 @@ describe('FinishBox', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Close as merged' }))
     expect(box()?.textContent).toContain('Finished · merged into main')
     expect(box()?.textContent).not.toContain('are not merged')
-    await waitFor(() => expect(api.runClose).toHaveBeenCalledWith('run_1', 'merged', ''))
+    await waitFor(() => expect(api.runClose).toHaveBeenCalledWith('run_1', 'merged'))
     expect(api.runReview).not.toHaveBeenCalled()
   })
 
@@ -153,7 +167,7 @@ describe('FinishBox', () => {
     expect(box()?.textContent).toContain('Unfinished subsessions close with it:Write the backoff test')
     fireEvent.click(close)
     const dialog = await screen.findByRole('alertdialog', { name: 'Close this session anyway?' })
-    expect(dialog.textContent).toContain('Close anyway commits any uncommitted files to cloudfield/run_1 and closes the session. The branch stays;')
+    expect(dialog.textContent).toContain('Close anyway commits any uncommitted files to cloudfield/run_1, closes the session and removes its sandbox with the files git ignores. The branch stays;')
     expect(dialog.textContent).not.toContain('records it as')
     expect(api.runReview).not.toHaveBeenCalled()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close anyway' }))
@@ -265,27 +279,26 @@ describe('FinishBox', () => {
     expect(await screen.findByRole('button', { name: 'Mark complete' })).toBeDefined()
   })
 
-  it('puts the box back and shows the server’s error when the close is refused', async () => {
+  it('shows the server’s error when the close is refused, and offers it again', async () => {
     seed()
     const answer = Promise.withResolvers<never>()
     vi.mocked(api.runReview).mockReturnValueOnce(answer.promise)
-    vi.mocked(api.runGet).mockResolvedValueOnce(reported())
     render(<Box />)
     fireEvent.click(await screen.findByRole('button', { name: 'Mark complete' }))
-    await waitFor(() => expect(box()).toBeNull())
+    await screen.findByRole('button', { name: 'Closing…' })
     answer.reject(new ApiError(400, 'session is protected', -32602))
     await screen.findByRole('button', { name: 'Mark complete' })
     expect(useStore.getState().runs.run_1).toMatchObject({ review: 'ready', status: 'needs-attention' })
     expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('session is protected'))
   })
 
-  it('says a sleeping saved session is woken to close', async () => {
+  it('says a sleeping saved session is started without its agent to close', async () => {
     seed({ asleep_since: '2026-08-14T10:00:00Z', asleep_saved: true })
     render(<Box />)
     const complete = await screen.findByRole('button', { name: 'Mark complete' })
     expect(complete.getAttribute('aria-describedby')?.split(' ').map((id) => document.getElementById(id)?.textContent)).toEqual([
       expect.stringMatching(/^Mark complete commits any uncommitted files/),
-      'Asleep: closing tries to wake it to commit its files; its processes end either way.',
+      'Asleep: closing starts its sandbox again, without the agent, to commit its files.',
     ])
   })
 

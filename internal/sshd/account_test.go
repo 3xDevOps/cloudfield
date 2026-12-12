@@ -323,14 +323,14 @@ func TestAccountRevokeFencesAdmittedProvisioningRun(t *testing.T) {
 	}
 }
 
-// Relaunch reuses the retained container, so a handoff cannot silently
-// authorize access to an unshared backing account.
-func TestRelaunchRetainedRunRequiresCurrentAccountGrant(t *testing.T) {
+// Relaunch starts a sandbox on the session's account, so a handoff cannot
+// silently authorize access to an unshared backing account.
+func TestRelaunchRequiresCurrentAccountGrant(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
 	ctx := context.Background()
-	if _, err := e.store.UpdateRunStatus(ctx, e.run.ID, domain.RunMerged, "closed; retained container", "", nil, nil); err != nil {
-		t.Fatalf("mark session retained: %v", err)
+	if _, err := e.store.UpdateRunStatus(ctx, e.run.ID, domain.RunMerged, "closed", "", nil, nil); err != nil {
+		t.Fatalf("end the session: %v", err)
 	}
 	_, grantee := addMember(t, e, "Grace", domain.RoleCollaborator, false)
 	if err := e.store.TransferRun(ctx, e.run.ID, grantee.ID); err != nil {
@@ -374,14 +374,14 @@ func TestRelaunchRetainedRunRequiresCurrentAccountGrant(t *testing.T) {
 	}
 }
 
-// A completed account-share revoke must win before retained-run admission's
+// A completed account-share revoke must win before relaunch admission's
 // fresh authorization check; the scheduler must never see the denied run.
 func TestRelaunchRejectsCompletedAccountRevokeBeforeFreshCheck(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
 	ctx := context.Background()
-	if _, err := e.store.UpdateRunStatus(ctx, e.run.ID, domain.RunMerged, "closed; retained container", "", nil, nil); err != nil {
-		t.Fatalf("mark session retained: %v", err)
+	if _, err := e.store.UpdateRunStatus(ctx, e.run.ID, domain.RunMerged, "closed", "", nil, nil); err != nil {
+		t.Fatalf("end the session: %v", err)
 	}
 	_, grantee := addMember(t, e, "Grace", domain.RoleCollaborator, false)
 	if _, err := e.store.ShareAccount(ctx, e.member.ID, grantee.ID); err != nil {
@@ -490,14 +490,14 @@ func TestLaunchRejectsAccountRevokeCompletedWhileWaitingForAdmission(t *testing.
 	}
 }
 
-// Once retained-run admission enters Runs.Relaunch, a steering-policy revoke
+// Once relaunch admission enters Runs.Relaunch, a steering-policy revoke
 // waits for that admission boundary instead of returning while it is in flight.
 func TestRelaunchAdmissionSerializesWorkspaceSteerRevocation(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
 	ctx := context.Background()
-	if _, err := e.store.UpdateRunStatus(ctx, e.run.ID, domain.RunMerged, "closed; retained container", "", nil, nil); err != nil {
-		t.Fatalf("mark session retained: %v", err)
+	if _, err := e.store.UpdateRunStatus(ctx, e.run.ID, domain.RunMerged, "closed", "", nil, nil); err != nil {
+		t.Fatalf("end the session: %v", err)
 	}
 	_, grantee := addMember(t, e, "Grace", domain.RoleCollaborator, false)
 	if _, err := e.store.ShareAccount(ctx, e.member.ID, grantee.ID); err != nil {

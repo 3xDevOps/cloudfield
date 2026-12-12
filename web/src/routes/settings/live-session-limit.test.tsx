@@ -10,7 +10,7 @@ function seed(role: 'super_admin' | 'admin') {
     info: { ...serverInfo, features: [...(serverInfo.features ?? []), 'workspace-access'], member: { ...alice, role } },
     connection: 'live',
     hydrated: true,
-    capabilities: { gateway: 'remote', methods: ['server.info', 'server.live_session_limit', 'run.release'], ws: [] },
+    capabilities: { gateway: 'remote', methods: ['server.info', 'server.live_session_limit'], ws: [] },
   })
 }
 
@@ -84,7 +84,7 @@ describe('Live sessions per member row', () => {
     seed('admin')
     const call = await open({ max_live_sessions_per_member: 8, most_live: 3 })
 
-    expect(screen.getByText('Retained sandboxes')).toBeTruthy()
+    expect(screen.getByText('Version')).toBeTruthy()
     expect(screen.queryByLabelText('Live sessions per member')).toBeNull()
     expect(call).not.toHaveBeenCalled()
   })

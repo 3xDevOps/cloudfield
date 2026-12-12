@@ -65,7 +65,8 @@ func (c *attentionCaller) Call(ctx context.Context, method string, params json.R
 	case protocol.MethodAssistantPreferenceShow:
 		return json.RawMessage(`{"id":"pref-1","text":"Prefer table output","scope":"all","source":"assistant"}`), nil
 	case protocol.MethodRunGet:
-		return json.RawMessage(`{"run":{"id":"run-1","title":"Fix login","task":"t","member_id":"m2"}}`), nil
+		return json.RawMessage(`{"run":{"id":"run-1","title":"Fix login","task":"t","member_id":"m2",
+			"publish_refusals":[{"branch":"fix-login","outcome":"checkout-kept","error":"it holds a stash","kept":true}]}}`), nil
 	case protocol.MethodRunCloseCheck:
 		return json.RawMessage(`{"runs":[{"run_id":"run-1","warnings":[{"kind":"pull_request","detail":"Pull request acme/shop#7 was open, not merged, when Cloudfield last checked 2026-11-03T18:20:00Z","url":"https://github.com/acme/shop/pull/7"}]}]}`), nil
 	case protocol.MethodWatchGet:
@@ -88,6 +89,7 @@ func TestEveryConfirmedMethodHasItsOwnSummary(t *testing.T) {
 		protocol.MethodRunInject:       protocol.RunInjectParams{RunID: "run-1", Message: "hi", Attachments: []string{"shot.png"}, IdempotencyKey: "k"},
 		protocol.MethodRunKill:         protocol.RunIDParams{RunID: "run-1"},
 		protocol.MethodRunClose:        protocol.RunCloseParams{RunID: "run-1", Outcome: "abandoned"},
+		protocol.MethodRunDiscard:      protocol.RunIDParams{RunID: "run-1"},
 		protocol.MethodEnvSave:         nil,
 		protocol.MethodRunInputRespond: protocol.RunInputRespondParams{RunID: "run-1", RequestID: "req-1", OptionID: "once"},
 		protocol.MethodRunRoomPost: protocol.RunRoomPostParams{WorkspaceID: "ws-1", RunID: "run-1", Kind: protocol.RoomMessageReply, Body: "yes",
@@ -117,6 +119,7 @@ func TestEveryConfirmedMethodHasItsOwnSummary(t *testing.T) {
 		protocol.MethodRunInject:       `Send to session run-1 ("Fix login"), owned by Grace: "hi", attaching "shot.png"`,
 		protocol.MethodRunKill:         `Stop session run-1 ("Fix login"), owned by Grace`,
 		protocol.MethodRunClose:        `Close session run-1 ("Fix login") as abandoned, owned by Grace. Before closing: Pull request acme/shop#7 was open, not merged, when Cloudfield last checked 2026-11-03T18:20:00Z`,
+		protocol.MethodRunDiscard:      `Delete the checkout Cloudfield keeps for session run-1 ("Fix login"), owned by Grace, and what only it holds: branch fix-login: "it holds a stash"`,
 		protocol.MethodEnvSave:         `Save your environment as a new image; new sessions and terminals start from it`,
 		protocol.MethodRunInputRespond: `Allow once session run-1's request ("Fix login"), owned by Grace: "Run git push", choosing "Allow once"`,
 		protocol.MethodRunRoomPost:     `Reply on session run-1 ("Fix login"), owned by Grace: "yes", anchored at "main.go:3-9"`,

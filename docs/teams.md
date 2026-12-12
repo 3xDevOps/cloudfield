@@ -497,7 +497,7 @@ When the size was cut short, it reads `at least <size>`, the box asks for a
 bound above it, and the command ends in `<bytes>` for you to fill in.
 
 The server tries each such publish again when it starts and then every
-hour, whatever `--checkout-ttl` is. A try moves the branch to the session's
+hour. A try moves the branch to the session's
 HEAD from a tip the session published, or the fork point it was made at,
 even to a HEAD that does not descend from that tip, such as an amended
 commit, and from any other tip only when the HEAD descends from it;
@@ -541,9 +541,9 @@ The hourly try, and the one at start, publish exactly that commit, never
 a later HEAD of the checkout, under the same bound and the same rules for
 a branch a member moved or deleted. A failed commit is tried again, commit
 then publish, only while the session's checkout is a directory on the
-server; a VM's is committed by the boot that captures its work. Once
-checkout cleanup has removed a server checkout, its failed commit is no
-longer tried, and the timeline says so. A failed
+server; a VM's is committed when **Resume** starts a VM on its disk. Once a
+server checkout is gone, its failed commit is no longer tried, and the
+timeline says so. A failed
 commit's error stays until a commit succeeds or the checkout is gone; then the publish after it
 decides what the session keeps: nothing once the branch is published, or
 the publish's own refusal or error. A failed publish's error goes with
@@ -559,8 +559,8 @@ unpublished branch of the session that try covers and shows what is still
 not published; the command exits non-zero while any is. Whoever may close the
 session may ask, from the dashboard or the CLI; a connector and the
 assistant may not. The try runs for at most 5 minutes. A VM's failed
-commit, and a checkout the server keeps because its commits are not
-published ([failure handling](failure-handling.md#what-stays-after-a-session-ends)), are not in that try:
+commit, and a checkout the server keeps because it holds work its branch
+lacks ([A kept checkout](failure-handling.md#a-kept-checkout)), are not in that try:
 their box has no **Publish again** and says why, as does the CLI.
 
 A parent's `aether-internal subsession fetch` of an ended subsession
@@ -568,8 +568,9 @@ publishes the checkout of the branch it fetches as cleanup does, without
 waiting for the next try, and fails with that publish's error while it
 cannot.
 
-Checkout cleanup, `--checkout-ttl` (72 hours) after a session ended,
-removes a checkout only once the session's branch holds its HEAD. When the
+A session's end, and the hourly pass after it, remove a checkout only once
+the session's branch holds its HEAD, among the other checks of [A kept
+checkout](failure-handling.md#a-kept-checkout). When the
 branch is behind the HEAD, or still at the last tip the session's own
 publish moved it to, as after the session amended a published commit,
 cleanup publishes it once. If that publish fails
@@ -580,7 +581,7 @@ keeps the checkout until the branch holds it or the session is deleted.
 When a member deleted the branch, cleanup does not bring it back and keeps
 the checkout until some ref of the workspace repository holds the HEAD. An ended session
 is made live again with **Resume** or `cfd resume <session-id>`, which uses
-a checkout cleanup has not removed and otherwise checks the branch out at its
+a checkout the server kept and otherwise checks the branch out at its
 tip ([Resuming an ended session](failure-handling.md#resuming-an-ended-session));
 while it runs, it publishes as above.
 
@@ -789,11 +790,12 @@ more than one workspace exists`. `cfd sessions` lists sessions from every worksp
 
 | Command | What it does |
 | --- | --- |
-| `cfd sessions` | Every open session you can see, every finished one that awaits its owner's review or still keeps its sandbox, and the 100 newest other finished ones, colored by owner, with its `MODE`, the `PARENT` of a subsession, the count of agent `MAIL` it has not acknowledged, and an `OVERLAP` column. `TITLE` and `TASK` are cut to 60 and 80 characters. `--all` lists every finished session, `--archived` the archived ones, `--needs-you` only sessions that need a member |
+| `cfd sessions` | Every open session you can see, every finished one that awaits its owner's review or whose sandbox is still being removed, and the 100 newest other finished ones, colored by owner, with its `MODE`, the `PARENT` of a subsession, the count of agent `MAIL` it has not acknowledged, and an `OVERLAP` column. `TITLE` and `TASK` are cut to 60 and 80 characters. `--all` lists every finished session, `--archived` the archived ones, `--needs-you` only sessions that need a member |
 | `cfd who` | Who is online and which sessions they watch |
 | `cfd attach [--read-only] <session>` | Attach to a session's terminal. Several people can attach at once |
 | `cfd message [--steer] [--attach <path>]... <session> "..."` | Message a session's agent. It shows as a banner in your color. `--attach` sends a file with it, `--steer` adds it to an Enhanced agent's running turn |
-| `cfd pause`, `resume`, `kill <session>` | Freeze a session, which keeps its memory, thaw it, or kill it. `cfd resume` also reopens an ended session, in its kept sandbox or a new one on its branch; `--login <name>` or `--account <member-id>` moves it to another login, and `--on-its-own` resumes a subsession whose parent has ended ([Resuming an ended session](failure-handling.md#resuming-an-ended-session)). A kill ends a session and removes its sandbox, and a live session normally ends as abandoned; the checkout stays until the server's checkout cleanup and the transcript survives, and `cfd resume` starts a new sandbox on its branch. `cfd close` ends a session, and a Standard or Enhanced one can keep its sandbox to resume in ([what stays](failure-handling.md#what-stays-after-a-session-ends)) |
+| `cfd pause`, `resume`, `kill <session>` | Freeze a session, which keeps its memory, thaw it, or kill it. `cfd resume` also reopens an ended session in a new sandbox on its branch; `--login <name>` or `--account <member-id>` moves it to another login, and `--on-its-own` resumes a subsession whose parent has ended ([Resuming an ended session](failure-handling.md#resuming-an-ended-session)). A kill ends a session, a live one normally as abandoned, and `cfd close` ends one as merged or abandoned: either commits its work to its branch and removes its sandbox, and the transcript survives ([what stays](failure-handling.md#what-stays-after-a-session-ends)) |
+| `cfd discard <session> [--yes]` | Delete the checkout the server keeps for a session because it holds work the session's branches lack, and that work, after listing what is lost ([A kept checkout](failure-handling.md#a-kept-checkout)) |
 | `cfd interrupt <session>` | Stop the agent's current turn and keep the session open: an Enhanced session, or a Standard Codex one. Any other Standard agent stops on its own key after `cfd attach` |
 | `cfd sessions --needs-you` | Sessions waiting on a member, then on stderr what each needs from you with the command that answers it, or that it waits on another member. `cfd sessions <session-id>` prints that for one session on stdout, with its agent, mode, parent, unacknowledged mail, controller and wait conditions |
 | `cfd timeline` | The workspace history. `cfd timeline <session-id>` shows one session's. Filter with `--member`, `--type`, `--limit`. `--jsonl` exports |
@@ -842,6 +844,7 @@ fails, Cloudfield keeps the checkout and transcript instead of deleting them.
 ```sh
 cfd close <session> --outcome merged|abandoned   # close a finished session after reviewing it
 cfd archive <session>                            # hide a finished session; unarchive restores it
+cfd discard <session>                            # delete a kept checkout and the work only it holds
 cfd delete <session>                             # stop it and remove its checkout and records
 ```
 

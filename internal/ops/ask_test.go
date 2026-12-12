@@ -126,13 +126,14 @@ func TestSessionSaysWhichBranchesAreNotPublished(t *testing.T) {
 	}
 
 	r.PublishRefusals = []protocol.PublishRefusal{{Branch: "cloudfield/run-fix-1", Outcome: "checkout-kept", Error: "gitengine: keep the checkout: disk full",
-		RetryReason: "Cloudfield keeps the session's checkout"}}
+		RetryReason: "Cloudfield keeps the session's checkout", Kept: true}}
 	f.answers[protocol.MethodRunGet] = returns(protocol.RunResult{Run: r})
 	text, out = run(t, connectorSession(t, f), "aether_get_session", map[string]any{"run_id": r.ID})
 	rows, _ = out["publish_refusals"].([]any)
 	if strings.Contains(text, "Publish again") || len(rows) != 1 || rows[0].(map[string]any)["retry"] != false ||
-		rows[0].(map[string]any)["retry_reason"] != "Cloudfield keeps the session's checkout" {
-		t.Fatalf("aether_get_session of a kept checkout = %q %v, want why it is not tried and no Publish again", text, out)
+		rows[0].(map[string]any)["retry_reason"] != "Cloudfield keeps the session's checkout" || rows[0].(map[string]any)["kept"] != true ||
+		!strings.Contains(text, "Cloudfield keeps the checkout that holds that work, which resuming the session takes up and Discard on its page deletes.") {
+		t.Fatalf("aether_get_session of a kept checkout = %q %v, want why it is not tried, no Publish again, and the kept checkout", text, out)
 	}
 }
 
@@ -168,6 +169,10 @@ func TestSessionSaysWhereItsSandboxIs(t *testing.T) {
 	text, out := get(&protocol.RunSandbox{State: protocol.SandboxStarting, Step: protocol.SandboxStepSetup})
 	if !strings.Contains(text, "Its sandbox is starting (Running setup).") || out["sandbox"].(map[string]any)["state"] != protocol.SandboxStarting {
 		t.Fatalf("a session whose sandbox starts = %q %v", text, out)
+	}
+	text, out = get(&protocol.RunSandbox{State: protocol.SandboxEnding, Step: protocol.SandboxStepSave})
+	if !strings.Contains(text, "Cloudfield is saving its work and removing its sandbox (Saving work).") || out["sandbox"].(map[string]any)["state"] != protocol.SandboxEnding {
+		t.Fatalf("a session whose sandbox ends = %q %v", text, out)
 	}
 	failed := "run the setup script: exit status 3"
 	text, out = get(&protocol.RunSandbox{State: protocol.SandboxNone, Error: failed})

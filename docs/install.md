@@ -951,8 +951,6 @@ after the key and value of `config set`.
 | `tailnet-sign-in` | on; setup writes `false` on a server where no member has a tailnet login | When tailscaled runs on the host, a member who joined by tailnet login before GitHub sign-in signs in by it, over SSH and on the dashboard ([networking.md](networking.md#who-is-let-in)). A tailnet login admits nobody new. `false` leaves signed-in devices as the only way in, over the tailnet too, and cannot be combined with `web-port`. The retired `tailnet-require-key = true` reads as `false`; `tailnet-require-key = false` and `tailnet-auto-join` are ignored. |
 | `run-cpus`, `run-memory`, `run-pids` | 8 CPUs (at most the host's), 8 GiB, 4096 | Ceilings per session and member environment, not reservations. |
 | `min-free-disk` | `0` (5% of the filesystem, 5 to 20 GiB) | Free-space reserve the server's own writes leave free and below which a VM session's home takes no new space. With `session-runtime vm`, new sessions are refused that far plus the save band above it, and the writes the server can skip need 4 GiB more ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)). Negative turns every one of these checks off. |
-| `checkout-ttl` | `72h` | How long a finished session's checkout is kept after the session ends. It also stays while the session's container is kept. Negative keeps it forever. |
-| `run-container-ttl` | `720h`; `168h` for a container that stays frozen in memory | The longest a closed session's container or VM disks are kept so the session can resume in them; after that, Resume builds a new sandbox ([Resuming an ended session](failure-handling.md#resuming-an-ended-session)). They go sooner, the soonest to expire first, once the filesystem holding them is 85% full ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)). A resumed session's clock restarts at its next close. |
 | `run-sleep-after` | `30m`; `5m` for session VMs | How long an idle Enhanced Claude Code session keeps its container running before Cloudfield stops it until its next use, and how long an idle session VM runs before it falls asleep ([Idle sleep](failure-handling.md#idle-sleep)). A value you set applies to both. `0` keeps every session awake. |
 | `vm-unload-after` | `1h` | How long a sleeping session VM stays paused in memory, where it wakes in milliseconds, before Cloudfield saves it to disk; sooner when the host is short of memory ([Sessions in VMs](failure-handling.md#sessions-in-vms)). `0` saves it as it falls asleep. |
 | `browser-image` | `ghcr.io/3xdevops/cloudfield-browser:<release>` when the release's `aether-release.json` lists it, else `ghcr.io/3xdevops/aether-browser:<release>` ([the standard image](environments.md#the-standard-image) says how the server decides) | The image a session's **Browser** tab starts from. Set it and updates stop moving it. `CLOUDFIELD_BROWSER_IMAGE` in the env file sets it when neither `server.conf` nor the command line does; `AETHER_BROWSER_IMAGE` still works. |
@@ -1202,7 +1200,7 @@ optional writes must
 ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)):
 
 ```
-v0.8.7-beta.13 migrates the database, and its copy for a rollback (/var/lib/aether/server-update/cloudfield.db.pre-update) does not fit: Cloudfield data filesystem has <n> free bytes and <n> bytes booked by writes under way; the database copy an update rolls back to needs <n> bytes above the <n> kept free (the <n> reserve, <n> for saving session VM memory, 4294967296 that keeps disk cleanup from starting): <n> bytes short. Nothing was replaced or stopped. Free at least <n> bytes there, by deleting sessions you no longer need (cloudfield delete <session-id>) or with Free retained sandboxes in the dashboard, then update again
+v0.8.7-beta.13 migrates the database, and its copy for a rollback (/var/lib/aether/server-update/cloudfield.db.pre-update) does not fit: Cloudfield data filesystem has <n> free bytes and <n> bytes booked by writes under way; the database copy an update rolls back to needs <n> bytes above the <n> kept free (the <n> reserve, <n> for saving session VM memory, 4294967296 that keeps disk cleanup from starting): <n> bytes short. Nothing was replaced or stopped. Free at least <n> bytes there, by deleting sessions you no longer need (cloudfield delete <session-id>), then update again
 ```
 
 The disk cleanup that runs when space is low stops at that same line, so it
@@ -1239,7 +1237,7 @@ has yet to write. A copy that no longer fits is not made, and the previous
 server is started again:
 
 ```
-v0.8.7-beta.13 migrates the database, and its copy for a rollback (/var/lib/aether/server-update/cloudfield.db.pre-update) does not fit: Cloudfield data filesystem has <n> free bytes and 0 bytes booked by writes under way; the database copy an update rolls back to needs <n> bytes above the <n> kept free (the <n> reserve, <n> for saving session VM memory, 4294967296 that keeps disk cleanup from starting): <n> bytes short. The room was taken after the first check, and no copy was made. Free at least <n> bytes there, by deleting sessions you no longer need (cloudfield delete <session-id>) or with Free retained sandboxes in the dashboard, then update again
+v0.8.7-beta.13 migrates the database, and its copy for a rollback (/var/lib/aether/server-update/cloudfield.db.pre-update) does not fit: Cloudfield data filesystem has <n> free bytes and 0 bytes booked by writes under way; the database copy an update rolls back to needs <n> bytes above the <n> kept free (the <n> reserve, <n> for saving session VM memory, 4294967296 that keeps disk cleanup from starting): <n> bytes short. The room was taken after the first check, and no copy was made. Free at least <n> bytes there, by deleting sessions you no longer need (cloudfield delete <session-id>), then update again
 ```
 
 `sudo cfd-server update` prints each step as it runs, with how long it
@@ -1895,6 +1893,59 @@ every unexpired code in `<data-dir>/invites/`. Delete that directory before
 such a downgrade. That release also does not start where `tailnet-sign-in` is
 set; [networking.md](networking.md#what-an-attacker-can-and-cannot-do) says
 what to edit in the config file and the unit first.
+
+### Upgrading to sandboxes removed at a session's end
+
+Releases before this one kept a closed session's container or VM for up to
+30 days, and its checkout for 72 hours, so **Resume** could reopen it in
+place. From this release a session's end saves its work to its branch and
+removes the sandbox; a checkout goes with it once its branch holds all of
+its work, and is kept otherwise
+([What stays after a session ends](failure-handling.md#what-stays-after-a-session-ends)).
+**Resume** builds a new sandbox on the branch.
+
+- **The first start.** The migration drops what an ended session's reason
+  said about a kept sandbox: `closed; retained container` and `retained
+  container expired`, for example, both read `closed`. Nothing on disk
+  changes. The server then logs, once, how many sandboxes and checkouts
+  ended sessions left:
+  `scheduler: recovery: ended sessions left sandboxes and checkouts; ...`
+  with `sandboxes=`, `vms=`, `containers=` and `checkouts=`. It removes no
+  sandbox of an ended session before it is ready, so an update whose server
+  does not finish starting, and is rolled back, has removed none.
+- **Kept sandboxes.** Once ready, the server takes up each kept sandbox as an end
+  that waits: it commits and publishes what changed since the close, checks
+  for work a commit cannot carry, captures evidence, removes the sandbox and
+  deletes the checkout where its branch holds everything. A kept VM is booted
+  for this, without its agent. Sandboxes go one at a time, at most one
+  per poll, the one using the most disk first, and a close or kill a person
+  asks for goes ahead of them, so a server that kept many takes hours. Each
+  session's timeline notes `Cloudfield removed the sandbox this ended
+  session kept: it no longer keeps the sandbox of a session that has ended.`
+  and where its work is. **Resume** works meanwhile: it saves that sandbox's
+  work first.
+- **Checkouts with no sandbox** that the 72-hour cleanup had not reached yet
+  go through the hourly pass
+  ([A kept checkout](failure-handling.md#a-kept-checkout)). A directory checkout is checked like any
+  other. A VM checkout disk whose VM was already gone cannot be booted, so
+  it is judged by what the server recorded of it; what that can miss is
+  work the 72-hour cleanup would have deleted anyway.
+- **Files git ignores** in a kept sandbox, such as `.env` or build output,
+  go with it, as do installed packages and processes. Before updating,
+  **Resume** each closed session whose ignored files you still need and copy
+  them out: an open session keeps its sandbox.
+- **Idle sessions.** A session closed after 7 days without activity loses
+  its sandbox, and so its ignored files, at that close, not 30 days later.
+- **Retired options.** `checkout-ttl` and `run-container-ttl` are gone. A
+  config file that sets one still starts the server, which logs `config:
+  option no longer exists and is ignored`, but a systemd unit whose
+  `ExecStart` passes one as a flag does not start: `flag provided but not
+  defined: -run-container-ttl`. Edit the unit with `sudo systemctl edit
+  --full cloudfield-server`, then `sudo systemctl restart
+  cloudfield-server`.
+- **No way back.** An older release does not open the migrated database
+  (`--allow-downgrade` never crosses a schema), and a sandbox this release
+  removed is gone.
 
 ### Verified releases
 

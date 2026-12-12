@@ -4,6 +4,7 @@ package vm
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +13,8 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // keptSession is a session VM on a small workspace whose main process has
@@ -39,7 +42,7 @@ func (h *checkoutHost) finish(t *testing.T, key string) {
 // assertDiskKept fails unless removal kept the checkout disk on the host.
 func (h *checkoutHost) assertDiskKept(t *testing.T, key string, err error) {
 	t.Helper()
-	if err == nil || !strings.Contains(err.Error(), "whose commits are not published") {
+	if err == nil || !strings.Contains(err.Error(), "which holds work its branch lacks") {
 		t.Fatalf("RemoveRunCheckout = %v, want the disk kept", err)
 	}
 	disk := filepath.Join(filepath.Dir(h.repos), "checkouts", key, "disk.qcow2")
@@ -99,5 +102,84 @@ func TestKVMRemovalKeepsADiskWhoseFinalCommitFailed(t *testing.T) {
 	h.assertDiskKept(t, key, err)
 	if !strings.Contains(err.Error(), commitErr.Error()) {
 		t.Fatalf("RemoveRunCheckout = %v, want the commit's error %q", err, commitErr)
+	}
+}
+
+// TestKVMAStashKeepsTheCheckoutDisk ends a session whose agent stashed its
+// work: the final commit carries nothing of it, the guest's check finds the
+// stash, and the removal keeps the disk and names it.
+func TestKVMAStashKeepsTheCheckoutDisk(t *testing.T) {
+	h, key, run := keptSession(t, "stash")
+	h.sh(t, key, "echo parked > parked.txt && git add parked.txt && git -c user.name=Agent -c user.email=agent@localhost stash -q")
+	h.finish(t, key)
+
+	if _, err := h.git.CommitAll(t.Context(), run, "aether: a task", keptMember, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.git.PublishRunBranch(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.git.CheckUncarried(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.e.destroy(t.Context(), key); err != nil {
+		t.Fatal(err)
+	}
+
+	err := h.git.RemoveRunCheckout(t.Context(), run)
+	h.assertDiskKept(t, key, err)
+	if !strings.Contains(err.Error(), `a stash ("stash@{0}")`) {
+		t.Fatalf("RemoveRunCheckout = %v, want it to name the stash", err)
+	}
+}
+
+// TestKVMAnOldGuestIsBootedAgainForTheCheck ends a session VM booted on the
+// helper of an older release, named by AETHER_VM_TEST_OLD_SERVER, as a VM
+// that ran across an update is: its guest cannot run the check for work a
+// commit cannot carry, so the end stops the VM and boots it for capture on
+// this server's helper, whose check finds the stash and keeps the disk.
+func TestKVMAnOldGuestIsBootedAgainForTheCheck(t *testing.T) {
+	old := os.Getenv("AETHER_VM_TEST_OLD_SERVER")
+	if old == "" {
+		t.Skip("set AETHER_VM_TEST_OLD_SERVER to a released aether-server from before the check for work a commit cannot carry")
+	}
+	h := newCheckoutHost(t)
+	current := h.e.cfg.Helper
+	h.e.cfg.Helper = old
+	ws := domain.WorkspaceID("wskeptold")
+	base := h.workspace(t, ws, 20)
+	key := fmt.Sprintf("run-vmold-%x", time.Now().Unix())
+	run, ctx := domain.RunID(key), t.Context()
+	h.session(t, ws, key, base)
+	h.e.cfg.Helper = current
+	h.sh(t, key, "echo parked > parked.txt && git add parked.txt && git -c user.name=Agent -c user.email=agent@localhost stash -q")
+	h.git.StopDiffWatch(run)
+	if _, err := h.git.CommitAll(ctx, run, "aether: a task", keptMember, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.git.PublishRunBranch(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.git.CheckUncarried(ctx, run); !errors.Is(err, guest.ErrGuestCheckOutdated) {
+		t.Fatalf("the check in a guest on an older helper = %v, want ErrGuestCheckOutdated", err)
+	}
+	if err := h.e.stop(ctx, key, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	rt, id := &Runtime{vms: h.e}, runtime.ID(idPrefix+key)
+	if err := rt.BootForCapture(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.git.CheckUncarried(runtime.ForCapture(ctx), run); err != nil {
+		t.Fatalf("the check after a boot on this server's helper = %v", err)
+	}
+	rt.EndCapture(id)
+	if err := h.e.destroy(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	err := h.git.RemoveRunCheckout(ctx, run)
+	h.assertDiskKept(t, key, err)
+	if !strings.Contains(err.Error(), `a stash ("stash@{0}")`) {
+		t.Fatalf("RemoveRunCheckout = %v, want it to name the stash the second check found", err)
 	}
 }

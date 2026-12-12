@@ -16,7 +16,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/overlap"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
@@ -299,10 +298,10 @@ func TestRunListPagesFinishedSessions(t *testing.T) {
 
 // TestRunListKeepsFinishedSessionsThatAreNotHistory covers the finished
 // sessions a dashboard still shows as current: a success its owner has yet
-// to mark complete heads Finished, and one whose sandbox the server keeps
-// is counted and freed in Settings. run.list answers both however many
-// sessions finished after them. A subsession's success waits on its parent
-// alone, and a released sandbox holds nothing: those page like the rest.
+// to mark complete heads Finished, and one whose end has not removed its
+// sandbox yet shows that end. run.list answers both however many sessions
+// finished after them. A subsession's success waits on its parent alone,
+// and a removed sandbox holds nothing: those page like the rest.
 func TestRunListKeepsFinishedSessionsThatAreNotHistory(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -323,30 +322,26 @@ func TestRunListKeepsFinishedSessionsThatAreNotHistory(t *testing.T) {
 	}
 	want := map[string]string{
 		string(e.run.ID): "the open session",
-		create(domain.RunCompleted, domain.ReportedSuccessReason, domain.ReviewLater):                                                             "a review put off for later",
-		create(domain.RunCompleted, domain.ReportedSuccessReason, domain.ReviewReady):                                                             "a review not answered",
-		create(domain.RunAbandoned, "closed"+domain.RetainedReasonSuffix, ""):                                                                     "a closed session keeping its sandbox",
-		create(domain.RunFailed, domain.ReportedFailureReason+domain.RetainedReasonSuffix+"; evidence unavailable: session checkout missing", ""): "a kept sandbox with a cleanup note",
+		create(domain.RunCompleted, domain.ReportedSuccessReason, domain.ReviewLater):                                 "a review put off for later",
+		create(domain.RunCompleted, domain.ReportedSuccessReason, domain.ReviewReady):                                 "a review not answered",
+		create(domain.RunAbandoned, "closed", ""):                                                                     "a closed session whose sandbox is still being removed",
+		create(domain.RunFailed, domain.ReportedFailureReason+"; evidence unavailable: session checkout missing", ""): "a sandbox still being removed, with a cleanup note",
 	}
-	// The scheduler's ownership is the record of a kept sandbox: an exit
-	// whose evidence capture failed keeps its sandbox under the reason the
-	// exit gave it, which names no sandbox.
+	// The scheduler's ownership is the record of an end under way, under
+	// whatever reason the end wrote.
 	pending := create(domain.RunCompleted, "agent exited; results committed", domain.ReviewAccepted)
 	want[pending] = "an exit whose cleanup is pending"
-	until := time.Now().Add(time.Hour)
 	e.runs.mu.Lock()
-	e.runs.retentions = map[domain.RunID]scheduler.RetentionInfo{domain.RunID(pending): {CleanupPending: true}}
+	e.runs.owned = []domain.RunID{domain.RunID(pending)}
 	for id, what := range want {
 		if strings.Contains(what, "sandbox") {
-			e.runs.retentions[domain.RunID(id)] = scheduler.RetentionInfo{RetainedUntil: &until}
+			e.runs.owned = append(e.runs.owned, domain.RunID(id))
 		}
 	}
 	e.runs.mu.Unlock()
 	history := map[string]string{
 		create(domain.RunCompleted, domain.ReportedSuccessReason, domain.ReviewAccepted): "a success marked complete",
-		create(domain.RunMerged, "retained container expired", ""):                       "a session whose sandbox expired",
-		// What a reason says keeps nothing: only what the scheduler owns does.
-		create(domain.RunMerged, "closed"+domain.RetainedReasonSuffix, ""): "a session whose reason outlived its sandbox",
+		create(domain.RunMerged, "closed", ""):                                           "a session whose sandbox is gone",
 	}
 	reserved, _, err := e.db.ReserveChild(ctx, &domain.ChildReservation{
 		ParentRunID: e.run.ID, RootRunID: e.run.ID, TreeKey: string(e.run.ID), WorkspaceID: e.ws.ID,
@@ -368,10 +363,10 @@ func TestRunListKeepsFinishedSessionsThatAreNotHistory(t *testing.T) {
 		create(domain.RunMerged, "closed", "")
 	}
 	// Still current and among the newest finished: answered once.
-	newest := create(domain.RunMerged, "closed"+domain.RetainedReasonSuffix, "")
-	want[newest] = "a kept sandbox on the newest page"
+	newest := create(domain.RunMerged, "closed", "")
+	want[newest] = "a sandbox still being removed, on the newest page"
 	e.runs.mu.Lock()
-	e.runs.retentions[domain.RunID(newest)] = scheduler.RetentionInfo{RetainedUntil: &until}
+	e.runs.owned = append(e.runs.owned, domain.RunID(newest))
 	e.runs.mu.Unlock()
 
 	var got protocol.RunListResult

@@ -6,12 +6,12 @@ import { Button } from '@/components/ui/button'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { WorkGroup } from '@/components/ui/timeline'
 import { api } from '@/lib/api'
-import { closeAcknowledges, closeBusyText, closeChangedText, closeState, readCloseCheck } from '@/lib/close-check'
+import { closeBusyText, closeChangedText, closeState, readCloseCheck } from '@/lib/close-check'
 import { canResumeEnded, closeCommand, completable, runCommands, useCommandRunner, type Command } from '@/lib/commands'
 import { handOverFocus } from '@/lib/hooks'
 import { awaitsCompletion, memberName, outcomeHeld } from '@/lib/needs-you'
 import { plainReason } from '@/lib/reasons'
-import { finishedReason, notFinishedYet, runLabel } from '@/lib/status'
+import { closedWork, finishedReason, notFinishedYet, runLabel } from '@/lib/status'
 import type { CloseWarning, CloseWarningKind, RunCloseCheck } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { summarizePR, usePullRequest } from '@/routes/diff/publish-pr'
@@ -22,7 +22,7 @@ import { isTerminal, type RunRecord } from '@/store/runs'
 import type { TimelinePayload } from '@/store/sessions'
 
 // Mirrors archiveHolding in internal/sshd/close_check.go.
-const archiveHolding = new Set<CloseWarningKind>(['subsessions', 'pull_request', 'awaited', 'cleanup_pending'])
+const archiveHolding = new Set<CloseWarningKind>(['subsessions', 'pull_request', 'awaited'])
 
 const quietLine = 'px-2 text-ui-sm text-muted'
 
@@ -38,6 +38,8 @@ export function FinishBox({ run, className }: { run: RunRecord; className?: stri
   const cap = useCapability()
   const self = useSelf(run.workspace_id)
   const stale = useStale()
+  // The sandbox line and the header show an open session's end; nothing here would still apply.
+  if (!isTerminal(run.status) && run.sandbox?.state === 'ending') return null
   // The box shows with the session, so what the agent left is open.
   const commands = runCommands({ run: { ...run, finish_unopened: false }, paused, cap, members, self, steerOthers, predicting, stale })
   const find = (id: string) => commands.find((command) => command.id === id)
@@ -63,7 +65,7 @@ export function FinishBox({ run, className }: { run: RunRecord; className?: stri
   if (!completable(run)) return null
   const owner = memberName(run.member_id, { members, mergedInto })
   const own = run.member_id === self.id
-  const complete = find('complete')
+  const complete = predicting ? undefined : find('complete')
   if (!complete) {
     // A pending verb or a gateway without run.review hides the command; neither is a session the viewer may not close.
     if (own || predicting || !cap.hasMethod('run.review')) return null
@@ -80,7 +82,7 @@ export function FinishBox({ run, className }: { run: RunRecord; className?: stri
       owner={own ? undefined : owner}
       complete={complete}
       merged={find('close') ? { ...closeCommand(run.id, 'merged'), disabled: stale } : undefined}
-      resumes={canResumeEnded({ ...run, status: 'completed', container_retained_until: 'kept' }, cap)}
+      resumes={canResumeEnded({ ...run, status: 'completed' }, cap)}
       notYet={find('not-yet')}
       later={find('review-later')}
       stale={stale}
@@ -91,11 +93,11 @@ export function FinishBox({ run, className }: { run: RunRecord; className?: stri
 
 /**
  * The close check as the box shows it, read again when the session changes, when what the check
- * reads changes without a new status (a pull request, a subsession ending, cleanup) and when the tab comes back.
+ * reads changes without a new status (a pull request, a subsession ending) and when the tab comes back.
  */
 function useFinishCheck(run: RunRecord, outcome?: 'completed', on = true): { check: RunCloseCheck | undefined; asked: string; set: (check: RunCloseCheck) => void; again: () => void } {
   const asked = closeState(run)
-  const moved = useStore((s) => `${s.prSeq[run.id] ?? 0}|${unfinishedChildren(s.runs, run).length}|${run.cleanup_pending ?? ''}|${run.cleanup_error ?? ''}`)
+  const moved = useStore((s) => `${s.prSeq[run.id] ?? 0}|${unfinishedChildren(s.runs, run).length}`)
   const [read, setRead] = useState<{ check: RunCloseCheck; asked: string }>()
   const [tick, setTick] = useState(0)
   const again = useCallback(() => setTick((n) => n + 1), [])
@@ -160,14 +162,14 @@ function Review({ run, owner, complete, merged, resumes, notYet, later, stale, c
   const warned = Boolean(shown && (shown.error || shown.warnings.length > 0))
   // The row states the git facts, so the click acknowledges them; anything else is listed in CloseConfirmation first.
   const confirms = live && Boolean(shown && !shown.error && shown.warnings.some((w) => !w.subsession && w.kind !== 'pull_request' && w.kind !== 'unmerged_work'))
-  const command = mergedClose ? { ...closeCommand(run.id, 'merged', closeAcknowledges(shown)), disabled: mergedClose.disabled } : complete
+  const command = mergedClose ? { ...closeCommand(run.id, 'merged'), disabled: mergedClose.disabled } : complete
   const label = !live || !warned ? (asMerged ? 'Close as merged' : 'Mark complete') : 'Close anyway'
   const description = [
-    live ? `${label} commits any uncommitted files to ${run.branch} and closes the session${asMerged ? ' as merged' : ''}.` : 'The session has already ended; Mark complete records that its result is accepted.',
-    live && (resumes ? 'The branch stays; Resume reopens the session.' : 'The branch stays.'),
+    live ? `${label} commits any uncommitted files to ${run.branch}, closes the session${asMerged ? ' as merged' : ''} and removes its sandbox with the files git ignores.` : 'The session has already ended; Mark complete records that its result is accepted.',
+    live && (resumes ? 'The branch stays; Resume starts a new sandbox on it.' : 'The branch stays.'),
     owner && 'The close is recorded in your name.',
   ].filter(Boolean).join(' ')
-  const asleep = live && run.asleep_since && run.asleep_saved ? 'Asleep: closing tries to wake it to commit its files; its processes end either way.' : undefined
+  const asleep = live && run.asleep_since && run.asleep_saved ? 'Asleep: closing starts its sandbox again, without the agent, to commit its files.' : undefined
 
   const press = useCallback(async (button: HTMLElement) => {
     if (!check || !shown) return
@@ -220,7 +222,7 @@ function Review({ run, owner, complete, merged, resumes, notYet, later, stale, c
         <div id={panel} hidden={!open} className={cn(panelLines, 'coarse:mb-2')}>
           {changed && <p role="status" className="text-text">This changed since it was shown. Read it again, then close.</p>}
           {shown && !shown.error && shown.warnings.length > 0 && (
-            <CloseWarningLines check={shown} run={run} onLeave={() => {}} subsessionsLead={live ? 'Unfinished subsessions close with it:' : 'Unfinished subsessions:'} acknowledges={asMerged} />
+            <CloseWarningLines check={shown} run={run} onLeave={() => {}} subsessionsLead={live ? 'Unfinished subsessions close with it:' : 'Unfinished subsessions:'} />
           )}
           <p id={does} hidden={!shown}>{description}</p>
           {asleep && <p id={sleeps}>{asleep}</p>}
@@ -279,8 +281,6 @@ function phrases(warnings: CloseWarning[], base: string | undefined, pr?: { numb
         return 'other sessions wait on it'
       case 'subsessions':
         return count(w.count ?? w.run_ids?.length ?? 0, 'unfinished subsession', 'unfinished subsessions')
-      case 'cleanup_pending':
-        return w.detail
       case 'protected':
         return 'protected'
     }
@@ -306,6 +306,7 @@ function Ended({ run, archive, restore, pull, stale, className }: { run: RunReco
   // A pull request warning names no repository, so the session's own branch must have moved too: one of another repository alone leaves nothing here to pull.
   const ownWork = Boolean(work?.warnings.some((w) => w.kind === 'unmerged_work' || (w.kind === 'pull_request' && run.last_commit && run.last_commit !== run.base_commit)))
   const what = run.archived_at ? 'Archived' : failed ? (run.status === 'failed' ? 'Failed' : 'Interrupted') : finishedReason(run)
+  const onBranch = closedWork(run)
   const open = (id: string) => navigate('run', { runId: id })
   const shelve = async (command: Command) => {
     await perform(command)
@@ -320,6 +321,7 @@ function Ended({ run, archive, restore, pull, stale, className }: { run: RunReco
     <>
       <span className={failed ? 'text-state-failed' : 'text-text'}>{what}</span> <RelativeTime at={run.archived_at ?? (run.review === 'accepted' ? run.review_changed_at : undefined) ?? run.finished_at ?? run.stateChangedAt} />
       {failed && run.reason && <span className="break-words"> · {plainReason(run.reason)}</span>}
+      {onBranch && <span className="break-words"> · {onBranch}</span>}
       {run.archived_at && ' · hidden from the sidebar and lists'}
     </>
   )

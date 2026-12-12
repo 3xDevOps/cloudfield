@@ -673,8 +673,8 @@ methods ignore unknown params.
 
 Session snapshots carry `status_changed_at` (RFC 3339): when the session entered its
 current `status`, or its current `reason` while it is `needs-attention`. A
-same-status rewrite of the reason, such as retention expiry relabelling a
-finished session, leaves it alone. It is absent on a session whose status last
+same-status rewrite of the reason, such as a cleanup note added to a
+finished session's reason, leaves it alone. It is absent on a session whose status last
 changed before the server recorded it; a client then estimates from
 `finished_at`, `started_at` or `created_at`.
 
@@ -865,36 +865,39 @@ Session snapshots carry `linear_issue` (`ENG-123`) and `linear_issue_url`
 has no link. The link is fixed at launch. A subsession gets the first Linear
 issue link in its own task, else its parent's link.
 
-Session snapshots, including mutation results, also expose
-`container_retained_until` (RFC 3339), `cleanup_pending`, and `cleanup_error`
-when applicable. These describe the retained runtime, not the lifetime of
-files, history, or published Git results. Changes arrive as `run.retention`
-events with a complete replacement of `container_retained_until`,
-`cleanup_pending`, and `cleanup_error`; omitted fields clear prior values.
-Unchanged cleanup retries publish nothing. These events do not change status,
-completion timestamps, or the outcome-unseen flag and must not be treated as
-another `run.status` completion.
+Servers before this release also sent `container_retained_until`,
+`cleanup_pending` and `cleanup_error`, and `run.retention` events, for the
+sandbox a closed session kept. This server sends none; the event log keeps
+the old events.
 
 On a server whose `server.info` lists the `sandbox` feature, session
 snapshots and `run.sleep` events carry `sandbox`: `state` (`awake`,
-`asleep`, `none` or `starting`), `step` while a start runs (`Starting
-sandbox`, `Checking out the branch`, `Running setup` or `Reopening the
-conversation`), `error`, why the last start failed or was refused, which no
-start but a person's resume clears, `released_at`, when an open session lost
+`asleep`, `none`, `starting`, or `ending` while the session's end saves its
+work and removes its sandbox), `step` while a start runs (`Saving earlier
+work`, `Starting sandbox`, `Checking out the branch`, `Running setup` or
+`Reopening the conversation`) or an end runs (`Saving work`, `Removing the
+sandbox`, or `Waiting to save earlier work` for an end that waits to go on;
+[How a session ends](failure-handling.md#how-a-session-ends)), `error`, why
+the last start failed or was refused, which no start but a person's resume
+clears, `released_at`, when an open session lost
 its sandbox, and `ended_before`, the status a resume reopened the session
-from, until a start succeeds. A session this server holds no record of, an
-ended one that kept no sandbox among them, reads `none`.
+from, until a start succeeds. A session this server holds no record of,
+such as an ended one whose end is done, reads `none`.
 
-An ended session's snapshot also carries `publish_refusals` while Cloudfield
-has not published one of its branches, apart from `reason`: one entry per
+A snapshot carries `publish_refusals` while Cloudfield has not published one
+of the session's branches, for an ended session and for an open one whose
+sandbox is `none` or `ending`, apart from `reason`: one entry per
 repository with `branch`, `outcome` (`refused`, `branch-moved`,
 `branch-deleted`, `commit-failed`, `publish-failed` or `checkout-kept`),
 `head`, `size` (a lower bound unless `whole`), `bound`, `command`, which
 raises the bound enough, for a refusal, `error`, git's error of a failed
 commit or publish or the server's for a kept checkout, `note`, the words
-of [Teams](teams.md), and `retry`, true when `run.republish` tries it;
+of [Teams](teams.md), `retry`, true when `run.republish` tries it;
 when false, `retry_reason` says why, as for a VM's failed commit and a
-kept checkout. A `workspace.timeline` note
+kept checkout, and `kept`, true while the server keeps the session's
+checkout and the session has no sandbox, which is when Resume and
+`run.discard` apply ([A kept checkout](failure-handling.md#a-kept-checkout)).
+A `workspace.timeline` note
 starting `Cloudfield did not publish branch `, `Cloudfield published branch `,
 `Cloudfield no longer tries to publish branch `,
 `Cloudfield could not commit the session's changes `,
@@ -910,8 +913,9 @@ repository it would be published from is gone; the session's timeline
 notes which. It uses the `Kill` capability, as `run.close`
 does, and only a person calls it: a connector and the assistant are
 refused with `-32001`, and a session's agent cannot reach it. A session
-that has not ended, or one on another machine, is refused with `-32002`,
-as is one reopened while the try ran. The try waits for another try of the
+with a sandbox, or one starting or ending, is refused with `-32002` (`it has
+a sandbox, or one is starting or ending`), and so is one on another
+machine. The try waits for another try of the
 same session, never of another one, and runs for at most 5 minutes,
 whether or not the caller waits; past that the call fails and the hourly
 try goes on.
@@ -1037,15 +1041,23 @@ events received after a snapshot request began when merging that response,
 so an older `run.get`/`run.list` response cannot resurrect closed input.
 
 
-`run.release` accepts `{"run_id":"..."}` and returns `{}`. It uses the same
-`Kill` permission as `run.kill`, but only releases a finished session's retained
-container and browser companion. It preserves the outcome, archive state,
-checkout, transcript and session record under their existing retention rules.
-A session whose container was released resumes in a new sandbox. A session that has become active is
-rejected with `-32002`; repeating a successful release is a no-op. Evidence
-capture or runtime cleanup errors are returned without claiming release.
-The dashboard offers this as **Free sandbox…** on one session and, for the
-selected workspace including archived sessions, **Free retained sandboxes…**.
+`run.discard` accepts `{"run_id":"..."}` and returns `{}`, with the `Kill`
+permission. It deletes every checkout the server keeps for the session,
+whatever it holds, and notes on the session's timeline what was in them that
+the branches lack ([A kept checkout](failure-handling.md#a-kept-checkout)).
+The assistant calls it as `aether_discard_checkout`, at the confirmed tier
+([mcp-bridge.md](mcp-bridge.md)), and no connector can. A session with a
+sandbox, or one starting or ending, is refused with `-32002` (`it has a sandbox, or one is starting or ending`), as
+are a session with no kept checkout (`session <id> has no kept checkout to
+discard`) and one on another machine. `server.info` lists the `discard`
+feature on a server that has it.
+
+`run.release` accepts `{"run_id":"..."}` and returns `{}`, with the same
+`Kill` permission as `run.kill`. For a finished session whose sandbox an
+end has not removed yet, it starts that end now, or joins the one under way,
+and waits for it up to 20 seconds. A finished session with no sandbox has
+nothing to release, and an open one is rejected with `-32002`. The dashboard
+no longer calls it.
 
 `run.delete` uses the same `Kill` capability as `run.kill` and accepts the
 same `{"run_id":"..."}` params. For a live session it stops the container and
@@ -1069,8 +1081,8 @@ and each granted member, whose streams may no longer carry `workspace.deleted`.
 `run.list` answers `{"runs":[...],"history":[...]}`. With no params `runs`
 holds the current sessions the caller reaches, oldest first: every open one,
 every `completed` one whose review is `ready` or `later` (a subsession's
-excepted, which its parent reads), and every finished one the scheduler
-still owns a sandbox or pending cleanup for. After them come the 100
+excepted, which its parent reads), and every finished one whose end is not
+done yet. After them come the 100
 finished, unarchived sessions that changed status last, across every
 workspace, newest first. A row's `task` is at most the first 512 bytes of
 the task, and `task_bytes` is then its whole length; `run.get` returns the
@@ -1155,7 +1167,7 @@ that the caller opened the session, which clears up to two flags on it:
   That includes a close or kill of a session that had already finished. When the
   call relabels the session, its `run.status` event carries the cleared flag;
   when it changes nothing else, the server publishes `run.finish_opened`.
-  `run.release` frees a container without dismissing the session and leaves the
+  `run.release` removes a sandbox without dismissing the session and leaves the
   flag as it was. A `run.seen` call from any member who may view the session
   clears it, and with it the owner's `ended` item in `attention.list`. Sessions that finished before the server had this flag never carry
   it.
@@ -1166,7 +1178,7 @@ also tells clients that `finish_unopened` is clear; otherwise
 `run.finish_opened` when it cleared `finish_unopened`. A call that clears
 neither returns the session and publishes nothing. Every `run.status` payload
 carries both flags as the session's flags after that event. A same-status
-re-label such as retention expiry keeps them. `outcome_unseen` is `true` when
+re-label such as a cleanup note keeps them. `outcome_unseen` is `true` when
 a reported outcome becomes reviewable until the owner opens it, `false` after
 work resumes, Close or another status change. `finish_unopened` is `true`
 from the finish until a member opens or closes the session, `false` after work
@@ -1219,36 +1231,20 @@ closes with the session adds its own `pull_request`, `unmerged_work` and
 | `messages` | Mail from other sessions that asks it something (not a reply) and it has not acknowledged, or any mail in the last 30 minutes from a session other than its parent and subsessions; `count`, and the senders in `run_ids`. |
 | `awaited` | Live sessions wait on `run:<session-id>:finished`; `run_ids`. Closing wakes them with its outcome. |
 | `subsessions` | Attached subsessions not yet merged, abandoned, failed, interrupted or accepted, which close with it; `count`, `run_ids`. |
-| `cleanup_pending` | Its container cleanup is pending or failed; `detail` carries the error. When the boot of its stopped VM to commit its work failed, that is `Cleanup failed: work in the VM was not captured: <the boot's error>`, and, unless the removal of its sandbox is already pending, the session's own warning also carries `boot_error`, the stored `work in the VM was not captured: <the boot's error>`. A live session asleep in a VM whose last wake failed while its saved memory was kept carries `boot_error` too, also as `detail`: `the saved memory of this session cannot be loaded and will be discarded; work not committed in it is lost. The load failed: <the restore's error>`, or, for a wake that failed otherwise, `the saved memory of this session could not be woken and will be discarded; work not committed in it is lost. The wake failed: <the wake's error>`. |
 
 Closing stays allowed: `run.close` and `run.review` do not read the check.
 The dashboard, `cfd close` and the connector's close tools show the
 warnings and ask first ([failure-handling.md](failure-handling.md#before-a-close)).
-`run.close` takes `{"run_id":"...","outcome":"merged"}` (or `abandoned`) and
-an optional `"acknowledged"`: the `boot_error` of the session's own
-`cleanup_pending` warning, which a person saw and closes anyway. The
-dashboard and `cfd close` (`--force` or a `y` answer) send it only
-for a close made while that warning shows, never after a check that failed;
-the connector's close tools never send it, and the Assistant's calls are
-refused with it. When it equals the session's stored boot error at the
-close, the close gives the capture up without booting the VM and succeeds,
-or, for a sleeping session, discards its saved memory and closes it
-([failure-handling.md](failure-handling.md#close-a-sleeping-session-whose-vm-cannot-wake));
-the VM and its disk stay until a later try captures the work or the session
-is deleted
-([failure-handling.md](failure-handling.md#close-a-session-whose-vm-cannot-boot)).
-Any other value, or any value for a session whose sandbox removal is
-pending, closes as a close without it, which fails while the boot fails.
-A close that needs that boot waits for it until 20 seconds after the
-boot or the close started, whichever was first, inside the gateway's
-60-second call limit and the connector's 40-second tool limit; past that
-it fails with `Cloudfield is
-booting the VM to commit its work, and gives up by <time>` while the boot
-goes on on the server
-([failure-handling.md](failure-handling.md#what-stays-after-a-session-ends)).
-A close of a sleeping session that waits for its wake answers by the same
-20 seconds with `Cloudfield has been waking the VM since <time> to end it,
-and gives up by <time>` while the wake goes on.
+`run.close` takes `{"run_id":"...","outcome":"merged"}` (or `abandoned`)
+and ignores the `"acknowledged"` an older client sends. A close, like
+`run.kill`, records the session's end, which goes on on the server whatever
+the caller does, waits for it up to 20 seconds, inside the gateway's
+60-second call limit and the connector's 40-second tool limit, and answers
+with the session as it stands then: its final status, or the `sandbox`
+state `ending` with the step
+([How a session ends](failure-handling.md#how-a-session-ends)). A close or
+kill of an open session that is ending is refused with `-32002` `the session
+is ending: Cloudfield is saving its work and removing its sandbox`.
 
 The `push.*` methods manage Web Push for the caller's own browsers
 ([networking.md](networking.md#notifications)). `push.status` accepts an
@@ -1284,18 +1280,14 @@ of a sandbox it has none of without waiting for it; a login there is
 
 On an ended Standard or Enhanced session it applies a launch's checks
 ([Resuming an ended session](failure-handling.md#resuming-an-ended-session))
-and reopens the same session row, which turns `needs-attention`. A sandbox the
-session kept until its `--run-container-ttl` deadline is used: a paused
-container is thawed with no admission, and a stopped container or VM passes
-the memory and disk checks of a wake. Otherwise the call answers at once and
-a new sandbox is built on the session's branch; its `sandbox` block and
-`run.sleep` events report the build. The response's
-`container_retained_until` is absent: the deadline is cleared while the
-session is open, `finished_at` is null, `started_at` is the resume, and the
-next close starts a new `--run-container-ttl` period. A Background session
-is `-32002`, and a row removed by `run.delete` returns not found. An older
-server, without the `sandbox` feature, reopens only a session that kept its
-sandbox, and only through `run.relaunch`.
+and reopens the same session row, which turns `needs-attention`. The call
+answers at once and a new sandbox is built on the session's branch; its
+`sandbox` block and `run.sleep` events report the build. In the response
+`finished_at` is null and `started_at` is the resume. A session whose end is
+removing its sandbox is `-32002` `session <id> is still ending; try again`,
+a Background session is `-32002`, and a row removed by `run.delete` returns
+not found. An older server, without the `sandbox` feature, reopens only a
+session that kept its sandbox, and only through `run.relaunch`.
 
 `run.wake` and `run.inject` never reopen an ended session: they answer
 `-32002` `<method>: session <id> has ended; resume it first with run.resume

@@ -104,20 +104,16 @@ describe('Resume', () => {
       for (const mode of ['tui', 'acp'] as const) {
         const api = await perform(find(commands({ ...ended, status, mode }), 'resume'))
         expect(api.runResume).toHaveBeenCalledWith('run_1')
-        expect(api.runRelaunch).not.toHaveBeenCalled()
       }
     }
     expect(find(commands({ ...ended, mode: 'headless' }), 'resume')).toBeUndefined()
     expect(find(commands(ended, { self: { id: vera.id, role: 'viewer' } }), 'resume')).toBeUndefined()
   })
 
-  it('reopens only a kept sandbox, through run.relaunch, on a server without the sandbox feature', async () => {
+  it('offers no Resume of an ended session on a server that does not start a new sandbox for it', () => {
     server([])
-    const api = await perform(find(commands({ ...ended, container_retained_until: '2026-10-18T23:34:23Z' }), 'resume'))
-    expect(api.runRelaunch).toHaveBeenCalledWith('run_1')
-    expect(api.runResume).not.toHaveBeenCalled()
     expect(find(commands(ended), 'resume')).toBeUndefined()
-    expect(find(commands({ ...ended, container_retained_until: '2026-10-18T23:34:23Z', cleanup_pending: true }), 'resume')).toBeUndefined()
+    expect(find(commands({ ...ended, parent_run_id: 'run_0' }), 'resume-detached')).toBeUndefined()
   })
 
   it('resumes an open session with no sandbox, and none whose sandbox is starting', async () => {
@@ -144,8 +140,6 @@ describe('Resume', () => {
     expect(find(commands({ ...child, detached: true }), 'resume')).toBeDefined()
     server(['sandbox'], [{ ...parent, status: 'needs-attention' }])
     expect(find(commands(child), 'resume')).toBeDefined()
-    server([], [parent])
-    expect(find(commands({ ...child, container_retained_until: '2026-10-18T23:34:23Z' }), 'resume')).toBeDefined()
   })
 
   it('offers only Resume on its own for a subsession whose parent the dashboard does not hold, such as a deleted one', async () => {
@@ -158,16 +152,13 @@ describe('Resume', () => {
     expect((await perform(alone)).runResume).toHaveBeenCalledWith('run_1', { detach: true })
   })
 
-  it('promises in Kill and Free sandbox a Resume only where one follows the removed sandbox', () => {
-    const body = (id: string, over: Partial<Run>) => find(commands(over), id)?.confirm?.body
+  it('promises in Kill a Resume only where one follows the removed sandbox', () => {
+    const body = (over: Partial<Run>) => find(commands(over), 'kill')?.confirm?.body
     const live = { member_id: bob.id, mode: 'tui', status: 'running' } as const
-    const retained = { ...ended, container_retained_until: '2026-10-18T23:34:23Z' }
     server(['sandbox'])
-    expect(body('kill', live)).toContain('Resume starts a new sandbox')
-    expect(body('kill', { ...live, mode: 'headless' })).toContain('cannot be reopened')
-    expect(body('release', retained)).toContain('Resume starts a new sandbox')
+    expect(body(live)).toContain('Resume starts a new sandbox')
+    expect(body({ ...live, mode: 'headless' })).toContain('cannot be resumed')
     server([])
-    expect(body('kill', live)).toContain('cannot be reopened')
-    expect(body('release', retained)).toContain('cannot be reopened')
+    expect(body(live)).toContain('cannot be resumed')
   })
 })

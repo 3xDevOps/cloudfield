@@ -6,7 +6,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -120,7 +119,6 @@ func TestAFailedBuildKeepsItsHeldMessages(t *testing.T) {
 	t.Parallel()
 	var git *watchFailGit
 	e, _ := newACPEnv(t, hostMemoryAvailable(16<<30), func(cfg *Config) {
-		cfg.RunContainerTTL = -time.Second
 		git = &watchFailGit{fakeGit: cfg.Git.(*fakeGit)}
 		cfg.Git = git
 	})

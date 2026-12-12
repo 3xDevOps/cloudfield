@@ -311,12 +311,6 @@ func TestAPromptQueuedBehindATurnIsReportedUnsentWhenAKillCannotWakeTheSavedVM(t
 				got, _ := e.db.GetRun(t.Context(), run.ID)
 				return got.Status.Terminal()
 			})
-			if evidenceFails {
-				waitFor(t, "the session kept for its evidence", func() bool {
-					sc, err := e.sched.readSidecar(run.ID)
-					return err == nil && sc.Retained
-				})
-			}
 			reportedUnsent(t, e.sched, mr.acpRuntime, run.ID, want, told)
 		})
 	}

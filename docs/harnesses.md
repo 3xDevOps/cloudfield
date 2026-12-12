@@ -442,8 +442,8 @@ then says:
 | `scheduler: login is signed out: login <name>: <problem>; its owner uses Sign in again on the Agents page, or removes it and adds it again, with cloudfield agent logins remove <name>, then cloudfield agent login claude --as <name>` | The same; the message ends with `--console` for an Anthropic Console login. When `<problem>` is `it holds no sign-in right now; a session on it may be refreshing it, so launch again; ...`, launch again first. |
 | `scheduler: login lgn-… has no directory on this server; it was removed` | The login's directory is missing or is not a directory the server can read. If `cfd agent logins` no longer lists the login, it was removed: start a new session. Otherwise the server's operator checks `<data-dir>/logins/`. |
 
-Removing a login is refused while a session, or a closed session's kept
-container, still holds it; [agents.md](agents.md#manage-logins) says how to
+Removing a login is refused while a session, or an ended session whose end
+has not removed its sandbox yet, still holds it; [agents.md](agents.md#manage-logins) says how to
 free them.
 
 For an API key, set `ANTHROPIC_API_KEY` in the server's environment, and
@@ -1053,10 +1053,9 @@ through the broker.
 An omp session whose VM was made before the server ran brokers opens
 `~/.omp/agent/agent.db` itself. While one still has its VM, sleeping or
 shutting down included, the broker of its account and of its launcher's home
-does not start, and omp in newer sessions reports that, naming the session;
-such a closed session does not reopen in that VM. Kill it, or close it and
-choose **Free sandbox…**, and **Resume** then builds it a new VM; or launch a
-new session.
+does not start, and omp in newer sessions reports that, naming the session.
+Kill or close it, which removes its VM, and **Resume** builds it a new VM;
+or launch a new session.
 
 Only an omp, Copilot or Antigravity session has its own copy of that agent's
 databases. The environment terminal, and the agent started by hand in a

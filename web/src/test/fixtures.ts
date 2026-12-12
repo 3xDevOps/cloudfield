@@ -485,7 +485,6 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     knowledgeDelivery: vi.fn(async () => ({ switched_on: false })),
     runWaitCancel: vi.fn(async () => needsOverride('runWaitCancel')),
     workspaceChildLimits: vi.fn<Api['workspaceChildLimits']>(async (_, limits) => ({ max_live: 8, ...limits })),
-    runRelease: vi.fn(async () => ({})),
     runGitStatus: vi.fn<Api['runGitStatus']>(async () => ({
       ...gitStatus, changes: [], remotes: [], output: { ...gitStatus.output },
     })),
@@ -843,8 +842,8 @@ export function fakeApi(over: Partial<Api> = {}): Api {
         archived_at: archived ? '2026-08-14T10:00:00Z' : undefined,
       }),
     ),
-    runRelaunch: vi.fn(async () => run({ id: 'run_2' })),
     runRepublish: vi.fn(async () => []),
+    runDiscard: vi.fn(async () => ({})),
     runSeen: vi.fn(async (runID: string) => run({ id: runID, status: 'completed' })),
     pushStatus: vi.fn(async () => ({ public_key: 'BA', subscribed: false })),
     pushSubscribe: vi.fn(async () => ({})),

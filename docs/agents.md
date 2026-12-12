@@ -431,7 +431,7 @@ teammates' counted. The dialog shows the refusal with **Retry**; the CLI
 stops with it:
 
 ```text
-cloudfield: rpc error -32003: your default login is in use by your sessions run-… (end them, or free the sandbox of one that has ended), and signing it in again rewrites the files they sign in with; sign it in again once no session uses it
+cloudfield: rpc error -32003: your default login is in use by your sessions run-… (they hold it until they end and their sandboxes are removed), and signing it in again rewrites the files they sign in with; sign it in again once no session uses it
 ```
 
 A spare session, made ahead of a launch and hidden from everyone, does not
@@ -705,13 +705,13 @@ Cancelled, failed or timed out, it leaves the login's files as they were. A
 login removed while it ran is not added back: `login work was removed while
 you signed in; nothing was added`. A session running on the login, yours or
 a teammate's, keeps the old sign-in's files and runs on until it ends. A
-session started afterwards gets the new sign-in. A closed session reopened
-while it is still paused resumes with the old files; one restarted after it
-went to sleep mounts the new ones. On a server that runs sessions as VMs
+session started afterwards gets the new sign-in, and so does an ended
+session resumed afterwards, in its new sandbox. On a server that runs
+sessions as VMs
 (`session-runtime vm`), the new sign-in goes to a new directory, so a
 session that went to sleep, a container kept from before the server
 switched to VMs included, wakes with the old files too; the old directory is
-removed once no session or kept VM is on the login. A login signed in
+removed once no session is on the login. A login signed in
 again that way gets a new directory at every later sign-in again too, also
 after the server switches back to containers. Start a new session to be
 sure of the new sign-in.
@@ -729,7 +729,7 @@ sure of the new sign-in.
 | `USAGE` | Each usage window's share used; otherwise the read's status, such as `unsupported` for a Console login, which has no windows, or `stale`; `not read` when the request failed; `-` when nothing was read. Errors are printed under the table |
 | `AUTOMATIC`, `SHARES` | The two switches below |
 | `BILLED` | `per use` when the recorded kind is `console` or `api_key`. It labels the sign-in Cloudfield reads, not who pays: [What does not work](#what-does-not-work-with-added-logins) and [security.md](security.md#several-logins) list what can pay instead |
-| `YOUR SESSIONS` | How many of your sessions that have not ended run on it; `-` when they could not be read, with the error on stderr. Closed sessions' kept containers and teammates' sessions, which also block **Remove**, are not counted |
+| `YOUR SESSIONS` | How many of your sessions that have not ended run on it; `-` when they could not be read, with the error on stderr. Ended sessions whose sandbox is still being removed and teammates' sessions, which also block **Remove**, are not counted |
 
 `--json` prints the same, with the ids of those sessions (`null` when they
 could not be read). The other commands take a login's name or id:
@@ -766,31 +766,22 @@ Automatic is on when the login is added, and Use for shares is as you chose
 | **Use for shares** | No new teammate's session starts or moves there. Teammates' running sessions on it are moved to another login or account they may use, or stopped, shortly after ([teams.md](teams.md#shares-and-several-logins)). | Touch your own sessions, or recall a token a session already copied. |
 
 **Remove** is refused while anything may still mount the login: a session on
-it that has not ended and has a sandbox or is starting one, a closed
-session's kept container
-([failure-handling.md](failure-handling.md#resuming-an-ended-session)), a
+it that has not ended and has a sandbox or is starting one, an ended
+session whose end has not removed its sandbox yet
+([failure-handling.md](failure-handling.md#how-a-session-ends)), a
 move taking a session to it, a [subsession](teams.md#subsessions) queued or
 launching on it, or, just
-after a server start, a kept container whose record the server has not read
+after a server start, a sandbox whose record the server has not read
 yet (`the server is still recovering its sessions; try again in a moment`).
 The refusal names your own sessions and counts your teammates':
 
 ```text
-login "work" is in use by your sessions run-… (end them, or free the sandbox of one that has ended) and 1 of your teammates' sessions, which hold it until they end and their containers go (revoking the share you gave a teammate, with cloudfield account revoke <member-id>, moves their running sessions off it)
+login "work" is in use by your sessions run-… (they hold it until they end and their sandboxes are removed) and 1 of your teammates' sessions, which hold it until they end and their containers go (revoking the share you gave a teammate, with cloudfield account revoke <member-id>, moves their running sessions off it)
 ```
 
-A closed session has ended but keeps its container, and so the login, for
-`--run-container-ttl`: 30 days by default, 7 for a
-[Standard](harnesses.md#modes-and-what-the-session-container-does) session's
-container on a Docker host. **Free
-sandbox…** on the session in the dashboard removes it sooner;
-`cloudfield delete <session-id>` does too, with the session's checkout,
-transcript and the agent's own files of its conversation
-([privacy.md](privacy.md#agents-conversation-files)). For teammates' sessions, `cloudfield agent logins share <name>
-off` moves their running ones off the login; their kept containers wait for
-someone who may stop those sessions to free them
-([who can act](security.md#who-can-see-and-act-on-a-session)), or for the
-deadline.
+An ended session holds the login only until its end has removed its
+sandbox. For teammates' sessions, `cloudfield agent logins share <name>
+off` moves their running ones off the login.
 
 On a terminal, `cloudfield agent logins remove <login>` describes the login
 and asks before it removes anything:
@@ -1066,7 +1057,10 @@ keeps its checkout), `cloudfield sessions <session-id>` prints an
 skips, why (`publish_refusals` with `--json`).
 `cloudfield republish <session-id>` tries again now what the server tries
 every hour, prints what is still not published and exits 1 while any is
-([teams.md](teams.md#push-and-publish-bounds)).
+([teams.md](teams.md#push-and-publish-bounds)). A checkout the server
+keeps holds work its branch lacks: `cloudfield resume <session-id>` starts a
+new sandbox with it, and `cloudfield discard <session-id>` deletes it and
+that work; ask before you discard.
 
 ## Update
 

@@ -313,7 +313,8 @@ func TestPressureWaitsForASparesVMUntilItsDestroyReturns(t *testing.T) {
 
 // A destroy that fails has returned too. The spare's VM may still be there,
 // which the log says, and the guard goes on to the idle session instead of
-// standing behind a VM it cannot remove.
+// standing behind a VM it cannot remove. The spare's end tries the removal
+// again on a later supervisor pass.
 func TestTheGuardDoesNotWaitForASpareWhoseDestroyFailed(t *testing.T) {
 	t.Parallel()
 	e, rt := newSpareEnv(t)
@@ -330,7 +331,7 @@ func TestTheGuardDoesNotWaitForASpareWhoseDestroyFailed(t *testing.T) {
 	e.rt.destroyErr = nil
 	e.rt.mu.Unlock()
 	waitFor(t, "the spare to go once its VM can be destroyed", func() bool {
-		e.sched.sweepRetained(t.Context())
+		e.sched.drainOne(t.Context())
 		spares, err := e.sched.cfg.Store.ListSpareRuns(t.Context())
 		return err == nil && len(spares) == 0
 	})

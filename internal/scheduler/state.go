@@ -161,13 +161,9 @@ func (s *Scheduler) recordCleanupErrorLocked(entry *supervised, cause string) {
 		return
 	}
 	cause = entry.evidenceCause(publicCleanupError(cause))
-	changed := entry.cleanupError != cause
 	entry.cleanupError = cause
 	if err := s.persistRetainedSidecar(entry.sidecar()); err != nil {
 		slog.Warn("scheduler: persist cleanup diagnostic", "run", entry.runID, "error", err)
-	}
-	if changed {
-		s.publishRetentionLocked(entry.runID)
 	}
 }
 
@@ -184,90 +180,9 @@ func (s *Scheduler) recordRunCleanupError(run domain.RunID, cause string) {
 		slog.Warn("scheduler: read ownership for cleanup diagnostic", "run", run, "error", err)
 		return
 	}
-	cause = publicCleanupError(cause)
-	changed := sc.CleanupError != cause
-	sc.CleanupError = cause
+	sc.CleanupError = publicCleanupError(cause)
 	if err := s.persistRetainedSidecar(sc); err != nil {
 		slog.Warn("scheduler: persist cleanup diagnostic", "run", run, "error", err)
-		return
-	}
-	if changed {
-		s.publishRetentionLocked(run)
-	}
-}
-
-func (s *Scheduler) publishRetention(run domain.RunID) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.publishRetentionLocked(run)
-}
-
-func retentionPayload(info RetentionInfo) events.RunRetentionPayload {
-	payload := events.RunRetentionPayload{
-		CleanupPending: info.CleanupPending,
-		CleanupError:   info.CleanupError,
-	}
-	if info.RetainedUntil != nil {
-		payload.ContainerRetainedUntil = info.RetainedUntil.UTC().Format(time.RFC3339Nano)
-	}
-	return payload
-}
-
-// rememberRetentionLocked establishes the pre-mutation baseline when adopting
-// durable ownership after restart. Adoption itself is not a metadata change.
-func (s *Scheduler) rememberRetentionLocked(row *domain.Run) {
-	if _, known := s.retentionPublished[row.ID]; known || s.cfg.Bus == nil {
-		return
-	}
-	info, _, err := s.retentionLocked(row)
-	if err != nil {
-		return
-	}
-	payload := retentionPayload(info)
-	if payload != (events.RunRetentionPayload{}) {
-		if s.retentionPublished == nil {
-			s.retentionPublished = make(map[domain.RunID]events.RunRetentionPayload)
-		}
-		s.retentionPublished[row.ID] = payload
-	}
-}
-
-// publishRetentionLocked publishes only changed runtime metadata, independently
-// of business status. Persistence precedes publication; a failed sidecar write
-// still leaves the live owner authoritative. Caller holds s.mu.
-func (s *Scheduler) publishRetentionLocked(run domain.RunID) {
-	if s.cfg.Bus == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), finalizeTimeout)
-	defer cancel()
-	row, err := s.cfg.Store.GetRun(ctx, run)
-	if err != nil {
-		return
-	}
-	info, _, err := s.retentionLocked(row)
-	if err != nil {
-		return
-	}
-	payload := retentionPayload(info)
-	if s.retentionPublished[run] == payload {
-		return
-	}
-	if _, publishErr := s.cfg.Bus.Publish(ctx, events.Event{
-		WorkspaceID: row.WorkspaceID,
-		RunID:       run,
-		Payload:     payload,
-	}); publishErr != nil {
-		slog.Warn("scheduler: publish retention failed", "run", run, "error", publishErr)
-		return
-	}
-	if payload == (events.RunRetentionPayload{}) {
-		delete(s.retentionPublished, run)
-	} else {
-		if s.retentionPublished == nil {
-			s.retentionPublished = make(map[domain.RunID]events.RunRetentionPayload)
-		}
-		s.retentionPublished[run] = payload
 	}
 }
 
@@ -444,9 +359,6 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 		ActorID:     actor,
 		Payload:     payload,
 	})
-	if to.Terminal() || s.retentionPublished[run] != (events.RunRetentionPayload{}) {
-		s.publishRetentionLocked(run)
-	}
 	return nil
 }
 
@@ -486,7 +398,7 @@ type sidecar struct {
 	DiskHeld        bool              `json:"disk_held,omitempty"`
 	MemorySaved     uint64            `json:"memory_saved,omitempty"`
 	KillRequested   bool              `json:"kill_requested"`
-	Retained        bool              `json:"retained,omitempty"`
+	Retained        bool              `json:"retained,omitempty"` // with RetainedUntil, only in files older servers wrote
 	RetainedUntil   *time.Time        `json:"retained_until,omitempty"`
 	DestroyPending  bool              `json:"destroy_pending,omitempty"`
 	EvidencePending bool              `json:"evidence_pending,omitempty"`
@@ -590,6 +502,8 @@ type sidecar struct {
 	StartError   string       `json:"start_error,omitempty"`
 	PersonPaused bool         `json:"person_paused,omitempty"`
 	EndedBefore  *endedBefore `json:"ended_before,omitempty"`
+	// Ending is the end under way, written before its agent stops.
+	Ending *endIntent `json:"ending,omitempty"`
 }
 
 // sidecar snapshots the entry's durable state. Caller must hold s.mu.
@@ -602,7 +516,7 @@ func (e *supervised) sidecar() sidecar {
 	pendingInputs := e.pendingInputs
 	var inputOpenedAt []time.Time
 	inputPublishPending := e.inputPublishPending
-	if (len(pendingInputs) != 0 || inputPublishPending) && !e.status.Terminal() && !e.exitObserved && !e.retained && !e.destroyPending {
+	if (len(pendingInputs) != 0 || inputPublishPending) && !e.status.Terminal() && !e.exitObserved && !e.destroyPending {
 		started := e.startedAt
 		inputStartedAt = &started
 	} else {
@@ -646,8 +560,6 @@ func (e *supervised) sidecar() sidecar {
 		DiskHeld:            e.diskHeld,
 		MemorySaved:         e.memorySaved,
 		KillRequested:       e.killRequested,
-		Retained:            e.retained,
-		RetainedUntil:       e.retainedUntil,
 		DestroyPending:      e.destroyPending,
 		EvidencePending:     e.evidencePending,
 		CaptureAttempts:     e.captureRetry.attempts,
@@ -711,6 +623,7 @@ func (e *supervised) sidecar() sidecar {
 		StartError:          e.startErr,
 		PersonPaused:        e.personPaused,
 		EndedBefore:         e.endedBefore,
+		Ending:              e.end,
 	}
 }
 

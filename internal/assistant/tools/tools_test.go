@@ -482,13 +482,26 @@ func TestPrepareAccountFields(t *testing.T) {
 		{protocol.MethodTemplateLaunch, `{"account_member_id":"m2"}`, false},
 		{protocol.MethodRunLaunch, `{"to_member_id":"m2"}`, false},
 		{protocol.MethodRunClose, `{"run_id":"r1","outcome":"abandoned"}`, true},
-		{protocol.MethodRunClose, `{"run_id":"r1","outcome":"abandoned","acknowledged":true}`, false},
-		{protocol.MethodRunClose, `{"run_id":"r1","outcome":"abandoned","Acknowledged":true}`, false},
 	} {
 		_, err := Prepare("m1", c.method, json.RawMessage(c.params))
 		if (err == nil) != c.ok {
 			t.Errorf("%s %s = %v, want ok %v", c.method, c.params, err, c.ok)
 		}
+	}
+}
+
+// A discard of a session whose page lists no kept work is refused before
+// any card, which would have nothing to name.
+func TestADiscardWithNothingKeptRaisesNoCard(t *testing.T) {
+	caller := &fakeCaller{}
+	cards := 0
+	s := &Server{Caller: caller, Member: "m1", Confirm: func(context.Context, protocol.AssistantConfirmation) error {
+		cards++
+		return nil
+	}}
+	_, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunDiscard, Params: json.RawMessage(`{"run_id":"run-1"}`)})
+	if perr == nil || perr.Code != protocol.CodeInvalidState || cards != 0 || slices.Contains(caller.called(), protocol.MethodRunDiscard) {
+		t.Fatalf("discard with nothing kept = %v after %d cards, calls %v; want refused before any card", perr, cards, caller.called())
 	}
 }
 

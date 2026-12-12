@@ -1,8 +1,9 @@
 // The template form stays with the palette: its open state is local to that
 // host, not in the store's dialog union.
 
-import { ClearDoneDialog, ReleaseFinishedDialog } from '@/components/palette/clear-done-dialog'
+import { ClearDoneDialog } from '@/components/palette/clear-done-dialog'
 import { CloseDialog } from '@/components/palette/close-dialog'
+import { DiscardDialog } from '@/components/palette/discard-dialog'
 import { CloseConfirmation } from '@/components/close-warnings'
 import { ForwardDialog } from '@/components/palette/forward-dialog'
 import { LaunchDialog } from '@/components/launch/launch-dialog'
@@ -51,7 +52,7 @@ export function PaletteDialogs() {
       {dialog === 'forward' && <ForwardDialog />}
       {dialog === 'close' && <CloseDialog />}
       {dialog === 'clear-done' && <ClearDoneDialog />}
-      {dialog === 'release-finished' && <ReleaseFinishedDialog />}
+      {dialog === 'discard' && <DiscardDialog />}
       {dialog === 'watch' && <WatchDialog />}
       <CloseConfirmation />
     </>

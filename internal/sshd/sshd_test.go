@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -453,9 +452,9 @@ type fakeRuns struct {
 	exiting map[domain.RunID]bool
 	// beforeInputs runs once, at the next PendingInputs, before it reads.
 	beforeInputs atomic.Pointer[func()]
-	retentions   map[domain.RunID]scheduler.RetentionInfo
-	retentionErr error
-	refusals     map[domain.RunID][]protocol.PublishRefusal
+	// owned are the runs Owned reports.
+	owned    []domain.RunID
+	refusals map[domain.RunID][]protocol.PublishRefusal
 	// republished lists each run RetryPublish tried; republishedTo is
 	// what the try leaves of its refusals.
 	republished   []domain.RunID
@@ -487,13 +486,7 @@ type fakeRuns struct {
 func (f *fakeRuns) Owned() ([]domain.RunID, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return slices.Collect(maps.Keys(f.retentions)), nil
-}
-
-func (f *fakeRuns) Retention(run *domain.Run) (scheduler.RetentionInfo, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.retentions[run.ID], f.retentionErr
+	return slices.Clone(f.owned), nil
 }
 
 func (f *fakeRuns) PublishRefusals(_ context.Context, run *domain.Run) []protocol.PublishRefusal {
@@ -1058,8 +1051,8 @@ func (f *fakeRuns) CloseRun(_ context.Context, run domain.RunID, actor domain.Me
 	return f.record(fmt.Sprintf("close:%s:%s:%s", run, actor, outcome))
 }
 
-func (f *fakeRuns) CloseRunAnyway(_ context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus, bootError string) error {
-	return f.record(fmt.Sprintf("close-anyway:%s:%s:%s:%s", run, actor, outcome, bootError))
+func (f *fakeRuns) DiscardKept(_ context.Context, run domain.RunID, actor domain.MemberID) error {
+	return f.record(fmt.Sprintf("discard:%s:%s", run, actor))
 }
 
 func (f *fakeRuns) Sandbox(run domain.RunID) scheduler.SandboxState {

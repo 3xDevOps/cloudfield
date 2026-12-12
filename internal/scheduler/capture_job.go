@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -19,6 +20,53 @@ import (
 // server: a call cut off is only seen as cancelled, when no answer reaches
 // the caller any more.
 const captureAnswerWait = 20 * time.Second
+
+// bootGate lets one boot of a VM for capture run on the server at a time,
+// an urgent one, a person's end, ahead of every other that waits.
+type bootGate struct {
+	mu      sync.Mutex
+	busy    bool
+	urgent  int
+	changed chan struct{}
+}
+
+func newBootGate() *bootGate { return &bootGate{changed: make(chan struct{})} }
+
+// take waits for the gate until ctx ends.
+func (g *bootGate) take(ctx context.Context, urgent bool) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if urgent {
+		g.urgent++
+		defer g.changeLocked(func() { g.urgent-- })
+	}
+	for g.busy || !urgent && g.urgent > 0 {
+		changed := g.changed
+		g.mu.Unlock()
+		select {
+		case <-changed:
+			g.mu.Lock()
+		case <-ctx.Done():
+			g.mu.Lock()
+			return ctx.Err()
+		}
+	}
+	g.busy = true
+	return nil
+}
+
+func (g *bootGate) give() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.changeLocked(func() { g.busy = false })
+}
+
+// changeLocked makes change and wakes every waiter. The caller holds g.mu.
+func (g *bootGate) changeLocked(change func()) {
+	change()
+	close(g.changed)
+	g.changed = make(chan struct{})
+}
 
 // captureJob is one boot of a stopped VM to commit its work. It runs on the
 // server's context and holds its run (runHold) until it is done, so a
@@ -72,7 +120,7 @@ func (s *Scheduler) bootToCapture(ctx context.Context, booter runtime.CaptureRun
 		s.mu.Unlock()
 		return protocol.EvidencePacket{}, fmt.Errorf("%w; scheduler: boot session %s to commit its work without holding it", cause, r.ID)
 	}
-	if pending := s.captureBootPendingLocked(ctx, r, cause); pending != nil {
+	if pending := s.captureBootPendingLocked(r, cause); pending != nil {
 		s.mu.Unlock()
 		return protocol.EvidencePacket{}, pending
 	}
@@ -159,15 +207,13 @@ func (s *Scheduler) runCaptureJob(job *captureJob, booter runtime.CaptureRuntime
 		bootCtx, cancel = context.WithDeadline(ctx, job.bootBy)
 	}
 	defer cancel()
-	select {
-	case s.captureBootGate <- struct{}{}:
-	case <-bootCtx.Done():
+	if err := s.captureBootGate.take(bootCtx, false); err != nil {
 		if ctx.Err() == nil {
 			job.queued = true
 		}
-		return fmt.Errorf("scheduler: wait for another capture boot: %w", bootCtx.Err())
+		return fmt.Errorf("scheduler: wait for another capture boot: %w", err)
 	}
-	defer func() { <-s.captureBootGate }()
+	defer s.captureBootGate.give()
 	s.setCaptureBooting(job)
 	defer s.setCaptureBooting(nil)
 	release, err := s.reserveBoot(bootCtx, r.ID, cid)
@@ -281,7 +327,6 @@ func (s *Scheduler) recordCaptureCauseLocked(run domain.RunID, cause func(was st
 		if err := s.writeSidecar(entry.sidecar()); err != nil {
 			slog.Warn("scheduler: persist the capture boot's outcome", "run", run, "error", err)
 		}
-		s.publishRetentionLocked(run)
 		return
 	}
 	sc, err := s.readSidecar(run)
@@ -296,7 +341,6 @@ func (s *Scheduler) recordCaptureCauseLocked(run domain.RunID, cause func(was st
 	if err := s.writeSidecar(sc); err != nil {
 		slog.Warn("scheduler: persist the capture boot's outcome", "run", run, "error", err)
 	}
-	s.publishRetentionLocked(run)
 }
 
 // captureJobWaitLocked is the error of a capture that waits for job, nil

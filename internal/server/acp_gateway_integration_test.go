@@ -58,7 +58,7 @@ func startEnhancedServer(ctx context.Context, t *testing.T) *enhancedServer {
 	data := filepath.Join(t.TempDir(), "data")
 	srv, err := New(ctx, Config{
 		DataDir: data, Addr: "127.0.0.1:0", Runtime: rt,
-		StandardImage: "busybox", RunContainerTTL: -time.Second, WhoIs: whois,
+		StandardImage: "busybox", WhoIs: whois,
 		ServerBinary: buildServerBinary(t),
 		Harnesses: map[string]scheduler.HarnessSpec{
 			"fake": {
@@ -187,7 +187,7 @@ func TestIntegrationEnhancedRunGateway(t *testing.T) {
 				t.Fatalf("run.get after report: %d", status)
 			}
 			if got.Run.Status == string(domain.RunNeedsAttention) && got.Run.Reason == reason {
-				if !got.Run.OutcomeUnseen || got.Run.Paused || got.Run.FinishedAt != nil || got.Run.ContainerRetainedUntil != nil {
+				if !got.Run.OutcomeUnseen || got.Run.Paused || got.Run.FinishedAt != nil {
 					t.Fatalf("report stopped the Enhanced session: %+v", got.Run)
 				}
 				break

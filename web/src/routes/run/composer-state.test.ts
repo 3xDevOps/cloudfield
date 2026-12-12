@@ -122,20 +122,12 @@ describe('a message taken back', () => {
 describe('composerBlock for a finished run', () => {
   const finished = (reason: string) => toRecord(run({ status: 'merged', reason }))
 
-  it.each([
-    ['retained container reclaimed for disk space', 'This session has finished. Its sandbox was removed early to free disk space.'],
-    ['retained container expired', 'This session has finished. Its sandbox was removed when it expired.'],
-    ['closed', 'This session has finished.'],
-  ])('says why a released container is gone: %s', (reason, text) => {
-    expect(composerBlock(finished(reason), true, false)).toBe(text)
-  })
-
-  it('says what Resume brings back, kept sandbox or new', () => {
+  it('says Resume starts a new sandbox, whatever the server last kept', () => {
     const gone = 'This session has finished. Resume starts a new sandbox on its branch; running processes and installed packages do not come back.'
-    const kept = 'This session has finished. Resume reopens it in its kept sandbox.'
     expect(composerBlock(toRecord(run({ status: 'merged', sandbox: { state: 'none' } })), true, true)).toBe(gone)
-    expect(composerBlock(toRecord(run({ status: 'merged', sandbox: { state: 'asleep' } })), true, true)).toBe(kept)
-    expect(composerBlock(finished('closed; retained container'), true, true)).toBe(kept)
+    expect(composerBlock(toRecord(run({ status: 'merged', sandbox: { state: 'ending', step: 'Waiting to save earlier work' } })), true, true)).toBe(gone)
+    expect(composerBlock(finished('closed; retained container'), true, true)).toBe(gone)
+    expect(composerBlock(finished('closed'), true, false)).toBe('This session has finished.')
   })
 
   it('says why a viewer cannot resume it', () => {

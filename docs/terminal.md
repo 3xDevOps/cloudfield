@@ -145,9 +145,9 @@ The toolbar shows who controls the agent terminal (**You control**, **Alice
 controls**, **Nobody controls**) with **Take control**, **Request control** or
 **Release**. A name
 marked **(last known)** is stale. The connection word (**Connecting**,
-**Reconnecting**, **Offline**) shows while the attach is down. A finished session
-reads **Sandbox removed · read-only**, or **Sandbox stopped · read-only**
-when the sandbox is kept. An open session with no sandbox reads **No
+**Reconnecting**, **Offline**) shows while the attach is down. A session whose
+end is under way reads **Closing · read-only**, and a finished one **Sandbox
+removed · read-only**. An open session with no sandbox reads **No
 sandbox**, or **Sandbox starting** while one is built, alone: no
 controller and no control button. Above the terminal, a session with no
 sandbox shows the row **No sandbox since <time>** with **Resume**, which
@@ -341,9 +341,8 @@ running**. Quit it before you choose **Resume**.
 
 ### After the sandbox starts again
 
-When a session's VM starts again from its disk, as when a closed session
-is resumed in its kept sandbox, or a session gets a new sandbox
-([Resuming an ended session](failure-handling.md#resuming-an-ended-session)),
+When a session's VM starts again from its disk, or a session gets a new
+sandbox ([Resuming an ended session](failure-handling.md#resuming-an-ended-session)),
 its terminal runs the agent's resume command when Cloudfield can bring the
 conversation back. Otherwise it runs a login shell under one line, and the
 session reads **Agent not running** with that line's `<reason>`:
@@ -353,9 +352,7 @@ session reads **Agent not running** with that line's `<reason>`:
 ```
 
 An agent that reported no conversation, such as one that never got a
-prompt, comes back as a shell too. A Standard session's kept container on a
-Docker host keeps its processes through **Resume**, so its terminal comes back
-as it was.
+prompt, comes back as a shell too.
 
 In a new sandbox the terminal prints `This session now runs in a new
 sandbox.`, where each checkout stands and what did not carry over: on a
@@ -753,7 +750,7 @@ still run, so the terminal stays unavailable with `execution control
 unavailable` and `terminal stop` fails with that error. Closing or completing
 the session is not blocked: the terminal is recorded as lost with no exit
 status, and its leftover jobs are frozen or stopped with the session's
-container. Resuming a closed session in its kept sandbox resumes them. A lost terminal counts
+container. A lost terminal counts
 against the shell limit until its container stops.
 
 ## Limits

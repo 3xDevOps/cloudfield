@@ -1,5 +1,3 @@
-// Recording either outcome also makes the server stop a still-live container.
-
 import { useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { CloseWarnings, useCloseCheck } from '@/components/close-warnings'
@@ -13,15 +11,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { api } from '@/lib/api'
-import { closeAcknowledges, closeChangedText, closeState, closeWarned } from '@/lib/close-check'
-import { closeCommand, useCommandRunner } from '@/lib/commands'
-import { errorSentence } from '@/lib/format'
+import { closeChangedText, closeState, closeWarned } from '@/lib/close-check'
+import { canResumeEnded, closeCommand, useCommandRunner } from '@/lib/commands'
 import { runLabel } from '@/lib/status'
 import { useReturnFocus } from '@/lib/hooks'
 import { focusRingShown } from '@/lib/utils'
 import { useStore } from '@/store'
-import { stillWaiting, usePastDeadline } from '@/store/optimistic'
+import { useCapability } from '@/store/hooks'
+import { isTerminal } from '@/store/runs'
 
 type Outcome = 'merged' | 'abandoned'
 
@@ -31,50 +28,27 @@ export function CloseDialog() {
   const run = useStore((s) => (s.paletteRunID ? s.runs[s.paletteRunID] : undefined))
   const close = useStore((s) => s.closePaletteDialog)
   const perform = useCommandRunner()
-  const [closing, setClosing] = useState<Outcome | null>(null)
-  const late = usePastDeadline(closing !== null)
-  const [error, setError] = useState<string | null>(null)
+  const cap = useCapability()
   // The session as the check is asked about it: a change while it runs makes
   // its warnings stale, so the close is dropped.
   const [asked] = useState(() => (runID ? closeState(useStore.getState().runs[runID]) : ''))
   const check = useCloseCheck(runID)
   const cancel = useRef<HTMLButtonElement>(null)
 
-  const finish = async (outcome: Outcome) => {
+  // The page shows the end's progress from the server's sandbox state, and the runner the server's answer.
+  const finish = (outcome: Outcome) => {
     if (!runID) return
-    const acknowledged = closeAcknowledges(check)
-    // Over another verb's pending prediction it waits for the server instead.
-    if (!useStore.getState().predicting[runID]) {
-      close()
-      if (closeState(useStore.getState().runs[runID]) !== asked) {
-        toast.info(closeChangedText)
-        return
-      }
-      void perform(closeCommand(runID, outcome, acknowledged))
+    close()
+    if (closeState(useStore.getState().runs[runID]) !== asked) {
+      toast.info(closeChangedText)
       return
     }
-    setClosing(outcome)
-    setError(null)
-    try {
-      await api.runClose(runID, outcome, acknowledged)
-      close()
-      toast.success(`Closed as ${outcome}`)
-    } catch (err) {
-      setClosing(null)
-      const detail = `Close failed: ${errorSentence(err)}`
-      setError(detail)
-      toast.error(detail)
-    }
+    void perform(closeCommand(runID, outcome))
   }
 
-  const pending = late ? stillWaiting : 'Closing…'
   const warned = closeWarned(check)
   const variant = (outcome: Outcome) => (outcome === 'abandoned' ? (warned ? 'danger' : 'secondary') : warned ? 'secondary' : 'primary')
-  const label = (outcome: Outcome) => {
-    if (closing === outcome) return pending
-    if (!check) return 'Checking…'
-    return `Close as ${outcome}`
-  }
+  const label = (outcome: Outcome) => (check ? `Close as ${outcome}` : 'Checking…')
 
   return (
     <Dialog open onOpenChange={close}>
@@ -91,26 +65,22 @@ export function CloseDialog() {
           {run && <p className="truncate text-ui-sm font-medium" title={runLabel(run)}>{runLabel(run)}</p>}
           <DialogDescription>
             The outcome is recorded and the session leaves the board. Its branch stays.
+            {run && !isTerminal(run.status) && ` Its work is committed to the branch, then its sandbox is removed with the files git ignores and the processes in it.${canResumeEnded({ mode: run.mode, status: 'abandoned' }, cap) ? ' Resume starts a new sandbox on the branch.' : ''}`}
           </DialogDescription>
         </DialogHeader>
         <div className="flex min-h-0 min-w-0 flex-col gap-2 overflow-y-auto px-3 py-3 empty:hidden sm:px-4">
           {!check && <p className="text-ui-sm text-muted">Checking what closing affects…</p>}
-          {check && run && <CloseWarnings check={check} run={run} onLeave={close} acknowledges />}
-          {error && (
-            <p role="alert" className="break-words text-ui-sm text-state-failed">
-              {error}
-            </p>
-          )}
+          {check && run && <CloseWarnings check={check} run={run} onLeave={close} />}
         </div>
         <DialogFooter className="flex-col border-t px-3 py-3 sm:flex-row sm:flex-wrap sm:px-4">
           <Button ref={cancel} variant="secondary" className={focusRingShown} onClick={close}>
             Cancel
           </Button>
-          <Button variant={variant('abandoned')} disabled={closing !== null || !check} onClick={() => void finish('abandoned')}>
+          <Button variant={variant('abandoned')} disabled={!check} onClick={() => finish('abandoned')}>
             <Archive aria-hidden />
             {label('abandoned')}
           </Button>
-          <Button variant={variant('merged')} disabled={closing !== null || !check} onClick={() => void finish('merged')}>
+          <Button variant={variant('merged')} disabled={!check} onClick={() => finish('merged')}>
             <GitMerge aria-hidden />
             {label('merged')}
           </Button>

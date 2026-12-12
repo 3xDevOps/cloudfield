@@ -120,12 +120,12 @@ func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string,
 	return commit, errors.Join(e.forgetRefusedCommit(store), e.recordFinalTree(run, tree))
 }
 
-// vmCommitRefusedFile, in a VM session's store, marks a commit of the
-// session's changes that failed, such as one refused at the workspace's
-// bound, and holds its error: the changes are on the VM's disk alone,
-// which cleanup keeps until a commit of them succeeds. A server older than
-// the error left it empty.
-const vmCommitRefusedFile = "commit-refused"
+// commitRefusedFile, in a session's store, marks a commit of the session's
+// changes that failed, such as one refused at the workspace's bound, and
+// holds its error: the changes are in the checkout alone, which cleanup
+// keeps until a commit of them succeeds. A server older than the error left
+// it empty.
+const commitRefusedFile = "commit-refused"
 
 // markFailedCommit records cause, the failure of a commit of run's changes
 // in its running VM. A session with no store yet has nothing to record it
@@ -135,14 +135,32 @@ func (e *Engine) markFailedCommit(run domain.RunID, cause error) error {
 	if err != nil {
 		return err
 	}
-	if err = os.WriteFile(filepath.Join(store, vmCommitRefusedFile), []byte(cause.Error()), 0o600); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err = os.WriteFile(filepath.Join(store, commitRefusedFile), []byte(cause.Error()), 0o600); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("gitengine: record the failed commit of session %s: %w", run, err)
 	}
 	return nil
 }
 
+// recordDirCommit records the outcome of a commit of run's checkout on the
+// server's disk, err when it failed, as markFailedCommit and
+// forgetRefusedCommit do for one in a VM. A failed commit makes the store
+// first: a checkout no diff watch has reached has none yet.
+func (e *Engine) recordDirCommit(run domain.RunID, err error) error {
+	store, storeErr := e.snapshotStorePath(run)
+	switch {
+	case storeErr != nil:
+		return storeErr
+	case err == nil:
+		return e.forgetRefusedCommit(store)
+	}
+	if storeErr = os.MkdirAll(store, 0o700); storeErr != nil {
+		return fmt.Errorf("gitengine: record the failed commit of session %s: %w", run, storeErr)
+	}
+	return e.markFailedCommit(run, err)
+}
+
 func (e *Engine) forgetRefusedCommit(store string) error {
-	if err := os.Remove(filepath.Join(store, vmCommitRefusedFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := os.Remove(filepath.Join(store, commitRefusedFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("gitengine: forget a refused commit: %w", err)
 	}
 	return nil

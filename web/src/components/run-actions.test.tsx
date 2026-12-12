@@ -5,7 +5,7 @@ import type { Mock } from 'vitest'
 import { RunActions } from '@/components/run-actions'
 import { api, codeInvalidState, codeNotFound } from '@/lib/api'
 import type * as apiModule from '@/lib/api'
-import type { GatewayCapabilities, Member, PullResult, Run } from '@/lib/types'
+import type { GatewayCapabilities, Member, PublishRefusal, PullResult, Run } from '@/lib/types'
 import { useStore } from '@/store'
 import { optimisticDeadlineMs } from '@/store/optimistic'
 import { toRecord } from '@/store/runs'
@@ -75,6 +75,8 @@ async function selectMore(name: string) {
 }
 
 beforeEach(() => {
+  // A press an earlier test left unanswered reaches its deadline later; a new identity keeps it from acting in this one.
+  useStore.setState({ identityKey: crypto.randomUUID() })
   vi.clearAllMocks()
 })
 
@@ -105,22 +107,26 @@ test.each(['fine', 'coarse'] as const)('every verb is labeled and keyboard reach
   await waitFor(() => expect(api.runPause).toHaveBeenCalledWith(record.id))
 })
 
-test('the kill confirmation says the sandbox is removed, that Resume starts a new one, and points to Close', async () => {
+test('the kill confirmation says the work is committed before the sandbox goes, and that Resume starts a new one', async () => {
   render(<RunActions run={seed({ paused: false, features: ['sandbox'] })} />)
   await selectMore('Kill session')
   const dialog = await screen.findByRole('alertdialog')
-  for (const said of ['normally ends as abandoned', 'Its sandbox is removed', 'committed to the session branch stays', 'Resume starts a new sandbox on that branch', 'Close session ends it too and can keep the sandbox for a later Resume.']) {
+  for (const said of ['normally ends as abandoned', 'Its work is committed to the session branch, then its sandbox is removed with the files git ignores', 'Resume starts a new sandbox on that branch.']) {
     expect(dialog.textContent).toContain(said)
   }
+  expect(dialog.textContent).not.toContain('keep the sandbox')
   expect(api.runKill).not.toHaveBeenCalled()
 })
 
-test.each([{ mode: 'headless', acp: true }, { status: 'queued' as const }, { status: 'provisioning' as const }])('the kill confirmation does not point to Close where a close keeps no sandbox or is not offered: %j', async (over) => {
-  render(<RunActions run={seed({ paused: false, run: over })} />)
+test.each([
+  { features: ['sandbox'], run: { mode: 'headless', acp: true } },
+  { features: [] },
+])('the kill confirmation promises no Resume where none follows: %j', async (over) => {
+  render(<RunActions run={seed({ paused: false, ...over })} />)
   await selectMore('Kill session')
   const dialog = await screen.findByRole('alertdialog')
-  expect(dialog.textContent).toContain('Its sandbox is removed')
-  expect(dialog.textContent).not.toContain('Close session')
+  expect(dialog.textContent).toContain('The session cannot be resumed.')
+  expect(dialog.textContent).not.toContain('Resume starts')
 })
 
 test.each(['Kill session', 'Delete session'])('%s waits for explicit confirmation before its RPC', async (name) => {
@@ -135,13 +141,27 @@ test.each(['Kill session', 'Delete session'])('%s waits for explicit confirmatio
   fireEvent.click(dialog.getByRole('button', { name }))
   if (name === 'Kill session') {
     await waitFor(() => expect(api.runKill).toHaveBeenCalledWith(record.id))
-    expect(useStore.getState().runs[record.id]?.status).toBe('abandoned')
-    act(() => useStore.getState().applyRunStatus(record.id, { to: 'abandoned', reason: 'killed', status_seq: 1 }, '2020-08-14T10:00:00Z'))
-    expect(useStore.getState().runs[record.id]?.stateChangedAt).toBe('2020-08-14T10:00:00Z')
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Killed', undefined))
+    // The server saves the work before it writes the status, so no final status shows until it does.
+    expect(useStore.getState().runs[record.id]?.status).toBe('running')
   } else {
     await waitFor(() => expect(api.runDelete).toHaveBeenCalledWith(record.id))
     await waitFor(() => expect(useStore.getState().runs[record.id]).toBeUndefined())
   }
+})
+
+test('Mark complete shows no final status before the server sends one', async () => {
+  const answer = Promise.withResolvers<Run>()
+  vi.mocked(api.runReview).mockReturnValueOnce(answer.promise)
+  const record = seed({ paused: false, run: { status: 'needs-attention', state: 'finished', reason: 'agent reported success' } })
+  render(<RunActions run={record} />)
+  await selectMore('Mark complete')
+  await waitFor(() => expect(api.runReview).toHaveBeenCalledWith(record.id, 'complete'))
+  expect(runOne(useStore.getState()).status).toBe('needs-attention')
+  expect(runOne(useStore.getState()).review).toBeUndefined()
+  await act(async () => answer.resolve(run({ id: 'run_1', status: 'needs-attention' })))
+  expect(toast.success).toHaveBeenCalledWith('Marked complete', undefined)
+  expect(runOne(useStore.getState()).status).toBe('needs-attention')
 })
 
 test.each(['{Enter}', '{Escape}'])('safe confirmation cancellation with %s restores More without mutation', async (key) => {
@@ -183,7 +203,7 @@ test('an archived run offers Restore and Resume, not Archive', async () => {
   const record = seed({
     features: ['sandbox'],
     run: {
-      status: 'merged', mode: 'tui', reason: 'closed; retained container',
+      status: 'merged', mode: 'tui', reason: 'closed',
       archived_at: '2020-08-14T10:00:00Z',
     },
   })
@@ -253,34 +273,35 @@ test('Pull requires local capability and a published commit', async () => {
 })
 
 test.each([
-  { status: 'merged', reason: 'closed; retained container' },
-  { status: 'completed', reason: 'agent reported success; retained container' },
-  { status: 'failed', reason: 'closed; retained container' },
-] satisfies Partial<Run>[])('an ended TUI session that kept its sandbox offers Resume, through run.relaunch on a server without the sandbox feature: %j', async (over) => {
-  const record = seed({ run: { ...over, mode: 'tui', container_retained_until: '2030-01-01T00:00:00Z' } })
-  render(<RunActions run={record} />)
-  await selectMore('Resume session')
-  await waitFor(() => expect(api.runRelaunch).toHaveBeenCalledWith(record.id))
-})
-
-test.each([
   { status: 'running' },
-  { status: 'merged', mode: 'headless', reason: 'closed; retained container' },
+  { status: 'merged', mode: 'headless', reason: 'closed' },
 ] satisfies Partial<Run>[])('Resume is absent from a live session that is not paused and from a Background one: %j', async (over) => {
   render(<RunActions run={seed({ paused: false, features: ['sandbox'], run: over })} />)
   expect((await openMore()).queryByRole('menuitem', { name: 'Resume session' })).toBeNull()
 })
 
-test('release confirms, keeps the run, and shows the real gateway error', async () => {
-  const record = seed({ run: { status: 'merged', reason: 'closed; retained container' } })
-  vi.mocked(api.runRelease).mockRejectedValueOnce(refusal('evidence is still pending'))
-  vi.mocked(api.runGet).mockResolvedValueOnce(run({ id: 'run_1', status: 'merged', reason: 'closed; retained container' }))
+const keptRefusal: PublishRefusal = {
+  branch: 'aether/run-1-checkout', outcome: 'checkout-kept', head: 'a'.repeat(40), size: 0, whole: true, bound: 0, error: 'a stash holds work', note: '', kept: true,
+}
+
+test.each([
+  { status: 'merged' as const, sandbox: { state: 'none' as const } },
+  { status: 'needs-attention' as const, sandbox: { state: 'none' as const, error: 'setup script exited 1' } },
+])('Discard opens its dialog for a checkout the server keeps, open or ended: %j', async (over) => {
+  const record = seed({ features: ['discard'], run: { ...over, publish_refusals: [keptRefusal] } })
   render(<RunActions run={record} />)
-  await selectMore('Free sandbox…')
-  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Free sandbox' }))
-  await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Freed sandbox failed: evidence is still pending'))
-  expect(api.runArchive).not.toHaveBeenCalled()
-  expect(useStore.getState().runs[record.id].reason).toBe('closed; retained container')
+  await selectMore('Discard kept checkout…')
+  expect(useStore.getState()).toMatchObject({ paletteDialog: 'discard', paletteRunID: record.id })
+  expect(api.runDiscard).not.toHaveBeenCalled()
+})
+
+test.each([
+  { says: 'a server without Discard', over: { run: { status: 'merged', publish_refusals: [keptRefusal] } } },
+  { says: 'a checkout the server does not keep', over: { features: ['discard'], run: { status: 'merged', publish_refusals: [{ ...keptRefusal, kept: false }] } } },
+  { says: 'a viewer', over: { features: ['discard'], members: [alice, vera], self: vera, run: { status: 'merged', publish_refusals: [keptRefusal] } } },
+] satisfies { says: string; over: Parameters<typeof seed>[0] }[])('Discard is not offered to $says', async ({ over }) => {
+  render(<RunActions run={seed(over)} />)
+  expect((await openMore()).queryByRole('menuitem', { name: 'Discard kept checkout…' })).toBeNull()
 })
 
 test('an in-flight command locks the menu, prevents duplicate RPCs, and retains pull output', async () => {
@@ -348,10 +369,7 @@ const runOne = (s: State) => s.runs.run_1
 
 const verbs: {
   name: string
-  confirm?: string
-  /** A refusal re-reads the run. */
-  slow?: boolean
-  method: 'runPause' | 'runResume' | 'runKill' | 'runRelease' | 'runArchive' | 'runProtect'
+  method: 'runPause' | 'runResume' | 'runArchive' | 'runProtect'
   done: string
   failed?: string
   over: Parameters<typeof seed>[0]
@@ -361,12 +379,6 @@ const verbs: {
 }[] = [
   { name: 'Pause session', method: 'runPause', done: 'Paused', over: { paused: false }, read: (s) => s.pausedRuns.run_1, from: false, to: true },
   { name: 'Resume session', method: 'runResume', done: 'Resumed', failed: 'Resume', over: { paused: true }, read: (s) => s.pausedRuns.run_1, from: true, to: false },
-  { name: 'Kill session', confirm: 'Kill session', slow: true, method: 'runKill', done: 'Killed', over: { paused: false }, read: (s) => runOne(s).status, from: 'running', to: 'abandoned' },
-  {
-    name: 'Free sandbox…', confirm: 'Free sandbox', slow: true, method: 'runRelease', done: 'Freed sandbox',
-    over: { run: { status: 'merged', container_retained_until: '2030-01-01T00:00:00Z' } },
-    read: (s) => runOne(s).container_retained_until, from: '2030-01-01T00:00:00Z', to: undefined,
-  },
   { name: 'Archive session', method: 'runArchive', done: 'Archived', over: { run: { status: 'merged' } }, read: (s) => Boolean(runOne(s).archived_at), from: false, to: true },
   {
     name: 'Restore session', method: 'runArchive', done: 'Restored', over: { run: { status: 'merged', archived_at: '2020-08-14T10:00:00Z' } },
@@ -376,16 +388,11 @@ const verbs: {
   { name: 'Unprotect session', method: 'runProtect', done: 'Unprotected', over: { run: { protected: true } }, read: (s) => Boolean(runOne(s).protected), from: true, to: false },
 ]
 
-async function choose(verb: (typeof verbs)[number]) {
-  await selectMore(verb.name)
-  if (verb.confirm) fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: verb.confirm }))
-}
-
 test.each(verbs)('$name shows its result before the server answers and toasts on confirm', async (verb) => {
   const { promise, resolve } = Promise.withResolvers<unknown>()
   ;(api[verb.method] as Mock).mockReturnValueOnce(promise)
   render(<RunActions run={seed(verb.over)} />)
-  await choose(verb)
+  await selectMore(verb.name)
   await waitFor(() => expect(verb.read(useStore.getState())).toBe(verb.to))
   expect(toast.success).not.toHaveBeenCalled()
   expect(screen.getByRole('button', { name: 'More' }).getAttribute('aria-disabled')).toBeNull()
@@ -396,24 +403,23 @@ test.each(verbs)('$name shows its result before the server answers and toasts on
 
 test.each(verbs)('$name reverts on refusal and shows the server error', async (verb) => {
   ;(api[verb.method] as Mock).mockRejectedValueOnce(refusal('run.verb: refused by policy'))
-  if (verb.slow) vi.mocked(api.runGet).mockResolvedValueOnce(run({ id: 'run_1', ...verb.over?.run }))
   render(<RunActions run={seed(verb.over)} />)
-  await choose(verb)
+  await selectMore(verb.name)
   await waitFor(() => expect(toast.error).toHaveBeenCalledWith(`${verb.failed ?? verb.done} failed: refused by policy`))
   expect(verb.read(useStore.getState())).toBe(verb.from)
   expect(toast.success).not.toHaveBeenCalled()
 })
 
 test('a refusal leaves a state the server sent while the verb was pending', async () => {
-  const { promise, reject } = Promise.withResolvers<unknown>()
-  vi.mocked(api.runKill).mockReturnValueOnce(promise)
-  render(<RunActions run={seed({ paused: false })} />)
-  await choose(verbs[2])
-  await waitFor(() => expect(runOne(useStore.getState()).status).toBe('abandoned'))
-  act(() => useStore.getState().applyRunStatus('run_1', { to: 'failed', reason: 'exited 1', status_seq: 1 }, new Date().toISOString()))
-  await act(async () => reject(refusal('session is finishing')))
-  expect(toast.error).toHaveBeenCalledWith('Killed failed: session is finishing')
-  expect(runOne(useStore.getState()).status).toBe('failed')
+  const { promise, reject } = Promise.withResolvers<Run>()
+  vi.mocked(api.runArchive).mockReturnValueOnce(promise)
+  render(<RunActions run={seed({ run: { status: 'merged' } })} />)
+  await selectMore('Archive session')
+  await waitFor(() => expect(runOne(useStore.getState()).archived_at).toBeDefined())
+  act(() => useStore.getState().applyRunArchived('run_1', '2030-01-01T00:00:00Z'))
+  await act(async () => reject(refusal('session is protected')))
+  expect(toast.error).toHaveBeenCalledWith('Archived failed: session is protected')
+  expect(runOne(useStore.getState()).archived_at).toBe('2030-01-01T00:00:00Z')
 })
 
 test('an unanswered verb reverts with a lasting Retry, and a late answer dismisses it without a second toast', async () => {
@@ -447,20 +453,6 @@ test('an unanswered verb reverts with a lasting Retry, and a late answer dismiss
   expect(api.runProtect).toHaveBeenNthCalledWith(2, 'run_1', true)
   expect(runOne(useStore.getState()).protected).toBe(true)
   expect(toast.success).toHaveBeenCalledTimes(1)
-})
-
-test('a refusal whose re-read fails puts back a kill even when the agent wrote to the run meanwhile', async () => {
-  const { promise, reject } = Promise.withResolvers<unknown>()
-  vi.mocked(api.runKill).mockReturnValueOnce(promise)
-  vi.mocked(api.runGet).mockRejectedValueOnce(new Error('Failed to fetch'))
-  render(<RunActions run={seed({ paused: false })} />)
-  await choose(verbs[2])
-  await waitFor(() => expect(runOne(useStore.getState()).status).toBe('abandoned'))
-  act(() => useStore.getState().applyLastCommit('run_1', 'b'.repeat(40), new Date().toISOString()))
-  await act(async () => reject(refusal('session is finishing')))
-  expect(toast.error).toHaveBeenCalledWith('Killed failed: session is finishing')
-  expect(runOne(useStore.getState())).toMatchObject({ status: 'running', last_commit: 'b'.repeat(40) })
-  expect(runOne(useStore.getState()).stateChangedAtPredicted).toBeUndefined()
 })
 
 async function confirmDelete() {
@@ -669,20 +661,6 @@ test('a status event keeps the estimated change time of a run no verb predicted'
   expect(runOne(useStore.getState()).stateChangedAt).toBe(record.stateChangedAt)
 })
 
-test('a pending kill offers no predicted verb until it is answered', async () => {
-  const { promise, resolve } = Promise.withResolvers<unknown>()
-  vi.mocked(api.runKill).mockReturnValueOnce(promise)
-  seed({ paused: false })
-  const Live = () => <RunActions run={useStore((s) => s.runs.run_1)} />
-  render(<Live />)
-  await choose(verbs[2])
-  await waitFor(() => expect(runOne(useStore.getState()).status).toBe('abandoned'))
-  expect(names(await openMore())).toEqual(['Export session', 'Close session…', 'Delete session'])
-  await userEvent.keyboard('{Escape}')
-  await act(async () => resolve({}))
-  expect((await openMore()).getByRole('menuitem', { name: 'Archive session' })).toBeTruthy()
-})
-
 test.each([
   { paused: true, toast: 'success' },
   { paused: false, toast: 'error' },
@@ -698,49 +676,49 @@ test.each([
   else expect(toast.error).toHaveBeenCalledWith('Paused failed: session is already paused')
 })
 
-async function confirmPastDeadline(verb: (typeof verbs)[number]) {
-  await selectMore(verb.name)
-  const button = within(await screen.findByRole('alertdialog')).getByRole('button', { name: verb.confirm })
+async function deletePastDeadline() {
+  await selectMore('Delete session')
+  const button = within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete session' })
   await pastDeadline(() => fireEvent.click(button))
 }
 
-test.each([verbs[2], verbs[3]])('$name waits past the deadline and confirms a late success silently', async (verb) => {
+test('a delete waits past the deadline and confirms a late success silently', async () => {
   const { promise, resolve } = Promise.withResolvers<unknown>()
-  ;(api[verb.method] as Mock).mockReturnValueOnce(promise)
-  render(<RunActions run={seed(verb.over)} />)
-  await confirmPastDeadline(verb)
-  expect(verb.read(useStore.getState())).toBe(verb.to)
+  vi.mocked(api.runDelete).mockReturnValueOnce(promise)
+  render(<RunActions run={seed({ paused: false })} />)
+  await deletePastDeadline()
+  expect(runOne(useStore.getState())).toBeUndefined()
   expect(api.runGet).not.toHaveBeenCalled()
   expect(toast.error).not.toHaveBeenCalled()
   expect((await openMore()).getByRole('menuitem', { name: 'Still waiting for the server…' })).toBeTruthy()
   await userEvent.keyboard('{Escape}')
   await act(async () => resolve({}))
-  expect(verb.read(useStore.getState())).toBe(verb.to)
+  expect(runOne(useStore.getState())).toBeUndefined()
   expect(useStore.getState().predicting.run_1).toBeUndefined()
   expect(toast.success).not.toHaveBeenCalled()
   expect(toast.error).not.toHaveBeenCalled()
 })
 
-test('a kill refused past the deadline is put back and shows the refusal', async () => {
+test('a delete refused past the deadline puts the run back and shows the refusal', async () => {
   const { promise, reject } = Promise.withResolvers<unknown>()
-  vi.mocked(api.runKill).mockReturnValueOnce(promise)
+  vi.mocked(api.runDelete).mockReturnValueOnce(promise)
   render(<RunActions run={seed({ paused: false })} />)
-  await confirmPastDeadline(verbs[2])
-  await act(async () => reject(refusal('session is finishing')))
+  await deletePastDeadline()
+  await act(async () => reject(refusal('session is protected')))
   expect(runOne(useStore.getState()).status).toBe('running')
-  expect(toast.error).toHaveBeenCalledWith('Killed failed: session is finishing', { id: undefined, action: undefined, duration: undefined })
+  expect(toast.error).toHaveBeenCalledWith('Deleted failed: session is protected', { id: undefined, action: undefined, duration: undefined })
   expect(useStore.getState().predicting.run_1).toBeUndefined()
 })
 
-test('a kill that fails with no answer past the deadline shows the real error', async () => {
+test('a delete that fails with no answer past the deadline shows the real error', async () => {
   const { promise, reject } = Promise.withResolvers<unknown>()
-  vi.mocked(api.runKill).mockReturnValueOnce(promise)
+  vi.mocked(api.runDelete).mockReturnValueOnce(promise)
   vi.mocked(api.runGet).mockResolvedValueOnce(run({ id: 'run_1' }))
   render(<RunActions run={seed({ paused: false })} />)
-  await confirmPastDeadline(verbs[2])
+  await deletePastDeadline()
   await act(async () => reject(new Error('Failed to fetch')))
   expect(runOne(useStore.getState()).status).toBe('running')
-  expect(toast.error).toHaveBeenCalledWith('Killed failed: Failed to fetch', {
+  expect(toast.error).toHaveBeenCalledWith('Deleted failed: Failed to fetch', {
     duration: Infinity,
     action: { label: 'Retry', onClick: expect.any(Function) },
   })
@@ -889,7 +867,6 @@ test.each([
   render(<RunActions run={record} />)
   await selectMore('Resume session')
   await waitFor(() => expect(api.runResume).toHaveBeenCalledWith(record.id))
-  expect(api.runRelaunch).not.toHaveBeenCalled()
 })
 
 test('an admin granted another owner\'s workspace acts there by their role in it', async () => {

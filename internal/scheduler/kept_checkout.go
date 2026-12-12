@@ -1,0 +1,317 @@
+package scheduler
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"strings"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+// errKeptBusy is why a session's kept checkout is left alone for now.
+var errKeptBusy = errors.New("it has a sandbox, or one is starting or ending")
+
+// sandboxNoneLocked reports a record whose session has no sandbox, and none
+// starting or ending. The caller holds Scheduler.mu.
+func (e *supervised) sandboxNoneLocked() bool {
+	return e.gone && e.starting == nil && !e.endingLocked()
+}
+
+// holdKept holds run's session, which has no sandbox and none starting or
+// ending, so that none starts until release: under the lifecycle lock of
+// its record or, for an ended session with none, of a record that lasts as
+// long as the hold, which a resume answers as still ending. It returns the
+// session's row as read under the hold.
+func (s *Scheduler) holdKept(ctx context.Context, run domain.RunID) (*domain.Run, func(), error) {
+	busy := fmt.Errorf("%w: session %s: %w", ErrInvalidTransition, run, errKeptBusy)
+	for {
+		s.mu.Lock()
+		entry, own := s.runs[run], false
+		if entry == nil {
+			r, err := s.cfg.Store.GetRun(ctx, run)
+			if err == nil && (!r.Status.Terminal() || s.pending[run] != nil) {
+				err = busy
+			}
+			switch left, readErr := s.readSidecar(run); {
+			case err != nil:
+			case readErr == nil && (left.ContainerID != "" || left.DestroyPending || left.EvidencePending):
+				err = busy
+			case readErr != nil && !os.IsNotExist(readErr):
+				err = fmt.Errorf("scheduler: read session %s's record: %w", run, readErr)
+			}
+			if err != nil {
+				s.mu.Unlock()
+				return nil, nil, err
+			}
+			entry, own = &supervised{runID: run, workspaceID: r.WorkspaceID, status: r.Status, gone: true, done: make(chan struct{})}, true
+			s.runs[run] = entry
+		}
+		none := entry.sandboxNoneLocked()
+		s.mu.Unlock()
+		if !none {
+			return nil, nil, busy
+		}
+		drop := func() {
+			if !own {
+				return
+			}
+			s.mu.Lock()
+			if s.runs[run] == entry {
+				delete(s.runs, run)
+			}
+			s.mu.Unlock()
+			s.closeDone(entry)
+		}
+		if err := entry.lockLifecycle(ctx); err != nil {
+			drop()
+			return nil, nil, err
+		}
+		s.mu.Lock()
+		replaced := s.runs[run] != entry
+		none = !replaced && entry.sandboxNoneLocked()
+		s.mu.Unlock()
+		if !none {
+			entry.lifecycleMu.Unlock()
+			drop()
+			if replaced {
+				continue
+			}
+			return nil, nil, busy
+		}
+		r, err := s.cfg.Store.GetRun(ctx, run)
+		if err != nil {
+			entry.lifecycleMu.Unlock()
+			drop()
+			return nil, nil, err
+		}
+		return r, func() {
+			drop()
+			entry.lifecycleMu.Unlock()
+		}, nil
+	}
+}
+
+// removeCheckoutByRule removes each checkout of r's session, its own and
+// each extra repository's, that holds nothing its branch lacks, once it has
+// checked them for work a commit cannot carry and captured evidence; a
+// check that fails keeps them all, as does an open session that works in
+// r's checkout. A kept one is a checkout-kept row of r with why; once none
+// is kept, every row of r goes and r's checkout is forgotten. The caller
+// holds the session, so nothing starts in a checkout meanwhile. The
+// evidence service keeps one packet per evidenceKey and holds the session
+// from that capture through the removal.
+func (s *Scheduler) removeCheckoutByRule(ctx context.Context, r *domain.Run, evidenceKey string) error {
+	active, err := s.cfg.Store.ListActiveRuns(ctx)
+	if err != nil {
+		return fmt.Errorf("scheduler: list the open sessions before removing session %s's checkout: %w", r.ID, err)
+	}
+	for _, a := range active {
+		if a.ID != r.ID && a.Worktree != "" && a.Worktree == r.Worktree {
+			return fmt.Errorf("scheduler: session %s's checkout is kept: open session %s works in it", r.ID, a.ID)
+		}
+	}
+	if err = s.cfg.Git.CheckUncarried(ctx, r.ID); err != nil {
+		return fmt.Errorf("scheduler: check session %s's checkout for work a commit cannot carry: %w", r.ID, err)
+	}
+	err = s.captureEvidence(ctx, r.ID, store.EvidenceFinish, evidenceKey, func(cleanupCtx context.Context) error {
+		cleanupCtx, cancel := context.WithTimeout(cleanupCtx, checkoutCleanupTimeout)
+		defer cancel()
+		if devErr := s.deleteDevelopment(cleanupCtx, r.ID); devErr != nil {
+			return devErr
+		}
+		if rmErr := s.cfg.Git.RemoveRunCheckout(cleanupCtx, r.ID); rmErr != nil {
+			return fmt.Errorf("scheduler: remove session checkout: %w", rmErr)
+		}
+		return nil
+	})
+	var kept []domain.PublishRefusal
+	for _, f := range gitengine.FinalFailures(err) {
+		if f.Outcome == domain.PublishCheckoutKept {
+			row := f.PublishRefusal
+			row.Failure = boundedError(f.Err)
+			kept = append(kept, row)
+		}
+	}
+	if len(kept) > 0 {
+		s.recordKeptCheckouts(ctx, r, kept)
+	}
+	if err != nil {
+		return err
+	}
+	s.publishRefusedMu.Lock()
+	delete(s.publishRefused, r.ID)
+	held, err := s.cfg.Store.ListPublishRefusals(ctx, r.ID)
+	for _, h := range held {
+		note := publishedNote
+		if h.Outcome == domain.PublishCheckoutKept {
+			note = keptRemovedNote
+		}
+		s.dropPublishRefusalLocked(ctx, r.WorkspaceID, h, note)
+	}
+	s.publishRefusedMu.Unlock()
+	if err != nil {
+		err = fmt.Errorf("scheduler: read session %s's unpublished branches: %w", r.ID, err)
+	}
+	return errors.Join(err, s.clearWorktree(ctx, r))
+}
+
+// clearWorktree forgets r's checkout, which is gone, unless r's row has
+// moved on to another.
+func (s *Scheduler) clearWorktree(ctx context.Context, r *domain.Run) error {
+	if r.Worktree == "" {
+		return nil
+	}
+	if clearer, ok := s.cfg.Store.(store.RunWorktreeStore); ok {
+		return clearer.ClearRunWorktree(ctx, r.ID, r.Worktree, r.Status)
+	}
+	cleared := *r
+	cleared.Worktree = ""
+	return s.cfg.Store.UpdateRun(ctx, &cleared)
+}
+
+// goRetryKept runs, off the supervisor's loop, one pass over the checkouts
+// Cloudfield keeps, unless a pass is still running: of every session with
+// an unpublished branch, open or ended, and of every ended session whose
+// checkout is still on this server. For one session at a time that has no
+// sandbox, and none starting or ending, it publishes what it can, commits
+// again a failed commit of a checkout on the server, and removes each
+// checkout that holds nothing its branch lacks. Shutdown cancels it.
+func (s *Scheduler) goRetryKept(ctx context.Context) {
+	runs, err := s.keptRuns(ctx)
+	if err != nil {
+		slog.Warn("scheduler: list kept checkouts", "error", err)
+		return
+	}
+	s.publishRefusedMu.Lock()
+	busy := s.publishRetrying
+	s.publishRetrying = len(runs) > 0 || busy
+	s.publishRefusedMu.Unlock()
+	if busy || len(runs) == 0 {
+		return
+	}
+	s.wg.Go(func() {
+		defer func() {
+			s.publishRefusedMu.Lock()
+			s.publishRetrying = false
+			s.publishRefusedMu.Unlock()
+		}()
+		for _, run := range runs {
+			if s.superCtx.Err() != nil {
+				return
+			}
+			if retryErr := s.retryKept(s.superCtx, run); retryErr != nil && !errors.Is(retryErr, errKeptBusy) && !errors.Is(retryErr, store.ErrNotFound) {
+				slog.Warn("scheduler: retry a kept checkout", "run", run, "error", retryErr)
+			}
+		}
+	})
+}
+
+// keptRuns are the sessions goRetryKept retries, each once.
+func (s *Scheduler) keptRuns(ctx context.Context) ([]domain.RunID, error) {
+	rows, err := s.cfg.Store.ListPublishRefusals(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	workspaces, err := s.cfg.Store.ListWorkspaces(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var runs []domain.RunID
+	seen := make(map[domain.RunID]bool)
+	add := func(run domain.RunID) {
+		if !seen[run] {
+			seen[run] = true
+			runs = append(runs, run)
+		}
+	}
+	for _, row := range rows {
+		add(row.Run)
+	}
+	for _, ws := range workspaces {
+		listed, listErr := s.cfg.Store.ListRunsByWorkspace(ctx, ws.ID)
+		if listErr != nil {
+			slog.Warn("scheduler: list a workspace's sessions for their kept checkouts", "workspace", ws.ID, "error", listErr)
+			continue
+		}
+		for _, r := range listed {
+			if r.Status.Terminal() && r.Worktree != "" && !elsewhere(r) {
+				add(r.ID)
+			}
+		}
+	}
+	return runs, nil
+}
+
+// retryKept is goRetryKept's pass over run.
+func (s *Scheduler) retryKept(ctx context.Context, run domain.RunID) error {
+	r, release, err := s.holdKept(ctx, run)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if elsewhere(r) {
+		return nil
+	}
+	if err = s.retryHeld(ctx, r); err != nil {
+		return err
+	}
+	if r.Worktree == "" || ctx.Err() != nil {
+		return ctx.Err()
+	}
+	identity := r.LastCommit
+	s.mu.Lock()
+	if entry := s.runs[r.ID]; entry != nil && entry.evidenceIdentity != "" {
+		identity = entry.evidenceIdentity
+	}
+	s.mu.Unlock()
+	if identity == "" {
+		identity = "none"
+	}
+	return s.removeCheckoutByRule(ctx, r, "cleanup:"+string(r.ID)+":"+identity)
+}
+
+// DiscardKept deletes, whatever they hold, the checkouts Cloudfield keeps
+// for run's unpublished branches, for a session with no sandbox and none
+// starting or ending, and notes on the session what was in them that its
+// branches lack. Its branches and history stay.
+func (s *Scheduler) DiscardKept(ctx context.Context, run domain.RunID, actor domain.MemberID) error {
+	r, release, err := s.holdKept(ctx, run)
+	if err != nil {
+		return err
+	}
+	defer release()
+	rows, err := s.cfg.Store.ListPublishRefusals(ctx, run)
+	if err != nil {
+		return fmt.Errorf("scheduler: read session %s's unpublished branches: %w", run, err)
+	}
+	if len(rows) == 0 {
+		return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("session %s has no kept checkout to discard", run)}
+	}
+	if err = s.cfg.Git.DiscardRunCheckout(ctx, run); err != nil {
+		return fmt.Errorf("scheduler: discard session %s's kept checkout: %w", run, err)
+	}
+	lost := make([]string, 0, len(rows))
+	s.publishRefusedMu.Lock()
+	delete(s.publishRefused, run)
+	for _, row := range rows {
+		if deleteErr := s.cfg.Store.DeletePublishRefusal(ctx, row.Run, row.Key); deleteErr != nil {
+			err = errors.Join(err, fmt.Errorf("scheduler: drop session %s's row for branch %s: %w", run, row.Branch, deleteErr))
+		}
+		held := row.Failure
+		if held == "" {
+			held = "commit " + row.Head + ", which the branch does not hold"
+		}
+		lost = append(lost, "branch "+row.Branch+": "+held)
+	}
+	s.publishRefusedMu.Unlock()
+	s.publishTimeline(ctx, r.WorkspaceID, run, actor, events.TimelineNote,
+		"Discarded the checkout Cloudfield kept for this session. What it held that the branches lack is gone:\n"+strings.Join(lost, "\n"))
+	return errors.Join(err, s.clearWorktree(ctx, r))
+}

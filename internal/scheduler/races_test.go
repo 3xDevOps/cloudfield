@@ -121,7 +121,7 @@ func TestConcurrentCloseAndKill(t *testing.T) {
 // run. Both contend on the same retained container's lifecycle lock.
 func TestReleaseRacingRelaunchNeverDestroysActiveRun(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
+	e := newTestEnv(t, nil)
 	ctx := t.Context()
 	run, container := e.launchFake(t, "release versus relaunch")
 	if err := e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {
@@ -141,29 +141,15 @@ func TestReleaseRacingRelaunchNeverDestroysActiveRun(t *testing.T) {
 	}()
 	close(start)
 	releaseErr, relaunchErr := <-released, <-relaunched
-	switch {
-	case releaseErr == nil && relaunchErr == nil:
-		// The resume came second and built a new sandbox.
-		if e.rt.byName(string(run.ID)) == container {
-			t.Fatal("the resumed session runs in the container the release destroyed")
-		}
-		e.waitStoreStatus(t, run.ID, domain.RunNeedsAttention)
-	case releaseErr == nil:
-		if !errors.Is(relaunchErr, ErrInvalidTransition) {
-			t.Fatalf("release won; relaunch = %v, want a refusal or a new sandbox", relaunchErr)
-		}
-		if e.rt.byName(string(run.ID)) != nil {
-			t.Fatal("released retained container survived")
-		}
-		e.waitStoreStatus(t, run.ID, domain.RunMerged)
-	default:
-		if !errors.Is(releaseErr, ErrInvalidTransition) || relaunchErr != nil {
-			t.Fatalf("release = %v; relaunch = %v, want active release refusal", releaseErr, relaunchErr)
-		}
-		if e.rt.byName(string(run.ID)) != container || container.currentState() != "running" {
-			t.Fatal("release destroyed the relaunched container")
-		}
-		e.waitStoreStatus(t, run.ID, domain.RunNeedsAttention)
+	if relaunchErr != nil || releaseErr != nil && !errors.Is(releaseErr, ErrInvalidTransition) {
+		t.Fatalf("release = %v; relaunch = %v, want the resume to go on and the release to find nothing or be refused", releaseErr, relaunchErr)
+	}
+	waitFor(t, "the resumed session's sandbox to run", func() bool {
+		c := e.rt.byName(string(run.ID))
+		return c != nil && c.currentState() == "running"
+	})
+	if c := e.rt.byName(string(run.ID)); c == container {
+		t.Fatal("the resume reused the sandbox the close removed")
 	}
 }
 
@@ -287,9 +273,7 @@ func TestRecoveryDestroysProvisioningContainer(t *testing.T) {
 // when the old terminal row that names it has expired.
 func TestSweepSkipsCheckoutSharedWithActiveRun(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) {
-		cfg.CheckoutTTL = time.Hour
-	})
+	e := newTestEnv(t, nil)
 	ctx := t.Context()
 
 	old := &domain.Run{
@@ -322,7 +306,7 @@ func TestSweepSkipsCheckoutSharedWithActiveRun(t *testing.T) {
 		t.Fatalf("CreateRun relaunched: %v", cerr)
 	}
 
-	e.sched.sweepCheckouts(ctx, time.Now().UTC().Add(-e.sched.cfg.CheckoutTTL))
+	e.sched.sweepKept(t, ctx)
 
 	if _, serr := os.Stat(path); serr != nil {
 		t.Fatalf("shared checkout removed under the live session: %v", serr)
@@ -340,9 +324,7 @@ func TestSweepSkipsCheckoutSharedWithActiveRun(t *testing.T) {
 // stale terminal row after the same run has been reopened in memory.
 func TestSweepSkipsReopenedCheckoutFromStaleTerminalSnapshot(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) {
-		cfg.CheckoutTTL = time.Hour
-	})
+	e := newTestEnv(t, nil)
 	ctx := t.Context()
 	run := &domain.Run{
 		WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "reopened",
@@ -371,7 +353,7 @@ func TestSweepSkipsReopenedCheckoutFromStaleTerminalSnapshot(t *testing.T) {
 	e.sched.runs[run.ID] = entry
 	e.sched.mu.Unlock()
 
-	e.sched.sweepCheckouts(ctx, time.Now().UTC().Add(-e.sched.cfg.CheckoutTTL))
+	e.sched.sweepKept(t, ctx)
 
 	if _, statErr := os.Stat(path); statErr != nil {
 		t.Fatalf("reopened checkout removed from stale terminal snapshot: %v", statErr)
@@ -385,9 +367,8 @@ func TestSweepSkipsReopenedCheckoutFromStaleTerminalSnapshot(t *testing.T) {
 	}
 }
 
-// TestKillRacingAgentExit pins that a Kill accepted while finalize is in
-// flight is reflected in the recorded outcome: the run lands abandoned,
-// not parked at needs-attention.
+// TestKillRacingAgentExit pins that a Kill made while an exit's end saves
+// the work is answered as ending, and the session ends as it exited.
 func TestKillRacingAgentExit(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
@@ -406,18 +387,11 @@ func TestKillRacingAgentExit(t *testing.T) {
 	c.exitNow(0)
 	<-inCommit // finalize is past its early snapshot, blocked in CommitAll
 
-	if err := e.sched.Kill(ctx, run.ID, e.member.ID); err != nil {
-		t.Fatalf("Kill: %v", err)
+	if err := e.sched.Kill(ctx, run.ID, e.member.ID); !errors.Is(err, errEnding) {
+		t.Fatalf("Kill of a session whose exit is ending it = %v, want %v", err, errEnding)
 	}
-	waitTimelineEvent(t, sub, run.ID, events.TimelineKill)
 	close(release)
 
-	ev := waitStatusEvent(t, sub, run.ID, domain.RunAbandoned)
-	if p := ev.Payload.(events.RunStatusPayload); p.Reason != "killed" {
-		t.Fatalf("abandoned reason = %q", p.Reason)
-	}
-	if ev.ActorID != e.member.ID {
-		t.Fatalf("abandoned actor = %s", ev.ActorID)
-	}
-	e.waitStoreStatus(t, run.ID, domain.RunAbandoned)
+	waitStatusEvent(t, sub, run.ID, domain.RunCompleted)
+	e.waitStoreStatus(t, run.ID, domain.RunCompleted)
 }

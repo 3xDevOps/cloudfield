@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -135,6 +136,8 @@ func TestEnsureRunShellTabRejectsPausedStalledRun(t *testing.T) {
 	}
 }
 
+// The end of a session whose agent exited stops its shell tabs, and their
+// records go with its checkout once its work is on its branch.
 func TestFinalizeStopsRunShellTabs(t *testing.T) {
 	t.Parallel()
 	e := newTerminalTestEnv(t, nil)
@@ -146,12 +149,22 @@ func TestFinalizeStopsRunShellTabs(t *testing.T) {
 	if err := e.sched.EnsureRunShellTab(t.Context(), run.ID, "cleanup", 80, 24); err != nil {
 		t.Fatalf("EnsureRunShellTab: %v", err)
 	}
+	shells := "run-shell:" + string(run.ID) + ":"
+	if active := e.sched.cfg.PTY.ActiveSessions(shells); len(active) != 1 {
+		t.Fatalf("shell tabs before the agent exited = %v, want one", active)
+	}
 	c.exitNow(0)
 	e.waitStoreStatus(t, run.ID, domain.RunCompleted)
-	waitFor(t, "owned shell cleanup", func() bool {
-		terminal, err := e.sched.LookupDevelopmentTerminal(t.Context(), run.ID, "cleanup")
-		return err == nil && terminal.Process.State == "exited" && terminal.Process.ExitCode == nil && terminal.Process.Reason != ""
-	})
+	e.waitEnded(t, run.ID)
+	if active := e.sched.cfg.PTY.ActiveSessions(shells); len(active) != 0 {
+		t.Fatalf("shell tabs after the end = %v, want none", active)
+	}
+	if _, err := os.Stat(run.Worktree); !os.IsNotExist(err) {
+		t.Fatalf("checkout after the end: %v, want it removed", err)
+	}
+	if _, err := e.sched.LookupDevelopmentTerminal(t.Context(), run.ID, "cleanup"); !errors.Is(err, ptyhost.ErrNoSession) {
+		t.Fatalf("the shell tab's record after its checkout went: %v, want it gone with the checkout", err)
+	}
 }
 func TestRunShellReservationAdoptionSurvivesConcurrentRollback(t *testing.T) {
 	e := newTerminalTestEnv(t, nil)

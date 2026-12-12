@@ -2,7 +2,6 @@ package scheduler
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"time"
 
@@ -18,8 +17,8 @@ const idleCloseAfter = 7 * 24 * time.Hour
 const finishedCloseAfter = 24 * time.Hour
 
 const (
-	idleClosedNote     = "Closed after 7 days without activity, as its owner's Close would: its work is committed and published to its branch. Relaunch reopens it while its sandbox is kept; after that, launch a new session on its branch."
-	finishedClosedNote = "Closed 24 hours after it reported success, with no activity since, as its owner's Close would: its work is committed and published to its branch. Relaunch reopens it while its sandbox is kept; after that, launch a new session on its branch."
+	idleClosedNote     = "Closed after 7 days without activity, as its owner's Close would: its work is committed and published to its branch, and its sandbox is removed. Resume starts a new sandbox on the branch."
+	finishedClosedNote = "Closed 24 hours after it reported success, with no activity since, as its owner's Close would: its work is committed and published to its branch, and its sandbox is removed. Resume starts a new sandbox on the branch."
 )
 
 // goCloseIdleRuns runs closeIdleRuns off the supervisor loop, which closing
@@ -39,10 +38,8 @@ func (s *Scheduler) goCloseIdleRuns() {
 
 // closeIdleRuns closes every live interactive session that nothing happened
 // in for idleCloseAfter, and every finished subsession idle for
-// finishedCloseAfter. Each is judged just before its close. A sleeping VM
-// is woken first, as the close commits inside it; one admission will not
-// wake is left for the next sweep rather than closed without its commit,
-// and one that cannot wake at all is closed as its owner's Close would.
+// finishedCloseAfter, through the end job, which saves a sleeping VM's work
+// without waking its agent. Each is judged just before its close.
 func (s *Scheduler) closeIdleRuns(ctx context.Context, now time.Time) {
 	var runs []*supervised
 	s.mu.Lock()
@@ -54,30 +51,18 @@ func (s *Scheduler) closeIdleRuns(ctx context.Context, now time.Time) {
 		if ctx.Err() != nil {
 			return
 		}
-		wake, note := s.idleToClose(ctx, e, now)
+		note := s.idleToClose(ctx, e, now)
 		if note == "" {
 			continue
 		}
-		if wake {
-			err := s.WakeRun(context.WithValue(ctx, autoWake{}, true), e.runID, "")
-			if errors.Is(err, ErrMemoryPressure) || errors.Is(err, ErrDiskFull) || errors.Is(err, ErrCapacityUnknown) {
-				slog.Info("scheduler: admission refused to wake an idle session to close it; trying again at the next sweep", "run", e.runID, "error", err)
-				continue
-			}
-			// A message sent while it woke starts a turn the close would cut.
-			if sess := s.acp.session(e.runID); err == nil && sess != nil && (sess.State().TurnInFlight || sess.State().Queued > 0) {
-				continue
-			}
-		}
-		if err := s.closeRun(ctx, e.runID, closeSpec{outcome: domain.RunCompleted, reason: "closed", retained: retainedCloseReason, note: note}); err != nil {
+		if err := s.closeRun(ctx, e.runID, closeSpec{outcome: domain.RunCompleted, reason: "closed", note: note}); err != nil {
 			slog.Warn("scheduler: close an idle session", "run", e.runID, "error", err)
 		}
 	}
 }
 
 // idleToClose returns the timeline note of the close e is due, empty when it
-// is due none, and whether it sleeps in a VM, which the close must wake to
-// commit in. A live interactive session is due one once its last activity
+// is due none. A live interactive session is due one once its last activity
 // is idleCloseAfter old. Only what happened counts: a question waiting for
 // its owner, a pause or a turn that made no progress is no activity, and
 // a sleep is the last activity of a session asleep. An operation in flight
@@ -87,13 +72,13 @@ func (s *Scheduler) closeIdleRuns(ctx context.Context, now time.Time) {
 // A finished subsession is due one after finishedCloseAfter unless a close
 // would cut something short. A VM asleep counts as running nothing: the
 // background shell it was saved with is not known without waking it.
-func (s *Scheduler) idleToClose(ctx context.Context, e *supervised, now time.Time) (wake bool, note string) {
+func (s *Scheduler) idleToClose(ctx context.Context, e *supervised, now time.Time) string {
 	s.mu.Lock()
-	if s.runs[e.runID] != e || !e.status.Live() || !e.launchMode.Interactive() || e.retained || e.finalizing || e.killRequested ||
+	if s.runs[e.runID] != e || !e.status.Live() || !e.launchMode.Interactive() || e.finalizing || e.killRequested ||
 		e.destroyPending || e.sleeping || e.waking != nil || e.memorySaved > 0 ||
 		e.awake > 0 || e.switching != "" || e.switchIntent != nil || e.moving || e.accountSwap != nil {
 		s.mu.Unlock()
-		return false, ""
+		return ""
 	}
 	_, saving := s.saver(e.containerID)
 	enhanced := e.acp && e.launchMode == domain.LaunchACP
@@ -118,17 +103,17 @@ func (s *Scheduler) idleToClose(ctx context.Context, e *supervised, now time.Tim
 	facts.busy = ""
 	last, _ := idleSince(facts)
 	if idle := now.Sub(last); idle >= idleCloseAfter {
-		return asleep && saving, idleClosedNote
+		return idleClosedNote
 	} else if !finished || !quiet || idle < finishedCloseAfter {
-		return false, ""
+		return ""
 	}
 	run, err := s.cfg.Store.GetRun(ctx, e.runID)
 	if err != nil {
 		slog.Warn("scheduler: read a finished session to close it; trying again at the next sweep", "run", e.runID, "error", err)
-		return false, ""
+		return ""
 	}
 	if !run.OutcomeHeld() {
-		return false, ""
+		return ""
 	}
-	return asleep && saving, finishedClosedNote
+	return finishedClosedNote
 }

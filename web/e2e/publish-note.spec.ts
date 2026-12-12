@@ -1,15 +1,20 @@
-// An ended session whose branch Cloudfield did not publish, against a real
-// server and gateway. A publish refused at the workspace's bound needs a
-// session's commits over it, so the session's record, with the server's
-// publish_refusals, is answered here; what is under test is that the page
-// shows the refusal under the session's header, apart from the reason.
+// Sessions whose branch Cloudfield did not publish, against a real server and
+// gateway. A publish refused at the workspace's bound needs a session's
+// commits over it, and a checkout the server keeps needs work in it that a
+// commit cannot carry, so each session's record, with the server's
+// publish_refusals, is answered here; what is under test is what the page
+// shows under the session's header and what its buttons send.
 
-import { expect, test } from './fixtures'
+import type { Page } from '@playwright/test'
+import { type Aether, expect, test } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
 
 const command = 'sudo git -C /var/lib/aether/repos/ws-example.git config receive.maxInputSize 612368384'
 
-test('an ended session shows the branch Cloudfield did not publish under its header', async ({ page, aether }) => {
+const branch = 'cloudfield/run-export-retry-1'
+
+/** The session `run-export-retry-1` with `refusals`, opened in its Session view; returns what the page sent beyond reads. */
+async function plant(page: Page, aether: Aether, refusals: Record<string, unknown>[], change: Record<string, unknown> = {}): Promise<string[]> {
   const alice = await aether.member('alice')
   await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
@@ -18,13 +23,11 @@ test('an ended session shows the branch Cloudfield did not publish under its hea
   const run = {
     id: 'run-export-retry-1', workspace_id: workspaces[0].id, member_id: owner, account_member_id: owner,
     task: 'Add retry to the nightly export job', title: 'Add retry to the nightly export job', harness: 'claude', mode: 'tui',
-    status: 'abandoned', reason: 'closed by member', status_seq: 5, branch: 'cloudfield/run-export-retry-1', last_commit: '5f3e2a1c9b',
-    created_at: at, started_at: at, finished_at: at, status_changed_at: at,
-    publish_refusals: [{
-      branch: 'cloudfield/run-export-retry-1', outcome: 'refused', head: '5f3e2a1c9b', size: 612368384, whole: true, bound: 536870912,
-      command, note: 'Cloudfield did not publish branch cloudfield/run-export-retry-1',
-    }],
+    status: 'abandoned', reason: 'closed by member', status_seq: 5, branch, last_commit: '5f3e2a1c9b',
+    created_at: at, started_at: at, finished_at: at, status_changed_at: at, sandbox: { state: 'none' },
+    publish_refusals: refusals, ...change,
   }
+  const sent: string[] = []
   await page.route('**/api/v1/run.list', (route) => route.fulfill({ json: { runs: [run] } }))
   await page.route('**/api/v1/run.get', (route) => route.fulfill({ json: { run } }))
   await page.route('**/api/v1/run.room.list', (route) => route.fulfill({ json: { messages: [] } }))
@@ -33,12 +36,58 @@ test('an ended session shows the branch Cloudfield did not publish under its hea
     root_run_id: run.id, children: [], limits: { max_live: 4 },
     usage: { runs: 1, metered_runs: 0, unmetered_runs: 1, input_tokens: 0, output_tokens: 0, cost_usd: 0, by_account: [] },
   } }))
+  await page.route('**/api/v1/run.resume', (route) => {
+    sent.push(`run.resume ${route.request().postData()}`)
+    return route.fulfill({ json: { run } })
+  })
+  await page.route('**/api/v1/run.discard', (route) => {
+    sent.push(`run.discard ${route.request().postData()}`)
+    run.publish_refusals = []
+    return route.fulfill({ json: {} })
+  })
   await page.goto(`${alice.url}&run=${run.id}&view=session`)
+  return sent
+}
 
-  const shown = page.getByRole('status').filter({ hasText: 'Branch not published' })
-  await expect(shown).toBeVisible()
-  await expect(shown).toContainText('its new commits are 584 MiB (612368384 bytes), over this workspace\'s 512 MiB bound.')
-  await expect(shown.locator('pre')).toHaveText(command)
-  await expect(shown.getByRole('button', { name: 'Copy command' })).toBeVisible()
+const shown = (page: Page) => page.getByRole('status').filter({ hasText: 'Branch not published' })
+
+test('an ended session shows the branch Cloudfield did not publish under its header', async ({ page, aether }) => {
+  await plant(page, aether, [{
+    branch, outcome: 'refused', head: '5f3e2a1c9b', size: 612368384, whole: true, bound: 536870912,
+    command, note: `Cloudfield did not publish branch ${branch}`,
+  }])
+
+  await expect(shown(page)).toBeVisible()
+  await expect(shown(page)).toContainText('its new commits are 584 MiB (612368384 bytes), over this workspace\'s 512 MiB bound.')
+  await expect(shown(page).locator('pre')).toHaveText(command)
+  await expect(shown(page).getByRole('button', { name: 'Copy command' })).toBeVisible()
+  await expect(shown(page).getByRole('button', { name: 'Discard…' })).toHaveCount(0)
   await expect(page.getByText('could not be read')).toHaveCount(0)
 })
+
+const stash = `gitengine: keep the checkout of session run-export-retry-1, which holds work its branch lacks: it holds work a commit cannot carry: a stash ("stash@{0}: On ${branch}: retry policy draft")`
+
+for (const open of [false, true]) {
+  test(`a checkout the server keeps for ${open ? 'an open session with no sandbox' : 'an ended session'} offers Resume and Discard, and Discard lists the kept work before it deletes it`, async ({ page, aether }) => {
+    const sent = await plant(page, aether, [{
+      branch, outcome: 'checkout-kept', head: '5f3e2a1c9b', error: stash, kept: true, retry: false,
+      retry_reason: 'Cloudfield keeps the session\'s checkout for what it holds, and publishing again does not change that. Resume the session to work in the checkout, or discard it.',
+    }], open ? { status: 'needs-attention', reason: 'agent exited', finished_at: null } : {})
+
+    await expect(shown(page)).toContainText(`Cloudfield keeps the session's checkout of branch ${branch}. The server said:`)
+    await expect(shown(page).locator('pre')).toHaveText(stash)
+    await expect(shown(page).getByRole('button', { name: 'Publish again' })).toHaveCount(0)
+    await shown(page).getByRole('button', { name: 'Resume', exact: true }).click()
+    await expect.poll(() => sent).toEqual(['run.resume {"run_id":"run-export-retry-1"}'])
+
+    await shown(page).getByRole('button', { name: 'Discard…' }).click()
+    const dialog = page.getByRole('alertdialog', { name: 'Discard this session’s kept checkout?' })
+    const listed = dialog.getByRole('list', { name: 'What discarding deletes' })
+    await expect(listed).toContainText(`Branch ${branch}: the server keeps its checkout, commit 5f3e2a1c9b`)
+    await expect(listed).toContainText('a stash ("stash@{0}:')
+    await dialog.getByRole('button', { name: 'Discard', exact: true }).click()
+    await expect(dialog).toHaveCount(0)
+    await expect(shown(page)).toHaveCount(0)
+    expect(sent).toEqual(['run.resume {"run_id":"run-export-retry-1"}', 'run.discard {"run_id":"run-export-retry-1"}'])
+  })
+}

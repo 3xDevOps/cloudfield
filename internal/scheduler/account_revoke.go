@@ -277,7 +277,7 @@ func runWorkspaces(run *domain.Run) []domain.WorkspaceID {
 func (s *Scheduler) leaveRevokedAccount(entry *supervised) {
 	entry.lifecycleMu.Lock()
 	s.mu.Lock()
-	claimed := s.runs[entry.runID] == entry && entry.containerID != "" && !entry.retained && !entry.destroyPending &&
+	claimed := s.runs[entry.runID] == entry && entry.containerID != "" && !entry.destroyPending &&
 		!entry.killRequested && !entry.finalizing && !entry.exitObserved && !entry.moving &&
 		!entry.evidencePending && !entry.reportFinishing &&
 		(entry.status == domain.RunRunning || entry.status == domain.RunNeedsAttention)

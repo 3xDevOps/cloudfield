@@ -114,7 +114,7 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 	}
 	// The replacement's agent can report before the move lets the run go.
 	if (entry.status != domain.RunRunning && entry.status != domain.RunNeedsAttention) ||
-		entry.exitObserved || entry.finalizing && !entry.replacing || entry.retained || entry.destroyPending {
+		entry.exitObserved || entry.finalizing && !entry.replacing || entry.destroyPending {
 		return nil, fmt.Errorf("scheduler: agent status report for %s: the session is no longer active (%s)", run, entry.status)
 	}
 	entry.usageReplay = nil
@@ -407,8 +407,8 @@ func (s *Scheduler) InputState(run domain.RunID) ([]domain.RunInputRequest, bool
 		return []domain.RunInputRequest{}, false
 	}
 	held := entry.paused && entry.asleepSince.IsZero() ||
-		entry.exitObserved || entry.exitYielded || entry.finalizing || entry.retained || entry.destroyPending
-	if entry.exitObserved || entry.retained || entry.destroyPending {
+		entry.exitObserved || entry.exitYielded || entry.finalizing || entry.destroyPending
+	if entry.exitObserved || entry.destroyPending {
 		return []domain.RunInputRequest{}, held
 	}
 	return entry.inputs(), held
@@ -459,7 +459,7 @@ func (s *Scheduler) InputOpened(run domain.RunID) map[domain.RunInputRequest]tim
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry := s.runs[run]
-	if entry == nil || entry.status.Terminal() || entry.exitObserved || entry.retained || entry.destroyPending ||
+	if entry == nil || entry.status.Terminal() || entry.exitObserved || entry.destroyPending ||
 		len(entry.sudo)+len(entry.pendingInputs) == 0 {
 		return nil
 	}

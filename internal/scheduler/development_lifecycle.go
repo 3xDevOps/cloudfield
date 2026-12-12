@@ -368,7 +368,7 @@ func (s *Scheduler) recoverDevelopment(ctx context.Context) error {
 	s.mu.Lock()
 	entries := make([]recoveredDevelopment, 0, len(s.runs))
 	for _, entry := range s.runs {
-		entries = append(entries, recoveredDevelopment{runID: entry.runID, containerID: entry.containerID, freeze: entry.paused || entry.retained || entry.status.Terminal()})
+		entries = append(entries, recoveredDevelopment{runID: entry.runID, containerID: entry.containerID, freeze: entry.paused || entry.status.Terminal()})
 	}
 	s.mu.Unlock()
 	var wg sync.WaitGroup

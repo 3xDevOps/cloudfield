@@ -273,11 +273,12 @@ you run.
 | What | Examples | Asks first? |
 | --- | --- | --- |
 | Read | List sessions, workspaces and agents. Read one session and its conversation. See your remaining agent quota and your environment's state. Search and show [team memory](memory.md) notes. | No |
-| Pause and resume | Pause or resume a session | No; Yes for a resume of an ended session, which reopens it in its kept sandbox or a new one |
+| Pause and resume | Pause or resume a session | No; Yes for a resume of an ended session, which reopens it in a new sandbox |
 | Launch a session | Start a session with a workspace, agent and task | Yes |
 | Message a session | Send a message to a session's agent | Yes |
 | Watch | Watch a session or pull request, change or pause a watch | No; Yes, even with auto-approval, when the watch relays notices into sessions (`relay_to`), except to pause it |
-| Kill or close a session | Kill a session, which removes its sandbox, or close it as merged or abandoned | Yes |
+| Kill or close a session | Kill a session, or close it as merged or abandoned; either commits its work to its branch and removes its sandbox | Yes |
+| Discard a kept checkout | Delete the checkout Cloudfield keeps for a session's unpublished work, and that work ([A kept checkout](failure-handling.md#a-kept-checkout)) | Yes |
 | Save your environment | Save it as the image new sessions and terminals start from | Yes |
 | Session lifecycle | Relaunch an ended session, switch its mode, protect or archive it, hand it to a teammate | Yes |
 | Open and merge | Open or merge a session's pull request | Yes |

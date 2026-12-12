@@ -56,6 +56,18 @@ function StartingLine({ run }: { run: RunRecord }) {
   )
 }
 
+/** The session's end saving its work and removing its sandbox, at the step the server names; open or already ended. */
+function EndingLine({ step }: { step?: string }) {
+  return (
+    <Callout tone="paused" className="rounded-control border border-transparent px-2 py-0">
+      <p className="flex min-h-6 items-center gap-2 py-0.5 text-ui-sm text-muted coarse:min-h-11">
+        <Spinner label="Closing" />
+        <span className="min-w-0 flex-1 break-words">Closing… {step || 'Saving work'}.</span>
+      </p>
+    </Callout>
+  )
+}
+
 /** Close session on a session a resume reopened and whose sandbox did not start: the server ends it again as it had ended. */
 function CloseAsBefore({ run }: { run: RunRecord }) {
   const [busy, setBusy] = useState(false)
@@ -163,9 +175,10 @@ function StartFailed({ run, failure, maySteer, opensUp }: { run: RunRecord; fail
 
 /**
  * An idle session whose container Aether stopped or whose VM it paused in memory or saved, and the wake that brings it back;
- * or one whose sandbox is starting or did not start; or an awake one whose agent did not restore its conversation, and the
- * two ways to open one; or a Standard one whose terminal runs a shell, awake, asleep or paused, and the ways to start its
- * agent again. `noComposer`: no message box is on screen, so a session with no sandbox gets its own row with Resume.
+ * or one whose sandbox is starting, did not start or is being removed by its end; or an awake one whose agent did not
+ * restore its conversation, and the two ways to open one; or a Standard one whose terminal runs a shell, awake, asleep or
+ * paused, and the ways to start its agent again. `noComposer`: no message box is on screen, so a session with no sandbox
+ * gets its own row with Resume.
  */
 export function SleepCallout({ run, opensUp = false, noComposer = false }: { run: RunRecord; opensUp?: boolean; noComposer?: boolean }) {
   const now = useClock()
@@ -180,6 +193,7 @@ export function SleepCallout({ run, opensUp = false, noComposer = false }: { run
   const since = run.asleep_since
   // A failure belongs to one sleep; the next one starts clean.
   useEffect(() => setError(undefined), [since])
+  if (run.sandbox?.state === 'ending') return <EndingLine step={run.sandbox.step} />
   // A closed session reopens through Resume, which the header and its composer offer.
   if (isTerminal(run.status)) return null
   if (run.sandbox?.state === 'starting') return <StartingLine run={run} />

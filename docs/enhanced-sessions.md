@@ -154,7 +154,7 @@ The error names `cloudfield session switch` only when the session's agent can
 switch a running session ([Switching a running agent](#switching-a-running-agent)).
 
 The session's sandbox is the same as a Standard session's, with the same image, home,
-retention, Pause and Close. The agent's ACP server runs beside a login shell,
+Pause and Close. The agent's ACP server runs beside a login shell,
 and the **Terminal** tab is that shell: use it to log the agent in or inspect
 the checkout ([terminal.md](terminal.md)).
 
@@ -448,9 +448,9 @@ notices ([terminal.md](terminal.md#scrollback-and-history)).
 
 A success or failure report from the agent does not close the session: the
 timeline shows **Done** or **Failed**, and you can keep sending messages.
-**Close** ends the session and keeps its sandbox, at most 30 days by default
-(`--run-container-ttl`). **Resume** reopens it there, or in a new sandbox on
-its branch once that is gone, where the agent restores its conversation and
+**Close** ends the session: its work is committed to its branch and its
+sandbox removed. **Resume** reopens it in a new sandbox on that branch,
+where the agent restores its conversation and
 your next message carries one line in front: where each checkout stands and
 what did not carry over
 ([Resuming an ended session](failure-handling.md#resuming-an-ended-session)).
@@ -995,9 +995,9 @@ once the sandbox answers.
 A session sandbox keeps the server binary it was created with. A session
 whose container a server without keepers created runs its adapter without
 one, and every restart restores its conversation as above until the container
-is recreated. **Resume** of a closed session that kept its container,
-**Retry Enhanced**, Pause and resume reuse the container; a new session, or an account switch at a usage limit, gets a new
-container with a keeper. When a new keeper fails to start and Cloudfield cannot
+is recreated. **Retry Enhanced**, Pause and resume reuse the container; a
+new session, a resume of an ended session, or an account switch at a usage
+limit, gets a new container with a keeper. When a new keeper fails to start and Cloudfield cannot
 stop it, the session fails with **Enhanced agent failed** and `the keeper that
 failed to start could not be stopped`, instead of running the adapter without
 a keeper beside one the keeper may have started. A keeper whose start ran out
@@ -1047,7 +1047,7 @@ Every time Cloudfield starts a session's agent again, it reopens the
 conversation the session records and starts another in its place only in
 the cases at the end of this section:
 after a restart above, a server restart, a wake, a resume of a paused
-session, a resume of an ended session in its kept sandbox or a new one, a
+session, a resume of an ended session, a
 move to another account and a switch to Enhanced.
 A switch to Enhanced that the agent refuses fails with the agent's error and
 the session stays Standard

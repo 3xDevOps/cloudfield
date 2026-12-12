@@ -1091,13 +1091,26 @@ func (g *fakeGit) PublishRefusalCommand(r domain.PublishRefusal) string {
 	return "raise the bound of " + string(r.Workspace)
 }
 
+// RemoveRunCheckout keeps the checkout, as the engine does, while commits
+// or publishes fail.
 func (g *fakeGit) RemoveRunCheckout(_ context.Context, run domain.RunID) error {
 	g.mu.Lock()
 	removeErr := g.removeErr
+	if removeErr == nil && (g.commitFail != nil || g.publishErr != nil) {
+		kept := &gitengine.FinalFailure{Err: fmt.Errorf("fake git: keep the checkout of session %s, %w", run, gitengine.ErrCheckoutKept)}
+		kept.Key, kept.Outcome = run, domain.PublishCheckoutKept
+		removeErr = kept
+	}
 	g.mu.Unlock()
 	if removeErr != nil {
 		return removeErr
 	}
+	return os.RemoveAll(g.checkoutPath(run))
+}
+
+func (g *fakeGit) CheckUncarried(context.Context, domain.RunID) error { return nil }
+
+func (g *fakeGit) DiscardRunCheckout(_ context.Context, run domain.RunID) error {
 	return os.RemoveAll(g.checkoutPath(run))
 }
 

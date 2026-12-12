@@ -49,7 +49,7 @@ func TestKnowledgeTheContextFileHoldsTheLatestPack(t *testing.T) {
 		if err := e.sched.SwitchMode(t.Context(), run.ID, e.member.ID, domain.LaunchTUI, admitNow); err != nil {
 			t.Fatalf("switch to Standard: %v", err)
 		}
-		d := openDelivery(t, e.testEnv, run.ID, launch.ID, channelSystemPrompt)
+		d := openDelivery(t, e.testEnv, run.ID, launch.ID)
 		if got, _ := contextFile(e.coord.root, run.ID); got != d.Body || !strings.Contains(got, laterRule) {
 			t.Fatalf("context file after the switch %q; want the open's whole pack %q", got, d.Body)
 		}
@@ -630,31 +630,5 @@ func TestKnowledgeARestartNeverLeavesTheLaunchPackInTheFile(t *testing.T) {
 				t.Fatal("a restart whose file could not be taken out destroyed the surviving container")
 			}
 		})
-	}
-}
-
-// A retained Enhanced session is relaunched only once its context file
-// holds no pack it must not read: one that cannot be taken out rolls the
-// relaunch back before the sandbox runs again.
-func TestKnowledgeAnEnhancedRelaunchClearsTheFileFirst(t *testing.T) {
-	h := &hookedMemory{}
-	e := newSwitchEnv(t, withHookedMemory(t, h), func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
-	seedKnowledge(t, e.testEnv, h.Service, true)
-	run := e.launch(t, "say pong", domain.LaunchACP)
-	waitItems(t, e.sched, run.ID, "the task's turn", assistantSaid("pong"))
-	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
-		t.Fatal(err)
-	}
-	switchOff(t, e.testEnv)
-	e.coord.failRemove = failContextRemoval
-	closed := containerState(e.container(t, run.ID))
-	if _, err := e.sched.Relaunch(t.Context(), run.ID, e.member.ID); err == nil || !strings.Contains(err.Error(), "permission denied") {
-		t.Fatalf("Relaunch = %v; want the removal's error", err)
-	}
-	if got, err := e.db.GetRun(t.Context(), run.ID); err != nil || !got.Status.Terminal() {
-		t.Fatalf("session after the refused relaunch %+v, %v; want it still closed", got, err)
-	}
-	if state := containerState(e.container(t, run.ID)); state != closed {
-		t.Fatalf("container after the refused relaunch is %s; want it %s, as the session closed", state, closed)
 	}
 }

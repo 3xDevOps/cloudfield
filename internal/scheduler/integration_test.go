@@ -27,9 +27,6 @@ func TestIntegrationHappyPathDocker(t *testing.T) {
 
 	e := newTestEnv(t, func(cfg *Config) {
 		cfg.Runtime = docker
-		// Destroy the container after close so the sidecar cleanup assertion
-		// remains meaningful.
-		cfg.RunContainerTTL = -time.Second
 		cfg.Harnesses = map[string]HarnessSpec{
 			// The leading sleep keeps the first output behind the attach:
 			// Docker attachments stream from the attach point onward.
@@ -89,6 +86,9 @@ func TestIntegrationHappyPathDocker(t *testing.T) {
 		t.Fatalf("run after the agent's exit = %s %q, conversation error %q; want it open with its agent not running",
 			active.Status, active.Reason, e.sched.Sleep(run.ID).ConversationError)
 	}
+	if _, err := os.Stat(filepath.Join(run.Worktree, "done.txt")); err != nil {
+		t.Fatalf("agent-written file missing from checkout: %v", err)
+	}
 	if err := e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {
 		t.Fatalf("CloseRun: %v", err)
 	}
@@ -103,10 +103,6 @@ func TestIntegrationHappyPathDocker(t *testing.T) {
 		t.Fatalf("pty output = %q", out)
 	}
 
-	if _, err := os.Stat(filepath.Join(run.Worktree, "done.txt")); err != nil {
-		t.Fatalf("agent-written file missing from checkout: %v", err)
-	}
-
 	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "cloudfield: integration smoke" {
 		t.Fatalf("commits = %v", got)
 	}
@@ -117,6 +113,10 @@ func TestIntegrationHappyPathDocker(t *testing.T) {
 		_, err := os.Stat(e.sched.sidecarPath(run.ID))
 		return os.IsNotExist(err)
 	})
+	// The work is on the published branch, so the end removes the checkout.
+	if _, err := os.Stat(run.Worktree); !os.IsNotExist(err) {
+		t.Fatalf("checkout after the end: %v, want it removed", err)
+	}
 }
 
 // Real bind mounts, native shell environment and credential survival exercise
@@ -132,7 +132,6 @@ func TestIntegrationAutomaticCachePoolsDocker(t *testing.T) {
 	t.Cleanup(func() { _ = docker.Close() })
 	e := newTestEnv(t, func(cfg *Config) {
 		cfg.Runtime = docker
-		cfg.RunContainerTTL = -time.Second
 		cfg.Harnesses = map[string]HarnessSpec{"fake": {TUIArgs: []string{"sh", "-c", "sleep 3600"}}}
 	})
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)

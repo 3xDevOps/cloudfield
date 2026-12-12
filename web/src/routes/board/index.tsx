@@ -7,7 +7,7 @@ import { Callout } from '@/components/ui/callout'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ViewHeader } from '@/components/view-header'
-import { clearDonePlan, releaseFinishedPlan } from '@/lib/commands'
+import { clearDonePlan } from '@/lib/commands'
 import { idleArchivePlan } from '@/lib/idle-archive'
 import { useDelayed } from '@/lib/hooks'
 import { useKeybindings } from '@/lib/keybindings'
@@ -23,7 +23,7 @@ import { EmptyBoard } from '@/routes/board/empty-board'
 import { registerRoute } from '@/routes/registry'
 import { finishedRuns, useBoard, workspaceRuns, type BoardColumn } from '@/routes/board/selectors'
 import { useStore } from '@/store'
-import { useCapability, useIsWorkspaceAdmin, useOwnerFilter, useSelf, useStateContext } from '@/store/hooks'
+import { useCapability, useOwnerFilter, useSelf, useStateContext } from '@/store/hooks'
 import { useOlderRuns } from '@/store/run-history'
 import type { BoardView } from '@/store/ui'
 
@@ -248,12 +248,10 @@ function FinishedMenu() {
   const caps = useCapability()
   const activeWorkspace = useStore((s) => s.activeWorkspace)
   const self = useSelf(activeWorkspace)
-  const admin = useIsWorkspaceAdmin(activeWorkspace)
   const openDialog = useStore((s) => s.openPaletteDialog)
   const canArchive = clearDonePlan(finishedRuns(activeWorkspace, ctx), caps, self).eligible.length > 0 ||
     idleArchivePlan(workspaceRuns(activeWorkspace, ctx), ctx, caps, self).done.length > 0
-  const canFree = admin && releaseFinishedPlan(workspaceRuns(activeWorkspace, ctx), caps, self).eligible.length > 0
-  if (!canArchive && !canFree) return null
+  if (!canArchive) return null
 
   return (
     <Menu>
@@ -263,8 +261,7 @@ function FinishedMenu() {
         </Button>
       </MenuTrigger>
       <MenuContent align="end">
-        {canArchive && <MenuItem onSelect={() => openDialog('clear-done')}>Archive finished sessions…</MenuItem>}
-        {canFree && <MenuItem onSelect={() => openDialog('release-finished')}>Free retained sandboxes…</MenuItem>}
+        <MenuItem onSelect={() => openDialog('clear-done')}>Archive finished sessions…</MenuItem>
       </MenuContent>
     </Menu>
   )

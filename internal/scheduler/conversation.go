@@ -21,7 +21,7 @@ func (s *Scheduler) setConversationError(entry *supervised, why string, returns 
 	returns = returns && why != ""
 	s.mu.Lock()
 	changed := (entry.conversationErr != why || entry.resumable != returns) && s.runs[entry.runID] == entry
-	ending := entry.closing || entry.killRequested || entry.status.Terminal()
+	ending := entry.end != nil || entry.killRequested || entry.status.Terminal()
 	// Not an Enhanced agent taking the conversation in a switch.
 	agent := ""
 	if changed && why == "" && entry.launchMode == domain.LaunchTUI && entry.switching == "" {
@@ -114,7 +114,7 @@ func (s *Scheduler) OpenConversation(ctx context.Context, run domain.RunID, acto
 	began := time.Now()
 	s.mu.Lock()
 	entry := s.runs[run]
-	asleep := entry != nil && entry.launchMode == domain.LaunchTUI && entry.spare == nil && !entry.asleepSince.IsZero() && !entry.retained
+	asleep := entry != nil && entry.launchMode == domain.LaunchTUI && entry.spare == nil && !entry.asleepSince.IsZero()
 	var refusal error
 	if entry != nil {
 		refusal = entry.noSandboxRefusal()
@@ -147,7 +147,7 @@ func (s *Scheduler) OpenConversation(ctx context.Context, run domain.RunID, acto
 	switch {
 	case s.runs[run] == entry && entry.noSandbox():
 		refusal = entry.noSandboxRefusal()
-	case s.runs[run] != entry || entry.containerID == "" || entry.status.Terminal() || entry.retained || entry.destroyPending || entry.finalizing:
+	case s.runs[run] != entry || entry.containerID == "" || entry.status.Terminal() || entry.destroyPending || entry.finalizing:
 		refusal = fmt.Errorf("%w: session has no live sandbox", ErrInvalidTransition)
 	case !entry.asleepSince.IsZero():
 		refusal = fmt.Errorf("%w: session is asleep; wake it first", ErrInvalidTransition)

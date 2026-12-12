@@ -361,8 +361,6 @@ type serveOptions struct {
 	firstEventGrace      *time.Duration
 	streamQuietGrace     *time.Duration
 	pollInterval         *time.Duration
-	checkoutTTL          *time.Duration
-	runContainerTTL      *time.Duration
 	runSleepAfter        *time.Duration
 	vmUnloadAfter        *time.Duration
 	minFreeDisk          *int64
@@ -414,10 +412,6 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.streamQuietGrace = fs.Duration("stream-quiet-grace", 0,
 		"how long an Enhanced turn with no tool running may go without agent progress before it parks as a possible stall, at most -stall-threshold (0 = 5m)")
 	o.pollInterval = fs.Duration("poll-interval", 0, "how often stalls are checked (0 = 30s)")
-	o.checkoutTTL = fs.Duration("checkout-ttl", 0,
-		"how long a finished session's checkout is kept before it is garbage-collected (0 = 72h, negative = never)")
-	o.runContainerTTL = fs.Duration("run-container-ttl", 0,
-		"how long explicitly closed Standard and Enhanced session containers are retained (0 = 720h, or 168h for a container that stays frozen in memory; negative = no retention)")
 	o.runSleepAfter = fs.Duration("run-sleep-after", scheduler.DefaultRunSleepAfter,
 		"how long an idle Enhanced session of an agent that can resume its conversation keeps its container running before it is stopped until its next use (0 = never); "+
 			"unset, an idle session VM falls asleep after "+scheduler.DefaultVMSleepAfter.String()+" instead")
@@ -553,8 +547,6 @@ func serve(args []string) error {
 		FirstEventGrace:  *o.firstEventGrace,
 		StreamQuietGrace: *o.streamQuietGrace,
 		PollInterval:     *o.pollInterval,
-		CheckoutTTL:      *o.checkoutTTL,
-		RunContainerTTL:  *o.runContainerTTL,
 		RunSleepAfter:    *o.runSleepAfter,
 		VMSleepAfter:     vmSleepAfter,
 		VMUnloadAfter:    *o.vmUnloadAfter,

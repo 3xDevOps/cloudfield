@@ -41,13 +41,13 @@ export function useTypingSignal(runID: string, body: string): void {
 
 /**
  * The sleep or sandbox release that typing wakes the session from or starts a sandbox after, once each. A paused session,
- * or one whose last start failed, starts only from a person's Resume.
+ * or one whose last start failed, starts only from a person's Resume; one whose end is under way, never.
  */
 export function typingWakes(run: RunRecord, paused: boolean): string | undefined {
   const { sandbox } = run
   const since = sandbox?.state === 'none' ? (paused || sandbox.error ? undefined : sandbox.released_at) : run.asleep_since
   // A message to an agent that is not running waits without a wake.
-  return run.waking || isTerminal(run.status) || agentNotRunning(run) ? undefined : since
+  return run.waking || isTerminal(run.status) || agentNotRunning(run) || sandbox?.state === 'ending' ? undefined : since
 }
 
 /**

@@ -16,7 +16,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/linear"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -134,63 +133,6 @@ func TestControlListsAndGets(t *testing.T) {
 	}
 }
 
-func TestRunRetentionSurvivesReadsAndMutationWithoutLeakingLookupErrors(t *testing.T) {
-	t.Parallel()
-	e := newTestEnv(t, nil)
-	c := controlClient(t, e)
-	until := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
-	e.runs.mu.Lock()
-	e.runs.retentions = map[domain.RunID]scheduler.RetentionInfo{
-		e.run.ID: {RetainedUntil: &until, CleanupPending: true, CleanupError: "Container cleanup failed"},
-	}
-	e.runs.mu.Unlock()
-	check := func(run protocol.Run) {
-		t.Helper()
-		if run.ContainerRetainedUntil == nil || *run.ContainerRetainedUntil != until.Format(time.RFC3339Nano) || !run.CleanupPending || run.CleanupError != "Container cleanup failed" {
-			t.Fatalf("retention enrichment lost: %+v", run)
-		}
-	}
-	var get protocol.RunResult
-	if err := c.Call(protocol.MethodRunGet, protocol.RunIDParams{RunID: string(e.run.ID)}, &get); err != nil {
-		t.Fatal(err)
-	}
-	check(get.Run)
-	var list protocol.RunListResult
-	if err := c.Call(protocol.MethodRunList, protocol.RunListParams{}, &list); err != nil {
-		t.Fatal(err)
-	}
-	if len(list.Runs) != 1 {
-		t.Fatalf("runs = %v", list.Runs)
-	}
-	check(list.Runs[0])
-	var mutation protocol.RunResult
-	if err := c.Call(protocol.MethodRunProtect, protocol.RunProtectParams{RunID: string(e.run.ID), Protected: true}, &mutation); err != nil {
-		t.Fatal(err)
-	}
-	check(mutation.Run)
-	e.runs.mu.Lock()
-	e.runs.retentionErr = errors.New("open /private/server/token: credential=secret")
-	e.runs.mu.Unlock()
-	get = protocol.RunResult{}
-	if err := c.Call(protocol.MethodRunGet, protocol.RunIDParams{RunID: string(e.run.ID)}, &get); err != nil {
-		t.Fatal(err)
-	}
-	if get.Run.CleanupError == "" || strings.Contains(get.Run.CleanupError, "private") || strings.Contains(get.Run.CleanupError, "secret") || !get.Run.CleanupPending {
-		t.Fatalf("lookup failure was hidden or leaked: %+v", get.Run)
-	}
-	e.runs.mu.Lock()
-	e.runs.retentionErr = nil
-	delete(e.runs.retentions, e.run.ID)
-	e.runs.mu.Unlock()
-	get = protocol.RunResult{}
-	if err := c.Call(protocol.MethodRunGet, protocol.RunIDParams{RunID: string(e.run.ID)}, &get); err != nil {
-		t.Fatal(err)
-	}
-	if get.Run.ContainerRetainedUntil != nil || get.Run.CleanupPending || get.Run.CleanupError != "" {
-		t.Fatalf("released ownership remained visible: %+v", get.Run)
-	}
-}
-
 func TestControlRunLifecycleMethods(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
@@ -224,7 +166,8 @@ func TestControlRunLifecycleMethods(t *testing.T) {
 	if err := c.Call(protocol.MethodRunClose, protocol.RunCloseParams{RunID: string(e.run.ID), Outcome: "merged"}, &cr); err != nil {
 		t.Fatalf("run.close: %v", err)
 	}
-	if err := c.Call(protocol.MethodRunClose, protocol.RunCloseParams{RunID: string(e.run.ID), Outcome: "abandoned", Acknowledged: "boot failed"}, &cr); err != nil {
+	// An older client's acknowledged close is a plain close.
+	if err := c.Call(protocol.MethodRunClose, json.RawMessage(`{"run_id":"`+string(e.run.ID)+`","outcome":"abandoned","acknowledged":"boot failed"}`), &cr); err != nil {
 		t.Fatalf("acknowledged run.close: %v", err)
 	}
 	if err := c.Call(protocol.MethodRunDelete, protocol.RunIDParams{RunID: string(e.run.ID)}, nil); err != nil {
@@ -249,7 +192,7 @@ func TestControlRunLifecycleMethods(t *testing.T) {
 		"pause:" + string(e.run.ID) + ":" + string(e.member.ID),
 		"resume:" + string(e.run.ID) + ":" + string(e.member.ID),
 		"close:" + string(e.run.ID) + ":" + string(e.member.ID) + ":merged",
-		"close-anyway:" + string(e.run.ID) + ":" + string(e.member.ID) + ":abandoned:boot failed",
+		"close:" + string(e.run.ID) + ":" + string(e.member.ID) + ":abandoned",
 		"delete:" + string(e.run.ID) + ":" + string(e.member.ID),
 		"relaunch:" + string(e.run.ID) + ":" + string(e.member.ID),
 	}

@@ -1,0 +1,581 @@
+package scheduler
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+// endKindEnding is the kind of an end that ends the session.
+const endKindEnding = "ending"
+
+// endIntent is an end under way, recorded before the agent stops so the end
+// finishes whatever its caller does, and after a restart. Step is the
+// protocol.SandboxStep it has reached, and Published the commit its publish
+// made. Prefix starts its commit message. Accept is Mark complete's
+// acceptance, written with the status. BootTries counts the boots for its
+// commit that host memory refused, BootError is the last refusal's or
+// failed boot's error, and RetryAt when it boots again. Left marks the end
+// of a sandbox an earlier server kept for a session that had ended.
+type endIntent struct {
+	Kind      string           `json:"kind"`
+	Outcome   domain.RunStatus `json:"outcome"`
+	Reason    string           `json:"reason,omitempty"`
+	Actor     domain.MemberID  `json:"actor,omitempty"`
+	Cause     finishCause      `json:"cause,omitempty"`
+	Note      string           `json:"note,omitempty"`
+	Accept    bool             `json:"accept,omitempty"`
+	Prefix    string           `json:"prefix"`
+	Step      string           `json:"step,omitempty"`
+	Published string           `json:"published,omitempty"`
+	BootTries int              `json:"boot_tries,omitempty"`
+	BootError string           `json:"boot_error,omitempty"`
+	RetryAt   time.Time        `json:"retry_at,omitzero"`
+	Left      bool             `json:"left,omitempty"`
+}
+
+// errEnding answers a call that would start, wake or change a sandbox, or
+// end a session, while an end saves the session's work and removes its
+// sandbox.
+var errEnding = fmt.Errorf("%w: the session is ending: Cloudfield is saving its work and removing its sandbox", ErrInvalidTransition)
+
+// errRecordGone sends a caller whose record went before its end was
+// recorded back to look the session up again.
+var errRecordGone = errors.New("scheduler: the session's record is gone")
+
+// endRetryPoll is how long an end waits before it writes a refused status
+// again.
+const endRetryPoll = time.Second
+
+const (
+	leftNote        = "Cloudfield removed the sandbox this ended session kept: it no longer keeps the sandbox of a session that has ended. "
+	leftSavedNote   = "The session's work is on branch %s. Files git ignores went with the sandbox. Resume starts a new sandbox."
+	leftKeptNote    = "It keeps the session's checkout, which holds work branch %s lacks. Resume starts a new sandbox with that checkout."
+	noBootNote      = "Cloudfield could not boot this session's VM before removing it, so it keeps the session's checkout: %s. Resume starts a new sandbox with that checkout, and Discard deletes it."
+	endEvidenceNote = "The record of this session's final state could not be saved: "
+)
+
+// endingLocked reports an end of e's session under way or waiting to go on.
+// The caller holds Scheduler.mu.
+func (e *supervised) endingLocked() bool { return e.end != nil }
+
+// commitPrefix starts the commit message of an end with outcome.
+func commitPrefix(outcome domain.RunStatus) string {
+	if outcome == domain.RunCompleted || outcome == domain.RunMerged {
+		return completedCommitPrefix
+	}
+	return "wip: "
+}
+
+// startEnd records intent on entry's record, durably, unless check, asked
+// under Scheduler.mu, refuses, and starts the job. A session already ending
+// is answered errEnding.
+func (s *Scheduler) startEnd(entry *supervised, intent endIntent, check func() error) (<-chan struct{}, error) {
+	intent.Kind, intent.Step = endKindEnding, protocol.SandboxStepSave
+	s.mu.Lock()
+	switch {
+	case s.runs[entry.runID] != entry:
+		s.mu.Unlock()
+		return nil, errRecordGone
+	case entry.end != nil || entry.finalizing:
+		s.mu.Unlock()
+		return nil, errEnding
+	case s.superCtx.Err() != nil:
+		s.mu.Unlock()
+		return nil, fmt.Errorf("end session %s: the server is stopping: %w", entry.runID, s.superCtx.Err())
+	}
+	if check != nil {
+		if err := check(); err != nil {
+			s.mu.Unlock()
+			return nil, err
+		}
+	}
+	entry.end, entry.finalizing = &intent, true
+	err := s.writeSidecar(entry.sidecar())
+	if err == nil {
+		err = fsyncDir(s.cfg.StateDir)
+	}
+	if err != nil {
+		entry.end, entry.finalizing = nil, false
+		s.mu.Unlock()
+		return nil, fmt.Errorf("scheduler: record the end of session %s: %w", entry.runID, err)
+	}
+	done := s.claimEndLocked(entry)
+	s.wg.Add(1)
+	s.mu.Unlock()
+	s.publishSleep(entry)
+	go func() {
+		defer s.wg.Done()
+		s.endJob(entry, done)
+	}()
+	return done, nil
+}
+
+// waitEnd waits for an end job until done, the answer time ctx carries or
+// the end of ctx.
+func (s *Scheduler) waitEnd(ctx context.Context, done <-chan struct{}) {
+	at, _ := ctx.Value(answerKey{}).(time.Time)
+	answer := time.NewTimer(time.Until(at))
+	defer answer.Stop()
+	select {
+	case <-done:
+	case <-answer.C:
+	case <-ctx.Done():
+	}
+}
+
+// claimEndLocked marks entry's end job running, and returns what closes as
+// it stops; nil while one runs or no end is recorded. The caller holds
+// Scheduler.mu.
+func (s *Scheduler) claimEndLocked(entry *supervised) chan struct{} {
+	if s.runs[entry.runID] != entry || entry.end == nil || entry.endDone != nil {
+		return nil
+	}
+	entry.endDone = make(chan struct{})
+	return entry.endDone
+}
+
+// runEnd runs entry's recorded end unless its job runs already, and returns
+// once the job stops: done, or waiting to go on.
+func (s *Scheduler) runEnd(entry *supervised) {
+	s.mu.Lock()
+	done := s.claimEndLocked(entry)
+	s.mu.Unlock()
+	if done != nil {
+		s.endJob(entry, done)
+	}
+}
+
+// updateEnd changes entry's recorded end and publishes the sandbox state.
+func (s *Scheduler) updateEnd(entry *supervised, change func(*endIntent)) {
+	s.mu.Lock()
+	if s.runs[entry.runID] == entry && entry.end != nil {
+		next := *entry.end
+		change(&next)
+		entry.end = &next
+		if err := s.writeSidecar(entry.sidecar()); err != nil {
+			slog.Warn("scheduler: record how far the end got", "run", entry.runID, "error", err)
+		}
+	}
+	s.mu.Unlock()
+	s.publishSleep(entry)
+}
+
+// endJob ends entry's session under its lifecycle lock, held for the whole
+// length: it stops the agent, saves the work, writes the status, removes
+// the sandbox and asks rule 5 for the checkout, then removes the record. A
+// removal it cannot confirm leaves the record ending, for the job to run
+// again; every step is safe to repeat.
+func (s *Scheduler) endJob(entry *supervised, done chan struct{}) {
+	defer func() {
+		s.mu.Lock()
+		entry.endDone = nil
+		s.mu.Unlock()
+		close(done)
+	}()
+	entry.lifecycleMu.Lock()
+	defer entry.lifecycleMu.Unlock()
+	ctx := runtime.ForCapture(context.WithoutCancel(s.superCtx))
+	ctx, release, ok := s.holdForEnd(ctx, entry.runID)
+	if !ok {
+		return
+	}
+	defer release()
+	s.mu.Lock()
+	if s.runs[entry.runID] != entry || entry.end == nil {
+		s.mu.Unlock()
+		return
+	}
+	intent := *entry.end
+	cid, asleep := entry.containerID, !entry.asleepSince.IsZero()
+	frozen := entry.paused || entry.exitObserved
+	spare, gone := entry.spare != nil, entry.gone
+	s.mu.Unlock()
+	if cid == "" && !gone {
+		// A record from before its sandbox's ID was known names it by key.
+		found, err := s.cfg.Runtime.FindByCreationKey(ctx, string(entry.runID))
+		switch {
+		case err == nil:
+			cid = found
+			s.mu.Lock()
+			entry.containerID = found
+			s.mu.Unlock()
+		case !errors.Is(err, runtime.ErrNotFound):
+			slog.Warn("scheduler: find the sandbox of an ending session; trying again", "run", entry.runID, "error", err)
+			s.updateEnd(entry, func(i *endIntent) { i.RetryAt = s.cfg.Now() })
+			return
+		}
+	}
+
+	s.stopForEnd(ctx, entry, cid, asleep || frozen, spare)
+	freeVM, saved := func() {}, true
+	defer func() { freeVM() }()
+	if intent.Step == protocol.SandboxStepSave {
+		var stopped bool
+		if freeVM, saved, stopped = s.saveForEnd(ctx, entry, &intent, cid, asleep, spare); stopped {
+			return
+		}
+		s.updateEnd(entry, func(i *endIntent) { i.Step = protocol.SandboxStepRemove })
+	}
+	if !s.writeEnd(ctx, entry, intent) {
+		return
+	}
+	evidenceKey := s.captureEndEvidence(ctx, entry, saved)
+	if !s.removeSandbox(ctx, entry, cid) {
+		return
+	}
+	freeVM()
+	freeVM = func() {}
+	// A spare's checkout is the spare's own to give back.
+	if !spare {
+		r, removed := s.dropCheckout(ctx, entry, evidenceKey)
+		if intent.Left && r != nil {
+			said := leftKeptNote
+			if removed {
+				said = leftSavedNote
+			}
+			s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, leftNote+fmt.Sprintf(said, r.Branch))
+		}
+	}
+	s.dropRecord(ctx, entry)
+}
+
+// holdForEnd holds run for the end, waiting while a capture holds it.
+func (s *Scheduler) holdForEnd(ctx context.Context, run domain.RunID) (context.Context, func(), bool) {
+	for {
+		held, release, changed, _ := s.takeHold(ctx, run)
+		if held != nil {
+			return held, release, true
+		}
+		select {
+		case <-changed:
+		case <-s.superCtx.Done():
+			return nil, nil, false
+		}
+	}
+}
+
+// stopForEnd stops what runs in entry's sandbox and freezes the sandbox
+// unless it stands still already, so nothing changes its files while the
+// end saves them. A spare's sandbox ends first, without a word from its
+// guest, whose vCPUs are stopped while it waits: nothing of it is kept.
+func (s *Scheduler) stopForEnd(ctx context.Context, entry *supervised, cid runtime.ID, still, spare bool) {
+	run := entry.runID
+	if spare {
+		if ender, ok := s.cfg.Runtime.(runtime.EndRuntime); ok && cid != "" {
+			if err := ender.End(ctx, cid); err != nil && !errors.Is(err, runtime.ErrNotFound) {
+				slog.Warn("scheduler: end a spare's sandbox", "run", run, "error", err)
+			}
+		}
+		still = true
+	}
+	s.cfg.Git.StopDiffWatch(run)
+	// A sandbox that stands still runs nothing to stop, and the guest of a
+	// VM that does not run answers nothing: the stops wait for it briefly.
+	bound := recoveryStepTimeout
+	if still {
+		bound = s.cfg.ExitProbeTimeout
+	}
+	stopCtx, cancel := context.WithTimeout(ctx, bound)
+	defer cancel()
+	if err := s.entryDriver(entry).Stop(stopCtx, run); err != nil {
+		slog.Warn("scheduler: stop the agent of an ending session", "run", run, "error", err)
+	}
+	s.acp.ended(run)
+	s.cfg.PTY.StopSessionsWithPrefix(ctx, string(ptyhost.RunShellSession(run, "")))
+	if err := s.prepareDevelopmentClose(stopCtx, run); err != nil {
+		slog.Warn("scheduler: stop the terminals of an ending session", "run", run, "error", err)
+	}
+	if cid == "" || still {
+		return
+	}
+	if err := s.cfg.Runtime.Pause(ctx, cid); err != nil {
+		if !errors.Is(err, runtime.ErrNotFound) {
+			slog.Warn("scheduler: freeze an ending session's sandbox", "run", run, "error", err)
+		}
+		return
+	}
+	s.setPaused(entry, true)
+}
+
+// saveForEnd commits and publishes entry's work and records what a commit
+// cannot carry, booting a VM that does not run for it. freeVM lets go of
+// that boot once the VM is removed. saved is false when the VM did not
+// boot: the no-boot exit, which keeps the checkout. stopped is set when the
+// boot waits for host memory or the server stopped.
+func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *endIntent, cid runtime.ID, asleep, spare bool) (freeVM func(), saved, stopped bool) {
+	freeVM, saved = func() {}, true
+	if spare {
+		return freeVM, saved, false
+	}
+	run := entry.runID
+	vmCheckout := s.cfg.Git.IsVMCheckout(run)
+	booter, canBoot := s.cfg.Runtime.(runtime.CaptureRuntime)
+	canBoot = canBoot && cid != "" && vmCheckout
+	booted := false
+	// boot boots the VM unless it runs or did not boot, and reports whether
+	// it runs.
+	boot := func() bool {
+		if booted || !saved {
+			return booted
+		}
+		release, err := s.bootForEnd(entry, booter, cid)
+		switch {
+		case err == nil:
+			freeVM, booted = release, true
+		case errors.Is(err, errEndWaits) || s.superCtx.Err() != nil:
+			stopped = true
+		default:
+			saved = false
+			s.noBoot(ctx, entry, err)
+		}
+		return booted
+	}
+	if canBoot && asleep {
+		boot()
+	}
+	// A VM checkout with no VM left is kept as it is: nothing can commit it.
+	if intent.Published == "" && saved && !stopped && (cid != "" || !vmCheckout) {
+		msg := intent.Prefix + taskLine(entry.task)
+		res := s.finalCommitPublish(ctx, run, msg)
+		if errors.Is(res.commitErr, guest.ErrVMNotRunning) && canBoot && boot() {
+			res = s.finalCommitPublish(ctx, run, msg)
+		}
+		intent.Published = res.published
+		s.mu.Lock()
+		if s.runs[run] == entry {
+			entry.evidenceIdentity = finishCaptureIdentity(entry.evidenceIdentity, res.published, res.committed, entry.exitCode)
+		}
+		s.mu.Unlock()
+		s.updateEnd(entry, func(i *endIntent) { i.Published = res.published })
+	}
+	if stopped {
+		return freeVM, saved, true
+	}
+	err := s.cfg.Git.CheckUncarried(ctx, run)
+	if errors.Is(err, guest.ErrVMNotRunning) && canBoot && boot() {
+		err = s.cfg.Git.CheckUncarried(ctx, run)
+	}
+	if errors.Is(err, guest.ErrGuestCheckOutdated) && canBoot && saved && !stopped {
+		// The guest's helper predates the check: a boot from the VM's disks
+		// runs the server's.
+		freeVM()
+		freeVM, booted = func() {}, false
+		if stopErr := s.cfg.Runtime.Stop(ctx, cid, s.cfg.StopGrace); stopErr != nil && !errors.Is(stopErr, runtime.ErrNotFound) {
+			slog.Warn("scheduler: stop a VM whose guest is too old for the check", "run", run, "error", stopErr)
+		}
+		if boot() {
+			err = s.cfg.Git.CheckUncarried(ctx, run)
+		}
+	}
+	if err != nil {
+		slog.Warn("scheduler: check what a commit cannot carry", "run", run, "error", err)
+	}
+	return freeVM, saved, stopped
+}
+
+// errEndWaits is a boot for an end that host memory refused: the end waits
+// for drainOne to run it again once its backoff passes.
+var errEndWaits = errors.New("scheduler: the end waits for host memory")
+
+// bootForEnd boots entry's VM, which does not run, for the end to save its
+// work. A refusal for host memory is errEndWaits, backing off as a capture
+// boot does, until the tries are spent.
+func (s *Scheduler) bootForEnd(entry *supervised, booter runtime.CaptureRuntime, cid runtime.ID) (func(), error) {
+	s.mu.Lock()
+	urgent := entry.end != nil && entry.end.Actor != ""
+	s.mu.Unlock()
+	release, err := s.bootOnce(booter, entry.runID, cid, urgent)
+	if err == nil || s.superCtx.Err() != nil ||
+		!errors.Is(err, ErrMemoryPressure) && !errors.Is(err, ErrCapacityUnknown) && !errors.Is(err, ErrServerUpdating) {
+		return release, err
+	}
+	var retry cleanupRetry
+	s.updateEnd(entry, func(i *endIntent) {
+		retry = cleanupRetry{attempts: i.BootTries}.failed(time.Time{}, s.cfg.Now())
+		i.BootTries, i.BootError, i.RetryAt = retry.attempts, publicRunStatusReason(err.Error()), retry.next
+	})
+	if retry.spent() {
+		return nil, err
+	}
+	slog.Info("scheduler: the host refused the boot an end needs; trying again", "run", entry.runID, "retry_at", retry.next, "error", err)
+	return nil, errEndWaits
+}
+
+// bootOnce boots cid for capture, one boot on the server at a time and an
+// urgent one first, and returns the release of what the boot holds.
+func (s *Scheduler) bootOnce(booter runtime.CaptureRuntime, run domain.RunID, cid runtime.ID, urgent bool) (func(), error) {
+	if err := s.captureBootGate.take(s.superCtx, urgent); err != nil {
+		return nil, fmt.Errorf("scheduler: wait for another capture boot: %w", err)
+	}
+	bootCtx, cancel := context.WithCancel(s.superCtx)
+	if limit := s.cfg.CaptureBootLimit; limit > 0 {
+		bootCtx, cancel = context.WithTimeout(s.superCtx, limit)
+	}
+	defer cancel()
+	reserved, err := s.reserveBoot(bootCtx, run, cid)
+	if err != nil {
+		s.captureBootGate.give()
+		return nil, err
+	}
+	needed := s.needGuest(cid)
+	free := func() {
+		booter.EndCapture(cid)
+		needed()
+		reserved()
+		s.captureBootGate.give()
+	}
+	if err = booter.BootForCapture(bootCtx, cid); err != nil {
+		free()
+		err = fmt.Errorf("scheduler: "+domain.CaptureBootFailed+"%w", err)
+		if s.superCtx.Err() != nil {
+			return nil, err
+		}
+		return nil, &captureBootFailure{err}
+	}
+	return free, nil
+}
+
+// noBoot records why entry's VM did not boot to save its work, and says on
+// the timeline what is kept.
+func (s *Scheduler) noBoot(ctx context.Context, entry *supervised, err error) {
+	text := captureErrorText(err)
+	slog.Warn("scheduler: the VM of an ending session did not boot; keeping its checkout", "run", entry.runID, "error", err)
+	s.updateEnd(entry, func(i *endIntent) { i.BootError = text })
+	s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, fmt.Sprintf(noBootNote, text))
+}
+
+// writeEnd writes the end's status, and Mark complete's acceptance with it.
+// A write that fails is tried again, never undone. It reports false when
+// the server stops first.
+func (s *Scheduler) writeEnd(ctx context.Context, entry *supervised, intent endIntent) bool {
+	for {
+		err := s.writeEndOnce(ctx, entry, intent)
+		if err == nil {
+			return true
+		}
+		slog.Warn("scheduler: write the status of an ending session; trying again", "run", entry.runID, "error", err)
+		select {
+		case <-time.After(endRetryPoll):
+		case <-s.superCtx.Done():
+			return false
+		}
+	}
+}
+
+func (s *Scheduler) writeEndOnce(ctx context.Context, entry *supervised, intent endIntent) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	run := entry.runID
+	if s.runs[run] != entry {
+		return nil
+	}
+	if from := entry.status; from != intent.Outcome && legalTransition(from, intent.Outcome) {
+		err := s.transitionOutcomeLocked(ctx, run, entry.workspaceID, from, intent.Outcome, intent.Reason, intent.Actor, intent.Cause)
+		// Once the agent stopped, a parent's end stands though the child
+		// was detached meanwhile.
+		if intent.Cause == causeParent && errors.Is(err, store.ErrConflict) {
+			err = s.transitionOutcomeLocked(ctx, run, entry.workspaceID, from, intent.Outcome, intent.Reason, intent.Actor, causeUnattended)
+		}
+		if err != nil {
+			return err
+		}
+		if intent.Note != "" {
+			s.publishTimeline(ctx, entry.workspaceID, run, "", events.TimelineNote, intent.Note)
+		}
+	}
+	if intent.Accept && entry.status == domain.RunCompleted {
+		if _, err := s.setReviewLocked(ctx, run, intent.Actor, nil, domain.ReviewAccepted, "", domain.ReviewReady, domain.ReviewLater); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// captureEndEvidence captures the session's final state once its status is
+// written, and returns the capture's idempotency key. A failure is a note on
+// the timeline: it never keeps the sandbox.
+func (s *Scheduler) captureEndEvidence(ctx context.Context, entry *supervised, saved bool) string {
+	s.mu.Lock()
+	status, identity := entry.status, entry.evidenceIdentity
+	s.mu.Unlock()
+	if identity == "" {
+		identity = evidenceCommitIdentity("", "", entry.exitCode)
+	}
+	key := finishEvidenceKey(entry.runID, status, identity)
+	err := errors.New("the session's VM did not boot")
+	if saved {
+		err = s.captureEvidence(ctx, entry.runID, store.EvidenceFinish, key, nil)
+	}
+	if err != nil {
+		logEvidenceFailure(entry.runID, err)
+		s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, endEvidenceNote+captureErrorText(err))
+	}
+	return key
+}
+
+// removeSandbox stops and removes entry's sandbox. A removal it cannot
+// confirm leaves the end waiting to try again.
+func (s *Scheduler) removeSandbox(ctx context.Context, entry *supervised, cid runtime.ID) bool {
+	run := entry.runID
+	if err := s.StopDevelopmentRun(ctx, run); err != nil {
+		slog.Warn("scheduler: stop the development resources of an ending session", "run", run, "error", err)
+	}
+	if cid == "" {
+		return true
+	}
+	if err := s.destroyDevelopmentContainer(ctx, run, cid); err != nil {
+		slog.Warn("scheduler: remove an ending session's sandbox; trying again", "run", run, "error", err)
+		s.updateEnd(entry, func(i *endIntent) { i.RetryAt = s.cfg.Now() })
+		return false
+	}
+	return true
+}
+
+// dropCheckout deletes entry's checkout where rule 5 passes; one it keeps
+// is listed with its reason and tried again by the hourly pass. It returns
+// the session's row, nil when it could not be read, and whether no checkout
+// of the session is kept.
+func (s *Scheduler) dropCheckout(ctx context.Context, entry *supervised, evidenceKey string) (*domain.Run, bool) {
+	r, err := s.cfg.Store.GetRun(ctx, entry.runID)
+	if err == nil {
+		err = s.removeCheckoutByRule(ctx, r, evidenceKey)
+	}
+	if err != nil {
+		slog.Warn("scheduler: remove the checkout of an ended session", "run", entry.runID, "error", err)
+	}
+	return r, err == nil
+}
+
+// dropRecord records that entry's session has no sandbox and removes its
+// record.
+func (s *Scheduler) dropRecord(ctx context.Context, entry *supervised) {
+	run := entry.runID
+	if err := s.cfg.Store.SetRunSandboxReleased(ctx, run, time.Now().UTC()); err != nil {
+		slog.Warn("scheduler: record that the ended session has no sandbox", "run", run, "error", err)
+	}
+	s.touchRunCache(entry.memberID)
+	s.removeSidecar(run)
+	s.closeDone(entry)
+	s.mu.Lock()
+	if s.runs[run] == entry {
+		if entry.userReservation != nil {
+			delete(s.credentialUsers, entry.userReservation)
+			entry.userReservation = nil
+		}
+		delete(s.runs, run)
+		s.syncRunUserReservationsLocked()
+	}
+	s.mu.Unlock()
+	s.publishSleep(entry)
+}

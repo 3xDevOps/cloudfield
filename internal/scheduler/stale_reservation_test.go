@@ -17,13 +17,17 @@ func checkoutMissing(run domain.RunID) error {
 	return fmt.Errorf("evidence: retain git state: %w: %s", gitengine.ErrCheckoutNotFound, run)
 }
 
-// The Nov 3 incident: a merged session lost its checkout, and its pending
-// cleanup kept "<unknown>" reserved against every launch.
+// The Nov 3 incident: a merged session lost its checkout and its container,
+// and its pending cleanup kept "<unknown>" reserved against every launch.
+// Recovery itself settles it.
 func TestRecoveryFinishesClosedRunWithoutCheckout(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
+	e := newTestEnv(t, nil)
 	ctx := t.Context()
 	run := syntheticDestroyPendingRun(t, e, "merged session lost its checkout")
+	if err := e.rt.Destroy(ctx, e.rt.byName(string(run.ID)).id); err != nil {
+		t.Fatalf("remove container: %v", err)
+	}
 	sc, err := e.sched.readSidecar(run.ID)
 	if err != nil {
 		t.Fatalf("read sidecar: %v", err)
@@ -40,12 +44,11 @@ func TestRecoveryFinishesClosedRunWithoutCheckout(t *testing.T) {
 	if err := recovered.recoverRuns(ctx); err != nil {
 		t.Fatalf("recoverRuns: %v", err)
 	}
-
 	recovered.mu.Lock()
 	owner := recovered.runs[run.ID]
 	recovered.mu.Unlock()
 	if owner != nil {
-		t.Fatalf("cleanup left an owner: %+v", owner)
+		t.Fatalf("recovery left an owner: %+v", owner)
 	}
 	if _, err := os.Stat(recovered.sidecarPath(run.ID)); !os.IsNotExist(err) {
 		t.Fatalf("sidecar after cleanup: %v", err)
@@ -60,7 +63,7 @@ func TestRecoveryFinishesClosedRunWithoutCheckout(t *testing.T) {
 	}
 }
 
-// Cleanup that keeps failing for another reason still retries, but a
+// A record whose evidence capture keeps failing is tried again, but a
 // container the runtime confirmed gone no longer holds the home.
 func TestGoneContainerReleasesHomeWhileCleanupRetries(t *testing.T) {
 	t.Parallel()
@@ -82,10 +85,9 @@ func TestGoneContainerReleasesHomeWhileCleanupRetries(t *testing.T) {
 	}
 	recovered.mu.Lock()
 	owner := recovered.runs[run.ID]
-	pending := owner != nil && owner.destroyPending && owner.runUser == "" && owner.userReservation == nil
 	recovered.mu.Unlock()
-	if !pending {
-		t.Fatalf("owner = %+v, want a pending cleanup without a reservation", owner)
+	if _, err := os.Stat(recovered.sidecarPath(run.ID)); owner != nil || err != nil {
+		t.Fatalf("owner = %+v, record %v; want the record kept to try again, and no owner", owner, err)
 	}
 	next := &supervised{runID: "run-next", memberID: e.member.ID}
 	if err := recovered.reserveRunUser(ctx, next, "1000:1000", true); err != nil {
@@ -95,14 +97,12 @@ func TestGoneContainerReleasesHomeWhileCleanupRetries(t *testing.T) {
 	capture.mu.Lock()
 	capture.refusal = nil
 	capture.mu.Unlock()
-	if err := recovered.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {
-		t.Fatalf("closing the pending session again: %v", err)
-	}
+	recovered.cleanupTerminalSidecars(ctx)
 	recovered.mu.Lock()
 	owner = recovered.runs[run.ID]
 	recovered.mu.Unlock()
-	if owner != nil {
-		t.Fatalf("second close left the owner: %+v", owner)
+	if _, err := os.Stat(recovered.sidecarPath(run.ID)); owner != nil || !os.IsNotExist(err) {
+		t.Fatalf("owner = %+v, record %v after the capture went through; want neither", owner, err)
 	}
 }
 
@@ -110,7 +110,7 @@ func TestGoneContainerReleasesHomeWhileCleanupRetries(t *testing.T) {
 // says why; once the runtime confirms it gone, the next launch proceeds.
 func TestUnknownReservationResolvesAtLaunch(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
+	e := newTestEnv(t, nil)
 	ctx := t.Context()
 	run := syntheticDestroyPendingRun(t, e, "runtime down at boot")
 
@@ -145,7 +145,7 @@ func TestUnknownReservationResolvesAtLaunch(t *testing.T) {
 
 func TestCloseWithoutCheckoutThenLaunch(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) { cfg.RunContainerTTL = -1 })
+	e := newTestEnv(t, nil)
 	ctx := t.Context()
 	run, _ := e.launchFake(t, "checkout removed before close")
 	e.sched.mu.Lock()
@@ -159,9 +159,7 @@ func TestCloseWithoutCheckoutThenLaunch(t *testing.T) {
 	if err := e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {
 		t.Fatalf("CloseRun: %v", err)
 	}
-	if e.sched.RetainsContainer(ctx, run.ID) {
-		t.Fatal("close left the container retained")
-	}
+	e.waitEnded(t, run.ID)
 	row := e.waitStoreStatus(t, run.ID, domain.RunMerged)
 	if !strings.Contains(row.Reason, evidenceUnavailableReason) {
 		t.Fatalf("reason = %q, want %q", row.Reason, evidenceUnavailableReason)
@@ -196,6 +194,8 @@ func TestMissingCheckoutKeepsEarlierEvidence(t *testing.T) {
 	if err := recovered.recoverRuns(ctx); err != nil {
 		t.Fatalf("recoverRuns: %v", err)
 	}
+	recovered.drainOne(ctx)
+	waitEnded(t, recovered, run.ID)
 	if _, err := os.Stat(recovered.sidecarPath(run.ID)); !os.IsNotExist(err) {
 		t.Fatalf("sidecar after cleanup: %v", err)
 	}
@@ -206,31 +206,18 @@ func TestMissingCheckoutKeepsEarlierEvidence(t *testing.T) {
 
 func TestCheckoutGCSettlesMissingCheckout(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) {
-		cfg.RunContainerTTL = -time.Second
-		cfg.CheckoutTTL = time.Hour
-	})
+	e := newTestEnv(t, nil)
 	ctx := t.Context()
 	capture := newSchedulerEvidenceCapture(e.ws.ID)
 	e.sched.UseEvidence(capture)
 	run, _ := e.launchFake(t, "checkout gone before gc")
-	if err := e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {
-		t.Fatalf("CloseRun: %v", err)
-	}
-	row, err := e.db.GetRun(ctx, run.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	old := time.Now().UTC().Add(-2 * time.Hour)
-	row.FinishedAt = &old
-	if err = e.db.UpdateRun(ctx, row); err != nil {
-		t.Fatal(err)
-	}
 	capture.mu.Lock()
 	capture.refusal = checkoutMissing(run.ID)
 	capture.mu.Unlock()
-
-	e.sched.sweepCheckouts(ctx, time.Now().UTC().Add(-e.sched.cfg.CheckoutTTL))
+	if err := e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {
+		t.Fatalf("CloseRun: %v", err)
+	}
+	e.waitEnded(t, run.ID)
 	fresh, err := e.db.GetRun(ctx, run.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -254,7 +241,7 @@ func TestEvidenceNoteKeepsTheReasonsCause(t *testing.T) {
 // session getting its home back once the runtime confirms the container gone.
 func TestUnknownReservationResolvesAtHomeRestore(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
+	e := newTestEnv(t, nil)
 	ctx := t.Context()
 	run := syntheticDestroyPendingRun(t, e, "runtime down at boot")
 

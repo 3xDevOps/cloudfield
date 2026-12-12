@@ -5,9 +5,9 @@ import { errorSentence } from '@/lib/format'
 import { readArchiveHolds, readCloseChecks } from '@/lib/close-check'
 import type { RunCloseCheck } from '@/lib/types'
 import type { StateContext } from '@/lib/needs-you'
-import { clearDonePlan, releaseFinishedPlan, runClearDone, runReleaseFinished } from '@/lib/commands'
+import { clearDonePlan, runClearDone } from '@/lib/commands'
 import { idleArchivePlan, idleRows } from '@/lib/idle-archive'
-import { ClearDoneConfirm, ReleaseFinishedConfirm } from '@/routes/board/clear-done-dialog'
+import { ClearDoneConfirm } from '@/routes/board/clear-done-dialog'
 import { finishedRuns, workspaceRuns } from '@/routes/board/selectors'
 import { useStore } from '@/store'
 import { stateContextOf } from '@/store/selectors'
@@ -108,30 +108,6 @@ export function ClearDoneDialog() {
       running={running}
       onSelect={setSelected}
       onRecheck={() => setPlans(build())}
-      onConfirm={() => void confirm()}
-      onCancel={close}
-    />
-  )
-}
-
-export function ReleaseFinishedDialog() {
-  const cap = useCapability()
-  const self = useSelf(useStore((s) => s.activeWorkspace))
-  const close = useStore((s) => s.closePaletteDialog)
-  const [plan] = useState(() => releaseFinishedPlan(workspaceRuns(...scope()), cap, self))
-  const [running, setRunning] = useState(false)
-
-  const confirm = async () => {
-    setRunning(true)
-    await runReleaseFinished(plan.eligible, { api })
-    setRunning(false)
-    close()
-  }
-
-  return (
-    <ReleaseFinishedConfirm
-      plan={plan}
-      running={running}
       onConfirm={() => void confirm()}
       onCancel={close}
     />

@@ -85,7 +85,7 @@ func TestCachePressureSeparatesRunAndPermanentTerminalPools(t *testing.T) {
 	requireCacheExists(t, legacy, false)
 }
 
-func TestCachePressurePreservesActiveAndRetainedRuns(t *testing.T) {
+func TestCachePressurePreservesOnlyActiveRuns(t *testing.T) {
 	e := newTestEnv(t, nil)
 	run, _ := e.launchFake(t, "cache owner")
 	path := writeCacheFixture(t, e, run.HomeMember(), "runs", 4096)
@@ -94,8 +94,9 @@ func TestCachePressurePreservesActiveAndRetainedRuns(t *testing.T) {
 	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunAbandoned); err != nil {
 		t.Fatal(err)
 	}
+	e.waitEnded(t, run.ID)
 	e.sched.sweepCaches(t.Context(), true)
-	requireCacheExists(t, path, true)
+	requireCacheExists(t, path, false)
 }
 
 func TestCacheUnknownSidecarProtectsAllPools(t *testing.T) {

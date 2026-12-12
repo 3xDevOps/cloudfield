@@ -6,41 +6,37 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 )
 
-// endedForCleanup is a closed session past its checkout's retention, with
-// a sweep that removes it once advance passes each retry's wait.
-func endedForCleanup(t *testing.T) (e *testEnv, row *domain.Run, sweep func(), advance func(time.Duration)) {
+// endedKeeping is a closed session whose checkout removal fails with
+// removeErr's error, and a subscription taken before the close.
+func endedKeeping(t *testing.T, removeErr func(domain.RunID) error) (e *testEnv, row *domain.Run, sub events.Subscription) {
 	t.Helper()
-	clock, advance := movableClock()
-	e = newTestEnv(t, func(cfg *Config) {
-		cfg.RunContainerTTL = -time.Second
-		cfg.CheckoutTTL = time.Hour
-		cfg.Now = clock
-	})
+	e = newTestEnv(t, nil)
 	e.sched.UseEvidence(newSchedulerEvidenceCapture(e.ws.ID))
 	run, _ := e.launchFake(t, "unpublished commits")
+	e.failRemoval(removeErr(run.ID))
+	sub = e.subscribe(t)
 	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
 		t.Fatal(err)
 	}
-	row, err := e.db.GetRun(t.Context(), run.ID)
+	return e, endFinished(t, e, run.ID), sub
+}
+
+// endFinished waits for the end of run to let go of its record, and returns
+// its row.
+func endFinished(t *testing.T, e *testEnv, run domain.RunID) *domain.Run {
+	t.Helper()
+	e.waitEnded(t, run)
+	row, err := e.db.GetRun(t.Context(), run)
 	if err != nil {
 		t.Fatal(err)
 	}
-	old := time.Now().UTC().Add(-2 * time.Hour)
-	row.FinishedAt = &old
-	if err = e.db.UpdateRun(t.Context(), row); err != nil {
-		t.Fatal(err)
-	}
-	sweep = func() {
-		e.sched.sweepCheckouts(t.Context(), time.Now().UTC().Add(-e.sched.cfg.CheckoutTTL))
-	}
-	return e, row, sweep, advance
+	return row
 }
 
 func (e *testEnv) failRemoval(err error) {
@@ -56,12 +52,11 @@ func keptError(run domain.RunID) error {
 }
 
 func TestACheckoutKeptForItsUnpublishedCommitsIsOneRowUntilItIsRemoved(t *testing.T) {
-	e, row, sweep, advance := endedForCleanup(t)
+	t.Parallel()
+	e, row, _ := endedKeeping(t, keptError)
 	kept := keptError(row.ID)
-	e.failRemoval(kept)
-	sweep()
-	advance(cleanupRetryBase)
-	sweep()
+	e.sched.sweepKept(t, t.Context())
+	e.sched.sweepKept(t, t.Context())
 
 	rows, err := e.db.ListPublishRefusals(t.Context(), row.ID)
 	if err != nil {
@@ -69,11 +64,11 @@ func TestACheckoutKeptForItsUnpublishedCommitsIsOneRowUntilItIsRemoved(t *testin
 	}
 	if len(rows) != 1 || rows[0].Key != row.ID || rows[0].Outcome != domain.PublishCheckoutKept ||
 		rows[0].Failure != kept.Error() || rows[0].Branch != row.Branch || rows[0].Workspace != row.WorkspaceID {
-		t.Fatalf("rows after two cleanups of a kept checkout = %+v, want one %s row for branch %s with %q", rows, domain.PublishCheckoutKept, row.Branch, kept.Error())
+		t.Fatalf("rows after two passes over a kept checkout = %+v, want one %s row for branch %s with %q", rows, domain.PublishCheckoutKept, row.Branch, kept.Error())
 	}
 	if shown := e.sched.PublishRefusals(t.Context(), row); len(shown) != 1 || shown[0].Outcome != string(domain.PublishCheckoutKept) ||
-		shown[0].Branch != row.Branch || shown[0].Error != kept.Error() || shown[0].Retry || shown[0].RetryReason == "" {
-		t.Fatalf("the session shows %+v, want its kept checkout with the error and why Publish again does not try it", shown)
+		shown[0].Branch != row.Branch || shown[0].Error != kept.Error() || shown[0].Retry || shown[0].RetryReason == "" || !shown[0].Kept {
+		t.Fatalf("the session shows %+v, want its kept checkout with the error, why Publish again does not try it, and that it is kept", shown)
 	}
 	e.sched.retryRefusedPublish(t.Context(), row.ID, rows)
 	if again, _ := e.db.ListPublishRefusals(t.Context(), row.ID); len(again) != 1 {
@@ -82,13 +77,15 @@ func TestACheckoutKeptForItsUnpublishedCommitsIsOneRowUntilItIsRemoved(t *testin
 
 	sub := e.subscribe(t)
 	e.failRemoval(nil)
-	advance(2 * cleanupRetryBase)
-	sweep()
+	e.sched.sweepKept(t, t.Context())
 	if rows, err = e.db.ListPublishRefusals(t.Context(), row.ID); err != nil || len(rows) != 0 {
 		t.Fatalf("rows after the checkout was published and removed = %+v, %v; want none", rows, err)
 	}
 	if note := timelineNote(t, sub, row.ID, "Cloudfield removed the checkout it kept"); !strings.Contains(note, row.Branch) {
 		t.Fatalf("the removal noted %q, want it to name branch %s", note, row.Branch)
+	}
+	if after, err := e.db.GetRun(t.Context(), row.ID); err != nil || after.Worktree != "" {
+		t.Fatalf("session after its checkout went = %+v, %v; want no checkout recorded", after, err)
 	}
 }
 
@@ -103,42 +100,39 @@ func noNoteSince(t *testing.T, e *testEnv, sub events.Subscription, run domain.R
 }
 
 func TestACheckoutKeptForItsUnpublishedCommitsIsSaidOnceOnTheSession(t *testing.T) {
-	e, row, sweep, advance := endedForCleanup(t)
-	kept := keptError(row.ID)
-	e.failRemoval(kept)
-
-	sub := e.subscribe(t)
-	sweep()
-	if note := timelineNote(t, sub, row.ID, "keeps this session's checkout"); !strings.Contains(note, kept.Error()) {
-		t.Fatalf("timeline note %q does not give the reason %q", note, kept.Error())
+	t.Parallel()
+	e, row, sub := endedKeeping(t, keptError)
+	e.sched.sweepKept(t, t.Context())
+	want := e.git.PublishRefusalNote(domain.PublishRefusal{Branch: row.Branch, Outcome: domain.PublishCheckoutKept})
+	if note := timelineNote(t, sub, row.ID, "checkout-kept"); note != want {
+		t.Fatalf("timeline note %q, want %q", note, want)
 	}
 	if _, statErr := os.Stat(row.Worktree); statErr != nil {
 		t.Fatalf("checkout removed: %v", statErr)
 	}
 
 	again := e.subscribe(t)
-	advance(cleanupRetryBase)
-	sweep()
+	e.sched.sweepKept(t, t.Context())
 	noNoteSince(t, e, again, row.ID)
 }
 
 func TestACheckoutKeptAfterAnotherCleanupFailureIsSaidOnTheSession(t *testing.T) {
-	e, row, sweep, advance := endedForCleanup(t)
-	e.failRemoval(errors.New("gitengine: publish session branch: context deadline exceeded"))
+	t.Parallel()
+	e, row, _ := endedKeeping(t, func(domain.RunID) error {
+		return errors.New("gitengine: publish session branch: context deadline exceeded")
+	})
 	sub := e.subscribe(t)
-	sweep()
+	e.sched.sweepKept(t, t.Context())
 	noNoteSince(t, e, sub, row.ID)
-
-	kept := keptError(row.ID)
-	e.failRemoval(kept)
-	advance(cleanupRetryBase)
-	sweep()
-	if note := timelineNote(t, sub, row.ID, "keeps this session's checkout"); !strings.Contains(note, kept.Error()) {
-		t.Fatalf("timeline note %q does not give the reason %q", note, kept.Error())
+	if rows, err := e.db.ListPublishRefusals(t.Context(), row.ID); err != nil || len(rows) != 0 {
+		t.Fatalf("rows after a removal that failed without keeping the checkout = %+v, %v; want none", rows, err)
 	}
 
-	advance(2 * cleanupRetryBase)
-	sweep()
+	e.failRemoval(keptError(row.ID))
+	e.sched.sweepKept(t, t.Context())
+	timelineNote(t, sub, row.ID, "checkout-kept")
+
+	e.sched.sweepKept(t, t.Context())
 	noNoteSince(t, e, sub, row.ID)
 }
 

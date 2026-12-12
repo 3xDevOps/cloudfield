@@ -402,15 +402,16 @@ func TestRunViewCarriesTheLoginASessionIsOn(t *testing.T) {
 }
 
 // An ended session's unpublished branches are in its view: each outcome in
-// words with its branch and commit, then git's error of a failed one and
-// the command that publishes them again; --json carries them as run.get
+// words with its branch and commit, then git's error of a failed one, why
+// the server keeps a checkout, the command that publishes them again, and
+// the two ways on from a kept checkout; --json carries them as run.get
 // does.
 func TestRunViewShowsUnpublishedBranches(t *testing.T) {
-	failed := protocol.PublishRefusal{Branch: "cloudfield/run-fix-1", Outcome: "commit-failed", Error: "error: pre-commit hook failed\nlint: 2 problems", Note: "server words", Retry: true}
+	failed := protocol.PublishRefusal{Branch: "cloudfield/run-fix-1", Outcome: "commit-failed", Error: "error: pre-commit hook failed\nlint: 2 problems", Note: "server words", Retry: true, Kept: true}
 	refused := protocol.PublishRefusal{Branch: "cloudfield/run-fix-1-docs", Outcome: "refused", Head: "5f3e2a1c9b", Size: 20000, Whole: true, Bound: 10240,
-		Command: "sudo git -C /r config receive.maxInputSize 20000", Note: "server words", Retry: true}
-	kept := protocol.PublishRefusal{Branch: "cloudfield/run-fix-1-api", Outcome: "checkout-kept", Error: "gitengine: keep the checkout: disk full",
-		Note: "server words", RetryReason: "the server tries again when it next cleans up checkouts"}
+		Command: "sudo git -C /r config receive.maxInputSize 20000", Note: "server words", Retry: true, Kept: true}
+	kept := protocol.PublishRefusal{Branch: "cloudfield/run-fix-1-api", Outcome: "checkout-kept", Error: `it holds work a commit cannot carry: a stash ("WIP on main")`,
+		Note: "server words", RetryReason: "publishing again does not change that", Kept: true}
 	v := viewOf(protocol.Run{ID: "r1", Status: "abandoned", PublishRefusals: []protocol.PublishRefusal{failed, refused, kept}}, "demo", nil, nil)
 	var buf bytes.Buffer
 	if err := writeJSON(&buf, v); err != nil {
@@ -426,14 +427,15 @@ func TestRunViewShowsUnpublishedBranches(t *testing.T) {
 	if err := printRunView(&buf, v, ""); err != nil {
 		t.Fatal(err)
 	}
+	twoWays := named("work in the kept checkout: cloudfield resume r1\ndelete it and the work only it holds: cloudfield discard r1\n")
 	for _, want := range []string{
 		"unpublished  cloudfield/run-fix-1: the final commit failed\n",
 		"unpublished  cloudfield/run-fix-1-docs: refused: over the workspace's size bound, commit 5f3e2a1c9b\n",
 		"unpublished  cloudfield/run-fix-1-api: the server keeps its checkout\n",
 		"git's error for cloudfield/run-fix-1:\n  error: pre-commit hook failed\n  lint: 2 problems\n" +
-			"the server's error for cloudfield/run-fix-1-api:\n  gitengine: keep the checkout: disk full\n" +
-			"cloudfield/run-fix-1-api is not tried again: the server tries again when it next cleans up checkouts\n" +
-			named("publish again now: cloudfield republish r1\n"),
+			"why the server keeps the checkout of cloudfield/run-fix-1-api:\n  it holds work a commit cannot carry: a stash (\"WIP on main\")\n" +
+			"cloudfield/run-fix-1-api is not tried again: publishing again does not change that\n" +
+			named("publish again now: cloudfield republish r1\n") + twoWays,
 	} {
 		if !strings.Contains(buf.String(), want) {
 			t.Errorf("sessions r1 =\n%s\nwant %q", buf.String(), want)
@@ -442,7 +444,36 @@ func TestRunViewShowsUnpublishedBranches(t *testing.T) {
 
 	buf.Reset()
 	v.PublishRefusals = []protocol.PublishRefusal{kept}
-	if err := printRunView(&buf, v, ""); err != nil || strings.Contains(buf.String(), "republish") {
-		t.Fatalf("sessions r1 with only a kept checkout =\n%s\n%v; want no command that would not try it", buf.String(), err)
+	if err := printRunView(&buf, v, ""); err != nil || strings.Contains(buf.String(), "republish") || !strings.HasSuffix(buf.String(), twoWays) {
+		t.Fatalf("sessions r1 with only a kept checkout =\n%s\n%v; want no command that would not try it, and the two ways on", buf.String(), err)
+	}
+
+	buf.Reset()
+	kept.Kept = false
+	v.PublishRefusals = []protocol.PublishRefusal{kept}
+	if err := printRunView(&buf, v, ""); err != nil || strings.Contains(buf.String(), "discard") {
+		t.Fatalf("sessions r1 whose checkout is not kept =\n%s\n%v; want no discard", buf.String(), err)
+	}
+}
+
+// A session whose end still saves its work says so in its view and in the
+// list, in place of the sleep its sandbox was in.
+func TestASessionThatIsEndingSaysSo(t *testing.T) {
+	asleep := "2026-12-08T09:00:00Z"
+	r := protocol.Run{ID: "r1", Status: "abandoned", AsleepSince: &asleep, AsleepSaved: true, Harness: "claude", MemberID: "m1", AccountMemberID: "m1", Title: "Old", Task: "task",
+		Sandbox: &protocol.RunSandbox{State: protocol.SandboxEnding, Step: protocol.SandboxStepWaitToSave}}
+	var buf bytes.Buffer
+	if err := printRunView(&buf, viewOf(r, "demo", nil, nil), ""); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), "sandbox    ending: Waiting to save earlier work\n") || strings.Contains(buf.String(), "asleep") {
+		t.Errorf("sessions r1 =\n%s\nwant the end's step and no sleep", buf.String())
+	}
+	buf.Reset()
+	if err := renderRuns(&buf, io.Discard, []protocol.Run{r}, func(id string) string { return id }, nil, nil, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), "r1  Closed (ending)  claude") {
+		t.Errorf("sessions =\n%s\nwant r1 Closed (ending)", buf.String())
 	}
 }

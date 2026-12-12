@@ -23,113 +23,18 @@ import (
 )
 
 const (
-	retainedCloseReason       = "closed" + domain.RetainedReasonSuffix
-	retainedExpiredReason     = "retained container expired"
-	retainedUnavailableReason = "retained container unavailable"
-	retainedReclaimedReason   = "retained container reclaimed for disk space"
-	recoveryPTYRetryInitial   = 10 * time.Millisecond
-	recoveryPTYRetryMax       = 250 * time.Millisecond
-	defaultExitProbeTimeout   = 2 * time.Second
-	runRecoveryConcurrency    = 4
+	recoveryPTYRetryInitial = 10 * time.Millisecond
+	recoveryPTYRetryMax     = 250 * time.Millisecond
+	defaultExitProbeTimeout = 2 * time.Second
+	runRecoveryConcurrency  = 4
 	// recoveryStepTimeout bounds each step of startup recovery that waits
 	// for an answer from inside one session's container, which may never
 	// come.
 	recoveryStepTimeout = 30 * time.Second
 )
 
-func retainedTransitionError() error {
-	return fmt.Errorf("%w: %s", ErrInvalidTransition, retainedUnavailableReason)
-}
-
-// installRetainedDestroyOwner makes an uncertain boot-time destroy visible to
-// the in-memory lifecycle and gives the bounded sweep a due entry to retry.
-func (s *Scheduler) installRetainedDestroyOwner(ctx context.Context, r *domain.Run, scanned sidecar) *supervised {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if entry := s.runs[r.ID]; entry != nil {
-		if !entry.status.Terminal() || !entry.retained || entry.containerID == "" ||
-			(scanned.ContainerID != "" && entry.containerID != runtime.ID(scanned.ContainerID)) {
-			return nil
-		}
-		s.markRetainedDestroyDueLocked(entry)
-		return entry
-	}
-	fresh, err := s.cfg.Store.GetRun(ctx, r.ID)
-	if err != nil {
-		slog.Warn("scheduler: reload retained run before destroy retry", "run", r.ID, "error", err)
-		return nil
-	}
-	if !fresh.Status.Terminal() {
-		return nil
-	}
-	current, err := s.readSidecar(r.ID)
-	if err != nil {
-		slog.Warn("scheduler: reload retained sidecar before destroy retry", "run", r.ID, "error", err)
-		return nil
-	}
-	if current.ContainerID == "" ||
-		(scanned.ContainerID != "" && current.ContainerID != scanned.ContainerID) ||
-		(!current.Retained && current.RetainedUntil == nil) {
-		return nil
-	}
-	return s.adoptDestroyOwnerLocked(fresh, current)
-}
-
-// adoptRetainedOwnerLocked adopts a durable terminal retained sidecar while
-// preserving its deadline. The caller must hold s.mu.
-func (s *Scheduler) adoptRetainedOwnerLocked(r *domain.Run, sc sidecar) *supervised {
-	if r == nil || !r.Status.Terminal() || sc.ContainerID == "" ||
-		(!sc.Retained && sc.RetainedUntil == nil) {
-		return nil
-	}
-	return s.adoptTerminalOwnerLocked(r, sc)
-}
-
-// adoptDestroyOwnerLocked makes a sidecar whose first Destroy failed due at
-// once; the sweep retries without releasing credential or coordination
-// ownership.
-func (s *Scheduler) adoptDestroyOwnerLocked(r *domain.Run, sc sidecar) *supervised {
-	sc.DestroyPending = true
-	entry := s.adoptTerminalOwnerLocked(r, sc)
-	if entry != nil {
-		entry.destroyPending = true
-		s.markRetainedDestroyDueLocked(entry)
-	}
-	return entry
-}
-
-// adoptTerminalOwnerLocked requires s.mu.
-func (s *Scheduler) adoptTerminalOwnerLocked(r *domain.Run, sc sidecar) *supervised {
-	if r == nil || (!sc.DestroyPending && sc.ContainerID == "") {
-		return nil
-	}
-	if entry := s.runs[r.ID]; entry != nil {
-		if entry.containerID == "" || entry.containerID != runtime.ID(sc.ContainerID) {
-			return nil
-		}
-		entry.retained = true
-		entry.destroyPending = sc.DestroyPending
-		entry.evidencePending = sc.EvidencePending
-		entry.cleanupError = publicCleanupError(sc.CleanupError)
-		return entry
-	}
-	mode := sc.Mode
-	if mode == "" {
-		mode = r.Mode
-	}
-	sc.Mode = mode
-	entry := s.entryFromSidecar(r, sc)
-	entry.retained = true
-	entry.destroyPending = sc.DestroyPending
-	s.runs[r.ID] = entry
-	s.syncRunUserReservationsLocked()
-	return entry
-}
-
 // adoptLiveSidecar installs an active run's durable container owner after a
-// recovery probe was inconclusive. A stale retained marker can only be from a
-// relaunch whose row update already won; active rows must not be treated as
-// terminal retention when a later close reconciles them.
+// recovery probe was inconclusive.
 func (s *Scheduler) adoptLiveSidecar(r *domain.Run, sc sidecar) *supervised {
 	if r == nil || r.Status.Terminal() || sc.ContainerID == "" {
 		return nil
@@ -137,8 +42,6 @@ func (s *Scheduler) adoptLiveSidecar(r *domain.Run, sc sidecar) *supervised {
 	if sc.RunID != "" && sc.RunID != string(r.ID) {
 		return nil
 	}
-	sc.Retained = false
-	sc.RetainedUntil = nil
 	sc.DestroyPending = false
 	sc.CleanupError = ""
 	mode := sc.Mode
@@ -155,81 +58,12 @@ func (s *Scheduler) adoptLiveSidecar(r *domain.Run, sc sidecar) *supervised {
 		return nil
 	}
 	entry := s.entryFromSidecar(r, sc)
-	entry.retained = false
-	entry.retainedUntil = nil
-	entry.destroyPending = false
 	s.runs[r.ID] = entry
 	s.syncRunUserReservationsLocked()
 	if err := s.writeSidecar(entry.sidecar()); err != nil {
-		slog.Warn("scheduler: clear stale retained sidecar during close recovery", "run", r.ID, "error", err)
+		slog.Warn("scheduler: clear a stale cleanup during close recovery", "run", r.ID, "error", err)
 	}
 	return entry
-}
-
-// startRetainedWaitAfterDestroyFailure adds a Wait owner only when the
-// retained container is still alive. startSupervision supplies the
-// single-owner check when another recovery path already won the race.
-func (s *Scheduler) startRetainedWaitAfterDestroyFailure(ctx context.Context, entry *supervised) {
-	if entry == nil || ctx.Err() != nil {
-		return
-	}
-	s.mu.Lock()
-	eligible := s.runs[entry.runID] == entry && entry.retained && !entry.waitStarted
-	s.mu.Unlock()
-	if !eligible {
-		return
-	}
-	probeCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
-	_, err := s.cfg.Runtime.Wait(probeCtx, entry.containerID)
-	cancel()
-	if errors.Is(err, context.DeadlineExceeded) {
-		s.startSupervision(entry)
-	}
-}
-
-// markRetainedDestroyDueLocked keeps failed destroy ownership eligible for
-// the next bounded sweep. The sidecar remains the durable ownership record.
-func (s *Scheduler) markRetainedDestroyDueLocked(entry *supervised) {
-	if entry == nil || s.runs[entry.runID] != entry || !entry.retained {
-		return
-	}
-	now := time.Now().UTC()
-	entry.destroyPending = true
-	if entry.retainedUntil == nil || now.Before(*entry.retainedUntil) {
-		entry.retainedUntil = &now
-	}
-	if err := s.writeSidecar(entry.sidecar()); err != nil {
-		slog.Warn("scheduler: persist retained destroy retry", "run", entry.runID, "error", err)
-	}
-	s.publishRetentionLocked(entry.runID)
-}
-
-// clampRetainedDeadlineLocked migrates terminal retention to the current
-// policy using the durable completion time, never the restart time. The
-// caller holds s.mu and has just re-read the row and sidecar, so Relaunch
-// cannot publish an active owner between the check and this durable write.
-//
-// Seed the previous metadata even when no migration is necessary, so a cleanup
-// after recovery can publish its clear without inventing another completion.
-func (s *Scheduler) clampRetainedDeadlineLocked(r *domain.Run, sc *sidecar) error {
-	if r != nil {
-		s.rememberRetentionLocked(r)
-	}
-	if r == nil || !r.Status.Terminal() || r.FinishedAt == nil || r.FinishedAt.IsZero() ||
-		sc.RunID != string(r.ID) || sc.RetainedUntil == nil || s.cfg.RunContainerTTL < 0 ||
-		(sc.RelaunchedAt != nil && !sc.RelaunchedAt.Before(*r.FinishedAt)) {
-		return nil
-	}
-	deadline := r.FinishedAt.Add(s.cfg.RunContainerTTL)
-	if !deadline.Before(*sc.RetainedUntil) {
-		return nil
-	}
-	sc.RetainedUntil = &deadline
-	if err := s.persistRetainedSidecar(*sc); err != nil {
-		return fmt.Errorf("scheduler: persist migrated retention: %w", err)
-	}
-	s.publishRetentionLocked(r.ID)
-	return nil
 }
 
 // recoverRuns resumes supervision where the container still runs and
@@ -305,7 +139,7 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 	s.mu.Unlock()
 	s.refreshActivities(ctx)
 	s.cleanupTerminalSidecars(ctx)
-	s.cleanupTerminalCreationKeyContainers(ctx)
+	s.logDrain(s.cleanupTerminalCreationKeyContainers(ctx))
 	// The sidecars that survived reconciliation are the live references to
 	// staged bridge binaries; anything they no longer name is a build no
 	// container holds.
@@ -338,11 +172,14 @@ func (s *Scheduler) copyAgentCosts(ctx context.Context) error {
 	return nil
 }
 
-// cleanupTerminalSidecars reconciles terminal sidecars. Unexpired retained
-// closes keep exact-container ownership; other sidecars
-// are destroyed idempotently. Failed destruction never releases ownership.
-// A pass that read every sidecar and left no container unowned marks the
-// retained containers listed, which removing a login waits for.
+// cleanupTerminalSidecars takes up the record each ended session left on
+// disk. One whose session is gone is removed with what it names. One that
+// names a sandbox, an end or pending work is installed with its end due,
+// for the drain, which saves the work before it removes anything; nothing
+// is destroyed here. A container a pending destroy did not name is looked
+// up first, and a record whose lookup fails waits for the next pass. A pass
+// that read every record marks the sandboxes listed, which removing a login
+// waits for.
 func (s *Scheduler) cleanupTerminalSidecars(ctx context.Context) {
 	entries, err := os.ReadDir(s.cfg.StateDir)
 	if err != nil {
@@ -371,18 +208,18 @@ func (s *Scheduler) cleanupTerminalSidecars(ctx context.Context) {
 		}
 		run := domain.RunID(strings.TrimSuffix(entry.Name(), ".json"))
 		r, err := s.cfg.Store.GetRun(ctx, run)
-		if err != nil {
-			if errors.Is(err, store.ErrNotFound) {
-				sc, serr := s.readSidecar(run)
-				if serr != nil {
-					incomplete(run, serr)
-					slog.Warn("scheduler: read orphan sidecar during recovery", "path", s.sidecarPath(run), "error", serr)
-				} else if derr := s.cleanupLeftoverContainer(ctx, runtime.ID(sc.ContainerID), run); derr != nil {
-					incomplete(run, derr)
-					slog.Warn("scheduler: retain orphan sidecar after destroy failure", "run", run, "error", derr)
-				}
-				continue
+		if errors.Is(err, store.ErrNotFound) {
+			sc, serr := s.readSidecar(run)
+			if serr != nil {
+				incomplete(run, serr)
+				slog.Warn("scheduler: read orphan sidecar during recovery", "path", s.sidecarPath(run), "error", serr)
+			} else if derr := s.cleanupLeftoverContainer(ctx, runtime.ID(sc.ContainerID), run); derr != nil {
+				incomplete(run, derr)
+				slog.Warn("scheduler: retain orphan sidecar after destroy failure", "run", run, "error", derr)
 			}
+			continue
+		}
+		if err != nil {
 			incomplete(run, err)
 			slog.Warn("scheduler: load sidecar run during recovery", "run", run, "error", err)
 			continue
@@ -390,196 +227,73 @@ func (s *Scheduler) cleanupTerminalSidecars(ctx context.Context) {
 		if !r.Status.Terminal() || elsewhere(r) {
 			continue
 		}
-		// Hold the same ownership lock as Relaunch through the durable clamp.
-		// A reopened or already-adopted owner must not be migrated by a stale
-		// directory-listing snapshot.
-		s.mu.Lock()
-		if s.runs[run] != nil || s.pending[run] != nil {
-			s.mu.Unlock()
-			continue
-		}
-		fresh, ferr := s.cfg.Store.GetRun(ctx, run)
-		if ferr != nil || !fresh.Status.Terminal() {
-			s.mu.Unlock()
-			if ferr != nil {
-				incomplete(run, ferr)
-				slog.Warn("scheduler: reload terminal sidecar run", "run", run, "error", ferr)
-			}
-			continue
-		}
-		sc, err := s.readSidecar(run)
-		if err == nil && sc.RunID != string(run) {
-			err = errors.New("scheduler: terminal sidecar ownership mismatch")
-		}
-		if err != nil {
+		if err = s.adoptTerminalSidecar(ctx, run); err != nil {
 			incomplete(run, err)
-		} else {
-			err = s.clampRetainedDeadlineLocked(fresh, &sc)
-			if err != nil {
-				if owner := s.adoptRetainedOwnerLocked(fresh, sc); owner != nil {
-					s.recordCleanupErrorLocked(owner, cleanupStateError)
-				}
-			}
-		}
-		s.mu.Unlock()
-		if err != nil {
-			slog.Warn("scheduler: reconcile terminal retention", "run", run, "error", err)
-			continue
-		}
-		r = fresh
-		if sc.DestroyPending {
-			// A pending marker, including one with an empty container ID,
-			// is an ownership record in its own right. Resolve its
-			// creation key before any row or checkout cleanup.
-			s.recoverDestroyMetadata(ctx, runtime.ID(sc.ContainerID), &sc)
-			owner, admitted := s.admitDestroyPendingOwner(ctx, r, sc, runtime.ID(sc.ContainerID))
-			if admitted {
-				if derr := s.retryDestroyPendingLocked(ctx, owner); derr != nil {
-					slog.Warn("scheduler: retry pending terminal destroy", "run", run, "error", derr)
-				}
-				owner.lifecycleMu.Unlock()
-			}
-			continue
-		}
-		mode := sc.Mode
-		if mode == "" {
-			mode = r.Mode
-		}
-		retained := sc.Retained || sc.RetainedUntil != nil
-		if !retained || !retentionValid(mode, r.Status, r.Reason) {
-			// An invalid marker's container may still be live: keep ownership
-			// until the sweep confirms Destroy.
-			if derr := s.cleanupLeftoverContainer(ctx, runtime.ID(sc.ContainerID), run); derr != nil {
-				s.mu.Lock()
-				// Capture failure may have added evidence ownership and a
-				// diagnostic after our original snapshot.
-				current, readErr := s.readSidecar(run)
-				var owner *supervised
-				if readErr == nil && current.RunID == string(run) {
-					owner = s.adoptDestroyOwnerLocked(r, current)
-				}
-				s.mu.Unlock()
-				if owner != nil {
-					s.startRetainedWaitAfterDestroyFailure(ctx, owner)
-				}
-				slog.Warn("scheduler: retain invalid terminal sidecar", "run", run, "error", derr)
-			}
-			continue
-		}
-		sc.Mode = mode
-		sc.Retained = true
-		expireRetained := func(reason string) {
-			if sc.ContainerID == "" {
-				if err := s.cleanupLeftoverContainer(ctx, "", run); err != nil {
-					slog.Warn("scheduler: retain pending evidence without container", "run", run, "error", err)
-					return
-				}
-				s.markRetainedReason(ctx, r, retainedExpiredReason)
-				return
-			}
-			owner := s.installRetainedDestroyOwner(ctx, r, sc)
-			if owner == nil {
-				return
-			}
-			if derr := s.expireRetained(ctx, owner); derr != nil {
-				slog.Warn("scheduler: "+reason, "run", run, "error", derr)
-			}
-		}
-		if sc.RetainedUntil == nil {
-			expireRetained("retain undated sidecar after destroy failure")
-			continue
-		}
-		if s.cfg.RunContainerTTL < 0 {
-			expireRetained("retain negative-TTL sidecar after destroy failure")
-			continue
-		}
-		if !time.Now().UTC().Before(*sc.RetainedUntil) {
-			expireRetained("retain expired sidecar after destroy failure")
-			continue
-		}
-		// A sleep's stopped container has exited: only its absence counts.
-		if sc.AsleepSince != nil {
-			info, ierr := s.cfg.Runtime.Inspect(ctx, runtime.ID(sc.ContainerID))
-			if !errors.Is(ierr, runtime.ErrNotFound) {
-				// An owner a Relaunch installed meanwhile counts: one that
-				// failed leaves the container frozen.
-				s.mu.Lock()
-				owner := s.runs[run]
-				if owner == nil {
-					owner = s.adoptRetainedOwnerLocked(r, sc)
-				}
-				s.mu.Unlock()
-				// A server that stopped mid-sleep left the container frozen.
-				if owner != nil && ierr == nil && !info.Exited {
-					s.stopRecoveredAsleep(ctx, owner)
-				}
-				continue
-			}
-		}
-		probeCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
-		_, waitErr := s.cfg.Runtime.Wait(probeCtx, runtime.ID(sc.ContainerID))
-		cancel()
-		switch {
-		case errors.Is(waitErr, runtime.ErrNotFound), waitErr == nil:
-			if derr := s.cleanupLeftoverContainer(ctx, runtime.ID(sc.ContainerID), run); derr != nil {
-				owner := s.installRetainedDestroyOwner(ctx, r, sc)
-				if owner != nil {
-					slog.Warn("scheduler: retain unavailable sidecar after destroy failure", "run", run, "error", derr)
-				} else {
-					slog.Warn("scheduler: discard unavailable sidecar after destroy failure", "run", run, "error", derr)
-				}
-				continue
-			}
-			s.markRetainedReason(ctx, r, retainedUnavailableReason)
-		case ctx.Err() != nil:
-			return
-		default:
-			// Only NotFound proves the container exited; anything else is
-			// inconclusive.
-			s.mu.Lock()
-			if s.runs[run] != nil {
-				s.mu.Unlock()
-				continue
-			}
-			fresh, ferr := s.cfg.Store.GetRun(ctx, run)
-			if ferr != nil {
-				s.mu.Unlock()
-				incomplete(run, ferr)
-				slog.Warn("scheduler: reload retained run after probe", "run", run, "error", ferr)
-				continue
-			}
-			if !fresh.Status.Terminal() || !retentionValid(mode, fresh.Status, fresh.Reason) {
-				s.mu.Unlock()
-				continue
-			}
-			entry := s.adoptRetainedOwnerLocked(fresh, sc)
-
-			s.mu.Unlock()
-			if entry != nil {
-				if waitErr != nil {
-					s.startSupervision(entry)
-				}
-				if sc.EvidencePending {
-					entry.lifecycleMu.Lock()
-					if err := s.settleRetainedCompletion(ctx, entry); err != nil {
-						slog.Warn("scheduler: recover retained completion", "run", run, "error", err)
-					}
-					entry.lifecycleMu.Unlock()
-				}
-			}
+			slog.Warn("scheduler: take up an ended session's record", "run", run, "error", err)
 		}
 	}
 }
 
+// adoptTerminalSidecar installs ended session run's record with its end
+// due, unless the session has a record installed or is open again. A
+// record that names no sandbox or end is removed once the session's
+// evidence is captured, and holds no member's home meanwhile.
+func (s *Scheduler) adoptTerminalSidecar(ctx context.Context, run domain.RunID) error {
+	sc, err := s.readSidecar(run)
+	if err == nil && sc.RunID != string(run) {
+		err = errors.New("scheduler: terminal sidecar ownership mismatch")
+	}
+	if err != nil {
+		return err
+	}
+	var lookupErr error
+	if sc.DestroyPending && sc.ContainerID == "" {
+		cid, findErr := s.cfg.Runtime.FindByCreationKey(ctx, string(run))
+		if findErr == nil || errors.Is(findErr, runtime.ErrNotFound) {
+			// A container the runtime no longer has is destroyed.
+			sc.ContainerID, sc.DestroyPending = string(cid), findErr == nil
+		} else {
+			// A container nobody can name may still mount a member's home:
+			// its end holds the home until the runtime answers.
+			lookupErr = fmt.Errorf("find the container of a pending destroy: %w", findErr)
+			if sc.RunUser == "" {
+				sc.RunUser = unknownRecoveryRunUser
+			}
+		}
+	}
+	// Under the same lock as a resume, which reopens the row.
+	s.mu.Lock()
+	if s.runs[run] != nil || s.pending[run] != nil {
+		s.mu.Unlock()
+		return nil
+	}
+	r, err := s.cfg.Store.GetRun(ctx, run)
+	if err != nil || !r.Status.Terminal() {
+		s.mu.Unlock()
+		return err
+	}
+	if sc.ContainerID == "" && !sc.DestroyPending && sc.Ending == nil {
+		s.mu.Unlock()
+		return s.cleanupLeftoverContainer(ctx, "", run)
+	}
+	s.adoptEnding(r, sc)
+	s.mu.Unlock()
+	return lookupErr
+}
+
 // cleanupTerminalCreationKeyContainers closes the crash window where a
-// terminal row survived but its sidecar write did not. The runtime creation
-// key is the durable fallback that lets boot recover and retain ownership.
-func (s *Scheduler) cleanupTerminalCreationKeyContainers(ctx context.Context) {
+// terminal row survived but its sidecar write did not: the runtime creation
+// key finds the container, whose end is then due as a record's would be.
+// A lookup that fails leaves the end to look again, and until then the
+// sandboxes are not all listed. It returns how many
+// ended sessions with no record still have a checkout here.
+func (s *Scheduler) cleanupTerminalCreationKeyContainers(ctx context.Context) int {
 	workspaces, err := s.cfg.Store.ListWorkspaces(ctx)
 	if err != nil {
 		slog.Warn("scheduler: list workspaces for terminal cleanup", "error", err)
-		return
+		return 0
 	}
+	checkouts := 0
 	for _, workspace := range workspaces {
 		runs, err := s.cfg.Store.ListRunsByWorkspace(ctx, workspace.ID)
 		if err != nil {
@@ -594,78 +308,35 @@ func (s *Scheduler) cleanupTerminalCreationKeyContainers(ctx context.Context) {
 				continue
 			}
 			cid, ferr := s.cfg.Runtime.FindByCreationKey(ctx, string(r.ID))
-			if ferr != nil && !errors.Is(ferr, runtime.ErrNotFound) {
-				if r.Worktree == "" {
-					// A container never exists before the checkout is
-					// recorded, and the sweep clears that record only after
-					// capturing evidence and removing the checkout. Deferring
-					// cleanup here would demand evidence from a checkout that
-					// is already gone, on every sweep, and reserve the
-					// member's environment home while it retried.
-					slog.Warn("scheduler: skip creation-key lookup for a reclaimed checkout", "run", r.ID, "error", ferr)
-					continue
-				}
-				sc := sidecar{
-					RunID: string(r.ID), WorkspaceID: string(r.WorkspaceID),
-					DestroyPending: true, RunUser: unknownRecoveryRunUser,
-					CleanupError: cleanupLookupError,
-				}
-				owner, admitted := s.admitDestroyPendingOwner(ctx, r, sc, "")
-				if admitted {
-					slog.Warn("scheduler: defer terminal creation-key cleanup", "run", r.ID, "error", ferr)
-					owner.lifecycleMu.Unlock()
+			switch {
+			case errors.Is(ferr, runtime.ErrNotFound):
+				if r.Worktree != "" {
+					checkouts++
 				}
 				continue
-			}
-			if ferr != nil {
+			case ferr != nil && r.Worktree == "":
+				// A container never exists before the checkout is recorded,
+				// and the checkout is forgotten only once it is removed.
+				slog.Warn("scheduler: skip creation-key lookup for a reclaimed checkout", "run", r.ID, "error", ferr)
 				continue
 			}
 			sc := sidecar{RunID: string(r.ID), ContainerID: string(cid), WorkspaceID: string(r.WorkspaceID)}
-			s.recoverDestroyMetadata(ctx, cid, &sc)
-			owner, admitted := s.admitDestroyPendingOwner(ctx, r, sc, cid)
-			if !admitted {
-				continue
+			if ferr != nil {
+				slog.Warn("scheduler: defer terminal creation-key cleanup", "run", r.ID, "error", ferr)
+				s.retainedListed.Store(false)
+				s.retainedUnread.Store(s.sidecarPath(r.ID) + ": " + ferr.Error())
+				// The container may still mount a member's home.
+				sc.RunUser = unknownRecoveryRunUser
+			} else {
+				s.recoverDestroyMetadata(ctx, cid, &sc)
 			}
-			identity := r.LastCommit
-			if identity == "" {
-				identity = "none"
-			}
-			if err := s.persistEvidenceIdentity(r.ID, identity); err != nil {
-				s.recordCleanupError(owner, cleanupStateError)
-				slog.Warn("scheduler: persist terminal recovery identity", "run", r.ID, "error", err)
+			// An ended row's record is adopted with its end due.
+			if owner, admitted := s.admitDestroyPendingOwner(ctx, r, sc, cid); admitted {
 				owner.lifecycleMu.Unlock()
-				continue
 			}
-			if captureErr := s.captureFinishEvidence(ctx, r.ID, r.Status, identity); captureErr != nil {
-				logEvidenceFailure(r.ID, captureErr)
-				s.persistEvidencePending(r.ID, identity, captureErr)
-				owner.lifecycleMu.Unlock()
-				continue
-			}
-			if err := s.destroyDevelopmentContainer(ctx, r.ID, cid); err != nil && !errors.Is(err, runtime.ErrNotFound) {
-				s.recordCleanupError(owner, cleanupRuntimeError)
-				slog.Warn("scheduler: destroy terminal creation-key container", "run", r.ID, "error", err)
-				owner.lifecycleMu.Unlock()
-				continue
-			}
-			if err := s.finishDestroyPending(ctx, owner); err != nil {
-				slog.Warn("scheduler: finish terminal creation-key cleanup", "run", r.ID, "error", err)
-			}
-			owner.lifecycleMu.Unlock()
 		}
 	}
-}
-
-func (s *Scheduler) markRetainedReason(ctx context.Context, r *domain.Run, reason string) {
-	released, ok := releasedReason(r.Status, r.Reason, reason)
-	if !ok {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.relabelLocked(ctx, r.ID, r.WorkspaceID, r.Status, released, ""); err != nil {
-		slog.Warn("scheduler: update retained close reason", "run", r.ID, "error", err)
-	}
+	return checkouts
 }
 
 const unknownRecoveryRunUser = "<unknown>"
@@ -716,7 +387,7 @@ func (s *Scheduler) runContainerInfo(ctx context.Context, run domain.RunID, cid 
 }
 
 // admitDestroyPendingOwner reports false when an existing owner or a changed
-// row means cleanup belongs to someone else.
+// row means cleanup belongs to someone else: an ended row's goes to its end.
 func (s *Scheduler) admitDestroyPendingOwner(ctx context.Context, r *domain.Run, sc sidecar, cid runtime.ID) (*supervised, bool) {
 	if r == nil {
 		return nil, false
@@ -770,22 +441,14 @@ func (s *Scheduler) admitDestroyPendingOwner(ctx context.Context, r *domain.Run,
 		current.WorkspaceID = string(fresh.WorkspaceID)
 	}
 	if fresh.Status.Terminal() {
-		owner := s.adoptDestroyOwnerLocked(fresh, current)
-		if owner == nil {
-			s.mu.Unlock()
-			return nil, false
-		}
-		owner.lifecycleMu.Lock()
+		// An ended session's sandbox goes with its end, which saves first.
+		s.adoptEnding(fresh, current)
 		s.mu.Unlock()
-		return owner, true
+		return nil, false
 	}
-	current.Retained = false
-	current.RetainedUntil = nil
 	current.DestroyPending = true
 	entry := s.entryFromSidecar(fresh, current)
 	entry.containerID = cid
-	entry.retained = false
-	entry.retainedUntil = nil
 	entry.destroyPending = true
 	entry.lifecycleMu.Lock()
 	s.runs[r.ID] = entry
@@ -818,19 +481,7 @@ func (s *Scheduler) finishDestroyPending(ctx context.Context, entry *supervised)
 		s.mu.Unlock()
 		return err
 	}
-	if fresh.Status.Terminal() {
-		expiry := retainedExpiredReason
-		if entry.reclaimed {
-			expiry = retainedReclaimedReason
-		}
-		if released, ok := releasedReason(fresh.Status, fresh.Reason, expiry); entry.retained && ok {
-			if err := s.relabelLocked(ctx, entry.runID, fresh.WorkspaceID, fresh.Status, released, ""); err != nil {
-				s.recordCleanupErrorLocked(entry, cleanupStateError)
-				s.mu.Unlock()
-				return err
-			}
-		}
-	} else {
+	if !fresh.Status.Terminal() {
 		reason := "server restarted"
 		if entry.exitObserved {
 			reason = fmt.Sprintf("server restarted: container exited %d", entry.exitCode)
@@ -844,8 +495,6 @@ func (s *Scheduler) finishDestroyPending(ctx context.Context, entry *supervised)
 		}
 	}
 	entry.destroyPending = false
-	entry.retained = false
-	entry.retainedUntil = nil
 	entry.evidencePending = false
 	entry.cleanupError = ""
 	if entry.userReservation != nil {
@@ -857,7 +506,6 @@ func (s *Scheduler) finishDestroyPending(ctx context.Context, entry *supervised)
 	delete(s.runs, entry.runID)
 	s.mu.Unlock()
 	s.removeSidecar(entry.runID)
-	s.publishRetention(entry.runID)
 	return nil
 }
 func (s *Scheduler) preserveRecoveryWork(ctx context.Context, run domain.RunID, task string) error {
@@ -1044,6 +692,15 @@ func (s *Scheduler) recoverSupervised(ctx context.Context, r *domain.Run) {
 		s.interrupt(ctx, r)
 		return
 	}
+	// An end the last server began goes on from the step it reached.
+	if sc.Ending != nil {
+		s.mu.Lock()
+		if s.runs[r.ID] == nil && s.pending[r.ID] == nil {
+			s.adoptEnding(r, sc)
+		}
+		s.mu.Unlock()
+		return
+	}
 	// A destroy-pending owner is already on the cleanup path. It must not
 	// be probed or attached as though the active container were resumable.
 	if sc.DestroyPending {
@@ -1089,14 +746,6 @@ func (s *Scheduler) recoverSupervised(ctx context.Context, r *domain.Run) {
 		default:
 			s.dropAccountSwap(r.ID, &sc)
 		}
-	}
-	// The active row wins over a stale retained marker. An armed marker on an
-	// active row is never a reopened run's: Relaunch clears the arm first.
-	if sc.Retained || sc.RetainedUntil != nil {
-		sc.Retained = false
-		sc.RetainedUntil = nil
-		sc.DestroyPending = false
-		sc.CleanupError = ""
 	}
 	cid := runtime.ID(sc.ContainerID)
 	if sc.ExitObserved {
@@ -1192,7 +841,7 @@ func (s *Scheduler) finalizeObservedExit(ctx context.Context, r *domain.Run, sc 
 	}
 	entry.status = fresh.Status
 	s.runs[r.ID] = entry
-	if s.runs[r.ID] != entry || entry.retained || entry.finalizing {
+	if s.runs[r.ID] != entry || entry.finalizing {
 		s.mu.Unlock()
 		entry.lifecycleMu.Unlock()
 		return
@@ -1268,7 +917,6 @@ func (s *Scheduler) cleanupLeftoverContainer(ctx context.Context, cid runtime.ID
 		}
 	}
 	s.removeSidecar(run)
-	s.publishRetention(run)
 	return nil
 }
 func (s *Scheduler) didNotSurvive(ctx context.Context, r *domain.Run, cid runtime.ID) {
@@ -1394,8 +1042,6 @@ func (s *Scheduler) cleanupFailedRecoveryAttachment(ctx context.Context, entry *
 		return
 	}
 	entry.containerID = cid
-	entry.retained = false
-	entry.retainedUntil = nil
 	entry.destroyPending = true
 	pendingSidecar = entry.sidecar()
 	s.mu.Unlock()
@@ -1722,8 +1368,6 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		diskHeld:           sc.DiskHeld,
 		memorySaved:        sc.MemorySaved,
 		killRequested:      sc.KillRequested,
-		retained:           sc.Retained,
-		retainedUntil:      sc.RetainedUntil,
 		destroyPending:     sc.DestroyPending,
 		evidencePending:    sc.EvidencePending,
 		captureRetry:       cleanupRetry{attempts: sc.CaptureAttempts, next: sc.CaptureRetryAt},
@@ -1763,5 +1407,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		// A record an older server wrote has no person's pause of its own.
 		personPaused: sc.PersonPaused || sc.Paused && sc.AsleepSince == nil && !sc.DiskHeld,
 		endedBefore:  sc.EndedBefore,
+		end:          sc.Ending,
+		finalizing:   sc.Ending != nil,
 	}
 }

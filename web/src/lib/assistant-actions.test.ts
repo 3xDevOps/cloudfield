@@ -308,6 +308,7 @@ describe('the lifecycle, pull request and memory tools', () => {
     ['aether_switch_session_mode', { run_id: 'r1', mode: 'enhanced' }, 'run.mode.switch', 'Switch session r1 to enhanced mode', 'Switched session r1 to enhanced mode'],
     ['aether_handoff_session', { run_id: 'r1', to_member_id: 'Dana' }, 'run.handoff', 'Hand off session r1 to Dana', 'Handed off session r1 to Dana'],
     ['aether_pr_create', { run_id: 'r1' }, 'run.pr.create', 'Open a pull request for session r1', 'Opened a pull request for session r1'],
+    ['aether_discard_checkout', { run_id: 'r1' }, 'run.discard', 'Discard the kept checkout of session r1', 'Discarded the kept checkout of session r1'],
     ['aether_memory_add', { kind: 'gotcha', text: 'x' }, 'memory.add', 'Add a gotcha note', 'Added a gotcha note'],
     ['aether_memory_pin', { id: 'mem-9', pin: false }, 'memory.unpin', 'Unpin note mem-9', 'Unpinned note mem-9'],
     ['aether_stop_session', { run_id: 'r1', outcome: 'merged' }, 'run.close', 'Close session r1 as merged', 'Closed session r1 as merged'],

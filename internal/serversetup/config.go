@@ -120,6 +120,10 @@ var retiredOptions = map[string]bool{
 	// Removed when a tailnet login stopped admitting anyone new: people
 	// join with a GitHub invitation.
 	"tailnet-auto-join": true,
+	// Removed when a session's sandbox and checkout stopped outliving its
+	// end.
+	"checkout-ttl":      true,
+	"run-container-ttl": true,
 }
 
 // Apply sets values on set, skipping every flag the operator already passed

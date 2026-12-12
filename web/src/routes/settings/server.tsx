@@ -8,25 +8,22 @@ import { Callout } from '@/components/ui/callout'
 import { Input } from '@/components/ui/input'
 import { CodeBlock } from '@/components/ui/code'
 import { Spinner } from '@/components/ui/spinner'
-import { releaseFinishedPlan } from '@/lib/commands'
 import { api, type Api } from '@/lib/api'
 import type { ServerLiveSessionLimit } from '@/lib/types'
 import { errorSentence } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { buildLabel } from '@/lib/version'
 import { rootCommand, useSysbox } from '@/lib/use-sysbox'
-import { workspaceRuns } from '@/routes/board/selectors'
 import { SettingRow, SettingsSection, TryAgain } from '@/routes/settings/layout'
 import { ReleaseChannelSection } from '@/routes/settings/release-channel'
 import { useStore } from '@/store'
-import { useCapability, useIsAdmin, useIsSuperAdmin, useSelf, useStateContext } from '@/store/hooks'
+import { useCapability, useIsSuperAdmin } from '@/store/hooks'
 
 /** The server retries a tailnet dashboard that cannot start, so its error can clear or appear while Settings is open. */
 const tailnetDashboardRecheckMs = 30_000
 
 export function ServerSection({ client = api }: { client?: Api } = {}) {
   const info = useStore((s) => s.info)
-  const admin = useIsAdmin()
   const superAdmin = useIsSuperAdmin()
   const caps = useCapability()
   const update = useUpdateNotice(true)
@@ -132,12 +129,11 @@ export function ServerSection({ client = api }: { client?: Api } = {}) {
         />
       </SettingsSection>
       <ReleaseChannelSection client={client} />
-      {admin && (caps.hasMethod('server.sysbox.status') || caps.hasMethod('run.release') || caps.hasMethod('server.run_limits') || caps.hasMethod('server.live_session_limit')) && (
+      {superAdmin && (caps.hasMethod('server.sysbox.status') || caps.hasMethod('server.run_limits') || caps.hasMethod('server.live_session_limit')) && (
         <SettingsSection title="Admin" scope="Server · admins">
-          {superAdmin && <RunLimitsRow client={client} />}
-          {superAdmin && <LiveSessionLimitRow client={client} />}
-          {superAdmin && <DockerInRunsRow client={client} />}
-          <RetainedContainersRow />
+          <RunLimitsRow client={client} />
+          <LiveSessionLimitRow client={client} />
+          <DockerInRunsRow client={client} />
         </SettingsSection>
       )}
     </>
@@ -343,31 +339,5 @@ function DockerInRunsRow({ client }: { client: Api }) {
         </details>
       )}
     </SettingRow>
-  )
-}
-
-function RetainedContainersRow() {
-  const ctx = useStateContext()
-  const caps = useCapability()
-  const activeWorkspace = useStore((s) => s.activeWorkspace)
-  const self = useSelf(activeWorkspace)
-  const workspaceName = useStore((s) => s.workspaces[s.activeWorkspace]?.name)
-  const openDialog = useStore((s) => s.openPaletteDialog)
-  if (!caps.hasMethod('run.release')) return null
-  const count = releaseFinishedPlan(workspaceRuns(activeWorkspace, ctx), caps, self).eligible.length
-  const where = workspaceName ? ` in ${workspaceName}` : ''
-  return (
-    <SettingRow
-      id="retained-containers"
-      label="Retained sandboxes"
-      help={count > 0
-        ? `${count} finished ${count === 1 ? 'session keeps its' : 'sessions keep their'} sandbox${where}. Removing sandboxes prevents reopening those sessions; it does not delete all session data, homes, repositories or history.`
-        : `No finished session keeps a sandbox${where}.`}
-      control={(
-        <Button size="sm" variant="secondary" disabled={count === 0} onClick={() => openDialog('release-finished')}>
-          Free retained sandboxes…
-        </Button>
-      )}
-    />
   )
 }

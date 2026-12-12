@@ -1,7 +1,7 @@
-// A closed session that kept nothing of its sandbox, and a workspace setup
-// script that fails or holds the start of the next sandbox. Docker runs the
-// setup script inside Start, so a held script keeps a start on its first
-// step for as long as a spec needs to look at it.
+// A session that answered, open or closed (an end keeps nothing of its
+// sandbox), and a workspace setup script that fails or holds the start of the
+// next sandbox. Docker runs the setup script inside Start, so a held script
+// keeps a start on its first step for as long as a spec needs to look at it.
 
 import { writeFileSync } from 'node:fs'
 import path from 'node:path'
@@ -10,21 +10,17 @@ import type { Page } from '@playwright/test'
 import { expect, type Aether, type Member } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
 
-/** Server flags that keep no closed session's sandbox. */
-export const noRetention = ['--run-container-ttl=-1s']
-
 /** What the failing setup script prints, which the session's start error never quotes. */
 export const setupRefusal = 'the package mirror did not answer'
 
 export interface Session {
   status: string
   finished_at: string | null
-  container_retained_until?: string
   sandbox?: { state: string; step?: string; error?: string; ended_before?: string }
 }
 
-/** An Enhanced Claude Code session, open in `page`, that answered `demo` and was then closed. */
-export async function closedSession(page: Page, aether: Aether) {
+/** An Enhanced Claude Code session, open in `page`, that answered `demo`. */
+export async function answeredSession(page: Page, aether: Aether) {
   const member = await aether.member('alice')
   await seedWorkspace(member, aether.server, await aether.seedRepo('project'))
   const id = await memberID(member)
@@ -36,12 +32,18 @@ export async function closedSession(page: Page, aether: Aether) {
 
   await page.goto(`${member.url}&run=${run.id}`)
   await expect(page.getByRole('log', { name: 'Chat' }).getByText('The totals now round to cents before they are returned.')).toBeVisible({ timeout: 120_000 })
-  await member.api.rpc('run.close', { run_id: run.id, outcome: 'abandoned' })
+  return { member, runID: run.id, workspace, home: aether.server.memberHome(id), read }
+}
+
+/** The answered session, closed through the API. */
+export async function closedSession(page: Page, aether: Aether) {
+  const session = await answeredSession(page, aether)
+  await session.member.api.rpc('run.close', { run_id: session.runID, outcome: 'abandoned' })
   await expect.poll(async () => {
-    const closed = await read()
+    const closed = await session.read()
     return [closed.status, closed.sandbox?.state]
   }).toEqual(['abandoned', 'none'])
-  return { member, runID: run.id, workspace, home: aether.server.memberHome(id), read }
+  return session
 }
 
 const setup = (member: Member, workspace: string, script: string) =>

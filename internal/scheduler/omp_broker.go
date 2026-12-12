@@ -156,7 +156,7 @@ func (s *Scheduler) prepareOMPBroker(ctx context.Context, member domain.MemberID
 	s.mu.Lock()
 	var withVM []domain.RunID
 	for id, entry := range s.runs {
-		if entry.containerID != "" && !entry.retained {
+		if entry.containerID != "" {
 			withVM = append(withVM, id)
 		}
 	}

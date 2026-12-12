@@ -440,8 +440,8 @@ was actually observed at capture time; absent fields mean **unknown**, not a
 clean checkout or the packet's later retained revision.
 
 These captures remain transient session-owned files until explicit deletion or
-cleanup of that session's coordination mount. A retained Standard session
-keeps its mount and captures until expiry or deletion. The live browser's
+cleanup of that session's coordination mount, which goes once the
+session's end has removed its sandbox. The live browser's
 frame stream is not automatically archived. Browser diagnostics are bounded
 observations, not a full traffic recording: the companion retains up to 100
 console warning/error entries and 100 failed/error-response request entries
@@ -1346,12 +1346,12 @@ A Claude Code login added with `cfd agent login claude --as <name>`
 | `identity.json` | The kind, plan, email and organisation Claude Code recorded at sign-in, as the sign-in's container left them: Cloudfield drops a field over 256 bytes or with a control character, and checks nothing else |
 
 Signing a login in again moves its old `anthropic/` beside it, into
-`<login-id>.replaced/`, until no session or kept container is on the login
+`<login-id>.replaced/`, until no session is on the login
 ([security.md](security.md#several-logins)). On a server that runs sessions
 as VMs (`session-runtime vm`), it moves the new sign-in, with these files,
 to `<login-id>.gen-<sign-in-id>/` beside the login, and `<login-id>.current`
 holds the sign-in id that names it; the old directory stays until no session
-or kept VM is on the login.
+is on the login.
 
 While the sign-in runs, its scratch copy of Claude Code's configuration is
 kept there and the server records its terminal in a transcript; both are

@@ -27,8 +27,6 @@ export type RunRecord = Omit<Run, 'status_changed_at' | 'subsessions'> & {
   stateChangedAt: string
   /** The snapshot had no `status_changed_at`, so this is the run's finish, start or creation. */
   stateChangedAtEstimated: boolean
-  /** A pending kill's prediction wrote `stateChangedAt`, so the server's event replaces it. */
-  stateChangedAtPredicted?: boolean
   /** Client-side only: what the agent did last, from `run.agent` events. */
   toolActivity?: ToolActivity
   /** Client-side only: the `status_seq` held when a `run.account` event last set the account fields. */
@@ -472,7 +470,6 @@ export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
       if (!current || status_seq <= current.status_seq) return {}
       // The server moves `status_changed_at` on the same changes and no others.
       const changed = to !== current.status || (to === 'needs-attention' && reason !== current.reason)
-      const timed = changed || current.stateChangedAtPredicted
       const next: RunRecord = {
         ...current,
         status: to,
@@ -483,30 +480,22 @@ export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
         stalled,
         wait,
         status_seq,
-        stateChangedAt: timed ? time : current.stateChangedAt,
-        stateChangedAtEstimated: !timed && current.stateChangedAtEstimated,
+        stateChangedAt: changed ? time : current.stateChangedAt,
+        stateChangedAtEstimated: !changed && current.stateChangedAtEstimated,
         outcome_unseen,
         finish_unopened,
         review,
         review_changed_at: review_changed_at ?? (review === (current.review ?? '') ? current.review_changed_at : time),
       }
-      delete next.stateChangedAtPredicted
       if (to !== current.status) delete next.toolActivity
       if (to === 'running' && (!next.started_at || isTerminal(current.status))) next.started_at = time
       if (isTerminal(to)) {
         next.finished_at = time
         next.pending_inputs = []
-        // The server publishes no run.sleep that clears them for a session that ends.
+        // No run.sleep clears these for a session that ends, but the one its end publishes once the sandbox is gone.
         delete next.conversation_error
-        delete next.sandbox
-      }
-      if (!isTerminal(to)) {
-        next.finished_at = null
-        delete next.container_retained_until
-        delete next.cleanup_pending
-        delete next.cleanup_error
-        delete next.publish_refusals
-      }
+        if (next.sandbox?.state !== 'ending') delete next.sandbox
+      } else next.finished_at = null
       return { runs: { ...s.runs, [runID]: next } }
     }),
   applyRunReview: (runID, { review, review_changed_at, status_seq }, time) =>

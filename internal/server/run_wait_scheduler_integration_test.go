@@ -42,7 +42,7 @@ func TestIntegrationTheSchedulerJudgesWaitsByTheirConditions(t *testing.T) {
 	t.Cleanup(func() { _ = os.RemoveAll(dataDir) })
 	srv, err := New(ctx, Config{
 		DataDir: dataDir, Addr: "127.0.0.1:0", Runtime: newE2ERuntime(),
-		RunContainerTTL: -time.Second, StallThreshold: stall, PollInterval: 50 * time.Millisecond,
+		StallThreshold: stall, PollInterval: 50 * time.Millisecond,
 	})
 	if err != nil {
 		t.Fatalf("server.New: %v", err)

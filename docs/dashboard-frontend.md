@@ -1942,10 +1942,6 @@ Removal also repairs the selection and open route before any refresh awaits.
   `account_member_id` and `requested_account_member_id` with the payload's, so
   the header names the new account at once. `run.children` re-reads its session,
   which carries the session's own subsession setting and `detached`.
-  `run.retention` also fetches an unknown session, then replaces only its runtime
-  deadline and cleanup metadata. It does not re-fetch known sessions or change
-  `finished_at`, `stateChangedAt`, the business status, `outcome_unseen` or
-  `finish_unopened`.
   A `server.update` event lands in the `server` slice, which feeds the update
   prompts.
 - **`run.agent` events set a session's `toolActivity`** (`{verb, target, at}` on
@@ -2203,24 +2199,23 @@ dashboard has not read, or of the archived ones while they are shown.
 **Archived (n)** swaps Finished for archived sessions in
 scope (the owner filter applies); **Back to Finished** returns. Archived sessions have no
 automatic deletion countdown. **More finished-session actions** (`…`, in the Finished
-heading, only when it has an item) holds **Archive finished sessions…** and, for
-admins, **Free retained sandboxes…**. Both open the
-store-hosted confirmations (`src/components/palette/clear-done-dialog.tsx`,
+heading, only when it has an item) holds **Archive finished sessions…**. It
+opens the store-hosted confirmation (`src/components/palette/clear-done-dialog.tsx`,
 drawn by `src/routes/board/clear-done-dialog.tsx`) over a plan snapshotted
-when they open: `clearDonePlan()` and `releaseFinishedPlan()` in
-`src/lib/commands.ts`, over the whole active workspace whoever owns the session.
+when it opens: `clearDonePlan()` in `src/lib/commands.ts`, over the whole
+active workspace whoever owns the session.
 The archive confirmation first reads every finished session of the
 workspace the store has not read, subsessions included, showing **Checking
-sessions…** meanwhile, so its count is of them all; every session that keeps
-a sandbox is already held.
-`runClearDone()` and `runReleaseFinished()` run at most six calls at once,
+sessions…** meanwhile, so its count is of them all; every session whose end
+is still under way is already held.
+`runClearDone()` runs at most six calls at once,
 continue past failures and report each session's real error; archive counts
 `CodeNotFound` as done. Archiving hides a session whose status is final or
 `completed` (`isTerminal`) from every group without deleting its history.
 Before the archive confirmation offers its count, it reads `run.close_check` for
 the plan's completed sessions, 50 at a time, and keeps back, with the server's
-reasons, each one that still has live subsessions, a pull request not merged,
-sessions waiting on it or pending cleanup; the server refuses those too, and a
+reasons, each one that still has live subsessions, a pull request not merged
+or sessions waiting on it; the server refuses those too, and a
 completed session whose result still awaits review, which the single Archive
 command does not offer.
 The same confirmation offers live sessions that are idle and done:
@@ -2251,7 +2246,6 @@ review, state, pause or pending requests); one deleted meanwhile is dropped
 without an error, and a skipped or
 failed close leaves it live and unarchived, and the toast names each session
 that failed with its error.
-Freeing removes a retained sandbox and keeps the session and its history.
 
 **Empty board.** With no sessions in scope the board names the first unmet
 requirement, with one sentence and one button:
@@ -2828,8 +2822,8 @@ while it needs attention. A snapshot can be older than the events already
 applied, so for a session still in that status it never moves the time
 backwards. A `run.status` event moves it to the event's time
 on those same changes and leaves it alone on a same-status rewrite, as the
-server does, so a retention relabel of a session that finished last week does not
-make it the newest Finished row. An older gateway, and a session whose status
+server does, so a cleanup note added to a session that finished last week
+does not make it the newest Finished row. An older gateway, and a session whose status
 last changed before the server recorded it, send no `status_changed_at`; the
 record then takes the session's finish, start or creation time and is marked
 `stateChangedAtEstimated`, and it sorts and shows its change time by that
@@ -2885,14 +2879,15 @@ change it, so the session stays in Finished: review.
 finished session is ended from its own page. It sits directly above the Chat
 composer, under the Asleep and files-changed rows, and at the foot of every
 other session view. A live session shows it only once its agent has reported
-success; an ended session shows its strip to a member who may archive it. It
-has three forms.
+success; an ended session shows its strip to a member who may archive it.
+While an open session is ending it steps aside: the header and the sandbox
+line show the end. It has three forms.
 
 *Awaiting review* (a live session in `state` `finished`, whatever its `review`,
 or a `completed` one whose `review` is `ready` or `later`). The box reads
 `run.close_check` when it shows, again whenever the session's `status_seq`
 changes, when a `run.pr` event arrives for it, when one of its direct
-subsessions ends or its cleanup state changes, and when the tab returns to the foreground.
+subsessions ends, and when the tab returns to the foreground.
 It is one row: "Finished · *fact*" behind an up arrow whose details open
 above the row, then its
 buttons, which wrap to a second line on a narrow screen, lined up with
@@ -2913,7 +2908,6 @@ colour (`text-state-needs-you`):
 | `messages` | 3 unread or recent messages from other sessions |
 | `awaited` | other sessions wait on it, uncounted: the check leaves out sessions the viewer cannot reach |
 | `subsessions` | 2 unfinished subsessions |
-| `cleanup_pending` | the server's detail |
 | `protected` | protected |
 
 With none of these it reads "no unmerged commits"; without a base branch,
@@ -2925,10 +2919,11 @@ the server's error and **Check again** on a red line under the row.
 The arrow opens a panel, at most 40% of the viewport or 20rem tall: every
 warning of the check as `CloseWarningLines` writes it, the line that
 describes the lead button ("Mark complete commits any uncommitted files to
-*branch* and closes the session. The branch stays; Resume reopens the
-session.", or "The branch stays." for a viewer who cannot resume it), for a session saved to disk "Asleep: closing
-tries to wake it to commit its files; its processes end either way." on
-its own line, and the summary of the session's latest success report. The
+*branch*, closes the session and removes its sandbox with the files git
+ignores. The branch stays; Resume starts a new sandbox on it.", or "The
+branch stays." for a viewer who cannot resume it), for a session saved to
+disk "Asleep: closing starts its sandbox again, without the agent, to commit
+its files." on its own line, and the summary of the session's latest success report. The
 two lines about the close are the lead button's `aria-describedby` and its
 tooltip. The panel starts closed and is not remembered.
 
@@ -2938,14 +2933,11 @@ same close. The close is a merged one (`run.close` with outcome `merged`)
 when the check reports `merged_pull_request` and no pull request of the
 session is still open; the session's own `unmerged_work` is then no
 warning, a subsession's still is. Otherwise it is the `complete` command
-(`run.review {action: "complete"}`). A merged one made while the session's
-own `cleanup_pending` warning shows its `boot_error` sends that text as
-`acknowledged`. The row states the git facts, an open pull request and
+(`run.review {action: "complete"}`). The row states the git facts, an open pull request and
 unmerged commits, so a click over those alone closes at once. Over any
 other warning of the session's own the button reads **Close anyway…** and
 the click opens `CloseConfirmation`, which describes the close with the
-panel's line and lists them, a boot error worded as a merged close
-acknowledges it. Cancel or Escape returns focus to the lead button. A
+panel's line and lists them. Cancel or Escape returns focus to the lead button. A
 lead button with nothing to warn of carries a 1px accent border at 60%
 over `bg-accent-soft`, in accent text. On a `completed` session the button is always **Mark complete**, never opens
 the dialog, and the line reads "The session has already ended; Mark
@@ -2986,12 +2978,14 @@ reported to its parent and closes with it:" and a link to the parent.
 
 *Ended* (any ended session that is not awaiting review, for a member who may
 archive it). One strip: what it ended as and when ("Marked complete 2 minutes
-ago", "Failed 14 minutes ago · agent exited with status 1"), then **Archive**
+ago", "Failed 14 minutes ago · agent exited with status 1"), once the sandbox
+is gone and nothing is kept where its work is ("· Work is on *branch* at
+*sha8*.", `closedWork` in `src/lib/status.ts`), then **Archive**
 (the `archive` command). For a `completed` session the strip reads
 `run.close_check` with outcome `completed` first and keeps **Archive** disabled
 until it answers; when the server would refuse the archive (`archiveHolds` in
 `internal/sshd/close_check.go`: an open pull request, live subsessions,
-sessions waiting on it, pending cleanup) the strip adds " · archive blocked:"
+sessions waiting on it) the strip adds " · archive blocked:"
 and the phrases above ("Marked complete 2 minutes ago · archive blocked: PR
 #412 open"), with **Check again** in place of the button; its arrow opens
 "The server refuses to archive it while:" and those warnings, the pull
@@ -3024,7 +3018,8 @@ An interactive session still accepts messages and terminal input; the reason
 line says it remains open for follow-up. Its next working turn returns it
 to Working. Archive eligibility and input gates use the wire status, not
 the presentation state: a reported interactive outcome is not a closed session.
-Use **Close** to end that session and start its container retention grace.
+Use **Close** to end that session; its end removes the sandbox once its work
+is committed.
 
 **Unopened finish** marks a Finished or Failed session that no member has opened
 since it finished, with or without a report: an exit, a failure, an
@@ -3082,7 +3077,7 @@ for unknown sessions follow the existing fetch-first and ordered-cursor rules.
 and `run.list` is true while an agent-reported outcome is unopened by the
 owner; absent (an older gateway) means false. Every `run.status` event sets
 the flag to its payload's `outcome_unseen`, the row's flag after that event -
-a same-status re-label such as retention expiry included - so a later close or
+a same-status re-label such as a cleanup note included - so a later close or
 reopen clears it. A `run.outcome_seen` event, or the Session `run.seen` returns,
 clears it. `run.seen` is gated on `cap.hasMethod('run.seen')` and idempotent;
 only the owner's call clears this flag.
@@ -3140,17 +3135,14 @@ reason) and **Copy command** (`git switch <branch>`). Board verbs (`boardCommand
 all workspaces**, **Connect ChatGPT or Claude** (these three in the Navigate
 group), **Ask Cloudfield** (opens the assistant; offered when the server
 serves `assistant.status` and the member's **Use the Assistant** switch is on), **New session…**, **Launch from a template…**,
-**Archive finished sessions…**, **Free retained sandboxes…** and the three theme
+**Archive finished sessions…** and the three theme
 commands. Each verb is offered only when the server would allow it: the gates
 ask the same questions `internal/permissions` does. `useCommandRunner()`
 reports gateway success or its real refusal in both the session's More menu and
-the palette. Pause, resume, kill, close, delete, free, archive, restore,
+the palette. Pause, resume, delete, archive, restore,
 protect and unprotect follow [Actions](#actions): the command's `predict`
-names what the server's success certainly sets (`pausedRuns`; `status`
-`abandoned` with reason `killed`; the chosen `status` for close, which
-like kill clears `state`; the session's removal for delete; cleared
-`container_retained_until` and `cleanup_pending`; `archived_at`;
-`protected`), the runner shows them at
+names what the server's success certainly sets (`pausedRuns`; the
+session's removal for delete; `archived_at`; `protected`), the runner shows them at
 once, and the success toast waits for the answer. A refusal puts back each
 predicted field that still holds its predicted value; a field anything else
 wrote meanwhile stays. With no answer by the deadline, or a failure that
@@ -3207,7 +3199,7 @@ re-read counts as deleted, because a **Retry** can resend a delete that
 landed and another client can delete the session before its `run.deleted`
 event arrives. Over another verb's pending prediction, Delete and the Close
 dialog's choice do not predict: they wait for the server, as an
-unpredicted verb does. Archive, restore, protect and free do not overwrite
+unpredicted verb does. Archive, restore and protect do not overwrite
 the server's events with an RPC response.
 
 - **Forward a port…** opens `forward-dialog.tsx` over the local `forward.*`
@@ -3224,19 +3216,21 @@ the server's events with an RPC response.
   neither confirms, since archiving is reversible. The palette resolves its
   focused session from the session map by `route.params.runId` rather than the session
   list, so an archived session's own page still offers Restore.
-- **Free sandbox…** removes a finished session's retained sandbox and keeps
-  the session and its history; where the server has the `sandbox` feature,
-  Resume then builds a new sandbox. It needs
-  `run.release`, the kill permission and a retained-container reason
-  (`isRetainedRun`). A freed or expired session no longer offers it, and the
-  server checks the lifecycle again if the session changed after the menu opened.
+- **Discard kept checkout…** opens the Discard dialog
+  (`src/components/palette/discard-dialog.tsx`), "Discard this session's kept
+  checkout?". It reads the session again and lists each kept branch, with why
+  the server keeps its checkout and git's or the server's error, under "What
+  discarding deletes"; **Discard** is live only once that list is there. It
+  calls `run.discard`, and a refusal shows the server's error in the dialog
+  ([A kept checkout](failure-handling.md#a-kept-checkout)). It needs
+  `run.discard`, the `discard` feature in `server.info`, the kill permission
+  and a `publish_refusals` entry with `kept`.
 - **Resume session** on an ended session (`canResumeEnded` in
   `lib/commands.ts`) is offered to a viewer who may steer, for every ended
   Standard or Enhanced session, and calls `run.resume`
   ([Resuming an ended session](failure-handling.md#resuming-an-ended-session)).
-  A server without the `sandbox` feature in `server.info` reopens only a
-  session that kept its sandbox, so there it needs `container_retained_until`
-  and no pending cleanup, and calls `run.relaunch`. For a subsession whose
+  A server without the `sandbox` feature in `server.info` is offered none.
+  For a subsession whose
   parent has ended it is two commands: **Resume with its parent**, for a
   viewer who may steer the parent, resumes the parent and then the
   subsession, and **Resume on its own…** confirms first that the subsession
@@ -3247,7 +3241,7 @@ the server's events with an RPC response.
   while another verb's prediction is pending. On an open session,
   **Resume session** shows while it is paused or has no sandbox, where it
   is the retry of a start that failed. The status event drops `finished_at`
-  and `started_at` restarts; the next close sets a fresh deadline.
+  and `started_at` restarts.
 - **Hand off** and **Protect** need the session's owner or an admin. Before
   hydration the caller's own record has not arrived, and the mirror answers
   yes rather than making the shell's buttons appear a beat late. **Pull
@@ -3255,27 +3249,24 @@ the server's events with an RPC response.
   repository on this machine, so it answers to `hasLocal('pull')` alone. It
   does not refresh a workspace base or authorize a mirror source.
 
-A command with a `confirm` field - Kill, Delete and Free sandbox - opens
+A command with a `confirm` field - Kill and Delete - opens
 the session-naming confirmation (`run-command-confirmation.tsx`) from More or the
-palette, with Cancel initially focused. The Kill confirm of a Standard or
-Enhanced session, the Free sandbox confirm and the board's release
-confirmation say Resume starts a new sandbox on the session branch only on a
-server with the `sandbox` feature; otherwise they say the session cannot be
-reopened. **Close session…** opens its own dialog,
-which asks whether the work was merged or abandoned; a choice closes it and
-shows the outcome at once. The dialog reads `run.close_check` when it opens
+palette, with Cancel initially focused. The Kill confirm says the work is
+committed to the session branch, then the sandbox is removed with the files
+git ignores and the processes in it, and that Resume starts a new sandbox on
+that branch, or, on a server without the `sandbox` feature, that the session
+cannot be resumed. **Close session…** opens its own dialog,
+which asks whether the work was merged or abandoned; a choice sends the
+close and the dialog closes at once. No command predicts a close, a kill
+or Mark complete: the session keeps its status until the server sends a new
+one, and reads **Closing** while its end runs. The dialog reads `run.close_check` when it opens
 and lists the warnings with `CloseWarnings` (`src/components/close-warnings.tsx`),
 which orders them by risk (pull requests, read as one line of numbers when
 there are several, and unmerged work, then mail, waiting sessions,
-subsessions with their own warnings nested under each, cleanup,
+subsessions with their own warnings nested under each,
 protection). The buttons read **Close as abandoned** and **Close as
 merged**; with any warning abandoning is `danger` and merging `secondary`,
-without one merging is the primary. A choice made while the session's own
-`cleanup_pending` warning shows its `boot_error` (`closeAcknowledges`), never
-after a check that failed, sends `run.close` with that text as `acknowledged`
-and says closing does not capture the VM's work, which stays until a later
-try captures it or the session is deleted; that lets a session whose VM cannot boot close
-([failure-handling.md](failure-handling.md#close-a-session-whose-vm-cannot-boot)).
+without one merging is the primary.
 On a phone they stack in reading order, Cancel first. Cancel holds the focus with the ring drawn (`focusRingShown`), and closing the dialog returns focus to what had it when the dialog opened (`useReturnFocus`); the finish box hands over its lead button (`handOverFocus`), which loses focus while it is disabled for the second read. Closing as merged ignores
 `unmerged_work`. A command with `closes` (Mark complete from the
 actions menu or the palette, outcome `completed`; the finish box names the
@@ -4094,7 +4085,7 @@ maximizing docks nothing inside it.
 actions, presence and watch button sit in one of them: its
 focused tile, else its first in reading order. The others show the view
 menu, the panel switches and the state. Every tile draws the lines under the header (lineage,
-retention, connection and presence failures), so moving the focus changes no
+connection and presence failures), so moving the focus changes no
 pane's height; a screen reader is read the connection and presence lines from
 the tile that carries the controls alone. Every tile also keeps the room of
 **Show details** and **More**, hidden where it lacks the controls, so the
@@ -4222,16 +4213,21 @@ no longer counts toward its parent. The branch, which its row copies on a
 click ("Copy branch `<name>`"), the owner, the full task and
 the session record are in Details.
 
-An ended session with a branch Cloudfield has not published
-(`publish_refusals`) gets a **Branch not published** box per branch under
-the header (`components/unpublished-branches.tsx`). It names what happened:
+An ended session, or an open one with no sandbox or one ending, with a
+branch Cloudfield has not published (`publish_refusals`) gets a **Branch
+not published** box per branch under the header
+(`components/unpublished-branches.tsx`). It names what happened:
 a failed commit, a failed publish of a named commit, the bound's refusal with
 the command that raises it, a member who moved or deleted the branch, or a
 checkout the server keeps. Git's error of a failed one, and the server's
 for a kept checkout, is plain text in a wrapped monospace block. A box whose
 entry has `retry` has **Publish again** for whoever may close the session
-(`allowed('kill', …)`); one without says the entry's `retry_reason`
-instead. **Publish again** calls `run.republish`: while it runs every box's button is disabled
+(`allowed('kill', …)`), hidden while the session is ending; one without says
+the entry's `retry_reason` instead. When an entry is `kept`, the last box
+adds two visible buttons for the whole checkout: **Resume**, which starts a
+new sandbox with it, and **Discard…**, which opens the Discard dialog, for
+whoever may close the session on a server with the `discard` feature
+([A kept checkout](failure-handling.md#a-kept-checkout)). **Publish again** calls `run.republish`: while it runs every box's button is disabled
 and the pressed one reads **Publishing…**; its answer replaces the boxes, and
 a refusal shows under the pressed button as `Publish again failed: <error>`.
 A timeline note that a branch's outcome changed re-reads the session.
@@ -4270,8 +4266,9 @@ The actions, in order:
    the mode switch, **Open in editor…**, **Release control** for an owner
    alone in control ([Multiplayer controls](#multiplayer-controls)),
    **Captures…**, **Raw events…** and **Copy session ID**, then **Close
-   session…**, **Kill session** and **Delete session** after a separator. Kill, Delete
-   and **Free sandbox…** confirm first. Where the server offers
+   session…**, **Kill session** and **Delete session** after a separator, and
+   **Discard kept checkout…** where it applies. Kill and Delete confirm
+   first. Where the server offers
    `run.children.allow`, the owner of a live session also gets
    **Allow subsessions** (`run.children.allow` `on`), and the owner or an
    admin **Turn off subsessions** on a session that allowed them.
@@ -5460,15 +5457,19 @@ A session's `sandbox` block (`run.get`, `run.list`, patched from
 `sleep-callout.tsx` shows a start under way as one line with a spinner, the
 `step` and, after 10 seconds, the time since this page first saw the start,
 which a reload starts again; the session reads **Starting** with the step,
-and alone at the first step, `Starting sandbox`.
+and alone at the first step, `Starting sandbox`. A session whose end saves
+its work and removes its sandbox (`state` `ending`) reads **Closing** with
+the step, in the header, on board cards and rows, and as one line with a
+spinner, "Closing… *step*.", above Chat's message box and a Standard
+session's terminal; Details' Sandbox row reads "Closing"
+([How a session ends](failure-handling.md#how-a-session-ends)).
 A start that failed is the row **Sandbox did not start** with the server's
 error and **Retry**, which calls `run.resume`, reads **Retrying… Starting a
 new sandbox.** until the session's next sandbox record arrives and shows a refusal as **Retry failed** above
 the start error; the session header reads **Sandbox did not start** with
 the error, and a board card or row **Agent not running** with `Sandbox did
-not start: <error>`. **Close session** joins it when `ended_before` is set, and the
-**Wake failed** row of a kept sandbox a resume could not start, and calls
-`run.close`, which ends the session again as it had ended. A viewer who may
+not start: <error>`. **Close session** joins it when `ended_before` is set,
+and calls `run.close`, which ends the session again as it had ended. A viewer who may
 not steer sees the error and no buttons. An open session with no sandbox
 and no error reads **No sandbox since <time>** in the header, from
 `released_at`; above a Standard session's terminal, where no message box
@@ -5481,8 +5482,7 @@ sandbox.
 
 The message box of an ended session reads "This session has finished.
 Resume starts a new sandbox on its branch; running processes and installed
-packages do not come back.", or, while it keeps its sandbox, "This session
-has finished. Resume reopens it in its kept sandbox.", with a plain
+packages do not come back.", with a plain
 **Resume**, the same action as the header's. A viewer who cannot resume
 reads why: "Only its owner or an admin can resume it." on a protected
 session, "You can view it but not resume it." without the right to steer,
@@ -7326,8 +7326,8 @@ and applies again once there is room. Sections (`details.tsx`):
   Enhanced), since the result is unknown. Each
   call carries `was`, the session's own choice as last read (`ownChoice`); a
   refusal reads the session and the launch defaults again), Created, Changed, In control,
-  Watching, Sandbox ("Starting", "Running", "Stopped, kept for reopening"
-  or "Removed"; an open session with no sandbox reads "Starting" while its
+  Watching, Sandbox ("Starting", "Running", "Closing" while the session's
+  end runs, or "Removed"; an open session with no sandbox reads "Starting" while its
   new sandbox is built, "Did not start" after a failed start and "None"
   otherwise), Held back (the `lines` of `run.held` verbatim in plain
   text, one per line, with a warning icon in the needs-you colour by the
@@ -7696,10 +7696,13 @@ in **Needs you**.
   the payload's ids, and a delivery word only
   once the message is in the messages slice; the event alone does not say
   whether it was delivered.
-  `run.retention` has its own **Runtime retention** filter and describes the
-  exact grace deadline, pending cleanup, and safe cleanup diagnostic. It has
-  no business-state dot; cleared metadata is not another completed outcome
-  or proof that a reopened session's runtime was removed.
+  `run.sleep` rows that carry a `sandbox` block read it: "Closing: saving
+  work" while the session's end runs, "Sandbox removed" once it is done,
+  "Starting sandbox" with its step, or "Sandbox did not start" with the
+  error. `run.retention`, which servers before this release sent, keeps its
+  **Runtime retention** filter so older events still read: the grace
+  deadline, pending cleanup and its diagnostic. It has no business-state
+  dot.
 - **The feed is virtualized.** `virtua` mounts only the rows near the
   viewport of the view's scroller (`routes/activity/virtual-list.tsx`); each
   row carries `aria-setsize` and `aria-posinset`, so a screen reader still
@@ -9911,7 +9914,7 @@ while one of its entries is visible, so the nav and search never disagree.
 | You | Subsessions (`children`) | Subsessions (`child-runs`): the on/off switch, Limits (`child-limits`) |
 | You | Usage (`usage`) | Subscription usage (`subscription-usage`) |
 | This computer | This computer (`this-computer`) | Link (`link`); Syncing: Sync daemon (`sync-daemon`), Mirror session files (`mirror`); Danger zone (`danger-zone`) |
-| Server | Server (`server`) | Status: Version (`version`), Tailnet dashboard, Disk and performance (`disk`); Admin: Live sessions per member (`live-session-limit`), Docker inside sessions (`docker`), Retained sandboxes (`retained-containers`) |
+| Server | Server (`server`) | Status: Version (`version`), Tailnet dashboard, Disk and performance (`disk`); Admin: Live sessions per member (`live-session-limit`), Docker inside sessions (`docker`) |
 | Server | Machines (`machines`) | The server's machine (`machine`), titled This server (primary) once a host exists; one section per host; Last refusals, Last 24 hours and 14 days |
 | Server | Remote access (`remote-access`) | Edge (`edge`) |
 
@@ -10207,12 +10210,7 @@ Categories:
   the server; if the server then does not start, its help names
   `sudo journalctl -u aether-server`, whose log shows why and the command
   that turns the view back off; and
-  **Disk and performance**, a link to [Insights › System](#insights). For
-  admins, **Free retained sandboxes…** opens the same confirmation as the
-  board's Finished menu for the active workspace. On a server without the
-  `sandbox` feature it prevents reopening those sessions; it does not delete
-  all session data: checkouts, homes, repositories and
-  history retain their existing lifecycle.
+  **Disk and performance**, a link to [Insights › System](#insights).
 - **Machines**, when the server answers `server.capacity`
   (`machines.tsx`): one section per machine, today the one the server runs
   on, with figures in GiB as `cfd-server status` prints them.
@@ -10229,7 +10227,7 @@ Categories:
     at the launch line. A disk's line counts what is booked by the server's writes
     under way (`booked_bytes`), which the caption names apart from what is kept free, and the row says how much of what
     is kept free is the reserve and how much is for saving session VM memory (`save_band_bytes`). A disk with less free than what is
-    kept free plus a launch says how much to free and how: delete sessions, or an admin frees retained sandboxes in Settings › Server, the **Retained sandboxes** row. **Memory stall** shows the server's figure over 60
+    kept free plus a launch says how much to free and how: close or delete sessions you no longer need. **Memory stall** shows the server's figure over 60
     seconds against the limit that refuses launches and the host's over 10
     seconds against the limit that saves session VMs, or `Not measured`
     with the reason. Each carries a `Launch fits` or `Launch refused` badge;
@@ -11739,12 +11737,10 @@ Session component fixtures unmount before restoring timers or browser globals.
 Await the stream-disposal batch, then reset the root store to cancel its held
 notification frame and fallback timer.
 
-Session actions cover the retained-run contract: Close chooses merged or abandoned,
-while Resume session appears on every ended Standard or Enhanced session, and
-on an older server only on one that kept its sandbox. Free
-sandbox is also offered for finished retained subsessions; its
-confirmation and error path do not hide or delete history. Expired or
-unavailable sessions offer no Free sandbox. Sidebar tests cover group
+Session actions cover a session's end: Close chooses merged or abandoned,
+the Kill confirmation says the work is committed before the sandbox goes,
+and Resume session appears on every ended Standard or Enhanced session on a
+server with the `sandbox` feature. Sidebar tests cover group
 disclosure: every group starts expanded and closes when its header is pressed.
 They also cover an unopened finish: the row and a nested subsession keep the text
 colour and say so in their names until `finish_unopened` clears. They also

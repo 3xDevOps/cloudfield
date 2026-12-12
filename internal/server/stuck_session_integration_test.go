@@ -19,10 +19,12 @@ import (
 
 // TestIntegrationStuckSession holds one session's lifecycle lock with a
 // pause its runtime never answers, then has the session's parent cancel it
-// again and again, each call giving up. Another member must still launch,
-// the parent's socket must still answer, a cancel whose caller gave up must
-// name the session it waited for, and none of them may stop the session
-// once the pause lets go.
+// again and again, each call giving up. Another member must still launch
+// and the parent's socket must still answer. The first cancel records the
+// session's end at once, so the session shows it ending and a later cancel
+// is told so rather than wait for the lock. Once the pause lets go, that
+// end finishes though its caller gave up: the session ends as its parent
+// stopped it, and its sandbox goes.
 func TestIntegrationStuckSession(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -83,9 +85,7 @@ func TestIntegrationStuckSession(t *testing.T) {
 		agents.Go(func() {
 			callCtx, stop := context.WithTimeout(ctx, gaveUp)
 			defer stop()
-			if err := coordtransport.Call(callCtx, socketOf(parent.ID), protocol.MethodChildCancel, protocol.ChildRunParams{RunID: childID}, nil); err == nil {
-				t.Errorf("child.cancel of session %s succeeded while its pause held it", childID)
-			}
+			_ = coordtransport.Call(callCtx, socketOf(parent.ID), protocol.MethodChildCancel, protocol.ChildRunParams{RunID: childID}, nil)
 		})
 	}
 	agents.Wait()
@@ -113,6 +113,11 @@ func TestIntegrationStuckSession(t *testing.T) {
 		t.Errorf("the parent's coordination socket after its %d cancels gave up: %v", coordSlots, err)
 	}
 
+	if child := waitRun(t, ctrl, childID, func(protocol.Run) bool { return true }); child.Status != string(domain.RunRunning) ||
+		child.Sandbox == nil || child.Sandbox.State != protocol.SandboxEnding {
+		t.Errorf("session %s while its pause is stuck after the cancels = %s with sandbox %+v, want it running with its end recorded", childID, child.Status, child.Sandbox)
+	}
+
 	raw, err := json.Marshal(protocol.ChildRunParams{RunID: childID})
 	if err != nil {
 		t.Fatal(err)
@@ -127,14 +132,13 @@ func TestIntegrationStuckSession(t *testing.T) {
 	}()
 	select {
 	case err := <-cancelled:
-		if err == nil || !strings.Contains(err.Error(), childID) || !strings.Contains(err.Error(), context.DeadlineExceeded.Error()) {
-			t.Errorf("child.cancel after its caller gave up = %v, want an error naming session %s and the deadline", err, childID)
+		if err == nil || !strings.Contains(err.Error(), "the session is ending") {
+			t.Errorf("child.cancel while the end waits for the pause = %v, want it told at once that session %s is ending", err, childID)
 		}
 	case <-time.After(prompt):
 		t.Errorf("child.cancel was still waiting for session %s %v after its caller gave up", childID, prompt-gaveUp)
 	}
 
-	// No cancel that gave up may stop the session once its pause lets go.
 	unstick()
 	select {
 	case err := <-pauseDone:
@@ -144,18 +148,13 @@ func TestIntegrationStuckSession(t *testing.T) {
 	case <-time.After(prompt):
 		t.Fatal("run.pause did not return once the runtime answered")
 	}
-	// A cancel that still held its place stops the session only now, so
-	// watch it for as long as one cancel waited.
-	for watched := time.Now().Add(gaveUp); time.Now().Before(watched); time.Sleep(200 * time.Millisecond) {
-		if child := waitRun(t, ctrl, childID, func(protocol.Run) bool { return true }); child.Status != string(domain.RunRunning) || !child.Paused {
-			t.Errorf("session %s after the cancels that gave up = %s (paused %v), want it running and paused", childID, child.Status, child.Paused)
-			break
-		}
+	child := waitRun(t, ctrl, childID, func(r protocol.Run) bool {
+		return domain.RunStatus(r.Status).Terminal() && r.Sandbox != nil && r.Sandbox.State == protocol.SandboxNone
+	})
+	if child.Status != string(domain.RunCompleted) || !strings.Contains(child.Reason, parent.ID) {
+		t.Errorf("session %s after its end = %s (%q), want it completed as stopped by its parent %s", childID, child.Status, child.Reason, parent.ID)
 	}
-	if err := coordtransport.Call(ctx, socketOf(parent.ID), protocol.MethodChildCancel, protocol.ChildRunParams{RunID: childID}, nil); err != nil {
-		t.Errorf("child.cancel of session %s once it was free: %v", childID, err)
-	}
-	waitRun(t, ctrl, childID, func(r protocol.Run) bool { return domain.RunStatus(r.Status).Terminal() })
+	waitDestroyed(ctx, t, srv.srv, domain.RunID(childID))
 	assertNoAgentError(t, att)
 }
 

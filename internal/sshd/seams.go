@@ -176,10 +176,8 @@ type RunController interface {
 	// agent progress and connection state; ok is false for any other run.
 	Liveness(run domain.RunID) (domain.RunLiveness, bool)
 	// Owned lists the runs the scheduler holds runtime state for, finished
-	// ones included: Retention says what each still keeps.
+	// ones whose end has not removed their sandbox yet included.
 	Owned() ([]domain.RunID, error)
-	// Retention reads current runtime ownership without probing or mutating it.
-	Retention(run *domain.Run) (scheduler.RetentionInfo, error)
 	// PendingInputs returns an independent snapshot of unresolved requests;
 	// unknown or terminated run lifetimes return an empty list.
 	PendingInputs(run domain.RunID) []domain.RunInputRequest
@@ -229,10 +227,8 @@ type RunController interface {
 	SwitchSubscription(ctx context.Context, run domain.RunID, owner domain.MemberID, target domain.Account, admit func(func() error) error) error
 	Switching(run domain.RunID) domain.LaunchMode
 	CloseRun(ctx context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus) error
-	// CloseRunAnyway is CloseRun for a person shown bootError.
-	CloseRunAnyway(ctx context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus, bootError string) error
-	// ResumeSession reopens an ended run, in the sandbox it kept or with
-	// the build of a new one started, and answers with the open row.
+	// ResumeSession reopens an ended run with the build of a new sandbox
+	// started, and answers with the open row.
 	ResumeSession(ctx context.Context, run domain.RunID, actor domain.MemberID, opts scheduler.ResumeOptions) (*domain.Run, error)
 	// Sandbox is the run's sandbox; a run the scheduler holds no record of
 	// reports none, with no released time.
@@ -250,12 +246,17 @@ type RunController interface {
 	// per handoff operation however often it is retried. Called after the
 	// run row already names the new owner.
 	RecordHandoffOperation(ctx context.Context, run domain.RunID, from domain.MemberID, operationID string, at time.Time) error
-	// PublishRefusals says which branches of an ended session Cloudfield
-	// has not published.
+	// PublishRefusals says which branches of a session with no sandbox, or
+	// one ending, Cloudfield has not published.
 	PublishRefusals(ctx context.Context, run *domain.Run) []protocol.PublishRefusal
-	// RetryPublish publishes the unpublished branches of run, which has
-	// ended on this server, again now and answers those still unpublished.
+	// RetryPublish publishes the unpublished branches of run, which has no
+	// sandbox on this server, again now and answers those still
+	// unpublished.
 	RetryPublish(ctx context.Context, run *domain.Run) ([]protocol.PublishRefusal, error)
+	// DiscardKept deletes the checkouts Cloudfield keeps for run's
+	// unpublished branches, and the work only they hold, while run has no
+	// sandbox.
+	DiscardKept(ctx context.Context, run domain.RunID, actor domain.MemberID) error
 	// RefreshMemberCoAuthors rewrites the co-author list of every live run
 	// that credits member, after their git identity changed.
 	RefreshMemberCoAuthors(ctx context.Context, member domain.MemberID)
