@@ -6,7 +6,9 @@ import { useConnectionProblem } from '@/components/shell/connection'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { EmptyState } from '@/components/ui/empty-state'
+import { FailureCallout } from '@/components/ui/failure-callout'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ViewHeader } from '@/components/view-header'
 import { api, type Api } from '@/lib/api'
 import { useIsMobile } from '@/lib/breakpoints'
@@ -15,15 +17,18 @@ import { message } from '@/lib/format'
 import { prefersReducedMotion, useDelayed } from '@/lib/hooks'
 import { type Motion, play, playEntrance } from '@/lib/motion'
 import { allowed } from '@/lib/permissions'
-import type { MemoryAddResult, MemoryItem } from '@/lib/types'
+import type { MemoryAddResult, MemoryItem, MemoryKind } from '@/lib/types'
 import { agentDisplayNames, useAgentList } from '@/routes/agents/use-agents'
 import { Composer } from '@/routes/memory/add-note'
 import { BriefRegion, BriefToggle } from '@/routes/memory/brief'
 import { FooterBand, hintKey, Line, RowHint, UndoBar } from '@/routes/memory/footer'
+import { ContextPanel } from '@/routes/memory/context-panel'
 import { NoteList } from '@/routes/memory/list'
+import { MemoryHistory } from '@/routes/memory/history'
 import { capNotice, listed, tabCounts, type Filter } from '@/routes/memory/model'
 import { NoteDialog } from '@/routes/memory/note'
 import { NoteRow } from '@/routes/memory/row'
+import { Overview } from '@/routes/memory/overview'
 import { ShowBar } from '@/routes/memory/toolbar'
 import { useNotes } from '@/routes/memory/use-notes'
 import { useRemoval } from '@/routes/memory/use-removal'
@@ -48,6 +53,10 @@ const nearest = (row: Element, fallback: HTMLElement | null) =>
   (row.nextElementSibling ?? row.previousElementSibling)?.querySelector<HTMLElement>('[data-card-open]') ?? fallback
 
 export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
+  const navigate = useStore((s) => s.navigate)
+  const tab = useStore((s) => s.route.params.tab)
+  const view = tab === 'list' || tab === 'map' || tab === 'timeline' ? tab : 'overview'
+  const [initialKind, setInitialKind] = useState<MemoryKind>()
   const hydrated = useStore((s) => s.hydrated)
   const activeWorkspace = useStore((s) => s.activeWorkspace)
   const workspaces = useStore(useShallow((s) => Object.values(s.workspaces)))
@@ -69,7 +78,7 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
   const [briefOpen, setBriefOpen] = useState(false)
   const [lookID, setLookID] = useState<string | null>(null)
   const [notice, setNotice] = useState('')
-  const notes = useNotes(client, workspaceID, words, filter)
+  const notes = useNotes(client, workspaceID, view === 'list' ? words : '', view === 'list' ? filter : 'all')
   const removal = useRemoval(client, workspaceID, notes.refresh)
   const { load, refresh } = notes
 
@@ -100,6 +109,7 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
     setDraft(null)
     setOpen(null)
     setLookID(null)
+    setInitialKind(undefined)
   }, [workspaceID])
 
   useEffect(() => {
@@ -195,6 +205,18 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
   const replace = useCallback((item: MemoryItem) => {
     if (!keepDraft()) setDraft({ replaces: item, reopen: false })
   }, [keepDraft])
+  const row = (item: MemoryItem) => (
+    <NoteRow
+      item={item}
+      agents={agentNames}
+      canWrite={canWrite}
+      onOpen={openNote}
+      onLook={lookAt}
+      onPin={togglePin}
+      onReplace={replace}
+      onRemove={remove}
+    />
+  )
 
   // Where focus goes once the detail closes: undefined restores the row that opened it, null leaves it in place.
   const afterDialog = useRef<HTMLElement | null | undefined>(undefined)
@@ -237,6 +259,7 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
   const footer = (() => {
     if (removal.pending) return { key: `undo\n${removal.pending.id}`, node: <UndoBar item={removal.pending} onUndo={undo} /> }
     if (notice) return { key: `notice\n${notice}`, node: <Line>{notice}</Line> }
+    if (view !== 'list') return { key: '', node: null }
     if (look) return { key: `look\n${hintKey(look)}`, node: <RowHint item={look} /> }
     if (load.kind !== 'ready' || items.length === 0) return { key: '', node: null }
     const text = capNotice(load, load.words)
@@ -247,7 +270,14 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
   })()
 
   const ready = Boolean(workspaceID) && load.kind !== 'unsupported' && !notes.waiting
+  const knowledge = Boolean(workspaces.find((w) => w.id === workspaceID)?.knowledge)
   useHeaderPrimary(ready && canWrite)
+  const addButton = canWrite && !draft && (
+    <Button ref={addRef} onClick={() => setDraft({ reopen: false })}>
+      <Plus aria-hidden />
+      <span className={view === 'list' ? undefined : 'max-sm:sr-only'}>Add note</span>
+    </Button>
+  )
   const controls = workspaceID && (
     <>
       {workspaces.length > 1 && (
@@ -274,7 +304,7 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
     <div className="flex h-full min-w-0 flex-col">
       <ViewHeader title="Memory" actions={(!mobile && controls) || undefined} />
       <div className="flex min-h-0 flex-1 flex-col pb-[var(--keyboard-inset,0px)] sm:px-6 sm:py-4">
-        <div className="mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col overflow-hidden bg-canvas sm:rounded-panel sm:border sm:border-seam">
+        <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col overflow-hidden bg-canvas sm:rounded-panel sm:border sm:border-seam">
           {mobile && controls && (
             <div role="toolbar" aria-label="Memory actions" className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 border-b border-seam px-3 py-1">{controls}</div>
           )}
@@ -286,8 +316,20 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
             <Callout tone="neutral" role="status" className="m-4">This server does not keep team memory. Update the server to use it.</Callout>
           )}
           {ready && (
-            <>
-              <BriefRegion brief={notes.brief} open={briefOpen} onRetry={() => void notes.readBrief()} />
+            <Tabs value={view} className="@container/explorer flex min-h-0 flex-1 flex-col" onValueChange={(value) => {
+              setInitialKind(undefined)
+              navigate('memory', value === 'overview' ? {} : { tab: value })
+            }}>
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 border-b border-seam px-3 sm:px-4 sm:pt-1">
+                <TabsList aria-label="Memory view" className="h-10">
+                  <TabsTrigger value="overview">Overview</TabsTrigger>
+                  <TabsTrigger value="map">Map</TabsTrigger>
+                  <TabsTrigger value="timeline">Timeline</TabsTrigger>
+                  <TabsTrigger value="list">List</TabsTrigger>
+                </TabsList>
+                {view !== 'list' && addButton}
+              </div>
+              <BriefRegion brief={notes.brief} knowledge={knowledge} open={briefOpen} onRetry={() => void notes.readBrief()} />
               {canWrite && draft ? (
                 <Composer
                   key={draft.replaces?.id ?? 'new'}
@@ -300,7 +342,7 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
                   noteRef={noteRef}
                   onChange={setEdited}
                 />
-              ) : (
+              ) : view === 'list' && (
                 <ShowBar
                   filter={filter}
                   onFilter={setFilter}
@@ -310,40 +352,48 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
                   onClear={clearSearch}
                   searchRef={searchRef}
                 >
-                  {canWrite && (
-                    <Button ref={addRef} onClick={() => setDraft({ reopen: false })}>
-                      <Plus aria-hidden />
-                      Add note
-                    </Button>
-                  )}
+                  {addButton}
                 </ShowBar>
               )}
-              <NoteList
-                load={load}
-                items={items}
-                stale={stale}
-                skeleton={skeleton}
-                listRef={listRef}
-                onRetry={() => void notes.readList()}
-                onReset={() => {
-                  setFilter('all')
-                  clearSearch()
-                }}
-                row={(item) => (
-                  <NoteRow
-                    item={item}
-                    agents={agentNames}
-                    canWrite={canWrite}
-                    onOpen={openNote}
-                    onLook={lookAt}
-                    onPin={togglePin}
-                    onReplace={replace}
-                    onRemove={remove}
+              <TabsContent key={view} value={view} className="flex min-w-0 flex-1 flex-col">
+                {view === 'list' ? (
+                  <NoteList
+                    load={load}
+                    items={items}
+                    stale={stale}
+                    skeleton={skeleton}
+                    listRef={listRef}
+                    onRetry={() => void notes.readList()}
+                    onReset={() => {
+                      setFilter('all')
+                      clearSearch()
+                    }}
+                    row={row}
                   />
+                ) : (
+                  <div ref={listRef} key={workspaceID} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-4 sm:px-4">
+                    {load.kind === 'failed' ? <FailureCallout error={load.message} onRetry={() => void notes.readList()} />
+                      : view === 'overview' ? (
+                        <div className="pt-4">
+                          {load.kind === 'ready' && load.filter === 'all' && !load.words ? (
+                            <Overview items={items} row={row} onMap={(kind) => {
+                              setInitialKind(kind)
+                              navigate('memory', { tab: 'map' })
+                            }} onList={() => navigate('memory', { tab: 'list' })}>
+                              <ContextPanel brief={notes.brief} knowledge={knowledge}
+                                onOpen={setOpen} onPreview={() => setBriefOpen(true)} onRetry={() => void notes.readBrief()} />
+                            </Overview>
+                          ) : <p role="status" className="text-muted">Reading notes…</p>}
+                        </div>
+                      ) : notes.all && (
+                        <MemoryHistory client={client} workspaceID={workspaceID} revision={notes.all} hidden={removal.hidden}
+                          view={view} initialKind={initialKind} onOpen={openNote} />
+                      )}
+                  </div>
                 )}
-              />
+              </TabsContent>
               <FooterBand swapKey={footer.key}>{footer.node}</FooterBand>
-            </>
+            </Tabs>
           )}
         </div>
       </div>

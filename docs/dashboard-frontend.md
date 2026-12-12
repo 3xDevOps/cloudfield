@@ -7903,9 +7903,31 @@ The header holds **Workspace** (shown with more than one, opening on
 and **Brief**. The brief opens above the notes and shows exactly what
 `memory.brief` returns for the viewing member. Its size against the 3072-byte
 cap appears on the button, or inside the preview on narrow screens. On a
-phone the controls wrap above the notes. The panel is at most 896px wide,
+phone the controls wrap above the notes. The panel is at most 1152px wide,
 bordered from 640px and full-bleed below that.
 
+**Overview** opens first. Its atlas groups the pins and recent notes from
+the unfiltered list by kind. **Recently learned** shows the six newest of
+those notes. **Next session** shows the size in bytes of the viewing member's
+brief and the workspace pins, member pins and recent sessions that fit.
+With the knowledge switch on, **Team brief** shows that same preview but
+sessions get the [context pack](knowledge.md#the-context-pack) instead.
+
+**Map** (`&id=map`) and **Timeline** (`&id=timeline`) read the workspace's
+visible notes, including replacements, in pages of 100. An older server that
+returns 100 without a cursor gets a notice that the history may be incomplete.
+
+- On **Map**, open a kind or a cited file, then a note. **Connections** shows
+  one reason per neighbour: a direct replacement, the same session or pull
+  request, or an exact file path. **Search map** matches a substring of
+  the title, body, paths, PR URL or session ID, ignoring case. Open a match
+  to see its neighbours even outside the search. Use **Open note** for
+  the text, provenance and pin controls.
+- **Timeline** groups notes by local date, newest first, with links to
+  earlier or later versions. **Decisions** filters the timeline. Use
+  the slider to jump between dates or parts of a busy date.
+
+**List** (`&id=list`) keeps the server's ranked search and filters.
 **Search notes** and **Add note** sit above the filters. Search sends the
 words to `memory.search` 250 ms after typing stops. Switching filters keeps
 the words. Escape in the field or **Clear search** clears just the words.
@@ -7958,7 +7980,7 @@ if the composer is open, the draft.
   When a read returns 100 notes it says what the list holds instead: every
   pinned note, or the 100 newest pinned notes or best pinned matches, then
   the 100 newest notes or best matches. Each member's own pins have their own
-  budget, so a workspace can hold more than 100 pins; there is no paging, and
+  budget, so a workspace can hold more than 100 pins; List does not page, and
   an older pin is found by searching. With nothing to say, such as on an
   empty list, the line folds away.
 

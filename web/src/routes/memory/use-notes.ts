@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, type Api } from '@/lib/api'
 import { message } from '@/lib/format'
-import type { MemoryItem } from '@/lib/types'
+import type { MemoryBriefResult, MemoryItem } from '@/lib/types'
 import { listLimit, reads, type Filter, type Listing } from '@/routes/memory/model'
 import { useStore } from '@/store'
 
@@ -15,7 +15,7 @@ export type Load =
   | { kind: 'failed'; message: string }
   | { kind: 'unsupported' }
 
-export type Brief = { kind: 'loading' } | { kind: 'ready'; text: string } | { kind: 'failed'; message: string }
+export type Brief = { kind: 'loading' } | ({ kind: 'ready' } & MemoryBriefResult) | { kind: 'failed'; message: string }
 
 async function readPair(client: Api, workspaceID: string, words: string, filter: Filter): Promise<Listing> {
   const params = reads(workspaceID, words, filter)
@@ -74,7 +74,7 @@ export function useNotes(client: Api, workspaceID: string, words: string, filter
     const id = ++requests.current.brief
     try {
       const result = await client.memoryBrief(workspaceID)
-      if (id === requests.current.brief) setBrief({ kind: 'ready', text: result.text })
+      if (id === requests.current.brief) setBrief({ kind: 'ready', ...result })
     } catch (error) {
       if (id === requests.current.brief) setBrief({ kind: 'failed', message: message(error) })
     }

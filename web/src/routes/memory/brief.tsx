@@ -30,13 +30,13 @@ export function BriefToggle({ brief, open, onToggle }: { brief: Brief; open: boo
 }
 
 /** What a run launched in this workspace now gets at start, byte for byte. */
-export function BriefRegion({ brief, open, onRetry }: { brief: Brief; open: boolean; onRetry: () => void }) {
+export function BriefRegion({ brief, knowledge, open, onRetry }: { brief: Brief; knowledge?: boolean; open: boolean; onRetry: () => void }) {
   return (
     <Collapsible open={open}>
       <CollapsibleContent>
         <section id={regionID} aria-label="Brief" className="flex max-h-[min(40dvh,16rem)] min-w-0 flex-col gap-2 overflow-y-auto border-b border-seam px-4 py-3">
           <p className="text-ui-sm text-muted">
-            What your next session receives at launch.
+            {knowledge ? 'Team brief. Sessions receive knowledge context instead.' : 'What your next session receives at launch.'}
             {brief.kind === 'ready' && <span className="ml-1 tabular-nums sm:hidden">{byteLength(brief.text).toLocaleString()} / {briefMaxBytes.toLocaleString()} B</span>}
           </p>
           {brief.kind === 'loading' && <p className="text-ui text-muted">Reading the brief…</p>}

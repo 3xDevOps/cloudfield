@@ -24,6 +24,17 @@ import (
 // is empty when there is nothing to say. reader is who reads it: it holds
 // only the sessions both member and reader reach.
 func (s *Service) Brief(ctx context.Context, workspace domain.WorkspaceID, member, reader domain.MemberID, self domain.RunID) (string, error) {
+	return s.buildBrief(ctx, workspace, member, reader, self, nil)
+}
+
+// DescribeBrief returns the member's brief and the parts that survived its byte limit.
+func (s *Service) DescribeBrief(ctx context.Context, workspace domain.WorkspaceID, member, reader domain.MemberID) (protocol.MemoryBriefResult, error) {
+	var parts protocol.MemoryBriefContext
+	text, err := s.buildBrief(ctx, workspace, member, reader, "", &parts)
+	return protocol.MemoryBriefResult{Text: text, Context: &parts}, err
+}
+
+func (s *Service) buildBrief(ctx context.Context, workspace domain.WorkspaceID, member, reader domain.MemberID, self domain.RunID, parts *protocol.MemoryBriefContext) (string, error) {
 	const method = protocol.MethodMemoryBrief
 	ws, err := s.cfg.Store.GetWorkspace(ctx, workspace)
 	if err != nil {
@@ -67,6 +78,14 @@ func (s *Service) Brief(ctx context.Context, workspace domain.WorkspaceID, membe
 		}
 		b.pins = b.pins[:len(b.pins)-1]
 		b.hidden++
+	}
+	if parts != nil {
+		for _, m := range in.Pinned[:len(b.pins)] {
+			parts.Pins = append(parts.Pins, protocol.MemoryBriefPin{ID: m.ID, Title: inline(m.Title, 0), Scope: string(m.Scope)})
+		}
+		for _, line := range b.runs {
+			parts.Recent = append(parts.Recent, strings.TrimPrefix(line, "- "))
+		}
 	}
 	return b.String(), nil
 }
