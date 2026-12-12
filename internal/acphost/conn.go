@@ -752,14 +752,12 @@ func (c *Conn) permission(ctx context.Context, params json.RawMessage, rpcID str
 		ToolCallID string `json:"toolCallId"`
 		Title      string `json:"title"`
 		Kind       string `json:"kind"`
-		RawInput   any    `json:"rawInput"`
+		Name       string `json:"name"`
 	}
 	err = json.Unmarshal(p.ToolCall, &tc)
-	input, _ := tc.RawInput.(map[string]any)
-	// Pi sends extension questions as tool permissions of kind "other".
-	// Leave the kind off the request card so it cannot offer Always allow.
-	if err != nil || strings.TrimSpace(tc.ToolCallID) == "" || strings.HasPrefix(tc.ToolCallID, "pi-ui-") ||
-		input["method"] == "confirm" || input["method"] == "select" {
+	// Pi extension questions and Claude's EnterPlanMode both arrive as
+	// "other". Tool arguments alone cannot identify a question.
+	if err != nil || strings.TrimSpace(tc.ToolCallID) == "" || strings.HasPrefix(tc.ToolCallID, "pi-ui-") || tc.Name == "EnterPlanMode" {
 		tc.Kind = ""
 	}
 	if u := toolCallUpdateFrom(p.ToolCall); u != nil {

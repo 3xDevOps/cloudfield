@@ -165,13 +165,15 @@ func TestAutoAllowOnlyOneUnambiguousToolChoice(t *testing.T) {
 	}{
 		{"tool", "execute", "t", "", usual, allowed},
 		{"ordinary other", "other", "t", "", usual, allowed},
+		{"EnterPlanMode", "other", "toolu_1", "", []any{allow, reject}, rejected},
 		{"plan", "switch_mode", "t", "", usual, rejected},
 		{"missing kind", "", "t", "", usual, rejected},
 		{"unknown kind", "unknown", "t", "", usual, rejected},
 		{"missing tool id", "edit", "", "", usual, rejected},
 		{"extension id", "other", "pi-ui-2", "", usual, rejected},
-		{"confirm", "other", "t", "confirm", usual, rejected},
-		{"select", "other", "t", "select", usual, rejected},
+		{"Pi confirm", "other", "pi-ui-3", "confirm", usual, rejected},
+		{"MCP confirm", "other", "t", "confirm", usual, allowed},
+		{"MCP select", "other", "t", "select", usual, allowed},
 		{"Pi choices", "other", "pi-ui-1", "select", []any{allow, option("second", "allow_once")}, cancelled},
 		{"two allows", "edit", "t", "", []any{allow, option("second", "allow_once"), reject}, rejected},
 		{"empty id", "edit", "t", "", []any{option("", "allow_once"), reject}, rejected},
@@ -186,7 +188,7 @@ func TestAutoAllowOnlyOneUnambiguousToolChoice(t *testing.T) {
 			m := newMockAgent(t, loadFixture(t, "claude"))
 			startMock(t, m, Config{AutoAllow: true})
 			params := m.permissionRequest()
-			params["toolCall"] = map[string]any{"toolCallId": tc.id, "kind": tc.kind, "rawInput": map[string]string{"method": tc.method}}
+			params["toolCall"] = map[string]any{"toolCallId": tc.id, "name": tc.name, "kind": tc.kind, "rawInput": map[string]string{"method": tc.method}}
 			params["options"] = tc.options
 			got := make(chan string, 1)
 			request := func(m *mockAgent) {
