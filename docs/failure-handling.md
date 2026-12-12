@@ -2788,13 +2788,23 @@ capture that fails, keeps them all:
 - **Work a commit cannot carry** that no branch or tag of the workspace
   holds: a stash, a local branch other than the session's, a linked worktree
   at another commit or with uncommitted files, a merge, rebase,
-  cherry-pick or revert in progress, and a repository inside the checkout at
-  a path its index records as a gitlink: a submodule someone checked out, or
-  a repository cloned or created there. A commit records such a repository
-  as a commit id only, without its commits or uncommitted files, so the
-  reason reads `nested repository "<path>", of which the branch records only
-  a commit id, not its commits or uncommitted files`; a submodule never
-  checked out keeps nothing. The check writes what it found to
+  cherry-pick or revert in progress, and what a repository inside the
+  checkout at a path its index records as a gitlink holds, such as a
+  submodule or a repository cloned or created there: a commit records it as
+  a commit id only. It holds commits when its HEAD or a local branch is at a
+  commit that is neither the one the session's fork point records at that
+  path nor the tip of one of its remote-tracking refs, whoever wrote that
+  ref, and the reason reads `nested repository "<path>" holds commits that
+  are not on its remote: push them from a resumed session, or Discard the
+  checkout`. It holds changes when it has a stash, an operation in progress,
+  or an index or files, untracked ones that are not ignored included, that
+  differ from its HEAD, and the reason reads `nested repository "<path>"
+  holds uncommitted changes: commit and push them from a resumed session, or
+  Discard the checkout`. A repository inside one that holds neither is
+  checked the same way. A submodule never checked out, or checked out at the
+  recorded commit and left as it was, keeps nothing; one the check cannot
+  read, such as one whose git folder lies outside the checkout, keeps the
+  checkout as a check that could not run. The check writes what it found to
   `checkouts/<run-id>.diffsnap/uncarried`, at most 20 items, and the reason
   reads `it holds work a commit cannot carry:` with each, such as `a stash
   ("stash@{0}") at <commit>, which no branch or tag of the workspace holds`.

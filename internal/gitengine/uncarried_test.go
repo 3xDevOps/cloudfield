@@ -33,8 +33,51 @@ func TestACheckoutIsDeletedOnlyWhenRuleFivePasses(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// upstream makes a repository of two commits, packed as a fetch packs
+	// them, and, when inner is set, a third that adds inner as submodule
+	// inner at the first of its commits.
+	upstream := func(t *testing.T, inner string) string {
+		t.Helper()
+		dir := t.TempDir()
+		runCheckoutGit(t, dir, "init", "-q")
+		for _, content := range []string{"one\n", "two\n"} {
+			write(t, dir, "a.txt", content)
+			runCheckoutGit(t, dir, "add", "a.txt")
+			runCheckoutGit(t, dir, append(agent, "commit", "-q", "-m", content)...)
+		}
+		if inner != "" {
+			runCheckoutGit(t, dir, append(agent, "-c", "protocol.file.allow=always", "submodule", "add", "-q", inner, "inner")...)
+			runCheckoutGit(t, filepath.Join(dir, "inner"), "checkout", "-q", "HEAD~1")
+			runCheckoutGit(t, dir, "add", "inner")
+			runCheckoutGit(t, dir, append(agent, "commit", "-q", "-m", "add inner")...)
+		}
+		runCheckoutGit(t, dir, "repack", "-adq")
+		return dir
+	}
+	// onMain puts on the workspace's main the repository up as submodule
+	// lib, at its commit at.
+	onMain := func(t *testing.T, repo, up, at string) {
+		t.Helper()
+		seed := t.TempDir()
+		runCheckoutGit(t, seed, "clone", "-q", "-b", "main", repo, ".")
+		runCheckoutGit(t, seed, append(agent, "-c", "protocol.file.allow=always", "submodule", "add", "-q", up, "lib")...)
+		runCheckoutGit(t, filepath.Join(seed, "lib"), "checkout", "-q", at)
+		runCheckoutGit(t, seed, "add", "lib")
+		runCheckoutGit(t, seed, append(agent, "commit", "-q", "-m", "add lib")...)
+		runCheckoutGit(t, seed, "push", "-q", "origin", "HEAD:main")
+	}
+	submoduleOnMain := func(t *testing.T, repo string) { onMain(t, repo, upstream(t, ""), "HEAD~1") }
+	nestedSubmoduleOnMain := func(t *testing.T, repo string) { onMain(t, repo, upstream(t, upstream(t, "")), "HEAD") }
+	// setUp runs what a workspace's setup script runs for submodules.
+	setUp := func(t *testing.T, checkout string) {
+		t.Helper()
+		runCheckoutGit(t, checkout, "-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init", "--recursive")
+	}
 	for _, tc := range []struct {
 		name string
+		// seed, when set, adds to the workspace's main before the
+		// checkout is made.
+		seed func(t *testing.T, repo string)
 		// work leaves the checkout as the session left it, and returns a
 		// context the final commit runs under.
 		work func(t *testing.T, checkout, repo string) context.Context
@@ -169,9 +212,87 @@ func TestACheckoutIsDeletedOnlyWhenRuleFivePasses(t *testing.T) {
 				return t.Context()
 			},
 		},
+		{
+			name: "a submodule checked out by a setup step, untouched",
+			seed: submoduleOnMain,
+			work: func(t *testing.T, checkout, _ string) context.Context {
+				setUp(t, checkout)
+				write(t, checkout, "work.txt", "work\n")
+				return t.Context()
+			},
+		},
+		{
+			name: "a submodule with a commit of its own",
+			seed: submoduleOnMain,
+			work: func(t *testing.T, checkout, _ string) context.Context {
+				setUp(t, checkout)
+				lib := filepath.Join(checkout, "lib")
+				write(t, lib, "a.txt", "mine\n")
+				runCheckoutGit(t, lib, append(agent, "commit", "-q", "-am", "mine")...)
+				return t.Context()
+			},
+			kept: `nested repository "lib" holds commits that are not on its remote`,
+		},
+		{
+			name: "a submodule with a staged change",
+			seed: submoduleOnMain,
+			work: func(t *testing.T, checkout, _ string) context.Context {
+				setUp(t, checkout)
+				lib := filepath.Join(checkout, "lib")
+				write(t, lib, "a.txt", "staged\n")
+				runCheckoutGit(t, lib, "add", "a.txt")
+				return t.Context()
+			},
+			kept: `nested repository "lib" holds uncommitted changes`,
+		},
+		{
+			name: "a submodule with an untracked file",
+			seed: submoduleOnMain,
+			work: func(t *testing.T, checkout, _ string) context.Context {
+				setUp(t, checkout)
+				write(t, filepath.Join(checkout, "lib"), "new.txt", "new\n")
+				return t.Context()
+			},
+			kept: `nested repository "lib" holds uncommitted changes`,
+		},
+		{
+			name: "a submodule of a submodule, both untouched",
+			seed: nestedSubmoduleOnMain,
+			work: func(t *testing.T, checkout, _ string) context.Context {
+				setUp(t, checkout)
+				write(t, checkout, "work.txt", "work\n")
+				return t.Context()
+			},
+		},
+		{
+			name: "a submodule of a submodule with uncommitted edits",
+			seed: nestedSubmoduleOnMain,
+			work: func(t *testing.T, checkout, _ string) context.Context {
+				setUp(t, checkout)
+				write(t, filepath.Join(checkout, "lib", "inner"), "a.txt", "edited\n")
+				return t.Context()
+			},
+			kept: `nested repository "lib/inner" holds uncommitted changes`,
+		},
+		{
+			// Deleted: a session forging this ref could as well delete the commit.
+			name: "a submodule commit a hand-written remote-tracking ref names",
+			seed: submoduleOnMain,
+			work: func(t *testing.T, checkout, _ string) context.Context {
+				setUp(t, checkout)
+				lib := filepath.Join(checkout, "lib")
+				write(t, lib, "a.txt", "mine\n")
+				runCheckoutGit(t, lib, append(agent, "commit", "-q", "-am", "mine")...)
+				runCheckoutGit(t, lib, "update-ref", "refs/remotes/origin/mine", "HEAD")
+				return t.Context()
+			},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e, _, repo := boundEngine(t)
+			if tc.seed != nil {
+				tc.seed(t, repo)
+			}
 			checkout, branch, err := e.CreateRunCheckout(t.Context(), "ws1", "run1", "main", "a task", "")
 			if err != nil {
 				t.Fatal(err)

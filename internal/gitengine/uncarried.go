@@ -29,7 +29,8 @@ const (
 	uncarriedWorktree      = "worktree"
 	uncarriedDirtyWorktree = "dirty worktree"
 	uncarriedOperation     = "operation in progress"
-	uncarriedNestedRepo    = "nested repository"
+	uncarriedNestedCommits = "nested repository commits"
+	uncarriedNestedChanges = "nested repository changes"
 )
 
 const (
@@ -61,9 +62,9 @@ var checkoutOperations = []struct{ file, name string }{
 // each local branch other than HEAD's and each linked worktree at a commit
 // HEAD does not reach, each linked worktree inside the checkout whose files
 // differ from its HEAD, each merge, rebase, cherry-pick or revert in
-// progress, and each repository present at a gitlink path of its index,
-// whose commits and files a commit records only as a commit id. Refs and
-// records are read as inert data.
+// progress, and what each repository present at a gitlink path of its
+// index holds that a commit, which records it as a commit id only, cannot
+// carry (nestedWork). Refs and records are read as inert data.
 func (e *Engine) ListUncarried(ctx context.Context, key domain.RunID) ([]UncarriedWork, error) {
 	checkout, err := e.existingCheckoutPath(key)
 	if err != nil {
@@ -95,7 +96,7 @@ func (e *Engine) ListUncarried(ctx context.Context, key domain.RunID) ([]Uncarri
 	if err != nil {
 		return nil, err
 	}
-	branches, err := checkoutBranches(gitDir)
+	branches, err := checkoutRefs(gitDir, "refs/heads")
 	if err != nil {
 		return nil, err
 	}
@@ -154,10 +155,36 @@ func (e *Engine) ListUncarried(ctx context.Context, key domain.RunID) ([]Uncarri
 		return nil, fmt.Errorf("gitengine: open checkout for nested repositories: %w", err)
 	}
 	defer func() { _ = tree.root.Close() }()
+	var nested []string
 	for _, gitlink := range gitlinks {
 		if _, repo := tree.repoAt(gitlink.path); repo {
-			found = append(found, UncarriedWork{Kind: uncarriedNestedRepo, Name: gitlink.path})
+			nested = append(nested, gitlink.path)
 		}
+	}
+	recorded := map[string]string{}
+	if len(nested) > 0 {
+		meta, metaErr := e.readRunMeta(key)
+		if metaErr != nil {
+			return nil, metaErr
+		}
+		listed, _, lsErr := e.gitBareBounded(ctx, store, -1, append([]string{"--literal-pathspecs", "ls-tree", "-z", meta.Base, "--"}, nested...)...)
+		if lsErr != nil {
+			return nil, lsErr
+		}
+		for record := range strings.SplitSeq(listed, "\x00") {
+			entry, name, _ := strings.Cut(record, "\t")
+			if fields := strings.Fields(entry); len(fields) == 3 && fields[0] == "160000" {
+				recorded[name] = fields[2]
+			}
+		}
+	}
+	left := maxNestedRepos
+	for _, dir := range nested {
+		work, nestedErr := e.nestedWork(ctx, key, checkout, tree, dir, recorded[dir], &left)
+		if nestedErr != nil {
+			return nil, nestedErr
+		}
+		found = append(found, work...)
 	}
 	return slices.DeleteFunc(found, func(w UncarriedWork) bool {
 		return w.Commit != "" && e.isAncestor(ctx, store, w.Commit, head)
@@ -199,11 +226,11 @@ func checkoutOperationsIn(gitDir *os.Root, dir, where string) ([]UncarriedWork, 
 	return found, nil
 }
 
-// checkoutBranches reads the checkout's local branches and their commits,
-// a loose ref over a packed one, leaving out any whose value is not a
-// commit id.
-func checkoutBranches(gitDir *os.Root) (map[string]string, error) {
-	branches := map[string]string{}
+// checkoutRefs reads the refs of the git folder gitDir under root, such as
+// refs/heads, by their names below it, and their commits, a loose ref over
+// a packed one, leaving out any whose value is not a commit id.
+func checkoutRefs(gitDir *os.Root, root string) (map[string]string, error) {
+	refs := map[string]string{}
 	packed, err := readGitFile(gitDir, "packed-refs", maxCheckoutPackedRefsBytes)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
@@ -213,47 +240,48 @@ func checkoutBranches(gitDir *os.Root) (map[string]string, error) {
 		if len(fields) != 2 || !validObjectID(fields[0]) {
 			continue
 		}
-		if name, ok := strings.CutPrefix(fields[1], "refs/heads/"); ok {
-			branches[name] = fields[0]
+		if name, ok := strings.CutPrefix(fields[1], root+"/"); ok {
+			refs[name] = fields[0]
 		}
 	}
-	heads, err := rootfs.OpenRoot(gitDir, "refs/heads")
+	dir, err := rootfs.OpenRoot(gitDir, root)
 	if errors.Is(err, fs.ErrNotExist) {
-		return branches, nil
+		return refs, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("gitengine: open checkout refs/heads: %w", err)
+		return nil, fmt.Errorf("gitengine: open checkout %s: %w", root, err)
 	}
-	defer func() { _ = heads.Close() }()
+	defer func() { _ = dir.Close() }()
 	seen := 0
-	return branches, looseRefs(heads, "", &seen, branches)
+	return refs, looseRefs(dir, root, "", &seen, refs)
 }
 
-// looseRefs adds the loose refs under dir, named from prefix, to refs. seen
-// counts the entries read, which maxUncarriedRefs bounds.
-func looseRefs(dir *os.Root, prefix string, seen *int, refs map[string]string) error {
+// looseRefs adds the loose refs under dir, root/prefix in the git folder,
+// named from prefix, to refs. seen counts the entries read, which
+// maxUncarriedRefs bounds.
+func looseRefs(dir *os.Root, root, prefix string, seen *int, refs map[string]string) error {
 	list, err := dir.Open(".")
 	if err != nil {
-		return fmt.Errorf("gitengine: list checkout refs/heads/%s: %w", prefix, err)
+		return fmt.Errorf("gitengine: list checkout %s/%s: %w", root, prefix, err)
 	}
 	entries, err := list.ReadDir(maxUncarriedRefs + 1)
 	_ = list.Close()
 	if err != nil && !errors.Is(err, io.EOF) {
-		return fmt.Errorf("gitengine: list checkout refs/heads/%s: %w", prefix, err)
+		return fmt.Errorf("gitengine: list checkout %s/%s: %w", root, prefix, err)
 	}
 	for _, entry := range entries {
 		*seen++
 		if *seen > maxUncarriedRefs {
-			return fmt.Errorf("gitengine: the checkout has more than %d entries under refs/heads", maxUncarriedRefs)
+			return fmt.Errorf("gitengine: the checkout has more than %d entries under %s", maxUncarriedRefs, root)
 		}
 		name := prefix + entry.Name()
 		switch {
 		case entry.IsDir():
 			sub, openErr := rootfs.OpenRoot(dir, entry.Name())
 			if openErr != nil {
-				return fmt.Errorf("gitengine: open checkout refs/heads/%s: %w", name, openErr)
+				return fmt.Errorf("gitengine: open checkout %s/%s: %w", root, name, openErr)
 			}
-			err = looseRefs(sub, name+"/", seen, refs)
+			err = looseRefs(sub, root, name+"/", seen, refs)
 			_ = sub.Close()
 			if err != nil {
 				return err
@@ -451,8 +479,10 @@ func describeUncarried(w UncarriedWork) string {
 		return fmt.Sprintf("linked worktree %q has uncommitted files", w.Name)
 	case uncarriedOperation:
 		return fmt.Sprintf("%q is in progress", w.Name)
-	case uncarriedNestedRepo:
-		return fmt.Sprintf("nested repository %q, of which the branch records only a commit id, not its commits or uncommitted files", w.Name)
+	case uncarriedNestedCommits:
+		return fmt.Sprintf("nested repository %q holds commits that are not on its remote: push them from a resumed session, or Discard the checkout", w.Name)
+	case uncarriedNestedChanges:
+		return fmt.Sprintf("nested repository %q holds uncommitted changes: commit and push them from a resumed session, or Discard the checkout", w.Name)
 	}
 	return fmt.Sprintf("%q %q%s", w.Kind, w.Name, held)
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/rootfs"
 )
 
@@ -424,6 +426,158 @@ func (t checkoutTree) nestedHead(gitDir string) string {
 		return ""
 	}
 	return head
+}
+
+// maxNestedRepos bounds the nested repositories one check reads, those
+// inside them included.
+const maxNestedRepos = 64
+
+// nestedWork lists what the repository at dir, a gitlink path of the
+// checkout or of a repository inside it, holds that deleting the checkout
+// would lose. It holds commits when its HEAD or a local branch is at a
+// commit that is neither recorded, the commit the history holding dir
+// records there, nor the tip of one of its remote-tracking refs; and
+// changes when it has a stash, an operation in progress, or an index or
+// files that differ from its HEAD (nestedChanges). The repositories inside
+// one that holds neither are read too, each against the commit its index
+// records. A repository it cannot tell about is an error, which keeps the
+// checkout. left counts down the repositories it may still read.
+func (e *Engine) nestedWork(ctx context.Context, key domain.RunID, checkout string, tree checkoutTree, dir, recorded string, left *int) ([]UncarriedWork, error) {
+	gitDir, repo := tree.repoAt(dir)
+	if !repo {
+		return nil, nil
+	}
+	if *left--; *left < 0 {
+		return nil, fmt.Errorf("gitengine: the checkout holds more than the %d nested repositories the check reads", maxNestedRepos)
+	}
+	fail := func(err error) ([]UncarriedWork, error) {
+		return nil, fmt.Errorf("gitengine: nested repository %q: %w", dir, err)
+	}
+	if gitDir == "" {
+		return fail(errors.New("its git folder is a link or lies outside the checkout"))
+	}
+	common, _ := tree.commonDir(gitDir)
+	gitRoot, err := rootfs.OpenRoot(tree.root, gitDir)
+	if err != nil {
+		return fail(err)
+	}
+	defer func() { _ = gitRoot.Close() }()
+	commonRoot, err := rootfs.OpenRoot(tree.root, common)
+	if err != nil {
+		return fail(err)
+	}
+	defer func() { _ = commonRoot.Close() }()
+	if _, err = commonRoot.Lstat("worktrees"); err == nil {
+		return fail(errors.New("it has linked worktrees, which the check does not read"))
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return fail(err)
+	}
+	head := tree.nestedHead(gitDir)
+	if head == "" {
+		return fail(errors.New("its HEAD cannot be read"))
+	}
+	remotes, err := checkoutRefs(commonRoot, "refs/remotes")
+	if err != nil {
+		return fail(err)
+	}
+	branches, err := checkoutRefs(commonRoot, "refs/heads")
+	if err != nil {
+		return fail(err)
+	}
+	tips := slices.Collect(maps.Values(remotes))
+	held := func(id string) bool { return id == recorded || slices.Contains(tips, id) }
+	var found []UncarriedWork
+	if !held(head) || slices.ContainsFunc(slices.Collect(maps.Values(branches)), func(tip string) bool { return tip != head && !held(tip) }) {
+		found = append(found, UncarriedWork{Kind: uncarriedNestedCommits, Name: dir})
+	}
+	ops, err := checkoutOperationsIn(gitRoot, "", "")
+	if err != nil {
+		return fail(err)
+	}
+	stashes, err := checkoutStashes(commonRoot)
+	if err != nil {
+		return fail(err)
+	}
+	changed := len(ops) > 0 || len(stashes) > 0
+	var gitlinks []indexGitlink
+	if !changed {
+		if changed, gitlinks, err = e.nestedChanges(ctx, key, checkout, tree, dir, gitRoot, common, head); err != nil {
+			return fail(err)
+		}
+	}
+	if changed {
+		found = append(found, UncarriedWork{Kind: uncarriedNestedChanges, Name: dir})
+	}
+	if len(found) > 0 {
+		return found, nil
+	}
+	for _, gitlink := range gitlinks {
+		inner, innerErr := e.nestedWork(ctx, key, checkout, tree, path.Join(dir, gitlink.path), gitlink.id, left)
+		if innerErr != nil {
+			return nil, innerErr
+		}
+		found = append(found, inner...)
+	}
+	return found, nil
+}
+
+// nestedChanges reports whether the index or the files of the repository
+// at dir differ from its HEAD head, as git status lists them, untracked
+// files that are not ignored included, and returns the gitlinks of its
+// index. gitDir is its git folder and common the one holding its objects.
+// Git reads a copy of the index, with a server-owned git folder, and never
+// the repository's objects: the tree of the index is compared with the one
+// commitTree reads from head.
+func (e *Engine) nestedChanges(ctx context.Context, key domain.RunID, checkout string, tree checkoutTree, dir string, gitDir *os.Root, common, head string) (bool, []indexGitlink, error) {
+	data, mtime, err := readIndexFile(gitDir, filepath.Join(checkout, dir), "index")
+	if err != nil {
+		return false, nil, err
+	}
+	index := checkoutIndex{data: data, mtime: mtime, sharedName: sharedIndexName(data, len(head)/2)}
+	if index.sharedName != "" {
+		if index.shared, _, err = readIndexFile(gitDir, filepath.Join(checkout, dir), index.sharedName); err != nil {
+			return false, nil, err
+		}
+	}
+	scratch, err := e.scratchBeside(key, "nested")
+	if err != nil {
+		return false, nil, err
+	}
+	defer func() { _ = os.RemoveAll(scratch) }()
+	copied := filepath.Join(scratch, "index")
+	call, err := e.worktreeGit(ctx, checkout, scratch, copied, filepath.Join(scratch, "objects"))
+	if err != nil {
+		return false, nil, err
+	}
+	if err = writeIndexCopy(index, copied); err != nil {
+		return false, nil, err
+	}
+	// worktreeGit sets the checkout's exclude file and attributes, which
+	// are not this repository's: git reads its own from its files.
+	if err = os.Remove(filepath.Join(scratch, "info", "exclude")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false, nil, err
+	}
+	call.env = slices.DeleteFunc(call.env, func(v string) bool { return strings.HasPrefix(v, "GIT_ATTR_SOURCE=") })
+	work := []string{"--work-tree", filepath.Join(checkout, dir)}
+	listed, over, err := e.runGitWith(ctx, call, nil, 1, append(work, "ls-files", "-z", "-m", "-d", "-o", "--exclude-standard", "--directory", "--no-empty-directory")...)
+	if err != nil || listed != "" || over {
+		return listed != "" || over, nil, err
+	}
+	written, _, err := e.runGitWith(ctx, call, nil, 128, append(work, "write-tree", "--missing-ok")...)
+	if err != nil {
+		return false, nil, err
+	}
+	objects, err := rootfs.OpenRoot(tree.root, path.Join(common, "objects"))
+	if err != nil {
+		return false, nil, err
+	}
+	defer func() { _ = objects.Close() }()
+	headTree, err := commitTree(ctx, objects, head)
+	if err != nil || strings.TrimSpace(written) != headTree {
+		return err == nil, nil, err
+	}
+	gitlinks, err := e.indexGitlinks(ctx, call)
+	return false, gitlinks, err
 }
 
 // under reports whether name is one of dirs or inside one.

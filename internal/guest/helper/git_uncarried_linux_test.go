@@ -21,8 +21,30 @@ func TestAVMCheckoutIsDeletedOnlyWhenRuleFivePasses(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// submodule adds to the fork point a submodule lib at the first of its
+	// upstream's two commits, packed as a fetch packs them.
+	submodule := func(t *testing.T, dir string) {
+		t.Helper()
+		upstream := t.TempDir()
+		runGit(t, upstream, "init", "-q")
+		for _, content := range []string{"one\n", "two\n"} {
+			write(t, upstream, "a.txt", content)
+			runGit(t, upstream, "add", "a.txt")
+			runGit(t, upstream, "commit", "-q", "-m", content)
+		}
+		runGit(t, upstream, "repack", "-adq")
+		runGit(t, dir, "-c", "protocol.file.allow=always", "submodule", "add", "-q", upstream, "lib")
+		runGit(t, filepath.Join(dir, "lib"), "checkout", "-q", "HEAD~1")
+	}
+	// setUp runs what a workspace's setup script runs for submodules.
+	setUp := func(t *testing.T, p *gitPair) {
+		t.Helper()
+		runGit(t, p.checkout, "-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init")
+	}
 	for _, tc := range []struct {
 		name string
+		// seed, when set, adds to the fork point.
+		seed func(t *testing.T, dir string)
 		work func(t *testing.T, p *gitPair)
 		// kept is what the removal's error names, "" when the disk goes.
 		kept string
@@ -71,13 +93,66 @@ func TestAVMCheckoutIsDeletedOnlyWhenRuleFivePasses(t *testing.T) {
 			kept: `nested repository "vendor/lib"`,
 		},
 		{
+			name: "a submodule checked out by a setup step, untouched",
+			seed: submodule,
+			work: func(t *testing.T, p *gitPair) {
+				setUp(t, p)
+				write(t, p.checkout, "work.txt", "work\n")
+			},
+		},
+		{
+			name: "a submodule with a commit of its own",
+			seed: submodule,
+			work: func(t *testing.T, p *gitPair) {
+				setUp(t, p)
+				write(t, filepath.Join(p.checkout, "lib"), "a.txt", "mine\n")
+				runGit(t, filepath.Join(p.checkout, "lib"), "commit", "-q", "-am", "mine")
+			},
+			kept: `nested repository "lib" holds commits that are not on its remote`,
+		},
+		{
+			name: "a submodule with uncommitted edits",
+			seed: submodule,
+			work: func(t *testing.T, p *gitPair) {
+				setUp(t, p)
+				write(t, filepath.Join(p.checkout, "lib"), "a.txt", "edited\n")
+			},
+			kept: `nested repository "lib" holds uncommitted changes`,
+		},
+		{
+			name: "a submodule with a staged change",
+			seed: submodule,
+			work: func(t *testing.T, p *gitPair) {
+				setUp(t, p)
+				write(t, filepath.Join(p.checkout, "lib"), "a.txt", "staged\n")
+				runGit(t, filepath.Join(p.checkout, "lib"), "add", "a.txt")
+			},
+			kept: `nested repository "lib" holds uncommitted changes`,
+		},
+		{
+			// Deleted: a session forging this ref could as well delete the commit.
+			name: "a submodule commit a hand-written remote-tracking ref names",
+			seed: submodule,
+			work: func(t *testing.T, p *gitPair) {
+				setUp(t, p)
+				lib := filepath.Join(p.checkout, "lib")
+				write(t, lib, "a.txt", "mine\n")
+				runGit(t, lib, "commit", "-q", "-am", "mine")
+				runGit(t, lib, "update-ref", "refs/remotes/origin/mine", "HEAD")
+			},
+		},
+		{
 			name: "a VM that will not boot",
 			work: func(t *testing.T, p *gitPair) { p.down.Store(true) },
 			kept: "the check for work a commit cannot carry did not run",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p := newGitPair(t, nil)
+			var seed func(string)
+			if tc.seed != nil {
+				seed = func(dir string) { tc.seed(t, dir) }
+			}
+			p := newGitPairOn(t, nil, seed)
 			ctx := testContext(t)
 			tc.work(t, p)
 			_, _ = p.host.CommitAll(ctx, testRun, "wip: a task", removalAuthor, nil)
