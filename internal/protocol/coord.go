@@ -37,6 +37,9 @@ const (
 	// the agent's command exited. It has no params: the server reads the
 	// terminal's state itself.
 	MethodRunTerminal = "run.terminal"
+	// MethodRunBranchName names the session's own branch while its name is
+	// not final.
+	MethodRunBranchName = "run.branch.name"
 )
 
 // Coordination caps, enforced by the server and published here so a bridge
@@ -325,6 +328,16 @@ type CoordWithdrawParams struct {
 type CoordWithdrawResult struct {
 	QuestionID string `json:"question_id"`
 	State      string `json:"state"`
+}
+
+// RunBranchNameParams are the params of run.branch.name.
+type RunBranchNameParams struct {
+	Name string `json:"name" jsonschema:"the branch name after its prefix: lowercase words of a-z and 0-9 joined by -, with / between words, at most 48 characters, such as fix-login-redirect"`
+}
+
+// RunBranchNameResult is the branch's full name after run.branch.name.
+type RunBranchNameResult struct {
+	Branch string `json:"branch"`
 }
 
 // CoordReplyParams are the params of coord.reply. The question ID identifies

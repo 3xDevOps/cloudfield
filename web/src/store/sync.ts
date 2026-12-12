@@ -741,6 +741,12 @@ export async function applyEvent(
       store.getState().bumpWorkflowSignal('gitSeq', ev.run_id)
       break
     }
+    case 'git.branch.renamed': {
+      // Every view reads the name from the session's record.
+      if (!(await readRun(store, client, ev.run_id, signal, { gone: true, held: true }))) return false
+      store.getState().bumpWorkflowSignal('gitSeq', ev.run_id)
+      break
+    }
     case 'run.pr': {
       const p = ev.payload as RunPRPayload
       if (p.run_id) store.getState().bumpWorkflowSignal('prSeq', p.run_id)

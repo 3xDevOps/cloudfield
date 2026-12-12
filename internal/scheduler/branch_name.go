@@ -1,0 +1,268 @@
+package scheduler
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/linear"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+)
+
+// NameBranch renames run's branch to gitengine.SessionBranchPrefix+name, with the
+// session's id added when that name is taken, records source as who named
+// it and returns the new name. It refuses, with a *protocol.Error that
+// says why, a name gitengine.NormalizeBranchName refuses and a branch
+// whose name is final: someone named it, its first turn ended, it was
+// pushed to a remote, a pull request or a subsession was started from it,
+// a member pulled it, or the session ended.
+func (s *Scheduler) NameBranch(ctx context.Context, run domain.RunID, name string, source domain.BranchSource) (string, error) {
+	entry := s.namingEntry(run)
+	if entry == nil {
+		return "", &protocol.Error{Code: protocol.CodeInvalidState, Message: "the session has ended, so its branch keeps its name"}
+	}
+	entry.branchMu.Lock()
+	defer entry.branchMu.Unlock()
+	row, err := s.cfg.Store.GetRun(ctx, run)
+	if err != nil {
+		return "", err
+	}
+	why, err := s.branchFinal(ctx, entry, row.Branch)
+	if err != nil {
+		return "", err
+	}
+	if why == "" && entry.branchFinal {
+		why = "the session has ended"
+	}
+	if why != "" {
+		if normalized, normErr := gitengine.NormalizeBranchName(name); normErr == nil && row.Branch == gitengine.SessionBranchPrefix+normalized {
+			return row.Branch, nil
+		}
+		return "", &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("the branch %s keeps its name: %s", row.Branch, why)}
+	}
+	return s.renameBranch(ctx, entry, row, name, source)
+}
+
+// FinalizeBranch makes run's branch name final as it stands, for a member
+// who is about to fetch it.
+func (s *Scheduler) FinalizeBranch(ctx context.Context, run domain.RunID) error {
+	entry := s.namingEntry(run)
+	if entry != nil {
+		entry.branchMu.Lock()
+		defer entry.branchMu.Unlock()
+		if entry.branchFinal {
+			return nil
+		}
+	}
+	why, err := s.cfg.Store.BranchFinal(ctx, run)
+	if err != nil {
+		return err
+	}
+	if why == "" {
+		row, getErr := s.cfg.Store.GetRun(ctx, run)
+		if getErr != nil {
+			return getErr
+		}
+		if err = s.cfg.Store.SetRunBranch(ctx, run, row.Branch, domain.BranchFallback); err != nil {
+			return err
+		}
+	}
+	if entry != nil {
+		entry.branchFinal = true
+	}
+	return nil
+}
+
+// namingEntry is run's entry while its session is live and not a spare.
+func (s *Scheduler) namingEntry(run domain.RunID) *supervised {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry := s.runs[run]
+	if entry == nil || entry.spare != nil || entry.status.Terminal() {
+		return nil
+	}
+	return entry
+}
+
+// nameBranchAtTurnEnd ends the time entry's agent may name its branch, at
+// the end of a turn the server observed: unless its name is final
+// already, the branch takes the Linear issue's key and the session's
+// title, or the title alone, and keeps its name when there is no title.
+func (s *Scheduler) nameBranchAtTurnEnd(entry *supervised) {
+	entry.branchMu.Lock()
+	defer entry.branchMu.Unlock()
+	s.mu.Lock()
+	skip := entry.spare != nil || entry.status.Terminal()
+	s.mu.Unlock()
+	if entry.branchFinal || skip {
+		return
+	}
+	ctx, cancel := context.WithTimeout(s.superCtx, time.Minute)
+	defer cancel()
+	row, err := s.cfg.Store.GetRun(ctx, entry.runID)
+	if err != nil {
+		slog.Warn("scheduler: name the session's branch at the end of its turn", "run", entry.runID, "error", err)
+		return
+	}
+	why, err := s.branchFinal(ctx, entry, row.Branch)
+	if err != nil {
+		slog.Warn("scheduler: name the session's branch at the end of its turn", "run", entry.runID, "error", err)
+		return
+	}
+	if why == "" {
+		if name := fallbackBranchName(row); name != "" {
+			branch, renameErr := s.renameBranch(ctx, entry, row, name, domain.BranchFallback)
+			if renameErr != nil {
+				slog.Warn("scheduler: name the session's branch at the end of its turn", "run", entry.runID, "name", name, "error", renameErr)
+			}
+			if branch != "" {
+				return
+			}
+		}
+	}
+	// A name that is final for what is outside the store is recorded too, so
+	// nothing reads the checkout for it again.
+	reason, err := s.cfg.Store.BranchFinal(ctx, entry.runID)
+	if err == nil && reason == "" {
+		err = s.cfg.Store.SetRunBranch(ctx, entry.runID, row.Branch, domain.BranchFallback)
+	}
+	if err != nil {
+		slog.Warn("scheduler: keep the session's branch name", "run", entry.runID, "error", err)
+		return
+	}
+	entry.branchFinal = true
+}
+
+// goNameBranchAtTurnEndLocked runs nameBranchAtTurnEnd for entry in the
+// background. The caller holds s.mu.
+func (s *Scheduler) goNameBranchAtTurnEndLocked(entry *supervised) {
+	if s.superCtx.Err() != nil {
+		return
+	}
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		s.nameBranchAtTurnEnd(entry)
+	}()
+}
+
+// branchFinal is why branch, entry's, may no longer be renamed, or "".
+// The caller holds entry.branchMu.
+func (s *Scheduler) branchFinal(ctx context.Context, entry *supervised, branch string) (string, error) {
+	why, err := s.cfg.Store.BranchFinal(ctx, entry.runID)
+	if err != nil || why != "" {
+		return why, err
+	}
+	s.mu.Lock()
+	cid := entry.containerID
+	s.mu.Unlock()
+	code, tracked, err := s.checkoutGit(ctx, cid, "for-each-ref", "--count=1", "--format=%(refname)", "refs/remotes/*/"+branch)
+	if err != nil {
+		return "", err
+	}
+	if code == 0 && tracked != "" {
+		why = "it was pushed to " + strings.TrimPrefix(tracked, "refs/remotes/")
+	} else {
+		if code, _, err = s.checkoutGit(ctx, cid, "config", "--get", "branch."+branch+".remote"); err != nil {
+			return "", err
+		}
+		if code != 0 {
+			return "", nil
+		}
+		why = "it tracks a branch of a remote"
+	}
+	// Recorded, so the name stays final once the checkout forgets the remote.
+	if err = s.cfg.Store.SetRunBranch(ctx, entry.runID, branch, domain.BranchFallback); err != nil {
+		return "", err
+	}
+	entry.branchFinal = true
+	return why, nil
+}
+
+// renameBranch moves row's branch, entry's, to name and records it as
+// source's, in the repository, in the session's checkout and in the store,
+// and returns its new name. The caller holds entry.branchMu.
+func (s *Scheduler) renameBranch(ctx context.Context, entry *supervised, row *domain.Run, name string, source domain.BranchSource) (string, error) {
+	s.mu.Lock()
+	cid := entry.containerID
+	s.mu.Unlock()
+	branch, err := s.cfg.Git.RenameRunBranch(ctx, row.ID, gitengine.SessionBranchPrefix, name, func(old, renamed string) error {
+		return s.renameInCheckout(ctx, cid, old, renamed)
+	})
+	if branch == "" {
+		if errors.Is(err, gitengine.ErrBranchName) {
+			return "", &protocol.Error{Code: protocol.CodeInvalidParams, Message: strings.TrimPrefix(err.Error(), "gitengine: ")}
+		}
+		return "", err
+	}
+	// The repository's branch moved whatever the caller does now, so the
+	// store follows it even when the request is cancelled.
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finalizeTimeout)
+	defer cancel()
+	if storeErr := s.cfg.Store.SetRunBranch(recordCtx, row.ID, branch, source); storeErr != nil {
+		return branch, errors.Join(err, storeErr)
+	}
+	entry.branchFinal = true
+	if branch != row.Branch {
+		s.publish(recordCtx, events.Event{WorkspaceID: row.WorkspaceID, RunID: row.ID,
+			Payload: events.GitBranchRenamedPayload{From: row.Branch, To: branch}})
+	}
+	return branch, err
+}
+
+// renameInCheckout renames branch old to renamed in the checkout of the
+// session in container cid and records it as the session's branch there.
+// A checkout already on renamed, one a server renamed before it stopped,
+// is only recorded.
+func (s *Scheduler) renameInCheckout(ctx context.Context, cid runtime.ID, old, renamed string) error {
+	code, _, err := s.checkoutGit(ctx, cid, "branch", "-m", old, renamed)
+	if err == nil && code != 0 {
+		err = fmt.Errorf("git branch -m %s %s exited %d", old, renamed, code)
+	}
+	if err != nil {
+		if _, head, headErr := s.checkoutGit(ctx, cid, "symbolic-ref", "--short", "HEAD"); headErr != nil || head != renamed {
+			return err
+		}
+	}
+	if code, _, err = s.checkoutGit(ctx, cid, "config", "cloudfield.branch", renamed); err == nil && code != 0 {
+		err = fmt.Errorf("git config cloudfield.branch %s exited %d", renamed, code)
+	}
+	return err
+}
+
+// checkoutGit runs git with args in the checkout of the session in
+// container cid and returns its exit code and trimmed output.
+func (s *Scheduler) checkoutGit(ctx context.Context, cid runtime.ID, args ...string) (int, string, error) {
+	code, stdout, stderr, err := s.cfg.Runtime.Exec(ctx, cid, append([]string{"git"}, args...), s.cfg.WorktreeMount)
+	if err != nil {
+		return 0, "", fmt.Errorf("git %s in the session's checkout: %w", args[0], err)
+	}
+	if code > 1 {
+		return code, "", fmt.Errorf("git %s in the session's checkout exited %d: %s", args[0], code, strings.TrimSpace(stderr))
+	}
+	return code, strings.TrimSpace(stdout), nil
+}
+
+// fallbackBranchName is the name the server gives r's branch when its
+// agent gave none: the key of r's Linear issue and the slug of its title,
+// or that slug alone, or "" when r has no title to slug.
+func fallbackBranchName(r *domain.Run) string {
+	slug := gitengine.Slugify(r.Title)
+	if slug == "" {
+		return ""
+	}
+	if key, _, err := linear.ParseIssueURL(r.LinearIssueURL); r.LinearIssueURL != "" && err == nil {
+		slug = strings.ToLower(key) + "-" + slug
+	}
+	if len(slug) > gitengine.MaxBranchNameLen {
+		slug = strings.TrimRight(slug[:gitengine.MaxBranchNameLen], "-")
+	}
+	return slug
+}

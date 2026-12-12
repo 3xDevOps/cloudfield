@@ -26,6 +26,7 @@ const (
 	toolReply    = "aether_reply"
 	toolWithdraw = "aether_withdraw"
 	toolReport   = "aether_report"
+	toolBranch   = "aether_branch"
 )
 
 // metaCallID is the request-metadata key the transport stamps an inbox
@@ -273,6 +274,18 @@ func registerTools(ctx context.Context, srv *mcp.Server, socket string, g *gate,
 			return failed(err), out, nil
 		}
 		if err := protocol.CheckReportBody(in.Body, out); err != nil {
+			return failed(err), out, nil
+		}
+		return nil, out, nil
+	})
+	mcp.AddTool(srv, &mcp.Tool{
+		Name: toolBranch,
+		Description: "Name this session's git branch after reading your first prompt: name is the part after the prefix, lowercase words of a-z and 0-9 joined by -, with / between words, at most 48 characters, such as fix-login-redirect. " +
+			"It returns the branch's full name, with this session's id added when another branch has the name. " +
+			"The name is final once you named it, your first turn ended (Cloudfield then names it after the session's title), it was pushed to a remote, a pull request or a subsession was started from it, or a member pulled it; a later call is refused with the reason.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in protocol.RunBranchNameParams) (*mcp.CallToolResult, protocol.RunBranchNameResult, error) {
+		var out protocol.RunBranchNameResult
+		if err := coordtransport.Call(ctx, socket, protocol.MethodRunBranchName, in, &out); err != nil {
 			return failed(err), out, nil
 		}
 		return nil, out, nil

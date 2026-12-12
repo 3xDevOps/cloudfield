@@ -149,7 +149,7 @@ func TestBridgeSpeaksGoldenWireV3(t *testing.T) {
 			t.Fatalf("%s description does not point to aether_report for asking the user: %s", tool.Name, tool.Description)
 		}
 	}
-	wantTools := []string{toolAsk, toolInbox, toolMemoryAdd, toolMemorySearch, toolReply, toolReport, toolSend, toolStatus}
+	wantTools := []string{toolAsk, toolBranch, toolInbox, toolMemoryAdd, toolMemorySearch, toolReply, toolReport, toolSend, toolStatus}
 	if !slices.Equal(names, wantTools) {
 		t.Fatalf("tools = %v, want exactly %v", names, wantTools)
 	}
