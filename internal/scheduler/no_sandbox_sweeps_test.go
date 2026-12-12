@@ -212,9 +212,7 @@ func noSandboxEnv(t *testing.T) (*testEnv, *watchedRuntime, *domain.Run) {
 		rt = &watchedRuntime{fakeRuntime: cfg.Runtime.(*fakeRuntime)}
 		cfg.Runtime = rt
 		cfg.Control = control.New(control.Config{})
-		cfg.RunContainerTTL = -time.Second
 		cfg.RunSleepAfter, cfg.VMSleepAfter, cfg.VMUnloadAfter = time.Minute, time.Minute, time.Minute
-		cfg.CheckoutTTL = time.Hour
 	})
 	run, _ := e.launchFake(t, "open with no sandbox")
 	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {

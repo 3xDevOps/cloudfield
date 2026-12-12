@@ -54,13 +54,9 @@ func TestStorageRetentionUsesLiveOwnerAfterSidecarWriteFailure(t *testing.T) {
 			if err == nil {
 				t.Fatal("expected sidecar persistence failure")
 			}
-			until, reason, err := e.sched.StorageRetention(t.Context(), run.ID)
-			info, retentionErr := e.sched.Retention(run)
-			if retentionErr != nil || info.RetainedUntil != nil || !info.CleanupPending {
-				t.Fatalf("public live retention = %+v, %v", info, retentionErr)
-			}
-			if err != nil || !strings.Contains(reason, tc.want) || until != nil {
-				t.Fatalf("live ownership lost to stale marker: %v, %q, %v", until, reason, err)
+			reason, err := e.sched.StorageRetention(t.Context(), run.ID)
+			if err != nil || !strings.Contains(reason, tc.want) {
+				t.Fatalf("live ownership lost to stale marker: %q, %v", reason, err)
 			}
 			after, err := os.ReadFile(marker)
 			if err != nil || !bytes.Equal(before, after) {
@@ -80,7 +76,6 @@ func TestRetentionSidecarOwnershipIsReadOnlyAndExplicit(t *testing.T) {
 		raw     string
 		status  domain.RunStatus
 		pending bool
-		cause   string
 		wantErr bool
 	}{
 		{name: "missing", status: domain.RunCompleted},
@@ -92,7 +87,7 @@ func TestRetentionSidecarOwnershipIsReadOnlyAndExplicit(t *testing.T) {
 		{name: "evidence without container", raw: `{"run_id":"retention","evidence_pending":true}`, status: domain.RunCompleted, pending: true},
 		{name: "active retry", raw: `{"run_id":"retention","destroy_pending":true}`, status: domain.RunProvisioning, pending: true},
 		{name: "reopened", raw: `{"run_id":"retention","container_id":"owned","retained_until":"2000-01-01T00:00:00Z"}`, status: domain.RunRunning},
-		{name: "private diagnostic", raw: `{"run_id":"retention","destroy_pending":true,"cleanup_error":"/srv/private secret=token"}`, status: domain.RunCompleted, pending: true, cause: cleanupUnknownError},
+		{name: "private diagnostic", raw: `{"run_id":"retention","destroy_pending":true,"cleanup_error":"/srv/private secret=token"}`, status: domain.RunCompleted, pending: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// Deliberately no Store or Runtime: this API must only read ownership.
@@ -104,12 +99,9 @@ func TestRetentionSidecarOwnershipIsReadOnlyAndExplicit(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			info, err := s.Retention(run)
-			if (err != nil) != tc.wantErr || info.CleanupPending != tc.pending || info.CleanupError != tc.cause {
-				t.Fatalf("Retention = %+v, %v", info, err)
-			}
-			if !run.Status.Terminal() && info.RetainedUntil != nil {
-				t.Fatal("active session exposed a stale retention deadline")
+			reason, err := s.storageReason(run)
+			if pending := reason != "" && reason != "Active session"; (err != nil) != tc.wantErr || pending != tc.pending {
+				t.Fatalf("storageReason = %q, %v", reason, err)
 			}
 			if tc.raw != "" {
 				after, err := os.ReadFile(path)

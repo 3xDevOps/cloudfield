@@ -21,7 +21,7 @@ func checkoutMissing(run domain.RunID) error {
 // cleanup kept "<unknown>" reserved against every launch.
 func TestRecoveryFinishesClosedRunWithoutCheckout(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
+	e := newTestEnv(t, nil)
 	ctx := t.Context()
 	run := syntheticDestroyPendingRun(t, e, "merged session lost its checkout")
 	sc, err := e.sched.readSidecar(run.ID)
@@ -101,7 +101,7 @@ func TestGoneContainerReleasesHomeWhileCleanupRetries(t *testing.T) {
 // says why; once the runtime confirms it gone, the next launch proceeds.
 func TestUnknownReservationResolvesAtLaunch(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
+	e := newTestEnv(t, nil)
 	ctx := t.Context()
 	run := syntheticDestroyPendingRun(t, e, "runtime down at boot")
 
@@ -136,7 +136,7 @@ func TestUnknownReservationResolvesAtLaunch(t *testing.T) {
 
 func TestCloseWithoutCheckoutThenLaunch(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) { cfg.RunContainerTTL = -1 })
+	e := newTestEnv(t, nil)
 	ctx := t.Context()
 	run, _ := e.launchFake(t, "checkout removed before close")
 	e.sched.mu.Lock()
@@ -150,9 +150,7 @@ func TestCloseWithoutCheckoutThenLaunch(t *testing.T) {
 	if err := e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {
 		t.Fatalf("CloseRun: %v", err)
 	}
-	if e.sched.RetainsContainer(ctx, run.ID) {
-		t.Fatal("close left the container retained")
-	}
+	e.waitEnded(t, run.ID)
 	row := e.waitStoreStatus(t, run.ID, domain.RunMerged)
 	if !strings.Contains(row.Reason, evidenceUnavailableReason) {
 		t.Fatalf("reason = %q, want %q", row.Reason, evidenceUnavailableReason)
@@ -234,7 +232,7 @@ func TestEvidenceNoteKeepsTheReasonsCause(t *testing.T) {
 // session getting its home back once the runtime confirms the container gone.
 func TestUnknownReservationResolvesAtHomeRestore(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
+	e := newTestEnv(t, nil)
 	ctx := t.Context()
 	run := syntheticDestroyPendingRun(t, e, "runtime down at boot")
 

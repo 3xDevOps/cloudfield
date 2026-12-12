@@ -197,7 +197,7 @@ func (h *recordingSlogHandler) hasMessage(want string) bool {
 }
 
 func TestReleaseFreesRunWhoseCheckoutExceedsEvidenceLimit(t *testing.T) {
-	e := newTestEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
+	e := newTestEnv(t, nil)
 	capture := newSchedulerEvidenceCapture(e.ws.ID)
 	capture.refusal = fmt.Errorf("evidence: retain git state: %w", gitengine.ErrEvidenceStorageLimit)
 	e.sched.UseEvidence(capture)
@@ -208,7 +208,8 @@ func TestReleaseFreesRunWhoseCheckoutExceedsEvidenceLimit(t *testing.T) {
 	if err := e.sched.Release(t.Context(), run.ID, e.member.ID); err != nil {
 		t.Fatalf("Release: %v", err)
 	}
-	if e.rt.byName(string(run.ID)) != nil || e.sched.RetainsContainer(t.Context(), run.ID) {
+	e.waitEnded(t, run.ID)
+	if e.rt.byName(string(run.ID)) != nil {
 		t.Fatal("a refused evidence capture kept the session's container")
 	}
 }

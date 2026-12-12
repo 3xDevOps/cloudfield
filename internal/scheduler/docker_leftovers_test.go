@@ -6,7 +6,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -150,7 +149,7 @@ func TestSweepLeavesImagesAReplacedContainerHolds(t *testing.T) {
 }
 
 func TestReclaimDiskRemovesReplacedTerminalsLastOneAtATime(t *testing.T) {
-	e, rt := newDockerEraEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
+	e, rt := newDockerEraEnv(t, nil)
 	era := newDockerEra(t, e, rt)
 	run := closeRetained(t, e, "closed session")
 	var free atomic.Uint64

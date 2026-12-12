@@ -1290,7 +1290,7 @@ func TestNoReporterDeadlineRespectsInputAndRunMode(t *testing.T) {
 	for _, mode := range []domain.LaunchMode{domain.LaunchTUI, domain.LaunchHeadless} {
 		t.Run(string(mode), func(t *testing.T) {
 			t.Parallel()
-			e := newTestEnv(t, func(cfg *Config) { cfg.RunContainerTTL = -time.Second })
+			e := newTestEnv(t, nil)
 			run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "deadline with input", "fake", mode)
 			if err != nil {
 				t.Fatal(err)

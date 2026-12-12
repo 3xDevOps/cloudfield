@@ -424,9 +424,6 @@ func (s *Scheduler) noteWake(ctx context.Context, run domain.RunID, how woke) {
 		if how.restoreErr != nil {
 			severity = "warning"
 		}
-		if how.closed {
-			title = "Relaunched"
-		}
 		if err := sess.Notice(severity, title, text); err != nil {
 			slog.Warn("scheduler: note the wake in the session", "run", run, "error", err)
 		}
@@ -434,15 +431,15 @@ func (s *Scheduler) noteWake(ctx context.Context, run domain.RunID, how woke) {
 }
 
 // wakeLive starts or restores an open session's container and takes up its
-// agent again, as Relaunch reopens a closed one. A failure puts the run back
-// to sleep, with nothing half started.
+// agent again. A failure puts the run back to sleep, with nothing half
+// started.
 func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, err error) {
 	if err = entry.lockLifecycle(ctx); err != nil {
 		return woke{}, err
 	}
 	defer entry.lifecycleMu.Unlock()
 	s.mu.Lock()
-	if s.runs[entry.runID] != entry || entry.asleepSince.IsZero() || entry.finalizing || entry.killRequested || entry.retained || entry.destroyPending {
+	if s.runs[entry.runID] != entry || entry.asleepSince.IsZero() || entry.finalizing || entry.killRequested || entry.destroyPending {
 		s.mu.Unlock()
 		return woke{}, fmt.Errorf("%w: the session is ending", ErrNoLiveEnvironment)
 	}
@@ -616,7 +613,7 @@ func (s *Scheduler) untilExit(ctx context.Context, cid runtime.ID) (context.Cont
 // capacity.
 func (s *Scheduler) startAsleep(ctx context.Context, entry *supervised) (woke, error) {
 	s.mu.Lock()
-	cid, closed, standard := entry.containerID, entry.retained, entry.launchMode == domain.LaunchTUI
+	cid, standard := entry.containerID, entry.launchMode == domain.LaunchTUI
 	s.mu.Unlock()
 	if saver, ok := s.saver(cid); ok {
 		return s.restoreAsleep(ctx, entry, saver)
@@ -626,7 +623,8 @@ func (s *Scheduler) startAsleep(ctx context.Context, entry *supervised) (woke, e
 		return woke{}, err
 	}
 	// A Standard container never sleeps without a saver, as its start runs
-	// its first task again: this is a kept one a resume left frozen, or up.
+	// its first task again: this is one an older server kept after its
+	// session ended, which a failed resume in it left frozen, or up.
 	if standard && !info.Exited {
 		if info.Paused {
 			if err = s.cfg.Runtime.Resume(ctx, cid); err != nil {
@@ -635,14 +633,6 @@ func (s *Scheduler) startAsleep(ctx context.Context, entry *supervised) (woke, e
 		}
 		s.superviseWoken(entry)
 		return woke{thawed: true}, nil
-	}
-	how := woke{closed: closed}
-	if closed {
-		run, getErr := s.cfg.Store.GetRun(ctx, entry.runID)
-		if getErr != nil {
-			return woke{}, getErr
-		}
-		how.unproven = !s.resumes(run.Harness)
 	}
 	// A sleep a crash interrupted left the container frozen or running,
 	// which docker start refuses, and its terminals unrecorded.
@@ -661,22 +651,21 @@ func (s *Scheduler) startAsleep(ctx context.Context, entry *supervised) (woke, e
 		return woke{}, err
 	}
 	s.superviseWoken(entry)
-	return how, nil
+	return woke{}, nil
 }
 
 // stopAsleep puts entry back to sleep after a failed wake: it stops the
-// container or a closed session's VM, or saves an open session's VM again.
-// A server shutting down leaves it as it is, recorded asleep, for the next
-// server's recovery to take up. Caller holds entry.lifecycleMu.
+// container, or saves the VM again. A server shutting down leaves it as it
+// is, recorded asleep, for the next server's recovery to take up. Caller
+// holds entry.lifecycleMu.
 func (s *Scheduler) stopAsleep(ctx context.Context, entry *supervised) error {
 	if s.superCtx.Err() != nil {
 		return nil
 	}
 	s.mu.Lock()
-	cid, closed, standard := entry.containerID, entry.retained, entry.launchMode == domain.LaunchTUI
+	cid, standard := entry.containerID, entry.launchMode == domain.LaunchTUI
 	s.mu.Unlock()
-	saver, saving := s.saver(cid)
-	if saving && !closed {
+	if saver, saving := s.saver(cid); saving {
 		return s.resaveAsleep(ctx, entry, saver)
 	}
 	_ = s.entryDriver(entry).Stop(ctx, entry.runID)
@@ -687,7 +676,7 @@ func (s *Scheduler) stopAsleep(ctx context.Context, entry *supervised) error {
 	entry.agentExec, entry.agentKeeper = nil, nil
 	s.mu.Unlock()
 	// Frozen again, as startAsleep found it.
-	if standard && !saving {
+	if standard {
 		return s.cfg.Runtime.Pause(ctx, cid)
 	}
 	return s.stopSandbox(ctx, entry, cid)
@@ -770,7 +759,7 @@ func heldAwakeLocked(e *supervised) string {
 		return "a spare session"
 	case e.status != domain.RunRunning && e.status != domain.RunNeedsAttention:
 		return "not running"
-	case e.paused || e.retained || e.destroyPending || e.finalizing || e.killRequested || e.exitObserved:
+	case e.paused || e.destroyPending || e.finalizing || e.killRequested || e.exitObserved:
 		return "paused or ending"
 	case e.switching != "" || e.switchIntent != nil || e.moving || e.accountSwap != nil || e.usageLimit != "":
 		return "changing mode or account"

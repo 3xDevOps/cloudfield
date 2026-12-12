@@ -48,7 +48,7 @@ func TestIntegrationLiveSessionLimitRefusesALaunch(t *testing.T) {
 	whois.set(sshd.WhoIsIdentity{Login: "ada@example.com", NodeID: "node-ada"}, nil)
 	srv, err := New(ctx, Config{
 		DataDir: filepath.Join(t.TempDir(), "data"), Addr: "127.0.0.1:0", Runtime: rt,
-		RunContainerTTL: -time.Second, WhoIs: whois,
+		WhoIs: whois,
 	})
 	if err != nil {
 		t.Fatalf("server.New: %v", err)

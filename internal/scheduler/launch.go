@@ -227,7 +227,7 @@ func (s *Scheduler) resolveStaleRunUsers(ctx context.Context, home, login domain
 		if e == nil || !other.blocks(home, login, user) {
 			continue
 		}
-		if e.runUser == unknownRecoveryRunUser || e.destroyPending || e.retained || e.end != nil {
+		if e.runUser == unknownRecoveryRunUser || e.destroyPending || e.end != nil {
 			candidates = append(candidates, candidate{e, e.containerID, e.runUser})
 		}
 	}
@@ -969,12 +969,6 @@ func (s *Scheduler) failProvisioning(run *domain.Run, actor domain.MemberID, cau
 			"provisioning: "+cause.Error(), actor)
 	}
 	destroyPending := entry != nil && entry.destroyPending
-	if destroyPending && s.runs[run.ID] == entry {
-		now := time.Now().UTC()
-		entry.retained = true
-		entry.retainedUntil = &now
-		_ = s.writeSidecar(entry.sidecar())
-	}
 	s.mu.Unlock()
 	if destroyPending {
 		return

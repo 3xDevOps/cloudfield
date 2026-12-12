@@ -8,33 +8,14 @@ import (
 	"os"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
-// RetentionInfo describes execution ownership without probing or mutating the
-// runtime. CleanupError contains only bounded, public operation diagnostics.
-// No sandbox outlives its session's end, so RetainedUntil and BootError are
-// never set.
-type RetentionInfo struct {
-	RetainedUntil  *time.Time
-	CleanupPending bool
-	CleanupError   string
-	BootError      string
-}
-
-// Retention uses the live owner first, because its latest sidecar write may
-// have failed. A missing owner is empty; unreadable ownership remains an error.
-func (s *Scheduler) Retention(run *domain.Run) (RetentionInfo, error) {
-	info, _, err := s.retention(run)
-	return info, err
-}
-
 // Owned lists the runs the scheduler holds runtime state for: the ones it
 // supervises and the ones whose sidecar it has yet to remove. A finished
-// run among them still has a container, or cleanup that waits, and
-// Retention says which. It reads names only, never a sidecar.
+// run among them still has a sandbox its end has not removed, or cleanup
+// that waits. It reads names only, never a sidecar.
 func (s *Scheduler) Owned() ([]domain.RunID, error) {
 	entries, err := os.ReadDir(s.cfg.StateDir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -54,70 +35,58 @@ func (s *Scheduler) Owned() ([]domain.RunID, error) {
 	return slices.Collect(maps.Keys(owned)), nil
 }
 
-func (s *Scheduler) StorageRetention(ctx context.Context, run domain.RunID) (*time.Time, string, error) {
+// StorageRetention says why the server still holds run's files, empty when
+// nothing of its sandbox is left.
+func (s *Scheduler) StorageRetention(ctx context.Context, run domain.RunID) (string, error) {
 	r, err := s.cfg.Store.GetRun(ctx, run)
 	if err != nil {
-		return nil, "", err
+		return "", err
 	}
-	info, reason, err := s.retention(r)
-	return info.RetainedUntil, reason, err
+	return s.storageReason(r)
 }
 
-func (s *Scheduler) retention(run *domain.Run) (RetentionInfo, string, error) {
+// storageReason uses the live owner first, because its latest sidecar write
+// may have failed, and never probes or changes the runtime. Unreadable
+// ownership is an error.
+func (s *Scheduler) storageReason(run *domain.Run) (string, error) {
+	if run == nil {
+		return "", errors.New("scheduler: storage ownership requires a session")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.retentionLocked(run)
-}
-
-// retentionLocked shares the snapshot contract with run.retention publication.
-// The caller holds s.mu.
-func (s *Scheduler) retentionLocked(run *domain.Run) (RetentionInfo, string, error) {
-	if run == nil {
-		return RetentionInfo{}, "", errors.New("scheduler: retention requires a session")
-	}
 	var sc sidecar
 	entry := s.runs[run.ID]
-	live := entry != nil
-	finalizing := live && entry.finalizing
-	if live {
+	if entry != nil {
 		sc.RunID, sc.ContainerID = string(run.ID), string(entry.containerID)
-		sc.DestroyPending, sc.EvidencePending = entry.destroyPending, entry.evidencePending
-		sc.CleanupError, sc.Ending = entry.cleanupError, entry.end
-	}
-	if !live {
+		sc.DestroyPending, sc.EvidencePending, sc.Ending = entry.destroyPending, entry.evidencePending, entry.end
+	} else {
 		var err error
 		sc, err = s.readSidecar(run.ID)
 		if errors.Is(err, os.ErrNotExist) {
 			if !run.Status.Terminal() {
-				return RetentionInfo{}, "Active session", nil
+				return "Active session", nil
 			}
-			return RetentionInfo{}, "", nil
+			return "", nil
 		}
 		if err != nil {
-			return RetentionInfo{}, "", fmt.Errorf("scheduler: read storage ownership for %s: %w", run.ID, err)
+			return "", fmt.Errorf("scheduler: read storage ownership for %s: %w", run.ID, err)
 		}
 	}
 	if sc.RunID != string(run.ID) {
-		return RetentionInfo{}, "", fmt.Errorf("scheduler: storage ownership does not match session %s", run.ID)
-	}
-	ending := finalizing || sc.Ending != nil
-	info := RetentionInfo{
-		CleanupPending: ending || sc.EvidencePending || sc.DestroyPending || sc.CleanupError != "",
-		CleanupError:   publicCleanupError(sc.CleanupError),
+		return "", fmt.Errorf("scheduler: storage ownership does not match session %s", run.ID)
 	}
 	switch {
-	case ending:
-		return info, "Session ending: its work is saved before its sandbox is removed", nil
+	case entry != nil && entry.finalizing || sc.Ending != nil:
+		return "Session ending: its work is saved before its sandbox is removed", nil
 	case sc.EvidencePending:
-		return info, "Evidence preservation pending; files protected", nil
+		return "Evidence preservation pending; files protected", nil
 	case sc.DestroyPending:
-		return info, "Execution cleanup pending; files protected", nil
+		return "Execution cleanup pending; files protected", nil
 	case !run.Status.Terminal():
-		return RetentionInfo{}, "Active session", nil
+		return "Active session", nil
 	case sc.ContainerID != "":
-		info.CleanupPending = true
-		return info, "Sandbox of an ended session; its work is saved before it is removed", nil
+		return "Sandbox of an ended session; its work is saved before it is removed", nil
 	default:
-		return RetentionInfo{}, "", nil
+		return "", nil
 	}
 }

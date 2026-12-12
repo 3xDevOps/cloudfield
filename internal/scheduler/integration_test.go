@@ -27,9 +27,6 @@ func TestIntegrationHappyPathDocker(t *testing.T) {
 
 	e := newTestEnv(t, func(cfg *Config) {
 		cfg.Runtime = docker
-		// Destroy the container after close so the sidecar cleanup assertion
-		// remains meaningful.
-		cfg.RunContainerTTL = -time.Second
 		cfg.Harnesses = map[string]HarnessSpec{
 			// The leading sleep keeps the first output behind the attach:
 			// Docker attachments stream from the attach point onward.
@@ -132,7 +129,6 @@ func TestIntegrationAutomaticCachePoolsDocker(t *testing.T) {
 	t.Cleanup(func() { _ = docker.Close() })
 	e := newTestEnv(t, func(cfg *Config) {
 		cfg.Runtime = docker
-		cfg.RunContainerTTL = -time.Second
 		cfg.Harnesses = map[string]HarnessSpec{"fake": {TUIArgs: []string{"sh", "-c", "sleep 3600"}}}
 	})
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)

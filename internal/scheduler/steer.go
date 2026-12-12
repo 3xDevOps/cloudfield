@@ -471,16 +471,11 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 		pending := s.pending[run]
 		pendingDestroy := entry != nil && entry.destroyPending
 		terminal := entry != nil && entry.status.Terminal()
-		retained := entry != nil && entry.retained
 		ending := entry != nil && entry.end != nil
-		var done, kept <-chan struct{}
+		var done <-chan struct{}
 		if entry != nil {
 			done = entry.done
 			workspace = entry.workspaceID
-			if entry.kept == nil {
-				entry.kept = make(chan struct{})
-			}
-			kept = entry.kept
 		}
 		s.mu.Unlock()
 
@@ -497,12 +492,6 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 				}
 				continue
 			}
-			if retained {
-				if err := s.deleteUncaptured(entry, s.expireRetained(ctx, entry)); err != nil {
-					return "", err
-				}
-				continue
-			}
 			switch {
 			case ending:
 				s.runEnd(entry)
@@ -512,12 +501,8 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 				}
 			}
 			if done != nil {
-				// An exit whose capture fails keeps the sandbox instead of
-				// releasing it.
 				select {
 				case <-done:
-				case <-kept:
-					continue
 				case <-ctx.Done():
 					return "", ctx.Err()
 				}
@@ -536,17 +521,11 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 			}
 			continue
 		}
-		retainedEntry, retry, err := s.reconcileRetainedSidecarForDelete(ctx, run)
+		adopted, retry, err := s.reconcileRetainedSidecarForDelete(ctx, run)
 		if err != nil {
 			return "", err
 		}
-		if retry {
-			continue
-		}
-		if retainedEntry != nil {
-			if err := s.deleteUncaptured(retainedEntry, s.expireRetained(ctx, retainedEntry)); err != nil {
-				return "", err
-			}
+		if retry || adopted != nil {
 			continue
 		}
 		break
@@ -737,7 +716,7 @@ func (s *Scheduler) Pause(ctx context.Context, run domain.RunID, actor domain.Me
 		return nil
 	}
 	if s.runs[run] != entry || entry.containerID == "" ||
-		entry.status.Terminal() || entry.retained || entry.destroyPending || entry.finalizing {
+		entry.status.Terminal() || entry.destroyPending || entry.finalizing {
 		s.mu.Unlock()
 		return fmt.Errorf("%w: session cannot be paused in its current state", ErrInvalidTransition)
 	}
@@ -852,7 +831,7 @@ func (s *Scheduler) Resume(ctx context.Context, run domain.RunID, actor domain.M
 func (s *Scheduler) thaw(ctx context.Context, entry *supervised, actor domain.MemberID) error {
 	run := entry.runID
 	s.mu.Lock()
-	asleep := !entry.asleepSince.IsZero() && !entry.retained
+	asleep := !entry.asleepSince.IsZero()
 	s.mu.Unlock()
 	if asleep {
 		return s.WakeRun(ctx, run, actor)
@@ -862,14 +841,14 @@ func (s *Scheduler) thaw(ctx context.Context, entry *supervised, actor domain.Me
 	}
 	s.mu.Lock()
 	// A sleep that held the lifecycle lock may have finished meanwhile.
-	if !entry.asleepSince.IsZero() && !entry.retained {
+	if !entry.asleepSince.IsZero() {
 		s.mu.Unlock()
 		entry.lifecycleMu.Unlock()
 		return s.WakeRun(ctx, run, actor)
 	}
 	defer entry.lifecycleMu.Unlock()
 	if s.runs[run] != entry || entry.containerID == "" ||
-		entry.status.Terminal() || entry.retained || entry.destroyPending || entry.finalizing {
+		entry.status.Terminal() || entry.destroyPending || entry.finalizing {
 		s.mu.Unlock()
 		return fmt.Errorf("%w: retained or terminal sessions must use Relaunch", ErrInvalidTransition)
 	}
@@ -1123,11 +1102,6 @@ func (s *Scheduler) persistRetainedSidecar(sc sidecar) error {
 // its work and removes its sandbox.
 func (s *Scheduler) CloseRun(ctx context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus) error {
 	return s.closeByMember(ctx, run, humanClose(outcome, actor))
-}
-
-// CloseRunAnyway is CloseRun: an end needs no boot error acknowledged.
-func (s *Scheduler) CloseRunAnyway(ctx context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus, _ string) error {
-	return s.CloseRun(ctx, run, actor, outcome)
 }
 
 func (s *Scheduler) closeByMember(ctx context.Context, run domain.RunID, spec closeSpec) error {

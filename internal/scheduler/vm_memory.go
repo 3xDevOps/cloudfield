@@ -532,11 +532,11 @@ func (s *Scheduler) saveCandidate(ctx context.Context, c memoryCandidate, workin
 	return s.savedForMemory(ctx, c.e, s.saveMarked(ctx, c.e, saver, frozen), note)
 }
 
-// savedForMemory logs a save under memory pressure, or a closed session's
-// stop, and publishes its timeline note, if any.
+// savedForMemory logs a save under memory pressure and publishes its
+// timeline note, if any.
 func (s *Scheduler) savedForMemory(ctx context.Context, e *supervised, err error, note string) bool {
 	s.mu.Lock()
-	saved := !e.asleepSince.IsZero() && (e.asleepSaved || e.retained && err == nil)
+	saved := !e.asleepSince.IsZero() && e.asleepSaved
 	wakeAt := e.memorySaved
 	if saved && note != "" {
 		e.memorySavedAt = time.Now()
@@ -582,7 +582,7 @@ func (s *Scheduler) wakeSavedForMemory(ctx context.Context, room uint64) {
 	s.mu.Lock()
 	var next *supervised
 	for _, e := range s.runs {
-		ending := e.retained || e.status.Terminal() || e.killRequested || e.finalizing || e.destroyPending
+		ending := e.status.Terminal() || e.killRequested || e.finalizing || e.destroyPending
 		fits := !e.asleepSaved && !e.sleeping && !e.frozenSave || e.memorySaved <= room
 		if e.memorySaved > 0 && !e.asleepSince.IsZero() && !ending && fits && (next == nil || e.asleepSince.Before(next.asleepSince)) {
 			next = e

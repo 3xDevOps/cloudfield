@@ -257,6 +257,35 @@ func TestWriteAndReportSaysWhenItKeepsAConfig(t *testing.T) {
 	}
 }
 
+// A config written for a server that kept sandboxes and checkouts after a
+// session ended still starts this one, which says the two keys do nothing.
+func TestTheRetentionKeysStartWithANote(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "server.conf")
+	if err := os.WriteFile(path, []byte("checkout-ttl = 72h\nrun-container-ttl = -1s\naddr = :2300\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	o := serveFlags(fs)
+	if err := fs.Parse(nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := applyConfigFile(fs, path, false); err != nil {
+		t.Fatalf("serve refused the config: %v", err)
+	}
+	if *o.addr != ":2300" {
+		t.Errorf("addr = %q, want the config's :2300", *o.addr)
+	}
+	var out bytes.Buffer
+	if err := configShow(&out, path); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"checkout-ttl", "run-container-ttl"} {
+		if want := `note: "` + key + `" is no longer an option and is ignored`; !strings.Contains(out.String(), want) {
+			t.Errorf("config show printed:\n%s\nwant %q", out.String(), want)
+		}
+	}
+}
+
 // install writes the flags it was given and nothing else, so options left
 // alone keep tracking the binary's defaults across upgrades.
 func TestInstallRecordsOnlyNamedOptions(t *testing.T) {

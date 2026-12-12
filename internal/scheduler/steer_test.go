@@ -414,14 +414,14 @@ func syntheticDestroyPendingRun(t *testing.T, e *testEnv, task string) *domain.R
 
 func TestReleaseRetriesTerminalCreationKeyCleanup(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
+	e := newTestEnv(t, nil)
 	ctx := t.Context()
 	run := syntheticDestroyPendingRun(t, e, "release pending cleanup")
 	recovered := e.newScheduler(t, e.rt, newFakePTY())
 	if err := recovered.Release(ctx, run.ID, e.member.ID); err != nil {
 		t.Fatalf("Release destroy-pending session: %v", err)
 	}
-	if e.rt.byName(string(run.ID)) != nil || recovered.RetainsContainer(ctx, run.ID) {
+	if _, readErr := recovered.readSidecar(run.ID); e.rt.byName(string(run.ID)) != nil || !errors.Is(readErr, os.ErrNotExist) {
 		t.Fatal("release left creation-key container or owner")
 	}
 	e.waitStoreStatus(t, run.ID, domain.RunMerged)
@@ -452,9 +452,7 @@ func activeDestroyPendingRun(t *testing.T, e *testEnv, task string) *domain.Run 
 
 func TestKillUnsupervisedActiveEmptyCIDDestroyPendingSidecar(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) {
-		cfg.RunContainerTTL = time.Hour
-	})
+	e := newTestEnv(t, nil)
 	ctx := t.Context()
 	run := activeDestroyPendingRun(t, e, "kill active synthetic pending")
 	recovered := e.newScheduler(t, e.rt, newFakePTY())
@@ -486,9 +484,7 @@ func TestKillUnsupervisedActiveEmptyCIDDestroyPendingSidecar(t *testing.T) {
 
 func TestDeleteUnsupervisedActiveEmptyCIDDestroyPendingSidecar(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) {
-		cfg.RunContainerTTL = time.Hour
-	})
+	e := newTestEnv(t, nil)
 	ctx := t.Context()
 	run := activeDestroyPendingRun(t, e, "delete active synthetic pending")
 	recovered := e.newScheduler(t, e.rt, newFakePTY())
@@ -545,9 +541,7 @@ func TestKillUnsupervisedEmptyCIDDestroyPendingSidecar(t *testing.T) {
 
 func TestDeleteUnsupervisedEmptyCIDDestroyPendingSidecar(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) {
-		cfg.RunContainerTTL = time.Hour
-	})
+	e := newTestEnv(t, nil)
 	ctx := t.Context()
 	run := syntheticDestroyPendingRun(t, e, "delete synthetic pending")
 	recovered := e.newScheduler(t, e.rt, newFakePTY())
@@ -571,9 +565,7 @@ func TestDeleteUnsupervisedEmptyCIDDestroyPendingSidecar(t *testing.T) {
 
 func TestCloseRunWithoutRetentionCommitsAndPublishes(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) {
-		cfg.RunContainerTTL = -time.Second
-	})
+	e := newTestEnv(t, nil)
 	ctx := t.Context()
 	run, _ := e.launchFake(t, "no-retention close")
 

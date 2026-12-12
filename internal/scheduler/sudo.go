@@ -242,7 +242,7 @@ func (s *Scheduler) DecideSudo(ctx context.Context, run domain.RunID, request st
 	}
 	var ending string
 	switch {
-	case entry.status.Terminal() || entry.retained:
+	case entry.status.Terminal():
 		ending = "closed"
 	case entry.end != nil:
 		ending = "closing"

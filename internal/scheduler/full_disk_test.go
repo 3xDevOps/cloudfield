@@ -597,21 +597,21 @@ func (h *fullDiskHost) guard() {
 	h.e.sched.guardVMDisks(h.t.Context())
 	for _, id := range h.vms.takeHeld() {
 		h.holds++
-		closed, memory, finished := h.releasable()
-		if closed+memory+finished == 0 {
+		memory, finished := h.releasable()
+		if memory+finished == 0 {
 			continue
 		}
 		free := h.free()
 		h.pausedForReleasable = append(h.pausedForReleasable, fmt.Sprintf(
-			"day %.2f: paused the session in %s with %d free bytes (reserve %d) while the server could have released %d bytes: %d in closed sessions' sandboxes, %d of sleeping sessions' saved memory, %d in sandboxes of subsessions that reported success over %s before",
-			h.day(), id, free, h.reserve, closed+memory+finished, closed, memory, finished, simFinishedAfter))
+			"day %.2f: paused the session in %s with %d free bytes (reserve %d) while the server could have released %d bytes: %d of sleeping sessions' saved memory, %d in sandboxes of subsessions that reported success over %s before",
+			h.day(), id, free, h.reserve, memory+finished, memory, finished, simFinishedAfter))
 	}
 }
 
 // releasable is what the server may release with nobody losing work: a
-// closed session's sandbox, a sleeping session's saved memory, and the
-// sandbox of a subsession whose reported success is simFinishedAfter old.
-func (h *fullDiskHost) releasable() (closed, memory, finished uint64) {
+// sleeping session's saved memory, and the sandbox of a subsession whose
+// reported success is simFinishedAfter old.
+func (h *fullDiskHost) releasable() (memory, finished uint64) {
 	s := h.e.sched
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -622,14 +622,11 @@ func (h *fullDiskHost) releasable() (closed, memory, finished uint64) {
 		}
 		saved, _ := h.vms.SavedMemory(context.Background(), sess.cid)
 		memory += saved
-		switch {
-		case e.retained && e.status.Terminal():
-			closed += h.vms.diskBytes(sess.cid)
-		case !sess.reported.IsZero() && h.now().Sub(sess.reported) >= simFinishedAfter:
+		if !sess.reported.IsZero() && h.now().Sub(sess.reported) >= simFinishedAfter {
 			finished += h.vms.diskBytes(sess.cid)
 		}
 	}
-	return closed, memory, finished
+	return memory, finished
 }
 
 // sweep is a supervisor loop turn, and the idle close once the hour changed.
@@ -895,10 +892,10 @@ func TestAFullDiskRecoversWithNobodyActing(t *testing.T) {
 	loaded := h.free()
 	h.quiet()
 	rested := h.disk.usage()
-	closed, memory, finished := h.releasable()
+	memory, finished := h.releasable()
 	_, _, published, _ := h.vms.recorded()
 	h.pinned()
-	floorClosed, floorMemory, floorFinished := h.releasable()
+	floorMemory, floorFinished := h.releasable()
 	passes, asked, repeats := h.vms.ladder(h.began)
 	released, ran, _, lost := h.vms.recorded()
 	below, lowest := h.disk.writesBelow()
@@ -941,9 +938,9 @@ func TestAFullDiskRecoversWithNobodyActing(t *testing.T) {
 	})
 
 	t.Run("the host at its floor holds nothing the server could release", func(t *testing.T) {
-		if floorClosed+floorMemory+floorFinished > 0 {
-			t.Fatalf("at its floor the reclaim ladder releases all it may: with %d free bytes (reserve %d) the server still holds %d bytes in closed sessions' sandboxes, %d of sleeping sessions' saved memory and %d in sandboxes of subsessions that reported success over %s before",
-				h.free(), h.reserve, floorClosed, floorMemory, floorFinished, simFinishedAfter)
+		if floorMemory+floorFinished > 0 {
+			t.Fatalf("at its floor the reclaim ladder releases all it may: with %d free bytes (reserve %d) the server still holds %d bytes of sleeping sessions' saved memory and %d in sandboxes of subsessions that reported success over %s before",
+				h.free(), h.reserve, floorMemory, floorFinished, simFinishedAfter)
 		}
 	})
 
@@ -960,8 +957,8 @@ func TestAFullDiskRecoversWithNobodyActing(t *testing.T) {
 				simFinishedAfter, simQuietDays, rested.FreeBytes, loaded, finished)
 		}
 		if mark := rested.TotalBytes / 100 * reclaimStartUsed; rested.UsedBytes >= mark {
-			t.Fatalf("after the load stops the host is under its tight mark of %d%% used by itself: %d days after the last launch %d of %d bytes are used, %d over the mark, with %d bytes left in closed sessions' sandboxes, %d of saved memory and %d in finished subsessions' sandboxes",
-				reclaimStartUsed, simQuietDays, rested.UsedBytes, rested.TotalBytes, rested.UsedBytes-mark, closed, memory, finished)
+			t.Fatalf("after the load stops the host is under its tight mark of %d%% used by itself: %d days after the last launch %d of %d bytes are used, %d over the mark, with %d bytes left of saved memory and %d in finished subsessions' sandboxes",
+				reclaimStartUsed, simQuietDays, rested.UsedBytes, rested.TotalBytes, rested.UsedBytes-mark, memory, finished)
 		}
 	})
 

@@ -49,11 +49,10 @@ func TestIntegrationServerUpdateAppliesUnderTheAvailableRule(t *testing.T) {
 	releaseExec := func() { releaseOnce.Do(func() { close(hold) }) }
 	t.Cleanup(releaseExec)
 	srv, err := New(ctx, Config{
-		DataDir:         filepath.Join(shortTempDir(t), "data"),
-		Addr:            "127.0.0.1:0",
-		Runtime:         rt,
-		RunContainerTTL: -time.Second,
-		PollInterval:    200 * time.Millisecond,
+		DataDir:      filepath.Join(shortTempDir(t), "data"),
+		Addr:         "127.0.0.1:0",
+		Runtime:      rt,
+		PollInterval: 200 * time.Millisecond,
 		SelfUpdate: serverupdate.Config{
 			Checker:    selfupdate.NewChecker(release.URL, time.Hour),
 			Executable: serverBin,

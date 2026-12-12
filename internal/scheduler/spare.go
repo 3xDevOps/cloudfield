@@ -548,7 +548,7 @@ func (s *Scheduler) savedWaits() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, e := range s.runs {
-		if e.asleepSaved && !e.retained && e.waking == nil && e.memorySaved > 0 {
+		if e.asleepSaved && e.waking == nil && e.memorySaved > 0 {
 			return true
 		}
 	}

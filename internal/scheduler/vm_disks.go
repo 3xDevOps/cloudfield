@@ -109,7 +109,7 @@ func (s *Scheduler) holdGrowingVMs(ctx context.Context, vms runtime.DiskUseRunti
 	s.mu.Lock()
 	sessions := map[runtime.ID]*supervised{}
 	for _, e := range s.runs {
-		if e.containerID != "" && e.asleepSince.IsZero() && !e.retained && !e.finalizing && !e.status.Terminal() {
+		if e.containerID != "" && e.asleepSince.IsZero() && !e.finalizing && !e.status.Terminal() {
 			sessions[e.containerID] = e
 		}
 	}
@@ -173,7 +173,7 @@ func (s *Scheduler) releaseHeldVMs(ctx context.Context) {
 	s.mu.Unlock()
 	for _, e := range held {
 		s.mu.Lock()
-		resumable := e.paused && !e.retained && e.asleepSince.IsZero() && !e.finalizing && !e.status.Terminal() && !e.noSandbox()
+		resumable := e.paused && e.asleepSince.IsZero() && !e.finalizing && !e.status.Terminal() && !e.noSandbox()
 		waiting := s.cfg.Now().Before(e.diskRetryAt)
 		s.mu.Unlock()
 		if !resumable {

@@ -6,7 +6,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/client"
@@ -36,7 +35,6 @@ func TestIntegrationLaunchAfterGoneSessionCleanupDocker(t *testing.T) {
 	t.Cleanup(func() { _ = cli.Close() })
 	e := newTestEnv(t, func(cfg *Config) {
 		cfg.Runtime = docker
-		cfg.RunContainerTTL = -time.Second
 		cfg.Harnesses = map[string]HarnessSpec{"fake": {TUIArgs: []string{"sh", "-c", "sleep 3600"}}}
 	})
 	ctx := t.Context()

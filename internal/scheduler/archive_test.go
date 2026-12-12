@@ -176,9 +176,7 @@ func TestSetArchivedRestore(t *testing.T) {
 // restore under the same archiveMu that guards SetArchived.
 func TestRelaunchRestoresArchivedRun(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) {
-		cfg.RunContainerTTL = time.Hour
-	})
+	e := newTestEnv(t, nil)
 	ctx := t.Context()
 	sub := e.subscribe(t)
 	run, _ := e.launchFake(t, "retain and archive")
@@ -234,9 +232,7 @@ func (s *failingUpdateRunStore) ClaimRunSandbox(context.Context, *domain.Run) er
 
 func TestRelaunchKeepsArchiveTimestampWhenPromotionFails(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) {
-		cfg.RunContainerTTL = time.Hour
-	})
+	e := newTestEnv(t, nil)
 	ctx := t.Context()
 	run, _ := e.launchFake(t, "archive then fail relaunch")
 	if err := e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {

@@ -121,7 +121,7 @@ func TestConcurrentCloseAndKill(t *testing.T) {
 // run. Both contend on the same retained container's lifecycle lock.
 func TestReleaseRacingRelaunchNeverDestroysActiveRun(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
+	e := newTestEnv(t, nil)
 	ctx := t.Context()
 	run, container := e.launchFake(t, "release versus relaunch")
 	if err := e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {
@@ -273,9 +273,7 @@ func TestRecoveryDestroysProvisioningContainer(t *testing.T) {
 // when the old terminal row that names it has expired.
 func TestSweepSkipsCheckoutSharedWithActiveRun(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) {
-		cfg.CheckoutTTL = time.Hour
-	})
+	e := newTestEnv(t, nil)
 	ctx := t.Context()
 
 	old := &domain.Run{
@@ -326,9 +324,7 @@ func TestSweepSkipsCheckoutSharedWithActiveRun(t *testing.T) {
 // stale terminal row after the same run has been reopened in memory.
 func TestSweepSkipsReopenedCheckoutFromStaleTerminalSnapshot(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) {
-		cfg.CheckoutTTL = time.Hour
-	})
+	e := newTestEnv(t, nil)
 	ctx := t.Context()
 	run := &domain.Run{
 		WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "reopened",

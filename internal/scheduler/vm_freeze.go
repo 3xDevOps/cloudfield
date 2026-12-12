@@ -184,13 +184,13 @@ func (s *Scheduler) settleFrozen(ctx context.Context, vms runtime.FreezeRuntime,
 		// that it is halted. A check may have listed it before the halt.
 		case e.asleepRunning && e.asleepHalted:
 			s.thawBraked(vms, cid)
-		case busy && !e.admitting || e.status == domain.RunProvisioning || !e.retained && (e.status.Terminal() || e.killRequested || e.finalizing):
+		case busy && !e.admitting || e.status == domain.RunProvisioning || e.status.Terminal() || e.killRequested || e.finalizing:
 			s.thawBraked(vms, cid)
 		// A spare is removed, never frozen.
 		case e.spare != nil:
 		default:
 			s.vmBrakeTargets = append(s.vmBrakeTargets, cid)
-			if slices.Contains(froze, cid) && !e.retained && !e.paused && now.Sub(e.frozenNotedAt) >= memoryFrozenNoteEvery {
+			if slices.Contains(froze, cid) && !e.paused && now.Sub(e.frozenNotedAt) >= memoryFrozenNoteEvery {
 				e.frozenNotedAt = now
 				noted = append(noted, e)
 			}

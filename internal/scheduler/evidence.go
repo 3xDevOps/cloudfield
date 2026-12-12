@@ -803,33 +803,6 @@ func captureCause(err error, was string) string {
 	return cleanupEvidenceError
 }
 
-func (s *Scheduler) retainAfterEvidenceFailure(entry *supervised, err error) {
-	if entry == nil {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.runs[entry.runID] != entry {
-		return
-	}
-	now := time.Now().UTC()
-	entry.retained = true
-	if entry.retainedUntil == nil || now.Before(*entry.retainedUntil) {
-		entry.retainedUntil = &now
-	}
-	entry.evidencePending = true
-	entry.cleanupError = entry.evidenceCause(captureCause(err, entry.cleanupError))
-	entry.finalizing = false
-	if entry.kept != nil {
-		close(entry.kept)
-		entry.kept = nil
-	}
-	if err := s.writeSidecar(entry.sidecar()); err != nil {
-		slog.Warn("scheduler: persist evidence-retained sidecar", "run", entry.runID, "error", err)
-	}
-	s.publishRetentionLocked(entry.runID)
-}
-
 // persistEvidenceIdentity records the exact commit/exit identity before a
 // capture attempt. A crash after Git publication but before packet metadata
 // commits therefore retries the same packet key.
@@ -891,7 +864,6 @@ func (s *Scheduler) persistEvidencePending(run domain.RunID, identity string, er
 	if persistErr := s.persistEvidencePendingErr(run, identity, captureCause(err, s.cleanupErrorLocked(run))); persistErr != nil {
 		slog.Warn("scheduler: persist evidence-pending sidecar", "run", run, "error", persistErr)
 	}
-	s.publishRetentionLocked(run)
 }
 
 func (s *Scheduler) resolveEvidencePending(ctx context.Context, run domain.RunID, outcome domain.RunStatus, identity string) error {
@@ -920,7 +892,6 @@ func (s *Scheduler) resolveEvidencePending(ctx context.Context, run domain.RunID
 		}
 		entry.evidencePending = false
 		entry.cleanupError = sc.CleanupError
-		s.publishRetentionLocked(run)
 		s.mu.Unlock()
 		return nil
 	}
@@ -938,13 +909,11 @@ func (s *Scheduler) resolveEvidencePending(ctx context.Context, run domain.RunID
 	}
 	if sc.ContainerID == "" && !sc.Retained && !sc.DestroyPending {
 		s.removeSidecar(run)
-		s.publishRetention(run)
 		return nil
 	}
 	if err := s.writeSidecar(sc); err != nil {
 		return err
 	}
-	s.publishRetention(run)
 	return nil
 }
 

@@ -225,9 +225,9 @@ func TestASessionOnAnotherMachineIsLeftAloneByRecoveryAndSweeps(t *testing.T) {
 		}
 	}
 	end(ended.ID, "")
-	end(kept.ID, retainedCloseReason)
+	end(kept.ID, "closed")
 	keep(kept.ID, false)
-	end(asleep.ID, retainedCloseReason)
+	end(asleep.ID, "closed")
 	keep(asleep.ID, true)
 	end(unrecorded.ID, "")
 	if err := os.Remove(e.sched.sidecarPath(unrecorded.ID)); err != nil {
@@ -276,7 +276,6 @@ func TestASessionOnAnotherMachineIsLeftAloneByRecoveryAndSweeps(t *testing.T) {
 	cfg.Runtime = rt
 	cfg.Store = storetest.Unscoped{DB: db}
 	cfg.PTY = newFakePTY()
-	cfg.CheckoutTTL = time.Hour
 	next, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)

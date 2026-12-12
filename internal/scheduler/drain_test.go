@@ -110,6 +110,9 @@ func TestAFirstStartDestroysNothingBeforeItIsReady(t *testing.T) {
 		if n := e.git.commitCount(id); n != 0 {
 			t.Fatalf("recovery made %d commits in %s; want none before the drain", n, id)
 		}
+		if !s2.RetainsContainer(ctx, id) {
+			t.Fatalf("%s does not count as keeping its sandbox, so coordination recovery would remove the directory its VM mounts to boot", id)
+		}
 	}
 }
 

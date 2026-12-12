@@ -327,7 +327,6 @@ func (s *Scheduler) recordCaptureCauseLocked(run domain.RunID, cause func(was st
 		if err := s.writeSidecar(entry.sidecar()); err != nil {
 			slog.Warn("scheduler: persist the capture boot's outcome", "run", run, "error", err)
 		}
-		s.publishRetentionLocked(run)
 		return
 	}
 	sc, err := s.readSidecar(run)
@@ -342,7 +341,6 @@ func (s *Scheduler) recordCaptureCauseLocked(run domain.RunID, cause func(was st
 	if err := s.writeSidecar(sc); err != nil {
 		slog.Warn("scheduler: persist the capture boot's outcome", "run", run, "error", err)
 	}
-	s.publishRetentionLocked(run)
 }
 
 // captureJobWaitLocked is the error of a capture that waits for job, nil

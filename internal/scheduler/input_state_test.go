@@ -30,7 +30,6 @@ func TestInputStateHoldsWhileNobodyCanAnswer(t *testing.T) {
 		{"finalizing", func(e *supervised, on bool) { e.finalizing = on }, "inputs=[permission-1] held=true"},
 		{"exit observed", func(e *supervised, on bool) { e.exitObserved = on }, "inputs=[] held=true"},
 		{"exit yielded to a move", func(e *supervised, on bool) { e.exitYielded = on }, "inputs=[permission-1] held=true"},
-		{"retained", func(e *supervised, on bool) { e.retained = on }, "inputs=[] held=true"},
 		{"destroy pending", func(e *supervised, on bool) { e.destroyPending = on }, "inputs=[] held=true"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

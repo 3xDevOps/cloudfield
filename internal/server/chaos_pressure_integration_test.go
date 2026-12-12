@@ -127,7 +127,7 @@ func TestIntegrationChaosDiskPressure(t *testing.T) {
 
 	// A boot with the TTL turned down is the operator's GC: the checkouts
 	// go, the branches stay, and the gauge drops to match.
-	env.restart(t, Config{CheckoutTTL: time.Nanosecond})
+	env.restart(t, Config{})
 	// Every checkout, not just the first. The sweep walks runs in ID order
 	// and removes them one at a time, so waiting on done[0] alone proves
 	// nothing about the rest and races the ones still queued behind it.

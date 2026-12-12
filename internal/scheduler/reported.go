@@ -23,17 +23,15 @@ import (
 const reportFinishDeadline = 2 * time.Minute
 
 const (
-	reportedSuccessReason         = domain.ReportedSuccessReason
-	reportedFailureReason         = domain.ReportedFailureReason
-	reportedSuccessRetainedReason = reportedSuccessReason + domain.RetainedReasonSuffix
-	reportedFailureRetainedReason = reportedFailureReason + domain.RetainedReasonSuffix
-	blockedReasonPrefix           = domain.BlockedReasonPrefix
-	needsInputReasonPrefix        = domain.NeedsInputReasonPrefix
-	exitedCompletedReason         = "agent exited; results committed"
-	exitedFailedReasonPrefix      = "agent exited "
-	evidenceUnavailableReason     = "evidence unavailable: session checkout missing"
-	evidenceOverLimitReason       = "evidence unavailable: evidence storage limit exceeded"
-	workUncapturedReason          = "work could not be captured: the session VM stopped before its final commit and is gone"
+	reportedSuccessReason     = domain.ReportedSuccessReason
+	reportedFailureReason     = domain.ReportedFailureReason
+	blockedReasonPrefix       = domain.BlockedReasonPrefix
+	needsInputReasonPrefix    = domain.NeedsInputReasonPrefix
+	exitedCompletedReason     = "agent exited; results committed"
+	exitedFailedReasonPrefix  = "agent exited "
+	evidenceUnavailableReason = "evidence unavailable: session checkout missing"
+	evidenceOverLimitReason   = "evidence unavailable: evidence storage limit exceeded"
+	workUncapturedReason      = "work could not be captured: the session VM stopped before its final commit and is gone"
 	// workLostReason is workUncapturedReason as older servers stored it.
 	workLostReason = "work could not be captured: the session VM stopped before its final commit and is gone; the checkout's changes since the branch's last published commit are lost"
 )
@@ -115,25 +113,6 @@ func reportedClose(outcome domain.RunStatus) closeSpec {
 		return closeSpec{outcome: outcome, reason: reportedSuccessReason, reported: true}
 	}
 	return closeSpec{outcome: outcome, reason: reportedFailureReason, reported: true}
-}
-
-// releasedReason is the reason a retained run keeps once its container is
-// gone, and whether the row needs it.
-func releasedReason(status domain.RunStatus, reason, closed string) (string, bool) {
-	reason, note := withoutCleanupNote(reason)
-	var released string
-	switch {
-	case status == domain.RunCompleted && reason == reportedSuccessRetainedReason:
-		released = reportedSuccessReason
-	case status == domain.RunFailed && reason == reportedFailureRetainedReason:
-		released = reportedFailureReason
-	case status == domain.RunMerged || status == domain.RunAbandoned ||
-		(status == domain.RunCompleted && reason == retainedCloseReason):
-		released = closed
-	default:
-		return "", false
-	}
-	return withCleanupNote(released, note), true
 }
 
 // relabelLocked rewrites a terminal run's reason without changing its status.

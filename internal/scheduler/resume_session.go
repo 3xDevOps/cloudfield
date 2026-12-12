@@ -222,7 +222,6 @@ func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor dom
 		WorkspaceID: open.WorkspaceID, RunID: run, ActorID: actor,
 		Payload: events.RunStatusPayload{From: latest.Status, To: domain.RunNeedsAttention, Activity: open.Activity, StatusSeq: open.StatusSeq},
 	})
-	s.publishRetentionLocked(run)
 	s.mu.Unlock()
 	if latest.ArchivedAt != nil {
 		s.publishArchived(ctx, open, actor)
@@ -378,7 +377,6 @@ func (s *Scheduler) closeNoSandboxLocked(ctx context.Context, entry *supervised,
 		return err
 	}
 	delete(s.runs, run)
-	s.publishRetentionLocked(run)
 	s.mu.Unlock()
 	spec.written()
 	s.acp.ended(run)
@@ -417,7 +415,6 @@ func (s *Scheduler) closeAsBefore(ctx context.Context, entry *supervised, spec c
 	}
 	entry.endedBefore = nil
 	delete(s.runs, run)
-	s.publishRetentionLocked(run)
 	s.mu.Unlock()
 	s.acp.ended(run)
 	s.removeSidecar(run)

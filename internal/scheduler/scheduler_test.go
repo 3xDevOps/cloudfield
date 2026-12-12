@@ -1497,21 +1497,6 @@ func TestTaskLine(t *testing.T) {
 	}
 }
 
-func TestRetentionTTLDefaults(t *testing.T) {
-	t.Parallel()
-	e := newTestEnv(t, nil)
-	if got := e.sched.cfg.CheckoutTTL; got != 72*time.Hour {
-		t.Fatalf("default CheckoutTTL = %v, want 72h", got)
-	}
-	if got := e.sched.cfg.RunContainerTTL; got != 30*24*time.Hour {
-		t.Fatalf("default RunContainerTTL = %v, want 720h", got)
-	}
-	disabled := newTestEnv(t, func(cfg *Config) { cfg.CheckoutTTL = -1 })
-	if got := disabled.sched.cfg.CheckoutTTL; got >= 0 {
-		t.Fatalf("negative CheckoutTTL = %v, want kept negative (GC disabled)", got)
-	}
-}
-
 func TestLaunchPinsProfileWithoutMount(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, func(cfg *Config) {

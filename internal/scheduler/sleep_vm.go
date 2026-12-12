@@ -34,9 +34,6 @@ type woke struct {
 	// restoreErr is why a VM's saved state could not be restored, so it
 	// started again from its disks.
 	restoreErr error
-	// closed is a closed session's VM or container, which a Relaunch
-	// started.
-	closed bool
 	// shell is why a Standard session started from the VM's disks runs a
 	// login shell and no agent.
 	shell string
@@ -61,8 +58,6 @@ func (w woke) notice() string {
 		return "Cloudfield had saved this session to disk and restored it. Its processes, terminals and conversation carry on where they were; connections to outside the session may have dropped while it slept."
 	case w.restoreErr != nil:
 		return "Cloudfield could not restore this session's saved state, so it started the session again from its disk. Processes and terminals that were running were stopped; " + kept + " The restore failed: " + w.restoreErr.Error()
-	case w.closed:
-		return "Cloudfield started this closed session again from its disk. Processes and terminals that were running when it closed are gone; " + kept
 	}
 	return "Cloudfield had stopped this idle session's container. Processes and terminals that were running were stopped; " + kept
 }
@@ -398,14 +393,13 @@ func (s *Scheduler) resupplyCacheMount(ctx context.Context, run *domain.Run, cid
 }
 
 // restoreAsleep restores entry's saved VM under a fresh wait. A VM with no
-// saved state, as a close, disk reclaim or a VM that stopped before its save
-// leaves it, starts from its disks. So does one whose saved state cannot be
-// restored, unless coldStartRefusal keeps that state: the wake then fails
-// with the restore's error. Caller holds entry.lifecycleMu and has reserved
-// capacity.
+// saved state, as one that stopped before its save leaves it, starts from
+// its disks. So does one whose saved state cannot be restored, unless
+// coldStartRefusal keeps that state: the wake then fails with the restore's
+// error. Caller holds entry.lifecycleMu and has reserved capacity.
 func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver runtime.SaveRuntime) (woke, error) {
 	s.mu.Lock()
-	cid, closed := entry.containerID, entry.retained
+	cid := entry.containerID
 	s.mu.Unlock()
 	if run, runErr := s.cfg.Store.GetRun(ctx, entry.runID); runErr == nil {
 		s.resupplyCacheMount(ctx, run, cid)
@@ -417,16 +411,9 @@ func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver 
 	}
 	restoreErr := saver.Restore(ctx, cid)
 	if restoreErr == nil {
-		// A closed session was saved paused, and comes back paused.
-		if closed {
-			if err := s.cfg.Runtime.Resume(ctx, cid); err != nil {
-				return woke{}, fmt.Errorf("resume the restored session: %w", err)
-			}
-		} else {
-			// As below: only a session saved with its processes frozen in
-			// the guest comes back frozen, and resuming any other fails.
-			_ = s.cfg.Runtime.Resume(ctx, cid)
-		}
+		// As below: only a session saved with its processes frozen in the
+		// guest comes back frozen, and resuming any other fails.
+		_ = s.cfg.Runtime.Resume(ctx, cid)
 		runtime.Part(ctx, "vm_resume")
 		s.superviseWoken(entry)
 		return woke{restored: true}, nil
@@ -456,7 +443,6 @@ func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver 
 	if s.superCtx.Err() != nil {
 		return woke{}, restoreErr
 	}
-	how := woke{closed: closed}
 	if !errors.Is(restoreErr, runtime.ErrNotSaved) {
 		reason, err := s.coldStartRefusal(ctx, entry)
 		if err != nil {
@@ -470,12 +456,8 @@ func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver 
 			return woke{}, &saveLoadFailure{load: restoreErr, err: err}
 		}
 	}
-	// A closed session has no saved state by design; an open one without it
-	// is told why its processes are gone.
-	if !closed || !errors.Is(restoreErr, runtime.ErrNotSaved) {
-		slog.Warn("scheduler: restore a sleeping session; starting it from its disk", "run", entry.runID, "error", restoreErr)
-		how.restoreErr = restoreErr
-	}
+	slog.Warn("scheduler: restore a sleeping session; starting it from its disk", "run", entry.runID, "error", restoreErr)
+	how := woke{restoreErr: restoreErr}
 	// Stop discards the saved state and a half-restored VM alike.
 	if err := s.stopSandbox(ctx, entry, cid); err != nil {
 		return woke{}, errors.Join(how.restoreErr, fmt.Errorf("discard the saved state: %w", err))
@@ -591,17 +573,13 @@ func (s *Scheduler) setBootCommand(ctx context.Context, entry *supervised, saver
 // could not load instead of starting again from its disk, empty when it
 // starts: only an Enhanced session of an agent that restores its
 // conversation in a new process does. Any other would come back with a new
-// conversation while its saved memory may restore on a later try. A closed
-// session starts from its disk whatever its agent. It fails when it cannot
-// tell.
+// conversation while its saved memory may restore on a later try. It fails
+// when it cannot tell.
 func (s *Scheduler) coldStartRefusal(ctx context.Context, entry *supervised) (string, error) {
 	s.mu.Lock()
-	enhanced, closed := entry.acp && entry.launchMode == domain.LaunchACP, entry.retained
+	enhanced := entry.acp && entry.launchMode == domain.LaunchACP
 	s.mu.Unlock()
-	if closed {
-		return "", nil
-	}
-	const keep = "its saved state and disk are kept: try waking it again, or close it and relaunch it, which starts it from its disk"
+	const keep = "its saved state and disk are kept: try waking it again, or close it, which commits its work to its branch and removes its sandbox, and resume it in a new one"
 	if !enhanced {
 		return "a Standard session may not find its conversation again in a new process; " + keep, nil
 	}
@@ -741,7 +719,7 @@ func keptSaveError(err error) string {
 // entry.lifecycleMu.
 func (s *Scheduler) noteKeptSave(ctx context.Context, entry *supervised, err error) {
 	s.mu.Lock()
-	open := s.runs[entry.runID] == entry && !entry.asleepSince.IsZero() && !entry.retained
+	open := s.runs[entry.runID] == entry && !entry.asleepSince.IsZero()
 	s.mu.Unlock()
 	if !open || s.superCtx.Err() != nil {
 		return

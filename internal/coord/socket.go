@@ -272,8 +272,8 @@ func (s *Service) Release(run domain.RunID) error {
 
 // recoverListeners rebuilds the authenticated run transport after a restart,
 // independently of conflict policy. Active runs, spare sessions that wait for
-// a launch, and retained terminal containers keep their sockets; every other
-// run's directory is garbage collected.
+// a launch, and ended runs whose sandbox is not removed yet keep their
+// sockets; every other run's directory is garbage collected.
 func (s *Service) recoverListeners(ctx context.Context) error {
 	entries, err := os.ReadDir(s.cfg.Dir)
 	if errors.Is(err, os.ErrNotExist) {

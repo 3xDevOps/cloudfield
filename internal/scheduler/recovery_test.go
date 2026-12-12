@@ -663,10 +663,8 @@ func TestRecoveryUnstartedDestroyFailureRetainsPendingOwner(t *testing.T) {
 	if !sc.DestroyPending {
 		t.Fatalf("unstarted pending sidecar = %+v, want destroy-pending active state", sc)
 	}
-	info, err := s2.Retention(r)
-	if err != nil || !info.CleanupPending || info.CleanupError != cleanupRuntimeError ||
-		sc.CleanupError != info.CleanupError {
-		t.Fatalf("destroy failure visibility = %+v, sidecar %+v, %v", info, sc, err)
+	if sc.CleanupError != cleanupRuntimeError {
+		t.Fatalf("destroy failure diagnostic = %+v", sc)
 	}
 	s2.sweepRetained(ctx)
 	waitFor(t, "unstarted retry destroy", func() bool { return e.rt.byName(string(r.ID)) == nil })
@@ -674,9 +672,8 @@ func TestRecoveryUnstartedDestroyFailureRetainsPendingOwner(t *testing.T) {
 	if row.Status != domain.RunInterrupted {
 		t.Fatalf("unstarted row after retry = %s, want interrupted", row.Status)
 	}
-	info, err = s2.Retention(row)
-	if err != nil || info.CleanupPending || info.CleanupError != "" || info.RetainedUntil != nil {
-		t.Fatalf("successful retry retained cleanup diagnostic: %+v, %v", info, err)
+	if _, err = s2.readSidecar(r.ID); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("successful retry left its record: %v", err)
 	}
 	s2.mu.Lock()
 	defer s2.mu.Unlock()

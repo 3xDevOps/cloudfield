@@ -572,7 +572,6 @@ func (s *Scheduler) dropRecord(ctx context.Context, entry *supervised) {
 		}
 		delete(s.runs, run)
 		s.syncRunUserReservationsLocked()
-		s.publishRetentionLocked(run)
 	}
 	s.mu.Unlock()
 	s.publishSleep(entry)

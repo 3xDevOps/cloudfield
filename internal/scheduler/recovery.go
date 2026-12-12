@@ -23,23 +23,15 @@ import (
 )
 
 const (
-	retainedCloseReason       = "closed" + domain.RetainedReasonSuffix
-	retainedExpiredReason     = "retained container expired"
-	retainedUnavailableReason = "retained container unavailable"
-	retainedReclaimedReason   = "retained container reclaimed for disk space"
-	recoveryPTYRetryInitial   = 10 * time.Millisecond
-	recoveryPTYRetryMax       = 250 * time.Millisecond
-	defaultExitProbeTimeout   = 2 * time.Second
-	runRecoveryConcurrency    = 4
+	recoveryPTYRetryInitial = 10 * time.Millisecond
+	recoveryPTYRetryMax     = 250 * time.Millisecond
+	defaultExitProbeTimeout = 2 * time.Second
+	runRecoveryConcurrency  = 4
 	// recoveryStepTimeout bounds each step of startup recovery that waits
 	// for an answer from inside one session's container, which may never
 	// come.
 	recoveryStepTimeout = 30 * time.Second
 )
-
-func retainedTransitionError() error {
-	return fmt.Errorf("%w: %s", ErrInvalidTransition, retainedUnavailableReason)
-}
 
 // adoptLiveSidecar installs an active run's durable container owner after a
 // recovery probe was inconclusive.
@@ -72,44 +64,6 @@ func (s *Scheduler) adoptLiveSidecar(r *domain.Run, sc sidecar) *supervised {
 		slog.Warn("scheduler: clear a stale cleanup during close recovery", "run", r.ID, "error", err)
 	}
 	return entry
-}
-
-// startRetainedWaitAfterDestroyFailure adds a Wait owner only when the
-// retained container is still alive. startSupervision supplies the
-// single-owner check when another recovery path already won the race.
-func (s *Scheduler) startRetainedWaitAfterDestroyFailure(ctx context.Context, entry *supervised) {
-	if entry == nil || ctx.Err() != nil {
-		return
-	}
-	s.mu.Lock()
-	eligible := s.runs[entry.runID] == entry && entry.retained && !entry.waitStarted
-	s.mu.Unlock()
-	if !eligible {
-		return
-	}
-	probeCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
-	_, err := s.cfg.Runtime.Wait(probeCtx, entry.containerID)
-	cancel()
-	if errors.Is(err, context.DeadlineExceeded) {
-		s.startSupervision(entry)
-	}
-}
-
-// markRetainedDestroyDueLocked keeps failed destroy ownership eligible for
-// the next bounded sweep. The sidecar remains the durable ownership record.
-func (s *Scheduler) markRetainedDestroyDueLocked(entry *supervised) {
-	if entry == nil || s.runs[entry.runID] != entry || !entry.retained {
-		return
-	}
-	now := time.Now().UTC()
-	entry.destroyPending = true
-	if entry.retainedUntil == nil || now.Before(*entry.retainedUntil) {
-		entry.retainedUntil = &now
-	}
-	if err := s.writeSidecar(entry.sidecar()); err != nil {
-		slog.Warn("scheduler: persist retained destroy retry", "run", entry.runID, "error", err)
-	}
-	s.publishRetentionLocked(entry.runID)
 }
 
 // recoverRuns resumes supervision where the container still runs and
@@ -552,7 +506,6 @@ func (s *Scheduler) finishDestroyPending(ctx context.Context, entry *supervised)
 	delete(s.runs, entry.runID)
 	s.mu.Unlock()
 	s.removeSidecar(entry.runID)
-	s.publishRetention(entry.runID)
 	return nil
 }
 func (s *Scheduler) preserveRecoveryWork(ctx context.Context, run domain.RunID, task string) error {
@@ -964,7 +917,6 @@ func (s *Scheduler) cleanupLeftoverContainer(ctx context.Context, cid runtime.ID
 		}
 	}
 	s.removeSidecar(run)
-	s.publishRetention(run)
 	return nil
 }
 func (s *Scheduler) didNotSurvive(ctx context.Context, r *domain.Run, cid runtime.ID) {
