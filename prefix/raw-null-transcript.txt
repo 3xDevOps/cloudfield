@@ -1,0 +1,49 @@
+evidence  /tmp/cloudfield-verify-evidence-1000/cfv-cT8ncN/raw-null-desktop
+2026-12-12T22:12:14.201Z drive /tmp/clo147-final/scripts/raw-null.ts on desktop (1280x720, dark), run /tmp/cfv-cT8ncN, members alice and bob
+2026-12-12T22:12:14.203Z step raw branch_prefix null
+2026-12-12T22:12:14.573Z cli cloudfield workspace settings --message-others admins-only -> exit 0
+$ cloudfield workspace settings --message-others admins-only
+workspace ws-kqs7aqbmqv project
+base branch     main
+message others  admins-only (only a session's owner and admins may message, control or kill it)
+questions       on (sessions ask with a default and keep working)
+branch prefix   cloudfield/ (new sessions' branches are named cloudfield/<name>)
+subsessions      8 busy at once per parent session (more queue)
+[exit 0]
+
+2026-12-12T22:12:14.715Z cli cloudfield workspace settings -> exit 0
+$ cloudfield workspace settings
+workspace ws-kqs7aqbmqv project
+base branch     main
+message others  admins-only (only a session's owner and admins may message, control or kill it)
+questions       on (sessions ask with a default and keep working)
+branch prefix   cloudfield/ (new sessions' branches are named cloudfield/<name>)
+subsessions      8 busy at once per parent session (more queue)
+[exit 0]
+
+> POST /api/v1/workspace.settings {"workspace_id":"ws-kqs7aqbmqv","branch_prefix":null}
+error: /api/v1/workspace.settings: 400: {"error":{"code":-32602,"message":"branch_prefix must be a string; \"\" names branches at the top level"}}
+
+
+2026-12-12T22:12:14.880Z cli cloudfield workspace settings -> exit 0
+$ cloudfield workspace settings
+workspace ws-kqs7aqbmqv project
+base branch     main
+message others  admins-only (only a session's owner and admins may message, control or kill it)
+questions       on (sessions ask with a default and keep working)
+branch prefix   cloudfield/ (new sessions' branches are named cloudfield/<name>)
+subsessions      8 busy at once per parent session (more queue)
+[exit 0]
+
+2026-12-12T22:12:15.051Z cli cloudfield workspace settings --message-others everyone -> exit 0
+$ cloudfield workspace settings --message-others everyone
+workspace ws-kqs7aqbmqv project
+base branch     main
+message others  everyone (collaborators may message, control and kill each other's sessions)
+questions       on (sessions ask with a default and keep working)
+branch prefix   cloudfield/ (new sessions' branches are named cloudfield/<name>)
+subsessions      8 busy at once per parent session (more queue)
+[exit 0]
+
+2026-12-12T22:12:15.051Z   ok (848 ms)
+2026-12-12T22:12:15.531Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-cT8ncN/raw-null-desktop
