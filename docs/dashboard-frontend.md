@@ -8872,6 +8872,9 @@ Only shipped Codex with `api_key_login` in `agent.list` offers key entry
 and **Switch account** beside **Run**. The dialog reads `agent.list`
 on open and again on **Start device sign-in** or **Save API key**.
 A healthy existing login requires `agent.login.check` each time.
+If the server lacks that check or accepts only Claude Code, ask an admin
+to update the Cloudfield server before replacing a Codex login.
+First-time device sign-in still works.
 A changed login requires a fresh choice. Signed-out recovery skips the
 session check so a waiting session can resume. The server checks key saves.
 

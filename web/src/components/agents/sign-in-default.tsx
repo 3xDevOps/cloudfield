@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { codexCheckFailure, sameCodexLogin, serverChanged, useCodexLogin } from '@/components/agents/codex-login'
+import { codexCheckFailure, codexCheckUnsupported, sameCodexLogin, serverChanged, useCodexLogin } from '@/components/agents/codex-login'
 import { CodexSignIn, type CodexMethod, keyLoginFailure } from '@/components/agents/codex-sign-in'
 import { label, loginFor } from '@/components/agents/agent-copy'
 import { AddedSwitches, loginAgent, useAgentLogins } from '@/components/agents/agent-logins'
@@ -305,7 +305,9 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
         <StepBody>
           {check === 'checking'
             ? <p role="status" className="text-ui-sm text-muted">{isCodex ? 'Checking your Codex login…' : 'Checking the sessions on your default login…'}</p>
-            : (
+            : isCodex && check === codexCheckUnsupported
+              ? <Callout tone="needs-you" role="alert">{check}</Callout>
+              : (
                 <Callout tone="failed" role="alert" actions={<Button size="sm" variant="secondary" onClick={() => runCheck()}>Retry</Button>}>
                   {isCodex ? check : <span className="font-code"><ServerText text={check} /></span>}
                 </Callout>

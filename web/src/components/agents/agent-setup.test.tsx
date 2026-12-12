@@ -1,10 +1,11 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { AgentSetup } from '@/components/agents/agent-setup'
 import { ModeComparison } from '@/components/agents/mode-comparison'
-import type { Api } from '@/lib/api'
+import { ApiError, type Api } from '@/lib/api'
 import type { AgentInfo, GatewayCapabilities } from '@/lib/types'
 import { useStore } from '@/store'
-import { agentInfo, fakeApi } from '@/test/fixtures'
+import { agentInfo, fakeApi, serverInfo } from '@/test/fixtures'
+import { StubSocket } from '@/test/stub-socket'
 
 const { terminalDock } = vi.hoisted(() => ({ terminalDock: vi.fn(() => null) }))
 vi.mock('@/routes/environment/terminal-dock', () => ({ TerminalDock: terminalDock }))
@@ -215,13 +216,41 @@ describe('agent setup', () => {
     expect(terminalDock).not.toHaveBeenCalled()
   })
 
-  it('keeps the device route on an old server and suggests updating for keys', () => {
-    useStore.setState({ capabilities: { ...caps, ws: ['terminal'] } })
-    setUp(codex)
-    expect(screen.getByRole('button', { name: 'ChatGPT device code' })).toBeDefined()
+  it.each([
+    new ApiError(400, 'agent.login.check: agent must be claude: only Claude Code keeps added logins', -32602),
+    new ApiError(404, 'agent.login.check: method not found', -32601),
+  ])('requires a server update when setup cannot check an existing Codex login (%s)', async (refusal) => {
+    useStore.setState({ capabilities: { ...caps, ws: ['terminal'] }, info: serverInfo })
+    const installed = { ...codex, login_found: true, login_command: 'codex login --device-auth' }
+    const client = fakeApi({
+      agentList: vi.fn(async () => [installed]),
+      agentLoginCheck: vi.fn(async () => { throw refusal }),
+    })
+    setUp(installed, client)
+    fireEvent.click(screen.getByRole('button', { name: 'ChatGPT device code' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    const warning = await dialog.findByRole('alert')
+    expect(client.agentLoginCheck).toHaveBeenCalledExactlyOnceWith('codex')
+    expect(warning.textContent).toMatch(/update the Cloudfield server.*replacing your Codex login/i)
+    expect(dialog.queryByRole('button', { name: 'Retry' })).toBeNull()
+    expect(dialog.queryByRole('button', { name: 'Start device sign-in' })).toBeNull()
+    expect(client.terminalSocket).not.toHaveBeenCalled()
+    expect(client.agentLoginApiKey).not.toHaveBeenCalled()
+  })
+
+  it('starts first-time device sign-in on an old server and suggests updating for keys', async () => {
+    StubSocket.install()
+    useStore.setState({ capabilities: { ...caps, ws: ['terminal'] }, info: serverInfo })
+    const installed = { ...codex, login_found: false, login_command: 'codex login --device-auth' }
+    const client = fakeApi({ agentList: vi.fn(async () => [installed]) })
+    setUp(installed, client)
     expect(screen.getByText(/For OpenAI API key sign-in/)).toBeDefined()
     expect(document.body.textContent).not.toContain('--with-api-key')
     expect(terminalDock).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'ChatGPT device code' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Start device sign-in' }))
+    await waitFor(() => expect(StubSocket.opened).toHaveLength(1))
+    expect(client.agentLoginCheck).not.toHaveBeenCalled()
   })
 
   it('offers Claude subscription, Console and the separate workspace key', () => {

@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
-import { type Api, ApiError } from '@/lib/api'
+import { type Api, ApiError, codeMethodNotFound } from '@/lib/api'
 import type { AgentInfo } from '@/lib/types'
 import { type RootState, useStore } from '@/store'
 
@@ -13,7 +13,13 @@ export function savedCodexKind(agent: AgentInfo) {
 
 export const loginInUse = 'Sessions are using your default Codex login. Try again once they release it.'
 
+export const codexCheckUnsupported = 'Ask an admin to update the Cloudfield server before replacing your Codex login. This version cannot check which sessions use it.'
+
 export function codexCheckFailure(error: unknown) {
+  if (error instanceof ApiError && (
+    (error.code === -32602 && error.message.includes('agent must be claude')) ||
+    (error.code === codeMethodNotFound && error.message.includes('agent.login.check'))
+  )) return codexCheckUnsupported
   if (error instanceof ApiError && error.code === -32003 && error.message.includes('your default login is in use')) {
     return loginInUse
   }
