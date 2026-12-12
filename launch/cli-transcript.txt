@@ -1,0 +1,98 @@
+$ cloudfield session Fix the login redirect --agent mock --branch fix/login-redirect
+session run-8a98mfcnjk running
+[exit 0]
+
+$ cloudfield sessions run-8a98mfcnjk
+run        run-8a98mfcnjk
+status     Waiting
+reason     turn ended without a report
+workspace  project (ws-gp3920tq5f)
+branch     fix/login-redirect
+state      needs-attention
+agent      mock
+mode       enhanced
+[exit 0]
+
+$ cloudfield pull run-8a98mfcnjk
+Branch fix/login-redirect is ready. Switch with: git -C /tmp/cfv-AeDUCA/repos/project switch fix/login-redirect
+[exit 0]
+
+$ cloudfield session Fix the login redirect again --agent mock --branch main
+cloudfield: rpc error -32602: invalid branch name "main": it is a protected branch name
+[exit 1]
+
+$ cloudfield session Fix the login redirect again --agent mock --branch fix/login-redirect
+cloudfield: rpc error -32602: invalid branch name "fix/login-redirect": a branch of that name already exists
+[exit 1]
+
+$ cloudfield session Fix the login redirect again --agent mock --branch fix
+cloudfield: rpc error -32602: invalid branch name "fix": it nests with the branch fix/login-redirect, and git cannot hold both
+[exit 1]
+
+$ cloudfield session --help
+usage: cloudfield session <task> [flags]
+       cloudfield session - [flags]
+       cloudfield session --template <name> [--param <name=value>]... [--workspace <name>]
+       cloudfield session switch <session-id> --mode standard|enhanced
+       cloudfield session set <session-id> [--model <model>] [--effort <level>] [--permission-prompts allow|ask|follow]
+       cloudfield session conversation <session-id> retry|new
+
+launch an agent session
+
+flags:
+  -account string
+    	member ID whose shared agent account to use
+  -agent string
+    	agent name
+  -branch string
+    	name of the session's branch, used exactly as typed: no prefix is added, and the agent cannot rename it (default: the agent names the branch)
+  -cached-base string
+    	retry a launch from an exact accepted base commit
+  -children string
+    	subsessions this session's agent may start: on or off for this session only (default: your setting, cloudfield subsessions)
+  -effort string
+    	effort or thinking level, one of the agent's effort_levels in cloudfield agent list --json; empty keeps the agent's default
+  -fallback string
+    	member IDs to launch on, in order, when the account's usage is exhausted, comma separated (default: every account you may use, most usage left first)
+  -idempotency-key string
+    	the key a failed or interrupted launch printed: the retry returns that launch's session instead of starting another (default: a new key)
+  -linear-issue string
+    	link the session to a Linear issue, https://linear.app/<workspace>/issue/<TEAM>-<number> (default: the first Linear issue link in the task)
+  -login string
+    	one of your own logins of the agent to launch on, by name or id; default is the login in your home, and cloudfield agent logins lists the others (default: your first login the order and its switches allow)
+  -mode string
+    	standard, enhanced or background (default: enhanced where it is installed, else standard)
+  -model string
+    	agent model, passed to the agent as is; empty keeps the agent's default
+  -no-fallback
+    	launch only on the requested account, even when its usage is exhausted
+  -no-wait
+    	fail at once when the server has no memory or disk for the session, instead of waiting until it has
+  -param value
+    	value for a template parameter, name=value (repeatable)
+  -permission string
+    	root, default or isolated: root lets sudo run without asking, default asks you before each sudo, isolated keeps every change outside the checkout to the session (default: default)
+  -permission-prompts string
+    	ask leaves tool requests sent to Cloudfield for you. allow approves eligible ones once each. Built-in agents keep their own permission bypass either way. By default, Cloudfield approves eligible Enhanced and Background ACP requests on any account, including shared accounts. Standard leaves terminal prompts unchanged. Attached subsessions can inherit the choice. It also applies if you switch to Enhanced. Excludes sudo, plans and questions.
+  -repo value
+    	also check out this workspace ID or name at /repos/<name> with its own session branch (repeatable)
+  -template string
+    	launch a saved task template instead of a prompt
+  -workspace string
+    	workspace ID or name (default: the only workspace)
+
+example:
+  cloudfield session "fix the flaky login test" --agent claude
+  cloudfield session "review this dependency upgrade" --agent claude --permission isolated
+  cloudfield session - --agent codex --idempotency-key fix-login-1 < task.md
+  cloudfield session --template nightly-audit
+  cloudfield session switch run-d6ay38tj8j --mode enhanced
+  cloudfield session set run-d6ay38tj8j --model opus --effort high
+  cloudfield session "fix the flaky login test" --agent claude --permission-prompts allow
+  cloudfield session set run-d6ay38tj8j --permission-prompts ask
+  cloudfield session "fix the login redirect" --agent claude --branch fix/login-redirect
+  cloudfield session conversation run-d6ay38tj8j retry
+[exit 0]
+
+$ git -C repos/project branch --list "fix/*"
+  fix/login-redirect
