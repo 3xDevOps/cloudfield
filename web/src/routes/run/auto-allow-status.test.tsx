@@ -58,7 +58,7 @@ describe('a session Always allow covers', () => {
     expect(screen.queryByText('Always allow on')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Follow my setting' })).toBeNull()
     expect(screen.getByText(/only future Enhanced tool requests/)).toBeDefined()
-    await userEvent.click(screen.getByRole('button', { name: 'Allow in this session', exact: true }))
+    await userEvent.click(screen.getByRole('button', { name: 'Allow in this session' }))
     expect(api.runAutoAllowSet).toHaveBeenCalledWith('run_1', 'on', was)
   })
 
@@ -138,7 +138,7 @@ describe('a session Always allow covers', () => {
     expect(screen.queryByText(/resume/i)).toBeNull()
     // The owner's setting is on, yet the server refuses to let an ended choice follow it.
     expect(screen.queryByRole('button', { name: /Follow/ })).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: 'Allow in this session', exact: true }))
+    await userEvent.click(screen.getByRole('button', { name: 'Allow in this session' }))
     expect(api.runAutoAllowSet).toHaveBeenCalledWith('run_1', 'on', 'off')
     await waitFor(() => expect(useStore.getState().runs.run_1?.auto_allow?.from).toBe('session'))
   })
@@ -150,17 +150,17 @@ describe('a session Always allow covers', () => {
     })
     const lost = run({ mode: 'acp', acp: true, launched_by: alice.id, auto_allow_off: 'session', auto_allow_lost_by: vera.id })
     const { rerender } = render(<AutoAllowStatus run={lost} />)
-    expect(screen.queryByRole('button', { name: 'Allow in this session', exact: true })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Allow in this session' })).toBeNull()
     act(() => useStore.setState({ workspaces: { [workspace.id]: { ...workspace, role: 'collaborator' } } }))
     rerender(<AutoAllowStatus run={lost} />)
-    expect(screen.getByRole('button', { name: 'Allow in this session', exact: true })).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Allow in this session' })).toBeDefined()
   })
 
   it('says who controls the session instead of offering Turn on or Follow, and keeps Turn off', async () => {
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'allow', set_at: '2026-11-28T10:00:00Z', sessions: 2 } })
     const { rerender } = render(<AutoAllowStatus run={run({ mode: 'acp', acp: true, launched_by: alice.id, auto_allow_off: 'session', auto_allow_lost_by: vera.id, controller_member_id: bob.id })} />)
     expect(screen.getByText('Bob controls this session, so Always allow can be turned on only once they release it.')).toBeDefined()
-    expect(screen.queryByRole('button', { name: 'Allow in this session', exact: true })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Allow in this session' })).toBeNull()
     rerender(<AutoAllowStatus run={run({ mode: 'acp', acp: true, launched_by: alice.id, auto_allow_off: 'session', controller_member_id: bob.id })} />)
     await waitFor(() => expect(useLaunchDefaults.getState().result?.permission_prompts?.state).toBe('allow'))
     expect(screen.queryByRole('button', { name: 'Follow my setting' })).toBeNull()
@@ -224,7 +224,7 @@ describe('a session Always allow covers', () => {
     const lost = run({ mode: 'acp', acp: true, status: 'completed', launched_by: alice.id, auto_allow_off: 'session', auto_allow_lost_by: alice.id })
     render(<><AutoAllowStatus run={lost} /><AutoAllowBadge run={lost} /></>)
     expect(screen.getByText('Always allow was turned off: you could no longer steer this session.')).toBeDefined()
-    expect(screen.queryByRole('button', { name: 'Allow in this session', exact: true })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Allow in this session' })).toBeNull()
     expect(screen.queryByText(/Always allow on/)).toBeNull()
   })
 
