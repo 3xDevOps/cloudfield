@@ -1223,11 +1223,12 @@ The server also keeps a durable audit history of:
   `host.workspace.set` and `host.member.set`, however they were made;
   `cfd-server host remove` on the server writes the database
   directly and is not recorded
-- [added logins](agents.md#several-logins): `agent.login.rename` and
-  `agent.login.remove`, and `agent.login.added` when a sign-in adds its
-  login or `agent.login.replaced` when it signs one in again, which is after
-  the `agent.login.add` that started it returned; each
-  names the login id, never its email, organisation or what was typed
+- [added logins](agents.md#several-logins) record `agent.login.rename`,
+  `agent.login.remove`, `agent.login.added` or `agent.login.replaced`.
+  A terminal sign-in records the addition or replacement when it finishes,
+  after `agent.login.add` returns. A [named Codex key](agents.md#named-codex-logins)
+  records it when `agent.login.api_key` succeeds. Each entry names the login
+  ID, never its email, organisation or what was typed
 - [questions](coordination.md#ask-the-owner-and-keep-working):
   `question.answer` and `question.dismiss`, however they were made; each
   names the question id, never the answer
