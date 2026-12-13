@@ -1339,6 +1339,10 @@ If an app asks you to sign in again, the connector was revoked or cut off.
 Connect again from the app; `cfd mcp` prints the URL and a code if the page
 asks for one.
 
+## Connector terms and privacy
+
+Details are being finalized.
+
 ## Security model
 
 The connector acts as you through the tools of its scopes and nothing else. The

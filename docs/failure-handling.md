@@ -5,6 +5,10 @@ connection drops, and what you do next, for whoever runs the server and for
 members who find a session in an unexpected state. Terms such as environment,
 Enhanced mode and subsession are defined in [Concepts](README.md#concepts).
 
+On **v0.10.0** use [Relaunch](#relaunching-a-closed-session) for a closed
+session. The **Resume** steps for ended sessions, idle release and the
+per-session disk limit below apply to developer nightly builds.
+
 A session is one agent working on one task in its own sandbox on the server.
 While it is live its status is `running` or `needs-attention`; when it ends it
 is `completed`, `failed`, `interrupted`, `merged` or `abandoned`. The reason
@@ -2403,6 +2407,8 @@ next wake starts the agent and restores its conversation.
 
 ## Idle release
 
+**Developer nightly.** For v0.10.0 see [Relaunch](#relaunching-a-closed-session).
+
 An open Standard or Enhanced session that nobody uses for
 `--run-release-after` (default `48h`) gives up its sandbox. Cloudfield saves
 its work as an end does and removes the container or VM, and the session
@@ -2565,6 +2571,9 @@ it starts or joins the session's end, as `run.release` does
 ([local-gateway.md](local-gateway.md#post-apiv1method)).
 
 ## Disk limit per session
+
+**Developer nightly.** For low disk space on v0.10.0, see
+[Recover from disk pressure](https://github.com/3xDevOps/cloudfield/blob/v0.10.0/docs/failure-handling.md#recover-from-disk-pressure).
 
 Cloudfield holds what a session's sandbox takes of the server's disk, as
 counted below, to `--run-disk` (default 32 GiB). At that size it saves the
@@ -2734,6 +2743,38 @@ member cache replaced while a session runs stays on disk for that session
 alone, uncounted.
 
 ## What stays after a session ends
+
+**Before you close**, check the session branch and the files in **Changes**.
+Publish what belongs in the pull request. Save any ignored files, scratch
+files and tool settings you need outside the sandbox. A closed session's
+history can outlast its files. [Your home](environment-home.md#what-persists)
+has a separate lifetime.
+
+### Relaunching a closed session
+
+On **v0.10.0**, **Close** saves work to the session branch. The session
+shows a deadline for **Relaunch**. Select it where the message box was,
+or run `cloudfield reopen <session-id>` on your computer. The same session
+opens with its checkout. Closing it again sets a new deadline.
+
+| What you closed | Default time to relaunch | What comes back |
+| --- | --- | --- |
+| A virtual machine or a Docker session that started and ended in Enhanced mode | 30 days | Files and installed packages on the retained disks. Processes stop. The agent tries to restore its conversation. |
+| Other interactive Docker sessions | 7 days | The paused container and its memory. |
+| A finished Background session or a session ended with **Kill session** | None | Start a new session for the next task. |
+
+The server can close an idle session after 7 days. An administrator can
+change the retention period with `--run-container-ttl`. **Free sandbox…**
+or low disk space can end it early. If the session says `retained container
+expired` or `retained container reclaimed for disk space`, start a new
+session on its branch. **Delete session** removes the history too.
+[Full v0.10.0 retention rules](https://github.com/3xDevOps/cloudfield/blob/v0.10.0/docs/failure-handling.md#what-stays-after-a-session-ends).
+
+### Developer nightly
+
+These builds support rapid development. The following table and the
+sections through [Resuming an ended session](#resuming-an-ended-session)
+describe how a new sandbox replaces the old one.
 
 | Action | Sandbox | Checkout | Resume |
 | --- | --- | --- | --- |
@@ -3259,6 +3300,8 @@ clone then brings the commits in.
 
 ### Resuming an ended session
 
+**Developer nightly.** On v0.10.0 use [Relaunch](#relaunching-a-closed-session).
+
 **Resume** reopens an ended session, whatever ended it: a close, a kill, a
 failure or a server restart. The dashboard shows it wherever the session
 is shown: the session header (plain beside **Review** when the session
@@ -3359,7 +3402,10 @@ at its next step.
 ## Tuning
 
 `cfd-server serve` reads these from `/etc/aether/server.conf`. Set one by
-its flag name, then restart. For durations and ceilings, `0` means the default.
+its flag name, then restart. Check each flag before using `0`.
+For example, `--run-sleep-after 0` keeps sessions awake.
+For v0.10.0 use the [release's tuning table](https://github.com/3xDevOps/cloudfield/blob/v0.10.0/docs/failure-handling.md#tuning).
+The table below covers developer nightly builds.
 
 ```sh
 sudo cfd-server config set stall-threshold 20m

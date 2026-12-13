@@ -485,73 +485,52 @@ failing check has **Send to agent**. Review and merge on GitHub as usual.
 
 `cfd publish <session-id>` is the CLI form of **Publish…**.
 
-When you are done, close the session: **Close session…** in its **More** menu, or
-`cfd close <session-id> --outcome merged` (or `abandoned`). Both first list
-what the close affects, such as an open pull request or a session waiting on
-this one, and ask ([failure-handling.md](failure-handling.md#before-a-close)).
-Closing commits the
-agent's latest work to the session's branch, then removes the sandbox, with
-the files git ignores. **Resume** on the session's page or on its row in
-any list, **Resume and send** with a message in its box, or
-`cfd resume <session-id>` brings the session back with
-its chat in a new sandbox on the session's branch
-([Resuming an ended session](failure-handling.md#resuming-an-ended-session)).
-When the checkout holds work the branch lacks, such as a stash, the server
-keeps it, and Resume starts there
-([A kept checkout](failure-handling.md#a-kept-checkout)).
+**Before closing**, check **Changes** against the pull request. Publish
+any remaining changes you want reviewed. Copy out files you need that
+Git ignores and anything you want to keep from `/tmp`.
 
-`cfd pull <session-id>` fetches the branch, `cloudfield/<name>` under the
-default prefix (`cloudfield/run-<task>-<id>` or `aether/run-<task>-<id>` for older
-sessions), into the clone linked for its workspace, without merging. From
-then on the session's agent can no longer rename it.
+After merging on GitHub, choose **More → Close session… → Merged** or run
+`cloudfield close <session-id> --outcome merged`. If you decided against
+the change, choose **Abandoned** or use `--outcome abandoned`. Read any
+[close warnings](failure-handling.md#before-a-close) before confirming.
+Closing saves work to the session branch. It does not merge a pull request.
+
+On **v0.10.0** the branch and chat history outlast the sandbox. To continue
+before the deadline shown on the session, choose **Relaunch** or run
+`cloudfield reopen <session-id>`. The default is 30 days for a VM or a
+Docker session that started and ended in Enhanced mode. Other interactive
+Docker sessions get 7 days. Low disk space can shorten that time.
+[Check what stays](failure-handling.md#what-stays-after-a-session-ends).
+
+**Developer nightly.** On these builds for rapid iteration, closing
+removes the sandbox. **Resume** or `cloudfield resume <session-id>` starts
+a new one on the same branch. If the server
+[kept the checkout](failure-handling.md#a-kept-checkout) because it held
+extra work such as a stash, Resume uses that checkout.
+
+`cloudfield pull <session-id>` fetches the session branch into the clone
+linked to the workspace. It does not merge it.
 
 ### From a script or agent
 
-For scripts and coding agents. Skip it when you work by hand.
+To submit a task from a file, replace `myproject` with your workspace
+name. Review the instructions in `task.md` first.
 
 ```sh
-cfd session - --workspace myproject --agent claude < task.md
-cfd wait run-d6ay38tj8j --timeout 30m
-cfd logs run-d6ay38tj8j
-cfd sessions run-d6ay38tj8j
-cfd answer run-d6ay38tj8j req-7 allow-1
-cfd publish run-d6ay38tj8j
-cfd close run-d6ay38tj8j --outcome merged
-cfd pull run-d6ay38tj8j
+cloudfield session - --workspace myproject --agent codex < task.md
 ```
 
-`cfd wait` exits 0 when the session finished, 1 when it failed, 3 when it needs
-you by the [Needs you](failure-handling.md#needs-you) rule (a question, a
-permission request, a `needs-input` or `blocked` report, or a disconnected
-agent), 4 when it is parked with nothing pending, because its turn ended with
-an `answered` report or no report or it went silent, and a message continues it (`cfd message
-<session-id> "<reply>"`), 5 when its wait broke (a condition it waited on resolved
-and the wake never reached the agent, or its source went unread for an hour; see [Waits Cloudfield can
-check](failure-handling.md#waits-cloudfield-can-check)) or it is
-[stalled](failure-handling.md#stalled) by `owed-wake` (mail it was to be
-woken by sat unread for 10 minutes and no turn started) or `ready-not-queued`
-(a pull request it waits on can merge and nobody queued it; a
-`message-behind-turn` stall exits 3), and 124 on timeout.
-Before exiting it prints `session
-<session-id> <state>: <reason>`, with the state as `cfd sessions` labels it. It keeps waiting
-while the session waits on agents, CI or a process. When Cloudfield cannot vouch for that wait
-it says so once on stderr: `session <session-id> still waits, but <condition>: status
-unknown (last read 12m ago): <error>`. It also exits 1 on its
-own error, such as an unknown session id, with the error on stderr and nothing on
-stdout. `cfd sessions --needs-you` lists the sessions waiting on a member, then on stderr what each
-needs from you with the command that answers it, or that it waits on another member, and
-`cfd sessions <session-id>` prints that for one session on stdout. `cfd answer` allows a
-permission request once or denies it once, never always.
-`--json` on `cfd sessions <session-id>` and `cfd wait` prints the session as one JSON
-object.
+Use the session ID it prints in `cloudfield wait <session-id> --timeout 30m`.
+Check the exit code before deciding what to do next.
 
-`cfd wait <session-id> <session-id> ...` waits on several sessions. It returns when the
-first of them would end a wait on it alone, prints that session and exits with its code; when
-more than one would, the first in the order given. A session already in such a state (finished,
-failed, needs you, parked or a broken wait) ends the wait at once every time, so leave it out to
-wait on the rest. It reads the sessions in the order given and stops at the one that ends the
-wait, so an unknown id after that one is not reported. On timeout it prints every session, and
-with `--json` nothing.
+| Exit | Meaning |
+| --- | --- |
+| 0 | Finished. Review the changes before publishing or closing. |
+| 1 | The session or the command failed. Read the error. |
+| 3 | The session needs your input. Read the question before answering. |
+| 4 | The session is waiting for a message. |
+| 5 | A wait broke. Inspect the reported reason. |
+| 124 | The command timed out. Check the session again. |
 
 ## Invite a teammate
 
@@ -564,33 +543,15 @@ the terminal steps are in [teams.md](teams.md#join-the-server).
 
 ## Prove the plumbing without an agent subscription
 
-The CLI-only agent `fake` runs a script from your repository, so you can try
-the whole path without a vendor login. On the server, stop the service and run
-it in the foreground with the script (a session's checkout is at `/workspace`):
+Use a disposable server and repository for this test. The
+[`fake` agent](harnesses.md#the-fake-agent) runs a script you supply
+instead of calling a provider. Configure it on the test server to run
+`sh /workspace/agent.sh`. Commit a file named `agent.sh` containing
+`echo hello > result.txt` in the test repository and import it as `demo`.
 
-```sh
-sudo systemctl stop cloudfield-server
-sudo CLOUDFIELD_FAKE_AGENT="sh /workspace/agent.sh" cfd-server serve
-```
-
-On your computer, create a throwaway repository. `cfd link --repo` adds an
-`aether` remote to it, and the push gives the workspace its base branch. Give
-the script a few seconds before you close the session:
-
-```sh
-mkdir demo && cd demo && git init -b main
-echo 'echo hello > result.txt' > agent.sh
-git add -A && git commit -m seed
-cfd workspace add demo --base main
-cfd link <server-id> --workspace demo --repo "$PWD"
-git push aether main
-cfd session "write a result file" --workspace demo --agent fake
-cfd close <session-id> --outcome merged
-cfd pull <session-id>
-```
-
-It worked if the pulled branch has a commit that adds `result.txt`. Stop the
-foreground server with Ctrl-C, then `sudo systemctl start cloudfield-server`.
+On your computer, run `cloudfield session "write a result file" --workspace demo --agent fake`.
+Check for `result.txt` in the session's changes before closing. Keep
+the script and test configuration off your team's server.
 
 ## Troubleshooting
 

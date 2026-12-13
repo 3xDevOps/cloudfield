@@ -1,16 +1,20 @@
 # Member environment home
 
-Your home is a directory on the server that Cloudfield mounts read-write as
-`$HOME` in your environment (see [environments.md](environments.md)) and in
-every session you launch, including sessions on another member's shared agent
-account. Agent installs, logins, GitHub credentials and agent configuration live
-here. This guide covers what survives, how to set up an agent and GitHub, how
-to edit files in the home, and how to see who holds a lock on one.
+Your home (`$HOME`) lives on your team's server. Your [environment](environments.md)
+and your Default and Root access sessions share it. A change to a file there
+can affect your other sessions immediately. Each session has its own checkout.
 
-A share of your agent account exposes only that agent's login to the
-recipient's sessions and, when they have no installation of that agent, your
-`~/.local/bin`, `~/.local/lib` and the agent's install directory, read-only
-([teams.md](teams.md#agent-accounts)).
+An [Isolated session](security.md#permission-tiers) can read your home.
+It writes changes to a temporary copy that goes away with the sandbox.
+A login stored in a single file can still refresh in place.
+
+On a [shared agent account](teams.md#agent-accounts), you keep your home,
+Git identity and GitHub login. Your session uses the account owner's agent
+login, which can be a [whole directory](security.md#account-sharing).
+It can also borrow the owner's installation read-only if you lack one.
+The [Assistant](assistant.md#first-use) has a separate home and sign-in.
+
+On v0.10.0 use `cloudfield` wherever this page says `cfd`.
 
 ## What persists
 
@@ -28,7 +32,7 @@ The home survives every stop, save, reset and server restart:
   rebuilds what you installed outside the home
   ([environments.md](environments.md#recipe)).
 - The GitHub login in `~/.config/gh/hosts.yml`, the public signing key
-  `~/.ssh/cloudfield_signing.pub`, and `~/.gitconfig` (git identity, gh's
+  `~/.ssh/aether_signing.pub` on v0.10.0, and `~/.gitconfig` (git identity, gh's
   credential helper, signing settings). The private signing key stays on the
   server, outside the home
   ([security.md](security.md#github-credentials-and-signing-keys)).
@@ -36,18 +40,18 @@ The home survives every stop, save, reset and server restart:
   (`~/.vscode-server`, `~/.cursor-server`, `~/.zed_server`), so it downloads
   once ([terminal.md](terminal.md#editors)).
 
-Files outside the home live in the environment. They survive a stop
-until **Reset to standard**, and reach sessions only after **Save environment**
-([environments.md](environments.md#save-the-environment)).
+For system packages installed outside your home in the environment,
+choose [Save environment](environments.md#save-the-environment) to use them
+in future sessions. Packages installed in a session disappear when the
+server [removes its sandbox](failure-handling.md#what-stays-after-a-session-ends).
 
-`/tmp` is scratch on disk, not memory. A session's `/tmp` is deleted with the session,
-the environment's is emptied each time the environment starts, or in a
-virtual machine each time its VM is made, and **Save environment** never
-captures it. A session in a virtual machine
-([environments.md](environments.md#sessions-in-virtual-machines)) has about
-15 GiB of `/tmp`, on a 16 GiB disk nested Docker writes to as well; a write
-that finds it full fails with `No space left on device` until the session
-deletes files.
+Treat `/tmp` as scratch space. **Save environment** skips it. In a session
+VM, `/tmp` shares a disk with nested Docker. If a write fails with
+`No space left on device`, clear temporary files you no longer need.
+On v0.10.0 this disk holds 32 GiB.
+
+**Developer nightly.** New session VMs use a 16 GiB disk for this data.
+The public signing key is `~/.ssh/cloudfield_signing.pub`.
 
 ## Tool caches
 
@@ -156,7 +160,7 @@ device login in your browser, then select **I've logged in**.
 Run, on your computer:
 
 ```sh
-cfd github connect
+cloudfield github connect
 ```
 
 ```text
@@ -200,7 +204,7 @@ run `cfd github connect` again.
 This command, and the admin dashboard flow, confirm the `gh` login, write gh's
 credential helper and your identity into `~/.gitconfig`, create an ed25519
 signing key on the server if you have none, write its public half to
-`~/.ssh/cloudfield_signing.pub`, turn on commit signing (`gpg.format=ssh`,
+[your home](#what-persists), turn on commit signing (`gpg.format=ssh`,
 `commit.gpgsign=true`), and register the public key on your account. git in
 your sessions and environment signs through the server's signing agent at
 `SSH_AUTH_SOCK`. It is safe to run again. `cfd member git` keeps the
