@@ -135,6 +135,92 @@ describe('workspace settings questions switch', () => {
   })
 })
 
+describe('workspace settings branch prefix', () => {
+  const withPrefix = { ...workspace, branch_prefix: 'cloudfield/' }
+
+  function open(client = fakeApi(), record: typeof workspace = withPrefix) {
+    useStore.setState({ workspaces: { [record.id]: record }, activeWorkspace: record.id })
+    render(<WorkspaceSettingsDialog workspaceID={record.id} client={client} onClose={() => {}} />)
+    return screen.findByRole('dialog').then(within)
+  }
+
+  it('shows the prefix, an example name and what it does', async () => {
+    const dialog = await open()
+    const field = dialog.getByLabelText('Session branch prefix') as HTMLInputElement
+    expect(field.value).toBe('cloudfield/')
+    expect(dialog.getByText('cloudfield/fix-login-redirect')).toBeDefined()
+    fireEvent.change(field, { target: { value: 'team/' } })
+    expect(dialog.getByText('team/fix-login-redirect')).toBeDefined()
+    expect(
+      dialog.getByText((_, el) => el?.id === 'workspace-branch-prefix-help' && el.textContent === "Put in front of each new session's branch name. Must end in / or -. Leave empty for no prefix. Applies to names made after you save."),
+    ).toBeDefined()
+    fireEvent.change(field, { target: { value: 'team' } })
+    expect(dialog.getByText((_, el) => el?.id === 'workspace-branch-prefix-example' && el.textContent === 'Add / or - at the end, for example team/.')).toBeDefined()
+    fireEvent.change(field, { target: { value: '' } })
+    expect(field.placeholder).toBe('No prefix')
+    expect(dialog.getByText('fix-login-redirect')).toBeDefined()
+  })
+
+  it.each(['team/', ''])('sends branch_prefix %j alone', async (value) => {
+    const client = fakeApi({ workspaceSettings: vi.fn(async () => ({ ...withPrefix, branch_prefix: value })) })
+    const dialog = await open(client)
+    fireEvent.change(dialog.getByLabelText('Session branch prefix'), { target: { value } })
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(useStore.getState().workspaces[workspace.id].branch_prefix).toBe(value))
+    expect(client.workspaceSettings).toHaveBeenCalledWith({ workspace_id: workspace.id, branch_prefix: value })
+  })
+
+  it('shows a prefix refusal at the field, focused and marked invalid, and stays open', async () => {
+    const refusal = 'workspace.settings: invalid session branch prefix "team": it must end in / or -'
+    const onClose = vi.fn()
+    const client = fakeApi({ workspaceSettings: vi.fn(async () => { throw new Error(refusal) }) })
+    useStore.setState({ workspaces: { [withPrefix.id]: withPrefix }, activeWorkspace: withPrefix.id })
+    render(<WorkspaceSettingsDialog workspaceID={withPrefix.id} client={client} onClose={onClose} />)
+    const dialog = within(await screen.findByRole('dialog'))
+    const field = dialog.getByLabelText('Session branch prefix')
+    fireEvent.change(field, { target: { value: 'team' } })
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    const alert = await dialog.findByRole('alert')
+    expect(alert.textContent).toBe(refusal)
+    expect(alert.id).toBe('workspace-branch-prefix-error')
+    expect(field.getAttribute('aria-invalid')).toBe('true')
+    expect(field.getAttribute('aria-describedby')).toContain('workspace-branch-prefix-error')
+    expect(document.activeElement).toBe(field)
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('clears a prefix refusal once the field is edited', async () => {
+    const refusal = 'workspace.settings: invalid session branch prefix "team": it must end in / or -'
+    const client = fakeApi({ workspaceSettings: vi.fn(async () => { throw new Error(refusal) }) })
+    const dialog = await open(client)
+    const field = dialog.getByLabelText('Session branch prefix')
+    fireEvent.change(field, { target: { value: 'team' } })
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    await dialog.findByRole('alert')
+    fireEvent.change(field, { target: { value: 'team/' } })
+    expect(dialog.queryByRole('alert')).toBeNull()
+    expect(field.getAttribute('aria-invalid')).toBeNull()
+    expect(field.getAttribute('aria-describedby')).not.toContain('workspace-branch-prefix-error')
+  })
+
+  it('keeps an error about another setting at the bottom', async () => {
+    const refusal = 'workspace.settings: permission denied'
+    const client = fakeApi({ workspaceSettings: vi.fn(async () => { throw new Error(refusal) }) })
+    const dialog = await open(client)
+    await pickOption(dialog.getByLabelText(/Who may message/), 'admins only')
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    const alert = await dialog.findByRole('alert')
+    expect(alert.textContent).toBe(refusal)
+    expect(alert.id).toBe('')
+    expect(dialog.getByLabelText('Session branch prefix').getAttribute('aria-invalid')).toBeNull()
+  })
+
+  it('has no field when the server sends no prefix', async () => {
+    const dialog = await open(fakeApi(), workspace)
+    expect(dialog.queryByLabelText('Session branch prefix')).toBeNull()
+  })
+})
+
 describe('budget dialog', () => {
   it('sets a cap on the workspace', async () => {
     const client = fakeApi({

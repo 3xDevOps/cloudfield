@@ -90,6 +90,17 @@ export function WorkspaceView({ params, client = api }: RouteProps & { client?: 
               help="New sessions fork from this branch. It is fixed when the workspace is created."
             />
           </SettingsSection>
+          {workspace.branch_prefix !== undefined && (
+            <SettingsSection title="Session branch prefix" heading="h2">
+              <SettingRow
+                label={workspace.branch_prefix ? <Code>{workspace.branch_prefix}</Code> : 'No prefix'}
+                help={<>New sessions&apos; branches are named {workspace.branch_prefix ? <Code>{workspace.branch_prefix}&lt;name&gt;</Code> : <><Code>&lt;name&gt;</Code>, with no prefix</>}. Applies to names made after a change.</>}
+                control={isAdmin && caps.hasMethod('workspace.settings') && (
+                  <Button size="sm" variant="secondary" onClick={() => setDialog('settings')}>Change…</Button>
+                )}
+              />
+            </SettingsSection>
+          )}
           <section aria-label="Source and clone" className="flex min-w-0 flex-col gap-2">
             <SectionLabel as="h2">Source and clone</SectionLabel>
             <div className="rounded-panel border border-seam p-4">

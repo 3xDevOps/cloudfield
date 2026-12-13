@@ -374,8 +374,9 @@ The first session on a server pulls the environment image, so it starts slower. 
 let an agent hand parts of a task to other agents, see [subsessions](teams.md#subsessions).
 
 The session's branch starts as `cloudfield/<task>`, such as
-`cloudfield/add-a-health-check-endpoint`. After reading its first prompt the
-agent names it, as `cloudfield/<name>`; an agent that names nothing gets one
+`cloudfield/add-a-health-check-endpoint`; `cloudfield/` is the default of
+the workspace's [branch prefix](coordination.md#name-the-session-branch).
+After reading its first prompt the agent names it, as `cloudfield/<name>`; an agent that names nothing gets one
 at the end of its first turn, from the session's title and its Linear issue.
 The session's id is added only when another branch has the name. Once the
 branch is pushed or pulled, it keeps its name
@@ -498,8 +499,8 @@ When the checkout holds work the branch lacks, such as a stash, the server
 keeps it, and Resume starts there
 ([A kept checkout](failure-handling.md#a-kept-checkout)).
 
-`cfd pull <session-id>` fetches the branch, `cloudfield/<name>`
-(`cloudfield/run-<task>-<id>` or `aether/run-<task>-<id>` for older
+`cfd pull <session-id>` fetches the branch, `cloudfield/<name>` under the
+default prefix (`cloudfield/run-<task>-<id>` or `aether/run-<task>-<id>` for older
 sessions), into the clone linked for its workspace, without merging. From
 then on the session's agent can no longer rename it.
 

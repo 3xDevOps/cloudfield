@@ -1,6 +1,6 @@
 // steer_others mirrors protocol.WorkspaceSettingsParams: "" is the permissive default.
 
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { message } from '@/lib/format'
 import { Button } from '@/components/ui/button'
@@ -49,8 +49,9 @@ export function WorkspaceSettingsDialog({
   const upsertWorkspace = useStore((s) => s.upsertWorkspace)
   const [steerOthers, setSteerOthers] = useState(workspace?.steer_others ?? '')
   const [questions, setQuestions] = useState(workspace?.questions)
+  const [branchPrefix, setBranchPrefix] = useState(workspace?.branch_prefix)
   // Compared against what the dialog opened with, so a save never re-sends a field another dashboard changed meanwhile.
-  const [opened] = useState({ steerOthers, questions })
+  const [opened] = useState({ steerOthers, questions, branchPrefix })
   const [busy, setBusy] = useState(false)
   const late = usePastDeadline(busy)
   const [error, setError] = useState<string | null>(null)
@@ -60,6 +61,14 @@ export function WorkspaceSettingsDialog({
   const [savedLimits, setSavedLimits] = useState<ChildLimits | null>(null)
   const [limits, setLimits] = useState<Record<keyof ChildLimits, string> | null>(null)
   const [limitsError, setLimitsError] = useState<string | null>(null)
+  const prefixField = useRef<HTMLInputElement>(null)
+  const prefixError = error?.includes('session branch prefix') ? error : null
+
+  useEffect(() => {
+    if (!prefixError) return
+    prefixField.current?.scrollIntoView({ block: 'nearest' })
+    prefixField.current?.focus()
+  }, [prefixError])
 
   useEffect(() => {
     if (!limitsOffered) return
@@ -83,6 +92,7 @@ export function WorkspaceSettingsDialog({
       const settings = {
         ...(steerOthers !== opened.steerOthers && { steer_others: steerOthers }),
         ...(questions !== opened.questions && { questions }),
+        ...(branchPrefix !== opened.branchPrefix && { branch_prefix: branchPrefix }),
       }
       if (Object.keys(settings).length > 0) upsertWorkspace(await client.workspaceSettings({ workspace_id: workspaceID, ...settings }))
       onClose()
@@ -119,6 +129,37 @@ export function WorkspaceSettingsDialog({
               New sessions fork from this branch.
             </p>
           </div>
+          {branchPrefix !== undefined && (
+            <div className="min-w-0 space-y-1 text-ui">
+              <Label htmlFor="workspace-branch-prefix">Session branch prefix</Label>
+              <Input
+                ref={prefixField}
+                id="workspace-branch-prefix"
+                className="font-code placeholder:font-sans aria-[invalid=true]:focus-visible:outline-state-failed"
+                value={branchPrefix}
+                placeholder="No prefix"
+                autoCapitalize="none"
+                autoComplete="off"
+                autoCorrect="off"
+                spellCheck={false}
+                aria-invalid={prefixError ? true : undefined}
+                aria-describedby={`${prefixError ? 'workspace-branch-prefix-error ' : ''}workspace-branch-prefix-example workspace-branch-prefix-help`}
+                onChange={(event) => {
+                  setBranchPrefix(event.target.value)
+                  if (prefixError) setError(null)
+                }}
+              />
+              {prefixError && <p id="workspace-branch-prefix-error" role="alert" className="text-ui-sm text-state-failed">{prefixError}</p>}
+              <p id="workspace-branch-prefix-example" className="text-ui-sm text-muted">
+                {branchPrefix === '' || /[/-]$/.test(branchPrefix)
+                  ? <>New branches are named like<code className="block font-code text-text">{`${branchPrefix}fix-login-redirect`.split(/(?<=[/-])/).map((part, i) => <Fragment key={i}>{i > 0 && <wbr />}{part}</Fragment>)}</code></>
+                  : <>Add <code className="font-code">/</code> or <code className="font-code">-</code> at the end, for example <code className="font-code">team/</code>.</>}
+              </p>
+              <p id="workspace-branch-prefix-help" className="text-ui-sm text-muted">
+                Put in front of each new session&apos;s branch name. Must end in <code className="font-code">/</code> or <code className="font-code">-</code>. Leave empty for no prefix. Applies to names made after you save.
+              </p>
+            </div>
+          )}
           <div className="min-w-0 space-y-1 text-ui">
             <Label htmlFor="workspace-steer">Who may message others&apos; runs</Label>
             <Select
@@ -179,7 +220,7 @@ export function WorkspaceSettingsDialog({
               ))}
             </fieldset>
           )}
-          {error && (
+          {error && !prefixError && (
             <p role="alert" className="text-ui-sm text-state-failed">
               {error}
             </p>

@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -66,6 +67,70 @@ func TestWorkspaceSettingsEveryoneSendsSteerOthers(t *testing.T) {
 	var sent map[string]json.RawMessage
 	if err := json.Unmarshal(settings.params(), &sent); err != nil || string(sent["steer_others"]) != `""` {
 		t.Fatalf("workspace.settings params = %s, %v; want steer_others \"\"", settings.params(), err)
+	}
+}
+
+// --branch-prefix sends branch_prefix, "" included, and no steer_others;
+// the settings show the prefix; a refusal is the server's own words; a
+// server without the setting is refused before anything is sent.
+func TestWorkspaceSettingsBranchPrefix(t *testing.T) {
+	prefix := func(p string) *string { return &p }
+	for _, tc := range []struct {
+		arg, line string
+	}{
+		{"team/", "branch prefix   team/ (new sessions' branches are named team/<name>)"},
+		{"", "branch prefix   none (new sessions' branches are named <name>, with no prefix)"},
+	} {
+		current := protocol.Workspace{ID: "ws-1", Name: "app", BranchPrefix: prefix("cloudfield/")}
+		set := current
+		set.BranchPrefix = prefix(tc.arg)
+		settings := &fakeReply{result: protocol.WorkspaceSettingsResult{Workspace: set}}
+		fakeLinkedServer(t, map[string]*fakeReply{
+			protocol.MethodWorkspaceList:        {result: protocol.WorkspaceListResult{Workspaces: []protocol.Workspace{current}}},
+			protocol.MethodWorkspaceSettings:    settings,
+			protocol.MethodWorkspaceChildLimits: {result: protocol.ChildLimits{MaxLive: 4}},
+		})
+		out, err := captureStdout(t, func() error { return workspaceSettings([]string{"--branch-prefix", tc.arg}) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		var sent map[string]json.RawMessage
+		if err := json.Unmarshal(settings.params(), &sent); err != nil || sent["steer_others"] != nil || string(sent["branch_prefix"]) != strconv.Quote(tc.arg) {
+			t.Fatalf("--branch-prefix %q sent %s, %v; want branch_prefix %q and no steer_others", tc.arg, settings.params(), err, tc.arg)
+		}
+		if !strings.Contains(out, tc.line+"\n") {
+			t.Fatalf("output = %q, want line %q", out, tc.line)
+		}
+	}
+
+	shown := protocol.Workspace{ID: "ws-1", Name: "app", BranchPrefix: prefix("cloudfield/")}
+	settings := &fakeReply{result: protocol.WorkspaceSettingsResult{Workspace: shown}}
+	fakeLinkedServer(t, map[string]*fakeReply{
+		protocol.MethodWorkspaceList:        {result: protocol.WorkspaceListResult{Workspaces: []protocol.Workspace{shown}}},
+		protocol.MethodWorkspaceSettings:    settings,
+		protocol.MethodWorkspaceChildLimits: {result: protocol.ChildLimits{MaxLive: 4}},
+	})
+	out, err := captureStdout(t, func() error { return workspaceSettings(nil) })
+	if err != nil || settings.params() != nil || !strings.Contains(out, "branch prefix   cloudfield/ (new sessions' branches are named cloudfield/<name>)\n") {
+		t.Fatalf("workspace settings = %q, %v, sent %s; want the cloudfield/ line and nothing sent", out, err, settings.params())
+	}
+
+	refusal := `invalid session branch prefix "team": it must end in / or -`
+	fakeLinkedServer(t, map[string]*fakeReply{
+		protocol.MethodWorkspaceList:     {result: protocol.WorkspaceListResult{Workspaces: []protocol.Workspace{shown}}},
+		protocol.MethodWorkspaceSettings: {err: &protocol.Error{Code: protocol.CodeInvalidParams, Message: refusal}},
+	})
+	if err := workspaceSettings([]string{"--branch-prefix", "team"}); err == nil || !strings.Contains(err.Error(), refusal) {
+		t.Fatalf("refused --branch-prefix = %v, want the server's %q", err, refusal)
+	}
+
+	settings = &fakeReply{result: map[string]any{"workspace": map[string]any{"id": "ws-1", "name": "app"}}}
+	fakeLinkedServer(t, map[string]*fakeReply{
+		protocol.MethodWorkspaceList:     {result: map[string]any{"workspaces": []map[string]any{{"id": "ws-1", "name": "app"}}}},
+		protocol.MethodWorkspaceSettings: settings,
+	})
+	if err := workspaceSettings([]string{"--branch-prefix", "team/"}); !errors.Is(err, errNoBranchPrefixSetting) || settings.params() != nil {
+		t.Fatalf("--branch-prefix on an older server = %v, sent %s; want errNoBranchPrefixSetting and nothing sent", err, settings.params())
 	}
 }
 

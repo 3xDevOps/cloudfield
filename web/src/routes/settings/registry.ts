@@ -4,7 +4,7 @@ import type { Capability } from '@/lib/capability'
 
 export type CategoryID = 'general' | 'launch' | 'agents' | 'connections' | 'notifications' | 'watches' | 'memory' | 'assistant' | 'children' | 'usage' | 'this-computer' | 'server' | 'machines' | 'remote-access'
 
-export type Gates = { cap: Capability; admin: boolean; superAdmin: boolean; assistant: boolean; onboarding: boolean; member: boolean; workspace: boolean; autoUpdate: boolean }
+export type Gates = { cap: Capability; admin: boolean; superAdmin: boolean; assistant: boolean; onboarding: boolean; member: boolean; workspace: boolean; autoUpdate: boolean; branchPrefix: boolean }
 
 export type Category = {
   id: CategoryID
@@ -82,6 +82,7 @@ export const entries: SettingEntry[] = [
   { id: 'live-session-limit', category: 'server', label: 'Live sessions per member', help: 'How many live sessions and subsessions a member may have when they start or reopen one.', keywords: 'limit cap sessions subsessions member saturate', visible: (g) => g.superAdmin && g.cap.hasMethod('server.live_session_limit') },
   { id: 'docker', category: 'server', label: 'Docker inside sessions', help: 'Lets agents build and run containers inside their sessions.', keywords: 'sysbox docker compose buildx container', visible: (g) => g.superAdmin && g.cap.hasMethod('server.sysbox.status') },
   { id: 'workspace-settings', category: 'server', label: 'Workspace settings and budget', help: "The active workspace's settings, on its page.", keywords: 'budget limit workspace repository', link: { name: 'workspace', params: (active) => ({ workspaceId: active }) }, visible: (g) => g.workspace && g.cap.hasMethod('workspace.settings') },
+  { id: 'branch-prefix', category: 'server', label: 'Session branch prefix', help: "The start of new sessions' branch names, in the active workspace's settings.", keywords: 'branch name prefix git cloudfield', link: { name: 'workspace', params: (active) => ({ workspaceId: active }) }, visible: (g) => g.branchPrefix && g.cap.hasMethod('workspace.settings') },
   { id: 'members', category: 'server', label: 'Members', help: 'Invite a teammate and sign out their devices, on the Members page.', keywords: 'invite member device revoke', link: { name: 'members' }, visible: (g) => g.admin && g.cap.hasMethod('member.list') },
   { id: 'machine', category: 'machines', label: 'Machine capacity', help: 'Free memory and disk against what a launch needs, session VMs, and why the last launch and wake were refused.', keywords: 'capacity machine host memory ram disk storage stall pressure floor reserve vm frozen asleep saved room refused refusal launch wake waiting subsession queued counters idle', visible: (g) => g.cap.hasMethod('server.capacity') },
   { id: 'edge', category: 'remote-access', label: 'Remote access', help: 'Edge, server id and owner.', keywords: 'edge owner claim server id tunnel', visible: (g) => g.cap.hasMethod('server.edge') },

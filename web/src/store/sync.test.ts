@@ -1837,6 +1837,15 @@ describe('applyEvent', () => {
     expect(store.getState().workspaces[workspace.id].questions).toBe(false)
     expect(client.runGet).not.toHaveBeenCalled()
   })
+  it('reads the workspace again on a branch prefix note, as a CLI change publishes only that', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    store.getState().upsertWorkspace({ ...workspace, branch_prefix: 'cloudfield/' })
+    const client = fakeApi({ workspaceListFull: vi.fn(async () => [{ ...workspace, branch_prefix: 'team/' }]) })
+    await applyEvent(store, statusEvent({ id: 'evt_7', seq: 7, run_id: '', type: 'workspace.timeline', payload: { kind: 'note', message: 'workspace settings: branch_prefix set to "team/"' } }), client)
+    expect(store.getState().workspaces[workspace.id].branch_prefix).toBe('team/')
+    expect(client.runGet).not.toHaveBeenCalled()
+  })
   it('reads the workspace again on a knowledge note, so the Knowledge page follows the switch', async () => {
     const store = createRootStore()
     await hydrate(store, fakeApi())

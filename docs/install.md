@@ -2438,7 +2438,11 @@ git remote remove aether
 
 `-d` deletes a session branch you pulled, which its `aether` upstream holds,
 and refuses a branch of your own under `cloudfield/` with commits nothing
-else holds; git names each one it kept.
+else holds; git names each one it kept. For a workspace with another
+[branch prefix](coordination.md#name-the-session-branch) or none, before
+`git remote remove aether`, `git branch -vv` lists each branch with its
+upstream: delete the session branches, whose upstream is on `aether`, by
+name with `git branch -d`.
 
 An interrupted `cfd sync --live` can leave `*.aether-conflict` files next
 to your originals, holding local edits from when it paused.

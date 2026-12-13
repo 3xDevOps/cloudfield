@@ -11,20 +11,22 @@ import (
 )
 
 // workspaceSettings implements `aether workspace settings`: without flags
-// it shows the workspace's settings; --message-others changes the messaging
-// policy over workspace.settings and --child-max-* the child-run limits
-// over workspace.child_limits. The server limits both changes to admins.
+// it shows the workspace's settings; --message-others, --questions and
+// --branch-prefix change them over workspace.settings and --child-max-* the
+// child-run limits over workspace.child_limits. The server limits both
+// changes to admins.
 func workspaceSettings(args []string) error {
 	fs := newFlagSet("workspace settings")
 	workspace := fs.String("workspace", "", "workspace ID or name (default: the only workspace)")
 	messageOthers := fs.String("message-others", "", "who may message, control and kill other members' sessions: everyone or admins-only")
 	maxLive := fs.Int("child-max-live", 0, "subsessions one tree may have busy at once; more wait in a queue")
 	questions := fs.String("questions", "", "whether sessions may ask their owners questions and keep working: on or off")
+	branchPrefix := fs.String("branch-prefix", "", `start of the branch names new sessions get, ending in / or -; "" for none`)
 	if err := fs.Parse(args); err != nil {
-		return fmt.Errorf(named("%w\nusage: cloudfield workspace settings [--workspace <name-or-id>] [--message-others everyone|admins-only] [--questions on|off] [--child-max-live <n>]"), err)
+		return fmt.Errorf(named("%w\nusage: cloudfield workspace settings [--workspace <name-or-id>] [--message-others everyone|admins-only] [--questions on|off] [--branch-prefix <prefix>] [--child-max-live <n>]"), err)
 	}
 	if fs.NArg() != 0 {
-		return errors.New(named("usage: cloudfield workspace settings [--workspace <name-or-id>] [--message-others everyone|admins-only] [--questions on|off] [--child-max-live <n>]"))
+		return errors.New(named("usage: cloudfield workspace settings [--workspace <name-or-id>] [--message-others everyone|admins-only] [--questions on|off] [--branch-prefix <prefix>] [--child-max-live <n>]"))
 	}
 	var questionsOn *bool
 	switch *questions {
@@ -36,11 +38,14 @@ func workspaceSettings(args []string) error {
 		return fmt.Errorf("invalid --questions %q: want on or off", *questions)
 	}
 	change := false
+	var prefix *string
 	limits := protocol.WorkspaceChildLimitsParams{}
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "message-others":
 			change = true
+		case "branch-prefix":
+			prefix = branchPrefix
 		case "child-max-live":
 			limits.MaxLive = maxLive
 		}
@@ -77,16 +82,16 @@ func workspaceSettings(args []string) error {
 				}
 			}
 		}
-		if change || questionsOn != nil {
+		if prefix != nil && ws.BranchPrefix == nil {
+			return errNoBranchPrefixSetting
+		}
+		if change || questionsOn != nil || prefix != nil {
 			// Without --message-others, steer_others is left out so the
 			// server keeps whatever it holds now; a server that would read
 			// the missing key as "everyone" was refused above.
-			var params any = struct {
-				WorkspaceID string `json:"workspace_id"`
-				Questions   *bool  `json:"questions"`
-			}{wsID, questionsOn}
+			params := protocol.WorkspaceSettingsParams{WorkspaceID: wsID, Questions: questionsOn, BranchPrefix: prefix}
 			if change {
-				params = protocol.WorkspaceSettingsParams{WorkspaceID: wsID, SteerOthers: &policy, Questions: questionsOn}
+				params.SteerOthers = &policy
 			}
 			if err := c.Call(protocol.MethodWorkspaceSettings, params, &raw); err != nil {
 				return err
@@ -123,6 +128,8 @@ type workspaceQuestions struct {
 }
 
 var errNoQuestionsSetting = errors.New("this server does not support the questions setting; update the server with cloudfield server update")
+
+var errNoBranchPrefixSetting = errors.New("this server does not support the branch prefix setting; update the server with cloudfield server update")
 
 func workspaceByID(list []protocol.Workspace, id string) (protocol.Workspace, bool) {
 	for _, ws := range list {
@@ -165,4 +172,11 @@ func printWorkspaceSettings(ws protocol.Workspace) {
 		questions = "on (sessions ask with a default and keep working)"
 	}
 	fmt.Printf("questions       %s\n", questions)
+	switch {
+	case ws.BranchPrefix == nil:
+	case *ws.BranchPrefix == "":
+		fmt.Println("branch prefix   none (new sessions' branches are named <name>, with no prefix)")
+	default:
+		fmt.Printf("branch prefix   %s (new sessions' branches are named %s<name>)\n", *ws.BranchPrefix, *ws.BranchPrefix)
+	}
 }

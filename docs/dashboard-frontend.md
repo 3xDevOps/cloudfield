@@ -9915,7 +9915,8 @@ their selection and any open deleted workspace or run.
 The workspace switcher's **Workspace settings** item and a row's **Settings**
 button in Manage workspaces open `routes/workspace.tsx`. It is one
 workspace in sections: **Base branch**, read-only because sessions have already
-forked from it; **Source and clone**, the shared
+forked from it; **Session branch prefix**, shown when the workspace carries
+`branch_prefix`, with **Change…** for its admin; **Source and clone**, the shared
 `components/workspace-repository.tsx` (link a local clone, the
 server-fetched source with its mirror status and deploy key, the checkout
 Origin) with its Advanced part open; **Environment**, below; and **Team**:
@@ -9923,7 +9924,10 @@ Origin) with its Advanced part open; **Environment**, below; and **Team**:
 budget with **Set budget…** (`budget.set`) and who may message others'
 sessions with **Change…** (`workspace.settings`), whose dialog also has a
 **Questions** switch, shown only when the workspace carries `questions` and
-sent only when changed, and, where the server offers
+sent only when changed, and a **Session branch prefix** field with an example
+name, shown only when it carries `branch_prefix`, sent only when changed; a
+refusal that names the session branch prefix shows under the field, which is
+marked invalid and focused until the field is edited; and, where the server offers
 `workspace.child_limits`, the subsession limit ("8 subsessions busy at once per parent session"). The
 admin's **Change…** dialog edits it as **Busy at once**, saving with
 `workspace.child_limits`. Last, for the workspace's admin, **Danger zone**
@@ -10116,9 +10120,10 @@ keywords and category title. Label matches come first, then nav order. While
 the query is non-empty the nav lists the results with their category, and a
 polite status reads `N settings` or `No settings match “q”`. Enter opens the
 first result; ArrowDown moves to the results; Escape clears the query, then
-leaves the field. Two results leave the page: **Workspace settings and
-budget** opens the active workspace's settings page, and **Members** opens
-Members.
+leaves the field. Three results leave the page: **Workspace settings and
+budget** and **Session branch prefix**, offered only when the active workspace
+carries `branch_prefix`, open the active workspace's settings
+page, and **Members** opens Members.
 
 **Phone.** Below 768px the category list is the page. A category shows on its
 own, under a **Settings** back button that returns to the list and focuses
