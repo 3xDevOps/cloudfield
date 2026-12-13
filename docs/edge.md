@@ -55,16 +55,32 @@ and servers at its first pair, `https://auth.onaether.dev` and
 
 ### Turning it on
 
-The edge is how people sign in and join, so `cfd-server setup` and
-`cfd-server install` turn on `https://edge.cloudfield.ai` without asking and
-print what the edge can see; `cfd-server install --edge-url <url>` names
-another edge. Otherwise use the config key:
+On v0.10.0, `sudo cloudfield-server setup` offers the project edge. If you
+use Tailscale sign-in, answer yes to **Turn on the edge too** to use both.
+If setup already enabled the edge, skip to [Checking the connection](#checking-the-connection).
+
+On a server with the edge off, run these commands on the host to enable
+the project edge. Restarting interrupts connections.
 
 ```sh
-sudo cfd-server config set edge-url https://edge.cloudfield.ai
-sudo cfd-server config set edge-url ""     # off: nobody new joins; tailnet logins reach it at its address, signed-in devices for 24 hours (see Device lease)
-sudo systemctl restart cloudfield-server      # apply the change
+sudo cloudfield-server config set edge-url https://edge.cloudfield.ai &&
+  sudo systemctl restart aether-server
 ```
+
+Check for a connected server before [signing in](#signing-in-and-linking).
+
+```sh
+sudo cloudfield-server edge status
+```
+
+On v0.10.0, new devices need approval by default. Keep the server console
+available if you decide to disable the relay. To turn it off, run
+`sudo cloudfield-server config set edge-url ""`, then
+`sudo systemctl restart aether-server`.
+
+**Developer nightly builds for rapid iteration** enable the project edge
+during setup and retire the device approval setting. The following warning
+and [device lease](#device-lease) apply to those builds.
 
 Before it empties a set `edge-url`, `config set` prints what ends and how to
 come back:
@@ -85,7 +101,7 @@ Where `cfd-server` is not found, type `cloudfield-server`, the same command
 ([Old names](install.md#old-names)). The server honours `HTTPS_PROXY` from
 `/etc/aether/aether-server.env`.
 
-Every member signs in with GitHub through the edge, and an invited account
+On these developer builds, every member signs in with GitHub through the edge, and an invited account
 reaches the server from every device it signs in on ([Access
 policy](#access-policy)). A config file that still sets the retired
 `edge-access` key starts the server, which names the key as ignored.
@@ -95,13 +111,18 @@ for the same edge keeps the pin and the owner. An edge with another key is
 refused with `edge key changed` until you run `sudo cfd-server edge trust`.
 To move to another edge:
 
-```sh
-sudo cfd-server edge leave                 # unenroll at the old edge, forget its owner
-sudo cfd-server config set edge-url https://<edge-host>
-sudo cfd-server edge trust                 # compare the key with the one the edge's operator publishes, type yes
-sudo systemctl restart cloudfield-server
-sudo cfd-server edge claim-code --admin <member id>   # or, from a super admin's linked terminal: cfd edge connect
-```
+1. Confirm that you have the new edge's address and published key before
+   leaving the old one. On the server, `sudo cloudfield-server edge leave`
+   drops the old enrollment and owner.
+2. Set the replacement address with
+   `sudo cloudfield-server config set edge-url https://<edge-host>`.
+   Replace `<edge-host>` with the new relay host.
+3. Run `sudo cloudfield-server edge trust`. Answer yes only if the key
+   matches the one the new operator publishes.
+4. Run `sudo systemctl restart cloudfield-server`. A super admin can then
+   run `cloudfield edge connect` from a linked computer. From the server,
+   use `sudo cloudfield-server edge claim-code --admin <member id>` with
+   that admin's member ID.
 
 Leaving an edge, or trusting a new key, after the edge or its key was
 compromised does not undo what it admitted: every device it registered keeps
@@ -749,11 +770,15 @@ the edge then refuses the server as above.
 
 ### Signing in and linking
 
+On your computer, run the first command and finish signing in with GitHub
+in the browser. Then list the servers you can reach.
+
 ```sh
-cfd login              # prints an address and a code; open the address, sign in with GitHub, enter the code
-cfd servers            # servers your account reaches
-cfd logout             # revokes this device's token at the edge and deletes it here
+cloudfield login && cloudfield servers
 ```
+
+Stay signed in to link a server. To sign out later, `cloudfield logout`
+revokes this device's token at the edge and deletes it here.
 
 The address is the edge's **Enter a code** page. After you enter the code it
 shows the same code, the device's name and key, and the address the sign-in

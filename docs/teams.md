@@ -424,12 +424,19 @@ A session can also check out other workspaces beside its own; see [Working acros
 repos](quickstart.md#working-across-repos). The launcher must reach every one of them.
 
 A later clone that points elsewhere does not overwrite the publish destination.
-Change it on purpose; a change reaches new sessions only:
+Check the destination for a workspace named `myproject` on your computer.
 
 ```sh
-cfd workspace origin --workspace myproject https://github.com/acme/myproject.git
-cfd workspace origin --workspace myproject --clear
+cloudfield workspace origin --workspace myproject
 ```
+
+Changes apply to new sessions. Replace the example workspace and repository
+with yours before running either command.
+
+| Action | Command |
+| --- | --- |
+| Set the destination | `cloudfield workspace origin --workspace myproject https://github.com/acme/myproject.git` |
+| Clear it | `cloudfield workspace origin --workspace myproject --clear` |
 
 A `git@github.com:` address is stored as its HTTPS form, because sessions can
 authenticate over HTTPS only.
@@ -726,12 +733,12 @@ granted cannot reach the workspace.
 | admin | Workspaces they own as admin; workspaces they were granted as collaborator |
 | collaborator, viewer | Workspaces they were granted |
 
-```sh
-cfd workspace access <workspace>               # the owner and every grant
-cfd workspace grant <workspace> <member-id>... # owner or super admin
-cfd workspace revoke <workspace> <member-id>
-cfd workspace owner <workspace> <member-id>    # super admin only
-```
+| Action | Command |
+| --- | --- |
+| See the owner and grants | `cloudfield workspace access <workspace>` |
+| Grant access | `cloudfield workspace grant <workspace> <member-id>` |
+| Revoke access | `cloudfield workspace revoke <workspace> <member-id>` |
+| Transfer ownership | `cloudfield workspace owner <workspace> <member-id>` |
 
 `<workspace>` is a name or an id. `access` lists who reaches the workspace; a super
 admin reaches every workspace without a grant, so none is listed. An admin grants
@@ -859,13 +866,19 @@ refusal names the bytes, the limit and the largest new files (see
 [failure handling](failure-handling.md#what-stays-after-a-session-ends)). If saving
 fails, Cloudfield keeps the checkout and transcript instead of deleting them.
 
-```sh
-cfd close <session> --outcome merged|abandoned   # close a finished session after reviewing it
-cfd archive <session>                            # hide a finished session; unarchive restores it
-cfd free <session>                               # save an open session's work and remove its sandbox; it stays open
-cfd discard <session>                            # delete a kept checkout and the work only it holds
-cfd delete <session>                             # stop it and remove its checkout and records
-```
+Choose one action and replace `<session>` with the session ID.
+
+| Action | Command |
+| --- | --- |
+| Close after merging | `cloudfield close <session> --outcome merged` |
+| Close without merging | `cloudfield close <session> --outcome abandoned` |
+| Hide a finished session | `cloudfield archive <session>` |
+| Stop and delete a session and its records | `cloudfield delete <session>` |
+
+**Developer nightly builds for rapid iteration** also support
+`cloudfield free <session>` to save work and remove an open session's sandbox,
+and `cloudfield discard <session>` to delete a kept checkout, including any
+work only it holds.
 
 These need the same permission as stopping a session. A published session branch stays in
 the workspace repository after `delete`.
@@ -875,13 +888,15 @@ the workspace repository after `delete`.
 A template is a saved launch: agent, task, mode, model, effort and parameters. An admin
 saves and deletes templates. Any collaborator launches them and sets schedules.
 
+For a workspace named `web` with Claude Code set up, save a template.
+
 ```sh
-cfd template save nightly-triage --agent claude --task "triage new issues" \
-  [--mode standard|enhanced|background] [--model <model>] [--effort <level>] \
-  [--param key=value] [--budget <usd>]
-cfd session --template nightly-triage [--param key=value]
-cfd schedule set nightly-triage "0 6 * * *"
+cloudfield template save daily-triage --workspace web --agent claude --task "triage new issues"
 ```
+
+To run it once, use `cloudfield session --workspace web --template daily-triage`.
+To schedule it daily at 06:00 UTC, use
+`cloudfield schedule set daily-triage "0 6 * * *" --workspace web`.
 
 `--mode` defaults to `background`, and `--budget` is an advisory per-session cost
 hint in USD. Use `{{name}}` in the task for a parameter. The dashboard's
@@ -992,12 +1007,12 @@ Only your own account and accounts shared with you are listed, and the
 server refuses any other with `permission denied: member <id> has not
 shared their account with you`. From the CLI:
 
-```sh
-cfd account share <member-id>      # owner
-cfd account list
-cfd session "triage the failures" --agent codex --account <owner-member-id>   # recipient
-cfd account revoke <member-id>     # owner
-```
+| Who | Action | Command |
+| --- | --- | --- |
+| Owner | Share with a member | `cloudfield account share <member-id>` |
+| Either member | List accounts | `cloudfield account list` |
+| Recipient | Launch with the shared account | `cloudfield session "triage the failures" --workspace web --agent codex --account <owner-member-id>` |
+| Owner | Stop sharing | `cloudfield account revoke <member-id>` |
 
 A session on a shared account belongs to whoever launched it and uses their image,
 home, git identity and GitHub login. The shared account supplies the agent login,

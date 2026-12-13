@@ -51,16 +51,29 @@ The project has not yet run `--gpu` on GPU hardware.
 
 ## Install
 
+On the server, choose one installer. For the CPU version, run
+
 ```sh
-sudo cfd-server dictation install          # CPU
-sudo cfd-server dictation install --gpu    # NVIDIA GPU
-sudo cfd-server dictation status
-sudo cfd-server dictation remove
+sudo cloudfield-server dictation install
 ```
 
-Where `cfd-server` is not found, type `cloudfield-server`, the same command
-([Old names](install.md#old-names)). All three read `--data-dir` and
-`--config` like `serve`. `install` downloads the two pinned tarballs below
+For a supported NVIDIA GPU on a Docker server, use this command instead.
+
+```sh
+sudo cloudfield-server dictation install --gpu
+```
+
+Check which model and runtime are installed.
+
+```sh
+sudo cloudfield-server dictation status
+```
+
+Reload the dashboard and look for the microphone beside **Send**.
+The installer, status check and removal command accept `--data-dir` and
+`--config` like `serve`.
+
+`install` downloads the two pinned tarballs below
 over HTTPS, checks each one's size and SHA-256
 before reading it, and keeps only the files the engine runs, in a new
 `files-<n>/` directory (`runtime/bin/`, `runtime/lib/` and `model/`) below
@@ -73,11 +86,22 @@ on the next clip after a new install. Running `install` again with the same
 choice does nothing. On amd64 without `--gpu`, it suggests `--gpu` when
 `nvidia-smi -L` succeeds.
 
-The server never installs or updates dictation on its own. `remove` deletes
-`install.json` first, then everything in the directory but `install.lock`.
+The server never installs or updates dictation on its own.
+
+## Uninstall
+
+To remove dictation from this server, run
+
+```sh
+sudo cloudfield-server dictation remove
+```
+
+`remove` deletes `install.json` first, then everything in the directory but `install.lock`.
 `install` and `remove` hold that lock while they run, so a second one started
 meanwhile fails at once and names it. The image stays in Docker until you
 remove it.
+
+## Installation files
 
 | File | SHA-256 | Used for |
 | --- | --- | --- |
