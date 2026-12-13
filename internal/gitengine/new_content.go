@@ -24,6 +24,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/rootfs"
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
 // heldContent names the workspace repository whose objects a snapshot or
@@ -463,9 +464,9 @@ func newContentError(limitErr error, held heldContent, need, limit uint64, files
 	for _, file := range files {
 		names = append(names, fmt.Sprintf("%q (%d bytes)", file.path, file.size))
 	}
-	branch := held.branch
+	branch, arg := held.branch, shellquote.Quote(held.branch)
 	if branch == "" {
-		branch = "<base-branch>"
+		branch, arg = "<base-branch>", "<base-branch>"
 	}
 	count := fmt.Sprintf("%d bytes", need)
 	if atLeast {
@@ -477,7 +478,7 @@ func newContentError(limitErr error, held heldContent, need, limit uint64, files
 		"If they came from upstream, the workspace repository does not have them yet: push %s into it from a linked clone "+
 		"(`git push aether %s`), or have a workspace admin set up a mirror, which refreshes it from upstream before each launch "+
 		"(`cloudfield workspace mirror configure --workspace %s --source <upstream-url> --branch %s --auth github`)",
-		limitErr, count, limit, strings.Join(names, ", "), branch, branch, held.workspace, branch)
+		limitErr, count, limit, strings.Join(names, ", "), branch, arg, held.workspace, arg)
 }
 
 // retainNewObjects copies into held's repository exactly the objects of
