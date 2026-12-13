@@ -23,6 +23,12 @@ own license; Cloudfield's GPL-3.0 license does not replace those terms.
 
 ## In the APK
 
+The Android app bundles the client CLI, which embeds the dashboard. The
+dashboard JavaScript runs on the phone. The server runs on the Linux host.
+The dashboard and Go dependencies are listed in
+[`web/package.json`](../web/package.json) and [`go.mod`](../go.mod), each
+under its own licence.
+
 The Android app links these libraries, all under the Apache License 2.0:
 
 - `androidx.core:core`
@@ -257,11 +263,9 @@ member's home, each under its own licence, which
 (proprietary), `@agentclientprotocol/codex-acp` (Apache-2.0), and `pi-acp`
 (MIT).
 
-The Android app bundles the client CLI, which embeds the dashboard. The
-dashboard JavaScript runs on the phone. The server runs on the Linux host.
-The dashboard and Go dependencies are listed in
-[`web/package.json`](../web/package.json) and [`go.mod`](../go.mod), each
-under its own licence. The word list the CLI makes sign-ins passphrases
+## CLI word list
+
+The word list the CLI makes sign-ins passphrases
 from, [`internal/signinfile/words.go`](../internal/signinfile/words.go), is the
 BIP39 English list as `filippo.io/age` v1.4.0 carries it in
 `cmd/age/wordlist.go`, under age's BSD 3-Clause licence:
