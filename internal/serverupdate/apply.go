@@ -52,16 +52,13 @@ func (s *Service) Tick(ctx context.Context) {
 	restart()
 }
 
-// Waiting reports whether a pending update would apply at this poll if no
-// session were starting.
+// Waiting reports whether a pending update applies at this poll.
 func (s *Service) Waiting(ctx context.Context) bool {
 	pending, rule := s.due(ctx)
 	if pending == nil || s.cfg.Hold != nil && s.cfg.Hold() != "" || ensureSettled(s.cfg.StateDir) != nil {
 		return false
 	}
-	busy := s.busyNow(ctx)
-	busy.Starting = 0
-	return !holds(busy, rule)
+	return !holds(s.busyNow(ctx), rule)
 }
 
 // due is the pending update Tick tries at this poll, busy aside, and the

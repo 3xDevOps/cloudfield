@@ -2748,8 +2748,8 @@ whose boot the host refused for want of memory, tried again 15 minutes
 later and then after twice as long each time, up to 6 hours; one whose
 sandbox removal it could not confirm; and one a server stop cut short.
 These go one at a time, at most one per poll (`--poll-interval`), none
-while another end runs and none while a server update waits only for
-nothing to be starting
+while another end runs and none at a poll where a scheduled server update
+applies
 ([Automatic updates](install.md#automatic-updates)), though below the growth line plus 4 GiB free each
 starts the next as it finishes
 ([Recover from disk pressure](#recover-from-disk-pressure)): an open

@@ -165,18 +165,23 @@ func TestAvailableRuleUndoesTheSwapWhenASessionStartsDuringTheDownload(t *testin
 	e.wantPending(t, pending.Version, ServerActor)
 }
 
-// Waiting is a pending update that applies at this poll but for a session
-// that is starting: none while nothing is pending, release checks or
-// automatic updates are off, or the pause after an undo lasts.
-func TestWaitingIsAnUpdateHeldOnlyByAStart(t *testing.T) {
+// Waiting is a pending update that applies at this poll: none while nothing
+// is pending, a session is starting, release checks or automatic updates
+// are off, or the pause after an undo lasts.
+func TestWaitingIsAnUpdateThatAppliesAtThisPoll(t *testing.T) {
 	e := autoEnv(t, selfupdate.ChannelNightly)
 	e.setAutoUpdate(t, store.AutoUpdateAvailable)
-	e.busy = domain.ServerBusy{Runs: 3, Shells: 2, Starting: 1}
+	e.busy = domain.ServerBusy{Runs: 3, Shells: 2}
 	if e.svc.Waiting(t.Context()) {
 		t.Fatal("waiting with nothing pending")
 	}
 	e.svc.checkAndSchedule(t.Context())
 	e.wantPending(t, "v0.9.0-nightly.13", ServerActor)
+	e.busy.Starting = 1
+	if e.svc.Waiting(t.Context()) {
+		t.Fatal("waiting while a session is starting")
+	}
+	e.busy.Starting = 0
 	if !e.svc.Waiting(t.Context()) {
 		t.Fatal("not waiting with the server's update pending under available")
 	}
@@ -199,9 +204,9 @@ func TestWaitingIsAnUpdateHeldOnlyByAStart(t *testing.T) {
 	if e.svc.Waiting(t.Context()) {
 		t.Fatal("waiting under idle while sessions work")
 	}
-	e.busy = domain.ServerBusy{Paused: 1, Starting: 1}
+	e.busy = domain.ServerBusy{Paused: 1}
 	if !e.svc.Waiting(t.Context()) {
-		t.Fatal("not waiting under idle with only a start under way")
+		t.Fatal("not waiting under idle on an idle server")
 	}
 
 	t.Setenv(selfupdate.OptOutEnv, "1")
@@ -233,6 +238,7 @@ func TestWaitingIsAnUpdateHeldOnlyByAStart(t *testing.T) {
 		t.Fatal("waiting during the pause after the swap was undone")
 	}
 	e.now = e.now.Add(retryPause)
+	e.svc.cfg.Busy = nil
 	if !e.svc.Waiting(t.Context()) {
 		t.Fatal("not waiting once the pause passed")
 	}

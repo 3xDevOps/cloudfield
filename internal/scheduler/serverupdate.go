@@ -13,8 +13,7 @@ import (
 // pending update applies at the first idle moment and does not return -
 // the process re-executes on the new binary. The service reads Busy for
 // itself, so a poll with nothing pending costs one row read. Waiting
-// reports a pending update that applies at this poll unless a session is
-// starting.
+// reports a pending update that applies at this poll.
 type UpdateTicker interface {
 	Tick(ctx context.Context)
 	Waiting(ctx context.Context) bool
