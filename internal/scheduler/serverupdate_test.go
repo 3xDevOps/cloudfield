@@ -415,6 +415,53 @@ func TestBusyDoesNotCountAReleasedClaim(t *testing.T) {
 	}
 }
 
+// The boot of a stopped VM to save an ending session's work is no start: a
+// restart continues the end. A launch admitted meanwhile still counts.
+func TestAnEndsBootDoesNotHoldAnUpdateBack(t *testing.T) {
+	t.Parallel()
+	e, vr, _, _ := newVMEnv(t, func(cfg *Config) { cfg.captureAnswer = 50 * time.Millisecond })
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, run.ID)
+	reached, hold := e.holdCommits()
+	var once sync.Once
+	release := func() { once.Do(hold) }
+	t.Cleanup(release)
+	if err := e.end(t, run.ID, "close"); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	<-reached
+	e.sched.capacityGate <- struct{}{}
+	boots := 0
+	for _, c := range e.sched.memoryClaims {
+		if c.op == opBoot && !c.released {
+			boots++
+		}
+	}
+	<-e.sched.capacityGate
+	if boots != 1 || vr.boots.Load() != 1 {
+		t.Fatalf("%d boot claims held, %d boots; want the end's boot holding its claim", boots, vr.boots.Load())
+	}
+	if got := e.sched.Busy(t.Context()); got.Starting != 0 {
+		t.Fatalf("busy while an end's boot saves the work = %+v, want none starting", got)
+	}
+	busy, reopen := e.sched.CloseStarts(t.Context(), false)
+	if reopen == nil {
+		t.Fatalf("CloseStarts while an end's boot saves the work = %+v, want starts closed", busy)
+	}
+	reopen()
+	launch, err := e.sched.reserveLaunch(t.Context(), "", false, nil)
+	if err != nil {
+		t.Fatalf("reserveLaunch: %v", err)
+	}
+	if got := e.sched.Busy(t.Context()); got.Starting != 1 {
+		t.Fatalf("busy with a launch admitted during an end's boot = %+v, want 1 starting", got)
+	}
+	launch()
+	release()
+	e.waitEnded(t, run.ID)
+}
+
 // A launch or a relaunch that arrives once starts are closed is refused and
 // leaves no session behind.
 func TestLaunchAndRelaunchAreRefusedWhileStartsAreClosed(t *testing.T) {

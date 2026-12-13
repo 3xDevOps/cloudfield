@@ -233,10 +233,12 @@ func (s *Service) apply(ctx context.Context, pending store.PendingServerUpdate, 
 		}
 		s.release()
 		became := errBecameBusy
+		attrs := []any{"version", pending.Version, "busy", busy}
 		if rule == store.AutoUpdateAvailable {
-			s.pause(pending)
 			became = errStarting
+			attrs = append(attrs, "retry_at", s.pause(pending))
 		}
+		slog.Info("serverupdate: binaries put back", append(attrs, "reason", became)...)
 		// The feed said applying; this takes it back.
 		if s.stillPending(ctx, pending) {
 			s.publishRule(ctx, pending.RequestedBy, events.ServerUpdateScheduled, pending.Version, became.Error(), rule)
@@ -272,8 +274,9 @@ func (s *Service) apply(ctx context.Context, pending store.PendingServerUpdate, 
 	}, nil
 }
 
-// pause holds back the next scheduled attempt at pending.
-func (s *Service) pause(pending store.PendingServerUpdate) {
+// pause holds back the next scheduled attempt at pending, until the time it
+// returns.
+func (s *Service) pause(pending store.PendingServerUpdate) time.Time {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !sameRequest(s.pausedFor, pending) {
@@ -282,6 +285,7 @@ func (s *Service) pause(pending store.PendingServerUpdate) {
 	pause := min(retryPause<<min(s.pauses, 4), retryPauseMax)
 	s.pauses++
 	s.pausedUntil = s.cfg.Now().Add(pause)
+	return s.pausedUntil
 }
 
 // errNoLongerPending is a scheduled update cancelled or replaced during

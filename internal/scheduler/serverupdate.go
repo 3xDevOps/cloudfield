@@ -73,14 +73,15 @@ func (s *Scheduler) Busy(ctx context.Context) domain.ServerBusy {
 
 // admittedStarts counts the starts that hold an admission. A launch holds
 // its own from before its session exists until its agent has started, an
-// Enhanced one past the status running; a wake, a boot, a reopened session
-// and a move to another account hold one the same way. A woken VM's claim
-// that only waits for its memory to load back is no start. Caller holds
-// capacityGate.
+// Enhanced one past the status running; a wake, a reopened session and a
+// move to another account hold one the same way. A woken VM's claim that
+// only waits for its memory to load back is no start, nor is the boot of a
+// stopped VM to save its work: the end or capture it serves goes on after a
+// restart. Caller holds capacityGate.
 func (s *Scheduler) admittedStarts() int {
 	n := 0
 	for _, c := range s.memoryClaims {
-		if !c.released {
+		if !c.released && c.op != opBoot {
 			n++
 		}
 	}

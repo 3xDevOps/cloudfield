@@ -1616,8 +1616,11 @@ time the new server takes to reconnect its sessions. During it:
   them, as it does for a wake or a reopen under way, and looks again once
   the release has downloaded. When one is starting then, the update is put
   back and tried again 5 minutes later, doubling up to an hour with each
-  attempt at that pending update put back since the server started. A
-  member's new request for the same release starts with no pause.
+  attempt at that pending update put back since the server started; the
+  server logs `serverupdate: binaries put back` at `INFO` with the time it
+  tries again. A member's new request for the same release starts with no
+  pause. The boot of a stopped VM to save an ending session's work is no
+  start: the end goes on after the restart.
   From that look until the new server is up, nothing is admitted: a
   launch, wake or reopen that arrives is refused with `scheduler: the
   server is restarting for an update, so nothing starts until it is back;
