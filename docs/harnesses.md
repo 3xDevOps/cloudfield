@@ -1,13 +1,13 @@
 # Agents
 
 Choose a coding agent, install its CLI and sign in with the vendor.
-Cloudfield runs the installer when you choose **Set up** or run
+For a supported agent, Cloudfield runs the installer when you click
+**Install** in **Set up** or run
 `cloudfield agent add <name>`. It installs into your [environment](environments.md),
 your personal sandbox on the server. Your sessions use that installation.
 
-For a first Codex session on v0.10.0, follow the
-[quickstart](quickstart.md#5-set-up-your-agent). **Developer nightly**
-notes describe newer setup options. If your release lacks the `cfd`
+On v0.10.0, [sign in to Codex](#codex) with a device code.
+**Developer nightly** notes describe newer options for fast iteration. If your release lacks the `cfd`
 shortcut, use `cloudfield` throughout this guide.
 
 ## Supported agents
@@ -120,10 +120,10 @@ You do this once per agent, per person.
    **Agents** page or onboarding's **Agent** step does the same: it lets you
    pick Standard or Enhanced, installs the agent and offers sign-in.
 
-   The environment has no `cfd` command, so run
-   `cloudfield` commands on your computer, never in this shell.
+   Run `cloudfield` on your computer. It is not installed in the environment.
 
-2. Sign in. On v0.10.0, use **Set up** on the **Agents** page. Choose
+2. Sign in. On v0.10.0, click **Log in** for the installed agent
+   on the **Agents** page. If setup is still open, continue there. Choose
    **Copy login command**, paste it at a shell prompt in the environment
    terminal, check the command and press Enter. For the CLI, run
    `cloudfield agent login <name>` on your computer with the same terminal
@@ -142,22 +142,15 @@ You do this once per agent, per person.
    copy the link the sign-in printed and open it on that computer. Or sign in
    in a terminal tab of the Environment page on a gateway that can forward,
    where clicking the link starts the forward. The alternative, from your own
-   computer:
-
-   ```sh
-   cloudfield agent login <name>
-   ```
+   computer, is `cloudfield agent login <name>`.
 
    On a terminal, this opens the environment's terminal with the agent's
    sign-in command typed (the **Sign in** column above); finish it there. The
    environment has no browser: open the URL the CLI prints in your own browser.
    In a dashboard terminal tab (not the sign-in dialog), clicking an OAuth URL
    with a loopback redirect starts the callback forward for you. From the CLI, start it yourself in a second
-   terminal on your computer before you finish the browser flow:
-
-   ```sh
-   cloudfield forward terminal <callback-port>
-   ```
+   terminal on your computer before you finish the browser flow. Run
+   `cloudfield forward terminal <callback-port>` with the port from the URL.
 
    Device-code logins need no forward.
 
@@ -219,8 +212,7 @@ You do this once per agent, per person.
    `--json` prints the `account.usage` result.
 
 The login and executable live in your home, so every container you launch sees
-them. If you skip the login, the agent's own login prompt appears in the session's
-terminal. Attach with `cloudfield attach <session>` and finish it there.
+them. If sign-in fails, return to step 2 and retry.
 
 Installing `codex`, `pi`, `opencode`, `copilot` or `gemini` needs `npm`. If `npm` is not on
 the environment's `PATH`, the install fails with, for example,
@@ -378,7 +370,9 @@ Console account** saves an Anthropic profile and creates no API key, and
 describes the question at `/login` and lists settings, such as
 `forceLoginOrgUUID`, under which the first answer is not offered
 ([Claude Code authentication](https://code.claude.com/docs/en/authentication#sign-in-without-an-api-key)).
-The table below says where each is kept by what was saved. On developer nightlies, the dashboard's
+The table below says where each is kept by what was saved.
+
+**Developer nightly.** The dashboard's
 sign-in dialog asks **Claude subscription** or **Anthropic Console** and runs
 the matching command; the CLI runs the second with `cloudfield agent login
 claude --console` ([agents.md](agents.md#claude-subscription-or-anthropic-console)).
@@ -520,8 +514,8 @@ shows in an Enhanced session's chat.
 
 For ChatGPT device sign-in, run `cloudfield agent login codex` on your
 computer. It starts `codex login --device-auth` in your environment.
-Open the URL and enter the
-one-time code. Enable device codes in your ChatGPT security settings or
+Open the URL and enter the one-time code.
+Enable device codes in your ChatGPT security settings or
 your ChatGPT workspace permissions ([OpenAI](https://learn.chatgpt.com/docs/auth)).
 
 **Developer nightly.** API key sign-in and named Codex logins require a

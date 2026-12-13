@@ -7,7 +7,7 @@ use the [Linux or macOS installer](#the-install-script) or
 Jump to [upgrading](#upgrading) or [uninstalling](#uninstalling).
 
 Check `cloudfield version` on your computer and `cloudfield-server version`
-on the server. The quickstart follows v0.10.0. For fast iteration while
+on the server. The default release is v0.10.0. For fast iteration while
 developing Cloudfield, [nightly builds](#release-channel) track changes
 on `main` and can change how setup works.
 
@@ -22,7 +22,7 @@ Android app all connect to that server.
 | Component | Runs on | What it is | Install it with |
 | --- | --- | --- | --- |
 | `cloudfield-server` | Linux, x64 and arm64 | The server. Needs Docker. | [The install script](#the-install-script), answering `server` |
-| `cloudfield` | Linux, macOS and Windows, x64 and arm64 | The CLI. `cfd gui` also serves the dashboard on your machine. | [The install script](#the-install-script) or the [Windows install script](#windows-install-script) |
+| `cloudfield` | Linux, macOS and Windows, x64 and arm64 | The CLI. `cloudfield gui` also serves the dashboard on your machine. | [The install script](#the-install-script) or the [Windows install script](#windows-install-script) |
 | Desktop app | Linux, macOS, Windows | A window around the dashboard. Needs the CLI. | [`cloudfield gui build`](#desktop-app) |
 | Android app | Android | The dashboard on a phone. | [Download the APK for your release](#android-app) |
 
@@ -475,9 +475,9 @@ The closing steps name a command on this machine by its new name only where
 that name, link or file, runs the CLI just installed and `PATH` finds it there.
 
 - `--role server` with no terminal installs the binaries, then exits 1 with
-  the command that sets the server up from flags
-  ([First boot](#first-boot)):
-  `sudo cfd-server install --edge-url https://edge.cloudfield.ai`.
+  instructions for [first boot](#first-boot). On v0.10.0 add the
+  [access choice](#first-boot)
+  to the printed install command when using the relay.
 - When `sudo` fails, for example because it needs a password and there is no
   terminal, the script exits 1. If it was installing `cloudfield` alone, as on
   macOS or with `--client`, it names the install that needs no `sudo`:
@@ -659,6 +659,10 @@ the checksum matches. Use [upgrading](#upgrading) for an existing client.
     *) exit 1 ;;
   esac
   mkdir -p ~/.local/bin
+  for name in aether cloudfield; do
+    target="$HOME/.local/bin/$name"
+    if [ -e "$target" ] || [ -L "$target" ]; then echo "$target already exists"; exit 1; fi
+  done
   install -m 0755 "$file" ~/.local/bin/aether
   ln -s aether ~/.local/bin/cloudfield
 )
@@ -850,13 +854,20 @@ script runs it when you answer `server`; to run it yourself:
 sudo cloudfield-server setup
 ```
 
-**v0.10.0.** Follow [the relay setup questions](quickstart.md#2-start-the-server)
-to sign in through GitHub. If you choose Tailscale, setup asks about
-joining, SSH keys and the dashboard port when applicable. Choose yes at
-`Turn on the edge too` if you also want the relay. For unattended relay
-setup, supply both `--edge-url` and [your access choice](quickstart.md#set-up-over-ssh-for-agents-and-scripts)
-to `cloudfield-server install`. The service starts with the
-[systemd command](quickstart.md#2-start-the-server).
+**v0.10.0.** For GitHub sign-in through the relay, decline Tailscale
+if asked. Choose `1` for invited accounts or `2` to require approval for
+each new device. Confirm the configuration. If you use Tailscale, choose
+yes at `Turn on the edge too` to add the relay.
+
+For unattended relay setup, run `sudo cloudfield-server install` with
+`--edge-url https://edge.cloudfield.ai` and either `--edge-access account`
+or `--edge-access approved-devices`. The server requires both the URL and
+the access choice. After either setup route, keep the claim code private.
+Start the service on the server.
+
+```sh
+sudo systemctl daemon-reload && sudo systemctl enable --now aether-server
+```
 
 **Developer nightly.** The rest of this section describes the newer setup
 and install commands. Setup asks these questions in order and shows
