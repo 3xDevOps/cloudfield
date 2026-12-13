@@ -338,7 +338,7 @@ func TestACheckoutIsDeletedOnlyWhenRuleFivePasses(t *testing.T) {
 						return nil
 					}
 				}
-				if branch, err = e.RenameRunBranch(t.Context(), "run1", SessionBranchPrefix, tc.rename, inCheckout); err != nil {
+				if branch, err = e.RenameRunBranch(t.Context(), "run1", domain.DefaultBranchPrefix, tc.rename, false, inCheckout); err != nil {
 					t.Fatal(err)
 				}
 			}
