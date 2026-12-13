@@ -6,9 +6,10 @@ import { Button } from '@/components/ui/button'
 import { PopoverContent } from '@/components/ui/popover'
 import { api } from '@/lib/api'
 import { clockTime, elapsed, errorSentence } from '@/lib/format'
+import { useCanResume } from '@/lib/resume'
 import { stateName, stateWords } from '@/lib/status'
 import { overlapFileCount } from '@/lib/types'
-import { CardActionButton, cardAction } from '@/routes/board/card-action'
+import { CardActionButton, cardAction, HeldResume, ResumeButton } from '@/routes/board/card-action'
 import type { LaneEdge } from '@/routes/board/lanes/edges'
 import type { Conversation } from '@/routes/board/lanes/mail'
 import type { FamilyLane, RunLane } from '@/routes/board/lanes/model'
@@ -59,7 +60,8 @@ export function RunPopover({ lane, at, agentName, now, onReply, onAgents }: {
   const sharedFiles = overlapFiles
     ?? (overlaps?.some((peer) => peer.file_count !== undefined) ? `${Math.max(...overlaps.map(overlapFileCount))}+` : new Set(overlaps?.flatMap((peer) => peer.files)).size)
   const totals = diffTotals(snapshot?.files)
-  const action = cardAction(card)
+  const resumes = useCanResume(run)
+  const action = cardAction(card, resumes)
   const segment = at === undefined ? undefined : lane.segments.find((s) => at >= s.start && at <= s.end)
   const pending = run.pending_inputs?.length ?? 0
   const words = stateWords(card, undefined, now)
@@ -84,6 +86,7 @@ export function RunPopover({ lane, at, agentName, now, onReply, onAgents }: {
       />
       <Actions>
         {action && <CardActionButton card={card} action={action} onReply={onReply} />}
+        {resumes && <ResumeButton run={run} />}
         <Button variant="secondary" size="sm" onClick={() => navigate('run', { runId: run.id })}>Open session</Button>
         {onAgents && <Button variant="ghost" size="sm" onClick={() => onAgents(!lane.agentsOpen)}>{lane.agentsOpen ? 'Hide agents' : 'Show agents'}</Button>}
       </Actions>
@@ -98,6 +101,7 @@ export function FamilyPopover({ lane }: { lane: FamilyLane }) {
       <Header>Session · {lane.detail}</Header>
       <p className="mt-0.5 text-ui font-medium break-words">{lane.title}</p>
       <Actions>
+        <HeldResume runID={lane.parentID} />
         <Button variant="secondary" size="sm" onClick={() => navigate('run', { runId: lane.parentID })}>Open session</Button>
       </Actions>
     </>

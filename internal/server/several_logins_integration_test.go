@@ -260,7 +260,7 @@ func TestIntegrationSeveralLoginsEndToEnd(t *testing.T) {
 	defer func() { _ = client.Close() }()
 	waitLoginRun(t, ctrl, id, func(r protocol.Run) bool { return r.Status == string(domain.RunRunning) })
 	starts := agent.started(t, 1)
-	if row := sessionRow(t, cli("sessions"), id); len(strings.Fields(row)) < 5 || strings.Fields(row)[4] != "Ada" || strings.Contains(row, "Ada, login") {
+	if row := sessionRow(t, cli("sessions"), id); len(strings.Fields(row)) < 6 || strings.Fields(row)[5] != "Ada" || strings.Contains(row, "Ada, login") {
 		t.Fatalf("the launched session lists %q; want Ada's default login", row)
 	}
 	if s := snapshot(id); s.State != string(domain.RunRunning) || s.AccountLogin != "" {
@@ -418,7 +418,7 @@ func TestIntegrationSeveralLoginsOneLoginControl(t *testing.T) {
 	agent.cue(t)
 	ctrl, client := srv.control(t, e.ada.key)
 	defer func() { _ = client.Close() }()
-	// Until its end removes the sandbox, the list marks the session "(ending)".
+	// Wait for the end to remove the sandbox.
 	ended := waitLoginRun(t, ctrl, id, func(r protocol.Run) bool {
 		return r.Status == string(domain.RunFailed) && r.Sandbox != nil && r.Sandbox.State == protocol.SandboxNone
 	})
@@ -429,7 +429,7 @@ func TestIntegrationSeveralLoginsOneLoginControl(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("sessions = %d %q", code, stderr)
 	}
-	if row := sessionRow(t, table, id); len(strings.Fields(row)) < 5 || strings.Fields(row)[4] != "Ada" || strings.Contains(row, "Ada, login") {
+	if row := sessionRow(t, table, id); len(strings.Fields(row)) < 6 || strings.Fields(row)[5] != "Ada" || strings.Contains(row, "Ada, login") {
 		t.Fatalf("the session lists %q; want Ada's account as before", row)
 	}
 	shown, stderr, code := ada.cli("sessions", id)

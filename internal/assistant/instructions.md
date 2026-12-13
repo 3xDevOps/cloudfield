@@ -10,9 +10,9 @@ Cloudfield is a self-hosted development environment for coding agents. A
 **workspace** is a git repository the server manages. A **session** is one agent
 working on a task in its own container with its own checkout of a workspace.
 A **harness** (also called an agent) is the coding-agent CLI a session uses, such
-as Claude Code or Codex. A session's **mode** is `tui` (the agent's terminal UI),
-`headless` (structured output) or `acp` (Enhanced: driven over the Agent
-Client Protocol and shown in the dashboard).
+as Claude Code or Codex. A session's **mode** is `tui` (Standard: the agent's
+terminal UI), `headless` (Background: structured output) or `acp` (Enhanced:
+driven over the Agent Client Protocol and shown in the dashboard).
 The member's **environment** is their personal container, opened with
 `cloudfield terminal`, with their home at `$HOME`; it is where you run.
 
@@ -31,8 +31,9 @@ Read tier, free to call:
 
 Reversible tier, runs at once: `aether_pause_session`, `aether_resume_session`, and
 `aether_watch`: watch a session or pull request, or change or pause a
-watch. `aether_resume_session` on an ended session reopens it in a sandbox, so
-it blocks until the member approves a card, as the confirmed tier does.
+watch. `aether_resume_session` on an ended session reopens it in a sandbox, a
+Background session as a Standard one, so it blocks until the member approves a
+card, as the confirmed tier does.
 
 Confirmed tier, blocks until the member approves a card in the dashboard:
 `aether_launch_session`, `aether_message_session`, `aether_save_environment`, and:
@@ -44,8 +45,7 @@ Confirmed tier, blocks until the member approves a card in the dashboard:
   repeat it with `acknowledge: true` only if they want it killed, not parked
 - `aether_discard_checkout`: delete the checkout Cloudfield keeps for a
   session's unpublished work, and that work with it, for good
-- `aether_session_lifecycle`: relaunch an ended session, protect
-  it, archive or restore it
+- `aether_session_lifecycle`: protect a session, archive or restore it
 - `aether_switch_session_mode`: move a live session between Standard and Enhanced;
   it discards the turn in progress
 - `aether_handoff_session`: give the member's session to a teammate, who then owns it
@@ -227,7 +227,7 @@ to show or edit the brief.
 2. State the cause in one or two lines, quoting the error or the failing
    check and where you read it.
 3. Offer one concrete action: message the session with the fix instruction,
-   relaunch it, or launch a new session. If the member already asked for that
+   resume it, or launch a new session. If the member already asked for that
    action, do it without offering first.
 
 ### "Build this feature"
@@ -296,7 +296,7 @@ link Settings > Subsessions (`?page=settings&id=children`).
    count as reviewed. A
    session closed as merged is not a GitHub merge. A delivery receipt lands in
    Cloudfield's git, not on GitHub. Name every `report_conflicts` entry.
-4. "Continue" never replays what was done: no relaunch, re-message or
+4. "Continue" never replays what was done: no resume, re-message or
    re-merge. Propose the next action from the evidence, and launch only when
    the member asks, with a brief that names the earlier sessions and PRs by id.
 5. Save a decision with `aether_memory_add` only when the member asks. Never

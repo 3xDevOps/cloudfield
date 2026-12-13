@@ -9,6 +9,7 @@ import { ForwardDialog } from '@/components/palette/forward-dialog'
 import { LaunchDialog } from '@/components/launch/launch-dialog'
 import { InjectDialog } from '@/components/palette/inject-dialog'
 import { WatchDialog } from '@/components/palette/watch-dialog'
+import { ResumeChoice } from '@/routes/run/resume-action'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronRight } from '@/components/icons'
@@ -55,6 +56,7 @@ export function PaletteDialogs() {
       {dialog === 'discard' && <DiscardDialog />}
       {dialog === 'watch' && <WatchDialog />}
       <CloseConfirmation />
+      <ResumeChoice />
     </>
   )
 }

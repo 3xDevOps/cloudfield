@@ -351,7 +351,7 @@ than `offline_access`, the only one the OAuth metadata lists in
 | Scope | On the page | Grants |
 | --- | --- | --- |
 | `read` | Always granted | Every read-only tool |
-| `write` | **Launch and message**, checked by default | Launching sessions; messaging, pausing, resuming, relaunching, protecting and archiving sessions; answering agents' and teammates' questions; marking sessions reviewed; adding and pinning team memory; asking your assistant |
+| `write` | **Launch and message**, checked by default | Launching sessions; messaging, pausing, resuming, protecting and archiving sessions; answering agents' and teammates' questions; marking sessions reviewed; adding and pinning team memory; asking your assistant |
 | `control` | **Stop and approve**, unchecked by default | Deciding permission requests, stopping and closing sessions, switching a session's mode, handing sessions to teammates, opening and merging pull requests. Text an agent wrote could talk the assistant into approving or ending work without asking you |
 
 A connector reads as its member does: every session whose workspace, and
@@ -399,7 +399,7 @@ The connector has these tools and no others:
 | `aether_list_workspaces` | Workspaces, and agents (installed, signed in, Enhanced) | `read` |
 | `aether_launch_options` | What you can launch and on which account: workspaces, your accounts with their usage, each account's agents and modes, fallback, a workspace's templates, and an agent's models when asked for ([Launch options](#launch-options)) | `read` |
 | `aether_list_sessions`, `aether_get_session` | Your sessions (or everyone's with `mine: false`) with their last report, filtered by workspace, activity, what needs you, or words in the title, task, workspace name or branch; one session with what it waits on (`needs_you`, its most urgent need), each question it asks its owner (`questions`, by `answer_id`), its `wait_conditions`, its latest report and its pull request; `evidence: true` adds [progress evidence](#progress-evidence); with `idempotency_key`, only what became of your message to that session with that key | `read` |
-| `aether_session_history` | A page of a session's conversation (Enhanced) or terminal, with the session's newest reports, the same on every page; `limit` (default 20, at most 50) caps the page and the reports. `view: "reports"` returns only its reports, each summary and body whole; `view: "messages"` only its agent's own messages, each put together from its segments | `read` |
+| `aether_session_history` | A page of a session's conversation (Enhanced) or terminal (Standard, then any conversation it logged before), with the session's newest reports, the same on every page; `limit` (default 20, at most 50) caps the page and the reports. `view: "reports"` returns only its reports, each summary and body whole; `view: "messages"` only its agent's own messages, each put together from its segments | `read` |
 | `aether_needs_attention` | What needs you, the dashboard's **Needs you** list, each item naming the tool that answers it; an item whose reason shows the start of its session's newest report and not all of it (the server cuts a blocked report's reason at 256 characters and the tool any reason at 600) has `cut`, which names the read that returns the report's summary whole, as `aether_get_session`'s `needs_you` does. The mark is a hint: a reason the server shortened to fewer than 120 characters, or whose report lies behind more than 100 newer timeline entries of its session, is cut and not marked; a session the server ended names the dashboard, where opening it answers | `read` |
 | `aether_read_request` | A permission request too long for the list, a part at a time | `read` |
 | `aether_activity_summary` | What your sessions did today, yesterday or this week, in your time zone | `read` |
@@ -410,8 +410,8 @@ The connector has these tools and no others:
 | `aether_watches` | Your [watches](watches.md), each with its state, conditions and last notice; with `watch_id`, one watch with its 10 newest notices and where each was delivered | `read` |
 | `aether_launch_session` | Start a session, from a task or a saved [template](teams.md#task-templates-and-schedules), on any account you may use, with a fallback policy and extra repositories | `write` |
 | `aether_message_session`, `aether_answer` | Message a session; answer an agent's or a teammate's question, or, where the workspace's questions setting is on, a session's question to its owner (`ask` items; `control` for a `blocking` one, never an `in_person` one: [Where a person sees a question](coordination.md#where-a-person-sees-a-question)) | `write` |
-| `aether_pause_session`, `aether_resume_session`, `aether_mark_reviewed` | Freeze an awake live session, which keeps its memory, or resume it, which also reopens an ended session in a new sandbox on its branch; accept a reported success, which closes the session, put it off, or say the work is not finished | `write` |
-| `aether_session_lifecycle` | Relaunch an ended session, as `aether_resume_session` does, protect or unprotect it, archive or restore it | `write` |
+| `aether_pause_session`, `aether_resume_session`, `aether_mark_reviewed` | Freeze an awake live session, which keeps its memory, or resume it, which also reopens an ended session in a new sandbox on its branch, an ended Background session as a Standard one; accept a reported success, which closes the session, put it off, or say the work is not finished | `write` |
+| `aether_session_lifecycle` | Protect or unprotect a session, archive or restore it; its `relaunch` action stays accepted and does what `aether_resume_session` does for an ended session | `write` |
 | `aether_memory_add`, `aether_memory_pin` | Add a team memory note; pin or unpin one | `write` |
 | `aether_ask_assistant`, `aether_decide_assistant_card` | Send a prompt to your [assistant](assistant.md) and read its reply; approve or decline a card its turn raised ([Ask your assistant](#ask-your-assistant)) | `write` |
 | `aether_watch`, `aether_unwatch` | Watch a session (`run_id`) or pull request (`pr`: `owner/name#7` or its GitHub URL) for `conditions`, optionally relaying each notice into up to 4 sessions (`relay_to`), or with `watch_id` change its conditions, `relay_to` or `expires_at`, or pause or resume it; delete a watch and its notices | `write` |
@@ -484,7 +484,10 @@ server no longer keeps the start of a session's conversation or terminal,
 Without `view`, `aether_session_history` returns a session's stored items as
 they are: an Enhanced session's messages arrive as the segments they were
 streamed in, between tool calls whose records are cut at 2000 characters each,
-and reports are cut at 600. To read what a session said, ask for a view:
+and reports are cut at 600. When a Standard session ran as an Enhanced or ACP
+Background session before, the oldest page of its terminal has a
+`next_before` that starts with `acp:`, and following it pages through the
+conversation it logged then. To read what a session said, ask for a view:
 
 - `view: "reports"` returns the session's reports, newest first, each with its
   whole summary and its `body`, the full result a session can send beside a
@@ -502,7 +505,9 @@ and reports are cut at 600. To read what a session said, ask for a view:
   A page holds the newest `limit` messages up to 24000 characters and ends
   between two messages; `next_before` continues with older ones. A message
   with files or links has `attachments`, their count; the default read shows
-  them. A terminal (Standard) session stores no messages and is refused.
+  them. A Standard session stores no messages: the view returns those it
+  logged as an Enhanced or ACP Background session before, and refuses a
+  session that logged none.
 
 One call scans at most 2000 stored items for messages; before that, the
 server may index the whole stored history of a session it has not read

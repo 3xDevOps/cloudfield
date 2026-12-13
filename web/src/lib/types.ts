@@ -3459,5 +3459,8 @@ export const launchLimitsFeature = 'launch-limits'
 /** The `server.info` feature of a server that reports each session's sandbox and reopens any ended session with run.resume; an older one reopens only a session that kept its sandbox, with run.relaunch. */
 export const sandboxFeature = 'sandbox'
 
+/** The `server.info` feature of a server whose run.resume reopens an ended Background session as a Standard one; an older one refuses it. */
+export const resumeBackgroundFeature = 'resume-background'
+
 /** The `server.info` feature of a server that serves run.discard and marks a refusal whose checkout it keeps with `kept`. */
 export const discardFeature = 'discard'

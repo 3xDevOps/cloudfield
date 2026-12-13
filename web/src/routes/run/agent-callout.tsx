@@ -199,7 +199,7 @@ export function AgentCallout({ run, maySteer, paused, opensUp, onWake }: { run: 
     ? resumable
       ? `${ends}Resume resumes the session and starts the agent on the conversation it records.`
       : 'Resume only resumes the session, and this shell and its jobs keep running. Start a new conversation then starts the agent, which ends this shell and any jobs it runs in the background.'
-    : `${ends}${resumable ? `Resume ${since ? 'wakes the session and ' : ''}starts the agent on the conversation it records. ` : ''}${since ? `Wake wakes the session to its shell; ${woken}. ` : ''}Start a new conversation starts the agent on a new one.`
+    : `${ends}${resumable ? `Resume ${since ? 'wakes the session and ' : ''}starts the agent on the conversation it records. ` : ''}${since ? `Open the shell wakes the session to its shell; ${woken}. ` : ''}Start a new conversation starts the agent on a new one.`
   return (
     <>
       <CalloutRow
@@ -220,7 +220,7 @@ export function AgentCallout({ run, maySteer, paused, opensUp, onWake }: { run: 
                 Resume
               </Button>
             )}
-            {wake && <Button size="sm" variant="secondary" hint={`Wakes the session to its shell; ${woken}`} onClick={onWake}>Wake</Button>}
+            {wake && <Button size="sm" variant="secondary" hint={`Wakes the session to its shell; ${woken}`} onClick={onWake}>Open the shell</Button>}
             {fresh && (
               <Button size="sm" variant="secondary" hint={since ? 'Wakes the session and starts the agent on a new conversation' : 'Starts the agent on a new conversation in place of the shell'} onClick={() => setConfirm(true)}>
                 Start a new conversation

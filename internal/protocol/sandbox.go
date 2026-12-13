@@ -8,6 +8,10 @@ package protocol
 // kept its sandbox, through run.relaunch.
 const FeatureSandbox = "sandbox"
 
+// FeatureResumeBackground marks a server whose run.resume reopens an ended
+// Background session as a Standard one. An older server refuses it.
+const FeatureResumeBackground = "resume-background"
+
 // FeatureDiscard marks a server that serves run.discard and sets kept on a
 // publish refusal whose checkout it keeps. An older server refuses
 // run.discard as an unknown method.

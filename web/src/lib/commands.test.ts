@@ -108,6 +108,8 @@ describe('Resume', () => {
     }
     expect(find(commands({ ...ended, mode: 'headless' }), 'resume')).toBeUndefined()
     expect(find(commands(ended, { self: { id: vera.id, role: 'viewer' } }), 'resume')).toBeUndefined()
+    server(['sandbox', 'resume-background'])
+    expect((await perform(find(commands({ ...ended, mode: 'headless' }), 'resume'))).runResume).toHaveBeenCalledWith('run_1')
   })
 
   it('offers no Resume while the session\'s end runs, and one for an end that waits its turn', async () => {
@@ -149,6 +151,22 @@ describe('Resume', () => {
     expect(find(commands({ ...open, sandbox: { state: 'starting', step: 'Running setup' } }), 'resume')).toBeUndefined()
   })
 
+  it('resumes the agent of a Standard session whose conversation Cloudfield can reopen', async () => {
+    server(['sandbox'])
+    const stopped = { member_id: bob.id, status: 'needs-attention', conversation_error: 'the agent exited with code 0', sandbox: { state: 'awake' } } as const
+    expect((await perform(find(commands({ ...stopped, conversation_resumable: true }), 'resume'))).runResume).toHaveBeenCalledWith('run_1')
+    expect(find(commands(stopped), 'resume')).toBeUndefined()
+  })
+
+  it('words every way back as Resume, never Relaunch, Reopen or Wake', () => {
+    for (const features of [['sandbox'], []]) {
+      server(features, [run({ ...ended, id: 'run_0' })])
+      for (const over of [ended, { ...ended, container_retained_until: '2026-10-18T23:34:23Z' }, { ...ended, parent_run_id: 'run_0' }]) {
+        for (const command of commands(over)) expect(`${command.label} ${command.confirm?.title ?? ''} ${command.confirm?.body ?? ''}`).not.toMatch(/relaunch|reopen|wake/i)
+      }
+    }
+  })
+
   it('asks how to resume a subsession whose parent ended: on its own, or with its parent', async () => {
     const parent = run({ ...ended, id: 'run_0', title: 'Ship the parser' })
     server(['sandbox'], [parent])
@@ -182,6 +200,8 @@ describe('Resume', () => {
     server(['sandbox'])
     expect(body(live)).toContain('Resume starts a new sandbox')
     expect(body({ ...live, mode: 'headless' })).toContain('cannot be resumed')
+    server(['sandbox', 'resume-background'])
+    expect(body({ ...live, mode: 'headless' })).toContain('Resume starts a new sandbox')
     server([])
     expect(body(live)).toContain('cannot be resumed')
   })

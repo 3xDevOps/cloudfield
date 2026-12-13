@@ -888,8 +888,10 @@ installed on the launch's account, and Standard otherwise.
 - Enhanced runs the agent over ACP next to a login shell. Close and reopen work
   like Standard.
 - Background runs the agent once. On exit Cloudfield commits and publishes
-  the branch, records `completed` or `failed`, and destroys the container. It
-  cannot be reopened. `codex`, `omp`, `opencode`, `copilot`, `gemini` and
+  the branch, records `completed` or `failed`, and destroys the container.
+  **Resume** reopens it as a Standard session
+  ([Resuming an ended session](failure-handling.md#resuming-an-ended-session)).
+  `codex`, `omp`, `opencode`, `copilot`, `gemini` and
   `cursor` run the task over ACP when their server is installed
   ([Background sessions](enhanced-sessions.md#background-sessions)). Claude Code keeps
   `claude -p`.

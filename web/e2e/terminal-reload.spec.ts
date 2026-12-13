@@ -1,7 +1,8 @@
 // A reload paints the saved state under a banner that leaves when the fresh
 // state lands. The environment terminal must reach its PTY once, at its final
 // size, rather than once under the banner and again after it. The strip
-// above a session terminal says where its sandbox is, a reload included.
+// above a session terminal says where its sandbox is, a reload included, and
+// an ended session's terminal shows its recorded screen beside Resume.
 
 import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
@@ -194,7 +195,7 @@ fi
 exec sleep 3600`
 
 test.describe('a session that kept no sandbox', () => {
-  test('the strip says the sandbox is gone, then starting through a reload, and the terminal comes back on the recorded conversation', async ({ page, aether }) => {
+  test('the strip says the sandbox is gone over the recorded screen, then starting through a reload, and the terminal comes back on the recorded conversation', async ({ page, browser, aether }) => {
     const alice = await aether.member('alice')
     await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
     const id = await memberID(alice)
@@ -210,6 +211,18 @@ test.describe('a session that kept no sandbox', () => {
     await alice.api.rpc('run.close', { run_id: run.id, outcome: 'abandoned' })
     await expect(presence).toHaveText(/^Sandbox removed · read-only/)
     await expect.poll(async () => (await alice.api.rpc<{ run: Session }>('run.get', { run_id: run.id })).run.sandbox?.state).toBe('none')
+    // A browser with nothing saved reads the recorded screen from the server, with Resume above and below it.
+    const fresh = await browser.newContext({ viewport: { width: 1600, height: 1000 } })
+    try {
+      const other = await fresh.newPage()
+      await other.goto(`${alice.url}&run=${run.id}`)
+      await expect(other.locator('.xterm-rows:visible')).toContainText('agent-ready', { timeout: 60_000 })
+      await expect(other.getByRole('group', { name: 'Session presence' })).toHaveText(/^Sandbox removed · read-only/)
+      await expect(other.locator('[data-slot="pane-header"]').getByRole('button', { name: 'Resume', exact: true })).toBeInViewport()
+      await expect(other.getByRole('region', { name: 'Finish' }).getByRole('button', { name: 'Resume', exact: true })).toBeInViewport()
+    } finally {
+      await fresh.close()
+    }
 
     const release = await holdSetup(alice, workspace, aether.server.memberHome(id))
     await page.locator('[data-slot="pane-header"]').getByRole('button', { name: 'Resume', exact: true }).click()

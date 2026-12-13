@@ -23,10 +23,12 @@ type OutputTap interface {
 	TapOutput(run domain.RunID) (io.ReadCloser, error)
 }
 
-// ResultSink receives the result a run's output ended with; satisfied by
-// *scheduler.Scheduler.
+// ResultSink receives the session a run's agent named in its output, on
+// the account and login it ran on, and the result that output ended with;
+// satisfied by *scheduler.Scheduler.
 type ResultSink interface {
 	TurnEnded(run domain.RunID, message string)
+	AgentSession(run domain.RunID, account domain.Account, session string)
 }
 
 // Manager attaches adapters to running headless runs. It subscribes to
@@ -239,16 +241,20 @@ func (m *Manager) pump(workspace domain.WorkspaceID, run domain.RunID, account d
 	}
 }
 
-// consume publishes what the adapter makes of line and hands a result it
-// ended a turn with to results: a supervisor that persists keeps the PTY
-// open after the agent exits. A usage limit names the account it was
-// reported on, so a move drops one its replaced container reported late.
+// consume publishes what the adapter makes of line and hands the session
+// the agent named, for a resume to take up, and a result it ended a turn
+// with to results: a supervisor that persists keeps the PTY open after the
+// agent exits. A usage limit names the account it was reported on, so a
+// move drops one its replaced container reported late.
 func (m *Manager) consume(workspace domain.WorkspaceID, run domain.RunID, account domain.Account, a Adapter, line string) {
 	payloads := a.ConsumeLine(line)
 	for i, p := range payloads {
 		if limit, ok := p.(events.RunUsageLimitPayload); ok {
 			limit.Account, limit.Login = account.Member, account.Login
 			payloads[i] = limit
+		}
+		if named, ok := p.(events.AgentEventPayload); ok && named.Kind == events.AgentSession {
+			m.results.AgentSession(run, account, named.HarnessSessionID)
 		}
 	}
 	m.publish(workspace, run, payloads)

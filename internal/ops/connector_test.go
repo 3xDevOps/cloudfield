@@ -249,7 +249,7 @@ func TestStopAndPauseSayWhatTheyDo(t *testing.T) {
 	says := map[string][]string{
 		"aether_stop_session":   {"Without outcome it is killed and ends abandoned, never a way to park one", "its sandbox removed", "aether_resume_session reopens it in a new one"},
 		"aether_pause_session":  {"keeps its memory", "does not stop the server closing", "aether_resume_session"},
-		"aether_resume_session": {"an ended session or one with no sandbox to start again", "a Standard session whose agent is not running"},
+		"aether_resume_session": {"a paused, ended or no-sandbox session going again", "a Standard session's stopped agent started on its recorded conversation"},
 	}
 	for _, tool := range res.Tools {
 		for _, want := range says[tool.Name] {
@@ -494,6 +494,7 @@ func TestConnectorReadTools(t *testing.T) {
 	terminalRun := testRun
 	terminalRun.ACP, terminalRun.Mode = false, "tui"
 	f.answers[protocol.MethodRunGet] = returns(protocol.RunResult{Run: terminalRun})
+	f.answers[protocol.MethodRunACPHistory] = notOverACP
 	f.answers[protocol.MethodTerminalHistory] = returns(protocol.TerminalHistoryResult{Lines: []protocol.TerminalHistoryLine{{Text: "$ make"}}, TruncatedBefore: true})
 	if text, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1"}); text != "1 terminal lines of session run-1." ||
 		out["truncated_before"] != true || out["note"] != historyExpired {

@@ -169,6 +169,55 @@ func TestASecondResumeNeverWaitsOnTheBuildOfTheFirst(t *testing.T) {
 	}
 }
 
+// loginModes records the mode each login choice is asked for.
+type loginModes struct {
+	*fakeRuns
+	modes []domain.LaunchMode
+}
+
+func (r *loginModes) StartLogin(ctx context.Context, workspace domain.WorkspaceID, member, account domain.MemberID, harness string, mode domain.LaunchMode, permission domain.Permission) (domain.LoginID, error) {
+	r.modes = append(r.modes, mode)
+	return r.fakeRuns.StartLogin(ctx, workspace, member, account, harness, mode, permission)
+}
+
+// An ended Background session passes the checks any ended session does,
+// and its login is chosen for the terminal session it reopens as.
+func TestResumeOfAnEndedBackgroundSessionChoosesATerminalsLogin(t *testing.T) {
+	t.Parallel()
+	var runs *loginModes
+	e := newTestEnv(t, func(c *Config) {
+		runs = &loginModes{fakeRuns: c.Runs.(*fakeRuns)}
+		c.Runs = runs
+	})
+	ctx := t.Context()
+	if err := e.db.SetRunMode(ctx, e.run.ID, domain.LaunchHeadless, true); err != nil {
+		t.Fatal(err)
+	}
+	endRun(t, e)
+	if _, err := e.db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: e.member.ID, Agent: "claude", ID: "lgn-work000000", Name: "work", Shared: true, CreatedAt: time.Now()}, ""); err != nil {
+		t.Fatal(err)
+	}
+	params := protocol.RunResumeParams{RunID: string(e.run.ID), AccountMemberID: string(e.member.ID)}
+	_, viewer := addMember(t, e, "Vera", domain.RoleViewer, false)
+	if perr := call(t, e, viewer.ID, protocol.MethodRunResume, params, nil); perr == nil || perr.Code != protocol.CodeDenied {
+		t.Fatalf("run.resume by a viewer = %+v; want denied", perr)
+	}
+	if perr := call(t, e, e.member.ID, protocol.MethodRunResume, params, nil); perr != nil {
+		t.Fatalf("run.resume by its owner: %+v", perr)
+	}
+	if calls := e.runs.Calls(); !slices.Equal(calls, []string{fmt.Sprintf("relaunch:%s:%s", e.run.ID, e.member.ID)}) {
+		t.Fatalf("scheduler calls = %v; want the owner's resume only", calls)
+	}
+	if len(runs.modes) == 0 || slices.ContainsFunc(runs.modes, func(m domain.LaunchMode) bool { return m != domain.LaunchTUI }) {
+		t.Fatalf("logins chosen for modes %v; want each for a terminal session", runs.modes)
+	}
+	raw, perr := e.srv.Local(e.member.ID).Call(ctx, protocol.MethodServerInfo, nil)
+	var info protocol.ServerInfoResult
+	if perr != nil || json.Unmarshal(raw, &info) != nil || !slices.Contains(info.Features, protocol.FeatureResumeBackground) {
+		t.Fatalf("server.info = %s, %v; want the %q feature", raw, perr, protocol.FeatureResumeBackground)
+	}
+}
+
 func TestWakeAndInjectNeverReopenAnEndedSession(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)

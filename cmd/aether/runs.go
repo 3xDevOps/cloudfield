@@ -25,7 +25,7 @@ import (
 func init() {
 	register(command{
 		name:  "sessions",
-		short: "list open sessions and the newest finished ones (--needs-you: sessions that need a member; --archived: only archived; --all: every finished one), or show one: cloudfield sessions <session-id>",
+		short: "list open sessions and the newest finished ones, each with its SANDBOX: awake, asleep, none, starting or ending (--needs-you: sessions that need a member; --archived: only archived; --all: every finished one), or show one: cloudfield sessions <session-id>",
 		usage: "cloudfield sessions [--needs-you|--archived] [--all] [--json]\n" +
 			"cloudfield sessions <session-id> [--json]",
 		example: "cloudfield sessions --json\n" +
@@ -286,11 +286,11 @@ func printRunView(w io.Writer, v runView, controller string) error {
 	if v.WaitText != "" {
 		_, _ = fmt.Fprintf(tw, "wait\t%s\n", printable(v.WaitText))
 	}
-	switch {
-	case ending(v.Sandbox):
-		_, _ = fmt.Fprintf(tw, "sandbox\tending: %s\n", v.Sandbox.Step)
-		if v.Sandbox.Error != "" {
-			_, _ = fmt.Fprintf(tw, "end failed\t%s\ntries again\tfrom %s\n", printable(v.Sandbox.Error), v.Sandbox.RetryAt)
+	switch s := v.Sandbox; {
+	case ending(s):
+		_, _ = fmt.Fprintf(tw, "sandbox\tending: %s\n", s.Step)
+		if s.Error != "" {
+			_, _ = fmt.Fprintf(tw, "end failed\t%s\ntries again\tfrom %s\n", printable(s.Error), s.RetryAt)
 		}
 	case v.AsleepSince != nil:
 		held := "its container is stopped"
@@ -301,6 +301,21 @@ func printRunView(w io.Writer, v runView, controller string) error {
 			held = "it is saved to disk with every process"
 		}
 		_, _ = fmt.Fprintf(tw, "asleep\tsince %s; %s until %s\n", *v.AsleepSince, held, named("a message, a typed terminal, cloudfield ssh or cloudfield resume wakes it"))
+	case s != nil:
+		line := s.State
+		if s.Step != "" {
+			line += ": " + s.Step
+		}
+		if s.ReleasedAt != nil {
+			line += " since " + *s.ReleasedAt
+		}
+		if s.State == protocol.SandboxNone {
+			line += fmt.Sprintf(named("; cloudfield resume %s starts a new one"), v.ID)
+		}
+		_, _ = fmt.Fprintf(tw, "sandbox\t%s\n", line)
+	}
+	if s := v.Sandbox; s != nil && s.Error != "" && !ending(s) {
+		_, _ = fmt.Fprintf(tw, "start failed\t%s\n", printable(s.Error))
 	}
 	if v.WakeError != "" {
 		_, _ = fmt.Fprintf(tw, "wake failed\t%s\n", printable(v.WakeError))
@@ -363,6 +378,18 @@ func printRunView(w io.Writer, v runView, controller string) error {
 // ending reports a sandbox whose end saves its session's work and removes it.
 func ending(s *protocol.RunSandbox) bool {
 	return s != nil && s.State == protocol.SandboxEnding
+}
+
+// sandboxCell is r's sandbox state. An older server sends no sandbox,
+// only whether the session sleeps.
+func sandboxCell(r protocol.Run) string {
+	switch {
+	case r.Sandbox != nil:
+		return r.Sandbox.State
+	case r.AsleepSince != nil:
+		return protocol.SandboxAsleep
+	}
+	return ""
 }
 
 // refusalWords is an unpublished branch's outcome in words, with its commit.
@@ -554,7 +581,7 @@ func overlapCell(o protocol.Overlap, memberName func(string) string) string {
 // stderr, so a pipeline reading the table sees the table alone.
 func renderRuns(w, stderr io.Writer, runs []protocol.Run, memberName func(string) string, overlapOf map[string]string, items []protocol.AttentionItem, onlyNeedsYou, archived bool) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "ID\tSTATUS\tAGENT\tMODE\tMEMBER\tACCOUNT\tPARENT\tMAIL\tOVERLAP\tTITLE\tTASK"); err != nil {
+	if _, err := fmt.Fprintln(tw, "ID\tSTATUS\tSANDBOX\tAGENT\tMODE\tMEMBER\tACCOUNT\tPARENT\tMAIL\tOVERLAP\tTITLE\tTASK"); err != nil {
 		return err
 	}
 	var needs strings.Builder
@@ -582,12 +609,6 @@ func renderRuns(w, stderr io.Writer, runs []protocol.Run, memberName func(string
 			account += " (fallback)"
 		}
 		status := displayStatus(r)
-		switch {
-		case ending(r.Sandbox):
-			status += " (ending)"
-		case r.AsleepSince != nil:
-			status += " (asleep)"
-		}
 		if r.ConversationError != "" && !standardRun(r) {
 			status += " (conversation not restored)"
 		}
@@ -595,8 +616,8 @@ func renderRuns(w, stderr io.Writer, runs []protocol.Run, memberName func(string
 		if r.UnackedMessages > 0 {
 			mail = strconv.Itoa(r.UnackedMessages)
 		}
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			r.ID, status, r.Harness, modeName(r.Mode), memberName(r.MemberID), account, parentCell(r.ParentRunID, r.Detached), mail, overlapOf[r.ID], title, task); err != nil {
+		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			r.ID, status, sandboxCell(r), r.Harness, modeName(r.Mode), memberName(r.MemberID), account, parentCell(r.ParentRunID, r.Detached), mail, overlapOf[r.ID], title, task); err != nil {
 			return err
 		}
 		if !onlyNeedsYou {
@@ -684,7 +705,7 @@ func runRuns(args []string) error {
 	onlyNeedsYou := fs.Bool("needs-you", false, "list only sessions that need a member (state needs-you or disconnected, no conversation open, as when a Standard session's agent is not running, or an unseen failure; never paused, never a finished session awaiting review), then on stderr what each needs from you with the command that answers it, or that it waits on another member")
 	archived := fs.Bool("archived", false, "list only archived sessions")
 	all := fs.Bool("all", false, "list every finished session, not only the newest 100")
-	asJSON := fs.Bool("json", false, "print a JSON array, or with a session id one JSON object: id, workspace_id, workspace, status, state, reason, warning, pending_inputs, branch, report, agent, mode, parent_run_id, unacked_messages, wait_conditions, controller_member_id, and on an added login account_login, account_login_name, account_login_per_use")
+	asJSON := fs.Bool("json", false, "print a JSON array, or with a session id one JSON object: id, workspace_id, workspace, status, state, reason, warning, pending_inputs, branch, report, agent, mode, parent_run_id, unacked_messages, wait_conditions, controller_member_id, sandbox, and on an added login account_login, account_login_name, account_login_per_use")
 	runID := ""
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		runID, args = args[0], args[1:]

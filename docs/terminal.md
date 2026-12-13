@@ -273,9 +273,9 @@ container or a VM:
   ([After the sandbox starts again](#after-the-sandbox-starts-again)). A
   paused session offers it in any case, and then only un-pauses one whose
   conversation Cloudfield cannot bring back, leaving its shell and jobs
-  running. On a sleeping session, **Wake** next to these buttons wakes it to
-  its shell. A wake that has to start the session's VM from its disk, as
-  after a host reboot, runs the agent's resume command when Cloudfield can
+  running. On a sleeping session, **Open the shell** next to these buttons
+  wakes it to its shell. A wake that has to start the session's VM from its
+  disk, as after a host reboot, runs the agent's resume command when Cloudfield can
   bring the conversation back; otherwise the agent stays stopped.
 - **Start a new conversation** starts the agent with no conversation and
   writes the earlier id, when the session recorded one, to the session's
@@ -353,7 +353,8 @@ session reads **Agent not running** with that line's `<reason>`:
 ```
 
 An agent that reported no conversation, such as one that never got a
-prompt, comes back as a shell too.
+prompt, comes back as a shell too. An ended Background session resumes as a
+Standard session by the same rule, and never runs its task again.
 
 In a new sandbox the terminal prints `This session now runs in a new
 sandbox.`, where each checkout stands and what did not carry over: on a
@@ -653,6 +654,10 @@ request answered: Allow go test?
 tool completed: go test ./login/... (exit 0)
 notice error: Turn interrupted: The agent connection ended before the turn finished.
 ```
+
+A Standard session that ran as an Enhanced or ACP Background session before
+prints the conversation it logged then, a `[terminal output]` line, and then
+its terminal lines. `--limit N` caps each part.
 
 `cfd logs <session-id> --follow` prints the same lines, then keeps
 printing an Enhanced session's conversation as it is written: a message fills

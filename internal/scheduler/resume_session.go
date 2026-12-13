@@ -37,11 +37,12 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 // ResumeSession reopens ended session run in a new sandbox built on its
 // branch: it answers at once with the open row, and the build goes on. The
 // session opens as needing attention, and its agent's next turn moves it
-// on. It makes no row and no branch, and its terminal report is
-// superseded, so the reopened agent can report again. A refusal changes
-// nothing. A session that is open is resumed as Resume does it, but one
-// with no sandbox is answered as it is: its build, or the start error it
-// left, shows on it.
+// on. A Background session reopens as a Standard one, its agent on the
+// conversation it recorded and never on its task again. It makes no row
+// and no branch, and its terminal report is superseded, so the reopened
+// agent can report again. A refusal changes nothing. A session that is
+// open is resumed as Resume does it, but one with no sandbox is answered as
+// it is: its build, or the start error it left, shows on it.
 func (s *Scheduler) ResumeSession(ctx context.Context, run domain.RunID, actor domain.MemberID, opts ResumeOptions) (*domain.Run, error) {
 	old, err := s.cfg.Store.GetRun(ctx, run)
 	if err != nil {
@@ -71,9 +72,6 @@ func (s *Scheduler) ResumeSession(ctx context.Context, run domain.RunID, actor d
 			}
 		}
 		return s.freshen(ctx, old), nil
-	}
-	if !old.Mode.Interactive() {
-		return nil, fmt.Errorf("%w: a background session ends with its task and takes no further turn; launch a new session on its branch", ErrInvalidTransition)
 	}
 	if opts.Allowed != nil {
 		if err = opts.Allowed(old); err != nil {
@@ -126,10 +124,13 @@ type resumeLogin struct {
 }
 
 // reopenedRow is ended row r as a resume opens it at now: needing
-// attention until its agent's next turn.
+// attention until its agent's next turn, in the mode it reopens in.
 func reopenedRow(r *domain.Run, now time.Time) *domain.Run {
 	open := *r
 	open.Status, open.Reason, open.Activity = domain.RunNeedsAttention, "", domain.ActivityWaiting
+	if open.Mode = r.Mode.Reopened(); open.Mode != r.Mode {
+		open.ACP = false
+	}
 	open.StartedAt, open.FinishedAt, open.StatusChangedAt = &now, nil, &now
 	if open.Review != "" {
 		open.Review, open.ReviewChangedAt = "", &now
@@ -175,6 +176,8 @@ func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor dom
 	if !latest.Status.Terminal() {
 		return refuse(fmt.Errorf("%w: session %s is already open", ErrInvalidTransition, run))
 	}
+	open := reopenedRow(latest, now)
+	open.Detached = open.Detached || detach
 	// saving is the end of the kept sandbox, held from the drain for the
 	// build; undo gives it back after a refusal.
 	var saving chan struct{}
@@ -182,6 +185,8 @@ func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor dom
 	if entry != nil {
 		saving = s.claimEndLocked(entry)
 		startedAt, relaunchedAt, end := entry.startedAt, entry.relaunchedAt, entry.end
+		mode, acp := entry.launchMode, entry.acp
+		entry.launchMode, entry.acp = open.Mode, open.ACP
 		// A restart before this step is done finds the end recorded and runs
 		// it, moving the session back to how it ended: this note says why.
 		cut := *end
@@ -191,6 +196,7 @@ func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor dom
 		undo = func() error {
 			entry.starting, entry.endedBefore, entry.startClaim, entry.end = nil, nil, nil, end
 			entry.startedAt, entry.relaunchedAt, entry.endDone = startedAt, relaunchedAt, nil
+			entry.launchMode, entry.acp = mode, acp
 			close(saving)
 			return s.writeSidecar(entry.sidecar())
 		}
@@ -202,15 +208,13 @@ func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor dom
 			return refuse(fmt.Errorf("scheduler: resume: read the session's record: %w", readErr))
 		}
 		entry = s.entryFromSidecar(latest, sidecar{
-			RunID: string(run), WorkspaceID: string(latest.WorkspaceID), Mode: latest.Mode, AgentSessionID: latest.HarnessSessionID,
+			RunID: string(run), WorkspaceID: string(latest.WorkspaceID), Mode: open.Mode, AgentSessionID: latest.HarnessSessionID,
 			RelaunchedAt: &now, EvidenceIdentity: fmt.Sprintf("launch:%d", now.UnixNano()),
 			Starting: &startIntent{Step: protocol.SandboxStepStart}, EndedBefore: endedAs(latest),
 		})
 		entry.gone = true
 	}
 	entry.startClaim, entry.startedAt = release, now
-	open := reopenedRow(latest, now)
-	open.Detached = open.Detached || detach
 	if err = s.writeSidecar(entry.sidecar()); err != nil {
 		err = fmt.Errorf("scheduler: resume: record the start: %w", err)
 	} else {
@@ -240,6 +244,9 @@ func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor dom
 		WorkspaceID: open.WorkspaceID, RunID: run, ActorID: actor,
 		Payload: events.RunStatusPayload{From: latest.Status, To: domain.RunNeedsAttention, Activity: open.Activity, StatusSeq: open.StatusSeq},
 	})
+	if open.Mode != latest.Mode {
+		s.publish(ctx, events.Event{WorkspaceID: open.WorkspaceID, RunID: run, ActorID: actor, Payload: events.RunModePayload{Mode: open.Mode, Previous: latest.Mode}})
+	}
 	s.mu.Unlock()
 	if latest.ArchivedAt != nil {
 		s.publishArchived(ctx, open, actor)
@@ -428,12 +435,21 @@ func (s *Scheduler) endAsBeforeLocked(ctx context.Context, entry *supervised, ba
 	if err != nil {
 		return err
 	}
-	from := row.Status
+	from, mode, acp := row.Status, row.Mode, row.ACP
+	if back.Mode != "" {
+		row.Mode, row.ACP = back.Mode, back.ACP
+	}
 	row.Status, row.Reason, row.Activity = back.Status, back.Reason, ""
 	row.StartedAt, row.FinishedAt, row.StatusChangedAt = back.StartedAt, back.FinishedAt, back.StatusChangedAt
 	row.Review, row.ReviewChangedAt = back.Review, back.ReviewChangedAt
 	if err = s.cfg.Store.UpdateRun(ctx, row); err != nil {
 		return fmt.Errorf("scheduler: write back the earlier end of session %s: %w", entry.runID, err)
+	}
+	// UpdateRun writes the mode but not acp.
+	if row.ACP != acp {
+		if err = s.cfg.Store.SetRunMode(ctx, entry.runID, row.Mode, row.ACP); err != nil {
+			slog.Warn("scheduler: write back whether the session runs over ACP", "run", entry.runID, "error", err)
+		}
 	}
 	s.judgeExposed(ctx, entry.runID, back.Status)
 	// UpdateRun cleared outcome_unseen and set finish_unopened with the
@@ -454,11 +470,15 @@ func (s *Scheduler) endAsBeforeLocked(ctx context.Context, entry *supervised, ba
 		}
 	}
 	entry.status, entry.reason = back.Status, back.Reason
+	entry.launchMode, entry.acp = row.Mode, row.ACP
 	stored := s.freshen(ctx, row)
 	s.publish(ctx, events.Event{
 		WorkspaceID: entry.workspaceID, RunID: entry.runID, ActorID: actor,
 		Payload: events.RunStatusPayload{From: from, To: back.Status, Reason: back.Reason, StatusSeq: stored.StatusSeq,
 			OutcomeUnseen: stored.OutcomeUnseen, FinishUnopened: stored.FinishUnopened, Review: stored.Review, ReviewChangedAt: stored.ReviewChangedAt},
 	})
+	if row.Mode != mode {
+		s.publish(ctx, events.Event{WorkspaceID: entry.workspaceID, RunID: entry.runID, ActorID: actor, Payload: events.RunModePayload{Mode: row.Mode, Previous: mode}})
+	}
 	return nil
 }

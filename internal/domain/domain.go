@@ -325,6 +325,15 @@ func (m LaunchMode) Interactive() bool {
 	return m == LaunchTUI || m == LaunchACP
 }
 
+// Reopened is the mode an ended session of mode m reopens in: a Background
+// session takes no further turn of its own, so it reopens in a terminal.
+func (m LaunchMode) Reopened() LaunchMode {
+	if m == LaunchHeadless {
+		return LaunchTUI
+	}
+	return m
+}
+
 // ValidModel reports whether model can reach an agent CLI as one argument.
 // Empty is valid and keeps the agent's default.
 func ValidModel(model string) error {

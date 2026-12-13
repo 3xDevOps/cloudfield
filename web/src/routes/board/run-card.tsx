@@ -7,10 +7,11 @@ import { Card, CardControls, CardTitle } from '@/components/ui/card'
 import { Popover, PopoverAnchor } from '@/components/ui/popover'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { StatusDot, type Tone } from '@/components/ui/status-dot'
+import { useCanResume } from '@/lib/resume'
 import { runLabel, stateLabel, stateTitle, stateWords, toneOf } from '@/lib/status'
 import { useClock } from '@/lib/clock'
 import { cn } from '@/lib/utils'
-import { CardActionButton, cardAction, ReplyComposer, setReplying, useReply } from '@/routes/board/card-action'
+import { CardActionButton, cardAction, ReplyComposer, ResumeButton, setReplying, useReply } from '@/routes/board/card-action'
 import type { BoardCard } from '@/routes/board/selectors'
 import { useStore } from '@/store'
 import { diffTotals, notCurrentLine } from '@/store/diff'
@@ -29,7 +30,8 @@ export const RunCard = memo(function RunCard({ card, agentName }: {
   const totals = useMemo(() => diffTotals(snapshot?.files), [snapshot])
   const replying = useReply((s) => s.reply?.runId === run.id)
   const cardRef = useRef<HTMLElement>(null)
-  const action = cardAction(card)
+  const resumes = useCanResume(run)
+  const action = cardAction(card, resumes)
   const needsYou = card.group === 'needs-you'
   const title = runLabel(run)
   const state = needsYou && !card.needsYou ? 'needs-you' : card.state
@@ -98,6 +100,11 @@ export const RunCard = memo(function RunCard({ card, agentName }: {
             {action && (
               <CardControls className="-my-1 hidden shrink-0 group-focus-within/card:flex group-hover/card:flex coarse:my-0 coarse:flex">
                 <CardActionButton card={card} action={action} onReply={() => setReplying(run.id, true)} />
+              </CardControls>
+            )}
+            {resumes && (
+              <CardControls className="-my-1 shrink-0 coarse:my-0">
+                <ResumeButton run={run} />
               </CardControls>
             )}
           </div>

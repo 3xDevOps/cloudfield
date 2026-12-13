@@ -602,7 +602,16 @@ you watching"). Its description is the exact time the age counts from.
 A Needs you row offers the condition's primary action on hover, focus and a
 coarse pointer, the same one its board card shows (see [Home page](#home-page)):
 **Reply** opens the session's Chat view with the composer focused, and every
-other action goes to the view the condition names. Session rows share one tab stop (roving `tabindex`);
+other action goes to the view the condition names. A row whose session can
+resume ([the Resume rule](#commands-and-the-palette)) offers a small
+`secondary` **Resume** the same way, in place of the row's time and
+indicators: a button drawn beside them leaves a title no room in a narrow
+sidebar. On a coarse pointer it shows at rest as a `link`, which keeps its
+44px tap area. It takes
+no tab stop, so keys reach **Resume session** through the row menu. Where the
+row's action is a plain **Open**, Resume takes its place: the row itself opens
+the session.
+Session rows share one tab stop (roving `tabindex`);
 Arrow keys, Home and End move within them. `j` and `k` move from anywhere (starting at the open
 session), and `u` opens the next session that needs you, oldest first.
 
@@ -839,7 +848,9 @@ more**. Then comes its inline answer:
   room question replies with `run.room.post`, correlated to the question. A
   retry of the same text reuses its idempotency key; a reply not sent or
   uncertain keeps its draft.
-- Everything else has one button that opens the session.
+- Everything else has one button that opens the session. Where the session
+  can resume, **Resume** joins it, or replaces a plain **Open**, since the
+  card's title opens the session.
 
 Setup notices the board shows, such as letting agents use Docker, sit above
 the cards. While the first read is in flight two skeleton cards show; a failed
@@ -852,7 +863,8 @@ names them and offers only the session, because `run.input.respond` would
 refuse with `-32003`. Any other refusal shows the server's error on the card.
 Below the cards, **Finished: review the result** lists the `ready` items as
 plain rows. They never count toward the badge and have no Mark complete;
-opening one opens the session.
+opening one opens the session. A row whose session the store holds shows
+**Resume** where the session can resume.
 
 On a gateway with `question.history` the page has two tabs under its header:
 **Waiting**, everything above, and **Past questions** (`history.tsx`), which
@@ -2185,6 +2197,11 @@ both show:
 | Teammate's message waiting for the controller | **Review message** (the session's header says **Agent mail** for a held [typed wake](harnesses.md#typed-wake)) |
 | Unreviewed finish | **Review** |
 
+A card or map card whose session can resume shows a small `secondary`
+**Resume** at the end of its footer, without hover. On a Needs you card it
+replaces a plain **Open**, since the card opens the session; any other action
+stays beside it.
+
 Every action but Approve and the card's Reply goes where the condition's
 `target` points: an agent's request or question opens the session's
 `defaultView` (Terminal for Standard, Session for Enhanced), a blocked, held
@@ -2556,7 +2573,8 @@ button closes it):
 the reason, next step, branch and diff,
 unread mail, pending inputs, overlaps and the state span under the pointer,
 then the card's primary action (Reply opens the same composer as a card),
-**Open session** and, for Enhanced sessions, **Show agents**, then the
+**Resume** where the session can resume, **Open session** and, for
+Enhanced sessions, **Show agents**, then the
 lane's **Messages** by session (`→ sent 2 · ← received 1`, then each bundle with
 its direction, time and "not acknowledged"; a session's name moves to its
 lane) and any overlaps, each opening the same facts as clicking its link. A popover whose lane leaves the view, as when its session folds
@@ -2564,7 +2582,11 @@ into Finished, closes and puts focus on the lane that now draws the session. Sho
 agents inserts the session's subagents as sub-lanes: from the live session when
 the session is open elsewhere in this tab, else from one `run.acp.history` page of
 1000 items, which the empty state says. Selecting a sub-lane opens the
-subagent. Escape closes and returns focus to the lane.
+subagent. Escape closes and returns focus to the lane. A session lane that
+can resume ends its label with a **Resume** link, and a folded family lane
+has one for its parent in the line under its title, whose popover offers it
+too. The links take no tab
+stop: Enter opens the popover.
 
 **Keyboard.** The lanes are one `tree` named "Session lanes" with one tab stop: Up
 and Down move, Home and End jump, Right opens a section, a family or a session's
@@ -2890,7 +2912,8 @@ change it, so the session stays in Finished: review.
 finished session is ended from its own page. It sits directly above the Chat
 composer, under the Asleep and files-changed rows, and at the foot of every
 other session view. A live session shows it only once its agent has reported
-success; an ended session shows its strip to a member who may archive it.
+success; an ended session shows its strip to a member who may resume or
+archive it.
 While a session is ending it steps aside, and the header and the sandbox
 line show the end; an ended session whose end waits (`endWaits`) keeps its
 strip, since Resume takes over that end. It has three forms.
@@ -2954,6 +2977,9 @@ lead button with nothing to warn of carries a 1px accent border at 60%
 over `bg-accent-soft`, in accent text. On a `completed` session the button is always **Mark complete**, never opens
 the dialog, and the line reads "The session has already ended; Mark
 complete records that its result is accepted."
+**Resume** follows the lead button where the session can resume, as on a
+completed session or an open one with no sandbox; a refusal toasts the
+server's words, since the box also sits under views with no message box.
 Every button is `secondary`: the header's **Review** stays the one filled
 action. No button takes focus on its own.
 
@@ -2989,12 +3015,14 @@ attached subsession, which closes with its parent, shows "This subsession
 reported to its parent and closes with it:" and a link to the parent.
 
 *Ended* (any ended session that is not awaiting review, for a member who may
-archive it). One strip: what it ended as and when ("Marked complete 2 minutes
+resume or archive it). One strip: what it ended as and when ("Marked complete 2 minutes
 ago", "Failed 14 minutes ago · agent exited with status 1"), once the sandbox
 is gone and nothing is kept where its work is ("· Work is on *branch* at
 *sha8*.", the branch and commit in the code face, `closedWork` in
-`src/lib/status.ts`), then **Archive**
-(the `archive` command). For a `completed` session the strip reads
+`src/lib/status.ts`), then **Resume** first where the session can resume,
+and **Archive**
+(the `archive` command). For a `completed` session a member who may archive
+it gets a strip that reads
 `run.close_check` with outcome `completed` first and keeps **Archive** disabled
 until it answers; when the server would refuse the archive (`archiveHolds` in
 `internal/sshd/close_check.go`: an open pull request, live subsessions,
@@ -3119,7 +3147,8 @@ map's rule (`runParents` in `src/routes/board/map-layout.ts`); a detached
 subsession stays in place. The tree sits where its earliest member falls, so a
 subsession that needs you lifts its parent into Needs you. The parent's chevron,
 **Hide <n> subsessions**, folds the subsessions that do not need you and is
-absent when all of them do.
+absent when all of them do. A row whose session can resume ends its title's
+line with **Resume** (`ResumeIfAllowed` in `routes/board/card-action.tsx`).
 It is reached from the workspace switcher, `g` then `l` and the palette's
 **Open all workspaces**.
 
@@ -3243,7 +3272,9 @@ the server's events with an RPC response.
   and a `publish_refusals` entry with `kept`.
 - **Resume session** on an ended session (`canResumeEnded` in
   `lib/commands.ts`) is offered to a viewer who may steer, for every ended
-  Standard or Enhanced session, and calls `run.resume`
+  Standard or Enhanced session, and for an ended Background session where
+  `server.info` lists `resume-background`, which reopens it as a Standard
+  session; it calls `run.resume`
   ([Resuming an ended session](failure-handling.md#resuming-an-ended-session)).
   A server without the `sandbox` feature in `server.info` reopens only a
   session whose sandbox it still keeps (`container_retained_until` set,
@@ -3260,9 +3291,30 @@ the server's events with an RPC response.
   runs (`sandbox.state` `ending`), except an end that waits to go on
   (`endWaits`: step `Waiting to save earlier work` or `Waiting for memory to
   save work`, or a `retry_at`), which Resume takes over. On an open
-  session, **Resume session** shows while it is paused or has no sandbox,
-  where it is the retry of a start that failed. The status event drops
-  `finished_at` and `started_at` restarts.
+  session, **Resume session** shows while it is paused or `canResumeOpen`
+  (`src/lib/resume.ts`) holds: it has no sandbox and is not `queued` for its
+  first one, where it is the retry of a start that failed, or it is a
+  Standard session whose agent is not running, whose `conversation_resumable`
+  is true and whose sandbox is neither starting nor ending. The status event
+  drops `finished_at` and `started_at` restarts.
+
+  **The Resume rule.** `canResume` in `src/lib/resume.ts` decides where a
+  Resume button shows, on every surface: the viewer may steer, and
+  `canResumeEnded` holds for an ended session, or, on a server that lists
+  the `sandbox` feature, `canResumeOpen` for an open one. A session that is only asleep
+  or paused gets no Resume on its rows; an asleep one has it on its sandbox
+  line. Rows draw `ResumeButton`
+  (`routes/board/card-action.tsx`), whose tooltip on an open session with
+  `released_at` reads `No sandbox since <time>`. Every button calls
+  `useResumeRun`, which runs the command above with no confirm; for a subsession whose parent has
+  ended it first opens **Resume this subsession?** (`ResumeChoice` in
+  `routes/run/resume-action.tsx`, mounted once in
+  `components/palette/dialogs.tsx` and opened through the store's
+  `resumeChoice`), with **Resume with its parent** and **Resume on its
+  own**: one line per choice, **Resume with its parent** first, and Cancel
+  focused, since **Resume on its own** cannot be undone. A refusal is a
+  toast, `Resume failed: <error>` (`Retry failed: ...` after a failed
+  start), unless the surface keeps it on screen, as the message box does.
 - **Hand off** and **Protect** need the session's owner or an admin. Before
   hydration the caller's own record has not arrived, and the mirror answers
   yes rather than making the shell's buttons appear a beat late. **Pull
@@ -3277,8 +3329,9 @@ stops now and the session ends as Closed without merging, without the
 outcome choice and the list of what closing affects that Close has; that
 the work is committed to the session's branch, by name, then the sandbox is
 removed with the files git ignores and the processes in it; and that Resume starts a new sandbox on
-that branch, or, on a server without the `sandbox` feature, that the session
-cannot be resumed. **Close session…** opens its own dialog,
+that branch, or, where `canResumeEnded` would not offer it, as on a server
+without the `sandbox` feature, that the session cannot be resumed.
+**Close session…** opens its own dialog,
 which asks whether the work was merged or abandoned; a choice sends the
 close and the dialog closes at once. No command predicts a close, a kill
 or Mark complete: the session keeps its status until the server sends a new
@@ -3321,6 +3374,11 @@ server finds by the words typed (`run.list` with `query`), which stay rows of
 the palette until one is opened. A
 session matches on its label, branch, agent, workspace name and session ID, never the
 full task text. Opening a workspace also makes it the active scope.
+While a query is typed, an **Archived** group under **Sessions** lists the
+active workspace's archived ended sessions: the
+ones the store holds, and on a server that pages the ones a second read
+finds (`run.list` with `query` and `archived: true`). Opening one opens its
+page, where **Resume** reopens it and clears the archive mark.
 
 A query of two characters or more that a member's display name contains,
 in any case, adds a group per such member above **Sessions**: three at
@@ -4280,13 +4338,16 @@ The actions, in order:
    (`useResumeAction` in `routes/run/resume-action.tsx`, the same commands as
    **More**), **Retry** after a failed start: the filled action when nothing
    else is, and a plain button beside a filled **Review** or other action,
-   or while Chat's message box holds text, whose **Resume and send** is then
-   the filled one, on the phone header too. Its refusal stays above the
-   message box, or above a Standard session's terminal, as `Resume failed:
-   <error>` (`Retry failed: ...`) with **Dismiss** until the next press;
-   **More** and the palette toast it. For a
-   subsession whose parent has ended it opens **Resume this subsession?**
-   with **Resume with its parent** and **Resume on its own**. On the Terminal view there is no terminal action in
+   or while the message box on screen, Chat's or the one docked under
+   Changes, Files and Trace, holds text, whose **Resume and send** is then
+   the filled one, on the phone header too. Its refusal stays above that
+   message box, or above a Standard session's terminal, until the next press
+   or **Dismiss**, in the failure row a failed wake uses: **Resume failed**
+   (**Retry failed**) and the server's error, which opens to the whole
+   error, scrolling past four lines; on
+   a view with neither it is a toast, as from **More** and the palette. A
+   subsession whose parent has ended asks first
+   ([the Resume rule](#commands-and-the-palette)). On the Terminal view there is no terminal action in
    the header; the terminal's control button takes or requests control. Session rows and Details cards
    that send the member elsewhere use secondary buttons.
 2. The [panel switches](#panels), then a 1px seam.
@@ -5486,9 +5547,10 @@ A Standard session's `conversation_error` says its agent is not running.
 `routes/run/agent-callout.tsx` shows it as the row **Agent not running** with
 the reason, and ` · asleep since <time>` while the session sleeps. A member
 who may steer gets **Resume**, while `conversation_resumable` is true or the
-session is paused, **Wake**, while it sleeps, which wakes it to its shell,
+session is paused, **Open the shell**, while it sleeps, which wakes it to its
+shell through `run.wake`,
 and, unless it is paused, **Start a new conversation**
-([When the agent exits](terminal.md#when-the-agent-exits)). Wake's hint says
+([When the agent exits](terminal.md#when-the-agent-exits)). Open the shell's hint says
 the agent stays stopped, or, while `conversation_resumable` is true, that a
 session that has to start from its disk runs the agent on its recorded
 conversation. The opened row says that **Resume** and **Start a new
@@ -5545,19 +5607,30 @@ row is hidden, and a Standard session's agent row offers neither **Resume**
 nor **Start a new conversation**: the header's **Resume** builds the
 sandbox.
 
-The message box of an ended session reads "This session has finished.
-Resume starts a new sandbox on its branch; running processes and installed
-packages do not come back.", or, with a `kept` entry, "with the checkout
-Cloudfield kept" in place of "on its branch", with a plain
-**Resume**, the same action as the header's. A viewer who cannot resume
-reads why: "Only its owner or an admin can resume it." on a protected
-session, "You can view it but not resume it." without the right to steer,
-and "A Background session cannot resume; launch a new session on its
-branch." On an open session with no sandbox the
+An ended session the viewer can resume keeps its message box in Chat, in
+both modes. With the box empty its **Send** is disabled, since the header
+and the finish box above offer **Resume**; with text the pill reads
+**Resume and send** and is the one filled button. It resumes through
+`useResumeRun`, so a subsession of an ended parent asks first, and sends
+only once the server took the resume; a refusal keeps the draft and shows
+the **Resume failed** row above the box. Its placeholder reads `Write a
+message to send when it resumes`. Attaching files waits for the
+resume, and typing starts nothing. The line under the box (`endedHint` in
+`composer-state.ts`) reads "This session has finished. Resume starts a new
+sandbox on its branch; running processes and installed packages do not
+come back.", with "with the checkout Cloudfield kept" in place of "on its
+branch" for a `kept` entry, and " and reopens it as a Standard session"
+before the semicolon for a Background session. A viewer who cannot resume
+reads "This session has finished." in place of the box, and why: "Only its owner
+or an admin can resume it." on a protected session, "You can view it but
+not resume it." without the right to steer, and "A Background session
+cannot resume; launch a new session on its branch." on a server without
+`resume-background`. On an open session with no sandbox the
 placeholder reads `Your message waits until the sandbox is up` and the pill
-is **Resume and send** while the box holds text, which calls `run.resume`
-and then sends; a refused resume keeps the draft and shows the error above
-the box. With the box empty the pill is a plain **Resume**, the header's
+is **Resume and send** while the box holds text, which resumes the same way
+and then sends; a refused resume keeps the draft and shows
+the **Resume failed** row above the box. With the box empty the pill is a
+plain **Resume**, the header's
 is the filled one, and a line under the box reads "The session has no
 sandbox. Resume starts a new one on its branch.", or, where typing starts
 it, "The session has no sandbox. Start typing, or press Resume, to build a
@@ -6592,7 +6665,9 @@ both what it renders and the overlap set the conflict chips read.
   waits 45 seconds for the controller, and both surfaces say so. **Send to
   agent** is disabled, with the composer's own sentence beside it, for a
   finished, starting or switching session, a Background session, a protected session and
-  a member who may not message the agent. Both surfaces word their receipts
+  a member who may not message the agent; an ended session the viewer can
+  resume reads "This session has ended. Resume it to send this.", since only
+  Chat's box resumes a session to send. Both surfaces word their receipts
   with the same `receipt` function.
 - **A pull request's feedback is one click from the agent.** The check state
   in the session header ([Header](#header)) opens `publish-feedback.tsx`, a
@@ -7248,7 +7323,12 @@ and applies again once there is room. Sections (`details.tsx`):
   box, **Open Machines**, which opens Settings › Machines when the
   server answers `server.capacity`, and `The server tries it again until it
   has room, for up to 24 hours from the request.`; any other error is in the
-  failed colour. **Open** opens a started subsession that is not waiting. Under the list: the cost of this session and all its
+  failed colour. **Open** opens a started subsession that is not waiting;
+  **Resume** before it shows where the subsession can resume, judged from
+  its own record, which the list reads into the store. On an ended parent
+  the viewer can resume, a line above the list says that Resume reopens this
+  session only and that its N ended subsessions, detached ones left out,
+  stay ended until resumed. Under the list: the cost of this session and all its
   descendants, "At least $X: N sessions report no cost" when some are unmetered
   and "Cost not reported" when none are metered, never $0; the split by
   paying account; tokens; and "1 of 8 busy, 1 queued" against the
@@ -11854,8 +11934,10 @@ notification frame and fallback timer.
 Session actions cover a session's end: Close chooses merged or abandoned,
 the Kill confirmation says the work is committed before the sandbox goes,
 and Resume session appears on every ended Standard or Enhanced session on a
-server with the `sandbox` feature except while its end runs, and on a
-server without it only for a kept sandbox, through `run.relaunch`. Sidebar
+server with the `sandbox` feature except while its end runs, on an ended
+Background session only with `resume-background`, and on a
+server without `sandbox` only for a kept sandbox, through `run.relaunch`.
+`src/lib/resume.test.ts` checks the Resume rule as one table. Sidebar
 tests cover group disclosure: every group starts expanded and closes when
 its header is pressed.
 They also cover an unopened finish: the row and a nested subsession keep the text

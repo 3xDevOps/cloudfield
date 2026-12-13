@@ -9,6 +9,7 @@ import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { composerDraft, saveComposerDraft } from '@/routes/run/composer-state'
 import { StateLine, useHeaderActions, usePrimaryAction } from '@/routes/run/header'
 import { PhoneRunHeader } from '@/routes/run/phone-header'
+import { ResumeChoice } from '@/routes/run/resume-action'
 import { WorkflowChip } from '@/routes/run/workflow-panel'
 import { useStore } from '@/store'
 import { diffSnapshot } from '@/store/diff'
@@ -296,6 +297,18 @@ describe('Resume in the header of an ended session or one with no sandbox', () =
     expect(header.result.current.primary?.label).toBe('Resume')
   })
 
+  it('goes plain while the box of an ended session, or the box docked under Changes, holds a message', () => {
+    seed({ status: 'merged', state: 'finished', sandbox: { state: 'none' } })
+    act(() => saveComposerDraft('run_1', { body: 'carry on' }))
+    const ended = actions()
+    expect(ended.result.current.primary).toBeNull()
+    expect(ended.result.current.beside?.label).toBe('Resume')
+    seed({ status: 'needs-attention', state: 'waiting', mode: 'acp', acp: true, sandbox: { state: 'none' } })
+    const docked = renderHook(() => useHeaderActions(useStore((s) => s.runs.run_1)!, ['changes'], { ...agent, steerable: true }, nav))
+    expect(docked.result.current.primary).toBeNull()
+    expect(docked.result.current.beside?.label).toBe('Resume')
+  })
+
   it('keeps a refusal above the message box in place of a toast, until the next press', async () => {
     const failed = vi.spyOn(toast, 'error')
     const resume = vi.spyOn(api, 'runResume').mockRejectedValueOnce(new Error('run.resume: live session limit reached')).mockReturnValue(new Promise(() => {}))
@@ -308,6 +321,16 @@ describe('Resume in the header of an ended session or one with no sandbox', () =
     act(() => header.result.current.primary!.act())
     expect(composerDraft('run_1').error).toBeUndefined()
     expect(resume).toHaveBeenCalledTimes(2)
+  })
+
+  it('toasts a refusal where no message box or Terminal row is on screen to hold it', async () => {
+    const failed = vi.spyOn(toast, 'error')
+    vi.spyOn(api, 'runResume').mockRejectedValue(new Error('run.resume: live session limit reached'))
+    seed({ status: 'merged', state: 'finished', sandbox: { state: 'none' } })
+    const header = renderHook(() => useHeaderActions(useStore((s) => s.runs.run_1)!, ['changes'], agent, nav))
+    act(() => header.result.current.primary!.act())
+    await waitFor(() => expect(failed).toHaveBeenCalledWith('Resume failed: live session limit reached'))
+    expect(composerDraft('run_1').error).toBeUndefined()
   })
 
   it('names a refused Retry after a failed start', async () => {
@@ -328,13 +351,13 @@ describe('Resume in the header of an ended session or one with no sandbox', () =
     act(() => useStore.getState().upsertRun(run({ id: 'run_parent', task: 'ship the release', status: 'completed', state: 'finished', sandbox: { state: 'none' } })))
     seed({ status: 'abandoned', state: 'finished', parent_run_id: 'run_parent', sandbox: { state: 'none' } })
     function Header() {
-      const { primary, dialog } = useHeaderActions(useStore((s) => s.runs.run_1)!, ['session'], agent, nav)
-      return <>{primary && <button onClick={primary.act}>{primary.label}</button>}{dialog}</>
+      const { primary } = useHeaderActions(useStore((s) => s.runs.run_1)!, ['session'], agent, nav)
+      return <>{primary && <button onClick={primary.act}>{primary.label}</button>}<ResumeChoice /></>
     }
     render(<Header />)
     fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
     let dialog = await screen.findByRole('alertdialog', { name: 'Resume this subsession?' })
-    expect(within(dialog).getByText('Its parent session, ship the release, has ended. Resume with its parent reopens the parent first, and this session reports to it as before. Resume on its own cannot be undone: this session reports to no parent from then on.')).toBeDefined()
+    expect(within(dialog).getByText('Resume with its parent: resumes ship the release first; this session keeps reporting to it.\nResume on its own: this session stops reporting to any parent. This cannot be undone.', { normalizer: (text) => text })).toBeDefined()
     expect(resume).not.toHaveBeenCalled()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Resume with its parent' }))
     await waitFor(() => expect(resume.mock.calls).toEqual([['run_parent'], ['run_1']]))

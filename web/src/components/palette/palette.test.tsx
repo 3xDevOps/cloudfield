@@ -92,7 +92,10 @@ describe('command palette', () => {
 
     act(() => useStore.setState({ runsPaged: true }))
     expect(await screen.findByRole('option', { name: /port the ledger export/ })).toBeDefined()
-    expect(api.runList).toHaveBeenCalledExactlyOnceWith({ workspace_id: workspace.id, query: 'ledger' })
+    expect(vi.mocked(api.runList).mock.calls).toEqual([
+      [{ workspace_id: workspace.id, query: 'ledger' }],
+      [{ workspace_id: workspace.id, query: 'ledger', archived: true }],
+    ])
     // A hit is a row of the palette alone: typing adds no session to the lists behind it.
     expect(useStore.getState().runs.run_old).toBeUndefined()
   })
@@ -454,7 +457,7 @@ describe('command palette', () => {
     expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: active.id } })
   })
 
-  it('drops archived results and selects the remaining match as live status changes arrive', async () => {
+  it('moves a result archived meanwhile under Archived and selects the remaining match', async () => {
     const second = run({ id: 'run_2', task: 'rewrite the billing flow' })
     useStore.setState({ runs: { [active.id]: toRecord(active), [second.id]: toRecord(second) } })
     open()
@@ -466,7 +469,8 @@ describe('command palette', () => {
       useStore.getState().applyRunStatus(active.id, { to: 'merged', status_seq: 1 }, '2026-10-02T10:00:00Z')
       useStore.getState().applyRunArchived(active.id, '2026-10-02T10:01:00Z')
     })
-    await waitFor(() => expect(screen.queryByRole('option', { name: /rewrite the checkout flow/ })).toBeNull())
+    await waitFor(() => expect(within(screen.getByRole('group', { name: 'Sessions' })).queryByRole('option', { name: /rewrite the checkout flow/ })).toBeNull())
+    expect(within(screen.getByRole('group', { name: 'Archived' })).getByRole('option', { name: /rewrite the checkout flow/ })).toBeDefined()
     await waitFor(() => expect(screen.getByRole('option', { name: /rewrite the billing flow/ }).getAttribute('aria-selected')).toBe('true'))
     fireEvent.keyDown(search, { key: 'Enter' })
     expect(useStore.getState().route.params.runId).toBe(second.id)
@@ -981,5 +985,28 @@ describe('command palette', () => {
     fireEvent.click(await screen.findByText('Resume session'))
 
     await waitFor(() => expect(api.runResume).toHaveBeenCalledWith('run_1'))
+  })
+
+  it('finds an archived session by search, under Archived with no second tag, and opens it', async () => {
+    const shelved = run({ id: 'run_old', task: 'port the ledger export', status: 'merged', archived_at: '2026-08-14T10:00:00Z' })
+    vi.mocked(api.runList).mockResolvedValueOnce({ runs: [] }).mockResolvedValueOnce({ runs: [shelved] })
+    useStore.setState({ runsPaged: true })
+    open()
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'ledger' } })
+    const hit = within(await screen.findByRole('group', { name: 'Archived' })).getByRole('option', { name: /port the ledger export/ })
+    expect(within(hit).queryByText('Archived')).toBeNull()
+    expect(api.runList).toHaveBeenCalledWith({ workspace_id: workspace.id, query: 'ledger', archived: true })
+    fireEvent.click(hit)
+    expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_old' } })
+  })
+
+  it('finds the archived sessions the store holds on a server that does not page', async () => {
+    const shelved = run({ id: 'run_old', task: 'port the ledger export', status: 'merged', archived_at: '2026-08-14T10:00:00Z' })
+    useStore.setState({ runsPaged: false, runs: { [active.id]: toRecord(active), [shelved.id]: toRecord(shelved) } })
+    open()
+    expect(screen.queryByRole('option', { name: /port the ledger export/ })).toBeNull()
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'ledger' } })
+    expect(within(await screen.findByRole('group', { name: 'Archived' })).getByRole('option', { name: /port the ledger export/ })).toBeDefined()
+    expect(api.runList).not.toHaveBeenCalled()
   })
 })

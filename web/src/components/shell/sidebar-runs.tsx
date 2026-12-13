@@ -22,9 +22,10 @@ import { useIsMobile } from '@/lib/breakpoints'
 import { coarsePointer, useDelayed, useMediaQuery } from '@/lib/hooks'
 import { memberName, resolveMember } from '@/lib/member-name'
 import { needsYou, type StateContext } from '@/lib/needs-you'
+import { useCanResume } from '@/lib/resume'
 import { groupLabel, groupOf, runLabel, stateWords, toneOf, type PresentationState, type StateCause } from '@/lib/status'
 import { chevronTurn, cn } from '@/lib/utils'
-import { targetRoute } from '@/routes/board/card-action'
+import { opensOnly, ResumeButton, targetRoute } from '@/routes/board/card-action'
 import { useEndedRuns } from '@/routes/needs-you/attention'
 import { isRunRoute } from '@/routes/run/views'
 import { useStore, type RootState } from '@/store'
@@ -417,7 +418,8 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
   const self = useStore((s) => s.info?.member.id)
   const selected = useStore((s) => isRunRoute(s.route, run.id))
   const shown = useStore((s) => onScreen(s, run.id))
-  const beside = !useMediaQuery(coarsePointer) && !mobile
+  const coarse = useMediaQuery(coarsePointer)
+  const beside = !coarse && !mobile
   const dragFrom = useTileDrag()
   const lifted = useStore((s) => s.tileDrag?.runId === run.id && !s.tileDrag.tabId && !s.tileDrag.view)
   const title = runLabel(run)
@@ -431,6 +433,7 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
   const exactTime = useId()
   const rowMenu = use(RowMenuContext)
   const menuOpen = rowMenu.openID === run.id
+  const resumes = useCanResume(run)
   const name = (id: string) => memberName({ members, mergedInto }, id)
   const controller = run.controller_member_id
   const watching = people.filter((id) => id !== controller).map((id) => (id === self ? 'you' : name(id)))
@@ -452,7 +455,8 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
     watching.length > 0 && `${names.format(watching)} watching`,
   ].filter(Boolean).join(' · ')
   const indicators = (
-    <span className={cn('flex items-center gap-2 text-ui-sm tabular-nums', selected ? 'text-text' : quiet ? 'text-recede' : 'text-muted')}>
+    // Resume takes the indicators' place while it shows, at rest on a coarse pointer: both leave a narrow sidebar's title no room.
+    <span className={cn('flex items-center gap-2 text-ui-sm tabular-nums', selected ? 'text-text' : quiet ? 'text-recede' : 'text-muted', resumes && 'group-focus-within/row:hidden group-hover/row:hidden coarse:hidden')}>
       {run.protected && <ProtectedMark />}
       <RelativeTime at={since} compact title={undefined} />
       {childCount !== undefined && (
@@ -526,9 +530,10 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
           </span>
         )}
         trailing={indicators}
-        hoverAction={(waiting || beside) && (
+        hoverAction={(resumes || waiting || beside) && (
           <>
-            {waiting && <AnswerButton run={run} />}
+            {resumes && <ResumeButton run={run} tabIndex={-1} variant={coarse ? 'link' : undefined} />}
+            {waiting && <AnswerButton run={run} resumes={resumes} />}
             {beside && (
               <Button variant="ghost" size="icon-sm" tabIndex={-1} label="Open to the side" onClick={() => openToSide(run.id)}>
                 <Columns2 />
@@ -577,12 +582,13 @@ function PeopleStack({ people, yields }: { people: string[]; yields: boolean }) 
   )
 }
 
-function AnswerButton({ run }: { run: RunRecord }) {
+function AnswerButton({ run, resumes }: { run: RunRecord; resumes: boolean }) {
   const navigate = useStore((s) => s.navigate)
   const ctx = useStateContext()
   const condition = needsYou(run, ctx)
   if (!condition) return null
   const action = condition.action(run)
+  if (resumes && opensOnly(action)) return null
   return (
     <Button
       variant="ghost"

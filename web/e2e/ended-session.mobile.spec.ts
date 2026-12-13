@@ -1,12 +1,13 @@
 // A session the server ended on a phone, against a real server and gateway;
 // e2e/ended-session.ts plants it. The phone counts and lists what the
 // server's attention.list says, so the count clears when opening the
-// session makes the list read again. Then a real session closed from the
-// phone header: the end saving its work, then Resume in reach beside the
-// closed session, a failed start with Retry and Close session in reach, and
-// Retry through the start's step to an answer.
+// session makes the list read again, and a session of each ended status
+// keeps its message box. Then a real session closed from the phone header:
+// the end saving its work, then Resume in reach beside the closed session,
+// a failed start with Retry and Close session in reach, and Retry through
+// the start's step to an answer.
 
-import { endedReason, plantEnded } from './ended-session'
+import { endedReason, filledButtons, plantEnded } from './ended-session'
 import { dockerReachable } from './harness/server'
 import { holdEnd } from './held-end'
 import { expect, test } from './mobile'
@@ -24,7 +25,9 @@ test('a session the server ended is counted and listed on a phone until opened',
 
   await tabs.getByRole('button', { name: /^Needs you/ }).tap()
   const card = page.getByRole('list', { name: 'Needs you' }).getByRole('listitem').filter({ hasText: endedReason })
-  await card.getByRole('button', { name: 'Open' }).tap()
+  await expect(card.getByRole('button', { name: 'Resume', exact: true })).toBeInViewport()
+  await expect(card.getByRole('button', { name: 'Open', exact: true })).toHaveCount(0)
+  await card.getByRole('button', { name: 'Add retry to the nightly export job' }).tap()
   await expect(page.getByRole('region', { name: 'Finish' })).toContainText('Interrupted')
   await expect.poll(() => planted.readsAfterSeen).toBeGreaterThan(0)
 
@@ -32,6 +35,24 @@ test('a session the server ended is counted and listed on a phone until opened',
   await expect(tabs.getByRole('button', { name: 'Needs you', exact: true })).toBeVisible()
   await expect(page.getByText('Nothing needs you')).toBeVisible()
 })
+
+for (const status of ['completed', 'merged', 'abandoned', 'failed', 'interrupted']) {
+  test(`a session that ended ${status} keeps its message box on a phone, with Resume in reach and one filled button`, async ({ page, aether }) => {
+    const { url } = await plantEnded(page, aether, true, { status })
+    await page.goto(`${url}&run=run-ended-1&view=session`)
+    const box = page.getByRole('textbox', { name: 'Message the agent' })
+    await expect(page.locator('[data-slot="pane-header"]').getByRole('button', { name: 'Resume', exact: true })).toBeInViewport()
+    await expect(page.getByRole('region', { name: 'Finish' }).getByRole('button', { name: 'Resume', exact: true })).toBeInViewport()
+    await expect(box).toBeInViewport()
+    await expect(box).toBeEditable()
+    await expect(page.getByRole('main').getByRole('button', { name: 'Send', exact: true })).toBeDisabled()
+    await expect(filledButtons(page)).toHaveText(['Resume'])
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)
+
+    await box.fill('carry on with the retry')
+    await expect(filledButtons(page)).toHaveText(['Resume and send'])
+  })
+}
 
 test.describe('a session closed from the phone header', () => {
   test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')

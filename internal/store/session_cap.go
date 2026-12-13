@@ -35,10 +35,11 @@ type SessionCapStore interface {
 	// is ended or its sandbox released, it applies the limit
 	// (*LiveSessionLimitError) and clears the released time and, when
 	// run.HomeMemberID is set, writes it. A stored row that is ended is
-	// also written from run as UpdateRun does, and unarchived. A row that
-	// already counts is left alone. Reopening a subsession writes its tie
-	// to its parent in the same transaction: the parent is told of its next
-	// end, and run.Detached detaches it from a parent that has ended.
+	// also written from run as UpdateRun does, with its mode and whether it
+	// runs over ACP, and unarchived. A row that already counts is left
+	// alone. Reopening a subsession writes its tie to its parent in the same
+	// transaction: the parent is told of its next end, and run.Detached
+	// detaches it from a parent that has ended.
 	ClaimRunSandbox(ctx context.Context, run *domain.Run) error
 }
 
@@ -189,8 +190,9 @@ func (d *DB) ClaimRunSandbox(ctx context.Context, r *domain.Run) error {
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE runs SET sandbox_released_at = NULL,
 		home_member_id = COALESCE(NULLIF(?, ''), home_member_id),
+		acp = CASE WHEN ? THEN ? ELSE acp END,
 		archived_at = CASE WHEN ? THEN NULL ELSE archived_at END WHERE id = ?`,
-		r.HomeMemberID, status.Terminal(), r.ID); err != nil {
+		r.HomeMemberID, status.Terminal(), r.ACP, status.Terminal(), r.ID); err != nil {
 		return fmt.Errorf("store: claim a sandbox for %s: %w", r.ID, err)
 	}
 	if status.Terminal() {

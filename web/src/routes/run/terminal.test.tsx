@@ -1334,7 +1334,7 @@ describe('terminal view', () => {
     act(() => useStore.setState({ info: { ...serverInfo, features: ['sandbox'] } }))
     fireEvent.click(within(document.querySelector<HTMLElement>('[data-slot="pane-header"]')!).getByRole('button', { name: 'Resume' }))
     const alert = await within(screen.getByRole('tabpanel', { name: 'Terminal' })).findByRole('alert')
-    expect(alert.textContent).toContain('Resume failed: disk is 92% full')
+    expect(within(alert).getByRole('button', { name: 'Resume failed · disk is 92% full' })).toBeDefined()
     fireEvent.click(within(alert).getByRole('button', { name: 'Dismiss' }))
     expect(within(screen.getByRole('tabpanel', { name: 'Terminal' })).queryByRole('alert')).toBeNull()
     view.unmount()

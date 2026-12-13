@@ -39,9 +39,10 @@ import { errorSentence, message } from '@/lib/format'
 import { runLabel } from '@/lib/status'
 import { awaitsCompletion, outcomeHeld } from '@/lib/needs-you'
 import { allowed } from '@/lib/permissions'
+import { canResumeOpen } from '@/lib/resume'
 import { exporting, exportSession } from '@/lib/session-export'
 import { shellQuote } from '@/lib/shell'
-import { discardFeature, sandboxFeature, type CloseOutcome, type LinkStatus, type Member, type PullResult, type Run, type Workspace } from '@/lib/types'
+import { discardFeature, resumeBackgroundFeature, sandboxFeature, type CloseOutcome, type LinkStatus, type Member, type PullResult, type Run, type Workspace } from '@/lib/types'
 import { dismissOnIdentityChange } from '@/components/failure'
 import { closeBusyText, closeChangedText, closeState, closeWarned, readCloseCheck } from '@/lib/close-check'
 import { archiveState } from '@/lib/idle-archive'
@@ -150,11 +151,11 @@ export function endWaits(sandbox: Run['sandbox']): boolean {
 }
 
 /**
- * Resume is offered on every ended session but a Background one, which the server refuses, and none whose end still
- * runs; a server without the `sandbox` feature reopens only one whose sandbox it still keeps.
+ * Resume is offered on every ended session but one whose end still runs, and a Background one only where the server
+ * reopens it as a Standard one; a server without the `sandbox` feature reopens only one whose sandbox it still keeps.
  */
 export function canResumeEnded(run: Pick<Run, 'mode' | 'status' | 'sandbox' | 'container_retained_until' | 'cleanup_pending'>, cap: Capability): boolean {
-  if (!(run.mode === 'tui' || run.mode === 'acp') || !isTerminal(run.status)) return false
+  if (!(run.mode === 'tui' || run.mode === 'acp' || (run.mode === 'headless' && serves(resumeBackgroundFeature))) || !isTerminal(run.status)) return false
   if (run.sandbox?.state === 'ending' && !endWaits(run.sandbox)) return false
   return serves(sandboxFeature) ? cap.hasMethod('run.resume') : cap.hasMethod('run.relaunch') && Boolean(run.container_retained_until) && !run.cleanup_pending
 }
@@ -312,7 +313,11 @@ export function runCommands(ctx: RunCommandContext): Command[] {
         failed: 'Resume',
         confirm: {
           title: 'Resume this subsession on its own?',
-          body: `${parent ? `Its parent session, ${runLabel(parent)}, has ended.` : `Its parent session, ${run.parent_run_id}, was not found.`}${withParent ? ' Resume with its parent reopens the parent first, and this session reports to it as before.' : ''} Resume on its own cannot be undone: this session reports to no parent from then on.`,
+          body: [
+            withParent ? `Resume with its parent: resumes ${runLabel(parent)} first; this session keeps reporting to it.`
+              : parent ? `Its parent session, ${runLabel(parent)}, has ended.` : `Its parent session, ${run.parent_run_id}, was not found.`,
+            'Resume on its own: this session stops reporting to any parent. This cannot be undone.',
+          ].join('\n'),
           action: 'Resume on its own',
         },
         perform: (d) => d.api.runResume(id, { detach: true }),
@@ -331,7 +336,7 @@ export function runCommands(ctx: RunCommandContext): Command[] {
   }
 
   if (!finished && maySteer) {
-    if (paused === true || run.sandbox?.state === 'none') {
+    if (paused === true || canResumeOpen(run)) {
       list.push({
         id: 'resume',
         label: 'Resume session',

@@ -50,6 +50,9 @@ export interface PaletteSlice {
   closeConfirmation: { check: RunCloseCheck; asked: string; outcome: CloseOutcome; command: Command; description?: string } | null
   /** Runs whose close check is in flight, so a second press does not check again. */
   closeChecking: Record<string, true>
+  /** A subsession whose parent ended, asking how it resumes; `choose` gets the chosen command, or undefined for Cancel. */
+  resumeChoice: { alone: Command; withParent?: Command; choose: (command: Command | undefined) => void } | null
+  setResumeChoice: (choice: PaletteSlice['resumeChoice']) => void
   togglePalette: (open?: boolean) => void
   openPaletteDialog: (dialog: PaletteDialog, runID?: string) => void
   openLaunchWithTask: (task: string, linear?: LinearLink, followUp?: LaunchFollowUp) => void
@@ -132,6 +135,8 @@ export const createPaletteSlice: SliceCreator<PaletteSlice> = (set, get) => {
   clearLaunchDraftError: () => set({ launchDraftError: null }),
   closeConfirmation: null,
   closeChecking: {},
+  resumeChoice: null,
+  setResumeChoice: (resumeChoice) => set({ resumeChoice }),
   togglePalette: (open) => set((s) => ({ paletteOpen: open ?? !s.paletteOpen })),
   openPaletteDialog: (dialog, runID) =>
     set({

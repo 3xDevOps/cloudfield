@@ -2,7 +2,8 @@
 // Terminal tab offers a shell rather than an empty agent terminal, the grid
 // fits the screen's width, nothing raises the keyboard until the terminal is
 // tapped, and the key row's sticky Ctrl reaches the shell as a control
-// character.
+// character. A Standard session that ends keeps its screen, with Resume in
+// reach.
 
 import type { Page, TestInfo } from '@playwright/test'
 
@@ -126,4 +127,27 @@ test('an Enhanced session offers a shell that fits a phone and takes a sticky Ct
   await expect(rows(page)).toContainText('after-42', { timeout: 30_000 })
   await expect(page.getByRole('button', { name: 'Open shell', exact: true })).toBeHidden()
   expect(await keyboardFocused(page)).toBe(false)
+})
+
+test('an ended Standard session keeps its screen on a phone, with Resume in reach', async ({ page, aether }, testInfo) => {
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.setViewportSize({ width: 360, height: 780 })
+  const alice = await aether.member('alice')
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+  // The sleep keeps the line behind the supervisor's attach point.
+  aether.installAgent(await memberID(alice), 'claude', 'sleep 1\necho agent-ready\nexec sleep 3600')
+  const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
+  const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspaces[0].id, harness: 'claude', mode: 'tui', task: 'keep the screen' })
+
+  await page.goto(`${alice.url}&run=${run.id}`)
+  const terminal = page.locator('.xterm-rows:visible')
+  await expect(terminal).toContainText('agent-ready', { timeout: 120_000 })
+  await alice.api.rpc('run.close', { run_id: run.id, outcome: 'abandoned' })
+  const finish = page.getByRole('region', { name: 'Finish' })
+  await expect(finish).toContainText('Closed without merging', { timeout: 60_000 })
+  await expect(terminal).toContainText('agent-ready')
+  await expect(page.locator('[data-slot="pane-header"]').getByRole('button', { name: 'Resume', exact: true })).toBeInViewport()
+  await expect(finish.getByRole('button', { name: 'Resume', exact: true })).toBeInViewport()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)
+  await shoot(page, testInfo, '360 ended')
 })

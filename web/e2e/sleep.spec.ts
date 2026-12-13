@@ -1,6 +1,6 @@
 // An idle Enhanced Claude Code session against a real server with a short
 // --run-sleep-after: its container stops, the Chat view says since when it
-// sleeps, and a message or Wake starts it again into the same conversation.
+// sleeps, and a message or Resume starts it again into the same conversation.
 // Then an Enhanced session whose agent cannot restore its conversation:
 // the sandbox stays up, and only a person's Retry or Start a new
 // conversation opens one. Last, a session a failed start left with no
@@ -10,17 +10,19 @@
 import { execFileSync } from 'node:child_process'
 import { rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { filledButtons } from './ended-session'
 import { expect, test } from './fixtures'
 import { runContainer } from './harness/docker'
 import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
 import { closedSession, failSetup, holdSetup } from './new-sandbox'
+import { SessionViews } from './pages/session-views'
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
 test.use({ colorScheme: 'dark', serverOptions: { args: ['--run-sleep-after', '3s', '--poll-interval', '1s'] } })
 
-test('an idle session falls asleep, shows since when, and Wake brings it back', async ({ page, aether }, testInfo) => {
+test('an idle session falls asleep, shows since when, and Resume brings it back', async ({ page, aether }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
@@ -39,7 +41,7 @@ test('an idle session falls asleep, shows since when, and Wake brings it back', 
   // The Terminal view stays mounted, hidden, with its own copy of the callout.
   const callout = page.locator('[data-slot="callout"]').filter({ hasText: 'Asleep since', visible: true })
   await expect(callout).toBeVisible()
-  await expect(callout.getByRole('button', { name: 'Wake' })).toBeEnabled()
+  await expect(callout.getByRole('button', { name: 'Resume', exact: true })).toBeEnabled()
   for (const [name, width] of [['desktop', 1440], ['430', 430], ['360', 360]] as const) {
     await page.setViewportSize({ width, height: 900 })
     await page.screenshot({ path: testInfo.outputPath(`asleep-${name}.png`), animations: 'disabled' })
@@ -54,9 +56,9 @@ test('an idle session falls asleep, shows since when, and Wake brings it back', 
   await expect(log.getByText('Woke from sleep')).toBeVisible()
   expect((await read()).status).not.toMatch(/completed|failed|abandoned|interrupted/)
 
-  // Idle again, it falls asleep again, and Wake brings it back.
+  // Idle again, it falls asleep again, and Resume brings it back.
   await expect.poll(async () => (await read()).asleep_since, { timeout: 60_000 }).toBeTruthy()
-  await callout.getByRole('button', { name: 'Wake' }).click()
+  await callout.getByRole('button', { name: 'Resume', exact: true }).click()
   await expect(page.locator('[data-slot="callout"]').filter({ hasText: 'Waking…', visible: true })).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('waking-desktop.png'), animations: 'disabled' })
   await expect.poll(async () => (await read()).asleep_since === undefined || undefined, { timeout: 60_000 }).toBe(true)
@@ -141,6 +143,14 @@ test.describe('a session a failed start left with no sandbox', () => {
     const box = page.getByRole('combobox', { name: 'Message the agent' })
     await expect(box).toHaveAttribute('placeholder', 'Your message waits until the sandbox is up')
     await box.fill('ping')
+    await expect(filledButtons(page)).toHaveText(['Resume and send'])
+    // The box docked under Trace holds the same message, and its Resume and send stays the one filled button.
+    const views = new SessionViews(page)
+    await views.show('Trace')
+    await box.click()
+    await expect(box).toHaveValue('ping')
+    await expect(filledButtons(page)).toHaveText(['Resume and send'])
+    await views.show('Chat')
     await page.getByRole('button', { name: 'Resume and send', exact: true }).click()
     const log = page.getByRole('log', { name: 'Chat' })
     await expect(callout('Starting sandbox…')).toBeVisible()

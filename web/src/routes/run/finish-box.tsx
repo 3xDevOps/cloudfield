@@ -11,10 +11,12 @@ import { closeBusyText, closeChangedText, closeState, readCloseCheck } from '@/l
 import { canResumeEnded, closeCommand, completable, endWaits, runCommands, useCommandRunner, type Command } from '@/lib/commands'
 import { handOverFocus } from '@/lib/hooks'
 import { awaitsCompletion, memberName, outcomeHeld } from '@/lib/needs-you'
+import { useCanResume } from '@/lib/resume'
 import { plainReason } from '@/lib/reasons'
 import { closedWork, finishedReason, notFinishedYet, runLabel } from '@/lib/status'
 import type { CloseWarning, CloseWarningKind, RunCloseCheck } from '@/lib/types'
 import { cn } from '@/lib/utils'
+import { ResumeButton } from '@/routes/board/card-action'
 import { summarizePR, usePullRequest } from '@/routes/diff/publish-pr'
 import { sameIdentity, useStore, type RootState } from '@/store'
 import { unfinishedChildren } from '@/store/children'
@@ -39,6 +41,7 @@ export function FinishBox({ run, className }: { run: RunRecord; className?: stri
   const cap = useCapability()
   const self = useSelf(run.workspace_id)
   const stale = useStale()
+  const canResume = useCanResume(run)
   // The sandbox line and the header show the end; an ended session's end that waits takes Resume, so its outcome stands meanwhile.
   if (run.sandbox?.state === 'ending' && !(isTerminal(run.status) && endWaits(run.sandbox))) return null
   // The box shows with the session, so what the agent left is open.
@@ -48,8 +51,8 @@ export function FinishBox({ run, className }: { run: RunRecord; className?: stri
     const archive = find('archive')
     const restore = find('restore')
     // What an interrupted or failed session left is shown to any viewer, who may not archive it.
-    if (!archive && !restore && !(endedBadly(run) && !run.archived_at)) return null
-    return <Ended key={run.id} run={run} archive={archive} restore={restore} pull={find('pull')} stale={stale} className={className} />
+    if (!canResume && !archive && !restore && !(endedBadly(run) && !run.archived_at)) return null
+    return <Ended key={run.id} run={run} canResume={canResume} archive={archive} restore={restore} pull={find('pull')} stale={stale} className={className} />
   }
   const reported = (run.status === 'running' || run.status === 'needs-attention') && run.state === 'finished' && !notFinishedYet(run)
   if (outcomeHeld(run)) {
@@ -84,6 +87,7 @@ export function FinishBox({ run, className }: { run: RunRecord; className?: stri
       complete={complete}
       merged={find('close') ? { ...closeCommand(run.id, 'merged'), disabled: stale } : undefined}
       resumes={canResumeEnded({ ...run, status: 'completed' }, cap)}
+      canResume={canResume}
       notYet={find('not-yet')}
       later={find('review-later')}
       stale={stale}
@@ -127,7 +131,7 @@ function said(check: RunCloseCheck): string {
   return JSON.stringify([check.merged_pull_request ?? null, check.error?.message ?? null, check.warnings.map((w) => [w.kind, w.subsession ?? '', w.url ?? '', w.run_ids ?? [], w.count ?? 0, w.kind === 'pull_request' ? '' : w.detail]).sort()])
 }
 
-function Review({ run, owner, complete, merged, resumes, notYet, later, stale, className }: {
+function Review({ run, owner, complete, merged, resumes, canResume, notYet, later, stale, className }: {
   run: RunRecord
   /** The owner's name when the viewer is someone else. */
   owner?: string
@@ -135,6 +139,8 @@ function Review({ run, owner, complete, merged, resumes, notYet, later, stale, c
   merged?: Command
   /** The viewer can resume it after the close. */
   resumes: boolean
+  /** The viewer can resume it now. */
+  canResume: boolean
   notYet?: Command
   later?: Command
   stale: boolean
@@ -239,6 +245,7 @@ function Review({ run, owner, complete, merged, resumes, notYet, later, stale, c
             <Button size="sm" variant="secondary" className={cn(shown && !warned && 'border-accent/60 bg-accent-soft text-accent')} aria-describedby={asleep ? `${does} ${sleeps}` : does} hint={shown ? [description, asleep].filter(Boolean).join(' ') : undefined} disabled={!shown || busy || command.disabled} onClick={(event) => void press(event.currentTarget)}>
               {!shown ? 'Checking…' : busy ? 'Closing…' : confirms ? `${label}…` : label}
             </Button>
+            {canResume && <ResumeButton run={run} disabled={busy} />}
             {notYet && <Button size="sm" variant="secondary" disabled={busy || notYet.disabled} onClick={() => void perform(notYet)}>Not yet</Button>}
             {(later || run.review === 'later') && <Button size="sm" variant="ghost" disabled={busy || later?.disabled} onClick={() => (later ? void perform(later) : setReviewing(false))}>Review later</Button>}
           </div>
@@ -290,15 +297,15 @@ function phrases(warnings: CloseWarning[], base: string | undefined, pr?: { numb
 
 const endedBadly = (run: RunRecord) => run.status === 'failed' || run.status === 'interrupted'
 
-/** A session that has ended: what it ended as, and the step that takes it out of the lists. */
-function Ended({ run, archive, restore, pull, stale, className }: { run: RunRecord; archive?: Command; restore?: Command; pull?: Command; stale: boolean; className?: string }) {
+/** A session that has ended: what it ended as, Resume, and the step that takes it out of the lists. */
+function Ended({ run, canResume, archive, restore, pull, stale, className }: { run: RunRecord; canResume: boolean; archive?: Command; restore?: Command; pull?: Command; stale: boolean; className?: string }) {
   const perform = useCommandRunner()
   const navigate = useStore((s) => s.navigate)
   const next = useNextToReview(run)
   // Only a completed session's archive is refused over the work it still holds.
   const completed = run.status === 'completed' && !run.archived_at
   const failed = endedBadly(run) && !run.archived_at
-  const { check, again } = useFinishCheck(run, completed ? 'completed' : undefined, completed || failed)
+  const { check, again } = useFinishCheck(run, completed ? 'completed' : undefined, (completed && Boolean(archive)) || failed)
   const [expanded, setExpanded] = useState(false)
   const panel = useId()
   const holds = completed && check ? { ...check, warnings: check.warnings.filter((w) => archiveHolding.has(w.kind)) } : undefined
@@ -354,6 +361,7 @@ function Ended({ run, archive, restore, pull, stale, className }: { run: RunReco
           )}
           {stale && <span className="text-ui-sm text-muted">Reconnect to act</span>}
           <div className="flex items-center gap-2 empty:hidden">
+            {canResume && <ResumeButton run={run} />}
             {pull && ownWork && <Button size="sm" variant="secondary" disabled={pull.disabled} hint="Fetches the session branch into the linked repository, to continue from it." onClick={() => void perform(pull)}>Pull branch</Button>}
             {restore && <Button size="sm" variant="secondary" disabled={restore.disabled} onClick={() => void perform(restore)}>Restore</Button>}
             {archive && !held && (

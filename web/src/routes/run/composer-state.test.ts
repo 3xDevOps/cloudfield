@@ -1,7 +1,7 @@
-import { beginDraftRequest, composerBlock, composerDraft, enhancedBlock, pillFor, restoreDraft, saveComposerDraft } from '@/routes/run/composer-state'
+import { beginDraftRequest, composerBlock, composerDraft, endedHint, enhancedBlock, pillFor, restoreDraft, saveComposerDraft } from '@/routes/run/composer-state'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
-import { run } from '@/test/fixtures'
+import { run, serverInfo } from '@/test/fixtures'
 
 describe('composer drafts', () => {
   beforeEach(() => {
@@ -96,9 +96,14 @@ describe('the Enhanced composer gate', () => {
       expect(composerBlock(parked, true, false)).toBeNull()
       expect(enhancedBlock({ ...open, run: parked, canResume: false })).toBeNull()
       expect(composerBlock({ ...parked, outcome_unseen: false }, true, false)).toBeNull()
-      expect(composerBlock({ ...parked, status: 'abandoned', reason: 'retained container expired' }, true, true))
-        .toBe('This session has finished. Resume starts a new sandbox on its branch; running processes and installed packages do not come back.')
+      expect(composerBlock({ ...parked, status: 'abandoned', reason: 'retained container expired' }, true, true)).toBeNull()
     }
+  })
+
+  it('keeps the box of an ended Background session that resumes as a Standard one, and refuses input to an open one', () => {
+    const background = toRecord(run({ mode: 'headless', acp: true, status: 'completed', sandbox: { state: 'none' } }))
+    expect(enhancedBlock({ ...open, run: background })).toBeNull()
+    expect(enhancedBlock({ ...open, run: { ...background, status: 'running' } })?.reason).toBe('Background sessions take no input.')
   })
 
   it('keeps Interrupt for the lease holder while a request waits', () => {
@@ -122,26 +127,27 @@ describe('a message taken back', () => {
 describe('composerBlock for a finished run', () => {
   const finished = (reason: string) => toRecord(run({ status: 'merged', reason }))
 
-  it('says Resume starts a new sandbox, or reopens the one a server without the sandbox feature keeps', () => {
-    const gone = 'This session has finished. Resume starts a new sandbox on its branch; running processes and installed packages do not come back.'
-    expect(composerBlock(toRecord(run({ status: 'merged', sandbox: { state: 'none' } })), true, true)).toBe(gone)
-    expect(composerBlock(toRecord(run({ status: 'merged', sandbox: { state: 'ending', step: 'Waiting to save earlier work' } })), true, true)).toBe(gone)
-    expect(composerBlock(finished('closed; retained container'), true, true)).toBe(gone)
-    expect(composerBlock(toRecord(run({ status: 'merged', container_retained_until: '2026-10-18T23:34:23Z' })), true, true)).toBe('This session has finished. Resume reopens it in its kept sandbox.')
-    expect(composerBlock(finished('closed'), true, false)).toBe('This session has finished.')
+  it.each(['completed', 'merged', 'abandoned', 'failed', 'interrupted'] as const)('keeps a %s session’s box for a viewer who may resume it, and closes it to one who may not', (status) => {
+    const ended = toRecord(run({ status, sandbox: { state: 'none' } }))
+    expect(composerBlock(ended, true, true)).toBeNull()
+    expect(composerBlock(ended, true, false)).toBe('This session has finished.')
+    expect(composerBlock(ended, false, false)).toBe('This session has finished. You can view it but not resume it.')
   })
 
-  it('says Resume starts a new sandbox with the checkout Cloudfield kept', () => {
+  it('says under the box what Resume brings back', () => {
+    const tail = '; running processes and installed packages do not come back.'
+    expect(endedHint(finished('closed'))).toBe(`This session has finished. Resume starts a new sandbox on its branch${tail}`)
+    expect(endedHint(toRecord(run({ status: 'completed', mode: 'headless' })))).toBe(`This session has finished. Resume starts a new sandbox on its branch and reopens it as a Standard session${tail}`)
     const kept = { branch: 'cloudfield/run_1', outcome: 'checkout-kept', head: '', size: 0, whole: true, bound: 0, note: '', kept: true } as const
-    expect(composerBlock(toRecord(run({ status: 'merged', sandbox: { state: 'none' }, publish_refusals: [kept] })), true, true))
-      .toBe('This session has finished. Resume starts a new sandbox with the checkout Cloudfield kept; running processes and installed packages do not come back.')
+    expect(endedHint(toRecord(run({ status: 'merged', publish_refusals: [kept] })))).toBe(`This session has finished. Resume starts a new sandbox with the checkout Cloudfield kept${tail}`)
+    expect(endedHint(toRecord(run({ status: 'merged', container_retained_until: '2026-10-18T23:34:23Z' })))).toBe('This session has finished. Resume reopens it in its kept sandbox.')
   })
 
   it('takes no message while the session closes, open or already ended, unless its end waits and Resume takes it over', () => {
     const closing = 'The session is closing and takes no messages.'
     expect(composerBlock(toRecord(run({ status: 'needs-attention', sandbox: { state: 'ending', step: 'Saving work' } })), true, false)).toBe(closing)
     expect(composerBlock(toRecord(run({ status: 'merged', sandbox: { state: 'ending', step: 'Removing the sandbox' } })), true, false)).toBe(closing)
-    expect(composerBlock(toRecord(run({ status: 'merged', sandbox: { state: 'ending', step: 'Waiting to save earlier work' } })), true, true)).toMatch(/^This session has finished\. Resume/)
+    expect(composerBlock(toRecord(run({ status: 'merged', sandbox: { state: 'ending', step: 'Waiting to save earlier work' } })), true, true)).toBeNull()
   })
 
   it('says why a viewer cannot resume it', () => {
@@ -149,5 +155,9 @@ describe('composerBlock for a finished run', () => {
     expect(composerBlock(finished('closed'), false, false)).toBe('This session has finished. You can view it but not resume it.')
     expect(composerBlock(toRecord(run({ status: 'completed', mode: 'headless' })), true, false))
       .toBe('This session has finished. A Background session cannot resume; launch a new session on its branch.')
+    const info = useStore.getState().info
+    useStore.setState({ info: { ...serverInfo, features: ['sandbox', 'resume-background'] } })
+    expect(composerBlock(toRecord(run({ status: 'completed', mode: 'headless' })), false, false)).toBe('This session has finished. You can view it but not resume it.')
+    useStore.setState({ info })
   })
 })

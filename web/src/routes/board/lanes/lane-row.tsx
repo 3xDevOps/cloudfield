@@ -11,6 +11,7 @@ import { StatusDot, toneClasses, type Tone } from '@/components/ui/status-dot'
 import { compactAge, elapsed } from '@/lib/format'
 import { stateLabel, stateTone, stateWords } from '@/lib/status'
 import { cn, focusRingInset } from '@/lib/utils'
+import { HeldResume } from '@/routes/board/card-action'
 import { xOf, type TimeWindow } from '@/routes/board/lanes/axis'
 import { MailChip } from '@/routes/board/lanes/mail-marks'
 import type { Lane, LaneMetrics, RunLane } from '@/routes/board/lanes/model'
@@ -165,6 +166,9 @@ function Elbow({ x, last }: { x: number; last: boolean }) {
   )
 }
 
+// The tree's keys open a lane's card, which offers Resume too.
+const laneResume = (runID: string) => <HeldResume runID={runID} variant="link" tabIndex={-1} />
+
 function RunLabel({ lane, agentName, compact, now, mail }: { lane: RunLane; agentName?: string; compact: boolean; now: number; mail?: string }) {
   const { card } = lane
   const state = card.group === 'needs-you' && !card.needsYou ? 'needs-you' : card.state
@@ -187,6 +191,7 @@ function RunLabel({ lane, agentName, compact, now, mail }: { lane: RunLane; agen
         <span className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted">
           <AgentGlyph agent={card.run.harness} />
           <span className="tabular-nums">{compactAge(card.run.created_at, now)}</span>
+          <span className="ml-auto shrink-0">{laneResume(card.run.id)}</span>
         </span>
       </span>
     )
@@ -208,6 +213,7 @@ function RunLabel({ lane, agentName, compact, now, mail }: { lane: RunLane; agen
         <span className="ml-auto flex shrink-0 items-center gap-1.5">
           {mail && <MailChip text={mail} />}
           <span className="tabular-nums">{compactAge(card.run.created_at, now)}</span>
+          {laneResume(card.run.id)}
         </span>
       </span>
     </span>
@@ -273,9 +279,13 @@ export const LaneRow = memo(function LaneRow({ lane, top, height, g, now, tree, 
         <span className="flex min-w-0 flex-1 items-center gap-1.5">
           <Chevron open={lane.open} />
           <Network aria-hidden className="size-3.5 shrink-0 text-muted" />
-          <span className="flex min-w-0 flex-col">
+          <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate text-ui leading-4 font-medium">{lane.title}</span>
-            <span className="truncate text-ui-sm text-muted">{lane.detail}</span>
+            <span className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted">
+              <span className="min-w-0 truncate">{lane.detail}</span>
+              {/* A phone's family row spans the timeline too: Resume stays by its words, clear of where a tap opens the row. */}
+              {!lane.open && <span className={cn('shrink-0', !g.compact && 'ml-auto')}>{laneResume(lane.parentID)}</span>}
+            </span>
           </span>
         </span>
       )

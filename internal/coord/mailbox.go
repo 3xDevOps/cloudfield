@@ -1363,11 +1363,7 @@ func (s *Service) sendMessage(ctx context.Context, method string, from, to domai
 		}
 		msg := fmt.Sprintf("%s: session %s has finished (%s) and reads no mail", method, to, ended)
 		if target.Branch != "" {
-			next := "it cannot be resumed, but its owner can launch a session on that branch"
-			if target.Mode.Interactive() {
-				next = fmt.Sprintf("its owner %s, or another member who may steer it, can resume it with Resume or `cloudfield resume %s`, or launch a session on that branch", target.MemberID, to)
-			}
-			msg += fmt.Sprintf(". Its work is on branch %s: %s", target.Branch, next)
+			msg += fmt.Sprintf(". Its work is on branch %s: its owner %s, or another member who may steer it, can resume it with Resume or `cloudfield resume %s`, or launch a session on that branch", target.Branch, target.MemberID, to)
 			if target.OutcomeHeld() {
 				msg += fmt.Sprintf("; its parent session fetches that work with `%s subsession fetch --run-id %s`, merges it and starts a new subsession", s.cli(ctx, target.ParentRunID), to)
 			}

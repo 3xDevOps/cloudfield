@@ -115,13 +115,18 @@ func (s *Server) runACPHistory(ctx context.Context, _ domain.MemberID, raw json.
 	if p.Limit <= 0 || p.Limit > protocol.ACPHistoryMaxLimit {
 		p.Limit = protocol.ACPHistoryMaxLimit
 	}
-	run, perr := s.acpRun(ctx, p.RunID)
-	if perr != nil {
-		return nil, perr
+	run, err := s.cfg.Store.GetRun(ctx, domain.RunID(p.RunID))
+	if err != nil {
+		return nil, rpcError(err)
 	}
-	page, err := s.cfg.Runs.ACPHistory(run, p.BeforeSeq, p.Limit)
+	page, err := s.cfg.Runs.ACPHistory(run.ID, p.BeforeSeq, p.Limit)
 	if err != nil {
 		return nil, acpError(err)
+	}
+	// A session whose agent no longer runs over ACP, as one resumed from
+	// Background, still has the conversation it recorded over it.
+	if !run.ACP && p.BeforeSeq <= 0 && len(page.Items) == 0 {
+		return nil, notOverACP(p.RunID)
 	}
 	frames := make([]protocol.ACPFrame, len(page.Items))
 	for i, it := range page.Items {
@@ -139,11 +144,11 @@ func (s *Server) runACPItem(ctx context.Context, _ domain.MemberID, raw json.Raw
 	if perr != nil {
 		return nil, perr
 	}
-	run, perr := s.acpRun(ctx, p.RunID)
-	if perr != nil {
-		return nil, perr
+	run, err := s.cfg.Store.GetRun(ctx, domain.RunID(p.RunID))
+	if err != nil {
+		return nil, rpcError(err)
 	}
-	it, err := s.cfg.Runs.ACPItem(run, p.Seq)
+	it, err := s.cfg.Runs.ACPItem(run.ID, p.Seq)
 	if err != nil {
 		return nil, acpError(err)
 	}
@@ -160,9 +165,13 @@ func (s *Server) acpRun(ctx context.Context, id string) (domain.RunID, *protocol
 		return "", rpcError(err)
 	}
 	if !run.ACP {
-		return "", invalidParams(fmt.Sprintf("session %s does not run its agent over ACP", id))
+		return "", notOverACP(id)
 	}
 	return run.ID, nil
+}
+
+func notOverACP(id string) *protocol.Error {
+	return invalidParams(fmt.Sprintf("session %s does not run its agent over ACP", id))
 }
 
 // admitACP runs act for the holder of the run's control lease, with Steer

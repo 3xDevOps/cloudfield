@@ -384,13 +384,13 @@ func TestFollowIsToldOnlyOfSuccessfulLaunchesAndMessages(t *testing.T) {
 
 type endedCaller struct {
 	fakeCaller
-	status string
+	status, mode string
 }
 
 func (c *endedCaller) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
 	if method == protocol.MethodRunGet {
 		_, _ = c.fakeCaller.Call(ctx, method, params)
-		return json.RawMessage(`{"run":{"id":"run-1","title":"Fix login","member_id":"m1","status":"` + c.status + `"}}`), nil
+		return json.RawMessage(`{"run":{"id":"run-1","title":"Fix login","member_id":"m1","status":"` + c.status + `","mode":"` + c.mode + `"}}`), nil
 	}
 	return c.fakeCaller.Call(ctx, method, params)
 }
@@ -437,6 +437,12 @@ func TestResumeOfAnEndedSessionAsksTheMemberFirst(t *testing.T) {
 		!slices.Equal(cards, []string{`Resume ended session run-1 ("Fix login") on its own, reporting to no parent session on the login "work"`}) ||
 		!slices.Equal(followed, []string{"run-1"}) {
 		t.Fatalf("approved resume: %v, cards %q, followed %v, called %v", perr, cards, followed, caller.called())
+	}
+
+	caller.mode, cards = string(domain.LaunchHeadless), nil
+	if perr := resume(protocol.RunResumeParams{RunID: "run-1"}); perr != nil ||
+		!slices.Equal(cards, []string{`Resume ended session run-1 ("Fix login") as a Standard session`}) {
+		t.Fatalf("resume of an ended Background session: %v, cards %q; want the card to say it comes back as Standard", perr, cards)
 	}
 }
 

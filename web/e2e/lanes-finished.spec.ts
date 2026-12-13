@@ -1,4 +1,5 @@
-// Lanes folds finished sessions into one summary row, and keeps what the person folds or switches.
+// Lanes folds finished sessions into one summary row, and keeps what the person folds or switches. A finished lane
+// shows Resume on its row.
 
 import type { Locator, Page } from '@playwright/test'
 import { expect, test } from './fixtures'
@@ -97,4 +98,20 @@ test('a session that needs you stays its own lane beside a folded finished row a
   await expect(lane(runKey('sub-work-1'))).toBeVisible()
   await expect(section).toHaveAttribute('aria-expanded', 'false')
   await expect(lane(runKey('done-1'))).toHaveCount(0)
+})
+
+test('a finished lane shows Resume without opening its card, and a lane that cannot resume shows none', async ({ page, aether }) => {
+  const { lane, runKey, chevron } = await setUp(page, aether)
+  const resumed: string[] = []
+  await page.route('**/api/v1/run.resume', (route) => {
+    resumed.push((route.request().postDataJSON() as { run_id: string }).run_id)
+    return route.fulfill({ json: {} })
+  })
+  await chevron(lane('section:finished'))
+  const resume = lane(runKey('done-1')).getByRole('button', { name: 'Resume', exact: true })
+  await expect(resume).toBeVisible()
+  for (const id of ['sub-work-1', 'review-1']) await expect(lane(runKey(id)).getByRole('button', { name: 'Resume', exact: true })).toHaveCount(0)
+  await resume.click()
+  await expect.poll(() => resumed).toEqual(['run-fin-done-1'])
+  await expect(page.getByRole('dialog')).toHaveCount(0)
 })

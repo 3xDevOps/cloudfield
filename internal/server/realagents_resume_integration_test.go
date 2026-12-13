@@ -16,8 +16,9 @@ import (
 )
 
 // resumeCases are TestIntegrationRealAgents' sessions resumed after they
-// ended and their end removed their sandbox: every Enhanced agent, and Claude
-// Code and Codex in a terminal, come back in a new sandbox on the recorded
+// ended and their end removed their sandbox: every Enhanced agent, Claude
+// Code and Codex in a terminal, and a Claude Code Background session, which
+// reopens in a terminal, come back in a new sandbox on the recorded
 // conversation and answer from before the end. A terminal session with no
 // conversation recorded boots a shell under the new sandbox's line, and a
 // message to it is held, not typed.
@@ -51,6 +52,25 @@ func (r *realAgents) resumeCases(ctx context.Context, t *testing.T) {
 			answers(t, a)
 		})
 	}
+
+	t.Run("claude-background-resume-ended", func(t *testing.T) {
+		t.Parallel()
+		a := &realAgentRun{srv: r.srv, ctrl: r.ctrl, ssh: r.sshClient, model: r.model, workspace: string(r.e.ws.ID), agent: "claude", mode: domain.LaunchHeadless,
+			marker: "real-agent-claude-background-resume"}
+		tell := a.marker + "/tell"
+		r.model.script(tell, step{command: realAgentCommand}, step{command: reportCommand("success", tell)})
+		r.launch(t, a, tagged(tell)+" run the command, then report.")
+		a.waitFor(ctx, t, "the run's end to finish", func() bool {
+			got := a.get(t)
+			return domain.RunStatus(got.Status).Terminal() && got.Sandbox != nil && got.Sandbox.State == protocol.SandboxNone
+		})
+		a.mode = domain.LaunchTUI
+		r.resumeEnded(ctx, t, a)
+		if got := a.get(t).Mode; got != string(domain.LaunchTUI) {
+			t.Fatalf("the resumed Background session runs in mode %q, want a terminal", got)
+		}
+		answers(t, a)
+	})
 
 	t.Run("claude-standard-resume-ended-no-conversation", func(t *testing.T) {
 		t.Parallel()

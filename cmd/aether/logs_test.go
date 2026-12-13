@@ -69,6 +69,35 @@ func TestLogsPrintsTerminalHistoryOldestFirst(t *testing.T) {
 	}
 }
 
+// A Standard session that ran its agent over ACP before, as a Background
+// session resumed as Standard does, prints that conversation and then its
+// terminal; one that recorded none, which the server refuses, its terminal.
+func TestLogsPrintsTheConversationATerminalSessionRecordedBefore(t *testing.T) {
+	history := &fakeReply{result: protocol.RunACPHistoryResult{Frames: []protocol.ACPFrame{
+		acpFrame(t, 1, acphost.Item{Kind: acphost.KindMessage, Message: &acphost.Message{Role: "assistant", MessageID: "a1", Text: "Fixed the test.", Complete: true}}),
+	}, OldestSeq: 1}}
+	c := fakeControlMethods(t, map[string]*fakeReply{
+		protocol.MethodRunGet:          {result: protocol.RunResult{Run: protocol.Run{ID: "r1", Mode: string(domain.LaunchTUI), Status: string(domain.RunNeedsAttention)}}},
+		protocol.MethodRunACPHistory:   history,
+		protocol.MethodTerminalHistory: {result: protocol.TerminalHistoryResult{Lines: []protocol.TerminalHistoryLine{{Text: "$ omp --resume"}}}},
+	})
+	var out bytes.Buffer
+	if err := printLogs(c, &out, "r1", 10, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := out.String(), "assistant: Fixed the test.\n[terminal output]\n$ omp --resume\n"; got != want {
+		t.Fatalf("logs = %q, want %q", got, want)
+	}
+	history.answer(&protocol.Error{Code: protocol.CodeInvalidParams, Message: "session r1 does not run its agent over ACP"})
+	out.Reset()
+	if err := printLogs(c, &out, "r1", 10, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); got != "$ omp --resume\n" {
+		t.Fatalf("logs of a terminal session that recorded nothing over ACP = %q", got)
+	}
+}
+
 func TestLogsKeepsAReusedToolIDPerTurn(t *testing.T) {
 	tool := func(turn int64, status string) acphost.Item {
 		return acphost.Item{Turn: turn, Kind: acphost.KindToolCall, ToolCall: &acphost.ToolCall{ID: "c1", Title: "ls", Status: status}}

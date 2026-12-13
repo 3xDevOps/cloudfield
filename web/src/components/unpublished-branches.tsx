@@ -128,7 +128,6 @@ function Refusals({ run, refusals, className }: { run: RunRecord; refusals: Publ
         )
         return <UnpublishedBranch key={refusal.branch} refusal={refusal} noBoot={noBoot} actions={actions || undefined} />
       })}
-      {resume.dialog}
     </div>
   )
 }

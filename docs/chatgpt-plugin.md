@@ -133,7 +133,7 @@ can push branches and open pull requests.
 | `aether_decide_approval` | no | yes | yes | An allowed action, such as a push, cannot be taken back; with `always`, later requests of that session are allowed without asking |
 | `aether_read_request` | yes | no | no | Reads a pending permission request's text |
 | `aether_stop_session` | no | yes | no | Kills a session, or with an outcome closes it; either commits its work to its branch and removes its sandbox, which cannot be undone |
-| `aether_session_lifecycle` | no | no | yes | Every action has an inverse; a relaunched agent goes on working in a new sandbox |
+| `aether_session_lifecycle` | no | no | yes | Every action has an inverse; `relaunch` resumes an ended session, whose agent goes on working in a new sandbox |
 | `aether_switch_session_mode` | no | yes | yes | Discards the turn in progress; the switched agent goes on working |
 | `aether_handoff_session` | no | yes | no | Only the teammate can hand the session back |
 | `aether_pr_create` | no | no | yes | Opens a pull request on GitHub; it can be closed |

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -19,19 +20,19 @@ var actSummaries = map[string]summarizer{
 	protocol.MethodRunResume:   resumeEnded,
 	protocol.MethodRunClose:    (*Server).summarizeClose,
 	protocol.MethodRunDiscard:  (*Server).summarizeDiscard,
-	protocol.MethodRunModeSwitch: runSummary(func(p protocol.RunModeSwitchParams) string {
+	protocol.MethodRunModeSwitch: runSummary(func(p protocol.RunModeSwitchParams, _ protocol.Run) string {
 		if p.Mode == "acp" {
 			return "Switch %s to Enhanced mode"
 		}
 		return "Switch %s to Standard mode"
 	}),
-	protocol.MethodRunProtect: runSummary(func(p protocol.RunProtectParams) string {
+	protocol.MethodRunProtect: runSummary(func(p protocol.RunProtectParams, _ protocol.Run) string {
 		if p.Protected {
 			return "Protect %s from cleanup"
 		}
 		return "Stop protecting %s from cleanup"
 	}),
-	protocol.MethodRunArchive: runSummary(func(p protocol.RunArchiveParams) string {
+	protocol.MethodRunArchive: runSummary(func(p protocol.RunArchiveParams, _ protocol.Run) string {
 		if p.Archived {
 			return "Archive %s"
 		}
@@ -54,7 +55,7 @@ type runParams interface {
 
 // runSummary is the card of a method on one run: verb is what it does, with
 // %s where the run goes.
-func runSummary[P runParams](verb func(P) string) summarizer {
+func runSummary[P runParams](verb func(P, protocol.Run) string) summarizer {
 	return func(s *Server, ctx context.Context, req protocol.Request, c *protocol.AssistantConfirmation) *protocol.Error {
 		p, err := protocol.DecodeParams[P](req.Params)
 		if err != nil {
@@ -68,15 +69,18 @@ func runSummary[P runParams](verb func(P) string) summarizer {
 		if rpcErr != nil {
 			return rpcErr
 		}
-		c.Summary = fmt.Sprintf(verb(p), fmt.Sprintf("session %s (%q)", id.RunID, runLabel(run))) + ownedBy(c)
+		c.Summary = fmt.Sprintf(verb(p, run), fmt.Sprintf("session %s (%q)", id.RunID, runLabel(run))) + ownedBy(c)
 		return nil
 	}
 }
 
 // resumeEnded is the card of a run.resume that reopens an ended session,
 // and of run.relaunch, which is the same call.
-var resumeEnded = runSummary(func(p protocol.RunResumeParams) string {
+var resumeEnded = runSummary(func(p protocol.RunResumeParams, run protocol.Run) string {
 	verb := "Resume ended %s"
+	if run.Mode == string(domain.LaunchHeadless) {
+		verb += " as a Standard session"
+	}
 	if p.Detach {
 		verb += " on its own, reporting to no parent session"
 	}
@@ -86,7 +90,7 @@ var resumeEnded = runSummary(func(p protocol.RunResumeParams) string {
 	return verb
 })
 
-var closeVerb = runSummary(func(p protocol.RunCloseParams) string {
+var closeVerb = runSummary(func(p protocol.RunCloseParams, _ protocol.Run) string {
 	if p.Outcome == "merged" {
 		return "Close %s as merged"
 	}

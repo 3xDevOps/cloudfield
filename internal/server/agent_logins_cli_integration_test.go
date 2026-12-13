@@ -606,7 +606,7 @@ func TestIntegrationSessionOnANamedLogin(t *testing.T) {
 	if row, ok := listedRow[onSecond]; !ok || !strings.Contains(row, " Ada, login second ") {
 		t.Errorf("the session on login second lists %q (listed: %v); want its account and login", row, ok)
 	}
-	if row, ok := listedRow[onDefault]; !ok || len(strings.Fields(row)) < 5 || strings.Fields(row)[4] != "Ada" || strings.Contains(row, "Ada, login") {
+	if row, ok := listedRow[onDefault]; !ok || len(strings.Fields(row)) < 6 || strings.Fields(row)[5] != "Ada" || strings.Contains(row, "Ada, login") {
 		t.Errorf("the session on the default login lists %q (listed: %v); want its account as before", row, ok)
 	}
 

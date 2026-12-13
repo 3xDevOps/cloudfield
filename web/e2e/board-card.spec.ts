@@ -1,6 +1,8 @@
 // Only a real browser shows the hover-revealed action above the card's
-// stretched open target, and a real server takes the reply it sends.
+// stretched open target, and a real server takes the reply it sends. A
+// finished card's Resume shows without hover.
 
+import { plantEnded } from './ended-session'
 import { expect, test } from './fixtures'
 import { runCoordCLI } from './harness/coord'
 import { dockerReachable } from './harness/server'
@@ -20,9 +22,8 @@ sleep 2
 /opt/aether/aether-server report pi --json '{"state":"waiting","reason":"agent idle"}'
 sleep 600`
 
-test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
-
 test('an idle agent stays in Working until it asks, then takes a reply from its Needs you card', async ({ page, aether }) => {
+  test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
   await seedWorkspace(alice, aether.server, repo)
@@ -68,4 +69,15 @@ test('an idle agent stays in Working until it asks, then takes a reply from its 
   await card.getByRole('button', { name: task, exact: true }).focus()
   await page.keyboard.press('o')
   await expect(page.getByRole('heading', { name: task, exact: true })).toBeVisible()
+})
+
+test('a finished card shows Resume without hover, and its press asks the server to resume the session', async ({ page, aether }) => {
+  const { url, planted } = await plantEnded(page, aether, true, { status: 'merged', reason: 'closed', finish_unopened: false })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto(url)
+  const card = page.getByRole('region', { name: 'Finished' }).getByRole('article').filter({ hasText: 'Add retry to the nightly export job' })
+  const resume = card.getByRole('button', { name: 'Resume', exact: true })
+  await expect(resume).toBeInViewport()
+  await resume.click()
+  await expect.poll(() => planted.resumes).toBe(1)
 })

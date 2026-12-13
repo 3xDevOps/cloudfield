@@ -100,6 +100,27 @@ describe('Needs you cards', () => {
     expect(useStore.getState().route).toMatchObject({ name: 'run', params: { runId: 'run_e' } })
   })
 
+  it('puts Resume in place of Open on an ended session, and on a finished row, where the server reopens them', async () => {
+    const resume = vi.spyOn(api, 'runResume').mockResolvedValue({})
+    onTestFinished(() => resume.mockRestore())
+    const cards = await showNeedsYou([
+      { ...base, kind: 'ended', run_id: 'run_e', title: 'ended by a restart', reason: 'Ended by a server restart before it finished · open it to see where it stopped' },
+      { ...base, kind: 'ready', run_id: 'run_r', title: 'reported success', reason: 'Agent reported success' },
+    ])
+    act(() => {
+      useStore.setState((s) => ({ info: { ...s.info!, features: ['sandbox'] } }))
+      useStore.getState().upsertRun(run({ id: 'run_e', task: 'ended by a restart', status: 'interrupted', finished_at: '2026-08-14T10:20:00Z', sandbox: { state: 'none' } }))
+      useStore.getState().upsertRun(run({ id: 'run_r', task: 'reported success', status: 'completed', finished_at: '2026-08-14T10:20:00Z', sandbox: { state: 'none' } }))
+    })
+    const card = within(cards.getByLabelText('ended by a restart'))
+
+    fireEvent.click(await card.findByRole('button', { name: 'Resume' }))
+    expect(card.queryByRole('button', { name: 'Open' })).toBeNull()
+    expect(resume).toHaveBeenCalledWith('run_e')
+    fireEvent.click(within(screen.getByRole('region', { name: /^Finished: review the result/ })).getByRole('button', { name: 'Resume' }))
+    expect(resume).toHaveBeenCalledWith('run_r')
+  })
+
   it('opens a Standard request on Terminal and keeps the chosen tab', async () => {
     const cards = await showNeedsYou([{
       ...base, kind: 'question', run_id: 'run_q', title: 'pick a port', reason: 'Question: answer in the terminal',
