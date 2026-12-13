@@ -57,6 +57,7 @@ and servers at its first pair, `https://auth.onaether.dev` and
 
 On v0.10.0, `sudo cloudfield-server setup` offers the project edge. If you
 use Tailscale sign-in, answer yes to **Turn on the edge too** to use both.
+Choose whether each new device needs approval when setup asks.
 If setup already enabled the edge, skip to [Checking the connection](#checking-the-connection).
 
 On a server with the edge off, run these commands on the host to enable
@@ -73,7 +74,8 @@ Check for a connected server before [signing in](#signing-in-and-linking).
 sudo cloudfield-server edge status
 ```
 
-On v0.10.0, new devices need approval by default. Keep the server console
+When you enable the edge through the config file on v0.10.0, the default
+policy requires device approval. Keep the server console
 available if you decide to disable the relay. To turn it off, run
 `sudo cloudfield-server config set edge-url ""`, then
 `sudo systemctl restart aether-server`.
@@ -119,7 +121,7 @@ To move to another edge:
    Replace `<edge-host>` with the new relay host.
 3. Run `sudo cloudfield-server edge trust`. Answer yes only if the key
    matches the one the new operator publishes.
-4. Run `sudo systemctl restart cloudfield-server`. A super admin can then
+4. Run `sudo systemctl restart aether-server`. A super admin can then
    run `cloudfield edge connect` from a linked computer. From the server,
    use `sudo cloudfield-server edge claim-code --admin <member id>` with
    that admin's member ID.
@@ -770,8 +772,9 @@ the edge then refuses the server as above.
 
 ### Signing in and linking
 
-On your computer, run the first command and finish signing in with GitHub
-in the browser. Then list the servers you can reach.
+On your computer, run the command below. Open the address it prints,
+sign in with GitHub and enter the code. After sign-in, the second
+command lists the servers you can reach.
 
 ```sh
 cloudfield login && cloudfield servers
