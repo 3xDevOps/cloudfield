@@ -221,7 +221,7 @@ To repeat a job that failed:
 | `integration (server-rest, browser)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 INTEGRATION_SKIP_PATTERN='^TestIntegration(Chaos\|Coordination\|EndToEnd\|MultiMember\|ServerUpdate\|MailRead\|RepeatReports\|Restart)'` with the [browser image](#the-browser-companion) variables, after `make browser-smoke`, then the browser runtime tests, then `INTEGRATION_PKGS=./internal/gitengine INTEGRATION_SHARDS=4` |
 | `integration (server-restart, server-flows)` | `make test-integration-apart INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegration(MailRead\|RepeatReports\|Restart\|EndToEnd\|MultiMember)'`, which runs each test in a process of its own, one per CPU and at most six at once (`make test-integration` with the same variables runs them one after another), then `make test-integration INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegrationServerUpdate'` |
 | `integration (scheduler, other packages)` | `INTEGRATION_SKIP="./internal/gitengine ./internal/harness ./internal/server" INTEGRATION_SKIP_PATTERN='^TestDockerBrowser'`, which runs the watchdog test alone after the rest |
-| `integration (server-chaos, agents, smoke)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 INTEGRATION_RUN='^TestIntegration(Chaos\|Coordination)'`, then `AETHER_ACP_IMAGE=aether-standard:local INTEGRATION_PKGS=./internal/scheduler INTEGRATION_RUN='^TestIntegrationAssistantIssuerMatchesTheBundledCLIs$'`, the [smoke tests](#real-agent-smoke-tests) and [`make test-agents INTEGRATION_SHARDS=3`](#real-agents-against-a-mock-model) |
+| `integration (server-chaos, agents, smoke)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 INTEGRATION_RUN='^TestIntegration(Chaos\|Coordination)'`, then `AETHER_ACP_IMAGE=aether-standard:local INTEGRATION_PKGS=./internal/scheduler INTEGRATION_RUN='^TestIntegrationAssistantIssuerMatchesTheBundledCLIs$'`, the [smoke tests](#real-agent-smoke-tests) (with the smoke image only in a run of the full suite) and [`make test-agents INTEGRATION_SHARDS=3`](#real-agents-against-a-mock-model) |
 
 The merge queue and `main` run the Docker suites on amd64, and a push to
 `main` also runs the `arm64` job: the standard-image and browser-image builds, the smoke tests,
@@ -644,10 +644,13 @@ catches it.
 
 `TestSmokeHeadlessNoLogin` runs in CI. It launches each headless template
 with no credentials and passes when the session fails for want of a login, never
-for an unparseable command line. CI's `integration (server-chaos, agents, smoke)`
-job builds the standard image, adds the agent CLIs at their current versions with
-`images/smoke/Dockerfile`,
-and sessions:
+for an unparseable command line. In a run of the full suite (the nightly run,
+a push to `main` that runs every job, a push to a `release/X.Y` branch), CI's
+`integration (server-chaos, agents, smoke)` job builds the standard image, adds
+the agent CLIs at their current versions with `images/smoke/Dockerfile`, and
+runs it; `arm64` does the same on every push to `main`. The merge queue skips
+it: it tests the vendors' newest releases, not the change, so a broken vendor
+release does not fail every entry in the queue. To run it:
 
 ```sh
 docker build -f images/standard/Dockerfile -t aether-standard:local .
