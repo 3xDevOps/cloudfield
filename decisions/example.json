@@ -1,0 +1,97 @@
+{
+  "id": "weekly-activity",
+  "title": "Build weekly insights",
+  "question": "How should Insights show session activity?",
+  "options": [
+    {
+      "id": "a",
+      "label": "Daily bars",
+      "description": "Total sessions for each day",
+      "desktop": "decisions/example/a-desktop.png",
+      "phone": "decisions/example/a-phone.png",
+      "images": [
+        {
+          "viewport": "desktop",
+          "path": "decisions/example/a-desktop.png",
+          "revision": "7bd31ae",
+          "caption": "Total sessions for each day",
+          "alt": "Three summary figures. Seven bars peak at 35 sessions on Wednesday and fall to six each on Saturday and Sunday."
+        },
+        {
+          "viewport": "phone",
+          "path": "decisions/example/a-phone.png",
+          "revision": "7bd31ae",
+          "caption": "Total sessions for each day",
+          "alt": "Two summary figures. Seven bars peak at 35 sessions on Wednesday and fall to six each on Saturday and Sunday."
+        }
+      ]
+    },
+    {
+      "id": "b",
+      "label": "Hourly map",
+      "description": "Starts by day and hour",
+      "desktop": "decisions/example/b-desktop.png",
+      "phone": "decisions/example/b-phone.png",
+      "images": [
+        {
+          "viewport": "desktop",
+          "path": "decisions/example/b-desktop.png",
+          "revision": "7bd31ae",
+          "caption": "Starts by day and hour",
+          "alt": "Three summary figures. Each row is a day. The brightest squares cluster between 08:00 and 18:00 on weekdays."
+        },
+        {
+          "viewport": "phone",
+          "path": "decisions/example/b-phone.png",
+          "revision": "7bd31ae",
+          "caption": "Starts by day and hour",
+          "alt": "Two summary figures. Each row is a day. The brightest squares cluster between 08:00 and 18:00 on weekdays."
+        }
+      ]
+    },
+    {
+      "id": "c",
+      "label": "Trend line",
+      "description": "Change from day to day",
+      "desktop": "decisions/example/c-desktop.png",
+      "phone": "decisions/example/c-phone.png",
+      "images": [
+        {
+          "viewport": "desktop",
+          "path": "decisions/example/c-desktop.png",
+          "revision": "7bd31ae",
+          "caption": "Change from day to day",
+          "alt": "Three summary figures. Starts climb through Wednesday, drop Thursday and rebound Friday before a quiet weekend."
+        },
+        {
+          "viewport": "phone",
+          "path": "decisions/example/c-phone.png",
+          "revision": "7bd31ae",
+          "caption": "Change from day to day",
+          "alt": "Two summary figures. Starts climb through Wednesday, drop Thursday and rebound Friday before a quiet weekend."
+        }
+      ]
+    }
+  ],
+  "pick": "b",
+  "reason": "Peak hours are easy to spot.",
+  "default": "a",
+  "deadline": "16:00",
+  "preview": {
+    "option": "b",
+    "port": 5173,
+    "path": "/insights"
+  },
+  "other_decisions": [
+    {
+      "question": "Which day starts the week?",
+      "blocking": true,
+      "in_person": true
+    },
+    {
+      "question": "Include paused sessions?",
+      "blocking": false
+    }
+  ],
+  "demo": true
+}

@@ -1,0 +1,184 @@
+{
+  "id": "clo-177",
+  "title": "Needs you · Decisions with pictures",
+  "question": "Which design should we use in Needs you and the Assistant?",
+  "options": [
+    {
+      "id": "gallery",
+      "label": "Gallery",
+      "description": "See all three options at once. Choose by label, zoom a picture or compare the two sizes.",
+      "desktop": "decisions/gallery/live-desktop.png",
+      "phone": "decisions/gallery/live-phone.png",
+      "views": {
+        "group": {
+          "desktop": "decisions/gallery/group-desktop.png",
+          "phone": "decisions/gallery/group-phone.png"
+        },
+        "live": {
+          "desktop": "decisions/gallery/live-desktop.png",
+          "phone": "decisions/gallery/live-phone.png"
+        },
+        "assistant": {
+          "desktop": "decisions/gallery/assistant-desktop.png",
+          "phone": "decisions/gallery/assistant-phone.png"
+        },
+        "open": {
+          "desktop": "decisions/gallery/open-desktop.png",
+          "phone": "decisions/gallery/open-phone.png"
+        },
+        "phone": {
+          "desktop": "decisions/gallery/phone-desktop.png",
+          "phone": "decisions/gallery/phone-phone.png"
+        },
+        "compare": {
+          "desktop": "decisions/gallery/compare-desktop.png",
+          "phone": "decisions/gallery/compare-phone.png"
+        },
+        "zoom": {
+          "desktop": "decisions/gallery/zoom-desktop.png",
+          "phone": "decisions/gallery/zoom-phone.png"
+        },
+        "words": {
+          "desktop": "decisions/gallery/words-desktop.png",
+          "phone": "decisions/gallery/words-phone.png"
+        },
+        "confirmed": {
+          "desktop": "decisions/gallery/confirmed-desktop.png",
+          "phone": "decisions/gallery/confirmed-phone.png"
+        },
+        "browser": {
+          "desktop": "decisions/shared/browser-desktop.png",
+          "phone": "decisions/shared/browser-phone.png"
+        },
+        "annotate": {
+          "desktop": "decisions/shared/annotate-desktop.png",
+          "phone": "decisions/shared/annotate-phone.png"
+        },
+        "send": {
+          "desktop": "decisions/shared/send-desktop.png",
+          "phone": "decisions/shared/send-phone.png"
+        },
+        "back": {
+          "desktop": "decisions/gallery/back-desktop.png",
+          "phone": "decisions/gallery/back-phone.png"
+        },
+        "returned": {
+          "desktop": "decisions/shared/returned-desktop.png",
+          "phone": "decisions/shared/returned-phone.png"
+        },
+        "stale": {
+          "desktop": "decisions/gallery/stale-desktop.png",
+          "phone": "decisions/gallery/stale-phone.png"
+        },
+        "expired": {
+          "desktop": "decisions/gallery/expired-desktop.png",
+          "phone": "decisions/gallery/expired-phone.png"
+        },
+        "offline": {
+          "desktop": "decisions/gallery/offline-desktop.png",
+          "phone": "decisions/gallery/offline-phone.png"
+        }
+      }
+    },
+    {
+      "id": "focus",
+      "label": "Focus",
+      "description": "Start with the blocker. Switch between options in one large viewer to inspect details.",
+      "desktop": "decisions/focus/live-desktop.png",
+      "phone": "decisions/focus/live-phone.png",
+      "views": {
+        "group": {
+          "desktop": "decisions/focus/group-desktop.png",
+          "phone": "decisions/focus/group-phone.png"
+        },
+        "live": {
+          "desktop": "decisions/focus/live-desktop.png",
+          "phone": "decisions/focus/live-phone.png"
+        },
+        "assistant": {
+          "desktop": "decisions/focus/assistant-desktop.png",
+          "phone": "decisions/focus/assistant-phone.png"
+        },
+        "open": {
+          "desktop": "decisions/focus/open-desktop.png",
+          "phone": "decisions/focus/open-phone.png"
+        },
+        "phone": {
+          "desktop": "decisions/focus/phone-desktop.png",
+          "phone": "decisions/focus/phone-phone.png"
+        },
+        "compare": {
+          "desktop": "decisions/focus/compare-desktop.png",
+          "phone": "decisions/focus/compare-phone.png"
+        },
+        "zoom": {
+          "desktop": "decisions/focus/zoom-desktop.png",
+          "phone": "decisions/focus/zoom-phone.png"
+        },
+        "words": {
+          "desktop": "decisions/focus/words-desktop.png",
+          "phone": "decisions/focus/words-phone.png"
+        },
+        "confirmed": {
+          "desktop": "decisions/focus/confirmed-desktop.png",
+          "phone": "decisions/focus/confirmed-phone.png"
+        },
+        "browser": {
+          "desktop": "decisions/shared/browser-desktop.png",
+          "phone": "decisions/shared/browser-phone.png"
+        },
+        "annotate": {
+          "desktop": "decisions/shared/annotate-desktop.png",
+          "phone": "decisions/shared/annotate-phone.png"
+        },
+        "send": {
+          "desktop": "decisions/shared/send-desktop.png",
+          "phone": "decisions/shared/send-phone.png"
+        },
+        "back": {
+          "desktop": "decisions/focus/back-desktop.png",
+          "phone": "decisions/focus/back-phone.png"
+        },
+        "returned": {
+          "desktop": "decisions/shared/returned-desktop.png",
+          "phone": "decisions/shared/returned-phone.png"
+        },
+        "stale": {
+          "desktop": "decisions/focus/stale-desktop.png",
+          "phone": "decisions/focus/stale-phone.png"
+        },
+        "expired": {
+          "desktop": "decisions/focus/expired-desktop.png",
+          "phone": "decisions/focus/expired-phone.png"
+        },
+        "offline": {
+          "desktop": "decisions/focus/offline-desktop.png",
+          "phone": "decisions/focus/offline-phone.png"
+        }
+      }
+    }
+  ],
+  "pick": "gallery",
+  "reason": "All three choices stay visible on a phone, so you can compare them without remembering the last picture.",
+  "path_base": "repository root",
+  "view_labels": {
+    "group": "Three decisions",
+    "live": "Needs you with a live preview",
+    "assistant": "Assistant conversation",
+    "open": "Desktop pictures",
+    "phone": "Phone pictures",
+    "compare": "Desktop and phone together",
+    "zoom": "Zoom",
+    "words": "Answer in words",
+    "confirmed": "Confirmed choice",
+    "browser": "Session Browser",
+    "annotate": "Comment on the heading",
+    "send": "Send to agent",
+    "back": "Return to Needs you",
+    "returned": "Return to Assistant",
+    "stale": "Revision changed",
+    "expired": "Pictures expired",
+    "offline": "Preview stopped"
+  },
+  "example": "decisions/example.json"
+}
