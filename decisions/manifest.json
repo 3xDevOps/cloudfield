@@ -1,89 +1,12 @@
 {
   "id": "clo-177",
-  "title": "Needs you · Decisions with pictures",
+  "title": "Focus · Decisions in Cloudfield Assistant and Needs you",
   "question": "Which design should we use in Needs you and the Assistant?",
   "options": [
     {
-      "id": "gallery",
-      "label": "Gallery",
-      "description": "See all three options at once. Choose by label, zoom a picture or compare the two sizes.",
-      "desktop": "decisions/gallery/live-desktop.png",
-      "phone": "decisions/gallery/live-phone.png",
-      "views": {
-        "group": {
-          "desktop": "decisions/gallery/group-desktop.png",
-          "phone": "decisions/gallery/group-phone.png"
-        },
-        "live": {
-          "desktop": "decisions/gallery/live-desktop.png",
-          "phone": "decisions/gallery/live-phone.png"
-        },
-        "assistant": {
-          "desktop": "decisions/gallery/assistant-desktop.png",
-          "phone": "decisions/gallery/assistant-phone.png"
-        },
-        "open": {
-          "desktop": "decisions/gallery/open-desktop.png",
-          "phone": "decisions/gallery/open-phone.png"
-        },
-        "phone": {
-          "desktop": "decisions/gallery/phone-desktop.png",
-          "phone": "decisions/gallery/phone-phone.png"
-        },
-        "compare": {
-          "desktop": "decisions/gallery/compare-desktop.png",
-          "phone": "decisions/gallery/compare-phone.png"
-        },
-        "zoom": {
-          "desktop": "decisions/gallery/zoom-desktop.png",
-          "phone": "decisions/gallery/zoom-phone.png"
-        },
-        "words": {
-          "desktop": "decisions/gallery/words-desktop.png",
-          "phone": "decisions/gallery/words-phone.png"
-        },
-        "confirmed": {
-          "desktop": "decisions/gallery/confirmed-desktop.png",
-          "phone": "decisions/gallery/confirmed-phone.png"
-        },
-        "browser": {
-          "desktop": "decisions/shared/browser-desktop.png",
-          "phone": "decisions/shared/browser-phone.png"
-        },
-        "annotate": {
-          "desktop": "decisions/shared/annotate-desktop.png",
-          "phone": "decisions/shared/annotate-phone.png"
-        },
-        "send": {
-          "desktop": "decisions/shared/send-desktop.png",
-          "phone": "decisions/shared/send-phone.png"
-        },
-        "back": {
-          "desktop": "decisions/gallery/back-desktop.png",
-          "phone": "decisions/gallery/back-phone.png"
-        },
-        "returned": {
-          "desktop": "decisions/shared/returned-desktop.png",
-          "phone": "decisions/shared/returned-phone.png"
-        },
-        "stale": {
-          "desktop": "decisions/gallery/stale-desktop.png",
-          "phone": "decisions/gallery/stale-phone.png"
-        },
-        "expired": {
-          "desktop": "decisions/gallery/expired-desktop.png",
-          "phone": "decisions/gallery/expired-phone.png"
-        },
-        "offline": {
-          "desktop": "decisions/gallery/offline-desktop.png",
-          "phone": "decisions/gallery/offline-phone.png"
-        }
-      }
-    },
-    {
       "id": "focus",
       "label": "Focus",
-      "description": "Start with the blocker. Switch between options in one large viewer to inspect details.",
+      "description": "Show the blocker first. Inspect one option at a time and use Compare to see its desktop and phone pictures together.",
       "desktop": "decisions/focus/live-desktop.png",
       "phone": "decisions/focus/live-phone.png",
       "views": {
@@ -158,8 +81,8 @@
       }
     }
   ],
-  "pick": "gallery",
-  "reason": "All three choices stay visible on a phone, so you can compare them without remembering the last picture.",
+  "pick": "focus",
+  "reason": "Focus gives the selected picture room for detail while keeping the other choices and the blocker within reach.",
   "path_base": "repository root",
   "view_labels": {
     "group": "Three decisions",
@@ -180,5 +103,36 @@
     "expired": "Pictures expired",
     "offline": "Preview stopped"
   },
-  "example": "decisions/example.json"
+  "example": "decisions/example.json",
+  "selection": {
+    "status": "selected",
+    "option_id": "focus",
+    "original_label": "B",
+    "wording": "pending approval"
+  },
+  "hard_requirements": [
+    "Cloudfield Assistant is a first-class home. Present the complete Focus card in the conversation on arrival. People can review and answer there without opening Needs you.",
+    "Keep the existing board, sidebar and session list intact. Every decision and action must work from the board through Needs you with Assistant off or never opened, including Compare, Browser notes, receipts and fresh proof."
+  ],
+  "board_impact": [
+    {
+      "pr": 1,
+      "files": [],
+      "behavior": "Preserve one attention item per question and the existing board summary and routing."
+    },
+    {
+      "pr": 2,
+      "files": [
+        "web/src/routes/board/board.test.tsx"
+      ],
+      "behavior": "Test the existing Answer link to the exact question in Needs you. Group only inside Focus. No board production edits."
+    },
+    {
+      "pr": 3,
+      "files": [],
+      "behavior": "Open Browser from Focus and return to the originating card. Refresh through the existing question event."
+    }
+  ],
+  "plan": "decisions/plan.md",
+  "wording": "decisions/wording.md"
 }
