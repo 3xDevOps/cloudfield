@@ -550,6 +550,8 @@ export type Always = 'session' | 'member'
 export interface RunLaunchParams {
   /** A linear.app issue URL; the server links the run to it. */
   linear_issue_url?: string
+  /** The session's branch, used as given; absent lets the agent name it. */
+  branch?: string
   workspace_id: string
   task?: string
   harness: string

@@ -2,6 +2,7 @@ import { ChevronDown, ChevronUp, GitBranch } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { accessLabel, asFallback, type Readiness, ReadinessText } from '@/components/launch/account-picker'
@@ -200,6 +201,39 @@ export function ChildRunsSwitch({ value, onChange, enabled, settings, readError,
           <AgentsError settings={settings} />
         </>
       )}
+    </div>
+  )
+}
+
+/** The session's branch name, sent as typed; blank lets the agent name it. */
+export function BranchField({ value, onChange, base, extras, disabled }: {
+  value: string
+  onChange: (value: string) => void
+  /** The branch the session starts from, unknown without a workspace. */
+  base: string | undefined
+  /** Extra repositories are picked, which keep their automatic names. */
+  extras: boolean
+  disabled?: boolean
+}) {
+  return (
+    <div className="flex flex-col gap-1">
+      <Label htmlFor="launch-branch">New branch name</Label>
+      <Input
+        id="launch-branch"
+        aria-describedby="launch-branch-help"
+        className="font-code placeholder:font-sans"
+        placeholder="Leave blank to let the agent name it"
+        autoComplete="off"
+        autoCapitalize="off"
+        spellCheck={false}
+        value={value}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      <p id="launch-branch-help" className="text-ui-sm text-muted">
+        {base ? <>A new branch off <code className="font-code">{base}</code>, named exactly this.</> : 'A new branch, named exactly as typed.'}
+        {' The agent cannot rename it.'}{extras && ' Extra repos keep automatic names.'}
+      </p>
     </div>
   )
 }

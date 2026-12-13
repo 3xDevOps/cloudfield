@@ -38,6 +38,7 @@ func init() {
 			"cloudfield session set run-d6ay38tj8j --model opus --effort high\n" +
 			"cloudfield session \"fix the flaky login test\" --agent claude --permission-prompts allow\n" +
 			"cloudfield session set run-d6ay38tj8j --permission-prompts ask\n" +
+			"cloudfield session \"fix the login redirect\" --agent claude --branch fix/login-redirect\n" +
 			"cloudfield session conversation run-d6ay38tj8j retry",
 		flags: true,
 		run:   runRun,
@@ -73,6 +74,7 @@ func runRun(args []string) error {
 	idempotencyKey := fs.String("idempotency-key", "", "the key a failed or interrupted launch printed: the retry returns that launch's session instead of starting another (default: a new key)")
 	noWait := fs.Bool("no-wait", false, "fail at once when the server has no memory or disk for the session, instead of waiting until it has")
 	linearIssue := fs.String("linear-issue", "", "link the session to a Linear issue, https://linear.app/<workspace>/issue/<TEAM>-<number> (default: the first Linear issue link in the task)")
+	branch := fs.String("branch", "", "name of the session's branch, used exactly as typed: no prefix is added, and the agent cannot rename it (default: the agent names the branch)")
 	var repos stringList
 	fs.Var(&repos, "repo", "also check out this workspace ID or name at /repos/<name> with its own session branch (repeatable)")
 	params := kvFlag{}
@@ -113,9 +115,10 @@ func runRun(args []string) error {
 	if task == "" && fs.NArg() == 1 {
 		task = fs.Arg(0)
 	}
+	*branch = strings.TrimSpace(*branch)
 	if *template != "" {
-		if task != "" || fs.NArg() > 0 || *agent != "" || *model != "" || *effort != "" || *permission != "" || promptsGiven || *account != "" || *login != "" || *cachedBase != "" || *fallbackOrder != "" || *noFallback || len(repos) > 0 || *idempotencyKey != "" || *children != "" || *linearIssue != "" {
-			return fmt.Errorf("--template launches a saved definition: drop the task prompt, --agent, --model, --effort, --permission, --permission-prompts, --account, --login, --cached-base, --fallback, --no-fallback, --repo, --children, --linear-issue, and --idempotency-key")
+		if task != "" || fs.NArg() > 0 || *agent != "" || *model != "" || *effort != "" || *permission != "" || promptsGiven || *account != "" || *login != "" || *cachedBase != "" || *fallbackOrder != "" || *noFallback || len(repos) > 0 || *idempotencyKey != "" || *children != "" || *linearIssue != "" || *branch != "" {
+			return fmt.Errorf("--template launches a saved definition: drop the task prompt, --agent, --model, --effort, --permission, --permission-prompts, --account, --login, --cached-base, --fallback, --no-fallback, --repo, --children, --linear-issue, --branch, and --idempotency-key")
 		}
 		return launchTemplate(*workspace, *template, params)
 	}
@@ -137,7 +140,7 @@ func runRun(args []string) error {
 		return fmt.Errorf("invalid --children %q: want on or off", *children)
 	}
 	if *agent == "" || fs.NArg() > 1 || (task == "" && *mode == "headless") {
-		return errors.New(named("usage: cloudfield session [\"task\"|-] --agent <name> [--mode standard|enhanced|background] [--model <model>] [--effort <level>] [--permission root|default|isolated] [--permission-prompts ask|allow] [--workspace] [--account <member-id>] [--login <name>] [--fallback <member-id>,... | --no-fallback] [--cached-base <full-sha>] [--repo <workspace> ...] [--children on|off] [--linear-issue <url>] [--no-wait] [--idempotency-key <key>]\n   (a task is required with --mode background; - reads it from stdin)\n   or: cloudfield session --template <name> [--param k=v] [--workspace]\n   or: cloudfield session switch <session-id> --mode standard|enhanced\n   or: cloudfield session set <session-id> [--model <model>] [--effort <level>] [--permission-prompts allow|ask|follow]"))
+		return errors.New(named("usage: cloudfield session [\"task\"|-] --agent <name> [--mode standard|enhanced|background] [--model <model>] [--effort <level>] [--permission root|default|isolated] [--permission-prompts ask|allow] [--workspace] [--account <member-id>] [--login <name>] [--fallback <member-id>,... | --no-fallback] [--cached-base <full-sha>] [--repo <workspace> ...] [--children on|off] [--linear-issue <url>] [--branch <name>] [--no-wait] [--idempotency-key <key>]\n   (a task is required with --mode background; - reads it from stdin)\n   or: cloudfield session --template <name> [--param k=v] [--workspace]\n   or: cloudfield session switch <session-id> --mode standard|enhanced\n   or: cloudfield session set <session-id> [--model <model>] [--effort <level>] [--permission-prompts allow|ask|follow]"))
 	}
 	fromStdin := task == "-"
 	task, err = stdinText(task, "task", os.Stdin)
@@ -195,6 +198,7 @@ func runRun(args []string) error {
 		params.Permission = *permission
 		params.PermissionPrompts = *prompts
 		params.LinearIssueURL = *linearIssue
+		params.Branch = *branch
 		params.IdempotencyKey = cmp.Or(*idempotencyKey, cli.NewControlSessionID())
 		for _, repo := range repos {
 			id, err := workspaceIDIn(list.Workspaces, repo)
@@ -464,6 +468,9 @@ func launchCommand(params protocol.RunLaunchParams, fromStdin bool) string {
 	}
 	if params.LinearIssueURL != "" {
 		args = append(args, "--linear-issue", shellquote.Quote(params.LinearIssueURL))
+	}
+	if params.Branch != "" {
+		args = append(args, "--branch", shellquote.Quote(params.Branch))
 	}
 	if !params.Wait {
 		args = append(args, "--no-wait")

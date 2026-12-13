@@ -807,6 +807,29 @@ describe('new run', () => {
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ limits: { memory_bytes: 1.5 * 2 ** 30, pids: 256 } })))
   })
 
+  it('sends a typed branch name trimmed, none while blank, and shows the server refusing it', async () => {
+    await open()
+    const field = screen.getByLabelText('New branch name') as HTMLInputElement
+    expect(field.placeholder).toBe('Leave blank to let the agent name it')
+    expect(document.getElementById('launch-branch-help')?.textContent).toBe('A new branch off main, named exactly this. The agent cannot rename it.')
+    await userEvent.type(screen.getByLabelText('Task'), 'fix the login redirect')
+    await userEvent.type(field, '   ')
+    await userEvent.click(launchButton())
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(api.runLaunch).mock.calls[0]![0]).not.toHaveProperty('branch')
+    useStore.setState({ paletteDialog: 'launch' })
+    cleanup()
+    const refusal = 'invalid branch name "main": it is a protected branch name'
+    vi.mocked(api.runLaunch).mockRejectedValueOnce(new Error(refusal))
+    await open()
+    await userEvent.type(screen.getByLabelText('Task'), 'fix the login redirect')
+    await userEvent.type(screen.getByLabelText('New branch name'), ' main ')
+    await userEvent.click(launchButton())
+    await waitFor(() => expect(api.runLaunch).toHaveBeenLastCalledWith(expect.objectContaining({ branch: 'main' })))
+    expect((await screen.findByRole('alert')).textContent).toContain(refusal)
+    await waitFor(() => expect(useStore.getState().launchDraft?.branch).toBe(' main '))
+  })
+
   it('tells a member which typed limits are above the server limit, and still launches with them', async () => {
     useStore.setState({ capabilities: { gateway: 'remote', methods: ['*'], ws: [] }, info: { ...serverInfo, features: ['launch-limits'], member: { ...alice, role: 'collaborator' } } })
     await open()

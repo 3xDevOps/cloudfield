@@ -19,6 +19,8 @@ export interface LaunchDraft {
   model: string
   effort: string
   task: string
+  /** The branch name typed for the launch; absent for none. */
+  branch?: string
   /** The Linear issue the launch will link; absent for none. */
   linear?: LinearLink
   /** The login picked for the launch, with its name to show while the list is read; absent for Automatic. */
@@ -67,6 +69,7 @@ function validDraft(value: unknown, closed: boolean): value is LaunchDraft {
     !(draft.fallback.order === null || strings(draft.fallback.order)) || !strings(draft.fallback.excluded) ||
     !(draft.reopened === undefined || draft.reopened === true) ||
     !['root', 'default', 'isolated'].includes(draft.permission) || !['', 'on', 'off'].includes(draft.childRuns) ||
+    !(draft.branch === undefined || typeof draft.branch === 'string') ||
     !(draft.linear === undefined || (typeof draft.linear?.identifier === 'string' && typeof draft.linear.url === 'string')) ||
     !(draft.login === undefined || (typeof draft.login?.id === 'string' && typeof draft.login.name === 'string')) ||
     !(draft.followUp === undefined || (typeof draft.followUp?.question === 'string' && typeof draft.followUp.workspace === 'string')) ||

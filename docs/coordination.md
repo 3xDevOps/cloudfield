@@ -1292,6 +1292,19 @@ The name is final at the first of these; a later call is refused with
   **Push only**;
 - the session ended, also when it is resumed or reopened after.
 
+A person can name the branch at launch instead: `cfd session --branch
+<name>`, **New branch name** in the dashboard's launch panel, or `branch` on
+`run.launch`. The session is created on exactly that name, with the space
+around it trimmed and its case kept; no prefix is added, and the name is
+final at once. A name that is not a valid branch name, is `main`, `master`,
+`HEAD` or the base branch, or that an existing branch holds or nests with
+(`x` beside `x/y`) refuses the launch with `-32602` and the reason, such as
+`invalid branch name "main": it is a protected branch name`, and nothing
+starts. So does a name holding any of ``$ ` ; | & < > ( ) ' " ! # { }``.
+Extra repositories keep automatic names. Left blank, the agent names
+the branch as above. The full rules are under `run.launch` in
+[local-gateway.md](local-gateway.md).
+
 A mode-switched session keeps a final name; a non-final one becomes final
 at the next turn end the server observes, and a mode switch is no turn end.
 Commits and publication to the workspace's repository do not make a name
