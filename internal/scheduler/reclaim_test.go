@@ -12,6 +12,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -188,6 +189,28 @@ func TestTheHostSweepDropsSavedMemoryBeforeItMarksSandboxesDue(t *testing.T) {
 	if due := releasesDue(e.sched); sr.isSaved(newerCID) || !maps.Equal(due, map[domain.RunID]bool{older: true}) {
 		t.Fatalf("with every saved memory not enough: newer saved %t, due %v; want its memory dropped, then the session asleep longest due",
 			sr.isSaved(newerCID), due)
+	}
+}
+
+// Below the reclaim line the host sweep frees caches nobody holds before any
+// saved memory, and keeps the memory once that is enough.
+func TestTheHostSweepFreesCachesBeforeSavedMemory(t *testing.T) {
+	t.Parallel()
+	e, _, sr := newSaveEnv(t, false)
+	run := e.asleepACP(t)
+	cid := e.cid(t, run)
+	cache := writeCacheFixture(t, e, e.member.ID, memberhome.CachePoolTerminal, 4096)
+	e.sched.cfg.filesystemCapacity = func(string) (disk.Usage, error) {
+		free := uint64(80 << 30)
+		if _, err := os.Stat(cache); err == nil {
+			free = 512 << 20
+		}
+		return disk.Usage{TotalBytes: 100 << 30, FreeBytes: free}, nil
+	}
+	e.sched.reclaimDisk(t.Context(), "")
+	requireCacheExists(t, cache, false)
+	if !sr.isSaved(cid) {
+		t.Fatal("the host sweep dropped saved memory when removing an unused cache was enough")
 	}
 }
 

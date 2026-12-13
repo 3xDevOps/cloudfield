@@ -524,9 +524,10 @@ release kept
 each saves its session's work before it removes the sandbox, and while free
 space stays below that line each starts the next as it finishes, one at a
 time. Once no such end can run, because none is left or each one left backs
-off after a refused boot or a failed sandbox removal, Cloudfield frees what
-open sessions and members would lose, in this order, until it is back
-above, and after them every cache, image and scratch directory nobody uses:
+off after a refused boot or a failed sandbox removal, Cloudfield removes
+every cache, image and scratch directory nobody uses, whatever its age or
+size. Still short, it frees what open sessions and members would lose, in
+this order, until it is back above:
 
 1. The saved memory of sleeping session VMs, the longest asleep first
    ([Sessions in VMs](#sessions-in-vms)). The timeline notes `Deleted this
@@ -547,8 +548,8 @@ above, and after them every cache, image and scratch directory nobody uses:
    `session-runtime` set back to `docker`. The server logs `vm runtime:
    removed a terminal container a VM replaced` for each. The image a
    container was created from, unless it is still the member's saved or
-   previous image, goes in the next image cleanup: the one that ends this
-   pass if space is still short, otherwise the hourly one.
+   previous image, goes in an image cleanup that runs once these are
+   removed, if space is still short, otherwise in the hourly one.
 
 Still short after all of that, the pass marks one sleeping sandbox due for
 release, whatever its clock: the largest on disk first, or for containers,
@@ -565,8 +566,9 @@ A save of a session VM's memory may take free space below the growth line,
 and it starts this cleanup like any other fall below the growth line plus
 4 GiB. So after the memory guard or idle sleeps have saved VMs into the save
 band, the next pass deletes the saved memory of the sessions asleep longest
-(step 1) until that line is free again, once the spares, the prepared disks
-and the sandboxes of ends that can run are gone. The band comes back that way, and not
+(step 1) until that line is free again, once the spares, the prepared disks,
+the sandboxes of ends that can run and the unused caches, images and scratch
+are gone. The band comes back that way, and not
 as sleeping sessions wake: a woken VM keeps its memory file, which no
 cleanup frees, until its session sleeps again, stops or starts from its
 disks. While free space is below the growth line, the disk guard described
