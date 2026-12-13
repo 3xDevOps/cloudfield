@@ -17,13 +17,15 @@ nightly** notes cover the newer setup for people iterating on Cloudfield
   to push a branch and open a pull request. Use a ChatGPT account with
   Codex access and device code login enabled. [Agents](harnesses.md) covers other CLIs.
 
-If someone invited you, install only the client in step 1,
-[join the server](teams.md#join-the-server) and continue at step 5 in a
-workspace you can use. To have a coding agent drive setup, give it
-[the setup prompt](agents.md#the-prompt). See the [glossary](README.md#concepts)
-for Cloudfield terms.
+If you have an invitation, install only the client in step 1. Run
+`cloudfield login` on your computer, then open the private invitation
+link your admin sent you. On v0.10.0 the server ID alone cannot admit
+a new member. Wait for device approval if requested. Check
+`cloudfield workspace list` and continue at step 5.
 
-When a step offers both the dashboard and CLI, choose one.
+For help from a coding agent, install the client first and give it the
+prompt from `cloudfield help agents`. This reads the installed guide.
+See the [glossary](README.md#concepts) for Cloudfield terms.
 
 ## 1. Install
 
@@ -50,7 +52,9 @@ powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/3xD
 Check `cloudfield version` on your computer and `cloudfield-server version`
 on the server after setup. Open a new terminal if the installer changed
 your PATH. You may see `aether` and `aether-server` in the output. These
-[older names](install.md#old-names) run the same programs.
+[older names](install.md#old-names) run the same programs. Where later
+examples use `cfd` and `cfd-server`, type `cloudfield` and
+`cloudfield-server`. The short names may be missing on macOS.
 
 [install.md](install.md) covers every platform, `--role none` (binaries only),
 upgrades and removal.
@@ -229,8 +233,9 @@ Choose one setup method.
 
 **CLI alternative.** Run each command on your computer. On v0.10.0 the
 first two commands attach to your environment's main terminal. Make sure
-it is at a shell prompt before each command. After the command finishes,
-type `exit` at the remote prompt to return to your computer.
+it is at a shell prompt before each command. Before you type `exit` to
+return to your computer, save and finish work in other environment
+tabs. Exiting the main shell stops them all.
 
 1. Run `cloudfield agent add codex --enhanced`. Wait for installation to finish.
 2. Run `cloudfield agent login codex`. Complete the browser step above.
@@ -257,11 +262,12 @@ commands, what is left out and the errors.
 
 ### Connect GitHub for publishing
 
-Sessions push and open pull requests with the GitHub login in your home. If you
-connected GitHub in step 4, skip this. Otherwise click **Connect GitHub** under
-**Agents → GitHub**, or run `cloudfield github connect` on your computer. It prints
-a code, waits while you approve it at github.com/login/device, then finishes
-the setup ([environment-home.md](environment-home.md#from-the-cli)).
+Skip this if you connected GitHub in step 4. Otherwise open **Agents →
+GitHub → Connect GitHub**. As a collaborator, run the login command the
+dialog shows in the environment terminal. Complete the browser step and
+click **I've logged in**. An admin can also run `cloudfield github connect`
+on their computer and approve the code at github.com/login/device.
+[Check your connection](environment-home.md#from-the-cli) before publishing.
 
 ## 6. Launch a session
 
@@ -290,9 +296,9 @@ let an agent hand parts of a task to other agents, see [subsessions](teams.md#su
 A launch can [wait for room](agents.md#6-launch-the-first-session).
 Ctrl-C while waiting cancels the launch.
 
-Every launch carries an idempotency key. If the call fails or you press
-Ctrl-C, the CLI prints the exact retry with `--idempotency-key`; running it
-returns the same session instead of starting another.
+If a launch is interrupted or the reply gets lost, look for a retry
+command with `--idempotency-key`. Use that exact command. It returns
+the session if it already started or starts it once otherwise.
 
 Find the session under **Working** on the **Board** (**Home** on a
 developer nightly) or in `cloudfield sessions`. Use its actual ID in place
@@ -403,7 +409,10 @@ When you are done, close the session: **Close session…** in its **More** menu,
 `cfd close <session-id> --outcome merged` (or `abandoned`). Both first list
 what the close affects, such as an open pull request or a session waiting on
 this one, and ask ([failure-handling.md](failure-handling.md#before-a-close)).
-Closing commits the
+On v0.10.0, save ignored files first. You can use **Relaunch** or
+`cloudfield reopen <session-id>` before the displayed deadline.
+
+**Developer nightly.** Closing commits the
 agent's latest work to the session's branch, then removes the sandbox, with
 the files git ignores. **Resume** on the session's page or on its row in
 any list, **Resume and send** with a message in its box, or
