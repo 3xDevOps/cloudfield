@@ -891,8 +891,8 @@ base, or that an existing branch holds or nests with (`x` beside `x/y`) is
 `-32602`, such as
 `invalid branch name "fix/login": a branch of that name already exists`, and
 the launch starts nothing. A name holding any of
-``$ ` ; | & < > ( ) ' " ! # { }`` is refused the same way, and the error
-names the first one. Empty or blank lets the server name the branch.
+``$ ` ; | & < > ( ) ' " ! # { }`` is refused the same way. Empty or blank
+lets the server name the branch.
 
 Session snapshots, including mutation results, also expose
 `container_retained_until` (RFC 3339), `cleanup_pending`, and `cleanup_error`
