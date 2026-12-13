@@ -1,12 +1,15 @@
 # Install, upgrade and remove Cloudfield
 
-Cloudfield's commands and variables have new names, and the old ones keep
-working ([Old names](#old-names)).
+For your first session follow the [quickstart](quickstart.md). For a new
+installation, check the [server prerequisites](#server-prerequisites), then
+use the [Linux or macOS installer](#the-install-script) or
+[Windows installer](#windows-install-script). Already installed Cloudfield?
+Jump to [upgrading](#upgrading) or [uninstalling](#uninstalling).
 
-This guide installs, upgrades and removes Cloudfield on every platform. For the
-shortest path to a first session, follow [quickstart.md](quickstart.md), then come
-back here for other platforms, options and errors. Cloudfield's terms are
-defined in the [glossary](README.md#concepts).
+Check `cloudfield version` on your computer and `cloudfield-server version`
+on the server. The quickstart follows v0.10.0. For fast iteration while
+developing Cloudfield, [nightly builds](#release-channel) track changes
+on `main` and can change how setup works.
 
 ## What gets installed where
 
@@ -20,12 +23,12 @@ Android app all connect to that server.
 | --- | --- | --- | --- |
 | `cloudfield-server` | Linux, x64 and arm64 | The server. Needs Docker. | [The install script](#the-install-script), answering `server` |
 | `cloudfield` | Linux, macOS and Windows, x64 and arm64 | The CLI. `cfd gui` also serves the dashboard on your machine. | [The install script](#the-install-script) or the [Windows install script](#windows-install-script) |
-| Desktop app | Linux, macOS, Windows | A window around the dashboard. Needs the CLI. | [`cfd gui build`](#desktop-app) |
-| Android app | Android | The dashboard on a phone. | [`cloudfield-android.apk`](#android-app) |
+| Desktop app | Linux, macOS, Windows | A window around the dashboard. Needs the CLI. | [`cloudfield gui build`](#desktop-app) |
+| Android app | Android | The dashboard on a phone. | [Download the APK for your release](#android-app) |
 
-The guides type the CLI as `cfd`. Where `cfd` is not found or is another
+Some guides use `cfd`. Where `cfd` is not found or is another
 program, type `cloudfield` or the name the installer printed
-([Old names](#old-names)). On the server they type `cfd-server`; where it
+([Old names](#old-names)). On the server, where `cfd-server`
 is not found or is another program, type `cloudfield-server`, the same
 command.
 
@@ -73,7 +76,9 @@ run: sudo ln -s aether /usr/local/bin/cloudfield && sudo ln -s aether /usr/local
 
 ## Server prerequisites
 
-- Linux; a headless server is fine. Windows and macOS run only clients.
+- Linux on amd64 or arm64 with systemd running and root access for setup.
+  A headless server is fine. Windows and macOS run only clients.
+- **Developer nightly.** Check `uname -r` for Linux 5.14 or newer.
   Naming which session holds a lock on a home file (`home.locks`,
   [local-gateway.md](local-gateway.md)) needs Linux 5.14 or newer, whose
   descriptor information (`/proc/<pid>/fdinfo`) carries the file's inode. On
@@ -413,20 +418,20 @@ nor a database. Its data directory holds only `ssh/` (its key) and `host/`
 
 ## The install script
 
-On Linux or macOS:
+On Linux or macOS, check that you have `curl` and either `sha256sum` or
+`shasum`. Run the installer in a terminal.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh
 ```
 
-The script needs `curl`, and `sha256sum` or `shasum`. It downloads the
-binaries for your OS and CPU, checks each one before replacing anything, then
-asks `What is this machine?`:
+The script asks `What is this machine?` before it downloads the binaries for
+your role, OS and CPU. It checks each download before replacing anything.
 
 | Answer | Installs | Into | Then runs |
 | --- | --- | --- | --- |
-| `server` | `cloudfield-server` and `cloudfield` | `/usr/local/bin`, using `sudo`; `~/.local/bin` on a machine without `sudo` | `sudo cfd-server setup` ([First boot](#first-boot)) |
-| `client` | `cloudfield` | `~/.local/bin` | `cfd gui build` ([Desktop app](#desktop-app)) |
+| `server` | `cloudfield-server` and `cloudfield` | `/usr/local/bin`, using `sudo`; `~/.local/bin` on a machine without `sudo` | `sudo cloudfield-server setup` ([First boot](#first-boot)) |
+| `client` | `cloudfield` | `~/.local/bin` | `cloudfield gui build` ([Desktop app](#desktop-app)) |
 | `none` | The same as `server` | `/usr/local/bin` | Nothing |
 
 macOS gets only `cloudfield`. Enter takes `server` on Linux without a desktop
@@ -626,37 +631,64 @@ CLI as `aether-linux-<arch>`, `aether-darwin-<arch>` and
 and `aether-android.aab`. `aether-edge` also ships as the image
 `ghcr.io/3xdevops/aether-edge:<tag>` ([edge.md](edge.md#in-a-container)).
 
-On Linux or macOS, download the binary and `checksums.txt`, check it, and put
-it on your `PATH`, then add the new names as symlinks beside it. Install a
-server binary as `/usr/local/bin/aether-server`, the path the systemd unit
-runs, and link `cloudfield-server` and `cfd-server` to it the same way.
+For a new Linux or macOS client, run `uname -m`. Download the file for
+your platform and `checksums.txt` from the same release into an empty
+directory. Open a shell there.
+
+| OS | `x86_64` | `aarch64` or `arm64` |
+| --- | --- | --- |
+| Linux | `aether-linux-amd64` | `aether-linux-arm64` |
+| macOS | `aether-darwin-amd64` | `aether-darwin-arm64` |
+
+This checks the file for the current machine and installs it only if
+the checksum matches. Use [upgrading](#upgrading) for an existing client.
 
 ```sh
-grep ' aether-linux-amd64$' checksums.txt | sha256sum -c -   # macOS: shasum -a 256 -c -
-mkdir -p ~/.local/bin && install -m 0755 aether-linux-amd64 ~/.local/bin/aether
-ln -s aether ~/.local/bin/cloudfield
-ln -s aether ~/.local/bin/cfd   # Linux only; skip if `cfd` is another program
+(
+  set -e
+  case "$(uname -m)" in
+    x86_64) arch=amd64 ;;
+    aarch64|arm64) arch=arm64 ;;
+    *) exit 1 ;;
+  esac
+  case "$(uname -s)" in
+    Linux) file=aether-linux-$arch
+      grep " $file$" checksums.txt | sha256sum -c - ;;
+    Darwin) file=aether-darwin-$arch
+      grep " $file$" checksums.txt | shasum -a 256 -c - ;;
+    *) exit 1 ;;
+  esac
+  mkdir -p ~/.local/bin
+  install -m 0755 "$file" ~/.local/bin/aether
+  ln -s aether ~/.local/bin/cloudfield
+)
 ```
 
-On macOS do not make `cfd` yourself: run `~/.local/bin/aether version
-</dev/null` once, and a release that knows `cfd` makes the link. An older
-release makes none; type `cloudfield` until its first update.
+Add `~/.local/bin` to your PATH and check `cloudfield version`. For a Linux
+server, verify `aether-server-linux-<arch>` against its own checksum before
+installing it as `/usr/local/bin/aether-server`. Link `cloudfield-server`
+to it in the same directory and continue to [first boot](#first-boot).
 
-On Windows, in PowerShell, from the directory you downloaded into:
+On Windows, use PowerShell in the download directory. On Arm, replace
+`aether-windows-amd64.exe` with `aether-windows-arm64.exe` in both steps.
 
 ```powershell
-# 1. Verify. Compare this against the matching line in checksums.txt.
 Get-FileHash -Algorithm SHA256 .\aether-windows-amd64.exe
-# 2. Put it somewhere on PATH under the name aether.exe.
+```
+
+Compare the hash with the line for your file in `checksums.txt`. Continue
+only if they match.
+
+```powershell
 $dir = "$env:LOCALAPPDATA\Programs\Aether"
 New-Item -ItemType Directory -Force -Path $dir
 Copy-Item -Force .\aether-windows-amd64.exe "$dir\aether.exe"
-# 3. Add that directory to your user PATH (once), then open a new terminal.
+# Add that directory to your user PATH once, then open a new terminal.
 [Environment]::SetEnvironmentVariable(
   "Path", "$([Environment]::GetEnvironmentVariable('Path','User'));$dir", "User")
 ```
 
-Use `aether-windows-arm64.exe` on an Arm device. `& "$dir\aether.exe" gui build`
+`& "$dir\aether.exe" gui build`
 then adds the desktop app; from a zip you downloaded, verify the zip the same
 way and add `--zip <zip>`, because `--zip` checks only its layout. To check the
 release signature too, see [Verify a release by hand](#verify-a-release-by-hand).
@@ -811,14 +843,24 @@ certificate SHA-256, as `apksigner verify --print-certs` prints it, is
 
 ## First boot
 
-`cfd-server setup` sets the server up as a systemd service. The install
+`cloudfield-server setup` sets the server up as a systemd service. The install
 script runs it when you answer `server`; to run it yourself:
 
 ```sh
-sudo cfd-server setup
+sudo cloudfield-server setup
 ```
 
-It asks these questions in order, and shows `/etc/aether/server.conf` for you
+**v0.10.0.** Follow [the relay setup questions](quickstart.md#2-start-the-server)
+to sign in through GitHub. If you choose Tailscale, setup asks about
+joining, SSH keys and the dashboard port when applicable. Choose yes at
+`Turn on the edge too` if you also want the relay. For unattended relay
+setup, supply both `--edge-url` and [your access choice](quickstart.md#set-up-over-ssh-for-agents-and-scripts)
+to `cloudfield-server install`. The service starts with the
+[systemd command](quickstart.md#2-start-the-server).
+
+**Developer nightly.** The rest of this section describes the newer setup
+and install commands. Setup asks these questions in order and shows
+`/etc/aether/server.conf` for you
 to confirm before the last one. Enter takes the default, or on a rerun the
 current value. Input that ends at a prompt, such as Ctrl-D, stops setup with
 nothing written.
@@ -830,6 +872,7 @@ nothing written.
 | `Data directory` | `/var/lib/aether` | Where the server keeps everything ([data directory](#what-lives-in-the-data-directory)). |
 | `Keep signing in members by their Tailscale login` | yes, or the config's `tailnet-sign-in` | Asked only when Tailscale runs on the host and some member joined by tailnet login before GitHub sign-in. A server where no member did, such as every new one, gets `tailnet-sign-in = false` with no question. Yes writes `tailnet-sign-in = true`: those members keep signing in by their login. No writes `false`: tailnet logins sign nobody in. Members signed in with GitHub on the tailnet connect directly either way ([networking.md](networking.md#tailscale)). |
 | `Dashboard HTTPS port (0 = off)` | 443 | Asked after a yes to the Tailscale login question ([networking.md](networking.md#the-dashboard)). |
+| `Write it` | yes | Write the config and service unit. |
 | `Let agents use Docker inside their sessions? This installs the Sysbox runtime (Ubuntu/Debian)` | yes | Skipped when Docker already has Sysbox or does not answer. |
 
 Setup turns the edge on without asking, since people sign in with GitHub
