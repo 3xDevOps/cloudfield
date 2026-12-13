@@ -231,7 +231,7 @@ func TestARefusedMoveTellsTheSessionOnceWithACommandThatWorks(t *testing.T) {
 	seedBareMain(t, e, "ws1")
 	ctx := t.Context()
 	base := runCheckoutGit(t, repo, "rev-parse", "refs/heads/main")
-	checkout, branch, err := e.CreateNamedRunCheckoutAt(ctx, "ws1", "run1", base, "main", "Team/O'Brien", "", false)
+	checkout, branch, err := e.CreateNamedRunCheckoutAt(ctx, "ws1", "run1", base, "main", "Team/Brién", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
