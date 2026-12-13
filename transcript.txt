@@ -1,0 +1,222 @@
+$ cloudfield status
+client      dev (0e7361754)
+config      /tmp/cfproof-run/alice/config/aether/config.json
+github      not signed in
+link        server te7m5n46ohg33zsqfrlhsqsbo5 at 127.0.0.1:43617, then through 127.0.0.1:9
+server      dev
+member      Alice Park (mem-s4nvnwjx1m), super_admin
+workspace   project (ws-w54xt05vdk)
+workspace   website (ws-qae5wdhc0d)
+repo        /tmp/cfproof-run/repos/project -> workspace project (ws-w54xt05vdk)
+repo        /tmp/cfproof-run/repos/website -> workspace website (ws-qae5wdhc0d)
+agent       antigravity: not installed
+agent       claude: installed, no login found
+agent       codex: not installed
+agent       copilot: not installed
+agent       cursor: not installed
+agent       gemini: not installed
+agent       omp: not installed
+agent       opencode: not installed
+agent       pi: not installed
+next        a human runs in a terminal: cloudfield agent login claude
+[exit 0]
+
+$ cloudfield sessions
+ID              STATUS            SANDBOX  AGENT   MODE      MEMBER      ACCOUNT     PARENT          MAIL  OVERLAP  TITLE                                  TASK
+run-twcmw64s57  Waiting           none     claude  enhanced  Alice Park  Alice Park                                 Paginate the audit log                 Paginate the audit log
+run-5zw4043q53  Waiting           none     claude  standard  Alice Park  Alice Park                                 Profile the report export              Profile the report export
+run-bmbpd2sde0  Waiting           none     claude  enhanced  Bob Tran    Bob Tran                                   Rate-limit the public API              Rate-limit the public API
+run-h5shyjeyxq  Needs you         none     claude  enhanced  Alice Park  Alice Park                                 Cache the dependency graph             Cache the dependency graph
+run-ecjpxx8wcq  Finished: review  none     claude  standard  Alice Park  Alice Park                                 Fix flaky login test                   Fix flaky login test
+run-248yws8gz4  Finished: review  none     claude  enhanced  Alice Park  Alice Park                                 Add CSV export to reports              Add CSV export to reports
+run-0xjr16fwt9  Waiting           asleep   claude  enhanced  Alice Park  Alice Park                                 Add rate limits to uploads             Add rate limits to uploads
+run-1dqx4kcxek  Waiting           asleep   claude  standard  Alice Park  Alice Park                                 Clean up feature flags                 Clean up feature flags
+run-4cp5pjc3f9  Merged            none     claude  enhanced  Bob Tran    Bob Tran                                   Fix the timezone bug in the scheduler  Fix the timezone bug in the scheduler
+run-m68aypbj5b  Completed         none     claude  enhanced  Carol Diaz  Carol Diaz                                 Document the deploy checklist          Document the deploy checklist
+run-d6gbwn9v1p  Completed         none     claude  enhanced  Alice Park  Alice Park  run-559fb9ah3p                 Move the tax tables                    Move the tax tables
+run-jaa2fnasxf  Closed            none     claude  standard  Alice Park  Alice Park  run-559fb9ah3p                 Port the payment form                  Port the payment form
+run-85sk4wm40q  Completed         none     claude  standard  Alice Park  Alice Park  run-559fb9ah3p                 Rewrite the cart reducer               Rewrite the cart reducer
+run-559fb9ah3p  Closed            none     claude  enhanced  Alice Park  Alice Park                                 Coordinate the checkout rewrite        Coordinate the checkout rewrite
+run-wfyg49bqsp  Completed         none     claude  enhanced  Bob Tran    Bob Tran                                   Redesign the pricing page              Redesign the pricing page
+run-n8g154v24j  Closed            none     claude  enhanced  Alice Park  Alice Park                                 Speed up the search index build        Speed up the search index build
+run-cdrqfhn8fb  Closed            none     claude  standard  Alice Park  Alice Park                                 Trim the image build context           Trim the image build context
+run-xr1raewc01  Failed            none     claude  standard  Alice Park  Alice Park                                 Upgrade the test runner                Upgrade the test runner
+run-cm9cqvc52h  Failed            none     claude  enhanced  Alice Park  Alice Park                                 Retry failed webhook deliveries        Retry failed webhook deliveries
+
+1 session is waiting for a member: cfd sessions --needs-you
+[exit 0]
+
+$ cloudfield sessions run-248yws8gz4
+run        run-248yws8gz4
+status     Finished: review
+sandbox    none; cfd resume run-248yws8gz4 starts a new one
+workspace  project (ws-w54xt05vdk)
+branch     cloudfield/run-seed-1
+state      completed
+agent      claude
+mode       enhanced
+run-248yws8gz4 ready: Finished: review the result
+  since 2026-12-13T16:38:15.828892888Z
+  cfd publish run-248yws8gz4
+  cfd close run-248yws8gz4 --outcome merged
+[exit 0]
+
+$ cloudfield sessions run-ecjpxx8wcq
+run        run-ecjpxx8wcq
+status     Finished: review
+sandbox    none; cfd resume run-ecjpxx8wcq starts a new one
+workspace  project (ws-w54xt05vdk)
+branch     cloudfield/run-seed-12
+state      completed
+agent      claude
+mode       standard
+run-ecjpxx8wcq ready: Finished: review the result
+  since 2026-12-13T16:38:15.828952977Z
+  cfd publish run-ecjpxx8wcq
+  cfd close run-ecjpxx8wcq --outcome merged
+[exit 0]
+
+$ cloudfield sessions run-twcmw64s57
+run        run-twcmw64s57
+status     Waiting
+reason     turn ended without a report
+sandbox    none since 2026-12-13T12:48:15.813454957Z; cfd resume run-twcmw64s57 starts a new one
+workspace  project (ws-w54xt05vdk)
+branch     cloudfield/run-seed-4
+state      needs-attention
+agent      claude
+mode       enhanced
+[exit 0]
+
+$ cloudfield sessions run-5zw4043q53
+run        run-5zw4043q53
+status     Waiting
+reason     turn ended without a report
+sandbox    none since 2026-12-13T14:48:15.813454957Z; cfd resume run-5zw4043q53 starts a new one
+workspace  project (ws-w54xt05vdk)
+branch     cloudfield/run-seed-15
+state      needs-attention
+agent      claude
+mode       standard
+[exit 0]
+
+$ cloudfield sessions run-0xjr16fwt9
+run        run-0xjr16fwt9
+status     Waiting
+reason     turn ended without a report
+asleep     since 2026-12-13T16:13:15.813454957Z; it is saved to disk with every process until a message, a typed terminal, cfd ssh or cfd resume wakes it
+workspace  project (ws-w54xt05vdk)
+branch     cloudfield/run-seed-5
+state      needs-attention
+agent      claude
+mode       enhanced
+[exit 0]
+
+$ cloudfield sessions run-h5shyjeyxq
+run        run-h5shyjeyxq
+status     Needs you
+reason     disk limit: 33.1 GB of 32.0 GB
+sandbox    none since 2026-12-13T14:38:15.813454957Z; cfd resume run-h5shyjeyxq starts a new one
+removed    at its disk limit: 33.1 GB of 32.0 GB
+workspace  project (ws-w54xt05vdk)
+branch     cloudfield/run-seed-6
+state      needs-attention
+agent      claude
+mode       enhanced
+run-h5shyjeyxq needs-input: Sandbox removed at its disk limit: 33.1 GB of 32.0 GB
+  since 2026-12-13T11:38:15.813454957Z
+  cfd resume run-h5shyjeyxq    # starts a new sandbox; a message does not
+[exit 0]
+
+$ cloudfield sessions --archived
+ID              STATUS     SANDBOX  AGENT   MODE      MEMBER      ACCOUNT     PARENT  MAIL  OVERLAP  TITLE                                TASK
+run-pms708qzfd  Completed  none     claude  standard  Alice Park  Alice Park                         Bump the Go toolchain                Bump the Go toolchain
+run-1hkspp8zaf  Completed  none     claude  enhanced  Alice Park  Alice Park                         Migrate the session store to SQLite  Migrate the session store to SQLite
+[exit 0]
+
+$ cloudfield sessions --needs-you
+ID              STATUS     SANDBOX  AGENT   MODE      MEMBER      ACCOUNT     PARENT  MAIL  OVERLAP  TITLE                       TASK
+run-h5shyjeyxq  Needs you  none     claude  enhanced  Alice Park  Alice Park                         Cache the dependency graph  Cache the dependency graph
+
+run-h5shyjeyxq needs-input: Sandbox removed at its disk limit: 33.1 GB of 32.0 GB
+  since 2026-12-13T11:38:15.813454957Z
+  cfd resume run-h5shyjeyxq    # starts a new sandbox; a message does not
+[exit 0]
+
+$ cloudfield discard --help
+usage: cfd discard <session-id> [--yes]
+
+delete the checkout Cloudfield keeps for a session's unpublished work, and that work; it lists what is lost and asks first
+
+flags:
+  -yes
+    	discard without asking; needed when stdin is not a terminal
+
+example:
+  cfd discard run-d6ay38tj8j
+
+Guide: docs/failure-handling.md#a-kept-checkout
+[exit 0]
+
+$ cloudfield resume --help
+usage: cfd resume <session-id> [--account <member-id>] [--login <name>] [--on-its-own]
+
+resume a session: un-pause or wake it, start a Standard session's agent that is not running, or reopen an ended session in a new sandbox on its branch
+
+flags:
+  -account string
+    	member ID whose shared agent account an ended session reopens on (default: the account the session records)
+  -login string
+    	the login an ended session reopens on, by name or id; cfd agent logins lists yours (default: the login the session records)
+  -on-its-own
+    	resume a subsession whose parent session has ended without that parent: it then reports to no parent
+
+example:
+  cfd resume run-d6ay38tj8j
+  cfd resume run-d6ay38tj8j --login work
+[exit 0]
+
+$ cloudfield free --help
+usage: cfd free <session-id>
+
+free an open session's sandbox now: its work is committed to its branch, then the sandbox is removed with the files git ignores; the session stays open, and a message or cfd resume starts a new sandbox
+
+example:
+  cfd free run-d6ay38tj8j
+
+Guide: docs/failure-handling.md#free-a-sandbox-now
+[exit 0]
+
+$ cloudfield resume run-cm9cqvc52h
+cfd: rpc error -32004: scheduler: host capacity unavailable: runtime filesystems and host memory: Docker capacity info unavailable: daemon connection failed: failed to connect to the docker API at [redacted] check if the path is correct and if the daemon is running: dial unix [redacted]: connect: no such file or directory.
+the server's operator can check Docker with: sudo systemctl status docker
+[exit 1]
+
+$ cloudfield resume run-cdrqfhn8fb
+cfd: rpc error -32004: scheduler: host capacity unavailable: runtime filesystems and host memory: Docker capacity info unavailable: daemon connection failed: failed to connect to the docker API at [redacted] check if the path is correct and if the daemon is running: dial unix [redacted]: connect: no such file or directory.
+the server's operator can check Docker with: sudo systemctl status docker
+[exit 1]
+
+$ cloudfield free run-twcmw64s57
+session run-twcmw64s57 needs-attention
+it has no sandbox; a message or cfd resume run-twcmw64s57 starts a new one
+[exit 0]
+
+$ cloudfield free run-0xjr16fwt9
+session run-0xjr16fwt9 freeing its sandbox: Removing the sandbox; the server finishes it, and cfd sessions run-0xjr16fwt9 shows the outcome
+[exit 0]
+
+$ cloudfield sessions run-0xjr16fwt9
+run             run-0xjr16fwt9
+status          Waiting
+reason          turn ended without a report
+sandbox         releasing: Removing the sandbox
+release failed  runtime: destroy container: failed to connect to the docker API at unix:///tmp/cfproof-run/docker.sock; check if the path is correct and if the daemon is running: dial unix /tmp/cfproof-run/docker.sock: connect: no such file or directory
+tries again     from 2026-12-13T16:42:00Z
+workspace       project (ws-w54xt05vdk)
+branch          cloudfield/run-seed-5
+state           needs-attention
+agent           claude
+mode            enhanced
+[exit 0]
+

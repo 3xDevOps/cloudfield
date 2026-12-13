@@ -1,0 +1,107 @@
+End-to-end specs of the sandbox lifecycle change, run on 2026-12-13 against a build of main at 0e7361754
+("feat(server): bound the disk one session can use"), built in /tmp/cfproof-build (server, CLI and dashboard).
+
+How they ran
+- Each spec starts its own throwaway aether-server and `cloudfield gui` gateway from that build (web/e2e/fixtures.ts);
+  that is how the suite works, so they did not share the server the pictures were taken on.
+- Command (from web/, AETHER_* and CLOUDFIELD_* unset, Chromium libraries from /tmp/chromium-libs):
+    node node_modules/@playwright/test/cli.js test --workers=2 --reporter=list <specs>
+  Projects: chromium (Desktop Chrome) for *.spec.ts, mobile (Pixel 7) for *.mobile.spec.ts.
+- This sandbox forbids the namespaces the server's git view needs. The first run failed every test at server start with
+  the server's own error:
+    cloudfield-server: gitengine: git view: start /usr/bin/git --version in a view: fork/exec /proc/self/exe:
+    operation not permitted: ; to run git without a view, set git-view false: cloudfield-server config set git-view false
+  For the runs below, dist/aether-server was wrapped for the duration of the runs so `serve` got --git-view=false
+  (the server's own documented switch); specs and harness were unchanged. The wrapper was removed afterwards.
+- No Docker here: specs that need a session sandbox skip themselves (test.skip(!dockerReachable(), ...)). They are
+  listed as SKIPPED, not passed.
+- These specs plant some run states in the browser by design (for example web/e2e/ended-session.ts); that is the
+  suite's own method, not something added for this run.
+
+Run A: the eight specs named in the brief (2 workers, 1.0 min)
+SKIPPED [chromium] › e2e/board-card.spec.ts:25:1 › an idle agent stays in Working until it asks, then takes a reply from its Needs you card
+SKIPPED [chromium] › e2e/ended-session.spec.ts:68:3 › a session closed from its header › shows its work being saved, then Resume beside the closed session, which starts a new sandbox with its steps, Close session after a failed start ends it as before, and Resume and send hands the agent a message
+SKIPPED [chromium] › e2e/sidebar-overflow.spec.ts:14:1 › a long session title does not let the session list scroll sideways
+SKIPPED [mobile] › e2e/ended-session.mobile.spec.ts:61:3 › a session closed from the phone header › shows its work being saved, then Resume in reach beside the closed session, and Retry after a failed start goes through its step to an answer
+PASS    [chromium] › e2e/board-card.spec.ts:74:1 › a finished card shows Resume without hover, and its press asks the server to resume the session (23.5s)
+PASS    [chromium] › e2e/disk-limit.spec.ts:21:1 › a session removed at its disk limit says so, waits in Needs you, and starts again only on Resume, at desktop and phone width (23.3s)
+PASS    [chromium] › e2e/disk-limit.spec.ts:65:1 › Details shows a sandbox's size against its limit, and Insights › Storage lists sessions by size at desktop and phone width (2.9s)
+PASS    [chromium] › e2e/ended-session.spec.ts:16:1 › a session the server ended asks to be opened, shows its unmerged work, and clears once opened (2.3s)
+PASS    [chromium] › e2e/ended-session.spec.ts:45:3 › a session that ended completed keeps its message box, with Resume filled until the box holds a message and Resume and send then (2.3s)
+PASS    [chromium] › e2e/ended-session.spec.ts:45:3 › a session that ended merged keeps its message box, with Resume filled until the box holds a message and Resume and send then (2.2s)
+PASS    [chromium] › e2e/ended-session.spec.ts:45:3 › a session that ended abandoned keeps its message box, with Resume filled until the box holds a message and Resume and send then (2.3s)
+PASS    [chromium] › e2e/ended-session.spec.ts:45:3 › a session that ended failed keeps its message box, with Resume filled until the box holds a message and Resume and send then (2.3s)
+PASS    [chromium] › e2e/ended-session.spec.ts:45:3 › a session that ended interrupted keeps its message box, with Resume filled until the box holds a message and Resume and send then (2.3s)
+PASS    [chromium] › e2e/finish-box.spec.ts:122:1 › work merged into its base closes as merged, then Archive opens the next session to review (2.7s)
+PASS    [chromium] › e2e/finish-box.spec.ts:135:1 › unmerged work is named on the row and Close anyway closes without a second dialog (2.3s)
+PASS    [chromium] › e2e/finish-box.spec.ts:149:1 › a sleeping session says the close starts its sandbox without the agent, under its Asleep row (2.3s)
+PASS    [chromium] › e2e/finish-box.spec.ts:158:1 › a session whose sandbox is gone offers a plain Resume beside the close, whose press asks the server to resume it (2.1s)
+PASS    [chromium] › e2e/finish-box.spec.ts:168:1 › an admin closes a teammate’s session from its page, told whose it is (2.3s)
+PASS    [chromium] › e2e/finish-box.spec.ts:177:1 › a close over unread mail asks in a dialog that lists it (2.5s)
+PASS    [chromium] › e2e/lanes-finished.spec.ts:21:1 › a family folds its finished subsessions and each owner folds its finished sessions on open (5.0s)
+PASS    [chromium] › e2e/lanes-finished.spec.ts:42:1 › folds and the Show finished switch work, and survive a reload and a visit to the Board (3.9s)
+PASS    [chromium] › e2e/lanes-finished.spec.ts:83:1 › a session that needs you stays its own lane beside a folded finished row and in a folded owner section (5.0s)
+PASS    [chromium] › e2e/lanes-finished.spec.ts:103:1 › a finished lane shows Resume without opening its card, and a lane that cannot resume shows none (4.4s)
+PASS    [chromium] › e2e/sidebar-overflow.spec.ts:31:1 › a finished row keeps its title at rest and shows Resume on hover at the narrowest sidebar (2.1s)
+PASS    [mobile] › e2e/ended-session.mobile.spec.ts:16:1 › a session the server ended is counted and listed on a phone until opened (4.9s)
+PASS    [mobile] › e2e/ended-session.mobile.spec.ts:40:3 › a session that ended completed keeps its message box on a phone, with Resume in reach and one filled button (4.1s)
+PASS    [mobile] › e2e/ended-session.mobile.spec.ts:40:3 › a session that ended merged keeps its message box on a phone, with Resume in reach and one filled button (2.0s)
+PASS    [mobile] › e2e/ended-session.mobile.spec.ts:40:3 › a session that ended abandoned keeps its message box on a phone, with Resume in reach and one filled button (2.0s)
+PASS    [mobile] › e2e/ended-session.mobile.spec.ts:40:3 › a session that ended failed keeps its message box on a phone, with Resume in reach and one filled button (2.0s)
+PASS    [mobile] › e2e/ended-session.mobile.spec.ts:40:3 › a session that ended interrupted keeps its message box on a phone, with Resume in reach and one filled button (2.1s)
+PASS    [mobile] › e2e/lanes-finished.mobile.spec.ts:7:1 › Filters has a Finished sessions switch: off counts one changed filter, Reset turns it back on (2.9s)
+PASS    [mobile] › e2e/lanes-finished.mobile.spec.ts:28:1 › a finished lane shows Resume on its row on a phone (2.4s)
+  4 skipped
+  28 passed (1.0m)
+
+Run B: the spec the change added (agent-not-running.spec.ts) and every other spec its eight pull requests touched
+(2 workers, 10.8 s). disk-limit.spec.ts, the other added spec, is in run A.
+SKIPPED [chromium] › e2e/account-sharing.spec.ts:33:1 › a member shares their agent account and a teammate launches on it
+SKIPPED [chromium] › e2e/agent-not-running.spec.ts:74:1 › a Standard session whose agent quits offers Resume on desktop and phone, holds a message, and Resume delivers it once
+SKIPPED [chromium] › e2e/agent-not-running.spec.ts:164:1 › a Standard session with no recorded conversation offers a new one, and New conversation beside its title on a phone
+SKIPPED [chromium] › e2e/agent-outcome.spec.ts:60:1 › a reported success waits in Finished, never Needs you, until answered, Not yet withdraws it, and the same run accepts a follow-up
+SKIPPED [chromium] › e2e/agent-outcome.spec.ts:112:1 › Mark complete shows the session closing while the server saves its work, then closes it as completed
+SKIPPED [chromium] › e2e/agent-outcome.spec.ts:143:1 › a completed session keeps its message box, whose Resume and send reopens it in a new sandbox and hands the agent the message
+SKIPPED [chromium] › e2e/child-runs.spec.ts:50:1 › an agent starts a child run that its owner sees, follows and stops
+SKIPPED [chromium] › e2e/child-runs.spec.ts:156:1 › the sidebar folds a parent session’s subsessions and leaves out the finished ones
+SKIPPED [chromium] › e2e/child-runs.spec.ts:235:1 › Resume on a subsession of an ended parent asks first: on its own detaches it, with its parent reopens both, and then the next one resumes without asking
+SKIPPED [chromium] › e2e/keyboard-focus.spec.ts:122:1 › Escape closes a dialog on a run without leaving the run
+SKIPPED [chromium] › e2e/keyboard-focus.spec.ts:150:1 › Escape closes the footer menu without leaving the run
+SKIPPED [chromium] › e2e/keyboard-focus.spec.ts:175:1 › keyboard focus paints a visible outline on the shell controls
+SKIPPED [chromium] › e2e/keyboard-focus.spec.ts:223:1 › resizing the sidebar follows the pointer delta and keeps minimum controls reachable
+SKIPPED [chromium] › e2e/onboarding-first-run.spec.ts:18:1 › the first run completes
+SKIPPED [chromium] › e2e/palette-navigation.spec.ts:105:3 › an archived session › is found by search, opens, and Resume brings it back out of the archive
+SKIPPED [chromium] › e2e/run-attach-retry.spec.ts:22:1 › a run whose session is missing never reads as offline while it waits
+SKIPPED [chromium] › e2e/session-menu.spec.ts:19:1 › right-click on Chat opens the session menu at the cursor, and the sidebar row’s menu kills, resumes and deletes the session
+SKIPPED [chromium] › e2e/sleep.spec.ts:28:1 › an idle session falls asleep, shows since when, and Resume brings it back
+SKIPPED [chromium] › e2e/sleep.spec.ts:74:3 › a conversation the agent did not restore › waits with the agent's error for Retry or Start a new conversation, at desktop and phone width
+SKIPPED [chromium] › e2e/sleep.spec.ts:137:3 › a session a failed start left with no sandbox › keeps what is typed until Resume and send starts a sandbox, then hands it the message
+SKIPPED [chromium] › e2e/sleep.spec.ts:173:3 › a session nobody used for a while › loses its sandbox but stays where it was, and a message brings its conversation back
+SKIPPED [chromium] › e2e/system.spec.ts:11:1 › Insights › System measures a running run and opens it from the list
+SKIPPED [chromium] › e2e/terminal-reload.spec.ts:16:1 › a reload keeps the session terminal under this tab and sends it one size
+SKIPPED [chromium] › e2e/terminal-reload.spec.ts:54:1 › a reload sends the environment terminal one size
+SKIPPED [chromium] › e2e/terminal-reload.spec.ts:106:1 › a resize made while the attach waits for its ack reaches the PTY
+SKIPPED [chromium] › e2e/terminal-reload.spec.ts:198:3 › a session that kept no sandbox › the strip says the sandbox is gone over the recorded screen, then starting through a reload, and the terminal comes back on the recorded conversation
+SKIPPED [mobile] › e2e/phone-session.mobile.spec.ts:22:1 › an Enhanced session opens on Chat and takes a message from the pinned composer
+SKIPPED [mobile] › e2e/phone-session.mobile.spec.ts:77:1 › a link to a view wins on a phone, and Back returns to Needs you
+SKIPPED [mobile] › e2e/phone-session.mobile.spec.ts:108:1 › a Standard session opens on Terminal
+SKIPPED [mobile] › e2e/phone-session.mobile.spec.ts:130:1 › Back leaves a session in one step, a reopened one lands on the tab chosen last, and the tabs return with the keyboard down
+SKIPPED [mobile] › e2e/phone-session.mobile.spec.ts:182:3 › a session nobody used for a while › keeps the request its release withdrew under Needs you, and a reply there brings the agent back
+SKIPPED [mobile] › e2e/phone-terminal.mobile.spec.ts:36:1 › an Enhanced session offers a shell that fits a phone and takes a sticky Ctrl
+SKIPPED [mobile] › e2e/phone-terminal.mobile.spec.ts:132:1 › an ended Standard session keeps its screen on a phone, with Resume in reach
+PASS    [chromium] › e2e/onboarding-first-run.spec.ts:80:1 › with no agent installed the first run sends you back to Agent (4.7s)
+PASS    [chromium] › e2e/palette-navigation.spec.ts:24:1 › palette announces initial selection, scrolls keyboard results, restores browse order and navigates (5.2s)
+PASS    [chromium] › e2e/publish-note.spec.ts:54:1 › an ended session shows the branch Cloudfield did not publish under its header (2.0s)
+PASS    [chromium] › e2e/publish-note.spec.ts:71:3 › a checkout the server keeps for an ended session offers Resume and Discard, and Discard lists the kept work before it deletes it (2.4s)
+PASS    [chromium] › e2e/publish-note.spec.ts:71:3 › a checkout the server keeps for an open session with no sandbox offers Resume and Discard, and Discard lists the kept work before it deletes it (2.3s)
+  33 skipped
+  5 passed (10.8s)
+
+Totals: 33 passed, 0 failed, 37 skipped (every skip is "a session needs a reachable Docker daemon" or "the sessions need
+a reachable Docker daemon").
+Skipped specs that cover this change and so were NOT proven here: ended-session.spec.ts:68 and
+ended-session.mobile.spec.ts:61 (close, save, Resume into a new sandbox, Retry after a failed start),
+board-card.spec.ts:25, sidebar-overflow.spec.ts:14, agent-not-running.spec.ts (both), sleep.spec.ts (all four, incl.
+"a conversation the agent did not restore" and "a session nobody used for a while"), phone-session.mobile.spec.ts:182,
+terminal-reload.spec.ts:198, phone-terminal.mobile.spec.ts:132, child-runs.spec.ts:235, palette-navigation.spec.ts:105,
+agent-outcome.spec.ts (all three), session-menu.spec.ts.
