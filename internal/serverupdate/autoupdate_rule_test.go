@@ -165,6 +165,65 @@ func TestAvailableRuleUndoesTheSwapWhenASessionStartsDuringTheDownload(t *testin
 	e.wantPending(t, pending.Version, ServerActor)
 }
 
+// Waiting is a pending update that applies at this poll but for a session
+// that is starting: none while nothing is pending, release checks or
+// automatic updates are off, or the pause after an undo lasts.
+func TestWaitingIsAnUpdateHeldOnlyByAStart(t *testing.T) {
+	e := autoEnv(t, selfupdate.ChannelNightly)
+	e.setAutoUpdate(t, store.AutoUpdateAvailable)
+	e.busy = domain.ServerBusy{Runs: 3, Shells: 2, Starting: 1}
+	if e.svc.Waiting(t.Context()) {
+		t.Fatal("waiting with nothing pending")
+	}
+	e.svc.checkAndSchedule(t.Context())
+	e.wantPending(t, "v0.9.0-nightly.13", ServerActor)
+	if !e.svc.Waiting(t.Context()) {
+		t.Fatal("not waiting with the server's update pending under available")
+	}
+
+	e.setAutoUpdate(t, store.AutoUpdateIdle)
+	if e.svc.Waiting(t.Context()) {
+		t.Fatal("waiting under idle while sessions work")
+	}
+	e.busy = domain.ServerBusy{Paused: 1, Starting: 1}
+	if !e.svc.Waiting(t.Context()) {
+		t.Fatal("not waiting under idle with only a start under way")
+	}
+
+	t.Setenv(selfupdate.OptOutEnv, "1")
+	if e.svc.Waiting(t.Context()) {
+		t.Fatal("waiting with release checks off")
+	}
+	t.Setenv(selfupdate.OptOutEnv, "")
+	e.setAutoUpdate(t, store.AutoUpdateOff)
+	if e.svc.Waiting(t.Context()) {
+		t.Fatal("waiting with automatic updates off")
+	}
+
+	e.setAutoUpdate(t, store.AutoUpdateAvailable)
+	e.svc.checkAndSchedule(t.Context())
+	e.wantPending(t, "v0.9.0-nightly.13", ServerActor)
+	calls := 0
+	e.svc.cfg.Busy = func(context.Context) domain.ServerBusy {
+		calls++
+		if calls == 1 {
+			return domain.ServerBusy{}
+		}
+		return domain.ServerBusy{Starting: 1}
+	}
+	e.svc.Tick(t.Context())
+	if got := e.read(t, e.self); got != "the old binary" || calls != 2 {
+		t.Fatalf("binary %q after %d looks; want the swap undone for a start", got, calls)
+	}
+	if e.svc.Waiting(t.Context()) {
+		t.Fatal("waiting during the pause after the swap was undone")
+	}
+	e.now = e.now.Add(retryPause)
+	if !e.svc.Waiting(t.Context()) {
+		t.Fatal("not waiting once the pause passed")
+	}
+}
+
 // A member's update when idle keeps waiting for an idle server whatever the
 // server's own rule is.
 func TestAvailableRuleDoesNotApplyAMembersIdleUpdateEarly(t *testing.T) {

@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/mirror"
 	"github.com/3xDevOps/cloudfield/internal/profile"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // stubUpdates records how often the poll loop gave it a turn.
@@ -21,6 +23,8 @@ func (s *stubUpdates) Tick(context.Context) {
 	default:
 	}
 }
+
+func (*stubUpdates) Waiting(context.Context) bool { return false }
 
 // A working run holds a scheduled update back: restarting is safe for the
 // run itself, but the terminals attached to it are not worth dropping
@@ -415,51 +419,99 @@ func TestBusyDoesNotCountAReleasedClaim(t *testing.T) {
 	}
 }
 
-// The boot of a stopped VM to save an ending session's work is no start: a
-// restart continues the end. A launch admitted meanwhile still counts.
-func TestAnEndsBootDoesNotHoldAnUpdateBack(t *testing.T) {
+// waitingUpdates is an update service whose pending update waits only for
+// nothing to be starting while waiting is set.
+type waitingUpdates struct{ waiting atomic.Bool }
+
+func (*waitingUpdates) Tick(context.Context) {}
+
+func (u *waitingUpdates) Waiting(context.Context) bool { return u.waiting.Load() }
+
+// The boot of a stopped VM to save an ending session's work is a start, so
+// the drain starts no end while an update waits for nothing to be starting,
+// and goes on once none waits.
+func TestTheDrainStartsNoEndWhileAnUpdateWaits(t *testing.T) {
 	t.Parallel()
-	e, vr, _, _ := newVMEnv(t, func(cfg *Config) { cfg.captureAnswer = 50 * time.Millisecond })
-	run := e.launchACP(t, "say pong")
-	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
-	e.sleepRun(t, run.ID)
-	reached, hold := e.holdCommits()
-	var once sync.Once
-	release := func() { once.Do(hold) }
-	t.Cleanup(release)
-	if err := e.end(t, run.ID, "close"); err != nil {
-		t.Fatalf("close: %v", err)
-	}
-	<-reached
-	e.sched.capacityGate <- struct{}{}
-	boots := 0
-	for _, c := range e.sched.memoryClaims {
-		if c.op == opBoot && !c.released {
-			boots++
+	clock, advance := movableClock()
+	var short atomic.Bool
+	e, vr, _, _ := newVMEnv(t, func(cfg *Config) {
+		cfg.Now = clock
+		cfg.captureAnswer = 50 * time.Millisecond
+		cfg.hostMemory = func() (uint64, uint64, error) {
+			if short.Load() {
+				return 32 << 30, 1 << 20, nil
+			}
+			return 32 << 30, 24 << 30, nil
 		}
+	})
+	updates := &waitingUpdates{}
+	updates.waiting.Store(true)
+	e.sched.UseUpdates(updates)
+	var runs []domain.RunID
+	for _, task := range []string{"say pong", "say ping"} {
+		run := e.launchACP(t, task)
+		waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+		e.sleepRun(t, run.ID)
+		runs = append(runs, run.ID)
 	}
-	<-e.sched.capacityGate
-	if boots != 1 || vr.boots.Load() != 1 {
-		t.Fatalf("%d boot claims held, %d boots; want the end's boot holding its claim", boots, vr.boots.Load())
+	short.Store(true)
+	for _, run := range runs {
+		if err := e.end(t, run, "close"); err != nil {
+			t.Fatalf("close: %v", err)
+		}
+		waitFor(t, "the end to wait for memory", func() bool { return e.sched.Sandbox(run).Step == protocol.SandboxStepWaitForMemory })
+	}
+	short.Store(false)
+	advance(cleanupRetryBase)
+	reached, hold := e.holdCommits()
+	release := sync.OnceFunc(hold)
+	t.Cleanup(release)
+	ending := func() domain.RunID {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		for _, run := range runs {
+			if entry := e.sched.runs[run]; entry != nil && entry.endDone != nil {
+				return run
+			}
+		}
+		return ""
+	}
+
+	e.sched.drainOne(t.Context())
+	if run := ending(); run != "" || vr.boots.Load() != 0 {
+		t.Fatalf("the drain started the end of %q, %d boots, while an update waits; want none", run, vr.boots.Load())
+	}
+	updates.waiting.Store(false)
+	e.sched.drainOne(t.Context())
+	select {
+	case <-reached:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the end the drain started never reached its commit")
+	}
+	first := ending()
+	if got := e.sched.Busy(t.Context()); first == "" || got.Starting != 1 {
+		t.Fatalf("busy while the drain's end %q boots to save the work = %+v, want 1 starting", first, got)
+	}
+	updates.waiting.Store(true)
+	release()
+	e.waitEnded(t, first)
+	e.sched.drainOne(t.Context())
+	if run := ending(); run != "" || vr.boots.Load() != 1 {
+		t.Fatalf("after the first end the drain started the end of %q, %d boots, while an update waits; want none", run, vr.boots.Load())
 	}
 	if got := e.sched.Busy(t.Context()); got.Starting != 0 {
-		t.Fatalf("busy while an end's boot saves the work = %+v, want none starting", got)
+		t.Fatalf("busy once the drain's end is done = %+v, want none starting", got)
 	}
-	busy, reopen := e.sched.CloseStarts(t.Context(), false)
-	if reopen == nil {
-		t.Fatalf("CloseStarts while an end's boot saves the work = %+v, want starts closed", busy)
+	updates.waiting.Store(false)
+	e.sched.drainOne(t.Context())
+	second := runs[0]
+	if second == first {
+		second = runs[1]
 	}
-	reopen()
-	launch, err := e.sched.reserveLaunch(t.Context(), "", false, nil)
-	if err != nil {
-		t.Fatalf("reserveLaunch: %v", err)
+	e.waitEnded(t, second)
+	if vr.boots.Load() != 2 {
+		t.Fatalf("%d boots; want one for each end", vr.boots.Load())
 	}
-	if got := e.sched.Busy(t.Context()); got.Starting != 1 {
-		t.Fatalf("busy with a launch admitted during an end's boot = %+v, want 1 starting", got)
-	}
-	launch()
-	release()
-	e.waitEnded(t, run.ID)
 }
 
 // A launch or a relaunch that arrives once starts are closed is refused and

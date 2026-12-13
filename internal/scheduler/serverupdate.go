@@ -12,9 +12,12 @@ import (
 // (*serverupdate.Service). Tick is called once per poll interval; a
 // pending update applies at the first idle moment and does not return -
 // the process re-executes on the new binary. The service reads Busy for
-// itself, so a poll with nothing pending costs one row read.
+// itself, so a poll with nothing pending costs one row read. Waiting
+// reports a pending update that applies at this poll unless a session is
+// starting.
 type UpdateTicker interface {
 	Tick(ctx context.Context)
+	Waiting(ctx context.Context) bool
 }
 
 // UseUpdates attaches the self-update service to the poll loop. It is
@@ -73,15 +76,14 @@ func (s *Scheduler) Busy(ctx context.Context) domain.ServerBusy {
 
 // admittedStarts counts the starts that hold an admission. A launch holds
 // its own from before its session exists until its agent has started, an
-// Enhanced one past the status running; a wake, a reopened session and a
-// move to another account hold one the same way. A woken VM's claim that
-// only waits for its memory to load back is no start, nor is the boot of a
-// stopped VM to save its work: the end or capture it serves goes on after a
-// restart. Caller holds capacityGate.
+// Enhanced one past the status running; a wake, a boot, a reopened session
+// and a move to another account hold one the same way. A woken VM's claim
+// that only waits for its memory to load back is no start. Caller holds
+// capacityGate.
 func (s *Scheduler) admittedStarts() int {
 	n := 0
 	for _, c := range s.memoryClaims {
-		if !c.released && c.op != opBoot {
+		if !c.released {
 			n++
 		}
 	}

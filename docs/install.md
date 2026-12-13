@@ -1619,8 +1619,9 @@ time the new server takes to reconnect its sessions. During it:
   attempt at that pending update put back since the server started; the
   server logs `serverupdate: binaries put back` at `INFO` with the time it
   tries again. A member's new request for the same release starts with no
-  pause. The boot of a stopped VM to save an ending session's work is no
-  start: the end goes on after the restart.
+  pause. The boot of a stopped VM to save an ending session's work is a
+  start too. While an update the server would apply waits, it starts no
+  further end of a kept sandbox; those go on after the restart.
   From that look until the new server is up, nothing is admitted: a
   launch, wake or reopen that arrives is refused with `scheduler: the
   server is restarting for an update, so nothing starts until it is back;
@@ -1926,7 +1927,9 @@ its work, and is kept otherwise
   for this, without its agent. Sandboxes go one at a time, at most one
   per poll, VMs largest on disk first, containers by when their sessions
   started, and a close or kill a person asks for goes ahead of them, so a
-  server that kept many takes hours. Below the growth line plus 4 GiB free,
+  server that kept many takes hours. None starts while a
+  [scheduled update](#automatic-updates) waits only for nothing to be
+  starting; the updated server goes on with them. Below the growth line plus 4 GiB free,
   each starts the next as it finishes, and they go before the saved memory
   of sleeping sessions
   ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)).
