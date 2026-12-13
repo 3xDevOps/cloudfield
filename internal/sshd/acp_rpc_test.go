@@ -107,8 +107,17 @@ func TestACPHistoryAndItem(t *testing.T) {
 	if _, perr = callJSON(t, e, e.member.ID, protocol.MethodRunACPItem, protocol.RunACPItemParams{RunID: string(run.ID), Seq: 9}); perr == nil || perr.Code != protocol.CodeNotFound {
 		t.Fatalf("missing item: %v", perr)
 	}
+	// e.run runs in a terminal, as a Background session resumed as a
+	// Standard one does, and the fake serves it the same log.
+	if _, perr = callJSON(t, e, e.member.ID, protocol.MethodRunACPHistory, protocol.RunACPHistoryParams{RunID: string(e.run.ID)}); perr != nil {
+		t.Fatalf("history of a terminal session that recorded a conversation over ACP before: %v", perr)
+	}
+	if _, perr = callJSON(t, e, e.member.ID, protocol.MethodRunACPItem, protocol.RunACPItemParams{RunID: string(e.run.ID), Seq: 2}); perr != nil {
+		t.Fatalf("an item of a terminal session that recorded a conversation over ACP before: %v", perr)
+	}
+	e.runs.acpStream = scheduler.ACPStream{}
 	if _, perr = callJSON(t, e, e.member.ID, protocol.MethodRunACPHistory, protocol.RunACPHistoryParams{RunID: string(e.run.ID)}); perr == nil || perr.Code != protocol.CodeInvalidParams {
-		t.Fatalf("history of a terminal session: %v", perr)
+		t.Fatalf("history of a terminal session that recorded nothing: %v", perr)
 	}
 }
 

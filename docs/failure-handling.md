@@ -29,7 +29,7 @@ older release, such as v0.10.0, `aether-server`
 | The link to the server drops, or the server stalls, within a second after the server last sent the dashboard (through `cfd gui`) anything: an answer, an event, terminal output | The read sent next fails after a minute with `server did not answer <method> within 1m0s`. | Sends that read on a control channel it kept open, which skips the check a new channel makes that the connection still answers ([local-gateway.md](local-gateway.md#design)). It closes that channel; the next call opens a new one, which waits for a stalled server or redials a dead link. | Retry: the view's **Retry**, or reload the page. |
 | Free disk falls toward the floor | Launch refused with `scheduler: insufficient disk headroom: ...`. | Frees space on its own first, in a fixed order. | [Recover from disk pressure](#recover-from-disk-pressure). |
 | Host memory is low, or the server stalls on memory | Launch refused with `scheduler: insufficient host memory headroom: ...`. | For low available memory, saves idle session VMs to disk and checks once more before it refuses. Below the floor it freezes every session VM at once, so none takes more memory, then saves awake session VMs to disk and thaws the rest; it never kills one. | [Recover from memory pressure](#recover-from-memory-pressure). |
-| An Enhanced Claude Code session is idle for `--run-sleep-after` (30 minutes) | The Chat view shows **Asleep since &lt;time&gt;**; `cfd sessions` shows `(asleep)`. | Stops the container with `docker stop`, freeing its memory and CPU, and keeps its disk and checkout. | Nothing. The next message wakes it ([Idle sleep](#idle-sleep)). |
+| An Enhanced Claude Code session is idle for `--run-sleep-after` (30 minutes) | The Chat view shows **Asleep since &lt;time&gt;**; `cfd sessions` shows `asleep` in its `SANDBOX` column. | Stops the container with `docker stop`, freeing its memory and CPU, and keeps its disk and checkout. | Nothing. The next message wakes it ([Idle sleep](#idle-sleep)). |
 | A Standard or Enhanced session in a VM is idle for `--run-sleep-after` (5 minutes) | As above. | Pauses the whole VM in memory with every process in it, freeing its CPU. After `--vm-unload-after` (1 hour) asleep, or sooner when the host is short of memory, saves it to disk, freeing its memory. | Nothing. The next message wakes it, from memory or from disk ([Sessions in VMs](#sessions-in-vms)). |
 | An agent goes silent | `needs-attention`, reason `stalled: no output or file changes for <duration>`, state **Waiting**. An Enhanced session is **Possibly stalled**: `stalled: possibly — no progress for <duration>, <phase>, transport open`. | Keeps the session supervised. It returns to `running` as soon as the agent writes output, makes progress or changes a file. | Attach (`cfd attach <session-id>`) or send a message. See [Picking a stall threshold](#picking-a-stall-threshold). |
 | A Standard agent exits | **Agent not running**, with `the agent exited with code <n>`. The terminal is a login shell in `/workspace`, and messages wait. | Opens a shell in place of the agent and lists the session under Needs you. It does not restart the agent on its own. | **Resume** or **Start a new conversation** on the session's page, or `cfd resume <session-id>` ([When the agent exits](terminal.md#when-the-agent-exits)). |
@@ -47,7 +47,7 @@ older release, such as v0.10.0, `aether-server`
 | Your environment's main shell exits | The environment terminal closes. | Stops the terminal and keeps the stopped container. | Open the environment again. It starts the container, or rebuilds it from your saved image. |
 | An Enhanced session fails | **Disconnected**, with `enhanced session failed: <error>` or `enhanced session ended: ...`. | Keeps the session up on its login shell. | [Enhanced sessions](#enhanced-sessions). |
 | A session runs out of memory | Timeline note `Out of memory: the kernel killed a process in this session at its <n> GiB memory limit (peak <n> GiB)`. | In a VM, ranks an Enhanced Claude Code agent behind the session's processes at the default OOM score, a terminal's and nested containers included: the kernel kills the largest of those first, unless the agent holds half the session's memory and swap more than it ([vm-guest.md](vm-guest.md#limits-stats-and-the-clock)). Restarts an Enhanced agent the kernel killed, with its conversation ([Enhanced sessions](#enhanced-sessions)). Nothing else: the killed process may be a tool, a Standard agent or the shell. | Send the interrupted message again after **Agent killed**; otherwise check whether the agent, and what you started in a terminal or a nested container, is still running. Raise `--run-memory` if it keeps happening. |
-| A session reaches its process limit (`--run-pids`) | Commands print `fork: retry: Resource temporarily unavailable`; Go programs die with `runtime: failed to create new OS thread`. | The process that hosts an Enhanced agent, a terminal or another managed command in the session (`aether-internal dev-exec`) adopts the orphans its command leaves, such as a headless browser's helpers or a nested container's `containerd-shim`, and reaps them when they end; other orphans go to the sandbox's pid 1, which reaps them. Older servers' `dev-exec` reaped none on a kernel without `/proc/<pid>/task/<tid>/children`, as a session VM's: each stayed a zombie and counted against the limit, so a long session that runs browsers or containers filled it in hours. A session started before the fix keeps its old host process. | In the session, `cat /sys/fs/cgroup/session/procs/pids.current` against `pids.max` in a VM shows how full it is, and `ps -eo stat= \| grep -c '^Z'` counts zombies. Launch a new session. Closing and resuming (`cfd resume <session-id>`) also clears them: the resume builds a new sandbox with the current server's `dev-exec` ([Resuming an ended session](#resuming-an-ended-session)). A Background session cannot be resumed. |
+| A session reaches its process limit (`--run-pids`) | Commands print `fork: retry: Resource temporarily unavailable`; Go programs die with `runtime: failed to create new OS thread`. | The process that hosts an Enhanced agent, a terminal or another managed command in the session (`aether-internal dev-exec`) adopts the orphans its command leaves, such as a headless browser's helpers or a nested container's `containerd-shim`, and reaps them when they end; other orphans go to the sandbox's pid 1, which reaps them. Older servers' `dev-exec` reaped none on a kernel without `/proc/<pid>/task/<tid>/children`, as a session VM's: each stayed a zombie and counted against the limit, so a long session that runs browsers or containers filled it in hours. A session started before the fix keeps its old host process. | In the session, `cat /sys/fs/cgroup/session/procs/pids.current` against `pids.max` in a VM shows how full it is, and `ps -eo stat= \| grep -c '^Z'` counts zombies. Launch a new session. Closing and resuming (`cfd resume <session-id>`) also clears them: the resume builds a new sandbox with the current server's `dev-exec` ([Resuming an ended session](#resuming-an-ended-session)). |
 | A session in a virtual machine fills its `/tmp` | The tool that wrote fails with `No space left on device`. A switch between Standard and Enhanced, and **Resume** or **Start a new conversation** for a Standard agent that is not running, are refused with `the session supervisor cannot record the switch in /tmp/aether-supervisor: ... No space left on device`. | Nothing automatic. The session keeps running and takes no more of the server's disk: `/tmp` is on the session's own 32 GiB disk ([vm-guest.md](vm-guest.md#kernel-command-line)). | Delete files under `/tmp` in the session. |
 | The kernel's file-watch limits are spent | Server log `gitengine: cannot watch checkout for file changes; polling for diff snapshots instead`. | Launches the session anyway and checks its files every 60 seconds. | [Raise file-watch limits](#raise-file-watch-limits). |
 | Another process holds the database at startup | `store: begin migration <n>: database is locked (5) (SQLITE_BUSY)` | The server exits. | Find and stop the other writer, then start again. Never delete the database. |
@@ -2061,7 +2061,7 @@ started in Standard and switched to Enhanced, whose container would rerun its
 launch command.
 
 While it sleeps, the Chat view shows a one-row notice, **Asleep since
-&lt;time&gt; · processes stopped**, with **Wake** at its end. Selecting the
+&lt;time&gt; · processes stopped**, with **Resume** at its end. Selecting the
 row unfolds what the sleep kept and what it stopped. A session VM saved to
 disk reads **Asleep since &lt;time&gt;** alone, because its processes are
 saved. While the session wakes, the row reads **Waking…**.
@@ -2070,7 +2070,7 @@ The session wakes when you start typing a message in the Chat view's
 composer or send one, change its model, mail reaches it, you type in its
 terminal, open a shell tab, use its Browser view,
 start `cfd ssh` or a port forward to it, run `cfd resume <session-id>`,
-or choose **Wake** in the Chat view. Opening the session or its Browser view
+or choose **Resume** on that row. Opening the session or its Browser view
 without acting does not wake it. Neither does a message or mail to a Standard
 session whose agent is not running: it waits until **Resume** or **Start a
 new conversation** starts the agent
@@ -2102,7 +2102,7 @@ wakes Cloudfield makes on its own then wait: 30 seconds after the first
 failure, twice as long after each further one, up to 10 minutes. Those are
 the wake for unread mail or a met wait condition, which the server asks for
 every 30 seconds, and the memory guard's wake of a VM it saved. A wake you ask for is always tried at
-once: a message, **Wake**, `cfd resume`, `cfd ssh`, a terminal
+once: a message, **Resume**, `cfd resume`, `cfd ssh`, a terminal
 or a model change. The whole error under **Wake failed**, and `wake failed` in
 `cfd sessions <session-id>`, ends with `Failed wakes in a row: <n>. Cloudfield does
 not wake the session on its own again before <time>; a message, or a wake
@@ -2249,7 +2249,7 @@ sleeping session, Standard or Enhanced: mail, `cloudfield-internal report
 --until` conditions and watches reach it as any message does.
 
 A Standard session's Chat and Terminal views, and an Enhanced session's
-Chat view, show **Asleep since** with a **Wake** button while it sleeps.
+Chat view, show **Asleep since** with **Resume** while it sleeps.
 Selecting the row says whether the session is kept in memory or saved to
 disk; the session's details read **Kept in memory while asleep** or **Saved to
 disk while asleep**, and `cfd sessions <session-id>` says the same on
@@ -2389,7 +2389,7 @@ next wake starts the agent and restores its conversation.
 | **Close** (`cfd close <session-id> --outcome merged` or `abandoned`) and **Mark complete** | Removed by the session's end once it has committed and published the work, with every disk, the files git ignores and what was installed ([How a session ends](#how-a-session-ends)). | Removed by the end once its branch, or another branch or tag of the workspace, holds all of its work; kept otherwise, with why ([A kept checkout](#a-kept-checkout)). | In a new sandbox on its branch: **Resume** or `cfd resume <session-id>` ([Resuming an ended session](#resuming-an-ended-session)). |
 | No activity for 7 days in a live session, `needs-attention` included | As **Close**, with the outcome `completed`. Its timeline notes `Closed after 7 days without activity`. Only activity counts: a question waiting for an answer, a pause or a turn that made no progress does not keep it open, while an open exec or port forward, a change of mode or account, and a session the memory guard saved while it worked do. A sleeping session's 7 days run from its sleep; an awake one's restart with the server. A sleeping session VM is not woken: its end boots it without the agent. | As **Close**. | As **Close**. |
 | No activity for 24 hours in a subsession that shows its reported success (`agent reported success`), still attached to its parent | As **Close**, with the outcome `completed`. Its timeline notes `Closed 24 hours after it reported success, with no activity since`. Its result already reached its parent, and its sandbox holds disk until it closes. Anything a close would cut short keeps it open: a request waiting for an answer, a turn, a queued message, an open tool call, a background task, a wakeup the agent set, an open exec or port forward, a change of mode or account, and a session the memory guard saved while it worked. A later turn, question or `waiting` report replaces the success it shows, so the 7 days above apply instead. A sleeping session's 24 hours run from its sleep: a session VM saved to disk runs nothing, so a background shell it was saved with, such as a dev server, does not keep it open. It is not woken either. | As **Close**. | As **Close**. Its parent's mail to it is refused with `-32004` ([coordination.md](coordination.md#subsessions)). |
-| A Background session finishes | As **Close**. | As **Close**. | No. |
+| A Background session finishes | As **Close**. | As **Close**. | As **Close**; it reopens as a Standard session. |
 | **Kill run** (`cfd kill <session-id>`) | As **Close**; the commit is a `wip:` one. | As **Close**. | As **Close**. |
 | **Delete run** (`cfd delete <session-id>`) | Removed. | Removed with the transcript and records. | No. |
 
@@ -2724,7 +2724,7 @@ sandbox` once the status is written. An end that waits to go on (below)
 reads `Waiting for memory to save work` while its boot waits for host
 memory, and `Waiting to save earlier work` while it waits its turn, as a
 sandbox an earlier release kept does. The dashboard reads **Closing…** with
-the step, `cfd sessions` marks the session `(ending)`, and `cfd sessions
+the step, `cfd sessions` shows `ending` in its `SANDBOX` column, and `cfd sessions
 <session-id>` prints `sandbox  ending: <step>`. While an end waits after a
 failed boot or sandbox removal, the dashboard's line and `cfd sessions
 <session-id>` also show that failure and when the end tries again, the
@@ -2908,13 +2908,19 @@ clone then brings the commits in.
 
 ### Resuming an ended session
 
-**Resume** reopens an ended Standard or Enhanced session, whatever ended
-it: a close, a kill, a failure or a server restart. It is the session
-header's button (plain beside **Review** when the session awaits review),
-the button in the ended session's message box and **Resume session** in
-**More**; on the command line it is `cfd resume <session-id>`, and
-`cfd reopen` is the same command. A Background session is refused: launch a
-new session on its branch.
+**Resume** reopens an ended session, whatever ended it: a close, a kill, a
+failure or a server restart. The dashboard shows it wherever the session
+is shown: the session header (plain beside **Review** when the session
+awaits review), the finish box, **Resume and send** in the message box,
+**Resume session** in **More**, and its board card, lane, sidebar row (on
+hover or touch), **All workspaces** row, Subsessions row and Needs you card. Only a subsession whose parent has
+ended asks first (below), and typing in the box starts nothing. On the command line it is `cfd resume <session-id>`,
+and `cfd reopen` is the same command.
+
+An ended Background session reopens as a Standard session of the same
+agent: its terminal boots the agent's resume command on the conversation
+it recorded, or a shell (see [A new sandbox](#a-new-sandbox)), and never
+runs its task again.
 
 A resume needs what a launch needs: you may steer the session and launch in
 each of its workspaces, the member whose home it mounts is still a member
@@ -2991,7 +2997,10 @@ there) or the container is not confirmed removed; it never removes a
 checkout it reused. A kept checkout is reused by the next Resume. The
 session stays open with no sandbox and shows **Sandbox did not start** with
 the error and **Retry**, and **Close session** when it had ended before
-this resume: Close session ends it again as it had ended. Nothing else starts the
+this resume: Close session ends it again as it had ended, a Background
+session as a Background one. `cfd sessions
+<session-id>` prints `sandbox  none since <time>; cloudfield resume <id>
+starts a new one` and `start failed  <error>`. Nothing else starts the
 sandbox again, neither mail nor typing; a message sent meanwhile waits for
 the next Resume or Retry. A kill, close or delete during the start stops it
 at its next step.

@@ -1289,8 +1289,8 @@ uses the agent's ACP server when it is installed. Every other agent, and these
 six without the server, use the agent's headless command line. Claude Code keeps
 `claude -p`.
 
-The Chat view of such a session has no composer ("Background sessions take no
-input."). The task is the only prompt. By default, Cloudfield gives an
+The Chat view of such a session has no composer while it is open
+("Background sessions take no input."). The task is the only prompt. By default, Cloudfield gives an
 eligible ACP tool request a single `allow_once` on both your own and shared
 accounts. It refuses other permission requests and never chooses a persistent
 allow option. With **Ask me**, ACP tool requests wait in **Needs you**.
@@ -1303,6 +1303,8 @@ When the turn ends, the session finishes like any Background session: commit, pu
 `completed` or `failed`, with the reason `agent exited; results committed` or
 `agent exited 1: <cause>`. Mail does not wake a Background session. A server
 restart mid-turn resumes the session and prompts the agent to continue.
+**Resume** reopens an ended one as a Standard session
+([Resuming an ended session](failure-handling.md#resuming-an-ended-session)).
 
 ## Instructions and the session log
 

@@ -697,7 +697,8 @@ func TestASudoDecisionDuringADeleteIsRefused(t *testing.T) {
 	}
 }
 
-// A headless session cannot be relaunched, so the refusal must not offer it.
+// A sudo decision during a headless session's close is refused, naming the
+// close and offering nothing else.
 func TestAHeadlessCloseRefusesWithoutOfferingARelaunch(t *testing.T) {
 	t.Parallel()
 	e, rt := newSudoRuntimeEnv(t, nil)
@@ -727,9 +728,6 @@ func TestAHeadlessCloseRefusesWithoutOfferingARelaunch(t *testing.T) {
 	}
 	if err = <-closed; err != nil {
 		t.Fatal(err)
-	}
-	if _, err = e.sched.Relaunch(t.Context(), run.ID, e.member.ID); err == nil {
-		t.Fatal("Relaunch of the headless session succeeded")
 	}
 }
 

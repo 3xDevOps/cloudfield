@@ -13,6 +13,7 @@ import { useStore } from '@/store'
 import type { RunRow } from '@/store/selectors'
 import { rootKey, runKey, runParents } from '@/routes/board/map-layout'
 import { connectors } from '@/components/shell/sidebar-runs'
+import { ResumeIfAllowed } from '@/routes/board/card-action'
 
 export function RunList({ runs, empty }: { runs: RunRow[]; empty: string }) {
   const hydrated = useStore((s) => s.hydrated)
@@ -174,22 +175,25 @@ function Row({
         )}
         <StatusDot tone={toneOf({ state, wait })} label={stateName({ state, cause })} className="mt-1.5" />
         <div className="min-w-0 flex-1">
-          <button
-            type="button"
-            aria-label={runLabel(run)}
-            onClick={(event) => {
-              event.stopPropagation()
-              navigate('run', { runId: run.id })
-            }}
-            className={cn(
-              focusRing,
-              'block min-h-[22px] coarse:min-h-11 max-w-full rounded-chip text-left',
-            )}
-          >
-            <span className="block line-clamp-2 break-words text-ui font-medium leading-5">
-              {runLabel(run)}
-            </span>
-          </button>
+          <div className="flex items-start justify-between gap-2">
+            <button
+              type="button"
+              aria-label={runLabel(run)}
+              onClick={(event) => {
+                event.stopPropagation()
+                navigate('run', { runId: run.id })
+              }}
+              className={cn(
+                focusRing,
+                'block min-h-[22px] coarse:min-h-11 min-w-0 rounded-chip text-left',
+              )}
+            >
+              <span className="block line-clamp-2 break-words text-ui font-medium leading-5">
+                {runLabel(run)}
+              </span>
+            </button>
+            <ResumeIfAllowed run={run} />
+          </div>
           <span className="mt-0.5 block break-words text-ui-sm leading-4 text-muted">
             <span>{run.model ? `${run.harness} · ${run.model}` : run.harness}</span>
             <span aria-hidden> · </span>

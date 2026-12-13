@@ -87,7 +87,7 @@ func (s *Server) reopen(ctx context.Context, member domain.MemberID, run *domain
 		if run.Harness == "codex" && (run.AccountLogin.Added() || domain.LoginID(p.Login).Added()) {
 			return nil, invalidParams("select a named Codex login only on a new session")
 		}
-		login, perr := s.launchLogin(ctx, run.WorkspaceID, member, domain.MemberID(p.AccountMemberID), run.Harness, p.Login, run.Mode, run.Permission)
+		login, perr := s.launchLogin(ctx, run.WorkspaceID, member, domain.MemberID(p.AccountMemberID), run.Harness, p.Login, run.Mode.Reopened(), run.Permission)
 		if perr != nil {
 			return nil, perr
 		}
@@ -152,7 +152,7 @@ func (s *Server) reopenAllowed(ctx context.Context, member domain.MemberID, ende
 	// As on a launch: a named login is refused when a variable or a
 	// setting would pay in its place.
 	if chosen != nil && chosen.Login.Added() {
-		paidBy, payerErr := s.cfg.Runs.LoginPayer(ctx, ended.WorkspaceID, ended.HomeMember(), ended.Harness, ended.Mode)
+		paidBy, payerErr := s.cfg.Runs.LoginPayer(ctx, ended.WorkspaceID, ended.HomeMember(), ended.Harness, ended.Mode.Reopened())
 		if payerErr != nil || paidBy != "" {
 			return cmp.Or(payerErr, scheduler.EnvironmentPays(chosen.Login, paidBy))
 		}

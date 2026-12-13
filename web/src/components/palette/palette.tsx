@@ -20,11 +20,11 @@ import {
 } from '@/lib/commands'
 import { api } from '@/lib/api'
 import { errorSentence } from '@/lib/format'
-import { runLabel, stateLabel, stateTone } from '@/lib/status'
+import { presentRun, runLabel, stateLabel, stateTone } from '@/lib/status'
 import { surfaces } from '@/lib/surfaces'
 import { useStore } from '@/store'
 import { useCapability, useSelf, useStale, useStateContext } from '@/store/hooks'
-import { toRecord, type RunRecord } from '@/store/runs'
+import { isTerminal, toRecord, type RunRecord } from '@/store/runs'
 import { listedRuns, ownedBy, type RunRow } from '@/store/selectors'
 
 // Browsing shows the most urgent runs; a search reaches every run.
@@ -85,15 +85,18 @@ export function PaletteBody({
     if (!query || !paged) return
     let current = true
     const timer = setTimeout(() => {
-      api.runList({ workspace_id: activeWorkspace, query }).then(
-        (page) => {
-          if (current) setFound((held) => ({ ...held, ...Object.fromEntries(page.runs.map((hit) => [hit.id, toRecord(hit)])) }))
-        },
-        // One toast, replaced as the words change.
-        (err: unknown) => {
-          if (current) toast.error(errorSentence(err), { id: 'palette-search' })
-        },
-      )
+      // The listing leaves archived sessions out; they come from a second read.
+      for (const archived of [false, true]) {
+        api.runList({ workspace_id: activeWorkspace, query, ...(archived && { archived }) }).then(
+          (page) => {
+            if (current) setFound((held) => ({ ...held, ...Object.fromEntries(page.runs.map((hit) => [hit.id, toRecord(hit)])) }))
+          },
+          // One toast, replaced as the words change.
+          (err: unknown) => {
+            if (current) toast.error(errorSentence(err), { id: 'palette-search' })
+          },
+        )
+      }
     }, 200)
     return () => {
       current = false
@@ -102,6 +105,15 @@ export function PaletteBody({
   }, [search, activeWorkspace, paged])
   const runs = useMemo(
     () => listedRuns(activeWorkspace, search ? { ...ctx, runs: { ...found, ...ctx.runs } } : ctx),
+    [activeWorkspace, ctx, found, search],
+  )
+  // The lists hide archived sessions; a search still finds them, among the store's own on a server that does not page.
+  const archived = useMemo(
+    () => search
+      ? Object.values({ ...found, ...ctx.runs })
+        .filter((run) => run.archived_at && isTerminal(run.status) && (!activeWorkspace || run.workspace_id === activeWorkspace))
+        .map((run) => ({ run, state: presentRun(run, ctx).state }))
+      : [],
     [activeWorkspace, ctx, found, search],
   )
   const selected = useRef<Command | null>(null)
@@ -125,11 +137,8 @@ export function PaletteBody({
   const boardActions = board.filter((command) => !navigationCommandIDs.has(command.id))
   // The value is what cmdk scores: the label the row shows, never the full
   // task text. The id keeps two otherwise identical rows distinct.
-  const runItems = (search ? runs : runs.slice(0, browseRunLimit)).map(({ run, state }) => ({
-    run,
-    state,
-    value: `${runLabel(run)} ${run.branch} ${run.harness} ${workspaces[run.workspace_id]?.name ?? ''} ${run.id}`,
-  }))
+  const runValue = (run: RunRecord) => `${runLabel(run)} ${run.branch} ${run.harness} ${workspaces[run.workspace_id]?.name ?? ''} ${run.id}`
+  const runItems = (search ? runs : runs.slice(0, browseRunLimit)).map(({ run, state }) => ({ run, state, value: runValue(run) }))
   const query = search.trim().toLowerCase()
   const people = query.length < 2 ? [] : Object.values(members)
     .filter((member) => !member.pending && member.display_name.toLowerCase().includes(query))
@@ -255,6 +264,12 @@ export function PaletteBody({
         <CommandGroup heading="Sessions">
           {runItems.map(({ value, ...row }) => runItem(row, value))}
         </CommandGroup>
+
+        {archived.length > 0 && (
+          <CommandGroup heading="Archived">
+            {archived.map((row) => runItem(row, `${runValue(row.run)} archived`))}
+          </CommandGroup>
+        )}
 
         <CommandGroup heading="Workspaces">
           {workspaceItems.map(({ workspace: w, value }) => (

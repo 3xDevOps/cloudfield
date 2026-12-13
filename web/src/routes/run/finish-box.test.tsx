@@ -56,6 +56,7 @@ beforeEach(() => {
   vi.mocked(api.runReview).mockClear()
   vi.mocked(api.runClose).mockClear()
   vi.mocked(api.runArchive).mockClear()
+  vi.mocked(api.runResume).mockClear()
   vi.mocked(toast.error).mockClear()
   vi.mocked(toast.info).mockClear()
   checks({})
@@ -109,6 +110,18 @@ describe('FinishBox', () => {
     expect(box()).toBeNull()
     act(() => useStore.getState().patchRun('run_1', { sandbox: { state: 'ending', step: 'Waiting to save earlier work' } }))
     expect(box()?.textContent).toMatch(/^Closed without merging/)
+  })
+
+  it('offers Resume, never filled, beside the close of a session whose sandbox is gone', async () => {
+    seed({ sandbox: { state: 'none', released_at: '2026-08-14T10:10:00Z' } })
+    render(<Box />)
+    await screen.findByRole('button', { name: 'Mark complete' })
+    const resume = button('Resume')
+    expect(resume.className).not.toContain('bg-action')
+    fireEvent.click(resume)
+    await waitFor(() => expect(api.runResume).toHaveBeenCalledWith('run_1'))
+    act(() => useStore.getState().patchRun('run_1', { sandbox: { state: 'awake' } }))
+    expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull()
   })
 
   it('shows a session with no recorded review, which the sidebar lists as Finished: review, without a Review later that would do nothing', async () => {
@@ -459,7 +472,7 @@ describe('FinishBox', () => {
     it('shows how a failed session ended', () => {
       seed({ status: 'failed', state: '', review: undefined, reason: 'agent exited with status 1', finished_at: '2026-08-14T10:20:00Z' })
       render(<Box />)
-      expect(box()?.textContent).toMatch(/^Failed .* · agent exited with status 1Archive$/)
+      expect(box()?.textContent).toMatch(/^Failed .* · agent exited with status 1ResumeArchive$/)
       expect(button('Archive')).toBeDefined()
     })
 
@@ -519,6 +532,16 @@ describe('FinishBox', () => {
       expect((await screen.findByRole('alert')).textContent).toContain('Could not check its pull requests and commits: store: database is locked')
       fireEvent.click(button('Check again'))
       await waitFor(() => expect(box()?.textContent).toContain('are not merged'))
+    })
+
+    it('offers Resume first, and alone, to a member who may resume it but not archive it', async () => {
+      seed(ended)
+      useStore.setState({ capabilities: { gateway: 'remote', methods: ['run.resume'], ws: [] } })
+      render(<Box />)
+      expect(within(box()!).getAllByRole('button').map((b) => b.textContent)).toEqual(['Resume'])
+      fireEvent.click(button('Resume'))
+      await waitFor(() => expect(api.runResume).toHaveBeenCalledWith('run_1'))
+      expect(api.runCloseCheck).not.toHaveBeenCalled()
     })
 
     it('offers nothing to a member who may not archive it', () => {

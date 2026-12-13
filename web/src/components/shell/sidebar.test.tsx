@@ -145,6 +145,37 @@ describe('run rows', () => {
     expect(runList().getAllByRole('button', { name: /^Finished: review · finished/ })).toHaveLength(5)
   })
 
+  it('offers Resume in the hover slot of a row that can resume, in place of a plain Open', async () => {
+    const resume = vi.spyOn(api, 'runResume').mockResolvedValue({})
+    onTestFinished(() => resume.mockRestore())
+    const exited = 'the agent exited with code 0'
+    const stopped = run({ id: 'run_5', task: 'restart the agent', status: 'needs-attention', state: 'waiting', reason: `agent not running: ${exited}`, conversation_error: exited, conversation_resumable: true, sandbox: { state: 'awake' } })
+    useStore.setState((s) => ({ info: { ...s.info!, features: ['sandbox'] }, runs: { ...s.runs, run_5: toRecord(stopped) } }))
+    render(<AppShell />)
+    const rowOf = (task: string) => within(runList().getByText(task).closest('[data-slot="list-row"]') as HTMLElement)
+
+    for (const task of ['rewrite the checkout flow', 'answer the schema question']) expect(rowOf(task).queryByRole('button', { name: 'Resume' })).toBeNull()
+    expect(rowOf('restart the agent').queryByRole('button', { name: 'Open' })).toBeNull()
+    const finished = rowOf('tidy the readme').getByRole('button', { name: 'Resume' })
+    // Drawn at rest, the button leaves a title no room in a narrow sidebar.
+    expect(finished.closest('.w-0')).not.toBeNull()
+    await userEvent.click(finished)
+    expect(resume).toHaveBeenCalledWith('run_4')
+    await userEvent.click(rowOf('restart the agent').getByRole('button', { name: 'Resume' }))
+    expect(resume).toHaveBeenCalledWith('run_5')
+  })
+
+  it('shows a light Resume in place of the indicators on a coarse pointer, where it shows at rest', () => {
+    atViewport(1024, { pointer: 'coarse' })
+    useStore.setState((s) => ({ info: { ...s.info!, features: ['sandbox'] } }))
+    render(<AppShell />)
+    const rowOf = (task: string) => runList().getByText(task).closest('[data-slot="list-row"]') as HTMLElement
+
+    expect(within(rowOf('tidy the readme')).getByRole('button', { name: 'Resume' }).className).toContain('text-accent')
+    expect(rowOf('tidy the readme').querySelector('time')!.closest('.coarse\\:hidden')).not.toBeNull()
+    expect(rowOf('rewrite the checkout flow').querySelector('time')!.closest('.coarse\\:hidden')).toBeNull()
+  })
+
   it('marks a protected session row with a lock and no other', () => {
     const lock = { name: 'Protected: only its owner or an admin can steer, message or close it' }
     useStore.setState({ runs: { run_1: toRecord(run({ protected: true })), run_2: toRecord(run({ id: 'run_2', task: 'open session' })) } })

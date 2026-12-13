@@ -34,6 +34,10 @@ const (
 	// on its bound with something learned that the next page needs.
 	carried = "p"
 	wholeIn = "aether_session_history with view reports returns its summary whole"
+	// recordedBefore starts the next_before of a page of the conversation a
+	// session that runs in a terminal recorded over ACP before, which is
+	// older than its terminal. No terminal cursor holds a colon.
+	recordedBefore = "acp:"
 
 	startMissing = "this may be only the end of a message: the read stopped before it found the start. If there is more, it is the last message of the older page, at next_before, marked as a start"
 	endMissing   = "this is the start of a message; its end is on the newer page, or was never stored"
@@ -77,8 +81,9 @@ func runHistory(ctx context.Context, c calls, in historyInput) (string, any, err
 	limit := min(rowLimit(in.Limit), 50)
 	var before int64
 	var above scanState
-	if in.Before != "" && (r.ACP || in.View != "") {
-		number := in.Before
+	recorded := !r.ACP && in.View == "" && strings.HasPrefix(in.Before, recordedBefore)
+	if in.Before != "" && (r.ACP || recorded || in.View != "") {
+		number := strings.TrimPrefix(in.Before, recordedBefore)
 		if rest, ok := strings.CutPrefix(number, carried); ok && in.View == viewMessages {
 			if number, above, ok = above.parse(rest); !ok {
 				return "", nil, invalid("before %q is not a next_before this session returned", clip(in.Before, 64))
@@ -100,7 +105,7 @@ func runHistory(ctx context.Context, c calls, in historyInput) (string, any, err
 	}
 	untrusted := map[string]any{"reports": reps[:min(len(reps), limit)]}
 	out := map[string]any{"run_id": r.ID, "mode": r.Mode, "untrusted": untrusted}
-	if r.ACP {
+	if r.ACP || recorded {
 		var res protocol.RunACPHistoryResult
 		if err := c.read(ctx, protocol.MethodRunACPHistory, protocol.RunACPHistoryParams{RunID: r.ID, BeforeSeq: before, Limit: limit}, &res); err != nil {
 			return "", nil, err
@@ -125,7 +130,11 @@ func runHistory(ctx context.Context, c calls, in historyInput) (string, any, err
 		}
 		untrusted["conversation"] = frames
 		if len(frames) > 0 && frames[0].Seq > res.OldestSeq {
-			out["next_before"] = strconv.FormatInt(frames[0].Seq, 10)
+			next := strconv.FormatInt(frames[0].Seq, 10)
+			if recorded {
+				next = recordedBefore + next
+			}
+			out["next_before"] = next
 		}
 		if res.TruncatedBefore {
 			out["truncated_before"], out["note"] = true, historyExpired
@@ -155,7 +164,32 @@ func runHistory(ctx context.Context, c calls, in historyInput) (string, any, err
 	if res.TruncatedBefore {
 		out["truncated_before"], out["note"] = true, historyExpired
 	}
-	return fmt.Sprintf("%d terminal lines of session %s.", len(lines), r.ID), out, nil
+	summary := fmt.Sprintf("%d terminal lines of session %s.", len(lines), r.ID)
+	if !res.HasMore {
+		switch earlier, err := recordedOverACP(ctx, c.read, r.ID); {
+		case err != nil:
+			return "", nil, err
+		case earlier:
+			out["next_before"] = recordedBefore + "0"
+			summary += " Older: the conversation its agent recorded over ACP before it ran in a terminal, at next_before."
+		}
+	}
+	return summary, out, nil
+}
+
+// recordedOverACP reports whether session run, which runs in a terminal,
+// recorded a conversation over ACP before, as a Background session resumed
+// as a Standard one did: the server refuses the history of one that
+// recorded none.
+func recordedOverACP(ctx context.Context, read Call, run string) (bool, error) {
+	var perr *protocol.Error
+	switch _, _, err := itemsBefore(ctx, read, run, 0, 1); {
+	case errors.As(err, &perr) && (perr.Code == protocol.CodeInvalidParams || perr.Code == protocol.CodeMethodNotFound):
+		return false, nil
+	case err != nil:
+		return false, err
+	}
+	return true, nil
 }
 
 // reportHistory is the run's newest reports before the cursor, each whole
@@ -542,7 +576,12 @@ func (scanState) parse(rest string) (seq string, st scanState, ok bool) {
 // which is marked partial.
 func messageHistory(ctx context.Context, read Call, r protocol.Run, before int64, above scanState, limit int) (string, any, error) {
 	if !r.ACP {
-		return "", nil, invalid("session %s runs in a terminal now, where the agent's messages are not stored and stored ones cannot be read; read its terminal without view, or its reports with view reports", r.ID)
+		switch earlier, err := recordedOverACP(ctx, read, r.ID); {
+		case err != nil:
+			return "", nil, err
+		case !earlier:
+			return "", nil, invalid("session %s runs in a terminal now, where the agent's messages are not stored; read its terminal without view, or its reports with view reports", r.ID)
+		}
 	}
 	if before <= 0 {
 		above = scanState{top: true}
@@ -729,7 +768,7 @@ scan:
 // or after seq up to its last segment.
 func historyMore(ctx context.Context, read Call, r protocol.Run, more string) (string, any, error) {
 	bad := invalid("more %q is not a cut's more this session returned", clip(more, 64))
-	if !r.ACP || len(more) < 2 || len(more) > 64 {
+	if len(more) < 2 || len(more) > 64 {
 		return "", nil, bad
 	}
 	var nums []int64

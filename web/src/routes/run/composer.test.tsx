@@ -5,6 +5,7 @@ import type * as apiModule from '@/lib/api'
 import type { GatewayCapabilities } from '@/lib/types'
 import { Composer } from '@/routes/run/composer'
 import { saveComposerDraft } from '@/routes/run/composer-state'
+import { ResumeChoice } from '@/routes/run/resume-action'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
 import { alice, run, serverInfo, workspace } from '@/test/fixtures'
@@ -70,48 +71,89 @@ describe('session drop target status', () => {
   })
 })
 
-describe.each([{ mode: 'tui', acp: false }, { mode: 'acp', acp: true }] as const)('finished $mode session', (kind) => {
-  const sandboxServer = () => act(() => useStore.setState({ info: { ...serverInfo, member: alice, features: ['sandbox'] } }))
+describe.each([{ mode: 'tui', acp: false }, { mode: 'acp', acp: true }] as const)('ended $mode session', (kind) => {
+  const post = vi.fn(async () => true)
+  const sent = () => (kind.acp ? vi.mocked(api.runInject) : post)
+  const box = () => screen.getByRole(kind.acp ? 'combobox' : 'textbox', { name: 'Message the agent' })
 
-  it('offers Resume, which starts a new sandbox', async () => {
-    mount({ ...kind, ...closed })
-    sandboxServer()
-    expect(screen.getByText('This session has finished. Resume starts a new sandbox on its branch; running processes and installed packages do not come back.').role).toBe('status')
+  function open(over: Partial<ReturnType<typeof run>> = {}, methods = every) {
+    mount({ ...kind, ...closed, sandbox: { state: 'none' }, ...over }, methods, undefined, { post, errorFromComposer: false } as never)
+    act(() => {
+      useStore.setState({ info: { ...serverInfo, member: alice, features: ['sandbox'] } })
+      useStore.getState().acpStream('run_1', 'live')
+    })
+  }
 
-    fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
+  beforeEach(() => saveComposerDraft('run_1', { body: '', error: undefined }))
 
-    await waitFor(() => expect(api.runResume).toHaveBeenCalledWith('run_1'))
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Resume' })).toHaveProperty('disabled', false))
+  it('keeps a live message box, whose Resume and send resumes, then sends', async () => {
+    open()
+    expect(screen.getByText('This session has finished. Resume starts a new sandbox on its branch; running processes and installed packages do not come back.').className).not.toContain('sr-only')
+    expect(screen.queryByRole('button', { name: 'Resume' }), 'the header and the finish box hold Resume').toBeNull()
+    expect(box().getAttribute('placeholder')).toBe('Write a message to send when it resumes')
+    expect(screen.getByRole('button', { name: /^Send/ })).toHaveProperty('disabled', true)
+    fireEvent.change(box(), { target: { value: 'carry on with the tests' } })
+    expect(screen.getByRole('button', { name: 'Resume and send' }).className).toContain('bg-action')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Resume and send' }))
+
+    await waitFor(() => expect(sent()).toHaveBeenCalled())
+    expect(api.runResume).toHaveBeenCalledWith('run_1')
+    expect(vi.mocked(api.runResume).mock.invocationCallOrder[0]).toBeLessThan(sent().mock.invocationCallOrder[0]!)
   })
 
-  it('keeps a refused Resume above the box until Dismiss', async () => {
+  it('starts nothing while someone types', () => {
+    open()
+    fireEvent.change(box(), { target: { value: 'carry on' } })
+    expect(api.runWake).not.toHaveBeenCalled()
+    expect(api.runResume).not.toHaveBeenCalled()
+  })
+
+  it("keeps the draft and shows the server's words when the resume is refused", async () => {
     vi.mocked(api.runResume).mockRejectedValueOnce(new Error('run.resume: disk is 92% full'))
-    mount({ ...kind, ...closed })
-    sandboxServer()
-    fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
+    open()
+    fireEvent.change(box(), { target: { value: 'carry on' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Resume and send' }))
+
     const alert = await screen.findByRole('alert')
-    expect(alert.textContent).toContain('Resume failed: disk is 92% full')
+    expect(within(alert).getByRole('button', { name: 'Resume failed · disk is 92% full' })).toBeDefined()
+    expect(sent()).not.toHaveBeenCalled()
+    expect(box()).toHaveProperty('value', 'carry on')
     fireEvent.click(within(alert).getByRole('button', { name: 'Dismiss' }))
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  it('asks how to resume a subsession whose parent ended', async () => {
-    mount({ ...kind, ...closed, parent_run_id: 'run_parent' })
-    sandboxServer()
+  it('asks before a subsession of an ended parent resumes, then sends', async () => {
+    open({ parent_run_id: 'run_parent' })
+    render(<ResumeChoice />)
     act(() => useStore.getState().upsertRun(run({ ...kind, id: 'run_parent', status: 'completed' })))
+    fireEvent.change(box(), { target: { value: 'carry on' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Resume and send' }))
 
-    fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
     const dialog = await screen.findByRole('alertdialog', { name: 'Resume this subsession?' })
-    expect(within(dialog).getByRole('button', { name: 'Resume with its parent' })).toBeDefined()
+    expect(api.runResume).not.toHaveBeenCalled()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Resume on its own' }))
 
-    await waitFor(() => expect(api.runResume).toHaveBeenCalledWith('run_1', { detach: true }))
+    await waitFor(() => expect(sent()).toHaveBeenCalled())
+    expect(api.runResume).toHaveBeenCalledWith('run_1', { detach: true })
+  })
+
+  it('reopens the sandbox a server without the sandbox feature kept, then sends', async () => {
+    mount({ ...kind, ...closed, container_retained_until: '2026-08-15T10:30:00Z' }, every, undefined, { post, errorFromComposer: false } as never)
+    act(() => useStore.getState().acpStream('run_1', 'live'))
+    expect(screen.getByText('This session has finished. Resume reopens it in its kept sandbox.')).toBeDefined()
+    fireEvent.change(box(), { target: { value: 'carry on' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Resume and send' }))
+
+    await waitFor(() => expect(sent()).toHaveBeenCalled())
+    expect(api.runRelaunch).toHaveBeenCalledWith('run_1')
+    expect(api.runResume).not.toHaveBeenCalled()
   })
 
   it('offers nothing when the gateway cannot reopen a session', () => {
-    mount({ ...kind, ...closed }, { gateway: 'remote', methods: ['run.get'], ws: [] })
-    sandboxServer()
+    open({}, { gateway: 'remote', methods: ['run.get'], ws: [] })
     expect(screen.getByText('This session has finished.').role).toBe('status')
+    expect(screen.queryByRole(kind.acp ? 'combobox' : 'textbox')).toBeNull()
     expect(screen.queryByRole('button', { name: /Resume/ })).toBeNull()
   })
 })
@@ -168,7 +210,7 @@ describe.each([{ mode: 'tui', acp: false }, { mode: 'acp', acp: true }] as const
 
     fireEvent.click(screen.getByRole('button', { name: 'Resume and send' }))
 
-    expect((await screen.findByRole('alert')).textContent).toContain('run.resume: live session limit reached (3 of 3)')
+    expect(within(await screen.findByRole('alert')).getByRole('button', { name: 'Resume failed · live session limit reached (3 of 3)' })).toBeDefined()
     expect(sent()).not.toHaveBeenCalled()
     expect(box()).toHaveProperty('value', 'carry on')
   })

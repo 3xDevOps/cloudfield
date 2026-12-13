@@ -78,6 +78,18 @@ func printLogs(c *protocol.Client, w io.Writer, runID string, limit int, open ac
 	case open != nil:
 		return fmt.Errorf(named("session %s is a Standard session, which has no conversation to follow; cloudfield attach %s --read-only watches its terminal live"), r.ID, r.ID)
 	}
+	// A Standard session whose agent ran over ACP before, as one resumed from
+	// Background, keeps that conversation; the server refuses one that has none.
+	var rpc *protocol.Error
+	switch err = printACPLogs(c, w, r.ID, limit, nil); {
+	case errors.As(err, &rpc) && rpc.Code == protocol.CodeInvalidParams:
+	case err != nil:
+		return err
+	default:
+		if _, err = fmt.Fprintln(w, "[terminal output]"); err != nil {
+			return err
+		}
+	}
 	return printTerminalLogs(c, w, r.ID, limit)
 }
 

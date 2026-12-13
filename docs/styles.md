@@ -707,7 +707,8 @@ commands.
 `focusRing`, `fieldFocus` and `field` in `web/src/lib/utils.ts` are the shared
 focus and field styles. Buttons and navigation show their outlines only
 after Tab, never after a click or another key. One exception: Cancel in a
-session's close, kill, delete or free-sandbox confirmation takes focus when the confirmation opens and shows its
+session's close, kill, delete or free-sandbox confirmation, and in **Resume
+this subsession?**, whose **Resume on its own** cannot be undone, takes focus when the confirmation opens and shows its
 outline then (`focusRingShown`), so the safe default is visible; text fields use a 1px inset accent outline over the existing border with a
 faint 4px glow and no offset gap. The outline remains visible in forced-colors
 mode, where box shadows disappear. The Chat composer draws this treatment
@@ -744,7 +745,18 @@ words, then the **Side questions** toggle and then the pull request into
 **Panels** icon button, and only then lets the line naming who else pays
 truncate. Every `primary` button is filled only in the
 focused tile and drawn as `secondary` in any other, so the screen keeps one filled
-button. Under the header's left end the main view tab holds a 16px icon per
+button. **Resume** is the state's primary action for an ended session or one
+with no sandbox; while the message box holds text, its **Resume and send**
+pill is the filled button and the header's Resume draws `secondary`.
+Everywhere else Resume is `secondary` and visible without hover: in the
+header beside **Review**, in the finish box and the sandbox line, on every
+card and **All workspaces** row, on each Subsessions row, and on a Needs you
+row, whose own press opens the session for review; on a lane's label it is a
+`link`, in the line under the title. A sidebar row shows it in place of its
+time and indicators, so the title keeps its room: on hover and focus, and at
+rest on a coarse pointer, where it is a `link` so a list of rows does not
+stack into a column of buttons. Under the
+header's left end the main view tab holds a 16px icon per
 main view on `--canvas`, muted, the current one in text colour on a
 `bg-raised` pill with a `--seam` border and `shadow-button`, the pressed look
 of a panel switch; hover gives a part that is not current the

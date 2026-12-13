@@ -1,11 +1,19 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { RunCommandConfirmation } from '@/components/run-command-confirmation'
+import { api } from '@/lib/api'
 import type { Child, Run } from '@/lib/types'
 import { ChildRuns, costText } from '@/routes/run/child-runs'
+import { ResumeChoice } from '@/routes/run/resume-action'
 import { useStore } from '@/store'
 import { useChildSettings } from '@/store/children'
 import { toRecord } from '@/store/runs'
 import { alice, bob, fakeApi, run, serverInfo, workspace } from '@/test/fixtures'
+
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api')>()
+  const { fakeApi } = await import('@/test/fixtures')
+  return { ...actual, api: fakeApi() }
+})
 
 function setUp(runs: Run[], methods = ['*']) {
   useStore.setState({
@@ -159,6 +167,58 @@ describe('child run usage', () => {
     expect(within(waiting).getByLabelText('Waiting to start')).toBeDefined()
     expect(within(waiting).getByText('The server tries it again until it has room, for up to 24 hours from the request.')).toBeDefined()
     expect(within(waiting).queryByRole('button', { name: 'Open' })).toBeNull()
+  })
+})
+
+describe('Resume on a subsession row', () => {
+  const listing = (children: Child[]) => fakeApi({
+    runChildren: vi.fn(async () => ({
+      root_run_id: 'run_1',
+      children,
+      limits: { max_live: 8 },
+      usage: { runs: 1, metered_runs: 0, unmetered_runs: 1, input_tokens: 0, output_tokens: 0, cost_usd: 0, by_account: [] },
+    })),
+  })
+  const sandboxServer = { ...serverInfo, features: ['sandbox'] }
+  beforeEach(() => vi.clearAllMocks())
+
+  it('shows without hover only where the subsession can resume, on a record read for the row', async () => {
+    const parent = run()
+    const ended = run({ id: 'run_c1', parent_run_id: 'run_1', status: 'completed', state: 'finished', sandbox: { state: 'none' } })
+    setUp([parent, run({ id: 'run_c2', parent_run_id: 'run_1', sandbox: { state: 'awake' } })])
+    useStore.setState({ info: sandboxServer, hydrated: true, runsPaged: true })
+    vi.mocked(api.runList).mockResolvedValueOnce({ runs: [ended] })
+    render(<ChildRuns run={toRecord(parent)} inset={false} client={listing([child({ state: 'ended' }), child({ run_id: 'run_c2' }), child({ run_id: 'run_c3', state: 'queued' })])} />)
+    const [first, second, third] = within(await screen.findByRole('list', { name: /Subsessions of/ })).getAllByRole('listitem')
+    fireEvent.click(await within(first).findByRole('button', { name: 'Resume' }))
+    await waitFor(() => expect(api.runResume).toHaveBeenCalledWith('run_c1'))
+    expect(api.runList).toHaveBeenCalledWith({ ids: ['run_c1', 'run_c3'], ancestors: true })
+    expect(within(second).queryByRole('button', { name: 'Resume' })).toBeNull()
+    expect(within(third).queryByRole('button', { name: 'Resume' })).toBeNull()
+    expect(screen.queryByText(/Resume reopens this session only/)).toBeNull()
+  })
+
+  it('asks first under an ended parent, which says its ended subsessions stay ended', async () => {
+    const parent = run({ status: 'merged', state: 'finished', sandbox: { state: 'none' } })
+    setUp([
+      parent,
+      run({ id: 'run_c1', parent_run_id: 'run_1', status: 'abandoned', state: 'finished', sandbox: { state: 'none' } }),
+      run({ id: 'run_c2', parent_run_id: 'run_1', status: 'completed', state: 'finished', detached: true, sandbox: { state: 'none' } }),
+    ])
+    useStore.setState({ info: sandboxServer })
+    render(
+      <>
+        <ChildRuns run={toRecord(parent)} inset={false} client={listing([child({ state: 'ended' }), child({ run_id: 'run_c2', state: 'ended', detached: true })])} />
+        <ResumeChoice />
+      </>,
+    )
+    expect(await screen.findByText('Resume reopens this session only: its ended subsession stays ended until you resume it.')).toBeDefined()
+    const [first] = within(screen.getByRole('list', { name: /Subsessions of/ })).getAllByRole('listitem')
+    fireEvent.click(within(first).getByRole('button', { name: 'Resume' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Resume this subsession?' })
+    expect(api.runResume).not.toHaveBeenCalled()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Resume with its parent' }))
+    await waitFor(() => expect(vi.mocked(api.runResume).mock.calls).toEqual([['run_1'], ['run_c1']]))
   })
 })
 

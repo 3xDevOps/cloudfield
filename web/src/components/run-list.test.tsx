@@ -1,9 +1,18 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { toast } from 'sonner'
 import { RunList } from '@/components/run-list'
+import { api } from '@/lib/api'
 import { listedRuns } from '@/store/selectors'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
-import { run, runRecords, stateContext } from '@/test/fixtures'
+import { alice, run, runRecords, serverInfo, stateContext, workspace } from '@/test/fixtures'
+
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api')>()
+  const { fakeApi } = await import('@/test/fixtures')
+  return { ...actual, api: fakeApi() }
+})
 
 describe('run list', () => {
   it('marks a working row and opens it', () => {
@@ -20,6 +29,33 @@ describe('run list', () => {
       name: 'run',
       params: { runId: listed.id },
     })
+  })
+})
+
+describe('run list Resume', () => {
+  it('shows Resume on a row that can resume, resumes from it, and toasts a refusal in the server\'s words', async () => {
+    const ended = run({ id: 'run_ended', task: 'tidy the readme', status: 'merged', sandbox: { state: 'none' } })
+    useStore.setState({
+      hydrated: true,
+      hydrationError: null,
+      streamDead: false,
+      route: { name: 'overview', params: {} },
+      info: { ...serverInfo, member: alice, features: ['sandbox'] },
+      workspaces: { [workspace.id]: workspace },
+      capabilities: { gateway: 'remote', methods: ['*'], ws: [] },
+    })
+    render(<RunList runs={listedRuns('', stateContext({ runs: runRecords(run(), ended) }))} empty="No sessions yet" />)
+    const rowOf = (task: string) => within(screen.getByRole('button', { name: task }).closest('li')!)
+
+    expect(rowOf('rewrite the checkout flow').queryByRole('button', { name: 'Resume' })).toBeNull()
+    await userEvent.click(rowOf('tidy the readme').getByRole('button', { name: 'Resume' }))
+    expect(api.runResume).toHaveBeenCalledWith('run_ended')
+    expect(useStore.getState().route.name).toBe('overview')
+
+    vi.mocked(api.runResume).mockRejectedValueOnce(new Error('run.resume: live session limit reached'))
+    const failed = vi.spyOn(toast, 'error')
+    await userEvent.click(rowOf('tidy the readme').getByRole('button', { name: 'Resume' }))
+    await waitFor(() => expect(failed).toHaveBeenCalledWith('Resume failed: live session limit reached'))
   })
 })
 

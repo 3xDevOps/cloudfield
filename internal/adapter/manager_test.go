@@ -78,8 +78,24 @@ func newTestBus(t *testing.T) *events.InProc {
 }
 
 type fakeResults struct {
-	mu    sync.Mutex
-	ended map[domain.RunID]string
+	mu       sync.Mutex
+	ended    map[domain.RunID]string
+	sessions map[domain.RunID]string
+}
+
+func (f *fakeResults) AgentSession(run domain.RunID, account domain.Account, session string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.sessions == nil {
+		f.sessions = make(map[domain.RunID]string)
+	}
+	f.sessions[run] = account.String() + " " + session
+}
+
+func (f *fakeResults) session(run domain.RunID) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.sessions[run]
 }
 
 func (f *fakeResults) TurnEnded(run domain.RunID, message string) {
@@ -184,7 +200,9 @@ func TestManagerEndToEnd(t *testing.T) {
 	assertPayloads(t, payloads, want)
 }
 
-// A supervisor keeps the PTY open after the agent exits.
+// A supervisor keeps the PTY open after the agent exits. The session the
+// agent named goes to the scheduler too, with the login it ran on, for a
+// resume to take up.
 func TestManagerHandsOverTheResultWhileThePTYStaysOpen(t *testing.T) {
 	data, err := os.ReadFile("testdata/claude_clean.jsonl")
 	if err != nil {
@@ -196,7 +214,7 @@ func TestManagerHandsOverTheResultWhileThePTYStaysOpen(t *testing.T) {
 	go func() { _, _ = input.Write(data) }()
 	bus := newTestBus(t)
 	runs := &fakeRuns{runs: map[domain.RunID]*domain.Run{
-		run: {ID: run, WorkspaceID: "ws_1", Harness: "claude", Mode: domain.LaunchHeadless, Status: domain.RunRunning},
+		run: {ID: run, WorkspaceID: "ws_1", MemberID: "mem_1", AccountLogin: "work", Harness: "claude", Mode: domain.LaunchHeadless, Status: domain.RunRunning},
 	}}
 	results := startManager(t, bus, runs, &pipeTap{r: output})
 	publishRunning(t, bus, run)
@@ -204,6 +222,9 @@ func TestManagerHandsOverTheResultWhileThePTYStaysOpen(t *testing.T) {
 		message, ok := results.result(run)
 		return ok && message == "Fixed the backoff reset; the test suite passes."
 	})
+	if got, want := results.session(run), "mem_1/work b3e29e5a-0f1c-4c8e-a9d2-7f6e5d4c3b2a"; got != want {
+		t.Fatalf("session handed over = %q, want %q", got, want)
+	}
 }
 
 // TestManagerGracefulDegradation: runs without an adapter (unknown

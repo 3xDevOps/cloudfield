@@ -25,14 +25,30 @@ describe('SleepCallout', () => {
     expect(container.textContent).toBe('')
   })
 
-  it('wakes on Wake and folds a failed wake to one row that keeps the real error', async () => {
-    const wake = vi.spyOn(api, 'runWake').mockRejectedValue(new Error('scheduler: insufficient host memory headroom: 1.2 GiB available'))
+  it('offers an asleep session a plain Resume, not Wake, which wakes it through run.resume', async () => {
+    const wake = vi.spyOn(api, 'runWake')
+    const resume = vi.spyOn(api, 'runResume').mockReturnValue(new Promise(() => {}))
+    render(<SleepCallout run={record({ asleep_since: since })} opensUp />)
+    expect(screen.queryByRole('button', { name: 'Wake' })).toBeNull()
+    const button = screen.getByRole('button', { name: 'Resume' })
+    expect(button.className).toContain('bg-raised')
+    expect(await hintOn(button)).toBe('Starts the container and restores the conversation')
+    fireEvent.click(screen.getByRole('button', { name: /^Asleep since/ }))
+    expect(screen.getByText(/Send a message or press Resume to start it\.$/)).toBeDefined()
+    fireEvent.click(button)
+    await waitFor(() => expect(resume).toHaveBeenCalledWith('run_1'))
+    expect(wake).not.toHaveBeenCalled()
+    expect(await screen.findByText('Waking… Starting the container and restoring the agent’s conversation.')).toBeDefined()
+  })
+
+  it('resumes on Resume and folds a failed wake to one row that keeps the real error', async () => {
+    const resume = vi.spyOn(api, 'runResume').mockRejectedValue(new Error('scheduler: insufficient host memory headroom: 1.2 GiB available'))
     render(<SleepCallout run={record({ asleep_since: since })} />)
     expect(screen.getByText(/Asleep since/)).toBeDefined()
-    fireEvent.click(screen.getByRole('button', { name: 'Wake' }))
-    await waitFor(() => expect(wake).toHaveBeenCalledWith('run_1'))
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
+    await waitFor(() => expect(resume).toHaveBeenCalledWith('run_1'))
     expect(await screen.findByText('Wake failed')).toBeDefined()
-    expect(screen.getByRole('button', { name: 'Wake' })).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Resume' })).toBeDefined()
     const row = screen.getByRole('button', { name: /Wake failed · insufficient host memory headroom: 1.2 GiB available/ })
     expect(row.getAttribute('aria-expanded')).toBe('false')
     const details = document.getElementById(row.getAttribute('aria-controls')!)!
@@ -61,18 +77,18 @@ describe('SleepCallout', () => {
     expect(document.getElementById(row.getAttribute('aria-controls')!)!.textContent).toContain('wake the session: scheduler: disk full')
   })
 
-  it('leaves no empty strip for the Wake a member who cannot steer is not offered', () => {
+  it('leaves no empty strip for the Resume a member who cannot steer is not offered', () => {
     useStore.setState({ info: { member: { id: 'mem_viewer', role: 'viewer' } } } as never)
     const { container } = render(<SleepCallout run={record({ asleep_since: since, wake_error: 'scheduler: disk full' })} />)
     expect(screen.getByRole('button', { name: 'Wake failed · scheduler: disk full' })).toBeDefined()
     expect(container.querySelector('div:empty')).toBeNull()
   })
 
-  it('offers no Wake to a member who cannot steer, nor for a closed session', () => {
+  it('offers no Resume to a member who cannot steer, nor for a closed session', () => {
     useStore.setState({ info: { member: { id: 'mem_viewer', role: 'viewer' } } } as never)
     render(<SleepCallout run={record({ asleep_since: since })} />)
     expect(screen.getByText(/Asleep since/)).toBeDefined()
-    expect(screen.queryByRole('button', { name: 'Wake' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull()
     useStore.setState({ info: { member: { id: 'mem_admin', role: 'admin' } } } as never)
     const { container } = render(<SleepCallout run={record({ asleep_since: since, status: 'merged' })} />)
     expect(container.textContent).toBe('')
@@ -97,7 +113,7 @@ describe('SleepCallout', () => {
     const row = screen.getByRole('button', { name: /Asleep since/ })
     expect(row.textContent).not.toContain('processes stopped')
     fireEvent.click(row)
-    expect(screen.getByText(/Cloudfield kept the idle session in memory, so it wakes at once\. If it sleeps much longer .*press Wake to wake it/).hidden).toBe(false)
+    expect(screen.getByText(/Cloudfield kept the idle session in memory, so it wakes at once\. If it sleeps much longer .*press Resume to wake it/).hidden).toBe(false)
     expect(screen.queryByText(/saved the idle session to disk/)).toBeNull()
   })
 
@@ -184,13 +200,13 @@ describe('a conversation the agent did not restore', () => {
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
   })
 
-  it('leaves a paused session to its Resume, and an asleep one to its Wake', () => {
+  it('leaves a paused session to its Resume, and an asleep one to the Resume of its sandbox line', () => {
     const paused = render(<SleepCallout run={waiting({ paused: true })} />)
     expect(paused.container.textContent).toBe('')
     paused.unmount()
     render(<SleepCallout run={waiting({ asleep_since: since })} />)
     expect(screen.queryByText('Conversation not restored')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Wake' })).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Resume' })).toBeDefined()
   })
 })
 
@@ -299,20 +315,22 @@ describe('a Standard session whose agent is not running', () => {
     expect(dialog.textContent).not.toContain('timeline')
   })
 
-  it('stays while asleep, says so on its row, and offers Wake beside Resume', async () => {
+  it('stays while asleep, says so on its row, and offers Open the shell, which leaves the agent stopped, beside Resume', async () => {
     const wake = vi.spyOn(api, 'runWake').mockResolvedValue({})
+    const resume = vi.spyOn(api, 'runResume')
     const view = render(<SleepCallout run={shell({ asleep_since: since, asleep_saved: true })} />)
     expect(screen.getByRole('button', { name: new RegExp(`^Agent not running · ${exited} · asleep since \\S`) })).toBeDefined()
-    expect(actions()).toEqual(['Resume', 'Wake', 'Start a new conversation'])
-    expect(await hintOn(screen.getByRole('button', { name: 'Wake' }))).toBe('Wakes the session to its shell; a session that has to start from its disk runs the agent on its recorded conversation')
-    expect(details()).toMatch(/^.*Asleep since .*Resume wakes the session and starts the agent on the conversation it records\. Wake wakes the session to its shell; a session that has to start from its disk runs the agent on its recorded conversation\. Start a new conversation starts the agent on a new one\./s)
+    expect(actions()).toEqual(['Resume', 'Open the shell', 'Start a new conversation'])
+    expect(await hintOn(screen.getByRole('button', { name: 'Open the shell' }))).toBe('Wakes the session to its shell; a session that has to start from its disk runs the agent on its recorded conversation')
+    expect(details()).toMatch(/^.*Asleep since .*Resume wakes the session and starts the agent on the conversation it records\. Open the shell wakes the session to its shell; a session that has to start from its disk runs the agent on its recorded conversation\. Start a new conversation starts the agent on a new one\./s)
     view.unmount()
     render(<SleepCallout run={shell({ asleep_since: since, asleep_saved: true, conversation_resumable: undefined })} />)
-    expect(actions()).toEqual(['Wake', 'Start a new conversation'])
-    expect(await hintOn(screen.getByRole('button', { name: 'Wake' }))).toBe('Wakes the session to its shell; the agent stays stopped')
-    expect(details()).toContain('Wake wakes the session to its shell; the agent stays stopped. ')
-    fireEvent.click(screen.getByRole('button', { name: 'Wake' }))
+    expect(actions()).toEqual(['Open the shell', 'Start a new conversation'])
+    expect(await hintOn(screen.getByRole('button', { name: 'Open the shell' }))).toBe('Wakes the session to its shell; the agent stays stopped')
+    expect(details()).toContain('Open the shell wakes the session to its shell; the agent stays stopped. ')
+    fireEvent.click(screen.getByRole('button', { name: 'Open the shell' }))
     await waitFor(() => expect(wake).toHaveBeenCalledWith('run_1'))
+    expect(resume).not.toHaveBeenCalled()
   })
 
   it('says a Resume of an asleep session wakes it first', async () => {
@@ -324,16 +342,17 @@ describe('a Standard session whose agent is not running', () => {
     act(() => useStore.getState().patchRun('run_1', { conversation_error: undefined }))
   })
 
-  it('leaves a wake under way or failed to its own row, which does not say a message wakes it', () => {
+  it('leaves a wake under way or failed to its own row, which does not say a message wakes it', async () => {
     const view = render(<SleepCallout run={shell({ asleep_since: since, waking: true, conversation_resumable: undefined })} />)
     expect(screen.getByText('Waking… Starting the container.')).toBeDefined()
     view.unmount()
     render(<SleepCallout run={shell({ asleep_since: since, wake_error: 'scheduler: disk full' })} />)
     const row = screen.getByRole('button', { name: 'Wake failed · scheduler: disk full' })
-    expect(screen.getByRole('button', { name: 'Wake' })).toBeDefined()
+    expect(await hintOn(screen.getByRole('button', { name: 'Open the shell' }))).toBe('Wakes the session to its shell')
+    expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull()
     fireEvent.click(row)
     const text = document.getElementById(row.getAttribute('aria-controls')!)!.textContent
-    expect(text).toContain('Press Wake to start it.')
+    expect(text).toContain('Open the shell to start it.')
     expect(text).not.toContain('Send a message')
   })
 
@@ -436,11 +455,11 @@ describe('the sandbox line of an open session with no sandbox', () => {
     await waitFor(() => expect(useStore.getState().runs.run_1?.status).toBe('merged'))
   })
 
-  it('offers Close session beside Wake on a kept sandbox a resume could not wake', () => {
+  it('offers Close session beside Resume on a kept sandbox a resume could not wake', () => {
     render(<SleepCallout run={record({ asleep_since: since, wake_error: 'scheduler: disk full', sandbox: { state: 'asleep', ended_before: 'completed' } })} />)
     fireEvent.click(screen.getByRole('button', { name: 'Wake failed · scheduler: disk full' }))
     expect(screen.getByText(/Close session ends it again as completed, as it was before it was resumed\./)).toBeDefined()
-    for (const name of ['Wake', 'Close session']) expect(screen.getByRole('button', { name })).toBeDefined()
+    for (const name of ['Resume', 'Close session']) expect(screen.getByRole('button', { name })).toBeDefined()
   })
 
   it('offers no button to a member who cannot steer, and says who can retry', () => {

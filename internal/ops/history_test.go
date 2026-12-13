@@ -173,8 +173,47 @@ func TestSessionHistoryMessages(t *testing.T) {
 	terminal := testRun
 	terminal.ACP, terminal.Mode = false, "tui"
 	f.answers[protocol.MethodRunGet] = returns(protocol.RunResult{Run: terminal})
+	f.answers[protocol.MethodRunACPHistory] = notOverACP
 	if text, _, failed := try(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"}); !failed || !strings.Contains(text, "runs in a terminal") {
 		t.Fatalf("messages of a terminal session = %q", text)
+	}
+}
+
+// notOverACP answers run.acp.history as the server does for a session that
+// runs in a terminal and recorded nothing over ACP.
+var notOverACP = fails(&protocol.Error{Code: protocol.CodeInvalidParams, Message: "session run-1 does not run its agent over ACP"})
+
+// A session that runs in a terminal keeps the conversation it recorded over
+// ACP before, as a Background session resumed as a Standard one does: its
+// terminal's oldest page leads on to it, and its messages read.
+func TestSessionHistoryReadsTheConversationATerminalSessionRecordedBefore(t *testing.T) {
+	f := newFake(t)
+	cs := connectorSession(t, f)
+	terminal := testRun
+	terminal.ACP, terminal.Mode = false, "tui"
+	f.answers[protocol.MethodRunGet] = returns(protocol.RunResult{Run: terminal})
+	f.answers[protocol.MethodTerminalHistory] = returns(protocol.TerminalHistoryResult{Lines: []protocol.TerminalHistoryLine{{Text: "$ omp --resume"}}})
+	storedLog(f, stored(one(map[string]any{"kind": "turn_start", "turn": 1}), said("m1", "Fixed."), one(toolCall("t1", "completed", "ok"))))
+
+	text, out := run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1"})
+	if out["next_before"] != "acp:0" || !strings.Contains(text, "recorded over ACP") {
+		t.Fatalf("the terminal's oldest page = %q, next_before %v; want it to lead on to the recorded conversation", text, out["next_before"])
+	}
+	text, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "before": out["next_before"], "limit": 2})
+	if frames, _ := out["untrusted"].(map[string]any)["conversation"].([]any); len(frames) != 2 || out["next_before"] != "acp:2" {
+		t.Fatalf("the recorded conversation = %q %v, next_before %v", text, frames, out["next_before"])
+	}
+	_, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "before": out["next_before"]})
+	if frames, _ := out["untrusted"].(map[string]any)["conversation"].([]any); len(frames) != 1 || out["next_before"] != nil {
+		t.Fatalf("the recorded conversation's oldest page = %v, next_before %v", frames, out["next_before"])
+	}
+	if _, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1", "view": "messages"}); fmt.Sprint(messageTexts(out)) != "[Fixed.]" {
+		t.Fatalf("messages = %v", messageTexts(out))
+	}
+
+	f.answers[protocol.MethodRunACPHistory] = notOverACP
+	if text, out = run(t, cs, "aether_session_history", map[string]any{"run_id": "run-1"}); out["next_before"] != nil || strings.Contains(text, "ACP") {
+		t.Fatalf("a terminal session that recorded nothing over ACP = %q, next_before %v", text, out["next_before"])
 	}
 }
 

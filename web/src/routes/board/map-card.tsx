@@ -10,10 +10,11 @@ import { Card, CardControls, CardTitle } from '@/components/ui/card'
 import { Popover, PopoverAnchor } from '@/components/ui/popover'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { StatusDot } from '@/components/ui/status-dot'
+import { useCanResume } from '@/lib/resume'
 import { runLabel, stateName, stateTitle, stateWords, toneOf } from '@/lib/status'
 import { useClock } from '@/lib/clock'
 import { cn } from '@/lib/utils'
-import { CardActionButton, cardAction, ReplyComposer } from '@/routes/board/card-action'
+import { CardActionButton, cardAction, ReplyComposer, ResumeButton } from '@/routes/board/card-action'
 import type { MapCard } from '@/routes/board/selectors'
 import { useStore } from '@/store'
 import { diffTotals, notCurrentLine } from '@/store/diff'
@@ -41,7 +42,8 @@ export const MapNodeCard = memo(function MapNodeCard({ card, agentName, showOwne
   const totals = useMemo(() => diffTotals(snapshot?.files), [snapshot])
   const [replying, setReplying] = useState(false)
   const cardRef = useRef<HTMLElement>(null)
-  const action = cardAction(card)
+  const resumes = useCanResume(run)
+  const action = cardAction(card, resumes)
   const needsYou = card.group === 'needs-you'
   const label = runLabel(run)
   const since = needsYou ? card.waitingSince : run.stateChangedAt
@@ -97,6 +99,11 @@ export const MapNodeCard = memo(function MapNodeCard({ card, agentName, showOwne
             {action && (
               <CardControls className="invisible shrink-0 group-focus-within/card:visible group-hover/card:visible coarse:visible">
                 <CardActionButton card={card} action={action} onReply={() => setReplying(true)} />
+              </CardControls>
+            )}
+            {resumes && (
+              <CardControls className="shrink-0">
+                <ResumeButton run={run} />
               </CardControls>
             )}
             {fold && (

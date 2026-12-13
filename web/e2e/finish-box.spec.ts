@@ -24,7 +24,7 @@ interface State {
 }
 
 interface Planted {
-  /** The close, review and archive calls the page sent, as `method params`. */
+  /** The close, review, archive and resume calls the page sent, as `method params`. */
   sent: string[]
   /** Sends the rest of the end a close started, as the server would once the work is saved: the status it wrote, then the sandbox gone. */
   finishEnd: () => void
@@ -78,6 +78,10 @@ async function open(page: Page, aether: Aether, state: State): Promise<Planted> 
     })
   await closes('run.close', (params) => ({ status: params.outcome }))
   await closes('run.review', () => ({ status: 'completed', review: 'accepted' }))
+  await page.route('**/api/v1/run.resume', (route) => {
+    sent(route, 'run.resume')
+    return route.fulfill(json({}))
+  })
   await page.route('**/api/v1/run.archive', (route) => {
     const params = sent(route, 'run.archive')
     runs[0] = { ...runs[0], status_seq: (runs[0].status_seq as number) + 1, archived_at: params.archived ? iso(0) : undefined }
@@ -149,6 +153,16 @@ test('a sleeping session says the close starts its sandbox without the agent, un
   await box(page).getByRole('button', { name: 'Mark complete' }).click()
   await ends(page, planted, 'Marked complete')
   expect(planted.sent).toEqual(['run.review {"run_id":"run-finish-1","action":"complete"}'])
+})
+
+test('a session whose sandbox is gone offers a plain Resume beside the close, whose press asks the server to resume it', async ({ page, aether }) => {
+  const planted = await open(page, aether, { run: { sandbox: { state: 'none', released_at: iso(60) } } })
+  const resume = box(page).getByRole('button', { name: 'Resume', exact: true })
+  await expect(box(page).getByRole('button', { name: 'Mark complete' })).toBeVisible()
+  await expect(resume).toBeVisible()
+  await expect(resume).not.toHaveClass(/(^|\s)bg-action(\s|$)/)
+  await resume.click()
+  await expect.poll(() => planted.sent).toEqual(['run.resume {"run_id":"run-finish-1"}'])
 })
 
 test('an admin closes a teammate’s session from its page, told whose it is', async ({ page, aether }) => {

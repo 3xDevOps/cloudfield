@@ -1311,17 +1311,20 @@ un-pauses, wakes or starts a Standard session's agent, and starts the build
 of a sandbox it has none of without waiting for it; a login there is
 `-32002`, naming `run.subscription.switch`.
 
-On an ended Standard or Enhanced session it applies a launch's checks
+On an ended session it applies a launch's checks
 ([Resuming an ended session](failure-handling.md#resuming-an-ended-session))
 and reopens the same session row, which turns `needs-attention`. The call
 answers at once and a new sandbox is built on the session's branch; its
 `sandbox` block and `run.sleep` events report the build. In the response
 `finished_at` is null and `started_at` is the resume. A session whose end
 runs is `-32002` `session <id> is still ending; try again`, while one whose
-end waits is taken over: the resume saves its sandbox's work first. A
-Background session is `-32002`, and a row removed by `run.delete` returns
-not found. An older server, without the `sandbox` feature, reopens only a
-session that kept its sandbox, and only through `run.relaunch`.
+end waits is taken over: the resume saves its sandbox's work first. An
+ended Background session reopens as a Standard one of the same agent
+(`mode` `tui`, `acp` false), and a `run.mode` event says so; a server whose
+`server.info` lacks the `resume-background` feature refuses it with
+`-32002`. A row removed by `run.delete` returns not found. An older
+server, without the `sandbox` feature, reopens only a session that kept its
+sandbox, and only through `run.relaunch`.
 
 `run.wake` and `run.inject` never reopen an ended session: they answer
 `-32002` `<method>: session <id> has ended; resume it first with run.resume
@@ -1402,8 +1405,8 @@ call is refused with `-32602`, and with a lease another session holds with
 | `run.input.answer` | `{run_id, request_id, option_id, values, control_session_id, control_generation}`; `values` is the form answer object for `accept` on a form question, omitted otherwise | `{}`; a request already answered or cancelled is `-32003` with `data.reason` `already_answered` |
 | `run.acp.cancel` | `{run_id, control_session_id, control_generation}` | `{}`; pending requests are answered `cancelled` |
 | `run.acp.set_option` | `{run_id, option_id, value, control_session_id, control_generation}`; `value` is a value id string or a boolean | `{}`; the agent's new option list arrives as a `config_options` item. A model selection also updates the session's `model`, so a reopened session keeps it |
-| `run.acp.history` | `{run_id, before_seq, limit}` (View); `before_seq` 0 reads from the newest, `limit` at most 1000 | `{frames: [...], oldest_seq, truncated_before?}`, oldest first, cut like stream frames; metadata and items are one atomic retained page |
-| `run.acp.item` | `{run_id, seq}` (View) | `{item: {...}}`, whole; expired IDs return unavailable with an explicit retained-history expiry message, missing IDs return not-found |
+| `run.acp.history` | `{run_id, before_seq, limit}` (View); `before_seq` 0 reads from the newest, `limit` at most 1000 | `{frames: [...], oldest_seq, truncated_before?}`, oldest first, cut like stream frames; metadata and items are one atomic retained page. A session with `acp: false` gets the log it recorded as an Enhanced or ACP Background session before; with none, `before_seq` 0 is refused with `-32602` and `session <run_id> does not run its agent over ACP` |
+| `run.acp.item` | `{run_id, seq}` (View) | `{item: {...}}`, whole, from a session with `acp: false` too; expired IDs return unavailable with an explicit retained-history expiry message, missing IDs return not-found |
 | `run.mode.switch` | `{run_id, mode, control_session_id, control_generation}`; `mode` is `tui` (Standard) or `acp` (Enhanced); the lease may be omitted while nobody holds the session's control | `{run: {...}}` once the switch is done; see [Switching a running agent](enhanced-sessions.md#switching-a-running-agent) |
 | `run.subscription.list` | `{run_id}` | `{subscriptions: [{account_member_id, login, label, refusal}]}` for the session owner; `refusal` holds the reason a login cannot take the session, and a session no login can take fails with that error |
 | `run.subscription.switch` | `{run_id, account_member_id, login, control_session_id, control_generation}`; empty `login` selects the account's default, and the lease may be omitted while nobody holds control | `{run: {...}}` once the session owner has moved the session to the selected login |
@@ -1709,7 +1712,7 @@ not replay `run.input.respond`. From the moment a close or a stop begins, a
 decision is `-32001` `session <id> is closing, so its sudo request cannot be
 answered`, with `closed` or `being stopped` in place of `closing`. The
 request stays open, within its 10 minutes, for a resume that thaws the
-same agent; a headless session cannot be resumed.
+same agent.
 
 `question.answer` and `question.dismiss` admit only the question's recipient:
 the member in control of the session while one is (`control_held` for anyone

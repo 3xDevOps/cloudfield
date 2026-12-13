@@ -84,6 +84,23 @@ func (s *Scheduler) recordAgentSession(ctx context.Context, entry *supervised) {
 	}
 }
 
+// AgentSession records the session a headless run's agent named in its
+// output on account, which a print-mode agent reports in no hook, unless a
+// move is replacing that agent.
+func (s *Scheduler) AgentSession(run domain.RunID, account domain.Account, session string) {
+	s.mu.Lock()
+	entry := s.runs[run]
+	named := entry != nil && entry.launchMode == domain.LaunchHeadless && !entry.acp && !entry.moving && account == entry.account &&
+		domain.ValidAgentSessionID(session) && session != entry.agentSessionID
+	if named {
+		entry.agentSessionID = session
+	}
+	s.mu.Unlock()
+	if named {
+		s.recordAgentSession(context.Background(), entry)
+	}
+}
+
 // applyAgentReport returns the run's entry when its agent reported a new
 // session, for the caller to record outside the scheduler lock.
 func (s *Scheduler) applyAgentReport(ctx context.Context, run domain.RunID, report agentstatus.Report) (*supervised, error) {

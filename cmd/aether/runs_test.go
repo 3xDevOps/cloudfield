@@ -53,33 +53,33 @@ func TestRenderRuns(t *testing.T) {
 	}{
 		{
 			name: "default hides archived sessions",
-			want: "ID   STATUS                           AGENT   MODE        MEMBER  ACCOUNT        PARENT         MAIL  OVERLAP        TITLE      TASK\n" +
-				"r1   Working                          claude  standard    m1      m1                                                 Title one  task one\n" +
-				"r2   Needs you                        claude  enhanced    m2      m1 (fallback)                       a.go with bob  Title two  task two\n" +
-				"r4   Waiting for agents               claude  background  m1      m1                            2                    Integrate  task four\n" +
-				"r6   Failed                           claude              m1      m1                                                 Parked     task six\n" +
-				"r7   Failed                           claude              m1      m1                                                 Ended      task seven\n" +
-				"r8   Finished: review                 claude              m1      m1                                                 Done       task eight\n" +
-				"r9   Finished: review                 claude              m1      m1                                                 Later      task nine\n" +
-				"r10  Waiting for CI (status unknown)  claude              m1      m1                                                 CI         task ten\n" +
-				"r11  Waiting                          claude              m1      m1                                                 Legacy     task eleven\n" +
-				"r12  Waiting                          claude              m1      m1                                                 Parked     task twelve\n" +
-				"r13  Needs you                        claude              m1      m1                                                 Blocked    task thirteen\n" +
-				"r14  Needs you                        claude              m1      m1                                                 Paused     task fourteen\n" +
-				"r15  Answered                         claude              m1      m1                                                 Q&A        task fifteen\n" +
-				"r16  Waiting for process              claude              m1      m1                                                 Build      task sixteen\n" +
-				"r17  Waiting for CI                   claude              m1      m1             r4                                  Sub        task seventeen\n" +
-				"r18  Failed                           claude              m1      m1             r4                                  Held       task eighteen\n" +
-				"r19  Failed                           claude              m1      m1             r4 (detached)                       Detached   task nineteen\n",
+			want: "ID   STATUS                           SANDBOX  AGENT   MODE        MEMBER  ACCOUNT        PARENT         MAIL  OVERLAP        TITLE      TASK\n" +
+				"r1   Working                                   claude  standard    m1      m1                                                 Title one  task one\n" +
+				"r2   Needs you                                 claude  enhanced    m2      m1 (fallback)                       a.go with bob  Title two  task two\n" +
+				"r4   Waiting for agents                        claude  background  m1      m1                            2                    Integrate  task four\n" +
+				"r6   Failed                                    claude              m1      m1                                                 Parked     task six\n" +
+				"r7   Failed                                    claude              m1      m1                                                 Ended      task seven\n" +
+				"r8   Finished: review                          claude              m1      m1                                                 Done       task eight\n" +
+				"r9   Finished: review                          claude              m1      m1                                                 Later      task nine\n" +
+				"r10  Waiting for CI (status unknown)           claude              m1      m1                                                 CI         task ten\n" +
+				"r11  Waiting                                   claude              m1      m1                                                 Legacy     task eleven\n" +
+				"r12  Waiting                                   claude              m1      m1                                                 Parked     task twelve\n" +
+				"r13  Needs you                                 claude              m1      m1                                                 Blocked    task thirteen\n" +
+				"r14  Needs you                                 claude              m1      m1                                                 Paused     task fourteen\n" +
+				"r15  Answered                                  claude              m1      m1                                                 Q&A        task fifteen\n" +
+				"r16  Waiting for process                       claude              m1      m1                                                 Build      task sixteen\n" +
+				"r17  Waiting for CI                            claude              m1      m1             r4                                  Sub        task seventeen\n" +
+				"r18  Failed                                    claude              m1      m1             r4                                  Held       task eighteen\n" +
+				"r19  Failed                                    claude              m1      m1             r4 (detached)                       Detached   task nineteen\n",
 		},
 		{
 			name:     "--needs-you hides archived, waiting, worker, ended, finished and held subsession runs",
 			needsYou: true,
-			want: "ID   STATUS     AGENT   MODE      MEMBER  ACCOUNT        PARENT         MAIL  OVERLAP        TITLE      TASK\n" +
-				"r2   Needs you  claude  enhanced  m2      m1 (fallback)                       a.go with bob  Title two  task two\n" +
-				"r6   Failed     claude            m1      m1                                                 Parked     task six\n" +
-				"r13  Needs you  claude            m1      m1                                                 Blocked    task thirteen\n" +
-				"r19  Failed     claude            m1      m1             r4 (detached)                       Detached   task nineteen\n",
+			want: "ID   STATUS     SANDBOX  AGENT   MODE      MEMBER  ACCOUNT        PARENT         MAIL  OVERLAP        TITLE      TASK\n" +
+				"r2   Needs you           claude  enhanced  m2      m1 (fallback)                       a.go with bob  Title two  task two\n" +
+				"r6   Failed              claude            m1      m1                                                 Parked     task six\n" +
+				"r13  Needs you           claude            m1      m1                                                 Blocked    task thirteen\n" +
+				"r19  Failed              claude            m1      m1             r4 (detached)                       Detached   task nineteen\n",
 		},
 		{
 			name:     "--archived shows only archived sessions",
@@ -268,9 +268,9 @@ func TestNeedsYouSaysOnStderrWhatEachListedSessionNeeds(t *testing.T) {
 	if err := listRuns(c, &stdout, &stderr, true, false, false, false); err != nil {
 		t.Fatal(err)
 	}
-	wantTable := "ID  STATUS     AGENT   MODE      MEMBER  ACCOUNT  PARENT  MAIL  OVERLAP  TITLE   TASK\n" +
-		"r2  Needs you  claude  enhanced  Ada     Ada                             Clean   clean\n" +
-		"r5  Needs you  codex   standard  Bob     Bob                             Deploy  deploy\n"
+	wantTable := "ID  STATUS     SANDBOX  AGENT   MODE      MEMBER  ACCOUNT  PARENT  MAIL  OVERLAP  TITLE   TASK\n" +
+		"r2  Needs you           claude  enhanced  Ada     Ada                             Clean   clean\n" +
+		"r5  Needs you           codex   standard  Bob     Bob                             Deploy  deploy\n"
 	if got := stdout.String(); got != wantTable {
 		t.Errorf("sessions --needs-you stdout = %q, want %q", got, wantTable)
 	}
@@ -352,10 +352,10 @@ func TestRenderRunsNamesTheLoginASessionIsOn(t *testing.T) {
 	if err := renderRuns(&buf, io.Discard, runs, func(id string) string { return id }, map[string]string{}, nil, false, false); err != nil {
 		t.Fatal(err)
 	}
-	want := "ID  STATUS   AGENT   MODE  MEMBER  ACCOUNT              PARENT  MAIL  OVERLAP  TITLE    TASK\n" +
-		"r1  Working  claude        m1      m1, login work                              On work  one\n" +
-		"r2  Working  claude        m1      m1, login lgn-test2                         Removed  two\n" +
-		"r3  Working  claude        m1      m1                                          Default  three\n"
+	want := "ID  STATUS   SANDBOX  AGENT   MODE  MEMBER  ACCOUNT              PARENT  MAIL  OVERLAP  TITLE    TASK\n" +
+		"r1  Working           claude        m1      m1, login work                              On work  one\n" +
+		"r2  Working           claude        m1      m1, login lgn-test2                         Removed  two\n" +
+		"r3  Working           claude        m1      m1                                          Default  three\n"
 	if buf.String() != want {
 		t.Errorf("renderRuns =\n%s\nwant\n%s", buf.String(), want)
 	}
@@ -473,8 +473,8 @@ func TestASessionThatIsEndingSaysSo(t *testing.T) {
 	if err := renderRuns(&buf, io.Discard, []protocol.Run{r}, func(id string) string { return id }, nil, nil, false, false); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(buf.String(), "r1  Closed (ending)  claude") {
-		t.Errorf("sessions =\n%s\nwant r1 Closed (ending)", buf.String())
+	if !strings.Contains(buf.String(), "r1  Closed  ending   claude") {
+		t.Errorf("sessions =\n%s\nwant r1 Closed with its sandbox ending", buf.String())
 	}
 
 	buf.Reset()
@@ -484,5 +484,69 @@ func TestASessionThatIsEndingSaysSo(t *testing.T) {
 	}
 	if want := "sandbox      ending: Removing the sandbox\nend failed   device or resource busy\ntries again  from 2026-12-08T10:00:00Z\n"; !strings.Contains(buf.String(), want) {
 		t.Errorf("sessions r1 while its end waits =\n%s\nwant %q", buf.String(), want)
+	}
+}
+
+// SANDBOX holds each session's sandbox state from the server's sandbox
+// block, in place of a mark on its status; an older server sends no block,
+// so the cell is empty, or asleep for a session it says sleeps.
+func TestRenderRunsShowsEachSessionsSandbox(t *testing.T) {
+	asleep := "2026-12-08T09:00:00Z"
+	row := func(id, status, state string) protocol.Run {
+		r := protocol.Run{ID: id, Status: status, Harness: "claude", MemberID: "m1", AccountMemberID: "m1", Title: "T", Task: "t"}
+		if state != "" {
+			r.Sandbox = &protocol.RunSandbox{State: state}
+		}
+		return r
+	}
+	slept := row("r2", "needs-attention", protocol.SandboxAsleep)
+	slept.AsleepSince = &asleep
+	starting := row("r3", "running", protocol.SandboxStarting)
+	starting.Sandbox.Step = protocol.SandboxStepSetup
+	ending := row("r4", "abandoned", protocol.SandboxEnding)
+	ending.Sandbox.Step = protocol.SandboxStepSave
+	older := row("r7", "needs-attention", "")
+	older.AsleepSince = &asleep
+	runs := []protocol.Run{row("r1", "running", protocol.SandboxAwake), slept, starting, ending, row("r5", "merged", protocol.SandboxNone), row("r6", "running", ""), older}
+	var buf bytes.Buffer
+	if err := renderRuns(&buf, io.Discard, runs, func(id string) string { return id }, nil, nil, false, false); err != nil {
+		t.Fatal(err)
+	}
+	want := "ID  STATUS   SANDBOX   AGENT   MODE  MEMBER  ACCOUNT  PARENT  MAIL  OVERLAP  TITLE  TASK\n" +
+		"r1  Running  awake     claude        m1      m1                              T      t\n" +
+		"r2  Waiting  asleep    claude        m1      m1                              T      t\n" +
+		"r3  Running  starting  claude        m1      m1                              T      t\n" +
+		"r4  Closed   ending    claude        m1      m1                              T      t\n" +
+		"r5  Merged   none      claude        m1      m1                              T      t\n" +
+		"r6  Running            claude        m1      m1                              T      t\n" +
+		"r7  Waiting  asleep    claude        m1      m1                              T      t\n"
+	if buf.String() != want {
+		t.Errorf("sessions =\n%s\nwant\n%s", buf.String(), want)
+	}
+}
+
+// A session's view names its sandbox: the step a start is at, since when
+// it has none with the command that starts a new one, and why the last
+// start failed.
+func TestRunViewShowsTheSandbox(t *testing.T) {
+	released := "2026-12-08T09:00:00Z"
+	for _, tc := range []struct {
+		sandbox protocol.RunSandbox
+		want    string
+	}{
+		{protocol.RunSandbox{State: protocol.SandboxAwake}, "\nsandbox    awake\n"},
+		{protocol.RunSandbox{State: protocol.SandboxStarting, Step: protocol.SandboxStepCheckout}, "\nsandbox    starting: Checking out the branch\n"},
+		{protocol.RunSandbox{State: protocol.SandboxNone, ReleasedAt: &released}, named("\nsandbox    none since 2026-12-08T09:00:00Z; cloudfield resume r1 starts a new one\n")},
+		{protocol.RunSandbox{State: protocol.SandboxNone, ReleasedAt: &released, Error: "no space left on device"},
+			named("\nsandbox       none since 2026-12-08T09:00:00Z; cloudfield resume r1 starts a new one\nstart failed  no space left on device\n")},
+	} {
+		var buf bytes.Buffer
+		sandbox := tc.sandbox
+		if err := printRunView(&buf, viewOf(protocol.Run{ID: "r1", Status: "running", Sandbox: &sandbox}, "demo", nil, nil), ""); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(buf.String(), tc.want) {
+			t.Errorf("sessions r1 with sandbox %+v =\n%s\nwant %q", tc.sandbox, buf.String(), tc.want)
+		}
 	}
 }

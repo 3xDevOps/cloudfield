@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { RoomMessage } from '@/lib/types'
+import { resumeBackgroundFeature, type RoomMessage } from '@/lib/types'
 import { modeLabel } from '@/routes/run/agent-name'
 import { useStore } from '@/store'
 import { isTerminal, pruneRuns, type RunRecord } from '@/store/runs'
@@ -99,8 +99,8 @@ useStore.subscribe((state, previous) => {
 export type Pill = 'send' | 'steer' | 'queue' | 'interrupt' | 'stop-waiting' | 'resume' | 'resume-send' | 'ask'
 
 /**
- * `noSandbox`: an open session whose sandbox is gone, with no start under way. `startFailed`: its last start failed, and
- * the row above the box offers Retry, so an empty box shows its disabled Send.
+ * `noSandbox`: a session whose sandbox is gone, with no start under way. `startFailed`: its last start failed, or it has
+ * ended, and Retry or Resume sits outside the box, so an empty box shows its disabled Send.
  */
 export function pillFor({ paused, noSandbox, startFailed, turnRunning, backgroundWait, steering, queueHeld, empty }: {
   paused: boolean
@@ -137,14 +137,19 @@ export const noSandboxHint = 'The session has no sandbox. Resume starts a new on
 
 export const typingStartsHint = 'The session has no sandbox. Start typing, or press Resume, to build a new one on its branch.'
 
+/** The line under the box of an ended session, whose send resumes it first. */
+export function endedHint(run: RunRecord): string {
+  if (run.container_retained_until) return 'This session has finished. Resume reopens it in its kept sandbox.'
+  const where = run.publish_refusals?.some((r) => r.kept) ? 'with the checkout Cloudfield kept' : 'on its branch'
+  return `This session has finished. Resume starts a new sandbox ${where}${run.mode === 'headless' ? ' and reopens it as a Standard session' : ''}; running processes and installed packages do not come back.`
+}
+
+/** Why the box takes no message, or null. `canResume` is the viewer's Resume of the session: an ended one keeps its box. */
 export function composerBlock(run: RunRecord, maySteer: boolean, canResume: boolean): string | null {
   if (run.sandbox?.state === 'ending' && !canResume) return 'The session is closing and takes no messages.'
   if (isTerminal(run.status)) {
-    if (canResume) {
-      if (run.container_retained_until) return 'This session has finished. Resume reopens it in its kept sandbox.'
-      return `This session has finished. Resume starts a new sandbox ${run.publish_refusals?.some((r) => r.kept) ? 'with the checkout Cloudfield kept' : 'on its branch'}; running processes and installed packages do not come back.`
-    }
-    if (run.mode === 'headless') return 'This session has finished. A Background session cannot resume; launch a new session on its branch.'
+    if (canResume) return null
+    if (run.mode === 'headless' && !useStore.getState().info?.features?.includes(resumeBackgroundFeature)) return 'This session has finished. A Background session cannot resume; launch a new session on its branch.'
     if (!maySteer) return run.protected ? 'This session has finished. Only its owner or an admin can resume it.' : 'This session has finished. You can view it but not resume it.'
     return 'This session has finished.'
   }
@@ -168,7 +173,7 @@ export function enhancedBlock({ run, maySteer, canResume, refused, pending, hasL
   hasLease: boolean
 }): EnhancedGate | null {
   if (run.switching) return { reason: `Switching to ${modeLabel[run.switching] ?? run.switching}…` }
-  if (run.mode === 'headless') return { reason: 'Background sessions take no input.' }
+  if (run.mode === 'headless' && !isTerminal(run.status)) return { reason: 'Background sessions take no input.' }
   const base = composerBlock(run, maySteer, canResume)
   if (base) return { reason: base }
   if (refused) return { reason: refused }

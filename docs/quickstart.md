@@ -491,8 +491,9 @@ what the close affects, such as an open pull request or a session waiting on
 this one, and ask ([failure-handling.md](failure-handling.md#before-a-close)).
 Closing commits the
 agent's latest work to the session's branch, then removes the sandbox, with
-the files git ignores. **Resume** in the session's header or where the
-message box sat, or `cfd resume <session-id>`, brings the session back with
+the files git ignores. **Resume** on the session's page or on its row in
+any list, **Resume and send** with a message in its box, or
+`cfd resume <session-id>` brings the session back with
 its chat in a new sandbox on the session's branch
 ([Resuming an ended session](failure-handling.md#resuming-an-ended-session)).
 When the checkout holds work the branch lacks, such as a stash, the server

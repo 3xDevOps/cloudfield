@@ -1,4 +1,5 @@
 // The phone's Lanes filters carry the Finished sessions switch, count it as a changed filter, and Reset turns it back on.
+// A finished lane shows Resume on its row.
 
 import { expect, test } from './mobile'
 import { plantFinishedLanes } from './lanes-finished'
@@ -22,4 +23,20 @@ test('Filters has a Finished sessions switch: off counts one changed filter, Res
   await expect(showFinished).toBeChecked()
   await expect(page.getByRole('button', { name: 'Filters', exact: true })).toBeVisible()
   await expect(lane('section:finished')).toBeVisible()
+})
+
+test('a finished lane shows Resume on its row on a phone', async ({ page, aether }) => {
+  const { lane, runKey, openLanes } = await plantFinishedLanes(page, aether)
+  const resumed: string[] = []
+  await page.route('**/api/v1/run.resume', (route) => {
+    resumed.push((route.request().postDataJSON() as { run_id: string }).run_id)
+    return route.fulfill({ json: {} })
+  })
+  await openLanes(true)
+  await expect(lane('section:finished')).toHaveAttribute('aria-expanded', 'false')
+  await lane('section:finished').locator('[data-lane-chevron]').first().tap()
+  const resume = lane(runKey('done-1')).getByRole('button', { name: 'Resume', exact: true })
+  await expect(resume).toBeVisible()
+  await resume.tap()
+  await expect.poll(() => resumed).toEqual(['run-fin-done-1'])
 })

@@ -25,11 +25,12 @@ import { useIsMobile } from '@/lib/breakpoints'
 import { message } from '@/lib/format'
 import { useDelayed } from '@/lib/hooks'
 import { redirectRoute } from '@/lib/url-state'
+import { useCanResume } from '@/lib/resume'
 import { memberName } from '@/lib/member-name'
 import { needsYouConditions, openAction, plainNeedsInputAction, replyAnswers, replyRefused, stallInReason, type PrimaryAction } from '@/lib/needs-you'
 import { groupOf, presentRun } from '@/lib/status'
 import type { AttentionItem, RoomPostResult, RunInputRespondResult } from '@/lib/types'
-import { noLongerAnswers, targetRoute } from '@/routes/board/card-action'
+import { noLongerAnswers, ResumeButton, targetRoute, useRowResume } from '@/routes/board/card-action'
 import { runRoute } from '@/routes/run/views'
 import { ProposalsReadError } from '@/routes/members/sign-ins'
 import { asking, finished, freshAttention, refreshAttention, useAccountNeeds, useAttention, useAttentionFeed, useAttentionSupported, useEdgeNeed, useLastLooked, useMarkLooked, wentAhead } from '@/routes/needs-you/attention'
@@ -422,6 +423,18 @@ function ConversationAction({ run, label, onOpen }: { run: RunRecord; label: str
   )
 }
 
+/** Resume where the session's rows offer it, in place of a plain Open: the card's title opens the session. */
+function OpenOrResume({ run, label, onOpen }: { run: RunRecord; label: string; onOpen: () => void }) {
+  const resumes = useCanResume(run)
+  const resume = useRowResume(run)
+  return (
+    <>
+      {resumes && <RequestAction label={resume.label} disabled={resume.busy} onClick={resume.act} />}
+      {!(resumes && label === openAction.label) && <RequestAction label={label} onClick={onOpen} />}
+    </>
+  )
+}
+
 function AttentionCard({ item }: { item: AttentionItem }) {
   const navigate = useStore((s) => s.navigate)
   const run = useStore((s) => s.runs[item.run_id])
@@ -442,6 +455,7 @@ function AttentionCard({ item }: { item: AttentionItem }) {
   const holderName = useStore((s) => (holder ? memberName(s, holder) : undefined))
   const answers = item.kind === 'permission' || item.kind === 'question'
   const Inline = holder && answers ? undefined : refused ? undefined : inline(item, action?.kind === 'reply')
+  const opens = action && action.kind === 'open' ? action.label : 'Open'
   const detail = shownDetail(item, reason)
   return (
     <li>
@@ -471,7 +485,8 @@ function AttentionCard({ item }: { item: AttentionItem }) {
               <RequestActions>
                 {run && item.kind === 'conversation'
                   ? <ConversationAction run={run} label={action?.label ?? 'Open'} onOpen={openAction} />
-                  : <RequestAction label={action && action.kind === 'open' ? action.label : 'Open'} onClick={openAction} />}
+                  : run ? <OpenOrResume run={run} label={opens} onOpen={openAction} />
+                    : <RequestAction label={opens} onClick={openAction} />}
               </RequestActions>
             )}
           </RequestFooter>
@@ -481,19 +496,30 @@ function AttentionCard({ item }: { item: AttentionItem }) {
   )
 }
 
-function FinishedRow({ item }: { item: AttentionItem }) {
+function FinishedRow({ item, action }: { item: AttentionItem; action?: React.ReactNode }) {
   const navigate = useStore((s) => s.navigate)
   return (
     <li>
       <ListRow
         leading={<StatusDot tone="review" />}
         trailing={item.since && <RelativeTime at={item.since} compact className="text-ui-sm text-muted" />}
+        action={action}
         onClick={() => navigate('run', { runId: item.run_id })}
       >
         {item.title}
       </ListRow>
     </li>
   )
+}
+
+function HeldFinishedRow({ item, run }: { item: AttentionItem; run: RunRecord }) {
+  return <FinishedRow item={item} action={useCanResume(run) && <ResumeButton run={run} />} />
+}
+
+/** A finished session the store holds shows Resume where its other rows do. */
+function FinishedItem({ item }: { item: AttentionItem }) {
+  const run = useStore((s) => s.runs[item.run_id])
+  return run ? <HeldFinishedRow item={item} run={run} /> : <FinishedRow item={item} />
 }
 
 /** While the page shows a saved snapshot, the sessions it says need you; answering waits for the server. */
@@ -635,7 +661,7 @@ function NeedsYou() {
           <SectionLabel as="h2" id="needs-you-finished" className="px-1 pb-1">
             Finished: review the result · {done.length}
           </SectionLabel>
-          <ul>{done.map((item) => <FinishedRow key={item.run_id} item={item} />)}</ul>
+          <ul>{done.map((item) => <FinishedItem key={item.run_id} item={item} />)}</ul>
         </section>
       )}
     </div>

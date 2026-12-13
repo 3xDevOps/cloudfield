@@ -126,8 +126,8 @@ var writeOps = []Op{
 		"Use this when the user wants an awake live session frozen until aether_resume_session. It keeps its memory, and a pause does not stop the server closing a Standard or Enhanced session idle for 7 days.", pauseRun(protocol.MethodRunPause, "Paused")).
 		offer(TierReversible).calling(protocol.MethodServerInfo, protocol.MethodRunPause, protocol.MethodRunGet),
 	opOf("aether_resume_session", "Resume session", ScopeWrite, true, nextRuns,
-		"Use this when the user wants a paused session to continue, an ended session or one with no sandbox to start again, "+
-			"or a Standard session whose agent is not running to start it again on its recorded conversation.", pauseRun(protocol.MethodRunResume, "Resumed")).hints(false, true).
+		"Use this when the user wants a paused, ended or no-sandbox session going again (an ended Background one as Standard), "+
+			"or a Standard session's stopped agent started on its recorded conversation.", pauseRun(protocol.MethodRunResume, "Resumed")).hints(false, true).
 		offer(TierReversible).calling(protocol.MethodServerInfo, protocol.MethodRunResume, protocol.MethodRunGet),
 	opOf("aether_mark_reviewed", "Mark session reviewed", ScopeWrite, true, nextRuns,
 		"Use this when the user has checked a session's reported success: complete accepts it and closes the session, later puts it off, not-yet says the work is not finished."+closeRule, markReviewed).

@@ -201,7 +201,7 @@ function StartFailed({ run, failure, maySteer, opensUp }: { run: RunRecord; fail
 }
 
 /**
- * An idle session whose container Aether stopped or whose VM it paused in memory or saved, and the wake that brings it back;
+ * An idle session whose container Aether stopped or whose VM it paused in memory or saved, and Resume, which wakes it;
  * or one whose sandbox is starting, did not start or is being removed by its end; or an awake one whose agent did not
  * restore its conversation, and the two ways to open one; or a Standard one whose terminal runs a shell, awake, asleep or
  * paused, and the ways to start its agent again. `noComposer`: no message box is on screen, so a session with no sandbox
@@ -226,7 +226,7 @@ export function SleepCallout({ run, opensUp = false, noComposer = false }: { run
   if (run.sandbox?.state === 'ending') {
     return <EndingLine run={run} resumesAfter={maySteer && !canResumeEnded(run, cap) && canResumeEnded({ mode: run.mode, status: 'abandoned' }, cap)} />
   }
-  // A closed session reopens through Resume, which the header and its composer offer.
+  // A closed session reopens through Resume, which the header and the finish box offer.
   if (isTerminal(run.status)) return null
   if (run.sandbox?.state === 'starting') return <StartingLine run={run} />
   if (run.sandbox?.state === 'none') {
@@ -236,11 +236,13 @@ export function SleepCallout({ run, opensUp = false, noComposer = false }: { run
   }
   const waking = run.waking === true || busy
   const failure = error ?? run.wake_error
+  const shellOnly = agentNotRunning(run)
   const wake = async () => {
     setBusy(true)
     setError(undefined)
     try {
-      await api.runWake(run.id)
+      // run.resume would also start an agent that is not running; run.wake leaves it stopped in the shell.
+      await (shellOnly ? api.runWake(run.id) : api.runResume(run.id))
     } catch (err) {
       setError(errorSentence(err))
     } finally {
@@ -248,7 +250,7 @@ export function SleepCallout({ run, opensUp = false, noComposer = false }: { run
     }
   }
   // A wake under way or failed keeps its own row.
-  if (agentNotRunning(run) && !(since && (waking || failure !== undefined))) {
+  if (shellOnly && !(since && (waking || failure !== undefined))) {
     return <AgentCallout run={run} maySteer={maySteer} paused={paused} opensUp={opensUp} onWake={() => void wake()} />
   }
   // A paused session's Resume restores the conversation itself.
@@ -264,15 +266,20 @@ export function SleepCallout({ run, opensUp = false, noComposer = false }: { run
       ? 'Cloudfield saved the idle session to disk.' + kept
       : 'Cloudfield stopped the idle container. The conversation, files and checkout are kept; running processes are not.')
     // A message to an agent that is not running waits without a wake.
-    + (maySteer ? `${agentNotRunning(run) ? ' Press Wake' : ' Send a message or press Wake'} to ${inMemory ? 'wake' : saved ? 'restore' : 'start'} it.` : '')
-  const wakeButton = (variant: 'link' | 'secondary') => maySteer && (
-    <Button size="sm" variant={variant} hint={inMemory ? 'Wakes the session from memory' : saved ? 'Restores the saved session' : 'Starts the container and restores the conversation'} onClick={() => void wake()}>
-      Wake
+    + (maySteer ? `${shellOnly ? ' Open the shell' : ' Send a message or press Resume'} to ${inMemory ? 'wake' : saved ? 'restore' : 'start'} it.` : '')
+  const wakeButton = maySteer && (
+    <Button
+      size="sm"
+      variant="secondary"
+      hint={shellOnly ? 'Wakes the session to its shell' : inMemory ? 'Wakes the session from memory' : saved ? 'Restores the saved session' : 'Starts the container and restores the conversation'}
+      onClick={() => void wake()}
+    >
+      {shellOnly ? 'Open the shell' : 'Resume'}
     </Button>
   )
   if (failed) {
     return (
-      <CalloutRow tone="failed" title="Wake failed" inline={failure.replace(/^wake the session: /, '')} actions={maySteer && <>{wakeButton('secondary')}<CloseAsBefore run={run} /></>} opensUp={opensUp}>
+      <CalloutRow tone="failed" title="Wake failed" inline={failure.replace(/^wake the session: /, '')} actions={maySteer && <>{wakeButton}<CloseAsBefore run={run} /></>} opensUp={opensUp}>
         <p>{failure}</p>
         <p className="mt-1 text-muted">
           Asleep since {at}. {about}
@@ -286,7 +293,7 @@ export function SleepCallout({ run, opensUp = false, noComposer = false }: { run
       {waking ? (
         <p className="flex min-h-6 items-center gap-2 py-0.5 text-ui-sm text-muted coarse:min-h-11">
           <Spinner label="Waking" />
-          <span className="min-w-0 flex-1 break-words">Waking… {inMemory ? 'Bringing the session back from memory.' : saved ? 'Restoring the saved session.' : agentNotRunning(run) && !run.conversation_resumable ? 'Starting the container.' : 'Starting the container and restoring the agent’s conversation.'}</span>
+          <span className="min-w-0 flex-1 break-words">Waking… {inMemory ? 'Bringing the session back from memory.' : saved ? 'Restoring the saved session.' : shellOnly && !run.conversation_resumable ? 'Starting the container.' : 'Starting the container and restoring the agent’s conversation.'}</span>
         </p>
       ) : (
         <>
@@ -302,7 +309,7 @@ export function SleepCallout({ run, opensUp = false, noComposer = false }: { run
                 onToggle={() => setOpen(!open)}
               />
             </div>
-            {wakeButton('link')}
+            {wakeButton}
           </div>
           {!opensUp && <p id={aboutID} hidden={!open} className="pb-1 pl-5.5 text-ui-sm text-muted">{about}</p>}
         </>

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { create } from 'zustand'
 import { deliveryLabel } from '@/components/palette/inject-dialog'
@@ -6,19 +6,79 @@ import { Button } from '@/components/ui/button'
 import { PopoverContent } from '@/components/ui/popover'
 import { Textarea } from '@/components/ui/textarea'
 import { api } from '@/lib/api'
-import { message } from '@/lib/format'
+import { clockTime, message } from '@/lib/format'
 import { needsYouConditions, openAction, replyRefused, type NeedsYouTarget, type PrimaryAction } from '@/lib/needs-you'
+import { resumeLabel, useCanResume, useResumeRun } from '@/lib/resume'
 import type { BoardCard } from '@/routes/board/selectors'
 import { defaultView, runRoute, type RunView } from '@/routes/run/views'
 import { useStore } from '@/store'
-import type { RunRecord } from '@/store/runs'
+import { useStale } from '@/store/hooks'
+import { isTerminal, type RunRecord } from '@/store/runs'
 import type { UiSlice, Route } from '@/store/ui'
 
 const conditionOf = (card: BoardCard) => needsYouConditions.find((c) => c.id === card.needsYou)
 
-export function cardAction(card: BoardCard): PrimaryAction | undefined {
+/** A plain Open beside a row that opens its session itself: where the row shows Resume, Resume takes its place. */
+export const opensOnly = (action: PrimaryAction) => action.kind === 'open' && action.label === openAction.label
+
+export function cardAction(card: BoardCard, resumes = false): PrimaryAction | undefined {
   if (card.group !== 'needs-you') return undefined
-  return conditionOf(card)?.action(card.run) ?? openAction
+  const action = conditionOf(card)?.action(card.run) ?? openAction
+  return resumes && opensOnly(action) ? undefined : action
+}
+
+/** Resume for a session's row, which a refusal toasts in the server's words. */
+export function useRowResume(run: RunRecord): { label: string; busy: boolean; act: () => void } {
+  const resume = useResumeRun()
+  const [busy, setBusy] = useState(false)
+  return {
+    label: resumeLabel(run),
+    busy,
+    act: () => {
+      setBusy(true)
+      void resume(run).finally(() => setBusy(false))
+    },
+  }
+}
+
+interface ResumeProps {
+  run: RunRecord
+  variant?: 'secondary' | 'link'
+  tabIndex?: number
+  disabled?: boolean
+}
+
+/** A visible Resume, drawn where useCanResume allows it. No surface it sits on holds a refusal, so that is a toast. */
+export function ResumeButton({ run, variant = 'secondary', tabIndex, disabled }: ResumeProps) {
+  const { label, busy, act } = useRowResume(run)
+  const stale = useStale()
+  const released = !isTerminal(run.status) && run.sandbox?.released_at
+  return (
+    <Button
+      variant={variant}
+      size="sm"
+      tabIndex={tabIndex}
+      disabled={busy || stale || disabled}
+      hint={released ? `No sandbox since ${clockTime(released)}` : undefined}
+      onClick={(event) => {
+        // A click on a lane row opens its card.
+        event.stopPropagation()
+        act()
+      }}
+    >
+      {label}
+    </Button>
+  )
+}
+
+export function ResumeIfAllowed(props: ResumeProps) {
+  return useCanResume(props.run) ? <ResumeButton {...props} /> : null
+}
+
+/** Resume for a session the store holds, such as the parent a folded family of lanes stands for. */
+export function HeldResume({ runID, ...props }: Omit<ResumeProps, 'run'> & { runID: string }) {
+  const run = useStore((s) => s.runs[runID])
+  return run ? <ResumeIfAllowed run={run} {...props} /> : null
 }
 
 interface Reply {

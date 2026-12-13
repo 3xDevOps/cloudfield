@@ -1,7 +1,9 @@
 import type { Locator } from '@playwright/test'
 import { expect, test } from './fixtures'
 import type { WorkspaceResult } from './harness/client'
+import { dockerReachable } from './harness/server'
 import { seedWorkspace } from './harness/setup'
+import { closedSession } from './new-sandbox'
 
 // Workspace setup needs the real gateway/server, but does not launch a Docker run.
 // A short touch viewport exercises the group heading plus coarse option heights.
@@ -95,4 +97,31 @@ test('palette announces initial selection, scrolls keyboard results, restores br
   await page.keyboard.press('Escape')
   await expect(dialog).toHaveCount(0)
   await expect(trigger).toBeFocused()
+})
+
+test.describe('an archived session', () => {
+  test.use({ viewport: { width: 1280, height: 800 }, hasTouch: false })
+
+  test('is found by search, opens, and Resume brings it back out of the archive', async ({ page, aether }) => {
+    test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
+    const { member, runID } = await closedSession(page, aether)
+    const read = async () => (await member.api.rpc<{ run: { status: string; archived_at?: string } }>('run.get', { run_id: runID })).run
+    await member.api.rpc('run.archive', { run_id: runID, archived: true })
+    await page.goto(member.url)
+    const row = page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('region', { name: 'Sessions' }).locator(`[data-run-row="${runID}"]`)
+    await expect(row).toHaveCount(0)
+
+    await page.getByRole('button', { name: 'Search', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Command Palette' })
+    await dialog.getByRole('combobox').fill(runID)
+    const hit = dialog.getByRole('group', { name: 'Archived' }).getByRole('option')
+    await hit.click()
+    await expect(page.getByRole('region', { name: 'Finish' })).toContainText('Archived')
+    await page.locator('[data-slot="pane-header"]').getByRole('button', { name: 'Resume', exact: true }).click()
+    await expect.poll(async () => {
+      const resumed = await read()
+      return [resumed.archived_at ?? null, ['completed', 'merged', 'abandoned', 'failed', 'interrupted'].includes(resumed.status)]
+    }, { timeout: 60_000 }).toEqual([null, false])
+    await expect(row).toBeVisible()
+  })
 })

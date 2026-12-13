@@ -548,6 +548,57 @@ describe('Needs you actions', () => {
   })
 })
 
+describe('Resume on a card', () => {
+  const released = run({ id: 'run_released', task: 'lost its sandbox', status: 'needs-attention', state: 'finished', review: 'ready', sandbox: { state: 'none', released_at: '2026-08-14T10:40:00Z' } })
+  const asleep = run({ id: 'run_asleep', task: 'sleeping it off', status: 'needs-attention', state: 'finished', review: 'ready', asleep_since: '2026-08-14T10:40:00Z', sandbox: { state: 'asleep' } })
+  const background = run({ id: 'run_background', task: 'ran in the background', mode: 'headless', status: 'merged', finished_at: '2026-08-14T10:25:00Z', sandbox: { state: 'none' } })
+  const serveSandboxes = () => act(() => useStore.setState({ info: { ...serverInfo, member: alice, features: ['workspace-access', 'sandbox'] } }))
+  const resumeOn = (task: string) => cardOf(task).queryByRole('button', { name: 'Resume' })
+
+  it('shows Resume without hover on a card that can resume, and on no other', async () => {
+    seed([working, asleep, released, background, { ...merged, sandbox: { state: 'none' } }])
+    renderBoard()
+    expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull()
+
+    serveSandboxes()
+    for (const task of ['landed already', 'lost its sandbox']) expect(resumeOn(task)!.closest('.hidden, .invisible')).toBeNull()
+    for (const task of ['still going', 'sleeping it off', 'ran in the background']) expect(resumeOn(task)).toBeNull()
+    await userEvent.click(resumeOn('landed already')!)
+    expect(api.runResume).toHaveBeenCalledWith(merged.id)
+  })
+
+  it('puts Resume in place of a plain Open on a Needs you card, and keeps any other action', async () => {
+    const exited = 'the agent exited with code 0'
+    seed([stopped, run({ id: 'run_agent', task: 'agent stopped', status: 'needs-attention', state: 'waiting', reason: `agent not running: ${exited}`, conversation_error: exited, conversation_resumable: true, sandbox: { state: 'awake' } })])
+    serveSandboxes()
+    renderBoard()
+
+    expect(cardOf('agent stopped').getAllByRole('button').map((button) => button.textContent)).toEqual(['agent stopped', 'Resume'])
+    expect(cardOf('waiting on you').getAllByRole('button').map((button) => button.textContent)).toEqual(['waiting on you', 'Reply'])
+    await userEvent.click(resumeOn('agent stopped')!)
+    expect(api.runResume).toHaveBeenCalledWith('run_agent')
+  })
+
+  it("toasts a refused Resume in the server's words", async () => {
+    vi.mocked(api.runResume).mockRejectedValueOnce(new Error('run.resume: host capacity unavailable'))
+    seed([{ ...merged, sandbox: { state: 'none' } }])
+    serveSandboxes()
+    renderBoard()
+    await userEvent.click(resumeOn('landed already')!)
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Resume failed: host capacity unavailable'))
+  })
+
+  it('shows Resume on a map card', async () => {
+    seed([working, released])
+    serveSandboxes()
+    renderBoard()
+    await userEvent.click(screen.getByRole('tab', { name: 'Map' }))
+
+    expect(resumeOn('lost its sandbox')!.closest('.hidden, .invisible')).toBeNull()
+    expect(resumeOn('still going')).toBeNull()
+  })
+})
+
 describe('Finished footer', () => {
   // The store holds a page of finished sessions; the footer counts the rest and reads them on request.
   it('offers the finished and archived sessions the server has not been asked for', async () => {

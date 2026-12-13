@@ -52,7 +52,7 @@ import type { FrameTile } from '@/routes/run'
 import { useStore } from '@/store'
 import { agentMailVia, heldFor, unansweredQuestions } from '@/store/collaboration'
 import { useHeaderPrimary, useNeedsYouRuns, useRunPresentation, useRunSince } from '@/store/hooks'
-import { isTerminal, type RunRecord } from '@/store/runs'
+import type { RunRecord } from '@/store/runs'
 import type { NavigateOptions } from '@/store/ui'
 import { agentState } from '@/store/subagents'
 import { stateContextOf } from '@/store/selectors'
@@ -133,16 +133,20 @@ export function usePrimaryAction(run: RunRecord, shown: RunView[], agent: AgentT
   }
 }
 
+// The views a desktop tile docks an Enhanced session's message box under, as routes/run/index.tsx does.
+const dockViews: RunView[] = ['changes', 'files', 'trace']
+
 /**
  * The header's filled action, and Resume plain beside it when the session asks for another one, such as Review, or while
- * Chat's box holds a message, whose Resume and send is then the filled one.
+ * the message box on screen, Chat's or the docked one, holds a message, whose Resume and send is then the filled one.
  */
-export function useHeaderActions(run: RunRecord, shown: RunView[], agent: AgentTerminal, nav: RunNavigation): { primary: FrameAction | null; beside: FrameAction | null; dialog: React.ReactNode } {
+export function useHeaderActions(run: RunRecord, shown: RunView[], agent: AgentTerminal, nav: RunNavigation): { primary: FrameAction | null; beside: FrameAction | null } {
   const needed = usePrimaryAction(run, shown, agent, nav)
-  const resume = useResumeAction(run)
-  const typed = useDraftTyped(run.id) && !isTerminal(run.status) && shown.includes('session')
+  const docked = !useIsMobile() && run.acp === true && agent.steerable && dockViews.includes(shown[0])
+  const resume = useResumeAction(run, shown.includes('session') || docked || (!run.acp && shown.includes('terminal')))
+  const typed = useDraftTyped(run.id) && (shown.includes('session') || docked)
   const plain = Boolean(needed) || typed
-  return { primary: needed ?? (plain ? null : resume.action), beside: plain ? resume.action : null, dialog: resume.dialog }
+  return { primary: needed ?? (plain ? null : resume.action), beside: plain ? resume.action : null }
 }
 
 /** A phone's header line cuts what a wait last read short, so it gets a line of its own. */
@@ -485,7 +489,7 @@ export function RunHeader({
   const compact = row.width > 0 && row.width < 800
   const squeeze = runLoginName(run) !== '' || !!run.account_login_per_use
   const accountOwner = useRunAccountOwner(run)
-  const { primary, beside, dialog: resumeDialog } = useHeaderActions(run, shown, agent, nav)
+  const { primary, beside } = useHeaderActions(run, shown, agent, nav)
   const modeSwitch = useModeSwitch(run, agent, agentEntry)
   const subscriptionSwitch = useSubscriptionSwitch(run, agent)
   const editor = useOpenInEditor(run)
@@ -537,7 +541,6 @@ export function RunHeader({
   const dialogs = (
     <>
       {controls && <HeaderNewConversation run={run} />}
-      {controls && resumeDialog}
       {modeSwitch.dialog}
       {subscriptionSwitch.dialog}
       {pullRequest.panel}

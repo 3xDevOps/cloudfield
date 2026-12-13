@@ -10,10 +10,12 @@ import { StatusDot, type Tone } from '@/components/ui/status-dot'
 import { api, type Api } from '@/lib/api'
 import { errorSentence, message, money } from '@/lib/format'
 import { memberName } from '@/lib/member-name'
+import { useCanResume } from '@/lib/resume'
 import { runLoginName } from '@/lib/run-account'
 import { runLabel } from '@/lib/status'
 import type { Child, ChildState, ChildUsage, RunChildrenResult } from '@/lib/types'
 import { cn } from '@/lib/utils'
+import { HeldResume } from '@/routes/board/card-action'
 import { RetryRead } from '@/routes/run/retry-read'
 import { limitsText } from '@/routes/settings/children'
 import { useStore } from '@/store'
@@ -122,6 +124,7 @@ function ChildRow({ child }: { child: Child }) {
         : <p className="pl-4 text-ui-sm break-words text-state-failed">{child.error}</p>)}
       {waiting && <p className="pl-4 text-ui-sm text-muted">The server tries it again until it has room, for up to 24 hours from the request.</p>}
       <div className="flex gap-1 pl-3">
+        <HeldResume runID={child.run_id} />
         {started && !waiting && <Button size="sm" variant="ghost" onClick={() => navigate('run', { runId: child.run_id })}>Open</Button>}
         {waiting && machines && <Button size="sm" variant="ghost" onClick={() => navigate('settings', { section: 'machines' })}>Open Machines</Button>}
       </div>
@@ -215,6 +218,9 @@ export function useChildRunsItems(run: RunRecord, client: Api = api): ExtraItem[
 
 export function ChildRuns({ run, inset, client = api }: { run: RunRecord; inset: boolean; client?: Api }) {
   const { result, error, retrying, retry } = useChildren(run, client)
+  useHeldRuns(useMemo(() => result?.children.map((child) => child.run_id) ?? [], [result]))
+  const resumable = useCanResume(run) && isTerminal(run.status)
+  const ended = useStore((s) => result?.children.filter((child) => !child.detached && s.runs[child.run_id] && isTerminal(s.runs[child.run_id].status)).length ?? 0)
   if (!result?.children.length && !error) return null
   return (
     <section aria-label="Subsessions" className={cn('flex flex-col gap-2 border-b border-seam py-3 last:border-b-0', inset && 'px-4')}>
@@ -230,6 +236,13 @@ export function ChildRuns({ run, inset, client = api }: { run: RunRecord; inset:
       )}
       {result && (
         <>
+          {resumable && ended > 0 && (
+            <p className="text-ui-sm text-muted">
+              {ended === 1
+                ? 'Resume reopens this session only: its ended subsession stays ended until you resume it.'
+                : `Resume reopens this session only: its ${ended} ended subsessions stay ended until you resume them.`}
+            </p>
+          )}
           <ul aria-label={`Subsessions of ${runLabel(run)}`} className="flex flex-col divide-y divide-seam">
             {result.children.map((child) => (
               <ChildRow key={child.run_id} child={child} />

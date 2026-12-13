@@ -104,7 +104,7 @@ func TestSessionsShowAConversationNotRestored(t *testing.T) {
 	if err := renderRuns(&table, &needs, []protocol.Run{waiting}, func(string) string { return "Ada" }, nil, []protocol.AttentionItem{item}, true, false); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(table.String(), "r1  Disconnected (conversation not restored)  claude") {
+	if !strings.Contains(table.String(), "r1  Disconnected (conversation not restored)           claude") {
 		t.Errorf("sessions --needs-you =\n%s\nwant the session marked", table.String())
 	}
 	wantNeeds := "\nr1 conversation: Conversation not restored: " + lostConversation + "\n" +
@@ -284,7 +284,7 @@ func TestSessionsShowAStandardSessionsAgentNotRunning(t *testing.T) {
 	if err := renderRuns(&table, &needs, []protocol.Run{shell}, func(string) string { return "Ada" }, nil, []protocol.AttentionItem{item}, true, false); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(table.String(), "r1  Agent not running  claude") {
+	if !strings.Contains(table.String(), "r1  Agent not running           claude") {
 		t.Errorf("sessions --needs-you =\n%s\nwant the session listed as Agent not running", table.String())
 	}
 	wantNeeds := "\nr1 conversation: Agent not running: " + shellReason + "\n" +

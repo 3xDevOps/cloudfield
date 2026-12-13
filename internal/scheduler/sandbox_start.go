@@ -51,13 +51,19 @@ type endedBefore struct {
 	ArchivedAt      *time.Time       `json:"archived_at,omitempty"`
 	OutcomeUnseen   bool             `json:"outcome_unseen,omitempty"`
 	FinishUnopened  bool             `json:"finish_unopened,omitempty"`
+
+	// Mode and ACP are how the session ran, which the resume of a Background
+	// session changes. A record from a server before they were kept holds no
+	// Mode; its resume kept the mode.
+	Mode domain.LaunchMode `json:"mode,omitempty"`
+	ACP  bool              `json:"acp,omitempty"`
 }
 
 func endedAs(r *domain.Run) *endedBefore {
 	return &endedBefore{
 		Status: r.Status, Reason: r.Reason, StartedAt: r.StartedAt, FinishedAt: r.FinishedAt, StatusChangedAt: r.StatusChangedAt,
 		Review: r.Review, ReviewChangedAt: r.ReviewChangedAt, ArchivedAt: r.ArchivedAt,
-		OutcomeUnseen: r.OutcomeUnseen, FinishUnopened: r.FinishUnopened,
+		OutcomeUnseen: r.OutcomeUnseen, FinishUnopened: r.FinishUnopened, Mode: r.Mode, ACP: r.ACP,
 	}
 }
 

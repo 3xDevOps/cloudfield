@@ -1,32 +1,33 @@
 import { useRef } from 'react'
-import { canResumeEnded } from '@/lib/commands'
 import { allowed } from '@/lib/permissions'
+import { useCanResume } from '@/lib/resume'
 import { sendToAgent } from '@/lib/send-to-agent'
 import type { RoomCause, RoomMessage } from '@/lib/types'
 import { modeLabel } from '@/routes/run/agent-name'
 import { useImplicitControl, type AgentTerminal } from '@/routes/run/agent-terminal'
 import { composerBlock } from '@/routes/run/composer-state'
 import { useStore } from '@/store'
-import { useCapability, useSandboxServer, useSelf } from '@/store/hooks'
-import type { RunRecord } from '@/store/runs'
+import { useSelf } from '@/store/hooks'
+import { isTerminal, type RunRecord } from '@/store/runs'
 
 /** The Session composer's rules for a message another surface sends to the run's agent. */
 export function useAgentSend(run: RunRecord, agent: AgentTerminal) {
   const self = useSelf(run.workspace_id)
-  const cap = useCapability()
-  // canResumeEnded reads the server's features outside React.
-  useSandboxServer()
+  const canResume = useCanResume(run)
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
   const control = useImplicitControl(run, agent)
   const held = useRef(agent.roomControl)
   held.current = agent.roomControl
 
   const maySteer = allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers })
+  // Only Chat's box resumes an ended session to send.
   const blocked = run.switching
     ? `Switching to ${modeLabel[run.switching] ?? run.switching}…`
-    : run.acp && run.mode === 'headless'
-      ? 'Background sessions take no input.'
-      : composerBlock(run, maySteer, maySteer && canResumeEnded(run, cap))
+    : isTerminal(run.status) && canResume
+      ? 'This session has ended. Resume it to send this.'
+      : run.acp && run.mode === 'headless'
+        ? 'Background sessions take no input.'
+        : composerBlock(run, maySteer, canResume)
 
   return {
     blocked,

@@ -2,7 +2,8 @@
 // default, the parent run's agent starts a Codex child over the
 // coordination CLI in its own container, the child shows under its parent
 // with its purpose and account, its report reaches the parent's inbox, and
-// killing the parent stops the child.
+// killing the parent stops the child. Resume on a stopped child asks whether
+// its ended parent resumes too.
 //
 // The agents are shell shims that wait; the test runs `aether-internal` in
 // their containers, the same socket and admission path an agent uses.
@@ -32,7 +33,9 @@ sleep 2
 /opt/aether/aether-server report pi --json '{"state":"waiting","reason":"agent idle"}'
 sleep 600`
 
-type Run = { id: string; status: string; reason?: string; parent_run_id?: string; child_purpose?: string }
+type Run = { id: string; status: string; reason?: string; parent_run_id?: string; child_purpose?: string; detached?: boolean }
+
+const ended = (status: string) => ['completed', 'merged', 'abandoned', 'failed', 'interrupted'].includes(status)
 
 // A queued child has no run yet, so run.get answers not found until it starts.
 async function runStatus(member: { api: { rpc: <T>(m: string, p?: unknown) => Promise<T> } }, id: string): Promise<Run> {
@@ -227,4 +230,65 @@ test('the sidebar folds a parent session’s subsessions and leaves out the fini
   await page.setViewportSize({ width: 768, height: 900 })
   if (shots) await page.screenshot({ path: `${shots}/sidebar-subsessions-narrow.png` })
   await alice.api.rpc('run.kill', { run_id: parent.id })
+})
+
+test('Resume on a subsession of an ended parent asks first: on its own detaches it, with its parent reopens both, and then the next one resumes without asking', async ({ page, aether }) => {
+  test.setTimeout(8 * 60 * 1000)
+  const alice = await aether.member('alice')
+  const repo = await aether.seedRepo('resume-subsessions-project')
+  await seedWorkspace(alice, aether.server, repo, 'resume-subsessions-project')
+  const aliceID = await memberID(alice)
+  aether.installAgent(aliceID, 'claude', idleAgent)
+  const claudeHome = path.join(aether.server.memberHome(aliceID), '.claude')
+  mkdirSync(claudeHome, { recursive: true })
+  writeFileSync(path.join(claudeHome, '.credentials.json'), '{}\n')
+  const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
+  const { run: parent } = await alice.api.rpc<{ run: Run }>('run.launch', {
+    workspace_id: workspaces[0].id, task: 'Coordinate the resume check', harness: 'claude', mode: 'tui',
+  })
+  await waitForCoordCLI(parent.id, aether.server.dataDir)
+  const start = (purpose: string, key: string) => runCoordCLI<{ run_id: string }>(parent.id, [
+    'subsession', 'start', '--harness', 'claude', '--mode', 'standard', '--purpose', purpose,
+    '--task', 'Wait for the parent to stop this check.', '--idempotency-key', key,
+  ]).run_id
+  const alone = start('Resume alone check', 'resume-alone')
+  const together = start('Resume together check', 'resume-together')
+  const after = start('Resume after check', 'resume-after')
+  for (const id of [alone, together, after]) {
+    await expect.poll(async () => (await runStatus(alice, id)).status, { timeout: launchTimeout }).toBe('running')
+  }
+  await alice.api.rpc('run.kill', { run_id: parent.id })
+  for (const id of [parent.id, alone, together, after]) {
+    await expect.poll(async () => ended((await runStatus(alice, id)).status), { timeout: 60_000 }).toBe(true)
+  }
+  const state = async (id: string) => {
+    const run = await runStatus(alice, id)
+    return { ended: ended(run.status), parent: run.parent_run_id, detached: run.detached ?? false }
+  }
+
+  const parentURL = new URL(alice.url)
+  parentURL.searchParams.set('run', parent.id)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto(parentURL.toString())
+  const section = page.getByRole('region', { name: 'Subsessions' })
+  const note = 'Resume reopens this session only: its 3 ended subsessions stay ended until you resume them.'
+  await expect(section).toContainText(note, { timeout: 60_000 })
+  const resume = (purpose: string) => section.getByRole('listitem').filter({ hasText: purpose }).getByRole('button', { name: 'Resume', exact: true })
+  const choice = page.getByRole('alertdialog', { name: 'Resume this subsession?' })
+
+  await resume('Resume alone check').click()
+  await choice.getByRole('button', { name: 'Resume on its own' }).click()
+  await expect.poll(() => state(alone), { timeout: 60_000 }).toEqual({ ended: false, parent: parent.id, detached: true })
+  expect((await state(parent.id)).ended).toBe(true)
+  await expect(section.getByRole('listitem').filter({ hasText: 'Resume alone check' })).toContainText('Detached')
+
+  await resume('Resume together check').click()
+  await choice.getByRole('button', { name: 'Resume with its parent' }).click()
+  await expect.poll(() => state(parent.id), { timeout: 60_000 }).toMatchObject({ ended: false })
+  await expect.poll(() => state(together), { timeout: 60_000 }).toEqual({ ended: false, parent: parent.id, detached: false })
+  await expect(section).not.toContainText('Resume reopens this session only')
+
+  await resume('Resume after check').click()
+  await expect.poll(() => state(after), { timeout: 60_000 }).toEqual({ ended: false, parent: parent.id, detached: false })
+  await expect(choice).toHaveCount(0)
 })
