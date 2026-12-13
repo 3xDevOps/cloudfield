@@ -644,8 +644,8 @@ catches it.
 
 `TestSmokeHeadlessNoLogin` runs in CI. It launches each headless template
 with no credentials and passes when the session fails for want of a login, never
-for an unparseable command line. In a run of the full suite (the nightly run
-and a push to `main` that runs every job), CI's
+for an unparseable command line. In a run of the full suite (the nightly run,
+a push to `main` that runs every job, a push to a `release/X.Y` branch), CI's
 `integration (server-chaos, agents, smoke)` job builds the standard image, adds
 the agent CLIs at their current versions with `images/smoke/Dockerfile`, and
 runs it; `arm64` does the same on every push to `main`. The merge queue skips

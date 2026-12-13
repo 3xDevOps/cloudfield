@@ -137,8 +137,9 @@ jobs:
   # smoke and agents images build on the "default" builder, the one backed by
   # the Docker daemon, because only that builder sees the standard image
   # loaded here. Only a run of the full suite builds the smoke image: its
-  # test guards against vendor releases, not the change under test, so the
-  # merge queue does not wait on one. arm64 runs it on every push to main.
+  # test guards against vendor releases, not the change under test, so a
+  # vendor release cannot fail the merge queue. arm64 runs it on every push
+  # to main.
   integration-agents:
     name: integration (server-chaos, agents, smoke)
     if: ${{ inputs.core }}
