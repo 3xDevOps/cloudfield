@@ -136,7 +136,9 @@ jobs:
   # carries no credentials, which is what TestSmokeHeadlessNoLogin needs. The
   # smoke and agents images build on the "default" builder, the one backed by
   # the Docker daemon, because only that builder sees the standard image
-  # loaded here.
+  # loaded here. Only a run of the full suite builds the smoke image: its
+  # test guards against vendor releases, not the change under test, so the
+  # merge queue does not wait on one. arm64 runs it on every push to main.
   integration-agents:
     name: integration (server-chaos, agents, smoke)
     if: ${{ inputs.core }}
@@ -159,21 +161,26 @@ jobs:
         status=0
         docker buildx build --load --tag aether-standard:ci --file images/standard/Dockerfile \
           --cache-from type=gha,scope=standard-amd64-main "${cache_to[@]}" . || status=1
-        opencode=$(gh release view --repo anomalyco/opencode --json tagName --jq '.tagName | ltrimstr("v")') || status=1
         BUILDX_BUILDER=default make agents-image AGENTS_BASE=aether-standard:ci \
           > "$RUNNER_TEMP/agents-image.log" 2>&1 < /dev/null &
         agents=$!
-        docker buildx build --builder default --load --no-cache \
-          --build-arg BASE=aether-standard:ci \
-          --build-arg "OPENCODE_VERSION=$opencode" \
-          --tag aether-smoke:ci \
-          --file images/smoke/Dockerfile . > "$RUNNER_TEMP/smoke-image.log" 2>&1 < /dev/null &
-        smoke=$!
+        smoke=
+        if ${{ inputs.full }}; then
+          opencode=$(gh release view --repo anomalyco/opencode --json tagName --jq '.tagName | ltrimstr("v")') || status=1
+          docker buildx build --builder default --load --no-cache \
+            --build-arg BASE=aether-standard:ci \
+            --build-arg "OPENCODE_VERSION=$opencode" \
+            --tag aether-smoke:ci \
+            --file images/smoke/Dockerfile . > "$RUNNER_TEMP/smoke-image.log" 2>&1 < /dev/null &
+          smoke=$!
+        fi
         unset GH_TOKEN
-        echo "::group::Build the agent smoke image"
-        wait "$smoke" || status=1
-        cat "$RUNNER_TEMP/smoke-image.log"
-        echo "::endgroup::"
+        if [ -n "$smoke" ]; then
+          echo "::group::Build the agent smoke image"
+          wait "$smoke" || status=1
+          cat "$RUNNER_TEMP/smoke-image.log"
+          echo "::endgroup::"
+        fi
         echo "::group::Build the pinned agents image"
         wait "$agents" || status=1
         cat "$RUNNER_TEMP/agents-image.log"
@@ -186,8 +193,8 @@ jobs:
           make test-integration INTEGRATION_PKGS=./internal/scheduler \
             INTEGRATION_RUN='^TestIntegrationAssistantIssuerMatchesTheBundledCLIs$' || status=1
         sh scripts/standard-image-smoke.sh aether-standard:ci || status=1
-        AETHER_SMOKE_IMAGE_CLAUDE_NOLOGIN=aether-smoke:ci AETHER_SMOKE_IMAGE_CODEX_NOLOGIN=aether-smoke:ci \
-          AETHER_SMOKE_IMAGE_OPENCODE_NOLOGIN=aether-smoke:ci \
+        AETHER_SMOKE_IMAGE_CLAUDE_NOLOGIN=${smoke:+aether-smoke:ci} AETHER_SMOKE_IMAGE_CODEX_NOLOGIN=${smoke:+aether-smoke:ci} \
+          AETHER_SMOKE_IMAGE_OPENCODE_NOLOGIN=${smoke:+aether-smoke:ci} \
           make test-integration INTEGRATION_PKGS=./internal/harness || status=1
         sudo env "PATH=$PATH" "HOME=$HOME" make test-agents INTEGRATION_SHARDS=3 || status=1
         exit "$status"
