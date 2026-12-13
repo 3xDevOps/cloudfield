@@ -35,14 +35,16 @@ func (s *Scheduler) adoptEnding(r *domain.Run, sc sidecar) *supervised {
 // drainOne starts, off the supervisor loop, one end that waits: one an
 // earlier server left, or one whose boot or sandbox removal is to be tried
 // again. It starts none while an end runs, so ends go one at a time and a
-// person's end never waits behind them. An open session's end goes first,
+// person's end never waits behind them, nor at a poll where a server
+// update applies: an end's boot is a start that would put it back, and the
+// next server goes on with the drain. An open session's end goes first,
 // then the end whose last try failed longest ago or that never ran, then
 // the largest measured sandbox, then the session that started first.
 func (s *Scheduler) drainOne(ctx context.Context) {
 	s.mu.Lock()
-	next := s.nextEndLocked(nil)
+	next, updates := s.nextEndLocked(nil), s.updates
 	s.mu.Unlock()
-	if next == nil {
+	if next == nil || updates != nil && updates.Waiting(ctx) {
 		return
 	}
 	var size map[runtime.ID]int64

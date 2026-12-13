@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/mirror"
 	"github.com/3xDevOps/cloudfield/internal/profile"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // stubUpdates records how often the poll loop gave it a turn.
@@ -21,6 +23,8 @@ func (s *stubUpdates) Tick(context.Context) {
 	default:
 	}
 }
+
+func (*stubUpdates) Waiting(context.Context) bool { return false }
 
 // A working run holds a scheduled update back: restarting is safe for the
 // run itself, but the terminals attached to it are not worth dropping
@@ -412,6 +416,196 @@ func TestBusyDoesNotCountAReleasedClaim(t *testing.T) {
 	<-e.sched.capacityGate
 	if got := e.sched.Busy(t.Context()); got.Starting != 0 {
 		t.Fatalf("busy with a released wake claim = %+v, want none starting", got)
+	}
+}
+
+// waitingUpdates is an update service whose pending update waits only for
+// nothing to be starting while waiting is set.
+type waitingUpdates struct{ waiting atomic.Bool }
+
+func (*waitingUpdates) Tick(context.Context) {}
+
+func (u *waitingUpdates) Waiting(context.Context) bool { return u.waiting.Load() }
+
+// The boot of a stopped VM to save an ending session's work is a start, so
+// the drain starts no end while an update waits for nothing to be starting,
+// and goes on once none waits.
+func TestTheDrainStartsNoEndWhileAnUpdateWaits(t *testing.T) {
+	t.Parallel()
+	clock, advance := movableClock()
+	var short atomic.Bool
+	e, vr, _, _ := newVMEnv(t, func(cfg *Config) {
+		cfg.Now = clock
+		cfg.captureAnswer = 50 * time.Millisecond
+		cfg.hostMemory = func() (uint64, uint64, error) {
+			if short.Load() {
+				return 32 << 30, 1 << 20, nil
+			}
+			return 32 << 30, 24 << 30, nil
+		}
+	})
+	updates := &waitingUpdates{}
+	updates.waiting.Store(true)
+	e.sched.UseUpdates(updates)
+	var runs []domain.RunID
+	for _, task := range []string{"say pong", "say ping"} {
+		run := e.launchACP(t, task)
+		waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+		e.sleepRun(t, run.ID)
+		runs = append(runs, run.ID)
+	}
+	short.Store(true)
+	for _, run := range runs {
+		if err := e.end(t, run, "close"); err != nil {
+			t.Fatalf("close: %v", err)
+		}
+		waitFor(t, "the end to wait for memory", func() bool { return e.sched.Sandbox(run).Step == protocol.SandboxStepWaitForMemory })
+	}
+	short.Store(false)
+	advance(cleanupRetryBase)
+	reached, hold := e.holdCommits()
+	release := sync.OnceFunc(hold)
+	t.Cleanup(release)
+	ending := func() domain.RunID {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		for _, run := range runs {
+			if entry := e.sched.runs[run]; entry != nil && entry.endDone != nil {
+				return run
+			}
+		}
+		return ""
+	}
+
+	e.sched.drainOne(t.Context())
+	if run := ending(); run != "" || vr.boots.Load() != 0 {
+		t.Fatalf("the drain started the end of %q, %d boots, while an update waits; want none", run, vr.boots.Load())
+	}
+	updates.waiting.Store(false)
+	e.sched.drainOne(t.Context())
+	select {
+	case <-reached:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the end the drain started never reached its commit")
+	}
+	first := ending()
+	if got := e.sched.Busy(t.Context()); first == "" || got.Starting != 1 {
+		t.Fatalf("busy while the drain's end %q boots to save the work = %+v, want 1 starting", first, got)
+	}
+	updates.waiting.Store(true)
+	release()
+	e.waitEnded(t, first)
+	e.sched.drainOne(t.Context())
+	if run := ending(); run != "" || vr.boots.Load() != 1 {
+		t.Fatalf("after the first end the drain started the end of %q, %d boots, while an update waits; want none", run, vr.boots.Load())
+	}
+	if got := e.sched.Busy(t.Context()); got.Starting != 0 {
+		t.Fatalf("busy once the drain's end is done = %+v, want none starting", got)
+	}
+	updates.waiting.Store(false)
+	e.sched.drainOne(t.Context())
+	second := runs[0]
+	if second == first {
+		second = runs[1]
+	}
+	e.waitEnded(t, second)
+	if vr.boots.Load() != 2 {
+		t.Fatalf("%d boots; want one for each end", vr.boots.Load())
+	}
+}
+
+// pendingUpdates is an update service with one pending update under the
+// rule available: it applies at the first poll where nothing is starting.
+type pendingUpdates struct {
+	busy    func(context.Context) domain.ServerBusy
+	pending atomic.Bool
+	applied atomic.Int32
+}
+
+func (u *pendingUpdates) Waiting(ctx context.Context) bool {
+	return u.pending.Load() && u.busy(ctx).Starting == 0
+}
+
+func (u *pendingUpdates) Tick(ctx context.Context) {
+	if u.Waiting(ctx) {
+		u.pending.Store(false)
+		u.applied.Add(1)
+	}
+}
+
+// With a backlog of kept sandboxes, an update that becomes pending while
+// one end runs applies at the first poll after that end, before the drain
+// starts the next.
+func TestAnUpdateAppliesBetweenTwoEndsOfABacklog(t *testing.T) {
+	t.Parallel()
+	clock, advance := movableClock()
+	var short atomic.Bool
+	e, vr, _, _ := newVMEnv(t, func(cfg *Config) {
+		cfg.Now = clock
+		cfg.captureAnswer = 50 * time.Millisecond
+		cfg.hostMemory = func() (uint64, uint64, error) {
+			if short.Load() {
+				return 32 << 30, 1 << 20, nil
+			}
+			return 32 << 30, 24 << 30, nil
+		}
+	})
+	updates := &pendingUpdates{busy: e.sched.Busy}
+	e.sched.UseUpdates(updates)
+	var runs []domain.RunID
+	for _, task := range []string{"say pong", "say ping", "say pang"} {
+		run := e.launchACP(t, task)
+		waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+		e.sleepRun(t, run.ID)
+		runs = append(runs, run.ID)
+	}
+	short.Store(true)
+	for _, run := range runs {
+		if err := e.end(t, run, "close"); err != nil {
+			t.Fatalf("close: %v", err)
+		}
+		waitFor(t, "the end to wait for memory", func() bool { return e.sched.Sandbox(run).Step == protocol.SandboxStepWaitForMemory })
+	}
+	short.Store(false)
+	advance(cleanupRetryBase)
+	reached, hold := e.holdCommits()
+	release := sync.OnceFunc(hold)
+	t.Cleanup(release)
+	ending := func() (n int, first domain.RunID) {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		for _, run := range runs {
+			if entry := e.sched.runs[run]; entry != nil && entry.endDone != nil {
+				n, first = n+1, run
+			}
+		}
+		return n, first
+	}
+	poll := func() {
+		e.sched.drainOne(t.Context())
+		e.sched.tickUpdates(t.Context())
+	}
+
+	poll()
+	select {
+	case <-reached:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the end the drain started never reached its commit")
+	}
+	_, first := ending()
+	updates.pending.Store(true)
+	poll()
+	if n, _ := ending(); updates.applied.Load() != 0 || n != 1 || vr.boots.Load() != 1 {
+		t.Fatalf("%d updates applied, %d ends running, %d boots while the first end saves its work; want the update held by that one end", updates.applied.Load(), n, vr.boots.Load())
+	}
+	release()
+	e.waitEnded(t, first)
+	poll()
+	if n, _ := ending(); updates.applied.Load() != 1 || n != 0 || vr.boots.Load() != 1 {
+		t.Fatalf("%d updates applied, %d ends running, %d boots at the first poll after the first end; want the update applied with two ends still waiting", updates.applied.Load(), n, vr.boots.Load())
+	}
+	if got := e.sched.Busy(t.Context()); got.Starting != 0 {
+		t.Fatalf("busy after the update applied = %+v, want none starting", got)
 	}
 }
 

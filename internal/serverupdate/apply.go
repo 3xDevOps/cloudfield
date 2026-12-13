@@ -38,13 +38,39 @@ const (
 // The pending row is read first, so a deployment with no update waiting
 // never pays for the run-table scan behind Config.Busy.
 func (s *Service) Tick(ctx context.Context) {
+	pending, rule := s.due(ctx)
+	if pending == nil || holds(s.busyNow(ctx), rule) {
+		return
+	}
+	restart, err := s.apply(ctx, *pending, false, true, rule)
+	if err != nil {
+		if !errors.Is(err, ErrBusy) && !errors.Is(err, ErrHeld) && !errors.Is(err, errBecameBusy) && !errors.Is(err, errStarting) && !errors.Is(err, errNoLongerPending) && !bookedOnly(err) {
+			slog.Error("serverupdate: scheduled update failed", "version", pending.Version, "error", err)
+		}
+		return
+	}
+	restart()
+}
+
+// Waiting reports whether a pending update applies at this poll.
+func (s *Service) Waiting(ctx context.Context) bool {
+	pending, rule := s.due(ctx)
+	if pending == nil || s.cfg.Hold != nil && s.cfg.Hold() != "" || ensureSettled(s.cfg.StateDir) != nil {
+		return false
+	}
+	return !holds(s.busyNow(ctx), rule)
+}
+
+// due is the pending update Tick tries at this poll, busy aside, and the
+// automatic-updates rule it applies under; nil when there is none.
+func (s *Service) due(ctx context.Context) (*store.PendingServerUpdate, string) {
 	state, err := s.cfg.Store.GetServerUpdate(ctx)
 	if err != nil {
 		slog.Warn("serverupdate: read pending update", "error", err)
-		return
+		return nil, ""
 	}
 	if state.Pending == nil {
-		return
+		return nil, ""
 	}
 	// With release checks or automatic updates off the server applies
 	// nothing it scheduled itself; a member's update still applies, when
@@ -52,7 +78,7 @@ func (s *Service) Tick(ctx context.Context) {
 	rule := ""
 	if state.Pending.RequestedBy == ServerActor {
 		if !s.checks() || state.AutoUpdate == store.AutoUpdateOff {
-			return
+			return nil, ""
 		}
 		rule = state.AutoUpdate
 	}
@@ -63,22 +89,15 @@ func (s *Service) Tick(ctx context.Context) {
 	// every poll interval for the rest of time.
 	if reason := s.incapableReason(); reason != "" {
 		s.retire(ctx, *state.Pending, reason)
-		return
+		return nil, ""
 	}
 	s.mu.Lock()
 	paused := sameRequest(s.pausedFor, *state.Pending) && s.cfg.Now().Before(s.pausedUntil)
 	s.mu.Unlock()
-	if paused || holds(s.busyNow(ctx), rule) {
-		return
+	if paused {
+		return nil, ""
 	}
-	restart, err := s.apply(ctx, *state.Pending, false, true, rule)
-	if err != nil {
-		if !errors.Is(err, ErrBusy) && !errors.Is(err, ErrHeld) && !errors.Is(err, errBecameBusy) && !errors.Is(err, errStarting) && !errors.Is(err, errNoLongerPending) && !bookedOnly(err) {
-			slog.Error("serverupdate: scheduled update failed", "version", state.Pending.Version, "error", err)
-		}
-		return
-	}
-	restart()
+	return state.Pending, rule
 }
 
 // retire records a pending update that can never apply and clears it, so
@@ -233,10 +252,12 @@ func (s *Service) apply(ctx context.Context, pending store.PendingServerUpdate, 
 		}
 		s.release()
 		became := errBecameBusy
+		attrs := []any{"version", pending.Version, "busy", busy}
 		if rule == store.AutoUpdateAvailable {
-			s.pause(pending)
 			became = errStarting
+			attrs = append(attrs, "retry_at", s.pause(pending), "reason", became)
 		}
+		slog.Info("serverupdate: binaries put back", attrs...)
 		// The feed said applying; this takes it back.
 		if s.stillPending(ctx, pending) {
 			s.publishRule(ctx, pending.RequestedBy, events.ServerUpdateScheduled, pending.Version, became.Error(), rule)
@@ -272,8 +293,9 @@ func (s *Service) apply(ctx context.Context, pending store.PendingServerUpdate, 
 	}, nil
 }
 
-// pause holds back the next scheduled attempt at pending.
-func (s *Service) pause(pending store.PendingServerUpdate) {
+// pause holds back the next scheduled attempt at pending, until the time it
+// returns.
+func (s *Service) pause(pending store.PendingServerUpdate) time.Time {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !sameRequest(s.pausedFor, pending) {
@@ -282,6 +304,7 @@ func (s *Service) pause(pending store.PendingServerUpdate) {
 	pause := min(retryPause<<min(s.pauses, 4), retryPauseMax)
 	s.pauses++
 	s.pausedUntil = s.cfg.Now().Add(pause)
+	return s.pausedUntil
 }
 
 // errNoLongerPending is a scheduled update cancelled or replaced during

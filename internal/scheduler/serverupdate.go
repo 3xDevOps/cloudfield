@@ -12,9 +12,11 @@ import (
 // (*serverupdate.Service). Tick is called once per poll interval; a
 // pending update applies at the first idle moment and does not return -
 // the process re-executes on the new binary. The service reads Busy for
-// itself, so a poll with nothing pending costs one row read.
+// itself, so a poll with nothing pending costs one row read. Waiting
+// reports a pending update that applies at this poll.
 type UpdateTicker interface {
 	Tick(ctx context.Context)
+	Waiting(ctx context.Context) bool
 }
 
 // UseUpdates attaches the self-update service to the poll loop. It is
