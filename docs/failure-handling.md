@@ -20,8 +20,10 @@ versions before following instructions for a different release.
 - **No workspace** - A workspace is a repository and its sessions.
   Ask the person who invited you to [grant access](teams.md#workspace-access)
   to the repository you need. Check that its name appears under `workspace`.
-- **`installed, no login found`** - [Sign in to the agent](harnesses.md#supported-agents)
-  on the server. Start a session to check the login works.
+- **`installed, no login found`** - On your computer, run the command
+  on the `next` line. For example, `cloudfield agent login claude` opens
+  the [agent sign-in](harnesses.md#supported-agents) in your environment.
+  Start a session to check the login works.
 - **A launch fails** - Keep the exact error. Check
   [launch and mirror failures](#launch-and-mirror-failures) or
   [the workspace budget](teams.md#budgets).
