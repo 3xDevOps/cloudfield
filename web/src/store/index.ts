@@ -146,6 +146,7 @@ const persistedUi = (s: RootState) => ({
   savedRunViews: s.savedRunViews,
   savedRunPanels: s.savedRunPanels,
   savedTiles: s.savedTiles,
+  openedRuns: s.openedRuns,
   dismissedUpdates: s.dismissedUpdates,
   sysboxNudgeDismissed: s.sysboxNudgeDismissed,
   onboarded: s.onboarded,

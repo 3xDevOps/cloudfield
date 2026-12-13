@@ -211,6 +211,9 @@ export interface UiSlice {
   /** The address each run's Browser was asked to open and has not taken yet,
    * or '' to only put the keyboard in its address bar. Never persisted. */
   browserRequests: Record<string, string>
+  /** Each live session this browser has shown, mapped to its `started_at`
+   * then: a relaunch moves `started_at` and so voids the entry. */
+  openedRuns: Record<string, string>
   /** A version, not a boolean: dismissing v1.3.0 still shows v1.3.1. */
   dismissedUpdates: Record<UpdateKind, string>
   sysboxNudgeDismissed: boolean
@@ -318,6 +321,7 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   workflowOpen: false,
   browserPresets: {},
   browserRequests: {},
+  openedRuns: {},
   dismissedUpdates: { cli: '', server: '', shell: '' },
   sysboxNudgeDismissed: false,
   sysboxState: null,

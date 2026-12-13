@@ -103,6 +103,21 @@ export function onScreenRuns(layout: TileLayout): string[] {
   return [...new Set(visibleTiles(layout).flatMap((tile) => activeTab(tile)?.runId ?? []))]
 }
 
+type ScreenState = Pick<RootState, 'route' | 'tiles' | 'tilesCramped'>
+
+const shownTiles = (s: ScreenState) => onScreenRuns(s.tilesCramped ? { ...s.tiles, maximized: true } : s.tiles)
+
+/** Whether a session is the route's, or the active tab of a tile on screen beside it. */
+export function onScreen(s: ScreenState, runID: string): boolean {
+  return s.route.name === 'run' && (s.route.params.runId === runID || shownTiles(s).includes(runID))
+}
+
+/** Every session `onScreen` holds true for. */
+export function runsOnScreen(s: ScreenState): string[] {
+  if (s.route.name !== 'run') return []
+  return [...(s.route.params.runId ? [s.route.params.runId] : []), ...shownTiles(s)]
+}
+
 /** The tile that carries a session's controls: the focused one when it shows the session, else its first. */
 export function controlsTile(layout: TileLayout, runId: string): Tile | undefined {
   const tiles = tilesOf(layout, runId)
