@@ -536,7 +536,7 @@ export interface RunDisk {
   measured_at: string
 }
 
-/** `bytes` by part: a container's writable layer is `root`, its /tmp `data`. `memory` is a VM's saved memory; `base` a checkout base no other sandbox uses. */
+/** `bytes` by part: a container's writable layer is `root`, its /tmp `data`. `memory` is a VM's saved memory; `base`, a checkout base no other sandbox uses, is not in `bytes`. */
 export interface RunDiskParts {
   root?: number
   data?: number

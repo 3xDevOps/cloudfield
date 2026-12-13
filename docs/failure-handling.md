@@ -2577,11 +2577,12 @@ decimal, such as `33.1 GB of 32.0 GB`.
 **What counts**, by the blocks each holds on the server. In a VM: the root
 disk, the data disk (`/tmp`, nested Docker, an Isolated home's writes, the
 swap file), the cache disk, the state disk, each checkout disk, the saved
-memory of a sleeping VM or of a woken one that still runs from it, and the
-prepared disk a checkout disk was cut from, when no other session uses it
-and it is not kept for the next launch. Not counted: the image a root disk
-starts from, the member caches a cache disk starts from, and the home,
-which lives on the server. In a container: its writable layer, as Docker
+memory of a sleeping VM or of a woken one that still runs from it. Not
+counted: the image a root disk starts from, the prepared disk a checkout
+disk was cut from, the member caches a cache disk starts from, and the
+home, which lives on the server. The prepared disk is shown as `checkout
+base` while no other session uses it and it is not kept for the next
+launch, apart from the size held to the limit. In a container: its writable layer, as Docker
 sizes it, its `/tmp` (a directory under the server's data directory) and
 its checkout directories. Not counted in a container: what Docker run
 inside the session stores, its images, containers, volumes and build

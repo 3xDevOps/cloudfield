@@ -67,7 +67,7 @@ func (s *Scheduler) saveOverLimit(entry *supervised, memory uint64) bool {
 	defer s.mu.Unlock()
 	bound := s.diskBoundLocked(entry)
 	p := entry.disk.parts
-	return bound > 0 && !entry.disk.at.IsZero() && p.Total()-p.Memory+int64(memory) >= bound
+	return bound > 0 && !entry.disk.at.IsZero() && p.Own()-p.Memory+int64(memory) >= bound
 }
 
 // diskBoundLocked is the size at which the guard releases e's sandbox at
@@ -93,7 +93,7 @@ func (s *Scheduler) sandboxDiskLocked(e *supervised) *protocol.RunDisk {
 		allowance = e.diskAllowance
 	}
 	return &protocol.RunDisk{
-		Bytes: p.Total(), LimitBytes: s.diskLimit(), AllowanceBytes: allowance, MeasuredAt: e.disk.at.UTC().Format(time.RFC3339),
+		Bytes: p.Own(), LimitBytes: s.diskLimit(), AllowanceBytes: allowance, MeasuredAt: e.disk.at.UTC().Format(time.RFC3339),
 		Parts: protocol.RunDiskParts{Root: p.Root, Data: p.Data, Cache: p.Cache, State: p.State, Checkouts: p.Checkouts, Memory: p.Memory, Base: p.Base},
 	}
 }
@@ -190,7 +190,7 @@ func (s *Scheduler) limitDisks(ctx context.Context) {
 // the notice again. The caller holds s.mu.
 func (s *Scheduler) judgeDiskLocked(e *supervised, p runtime.DiskParts, at time.Time) (notice, release string, shown bool) {
 	first := e.disk.at.IsZero()
-	limit, total := s.diskLimit(), p.Total()
+	limit, total := s.diskLimit(), p.Own()
 	near := limit - limit/5
 	band := func(n int64) int {
 		switch {
@@ -249,7 +249,8 @@ func (s *Scheduler) judgeDiskLocked(e *supervised, p runtime.DiskParts, at time.
 	return notice, "", shown
 }
 
-// diskPartsText names the three largest parts of p.
+// diskPartsText names the three largest parts of p that count toward its
+// limit.
 func diskPartsText(p runtime.DiskParts) string {
 	type part struct {
 		name string
@@ -257,7 +258,7 @@ func diskPartsText(p runtime.DiskParts) string {
 	}
 	parts := []part{
 		{"root disk", p.Root}, {"data disk with /tmp", p.Data}, {"build cache", p.Cache}, {"agent state", p.State},
-		{"checkouts", p.Checkouts}, {"saved memory", p.Memory}, {"checkout base", p.Base},
+		{"checkouts", p.Checkouts}, {"saved memory", p.Memory},
 	}
 	parts = slices.DeleteFunc(parts, func(x part) bool { return x.n <= 0 })
 	slices.SortStableFunc(parts, func(a, b part) int { return cmp.Compare(b.n, a.n) })

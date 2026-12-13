@@ -431,6 +431,32 @@ func TestASandboxOverTheLimitForAKeptDiskIsReleasedOnlyIfItGrows(t *testing.T) {
 	}
 }
 
+func TestABaseAnotherSessionLetGoDoesNotCountTowardTheLimit(t *testing.T) {
+	t.Parallel()
+	e, sizes, _, _ := diskEnv(t)
+	sub := e.subscribe(t)
+	run := e.idleSession(t)
+	sizes.set(run.ID, 5*gib)
+	e.sched.guardVMDisks(t.Context())
+	sizes.mu.Lock()
+	sizes.sizes[run.ID] = runtime.DiskParts{Data: 5 * gib, Base: 6 * gib}
+	sizes.mu.Unlock()
+	e.sched.guardVMDisks(t.Context())
+	entry := e.entryOf(run.ID)
+	e.sched.mu.Lock()
+	end, allowance, atSleep := entry.end, entry.diskAllowance, entry.diskAtSleep
+	e.sched.mu.Unlock()
+	if end != nil || allowance != 0 || atSleep {
+		t.Fatalf("end %+v, allowance %d, at sleep %v; want the sandbox kept with no over-limit handling", end, allowance, atSleep)
+	}
+	if got := diskNotes(t, e, sub, run.ID); len(got) != 0 {
+		t.Fatalf("notes = %q; want none", got)
+	}
+	if d := e.sched.Sandbox(run.ID).Disk; d == nil || d.Bytes != 5*gib || d.Parts.Base != 6*gib {
+		t.Fatalf("sandbox disk = %+v; want 5 GiB counted and the base shown apart", d)
+	}
+}
+
 func TestTheAllowanceSurvivesARestart(t *testing.T) {
 	t.Parallel()
 	sizes := &diskSizes{sizes: map[domain.RunID]runtime.DiskParts{}}
