@@ -108,7 +108,7 @@ func (s *Scheduler) takeUpTerminals(ctx context.Context, entry *supervised) erro
 // and the caller wakes the VM as one a server restart left in memory, or
 // starts it from its disk if it is gone.
 // Caller holds entry.lifecycleMu.
-func (s *Scheduler) wakeHeld(ctx context.Context, entry *supervised) (err error) {
+func (s *Scheduler) wakeHeld(ctx context.Context, entry *supervised, run *domain.Run) (err error) {
 	s.mu.Lock()
 	cid, running := entry.containerID, entry.asleepRunning
 	s.mu.Unlock()
@@ -144,6 +144,7 @@ func (s *Scheduler) wakeHeld(ctx context.Context, entry *supervised) (err error)
 	s.mu.Lock()
 	entry.asleepRunning, entry.asleepHeld = false, false
 	s.mu.Unlock()
+	s.refreshWokenOMP(ctx, entry, run)
 	return s.recordAwake(entry)
 }
 

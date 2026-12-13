@@ -481,7 +481,7 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, 
 		if err = s.acp.packSurviving(ctx, entry, notGivenAt(openWake)); err != nil {
 			return woke{}, err
 		}
-		if err = s.wakeHeld(ctx, entry); err == nil {
+		if err = s.wakeHeld(ctx, entry, run); err == nil {
 			return woke{held: true}, nil
 		}
 		slog.Warn("scheduler: run a halted session VM again; waking it as one this server is not attached to", "run", entry.runID, "error", err)
@@ -539,6 +539,9 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, 
 		}
 		return woke{started: true}, errors.Join(err, s.stopAsleep(context.WithoutCancel(ctx), entry))
 	}
+	if how.restored {
+		s.refreshWokenOMP(ctx, entry, run)
+	}
 	if err = s.recordAwake(entry); err != nil {
 		return woke{started: true}, errors.Join(err, s.stopAsleep(context.WithoutCancel(ctx), entry))
 	}
@@ -559,6 +562,34 @@ func (s *Scheduler) syncWoken(ctx context.Context, entry *supervised) {
 	}
 	if _, err := s.syncTerminal(ctx, entry); err != nil {
 		slog.Warn("scheduler: read the terminal of a session that runs again", "run", entry.runID, "error", err)
+	}
+}
+
+// A buffered pong can make a dead Codex WebSocket look new to omp on
+// wake. Reselecting the model retires that socket. Only reselect the
+// member's choice or the opening default: explicitly selecting a temporary
+// fallback would pin it. The run is still asleep, excluding new prompts
+// and option changes, but a save can have kept a running turn.
+func (s *Scheduler) refreshWokenOMP(ctx context.Context, entry *supervised, run *domain.Run) {
+	if run.Harness != "omp" || run.Mode != domain.LaunchACP || s.AgentOverridden("omp") {
+		return
+	}
+	sess := s.acp.session(run.ID)
+	if sess == nil || sess.ModelOptionID() != "model" || s.agentWorking(entry) {
+		return
+	}
+	model := run.Model
+	if model == "" {
+		model = sess.State().OpenModel
+	}
+	if !strings.HasPrefix(model, "openai-codex/") || model != sess.Model() {
+		return
+	}
+	// A refused refresh cannot undo a successful restore.
+	timed, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := sess.SetOption(timed, "model", model); err != nil {
+		slog.Warn("scheduler: refresh omp's Codex connection on wake", "run", run.ID, "error", err)
 	}
 }
 
@@ -1022,37 +1053,16 @@ func (s *Scheduler) sleepLive(ctx context.Context, entry *supervised) error {
 		}
 		return errStayAwake
 	}
-	// A buffered pong can make a dead Codex WebSocket look new to omp on
-	// wake. Reselecting the current model retires that socket without a
-	// prompt or a new conversation. Do it while sleeping excludes messages
-	// and model changes, before either kind of idle VM sleep.
-	var refreshErr error
-	if saving && enhanced && entry.harness == "omp" && !s.AgentOverridden("omp") {
-		sess := s.acp.session(run)
-		if sess == nil || s.agentWorking(entry) {
-			s.endSleep(entry, false)
-			return errStayAwake
-		}
-		if model := sess.Model(); strings.HasPrefix(model, "openai-codex/") && sess.ModelOptionID() == "model" {
-			timed, cancel := context.WithTimeout(ctx, 5*time.Second)
-			err := sess.SetOption(timed, "model", model)
-			cancel()
-			if err != nil {
-				// An unavailable model must not keep a VM awake indefinitely.
-				refreshErr = fmt.Errorf("refresh omp's Codex connection before sleep: %w", err)
-			}
-		}
-	}
 	if err := s.markAsleep(entry, since); err != nil {
 		s.endSleep(entry, false)
-		return errors.Join(refreshErr, err)
+		return err
 	}
 	if vms, ok := s.cfg.Runtime.(runtime.HaltRuntime); ok && saving && s.cfg.VMUnloadAfter > 0 {
-		return errors.Join(refreshErr, s.haltLive(ctx, entry, vms))
+		return s.haltLive(ctx, entry, vms)
 	}
 	if saving {
 		defer s.countBackgroundSave(entry, causeIdleSleep, s.agentTasksAlive(run))
-		return errors.Join(refreshErr, s.saveLive(ctx, entry, saver))
+		return s.saveLive(ctx, entry, saver)
 	}
 	undo := func(cause error) error {
 		undoCtx := context.WithoutCancel(ctx)

@@ -124,6 +124,63 @@ func TestAnIdleVMIsHaltedInMemoryAndAPromptRunsItAgainWithoutReattaching(t *test
 	}
 }
 
+func TestOMPWakeDoesNotPinATemporaryCodexFallback(t *testing.T) {
+	t.Parallel()
+	e, hr := newHaltEnv(t, time.Hour)
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "omp", domain.LaunchACP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitItems(t, e.sched, run.ID, "first turn", turnEnded("end_turn", 1))
+	// The adapter reports a temporary fallback, not a composer selection.
+	const fallback = "openai-codex/fallback"
+	if err := e.sched.acp.session(run.ID).SetOption(t.Context(), "model", fallback); err != nil {
+		t.Fatal(err)
+	}
+	e.sleepRun(t, run.ID)
+	e.prompt(t, e.sched, run.ID, "after sleep")
+	waitItems(t, e.sched, run.ID, "second turn", turnEnded("end_turn", 2))
+	if got := hr.all()[0].wire.setOption(t, "model"); !slices.Equal(got, []any{fallback}) {
+		t.Fatalf("model selections %v: the wake made the temporary fallback permanent", got)
+	}
+}
+
+func TestOMPWakesAfterAdmissionSavedItsIdleVM(t *testing.T) {
+	t.Parallel()
+	e, mr := newMemoryEnv(t)
+	const model = "openai-codex/user-selection"
+	run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "omp", domain.LaunchACP, domain.LaunchOptions{Model: model})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitItems(t, e.sched, run.ID, "first turn", turnEnded("end_turn", 1))
+	e.waitIdle(t, run.ID)
+	cid := e.cid(t, run.ID)
+	waitFor(t, "the open letting go of the guest", func() bool {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		return e.sched.guestsNeeded[cid] == 0
+	})
+	mr.memMu.Lock()
+	mr.vm[cid] = 4 << 30
+	mr.memMu.Unlock()
+	mr.setAvailable(3 << 30)
+	release, err := e.sched.reserveCapacity(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if !mr.isSaved(cid) {
+		t.Fatal("admission did not save the idle VM")
+	}
+	mr.setAvailable(24 << 30)
+	e.prompt(t, e.sched, run.ID, "after admission")
+	waitItems(t, e.sched, run.ID, "reply after admission", turnEnded("end_turn", 2))
+	if got := mr.all()[0].wire.setOption(t, "model"); !slices.Equal(got, []any{model, model}) {
+		t.Fatalf("model selections %v, want a fresh connection on the member's chosen model", got)
+	}
+}
+
 func TestAHaltedVMIsSavedToDiskAfterItsUnloadDelayAndStillWakes(t *testing.T) {
 	t.Parallel()
 	e, hr := newHaltEnv(t, 200*time.Millisecond)
