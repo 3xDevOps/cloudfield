@@ -537,7 +537,7 @@ func (s *Scheduler) asleepStandardVM(run domain.RunID) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry := s.runs[run]
-	if entry == nil || entry.launchMode != domain.LaunchTUI || entry.retained {
+	if entry == nil || entry.launchMode != domain.LaunchTUI {
 		return false
 	}
 	if entry.gone {
@@ -578,7 +578,7 @@ func (s *Scheduler) IdleEnhanced(run domain.RunID) bool {
 	// A move stops the agent it replaces, and its continuation goes first;
 	// its turn's end wakes again.
 	owed := entry != nil && (entry.moving || entry.personPaused || entry.accountSwap != nil && entry.accountSwap.Continuation != "")
-	asleep := entry != nil && entry.launchMode == domain.LaunchACP && !entry.retained && (entry.sleeping || !entry.asleepSince.IsZero() || entry.gone)
+	asleep := entry != nil && entry.launchMode == domain.LaunchACP && (entry.sleeping || !entry.asleepSince.IsZero() || entry.gone)
 	enhanced := entry != nil && entry.launchMode == domain.LaunchACP && !entry.paused && entry.switching == ""
 	s.mu.Unlock()
 	if owed {

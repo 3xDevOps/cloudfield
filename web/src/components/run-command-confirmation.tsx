@@ -8,7 +8,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { RunRetention } from '@/components/run-retention'
 import type { Command } from '@/lib/commands'
 import { runLabel } from '@/lib/status'
 import { focusRingShown } from '@/lib/utils'
@@ -51,7 +50,6 @@ export function RunCommandConfirmation({
             <p>{stops}</p>
           </div>
         )}
-        <RunRetention run={run} />
         <AlertDialogFooter>
           {/* Radix AlertDialog focuses Cancel when the confirmation opens. */}
           <AlertDialogCancel className={focusRingShown}>Cancel</AlertDialogCancel>

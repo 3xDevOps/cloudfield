@@ -19,7 +19,7 @@ func init() {
 	registerGuarded(protocol.MethodBudgetSet, permissions.WorkspaceAdmin, workspaceTarget, (*Server).budgetSet)
 }
 
-// GuardRuns wraps a run controller so launches and retained-run reopens are
+// GuardRuns wraps a run controller so launches and resumes of ended runs are
 // admitted against the workspace's budget before they start. Runs already
 // running are untouched - a budget never stops work in flight. A nil service
 // leaves the controller as it is: budgets are a service, not a hard dependency.

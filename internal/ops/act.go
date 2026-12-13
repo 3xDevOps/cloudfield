@@ -53,6 +53,11 @@ var actOps = []Op{
 		"Use this when the user gives their session to a teammate; only they can hand it back.", handoffRun).
 		hints(true, false).offer(TierConfirmed).
 		calling(protocol.MethodServerInfo, protocol.MethodRunGet, protocol.MethodMemberList, protocol.MethodRunHandoff),
+	opOf("aether_discard_checkout", "Discard kept checkout", "", false, nextRuns,
+		"Use this when the user wants the checkout Cloudfield keeps for a session's unpublished work deleted, with that work, which cannot be undone; aether_get_session lists it as kept publish_refusals.",
+		pauseRun(protocol.MethodRunDiscard, "Discarded the kept checkout of")).
+		hints(true, false).offer(TierConfirmed).
+		calling(protocol.MethodServerInfo, protocol.MethodRunDiscard, protocol.MethodRunGet),
 }
 
 func runLifecycle(ctx context.Context, c calls, in lifecycleInput) (string, any, error) {

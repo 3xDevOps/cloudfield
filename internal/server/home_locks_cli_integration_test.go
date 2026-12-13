@@ -37,7 +37,7 @@ func TestIntegrationHomeLocksCLI(t *testing.T) {
 	}
 	srv, err := New(ctx, Config{
 		DataDir: filepath.Join(t.TempDir(), "data"), Addr: "127.0.0.1:0", Runtime: rt,
-		StandardImage: image, RunContainerTTL: -time.Second,
+		StandardImage: image,
 	})
 	if err != nil {
 		t.Fatalf("server.New: %v", err)

@@ -105,7 +105,7 @@ it('checks a switch twice, requires confirmation and never shows an echoed error
 })
 
 it.each([
-  'your Codex login path is in use by your sessions run-test000001 (end them, or free the sandbox of one that has ended). This includes sessions using your home on another account.',
+  'your Codex login path is in use by your sessions run-test000001 (they hold it until they end and their sandboxes are removed). This includes sessions using your home on another account.',
   'your default login is in use by your sessions run-test000001',
 ])('explains a busy Codex login at Save without repeating the response (%#)', async (reason) => {
   const { client } = show(codex, false, {
@@ -115,7 +115,7 @@ it.each([
   fillKey()
   fireEvent.click(save())
   const warning = (await screen.findByRole('alert')).textContent
-  expect(warning).toMatch(/end.*sessions.*free.*sandboxes/i)
+  expect(warning).toMatch(/end sessions using your codex login files/i)
   expect(warning).toMatch(/your home.*another account/i)
   expect(document.body.textContent).not.toContain('run-test000001')
   expect(client.agentLoginApiKey).toHaveBeenCalledOnce()

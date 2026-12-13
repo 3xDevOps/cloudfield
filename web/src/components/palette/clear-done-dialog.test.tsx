@@ -1,13 +1,12 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { vi } from 'vitest'
-import { ClearDoneDialog, ReleaseFinishedDialog } from '@/components/palette/clear-done-dialog'
+import { ClearDoneDialog } from '@/components/palette/clear-done-dialog'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
-import { run, runHistory, runsLeft, serverInfo } from '@/test/fixtures'
+import { run, runHistory, runsLeft } from '@/test/fixtures'
 
 const archiveMocks = vi.hoisted(() => ({
   runArchive: vi.fn(),
-  runRelease: vi.fn(),
   runCloseCheck: vi.fn(),
   runClose: vi.fn(),
   runList: vi.fn(),
@@ -170,69 +169,5 @@ describe('archive confirmation dialog', () => {
     expect(screen.getByRole('button', { name: 'Archive 0' })).toHaveProperty('disabled', true)
     fireEvent.click(screen.getAllByRole('button', { name: 'Close' })[0])
     expect(useStore.getState().paletteDialog).toBeNull()
-  })
-})
-
-describe('release confirmation dialog', () => {
-  it('releases every finished run that keeps its container', async () => {
-    useStore.setState({
-      paletteDialog: 'release-finished',
-      runs: {
-        run_a: toRecord(run({ id: 'run_a', status: 'merged', reason: 'closed; retained container' })),
-        run_b: toRecord(run({ id: 'run_b', status: 'merged' })),
-      },
-    })
-    render(<ReleaseFinishedDialog />)
-
-    fireEvent.click(screen.getByRole('button', { name: 'Free 1' }))
-
-    await waitFor(() => expect(useStore.getState().paletteDialog).toBeNull())
-    expect(archiveMocks.runRelease).toHaveBeenCalledTimes(1)
-    expect(archiveMocks.runRelease).toHaveBeenCalledWith('run_a')
-  })
-
-  it('shows authoritative pool-independent runtime deadlines and pending failures before release', async () => {
-    const deadline = '2030-02-03T04:05:06Z'
-    useStore.setState({
-      paletteDialog: 'release-finished',
-      runs: {
-        retained: toRecord(run({ id: 'retained', status: 'completed', container_retained_until: deadline, cleanup_pending: true, cleanup_error: 'Container cleanup failed' })),
-        active: toRecord(run({ id: 'active', status: 'running', created_at: '2020-01-01T00:00:00Z' })),
-      },
-    })
-    const view = render(<ReleaseFinishedDialog />)
-    expect(view.container.ownerDocument.querySelector('time')?.getAttribute('datetime')).toBe(deadline)
-    expect(screen.getByRole('status').textContent).toBe('Container cleanup failed')
-    expect(archiveMocks.runRelease).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'Free 1' }))
-    await waitFor(() => expect(archiveMocks.runRelease).toHaveBeenCalledWith('retained'))
-    expect(archiveMocks.runRelease).not.toHaveBeenCalledWith('active')
-    expect(archiveMocks.runArchive).not.toHaveBeenCalled()
-  })
-
-  it('promises a Resume after the release only where the server starts a new sandbox', () => {
-    useStore.setState({
-      paletteDialog: 'release-finished',
-      runs: { retained: toRecord(run({ id: 'retained', status: 'completed', container_retained_until: '2030-02-03T04:05:06Z' })) },
-    })
-    const view = render(<ReleaseFinishedDialog />)
-    expect(screen.getByText(/the sessions cannot be reopened\. Checkouts, homes/)).toBeDefined()
-    view.unmount()
-    const { info } = useStore.getState()
-    onTestFinished(() => { useStore.setState({ info }) })
-    useStore.setState({ info: { ...serverInfo, features: ['sandbox'] } })
-    render(<ReleaseFinishedDialog />)
-    expect(screen.getByText(/Resume then starts a new sandbox on a session's branch\. Checkouts, homes/)).toBeDefined()
-  })
-
-  it('says so when no finished run keeps its container', () => {
-    useStore.setState({ paletteDialog: 'release-finished' })
-    render(<ReleaseFinishedDialog />)
-    expect(screen.getByText('No finished sessions keep a sandbox')).toBeDefined()
-    expect(screen.queryByText(/starts a new sandbox/)).toBeNull()
-    expect(screen.queryByRole('button', { name: /Free/ })).toBeNull()
-    fireEvent.click(screen.getAllByRole('button', { name: 'Close' })[0])
-    expect(useStore.getState().paletteDialog).toBeNull()
-    expect(archiveMocks.runRelease).not.toHaveBeenCalled()
   })
 })

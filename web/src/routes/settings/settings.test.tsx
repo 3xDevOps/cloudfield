@@ -168,7 +168,7 @@ describe('settings view', () => {
     expect(createRootStore().getState().textSize).toBe('larger')
   })
 
-  it('offers an admin the server update and frees retained containers through the board dialog', async () => {
+  it('offers an admin the server update and no longer a way to free kept sandboxes', async () => {
     const retained = run({ id: 'run_r', status: 'merged', reason: 'closed; retained container' })
     seed({
       runs: { [retained.id]: toRecord(retained) },
@@ -180,8 +180,7 @@ describe('settings view', () => {
     const server = screen.getByRole('region', { name: 'Server' })
     fireEvent.click(within(server).getByRole('button', { name: 'Update…' }))
     expect(useStore.getState().updatesOpen).toBe(true)
-    fireEvent.click(within(server).getByRole('button', { name: 'Free retained sandboxes…' }))
-    expect(useStore.getState().paletteDialog).toBe('release-finished')
+    expect(within(server).queryByRole('button', { name: 'Free retained sandboxes…' })).toBeNull()
   })
 
   it('tells a packaged CLI where its updates come from', () => {
@@ -293,7 +292,7 @@ describe('settings view', () => {
     render(<SettingsRoute params={{ section: 'server' }} client={fakeApi()} />)
     const server = screen.getByRole('region', { name: 'Server' })
     expect(within(server).getByText('Version')).toBeDefined()
-    expect(within(server).queryByText('Retained sandboxes')).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Admin' })).toBeNull()
   })
 
   it('leaves disk figures to Insights › System and links there', () => {

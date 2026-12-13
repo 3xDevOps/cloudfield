@@ -154,9 +154,6 @@ func TestSpareRunsAreHidden(t *testing.T) {
 	if got := runTransitions(t, db, live.ID); len(got) != 3 {
 		t.Errorf("live run transitions = %q, want 3", got)
 	}
-	if got, err := db.FinishedRunsOf(ctx, ada.ID, bob.ID); err != nil || !slices.Equal(runIDs(got), []domain.RunID{live.ID}) {
-		t.Errorf("FinishedRunsOf = %v, %v; want only the live run", runIDs(got), err)
-	}
 	if insights, err := db.Insights(ctx, q); err != nil || insights.Totals.Completed != 1 || len(insights.Recent) != 1 || insights.Success.RunsFinished != 1 {
 		t.Errorf("insights after finishing = %+v, %v; want only the live run", insights, err)
 	}

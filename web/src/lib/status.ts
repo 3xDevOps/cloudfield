@@ -29,8 +29,8 @@ type Outcome = 'completed' | 'merged' | 'closed' | 'interrupted'
  * A live run's state, a finished run's outcome, or Paused. `stalled` is the wire's `waiting` parked by a
  * stall whose reason names the turn's phase: the turn may still be in flight, so it did not end.
  */
-/** `reported` is a subsession's success, which is for its parent agent only (outcomeHeld). */
-export type PresentationState = LiveState | Outcome | 'paused' | 'stalled' | 'reported'
+/** `reported` is a subsession's success, which is for its parent agent only (outcomeHeld). `closing`: the session's end is saving its work and removing its sandbox. */
+export type PresentationState = LiveState | Outcome | 'paused' | 'stalled' | 'reported' | 'closing'
 
 export type RunGroup = 'needs-you' | 'working' | 'review' | 'finished'
 
@@ -180,7 +180,15 @@ export function presentRun(run: RunRecord, ctx: StateContext): RunPresentation {
   return { ...(own && run.cause && { cause: run.cause }), ...shown, ...(wait && { wait: run.wait }) }
 }
 
+/** Where an ended session's work is once its sandbox is gone; nothing while the server keeps work its branch lacks. */
+export function closedWork(run: Pick<RunRecord, 'status' | 'sandbox' | 'branch' | 'last_commit' | 'publish_refusals'>): string | undefined {
+  if (!isTerminal(run.status) || run.sandbox?.state !== 'none' || !run.last_commit || run.publish_refusals?.length) return undefined
+  return `Work is on ${run.branch} at ${run.last_commit.slice(0, 8)}.`
+}
+
 function presentation(run: RunRecord, ctx: StateContext): RunPresentation {
+  // Nothing the session asks of anyone applies once its end has started.
+  if (run.sandbox?.state === 'ending') return { state: 'closing', reason: run.sandbox.step || 'Saving work' }
   const condition = needsYou(run, ctx)
   if (condition) {
     const state = condition.state(run)
@@ -192,7 +200,8 @@ function presentation(run: RunRecord, ctx: StateContext): RunPresentation {
     return { state: 'ready', reason, next: stateNext.ready }
   }
   if (isTerminal(run.status)) {
-    return { state: outcomeState(run.status)!, reason: finishedReason(run) }
+    const next = closedWork(run)
+    return { state: outcomeState(run.status)!, reason: finishedReason(run), ...(next && { next }) }
   }
   if (isPaused(run, ctx)) return { state: 'paused', reason: 'Paused' }
   return liveState(run, ctx)
@@ -309,7 +318,7 @@ export function groupOf({ state, needsYou }: Pick<RunPresentation, 'state' | 'ne
   return finishedStates.has(state) ? 'finished' : 'working'
 }
 
-const finishedStates = new Set<PresentationState>(['completed', 'reported', 'merged', 'closed', 'interrupted', 'failed'])
+const finishedStates = new Set<PresentationState>(['completed', 'reported', 'merged', 'closed', 'interrupted', 'failed', 'closing'])
 
 /** A run that ended without its work done, which counts and sorts as failed. */
 export function endedBadly(state: PresentationState): boolean {
@@ -359,6 +368,7 @@ export const stateLabel: Record<PresentationState, string> = {
   running: 'Running',
   stalled: 'Possibly stalled',
   'not-running': 'Agent not running',
+  closing: 'Closing',
 }
 
 /** Each state's dot: the tone picks both its colour and its shape. */
@@ -383,6 +393,7 @@ export const stateTone: Record<PresentationState, Tone> = {
   running: 'neutral',
   stalled: 'waiting',
   'not-running': 'disconnected',
+  closing: 'closed',
 }
 
 export const groupLabel: Record<RunGroup, string> = {

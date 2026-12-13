@@ -185,6 +185,7 @@ describe('useWakeOnTyping', () => {
     ['a Standard session whose agent is not running', asleep({ mode: 'tui', conversation_error: 'the agent exited with code 0' }), true],
     ['a paused session with no sandbox', asleep({ asleep_since: undefined, paused: true, sandbox: { state: 'none', released_at: '2026-11-11T09:00:00Z' } }), true],
     ['a session whose sandbox is starting', asleep({ asleep_since: undefined, sandbox: { state: 'starting', step: 'Starting sandbox' } }), true],
+    ['a sleeping session whose end is saving its work', asleep({ sandbox: { state: 'ending', step: 'Saving work' } }), true],
     ['a session whose last start failed', asleep({ asleep_since: undefined, sandbox: { state: 'none', released_at: '2026-11-11T09:00:00Z', error: 'setup script exited with status 1' } }), true],
     ['an ended session with no sandbox', asleep({ asleep_since: undefined, status: 'merged', sandbox: { state: 'none', released_at: '2026-11-11T09:00:00Z' } }), true],
   ])('leaves %s alone', (_, record, maySteer) => {

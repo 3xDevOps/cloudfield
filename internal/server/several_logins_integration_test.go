@@ -418,7 +418,10 @@ func TestIntegrationSeveralLoginsOneLoginControl(t *testing.T) {
 	agent.cue(t)
 	ctrl, client := srv.control(t, e.ada.key)
 	defer func() { _ = client.Close() }()
-	ended := waitLoginRun(t, ctrl, id, func(r protocol.Run) bool { return r.Status == string(domain.RunFailed) })
+	// Until its end removes the sandbox, the list marks the session "(ending)".
+	ended := waitLoginRun(t, ctrl, id, func(r protocol.Run) bool {
+		return r.Status == string(domain.RunFailed) && r.Sandbox != nil && r.Sandbox.State == protocol.SandboxNone
+	})
 	if ended.Reason != "Usage limit reached on Ada's account; no other account is shared to fall back on" || ended.AccountLogin != "" {
 		t.Fatalf("the session ended on login %q with %q; want the reason from before logins", ended.AccountLogin, ended.Reason)
 	}

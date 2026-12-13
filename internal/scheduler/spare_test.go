@@ -640,9 +640,8 @@ func TestSparesGoFirstUnderPressure(t *testing.T) {
 	})
 	t.Run("disk reclaim", func(t *testing.T) {
 		t.Parallel()
-		e, rt := newSpareEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
+		e, rt := newSpareEnv(t)
 		_, spare := spareAndSession(t, e, rt)
-		closed := closeRetained(t, e, "closed session")
 		e.sched.cfg.filesystemCapacity = func(string) (disk.Usage, error) {
 			if _, err := rt.get(spare); err != nil {
 				return disk.Usage{TotalBytes: 100 << 30, FreeBytes: 80 << 30}, nil
@@ -652,9 +651,6 @@ func TestSparesGoFirstUnderPressure(t *testing.T) {
 		e.sched.reclaimDisk(t.Context(), "")
 		if _, err := rt.get(spare); !errors.Is(err, runtime.ErrNotFound) {
 			t.Fatalf("the spare's VM after a reclaim below the floor: %v, want it gone", err)
-		}
-		if e.rt.byName(string(closed.ID)) == nil {
-			t.Fatal("reclaim removed a closed session's container while a spare held the disk")
 		}
 	})
 	t.Run("the disk guard", func(t *testing.T) {

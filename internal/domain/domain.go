@@ -224,13 +224,8 @@ const BlockedReasonPrefix = "blocked: "
 const ReportedSuccessReason = "agent reported success"
 
 // ReportedFailureReason is the reason of a run its agent's failure report
-// parked or ended, before any retention suffix.
+// parked or ended.
 const ReportedFailureReason = "agent reported failure"
-
-// RetainedReasonSuffix ends the reason a run is closed or reported with
-// while the server keeps its container. It words the reason only: which
-// runs keep a container is the scheduler's record (Scheduler.Owned).
-const RetainedReasonSuffix = "; retained container"
 
 // WorkNotCapturedPrefix starts the error of a session whose stopped VM did
 // not boot to commit its work, followed by the boot's own error.

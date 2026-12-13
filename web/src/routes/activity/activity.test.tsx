@@ -399,18 +399,6 @@ describe('activity filter', () => {
     ))
   })
 
-  it('filters runtime retention separately from business status', async () => {
-    const client = feedApi()
-    seed()
-    render(<ActivityRoute params={{}} client={client} />)
-    await screen.findByText(/waiting on a question/)
-    await openFilter()
-    await pickOption(screen.getByLabelText('Show'), eventLabel['run.retention'])
-    await vi.waitFor(() => expect(client.workspaceTimeline).toHaveBeenCalledWith(
-      expect.objectContaining({ types: ['run.retention'] }),
-    ))
-  })
-
   it('narrows the query to one run and one member', async () => {
     const client = feedApi()
     seed()

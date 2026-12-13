@@ -3598,6 +3598,22 @@ ALTER TABLE runs ADD COLUMN branch_source TEXT NOT NULL DEFAULT ''
 	CHECK (branch_source IN ('', 'agent', 'fallback', 'launch'));
 UPDATE runs SET branch_source = 'fallback' WHERE spare = 0;
 `,
+	// v163: no session keeps its sandbox after it ends, so an ended
+	// session's reason no longer says it does: the retained suffix goes,
+	// and the reasons for a kept sandbox that went read closed. A cleanup
+	// note after either stays.
+	`
+WITH rewrite(retained, closed) AS (VALUES
+	('closed; retained container', 'closed'),
+	('agent reported success; retained container', 'agent reported success'),
+	('agent reported failure; retained container', 'agent reported failure'),
+	('retained container expired', 'closed'),
+	('retained container unavailable', 'closed'),
+	('retained container reclaimed for disk space', 'closed'))
+UPDATE runs SET reason = closed || substr(reason, length(retained) + 1) FROM rewrite
+WHERE status IN ('completed', 'merged', 'abandoned', 'failed', 'interrupted')
+	AND (reason = retained OR substr(reason, 1, length(retained) + 2) = retained || '; ');
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

@@ -278,7 +278,7 @@ function DiskRow({ disk: d, need }: { disk: ServerCapacityDisk; need: number }) 
   return (
     <SettingRow
       label={`Disk: ${d.name}`}
-      help={`${gib(d.free_bytes)} free of ${gib(d.total_bytes)}.${band > 0 ? ` ${gib(d.reserve_bytes)} is kept free: the ${gib(d.reserve_bytes - band)} reserve and ${gib(band)} for saving session VM memory to disk.` : ''}${booked > 0 ? ` ${gib(booked)} is booked by the server's writes under way, such as a session that is starting, which raises the line until they end.` : ''}${lacking > 0 ? ` Free at least ${gib(lacking)}: delete sessions you no longer need, or an admin frees retained sandboxes in Settings › Server, the Retained sandboxes row.` : ''}`}
+      help={`${gib(d.free_bytes)} free of ${gib(d.total_bytes)}.${band > 0 ? ` ${gib(d.reserve_bytes)} is kept free: the ${gib(d.reserve_bytes - band)} reserve and ${gib(band)} for saving session VM memory to disk.` : ''}${booked > 0 ? ` ${gib(booked)} is booked by the server's writes under way, such as a session that is starting, which raises the line until they end.` : ''}${lacking > 0 ? ` Free at least ${gib(lacking)}: close or delete sessions you no longer need.` : ''}`}
       control={<Badge tone={fits ? 'done' : 'failed'}>{fits ? 'Launch fits' : 'Launch refused'}</Badge>}
     >
       <Room label={`${d.name} free`} free={d.free_bytes} total={d.total_bytes} keep={d.reserve_bytes} booked={booked} need={need} />

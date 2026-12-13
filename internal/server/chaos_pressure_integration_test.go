@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -56,17 +57,19 @@ done
 const deafTask = "hang on me"
 
 // TestIntegrationChaosDiskPressure drives the failure table's "Disk
-// pressure" row on the surfaces an operator actually sees: finished-run
-// checkouts are reclaimed after their TTL while the branch survives, the
-// dashboard's gauge accounts for all three directories that grow without
-// bound, and new runs are refused once free space drops under the floor.
+// pressure" row on the surfaces an operator actually sees: a session's end
+// removes its checkout once its work is on its branch, and a restart brings
+// none back; the dashboard's gauge covers the directories that grow without
+// bound and follows the removal; new sessions are refused once free space
+// drops under the floor, and so is a Resume, which builds a new sandbox,
+// until there is room again.
 func TestIntegrationChaosDiskPressure(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 	defer cancel()
 	env := newPressureEnv(ctx, t, Config{})
 
-	// Load: several runs through the whole lifecycle, closed so their
-	// checkouts become garbage the TTL can claim.
+	// Load: several runs through the whole lifecycle, each end removing a
+	// checkout whose work its branch holds.
 	const runs = 4
 	type finished struct{ id, branch string }
 	done := make([]finished, 0, runs)
@@ -94,6 +97,42 @@ func TestIntegrationChaosDiskPressure(t *testing.T) {
 		}
 		done = append(done, finished{launched.Run.ID, launched.Run.Branch})
 	}
+	for _, f := range done {
+		env.waitCheckoutsReclaimed(t, f.id)
+		if got := env.branchFile(t, f.branch, "result.txt"); got != "hello-from-agent\n" {
+			t.Errorf("branch %s holds result.txt %q once its session's checkout is gone, want the agent's work", f.branch, got)
+		}
+	}
+
+	// One TUI session stays open, so the gauge has a checkout to see. A
+	// clean harness exit enters the supervisor's reusable login-shell loop;
+	// it does not complete the TUI run.
+	const fixtureTask = "disk resume"
+	env.tuiFallback(t, fixtureTask)
+	var fixture protocol.RunResult
+	if err := env.ctrl.Call(protocol.MethodRunLaunch, protocol.RunLaunchParams{
+		WorkspaceID: string(env.ws.ID), Task: fixtureTask, Harness: "fake",
+		Mode: string(domain.LaunchTUI),
+	}, &fixture); err != nil {
+		t.Fatalf("run.launch TUI fixture: %v", err)
+	}
+	fixtureID := fixture.Run.ID
+	fixtureCheckout := filepath.Join(env.dataDir, "checkouts", fixtureID)
+	fixtureAtt := openAttach(t, env.client, fixtureID)
+	waitOutput(t, fixtureAtt, "agent-ready")
+	if _, err := fixtureAtt.stdin.Write([]byte("finish\n")); err != nil {
+		t.Fatalf("finish TUI fixture: %v", err)
+	}
+	waitOutput(t, fixtureAtt, "got:finish")
+	waitOutput(t, fixtureAtt, "[cloudfield] the agent exited with code 0")
+	if _, err := fixtureAtt.stdin.Write([]byte("printf 'pressure-login-shell-ready\\n'\n")); err != nil {
+		t.Fatalf("type in the fixture's login shell: %v", err)
+	}
+	waitOutput(t, fixtureAtt, "pressure-login-shell-ready")
+	fixtureAtt.close()
+	if got := env.run(t, fixtureID); domain.RunStatus(got.Status).Terminal() {
+		t.Fatalf("TUI fixture after the agent's exit = %q, want it open in the login-shell loop", got.Status)
+	}
 
 	// The gauge has to see the four directories that grow without bound,
 	// not just the filesystem total: worktrees, transcripts, the persisted
@@ -102,12 +141,12 @@ func TestIntegrationChaosDiskPressure(t *testing.T) {
 	if before.TotalBytes == 0 {
 		t.Fatal("disk gauge reports no filesystem total")
 	}
-	if before.WorktreeBytes == 0 {
-		t.Error("disk gauge reports no worktree bytes after four runs; the gauge must cover the " +
-			"checkouts the scheduler garbage-collects")
+	if before.WorktreeBytes == 0 || !diskHasCheckout(before, fixtureID) {
+		t.Errorf("disk gauge reports %d worktree bytes and entries %+v with session %s open; the gauge must cover "+
+			"the checkouts sessions work in", before.WorktreeBytes, before.Entries, fixtureID)
 	}
 	if before.TranscriptBytes == 0 {
-		t.Error("disk gauge reports no transcript bytes after four runs; transcripts grow unbounded " +
+		t.Error("disk gauge reports no transcript bytes after five runs; transcripts grow unbounded " +
 			"and the gauge must cover them")
 	}
 	if before.DatabaseBytes == 0 {
@@ -115,67 +154,34 @@ func TestIntegrationChaosDiskPressure(t *testing.T) {
 			"the gauge must cover it")
 	}
 	if before.RepoBytes == 0 {
-		t.Error("disk gauge reports no repo bytes after four runs; the bare workspace repos keep " +
+		t.Error("disk gauge reports no repo bytes after five runs; the bare workspace repos keep " +
 			"every push and run branch and nothing reclaims them, so the gauge must cover them")
 	}
 
-	for _, f := range done {
-		if _, err := os.Stat(filepath.Join(env.dataDir, "checkouts", f.id)); err != nil {
-			t.Fatalf("checkout for closed run %s is already gone before any GC: %v", f.id, err)
-		}
+	if err := env.ctrl.Call(protocol.MethodRunClose, protocol.RunCloseParams{
+		RunID: fixtureID, Outcome: string(domain.RunMerged),
+	}, nil); err != nil {
+		t.Fatalf("run.close TUI fixture: %v", err)
+	}
+	env.waitEnded(t, fixtureID)
+	if _, err := os.Stat(fixtureCheckout); !os.IsNotExist(err) {
+		t.Fatalf("the TUI fixture's checkout after its end: %v, want it removed", err)
+	}
+	fixtureBranch := fixture.Run.Branch
+	if got := env.branchFile(t, fixtureBranch, "result.txt"); got != "hello-from-agent\n" {
+		t.Fatalf("branch %s holds result.txt %q after its session's end, want the agent's work", fixtureBranch, got)
 	}
 
-	// A boot with the TTL turned down is the operator's GC: the checkouts
-	// go, the branches stay, and the gauge drops to match.
-	env.restart(t, Config{CheckoutTTL: time.Nanosecond})
-	// Every checkout, not just the first. The sweep walks runs in ID order
-	// and removes them one at a time, so waiting on done[0] alone proves
-	// nothing about the rest and races the ones still queued behind it.
-	for _, f := range done {
-		env.waitCheckoutsReclaimed(t, f.id)
-	}
-	for _, f := range done {
-		if _, err := os.Stat(filepath.Join(env.dataDir, "checkouts", f.id)); !os.IsNotExist(err) {
-			t.Errorf("checkout for run %s survived the TTL sweep (stat err %v)", f.id, err)
-		}
-		if head := env.branchHeadMessage(t, f.branch); head == "" {
-			t.Errorf("branch %s lost its head after the checkout was reclaimed; the branch is the "+
-				"artifact and is never GC'd", f.branch)
+	// A restart brings back no checkout an end removed, and its first
+	// reading of the gauge no longer counts one.
+	env.restart(t, Config{})
+	for _, id := range []string{done[0].id, done[1].id, done[2].id, done[3].id, fixtureID} {
+		if _, err := os.Stat(filepath.Join(env.dataDir, "checkouts", id)); !os.IsNotExist(err) {
+			t.Errorf("checkout for ended run %s after a restart: %v, want it gone", id, err)
 		}
 	}
-	if after := env.disk(t); after.WorktreeBytes >= before.WorktreeBytes {
-		t.Errorf("disk gauge worktree bytes = %d after the sweep, was %d before: the gauge does not "+
-			"follow the reclaim", after.WorktreeBytes, before.WorktreeBytes)
-	}
-	// Keep one explicit retained TUI row as the relaunch fixture. It is
-	// created after the checkout sweep so the floor test can prove relaunch
-	// reuses its checkout instead of requesting new checkout admission.
-	env.retainedTUIFallback(t, "retained disk relaunch")
-	var retained protocol.RunResult
-	if err := env.ctrl.Call(protocol.MethodRunLaunch, protocol.RunLaunchParams{
-		WorkspaceID: string(env.ws.ID), Task: "retained disk relaunch", Harness: "fake",
-		Mode: string(domain.LaunchTUI),
-	}, &retained); err != nil {
-		t.Fatalf("run.launch retained fixture: %v", err)
-	}
-	retainedCheckout := filepath.Join(env.dataDir, "checkouts", retained.Run.ID)
-	retainedCheckoutInfo, err := os.Stat(retainedCheckout)
-	if err != nil {
-		t.Fatalf("stat retained fixture checkout: %v", err)
-	}
-	retainedAtt := openAttach(t, env.client, retained.Run.ID)
-	waitOutput(t, retainedAtt, "agent-ready")
-	retainedAtt.close()
-	var closed protocol.RunResult
-	if err := env.ctrl.Call(protocol.MethodRunClose, protocol.RunCloseParams{
-		RunID: retained.Run.ID, Outcome: string(domain.RunMerged),
-	}, &closed); err != nil {
-		t.Fatalf("run.close retained fixture: %v", err)
-	}
-	if closed.Run.Status != string(domain.RunMerged) ||
-		closed.Run.Reason != "closed; retained container" {
-		t.Fatalf("retained fixture after close = status %q reason %q, want merged retained row",
-			closed.Run.Status, closed.Run.Reason)
+	if after := env.disk(t); diskHasCheckout(after, fixtureID) {
+		t.Errorf("disk gauge still lists the checkout of session %s after its end: %+v", fixtureID, after.Entries)
 	}
 
 	// The floor: a server that cannot promise the configured headroom
@@ -183,7 +189,7 @@ func TestIntegrationChaosDiskPressure(t *testing.T) {
 	// already on it.
 	env.restart(t, Config{MinFreeDiskBytes: math.MaxInt64})
 	var refused protocol.RunResult
-	err = env.ctrl.Call(protocol.MethodRunLaunch, protocol.RunLaunchParams{
+	err := env.ctrl.Call(protocol.MethodRunLaunch, protocol.RunLaunchParams{
 		WorkspaceID: string(env.ws.ID), Task: "over the floor", Harness: "fake",
 		Mode: string(domain.LaunchHeadless),
 	}, &refused)
@@ -201,7 +207,7 @@ func TestIntegrationChaosDiskPressure(t *testing.T) {
 	}
 	// The refusal leaves no wreckage: a refused launch never becomes a row.
 	var list protocol.RunListResult
-	if err := env.ctrl.Call(protocol.MethodRunList, protocol.RunListParams{}, &list); err != nil {
+	if err = env.ctrl.Call(protocol.MethodRunList, protocol.RunListParams{}, &list); err != nil {
 		t.Fatalf("run.list: %v", err)
 	}
 	for _, r := range list.Runs {
@@ -210,59 +216,46 @@ func TestIntegrationChaosDiskPressure(t *testing.T) {
 		}
 	}
 
-	// Relaunch thaws the same retained processes in the same container. It
-	// does not provision or restart stopped compute, so it must not charge
-	// another startup allowance even below the free-space floor.
-	var reopened protocol.RunResult
-	if err := env.ctrl.Call(protocol.MethodRunRelaunch, protocol.RunIDParams{
-		RunID: retained.Run.ID,
-	}, &reopened); err != nil {
-		t.Fatalf("run.relaunch retained fixture below the free-space floor: %v", err)
+	// Resume builds a new sandbox and checkout, so it needs the room a
+	// launch does; refused, the session stays as it ended.
+	err = env.ctrl.Call(protocol.MethodRunResume, protocol.RunResumeParams{RunID: fixtureID}, nil)
+	if !errors.As(err, &perr) || perr.Code != protocol.CodeUnavailable || !strings.Contains(strings.ToLower(perr.Message), "disk") {
+		t.Fatalf("run.resume below the floor = %v, want a %d (unavailable) error naming the disk", err, protocol.CodeUnavailable)
 	}
-	if reopened.Run.ID != retained.Run.ID || reopened.Run.Status != string(domain.RunNeedsAttention) {
-		t.Fatalf("reopened fixture = ID %q status %q, want same ID %q needs-attention",
-			reopened.Run.ID, reopened.Run.Status, retained.Run.ID)
+	if got := env.run(t, fixtureID); got.Status != string(domain.RunMerged) {
+		t.Fatalf("TUI fixture after a resume refused below the floor = %q, want it merged as it ended", got.Status)
 	}
-	if after, statErr := os.Stat(retainedCheckout); statErr != nil {
-		t.Fatalf("retained fixture checkout after relaunch: %v", statErr)
-	} else if !os.SameFile(retainedCheckoutInfo, after) {
-		t.Fatalf("relaunch replaced retained fixture checkout %s", retainedCheckout)
-	}
-	retainedAtt = waitAttach(t, env.client, retained.Run.ID)
-	if _, writeErr := retainedAtt.stdin.Write([]byte("finish\n")); writeErr != nil {
-		t.Fatalf("finish retained fixture: %v", writeErr)
-	}
-	waitOutput(t, retainedAtt, "got:finish")
-	// A clean harness exit enters the supervisor's reusable login-shell loop;
-	// it does not complete the TUI run.
-	waitOutput(t, retainedAtt, "[cloudfield] the agent exited with code 0")
-	if _, err := retainedAtt.stdin.Write([]byte("printf 'pressure-login-shell-ready\\n'\n")); err != nil {
-		t.Fatalf("type in the retained login shell: %v", err)
-	}
-	waitOutput(t, retainedAtt, "pressure-login-shell-ready")
-	retainedAtt.close()
-
-	var active protocol.RunResult
-	if err := env.ctrl.Call(protocol.MethodRunGet, protocol.RunIDParams{RunID: retained.Run.ID}, &active); err != nil {
-		t.Fatalf("run.get after retained harness exit: %v", err)
-	}
-	if domain.RunStatus(active.Run.Status).Terminal() {
-		t.Fatalf("retained fixture after the agent's exit = %q, want it open in the login-shell loop",
-			active.Run.Status)
+	if _, err = os.Stat(fixtureCheckout); !os.IsNotExist(err) {
+		t.Fatalf("a resume refused below the floor left a checkout: %v", err)
 	}
 
-	var finalized protocol.RunResult
-	if err := env.ctrl.Call(protocol.MethodRunClose, protocol.RunCloseParams{
-		RunID: retained.Run.ID, Outcome: string(domain.RunAbandoned),
-	}, &finalized); err != nil {
-		t.Fatalf("run.close retained fixture after relaunch: %v", err)
+	// With room again, Resume gives the session a new sandbox and a new
+	// checkout at its branch's tip, and the next end removes both again.
+	env.restart(t, Config{})
+	var resumed protocol.RunResult
+	if err = env.ctrl.Call(protocol.MethodRunResume, protocol.RunResumeParams{RunID: fixtureID}, &resumed); err != nil {
+		t.Fatalf("run.resume with room again: %v", err)
 	}
-	if finalized.Run.Status != string(domain.RunAbandoned) ||
-		finalized.Run.Reason != "closed; retained container" {
-		t.Fatalf("finalized retained fixture = status %q reason %q, want abandoned retained row",
-			finalized.Run.Status, finalized.Run.Reason)
+	if resumed.Run.ID != fixtureID || resumed.Run.Status != string(domain.RunNeedsAttention) {
+		t.Fatalf("resumed fixture = ID %q status %q, want same ID %q needs-attention",
+			resumed.Run.ID, resumed.Run.Status, fixtureID)
 	}
-	env.waitStatus(t, retained.Run.ID, domain.RunAbandoned)
+	env.waitRun(t, fixtureID, "a new sandbox", func(r protocol.Run) bool { return r.Sandbox != nil && r.Sandbox.State == protocol.SandboxAwake })
+	if work, readErr := os.ReadFile(filepath.Join(fixtureCheckout, "result.txt")); readErr != nil || string(work) != "hello-from-agent\n" {
+		t.Fatalf("the resumed session's checkout holds result.txt %q, %v; want its branch's work", work, readErr)
+	}
+	if err = env.ctrl.Call(protocol.MethodRunClose, protocol.RunCloseParams{
+		RunID: fixtureID, Outcome: string(domain.RunAbandoned),
+	}, nil); err != nil {
+		t.Fatalf("run.close resumed fixture: %v", err)
+	}
+	env.waitEnded(t, fixtureID)
+	if got := env.run(t, fixtureID); got.Status != string(domain.RunAbandoned) {
+		t.Fatalf("resumed fixture after its close = %q, want abandoned", got.Status)
+	}
+	if _, err = os.Stat(fixtureCheckout); !os.IsNotExist(err) {
+		t.Fatalf("the resumed fixture's checkout after its end: %v, want it removed", err)
+	}
 }
 
 // TestIntegrationChaosStallUX drives the failure table's "Agent crashes or
@@ -488,10 +481,10 @@ func (e *pressureEnv) parkOnStdin(t *testing.T, task string) {
 	})
 }
 
-// retainedTUIFallback models the Docker TUI supervisor for the no-Docker
-// runtime: the fake harness handles "finish", exits normally into a persistent
-// shell phase, and answers the shell probe without claiming a container exit.
-func (e *pressureEnv) retainedTUIFallback(t *testing.T, task string) {
+// tuiFallback models the Docker TUI supervisor for the no-Docker runtime:
+// the fake harness handles "finish", exits normally into a persistent shell
+// phase, and answers the shell probe without claiming a container exit.
+func (e *pressureEnv) tuiFallback(t *testing.T, task string) {
 	t.Helper()
 	fake, ok := e.rt.(*e2eRuntime)
 	if !ok {
@@ -619,16 +612,23 @@ func (e *pressureEnv) seedRepo(t *testing.T) {
 	runGit(t, dir, env, "push", "-q", e.repoURL(), "main")
 }
 
-// branchHeadMessage fetches a published run branch over the same
-// git-over-SSH transport a member pulls with and returns its tip message.
-// A branch the GC took with the checkout would fail the fetch outright.
-func (e *pressureEnv) branchHeadMessage(t *testing.T, branch string) string {
+// branchFile fetches a published run branch over the same git-over-SSH
+// transport a member pulls with and returns file name at its tip. A branch
+// removed with the checkout would fail the fetch outright.
+func (e *pressureEnv) branchFile(t *testing.T, branch, name string) string {
 	t.Helper()
 	dir := t.TempDir()
 	env := e.gitEnv()
 	runGit(t, dir, env, "init", "-q", "-b", "scratch")
 	runGit(t, dir, env, "fetch", "-q", e.repoURL(), branch)
-	return strings.TrimSpace(runGit(t, dir, env, "log", "-1", "--format=%s", "FETCH_HEAD"))
+	return runGit(t, dir, env, "show", "FETCH_HEAD:"+name)
+}
+
+// diskHasCheckout reports whether the gauge attributes a checkout to run.
+func diskHasCheckout(u protocol.ServerDiskResult, run string) bool {
+	return slices.ContainsFunc(u.Entries, func(e protocol.ServerDiskEntry) bool {
+		return e.Kind == "checkout" && e.OwnerID == run
+	})
 }
 
 // disk reads the server's gauge over the SSH control channel, which is
@@ -651,26 +651,46 @@ func (e *pressureEnv) disk(t *testing.T) protocol.ServerDiskResult {
 	}
 }
 
-func (e *pressureEnv) waitStatus(t *testing.T, runID string, want domain.RunStatus) {
+func (e *pressureEnv) run(t *testing.T, runID string) protocol.Run {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Minute)
-	last := ""
-	for time.Now().Before(deadline) {
-		var got protocol.RunResult
-		if err := e.ctrl.Call(protocol.MethodRunGet, protocol.RunIDParams{RunID: runID}, &got); err != nil {
-			t.Fatalf("run.get: %v", err)
-		}
-		if got.Run.Status == string(want) {
-			return
-		}
-		last = got.Run.Status
-		time.Sleep(200 * time.Millisecond)
+	var got protocol.RunResult
+	if err := e.ctrl.Call(protocol.MethodRunGet, protocol.RunIDParams{RunID: runID}, &got); err != nil {
+		t.Fatalf("run.get: %v", err)
 	}
-	t.Fatalf("run %s stayed at %q, want %q", runID, last, want)
+	return got.Run
 }
 
-// waitCheckoutsReclaimed waits for the boot sweep, which runs on the
-// scheduler's own goroutine.
+// waitRun polls run.get for up to two minutes until done accepts the run,
+// whose state want names.
+func (e *pressureEnv) waitRun(t *testing.T, runID, want string, done func(protocol.Run) bool) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Minute)
+	var last protocol.Run
+	for time.Now().Before(deadline) {
+		if last = e.run(t, runID); done(last) {
+			return
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	t.Fatalf("run %s stayed %q with sandbox %+v, want %s", runID, last.Status, last.Sandbox, want)
+}
+
+func (e *pressureEnv) waitStatus(t *testing.T, runID string, want domain.RunStatus) {
+	t.Helper()
+	e.waitRun(t, runID, string(want), func(r protocol.Run) bool { return r.Status == string(want) })
+}
+
+// waitEnded waits for run's end to finish: its status written and its
+// sandbox removed.
+func (e *pressureEnv) waitEnded(t *testing.T, runID string) {
+	t.Helper()
+	e.waitRun(t, runID, "ended with no sandbox", func(r protocol.Run) bool {
+		return domain.RunStatus(r.Status).Terminal() && r.Sandbox != nil && r.Sandbox.State == protocol.SandboxNone
+	})
+}
+
+// waitCheckoutsReclaimed waits for a session's end to remove its checkout,
+// which it does after the session's status is written.
 func (e *pressureEnv) waitCheckoutsReclaimed(t *testing.T, runID string) {
 	t.Helper()
 	path := filepath.Join(e.dataDir, "checkouts", runID)
@@ -681,5 +701,5 @@ func (e *pressureEnv) waitCheckoutsReclaimed(t *testing.T, runID string) {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	t.Fatalf("checkout %s was never reclaimed by the TTL sweep", path)
+	t.Fatalf("checkout %s was never removed after its session ended", path)
 }

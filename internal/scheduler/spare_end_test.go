@@ -38,6 +38,30 @@ func (r *silentSpareRuntime) Stop(ctx context.Context, id runtime.ID, grace time
 	return r.spareRuntime.Stop(ctx, id, grace)
 }
 
+func (r *silentSpareRuntime) StartExecPipe(ctx context.Context, id runtime.ID, spec runtime.ExecSpec) (runtime.ManagedExec, error) {
+	exec, err := r.spareRuntime.StartExecPipe(ctx, id, spec)
+	if err != nil {
+		return nil, err
+	}
+	return silentExec{ManagedExec: exec, rt: r, id: id}, nil
+}
+
+// silentExec is a command in a silentSpareRuntime VM, whose stop waits for
+// its caller to give up while the VM is halted.
+type silentExec struct {
+	runtime.ManagedExec
+	rt *silentSpareRuntime
+	id runtime.ID
+}
+
+func (x silentExec) Stop(ctx context.Context, grace time.Duration) (runtime.ExitStatus, error) {
+	if !x.rt.answers.Load() && x.rt.Halted(ctx, x.id) {
+		<-ctx.Done()
+		return runtime.ExitStatus{}, fmt.Errorf("stop: the guest does not answer: %w", ctx.Err())
+	}
+	return x.ManagedExec.Stop(ctx, grace)
+}
+
 func (r *silentSpareRuntime) End(_ context.Context, id runtime.ID) error {
 	c, err := r.get(id)
 	if err != nil {

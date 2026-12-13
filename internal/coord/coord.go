@@ -128,8 +128,9 @@ type Peers interface {
 }
 
 // Config wires the service. Dir, Store, Mail, Bus, and Peers are required.
-// RetainsContainer may be nil; when set, it identifies terminal runs whose
-// retained container still owns this coordination directory during recovery.
+// RetainsContainer may be nil; when set, it identifies ended runs whose
+// sandbox, not yet removed, still owns this coordination directory during
+// recovery.
 type Config struct {
 	// Dir is the coordination state root, <data>/coord.
 	Dir string
@@ -141,8 +142,8 @@ type Config struct {
 	// Self reads the row of the run that calls, which may be a spare
 	// session no member can see; Store.GetRun when unset.
 	Self func(context.Context, domain.RunID) (*domain.Run, error)
-	// RetainsContainer reports whether a terminal run's retained container
-	// is still valid and owns its coordination assets.
+	// RetainsContainer reports whether an ended run still has a sandbox,
+	// which owns its coordination assets until its end removes it.
 	RetainsContainer func(context.Context, domain.RunID) bool
 	// Mail persists the mailbox.
 	Mail store.MessageStore

@@ -35,7 +35,7 @@ func (s *Scheduler) TypedWake(run domain.RunID) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry := s.runs[run]
-	if entry == nil || entry.launchMode != domain.LaunchTUI || !entry.idleWake || entry.retained || entry.conversationErr != "" {
+	if entry == nil || entry.launchMode != domain.LaunchTUI || !entry.idleWake || entry.conversationErr != "" {
 		return false
 	}
 	profile, _ := harness.Lookup(entry.harness)

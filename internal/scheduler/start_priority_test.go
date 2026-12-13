@@ -1,13 +1,11 @@
 package scheduler
 
 import (
-	"errors"
 	"slices"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
@@ -71,30 +69,4 @@ func TestAStandardLaunchEndsTheStartPriorityAtItsTerminalsFirstOutput(t *testing
 	}
 	c.output("ready")
 	waitFor(t, "the start priority ended", func() bool { return len(vms.endedFor()) == 1 })
-}
-
-func TestARelaunchOfASleepingSessionEndsTheStartPriority(t *testing.T) {
-	t.Parallel()
-	var vms *priorityRuntime
-	e, _ := newACPEnv(t, func(cfg *Config) {
-		vms = &priorityRuntime{acpRuntime: cfg.Runtime.(*acpRuntime)}
-		cfg.Runtime = vms
-	})
-	run := e.launchACP(t, "say pong")
-	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
-	c := e.container(t, run.ID)
-	e.rt.stopErr, e.rt.stopHook = errors.New("docker: context canceled"), func() { c.endProcess(137) }
-	err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged)
-	e.rt.stopErr, e.rt.stopHook = nil, nil
-	if err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "the closed session asleep", func() bool { return e.sched.Sleep(run.ID).AsleepSince != nil })
-	before := len(vms.endedFor())
-	if _, err = e.sched.Relaunch(t.Context(), run.ID, e.member.ID); err != nil {
-		t.Fatalf("Relaunch: %v", err)
-	}
-	if got := len(vms.endedFor()) - before; got != 1 {
-		t.Fatalf("the relaunch ended the start priority %d times, want once", got)
-	}
 }

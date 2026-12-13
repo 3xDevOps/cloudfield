@@ -18,6 +18,7 @@ var actSummaries = map[string]summarizer{
 	protocol.MethodRunRelaunch: resumeEnded,
 	protocol.MethodRunResume:   resumeEnded,
 	protocol.MethodRunClose:    (*Server).summarizeClose,
+	protocol.MethodRunDiscard:  (*Server).summarizeDiscard,
 	protocol.MethodRunModeSwitch: runSummary(func(p protocol.RunModeSwitchParams) string {
 		if p.Mode == "acp" {
 			return "Switch %s to Enhanced mode"
@@ -122,6 +123,29 @@ func (s *Server) summarizeClose(ctx context.Context, req protocol.Request, c *pr
 	if len(details) > 0 {
 		c.Summary += ". Before closing: " + strings.Join(details, "; ")
 	}
+	return nil
+}
+
+// summarizeDiscard names on the card what run.discard deletes for good:
+// each unpublished branch's work, as the session's page lists it. A session
+// with none listed is refused before any card.
+func (s *Server) summarizeDiscard(ctx context.Context, req protocol.Request, c *protocol.AssistantConfirmation) *protocol.Error {
+	p, err := protocol.DecodeParams[protocol.RunIDParams](req.Params)
+	if err != nil || p.RunID == "" {
+		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: req.Method + ": run_id is required"}
+	}
+	run, rpcErr := s.ownedRun(ctx, p.RunID, c)
+	if rpcErr != nil {
+		return rpcErr
+	}
+	if len(run.PublishRefusals) == 0 {
+		return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("%s: session %s has no kept checkout to discard", req.Method, p.RunID)}
+	}
+	lost := make([]string, len(run.PublishRefusals))
+	for i, r := range run.PublishRefusals {
+		lost[i] = fmt.Sprintf("branch %s: %q", truncate(r.Branch), truncate(cmp.Or(r.Error, "commit "+r.Head+", which the branch does not hold")))
+	}
+	c.Summary = fmt.Sprintf("Delete the checkout Cloudfield keeps for session %s (%q)%s, and what only it holds: %s", p.RunID, runLabel(run), ownedBy(c), strings.Join(lost, "; "))
 	return nil
 }
 

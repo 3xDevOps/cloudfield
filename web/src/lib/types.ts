@@ -193,7 +193,7 @@ interface WaitObserved {
   run_status?: string
 }
 
-export type CloseWarningKind = 'protected' | 'pull_request' | 'unmerged_work' | 'messages' | 'awaited' | 'subsessions' | 'cleanup_pending'
+export type CloseWarningKind = 'protected' | 'pull_request' | 'unmerged_work' | 'messages' | 'awaited' | 'subsessions'
 
 export type CloseOutcome = 'merged' | 'abandoned' | 'completed'
 
@@ -208,8 +208,6 @@ export interface CloseWarning {
   /** On a pull_request warning: its number and when Aether last observed it. */
   number?: number
   observed_at?: string
-  /** On the session's own cleanup_pending warning: its stored boot error, which run.close's acknowledged repeats. */
-  boot_error?: string
 }
 
 /** A run's close warnings, or the error reading them. */
@@ -345,10 +343,11 @@ export type AutoAllow = {
 }
 
 /**
- * A branch of an ended session Cloudfield has not published. `size` is at least that many bytes unless `whole`;
- * `command` raises the bound enough for it, for a refusal only. `error` is git's error of a failed commit or publish, or
- * the server's for a kept checkout. `note` is the server's words for all of it. `retry` says Publish again tries it
- * (older servers leave it out); otherwise `retry_reason` says why not.
+ * A branch Cloudfield has not published, of a session that has ended or whose sandbox is `none` or `ending`. `size` is
+ * at least that many bytes unless `whole`; `command` raises the bound enough for it, for a refusal only. `error` is git's
+ * error of a failed commit or publish, or what keeps the checkout for `checkout-kept`. `note` is the server's words for
+ * all of it. `retry` says Publish again tries it (older servers leave it out); otherwise `retry_reason` says why not.
+ * `kept` says the server keeps the branch's checkout, so Resume takes it up and Discard deletes it.
  */
 export interface PublishRefusal {
   branch: string
@@ -362,6 +361,7 @@ export interface PublishRefusal {
   note: string
   retry?: boolean
   retry_reason?: string
+  kept?: boolean
 }
 
 export interface Run {
@@ -478,11 +478,10 @@ export interface Run {
   conversation_resumable?: boolean
   /** Absent from a server without the `sandbox` feature. */
   sandbox?: RunSandbox
-  /** Exact runtime grace deadline; files and results have separate lifetimes. */
+  /** Only a server without the `sandbox` feature sends these: until when it keeps an ended session's sandbox, and that its removal is pending. */
   container_retained_until?: string
   cleanup_pending?: boolean
-  cleanup_error?: string
-  /** The branches of the ended session Cloudfield has not published. */
+  /** The branches Cloudfield has not published, of a session that has ended or whose sandbox is `none` or `ending`. */
   publish_refusals?: PublishRefusal[]
   /** Holder of the run's control lease; '' means nobody, absent on older gateways. */
   controller_member_id?: string
@@ -504,14 +503,17 @@ export interface Run {
 
 /**
  * A session's sandbox. `none`: nothing of it is left, and a use of an open session or Resume of an ended one starts
- * another. `step` is set while `starting`. `error` is why the last start failed; nothing starts another without a
- * person while it is set. `ended_before` is the status run.resume reopened the session from, kept until a start
- * succeeds: Close then writes it back.
+ * another. `ending`: the session's end is saving its work, then removing the sandbox. `step` is set while `starting` or
+ * `ending`. `error` is why the last start failed; nothing starts another without a person while it is set. While
+ * `ending`, `error` and `retry_at` are the last error of an end that waits after a failed boot or removal, and when it
+ * tries again. `ended_before` is the status run.resume reopened the session from, kept until a start succeeds: Close
+ * then writes it back.
  */
 export interface RunSandbox {
-  state: 'awake' | 'asleep' | 'none' | 'starting'
+  state: 'awake' | 'asleep' | 'none' | 'starting' | 'ending'
   step?: string
   error?: string
+  retry_at?: string
   released_at?: string
   ended_before?: RunStatus
 }
@@ -1297,12 +1299,8 @@ export interface RunReviewPayload {
   status_seq: number
 }
 
-/** Complete runtime ownership metadata; omitted fields clear previous values. */
-export interface RunRetentionPayload {
-  container_retained_until?: string
-  cleanup_pending?: boolean
-  cleanup_error?: string
-}
+/** A server without the `sandbox` feature replaces both fields with each event; an omitted one is cleared. */
+export type RunRetentionPayload = Pick<Run, 'container_retained_until' | 'cleanup_pending'>
 
 export interface GitBranchPayload {
   workspace_id: string
@@ -3458,3 +3456,6 @@ export const launchLimitsFeature = 'launch-limits'
 
 /** The `server.info` feature of a server that reports each session's sandbox and reopens any ended session with run.resume; an older one reopens only a session that kept its sandbox, with run.relaunch. */
 export const sandboxFeature = 'sandbox'
+
+/** The `server.info` feature of a server that serves run.discard and marks a refusal whose checkout it keeps with `kept`. */
+export const discardFeature = 'discard'

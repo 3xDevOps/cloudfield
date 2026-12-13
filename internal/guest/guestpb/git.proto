@@ -79,6 +79,11 @@ service Git {
   // Sync serves a live overlay's endpoint at the checkout; the first chunk
   // names the checkout and every chunk carries the overlay's stream.
   rpc Sync(stream SyncChunk) returns (stream SyncChunk);
+  // Uncarried lists what the checkout holds that a commit of it cannot
+  // carry: a stash, a local branch or a linked worktree at a commit its HEAD
+  // does not hold, a linked worktree with uncommitted files, and a merge,
+  // rebase, cherry-pick or revert in progress.
+  rpc Uncarried(UncarriedRequest) returns (UncarriedReply);
 }
 
 // GitFailure is the status detail of a call that failed for a reason the
@@ -372,4 +377,20 @@ message PatchReply {
   string text = 2;
   bool truncated = 3;
   string fork_tree = 4;
+}
+
+message UncarriedRequest {
+  string key = 1;
+}
+
+// UncarriedWork is one thing Uncarried found: its kind, its name, such as a
+// branch's or a worktree's folder, and the commit it holds, if any.
+message UncarriedWork {
+  string kind = 1;
+  string name = 2;
+  string commit = 3;
+}
+
+message UncarriedReply {
+  repeated UncarriedWork work = 1;
 }

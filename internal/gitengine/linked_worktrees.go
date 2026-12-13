@@ -28,6 +28,26 @@ const (
 // record each boundary in the container's terms, so every entry is matched
 // to the directory whose .git file names it back.
 func (e *Engine) linkedWorktreeDirs(checkout string) ([]string, error) {
+	worktrees, err := e.linkedWorktrees(checkout)
+	if err != nil {
+		return nil, err
+	}
+	var dirs []string
+	for _, w := range worktrees {
+		if w.dir != "" {
+			dirs = append(dirs, w.dir)
+		}
+	}
+	slices.Sort(dirs)
+	return slices.Compact(dirs), nil
+}
+
+// linkedWorktree is a record under .git/worktrees: its name and, for a
+// worktree inside the checkout, its checkout-relative directory.
+type linkedWorktree struct{ name, dir string }
+
+// linkedWorktrees lists every record under the checkout's .git/worktrees.
+func (e *Engine) linkedWorktrees(checkout string) ([]linkedWorktree, error) {
 	root, err := e.openCheckoutRoot(checkout)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -57,23 +77,17 @@ func (e *Engine) linkedWorktreeDirs(checkout string) ([]string, error) {
 		return nil, fmt.Errorf("gitengine: checkout registers more than %d linked worktrees", maxLinkedWorktrees)
 	}
 
-	var dirs []string
+	worktrees := make([]linkedWorktree, 0, len(entries))
 	for _, entry := range entries {
-		name := entry.Name()
-		recorded, ok := readWorktreeRecord(admin, name+"/gitdir")
-		if !ok {
-			continue
+		w := linkedWorktree{name: entry.Name()}
+		if recorded, ok := readWorktreeRecord(admin, w.name+"/gitdir"); ok {
+			if worktree, ok := strings.CutSuffix(recorded, "/.git"); ok {
+				w.dir, _ = linkedWorktreeDir(root, w.name, worktree)
+			}
 		}
-		worktree, ok := strings.CutSuffix(recorded, "/.git")
-		if !ok {
-			continue
-		}
-		if dir, ok := linkedWorktreeDir(root, name, worktree); ok {
-			dirs = append(dirs, dir)
-		}
+		worktrees = append(worktrees, w)
 	}
-	slices.Sort(dirs)
-	return slices.Compact(dirs), nil
+	return worktrees, nil
 }
 
 // linkedWorktreeDir maps the worktree path a record holds to the directory

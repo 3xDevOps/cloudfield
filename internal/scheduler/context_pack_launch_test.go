@@ -693,17 +693,6 @@ func TestKnowledgeSurvivingOpenRewritesTheInstructionsFile(t *testing.T) {
 			t.Fatalf("latest delivery %+v; want only the launch's %d", d, launch)
 		}
 	})
-	t.Run("frozen relaunch", func(t *testing.T) {
-		e, rc, run, name := launchCopilot(t, plain(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour }))
-		launch := latestDelivery(t, e, run.ID).ID
-		if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := e.sched.Relaunch(t.Context(), run.ID, e.member.ID); err != nil {
-			t.Fatalf("Relaunch: %v", err)
-		}
-		restored(t, e, rc, run, name, launch)
-	})
 	t.Run("restart that cannot rewrite", func(t *testing.T) {
 		e, rc, run, name := launchCopilot(t, plain(t))
 		sub := e.subscribe(t)

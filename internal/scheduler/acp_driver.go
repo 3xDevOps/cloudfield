@@ -182,11 +182,9 @@ func (d *acpDriver) Resume(ctx context.Context, entry *supervised, att runtime.A
 		return err
 	}
 	d.s.mu.Lock()
-	waking, reopening := entry.waking != nil, entry.retained
+	waking := entry.waking != nil
 	d.s.mu.Unlock()
-	// A close stopped the agent, so a Relaunch opens the conversation as one
-	// from a frozen container does, whatever the close did with the sandbox.
-	if waking && !reopening {
+	if waking {
 		defer d.lockOp(entry.runID)()
 		err := d.open(ctx, entry, openWake)
 		// The sandbox woke. Its conversation waits for a person's choice,

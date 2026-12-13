@@ -9,7 +9,6 @@ import { eventLabel, type EventType } from '@/lib/events'
 
 const filterTypes: EventType[] = [
   'run.status',
-  'run.retention',
   'run.input',
   'run.title',
   'run.agent',
@@ -41,7 +40,6 @@ const filterTypes: EventType[] = [
 export const runTypes = new Set<string>([
   '',
   'run.status',
-  'run.retention',
   'run.input',
   'run.title',
   'run.agent',

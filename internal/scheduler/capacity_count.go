@@ -126,8 +126,7 @@ func (s *Scheduler) countCapacityEvents(ctx context.Context, counts store.Capaci
 				e.UsedBytes = total - available
 			}
 			for _, candidate := range s.memoryCandidates(ctx) {
-				// A closed session's VM has no time of last use and is idle.
-				if candidate.closed || candidate.idle && e.At.Sub(candidate.since) >= idleHour {
+				if candidate.idle && e.At.Sub(candidate.since) >= idleHour {
 					e.IdleHourBytes += candidate.memory
 				}
 			}
@@ -203,14 +202,11 @@ func (s *Scheduler) countRefusal(ctx context.Context, claim *memoryClaim, err er
 	s.countCapacity(e, e.Cause == "memory" || e.Cause == "stall")
 }
 
-// countSave counts the save of c's VM for want of memory, or the stop of a
-// closed session's, with the host memory measured before it.
+// countSave counts the save of c's VM for want of memory, with the host
+// memory measured before it.
 func (s *Scheduler) countSave(c memoryCandidate, available, floor uint64) {
 	op := "working"
-	switch {
-	case c.closed:
-		op = "closed"
-	case c.idle:
+	if c.idle {
 		op = "idle"
 	}
 	s.countCapacity(domain.CapacityEvent{Kind: domain.CapacitySave, Op: op, Run: c.e.runID, AvailableBytes: available, FloorBytes: floor, VMBytes: c.memory}, false)

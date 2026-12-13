@@ -464,7 +464,7 @@ func bookSnapshot(p Plan, tag, snap, after string) (func(), error) {
 		return nil, fmt.Errorf("%s migrates the database, and its copy for a rollback (%s) does not fit: %w. %s. Nothing has to be freed for it now: writes under way have booked the room, and what they write may still leave too little free once they end",
 			tag, snap, err, after)
 	case errors.As(err, &short):
-		return nil, fmt.Errorf("%s migrates the database, and its copy for a rollback (%s) does not fit: %w. %s. Free at least %d bytes there, by deleting sessions you no longer need (cloudfield delete <session-id>) or with Free retained sandboxes in the dashboard, then update again",
+		return nil, fmt.Errorf("%s migrates the database, and its copy for a rollback (%s) does not fit: %w. %s. Free at least %d bytes there, by deleting sessions you no longer need (cloudfield delete <session-id>), then update again",
 			tag, snap, err, after, short.Lacking())
 	case err != nil:
 		return nil, fmt.Errorf("%s migrates the database, and the room for its copy (%s) could not be checked: %w", tag, snap, err)

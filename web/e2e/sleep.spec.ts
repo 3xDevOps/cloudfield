@@ -14,7 +14,7 @@ import { expect, test } from './fixtures'
 import { runContainer } from './harness/docker'
 import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
-import { closedSession, failSetup, holdSetup, noRetention } from './new-sandbox'
+import { closedSession, failSetup, holdSetup } from './new-sandbox'
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
 
@@ -129,8 +129,6 @@ test.describe('a conversation the agent did not restore', () => {
 })
 
 test.describe('a session a failed start left with no sandbox', () => {
-  test.use({ serverOptions: { args: noRetention } })
-
   test('keeps what is typed until Resume and send starts a sandbox, then hands it the message', async ({ page, aether }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 900 })
     const { member, runID, workspace, home } = await closedSession(page, aether)

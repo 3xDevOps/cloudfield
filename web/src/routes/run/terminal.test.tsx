@@ -1301,14 +1301,14 @@ describe('terminal view', () => {
     view.unmount()
   })
 
-  it('reads from the sandbox block whether an ended session kept its sandbox, and names an open session\'s missing sandbox in place of the connection', () => {
-    let view = mount({}, { status: 'completed', finished_at: '2026-08-14T10:09:00Z', sandbox: { state: 'asleep' } })
-    expect(screen.getByText('Sandbox stopped · read-only')).toBeDefined()
-    view.unmount()
-    view = mount({}, { status: 'completed', finished_at: '2026-08-14T10:09:00Z', reason: 'closed; retained container', sandbox: { state: 'none' } })
+  it('reads the sandbox block: an ended session\'s sandbox is removed or being removed, and an open session\'s missing or ending sandbox stands in for the connection', () => {
+    let view = mount({}, { status: 'completed', finished_at: '2026-08-14T10:09:00Z', reason: 'closed; retained container' })
     expect(screen.getByText('Sandbox removed · read-only')).toBeDefined()
     view.unmount()
-    for (const [sandbox, said] of [[{ state: 'none' }, 'No sandbox'], [{ state: 'starting', step: 'Running setup' }, 'Sandbox starting']] as const) {
+    view = mount({}, { status: 'completed', finished_at: '2026-08-14T10:09:00Z', sandbox: { state: 'ending', step: 'Removing the sandbox' } })
+    expect(screen.getByText('Closing · read-only')).toBeDefined()
+    view.unmount()
+    for (const [sandbox, said] of [[{ state: 'none' }, 'No sandbox'], [{ state: 'starting', step: 'Running setup' }, 'Sandbox starting'], [{ state: 'ending', step: 'Saving work' }, 'Closing · read-only']] as const) {
       view = mount({}, { status: 'needs-attention', state: 'waiting', sandbox })
       expect(within(screen.getByRole('group', { name: 'Session presence' })).getByText(said)).toBeDefined()
       expect(within(screen.getByRole('group', { name: 'Session presence' })).queryByText('Connecting')).toBeNull()

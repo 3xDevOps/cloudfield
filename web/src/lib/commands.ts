@@ -41,7 +41,7 @@ import { awaitsCompletion, outcomeHeld } from '@/lib/needs-you'
 import { allowed } from '@/lib/permissions'
 import { exporting, exportSession } from '@/lib/session-export'
 import { shellQuote } from '@/lib/shell'
-import { sandboxFeature, type CloseOutcome, type LinkStatus, type Member, type PullResult, type Run, type Workspace } from '@/lib/types'
+import { discardFeature, sandboxFeature, type CloseOutcome, type LinkStatus, type Member, type PullResult, type Run, type Workspace } from '@/lib/types'
 import { dismissOnIdentityChange } from '@/components/failure'
 import { closeBusyText, closeChangedText, closeState, closeWarned, readCloseCheck } from '@/lib/close-check'
 import { archiveState } from '@/lib/idle-archive'
@@ -119,7 +119,7 @@ export interface RunCommandContext {
 }
 
 /** Dialogs whose own submit changes the run, beside every gateway verb. */
-const changingDialogs = new Set(['inject', 'close'])
+const changingDialogs = new Set(['inject', 'close', 'discard'])
 
 interface BoardCommandContext {
   cap: Capability
@@ -139,49 +139,24 @@ export interface ClearDonePlan {
   notAllowed: number
 }
 
-export interface ReleaseFinishedPlan {
-  eligible: RunRecord[]
+const serves = (feature: string) => useStore.getState().info?.features?.includes(feature) === true
+
+// Mirrors the server's steps of an end that waits: an earlier server's sandbox waiting its turn, and an end waiting for memory.
+const waitSteps = new Set(['Waiting to save earlier work', 'Waiting for memory to save work'])
+
+/** An end that waits to go on, for its turn, for memory or after a failed step, which a resume of the ended session takes over. */
+export function endWaits(sandbox: Run['sandbox']): boolean {
+  return sandbox?.state === 'ending' && (waitSteps.has(sandbox.step ?? '') || Boolean(sandbox.retry_at))
 }
 
-/** The existing status and reason pair is the wire evidence of retention. */
-export function isRetainedRun(run: RunRecord): boolean {
-  if (!isTerminal(run.status)) return false
-  if (run.container_retained_until || run.cleanup_pending) return true
-  switch (run.reason) {
-    case 'closed; retained container':
-      return run.status === 'merged' || run.status === 'abandoned'
-    case 'agent reported success; retained container':
-      return run.status === 'completed'
-    case 'agent reported failure; retained container':
-      return run.status === 'failed'
-    default:
-      return false
-  }
-}
-
-const sandboxServer = () => useStore.getState().info?.features?.includes(sandboxFeature) === true
-
-/** Resume is offered on every ended session but a Background one, which the server refuses; an older server reopens only one whose sandbox it still keeps. */
-export function canResumeEnded(run: Pick<Run, 'mode' | 'status' | 'container_retained_until' | 'cleanup_pending'>, cap: Capability): boolean {
+/**
+ * Resume is offered on every ended session but a Background one, which the server refuses, and none whose end still
+ * runs; a server without the `sandbox` feature reopens only one whose sandbox it still keeps.
+ */
+export function canResumeEnded(run: Pick<Run, 'mode' | 'status' | 'sandbox' | 'container_retained_until' | 'cleanup_pending'>, cap: Capability): boolean {
   if (!(run.mode === 'tui' || run.mode === 'acp') || !isTerminal(run.status)) return false
-  return sandboxServer() ? cap.hasMethod('run.resume') : cap.hasMethod('run.relaunch') && Boolean(run.container_retained_until) && !run.cleanup_pending
-}
-
-export function releaseFinishedPlan(
-  candidates: RunActionCandidate[],
-  cap: Capability,
-  self: { id: string | null; role: Member['role'] | null },
-): ReleaseFinishedPlan {
-  const plan: ReleaseFinishedPlan = { eligible: [] }
-  if (!cap.hasMethod('run.release')) return plan
-  for (const { run, workspace } of candidates) {
-    if (!isRetainedRun(run)) continue
-    if (!allowed('kill', self, {
-      owner: run.member_id, protected: run.protected, steerOthers: workspace?.steer_others,
-    })) continue
-    plan.eligible.push(run)
-  }
-  return plan
+  if (run.sandbox?.state === 'ending' && !endWaits(run.sandbox)) return false
+  return serves(sandboxFeature) ? cap.hasMethod('run.resume') : cap.hasMethod('run.relaunch') && Boolean(run.container_retained_until) && !run.cleanup_pending
 }
 
 /** Gated the same way as the single Archive command. */
@@ -205,7 +180,7 @@ export function clearDonePlan(
   return plan
 }
 
-// Both bulk actions bound gateway requests rather than opening one per run.
+// The bulk archive bounds gateway requests rather than opening one per run.
 const bulkRunConcurrency = 6
 
 /**
@@ -261,35 +236,6 @@ export async function runClearDone(
   }
 }
 
-/** Release is independent of archive and must not remove a run's history. */
-export async function runReleaseFinished(
-  eligible: RunRecord[],
-  deps: Pick<CommandDeps, 'api'>,
-): Promise<void> {
-  const errors = new Array<string | undefined>(eligible.length)
-  let next = 0
-  const worker = async () => {
-    while (next < eligible.length) {
-      const i = next++
-      try {
-        await deps.api.runRelease(eligible[i].id)
-      } catch (err) {
-        errors[i] = message(err)
-      }
-    }
-  }
-  await Promise.all(
-    Array.from({ length: Math.min(bulkRunConcurrency, eligible.length) }, worker),
-  )
-  const failures = errors.filter((error) => error !== undefined)
-  const released = eligible.length - failures.length
-  if (failures.length > 0) {
-    toast.error(`Freed ${released}, ${failures.length} failed: ${failures[0]}`)
-  } else {
-    toast.success(`Freed the sandboxes of ${released} ${released === 1 ? 'session' : 'sessions'}`)
-  }
-}
-
 /** The server refuses a handoff to a viewer, who cannot own a run. */
 function handoffTargets(
   run: RunRecord,
@@ -335,10 +281,10 @@ export function runCommands(ctx: RunCommandContext): Command[] {
   const mayProtect = allowed('protect', self, target)
   const list: Command[] = []
 
-  // An ended state a pending verb predicted may not hold.
+  // A delete pending on the run may yet remove it.
   if (maySteer && !ctx.predicting && canResumeEnded(run, cap)) {
     // The server refuses to reopen a subsession whose parent ended unless the person chose how.
-    const held = sandboxServer() && outcomeHeld(run)
+    const held = serves(sandboxFeature) && outcomeHeld(run)
     // The store holds every open parent the viewer can reach, so a missing one has ended or was deleted.
     const parent = held ? useStore.getState().runs[run.parent_run_id!] : undefined
     if (held && (!parent || isTerminal(parent.status))) {
@@ -379,7 +325,7 @@ export function runCommands(ctx: RunCommandContext): Command[] {
         value: 'relaunch reopen restart continue',
         done: 'Resumed',
         failed: 'Resume',
-        perform: (d) => (sandboxServer() ? d.api.runResume(id) : d.api.runRelaunch(id)),
+        perform: (d) => (serves(sandboxFeature) ? d.api.runResume(id) : d.api.runRelaunch(id)),
       })
     }
   }
@@ -455,20 +401,6 @@ export function runCommands(ctx: RunCommandContext): Command[] {
         Icon: Check,
         value: 'done accept',
         done: 'Marked complete',
-        predict: () => ({
-          runID: id,
-          record: live
-            ? {
-                review: 'accepted',
-                status: 'completed',
-                state: '',
-                stateChangedAt: new Date().toISOString(),
-                stateChangedAtEstimated: true,
-                stateChangedAtPredicted: true,
-              }
-            : { review: 'accepted' },
-        }),
-        slow: live,
         closes: { runID: id, outcome: 'completed' },
         perform: (d) => d.api.runReview(id, 'complete'),
       })
@@ -522,17 +454,12 @@ export function runCommands(ctx: RunCommandContext): Command[] {
       done: 'Killed',
       confirm: {
         title: 'Kill this session?',
-        // A session that is still starting cannot be closed, and a Background session keeps no sandbox.
-        body: 'The agent stops immediately and the session normally ends as abandoned. ' +
-          (sandboxServer() && (run.mode === 'tui' || run.mode === 'acp')
-            ? 'Its sandbox is removed; work already committed to the session branch stays, and Resume starts a new sandbox on that branch.'
-            : 'Its sandbox is removed and the session cannot be reopened; work already committed to the session branch stays.') +
-          (run.status === 'running' && (run.mode === 'tui' || run.mode === 'acp') ? ' Close session ends it too and can keep the sandbox for a later Resume.' : ''),
+        body: 'The agent stops now and the session ends as Closed without merging. Unlike Close, it does not ask for an outcome or show what closing affects. ' +
+          `Its work is committed to ${run.branch}, then its sandbox is removed with the files git ignores and the processes in it. ` +
+          (canResumeEnded({ mode: run.mode, status: 'abandoned' }, cap) ? 'Resume starts a new sandbox on that branch.' : 'The session cannot be resumed.'),
         action: 'Kill session',
         stopsChildren: true,
       },
-      predict: () => ({ runID: id, record: { status: 'abandoned', reason: 'killed', ...finishedNow() } }),
-      slow: true,
       perform: (d) => d.api.runKill(id),
     })
   }
@@ -563,22 +490,14 @@ export function runCommands(ctx: RunCommandContext): Command[] {
     })
   }
 
-  if (cap.hasMethod('run.release') && mayKill && isRetainedRun(run)) {
+  // The server keeps a checkout only while the session has no sandbox; its dialog lists what each kept branch holds.
+  if (cap.hasMethod('run.discard') && serves(discardFeature) && mayKill && run.publish_refusals?.some((refusal) => refusal.kept)) {
     list.push({
-      id: 'release',
-      label: 'Free sandbox…',
+      id: 'discard',
+      label: 'Discard kept checkout…',
       Icon: PackageX,
-      value: 'release cleanup',
-      done: 'Freed sandbox',
-      confirm: {
-        title: 'Free this session’s sandbox?',
-        body: (sandboxServer() ? 'Its sandbox is removed with every process in it; Resume starts a new sandbox on the session branch.' : 'Its sandbox is removed and the exact process cannot be reopened.') +
-          ' Files, result branches and history have separate lifetimes; this does not delete all session data or archive it.',
-        action: 'Free sandbox',
-      },
-      predict: () => ({ runID: id, record: { container_retained_until: undefined, cleanup_pending: undefined } }),
-      slow: true,
-      perform: (d) => d.api.runRelease(id),
+      value: 'delete remove unpublished work',
+      perform: (d) => d.openDialog('discard', id),
     })
   }
 
@@ -688,22 +607,14 @@ export async function switchToPull(runID: string, pull: PullResult): Promise<voi
   }
 }
 
-/** A terminal status has no agent state; the server's run.status event replaces the guessed time. */
-function finishedNow(): Partial<RunRecord> {
-  return { state: '', stateChangedAt: new Date().toISOString(), stateChangedAtEstimated: true, stateChangedAtPredicted: true }
-}
-
-/** The Close dialog's choice; the server answers a repeat of a landed close as success. acknowledged: the boot error it was chosen over (closeAcknowledges). */
-export function closeCommand(runID: string, outcome: 'merged' | 'abandoned', acknowledged = ''): Command {
+/** The Close dialog's choice; the server answers a repeat of a landed close as success, and shows the end's progress in the session's sandbox state. */
+export function closeCommand(runID: string, outcome: 'merged' | 'abandoned'): Command {
   return {
     id: `close-${outcome}`,
     label: outcome === 'merged' ? 'Merged' : 'Abandoned',
     Icon: outcome === 'merged' ? GitMerge : Archive,
     done: `Closed as ${outcome}`,
-    predict: () => ({ runID, record: { status: outcome, ...finishedNow() } }),
-    // A live run is detached, committed and published before the server answers.
-    slow: true,
-    perform: (d) => d.api.runClose(runID, outcome, acknowledged),
+    perform: (d) => d.api.runClose(runID, outcome),
   }
 }
 
@@ -799,15 +710,6 @@ export function boardCommands(ctx: BoardCommandContext): Command[] {
       perform: (d) => d.openDialog('clear-done'),
     })
   }
-  if (ctx.cap.hasMethod('run.release')) {
-    list.push({
-      id: 'release-finished',
-      label: 'Free retained sandboxes…',
-      Icon: PackageX,
-      value: 'release cleanup',
-      perform: (d) => d.openDialog('release-finished'),
-    })
-  }
   list.push(
     {
       id: 'theme-dark',
@@ -836,8 +738,6 @@ export function boardCommands(ctx: BoardCommandContext): Command[] {
 
 /** Instants the client predicts with its own clock; a server record matches by presence. */
 const instants = new Set(['archived_at'])
-/** The client's guess at the change time, which the server's record replaces. */
-const guessed = new Set(['stateChangedAt', 'stateChangedAtEstimated', 'stateChangedAtPredicted'])
 /** The wire omits a field at its zero value (`omitempty`), so a re-read lacks a false or empty field. */
 const omitZero = (value: unknown) => value || undefined
 
@@ -901,7 +801,7 @@ function applyRead(prediction: Prediction, run: Run, unchanged: boolean): boolea
   } else unshow(prediction, server)
   const same = (key: string, value: unknown) => {
     const held = server.record?.[key as keyof RunRecord]
-    return guessed.has(key) || (instants.has(key) ? Boolean(held) === Boolean(value) : omitZero(held) === omitZero(value))
+    return instants.has(key) ? Boolean(held) === Boolean(value) : omitZero(held) === omitZero(value)
   }
   return (
     (!prediction.record || Object.entries(prediction.record).every(([key, value]) => same(key, value))) &&

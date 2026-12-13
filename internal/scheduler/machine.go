@@ -164,13 +164,6 @@ func (s *Scheduler) VMs() domain.VMCounts {
 			continue
 		}
 		switch {
-		case e.retained:
-			// A closed session's VM counts while it can still hold memory:
-			// running until the guard stops it. One whose removal is owed
-			// may be gone already.
-			if !e.destroyPending && e.asleepSince.IsZero() {
-				c.Closed++
-			}
 		case e.asleepSince.IsZero() && frozen[e.containerID]:
 			c.Frozen++
 		case e.asleepSince.IsZero():

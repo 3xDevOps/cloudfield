@@ -136,11 +136,17 @@ const (
 	// MethodRunArchive hides or restores a finished run; its data is
 	// untouched (same gate as run.delete: Kill).
 	MethodRunArchive = "run.archive"
-	// MethodRunRepublish publishes an ended session's unpublished branches
-	// again now, as the hourly retry does, and answers them after the try
+	// MethodRunRepublish publishes the unpublished branches of a session
+	// with no sandbox again now, as the hourly retry does, and answers them
+	// after the try
 	// (Kill-gated, like run.close; no connector, assistant or agent may
 	// call it).
 	MethodRunRepublish = "run.republish"
+	// MethodRunDiscard deletes the checkouts the server keeps for a session
+	// with no sandbox, and the unpublished work only they hold; params are
+	// RunIDParams. It is refused while a sandbox exists, starts or ends
+	// (Kill-gated, like run.republish).
+	MethodRunDiscard = "run.discard"
 	// MethodRunSeen records that the caller opened a run: it clears
 	// finish_unopened, and outcome_unseen too when the caller owns the run.
 	MethodRunSeen = "run.seen"

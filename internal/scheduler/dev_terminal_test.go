@@ -695,8 +695,8 @@ func TestDevelopmentTerminalReauthorizationRejectsPhysicalInput(t *testing.T) {
 
 // A terminal whose exec helper died without an exit record cannot be
 // stopped, and its forked jobs may still run. Stopping it alone still fails,
-// but closing the session records it as lost with no exit status and
-// freezes the container; any other stop failure still blocks the close.
+// but closing the session records it as lost with no exit status; no stop
+// failure blocks the close, which removes the container.
 func TestCloseRecordsTerminalWithLostHelper(t *testing.T) {
 	lost := fmt.Errorf("%w: command exit record unavailable: %w: dial unix control.sock: no such file or directory", runtime.ErrExecUnavailable, devexec.ErrNoSupervisor)
 	for name, tc := range map[string]struct {
@@ -708,7 +708,7 @@ func TestCloseRecordsTerminalWithLostHelper(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newTerminalTestEnv(t, nil)
-			run, primary := e.launchFake(t, "close with a lost terminal")
+			run, _ := e.launchFake(t, "close with a lost terminal")
 			terminal := startTestTerminal(t, e, run.ID, "server")
 			execution := terminalTestProcess(t, e, run.ID, terminal)
 			execution.helperErr = tc.stopErr
@@ -730,60 +730,17 @@ func TestCloseRecordsTerminalWithLostHelper(t *testing.T) {
 				}
 			}
 
-			err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged)
+			if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
+				t.Fatalf("close with a terminal that cannot be stopped: %v", err)
+			}
+			if e.rt.byName(string(run.ID)) != nil {
+				t.Fatal("the close left the session's container")
+			}
 			if !tc.closes {
-				if !errors.Is(err, tc.stopErr) {
-					t.Fatalf("close = %v, want it blocked by %v", err, tc.stopErr)
-				}
 				return
-			}
-			if err != nil {
-				t.Fatalf("close with a lost terminal: %v", err)
-			}
-			if state := primary.currentState(); state != "paused" {
-				t.Fatalf("session container after close = %s, want paused", state)
 			}
 			if execution.process.currentState() != "running" {
 				t.Fatal("close pretended to stop a lost terminal's process")
-			}
-			rt := e.sched.cfg.Runtime.(*terminalTestRuntime)
-			if cleanupErr := e.sched.StopDevelopmentRun(t.Context(), run.ID); cleanupErr != nil {
-				t.Fatalf("cleanup after close: %v", cleanupErr)
-			}
-			if resumes := rt.resumes.Load(); resumes != 0 {
-				t.Fatalf("cleanup resumed the closed container %d times for a lost terminal", resumes)
-			}
-
-			cfg := e.sched.cfg
-			host, err := ptyhost.New(ptyhost.Config{TranscriptDir: t.TempDir()})
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = host.Close() })
-			cfg.PTY = host
-			recovered, err := New(cfg)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = recovered.Close() })
-			registry, err := os.Stat(recovered.runTerminalsPath(run.ID))
-			if err != nil {
-				t.Fatal(err)
-			}
-			for range 2 {
-				got, err := recovered.LookupDevelopmentTerminal(t.Context(), run.ID, terminal.TerminalID)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if got.Process.State != "unavailable" || got.Process.ExitCode != nil || !strings.Contains(got.Process.Reason, "exit status is unknown") {
-					t.Fatalf("lost terminal after a restart = %+v, want unavailable with an unknown exit status", got.Process)
-				}
-			}
-			if after, err := os.Stat(recovered.runTerminalsPath(run.ID)); err != nil || !after.ModTime().Equal(registry.ModTime()) {
-				t.Fatalf("reading a lost terminal rewrote the registry: %v", err)
-			}
-			if err := recovered.ReopenDevelopmentTerminals(t.Context(), run.ID); err != nil {
-				t.Fatalf("reopen with a lost terminal: %v", err)
 			}
 		})
 	}

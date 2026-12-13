@@ -3,7 +3,9 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -481,6 +483,144 @@ func TestBackgroundExitWaitsForItsBranchName(t *testing.T) {
 	}
 	if want := "cloudfield/fix-the-login-redirect"; row.Branch != want {
 		t.Fatalf("branch = %q, want %q", row.Branch, want)
+	}
+}
+
+// A close or a kill that comes while the agent's rename runs waits for it:
+// the end stops the diff watch and publishes only after it, and refuses a
+// rename once it has begun.
+func TestAnEndWaitsForTheRenameInFlight(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		outcome domain.RunStatus
+		end     func(ctx context.Context, e *testEnv, run domain.RunID) error
+	}{
+		{"close", domain.RunMerged, func(ctx context.Context, e *testEnv, run domain.RunID) error {
+			return e.sched.CloseRun(ctx, run, e.member.ID, domain.RunMerged)
+		}},
+		{"kill", domain.RunAbandoned, func(ctx context.Context, e *testEnv, run domain.RunID) error {
+			return e.sched.Kill(ctx, run, e.member.ID)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := newTestEnv(t, nil)
+			ctx := t.Context()
+			run, err := e.sched.Launch(ctx, e.ws.ID, e.member.ID, e.member.ID, "fix the login bug", "fake", domain.LaunchTUI)
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.waitStoreStatus(t, run.ID, domain.RunRunning)
+			var mu sync.Mutex
+			var order []string
+			note := func(step string) {
+				mu.Lock()
+				defer mu.Unlock()
+				order = append(order, step)
+			}
+			renaming, stopped := make(chan struct{}), make(chan struct{})
+			var renameOnce, stopOnce sync.Once
+			e.git.mu.Lock()
+			e.git.stopWatchHook = func(r domain.RunID) {
+				if r == run.ID {
+					note("stop watch")
+					stopOnce.Do(func() { close(stopped) })
+				}
+			}
+			e.git.mu.Unlock()
+			e.rt.mu.Lock()
+			e.rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
+				switch {
+				case len(argv) > 2 && argv[1] == "config" && argv[2] == "--get":
+					return 1, "", nil
+				case len(argv) > 2 && argv[1] == "branch" && argv[2] == "-m":
+					renameOnce.Do(func() { close(renaming) })
+					select {
+					case <-stopped:
+					case <-time.After(time.Second):
+					}
+					note("rename")
+				}
+				return 0, "", nil
+			}
+			e.rt.mu.Unlock()
+
+			named := make(chan error, 1)
+			go func() {
+				_, nameErr := e.sched.NameBranch(ctx, run.ID, "login-redirect", domain.BranchByAgent)
+				named <- nameErr
+			}()
+			select {
+			case <-renaming:
+			case <-time.After(waitTimeout):
+				t.Fatal("the agent's name never reached the checkout")
+			}
+			if err = tc.end(ctx, e, run.ID); err != nil {
+				t.Fatalf("%s: %v", tc.name, err)
+			}
+			row := e.waitStoreStatus(t, run.ID, tc.outcome)
+			if err = <-named; err != nil {
+				t.Fatalf("NameBranch = %v", err)
+			}
+			mu.Lock()
+			got := slices.Clone(order)
+			mu.Unlock()
+			if len(got) < 2 || got[0] != "rename" || got[1] != "stop watch" {
+				t.Fatalf("steps = %v, want the rename before the watch stopped", got)
+			}
+			if want := "cloudfield/login-redirect"; row.Branch != want {
+				t.Fatalf("branch = %q, want %q", row.Branch, want)
+			}
+			_, err = e.sched.NameBranch(ctx, run.ID, "other", domain.BranchByAgent)
+			refusedName(t, err, "the session has ended")
+		})
+	}
+}
+
+// A renamed session's end publishes its work to the new name and deletes
+// its checkout, and Resume checks the new name out again.
+func TestARenamedSessionEndsAndResumesOnItsNewName(t *testing.T) {
+	t.Parallel()
+	e, bare := namingEnv(t)
+	ctx := t.Context()
+	run := e.launchNamed(t, "fix the login bug", domain.LaunchOptions{})
+	branch, err := e.sched.NameBranch(ctx, run.ID, "login-redirect", domain.BranchByAgent)
+	if err != nil {
+		t.Fatalf("NameBranch: %v", err)
+	}
+	if err = os.WriteFile(filepath.Join(run.Worktree, "work.txt"), []byte("work\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	closeEnded(t, e, run)
+	if got := runGit(t, bare, "ls-tree", "--name-only", branch, "work.txt"); got != "work.txt" {
+		t.Fatalf("%s lacks the session's work: %q", branch, got)
+	}
+	if _, err = os.Stat(run.Worktree); !os.IsNotExist(err) {
+		t.Fatalf("the checkout of a session whose branch holds its work is still there: %v", err)
+	}
+	if _, err = e.sched.ResumeSession(ctx, run.ID, e.member.ID, ResumeOptions{}); err != nil {
+		t.Fatalf("ResumeSession: %v", err)
+	}
+	waitAwake(t, e.sched, run.ID)
+	if head := runGit(t, run.Worktree, "rev-parse", "--abbrev-ref", "HEAD"); head != branch {
+		t.Fatalf("resumed checkout on %q, want %q", head, branch)
+	}
+	if heads := runGit(t, bare, "for-each-ref", "--format=%(refname:short)", "refs/heads/"); heads != branch+"\nmain" {
+		t.Fatalf("branches of the repository after the resume:\n%s", heads)
+	}
+}
+
+// A resumed session whose new sandbox did not start has no checkout; a
+// member's pull of its branch still goes ahead.
+func TestAPullOfAResumeThatDidNotStartGoesAhead(t *testing.T) {
+	t.Parallel()
+	e, _ := namingEnv(t)
+	run := e.launchNamed(t, "fix the login bug", domain.LaunchOptions{})
+	closeEnded(t, e, run)
+	failedStart(t, e, run.ID)
+	if err := e.sched.FinalizeBranch(t.Context(), run.ID); err != nil {
+		t.Fatalf("FinalizeBranch of a resumed session with no sandbox: %v", err)
 	}
 }
 

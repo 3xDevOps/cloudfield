@@ -320,9 +320,9 @@ func (s *Service) ownChild(ctx context.Context, run domain.RunID, id, method str
 func (s *Service) cancelChild(ctx context.Context, c *domain.ChildReservation) (protocol.Child, error) {
 	// The child's own admission holds this lock until the scheduler knows
 	// the run, so a cancel that waits for it cannot be lost to a launch in
-	// between. The lock is released before the stop, which can wait long for
-	// the child's lifecycle lock and reads the relation again there: a
-	// handoff is excluded up to that read, not through the kill after it.
+	// between. The lock is released before the stop, which reads the
+	// relation again before it records the child's end: a handoff is
+	// excluded up to that read, not through the end after it.
 	if err := s.lockAdmission(ctx); err != nil {
 		return protocol.Child{}, rpcErr(protocol.MethodChildCancel, err)
 	}

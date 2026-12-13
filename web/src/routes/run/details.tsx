@@ -20,7 +20,6 @@ import { SectionLabel } from '@/components/ui/section-label'
 import { StatusDot, type Tone } from '@/components/ui/status-dot'
 import { api, ApiError, codeMethodNotFound } from '@/lib/api'
 import { useClock } from '@/lib/clock'
-import { isRetainedRun } from '@/lib/commands'
 import { errorSentence, formatBytes, message } from '@/lib/format'
 import { memberName, resolveMember } from '@/lib/member-name'
 import { agentNotRunning, needsYou } from '@/lib/needs-you'
@@ -231,6 +230,7 @@ export function Row({ label, children }: { label: React.ReactNode; children: Rea
 
 export function container(run: RunRecord): string {
   if (run.status === 'queued' || run.status === 'provisioning') return 'Starting'
+  if (run.sandbox?.state === 'ending') return 'Closing'
   if (!isTerminal(run.status)) {
     if (run.sandbox?.state === 'starting') return 'Starting'
     if (run.sandbox?.state === 'none') return run.sandbox.error ? 'Did not start' : 'None'
@@ -240,9 +240,7 @@ export function container(run: RunRecord): string {
     if (run.asleep_saved) return run.waking ? 'Restoring (waking)' : 'Saved to disk while asleep'
     return run.waking ? 'Starting (waking)' : 'Stopped while asleep'
   }
-  if (!isTerminal(run.status)) return 'Running'
-  if (!isRetainedRun(run)) return 'Removed'
-  return run.asleep_saved ? 'Saved to disk, kept for reopening' : 'Stopped, kept for reopening'
+  return isTerminal(run.status) ? 'Removed' : 'Running'
 }
 
 export const heldPollMs = 10_000

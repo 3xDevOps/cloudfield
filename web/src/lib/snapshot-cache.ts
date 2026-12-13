@@ -74,8 +74,8 @@ export function clearSnapshot(): void {
 export function saveSnapshot(store: RootStore): void {
   const s = store.getState()
   if (refused.has(store) || !s.info || !s.identityKey || !s.hydrated) return
-  // A kill or close the server has not confirmed would read as done after a restart.
-  if (Object.keys(s.deletingRuns).length > 0 || Object.values(s.runs).some((r) => r.stateChangedAtPredicted)) return
+  // A delete the server has not confirmed would read as done after a restart.
+  if (Object.keys(s.deletingRuns).length > 0) return
   const kept = keptInBrowser(s)
   if (!kept) {
     clearSnapshot()
@@ -94,7 +94,7 @@ export function saveSnapshot(store: RootStore): void {
     identity: s.identityKey,
     info,
     workspaces: Object.values(s.workspaces).map(({ origin: _origin, ...workspace }) => workspace),
-    runs: Object.values(s.runs).map(({ toolActivity: _activity, stateChangedAt, stateChangedAtEstimated, stateChangedAtPredicted: _predicted, ...run }) => ({
+    runs: Object.values(s.runs).map(({ toolActivity: _activity, stateChangedAt, stateChangedAtEstimated, ...run }) => ({
       ...run,
       paused: s.pausedRuns[run.id] ?? run.paused,
       // An estimate is not the server's time; painting derives it again.

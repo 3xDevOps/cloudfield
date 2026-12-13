@@ -1,7 +1,6 @@
 import { isAdminRole } from '@/lib/permissions'
 import { useEffect, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
-import { RunRetention } from '@/components/run-retention'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -12,7 +11,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { GitBranch, GitPullRequest, Hourglass, Lock, MessageSquare, Network, PackageX } from '@/components/icons'
+import { GitBranch, GitPullRequest, Hourglass, Lock, MessageSquare, Network } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { cn, focusRingShown } from '@/lib/utils'
@@ -41,7 +40,7 @@ export function useCloseCheck(runID: string | null, outcome?: CloseOutcome): Run
   return check
 }
 
-const order: CloseWarningKind[] = ['pull_request', 'unmerged_work', 'messages', 'awaited', 'subsessions', 'cleanup_pending', 'protected']
+const order: CloseWarningKind[] = ['pull_request', 'unmerged_work', 'messages', 'awaited', 'subsessions', 'protected']
 
 const icons: Record<CloseWarningKind, typeof Lock> = {
   pull_request: GitPullRequest,
@@ -49,7 +48,6 @@ const icons: Record<CloseWarningKind, typeof Lock> = {
   awaited: Hourglass,
   subsessions: Network,
   messages: MessageSquare,
-  cleanup_pending: PackageX,
   protected: Lock,
 }
 
@@ -58,45 +56,41 @@ export const warningScroll = 'max-h-[min(50dvh,24rem)] overflow-y-auto'
 
 export const byRisk = (a: CloseWarning, b: CloseWarning) => order.indexOf(a.kind) - order.indexOf(b.kind)
 
-/** onLeave closes whatever dialog shows the warnings before a session link navigates away; a dialog that does not scroll its body passes a height limit in className. acknowledges: the close sends the boot error it shows (closeAcknowledges). */
-export function CloseWarnings({ check, run, onLeave, className, acknowledges = false }: { check: RunCloseCheck; run: Run; onLeave: () => void; className?: string; acknowledges?: boolean }) {
-  const listed = check.warnings
-    .filter((warning) => !warning.subsession && (warning.kind !== 'cleanup_pending' || warning.boot_error || !retentionShows(run, warning)))
-    .sort(byRisk)
+/** onLeave closes whatever dialog shows the warnings before a session link navigates away; a dialog that does not scroll its body passes a height limit in className. */
+export function CloseWarnings({ check, run, onLeave, className }: { check: RunCloseCheck; run: Run; onLeave: () => void; className?: string }) {
+  const listed = check.warnings.filter((warning) => !warning.subsession).sort(byRisk)
   const working = run.state === 'working'
-  if (!working && !check.error && listed.length === 0 && !run.container_retained_until && !run.cleanup_pending && !run.cleanup_error) return null
+  if (!working && !check.error && listed.length === 0) return null
   return (
     <div className={cn('flex flex-col gap-2 text-ui-sm', className)}>
       {working && <p>The agent is still working; closing stops it.</p>}
       {check.error && <p role="alert" className="break-words text-state-failed">Could not check what closing affects: {check.error.message}</p>}
       {listed.length > 0 && (
         <ul aria-label="What closing affects" className="flex flex-col gap-1.5">
-          <Lines warnings={listed} run={run} onLeave={onLeave} all={check.warnings} acknowledges={acknowledges} />
+          <Lines warnings={listed} run={run} onLeave={onLeave} all={check.warnings} />
         </ul>
       )}
-      <RunRetention run={run} />
     </div>
   )
 }
 
 /** Warning lines alone, for a list that shows each session's own warnings, such as the archive confirmation's kept sessions. */
-export function CloseWarningLines({ check, run, onLeave, subsessionsLead = 'Has running subsessions:', acknowledges = false }: { check: RunCloseCheck; run: Run; onLeave: () => void; subsessionsLead?: string; acknowledges?: boolean }) {
+export function CloseWarningLines({ check, run, onLeave, subsessionsLead = 'Has running subsessions:' }: { check: RunCloseCheck; run: Run; onLeave: () => void; subsessionsLead?: string }) {
   if (check.error) return <p className="break-words text-state-failed">Could not check: {check.error.message}</p>
   return (
     <ul className="flex flex-col gap-1.5 text-ui-sm text-muted">
-      <Lines warnings={check.warnings.filter((warning) => !warning.subsession).sort(byRisk)} run={run} onLeave={onLeave} all={check.warnings} subsessionsLead={subsessionsLead} acknowledges={acknowledges} />
+      <Lines warnings={check.warnings.filter((warning) => !warning.subsession).sort(byRisk)} run={run} onLeave={onLeave} all={check.warnings} subsessionsLead={subsessionsLead} />
     </ul>
   )
 }
 
 /** Several pull requests of one session read as one line of numbers. */
-function Lines({ warnings, run, onLeave, all, subsessionsLead = 'Closes with it:', acknowledges = false }: {
+function Lines({ warnings, run, onLeave, all, subsessionsLead = 'Closes with it:' }: {
   warnings: CloseWarning[]
   run: Run | undefined
   onLeave: () => void
   all: CloseWarning[]
   subsessionsLead?: string
-  acknowledges?: boolean
 }) {
   const prs = warnings.filter((warning) => warning.kind === 'pull_request' && warning.number && warning.url)
   return warnings.map((warning) => {
@@ -107,7 +101,7 @@ function Lines({ warnings, run, onLeave, all, subsessionsLead = 'Closes with it:
       <Line key={warning.kind + (warning.url ?? '')} warning={warning}>
         {warning.kind === 'subsessions'
           ? <Subsessions lead={subsessionsLead} ids={warning.run_ids ?? []} warnings={all} onLeave={onLeave} />
-          : <Explain warning={warning} run={run} onLeave={onLeave} acknowledges={acknowledges} />}
+          : <Explain warning={warning} run={run} onLeave={onLeave} />}
       </Line>
     )
   })
@@ -167,11 +161,6 @@ function Subsessions({ lead, ids, warnings, onLeave }: { lead: string; ids: stri
   )
 }
 
-/** RunRetention already says what a cleanup warning would, unless the check read a state the cached run does not have. */
-function retentionShows(run: Run, warning: CloseWarning): boolean {
-  return run.cleanup_error ? warning.detail === `Cleanup failed: ${run.cleanup_error}` : Boolean(run.cleanup_pending) && !warning.detail.startsWith('Cleanup failed')
-}
-
 const instant = /(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)/
 
 /** The server writes times as RFC 3339; show them relative, with the exact time on hover. */
@@ -179,7 +168,7 @@ function WithTimes({ text }: { text: string }) {
   return text.split(instant).map((part, i) => (i % 2 ? <RelativeTime key={i} at={part} /> : part))
 }
 
-function Explain({ warning, run, onLeave, acknowledges }: { warning: CloseWarning; run: Run | undefined; onLeave: () => void; acknowledges: boolean }) {
+function Explain({ warning, run, onLeave }: { warning: CloseWarning; run: Run | undefined; onLeave: () => void }) {
   const self = useSelf(run?.workspace_id)
   switch (warning.kind) {
     case 'pull_request':
@@ -201,16 +190,6 @@ function Explain({ warning, run, onLeave, acknowledges }: { warning: CloseWarnin
       if (run && self.id === run.member_id) return 'Protected. You can still close it as its owner.'
       if (run && isAdminRole(self.role)) return 'Protected. You can still close it as an admin.'
       return `${warning.detail}.`
-    case 'cleanup_pending':
-      // A sleeping session's saved memory that a wake could not use: its detail is the boot error itself.
-      if (warning.boot_error && warning.detail === warning.boot_error) {
-        return acknowledges
-          ? `${warning.detail}. Closing anyway discards it, then boots the VM from its disk to commit the work there.`
-          : `${warning.detail}.`
-      }
-      return acknowledges && warning.boot_error
-        ? `${warning.detail}. Closing anyway does not capture the work in its VM; the VM and its disk stay until a later try captures it or the session is deleted.`
-        : `${warning.detail}. Cleanup keeps retrying after the close; the sandbox may stay until it succeeds.`
     default:
       return `${warning.detail}.`
   }
@@ -258,7 +237,7 @@ export function CloseConfirmation() {
           </AlertDialogDescription>
         </AlertDialogHeader>
         <div className="-mx-4 border-y px-3 py-3 empty:hidden sm:px-4">
-          <CloseWarnings check={pending.check} run={run} onLeave={dismiss} className={warningScroll} acknowledges={pending.outcome === 'merged'} />
+          <CloseWarnings check={pending.check} run={run} onLeave={dismiss} className={warningScroll} />
         </div>
         <AlertDialogFooter className="flex-col sm:flex-row">
           {/* Radix AlertDialog focuses Cancel when the confirmation opens. */}

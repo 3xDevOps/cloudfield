@@ -21,7 +21,7 @@ func TestInsightsCountsARelaunchedRunOnceAtItsLatestFinish(t *testing.T) {
 	day := func(d int) time.Time { return time.Date(2026, 3, d, 0, 0, 0, 0, time.UTC) }
 	created, firstFinish := day(1).Add(time.Hour), day(2).Add(time.Hour)
 	run := &domain.Run{ID: "relaunched", WorkspaceID: ws.ID, MemberID: owner.ID, Task: "t", Harness: "claude",
-		Mode: domain.LaunchTUI, Status: domain.RunMerged, Reason: "closed; retained container",
+		Mode: domain.LaunchTUI, Status: domain.RunMerged, Reason: "closed",
 		CreatedAt: created, StartedAt: &created, FinishedAt: &firstFinish}
 	if err := db.CreateRunWithID(ctx, run); err != nil {
 		t.Fatal(err)
@@ -63,8 +63,8 @@ func TestInsightsCountsARelaunchedRunOnceAtItsLatestFinish(t *testing.T) {
 
 	relaunched := day(3).Add(time.Hour)
 	live := *run
-	live.Status, live.Reason, live.StartedAt, live.FinishedAt = domain.RunRunning, "", &relaunched, nil
-	if err := db.UpdateRun(ctx, &live); err != nil {
+	live.Status, live.Reason, live.StartedAt, live.FinishedAt = domain.RunNeedsAttention, "", &relaunched, nil
+	if err := db.ClaimRunSandbox(ctx, &live); err != nil {
 		t.Fatal(err)
 	}
 	got := query()
@@ -75,7 +75,7 @@ func TestInsightsCountsARelaunchedRunOnceAtItsLatestFinish(t *testing.T) {
 
 	secondFinish := day(4).Add(time.Hour)
 	done := live
-	done.Status, done.Reason, done.FinishedAt = domain.RunAbandoned, "closed; retained container", &secondFinish
+	done.Status, done.Reason, done.FinishedAt = domain.RunAbandoned, "closed", &secondFinish
 	if err := db.UpdateRun(ctx, &done); err != nil {
 		t.Fatal(err)
 	}

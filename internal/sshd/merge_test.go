@@ -324,16 +324,6 @@ func TestMergeRefusals(t *testing.T) {
 	if _, err := e.store.UpdateRunStatus(ctx, run.ID, domain.RunFailed, "", "", nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	until := time.Now().Add(time.Hour)
-	e.runs.mu.Lock()
-	e.runs.retentions = map[domain.RunID]scheduler.RetentionInfo{run.ID: {RetainedUntil: &until}}
-	e.runs.mu.Unlock()
-	wantRefusal(t, tc.Call(protocol.MethodMemberMergePreview, protocol.MemberMergePreviewParams{Code: code}, nil),
-		"finished sessions "+string(run.ID)+" still keep their sandboxes")
-	e.runs.mu.Lock()
-	e.runs.retentions = nil
-	e.runs.mu.Unlock()
-
 	plan := mergePreview(t, tc, code)
 	if plan.Role != string(domain.RoleViewer) || plan.RoleWithKeepAdmin != "" {
 		t.Fatalf("plan role = %s, keep-admin role %q", plan.Role, plan.RoleWithKeepAdmin)

@@ -61,6 +61,7 @@ const toolMethods: Record<string, string | string[] | ((input: Record<string, un
   aether_session_lifecycle: (input) => ({ relaunch: 'run.relaunch', protect: 'run.protect', unprotect: 'run.protect', archive: 'run.archive', restore: 'run.archive' } as Record<string, string>)[text(input.action) ?? ''],
   aether_switch_session_mode: 'run.mode.switch',
   aether_handoff_session: 'run.handoff',
+  aether_discard_checkout: 'run.discard',
   aether_remember: 'assistant.remember',
   aether_forget: 'assistant.forget',
   aether_memory_add: 'memory.add',
@@ -658,6 +659,7 @@ const phrases: Record<string, { verb: Verb | ((action: AssistantAction) => Verb)
   aether_switch_session_mode: { verb: ['Switch', 'Switched', 'Switching'], object: (a, n) => `session ${runName(a, n)} to ${text(a.input.mode) ?? 'another'} mode` },
   aether_handoff_session: { verb: ['Hand off', 'Handed off', 'Handing off'], object: (a, n) => `session ${runName(a, n)} to ${text(a.input.to_member_id) ?? 'a teammate'}` },
   aether_pr_create: { verb: ['Open', 'Opened', 'Opening'], object: (a, n) => `a pull request for session ${runName(a, n)}` },
+  aether_discard_checkout: { verb: ['Discard', 'Discarded', 'Discarding'], object: (a, n) => `the kept checkout of session ${runName(a, n)}` },
   aether_memory_add: { verb: ['Add', 'Added', 'Adding'], object: (a) => (text(a.input.kind) ? `a ${text(a.input.kind)} note` : 'a note') },
   aether_memory_pin: { verb: (a) => (a.input.pin === false ? ['Unpin', 'Unpinned', 'Unpinning'] : ['Pin', 'Pinned', 'Pinning']), object: (a) => `note ${text(a.input.id) ?? ''}`.trimEnd() },
   aether_watch: {

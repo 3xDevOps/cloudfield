@@ -1,8 +1,8 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { UnpublishedBranches } from '@/components/unpublished-branches'
 import { api } from '@/lib/api'
 import type * as apiModule from '@/lib/api'
-import type { PublishRefusal } from '@/lib/types'
+import type { PublishRefusal, Run } from '@/lib/types'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
 import { alice, run, serverInfo, workspace } from '@/test/fixtures'
@@ -22,12 +22,15 @@ const lockError = "gitengine: git update-ref: exit status 128: fatal: cannot loc
 
 const publishFailed: PublishRefusal = { ...refused, outcome: 'publish-failed', size: 0, bound: 0, command: undefined, error: lockError }
 
-function show(refusals: PublishRefusal[], role: 'admin' | 'viewer' = 'admin') {
-  const record = toRecord(run({ id: 'run_1', status: 'abandoned', member_id: alice.id, publish_refusals: refusals }))
+function show(refusals: PublishRefusal[], role: 'admin' | 'viewer' = 'admin', fields: Partial<Run> = {}, features = ['sandbox', 'discard']) {
+  const record = toRecord(run({ id: 'run_1', status: 'abandoned', mode: 'acp', member_id: alice.id, publish_refusals: refusals, ...fields }))
   useStore.setState({
     workspaces: { [workspace.id]: { ...workspace, role } },
     runs: { [record.id]: record },
-    info: { ...serverInfo, member: alice },
+    info: { ...serverInfo, member: alice, features },
+    capabilities: { gateway: 'remote', methods: ['*'], ws: ['events'] },
+    paletteDialog: null,
+    paletteRunID: null,
     hydrated: true,
   })
   function Box() {
@@ -122,14 +125,46 @@ describe('UnpublishedBranches', () => {
     expect(screen.queryByRole('button', { name: 'Publish again' })).toBeNull()
   })
 
-  it('shows a kept checkout with the server\'s error and why it is not tried, with no Publish again', () => {
-    const reason = 'Cloudfield keeps the session\'s checkout, since its commits are not published, and tries again when it next cleans up checkouts.'
-    const error = 'gitengine: keep the checkout of session run_1, whose commits are not published: disk full'
+  it('titles a kept checkout as kept, shows the reason without the server\'s prefix and copies the whole error, with no Publish again', async () => {
+    const reason = 'Cloudfield keeps the session\'s checkout for what it holds, and publishing again does not change that.'
+    const error = 'gitengine: keep the checkout of session run_1, which holds work its branch lacks: it holds work a commit cannot carry: a stash'
+    const copy = vi.fn(async () => undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: copy }, configurable: true })
     show([{ ...publishFailed, outcome: 'checkout-kept', head: '', error, retry: false, retry_reason: reason }])
-    expect(said()).toContain('Cloudfield did not publish the commits of branch cloudfield/run-export-1. The server said:')
-    expect(screen.getByRole('status').querySelector('pre')?.textContent).toBe(error)
-    expect(said()).toContain(reason)
+    expect(said()).toMatch(/^Checkout kept/)
+    expect(said()).not.toContain('Branch not published')
+    expect(said()).toContain('The session\'s checkout holds work that branch cloudfield/run-export-1 lacks, so Cloudfield keeps it:')
+    expect(screen.getByRole('status').querySelector('pre')?.textContent).toBe('it holds work a commit cannot carry: a stash')
+    expect(said()).toContain('Resume starts a new sandbox with this checkout. Discard deletes it and that work.')
+    expect(said()).not.toContain(reason)
     expect(screen.queryByRole('button', { name: 'Publish again' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Copy error' }))
+    await waitFor(() => expect(copy).toHaveBeenCalledWith(error))
+    Reflect.deleteProperty(navigator, 'clipboard')
+  })
+
+  it('trims the shorter prefix of a checkout kept for objects the server refused', () => {
+    show([{ ...publishFailed, outcome: 'checkout-kept', head: '', error: 'gitengine: keep the checkout of session run_1: objects refused: too large', retry: false }])
+    expect(screen.getByRole('status').querySelector('pre')?.textContent).toBe('objects refused: too large')
+  })
+
+  it('shows why the VM of the last end did not boot, from that end\'s note, and not an earlier end\'s', async () => {
+    const note = (time: string, cause: string) => ({
+      id: `evt-${cause}`, seq: 1, time, workspace_id: workspace.id, run_id: 'run_1', actor_id: '', type: 'workspace.timeline',
+      payload: { kind: 'note', message: `Cloudfield could not boot this session's VM before removing it, so it keeps the session's checkout: ${cause}. Resume starts a new sandbox with that checkout, and Discard deletes it.` },
+    })
+    vi.mocked(api.workspaceTimeline).mockResolvedValueOnce({
+      events: [note('2026-08-14T09:00:00Z', 'boot: an earlier end'), note('2026-08-14T11:00:00Z', 'boot: no space left on device')], next_seq: 0, more: false,
+    } as never)
+    const error = 'gitengine: keep the checkout of session run_1, which holds work its branch lacks: its VM is gone and stopped before the session\'s final commit'
+    show([{ ...publishFailed, outcome: 'checkout-kept', head: '', error, retry: false }], 'admin', { started_at: '2026-08-14T10:00:00Z' })
+    await waitFor(() => expect(said()).toContain('The VM did not boot: boot: no space left on device'))
+    expect(screen.getByText('boot: no space left on device').tagName).toBe('CODE')
+    expect(api.workspaceTimeline).toHaveBeenCalledWith({ workspace_id: workspace.id, run_id: 'run_1', types: ['workspace.timeline'], newest: true })
+    cleanup()
+    vi.mocked(api.workspaceTimeline).mockClear()
+    show([publishFailed])
+    expect(api.workspaceTimeline).not.toHaveBeenCalled()
   })
 
   it('offers no Publish again for a row the server does not say it tries', () => {
@@ -140,6 +175,39 @@ describe('UnpublishedBranches', () => {
   it('offers Publish again only to whoever may close the session', () => {
     show([publishFailed], 'viewer')
     expect(screen.queryByRole('button', { name: 'Publish again' })).toBeNull()
+  })
+
+  it('offers Resume and Discard once, after the last branch, while the server keeps the checkout of an ended session', async () => {
+    show([{ ...publishFailed, kept: true }, { ...refused, branch: 'cloudfield/run-export-1-docs', kept: true }])
+    const [first, last] = screen.getAllByRole('status')
+    expect(within(first!).queryByRole('button', { name: 'Resume' })).toBeNull()
+    expect(within(first!).getByRole('button', { name: 'Publish again' })).toBeDefined()
+    expect([...last!.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual(['Copy command', 'Publish again', 'Resume', 'Discard…'])
+    fireEvent.click(within(last!).getByRole('button', { name: 'Discard…' }))
+    expect(useStore.getState().paletteDialog).toBe('discard')
+    expect(useStore.getState().paletteRunID).toBe('run_1')
+    fireEvent.click(within(last!).getByRole('button', { name: 'Resume' }))
+    await waitFor(() => expect(api.runResume).toHaveBeenCalledWith('run_1'))
+  })
+
+  it('offers Resume and Discard on an open session left with no sandbox and its checkout', () => {
+    show([{ ...publishFailed, outcome: 'commit-failed', head: '', kept: true }], 'admin', { status: 'needs-attention', state: 'waiting', sandbox: { state: 'none' } })
+    for (const name of ['Publish again', 'Resume', 'Discard…']) expect(screen.getByRole('button', { name })).toBeDefined()
+  })
+
+  it('offers neither while the session\'s end works, nor Publish again, which the end does', () => {
+    show([publishFailed], 'admin', { status: 'needs-attention', state: 'waiting', sandbox: { state: 'ending', step: 'Saving work' } })
+    expect(said()).toContain('Cloudfield could not publish commit 5f3e2a1c9b to branch cloudfield/run-export-1. Git said:')
+    expect(screen.getByRole('status').querySelector('button:not([aria-label="Copy error"])')).toBeNull()
+  })
+
+  it('offers Discard only to whoever may close the session, on a server that discards', () => {
+    show([{ ...publishFailed, kept: true }], 'admin', {}, ['sandbox'])
+    expect(screen.getByRole('button', { name: 'Resume' })).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Discard…' })).toBeNull()
+    cleanup()
+    show([{ ...publishFailed, kept: true }], 'viewer')
+    expect(screen.queryByRole('button', { name: 'Discard…' })).toBeNull()
   })
 
   it('shows nothing without a refusal', () => {

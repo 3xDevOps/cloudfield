@@ -472,3 +472,67 @@ describe('the sandbox line of an open session with no sandbox', () => {
     expect(view.container.textContent).toBe('')
   })
 })
+
+describe('the sandbox line of a session whose end is removing its sandbox', () => {
+  const back = ' Resume comes back when Cloudfield is done.'
+
+  beforeEach(() => {
+    useStore.setState({ info: { member: { id: 'mem_admin', role: 'admin' }, features: ['sandbox'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } } as never)
+  })
+
+  it('names the step an end is at and where the work goes, on an open session, an asleep one and one already ended, and that Resume comes back', () => {
+    for (const [fields, said] of [
+      [{ sandbox: { state: 'ending', step: 'Saving work' } }, `Closing… Saving work to aether/run-1-checkout.${back}`],
+      [{ asleep_since: since, sandbox: { state: 'ending', step: 'Saving work' } }, `Closing… Saving work to aether/run-1-checkout.${back}`],
+      [{ status: 'completed', sandbox: { state: 'ending', step: 'Removing the sandbox' } }, `Closing… Removing the sandbox.${back}`],
+      [{ status: 'abandoned', sandbox: { state: 'ending', step: 'Waiting to save earlier work' } }, 'Closing… Waiting to save earlier work.'],
+    ] as const) {
+      const view = render(<SleepCallout run={record(fields)} noComposer />)
+      expect(view.container.textContent).toBe(said)
+      expect(screen.queryByRole('button')).toBeNull()
+      view.unmount()
+    }
+    render(<SleepCallout run={record({ sandbox: { state: 'ending', step: 'Saving work' } })} />)
+    expect(screen.getByText('aether/run-1-checkout').tagName).toBe('CODE')
+  })
+
+  it('promises no Resume to a member who cannot steer the session, nor for a Background one', () => {
+    useStore.setState({ info: { member: { id: 'mem_viewer', role: 'viewer' }, features: ['sandbox'] } } as never)
+    const view = render(<SleepCallout run={record({ status: 'completed', sandbox: { state: 'ending', step: 'Removing the sandbox' } })} />)
+    expect(view.container.textContent).toBe('Closing… Removing the sandbox.')
+    view.unmount()
+    useStore.setState({ info: { member: { id: 'mem_admin', role: 'admin' }, features: ['sandbox'] } } as never)
+    const headless = render(<SleepCallout run={record({ status: 'completed', mode: 'headless', sandbox: { state: 'ending', step: 'Removing the sandbox' } })} />)
+    expect(headless.container.textContent).toBe('Closing… Removing the sandbox.')
+  })
+
+  it('counts how long the end takes after 10 seconds', () => {
+    vi.useFakeTimers()
+    try {
+      // The page forgets when it saw an end once the session leaves it; an earlier case's end must not count here.
+      useStore.setState({ runs: {} })
+      render(<SleepCallout run={record({ status: 'completed', sandbox: { state: 'ending', step: 'Removing the sandbox' } })} />)
+      act(() => vi.advanceTimersByTime(12_000))
+      expect(screen.getByText(/^Closing… Removing the sandbox/).textContent).toBe(`Closing… Removing the sandbox · 12s.${back}`)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('shows the error and the next try of an end that waits after a failed step', () => {
+    const now = Date.parse('2026-08-14T10:00:00Z')
+    vi.useFakeTimers({ now })
+    try {
+      const at = '2026-08-14T10:05:00Z'
+      const view = render(<SleepCallout run={record({ sandbox: { state: 'ending', step: 'Waiting for memory to save work', error: 'not enough memory to boot the VM', retry_at: at } })} />)
+      const time = view.container.querySelector('time')!
+      expect(time.getAttribute('dateTime')).toBe(at)
+      expect(view.container.textContent).toBe(`Closing… Waiting for memory to save work. The last try did not work: not enough memory to boot the VM. Cloudfield tries again at ${time.textContent}.${back}`)
+      view.unmount()
+      const ended = render(<SleepCallout run={record({ status: 'abandoned', sandbox: { state: 'ending', step: 'Removing the sandbox', error: 'device busy', retry_at: '2026-08-14T09:59:00Z' } })} />)
+      expect(ended.container.textContent).toBe('Closing… Removing the sandbox. The last try did not work: device busy. Cloudfield tries again soon.')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

@@ -424,7 +424,7 @@ func (s *Scheduler) readdSteps(account domain.Account, agent, name string) strin
 		if recorded, err := s.cfg.Logins.Identity(account.Member, agent, account.Login); err == nil && recorded.Kind == memberhome.LoginAPIKey {
 			flags = " --with-api-key"
 		}
-		return fmt.Sprintf("end sessions on it and free their sandboxes, then run cloudfield agent login codex --as %s --replace%s", name, flags)
+		return fmt.Sprintf("end sessions on it, then run cloudfield agent login codex --as %s --replace%s", name, flags)
 	}
 	if recorded, err := s.cfg.Logins.Identity(account.Member, agent, account.Login); err == nil && recorded.Kind == memberhome.LoginConsole {
 		flags = " --console"

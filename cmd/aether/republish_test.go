@@ -9,13 +9,14 @@ import (
 )
 
 // cloudfield republish asks for the publish again and prints what is still
-// unpublished with git's error, failing; once every branch is published it
-// says so. The server's refusal is printed as it is.
+// unpublished with git's error and the two ways on from the checkout the
+// server keeps, failing; once every branch is published it says so. The
+// server's refusal is printed as it is.
 func TestRepublishCommand(t *testing.T) {
 	failed := protocol.PublishRefusal{Branch: "cloudfield/run-fix-1", Outcome: "publish-failed", Head: "5f3e2a1c9b",
-		Error: "fatal: cannot lock ref 'refs/heads/cloudfield/run-fix-1':\nUnable to create 'refs/heads/cloudfield/run-fix-1.lock': File exists.", Retry: true}
+		Error: "fatal: cannot lock ref 'refs/heads/cloudfield/run-fix-1':\nUnable to create 'refs/heads/cloudfield/run-fix-1.lock': File exists.", Retry: true, Kept: true}
 	vm := protocol.PublishRefusal{Branch: "cloudfield/run-fix-1-api", Outcome: "commit-failed", Error: "error: pre-commit hook failed",
-		RetryReason: "the changes are on the session VM's disk"}
+		RetryReason: "the changes are on the session VM's disk", Kept: true}
 	republish := &fakeReply{result: protocol.RunRepublishResult{PublishRefusals: []protocol.PublishRefusal{failed, vm}}}
 	fakeLinkedServer(t, map[string]*fakeReply{protocol.MethodRunRepublish: republish})
 
@@ -27,7 +28,9 @@ func TestRepublishCommand(t *testing.T) {
 		"  fatal: cannot lock ref 'refs/heads/cloudfield/run-fix-1':\n" +
 		"  Unable to create 'refs/heads/cloudfield/run-fix-1.lock': File exists.\n" +
 		"cloudfield/run-fix-1-api is not tried again: the changes are on the session VM's disk\n" +
-		"publish again now: cloudfield republish run-1\n")
+		"publish again now: cloudfield republish run-1\n" +
+		"work in the kept checkout: cloudfield resume run-1\n" +
+		"delete it and the work only it holds: cloudfield discard run-1\n")
 	if err == nil || err.Error() != "session run-1: 2 of its branches not published" || out != want ||
 		json.Unmarshal(republish.params(), &sent) != nil || sent.RunID != "run-1" {
 		t.Fatalf("republish = %q, %v, sent %s; want\n%s", out, err, republish.params(), want)

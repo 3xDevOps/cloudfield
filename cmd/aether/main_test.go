@@ -22,7 +22,7 @@ func TestDispatchHelp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("bare aether: %v", err)
 	}
-	for _, name := range []string{"daemon", "version", "init", "link", "session", "attach", "terminal", "sessions", "pull", "workspace", "member", "invite", "gui", "gui build", "profile", "kill", "delete", "archive", "unarchive", "pause", "resume", "adopt", "message", "close", "reopen", "who", "handoff", "timeline", "cost", "budget", "template", "schedule", "protect", "unprotect"} {
+	for _, name := range []string{"daemon", "version", "init", "link", "session", "attach", "terminal", "sessions", "pull", "workspace", "member", "invite", "gui", "gui build", "profile", "kill", "delete", "archive", "unarchive", "pause", "resume", "adopt", "message", "close", "discard", "reopen", "who", "handoff", "timeline", "cost", "budget", "template", "schedule", "protect", "unprotect"} {
 		if !strings.Contains(out, name) {
 			t.Errorf("help missing %q:\n%s", name, out)
 		}
@@ -30,7 +30,7 @@ func TestDispatchHelp(t *testing.T) {
 	if strings.Contains(out, "knowledge") {
 		t.Errorf("help lists the unlisted knowledge command:\n%s", out)
 	}
-	if !strings.Contains(out, "reopen an ended session, in its kept sandbox or a new one on its branch") || !strings.Contains(out, "the same as "+cli.SelfCommand()+" resume") {
+	if !strings.Contains(out, "reopen an ended session in a new sandbox on its branch") || !strings.Contains(out, "the same as "+cli.SelfCommand()+" resume") {
 		t.Errorf("help = %q, want resume to cover an ended session and reopen named as the same command", out)
 	}
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")

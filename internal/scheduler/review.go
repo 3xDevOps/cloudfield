@@ -12,8 +12,9 @@ import (
 )
 
 // Review records what actor did with a run's outcome. complete accepts it:
-// a live run closes as completed the way CloseRun closes one, and a
-// completed run only records the acceptance. later puts a reported success
+// a live run closes as completed the way CloseRun closes one, the end
+// writing the acceptance with the status, and a completed run only records
+// the acceptance. later puts a reported success
 // off and leaves the run where it is; not-yet withdraws it from a live run,
 // which then awaits no review. After either, a new success report asks
 // again.
@@ -81,13 +82,17 @@ func (s *Scheduler) review(ctx context.Context, run domain.RunID, actor domain.M
 		spec := humanClose(domain.RunCompleted, actor)
 		spec.reportedOnly = reportedOnly
 		spec.allowed = allowed
-		var closed bool
-		spec.wrote = &closed
+		spec.accept = true
+		var closed, ending bool
+		spec.wrote, spec.ending = &closed, &ending
 		if err := s.closeRun(ctx, run, spec); err != nil {
 			return nil, refusedAs(err, allowed)
 		}
 		if err := s.dismissFinished(ctx, run, actor); err != nil {
 			return nil, err
+		}
+		if ending {
+			return s.cfg.Store.GetRun(ctx, run)
 		}
 		fresh, err := s.setReview(ctx, run, actor, allowed, domain.ReviewAccepted, "", domain.ReviewReady, domain.ReviewLater)
 		if err != nil && closed && allowed != nil && allowed() != nil {
@@ -110,6 +115,11 @@ func (s *Scheduler) review(ctx context.Context, run domain.RunID, actor domain.M
 func (s *Scheduler) setReview(ctx context.Context, run domain.RunID, actor domain.MemberID, allowed func() error, review domain.RunReview, from ...domain.RunReview) (*domain.Run, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.setReviewLocked(ctx, run, actor, allowed, review, from...)
+}
+
+// setReviewLocked is setReview for a caller that holds s.mu.
+func (s *Scheduler) setReviewLocked(ctx context.Context, run domain.RunID, actor domain.MemberID, allowed func() error, review domain.RunReview, from ...domain.RunReview) (*domain.Run, error) {
 	if allowed != nil {
 		if err := allowed(); err != nil {
 			return nil, err

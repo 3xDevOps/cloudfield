@@ -489,8 +489,8 @@ func TestHappyPath(t *testing.T) {
 		_, err := os.Stat(e.sched.sidecarPath(run.ID))
 		return os.IsNotExist(err)
 	})
-	if _, err := os.Stat(run.Worktree); err != nil {
-		t.Fatalf("checkout must be preserved after exit: %v", err)
+	if _, err := os.Stat(run.Worktree); !os.IsNotExist(err) {
+		t.Fatalf("the checkout of an ended session whose work is on its branch must be removed: %v", err)
 	}
 
 	if err := e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {
@@ -1494,21 +1494,6 @@ func TestTaskLine(t *testing.T) {
 	long := strings.Repeat("x", 100)
 	if got := taskLine(long); len(got) != 72 {
 		t.Fatalf("taskLine long = %d chars", len(got))
-	}
-}
-
-func TestRetentionTTLDefaults(t *testing.T) {
-	t.Parallel()
-	e := newTestEnv(t, nil)
-	if got := e.sched.cfg.CheckoutTTL; got != 72*time.Hour {
-		t.Fatalf("default CheckoutTTL = %v, want 72h", got)
-	}
-	if got := e.sched.cfg.RunContainerTTL; got != 30*24*time.Hour {
-		t.Fatalf("default RunContainerTTL = %v, want 720h", got)
-	}
-	disabled := newTestEnv(t, func(cfg *Config) { cfg.CheckoutTTL = -1 })
-	if got := disabled.sched.cfg.CheckoutTTL; got >= 0 {
-		t.Fatalf("negative CheckoutTTL = %v, want kept negative (GC disabled)", got)
 	}
 }
 

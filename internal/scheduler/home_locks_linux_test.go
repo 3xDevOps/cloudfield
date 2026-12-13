@@ -95,7 +95,7 @@ func TestHomeLockHoldersFakeProc(t *testing.T) {
 		// The idle sweep marked it, but has not yet stopped it.
 		"run-falling": {containerID: "c-falling", memberID: ada, status: domain.RunRunning, sleeping: true, asleepSince: time.Now()},
 		"run-paused":  {containerID: "c-paused", memberID: bob, status: domain.RunRunning, paused: true},
-		"run-closed":  {containerID: "c-closed", memberID: ada, status: domain.RunMerged, paused: true, retained: true},
+		"run-closed":  {containerID: "c-closed", memberID: ada, status: domain.RunMerged, paused: true},
 		// Closed while paused, its container not yet stopped.
 		"run-closing": {containerID: "c-closing", memberID: ada, status: domain.RunAbandoned, paused: true},
 		"run-saving":  {containerID: "vm-saving", memberID: ada, status: domain.RunRunning, frozenSave: true},

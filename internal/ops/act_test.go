@@ -416,6 +416,65 @@ func TestConnectorRunChangesPages(t *testing.T) {
 	}
 }
 
+// The assistant alone discards a kept checkout, by run.discard, and says
+// what the session is left as; no connector lists the tool.
+func TestTheAssistantDiscardsAKeptCheckout(t *testing.T) {
+	f := newFake(t)
+	r := testRun
+	r.Status = "abandoned"
+	f.answers[protocol.MethodRunGet] = returns(protocol.RunResult{Run: r})
+	f.answers[protocol.MethodRunDiscard] = returns(struct{}{})
+	text, _ := run(t, assistantSession(t, f.call), "aether_discard_checkout", map[string]any{"run_id": "run-1"})
+	if text != "Discarded the kept checkout of session run-1; it is abandoned." || f.acted().method != protocol.MethodRunDiscard {
+		t.Fatalf("discard = %q after %+v", text, f.acted())
+	}
+	tools, err := connectorSession(t, f, ScopeRead, ScopeWrite, ScopeControl).ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range tools.Tools {
+		if tool.Name == "aether_discard_checkout" {
+			t.Fatal("a connector lists aether_discard_checkout")
+		}
+	}
+}
+
+// aether_stop_session says that the sandbox of the session it closed is
+// still being removed.
+func TestCloseSaysTheSandboxIsEnding(t *testing.T) {
+	f := newFake(t)
+	r := testRun
+	r.Sandbox = &protocol.RunSandbox{State: protocol.SandboxEnding, Step: protocol.SandboxStepSave}
+	f.answers[protocol.MethodRunGet] = returns(protocol.RunResult{Run: r})
+	f.answers[protocol.MethodRunClose] = returns(struct{}{})
+	text, out := run(t, connectorSession(t, f, ScopeControl), "aether_stop_session", map[string]any{"run_id": "run-1", "outcome": "merged", "acknowledge": true})
+	if text != "Closed (merged) session run-1; it is running; Cloudfield is saving its work and removing its sandbox, and aether_get_session says when that is done." ||
+		out["sandbox"] != protocol.SandboxEnding {
+		t.Fatalf("close = %q %v", text, out)
+	}
+}
+
+// aether_stop_session says at once which branches the end of the session
+// it closed could not publish, git's error under untrusted, and the two
+// ways on from a kept checkout.
+func TestCloseSaysWhatWasNotPublished(t *testing.T) {
+	f := newFake(t)
+	r := testRun
+	r.Status, r.Sandbox = "merged", &protocol.RunSandbox{State: protocol.SandboxNone}
+	r.PublishRefusals = []protocol.PublishRefusal{{Branch: "cloudfield/run-1", Outcome: "checkout-kept", Error: `it holds work a commit cannot carry: a stash ("WIP on main")`, Kept: true}}
+	f.answers[protocol.MethodRunGet] = returns(protocol.RunResult{Run: r})
+	f.answers[protocol.MethodRunClose] = returns(struct{}{})
+	text, out := run(t, connectorSession(t, f, ScopeControl), "aether_stop_session", map[string]any{"run_id": "run-1", "outcome": "merged", "acknowledge": true})
+	rows, _ := out["publish_refusals"].([]any)
+	untrusted, _ := out["untrusted"].(map[string]any)
+	errs, _ := untrusted["publish_errors"].(map[string]any)
+	if !strings.HasPrefix(text, "Closed (merged) session run-1; it is merged.") ||
+		!strings.Contains(text, "Cloudfield has not published 1 of its branches (publish_refusals); Cloudfield keeps the checkout that holds that work, which resuming the session takes up and Discard on its page deletes.") ||
+		len(rows) != 1 || rows[0].(map[string]any)["kept"] != true || errs["cloudfield/run-1"] != `it holds work a commit cannot carry: a stash ("WIP on main")` {
+		t.Fatalf("close = %q %v, want the unpublished branch, its error under untrusted and the kept checkout", text, out)
+	}
+}
+
 // aether_resume_session says that the sandbox of the session it reopened
 // is still starting.
 func TestResumeSaysTheSandboxIsStarting(t *testing.T) {

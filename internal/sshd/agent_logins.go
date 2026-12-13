@@ -340,10 +340,10 @@ func inUseBy(member domain.MemberID, inUse map[domain.RunID]domain.MemberID, age
 	slices.Sort(own)
 	var parts []string
 	if len(own) > 0 {
-		parts = append(parts, "your sessions "+strings.Join(own, ", ")+" (end them, or free the sandbox of one that has ended)")
+		parts = append(parts, "your sessions "+strings.Join(own, ", ")+" (they hold it until they end and their sandboxes are removed)")
 	}
 	if teammates > 0 && agent == "codex" {
-		parts = append(parts, fmt.Sprintf("%d of your teammates' sessions (ask their owners to end them and free any kept sandboxes)", teammates))
+		parts = append(parts, fmt.Sprintf("%d of your teammates' sessions (ask their owners to end them)", teammates))
 	} else if teammates > 0 {
 		parts = append(parts, fmt.Sprintf("%d of your teammates' sessions, which hold it until they end and their containers go (revoking the share you gave a teammate, with cloudfield account revoke <member-id>, moves their running sessions off it)", teammates))
 	}

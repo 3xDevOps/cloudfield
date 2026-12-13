@@ -68,7 +68,6 @@ func TestIntegrationEndToEnd(t *testing.T) {
 	dataDir := filepath.Join(t.TempDir(), "data")
 	srv, err := New(ctx, Config{
 		DataDir: dataDir, Addr: "127.0.0.1:0", Runtime: rt,
-		RunContainerTTL: -time.Second,
 		// The session's supervisor runs it to say its agent exited.
 		ServerBinary: buildServerBinary(t),
 	})

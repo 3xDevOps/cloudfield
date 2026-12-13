@@ -1,20 +1,15 @@
 package scheduler
 
 import (
-	"context"
 	"errors"
 	"slices"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
@@ -56,7 +51,7 @@ func reportSuccess(t *testing.T, e *testEnv, run domain.RunID) {
 // unless something still runs in it or waits on it.
 func TestAFinishedSubsessionIsClosedAfterADayIdle(t *testing.T) {
 	t.Parallel()
-	e, _, sr := newSaveEnv(t, false)
+	e, _, _ := newSaveEnv(t, false)
 	parent := e.launchACP(t, "lead")
 	waitItems(t, e.sched, parent.ID, "the lead's turn", turnEnded("end_turn", 1))
 	reportSuccess(t, e, parent.ID)
@@ -127,19 +122,20 @@ func TestAFinishedSubsessionIsClosedAfterADayIdle(t *testing.T) {
 		t.Fatal("a subsession that reported success 23 idle hours ago was closed")
 	}
 	e.sched.closeIdleRuns(t.Context(), time.Now().UTC().Add(finishedCloseAfter+time.Hour))
+	e.waitEnded(t, done.ID)
 	got, err := e.db.GetRun(t.Context(), done.ID)
-	if err != nil || got.Status != domain.RunCompleted || got.Reason != retainedCloseReason || !retentionValid(got.Mode, got.Status, got.Reason) {
-		t.Fatalf("the subsession that reported success 25 idle hours ago = %+v, %v; want closed with its sandbox kept for Relaunch", got, err)
+	if err != nil || got.Status != domain.RunCompleted || got.Reason != "closed" {
+		t.Fatalf("the subsession that reported success 25 idle hours ago = %+v, %v; want it closed", got, err)
 	}
 	if len(e.git.commitsFor(done.ID)) != commits+1 || e.git.publishedCount(done.ID) <= published {
 		t.Fatalf("the close made %d commits and %d publications of its branch, want its work committed and published",
 			len(e.git.commitsFor(done.ID))-commits, e.git.publishedCount(done.ID)-published)
 	}
-	if sr.isSaved(e.cid(t, done.ID)) || containerState(e.container(t, done.ID)) != "stopped" {
-		t.Fatal("the closed VM was not stopped without saved memory, as a closed session is")
+	if e.rt.byName(string(done.ID)) != nil {
+		t.Fatal("the closed subsession kept its VM")
 	}
 	note := timelineNote(t, sub, done.ID, "Closed 24 hours after it reported success")
-	if !strings.Contains(note, "Relaunch reopens it while its sandbox is kept") {
+	if !strings.Contains(note, "Resume starts a new sandbox") {
 		t.Fatalf("the close's note does not say how to go on: %q", note)
 	}
 	if live(served) {
@@ -161,64 +157,5 @@ func TestAFinishedSubsessionIsClosedAfterADayIdle(t *testing.T) {
 	}
 	if _, err := e.sched.Relaunch(t.Context(), done.ID, e.member.ID); err != nil {
 		t.Fatalf("relaunch of the closed subsession: %v", err)
-	}
-}
-
-// wakeNotedPTY runs noted as a wake is noted in its session's terminal, by
-// when the wake has let go of the session.
-type wakeNotedPTY struct {
-	PTYHost
-	noted atomic.Pointer[func(domain.RunID)]
-}
-
-func (p *wakeNotedPTY) Annotate(ctx context.Context, key ptyhost.SessionKey, actorName, actorColor, message string) error {
-	if noted := p.noted.Load(); noted != nil {
-		if run, ok := key.Run(); ok {
-			(*noted)(run)
-		}
-	}
-	return p.PTYHost.Annotate(ctx, key, actorName, actorColor, message)
-}
-
-// The sweep wakes a sleeping session to commit in it before it closes it. A
-// session its owner closed during that wake was noted as closed by the
-// server 24 hours after its report, with a commit the server never made.
-func TestAnIdleCloseNotesOnlyASessionItClosed(t *testing.T) {
-	t.Parallel()
-	pty := &wakeNotedPTY{}
-	e, _, _ := newSaveEnv(t, false, func(cfg *Config) { pty.PTYHost, cfg.PTY = cfg.PTY, pty })
-	parent := e.launchACP(t, "lead")
-	waitItems(t, e.sched, parent.ID, "the lead's turn", turnEnded("end_turn", 1))
-	child := subsession(t, e, parent, "fake", "closed by its owner", "say pong")
-	reportSuccess(t, e, child.ID)
-	e.sleepRun(t, child.ID)
-	var once sync.Once
-	ownerCloses := func(run domain.RunID) {
-		if run != child.ID {
-			return
-		}
-		once.Do(func() {
-			if err := e.sched.CloseRun(context.Background(), child.ID, e.member.ID, domain.RunMerged); err != nil {
-				t.Errorf("the owner's close during the wake: %v", err)
-			}
-		})
-	}
-	pty.noted.Store(&ownerCloses)
-	sub := e.subscribe(t)
-
-	e.sched.closeIdleRuns(t.Context(), time.Now().UTC().Add(finishedCloseAfter+time.Hour))
-	if got, err := e.db.GetRun(t.Context(), child.ID); err != nil || got.Status != domain.RunMerged {
-		t.Fatalf("the session its owner closed as merged = %+v, %v", got, err)
-	}
-	const over = "the sweep is over"
-	e.sched.publishTimeline(t.Context(), e.ws.ID, child.ID, "", events.TimelineNote, over)
-	for {
-		note := timelineNote(t, sub, child.ID, "")
-		if note == over {
-			break
-		}
-		if strings.Contains(note, "Closed 24 hours after it reported success") {
-			t.Fatalf("a session its owner closed was noted as closed by the server: %q", note)
-		}
 	}
 }

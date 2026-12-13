@@ -47,12 +47,12 @@ func (s *Scheduler) recoverAsleep(ctx context.Context, r *domain.Run, sc sidecar
 }
 
 // stopRecoveredAsleep stops the running container of a run recovery adopted
-// asleep, or saves an open session's VM, as it stands if a server left it
-// frozen: the brake thaws a VM whose lifecycle lock is held. A VM whose
-// memory does not fit on the data disk, as saveFits rules, stays as it is,
-// for the memory guard to save or a wake to resume, as does one whose save
-// fails. A Standard container with no saver is frozen instead, as
-// startAsleep thaws it. A wake or Relaunch that won the lifecycle lock first
+// asleep, or saves its VM, as it stands if a server left it frozen: the
+// brake thaws a VM whose lifecycle lock is held. A VM whose memory does not
+// fit on the data disk, as saveFits rules, stays as it is, for the memory
+// guard to save or a wake to resume, as does one whose save fails. A
+// Standard container with no saver is frozen instead, as startAsleep thaws
+// it. A wake or Relaunch that won the lifecycle lock first
 // and started the container on purpose keeps it running.
 func (s *Scheduler) stopRecoveredAsleep(ctx context.Context, entry *supervised) {
 	s.mu.Lock()
@@ -62,13 +62,13 @@ func (s *Scheduler) stopRecoveredAsleep(ctx context.Context, entry *supervised) 
 	entry.lifecycleMu.Lock()
 	defer entry.lifecycleMu.Unlock()
 	s.mu.Lock()
-	asleep, closed, standard := s.runs[entry.runID] == entry && !entry.asleepSince.IsZero(), entry.retained, entry.launchMode == domain.LaunchTUI
+	asleep, standard := s.runs[entry.runID] == entry && !entry.asleepSince.IsZero(), entry.launchMode == domain.LaunchTUI
 	s.mu.Unlock()
 	if !asleep {
 		return
 	}
 	saver, saves := s.entrySaver(entry)
-	if !closed && (frozen || saves) {
+	if frozen || saves {
 		err := errors.New("its memory is unknown or does not fit on the data disk; the memory guard saves it once it fits and the host is short of memory, and a wake resumes it")
 		if saving, fits := s.recoveredSaveFits(ctx, entry); fits {
 			if frozen {
@@ -88,7 +88,7 @@ func (s *Scheduler) stopRecoveredAsleep(ctx context.Context, entry *supervised) 
 		s.publishSleep(entry)
 		return
 	}
-	if standard && !saves {
+	if standard {
 		info, err := s.cfg.Runtime.Inspect(ctx, cid)
 		if err == nil && !info.Paused {
 			err = s.cfg.Runtime.Pause(ctx, cid)

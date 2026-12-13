@@ -199,7 +199,7 @@ func TestAQueuedMessageSurvivesAFailedStartAndReturnsToTheDraftAtTheEnd(t *testi
 // runtime that starts nothing: open, with no sandbox.
 func bootEnv(t *testing.T) (*switchEnv, domain.RunID) {
 	t.Helper()
-	e := newSwitchEnv(t, func(cfg *Config) { cfg.RunContainerTTL = -time.Second })
+	e := newSwitchEnv(t)
 	run := e.launchTerminal(t, "omp", true)
 	if err := e.sched.CloseRun(t.Context(), run, e.member.ID, domain.RunMerged); err != nil {
 		t.Fatalf("CloseRun: %v", err)
@@ -367,7 +367,7 @@ func TestMailGivesATerminalSessionOneStart(t *testing.T) {
 // line about the new sandbox.
 func TestAHeldMessageReachesTheEnhancedAgentOnceItsSandboxIsUp(t *testing.T) {
 	t.Parallel()
-	e, rt := newACPEnv(t, hostMemoryAvailable(16<<30), func(cfg *Config) { cfg.RunContainerTTL = -time.Second })
+	e, rt := newACPEnv(t, hostMemoryAvailable(16<<30))
 	ctx := t.Context()
 	run := e.launchACP(t, "say pong")
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))

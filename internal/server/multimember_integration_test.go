@@ -94,7 +94,7 @@ func TestIntegrationMultiMember(t *testing.T) {
 	dataDir := filepath.Join(t.TempDir(), "data")
 	srv, err := New(ctx, Config{
 		DataDir: dataDir, Addr: "127.0.0.1:0", Runtime: rt,
-		RunContainerTTL: -time.Second, WhoIs: whois,
+		WhoIs: whois,
 	})
 	if err != nil {
 		t.Fatalf("server.New: %v", err)
