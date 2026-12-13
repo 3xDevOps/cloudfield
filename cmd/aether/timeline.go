@@ -269,7 +269,7 @@ func timelineDetail(ev protocol.Event, name func(string) string) string {
 		if v.NotCurrent != nil {
 			line := "diff not current since " + v.NotCurrent.Since.Local().Format("2006-01-02 15:04:05") + ": " + firstLine(v.NotCurrent.Error)
 			if v.NotCurrent.Reported != "" {
-				line += fmt.Sprintf("; reported by the session: %q", v.NotCurrent.Reported)
+				line += "; reported by the session: " + v.NotCurrent.Reported
 			}
 			return line
 		}

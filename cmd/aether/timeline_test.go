@@ -51,7 +51,7 @@ func TestTimelineDetailNamesAgentMail(t *testing.T) {
 		{events.RunDiffPayload{NotCurrent: &events.DiffNotCurrent{Since: time.Date(2026, 12, 6, 14, 2, 0, 0, time.Local), Error: "git diff: exit status 128"}},
 			"diff not current since 2026-12-06 14:02:00: git diff: exit status 128"},
 		{events.RunDiffPayload{NotCurrent: &events.DiffNotCurrent{Since: time.Date(2026, 12, 6, 14, 2, 0, 0, time.Local), Error: "gitengine: the session's VM could not take a snapshot of its checkout", Reported: "git add: disk full"}},
-			`diff not current since 2026-12-06 14:02:00: gitengine: the session's VM could not take a snapshot of its checkout; reported by the session: "git add: disk full"`},
+			`diff not current since 2026-12-06 14:02:00: gitengine: the session's VM could not take a snapshot of its checkout; reported by the session: git add: disk full`},
 	} {
 		raw, err := json.Marshal(tc.payload)
 		if err != nil {
@@ -60,6 +60,25 @@ func TestTimelineDetailNamesAgentMail(t *testing.T) {
 		ev := protocol.Event{Type: string(tc.payload.EventType()), Payload: raw}
 		if got := timelineDetail(ev, func(id string) string { return id }); got != tc.want {
 			t.Fatalf("detail = %q, want %q", got, tc.want)
+		}
+	}
+}
+
+func TestTimelineShowsSessionReportedTextAsReportedOnOneRow(t *testing.T) {
+	const head = "diff not current since 2026-12-06 14:02:00: gitengine: the session's VM could not take a snapshot of its checkout; reported by the session: "
+	for _, tc := range []struct{ reported, want string }{
+		{`git commit -m 'a"b'`, `git commit -m 'a"b'`},
+		{`git push aether 'rel$1' 'o'\''brien'`, `git push aether 'rel$1' 'o'\''brien'`},
+		{`C:\repo\.git\index.lock: File exists`, `C:\repo\.git\index.lock: File exists`},
+		{"git add: disk full\n\x1b[2Kfatal:\tdone\u009b2J", "git add: disk full  [2Kfatal: done 2J"},
+	} {
+		raw, err := json.Marshal(events.RunDiffPayload{NotCurrent: &events.DiffNotCurrent{Since: time.Date(2026, 12, 6, 14, 2, 0, 0, time.Local), Error: "gitengine: the session's VM could not take a snapshot of its checkout", Reported: tc.reported}})
+		if err != nil {
+			t.Fatalf("marshal payload: %v", err)
+		}
+		ev := protocol.Event{Type: string(events.TypeRunDiff), Payload: raw}
+		if got := printable(timelineDetail(ev, func(id string) string { return id })); got != head+tc.want {
+			t.Errorf("row detail = %q, want %q", got, head+tc.want)
 		}
 	}
 }
