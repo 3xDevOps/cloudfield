@@ -180,6 +180,20 @@ func TestWaitingIsAnUpdateHeldOnlyByAStart(t *testing.T) {
 	if !e.svc.Waiting(t.Context()) {
 		t.Fatal("not waiting with the server's update pending under available")
 	}
+	e.hold = "Sysbox is installing"
+	if e.svc.Waiting(t.Context()) {
+		t.Fatal("waiting while the server is held")
+	}
+	e.hold = ""
+	if err := saveRecord(e.state, &swapRecord{Phase: recordSwapping, ToVersion: "v0.9.0-nightly.13", Binaries: []string{e.self}, At: e.now}); err != nil {
+		t.Fatal(err)
+	}
+	if e.svc.Waiting(t.Context()) {
+		t.Fatal("waiting with a swap that was not undone")
+	}
+	if err := removeRecord(e.state); err != nil {
+		t.Fatal(err)
+	}
 
 	e.setAutoUpdate(t, store.AutoUpdateIdle)
 	if e.svc.Waiting(t.Context()) {

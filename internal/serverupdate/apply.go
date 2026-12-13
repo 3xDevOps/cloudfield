@@ -56,7 +56,7 @@ func (s *Service) Tick(ctx context.Context) {
 // session were starting.
 func (s *Service) Waiting(ctx context.Context) bool {
 	pending, rule := s.due(ctx)
-	if pending == nil {
+	if pending == nil || s.cfg.Hold != nil && s.cfg.Hold() != "" || ensureSettled(s.cfg.StateDir) != nil {
 		return false
 	}
 	busy := s.busyNow(ctx)
