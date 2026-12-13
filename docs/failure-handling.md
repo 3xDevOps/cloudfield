@@ -1,19 +1,58 @@
 # Troubleshooting and failure handling
 
-What Cloudfield does when the host reboots, a disk fills, an agent hangs or a
-connection drops, and what you do next, for whoever runs the server and for
-members who find a session in an unexpected state. Terms such as environment,
-Enhanced mode and subsession are defined in [Concepts](README.md#concepts).
+If you cannot start or reach a session, run this on the computer where
+you installed the client.
+
+```sh
+cloudfield status
+```
+
+Read the error and the suggested next step. Check the client and server
+versions before following instructions for a different release.
+
+## Find your symptom
+
+- **`not linked`** - If a teammate invited you, follow
+  [Join the server](teams.md#join-the-server). If you set up the server,
+  return to the [quickstart](quickstart.md).
+- **`pending approval`** - On v0.10.0, ask a server admin to check your
+  membership. Run the status check again after approval.
+- **No workspace** - A workspace is a repository and its sessions.
+  Ask the person who invited you to [grant access](teams.md#workspace-access)
+  to the repository you need. Check that its name appears under `workspace`.
+- **`installed, no login found`** - [Sign in to the agent](harnesses.md#supported-agents)
+  on the server. Start a session to check the login works.
+- **A launch fails** - Keep the exact error. Check
+  [launch and mirror failures](#launch-and-mirror-failures) or
+  [the workspace budget](teams.md#budgets).
+- **The server is short of resources** - Ask the operator to check
+  [disk space](#recover-from-disk-pressure) or [memory](#recover-from-memory-pressure)
+  before retrying.
+
+## Getting help
+
+Give the person who runs your server the platform, versions, time of
+failure, step you took and exact error. Remove private repository names,
+addresses, login details, tokens and invitation links. Share only the
+relevant lines. For a security concern, follow
+[Report a vulnerability](security.md#report-a-vulnerability).
+
+### Support
+
+Details are being finalized.
+
+## Reading the recovery tables
+
+The steps above cover the default v0.10.0 install. The detailed reference
+below also covers developer nightly builds for rapid iteration. On v0.10.0,
+use `cloudfield` for `cfd` and `cloudfield-server` for `cfd-server`.
 
 A session is one agent working on one task in its own sandbox on the server.
 While it is live its status is `running` or `needs-attention`; when it ends it
 is `completed`, `failed`, `interrupted`, `merged` or `abandoned`. The reason
 shown beside the status says why it is there.
 
-On the server this guide types `cfd-server`; where it is not found, type
-`cloudfield-server`, the same command. Where the output quoted here says
-`cfd-server`, a host without that link says `cloudfield-server`, and an
-older release, such as v0.10.0, `aether-server`
+Quoted server errors on v0.10.0 may use the older executable name
 ([Old names](install.md#old-names)).
 
 ## What happens when
