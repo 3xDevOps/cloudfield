@@ -208,6 +208,9 @@ func (s *Scheduler) SwitchSubscription(ctx context.Context, id domain.RunID, own
 	entry := s.runs[id]
 	starting := entry != nil && entry.starting != nil
 	none := entry != nil && entry.noSandbox()
+	if entry != nil {
+		noteUseLocked(entry, time.Now().UTC())
+	}
 	s.mu.Unlock()
 	switch {
 	case starting:

@@ -259,10 +259,11 @@ export function stateName({ state, cause }: Pick<RunPresentation, 'state' | 'cau
 }
 
 /**
- * A session header's state name: an open session with no sandbox says so, and an Enhanced session's sandbox is fine when
- * only the conversation is missing.
+ * A session header's state name: an open session with no sandbox, or whose sandbox is being freed, says so, and an
+ * Enhanced session's sandbox is fine when only the conversation is missing.
  */
 export function headerStateName(run: Pick<RunRecord, 'mode' | 'status' | 'conversation_error' | 'sandbox'>, shown: Pick<RunPresentation, 'state' | 'cause'>): string {
+  if (!isTerminal(run.status) && run.sandbox?.state === 'releasing') return 'Freeing the sandbox'
   if (!isTerminal(run.status) && run.sandbox?.state === 'none') {
     if (run.sandbox.error) return 'Sandbox did not start'
     return run.sandbox.released_at ? `No sandbox since ${clockTime(run.sandbox.released_at)}` : 'No sandbox'

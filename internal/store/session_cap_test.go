@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -207,6 +208,48 @@ func TestLiveSessionLimitCountsOnlySessionsWithASandbox(t *testing.T) {
 	}
 	if err := db.ClaimRunSandbox(ctx, &domain.Run{ID: "run-missing"}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("ClaimRunSandbox of a missing session = %v; want ErrNotFound", err)
+	}
+}
+
+// The refusal names the sessions that count, least recently used first (a
+// session never used counts from its creation), each by its title or, while
+// it has none, its task, so a person can pick one to free.
+func TestLiveSessionLimitListsTheSessionsHoldingASandbox(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	w, m := mustCreateWorkspace(t, db), mustCreateMember(t, db)
+	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	add := func(task, title string, after time.Duration) *domain.Run {
+		t.Helper()
+		r := capRun(w, m)
+		r.Task, r.Title, r.CreatedAt = task, title, at.Add(after)
+		if err := db.CreateRun(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	titled := add("fix the login", "Login fix", 2*time.Minute)
+	untitled := add("write the docs", "", time.Minute)
+	used := add("review the plan", "Plan review", 0)
+	if err := db.SetRunsLastUsed(ctx, map[domain.RunID]time.Time{used.ID: at.Add(3 * time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	released := add("idle", "", 0)
+	if err := db.SetRunSandboxReleased(ctx, released.ID, at); err != nil {
+		t.Fatal(err)
+	}
+	ended := add("done", "", 3*time.Minute)
+	if _, err := db.UpdateRunStatus(ctx, ended.ID, domain.RunCompleted, "", "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetMaxLiveSessionsPerMember(ctx, "", 3); err != nil {
+		t.Fatal(err)
+	}
+	want := []LiveSession{{ID: untitled.ID, Title: "write the docs"}, {ID: titled.ID, Title: "Login fix"}, {ID: used.ID, Title: "Plan review"}}
+	var limit *LiveSessionLimitError
+	if err := db.CheckLiveSessionLimit(ctx, m.ID); !errors.As(err, &limit) || limit.Live != 3 || !slices.Equal(limit.Holding, want) {
+		t.Fatalf("CheckLiveSessionLimit = %#v; want the limit holding %+v", err, want)
 	}
 }
 

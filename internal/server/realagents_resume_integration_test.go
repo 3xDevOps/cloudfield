@@ -16,12 +16,13 @@ import (
 )
 
 // resumeCases are TestIntegrationRealAgents' sessions resumed after they
-// ended and their end removed their sandbox: every Enhanced agent, Claude
-// Code and Codex in a terminal, and a Claude Code Background session, which
-// reopens in a terminal, come back in a new sandbox on the recorded
-// conversation and answer from before the end. A terminal session with no
-// conversation recorded boots a shell under the new sandbox's line, and a
-// message to it is held, not typed.
+// ended and their end removed their sandbox, or after Free sandbox released
+// it while they stayed open: every Enhanced agent, Claude Code and Codex in
+// a terminal, and a Claude Code Background session, which reopens in a
+// terminal, come back in a new sandbox on the recorded conversation and
+// answer from before. A terminal session with no conversation recorded
+// boots a shell under the new sandbox's line, and a message to it is held,
+// not typed.
 func (r *realAgents) resumeCases(ctx context.Context, t *testing.T) {
 	answers := func(t *testing.T, a *realAgentRun) {
 		t.Helper()
@@ -41,6 +42,13 @@ func (r *realAgents) resumeCases(ctx context.Context, t *testing.T) {
 			r.resumeEnded(ctx, t, a)
 			answers(t, a)
 		})
+		t.Run(ag.name+"-enhanced-resume-released", func(t *testing.T) {
+			t.Parallel()
+			a := r.told(ctx, t, ag, "released")
+			r.releaseSandbox(ctx, t, a)
+			r.resumeEnded(ctx, t, a)
+			answers(t, a)
+		})
 		if _, ok := r.terminalAgents()[ag.name]; !ok {
 			continue
 		}
@@ -48,6 +56,13 @@ func (r *realAgents) resumeCases(ctx context.Context, t *testing.T) {
 			t.Parallel()
 			a := r.toldStandard(ctx, t, ag, "ended")
 			r.closeSession(ctx, t, a)
+			r.resumeEnded(ctx, t, a)
+			answers(t, a)
+		})
+		t.Run(ag.name+"-standard-resume-released", func(t *testing.T) {
+			t.Parallel()
+			a := r.toldStandard(ctx, t, ag, "released")
+			r.releaseSandbox(ctx, t, a)
 			r.resumeEnded(ctx, t, a)
 			answers(t, a)
 		})
@@ -118,8 +133,25 @@ func (r *realAgents) closeSession(ctx context.Context, t *testing.T, a *realAgen
 	})
 }
 
-// resumeEnded resumes a's ended session, which has no sandbox left, and
-// waits for its new one.
+// releaseSandbox frees a's sandbox as cloudfield free does and waits for
+// the session to stand open with none.
+func (r *realAgents) releaseSandbox(ctx context.Context, t *testing.T, a *realAgentRun) {
+	t.Helper()
+	if err := a.ctrl.Call(protocol.MethodRunRelease, protocol.RunIDParams{RunID: a.run.ID}, nil); err != nil {
+		t.Fatalf("run.release: %v", err)
+	}
+	a.waitFor(ctx, t, "the released session's container removed", func() bool {
+		_, err := r.docker.FindByCreationKey(ctx, a.run.ID)
+		return errors.Is(err, runtime.ErrNotFound)
+	})
+	a.waitFor(ctx, t, "the session open with no sandbox", func() bool {
+		got := a.get(t)
+		return got.Sandbox != nil && got.Sandbox.State == protocol.SandboxNone && got.Sandbox.ReleasedAt != nil && !domain.RunStatus(got.Status).Terminal()
+	})
+}
+
+// resumeEnded resumes a's session, which ended or was released and has no
+// sandbox left, and waits for its new one.
 func (r *realAgents) resumeEnded(ctx context.Context, t *testing.T, a *realAgentRun) {
 	t.Helper()
 	var resumed protocol.RunResult

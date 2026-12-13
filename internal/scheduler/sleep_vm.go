@@ -394,9 +394,8 @@ func (s *Scheduler) resupplyCacheMount(ctx context.Context, run *domain.Run, cid
 
 // restoreAsleep restores entry's saved VM under a fresh wait. A VM with no
 // saved state, as one that stopped before its save leaves it, starts from
-// its disks. So does one whose saved state cannot be restored, unless
-// coldStartRefusal keeps that state: the wake then fails with the restore's
-// error. Caller holds entry.lifecycleMu and has reserved capacity.
+// its disks, and so does one whose saved state cannot be restored. Caller
+// holds entry.lifecycleMu and has reserved capacity.
 func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver runtime.SaveRuntime) (woke, error) {
 	s.mu.Lock()
 	cid := entry.containerID
@@ -442,19 +441,6 @@ func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver 
 	// stays for the next server's wake.
 	if s.superCtx.Err() != nil {
 		return woke{}, restoreErr
-	}
-	if !errors.Is(restoreErr, runtime.ErrNotSaved) {
-		reason, err := s.coldStartRefusal(ctx, entry)
-		if err != nil {
-			return woke{}, fmt.Errorf("restore the saved session: %w; and whether it can start again from its disk is unknown: %w", restoreErr, err)
-		}
-		if reason != "" {
-			err = fmt.Errorf("restore the saved session: %w; %s", restoreErr, reason)
-			if errors.Is(restoreErr, runtime.ErrNotLoaded) {
-				return woke{}, err
-			}
-			return woke{}, &saveLoadFailure{load: restoreErr, err: err}
-		}
 	}
 	slog.Warn("scheduler: restore a sleeping session; starting it from its disk", "run", entry.runID, "error", restoreErr)
 	how := woke{restoreErr: restoreErr}
@@ -569,30 +555,6 @@ func (s *Scheduler) setBootCommand(ctx context.Context, entry *supervised, saver
 	return opened, nil
 }
 
-// coldStartRefusal is why an open session keeps the saved memory a restore
-// could not load instead of starting again from its disk, empty when it
-// starts: only an Enhanced session of an agent that restores its
-// conversation in a new process does. Any other would come back with a new
-// conversation while its saved memory may restore on a later try. It fails
-// when it cannot tell.
-func (s *Scheduler) coldStartRefusal(ctx context.Context, entry *supervised) (string, error) {
-	s.mu.Lock()
-	enhanced := entry.acp && entry.launchMode == domain.LaunchACP
-	s.mu.Unlock()
-	const keep = "its saved state and disk are kept: try waking it again, or close it, which commits its work to its branch and removes its sandbox, and resume it in a new one"
-	if !enhanced {
-		return "a Standard session may not find its conversation again in a new process; " + keep, nil
-	}
-	run, err := s.cfg.Store.GetRun(ctx, entry.runID)
-	if err != nil {
-		return "", fmt.Errorf("load the session: %w", err)
-	}
-	if !s.resumes(run.Harness) {
-		return fmt.Sprintf("%s cannot restore its conversation in a new process; %s", run.Harness, keep), nil
-	}
-	return "", nil
-}
-
 // superviseWoken waits on entry's container again after a wake started or
 // restored it.
 func (s *Scheduler) superviseWoken(entry *supervised) {
@@ -689,28 +651,14 @@ func (s *Scheduler) saveAsleepRunning(ctx context.Context, entry *supervised) er
 	return nil
 }
 
-// saveLoadFailure is a wake that could not load a sleeping VM's saved
-// memory, which the runtime kept: load is the restore's own error.
-type saveLoadFailure struct{ load, err error }
-
-func (f *saveLoadFailure) Error() string { return f.err.Error() }
-func (f *saveLoadFailure) Unwrap() error { return f.err }
-
-const (
-	lostMemoryWarning    = "the saved memory of this session cannot be loaded and will be discarded; work not committed in it is lost. The load failed: "
-	unwokenMemoryWarning = "the saved memory of this session could not be woken and will be discarded; work not committed in it is lost. The wake failed: "
-)
+const unwokenMemoryWarning = "the saved memory of this session could not be woken and will be discarded; work not committed in it is lost. The wake failed: "
 
 // keptSaveError is the boot error of a sleeping VM whose wake failed with
 // err while the runtime kept its state: what is lost, then the first line
 // of the error, which carries the VM's log tail on the lines after it.
 func keptSaveError(err error) string {
-	warning := unwokenMemoryWarning
-	if load := new(saveLoadFailure); errors.As(err, &load) {
-		warning, err = lostMemoryWarning, load.load
-	}
 	first, _, _ := strings.Cut(err.Error(), "\n")
-	return warning + first
+	return unwokenMemoryWarning + first
 }
 
 // noteKeptSave records, as entry's loadErr, the boot error of a wake that

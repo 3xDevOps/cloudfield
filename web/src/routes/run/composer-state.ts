@@ -133,9 +133,11 @@ export const pillHint: Record<Pill, string> = {
   ask: 'Asks a side question. The agent keeps working, and the question stays out of its conversation.',
 }
 
-export const noSandboxHint = 'The session has no sandbox. Resume starts a new one on its branch.'
-
-export const typingStartsHint = 'The session has no sandbox. Start typing, or press Resume, to build a new one on its branch.'
+/** The line under the box of an open session with no sandbox, or whose old one is being freed; `typing` starts one too. */
+export function noSandboxHint(run: RunRecord, typing: boolean): string {
+  const gone = run.sandbox?.state === 'releasing' ? 'The old sandbox is being freed.' : 'The session has no sandbox.'
+  return `${gone} ${typing ? 'Start typing, or press Resume, to build a new one on its branch.' : 'Resume starts a new one on its branch.'}`
+}
 
 /** The line under the box of an ended session, whose send resumes it first. */
 export function endedHint(run: RunRecord): string {

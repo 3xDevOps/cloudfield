@@ -8,6 +8,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { Code } from '@/components/ui/code'
 import type { Command } from '@/lib/commands'
 import { runLabel } from '@/lib/status'
 import { focusRingShown } from '@/lib/utils'
@@ -33,6 +34,7 @@ export function RunCommandConfirmation({
   const stops = children.length === 1
     ? 'Its unfinished subsession stops too, with any sessions it started.'
     : `Its ${children.length} unfinished subsessions stop too, with any sessions they started.`
+  const at = run.branch ? confirmation.body.indexOf(run.branch) : -1
   return (
     <AlertDialog open onOpenChange={(open) => { if (!open) onClose() }}>
       <AlertDialogContent
@@ -41,8 +43,11 @@ export function RunCommandConfirmation({
       >
         <AlertDialogHeader>
           <AlertDialogTitle>{confirmation.title}</AlertDialogTitle>
-          <AlertDialogDescription>
-            &quot;{runLabel(run)}&quot; - {confirmation.body}
+          <AlertDialogDescription className="flex flex-col gap-1">
+            <span className="font-medium text-text">{runLabel(run)}</span>
+            <span>
+              {at < 0 ? confirmation.body : <>{confirmation.body.slice(0, at)}<Code className="inline-block max-w-full">{run.branch}</Code>{confirmation.body.slice(at + run.branch.length)}</>}
+            </span>
           </AlertDialogDescription>
         </AlertDialogHeader>
         {children.length > 0 && (

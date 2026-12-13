@@ -187,10 +187,30 @@ describe.each([{ mode: 'tui', acp: false }, { mode: 'acp', acp: true }] as const
     expect(vi.mocked(api.runResume).mock.invocationCallOrder[0]).toBeLessThan(sent().mock.invocationCallOrder[0]!)
   })
 
+  it('takes a message the same way while the sandbox is being released, and the new one starts once that is done', async () => {
+    mount({ ...released, sandbox: { state: 'releasing', step: 'Saving work' } }, every, undefined, { post, errorFromComposer: false } as never)
+    act(() => useStore.getState().acpStream('run_1', 'live'))
+    expect(box().getAttribute('placeholder')).toBe('Your message waits until the sandbox is up')
+    fireEvent.change(box(), { target: { value: 'carry on with the tests' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Resume and send' }))
+    await waitFor(() => expect(sent()).toHaveBeenCalled())
+    expect(api.runResume).toHaveBeenCalledWith('run_1')
+  })
+
   it('says under the box that the session has no sandbox, and that typing builds one', () => {
     open()
     const hint = screen.getByText('The session has no sandbox. Start typing, or press Resume, to build a new one on its branch.')
     expect(hint.className).not.toContain('sr-only')
+  })
+
+  it('offers Resume and says the old sandbox is being freed while a release runs or waits after a failed step', () => {
+    for (const sandbox of [{ state: 'releasing', step: 'Saving work' }, { state: 'releasing', step: 'Removing the sandbox', error: 'device busy', retry_at: '2026-08-14T10:31:00Z' }] as const) {
+      const view = mount({ ...released, sandbox }, every, undefined, { post, errorFromComposer: false } as never)
+      act(() => useStore.getState().acpStream('run_1', 'live'))
+      expect(screen.getByRole('button', { name: 'Resume' })).toHaveProperty('disabled', false)
+      expect(screen.getByText('The old sandbox is being freed. Start typing, or press Resume, to build a new one on its branch.').className).not.toContain('sr-only')
+      view.unmount()
+    }
   })
 
   it('leaves Retry to the failed start above the box, whose Send stays disabled until it holds a message', () => {

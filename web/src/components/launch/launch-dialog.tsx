@@ -20,6 +20,7 @@ import { AgentField, AgentOptions, needsTask, TaskField, useAgentChoice } from '
 import { emptyLimits, loweredText, parseLimits, useServerRunLimits } from '@/components/launch/run-limits'
 import { useWarmBase } from '@/components/launch/warm-base'
 import { fallbackFromSaved, fallbackToSaved, SaveAccountDefault, SavedIssues, savedOwnLogins } from '@/components/launch/saved-defaults'
+import { HoldingSandboxes, holdingSandboxes } from '@/components/launch/holding-sandboxes'
 import { AdoptCommand, adoptCommand, SetupOutput, setupOutput } from '@/components/launch/setup-output'
 import { LoaderCircle, X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
@@ -169,6 +170,8 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   )
   const [error, setError] = useState<string | null>(null)
   const [setup, setSetup] = useState<string | null>(null)
+  const [holding, setHolding] = useState<ReturnType<typeof holdingSandboxes>>(null)
+  const [holdingFreed, setHoldingFreed] = useState(false)
   const [unadopted, setUnadopted] = useState<{ workspace: string; command: string } | null>(null)
   const isAdmin = useIsAdmin()
   const cli = useCommandName()
@@ -453,6 +456,8 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     setLaunching(true)
     setError(null)
     setSetup(null)
+    setHolding(null)
+    setHoldingFreed(false)
     setUnadopted(null)
     try {
       await launchRun()
@@ -463,6 +468,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
       setLaunching(false)
       setError(message(err))
       setSetup(setupOutput(err))
+      setHolding(holdingSandboxes(err))
       const command = adoptCommand(err)
       setUnadopted(command ? { workspace: workspaceID, command } : null)
     }
@@ -600,9 +606,9 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   const failure = error && (
     <Callout
       ref={errorCallout}
-      tone="failed"
+      tone={holdingFreed ? 'done' : 'failed'}
       role="alert"
-      title="Launch failed"
+      title={holdingFreed ? 'A sandbox is free. Press Launch to try again.' : 'Launch failed'}
       actions={signedOut ? (addedRefused ? <span className="font-code text-ui-sm break-words">{addedRefused}</span> : (
         <Button type="button" size="sm" variant="secondary" onClick={() => openSignIn({ agent: loginAgent, mode: 'again', login: signedOut.id, name: signedOut.name })}>Sign in to {signedOut.name} again</Button>
       )) : unadopted && (isAdmin
@@ -611,6 +617,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     >
       {unadopted && error.endsWith(' ' + unadopted.command) ? error.slice(0, -unadopted.command.length - 1) : error}
       {setup && <SetupOutput output={setup} />}{unadopted && <AdoptCommand command={unadopted.command} />}
+      {holding && <HoldingSandboxes sessions={holding} onFreed={setHoldingFreed} />}
     </Callout>
   )
   const permissionChoice = permissionOffered && <PermissionControl value={permission} onChange={choosePermission} disabled={launching} />

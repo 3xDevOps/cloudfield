@@ -153,7 +153,7 @@ func (s *Server) serveRunSSH(ctx context.Context, member domain.MemberID, ch sub
 
 	connCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	c := &runSSHConn{s: s, svc: svc, run: run.ID, principal: principal, authorize: authorize}
+	c := &runSSHConn{s: s, svc: svc, run: run.ID, principal: principal, authorize: authorize, use: s.usage(run.ID)}
 	defer c.close()
 	s.spawn(func() { c.revalidate(connCtx, nested) })
 	// Every global request is refused, tcpip-forward included: no reverse
@@ -219,6 +219,7 @@ type runSSHConn struct {
 	run       domain.RunID
 	principal control.Principal
 	authorize func() error
+	use       *usage
 
 	mu       sync.Mutex
 	sessions int
@@ -271,7 +272,8 @@ func (c *runSSHConn) close() {
 // closed: a check that keeps failing to complete ends the connection too. A
 // pause ends nothing, and is only reported once the member is authorized:
 // the connection's processes are frozen with the container and cannot be
-// stopped until it resumes, when they carry on.
+// stopped until it resumes, when they carry on. Nor does a release: removing
+// the sandbox ends the processes, and each session then says why.
 func (c *runSSHConn) revalidate(ctx context.Context, nested ssh.Conn) {
 	ticker := time.NewTicker(c.s.cfg.revalidateInterval)
 	defer ticker.Stop()
@@ -282,7 +284,8 @@ func (c *runSSHConn) revalidate(ctx context.Context, nested ssh.Conn) {
 			return
 		case <-ticker.C:
 			err := c.svc.CheckRunExec(ctx, c.run, c.principal, c.authorize)
-			if err == nil || errors.Is(err, scheduler.ErrRunPaused) {
+			releasing := errors.Is(err, scheduler.ErrNoLiveEnvironment) && c.s.cfg.Runs.Sandbox(c.run).State == protocol.SandboxReleasing
+			if err == nil || errors.Is(err, scheduler.ErrRunPaused) || releasing {
 				unconfirmed = 0
 				continue
 			}
@@ -338,11 +341,7 @@ func (c *runSSHConn) session(ctx context.Context, nc ssh.NewChannel) {
 		var startErr error
 		exec, startErr = c.svc.StartRunExec(ctx, c.run, c.principal, spec, c.authorize)
 		if startErr != nil {
-			eol := "\n"
-			if spec.TTY {
-				eol = "\r\n"
-			}
-			_, _ = fmt.Fprintf(ch.Stderr(), "cloudfield: %s%s", rpcError(startErr).Message, eol)
+			_, _ = fmt.Fprintf(ch.Stderr(), "cloudfield: %s%s", rpcError(startErr).Message, lineEnd(spec.TTY))
 			sendExitStatus(ch, 255)
 			return false
 		}
@@ -434,6 +433,15 @@ func (c *runSSHConn) session(ctx context.Context, nc ssh.NewChannel) {
 	}
 }
 
+// lineEnd ends a line the server writes to a session's stderr: a terminal
+// needs its carriage return.
+func lineEnd(tty bool) string {
+	if tty {
+		return "\r\n"
+	}
+	return "\n"
+}
+
 func runSSHDimension(n, fallback uint32) uint {
 	if n == 0 || n > 65535 {
 		return uint(fallback)
@@ -453,7 +461,7 @@ func (c *runSSHConn) pump(ctx context.Context, ch ssh.Channel, exec runtime.Mana
 	disarm := context.AfterFunc(ctx, stop)
 	go func() {
 		stdin := att.Stdin()
-		_, _ = io.Copy(stdin, ch)
+		_, _ = io.Copy(stdin, meteredReader{ch, c.use})
 		// A terminal has no half-close; its process reads end of input
 		// from the keys the client sends.
 		if !tty {
@@ -469,9 +477,12 @@ func (c *runSSHConn) pump(ctx context.Context, ch ssh.Channel, exec runtime.Mana
 			cut.Store(true)
 		}
 	}
-	output.Go(func() { forward(ch, att.Stdout()) })
-	output.Go(func() { forward(ch.Stderr(), att.Stderr()) })
+	output.Go(func() { forward(ch, meteredReader{att.Stdout(), c.use}) })
+	output.Go(func() { forward(ch.Stderr(), meteredReader{att.Stderr(), c.use}) })
 	output.Wait()
+	if released(c.s.cfg.Runs.Sandbox(c.run)) {
+		_, _ = fmt.Fprintf(ch.Stderr(), "cloudfield: the sandbox of session %s was released, which closed this connection; cloudfield resume %[1]s starts a new one%s", c.run, lineEnd(tty))
+	}
 	// Output that ended on its own is a command that ended. A client that
 	// closes its session mid-output fails the writes before anything
 	// cancels ctx, and the command would otherwise run on.
@@ -590,7 +601,7 @@ func (c *runSSHConn) forward(ctx context.Context, nc ssh.NewChannel) {
 		ssh.DiscardRequests(reqs)
 		cancel()
 	})
-	proxyDirectTCPIP(ctx, upstream, ch)
+	proxyDirectTCPIP(ctx, upstream, ch, c.use)
 }
 
 func (c *runSSHConn) relayConn(ctx context.Context) (ssh.Conn, error) {

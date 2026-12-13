@@ -189,8 +189,13 @@ and added again ([#1945](https://github.com/3xDevOps/cloudfield/issues/1945)). A
 gets the first free suffix, `-2`, `-3` and so on, the name cut to fit 32
 characters. Both hold credentials, so remove the
 directory with `sudo rm -r` once nothing in it is needed. A merge is
-refused, with the reason, when either member is pending or has an unfinished
-session or terminal. It is also refused when the merged role would be below
+refused, with the reason, when either member is pending or has a terminal,
+or an open session that holds a sandbox or is starting one. The refusal
+names the sessions and `cloudfield free <session-id>`, which keeps a
+session open without its sandbox
+([Free a sandbox now](failure-handling.md#free-a-sandbox-now)); an open
+session with no sandbox moves to the survivor and builds its next sandbox
+as the survivor's. It is also refused when the merged role would be below
 admin and either member owns workspaces: reassign them with `cfd workspace
 owner <workspace> <member-id>`, or keep the admin role with `--keep-admin`.
 Nothing undoes a merge.
@@ -802,11 +807,12 @@ more than one workspace exists`. `cfd sessions` lists sessions from every worksp
 
 | Command | What it does |
 | --- | --- |
-| `cfd sessions` | Every open session you can see, every finished one that awaits its owner's review or whose sandbox is still being removed, and the 100 newest other finished ones, colored by owner, with its `SANDBOX` (`awake`, `asleep`, `none`, `starting` or `ending`; from an older server `asleep` or empty), its `MODE`, the `PARENT` of a subsession, the count of agent `MAIL` it has not acknowledged, and an `OVERLAP` column. `TITLE` and `TASK` are cut to 60 and 80 characters. `--all` lists every finished session, `--archived` the archived ones, `--needs-you` only sessions that need a member. A script reads `--json`, which carries `sandbox` too, not the table, whose columns can move |
+| `cfd sessions` | Every open session you can see, every finished one that awaits its owner's review or whose sandbox is still being removed, and the 100 newest other finished ones, colored by owner, with its `SANDBOX` (`awake`, `asleep`, `none`, `starting`, `ending` or `releasing`; from an older server `asleep` or empty), its `MODE`, the `PARENT` of a subsession, the count of agent `MAIL` it has not acknowledged, and an `OVERLAP` column. `TITLE` and `TASK` are cut to 60 and 80 characters. `--all` lists every finished session, `--archived` the archived ones, `--needs-you` only sessions that need a member. A script reads `--json`, which carries `sandbox` too, not the table, whose columns can move |
 | `cfd who` | Who is online and which sessions they watch |
 | `cfd attach [--read-only] <session>` | Attach to a session's terminal. Several people can attach at once |
 | `cfd message [--steer] [--attach <path>]... <session> "..."` | Message a session's agent. It shows as a banner in your color. `--attach` sends a file with it, `--steer` adds it to an Enhanced agent's running turn |
 | `cfd pause`, `resume`, `kill <session>` | Freeze a session, which keeps its memory, thaw it, or kill it. `cfd resume` also reopens an ended session in a new sandbox on its branch, an ended Background session as a Standard one; `--login <name>` or `--account <member-id>` moves it to another login, and `--on-its-own` resumes a subsession whose parent has ended ([Resuming an ended session](failure-handling.md#resuming-an-ended-session)). A kill ends a session, a live one normally as abandoned, and `cfd close` ends one as merged or abandoned: either commits its work to its branch and removes its sandbox, and the transcript survives ([what stays](failure-handling.md#what-stays-after-a-session-ends)) |
+| `cfd free <session>` | Commit an open session's work to its branch and remove its sandbox now, as 48 hours without use would; the session stays open, and a message or `cfd resume` starts a new sandbox ([Idle release](failure-handling.md#idle-release)) |
 | `cfd discard <session> [--yes]` | Delete the checkout the server keeps for a session because it holds work the session's branches lack, and that work, after listing what is lost ([A kept checkout](failure-handling.md#a-kept-checkout)) |
 | `cfd interrupt <session>` | Stop the agent's current turn and keep the session open: an Enhanced session, or a Standard Codex one. Any other Standard agent stops on its own key after `cfd attach` |
 | `cfd sessions --needs-you` | Sessions waiting on a member, then on stderr what each needs from you with the command that answers it, or that it waits on another member. `cfd sessions <session-id>` prints that for one session on stdout, with its agent, mode, parent, unacknowledged mail, controller, wait conditions and sandbox |
@@ -856,6 +862,7 @@ fails, Cloudfield keeps the checkout and transcript instead of deleting them.
 ```sh
 cfd close <session> --outcome merged|abandoned   # close a finished session after reviewing it
 cfd archive <session>                            # hide a finished session; unarchive restores it
+cfd free <session>                               # save an open session's work and remove its sandbox; it stays open
 cfd discard <session>                            # delete a kept checkout and the work only it holds
 cfd delete <session>                             # stop it and remove its checkout and records
 ```
@@ -1264,10 +1271,10 @@ dashboard, with its purpose, agent, model, account and state, and
 message, take over or stop it like any session. Its result reaches the parent's
 inbox, as does a notice when it has sat idle or waiting for over an hour, or
 stopped on an error such as a signed-out login for a minute, so the parent can
-wake or stop it. A subsession that reported success and saw no activity for
-24 hours is closed as your **Close** would close it: its work is committed
-and published, and **Resume** reopens it
-([failure-handling.md](failure-handling.md#resuming-an-ended-session)). A
+wake or stop it. A subsession that reported success stays open until its
+parent or a person ends it; after 48 hours without use its sandbox is
+released like any session's, and its parent's mail starts a new one
+([Idle release](failure-handling.md#idle-release)). A
 resumed subsession reports to its parent again while the parent is open; one
 whose parent has ended is resumed with its parent or on its own, and on its
 own it reports to no parent from then on.

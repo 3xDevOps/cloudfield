@@ -25,7 +25,7 @@ import (
 func init() {
 	register(command{
 		name:  "sessions",
-		short: "list open sessions and the newest finished ones, each with its SANDBOX: awake, asleep, none, starting or ending (--needs-you: sessions that need a member; --archived: only archived; --all: every finished one), or show one: cloudfield sessions <session-id>",
+		short: "list open sessions and the newest finished ones, each with its SANDBOX: awake, asleep, none, starting, ending or releasing (--needs-you: sessions that need a member; --archived: only archived; --all: every finished one), or show one: cloudfield sessions <session-id>",
 		usage: "cloudfield sessions [--needs-you|--archived] [--all] [--json]\n" +
 			"cloudfield sessions <session-id> [--json]",
 		example: "cloudfield sessions --json\n" +
@@ -288,9 +288,13 @@ func printRunView(w io.Writer, v runView, controller string) error {
 	}
 	switch s := v.Sandbox; {
 	case ending(s):
-		_, _ = fmt.Fprintf(tw, "sandbox\tending: %s\n", s.Step)
+		_, _ = fmt.Fprintf(tw, "sandbox\t%s: %s\n", s.State, s.Step)
 		if s.Error != "" {
-			_, _ = fmt.Fprintf(tw, "end failed\t%s\ntries again\tfrom %s\n", printable(s.Error), s.RetryAt)
+			failed := "end failed"
+			if s.State == protocol.SandboxReleasing {
+				failed = "release failed"
+			}
+			_, _ = fmt.Fprintf(tw, "%s\t%s\ntries again\tfrom %s\n", failed, printable(s.Error), s.RetryAt)
 		}
 	case v.AsleepSince != nil:
 		held := "its container is stopped"
@@ -375,9 +379,10 @@ func printRunView(w io.Writer, v runView, controller string) error {
 	return printPublishErrors(w, v.ID, v.PublishRefusals, false)
 }
 
-// ending reports a sandbox whose end saves its session's work and removes it.
+// ending reports a sandbox whose end or release saves its session's work
+// and removes it.
 func ending(s *protocol.RunSandbox) bool {
-	return s != nil && s.State == protocol.SandboxEnding
+	return s != nil && (s.State == protocol.SandboxEnding || s.State == protocol.SandboxReleasing)
 }
 
 // sandboxCell is r's sandbox state. An older server sends no sandbox,

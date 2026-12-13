@@ -707,9 +707,10 @@ func TestAColdStartWhoseReattachFailsNotesTheLostProcesses(t *testing.T) {
 	}
 }
 
-// An agent that cannot restore its conversation in a new process keeps its
-// saved state through a failed restore, for the next wake to try again.
-func TestAFailedRestoreOfAnAgentThatCannotResumeKeepsItsState(t *testing.T) {
+// An agent the server does not count on to restore its conversation in a
+// new process still starts from its disk after a failed restore: what it
+// opens is the conversation rules' to decide, not the wake's.
+func TestAFailedRestoreOfAnAgentThatCannotResumeStartsFromItsDisk(t *testing.T) {
 	t.Parallel()
 	e, rt, sr := newSaveEnv(t, false)
 	run := e.launchACP(t, "say pong")
@@ -718,23 +719,18 @@ func TestAFailedRestoreOfAnAgentThatCannotResumeKeepsItsState(t *testing.T) {
 	sr.saveMu.Lock()
 	sr.restoreErr = errors.New("restore: monitor exited")
 	sr.saveMu.Unlock()
-	_, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "wake"}, false, nil)
-	if err == nil || !strings.Contains(err.Error(), "monitor exited") || !strings.Contains(err.Error(), "cannot restore its conversation") {
-		t.Fatalf("Inject = %v, want the restore's error and why it did not start from disk", err)
-	}
-	state := e.sched.Sleep(run.ID)
-	if state.AsleepSince == nil || !state.Saved || !sr.isSaved(e.cid(t, run.ID)) || !strings.Contains(state.WakeError, "monitor exited") {
-		t.Fatalf("sleep state after a failed restore = %+v", state)
-	}
-	sr.saveMu.Lock()
-	sr.restoreErr = nil
-	sr.saveMu.Unlock()
 	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "wake"}, false, nil); err != nil {
-		t.Fatalf("the next prompt: %v", err)
+		t.Fatalf("a prompt to a session whose restore fails: %v", err)
 	}
-	if !adopted(rt) {
-		t.Fatal("the second restore did not reattach to the saved agent")
+	if state := e.sched.Sleep(run.ID); state.AsleepSince != nil || sr.isSaved(e.cid(t, run.ID)) || containerState(e.container(t, run.ID)) != "running" {
+		t.Fatalf("after a failed restore the session is %+v in a %s VM, want it awake from its disk", state, containerState(e.container(t, run.ID)))
 	}
+	execs := rt.all()
+	if methods := execs[len(execs)-1].agent.Methods(); len(execs) != 2 || !slices.Contains(methods, acp.AgentMethodSessionResume) {
+		t.Fatalf("started from disk with %d agents, the last calling %v; want a second one resuming the conversation", len(execs), methods)
+	}
+	waitItems(t, e.sched, run.ID, "the cold start's notice", noticed("Woke from sleep", "restores its conversation if it can"))
+	waitItems(t, e.sched, run.ID, "a turn after the cold start", turnEnded("end_turn", 2))
 }
 
 // A VM that stopped while asleep before it was saved, as one the kernel

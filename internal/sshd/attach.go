@@ -234,7 +234,12 @@ func (s *Server) serveAttach(ctx context.Context, member domain.MemberID, st *se
 	}
 
 	// A viewer only watches; a member who may type wakes a sleeping run.
-	if wantsControl && s.cfg.Runs != nil && checkSteer(ctx, s.cfg.Store, member, run.ID) == nil {
+	// The dashboard's terminal, the framed attach, attaches as it opens,
+	// which is no use of the session: for one whose sandbox was released it
+	// shows the last screen and builds nothing, and a message or Resume
+	// starts a new sandbox.
+	lastScreen := req.Framed && s.cfg.Runs != nil && released(s.cfg.Runs.Sandbox(run.ID))
+	if wantsControl && !lastScreen && s.cfg.Runs != nil && checkSteer(ctx, s.cfg.Store, member, run.ID) == nil {
 		if werr := s.cfg.Runs.WakeRun(ctx, run.ID, member); werr != nil {
 			e := rpcError(werr)
 			_ = writeJSONLine(ch, protocol.AttachResponse{OK: false, Code: e.Code, Error: e.Message})
@@ -916,15 +921,16 @@ func (s *Server) serveAttach(ctx context.Context, member domain.MemberID, st *se
 				_ = writeJSONLine(ch, ack)
 				return
 			}
-			// A finished run has no live session by design; its transcript
-			// is the artifact. Serve that instead of a refusal the client
-			// can only retry forever - but only for the run's own agent
+			// A finished run, or an open one whose last screen the
+			// dashboard asks for, has no live session by design; its
+			// transcript is the artifact. Serve that instead of a refusal the client can
+			// only retry forever - but only for the run's own agent
 			// session: a shell tab is a fresh process, and replaying the
-			// agent's transcript into it would mislead. Queued,
+			// agent's transcript into it would mislead. Other queued,
 			// provisioning, and running runs keep the refusal: there a
 			// missing session is a transient race (recovery mid-reattach)
 			// the client's retry resolves.
-			if _, isRunSession := key.Run(); isRunSession && replayableStatus(run.Status) && s.serveReplay(ch, run, cols, rows, req.Framed, req.Screen, controlSnap, controlHeld) {
+			if _, isRunSession := key.Run(); isRunSession && (replayableStatus(run.Status) || lastScreen) && s.serveReplay(ch, run, cols, rows, req.Framed, req.Screen, controlSnap, controlHeld) {
 				return
 			}
 			e := rpcError(attachErr)

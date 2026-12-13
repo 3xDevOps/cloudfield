@@ -133,6 +133,10 @@ type Config struct {
 	RunSleepAfter time.Duration
 	VMSleepAfter  time.Duration
 	VMUnloadAfter time.Duration
+	// RunReleaseAfter is how long an open session goes without use before
+	// the end job releases its sandbox and leaves the session open; zero
+	// never releases one.
+	RunReleaseAfter time.Duration
 	// DefaultBrowserImage is this build's browser image; its repository is
 	// swept of unused tags.
 	DefaultBrowserImage string
@@ -280,7 +284,6 @@ type Scheduler struct {
 	reclaimSweptAt time.Time
 	// imageRecordMu serializes reads and writes of imageRecordFile.
 	imageRecordMu   sync.Mutex
-	idleCloseMu     sync.Mutex
 	pressureSkipLog sync.Once
 	// memoryClaims is guarded by capacityGate.
 	memoryClaims []*memoryClaim
@@ -872,8 +875,20 @@ type supervised struct {
 	frozenSave    bool
 	admitting     bool
 	// awake counts callers the container must not stop under: a delivery,
-	// an exec or a browser operation in flight.
+	// an exec or a browser operation in flight. conns counts those of them
+	// that are connections, which hold a sleep off but never a release.
 	awake int
+	conns int
+	// lastUsed is when a person or the agent's work last used the session,
+	// which the release clock reads, and lastUsedSaved the time the row
+	// holds.
+	lastUsed      time.Time
+	lastUsedSaved time.Time
+	// releaseDue is why the host sweep marked the sandbox due for release,
+	// empty when it did not, and withdrawn the text of the request the last
+	// release withdrew, until a new sandbox's line says it.
+	releaseDue string
+	withdrawn  string
 	// browserLeft marks a browser companion a sleep could not remove,
 	// which the next Browser call removes before it acts.
 	browserLeft bool
@@ -1229,19 +1244,20 @@ func (s *Scheduler) Start(ctx context.Context) error {
 			s.refreshActivities(ctx)
 			s.finishOverdueReports()
 			s.sweepRetained(ctx)
+			s.flushLastUsed(ctx)
+			s.releaseIdle(ctx)
 			s.drainOne(ctx)
 			s.drainEvidencePublications(ctx)
 			s.tickUpdates(ctx)
 			s.checkOOMKills(ctx)
 			s.leaveRevokedAccounts(ctx, nil)
 			if s.reclaimMu.TryLock() {
-				s.reclaimDiskLocked(ctx, "")
+				s.reclaimDiskLocked(ctx, "", false)
 				s.reclaimMu.Unlock()
 			}
 		case <-gc.C:
 			s.goRetryKept(ctx)
 			s.cleanupTerminalSidecars(ctx)
-			s.goCloseIdleRuns()
 			s.sweepScratch(ctx)
 			s.sweepBrowsers(ctx)
 			s.sweepCaches(ctx, false)
@@ -1281,6 +1297,11 @@ func (s *Scheduler) Close() error {
 	step("enhanced agents", "each agent's keeper to confirm the detach, and each session's connection to close", s.acp.shutdown)
 	step("codex app-servers", "each app-server's connection to close", s.appServer.shutdown)
 	step("session titles", "the store to take the titles not yet written", s.flushPendingRunTitles)
+	step("last use", "the store to take when each session was last used, for 30 seconds at most", func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		s.flushLastUsed(ctx)
+	})
 	released := stoplog.Step("scheduler: ready assistant containers", "each to be destroyed, for 30 seconds at most", func() error {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()

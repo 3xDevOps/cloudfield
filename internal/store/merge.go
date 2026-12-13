@@ -391,18 +391,12 @@ func planInTx(ctx context.Context, tx *sql.Tx, hash string, minted, proposer dom
 	return plan, nil
 }
 
-// refuseLiveWork refuses a merge while either member has a run that is not
-// finished, an Environment terminal, a handoff
+// refuseLiveWork refuses a merge while either member has a run that holds
+// a sandbox or is starting one, an Environment terminal, a handoff
 // still publishing, a queued steer request or an approved delivery not yet
 // made: those still act as the member, beyond what a merge moves.
 func refuseLiveWork(ctx context.Context, tx *sql.Tx, a, b domain.MemberID) error {
-	var live []string
-	for _, s := range domain.AllRunStatuses {
-		if !s.Terminal() {
-			live = append(live, "'"+string(s)+"'")
-		}
-	}
-	runs, err := queryStrings(ctx, tx, `SELECT id FROM visible_runs WHERE status IN (`+strings.Join(live, ", ")+`)
+	runs, err := queryStrings(ctx, tx, `SELECT id FROM visible_runs WHERE `+holdsSandbox+`
 		AND (member_id IN (?1, ?2) OR account_member_id IN (?1, ?2) OR home_member_id IN (?1, ?2)
 		     OR requested_account_member_id IN (?1, ?2)) ORDER BY id`, a, b)
 	if err != nil {
@@ -431,7 +425,7 @@ func refuseLiveWork(ctx context.Context, tx *sql.Tx, a, b domain.MemberID) error
 		stop = append(stop, "handoffs "+strings.Join(handoffs, ", ")+" (they finish publishing on their own; retry in a minute)")
 	}
 	if len(runs) > 0 {
-		stop = append(stop, "sessions "+strings.Join(runs, ", ")+" (cloudfield kill <session-id>, or cloudfield close <session-id> --outcome <merged|abandoned>)")
+		stop = append(stop, "sessions "+strings.Join(runs, ", ")+" (cloudfield free <session-id> keeps one open without its sandbox; or cloudfield kill <session-id>, or cloudfield close <session-id> --outcome <merged|abandoned>)")
 	}
 	for _, m := range terminals {
 		stop = append(stop, "the Environment terminal of member "+m+" (cloudfield terminal stop on that sign-in)")

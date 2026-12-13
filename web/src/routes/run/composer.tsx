@@ -26,7 +26,7 @@ import { hasImages, useComposerImages } from '@/routes/run/composer-images'
 import { ContextWindow } from '@/routes/run/context-window'
 import { usePromptHistory } from '@/routes/run/composer-history'
 import { commandSuggestions, currentChoice, OptionPills, SuggestionList, triggerAt, useFileSuggestions, type Suggestion } from '@/routes/run/composer-menus'
-import { beginDraftRequest, composerBlock, composerDraft, draftSendKey, endedHint, enhancedBlock, noSandboxHint, pillFor, pillHint, saveComposerDraft, sentDraft, startingHint, typingStartsHint, useComposerDraft, type ComposerDraft, type Pill } from '@/routes/run/composer-state'
+import { beginDraftRequest, composerBlock, composerDraft, draftSendKey, endedHint, enhancedBlock, noSandboxHint, pillFor, pillHint, saveComposerDraft, sentDraft, startingHint, useComposerDraft, type ComposerDraft, type Pill } from '@/routes/run/composer-state'
 import { TemplateInsert } from '@/routes/run/composer-templates'
 import { assistantQuestionContext, btwCommand, sideQuestionOf, useSideQuestionMode } from '@/routes/run/side-questions'
 import type { RunRoom } from '@/routes/run/room'
@@ -451,12 +451,12 @@ function StandardComposer({ run, agent, room, textarea, autoFocus, onFocusChange
   const { uploading, uploadError } = images
   const control = useImplicitControl(run, agent)
   const paused = useStore((s) => s.pausedRuns[run.id] ?? run.paused ?? false)
-  const noSandbox = ended || run.sandbox?.state === 'none'
-  const startFailed = !ended && noSandbox && Boolean(run.sandbox?.error)
+  const noSandbox = ended || run.sandbox?.state === 'none' || run.sandbox?.state === 'releasing'
+  const startFailed = !ended && run.sandbox?.state === 'none' && Boolean(run.sandbox.error)
   // An ended session's Resume is the header's and the finish box's.
   const pill: Pill = side !== null ? 'ask' : noSandbox && body.trim() ? 'resume-send' : noSandbox && !startFailed && !ended ? 'resume' : 'send'
   const hint = side !== null ? askHint : ended ? endedHint(run) : noSandbox
-    ? pill === 'resume' ? (typingWakes(run, paused) ? typingStartsHint : noSandboxHint) : pillHint['resume-send']
+    ? pill === 'resume' ? noSandboxHint(run, typingWakes(run, paused) !== undefined) : pillHint['resume-send']
     : agentNotRunning(run)
       ? 'The agent is not running, so the message waits until it starts.'
       : !control.waits
@@ -596,8 +596,8 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
   if (stream === 'live') lastLive.current = { canAct: control.canAct, waiting: backgroundWait(run, session) !== null }
   const shape = lastLive.current
   const ended = isTerminal(run.status)
-  const noSandbox = ended || run.sandbox?.state === 'none'
-  const startFailed = !ended && noSandbox && Boolean(run.sandbox?.error)
+  const noSandbox = ended || run.sandbox?.state === 'none' || run.sandbox?.state === 'releasing'
+  const startFailed = !ended && run.sandbox?.state === 'none' && Boolean(run.sandbox.error)
   const starting = session?.starting || run.sandbox?.state === 'starting'
   const resume = useDraftResume(run)
   const gate = enhancedBlock({
@@ -756,7 +756,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
 
   const stops = pill === 'interrupt' || pill === 'stop-waiting'
   const pillDisabled = busy || askDisabled || Boolean(connecting) || images.uploading || (!stops && pill !== 'resume' && (!images.ready || !hasContent || refusedImages || dictating))
-  const hintText = connecting ?? (pill === 'ask' ? askHint : ended ? endedHint(run) : noSandbox ? (pill === 'resume' ? (!docked && typingWakes(run, paused) ? typingStartsHint : noSandboxHint) : pillHint['resume-send']) : moderated ? (control.waits ? 'Delivers in 45 s unless the controller decides sooner.' : '') : turnRunning || pill === 'stop-waiting' || pill === 'resume' ? pillHint[pill] : starting ? startingHint : '')
+  const hintText = connecting ?? (pill === 'ask' ? askHint : ended ? endedHint(run) : noSandbox ? (pill === 'resume' ? noSandboxHint(run, !docked && typingWakes(run, paused) !== undefined) : pillHint['resume-send']) : moderated ? (control.waits ? 'Delivers in 45 s unless the controller decides sooner.' : '') : turnRunning || pill === 'stop-waiting' || pill === 'resume' ? pillHint[pill] : starting ? startingHint : '')
   const keyHint = coarse || stops ? undefined : pill === 'steer' ? `${shortcutLabel('composer-send')}; ${shortcutLabel('composer-queue')} queues` : shortcutLabel(pill === 'queue' && state?.steering ? 'composer-queue' : 'composer-send')
 
   return (

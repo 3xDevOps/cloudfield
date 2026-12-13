@@ -459,6 +459,14 @@ your next message carries one line in front: where each checkout stands and
 what did not carry over
 ([Resuming an ended session](failure-handling.md#resuming-an-ended-session)).
 
+After 48 hours without use the session gives up its sandbox and stays open
+([Idle release](failure-handling.md#idle-release)): its work is committed
+to its branch, and a permission card waiting on you is withdrawn, its text
+kept as the session's reason under **Needs you**. The next message or
+**Resume** starts a new sandbox, where the agent restores its conversation
+and hears that the request was withdrawn. A release clears **Conversation
+not restored**, so the new sandbox tries the restore again.
+
 When someone else watches or controls the session, the header row starts with
 who controls it and one button: **Take control**, **Request control**,
 **Cancel** or **Release**. The watchers follow as a pile that opens Details. A
@@ -1305,6 +1313,8 @@ When the turn ends, the session finishes like any Background session: commit, pu
 restart mid-turn resumes the session and prompts the agent to continue.
 **Resume** reopens an ended one as a Standard session
 ([Resuming an ended session](failure-handling.md#resuming-an-ended-session)).
+A Background session is never released for going unused
+([Idle release](failure-handling.md#idle-release)).
 
 ## Instructions and the session log
 

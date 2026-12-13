@@ -1308,7 +1308,7 @@ describe('terminal view', () => {
     view = mount({}, { status: 'completed', finished_at: '2026-08-14T10:09:00Z', sandbox: { state: 'ending', step: 'Removing the sandbox' } })
     expect(screen.getByText('Closing · read-only')).toBeDefined()
     view.unmount()
-    for (const [sandbox, said] of [[{ state: 'none' }, 'No sandbox'], [{ state: 'starting', step: 'Running setup' }, 'Sandbox starting'], [{ state: 'ending', step: 'Saving work' }, 'Closing · read-only']] as const) {
+    for (const [sandbox, said] of [[{ state: 'none' }, 'No sandbox'], [{ state: 'starting', step: 'Running setup' }, 'Sandbox starting'], [{ state: 'ending', step: 'Saving work' }, 'Closing · read-only'], [{ state: 'releasing', step: 'Saving work' }, 'Freeing the sandbox']] as const) {
       view = mount({}, { status: 'needs-attention', state: 'waiting', sandbox })
       expect(within(screen.getByRole('group', { name: 'Session presence' })).getByText(said)).toBeDefined()
       expect(within(screen.getByRole('group', { name: 'Session presence' })).queryByText('Connecting')).toBeNull()
@@ -1326,6 +1326,50 @@ describe('terminal view', () => {
     expect(panel.getByRole('button', { name: /^No sandbox/ })).toBeDefined()
     expect(panel.getByRole('button', { name: 'Resume' })).toBeDefined()
     view.unmount()
+  })
+
+  it('says on the row above the terminal of a released session that a key starts a sandbox, unless the session is paused', () => {
+    for (const [paused, name] of [[false, /^No sandbox since .+ · type to start a new one$/], [true, /^No sandbox since [^·]+$/]] as const) {
+      const view = mount({}, { status: 'needs-attention', state: 'waiting', paused, sandbox: { state: 'none', released_at: '2026-08-14T10:30:00Z' } })
+      expect(within(screen.getByRole('tabpanel', { name: 'Terminal' })).getByRole('button', { name })).toBeDefined()
+      view.unmount()
+    }
+  })
+
+  it('offers Resume in the header and on the freeing line of a Standard session whose sandbox is being released, never New conversation', () => {
+    const view = mount({}, { status: 'needs-attention', state: 'waiting', conversation_error: 'the agent exited with code 0', sandbox: { state: 'releasing', step: 'Removing the sandbox' } })
+    const header = within(document.querySelector<HTMLElement>('[data-slot="pane-header"]')!)
+    expect(header.getAllByText('Freeing the sandbox')).not.toHaveLength(0)
+    expect(header.getByRole('button', { name: 'Resume' })).toBeDefined()
+    expect(within(screen.getByRole('tabpanel', { name: 'Terminal' })).getByRole('button', { name: 'Resume' })).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'New conversation' })).toBeNull()
+    view.unmount()
+  })
+
+  it('starts a new sandbox at the first key typed into the last screen of a session whose sandbox was or is being released, unless paused', async () => {
+    const opened = vi.spyOn(Terminal.prototype, 'open')
+    const press = async (over: Partial<Run>) => {
+      opened.mockClear()
+      vi.mocked(api.runWake).mockClear()
+      const view = mount({}, { status: 'needs-attention', state: 'waiting', ...over })
+      const terminal = opened.mock.contexts[0] as Terminal
+      attached()
+      await waitFor(() => expect(terminal.element!.parentElement!.hasAttribute('inert')).toBe(false))
+      const input = terminal.textarea!
+      fireEvent.keyDown(input, { key: 'c', keyCode: 67, ctrlKey: true })
+      fireEvent.keyDown(input, { key: 'ArrowUp', keyCode: 38 })
+      expect(api.runWake).not.toHaveBeenCalled()
+      // xterm takes a letter at keydown and stops it there.
+      fireEvent.keyDown(input, { key: 'l', keyCode: 76 })
+      fireEvent.keyDown(input, { key: 's', keyCode: 83 })
+      const calls = vi.mocked(api.runWake).mock.calls
+      view.unmount()
+      return calls
+    }
+    expect(await press({ sandbox: { state: 'none', released_at: '2026-08-14T10:30:00Z' } })).toEqual([['run_1']])
+    expect(await press({ sandbox: { state: 'releasing', step: 'Saving work' } })).toEqual([['run_1']])
+    expect(await press({ conversation_error: 'the agent exited with code 0', sandbox: { state: 'none', released_at: '2026-08-14T10:30:00Z' } })).toEqual([['run_1']])
+    expect(await press({ paused: true, sandbox: { state: 'none', released_at: '2026-08-14T10:30:00Z' } })).toEqual([])
   })
 
   it('keeps a refused Resume of an ended session above its terminal until Dismiss', async () => {

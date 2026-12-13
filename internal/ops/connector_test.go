@@ -248,7 +248,7 @@ func TestStopAndPauseSayWhatTheyDo(t *testing.T) {
 	}
 	says := map[string][]string{
 		"aether_stop_session":   {"Without outcome it is killed and ends abandoned, never a way to park one", "its sandbox removed", "aether_resume_session reopens it in a new one"},
-		"aether_pause_session":  {"keeps its memory", "does not stop the server closing", "aether_resume_session"},
+		"aether_pause_session":  {"keeps its memory", "A pause is not use", "stays open and paused until aether_resume_session"},
 		"aether_resume_session": {"a paused, ended or no-sandbox session going again", "a Standard session's stopped agent started on its recorded conversation"},
 	}
 	for _, tool := range res.Tools {

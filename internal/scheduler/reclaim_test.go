@@ -1,14 +1,19 @@
 package scheduler
 
 import (
+	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 func setFreeBytes(e *testEnv, free *atomic.Uint64) {
@@ -124,4 +129,112 @@ func TestReclaimDiskRemovesLegacyCachesOnlyUnderPressureWhileRunIsOpen(t *testin
 	setFreeBytes(e, &free)
 	e.sched.reclaimDisk(t.Context(), "")
 	requireCacheExists(t, legacy, false)
+}
+
+// asleepACP launches an Enhanced session and puts it to sleep once its
+// task's turn ended, then waits for the sleep to let go of the session's
+// lifecycle lock, under which disk reclaim skips it.
+func (e *testEnv) asleepACP(t *testing.T) domain.RunID {
+	t.Helper()
+	run := e.launchACP(t, "say pong").ID
+	waitItems(t, e.sched, run, "the task's turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, run)
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run]
+	e.sched.mu.Unlock()
+	entry.lifecycleMu.Lock()
+	entry.lifecycleMu.Unlock() //nolint:staticcheck // only waits for the holder
+	return run
+}
+
+func releasesDue(s *Scheduler) map[domain.RunID]bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	due := map[domain.RunID]bool{}
+	for id, e := range s.runs {
+		if e.releaseDue != "" {
+			due[id] = true
+		}
+	}
+	return due
+}
+
+// Below the reclaim line the host sweep drops saved memory first, longest
+// asleep first and whatever the agent, and stops once that is enough. Only a
+// filesystem still short after every saved memory went gets a sandbox
+// marked due for release.
+func TestTheHostSweepDropsSavedMemoryBeforeItMarksSandboxesDue(t *testing.T) {
+	t.Parallel()
+	e, _, sr := newSaveEnv(t, false)
+	older, newer := e.asleepACP(t), e.asleepACP(t)
+	olderCID, newerCID := e.cid(t, older), e.cid(t, newer)
+	e.sched.cfg.filesystemCapacity = func(string) (disk.Usage, error) {
+		free := uint64(80 << 30)
+		if sr.isSaved(olderCID) && sr.isSaved(newerCID) {
+			free = 512 << 20
+		}
+		return disk.Usage{TotalBytes: 100 << 30, FreeBytes: free}, nil
+	}
+	e.sched.reclaimDisk(t.Context(), "")
+	if sr.isSaved(olderCID) || !sr.isSaved(newerCID) || len(releasesDue(e.sched)) != 0 {
+		t.Fatalf("with one saved memory enough: older saved %t, newer saved %t, due %v; want only the older's memory dropped and nothing due",
+			sr.isSaved(olderCID), sr.isSaved(newerCID), releasesDue(e.sched))
+	}
+
+	var free atomic.Uint64
+	free.Store(512 << 20)
+	setFreeBytes(e, &free)
+	e.sched.reclaimDisk(t.Context(), "")
+	if due := releasesDue(e.sched); sr.isSaved(newerCID) || !maps.Equal(due, map[domain.RunID]bool{older: true}) {
+		t.Fatalf("with every saved memory not enough: newer saved %t, due %v; want its memory dropped, then the session asleep longest due",
+			sr.isSaved(newerCID), due)
+	}
+}
+
+// The host sweep marks one sandbox at a time: the largest sleeping one,
+// before one asleep longer and whatever its clock, past a larger one whose
+// saved memory holds a turn.
+func TestTheHostSweepMarksTheLargestIdleSandboxFirst(t *testing.T) {
+	t.Parallel()
+	var rt *savedDiskRuntime
+	e, _, _ := newSaveEnv(t, false, func(cfg *Config) {
+		sr := cfg.Runtime.(*saveRuntime)
+		rt = &savedDiskRuntime{saveRuntime: sr, disks: &diskRuntime{acpRuntime: sr.acpRuntime, use: map[runtime.ID]int64{}, held: map[runtime.ID]bool{}}}
+		cfg.Runtime = rt
+	})
+	small, large, working := e.asleepACP(t), e.asleepACP(t), e.asleepACP(t)
+	rt.disks.mu.Lock()
+	rt.disks.use[e.cid(t, small)], rt.disks.use[e.cid(t, large)], rt.disks.use[e.cid(t, working)] = 1<<30, 4<<30, 8<<30
+	rt.disks.mu.Unlock()
+	e.sched.mu.Lock()
+	e.sched.runs[working].memorySaved = 1 << 20
+	e.sched.mu.Unlock()
+	var free atomic.Uint64
+	free.Store(512 << 20)
+	setFreeBytes(e, &free)
+	e.sched.reclaimDisk(t.Context(), "")
+	if due := releasesDue(e.sched); !maps.Equal(due, map[domain.RunID]bool{large: true}) {
+		t.Fatalf("sandboxes due %v, want only the largest one nothing holds, %s", due, large)
+	}
+}
+
+// A launch refused for disk does not wait for the release its reclaim
+// marked due: it is refused at once and says what cleanup does, and the
+// release runs off the request, from the supervisor's pass.
+func TestAdmissionDoesNotWaitForARelease(t *testing.T) {
+	t.Parallel()
+	e, _, _ := newSaveEnv(t, false)
+	run := e.asleepACP(t)
+	var free atomic.Uint64
+	free.Store(512 << 20)
+	setFreeBytes(e, &free)
+	_, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "a new session", "fake", domain.LaunchACP)
+	if !errors.Is(err, ErrDiskFull) || !strings.Contains(err.Error(), "disk cleanup is saving the work of a sleeping session and removing its sandbox") {
+		t.Fatalf("a launch below the reclaim line = %v, want %v saying a sandbox is being released", err, ErrDiskFull)
+	}
+	if state := e.sched.Sandbox(run); !releasesDue(e.sched)[run] || state.State != protocol.SandboxAsleep {
+		t.Fatalf("after the refusal the sleeping session is due %t with its sandbox %+v; want it due and its sandbox still asleep", releasesDue(e.sched)[run], state)
+	}
+	e.sched.releaseIdle(t.Context())
+	waitFor(t, "the marked sandbox released", func() bool { return e.sched.Sandbox(run).State == protocol.SandboxNone })
 }

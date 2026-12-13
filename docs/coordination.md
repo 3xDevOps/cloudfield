@@ -635,9 +635,11 @@ acknowledged, and `oldest_unacked_at` is when the oldest of it was sent.
 sessions <session-id>` shows both on its `mail` line.
 
 Mail stays as history until its session is explicitly deleted, including through
-workspace deletion. When a session's sandbox is released, mail it never
-acknowledged is retired: it stops counting toward the 100-message inbox cap
-and is never delivered, but still lists, without `acked_at`.
+workspace deletion. When a session ends, mail it never acknowledged is
+retired: it stops counting toward the 100-message inbox cap and is never
+delivered, but still lists, without `acked_at`. An open session whose
+sandbox is released after 48 hours without use keeps its mail, and new mail
+starts a sandbox as below ([Idle release](failure-handling.md#idle-release)).
 
 ## Follow changes from a cursor
 
@@ -1945,17 +1947,13 @@ otherwise (failed, killed, interrupted or deleted), working subsessions are
 stopped and queued ones cancelled, and so is a subsession that already reported
 its result. Under a parent that completed but is not yet accepted, such a
 subsession stays under the parent and closes with it. A subsession that
-shows its reported success and sees no activity for 24 hours is closed as
-its owner's **Close** would close it, with its work committed and published
-and its sandbox removed; one that still runs or waits for
-something is not ([What stays after a session
-ends](failure-handling.md#what-stays-after-a-session-ends)). Its parent is
-not mailed, as it has the result: `subsession list` still shows it
-`finished` with its report and branch, now with its `ended_at`,
-`subsession fetch` still copies its branch, and a message to it is refused
-with `-32004` and what to do ([Wire v3](#wire-v3)). A subsession a person
-resumes while its parent is open reports to it again, and its parent hears of
-its next end too; one whose parent has ended is resumed only with its parent
+reported its result stays open until its parent or a person ends it. After
+48 hours without use its sandbox is released like any session's
+([Idle release](failure-handling.md#idle-release)), and its parent's mail
+starts a new one as any mail does
+([Delivery, acknowledgement, and retries](#delivery-acknowledgement-and-retries)).
+A subsession a person resumes while its parent is open reports to it again,
+and its parent hears of its next end too; one whose parent has ended is resumed only with its parent
 or on its own, which detaches it for good
 ([Resuming an ended session](failure-handling.md#resuming-an-ended-session)). A subsession's result is for its parent
 alone, never shown to a person as needing review

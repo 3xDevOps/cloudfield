@@ -126,6 +126,9 @@ func (s *Scheduler) Sandbox(run domain.RunID) SandboxState {
 	case entry.end != nil:
 		end := entry.end
 		state.State, state.Step, state.Error = protocol.SandboxEnding, end.Step, ""
+		if end.Kind == endKindReleasing {
+			state.State = protocol.SandboxReleasing
+		}
 		if entry.endDone != nil {
 			break
 		}
@@ -179,6 +182,14 @@ func (s *Scheduler) sandboxGone(entry *supervised, why error) {
 		s.mu.Unlock()
 		return
 	}
+	s.sandboxGoneLocked(entry, why)
+	s.mu.Unlock()
+	s.publishSleep(entry)
+}
+
+// sandboxGoneLocked is sandboxGone for a caller that holds s.mu, found entry
+// current, and publishes the sandbox state once it lets go of s.mu.
+func (s *Scheduler) sandboxGoneLocked(entry *supervised, why error) {
 	entry.gone, entry.containerID = true, ""
 	entry.starting = nil
 	if entry.userReservation != nil {
@@ -207,8 +218,6 @@ func (s *Scheduler) sandboxGone(entry *supervised, why error) {
 	if err := s.writeSidecar(entry.sidecar()); err != nil {
 		slog.Warn("scheduler: persist the session with no sandbox", "run", entry.runID, "error", err)
 	}
-	s.mu.Unlock()
-	s.publishSleep(entry)
 }
 
 // stopStart ends a build of entry's sandbox under way, for a kill, close or
@@ -264,7 +273,7 @@ func (s *Scheduler) buildLocked(ctx context.Context, entry *supervised) error {
 	var refused error
 	switch {
 	case entry.endingLocked():
-		refused = errEnding
+		refused = entry.endingErrLocked()
 	case entry.status.Terminal() || entry.finalizing || entry.killRequested || entry.ending > 0:
 		refused = fmt.Errorf("%w: the session is ending", ErrNoLiveEnvironment)
 	case entry.personPaused && ctx.Value(resuming{}) == nil:
@@ -399,6 +408,8 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	}
 	s.mu.Lock()
 	entry.releasedAt = time.Time{}
+	// A member merge since the last sandbox moved the session's home.
+	entry.memberID = run.HomeMember()
 	s.mu.Unlock()
 	ws, err := s.cfg.Store.GetWorkspace(ctx, run.WorkspaceID)
 	if err != nil {
@@ -561,11 +572,18 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 // unsent: the session stays open, and its next start delivers them, or its
 // end reports them.
 func (s *Scheduler) stopKeepingHeld(ctx context.Context, driver AgentDriver, run domain.RunID) {
+	s.keepingHeld(run, func() { _ = driver.Stop(ctx, run) })
+}
+
+// keepingHeld runs stop, which stops the agent of run's session and reports
+// the messages held for it unsent, keeping those messages held for the
+// session's next agent.
+func (s *Scheduler) keepingHeld(run domain.RunID, stop func()) {
 	s.parkedMu.Lock()
 	held := s.parked[run]
 	delete(s.parked, run)
 	s.parkedMu.Unlock()
-	_ = driver.Stop(ctx, run)
+	stop()
 	if held == nil {
 		return
 	}

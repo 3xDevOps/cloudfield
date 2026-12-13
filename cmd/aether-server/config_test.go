@@ -86,6 +86,27 @@ func TestConfigSetValidatesKeyAgainstServeFlags(t *testing.T) {
 	}
 }
 
+// An idle open session's sandbox goes after 48 hours unless the operator
+// sets run-release-after, where 0 keeps every sandbox.
+func TestRunReleaseAfterIsTwoDaysUntilSet(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "server.conf")
+	var out bytes.Buffer
+	if err := configSet(&out, path, "run-release-after", "0"); err != nil {
+		t.Fatal(err)
+	}
+	if want := "run-release-after = 0 (was unset, meaning 48h0m0s)"; !strings.Contains(out.String(), want) {
+		t.Errorf("config set printed %q, want %q", out.String(), want)
+	}
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	o := serveFlags(fs)
+	if err := fs.Parse(nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := applyConfigFile(fs, path, false); err != nil || *o.runReleaseAfter != 0 {
+		t.Fatalf("serve read run-release-after %v, %v; want the config's 0", *o.runReleaseAfter, err)
+	}
+}
+
 // --config may follow the key and value, and a value such as -1 is never
 // read as a flag.
 func TestConfigSetTakesConfigAfterTheKey(t *testing.T) {

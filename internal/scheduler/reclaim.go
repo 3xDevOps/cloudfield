@@ -1,11 +1,13 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
 	"maps"
 	"math"
+	"slices"
 	"sort"
 	"time"
 
@@ -34,12 +36,16 @@ type reclaimRun struct {
 // reclaimPass is what the ladder below the floor reads as a pass starts:
 // every session, the running environment terminals and the member whose
 // terminal the pass keeps. Two passes that read the same have the same
-// things to free. at is when a pass that left the filesystem short ended.
+// things to free. at is when a pass that left the filesystem short ended,
+// releasing marks one that ended by marking a sandbox due for release, and
+// lossless one that stopped where a lossless pass does.
 type reclaimPass struct {
 	runs      map[domain.RunID]reclaimRun
 	terminals map[domain.MemberID]runtime.ID
 	keep      domain.MemberID
 	at        time.Time
+	releasing bool
+	lossless  bool
 }
 
 // reclaimDisk waits for any running pass, then runs one unless a pass
@@ -48,7 +54,7 @@ type reclaimPass struct {
 func (s *Scheduler) reclaimDisk(ctx context.Context, keep domain.MemberID) {
 	s.reclaimMu.Lock()
 	defer s.reclaimMu.Unlock()
-	s.reclaimDiskLocked(ctx, keep)
+	s.reclaimDiskLocked(ctx, keep, false)
 }
 
 // reclaimDiskLocked starts once a measured filesystem is reclaimStartUsed
@@ -57,14 +63,22 @@ func (s *Scheduler) reclaimDisk(ctx context.Context, keep domain.MemberID) {
 // then the checkout disks kept for the next launch, until every filesystem
 // is down to reclaimTargetUsed. Below the reclaim line it then frees what
 // open sessions and members would lose, and every cache, and stops as soon
-// as the filesystem is back at that line. The tight sweep only removes: it
-// saves, boots and captures nothing, so freeing space there needs none. The
-// caller holds reclaimMu.
+// as the filesystem is back at that line. Still short, it marks one
+// sleeping sandbox due for release, which saves its session's work and
+// removes it off the pass. The tight sweep only removes: it saves, boots
+// and captures nothing, so freeing space there needs none. The caller holds
+// reclaimMu.
 //
 // A pass that reached the end of that ladder with the filesystem still short
 // is spent: a request that reads what it read returns at once, so refused
-// launches and wakes share one pass instead of each running their own.
-func (s *Scheduler) reclaimDiskLocked(ctx context.Context, keep domain.MemberID) {
+// launches and wakes share one pass instead of each running their own, and
+// sandboxes are released one at a time.
+//
+// A lossless pass, the disk guard's, stops before the first step a session
+// or member loses by: it frees spares, what the tight sweep frees, the kept
+// checkout disks and the ends that can run. Its spent pass spends only
+// lossless ones.
+func (s *Scheduler) reclaimDiskLocked(ctx context.Context, keep domain.MemberID, lossless bool) {
 	if s.cfg.MinFreeBytes < 0 || ctx.Err() != nil {
 		return
 	}
@@ -115,7 +129,7 @@ func (s *Scheduler) reclaimDiskLocked(ctx context.Context, keep domain.MemberID)
 	// The spent pass found what this one would unless it had a terminal to
 	// keep that this one may remove, or a cache, a scratch directory or a
 	// failed cleanup has had time to come due.
-	if spent := s.reclaimSpent; s.cfg.Now().Sub(spent.at) < reclaimSweepEvery && (spent.keep == "" || spent.keep == keep) &&
+	if spent := s.reclaimSpent; (lossless || !spent.lossless) && s.cfg.Now().Sub(spent.at) < reclaimSweepEvery && (spent.keep == "" || spent.keep == keep) &&
 		maps.Equal(spent.runs, pass.runs) && maps.Equal(spent.terminals, pass.terminals) {
 		return
 	}
@@ -135,6 +149,11 @@ func (s *Scheduler) reclaimDiskLocked(ctx context.Context, keep domain.MemberID)
 		s.drainOne(ctx)
 		return
 	}
+	if lossless {
+		pass.at, pass.lossless = s.cfg.Now(), true
+		s.reclaimSpent = pass
+		return
+	}
 	if s.reclaimSessions(ctx, keep, floor) {
 		return
 	}
@@ -146,10 +165,12 @@ func (s *Scheduler) reclaimDiskLocked(ctx context.Context, keep domain.MemberID)
 		return
 	}
 	s.sweepScratch(ctx)
-	if !floor("scratch") {
-		pass.at = s.cfg.Now()
-		s.reclaimSpent = pass
+	if floor("scratch") {
+		return
 	}
+	pass.releasing = s.reclaimRelease(ctx, level)
+	pass.at = s.cfg.Now()
+	s.reclaimSpent = pass
 }
 
 // reclaimState is what a disk refusal says disk reclaim is doing about it.
@@ -158,7 +179,10 @@ func (s *Scheduler) reclaimState() string {
 		return "disk cleanup is running now"
 	}
 	defer s.reclaimMu.Unlock()
-	if at := s.reclaimSpent.at; !at.IsZero() && s.cfg.Now().Sub(at) < reclaimSweepEvery {
+	if at := s.reclaimSpent.at; !at.IsZero() && !s.reclaimSpent.lossless && s.cfg.Now().Sub(at) < reclaimSweepEvery {
+		if s.reclaimSpent.releasing {
+			return "disk cleanup is saving the work of a sleeping session and removing its sandbox"
+		}
 		return fmt.Sprintf("disk cleanup found nothing more to free at %s, and runs again when a session closes, sleeps, wakes or is deleted, or %s after that",
 			at.UTC().Format(time.RFC3339), reclaimSweepEvery)
 	}
@@ -213,6 +237,51 @@ func (s *Scheduler) reclaimSessions(ctx context.Context, keep domain.MemberID, r
 				return true
 			}
 		}
+	}
+	return false
+}
+
+// reclaimRelease marks the largest sleeping sandbox on a short filesystem
+// that releaseHold lets go due for release, and reports whether it marked
+// one. Sandboxes the runtime does not measure go longest asleep first. None
+// is marked while the disk guard holds a session that filled the disk: the
+// guard alone pauses with no person, and its hold, not another session's
+// sandbox, answers that session's writes.
+func (s *Scheduler) reclaimRelease(ctx context.Context, level diskLevel) bool {
+	var size map[runtime.ID]int64
+	if vms, ok := s.cfg.Runtime.(runtime.DiskUseRuntime); ok {
+		var err error
+		if size, err = vms.DiskUse(ctx); err != nil {
+			slog.Warn("scheduler: disk reclaim: measure the sleeping sandboxes", "error", err)
+		}
+	}
+	type asleep struct {
+		entry *supervised
+		cid   runtime.ID
+		since time.Time
+	}
+	var sandboxes []asleep
+	s.mu.Lock()
+	for _, e := range s.runs {
+		if e.paused && !e.personPaused && e.asleepSince.IsZero() && !e.finalizing && !e.status.Terminal() {
+			s.mu.Unlock()
+			return false
+		}
+		if e.containerID != "" && e.asleep() {
+			sandboxes = append(sandboxes, asleep{e, e.containerID, e.asleepSince})
+		}
+	}
+	s.mu.Unlock()
+	slices.SortFunc(sandboxes, func(a, b asleep) int {
+		return cmp.Or(cmp.Compare(size[b.cid], size[a.cid]), a.since.Compare(b.since))
+	})
+	for _, a := range sandboxes {
+		_, vm := s.saver(a.cid)
+		if vm && !level.vms || !vm && !level.containers || s.releaseHold(a.entry) != "" {
+			continue
+		}
+		s.markReleaseDue(a.entry, "disk space was low")
+		return true
 	}
 	return false
 }
@@ -312,11 +381,10 @@ func (s *Scheduler) savedLocked(entry *supervised) bool {
 }
 
 // dropSavedState stops entry's saved VM, which deletes its memory and keeps
-// its disks, if it is still asleep and can start again from its disk, and
-// returns the timeline note that says so. A session that cannot, such as a
-// Standard one, keeps its state: without it the session could never wake.
-// A run being woken is left, and so is one whose lifecycle lock is held: a
-// wake holds it while its capacity reservation waits for this reclaim.
+// its disks, if it is still asleep, and returns the timeline note that says
+// so. A run being woken is left, and so is one whose lifecycle lock is
+// held: a wake holds it while its capacity reservation waits for this
+// reclaim.
 func (s *Scheduler) dropSavedState(ctx context.Context, entry *supervised) (string, error) {
 	if !entry.lifecycleMu.TryLock() {
 		return "", nil
@@ -329,9 +397,6 @@ func (s *Scheduler) dropSavedState(ctx context.Context, entry *supervised) (stri
 	if !asleep {
 		return "", nil
 	}
-	if refusal, err := s.coldStartRefusal(ctx, entry); refusal != "" || err != nil {
-		return "", nil
-	}
 	if err := s.stopSandbox(ctx, entry, cid); err != nil {
 		return "", err
 	}
@@ -339,5 +404,5 @@ func (s *Scheduler) dropSavedState(ctx context.Context, entry *supervised) (stri
 		return "", err
 	}
 	s.publishSleep(entry)
-	return "Deleted this sleeping session's saved memory because disk space was low; it starts again from its disk when it next wakes, and restores its conversation", nil
+	return "Deleted this sleeping session's saved memory because disk space was low: the processes it ran have stopped, and it starts again from its disk when it next wakes", nil
 }

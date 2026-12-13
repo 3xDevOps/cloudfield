@@ -104,7 +104,9 @@ func TestIntegrationAFirstStartDrainsOldKeptSandboxes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = raw.Exec(`DELETE FROM schema_migrations WHERE version >= 163; ALTER TABLE workspaces DROP COLUMN branch_prefix`); err != nil {
+	// Migrations run from the highest version applied, so v163 runs again
+	// only with every later one undone.
+	if _, err = raw.Exec(`ALTER TABLE runs DROP COLUMN last_used_at; ALTER TABLE workspaces DROP COLUMN branch_prefix; DELETE FROM schema_migrations WHERE version >= 163`); err != nil {
 		t.Fatal(err)
 	}
 	if err = raw.Close(); err != nil {

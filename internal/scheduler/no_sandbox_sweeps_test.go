@@ -135,6 +135,8 @@ func factsOf(t *testing.T, e *testEnv, run domain.RunID) sandboxFacts {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// When the session was last used is no fact of its sandbox.
+	row.LastUsedAt = nil
 	return sandboxFacts{record: string(record), row: *row, sandbox: e.sched.Sandbox(run), busy: e.sched.Busy(t.Context())}
 }
 
@@ -149,6 +151,7 @@ func sweeps(e *testEnv, run domain.RunID) map[string]func(context.Context) {
 		"refreshActivities":         s.refreshActivities,
 		"finishOverdueReports":      func(context.Context) { s.finishOverdueReports() },
 		"sweepRetained":             s.sweepRetained,
+		"flushLastUsed":             s.flushLastUsed,
 		"drainEvidencePublications": s.drainEvidencePublications,
 		"tickUpdates":               s.tickUpdates,
 		"checkOOMKills":             s.checkOOMKills,
@@ -159,14 +162,14 @@ func sweeps(e *testEnv, run domain.RunID) map[string]func(context.Context) {
 			free.Store(1 << 30)
 			setFreeBytes(e, &free)
 			s.reclaimMu.Lock()
-			s.reclaimDiskLocked(ctx, "")
+			s.reclaimDiskLocked(ctx, "", false)
 			s.reclaimMu.Unlock()
 			s.cfg.filesystemCapacity = capacity
 		},
 		"retryKept":               func(ctx context.Context) { s.sweepKept(e.t, ctx) },
 		"drainOne":                s.drainOne,
 		"cleanupTerminalSidecars": s.cleanupTerminalSidecars,
-		"closeIdleRuns":           func(ctx context.Context) { s.closeIdleRuns(ctx, time.Now().UTC()) },
+		"releaseIdle":             s.releaseIdle,
 		"sweepScratch":            s.sweepScratch,
 		"sweepBrowsers":           s.sweepBrowsers,
 		"sweepCaches":             func(ctx context.Context) { s.sweepCaches(ctx, false) },
@@ -193,14 +196,16 @@ func sweeps(e *testEnv, run domain.RunID) map[string]func(context.Context) {
 	}
 }
 
-// ageRecord makes run's session quiet for two days, which is due every
-// sweep that judges a sandbox by its quiet time.
+// ageRecord makes run's session quiet and unused for two days, as its row
+// records, which is due every sweep that judges a sandbox by its quiet time
+// or its last use.
 func ageRecord(e *testEnv, run domain.RunID) {
 	old := time.Now().UTC().Add(-48 * time.Hour)
 	e.sched.mu.Lock()
 	entry := e.sched.runs[run]
-	entry.startedAt, entry.quietFrom = old, old
+	entry.startedAt, entry.quietFrom, entry.lastUsed = old, old, old
 	e.sched.mu.Unlock()
+	e.sched.flushLastUsed(e.t.Context())
 }
 
 // noSandboxEnv leaves a session open with no sandbox after a start that
@@ -213,6 +218,7 @@ func noSandboxEnv(t *testing.T) (*testEnv, *watchedRuntime, *domain.Run) {
 		cfg.Runtime = rt
 		cfg.Control = control.New(control.Config{})
 		cfg.RunSleepAfter, cfg.VMSleepAfter, cfg.VMUnloadAfter = time.Minute, time.Minute, time.Minute
+		cfg.RunReleaseAfter = time.Hour
 	})
 	run, _ := e.launchFake(t, "open with no sandbox")
 	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
@@ -331,6 +337,33 @@ func TestEverySweepLeavesARecordWithNoSandboxAlone(t *testing.T) {
 	release()
 	if err := <-resumed; err != nil {
 		t.Fatalf("Resume: %v", err)
+	}
+	waitAwake(t, e.sched, run.ID)
+
+	// The same sweeps while a release saves the session's work.
+	releasing, releaseCommits := e.holdCommits()
+	ageRecord(e, run.ID)
+	e.releasePasses(t, run.ID)
+	<-releasing
+	ageRecord(e, run.ID)
+	released := e.entryOf(run.ID).containerID
+	rt.taken()
+	if state := e.sched.Sandbox(run.ID); state.State != protocol.SandboxReleasing {
+		t.Fatalf("sandbox during the release = %+v; want it releasing", state)
+	}
+	for name, sweep := range sweeps(e, run.ID) {
+		t.Run("releasing/"+name, func(t *testing.T) {
+			before := factsOf(t, e, run.ID)
+			sweep(ctx)
+			check(t, "releasing", before, released)
+		})
+	}
+	releaseCommits()
+	waitFor(t, "the release to leave the session with no sandbox", func() bool {
+		return e.sched.Sandbox(run.ID).State == protocol.SandboxNone
+	})
+	if err := e.sched.Resume(ctx, run.ID, e.member.ID); err != nil {
+		t.Fatalf("Resume after the release: %v", err)
 	}
 	waitAwake(t, e.sched, run.ID)
 

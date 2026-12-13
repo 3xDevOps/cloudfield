@@ -1137,3 +1137,43 @@ func TestRunSSHSFTP(t *testing.T) {
 		t.Fatalf("downloaded file = %q %v", got, rerr)
 	}
 }
+
+// A release freezes the sandbox, then removes it: the check that ends a
+// connection whose run has no live container leaves it open meanwhile, and
+// once the removal ends the session's process, the session says why.
+func TestAReleaseClosesOpenConnectionsWithAMessage(t *testing.T) {
+	e := newTestEnv(t, func(c *Config) { c.revalidateInterval = 10 * time.Millisecond })
+	svc := installRunSSHTestService(t, e)
+	client := mustDialRunSSH(t, e, e.signer)
+	sess, err := client.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sess.Close() }()
+	var stderr lockedBuffer
+	sess.Stderr = &stderr
+	if err = sess.Start("sleep 60"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the command to start", func() bool { return len(svc.starts()) == 1 })
+	done := make(chan error, 1)
+	go func() { done <- sess.Wait() }()
+
+	e.runs.noSandbox(e.run.ID, scheduler.SandboxState{State: protocol.SandboxReleasing})
+	svc.refuse(fmt.Errorf("%w: the sandbox is stopping, gone or paused", scheduler.ErrNoLiveEnvironment))
+	select {
+	case err = <-done:
+		t.Fatalf("the session ended while its sandbox was still being released: %v, stderr %q", err, stderr.String())
+	case <-time.After(300 * time.Millisecond):
+	}
+	svc.mu.Lock()
+	for _, exec := range svc.execs {
+		exec.kill()
+	}
+	svc.mu.Unlock()
+	<-done
+	want := fmt.Sprintf("cloudfield: the sandbox of session %s was released, which closed this connection; cloudfield resume %[1]s starts a new one\n", e.run.ID)
+	if got := stderr.String(); got != want {
+		t.Fatalf("stderr = %q, want %q", got, want)
+	}
+}

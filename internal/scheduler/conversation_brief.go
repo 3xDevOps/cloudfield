@@ -109,7 +109,8 @@ func oneLine(branch string) string {
 
 // newSandboxLine tells the agent of run, and whoever reads its transcript,
 // that the session runs in a sandbox built for it anew: where each checkout
-// stands, as reopened made it, what a sandbox never carries over, and,
+// stands, as reopened made it, what a sandbox never carries over, the
+// request the last release withdrew, which only this line says, and,
 // restored, that the conversation the session recorded came back.
 func (s *Scheduler) newSandboxLine(run *domain.Run, reopened gitengine.Reopened, restored bool) string {
 	var b strings.Builder
@@ -133,6 +134,9 @@ func (s *Scheduler) newSandboxLine(run *domain.Run, reopened gitengine.Reopened,
 		case gitengine.ReopenAtForkPoint:
 			fmt.Fprintf(&b, " %s is a new checkout of %s. The branch was gone with every commit the session published, so it was made again at its fork point %s: none of the earlier work was found.", where, branch, at)
 		}
+	}
+	if withdrawn := s.takeWithdrawn(run.ID); withdrawn != "" {
+		fmt.Fprintf(&b, " The request %q was withdrawn unanswered when the earlier sandbox was released.", withdrawn)
 	}
 	if restored {
 		b.WriteString(" The conversation was restored.")

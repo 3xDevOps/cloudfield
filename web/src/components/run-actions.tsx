@@ -14,7 +14,7 @@ import { stillWaiting } from '@/store/optimistic'
 import type { RunRecord } from '@/store/runs'
 
 const replaced = new Set(['inject'])
-const closing = new Set(['close', 'kill', 'delete'])
+const closing = new Set(['release', 'close', 'kill', 'delete'])
 // A row lists its closing verbs first, so the way to put a session away without deleting it sits beside Delete.
 const rowClosing = new Set([...closing, 'archive', 'restore'])
 
@@ -111,7 +111,7 @@ export function RunActions({ run, views = [], extra = [], compact = false, at, o
   const item = (command: Command) => (
     <MenuItem
       key={command.id}
-      tone={command.confirm ? 'danger' : undefined}
+      tone={command.confirm && command.id !== 'release' ? 'danger' : undefined}
       disabled={running !== null || command.disabled}
       onSelect={() => {
         if (inFlight.current || command.disabled) return

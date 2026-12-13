@@ -50,6 +50,7 @@ describe('the Sandbox row', () => {
   it('names a sandbox its end is removing, open, asleep or ended, and an ended one as removed whatever its reason says', () => {
     expect(container(toRecord(run({ status: 'needs-attention', asleep_since: '2026-08-14T10:00:00Z', sandbox: { state: 'ending', step: 'Saving work' } })))).toBe('Closing')
     expect(container(toRecord(run({ status: 'completed', sandbox: { state: 'ending', step: 'Removing the sandbox' } })))).toBe('Closing')
+    expect(container(toRecord(run({ status: 'needs-attention', asleep_since: '2026-08-14T10:00:00Z', sandbox: { state: 'releasing', step: 'Saving work' } })))).toBe('Freeing')
     expect(container(toRecord(run({ status: 'abandoned', reason: 'closed; retained container', asleep_saved: true })))).toBe('Removed')
   })
 })

@@ -503,14 +503,15 @@ export interface Run {
 
 /**
  * A session's sandbox. `none`: nothing of it is left, and a use of an open session or Resume of an ended one starts
- * another. `ending`: the session's end is saving its work, then removing the sandbox. `step` is set while `starting` or
- * `ending`. `error` is why the last start failed; nothing starts another without a person while it is set. While
- * `ending`, `error` and `retry_at` are the last error of an end that waits after a failed boot or removal, and when it
- * tries again. `ended_before` is the status run.resume reopened the session from, kept until a start succeeds: Close
- * then writes it back.
+ * another. `ending`: the session's end is saving its work, then removing the sandbox. `releasing`: the same steps for an
+ * open session that stays open; a use meanwhile starts a new sandbox once it is done. `step` is set while `starting`,
+ * `ending` or `releasing`. `error` is why the last start failed; nothing starts another without a person while it is
+ * set. While `ending` or `releasing`, `error` and `retry_at` are the last error of one that waits after a failed boot or
+ * removal, and when it tries again. `ended_before` is the status run.resume reopened the session from, kept until a
+ * start succeeds: Close then writes it back.
  */
 export interface RunSandbox {
-  state: 'awake' | 'asleep' | 'none' | 'starting' | 'ending'
+  state: 'awake' | 'asleep' | 'none' | 'starting' | 'ending' | 'releasing'
   step?: string
   error?: string
   retry_at?: string
@@ -3464,3 +3465,6 @@ export const resumeBackgroundFeature = 'resume-background'
 
 /** The `server.info` feature of a server that serves run.discard and marks a refusal whose checkout it keeps with `kept`. */
 export const discardFeature = 'discard'
+
+/** The `server.info` feature of a server whose run.release frees an open session's sandbox; an older one refuses an open session. */
+export const releaseFeature = 'release'

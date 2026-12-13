@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -41,6 +42,7 @@ func (s *Server) handleDirectTCPIP(ctx context.Context, member domain.MemberID, 
 		addr           string
 		terminalTarget bool
 		runID          domain.RunID
+		use            *usage
 	)
 	switch {
 	case payload.DestHost == "terminal":
@@ -65,12 +67,13 @@ func (s *Server) handleDirectTCPIP(ctx context.Context, member domain.MemberID, 
 			rejectDirectTCPIP(nc, ssh.Prohibited, reason)
 			return
 		}
-		release, err := s.cfg.Runs.HoldRunAwake(ctx, runID)
+		release, err := s.cfg.Runs.HoldRunConnection(ctx, runID)
 		if err != nil {
 			rejectDirectTCPIP(nc, ssh.ConnectionFailed, rpcError(err).Message)
 			return
 		}
 		defer release()
+		use = s.usage(runID)
 		addr, err = s.cfg.Runs.ContainerAddr(ctx, runID)
 		if err != nil || addr == "" {
 			rejectDirectTCPIP(nc, ssh.Prohibited, "session has no live sandbox")
@@ -118,7 +121,7 @@ func (s *Server) handleDirectTCPIP(ctx context.Context, member domain.MemberID, 
 	s.spawn(func() {
 		s.revokeDirectTCPIPOnPolicyChange(channelCtx, cancelChannel, member, runID, terminalTarget)
 	})
-	proxyDirectTCPIP(channelCtx, tcp, ch)
+	proxyDirectTCPIP(channelCtx, tcp, ch, use)
 	_ = tcp.Close()
 	_ = ch.Close()
 }
@@ -159,7 +162,43 @@ type halfCloser interface {
 	CloseWrite() error
 }
 
-func proxyDirectTCPIP(ctx context.Context, tcp halfCloser, ch ssh.Channel) {
+// usage tells the scheduler a person used a run when bytes cross one of its
+// connections, at most once a minute: a connection that carries nothing is
+// no use. A nil usage tells nothing.
+type usage struct {
+	note func()
+	at   atomic.Int64
+}
+
+func (s *Server) usage(run domain.RunID) *usage {
+	return &usage{note: func() { s.cfg.Runs.NoteUse(run) }}
+}
+
+func (u *usage) carried() {
+	if u == nil {
+		return
+	}
+	now := time.Now().UnixNano()
+	if last := u.at.Load(); now-last >= int64(time.Minute) && u.at.CompareAndSwap(last, now) {
+		u.note()
+	}
+}
+
+// meteredReader reports each read that carried bytes to use.
+type meteredReader struct {
+	io.Reader
+	use *usage
+}
+
+func (r meteredReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if n > 0 {
+		r.use.carried()
+	}
+	return n, err
+}
+
+func proxyDirectTCPIP(ctx context.Context, tcp halfCloser, ch ssh.Channel, use *usage) {
 	var closeOnce sync.Once
 	closeBoth := func() {
 		closeOnce.Do(func() {
@@ -180,7 +219,7 @@ func proxyDirectTCPIP(ctx context.Context, tcp halfCloser, ch ssh.Channel) {
 
 	copyDone := make(chan error, 2)
 	go func() {
-		_, err := io.Copy(tcp, ch)
+		_, err := io.Copy(tcp, meteredReader{ch, use})
 		if err == nil {
 			err = tcp.CloseWrite()
 		}
@@ -190,7 +229,7 @@ func proxyDirectTCPIP(ctx context.Context, tcp halfCloser, ch ssh.Channel) {
 		copyDone <- err
 	}()
 	go func() {
-		_, err := io.Copy(ch, tcp)
+		_, err := io.Copy(ch, meteredReader{tcp, use})
 		if err == nil {
 			err = ch.CloseWrite()
 		}

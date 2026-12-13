@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -23,6 +24,8 @@ type forwardTestPayload struct {
 	OrigPort uint32
 }
 
+// The forward keeps the session's sandbox from sleeping but not from being
+// released: only the bytes it carries are use, at most once a minute.
 func TestDirectTCPIPOwnerEchoAndHalfClose(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
@@ -76,6 +79,15 @@ func TestDirectTCPIPOwnerEchoAndHalfClose(t *testing.T) {
 		}
 	}()
 	defer func() { _ = ch.Close() }()
+	e.runs.mu.Lock()
+	connected, held := slices.Clone(e.runs.connected), slices.Clone(e.runs.held)
+	e.runs.mu.Unlock()
+	if !slices.Equal(connected, []domain.RunID{e.run.ID}) || len(held) != 0 {
+		t.Fatalf("connections held %v, operations held %v; want the forward held as a connection", connected, held)
+	}
+	if uses := e.runs.uses(); len(uses) != 0 {
+		t.Fatalf("uses of a silent forward = %v, want none", uses)
+	}
 
 	if _, err := ch.Write([]byte("hello")); err != nil {
 		t.Fatalf("write: %v", err)
@@ -92,6 +104,9 @@ func TestDirectTCPIPOwnerEchoAndHalfClose(t *testing.T) {
 	readForwardEOF(t, ch)
 	if err := <-serverDone; err != nil {
 		t.Fatalf("echo server: %v", err)
+	}
+	if uses := e.runs.uses(); !slices.Equal(uses, []domain.RunID{e.run.ID}) {
+		t.Fatalf("uses after two exchanges within a minute = %v, want one", uses)
 	}
 }
 func TestDirectTCPIPFullDisconnectReleasesBackend(t *testing.T) {

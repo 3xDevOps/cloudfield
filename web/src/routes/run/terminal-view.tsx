@@ -5,6 +5,7 @@ import { TerminalPane, TerminalSpinner } from '@/components/terminal-pane'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
 import { useIsMobile } from '@/lib/breakpoints'
+import { allowed } from '@/lib/permissions'
 import { phoneScreen, useMediaQuery } from '@/lib/hooks'
 import { message } from '@/lib/format'
 import { endedStatuses, type AgentTerminal } from '@/routes/run/agent-terminal'
@@ -14,10 +15,12 @@ import { usePresenceSummary } from '@/routes/run/multiplayer-controls'
 import { ShellTerminal } from '@/routes/run/shell-terminal'
 import { SleepCallout } from '@/routes/run/sleep-callout'
 import { limitReason, StopShellDialog, terminalPanelID, TerminalTabs, type RunShells } from '@/routes/run/shells'
+import { useWakeOnTyping } from '@/routes/run/typing'
 import { TerminalHistory } from '@/routes/terminal/history'
 import { ControlButton } from '@/routes/terminal/control-button'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
+import { useSelf } from '@/store/hooks'
 import { shellEnded } from '@/store/terminal'
 import type { DevTerminal } from '@/lib/development-types'
 import type { RunRecord } from '@/store/runs'
@@ -35,7 +38,9 @@ function Presence({ run, agent, watching }: { run: RunRecord; agent: AgentTermin
       ? 'Sandbox removed · read-only'
       : run.sandbox?.state === 'starting'
         ? 'Sandbox starting'
-        : run.sandbox?.state === 'none' && 'No sandbox'
+        : run.sandbox?.state === 'releasing'
+          ? 'Freeing the sandbox'
+          : run.sandbox?.state === 'none' && 'No sandbox'
   const showConnection = !agent.starting && !sandbox && state.connection !== 'live'
   // Without a sandbox there is no terminal to control.
   const steerable = agent.steerable && !sandbox
@@ -47,7 +52,7 @@ function Presence({ run, agent, watching }: { run: RunRecord; agent: AgentTermin
       className={cn('flex min-w-0 items-center gap-2', watching ? 'h-10 shrink-0 border-t border-seam bg-chrome px-4 coarse:h-11' : 'control-matrix-clear')}
     >
       {watching && <Eye aria-hidden className="size-4 shrink-0 text-muted" />}
-      {sandbox && <span className="shrink-0 text-ui-sm text-muted">{sandbox}</span>}
+      {sandbox && <span className="min-w-0 truncate pr-1 text-ui-sm text-muted">{sandbox}</span>}
       {showConnection && <span className="shrink-0 text-ui-sm text-state-needs-you">{connectionLabel[state.connection]}</span>}
       {steerable && (
         <span className={cn('min-w-0 truncate text-ui-sm text-muted tabular-nums', watching && 'flex-1')} title={title}>
@@ -162,6 +167,9 @@ export function TerminalView({ run, agent, shells, onCaptures }: {
   if (state.connection === 'live') mirror.current = !agent.localControl
   const watching = !useMediaQuery(phoneScreen) && mirror.current
   const resumeError = useDraftError(run.id)
+  const self = useSelf(run.workspace_id)
+  const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
+  const wakeOnKey = useWakeOnTyping(run, allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers }), true)
 
   return (
     <div className="tab-room-first relative flex h-full min-h-0 flex-col">
@@ -195,6 +203,11 @@ export function TerminalView({ run, agent, shells, onCaptures }: {
           aria-label={tabbed ? 'Agent' : undefined}
           inert={shellShown}
           className={cn('absolute inset-0 flex flex-col', shellShown && 'invisible')}
+          onKeyDownCapture={(event) => {
+            // The terminal of a session with no sandbox replays its last screen and takes no input; a key there starts one.
+            // Captured: xterm stops the keys it takes from going further.
+            if (event.target === controller.terminal?.textarea && !event.metaKey && !event.ctrlKey && (event.key.length === 1 || event.key === 'Enter')) wakeOnKey(event.key)
+          }}
         >
           <div className="min-h-0 flex-1">
           <TerminalPane

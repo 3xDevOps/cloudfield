@@ -100,6 +100,7 @@ func (s *Scheduler) SwitchMode(ctx context.Context, run domain.RunID, actor doma
 	var refusal error
 	if entry != nil {
 		refusal = entry.noSandboxRefusal()
+		noteUseLocked(entry, time.Now().UTC())
 	}
 	s.mu.Unlock()
 	if entry == nil {

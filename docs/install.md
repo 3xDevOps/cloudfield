@@ -953,6 +953,7 @@ after the key and value of `config set`.
 | `min-free-disk` | `0` (5% of the filesystem, 5 to 20 GiB) | Free-space reserve the server's own writes leave free and below which a VM session's home takes no new space. With `session-runtime vm`, new sessions are refused that far plus the save band above it, and the writes the server can skip need 4 GiB more ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)). Negative turns every one of these checks off. |
 | `run-sleep-after` | `30m`; `5m` for session VMs | How long an idle Enhanced Claude Code session keeps its container running before Cloudfield stops it until its next use, and how long an idle session VM runs before it falls asleep ([Idle sleep](failure-handling.md#idle-sleep)). A value you set applies to both. `0` keeps every session awake. |
 | `vm-unload-after` | `1h` | How long a sleeping session VM stays paused in memory, where it wakes in milliseconds, before Cloudfield saves it to disk; sooner when the host is short of memory ([Sessions in VMs](failure-handling.md#sessions-in-vms)). `0` saves it as it falls asleep. |
+| `run-release-after` | `48h` | How long an open session goes unused before Cloudfield commits its work to its branch and removes its sandbox, with the files git ignores and its processes. The session stays open, and its next message, mail or **Resume** starts a new sandbox ([Idle release](failure-handling.md#idle-release)). `0` releases nothing on the clock; low disk still releases sleeping sandboxes. |
 | `browser-image` | `ghcr.io/3xdevops/cloudfield-browser:<release>` when the release's `aether-release.json` lists it, else `ghcr.io/3xdevops/aether-browser:<release>` ([the standard image](environments.md#the-standard-image) says how the server decides) | The image a session's **Browser** tab starts from. Set it and updates stop moving it. `CLOUDFIELD_BROWSER_IMAGE` in the env file sets it when neither `server.conf` nor the command line does; `AETHER_BROWSER_IMAGE` still works. |
 | `conflict-coordination` | on | Let overlapping sessions message each other ([coordination.md](coordination.md)). |
 | `git-view` | on | Run every git over a session checkout, its history or their scratch folders in a view of that checkout alone ([security.md](security.md#the-agent-container)). The server does not start when git cannot start in a view; the error names the step or file. A server that does not run as root, or runs in a container whose profile forbids mounts, needs it off; then staging git is no longer limited to the checkout's own objects, every start logs `staging git is not confined` and `cfd-server status` says so. The server writes the key only when you run `config set git-view` or name it to `install`. A build older than this option refuses to start while the file holds it (`serversetup: unknown option "git-view"`); before installing one by hand, remove the line: `sudo sed -i '/^git-view = /d' "$(cfd-server config path)"`. |
@@ -1270,8 +1271,7 @@ one saved: v54.1 exits on a VM saved by v55.0 with
 `Error deserialising: trailing characters`. After a rollback across such a
 change, each VM that the newer Cloud Hypervisor ran since the update fails
 its next restore from disk, and its session
-either starts again from its disk without its processes or stays asleep
-until the newer release is back
+starts again from its disk without its processes
 ([failure-handling.md](failure-handling.md#sessions-in-vms)). Before it starts any VM, a server started by its systemd unit also
 runs the `/dev/kvm` check and then puts
 its release's Cloud Hypervisor and kernel in place, downloading the kernel only
@@ -1621,7 +1621,9 @@ time the new server takes to reconnect its sessions. During it:
   tries again. A member's new request for the same release starts with no
   pause. The boot of a stopped VM to save an ending session's work is a
   start too. At a poll where a scheduled update applies, the server starts
-  no further end of a kept sandbox; those go on after the restart.
+  no further end of a kept sandbox and no
+  [release of an idle session's sandbox](failure-handling.md#idle-release);
+  those go on after the restart.
   From that look until the new server is up, nothing is admitted: a
   launch, wake or reopen that arrives is refused with `scheduler: the
   server is restarting for an update, so nothing starts until it is back;
@@ -1954,8 +1956,6 @@ its work, and is kept otherwise
   need and copy them out, and each closed Isolated session whose
   conversation you still need: an open session keeps its sandbox and its
   checkout.
-- **Idle sessions.** A session closed after 7 days without activity loses
-  its sandbox, and so its ignored files, at that close, not 30 days later.
 - **Retired options.** `checkout-ttl` and `run-container-ttl` are gone.
   The server ignores either one, in the config file or as a flag on its
   command line, such as the unit's `ExecStart`, starts normally and logs
@@ -1963,6 +1963,46 @@ its work, and is kept otherwise
   option no longer exists and is ignored` for the flag. Remove it at your
   convenience: `sudo cloudfield-server config edit` for the file, `sudo
   systemctl edit --full cloudfield-server` for the unit.
+- **No way back.** An older release does not open the migrated database
+  (`--allow-downgrade` never crosses a schema), and a sandbox this release
+  removed is gone.
+
+### Upgrading to sandboxes released after 48 hours without use
+
+From this release an open session that nobody uses for `run-release-after`
+(48 hours) gives up its sandbox and stays open: its work is committed to
+its branch, the sandbox is removed, and its next message, mail or **Resume**
+starts a new one ([Idle release](failure-handling.md#idle-release)).
+
+- **The first start.** The migration adds when each session was last used,
+  empty on every row; nothing on disk changes. Recovery then fills it once
+  for each open session: a sleeping one from when it fell asleep, one with
+  no sandbox from when it lost it, and every other one, awake, paused or
+  waiting on a person, from this start. That includes Standard sessions in
+  containers, which never sleep. No release runs before the server is
+  ready.
+- **The first day.** Once ready, the server releases at most one session per
+  poll, the one unused longest first. So only sessions asleep for more than
+  48 hours go on the first day, one at a time, each sleeping VM booted once
+  without its agent to commit its work; an awake session gets its 48 hours
+  from the first start. A session released while a question waits on a
+  person keeps the question's text as its reason `needs input: <text>`.
+- **Files git ignores**, such as `.env`, `node_modules` or build output, go
+  with each release, as do installed packages, `/tmp` and running
+  processes. Before updating, wake each session asleep for more than two
+  days whose ignored files you still need and copy them out.
+- **No more idle close.** Earlier releases closed a session after 7 days
+  without activity, and a subsession 24 hours after it reported success.
+  Neither is closed now: both stay open, and their sandboxes are released.
+- **Saved memory when disk is low.** Disk cleanup now also deletes the
+  saved memory of sleeping Standard sessions and of Enhanced agents that do
+  not restore a conversation, which it used to keep; their next wake
+  starts from disk ([Recover from disk
+  pressure](failure-handling.md#recover-from-disk-pressure)).
+- **Member merges.** A merge is no longer refused for an open session with
+  no sandbox ([Link or merge sign-ins](teams.md#link-or-merge-sign-ins)).
+- **Coming back costs a start.** Each return to a session unused for 48
+  hours builds a new sandbox, setup script included.
 - **No way back.** An older release does not open the migrated database
   (`--allow-downgrade` never crosses a schema), and a sandbox this release
   removed is gone.

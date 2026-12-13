@@ -2,6 +2,7 @@ package sshd
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -385,9 +386,13 @@ type fakeRuns struct {
 	// conversation, as Sleep reports them.
 	conversationErrs map[domain.RunID]string
 	// woken are the runs WakeRun was asked to wake.
-	woken        []domain.RunID
-	opened       map[domain.RunID]map[domain.RunInputRequest]time.Time
-	held         []domain.RunID
+	woken  []domain.RunID
+	opened map[domain.RunID]map[domain.RunInputRequest]time.Time
+	held   []domain.RunID
+	// connected are the runs HoldRunConnection held; used are those
+	// NoteUse was told a person used.
+	connected    []domain.RunID
+	used         []domain.RunID
 	loginProblem string
 	err          error
 	addr         string
@@ -873,7 +878,16 @@ func (f *fakeRuns) Pause(_ context.Context, run domain.RunID, actor domain.Membe
 func (f *fakeRuns) Resume(_ context.Context, run domain.RunID, actor domain.MemberID) error {
 	err := f.record(fmt.Sprintf("resume:%s:%s", run, actor))
 	f.build()
-	return err
+	return cmp.Or(err, f.releasing(run))
+}
+
+// releasing is what the scheduler answers a person's start of run while its
+// sandbox is being released, once it recorded that a new one starts after.
+func (f *fakeRuns) releasing(run domain.RunID) error {
+	if f.Sandbox(run).State == protocol.SandboxReleasing {
+		return fmt.Errorf("%w: the session's sandbox is being released", scheduler.ErrInvalidTransition)
+	}
+	return nil
 }
 
 // build waits as a call that builds a sandbox does, while building is set.
@@ -940,7 +954,7 @@ func (f *fakeRuns) WakeRun(_ context.Context, run domain.RunID, _ domain.MemberI
 	f.woken = append(f.woken, run)
 	f.mu.Unlock()
 	f.build()
-	return nil
+	return f.releasing(run)
 }
 func (f *fakeRuns) SettleSleep(context.Context, domain.RunID) error { return nil }
 
@@ -949,6 +963,25 @@ func (f *fakeRuns) HoldRunAwake(_ context.Context, run domain.RunID) (func(), er
 	defer f.mu.Unlock()
 	f.held = append(f.held, run)
 	return func() {}, nil
+}
+
+func (f *fakeRuns) HoldRunConnection(_ context.Context, run domain.RunID) (func(), error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.connected = append(f.connected, run)
+	return func() {}, nil
+}
+
+func (f *fakeRuns) NoteUse(run domain.RunID) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.used = append(f.used, run)
+}
+
+func (f *fakeRuns) uses() []domain.RunID {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.used)
 }
 
 func (f *fakeRuns) NoteTyping(domain.RunID) {}

@@ -23,6 +23,7 @@ import {
   Pause,
   Play,
   Rocket,
+  ServerOff,
   Shield,
   ShieldOff,
   Sparkles,
@@ -42,7 +43,7 @@ import { allowed } from '@/lib/permissions'
 import { canResumeOpen } from '@/lib/resume'
 import { exporting, exportSession } from '@/lib/session-export'
 import { shellQuote } from '@/lib/shell'
-import { discardFeature, resumeBackgroundFeature, sandboxFeature, type CloseOutcome, type LinkStatus, type Member, type PullResult, type Run, type Workspace } from '@/lib/types'
+import { discardFeature, releaseFeature, resumeBackgroundFeature, sandboxFeature, type CloseOutcome, type LinkStatus, type Member, type PullResult, type Run, type Workspace } from '@/lib/types'
 import { dismissOnIdentityChange } from '@/components/failure'
 import { closeBusyText, closeChangedText, closeState, closeWarned, readCloseCheck } from '@/lib/close-check'
 import { archiveState } from '@/lib/idle-archive'
@@ -437,6 +438,25 @@ export function runCommands(ctx: RunCommandContext): Command[] {
         perform: (d) => d.api.runReview(id, 'later'),
       })
     }
+  }
+
+  // A Background session's sandbox is never released.
+  if (!finished && run.mode !== 'headless' && mayKill && cap.hasMethod('run.release') && serves(releaseFeature) && (run.sandbox?.state === 'awake' || run.sandbox?.state === 'asleep')) {
+    list.push({
+      id: 'release',
+      label: 'Free sandbox…',
+      Icon: ServerOff,
+      value: 'release remove idle disk',
+      done: 'Freeing the sandbox',
+      failed: 'Free sandbox',
+      confirm: {
+        title: 'Free this session\'s sandbox?',
+        body: `Cloudfield commits this session's work to ${run.branch}, then removes its sandbox. Lost: running processes, installed packages and files git ignores. ` +
+          'The session stays open; a message or Resume starts a new sandbox on that branch.',
+        action: 'Free sandbox',
+      },
+      perform: (d) => d.api.runRelease(id),
+    })
   }
 
   // Close works from any state that holds a record: a live run is stopped first.

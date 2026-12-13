@@ -424,7 +424,7 @@ func (s *Server) changeFiles(ctx context.Context, member domain.MemberID, method
 		return checkError(method, err)
 	}
 	// A checkout in a VM is written by the VM, which a sleeping session
-	// has to run again for it.
+	// has to run again for it; the end of that hold is the change's use.
 	if vm, ok := files.(interface{ IsVMCheckout(domain.RunID) bool }); ok && runID != "" && s.cfg.Runs != nil && vm.IsVMCheckout(checkout) {
 		if perr = s.needSandbox(domain.RunID(runID), member, method); perr != nil {
 			return perr
@@ -434,6 +434,8 @@ func (s *Server) changeFiles(ctx context.Context, member domain.MemberID, method
 			return rpcError(holdErr)
 		}
 		defer release()
+	} else if runID != "" && s.cfg.Runs != nil {
+		defer s.cfg.Runs.NoteUse(domain.RunID(runID))
 	}
 	return change(c)
 }

@@ -184,7 +184,9 @@ type Config struct {
 	// with no tool running. RunSleepAfter stops an idle Enhanced session's
 	// container after that long, and VMSleepAfter puts an idle session VM
 	// to sleep (zero never does), paused in memory for VMUnloadAfter before
-	// it is saved to disk (zero saves it at once).
+	// it is saved to disk (zero saves it at once). RunReleaseAfter releases
+	// the sandbox of an open session unused that long and keeps the session
+	// open (zero never does).
 	// MinFreeDiskBytes overrides the automatic data/runtime filesystem
 	// reserve. Negative disables disk admission, not host memory checks.
 	StallThreshold   time.Duration
@@ -194,6 +196,7 @@ type Config struct {
 	RunSleepAfter    time.Duration
 	VMSleepAfter     time.Duration
 	VMUnloadAfter    time.Duration
+	RunReleaseAfter  time.Duration
 	MinFreeDiskBytes int64
 	// Run budgets apply to runs and member environments. Zero selects
 	// automatic up-to-8 CPUs, 8 GiB memory, and 4096 processes.
@@ -550,6 +553,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		RunSleepAfter:        cfg.RunSleepAfter,
 		VMSleepAfter:         cfg.VMSleepAfter,
 		VMUnloadAfter:        cfg.VMUnloadAfter,
+		RunReleaseAfter:      cfg.RunReleaseAfter,
 		MinFreeBytes:         cfg.MinFreeDiskBytes,
 		Ledger:               ledger,
 		RunCPULimit:          cfg.RunCPULimit,

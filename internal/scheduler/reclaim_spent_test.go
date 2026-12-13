@@ -23,10 +23,10 @@ func (r *ladderRuntime) DropKeptCheckoutDisks() error {
 	return nil
 }
 
-// Below the reserve with nothing left to free, as when every sleeping
-// session's agent cannot start again from its disk, each refused wake used
-// to run the whole ladder. One pass answers them all, until what the ladder
-// reads of the sessions changes or its period has passed.
+// Below the reserve with nothing left to free, as when the memory guard
+// saved every sleeping session while its agent worked, each refused wake
+// used to run the whole ladder. One pass answers them all, until what the
+// ladder reads of the sessions changes or its period has passed.
 func TestRefusedWakesBelowTheReserveShareOneReclaimPass(t *testing.T) {
 	t.Parallel()
 	var lr *ladderRuntime
@@ -51,6 +51,9 @@ func TestRefusedWakesBelowTheReserveShareOneReclaimPass(t *testing.T) {
 		run := e.launchACP(t, "say pong").ID
 		waitItems(t, e.sched, run, "the task's turn", turnEnded("end_turn", 1))
 		e.sleepRun(t, run)
+		e.sched.mu.Lock()
+		e.sched.runs[run].memorySaved = 1 << 20
+		e.sched.mu.Unlock()
 		asleep = append(asleep, run)
 	}
 	var free atomic.Uint64

@@ -178,7 +178,7 @@ func TestTheNewSandboxLineSaysWhereEachCheckoutStands(t *testing.T) {
 		{"at the fork point", gitengine.Reopened{{Key: "run-1", How: gitengine.ReopenAtForkPoint, At: tip}}, false,
 			[]string{"made again at its fork point aaaaaaaaaaaa: none of the earlier work was found"}, "moved"},
 	} {
-		line := (*Scheduler)(nil).newSandboxLine(run, tc.reopened, tc.restored)
+		line := (&Scheduler{}).newSandboxLine(run, tc.reopened, tc.restored)
 		for _, want := range append(tc.want, "new sandbox", "running processes") {
 			if !strings.Contains(line, want) {
 				t.Errorf("%s: the line lacks %q:\n%s", tc.name, want, line)

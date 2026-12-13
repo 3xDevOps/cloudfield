@@ -555,3 +555,40 @@ describe('the sandbox line of a session whose end is removing its sandbox', () =
     }
   })
 })
+
+describe('the sandbox line of an open session whose sandbox is being released', () => {
+  beforeEach(() => {
+    useStore.setState({ info: { member: { id: 'mem_admin', role: 'admin' }, features: ['sandbox'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } } as never)
+  })
+
+  it('says the sandbox is being freed, at which step and where the work goes, and beside a message box offers no Resume of its own', () => {
+    for (const [fields, said] of [
+      [{ sandbox: { state: 'releasing', step: 'Saving work' } }, 'Freeing the sandbox: saving work to aether/run-1-checkout.'],
+      [{ mode: 'tui', acp: false, asleep_since: since, sandbox: { state: 'releasing', step: 'Removing the sandbox' } }, 'Freeing the sandbox: work saved to aether/run-1-checkout, removing the sandbox.'],
+    ] as const) {
+      const view = render(<SleepCallout run={record(fields)} />)
+      expect(view.container.textContent).toBe(said)
+      expect(screen.getByRole('status', { name: 'Freeing the sandbox' })).toBeDefined()
+      expect(screen.queryByRole('button')).toBeNull()
+      view.unmount()
+    }
+  })
+
+  it('offers Resume on the line where no message box is on screen', () => {
+    const resume = vi.spyOn(api, 'runResume').mockReturnValue(new Promise(() => {}))
+    render(<SleepCallout run={record({ mode: 'tui', acp: false, sandbox: { state: 'releasing', step: 'Saving work' } })} noComposer />)
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
+    expect(resume).toHaveBeenCalledWith('run_1')
+  })
+
+  it('shows the error and the next try of a release that waits after a failed step, with no spinner', () => {
+    vi.useFakeTimers({ now: Date.parse('2026-08-14T10:00:00Z') })
+    try {
+      const view = render(<SleepCallout run={record({ sandbox: { state: 'releasing', step: 'Removing the sandbox', error: 'device busy', retry_at: '2026-08-14T09:59:00Z' } })} />)
+      expect(view.container.textContent).toBe('Freeing the sandbox: work saved to aether/run-1-checkout, removing the sandbox. The last try did not work: device busy. Next try soon.')
+      expect(screen.queryByRole('status')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

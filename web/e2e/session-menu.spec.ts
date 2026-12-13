@@ -1,8 +1,9 @@
 // A right-click on Chat opens the session's More menu at the cursor, and
 // Leave a comment, from there or from More, puts the cursor in the note field.
 // A right-click on the session's sidebar row opens its menu there, closing
-// verbs first: Kill saves the work to the branch and ends the session, Resume
-// starts it again in a new sandbox, and Delete removes it.
+// verbs first, from Free sandbox to Delete: Kill saves the work to the branch
+// and ends the session, Resume starts it again in a new sandbox, and Delete
+// removes it.
 
 import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
@@ -64,7 +65,8 @@ test('right-click on Chat opens the session menu at the cursor, and the sidebar 
   const row = page.locator('#sidebar-runs [data-run-row]').filter({ hasText: task })
   await row.click({ button: 'right' })
   const rowMenu = page.getByRole('menu', { name: 'Session actions' })
-  await expect(rowMenu.getByRole('menuitem').first()).toHaveText('Close session…')
+  await expect(rowMenu.getByRole('menuitem').first()).toHaveText('Free sandbox…')
+  await expect(rowMenu.getByRole('menuitem').nth(1)).toHaveText('Close session…')
   await page.screenshot({ path: info.outputPath('sidebar-menu.png') })
   await rowMenu.getByRole('menuitem', { name: 'Kill session' }).click()
   const kill = page.getByRole('alertdialog', { name: 'Kill this session?' })

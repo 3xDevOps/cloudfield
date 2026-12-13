@@ -70,6 +70,16 @@ func (s *Scheduler) guardVMDisks(ctx context.Context) {
 		return
 	}
 	lines := s.cfg.Ledger.Lines(disk.DataFilesystem, data.TotalBytes)
+	// Disk reclaim frees what nobody loses before a guest's writes reach
+	// the growth line, where the session filling the disk is paused.
+	if data.FreeBytes < lines.Reclaim && s.reclaimMu.TryLock() {
+		s.reclaimDiskLocked(ctx, "", true)
+		s.reclaimMu.Unlock()
+		if data, err = s.dataFilesystem(); err != nil {
+			slog.Warn("scheduler: disk guard: measure the data filesystem", "error", err)
+			return
+		}
+	}
 	recovered := s.cfg.MinFreeBytes < 0 || data.FreeBytes >= lines.Reclaim || lines.Reclaim >= data.TotalBytes
 	if recovered {
 		s.releaseHeldVMs(ctx)

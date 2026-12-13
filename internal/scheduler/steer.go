@@ -62,6 +62,8 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 	}
 	defer s.stopStart(entry)()
 	s.mu.Lock()
+	// A kill during a release is written onto it by startEnd.
+	releasing := entry.releasingLocked()
 	switch {
 	case s.runs[run] != entry:
 		s.mu.Unlock()
@@ -73,10 +75,10 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 		}
 		defer entry.lifecycleMu.Unlock()
 		return s.retryDestroyPendingLocked(ctx, entry)
-	case entry.end != nil:
+	case entry.end != nil && !releasing:
 		s.mu.Unlock()
 		return s.dismissFinished(ctx, run, actor)
-	case entry.finalizing || entry.status == domain.RunProvisioning:
+	case !releasing && (entry.finalizing || entry.status == domain.RunProvisioning):
 		s.mu.Unlock()
 		again, err := s.stopOwned(ctx, entry, actor, by, allowed)
 		if again {
@@ -704,13 +706,16 @@ func (s *Scheduler) Pause(ctx context.Context, run domain.RunID, actor domain.Me
 		return fmt.Errorf("%w: session has no live sandbox", ErrInvalidTransition)
 	}
 	s.mu.Lock()
-	starting, ending := entry.starting != nil, entry.endingLocked()
-	s.mu.Unlock()
+	var refused error
 	switch {
-	case ending:
-		return errEnding
-	case starting:
-		return errStarting
+	case entry.endingLocked():
+		refused = entry.endingErrLocked()
+	case entry.starting != nil:
+		refused = errStarting
+	}
+	s.mu.Unlock()
+	if refused != nil {
+		return refused
 	}
 	if err := entry.lockLifecycle(ctx); err != nil {
 		return err
@@ -798,15 +803,17 @@ func (s *Scheduler) Resume(ctx context.Context, run domain.RunID, actor domain.M
 	began := time.Now()
 	s.mu.Lock()
 	entry := s.runs[run]
+	if entry != nil {
+		noteUseLocked(entry, began.UTC())
+	}
 	waited := entry != nil && entry.shellLocked()
 	gone := entry != nil && entry.gone && !entry.status.Terminal()
-	ending := entry != nil && entry.endingLocked()
 	s.mu.Unlock()
-	switch {
-	case entry == nil:
+	if entry == nil {
 		return fmt.Errorf("%w: session has no live sandbox", ErrInvalidTransition)
-	case ending:
-		return errEnding
+	}
+	if err := s.startDuringEnd(run, true); err != nil {
+		return err
 	}
 	if gone {
 		// The boot of the new sandbox starts the agent or a shell.
@@ -962,7 +969,13 @@ func (s *Scheduler) Paused(run domain.RunID) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry := s.runs[run]
-	return entry != nil && (entry.pausedAwake() || entry.gone && entry.personPaused)
+	if entry == nil {
+		return false
+	}
+	if entry.gone || entry.releasingLocked() {
+		return entry.personPaused
+	}
+	return entry.pausedAwake()
 }
 
 // pausedAwake reports a frozen sandbox; the caller holds s.mu.
@@ -991,6 +1004,10 @@ var ErrMoving = errors.New("scheduler: the session is moving")
 func (s *Scheduler) Inject(ctx context.Context, run domain.RunID, actor domain.MemberID, prompt domain.AgentPrompt, steer bool, delivered func(error)) (string, error) {
 	s.mu.Lock()
 	entry := s.runs[run]
+	// A message sent again after a restart was a use when it was first sent.
+	if entry != nil && !collab.Redelivered(ctx) {
+		noteUseLocked(entry, time.Now().UTC())
+	}
 	if entry != nil && entry.switching != "" {
 		s.mu.Unlock()
 		return "", fmt.Errorf("%w: %w; send the message when it finishes", ptyhost.ErrNoSession, ErrSwitching)
@@ -1004,8 +1021,15 @@ func (s *Scheduler) Inject(ctx context.Context, run domain.RunID, actor domain.M
 	live := entry != nil && (entry.status == domain.RunRunning || entry.status == domain.RunNeedsAttention)
 	// A shell takes no message, and none wakes the sandbox it runs in. A
 	// session with no sandbox keeps one for the agent its next sandbox
-	// starts; the sender's call starts that sandbox, not the message.
-	if live && (entry.gone || entry.shellLocked()) {
+	// starts; the sender's call starts that sandbox, not the message. A
+	// release starts one once it is done.
+	if live && (entry.gone || entry.shellLocked() || entry.releasingLocked()) {
+		if entry.releasingLocked() {
+			if err := s.recordStartAfterLocked(entry, false); err != nil {
+				s.mu.Unlock()
+				return "", fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
+			}
+		}
 		s.mu.Unlock()
 		if held, err := s.holdPrompt(ctx, entry, actor, prompt, steer, delivered); held || err != nil {
 			return acphost.OutcomeQueued, err

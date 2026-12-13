@@ -26,8 +26,9 @@ type RunCloseCheckParams struct {
 // RunCloseCheck.MergedPullRequest reports that the run's work is merged, so
 // a close can record it as merged: its base branch on the server holds its
 // last commit's changes, or a merged pull request recorded for its own
-// repository merged after that commit. IdleSince is when its status, reason
-// or activity last changed.
+// repository merged after that commit. IdleSince is when a person last used
+// it, or, on a row from before that was recorded, when its status, reason or
+// activity last changed.
 type RunCloseCheck struct {
 	RunID             string         `json:"run_id"`
 	Warnings          []CloseWarning `json:"warnings"`

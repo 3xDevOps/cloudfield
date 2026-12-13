@@ -108,13 +108,18 @@ func TestResumeOfAnOpenSessionWithNoSandboxSaysItIsStarting(t *testing.T) {
 	starting := gone
 	starting.Sandbox = &protocol.RunSandbox{State: protocol.SandboxStarting}
 	// The read after the call can be ahead of the build's first step.
-	for _, after := range []protocol.Run{starting, gone} {
+	releasing := gone
+	releasing.Sandbox = &protocol.RunSandbox{State: protocol.SandboxReleasing, Step: protocol.SandboxStepSave}
+	for _, after := range []protocol.Run{starting, gone, releasing} {
 		c := fakeControlMethods(t, map[string]*fakeReply{
 			protocol.MethodRunResume: {result: struct{}{}},
 			protocol.MethodRunGet:    reads(gone, after),
 		})
 		var out bytes.Buffer
 		want := "session r1 needs-attention\nits sandbox is starting; a message sent now is delivered once it is up\n"
+		if after.Sandbox.State == protocol.SandboxReleasing {
+			want = "session r1 needs-attention\nits sandbox is being released, and a new one starts once that is done; a message sent now is delivered once it is up\n"
+		}
 		if err := resumeRun(c, &out, protocol.RunResumeParams{RunID: "r1"}); err != nil || out.String() != want {
 			t.Fatalf("resume read %s and printed %q (%v), want %q", after.Sandbox.State, out.String(), err, want)
 		}

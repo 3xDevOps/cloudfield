@@ -332,6 +332,7 @@ func (s *Server) dispatch(ctx context.Context, member domain.MemberID, method st
 	ctx = context.WithValue(ctx, auditNoteKey{}, note)
 	result, rpcErr := handler(s, ctx, member, params)
 	if rpcErr != nil {
+		rpcErr = s.freeableHolding(ctx, member, rpcErr)
 		s.auditCall(ctx, member, method, params, nil, rpcErr, note.changed)
 		return nil, rpcErr
 	}

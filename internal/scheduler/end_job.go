@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -21,7 +22,12 @@ import (
 const endKindEnding = "ending"
 
 // endIntent is an end under way, recorded before the agent stops so the end
-// finishes whatever its caller does, and after a restart. Step is the
+// finishes whatever its caller does, and after a restart. Kind is
+// endKindEnding, or endKindReleasing for a release, which writes no status
+// and leaves the session open: its Actor is the person who asked for it,
+// Reason why the host sweep marked it due, and StartAfter is set once a
+// person asked for a new sandbox while it ran, and LastUsed is the
+// session's last use when it began, which its note names. Step is the
 // protocol.SandboxStep it has reached, and Published the commit its publish
 // made. Prefix starts its commit message. Accept is Mark complete's
 // acceptance, written with the status. BootTries counts the boots for its
@@ -45,6 +51,8 @@ type endIntent struct {
 	RemoveError string           `json:"remove_error,omitempty"`
 	RetryAt     time.Time        `json:"retry_at,omitzero"`
 	Left        bool             `json:"left,omitempty"`
+	StartAfter  bool             `json:"start_after,omitempty"`
+	LastUsed    time.Time        `json:"last_used,omitzero"`
 }
 
 // errEnding answers a call that would start, wake or change a sandbox, or
@@ -82,15 +90,20 @@ func commitPrefix(outcome domain.RunStatus) string {
 
 // startEnd records intent on entry's record, durably, unless check, asked
 // under Scheduler.mu, refuses, and starts the job. A session already ending
-// is answered errEnding.
+// is answered errEnding. An end asked for during a release is written onto
+// the release, whose job ends the session from the step it reached; one
+// asked for once the release removed the sandbox, while its job finishes,
+// is started by that job as it stops.
 func (s *Scheduler) startEnd(entry *supervised, intent endIntent, check func() error) (<-chan struct{}, error) {
 	intent.Kind, intent.Step = endKindEnding, protocol.SandboxStepSave
 	s.mu.Lock()
+	recorded := entry.end
+	releasing := recorded != nil && recorded.Kind == endKindReleasing
 	switch {
 	case s.runs[entry.runID] != entry:
 		s.mu.Unlock()
 		return nil, errRecordGone
-	case entry.end != nil || entry.finalizing:
+	case !releasing && (recorded != nil || entry.finalizing):
 		s.mu.Unlock()
 		return nil, errEnding
 	case s.superCtx.Err() != nil:
@@ -103,15 +116,27 @@ func (s *Scheduler) startEnd(entry *supervised, intent endIntent, check func() e
 			return nil, err
 		}
 	}
+	if releasing {
+		next := *recorded
+		next.Kind, next.Outcome, next.Reason, next.Actor, next.Cause = endKindEnding, intent.Outcome, intent.Reason, intent.Actor, intent.Cause
+		next.Note, next.Accept, next.Prefix, next.StartAfter = intent.Note, intent.Accept, intent.Prefix, false
+		intent = next
+	}
 	entry.end, entry.finalizing = &intent, true
 	err := s.writeSidecar(entry.sidecar())
 	if err == nil {
 		err = fsyncDir(s.cfg.StateDir)
 	}
 	if err != nil {
-		entry.end, entry.finalizing = nil, false
+		entry.end, entry.finalizing = recorded, releasing
 		s.mu.Unlock()
 		return nil, fmt.Errorf("scheduler: record the end of session %s: %w", entry.runID, err)
+	}
+	if releasing || entry.endDone != nil {
+		done := s.goEndLocked(entry)
+		s.mu.Unlock()
+		s.publishSleep(entry)
+		return done, nil
 	}
 	done := s.claimEndLocked(entry)
 	s.wg.Add(1)
@@ -192,6 +217,17 @@ func (s *Scheduler) updateEnd(entry *supervised, change func(*endIntent)) {
 // removal it cannot confirm leaves the record ending, for the job to run
 // again; every step is safe to repeat.
 func (s *Scheduler) endJob(entry *supervised, done chan struct{}) {
+	entry.lifecycleMu.Lock()
+	s.runJob(entry, done)
+}
+
+// runJob is endJob for a caller that holds entry's lifecycle lock, which
+// runJob lets go of. A release keeps the messages held for the session and
+// its record, which says the session has no sandbox, unless an end was
+// written onto it; an end recorded once it left the session with no
+// sandbox runs as the job stops.
+func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
+	var released, startAfter bool
 	defer func() {
 		s.mu.Lock()
 		entry.endDone = nil
@@ -202,8 +238,13 @@ func (s *Scheduler) endJob(entry *supervised, done chan struct{}) {
 			s.publishSleep(entry)
 		}
 		close(done)
+		switch {
+		case released && waits:
+			s.runEnd(entry)
+		case startAfter:
+			s.startAfterRelease(entry)
+		}
 	}()
-	entry.lifecycleMu.Lock()
 	defer entry.lifecycleMu.Unlock()
 	ctx := runtime.ForCapture(context.WithoutCancel(s.superCtx))
 	ctx, release, ok := s.holdForEnd(ctx, entry.runID)
@@ -217,9 +258,10 @@ func (s *Scheduler) endJob(entry *supervised, done chan struct{}) {
 		return
 	}
 	intent := *entry.end
+	releasing := intent.Kind == endKindReleasing
 	cid, asleep := entry.containerID, !entry.asleepSince.IsZero()
 	frozen := entry.paused || entry.exitObserved
-	spare, gone := entry.spare != nil, entry.gone
+	spare, gone, conns, enhanced := entry.spare != nil, entry.gone, entry.conns, entry.acp
 	s.mu.Unlock()
 	if cid == "" && !gone {
 		// A record from before its sandbox's ID was known names it by key.
@@ -239,7 +281,14 @@ func (s *Scheduler) endJob(entry *supervised, done chan struct{}) {
 		}
 	}
 
+	var withdrew string
+	if releasing {
+		withdrew = s.withdrawRequests(ctx, entry)
+	}
 	s.stopForEnd(ctx, entry, cid, asleep || frozen, spare)
+	if withdrew != "" && enhanced {
+		s.acp.switchNotice(entry.runID, "info", "Request withdrawn", fmt.Sprintf(withdrawnNoticeNote, withdrew))
+	}
 	freeVM, saved := func() {}, true
 	defer func() { freeVM() }()
 	if intent.Step == protocol.SandboxStepSave {
@@ -252,7 +301,10 @@ func (s *Scheduler) endJob(entry *supervised, done chan struct{}) {
 	if !s.writeEnd(ctx, entry) {
 		return
 	}
-	evidenceKey := s.captureEndEvidence(ctx, entry, saved)
+	evidenceKey := s.endEvidenceKey(entry)
+	if !s.releasing(entry) {
+		s.captureEndEvidence(ctx, entry, evidenceKey, saved)
+	}
 	if !s.removeSandbox(ctx, entry, cid) {
 		return
 	}
@@ -267,6 +319,16 @@ func (s *Scheduler) endJob(entry *supervised, done chan struct{}) {
 				said = leftSavedNote
 			}
 			s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, leftNote+fmt.Sprintf(said, r.Branch))
+		}
+		if releasing {
+			if released, startAfter = s.releaseDone(ctx, entry, r, !removed || !saved, conns); released {
+				return
+			}
+			// The end written onto the release after its status step.
+			if !s.writeEnd(ctx, entry) {
+				return
+			}
+			s.acp.ended(entry.runID)
 		}
 	}
 	s.dropRecord(ctx, entry)
@@ -290,7 +352,9 @@ func (s *Scheduler) holdForEnd(ctx context.Context, run domain.RunID) (context.C
 // stopForEnd stops what runs in entry's sandbox and freezes the sandbox
 // unless it stands still already, so nothing changes its files while the
 // end saves them. A spare's sandbox ends first, without a word from its
-// guest, whose vCPUs are stopped while it waits: nothing of it is kept.
+// guest, whose vCPUs are stopped while it waits: nothing of it is kept. A
+// release keeps the messages held for the session, and a terminal
+// session's record that its agent is not running.
 func (s *Scheduler) stopForEnd(ctx context.Context, entry *supervised, cid runtime.ID, still, spare bool) {
 	run := entry.runID
 	if spare {
@@ -316,10 +380,17 @@ func (s *Scheduler) stopForEnd(ctx context.Context, entry *supervised, cid runti
 	}
 	stopCtx, cancel := context.WithTimeout(ctx, bound)
 	defer cancel()
-	if err := s.entryDriver(entry).Stop(stopCtx, run); err != nil {
-		slog.Warn("scheduler: stop the agent of an ending session", "run", run, "error", err)
+	stop := func() {
+		if err := s.entryDriver(entry).Stop(stopCtx, run); err != nil {
+			slog.Warn("scheduler: stop the agent of an ending session", "run", run, "error", err)
+		}
 	}
-	s.acp.ended(run)
+	if s.releasing(entry) {
+		s.keepingHeld(run, stop)
+	} else {
+		stop()
+		s.acp.ended(run)
+	}
 	s.cfg.PTY.StopSessionsWithPrefix(ctx, string(ptyhost.RunShellSession(run, "")))
 	if err := s.prepareDevelopmentClose(stopCtx, run); err != nil {
 		slog.Warn("scheduler: stop the terminals of an ending session", "run", run, "error", err)
@@ -520,7 +591,7 @@ func (s *Scheduler) writeEndOnce(ctx context.Context, entry *supervised) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	run := entry.runID
-	if s.runs[run] != entry || entry.end == nil {
+	if s.runs[run] != entry || entry.end == nil || entry.end.Kind == endKindReleasing {
 		return nil
 	}
 	intent := *entry.end
@@ -546,17 +617,22 @@ func (s *Scheduler) writeEndOnce(ctx context.Context, entry *supervised) error {
 	return nil
 }
 
-// captureEndEvidence captures the session's final state once its status is
-// written, and returns the capture's idempotency key. A failure is a note on
-// the timeline: it never keeps the sandbox.
-func (s *Scheduler) captureEndEvidence(ctx context.Context, entry *supervised, saved bool) string {
+// endEvidenceKey is the idempotency key of the capture of the session's
+// state as its end or release leaves it.
+func (s *Scheduler) endEvidenceKey(entry *supervised) string {
 	s.mu.Lock()
 	status, identity := entry.status, entry.evidenceIdentity
 	s.mu.Unlock()
 	if identity == "" {
 		identity = evidenceCommitIdentity("", "", entry.exitCode)
 	}
-	key := finishEvidenceKey(entry.runID, status, identity)
+	return finishEvidenceKey(entry.runID, status, identity)
+}
+
+// captureEndEvidence captures, under key, the session's final state once its
+// status is written. A failure is a note on the timeline: it never keeps the
+// sandbox.
+func (s *Scheduler) captureEndEvidence(ctx context.Context, entry *supervised, key string, saved bool) {
 	err := errors.New("the session's VM did not boot")
 	if saved {
 		err = s.captureEvidence(ctx, entry.runID, store.EvidenceFinish, key, nil)
@@ -565,7 +641,6 @@ func (s *Scheduler) captureEndEvidence(ctx context.Context, entry *supervised, s
 		logEvidenceFailure(entry.runID, err)
 		s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, endEvidenceNote+captureErrorText(err))
 	}
-	return key
 }
 
 // removeSandbox stops and removes entry's sandbox. A removal it cannot
@@ -591,6 +666,11 @@ func (s *Scheduler) removeSandbox(ctx context.Context, entry *supervised, cid ru
 // the session's row, nil when it could not be read, and whether no checkout
 // of the session is kept.
 func (s *Scheduler) dropCheckout(ctx context.Context, entry *supervised, evidenceKey string) (*domain.Run, bool) {
+	if s.releasing(entry) {
+		// Not the end's key: the session stays open. A close before its next
+		// sandbox has no checkout to capture, and finds this packet instead.
+		evidenceKey = "cleanup:" + strings.TrimPrefix(evidenceKey, "finish:")
+	}
 	r, err := s.cfg.Store.GetRun(ctx, entry.runID)
 	if err == nil {
 		err = s.removeCheckoutByRule(ctx, r, evidenceKey)

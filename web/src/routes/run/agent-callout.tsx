@@ -102,9 +102,9 @@ function useMaySteer(run: RunRecord): boolean {
   return allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers })
 }
 
-/** An open session whose sandbox is gone or still being built: nothing runs in it yet, and Resume is what starts one. */
+/** An open session whose sandbox is gone, being released or still being built: nothing runs in it, and Resume is what starts one. */
 export function noSandbox(run: Pick<Run, 'sandbox'>): boolean {
-  return run.sandbox?.state === 'none' || run.sandbox?.state === 'starting'
+  return run.sandbox?.state === 'none' || run.sandbox?.state === 'releasing' || run.sandbox?.state === 'starting'
 }
 
 /**

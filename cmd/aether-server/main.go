@@ -363,6 +363,7 @@ type serveOptions struct {
 	pollInterval         *time.Duration
 	runSleepAfter        *time.Duration
 	vmUnloadAfter        *time.Duration
+	runReleaseAfter      *time.Duration
 	minFreeDisk          *int64
 	runCPUs              *runCPUValue
 	runMemory            *runCountValue
@@ -418,6 +419,9 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.vmUnloadAfter = fs.Duration("vm-unload-after", scheduler.DefaultVMUnloadAfter,
 		"how long a sleeping session VM stays paused in memory, where it wakes at once, before it is saved to disk (0 = saved as it falls asleep); "+
 			"the server saves it sooner when the host runs short of memory")
+	o.runReleaseAfter = fs.Duration("run-release-after", scheduler.DefaultRunReleaseAfter,
+		"how long an open session goes unused before its work is committed to its branch and its sandbox is removed with the files git ignores (0 = never); "+
+			"the session stays open, and its next use starts a new sandbox")
 	o.minFreeDisk = fs.Int64("min-free-disk", 0,
 		"free-byte reserve on data/runtime filesystems (0 = automatic 5-20GiB, negative = disable disk admission, the free-space check on cache promotions and the reserve VM session homes keep)")
 	o.runCPUs = new(runCPUValue)
@@ -551,6 +555,7 @@ func serve(args []string) error {
 		RunSleepAfter:    *o.runSleepAfter,
 		VMSleepAfter:     vmSleepAfter,
 		VMUnloadAfter:    *o.vmUnloadAfter,
+		RunReleaseAfter:  *o.runReleaseAfter,
 		MinFreeDiskBytes: *o.minFreeDisk,
 		RunCPULimit:      float64(*o.runCPUs),
 		RunMemoryBytes:   int64(*o.runMemory),

@@ -2252,7 +2252,7 @@ session whose agent replied, or whose turn ended without a report, with
 nothing that needs you, no pending request, no reported wait, no live
 subsessions or held background tasks, not paused, and no open parent. The
 batched `run.close_check` then says how long each has been idle
-(`idle_since`) and whether it closes as merged (`merged_pull_request`, else
+(`idle_since`, from its last use) and whether it closes as merged (`merged_pull_request`, else
 abandoned); one changed within 24 hours, or on an older server that does not
 report `idle_since`, is not included. Each row leads with
 its outcome, then why ("Closes as merged · idle 3d, replied"). One with a
@@ -4359,10 +4359,19 @@ The actions, in order:
    which the composer replaces, then **Hand off…**, **Leave a comment…**,
    the mode switch, **Open in editor…**, **Release control** for an owner
    alone in control ([Multiplayer controls](#multiplayer-controls)),
-   **Captures…**, **Raw events…** and **Copy session ID**, then **Close
-   session…**, **Kill session** and **Delete session** after a separator, and
-   **Discard kept checkout…** where it applies. Kill and Delete confirm
-   first. Where the server offers
+   **Captures…**, **Raw events…** and **Copy session ID**, then **Free
+   sandbox…** on an open session that has a sandbox, other than a Background
+   one, **Close session…**,
+   **Kill session** and **Delete session** after a separator, and
+   **Discard kept checkout…** where it applies. Free sandbox, Kill and
+   Delete confirm first; a confirmation names the session on its own line
+   and sets the branch in code. **Free sandbox…** needs the right to kill
+   the session and a server whose `server.info` lists the `release` feature,
+   is drawn plain like **Close session…** since the session stays open, and
+   calls `run.release`; its confirmation says the work is committed to the
+   branch and that running processes, installed packages and files git
+   ignores go with the sandbox
+   ([Free a sandbox now](failure-handling.md#free-a-sandbox-now)). Where the server offers
    `run.children.allow`, the owner of a live session also gets
    **Allow subsessions** (`run.children.allow` `on`), and the owner or an
    admin **Turn off subsessions** on a session that allowed them.
@@ -5590,6 +5599,23 @@ ends "Resume comes back when Cloudfield is done." The message box reads
 **Resume**, and the Finish box is hidden unless the session has ended and
 its end waits (`endWaits`). Details' Sandbox row reads
 "Closing" ([How a session ends](failure-handling.md#how-a-session-ends)).
+The release of an open session's sandbox (`state` `releasing`) reads
+**Freeing the sandbox** in the header and "Freeing the sandbox: *step*" on
+the line, with " to *branch*" at `Saving work` and "work saved to *branch*,
+removing the sandbox" at `Removing the sandbox`. A release that waits after a
+failed step swaps the spinner for a clock and adds ". The last try did not
+work: *error*. Next try at *time*." ("soon" once that time has passed). Once
+it is done the header reads **No sandbox since <time>**; the session keeps
+its status and its place on the board ([Idle release](failure-handling.md#idle-release)).
+Meanwhile the session counts as one with no sandbox: the header's filled
+action is **Resume**, never a Standard session's **New conversation**, the
+line above a Standard session's terminal offers a plain **Resume**, and the
+message box offers **Resume**, under the line "The old sandbox is being
+freed." with the same second sentence as with no sandbox, even while the
+release waits after a failed step. A message, a key typed in a Standard
+session's terminal (unless the session is paused) or Resume asks for a new
+sandbox, which starts once the release is done. Details' Sandbox row reads
+"Freeing", the terminal toolbar **Freeing the sandbox**.
 A start that failed is the row **Sandbox did not start** with the server's
 error and **Retry**, which calls `run.resume`, reads **Retrying… Starting a
 new sandbox.** until the session's next sandbox record arrives and shows a refusal as **Retry failed** above
@@ -5600,7 +5626,9 @@ and calls `run.close`, which ends the session again as it had ended. A viewer wh
 not steer sees the error and no buttons. An open session with no sandbox
 and no error reads **No sandbox since <time>** in the header, from
 `released_at`; above a Standard session's terminal, where no message box
-is, it is the row **No sandbox since <time>** with a plain **Resume**, and
+is, it is the row **No sandbox since <time>**, followed by "· type to start
+a new one" where a key starts one (not on a touch screen, whose keyboard
+does not open on the read-only terminal), with a plain **Resume**, and
 the terminal's toolbar names the sandbox alone, with no controller or
 **Take control**, as it does while one starts. While there is no sandbox the Enhanced failure
 row is hidden, and a Standard session's agent row offers neither **Resume**
@@ -10068,6 +10096,17 @@ its closing `cloudfield workspace mirror adopt` command moved into a code block
 with a copy button. An admin also gets **Open workspace settings**, which leads to
 **Review source mirror → Adopt candidate**; other members read where an admin
 adopts it.
+When the refusal is the [live-session limit](environments.md#live-sessions-per-member)
+(error data `holding`), the New session dialog lists the member's sessions
+that hold a sandbox under it, least recently used first, at desktop and phone
+width, each with **Free sandbox**, which calls `run.release` with no further
+confirmation, since the line above the list says what goes, and then reads
+**Freed** (`components/launch/holding-sandboxes.tsx`). A Background session's
+row reads "Background: freed when it ends" instead, and a server without the
+`release` feature gets no buttons. The list scrolls past a fifth of the
+screen's height, so the heading, the error and **Launch** stay in view. Once
+a row reads **Freed** the heading reads "A sandbox is free. Press Launch to
+try again."
 
 The source mirror dialog reports local-only, pending, ready or failure,
 including the configured source, branch, accepted SHA and last check time.

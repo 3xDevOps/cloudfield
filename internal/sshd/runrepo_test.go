@@ -253,6 +253,9 @@ func TestRunGitPushMakesTheBranchNameFinal(t *testing.T) {
 	if calls := e.runs.Calls(); !slices.Contains(calls, "finalize-branch:"+string(e.run.ID)) {
 		t.Fatalf("RunController calls = %v, want the branch's name made final", calls)
 	}
+	if uses := e.runs.uses(); !slices.Equal(uses, []domain.RunID{e.run.ID}) {
+		t.Fatalf("uses = %v, want the push counted as a use of the session", uses)
+	}
 }
 
 func TestRunGitLogUsesTheRunsRecordedBase(t *testing.T) {
@@ -275,6 +278,9 @@ func TestRunGitLogUsesTheRunsRecordedBase(t *testing.T) {
 	}
 	if log.Error != "" || log.BaseRef != "origin/main" || log.Base != expected.Head || log.Ahead != 1 || len(log.Commits) != 1 || log.Commits[0].Subject != "run work" {
 		t.Fatalf("run.git.log = %+v", log)
+	}
+	if uses := e.runs.uses(); len(uses) != 0 {
+		t.Fatalf("uses = %v, want a read to count as none", uses)
 	}
 }
 

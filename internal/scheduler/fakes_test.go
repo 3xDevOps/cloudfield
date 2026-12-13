@@ -857,6 +857,7 @@ type fakeGit struct {
 	watchHook     func(run domain.RunID)                 // runs at the top of StartDiffWatch
 	stopWatchHook func(run domain.RunID)                 // runs at the top of StopDiffWatch
 	commitHook    func(run domain.RunID, message string) // runs at the top of CommitAll
+	removeHook    func(run domain.RunID)                 // runs at the top of RemoveRunCheckout
 	authors       map[domain.RunID][]domain.GitIdentity
 	signed        map[domain.RunID][]bool
 	// commitBudget and publishBudget are the time the last CommitAll and
@@ -1165,6 +1166,12 @@ func (g *fakeGit) PublishRefusalCommand(r domain.PublishRefusal) string {
 // RemoveRunCheckout keeps the checkout, as the engine does, while commits
 // or publishes fail.
 func (g *fakeGit) RemoveRunCheckout(_ context.Context, run domain.RunID) error {
+	g.mu.Lock()
+	hook := g.removeHook
+	g.mu.Unlock()
+	if hook != nil {
+		hook(run)
+	}
 	g.mu.Lock()
 	removeErr := g.removeErr
 	if removeErr == nil && (g.commitFail != nil || g.publishErr != nil) {

@@ -487,6 +487,38 @@ func TestASessionThatIsEndingSaysSo(t *testing.T) {
 	}
 }
 
+// An open session whose sandbox is being released says so in its view and
+// in the list, in place of the sleep its sandbox was in, and a failed try
+// is a release's.
+func TestASessionBeingReleasedSaysSo(t *testing.T) {
+	asleep := "2026-12-08T09:00:00Z"
+	r := protocol.Run{ID: "r1", Status: "needs-attention", AsleepSince: &asleep, AsleepSaved: true, Harness: "claude", MemberID: "m1", AccountMemberID: "m1", Title: "Old", Task: "task",
+		Sandbox: &protocol.RunSandbox{State: protocol.SandboxReleasing, Step: protocol.SandboxStepSave}}
+	var buf bytes.Buffer
+	if err := printRunView(&buf, viewOf(r, "demo", nil, nil), ""); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), "sandbox    releasing: Saving work\n") || strings.Contains(buf.String(), "asleep") {
+		t.Errorf("sessions r1 =\n%s\nwant the release's step and no sleep", buf.String())
+	}
+	buf.Reset()
+	if err := renderRuns(&buf, io.Discard, []protocol.Run{r}, func(id string) string { return id }, nil, nil, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), "r1  Waiting  releasing  claude") {
+		t.Errorf("sessions =\n%s\nwant r1 with its sandbox releasing", buf.String())
+	}
+
+	buf.Reset()
+	r.Sandbox.Error, r.Sandbox.RetryAt = "device or resource busy", "2026-12-08T10:00:00Z"
+	if err := printRunView(&buf, viewOf(r, "demo", nil, nil), ""); err != nil {
+		t.Fatal(err)
+	}
+	if want := "sandbox         releasing: Saving work\nrelease failed  device or resource busy\ntries again     from 2026-12-08T10:00:00Z\n"; !strings.Contains(buf.String(), want) || strings.Contains(buf.String(), "start failed") {
+		t.Errorf("sessions r1 while its release waits =\n%s\nwant %q and no start failure", buf.String(), want)
+	}
+}
+
 // SANDBOX holds each session's sandbox state from the server's sandbox
 // block, in place of a mark on its status; an older server sends no block,
 // so the cell is empty, or asleep for a session it says sleeps.

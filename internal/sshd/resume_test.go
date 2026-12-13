@@ -1,6 +1,7 @@
 package sshd
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -10,8 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -361,4 +365,87 @@ func TestRoomTakeBackAnswersTheHeldMessageOrWhyNot(t *testing.T) {
 	if perr := call(t, e, e.member.ID, protocol.MethodRunRoomTakeBack, params, nil); perr == nil || perr.Code != protocol.CodeConflict || !strings.Contains(perr.Message, "only its author may") {
 		t.Fatalf("run.room.take_back of another's message = %+v; want the conflict with its reason", perr)
 	}
+}
+
+// The dashboard's terminal opens, for a member who may type, on a session
+// whose sandbox was released, or is being released, and gets its last
+// screen: the attach starts no sandbox, which a message or Resume does.
+func TestAnAttachToASessionWithNoSandboxBuildsNothing(t *testing.T) {
+	t.Parallel()
+	for name, sandbox := range map[string]scheduler.SandboxState{
+		"released":  {State: protocol.SandboxNone},
+		"releasing": {State: protocol.SandboxReleasing, Step: protocol.SandboxStepSave},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newTestEnv(t, nil)
+			e.runs.noSandbox(e.run.ID, sandbox)
+			e.pty.err = ptyhost.ErrNoSession
+			e.pty.setTranscript(e.run.ID, []byte("last screen"))
+			client, err := e.dialWith(e.signer, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = client.Close() })
+			pipe := openSubsystem(t, client, protocol.SubsystemAttach, func(s *ssh.Session) error {
+				return s.RequestPty("xterm", 24, 80, ssh.TerminalModes{})
+			})
+			t.Cleanup(func() { _ = pipe.Close() })
+			if _, err = pipe.Write([]byte(`{"run_id":"` + string(e.run.ID) + `","framed":true}` + "\n")); err != nil {
+				t.Fatal(err)
+			}
+			var ack protocol.AttachResponse
+			readJSONLine(t, bufio.NewReader(pipe), &ack)
+			if !ack.OK || ack.Replay != len("last screen") {
+				t.Fatalf("attach = %+v; want the last screen", ack)
+			}
+			wakes := func() []domain.RunID {
+				e.runs.mu.Lock()
+				defer e.runs.mu.Unlock()
+				return slices.Clone(e.runs.woken)
+			}
+			if calls, woken := e.runs.Calls(), wakes(); len(calls) != 0 || len(woken) != 0 {
+				t.Fatalf("scheduler calls = %v, wakes = %v; want none", calls, woken)
+			}
+			// cloudfield attach is a person asking for the terminal, and
+			// asks the scheduler for a sandbox.
+			attachAs(t, e, e.signer, e.run.ID, true)
+			if woken := wakes(); !slices.Equal(woken, []domain.RunID{e.run.ID}) {
+				t.Fatalf("wakes after cloudfield attach = %v, want the session", woken)
+			}
+		})
+	}
+}
+
+// A message, a wake and a resume during a release are answered at once:
+// each asks the scheduler for a start, which it records and begins once the
+// release is done, and the message is stored.
+func TestACallDuringAReleaseAsksForAStartAndAnswersAtOnce(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	e.runs.noSandbox(e.run.ID, scheduler.SandboxState{State: protocol.SandboxReleasing, Step: protocol.SandboxStepSave})
+	e.runs.setPaused(e.run.ID, true)
+	wakes := func() int {
+		e.runs.mu.Lock()
+		defer e.runs.mu.Unlock()
+		return len(e.runs.woken)
+	}
+	id := protocol.RunIDParams{RunID: string(e.run.ID)}
+	var posted protocol.RunRoomPostResult
+	inject := protocol.RunInjectParams{RunID: string(e.run.ID), Message: "go on", IdempotencyKey: "k1"}
+	if perr := call(t, e, e.member.ID, protocol.MethodRunInject, inject, &posted); perr != nil || posted.Message.ID == "" {
+		t.Fatalf("run.inject during a release = %+v, %+v; want the message stored", posted, perr)
+	}
+	eventually(t, "the message to ask for a start", func() bool { return wakes() == 1 })
+	if perr := call(t, e, e.member.ID, protocol.MethodRunWake, id, nil); perr != nil {
+		t.Fatalf("run.wake during a release: %+v", perr)
+	}
+	eventually(t, "the wake to ask for a start", func() bool { return wakes() == 2 })
+	var resumed protocol.RunResult
+	if perr := call(t, e, e.member.ID, protocol.MethodRunResume, id, &resumed); perr != nil || resumed.Run.Sandbox == nil || resumed.Run.Sandbox.State != protocol.SandboxReleasing {
+		t.Fatalf("run.resume during a release = %+v, %+v; want the session at once, releasing", resumed.Run, perr)
+	}
+	eventually(t, "the resume to ask for a start", func() bool {
+		return slices.Contains(e.runs.Calls(), fmt.Sprintf("resume:%s:%s", e.run.ID, e.member.ID))
+	})
 }

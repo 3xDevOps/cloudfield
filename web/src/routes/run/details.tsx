@@ -231,6 +231,7 @@ export function Row({ label, children }: { label: React.ReactNode; children: Rea
 export function container(run: RunRecord): string {
   if (run.status === 'queued' || run.status === 'provisioning') return 'Starting'
   if (run.sandbox?.state === 'ending') return 'Closing'
+  if (run.sandbox?.state === 'releasing') return 'Freeing'
   if (!isTerminal(run.status)) {
     if (run.sandbox?.state === 'starting') return 'Starting'
     if (run.sandbox?.state === 'none') return run.sandbox.error ? 'Did not start' : 'None'

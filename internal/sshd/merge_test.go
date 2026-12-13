@@ -361,6 +361,35 @@ func TestMergeRefusals(t *testing.T) {
 	wantRefusal(t, err, "is not open")
 }
 
+// An open session whose sandbox was released does not hold a merge back: it
+// moves to the survivor and stays open. One that holds a sandbox does, and
+// the refusal names the way to free it.
+func TestMergeMovesOpenSessionsThatHoldNoSandbox(t *testing.T) {
+	t.Parallel()
+	e, whois := mergeEnv(t, nil)
+	ctx := context.Background()
+	viewerKey, viewer := addMember(t, e, "Vi", domain.RoleViewer, false)
+	vi := controlAs(t, e, viewerKey)
+	tina := addTailnetMember(t, e, "tina@example.com", domain.RoleCollaborator)
+	tc := tailnetDial(t, e, whois, tina.TailnetLogin)
+	run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: viewer.ID, Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunNeedsAttention}
+	if err := e.store.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	code := mergeStart(t, vi)
+	wantRefusal(t, tc.Call(protocol.MethodMemberMergePreview, protocol.MemberMergePreviewParams{Code: code}, nil), "cloudfield free <session-id>")
+	if err := e.db.SetRunSandboxReleased(ctx, run.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mergeAccept(vi, mustPropose(t, tc, code, string(tina.ID)), false); err != nil {
+		t.Fatalf("accept: %v", err)
+	}
+	got, err := e.store.GetRun(ctx, run.ID)
+	if err != nil || got.MemberID != tina.ID || got.HomeMember() != tina.ID || got.Status != domain.RunNeedsAttention || got.SandboxReleasedAt == nil {
+		t.Fatalf("session after the merge = %+v, %v; want the survivor's, open, with no sandbox", got, err)
+	}
+}
+
 // A merge ends the Always allow choices of the member it absorbs, who may
 // steer nothing after it, before member.merge.accept returns. The absorbed
 // member's own setting ends on the sessions it covered too, so they do not

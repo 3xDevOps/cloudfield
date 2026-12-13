@@ -248,7 +248,7 @@ function files(value: unknown): string {
   return `${count} ${count === 1 ? 'file' : 'files'}`
 }
 
-/** A sleep row whose sandbox is being built, removed by the session's end, or gone; nothing for one that is up. */
+/** A sleep row whose sandbox is being built, removed by the session's end or a release, or gone; nothing for one that is up. */
 function sandboxLine(p: Payload): string | undefined {
   const sandbox = (p.sandbox ?? {}) as Payload
   const step = text(sandbox.step)
@@ -256,6 +256,8 @@ function sandboxLine(p: Payload): string | undefined {
   switch (text(sandbox.state)) {
     case 'ending':
       return `Closing: ${lowered(step || 'Saving work')}`
+    case 'releasing':
+      return `Freeing the sandbox: ${lowered(step || 'Saving work')}`
     case 'starting':
       return step && step !== 'Starting sandbox' ? `Starting sandbox: ${lowered(step)}` : 'Starting sandbox'
     case 'none':
