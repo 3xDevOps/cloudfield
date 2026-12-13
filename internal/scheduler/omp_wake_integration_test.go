@@ -89,13 +89,16 @@ func TestOMPFirstPromptAfterSleep(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(config, "models.yml"), []byte(providers), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(config, "config.yml"), []byte("modelRoles:\n  default: openai-codex/mock-model\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	e, rt, sr := newSaveEnv(t, false, func(cfg *Config) {
 		cfg.WorktreeMount = home
 		cfg.VMSleepAfter = time.Second
 	})
 	rt.serve = func(argv []string, in io.Reader, out io.Writer) {
 		cmd := exec.CommandContext(t.Context(), argv[0], argv[1:]...)
-		cmd.Args = append(cmd.Args, "--model=openai-codex/mock-model", "--no-title", "--no-extensions", "--no-tools")
+		cmd.Args = append(cmd.Args, "--no-title", "--no-extensions", "--no-tools")
 		cmd.Dir = home
 		cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "PI_CODEX_WEBSOCKET=1", "PI_CODEX_WEBSOCKET_MAX_IDLE_REUSE_MS=0"}
 		cmd.Stdout, cmd.Stderr = out, os.Stderr
@@ -112,7 +115,7 @@ func TestOMPFirstPromptAfterSleep(t *testing.T) {
 			t.Errorf("omp acp: %v", err)
 		}
 	}
-	run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "before-sleep", "omp", domain.LaunchACP, domain.LaunchOptions{Model: "openai-codex/mock-model"})
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "before-sleep", "omp", domain.LaunchACP)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,6 +124,9 @@ func TestOMPFirstPromptAfterSleep(t *testing.T) {
 	e.sleepRun(t, run.ID)
 	e.prompt(t, e.sched, run.ID, "after-sleep")
 	items := waitItems(t, e.sched, run.ID, "reply after sleep", turnEnded("end_turn", 2))
+	if assistantSaid("Fresh provider session")(items) || len(rt.all()[0].wire.setOption(t, "model")) != 0 || e.sched.acp.session(run.ID).Turn() != 2 {
+		t.Fatal("refresh appeared in chat, changed the model or started a third turn")
+	}
 	if !assistantSaid("reply-2")(items) || requests.Load() != 2 || len(rt.all()) != 1 || sr.restores != 1 {
 		t.Fatalf("want one reply per prompt from the same agent across sleep; got %d requests, %d agents, %d restores", requests.Load(), len(rt.all()), sr.restores)
 	}

@@ -566,13 +566,10 @@ func (s *Scheduler) syncWoken(ctx context.Context, entry *supervised) {
 }
 
 // A buffered pong can make a dead Codex WebSocket look new to omp on
-// wake. Reselecting the model retires that socket. Only reselect the
-// member's choice: even the opening default can be a temporary fallback
-// that an explicit selection would pin. The run is still asleep, excluding
-// new prompts and option changes, but a save can have kept a running turn.
+// wake. Retire it while the run still excludes new prompts and option
+// changes, but never interrupt a turn that was saved with the VM.
 func (s *Scheduler) refreshWokenOMP(ctx context.Context, entry *supervised, run *domain.Run) {
-	if run.Harness != "omp" || run.Mode != domain.LaunchACP || s.AgentOverridden("omp") ||
-		run.ModelError != "" || !strings.HasPrefix(run.Model, "openai-codex/") {
+	if run.Harness != "omp" || run.Mode != domain.LaunchACP || s.AgentOverridden("omp") {
 		return
 	}
 	s.mu.Lock()
@@ -589,9 +586,6 @@ func (s *Scheduler) refreshWokenOMP(ctx context.Context, entry *supervised, run 
 	}
 	sess, keeper := r.session, r.keeper
 	s.acp.mu.Unlock()
-	if sess.ModelOptionID() != "model" || sess.Model() != run.Model {
-		return
-	}
 	// The SDK writes synchronously before it waits for a response. If
 	// the write outlasts even the response deadline, closing this attachment
 	// interrupts it without stopping the agent or wedging lifecycleMu.
@@ -599,7 +593,7 @@ func (s *Scheduler) refreshWokenOMP(ctx context.Context, entry *supervised, run 
 	defer cancel()
 	stop := time.AfterFunc(6*time.Second, func() { _ = keeper.Close() })
 	defer stop.Stop()
-	if err := sess.SetOption(timed, "model", run.Model); err != nil {
+	if err := sess.RefreshOMP(timed); err != nil {
 		slog.Warn("scheduler: refresh omp's Codex connection on wake", "run", run.ID, "error", err)
 	}
 }

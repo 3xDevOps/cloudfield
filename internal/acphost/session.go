@@ -304,6 +304,8 @@ type Session struct {
 	// this opening: the agent may apply a steered reset once the running
 	// turn's tool calls return, or put it into the turn after.
 	steeredReset bool
+	// refreshingOMP consumes only the local command's acknowledgement.
+	refreshingOMP bool
 
 	// autonomous is a turn the agent runs with no prompt from the host;
 	// resulted says the agent reported its result, origin what started it.
@@ -613,6 +615,38 @@ func (s *Session) seedOptionsLocked(res sessionResult) {
 		s.options.mode.current = s.state.Mode
 	}
 	s.options.replace(options)
+}
+
+// RefreshOMP drops omp's cached provider connections without a model change
+// or a recorded turn. The caller holds new prompts back while the VM wakes.
+// Never send an unknown slash command: it could go to the model as input.
+func (s *Session) RefreshOMP(ctx context.Context) error {
+	if s.Info().Name != "omp" || !strings.HasPrefix(s.Model(), "openai-codex/") {
+		return nil
+	}
+	s.mu.Lock()
+	var commands []acp.AvailableCommand
+	if s.closingLocked() || s.turnActive || s.autonomous || s.owingLocked() || len(s.queue) > 0 ||
+		json.Unmarshal(s.state.Commands, &commands) != nil || !slices.ContainsFunc(commands, func(cmd acp.AvailableCommand) bool {
+		return cmd.Name == "fresh" && cmd.Description == "Reset provider stream state without changing the local transcript"
+	}) {
+		s.mu.Unlock()
+		return nil
+	}
+	s.refreshingOMP = true
+	s.mu.Unlock()
+	_, _, err := s.conn.prompt(ctx, []acp.ContentBlock{acp.TextBlock("/fresh")})
+	s.mu.Lock()
+	unconfirmed := s.refreshingOMP
+	s.refreshingOMP = false
+	s.mu.Unlock()
+	if err != nil {
+		return fmt.Errorf("refresh omp provider state: %w", err)
+	}
+	if unconfirmed {
+		return errors.New("omp did not confirm a fresh provider session")
+	}
+	return nil
 }
 
 // SessionID is the agent session id to store for a later restore.
@@ -946,6 +980,13 @@ func (s *Session) updateLocked(parent string, raw json.RawMessage) {
 		launch = s.proj.parentOf(head.ToolCallID)
 	}
 	main := parent == "" && launch == ""
+	if main && s.refreshingOMP && head.Kind == "agent_message_chunk" {
+		var update acp.SessionUpdateAgentMessageChunk
+		if json.Unmarshal(raw, &update) == nil && update.Content.Text != nil && strings.HasPrefix(update.Content.Text.Text, "Fresh provider session started (") {
+			s.refreshingOMP = false
+			return
+		}
+	}
 	if main {
 		s.acceptedLocked()
 	}

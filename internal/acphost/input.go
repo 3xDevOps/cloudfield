@@ -59,8 +59,11 @@ func (in *agentInput) Write(p []byte) (int, error) {
 	in.mu.Lock()
 	switch {
 	case prompt:
-		// Before the write: the agent can answer before Write returns.
-		in.promptID = string(m.ID)
+		// Only a real turn has an end for the answer barrier to wait on.
+		// An adopted prompt already has a turn; omp's local /fresh has none.
+		if in.promptTurn != 0 || method == acpkeeper.AdoptMethod {
+			in.promptID = string(m.ID)
+		}
 		tag, in.promptTag = in.promptTag, ""
 		turn, in.promptTurn = in.promptTurn, 0
 	case method == methodSteering:

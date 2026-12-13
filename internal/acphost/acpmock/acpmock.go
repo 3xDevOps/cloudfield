@@ -630,6 +630,9 @@ func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError
 		return a.demo(ctx, cancelled, true, true), nil
 	}
 	switch text {
+	case "/fresh":
+		a.text(ctx, "Fresh provider session started (1 provider state pruned).")
+		return map[string]any{"stopReason": "end_turn"}, nil
 	case PromptAskPermission, PromptAskPermissionTwice:
 		asks := 1
 		if text == PromptAskPermissionTwice {

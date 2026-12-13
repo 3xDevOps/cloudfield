@@ -700,9 +700,11 @@ AETHER_ACP_IMAGE=aether-standard:local \
 ```
 
 `TestOMPFirstPromptAfterSleep` runs `omp acp` from your `PATH` in a temporary
-home, with a local Codex WebSocket endpoint and no login. The scheduler saves
-and restores a fake VM. The endpoint stops answering on the old connection;
-the first message after sleep must reach a new one with the earlier turn.
+home, with a local Codex WebSocket endpoint as the agent's default and no
+login. The scheduler saves and restores a fake VM. The endpoint stops
+answering on the old connection; the first message after sleep must reach a
+new one with the earlier turn, without selecting a model or adding a turn.
+The test skips without `omp`.
 
 ```sh
 go test -tags integration -run TestOMPFirstPromptAfterSleep -v ./internal/scheduler/
