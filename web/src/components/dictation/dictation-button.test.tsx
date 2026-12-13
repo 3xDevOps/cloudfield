@@ -3,6 +3,7 @@ import { useRef } from 'react'
 import { AssistantComposer } from '@/components/assistant/composer'
 import { DictationButton } from '@/components/dictation/dictation-button'
 import { insertTranscript, withoutTranscript } from '@/components/dictation/text'
+import { ShortcutsDialog } from '@/components/shortcuts'
 import type * as apiModule from '@/lib/api'
 import { api, type DictationStreamParams, type DictationStreamResult } from '@/lib/api'
 import { useStore } from '@/store'
@@ -109,6 +110,19 @@ describe('DictationButton', () => {
     expect(api.assistantPrompt).not.toHaveBeenCalled()
     expect(api.dictationStream).not.toHaveBeenCalled()
   })
+  it('starts and stops from the keyboard shortcut in the focused text box', async () => {
+    vi.mocked(api.dictationTranscribe).mockResolvedValue({ text: ' from the keyboard ' })
+    const box = mount()
+    box.focus()
+    box.setSelectionRange(4, 4)
+    fireEvent.keyDown(box, { key: 'M', code: 'KeyM', ctrlKey: true, shiftKey: true })
+    const stop = await screen.findByRole('button', { name: 'Dictate', pressed: true })
+    fireEvent.keyDown(box, { key: 'M', code: 'KeyM', ctrlKey: true, shiftKey: true })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Dictate', pressed: false })).toBeTruthy())
+    expect(box.value).toBe('fix from the keyboard the bug')
+    expect(stop).toBeTruthy()
+  })
+
 
   it('shows nothing while the server lacks the dictation feature', () => {
     useStore.setState({ info: { ...serverInfo, member: alice } })
@@ -119,12 +133,29 @@ describe('DictationButton', () => {
   it('shows the server error as it came', async () => {
     const refusal = 'dictation.transcribe: dictation is busy: 3 requests queued; try again'
     vi.mocked(api.dictationTranscribe).mockRejectedValue(new Error(refusal))
+
     const box = mount()
     fireEvent.click(screen.getByRole('button', { name: 'Dictate', pressed: false }))
     fireEvent.click(await screen.findByRole('button', { name: 'Dictate', pressed: true }))
 
     expect((await screen.findByRole('alert')).textContent).toBe(refusal)
     expect(box.value).toBe('fix the bug')
+  })
+  it('shows its shortcut in the keyboard shortcuts reference, not the composer', async () => {
+    const Composer = () => {
+      const textarea = useRef<HTMLTextAreaElement>(null)
+      return (
+        <>
+          <textarea ref={textarea} />
+          <DictationButton textarea={textarea} onInsert={() => {}} />
+          <ShortcutsDialog />
+        </>
+      )
+    }
+    render(<Composer />)
+    expect(screen.queryByText('Start or stop dictation in the focused text box')).toBeNull()
+    act(() => useStore.setState({ shortcutsOpen: true }))
+    expect(await screen.findByText('Start or stop dictation in the focused text box')).toBeTruthy()
   })
 
   it.each(['cfd-server', 'cloudfield-server', 'aether-server'])('sets the %s install command apart in the server error', async (binary) => {

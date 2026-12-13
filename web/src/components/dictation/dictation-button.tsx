@@ -9,6 +9,7 @@ import { base64, encodeWav, maxSeconds, resampler } from '@/components/dictation
 import { LoaderCircle, Mic, Square } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { api } from '@/lib/api'
+import { useKeybindings } from '@/lib/keybindings'
 import { message } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
@@ -16,6 +17,19 @@ import { useCapability } from '@/store/hooks'
 
 /** The `server.info` features of a server with dictation installed, and of one that also streams it while the person speaks. */
 const dictationFeature = 'dictation'
+type DictationAction = () => void
+const dictationActions = new Map<HTMLTextAreaElement, DictationAction>()
+
+/** Runs the action registered by the focused text box, if it has dictation. */
+function triggerFocusedDictation(): boolean {
+  const box = document.activeElement
+  if (!(box instanceof HTMLTextAreaElement)) return false
+  const action = dictationActions.get(box)
+  if (!action) return false
+  action()
+  return true
+}
+
 const liveFeature = 'dictation.live'
 
 /** Whether the server has dictation installed and this gateway forwards it; `live`, whether both stream it too. */
@@ -81,6 +95,7 @@ export function DictationButton({ textarea, onInsert, hints }: {
   const mine = useRef<HTMLSpanElement>(null)
   const latest = useRef({ textarea, onInsert, hints })
   latest.current = { textarea, onInsert, hints }
+  const toggleRef = useRef<() => void>(() => {})
 
   const show = (next: Phase, notice: DictationState['notice'] = null) => {
     setPhase(next)
@@ -282,12 +297,27 @@ export function DictationButton({ textarea, onInsert, hints }: {
     setDictationState(latest.current.textarea, { active: false, notice: null })
   }, [])
 
-  if (!offered) return null
-
   const toggle = () => {
     if (phase.kind === 'recording') void stop()
     else if (phase.kind === 'idle') void start()
   }
+  toggleRef.current = toggle
+  useKeybindings('global', offered ? {
+    dictation: (event) => {
+      if (triggerFocusedDictation()) event.preventDefault()
+    },
+  } : {})
+  useEffect(() => {
+    if (!offered) return
+    const box = textarea.current
+    if (!box) return
+    const action = () => toggleRef.current()
+    dictationActions.set(box, action)
+    return () => {
+      if (dictationActions.get(box) === action) dictationActions.delete(box)
+    }
+  }, [offered, textarea])
+  if (!offered) return null
   const release = () => {
     const held = press.current
     // A press that outlasted the permission prompt is a tap: the hold counts from when recording began.
