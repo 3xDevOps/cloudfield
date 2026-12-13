@@ -10,6 +10,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { Clock } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout, CalloutRow } from '@/components/ui/callout'
 import { Code } from '@/components/ui/code'
@@ -25,6 +26,7 @@ import { focusRingShown } from '@/lib/utils'
 import { AgentCallout } from '@/routes/run/agent-callout'
 import { noSandboxHint } from '@/routes/run/composer-state'
 import { useResumeAction } from '@/routes/run/resume-action'
+import { typingWakes } from '@/routes/run/typing'
 import { sameIdentity, useStore } from '@/store'
 import { useCapability, useSandboxServer, useSelf } from '@/store/hooks'
 import { isTerminal, type RunRecord } from '@/store/runs'
@@ -39,7 +41,7 @@ useStore.subscribe((state, previous) => {
   }
 })
 
-/** When this page first saw the session's sandbox in its state, starting or ending. */
+/** When this page first saw the session's sandbox in its state, starting, ending or releasing. */
 function useSeenSince(run: RunRecord): number {
   const state = run.sandbox!.state
   const [since] = useState(() => (seen.get(run.id)?.state === state ? seen.get(run.id)!.at : Date.now()))
@@ -65,31 +67,37 @@ function StartingLine({ run }: { run: RunRecord }) {
 }
 
 /**
- * The session's end saving its work and removing its sandbox, open or already ended: the step the server names, where
- * the work goes, why it waits and when it tries again or else after 10 seconds how long it has taken, and that Resume
- * comes back once it is done.
+ * The session's end saving its work and removing its sandbox, open or already ended, or the release of an open
+ * session's sandbox: the step the server names, where the work goes, why it waits and when it tries again or else after
+ * 10 seconds how long it has taken, and that Resume comes back once it is done. `resume`: no message box is on screen,
+ * so a release gets Resume, plain beside the header's.
  */
-function EndingLine({ run, resumesAfter }: { run: RunRecord; resumesAfter: boolean }) {
-  const { error, retry_at: retryAt } = run.sandbox!
+function EndingLine({ run, resumesAfter, resume = false }: { run: RunRecord; resumesAfter: boolean; resume?: boolean }) {
+  const { error, retry_at: retryAt, state } = run.sandbox!
   const step = run.sandbox!.step || 'Saving work'
   const now = useSecondClock(true)
   const took = now - useSeenSince(run)
+  const { action } = useResumeAction(run)
+  const releasing = state === 'releasing'
+  const waits = Boolean(error && retryAt)
+  const branch = <Code className="inline-block max-w-full">{run.branch}</Code>
+  const next = retryAt && Date.parse(retryAt) > now ? <>at <time dateTime={retryAt}>{clockTime(retryAt, now)}</time></> : 'soon'
   return (
     <Callout tone="paused" className="rounded-control border border-transparent px-2 py-0">
       <p className="flex min-h-6 items-center gap-2 py-0.5 text-ui-sm text-muted coarse:min-h-11">
-        <Spinner label="Closing" />
+        {releasing && waits ? <Clock aria-hidden className="size-4 shrink-0" /> : <Spinner label={releasing ? 'Freeing the sandbox' : 'Closing'} />}
         <span className="min-w-0 flex-1 break-words">
-          Closing… {step}{step === 'Saving work' && <> to <Code>{run.branch}</Code></>}
-          {error && retryAt ? (
-            <>
-              . The last try did not work: {error}. Cloudfield tries again{' '}
-              {Date.parse(retryAt) > now ? <>at <time dateTime={retryAt}>{clockTime(retryAt, now)}</time></> : 'soon'}.
-            </>
+          {!releasing ? <>Closing… {step}{step === 'Saving work' && <> to {branch}</>}</>
+            : step === 'Removing the sandbox' ? <>Freeing the sandbox: work saved to {branch}, removing the sandbox</>
+              : <>Freeing the sandbox: {step.charAt(0).toLowerCase() + step.slice(1)}{step === 'Saving work' && <> to {branch}</>}</>}
+          {waits ? (
+            <>. The last try did not work: {error}. {releasing ? 'Next try' : 'Cloudfield tries again'} {next}.</>
           ) : (
             <>{took >= 10_000 && <> · <span className="tabular-nums">{formatDuration(took)}</span></>}.</>
           )}
           {resumesAfter && ' Resume comes back when Cloudfield is done.'}
         </span>
+        {resume && releasing && action && <Button size="sm" variant="secondary" disabled={action.disabled} onClick={action.act}>{action.label}</Button>}
       </p>
     </Callout>
   )
@@ -119,8 +127,11 @@ function CloseAsBefore({ run }: { run: RunRecord }) {
   )
 }
 
-/** An open session with no sandbox where no message box is on screen: since when, and Resume, plain beside the header's. */
-function NoSandbox({ run }: { run: RunRecord }) {
+/**
+ * An open session with no sandbox where no message box is on screen, the Terminal view: since when, that a key typed in
+ * the terminal starts one where it does, and Resume, plain beside the header's.
+ */
+function NoSandbox({ run, typing }: { run: RunRecord; typing: boolean }) {
   const now = useClock()
   const { action } = useResumeAction(run)
   const [open, setOpen] = useState(false)
@@ -131,7 +142,7 @@ function NoSandbox({ run }: { run: RunRecord }) {
       <div className="flex items-center gap-3">
         <div className="min-w-0 flex-1">
           <WorkGroup
-            summary={<>No sandbox{released && <> since <time dateTime={released}>{clockTime(released, now)}</time></>}</>}
+            summary={<>No sandbox{released && <> since <time dateTime={released}>{clockTime(released, now)}</time></>}{typing && <> <span className="coarse:hidden">· type to start a new one</span></>}</>}
             expanded={open}
             controls={aboutID}
             wrap
@@ -140,7 +151,7 @@ function NoSandbox({ run }: { run: RunRecord }) {
         </div>
         {action && <Button size="sm" variant="secondary" disabled={action.disabled} onClick={action.act}>{action.label}</Button>}
       </div>
-      <p id={aboutID} hidden={!open} className="pb-1 pl-5.5 text-ui-sm text-muted">{noSandboxHint}</p>
+      <p id={aboutID} hidden={!open} className="pb-1 pl-5.5 text-ui-sm text-muted">{noSandboxHint(run, false)}</p>
     </Callout>
   )
 }
@@ -202,10 +213,10 @@ function StartFailed({ run, failure, maySteer, opensUp }: { run: RunRecord; fail
 
 /**
  * An idle session whose container Aether stopped or whose VM it paused in memory or saved, and Resume, which wakes it;
- * or one whose sandbox is starting, did not start or is being removed by its end; or an awake one whose agent did not
- * restore its conversation, and the two ways to open one; or a Standard one whose terminal runs a shell, awake, asleep or
- * paused, and the ways to start its agent again. `noComposer`: no message box is on screen, so a session with no sandbox
- * gets its own row with Resume.
+ * or one whose sandbox is starting, did not start, or is being removed by its end or a release; or an awake one whose
+ * agent did not restore its conversation, and the two ways to open one; or a Standard one whose terminal runs a shell,
+ * awake, asleep or paused, and the ways to start its agent again. `noComposer`: no message box is on screen, so a
+ * session with no sandbox gets its own row with Resume.
  */
 export function SleepCallout({ run, opensUp = false, noComposer = false }: { run: RunRecord; opensUp?: boolean; noComposer?: boolean }) {
   const now = useClock()
@@ -223,6 +234,7 @@ export function SleepCallout({ run, opensUp = false, noComposer = false }: { run
   const since = run.asleep_since
   // A failure belongs to one sleep; the next one starts clean.
   useEffect(() => setError(undefined), [since])
+  if (run.sandbox?.state === 'releasing') return <EndingLine run={run} resumesAfter={false} resume={noComposer} />
   if (run.sandbox?.state === 'ending') {
     return <EndingLine run={run} resumesAfter={maySteer && !canResumeEnded(run, cap) && canResumeEnded({ mode: run.mode, status: 'abandoned' }, cap)} />
   }
@@ -232,7 +244,7 @@ export function SleepCallout({ run, opensUp = false, noComposer = false }: { run
   if (run.sandbox?.state === 'none') {
     if (run.sandbox.error) return <StartFailed run={run} failure={run.sandbox.error} maySteer={maySteer} opensUp={opensUp} />
     // Beside a message box the box offers Resume and says why.
-    return noComposer ? <NoSandbox run={run} /> : null
+    return noComposer ? <NoSandbox run={run} typing={maySteer && typingWakes(run, paused, true) !== undefined} /> : null
   }
   const waking = run.waking === true || busy
   const failure = error ?? run.wake_error

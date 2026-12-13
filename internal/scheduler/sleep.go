@@ -116,12 +116,14 @@ func (e *supervised) asleep() bool {
 	return !e.asleepSince.IsZero() && (!e.sleeping || e.asleepRunning)
 }
 
-// NoteTyping records a member typing in run's composer, which keeps it awake.
+// NoteTyping records a member typing in run's composer, which keeps it awake
+// and is a use.
 func (s *Scheduler) NoteTyping(run domain.RunID) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if entry := s.runs[run]; entry != nil {
 		entry.typedAt = time.Now().UTC()
+		noteUseLocked(entry, entry.typedAt)
 	}
 }
 
@@ -131,6 +133,8 @@ func (s *Scheduler) NoteTyping(run domain.RunID) {
 func (s *Scheduler) WakeRun(ctx context.Context, run domain.RunID, actor domain.MemberID) error {
 	if actor == "" {
 		ctx = context.WithValue(ctx, unattendedWake{}, true)
+	} else if err := s.startDuringEnd(run, false); err != nil {
+		return err
 	}
 	release, err := s.holdAwake(ctx, run)
 	if err != nil {
@@ -140,10 +144,23 @@ func (s *Scheduler) WakeRun(ctx context.Context, run domain.RunID, actor domain.
 	return nil
 }
 
-// HoldRunAwake is holdAwake for a connection forwarded to run's container:
-// its end counts as the run's last activity.
+// HoldRunAwake is holdAwake for one operation a member does in run's
+// sandbox, as a Files write: its end counts as the run's last activity, and
+// as a use.
 func (s *Scheduler) HoldRunAwake(ctx context.Context, run domain.RunID) (func(), error) {
-	release, err := s.holdAwake(ctx, run)
+	return s.memberHold(ctx, run, false)
+}
+
+// HoldRunConnection is HoldRunAwake for a connection forwarded into run's
+// sandbox, which holds off its sleep but not its release, and whose open
+// and end are no use: only the bytes it carries are. It starts no sandbox
+// for a session that has none.
+func (s *Scheduler) HoldRunConnection(ctx context.Context, run domain.RunID) (func(), error) {
+	return s.memberHold(ctx, run, true)
+}
+
+func (s *Scheduler) memberHold(ctx context.Context, run domain.RunID, conn bool) (func(), error) {
+	release, err := s.holdSandbox(ctx, run, conn)
 	if err != nil {
 		return nil, err
 	}
@@ -152,6 +169,9 @@ func (s *Scheduler) HoldRunAwake(ctx context.Context, run domain.RunID) (func(),
 		s.mu.Lock()
 		if entry := s.runs[run]; entry != nil {
 			entry.execAt = time.Now().UTC()
+			if !conn {
+				noteUseLocked(entry, entry.execAt)
+			}
 		}
 		s.mu.Unlock()
 	}), nil
@@ -194,7 +214,7 @@ func (s *Scheduler) holdAwakeNow(run domain.RunID) (func(), error) {
 	case entry == nil:
 		return func() {}, nil
 	case entry.endingLocked():
-		return nil, errEnding
+		return nil, entry.endingErrLocked()
 	case entry.sleeping:
 		return nil, errFallingAsleep
 	case !entry.asleepSince.IsZero():
@@ -216,6 +236,12 @@ func (s *Scheduler) holdAwakeNow(run domain.RunID) (func(), error) {
 // and keeps it from falling asleep until release. A run with no live entry
 // is left to the caller's own lookup to refuse.
 func (s *Scheduler) holdAwake(ctx context.Context, run domain.RunID) (release func(), err error) {
+	return s.holdSandbox(ctx, run, false)
+}
+
+// holdSandbox is holdAwake, which counts a connection in conns too when conn
+// is set. A connection waits for a build under way but starts none.
+func (s *Scheduler) holdSandbox(ctx context.Context, run domain.RunID, conn bool) (release func(), err error) {
 	for {
 		s.mu.Lock()
 		entry := s.runs[run]
@@ -224,15 +250,27 @@ func (s *Scheduler) holdAwake(ctx context.Context, run domain.RunID) (release fu
 			return func() {}, nil
 		}
 		if entry.endingLocked() {
+			err = entry.endingErrLocked()
 			s.mu.Unlock()
-			return nil, errEnding
+			return nil, err
+		}
+		if conn && entry.gone && entry.waking == nil {
+			err = entry.noSandboxRefusal()
+			s.mu.Unlock()
+			return nil, err
 		}
 		if !entry.sleeping && entry.asleepSince.IsZero() && entry.waking == nil && !entry.gone {
 			entry.awake++
+			if conn {
+				entry.conns++
+			}
 			s.mu.Unlock()
 			return func() {
 				s.mu.Lock()
 				entry.awake--
+				if conn {
+					entry.conns--
+				}
 				s.mu.Unlock()
 			}, nil
 		}
@@ -262,8 +300,9 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 			s.mu.Unlock()
 			return fmt.Errorf("%w: the session ended while it was asleep", ErrNoLiveEnvironment)
 		case entry.endingLocked():
+			refused := entry.endingErrLocked()
 			s.mu.Unlock()
-			return errEnding
+			return refused
 		case entry.sleeping:
 			done := entry.sleepDone
 			// The wait for the save is the wake's first step.
@@ -305,6 +344,9 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 			}
 			continue
 		case entry.gone:
+			// A new sandbox has its whole time from its start, so a release
+			// does not take it before the turn it was started for begins.
+			noteUseLocked(entry, time.Now().UTC())
 			return s.buildLocked(ctx, entry)
 		case entry.asleepSince.IsZero():
 			s.mu.Unlock()

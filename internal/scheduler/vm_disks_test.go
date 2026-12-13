@@ -13,6 +13,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
@@ -300,5 +301,69 @@ func TestASavedVMWakesBelowTheDiskReserveAndTheDiskGuardStillHoldsIt(t *testing.
 	e.sched.guardVMDisks(t.Context())
 	if !e.sched.Paused(run) {
 		t.Fatal("the disk guard did not pause a woken session that grew 1 GiB below the reserve")
+	}
+}
+
+// A session filling a short disk is the one held. The disk guard's own
+// reclaim frees only what nobody loses, so another member's small sleeping
+// session keeps its saved memory and its sandbox; and while the hold lasts,
+// a launch refused for disk releases no sandbox either.
+func TestTheSessionFillingTheDiskIsHeldAndASleepingOneKeepsItsSandbox(t *testing.T) {
+	t.Parallel()
+	var rt *savedDiskRuntime
+	var free atomic.Uint64
+	free.Store(50 << 30)
+	e, _, _ := newSaveEnv(t, false, func(cfg *Config) {
+		sr := cfg.Runtime.(*saveRuntime)
+		rt = &savedDiskRuntime{saveRuntime: sr, disks: &diskRuntime{acpRuntime: sr.acpRuntime, use: map[runtime.ID]int64{}, held: map[runtime.ID]bool{}}}
+		cfg.Runtime = rt
+		cfg.filesystemCapacity = func(string) (disk.Usage, error) {
+			return disk.Usage{TotalBytes: 100 << 30, FreeBytes: free.Load()}, nil
+		}
+	})
+	ctx := t.Context()
+	other := &domain.Member{DisplayName: "Bo", PublicKey: testPublicKey(t), Color: "#3cb44b", Role: domain.RoleCollaborator}
+	if err := e.db.CreateMember(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	sleeper, err := e.sched.Launch(ctx, e.ws.ID, other.ID, other.ID, "say pong", "fake", domain.LaunchACP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.opened(t, sleeper.ID)
+	waitItems(t, e.sched, sleeper.ID, "the task's turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, sleeper.ID)
+	entry := e.entryOf(sleeper.ID)
+	entry.lifecycleMu.Lock()
+	entry.lifecycleMu.Unlock() //nolint:staticcheck // only waits for the holder
+	grower := e.launchACP(t, "say pong").ID
+	waitItems(t, e.sched, grower, "the task's turn", turnEnded("end_turn", 1))
+	sleeperCID, growerCID := e.cid(t, sleeper.ID), e.cid(t, grower)
+	rt.disks.mu.Lock()
+	rt.disks.use[sleeperCID], rt.disks.use[growerCID] = 1<<30, 4<<30
+	rt.disks.mu.Unlock()
+
+	free.Store(2 << 30)
+	e.sched.guardVMDisks(ctx) // the baseline
+	rt.disks.mu.Lock()
+	rt.disks.use[growerCID] += 1 << 30
+	rt.disks.mu.Unlock()
+	e.sched.guardVMDisks(ctx)
+	e.sched.releaseIdle(ctx)
+	rt.disks.mu.Lock()
+	held := rt.disks.held[growerCID] && !rt.disks.held[sleeperCID]
+	rt.disks.mu.Unlock()
+	if !e.sched.Paused(grower) || !held || !rt.isSaved(sleeperCID) || releasesDue(e.sched)[sleeper.ID] || e.sched.Sandbox(sleeper.ID).State != protocol.SandboxAsleep {
+		t.Fatalf("grower paused %t and held %t; sleeper saved %t, due %t, sandbox %+v; want the grower held and the sleeper's memory and sandbox kept",
+			e.sched.Paused(grower), held, rt.isSaved(sleeperCID), releasesDue(e.sched)[sleeper.ID], e.sched.Sandbox(sleeper.ID))
+	}
+
+	if _, err := e.sched.Launch(ctx, e.ws.ID, e.member.ID, e.member.ID, "a new session", "fake", domain.LaunchACP); !errors.Is(err, ErrDiskFull) {
+		t.Fatalf("a launch on the short disk = %v, want %v", err, ErrDiskFull)
+	}
+	e.sched.releaseIdle(ctx)
+	if releasesDue(e.sched)[sleeper.ID] || e.sched.Sandbox(sleeper.ID).State != protocol.SandboxAsleep {
+		t.Fatalf("after a launch refused for disk the sleeper is due %t with its sandbox %+v; want it kept while the grower is held",
+			releasesDue(e.sched)[sleeper.ID], e.sched.Sandbox(sleeper.ID))
 	}
 }

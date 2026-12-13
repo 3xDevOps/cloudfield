@@ -221,6 +221,7 @@ func (s *Server) serveSync(ctx context.Context, member domain.MemberID, ch ssh.C
 		root:    root,
 		session: session,
 		onInit:  func() { handshake.Stop() },
+		use:     s.usage(run.ID),
 	}
 	authCtx, stopAuth := context.WithCancel(ctx)
 	defer stopAuth()
@@ -229,7 +230,7 @@ func (s *Server) serveSync(ctx context.Context, member domain.MemberID, ch ssh.C
 	var served error
 	if vmSync != nil {
 		// Only a running VM serves its checkout; a sleeping session wakes.
-		release, holdErr := s.cfg.Runs.HoldRunAwake(authCtx, run.ID)
+		release, holdErr := s.cfg.Runs.HoldRunConnection(authCtx, run.ID)
 		if holdErr != nil {
 			sendExitStatus(ch, 1)
 			return
@@ -314,6 +315,9 @@ type rootPinningStream struct {
 	// onInit reports that the init frame has been consumed, which ends
 	// the handshake deadline.
 	onInit func()
+	// use hears of the bytes the client sends past the init frame; every
+	// change either side syncs makes the client send some.
+	use *usage
 
 	// phase is the read-side interception state: 0 replays algo, 1
 	// rewrites the init frame, 2 delegates to the raw stream.
@@ -355,7 +359,11 @@ func (s *rootPinningStream) Read(p []byte) (int, error) {
 				s.onInit()
 			}
 		default:
-			return s.r.Read(p)
+			n, err := s.r.Read(p)
+			if n > 0 {
+				s.use.carried()
+			}
+			return n, err
 		}
 	}
 	return s.buf.Read(p)

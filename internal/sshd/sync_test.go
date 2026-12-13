@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -298,6 +299,9 @@ func TestSyncOverlayPropagatesBothWays(t *testing.T) {
 
 	// Local -> worktree.
 	waitForFile(t, filepath.Join(worktree, "local.txt"), "from local")
+	if uses := e.runs.uses(); !slices.Contains(uses, e.run.ID) {
+		t.Fatalf("uses = %v, want the sync's bytes counted as a use of the session", uses)
+	}
 
 	// Worktree -> local.
 	if err := os.WriteFile(filepath.Join(worktree, "remote.txt"), []byte("from run"), 0o644); err != nil {

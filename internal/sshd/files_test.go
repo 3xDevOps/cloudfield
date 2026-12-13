@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -267,6 +268,27 @@ func TestFileChangesToAVMCheckoutHoldItsSessionAwake(t *testing.T) {
 	defer e.runs.mu.Unlock()
 	if len(e.runs.held) != 3 || e.runs.held[0] != e.run.ID || e.runs.held[1] != e.run.ID || e.runs.held[2] != e.run.ID {
 		t.Fatalf("held awake %v, want the changed run three times", e.runs.held)
+	}
+}
+
+// A change through Files to a session's checkout on the host is a use of
+// the session, as one in a VM is.
+func TestFileChangesToAContainerCheckoutAreUse(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(c *Config) { c.Services.Files = &fakeFiles{} })
+	ws, run := string(e.ws.ID), string(e.run.ID)
+	c := controlClient(t, e)
+	for method, params := range map[string]any{
+		protocol.MethodFilesWrite:  protocol.FilesWriteParams{WorkspaceID: ws, RunID: run, Path: "file.txt", Content: "edit"},
+		protocol.MethodFilesRename: protocol.FilesRenameParams{WorkspaceID: ws, RunID: run, From: "file.txt", To: "moved.txt"},
+		protocol.MethodFilesRemove: protocol.FilesRemoveParams{WorkspaceID: ws, RunID: run, Path: "moved.txt"},
+	} {
+		if err := c.Call(method, params, nil); err != nil {
+			t.Fatalf("%s: %v", method, err)
+		}
+	}
+	if used := e.runs.uses(); !slices.Equal(used, []domain.RunID{e.run.ID, e.run.ID, e.run.ID}) {
+		t.Fatalf("used %v, want the changed run three times", used)
 	}
 }
 

@@ -21,8 +21,9 @@ import { isTerminal, type RunRecord } from '@/store/runs'
 const resumeIDs = new Set(['resume', 'resume-with-parent', 'resume-detached'])
 
 /**
- * Resume for an ended session or an open one with no sandbox. A refusal stays above the message box, or in the Terminal
- * view's row, until the next press or Dismiss; where neither is on screen (`inline` false) it is a toast.
+ * Resume for an ended session or an open one with no sandbox or one being released. A refusal stays above the message
+ * box, or in the Terminal view's row, until the next press or Dismiss; where neither is on screen (`inline` false) it is
+ * a toast.
  */
 export function useResumeAction(run: RunRecord, inline = true): { action: { label: string; act: () => void; disabled: boolean } | null } {
   const paused = useStore((s) => s.pausedRuns[run.id])
@@ -37,7 +38,7 @@ export function useResumeAction(run: RunRecord, inline = true): { action: { labe
   useStore((s) => (run.parent_run_id ? s.runs[run.parent_run_id] : undefined))
   useSandboxServer()
   const [busy, setBusy] = useState(false)
-  if (!isTerminal(run.status) && run.sandbox?.state !== 'none') return { action: null }
+  if (!isTerminal(run.status) && run.sandbox?.state !== 'none' && run.sandbox?.state !== 'releasing') return { action: null }
   if (!runCommands({ run, paused, cap, members, self, steerOthers, predicting, stale }).some((command) => resumeIDs.has(command.id))) return { action: null }
   const act = () => {
     setBusy(true)

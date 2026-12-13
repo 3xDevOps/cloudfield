@@ -9,12 +9,13 @@ import { useCapability, useSandboxServer, useSelf } from '@/store/hooks'
 import { isTerminal, type RunRecord } from '@/store/runs'
 
 /**
- * An open session Resume brings back: one whose sandbox is gone, or a Standard one whose agent is not running and whose
- * conversation Cloudfield can reopen. One queued for its first sandbox also reports none, and the server refuses it.
+ * An open session Resume brings back: one whose sandbox is gone or being released, or a Standard one whose agent is not
+ * running and whose conversation Cloudfield can reopen. One queued for its first sandbox also reports none, and the
+ * server refuses it.
  */
 export function canResumeOpen(run: Pick<Run, 'status' | 'mode' | 'sandbox' | 'conversation_error' | 'conversation_resumable'>): boolean {
   const state = run.sandbox?.state
-  if (state === 'none') return run.status !== 'queued'
+  if (state === 'none' || state === 'releasing') return run.status !== 'queued'
   return state !== 'starting' && state !== 'ending' && agentNotRunning(run) && run.conversation_resumable === true
 }
 
@@ -37,7 +38,7 @@ export function useCanResume(run: RunRecord): boolean {
 
 /** What Resume is named on a session: Retry after a failed start. */
 export function resumeLabel(run: RunRecord): 'Resume' | 'Retry' {
-  return !isTerminal(run.status) && run.sandbox?.error ? 'Retry' : 'Resume'
+  return !isTerminal(run.status) && run.sandbox?.state === 'none' && run.sandbox.error ? 'Retry' : 'Resume'
 }
 
 /**

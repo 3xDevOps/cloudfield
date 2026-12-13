@@ -158,3 +158,29 @@ func TestAFailedBuildKeepsItsHeldMessages(t *testing.T) {
 		t.Fatalf("the held message was not delivered: %v", sent)
 	}
 }
+
+// A new sandbox mounts the home the session's row names, not the one its
+// record had: a member merge moves the home of an open session with none.
+func TestANewSandboxTakesTheHomeTheRowNames(t *testing.T) {
+	t.Parallel()
+	e := releaseEnv(t)
+	ctx := t.Context()
+	run := e.idleSession(t)
+	if err := e.sched.Release(ctx, run.ID, e.member.ID); err != nil {
+		t.Fatalf("Release: %v", err)
+	}
+	e.waitReleased(t, run.ID)
+	entry := e.entryOf(run.ID)
+	e.sched.mu.Lock()
+	entry.memberID = "mem-absorbed"
+	e.sched.mu.Unlock()
+	if err := e.sched.Resume(ctx, run.ID, e.member.ID); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	waitAwake(t, e.sched, run.ID)
+	e.sched.mu.Lock()
+	defer e.sched.mu.Unlock()
+	if entry.memberID != e.member.ID {
+		t.Fatalf("the new sandbox's home member = %q; want %q, as the row names", entry.memberID, e.member.ID)
+	}
+}

@@ -119,8 +119,8 @@ func resumeRun(c *protocol.Client, w io.Writer, p protocol.RunResumeParams) erro
 	return printConversation(w, r, true)
 }
 
-// printSandbox says that r's sandbox is starting, or why its last start
-// failed and how to try again. said is false for a sandbox that is up or
+// printSandbox says that r's sandbox is starting, that one starts after the
+// release under way, or why its last start failed and how to try again. said is false for a sandbox that is up or
 // asleep, and for a paused session that has none.
 func printSandbox(w io.Writer, r protocol.Run) (said bool, err error) {
 	switch s := r.Sandbox; {
@@ -134,6 +134,9 @@ func printSandbox(w io.Writer, r protocol.Run) (said bool, err error) {
 			line += ": " + s.Step
 		}
 		_, err = fmt.Fprintln(w, line+"; a message sent now is delivered once it is up")
+		return true, err
+	case s.State == protocol.SandboxReleasing:
+		_, err = fmt.Fprintln(w, "its sandbox is being released, and a new one starts once that is done; a message sent now is delivered once it is up")
 		return true, err
 	case s.Error != "":
 		_, err = fmt.Fprintf(w, named("its sandbox did not start: %s\n  cloudfield resume %s    # starts a new sandbox\n"), printable(s.Error), r.ID)

@@ -174,6 +174,10 @@ func TestSessionSaysWhereItsSandboxIs(t *testing.T) {
 	if !strings.Contains(text, "Cloudfield is saving its work and removing its sandbox (Saving work).") || out["sandbox"].(map[string]any)["state"] != protocol.SandboxEnding {
 		t.Fatalf("a session whose sandbox ends = %q %v", text, out)
 	}
+	text, out = get(&protocol.RunSandbox{State: protocol.SandboxReleasing, Step: protocol.SandboxStepRemove})
+	if !strings.Contains(text, "removing its sandbox (Removing the sandbox); the session stays open, and aether_resume_session or a message starts a new sandbox.") || out["sandbox"].(map[string]any)["state"] != protocol.SandboxReleasing {
+		t.Fatalf("a session whose sandbox is released = %q %v", text, out)
+	}
 	failed := "run the setup script: exit status 3"
 	text, out = get(&protocol.RunSandbox{State: protocol.SandboxNone, Error: failed})
 	if !strings.Contains(text, "It has no sandbox: the last start failed (untrusted.sandbox_error), and none starts until a person resumes it, as aether_resume_session does.") ||

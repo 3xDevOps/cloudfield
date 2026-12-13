@@ -275,6 +275,17 @@ func TestRunCloseCheckKinds(t *testing.T) {
 		if err != nil || since.Before(quietSince) || since.After(time.Now().Add(time.Second)) {
 			t.Errorf("idle_since = %q (%v), want the time of its last change, about %s", res.Runs[0].IdleSince, err, quietSince)
 		}
+
+		used := quietSince.Add(-36 * time.Hour)
+		if err = db.SetRunsLastUsed(ctx, map[domain.RunID]time.Time{quiet.ID: used}); err != nil {
+			t.Fatal(err)
+		}
+		if err = controlClient(t, e).Call(protocol.MethodRunCloseCheck, protocol.RunCloseCheckParams{RunIDs: []string{string(quiet.ID)}}, &res); err != nil {
+			t.Fatal(err)
+		}
+		if want := used.Format(time.RFC3339); res.Runs[0].IdleSince != want {
+			t.Errorf("idle_since = %q, want %s, when a person last used it", res.Runs[0].IdleSince, want)
+		}
 	})
 }
 

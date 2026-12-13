@@ -149,6 +149,8 @@ describe('Resume', () => {
     expect(resume?.predict).toBeUndefined()
     expect((await perform(resume)).runResume).toHaveBeenCalledWith('run_1')
     expect(find(commands({ ...open, sandbox: { state: 'starting', step: 'Running setup' } }), 'resume')).toBeUndefined()
+    // During a release the server starts a new sandbox once it is done.
+    expect((await perform(find(commands({ ...open, sandbox: { state: 'releasing', step: 'Saving work' } }), 'resume'))).runResume).toHaveBeenCalledWith('run_1')
   })
 
   it('resumes the agent of a Standard session whose conversation Cloudfield can reopen', async () => {
@@ -204,6 +206,46 @@ describe('Resume', () => {
     expect(body({ ...live, mode: 'headless' })).toContain('Resume starts a new sandbox')
     server([])
     expect(body(live)).toContain('cannot be resumed')
+  })
+})
+
+describe('Free sandbox', () => {
+  const cap = { hasMethod: () => true, hasLocal: () => false, hasWS: () => true }
+  const open = { member_id: bob.id, mode: 'tui', status: 'needs-attention', sandbox: { state: 'awake' } } as const
+  const free = (over: Partial<Run>, ctx: Partial<RunCommandContext> = {}) =>
+    runCommands({ run: toRecord(run({ ...open, ...over })), paused: false, cap, members: {}, self: { id: bob.id, role: 'collaborator' }, ...ctx })
+      .find((command) => command.id === 'release')
+  let previous = useStore.getState()
+  beforeEach(() => {
+    previous = useStore.getState()
+    useStore.setState({ info: { ...serverInfo, features: ['release'] } })
+  })
+  afterEach(() => useStore.setState(previous))
+
+  it('frees the sandbox of an open session, awake or asleep, after a confirmation that names what goes and what stays', async () => {
+    for (const sandbox of [{ state: 'awake' }, { state: 'asleep' }] as const) expect(free({ sandbox })?.label).toBe('Free sandbox…')
+    const command = free({ mode: 'acp' })!
+    expect(command.confirm?.title).toBe('Free this session\'s sandbox?')
+    expect(command.confirm?.body).toBe('Cloudfield commits this session\'s work to aether/run-1-checkout, then removes its sandbox. ' +
+      'Lost: running processes, installed packages and files git ignores. The session stays open; a message or Resume starts a new sandbox on that branch.')
+    const deps = { api: fakeApi() } as unknown as CommandDeps
+    await command.perform(deps)
+    expect(deps.api.runRelease).toHaveBeenCalledWith('run_1')
+  })
+
+  it('is not offered with no sandbox to free, for a Background or ended session, nor to a member who may not kill it', () => {
+    for (const sandbox of [{ state: 'none' }, { state: 'starting', step: 'Running setup' }, { state: 'releasing', step: 'Saving work' }, { state: 'ending', step: 'Saving work' }] as const) {
+      expect(free({ sandbox }), sandbox.state).toBeUndefined()
+    }
+    expect(free({ mode: 'headless' })).toBeUndefined()
+    expect(free({ status: 'merged' })).toBeUndefined()
+    expect(free({}, { self: { id: vera.id, role: 'viewer' } })).toBeUndefined()
+    expect(free({ member_id: alice.id, protected: true })).toBeUndefined()
+  })
+
+  it('is not offered by a server without the release feature, whose run.release refuses an open session', () => {
+    useStore.setState({ info: { ...serverInfo, features: ['sandbox', 'discard'] } })
+    expect(free({})).toBeUndefined()
   })
 })
 

@@ -710,6 +710,49 @@ func TestPlanMergeRefusals(t *testing.T) {
 	}
 }
 
+// An open session whose sandbox is gone runs nothing as its member, so it
+// does not hold a merge back; it moves to the survivor and stays open with
+// no sandbox. While it holds a sandbox the refusal names it and how to free
+// it.
+func TestMergeMovesAnOpenSessionWithNoSandbox(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	a := mustCreateMember(t, db)
+	b := &domain.Member{DisplayName: "B", TailnetLogin: "b@", Color: "#3cb44b", Role: domain.RoleCollaborator}
+	if err := db.CreateMember(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateMergeCode(ctx, a.ID, "code", now, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	w := mustCreateWorkspace(t, db)
+	run := mustCreateRun(t, db, w.ID, b.ID, domain.RunNeedsAttention)
+	if _, err := db.PlanMerge(ctx, "code", b.ID, "", now); !isRefusal(err, string(run.ID)) || !isRefusal(err, "cloudfield free <session-id>") {
+		t.Fatalf("PlanMerge beside an open session with a sandbox = %v; want it named with cloudfield free", err)
+	}
+	if err := db.SetRunSandboxReleased(ctx, run.ID, now); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := db.PlanMerge(ctx, "code", b.ID, "", now)
+	if err != nil {
+		t.Fatalf("PlanMerge beside an open session with no sandbox: %v", err)
+	}
+	pm, err := db.ProposeMerge(ctx, MergeProposal{CodeHash: "code", Proposer: b.ID, Keep: a.ID, Digest: plan.Digest, Now: now, Expires: now.Add(time.Minute)})
+	if err != nil {
+		t.Fatalf("ProposeMerge: %v", err)
+	}
+	if _, err = db.AcceptMerge(ctx, MergeAccept{ProposalID: pm.ProposalID, Caller: a.ID, Digest: plan.Digest, Now: now,
+		ConfirmedByKind: "ssh", ConfirmedBy: "test"}); err != nil {
+		t.Fatalf("AcceptMerge: %v", err)
+	}
+	got, err := db.GetRun(ctx, run.ID)
+	if err != nil || got.MemberID != a.ID || got.AccountMemberID != a.ID || got.HomeMemberID != a.ID ||
+		got.Status != domain.RunNeedsAttention || got.SandboxReleasedAt == nil {
+		t.Fatalf("session after the merge = %+v, %v; want it the survivor's, open, with no sandbox", got, err)
+	}
+}
+
 func isRefusal(err error, contains string) bool {
 	var r *MergeRefusal
 	return errors.As(err, &r) && strings.Contains(r.Message, contains)

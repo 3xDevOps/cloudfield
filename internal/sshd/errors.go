@@ -62,7 +62,15 @@ func rpcError(err error) *protocol.Error {
 		return typed
 	}
 	if limit := (*store.LiveSessionLimitError)(nil); errors.As(err, &limit) {
-		return &protocol.Error{Code: protocol.CodeInvalidState, Message: limit.Error()}
+		out := &protocol.Error{Code: protocol.CodeInvalidState, Message: limit.Error()}
+		holding := protocol.LiveSessionLimit{Holding: []protocol.LiveSession{}}
+		for _, live := range limit.Holding {
+			holding.Holding = append(holding.Holding, protocol.LiveSession{RunID: string(live.ID), Title: live.Title})
+		}
+		if data, marshalErr := json.Marshal(holding); marshalErr == nil {
+			out.Data = data
+		}
+		return out
 	}
 	if errors.Is(err, permissions.ErrNoAccess) {
 		return &protocol.Error{Code: protocol.CodeNotFound, Message: store.ErrNotFound.Error()}
@@ -125,6 +133,36 @@ func rpcError(err error) *protocol.Error {
 		if data, marshalErr := json.Marshal(protocol.SetupFailure{SetupOutput: setup.Output}); marshalErr == nil {
 			out.Data = data
 		}
+	}
+	return out
+}
+
+// freeableHolding keeps, of the sessions a refusal at the live session
+// limit lists, those member may free, by run.release's Kill check: the
+// limit counts the sessions' owner, who can be another member with
+// sessions in workspaces member cannot reach.
+func (s *Server) freeableHolding(ctx context.Context, member domain.MemberID, perr *protocol.Error) *protocol.Error {
+	var limit protocol.LiveSessionLimit
+	if perr.Code != protocol.CodeInvalidState || json.Unmarshal(perr.Data, &limit) != nil || limit.Holding == nil {
+		return perr
+	}
+	out := &protocol.Error{Code: perr.Code, Message: perr.Message}
+	actor, err := resolveActor(ctx, s.cfg.Store, member)
+	if err != nil {
+		return out
+	}
+	kept := []protocol.LiveSession{}
+	for _, live := range limit.Holding {
+		r, runErr := s.cfg.Store.GetRun(ctx, domain.RunID(live.RunID))
+		if runErr != nil {
+			continue
+		}
+		if ws, wsErr := s.cfg.Store.GetWorkspace(ctx, r.WorkspaceID); wsErr == nil && permissions.Check(permissions.Kill, actor, runTargetOf(r, ws)) == nil {
+			kept = append(kept, live)
+		}
+	}
+	if data, marshalErr := json.Marshal(protocol.LiveSessionLimit{Holding: kept}); marshalErr == nil {
+		out.Data = data
 	}
 	return out
 }

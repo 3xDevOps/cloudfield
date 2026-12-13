@@ -1290,9 +1290,12 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 			(shownWait == "" || !strings.HasPrefix(r.Reason, waitBrokenReasonPrefix) && r.Reason != turnEndedReason)) {
 		sc.IdleShown = false
 	}
-	var asleepSince time.Time
+	var asleepSince, lastUsedSaved time.Time
 	if sc.AsleepSince != nil {
 		asleepSince = *sc.AsleepSince
+	}
+	if r.LastUsedAt != nil {
+		lastUsedSaved = *r.LastUsedAt
 	}
 	var wakeErr error
 	if sc.WakeError != "" {
@@ -1418,10 +1421,14 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		done:               make(chan struct{}),
 		starting:           sc.Starting,
 		startErr:           sc.StartError,
-		// A record an older server wrote has no person's pause of its own.
-		personPaused: sc.PersonPaused || sc.Paused && sc.AsleepSince == nil && !sc.DiskHeld,
-		endedBefore:  sc.EndedBefore,
-		end:          sc.Ending,
-		finalizing:   sc.Ending != nil,
+		// A record an older server wrote has no person's pause of its own,
+		// nor an end, whose freeze is no pause.
+		personPaused:  sc.PersonPaused || sc.Paused && sc.AsleepSince == nil && !sc.DiskHeld && sc.Ending == nil,
+		endedBefore:   sc.EndedBefore,
+		end:           sc.Ending,
+		finalizing:    sc.Ending != nil,
+		lastUsed:      seedLastUsed(r, sc),
+		lastUsedSaved: lastUsedSaved,
+		withdrawn:     sc.Withdrawn,
 	}
 }

@@ -17,6 +17,11 @@ const FeatureResumeBackground = "resume-background"
 // run.discard as an unknown method.
 const FeatureDiscard = "discard"
 
+// FeatureRelease marks a server whose run.release frees an open session's
+// sandbox and keeps the session open. An older server refuses an open
+// session as not finished.
+const FeatureRelease = "release"
+
 // The states of a session's sandbox.
 const (
 	SandboxAwake  = "awake"
@@ -28,6 +33,10 @@ const (
 	// SandboxEnding: the session's end is saving its work, then deleting
 	// the sandbox. It always leaves for none.
 	SandboxEnding = "ending"
+	// SandboxReleasing: the same steps as ending, for an open session that
+	// stays open, after it went unused or a person freed its sandbox. It
+	// always leaves for none.
+	SandboxReleasing = "releasing"
 )
 
 // The steps a sandbox start goes through, worded for a person.
@@ -41,10 +50,11 @@ const (
 	SandboxStepConversation = "Reopening the conversation"
 )
 
-// The steps an end goes through, worded for a person. SandboxStepWaitToSave
-// is a sandbox waiting its turn to be saved and deleted, such as one an
-// older server kept for an ended session; SandboxStepWaitForMemory is an
-// end whose boot to save the work waits for host memory.
+// The steps an end or a release goes through, worded for a person.
+// SandboxStepWaitToSave is a sandbox waiting its turn to be saved and
+// deleted, such as one an older server kept for an ended session;
+// SandboxStepWaitForMemory is one whose boot to save the work waits for
+// host memory.
 const (
 	SandboxStepSave          = "Saving work"
 	SandboxStepRemove        = "Removing the sandbox"
@@ -52,15 +62,15 @@ const (
 	SandboxStepWaitForMemory = "Waiting for memory to save work"
 )
 
-// RunSandbox is a session's sandbox. Step is the step a start or an end is
-// at, while State is starting or ending. Error is why the last start failed
-// or was refused; no start begins without a person while it is set. While
-// State is ending, Error is instead why the end's last boot or sandbox
-// removal failed, set only while the end waits to try again from RetryAt
-// (RFC 3339). ReleasedAt is when the sandbox went, while State is none.
-// EndedBefore is the status the session had before run.resume reopened it,
-// kept until a start succeeds: run.close then writes that status back
-// instead of a new end.
+// RunSandbox is a session's sandbox. Step is the step a start, an end or a
+// release is at, while State is starting, ending or releasing. Error is why
+// the last start failed or was refused; no start begins without a person
+// while it is set. While State is ending or releasing, Error is instead why
+// the last boot or sandbox removal failed, set only while it waits to try
+// again from RetryAt (RFC 3339). ReleasedAt is when the sandbox went, while
+// State is none. EndedBefore is the status the session had before
+// run.resume reopened it, kept until a start succeeds: run.close then
+// writes that status back instead of a new end.
 type RunSandbox struct {
 	State       string  `json:"state"`
 	Step        string  `json:"step,omitempty"`
@@ -68,6 +78,20 @@ type RunSandbox struct {
 	RetryAt     string  `json:"retry_at,omitempty"`
 	ReleasedAt  *string `json:"released_at,omitempty"`
 	EndedBefore string  `json:"ended_before,omitempty"`
+}
+
+// LiveSessionLimit is the Data of a refusal at the live session limit: the
+// member's sessions that hold a sandbox, least recently used first. Freeing
+// the sandbox of one with run.release makes room.
+type LiveSessionLimit struct {
+	Holding []LiveSession `json:"holding"`
+}
+
+// LiveSession is a session that counts toward the live session limit. Title
+// is its title, or its task while it has none.
+type LiveSession struct {
+	RunID string `json:"run_id"`
+	Title string `json:"title"`
 }
 
 // RunResumeParams are run.resume's and run.relaunch's. AccountMemberID and

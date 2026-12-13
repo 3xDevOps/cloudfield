@@ -256,6 +256,9 @@ type Store interface {
 	// SetRunProtected sets only the run's protected flag, leaving every
 	// other field untouched.
 	SetRunProtected(ctx context.Context, id domain.RunID, protected bool) error
+	// SetRunsLastUsed writes each run's LastUsedAt in one transaction,
+	// skipping a run that no longer exists.
+	SetRunsLastUsed(ctx context.Context, used map[domain.RunID]time.Time) error
 	// SetRunArchived is the narrow, conditional archive/restore mutator;
 	// see its doc comment on the DB implementation for the exact rules.
 	SetRunArchived(ctx context.Context, id domain.RunID, at *time.Time) (bool, error)

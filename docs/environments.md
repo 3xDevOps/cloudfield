@@ -465,8 +465,9 @@ thresholds and what to do.
 session: it refuses one that would give them more live sessions than the
 limit. Live means queued, provisioning, running or needing attention with a
 sandbox or one starting, subsessions included, in every workspace, paused or
-asleep or not; an open session with no sandbox, as after a start that
-failed, does not count until it starts one again. A
+asleep or not; an open session with no sandbox, as after a
+[release](failure-handling.md#idle-release) or a start that failed, does
+not count until it starts one again. A
 handoff is not checked: it moves a session and adds no load, so it can take
 the member who receives it over the limit. A finished session, even
 one whose end is still removing its sandbox, and a
@@ -489,6 +490,16 @@ At the limit, a launch and a resume of an ended session are refused with
 ```text
 Ada has 8 live sessions, the limit; close one or ask a super admin
 ```
+
+The refusal lists the member's sessions that hold a sandbox, least recently
+used first: the dashboard shows them under it with **Free sandbox** beside
+each, the CLI prints a `cfd free <session-id>` line for each under the
+error, and the error's `data` carries them as
+`{"holding":[{"run_id":"...","title":"..."}]}`. Freeing one makes room and
+keeps that session open
+([Free a sandbox now](failure-handling.md#free-a-sandbox-now)). A member
+who resumes another member's session sees only the listed sessions they may
+kill, which are the ones they may free.
 
 The start of a sandbox for an open session that has none is answered at
 once and then fails as a start, with that message as the session's sandbox
@@ -802,12 +813,12 @@ What changes:
 
 Reporting success or failure leaves an interactive session open for follow-up.
 An idle Enhanced Claude Code session sleeps, and so does any idle session in a
-VM ([Idle sleep](failure-handling.md#idle-sleep)). A session with no activity
-for 7 days, waiting for you or not, is closed for you as
-**Close** would close it ([What stays after a session
-ends](failure-handling.md#what-stays-after-a-session-ends)). **Close**
-commits the session's work to its branch, then removes its container or VM
-with what was installed and the files git ignores, and its browser
+VM ([Idle sleep](failure-handling.md#idle-sleep)). A session nobody uses
+for 48 hours, waiting for you or not, stays open and gives up its sandbox:
+its work is committed to its branch, and its next message or **Resume**
+starts a new sandbox ([Idle release](failure-handling.md#idle-release)).
+**Close** commits the session's work to its branch, then removes its
+container or VM with what was installed and the files git ignores, and its browser
 companion, the Chromium container behind its Browser view. **Resume**
 builds a new sandbox on the session's branch, with a new companion when its
 Browser view is next used.

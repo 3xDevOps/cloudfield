@@ -54,7 +54,7 @@ func (s *Server) runCloseCheck(ctx context.Context, member domain.MemberID, para
 		if perr == nil {
 			s.discoverPullRequests(domain.RunID(id))
 			check.MergedPullRequest = merged
-			if since, err := s.cfg.Store.RunLastChange(ctx, domain.RunID(id)); err != nil {
+			if since, err := s.idleSince(ctx, domain.RunID(id)); err != nil {
 				perr = rpcError(err)
 			} else {
 				check.IdleSince = since.UTC().Format(time.RFC3339)
@@ -68,6 +68,19 @@ func (s *Server) runCloseCheck(ctx context.Context, member domain.MemberID, para
 		out.Runs = append(out.Runs, check)
 	}
 	return out, nil
+}
+
+// idleSince is when a person last used run, or, on a row from before that
+// was recorded, when its status, reason or activity last changed.
+func (s *Server) idleSince(ctx context.Context, id domain.RunID) (time.Time, error) {
+	run, err := s.cfg.Store.GetRun(ctx, id)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if run.LastUsedAt != nil {
+		return *run.LastUsedAt, nil
+	}
+	return s.cfg.Store.RunLastChange(ctx, id)
 }
 
 // closeWarnings also reports whether a merged pull request of the run's

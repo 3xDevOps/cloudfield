@@ -3620,6 +3620,12 @@ WHERE status IN ('completed', 'merged', 'abandoned', 'failed', 'interrupted')
 	`
 ALTER TABLE workspaces ADD COLUMN branch_prefix TEXT;
 `,
+	// v165: when a person last used an open session (store/runs.go), which
+	// releases its sandbox once it is old enough. The server fills it for
+	// the open sessions from before at its first start.
+	`
+ALTER TABLE runs ADD COLUMN last_used_at INTEGER;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

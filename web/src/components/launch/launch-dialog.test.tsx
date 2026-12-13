@@ -1427,6 +1427,47 @@ describe('new run', () => {
     expect(within(alert).getByLabelText('Setup script output').textContent).toBe('npm error code E401\n')
   })
 
+  const atLimit = () => vi.mocked(api.runLaunch).mockRejectedValueOnce(Object.assign(
+    new Error('run.launch: Alice has 3 live sessions, the limit; close one or ask a super admin'),
+    { data: { holding: [{ run_id: 'run_old', title: 'Fix the flaky upload test' }, { run_id: 'run_new', title: '' }, { run_id: 'run_bg', title: 'Nightly dependency bump' }] } },
+  ))
+
+  it.each([1280, 390])('lists the sessions that hold a sandbox under a refusal at the live session limit, each with Free sandbox but a Background one, at %ipx', async (width) => {
+    atViewport(width, { pointer: width < 400 ? 'coarse' : 'fine' })
+    useStore.setState({ info: { ...serverInfo, features: ['release'] }, runs: runRecords(run({ id: 'run_bg', mode: 'headless' })) })
+    atLimit()
+    const release = Promise.withResolvers<Record<string, never>>()
+    vi.mocked(api.runRelease).mockReturnValueOnce(release.promise).mockRejectedValueOnce(new Error('run.release: a sandbox is not released during a turn'))
+    await open()
+    fireEvent.click(launchButton())
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('Alice has 3 live sessions, the limit')
+    expect(within(alert).getByText('Launch failed')).toBeDefined()
+    const rows = within(within(alert).getByRole('list', { name: 'Sessions that hold a sandbox' })).getAllByRole('listitem')
+    expect(rows.map((row) => row.textContent)).toEqual(['Fix the flaky upload testFree sandbox', 'run_newFree sandbox', 'Nightly dependency bumpBackground: freed when it ends'])
+    fireEvent.click(within(rows[0]).getByRole('button', { name: 'Free sandbox' }))
+    expect(api.runRelease).toHaveBeenCalledWith('run_old')
+    expect(within(rows[0]).getByRole('button', { name: 'Freeing…' })).toHaveProperty('disabled', true)
+    await act(async () => release.resolve({}))
+    expect(rows[0].textContent).toBe('Fix the flaky upload testFreed')
+    expect(within(alert).getByText('A sandbox is free. Press Launch to try again.')).toBeDefined()
+    expect(within(alert).queryByText('Launch failed')).toBeNull()
+    fireEvent.click(within(rows[1]).getByRole('button', { name: 'Free sandbox' }))
+    expect(await within(rows[1]).findByText('a sandbox is not released during a turn')).toBeDefined()
+    expect(within(rows[1]).getByRole('button', { name: 'Free sandbox' })).toBeDefined()
+    expect(api.runLaunch).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers no Free sandbox in the list from a server without the release feature', async () => {
+    atLimit()
+    await open()
+    fireEvent.click(launchButton())
+    const list = within(await screen.findByRole('list', { name: 'Sessions that hold a sandbox' }))
+    expect(list.getAllByRole('listitem').map((row) => row.textContent)).toEqual(['Fix the flaky upload test', 'run_new', 'Nightly dependency bump'])
+    expect(list.queryByRole('button')).toBeNull()
+  })
+
   it('gives an admin the adopt command and the way to the workspace settings page', async () => {
     const command = 'cloudfield workspace mirror adopt --workspace ' + workspace.id + ' --generation 3 --commit ' + 'a'.repeat(40) + ' --yes'
     const text = 'gitengine: mirror no-candidate for branch "dev": revision ' + 'a'.repeat(40) + ' is waiting for an admin to adopt it; check that it is the upstream commit you expect, then run: ' + command

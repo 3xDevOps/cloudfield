@@ -504,6 +504,9 @@ type sidecar struct {
 	EndedBefore  *endedBefore `json:"ended_before,omitempty"`
 	// Ending is the end under way, written before its agent stops.
 	Ending *endIntent `json:"ending,omitempty"`
+	// Withdrawn is the text of the request the last release withdrew, until
+	// a new sandbox's line says it.
+	Withdrawn string `json:"withdrawn,omitempty"`
 }
 
 // sidecar snapshots the entry's durable state. Caller must hold s.mu.
@@ -624,6 +627,7 @@ func (e *supervised) sidecar() sidecar {
 		PersonPaused:        e.personPaused,
 		EndedBefore:         e.endedBefore,
 		Ending:              e.end,
+		Withdrawn:           e.withdrawn,
 	}
 }
 

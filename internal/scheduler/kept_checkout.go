@@ -102,13 +102,13 @@ func (s *Scheduler) holdKept(ctx context.Context, run domain.RunID) (*domain.Run
 
 // removeCheckoutByRule removes each checkout of r's session, its own and
 // each extra repository's, that holds nothing its branch lacks, once it has
-// checked them for work a commit cannot carry and captured evidence; a
-// check that fails keeps them all, as does an open session that works in
-// r's checkout. A kept one is a checkout-kept row of r with why; once none
-// is kept, every row of r goes and r's checkout is forgotten. The caller
-// holds the session, so nothing starts in a checkout meanwhile. The
-// evidence service keeps one packet per evidenceKey and holds the session
-// from that capture through the removal.
+// checked them for work a commit cannot carry and captured evidence, none
+// with no evidenceKey; a check that fails keeps them all, as does an open
+// session that works in r's checkout. A kept one is a checkout-kept row of
+// r with why; once none is kept, every row of r goes and r's checkout is
+// forgotten. The caller holds the session, so nothing starts in a checkout
+// meanwhile. The evidence service keeps one packet per evidenceKey and
+// holds the session from that capture through the removal.
 func (s *Scheduler) removeCheckoutByRule(ctx context.Context, r *domain.Run, evidenceKey string) error {
 	active, err := s.cfg.Store.ListActiveRuns(ctx)
 	if err != nil {
@@ -122,7 +122,7 @@ func (s *Scheduler) removeCheckoutByRule(ctx context.Context, r *domain.Run, evi
 	if err = s.checkUncarried(ctx, r.ID); err != nil {
 		return fmt.Errorf("scheduler: check session %s's checkout for work a commit cannot carry: %w", r.ID, err)
 	}
-	err = s.captureEvidence(ctx, r.ID, store.EvidenceFinish, evidenceKey, func(cleanupCtx context.Context) error {
+	remove := func(cleanupCtx context.Context) error {
 		cleanupCtx, cancel := context.WithTimeout(cleanupCtx, checkoutCleanupTimeout)
 		defer cancel()
 		if devErr := s.deleteDevelopment(cleanupCtx, r.ID); devErr != nil {
@@ -132,7 +132,12 @@ func (s *Scheduler) removeCheckoutByRule(ctx context.Context, r *domain.Run, evi
 			return fmt.Errorf("scheduler: remove session checkout: %w", rmErr)
 		}
 		return nil
-	})
+	}
+	if evidenceKey == "" {
+		err = remove(ctx)
+	} else {
+		err = s.captureEvidence(ctx, r.ID, store.EvidenceFinish, evidenceKey, remove)
+	}
 	var kept []domain.PublishRefusal
 	for _, f := range gitengine.FinalFailures(err) {
 		if f.Outcome == domain.PublishCheckoutKept {

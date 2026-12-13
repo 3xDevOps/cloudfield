@@ -104,6 +104,10 @@ func TestCollaboratorKillsOthersRunViewerDenied(t *testing.T) {
 	vc := controlAs(t, e, viewer)
 	wantDenied(t, vc.Call(protocol.MethodRunKill, protocol.RunIDParams{RunID: string(e.run.ID)}, nil), "viewer run.kill")
 	wantDenied(t, vc.Call(protocol.MethodRunRelease, protocol.RunIDParams{RunID: string(e.run.ID)}, nil), "viewer run.release")
+	var info protocol.ServerInfoResult
+	if err := vc.Call(protocol.MethodServerInfo, struct{}{}, &info); err != nil || !slices.Contains(info.Features, protocol.FeatureRelease) {
+		t.Fatalf("server.info features = %v, %v; want %q, which the dashboard checks before Free sandbox", info.Features, err, protocol.FeatureRelease)
+	}
 	wantDenied(t, vc.Call(protocol.MethodRunDelete, protocol.RunIDParams{RunID: string(e.run.ID)}, nil), "viewer run.delete")
 	wantDenied(t, vc.Call(protocol.MethodRunLaunch, protocol.RunLaunchParams{
 		WorkspaceID: string(e.ws.ID), Task: "t", Harness: "claude",

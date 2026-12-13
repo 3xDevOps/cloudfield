@@ -145,6 +145,9 @@ func (s *Server) runRepoAuthority(ctx context.Context, member domain.MemberID, r
 	if authorityErr := authorize(ctx, mutation); authorityErr != nil {
 		return call, authorityErr
 	}
+	if mutation {
+		s.cfg.Runs.NoteUse(run.ID)
+	}
 	execution, executionErr := s.cfg.Services.RunRepo.Execution(ctx, *run)
 	if executionErr != nil {
 		call.run, call.repo, call.account, call.home, call.authorize = *run, repo, account, run.HomeMember(), authorize

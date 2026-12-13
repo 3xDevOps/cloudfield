@@ -39,7 +39,7 @@ func TestInTheSaveBandALaunchIsRefusedAndAMemorySaveFits(t *testing.T) {
 	_, err := e.sched.reserveLaunch(t.Context(), "", false, nil)
 	want := "scheduler: insufficient disk headroom: Cloudfield data filesystem has 8589934592 free bytes and 0 bytes booked by writes under way; " +
 		"a launch needs 1073741824 bytes above the 16106127360 kept free (the 5368709120 reserve, 10737418240 for saving session VM memory): 8589934592 bytes short; " +
-		"disk cleanup found nothing more to free at "
+		"disk cleanup is saving the work of a sleeping session and removing its sandbox"
 	if !errors.Is(err, ErrDiskFull) || !strings.HasPrefix(err.Error(), want) {
 		t.Fatalf("a launch into the room kept for memory saves:\n%v\nwant\n%s...", err, want)
 	}

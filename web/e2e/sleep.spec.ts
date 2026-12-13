@@ -3,19 +3,22 @@
 // sleeps, and a message or Resume starts it again into the same conversation.
 // Then an Enhanced session whose agent cannot restore its conversation:
 // the sandbox stays up, and only a person's Retry or Start a new
-// conversation opens one. Last, a session a failed start left with no
+// conversation opens one. Then a session a failed start left with no
 // sandbox: Resume and send starts one and hands it the message once it is
-// up.
+// up. Last, a session nobody used: it sleeps, loses its sandbox and stays
+// where it was; typing a message starts a new sandbox, and the message
+// brings its conversation back.
 
 import { execFileSync } from 'node:child_process'
 import { rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { filledButtons } from './ended-session'
+import { holdEnd } from './held-end'
 import { expect, test } from './fixtures'
 import { runContainer } from './harness/docker'
 import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
-import { closedSession, failSetup, holdSetup } from './new-sandbox'
+import { answeredSession, closedSession, failSetup, holdSetup } from './new-sandbox'
 import { SessionViews } from './pages/session-views'
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
@@ -160,5 +163,56 @@ test.describe('a session a failed start left with no sandbox', () => {
     release()
     await expect(log.getByText('pong', { exact: true })).toBeVisible({ timeout: 120_000 })
     await expect(log.getByText('Waits for the sandbox')).toHaveCount(0)
+  })
+})
+
+test.describe('a session nobody used for a while', () => {
+  // Longer than a sandbox takes to start: a new sandbox gets the whole time from the start of its build.
+  test.use({ serverOptions: { args: ['--run-sleep-after', '3s', '--run-release-after', '30s', '--poll-interval', '1s'] } })
+
+  test('loses its sandbox but stays where it was, and a message brings its conversation back', async ({ page, aether }, testInfo) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    const releaseHeld = await holdEnd(page)
+    const { member, runID } = await answeredSession(page, aether)
+    const read = async () => (await member.api.rpc<{
+      run: { status: string; finished_at: string | null; conversation_error?: string; sandbox?: { state: string; released_at?: string } }
+    }>('run.get', { run_id: runID })).run
+    const callout = (text: string) => page.locator('[data-slot="callout"]').filter({ hasText: text, visible: true })
+    await expect(callout('Asleep since')).toBeVisible({ timeout: 60_000 })
+
+    await expect(callout('Freeing the sandbox: saving work')).toBeVisible({ timeout: 120_000 })
+    for (const [name, width] of [['desktop', 1440], ['430', 430], ['360', 360]] as const) {
+      await page.setViewportSize({ width, height: 900 })
+      await page.screenshot({ path: testInfo.outputPath(`freeing-the-sandbox-${name}.png`), animations: 'disabled' })
+    }
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await expect.poll(async () => (await read()).sandbox?.released_at, { timeout: 60_000 }).toBeTruthy()
+    releaseHeld()
+    const released = await read()
+    expect([released.status, released.finished_at, released.sandbox?.state]).toEqual(['needs-attention', null, 'none'])
+    await expect(page.getByText(/^No sandbox since /).filter({ visible: true }).first()).toBeVisible()
+    await expect(callout('Freeing the sandbox:')).toHaveCount(0)
+    for (const [name, width] of [['desktop', 1440], ['430', 430], ['360', 360]] as const) {
+      await page.setViewportSize({ width, height: 900 })
+      await page.screenshot({ path: testInfo.outputPath(`no-sandbox-${name}.png`), animations: 'disabled' })
+    }
+    await page.setViewportSize({ width: 1440, height: 900 })
+
+    const box = page.getByRole('combobox', { name: 'Message the agent' })
+    await expect(box).toHaveAttribute('placeholder', 'Your message waits until the sandbox is up')
+    await expect(page.getByText('The session has no sandbox. Start typing, or press Resume, to build a new one on its branch.').filter({ visible: true })).toBeVisible()
+    await box.fill('ping')
+    await expect.poll(async () => (await read()).sandbox?.state, { timeout: 30_000 }).not.toBe('none')
+    // Typing started the sandbox, so the box offers a plain Send.
+    const send = page.getByRole('button', { name: 'Send', exact: true })
+    await expect(send).toBeEnabled({ timeout: 60_000 })
+    await send.click()
+    // The new sandbox's line rides with the message, so the mock answers with its recorded turn.
+    const log = page.getByRole('log', { name: 'Chat' })
+    await expect(log.getByText('pong', { exact: true })).toBeVisible({ timeout: 120_000 })
+    await expect(log.getByText('New sandbox', { exact: true })).toBeVisible()
+    await expect.poll(async () => JSON.stringify((await member.api.rpc<{ frames: unknown[] }>('run.acp.history', { run_id: runID })).frames))
+      .toContain('The conversation was restored.')
+    expect((await read()).conversation_error ?? '').toBe('')
   })
 })

@@ -222,11 +222,14 @@ func TestAnEndMakesRoomForItsBoot(t *testing.T) {
 	}
 }
 
-// An idle close whose VM does not boot says the checkout is kept, and never
+// A release whose VM does not boot says the checkout is kept, and never
 // that the work is on the branch.
-func TestAnIdleCloseWithNoBootSaysTheCheckoutIsKept(t *testing.T) {
+func TestAReleaseWithNoBootSaysTheCheckoutIsKept(t *testing.T) {
 	t.Parallel()
-	e, vr, _, _ := newVMEnv(t, func(cfg *Config) { cfg.captureAnswer = 50 * time.Millisecond })
+	e, vr, _, _ := newVMEnv(t, func(cfg *Config) {
+		cfg.captureAnswer = 50 * time.Millisecond
+		cfg.RunReleaseAfter = time.Hour
+	})
 	sub := e.subscribe(t)
 	run := e.launchACP(t, "say pong")
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
@@ -234,22 +237,27 @@ func TestAnIdleCloseWithNoBootSaysTheCheckoutIsKept(t *testing.T) {
 	vr.mu.Lock()
 	vr.bootErr = errors.New("boot: no space left on device")
 	vr.mu.Unlock()
-	e.sched.closeIdleRuns(t.Context(), time.Now().UTC().Add(idleCloseAfter+time.Hour))
-	e.waitEnded(t, run.ID)
-	noBoot, closed := false, false
+	e.unused(run.ID)
+	e.releasePasses(t, run.ID)
+	noBoot := false
 	for {
 		msg := waitTimelineEvent(t, sub, run.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message
-		if strings.Contains(msg, "committed") {
-			t.Fatalf("an idle close whose VM did not boot notes %q", msg)
+		if strings.Contains(msg, "committed") || strings.Contains(msg, "its work is on branch") {
+			t.Fatalf("a release whose VM did not boot notes %q", msg)
 		}
 		noBoot = noBoot || strings.Contains(msg, "could not boot")
-		closed = closed || msg == idleClosedNote
-		if strings.HasPrefix(msg, endEvidenceNote) {
+		if strings.HasPrefix(msg, "Released this session's sandbox") {
+			if !strings.Contains(msg, "keeps its checkout") {
+				t.Fatalf("the release notes %q; want it to say the checkout is kept", msg)
+			}
 			break
 		}
 	}
-	if !noBoot || !closed {
-		t.Fatalf("the idle close noted the failed boot %v and why it closed %v; want both", noBoot, closed)
+	if !noBoot {
+		t.Fatal("the release did not note the failed boot")
+	}
+	if row, err := e.db.GetRun(t.Context(), run.ID); err != nil || !row.Status.Live() || e.rt.byName(string(run.ID)) != nil {
+		t.Fatalf("row %+v, %v, VM kept %v; want the session open and its VM gone", row, err, e.rt.byName(string(run.ID)) != nil)
 	}
 }
 

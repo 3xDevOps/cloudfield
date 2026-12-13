@@ -2,7 +2,7 @@ import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@te
 import { createElement } from 'react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
-import { canResume, useResumeRun } from '@/lib/resume'
+import { canResume, resumeLabel, useResumeRun } from '@/lib/resume'
 import type { Run } from '@/lib/types'
 import { ResumeChoice } from '@/routes/run/resume-action'
 import { useStore } from '@/store'
@@ -29,6 +29,11 @@ beforeEach(() => {
 })
 afterEach(() => useStore.setState(previous))
 
+it('names Resume Retry after a failed start only, not while a release waits after a failed step', () => {
+  expect(resumeLabel(toRecord(run({ status: 'needs-attention', sandbox: { state: 'none', error: 'setup script exited 3' } })))).toBe('Retry')
+  expect(resumeLabel(toRecord(run({ status: 'needs-attention', sandbox: { state: 'releasing', step: 'Removing the sandbox', error: 'device busy', retry_at: '2026-08-14T10:31:00Z' } })))).toBe('Resume')
+})
+
 describe('canResume', () => {
   const cap = { hasMethod: () => true, hasLocal: () => false, hasWS: () => true }
   const viewer = { maySteer: true, sandbox: true }
@@ -47,6 +52,7 @@ describe('canResume', () => {
     expect(can({ status: 'queued', sandbox: { state: 'none' } })).toBe(false)
     expect(can({ ...open, sandbox: { state: 'starting', step: 'Running setup' } })).toBe(false)
     expect(can({ ...open, sandbox: { state: 'ending', step: 'Saving work' } })).toBe(false)
+    expect(can({ ...open, sandbox: { state: 'releasing', step: 'Saving work' } })).toBe(true)
     expect(can({ ...open, asleep_since: '2026-08-14T10:30:00Z', sandbox: { state: 'asleep' } })).toBe(false)
     expect(can({ status: 'running', state: 'working', sandbox: { state: 'awake' } })).toBe(false)
     expect(can({ status: 'merged', sandbox: { state: 'ending', step: 'Saving work' } })).toBe(false)

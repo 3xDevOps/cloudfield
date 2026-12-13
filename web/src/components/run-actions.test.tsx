@@ -5,6 +5,7 @@ import type { Mock } from 'vitest'
 import { RunActions } from '@/components/run-actions'
 import { api, codeInvalidState, codeNotFound } from '@/lib/api'
 import type * as apiModule from '@/lib/api'
+import { runLabel } from '@/lib/status'
 import type { GatewayCapabilities, Member, PublishRefusal, PullResult, Run } from '@/lib/types'
 import { useStore } from '@/store'
 import { optimisticDeadlineMs } from '@/store/optimistic'
@@ -120,6 +121,23 @@ test('the kill confirmation says the work is committed before the sandbox goes, 
   }
   expect(dialog.textContent).not.toContain('keep the sandbox')
   expect(api.runKill).not.toHaveBeenCalled()
+})
+
+test('Free sandbox sits with the closing verbs, drawn plain as Close is, and frees the sandbox only once the person confirms', async () => {
+  const record = seed({ paused: false, features: ['sandbox', 'release'], run: { sandbox: { state: 'awake' } } })
+  render(<RunActions run={record} />)
+  const menu = await openMore()
+  expect(names(menu).slice(-4)).toEqual(['Free sandbox…', 'Close session…', 'Kill session', 'Delete session'])
+  expect(menu.getByRole('menuitem', { name: 'Free sandbox…' }).previousElementSibling?.getAttribute('role')).toBe('separator')
+  expect(menu.getByRole('menuitem', { name: 'Free sandbox…' }).className).not.toContain('text-state-failed')
+  expect(menu.getByRole('menuitem', { name: 'Kill session' }).className).toContain('text-state-failed')
+  fireEvent.click(menu.getByRole('menuitem', { name: 'Free sandbox…' }))
+  const dialog = within(await screen.findByRole('alertdialog'))
+  expect(dialog.getByText(record.branch, { selector: 'code' })).toBeDefined()
+  expect(dialog.getByText(runLabel(record)).className).toContain('font-medium')
+  expect(api.runRelease).not.toHaveBeenCalled()
+  fireEvent.click(dialog.getByRole('button', { name: 'Free sandbox' }))
+  await waitFor(() => expect(api.runRelease).toHaveBeenCalledWith(record.id))
 })
 
 test.each([

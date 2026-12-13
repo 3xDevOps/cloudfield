@@ -159,6 +159,13 @@ type RunController interface {
 	// HoldRunAwake wakes a sleeping run and keeps it awake until release,
 	// which counts as the run's last activity.
 	HoldRunAwake(ctx context.Context, run domain.RunID) (release func(), err error)
+	// HoldRunConnection is HoldRunAwake for a connection into run's
+	// sandbox: it holds off the sandbox's sleep but not its release, and
+	// starts no sandbox for a session that has none.
+	HoldRunConnection(ctx context.Context, run domain.RunID) (release func(), err error)
+	// NoteUse records that a person used run just now, which holds off the
+	// release of its sandbox.
+	NoteUse(run domain.RunID)
 	// NoteTyping records a member typing in the run's composer.
 	NoteTyping(run domain.RunID)
 	// Cause is what chose activity for the live run; empty when unknown or

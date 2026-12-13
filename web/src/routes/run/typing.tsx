@@ -40,25 +40,29 @@ export function useTypingSignal(runID: string, body: string): void {
 }
 
 /**
- * The sleep or sandbox release that typing wakes the session from or starts a sandbox after, once each. A paused session,
- * or one whose last start failed, starts only from a person's Resume; one whose end is under way, never.
+ * The sleep or sandbox release that typing wakes the session from or starts a sandbox after, once each; during a release
+ * the new sandbox starts once it is done. A paused session, or one whose last start failed, starts only from a person's
+ * Resume; one whose end is under way, never. `shell`: typed into the session's terminal, which comes back to its shell
+ * when the agent is not running.
  */
-export function typingWakes(run: RunRecord, paused: boolean): string | undefined {
+export function typingWakes(run: RunRecord, paused: boolean, shell = false): string | undefined {
   const { sandbox } = run
-  const since = sandbox?.state === 'none' ? (paused || sandbox.error ? undefined : sandbox.released_at) : run.asleep_since
+  const since = sandbox?.state === 'none' ? (paused || sandbox.error ? undefined : sandbox.released_at)
+    : sandbox?.state === 'releasing' ? (paused ? undefined : sandbox.state) : run.asleep_since
   // A message to an agent that is not running waits without a wake.
-  return run.waking || isTerminal(run.status) || agentNotRunning(run) || sandbox?.state === 'ending' ? undefined : since
+  return run.waking || isTerminal(run.status) || (agentNotRunning(run) && !shell) || sandbox?.state === 'ending' ? undefined : since
 }
 
 /**
- * What a composer calls when its own field changes: for a member who may steer the session, wakes it once per sleep, or
- * starts the sandbox of one that has none once per release, so it runs while they write.
+ * What a composer calls when its own field changes, and the Terminal view at a key: for a member who may steer the
+ * session, wakes it once per sleep, or starts the sandbox of one that has none once per release, so it runs while they
+ * write.
  */
-export function useWakeOnTyping(run: RunRecord, maySteer: boolean): (body: string) => void {
+export function useWakeOnTyping(run: RunRecord, maySteer: boolean, shell = false): (body: string) => void {
   const woke = useRef<string | undefined>(undefined)
   const paused = useStore((s) => s.pausedRuns[run.id] ?? run.paused ?? false)
   return (body) => {
-    const since = typingWakes(run, paused)
+    const since = typingWakes(run, paused, shell)
     if (!maySteer || since === undefined || !body.trim() || woke.current === since) return
     woke.current = since
     // Only a head start: Send wakes the session too, and shows its error.

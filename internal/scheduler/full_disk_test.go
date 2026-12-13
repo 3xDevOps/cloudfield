@@ -42,8 +42,9 @@ const (
 	simScratchDisk = 32 * simGiB
 	// simWriteRate is what a busy agent writes between two disk guard checks.
 	simWriteRate = 2 * simGiB
-	// simFinishedAfter is how long a subsession that reported success stays open.
-	simFinishedAfter = 24 * time.Hour
+	// simFinishedAfter is how long a subsession that reported success keeps
+	// its sandbox with nobody using it.
+	simFinishedAfter = DefaultRunReleaseAfter
 )
 
 // simDisk is the data filesystem: its free space is its size less what the
@@ -144,12 +145,14 @@ func (d *simDisk) size(name string) uint64 {
 
 // ladderRead is one measurement of the filesystem by the reclaim ladder: the
 // free space, how many runtime calls and writes outside it had changed the
-// host by then, and whether it followed a step, which a closure measures.
+// host by then, whether it followed a step, which a closure measures, and
+// whether the pass is the disk guard's lossless one.
 type ladderRead struct {
 	at      time.Time
 	free    uint64
 	changes int
 	step    bool
+	guard   bool
 }
 
 // diskVMs is checkoutVMs with each VM's disks and saved memory as files on
@@ -191,7 +194,7 @@ func (r *diskVMs) called(call string, id runtime.ID, release bool) {
 
 // byReclaimLadder adds a call the ladder made to calls, or to its releases.
 func (r *diskVMs) byReclaimLadder(calls *[]string, call string) bool {
-	ladder, _ := underReclaimLadder()
+	ladder, _, _ := underReclaimLadder()
 	if !ladder {
 		return false
 	}
@@ -205,26 +208,27 @@ func (r *diskVMs) byReclaimLadder(calls *[]string, call string) bool {
 	return true
 }
 
-func underReclaimLadder() (ladder, closure bool) {
+func underReclaimLadder() (ladder, closure, guard bool) {
 	pcs := make([]uintptr, 64)
 	frames := goruntime.CallersFrames(pcs[:goruntime.Callers(2, pcs)])
 	for {
 		frame, more := frames.Next()
 		if strings.HasSuffix(frame.Function, ".reclaimDiskLocked") {
-			return true, closure
+			caller, _ := frames.Next()
+			return true, closure, strings.HasSuffix(caller.Function, ".guardVMDisks")
 		}
 		closure = closure || strings.Contains(frame.Function, ".reclaimDiskLocked.func")
 		if !more {
-			return false, false
+			return false, false, false
 		}
 	}
 }
 
 func (r *diskVMs) usage(string) (disk.Usage, error) {
 	u := r.disk.usage()
-	if ladder, step := underReclaimLadder(); ladder {
+	if ladder, step, guard := underReclaimLadder(); ladder {
 		r.mu.Lock()
-		r.reads = append(r.reads, ladderRead{at: r.now(), free: u.FreeBytes, changes: r.changes, step: step})
+		r.reads = append(r.reads, ladderRead{at: r.now(), free: u.FreeBytes, changes: r.changes, step: step, guard: guard})
 		r.mu.Unlock()
 	}
 	return u, nil
@@ -233,14 +237,16 @@ func (r *diskVMs) usage(string) (disk.Usage, error) {
 // ladder reads the measurements as passes, each a measurement and those
 // after its steps. asked is how often the ladder measured again within
 // reclaimSweepEvery of the start of a pass that freed nothing, with nothing
-// changed and no more free, and repeats are the passes it then started.
+// changed and no more free, and repeats are the passes it then started. A
+// pass after the disk guard's goes past where the guard's stops, so it
+// repeats none.
 func (r *diskVMs) ladder(began time.Time) (passes, asked int, repeats []string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var start, prev ladderRead
 	var after uint64
 	spent := func(read ladderRead) bool {
-		return passes > 0 && after <= start.free && read.changes == start.changes && read.free <= start.free && read.at.Sub(start.at) < reclaimSweepEvery
+		return passes > 0 && (read.guard || !start.guard) && after <= start.free && read.changes == start.changes && read.free <= start.free && read.at.Sub(start.at) < reclaimSweepEvery
 	}
 	for _, read := range r.reads {
 		switch {
@@ -442,10 +448,12 @@ func (r *diskVMs) write(name string, n uint64) error {
 type simSession struct {
 	run domain.RunID
 	cid runtime.ID
-	// scratch is what the agent wrote to its scratch disk, and reported when
-	// a subsession reported success.
+	// scratch is what the agent wrote to its scratch disk, reported when a
+	// subsession reported success, and used when its agent last worked, on
+	// the scenario's clock.
 	scratch  uint64
 	reported time.Time
+	used     time.Time
 }
 
 // fullDiskHost drives the scheduler as its supervisor loop, its disk guard
@@ -466,11 +474,10 @@ type fullDiskHost struct {
 	sessions []*simSession
 	asleep   map[domain.RunID]time.Time
 	checks   int
-	hour     int
 	launched int
 	refused  []string
-	// pausedForReleasable are the guard's holds while the server held space
-	// it could release.
+	// pausedForReleasable are the guard's holds while subsessions that
+	// reported success simFinishedAfter before still held sandboxes.
 	pausedForReleasable []string
 	holds               int
 	scratchLost         []string
@@ -497,11 +504,16 @@ func newFullDiskHost(t *testing.T) *fullDiskHost {
 	h.e, _, h.git, h.capture = newVMEnv(t, func(cfg *Config) {
 		cfg.Now = clock
 		cfg.sleepAnyAgent = true
+		cfg.RunReleaseAfter = DefaultRunReleaseAfter
 		git := cfg.Git.(*vmCheckoutGit)
 		h.vms = &diskVMs{checkoutVMs: cfg.Runtime.(*checkoutVMs), disk: h.disk, git: git.fakeGit, now: clock}
 		cfg.Runtime, cfg.Git, cfg.filesystemCapacity = h.vms, ladderGit{git, h.vms}, h.vms.usage
 	})
 	h.e.sched.UseEvidence(ladderEvidence{h.capture, h.vms})
+	// A server with session VMs keeps at least disk.SaveBand's 4 GiB above
+	// the reserve for saving their memory: the disk guard pauses a session
+	// filling the disk at that growth line, not at the reserve.
+	useLedger(h.e.sched, 4<<30)
 	h.e.rt.mu.Lock()
 	h.e.rt.execHandler = func(id runtime.ID, argv []string) (int, string, error) {
 		h.mu.Lock()
@@ -554,7 +566,7 @@ func (h *fullDiskHost) launch(parent *simSession, task string) *simSession {
 	}
 	h.e.opened(h.t, run.ID)
 	waitItems(h.t, h.e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
-	s := &simSession{run: run.ID, cid: h.e.cid(h.t, run.ID)}
+	s := &simSession{run: run.ID, cid: h.e.cid(h.t, run.ID), used: h.now()}
 	h.sessions = append(h.sessions, s)
 	return s
 }
@@ -564,7 +576,10 @@ func (h *fullDiskHost) launch(parent *simSession, task string) *simSession {
 func (h *fullDiskHost) work(s *simSession, cache, scratch uint64) {
 	h.t.Helper()
 	h.setBusy(s.cid, true)
-	defer h.setBusy(s.cid, false)
+	defer func() {
+		h.setBusy(s.cid, false)
+		s.used = h.now()
+	}()
 	scratch = min(scratch, simScratchDisk-s.scratch)
 	for cache+scratch > 0 && containerState(h.e.container(h.t, s.run)) == "running" {
 		c := min(cache, simWriteRate)
@@ -597,14 +612,17 @@ func (h *fullDiskHost) guard() {
 	h.e.sched.guardVMDisks(h.t.Context())
 	for _, id := range h.vms.takeHeld() {
 		h.holds++
-		memory, finished := h.releasable()
-		if memory+finished == 0 {
+		// Sleeping sessions' saved memory is not the guard's to take: the
+		// session filling the disk is paused before another loses its
+		// processes.
+		_, finished := h.releasable()
+		if finished == 0 {
 			continue
 		}
 		free := h.free()
 		h.pausedForReleasable = append(h.pausedForReleasable, fmt.Sprintf(
-			"day %.2f: paused the session in %s with %d free bytes (reserve %d) while the server could have released %d bytes: %d of sleeping sessions' saved memory, %d in sandboxes of subsessions that reported success over %s before",
-			h.day(), id, free, h.reserve, memory+finished, memory, finished, simFinishedAfter))
+			"day %.2f: paused the session in %s with %d free bytes (reserve %d) while sandboxes of subsessions that reported success over %s before held %d bytes",
+			h.day(), id, free, h.reserve, simFinishedAfter, finished))
 	}
 }
 
@@ -629,26 +647,74 @@ func (h *fullDiskHost) releasable() (memory, finished uint64) {
 	return memory, finished
 }
 
-// sweep is a supervisor loop turn, and the idle close once the hour changed.
+// sweep is the supervisor loop's turns until the scenario's next: a reclaim
+// pass, then the release passes, again for as long as one released a
+// sandbox.
 func (h *fullDiskHost) sweep() {
 	h.t.Helper()
 	s, ctx := h.e.sched, h.t.Context()
 	h.sleepIdle()
 	s.finishOverdueReports()
 	s.sweepRetained(ctx)
-	if s.reclaimMu.TryLock() {
-		s.reclaimDiskLocked(ctx, "")
-		s.reclaimMu.Unlock()
-	}
-	if hour := int(h.now().Sub(h.began) / time.Hour); hour != h.hour {
-		h.hour = hour
-		s.closeIdleRuns(ctx, h.now())
+	for released := true; released; released = h.release() {
+		if s.reclaimMu.TryLock() {
+			s.reclaimDiskLocked(ctx, "", false)
+			s.reclaimMu.Unlock()
+		}
 	}
 }
 
-// sleepIdle runs the sleep sweep until every idle open session is asleep or
-// had its save fail, then puts each new sleep's time, which the scheduler
-// takes from the wall clock and the idle close reads, on the scenario's clock.
+// release runs release passes, each release to its end, until one starts
+// none, and reports whether one released a sandbox. Each session's last use,
+// which the scheduler takes from the wall clock, is as long ago as on the
+// scenario's clock; a busy agent's is now.
+func (h *fullDiskHost) release() (released bool) {
+	h.t.Helper()
+	s := h.e.sched
+	for {
+		wall := time.Now().UTC()
+		var job *supervised
+		s.mu.Lock()
+		h.mu.Lock()
+		for _, sess := range h.sessions {
+			if h.busy[sess.cid] {
+				sess.used = h.now()
+			}
+			if e := s.runs[sess.run]; e != nil {
+				e.lastUsed = wall.Add(-h.now().Sub(sess.used))
+			}
+		}
+		h.mu.Unlock()
+		s.mu.Unlock()
+		s.releaseIdle(h.t.Context())
+		s.mu.Lock()
+		for _, e := range s.runs {
+			if e.releasingLocked() && e.endDone != nil {
+				job = e
+			}
+		}
+		s.mu.Unlock()
+		if job == nil {
+			return released
+		}
+		waitFor(h.t, "the release to end", func() bool {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return job.endDone == nil
+		})
+		s.mu.Lock()
+		gone := job.gone
+		s.mu.Unlock()
+		if !gone {
+			return released
+		}
+		released = true
+	}
+}
+
+// sleepIdle runs the sleep sweep until every idle open session that has a
+// sandbox is asleep or had its save fail, then puts each new sleep's time,
+// which the scheduler takes from the wall clock, on the scenario's clock.
 func (h *fullDiskHost) sleepIdle() {
 	h.t.Helper()
 	s := h.e.sched
@@ -705,7 +771,7 @@ func (h *fullDiskHost) sleepsSettled(since time.Time) bool {
 		if e.sleeping {
 			return false
 		}
-		if e.status.Terminal() || e.paused {
+		if e.status.Terminal() || e.paused || e.gone {
 			continue
 		}
 		if e.asleepSince.IsZero() && e.saveFailedAt.Before(since) && e.saveRefusedAt.Before(since) {
@@ -776,7 +842,8 @@ func (h *fullDiskHost) closeUncapturable(s *simSession) {
 	}
 }
 
-// openScratchKept records the open sessions that lost scratch.
+// openScratchKept records the open sessions that lost scratch with their
+// sandbox kept: a release takes both.
 func (h *fullDiskHost) openScratchKept() {
 	h.t.Helper()
 	for _, s := range h.sessions {
@@ -784,7 +851,7 @@ func (h *fullDiskHost) openScratchKept() {
 		if err != nil {
 			h.t.Fatal(err)
 		}
-		if got := h.disk.size(vmFile(s.cid, "scratch.img")); row.Status.Live() && got != s.scratch {
+		if got := h.disk.size(vmFile(s.cid, "scratch.img")); row.Status.Live() && row.SandboxReleasedAt == nil && got != s.scratch {
 			h.scratchLost = append(h.scratchLost, fmt.Sprintf("day %.2f: open session %s wrote %d bytes of scratch and holds %d", h.day(), s.run, s.scratch, got))
 		}
 	}
@@ -912,9 +979,9 @@ func TestAFullDiskRecoversWithNobodyActing(t *testing.T) {
 		}
 	})
 
-	t.Run("the disk guard pauses no working session for space the server could have released", func(t *testing.T) {
+	t.Run("the disk guard pauses no working session while a finished subsession keeps its sandbox", func(t *testing.T) {
 		if len(h.pausedForReleasable) > 0 {
-			t.Fatalf("the disk guard pauses no working session for space the server could have released: of %d holds, %s", h.holds, few(h.pausedForReleasable))
+			t.Fatalf("the disk guard pauses no working session while a subsession that reported success over %s before keeps its sandbox: of %d holds, %s", simFinishedAfter, h.holds, few(h.pausedForReleasable))
 		}
 	})
 
@@ -953,7 +1020,7 @@ func TestAFullDiskRecoversWithNobodyActing(t *testing.T) {
 
 	t.Run("the host frees space under its tight mark once the load stops", func(t *testing.T) {
 		if finished > 0 || rested.FreeBytes <= loaded {
-			t.Fatalf("after the load stops the idle close leaves no subsession open that reported success over %s before, and the host gains free space: %d days after the last launch %d bytes are free, against %d at the last launch, and such subsessions' sandboxes hold %d bytes",
+			t.Fatalf("after the load stops no subsession that reported success over %s before keeps its sandbox, and the host gains free space: %d days after the last launch %d bytes are free, against %d at the last launch, and such subsessions' sandboxes hold %d bytes",
 				simFinishedAfter, simQuietDays, rested.FreeBytes, loaded, finished)
 		}
 		if mark := rested.TotalBytes / 100 * reclaimStartUsed; rested.UsedBytes >= mark {
@@ -967,7 +1034,7 @@ func TestAFullDiskRecoversWithNobodyActing(t *testing.T) {
 			t.Errorf("committed work is never destroyed: the server removed sandboxes whose work was not committed and published: %s", few(lost))
 		}
 		if len(h.scratchLost) > 0 {
-			t.Errorf("an open session's scratch is never taken: %s", few(h.scratchLost))
+			t.Errorf("the scratch of an open session that keeps its sandbox is never taken: %s", few(h.scratchLost))
 		}
 		if h.e.rt.byName(string(h.stuck.run)) != nil {
 			t.Errorf("a session that cannot be captured does not keep its sandbox: the VM of %s is still there", h.stuck.run)

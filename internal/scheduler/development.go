@@ -120,7 +120,7 @@ func (s *Scheduler) ResolveLiveRun(ctx context.Context, id domain.RunID, allowPa
 func (e *supervised) noSandboxRefusal() error {
 	switch {
 	case e.endingLocked():
-		return errEnding
+		return e.endingErrLocked()
 	case !e.noSandbox():
 		return nil
 	case e.starting != nil:
@@ -360,6 +360,10 @@ func (s *Scheduler) CallDevelopment(ctx context.Context, id domain.RunID, p cont
 			s.mu.Lock()
 			if entry := s.runs[id]; entry != nil {
 				entry.browsedAt = time.Now().UTC()
+				// The agent's own browser calls are its turn's.
+				if p.Kind == control.PrincipalMember {
+					noteUseLocked(entry, entry.browsedAt)
+				}
 			}
 			s.mu.Unlock()
 		}

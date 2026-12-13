@@ -221,6 +221,7 @@ func TestSteerUsage(t *testing.T) {
 		want string
 	}{
 		{[]string{"kill"}, named("usage: cloudfield kill <session-id>")},
+		{[]string{"free"}, named("usage: cloudfield free <session-id>")},
 		{[]string{"delete"}, named("usage: cloudfield delete <session-id>")},
 		{[]string{"delete", "run-1", "run-2"}, named("usage: cloudfield delete <session-id>")},
 		{[]string{"archive"}, named("usage: cloudfield archive <session-id>")},

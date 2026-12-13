@@ -10,7 +10,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
-// awakeExec keeps its run awake until the exec is seen to end.
+// awakeExec keeps its run awake until the exec is seen to end. It is a
+// member's connection, which holds off no release.
 type awakeExec struct {
 	runtime.ManagedExec
 	done func()
@@ -24,11 +25,13 @@ func (s *Scheduler) keepAwake(run domain.RunID, exec runtime.ManagedExec) runtim
 		return exec
 	}
 	entry.awake++
+	entry.conns++
 	entry.execAt = time.Now().UTC()
 	s.mu.Unlock()
 	return &awakeExec{ManagedExec: exec, done: sync.OnceFunc(func() {
 		s.mu.Lock()
 		entry.awake--
+		entry.conns--
 		entry.execAt = time.Now().UTC()
 		s.mu.Unlock()
 	})}

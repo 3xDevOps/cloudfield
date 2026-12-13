@@ -123,7 +123,7 @@ var writeOps = []Op{
 		offer(TierConfirmed).calling(protocol.MethodAttentionList, protocol.MethodRunRoomPost, protocol.MethodRunInputRespond, protocol.MethodRunGet,
 		protocol.MethodRunRoomList, protocol.MethodQuestionAnswer),
 	opOf("aether_pause_session", "Pause session", ScopeWrite, true, nextRuns,
-		"Use this when the user wants an awake live session frozen until aether_resume_session. It keeps its memory, and a pause does not stop the server closing a Standard or Enhanced session idle for 7 days.", pauseRun(protocol.MethodRunPause, "Paused")).
+		"Use this when the user wants an awake live session frozen until aether_resume_session. It keeps its memory. A pause is not use: after 48 hours without use the server removes a paused Standard or Enhanced session's sandbox, and the session stays open and paused until aether_resume_session starts a new one.", pauseRun(protocol.MethodRunPause, "Paused")).
 		offer(TierReversible).calling(protocol.MethodServerInfo, protocol.MethodRunPause, protocol.MethodRunGet),
 	opOf("aether_resume_session", "Resume session", ScopeWrite, true, nextRuns,
 		"Use this when the user wants a paused, ended or no-sandbox session going again (an ended Background one as Standard), "+
@@ -885,6 +885,9 @@ func acted(ctx context.Context, read Call, l links, id, did string) (string, any
 	case r.Sandbox.State == protocol.SandboxEnding:
 		out["sandbox"] = r.Sandbox.State
 		sandbox = "; Cloudfield is saving its work and removing its sandbox, and aether_get_session says when that is done"
+	case r.Sandbox.State == protocol.SandboxReleasing:
+		out["sandbox"] = r.Sandbox.State
+		sandbox = "; Cloudfield is saving its work and removing its sandbox, and a new one starts once that is done"
 	}
 	untrusted := map[string]any{}
 	said := fmt.Sprintf("%s session %s; it is %s%s%s.", did, r.ID, r.Status, paused, sandbox) + unpublished(r, out, untrusted)

@@ -897,12 +897,14 @@ Two tools take a session out of work, in three ways that are not alike:
 
 - `aether_pause_session` freezes the processes of an awake live session. It
   keeps its memory and disk, and it is never put to sleep while paused.
-  `aether_resume_session` continues it. It is not a way to park a session for
-  long: a pause is not activity, so it does not keep the server from closing
-  a Standard or Enhanced session that has been idle for 7 days. That close
-  does not apply to a Background session, which stays frozen, holding its
-  memory; a pause does not keep the server from finishing one that has
-  already reported its outcome.
+  `aether_resume_session` continues it. A pause is not use: after 48 hours
+  without use the server releases a paused Standard or Enhanced session's
+  sandbox, and the session stays open and paused until
+  `aether_resume_session` starts a new sandbox
+  ([Idle release](failure-handling.md#idle-release)). A Background session
+  is never released and stays frozen, holding its memory; a pause does not
+  keep the server from finishing one that has already reported its
+  outcome.
 - `aether_stop_session` ends a session: its work is committed to its branch
   and its sandbox removed, with the files git ignores and the processes in
   it, and `aether_resume_session` reopens it in a new sandbox on the branch.

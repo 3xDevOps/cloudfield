@@ -38,7 +38,7 @@ type enhancedServer struct {
 	stop func(*testing.T)
 }
 
-func startEnhancedServer(ctx context.Context, t *testing.T) *enhancedServer {
+func startEnhancedServer(ctx context.Context, t *testing.T, mutate ...func(*Config)) *enhancedServer {
 	t.Helper()
 	requireBinary(t, "git")
 	rt, verifyNoLeaks, ok := dockerRuntime(t)
@@ -56,7 +56,7 @@ func startEnhancedServer(ctx context.Context, t *testing.T) *enhancedServer {
 	whois := &stubWhoIs{}
 	whois.set(sshd.WhoIsIdentity{Login: "ada@example.com", NodeID: "node-ada"}, nil)
 	data := filepath.Join(t.TempDir(), "data")
-	srv, err := New(ctx, Config{
+	cfg := Config{
 		DataDir: data, Addr: "127.0.0.1:0", Runtime: rt,
 		StandardImage: "busybox", WhoIs: whois,
 		ServerBinary: buildServerBinary(t),
@@ -66,7 +66,11 @@ func startEnhancedServer(ctx context.Context, t *testing.T) *enhancedServer {
 				ACPArgs: []string{"sh", "-c", "exec /workspace/acp-mock"},
 			},
 		},
-	})
+	}
+	for _, m := range mutate {
+		m(&cfg)
+	}
+	srv, err := New(ctx, cfg)
 	if err != nil {
 		t.Fatalf("server.New: %v", err)
 	}

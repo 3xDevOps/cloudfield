@@ -42,6 +42,7 @@ func main() {
 		if output := setupOutput(err); output != "" {
 			fmt.Fprintf(os.Stderr, "setup script output:\n%s\n", strings.TrimRight(output, "\n"))
 		}
+		fmt.Fprint(os.Stderr, holdingSandboxes(err))
 	}
 	printRetiring(os.Stderr, edgeclient.Seen())
 	if err != nil {

@@ -658,14 +658,17 @@ func TestSparesGoFirstUnderPressure(t *testing.T) {
 		e, rt := newSpareEnv(t, func(cfg *Config) {
 			cfg.MinFreeBytes = 10 << 30
 		})
-		_, spare := spareAndSession(t, e, rt)
+		session, spare := spareAndSession(t, e, rt)
 		e.sched.cfg.filesystemCapacity = func(string) (disk.Usage, error) {
 			return disk.Usage{TotalBytes: 100 << 30, FreeBytes: 1 << 30}, nil
 		}
 		e.sched.guardVMDisks(t.Context())
 		e.waitNoSpares(t)
-		if got := rt.did(); !slices.Equal(got, []string{"destroy " + string(spare)}) {
-			t.Fatalf("the disk guard's first check did %q, want only the spare removed", got)
+		// Its reclaim pass may go on to sweep images and caches, which no
+		// session holds.
+		got := rt.did()
+		if len(got) == 0 || got[0] != "destroy "+string(spare) || slices.ContainsFunc(got, func(did string) bool { return strings.HasSuffix(did, " "+string(session)) }) {
+			t.Fatalf("the disk guard's first check did %q, want the spare removed first and nothing done to the session %s", got, session)
 		}
 	})
 }

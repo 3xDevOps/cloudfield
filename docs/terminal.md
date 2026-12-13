@@ -151,7 +151,8 @@ removed · read-only**. An open session with no sandbox reads **No
 sandbox**, or **Sandbox starting** while one is built, alone: no
 controller and no control button. Above the terminal, a session with no
 sandbox shows the row **No sandbox since <time>** with **Resume**, which
-starts a new one on its branch. Without permission to steer, the line under the
+starts a new one on its branch; a key typed in the terminal starts one too,
+unless the session is paused. Without permission to steer, the line under the
 toolbar reads **You can watch this session but not type in it.**
 
 The **Tools** menu has **Find**, **Smaller text**, **Larger text**, **Reset
@@ -379,6 +380,17 @@ it comes back as a shell, and the old id goes on the timeline.
 | Cursor CLI | As a shell | Not verified |
 | A custom agent | As a shell | Its own CLI's command |
 
+After 48 hours without use a Standard session's sandbox is released like
+any session's ([Idle release](failure-handling.md#idle-release)): its work
+is committed to its branch, its terminals and processes stop, and the next
+message, key or **Resume** starts a new sandbox as above. A session whose
+agent was not running keeps **Agent not running** through the release, and
+its messages keep waiting for the agent. The release knows the agent works
+only from its [status reporting](harnesses.md#status-reporting): an agent
+without it, or one you started by hand, that works for 48 hours with nobody
+typing in its terminal is released mid-work. Type in its terminal to keep
+it.
+
 Every session you launch mounts your home ([environment-home.md](environment-home.md))
 and works in `/workspace`, so an agent's "continue the latest" and its
 conversation picker can list your other sessions' conversations too. Open a
@@ -477,7 +489,12 @@ refused.
 A session's processes end with it. When the command exits or the connection
 drops, everything it started is stopped, including background processes. Start
 long-lived work from a session shell or through the agent. Pausing the session freezes
-its SSH connections, and new sessions are refused until it resumes.
+its SSH connections, and new sessions are refused until it resumes. A
+connection that carries nothing does not keep the sandbox from its
+[release](failure-handling.md#idle-release) after 48 hours; the release
+ends it, and each ssh session prints `cloudfield: the sandbox of session
+<session-id> was released, which closed this connection; cloudfield resume
+<session-id> starts a new one`.
 
 One session takes 16 SSH connections, at most 8 from one member. One connection
 takes 10 sessions and 64 forwarded connections.

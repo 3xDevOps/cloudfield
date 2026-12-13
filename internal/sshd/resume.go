@@ -64,7 +64,7 @@ func (s *Server) resume(ctx context.Context, member domain.MemberID, params json
 	}
 	switch sandbox := s.cfg.Runs.Sandbox(id); {
 	case sandbox.State == protocol.SandboxStarting:
-	case sandbox.State == protocol.SandboxNone && sandbox.ReleasedAt != nil:
+	case released(sandbox):
 		s.goStart(id, func(ctx context.Context) error { return s.cfg.Runs.Resume(ctx, id, member) })
 	default:
 		if err = s.cfg.Runs.Resume(ctx, id, member); err != nil {
@@ -169,21 +169,29 @@ func endedRefusal(method string, run domain.RunID) *protocol.Error {
 	return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("%s: session %[2]s has ended; resume it first with %s (cloudfield resume %[2]s)", method, run, protocol.MethodRunResume)}
 }
 
+// released reports a sandbox that went, or is going, while its session
+// stays open.
+func released(sandbox scheduler.SandboxState) bool {
+	return sandbox.State == protocol.SandboxReleasing || sandbox.State == protocol.SandboxNone && sandbox.ReleasedAt != nil
+}
+
 // noSandbox reports that the scheduler holds run open with no sandbox to
-// act in: none, or one a build is still making.
+// act in: none, one being released, or one a build is still making.
 func (s *Server) noSandbox(run domain.RunID) bool {
 	sandbox := s.cfg.Runs.Sandbox(run)
-	return sandbox.State == protocol.SandboxStarting || sandbox.State == protocol.SandboxNone && sandbox.ReleasedAt != nil
+	return sandbox.State == protocol.SandboxStarting || released(sandbox)
 }
 
 // startSandbox starts the build of a sandbox for run, which has none, for a
 // call of member that does not wait for it, and returns why none starts:
 // empty once one is starting. Only a resume starts one for a paused
-// session, or after a start that failed.
+// session, or after a start that failed. During a release the scheduler
+// records the start, and the build begins once the release is done.
 func (s *Server) startSandbox(run domain.RunID, member domain.MemberID) string {
 	switch sandbox := s.cfg.Runs.Sandbox(run); {
 	case sandbox.State == protocol.SandboxStarting:
 		return ""
+	case sandbox.State == protocol.SandboxReleasing:
 	case s.cfg.Runs.Paused(run):
 		return "the session is paused; resume it to start its sandbox"
 	case sandbox.Error != "":
@@ -211,7 +219,11 @@ func (s *Server) needSandbox(run domain.RunID, member domain.MemberID, method st
 	if !s.noSandbox(run) {
 		return nil
 	}
-	why := cmp.Or(s.startSandbox(run, member), "the session's sandbox is starting; try again when it is up")
+	wait := "the session's sandbox is starting; try again when it is up"
+	if s.cfg.Runs.Sandbox(run).State == protocol.SandboxReleasing {
+		wait = "the session's sandbox is being released, and a new one starts once that is done; try again when it is up"
+	}
+	why := cmp.Or(s.startSandbox(run, member), wait)
 	return &protocol.Error{Code: protocol.CodeInvalidState, Message: method + ": " + why}
 }
 

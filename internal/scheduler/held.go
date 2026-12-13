@@ -112,7 +112,7 @@ func (s *Scheduler) awaits(run domain.RunID) string {
 	switch {
 	case entry == nil:
 		return ""
-	case entry.gone:
+	case entry.gone || entry.releasingLocked():
 		return store.CauseSandbox
 	case entry.conversationErr == "":
 		return ""

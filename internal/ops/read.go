@@ -485,13 +485,15 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 			summary += " Cloudfield has been waking it since " + *r.WakingSince + "."
 		}
 	}
-	if sb := r.Sandbox; sb != nil && (sb.State == protocol.SandboxNone || sb.State == protocol.SandboxStarting || sb.State == protocol.SandboxEnding) {
+	if sb := r.Sandbox; sb != nil && (sb.State == protocol.SandboxNone || sb.State == protocol.SandboxStarting || sb.State == protocol.SandboxEnding || sb.State == protocol.SandboxReleasing) {
 		out["sandbox"] = map[string]any{"state": sb.State, "step": sb.Step, "released_at": sb.ReleasedAt}
 		switch {
 		case sb.State == protocol.SandboxStarting:
 			summary += fmt.Sprintf(" Its sandbox is starting (%s).", sb.Step)
 		case sb.State == protocol.SandboxEnding:
 			summary += fmt.Sprintf(" Cloudfield is saving its work and removing its sandbox (%s).", sb.Step)
+		case sb.State == protocol.SandboxReleasing:
+			summary += fmt.Sprintf(" Cloudfield is saving its work and removing its sandbox (%s); the session stays open, and aether_resume_session or a message starts a new sandbox.", sb.Step)
 		case sb.Error != "":
 			untrusted["sandbox_error"] = clip(sb.Error, maxReport)
 			summary += " It has no sandbox: the last start failed (untrusted.sandbox_error), and none starts until a person resumes it, as aether_resume_session does."

@@ -178,6 +178,18 @@ describe('useWakeOnTyping', () => {
     expect(api.runWake).toHaveBeenCalledTimes(2)
   })
 
+  it('asks for a new sandbox once while the session\'s sandbox is being released, and none for a paused session', () => {
+    const releasing = (paused: boolean) => asleep({ asleep_since: undefined, paused, sandbox: { state: 'releasing', step: 'Saving work' } })
+    const view = render(<Field record={releasing(true)} />)
+    type('h')
+    expect(api.runWake).not.toHaveBeenCalled()
+    view.rerender(<Field record={releasing(false)} />)
+    type('he')
+    type('hel')
+    expect(api.runWake).toHaveBeenCalledTimes(1)
+    expect(api.runWake).toHaveBeenCalledWith(runID)
+  })
+
   it.each([
     ['an awake session', asleep({ asleep_since: undefined }), true],
     ['a closed session', asleep({ status: 'merged' }), true],

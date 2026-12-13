@@ -290,6 +290,8 @@ func TestAWakeLogsItsStepsAndAFailedOneOnItsFailureLine(t *testing.T) {
 	sr.saveMu.Lock()
 	sr.restoreErr = errors.New("restore: monitor exited")
 	sr.saveMu.Unlock()
+	// A VM whose state cannot be read is not started from its disk instead.
+	e.rt.setWaitError(errors.New("inspect: no answer"))
 	for range 2 {
 		if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "wake"}, false, nil); err == nil {
 			t.Fatal("the wake did not fail")
@@ -298,6 +300,7 @@ func TestAWakeLogsItsStepsAndAFailedOneOnItsFailureLine(t *testing.T) {
 	sr.saveMu.Lock()
 	sr.restoreErr = nil
 	sr.saveMu.Unlock()
+	e.rt.setWaitError(nil)
 	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "wake"}, false, nil); err != nil {
 		t.Fatalf("the wake after the failures: %v", err)
 	}

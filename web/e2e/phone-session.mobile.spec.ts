@@ -1,7 +1,9 @@
 // A session on a phone, against a real server: it opens full screen over the
 // tab bar, an Enhanced session lands on Chat and a Standard one on Terminal,
 // the chrome above the transcript stays small, and a message goes out from
-// the composer pinned to the bottom while the header folds to one row.
+// the composer pinned to the bottom while the header folds to one row. A
+// session whose sandbox went while the agent waited on a request keeps the
+// request's text under Needs you, and a reply there brings the agent back.
 
 import type { Page } from '@playwright/test'
 import { dockerReachable } from './harness/server'
@@ -172,4 +174,45 @@ test('Back leaves a session in one step, a reopened one lands on the tab chosen 
   await restore()
   await expect(box).toBeFocused()
   await expect.poll(() => tabRowHeight(page)).toBeGreaterThanOrEqual(44)
+})
+
+test.describe('a session nobody used for a while', () => {
+  test.use({ colorScheme: 'dark', serverOptions: { args: ['--run-release-after', '30s', '--poll-interval', '1s'] } })
+
+  test('keeps the request its release withdrew under Needs you, and a reply there brings the agent back', async ({ page, aether }, testInfo) => {
+    const alice = await aether.member('alice')
+    await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+    await aether.installACPMock(alice, await memberID(alice))
+    const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
+    const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
+      workspace_id: workspaces[0].id, harness: 'mock', mode: 'acp', task: 'demo',
+    })
+    const read = async () => (await alice.api.rpc<{ run: { status: string; reason?: string; sandbox?: { state: string; released_at?: string } } }>('run.get', { run_id: run.id })).run
+
+    await page.goto(`${alice.url}&run=${run.id}`)
+    const log = page.getByRole('log', { name: 'Chat' })
+    await expect(log.getByText('pong').first()).toBeVisible({ timeout: 180_000 })
+    await page.getByRole('combobox', { name: 'Message the agent' }).fill('ask permission')
+    await page.getByRole('button', { name: 'Send', exact: true }).tap()
+    await expect(page.getByText('Answer the request above to continue.')).toBeVisible({ timeout: 60_000 })
+
+    // A request waiting on a person holds no sandbox.
+    await expect.poll(async () => (await read()).sandbox?.released_at, { timeout: 120_000 }).toBeTruthy()
+    const released = await read()
+    expect([released.status, released.reason, released.sandbox?.state]).toEqual(['needs-attention', 'needs input: rm -rf build', 'none'])
+
+    await page.goto(alice.url)
+    const card = page.getByRole('list', { name: 'Needs you' }).getByRole('group').filter({ hasText: 'Agent asks: rm -rf build' })
+    await expect(card).toBeVisible()
+    await page.screenshot({ path: testInfo.outputPath('withdrawn-request-needs-you-phone.png'), animations: 'disabled' })
+    await card.getByRole('button', { name: 'Reply…' }).tap()
+    await card.getByRole('textbox', { name: /^Reply to / }).fill('go ahead')
+    await card.getByRole('button', { name: 'Send', exact: true }).tap()
+    await expect(page.getByText(/^Reply (sent|queued)$/)).toBeVisible()
+
+    // The new sandbox's line rides with the reply, so the mock answers with its recorded turn.
+    await page.goto(`${alice.url}&run=${run.id}`)
+    await expect(log.getByText('New sandbox', { exact: true }).locator('xpath=following::*[normalize-space(text())="pong"]').first())
+      .toBeVisible({ timeout: 120_000 })
+  })
 })

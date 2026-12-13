@@ -44,10 +44,19 @@ type SessionCapStore interface {
 }
 
 // LiveSessionLimitError refuses a session that would take its member past
-// max_live_sessions_per_member.
+// max_live_sessions_per_member. Holding is the member's live sessions,
+// least recently used first; freeing the sandbox of one makes room.
 type LiveSessionLimitError struct {
 	Member      string
 	Live, Limit int
+	Holding     []LiveSession
+}
+
+// LiveSession is a session that counts toward the live session limit.
+// Title is the agent's title, or the task while it has none.
+type LiveSession struct {
+	ID    domain.RunID
+	Title string
 }
 
 func (e *LiveSessionLimitError) Error() string {
@@ -119,22 +128,36 @@ const holdsSandbox = `status NOT IN (` + terminalStatuses + `) AND sandbox_relea
 // liveSessionLimit is CheckLiveSessionLimit on q. Under the write lock
 // every transaction takes (_txlock=immediate), the count cannot change
 // before the caller's insert commits.
-func liveSessionLimit(ctx context.Context, q queryRower, member domain.MemberID) error {
+func liveSessionLimit(ctx context.Context, q querier, member domain.MemberID) error {
 	limit, err := maxLiveSessions(ctx, q)
 	if err != nil || limit == 0 {
 		return err
 	}
-	var live int
-	var name string
-	if err := q.QueryRowContext(ctx, `SELECT
-		(SELECT COUNT(*) FROM visible_runs WHERE member_id = ?1 AND `+holdsSandbox+`),
-		COALESCE((SELECT display_name FROM members WHERE id = ?1), '')`, member).Scan(&live, &name); err != nil {
-		return fmt.Errorf("count the live sessions of %s: %w", member, err)
+	rows, err := q.QueryContext(ctx, `SELECT id, COALESCE(NULLIF(title, ''), task) FROM visible_runs
+		WHERE member_id = ? AND `+holdsSandbox+` ORDER BY COALESCE(last_used_at, created_at), id`, member)
+	if err != nil {
+		return fmt.Errorf("list the live sessions of %s: %w", member, err)
 	}
-	if live < limit {
+	defer rows.Close() //nolint:errcheck // read-only iteration
+	var holding []LiveSession
+	for rows.Next() {
+		var s LiveSession
+		if err = rows.Scan(&s.ID, &s.Title); err != nil {
+			return fmt.Errorf("list the live sessions of %s: %w", member, err)
+		}
+		holding = append(holding, s)
+	}
+	if err = rows.Err(); err != nil {
+		return fmt.Errorf("list the live sessions of %s: %w", member, err)
+	}
+	if len(holding) < limit {
 		return nil
 	}
-	return &LiveSessionLimitError{Member: cmp.Or(name, string(member)), Live: live, Limit: limit}
+	var name string
+	if err = q.QueryRowContext(ctx, `SELECT COALESCE((SELECT display_name FROM members WHERE id = ?), '')`, member).Scan(&name); err != nil {
+		return fmt.Errorf("read the name of %s: %w", member, err)
+	}
+	return &LiveSessionLimitError{Member: cmp.Or(name, string(member)), Live: len(holding), Limit: limit, Holding: holding}
 }
 
 // reopenWithinLimit applies the limit to an update that makes run, now

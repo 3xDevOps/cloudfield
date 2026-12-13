@@ -1053,6 +1053,10 @@ type Run struct {
 	// it has one or is starting one. An ended run from before the column
 	// reads nil too.
 	SandboxReleasedAt *time.Time
+	// LastUsedAt is when a person last used the run, as the server last
+	// stored it; nil until its first write. An open run unused for long
+	// enough gives up its sandbox.
+	LastUsedAt *time.Time
 	// StatusChangedAt is when the run entered its current status, or its
 	// current reason while it needs attention. A same-status relabel of a
 	// terminal run leaves it alone. Nil on rows written before it existed.
