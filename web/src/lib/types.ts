@@ -517,6 +517,34 @@ export interface RunSandbox {
   retry_at?: string
   released_at?: string
   ended_before?: RunStatus
+  /** The sandbox's size at the server's last measure; absent before one and while it has none. */
+  disk?: RunDisk
+  /** While `releasing` or `none`, a removal only a person's Resume undoes: `disk`, at its disk limit. Once `none`, `error` holds the size it reached and the limit, or that it held too many files to measure. */
+  released_for?: 'disk'
+}
+
+/**
+ * What a sandbox takes of the server's disk, in bytes. `limit_bytes` is absent on a server with no limit.
+ * `allowance_bytes` is set for a sandbox that started over the limit, such as with a kept checkout: it is removed only if
+ * it grows past that. Over the limit without one, it is removed when it next sleeps.
+ */
+export interface RunDisk {
+  bytes: number
+  limit_bytes?: number
+  allowance_bytes?: number
+  parts: RunDiskParts
+  measured_at: string
+}
+
+/** `bytes` by part: a container's writable layer is `root`, its /tmp `data`. `memory` is a VM's saved memory; `base` a checkout base no other sandbox uses. */
+export interface RunDiskParts {
+  root?: number
+  data?: number
+  cache?: number
+  state?: number
+  checkouts?: number
+  memory?: number
+  base?: number
 }
 
 /** A run's pull request as the server last recorded it; `run.get` lists them newest first. */
@@ -989,6 +1017,16 @@ export interface DiskUsage {
   /** Absent until the server's first measurement completes. */
   containers_measured_at?: string
   containers_error?: string
+  /** Every session for an admin, the caller's own otherwise, largest first; overlaps every total above. */
+  sessions?: DiskSession[]
+}
+
+/** A session's sandbox at the server's last measure, against its limit, or, `kept`, the checkout the server keeps for a session with no sandbox. */
+export interface DiskSession {
+  run_id: string
+  bytes: number
+  limit_bytes?: number
+  kept?: boolean
 }
 
 /** Files a container wrote outside its mounted home, checkout and cache; deleted with the container. */
@@ -1345,6 +1383,8 @@ export interface RunSleepPayload {
   /** Set for a Standard session only: its agent stopped, or runs again. */
   agent?: 'stopped' | 'running'
   sandbox?: RunSandbox
+  /** Only the sandbox's measured size is new: nothing woke or fell asleep. */
+  reread?: boolean
 }
 export interface RunProtectedPayload {
   protected: boolean

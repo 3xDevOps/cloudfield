@@ -29,9 +29,10 @@ beforeEach(() => {
 })
 afterEach(() => useStore.setState(previous))
 
-it('names Resume Retry after a failed start only, not while a release waits after a failed step', () => {
+it('names Resume Retry after a failed start only, not while a release waits after a failed step nor after a removal at the disk limit', () => {
   expect(resumeLabel(toRecord(run({ status: 'needs-attention', sandbox: { state: 'none', error: 'setup script exited 3' } })))).toBe('Retry')
   expect(resumeLabel(toRecord(run({ status: 'needs-attention', sandbox: { state: 'releasing', step: 'Removing the sandbox', error: 'device busy', retry_at: '2026-08-14T10:31:00Z' } })))).toBe('Resume')
+  expect(resumeLabel(toRecord(run({ status: 'needs-attention', sandbox: { state: 'none', error: 'the sandbox reached 33.0 GiB, past its disk limit of 32.0 GiB', released_for: 'disk' } })))).toBe('Resume')
 })
 
 describe('canResume', () => {

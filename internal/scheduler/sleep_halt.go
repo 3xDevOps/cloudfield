@@ -154,7 +154,9 @@ func (s *Scheduler) wakeHeld(ctx context.Context, entry *supervised) (err error)
 // to, as a restart left it, is halted again when its save fails. A save
 // without room on disk is not started, and the VM stays halted, as does one
 // the memory brake froze, which the memory guard saves as it stands. One
-// that died holds no memory any more: its next wake starts it from its disk.
+// whose save would take its sandbox past its disk limit is stopped instead.
+// One that died holds no memory any more: its next wake starts it from its
+// disk.
 func (s *Scheduler) unloadIdle(ctx context.Context, entry *supervised) error {
 	entry.lifecycleMu.Lock()
 	defer entry.lifecycleMu.Unlock()
@@ -173,20 +175,30 @@ func (s *Scheduler) unloadIdle(ctx context.Context, entry *supervised) error {
 		s.publishSleep(entry)
 		return nil
 	}
-	release, err := s.bookSave(s.vmMemoryUse(ctx)[cid])
-	if err != nil {
-		s.mu.Lock()
-		stampSaveLocked(entry, err)
-		s.mu.Unlock()
-		return err
+	memory := s.vmMemoryUse(ctx)[cid]
+	over := s.saveOverLimit(entry, memory)
+	var err error
+	if !over {
+		var release func()
+		if release, err = s.bookSave(memory); err != nil {
+			s.mu.Lock()
+			stampSaveLocked(entry, err)
+			s.mu.Unlock()
+			return err
+		}
+		release()
 	}
-	release()
 	s.mu.Lock()
 	held := entry.asleepHeld
 	if s.runs[entry.runID] != entry || !entry.asleepRunning || entry.sleeping || entry.waking != nil || entry.memorySaving > 0 || entry.memorySaved > 0 ||
 		entry.killRequested || entry.finalizing || s.guestsNeeded[cid] > 0 {
 		s.mu.Unlock()
 		return errStayAwake
+	}
+	if over {
+		s.mu.Unlock()
+		defer s.publishSleep(entry)
+		return s.stopOverLimit(ctx, entry)
 	}
 	if held {
 		entry.sleeping = true

@@ -1,6 +1,7 @@
 import { awaitingReview } from '@/lib/needs-you'
 import { plainReason } from '@/lib/reasons'
-import { backgroundReason, clipLabel, groupLabel, groupOf, liveStateOf, presentRun, runLabel, stateDetail, stateLabel, stateName, stateTitle, stateTone, stateWords, toneOf } from '@/lib/status'
+import { resumeLabel } from '@/lib/resume'
+import { backgroundReason, clipLabel, groupLabel, groupOf, headerStateName, liveStateOf, presentRun, runLabel, stateDetail, stateLabel, stateName, stateTitle, stateTone, stateWords, toneOf } from '@/lib/status'
 import { clockTime } from '@/lib/format'
 import type { RunActivity, RunWait } from '@/lib/types'
 import { isTerminal, toRecord } from '@/store/runs'
@@ -191,6 +192,22 @@ describe('run presentation', () => {
     expect(stateLine(failed)).toBe('Agent not running · Sandbox did not start: setup script exited 1')
     expect(failed.next).toBe('Resume the session to try again.')
     expect(groupOf(failed)).toBe('working')
+  })
+
+  it('reads a sandbox removed at its disk limit as needing its owner with the real size, never as a failed start', () => {
+    const reached = 'the sandbox reached 33.0 GiB, past its disk limit of 32.0 GiB'
+    const over = { status: 'needs-attention', state: 'needs-you', reason: `disk limit: ${reached}`, sandbox: { state: 'none', error: reached, released_for: 'disk' } } as const
+    const owner = shown(over)
+    expect(owner.state).toBe('needs-you')
+    expect(owner.reason).toBe(`Sandbox removed at its disk limit: ${reached}`)
+    expect(groupOf(owner)).toBe('needs-you')
+    expect(stateLine(shown({ ...over, member_id: bob.id }))).toBe(`Waiting for ${bob.display_name}`)
+    const record = toRecord(run(over))
+    expect(headerStateName(record, owner)).toBe('Sandbox removed at its disk limit')
+    expect(resumeLabel(record)).toBe('Resume')
+    const resumed = shown({ status: 'needs-attention', state: 'waiting', reason: 'agent idle', sandbox: { state: 'awake' } })
+    expect(groupOf(resumed), 'the status the server reports after a Resume').not.toBe('needs-you')
+    expect(resumed.reason).not.toContain('Sandbox removed')
   })
 
   it('reads a reported success as Finished: review, never Needs you, until the owner answers it', () => {

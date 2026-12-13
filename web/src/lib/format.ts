@@ -2,7 +2,9 @@ import type { BudgetState, LinkStatus } from '@/lib/types'
 
 const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']
 
-export function formatBytes(bytes: number): string {
+/** `gb`: in GB to one decimal at any size, as the server words a sandbox's disk (protocol.DiskSize in internal/protocol/sandbox.go). */
+export function formatBytes(bytes: number, gb = false): string {
+  if (gb) return `${(bytes / 1024 ** 3).toFixed(1)} GB`
   let value = bytes
   let unit = 0
   while (value >= 1024 && unit < units.length - 1) {
@@ -11,6 +13,9 @@ export function formatBytes(bytes: number): string {
   }
   return `${value < 10 && unit > 0 ? value.toFixed(1) : Math.round(value)} ${units[unit]}`
 }
+
+/** A sandbox at or past the share of its disk limit at which the server warns its agent (judgeDiskLocked in internal/scheduler/disk_limit.go). */
+export const nearDiskLimit = (bytes: number, limit = 0) => limit > 0 && bytes >= limit - limit / 5
 
 const relative = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' })
 const steps: [Intl.RelativeTimeFormatUnit, number][] = [

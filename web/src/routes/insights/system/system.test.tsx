@@ -5,7 +5,7 @@ import { ApiError } from '@/lib/api'
 import type { Api } from '@/lib/api'
 import { InsightsRoute } from '@/routes/insights'
 import { useStore } from '@/store'
-import { alice, fakeApi, serverInfo, systemContainer, systemStats, workspace } from '@/test/fixtures'
+import { alice, fakeApi, run, serverInfo, systemContainer, systemStats, workspace } from '@/test/fixtures'
 
 function renderSystem(over: Partial<Api> = {}) {
   useStore.setState({
@@ -131,6 +131,30 @@ describe('system tab', () => {
 
     expect(await screen.findByText('This server does not report system stats. Update the server to see them.')).toBeDefined()
     expect(screen.getByRole('region', { name: 'Storage' })).toBeDefined()
+  })
+
+  it("lists each session's size in Storage to a tenth, largest first, with its limit or as a kept checkout, and opens it", async () => {
+    const gib = 1024 ** 3
+    renderSystem()
+    act(() => {
+      useStore.getState().upsertRun(run({ id: 'run_1' }))
+      useStore.setState((s) => ({ info: { ...s.info!, disk: { ...serverInfo.disk!, sessions: [
+        { run_id: 'run_near', bytes: 27.6 * gib, limit_bytes: 32 * gib },
+        { run_id: 'run_1', bytes: 20 * gib, limit_bytes: 32 * gib },
+        { run_id: 'run_kept', bytes: 3 * gib, kept: true },
+      ] } } }))
+    })
+    const sessions = within(await screen.findByRole('list', { name: 'Sessions by size' })).getAllByRole('listitem')
+    expect(sessions.map((row) => row.textContent)).toEqual(['run_near27.6 GB of 32.0 GB', 'rewrite the checkout flow20.0 GB of 32.0 GB', 'run_kept3.0 GB checkout · sandbox removed'])
+    const size = (row: HTMLElement) => within(row).getByText(/ GB/).parentElement!
+    expect(size(sessions[0]!).className, 'from 80 percent of its limit').toContain('text-state-needs-you')
+    expect(size(sessions[0]!).querySelector('svg')).not.toBeNull()
+    expect(size(sessions[1]!).className).not.toContain('text-state-needs-you')
+    expect(size(sessions[1]!).querySelector('svg')).toBeNull()
+
+    fireEvent.click(within(sessions[2]!).getByRole('button'))
+
+    expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_kept' } })
   })
 
   it('keeps the last data and shows the real error when a poll fails', async () => {

@@ -35,6 +35,7 @@ type Cache struct {
 	dataDir string
 	ttl     time.Duration
 	now     func() time.Time
+	measure func(string) Usage
 	enrich  func(*Usage)
 
 	mu     sync.Mutex
@@ -51,7 +52,15 @@ func NewCache(dataDir string, ttl time.Duration, enrich func(*Usage)) *Cache {
 	if ttl <= 0 {
 		ttl = DefaultCacheTTL
 	}
-	return &Cache{dataDir: dataDir, ttl: ttl, now: time.Now, enrich: enrich}
+	return &Cache{dataDir: dataDir, ttl: ttl, now: time.Now, measure: components, enrich: enrich}
+}
+
+// NewSessionCache is NewCache over only what the disk limit reads: the
+// sessions' scratch and checkouts, after the repositories they link.
+func NewSessionCache(dataDir string, ttl time.Duration, enrich func(*Usage)) *Cache {
+	c := NewCache(dataDir, ttl, enrich)
+	c.measure = sessionComponents
+	return c
 }
 
 // Usage returns a reading with fresh filesystem headroom and the component
@@ -95,7 +104,7 @@ func (c *Cache) latest(ctx context.Context) (Usage, error) {
 // walk stamps its result when it finishes, so a walk longer than the TTL is
 // not stale on arrival.
 func (c *Cache) walk(done chan struct{}) {
-	sizes := components(c.dataDir)
+	sizes := c.measure(c.dataDir)
 	if c.enrich != nil {
 		c.enrich(&sizes)
 	}

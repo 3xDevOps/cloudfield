@@ -161,6 +161,17 @@ type Config struct {
 	RunCPULimit    float64
 	RunMemoryBytes int64
 	RunPidsLimit   int64
+	// RunDiskBytes bounds what one session's sandbox takes of the server's
+	// disk, saved memory included: zero selects 32 GiB, and a negative value
+	// measures every sandbox without a bound.
+	RunDiskBytes int64
+	// SessionDisks reads what each session's container takes of the disk,
+	// for a runtime that does not measure its own: its writable layer as
+	// Root, its /tmp as Data and its checkout directories as Checkouts. The
+	// time is no later than the start of the reading; a session started
+	// after it may be missing or part-measured. A runtime with
+	// runtime.DiskUseRuntime measures its own, and this goes unread.
+	SessionDisks func(context.Context) (map[domain.RunID]runtime.DiskParts, time.Time, error)
 	// Harnesses overrides or extends the shipped harness registry. An override
 	// replaces the registry argv and drops its coordination flag, which would be
 	// appended to an argv nothing has checked.
@@ -307,10 +318,12 @@ type Scheduler struct {
 
 	// vmDiskMu serializes the disk guard's checks. vmDiskBase is each VM's
 	// disk use when the filesystem first fell below the reserve, held while
-	// vmDiskLow until it recovers.
+	// vmDiskLow until it recovers. vmDiskErr is the last measure's error,
+	// logged once until it changes.
 	vmDiskMu   sync.Mutex
 	vmDiskLow  bool
 	vmDiskBase map[runtime.ID]int64
+	vmDiskErr  string
 
 	// vmMemoryMu serializes the memory guard's checks. vmMemoryLow holds
 	// from the host falling short of memory until it has its stop level
@@ -889,6 +902,20 @@ type supervised struct {
 	// release withdrew, until a new sandbox's line says it.
 	releaseDue string
 	withdrawn  string
+	// disk is the disk guard's last measure of the sandbox. diskAdopted
+	// marks a sandbox this server did not start, which its first measure
+	// over the limit marks diskAtSleep: released at its next sleep, not
+	// at once. diskNoticed is set once the session was told it nears the
+	// limit, and diskAllowance is the size of a sandbox already over the
+	// limit at its first measure after its start, which it may keep.
+	// releasedFor is protocol.ReleasedForDisk once a release at the limit
+	// left the session with no sandbox, until a new one starts.
+	disk          diskMeasure
+	diskAdopted   bool
+	diskNoticed   bool
+	diskAllowance int64
+	diskAtSleep   bool
+	releasedFor   string
 	// browserLeft marks a browser companion a sleep could not remove,
 	// which the next Browser call removes before it acts.
 	browserLeft bool

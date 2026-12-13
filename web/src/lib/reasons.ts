@@ -5,6 +5,8 @@ export const stalledPrefix = 'stalled:'
 export const possibleStallPrefix = 'stalled: possibly — '
 // Mirrors agentNotRunningReason in internal/scheduler/terminal_agent.go.
 export const agentNotRunningPrefix = 'agent not running: '
+// Mirrors domain.DiskLimitReasonPrefix.
+export const diskLimitPrefix = 'disk limit: '
 
 // Mirrors the reason strings internal/scheduler, internal/agentstatus and internal/coord write.
 const stopReasons: Record<string, string> = {
@@ -44,6 +46,7 @@ const plainReasons: [RegExp, (...groups: string[]) => string][] = [
   [/^enhanced turn failed: (.*)$/s, (why) => `Turn failed: ${why}`],
   [/^agent exited (-?\d+)(.*)$/s, (code, rest) => `Agent exited with code ${code}${rest}`],
   [/^agent not running: (.*)$/s, (why) => `Agent not running: ${why}`],
+  [/^disk limit: (.*)$/s, (why) => `Sandbox removed at its disk limit: ${why}`],
   [/^worker finished$/, () => 'Subsession finished'],
   [/^closed$/, () => 'Closed'],
   [/^killed$/, () => 'Stopped'],

@@ -486,6 +486,20 @@ describe('the sandbox line of an open session with no sandbox', () => {
     await waitFor(() => expect(resume).toHaveBeenCalledWith('run_1'))
   })
 
+  it('names a sandbox removed at its disk limit, how far it grew, where the work went, and Resume, never Retry', async () => {
+    const resume = vi.spyOn(api, 'runResume').mockResolvedValue({})
+    const reached = '33.0 GB of 32.0 GB'
+    render(<SleepCallout run={none({ sandbox: { state: 'none', error: reached, released_for: 'disk' } })} opensUp />)
+    const row = screen.getByRole('button', { name: `Sandbox removed at its disk limit · ${reached}` })
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+    fireEvent.click(row)
+    expect(document.getElementById(row.getAttribute('aria-controls')!)!.textContent).toBe(
+      `The sandbox held ${reached}.Cloudfield saved the work to aether/run-1-checkout and removed the sandbox, with its /tmp, build cache and installed packages. The session stays open, and a message waits until a person resumes it. Resume starts a new sandbox on the branch.`,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
+    await waitFor(() => expect(resume).toHaveBeenCalledWith('run_1'))
+  })
+
   it("leaves a Standard session's agent callout, whose New conversation needs a sandbox, to the header's Resume", () => {
     const view = render(<SleepCallout run={none({ mode: 'tui', acp: false, conversation_error: 'the agent exited with code 0', conversation_resumable: true, sandbox: { state: 'none' } })} />)
     expect(view.container.textContent).toBe('')

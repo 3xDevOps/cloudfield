@@ -162,7 +162,7 @@ The volumes:
 | `share` | The virtio-fs share tagged `aether`, on `/run/aether-guest/share`. Binds are `nosuid,nodev`, and `virtiofsd` drops `CAP_MKNOD` and `CAP_SETFCAP`, so the guest cannot land a device node or a file-capability binary on the host. Only checkouts left on the server's disk use it. | A path in the share |
 | `home` | The [file service](#the-file-service), on `/run/aether-guest/home`. Binds are `nosuid,nodev`. | The index of a shared host file |
 | `data` | The disk with serial `data`, on `/run/aether-guest/data`. A missing source directory is created with the mode and owner its target has in the image, so `/tmp` keeps its sticky bit. | A path on the disk |
-| `cache` | The disk with serial `cache`, on `/run/aether-guest/cache`: the session's copy-on-write layer over the member's newest tool caches, or an empty disk. Its root is mode `1777` and has no `lost+found`. Every 10 minutes, while the disk is more than half full, the helper deletes the least recently used entries of `go-build` whose use time is more than 2 hours old, until the disk is back to half. Go moves an entry's use time at most once an hour, so an entry used in the last hour stays. Deleting an entry that came with the member's caches frees nothing on the server. A wake sets the VM's clock forward, so a go command that runs across a save of more than an hour can lose entries it still reads. When the VM stops for good, the disk becomes the member's newest caches, except the disk of a [spare session](enhanced-sessions.md#spare-sessions) no launch claimed, which is deleted: `cache_unpublished` in the VM's record keeps it out, and a claim clears it. | `.` |
+| `cache` | The disk with serial `cache`, on `/run/aether-guest/cache`: the session's copy-on-write layer over the member's newest tool caches, or an empty disk. Its root is mode `1777` and has no `lost+found`. Every 10 minutes, while the disk is more than half full, the helper deletes the least recently used entries of `go-build` whose use time is more than 2 hours old, until the disk is back to half. Go moves an entry's use time at most once an hour, so an entry used in the last hour stays. The server can ask for a trim to a lower size ([`TrimCache`](#limits-stats-and-the-clock)), which spares the same entries. Deleting an entry that came with the member's caches frees nothing on the server. A wake sets the VM's clock forward, so a go command that runs across a save of more than an hour can lose entries it still reads. When the VM stops for good, the disk becomes the member's newest caches, except the disk of a [spare session](enhanced-sessions.md#spare-sessions) no launch claimed, which is deleted: `cache_unpublished` in the VM's record keeps it out, and a claim clears it. | `.` |
 | `state` | The disk with serial `state`, on `/run/aether-guest/state`: the session's own copies of agent directories, which outlive the VM ([Session state](#session-state)). A missing source directory is created as on `data`. | A path on the disk |
 | `helper` | The helper's own executable, the server binary the VM booted with, bound read-only. | `.` |
 
@@ -172,22 +172,27 @@ the source. `overlay`, on a `home` mount, mounts the source read-only below
 a writable layer at `overlay/<source>` on the data disk, whose root takes the
 source's owner and mode: the guest's writes stay in the VM.
 
-The data disk is a sparse file of 32 GiB plus the swap file's size, made
-with the VM, so a larger memory limit leaves the session about the same room.
+The data disk is a sparse file made with the VM: 16 GiB for a session's VM
+and 32 GiB for any other, such as an environment terminal's, plus the swap
+file's size, so a larger memory limit leaves the session about the same
+room.
 It holds `/tmp`, nested Docker's `/var/lib/docker`, an Isolated home's
 writable layer, the swap file and the store of
 [the git service](#the-git-service).
 A write that finds it full fails with `No space left on device`. ext4 keeps
-5% of it for root, so the session's user fills `/tmp` at about 29 GiB and the
-git service, which runs as root, still snapshots and commits the checkout.
+5% of it for root, so the session's user fills `/tmp` at about 15 GiB (29 GiB
+on a 32 GiB disk) and the git service, which runs as root, still snapshots
+and commits the checkout.
 Root's writes take the 5% too: root in the session, nested Docker's daemon,
 and writes to an Isolated home, which the kernel makes as the helper that
 mounted the overlay. With the whole disk full, Changes shows
 `Snapshot history unavailable; current change statistics remain live.`, and
 the commit a close makes fails with the guest's error in the server log and
 leaves the uncommitted files in the checkout, until the session deletes
-files. A VM made before the disk had this size keeps its 128 GiB disk, which
-keeps nothing for root.
+files. A session's VM made before its disk was 16 GiB keeps its 32 GiB disk,
+and a VM made before the disk had a size keeps its 128 GiB disk, which keeps
+nothing for root. Every disk of a session's VM counts toward its
+[disk limit](failure-handling.md#disk-limit-per-session).
 
 ### Session state
 
@@ -1329,6 +1334,11 @@ cache.
 `Sync` of a save and before `PowerOff`, and promotes the cache only when a
 count moved ([environments.md](environments.md#sessions-in-virtual-machines)); a helper
 that does not answer counts as one whose cache grew.
+`TrimCache` deletes the least recently used `go-build` entries of the cache
+volume not used in the last 2 hours until it holds at most `keep_bytes`. The
+server calls it once, with 8 GiB, when a session's sandbox reaches 80% of
+its disk limit, and waits at most a minute. It refuses a VM whose vCPUs
+are stopped, and takes a helper that does not know the call as done.
 Free page reporting hands the freed memory to the host in passes 2 seconds
 apart, each about a sixteenth of the guest's free memory, so the server
 waits until a 4-second check sees under 16 MiB more come back, at most 40

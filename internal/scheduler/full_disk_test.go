@@ -402,12 +402,12 @@ func (r *diskVMs) diskBytes(id runtime.ID) uint64 {
 	return r.disk.size(vmFile(id, "root.img")) + r.disk.size(vmFile(id, "cache.img")) + r.disk.size(vmFile(id, "scratch.img"))
 }
 
-func (r *diskVMs) DiskUse(context.Context) (map[runtime.ID]int64, error) {
+func (r *diskVMs) DiskUse(context.Context) (map[runtime.ID]runtime.DiskParts, error) {
 	r.fakeRuntime.mu.Lock()
 	defer r.fakeRuntime.mu.Unlock()
-	use := map[runtime.ID]int64{}
+	use := map[runtime.ID]runtime.DiskParts{}
 	for id := range r.containers {
-		use[id] = int64(r.diskBytes(id))
+		use[id] = runtime.DiskParts{Data: int64(r.diskBytes(id))}
 	}
 	return use, nil
 }

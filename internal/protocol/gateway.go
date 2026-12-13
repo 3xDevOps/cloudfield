@@ -85,6 +85,19 @@ type ServerDiskResult struct {
 	// ContainersMeasuredAt is empty until the first measurement completes.
 	ContainersMeasuredAt string `json:"containers_measured_at,omitempty"`
 	ContainersError      string `json:"containers_error,omitempty"`
+	// Sessions lists, largest first, what each session holds for an admin,
+	// and the caller's own sessions otherwise. It overlaps every total above.
+	Sessions []ServerDiskSession `json:"sessions,omitempty"`
+}
+
+// ServerDiskSession is a session's sandbox at the server's last measure,
+// with the LimitBytes it is held to (absent with no limit), or, with Kept,
+// the checkout the server keeps for a session that has no sandbox.
+type ServerDiskSession struct {
+	RunID      string `json:"run_id"`
+	Bytes      int64  `json:"bytes"`
+	LimitBytes int64  `json:"limit_bytes,omitempty"`
+	Kept       bool   `json:"kept,omitempty"`
 }
 
 // ServerDiskContainer is the files a container wrote outside its mounted

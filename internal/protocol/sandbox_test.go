@@ -30,3 +30,28 @@ func TestTheWireNamesAnEndAndAKeptCheckout(t *testing.T) {
 		}
 	}
 }
+
+// A measured sandbox carries its size, its limit and its non-empty parts; one
+// removed at its limit says so, and a server with no limit leaves it out.
+func TestTheWireCarriesASandboxSizeAndADiskRelease(t *testing.T) {
+	released := "2026-12-12T10:00:00Z"
+	for _, c := range []struct {
+		value RunSandbox
+		want  string
+	}{
+		{RunSandbox{State: SandboxAwake, Disk: &RunDisk{Bytes: 30, LimitBytes: 32, AllowanceBytes: 31, Parts: RunDiskParts{Data: 20, Checkouts: 10}, MeasuredAt: released}},
+			`{"state":"awake","disk":{"bytes":30,"limit_bytes":32,"allowance_bytes":31,"parts":{"data":20,"checkouts":10},"measured_at":"2026-12-12T10:00:00Z"}}`},
+		{RunSandbox{State: SandboxAsleep, Disk: &RunDisk{Bytes: 5, Parts: RunDiskParts{Root: 4, Memory: 1}, MeasuredAt: released}},
+			`{"state":"asleep","disk":{"bytes":5,"parts":{"root":4,"memory":1},"measured_at":"2026-12-12T10:00:00Z"}}`},
+		{RunSandbox{State: SandboxNone, Error: "full", ReleasedAt: &released, ReleasedFor: ReleasedForDisk},
+			`{"state":"none","error":"full","released_at":"2026-12-12T10:00:00Z","released_for":"disk"}`},
+	} {
+		raw, err := json.Marshal(c.value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(raw) != c.want {
+			t.Errorf("%#v on the wire = %s, want %s", c.value, raw, c.want)
+		}
+	}
+}

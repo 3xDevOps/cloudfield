@@ -34,7 +34,9 @@ const endKindEnding = "ending"
 // commit that host memory refused, BootError is the last refusal's or
 // failed boot's error, RemoveError the error of the last removal of the
 // sandbox that failed, and RetryAt when it tries again. Left marks the end
-// of a sandbox an earlier server kept for a session that had ended.
+// of a sandbox an earlier server kept for a session that had ended. Disk
+// marks a release at the session's disk limit, which freezes the sandbox
+// first and leaves the session for a person to resume.
 type endIntent struct {
 	Kind        string           `json:"kind"`
 	Outcome     domain.RunStatus `json:"outcome"`
@@ -53,6 +55,7 @@ type endIntent struct {
 	Left        bool             `json:"left,omitempty"`
 	StartAfter  bool             `json:"start_after,omitempty"`
 	LastUsed    time.Time        `json:"last_used,omitzero"`
+	Disk        bool             `json:"disk,omitempty"`
 }
 
 // errEnding answers a call that would start, wake or change a sandbox, or
@@ -263,6 +266,15 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	frozen := entry.paused || entry.exitObserved
 	spare, gone, conns, enhanced := entry.spare != nil, entry.gone, entry.conns, entry.acp
 	s.mu.Unlock()
+	if intent.Disk && cid != "" && !asleep && !frozen {
+		// Nothing writes to a sandbox at its disk limit while its agent stops.
+		if err := s.cfg.Runtime.Pause(ctx, cid); err != nil {
+			slog.Warn("scheduler: freeze a sandbox at its disk limit", "run", entry.runID, "error", err)
+		} else {
+			s.setPaused(entry, true)
+			frozen = true
+		}
+	}
 	if cid == "" && !gone {
 		// A record from before its sandbox's ID was known names it by key.
 		found, err := s.cfg.Runtime.FindByCreationKey(ctx, string(entry.runID))
@@ -287,7 +299,11 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	}
 	s.stopForEnd(ctx, entry, cid, asleep || frozen, spare)
 	if withdrew != "" && enhanced {
-		s.acp.switchNotice(entry.runID, "info", "Request withdrawn", fmt.Sprintf(withdrawnNoticeNote, withdrew))
+		notice := withdrawnNoticeNote
+		if intent.Disk {
+			notice = withdrawnDiskNote
+		}
+		s.acp.switchNotice(entry.runID, "info", "Request withdrawn", fmt.Sprintf(notice, withdrew))
 	}
 	freeVM, saved := func() {}, true
 	defer func() { freeVM() }()

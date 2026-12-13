@@ -15,10 +15,11 @@ import (
 )
 
 // TestKVMSessionThatFillsTmpHitsItsOwnDisk has a session's user fill /tmp.
-// The data disk gives it close to dataDiskBytes, the write past that fails
-// with the guest's own ENOSPC, and the disk's host file stays the size it
-// was made. The git service, whose store is on the same disk, still
-// snapshots and commits the checkout from what the disk keeps for root.
+// The data disk gives it close to sessionDataDiskBytes, the write past
+// that fails with the guest's own ENOSPC, and the disk's host file stays
+// the size it was made. The git service, whose store is on the same disk,
+// still snapshots and commits the checkout from what the disk keeps for
+// root.
 func TestKVMSessionThatFillsTmpHitsItsOwnDisk(t *testing.T) {
 	h := newCheckoutHost(t)
 	ws := domain.WorkspaceID("wsscratch")
@@ -30,7 +31,7 @@ func TestKVMSessionThatFillsTmpHitsItsOwnDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	// boot gives the session 1 GiB of memory.
-	size := dataDiskBytes + swapBytes(1<<10, false)
+	size := sessionDataDiskBytes + swapBytes(1<<10, false)
 	onHost := func() int64 {
 		t.Helper()
 		info, statErr := os.Stat(rec.Data.Path)
@@ -43,8 +44,8 @@ func TestKVMSessionThatFillsTmpHitsItsOwnDisk(t *testing.T) {
 		t.Fatalf("the data disk is %d bytes, want %d", got, size)
 	}
 	room, err := strconv.ParseInt(h.sh(t, key, "echo $(( $(stat -f -c %a /tmp) * $(stat -f -c %S /tmp) ))"), 10, 64)
-	if err != nil || room > dataDiskBytes || room < dataDiskBytes-4<<30 {
-		t.Fatalf("/tmp gives the session's user %d bytes, %v; want within 4 GiB under %d", room, err, int64(dataDiskBytes))
+	if err != nil || room > sessionDataDiskBytes || room < sessionDataDiskBytes-4<<30 {
+		t.Fatalf("/tmp gives the session's user %d bytes, %v; want within 4 GiB under %d", room, err, int64(sessionDataDiskBytes))
 	}
 	// fallocate takes blocks in the guest without writing them, so the fill
 	// costs the host only what the last write puts down.

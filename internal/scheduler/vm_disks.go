@@ -34,7 +34,7 @@ const (
 )
 
 func (s *Scheduler) watchVMDisks(ctx context.Context) {
-	if _, ok := s.cfg.Runtime.(runtime.DiskUseRuntime); !ok {
+	if _, ok := s.cfg.Runtime.(runtime.DiskUseRuntime); !ok && s.cfg.SessionDisks == nil {
 		return
 	}
 	tick := time.NewTicker(vmDiskCheck)
@@ -49,21 +49,23 @@ func (s *Scheduler) watchVMDisks(ctx context.Context) {
 	}
 }
 
-// guardVMDisks keeps session VMs, whose sparse disks grow as their guests
-// write, from taking the room the data filesystem keeps for saving VM
-// memory. Only a session whose disks grew is ever paused, and only the
+// guardVMDisks holds every session's sandbox to the disk limit
+// (limitDisks), and keeps session VMs, whose sparse disks grow as their
+// guests write, from taking the room the data filesystem keeps for saving
+// VM memory. Only a session whose disks grew is ever paused, and only the
 // guard's own pauses are resumed. The baseline it measures growth against is
 // taken when the filesystem first falls below its growth line (disk.Lines)
 // and kept until it is back at its reclaim line, so a session filling the
 // disk slowly is caught once it has grown enough in total, not only in one
 // check.
 func (s *Scheduler) guardVMDisks(ctx context.Context) {
+	s.vmDiskMu.Lock()
+	defer s.vmDiskMu.Unlock()
+	s.limitDisks(ctx)
 	vms, ok := s.cfg.Runtime.(runtime.DiskUseRuntime)
 	if !ok {
 		return
 	}
-	s.vmDiskMu.Lock()
-	defer s.vmDiskMu.Unlock()
 	data, err := s.dataFilesystem()
 	if err != nil {
 		slog.Warn("scheduler: disk guard: measure the data filesystem", "error", err)
@@ -96,10 +98,16 @@ func (s *Scheduler) guardVMDisks(ctx context.Context) {
 	if s.dropSpares(ctx, false, nil) {
 		return
 	}
-	use, err := vms.DiskUse(ctx)
+	parts, err := vms.DiskUse(ctx)
 	if err != nil {
 		slog.Warn("scheduler: disk guard: measure VM disks", "error", err)
 		return
+	}
+	use := make(map[runtime.ID]int64, len(parts))
+	for id, p := range parts {
+		// The hold follows the guest's writes; a save, or a base another
+		// session let go, moves the rest.
+		use[id] = p.Total() - p.Memory - p.Base
 	}
 	if !s.vmDiskLow {
 		s.vmDiskLow, s.vmDiskBase = true, use

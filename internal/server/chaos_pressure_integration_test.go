@@ -133,6 +133,10 @@ func TestIntegrationChaosDiskPressure(t *testing.T) {
 	if got := env.run(t, fixtureID); domain.RunStatus(got.Status).Terminal() {
 		t.Fatalf("TUI fixture after the agent's exit = %q, want it open in the login-shell loop", got.Status)
 	}
+	// On a server of containers the disk limit starts the gauge's walk at
+	// its first check, and the gauge answers from that walk for 5 minutes,
+	// so it can predate the fixture; the first walk after a restart sees it.
+	env.restart(t, Config{})
 
 	// The gauge has to see the four directories that grow without bound,
 	// not just the filesystem total: worktrees, transcripts, the persisted
@@ -633,7 +637,8 @@ func diskHasCheckout(u protocol.ServerDiskResult, run string) bool {
 
 // disk reads the server's gauge over the SSH control channel, which is
 // the only place it is served. It waits out the first walk of the data
-// directory, which a server process starts on its first reading, as the
+// directory, which a server process starts on its first reading or, on a
+// server of containers, at the disk limit's first check, as the
 // dashboard's next poll would.
 func (e *pressureEnv) disk(t *testing.T) protocol.ServerDiskResult {
 	t.Helper()

@@ -240,5 +240,8 @@ func (f Filter) keeps(e events.Event) bool {
 	if p, ok := e.Payload.(events.RunStatusPayload); ok && p.Reread && (f.NoRereads || len(f.Types) == 0) {
 		return false
 	}
+	if p, ok := e.Payload.(events.RunSleepPayload); ok && p.Reread && len(f.Types) == 0 {
+		return false
+	}
 	return len(f.Types) > 0 || !detailTypes[e.Type]
 }

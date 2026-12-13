@@ -87,6 +87,7 @@ func ResolveRunLimits(l domain.RunLimits) domain.RunLimits {
 func resolveRunBudgets(cfg *Config) {
 	resolved := ResolveRunLimits(domain.RunLimits{CPUs: cfg.RunCPULimit, MemoryBytes: cfg.RunMemoryBytes, Pids: cfg.RunPidsLimit})
 	cfg.RunCPULimit, cfg.RunMemoryBytes, cfg.RunPidsLimit = resolved.CPUs, resolved.MemoryBytes, resolved.Pids
+	cfg.RunDiskBytes = cmp.Or(cfg.RunDiskBytes, 32<<30)
 }
 
 // runLimits is the ceiling for a container: the run's own override, else the

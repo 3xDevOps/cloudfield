@@ -32,6 +32,8 @@ older release, such as v0.10.0, `aether-server`
 | An Enhanced Claude Code session is idle for `--run-sleep-after` (30 minutes) | The Chat view shows **Asleep since &lt;time&gt;**; `cfd sessions` shows `asleep` in its `SANDBOX` column. | Stops the container with `docker stop`, freeing its memory and CPU, and keeps its disk and checkout. | Nothing. The next message wakes it ([Idle sleep](#idle-sleep)). |
 | A Standard or Enhanced session in a VM is idle for `--run-sleep-after` (5 minutes) | As above. | Pauses the whole VM in memory with every process in it, freeing its CPU. After `--vm-unload-after` (1 hour) asleep, or sooner when the host is short of memory, saves it to disk, freeing its memory. | Nothing. The next message wakes it, from memory or from disk ([Sessions in VMs](#sessions-in-vms)). |
 | An open Standard or Enhanced session goes unused for `--run-release-after` (48 hours) | **Freeing the sandbox. Saving work.**, then **No sandbox since &lt;time&gt;**. The session keeps its status and its place under **Needs you**. Timeline note `Released this session's sandbox: nobody had used the session since <time>. ...`. | Commits and publishes its work as an end does, then removes the container or VM with the files git ignores and the processes in it. A turn, queued prompts or background work the agent waits for hold it. | Nothing. The next message, mail or **Resume** starts a new sandbox on its branch ([Idle release](#idle-release)). |
+| A session's sandbox reaches 80% of `--run-disk` (32 GiB) | Timeline note `This session's sandbox holds <size> of its <limit> disk limit: <largest parts>. ...`; the agent gets the same text as mail. | Once per sandbox. In a VM, deletes the least recently used Go build cache entries until 8 GiB are left. | Delete what the work no longer needs ([Disk limit per session](#disk-limit-per-session)). |
+| A session's sandbox reaches `--run-disk` | **Sandbox removed at its disk limit**. The session is under **Needs you** with `disk limit: <size> of <limit>`. | Freezes the session, commits and publishes its work as an end does, then removes the sandbox. The session stays open; messages and mail wait. A turn in flight does not hold it. A Background session ends instead, `failed`. | **Resume** (`cfd resume <session-id>`) starts a new sandbox on its branch ([Disk limit per session](#disk-limit-per-session)). |
 | An agent goes silent | `needs-attention`, reason `stalled: no output or file changes for <duration>`, state **Waiting**. An Enhanced session is **Possibly stalled**: `stalled: possibly — no progress for <duration>, <phase>, transport open`. | Keeps the session supervised. It returns to `running` as soon as the agent writes output, makes progress or changes a file. | Attach (`cfd attach <session-id>`) or send a message. See [Picking a stall threshold](#picking-a-stall-threshold). |
 | A Standard agent exits | **Agent not running**, with `the agent exited with code <n>`. The terminal is a login shell in `/workspace`, and messages wait. | Opens a shell in place of the agent and lists the session under Needs you. It does not restart the agent on its own. | **Resume** or **Start a new conversation** on the session's page, or `cfd resume <session-id>` ([When the agent exits](terminal.md#when-the-agent-exits)). |
 | A Background agent exits | `completed`, or `failed` with `agent exited <code>: <last line of output>`. | Commits and publishes the branch, then removes the container. | Read the full output in the session's transcript. |
@@ -49,7 +51,7 @@ older release, such as v0.10.0, `aether-server`
 | An Enhanced session fails | **Disconnected**, with `enhanced session failed: <error>` or `enhanced session ended: ...`. | Keeps the session up on its login shell. | [Enhanced sessions](#enhanced-sessions). |
 | A session runs out of memory | Timeline note `Out of memory: the kernel killed a process in this session at its <n> GiB memory limit (peak <n> GiB)`. | In a VM, ranks an Enhanced Claude Code agent behind the session's processes at the default OOM score, a terminal's and nested containers included: the kernel kills the largest of those first, unless the agent holds half the session's memory and swap more than it ([vm-guest.md](vm-guest.md#limits-stats-and-the-clock)). Restarts an Enhanced agent the kernel killed, with its conversation ([Enhanced sessions](#enhanced-sessions)). Nothing else: the killed process may be a tool, a Standard agent or the shell. | Send the interrupted message again after **Agent killed**; otherwise check whether the agent, and what you started in a terminal or a nested container, is still running. Raise `--run-memory` if it keeps happening. |
 | A session reaches its process limit (`--run-pids`) | Commands print `fork: retry: Resource temporarily unavailable`; Go programs die with `runtime: failed to create new OS thread`. | The process that hosts an Enhanced agent, a terminal or another managed command in the session (`aether-internal dev-exec`) adopts the orphans its command leaves, such as a headless browser's helpers or a nested container's `containerd-shim`, and reaps them when they end; other orphans go to the sandbox's pid 1, which reaps them. Older servers' `dev-exec` reaped none on a kernel without `/proc/<pid>/task/<tid>/children`, as a session VM's: each stayed a zombie and counted against the limit, so a long session that runs browsers or containers filled it in hours. A session started before the fix keeps its old host process. | In the session, `cat /sys/fs/cgroup/session/procs/pids.current` against `pids.max` in a VM shows how full it is, and `ps -eo stat= \| grep -c '^Z'` counts zombies. Launch a new session. Closing and resuming (`cfd resume <session-id>`) also clears them: the resume builds a new sandbox with the current server's `dev-exec` ([Resuming an ended session](#resuming-an-ended-session)). |
-| A session in a virtual machine fills its `/tmp` | The tool that wrote fails with `No space left on device`. A switch between Standard and Enhanced, and **Resume** or **Start a new conversation** for a Standard agent that is not running, are refused with `the session supervisor cannot record the switch in /tmp/aether-supervisor: ... No space left on device`. | Nothing automatic. The session keeps running and takes no more of the server's disk: `/tmp` is on the session's own 32 GiB disk ([vm-guest.md](vm-guest.md#kernel-command-line)). | Delete files under `/tmp` in the session. |
+| A session in a virtual machine fills its `/tmp` | The tool that wrote fails with `No space left on device`. A switch between Standard and Enhanced, and **Resume** or **Start a new conversation** for a Standard agent that is not running, are refused with `the session supervisor cannot record the switch in /tmp/aether-supervisor: ... No space left on device`. | Nothing automatic, unless the sandbox reaches its [disk limit](#disk-limit-per-session). The session keeps running and takes no more of the server's disk: `/tmp` is on the session's own data disk of 16 GiB, 32 GiB in a VM made before that size ([vm-guest.md](vm-guest.md#kernel-command-line)). | Delete files under `/tmp` in the session. |
 | The kernel's file-watch limits are spent | Server log `gitengine: cannot watch checkout for file changes; polling for diff snapshots instead`. | Launches the session anyway and checks its files every 60 seconds. | [Raise file-watch limits](#raise-file-watch-limits). |
 | Another process holds the database at startup | `store: begin migration <n>: database is locked (5) (SQLITE_BUSY)` | The server exits. | Find and stop the other writer, then start again. Never delete the database. |
 | The first start after an upgrade takes minutes | Clients cannot connect and the server logs nothing yet. `sudo cfd-server update` prints `cfd-server is migrating the database at schema <n> to <m>; waiting for it`. | Migrates the database before it serves. Migration 109 reads every stored event to build three indexes: on a 9 GB event log that took 1-2 minutes in testing, longer on a busy disk. | Wait. A restart starts the migration over, and an update rolls back a release that starts twice without finishing. Before the update, free the database's size again plus a tenth of it: the update copies the database into `server-update/`, as a clone that takes no room until the database changes where the data directory clones files, and otherwise in full without its free pages ([The database file](#the-database-file)), and refuses to start, with nothing replaced or stopped, when that copy would leave less free than the growth line plus 4 GiB ([Recover from disk pressure](#recover-from-disk-pressure)); and the migration adds indexes of about 4% of the event log's size (400 MB on 9 GB in testing), as much again in `aether.db-wal`, and sort files in `/var/tmp`. |
@@ -663,7 +665,8 @@ stays paused until you resume it
 (`Paused again: ...`). While a session is held, its Files view and closing it
 wait for the resume. A server restart leaves a held session paused with its
 VM stopped, and it resumes the same way. Files a session deletes give their
-space back to the host.
+space back to the host. Whatever the free space, each sandbox is also held
+to a size of its own ([Disk limit per session](#disk-limit-per-session)).
 
 A session's home lives on the server rather than on a VM disk, so the guard
 does not count it. Instead, while the Cloudfield data filesystem is below the
@@ -2203,6 +2206,8 @@ more sessions sleep, sooner. A sleep has two steps:
    memory or a launch or wake needs the memory
    ([Recover from memory pressure](#recover-from-memory-pressure)).
    `--vm-unload-after 0` skips the first step: every sleep saves to disk.
+   A save that would take the sandbox past its disk limit stops the VM
+   instead ([Disk limit per session](#disk-limit-per-session)).
 
 On the host this default was measured on, 64% of the wakes of a sleeping
 session VM came within an hour of its sleep and 44% within 30 minutes.
@@ -2405,7 +2410,8 @@ stays open where it was: same status, place under **Needs you**, transcript,
 mail and queued messages. The next message, mail or **Resume** starts a new
 sandbox on its branch ([A new sandbox](#a-new-sandbox)). `--run-release-after
 0` turns the clock off; disk pressure can still release a sleeping sandbox
-([Recover from disk pressure](#recover-from-disk-pressure)).
+([Recover from disk pressure](#recover-from-disk-pressure)), and the
+[disk limit](#disk-limit-per-session) any sandbox.
 
 **What counts as use.** Each of these moves the session's last use, which
 the server writes to the database at most once a poll and at shutdown, so it
@@ -2557,6 +2563,175 @@ one`, or for a paused session `it is paused and has no sandbox; cloudfield
 resume <session-id> un-pauses it and starts a new one`. On an ended session
 it starts or joins the session's end, as `run.release` does
 ([local-gateway.md](local-gateway.md#post-apiv1method)).
+
+## Disk limit per session
+
+Cloudfield holds what a session's sandbox takes of the server's disk, as
+counted below, to `--run-disk` (default 32 GiB). At that size it saves the
+work and removes the sandbox with the job of an [idle
+release](#idle-release), and the session stays open until a person resumes
+it. A negative `--run-disk` sets no limit; sandboxes are still measured and
+their sizes shown. Sizes and limits read in GB of 2^30 bytes with one
+decimal, such as `33.1 GB of 32.0 GB`.
+
+**What counts**, by the blocks each holds on the server. In a VM: the root
+disk, the data disk (`/tmp`, nested Docker, an Isolated home's writes, the
+swap file), the cache disk, the state disk, each checkout disk, the saved
+memory of a sleeping VM or of a woken one that still runs from it, and the
+prepared disk a checkout disk was cut from, when no other session uses it
+and it is not kept for the next launch. Not counted: the image a root disk
+starts from, the member caches a cache disk starts from, and the home,
+which lives on the server. In a container: its writable layer, as Docker
+sizes it, its `/tmp` (a directory under the server's data directory) and
+its checkout directories. Not counted in a container: what Docker run
+inside the session stores, its images, containers, volumes and build
+cache, so such a session can pass the limit that way.
+
+**When.** A VM sandbox is measured every 5 seconds, whatever the server's
+free space. A container's size comes from Docker's sizes of the
+containers and the server's own walk of the sessions' `/tmp` and
+checkouts, with the workspace repositories the checkouts share files
+with, both taken every 5 minutes; a reading counts only if it began after
+the server first saw the sandbox, so a new container is judged within
+about 10 minutes. That walk is apart from the one behind **Insights**, so
+a slow walk of homes, caches or anything else does not hold it back. It
+reads each tree no deeper than 256 folders and up to 2,000,000 files and
+folders, a session's `/tmp` and checkouts counted together, so no
+session's tree can hold back the others' readings. Past either cap it
+reads no more of that session's folders, and **Insights › System ›
+Storage**, whose walk holds `/tmp` and checkouts to the same caps, lists
+`scratch: partial measurement: ...` for `/tmp` or `checkout: partial
+measurement: ...`, ending `folders nested more than 256 deep, too deep to
+measure` or `more than 2000000 files and folders, too many to measure`.
+The sandbox is kept at its first reading
+past a cap and removed as at the limit at the next, with the reason `disk
+limit: more than 2000000 files and folders under /tmp and the checkouts,
+or folders nested more than 256 deep, too many to measure`. While Docker
+cannot size the containers' writable layers, the server logs `server:
+measure session disks without their writable layers` with Docker's error
+once and judges each container on its `/tmp` and checkouts alone.
+
+**At 80% of the limit**, once per sandbox and only while it is awake (a
+sleeping one at its next wake), Cloudfield:
+
+- notes on the timeline `This session's sandbox holds <size> of its <limit>
+  disk limit: <its three largest parts>. At the limit Cloudfield commits
+  the work to the branch and removes the sandbox, with /tmp, the build
+  cache and installed packages, and the session waits for a person to
+  resume it. Delete what the work no longer needs to stay under the
+  limit.`;
+- sends the agent the same text as mail from its own session, except with
+  `--conflict-coordination=false`;
+- in a VM, has the guest delete the least recently used Go build cache
+  entries until 8 GiB are left, sparing those used in the last 2 hours
+  ([vm-guest.md](vm-guest.md#kernel-command-line)).
+
+**At the limit** the release starts at once. A turn in flight, queued
+prompts and background work do not hold it, as they hold the 48-hour
+clock; a start, wake, sleep, mode or account change, end or release under
+way puts it off to the next check. From its start the session's `sandbox`
+carries `released_for: "disk"`
+([local-gateway.md](local-gateway.md#post-apiv1method)). The job:
+
+1. Freezes the session's processes, as **Pause** does, so nothing writes
+   while the agent stops. Root in a VM can still write for the seconds the
+   commit takes.
+2. Commits, publishes and removes the sandbox as an idle release does, with
+   what it keeps and loses. A checkout that holds work its branch lacks,
+   such as a commit that failed for want of space, is kept
+   ([A kept checkout](#a-kept-checkout)).
+3. Parks the session as needs-attention with the reason `disk limit:
+   <size> of <limit>`, or the one above for files too many to count,
+   listed under **Needs you** as `Sandbox removed at its disk limit:
+   <size> of <limit>`, which `cfd sessions --needs-you`
+   answers with `cloudfield resume <session-id>` and the assistant with
+   `aether_resume_session`.
+4. Notes `Released this session's sandbox at its disk limit: it held <size>
+   of <limit>. The session stays open, and its work is on branch <branch>;
+   ... Only a person's Resume starts a new sandbox; messages wait until
+   then.`
+
+Messages, mail and keys typed in its terminal do not start it again: they
+wait for **Resume** or `cfd resume <session-id>`, which builds a new
+sandbox on its branch ([A new sandbox](#a-new-sandbox)) and, once it is
+up, takes the session off **Needs you**. While the release
+runs, `cfd attach` is refused with `...; only a person's Resume starts a
+new sandbox once that is done`, a wake, model change or Files write with
+`the session's sandbox is being removed at its disk limit; only a person's
+Resume starts a new one`, and a **Resume** meanwhile starts the new
+sandbox once the release is done, which `cfd resume` reports as `its
+sandbox is being removed at its disk limit, and a new one starts once that
+is done; a message sent now is delivered once it is up`; `cfd sessions
+<session-id>` prints `sandbox  releasing at its disk limit: <step>`, and
+`cfd message` prints
+`its sandbox is being removed at its disk limit; a message sent now waits
+until a person resumes the session`. Once the sandbox is gone, `cfd
+attach`, `cfd ssh`, a wake, a model change and a Files write are refused
+with `the session's sandbox was removed at its disk limit (<size> of
+<limit>); only a person's Resume starts a new one`, and mail from another
+session is answered `<status>, whose sandbox Cloudfield removed at its
+disk limit, and this message starts none: ...`. The session's page shows
+the row **Sandbox removed at its disk limit** with **Resume**; `cfd
+sessions <session-id>` prints `removed  at its disk limit: <size> of
+<limit>`, and `cfd message` prints `its sandbox was removed at its disk
+limit: <size> of <limit>` with the resume command. A parent session hears
+once its subsession has stood removed for a minute: `Subsession <id>
+(<purpose>) reached its disk limit: Cloudfield committed its work to its
+branch and removed its sandbox.`, and that messages wait unread until a
+person resumes it.
+
+**A Background session** at its limit ends instead: no release leaves a
+Background session open with no sandbox ([Idle release](#idle-release)).
+Cloudfield freezes it, commits and publishes its work, and ends it
+`failed` with the reason `disk limit: <size> of <limit>`, a session the
+server ended ([Needs you](#needs-you)). **Resume** reopens it as a
+Standard session on its branch ([Resuming an ended
+session](#resuming-an-ended-session)). A parent hears of it as of any
+other subsession's end.
+
+**A sandbox that starts over the limit**, such as one a **Resume** builds
+around a large kept checkout, keeps that size: the first measure after its
+start becomes its allowance, the timeline notes `This session's sandbox
+started at <size>, over its <limit> disk limit: ...`, and it is removed
+once it grows 64 MiB past it. In a container that first counted reading
+can come about 10 minutes after the start, and what the session wrote
+meanwhile joins the allowance.
+
+**After a server start or update**, a sandbox found over the limit at its
+first measure is never removed at that check. One that kept an allowance
+from before keeps it, raised to that measure if it grew meanwhile, and is
+removed once it grows 64 MiB past it. Any other gets the note `This
+session's sandbox holds <size>, over its <limit> disk limit: ... When the
+session next sleeps, or once the sandbox grows, ...`, and the sandbox is
+removed where the session would next fall asleep, or as soon as it grows
+64 MiB past that size. A session that never sleeps ([Idle
+sleep](#idle-sleep)), such as a Standard session in a container, keeps it
+until it grows or the 48-hour clock releases it. A `--run-disk` lowered by
+a restart is met the same way: a sandbox it puts over is removed at its
+next sleep, not at the first check. A sandbox back under the limit loses
+its allowance and its removal at the next sleep.
+
+**Saved memory counts.** A save of a session VM's memory that would take
+the sandbox to its limit, or past its allowance plus 64 MiB, stops the VM
+instead: its processes end, the timeline notes `Stopped this idle
+session's VM instead of saving its memory to disk, which would take its
+sandbox past its disk limit of <limit>: ...`, and its next wake starts it
+from its disks, as after disk cleanup deleted its saved memory
+([Sessions in VMs](#sessions-in-vms)). That happens at the save after
+`--vm-unload-after`, or at the sleep with `--vm-unload-after 0`. The memory
+guard skips such a VM and saves the next one.
+
+**Where the size shows.** The session's **Sandbox size** row in Details,
+with the limit, the parts and when it was measured; the `SANDBOX` column of
+`cfd sessions`, such as `awake 12.5 GB`; the `disk` line of `cfd sessions
+<session-id>`; `aether_get_session`; and **Sessions by size** in
+**Insights › System › Storage**, which lists kept checkouts too.
+
+The bound is a check, not a filesystem quota: a sandbox can pass it by
+what it writes in 5 seconds in a VM, or between two readings in a
+container. Blocks two files share through a reflink count in each. A
+member cache replaced while a session runs stays on disk for that session
+alone, uncounted.
 
 ## What stays after a session ends
 
@@ -3203,10 +3378,12 @@ sudo systemctl restart cloudfield-server
 | `--run-cpus` | 8, or the host's CPU count if lower | CPU ceiling per session and environment. | Lower to share a small host. |
 | `--run-memory` | 8 GiB | Memory ceiling per session and environment, in bytes. Swap adds a quarter of it, in a container from the host's swap and in a VM from a swap file on its data disk. | Raise when sessions hit out-of-memory kills. |
 | `--run-pids` | `4096` | Process and thread ceiling per container. | Raise for builds that start many processes. |
+| `--run-disk` | 32 GiB | Disk ceiling per session sandbox, in bytes, saved memory included. At it the work is committed to the branch and the sandbox removed; the session stays open, or a Background session ends ([Disk limit per session](#disk-limit-per-session)). Negative sets no limit and still measures. | Raise for sessions whose builds need more; lower on a small disk. |
 | `--agent-update` | `true` | Update a shipped agent in the member's home, in the background, when a session launches. | Turn off on a host without internet access, or to hold a version. |
 
 The CPU, memory and process ceilings apply to containers created after the
-change. A host-wide out-of-memory kill takes container processes first, then
+change; the disk ceiling applies to every sandbox from the first check after
+the restart. A host-wide out-of-memory kill takes container processes first, then
 session VMs, and the server last
 ([Recover from memory pressure](#recover-from-memory-pressure)). Under
 CPU and disk contention the server gets a hundred shares to each container's

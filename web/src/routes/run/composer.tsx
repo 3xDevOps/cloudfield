@@ -105,6 +105,9 @@ function Closed({ runID, reason, action, failure }: { runID: string; reason: str
 
 const endedPlaceholder = 'Write a message to send when it resumes'
 
+// Only a person's Resume starts a sandbox after one is removed at its disk limit, and Resume and send is one.
+const noSandboxPlaceholder = (run: RunRecord) => (run.sandbox?.released_for === 'disk' ? 'Message the agent - sending resumes the session' : 'Your message waits until the sandbox is up')
+
 const optionUnsent = 'This tab did not get control of the session, so the option was not changed.'
 
 const pillLook: Record<Pill, { label: string; Icon: typeof ArrowUp; variant: 'primary' | 'danger' }> = {
@@ -512,7 +515,7 @@ function StandardComposer({ run, agent, room, textarea, autoFocus, onFocusChange
         onSend={send}
         onEscape={onEscape}
         onQueue={side !== null ? send : undefined}
-        placeholder={ended ? endedPlaceholder : noSandbox ? 'Your message waits until the sandbox is up' : agentNotRunning(run) ? 'Your message waits until the agent runs again' : notFinishedYet(run) ? 'Say what is left to do' : assistant ? 'Message the agent, /btw to ask your Assistant' : sideQuestions ? 'Message the agent, /btw for a side question' : 'Message the agent'}
+        placeholder={ended ? endedPlaceholder : noSandbox ? noSandboxPlaceholder(run) : agentNotRunning(run) ? 'Your message waits until the agent runs again' : notFinishedYet(run) ? 'Say what is left to do' : assistant ? 'Message the agent, /btw to ask your Assistant' : sideQuestions ? 'Message the agent, /btw for a side question' : 'Message the agent'}
         describedBy={hintID}
         onPaste={images.onPaste}
         images={<AttachmentChips images={images} disabled={busy} />}
@@ -833,7 +836,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
           if (hasContent) act(side !== null ? 'ask' : turnRunning ? 'queue' : 'send')
         }}
         onEscape={onEscape}
-        placeholder={connecting ?? (ended ? endedPlaceholder : noSandbox ? 'Your message waits until the sandbox is up' : run.conversation_error ? 'Your message waits until a conversation opens' : starting ? 'Message the agent while it starts' : turnRunning || waiting ? 'Message the agent while it works' : notFinishedYet(run) ? 'Say what is left to do, / for commands, @ for files' : 'Message the agent, / for commands, @ for files')}
+        placeholder={connecting ?? (ended ? endedPlaceholder : noSandbox ? noSandboxPlaceholder(run) : run.conversation_error ? 'Your message waits until a conversation opens' : starting ? 'Message the agent while it starts' : turnRunning || waiting ? 'Message the agent while it works' : notFinishedYet(run) ? 'Say what is left to do, / for commands, @ for files' : 'Message the agent, / for commands, @ for files')}
         describedBy={hintID}
         combobox={{ expanded: suggestions.length > 0, controls: listID, active: suggestions.length ? `${listID}-${current}` : undefined }}
         menu={<SuggestionList id={listID} items={suggestions} active={current} onPick={pick} />}

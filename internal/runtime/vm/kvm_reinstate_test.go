@@ -70,7 +70,7 @@ func TestKVMClosedSessionStartsAgainFromItsDisks(t *testing.T) {
 			t.Fatal(err)
 		}
 		started("conversation-reopened")
-		kept := use[runtime.ID(idPrefix+key)]
+		kept := use[runtime.ID(idPrefix+key)].Total()
 		t.Logf("%s: the closed session kept %d MiB of disk, and its new command ran %s after the start began", what, kept>>20, time.Since(begin).Round(10*time.Millisecond))
 		return kept
 	}

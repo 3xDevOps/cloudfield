@@ -152,7 +152,9 @@ sandbox**, or **Sandbox starting** while one is built, alone: no
 controller and no control button. Above the terminal, a session with no
 sandbox shows the row **No sandbox since <time>** with **Resume**, which
 starts a new one on its branch; a key typed in the terminal starts one too,
-unless the session is paused. Without permission to steer, the line under the
+unless the session is paused, its last start failed, or its sandbox was
+removed at its [disk limit](failure-handling.md#disk-limit-per-session),
+which shows the row **Sandbox removed at its disk limit** instead. Without permission to steer, the line under the
 toolbar reads **You can watch this session but not type in it.**
 
 The **Tools** menu has **Find**, **Smaller text**, **Larger text**, **Reset

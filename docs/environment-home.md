@@ -45,7 +45,7 @@ the environment's is emptied each time the environment starts, or in a
 virtual machine each time its VM is made, and **Save environment** never
 captures it. A session in a virtual machine
 ([environments.md](environments.md#sessions-in-virtual-machines)) has about
-29 GiB of `/tmp`, on a 32 GiB disk nested Docker writes to as well; a write
+15 GiB of `/tmp`, on a 16 GiB disk nested Docker writes to as well; a write
 that finds it full fails with `No space left on device` until the session
 deletes files.
 
@@ -79,7 +79,9 @@ A session in a virtual machine
 caches on a disk of its own that holds at most 32 GiB, which the rule above
 does not reach. Its VM has its own: every 10 minutes, while that disk is more
 than half full, it deletes the least recently used Go build cache files until
-the disk is back to half, again sparing those used in the last hour. Deleting
+the disk is back to half, again sparing those used in the last hour, and
+down to 8 GiB once the session's sandbox nears its
+[disk limit](failure-handling.md#disk-limit-per-session). Deleting
 a file that came with the member's caches makes room on the session's disk
 but frees no disk space on the server. Once other tools' caches fill more
 than half the disk, the session keeps only the Go build files it used in the

@@ -5,12 +5,16 @@ package vm
 import (
 	"context"
 	"fmt"
+	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/vmimage"
 )
 
 // TestKVMDiskUseFollowsWhatTheGuestKeeps writes to a VM's raw data disk and
@@ -28,7 +32,7 @@ func TestKVMDiskUseFollowsWhatTheGuestKeeps(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return all[id]
+		return all[id].Total()
 	}
 	before := use()
 	if out, code := vmRun(t, e, key, "head -c 536870912 /dev/urandom > /tmp/big && head -c 268435456 /dev/urandom > /opt/big && sync && echo wrote"); code != 0 || !strings.Contains(out, "wrote") {
@@ -103,7 +107,7 @@ func TestKVMHoldStopsAWriterThatLeftTheFrozenSession(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return after[id] - before[id]
+		return after[id].Total() - before[id].Total()
 	}
 	h.sh(t, key, "setsid sh -c 'echo $$ > /sys/fs/cgroup/cgroup.procs; for i in $(seq 200); do head -c 8388608 /dev/urandom >> /tmp/grow; sync; done' </dev/null >/dev/null 2>&1 &")
 	if err := h.e.pause(t.Context(), key); err != nil {
@@ -126,4 +130,77 @@ func TestKVMHoldStopsAWriterThatLeftTheFrozenSession(t *testing.T) {
 		t.Errorf("after the resume the writer grew the disks %d bytes", g)
 	}
 	h.sh(t, key, "pkill -f 'se[q] 200'; rm -f /tmp/grow")
+}
+
+// TestKVMDiskPartsMatchDu measures a saved session VM part by part against
+// du of the same files: its disks, the memory its save wrote, and the
+// prepared base of its checkout disk, which counts once no kept disk links
+// it.
+func TestKVMDiskPartsMatchDu(t *testing.T) {
+	h := newCheckoutHost(t)
+	ws := domain.WorkspaceID("wsdiskparts")
+	base := h.workspace(t, ws, 20)
+	key := fmt.Sprintf("run-vmparts-%x", time.Now().Unix())
+	h.session(t, ws, key, base, runtime.Mount{HostPath: t.TempDir(), ContainerPath: "/tmp", Kind: runtime.MountScratch})
+	id := runtime.ID(idPrefix + key)
+	parts := func() runtime.DiskParts {
+		t.Helper()
+		all, err := h.e.diskUse()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return all[id]
+	}
+	du := func(path string) int64 {
+		t.Helper()
+		out, err := exec.Command("du", "-s", "-B1", path).Output()
+		if err != nil {
+			t.Fatalf("du %s: %v", path, err)
+		}
+		n, err := strconv.ParseInt(strings.Fields(string(out))[0], 10, 64)
+		if err != nil {
+			t.Fatalf("du %s: %q: %v", path, out, err)
+		}
+		return n
+	}
+	before := parts()
+	h.sh(t, key, "head -c 268435456 /dev/urandom > /tmp/big && sync")
+	if err := h.e.save(t.Context(), key); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := h.e.load(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := parts()
+	t.Logf("the saved session takes %+v", p)
+	if p.Data-before.Data < 240<<20 {
+		t.Errorf("the data disk grew %d MiB for 256 MiB written to /tmp", (p.Data-before.Data)>>20)
+	}
+	if p.Memory == 0 || p.Base != 0 {
+		t.Errorf("saved memory %d bytes, base %d; want the save counted and the base a kept disk links left out", p.Memory, p.Base)
+	}
+	// du counts the snapshot directory's own block too.
+	for _, c := range []struct {
+		part  string
+		got   int64
+		path  string
+		slack int64
+	}{
+		{"root", p.Root, rec.Root.Path, 0},
+		{"data", p.Data, rec.Data.Path, 0},
+		{"checkout", p.Checkouts, rec.CheckoutDisks[0].Disk.Path, 0},
+		{"saved memory", p.Memory, h.e.path(key, snapshotDir), 64 << 10},
+	} {
+		if d := du(c.path); c.got > d || d-c.got > c.slack {
+			t.Errorf("the %s part is %d bytes, du of %s %d", c.part, c.got, c.path, d)
+		}
+	}
+	if err = h.e.cfg.Images.(*vmimage.Store).ForgetCheckoutDisks(string(ws)); err != nil {
+		t.Fatal(err)
+	}
+	prepared := filepath.Join(filepath.Dir(h.repos), "vm", "images", "prepared", "checkout-"+string(ws)+"-"+base+"-1000-1000", "disk.raw")
+	if got, want := parts().Base, du(prepared); got == 0 || got != want {
+		t.Errorf("with no kept disk the base part is %d bytes, du of the prepared disk %d", got, want)
+	}
 }

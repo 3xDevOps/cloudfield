@@ -144,6 +144,13 @@ func TestARereadStatusIsLeftOutUnlessAskedForByType(t *testing.T) {
 	if (Filter{Types: []events.Type{events.TypeRunStatus}, NoRereads: true}).keeps(reread) {
 		t.Fatal("NoRereads should leave a reread out even when run.status is asked for")
 	}
+	measured := events.Event{Type: events.TypeRunSleep, Payload: events.RunSleepPayload{Reread: true}}
+	if (Filter{}).keeps(measured) || !(Filter{}).keeps(events.Event{Type: events.TypeRunSleep, Payload: events.RunSleepPayload{}}) {
+		t.Fatal("the default feed should keep a sleep change and leave out a newer measure of the sandbox")
+	}
+	if !(Filter{Types: []events.Type{events.TypeRunSleep}}).keeps(measured) {
+		t.Fatal("asking for run.sleep by type should return a newer measure")
+	}
 }
 
 // A read without a workspace has no index to bound it, so a page covers at

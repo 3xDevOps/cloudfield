@@ -3,12 +3,16 @@ package disk
 
 import (
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"slices"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // Usage separates filesystem headroom from apparent regular-file sizes; VM
@@ -40,6 +44,20 @@ type Usage struct {
 	Containers      []Container
 	ContainersAt    *time.Time
 	ContainersError string
+	// Sessions are taken per reading, largest first, and overlap every
+	// category above.
+	Sessions []Session
+}
+
+// Session is what one session holds of the disk: its sandbox at the
+// scheduler's last measure, with the limit it is held to, or, with Kept, the
+// checkout the server keeps for a session that has no sandbox.
+type Session struct {
+	RunID      string
+	MemberID   string
+	Bytes      int64
+	LimitBytes int64
+	Kept       bool
 }
 
 // Container is the files one container wrote outside its mounted home,
@@ -52,6 +70,8 @@ type Container struct {
 }
 
 // Entry.Key is an internal lookup key, never a wire-visible filename.
+// Uncounted marks a scratch or checkout entry of a session whose trees
+// passed SessionDepth or SessionEntries, so its Bytes are partial.
 type Entry struct {
 	Kind          string
 	Key           string
@@ -62,6 +82,7 @@ type Entry struct {
 	RetainedUntil *time.Time
 	Reason        string
 	Error         string
+	Uncounted     bool
 }
 
 // DockerUsage is daemon-wide, not restricted to Aether-owned resources.
@@ -93,7 +114,17 @@ const (
 	vmImagesDir = vmDir + "/images"
 )
 
-func components(dataDir string) Usage {
+func components(dataDir string) Usage { return dataDirTrees(dataDir, nil) }
+
+// sessionComponents measures only what the disk limit reads, the sessions'
+// scratch and checkouts, after the repositories those checkouts hard-link
+// objects from, so no other tree can hold the limit back. Every tree it
+// reads is held to the session caps.
+func sessionComponents(dataDir string) Usage {
+	return dataDirTrees(dataDir, []string{reposDir, checkoutsDir, "scratch"})
+}
+
+func dataDirTrees(dataDir string, only []string) Usage {
 	var u Usage
 	root, err := os.OpenRoot(dataDir)
 	if err != nil {
@@ -101,15 +132,18 @@ func components(dataDir string) Usage {
 		return u
 	}
 	defer func() { _ = root.Close() }()
-	return componentTree(root.FS(), newSeen(root))
+	return componentTreeOwners(root.FS(), newSeen(root), componentOwner, only)
 }
 
 func componentTree(tree fs.FS, counted seen) Usage {
-	return componentTreeOwners(tree, counted, componentOwner)
+	return componentTreeOwners(tree, counted, componentOwner, nil)
 }
 
-func componentTreeOwners(tree fs.FS, counted seen, owner func(string) (string, string)) Usage {
+// componentTreeOwners walks every top-level tree, or with only those named
+// and each held to the session caps.
+func componentTreeOwners(tree fs.FS, counted seen, owner func(string) (string, string), only []string) Usage {
 	var u Usage
+	tree = sessionTrees{FS: tree, owner: owner, listed: make(map[string]int), all: only != nil}
 	top, err := fs.ReadDir(tree, ".")
 	if err != nil {
 		u.Warnings = []string{"data directory: " + measurementError(err)}
@@ -122,7 +156,7 @@ func componentTreeOwners(tree fs.FS, counted seen, owner func(string) (string, s
 	for _, dir := range top {
 		// WalkDir stats its root and would follow even an in-tree symlink.
 		// ReadDir metadata does not follow links, so skip them before walking.
-		if dir.Type()&fs.ModeSymlink != 0 {
+		if dir.Type()&fs.ModeSymlink != 0 || only != nil && !slices.Contains(only, dir.Name()) {
 			continue
 		}
 		roots = append(roots, dir.Name())
@@ -154,7 +188,7 @@ func componentTreeOwners(tree fs.FS, counted seen, owner func(string) (string, s
 				var n uint64
 				if err == nil && info.Mode().IsRegular() {
 					n = uint64(info.Size())
-					if strings.HasPrefix(kind, "vm") {
+					if strings.HasPrefix(kind, "vm") || kind == "scratch" || kind == "checkout" {
 						n = stored(info)
 					}
 				}
@@ -194,6 +228,7 @@ func componentTreeOwners(tree fs.FS, counted seen, owner func(string) (string, s
 				}
 			}
 			if err != nil {
+				e.Uncounted = e.Uncounted || errors.Is(err, errTooDeep) || errors.Is(err, errTooMany)
 				e.Error = measurementError(err)
 				warning := kind + ": partial measurement: " + e.Error
 				if !warnings[warning] {
@@ -223,6 +258,71 @@ func componentTreeOwners(tree fs.FS, counted seen, owner func(string) (string, s
 		return a.Key < b.Key
 	})
 	return u
+}
+
+// SessionDepth and SessionEntries bound what the walk reads of one
+// session's /tmp and checkouts, which its agent writes: the walk's cost
+// grows with the square of a tree's depth and with every entry, and one
+// walk serves every session's reading. Honest trees stay far below both:
+// this repository's checkout with the dashboard's node_modules holds about
+// 42,000 entries at most 12 deep.
+const (
+	SessionDepth   = 256
+	SessionEntries = 2_000_000
+)
+
+var (
+	errTooDeep = fmt.Errorf("folders nested more than %d deep, too deep to measure", SessionDepth)
+	errTooMany = fmt.Errorf("more than %d files and folders, too many to measure", SessionEntries)
+)
+
+// sessionTrees lists a session's scratch and checkout directories, or
+// with all every tree's, no deeper than SessionDepth and only until
+// SessionEntries entries of that session or tree are listed, counted when
+// listed so no one directory is read whole. Past either it lists nothing
+// more and reports why.
+type sessionTrees struct {
+	fs.FS
+	owner  func(string) (string, string)
+	listed map[string]int
+	all    bool
+}
+
+func (t sessionTrees) ReadDir(name string) ([]fs.DirEntry, error) {
+	kind, key := t.owner(name)
+	if !t.all && kind != "scratch" && kind != "checkout" || !strings.Contains(name, "/") {
+		return fs.ReadDir(t.FS, name)
+	}
+	if kind == "checkout" {
+		run, _ := domain.ParentRun(domain.RunID(key))
+		kind, key = "scratch", string(run)
+	}
+	if strings.Count(name, "/")-1 > SessionDepth {
+		return nil, errTooDeep
+	}
+	key = kind + "/" + key
+	left := SessionEntries - t.listed[key]
+	if left < 0 {
+		return nil, errTooMany
+	}
+	f, err := t.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	dir, ok := f.(fs.ReadDirFile)
+	if !ok {
+		return nil, &fs.PathError{Op: "readdir", Path: name, Err: errors.ErrUnsupported}
+	}
+	list, err := dir.ReadDir(left + 1)
+	t.listed[key] += len(list)
+	switch {
+	case errors.Is(err, io.EOF):
+		err = nil
+	case err == nil && t.listed[key] > SessionEntries:
+		err = errTooMany
+	}
+	return list, err
 }
 
 func componentOwner(name string) (kind, key string) {
@@ -303,7 +403,7 @@ func MeasureCachePools(cacheRoot string) (map[string]uint64, error) {
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
-	u := componentTreeOwners(root.FS(), newSeen(root), cachePoolOwner)
+	u := componentTreeOwners(root.FS(), newSeen(root), cachePoolOwner, nil)
 	pools := make(map[string]uint64)
 	for _, entry := range u.Entries {
 		if entry.Kind == "cache" {

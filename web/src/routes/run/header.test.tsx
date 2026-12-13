@@ -132,6 +132,16 @@ describe('the header state of an open session with no sandbox', () => {
     expect(screen.getByRole('status').textContent).toBe('Sandbox did not start')
     expect(document.querySelector('[data-slot="state-reason"]')!.textContent).toBe('·setup script exited with code 1·Claude Code · Standard')
   })
+
+  it('names a removal at the disk limit once, followed by how far the sandbox grew', () => {
+    useStore.setState({ info: { ...serverInfo, member: alice } })
+    onTestFinished(() => void useStore.setState({ info: null }))
+    const reached = '33.1 GB of 32.0 GB'
+    const removed = runRecords(run({ ...open, state: 'needs-you', reason: `disk limit: ${reached}`, sandbox: { state: 'none', error: reached, released_for: 'disk' } })).run_1!
+    render(<StateLine run={removed} agentName="Claude Code" narrow={false} compact={false} squeeze={false} controls />)
+    expect(screen.getByRole('status').textContent).toBe('Sandbox removed at its disk limit')
+    expect(document.querySelector('[data-slot="state-reason"]')!.textContent).toBe(`·${reached}·Claude Code · Standard`)
+  })
 })
 
 describe('the phone Changes tab', () => {

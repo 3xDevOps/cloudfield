@@ -702,6 +702,9 @@ type fakeHelper struct {
 	// cacheUse and cacheUseErr are what CacheUse answers.
 	cacheUse    guest.CacheUse
 	cacheUseErr error
+	// trims are the targets of each TrimCache, which answers trimErr.
+	trims   []uint64
+	trimErr error
 	// unresponsive makes calls fail as a guest that stopped answering does.
 	unresponsive bool
 	stats        guest.Stats
@@ -947,6 +950,13 @@ func (g *fakeHelper) CacheUse(context.Context) (guest.CacheUse, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.cacheUse, g.cacheUseErr
+}
+
+func (g *fakeHelper) TrimCache(_ context.Context, keepBytes uint64) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.trims = append(g.trims, keepBytes)
+	return g.trimErr
 }
 
 func (g *fakeHelper) Close() error { return nil }

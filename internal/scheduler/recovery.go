@@ -1430,5 +1430,10 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		lastUsed:      seedLastUsed(r, sc),
 		lastUsedSaved: lastUsedSaved,
 		withdrawn:     sc.Withdrawn,
+		diskAdopted:   true,
+		diskNoticed:   sc.DiskNoticed,
+		diskAllowance: sc.DiskAllowance,
+		diskAtSleep:   sc.DiskAtSleep,
+		releasedFor:   sc.ReleasedFor,
 	}
 }

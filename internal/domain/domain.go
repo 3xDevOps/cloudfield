@@ -188,6 +188,10 @@ const (
 	WaitBrokenReasonPrefix   = "wait broken: "
 )
 
+// DiskLimitReasonPrefix starts the reason of a session whose sandbox was
+// removed at its disk limit: only a person starts a new one.
+const DiskLimitReasonPrefix = "disk limit: "
+
 // Stall names the fact that makes a live run stalled: nothing but a person
 // moves it. Empty on a run that is not stalled.
 type Stall string

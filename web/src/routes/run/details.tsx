@@ -19,13 +19,14 @@ import { RelativeTime } from '@/components/ui/relative-time'
 import { SectionLabel } from '@/components/ui/section-label'
 import { StatusDot, type Tone } from '@/components/ui/status-dot'
 import { api, ApiError, codeMethodNotFound } from '@/lib/api'
+import { useIsMobile } from '@/lib/breakpoints'
 import { useClock } from '@/lib/clock'
-import { errorSentence, formatBytes, message } from '@/lib/format'
+import { errorSentence, formatBytes, message, nearDiskLimit } from '@/lib/format'
 import { memberName, resolveMember } from '@/lib/member-name'
 import { agentNotRunning, needsYou } from '@/lib/needs-you'
 import { plainReason } from '@/lib/reasons'
 import { stateTone } from '@/lib/status'
-import type { KnowledgeDelivery, KnowledgeDeliveryLine, KnowledgeDeliveryResult, RoomMessage } from '@/lib/types'
+import type { KnowledgeDelivery, KnowledgeDeliveryLine, KnowledgeDeliveryResult, RoomMessage, RunDisk, RunDiskParts } from '@/lib/types'
 import { modeLabel } from '@/routes/run/agent-name'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { AutoAllowStatus, autoAllowShown, useAutoAllowSupported } from '@/routes/run/auto-allow-status'
@@ -33,6 +34,7 @@ import { RunBranches } from '@/routes/run/branches'
 import { ChildRuns } from '@/routes/run/child-runs'
 import { RetryRead } from '@/routes/run/retry-read'
 import { usePrimaryAction, type RunNavigation } from '@/routes/run/header'
+import { useResumeAction } from '@/routes/run/resume-action'
 import { RunLinearIssue } from '@/routes/run/linear-issue'
 import { usePresenceSummary } from '@/routes/run/multiplayer-controls'
 import { NoteComposer } from '@/routes/run/note-composer'
@@ -234,7 +236,7 @@ export function container(run: RunRecord): string {
   if (run.sandbox?.state === 'releasing') return 'Freeing'
   if (!isTerminal(run.status)) {
     if (run.sandbox?.state === 'starting') return 'Starting'
-    if (run.sandbox?.state === 'none') return run.sandbox.error ? 'Did not start' : 'None'
+    if (run.sandbox?.state === 'none') return run.sandbox.released_for === 'disk' ? 'Removed at its disk limit' : run.sandbox.error ? 'Did not start' : 'None'
   }
   if (run.asleep_since && !isTerminal(run.status)) {
     if (run.asleep_in_memory) return run.waking ? 'Waking from memory' : 'Kept in memory while asleep'
@@ -242,6 +244,41 @@ export function container(run: RunRecord): string {
     return run.waking ? 'Starting (waking)' : 'Stopped while asleep'
   }
   return isTerminal(run.status) ? 'Removed' : 'Running'
+}
+
+// Mirrors diskPartsText in internal/scheduler/disk_limit.go.
+const diskParts: [keyof RunDiskParts, string][] = [
+  ['root', 'root disk'],
+  ['data', 'data disk with /tmp'],
+  ['cache', 'build cache'],
+  ['state', 'agent state'],
+  ['checkouts', 'checkouts'],
+  ['memory', 'saved memory'],
+  ['base', 'checkout base'],
+]
+
+/** The sandbox's size at the server's last measure against its limit, its parts largest first, and what happens over the limit. */
+export function SandboxSize({ disk }: { disk: RunDisk }) {
+  const limit = disk.limit_bytes
+  const parts = diskParts.filter(([key]) => disk.parts[key]).sort(([a], [b]) => disk.parts[b]! - disk.parts[a]!)
+  const near = nearDiskLimit(disk.bytes, limit)
+  return (
+    <Row label="Sandbox size">
+      <span className={cn('flex gap-1.5', near && 'text-state-needs-you')}>
+        {near && <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />}
+        <span>{formatBytes(disk.bytes, true)}{limit !== undefined && ` of its ${formatBytes(limit, true)} limit`}</span>
+      </span>
+      {parts.map(([key, name]) => <span key={key} className="block">{name} <span className="whitespace-nowrap">{formatBytes(disk.parts[key]!, true)}</span></span>)}
+      <span className="block text-muted">measured <RelativeTime at={disk.measured_at} /></span>
+      {limit !== undefined && disk.bytes >= limit && (
+        <span className="block text-muted">
+          {disk.allowance_bytes
+            ? `Started ${formatBytes(disk.allowance_bytes - limit, true)} over its limit. Cloudfield removes it only if it grows.`
+            : 'Over its limit: Cloudfield saves its work and removes the sandbox when the session next sleeps, or once it grows.'}
+        </span>
+      )}
+    </Row>
+  )
 }
 
 export const heldPollMs = 10_000
@@ -560,13 +597,13 @@ export function RunContext({ run, inset }: { run: RunRecord; inset: boolean }) {
   )
 }
 
-function Facts({ run, agent, agentName, inset }: { run: RunRecord; agent: AgentTerminal; agentName: string; inset: boolean }) {
+/** `cardReason`: the words the Needs you card above shows, which Last reason does not repeat. */
+function Facts({ run, agent, agentName, inset, cardReason }: { run: RunRecord; agent: AgentTerminal; agentName: string; inset: boolean; cardReason?: string }) {
   const status = useStore((s) => s.roomStatus[run.id])
   const selfID = useStore((s) => s.info?.member.id)
   const controllerID = agent.localControl ? selfID : agent.leaseHolder
   const presence = usePresenceSummary(run, agent)
   const watching = status?.watchers.filter((id) => id !== controllerID) ?? []
-  const containerBytes = useStore((s) => s.info?.disk?.containers?.find((c) => c.owner_kind === 'run' && c.owner_id === run.id)?.bytes)
   const login = runLoginName(run)
   const payer = useRunPayer(run)
   const autoAllow = autoAllowShown(run, useAutoAllowSupported())
@@ -593,11 +630,9 @@ function Facts({ run, agent, agentName, inset }: { run: RunRecord; agent: AgentT
         </Row>
         <Row label="Sandbox">{container(run)}</Row>
         <Held run={run} />
-        {containerBytes !== undefined && (
-          <Row label="Sandbox size">{formatBytes(containerBytes)} <span className="text-muted">outside the mounted home, checkout and cache</span></Row>
-        )}
+        {run.sandbox?.disk && (run.sandbox.state === 'awake' || run.sandbox.state === 'asleep') && <SandboxSize disk={run.sandbox.disk} />}
         {run.archived_at && <Row label="Archived"><RelativeTime at={run.archived_at} /></Row>}
-        {run.reason && <Row label="Last reason">{plainReason(run.reason)}<ReasonWarning warning={run.warning} className="mt-1" /></Row>}
+        {run.reason && (plainReason(run.reason) !== cardReason || run.warning) && <Row label="Last reason">{plainReason(run.reason)}<ReasonWarning warning={run.warning} className="mt-1" /></Row>}
       </dl>
     </Section>
   )
@@ -607,7 +642,10 @@ function ConditionCard({ run, shown, agent, nav }: { run: RunRecord; shown: RunV
   const now = useClock()
   const condition = useStore((s) => needsYou(run, stateContextOf(s, now))?.id)
   const presented = useRunPresentation(run)
-  const primary = usePrimaryAction(run, shown, agent, nav)
+  // A phone's Details sheet covers the header, and with it the header's Resume.
+  const resume = useResumeAction(run, false).action
+  const mobile = useIsMobile()
+  const action = usePrimaryAction(run, shown, agent, nav) ?? (mobile ? resume : null)
   if (!condition) return <p className="text-ui-sm text-muted">Nothing is waiting on you.</p>
   const lost = condition === 'conversation'
   const shell = agentNotRunning(run)
@@ -616,9 +654,9 @@ function ConditionCard({ run, shown, agent, nav }: { run: RunRecord; shown: RunV
       tone={stateTone[presented.state]}
       title={lost ? (shell ? 'Agent not running' : 'Conversation not restored') : presented.reason}
       description={lost && <p className={cn(!shell && 'font-code')}>{run.conversation_error}</p>}
-      footer={primary && (
+      footer={action && (
         <RequestFooter>
-          <RequestActions><RequestAction label={primary.label} disabled={primary.disabled} onClick={primary.act} /></RequestActions>
+          <RequestActions><RequestAction label={action.label} disabled={action.disabled} onClick={action.act} /></RequestActions>
         </RequestFooter>
       )}
     />
@@ -643,6 +681,9 @@ export function RunDetails({ run, shown, agent, agentName, room, nav, inset, not
 }) {
   const requests = useRunRequests(run)
   const waiting = requests.inputs.length + requests.sudo.length + requests.sessionRequests.length + requests.steers.length + requests.questions.length
+  const now = useClock()
+  const condition = useStore((s) => needsYou(run, stateContextOf(s, now))?.id)
+  const presented = useRunPresentation(run)
   return (
     <div className="flex flex-col">
       {room.error && !room.errorFromComposer && (
@@ -662,7 +703,7 @@ export function RunDetails({ run, shown, agent, agentName, room, nav, inset, not
       <AgentMessages run={run} inset={inset} />
       <Notes run={run} room={room} nav={nav} inset={inset} focus={noteFocus} onFocused={onNoteFocused} wide={notesWide} />
       <RunContext run={run} inset={inset} />
-      <Facts run={run} agent={agent} agentName={agentName} inset={inset} />
+      <Facts run={run} agent={agent} agentName={agentName} inset={inset} cardReason={waiting === 0 && condition && condition !== 'conversation' ? presented.reason : undefined} />
     </div>
   )
 }

@@ -1274,14 +1274,18 @@ func (s *Service) receiptStatus(ctx context.Context, method string, to domain.Ru
 		return string(recipient), nil
 	}
 	// The mail is stored and starts nothing: the session is paused, its last
-	// start failed, or its terminal's agent would not come back.
-	if sandbox := s.cfg.Waker.Sandbox(to); sandbox.State == protocol.SandboxNone && !s.cfg.Waker.Wakeable(to) {
+	// start failed, its sandbox reached its disk limit, or its terminal's
+	// agent would not come back.
+	if sandbox := s.cfg.Waker.Sandbox(to); sandbox.ReleasedFor == protocol.ReleasedForDisk || sandbox.State == protocol.SandboxNone && !s.cfg.Waker.Wakeable(to) {
 		target, err := s.cfg.Store.GetRun(ctx, to)
 		if err != nil {
 			return "", internalError(method, err)
 		}
 		why := "with no sandbox"
-		if sandbox.Error != "" {
+		switch {
+		case sandbox.ReleasedFor == protocol.ReleasedForDisk:
+			why = "whose sandbox Cloudfield removed at its disk limit"
+		case sandbox.Error != "":
 			why = "whose sandbox did not start"
 		}
 		return fmt.Sprintf("%s, %s, and this message starts none: it is read once its owner %s, or another member who may steer it, resumes the session with Resume or `cloudfield resume %s`",

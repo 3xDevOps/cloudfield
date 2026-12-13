@@ -4,6 +4,9 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,6 +16,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/evidence"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -27,14 +32,19 @@ type containerSizer interface {
 	ContainerSizes(context.Context) (map[string]uint64, error)
 }
 
+type sandboxReader interface {
+	Sandbox(domain.RunID) protocol.RunSandbox
+}
+
 const (
 	containerSizeTTL     = 5 * time.Minute
 	containerSizeTimeout = 2 * time.Minute
 )
 
-// containerSizes keeps the last completed measurement by creation key. The
-// daemon walks every writable layer, which can outlast a request, so read
-// never waits. Owners are resolved per reading: a handoff must show at once.
+// containerSizes keeps the last completed measurement by creation key, at
+// the time it began. The daemon walks every writable layer, which can
+// outlast a request, so read never waits. Owners are resolved per reading: a
+// handoff must show at once.
 type containerSizes struct {
 	mu      sync.Mutex
 	sizes   map[string]uint64
@@ -56,6 +66,7 @@ func (c *containerSizes) read(rt containerSizer) (map[string]uint64, *time.Time,
 
 // measure keeps the previous sizes when the daemon fails.
 func (c *containerSizes) measure(rt containerSizer) {
+	began := time.Now().UTC()
 	ctx, cancel := context.WithTimeout(context.Background(), containerSizeTimeout)
 	defer cancel()
 	sizes, err := rt.ContainerSizes(ctx)
@@ -66,35 +77,179 @@ func (c *containerSizes) measure(rt containerSizer) {
 		c.err = err.Error()
 		return
 	}
-	now := time.Now().UTC()
-	c.sizes, c.at, c.err = sizes, &now, ""
+	c.sizes, c.at, c.err = sizes, &began, ""
 }
 
 // storageGauge answers server.disk: the cached walk of the data directory,
-// plus container sizes whose owners are resolved per reading.
+// plus container sizes whose owners are resolved per reading. The disk
+// limit reads its own walk of the session trees alone, sessionWalks, which
+// a slow walk of the rest cannot hold back.
 type storageGauge struct {
-	walks      *disk.Cache
-	store      store.Store
-	runtime    containerSizer
-	containers containerSizes
+	walks        *disk.Cache
+	sessionWalks *disk.Cache
+	store        store.Store
+	runtime      containerSizer
+	containers   containerSizes
+	sandboxes    sandboxReader
+
+	// files is each session's checkouts and /tmp from the last session
+	// walk, which began no earlier than filesAt, when the walk before it
+	// ended. walkFiles is the same from the last walk of the whole data
+	// directory, for Insights. layersErr is the daemon failure
+	// sessionDisks last logged.
+	mu        sync.Mutex
+	files     map[domain.RunID]runtime.DiskParts
+	filesAt   time.Time
+	walkedAt  time.Time
+	walkFiles map[domain.RunID]runtime.DiskParts
+	layersErr string
 }
 
 func newStorageGauge(d Deps) *storageGauge {
-	g := &storageGauge{walks: disk.NewCache(d.DataDir, 0, storageEnricher(d)), store: d.Spares}
+	g := &storageGauge{store: d.Spares, walkedAt: time.Now().UTC()}
+	enrich := storageEnricher(d)
+	g.walks = disk.NewCache(d.DataDir, 0, func(u *disk.Usage) {
+		files := sessionFiles(u.Entries)
+		g.mu.Lock()
+		g.walkFiles = files
+		g.mu.Unlock()
+		enrich(u)
+	})
+	g.sessionWalks = disk.NewSessionCache(d.DataDir, 0, func(u *disk.Usage) {
+		files := sessionFiles(u.Entries)
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		g.files, g.filesAt, g.walkedAt = files, g.walkedAt, time.Now().UTC()
+	})
 	g.runtime, _ = d.Runtime.(containerSizer)
+	if d.Runs != nil {
+		g.sandboxes = d.Runs
+	}
 	return g
+}
+
+// sessionFiles is each session's checkouts and /tmp among entries, taken
+// before the enricher cuts the entry list.
+func sessionFiles(entries []disk.Entry) map[domain.RunID]runtime.DiskParts {
+	files := make(map[domain.RunID]runtime.DiskParts)
+	for _, e := range entries {
+		switch {
+		case e.Kind == "checkout":
+			run, _ := domain.ParentRun(domain.RunID(e.Key))
+			parts := files[run]
+			parts.Checkouts += int64(e.Bytes)
+			parts.Uncounted = parts.Uncounted || e.Uncounted
+			files[run] = parts
+		case e.Kind == "scratch" && !strings.HasPrefix(e.Key, "terminal-"):
+			parts := files[domain.RunID(e.Key)]
+			parts.Data += int64(e.Bytes)
+			parts.Uncounted = parts.Uncounted || e.Uncounted
+			files[domain.RunID(e.Key)] = parts
+		}
+	}
+	return files
+}
+
+// sessionDisks is each session's writable layer, checkouts and /tmp, and
+// the start of the older of the two readings they come from, the session
+// walk and the container sizes. It starts the next reading of either once
+// the last is old, and gives nothing until both have finished once. While
+// the daemon's last reading failed it gives the session walk's alone,
+// without the layers, and logs that failure once.
+func (g *storageGauge) sessionDisks(ctx context.Context) (map[domain.RunID]runtime.DiskParts, time.Time, error) {
+	_, err := g.sessionWalks.Usage(ctx)
+	if errors.Is(err, disk.ErrMeasuring) {
+		return nil, time.Time{}, nil
+	}
+	if err != nil {
+		return nil, time.Time{}, fmt.Errorf("server: measure session disks: %w", err)
+	}
+	layers, layersAt, failure := g.containers.read(g.runtime)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if failure != "" && failure != g.layersErr {
+		slog.Warn("server: measure session disks without their writable layers", "error", failure)
+	}
+	g.layersErr = failure
+	if g.files == nil || layersAt == nil && failure == "" {
+		return nil, time.Time{}, nil
+	}
+	disks := maps.Clone(g.files)
+	if failure != "" {
+		return disks, g.filesAt, nil
+	}
+	for key, size := range layers {
+		if strings.HasPrefix(key, "terminal:") {
+			continue
+		}
+		parts := disks[domain.RunID(key)]
+		parts.Root = int64(size)
+		disks[domain.RunID(key)] = parts
+	}
+	at := g.filesAt
+	if layersAt.Before(at) {
+		at = *layersAt
+	}
+	return disks, at, nil
 }
 
 func (g *storageGauge) Usage(ctx context.Context) (disk.Usage, error) {
 	u, err := g.walks.Usage(ctx)
-	if err != nil || g.runtime == nil {
+	if err != nil {
 		return u, err
+	}
+	if u.Sessions, err = g.sessions(ctx); err != nil {
+		u.Warnings = append(slices.Clip(u.Warnings), "Session sizes are incomplete: "+err.Error())
+	}
+	if g.runtime == nil {
+		return u, nil
 	}
 	sizes, at, failure := g.containers.read(g.runtime)
 	owned, lookup := attributeContainers(ctx, g.store, sizes)
 	u.Containers, u.ContainersAt = owned, at
 	u.ContainersError = strings.Join(nonemptyStorageErrors(failure, lookup), "; ")
 	return u, nil
+}
+
+// sessions is what each session holds, largest first: an open session's
+// sandbox at the scheduler's last measure, and the checkout kept for one
+// with no sandbox, from the last walk.
+func (g *storageGauge) sessions(ctx context.Context) ([]disk.Session, error) {
+	if g.sandboxes == nil {
+		return nil, nil
+	}
+	active, err := g.store.ListActiveRuns(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list open sessions: %w", err)
+	}
+	var out []disk.Session
+	for _, r := range active {
+		if d := g.sandboxes.Sandbox(r.ID).Disk; d != nil && !r.Spare {
+			out = append(out, disk.Session{RunID: string(r.ID), MemberID: string(r.MemberID), Bytes: d.Bytes, LimitBytes: d.LimitBytes})
+		}
+	}
+	g.mu.Lock()
+	files := g.walkFiles
+	g.mu.Unlock()
+	for run, parts := range files {
+		if parts.Checkouts == 0 || g.sandboxes.Sandbox(run).State != protocol.SandboxNone {
+			continue
+		}
+		r, readErr := g.store.GetRun(ctx, run)
+		if errors.Is(readErr, store.ErrNotFound) {
+			continue
+		}
+		if readErr != nil {
+			return out, fmt.Errorf("read session %s: %w", run, readErr)
+		}
+		if !r.Spare {
+			out = append(out, disk.Session{RunID: string(r.ID), MemberID: string(r.MemberID), Bytes: parts.Checkouts, Kept: true})
+		}
+	}
+	slices.SortFunc(out, func(a, b disk.Session) int {
+		return cmp.Or(cmp.Compare(b.Bytes, a.Bytes), cmp.Compare(a.RunID, b.RunID))
+	})
+	return out, nil
 }
 
 func storageEnricher(d Deps) func(*disk.Usage) {

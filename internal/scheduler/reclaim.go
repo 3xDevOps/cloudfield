@@ -248,7 +248,7 @@ func (s *Scheduler) reclaimSessions(ctx context.Context, keep domain.MemberID, r
 // guard alone pauses with no person, and its hold, not another session's
 // sandbox, answers that session's writes.
 func (s *Scheduler) reclaimRelease(ctx context.Context, level diskLevel) bool {
-	var size map[runtime.ID]int64
+	var size map[runtime.ID]runtime.DiskParts
 	if vms, ok := s.cfg.Runtime.(runtime.DiskUseRuntime); ok {
 		var err error
 		if size, err = vms.DiskUse(ctx); err != nil {
@@ -273,7 +273,7 @@ func (s *Scheduler) reclaimRelease(ctx context.Context, level diskLevel) bool {
 	}
 	s.mu.Unlock()
 	slices.SortFunc(sandboxes, func(a, b asleep) int {
-		return cmp.Or(cmp.Compare(size[b.cid], size[a.cid]), a.since.Compare(b.since))
+		return cmp.Or(cmp.Compare(size[b.cid].Total(), size[a.cid].Total()), a.since.Compare(b.since))
 	})
 	for _, a := range sandboxes {
 		_, vm := s.saver(a.cid)

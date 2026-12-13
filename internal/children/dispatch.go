@@ -475,7 +475,8 @@ func (s *Service) noticeIdle(ctx context.Context) error {
 // stopped reports whether a live run in this activity and reason stopped on
 // an error with nothing it reported saying so: its agent is not running, a
 // turn failed or was cut short, a Standard agent's usage limit Aether did not
-// act on included, or its wait's wake was never delivered.
+// act on included, its wait's wake was never delivered, or its sandbox was
+// removed at its disk limit.
 func stopped(activity domain.RunActivity, reason string) bool {
 	switch activity {
 	case domain.ActivityDisconnected:
@@ -485,7 +486,7 @@ func stopped(activity domain.RunActivity, reason string) bool {
 	case domain.ActivityNeedsYou:
 		return reason == domain.InterruptedReason || strings.HasPrefix(reason, domain.StoppedShortReasonPrefix) ||
 			strings.HasPrefix(reason, domain.UsageLimitReasonPrefix) || strings.HasPrefix(reason, domain.WaitBrokenReasonPrefix) ||
-			agentstatus.IsUsageLimitMessage(reason)
+			strings.HasPrefix(reason, domain.DiskLimitReasonPrefix) || agentstatus.IsUsageLimitMessage(reason)
 	}
 	return false
 }
@@ -506,6 +507,11 @@ func (s *Service) noticeStopped(ctx context.Context) error {
 			// Its wait is healthy: the merge it waits for wakes it.
 			return fmt.Sprintf("Subsession %s (%s) waits on a pull request that can merge and that nobody has queued (%s).", id, c.Child.Purpose, c.Run.Activity) +
 				"\nIt continues when the pull request merges: merge or queue it, or have the subsession do it: " + cli + " send --to " + id + " --body <text>." +
+				"\nTo go on without it: " + cli + " subsession cancel --run-id " + id
+		}
+		if strings.HasPrefix(c.Run.Reason, domain.DiskLimitReasonPrefix) {
+			return fmt.Sprintf("Subsession %s (%s) reached its disk limit: Cloudfield committed its work to its branch and removed its sandbox.", id, c.Child.Purpose) +
+				"\nMessages do not start it again; they wait unread until a person resumes it." +
 				"\nTo go on without it: " + cli + " subsession cancel --run-id " + id
 		}
 		if c.Run.Activity == domain.ActivityDisconnected {

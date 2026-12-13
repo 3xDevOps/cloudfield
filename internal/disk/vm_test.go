@@ -76,3 +76,26 @@ func TestVMDisks(t *testing.T) {
 		t.Errorf("VM bytes %d, saved state %d, other %d, warnings %v", u.VMBytes, u.VMStateBytes, u.OtherBytes, u.Warnings)
 	}
 }
+
+// A sparse file in a session's /tmp or checkout counts what it holds, so a
+// session is not charged for room the file only claims.
+func TestASessionsSparseFilesCountWhatTheyHold(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"scratch/run-1/sparse", "checkouts/run-1/sparse"} {
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, make([]byte, 4096), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Truncate(p, 16<<30); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, e := range components(dir).Entries {
+		if e.Bytes == 0 || e.Bytes > 1<<20 {
+			t.Errorf("%s %s counts %d bytes, want the few KiB its 16 GiB sparse file holds", e.Kind, e.Key, e.Bytes)
+		}
+	}
+}

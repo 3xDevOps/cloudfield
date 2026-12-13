@@ -134,7 +134,10 @@ it. The Activity tab is the 7-day history above; System is live.
   in both figures.
 - **History.** CPU, memory, load average, pressure, network and disk I/O.
 - **Storage.** The data filesystem, Cloudfield data by category, Docker storage,
-  container writable layers and, for admins, the largest storage owners.
+  container writable layers, sessions by size (each sandbox against its
+  [disk limit](failure-handling.md#disk-limit-per-session), and the
+  checkout kept for a session with no sandbox; admins see every session,
+  members their own) and, for admins, the largest storage owners.
 
 The server reads host figures from `/proc` and `/sys` every 5 seconds and
 keeps one hour. Sandbox figures come from Docker's per-container stats, and

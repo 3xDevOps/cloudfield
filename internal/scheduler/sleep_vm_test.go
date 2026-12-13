@@ -19,6 +19,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
@@ -913,4 +914,56 @@ func TestDiskReclaimDropsASavedStateAndTheWakeStartsFromDisk(t *testing.T) {
 		t.Fatalf("agents after the cold start = %d, want a second one", len(rt.all()))
 	}
 	waitItems(t, e.sched, run.ID, "a turn after the cold start", turnEnded("end_turn", 2))
+}
+
+// A sandbox this server did not start, over the disk limit at its first
+// measure, is not released then: it is released, its work committed, where
+// the sleep sweep would next put it to sleep, and is never saved. Its mark
+// waits for a measure after a restart, and a sandbox asleep then is
+// released after its next wake.
+func TestASandboxAlreadyOverTheLimitIsReleasedAtItsNextSleep(t *testing.T) {
+	t.Parallel()
+	sizes := &diskSizes{sizes: map[domain.RunID]runtime.DiskParts{}}
+	e, _, sr := newSaveEnv(t, true, func(cfg *Config) {
+		cfg.RunDiskBytes, cfg.SessionDisks = 10*gib, sizes.read
+	})
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	cid := e.cid(t, run.ID)
+	e.sched = e.restartACP(t)
+	sizes.set(run.ID, 12*gib)
+	e.sched.guardVMDisks(t.Context())
+	if state := e.sched.Sandbox(run.ID); state.State != protocol.SandboxAwake {
+		t.Fatalf("the first measure left the sandbox %+v; want it kept until its sleep", state)
+	}
+
+	sizes.mu.Lock()
+	delete(sizes.sizes, run.ID)
+	sizes.mu.Unlock()
+	e.sched = e.restartACP(t)
+	e.sleepRun(t, run.ID)
+	if !sr.isSaved(cid) {
+		t.Fatalf("a sandbox not measured since the restart was %+v at its sleep; want it saved as any other", e.sched.Sandbox(run.ID))
+	}
+	sizes.set(run.ID, 12*gib)
+	e.sched.guardVMDisks(t.Context())
+	e.prompt(t, e.sched, run.ID, "after the sleep")
+	waitItems(t, e.sched, run.ID, "a turn after the wake", turnEnded("end_turn", 2))
+
+	waitFor(t, "the release at the sleep", func() bool {
+		e.sched.sleepIdle(t.Context())
+		entry := e.entryOf(run.ID)
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		return entry != nil && entry.gone
+	})
+	row, err := e.db.GetRun(t.Context(), run.ID)
+	commits := e.git.commitsFor(run.ID)
+	if err != nil || row.Status != domain.RunNeedsAttention || !strings.HasPrefix(row.Reason, domain.DiskLimitReasonPrefix) ||
+		len(commits) == 0 || !strings.HasPrefix(commits[len(commits)-1], "wip: ") {
+		t.Fatalf("row %+v, %v, commits %q; want the session open, needing a person for its disk, its work committed", row, err, commits)
+	}
+	if state := e.sched.Sandbox(run.ID); state.ReleasedFor != protocol.ReleasedForDisk || sr.isSaved(cid) || e.rt.byName(string(run.ID)) != nil {
+		t.Fatalf("sandbox %+v, saved %v, kept %v; want it released for its disk", state, sr.isSaved(cid), e.rt.byName(string(run.ID)) != nil)
+	}
 }

@@ -37,7 +37,7 @@ func (s *Scheduler) setConversationError(entry *supervised, why string, returns 
 		slog.Warn("scheduler: record why the conversation is not open", "run", entry.runID, "error", err)
 	}
 	if changed && !ending {
-		s.publishSleepAgent(entry, agent)
+		s.publishSleepAgent(entry, agent, false)
 	}
 }
 

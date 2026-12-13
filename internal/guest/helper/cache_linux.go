@@ -9,7 +9,10 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/disk"
+	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 	"github.com/3xDevOps/cloudfield/internal/rootfs"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 const cacheTrimInterval = 10 * time.Minute
@@ -21,16 +24,32 @@ const cacheTrimInterval = 10 * time.Minute
 // goes by age alone.
 func trimCacheDisk(root string) {
 	for range time.Tick(cacheTrimInterval) {
-		if err := trimCacheOnce(root); err != nil {
+		use, err := disk.Filesystem(root)
+		if err == nil {
+			err = trimCache(context.Background(), root, use.UsedBytes, use.TotalBytes/2)
+		}
+		if err != nil {
 			slog.Warn("guest: trim the Go build cache", "error", err)
 		}
 	}
 }
 
-func trimCacheOnce(root string) error {
-	use, err := disk.Filesystem(root)
-	if err != nil || use.UsedBytes <= use.TotalBytes/2 {
-		return err
+func (s *service) TrimCache(ctx context.Context, req *guestpb.TrimCacheRequest) (*guestpb.TrimCacheReply, error) {
+	use, err := disk.Filesystem(cacheRoot)
+	if err == nil {
+		err = trimCache(ctx, cacheRoot, use.UsedBytes, req.GetKeepBytes())
+	}
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "trim the Go build cache: %v", err)
+	}
+	return &guestpb.TrimCacheReply{}, nil
+}
+
+// trimCache brings the cache disk mounted at root, of which used bytes are
+// in use, down to keep bytes.
+func trimCache(ctx context.Context, root string, used, keep uint64) error {
+	if used <= keep {
+		return nil
 	}
 	volume, err := os.OpenRoot(root)
 	if err != nil {
@@ -46,5 +65,5 @@ func trimCacheOnce(root string) error {
 		return err
 	}
 	defer func() { _ = cache.Close() }()
-	return disk.TrimGoBuildCache(context.Background(), []*os.Root{cache}, time.Now().Add(-disk.GoBuildInUseAge), use.UsedBytes-use.TotalBytes/2)
+	return disk.TrimGoBuildCache(ctx, []*os.Root{cache}, time.Now().Add(-disk.GoBuildInUseAge), used-keep)
 }

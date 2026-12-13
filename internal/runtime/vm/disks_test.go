@@ -12,31 +12,37 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/vmimage"
 )
 
 // A session takes no more of the host through /tmp and nested Docker than
-// its data disk holds. Its swap file is added to the disk, so a larger
-// memory limit leaves the session the same room, and root keeps a share of
-// the disk. The session's database disk stays the session's whole.
+// its data disk holds, half what a member's environment VM gets. Its swap
+// file is added to the disk, so a larger memory limit leaves the session the
+// same room, and root keeps a share of the disk. The session's database disk
+// stays the session's whole.
 func TestANewVMsDataDiskHoldsTheSessionsRoomAndItsSwap(t *testing.T) {
 	h := newHarness(t)
 	state := t.TempDir()
 	small, large := sessionSpec("run-a"), sessionSpec("run-b")
 	small.Mounts = []runtime.Mount{{HostPath: state, Subpath: "0", ContainerPath: "/root/.codex/vm-sqlite", Kind: runtime.MountState}}
 	large.MemoryLimitBytes = 64 << 30
+	env := terminalSpec()
+	env.MemoryLimitBytes = 2 << 30
 	for _, vm := range []struct {
+		key  string
 		spec runtime.Spec
 		opts options
-	}{{small, options{}}, {large, options{}}, {sessionSpec("run-c"), options{NoSwap: true}}} {
-		if _, err := h.engine.create(t.Context(), vm.spec.CreationKey, vm.spec, vm.opts); err != nil {
+	}{{"run-a", small, options{}}, {"run-b", large, options{}}, {"run-c", sessionSpec("run-c"), options{NoSwap: true}}, {"terminal-m1", env, options{}}} {
+		if _, err := h.engine.create(t.Context(), vm.key, vm.spec, vm.opts); err != nil {
 			t.Fatal(err)
 		}
 	}
 	want := []fakeDataDisk{
-		{h.engine.path("run-a", dataDisk), 32<<30 + 512<<20, 5},
+		{h.engine.path("run-a", dataDisk), 16<<30 + 512<<20, 5},
 		{filepath.Join(state, stateDiskFile), 1 << 30, 0},
-		{h.engine.path("run-b", dataDisk), 32<<30 + 16<<30, 5},
-		{h.engine.path("run-c", dataDisk), 32 << 30, 5},
+		{h.engine.path("run-b", dataDisk), 16<<30 + 16<<30, 5},
+		{h.engine.path("run-c", dataDisk), 16 << 30, 5},
+		{h.engine.path("terminal-m1", dataDisk), 32<<30 + 512<<20, 5},
 	}
 	if !slices.Equal(h.images.dataDisks, want) {
 		t.Errorf("the VMs' data disks, each with its size and root's percent:\n got %+v\nwant %+v", h.images.dataDisks, want)
@@ -94,8 +100,61 @@ func TestDiskUseCountsTheBlocksOfEachVMsDisks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a, b := use[runtime.ID(idPrefix+"run-a")], use[runtime.ID(idPrefix+"run-b")]; a < 2<<20 || b >= 1<<20 || len(use) != 2 {
-		t.Errorf("disk use = %v; want 2 MiB for run-a's root and data disks and nothing for run-b", use)
+	a, b := use[runtime.ID(idPrefix+"run-a")], use[runtime.ID(idPrefix+"run-b")]
+	if a.Root < 1<<20 || a.Data < 1<<20 || a.Total() != a.Root+a.Data || b.Total() >= 1<<20 || len(use) != 2 {
+		t.Errorf("disk use = %+v; want 1 MiB each for run-a's root and data disks and nothing for run-b", use)
+	}
+}
+
+// A VM's saved memory goes with it, and so does the prepared base of its
+// checkout disk while no other session or kept disk links it. The base of
+// its root disk, an image other sessions start from, is not its own.
+func TestDiskUseCountsSavedMemoryAndABaseOnlyThisSessionPins(t *testing.T) {
+	h := newHarness(t)
+	h.createWithCheckoutDisk("run-a")
+	write := func(path string, n int) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, bytes.Repeat([]byte{1}, n), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	disk, prepared := filepath.Join(t.TempDir(), "disk.qcow2"), filepath.Join(t.TempDir(), "disk.raw")
+	write(disk, 1<<20)
+	write(prepared, 4<<20)
+	write(h.engine.path("run-a", "root.img.sha256-b.base"), 2<<20)
+	write(h.engine.path("run-a", snapshotDir+"/memory-ranges"), 3<<20)
+	if err := os.Link(prepared, disk+".prepared-checkout-ws-c1-1000-1000.base"); err != nil {
+		t.Fatal(err)
+	}
+	unlock := h.engine.lock("run-a")
+	rec, err := h.engine.load("run-a")
+	if err == nil {
+		rec.CheckoutDisks[0].Disk = vmimage.Disk{Path: disk, Format: vmimage.FormatQcow2}
+		err = h.engine.store(rec)
+	}
+	unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := func() runtime.DiskParts {
+		t.Helper()
+		use, err := h.engine.diskUse()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return use[runtime.ID(idPrefix+"run-a")]
+	}
+	if p := parts(); p.Checkouts < 1<<20 || p.Base < 4<<20 || p.Memory < 3<<20 || p.Root != 0 {
+		t.Errorf("disk use = %+v; want the checkout disk, its 4 MiB base and 3 MiB of saved memory, and no root disk", p)
+	}
+	if err := os.Link(prepared, filepath.Join(t.TempDir(), "kept")); err != nil {
+		t.Fatal(err)
+	}
+	if p := parts(); p.Base != 0 || p.Checkouts < 1<<20 {
+		t.Errorf("disk use with the base linked elsewhere too = %+v; want the base left out", p)
 	}
 }
 
