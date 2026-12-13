@@ -1,5 +1,291 @@
+$ cloudfield session Fix the login redirect --agent mock --branch fix/login-redirect
+session run-qare5m828p running
+[exit 0]
+
+$ cloudfield wait run-qare5m828p --timeout 3m
+session run-qare5m828p Waiting: turn ended without a report
+  cloudfield message run-qare5m828p "<reply>"
+cloudfield: session run-qare5m828p is parked and waits for a message
+[exit 4]
+
+$ cloudfield sessions run-qare5m828p
+run        run-qare5m828p
+status     Waiting
+reason     turn ended without a report
+workspace  project (ws-a1xdedajeb)
+branch     fix/login-redirect
+state      needs-attention
+agent      mock
+mode       enhanced
+[exit 0]
+
+$ cloudfield pull run-qare5m828p
+Branch fix/login-redirect is ready. Switch with: git -C /tmp/cfv-N1Yp3P/repos/project switch fix/login-redirect
+[exit 0]
+
+$ cloudfield session Bump the login version --agent mock --branch fix/Login_2.1
+session run-gsswgh3km5 running
+[exit 0]
+
+$ cloudfield wait run-gsswgh3km5 --timeout 3m
+session run-gsswgh3km5 Waiting: turn ended without a report
+  cloudfield message run-gsswgh3km5 "<reply>"
+cloudfield: session run-gsswgh3km5 is parked and waits for a message
+[exit 4]
+
+$ cloudfield sessions run-gsswgh3km5
+run        run-gsswgh3km5
+status     Waiting
+reason     turn ended without a report
+workspace  project (ws-a1xdedajeb)
+branch     fix/Login_2.1
+state      needs-attention
+agent      mock
+mode       enhanced
+[exit 0]
+
+$ cloudfield session Fix the cafe menu --agent mock --branch fix/café-menu
+session run-5k2f5mgss3 running
+[exit 0]
+
+$ cloudfield wait run-5k2f5mgss3 --timeout 3m
+session run-5k2f5mgss3 Waiting: turn ended without a report
+  cloudfield message run-5k2f5mgss3 "<reply>"
+cloudfield: session run-5k2f5mgss3 is parked and waits for a message
+[exit 4]
+
+$ cloudfield sessions run-5k2f5mgss3
+run        run-5k2f5mgss3
+status     Waiting
+reason     turn ended without a report
+workspace  project (ws-a1xdedajeb)
+branch     fix/café-menu
+state      needs-attention
+agent      mock
+mode       enhanced
+[exit 0]
+
+$ cloudfield pull run-5k2f5mgss3
+Branch fix/café-menu is ready. Switch with: git -C /tmp/cfv-N1Yp3P/repos/project switch 'fix/café-menu'
+[exit 0]
+
+$ cloudfield session Fix the login redirect again --agent mock --branch main
+cloudfield: rpc error -32602: invalid branch name "main": it is a protected branch name
+[exit 1]
+
+$ cloudfield session Fix the login redirect again --agent mock --branch fix/login-redirect
+cloudfield: rpc error -32602: invalid branch name "fix/login-redirect": a branch of that name already exists
+[exit 1]
+
+$ cloudfield session Fix the login redirect again --agent mock --branch fix
+cloudfield: rpc error -32602: invalid branch name "fix": it nests with the branch fix/Login_2.1, and git cannot hold both
+[exit 1]
+
+$ cloudfield session Fix the login redirect again --agent mock --branch=-x
+cloudfield: rpc error -32602: invalid branch name "-x": it starts with -
+[exit 1]
+
+$ cloudfield session Fix the login redirect again --agent mock --branch aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+cloudfield: rpc error -32602: invalid branch name "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": it is longer than 200 bytes
+[exit 1]
+
+$ cloudfield session Fix the login redirect again --agent mock --branch refs/heads/x
+cloudfield: rpc error -32602: invalid branch name "refs/heads/x": it starts with refs/; give the branch name without it
+[exit 1]
+
+$ cloudfield session Fix the login redirect again --agent mock --branch fix/$HOME
+cloudfield: rpc error -32602: invalid branch name "fix/$HOME": it contains $, which is not allowed in a session branch name
+[exit 1]
+
+$ cloudfield session Fix the login redirect again --agent mock --branch it's-fine
+cloudfield: rpc error -32602: invalid branch name "it's-fine": it contains ', which is not allowed in a session branch name
+[exit 1]
+
+$ cloudfield session Fix the login redirect again --agent mock --branch say-"hi"
+cloudfield: rpc error -32602: invalid branch name "say-\"hi\"": it contains ", which is not allowed in a session branch name
+[exit 1]
+
+$ cloudfield session Fix the login redirect again --agent mock --branch a`b
+cloudfield: rpc error -32602: invalid branch name "a`b": it contains `, which is not allowed in a session branch name
+[exit 1]
+
+$ cloudfield session Fix the login redirect again --agent mock --branch a;b
+cloudfield: rpc error -32602: invalid branch name "a;b": it contains ;, which is not allowed in a session branch name
+[exit 1]
+
+$ cloudfield session Fix the login redirect again --agent mock --branch a|b
+cloudfield: rpc error -32602: invalid branch name "a|b": it contains |, which is not allowed in a session branch name
+[exit 1]
+
+$ cloudfield session Fix the login redirect again --agent mock --branch a&b
+cloudfield: rpc error -32602: invalid branch name "a&b": it contains &, which is not allowed in a session branch name
+[exit 1]
+
+$ cloudfield session Fix the login redirect again --agent mock --branch a(b)
+cloudfield: rpc error -32602: invalid branch name "a(b)": it contains (, which is not allowed in a session branch name
+[exit 1]
+
+$ cloudfield session Fix the login redirect again --agent mock --branch a{b}
+cloudfield: rpc error -32602: invalid branch name "a{b}": it contains {, which is not allowed in a session branch name
+[exit 1]
+
+$ cloudfield session Fix the login redirect again --agent mock --branch a!b
+cloudfield: rpc error -32602: invalid branch name "a!b": it contains !, which is not allowed in a session branch name
+[exit 1]
+
+$ cloudfield session Fix the login redirect again --agent mock --branch a#b
+cloudfield: rpc error -32602: invalid branch name "a#b": it contains #, which is not allowed in a session branch name
+[exit 1]
+
+$ cloudfield session Fix the login redirect again --agent mock --branch a<b>
+cloudfield: rpc error -32602: invalid branch name "a<b>": it contains <, which is not allowed in a session branch name
+[exit 1]
+
+bob$ cloudfield session Take over the login redirect --agent mock --branch fix/login-redirect
+cloudfield: rpc error -32602: invalid branch name "fix/login-redirect": a branch of that name already exists
+[exit 1]
+
+bob$ cloudfield session Retry the login redirect --agent mock --branch bob/login-retry
+session run-mdx0sws9af running
+[exit 0]
+
+bob$ cloudfield wait run-mdx0sws9af --timeout 3m
+session run-mdx0sws9af Waiting: turn ended without a report
+  cloudfield message run-mdx0sws9af "<reply>"
+cloudfield: session run-mdx0sws9af is parked and waits for a message
+[exit 4]
+
+bob$ cloudfield sessions run-mdx0sws9af
+run        run-mdx0sws9af
+status     Waiting
+reason     turn ended without a report
+workspace  project (ws-a1xdedajeb)
+branch     bob/login-retry
+state      needs-attention
+agent      mock
+mode       enhanced
+[exit 0]
+
+$ cloudfield session Update the README badges --agent mock --branch 
+session run-k422xf3g16 running
+[exit 0]
+
+$ cloudfield wait run-k422xf3g16 --timeout 3m
+session run-k422xf3g16 Waiting: turn ended without a report
+  cloudfield message run-k422xf3g16 "<reply>"
+cloudfield: session run-k422xf3g16 is parked and waits for a message
+[exit 4]
+
+$ cloudfield sessions run-k422xf3g16
+run        run-k422xf3g16
+status     Waiting
+reason     turn ended without a report
+workspace  project (ws-a1xdedajeb)
+branch     cloudfield/update-the-readme-badges
+state      needs-attention
+agent      mock
+mode       enhanced
+[exit 0]
+
+$ cloudfield session Tidy the changelog --agent mock
+session run-a20jmy6p9v running
+[exit 0]
+
+$ cloudfield wait run-a20jmy6p9v --timeout 3m
+session run-a20jmy6p9v Waiting: turn ended without a report
+  cloudfield message run-a20jmy6p9v "<reply>"
+cloudfield: session run-a20jmy6p9v is parked and waits for a message
+[exit 4]
+
+$ cloudfield sessions run-a20jmy6p9v
+run        run-a20jmy6p9v
+status     Waiting
+reason     turn ended without a report
+workspace  project (ws-a1xdedajeb)
+branch     cloudfield/tidy-the-changelog
+state      needs-attention
+agent      mock
+mode       enhanced
+[exit 0]
+
+$ cloudfield message run-qare5m828p run: cloudfield-internal branch other-name
+message room-drjxpqx1za delivered to session run-qare5m828p
+[exit 0]
+
+$ cloudfield wait run-qare5m828p --timeout 3m
+session run-qare5m828p Waiting: turn ended without a report
+  cloudfield message run-qare5m828p "<reply>"
+cloudfield: session run-qare5m828p is parked and waits for a message
+[exit 4]
+
+$ cloudfield logs run-qare5m828p
+user: Fix the login redirect
+assistant: pong
+user: Report your state with aether_report or aether-internal report (answered, waiting, needs-input, blocked, success or failure) before ending the turn.
+assistant: nothing to report
+user: run: cloudfield-internal branch other-name
+assistant: {"schema_version":"v3","ok":false,"error":{"code":-32002,"message":"run.branch.name: the branch fix/login-redirect keeps its name: it was named at launch [cloudfield error -32002]"}}  exit status 3
+user: Report your state with aether_report or aether-internal report (answered, waiting, needs-input, blocked, success or failure) before ending the turn.
+assistant: nothing to report
+[exit 0]
+
+$ cloudfield sessions run-qare5m828p
+run        run-qare5m828p
+status     Waiting
+reason     turn ended without a report
+workspace  project (ws-a1xdedajeb)
+branch     fix/login-redirect
+state      needs-attention
+agent      mock
+mode       enhanced
+[exit 0]
+
+$ cloudfield message run-5k2f5mgss3 demo edit
+message room-rha5ettmdj delivered to session run-5k2f5mgss3
+[exit 0]
+
+$ cloudfield wait run-5k2f5mgss3 --timeout 3m
+session run-5k2f5mgss3 Waiting: turn ended without a report
+  cloudfield message run-5k2f5mgss3 "<reply>"
+cloudfield: session run-5k2f5mgss3 is parked and waits for a message
+[exit 4]
+
+$ cloudfield sessions run-cdwwtt99ry
+run         run-cdwwtt99ry
+status      Waiting
+reason      turn ended without a report
+workspace   project (ws-a1xdedajeb)
+branch      fix/signup-redirect-1280
+state       needs-attention
+agent       mock
+mode        enhanced
+controller  admin
+[exit 0]
+
+$ cloudfield sessions run-zst6hgntrf
+run        run-zst6hgntrf
+status     Waiting
+reason     turn ended without a report
+workspace  project (ws-a1xdedajeb)
+branch     fix/signup-redirect-430
+state      needs-attention
+agent      mock
+mode       enhanced
+[exit 0]
+
+$ cloudfield sessions run-mk3591xgmk
+run        run-mk3591xgmk
+status     Waiting
+reason     turn ended without a report
+workspace  project (ws-a1xdedajeb)
+branch     fix/signup-redirect-360
+state      needs-attention
+agent      mock
+mode       enhanced
+[exit 0]
+
 $ cloudfield workspace settings
-workspace ws-kqs7aqbmqv project
+workspace ws-a1xdedajeb project
 base branch     main
 message others  everyone (collaborators may message, control and kill each other's sessions)
 questions       on (sessions ask with a default and keep working)
@@ -8,20 +294,20 @@ subsessions      8 busy at once per parent session (more queue)
 [exit 0]
 
 $ cloudfield session Add a health check endpoint --agent mock
-session run-d3es0vtth4 running
+session run-xrf2z211tq running
 [exit 0]
 
-$ cloudfield wait run-d3es0vtth4 --timeout 3m
-session run-d3es0vtth4 Waiting: turn ended without a report
-  cloudfield message run-d3es0vtth4 "<reply>"
-cloudfield: session run-d3es0vtth4 is parked and waits for a message
+$ cloudfield wait run-xrf2z211tq --timeout 3m
+session run-xrf2z211tq Waiting: turn ended without a report
+  cloudfield message run-xrf2z211tq "<reply>"
+cloudfield: session run-xrf2z211tq is parked and waits for a message
 [exit 4]
 
-$ cloudfield sessions run-d3es0vtth4
-run        run-d3es0vtth4
+$ cloudfield sessions run-xrf2z211tq
+run        run-xrf2z211tq
 status     Waiting
 reason     turn ended without a report
-workspace  project (ws-kqs7aqbmqv)
+workspace  project (ws-a1xdedajeb)
 branch     cloudfield/add-a-health-check-endpoint
 state      needs-attention
 agent      mock
@@ -29,7 +315,7 @@ mode       enhanced
 [exit 0]
 
 $ cloudfield workspace settings --branch-prefix team/
-workspace ws-kqs7aqbmqv project
+workspace ws-a1xdedajeb project
 base branch     main
 message others  everyone (collaborators may message, control and kill each other's sessions)
 questions       on (sessions ask with a default and keep working)
@@ -38,7 +324,7 @@ subsessions      8 busy at once per parent session (more queue)
 [exit 0]
 
 $ cloudfield workspace settings
-workspace ws-kqs7aqbmqv project
+workspace ws-a1xdedajeb project
 base branch     main
 message others  everyone (collaborators may message, control and kill each other's sessions)
 questions       on (sessions ask with a default and keep working)
@@ -47,20 +333,20 @@ subsessions      8 busy at once per parent session (more queue)
 [exit 0]
 
 $ cloudfield session Fix the login redirect --agent mock
-session run-n9ac9rpqb1 running
+session run-pe4hafncjw running
 [exit 0]
 
-$ cloudfield wait run-n9ac9rpqb1 --timeout 3m
-session run-n9ac9rpqb1 Waiting: turn ended without a report
-  cloudfield message run-n9ac9rpqb1 "<reply>"
-cloudfield: session run-n9ac9rpqb1 is parked and waits for a message
+$ cloudfield wait run-pe4hafncjw --timeout 3m
+session run-pe4hafncjw Waiting: turn ended without a report
+  cloudfield message run-pe4hafncjw "<reply>"
+cloudfield: session run-pe4hafncjw is parked and waits for a message
 [exit 4]
 
-$ cloudfield sessions run-n9ac9rpqb1
-run        run-n9ac9rpqb1
+$ cloudfield sessions run-pe4hafncjw
+run        run-pe4hafncjw
 status     Waiting
 reason     turn ended without a report
-workspace  project (ws-kqs7aqbmqv)
+workspace  project (ws-a1xdedajeb)
 branch     team/fix-the-login-redirect
 state      needs-attention
 agent      mock
@@ -68,7 +354,7 @@ mode       enhanced
 [exit 0]
 
 $ cloudfield workspace settings --branch-prefix 
-workspace ws-kqs7aqbmqv project
+workspace ws-a1xdedajeb project
 base branch     main
 message others  everyone (collaborators may message, control and kill each other's sessions)
 questions       on (sessions ask with a default and keep working)
@@ -77,7 +363,7 @@ subsessions      8 busy at once per parent session (more queue)
 [exit 0]
 
 $ cloudfield workspace settings
-workspace ws-kqs7aqbmqv project
+workspace ws-a1xdedajeb project
 base branch     main
 message others  everyone (collaborators may message, control and kill each other's sessions)
 questions       on (sessions ask with a default and keep working)
@@ -86,20 +372,20 @@ subsessions      8 busy at once per parent session (more queue)
 [exit 0]
 
 $ cloudfield session Update the README badges --agent mock
-session run-wdem91vk3e running
+session run-0mencg30w7 running
 [exit 0]
 
-$ cloudfield wait run-wdem91vk3e --timeout 3m
-session run-wdem91vk3e Waiting: turn ended without a report
-  cloudfield message run-wdem91vk3e "<reply>"
-cloudfield: session run-wdem91vk3e is parked and waits for a message
+$ cloudfield wait run-0mencg30w7 --timeout 3m
+session run-0mencg30w7 Waiting: turn ended without a report
+  cloudfield message run-0mencg30w7 "<reply>"
+cloudfield: session run-0mencg30w7 is parked and waits for a message
 [exit 4]
 
-$ cloudfield sessions run-wdem91vk3e
-run        run-wdem91vk3e
+$ cloudfield sessions run-0mencg30w7
+run        run-0mencg30w7
 status     Waiting
 reason     turn ended without a report
-workspace  project (ws-kqs7aqbmqv)
+workspace  project (ws-a1xdedajeb)
 branch     update-the-readme-badges
 state      needs-attention
 agent      mock
@@ -107,21 +393,21 @@ mode       enhanced
 [exit 0]
 
 $ cloudfield session main --agent mock
-session run-nhv3s67paz running
+session run-yjc3sh6nhd running
 [exit 0]
 
-$ cloudfield wait run-nhv3s67paz --timeout 3m
-session run-nhv3s67paz Waiting: turn ended without a report
-  cloudfield message run-nhv3s67paz "<reply>"
-cloudfield: session run-nhv3s67paz is parked and waits for a message
+$ cloudfield wait run-yjc3sh6nhd --timeout 3m
+session run-yjc3sh6nhd Waiting: turn ended without a report
+  cloudfield message run-yjc3sh6nhd "<reply>"
+cloudfield: session run-yjc3sh6nhd is parked and waits for a message
 [exit 4]
 
-$ cloudfield sessions run-nhv3s67paz
-run        run-nhv3s67paz
+$ cloudfield sessions run-yjc3sh6nhd
+run        run-yjc3sh6nhd
 status     Waiting
 reason     turn ended without a report
-workspace  project (ws-kqs7aqbmqv)
-branch     main-nhv3s67paz
+workspace  project (ws-a1xdedajeb)
+branch     main-yjc3sh6nhd
 state      needs-attention
 agent      mock
 mode       enhanced
@@ -155,12 +441,32 @@ $ cloudfield workspace settings --branch-prefix pppppppppppppppppppppppppppppppp
 cloudfield: rpc error -32602: invalid session branch prefix "pppppppppppppppppppppppppppppppp/": it is longer than 32 bytes
 [exit 1]
 
-bob$ cloudfield workspace settings --branch-prefix x/
+$ cloudfield workspace settings --branch-prefix $x/
+cloudfield: rpc error -32602: invalid session branch prefix "$x/": it contains $, which is not allowed in a session branch prefix
+[exit 1]
+
+$ cloudfield workspace settings --branch-prefix a;b-
+cloudfield: rpc error -32602: invalid session branch prefix "a;b-": it contains ;, which is not allowed in a session branch prefix
+[exit 1]
+
+$ cloudfield workspace settings --branch-prefix o'neil/
+cloudfield: rpc error -32602: invalid session branch prefix "o'neil/": it contains ', which is not allowed in a session branch prefix
+[exit 1]
+
+$ cloudfield workspace settings --branch-prefix a`b/
+cloudfield: rpc error -32602: invalid session branch prefix "a`b/": it contains `, which is not allowed in a session branch prefix
+[exit 1]
+
+$ cloudfield workspace settings --branch-prefix a(b)/
+cloudfield: rpc error -32602: invalid session branch prefix "a(b)/": it contains (, which is not allowed in a session branch prefix
+[exit 1]
+
+bob$ cloudfield workspace settings --branch-prefix bob/
 cloudfield: rpc error -32001: workspace.settings: permission denied: workspace administration requires the workspace's owner or a super admin
 [exit 1]
 
 $ cloudfield workspace settings
-workspace ws-kqs7aqbmqv project
+workspace ws-a1xdedajeb project
 base branch     main
 message others  everyone (collaborators may message, control and kill each other's sessions)
 questions       on (sessions ask with a default and keep working)
@@ -169,18 +475,27 @@ subsessions      8 busy at once per parent session (more queue)
 [exit 0]
 
 $ cloudfield sessions
-ID              STATUS   AGENT  MODE      MEMBER  ACCOUNT  PARENT  MAIL  OVERLAP  TITLE                        TASK
-run-d3es0vtth4  Waiting  mock   enhanced  admin   admin                           Add a health check endpoint  Add a health check endpoint
-run-n9ac9rpqb1  Waiting  mock   enhanced  admin   admin                           Fix the login redirect       Fix the login redirect
-run-wdem91vk3e  Waiting  mock   enhanced  admin   admin                           Update the README badges     Update the README badges
-run-nhv3s67paz  Waiting  mock   enhanced  admin   admin                           main                         main
+ID              STATUS   AGENT  MODE      MEMBER  ACCOUNT  PARENT  MAIL  OVERLAP  TITLE                         TASK
+run-qare5m828p  Waiting  mock   enhanced  admin   admin                           Fix the login redirect        Fix the login redirect
+run-gsswgh3km5  Waiting  mock   enhanced  admin   admin                           Bump the login version        Bump the login version
+run-5k2f5mgss3  Waiting  mock   enhanced  admin   admin                           Fix the cafe menu             Fix the cafe menu
+run-mdx0sws9af  Waiting  mock   enhanced  bob     bob                             Retry the login redirect      Retry the login redirect
+run-k422xf3g16  Waiting  mock   enhanced  admin   admin                           Update the README badges      Update the README badges
+run-a20jmy6p9v  Waiting  mock   enhanced  admin   admin                           Tidy the changelog            Tidy the changelog
+run-cdwwtt99ry  Waiting  mock   enhanced  admin   admin                           Fix the signup redirect 1280  Fix the signup redirect 1280
+run-zst6hgntrf  Waiting  mock   enhanced  admin   admin                           Fix the signup redirect 430   Fix the signup redirect 430
+run-mk3591xgmk  Waiting  mock   enhanced  admin   admin                           Fix the signup redirect 360   Fix the signup redirect 360
+run-xrf2z211tq  Waiting  mock   enhanced  admin   admin                           Add a health check endpoint   Add a health check endpoint
+run-pe4hafncjw  Waiting  mock   enhanced  admin   admin                           Fix the login redirect        Fix the login redirect
+run-0mencg30w7  Waiting  mock   enhanced  admin   admin                           Update the README badges      Update the README badges
+run-yjc3sh6nhd  Waiting  mock   enhanced  admin   admin                           main                          main
 [exit 0]
 
-$ cloudfield sessions run-d3es0vtth4
-run        run-d3es0vtth4
+$ cloudfield sessions run-xrf2z211tq
+run        run-xrf2z211tq
 status     Waiting
 reason     turn ended without a report
-workspace  project (ws-kqs7aqbmqv)
+workspace  project (ws-a1xdedajeb)
 branch     cloudfield/add-a-health-check-endpoint
 state      needs-attention
 agent      mock
@@ -188,7 +503,7 @@ mode       enhanced
 [exit 0]
 
 $ cloudfield workspace settings --branch-prefix cloudfield/
-workspace ws-kqs7aqbmqv project
+workspace ws-a1xdedajeb project
 base branch     main
 message others  everyone (collaborators may message, control and kill each other's sessions)
 questions       on (sessions ask with a default and keep working)
@@ -197,7 +512,7 @@ subsessions      8 busy at once per parent session (more queue)
 [exit 0]
 
 $ cloudfield workspace settings
-workspace ws-kqs7aqbmqv project
+workspace ws-a1xdedajeb project
 base branch     main
 message others  everyone (collaborators may message, control and kill each other's sessions)
 questions       on (sessions ask with a default and keep working)
@@ -206,7 +521,7 @@ subsessions      8 busy at once per parent session (more queue)
 [exit 0]
 
 $ cloudfield workspace settings --message-others admins-only
-workspace ws-kqs7aqbmqv project
+workspace ws-a1xdedajeb project
 base branch     main
 message others  admins-only (only a session's owner and admins may message, control or kill it)
 questions       on (sessions ask with a default and keep working)
@@ -215,7 +530,7 @@ subsessions      8 busy at once per parent session (more queue)
 [exit 0]
 
 $ cloudfield workspace settings
-workspace ws-kqs7aqbmqv project
+workspace ws-a1xdedajeb project
 base branch     main
 message others  admins-only (only a session's owner and admins may message, control or kill it)
 questions       on (sessions ask with a default and keep working)
@@ -224,7 +539,7 @@ subsessions      8 busy at once per parent session (more queue)
 [exit 0]
 
 $ cloudfield workspace settings
-workspace ws-kqs7aqbmqv project
+workspace ws-a1xdedajeb project
 base branch     main
 message others  admins-only (only a session's owner and admins may message, control or kill it)
 questions       on (sessions ask with a default and keep working)
@@ -233,16 +548,61 @@ subsessions      8 busy at once per parent session (more queue)
 [exit 0]
 
 $ cloudfield workspace settings --message-others everyone
-workspace ws-kqs7aqbmqv project
+workspace ws-a1xdedajeb project
 base branch     main
 message others  everyone (collaborators may message, control and kill each other's sessions)
 questions       on (sessions ask with a default and keep working)
 branch prefix   cloudfield/ (new sessions' branches are named cloudfield/<name>)
+subsessions      8 busy at once per parent session (more queue)
+[exit 0]
+
+$ cloudfield workspace settings
+workspace ws-a1xdedajeb project
+base branch     main
+message others  everyone (collaborators may message, control and kill each other's sessions)
+questions       on (sessions ask with a default and keep working)
+branch prefix   cloudfield/ (new sessions' branches are named cloudfield/<name>)
+subsessions      8 busy at once per parent session (more queue)
+[exit 0]
+
+$ cloudfield workspace settings
+workspace ws-a1xdedajeb project
+base branch     main
+message others  everyone (collaborators may message, control and kill each other's sessions)
+questions       on (sessions ask with a default and keep working)
+branch prefix   cloudfield/ (new sessions' branches are named cloudfield/<name>)
+subsessions      8 busy at once per parent session (more queue)
+[exit 0]
+
+$ cloudfield workspace settings
+workspace ws-a1xdedajeb project
+base branch     main
+message others  everyone (collaborators may message, control and kill each other's sessions)
+questions       on (sessions ask with a default and keep working)
+branch prefix   cloudfield/ (new sessions' branches are named cloudfield/<name>)
+subsessions      8 busy at once per parent session (more queue)
+[exit 0]
+
+$ cloudfield workspace settings
+workspace ws-a1xdedajeb project
+base branch     main
+message others  everyone (collaborators may message, control and kill each other's sessions)
+questions       on (sessions ask with a default and keep working)
+branch prefix   team/ (new sessions' branches are named team/<name>)
+subsessions      8 busy at once per parent session (more queue)
+[exit 0]
+
+$ cloudfield workspace settings
+workspace ws-a1xdedajeb project
+base branch     main
+message others  everyone (collaborators may message, control and kill each other's sessions)
+questions       on (sessions ask with a default and keep working)
+branch prefix   none (new sessions' branches are named <name>, with no prefix)
 subsessions      8 busy at once per parent session (more queue)
 [exit 0]
 
 $ cloudfield workspace settings --branch-prefix cloudfield/
-workspace ws-kqs7aqbmqv project
+workspace ws-a1xdedajeb project
 base branch     main
 message others  everyone (collaborators may message, control and kill each other's sessions)
 questions       on (sessions ask with a default and keep working)
@@ -250,18 +610,44 @@ branch prefix   cloudfield/ (new sessions' branches are named cloudfield/<name>)
 subsessions      8 busy at once per parent session (more queue)
 [exit 0]
 
-$ cloudfield session Fix login 43046 --agent mock
-session run-vk35xggr45 running
+$ cloudfield workspace settings
+workspace ws-a1xdedajeb project
+base branch     main
+message others  everyone (collaborators may message, control and kill each other's sessions)
+questions       on (sessions ask with a default and keep working)
+branch prefix   cloudfield/ (new sessions' branches are named cloudfield/<name>)
+subsessions      8 busy at once per parent session (more queue)
 [exit 0]
 
-$ cloudfield wait run-vk35xggr45 --timeout 3m
-session run-vk35xggr45 Waiting: turn ended without a report
-  cloudfield message run-vk35xggr45 "<reply>"
-cloudfield: session run-vk35xggr45 is parked and waits for a message
-[exit 4]
+$ cloudfield workspace settings
+workspace ws-a1xdedajeb project
+base branch     main
+message others  everyone (collaborators may message, control and kill each other's sessions)
+questions       on (sessions ask with a default and keep working)
+branch prefix   cloudfield/ (new sessions' branches are named cloudfield/<name>)
+subsessions      8 busy at once per parent session (more queue)
+[exit 0]
+
+$ cloudfield workspace settings
+workspace ws-a1xdedajeb project
+base branch     main
+message others  everyone (collaborators may message, control and kill each other's sessions)
+questions       on (sessions ask with a default and keep working)
+branch prefix   team/ (new sessions' branches are named team/<name>)
+subsessions      8 busy at once per parent session (more queue)
+[exit 0]
+
+$ cloudfield workspace settings
+workspace ws-a1xdedajeb project
+base branch     main
+message others  everyone (collaborators may message, control and kill each other's sessions)
+questions       on (sessions ask with a default and keep working)
+branch prefix   none (new sessions' branches are named <name>, with no prefix)
+subsessions      8 busy at once per parent session (more queue)
+[exit 0]
 
 $ cloudfield workspace settings --branch-prefix cloudfield/
-workspace ws-kqs7aqbmqv project
+workspace ws-a1xdedajeb project
 base branch     main
 message others  everyone (collaborators may message, control and kill each other's sessions)
 questions       on (sessions ask with a default and keep working)
@@ -269,32 +655,48 @@ branch prefix   cloudfield/ (new sessions' branches are named cloudfield/<name>)
 subsessions      8 busy at once per parent session (more queue)
 [exit 0]
 
-$ cloudfield session Fix login 51657 --agent mock
-session run-5dwsr5qzvs running
+$ cloudfield workspace settings
+workspace ws-a1xdedajeb project
+base branch     main
+message others  everyone (collaborators may message, control and kill each other's sessions)
+questions       on (sessions ask with a default and keep working)
+branch prefix   cloudfield/ (new sessions' branches are named cloudfield/<name>)
+subsessions      8 busy at once per parent session (more queue)
 [exit 0]
 
-$ cloudfield wait run-5dwsr5qzvs --timeout 3m
-session run-5dwsr5qzvs Waiting: turn ended without a report
-  cloudfield message run-5dwsr5qzvs "<reply>"
-cloudfield: session run-5dwsr5qzvs is parked and waits for a message
-[exit 4]
+$ cloudfield workspace settings
+workspace ws-a1xdedajeb project
+base branch     main
+message others  everyone (collaborators may message, control and kill each other's sessions)
+questions       on (sessions ask with a default and keep working)
+branch prefix   cloudfield/ (new sessions' branches are named cloudfield/<name>)
+subsessions      8 busy at once per parent session (more queue)
+[exit 0]
+
+$ cloudfield workspace settings
+workspace ws-a1xdedajeb project
+base branch     main
+message others  everyone (collaborators may message, control and kill each other's sessions)
+questions       on (sessions ask with a default and keep working)
+branch prefix   team/ (new sessions' branches are named team/<name>)
+subsessions      8 busy at once per parent session (more queue)
+[exit 0]
+
+$ cloudfield workspace settings
+workspace ws-a1xdedajeb project
+base branch     main
+message others  everyone (collaborators may message, control and kill each other's sessions)
+questions       on (sessions ask with a default and keep working)
+branch prefix   none (new sessions' branches are named <name>, with no prefix)
+subsessions      8 busy at once per parent session (more queue)
+[exit 0]
 
 $ cloudfield workspace settings --branch-prefix cloudfield/
-workspace ws-kqs7aqbmqv project
+workspace ws-a1xdedajeb project
 base branch     main
 message others  everyone (collaborators may message, control and kill each other's sessions)
 questions       on (sessions ask with a default and keep working)
 branch prefix   cloudfield/ (new sessions' branches are named cloudfield/<name>)
 subsessions      8 busy at once per parent session (more queue)
 [exit 0]
-
-$ cloudfield session Fix login 63312 --agent mock
-session run-kwnp2q4vkz running
-[exit 0]
-
-$ cloudfield wait run-kwnp2q4vkz --timeout 3m
-session run-kwnp2q4vkz Waiting: turn ended without a report
-  cloudfield message run-kwnp2q4vkz "<reply>"
-cloudfield: session run-kwnp2q4vkz is parked and waits for a message
-[exit 4]
 

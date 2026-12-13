@@ -1,6 +1,6 @@
 ## default
 $ cloudfield workspace settings
-workspace ws-kqs7aqbmqv project
+workspace ws-a1xdedajeb project
 base branch     main
 message others  everyone (collaborators may message, control and kill each other's sessions)
 questions       on (sessions ask with a default and keep working)
@@ -9,19 +9,20 @@ subsessions      8 busy at once per parent session (more queue)
 [exit 0]
 
 $ cloudfield session 'Add a health check endpoint' --agent mock
-session run-d3es0vtth4 running
+session run-xrf2z211tq running
 [exit 0]
-$ cloudfield wait run-d3es0vtth4 --timeout 3m
-session run-d3es0vtth4 Waiting: turn ended without a report
-  cloudfield message run-d3es0vtth4 "<reply>"
-cloudfield: session run-d3es0vtth4 is parked and waits for a message
+
+$ cloudfield wait run-xrf2z211tq --timeout 3m
+session run-xrf2z211tq Waiting: turn ended without a report
+  cloudfield message run-xrf2z211tq "<reply>"
+cloudfield: session run-xrf2z211tq is parked and waits for a message
 [exit 4]
 
-$ cloudfield sessions run-d3es0vtth4
-run        run-d3es0vtth4
+$ cloudfield sessions run-xrf2z211tq
+run        run-xrf2z211tq
 status     Waiting
 reason     turn ended without a report
-workspace  project (ws-kqs7aqbmqv)
+workspace  project (ws-a1xdedajeb)
 branch     cloudfield/add-a-health-check-endpoint
 state      needs-attention
 agent      mock
@@ -30,7 +31,7 @@ mode       enhanced
 
 ## team/
 $ cloudfield workspace settings --branch-prefix team/
-workspace ws-kqs7aqbmqv project
+workspace ws-a1xdedajeb project
 base branch     main
 message others  everyone (collaborators may message, control and kill each other's sessions)
 questions       on (sessions ask with a default and keep working)
@@ -39,7 +40,7 @@ subsessions      8 busy at once per parent session (more queue)
 [exit 0]
 
 $ cloudfield workspace settings
-workspace ws-kqs7aqbmqv project
+workspace ws-a1xdedajeb project
 base branch     main
 message others  everyone (collaborators may message, control and kill each other's sessions)
 questions       on (sessions ask with a default and keep working)
@@ -48,19 +49,20 @@ subsessions      8 busy at once per parent session (more queue)
 [exit 0]
 
 $ cloudfield session 'Fix the login redirect' --agent mock
-session run-n9ac9rpqb1 running
+session run-pe4hafncjw running
 [exit 0]
-$ cloudfield wait run-n9ac9rpqb1 --timeout 3m
-session run-n9ac9rpqb1 Waiting: turn ended without a report
-  cloudfield message run-n9ac9rpqb1 "<reply>"
-cloudfield: session run-n9ac9rpqb1 is parked and waits for a message
+
+$ cloudfield wait run-pe4hafncjw --timeout 3m
+session run-pe4hafncjw Waiting: turn ended without a report
+  cloudfield message run-pe4hafncjw "<reply>"
+cloudfield: session run-pe4hafncjw is parked and waits for a message
 [exit 4]
 
-$ cloudfield sessions run-n9ac9rpqb1
-run        run-n9ac9rpqb1
+$ cloudfield sessions run-pe4hafncjw
+run        run-pe4hafncjw
 status     Waiting
 reason     turn ended without a report
-workspace  project (ws-kqs7aqbmqv)
+workspace  project (ws-a1xdedajeb)
 branch     team/fix-the-login-redirect
 state      needs-attention
 agent      mock
@@ -69,7 +71,7 @@ mode       enhanced
 
 ## empty prefix
 $ cloudfield workspace settings --branch-prefix ''
-workspace ws-kqs7aqbmqv project
+workspace ws-a1xdedajeb project
 base branch     main
 message others  everyone (collaborators may message, control and kill each other's sessions)
 questions       on (sessions ask with a default and keep working)
@@ -78,7 +80,7 @@ subsessions      8 busy at once per parent session (more queue)
 [exit 0]
 
 $ cloudfield workspace settings
-workspace ws-kqs7aqbmqv project
+workspace ws-a1xdedajeb project
 base branch     main
 message others  everyone (collaborators may message, control and kill each other's sessions)
 questions       on (sessions ask with a default and keep working)
@@ -87,19 +89,20 @@ subsessions      8 busy at once per parent session (more queue)
 [exit 0]
 
 $ cloudfield session 'Update the README badges' --agent mock
-session run-wdem91vk3e running
+session run-0mencg30w7 running
 [exit 0]
-$ cloudfield wait run-wdem91vk3e --timeout 3m
-session run-wdem91vk3e Waiting: turn ended without a report
-  cloudfield message run-wdem91vk3e "<reply>"
-cloudfield: session run-wdem91vk3e is parked and waits for a message
+
+$ cloudfield wait run-0mencg30w7 --timeout 3m
+session run-0mencg30w7 Waiting: turn ended without a report
+  cloudfield message run-0mencg30w7 "<reply>"
+cloudfield: session run-0mencg30w7 is parked and waits for a message
 [exit 4]
 
-$ cloudfield sessions run-wdem91vk3e
-run        run-wdem91vk3e
+$ cloudfield sessions run-0mencg30w7
+run        run-0mencg30w7
 status     Waiting
 reason     turn ended without a report
-workspace  project (ws-kqs7aqbmqv)
+workspace  project (ws-a1xdedajeb)
 branch     update-the-readme-badges
 state      needs-attention
 agent      mock
@@ -107,20 +110,21 @@ mode       enhanced
 [exit 0]
 
 $ cloudfield session main --agent mock
-session run-nhv3s67paz running
+session run-yjc3sh6nhd running
 [exit 0]
-$ cloudfield wait run-nhv3s67paz --timeout 3m
-session run-nhv3s67paz Waiting: turn ended without a report
-  cloudfield message run-nhv3s67paz "<reply>"
-cloudfield: session run-nhv3s67paz is parked and waits for a message
+
+$ cloudfield wait run-yjc3sh6nhd --timeout 3m
+session run-yjc3sh6nhd Waiting: turn ended without a report
+  cloudfield message run-yjc3sh6nhd "<reply>"
+cloudfield: session run-yjc3sh6nhd is parked and waits for a message
 [exit 4]
 
-$ cloudfield sessions run-nhv3s67paz
-run        run-nhv3s67paz
+$ cloudfield sessions run-yjc3sh6nhd
+run        run-yjc3sh6nhd
 status     Waiting
 reason     turn ended without a report
-workspace  project (ws-kqs7aqbmqv)
-branch     main-nhv3s67paz
+workspace  project (ws-a1xdedajeb)
+branch     main-yjc3sh6nhd
 state      needs-attention
 agent      mock
 mode       enhanced
@@ -156,12 +160,34 @@ $ cloudfield workspace settings --branch-prefix pppppppppppppppppppppppppppppppp
 cloudfield: rpc error -32602: invalid session branch prefix "pppppppppppppppppppppppppppppppp/": it is longer than 32 bytes
 [exit 1]
 
-bob$ cloudfield workspace settings --branch-prefix x/
+## refusals: shell-special characters
+$ cloudfield workspace settings --branch-prefix '$x/'
+cloudfield: rpc error -32602: invalid session branch prefix "$x/": it contains $, which is not allowed in a session branch prefix
+[exit 1]
+
+$ cloudfield workspace settings --branch-prefix 'a;b-'
+cloudfield: rpc error -32602: invalid session branch prefix "a;b-": it contains ;, which is not allowed in a session branch prefix
+[exit 1]
+
+$ cloudfield workspace settings --branch-prefix 'o'\''neil/'
+cloudfield: rpc error -32602: invalid session branch prefix "o'neil/": it contains ', which is not allowed in a session branch prefix
+[exit 1]
+
+$ cloudfield workspace settings --branch-prefix 'a`b/'
+cloudfield: rpc error -32602: invalid session branch prefix "a`b/": it contains `, which is not allowed in a session branch prefix
+[exit 1]
+
+$ cloudfield workspace settings --branch-prefix 'a(b)/'
+cloudfield: rpc error -32602: invalid session branch prefix "a(b)/": it contains (, which is not allowed in a session branch prefix
+[exit 1]
+
+## bob (collaborator) cannot change it
+bob$ cloudfield workspace settings --branch-prefix bob/
 cloudfield: rpc error -32001: workspace.settings: permission denied: workspace administration requires the workspace's owner or a super admin
 [exit 1]
 
 $ cloudfield workspace settings
-workspace ws-kqs7aqbmqv project
+workspace ws-a1xdedajeb project
 base branch     main
 message others  everyone (collaborators may message, control and kill each other's sessions)
 questions       on (sessions ask with a default and keep working)
@@ -171,18 +197,27 @@ subsessions      8 busy at once per parent session (more queue)
 
 ## the older session keeps its branch
 $ cloudfield sessions
-ID              STATUS   AGENT  MODE      MEMBER  ACCOUNT  PARENT  MAIL  OVERLAP  TITLE                        TASK
-run-d3es0vtth4  Waiting  mock   enhanced  admin   admin                           Add a health check endpoint  Add a health check endpoint
-run-n9ac9rpqb1  Waiting  mock   enhanced  admin   admin                           Fix the login redirect       Fix the login redirect
-run-wdem91vk3e  Waiting  mock   enhanced  admin   admin                           Update the README badges     Update the README badges
-run-nhv3s67paz  Waiting  mock   enhanced  admin   admin                           main                         main
+ID              STATUS   AGENT  MODE      MEMBER  ACCOUNT  PARENT  MAIL  OVERLAP  TITLE                         TASK
+run-qare5m828p  Waiting  mock   enhanced  admin   admin                           Fix the login redirect        Fix the login redirect
+run-gsswgh3km5  Waiting  mock   enhanced  admin   admin                           Bump the login version        Bump the login version
+run-5k2f5mgss3  Waiting  mock   enhanced  admin   admin                           Fix the cafe menu             Fix the cafe menu
+run-mdx0sws9af  Waiting  mock   enhanced  bob     bob                             Retry the login redirect      Retry the login redirect
+run-k422xf3g16  Waiting  mock   enhanced  admin   admin                           Update the README badges      Update the README badges
+run-a20jmy6p9v  Waiting  mock   enhanced  admin   admin                           Tidy the changelog            Tidy the changelog
+run-cdwwtt99ry  Waiting  mock   enhanced  admin   admin                           Fix the signup redirect 1280  Fix the signup redirect 1280
+run-zst6hgntrf  Waiting  mock   enhanced  admin   admin                           Fix the signup redirect 430   Fix the signup redirect 430
+run-mk3591xgmk  Waiting  mock   enhanced  admin   admin                           Fix the signup redirect 360   Fix the signup redirect 360
+run-xrf2z211tq  Waiting  mock   enhanced  admin   admin                           Add a health check endpoint   Add a health check endpoint
+run-pe4hafncjw  Waiting  mock   enhanced  admin   admin                           Fix the login redirect        Fix the login redirect
+run-0mencg30w7  Waiting  mock   enhanced  admin   admin                           Update the README badges      Update the README badges
+run-yjc3sh6nhd  Waiting  mock   enhanced  admin   admin                           main                          main
 [exit 0]
 
-$ cloudfield sessions run-d3es0vtth4
-run        run-d3es0vtth4
+$ cloudfield sessions run-xrf2z211tq
+run        run-xrf2z211tq
 status     Waiting
 reason     turn ended without a report
-workspace  project (ws-kqs7aqbmqv)
+workspace  project (ws-a1xdedajeb)
 branch     cloudfield/add-a-health-check-endpoint
 state      needs-attention
 agent      mock
@@ -191,7 +226,7 @@ mode       enhanced
 
 ## back to the default
 $ cloudfield workspace settings --branch-prefix cloudfield/
-workspace ws-kqs7aqbmqv project
+workspace ws-a1xdedajeb project
 base branch     main
 message others  everyone (collaborators may message, control and kill each other's sessions)
 questions       on (sessions ask with a default and keep working)
@@ -200,7 +235,7 @@ subsessions      8 busy at once per parent session (more queue)
 [exit 0]
 
 $ cloudfield workspace settings
-workspace ws-kqs7aqbmqv project
+workspace ws-a1xdedajeb project
 base branch     main
 message others  everyone (collaborators may message, control and kill each other's sessions)
 questions       on (sessions ask with a default and keep working)
