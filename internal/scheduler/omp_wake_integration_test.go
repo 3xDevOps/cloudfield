@@ -76,7 +76,7 @@ func TestOMPFirstPromptAfterSleep(t *testing.T) {
 		t.Fatal(err)
 	}
 	providers := `providers:
-  localprobe:
+  openai-codex:
     api: openai-codex-responses
     baseUrl: ` + model.URL + `
     apiKey: test-only
@@ -95,9 +95,9 @@ func TestOMPFirstPromptAfterSleep(t *testing.T) {
 	})
 	rt.serve = func(argv []string, in io.Reader, out io.Writer) {
 		cmd := exec.CommandContext(t.Context(), argv[0], argv[1:]...)
-		cmd.Args = append(cmd.Args, "--model=localprobe/mock-model", "--no-title", "--no-extensions", "--no-tools")
+		cmd.Args = append(cmd.Args, "--model=openai-codex/mock-model", "--no-title", "--no-extensions", "--no-tools")
 		cmd.Dir = home
-		cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "PI_CODEX_WEBSOCKET=1"}
+		cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "PI_CODEX_WEBSOCKET=1", "PI_CODEX_WEBSOCKET_MAX_IDLE_REUSE_MS=0"}
 		cmd.Stdout, cmd.Stderr = out, os.Stderr
 		stdin, err := cmd.StdinPipe()
 		if err != nil {

@@ -607,12 +607,10 @@ the agent database under `~/.omp/agent/`. `ANTHROPIC_API_KEY` or
 `OPENAI_API_KEY` in the server's environment is the API-key alternative, and
 `ANTHROPIC_BASE_URL` sends Anthropic requests to a gateway.
 
-In an Enhanced session in a VM with [idle sleep](failure-handling.md#sessions-in-vms)
-on, `omp` opens a fresh Codex WebSocket after the session sleeps. Otherwise
-its first message can wait on a connection the provider dropped. Cloudfield
-defaults `PI_CODEX_WEBSOCKET_PING_INTERVAL_MS` to `0` and
-`PI_CODEX_WEBSOCKET_MAX_IDLE_REUSE_MS` to half the idle delay, at most 30
-seconds. Values you set in the workspace take precedence.
+Before an Enhanced session in a VM [falls asleep](failure-handling.md#sessions-in-vms),
+Cloudfield asks `omp` to select its current `openai-codex` model again. This
+keeps the conversation and drops the old connection. Otherwise the first
+message after sleep can wait on a connection Codex has already closed.
 
 `omp` is a shipped name, and a shipped name always wins over a definition you
 stored with `cfd agent add omp`. To launch your own build, register it under

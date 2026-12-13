@@ -5,9 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
-	"strconv"
 	"strings"
-	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -25,7 +23,7 @@ type agentCommand struct {
 	managed                   runtime.ManagedExecRuntime
 }
 
-func (d *acpDriver) agentCommand(ctx context.Context, id domain.RunID, cid runtime.ID) (*agentCommand, error) {
+func (d *acpDriver) agentCommand(ctx context.Context, id domain.RunID) (*agentCommand, error) {
 	run, err := d.s.cfg.Store.GetRun(ctx, id)
 	if err != nil {
 		return nil, fmt.Errorf("load session: %w", err)
@@ -59,21 +57,7 @@ func (d *acpDriver) agentCommand(ctx context.Context, id domain.RunID, cid runti
 	if profile.ShellPrefixEnv != "" {
 		protect = []string{acpkeeper.CommandPrefixEnv + "=" + profile.ShellPrefixEnv}
 	}
-	command := profile.ACPCommand(adapter, cli, version)
-	if after := d.s.cfg.VMSleepAfter; after > 0 && run.Harness == "omp" && run.Mode != domain.LaunchHeadless && !d.s.AgentOverridden("omp") {
-		if _, vm := d.s.saver(cid); vm {
-			// omp counts a pong buffered across sleep as fresh traffic. Let its
-			// Codex socket age from the last response instead, and shorten its
-			// 30s reuse window when the VM sleeps sooner. Zero disables expiry.
-			idle := max(1, min(30*time.Second, after/2).Milliseconds())
-			const script = `export PI_CODEX_WEBSOCKET_PING_INTERVAL_MS="${PI_CODEX_WEBSOCKET_PING_INTERVAL_MS:-0}"
-export PI_CODEX_WEBSOCKET_MAX_IDLE_REUSE_MS="${PI_CODEX_WEBSOCKET_MAX_IDLE_REUSE_MS:-$1}"
-shift
-exec "$@"`
-			command = append([]string{"/bin/sh", "-c", script, "sh", strconv.FormatInt(idle, 10)}, command...)
-		}
-	}
-	return &agentCommand{run: run, profile: profile, adapter: adapter, command: command, protect: protect, managed: managed}, nil
+	return &agentCommand{run: run, profile: profile, adapter: adapter, command: profile.ACPCommand(adapter, cli, version), protect: protect, managed: managed}, nil
 }
 
 // keeperAhead is the keeper of a launch's agent, started beside the rest of
@@ -111,7 +95,7 @@ func (d *acpDriver) startKeeperAhead(ctx context.Context, entry *supervised, cid
 	go func() {
 		defer d.s.wg.Done()
 		defer close(k.done)
-		a, err := d.agentCommand(ctx, entry.runID, cid)
+		a, err := d.agentCommand(ctx, entry.runID)
 		if err == nil {
 			err = d.restoreHome(ctx, entry)
 		}
