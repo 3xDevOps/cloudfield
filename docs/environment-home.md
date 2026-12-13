@@ -14,7 +14,8 @@ login, which can be a [whole directory](security.md#account-sharing).
 It can also borrow the owner's installation read-only if you lack one.
 The [Assistant](assistant.md#first-use) has a separate home and sign-in.
 
-On v0.10.0 use `cloudfield` wherever this page says `cfd`.
+On v0.10.0 use `cloudfield` for `cfd`. The export and home lock commands
+require a developer nightly build for fast iteration.
 
 ## What persists
 
@@ -326,7 +327,7 @@ first, and there is no trash.
   renamed or moved: agent logins such as `~/.claude/.credentials.json`,
   `~/.ssh` except `*.pub`, `~/.config/gh/hosts.yml`, `~/.git-credentials`,
   `~/.netrc`, `*.pem` and `.env*`. You can delete or upload over one.
-  Only `cfd export --logins` carries named fields of some of them off
+  **Developer nightly.** Only `cfd export --logins` carries named fields of some of them off
   the server, encrypted ([privacy.md](privacy.md#sign-ins)).
 - Text files up to 64 MiB open in the editor. Binary and larger files are
   read-only. Save with **Save** or Ctrl/Cmd-S. There is no autosave. A failed
@@ -341,7 +342,7 @@ uncommitted checkout and needs permission to steer the session
 
 ## Who holds a lock on a home file
 
-Agents take `flock` and `fcntl` locks on files in the home, such as a SQLite
+**Developer nightly only.** Agents take `flock` and `fcntl` locks on files in the home, such as a SQLite
 database or a `*.lock` file. Every session that mounts your home shares them,
 so an agent can wait on a lock another session holds. `cfd home locks
 <path>` lists the locks on one regular file, the path relative to your home,

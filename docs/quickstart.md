@@ -489,11 +489,13 @@ failing check has **Send to agent**. Review and merge on GitHub as usual.
 any remaining changes you want reviewed. Copy out files you need that
 Git ignores and anything you want to keep from `/tmp`.
 
-After merging on GitHub, choose **More → Close session… → Merged** or run
+After merging on GitHub, choose **More → Close session… → Close as merged** or run
 `cloudfield close <session-id> --outcome merged`. If you decided against
-the change, choose **Abandoned** or use `--outcome abandoned`. Read any
+the change, choose **Close as abandoned** or use `--outcome abandoned`. Read any
 [close warnings](failure-handling.md#before-a-close) before confirming.
-Closing saves work to the session branch. It does not merge a pull request.
+Closing tries to save work to the session branch. It can finish even if
+a commit or push fails. Verify the commit on the branch before closing.
+Closing does not merge a pull request.
 
 On **v0.10.0** the branch and chat history outlast the sandbox. To continue
 before the deadline shown on the session, choose **Relaunch** or run
@@ -508,8 +510,10 @@ a new one on the same branch. If the server
 [kept the checkout](failure-handling.md#a-kept-checkout) because it held
 extra work such as a stash, Resume uses that checkout.
 
-`cloudfield pull <session-id>` fetches the session branch into the clone
-linked to the workspace. It does not merge it.
+Save any local-only commits on a separate branch first. In a linked
+clone, `cloudfield pull <session-id>` updates the local session branch.
+It can advance your checkout if you are on that branch. It leaves the
+workspace's base branch alone.
 
 ### From a script or agent
 
@@ -520,17 +524,43 @@ name. Review the instructions in `task.md` first.
 cloudfield session - --workspace myproject --agent codex < task.md
 ```
 
-Use the session ID it prints in `cloudfield wait <session-id> --timeout 30m`.
-Check the exit code before deciding what to do next.
+Use the ID it prints in `cloudfield wait <session-id> --timeout 30m`.
+Inspect the reason and who needs to act. Read `cloudfield logs <session-id>`
+and `cloudfield sessions <session-id>` before answering a request.
+Review the work before [publishing and closing](#8-review-and-publish-the-result).
 
-| Exit | Meaning |
-| --- | --- |
-| 0 | Finished. Review the changes before publishing or closing. |
-| 1 | The session or the command failed. Read the error. |
-| 3 | The session needs your input. Read the question before answering. |
-| 4 | The session is waiting for a message. |
-| 5 | A wait broke. Inspect the reported reason. |
-| 124 | The command timed out. Check the session again. |
+`cfd wait` exits 0 when the session finished, 1 when it failed, 3 when it needs
+attention (possibly from another member) by the [Needs you](failure-handling.md#needs-you) rule (a question, a
+permission request, a `needs-input` or `blocked` report, or a disconnected
+agent), 4 when it is parked with nothing pending, because its turn ended with
+an `answered` report or no report or it went silent, and a message continues it (`cfd message
+<session-id> "<reply>"`), 5 when its wait broke (a condition it waited on resolved
+and the wake never reached the agent, or its source went unread for an hour; see [Waits Cloudfield can
+check](failure-handling.md#waits-cloudfield-can-check)) or it is
+[stalled](failure-handling.md#stalled) by `owed-wake` (mail it was to be
+woken by sat unread for 10 minutes and no turn started) or `ready-not-queued`
+(a pull request it waits on can merge and nobody queued it; a
+`message-behind-turn` stall exits 3), and 124 on timeout.
+Before exiting it prints `session
+<session-id> <state>: <reason>`, with the state as `cfd sessions` labels it. It keeps waiting
+while the session waits on agents, CI or a process. When Cloudfield cannot vouch for that wait
+it says so once on stderr: `session <session-id> still waits, but <condition>: status
+unknown (last read 12m ago): <error>`. It also exits 1 on its
+own error, such as an unknown session id, with the error on stderr and nothing on
+stdout. `cfd sessions --needs-you` lists the sessions waiting on a member, then on stderr what each
+needs from you with the command that answers it, or that it waits on another member, and
+`cfd sessions <session-id>` prints that for one session on stdout. `cfd answer` allows a
+permission request once or denies it once, never always.
+`--json` on `cfd sessions <session-id>` and `cfd wait` prints the session as one JSON
+object.
+
+`cfd wait <session-id> <session-id> ...` waits on several sessions. It returns when the
+first of them would end a wait on it alone, prints that session and exits with its code; when
+more than one would, the first in the order given. A session already in such a state (finished,
+failed, needs you, parked or a broken wait) ends the wait at once every time, so leave it out to
+wait on the rest. It reads the sessions in the order given and stops at the one that ends the
+wait, so an unknown id after that one is not reported. On timeout it prints every session, and
+with `--json` nothing.
 
 ## Invite a teammate
 
@@ -543,15 +573,37 @@ the terminal steps are in [teams.md](teams.md#join-the-server).
 
 ## Prove the plumbing without an agent subscription
 
-Use a disposable server and repository for this test. The
-[`fake` agent](harnesses.md#the-fake-agent) runs a script you supply
-instead of calling a provider. Configure it on the test server to run
-`sh /workspace/agent.sh`. Commit a file named `agent.sh` containing
-`echo hello > result.txt` in the test repository and import it as `demo`.
+Use a disposable test server with a linked client. The `fake` agent
+runs a repository script in the session without a provider account.
+Do not stop a server that other people are using.
 
-On your computer, run `cloudfield session "write a result file" --workspace demo --agent fake`.
-Check for `result.txt` in the session's changes before closing. Keep
-the script and test configuration off your team's server.
+1. On the test server, stop the service with `sudo systemctl stop aether-server`.
+   Run the server in the foreground in the same terminal.
+
+   ```sh
+   sudo CLOUDFIELD_FAKE_AGENT="sh /workspace/agent.sh" cloudfield-server serve
+   ```
+
+2. On your computer, start in a directory outside a repository. Create a
+   new test repository and import it into a workspace named `demo`.
+
+   ```sh
+   (
+     set -e
+     mkdir demo
+     cd demo
+     git init -b main
+     echo 'echo hello > result.txt' > agent.sh
+     git add agent.sh
+     git commit -m seed
+     cloudfield workspace import "$PWD" --name demo
+   )
+   ```
+
+3. Run `cloudfield session "write a result file" --workspace demo --agent fake`.
+   Check for `result.txt` in the session's changes before closing.
+4. Stop the foreground test server with Ctrl-C. Run
+   `sudo systemctl start aether-server` to restore normal operation.
 
 ## Troubleshooting
 

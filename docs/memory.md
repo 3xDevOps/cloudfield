@@ -76,8 +76,10 @@ agent only when it searches for it.
 Members can pin notes. Agents cannot. Copy the note ID from
 `cloudfield memory ls` and choose where its title should appear.
 
-- Every new session in the workspace - `cloudfield memory pin <id>`.
-- Only your new sessions - `cloudfield memory pin --me <id>`.
+- Check the current scope with `cloudfield memory show <id>`.
+- Keep that scope with `cloudfield memory pin <id>`. A workspace note
+  reaches new sessions across the workspace. A personal pin stays personal.
+- Pin the title for your own new sessions with `cloudfield memory pin --me <id>`.
 
 A pin costs its title plus 64 bytes. Workspace pins share 1024 bytes, and each
 member's own pins share 512. A pin over budget is refused:

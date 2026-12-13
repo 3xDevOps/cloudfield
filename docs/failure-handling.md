@@ -2752,7 +2752,9 @@ has a separate lifetime.
 
 ### Relaunching a closed session
 
-On **v0.10.0**, **Close** saves work to the session branch. The session
+On **v0.10.0**, **Close** tries to commit and publish to the session
+branch. Check for the expected commit first. A closed session alone
+does not confirm that the commit or push succeeded. A retained session
 shows a deadline for **Relaunch**. Select it where the message box was,
 or run `cloudfield reopen <session-id>` on your computer. The same session
 opens with its checkout. Closing it again sets a new deadline.
@@ -2765,9 +2767,17 @@ opens with its checkout. Closing it again sets a new deadline.
 
 The server can close an idle session after 7 days. An administrator can
 change the retention period with `--run-container-ttl`. **Free sandbox…**
-or low disk space can end it early. If the session says `retained container
-expired` or `retained container reclaimed for disk space`, start a new
-session on its branch. **Delete session** removes the history too.
+or low disk space can end it early. Check **Details → Last reason** for
+“Its sandbox was removed when it expired”, “Its sandbox was removed early
+because disk space was low” or “Its sandbox is no longer available”.
+In `cloudfield sessions <session-id>` these appear as `retained container expired`,
+`retained container reclaimed for disk space` or `retained container unavailable`.
+
+You can still
+retrieve commits in a linked clone. Save local-only commits on another
+branch first. Run `cloudfield pull <session-id>` to update the local
+session branch, then continue there. A new session starts from the
+workspace base. **Delete session** removes the history too.
 [Full v0.10.0 retention rules](https://github.com/3xDevOps/cloudfield/blob/v0.10.0/docs/failure-handling.md#what-stays-after-a-session-ends).
 
 ### Developer nightly
