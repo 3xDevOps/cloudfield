@@ -535,6 +535,7 @@ commit or pull request co-author.
 
 Do not report a security problem in a public issue or pull request, and
 never put live credentials in a report.
+Email <hugo@cloudfield.ai> and <team@cloudfield.ai>.
 
 ## Releases
 
