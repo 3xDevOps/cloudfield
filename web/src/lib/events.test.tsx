@@ -1,7 +1,7 @@
 import { cleanup, render, screen, within } from '@testing-library/react'
 import { describeEvent } from '@/components/event-words'
 import { FeedEntry } from '@/components/feed-entry'
-import { typeLabel } from '@/lib/events'
+import { isReread, typeLabel } from '@/lib/events'
 import type { Event } from '@/lib/types'
 import { EventRow } from '@/routes/activity/event-row'
 import { useStore } from '@/store'
@@ -53,8 +53,18 @@ describe('event words', () => {
     expect(words('run.sleep', { asleep_since: '2026-08-14T10:00:00Z', sandbox: { state: 'releasing', step: 'Saving work' } })).toBe('Freeing the sandbox: saving work')
     expect(words('run.sleep', { conversation_error: 'the agent exited with code 0', sandbox: { state: 'none' } })).toBe('Sandbox removed')
     expect(words('run.sleep', { sandbox: { state: 'none', error: 'setup script exited with code 1' } })).toBe('Sandbox did not start: setup script exited with code 1')
+    expect(words('run.sleep', { sandbox: { state: 'none', error: 'the sandbox reached 33.0 GiB, past its disk limit of 32.0 GiB', released_for: 'disk' } }))
+      .toBe('Sandbox removed at its disk limit: the sandbox reached 33.0 GiB, past its disk limit of 32.0 GiB')
     expect(words('run.sleep', { sandbox: { state: 'starting', step: 'Running setup' } })).toBe('Starting sandbox: running setup')
     expect(words('run.sleep', { sandbox: { state: 'awake' } })).toBe('Awake')
+  })
+
+  it('does not read a new measure of the sandbox as waking or falling asleep', () => {
+    const measured = { reread: true, asleep_since: '2026-08-14T10:00:00Z', sandbox: { state: 'asleep', disk: { bytes: 27.6 * 2 ** 30, limit_bytes: 32 * 2 ** 30 } } }
+    expect(isReread(event('run.sleep', measured))).toBe(true)
+    expect(isReread(event('run.sleep', { ...measured, reread: undefined }))).toBe(false)
+    expect(words('run.sleep', measured)).toBe('Sandbox measured: 27.6 GB of its 32.0 GB limit')
+    expect(words('run.sleep', { reread: true, sandbox: { state: 'awake', disk: { bytes: 2 ** 30 } } })).toBe('Sandbox measured: 1.0 GB')
   })
 
   it('does not claim an answer when the set of open questions is empty', () => {

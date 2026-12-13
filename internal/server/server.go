@@ -203,6 +203,9 @@ type Config struct {
 	RunCPULimit    float64
 	RunMemoryBytes int64
 	RunPidsLimit   int64
+	// RunDiskBytes bounds what one session's sandbox takes of the disk;
+	// zero selects 32 GiB and negative sets no bound.
+	RunDiskBytes int64
 
 	// ContainerRuntime is the OCI runtime of run and member environment
 	// containers: DefaultContainerRuntime picks sysbox-runc when Docker has
@@ -242,6 +245,7 @@ type Server struct {
 	gitView   *gitengine.View
 	pty       *ptyhost.Host
 	sched     *scheduler.Scheduler
+	disk      *storageGauge
 	signing   *signing.Service
 	assistant *assistant.Service
 	control   *control.Service
@@ -517,6 +521,12 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if cfg.WaitConditions != nil {
 		waitConditions = cfg.WaitConditions
 	}
+	var sessionDisks func(context.Context) (map[domain.RunID]runtime.DiskParts, time.Time, error)
+	if _, ok := s.rt.(containerSizer); ok {
+		sessionDisks = func(ctx context.Context) (map[domain.RunID]runtime.DiskParts, time.Time, error) {
+			return s.disk.sessionDisks(ctx)
+		}
+	}
 	if s.sched, err = scheduler.New(scheduler.Config{
 		Store:          s.db.WithSpares(),
 		Runtime:        s.rt,
@@ -559,6 +569,8 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		RunCPULimit:          cfg.RunCPULimit,
 		RunMemoryBytes:       cfg.RunMemoryBytes,
 		RunPidsLimit:         cfg.RunPidsLimit,
+		RunDiskBytes:         cfg.RunDiskBytes,
+		SessionDisks:         sessionDisks,
 		ServerBinary:         cfg.ServerBinary,
 		AssistantDir:         filepath.Join(cfg.DataDir, "assistant"),
 		AssistantIssuer:      cfg.AssistantIssuer,
@@ -568,6 +580,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	}); err != nil {
 		return nil, err
 	}
+	s.disk = newStorageGauge(Deps{DataDir: cfg.DataDir, Spares: s.db.WithSpares(), Runs: s.sched, Runtime: s.rt})
 	authMu := &ctxlock.Mutex{}
 	if s.evidence, err = evidence.New(evidence.Config{
 		Store:           s.db,
@@ -640,6 +653,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		},
 	})
 	sshCfg.Services.Assistant = s.assistant
+	sshCfg.Services.Disk = s.disk
 	sshCfg.Services.Preferences = preferences
 	sshCfg.EdgeReviewer = cfg.EdgeReviewer
 	sshCfg.ConfigPath = cfg.ConfigPath

@@ -122,7 +122,8 @@ func disconnectedReason(reason string) bool {
 // does not, since the member who cancelled it knows.
 func humanReason(reason string) bool {
 	return strings.HasPrefix(reason, needsInputReasonPrefix) || strings.HasPrefix(reason, blockedReasonPrefix) ||
-		strings.HasPrefix(reason, usageLimitReason) || reason == acpInterruptedReason || strings.HasPrefix(reason, acpStoppedReason)
+		strings.HasPrefix(reason, usageLimitReason) || reason == acpInterruptedReason || strings.HasPrefix(reason, acpStoppedReason) ||
+		strings.HasPrefix(reason, domain.DiskLimitReasonPrefix)
 }
 
 // failedReason reports a turn the agent could not finish, or its reported

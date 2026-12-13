@@ -39,6 +39,7 @@ const (
 	Guest_FreezeSession_FullMethodName = "/aether.guest.v1.Guest/FreezeSession"
 	Guest_Sync_FullMethodName          = "/aether.guest.v1.Guest/Sync"
 	Guest_CacheUse_FullMethodName      = "/aether.guest.v1.Guest/CacheUse"
+	Guest_TrimCache_FullMethodName     = "/aether.guest.v1.Guest/TrimCache"
 	Guest_Browser_FullMethodName       = "/aether.guest.v1.Guest/Browser"
 	Guest_Connect_FullMethodName       = "/aether.guest.v1.Guest/Connect"
 )
@@ -79,6 +80,10 @@ type GuestClient interface {
 	// CacheUse counts what the cache volume has free. A session that leaves
 	// both counts as it found them added nothing to its caches.
 	CacheUse(ctx context.Context, in *CacheUseRequest, opts ...grpc.CallOption) (*CacheUseReply, error)
+	// TrimCache deletes the least recently used Go build cache entries of the
+	// cache volume, as the helper's own trim does down to half the volume,
+	// until the volume holds keep_bytes or no entry older than 2 hours is left.
+	TrimCache(ctx context.Context, in *TrimCacheRequest, opts ...grpc.CallOption) (*TrimCacheReply, error)
 	// Browser starts, pauses, resumes or stops the development browser's
 	// companion, which runs from the disk with serial "browser" in a root,
 	// cgroup and IPC namespace of its own.
@@ -261,6 +266,16 @@ func (c *guestClient) CacheUse(ctx context.Context, in *CacheUseRequest, opts ..
 	return out, nil
 }
 
+func (c *guestClient) TrimCache(ctx context.Context, in *TrimCacheRequest, opts ...grpc.CallOption) (*TrimCacheReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(TrimCacheReply)
+	err := c.cc.Invoke(ctx, Guest_TrimCache_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *guestClient) Browser(ctx context.Context, in *BrowserRequest, opts ...grpc.CallOption) (*BrowserReply, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(BrowserReply)
@@ -317,6 +332,10 @@ type GuestServer interface {
 	// CacheUse counts what the cache volume has free. A session that leaves
 	// both counts as it found them added nothing to its caches.
 	CacheUse(context.Context, *CacheUseRequest) (*CacheUseReply, error)
+	// TrimCache deletes the least recently used Go build cache entries of the
+	// cache volume, as the helper's own trim does down to half the volume,
+	// until the volume holds keep_bytes or no entry older than 2 hours is left.
+	TrimCache(context.Context, *TrimCacheRequest) (*TrimCacheReply, error)
 	// Browser starts, pauses, resumes or stops the development browser's
 	// companion, which runs from the disk with serial "browser" in a root,
 	// cgroup and IPC namespace of its own.
@@ -386,6 +405,9 @@ func (UnimplementedGuestServer) Sync(context.Context, *SyncRequest) (*SyncReply,
 }
 func (UnimplementedGuestServer) CacheUse(context.Context, *CacheUseRequest) (*CacheUseReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method CacheUse not implemented")
+}
+func (UnimplementedGuestServer) TrimCache(context.Context, *TrimCacheRequest) (*TrimCacheReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method TrimCache not implemented")
 }
 func (UnimplementedGuestServer) Browser(context.Context, *BrowserRequest) (*BrowserReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method Browser not implemented")
@@ -702,6 +724,24 @@ func _Guest_CacheUse_Handler(srv interface{}, ctx context.Context, dec func(inte
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Guest_TrimCache_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(TrimCacheRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestServer).TrimCache(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Guest_TrimCache_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestServer).TrimCache(ctx, req.(*TrimCacheRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Guest_Browser_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(BrowserRequest)
 	if err := dec(in); err != nil {
@@ -808,6 +848,10 @@ var Guest_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CacheUse",
 			Handler:    _Guest_CacheUse_Handler,
+		},
+		{
+			MethodName: "TrimCache",
+			Handler:    _Guest_TrimCache_Handler,
 		},
 		{
 			MethodName: "Browser",

@@ -507,6 +507,13 @@ type sidecar struct {
 	// Withdrawn is the text of the request the last release withdrew, until
 	// a new sandbox's line says it.
 	Withdrawn string `json:"withdrawn,omitempty"`
+	// DiskNoticed, DiskAllowance, DiskAtSleep and ReleasedFor are what the
+	// disk guard decided about the sandbox. A file without them is from a
+	// server that had no disk limit.
+	DiskNoticed   bool   `json:"disk_noticed,omitempty"`
+	DiskAllowance int64  `json:"disk_allowance,omitempty"`
+	DiskAtSleep   bool   `json:"disk_at_sleep,omitempty"`
+	ReleasedFor   string `json:"released_for,omitempty"`
 }
 
 // sidecar snapshots the entry's durable state. Caller must hold s.mu.
@@ -628,6 +635,10 @@ func (e *supervised) sidecar() sidecar {
 		EndedBefore:         e.endedBefore,
 		Ending:              e.end,
 		Withdrawn:           e.withdrawn,
+		DiskNoticed:         e.diskNoticed,
+		DiskAllowance:       e.diskAllowance,
+		DiskAtSleep:         e.diskAtSleep,
+		ReleasedFor:         e.releasedFor,
 	}
 }
 

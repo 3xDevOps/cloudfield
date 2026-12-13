@@ -1,11 +1,11 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import type * as apiModule from '@/lib/api'
 import { api, ApiError, codeMethodNotFound } from '@/lib/api'
-import { container, contextFreshMs, contextPollMs, DoneNotes, Held, heldPollMs, RunContext } from '@/routes/run/details'
+import { container, contextFreshMs, contextPollMs, DoneNotes, Held, heldPollMs, RunContext, SandboxSize } from '@/routes/run/details'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
 import { alice, bob, roomMessage, run } from '@/test/fixtures'
-import type { KnowledgeDelivery, KnowledgeDeliveryResult, RoomMessage, RunSandbox } from '@/lib/types'
+import type { KnowledgeDelivery, KnowledgeDeliveryResult, RoomMessage, RunDisk, RunSandbox } from '@/lib/types'
 
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof apiModule>()
@@ -43,6 +43,7 @@ describe('the Sandbox row', () => {
     expect(open({ state: 'starting', step: 'Checking out the branch' })).toBe('Starting')
     expect(open({ state: 'none', error: 'setup script exited with code 1' })).toBe('Did not start')
     expect(open({ state: 'none' })).toBe('None')
+    expect(open({ state: 'none', error: 'the sandbox reached 33.0 GiB, past its disk limit of 32.0 GiB', released_for: 'disk' })).toBe('Removed at its disk limit')
     expect(open({ state: 'awake' })).toBe('Running')
     expect(container(toRecord(run({ status: 'abandoned', sandbox: { state: 'none' } })))).toBe('Removed')
   })
@@ -52,6 +53,37 @@ describe('the Sandbox row', () => {
     expect(container(toRecord(run({ status: 'completed', sandbox: { state: 'ending', step: 'Removing the sandbox' } })))).toBe('Closing')
     expect(container(toRecord(run({ status: 'needs-attention', asleep_since: '2026-08-14T10:00:00Z', sandbox: { state: 'releasing', step: 'Saving work' } })))).toBe('Freeing')
     expect(container(toRecord(run({ status: 'abandoned', reason: 'closed; retained container', asleep_saved: true })))).toBe('Removed')
+  })
+})
+
+describe('the Sandbox size row', () => {
+  const gib = 1024 ** 3
+  const measured = { measured_at: new Date(Date.now() - 60_000).toISOString(), parts: { root: 2 * gib, data: 9 * gib, cache: 4 * gib, memory: gib, checkouts: gib / 2 } }
+  const row = (disk: RunDisk) => render(<dl><SandboxSize disk={disk} /></dl>).container.querySelector('dd')!
+  const size = (disk: RunDisk) => row(disk).textContent
+  const lines = (disk: RunDisk) => [...row(disk).children].map((line) => line.textContent)
+
+  it('gives the size against its limit to a tenth, then each part on its own line largest first, then when it was measured', () => {
+    expect(lines({ ...measured, bytes: 16 * gib, limit_bytes: 32 * gib }))
+      .toEqual(['16.0 GB of its 32.0 GB limit', 'data disk with /tmp 9.0 GB', 'build cache 4.0 GB', 'root disk 2.0 GB', 'saved memory 1.0 GB', 'checkouts 0.5 GB', 'measured 1 minute ago'])
+    expect([...row({ ...measured, bytes: 16 * gib }).querySelectorAll('.whitespace-nowrap')].map((size) => size.textContent)).toEqual(['9.0 GB', '4.0 GB', '2.0 GB', '1.0 GB', '0.5 GB'])
+    expect(size({ ...measured, bytes: 16 * gib })).not.toContain('limit')
+  })
+
+  it('draws the size in the needs-you colour with a warning icon from 80 percent of the limit', () => {
+    const headline = (bytes: number) => row({ ...measured, bytes, limit_bytes: 32 * gib }).firstElementChild!
+    expect(headline(25.6 * gib).className).toContain('text-state-needs-you')
+    expect(headline(25.6 * gib).querySelector('svg')).not.toBeNull()
+    expect(headline(25.5 * gib).className).not.toContain('text-state-needs-you')
+    expect(headline(25.5 * gib).querySelector('svg')).toBeNull()
+  })
+
+  it('says a sandbox over its limit goes at its next sleep, or with an allowance only if it grows', () => {
+    expect(size({ ...measured, bytes: 33 * gib, limit_bytes: 32 * gib }))
+      .toContain('Over its limit: Cloudfield saves its work and removes the sandbox when the session next sleeps, or once it grows.')
+    expect(lines({ ...measured, bytes: 34.6 * gib, limit_bytes: 32 * gib, allowance_bytes: 34.6 * gib }))
+      .toContain('Started 2.6 GB over its limit. Cloudfield removes it only if it grows.')
+    expect(size({ ...measured, bytes: 30 * gib, limit_bytes: 32 * gib })).not.toContain('Over')
   })
 })
 

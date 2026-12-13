@@ -25,7 +25,7 @@ import (
 func init() {
 	register(command{
 		name:  "sessions",
-		short: "list open sessions and the newest finished ones, each with its SANDBOX: awake, asleep, none, starting, ending or releasing (--needs-you: sessions that need a member; --archived: only archived; --all: every finished one), or show one: cloudfield sessions <session-id>",
+		short: "list open sessions and the newest finished ones, each with its SANDBOX: awake, asleep, none, starting, ending or releasing, and its size once measured (--needs-you: sessions that need a member; --archived: only archived; --all: every finished one), or show one: cloudfield sessions <session-id>",
 		usage: "cloudfield sessions [--needs-you|--archived] [--all] [--json]\n" +
 			"cloudfield sessions <session-id> [--json]",
 		example: "cloudfield sessions --json\n" +
@@ -288,7 +288,11 @@ func printRunView(w io.Writer, v runView, controller string) error {
 	}
 	switch s := v.Sandbox; {
 	case ending(s):
-		_, _ = fmt.Fprintf(tw, "sandbox\t%s: %s\n", s.State, s.Step)
+		state := s.State
+		if s.ReleasedFor == protocol.ReleasedForDisk {
+			state += " at its disk limit"
+		}
+		_, _ = fmt.Fprintf(tw, "sandbox\t%s: %s\n", state, s.Step)
 		if s.Error != "" {
 			failed := "end failed"
 			if s.State == protocol.SandboxReleasing {
@@ -318,8 +322,15 @@ func printRunView(w io.Writer, v runView, controller string) error {
 		}
 		_, _ = fmt.Fprintf(tw, "sandbox\t%s\n", line)
 	}
-	if s := v.Sandbox; s != nil && s.Error != "" && !ending(s) {
+	switch s := v.Sandbox; {
+	case s == nil:
+	case s.ReleasedFor == protocol.ReleasedForDisk && !ending(s):
+		_, _ = fmt.Fprintf(tw, "removed\tat its disk limit: %s\n", printable(s.Error))
+	case s.Error != "" && !ending(s):
 		_, _ = fmt.Fprintf(tw, "start failed\t%s\n", printable(s.Error))
+	}
+	if s := v.Sandbox; s != nil && s.Disk != nil {
+		_, _ = fmt.Fprintf(tw, "disk\t%s\n", diskWords(s))
 	}
 	if v.WakeError != "" {
 		_, _ = fmt.Fprintf(tw, "wake failed\t%s\n", printable(v.WakeError))
@@ -385,10 +396,44 @@ func ending(s *protocol.RunSandbox) bool {
 	return s != nil && (s.State == protocol.SandboxEnding || s.State == protocol.SandboxReleasing)
 }
 
-// sandboxCell is r's sandbox state. An older server sends no sandbox,
-// only whether the session sleeps.
+// diskWords is a measured sandbox's size against its limit, and its parts.
+func diskWords(s *protocol.RunSandbox) string {
+	d := s.Disk
+	line := protocol.DiskSize(d.Bytes)
+	switch {
+	case d.LimitBytes == 0:
+		line += ", no limit"
+	case d.AllowanceBytes > 0:
+		line += fmt.Sprintf(" of a %s limit; it started over it, so it is removed only if it grows past %s", protocol.DiskSize(d.LimitBytes), protocol.DiskSize(d.AllowanceBytes))
+	case d.Bytes >= d.LimitBytes && !ending(s):
+		line += fmt.Sprintf(" of a %s limit; over it, so it is removed when it next sleeps or grows", protocol.DiskSize(d.LimitBytes))
+	default:
+		line += fmt.Sprintf(" of a %s limit", protocol.DiskSize(d.LimitBytes))
+	}
+	var parts []string
+	for _, p := range []struct {
+		name string
+		n    int64
+	}{
+		{"root disk", d.Parts.Root}, {"data disk with /tmp", d.Parts.Data}, {"build cache", d.Parts.Cache}, {"agent state", d.Parts.State},
+		{"checkouts", d.Parts.Checkouts}, {"saved memory", d.Parts.Memory}, {"checkout base", d.Parts.Base},
+	} {
+		if p.n > 0 {
+			parts = append(parts, p.name+" "+protocol.DiskSize(p.n))
+		}
+	}
+	if len(parts) > 0 {
+		line += " (" + strings.Join(parts, ", ") + ")"
+	}
+	return line + " at " + d.MeasuredAt
+}
+
+// sandboxCell is r's sandbox state, with its size once measured. An older
+// server sends no sandbox, only whether the session sleeps.
 func sandboxCell(r protocol.Run) string {
 	switch {
+	case r.Sandbox != nil && r.Sandbox.Disk != nil:
+		return r.Sandbox.State + " " + protocol.DiskSize(r.Sandbox.Disk.Bytes)
 	case r.Sandbox != nil:
 		return r.Sandbox.State
 	case r.AsleepSince != nil:

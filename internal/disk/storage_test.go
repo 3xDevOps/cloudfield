@@ -2,11 +2,14 @@ package disk
 
 import (
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestPersistentBytesAndGlobalHardlinks(t *testing.T) {
@@ -226,5 +229,115 @@ func TestEitherDatabaseNameCountsAsTheDatabase(t *testing.T) {
 		if kind, _ := componentOwner(name); kind != "database" {
 			t.Errorf("%s counts as %s, want database", name, kind)
 		}
+	}
+}
+
+// endlessStorage serves dir as a directory of empty files without end and
+// counts the entries it hands out; asked for all of them, it fails.
+type endlessStorage struct {
+	fs.FS
+	dir    string
+	served *int
+}
+
+func (f endlessStorage) Open(name string) (fs.File, error) {
+	file, err := f.FS.Open(name)
+	if err != nil || name != f.dir {
+		return file, err
+	}
+	return endlessDir{File: file, served: f.served}, nil
+}
+
+type endlessDir struct {
+	fs.File
+	served *int
+}
+
+func (d endlessDir) ReadDir(n int) ([]fs.DirEntry, error) {
+	if n <= 0 {
+		return nil, errors.New("asked for every entry of a directory that has no end")
+	}
+	list := make([]fs.DirEntry, n)
+	for i := range list {
+		list[i] = emptyFile{}
+	}
+	*d.served += n
+	return list, nil
+}
+
+type emptyFile struct{}
+
+func (emptyFile) Name() string               { return "f" }
+func (emptyFile) IsDir() bool                { return false }
+func (emptyFile) Type() fs.FileMode          { return 0 }
+func (emptyFile) Info() (fs.FileInfo, error) { return emptyFile{}, nil }
+func (emptyFile) Size() int64                { return 0 }
+func (emptyFile) Mode() fs.FileMode          { return 0 }
+func (emptyFile) ModTime() time.Time         { return time.Time{} }
+func (emptyFile) Sys() any                   { return nil }
+
+// A session's /tmp nested deeper than SessionDepth, or a checkout with
+// more than SessionEntries entries, stops the walk in that session's
+// trees and marks them, while another session and a home as deep are
+// measured whole.
+func TestASessionsTreePastTheCapsIsMarkedAndTheWalkMovesOn(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name string, size int) {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, make([]byte, size), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	chain := strings.Repeat("d/", SessionDepth+2)
+	write("scratch/run-deep/top.bin", 10)
+	write("scratch/run-deep/"+chain+"bottom.bin", 1000)
+	write("homes/member/"+chain+"bottom.bin", 1000)
+	write("checkouts/run-wide/main.go", 20)
+	if err := os.MkdirAll(filepath.Join(dir, "checkouts/run-wide/many"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write("scratch/run-honest/a.bin", 100)
+	write("checkouts/run-honest/main.go", 200)
+	write("checkouts/run-honest-r1/lib.go", 30)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+
+	var served int
+	u := componentTree(endlessStorage{FS: root.FS(), dir: "checkouts/run-wide/many", served: &served}, newSeen(root))
+	if served > SessionEntries+1 {
+		t.Fatalf("the walk read %d entries of one session's directory, want at most %d", served, SessionEntries+1)
+	}
+	type got struct {
+		bytes     uint64
+		uncounted bool
+	}
+	want := map[[2]string]got{
+		{"scratch", "run-deep"}:       {10, true},
+		{"checkout", "run-wide"}:      {20, true},
+		{"scratch", "run-honest"}:     {100, false},
+		{"checkout", "run-honest"}:    {200, false},
+		{"checkout", "run-honest-r1"}: {30, false},
+		{"home", "member"}:            {1000, false},
+	}
+	for _, e := range u.Entries {
+		if w, ok := want[[2]string{e.Kind, e.Key}]; ok {
+			if (got{e.Bytes, e.Uncounted}) != w {
+				t.Errorf("%s %s = %d bytes, uncounted %v; want %d, %v", e.Kind, e.Key, e.Bytes, e.Uncounted, w.bytes, w.uncounted)
+			}
+			delete(want, [2]string{e.Kind, e.Key})
+		}
+	}
+	if len(want) != 0 {
+		t.Errorf("entries missing: %v", want)
+	}
+	if !slices.Contains(u.Warnings, "scratch: partial measurement: "+errTooDeep.Error()) || !slices.Contains(u.Warnings, "checkout: partial measurement: "+errTooMany.Error()) {
+		t.Errorf("warnings = %q; want each cap named", u.Warnings)
 	}
 }

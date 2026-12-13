@@ -109,7 +109,9 @@ func (r *watchedRuntime) Wait(ctx context.Context, id runtime.ID) (runtime.ExitS
 // growingDisks fails the test when the disk guard stops a VM.
 type growingDisks struct{ t *testing.T }
 
-func (growingDisks) DiskUse(context.Context) (map[runtime.ID]int64, error) { return nil, nil }
+func (growingDisks) DiskUse(context.Context) (map[runtime.ID]runtime.DiskParts, error) {
+	return nil, nil
+}
 
 func (d growingDisks) HoldDisks(_ context.Context, id runtime.ID) error {
 	d.t.Errorf("the disk guard stopped VM %q", id)

@@ -551,8 +551,8 @@ func TestALaunchCancelsAStartingSpareAndDoesNotWaitForItsRemoval(t *testing.T) {
 	})
 }
 
-func (r *spareRuntime) DiskUse(context.Context) (map[runtime.ID]int64, error) {
-	return map[runtime.ID]int64{}, nil
+func (r *spareRuntime) DiskUse(context.Context) (map[runtime.ID]runtime.DiskParts, error) {
+	return map[runtime.ID]runtime.DiskParts{}, nil
 }
 
 func (r *spareRuntime) HoldDisks(_ context.Context, id runtime.ID) error {

@@ -878,3 +878,27 @@ func TestALastingStallSavesOneVMAndWakesItOnlyOnceTheStallEases(t *testing.T) {
 		t.Fatal("the guard did not wake the VM once the stall eased")
 	}
 }
+
+// The memory guard skips an idle VM whose saved memory would take its
+// sandbox past the disk limit, and neither saves nor stops it: it saves the
+// next one instead.
+func TestAMemoryGuardSaveThatWouldPassTheLimitIsSkipped(t *testing.T) {
+	t.Parallel()
+	sizes := &diskSizes{sizes: map[domain.RunID]runtime.DiskParts{}}
+	e, mr := newMemoryEnvWith(t, func(mr *memoryRuntime) runtime.Runtime { return mr }, func(cfg *Config) {
+		cfg.RunDiskBytes, cfg.SessionDisks = 10*gib, sizes.read
+	})
+	large := e.launchVM(t, mr, "say pong", 1<<30)
+	small := e.launchVM(t, mr, "say pong", 1<<30)
+	sizes.set(e.runOf(t, large), 9*gib+gib/2)
+	sizes.set(e.runOf(t, small), gib)
+	e.sched.guardVMDisks(t.Context())
+	mr.setAvailable(3 << 30)
+
+	e.guard(t)
+	e.guard(t)
+	if mr.isSaved(large) || containerState(e.container(t, e.runOf(t, large))) != "running" || !mr.isSaved(small) {
+		t.Fatalf("the large VM saved %v and %s, the small one saved %v; want only the small one saved",
+			mr.isSaved(large), containerState(e.container(t, e.runOf(t, large))), mr.isSaved(small))
+	}
+}

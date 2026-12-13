@@ -57,12 +57,14 @@ const (
 	// default: the git service keeps its store there, so it still snapshots
 	// and commits once the session's user has filled /tmp.
 	dataRootPercent = 5
-	// dataDiskBytes is the most a session takes of the host through /tmp,
-	// nested Docker and an Isolated home; its swap file is added to it.
-	// Like stateDiskBytes it is sparse and costs only what the guest writes.
-	dataDiskBytes  = 32 << 30
-	stateDiskBytes = 1 << 30
-	minMemoryMiB   = 256
+	// sessionDataDiskBytes is the most a session takes of the host through
+	// /tmp, nested Docker and an Isolated home, and dataDiskBytes what any
+	// other VM takes; the swap file is added to either. Like stateDiskBytes
+	// they are sparse and cost only what the guest writes.
+	sessionDataDiskBytes = 16 << 30
+	dataDiskBytes        = 32 << 30
+	stateDiskBytes       = 1 << 30
+	minMemoryMiB         = 256
 	// unitStopTimeout outlasts the unit's TimeoutStopSec, after which systemd
 	// kills what is left.
 	unitStopTimeout = 30 * time.Second
@@ -315,7 +317,11 @@ func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts
 	if err != nil {
 		return "", fmt.Errorf("vm runtime: root disk: %w", err)
 	}
-	data, err := e.cfg.Images.NewDataDisk(ctx, e.path(key, dataDisk), dataDiskBytes+swapBytes(memMiB, opts.NoSwap), dataRootPercent)
+	size := int64(dataDiskBytes)
+	if isSession(spec) {
+		size = sessionDataDiskBytes
+	}
+	data, err := e.cfg.Images.NewDataDisk(ctx, e.path(key, dataDisk), size+swapBytes(memMiB, opts.NoSwap), dataRootPercent)
 	if err != nil {
 		return "", fmt.Errorf("vm runtime: data disk: %w", err)
 	}

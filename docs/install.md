@@ -953,7 +953,8 @@ after the key and value of `config set`.
 | `min-free-disk` | `0` (5% of the filesystem, 5 to 20 GiB) | Free-space reserve the server's own writes leave free and below which a VM session's home takes no new space. With `session-runtime vm`, new sessions are refused that far plus the save band above it, and the writes the server can skip need 4 GiB more ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)). Negative turns every one of these checks off. |
 | `run-sleep-after` | `30m`; `5m` for session VMs | How long an idle Enhanced Claude Code session keeps its container running before Cloudfield stops it until its next use, and how long an idle session VM runs before it falls asleep ([Idle sleep](failure-handling.md#idle-sleep)). A value you set applies to both. `0` keeps every session awake. |
 | `vm-unload-after` | `1h` | How long a sleeping session VM stays paused in memory, where it wakes in milliseconds, before Cloudfield saves it to disk; sooner when the host is short of memory ([Sessions in VMs](failure-handling.md#sessions-in-vms)). `0` saves it as it falls asleep. |
-| `run-release-after` | `48h` | How long an open session goes unused before Cloudfield commits its work to its branch and removes its sandbox, with the files git ignores and its processes. The session stays open, and its next message, mail or **Resume** starts a new sandbox ([Idle release](failure-handling.md#idle-release)). `0` releases nothing on the clock; low disk still releases sleeping sandboxes. |
+| `run-release-after` | `48h` | How long an open session goes unused before Cloudfield commits its work to its branch and removes its sandbox, with the files git ignores and its processes. The session stays open, and its next message, mail or **Resume** starts a new sandbox ([Idle release](failure-handling.md#idle-release)). `0` releases nothing on the clock; low disk still releases sleeping sandboxes, and `run-disk` any sandbox. |
+| `run-disk` | `0` (32 GiB) | The disk one session's sandbox is held to, in bytes, saved memory included; Docker run inside a container session is not counted. At it Cloudfield commits the work to the branch and removes the sandbox; the session stays open, and only a person's **Resume** starts a new one, or a Background session ends ([Disk limit per session](failure-handling.md#disk-limit-per-session)). Negative sets no limit; sizes are still measured and shown. |
 | `browser-image` | `ghcr.io/3xdevops/cloudfield-browser:<release>` when the release's `aether-release.json` lists it, else `ghcr.io/3xdevops/aether-browser:<release>` ([the standard image](environments.md#the-standard-image) says how the server decides) | The image a session's **Browser** tab starts from. Set it and updates stop moving it. `CLOUDFIELD_BROWSER_IMAGE` in the env file sets it when neither `server.conf` nor the command line does; `AETHER_BROWSER_IMAGE` still works. |
 | `conflict-coordination` | on | Let overlapping sessions message each other ([coordination.md](coordination.md)). |
 | `git-view` | on | Run every git over a session checkout, its history or their scratch folders in a view of that checkout alone ([security.md](security.md#the-agent-container)). The server does not start when git cannot start in a view; the error names the step or file. A server that does not run as root, or runs in a container whose profile forbids mounts, needs it off; then staging git is no longer limited to the checkout's own objects, every start logs `staging git is not confined` and `cfd-server status` says so. The server writes the key only when you run `config set git-view` or name it to `install`. A build older than this option refuses to start while the file holds it (`serversetup: unknown option "git-view"`); before installing one by hand, remove the line: `sudo sed -i '/^git-view = /d' "$(cfd-server config path)"`. |
@@ -2006,6 +2007,39 @@ starts a new one ([Idle release](failure-handling.md#idle-release)).
 - **No way back.** An older release does not open the migrated database
   (`--allow-downgrade` never crosses a schema), and a sandbox this release
   removed is gone.
+
+### Upgrading to a disk limit per session
+
+From this release each session's sandbox is held to `run-disk` (32 GiB)
+of the server's disk, saved memory included; Docker run inside a container
+session is not counted. At the limit its work is committed to its branch
+and the sandbox removed; the session stays open until a person resumes it,
+and a Background session ends
+([Disk limit per session](failure-handling.md#disk-limit-per-session)).
+
+- **The first start.** Nothing is migrated or deleted. Every open
+  session's sandbox is measured from the first check, 5 seconds after the
+  server starts on VMs and once the server's disk readings land, within
+  about 10 minutes, on containers.
+- **Over 80%.** One timeline note and one mail to the agent per sandbox,
+  and in a VM a trim of its Go build cache to 8 GiB.
+- **Over the limit.** No sandbox is removed at its first measure. Each
+  gets a note that it goes when its session next sleeps, and goes then,
+  or as soon as it grows 64 MiB, or by the 48-hour clock. Before that
+  happens, `cfd sessions` and **Insights › System › Storage** show which
+  sandboxes are over; delete what they no longer need, or raise the
+  limit, such as to 64 GiB with `sudo cfd-server config set run-disk
+  68719476736` and `sudo systemctl restart cloudfield-server`.
+- **Saved memory.** A sleeping VM whose save would pass the limit is
+  stopped at its save instead, and its processes end; its next wake starts
+  from its disks.
+- **Smaller data disks.** New session VMs get a 16 GiB data disk plus
+  the swap file, so `/tmp` fills at about 15 GiB. A VM made before keeps
+  its 32 GiB disk until its session gets a new sandbox. Environment
+  terminal, assistant and agent updater VMs keep 32 GiB.
+- **Files git ignores**, such as `.env`, `node_modules` or build output,
+  go with each removal, as do installed packages, `/tmp`, the build cache
+  and running processes.
 
 ### Verified releases
 

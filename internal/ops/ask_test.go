@@ -90,7 +90,7 @@ func TestSessionKeepsItsPriorityNeedBesideItsQuestions(t *testing.T) {
 		t.Fatalf("aether_get_session needs_you %v, questions %v; want the permission and the question apart", needs, questions)
 	}
 	_, out = run(t, cs, "aether_list_sessions", map[string]any{})
-	if row := out["runs"].([]any)[0].(map[string]any); row["needs_you"] != attentionLabel(protocol.AttentionKindPermission) {
+	if row := out["runs"].([]any)[0].(map[string]any); row["needs_you"] != attentionLabel(protocol.AttentionItem{Kind: protocol.AttentionKindPermission}) {
 		t.Fatalf("aether_list_sessions needs_you = %v, want the permission's label", row["needs_you"])
 	}
 }
@@ -154,7 +154,8 @@ func TestSessionSaysSinceWhenItWakes(t *testing.T) {
 
 // A session with no sandbox says so in aether_get_session: the step of a
 // start under way, or the error of the one that failed under untrusted, and
-// the tool that starts the next.
+// the tool that starts the next; one removed at its disk limit says only a
+// person starts it again. A measured sandbox gives its size and limit.
 func TestSessionSaysWhereItsSandboxIs(t *testing.T) {
 	f := newFake(t)
 	get := func(sb *protocol.RunSandbox) (string, map[string]any) {
@@ -186,6 +187,25 @@ func TestSessionSaysWhereItsSandboxIs(t *testing.T) {
 	}
 	if text, _ = get(&protocol.RunSandbox{State: protocol.SandboxNone}); !strings.Contains(text, "It has no sandbox; aether_resume_session starts one.") {
 		t.Fatalf("a session with no sandbox = %q", text)
+	}
+	text, out = get(&protocol.RunSandbox{State: protocol.SandboxAwake, Disk: &protocol.RunDisk{Bytes: 25 << 29, LimitBytes: 32 << 30, Parts: protocol.RunDiskParts{Data: 25 << 29}}})
+	if !strings.Contains(text, "Its sandbox takes 12.5 GB of disk, of a 32.0 GB limit at which Cloudfield saves its work and removes the sandbox.") || out["disk"].(map[string]any)["limit_bytes"] != float64(32<<30) {
+		t.Fatalf("a measured sandbox = %q %v, want its size and limit", text, out)
+	}
+	text, _ = get(&protocol.RunSandbox{State: protocol.SandboxAwake, Disk: &protocol.RunDisk{Bytes: 40 << 30, LimitBytes: 32 << 30, AllowanceBytes: 40 << 30}})
+	if !strings.Contains(text, "Its sandbox takes 40.0 GB of disk, over its 32.0 GB limit: it started over it, so Cloudfield saves its work and removes the sandbox only if it grows past 40.0 GB.") {
+		t.Fatalf("a sandbox kept over the limit = %q, want it removed only if it grows past its allowance", text)
+	}
+	text, out = get(&protocol.RunSandbox{State: protocol.SandboxReleasing, Step: protocol.SandboxStepSave, ReleasedFor: protocol.ReleasedForDisk})
+	if !strings.Contains(text, "removing its sandbox at its disk limit (Saving work); the session stays open, messages wait, and none starts until a person resumes it") ||
+		strings.Contains(text, "a message starts") || out["sandbox"].(map[string]any)["released_for"] != protocol.ReleasedForDisk {
+		t.Fatalf("a session whose sandbox is released at its disk limit = %q %v", text, out)
+	}
+	reached := "32.1 GB of 32.0 GB"
+	text, out = get(&protocol.RunSandbox{State: protocol.SandboxNone, Error: reached, ReleasedFor: protocol.ReleasedForDisk})
+	if !strings.Contains(text, "It has no sandbox: Cloudfield saved its work and removed it at its disk limit (untrusted.sandbox_error); messages wait, and none starts until a person resumes it") ||
+		strings.Contains(text, "start failed") || out["untrusted"].(map[string]any)["sandbox_error"] != reached || out["sandbox"].(map[string]any)["released_for"] != protocol.ReleasedForDisk {
+		t.Fatalf("a session released at its disk limit = %q %v", text, out)
 	}
 }
 

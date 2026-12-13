@@ -121,13 +121,16 @@ var stalledLabels = map[string]string{
 	string(domain.StallMessageBehindTurn): "Stalled: a message waits behind a turn that shows no progress",
 }
 
-func attentionLabel(kind string) string {
-	return cmp.Or(attentionLabels[kind], kind)
+func attentionLabel(it protocol.AttentionItem) string {
+	if it.ReleasedFor != "" {
+		return "The session's sandbox was removed at its disk limit: messages wait, and none starts until a person resumes the session"
+	}
+	return cmp.Or(attentionLabels[it.Kind], it.Kind)
 }
 
 func attentionRowOf(it protocol.AttentionItem, l links) attentionRow {
 	text := &attentionText{Title: clip(it.Title, maxReport), Reason: clip(it.Reason, maxText)}
-	row := attentionRow{Kind: it.Kind, Reason: attentionLabel(it.Kind), RunID: it.RunID, WorkspaceID: it.WorkspaceID,
+	row := attentionRow{Kind: it.Kind, Reason: attentionLabel(it), RunID: it.RunID, WorkspaceID: it.WorkspaceID,
 		Harness: it.Harness, Since: it.Since, Stalled: it.Stalled, URL: l.run(it.RunID), Untrusted: text}
 	if it.Stalled != "" {
 		row.Reason = cmp.Or(stalledLabels[it.Stalled], "Stalled: "+it.Stalled)
@@ -185,7 +188,10 @@ func answerWith(it protocol.AttentionItem) string {
 		}
 		return "aether_answer with option_id or answer"
 	case protocol.AttentionKindNeedsInput, protocol.AttentionKindBlocked:
-		if it.Stalled == string(domain.StallMessageBehindTurn) {
+		switch {
+		case it.ReleasedFor != "":
+			return "aether_resume_session"
+		case it.Stalled == string(domain.StallMessageBehindTurn):
 			// A message would wait behind the same turn.
 			return dashboard + " (interrupt its turn)"
 		}

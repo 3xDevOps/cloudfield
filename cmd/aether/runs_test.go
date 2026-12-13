@@ -582,3 +582,44 @@ func TestRunViewShowsTheSandbox(t *testing.T) {
 		}
 	}
 }
+
+// A measured sandbox shows its size in SANDBOX, and its view gives the
+// size against the limit, the parts and what happens over it; one removed
+// at its disk limit says so in place of a start failure.
+func TestASessionShowsItsSandboxSize(t *testing.T) {
+	at, released := "2026-12-08T09:30:00Z", "2026-12-08T09:00:00Z"
+	measured := func(bytes, limit, allowance int64) *protocol.RunSandbox {
+		return &protocol.RunSandbox{State: protocol.SandboxAwake, Disk: &protocol.RunDisk{Bytes: bytes, LimitBytes: limit, AllowanceBytes: allowance,
+			Parts: protocol.RunDiskParts{Data: bytes - 1<<30, Checkouts: 1 << 30}, MeasuredAt: at}}
+	}
+	r := protocol.Run{ID: "r1", Status: "running", Harness: "claude", MemberID: "m1", AccountMemberID: "m1", Title: "T", Task: "t", Sandbox: measured(25<<29, 32<<30, 0)}
+	var buf bytes.Buffer
+	if err := renderRuns(&buf, io.Discard, []protocol.Run{r}, func(id string) string { return id }, nil, nil, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), "r1  Running  awake 12.5 GB  claude") {
+		t.Errorf("sessions =\n%s\nwant r1's sandbox with its size", buf.String())
+	}
+	for _, tc := range []struct {
+		sandbox *protocol.RunSandbox
+		want    string
+	}{
+		{measured(25<<29, 32<<30, 0), "\ndisk       12.5 GB of a 32.0 GB limit (data disk with /tmp 11.5 GB, checkouts 1.0 GB) at " + at + "\n"},
+		{measured(25<<29, 0, 0), "\ndisk       12.5 GB, no limit (data disk with /tmp 11.5 GB, checkouts 1.0 GB) at " + at + "\n"},
+		{measured(40<<30, 32<<30, 40<<30), "\ndisk       40.0 GB of a 32.0 GB limit; it started over it, so it is removed only if it grows past 40.0 GB ("},
+		{measured(33<<30, 32<<30, 0), "\ndisk       33.0 GB of a 32.0 GB limit; over it, so it is removed when it next sleeps or grows ("},
+		{&protocol.RunSandbox{State: protocol.SandboxAwake, Disk: &protocol.RunDisk{Bytes: 1 << 30, MeasuredAt: at}}, "\ndisk       1.0 GB, no limit at " + at + "\n"},
+		{&protocol.RunSandbox{State: protocol.SandboxNone, ReleasedAt: &released, ReleasedFor: protocol.ReleasedForDisk, Error: "32.1 GB of 32.0 GB"},
+			named("\nsandbox    none since " + released + "; cloudfield resume r1 starts a new one\nremoved    at its disk limit: 32.1 GB of 32.0 GB\n")},
+		{&protocol.RunSandbox{State: protocol.SandboxReleasing, Step: protocol.SandboxStepSave, ReleasedFor: protocol.ReleasedForDisk}, "\nsandbox    releasing at its disk limit: Saving work\n"},
+	} {
+		buf.Reset()
+		r.Sandbox = tc.sandbox
+		if err := printRunView(&buf, viewOf(r, "demo", nil, nil), ""); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(buf.String(), tc.want) || strings.Contains(buf.String(), "start failed") {
+			t.Errorf("sessions r1 with sandbox %+v =\n%s\nwant %q and no start failure", tc.sandbox, buf.String(), tc.want)
+		}
+	}
+}

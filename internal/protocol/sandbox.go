@@ -1,5 +1,7 @@
 package protocol
 
+import "fmt"
+
 // FeatureSandbox marks a server that reports each session's sandbox on
 // run.get, run.list and the run.sleep event, reopens any ended session with
 // run.resume, takes RunResumeParams there and on run.relaunch, keeps a
@@ -70,14 +72,56 @@ const (
 // again from RetryAt (RFC 3339). ReleasedAt is when the sandbox went, while
 // State is none. EndedBefore is the status the session had before
 // run.resume reopened it, kept until a start succeeds: run.close then
-// writes that status back instead of a new end.
+// writes that status back instead of a new end. Disk is the sandbox's size
+// at the server's last measure, absent while it has none. ReleasedFor, while
+// State is releasing or none, names a removal only a person's Resume
+// answers: ReleasedForDisk, at its disk limit. Once State is none, Error
+// holds the size the sandbox reached and the limit, or that it held too
+// many files to measure.
 type RunSandbox struct {
-	State       string  `json:"state"`
-	Step        string  `json:"step,omitempty"`
-	Error       string  `json:"error,omitempty"`
-	RetryAt     string  `json:"retry_at,omitempty"`
-	ReleasedAt  *string `json:"released_at,omitempty"`
-	EndedBefore string  `json:"ended_before,omitempty"`
+	State       string   `json:"state"`
+	Step        string   `json:"step,omitempty"`
+	Error       string   `json:"error,omitempty"`
+	RetryAt     string   `json:"retry_at,omitempty"`
+	ReleasedAt  *string  `json:"released_at,omitempty"`
+	EndedBefore string   `json:"ended_before,omitempty"`
+	Disk        *RunDisk `json:"disk,omitempty"`
+	ReleasedFor string   `json:"released_for,omitempty"`
+}
+
+const ReleasedForDisk = "disk"
+
+// DiskSize is n bytes as Cloudfield words a sandbox's size, its disk limit
+// and their parts: in units of 2^30 bytes, as the dashboard counts them,
+// with one decimal.
+func DiskSize(n int64) string { return fmt.Sprintf("%.1f GB", float64(n)/(1<<30)) }
+
+// RunDisk is what a sandbox takes of the server's disk, in bytes, as of
+// MeasuredAt (RFC 3339). LimitBytes is the most it may take before its work
+// is saved and it is removed, absent on a server with no limit.
+// AllowanceBytes is set for a sandbox that was over the limit when it
+// started, such as one that reattached a large kept checkout: it is removed
+// only if it grows past that size.
+type RunDisk struct {
+	Bytes          int64        `json:"bytes"`
+	LimitBytes     int64        `json:"limit_bytes,omitempty"`
+	AllowanceBytes int64        `json:"allowance_bytes,omitempty"`
+	Parts          RunDiskParts `json:"parts"`
+	MeasuredAt     string       `json:"measured_at"`
+}
+
+// RunDiskParts splits Bytes. Root, Data, Cache, State and Checkouts are a
+// VM's disks of those names; in a container Root is its writable layer,
+// Data its /tmp and Checkouts its checkout directories. Memory is a sleeping
+// VM's saved memory, and Base the checkout base no other sandbox uses.
+type RunDiskParts struct {
+	Root      int64 `json:"root,omitempty"`
+	Data      int64 `json:"data,omitempty"`
+	Cache     int64 `json:"cache,omitempty"`
+	State     int64 `json:"state,omitempty"`
+	Checkouts int64 `json:"checkouts,omitempty"`
+	Memory    int64 `json:"memory,omitempty"`
+	Base      int64 `json:"base,omitempty"`
 }
 
 // LiveSessionLimit is the Data of a refusal at the live session limit: the

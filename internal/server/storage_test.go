@@ -1,10 +1,13 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -322,6 +325,156 @@ func TestServerDiskAttributesContainerSizes(t *testing.T) {
 	}
 }
 
+func TestTheGaugeReadsEachSessionsLayerCheckoutsAndTmp(t *testing.T) {
+	s, root, admin, workspace := newWorkspaceDeletionServer(t)
+	var runs [2]domain.RunID
+	for i := range runs {
+		run := &domain.Run{WorkspaceID: workspace.ID, MemberID: admin.ID, Harness: "fake", Mode: domain.LaunchACP, Status: domain.RunRunning}
+		if err := s.db.CreateRun(t.Context(), run); err != nil {
+			t.Fatal(err)
+		}
+		runs[i] = run.ID
+	}
+	for name, size := range map[string]int{
+		filepath.Join("checkouts", string(runs[0]), "main.go"):                          100,
+		filepath.Join("checkouts", string(domain.RepoKey(runs[0], 1)), "lib.go"):        20,
+		filepath.Join("checkouts", string(runs[0])+".diffsnap", "index"):                7,
+		filepath.Join("scratch", string(runs[0]), "build.out"):                          300,
+		filepath.Join("scratch", "terminal-"+string(admin.ID), "notes"):                 5,
+		filepath.Join("transcripts", string(runs[0])+".cast"):                           9,
+		filepath.Join("home-caches", string(admin.ID), "runs", "go-build", "cache.bin"): 11,
+	} {
+		p := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, make([]byte, size), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A /tmp nested past the walk's cap is not counted, and says so.
+	deep := filepath.Join(root, "scratch", string(runs[1]), strings.Repeat("d/", disk.SessionDepth+2))
+	if err := os.MkdirAll(deep, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(deep, "bottom"), make([]byte, 1000), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Larger entries than the session's own, past the list's cut.
+	for i := range storageEntryLimit {
+		if err := os.WriteFile(filepath.Join(root, "transcripts", fmt.Sprintf("old-%d.cast", i)), make([]byte, 1000), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rt := sizedRuntime{sizes: map[string]uint64{
+		string(runs[0]): 4000, string(runs[1]): 50, "terminal:" + string(admin.ID): 2,
+	}}
+	before := time.Now().UTC()
+	gauge := newStorageGauge(Deps{Store: s.db, Spares: s.db.WithSpares(), Runtime: rt, DataDir: root})
+	var got map[domain.RunID]runtime.DiskParts
+	var at time.Time
+	for deadline := time.Now().Add(10 * time.Second); got == nil; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the session disks were never read")
+		}
+		var err error
+		if got, at, err = gauge.sessionDisks(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := map[domain.RunID]runtime.DiskParts{
+		runs[0]: {Root: 4000, Data: 300, Checkouts: 120},
+		runs[1]: {Root: 50, Uncounted: true},
+	}
+	if !maps.Equal(got, want) {
+		t.Fatalf("session disks = %+v, want %+v", got, want)
+	}
+	if at.Before(before) || at.After(time.Now()) {
+		t.Fatalf("read at %v, want between the gauge's start %v and now", at, before)
+	}
+
+	// A failed daemon reading leaves the walk's parts to judge on, and is
+	// logged once.
+	var logged bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	gauge.containers.measure(sizedRuntime{err: errors.New("docker container sizes unavailable")})
+	want = map[domain.RunID]runtime.DiskParts{
+		runs[0]: {Data: 300, Checkouts: 120},
+		runs[1]: {Uncounted: true},
+	}
+	for range 2 {
+		var err error
+		if got, at, err = gauge.sessionDisks(t.Context()); !maps.Equal(got, want) || err != nil || at.Before(before) {
+			t.Fatalf("a failed daemon reading gave %+v at %v, %v; want %+v from the walk", got, at, err, want)
+		}
+	}
+	if n := strings.Count(logged.String(), "docker container sizes unavailable"); n != 1 {
+		t.Fatalf("the daemon's failure was logged %d times, want once:\n%s", n, logged.String())
+	}
+}
+
+// heldStorage holds the walk of the whole data directory in its Docker
+// storage reading until the test ends.
+type heldStorage struct {
+	sizedRuntime
+	held chan struct{}
+}
+
+func (r heldStorage) StorageUsage(context.Context, string) disk.DockerUsage {
+	<-r.held
+	return disk.DockerUsage{}
+}
+
+// The disk limit reads its own walk of the session trees, so a walk of the
+// whole data directory that never ends does not hold it back.
+func TestSessionDisksAreReadWhileTheWholeWalkIsHeld(t *testing.T) {
+	s, root, admin, workspace := newWorkspaceDeletionServer(t)
+	run := &domain.Run{WorkspaceID: workspace.ID, MemberID: admin.ID, Harness: "fake", Mode: domain.LaunchACP, Status: domain.RunRunning}
+	if err := s.db.CreateRun(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	for name, size := range map[string]int{
+		filepath.Join("scratch", string(run.ID), "build.out"):       300,
+		filepath.Join("checkouts", string(run.ID), "main.go"):       100,
+		filepath.Join("homes", string(admin.ID), ".cache", "blob"):  9,
+		filepath.Join("home-caches", string(admin.ID), "runs", "c"): 11,
+	} {
+		p := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, make([]byte, size), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	held := make(chan struct{})
+	t.Cleanup(func() { close(held) })
+	rt := heldStorage{sizedRuntime{sizes: map[string]uint64{string(run.ID): 4000}}, held}
+	before := time.Now().UTC()
+	gauge := newStorageGauge(Deps{Store: s.db, Spares: s.db.WithSpares(), Runtime: rt, DataDir: root})
+	var got map[domain.RunID]runtime.DiskParts
+	var at time.Time
+	for deadline := time.Now().Add(10 * time.Second); got == nil; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the session disks were never read while the whole walk was held")
+		}
+		var err error
+		if got, at, err = gauge.sessionDisks(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want := (runtime.DiskParts{Root: 4000, Data: 300, Checkouts: 100}); len(got) != 1 || got[run.ID] != want || at.Before(before) || at.After(time.Now()) {
+		t.Fatalf("session disks = %+v at %v, want %v for %s read after %v", got, at, want, run.ID, before)
+	}
+	short, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+	defer cancel()
+	if _, err := gauge.walks.Usage(short); !errors.Is(err, disk.ErrMeasuring) {
+		t.Fatalf("the whole walk answered %v; want it still held", err)
+	}
+}
+
 func TestContainerSizesKeepLastMeasurementThroughFailure(t *testing.T) {
 	// A recent start keeps read from launching its own measurement.
 	c := containerSizes{started: time.Now()}
@@ -341,5 +494,87 @@ func TestContainerSizesKeepLastMeasurementThroughFailure(t *testing.T) {
 	recovered, _, failure := c.read(sizedRuntime{})
 	if recovered["run-1"] != 2 || failure != "" {
 		t.Fatalf("recovered measurement = %v (%q)", recovered, failure)
+	}
+}
+
+type measuredSandboxes map[domain.RunID]protocol.RunSandbox
+
+func (m measuredSandboxes) Sandbox(run domain.RunID) protocol.RunSandbox {
+	if sandbox, ok := m[run]; ok {
+		return sandbox
+	}
+	return protocol.RunSandbox{State: protocol.SandboxNone}
+}
+
+// server.disk lists what each session holds, largest first: an open
+// session's sandbox at its last measure with its limit, and the checkout
+// kept for one with no sandbox; a member sees only their own.
+func TestServerDiskListsEachSessionLargestFirst(t *testing.T) {
+	s, root, admin, workspace := newWorkspaceDeletionServer(t)
+	other := &domain.Member{DisplayName: "Ada", TailnetLogin: "ada@example.test", Role: domain.RoleCollaborator}
+	if err := s.db.CreateMember(t.Context(), other); err != nil {
+		t.Fatal(err)
+	}
+	session := func(member domain.MemberID, status domain.RunStatus, spare bool, checkout int) domain.RunID {
+		t.Helper()
+		run := &domain.Run{WorkspaceID: workspace.ID, MemberID: member, Harness: "fake", Mode: domain.LaunchACP, Status: status, Spare: spare}
+		if err := s.db.CreateRun(t.Context(), run); err != nil {
+			t.Fatal(err)
+		}
+		if checkout > 0 {
+			p := filepath.Join(root, "checkouts", string(run.ID), "main.go")
+			if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, make([]byte, checkout), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return run.ID
+	}
+	measured := func(state string, bytes int64) protocol.RunSandbox {
+		return protocol.RunSandbox{State: state, Disk: &protocol.RunDisk{Bytes: bytes, LimitBytes: 32 << 30}}
+	}
+	large := session(admin.ID, domain.RunRunning, false, 0)
+	small := session(other.ID, domain.RunNeedsAttention, false, 0)
+	spare := session(admin.ID, domain.RunRunning, true, 0)
+	awake := session(admin.ID, domain.RunRunning, false, 4096)
+	kept := session(admin.ID, domain.RunCompleted, false, 64<<10)
+	session(admin.ID, domain.RunCompleted, false, 0)
+	s.disk.sandboxes = measuredSandboxes{
+		large: measured(protocol.SandboxAwake, 20<<30),
+		small: measured(protocol.SandboxAsleep, 1<<30),
+		spare: measured(protocol.SandboxAwake, 9<<30),
+		awake: {State: protocol.SandboxAwake},
+	}
+	readDisk := func(member domain.MemberID) protocol.ServerDiskResult {
+		t.Helper()
+		raw, err := s.ssh.Local(member).Call(t.Context(), protocol.MethodServerDisk, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result protocol.ServerDiskResult
+		if err := json.Unmarshal(raw, &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	result := readDisk(admin.ID)
+	var keptBytes int64
+	for _, e := range result.Entries {
+		if e.Kind == "checkout" && e.OwnerID == string(kept) {
+			keptBytes = int64(e.Bytes)
+		}
+	}
+	want := []protocol.ServerDiskSession{
+		{RunID: string(large), Bytes: 20 << 30, LimitBytes: 32 << 30},
+		{RunID: string(small), Bytes: 1 << 30, LimitBytes: 32 << 30},
+		{RunID: string(kept), Bytes: keptBytes, Kept: true},
+	}
+	if keptBytes < 64<<10 || !slices.Equal(result.Sessions, want) {
+		t.Fatalf("sessions = %+v, want %+v", result.Sessions, want)
+	}
+	if got := readDisk(other.ID).Sessions; !slices.Equal(got, want[1:2]) {
+		t.Fatalf("a member's sessions = %+v, want only their own %+v", got, want[1:2])
 	}
 }

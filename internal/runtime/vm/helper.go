@@ -28,6 +28,7 @@ type helper interface {
 	Sync(ctx context.Context, frameBytes int) (guest.FreeFrames, error)
 	Flush(context.Context) error
 	CacheUse(context.Context) (guest.CacheUse, error)
+	TrimCache(ctx context.Context, keepBytes uint64) error
 	StartBrowser(context.Context, guest.BrowserSpec) error
 	PauseBrowser(ctx context.Context, paused bool) error
 	StopBrowser(context.Context) error

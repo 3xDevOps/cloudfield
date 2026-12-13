@@ -302,7 +302,9 @@ func init() { registerPayload[RunEffortPayload](TypeRunEffort) }
 // session's agent did not restore it, or a Standard session's terminal runs
 // a shell and not the agent. ConversationResumable says run.resume can
 // start a Standard session's agent on the conversation the run records.
-// Sandbox is the run's sandbox, as on the run's wire form.
+// Sandbox is the run's sandbox, as on the run's wire form. Reread marks an
+// event whose only news is a newer measure of the sandbox's disk; history
+// leaves it out unless asked for by type.
 // Agent is set for a Standard session only, so the event reads the same
 // after the session changes mode: AgentStopped with a ConversationError,
 // and AgentRunning on the event that clears it because the agent runs again.
@@ -317,6 +319,7 @@ type RunSleepPayload struct {
 	ConversationResumable bool                 `json:"conversation_resumable,omitempty"`
 	Agent                 string               `json:"agent,omitempty"`
 	Sandbox               *protocol.RunSandbox `json:"sandbox,omitempty"`
+	Reread                bool                 `json:"reread,omitempty"`
 }
 
 const (

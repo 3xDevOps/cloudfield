@@ -40,6 +40,10 @@ service Guest {
   // CacheUse counts what the cache volume has free. A session that leaves
   // both counts as it found them added nothing to its caches.
   rpc CacheUse(CacheUseRequest) returns (CacheUseReply);
+  // TrimCache deletes the least recently used Go build cache entries of the
+  // cache volume, as the helper's own trim does down to half the volume,
+  // until the volume holds keep_bytes or no entry older than 2 hours is left.
+  rpc TrimCache(TrimCacheRequest) returns (TrimCacheReply);
   // Browser starts, pauses, resumes or stops the development browser's
   // companion, which runs from the disk with serial "browser" in a root,
   // cgroup and IPC namespace of its own.
@@ -258,6 +262,12 @@ message CacheUseReply {
   uint64 free_blocks = 1;
   uint64 free_inodes = 2;
 }
+
+message TrimCacheRequest {
+  uint64 keep_bytes = 1;
+}
+
+message TrimCacheReply {}
 
 message BrowserRequest {
   enum Action {

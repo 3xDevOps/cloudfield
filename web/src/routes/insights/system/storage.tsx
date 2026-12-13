@@ -1,10 +1,12 @@
 import type { ReactNode } from 'react'
+import { TriangleAlert } from '@/components/icons'
 import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { ProgressBar } from '@/components/ui/progress-bar'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { SectionLabel } from '@/components/ui/section-label'
-import { formatBytes } from '@/lib/format'
-import type { DiskUsage } from '@/lib/types'
+import { formatBytes, nearDiskLimit } from '@/lib/format'
+import { cn } from '@/lib/utils'
+import type { DiskSession, DiskUsage } from '@/lib/types'
 import { Section } from '@/routes/insights/sections'
 import { useNames } from '@/routes/insights/system/names'
 import { useStore } from '@/store'
@@ -129,6 +131,33 @@ function ContainerLayers({ disk }: { disk: DiskUsage }) {
   )
 }
 
+function Sessions({ sessions }: { sessions: DiskSession[] }) {
+  const names = useNames()
+  const navigate = useStore((s) => s.navigate)
+  return (
+    <Block title="Sessions by size">
+      <p className="text-ui-sm text-muted">Each session&apos;s sandbox at the last measure, and the checkout kept for a session with no sandbox. A sandbox that reaches its limit has its work saved and is removed.</p>
+      <InsetList aria-label="Sessions by size">
+        {sessions.map((session) => {
+          const near = nearDiskLimit(session.bytes, session.limit_bytes)
+          return (
+            <InsetListItem key={session.run_id} className="justify-between text-ui-sm text-muted" onOpen={() => navigate('run', { runId: session.run_id })}>
+              <span className="min-w-0 break-words font-medium text-text">{names.owner('run', session.run_id) ?? session.run_id}</span>
+              <span className={cn('flex shrink-0 items-center gap-1.5 tabular-nums', near && 'text-state-needs-you')}>
+                {near && <TriangleAlert aria-hidden className="size-3.5 shrink-0" />}
+                <span>
+                  {formatBytes(session.bytes, true)}
+                  {session.kept ? ' checkout · sandbox removed' : session.limit_bytes ? ` of ${formatBytes(session.limit_bytes, true)}` : ''}
+                </span>
+              </span>
+            </InsetListItem>
+          )
+        })}
+      </InsetList>
+    </Block>
+  )
+}
+
 function Owners({ disk }: { disk: DiskUsage }) {
   const names = useNames()
   const navigate = useStore((s) => s.navigate)
@@ -207,6 +236,7 @@ export function StorageSection() {
             </div>
           )}
         </Block>
+        {disk.sessions && <Sessions sessions={disk.sessions} />}
         <Block title="Docker storage">
           <Docker docker={disk.docker} />
         </Block>

@@ -140,6 +140,11 @@ func (s *Server) serverDisk(ctx context.Context, member domain.MemberID, _ json.
 			result.Containers = append(result.Containers, protocol.ServerDiskContainer{OwnerKind: c.OwnerKind, OwnerID: c.OwnerID, Bytes: c.Bytes})
 		}
 	}
+	for _, r := range usage.Sessions {
+		if admin || r.MemberID == string(member) {
+			result.Sessions = append(result.Sessions, protocol.ServerDiskSession{RunID: r.RunID, Bytes: r.Bytes, LimitBytes: r.LimitBytes, Kept: r.Kept})
+		}
+	}
 	if admin {
 		result.Truncated = usage.Truncated || len(usage.Entries) > 50
 		for _, entry := range usage.Entries[:min(len(usage.Entries), 50)] {

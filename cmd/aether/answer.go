@@ -173,12 +173,15 @@ func needLines(it protocol.AttentionItem, r protocol.Run) []string {
 			add("%s", line)
 		}
 	case protocol.AttentionKindNeedsInput, protocol.AttentionKindBlocked:
-		if it.Stalled == string(domain.StallMessageBehindTurn) {
+		switch {
+		case it.ReleasedFor != "":
+			add(named("cloudfield resume %s    # starts a new sandbox; a message does not"), run)
+		case it.Stalled == string(domain.StallMessageBehindTurn):
 			// A message would wait behind the same turn.
 			add(named("cloudfield interrupt %s"), run)
-			break
+		default:
+			add(named("cloudfield message %s \"<reply>\""), run)
 		}
-		add(named("cloudfield message %s \"<reply>\""), run)
 	case protocol.AttentionKindReady:
 		add(named("cloudfield publish %s"), run)
 		add(named("cloudfield close %s --outcome merged"), run)

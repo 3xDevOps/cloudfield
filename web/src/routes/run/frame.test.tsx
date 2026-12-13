@@ -1188,22 +1188,41 @@ describe('run details', () => {
     expect(within(panel.getByRole('region', { name: 'Branch and pull requests' })).getByText('aether/run-1-checkout')).toBeDefined()
   })
 
-  it('shows the size of the run\'s own container and no other', async () => {
-    useStore.setState({
-      info: {
-        ...serverInfo,
-        disk: {
-          ...serverInfo.disk!,
-          containers: [
-            { owner_kind: 'run', owner_id: 'run_2', bytes: 9 * 1024 * 1024 * 1024 },
-            { owner_kind: 'run', owner_id: 'run_1', bytes: 3 * 1024 * 1024 * 1024 },
-          ],
-        },
-      },
-    })
-    open()
+  it("shows the size of the session's own sandbox against its limit, not a container size the server lists", async () => {
+    const gib = 1024 ** 3
+    useStore.setState({ info: { ...serverInfo, disk: { ...serverInfo.disk!, containers: [{ owner_kind: 'run', owner_id: 'run_1', bytes: 9 * gib }] } } })
+    open({ sandbox: { state: 'awake', disk: { bytes: 3 * gib, limit_bytes: 32 * gib, parts: { data: 3 * gib }, measured_at: new Date().toISOString() } } })
     const facts = within((await details()).getByRole('region', { name: 'Details' }))
-    expect(facts.getByText('Sandbox size').nextElementSibling?.textContent).toBe('3.0 GB outside the mounted home, checkout and cache')
+    expect(facts.getByText('Sandbox size').nextElementSibling?.textContent).toBe('3.0 GB of its 32.0 GB limitdata disk with /tmp 3.0 GBmeasured now')
+  })
+
+  it('says once why a session removed at its disk limit needs you, and puts Resume on that card on a phone, where the sheet covers the header', async () => {
+    const reached = '33.1 GB of 32.0 GB'
+    const removed = { status: 'needs-attention', state: 'needs-you', reason: `disk limit: ${reached}`, sandbox: { state: 'none', error: reached, released_for: 'disk' } } as const
+    useStore.setState({ info: { ...serverInfo, features: ['sandbox'] } })
+    vi.mocked(api.runRoomList).mockResolvedValue({ messages: [] })
+    const card = (panel: ReturnType<typeof within>) => within(within(panel.getByRole('region', { name: 'Needs you' })).getByText(`Sandbox removed at its disk limit: ${reached}`).closest('[data-slot=request-card]') as HTMLElement)
+    const desktop = open(removed)
+    let panel = await details()
+    expect(within(panel.getByRole('region', { name: 'Details' })).queryByText('Last reason')).toBeNull()
+    expect(card(panel).queryByRole('button', { name: 'Resume' }), "the header's Resume is in view").toBeNull()
+    desktop.unmount()
+
+    atViewport(390, { pointer: 'coarse' })
+    open(removed)
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'More' }), { button: 0, ctrlKey: false })
+    fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Session details' }))
+    panel = within(await screen.findByRole('dialog', { name: 'Session details' }))
+    fireEvent.click(card(panel).getByRole('button', { name: 'Resume' }))
+    await waitFor(() => expect(api.runResume).toHaveBeenCalledWith('run_1'))
+  })
+
+  it('shows no sandbox size while the session\'s end saves its work and removes the sandbox', async () => {
+    const gib = 1024 ** 3
+    open({ sandbox: { state: 'ending', step: 'Saving work', disk: { bytes: 33 * gib, limit_bytes: 32 * gib, parts: { data: 33 * gib }, measured_at: new Date().toISOString() } } })
+    const facts = within((await details()).getByRole('region', { name: 'Details' }))
+    expect(facts.getByText('Closing')).toBeDefined()
+    expect(facts.queryByText('Sandbox size')).toBeNull()
   })
 
   it('lists a teammate question among the notes', async () => {

@@ -47,7 +47,7 @@ func (s *Scheduler) drainOne(ctx context.Context) {
 	if next == nil || updates != nil && updates.Waiting(ctx) {
 		return
 	}
-	var size map[runtime.ID]int64
+	var size map[runtime.ID]runtime.DiskParts
 	if vms, ok := s.cfg.Runtime.(runtime.DiskUseRuntime); ok {
 		var err error
 		if size, err = vms.DiskUse(ctx); err != nil {
@@ -63,7 +63,7 @@ func (s *Scheduler) drainOne(ctx context.Context) {
 
 // nextEndLocked is the end that waits and is due that drainOne starts
 // next, or nil while an end runs. The caller holds s.mu.
-func (s *Scheduler) nextEndLocked(size map[runtime.ID]int64) *supervised {
+func (s *Scheduler) nextEndLocked(size map[runtime.ID]runtime.DiskParts) *supervised {
 	var next *supervised
 	for _, e := range s.runs {
 		switch {
@@ -78,8 +78,8 @@ func (s *Scheduler) nextEndLocked(size map[runtime.ID]int64) *supervised {
 			if e.end.RetryAt.Before(next.end.RetryAt) {
 				next = e
 			}
-		case size[e.containerID] > size[next.containerID] ||
-			size[e.containerID] == size[next.containerID] && e.startedAt.Before(next.startedAt):
+		case size[e.containerID].Total() > size[next.containerID].Total() ||
+			size[e.containerID].Total() == size[next.containerID].Total() && e.startedAt.Before(next.startedAt):
 			next = e
 		}
 	}

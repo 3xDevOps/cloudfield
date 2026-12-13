@@ -3,7 +3,7 @@ import { Participants } from '@/components/messages/message-row'
 import { PerUseBadge } from '@/components/per-use-badge'
 import { SenderName } from '@/components/via-mark'
 import type { EventType } from '@/lib/events'
-import { budgetStateLabel, money } from '@/lib/format'
+import { budgetStateLabel, formatBytes, money } from '@/lib/format'
 import { memberName, resolveMember } from '@/lib/member-name'
 import { plainReason } from '@/lib/reasons'
 import { liveStateOf, stateLabel } from '@/lib/status'
@@ -261,10 +261,18 @@ function sandboxLine(p: Payload): string | undefined {
     case 'starting':
       return step && step !== 'Starting sandbox' ? `Starting sandbox: ${lowered(step)}` : 'Starting sandbox'
     case 'none':
+      if (text(sandbox.released_for) === 'disk') return `Sandbox removed at its disk limit: ${bounded(sandbox.error, 160)}`
       return text(sandbox.error) ? `Sandbox did not start: ${bounded(sandbox.error, 160)}` : 'Sandbox removed'
     default:
       return undefined
   }
+}
+
+/** A `run.sleep` asked for by type whose only news is the sandbox's size. */
+function sizeLine(p: Payload): string {
+  const disk = ((p.sandbox as Payload | undefined)?.disk ?? {}) as Payload
+  const limit = Number(disk.limit_bytes ?? 0)
+  return `Sandbox measured: ${formatBytes(Number(disk.bytes ?? 0), true)}${limit > 0 ? ` of its ${formatBytes(limit, true)} limit` : ''}`
 }
 
 function retentionLine(p: Payload): ReactNode {
@@ -348,7 +356,7 @@ const describers: Record<EventType, (p: Payload, event: Event) => ReactNode> = {
   'run.effort': (p) => <>Effort set to <Quote>{bounded(p.effort, 160)}</Quote></>,
   // The event also says when an awake session has no conversation open, and when one opens again: it carries the state, not what changed.
   // agent is set for a Standard session's agent only, so a row keeps its words after the session changes mode.
-  'run.sleep': (p) => sandboxLine(p) ?? (p.waking ? 'Waking' : p.wake_error ? <>Wake failed: {bounded(p.wake_error, 160)}</> : p.asleep_since ? (p.asleep_in_memory ? 'Fell asleep: kept in memory with every process' : p.asleep_saved ? 'Asleep: saved to disk with every process' : 'Fell asleep: its container stopped') : p.conversation_error ? <>{p.agent === 'stopped' ? 'Agent not running' : 'Conversation not restored'}: {bounded(p.conversation_error, 160)}</> : p.agent === 'running' ? 'Agent running' : 'Awake'),
+  'run.sleep': (p) => sandboxLine(p) ?? (p.reread ? sizeLine(p) : p.waking ? 'Waking' : p.wake_error ? <>Wake failed: {bounded(p.wake_error, 160)}</> : p.asleep_since ? (p.asleep_in_memory ? 'Fell asleep: kept in memory with every process' : p.asleep_saved ? 'Asleep: saved to disk with every process' : 'Fell asleep: its container stopped') : p.conversation_error ? <>{p.agent === 'stopped' ? 'Agent not running' : 'Conversation not restored'}: {bounded(p.conversation_error, 160)}</> : p.agent === 'running' ? 'Agent running' : 'Awake'),
   'run.archived': (p, e) => <><Who id={e.actor_id} fallback="Cloudfield" /> {p.archived_at ? 'archived the session' : 'restored the session'}</>,
   'run.outcome_seen': (_, e) => <><Who id={e.actor_id} fallback="The owner" /> opened the finished session</>,
   'run.finish_opened': (_, e) => <><Who id={e.actor_id} fallback="A member" /> opened the finished session</>,

@@ -1,6 +1,6 @@
 import { isAdminRole } from '@/lib/permissions'
 import { memberName as storeMemberName } from '@/lib/member-name'
-import { needsInputPrefix, plainReason } from '@/lib/reasons'
+import { diskLimitPrefix, needsInputPrefix, plainReason } from '@/lib/reasons'
 import { isSudo } from '@/lib/run-requests'
 import type {
   EdgeNotice,
@@ -192,6 +192,7 @@ const revokedPrefixes = ['account share revoked: ', 'login share revoked: ']
 
 const asks = (run: RunRecord) => run.reason?.startsWith(needsInputPrefix) === true
 const leftAccount = (run: RunRecord) => run.reason?.startsWith(usageLimitPrefix) === true || revokedPrefixes.some((prefix) => run.reason?.startsWith(prefix))
+const diskLimited = (run: RunRecord) => run.reason?.startsWith(diskLimitPrefix) === true
 // Mirrors acpInterruptedReason and acpStoppedReason in internal/scheduler/acp_turn.go.
 const turnCutShort = (run: RunRecord) => run.reason === 'turn interrupted' || run.reason?.startsWith('turn ended: ') === true
 // Mirrors waitBrokenReasonPrefix in internal/scheduler/wait.go.
@@ -358,7 +359,7 @@ export const needsYouConditions: NeedsYouCondition[] = [
       // Only owed-wake's reason leaves out what to do, and a Background session takes no reply.
       if (stalled) return `Stalled: ${waitBroken(run) ? run.reason!.slice(waitBrokenPrefix.length) : run.reason ?? ''}${stalled === 'owed-wake' && run.mode !== 'headless' ? ' · reply to continue' : ''}`
       if (waitBroken(run)) return `Wait broken: ${run.reason!.slice(waitBrokenPrefix.length)} · reply to continue`
-      return asks(run) || leftAccount(run) ? plainReason(run.reason!) : 'Open the session to see its request'
+      return asks(run) || leftAccount(run) || diskLimited(run) ? plainReason(run.reason!) : 'Open the session to see its request'
     },
     // A Background run takes no input.
     action: (run) => {

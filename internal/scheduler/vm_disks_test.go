@@ -3,7 +3,6 @@ package scheduler
 import (
 	"context"
 	"errors"
-	"maps"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -27,13 +26,17 @@ type diskRuntime struct {
 	failUse atomic.Bool
 }
 
-func (r *diskRuntime) DiskUse(context.Context) (map[runtime.ID]int64, error) {
+func (r *diskRuntime) DiskUse(context.Context) (map[runtime.ID]runtime.DiskParts, error) {
 	if r.failUse.Load() {
 		return nil, errors.New("stat: input/output error")
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return maps.Clone(r.use), nil
+	use := map[runtime.ID]runtime.DiskParts{}
+	for id, n := range r.use {
+		use[id] = runtime.DiskParts{Data: n}
+	}
+	return use, nil
 }
 
 func (r *diskRuntime) HoldDisks(_ context.Context, id runtime.ID) error {
@@ -246,7 +249,7 @@ type savedDiskRuntime struct {
 	disks *diskRuntime
 }
 
-func (r *savedDiskRuntime) DiskUse(ctx context.Context) (map[runtime.ID]int64, error) {
+func (r *savedDiskRuntime) DiskUse(ctx context.Context) (map[runtime.ID]runtime.DiskParts, error) {
 	return r.disks.DiskUse(ctx)
 }
 

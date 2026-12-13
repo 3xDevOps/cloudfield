@@ -543,7 +543,7 @@ func TestAnOpenSessionsEndGoesAheadOfTheDrain(t *testing.T) {
 	e := newTestEnv(t, nil)
 	kept := &supervised{runID: "run-kept", containerID: "big", status: domain.RunMerged, end: &endIntent{}}
 	open := &supervised{runID: "run-open", containerID: "small", status: domain.RunNeedsAttention, end: &endIntent{}}
-	size := map[runtime.ID]int64{"big": 1 << 40, "small": 1}
+	size := map[runtime.ID]runtime.DiskParts{"big": {Data: 1 << 40}, "small": {Data: 1}}
 	e.sched.mu.Lock()
 	defer e.sched.mu.Unlock()
 	e.sched.runs[kept.runID], e.sched.runs[open.runID] = kept, open

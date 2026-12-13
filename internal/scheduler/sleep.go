@@ -15,6 +15,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -732,11 +733,12 @@ func (s *Scheduler) stopAsleep(ctx context.Context, entry *supervised) error {
 	return s.stopSandbox(ctx, entry, cid)
 }
 
-func (s *Scheduler) publishSleep(entry *supervised) { s.publishSleepAgent(entry, "") }
+func (s *Scheduler) publishSleep(entry *supervised) { s.publishSleepAgent(entry, "", false) }
 
 // publishSleepAgent is publishSleep with the Standard agent's state the
-// event records, which a stopped agent sets by itself.
-func (s *Scheduler) publishSleepAgent(entry *supervised, agent string) {
+// event records, which a stopped agent sets by itself, and whether its
+// only news is a newer measure of the sandbox's disk.
+func (s *Scheduler) publishSleepAgent(entry *supervised, agent string, reread bool) {
 	state, sandbox := s.Sleep(entry.runID), s.Sandbox(entry.runID)
 	if s.agentNotRunning(entry.runID) {
 		agent = events.AgentStopped
@@ -744,7 +746,7 @@ func (s *Scheduler) publishSleepAgent(entry *supervised, agent string) {
 	s.publish(context.Background(), events.Event{
 		WorkspaceID: entry.workspaceID,
 		RunID:       entry.runID,
-		Payload:     events.RunSleepPayload{AsleepSince: state.AsleepSince, AsleepSaved: state.Saved, AsleepInMemory: state.InMemory, Waking: state.Waking, WakeError: state.WakeError, WakeErrorSince: state.WakeErrorSince, ConversationError: state.ConversationError, ConversationResumable: state.ConversationResumable, Agent: agent, Sandbox: &sandbox},
+		Payload:     events.RunSleepPayload{AsleepSince: state.AsleepSince, AsleepSaved: state.Saved, AsleepInMemory: state.InMemory, Waking: state.Waking, WakeError: state.WakeError, WakeErrorSince: state.WakeErrorSince, ConversationError: state.ConversationError, ConversationResumable: state.ConversationResumable, Agent: agent, Sandbox: &sandbox, Reread: reread},
 	})
 }
 
@@ -1022,7 +1024,9 @@ var errStayAwake = errors.New("scheduler: the session is no longer idle")
 
 // sleepLive stops an idle open session's agent, terminals and container.
 // Once sleeping is set, every delivery, exec or attach that holds the run
-// awake waits for the sleep to finish and then wakes it.
+// awake waits for the sleep to finish and then wakes it. A sandbox marked
+// for release at its next sleep is released instead, once this lets go of
+// the lifecycle lock.
 func (s *Scheduler) sleepLive(ctx context.Context, entry *supervised) error {
 	entry.lifecycleMu.Lock()
 	defer entry.lifecycleMu.Unlock()
@@ -1038,6 +1042,7 @@ func (s *Scheduler) sleepLive(ctx context.Context, entry *supervised) error {
 	since := time.Now().UTC()
 	cid := entry.containerID
 	enhanced := entry.acp && entry.launchMode == domain.LaunchACP
+	overLimit := entry.diskAtSleep
 	s.mu.Unlock()
 	saver, saving := s.saver(cid)
 	after := s.cfg.RunSleepAfter
@@ -1063,6 +1068,13 @@ func (s *Scheduler) sleepLive(ctx context.Context, entry *supervised) error {
 			slog.Warn("scheduler: keep a session awake whose work could not be read", "run", run, "error", err)
 		}
 		return errStayAwake
+	}
+	// A mark the sidecar kept across a restart waits for this server's first
+	// measure, which drops it if the sandbox shrank under the limit.
+	if parts, measured := s.lastDiskUse(entry); overLimit && measured {
+		s.endSleep(entry, false)
+		s.releaseForDisk(entry, fmt.Sprintf(diskReachedReason, protocol.DiskSize(parts.Total()), protocol.DiskSize(s.diskLimit())))
+		return nil
 	}
 	if err := s.markAsleep(entry, since); err != nil {
 		s.endSleep(entry, false)

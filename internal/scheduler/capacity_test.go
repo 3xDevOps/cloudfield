@@ -439,6 +439,16 @@ func TestRunBudgetValidationPrecedesSchedulerState(t *testing.T) {
 	}
 }
 
+func TestRunDiskDefaultsTo32GiBAndANegativeLimitIsNone(t *testing.T) {
+	for _, c := range []struct{ set, want int64 }{{0, 32 << 30}, {-1, -1}, {10 << 30, 10 << 30}} {
+		cfg := Config{RunDiskBytes: c.set}
+		resolveRunBudgets(&cfg)
+		if cfg.RunDiskBytes != c.want {
+			t.Errorf("run-disk %d resolves to %d, want %d", c.set, cfg.RunDiskBytes, c.want)
+		}
+	}
+}
+
 func TestCapacityCanceledBeforeProbe(t *testing.T) {
 	for _, busy := range []bool{false, true} {
 		t.Run(fmt.Sprintf("busy=%t", busy), func(t *testing.T) {

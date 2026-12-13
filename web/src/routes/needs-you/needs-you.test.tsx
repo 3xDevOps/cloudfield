@@ -121,6 +121,23 @@ describe('Needs you cards', () => {
     expect(resume).toHaveBeenCalledWith('run_r')
   })
 
+  it('offers Resume beside Open on a session removed at its disk limit', async () => {
+    const resume = vi.spyOn(api, 'runResume').mockResolvedValue({})
+    onTestFinished(() => resume.mockRestore())
+    const reached = '33.1 GB of 32.0 GB'
+    const cards = await showNeedsYou([{ ...base, kind: 'needs-input', run_id: 'run_d', title: 'filled its disk', reason: `Sandbox removed at its disk limit: ${reached}` }])
+    act(() => {
+      useStore.setState((s) => ({ info: { ...s.info!, features: ['sandbox'] } }))
+      useStore.getState().upsertRun(run({ id: 'run_d', task: 'filled its disk', status: 'needs-attention', state: 'needs-you', reason: `disk limit: ${reached}`, sandbox: { state: 'none', error: reached, released_for: 'disk' } }))
+    })
+    const card = within(cards.getByLabelText('filled its disk'))
+
+    fireEvent.click(await card.findByRole('button', { name: 'Resume' }))
+    expect(resume).toHaveBeenCalledWith('run_d')
+    fireEvent.click(card.getByRole('button', { name: 'Open' }))
+    expect(useStore.getState().route).toMatchObject({ name: 'run', params: { runId: 'run_d' } })
+  })
+
   it('opens a Standard request on Terminal and keeps the chosen tab', async () => {
     const cards = await showNeedsYou([{
       ...base, kind: 'question', run_id: 'run_q', title: 'pick a port', reason: 'Question: answer in the terminal',

@@ -600,14 +600,17 @@ What changes:
   until a launch claims it: it starts right after a launch, and nobody
   waits for it.
 - `/tmp`, nested Docker's images and containers, and what an Isolated
-  session writes to its home share the session's data disk, as the
-  environment terminal's `/tmp` and nested Docker share its VM's: 32 GiB plus the
-  swap file. It takes server disk only as the session writes, and never more
-  than its size. A write that finds it full fails with
-  `No space left on device` until the session deletes files; for the
-  session's user in `/tmp` that is at about 29 GiB
-  ([vm-guest.md](vm-guest.md#kernel-command-line)). A VM made before the
-  disk had this size keeps its 128 GiB disk.
+  session writes to its home share the session's data disk, 16 GiB plus the
+  swap file, as the environment terminal's `/tmp` and nested Docker share
+  its VM's, 32 GiB plus the swap file. It takes server disk only as the
+  session writes, and never more than its size. A write that finds it full
+  fails with `No space left on device` until the session deletes files; for
+  the session's user in `/tmp` that is at about 15 GiB, 29 GiB in the
+  environment terminal ([vm-guest.md](vm-guest.md#kernel-command-line)). A
+  session's VM made before its disk was 16 GiB keeps its 32 GiB disk, and a
+  VM made before the disk had a size keeps its 128 GiB disk. All the disks of a
+  session's VM count toward its
+  [disk limit](failure-handling.md#disk-limit-per-session).
 - The checkout and each extra repository live on disks of their own, made
   in constant time from a prepared disk per workspace and base commit, and
   git work on them runs inside the VM ([vm-guest.md](vm-guest.md#checkouts)).

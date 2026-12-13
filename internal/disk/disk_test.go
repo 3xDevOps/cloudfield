@@ -87,6 +87,17 @@ func TestMeasureCountsAHardlinkedObjectOnce(t *testing.T) {
 	}
 }
 
+// The disk limit's walk reads only the repositories, the checkouts and the
+// scratch directories, and still charges a pack a checkout shares with its
+// repository to the repository.
+func TestTheSessionWalkReadsOnlyTheSessionTrees(t *testing.T) {
+	got := sessionComponents(seedDataDir(t))
+	if got.WorktreeBytes != seededWorktreeBytes || got.RepoBytes != seededRepoBytes || got.TranscriptBytes != 0 || got.DatabaseBytes != 0 {
+		t.Errorf("session walk = worktree %d, repo %d, transcript %d, database %d; want %d, %d, 0, 0",
+			got.WorktreeBytes, got.RepoBytes, got.TranscriptBytes, got.DatabaseBytes, seededWorktreeBytes, seededRepoBytes)
+	}
+}
+
 // An empty data directory has no component failures.
 func TestMeasureToleratesMissingDirectories(t *testing.T) {
 	got := components(t.TempDir())

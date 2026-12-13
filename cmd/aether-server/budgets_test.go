@@ -17,6 +17,7 @@ func TestBudgetFlagsRejectInvalidValuesBeforeConfigWrites(t *testing.T) {
 		{"run-cpus", "1e-300"},
 		{"run-memory", "-1"}, {"run-memory", "NaN"}, {"run-memory", "9223372036854775808"},
 		{"run-pids", "-1"}, {"run-pids", "Inf"}, {"run-pids", "1.5"},
+		{"run-disk", "1.5"}, {"run-disk", "32GiB"},
 	} {
 		t.Run(tc.key+"/"+tc.value, func(t *testing.T) {
 			fs := serveFlagSet()
@@ -52,7 +53,7 @@ func TestBudgetFlagsRejectInvalidValuesBeforeConfigWrites(t *testing.T) {
 func TestBudgetConfigPrecedenceAndAutomaticReset(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "server.conf")
 	var out bytes.Buffer
-	for key, value := range map[string]string{"run-cpus": "3.5", "run-memory": "17179869184", "run-pids": "8192", "min-free-disk": "-1"} {
+	for key, value := range map[string]string{"run-cpus": "3.5", "run-memory": "17179869184", "run-pids": "8192", "min-free-disk": "-1", "run-disk": "-1"} {
 		if err := configSet(&out, path, key, value); err != nil {
 			t.Fatal(err)
 		}
@@ -65,14 +66,14 @@ func TestBudgetConfigPrecedenceAndAutomaticReset(t *testing.T) {
 	if _, _, err := applyConfigFile(fs, path, false); err != nil {
 		t.Fatal(err)
 	}
-	if *o.runCPUs != 0 || *o.runMemory != 0 || *o.runPids != 8192 || *o.minFreeDisk != -1 {
-		t.Fatalf("explicit automatic reset lost to config: cpus=%v memory=%v pids=%v disk=%v", *o.runCPUs, *o.runMemory, *o.runPids, *o.minFreeDisk)
+	if *o.runCPUs != 0 || *o.runMemory != 0 || *o.runPids != 8192 || *o.minFreeDisk != -1 || *o.runDisk != -1 {
+		t.Fatalf("explicit automatic reset lost to config: cpus=%v memory=%v pids=%v disk=%v session disk=%v", *o.runCPUs, *o.runMemory, *o.runPids, *o.minFreeDisk, *o.runDisk)
 	}
 	out.Reset()
 	if err := configShow(&out, path); err != nil {
 		t.Fatal(err)
 	}
-	for _, value := range []string{"run-cpus", "3.5", "run-memory", "17179869184", "run-pids", "8192"} {
+	for _, value := range []string{"run-cpus", "3.5", "run-memory", "17179869184", "run-pids", "8192", "run-disk"} {
 		if !strings.Contains(out.String(), value) {
 			t.Fatalf("config show omitted %q: %s", value, out.String())
 		}
