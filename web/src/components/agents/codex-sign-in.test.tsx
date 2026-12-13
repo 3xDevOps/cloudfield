@@ -496,7 +496,7 @@ describe('named Codex sign-in', () => {
   it('shows recovery for a busy login without displaying an echoed key', async () => {
     const value = crypto.randomUUID()
     named(true, { codexNamedKey: async (input) => {
-      throw new ApiError(409, `Codex login is in use by a session or retained sandbox. ${input}`, -32003)
+      throw new ApiError(409, `Codex login lgn-work is in use by a session. End those sessions before replacing it. ${input}`, -32003)
     } })
     fireEvent.click(await screen.findByRole('checkbox'))
     const input = screen.getByLabelText('OpenAI API key', { selector: 'input' }) as HTMLInputElement
@@ -505,7 +505,7 @@ describe('named Codex sign-in', () => {
     await act(async () => {})
     expect(document.body.textContent?.includes(value)).toBe(false)
     expect(JSON.stringify(useSignInDialog.getState()).includes(value)).toBe(false)
-    expect(screen.queryByRole('alert')?.textContent?.includes('free their sandboxes')).toBe(true)
+    expect(screen.queryByRole('alert')?.textContent?.includes('wait for their sandboxes to be removed')).toBe(true)
   })
 
   it.each([false, true])('starts a private ChatGPT device sign-in and cancels its reservation (replace %s)', async (replace) => {

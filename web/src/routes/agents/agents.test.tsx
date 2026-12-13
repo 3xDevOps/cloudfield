@@ -970,7 +970,7 @@ describe('named Codex logins', () => {
     fireEvent.click(dialog.getByRole('button', { name: 'Remove' }))
     const warning = await dialog.findByRole('alert')
     expect(warning.textContent).toContain('in use by your sessions')
-    expect(warning.textContent).toContain('free their sandboxes')
+    expect(warning.textContent).toContain('wait for their sandboxes to be removed')
     expect(api.agentLoginRemove).toHaveBeenCalledWith('codex', work.id)
   })
 

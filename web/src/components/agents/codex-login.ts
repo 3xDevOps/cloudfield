@@ -25,7 +25,7 @@ export function codexMethod(login: AgentLogin) {
   return 'Unknown sign-in method'
 }
 
-export const codexBusy = 'End sessions using this login and free their sandboxes. Check queued subsessions too. List active sessions with cloudfield agent logins codex --json.'
+export const codexBusy = 'End sessions using this login and wait for their sandboxes to be removed. Check queued subsessions too. List active sessions with cloudfield agent logins codex --json.'
 
 export function savedCodexKind(agent: AgentInfo) {
   if (agent.source !== 'shipped' || agent.name !== 'codex' || !agent.login_found) return
