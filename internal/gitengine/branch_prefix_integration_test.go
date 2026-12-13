@@ -4,6 +4,7 @@ package gitengine
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,7 +28,7 @@ func TestCheckBranchPrefixRefusals(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for prefix, why := range map[string]string{
+	prefixes := map[string]string{
 		"team":                        "it must end in / or -",
 		"-x/":                         "it starts with -",
 		"refs/heads/x/":               "it starts with refs/",
@@ -51,7 +52,15 @@ func TestCheckBranchPrefixRefusals(t *testing.T) {
 		"Team-":                       "",
 		"":                            "",
 		strings.Repeat("p", 31) + "/": "",
-	} {
+		"Fix_2.1/":                    "",
+		"-x$/":                        "it starts with -",
+		"a$b..c/":                     "it contains $",
+	}
+	for _, c := range "$`;|&<>()'\"!#{}" {
+		prefix := "x" + string(c) + "y" + string(c) + "/"
+		prefixes[prefix] = fmt.Sprintf("invalid session branch prefix %q: it contains %c, which is not allowed in a session branch prefix", prefix, c)
+	}
+	for prefix, why := range prefixes {
 		err := e.CheckBranchPrefix(t.Context(), "ws1", prefix)
 		if why == "" {
 			if err != nil {

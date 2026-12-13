@@ -65,6 +65,8 @@ func TestWorkspaceSettingsBranchPrefix(t *testing.T) {
 		"refs/x/":               `invalid session branch prefix "refs/x/": it starts with refs/`,
 		"a..b/":                 `invalid session branch prefix "a..b/": git check-ref-format refuses names under it`,
 		strings.Repeat("p", 33): `it is longer than 32 bytes`,
+		"$(id)/":                `invalid session branch prefix "$(id)/": it contains $, which is not allowed in a session branch prefix`,
+		"a;b-":                  `invalid session branch prefix "a;b-": it contains ;, which is not allowed in a session branch prefix`,
 	} {
 		_, err = set(admin, prefix)
 		var perr *protocol.Error

@@ -32,6 +32,8 @@ func (e *Engine) CheckBranchPrefix(ctx context.Context, ws domain.WorkspaceID, p
 		why = "it starts with refs/"
 	case reservedStart(prefix) != "":
 		why = reservedStart(prefix)
+	case shellSpecial(prefix) != "":
+		why = fmt.Sprintf("it contains %s, which is not allowed in a session branch prefix", shellSpecial(prefix))
 	case e.checkBranchName(ctx, prefix+"x") != nil:
 		why = "git check-ref-format refuses names under it"
 	default:
