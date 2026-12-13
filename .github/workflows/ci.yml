@@ -28,7 +28,7 @@ permissions:
 
 # The packages build-and-test leaves to the unit-tests jobs are listed in
 # .github/unit-test-packages.env.
-# Many of the first two lists' tests do not call t.Parallel, so one process
+# Many of the first three lists' tests do not call t.Parallel, so one process
 # runs them one at a time: each list's tests run in four processes, two on
 # each of two runners. A hosted runner's four CPUs are two cores, and four
 # such processes on one starved tests that wait on short timers.
@@ -336,7 +336,7 @@ jobs:
       - name: Unit tests
         run: |
           . .github/unit-test-packages.env
-          make test TEST_SKIP="./internal/store $SCHEDULER_PKGS $SSHD_PKGS $CLI_PKGS"
+          make test TEST_SKIP="./internal/store $SCHEDULER_PKGS $SSHD_PKGS $GITENGINE_PKGS $CLI_PKGS"
       # Only root keeps other owners, set-user-ID bits and file capabilities
       # when it extracts an image, as the server does.
       - name: Image store tests as root
@@ -351,7 +351,7 @@ jobs:
         if: ${{ !cancelled() && (github.ref == 'refs/heads/main' || github.event_name == 'merge_group') }}
         run: |
           . .github/unit-test-packages.env
-          GOFLAGS='-run=^$' make test TEST_PKGS="./internal/store $SCHEDULER_PKGS $SSHD_PKGS $CLI_PKGS"
+          GOFLAGS='-run=^$' make test TEST_PKGS="./internal/store $SCHEDULER_PKGS $SSHD_PKGS $GITENGINE_PKGS $CLI_PKGS"
       # Own the Linux amd64 module and native compiler archives, plus bun.
       # Other native Linux amd64 jobs restore only; cross-build jobs save
       # their own compiler variants without racing this module writer.
@@ -390,6 +390,14 @@ jobs:
             size: 8
           - name: sshd 2/2
             packages: SSHD_PKGS
+            target: test-shards-2of2
+            size: 8
+          - name: gitengine 1/2
+            packages: GITENGINE_PKGS
+            target: test-shards-1of2
+            size: 8
+          - name: gitengine 2/2
+            packages: GITENGINE_PKGS
             target: test-shards-2of2
             size: 8
           - name: cli
