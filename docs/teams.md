@@ -41,7 +41,9 @@ they own. A super admin can invite any role, including `admin` and
    and select **Join** in the desktop app. In a terminal, run
    `cloudfield login`, then `cloudfield link '<invite link>'`. Replace
    `<invite link>` with the whole URL and keep the quotes. A server ID
-   alone cannot redeem your invitation.
+   alone cannot redeem your invitation. On Windows, run
+   `aether.exe link '<invite link>'` in PowerShell so the link reaches
+   the CLI without passing through a command wrapper.
 3. If you see `waiting for an admin`, leave the command running while your
    admin [approves this device](#devices). The command retries automatically.
 4. Once linked, [check your workspace](#check-your-workspace).
@@ -78,8 +80,8 @@ To remove a person, see [Remove access](#remove-access).
 
 **Developer nightly.** Devices sign in without approval. Use **Sign out**
 in **Profile → Sign-ins** or on a member's row in **Members**. On your
-computer, `cloudfield device list` shows your devices or, for a super
-admin, everyone's. Use `cloudfield device revoke <device-id>` to block a
+computer, `cloudfield device list` shows your devices. Admins also see the non-admin members
+they manage. Super admins see everyone's devices. Use `cloudfield device revoke <device-id>` to block a
 key and close its connections. On the server, `sudo cloudfield-server device review`
 lists devices and lets you revoke them.
 
