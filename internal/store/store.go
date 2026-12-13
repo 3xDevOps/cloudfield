@@ -63,6 +63,9 @@ type Store interface {
 	// SetWorkspaceKnowledge sets only whether the workspace's sessions
 	// may reach the knowledge methods.
 	SetWorkspaceKnowledge(ctx context.Context, id domain.WorkspaceID, on bool) error
+	// SetWorkspaceBranchPrefix sets only the prefix of the branch names
+	// the workspace's new sessions get; "" is no prefix.
+	SetWorkspaceBranchPrefix(ctx context.Context, id domain.WorkspaceID, prefix string) error
 
 	// The context packs given to sessions (knowledge_delivery.go).
 	MarkKnowledgeResolve(ctx context.Context, run domain.RunID, cause string) (int64, error)

@@ -50,7 +50,7 @@ type TeamMemory interface {
 }
 
 type GitEngine interface {
-	CreateRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, task, origin string, copyObjects bool) (checkoutPath, branch string, err error)
+	CreateRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, prefix, task, origin string, copyObjects bool) (checkoutPath, branch string, err error)
 	// ReopenRunCheckout gives a session made before its checkouts again:
 	// each one still there as it is, or else a new one at its branch tip.
 	// DropReopenedCheckout removes the ones it made new.
@@ -59,7 +59,7 @@ type GitEngine interface {
 	// CreateSpareCheckoutAt is CreateRunCheckoutAt for a spare session,
 	// which has no branch in the workspace's repository until a launch
 	// claims it.
-	CreateSpareCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, origin string, copyObjects bool) (checkoutPath, branch string, err error)
+	CreateSpareCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, prefix, origin string, copyObjects bool) (checkoutPath, branch string, err error)
 	// SwitchSpareBase makes spare session run, whose checkout in its VM
 	// nothing has written to, the session a launch from commit on
 	// baseBranch would have made, and returns the steps it took.
@@ -72,13 +72,14 @@ type GitEngine interface {
 	// (gitengine.Engine.CheckLaunchBranch).
 	CheckLaunchBranch(ctx context.Context, ws domain.WorkspaceID, baseBranch, name string) (string, error)
 	// NameRunBranch makes spare session run the branch a launch of task
-	// reserves, or named when a person gave it, and returns its name. The
+	// under prefix reserves, or named when a person gave it, and returns its name. The
 	// branch in the checkout is the caller's to rename.
-	NameRunBranch(ctx context.Context, run domain.RunID, task, named string) (branch string, err error)
+	NameRunBranch(ctx context.Context, run domain.RunID, prefix, task, named string) (branch string, err error)
 	// RenameRunBranch moves session run's branch to prefix+name, or that
-	// name with the session's id when it is taken, and has inCheckout
+	// name with the session's id when it is taken or, for an automatic
+	// name, reserved, and has inCheckout
 	// rename it in the session's checkout (gitengine.Engine.RenameRunBranch).
-	RenameRunBranch(ctx context.Context, run domain.RunID, prefix, name string, inCheckout func(old, renamed string) error) (branch string, err error)
+	RenameRunBranch(ctx context.Context, run domain.RunID, prefix, name string, automatic bool, inCheckout func(old, renamed string) error) (branch string, err error)
 	// RunBranch is session run's branch in the repository, after ending a
 	// rename a server stopped in (gitengine.Engine.RunBranch).
 	RunBranch(ctx context.Context, run domain.RunID) (string, error)

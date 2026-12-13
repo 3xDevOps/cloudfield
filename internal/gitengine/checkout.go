@@ -147,7 +147,7 @@ func (e *Engine) CreateRunCheckout(ctx context.Context, ws domain.WorkspaceID, r
 	if err != nil {
 		return "", "", fmt.Errorf("gitengine: base branch %q has no commits: %w", baseBranch, err)
 	}
-	return e.CreateRunCheckoutAt(ctx, ws, run, base, baseBranch, task, origin, false)
+	return e.CreateRunCheckoutAt(ctx, ws, run, base, baseBranch, domain.DefaultBranchPrefix, task, origin, false)
 }
 
 // CreateRunCheckoutAt clones the workspace bare repo into the run's
@@ -163,11 +163,11 @@ func (e *Engine) CreateRunCheckout(ctx context.Context, ws domain.WorkspaceID, r
 // clone leaves origin pointing at the server-side bare repo path, which does
 // not exist inside the run container; an empty origin leaves that as git made
 // it.
-func (e *Engine) CreateRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, task, origin string, copyObjects bool) (checkoutPath, branch string, err error) {
-	return e.createRunCheckout(ctx, ws, run, baseCommit, baseBranch, task, "", origin, copyObjects, false)
+func (e *Engine) CreateRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, prefix, task, origin string, copyObjects bool) (checkoutPath, branch string, err error) {
+	return e.createRunCheckout(ctx, ws, run, baseCommit, baseBranch, prefix, task, "", origin, copyObjects, false)
 }
 
-func (e *Engine) createRunCheckout(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, task, named, origin string, copyObjects, spare bool) (checkoutPath, branch string, err error) {
+func (e *Engine) createRunCheckout(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, prefix, task, named, origin string, copyObjects, spare bool) (checkoutPath, branch string, err error) {
 	repo, err := e.existingRepoPath(ws)
 	if err != nil {
 		return "", "", err
@@ -190,7 +190,7 @@ func (e *Engine) createRunCheckout(ctx context.Context, ws domain.WorkspaceID, r
 		return "", "", fmt.Errorf("gitengine: base commit %q for branch %q is not a commit", baseCommit, baseBranch)
 	}
 	if e.cfg.VM != nil {
-		return e.createVMCheckout(ctx, repo, ws, run, checkoutPath, baseCommit, baseBranch, task, named, origin, spare)
+		return e.createVMCheckout(ctx, repo, ws, run, checkoutPath, baseCommit, baseBranch, prefix, task, named, origin, spare)
 	}
 
 	if cloneErr := e.cloneCheckout(ctx, ws, repo, checkoutPath, copyObjects); cloneErr != nil {
@@ -198,7 +198,7 @@ func (e *Engine) createRunCheckout(ctx context.Context, ws domain.WorkspaceID, r
 	}
 	cleanup := func() { _ = os.RemoveAll(checkoutPath) }
 
-	branch, ref, err := e.reserveRunRef(ctx, repo, baseCommit, baseBranch, run, task, named, spare)
+	branch, ref, err := e.reserveRunRef(ctx, repo, baseCommit, baseBranch, prefix, run, task, named, spare)
 	if err != nil {
 		cleanup()
 		return "", "", err
@@ -257,7 +257,7 @@ func (e *Engine) checkOutAt(ctx context.Context, run domain.RunID, checkout, com
 }
 
 // uniqueRunBranch picks and reserves the run's branch name: the first of
-// branchNames that no ref of the workspace holds (cloudfield/<slug>, then
+// branchNames that no ref of the workspace holds (prefix<slug>, then
 // with the short id, then with the full one, unique by construction), or
 // named alone (runBranchNames).
 //
@@ -268,12 +268,8 @@ func (e *Engine) checkOutAt(ctx context.Context, run domain.RunID, checkout, com
 // git update-ref --create-reflog with an all-zero old value fails when
 // the ref already exists, which makes the claim atomic across concurrent
 // provisioning.
-//
-// A branch named cloudfield makes every cloudfield/* ref impossible,
-// because git stores refs/heads/cloudfield as a file where the directory
-// would go, so such a workspace keeps the aether/run- prefix.
-func (e *Engine) uniqueRunBranch(ctx context.Context, repo, base, baseBranch string, run domain.RunID, task, named string) (string, error) {
-	names, err := e.runBranchNames(ctx, repo, baseBranch, run, task, named)
+func (e *Engine) uniqueRunBranch(ctx context.Context, repo, base, baseBranch, prefix string, run domain.RunID, task, named string) (string, error) {
+	names, err := e.runBranchNames(ctx, repo, baseBranch, prefix, run, task, named)
 	if err != nil {
 		return "", err
 	}
@@ -292,15 +288,6 @@ func (e *Engine) uniqueRunBranch(ctx context.Context, repo, base, baseBranch str
 		}
 	}
 	return "", fmt.Errorf("gitengine: branch %s already exists for session %s", names[len(names)-1], run)
-}
-
-// runPrefix is the prefix of the session branches repo can hold.
-func (e *Engine) runPrefix(ctx context.Context, repo string) (string, error) {
-	blocked, err := e.branchExists(ctx, repo, "cloudfield")
-	if err != nil || !blocked {
-		return SessionBranchPrefix, err
-	}
-	return legacyRunBranchPrefix, nil
 }
 
 // claimBranch creates refs/heads/<branch> at base, with its owned marker,

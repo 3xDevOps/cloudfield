@@ -16,8 +16,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
-// NameBranch renames run's branch to gitengine.SessionBranchPrefix+name, with the
-// session's id added when that name is taken, records source as who named
+// NameBranch renames run's branch to its workspace's prefix and name, with
+// the session's id added when that name is taken, records source as who named
 // it and returns the new name. It refuses, with a *protocol.Error that
 // says why, a name gitengine.NormalizeBranchName refuses and a branch
 // whose name is final: someone named it, its first turn ended, it was
@@ -45,7 +45,11 @@ func (s *Scheduler) NameBranch(ctx context.Context, run domain.RunID, name strin
 		why = "the session has ended"
 	}
 	if why != "" {
-		if normalized, normErr := gitengine.NormalizeBranchName(name); normErr == nil && row.Branch == gitengine.SessionBranchPrefix+normalized {
+		ws, wsErr := s.cfg.Store.GetWorkspace(ctx, row.WorkspaceID)
+		if wsErr != nil {
+			return "", wsErr
+		}
+		if normalized, normErr := gitengine.NormalizeBranchName(name); normErr == nil && gitengine.RenamedTo(row.ID, ws.BranchPrefix, normalized, row.Branch) {
 			return row.Branch, nil
 		}
 		return "", &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("the branch %s keeps its name: %s", row.Branch, why)}
@@ -210,7 +214,11 @@ func (s *Scheduler) renameBranch(ctx context.Context, entry *supervised, row *do
 	// store must follow even when the caller is cancelled.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finalizeTimeout)
 	defer cancel()
-	branch, err := s.cfg.Git.RenameRunBranch(ctx, row.ID, gitengine.SessionBranchPrefix, name, func(old, renamed string) error {
+	ws, err := s.cfg.Store.GetWorkspace(ctx, row.WorkspaceID)
+	if err != nil {
+		return "", err
+	}
+	branch, err := s.cfg.Git.RenameRunBranch(ctx, row.ID, ws.BranchPrefix, name, source == domain.BranchFallback, func(old, renamed string) error {
 		return s.renameInCheckout(ctx, cid, old, renamed)
 	})
 	if branch == "" {

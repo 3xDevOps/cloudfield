@@ -1499,7 +1499,7 @@ func TestEachKindOfCheckoutIsChecked(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		checkout, _, err := e.CreateSpareCheckoutAt(t.Context(), readerWS, readerRun, runCheckoutGit(t, repo, "rev-parse", "main"), "main", "", false)
+		checkout, _, err := e.CreateSpareCheckoutAt(t.Context(), readerWS, readerRun, runCheckoutGit(t, repo, "rev-parse", "main"), "main", domain.DefaultBranchPrefix, "", false)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -3,6 +3,8 @@ package gitengine
 import (
 	"strings"
 	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 func TestSlugify(t *testing.T) {
@@ -33,7 +35,7 @@ func TestSlugify(t *testing.T) {
 // `git diff`, so the task leads and the session id comes only after it.
 func TestBranchNamesLeadWithTheTask(t *testing.T) {
 	const run = "run-7k2m9q4xbd"
-	got := branchNames(SessionBranchPrefix, "fix the bug", run)
+	got := branchNames(domain.DefaultBranchPrefix, "fix the bug", run)
 	want := []string{"cloudfield/fix-the-bug", "cloudfield/fix-the-bug-7k2m9q4xbd", "cloudfield/fix-the-bug-run-7k2m9q4xbd"}
 	if strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Errorf("branchNames = %q, want %q", got, want)
@@ -42,7 +44,7 @@ func TestBranchNamesLeadWithTheTask(t *testing.T) {
 
 func TestBranchNamesWithoutAUsableTask(t *testing.T) {
 	const run = "run-7k2m9q4xbd"
-	got := branchNames(SessionBranchPrefix, "!!!", run)
+	got := branchNames(domain.DefaultBranchPrefix, "!!!", run)
 	want := []string{"cloudfield/7k2m9q4xbd", "cloudfield/run-7k2m9q4xbd"}
 	if strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Errorf("branchNames with empty slug = %q, want %q", got, want)

@@ -29,7 +29,7 @@ func newEndedSession(t *testing.T, id domain.RunID) endedSession {
 	}
 	seedBareMain(t, e, "ws1")
 	fork := runCheckoutGit(t, repo, "rev-parse", "refs/heads/main")
-	checkout, branch, err := e.CreateRunCheckoutAt(ctx, "ws1", id, fork, "main", "a task", "", false)
+	checkout, branch, err := e.CreateRunCheckoutAt(ctx, "ws1", id, fork, "main", domain.DefaultBranchPrefix, "a task", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +254,7 @@ func TestReopenTakesEveryRepositoryOrNone(t *testing.T) {
 	s := newEndedSession(t, "run-two")
 	ctx := t.Context()
 	key := domain.RepoKey(s.run.ID, 1)
-	extra, branch, err := s.e.CreateRunCheckoutAt(ctx, "ws1", key, s.fork, "main", "a task", "", false)
+	extra, branch, err := s.e.CreateRunCheckoutAt(ctx, "ws1", key, s.fork, "main", domain.DefaultBranchPrefix, "a task", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,7 +293,7 @@ func TestReopenReusesACheckoutStillOnDisk(t *testing.T) {
 	}
 	seedBareMain(t, e, "ws1")
 	fork := runCheckoutGit(t, repo, "rev-parse", "refs/heads/main")
-	checkout, branch, err := e.CreateRunCheckoutAt(ctx, "ws1", "run-kept", fork, "main", "a task", "", false)
+	checkout, branch, err := e.CreateRunCheckoutAt(ctx, "ws1", "run-kept", fork, "main", domain.DefaultBranchPrefix, "a task", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}

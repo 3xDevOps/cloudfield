@@ -26,7 +26,7 @@ func TestKVMAPauseTheGuestRefusesLeavesTheSessionRunning(t *testing.T) {
 	key := fmt.Sprintf("run-vmpause-%x", time.Now().Unix())
 	t.Cleanup(func() { _ = h.e.destroy(context.Background(), key) })
 	t.Cleanup(func() { _ = h.git.RemoveRunHistory(context.Background(), domain.RunID(key)) })
-	checkout, _, err := h.git.CreateRunCheckoutAt(t.Context(), ws, domain.RunID(key), base, "main", "a task", "", false)
+	checkout, _, err := h.git.CreateRunCheckoutAt(t.Context(), ws, domain.RunID(key), base, "main", domain.DefaultBranchPrefix, "a task", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}

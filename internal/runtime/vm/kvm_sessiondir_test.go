@@ -82,7 +82,7 @@ func TestKVMSessionDirAtBothPaths(t *testing.T) {
 	for i := range 17 {
 		run := domain.RunID(fmt.Sprintf("%s-%02d", prefix, i))
 		t.Cleanup(func() { _ = h.git.RemoveRunHistory(context.Background(), run) })
-		checkout, _, checkoutErr := h.git.CreateRunCheckoutAt(t.Context(), ws, run, base, "main", "a task", "", false)
+		checkout, _, checkoutErr := h.git.CreateRunCheckoutAt(t.Context(), ws, run, base, "main", domain.DefaultBranchPrefix, "a task", "", false)
 		if checkoutErr != nil {
 			t.Fatal(checkoutErr)
 		}

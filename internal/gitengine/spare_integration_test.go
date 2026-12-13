@@ -5,6 +5,8 @@ package gitengine
 import (
 	"strings"
 	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // A teammate's clone fetches through the server's own upload-pack. It is
@@ -25,7 +27,7 @@ func TestAFetchThroughTheServerNeverSeesASpare(t *testing.T) {
 	before := seen()
 
 	base := bareRevParse(t, e, "ws1", "refs/heads/main")
-	checkout, made, err := e.CreateSpareCheckoutAt(ctx, "ws1", "run-spare1", base, "main", "", false)
+	checkout, made, err := e.CreateSpareCheckoutAt(ctx, "ws1", "run-spare1", base, "main", domain.DefaultBranchPrefix, "", false)
 	if err != nil {
 		t.Fatalf("CreateSpareCheckoutAt: %v", err)
 	}
@@ -40,7 +42,7 @@ func TestAFetchThroughTheServerNeverSeesASpare(t *testing.T) {
 		t.Fatalf("a fetch after the spare published:\n%s\nwant what it saw before:\n%s", got, before)
 	}
 
-	branch, err := e.NameRunBranch(ctx, "run-spare1", "Fix login bug", "")
+	branch, err := e.NameRunBranch(ctx, "run-spare1", domain.DefaultBranchPrefix, "Fix login bug", "")
 	if err != nil {
 		t.Fatalf("NameRunBranch: %v", err)
 	}
@@ -49,7 +51,7 @@ func TestAFetchThroughTheServerNeverSeesASpare(t *testing.T) {
 		t.Fatalf("a fetch after the claim, which made %s:\n%s", branch, got)
 	}
 
-	if _, _, err = e.CreateSpareCheckoutAt(ctx, "ws1", "run-spare2", base, "main", "", false); err != nil {
+	if _, _, err = e.CreateSpareCheckoutAt(ctx, "ws1", "run-spare2", base, "main", domain.DefaultBranchPrefix, "", false); err != nil {
 		t.Fatalf("CreateSpareCheckoutAt: %v", err)
 	}
 	if err = e.ReleaseSpareBranch(ctx, "ws1", "run-spare2"); err != nil {

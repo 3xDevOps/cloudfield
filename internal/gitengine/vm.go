@@ -49,8 +49,8 @@ const (
 
 // createVMCheckout claims the run branch and records the checkout; its
 // disk is made when the VM is created, which knows the user who owns it.
-func (e *Engine) createVMCheckout(ctx context.Context, repo string, ws domain.WorkspaceID, run domain.RunID, checkoutPath, baseCommit, baseBranch, task, named, origin string, spare bool) (string, string, error) {
-	branch, ref, err := e.reserveRunRef(ctx, repo, baseCommit, baseBranch, run, task, named, spare)
+func (e *Engine) createVMCheckout(ctx context.Context, repo string, ws domain.WorkspaceID, run domain.RunID, checkoutPath, baseCommit, baseBranch, prefix, task, named, origin string, spare bool) (string, string, error) {
+	branch, ref, err := e.reserveRunRef(ctx, repo, baseCommit, baseBranch, prefix, run, task, named, spare)
 	if err != nil {
 		return "", "", err
 	}

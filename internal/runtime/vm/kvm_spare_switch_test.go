@@ -82,7 +82,7 @@ func TestKVMASwitchedSpareIsTheSessionAColdStartMakes(t *testing.T) {
 			hostGit(t, clone, "push", "--quiet", "origin", "main")
 			base := hostGit(t, repo, "rev-parse", "main")
 
-			checkout, made, err := h.git.CreateSpareCheckoutAt(t.Context(), ws, spare, base, "main", "", true)
+			checkout, made, err := h.git.CreateSpareCheckoutAt(t.Context(), ws, spare, base, "main", domain.DefaultBranchPrefix, "", true)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -130,7 +130,7 @@ func TestKVMASwitchedSpareIsTheSessionAColdStartMakes(t *testing.T) {
 			lead := hostGit(t, repo, "rev-parse", leadBranch)
 			differ := len(strings.Split(hostGit(t, repo, "diff", "--name-only", base, lead), "\n"))
 
-			coldCheckout, coldBranch, err := h.git.CreateRunCheckoutAt(t.Context(), ws, cold, lead, leadBranch, "a task", "", true)
+			coldCheckout, coldBranch, err := h.git.CreateRunCheckoutAt(t.Context(), ws, cold, lead, leadBranch, domain.DefaultBranchPrefix, "a task", "", true)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -144,7 +144,7 @@ func TestKVMASwitchedSpareIsTheSessionAColdStartMakes(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Logf("%s: switched a checkout of %d files to a commit %d files differ in, in %s", size.name, size.files, differ, time.Since(began).Round(time.Millisecond))
-			branch, err := h.git.NameRunBranch(t.Context(), spare, "a task", "")
+			branch, err := h.git.NameRunBranch(t.Context(), spare, domain.DefaultBranchPrefix, "a task", "")
 			if err != nil {
 				t.Fatal(err)
 			}

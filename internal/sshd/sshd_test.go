@@ -105,6 +105,8 @@ func (g *fakeGit) ReceivePack(_ context.Context, ws domain.WorkspaceID, stdin io
 	return 0, nil
 }
 
+func (g *fakeGit) CheckBranchPrefix(context.Context, domain.WorkspaceID, string) error { return nil }
+
 type fakeRecentReplay struct {
 	data            []byte
 	cols            uint

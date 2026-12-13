@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // objectFiles seeds workspace ws1 with a pack and one loose object and returns
@@ -37,7 +39,7 @@ func TestCreateRunCheckoutAtCopiesObjectFiles(t *testing.T) {
 	repo, loose, pack := objectFiles(t, e)
 	base := runCheckoutGit(t, repo, "rev-parse", "--verify", "refs/heads/main")
 
-	checkout, _, err := e.CreateRunCheckoutAt(t.Context(), "ws1", "run-copy", base, "main", "copy", "", true)
+	checkout, _, err := e.CreateRunCheckoutAt(t.Context(), "ws1", "run-copy", base, "main", domain.DefaultBranchPrefix, "copy", "", true)
 	if err != nil {
 		t.Fatalf("CreateRunCheckoutAt: %v", err)
 	}
@@ -85,7 +87,7 @@ func TestCreateRunCheckoutAtLinksObjectFilesWithoutCopyObjects(t *testing.T) {
 	repo, loose, _ := objectFiles(t, e)
 	base := runCheckoutGit(t, repo, "rev-parse", "--verify", "refs/heads/main")
 
-	checkout, _, err := e.CreateRunCheckoutAt(t.Context(), "ws1", "run-link", base, "main", "link", "", false)
+	checkout, _, err := e.CreateRunCheckoutAt(t.Context(), "ws1", "run-link", base, "main", domain.DefaultBranchPrefix, "link", "", false)
 	if err != nil {
 		t.Fatalf("CreateRunCheckoutAt: %v", err)
 	}
