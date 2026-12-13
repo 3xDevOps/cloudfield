@@ -127,7 +127,8 @@ You do this once per agent, per person.
    **Copy login command**, paste it at a shell prompt in the environment
    terminal, check the command and press Enter. For the CLI, run
    `cloudfield agent login <name>` on your computer with the same terminal
-   free. Complete sign-in and type `exit` at the shell prompt.
+   free. Complete sign-in. Before typing `exit` at the main shell prompt,
+   save any work in other environment tabs. They close too.
 
    **Developer nightly.** **Agents** > **Sign in** on the agent's row opens
    the sign-in dialog ([agents.md](agents.md#sign-in-from-the-dashboard)).

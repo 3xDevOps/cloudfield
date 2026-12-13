@@ -475,9 +475,10 @@ The closing steps name a command on this machine by its new name only where
 that name, link or file, runs the CLI just installed and `PATH` finds it there.
 
 - `--role server` with no terminal installs the binaries, then exits 1 with
-  instructions for [first boot](#first-boot). On v0.10.0 add the
-  [access choice](#first-boot)
-  to the printed install command when using the relay.
+  instructions for [first boot](#first-boot). For a v0.10.0 server,
+  replace `<account|approved-devices>` in the printed command with
+  `account` or `approved-devices`. If the installer prints only
+  `--edge-url`, append `--edge-access` and your choice.
 - When `sudo` fails, for example because it needs a password and there is no
   terminal, the script exits 1. If it was installing `cloudfield` alone, as on
   macOS or with `--client`, it names the install that needs no `sudo`:
