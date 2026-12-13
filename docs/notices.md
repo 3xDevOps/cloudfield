@@ -1,5 +1,14 @@
 # Open source notices
 
+For the default v0.10.0 installer, see the
+[notices for that release](https://github.com/3xDevOps/cloudfield/blob/v0.10.0/docs/notices.md).
+Its Play listing artwork uses VT323. The
+[VT323 license](https://github.com/3xDevOps/cloudfield/blob/v0.10.0/web/public/fonts/LICENSE-vt323.txt)
+is in the same release.
+
+The inventory below follows the current source, including changes for
+developers iterating on nightly builds.
+
 Cloudfield, including the Android app (packages `ai.cloudfield.android` and `io.aether.android`) and the
 dashboard it shows, is licensed under the GNU General Public License version
 3. The full text is [LICENSE](../LICENSE) in this repository, which the app's
@@ -248,9 +257,9 @@ member's home, each under its own licence, which
 (proprietary), `@agentclientprotocol/codex-acp` (Apache-2.0), and `pi-acp`
 (MIT).
 
-The dashboard's JavaScript dependencies and the server's Go modules run on
-the member's own server, not on the phone: the APK carries none of them.
-They are declared with their versions in
+The Android app bundles the client CLI, which embeds the dashboard. The
+dashboard JavaScript runs on the phone. The server runs on the Linux host.
+The dashboard and Go dependencies are listed in
 [`web/package.json`](../web/package.json) and [`go.mod`](../go.mod), each
 under its own licence. The word list the CLI makes sign-ins passphrases
 from, [`internal/signinfile/words.go`](../internal/signinfile/words.go), is the
