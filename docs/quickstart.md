@@ -17,11 +17,14 @@ nightly** notes cover the newer setup for people iterating on Cloudfield
   to push a branch and open a pull request. Use a ChatGPT account with
   Codex access and device code login enabled. [Agents](harnesses.md) covers other CLIs.
 
-If you have an invitation, install only the client in step 1. Run
-`cloudfield login` on your computer, then open the private invitation
-link your admin sent you. On v0.10.0 the server ID alone cannot admit
-a new member. Wait for device approval if requested. Check
-`cloudfield workspace list` and continue at step 5.
+If a teammate invited you, install only the client in step 1. For an
+invitation link, run `cloudfield login` on your computer, then
+`cloudfield link '<invite link>'`. Replace the quoted URL with the whole
+private link and keep the quotes. On Windows, use PowerShell and
+`aether.exe link '<invite link>'` to pass the URL directly.
+Wait for device approval if requested. A server ID alone is insufficient.
+For a direct address or invite code, [choose your connection](networking.md#which-path-to-use).
+Check `cloudfield workspace list` and continue at step 5.
 
 For help from a coding agent, install the client first and give it the
 prompt from `cloudfield help agents`. This reads the installed guide.
