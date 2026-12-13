@@ -11,6 +11,15 @@ import (
 // MaxLaunchBranchLen caps, in bytes, a branch name a person gives at launch.
 const MaxLaunchBranchLen = 200
 
+// shellSpecial is the first character of s that a shell gives a meaning
+// to, or "".
+func shellSpecial(s string) string {
+	if i := strings.IndexAny(s, "$`;|&<>()'\"!#{}"); i >= 0 {
+		return s[i : i+1]
+	}
+	return ""
+}
+
 // launchBranchName is the branch name a person gave at launch, with the
 // space around it trimmed and its case kept, or why it cannot be one.
 func (e *Engine) launchBranchName(ctx context.Context, name string) (string, error) {
@@ -25,6 +34,8 @@ func (e *Engine) launchBranchName(ctx context.Context, name string) (string, err
 		why = "it starts with refs/; give the branch name without it"
 	case strings.HasPrefix(name, "-"):
 		why = "it starts with -"
+	case shellSpecial(name) != "":
+		why = fmt.Sprintf("it contains %s, which is not allowed in a session branch name", shellSpecial(name))
 	case e.checkBranchName(ctx, name) != nil:
 		why = "git check-ref-format refuses it as a branch name"
 	}

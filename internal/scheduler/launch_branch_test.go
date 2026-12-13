@@ -101,14 +101,19 @@ func TestALaunchRefusedForItsBranchNameLeavesNothing(t *testing.T) {
 		return len(e.rt.containers)
 	}
 	beforeRefs, beforeSandboxes := refs(), sandboxes()
-	for name, why := range map[string]string{
+	refused := map[string]string{
 		other.Branch: "a branch of that name already exists",
 		"team/x":     "a branch of that name already exists",
 		"team":       "it nests with the branch team/x",
 		"main":       "it is a protected branch name",
 		"a..b":       "git check-ref-format refuses it",
 		"refs/x":     "it starts with refs/",
-	} {
+	}
+	for _, c := range "$`;|&<>()'\"!#{}" {
+		name := "fix/" + string(c) + "x"
+		refused[name] = fmt.Sprintf("invalid branch name %q: it contains %c, which is not allowed in a session branch name", name, c)
+	}
+	for name, why := range refused {
 		_, err := e.sched.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.member.ID, "another task", "fake", domain.LaunchTUI, domain.LaunchOptions{Branch: name})
 		refusedLaunch(t, err, why)
 		runs, err := e.db.ListRunsByMember(ctx, e.member.ID)

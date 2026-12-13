@@ -4,6 +4,7 @@ package gitengine
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -68,6 +69,9 @@ func TestALaunchTakesTheExactBranchName(t *testing.T) {
 	if out := gitcFail(t, cl, "push", "--force", url("ws1"), "HEAD:refs/heads/"+branch); !strings.Contains(out, "owned by the Cloudfield server") {
 		t.Fatalf("force-push to the named branch was not refused:\n%s", out)
 	}
+	if _, branch, err := e.CreateNamedRunCheckoutAt(ctx, "ws1", "run-plain1", base, "main", "fix/Login_2.1", "", false); err != nil || branch != "fix/Login_2.1" {
+		t.Fatalf("CreateNamedRunCheckoutAt fix/Login_2.1 = %q, %v", branch, err)
+	}
 }
 
 // A name the repository cannot give a new session is refused with the
@@ -93,7 +97,7 @@ func TestALaunchNameThatCannotBeHeldIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for name, why := range map[string]string{
+	refused := map[string]string{
 		other:                       "a branch of that name already exists",
 		"team/x":                    "a branch of that name already exists",
 		"Main":                      "a branch of that name already exists",
@@ -113,11 +117,18 @@ func TestALaunchNameThatCannotBeHeldIsRefused(t *testing.T) {
 		"-x":                        "it starts with -",
 		"x.lock":                    "git check-ref-format refuses it",
 		"a b":                       "git check-ref-format refuses it",
-		"a@{b":                      "git check-ref-format refuses it",
+		"a@{b":                      "it contains {, which is not allowed in a session branch name",
 		"   ":                       "it is empty",
 		strings.Repeat("n", 201):    "it is longer than 200 bytes",
 		"fix/" + other + "/nested ": "it nests with the branch fix",
-	} {
+		"-x$":                       "it starts with -",
+		"a$b..c":                    "it contains $",
+	}
+	for _, c := range "$`;|&<>()'\"!#{}" {
+		name := "feat/a" + string(c) + "b" + string(c)
+		refused[name] = fmt.Sprintf("invalid branch name %q: it contains %c, which is not allowed in a session branch name", name, c)
+	}
+	for name, why := range refused {
 		before := heldRefs(t, e)
 		_, checkErr := e.CheckLaunchBranch(ctx, "ws1", "develop", name)
 		_, branch, err := e.CreateNamedRunCheckoutAt(ctx, "ws1", "run-refused1", base, "develop", name, "", false)
