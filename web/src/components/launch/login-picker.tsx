@@ -12,23 +12,25 @@ import { limitWords } from '@/routes/settings/usage'
 const automatic = '@automatic'
 const addLogin = '@add'
 
-/** The member's own Claude Code logins, read anew each time `enabled` turns on or `attempt` changes; null while off or reading. `addedRefused` is agent.login.list's added_refused. */
-export function useOwnLogins(client: Pick<Api, 'agentLoginState'>, enabled: boolean, attempt = 0): { logins: AgentLogin[] | null; addedRefused: string | null; error: string | null } | null {
-  const [read, setRead] = useState<{ logins: AgentLogin[] | null; addedRefused: string | null; error: string | null } | null>(null)
+/** The member's own logins, read anew each time `enabled` turns on or `attempt` changes; null while off or reading. `addedRefused` is agent.login.list's added_refused. */
+export function useOwnLogins(client: Pick<Api, 'agentLoginState'>, enabled: boolean, attempt = 0, agent = loginAgent): { logins: AgentLogin[] | null; addedRefused: string | null; error: string | null } | null {
+  const [read, setRead] = useState<{ attempt: number; logins: AgentLogin[] | null; addedRefused: string | null; error: string | null } | null>(null)
   useEffect(() => {
     if (!enabled) return
     let live = true
-    client.agentLoginState(loginAgent).then(
-      (list) => live && setRead({ logins: list.logins, addedRefused: list.added_refused || null, error: null }),
-      (err: unknown) => live && setRead({ logins: null, addedRefused: null, error: message(err) }),
+    client.agentLoginState(agent).then(
+      (list) => live && setRead(list.agent === agent
+        ? { attempt, logins: list.logins, addedRefused: list.added_refused || null, error: null }
+        : { attempt, logins: null, addedRefused: null, error: 'The server returned logins for another agent.' }),
+      (err: unknown) => live && setRead({ attempt, logins: null, addedRefused: null, error: message(err) }),
     )
     return () => {
       live = false
       // A list read before must not stand for the next one: a login removed since would still be offered.
       setRead(null)
     }
-  }, [client, enabled, attempt])
-  return enabled ? read : null
+  }, [client, enabled, attempt, agent])
+  return enabled && read?.attempt === attempt ? read : null
 }
 
 function orList(names: string[]): string {

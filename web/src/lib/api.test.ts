@@ -186,13 +186,40 @@ describe('linear methods', () => {
   })
 })
 
-describe('Claude Code login methods', () => {
+describe('agent login methods', () => {
   beforeEach(() => {
     window.sessionStorage.setItem('aether.token', 'tok_logins')
   })
   afterEach(() => {
     vi.unstubAllGlobals()
     window.sessionStorage.clear()
+  })
+
+  it('keeps named Codex targets on the wire, including over a local link', async () => {
+    const requests: unknown[] = []
+    const input = crypto.randomUUID()
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      const { api_key, ...params } = JSON.parse(String(init.body))
+      requests.push([url, params, api_key === input, init.redirect])
+      return Response.json({})
+    })
+    await api.codexNamedKey(input, { name: 'work' }, 'link-a')
+    await api.codexNamedKey(input, { login_id: 'lgn-work' }, 'link-a')
+    for (const target of [{ name: '' }, { login_id: '' }, { login_id: 'default' }]) {
+      expect(() => api.codexNamedKey(input, target)).toThrow('Choose a named Codex login.')
+    }
+    await api.agentLoginAdd('codex', 'work')
+    await api.agentLoginAdd('codex', '', { replace: 'lgn-work' })
+    await api.agentLoginRemove('codex', 'lgn-work')
+    await api.accountUsage({ login: 'lgn-work' })
+    expect(requests).toEqual([
+      ['/api/v1/agent.login.api_key', { agent: 'codex', name: 'work', gateway_link: 'link-a' }, true, 'error'],
+      ['/api/v1/agent.login.api_key', { agent: 'codex', login_id: 'lgn-work', replace: true, gateway_link: 'link-a' }, true, 'error'],
+      ['/api/v1/agent.login.add', { agent: 'codex', name: 'work' }, false, undefined],
+      ['/api/v1/agent.login.add', { agent: 'codex', replace: 'lgn-work' }, false, undefined],
+      ['/api/v1/agent.login.remove', { agent: 'codex', login_id: 'lgn-work' }, false, undefined],
+      ['/api/v1/account.usage', { login: 'lgn-work' }, false, undefined],
+    ])
   })
 
   it('refuses key redirects and never forwards an echoed key error to the global upgrade notice', async () => {

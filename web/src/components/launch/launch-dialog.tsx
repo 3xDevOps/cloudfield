@@ -8,6 +8,7 @@ import { RefusalNotes, SignedOutNote } from '@/components/launch/agent-picker'
 import { AccountPicker, readiness, useAccountStatus } from '@/components/launch/account-picker'
 import { agentLabel } from '@/components/launch/modes'
 import { loginAgent } from '@/components/agents/agent-logins'
+import { useCodexPicker } from '@/components/launch/codex-login-picker'
 import { LoginPicker, MoveSwitch, useOwnLogins } from '@/components/launch/login-picker'
 import { automaticFallback, BranchField, ChildRunsSwitch, type ChildRunsChoice, fallbackParams, FallbackOptions, ownLoginsOnly, RunLimitsOption, WorkspaceLine } from '@/components/launch/launch-options'
 import { PermissionControl, permissionFeature } from '@/components/launch/permission-control'
@@ -181,6 +182,10 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   const errorCallout = useRef<HTMLDivElement>(null)
   const shown = useRef(true)
   const sharedAccount = account !== '' && account !== ownAccountID
+  const codex = useCodexPicker({
+    agent: agents ? choice.agent : undefined, owner: ownAccountID, account, permission, open,
+    initial: restored?.codexLogin, disabled: launching, onChange: () => setError(null),
+  })
   const loginsServer = useLoginsServer()
   const loginsOffered = open && !sharedAccount && harness === loginAgent && loginsServer
   const [loginAttempt, setLoginAttempt] = useState(0)
@@ -293,6 +298,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     ...(link ? { linear: link } : {}),
     ...(branch ? { branch } : {}),
     ...(login ? { login } : {}),
+    ...(codex.pick && { codexLogin: codex.pick }),
     ...(followUp ? { followUp } : {}),
     ...(reopened ? { reopened } : {}),
   })
@@ -303,7 +309,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     const failure = state.setLaunchDraft(current(), !launchDraftError)
     if (failure && !storageFailed.current) toast.error(`Draft could not be saved in this browser: ${failure}`)
     storageFailed.current = failure !== null
-  }, [identityKey, draftID, open, workspaceID, extras, account, fallback, permission, childRuns, limits, harness, mode, model, effort, task, branch, link, login, followUp, reopened, launchDraftError])
+  }, [identityKey, draftID, open, workspaceID, extras, account, fallback, permission, childRuns, limits, harness, mode, model, effort, task, branch, link, login, codex.pick, followUp, reopened, launchDraftError])
 
   const collapse = () => {
     setPickedWorkspace(workspaceID)
@@ -409,6 +415,10 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     if (Object.keys(parsedLimits.limits).length && serverLimits.limits === null) {
       throw new Error(`Session limits need a server that answers server.run_limits: ${serverLimits.error ?? 'still reading the server limits, try again in a moment'}`)
     }
+    if (codex.pick) {
+      await codex.verify()
+      if (!signedIn() || !shown.current || ended.current) throw new Error('Launch cancelled.')
+    }
     const params: RunLaunchParams = {
       workspace_id: workspaceID,
       harness,
@@ -422,8 +432,9 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
       ...(link ? { linear_issue_url: link.url } : {}),
       ...(branch.trim() ? { branch: branch.trim() } : {}),
       ...(sharedAccount ? { account_member_id: account } : {}),
-      ...(pickedLogin ? { login: pickedLogin } : {}),
-      ...fallbackParams(fallback, accounts, account, ownForm),
+      ...(codex.pick
+        ? { login: codex.pick.id, no_fallback: true }
+        : { ...(pickedLogin && { login: pickedLogin }), ...fallbackParams(fallback, accounts, account, ownForm) }),
       ...extraRepos,
       ...(childRunsOffered && childRuns && mode !== 'headless' ? { children: childRuns } : {}),
       ...(Object.keys(parsedLimits.limits).length ? { limits: parsedLimits.limits } : {}),
@@ -530,7 +541,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
         </Callout>
       )}
       {agents && agentError === null && <RefusalNotes agents={agents} accountName={accountName} accountPlace={phone ? 'More options → Account' : 'Account'} />}
-      {agents && agentError === null && <SignedOutNote agent={choice.agent} owner={sharedAccount ? accountName : undefined} signedIn={!!pickedAdded && !pickedAdded.problem} />}
+      {agents && agentError === null && !codex.selected && <SignedOutNote agent={choice.agent} owner={sharedAccount ? accountName : undefined} signedIn={!!pickedAdded && !pickedAdded.problem} />}
       {pickedAdded?.problem && (
         <Callout
           tone="needs-you"
@@ -559,13 +570,14 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   // Ticks while open, so a usage window that resets drops out.
   useClock()
   const now = Date.now()
-  const accountReadiness = (member: Member) => readiness(accountStatus[member.id], harness, member.id === ownAccountID ? undefined : member.display_name, now)
-  // Only the default login's usage is read here, with the account's when there are several accounts.
+  const accountReadiness = (member: Member) => codex.pick && member.id === ownAccountID
+    ? null : readiness(accountStatus[member.id], harness, member.id === ownAccountID ? undefined : member.display_name, now)
+  // Claude Code only reads default usage, with the account's when there are several accounts.
   const loginUsage = { default: accountStatus[ownAccountID]?.usage?.find((provider) => provider.provider === loginAgent) }
   const moves = !fallbackParams(fallback, accounts, account, ownForm).no_fallback
   const setMoves = (on: boolean) => { fallbackPicked.current = true; setFallback({ ...fallback, off: !on }) }
   const moveSwitch = severalLogins && <MoveSwitch accounts={accounts.length > 1} moves={moves} onMoves={setMoves} disabled={launching} />
-  const loginChoice = loginsOffered && (ownLogins
+  const claudeChoice = loginsOffered && (ownLogins
     ? (
       <div className="flex flex-col gap-1">
         <LoginPicker logins={ownLogins} value={login?.id ?? ''} onChange={(id) => setLogin(id ? { id, name: ownLogins.find((item) => item.id === id)?.name ?? id } : null)} onAdd={canSignIn ? () => openSignIn({ agent: loginAgent, mode: 'add', onAdded: pickAdded }) : undefined} addRefused={addedRefused} usage={loginUsage} now={now} moves={moves} move={moveSwitch} disabled={launching} />
@@ -586,13 +598,14 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
           <Button type="button" size="sm" variant="secondary" onClick={() => setLoginAttempt((n) => n + 1)}>Retry login read</Button>
         </div>
       ))
+  const loginChoice = codex.field ?? claudeChoice
   const fallbackOffered = accounts.length > 1 || severalLogins
   // A phone keeps the login and its switch above More options, in sight with it shut.
   const accountChoice = (fallbackOffered || (!phone && loginChoice)) && (
     <div className="flex flex-col gap-3">
       {accounts.length > 1 && <AccountPicker accounts={accounts} ownAccountID={ownAccountID} value={account} onChange={(next) => { accountPicked.current = true; setError(null); setAccount(next) }} agentName={harness ? agentLabel(choice.agent, harness) : ''} status={accountReadiness} disabled={launching} />}
       {!phone && loginChoice}
-      {fallbackOffered && (
+      {fallbackOffered && !codex.pick && (
         <>
           <FallbackOptions accounts={accounts} ownAccountID={ownAccountID} account={account} logins={ownForm} fallback={fallback} onFallback={(next) => { fallbackPicked.current = true; setFallback(next) }} status={accountReadiness} />
           {savesDefaults && <SaveAccountDefault choice={JSON.stringify([account, fallback])} onSave={saveAccountDefault} saves={severalLogins || loginChoice ? 'For every device. The login is not saved.' : 'For every device.'} />}
@@ -632,7 +645,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     </>
   )
   // agents is null while the chosen account's list is read, and harness may still be the last account's.
-  const launchDisabled = launching || !accountsRead || accountsReadError !== null || !workspace || !account || !harness || !agents || taskMissing || dictating || loginWait !== null || (listMatters && ownRead === null)
+  const launchDisabled = launching || codex.blocked || !accountsRead || accountsReadError !== null || !workspace || !account || !harness || !agents || taskMissing || dictating || loginWait !== null || (listMatters && ownRead === null)
 
   const submitIfReady = () => { if (open && !launchDisabled) void submit() }
   const launchKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -728,7 +741,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
           {closedOffer}
           <TaskField mode={mode} task={task} onTask={setTask} autoFocus shared={shared} linked={linked} images={imagesOffered ? pictures : undefined} />
           <div className={group}>
-            <AgentField choice={choice} onSetUp={setUp} onChoice={edited} owner={sharedAccount ? accountName : undefined} picked={pickedAdded && { agent: loginAgent, problem: pickedAdded.problem }} disabled={launching} />
+            <AgentField choice={choice} onSetUp={setUp} onChoice={edited} owner={sharedAccount ? accountName : undefined} picked={codex.selected ? { agent: 'codex', problem: codex.selected.problem } : pickedAdded && { agent: loginAgent, problem: pickedAdded.problem }} disabled={launching} />
             <AgentOptions choice={choice} onSetUp={setUp} onChoice={edited} disabled={launching} />
             {notes}
           </div>

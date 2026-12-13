@@ -2614,3 +2614,168 @@ describe('images', () => {
     expect(info).toHaveBeenLastCalledWith('A Background session cannot take images: its task is text only and it takes no input after it starts. Enhanced attaches images to the task.')
   })
 })
+
+describe('named Codex launch', () => {
+  const work = { id: 'lgn-work', name: 'work', kind: 'subscription', automatic: false, shared: false, position: 1 } as const
+  const logins = [{ ...work, id: 'default', name: 'default', kind: undefined }, work]
+  const info = { ...serverInfo, features: ['codex-logins', 'permission'] }
+
+  beforeEach(() => {
+    useStore.setState({ info, identityKey: 'member-a', capabilities: { gateway: 'server', methods: ['*'], ws: ['terminal'] } })
+    vi.mocked(api.serverInfo).mockResolvedValue(info)
+    vi.mocked(api.agentList).mockResolvedValue([claude({ name: 'codex', display_name: 'Codex', login_problem: 'Expired', login_blocks_launch: true })])
+    vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'codex', logins })
+  })
+
+  it('offers Login with a signed-out default and launches only on the chosen ID', async () => {
+    await open()
+    const picker = screen.queryByRole('combobox', { name: 'Login' })
+    expect(!!picker).toBe(true)
+    expect(picker?.textContent).toContain('Default login')
+    await pickOption(picker!, /^work/)
+    expect(screen.getByText(/Private login · ChatGPT/)).toBeDefined()
+    fireEvent.click(launchButton())
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ harness: 'codex', login: work.id, no_fallback: true })))
+  })
+
+  const codexLogin = { id: work.id, name: work.name, kind: work.kind, owner: alice.id }
+  const restore = (over: Partial<LaunchDraft> = {}) => useStore.setState({ launchDraft: draft({ harness: 'codex', codexLogin, ...over }) })
+
+  it.each(['tui', 'acp', 'headless'] as const)('preserves %s, permission and task but suppresses saved fallback for a key', async (mode) => {
+    const key = { ...work, kind: 'api_key' as const, per_use: true }
+    vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'codex', logins: [key] })
+    vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob], shared_with: [] })
+    restore({ mode, permission: 'root', fallback: { off: false, order: [bob.id], excluded: [] }, codexLogin: { ...codexLogin, kind: key.kind } })
+    await open()
+    expect(screen.getByText(/Private login · API key · billed per use/)).toBeDefined()
+    expect(accountSelect().textContent).not.toContain('Signed out')
+    expect(screen.queryByText('Fallback')).toBeNull()
+    expect(api.accountUsage).not.toHaveBeenCalledWith({ login: work.id })
+    fireEvent.click(launchButton())
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalled())
+    const params = vi.mocked(api.runLaunch).mock.calls[0]![0]
+    expect(params).toMatchObject({ harness: 'codex', login: work.id, mode, no_fallback: true, permission: 'root', task: 'keep this prompt' })
+    expect(params).not.toHaveProperty('account_member_id')
+    expect(params).not.toHaveProperty('fallback_account_member_ids')
+  })
+
+  it('keeps Login on the phone above More options and restores it from the draft', async () => {
+    atViewport(390, { pointer: 'coarse' })
+    await open()
+    await pickOption(await screen.findByRole('combobox', { name: 'Login' }), /^work/)
+    await waitFor(() => expect(useStore.getState().launchDraft?.codexLogin).toEqual(codexLogin))
+    expect(api.accountUsage).toHaveBeenCalledWith({ login: work.id })
+    expect(screen.getByText(/One session at a time/)).toBeDefined()
+    expect(screen.queryByRole('switch', { name: /Move/ })).toBeNull()
+  })
+
+  it.each(['old server', 'refused', 'removed', 'another agent', 'another owner', 'isolated', 'read error'])('holds a draft on %s until the owner chooses again', async (why) => {
+    restore(why === 'isolated' ? { permission: 'isolated' } : why === 'another owner' ? { codexLogin: { ...codexLogin, owner: bob.id } } : {})
+    if (why === 'old server') useStore.setState({ info: serverInfo })
+    if (why === 'another agent') vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins })
+    if (why === 'refused') vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'codex', logins, added_refused: 'Unsupported runtime' })
+    if (why === 'removed') vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'codex', logins: [] })
+    if (why === 'read error') vi.mocked(api.agentLoginState).mockRejectedValue(new Error('login read failed'))
+    render(<LaunchDialog />)
+    await act(async () => {})
+    expect(launchButton().disabled).toBe(true)
+    expect(screen.getAllByRole('alert').some((el) => /login|runtime/i.test(el.textContent ?? ''))).toBe(true)
+    fireEvent.submit(document.getElementById('launch-form')!)
+    expect(api.runLaunch).not.toHaveBeenCalled()
+  })
+
+  it('refuses a removed login even when the same name was recreated before Launch', async () => {
+    restore()
+    await open()
+    vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'codex', logins: [{ ...work, id: 'lgn-other' }] })
+    fireEvent.click(launchButton())
+    await screen.findByText('Launch failed')
+    expect(api.runLaunch).not.toHaveBeenCalled()
+    expect(launchButton().disabled).toBe(true)
+  })
+
+  it('blocks a pending launch after a reconnect or member change', async () => {
+    restore()
+    await open()
+    const check = Promise.withResolvers<typeof info>()
+    vi.mocked(api.serverInfo).mockReturnValueOnce(check.promise)
+    fireEvent.click(launchButton())
+    await waitFor(() => expect(api.serverInfo).toHaveBeenCalled())
+    await act(async () => {
+      useStore.setState({ staleSince: Date.now() })
+      useStore.setState({ staleSince: null })
+      check.resolve(info)
+    })
+    expect(api.runLaunch).not.toHaveBeenCalled()
+    expect(launchButton().disabled).toBe(true)
+  })
+
+  it.each(['account', 'agent'])('requires clearing a private selection after switching %s', async (change) => {
+    vi.mocked(api.agentList).mockResolvedValue([claude(), claude({ name: 'codex', display_name: 'Codex' })])
+    vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob], shared_with: [] })
+    restore()
+    await open()
+    if (change === 'account') await pickOption(accountSelect(), /^Bob/)
+    else await pickOption(agentSelect(), /^Claude Code/)
+    expect(launchButton().disabled).toBe(true)
+    expect(screen.queryByRole('combobox', { name: 'Login' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear private Codex login' }))
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
+    fireEvent.click(launchButton())
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledOnce())
+    const params = vi.mocked(api.runLaunch).mock.calls[0]![0]
+    expect(params.harness).toBe(change === 'account' ? 'codex' : 'claude')
+    expect(params.account_member_id).toBe(change === 'account' ? bob.id : undefined)
+    expect(params).not.toHaveProperty('login')
+  })
+
+  it.each([true, false])('hydrates a hidden local draft before binding the picker (saved choice %s)', async (saved) => {
+    const link = { server_configured: true, linked: true, addr: 'host', user: 'alice', repo: '', link_key: 'live-link' }
+    restore({ codexLogin: saved ? codexLogin : undefined })
+    useStore.setState({ paletteDialog: null, staleSince: Date.now(), capabilities: androidCaps, hydrated: true })
+    vi.mocked(api.localLinkStatus).mockResolvedValue(link)
+    render(<PaletteDialogs />)
+    await act(async () => {})
+    expect(api.agentLoginState).not.toHaveBeenCalled()
+    await act(async () => useStore.setState({ linkStatus: link, staleSince: null }))
+    await act(async () => useStore.setState({ paletteDialog: 'launch' }))
+    if (!saved) await pickOption(await screen.findByRole('combobox', { name: 'Login' }), /^work/)
+    expect(launchButton().disabled).toBe(false)
+    fireEvent.click(launchButton())
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ login: work.id, no_fallback: true })))
+  })
+
+  it('waits for live hydration and the fresh login list even when opened over the snapshot', async () => {
+    restore()
+    useStore.setState({ staleSince: Date.now() })
+    const pending = Promise.withResolvers<{ agent: string; logins: typeof logins }>()
+    vi.mocked(api.agentLoginState).mockReturnValueOnce(pending.promise)
+    render(<LaunchDialog />)
+    await act(async () => {})
+    expect(api.agentLoginState).not.toHaveBeenCalled()
+    expect(launchButton().disabled).toBe(true)
+    await act(async () => useStore.setState({ staleSince: null }))
+    expect(api.agentLoginState).toHaveBeenCalledWith('codex')
+    expect(launchButton().disabled).toBe(true)
+    await act(async () => pending.resolve({ agent: 'codex', logins }))
+    expect(launchButton().disabled).toBe(false)
+    act(() => useStore.setState({ info: { ...info, tailnet_hostname: 'changed.example.test' } }))
+    expect(launchButton().disabled).toBe(true)
+  })
+
+  it('requires a fresh selection after a bound draft reconnects', async () => {
+    restore()
+    await open()
+    act(() => useStore.getState().reconnect())
+    expect(launchButton().disabled).toBe(true)
+    const pending = Promise.withResolvers<{ agent: string; logins: typeof logins }>()
+    vi.mocked(api.agentLoginState).mockReturnValueOnce(pending.promise)
+    fireEvent.click(screen.getByRole('button', { name: 'Clear private Codex login' }))
+    expect(screen.queryByRole('combobox', { name: 'Login' })).toBeNull()
+    await act(async () => pending.resolve({ agent: 'codex', logins }))
+    await pickOption(await screen.findByRole('combobox', { name: 'Login' }), /^work/)
+    expect(launchButton().disabled).toBe(false)
+    fireEvent.click(launchButton())
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ login: work.id, no_fallback: true })))
+  })
+})
