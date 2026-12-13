@@ -607,6 +607,13 @@ the agent database under `~/.omp/agent/`. `ANTHROPIC_API_KEY` or
 `OPENAI_API_KEY` in the server's environment is the API-key alternative, and
 `ANTHROPIC_BASE_URL` sends Anthropic requests to a gateway.
 
+When an Enhanced session in a VM [wakes](failure-handling.md#sessions-in-vms)
+with `omp` idle on `openai-codex`, Cloudfield uses `omp`'s local `/fresh`
+command if the agent offers it. The next message gets a new connection to
+Codex instead of waiting on one that stopped answering during sleep. The
+conversation and model stay the same, including with **Agent default**.
+A turn that was running when the VM was saved carries on without a refresh.
+
 `omp` is a shipped name, and a shipped name always wins over a definition you
 stored with `cfd agent add omp`. To launch your own build, register it under
 a name Cloudfield does not ship.

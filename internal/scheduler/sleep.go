@@ -524,7 +524,7 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, 
 		if err = s.acp.packSurviving(ctx, entry, notGivenAt(openWake)); err != nil {
 			return woke{}, err
 		}
-		if err = s.wakeHeld(ctx, entry); err == nil {
+		if err = s.wakeHeld(ctx, entry, run); err == nil {
 			return woke{held: true}, nil
 		}
 		slog.Warn("scheduler: run a halted session VM again; waking it as one this server is not attached to", "run", entry.runID, "error", err)
@@ -582,6 +582,9 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, 
 		}
 		return woke{started: true}, errors.Join(err, s.stopAsleep(context.WithoutCancel(ctx), entry))
 	}
+	if how.restored {
+		s.refreshWokenOMP(ctx, entry, run)
+	}
 	if err = s.recordAwake(entry); err != nil {
 		return woke{started: true}, errors.Join(err, s.stopAsleep(context.WithoutCancel(ctx), entry))
 	}
@@ -602,6 +605,39 @@ func (s *Scheduler) syncWoken(ctx context.Context, entry *supervised) {
 	}
 	if _, err := s.syncTerminal(ctx, entry); err != nil {
 		slog.Warn("scheduler: read the terminal of a session that runs again", "run", entry.runID, "error", err)
+	}
+}
+
+// A buffered pong can make a dead Codex WebSocket look new to omp on
+// wake. Retire it while the run still excludes new prompts and option
+// changes, but never interrupt a turn that was saved with the VM.
+func (s *Scheduler) refreshWokenOMP(ctx context.Context, entry *supervised, run *domain.Run) {
+	if run.Harness != "omp" || run.Mode != domain.LaunchACP || s.AgentOverridden("omp") {
+		return
+	}
+	s.mu.Lock()
+	builtin := entry.agentKeeper != nil && entry.agentKeeper.BuiltinOMP
+	s.mu.Unlock()
+	if !builtin || s.agentWorking(entry) {
+		return
+	}
+	s.acp.mu.Lock()
+	r := s.acp.runs[run.ID]
+	if r == nil || r.session == nil || r.keeper == nil {
+		s.acp.mu.Unlock()
+		return
+	}
+	sess, keeper := r.session, r.keeper
+	s.acp.mu.Unlock()
+	// The SDK writes synchronously before it waits for a response. If
+	// the write outlasts even the response deadline, closing this attachment
+	// interrupts it without stopping the agent or wedging lifecycleMu.
+	timed, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	stop := time.AfterFunc(6*time.Second, func() { _ = keeper.Close() })
+	defer stop.Stop()
+	if err := sess.RefreshOMP(timed); err != nil {
+		slog.Warn("scheduler: refresh omp's Codex connection on wake", "run", run.ID, "error", err)
 	}
 }
 

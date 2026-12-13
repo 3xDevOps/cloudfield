@@ -1,9 +1,11 @@
 package scheduler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -123,6 +125,203 @@ func TestAnIdleVMIsHaltedInMemoryAndAPromptRunsItAgainWithoutReattaching(t *test
 	}
 	if noticed("Woke from sleep", "")(page.Items) {
 		t.Fatal("the wake of a halted VM, which lost nothing, was noted in the conversation")
+	}
+}
+
+// OMP advertises /fresh as a local command after opening the conversation.
+func (r *acpRuntime) useOMP() {
+	r.fixture.Initialize = json.RawMessage(`{"protocolVersion":1,"agentCapabilities":{},"agentInfo":{"name":"omp","version":"19.5.1"}}`)
+	r.fixture.SessionNew = json.RawMessage(`{"sessionId":"test","configOptions":[{"id":"model","category":"model","type":"select","currentValue":"openai-codex/fallback"}]}`)
+	r.fixture.Prompt.Updates = []json.RawMessage{
+		json.RawMessage(`{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"fresh","description":"Reset provider stream state without changing the local transcript"}]}`),
+		json.RawMessage(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"pong"}}`),
+	}
+}
+
+func TestOMPWakeDoesNotPinATemporaryCodexFallback(t *testing.T) {
+	t.Parallel()
+	e, hr := newHaltEnv(t, time.Hour)
+	hr.useOMP()
+	const primary = "openai-codex/primary"
+	run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "omp", domain.LaunchACP, domain.LaunchOptions{Model: primary})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitItems(t, e.sched, run.ID, "first turn", turnEnded("end_turn", 1))
+	// The adapter reports a temporary fallback, not a composer selection.
+	const fallback = "openai-codex/fallback"
+	if err := e.sched.acp.session(run.ID).SetOption(t.Context(), "model", fallback); err != nil {
+		t.Fatal(err)
+	}
+	e.sleepRun(t, run.ID)
+	e.prompt(t, e.sched, run.ID, "after sleep")
+	waitItems(t, e.sched, run.ID, "second turn", turnEnded("end_turn", 2))
+	if got := hr.all()[0].wire.setOption(t, "model"); !slices.Equal(got, []any{primary, fallback}) {
+		t.Fatalf("model selections %v: the wake made the temporary fallback permanent", got)
+	}
+}
+
+func TestOMPWakeDoesNotSelectAnOpeningFallback(t *testing.T) {
+	t.Parallel()
+	e, hr := newHaltEnv(t, time.Hour)
+	hr.useOMP()
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "omp", domain.LaunchACP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitItems(t, e.sched, run.ID, "first turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, run.ID)
+	e.prompt(t, e.sched, run.ID, "after sleep")
+	items := waitItems(t, e.sched, run.ID, "second turn", turnEnded("end_turn", 2))
+	prompts := hr.all()[0].wire.prompts(t)
+	if len(prompts) != 3 || !slices.Equal(textOf(prompts[1]), []string{"/fresh"}) || !slices.Equal(textOf(prompts[2]), []string{"after sleep"}) {
+		t.Fatalf("want the local refresh then the first prompt, got %v", prompts)
+	}
+	if assistantSaid("Fresh provider session")(items) || e.sched.acp.session(run.ID).Turn() != 2 {
+		t.Fatal("the local refresh leaked into chat or created a turn")
+	}
+	if got := hr.all()[0].wire.setOption(t, "model"); len(got) != 0 {
+		t.Fatalf("the wake selected the agent's startup fallback: %v", got)
+	}
+}
+
+func TestOMPWakeNeverSubmitsAnUnknownCommand(t *testing.T) {
+	t.Parallel()
+	e, hr := newHaltEnv(t, time.Hour)
+	hr.useOMP()
+	hr.fixture.Prompt.Updates[0] = json.RawMessage(`{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"fresh","description":"A different command"}]}`)
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "omp", domain.LaunchACP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitItems(t, e.sched, run.ID, "first turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, run.ID)
+	e.prompt(t, e.sched, run.ID, "after sleep")
+	waitItems(t, e.sched, run.ID, "second turn", turnEnded("end_turn", 2))
+	if got := hr.all()[0].wire.prompts(t); len(got) != 2 || !slices.Equal(textOf(got[1]), []string{"after sleep"}) {
+		t.Fatalf("wake sent a prompt the user did not request: %v", got)
+	}
+}
+
+func TestOMPWakeDoesNotChangeAnAdoptedOverride(t *testing.T) {
+	t.Parallel()
+	e, hr := newHaltEnv(t, time.Hour)
+	hr.useOMP()
+	e.sched.harnesses["omp"] = HarnessSpec{ACPArgs: []string{"other-acp"}, TUIArgs: []string{"other", "{task}"}}
+	const model = "openai-codex/chosen"
+	run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "omp", domain.LaunchACP, domain.LaunchOptions{Model: model})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitItems(t, e.sched, run.ID, "first turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, run.ID)
+	next := e.restartAfter(t, func() { delete(e.cfg.Harnesses, "omp") })
+	takenUp(t, next, run.ID)
+	e.prompt(t, next, run.ID, "after restart")
+	waitItems(t, next, run.ID, "second turn", turnEnded("end_turn", 2))
+	if got := hr.all()[0].wire.prompts(t); len(got) != 2 {
+		t.Fatalf("the override received an extra prompt on wake: %v", got)
+	}
+}
+
+// A guest that hangs at the provider refresh cannot answer a write. Closing
+// just the attachment must unblock the wake, even with the agent still up.
+type stuckRefresh struct {
+	net.Conn
+	armed  atomic.Bool
+	wrote  chan struct{}
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (c *stuckRefresh) Write(p []byte) (int, error) {
+	if c.armed.Load() && bytes.Contains(p, []byte("/fresh")) {
+		close(c.wrote)
+		<-c.closed
+		return 0, net.ErrClosed
+	}
+	return c.Conn.Write(p)
+}
+
+func (c *stuckRefresh) Close() error {
+	c.once.Do(func() { close(c.closed) })
+	return c.Conn.Close()
+}
+
+func TestOMPWakeReleasesAStuckRefreshWrite(t *testing.T) {
+	t.Parallel()
+	e, hr := newHaltEnv(t, time.Hour)
+	hr.useOMP()
+	stuck := &stuckRefresh{wrote: make(chan struct{}), closed: make(chan struct{})}
+	hr.wrapBridge = func(conn net.Conn) net.Conn {
+		if stuck.Conn != nil {
+			return conn
+		}
+		stuck.Conn = conn
+		return stuck
+	}
+	run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "omp", domain.LaunchACP, domain.LaunchOptions{Model: "openai-codex/chosen"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitItems(t, e.sched, run.ID, "first turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, run.ID)
+	stuck.armed.Store(true)
+	done := make(chan error, 1)
+	go func() { done <- e.sched.WakeRun(t.Context(), run.ID, e.member.ID) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(15 * time.Second):
+		_ = stuck.Close()
+		t.Fatal("the refresh write held the wake past its deadline")
+	}
+	select {
+	case <-stuck.wrote:
+	default:
+		t.Fatal("the wake did not reach the blocked write")
+	}
+}
+
+func TestOMPWakesAfterAdmissionSavedItsIdleVM(t *testing.T) {
+	t.Parallel()
+	e, mr := newMemoryEnv(t)
+	mr.useOMP()
+	const model = "openai-codex/user-selection"
+	run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "omp", domain.LaunchACP, domain.LaunchOptions{Model: model})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitItems(t, e.sched, run.ID, "first turn", turnEnded("end_turn", 1))
+	e.waitIdle(t, run.ID)
+	cid := e.cid(t, run.ID)
+	waitFor(t, "the open letting go of the guest", func() bool {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		return e.sched.guestsNeeded[cid] == 0
+	})
+	mr.memMu.Lock()
+	mr.vm[cid] = 4 << 30
+	mr.memMu.Unlock()
+	mr.setAvailable(3 << 30)
+	release, err := e.sched.reserveCapacity(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if !mr.isSaved(cid) {
+		t.Fatal("admission did not save the idle VM")
+	}
+	mr.setAvailable(24 << 30)
+	e.prompt(t, e.sched, run.ID, "after admission")
+	waitItems(t, e.sched, run.ID, "reply after admission", turnEnded("end_turn", 2))
+	if got := mr.all()[0].wire.setOption(t, "model"); !slices.Equal(got, []any{model}) {
+		t.Fatalf("wake changed the member's chosen model: %v", got)
+	}
+	if got := mr.all()[0].wire.prompts(t); len(got) != 3 || !slices.Equal(textOf(got[1]), []string{"/fresh"}) {
+		t.Fatalf("admission save did not refresh the connection before delivery: %v", got)
 	}
 }
 
