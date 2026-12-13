@@ -58,6 +58,8 @@ type acpRuntime struct {
 	stuckStdin atomic.Bool
 	// onAttach runs as an attach exec starts; an error fails the exec.
 	onAttach func() error
+	// serve runs a real adapter under the in-process keeper instead of acpmock.
+	serve func(argv []string, in io.Reader, out io.Writer)
 }
 
 type stdinCloser struct {
@@ -127,7 +129,12 @@ func (r *acpRuntime) StartExecPipe(ctx context.Context, id runtime.ID, spec runt
 		done:     make(chan struct{}),
 	}
 	go func() {
-		e.agent.Serve(io.TeeReader(agentIn, &e.wire), agentOut)
+		in := io.TeeReader(agentIn, &e.wire)
+		if r.serve != nil {
+			r.serve(e.argv, in, agentOut)
+		} else {
+			e.agent.Serve(in, agentOut)
+		}
 		_ = agentOut.Close()
 		close(e.done)
 	}()

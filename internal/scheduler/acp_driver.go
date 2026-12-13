@@ -1003,7 +1003,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		d.setRun(entry.runID, &acpRun{err: errors.New("the container is paused")})
 		return nil
 	}
-	a, err := d.agentCommand(ctx, entry.runID)
+	a, err := d.agentCommand(ctx, entry.runID, cid)
 	if err == nil {
 		err = d.s.checkMountedCodex(ctx, a.run, cid, home)
 	}

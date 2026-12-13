@@ -699,6 +699,15 @@ AETHER_ACP_IMAGE=aether-standard:local \
   go test -tags integration -run TestACPAdapterInstall -v ./internal/harness/
 ```
 
+`TestOMPFirstPromptAfterSleep` runs `omp acp` from your `PATH` in a temporary
+home, with a local Codex WebSocket endpoint and no login. The scheduler saves
+and restores a fake VM. The endpoint stops answering on the old connection;
+the first message after sleep must reach a new one with the earlier turn.
+
+```sh
+go test -tags integration -run TestOMPFirstPromptAfterSleep -v ./internal/scheduler/
+```
+
 Two tests run the agents and adapters on your `PATH` with your own logins.
 `TestLiveSwitch` switches a session between Standard and Enhanced both ways;
 `ACP_LIVE_OMP_MODEL` picks omp's model when its default cannot answer.
