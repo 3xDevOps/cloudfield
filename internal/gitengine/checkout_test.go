@@ -165,6 +165,7 @@ func TestCommitAllSignsWithTheMemberKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	author := domain.GitIdentity{Name: "Ada Lovelace", Email: "ada@example.com"}
+	t.Setenv("TMPDIR", t.TempDir())
 	before := tempSigningKeyFiles(t)
 
 	commit, err := e.CommitAll(t.Context(), domain.RunID("run-signed"), "server commit", author, key)
@@ -209,6 +210,7 @@ func TestCommitAllFailsFastOnAPassphraseProtectedKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("TMPDIR", t.TempDir())
 	before := tempSigningKeyFiles(t)
 
 	type outcome struct {
@@ -235,7 +237,10 @@ func TestCommitAllFailsFastOnAPassphraseProtectedKey(t *testing.T) {
 }
 
 // tempSigningKeyFiles lists the signing key files CommitAll stages in the
-// server's temp directory, so a test can see one is not left behind.
+// server's temp directory, so a test can see one is not left behind. A
+// caller sets TMPDIR to a directory of its own first: CI runs this
+// package's tests in several processes at once, and another one's commit
+// stages a key too.
 func tempSigningKeyFiles(t *testing.T) []string {
 	t.Helper()
 	matches, err := filepath.Glob(filepath.Join(os.TempDir(), "cloudfield-signing-*"))

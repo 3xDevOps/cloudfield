@@ -47,7 +47,9 @@ jobs:
   # (scripts/go-test-shards.sh): they wait on containers and timers more
   # than they compute, and each test still runs in exactly one process.
   # The browser image and the browser, runtime and server tests that use it,
-  # with every server test no other job names.
+  # with every server test no other job names, then internal/gitengine's
+  # tests in four processes: few call t.Parallel, and they wait on git more
+  # than they compute.
   integration-server-rest:
     name: integration (server-rest, browser)
     if: ${{ inputs.core }}
@@ -77,6 +79,8 @@ jobs:
             INTEGRATION_SKIP_PATTERN="^TestIntegration($SERVER_CHAOS_TESTS|$SERVER_FLOW_TESTS|$SERVER_RESTART_TESTS|$SERVER_UPDATE_TESTS)" || status=1
         sudo env "PATH=$PATH" "HOME=$HOME" GOFLAGS=-v AETHER_BROWSER_TEST_IMAGE=aether/browser:test \
           make test-integration INTEGRATION_PKGS=./internal/runtime INTEGRATION_RUN='^TestDockerBrowser' || status=1
+        sudo env "PATH=$PATH" "HOME=$HOME" GOFLAGS=-v \
+          make test-integration INTEGRATION_PKGS=./internal/gitengine INTEGRATION_SHARDS=4 || status=1
         exit "$status"
 
   # The server's restart, repeated-report and mail-read tests, then its
@@ -109,8 +113,8 @@ jobs:
             INTEGRATION_RUN="^TestIntegration($SERVER_UPDATE_TESTS)" || status=1
         exit "$status"
 
-  # The scheduler and every other integration package except the server and
-  # the harness. None uses an image built in CI. No INTEGRATION_SHARDS here:
+  # The scheduler and every other integration package except the server, the
+  # harness and internal/gitengine. None uses an image built in CI. No INTEGRATION_SHARDS here:
   # these tests keep the CPUs busy, and with more processes on three or four
   # CPUs timing-sensitive tests in internal/scheduler and internal/sshd
   # failed.
@@ -126,7 +130,7 @@ jobs:
       # ownership and recovery tests exercise different privilege branches.
       run: |
         sudo env "PATH=$PATH" "HOME=$HOME" GOFLAGS=-v \
-          make test-integration INTEGRATION_SKIP="./internal/harness ./internal/server" \
+          make test-integration INTEGRATION_SKIP="./internal/gitengine ./internal/harness ./internal/server" \
             INTEGRATION_SKIP_PATTERN='^TestDockerBrowser'
 
   # The server's chaos and coordination flows, then everything that runs on
