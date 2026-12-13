@@ -1,65 +1,98 @@
 # Running Cloudfield with a team
 
-One Cloudfield server can serve several people. Each person is a **member** with
-a
-**role**, and everyone's agents run side by side in the same **workspaces** (a
-workspace is one repository plus its settings). A solo setup is a team of one,
-so there is nothing to switch on: you add members.
-
-You need a running server and a first member, who is its super admin. See
-[quickstart.md](quickstart.md). New terms are in the
-[glossary](README.md#concepts).
+Invite a teammate to a **workspace** (one repository and its settings) and
+follow the same **session** (one coding agent working on a task). Each person
+is a server **member**. Their role controls what they can do. A workspace
+grant gives them access to a particular repository.
 
 ## Join the server
 
-Everyone joins as a GitHub account, one way: an admin invites the account,
-and the person signs in with GitHub and joins. From then on they reach the
-server from every device they sign in on. Sign-in goes through the
-[edge](edge.md), the relay with GitHub sign-in that the server and every
-client dial out to. Being on the server's tailnet admits nobody; for a member
-it is a shorter route to the server ([networking.md](networking.md#tailscale)).
+These steps use v0.10.0 with GitHub sign-in through the **edge**, a relay
+that both computers and the server connect to. Already invited? Skip to
+[Join with your invitation](#join-with-your-invitation). Using Tailscale or
+a one-time code? [Choose your connection](networking.md#which-path-to-use).
 
-An admin or super admin invites a teammate by GitHub login, or by the verified
-primary email of their GitHub account. `--workspace` names a workspace the
-teammate is granted on joining, by name or id, and repeats ([Workspace
-access](#workspace-access)):
+### Invite a teammate
 
-```sh
-cfd invite --github dana --role collaborator --workspace web --workspace api
-cfd invite --email dana@example.com --role viewer --workspace web
-```
+1. As the admin, start with a [running server and a workspace](quickstart.md).
+   Run `cloudfield workspace list` to find the workspace name.
+2. Open **Members** > **Invite…** and use **Account**. Enter the teammate's
+   **GitHub login** or their verified primary **Email** on GitHub. Choose
+   **Collaborator** to work together or **Viewer** for read-only access.
+   Select the workspace and click **Invite**.
+3. Use **Copy link** and send the link privately to your teammate.
+   Cloudfield shows it once. It expires after 7 days.
 
-`--role` is `viewer`, `collaborator` (the default), `admin` or, from a super
-admin, `super_admin`. An admin may invite only a collaborator or viewer, into
-at least one workspace they own and only into workspaces they own; a super admin
-may invite any role into any workspaces, or none. In the dashboard, **Invite
-member** at the top of **Members** takes the GitHub username (or a pasted
-profile link), a role and the workspaces.
+For the CLI, substitute the GitHub login and workspace name in
+`cloudfield invite --github <login> --role collaborator --workspace <workspace>`.
+Send the printed invite link. Use `--email <address>` in place of
+`--github <login>` for email, and repeat `--workspace` to grant more than one.
+To cancel an unused invitation, find its ID with `cloudfield invite list`
+and run `cloudfield invite revoke <invitation-id>`.
 
-Nothing notifies the teammate, so tell them. They install Cloudfield on their
-computer ([quickstart.md](quickstart.md#1-install)) and join by signing in: in
-the desktop app they click **Sign in with GitHub**, and the server shows first
-under **Your servers**, `Invited as <role>`, with **Join**. The first time,
-the app shows the server's ID and joins only on **Trust and join**, so they
-check that ID with you (`sudo cfd-server edge status` prints it on the
-server). In a terminal:
+An admin can invite a collaborator or viewer into one or more workspaces
+they own. A super admin can invite any role, including `admin` and
+`super_admin`, and can choose any workspaces or none.
 
-```sh
-cfd login            # or cfd login --json, for a script or coding agent
-cfd servers          # the server shows invited, with the command to join it
-cfd link --from-edge <server id>   # or cfd link <server id> with the id you gave them
-```
+### Join with your invitation
 
-Joining creates the member, with their grants, and admits the device at once;
-signing in alone adds nobody. On any other device the teammate signs in with
-the same GitHub account and reaches the server from it too
-([edge.md](edge.md#access-policy)).
+1. [Install the client](quickstart.md#1-install) on your computer.
+2. Open the link from your admin, sign in with the invited GitHub account
+   and select **Join** in the desktop app. In a terminal, run
+   `cloudfield login`, then `cloudfield link '<invite link>'`. Replace
+   `<invite link>` with the whole URL and keep the quotes. A server ID
+   alone cannot redeem your invitation.
+3. If you see `waiting for an admin`, leave the command running while your
+   admin [approves this device](#devices). The command retries automatically.
+4. Once linked, [check your workspace](#check-your-workspace).
 
-The invitation also prints an invite link of the form `https://<edge
-host>/join/<server id>/<invitation id>#<secret>`, shown once (the dashboard
-shows it with **Copy link**). It names the server, so the teammate skips the
-ID check: they open it and select **Join** in the desktop app, or run `cfd
-link '<invite link>'`.
+If the link expired or was revoked, ask your admin for a new one. If you see
+`open this edge in a browser to confirm them`, sign in to the edge again.
+The server checks the login or email against a GitHub sign-in from the last
+24 hours.
+
+### Devices
+
+Each client installation has its own key. The server's `edge-access`
+setting determines what happens when a new member joins. With `account`,
+the invited account can use the device immediately. With `approved-devices`,
+each new device needs approval.
+
+**Inviting admin or super admin.** Check the account, role, device label and
+key fingerprint with the teammate. Choose **Approve** on the device's
+**Needs you** card. Or run `cloudfield device list` from an approved
+computer, then `cloudfield device approve <device-id>`. Check the details
+and answer `y` at `approve it? [y/N]` only if they match.
+
+**Another laptop.** Run `cloudfield login` with the same account, then
+`cloudfield servers`. Confirm the server ID with your admin and run
+`cloudfield link <server-id>`. If approval is required, approve from your
+existing device or ask your admin, then retry the link command. If the
+only super admin has no approved device and sees an approval code, they
+can run `sudo cloudfield-server device approve <code>` on the server.
+
+To revoke your own device, run `cloudfield device revoke <device-id>`.
+To remove a person, see [Remove access](#remove-access).
+
+### Check your workspace
+
+Run `cloudfield workspace list` on both computers. Look for the shared
+workspace under `NAME` and your access under `ROLE`. If it is missing
+or you see `no workspaces`, ask the workspace owner or a super admin to
+grant access.
+
+The owner runs `cloudfield member list` to find the teammate's ID,
+`cloudfield workspace grant <workspace> <member-id>` to grant access and
+`cloudfield workspace access <workspace>` to verify it. If the teammate is
+missing or is an admin, ask a super admin. Check the teammate's workspace
+list again, then [work together](#work-together).
+
+### Developer nightly sign-in
+
+Nightly builds track `main` for fast iteration. After GitHub sign-in, choose
+**Join** under **Your servers**, verify the server ID with the admin and
+select **Trust and join**. No separate device approval is needed. The
+following sign-in reference and `cfd` examples cover nightly builds.
 
 While an open link to an existing member (`cfd member link`, or `sudo
 cfd-server member link`) names the same login or email, signing in joins
@@ -94,26 +127,6 @@ record, so check the login before you invite again.
 | `<account> is invited to this server; open the invitation link the admin sent, or run: aether link <link>` | Joining needs the link: the server is older than this release, the invitation links an account to an existing member ([Link or merge sign-ins](#link-or-merge-sign-ins)), an open link to an existing member also names the account's login or email, the server let the account go (its member removed, the account unlinked, or deleted at the edge), or a member identity or device on the server still records the login or email under another account. For a removed member, or an account deleted at the edge, the app still shows **Join** |
 | `the invitation link is not valid for this server: wrong, revoked or expired; ask the admin for a new one` | The link was used, revoked or expired |
 | `the server failed while admitting this device. Connect again; if it fails again, an admin finds the reason in the server log: sudo journalctl -u aether-server \| grep 'sshd: edge admission failed'` | A server error, such as a busy database, while the server checked the device. It can come after the join was accepted: the member then exists, and running `cfd link '<invite link>'` again admits the device. The server logs the error at `WARN` as `sshd: edge admission failed` |
-
-A member who joins with no workspaces sees none until someone grants them one.
-
-### Devices
-
-Each client install is a **device** with its own key, registered the first
-time its GitHub account signs in through the edge. The dashboard lists a
-member's signed-in devices under their row on **Members**, and your own under
-**Profile → Sign-ins**, each with **Sign out**, which revokes it, or:
-
-```sh
-cfd device list                         # yours; a super admin sees everyone's
-cfd device revoke <device-id>
-sudo cfd-server device review           # on the server: list and revoke
-```
-
-A revoked device key is refused on every path, and its open connections
-close. Revoking one device blocks only that key: the same GitHub account signs
-in again on a new device. To take a person's access away, remove the member or
-unlink the GitHub account ([Remove access](#remove-access)).
 
 ### Link or merge sign-ins
 
@@ -800,6 +813,19 @@ in another workspace that mounted this one as an extra repository stays, and
 from then on only super admins see it.
 
 ## Work together
+
+On v0.10.0, have one collaborator [launch a session](quickstart.md#6-launch-a-session)
+in the shared workspace. Both teammates run `cloudfield sessions` and find
+the same session ID. Use `cloudfield timeline <session-id>` to follow its
+history or `cloudfield timeline --workspace <workspace>` for the workspace.
+
+Ask your agent for an update with `cloudfield message <session-id> "What changed?"`.
+Collaborators can also message a teammate's unprotected agent if the workspace
+allows it. To [read what agents sent each other](coordination.md#seeing-agent-messages),
+run `cloudfield messages <session-id>` or open **Activity** > **Filter**
+and set **Show** to **Agent messages**.
+
+**Developer nightly reference.** The following `cfd` examples cover `main`.
 
 Commands that depend on a workspace take `--workspace <name-or-id>` and default
 to the only workspace. With several, they insist: `--workspace is required when
