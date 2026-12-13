@@ -567,28 +567,39 @@ func (s *Scheduler) syncWoken(ctx context.Context, entry *supervised) {
 
 // A buffered pong can make a dead Codex WebSocket look new to omp on
 // wake. Reselecting the model retires that socket. Only reselect the
-// member's choice or the opening default: explicitly selecting a temporary
-// fallback would pin it. The run is still asleep, excluding new prompts
-// and option changes, but a save can have kept a running turn.
+// member's choice: even the opening default can be a temporary fallback
+// that an explicit selection would pin. The run is still asleep, excluding
+// new prompts and option changes, but a save can have kept a running turn.
 func (s *Scheduler) refreshWokenOMP(ctx context.Context, entry *supervised, run *domain.Run) {
-	if run.Harness != "omp" || run.Mode != domain.LaunchACP || s.AgentOverridden("omp") {
+	if run.Harness != "omp" || run.Mode != domain.LaunchACP || s.AgentOverridden("omp") ||
+		run.ModelError != "" || !strings.HasPrefix(run.Model, "openai-codex/") {
 		return
 	}
-	sess := s.acp.session(run.ID)
-	if sess == nil || sess.ModelOptionID() != "model" || s.agentWorking(entry) {
+	s.mu.Lock()
+	builtin := entry.agentKeeper != nil && entry.agentKeeper.BuiltinOMP
+	s.mu.Unlock()
+	if !builtin || s.agentWorking(entry) {
 		return
 	}
-	model := run.Model
-	if model == "" {
-		model = sess.State().OpenModel
-	}
-	if !strings.HasPrefix(model, "openai-codex/") || model != sess.Model() {
+	s.acp.mu.Lock()
+	r := s.acp.runs[run.ID]
+	if r == nil || r.session == nil || r.keeper == nil {
+		s.acp.mu.Unlock()
 		return
 	}
-	// A refused refresh cannot undo a successful restore.
+	sess, keeper := r.session, r.keeper
+	s.acp.mu.Unlock()
+	if sess.ModelOptionID() != "model" || sess.Model() != run.Model {
+		return
+	}
+	// The SDK writes synchronously before it waits for a response. If
+	// the write outlasts even the response deadline, closing this attachment
+	// interrupts it without stopping the agent or wedging lifecycleMu.
 	timed, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	if err := sess.SetOption(timed, "model", model); err != nil {
+	stop := time.AfterFunc(6*time.Second, func() { _ = keeper.Close() })
+	defer stop.Stop()
+	if err := sess.SetOption(timed, "model", run.Model); err != nil {
 		slog.Warn("scheduler: refresh omp's Codex connection on wake", "run", run.ID, "error", err)
 	}
 }

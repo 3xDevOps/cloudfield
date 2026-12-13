@@ -241,9 +241,6 @@ type State struct {
 	Closed bool `json:"-"`
 	// Turn is the number of the last turn started.
 	Turn int64 `json:"-"`
-	// OpenModel is the model reported when the agent opened this conversation,
-	// before later changes, including temporary fallbacks, were applied.
-	OpenModel string `json:"-"`
 	// SubagentWorking is true while a subagent's latest output is younger
 	// than the quiet time that ends an autonomous turn, or than the time a
 	// silent open tool call is given while one of a subagent's is open.
@@ -616,7 +613,6 @@ func (s *Session) seedOptionsLocked(res sessionResult) {
 		s.options.mode.current = s.state.Mode
 	}
 	s.options.replace(options)
-	s.state.OpenModel = s.options.model.current
 }
 
 // SessionID is the agent session id to store for a later restore.

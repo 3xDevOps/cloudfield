@@ -112,7 +112,7 @@ func TestOMPFirstPromptAfterSleep(t *testing.T) {
 			t.Errorf("omp acp: %v", err)
 		}
 	}
-	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "before-sleep", "omp", domain.LaunchACP)
+	run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "before-sleep", "omp", domain.LaunchACP, domain.LaunchOptions{Model: "openai-codex/mock-model"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -30,6 +30,8 @@ type keeperRecord struct {
 	Socket string `json:"socket"`
 	Token  string `json:"token"`
 	Gen    uint64 `json:"gen"`
+	// An override can be removed while its original process is still running.
+	BuiltinOMP bool `json:"builtin_omp,omitempty"`
 }
 
 // keeperUser runs the keeper and its bridge as root, so the agent's user
@@ -77,7 +79,7 @@ func (d *acpDriver) startKeeper(ctx context.Context, entry *supervised, managed 
 	if err != nil {
 		return nil, fmt.Errorf("start %s: %w", name, err)
 	}
-	record := &keeperRecord{Socket: socket, Token: rand.Text()}
+	record := &keeperRecord{Socket: socket, Token: rand.Text(), BuiltinOMP: entry.harness == "omp" && !d.s.AgentOverridden("omp")}
 	identity := exec.Identity()
 	if err = d.persist(entry, func() { entry.agentExec, entry.agentKeeper = &identity, record }); err != nil {
 		err = fmt.Errorf("record the keeper: %w", err)

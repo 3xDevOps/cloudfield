@@ -1,9 +1,11 @@
 package scheduler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -127,7 +129,8 @@ func TestAnIdleVMIsHaltedInMemoryAndAPromptRunsItAgainWithoutReattaching(t *test
 func TestOMPWakeDoesNotPinATemporaryCodexFallback(t *testing.T) {
 	t.Parallel()
 	e, hr := newHaltEnv(t, time.Hour)
-	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "omp", domain.LaunchACP)
+	const primary = "openai-codex/primary"
+	run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "omp", domain.LaunchACP, domain.LaunchOptions{Model: primary})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,8 +143,105 @@ func TestOMPWakeDoesNotPinATemporaryCodexFallback(t *testing.T) {
 	e.sleepRun(t, run.ID)
 	e.prompt(t, e.sched, run.ID, "after sleep")
 	waitItems(t, e.sched, run.ID, "second turn", turnEnded("end_turn", 2))
-	if got := hr.all()[0].wire.setOption(t, "model"); !slices.Equal(got, []any{fallback}) {
+	if got := hr.all()[0].wire.setOption(t, "model"); !slices.Equal(got, []any{primary, fallback}) {
 		t.Fatalf("model selections %v: the wake made the temporary fallback permanent", got)
+	}
+}
+
+func TestOMPWakeDoesNotSelectAnOpeningFallback(t *testing.T) {
+	t.Parallel()
+	e, hr := newHaltEnv(t, time.Hour)
+	hr.fixture.SessionNew = json.RawMessage(`{"sessionId":"test","configOptions":[{"id":"model","category":"model","type":"select","currentValue":"openai-codex/fallback"}]}`)
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "omp", domain.LaunchACP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitItems(t, e.sched, run.ID, "first turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, run.ID)
+	e.prompt(t, e.sched, run.ID, "after sleep")
+	waitItems(t, e.sched, run.ID, "second turn", turnEnded("end_turn", 2))
+	if got := hr.all()[0].wire.setOption(t, "model"); len(got) != 0 {
+		t.Fatalf("the wake selected the agent's startup fallback: %v", got)
+	}
+}
+
+func TestOMPWakeDoesNotChangeAnAdoptedOverride(t *testing.T) {
+	t.Parallel()
+	e, hr := newHaltEnv(t, time.Hour)
+	e.sched.harnesses["omp"] = HarnessSpec{ACPArgs: []string{"other-acp"}, TUIArgs: []string{"other", "{task}"}}
+	const model = "openai-codex/chosen"
+	run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "omp", domain.LaunchACP, domain.LaunchOptions{Model: model})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitItems(t, e.sched, run.ID, "first turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, run.ID)
+	next := e.restartAfter(t, func() { delete(e.cfg.Harnesses, "omp") })
+	takenUp(t, next, run.ID)
+	e.prompt(t, next, run.ID, "after restart")
+	waitItems(t, next, run.ID, "second turn", turnEnded("end_turn", 2))
+	if got := hr.all()[0].wire.setOption(t, "model"); !slices.Equal(got, []any{model}) {
+		t.Fatalf("the override received a model change on wake: %v", got)
+	}
+}
+
+// A guest that hangs at the model refresh cannot answer a write. Closing
+// just the attachment must unblock the wake, even with the agent still up.
+type stuckRefresh struct {
+	net.Conn
+	armed  atomic.Bool
+	wrote  chan struct{}
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (c *stuckRefresh) Write(p []byte) (int, error) {
+	if c.armed.Load() && bytes.Contains(p, []byte("session/set_config_option")) {
+		close(c.wrote)
+		<-c.closed
+		return 0, net.ErrClosed
+	}
+	return c.Conn.Write(p)
+}
+
+func (c *stuckRefresh) Close() error {
+	c.once.Do(func() { close(c.closed) })
+	return c.Conn.Close()
+}
+
+func TestOMPWakeReleasesAStuckRefreshWrite(t *testing.T) {
+	t.Parallel()
+	e, hr := newHaltEnv(t, time.Hour)
+	stuck := &stuckRefresh{wrote: make(chan struct{}), closed: make(chan struct{})}
+	hr.wrapBridge = func(conn net.Conn) net.Conn {
+		if stuck.Conn != nil {
+			return conn
+		}
+		stuck.Conn = conn
+		return stuck
+	}
+	run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "omp", domain.LaunchACP, domain.LaunchOptions{Model: "openai-codex/chosen"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitItems(t, e.sched, run.ID, "first turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, run.ID)
+	stuck.armed.Store(true)
+	done := make(chan error, 1)
+	go func() { done <- e.sched.WakeRun(t.Context(), run.ID, e.member.ID) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(15 * time.Second):
+		_ = stuck.Close()
+		t.Fatal("the refresh write held the wake past its deadline")
+	}
+	select {
+	case <-stuck.wrote:
+	default:
+		t.Fatal("the wake did not reach the blocked write")
 	}
 }
 

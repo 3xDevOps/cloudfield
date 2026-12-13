@@ -59,7 +59,8 @@ type acpRuntime struct {
 	// onAttach runs as an attach exec starts; an error fails the exec.
 	onAttach func() error
 	// serve runs a real adapter under the in-process keeper instead of acpmock.
-	serve func(argv []string, in io.Reader, out io.Writer)
+	serve      func(argv []string, in io.Reader, out io.Writer)
+	wrapBridge func(net.Conn) net.Conn
 }
 
 type stdinCloser struct {
@@ -195,6 +196,9 @@ func (r *acpRuntime) attach(id runtime.ID, spec runtime.ExecSpec) (runtime.Manag
 		return nil, fmt.Errorf("acpRuntime: no keeper at %s", spec.Argv[3])
 	}
 	host, keeper := net.Pipe()
+	if r.wrapBridge != nil {
+		host = r.wrapBridge(host)
+	}
 	b := &bridgeExec{identity: runtime.ExecIdentity{ContainerID: id, ExecID: rand.Text(), CreationKey: spec.CreationKey, ClaimToken: "claim"}, conn: host, done: make(chan struct{})}
 	r.mu.Lock()
 	r.attached = append(r.attached, b)
