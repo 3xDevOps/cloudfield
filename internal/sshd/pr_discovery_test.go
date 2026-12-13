@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -90,12 +91,16 @@ func (f *githubRepositoryFixture) searches() []string {
 }
 
 // timedSearches notes when each search ran, and the test's reports, in
-// milliseconds since start.
+// milliseconds since start. Its first search does not return before
+// release is closed; GitHub takes longer to answer each later one than the
+// shortened minute of the tests.
 type timedSearches struct {
 	*githubRepositoryFixture
-	start time.Time
-	mu    sync.Mutex
-	log   []string
+	start   time.Time
+	release chan struct{}
+	asked   atomic.Int32
+	mu      sync.Mutex
+	log     []string
 }
 
 func (f *timedSearches) note(what string) {
@@ -111,8 +116,20 @@ func (f *timedSearches) seen() []string {
 }
 
 func (f *timedSearches) SessionPullRequests(ctx context.Context, member domain.MemberID, run domain.RunID) ([]githubservice.SessionPullRequest, error) {
+	first := f.asked.Add(1) == 1
+	if !first {
+		select {
+		case <-time.After(1500 * time.Millisecond):
+		case <-ctx.Done():
+			f.note(fmt.Sprintf("search cut short: %v", ctx.Err()))
+			return nil, ctx.Err()
+		}
+	}
 	prs, err := f.githubRepositoryFixture.SessionPullRequests(ctx, member, run)
 	f.note(fmt.Sprintf("search found %d, error %v", len(prs), err))
+	if first {
+		<-f.release
+	}
 	return prs, err
 }
 
@@ -241,15 +258,17 @@ func TestAgentPullRequestInAnExtraRepositoryIsRecorded(t *testing.T) {
 
 // Reports within a session's minute are not dropped: when it ends the
 // session is searched once more, and finds the pull request its agent
-// opened meanwhile.
+// opened meanwhile, though that search takes longer than the tests' minute.
 func TestAgentPullRequestOpenedWithinTheMinuteIsRecordedWhenItEnds(t *testing.T) {
 	t.Parallel()
 	gh := newGitHubRepositoryFixture()
-	timed := &timedSearches{githubRepositoryFixture: gh, start: time.Now()}
+	timed := &timedSearches{githubRepositoryFixture: gh, start: time.Now(), release: make(chan struct{})}
 	e := newTestEnv(t, func(c *Config) {
 		c.Services.GitHub = timed
 		c.prSearchEvery = time.Second
 	})
+	release := sync.OnceFunc(func() { close(timed.release) })
+	t.Cleanup(release)
 	run := agentPRSession(t, e, e.member.ID, "bbbb")
 	agentReport(t, e, run)
 	timed.note("report 1")
@@ -258,10 +277,19 @@ func TestAgentPullRequestOpenedWithinTheMinuteIsRecordedWhenItEnds(t *testing.T)
 	gh.session = []githubservice.SessionPullRequest{{Repository: "acme/api", Number: 7,
 		PullRequest: githubservice.PullRequest{URL: "https://github.com/acme/api/pull/7", State: "open"}}}
 	gh.mu.Unlock()
-	agentReport(t, e, run)
-	timed.note("report 2")
-	agentReport(t, e, run)
-	timed.note("report 3")
+	for n := 2; n <= 3; n++ {
+		e.srv.prMu.Lock()
+		e.srv.prSearched[run.ID] = false
+		e.srv.prMu.Unlock()
+		agentReport(t, e, run)
+		timed.note(fmt.Sprintf("report %d", n))
+		eventually(t, "the report to ask for a search", func() bool {
+			e.srv.prMu.Lock()
+			defer e.srv.prMu.Unlock()
+			return e.srv.prSearched[run.ID]
+		})
+	}
+	release()
 	for deadline := time.Now().Add(30 * time.Second); !slices.Equal(recordedPRs(t, e, run), []string{"acme/api#7"}); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			e.srv.prMu.Lock()

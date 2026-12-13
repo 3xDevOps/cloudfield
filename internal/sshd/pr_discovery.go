@@ -86,13 +86,15 @@ func (s *Server) discoverPullRequests(run domain.RunID) {
 		defer s.wg.Done()
 		base := s.authCtx()
 		for again := true; again; {
-			ctx, cancel := context.WithTimeout(base, s.cfg.prSearchEvery)
+			minute := time.NewTimer(s.cfg.prSearchEvery)
+			ctx, cancel := context.WithTimeout(base, defaultPRSearchEvery)
 			if err := s.searchPullRequests(ctx, run); err != nil {
 				slog.Warn("sshd: find the pull requests a session's agent opened", "run", run, "error", err)
 			}
-			<-ctx.Done()
 			cancel()
-			if base.Err() != nil {
+			select {
+			case <-minute.C:
+			case <-base.Done():
 				return
 			}
 			s.prMu.Lock()
