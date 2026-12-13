@@ -53,6 +53,22 @@ func TestNewFileBytesStopsAtTheLimitLargestFirst(t *testing.T) {
 	}
 }
 
+func TestNewContentErrorShellQuotesTheBaseBranchInCommands(t *testing.T) {
+	for _, tc := range []struct{ branch, push, mirror string }{
+		{"main", "`git push aether main`", "--branch main --auth github`"},
+		{"rel$1", "`git push aether 'rel$1'`", "--branch 'rel$1' --auth github`"},
+		{"a;b", "`git push aether 'a;b'`", "--branch 'a;b' --auth github`"},
+		{"", "`git push aether <base-branch>`", "--branch <base-branch> --auth github`"},
+	} {
+		err := newContentError(ErrEvidenceStorageLimit, heldContent{workspace: "ws-1", branch: tc.branch}, 2, 1, nil, false)
+		for _, want := range []string{tc.push, tc.mirror} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("refusal for branch %q = %q, want %q", tc.branch, err, want)
+			}
+		}
+	}
+}
+
 // TestNewFileBytesHashesChangedKnownFilesInBatches gives newFileBytes ids
 // read at an older stat of every file: each file is read again, so each
 // counts against the batch, and the first lookup in the workspace
