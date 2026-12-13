@@ -53,7 +53,9 @@ The server checks the login or email against a GitHub sign-in from the last
 
 ### Devices
 
-Each client installation has its own key. The server's `edge-access`
+Each client installation has its own key.
+
+**v0.10.0.** The server's `edge-access`
 setting determines what happens when a new member joins. With `account`,
 the invited account can use the device immediately. With `approved-devices`,
 each new device needs approval.
@@ -73,6 +75,13 @@ can run `sudo cloudfield-server device approve <code>` on the server.
 
 To revoke your own device, run `cloudfield device revoke <device-id>`.
 To remove a person, see [Remove access](#remove-access).
+
+**Developer nightly.** Devices sign in without approval. Use **Sign out**
+in **Profile → Sign-ins** or on a member's row in **Members**. On your
+computer, `cloudfield device list` shows your devices or, for a super
+admin, everyone's. Use `cloudfield device revoke <device-id>` to block a
+key and close its connections. On the server, `sudo cloudfield-server device review`
+lists devices and lets you revoke them.
 
 ### Check your workspace
 
