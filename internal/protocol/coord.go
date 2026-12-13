@@ -307,13 +307,19 @@ type CoordAskParams struct {
 	To             string `json:"to,omitempty" jsonschema:"owner to ask the person who owns this session, with options and a default; you keep working and the answer arrives in aether_inbox"`
 	Body           string `json:"body" jsonschema:"one specific question for that peer"`
 	IdempotencyKey string `json:"idempotency_key" jsonschema:"a stable key you choose; a retry with the same key returns the original question_id"`
+	// Replaces, with to owner, is the ID of the session's own open question
+	// whose pictures, pick and reason this ask replaces as its next
+	// version; text, options, default, urgency, in_person and group stay.
+	Replaces string `json:"replaces,omitempty"`
 	CoordQuestionChoice
 }
 
 // CoordAskResult is the result of coord.ask. RecipientStatus is the
 // recipient run's lifecycle status when the receipt was issued, or held.
+// Version is the version of a question to the owner the ask filed.
 type CoordAskResult struct {
 	QuestionID      string `json:"question_id"`
+	Version         int    `json:"version,omitempty"`
 	RecipientStatus string `json:"recipient_status,omitempty"`
 }
 

@@ -102,8 +102,11 @@ type AttentionItem struct {
 // them: a defaulted one takes a late answer only while its session is
 // live. Ended says the session ended; ToParent that an answer then
 // reaches its live parent session, as nothing else would read it.
+// Version is what question.answer's version names.
 type AttentionQuestion struct {
 	ID       string            `json:"id"`
+	Version  int               `json:"version"`
+	Group    *QuestionGroup    `json:"group,omitempty"`
 	Text     string            `json:"text"`
 	Source   string            `json:"source"`
 	Options  []AttentionOption `json:"options,omitempty"`
@@ -140,9 +143,10 @@ type AttentionRequest struct {
 // AttentionOption.Kind is the ACP permission option kind: allow_once,
 // allow_always, reject_once or reject_always; empty for a question.
 type AttentionOption struct {
-	ID    string `json:"id"`
-	Label string `json:"label"`
-	Kind  string `json:"kind,omitempty"`
+	ID       string            `json:"id"`
+	Label    string            `json:"label"`
+	Kind     string            `json:"kind,omitempty"`
+	Pictures []QuestionPicture `json:"pictures,omitempty"`
 }
 
 // AttentionMessage is a room question to the run's owner (answered with a
