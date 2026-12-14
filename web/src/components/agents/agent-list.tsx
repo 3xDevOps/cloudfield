@@ -8,7 +8,7 @@ import { IconTile } from '@/components/ui/icon-tile'
 import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu'
 import { StatusDot } from '@/components/ui/status-dot'
-import { cn } from '@/lib/utils'
+import { cn, focusRingInset } from '@/lib/utils'
 import type { AgentInfo, AgentLogin } from '@/lib/types'
 
 /** An added login can run the agent while its default login cannot. */
@@ -32,6 +32,7 @@ export const agentAction = 'bg-accent text-on-accent hover:not-aria-disabled:bg-
 export function AgentList({
   agents,
   label: listLabel = 'Agents',
+  compactAction,
   onSetUp,
   canInstall = true,
   installCli,
@@ -51,6 +52,7 @@ export function AgentList({
 }: {
   agents: AgentInfo[]
   label?: string
+  compactAction?: (agent: AgentInfo) => ReactNode
   onSetUp?: (agent: AgentInfo) => void
   canInstall?: boolean
   installCli?: string
@@ -75,7 +77,8 @@ export function AgentList({
   useEffect(() => {
     if (!returnFocusTo) return
     const actions = list.current?.querySelectorAll<HTMLElement>('[data-agent-action]') ?? []
-    Array.from(actions).find((action) => action.dataset.agentAction === returnFocusTo)?.focus()
+    const target = Array.from(actions).find((action) => action.dataset.agentAction === returnFocusTo)
+    if (target) (target.querySelector('button') ?? target).focus()
   }, [returnFocusTo])
   const List = settings ? 'ul' : InsetList
   return (
@@ -130,19 +133,24 @@ export function AgentList({
         const support = <span aria-label={enhancedSupported(agent) ? 'Supports Standard and Enhanced' : 'Supports Standard only'}>{supportWords(agent)}</span>
         if (!settings) {
           return (
-            <InsetListItem key={agent.name} className="flex-wrap gap-y-2">
+            <InsetListItem
+              key={agent.name}
+              className={cn('flex-wrap gap-y-2', compactAction && focusRingInset)}
+              data-agent-action={compactAction && agent.name}
+              tabIndex={compactAction && -1}
+            >
               <IconTile className="size-8"><AgentGlyph agent={glyph} colored className="size-5" /></IconTile>
-              <span className="flex min-w-48 flex-1 flex-col">
-                <span className="truncate text-ui font-medium text-text">{name}</span>
+              <span className={cn('flex flex-1 flex-col', compactAction ? 'min-w-0 basis-36 wrap-anywhere' : 'min-w-48')}>
+                <span className={cn('text-ui font-medium text-text', !compactAction && 'truncate')}>{name}</span>
                 <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-ui-sm text-muted">
                   <StatusDot tone={problem ? 'needs-you' : available ? 'done' : 'neutral'} />
-                  <span>{facts(agent)}</span>
+                  <span>{compactAction && agent.installed === undefined ? 'Installation unknown' : facts(agent)}</span>
                   <span aria-hidden>·</span>
                   {support}
                 </span>
                 {problem && <span className="font-code text-ui-sm break-words text-muted">{problem}</span>}
               </span>
-              <span className="ml-auto flex flex-wrap items-center justify-end gap-2 max-sm:order-1">{button}</span>
+              {compactAction ? compactAction(agent) : <span className="ml-auto flex flex-wrap items-center justify-end gap-2 max-sm:order-1">{button}</span>}
               {more}
             </InsetListItem>
           )
