@@ -22,7 +22,7 @@ Words: a **session** is the row a person sees, with its conversation and branch.
 5. Sleep stays as it is: pause in RAM at 5 minutes, save to disk at 1 hour. Those tiers are fast and are for work in progress.
 6. The 48-hour release stays as the net. The 32 GiB limit stays as a number but stops taking a sandbox from a working session before one automatic cleanup has been tried.
 7. **Track 1, carry the git work.** Before a checkout disk is deleted, side branches and stashes are published as ordinary branches. Then "keep the branch" is true, and a released session no longer leaves a disk behind.
-8. **Track 2, warm caches.** Cache pools are scoped to member + workspace now. Later, and only where a workspace opts in, a trusted prebuild at the base branch head writes a shared seed.
+8. **Track 2, warm caches.** Scope each cache pool to one member in one workspace, now. Later, and only where a workspace opts in, a trusted prebuild at the base branch head writes a shared seed.
 9. **Track 3, fleet.** A released session holds nothing on the machine that ran it except a kept checkout. That makes release the way to move a session and drain a machine. Sharing a VM machine between teams needs the host's control plane scoped per team first.
 10. Measure before the tracks. The first number is how long a resume of a released session takes today. Nobody knows, and a resume fails outright when a setup script runs over 5 minutes.
 
@@ -31,7 +31,7 @@ Words: a **session** is the row a person sees, with its conversation and branch.
 | Goal | Today | Proposal |
 | --- | --- | --- |
 | Disk | 495 GB private in 147 VM folders, mean 3.4 GB; the two largest, both finished the day before, hold 44 to 46 GB [server]. A finished session keeps every disk for 48 h. 11 of the first 13 releases kept a checkout disk [idle] | Core: a finished session's folder goes after 1 h. How much of the 495 GB that is depends on how many of the 147 are finished: **not measured** (M6). Bound: 88 of the 147 had no running VM [server] |
-| UX | Nothing is lost for 48 h; then, with no warning, processes, `/tmp`, ignored files and system packages go (release_idle.go:32-45) | A follow-up within the hour is as fast as today. After that, a resume builds a new sandbox. A warning and Keep come before every timed release. Resume time: **not measured** (M1) |
+| UX | Nothing is lost for 48 h; then, with no warning, processes, `/tmp`, ignored files and system packages go (scheduler/release_idle.go:32-45) | A follow-up within the hour is as fast as today. After that, a resume builds a new sandbox. A warning and Keep come before every timed release. Resume time: **not measured** (M1) |
 | RAM | 59 running VMs hold 66 GB: median 0.76 GB, mean 1.1 GB, largest 4.7 GB [server]. Saved and released hold 0. Several states never sleep (section 5) | Same tiers and same cost per VM. Small gain from letting the never-sleep states sleep |
 | Sleep and wake | Paused to awake: 13 to 24 ms on a test host. Saved to awake: 0.2 to 3.4 s on test hosts. Released to awake: **not measured**; a production launch is about 9 s before any setup script | First two unchanged. Released to awake is the tier to make good: measure, then the tracks |
 
@@ -39,7 +39,7 @@ Words: a **session** is the row a person sees, with its conversation and branch.
 
 | | Core plan | Core + three tracks (my pick) |
 | --- | --- | --- |
-| Builds | Steps 0 to 9 in section 9, all small | The same, then tracks 1 to 3, each gated on a measurement |
+| Builds | Steps 0 to 9 in section 9, all small | The same, then tracks 1 to 3 (steps 11, 14, 15), each gated on a measurement. Steps 10, 12 and 13 are small separate choices (decisions 9 and 11 to 14) that fit either column |
 | Gets | Most of the VM-folder disk. No new storage concept | The same, plus: no kept checkout disks, warm starts that do not depend on luck, sessions that can move between fleet machines |
 | Gives up | Stashes and side branches still force a whole kept disk. Whether a new session starts warm stays a matter of which session last published. Every session is tied to one machine for life | Three larger builds. Track 1 moves real work and needs careful tests |
 
@@ -51,10 +51,10 @@ Words: a **session** is the row a person sees, with its conversation and branch.
 
 | Disk or mount | Guest path | Holds | Private or shared | Survives release | Size |
 | --- | --- | --- | --- | --- | --- |
-| `<vm>/cache.img`, a layer over the member's cache pool | `/aether-cache` | Go build and module caches, npm, pnpm, yarn, bun, pip, uv (scheduler/environment.go:641-658) | Private layer. Pool is **per member**, across all their workspaces (runtime/vm/home.go:51-56) | No | 32 GiB virtual (vmimage/cache.go:18-20). **Allocated 209 GB**, mean 1.5 GB, 14 GB in each of the two largest |
+| `<vm>/cache.img`, a layer over the member's cache pool | `/aether-cache` | Go build and module caches, npm, pnpm, yarn, bun, pip, uv (scheduler/environment.go:641-658) | Private layer. Pool is **per member**, across all their workspaces (runtime/vm/home.go:51-56) | No | 32 GiB virtual (vmimage/cache.go:18-20). **Allocated 209 GB** in 139 files, mean 1.5 GB, 14 GB in each of the two largest |
 | `<vm>/data.img` | `/tmp`, `/var/lib/docker`, swap, guest git store, an Isolated home's writes (runtime/vm/share.go:62-64,118-120) | Scratch | Private | No | 16 GiB + swap for new sessions, 32 GiB before #2671 (runtime/vm/engine.go:60-66). **Allocated 185 GB**, mean 1.3 GB, 28 and 30 GB in the two largest |
 | `<vm>/snapshot/` | - | Saved RAM | Private | No | **Allocated 77 GB** in 94 folders, mean 0.8 GB |
-| `<vm>/root.img`, a layer over a base image | `/` | System packages, setup script result (runtime/vm/engine.go:869-875) | Private layer. A saved environment is per member (scheduler/environment_save.go:80-111) | No | 64 GiB virtual. **Allocated 14 GB**, mean 0.1 GB |
+| `<vm>/root.img`, a layer over a base image | `/` | System packages, setup script result (runtime/vm/engine.go:869-875) | Private layer. A saved environment is per member (scheduler/environment_save.go:80-111) | No | 64 GiB virtual. **Allocated 14 GB**, mean 0.1 GB. The last 10 GB of the 495 is helper disk links |
 | `<vm>/browser.img`, `helper.img`, `program-*.img` | Read-only | Browser, guest helper, agent program | Shared by hard link | No | Bases only |
 | `<data>/checkouts/<run-id>/disk.qcow2`, a layer over a prepared checkout | `/workspace` | Working tree, the whole `.git`, ignored files, `node_modules` (gitengine/vm.go:37-41) | Private layer. Base shared per workspace + commit + uid:gid (gitengine/vm.go:175-186). Every base holds a full copy of the repository's objects (gitengine/vm.go:270-282) | **Deleted unless kept** (below) | 128 GiB virtual. A full tree of this repository is 261 MiB [disk] |
 | State disk `vm-databases/<run-id>/disk.img` | Over the agent's database folders | Codex, omp, OpenCode, Copilot, Cursor, Antigravity databases (harness/harness.go:581,657,687,748,794,820) | Private per session | **Yes**, until the session is deleted (scheduler/vm_sessions.go:142-148) | 1 GiB virtual |
@@ -177,7 +177,7 @@ stateDiagram-v2
 | A subsession's settled success report was acknowledged by its parent | Release the child. The parent may hold it | 15 min after the acknowledgement | Nothing; the parent fetches the branch |
 | The parent closes | Close its finished subsessions, each after a clean close check | At once | A line in the parent's timeline |
 | Pull request merged, session quiet, the existing close check clean (sshd/close_check.go:103-218) | Close, after notice. Squash merges are matched by landed changes (gitengine/landed.go:51-60), not by ancestry | 24 h after the merge is seen | "Merged. Closing tomorrow unless you write." |
-| Needs input or blocked for a day | Release. The question stays under Needs you as text | 24 h | The same row, without a sandbox |
+| A needs-input or blocked report unanswered for a day (no card pending) | Release. The question stays under Needs you as text | 24 h | The same row, without a sandbox |
 
 ### Triggers by clock
 
@@ -192,11 +192,11 @@ stateDiagram-v2
 Rules that go with them:
 
 - "Use" is what #2667 defined: a message, typing, terminal input, a Files write, a pull request action, bytes on a connection.
-- **Keep** is a per-session hold with an end time. It vetoes every release and close trigger. No such flag exists today (release_idle.go:122-164).
+- **Keep** is a per-session hold with an end time. It vetoes every release and close trigger. No such flag exists today (scheduler/release_idle.go:122-164).
 - No trigger releases a sandbox with an open connection that carried bytes inside the grace, or with a turn in flight.
 - Exempt from release by state, on the 48-hour clock only: Isolated sessions whose conversation lives in the sandbox, and Standard sessions that cannot reopen a conversation, which come back as a shell. Only Claude Code, Codex, omp and OpenCode have a resume command (harness/harness.go:498,578,647,683).
 - What the hour costs, honestly: after it, pull request comments are not readable without a sandbox (sshd/runrepo.go:478-498), a quiet dev server is gone unless Keep was pressed, and a resume that fails to start, for example for lack of capacity, leaves messages waiting for a person's Retry (docs/failure-handling.md:3345-3356).
-- A pending permission card keeps its sandbox awake, as today. A card cannot be answered across a save: the release path withdraws it (scheduler/release_idle.go:351-381).
+- A pending permission or question card keeps its sandbox awake, as today, and is outside the 24-hour rule above. The card is live state in the agent: a release withdraws it and leaves only its text (scheduler/release_idle.go:351-381).
 - Two faults that exist today must be fixed before any shorter release. A parent cannot fetch a released child: the fetch fails on the missing checkout before it reads the published branch (children/agent.go:420-438; gitengine/engine.go:575-587). And an end whose removal keeps failing is retried at every poll, which stops every timed release on the server (scheduler/end_job.go:672-675; scheduler/release_idle.go:216-235).
 
 ## 4. Sleep and wake
@@ -219,7 +219,7 @@ In order. Step 0 decides how far to go.
 1. **Fix the 5-minute bound.** A resume must be able to finish wherever a launch can.
 2. **Prepared checkout.** Already there for a new launch: a layer over a prepared base takes 17 ms against 1.7 s to build one (docs/vm-guest.md:1596-1599). A resume hits it when the base commit's prepared disk still exists.
 3. **Warm cache (track 2).** On this repository a build with an empty Go build cache wrote 1.3 GiB and left 620 MiB; a warm repeat wrote 91 MiB [disk].
-4. **A spare for a resume.** Not possible today: a claim turns the spare's own row into the session, while a resume must keep its id (scheduler/spare_claim.go:166); the state disk and a kept checkout disk attach only at boot, and the hypervisor client has no hot-plug call (runtime/vm/engine.go:335-349; runtime/vm/chapi.go:38-92); a spare's checkout switch refuses any ignored file (guest/helper/git_switch_linux.go:97-104); and a claim opens a new conversation, not a stored one (scheduler/spare_claim.go:226-228). This is a large change. Build it only if M1 says steps 1 to 3 are not enough.
+4. **A spare for a resume.** Not possible today: a claim turns the spare's own row into the session, while a resume must keep its id (scheduler/spare_claim.go:166); the state disk and a kept checkout disk attach only at boot, and the hypervisor client has no hot-plug call (runtime/vm/engine.go:335-349; runtime/vm/chapi.go:38-92); a spare's checkout switch refuses any ignored file (guest/helper/git_switch_linux.go:97-104); and a claim opens a new conversation, not a stored one (scheduler/spare_claim.go:226-228). This is a large change. Build it only if M1 says the three items above are not enough.
 
 ## 5. RAM
 
@@ -259,17 +259,17 @@ An estimate from one busy reading of one server. It is not a forecast.
 
 What the reading gives: 139 session folders; 59 running VMs holding 66 GB plus 3 GB of monitors; 32 cores at load 19 to 40; 495 GB private disk in 147 folders [server].
 
-Per 100 sessions that hold a sandbox, scaled from that: about 42 running VMs and 50 GB of RAM; about 23 busy cores; about 340 GB of private disk, before shared images and checkouts.
+Per 100 sandbox folders, scaled from that over all 147: about 40 running VMs and 47 GB of RAM; about 22 busy cores; about 340 GB of private disk, before shared images and checkouts.
 
 | Machine | By RAM (a tenth kept free, scheduler/capacity.go:109-111) | By CPU | By disk today (85% usable, private only) | First limit |
 | --- | --- | --- | --- | --- |
-| 256 GB, 2 x 1 TB, 48 threads | About 460 | About 210 | About 500 | CPU |
-| 1 TB, 2 x 4 TB, 256 threads | About 1,800 | About 1,100 | About 2,000 | CPU |
+| 256 GB, 2 x 1 TB, 48 threads | About 490 | About 220 | About 500 | CPU |
+| 1 TB, 2 x 4 TB, 256 threads | About 1,900 | About 1,200 | About 2,000 | CPU |
 
 Reading:
 
-- CPU runs out first on both machines, as CLO-10 expects, and under either design. RAM is not the problem: the live server uses 61 GB of 251 GB [server].
-- Disk is the limit **on today's server**: 1,007 GB of 2,048 GB used, growing 36 GB in 44 minutes during the burst, about 1.2 GB per new sandbox in its first half hour [server].
+- CPU runs out first on both machines, as CLO-10 expects, and under either design. RAM is not the problem: the live server reports 61 GB used of 251 GB [server]. That is less than the 69 GB summed over processes because process figures count shared pages more than once.
+- Disk is the pressing problem **on today's server**, because of how fast it grows: 1,007 GB of 2,048 GB used, growing 36 GB in 44 minutes during the burst, about 1.2 GB per new sandbox in its first half hour [server].
 - What the proposal changes for the fleet is not density. It is that a sandbox-holding session is tied to its machine, and today every open session is one. After the core plan only sessions in use or in progress are. With track 3 a released one can be placed anywhere.
 - How many of 100 open sessions would still hold a sandbox under the proposal is **not measured** (M6). If 30, private disk per 100 falls from 340 GB to about 100 GB; if 60, to about 200 GB.
 
@@ -334,7 +334,7 @@ His position, in his words: "sandboxes need to be ephemeral", "we nuke the sandb
 **What becomes of the 32 GiB limit.** He questioned it himself. A limit is needed: 64 sessions at the cap would fill 2 TB [disk]. The number can stay. Two things change.
 
 - What it counts. A shared checkout base is charged to whichever session holds the last link (runtime/vm/disks.go:69-72,86-107). CLO-193 is fixing that for the limit (`origin/cloudfield/charge-session-own-disk-use`, f93c6945a).
-- What it does. Today the limit already saves the work before removing the sandbox (scheduler/end_job.go:269-277; scheduler/release_idle.go:295-316). But the cache trim at 80% runs once, only while awake, and a jump past both lines skips it (scheduler/disk_limit.go:229-243). Proposed, as [disk] recommends: at the limit, freeze the session's processes, run one bounded cache trim, sync and measure again. Under the limit: continue. Still over: release as today. With private cache layers at 209 GB against 185 GB of scratch [server], the trim has something to free.
+- What it does. Today the limit already freezes the sandbox, then commits and publishes the work, then removes it (scheduler/end_job.go:269-277; scheduler/release_idle.go:295-316). The new part is the cleanup between the freeze and the removal. But the cache trim at 80% runs once, only while awake, and a jump past both lines skips it (scheduler/disk_limit.go:229-243). Proposed, as [disk] recommends: at the limit, freeze the session's processes, run one bounded cache trim, sync and measure again. Under the limit: continue. Still over: release as today. With private cache layers at 209 GB against 185 GB of scratch [server], the trim has something to free.
 
 ## 8. Decisions
 
@@ -354,7 +354,7 @@ One yes or no each. Ordered by what unblocks the most. "Sees" marks a change to 
 | 10 | Track 2, step two: an opt-in per-workspace prebuild that writes a shared cache seed? | Decide after M4 and M5 | Never; or on for every workspace | Prebuild CPU on machines where CPU is the first limit, and seed disk per workspace per machine | No |
 | 11 | Let a stale process wait, a person's pause and a usage limit sleep like any idle session? | Yes for pause and usage limit. Stale wait: only after counting how many there are | No change | A silent but live process would be saved with its VM and resume on wake | A little |
 | 12 | Interrupt a turn that has made no progress for 2 h, and tell the person? | Yes | Show the stall and wait for a person (today) | An interrupt lets queued prompts run on partial work | Yes |
-| 13 | Release a session that has waited on a person for 24 h? | Yes | 48 h (today) | The answer, when it comes, pays a re-create | Yes |
+| 13 | Release a session whose needs-input or blocked report has gone unanswered for 24 h (a pending card is not touched)? | Yes | 48 h (today) | The answer, when it comes, pays a re-create | Yes |
 | 14 | May a session close on its own: 24 h after its merge is seen, 14 d finished and unreviewed, 30 d released and unused, each with notice and a clean close check? | Yes | Never without a person (today) | A wrong close surprises someone; it stays resumable. Needs a merge poller | Yes |
 | 15 | Track 3: may a released session be re-created on another machine, with its state disk parked on the team server? | Yes, as part of the plan's phase 2 | Pin every session to one machine for life (the plan today) | A journaled move protocol, a state disk copy per release and resume | No |
 | 16 | Do two teams share a VM machine only after the host interface is scoped per team? | Yes | Dedicated machines per team first, sharing later | Scoping work in the host packages before any shared machine | No |
@@ -375,8 +375,8 @@ Size: S is one small pull request, M is a few, L is a multi-week track. "Now" ma
 | 4 | A resume is not failed by a setup script a launch would allow | S | Low | Yes | - |
 | 5 | Fix the docs that still describe the removed closes (docs/failure-handling.md:3040-3042) | S | None | Yes | - |
 | 6 | Warning 24 h before a timed release; Keep hold with an end time | S to M | Low | No | Decision 4 |
-| 7 | Finished deadline: release 1 h after the report or last use, notice at finish | S to M | Medium | No | Decision 2, steps 3, 4, 6, M1, M2 |
-| 8 | Subsession release after the parent's acknowledgement; close with the parent | S | Medium | No | Decision 3, step 3 |
+| 7 | Finished deadline: release 1 h after the report or last use, notice at finish | S to M | Medium | No | Decision 2, steps 2, 3, 4, 6, M1, M2 |
+| 8 | Subsession release after the parent's acknowledgement; close with the parent | S | Medium | No | Decision 3, steps 2, 3 |
 | 9 | Disk limit: freeze, trim, measure, then release | M | Medium | No | Decision 8, step 1 |
 | 10 | Cache pool key gains the workspace | S | Low | No | Decision 9 |
 | 11 | Track 1: carry branches with a verified list, guest restore step | M to L | Medium to high | No | Decision 5, M7 |
@@ -398,7 +398,7 @@ Aggregates only. No home, login file or session content is read.
 | M1 | For every resume of a released session: the `scheduler: sandbox build steps` line, plus whether a setup script ran and the time to the agent's first output. p50 and p95 per step, failures and timeouts counted | The 1 h grace (decision 2); the spare (decision 17) |
 | M2 | From the database: of sessions that reported finished in the last 30 days, the share that got a person's message within 1 h, 6 h, 24 h and 48 h of the report | The 1 h grace |
 | M3 | For every VM unit: `memory.current` and `memory.stat` joined to the session's state (working, awake idle, paused, spare). Median and p90 per state | The density table; whether the pause window should move |
-| M4 | Setup script wall time per workspace on a new sandbox | Step 4; what a prebuild could save |
+| M4 | Setup script wall time per workspace on a new sandbox | How many workspaces step 4 affects; what a prebuild could save |
 | M5 | Two sandboxes of this repository on a branch 50 commits from `main`: first server build and first dashboard install, once over the member's pool as it is today and once over a cache built only from `main` in a prototype. Wall time, and host blocks allocated in the cache layer. Take the member-pool baseline before step 10 changes the key | Decision 10; the cache layer budget |
 | M6 | Open sessions by state (working, finished, answered, waiting, needs-you, released) and how many are subsessions; private allocated bytes per state by file kind; allocated bytes of state disks | The disk row of the score table; decision 2's effect; track 3's park cost |
 | M7 | For the kept checkouts so far: the kinds in their `uncarried` records, as counts, with failed commits, refused copies and unknown counted separately | Decision 5 |
@@ -419,17 +419,17 @@ What the reviews changed:
 
 - **Secrets.** The draft stored `.env` as a git commit under a hidden ref. Both reviewers showed that prepared checkouts are local clones, so the object would reach every member's sandbox in the workspace. Kept files are now outside git, opt-in, and not in the plan by default.
 - **A minimal plan.** The draft offered only the full design. It now leads with a core plan in the co-founder's shape and makes the larger pieces gated tracks.
-- **The prebuild shrank** from three captured disks to an opt-in cache seed, after five traced breaks (section 2).
+- **The prebuild shrank** from three captured disks to an opt-in cache seed, after four traced breaks (section 2).
 - **Fair dating.** The server readings predate the effect of #2667 and #2671; the draft blamed 114 open sessions on a change 10 hours old.
 - **The disk limit.** "Freeze and ask" became "freeze, trim, measure, then release", which holds no disk while a person decides.
 - **The numbers.** The density table was rebuilt on the second server reading; the draft's "over 2,000 by disk" did not follow from its own inputs.
 - **Triggers.** The finished timer is now a stored deadline; the subsession trigger waits for the parent's acknowledgement; the merge trigger is squash-aware and no longer releases at once; a permission card no longer sleeps.
-- **The fleet section** no longer claims the plan parks state disks or prefers image locality; it says what it changes in the plan.
+- **The fleet section** no longer claims the plan parks state disks or that image-aware placement is built; it says what it changes in the plan.
 - About 20 citations were corrected.
 
 Answered without a change:
 
-- *Defer automatic release until measured* (Codex). Kept as proposed, but decision 2 is now explicitly gated on M1, M2 and the resume fix, and steps 0 to 5 change nothing a person sees.
+- *Defer automatic release until measured* (Codex). Kept as proposed, but decision 2 is now explicitly gated on M1, M2 and the resume fix, and steps 0 to 5 only make a fetch and a resume that fail today succeed.
 - *Keep per-member pools untouched* (Codex). Adding the workspace to the member's key narrows sharing and widens nothing; the workspace-wide seed stays gated on the prebuild.
 - *Dedicated hosts first* (Codex). Listed as decision 16's alternative. CLO-10 states that teams share VM machines, so the pick is to scope the interface.
 - *Fold decision 1 into a plan choice* (Opus). Done as a table in section 1, and decision 1 kept as the single yes or no on it.
