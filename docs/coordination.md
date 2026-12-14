@@ -1827,6 +1827,37 @@ answered or dismissed it and the device the call came from, when the
 connection names one; both methods are in the
 [audit history](connectors.md#audit-history) with the question id.
 
+#### Ask for new pictures
+
+A person who may answer a question with pictures may ask the session for
+new ones instead (`question.pictures.request`: `question_id`, the
+`version` they saw and an `idempotency_key`). It admits exactly who
+`question.answer` admits, and refuses any connector and the Assistant
+with `CodeDenied`. In one transaction the server records the request on
+the question and writes the asking session this mail, of kind
+`message`, composed from the question id alone:
+`` Your owner asks for new pictures for your question q-…. Take them again
+and replace that question's pictures; the question stays open. Replace them
+with `cloudfield-internal ask --owner --question-file <path> --replaces
+q-…`, or aether_ask with replaces. `` It wakes the session as other mail
+does; it is never a prompt, so it neither answers nor supersedes a
+needs-input question. `requested` means the mail is written. A question
+takes one request per version, whoever asks and from whatever client: a
+later one returns `already_requested` and writes nothing, and a retry under
+the first request's key returns `requested`. An `ask` item's question
+carries `pictures_requested` (`at`, `by_name`) while its current
+version has a request; a replacement, which raises the version, clears it.
+
+A request never answers or closes the question. It is refused with a
+`data` of `{"reason", "version", "state"}`: `session_ended` once the
+asking session ended, `question_closed` once the question is answered,
+defaulted or otherwise closed, and `version_changed` for another version
+than the current one, each `CodeConflict`; `not_allowed` for a caller who
+may not answer it (`CodeDenied`), and `control_held` while another member
+controls the session. A needs-input question takes none
+(`CodeInvalidParams`), and the method is `CodeUnavailable` while the server
+takes no picture questions.
+
 #### Where a person sees a question
 
 With the setting on, `attention.list` lists each open question as an item of

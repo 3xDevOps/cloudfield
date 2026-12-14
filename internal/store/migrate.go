@@ -3673,6 +3673,20 @@ CREATE TABLE question_keys (
 	FOREIGN KEY (question_id, version) REFERENCES question_versions(question_id, version) ON DELETE CASCADE
 );
 `,
+	// v167: a person's request for new pictures for one version of a
+	// question (store/question_pictures_request.go). One request per
+	// version: pictures_requested_version names the version asked for,
+	// so a replacement, which raises version, shows none.
+	`
+ALTER TABLE questions ADD COLUMN pictures_requested_version INTEGER NOT NULL DEFAULT 0
+	CHECK (pictures_requested_version >= 0 AND pictures_requested_version <= version);
+ALTER TABLE questions ADD COLUMN pictures_requested_at INTEGER
+	CHECK ((pictures_requested_at IS NULL) = (pictures_requested_version = 0));
+ALTER TABLE questions ADD COLUMN pictures_requested_by TEXT NOT NULL DEFAULT ''
+	CHECK ((pictures_requested_by = '') = (pictures_requested_version = 0));
+ALTER TABLE questions ADD COLUMN pictures_requested_by_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE questions ADD COLUMN pictures_requested_key TEXT NOT NULL DEFAULT '';
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
