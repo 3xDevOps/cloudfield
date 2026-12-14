@@ -284,6 +284,39 @@ describe('onboarding wizard', () => {
     expect(name()).toHaveProperty('value', 'Typed Name')
   })
 
+  it.each([
+    { gateway: 'the server web gateway', capabilities: { gateway: 'remote' as const, methods: ['*'], ws: ['events', 'attach'] } },
+    { gateway: 'the packaged Android gateway', capabilities: { ...localCaps, local: ['link.status'] } },
+  ])('keeps the git identity on the step on $gateway once a local clone is chosen', async ({ capabilities }) => {
+    seed({ onboardingWorkspace: workspace.id, onboardingSource: 'remote', capabilities })
+    const view = render(<OnboardingRoute params={{}} client={fakeApi()} />)
+    let repository = await screen.findByRole('region', { name: 'Repository' })
+    await within(repository).findByRole('form', { name: 'Git identity' })
+    const link = within(repository).queryByRole('button', { name: 'Link local repository' })
+    if (link) fireEvent.click(link)
+    else {
+      // The packaged gateway has no clone block; a source saved as local elsewhere still reaches it.
+      view.unmount()
+      seed({ onboardingWorkspace: workspace.id, onboardingSource: 'local', capabilities })
+      render(<OnboardingRoute params={{}} client={fakeApi()} />)
+      repository = await screen.findByRole('region', { name: 'Repository' })
+    }
+    expect(within(repository).getByRole('form', { name: 'Git identity' })).toBeDefined()
+  })
+
+  it('drops a typed git name when another member signs in', async () => {
+    seed({ identityKey: 'server:alice', onboardingWorkspace: workspace.id, onboardingSource: 'remote' })
+    render(<OnboardingRoute params={{}} client={fakeApi()} />)
+    const repository = await screen.findByRole('region', { name: 'Repository' })
+    const name = () => within(within(repository).getByRole('form', { name: 'Git identity' })).getByLabelText('Name')
+    await within(repository).findByRole('form', { name: 'Git identity' })
+    fireEvent.change(name(), { target: { value: 'Typed Name' } })
+    act(() => useStore.setState({ identityKey: 'server:bob', info: { ...serverInfo, member: { ...alice, git_name: 'Bob Saved' } } }))
+    expect(name()).toHaveProperty('value', 'Bob Saved')
+    fireEvent.click(within(repository).getByRole('button', { name: 'Link local repository' }))
+    expect(name()).toHaveProperty('value', 'Bob Saved')
+  })
+
   it('keeps the identity the member already saved over the machine one', async () => {
     const client = fakeApi()
     seed({

@@ -41,8 +41,14 @@ export function RepositoryStep({
   const [error, setError] = useState<string | null>(null)
   const [choosing, setChoosing] = useState(workspace === null)
   const fetchVersion = useRef(0)
-  // The form moves with the clone choice, which remounts it.
+  // The form moves with the clone choice, which remounts it. A typed draft belongs to one member.
   const identityDraft = useRef<IdentityDraft | null>(null)
+  const identityKey = useStore((s) => s.identityKey)
+  const draftOwner = useRef(identityKey)
+  if (draftOwner.current !== identityKey) {
+    draftOwner.current = identityKey
+    identityDraft.current = null
+  }
 
   const refetch = useCallback(() => {
     const version = ++fetchVersion.current
@@ -73,7 +79,7 @@ export function RepositoryStep({
         <h3 id="repository-git-identity" className="text-ui font-medium text-text">Git identity</h3>
         <span className="text-ui-sm text-muted">Optional</span>
       </div>
-      <GitIdentityForm client={client} caps={caps} draft={identityDraft} />
+      <GitIdentityForm key={identityKey} client={client} caps={caps} draft={identityDraft} />
     </section>
   )
 

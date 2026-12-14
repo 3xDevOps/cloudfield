@@ -335,6 +335,7 @@ export function RepoStep({
       <p className="text-ui-sm text-muted">Replace <code>&lt;server-id&gt;</code> with the server ID shown in Settings › Remote access, and the clone path below with yours.</p>
       {sourcePending && <p className="text-ui text-muted">Source ownership is unconfirmed. You can link the clone, but base pushes are unavailable until local-only ownership is confirmed.</p>}
       {workspace && <pre className="overflow-auto whitespace-pre-wrap break-words bg-chrome p-3 text-ui-sm">{`cloudfield link ${shellQuote('<server-id>')} --repo /absolute/path/to/clone --workspace ${shellQuote(workspace.id)}${canWrite && !mirrored && !sourcePending ? ` &&\ngit -C /absolute/path/to/clone push -u aether ${shellQuote(branch)}` : `\n${mirrored ? '# The mirrored base is server-owned; do not push it.' : '# Base pushes require write access and confirmed local-only ownership.'}`}`}</pre>}
+      {extra}
       {back}
     </section>
   }

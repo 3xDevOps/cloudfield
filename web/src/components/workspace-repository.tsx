@@ -90,7 +90,7 @@ export function WorkspaceRepository({ client = api, caps, workspace, initialLoca
         </CollapsibleContent>
       </Collapsible>
     </div>
-    {!local && children}
+    {(!local || packaged) && children}
     {!local && (onNext || back) && <div className={actionRow}>
       {onNext && <Button onClick={onNext}>Continue</Button>}
       {back}
