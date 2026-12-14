@@ -294,7 +294,11 @@ device. Then both [confirm access](teams.md#check-your-workspace).
 
 **Developer nightly.** Builds from `main` are for fast iteration. An
 invited account can usually join from **Your servers** after GitHub
-sign-in, without a separate device approval.
+sign-in, without a separate device approval. In a terminal, use the
+server ID for an account invitation or the full link if needed.
+The teammate runs
+`cloudfield login`, then `cloudfield link <server id>` or
+`cloudfield link '<invite link>'` (`aether link` on Windows).
 
 ## Add a coding agent
 
