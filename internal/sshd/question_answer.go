@@ -19,8 +19,26 @@ import (
 )
 
 func init() {
-	registerGuarded(protocol.MethodQuestionAnswer, permissions.Steer, questionTarget, (*Server).questionAnswer)
-	registerGuarded(protocol.MethodQuestionDismiss, permissions.Steer, questionTarget, (*Server).questionDismiss)
+	registerQuestionMethod(protocol.MethodQuestionAnswer, (*Server).questionAnswer)
+	registerQuestionMethod(protocol.MethodQuestionDismiss, (*Server).questionDismiss)
+}
+
+// registerQuestionMethod registers h behind the steer check on the asking
+// session, with one not-found for a question that does not exist and one
+// in a workspace the caller cannot reach.
+func registerQuestionMethod(method string, h methodHandler) {
+	g := guarded(method, permissions.Steer, questionTarget, h)
+	registerMethod(method, func(s *Server, ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
+		out, perr := g(s, ctx, member, params)
+		if perr != nil && perr.Code == protocol.CodeNotFound {
+			var p struct {
+				QuestionID string `json:"question_id"`
+			}
+			_ = json.Unmarshal(params, &p)
+			return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf("%s: unknown question %s", method, p.QuestionID)}
+		}
+		return out, perr
+	})
 }
 
 // QuestionService keeps the questions sessions ask their owners (the
