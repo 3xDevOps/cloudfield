@@ -470,8 +470,9 @@ describe('Focus round 2 scenarios', () => {
     fireEvent.click(view.getByRole('radio', { name: 'B, Hourly map' }))
     fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
     await waitFor(() => expect(send).toHaveBeenCalledTimes(2))
-    expect(send.mock.calls[1][2]!.version).toBe(3)
-    expect(send.mock.calls[1][2]!.idempotency_key).not.toBe(send.mock.calls[0][2]!.idempotency_key)
+    const first = send.mock.calls[0][2]!.idempotency_key
+    expect(send.mock.calls[0]).toEqual(['q-chart', { option_id: 'b' }, { version: 2, idempotency_key: first }])
+    expect(send.mock.calls[1]).toEqual(['q-chart', { option_id: 'b' }, { version: 3, idempotency_key: expect.not.stringMatching(new RegExp(`^${first}$`)) }])
   })
 
   it('retry after Dismiss can answer: Retry after a failed dismissal dismisses again and never answers', async () => {
@@ -487,7 +488,8 @@ describe('Focus round 2 scenarios', () => {
     await waitFor(() => expect(view.getByRole('button', { name: 'Retry' }).getAttribute('aria-disabled')).toBeNull())
     fireEvent.click(view.getByRole('button', { name: 'Retry' }))
     await waitFor(() => expect(dismiss).toHaveBeenCalledTimes(2))
-    expect(send).toHaveBeenCalledTimes(1)
+    expect(dismiss.mock.calls).toEqual([['q-chart'], ['q-chart']])
+    expect(send.mock.calls).toEqual([['q-chart', { option_id: 'b' }, { version: 2, idempotency_key: expect.any(String) }]])
   })
 
   it('a draft can lose its warning unseen: words written against v2 stay flagged after v3 arrives while the person is away', async () => {
@@ -503,14 +505,19 @@ describe('Focus round 2 scenarios', () => {
     act(() => useStore.getState().navigate('needs-you', { question: 'q-chart' }))
     const view = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
     fireEvent.click(view.getByRole('button', { name: 'Answer in words' }))
-    const notice = within(view.getByRole('textbox', { name: 'Answer to session run_a' }).closest('form')!)
-    expect(notice.getByText('New pictures are ready. Review them before confirming.')).toBeDefined()
-    fireEvent.click(notice.getByRole('button', { name: 'Send answer' }))
+    const form = within(view.getByRole('textbox', { name: 'Answer to session run_a' }).closest('form')!)
+    expect(form.getByText('New pictures are ready. Review them before confirming.')).toBeDefined()
+    fireEvent.click(form.getByRole('button', { name: 'Send answer' }))
+    fireEvent.change(form.getByRole('textbox', { name: 'Answer to session run_a' }), { target: { value: 'Use B, as now shown.' } })
+    expect(form.getByText('New pictures are ready. Review them before confirming.')).toBeDefined()
+    fireEvent.click(form.getByRole('button', { name: 'Send answer' }))
     expect(send).not.toHaveBeenCalled()
-    fireEvent.change(notice.getByRole('textbox', { name: 'Answer to session run_a' }), { target: { value: 'Use B, as now shown.' } })
-    expect(notice.queryByText('New pictures are ready. Review them before confirming.')).toBeNull()
-    fireEvent.click(notice.getByRole('button', { name: 'Send answer' }))
-    await waitFor(() => expect(send).toHaveBeenCalledWith('q-chart', { text: 'Use B, as now shown.' }, { version: 3, idempotency_key: expect.any(String) }))
+    fireEvent.click(form.getByRole('button', { name: 'View new pictures' }))
+    expect(await view.findByRole('img', { name: 'B, Hourly map, Desktop, picture 1 of 1' })).toBeDefined()
+    fireEvent.click(view.getByRole('button', { name: 'Answer in words' }))
+    fireEvent.click(view.getByRole('button', { name: 'Send answer' }))
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    expect(send.mock.calls[0]).toEqual(['q-chart', { text: 'Use B, as now shown.' }, { version: 3, idempotency_key: expect.any(String) }])
   })
 
   it('a default can consume the only late answer: the default stays viewable but cannot be confirmed late', async () => {
@@ -551,7 +558,7 @@ describe('Focus round 2 scenarios', () => {
     await waitFor(() => expect(seen()).toBe(true))
   })
 
-  it('drops the outcome of an answer a newer send replaced', async () => {
+  it('drops the outcome of an answer a newer send replaced, and resends it under the same key while its fate is unknown', async () => {
     let fail = (_: Error) => {}
     const send = answer()
       .mockReturnValueOnce(new Promise((_, reject) => (fail = reject)))
@@ -565,7 +572,10 @@ describe('Focus round 2 scenarios', () => {
     fireEvent.click(again.getByRole('button', { name: /Confirm B/ }))
     expect(await screen.findByText('Answer sent to the session')).toBeDefined()
     await act(async () => fail(new Error('request timed out')))
-    expect(send).toHaveBeenCalledTimes(2)
+    expect(send.mock.calls).toEqual([
+      ['q-chart', { option_id: 'b' }, { version: 2, idempotency_key: send.mock.calls[0][2]!.idempotency_key }],
+      ['q-chart', { option_id: 'b' }, { version: 2, idempotency_key: send.mock.calls[0][2]!.idempotency_key }],
+    ])
     expect(screen.queryByText('request timed out')).toBeNull()
   })
 
@@ -588,7 +598,7 @@ describe('Focus round 2 scenarios', () => {
     expect(view.queryByRole('button', { name: 'Retry' })).toBeNull()
   })
 
-  it('hides Retry once the person edits the words that failed, and sends the edit', async () => {
+  it('hides Retry once the person edits the words that failed, and sends the edit under its own key', async () => {
     const send = answer().mockRejectedValueOnce(new Error('connection reset')).mockResolvedValue({ state: 'answered', version: 2 })
     const view = await openChart()
     fireEvent.click(view.getByRole('button', { name: 'Answer in words' }))
@@ -598,7 +608,10 @@ describe('Focus round 2 scenarios', () => {
     fireEvent.change(view.getByRole('textbox', { name: 'Answer to session run_a' }), { target: { value: 'Use C.' } })
     expect(view.queryByRole('button', { name: 'Retry' })).toBeNull()
     fireEvent.click(view.getByRole('button', { name: 'Send answer' }))
-    await waitFor(() => expect(send).toHaveBeenLastCalledWith('q-chart', { text: 'Use C.' }, { version: 2, idempotency_key: expect.any(String) }))
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+    const first = send.mock.calls[0][2]!.idempotency_key
+    expect(send.mock.calls[0]).toEqual(['q-chart', { text: 'Use B.' }, { version: 2, idempotency_key: first }])
+    expect(send.mock.calls[1]).toEqual(['q-chart', { text: 'Use C.' }, { version: 2, idempotency_key: expect.not.stringMatching(new RegExp(`^${first}$`)) }])
   })
 
   it('shows a late answer sent from Focus on its went-ahead card, which then offers no second one', async () => {
@@ -659,7 +672,9 @@ describe('No payload chosen under one version or operation is sent under another
     expect(again.queryByRole('button', { name: 'Retry' })).toBeNull()
     fireEvent.click(again.getByRole('button', { name: /Confirm B/ }))
     await waitFor(() => expect(send).toHaveBeenCalledTimes(2))
-    expect(send.mock.calls[1][2]).toEqual({ version: 3, idempotency_key: expect.not.stringMatching(send.mock.calls[0][2]!.idempotency_key) })
+    const first = send.mock.calls[0][2]!.idempotency_key
+    expect(send.mock.calls[0]).toEqual(['q-chart', { option_id: 'b' }, { version: 2, idempotency_key: first }])
+    expect(send.mock.calls[1]).toEqual(['q-chart', { option_id: 'b' }, { version: 3, idempotency_key: expect.not.stringMatching(new RegExp(`^${first}$`)) }])
   })
 
   it('Retry: there is none after the server says the version changed', async () => {
@@ -697,17 +712,19 @@ describe('No payload chosen under one version or operation is sent under another
     expect(send).not.toHaveBeenCalled()
   })
 
-  it('Send answer: after the person takes the notice back to the decision, the same words go with v3', async () => {
+  it('Send answer: after the notice shows the new pictures, the same words go with v3', async () => {
     const send = answer().mockResolvedValue({ state: 'answered', version: 3 })
     const view = await openChart()
     writeWords(view, 'Use B.')
     replace(repictured(3))
     fireEvent.click(await view.findByRole('button', { name: 'View new pictures' }))
     expect(view.queryByRole('textbox', { name: 'Answer to session run_a' })).toBeNull()
+    expect(await view.findByRole('img', { name: 'B, Hourly map, Desktop, picture 1 of 1' })).toBeDefined()
+    expect(send).not.toHaveBeenCalled()
     fireEvent.click(view.getByRole('button', { name: 'Answer in words' }))
-    expect(view.queryByText('New pictures are ready. Review them before confirming.', { selector: 'form *' })).toBeNull()
     fireEvent.click(view.getByRole('button', { name: 'Send answer' }))
-    await waitFor(() => expect(send).toHaveBeenCalledWith('q-chart', { text: 'Use B.' }, { version: 3, idempotency_key: expect.any(String) }))
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    expect(send.mock.calls[0]).toEqual(['q-chart', { text: 'Use B.' }, { version: 3, idempotency_key: expect.any(String) }])
   })
 
   it('Retry: after an option and then words fail, Retry resends the words, as they failed', async () => {
@@ -748,26 +765,30 @@ describe('No payload chosen under one version or operation is sent under another
     expect(view.queryByRole('button', { name: 'Retry' })).toBeNull()
     fireEvent.click(view.getByRole('button', { name: /Confirm C/ }))
     await waitFor(() => expect(send).toHaveBeenCalledTimes(2))
-    expect(send.mock.calls[1][1]).toEqual({ option_id: 'c' })
-    expect(send.mock.calls[1][2]!.idempotency_key).not.toBe(send.mock.calls[0][2]!.idempotency_key)
+    const first = send.mock.calls[0][2]!.idempotency_key
+    expect(send.mock.calls[0]).toEqual(['q-chart', { option_id: 'b' }, { version: 2, idempotency_key: first }])
+    expect(send.mock.calls[1]).toEqual(['q-chart', { option_id: 'c' }, { version: 2, idempotency_key: expect.not.stringMatching(new RegExp(`^${first}$`)) }])
   })
 
-  it('Retry: an answer that failed is not sent once the session ended with nothing to read it', async () => {
+  it('Retry: an answer that failed is not sent once the session ended with nothing to read it, even after leaving', async () => {
     const send = answer().mockRejectedValueOnce(new Error('connection reset'))
     const launch = vi.fn()
     const view = await openChart()
     useStore.setState({ openLaunchWithTask: launch })
     fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
     expect(await view.findByRole('button', { name: 'Retry' })).toBeDefined()
+    vi.mocked(api.attentionList).mockResolvedValue({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', { ...chart, ended: true }) : item)) })
     replace({ ...chart, ended: true })
-    expect(await view.findByRole('button', { name: /Follow up: B/ })).toBeDefined()
-    expect(view.queryByRole('button', { name: 'Retry' })).toBeNull()
-    fireEvent.click(view.getByRole('button', { name: /Follow up: B/ }))
+    const again = await reopen()
+    expect(await again.findByRole('button', { name: /Follow up: B/ })).toBeDefined()
+    expect(again.queryByRole('button', { name: 'Retry' })).toBeNull()
+    expect(launch).not.toHaveBeenCalled()
+    fireEvent.click(again.getByRole('button', { name: /Follow up: B/ }))
     expect(launch).toHaveBeenCalledTimes(1)
-    expect(send).toHaveBeenCalledTimes(1)
+    expect(send.mock.calls).toEqual([['q-chart', { option_id: 'b' }, { version: 2, idempotency_key: expect.any(String) }]])
   })
 
-  it('Retry: an answer that failed cannot be resent once the decision went ahead with that option', async () => {
+  it('Retry: an uncertain answer for the default cannot be resent in late mode, even while the default is selected', async () => {
     const send = answer().mockRejectedValueOnce(new Error('connection reset'))
     const view = await openChart()
     fireEvent.click(view.getByRole('radio', { name: 'A, Daily bars' }))
@@ -776,8 +797,9 @@ describe('No payload chosen under one version or operation is sent under another
     replace({ ...chart, state: 'defaulted', answers: true })
     await waitFor(() => expect(view.queryByRole('button', { name: 'Retry' })).toBeNull())
     expect(screen.getByRole('region', { name: `Review ${chart.text}` })).toBeDefined()
+    expect(view.getByRole('radio', { name: 'A, Daily bars' }).getAttribute('aria-checked')).toBe('true')
     expect(view.getByRole('button', { name: 'Choose an option or answer in words.' })).toHaveProperty('disabled', true)
-    expect(send).toHaveBeenCalledTimes(1)
+    expect(send.mock.calls).toEqual([['q-chart', { option_id: 'a' }, { version: 2, idempotency_key: expect.any(String) }]])
   })
 
   it('Retry: a dismissal that failed is not resent once Dismiss is no longer offered', async () => {
@@ -791,5 +813,87 @@ describe('No payload chosen under one version or operation is sent under another
     await waitFor(() => expect(view.queryByRole('button', { name: 'Retry' })).toBeNull())
     expect(screen.getByRole('region', { name: `Review ${chart.text}` })).toBeDefined()
     expect(dismiss).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('Focus round 3 scenarios', () => {
+  it('the same answer keeps its key while its fate is unknown, whatever was sent in between', async () => {
+    const send = answer().mockRejectedValueOnce(new Error('connection reset')).mockRejectedValueOnce(new Error('connection reset')).mockResolvedValue({ state: 'answered', version: 2 })
+    const view = await openChart()
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    fireEvent.click(await view.findByRole('radio', { name: 'C, Trend line' }))
+    fireEvent.click(view.getByRole('button', { name: /Confirm C/ }))
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+    fireEvent.click(await view.findByRole('radio', { name: 'B, Hourly map' }))
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(3))
+    const [b, c] = [send.mock.calls[0][2]!.idempotency_key, send.mock.calls[1][2]!.idempotency_key]
+    expect(c).not.toBe(b)
+    expect(send.mock.calls).toEqual([
+      ['q-chart', { option_id: 'b' }, { version: 2, idempotency_key: b }],
+      ['q-chart', { option_id: 'c' }, { version: 2, idempotency_key: c }],
+      ['q-chart', { option_id: 'b' }, { version: 2, idempotency_key: b }],
+    ])
+  })
+
+  it('a gateway failure without an RPC code leaves the answer uncertain: Retry and Confirm reuse its key', async () => {
+    const send = answer()
+      .mockRejectedValueOnce(new ApiError(504, 'Gateway Timeout'))
+      .mockRejectedValueOnce(new ApiError(504, 'Gateway Timeout'))
+      .mockResolvedValue({ state: 'answered', version: 2 })
+    const view = await openChart()
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    fireEvent.click(await view.findByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(view.getByRole('button', { name: /Confirm B/ }).getAttribute('aria-disabled')).toBeNull())
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(3))
+    const key = send.mock.calls[0][2]!.idempotency_key
+    expect(send.mock.calls).toEqual([0, 1, 2].map(() => ['q-chart', { option_id: 'b' }, { version: 2, idempotency_key: key }]))
+  })
+
+  it('a refusal the server gave settles the key: the same answer sent again gets a new one', async () => {
+    const send = answer().mockRejectedValueOnce(new ApiError(200, 'session run_a is busy', -32004)).mockResolvedValue({ state: 'answered', version: 2 })
+    const view = await openChart()
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    expect(await view.findByText('session run_a is busy')).toBeDefined()
+    expect(view.queryByRole('button', { name: 'Retry' })).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+    expect(send.mock.calls[1][2]!.idempotency_key).not.toBe(send.mock.calls[0][2]!.idempotency_key)
+  })
+
+  it('words written under v2, edited by one character after v3 arrives, are not sent with v3', async () => {
+    atViewport(390)
+    const send = answer()
+    const view = await openChart()
+    fireEvent.click(view.getByRole('button', { name: 'Answer in words' }))
+    fireEvent.change(view.getByRole('textbox', { name: 'Answer to session run_a' }), { target: { value: 'Use B.' } })
+    act(() => useAttention.setState({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', repictured(3)) : item)) }))
+    fireEvent.change(view.getByRole('textbox', { name: 'Answer to session run_a' }), { target: { value: 'Use B. ' } })
+    fireEvent.keyDown(view.getByRole('textbox', { name: 'Answer to session run_a' }), { key: 'Enter', ctrlKey: true })
+    fireEvent.click(view.getByRole('button', { name: 'Send answer' }))
+    const form = within(view.getByRole('textbox', { name: 'Answer to session run_a' }).closest('form')!)
+    expect(form.getByText('New pictures are ready. Review them before confirming.')).toBeDefined()
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('View new pictures shows a new picture at phone width before the kept words can go with v3', async () => {
+    atViewport(390)
+    const send = answer().mockResolvedValue({ state: 'answered', version: 3 })
+    const view = await openChart()
+    fireEvent.click(view.getByRole('button', { name: 'Answer in words' }))
+    fireEvent.change(view.getByRole('textbox', { name: 'Answer to session run_a' }), { target: { value: 'Use B.' } })
+    act(() => useAttention.setState({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', repictured(3)) : item)) }))
+    expect(view.getByRole('radio', { name: 'B, Hourly map' }).getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(await view.findByRole('button', { name: 'View new pictures' }))
+    expect(view.getByRole('radio', { name: 'B, Hourly map' }).getAttribute('aria-checked')).toBe('true')
+    expect(await view.findByRole('img', { name: 'B, Hourly map, Desktop, picture 1 of 1' })).toBeDefined()
+    expect(send).not.toHaveBeenCalled()
+    fireEvent.click(view.getByRole('button', { name: 'Answer in words' }))
+    fireEvent.click(view.getByRole('button', { name: 'Send answer' }))
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    expect(send.mock.calls[0]).toEqual(['q-chart', { text: 'Use B.' }, { version: 3, idempotency_key: expect.any(String) }])
   })
 })

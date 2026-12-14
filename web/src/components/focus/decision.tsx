@@ -60,12 +60,21 @@ const setAttempt = (id: string, attempt: Attempt | undefined) =>
     return attempt === undefined ? rest : { ...rest, [id]: attempt }
   }, true)
 
-const sameOp = (a: Operation, b: Operation) => JSON.stringify(a) === JSON.stringify(b)
+/**
+ * The key of each answer whose fate is unknown, by question, version and payload, apart from the Retry record: the
+ * same answer sent again reuses its key until it settles, by success or by a refusal the server itself gave.
+ */
+const pending = new Map<string, string>()
+const pendingOf = (question: string, version: number, op: Operation) => `${question}\n${version}\n${JSON.stringify(op)}`
+
+/** Only a refusal with an RPC code came from the server; a gateway failure without one leaves the answer's fate unknown. */
+const definite = (err: unknown) => err instanceof ApiError && err.code !== undefined
 
 useStore.subscribe((state, previous) => {
   if (state.identityKey === previous.identityKey) return
   useWordDrafts.setState({}, true)
   useAttempts.setState({}, true)
+  pending.clear()
 })
 
 const setDraft = (id: string, draft: Draft | undefined) =>
@@ -168,17 +177,18 @@ function Revision({ picture }: { picture: QuestionPicture }) {
 }
 
 /**
- * Words for a decision. A draft keeps the version it was written against until the person edits it or takes the
- * notice beside it back to the decision; until then it cannot be sent, so words never go with a version they were
- * not written for.
+ * Words for a decision. A draft keeps the version it was written against, through edits, until the person takes the
+ * notice beside it back to the decision (`onReview`), which shows the new pictures; until then it cannot be sent, so
+ * words never go with a version whose pictures the person has not seen.
  */
-function Words({ question: q, title, busy, followUp, onSend, onCancel }: {
+function Words({ question: q, title, busy, followUp, onSend, onCancel, onReview }: {
   question: AttentionQuestion
   title: string
   busy: boolean
   followUp: boolean
   onSend: (text: string) => void
   onCancel: () => void
+  onReview: () => void
 }) {
   const version = q.version ?? 1
   const pictures = picturesOf(q)
@@ -190,10 +200,6 @@ function Words({ question: q, title, busy, followUp, onSend, onCancel }: {
     if (busy || behind) return
     if (!draft.trim()) setEmpty(true)
     else onSend(draft.trim())
-  }
-  const review = () => {
-    if (saved) setDraft(q.id, { ...saved, version, pictures })
-    onCancel()
   }
   return (
     <form
@@ -212,7 +218,7 @@ function Words({ question: q, title, busy, followUp, onSend, onCancel }: {
           tone="needs-you"
           role="status"
           actions={(
-            <Button size="sm" variant="secondary" className={tall} onClick={review}>
+            <Button size="sm" variant="secondary" className={tall} onClick={onReview}>
               {pictures && saved.pictures !== pictures ? 'View new pictures' : 'Back to decision'}
             </Button>
           )}
@@ -229,7 +235,7 @@ function Words({ question: q, title, busy, followUp, onSend, onCancel }: {
         value={draft}
         onChange={(event) => {
           setEmpty(false)
-          setDraft(q.id, { text: event.target.value, version, pictures })
+          setDraft(q.id, saved ? { ...saved, text: event.target.value } : { text: event.target.value, version, pictures })
         }}
         onKeyDown={(event) => {
           if (!event.nativeEvent.isComposing && (event.metaKey || event.ctrlKey) && event.key === 'Enter') {
@@ -293,6 +299,7 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
   // Unset until the person picks a size; until then each option shows a size it has.
   const [size, setSize] = useState<Size>()
   const [writing, setWriting] = useState(false)
+  const shownArea = useRef<HTMLDivElement>(null)
   const [busy, setBusy] = useState(false)
   const stored = useAnswerRefusals((s) => s[q.id])
   const refusal = stored?.text
@@ -324,8 +331,9 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
       useStore.getState().openLaunchWithTask(followUpTask(item, q, op.kind === 'option' ? { option_id: op.option } : { text: op.text }), undefined, { question: q.id, workspace: item.workspace_id })
       return
     }
-    const prior = useAttempts.getState()[q.id]
-    const key = prior && prior.version === version && sameOp(prior.op, op) ? prior.key : randomID('answer')
+    const reserved = pendingOf(q.id, version, op)
+    const key = pending.get(reserved) ?? randomID('answer')
+    if (op.kind !== 'dismiss') pending.set(reserved, key)
     const seq = ++sends
     setAttempt(q.id, { version, op, key, seq, uncertain: false })
     const current = () => useAttempts.getState()[q.id]?.seq === seq
@@ -337,6 +345,7 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
       const result = op.kind === 'dismiss'
         ? await api.questionDismiss(q.id)
         : await api.questionAnswer(q.id, op.kind === 'option' ? { option_id: op.option } : { text: op.text }, { version, idempotency_key: key })
+      for (const reservation of [...pending.keys()]) if (reservation.startsWith(`${q.id}\n`)) pending.delete(reservation)
       if (!same() || !current()) return
       setAttempt(q.id, undefined)
       answeredHere.add(q.id)
@@ -345,15 +354,27 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
       if (sent) onSent({ ...sent, to: result.state === 'answered_late' ? 'late' : sent.to })
       else onClosed()
     } catch (err) {
+      if (definite(err)) pending.delete(reserved)
       if (!same() || !current()) return
       const kind = refusalOf(err)
-      setAttempt(q.id, err instanceof ApiError ? undefined : { version, op, key, seq, uncertain: true })
+      setAttempt(q.id, definite(err) ? undefined : { version, op, key, seq, uncertain: true })
       if (kind === 'changed') setSelected(undefined)
       refused(q.id, { title: item.title, text: kind === 'answered' ? 'This decision was answered elsewhere.' : message(err), kind: kind === 'failed' ? undefined : kind })
     } finally {
       if (same()) setBusy(false)
       void refreshAttention()
     }
+  }
+
+  // The notice's way back: the words take the version on screen, and an option with pictures opens so the new
+  // pictures are in front of the person, at any width; opening one for viewing sends nothing.
+  const review = () => {
+    if (draft) setDraft(q.id, { ...draft, version, pictures })
+    setWriting(false)
+    setReplaced(undefined)
+    const shown = [pick, ...all].find((c) => c && c.pictures.desktop.length + c.pictures.phone.length > 0)
+    if (shown) setSelected(shown.id)
+    requestAnimationFrame(() => shownArea.current?.scrollIntoView?.({ block: 'nearest' }))
   }
 
   const confirmable = choice !== undefined && allowed({ kind: 'option', option: choice.id })
@@ -429,7 +450,7 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
         <p className="text-ui-sm text-muted">Compare needs both a desktop and a phone picture.</p>
       )}
       <p className="sr-only" aria-live="polite">{choice ? `Selected ${choice.letter}, ${choice.label}.` : ''}</p>
-      <div className="flex flex-col gap-3 @3xl:grid @3xl:grid-cols-[16rem_minmax(0,1fr)] @3xl:items-start">
+      <div ref={shownArea} className="flex flex-col gap-3 @3xl:grid @3xl:grid-cols-[16rem_minmax(0,1fr)] @3xl:items-start">
         <RadioGroup
           aria-label={`Options for ${q.text}`}
           value={selected ?? ''}
@@ -476,7 +497,7 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
         )}
         {answers && (writing ? (
           <div className="w-full">
-            <Words question={q} title={item.title} busy={busy} followUp={followUp} onSend={(text) => void submit({ kind: 'words', text })} onCancel={() => setWriting(false)} />
+            <Words question={q} title={item.title} busy={busy} followUp={followUp} onSend={(text) => void submit({ kind: 'words', text })} onCancel={() => setWriting(false)} onReview={review} />
           </div>
         ) : (
           <div className="flex flex-wrap gap-2 @3xl:ml-auto @3xl:flex-nowrap">
