@@ -103,8 +103,7 @@ type AttentionItem struct {
 // live. Ended says the session ended; ToParent that an answer then
 // reaches its live parent session, as nothing else would read it.
 // Version is what question.answer's version names. CurrentRevision is
-// the asking session's checkout when listed, empty when unknown or dirty;
-// a picture whose revision differs shows code that has moved since.
+// empty: the server does not observe the asking session's checkout yet.
 type AttentionQuestion struct {
 	ID              string                `json:"id"`
 	Version         int                   `json:"version"`

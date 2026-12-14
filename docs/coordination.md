@@ -1746,9 +1746,12 @@ date (picture <i>'s packet <packet_id> has expired); ask the session for new
 pictures, or answer in words`, with `data` `{"reason":
 "pictures_out_of_date", "version": <n>, "state"}`. Only an answer the
 question would otherwise take is judged: one naming the current `version`,
-not a retry of the recorded answer, to an open question or a defaulted one
+not a retry of the recorded answer, while the workspace has questions on, to
+an open question whose answer would reach a live session, or a defaulted one
 whose session is live. Any other answer gets the refusal it would get
-without pictures. An answer in words and the deadline's default are never
+without pictures. A picture counts only while its packet is the asking
+session's own in its workspace. When the server cannot read what it needs
+to judge, the option's answer is refused with that error. An answer in words and the deadline's default are never
 refused for pictures. Every
 other refusal carries none of these reasons. A retry with the same `idempotency_key` and
 answer returns the first answer's `state` and `version` and writes no second

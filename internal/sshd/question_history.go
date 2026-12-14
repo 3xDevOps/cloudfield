@@ -108,11 +108,11 @@ func (s *Server) questionHistory(ctx context.Context, member domain.MemberID, ra
 		if run == nil || !reachesRun(actor, run) {
 			continue
 		}
-		if err = s.markExpiredPictures(ctx, q.Options, expired); err != nil {
+		if err = s.markExpiredPictures(ctx, q, q.Options, expired); err != nil {
 			return nil, rpcError(err)
 		}
 		for _, v := range versions[q.ID] {
-			if err = s.markExpiredPictures(ctx, v.Options, expired); err != nil {
+			if err = s.markExpiredPictures(ctx, q, v.Options, expired); err != nil {
 				return nil, rpcError(err)
 			}
 		}

@@ -86,7 +86,7 @@ func (s *Server) workspaceAsks(ctx context.Context, ws *domain.Workspace, actor 
 			if !slices.ContainsFunc(q.Options, func(o store.QuestionOption) bool { return len(o.Pictures) > 0 }) {
 				continue
 			}
-			if err = s.markExpiredPictures(ctx, q.Options, expired); err != nil {
+			if err = s.markExpiredPictures(ctx, q, q.Options, expired); err != nil {
 				return nil, err
 			}
 		}

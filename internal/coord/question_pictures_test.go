@@ -47,8 +47,9 @@ func (h *coordHarness) retain(run domain.RunID, id string, artifacts ...string) 
 
 // A picture names a capture the asking session retained in its own
 // workspace, in a packet that has not expired; the server fills its
-// digest, revision, verified flag and size from that record and ignores
-// what the asker sent, and a read says when the packet expired since.
+// digest and size from that record, leaves it unverified with no revision
+// and ignores what the asker sent, and a read says when the packet expired
+// since.
 func TestAskPicturesAreTheSessionsOwnRetainedCaptures(t *testing.T) {
 	h := newHarness(t, 2, withQuestions(func(domain.RunID) bool { return true }), withPictureQuestions, withPackets)
 	h.questionsOn(true)
@@ -110,5 +111,24 @@ func TestAskPicturesAreTheSessionsOwnRetainedCaptures(t *testing.T) {
 	if record, perr = h.svc.QuestionRecord(ctx, run, protocol.CoordQuestionParams{QuestionID: asked.QuestionID, Version: 2}); perr != nil ||
 		!record.Options[0].Pictures[0].Expired || !record.Options[1].Pictures[0].Expired {
 		t.Fatalf("pictures of an expired packet = %+v, %v; want expired", record.Options, perr)
+	}
+}
+
+// coord.question shows a stored picture naming another session's packet
+// as expired: only the asking session's packets count.
+func TestQuestionReadCountsOnlyTheSessionsOwnPackets(t *testing.T) {
+	h := newHarness(t, 2, withQuestions(func(domain.RunID) bool { return true }), withPictureQuestions, withPackets)
+	h.questionsOn(true)
+	ctx := context.Background()
+	h.retain(h.run(1), "pk2", "ar1")
+	q := &store.Question{RunID: h.run(0), Source: store.QuestionFromAsk, IdempotencyKey: "stored", Text: "Merge #12?", Default: "wait",
+		Options: []store.QuestionOption{{ID: "wait", Label: "Wait"}, {ID: "merge", Label: "Merge", Pictures: []store.QuestionPicture{
+			{PacketID: "pk2", ArtifactID: "ar1", Viewport: protocol.PictureViewportDesktop, Caption: "Merged", Alt: "Merged"}}}}}
+	if _, err := h.db.CreateQuestion(ctx, q, 3); err != nil {
+		t.Fatal(err)
+	}
+	record, perr := h.svc.QuestionRecord(ctx, h.run(0), protocol.CoordQuestionParams{QuestionID: q.ID, Version: 1})
+	if perr != nil || !record.Options[1].Pictures[0].Expired {
+		t.Fatalf("picture of another session's packet = %+v, %v; want expired", record.Options, perr)
 	}
 }

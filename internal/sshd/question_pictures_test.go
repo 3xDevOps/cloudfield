@@ -1,11 +1,15 @@
 package sshd
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // Needs you shows each picture as the server keeps it and whether its
@@ -65,6 +69,7 @@ func TestAnOptionWithOutOfDatePicturesIsRefused(t *testing.T) {
 	if _, perr := svc.Withdraw(t.Context(), e.run.ID, protocol.CoordWithdrawParams{QuestionID: withdrawn}); perr != nil {
 		t.Fatal(perr)
 	}
+	unread := askPictures(t, e, svc, e.run, "k4", false)
 	packet := retainPictures(t, e, e.run)
 	if err := e.db.DeleteEvidencePacket(t.Context(), packet); err != nil {
 		t.Fatal(err)
@@ -94,6 +99,77 @@ func TestAnOptionWithOutOfDatePicturesIsRefused(t *testing.T) {
 	refusedFor("answer to a withdrawn question", perr, "")
 	if !strings.Contains(perr.Message, "withdrawn") {
 		t.Fatalf("answer to a withdrawn question = %v, want its withdrawal", perr)
+	}
+
+	e.run.Status = domain.RunCompleted
+	if err := e.db.UpdateRun(t.Context(), e.run); err != nil {
+		t.Fatal(err)
+	}
+	perr = answer(protocol.QuestionAnswerParams{QuestionID: unread, OptionID: "merge", Version: 2})
+	refusedFor("answer once nothing would read it", perr, "")
+	if !strings.Contains(perr.Message, "no session it reports to is live") {
+		t.Fatalf("answer once nothing would read it = %v, want the no-reader refusal", perr)
+	}
+}
+
+// A picture counts only while its packet is the asking session's own in
+// its workspace: one stored naming another session's packet is expired.
+func TestPictureOfAnotherSessionsPacketIsExpired(t *testing.T) {
+	e, _ := newQuestionEnv(t)
+	other := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "other", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+	if err := e.db.CreateRun(t.Context(), other); err != nil {
+		t.Fatal(err)
+	}
+	packet := handlerPacket("other", e.ws.ID, other.ID, e.member.ID)
+	packet.Captures = []protocol.DevArtifact{{ID: "ar1", RunID: string(other.ID), ContentType: "image/png", Bytes: 3, Width: 1280, Height: 800, Digest: "sha256:ar1"}}
+	if err := e.db.CreateEvidencePacket(t.Context(), packet); err != nil {
+		t.Fatal(err)
+	}
+	q := &store.Question{RunID: e.run.ID, Source: store.QuestionFromAsk, IdempotencyKey: "stored", Text: "Merge #12?", Default: "wait",
+		Options: []store.QuestionOption{{ID: "wait", Label: "Wait"}, {ID: "merge", Label: "Merge", Pictures: []store.QuestionPicture{
+			{PacketID: packet.ID, ArtifactID: "ar1", Viewport: protocol.PictureViewportDesktop, Caption: "Merged", Alt: "Merged"}}}}}
+	if _, err := e.db.CreateQuestion(t.Context(), q, 3); err != nil {
+		t.Fatal(err)
+	}
+	_, perr := answerVersioned(t, e.srv.Local(e.member.ID), protocol.QuestionAnswerParams{QuestionID: q.ID, OptionID: "merge", Version: 1})
+	if questionRefusal(t, perr).Reason != protocol.ErrorReasonPicturesOutOfDate {
+		t.Fatalf("answer picking another session's packet = %v, want pictures_out_of_date", perr)
+	}
+}
+
+// endedChild shows ended as an ended attached subsession of parent, whose
+// own lookup fails with err.
+type endedChild struct {
+	store.Store
+	ended, parent domain.RunID
+	err           error
+}
+
+func (f endedChild) GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error) {
+	if id == f.parent {
+		return nil, f.err
+	}
+	run, err := f.Store.GetRun(ctx, id)
+	if err == nil && id == f.ended {
+		ended := *run
+		ended.Status, ended.ParentRunID = domain.RunCompleted, f.parent
+		return &ended, nil
+	}
+	return run, err
+}
+
+// When the picture check cannot tell whether the question would take the
+// answer, it refuses the option with the real error, never skips the check.
+func TestPictureCheckFailsClosed(t *testing.T) {
+	e, svc := newQuestionEnv(t)
+	id := askPictures(t, e, svc, e.run, "k1", false)
+	e.srv.cfg.Store = endedChild{Store: e.srv.cfg.Store, ended: e.run.ID, parent: "run-parent", err: errors.New("parent lookup failed")}
+	_, perr := answerVersioned(t, e.srv.Local(e.member.ID), protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge", Version: 2})
+	if perr == nil || !strings.Contains(perr.Message, "parent lookup failed") {
+		t.Fatalf("answer while the parent cannot be read = %v, want that error", perr)
+	}
+	if q, err := svc.Question(t.Context(), id); err != nil || q.State != protocol.QuestionOpen {
+		t.Fatalf("question = %+v, %v; want still open", q, err)
 	}
 }
 

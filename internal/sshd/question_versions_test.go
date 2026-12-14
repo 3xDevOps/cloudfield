@@ -236,6 +236,18 @@ func TestVersionedPictureQuestionKeepsAuthority(t *testing.T) {
 		res.State != protocol.QuestionAnswered || res.Version != 2 {
 		t.Fatalf("the controller's answer = %+v, %v", res, perr)
 	}
+
+	stale := askPictures(t, e, svc, run, "k3", false)
+	if err = e.db.DeleteEvidencePacket(t.Context(), retainPictures(t, e, run)); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.db.SetWorkspaceQuestions(t.Context(), e.ws.ID, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, perr := answerVersioned(t, e.srv.Local(bob.ID), protocol.QuestionAnswerParams{QuestionID: stale, OptionID: "merge", Version: 2}); perr == nil ||
+		perr.Code != protocol.CodeUnavailable || !strings.Contains(perr.Message, "has the questions setting off") {
+		t.Fatalf("answer picking expired pictures with questions off = %v, want a refusal naming the setting", perr)
+	}
 }
 
 func questionRefusal(t *testing.T, perr *protocol.Error) protocol.QuestionRefusal {

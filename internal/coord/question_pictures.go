@@ -64,14 +64,14 @@ func (s *Service) resolvePicture(ctx context.Context, run *domain.Run, p protoco
 
 // markExpiredPictures marks each picture of options whose packet is gone
 // or past its expiry.
-func (s *Service) markExpiredPictures(ctx context.Context, options []protocol.CoordQuestionOption) error {
+func (s *Service) markExpiredPictures(ctx context.Context, q *store.Question, options []protocol.CoordQuestionOption) error {
 	for i := range options {
 		for j := range options[i].Pictures {
 			p := &options[i].Pictures[j]
 			if s.cfg.EvidencePackets == nil {
 				return errors.New("coord: evidence packet lookup is not attached")
 			}
-			packet, err := s.cfg.EvidencePackets.GetEvidencePacket(ctx, p.PacketID)
+			packet, err := s.cfg.EvidencePackets.GetRunEvidencePacket(ctx, q.WorkspaceID, q.RunID, p.PacketID)
 			if err != nil && !errors.Is(err, store.ErrNotFound) {
 				return err
 			}
