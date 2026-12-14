@@ -1,15 +1,25 @@
 # Assistant
 
-The assistant is a chat panel in the dashboard where you ask Cloudfield for
-things in plain language: "what's the status of my sessions?", "launch a session
-to fix the flaky login test", "install Rust in my environment". It acts with
-your permissions and asks before it launches, messages or stops a session, or
-saves your environment, unless you turn on [auto-approval](#auto-approval).
+Select **Assistant** in the dashboard and ask “Which sessions need my
+reply?” A collaborator or admin can use it even before adding a workspace.
+[Sign in](#first-use) to Claude Code or Codex separately for the Assistant.
+It runs in its own sandbox. Usage counts against that agent account.
 
-The assistant is not a session. It is an [Enhanced](enhanced-sessions.md) session of
-Claude Code or Codex with a sign-in of its own, which you make once for it. Its
-usage counts against the account you sign it in to. It works before you have a
-workspace.
+Before sending, choose **Inspect** to [review the page details](#what-it-sees)
+and turn off page sharing if needed. Attachments you add still go with the
+message. The Assistant acts with your permissions.
+For example, ask it to start a session to fix a test. Review the
+[approval card](#approve-an-action) unless you already allowed the action.
+People who can view the new session can read its task.
+[What the server stores](privacy.md#the-assistant).
+
+To install a tool for future sessions, use your
+[environment](environments.md#install-tools-in-your-environment) and choose
+**Save environment** for system packages.
+
+**Developer nightly.** These builds for rapid iteration also let you
+[turn off the Assistant](#turn-it-off), ask [side questions](#side-questions),
+manage [grants](#grants-and-pause) and choose a [model](#model).
 
 ## Where it runs
 
@@ -194,13 +204,16 @@ sign-in is abandoned or forgotten), and the dashboard starts at most one per
 page load.
 Otherwise select **Sign in** on a row.
 
-The sign-in runs in the assistant's container: `claude-agent-acp --cli auth
-login` for Claude Code, or `codex login --device-auth` for Codex. It installs
-the adapter first if needed. The panel shows the URL the sign-in printed with
-**Open sign-in page** and **Copy link**. For Claude Code it adds a **Paste
-code** field that types the code the page shows into the sign-in, followed by
-Enter. Codex's one-time code is read and copied from the sign-in's terminal,
-which shows from the start.
+On **v0.10.0**, follow the steps for the agent you chose.
+
+- **Claude Code** - Select **Open Claude sign-in**. Sign in and paste the
+  code from the browser into **Paste the code**. Select **Send code**.
+- **Codex** - Select **Copy code**, then **Open Codex sign-in**.
+  Enter that code in the browser and complete sign-in.
+
+**Developer nightly.** Use **Open sign-in page** or **Copy link**. For Claude
+Code, use **Paste code** in the panel. For Codex, copy the code from the
+sign-in terminal.
 
 The button opens only a URL on the vendor's own hosts (`claude.com`,
 `claude.ai`, `anthropic.com`; `openai.com`, `chatgpt.com`), the newest one the
@@ -217,7 +230,8 @@ home only. Starting it stops a running assistant; the next prompt starts it
 again, and a prompt sent while the sign-in runs fails until it exits. Select
 **Done** when it exits.
 
-Cloudfield checks only that the sign-in file exists, not that it still works.
+The panel checks for a sign-in file. The server
+[checks the account](#where-it-runs) when the Assistant starts.
 When the sign-in expires or you want another account, use **Settings > Assistant
 > Sign-in > Sign in again**.
 
