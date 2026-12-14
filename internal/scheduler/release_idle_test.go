@@ -705,3 +705,69 @@ func TestAReleasedSessionClosedLaterKeepsItsEvidence(t *testing.T) {
 		})
 	}
 }
+
+func TestIdleReleaseWhileAnEndRetries(t *testing.T) {
+	t.Parallel()
+	for _, step := range []string{"status", "removal"} {
+		t.Run(step, func(t *testing.T) {
+			clock, advance := movableClock()
+			var db *failingRunStatusStore
+			e := newReportingEnv(t, func(cfg *Config) {
+				cfg.Now, cfg.RunReleaseAfter = clock, time.Hour
+				db = &failingRunStatusStore{Store: cfg.Store}
+				cfg.Store = db
+			})
+			stuck, idle := e.idleSession(t), e.idleSession(t)
+			e.unused(idle.ID)
+			if step == "status" {
+				db.fail = true
+			} else {
+				e.rt.mu.Lock()
+				e.rt.destroyErr = errors.New("device busy")
+				e.rt.mu.Unlock()
+			}
+			done, err := e.sched.startEnd(e.entryOf(stuck.ID), endIntent{Outcome: domain.RunAbandoned, Cause: causeMember}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-done:
+			case <-time.After(waitTimeout):
+				t.Fatal("failed end still holds the queue")
+			}
+			for attempt, delay := range []time.Duration{15 * time.Minute, 30 * time.Minute, time.Hour, 2 * time.Hour, 4 * time.Hour, 6 * time.Hour, 6 * time.Hour} {
+				sc, err := e.sched.readSidecar(stuck.ID)
+				if err != nil || sc.Ending == nil || !sc.Ending.RetryAt.Equal(clock().Add(delay)) {
+					t.Fatalf("after failure %d: end %+v, %v, want retry in %s", attempt+1, sc.Ending, err, delay)
+				}
+				if attempt == 6 {
+					break
+				}
+				advance(delay)
+				e.sched.drainOne(t.Context())
+				waitFor(t, "the retry to finish", func() bool {
+					e.sched.mu.Lock()
+					defer e.sched.mu.Unlock()
+					return e.sched.runs[stuck.ID].endDone == nil
+				})
+			}
+			db.fail = false
+			e.rt.mu.Lock()
+			e.rt.destroyErr = nil
+			e.rt.mu.Unlock()
+			e.releasePasses(t, idle.ID)
+			e.waitReleased(t, idle.ID)
+			if e.rt.byName(string(stuck.ID)) == nil {
+				t.Fatal("failed end lost its sandbox")
+			}
+			advance(cleanupRetryMax)
+			waitFor(t, "the end to finish after its delay", func() bool {
+				e.sched.drainOne(t.Context())
+				return e.entryOf(stuck.ID) == nil
+			})
+			if e.rt.byName(string(stuck.ID)) != nil || e.waitTerminal(t, stuck.ID).Status != domain.RunAbandoned {
+				t.Fatal("retry did not finish the requested close")
+			}
+		})
+	}
+}

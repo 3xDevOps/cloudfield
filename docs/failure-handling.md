@@ -2540,9 +2540,9 @@ refused until it is done.
 Releases go one at a time, at most one per poll (30 seconds by default),
 the session unused longest first, and none at a poll where a scheduled
 server update applies ([Automatic updates](install.md#automatic-updates)).
-A close or kill a person asks for goes
-first, and an end that waits to go on holds idle releases back until it is
-done.
+A close or kill a person asks for goes first. An end due for another try
+goes before idle releases. While it waits for that time, other sessions
+can release their sandboxes.
 
 ### Free a sandbox now
 
@@ -3037,12 +3037,11 @@ exists: Cloudfield asks Docker before refusing, and the refusal names it as
 
 ### How a session ends
 
-Every way a session ends runs the same end on the server: **Close**, **Mark
-complete**, a kill, a parent's stop or close, the closes of idle sessions
-above, and the agent's exit or reported outcome. The end is written to the
-session's record, `<data-dir>/scheduler/<run-id>.json`, before the agent
-stops, so it finishes whatever its caller does, and after a server restart
-it goes on from the step it reached:
+**Close**, **Mark complete**, a kill and a parent's stop all run the same
+end on the server. [Idle release](#idle-release) leaves the session open.
+Before stopping the agent, the server records the end in
+`<data-dir>/scheduler/<run-id>.json`. It finishes even if the caller
+disconnects. After a restart it continues from the step it reached.
 
 1. **Stop.** The agent, the terminals and the shell tabs stop, and the
    sandbox is frozen, so nothing changes its files.
@@ -3060,8 +3059,8 @@ it goes on from the step it reached:
    is stopped and booted again from its disks, so the check runs in the
    current guest.
 3. **Removing the sandbox.** The final status is written, with Mark
-   complete's acceptance; a write that fails is tried again every second,
-   never undone. Evidence is captured. The container or VM is stopped and
+   complete's acceptance. If the write fails, the sandbox stays until it
+   succeeds. Evidence is captured. The container or VM is stopped and
    deleted with its root, data and cache disks. Each checkout whose work its
    branch holds is deleted, and the others are kept.
 4. The record goes, and the session has no sandbox.
@@ -3094,11 +3093,10 @@ dashboard offers **Resume** during the end of an ended session only once
 the end waits: on either `Waiting` step, or after a failed step, with its
 next try.
 
-An end that cannot go on now waits, and the server starts it again: one
-whose boot the host refused for want of memory, tried again 15 minutes
-later and then after twice as long each time, up to 6 hours; one whose
-sandbox removal it could not confirm; and one a server stop cut short.
-These go one at a time, at most one per poll (`--poll-interval`), none
+If the host lacks memory to boot the sandbox, or the server cannot find
+or remove it or write the final status, the server retries after 15 minutes.
+The delay doubles up to 6 hours. The server also resumes ends a restart
+cut short. These go one at a time, at most one per poll (`--poll-interval`), none
 while another end runs and none at a poll where a scheduled server update
 applies
 ([Automatic updates](install.md#automatic-updates)), though below the growth line plus 4 GiB free each
