@@ -714,7 +714,11 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
       )}
       {outdated && (
         <Callout tone="needs-you" role="status" title={<span className="flex items-center gap-1.5"><CircleAlert aria-hidden className="size-4 shrink-0" />Pictures out of date</span>}>
-          {`The code moved from ${proof.before} to ${proof.after}. These pictures were taken before the code moved.`}
+          {!proof.dirty
+            ? `The code moved from ${proof.before} to ${proof.after}. These pictures were taken before the code moved.`
+            : proof.before === proof.after
+              ? `The session has uncommitted changes since ${proof.before}. These pictures were taken before them.`
+              : `The code moved from ${proof.before} to ${proof.after} and has uncommitted changes. These pictures were taken before the code moved.`}
           {askOutcome}
         </Callout>
       )}

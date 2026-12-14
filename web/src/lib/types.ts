@@ -135,6 +135,8 @@ export interface AttentionQuestion {
   answers?: boolean
   /** The session's checkout now; empty while the server cannot read it soundly. */
   current_revision?: string
+  /** The checkout at current_revision has uncommitted changes. */
+  current_dirty?: boolean
   /** Set while new pictures were asked for this version, by anyone. */
   pictures_requested?: { at: string; by_name: string }
 }

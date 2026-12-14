@@ -1556,14 +1556,14 @@ describe('Focus round 1 of the picture states', () => {
     expect(send.mock.calls).toEqual([['q-chart', { option_id: 'b' }, { version: 2, idempotency_key: expect.any(String) }]])
   })
 
-  it('warns about an option whose expired verified picture was taken at other code, though its live one is current', async () => {
+  it('does not warn about an option whose expired picture was taken at other code while its kept one is current, as the record does not', async () => {
     const q = shaped({}, { current_revision: '9c42f06aa' })
     q.options = q.options!.map((option) => (option.id === 'b'
       ? { ...option, pictures: option.pictures!.map((p) => (p.viewport === 'desktop' ? { ...p, expired: true } : { ...p, revision: '9c42f06aa' })) }
       : option))
     const view = await openWith(q)
     fireEvent.click(view.getByRole('radio', { name: 'B, Hourly map' }))
-    expect(view.getByText('The code moved from 7bd31ae to 9c42f06. These pictures were taken before the code moved.')).toBeDefined()
+    expect(view.queryByText('Pictures out of date')).toBeNull()
     expect(view.getByRole('button', { name: /Confirm B/ })).toBeDefined()
   })
 
@@ -2124,5 +2124,54 @@ describe('Confirm\'s read only compares', () => {
     await act(async () => settle({ state: 'answered', version: 2 }))
     expect(useBusy.getState()['q-chart']).toBe(true)
     await act(async () => land({ items: all }))
+  })
+})
+
+describe('Pictures against uncommitted changes', () => {
+  const settled = () => act(() => new Promise((resolve) => setTimeout(resolve, 300)))
+  const openWith = async (q: AttentionQuestion) => {
+    await showNeedsYou(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', q) : item)), 'q-chart')
+    return within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
+  }
+  const listing = (q: AttentionQuestion) => all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', q) : item))
+  const moved = 'The code moved from 7bd31ae to 9c42f06. These pictures were taken before the code moved.'
+
+  // The pictures were taken at 7bd31ae0 on a clean checkout; the server's walk records the same three cases.
+  it.each([
+    ['clean at the pictures\' commit', { current_revision: '7bd31ae0' }, undefined],
+    ['moved to another commit', { current_revision: '9c42f06aa' }, moved],
+    ['uncommitted changes at the pictures\' commit', { current_revision: '7bd31ae0', current_dirty: true }, 'The session has uncommitted changes since 7bd31ae. These pictures were taken before them.'],
+    ['moved and uncommitted changes', { current_revision: '9c42f06aa', current_dirty: true }, 'The code moved from 7bd31ae to 9c42f06 and has uncommitted changes. These pictures were taken before the code moved.'],
+    ['a server that sends no checkout', {}, undefined],
+  ])('shows on screen what the answer records, %s', async (_, checkout, notice) => {
+    const send = answer().mockResolvedValue({ state: 'answered', version: 2 })
+    const view = await openWith({ ...chart, ...checkout })
+    if (notice) expect(view.getByText(notice)).toBeDefined()
+    expect(view.queryByText('Pictures out of date') !== null).toBe(notice !== undefined)
+    await settled()
+    listAfterAnswer({ items: all.filter((item) => item.question?.id !== 'q-chart') })
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    const group = within(await screen.findByRole('group', { name: 'Decisions for session run_a' }))
+    expect(await group.findByText('Confirmed B · Hourly map')).toBeDefined()
+    expect(group.queryByText('Pictures were out of date · 7bd31ae') !== null).toBe(notice !== undefined)
+    expect(send).toHaveBeenCalledTimes(1)
+  })
+
+  it('counts no expired picture as out of date, as the record does not', async () => {
+    const kept = (p: QuestionPicture) => (p.viewport === 'desktop' ? { ...p, revision: '0a0b0c0d', expired: true } : p)
+    const view = await openWith({ ...chart, current_revision: '7bd31ae0', current_dirty: false, options: chart.options!.map((option) => ({ ...option, pictures: option.pictures!.map(kept) })) })
+    expect(view.queryByText('Pictures out of date')).toBeNull()
+  })
+
+  it('stops Confirm when its read finds uncommitted changes, and shows them', async () => {
+    const send = answer().mockResolvedValue({ state: 'answered', version: 2 })
+    const view = await openWith({ ...chart, current_revision: '7bd31ae0' })
+    await settled()
+    vi.mocked(api.attentionList).mockResolvedValue({ items: listing({ ...chart, current_revision: '7bd31ae0', current_dirty: true }) })
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    expect(await view.findByText('The session has uncommitted changes since 7bd31ae. These pictures were taken before them.')).toBeDefined()
+    expect(view.getByText('This decision changed. Review it again.')).toBeDefined()
+    await settled()
+    expect(send).not.toHaveBeenCalled()
   })
 })

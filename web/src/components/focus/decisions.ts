@@ -83,19 +83,21 @@ const reasons: Record<string, 'changed' | 'answered' | 'expired'> = {
   pictures_out_of_date: 'expired',
 }
 
-export type Proof = { kind: 'outdated'; before: string; after: string } | { kind: 'expired' }
+export type Proof = { kind: 'outdated'; before: string; after: string; dirty: boolean } | { kind: 'expired' }
 
 /**
- * Whether an option's own pictures still show what it would ship: out of date once a verified picture was taken at
- * another checkout than the session's current one, which warns, and expired once the session kept none of them, which
- * refuses the option. A picture whose revision is unknown never makes them out of date.
+ * Whether an option's own pictures still show what it would ship, by the rule the server records an answer with: out of
+ * date once a verified, kept picture was taken at another checkout than the session's current one or the checkout has
+ * uncommitted changes, which warns, and expired once the session kept none of them, which refuses the option. A picture
+ * whose revision is unknown never makes them out of date.
  */
 export function proofOf(q: AttentionQuestion, optionID: string): Proof | undefined {
   const pictures = q.options?.find((option) => option.id === optionID)?.pictures ?? []
   if (pictures.length > 0 && pictures.every((picture) => picture.expired)) return { kind: 'expired' }
   const now = q.current_revision
-  const moved = now ? pictures.find((picture) => picture.verified && picture.revision && picture.revision !== now) : undefined
-  return moved && now ? { kind: 'outdated', before: moved.revision!.slice(0, 7), after: now.slice(0, 7) } : undefined
+  const dirty = q.current_dirty === true
+  const moved = now ? pictures.find((picture) => picture.verified && !picture.expired && picture.revision && (dirty || picture.revision !== now)) : undefined
+  return moved && now ? { kind: 'outdated', before: moved.revision!.slice(0, 7), after: now.slice(0, 7), dirty } : undefined
 }
 
 export const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`
