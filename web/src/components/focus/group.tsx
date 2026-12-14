@@ -85,6 +85,7 @@ function ReceiptRow({ receipt, to }: { receipt: Receipt; to: boolean }) {
       <span className="flex min-w-0 flex-1 flex-col gap-1">
         <span className="break-words text-text">{item.question!.text}</span>
         <span className="break-words text-ui-sm text-state-done">{sent.kind === 'option' ? `Confirmed ${sent.choice.letter} · ${sent.choice.label}` : 'Answered in words'}</span>
+        {sent.kind === 'option' && sent.outdated && <span className="text-ui-sm text-state-needs-you">{`Pictures were out of date · ${sent.outdated}`}</span>}
         {sent.kind === 'words' && <span className="text-ui-sm break-words whitespace-pre-wrap text-muted">{sent.text}</span>}
         {proof && <span className="text-ui-sm text-muted">{proof}</span>}
         {to && <span className="text-ui-sm text-muted">{sentTo[sent.to]}</span>}

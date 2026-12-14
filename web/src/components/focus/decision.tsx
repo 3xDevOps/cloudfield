@@ -78,8 +78,8 @@ const definite = (err: unknown) => err instanceof ApiError && err.code !== undef
 export const useAsks = create<Record<string, { state: 'asking' | 'requested' | 'failed'; error?: string }>>(() => ({}))
 const askOf = (q: AttentionQuestion) => `${q.id}\n${q.version ?? 1}`
 
-/** Options the server refused for out-of-date pictures, with its words, by question, version and option: a new version leaves them behind. */
-export const useOutdated = create<Record<string, string>>(() => ({}))
+/** Options the server refused because their pictures expired, by question, version and option: a new version leaves them behind. */
+export const useExpired = create<Record<string, true>>(() => ({}))
 const markOf = (question: string, version: number, option: string) => `${question}\n${version}\n${option}`
 
 useStore.subscribe((state, previous) => {
@@ -87,7 +87,7 @@ useStore.subscribe((state, previous) => {
   useWordDrafts.setState({}, true)
   useAttempts.setState({}, true)
   useAsks.setState({}, true)
-  useOutdated.setState({}, true)
+  useExpired.setState({}, true)
   pending.clear()
 })
 
@@ -97,7 +97,8 @@ const setDraft = (id: string, draft: Draft | undefined) =>
     return draft === undefined ? rest : { ...rest, [id]: draft }
   }, true)
 
-export type Sent = ({ kind: 'option'; choice: Choice } | { kind: 'words'; text: string }) & { to: 'session' | 'parent' | 'late' }
+/** What was sent; an option confirmed on out-of-date pictures carries their revision (`outdated`). */
+export type Sent = ({ kind: 'option'; choice: Choice; outdated?: string } | { kind: 'words'; text: string }) & { to: 'session' | 'parent' | 'late' }
 
 const sizeIcon = { desktop: Monitor, phone: Smartphone, compare: Columns2 }
 const sizeLabel = { desktop: 'Desktop', phone: 'Phone', compare: 'Compare' }
@@ -375,13 +376,13 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
   const stored = useAnswerRefusals((s) => s[q.id])
   const refusal = stored?.text
   const problem = stored?.kind
-  const marks = useOutdated()
+  const marks = useExpired()
   const askNote = useId()
-  const proofFor = (option: string) => proofOf(q, option) ?? (markOf(q.id, version, option) in marks ? { kind: 'outdated' as const, words: marks[markOf(q.id, version, option)] } : undefined)
-  // An option is confirmed only on its own pictures while they still show the session's code, and a late answer never
-  // repeats the default the session already went ahead with; words stay possible in every case.
+  const proofFor = (option: string) => (markOf(q.id, version, option) in marks ? { kind: 'expired' as const } : proofOf(q, option))
+  // Out-of-date pictures warn and still confirm; an option whose pictures expired is refused, and a late answer never
+  // repeats the default the session already went ahead with. Words stay possible in every case.
   const wentAhead = (option: string) => defaulted && option === q.default
-  const allowed = (op: Operation) => op.kind !== 'option' || !(proofFor(op.option) || wentAhead(op.option))
+  const allowed = (op: Operation) => op.kind !== 'option' || !(proofFor(op.option)?.kind === 'expired' || wentAhead(op.option))
   const [selected, setSelected] = useState<string | undefined>(q.pick !== undefined && !wentAhead(q.pick) ? q.pick : undefined)
   const pictures = picturesOf(q)
   const shown = useRef({ version, pictures })
@@ -423,8 +424,12 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
   const answers = !holder && problem !== 'answered' && (!defaulted || q.answers === true)
 
   const to = q.ended && q.to_parent ? 'parent' : 'session'
-  const sentOf = (op: Operation): Sent | undefined =>
-    op.kind === 'option' ? { kind: 'option', choice: choiceOf(q, op.option)!, to } : op.kind === 'words' ? { kind: 'words', text: op.text, to } : undefined
+  const sentOf = (op: Operation): Sent | undefined => {
+    if (op.kind === 'words') return { kind: 'words', text: op.text, to }
+    if (op.kind === 'dismiss') return undefined
+    const stale = proofFor(op.option)
+    return { kind: 'option', choice: choiceOf(q, op.option)!, to, ...(stale?.kind === 'outdated' && { outdated: stale.before }) }
+  }
 
   const submit = async (op: Operation) => {
     if (busy || !allowed(op)) return
@@ -459,7 +464,7 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
       if (definite(err)) pending.delete(reserved)
       if (!same()) return
       const kind = refusalOf(err)
-      if (kind === 'outdated' && op.kind === 'option') useOutdated.setState({ [markOf(q.id, version, op.option)]: message(err) })
+      if (kind === 'expired' && op.kind === 'option') useExpired.setState({ [markOf(q.id, version, op.option)]: true })
       if (!current()) return
       setAttempt(q.id, definite(err) ? undefined : { version, op, key, seq, uncertain: true })
       if (kind === 'changed') setSelected(undefined)
@@ -534,12 +539,15 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
         </p>
       )}
       {outdated && (
-        <Callout ref={problem === 'outdated' ? focusOnShow : undefined} tabIndex={-1} tone="needs-you" role={problem === 'outdated' ? 'alert' : 'status'} title={<span className="flex items-center gap-1.5"><CircleAlert aria-hidden className="size-4 shrink-0" />Pictures out of date</span>} className="outline-none">
-          {'before' in proof ? `The code moved from ${proof.before} to ${proof.after}. Ask for new pictures before choosing.` : proof.words}
+        <Callout tone="needs-you" role="status" title={<span className="flex items-center gap-1.5"><CircleAlert aria-hidden className="size-4 shrink-0" />Pictures out of date</span>}>
+          {`The code moved from ${proof.before} to ${proof.after}. These pictures show the older code.`}
         </Callout>
       )}
-      {expired && <Callout tone="needs-you" role="status" title={<span className="flex items-center gap-1.5"><CircleAlert aria-hidden className="size-4 shrink-0" />Pictures expired</span>}>The session no longer has these pictures.</Callout>}
-      {canAsk && <p id={askNote} className="text-ui-sm text-muted">Asking for new pictures is not available yet. Answer in words.</p>}
+      {expired && (
+        <Callout ref={problem === 'expired' ? focusOnShow : undefined} tabIndex={-1} tone="needs-you" role={problem === 'expired' ? 'alert' : 'status'} title={<span className="flex items-center gap-1.5"><CircleAlert aria-hidden className="size-4 shrink-0" />Pictures expired</span>} className="outline-none">
+          {problem === 'expired' && refusal && choice && markOf(q.id, version, choice.id) in marks ? refusal : 'The session no longer has these pictures.'}
+        </Callout>
+      )}
       {replaced === 'pictures' && <Callout tone="needs-you" role="status">New pictures are ready. Review them before confirming.</Callout>}
       {replaced === 'changed' && problem !== 'changed' && <Callout tone="needs-you" role="status">This decision changed. Review it again.</Callout>}
       {problem === 'changed' && (
@@ -636,12 +644,16 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
                 New pictures requested. This decision is still open.
               </p>
             )}
-            {blocked ? canAsk && ask?.state !== 'requested' && ask?.state !== 'failed' && (
-              <Button key="ask" className={cn('flex-1', tall, focusRingInset)} aria-disabled aria-describedby={askNote}>
-                <RefreshCw aria-hidden className="size-4" />
-                {ask?.state === 'asking' ? 'Asking for new pictures…' : 'Ask for new pictures'}
-              </Button>
-            ) : (
+            {canAsk && ask?.state !== 'requested' && ask?.state !== 'failed' && (
+              <>
+                <Button key="ask" variant={expired ? 'primary' : 'secondary'} className={cn('flex-1', tall, focusRingInset)} aria-disabled aria-describedby={askNote}>
+                  <RefreshCw aria-hidden className="size-4" />
+                  {ask?.state === 'asking' ? 'Asking for new pictures…' : 'Ask for new pictures'}
+                </Button>
+                <span id={askNote} hidden>Asking for new pictures is not available yet.</span>
+              </>
+            )}
+            {!expired && (
               <Button key="confirm" className={cn('flex-1', tall, focusRingInset)} disabled={!confirmable} aria-disabled={busy || undefined} onClick={confirm}>
                 {busy ? (late ? 'Checking whether your answer was sent…' : 'Sending…') : confirmable ? (
                   <>

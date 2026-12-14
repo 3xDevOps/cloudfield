@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { AppShell } from '@/components/shell/app-shell'
 import { api, ApiError } from '@/lib/api'
 import type { AttentionItem, AttentionQuestion, QuestionOption, QuestionPicture } from '@/lib/types'
-import { useAsks, useOutdated } from '@/components/focus/decision'
+import { useAsks, useExpired } from '@/components/focus/decision'
 import { useBatches, useSentAnswers } from '@/components/focus/group'
 import { answeredHere, useAnswerRefusals } from '@/routes/needs-you/ask-card'
 import { refreshAttention, useAttention } from '@/routes/needs-you/attention'
@@ -75,7 +75,7 @@ async function showNeedsYou(items: AttentionItem[], focus?: string) {
     useSentAnswers.setState({}, true)
     useBatches.setState({}, true)
     useAsks.setState({}, true)
-    useOutdated.setState({}, true)
+    useExpired.setState({}, true)
   })
   render(<AppShell />)
   return { list }
@@ -988,16 +988,18 @@ describe('Focus pictures out of date or expired', () => {
   }
   const expiredChart: AttentionQuestion = { ...chart, options: chart.options!.map((option) => ({ ...option, pictures: option.pictures!.map((p) => ({ ...p, expired: true })) })) }
 
-  it.each([1440, 390])('names the code move, refuses every option and offers new pictures that no press can send yet, at %i', async (width) => {
+  it.each([1440, 390])('warns of the code move and still confirms, with Ask for new pictures beside Confirm that no press can send yet, at %i', async (width) => {
     const view = await openWith({ ...chart, current_revision: '9c42f06aa' })
     atViewport(width)
     expect(view.getByText('Pictures out of date')).toBeDefined()
-    expect(view.getByText('The code moved from 7bd31ae to 9c42f06. Ask for new pictures before choosing.')).toBeDefined()
-    expect(view.queryByRole('button', { name: /Confirm/ })).toBeNull()
-    fireEvent.click(view.getByRole('radio', { name: 'A, Daily bars' }))
-    expect(view.queryByRole('button', { name: /Confirm/ })).toBeNull()
+    expect(view.getByText('The code moved from 7bd31ae to 9c42f06. These pictures show the older code.')).toBeDefined()
+    const confirm = view.getByRole('button', { name: /Confirm B/ })
     const request = view.getByRole('button', { name: 'Ask for new pictures' })
+    expect(confirm).not.toBe(request)
+    expect(confirm.getAttribute('aria-disabled')).toBeNull()
     expect(request.getAttribute('aria-disabled')).toBe('true')
+    expect(document.getElementById(request.getAttribute('aria-describedby')!)!.textContent).toBe('Asking for new pictures is not available yet.')
+    expect(view.queryByText(/Answer in words\./)).toBeNull()
     // Every call but the list's own refresh and the picture reads, which run on their own.
     const methods = api as unknown as Record<string, (...args: unknown[]) => unknown>
     const calls = Object.keys(methods).filter((name) => typeof methods[name] === 'function' && name !== 'attentionList' && name !== 'devArtifactDownload').map((name) => vi.spyOn(methods, name).mockName(name))
@@ -1010,6 +1012,17 @@ describe('Focus pictures out of date or expired', () => {
     expect(calls.filter((spy) => spy.mock.calls.length > 0).map((spy) => spy.getMockName())).toEqual([])
     expect(view.queryByText('Asking for new pictures…')).toBeNull()
     expect(view.getByRole('button', { name: 'Answer in words' })).toBeDefined()
+  })
+
+  it('confirms an out-of-date option with the version shown, and its receipt says the pictures were out of date', async () => {
+    const send = answer().mockResolvedValue({ state: 'answered', version: 2 })
+    const view = await openWith({ ...chart, current_revision: '9c42f06aa' })
+    vi.mocked(api.attentionList).mockResolvedValue({ items: all.filter((item) => item.question?.id !== 'q-chart') })
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    const group = within(await screen.findByRole('group', { name: 'Decisions for session run_a' }))
+    expect(await group.findByText('Confirmed B · Hourly map')).toBeDefined()
+    expect(group.getByText('Pictures were out of date · 7bd31ae')).toBeDefined()
+    expect(send.mock.calls).toEqual([['q-chart', { option_id: 'b' }, { version: 2, idempotency_key: expect.any(String) }]])
   })
   it('still takes words while the pictures are out of date, with the version on screen', async () => {
     const send = answer().mockResolvedValue({ state: 'answered', version: 2 })
@@ -1038,18 +1051,17 @@ describe('Focus pictures out of date or expired', () => {
     expect(view.getByRole('button', { name: /Confirm B/ })).toBeDefined()
   })
 
-  it('takes the server refusing out-of-date pictures as the same state, in the server words', async () => {
-    const send = answer().mockRejectedValue(new ApiError(200, 'pictures were taken at 7bd31ae; the session is at 9c42f06', -32003, { reason: 'pictures_out_of_date', version: 2, state: 'open' }))
+  it.each(['pictures_expired', 'pictures_out_of_date'])('takes the server refusing an option for %s as expired pictures, in the server words', async (reason) => {
+    const send = answer().mockRejectedValue(new ApiError(200, 'the pictures for b expired', -32003, { reason, version: 2, state: 'open' }))
     const view = await openChart()
     fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
-    expect(await view.findByText('Pictures out of date')).toBeDefined()
-    expect(view.getByText('pictures were taken at 7bd31ae; the session is at 9c42f06')).toBeDefined()
+    expect(await view.findByText('Pictures expired')).toBeDefined()
+    expect(view.getByText('the pictures for b expired')).toBeDefined()
     expect(view.queryByRole('button', { name: /Confirm/ })).toBeNull()
     expect(view.queryByRole('button', { name: 'Retry' })).toBeNull()
     expect(view.getByRole('button', { name: 'Ask for new pictures' }).getAttribute('aria-disabled')).toBe('true')
     expect(send).toHaveBeenCalledTimes(1)
   })
-
   it('shows each state of a request for new pictures for this version, across leaving and coming back', async () => {
     const view = await openWith({ ...chart, current_revision: '9c42f06aa' })
     act(() => useAsks.setState({ 'q-chart\n2': { state: 'asking' } }))
@@ -1105,7 +1117,7 @@ describe('Focus round 1 of the picture states', () => {
     await showNeedsYou([...all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', q) : item)), ...extra], 'q-chart')
     return within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
   }
-  const outOfDate = new ApiError(200, 'pictures for a were taken at 7bd31ae; the session is at 9c42f06', -32003, { reason: 'pictures_out_of_date', version: 2, state: 'open' })
+  const outOfDate = new ApiError(200, 'the pictures for this option expired', -32003, { reason: 'pictures_expired', version: 2, state: 'open' })
 
   it('judges each option by its own pictures: an option whose pictures all expired is refused while a current one is confirmed', async () => {
     const send = answer().mockResolvedValue({ state: 'answered', version: 2 })
@@ -1120,24 +1132,24 @@ describe('Focus round 1 of the picture states', () => {
     expect(send.mock.calls).toEqual([['q-chart', { option_id: 'b' }, { version: 2, idempotency_key: expect.any(String) }]])
   })
 
-  it('an out-of-date option does not hold back one whose revision is unknown', async () => {
+  it('refuses an option whose pictures all expired, and confirms an out-of-date one', async () => {
     const send = answer().mockResolvedValue({ state: 'answered', version: 2 })
-    const view = await openWith(shaped({ b: { verified: false } }, { current_revision: '9c42f06aa' }))
+    const view = await openWith(shaped({ a: { expired: true } }, { current_revision: '9c42f06aa' }))
     fireEvent.click(view.getByRole('radio', { name: 'A, Daily bars' }))
-    expect(view.getByText('The code moved from 7bd31ae to 9c42f06. Ask for new pictures before choosing.')).toBeDefined()
+    expect(view.getByText('Pictures expired')).toBeDefined()
+    expect(view.queryByRole('button', { name: /Confirm A/ })).toBeNull()
     fireEvent.click(view.getByRole('radio', { name: 'B, Hourly map' }))
-    expect(view.queryByText('Pictures out of date')).toBeNull()
+    expect(view.getByText('The code moved from 7bd31ae to 9c42f06. These pictures show the older code.')).toBeDefined()
     fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
     expect(send.mock.calls).toEqual([['q-chart', { option_id: 'b' }, { version: 2, idempotency_key: expect.any(String) }]])
   })
-
-  it('a refusal for out-of-date pictures marks only the option it refused', async () => {
+  it('a refusal for expired pictures marks only the option it refused', async () => {
     const send = answer().mockRejectedValueOnce(outOfDate).mockResolvedValue({ state: 'answered', version: 2 })
     const view = await openWith(shaped({}))
     fireEvent.click(view.getByRole('radio', { name: 'A, Daily bars' }))
     fireEvent.click(view.getByRole('button', { name: /Confirm A/ }))
-    expect(await view.findByText('pictures for a were taken at 7bd31ae; the session is at 9c42f06')).toBeDefined()
+    expect(await view.findByText('the pictures for this option expired')).toBeDefined()
     fireEvent.click(view.getByRole('radio', { name: 'B, Hourly map' }))
     fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
     await waitFor(() => expect(send).toHaveBeenCalledTimes(2))
@@ -1147,17 +1159,17 @@ describe('Focus round 1 of the picture states', () => {
     ])
   })
 
-  it('keeps an option refused for out-of-date pictures blocked after a failed send in words', async () => {
+  it('keeps an option refused for expired pictures blocked after a failed send in words', async () => {
     const send = answer().mockRejectedValueOnce(outOfDate).mockRejectedValueOnce(new Error('connection reset'))
     const view = await openWith(shaped({}))
     fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
-    expect(await view.findByText('Pictures out of date')).toBeDefined()
+    expect(await view.findByText('Pictures expired')).toBeDefined()
     fireEvent.click(view.getByRole('button', { name: 'Answer in words' }))
     fireEvent.change(view.getByRole('textbox', { name: 'Answer to session run_a' }), { target: { value: 'Use B.' } })
     fireEvent.click(view.getByRole('button', { name: 'Send answer' }))
     expect(await view.findByText('connection reset')).toBeDefined()
     fireEvent.click(view.getByRole('button', { name: 'Cancel' }))
-    expect(view.getByText('Pictures out of date')).toBeDefined()
+    expect(view.getByText('Pictures expired')).toBeDefined()
     expect(view.queryByRole('button', { name: /Confirm B/ })).toBeNull()
     expect(send.mock.calls).toEqual([
       ['q-chart', { option_id: 'b' }, { version: 2, idempotency_key: expect.any(String) }],
@@ -1235,20 +1247,30 @@ describe('Focus round 1 of the picture states', () => {
     expect(await failed.findByRole('img', { name: 'c chart, phone' })).toBeDefined()
   })
 
-  it('holds back an option whose expired verified picture was taken at other code, though its live one is current', async () => {
-    const send = answer().mockResolvedValue({ state: 'answered', version: 2 })
+  it('offers no Retry for an uncertain answer once its option\'s pictures all expired', async () => {
+    const send = answer().mockRejectedValueOnce(new Error('connection reset'))
+    const q = shaped({})
+    const view = await openWith(q)
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    expect(await view.findByRole('button', { name: 'Retry' })).toBeDefined()
+    const gone = { ...q, options: q.options!.map((option) => (option.id === 'b' ? { ...option, pictures: option.pictures!.map((p) => ({ ...p, expired: true })) } : option)) }
+    act(() => useAttention.setState({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', gone) : item)) }))
+    expect(view.getByText('Pictures expired')).toBeDefined()
+    expect(view.queryByRole('button', { name: 'Retry' })).toBeNull()
+    expect(send.mock.calls).toEqual([['q-chart', { option_id: 'b' }, { version: 2, idempotency_key: expect.any(String) }]])
+  })
+
+  it('warns about an option whose expired verified picture was taken at other code, though its live one is current', async () => {
     const q = shaped({}, { current_revision: '9c42f06aa' })
     q.options = q.options!.map((option) => (option.id === 'b'
       ? { ...option, pictures: option.pictures!.map((p) => (p.viewport === 'desktop' ? { ...p, expired: true } : { ...p, revision: '9c42f06aa' })) }
       : option))
     const view = await openWith(q)
     fireEvent.click(view.getByRole('radio', { name: 'B, Hourly map' }))
-    expect(view.getByText('The code moved from 7bd31ae to 9c42f06. Ask for new pictures before choosing.')).toBeDefined()
-    expect(view.queryByRole('button', { name: /Confirm B/ })).toBeNull()
-    expect(send).not.toHaveBeenCalled()
+    expect(view.getByText('The code moved from 7bd31ae to 9c42f06. These pictures show the older code.')).toBeDefined()
+    expect(view.getByRole('button', { name: /Confirm B/ })).toBeDefined()
   })
-
-  it('records a late refusal for out-of-date pictures against its own option after a newer send in words failed', async () => {
+  it('records a late refusal for expired pictures against its own option after a newer send in words failed', async () => {
     let refuse = (_: Error) => {}
     const send = answer()
       .mockReturnValueOnce(new Promise((_, reject) => (refuse = reject)))
@@ -1267,7 +1289,7 @@ describe('Focus round 1 of the picture states', () => {
     await act(async () => refuse(outOfDate))
     fireEvent.click(again.getByRole('button', { name: 'Cancel' }))
     fireEvent.click(again.getByRole('radio', { name: 'A, Daily bars' }))
-    expect(again.getByText('pictures for a were taken at 7bd31ae; the session is at 9c42f06')).toBeDefined()
+    expect(again.getByText('Pictures expired')).toBeDefined()
     expect(again.queryByRole('button', { name: /Confirm A/ })).toBeNull()
     expect(send.mock.calls).toEqual([
       ['q-chart', { option_id: 'a' }, { version: 2, idempotency_key: expect.any(String) }],
@@ -1309,10 +1331,7 @@ describe('Focus round 1 of the picture states', () => {
     expect(reads()).toBe(2)
   })
 
-  it('tells why Ask for new pictures does nothing yet, and names each Compare zoom by its size', async () => {
-    const view = await openWith(shaped({}, { current_revision: '9c42f06aa' }))
-    expect(view.getByRole('button', { name: 'Ask for new pictures' }).getAttribute('aria-describedby')).toBe(view.getByText('Asking for new pictures is not available yet. Answer in words.').id)
-    cleanup()
+  it('names each Compare zoom by its size', async () => {
     const current = await openWith(shaped({}))
     fireEvent.click(current.getByRole('radio', { name: 'Compare desktop and phone' }))
     expect(current.getByRole('button', { name: 'Zoom Hourly map, Desktop' })).toBeDefined()

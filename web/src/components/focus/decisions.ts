@@ -62,28 +62,29 @@ export const decisionGroupOf = (groups: DecisionGroup[], questionID: string | un
   questionID === undefined ? undefined : groups.find((group) => group.items.some((item) => item.question!.id === questionID))
 
 /**
- * What a refused answer means for the person: the question moved to a new version, another answer won, the pictures
- * no longer show the session's code, or any other refusal, whose server words are shown. Only the conflict's
- * data.reason tells them apart, never its message.
+ * What a refused answer means for the person: the question moved to a new version, another answer won, the option's
+ * pictures expired, or any other refusal, whose server words are shown. Only the conflict's data.reason tells them
+ * apart, never its message; `pictures_out_of_date` is the server's earlier name for the expired refusal.
  */
-export function refusalOf(err: unknown): 'changed' | 'answered' | 'outdated' | 'failed' {
+export function refusalOf(err: unknown): 'changed' | 'answered' | 'expired' | 'failed' {
   if (!(err instanceof ApiError) || err.code !== codeConflict) return 'failed'
   return reasons[String(err.data?.reason)] ?? 'failed'
 }
 
 const codeConflict = -32003
-const reasons: Record<string, 'changed' | 'answered' | 'outdated'> = {
+const reasons: Record<string, 'changed' | 'answered' | 'expired'> = {
   version_changed: 'changed',
   already_answered: 'answered',
-  pictures_out_of_date: 'outdated',
+  pictures_expired: 'expired',
+  pictures_out_of_date: 'expired',
 }
 
 export type Proof = { kind: 'outdated'; before: string; after: string } | { kind: 'expired' }
 
 /**
- * Whether an option's own pictures still show what it would ship, as the server judges the option an answer names: out
- * of date once a verified picture was taken at another checkout than the session's current one, expired once the
- * session kept none of them. A picture whose revision is unknown never makes them out of date.
+ * Whether an option's own pictures still show what it would ship: out of date once a verified picture was taken at
+ * another checkout than the session's current one, which warns, and expired once the session kept none of them, which
+ * refuses the option. A picture whose revision is unknown never makes them out of date.
  */
 export function proofOf(q: AttentionQuestion, optionID: string): Proof | undefined {
   const pictures = q.options?.find((option) => option.id === optionID)?.pictures ?? []
