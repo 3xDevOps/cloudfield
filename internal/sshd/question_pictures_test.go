@@ -41,10 +41,11 @@ func TestNeedsYouShowsPictureExpiry(t *testing.T) {
 	}
 }
 
-// An option whose pictures expired cannot be picked, through any client;
-// words can. The check judges only an answer the question would take, so
-// a replay, an answer that lost, a closed question, a missing version or
-// another version gets the refusal it would get without pictures.
+// An option whose pictures expired cannot be picked; words can, and the
+// Assistant is refused the question. The check judges only an answer the
+// question would take, so a replay, an answer that lost, a closed
+// question, a missing version or another version gets the refusal it
+// would get without pictures.
 func TestAnOptionWithExpiredPicturesIsRefused(t *testing.T) {
 	e, svc := newQuestionEnv(t)
 	owner := e.srv.Local(e.member.ID)
