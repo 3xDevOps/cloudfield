@@ -109,8 +109,7 @@ func historyItem(t *testing.T, e *testEnv, id string) protocol.QuestionHistoryIt
 }
 
 // Needs you lists the asking session's checkout HEAD, and whether it had
-// uncommitted changes, as an answer now would record it: from the last
-// read kept for answers, so a read that fails or is slow leaves the one
+// uncommitted changes, from the newest read kept for answers, so a read that fails or is slow leaves the one
 // kept before, and nothing is listed while none is kept. A read is shared
 // for a few seconds, and a slow one never holds the list past its budget.
 func TestNeedsYouListsTheCurrentRevision(t *testing.T) {
