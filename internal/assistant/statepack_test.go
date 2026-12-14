@@ -3,8 +3,10 @@ package assistant
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -206,5 +208,50 @@ func TestStatePackRefusesOpenAndForeignBatches(t *testing.T) {
 	}
 	if _, err := BuildStatePack(f.ctx, f.db, f.member, e.BatchID, f.now); !errors.Is(err, store.ErrWakeBatchOpen) {
 		t.Errorf("an open batch: err = %v, want ErrWakeBatchOpen", err)
+	}
+}
+
+var storeID = regexp.MustCompile(`\b(wkb|mem|mev|q|run|ws|grant)-[a-z0-9]{10}\b`)
+
+// stableIDs replaces each generated id with its prefix and the order it
+// first appears in.
+func stableIDs(text string) string {
+	seen := map[string]string{}
+	return storeID.ReplaceAllStringFunc(text, func(id string) string {
+		if _, ok := seen[id]; !ok {
+			seen[id] = id[:strings.IndexByte(id, '-')] + "-" + strconv.Itoa(len(seen)+1)
+		}
+		return seen[id]
+	})
+}
+
+// The pack of the fixture's batch, and of the same batch with a question
+// and a session it cannot find, a workspace without a grant and a paused
+// grant, reads as testdata/statepack-sections.golden byte for byte.
+func TestStatePackSectionsKeepTodaysText(t *testing.T) {
+	t.Parallel()
+	f := newPackFixture(t)
+	now := f.now.Add(time.Hour)
+	s, err := f.db.WakeState(f.ctx, f.member, f.batch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := statePack(s, now).Text()
+	deadline := now.Add(time.Hour)
+	s.Events = append(s.Events, &store.MemberEvent{ID: "mev-missing", MemberID: f.member, NeedKey: domain.QuestionNeed("q-missing"),
+		Kind: memberevent.KindQuestion, Priority: 1, RunID: "run-missing", State: store.MemberEventOpen, CreatedAt: now,
+		Payload: store.MemberEventPayload{WorkspaceID: "ws--none", InputKind: "permission", Urgency: protocol.QuestionUrgencySoon,
+			Deadline: &deadline, ReasonPrefix: "waiting on", Finished: true, Settled: "answered", Route: "test"}})
+	for _, a := range s.Authority {
+		a.Pause = &store.Pause{Member: f.member, PausedAt: f.now, PausedBy: f.member, Via: "cli"}
+	}
+	s.Authority["ws--none"] = &store.Authority{}
+	text += "\n" + statePack(s, now).Text()
+	want, err := os.ReadFile(filepath.Join("testdata", "statepack-sections.golden"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := stableIDs(text); got != string(want) {
+		t.Errorf("state pack differs from testdata/statepack-sections.golden:\n%s", got)
 	}
 }
