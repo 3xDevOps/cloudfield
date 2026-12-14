@@ -246,6 +246,18 @@ describe('onboarding wizard', () => {
     expect(workspaceListFull).toHaveBeenCalledTimes(2)
   })
 
+  it('lists a workspace granted while a collaborator waits on the access callout, without Check again', async () => {
+    seed({ ...asRole('collaborator'), workspaces: {} })
+    const workspaceListFull = vi.fn().mockResolvedValueOnce([]).mockResolvedValue([workspace])
+    render(<OnboardingRoute params={{}} client={fakeApi({ workspaceListFull })} />)
+
+    expect(await screen.findByText('Ask for workspace access')).toBeDefined()
+    act(() => useStore.getState().setWorkspaces([workspace]))
+    expect(await screen.findByRole('button', { name: `Use ${workspace.name}` })).toBeDefined()
+    expect(screen.queryByText('Ask for workspace access')).toBeNull()
+    expect(workspaceListFull).toHaveBeenCalledTimes(2)
+  })
+
   it('lets a collaborator waiting for access go on to Agent', async () => {
     seed({ ...asRole('collaborator'), workspaces: {} })
     render(<OnboardingRoute params={{}} client={fakeApi({ workspaceListFull: vi.fn(async () => []) })} />)

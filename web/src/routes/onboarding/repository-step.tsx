@@ -68,6 +68,11 @@ export function RepositoryStep({
   const canAdd = isAdmin && (caps.hasMethod('workspace.add') || caps.hasMethod('workspace.import'))
   const askAdmin = workspaces?.length === 0 && !canAdd
   const askAccess = askAdmin && needsGrant && error === null
+  // A grant reaches the store through member.access; this step keeps its own list.
+  const granted = useStore((s) => Object.keys(s.workspaces).length > 0)
+  useEffect(() => {
+    if (askAccess && granted) void refetch()
+  }, [askAccess, granted, refetch])
   const choose = (next: Workspace, source?: 'local' | 'remote', accepted?: boolean) => {
     setChoosing(false)
     onChoose(next, source, accepted)
