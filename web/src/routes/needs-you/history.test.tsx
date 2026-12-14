@@ -215,4 +215,23 @@ describe('History', () => {
     await act(async () => answer({ items: [entry('q-old', 'defaulted')] }))
     expect(panel().queryByText(/\(q-old\)/)).toBeNull()
   })
+
+  it('keeps the earlier versions a replacement retired under the answered one', async () => {
+    readHistory(async () => ({
+      items: [entry('q-v', 'answered', {
+        answer_option: 'merge', answer_kind: 'option', answer_version: 3, answered_by: bob.id,
+        earlier: [
+          { version: 1, asked_at: '2026-12-04T10:00:00Z', options: [{ id: 'wait', label: 'Wait' }, { id: 'skip', label: 'Skip the review' }], pick: 'skip' },
+          { version: 2, asked_at: '2026-12-04T11:00:00Z', options },
+        ],
+      })],
+    }))
+    await showNeedsYou({ tab: 'history' })
+    fireEvent.click(await panel().findByText('Earlier pictures · 2'))
+    const rows = () => panel().getAllByRole('listitem').map((row) => row.textContent)
+    expect(rows()).toContainEqual(expect.stringMatching(/^Asked .* · A Wait, B Skip the reviewAgent picks B$/))
+    expect(panel().getByText('Agent picks B')).toBeDefined()
+    expect(panel().queryByText(/[Vv]ersion/)).toBeNull()
+    expect(rows()).toContainEqual(expect.stringMatching(/^Asked .* · A Wait for the review, B Merge now$/))
+  })
 })

@@ -10,23 +10,30 @@ import { IconTile } from '@/components/ui/icon-tile'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { RequestCard } from '@/components/ui/request-card'
 import { clockTime } from '@/lib/format'
-import type { AttentionItem } from '@/lib/types'
+import type { AttentionItem, QuestionPicture } from '@/lib/types'
 import { useStore } from '@/store'
 
-/** The last answer sent from Focus, by group, with the group's questions at the time. */
-export const useSentAnswers = create<Record<string, { sent: Sent; question: string; asked: string[] }>>(() => ({}))
+/** An answer sent from Focus, with the question as it was answered and the group's questions at the time. */
+interface Receipt {
+  item: AttentionItem
+  sent: Sent
+  asked: string[]
+}
+
+/** The answers sent from Focus, by group, newest first, shown on the group for the rest of the visit. */
+export const useSentAnswers = create<Record<string, Receipt[]>>(() => ({}))
 
 /** What an answer sent from Focus to this question did, for a card that shows the question elsewhere on the page. */
 export const useSentNote = (questionID: string) => useSentAnswers((s) => {
-  const found = Object.values(s).find((entry) => entry.question === questionID)
-  return found && receipt[found.sent.to]
+  const found = Object.values(s).flat().find((receipt) => receipt.item.question!.id === questionID)
+  return found && sentTo[found.sent.to]
 })
 
 useStore.subscribe((state, previous) => {
   if (state.identityKey !== previous.identityKey) useSentAnswers.setState({}, true)
 })
 
-const receipt = {
+const sentTo = {
   session: 'Answer sent to the session',
   parent: 'Answer sent to the parent session',
   late: 'Sent: the session reads it after its default',
@@ -39,6 +46,39 @@ function facts(item: AttentionItem): string {
   const fallback = choices(q).find((choice) => choice.id === q.default)
   const timing = fallback && q.deadline ? `Default at ${clockTime(q.deadline)} · ${fallback.letter}` : 'No deadline'
   return pictures > 0 ? `${options} · ${plural(pictures, 'picture')}` : `${options} · ${timing}`
+}
+
+function proofOf(sent: Sent): string | undefined {
+  if (sent.kind !== 'option') return undefined
+  const { desktop, phone } = sent.choice.pictures
+  const revision = (pictures: QuestionPicture[]) => {
+    const known = pictures[0]?.verified && pictures[0].revision
+    return known ? known.slice(0, 7) : 'Revision unknown'
+  }
+  if (desktop.length && phone.length && revision(desktop) === revision(phone)) return `Desktop and phone · ${revision(desktop)}`
+  return [desktop.length > 0 && `Desktop · ${revision(desktop)}`, phone.length > 0 && `Phone · ${revision(phone)}`].filter(Boolean).join(', ') || undefined
+}
+
+function ReceiptRow({ receipt }: { receipt: Receipt }) {
+  const { item, sent } = receipt
+  const thumb = sent.kind === 'option' ? sent.choice.pictures.desktop[0] ?? sent.choice.pictures.phone[0] : undefined
+  const proof = proofOf(sent)
+  return (
+    <li className="flex items-center gap-3 bg-state-done/5 px-3 py-3">
+      <IconTile aria-hidden className="text-state-done"><CircleCheck className="size-4" /></IconTile>
+      <span className="flex min-w-0 flex-1 flex-col gap-1">
+        <span className="break-words text-text">{item.question!.text}</span>
+        <span className="break-words text-ui-sm text-state-done">{sent.kind === 'option' ? `Confirmed ${sent.choice.letter} · ${sent.choice.label}` : 'Answered in words'}</span>
+        {sent.kind === 'words' && <span className="text-ui-sm break-words whitespace-pre-wrap text-muted">{sent.text}</span>}
+        {proof && <span className="text-ui-sm text-muted">{proof}</span>}
+      </span>
+      {thumb && (
+        <span aria-hidden className="hidden h-14 w-28 shrink-0 overflow-hidden rounded-control border border-seam bg-canvas @2xl:block">
+          <Picture runID={item.run_id} picture={thumb} thumbnail />
+        </span>
+      )}
+    </li>
+  )
 }
 
 function Row({ item, onOpen }: { item: AttentionItem; onOpen: (questionID: string) => void }) {
@@ -75,28 +115,31 @@ function Row({ item, onOpen }: { item: AttentionItem; onOpen: (questionID: strin
 /** A session's decisions: the one that blocks work first, then the rest, each opening into Focus. */
 export function DecisionGroupCard({ group, onOpen }: { group: DecisionGroup; onOpen: (questionID: string) => void }) {
   const workspace = useStore((s) => s.workspaces[group.item.workspace_id]?.name)
-  // Only while the group holds no question it did not hold when the answer was sent: a later group under the same id is new.
-  const last = useSentAnswers((s) => s[group.key])
-  const sent = last && group.items.every((item) => last.asked.includes(item.question!.id)) ? last.sent : undefined
-  const [blocker, ...rest] = group.items
-  const lead = blocks(blocker.question!) ? blocker : undefined
-  const others = lead ? rest : group.items
+  // Only receipts sent while the group held no question it holds now: a later group under the same id is new.
+  const sent = (useSentAnswers((s) => s[group.key]) ?? []).filter((receipt) => group.items.every((item) => receipt.asked.includes(item.question!.id)))
+  // A question the server still lists still waits, whatever was sent to it.
+  const waiting = group.items
+  const receipts = sent.filter((receipt) => !waiting.some((item) => item.question!.id === receipt.item.question!.id))
+  const total = waiting.length + receipts.length
+  const lead = waiting[0] && blocks(waiting[0].question!) ? waiting[0] : undefined
+  const others = lead ? waiting.slice(1) : waiting
   return (
-    <li data-question={group.items[0].question!.id}>
+    <li data-question={group.item.question!.id}>
       <RequestCard
         aria-label={`Decisions for ${group.item.title}`}
         avatar={<IconTile aria-hidden><AgentGlyph agent={group.item.harness} className="size-4" /></IconTile>}
         title={group.name ?? group.item.title}
-        source={[group.name && group.item.title, workspace, plural(group.items.length, 'decision')].filter(Boolean).join(' · ')}
+        source={[group.name && group.item.title, workspace, receipts.length ? `${receipts.length} of ${total} answered` : plural(total, 'decision')].filter(Boolean).join(' · ')}
         meta={group.item.since && <RelativeTime at={group.item.since} compact />}
         footer={(
           <div className="flex flex-col border-t border-seam">
-            {sent && (
+            {sent.length > 0 && (
               <p role="status" className="flex items-center gap-1.5 border-b border-seam px-4 py-2.5 text-ui-sm text-state-done">
                 <CircleCheck aria-hidden className="size-4" />
-                {receipt[sent.to]}
+                {sentTo[sent[0].sent.to]}
               </p>
             )}
+            {waiting.length === 0 && <p className="px-4 pt-3 text-ui-sm text-text">All decisions answered.</p>}
             <div className="flex flex-col gap-3 p-3 @3xl:grid @3xl:grid-cols-2 @3xl:items-center">
               {lead && (
                 <div className="flex flex-col items-start gap-2 px-1 py-2">
@@ -106,8 +149,9 @@ export function DecisionGroupCard({ group, onOpen }: { group: DecisionGroup; onO
                   <Button className="h-11 px-3" onClick={() => onOpen(lead.question!.id)}>Review blocker<ArrowRight aria-hidden className="size-4" /></Button>
                 </div>
               )}
-              {others.length > 0 && (
-                <ul className="flex flex-col divide-y divide-seam rounded-panel border border-seam bg-chrome">
+              {others.length + receipts.length > 0 && (
+                <ul className="flex flex-col divide-y divide-seam overflow-hidden rounded-panel border border-seam bg-chrome">
+                  {receipts.map((receipt) => <ReceiptRow key={receipt.item.question!.id} receipt={receipt} />)}
                   {others.map((item) => <Row key={item.question!.id} item={item} onOpen={onOpen} />)}
                 </ul>
               )}
@@ -117,6 +161,14 @@ export function DecisionGroupCard({ group, onOpen }: { group: DecisionGroup; onO
       />
     </li>
   )
+}
+
+/** Groups whose every decision was answered here this visit, so their receipts stay after the questions leave the list. */
+export function useAnsweredGroups(live: DecisionGroup[]): DecisionGroup[] {
+  const sent = useSentAnswers()
+  return Object.entries(sent)
+    .filter(([key]) => !live.some((group) => group.key === key))
+    .map(([key, receipts]) => ({ key, item: receipts[0].item, name: receipts[0].item.question!.group?.name, items: [] }))
 }
 
 /** One decision of a group opened in Focus; an answer sent or a dismissal returns to the group if the person is still on it. */
@@ -143,7 +195,8 @@ export function OpenDecision({ group, questionID, onBack, onOpen }: {
       onBack={onBack}
       onReview={onOpen}
       onSent={(sent) => {
-        useSentAnswers.setState({ [group.key]: { sent, question: questionID, asked: group.items.map((other) => other.question!.id) } })
+        const asked = group.items.map((other) => other.question!.id)
+        useSentAnswers.setState((all) => ({ [group.key]: [{ item, sent, asked }, ...(all[group.key] ?? []).filter((receipt) => receipt.item.question!.id !== item.question!.id)] }))
         leave()
       }}
       onClosed={leave}

@@ -35,7 +35,7 @@ import { runRoute } from '@/routes/run/views'
 import { ProposalsReadError } from '@/routes/members/sign-ins'
 import { asking, finished, freshAttention, refreshAttention, useAccountNeeds, useAttention, useAttentionFeed, useAttentionSupported, useEdgeNeed, useLastLooked, useMarkLooked, wentAhead } from '@/routes/needs-you/attention'
 import { decisionGroupOf, decisionGroups, isDecision } from '@/components/focus/decisions'
-import { DecisionGroupCard, OpenDecision, useSentNote } from '@/components/focus/group'
+import { DecisionGroupCard, OpenDecision, useAnsweredGroups, useSentNote } from '@/components/focus/group'
 import { AnswerRefusals, answeredHere, AskCard } from '@/routes/needs-you/ask-card'
 import { History } from '@/routes/needs-you/history'
 import { MergeProposalCard } from '@/routes/board/merge-card'
@@ -612,6 +612,7 @@ function NeedsYou() {
   useMarkLooked(opened || tab !== 'waiting' ? undefined : member, looked)
   const listed = [...asks, ...went].flatMap((item) => (item.question ? [item.question.id] : []))
   const link = focus && !opened ? (items === null ? (error ? 'failed' : 'loading') : !listed.includes(focus) && !answeredHere.has(focus) ? 'closed' : undefined) : undefined
+  const answeredGroups = useAnsweredGroups(decisions)
   const readError = link === 'failed' ? (
     <Callout
       tone="failed"
@@ -672,7 +673,7 @@ function NeedsYou() {
           <Skeleton className="h-32 rounded-panel" />
         </div>
       )}
-      {items && !error && !mergeError && !stale && asks.length === 0 && merges.length === 0 && !edge && !(superAdmin && edgeError) && (
+      {items && !error && !mergeError && !stale && asks.length === 0 && answeredGroups.length === 0 && merges.length === 0 && !edge && !(superAdmin && edgeError) && (
         <EmptyState
           title="Nothing needs you"
           className="py-10"
@@ -682,6 +683,11 @@ function NeedsYou() {
         </EmptyState>
       )}
       <AnswerRefusals listed={listed} />
+      {answeredGroups.length > 0 && (
+        <ul aria-label="Answered decisions" className="mb-3 flex flex-col gap-3">
+          {answeredGroups.map((group) => <DecisionGroupCard key={group.key} group={group} onOpen={(question) => navigate('needs-you', { question })} />)}
+        </ul>
+      )}
       {asks.length > 0 && (
         <ul aria-label="Needs you" className="flex flex-col gap-3">
           {asks.map((item) => {

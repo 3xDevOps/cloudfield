@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { choices } from '@/components/focus/decisions'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -11,7 +12,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { StatusDot, type Tone } from '@/components/ui/status-dot'
 import { api, ApiError, codeMethodNotFound } from '@/lib/api'
 import { useClock } from '@/lib/clock'
-import { message } from '@/lib/format'
+import { clockTime, message } from '@/lib/format'
 import { useDelayed } from '@/lib/hooks'
 import { memberName } from '@/lib/member-name'
 import type { QuestionHistoryItem } from '@/lib/types'
@@ -99,6 +100,25 @@ function Entry({ item, today }: { item: QuestionHistoryItem; today: boolean }) {
         </p>
         {said.detail && <p className="text-muted">{said.detail}</p>}
         {otherPick && <p className="text-muted">Its pick: {optionLabel(q, q.pick!)}</p>}
+        {item.earlier && item.earlier.length > 0 && (
+          <details className="text-muted">
+            <summary className="flex min-h-11 cursor-pointer items-center">{`Earlier pictures · ${item.earlier.length}`}</summary>
+            <ul className="mt-1 flex flex-col gap-2 border-l border-seam pl-3">
+              {item.earlier.map((earlier) => (
+                <li key={earlier.version} className="break-words">
+                  <p>
+                    <span className="text-text">{`Asked ${clockTime(earlier.asked_at)}`}</span>
+                    {' · '}
+                    {choices(earlier).map((choice, index) => (
+                      <span key={choice.id}>{index > 0 && ', '}<span className="whitespace-nowrap">{`${choice.letter} ${choice.label}`}</span></span>
+                    ))}
+                  </p>
+                  {earlier.pick && <p>{`Agent picks ${choices(earlier).find((choice) => choice.id === earlier.pick)?.letter ?? optionLabel(earlier, earlier.pick)}`}</p>}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
       </div>
     </InsetListItem>
   )

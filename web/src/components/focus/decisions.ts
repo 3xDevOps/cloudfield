@@ -62,17 +62,35 @@ export const decisionGroupOf = (groups: DecisionGroup[], questionID: string | un
   questionID === undefined ? undefined : groups.find((group) => group.items.some((item) => item.question!.id === questionID))
 
 /**
- * What a refused answer means for the person: the question moved to a new version, another answer won, or any other
- * refusal, whose server words are shown. Only the conflict's data.reason tells them apart, never its message.
+ * What a refused answer means for the person: the question moved to a new version, another answer won, the pictures
+ * no longer show the session's code, or any other refusal, whose server words are shown. Only the conflict's
+ * data.reason tells them apart, never its message.
  */
-export function refusalOf(err: unknown): 'changed' | 'answered' | 'failed' {
+export function refusalOf(err: unknown): 'changed' | 'answered' | 'outdated' | 'failed' {
   if (!(err instanceof ApiError) || err.code !== codeConflict) return 'failed'
-  if (err.data?.reason === reasonVersionChanged) return 'changed'
-  return err.data?.reason === reasonAlreadyAnswered ? 'answered' : 'failed'
+  return reasons[String(err.data?.reason)] ?? 'failed'
 }
 
 const codeConflict = -32003
-const reasonVersionChanged = 'version_changed'
-const reasonAlreadyAnswered = 'already_answered'
+const reasons: Record<string, 'changed' | 'answered' | 'outdated'> = {
+  version_changed: 'changed',
+  already_answered: 'answered',
+  pictures_out_of_date: 'outdated',
+}
+
+export type Proof = { kind: 'outdated'; before: string; after: string } | { kind: 'expired' }
+
+/**
+ * Whether a question's pictures still show what an option would ship: out of date once a verified picture was taken at
+ * another checkout than the session's current one, expired once the session kept none of them. A picture whose
+ * revision is unknown never makes them out of date.
+ */
+export function proofOf(q: AttentionQuestion): Proof | undefined {
+  const pictures = (q.options ?? []).flatMap((option) => option.pictures ?? [])
+  if (pictures.length > 0 && pictures.every((picture) => picture.expired)) return { kind: 'expired' }
+  const now = q.current_revision
+  const moved = now ? pictures.find((picture) => !picture.expired && picture.verified && picture.revision && picture.revision !== now) : undefined
+  return moved && now ? { kind: 'outdated', before: moved.revision!.slice(0, 7), after: now.slice(0, 7) } : undefined
+}
 
 export const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`

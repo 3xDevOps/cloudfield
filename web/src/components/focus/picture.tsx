@@ -51,8 +51,18 @@ export function usePicture(runID: string, picture: QuestionPicture | undefined):
 
 /** A capture an option shows, fit inside its box. `name` says which picture it is; the asker's description and caption are read with it. */
 export function Picture({ runID, picture, name, className, thumbnail = false }: { runID: string; picture: QuestionPicture; name?: string; className?: string; thumbnail?: boolean }) {
-  const { loaded, retry } = usePicture(runID, picture)
+  const { loaded, retry } = usePicture(runID, picture.expired ? undefined : picture)
   const described = useId()
+  if (picture.expired) {
+    if (thumbnail) return <span aria-hidden className={cn('block size-full bg-chrome', className)} />
+    return (
+      <div className={cn('flex size-full items-center justify-center gap-2 p-4 text-ui-sm text-muted', className)}>
+        <FileImage aria-hidden className="size-4" />
+        <p aria-hidden>Expired</p>
+        <p className="sr-only">{name ? `${name}: This picture has expired.` : 'This picture has expired.'}</p>
+      </div>
+    )
+  }
   if (loaded && 'url' in loaded) {
     if (thumbnail) return <img src={loaded.url} alt="" className={cn('size-full object-contain', className)} />
     return (

@@ -101,6 +101,7 @@ import {
   MonitorCog as LucideMonitorCog,
   Moon as LucideMoon,
   ZoomIn as LucideZoomIn,
+  ZoomOut as LucideZoomOut,
   PackageX as LucidePackageX,
   Rocket as LucideRocket,
   Server as LucideServer,
@@ -320,6 +321,7 @@ export const Monitor = icon(LucideMonitor)
 export const MonitorCog = icon(LucideMonitorCog)
 export const Moon = icon(LucideMoon)
 export const ZoomIn = icon(LucideZoomIn)
+export const ZoomOut = icon(LucideZoomOut)
 export const PackageX = icon(LucidePackageX)
 export const Rocket = icon(LucideRocket)
 export const Server = icon(LucideServer)

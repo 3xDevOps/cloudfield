@@ -133,6 +133,8 @@ export interface AttentionQuestion {
   to_parent?: boolean
   /** The viewer may answer it now; on a defaulted question, only when the server would admit a late answer. */
   answers?: boolean
+  /** The session's checkout now; empty while the server cannot read it soundly. */
+  current_revision?: string
 }
 
 /** A retained capture an option shows. `revision` is the checkout it was taken at; `verified` is false when that was dirty or unknown. */
@@ -147,6 +149,8 @@ export interface QuestionPicture {
   verified?: boolean
   width?: number
   height?: number
+  /** The session no longer keeps this capture. */
+  expired?: boolean
 }
 
 export interface QuestionOption {

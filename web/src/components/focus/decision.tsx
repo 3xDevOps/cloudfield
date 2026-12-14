@@ -1,8 +1,9 @@
-import { useRef, useState } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { create } from 'zustand'
-import { ArrowLeft, ArrowUp, Check, CircleAlert, Clock, Columns2, GitCommitHorizontal, MessageSquare, Monitor, Smartphone } from '@/components/icons'
-import { choices, choiceOf, refusalOf, type Choice, type Viewport } from '@/components/focus/decisions'
+import { ArrowLeft, ArrowUp, Check, CircleAlert, Clock, Columns2, GitCommitHorizontal, MessageSquare, Monitor, RefreshCw, Smartphone, ZoomIn } from '@/components/icons'
+import { choices, choiceOf, proofOf, refusalOf, type Choice, type Viewport } from '@/components/focus/decisions'
 import { Picture } from '@/components/focus/picture'
+import { Zoom } from '@/components/focus/zoom'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { RadioGroup } from '@/components/ui/radio'
@@ -70,10 +71,37 @@ const pendingOf = (question: string, version: number, op: Operation) => `${quest
 /** Only a refusal with an RPC code came from the server; a gateway failure without one leaves the answer's fate unknown. */
 const definite = (err: unknown) => err instanceof ApiError && err.code !== undefined
 
+/** Each request for new pictures, by question and version, kept while the person looks elsewhere. */
+export const useAsks = create<Record<string, { state: 'asking' | 'requested' | 'failed'; error?: string }>>(() => ({}))
+const askOf = (q: AttentionQuestion) => `${q.id}\n${q.version ?? 1}`
+
+/**
+ * Asks the session for new pictures of a question as the person's own message, once per question version: the key is
+ * the question and version, so a retry after an unknown fate cannot ask twice. It never answers the question.
+ */
+async function requestPictures(runID: string, q: AttentionQuestion) {
+  const ask = askOf(q)
+  const was = useAsks.getState()[ask]
+  if (was?.state === 'asking' || was?.state === 'requested') return
+  useAsks.setState({ [ask]: { state: 'asking' } })
+  const same = sameIdentity()
+  try {
+    await api.runInject(
+      runID,
+      `Your owner asks for new pictures for question ${q.id}: "${q.text}". Take them again and replace the question's pictures; the question stays open.`,
+      `pictures-${q.id}-${q.version ?? 1}`,
+    )
+    if (same()) useAsks.setState({ [ask]: { state: 'requested' } })
+  } catch (err) {
+    if (same()) useAsks.setState({ [ask]: { state: 'failed', error: message(err) } })
+  }
+}
+
 useStore.subscribe((state, previous) => {
   if (state.identityKey === previous.identityKey) return
   useWordDrafts.setState({}, true)
   useAttempts.setState({}, true)
+  useAsks.setState({}, true)
   pending.clear()
 })
 
@@ -95,7 +123,7 @@ const focusOnShow = (node: HTMLElement | null) => node?.focus()
 const tall = 'h-11 px-3'
 
 function OptionTile({ runID, choice, picked }: { runID: string; choice: Choice; picked: boolean }) {
-  const thumb = choice.pictures.desktop[0] ?? choice.pictures.phone[0]
+  const thumb = [...choice.pictures.desktop, ...choice.pictures.phone].find((picture) => !picture.expired)
   return (
     <RadioPillsItem
       value={choice.id}
@@ -110,9 +138,9 @@ function OptionTile({ runID, choice, picked }: { runID: string; choice: Choice; 
       }}
       className="h-auto min-h-11 w-full justify-start gap-3 rounded-panel bg-raised px-2 py-2 text-left whitespace-normal data-[state=checked]:border-accent data-[state=checked]:bg-accent-soft coarse:h-auto"
     >
-      {thumb && (
+      {choice.pictures.desktop.length + choice.pictures.phone.length > 0 && (
         <span className="hidden h-16 w-28 shrink-0 overflow-hidden rounded-control border border-seam bg-canvas @3xl:block">
-          <Picture runID={runID} picture={thumb} thumbnail />
+          {thumb && <Picture runID={runID} picture={thumb} thumbnail />}
         </span>
       )}
       <span className="flex min-w-0 flex-col items-start gap-1">
@@ -150,12 +178,14 @@ function Frame({ runID, choice, viewport, label, shown }: {
         style={shape}
       >
         {picture ? (
-          <Picture
-            key={`${picture.packet_id}/${picture.artifact_id}`}
-            runID={runID}
-            picture={picture}
-            name={`${choice.letter}, ${choice.label}, ${sizeLabel[viewport]}, picture ${at + 1} of ${pictures.length}`}
-          />
+          <>
+            <Picture
+              key={`${picture.packet_id}/${picture.artifact_id}`}
+              runID={runID}
+              picture={picture}
+              name={`${choice.letter}, ${choice.label}, ${sizeLabel[viewport]}, picture ${at + 1} of ${pictures.length}`}
+            />
+          </>
         ) : (
           <p className="grid size-full place-items-center p-4 text-center text-ui-sm text-muted">
             {choice.pictures.desktop.length + choice.pictures.phone.length === 0 ? 'No picture for this option.' : viewport === 'desktop' ? 'No desktop picture.' : 'No phone picture.'}
@@ -170,17 +200,47 @@ function Frame({ runID, choice, viewport, label, shown }: {
         </div>
       )}
       {picture && <p className="sr-only" aria-live="polite">{`Showing ${sizeLabel[viewport]}, picture ${at + 1} of ${pictures.length}.`}</p>}
-      {picture && !label && <Caption choice={choice} picture={picture} />}
+      {picture && !label && (
+        <Caption choice={choice} caption={picture.caption}>
+          <Revision picture={picture} />
+          <ZoomButton runID={runID} choice={choice} viewport={viewport} picture={picture} />
+        </Caption>
+      )}
     </figure>
   )
 }
 
-function Caption({ choice, picture }: { choice: Choice; picture: QuestionPicture }) {
+function Caption({ choice, caption, children }: { choice: Choice; caption: string; children: ReactNode }) {
   return (
-    <p className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-ui-sm">
-      <span><span className="text-text">{choice.letter} · {choice.label} </span><span className="text-muted">{picture.caption}</span></span>
-      <Revision picture={picture} />
-    </p>
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-ui-sm">
+      <span className="min-w-0"><span className="text-text">{choice.letter} · {choice.label} </span><span className="text-muted">{caption}</span></span>
+      <span className="ml-auto flex items-center gap-2">{children}</span>
+    </div>
+  )
+}
+
+function ZoomButton({ runID, choice, viewport, picture }: { runID: string; choice: Choice; viewport: Viewport; picture: QuestionPicture }) {
+  const [zoomed, setZoomed] = useState(false)
+  const [opens, setOpens] = useState(0)
+  const opener = useRef<HTMLButtonElement>(null)
+  if (picture.expired) return null
+  return (
+    <>
+      <Button
+        variant="secondary"
+        size="icon"
+        label={`Zoom ${choice.label}`}
+        ref={opener}
+        className="size-11"
+        onClick={() => {
+          setOpens(opens + 1)
+          setZoomed(true)
+        }}
+      >
+        <ZoomIn />
+      </Button>
+      <Zoom key={opens} runID={runID} choice={choice} start={{ viewport, picture }} open={zoomed} onOpenChange={setZoomed} opener={opener} />
+    </>
   )
 }
 
@@ -196,25 +256,28 @@ function CompareView({ runID, choice }: { runID: string; choice: Choice }) {
         <Frame runID={runID} choice={choice} viewport="desktop" label shown={desktopAt} />
         <Frame runID={runID} choice={choice} viewport="phone" label shown={phoneAt} />
       </div>
-      <p className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-ui-sm">
-        <span>
-          <span className="text-text">{choice.letter} · {choice.label} </span>
-          <span className="text-muted">{desktop.caption === phone.caption ? desktop.caption : `Desktop: ${desktop.caption} · Phone: ${phone.caption}`}</span>
-        </span>
+      <Caption choice={choice} caption={desktop.caption === phone.caption ? desktop.caption : `Desktop: ${desktop.caption} · Phone: ${phone.caption}`}>
         {sameRevision ? <Revision picture={desktop} /> : (
           <span className="flex flex-wrap gap-x-3 text-muted">
             <span className="flex items-center gap-1">Desktop <Revision picture={desktop} /></span>
             <span className="flex items-center gap-1">Phone <Revision picture={phone} /></span>
           </span>
         )}
-      </p>
+        <ZoomButton runID={runID} choice={choice} viewport="desktop" picture={desktop} />
+      </Caption>
     </div>
   )
 }
 
 function Revision({ picture }: { picture: QuestionPicture }) {
   if (!picture.verified || !picture.revision) {
-    return <span className="text-muted" title="The session couldn’t verify which code produced this picture.">Revision unknown</span>
+    return (
+      <span className="flex items-center gap-1 text-muted" title="The session couldn’t verify which code produced this picture.">
+        <GitCommitHorizontal aria-hidden className="size-3.5" />
+        Revision unknown
+        <span className="sr-only">. The session couldn’t verify which code produced this picture.</span>
+      </span>
+    )
   }
   return <span className="flex items-center gap-1 font-mono text-muted"><GitCommitHorizontal aria-hidden className="size-3.5" />{picture.revision.slice(0, 7)}</span>
 }
@@ -321,9 +384,17 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
   const version = q.version ?? 1
   const all = choices(q)
   const defaulted = q.state === 'defaulted'
-  // A late answer may not be the default the session already went ahead with: it stays viewable, never confirmable.
-  const allowed = (op: Operation) => !(op.kind === 'option' && defaulted && op.option === q.default)
-  const [selected, setSelected] = useState<string | undefined>(q.pick !== undefined && allowed({ kind: 'option', option: q.pick }) ? q.pick : undefined)
+  const stored = useAnswerRefusals((s) => s[q.id])
+  const refusal = stored?.text
+  const problem = stored?.kind
+  const proof = proofOf(q)
+  const outdated = proof?.kind === 'outdated' || (problem === 'outdated' && stored?.version === version)
+  const expired = proof?.kind === 'expired'
+  // An option is confirmed only on pictures that still show the session's code, and a late answer never repeats the
+  // default the session already went ahead with; words stay possible in every case.
+  const wentAhead = (option: string) => defaulted && option === q.default
+  const allowed = (op: Operation) => op.kind !== 'option' || !(outdated || expired || wentAhead(op.option))
+  const [selected, setSelected] = useState<string | undefined>(q.pick !== undefined && !wentAhead(q.pick) ? q.pick : undefined)
   const pictures = picturesOf(q)
   const shown = useRef({ version, pictures })
   // What changed since the person last saw it: its pictures, or only its text or options.
@@ -344,9 +415,6 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
   const [writing, setWriting] = useState(false)
   const shownArea = useRef<HTMLDivElement>(null)
   const [busy, setBusy] = useState(false)
-  const stored = useAnswerRefusals((s) => s[q.id])
-  const refusal = stored?.text
-  const problem = stored?.kind
   const attempt = useAttempts((s) => s[q.id])
   const draft = useWordDrafts((s) => s[q.id])
   const late = usePastDeadline(busy)
@@ -402,7 +470,7 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
       const kind = refusalOf(err)
       setAttempt(q.id, definite(err) ? undefined : { version, op, key, seq, uncertain: true })
       if (kind === 'changed') setSelected(undefined)
-      refused(q.id, { title: item.title, text: kind === 'answered' ? 'This decision was answered elsewhere.' : message(err), kind: kind === 'failed' ? undefined : kind })
+      refused(q.id, { title: item.title, text: kind === 'answered' ? 'This decision was answered elsewhere.' : message(err), kind: kind === 'failed' ? undefined : kind, version })
     } finally {
       if (same()) setBusy(false)
       void refreshAttention()
@@ -420,6 +488,9 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
     requestAnimationFrame(() => shownArea.current?.scrollIntoView?.({ block: 'nearest' }))
   }
 
+  const ask = useAsks((s) => s[askOf(q)])
+  const askForPictures = () => void requestPictures(item.run_id, q)
+  const blocked = outdated || expired
   const confirmable = choice !== undefined && allowed({ kind: 'option', option: choice.id })
   const confirm = () => {
     if (confirmable) void submit({ kind: 'option', option: choice.id })
@@ -469,6 +540,12 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
               : 'The session ended: nothing reads an answer now. Launch a follow-up session with your answer, or dismiss the question.'}
         </p>
       )}
+      {outdated && (
+        <Callout ref={problem === 'outdated' ? focusOnShow : undefined} tabIndex={-1} tone="needs-you" role={problem === 'outdated' ? 'alert' : 'status'} title={<span className="flex items-center gap-1.5"><CircleAlert aria-hidden className="size-4 shrink-0" />Pictures out of date</span>} className="outline-none">
+          {proof?.kind === 'outdated' ? `The code moved from ${proof.before} to ${proof.after}. Ask for new pictures before choosing.` : refusal}
+        </Callout>
+      )}
+      {expired && <Callout tone="needs-you" role="status" title={<span className="flex items-center gap-1.5"><CircleAlert aria-hidden className="size-4 shrink-0" />Pictures expired</span>}>The session no longer has these pictures.</Callout>}
       {replaced === 'pictures' && <Callout tone="needs-you" role="status">New pictures are ready. Review them before confirming.</Callout>}
       {replaced === 'changed' && problem !== 'changed' && <Callout tone="needs-you" role="status">This decision changed. Review it again.</Callout>}
       {problem === 'changed' && (
@@ -476,7 +553,7 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
           {refusal}
         </Callout>
       )}
-      {hasPictures && (
+      {hasPictures && !expired && (
         <RadioPills aria-label="Picture size" value={view} onValueChange={(value) => setSize(value as Size)} className="grid w-full grid-cols-3 @3xl:flex @3xl:w-max">
           {(['desktop', 'phone', 'compare'] as const).map((value) => {
             const Icon = sizeIcon[value]
@@ -524,6 +601,16 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
             <Button variant="secondary" className={tall} onClick={onHistory}>View answer</Button>
           </div>
         )}
+        {blocked && q.ended && <p className="text-ui-sm text-muted">This session has ended. New pictures are unavailable.</p>}
+        {ask?.state === 'failed' && (
+          <div className="flex flex-wrap items-center gap-3">
+            <div ref={focusOnShow} tabIndex={-1} role="alert" className="min-w-0 flex-1 text-ui-sm outline-none">
+              <p className="text-state-failed">Could not ask for new pictures</p>
+              <p className="break-words text-muted">{ask.error}</p>
+            </div>
+            <Button variant="secondary" className={tall} onClick={askForPictures}>Retry</Button>
+          </div>
+        )}
         {refusal && !problem && (
           <div className="flex flex-wrap items-center gap-3">
             <div ref={focusOnShow} tabIndex={-1} role="alert" className="min-w-0 flex-1 text-ui-sm outline-none">
@@ -548,15 +635,28 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
               <MessageSquare aria-hidden className="size-4" />
               {followUp ? 'Follow up in words' : 'Answer in words'}
             </Button>
-            <Button className={cn('flex-1', tall, focusRingInset)} disabled={!confirmable} aria-disabled={busy || undefined} onClick={confirm}>
-              {busy ? (late ? 'Checking whether your answer was sent…' : 'Sending…') : confirmable ? (
-                <>
-                  <Check aria-hidden className="size-4" />
-                  <span className="@3xl:hidden">{`${verb} ${choice.letter}`}</span>
-                  <span className="hidden @3xl:inline">{`${verb} ${choice.letter} · ${choice.label}`}</span>
-                </>
-              ) : 'Choose an option or answer in words.'}
-            </Button>
+            {blocked && ask?.state === 'requested' && (
+              <p role="status" className="flex min-h-11 flex-1 items-center gap-1.5 text-ui-sm text-text @3xl:order-first @3xl:whitespace-nowrap">
+                <Check aria-hidden className="size-4 shrink-0 text-state-done" />
+                New pictures requested. This decision is still open.
+              </p>
+            )}
+            {blocked ? !q.ended && ask?.state !== 'requested' && ask?.state !== 'failed' && (
+              <Button className={cn('flex-1', tall, focusRingInset)} aria-disabled={ask?.state === 'asking' || undefined} onClick={askForPictures}>
+                <RefreshCw aria-hidden className="size-4" />
+                {ask?.state === 'asking' ? 'Asking for new pictures…' : 'Ask for new pictures'}
+              </Button>
+            ) : (
+              <Button className={cn('flex-1', tall, focusRingInset)} disabled={!confirmable} aria-disabled={busy || undefined} onClick={confirm}>
+                {busy ? (late ? 'Checking whether your answer was sent…' : 'Sending…') : confirmable ? (
+                  <>
+                    <Check aria-hidden className="size-4" />
+                    <span className="@3xl:hidden">{`${verb} ${choice.letter}`}</span>
+                    <span className="hidden @3xl:inline">{`${verb} ${choice.letter} · ${choice.label}`}</span>
+                  </>
+                ) : 'Choose an option or answer in words.'}
+              </Button>
+            )}
           </div>
         ))}
       </div>
