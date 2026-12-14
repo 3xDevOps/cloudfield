@@ -62,6 +62,8 @@ type cardWorld struct {
 	svc    *Service
 	sock   string
 	stop   func()
+	// access is the server's assistant-access option.
+	access bool
 }
 
 func newCardWorld(t *testing.T) *cardWorld {
@@ -88,7 +90,7 @@ func newCardWorld(t *testing.T) *cardWorld {
 func (w *cardWorld) start() {
 	w.t.Helper()
 	w.svc = New(Config{Dir: filepath.Join(w.dir, "assistant"), Store: w.db, Host: &fakeHost{},
-		Caller: func(domain.MemberID) tools.Caller { return w.caller }})
+		Caller: func(domain.MemberID) tools.Caller { return w.caller }, Access: w.access})
 	if err := w.svc.Resume(w.t.Context()); err != nil {
 		w.t.Fatal(err)
 	}

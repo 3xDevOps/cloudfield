@@ -138,6 +138,12 @@ type Server struct {
 	// Access is the server's assistant-access option: with it off, the
 	// methods of accessTiers are not served.
 	Access bool
+	// Marked reports whether the conversation read outside text: a read of
+	// accessTiers passed in it. Then every call that changes state shows
+	// its card. Nil marks none.
+	Marked func(ctx context.Context) bool
+	// ReadPassed marks the conversation once a read of accessTiers passed.
+	ReadPassed func(ctx context.Context)
 }
 
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
@@ -271,10 +277,13 @@ func (s *Server) dispatch(ctx context.Context, req protocol.Request) (json.RawMe
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
-	if len(relay) > 0 || asks {
+	if len(relay) > 0 || asks || tier == tierReversible && s.marked(ctx) {
 		tier = tierConfirmed
 	}
 	result, rpcErr := s.run(ctx, req, tier)
+	if rpcErr == nil && screened && tier == tierRead && s.ReadPassed != nil {
+		s.ReadPassed(ctx)
+	}
 	if rpcErr == nil && screened {
 		var err error
 		if result, err = secretscreen.Reply(shape, req.Params, result); err != nil {
@@ -486,9 +495,11 @@ func (s *Server) Call(ctx context.Context, method string, params json.RawMessage
 // replayTemplateLaunch returns the run a keyed template.launch already
 // started, without a card: a retry after a lost reply must get it even when
 // the template has since changed or gone, which the card would refuse. It
-// launches nothing, so a key with no run falls through to the card.
+// launches nothing, so a key with no run falls through to the card, as
+// every call does in a marked conversation: the replay reserves the key
+// and follows the run before anyone approves.
 func (s *Server) replayTemplateLaunch(ctx context.Context, req protocol.Request) (json.RawMessage, bool) {
-	if req.Method != protocol.MethodTemplateLaunch {
+	if req.Method != protocol.MethodTemplateLaunch || s.marked(ctx) {
 		return nil, false
 	}
 	var fields map[string]json.RawMessage
@@ -1024,6 +1035,10 @@ func (s *Server) summarizeRelay(ctx context.Context, req protocol.Request, c *pr
 	relay, rpcErr := s.relayed(ctx, req)
 	if rpcErr != nil {
 		return rpcErr
+	}
+	if len(relay) == 0 {
+		c.Summary = ReversibleSummary(req.Method, req.Params, "", "")
+		return nil
 	}
 	var watched string
 	if req.Method == protocol.MethodWatchCreate {

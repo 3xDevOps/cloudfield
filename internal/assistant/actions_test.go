@@ -321,7 +321,7 @@ func TestReversibleWatchSummaryNamesWhatItCanRead(t *testing.T) {
 		{protocol.MethodWatchUpdate, `{"watch_id":7}`, "Watch (unreadable parameters)"},
 		{protocol.MethodWatchUpdate, `{"watch_id":"w-1","paused":false}`, "Resume watch w-1"},
 	} {
-		if got := reversibleSummary(tc.method, json.RawMessage(tc.params), "", ""); got != tc.want {
+		if got := tools.ReversibleSummary(tc.method, json.RawMessage(tc.params), "", ""); got != tc.want {
 			t.Errorf("%s %s = %q, want %q", tc.method, tc.params, got, tc.want)
 		}
 	}

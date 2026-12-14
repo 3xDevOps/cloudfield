@@ -431,6 +431,13 @@ path; its user name, password, query and fragment are dropped, and a path part
 longer than 24 characters or holding a digit reads `*`. Each read returns only
 the fields it lists.
 
+After the assistant reads something through one of these reads, it asks before
+every action for the rest of that conversation: grants, approval rules and
+auto-approval pass nothing in it, and a pause, resume, watch or saved
+preference shows its card too. A conversation that had a turn before the server
+last started counts as one that did. **New conversation** starts one that has
+not.
+
 ## Approve an action
 
 An action that asks waits for you. The panel shows a card, **Approve this

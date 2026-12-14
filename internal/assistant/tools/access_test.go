@@ -69,9 +69,9 @@ func TestNewReadsAreNotFoundWhileAccessIsOff(t *testing.T) {
 }
 
 // TestAccessMethodsAreTiered: a method is in tiers or accessTiers, never
-// both; a confirmed one outlasts its card; an op that calls a method only
-// accessTiers lists is behind the option, so the bridge never lists a tool
-// that fails while it is off.
+// both; a confirmed or reversible one outlasts its card; an op that calls
+// a method only accessTiers lists is behind the option, so the bridge never
+// lists a tool that fails while it is off.
 func TestAccessMethodsAreTiered(t *testing.T) {
 	for method, tier := range accessTiers {
 		if _, ok := tiers[method]; ok {
@@ -79,6 +79,11 @@ func TestAccessMethodsAreTiered(t *testing.T) {
 		}
 		if tier == tierConfirmed && !slices.Contains(coordtransport.ConfirmedMethods, method) {
 			t.Errorf("%s is confirmed, but a call of it gives up before the member decides its card: add it to coordtransport.ConfirmedMethods", method)
+		}
+	}
+	for method, tier := range tiers {
+		if tier == tierReversible && !slices.Contains(coordtransport.ConfirmedMethods, method) {
+			t.Errorf("%s is reversible, so a marked conversation shows its card, but a call of it gives up before the member decides: add it to coordtransport.ConfirmedMethods", method)
 		}
 	}
 	for _, o := range ops.Ops {

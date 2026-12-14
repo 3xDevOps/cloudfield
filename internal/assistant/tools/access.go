@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -47,6 +48,10 @@ func (s *Server) allowedMethods() []string {
 	}
 	slices.Sort(names)
 	return names
+}
+
+func (s *Server) marked(ctx context.Context) bool {
+	return s.Marked != nil && s.Marked(ctx)
 }
 
 // accessShape is what the screen keeps of method's reply, for a method of

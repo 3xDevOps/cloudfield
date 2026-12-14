@@ -192,6 +192,9 @@ type member struct {
 	viewSource string
 	// origin is the origin of the prompt of the turn running.
 	origin Origin
+	// fresh is a conversation known to have begun empty, and read one an
+	// outside read passed in; any other counts as marked (outsideRead).
+	fresh, read context.Context
 	// running is the queue entry whose turn runs; once sent, sentOn is the
 	// session it went to and sentAfter the turn before it.
 	running   string
@@ -566,7 +569,13 @@ func (s *Service) toolServer(m *member) *tools.Server {
 	srv := &tools.Server{Caller: grantGate{Caller: s.preferenceCaller(m, actionCaller{Caller: s.cfg.Caller(m.id), s: s, m: m}), s: s, m: m}, Confirm: s.approver(m), Member: string(m.id),
 		View:      func() protocol.AssistantViewContextResult { return s.turnView(m) },
 		Delegates: func(ctx context.Context) (bool, error) { return s.cfg.Store.DelegateEngaged(ctx, m.id) },
-		Access:    s.cfg.Access}
+		Access:    s.cfg.Access,
+		Marked:    func(ctx context.Context) bool { return s.outsideRead(ctx, m) },
+		ReadPassed: func(context.Context) {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			m.read = m.conv
+		}}
 	if s.watches != nil {
 		srv.Follow = func(ctx context.Context, run string) {
 			if _, followErr := s.watches.Follow(ctx, m.id, domain.RunID(run)); followErr != nil {
