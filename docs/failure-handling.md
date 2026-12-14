@@ -578,8 +578,15 @@ days
 short, it frees what open sessions and members would lose, in this order,
 until it is back above:
 
-1. The saved memory of sleeping session VMs, the longest asleep first
-   ([Sessions in VMs](#sessions-in-vms)). The timeline notes `Deleted this
+1. The saved memory of sleeping session VMs, of the member using the most
+   disk first and each member's longest asleep first
+   ([Sessions in VMs](#sessions-in-vms)). A member's use is what the disk
+   guard last measured of their sessions' sandboxes, awake or asleep, with
+   saved memory and without the shared checkout base. A member using less
+   than the average over the members with a measured sandbox keeps their
+   saved memory here, and their sandboxes below. With no measure, as when
+   the runtime measures no sandbox, any member's may go, the longest asleep
+   first. The timeline notes `Deleted this
    sleeping session's saved memory because disk space was low: the
    processes it ran have stopped, and it starts again from its disk when it
    next wakes`. At that wake an Enhanced agent restores its conversation,
@@ -603,8 +610,9 @@ that runs after steps 2 and 3 if either removed one and space is still
 short, otherwise in the hourly one.
 
 Still short after all of that, the pass marks one sleeping sandbox due for
-release, whatever its clock: the largest on disk first, or for containers,
-which it does not measure, the one asleep longest. A sandbox that is never
+release, whatever its clock: one of the member using the most disk, the
+largest on disk first, or for containers, which it does not measure, the
+one asleep longest. A sandbox that is never
 released is skipped ([Idle release](#idle-release)). The release saves the
 session's work and removes the sandbox on the next poll, ahead of any idle
 release, and the session stays open; a sandbox that wakes meanwhile loses
@@ -649,7 +657,11 @@ of the sessions changes or 5 minutes pass: a session or an environment
 terminal starts or is removed, a session closes or is resumed, or is saved
 to disk or woken from it.
 Launches and wakes refused meanwhile wait for a pass under way and share its
-result instead of each running their own.
+result instead of each running their own. A pass that left saved memory or
+a sandbox alone because its member uses less than the average logs
+`scheduler: disk reclaim: disk cleanup left the sandboxes of members below
+the average use alone heaviest_member=<member-id>
+heaviest_use_bytes=<n>`.
 
 Image cleanup, at server start, hourly and in these passes, untags from Docker
 only the standard and browser image tags listed in
