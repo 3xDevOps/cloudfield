@@ -2577,9 +2577,9 @@ refused until it is done.
 Releases go one at a time, at most one per poll (30 seconds by default),
 the session unused longest first, and none at a poll where a scheduled
 server update applies ([Automatic updates](install.md#automatic-updates)).
-A close or kill a person asks for goes
-first, and an end that waits to go on holds idle releases back until it is
-done.
+A close or kill a person asks for goes first. An end due for another try
+goes before idle releases. While it waits for that time, other sessions
+can release their sandboxes.
 
 ### Free a sandbox now
 
@@ -2617,11 +2617,12 @@ decimal, such as `33.1 GB of 32.0 GB`.
 **What counts**, by the blocks each holds on the server. In a VM: the root
 disk, the data disk (`/tmp`, nested Docker, an Isolated home's writes, the
 swap file), the cache disk, the state disk, each checkout disk, the saved
-memory of a sleeping VM or of a woken one that still runs from it, and the
-prepared disk a checkout disk was cut from, when no other session uses it
-and it is not kept for the next launch. Not counted: the image a root disk
-starts from, the member caches a cache disk starts from, and the home,
-which lives on the server. In a container: its writable layer, as Docker
+memory of a sleeping VM or of a woken one that still runs from it. Not
+counted: the image a root disk starts from, the prepared disk a checkout
+disk was cut from, the member caches a cache disk starts from, and the
+home, which lives on the server. The prepared disk is shown as `checkout
+base` while no other session uses it and it is not kept for the next
+launch, apart from the size held to the limit. In a container: its writable layer, as Docker
 sizes it, its `/tmp` (a directory under the server's data directory) and
 its checkout directories. Not counted in a container: what Docker run
 inside the session stores, its images, containers, volumes and build
@@ -3118,12 +3119,12 @@ exists: Cloudfield asks Docker before refusing, and the refusal names it as
 
 ### How a session ends
 
-Every way a session ends runs the same end on the server: **Close**, **Mark
-complete**, a kill, a parent's stop or close, the closes of idle sessions
-above, and the agent's exit or reported outcome. The end is written to the
-session's record, `<data-dir>/scheduler/<run-id>.json`, before the agent
-stops, so it finishes whatever its caller does, and after a server restart
-it goes on from the step it reached:
+**Close**, **Mark complete**, a kill, a parent's stop or close and an
+agent's exit or report that ends a session all run the same end on the
+server. [Idle release](#idle-release) leaves the session open.
+Before stopping the agent, the server records the end in
+`<data-dir>/scheduler/<run-id>.json`. It finishes even if the caller
+disconnects. After a restart it continues from the step it reached.
 
 1. **Stop.** The agent, the terminals and the shell tabs stop, and the
    sandbox is frozen, so nothing changes its files.
@@ -3141,8 +3142,9 @@ it goes on from the step it reached:
    is stopped and booted again from its disks, so the check runs in the
    current guest.
 3. **Removing the sandbox.** The final status is written, with Mark
-   complete's acceptance; a write that fails is tried again every second,
-   never undone. Evidence is captured. The container or VM is stopped and
+   complete's acceptance. The server retries a failed write once after
+   one second, then waits as described below. Evidence is captured.
+   The container or VM is stopped and
    deleted with its root, data and cache disks. Each checkout whose work its
    branch holds is deleted, and the others are kept.
 4. The record goes, and the session has no sandbox.
@@ -3175,11 +3177,10 @@ dashboard offers **Resume** during the end of an ended session only once
 the end waits: on either `Waiting` step, or after a failed step, with its
 next try.
 
-An end that cannot go on now waits, and the server starts it again: one
-whose boot the host refused for want of memory, tried again 15 minutes
-later and then after twice as long each time, up to 6 hours; one whose
-sandbox removal it could not confirm; and one a server stop cut short.
-These go one at a time, at most one per poll (`--poll-interval`), none
+If the host lacks memory to boot the sandbox, or the server cannot find
+or remove it or write the final status, the server retries after 15 minutes.
+The delay doubles up to 6 hours. The server also resumes ends a restart
+cut short. These go one at a time, at most one per poll (`--poll-interval`), none
 while another end runs and none at a poll where a scheduled server update
 applies
 ([Automatic updates](install.md#automatic-updates)), though below the growth line plus 4 GiB free each
@@ -3392,8 +3393,8 @@ end waits to go on ([How a session ends](#how-a-session-ends)).
 The new sandbox is built on the session's branch. The call answers at once,
 and the session shows the step the start is at: `Starting sandbox`, then
 `Checking out the branch` and `Running setup` in a VM, then `Reopening the
-conversation`. A start that has not
-finished after 5 minutes fails.
+conversation`. The start has 5 minutes, excluding time spent running a
+[setup script](environments.md#setup-script) or waiting for one to finish.
 
 - **The checkout.** A checkout the server still keeps
   ([A kept checkout](#a-kept-checkout)), a directory or a VM

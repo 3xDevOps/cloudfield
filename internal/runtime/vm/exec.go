@@ -43,6 +43,29 @@ func overrideEnv(base, extra []string) []string {
 
 func (e *engine) settingUp(key string) bool { return e.flag(e.booting, key) }
 
+// SetupStatus reports whether the guest has started the script and
+// whether it still runs. Boot also waits for swap and starts Main.
+func (r *Runtime) SetupStatus(ctx context.Context, id runtime.ID) (ran, running bool) {
+	var h helper
+	if v, ok := r.onHost(id); ok {
+		var err error
+		if h, err = r.remote.helperOf(v); err != nil {
+			return false, false
+		}
+	} else if key, ok := vmKey(id); ok {
+		r.vms.mu.Lock()
+		h = r.vms.helpers[key]
+		r.vms.mu.Unlock()
+		if h == nil {
+			return false, false
+		}
+	} else {
+		return r.Docker.SetupStatus(ctx, id)
+	}
+	state, err := h.Process(guest.SetupID).Status(ctx)
+	return err == nil, err == nil && !state.Exited
+}
+
 // attach replays Main's output from its start only to the first attach after
 // this process booted the VM; later ones, like docker attach, see output from
 // now on.

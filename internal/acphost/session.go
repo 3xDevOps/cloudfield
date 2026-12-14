@@ -114,7 +114,9 @@ type Config struct {
 	// args belong to it.
 	AgentCommand string
 
-	OnState func(TurnState)
+	// OnFirstProgress reports the first live agent work in this connection.
+	OnFirstProgress func(time.Time)
+	OnState         func(TurnState)
 	// OnInputs reports the complete set of pending requests whenever it
 	// changes and once a restored session opens; an empty set clears them.
 	OnInputs func(pending []domain.RunInputRequest)
@@ -934,6 +936,14 @@ func (s *Session) update(parent string, raw json.RawMessage) {
 	s.updateLocked(parent, raw)
 }
 
+func (s *Session) progressLocked() {
+	at := time.Now()
+	if first := s.cfg.OnFirstProgress; first != nil && s.progressAt.IsZero() {
+		s.callback(func() { first(at) })
+	}
+	s.progressAt = at
+}
+
 func (s *Session) updateLocked(parent string, raw json.RawMessage) {
 	var head updateHead
 	_ = json.Unmarshal(raw, &head)
@@ -954,7 +964,7 @@ func (s *Session) updateLocked(parent string, raw json.RawMessage) {
 	}
 	if !s.conn.replaying.Load() {
 		if head.progress() {
-			s.progressAt = time.Now()
+			s.progressLocked()
 			if !main {
 				s.subagentAt = s.progressAt
 			}
@@ -1023,7 +1033,8 @@ func (s *Session) requestOpened(r Request) {
 	s.awaitTurnEndsLocked(s.conn.answers.Load())
 	s.acceptedLocked()
 	s.openAutonomousLocked()
-	s.lastUpdate, s.progressAt = time.Now(), time.Now()
+	s.lastUpdate = time.Now()
+	s.progressLocked()
 	s.proj.flushText()
 	s.emitLocked(Item{Kind: KindRequest, Request: &r})
 	s.inputsLocked()
@@ -1041,7 +1052,8 @@ func (s *Session) requestClosed(r Request) {
 	s.emitLocked(Item{Kind: KindRequest, Request: &r})
 	s.inputsLocked()
 	// The agent resumes only after this returns; its quiet wait starts now.
-	s.lastUpdate, s.progressAt = time.Now(), time.Now()
+	s.lastUpdate = time.Now()
+	s.progressLocked()
 	s.settleLocked()
 }
 

@@ -19,10 +19,9 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// buildTimeout bounds the build of a new sandbox for a session made before,
-// as usageMoveTimeout bounds a move to another account, which starts a
-// sandbox the same way. A build runs for every caller that waits on it, so
-// no caller's context cancels it; a kill, close or delete does.
+// buildTimeout excludes time running or waiting on a workspace setup script.
+// The build belongs to all its waiters, so only the scheduler or a
+// kill, close or delete can cancel it during setup.
 const buildTimeout = usageMoveTimeout
 
 // startIntent is the build of a new sandbox under way. Step is the step it
@@ -163,7 +162,11 @@ func (s *Scheduler) Sandbox(run domain.RunID) SandboxState {
 // Standard agent started again gives in the brief's slot. On failure no
 // sandbox of it is left running.
 func (s *Scheduler) startSandbox(ctx context.Context, entry *supervised, run *domain.Run, home *domain.Member, profile harness.Profile, argv []string, open *standardOpen, plan func() (*EnvironmentPlan, error)) (AgentDriver, error) {
-	unlockCaches := sync.OnceFunc(s.lockRunCaches(home.ID, run.AccountMember()))
+	unlock, err := s.lockRunCaches(ctx, home.ID, run.AccountMember())
+	if err != nil {
+		return nil, err
+	}
+	unlockCaches := sync.OnceFunc(unlock)
 	defer unlockCaches()
 	runtime.Step(ctx, "cache_lock")
 	p, err := plan()
@@ -306,29 +309,50 @@ func (s *Scheduler) buildLocked(ctx context.Context, entry *supervised) error {
 	if ctx.Value(shellWake{}) != nil {
 		buildCtx = context.WithValue(buildCtx, shellWake{}, true)
 	}
+	released := entry.endedBefore == nil && !entry.releasedAt.IsZero()
+	build := &sandboxBuild{run: entry.runID, began: time.Now()}
+	buildCtx = context.WithValue(buildCtx, buildKey{}, build)
 	entry.startStop = stop
 	err := s.writeSidecar(entry.sidecar())
 	s.mu.Unlock()
 	s.publishSleep(entry)
-	timed, cancel := context.WithTimeout(runtime.WithStepObserver(buildCtx, func(name string) { s.startStep(entry, name) }), buildTimeout)
+	timed := runtime.WithStepObserver(buildCtx, func(name string) { s.startStep(entry, name) })
+	build.timer = time.AfterFunc(time.Until(build.began.Add(buildTimeout)), func() { stop(context.DeadlineExceeded) })
 	if err == nil {
 		err = s.buildSandbox(timed, entry)
 	} else {
 		err = fmt.Errorf("record the start: %w", err)
 		s.sandboxGone(entry, err)
 	}
-	cancel()
+	build.timer.Stop()
+	result := "success"
+	if err != nil {
+		runtime.Step(timed, "failed_step")
+		switch {
+		case errors.Is(context.Cause(timed), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
+			result = "timeout"
+		case context.Cause(timed) != nil:
+			result = "cancelled"
+		default:
+			result = "failed"
+		}
+	}
 	stop(nil)
 	s.mu.Lock()
 	entry.waking, entry.wakingSince, entry.startStop = nil, time.Time{}, nil
 	close(done)
 	s.mu.Unlock()
 	s.publishSleep(entry)
+	attrs := []any{"run", entry.runID, "build", build.began.UnixNano(), "released", released, "result", result, "setup_ran", build.setupRan}
+	if setup, ok := errors.AsType[*runtime.SetupError](err); ok {
+		attrs = append(attrs, "setup_exit_code", setup.ExitCode)
+	} else if err != nil {
+		attrs = append(attrs, "error", err)
+	}
+	runtime.LogSteps(timed, "scheduler: sandbox build steps", attrs...)
 	if err != nil {
-		runtime.LogStepsAt(timed, slog.LevelInfo, "scheduler: a session's new sandbox did not start", "run", entry.runID, "error", err)
 		return fmt.Errorf("start the session's sandbox: %w", err)
 	}
-	runtime.LogSteps(timed, "scheduler: sandbox build steps", "run", entry.runID)
 	return nil
 }
 
@@ -541,6 +565,7 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		s.stopKeepingHeld(context.WithoutCancel(ctx), driver, run.ID)
 		return s.failContainer(ctx, entry, cid, "start diff watch", err)
 	}
+	runtime.Step(ctx, "diff_watch")
 	s.mu.Lock()
 	if entry.killStandsLocked() || context.Cause(ctx) != nil {
 		s.mu.Unlock()
@@ -576,6 +601,7 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	if err := s.reopenDevelopment(ctx, run.ID); err != nil {
 		slog.Warn("scheduler: reopen the session's terminals in its new sandbox", "run", run.ID, "error", err)
 	}
+	runtime.Step(ctx, "terminals")
 	s.leaveIfRevoked(ctx, entry, run)
 	return nil
 }
@@ -624,6 +650,9 @@ func (s *Scheduler) supersedeReport(ctx context.Context, run domain.RunID) {
 // delete stopped.
 func (s *Scheduler) startFailed(ctx context.Context, entry *supervised, err error) error {
 	s.removeSandboxFiles(entry.runID)
+	if errors.Is(context.Cause(ctx), context.DeadlineExceeded) && errors.Is(err, context.Canceled) {
+		err = fmt.Errorf("%w: %v", context.DeadlineExceeded, err)
+	}
 	if errors.Is(context.Cause(ctx), errStartStopped) || errors.Is(err, errKillRequested) {
 		s.sandboxGone(entry, nil)
 		return errStartStopped

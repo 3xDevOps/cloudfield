@@ -472,9 +472,9 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 		pendingDestroy := entry != nil && entry.destroyPending
 		terminal := entry != nil && entry.status.Terminal()
 		ending := entry != nil && entry.end != nil
-		// Running an end whose boot backs off would only spend a try.
+		// Only a person retries a removal early. A boot would spend a try.
 		var backingOff error
-		if ending && s.cfg.Now().Before(entry.end.RetryAt) {
+		if ending && (actor == "" || entry.end.RemoveError == "") && s.cfg.Now().Before(entry.end.RetryAt) {
 			backingOff = s.endWaitsLocked(entry)
 		}
 		var done <-chan struct{}

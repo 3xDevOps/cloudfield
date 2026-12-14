@@ -105,9 +105,8 @@ func (s *Scheduler) guardVMDisks(ctx context.Context) {
 	}
 	use := make(map[runtime.ID]int64, len(parts))
 	for id, p := range parts {
-		// The hold follows the guest's writes; a save, or a base another
-		// session let go, moves the rest.
-		use[id] = p.Total() - p.Memory - p.Base
+		// The hold follows the guest's writes; a save moves the rest.
+		use[id] = p.Own() - p.Memory
 	}
 	if !s.vmDiskLow {
 		s.vmDiskLow, s.vmDiskBase = true, use

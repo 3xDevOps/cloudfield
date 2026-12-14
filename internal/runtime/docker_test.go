@@ -960,3 +960,39 @@ func TestSignalSendsTheSignalNumberToTheContainer(t *testing.T) {
 		t.Fatalf("request %q, want %q", got, want)
 	}
 }
+
+func TestDockerSetupStatus(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/exec/live/json"):
+			_, _ = io.WriteString(w, `{"Running":true}`)
+		case strings.HasSuffix(r.URL.Path, "/exec/done/json"):
+			_, _ = io.WriteString(w, `{"Running":false}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer api.Close()
+	cli, err := client.New(client.WithHost("tcp://"+api.Listener.Addr().String()), client.WithAPIVersion("1.51"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &Docker{cli: cli}
+	defer func() { _ = d.Close() }()
+	const id ID = "container"
+	for _, tc := range []struct {
+		exec        string
+		ran, active bool
+	}{
+		{"", false, false}, {"live", true, true}, {"done", true, false}, {"missing", false, false},
+	} {
+		d.settingUp.Store(id, tc.exec)
+		if ran, active := d.SetupStatus(t.Context(), id); ran != tc.ran || active != tc.active {
+			t.Fatalf("exec %q status = %t, %t", tc.exec, ran, active)
+		}
+		if !d.SettingUp(id) {
+			t.Fatal("lost setup state")
+		}
+	}
+}

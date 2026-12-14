@@ -113,7 +113,8 @@ type RunDisk struct {
 // RunDiskParts splits Bytes. Root, Data, Cache, State and Checkouts are a
 // VM's disks of those names; in a container Root is its writable layer,
 // Data its /tmp and Checkouts its checkout directories. Memory is a sleeping
-// VM's saved memory, and Base the checkout base no other sandbox uses.
+// VM's saved memory. Base, the checkout base no other sandbox uses, is
+// not in Bytes: it is not the session's own writes.
 type RunDiskParts struct {
 	Root      int64 `json:"root,omitempty"`
 	Data      int64 `json:"data,omitempty"`
