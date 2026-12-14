@@ -265,10 +265,14 @@ describe('Focus in the Assistant, round 1', () => {
     expect(await aside.findByRole('region', { name: `Review ${week.text}` })).toBeDefined()
   })
 
-  it('names the session, the workspace and who asked above an open decision', async () => {
+  it('names an open group as its Needs you card does, with the workspace and who asked, and leaves the session to the back row', async () => {
     useStore.setState({ runs: runRecords(run({ id: 'run_a', member_id: bob.id })), members: { [alice.id]: alice, [bob.id]: bob } })
     const view = await openDecisions()
-    expect(view.getByText(`session run_a · ${workspace.name} · Asked by Bob`)).toBeDefined()
+    expect(view.getByText('weekly insights')).toBeDefined()
+    expect(view.getByText(`${workspace.name} · Asked by Bob · 2 decisions`)).toBeDefined()
+    expect(view.getByRole('button', { name: 'Back to session run_a' })).toBeDefined()
+    expect(view.queryByText(/session run_a ·/)).toBeNull()
+    expect(view.getByText('2 decisions on weekly insights. 1 blocks work.').className).toBe('sr-only')
   })
 
   it('counts only the current batch, and says so politely', async () => {
@@ -298,6 +302,15 @@ describe('Focus in the Assistant, round 1', () => {
     vi.mocked(api.assistantStatus).mockResolvedValue(status({ state: 'setup' }))
     await openDecisions()
     expect(screen.getByRole('region', { name: 'Decisions' }).parentElement!.className).toContain('overflow-y-auto')
+  })
+
+  it('keeps a whole picture and its caption above the actions on a phone, and fades what scrolls under them', async () => {
+    items = [ask(chart)]
+    const sheet = await onPhone()
+    const region = await sheet.findByRole('region', { name: 'Decisions' })
+    expect(region.className).toContain('min-h-[min(34rem,60%)]')
+    expect(region.className).toContain('[&_[data-actions]]:shadow-[0_-1rem_1rem_-0.5rem_var(--color-raised)]')
+    expect(region.className).not.toContain('min-h-[min(6rem,20%)]')
   })
 
   it('closes the sheet on a phone when it sends the person to Needs you', async () => {

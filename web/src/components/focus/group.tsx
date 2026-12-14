@@ -151,14 +151,8 @@ export function useBatchReceipts(group: DecisionGroup): Receipt[] {
   return (receipts ?? []).filter((receipt) => receipt.asked.some((id) => batch.includes(id)))
 }
 
-/** A session's decisions: the one that blocks work first, then the rest, each opening into Focus. */
-export function DecisionGroupCard({ group, onOpen, onward }: {
-  group: DecisionGroup
-  onOpen: (questionID: string) => void
-  /** A way on, beside the line that says every decision was answered. */
-  onward?: ReactNode
-}) {
-  const workspace = useStore((s) => s.workspaces[group.item.workspace_id]?.name)
+/** Where a group's current batch stands, counted the same wherever the group shows. */
+export function useGroupTally(group: DecisionGroup) {
   useBatch(group)
   const batch = joined(useBatches((s) => s[group.key]), group.items.map((item) => item.question!.id))
   const sent = useBatchReceipts(group)
@@ -169,6 +163,18 @@ export function DecisionGroupCard({ group, onOpen, onward }: {
   const members = new Set([...batch, ...sent.flatMap((receipt) => receipt.asked)])
   const total = members.size
   const done = waiting.length === 0 && [...members].every((id) => receipts.some((receipt) => receipt.item.question!.id === id))
+  return { sent, receipts, waiting, done, tally: receipts.length ? `${receipts.length} of ${total} answered` : plural(total, 'decision') }
+}
+
+/** A session's decisions: the one that blocks work first, then the rest, each opening into Focus. */
+export function DecisionGroupCard({ group, onOpen, onward }: {
+  group: DecisionGroup
+  onOpen: (questionID: string) => void
+  /** A way on, beside the line that says every decision was answered. */
+  onward?: ReactNode
+}) {
+  const workspace = useStore((s) => s.workspaces[group.item.workspace_id]?.name)
+  const { sent, receipts, waiting, done, tally } = useGroupTally(group)
   const destinations = new Set(sent.map((receipt) => receipt.sent.to))
   const lead = waiting[0] && blocks(waiting[0].question!) ? waiting[0] : undefined
   const others = lead ? waiting.slice(1) : waiting
@@ -178,7 +184,7 @@ export function DecisionGroupCard({ group, onOpen, onward }: {
         aria-label={`Decisions for ${group.item.title}`}
         avatar={<IconTile aria-hidden><AgentGlyph agent={group.item.harness} className="size-4" /></IconTile>}
         title={group.name ?? group.item.title}
-        source={[group.name && group.item.title, workspace, receipts.length ? `${receipts.length} of ${total} answered` : plural(total, 'decision')].filter(Boolean).join(' · ')}
+        source={[group.name && group.item.title, workspace, tally].filter(Boolean).join(' · ')}
         meta={group.item.since && <RelativeTime at={group.item.since} compact />}
         footer={(
           <div className="flex flex-col border-t border-seam">

@@ -1,7 +1,7 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { AssistantSheet } from '@/components/assistant/suggestion'
 import { blocks, decisionGroups, plural, type DecisionGroup } from '@/components/focus/decisions'
-import { DecisionGroupCard, OpenDecision, useAnsweredGroups, useBatchReceipts } from '@/components/focus/group'
+import { DecisionGroupCard, OpenDecision, useAnsweredGroups, useBatchReceipts, useGroupTally } from '@/components/focus/group'
 import { Button } from '@/components/ui/button'
 import { memberName } from '@/lib/member-name'
 import { cn } from '@/lib/utils'
@@ -17,14 +17,23 @@ function arrival(group: DecisionGroup, answered: number): string {
   return blocking > 0 ? `${head} ${blocking} ${blocking === 1 ? 'blocks' : 'block'} work.` : head
 }
 
-/** Which session and workspace asked, and who, when it is not the viewer: the Assistant spans workspaces. */
-function Identity({ group }: { group: DecisionGroup }) {
+/**
+ * The open group's name as its Needs you card gives it. The decision's back row names the session, so this line keeps
+ * the workspace and, since the Assistant spans members, who asked.
+ */
+function Heading({ group }: { group: DecisionGroup }) {
   const workspace = useStore((s) => s.workspaces[group.item.workspace_id]?.name)
   const asker = useStore((s) => {
     const owner = s.runs[group.item.run_id]?.member_id
     return owner && owner !== s.info?.member.id ? memberName(s, owner) : undefined
   })
-  return <p className="break-words text-ui-sm text-muted">{[group.item.title, workspace, asker && `Asked by ${asker}`].filter(Boolean).join(' · ')}</p>
+  const { tally } = useGroupTally(group)
+  return (
+    <div className="flex min-w-0 flex-col gap-0.5">
+      <p className="text-balance break-words text-text">{group.name ?? group.item.title}</p>
+      <p className="text-pretty break-words text-ui-sm text-muted">{[workspace, asker && `Asked by ${asker}`, tally].filter(Boolean).join(' · ')}</p>
+    </div>
+  )
 }
 
 function Group({ group, question, onFold, onShow, showing, onHistory }: {
@@ -38,10 +47,10 @@ function Group({ group, question, onFold, onShow, showing, onHistory }: {
   const answered = useBatchReceipts(group).length
   return (
     <div className="flex flex-col gap-3">
-      <p role="status" className="text-ui-sm text-text">{arrival(group, answered)}</p>
+      <p role="status" className="sr-only">{arrival(group, answered)}</p>
       {question ? (
         <>
-          <Identity group={group} />
+          <Heading group={group} />
           <OpenDecision group={group} questionID={question} onBack={onFold} onOpen={onShow} showing={showing} onHistory={onHistory} surface="assistant" />
         </>
       ) : (
@@ -82,8 +91,17 @@ export function AssistantDecisions() {
   const show = (key: string, questionID: string) => setOpen((all) => ({ ...all, [key]: questionID }))
   return (
     // Shares the panel's height with what sits below it: it gives way down to a floor that keeps a decision's actions,
-    // which stay in view while its pictures scroll; a control scrolled into view stops above them.
-    <section aria-label="Decisions" className={cn('flex max-h-[70%] min-h-[min(6rem,20%)] shrink scroll-pb-24 flex-col gap-4 overflow-y-auto px-3 pt-3 [&_[data-actions]]:sticky [&_[data-actions]]:bottom-0 [&_[data-actions]]:z-10 [&_[data-actions]]:pb-3', sheet ? '[&_[data-actions]]:bg-raised' : '[&_[data-actions]]:bg-canvas')}>
+    // which stay in view while its pictures scroll; a control scrolled into view stops above them. On a phone the floor
+    // also holds a whole picture and its caption above those actions.
+    <section
+      aria-label="Decisions"
+      className={cn(
+        'flex max-h-[70%] shrink scroll-pb-24 flex-col gap-4 overflow-y-auto px-3 pt-3 [&_[data-actions]]:sticky [&_[data-actions]]:bottom-0 [&_[data-actions]]:z-10 [&_[data-actions]]:pb-3',
+        sheet
+          ? 'min-h-[min(34rem,60%)] [&_[data-actions]]:bg-raised [&_[data-actions]]:shadow-[0_-1rem_1rem_-0.5rem_var(--color-raised)]'
+          : 'min-h-[min(6rem,20%)] [&_[data-actions]]:bg-canvas [&_[data-actions]]:shadow-[0_-1rem_1rem_-0.5rem_var(--color-canvas)]',
+      )}
+    >
       <AnswerRefusals listed={listed} decisions surface="assistant" onHistory={() => go({ tab: 'history' })} />
       {groups.map((group) => {
         const chosen = open[group.key]

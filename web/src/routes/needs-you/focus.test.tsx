@@ -228,7 +228,7 @@ describe('Focus in Needs you', () => {
     fireEvent.click(view.getByRole('radio', { name: 'A, Daily bars' }))
     fireEvent.click(view.getByRole('radio', { name: 'Compare desktop and phone' }))
     fireEvent.click(view.getByRole('button', { name: 'Next picture' }))
-    expect(view.getAllByText('A · Daily bars')).toHaveLength(1)
+    expect(view.getAllByText('A · Daily bars ·')).toHaveLength(1)
     expect(view.getByText('Desktop: a second desktop · Phone: a at phone size')).toBeDefined()
     expect(view.getByText('0c1d2e3').closest('span')?.parentElement?.textContent).toMatch(/^Desktop/)
     expect(view.getByText('9988776').closest('span')?.parentElement?.textContent).toMatch(/^Phone/)
