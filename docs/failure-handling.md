@@ -3037,8 +3037,9 @@ exists: Cloudfield asks Docker before refusing, and the refusal names it as
 
 ### How a session ends
 
-**Close**, **Mark complete**, a kill and a parent's stop all run the same
-end on the server. [Idle release](#idle-release) leaves the session open.
+**Close**, **Mark complete**, a kill, a parent's stop or close and an
+agent's exit or report that ends a session all run the same end on the
+server. [Idle release](#idle-release) leaves the session open.
 Before stopping the agent, the server records the end in
 `<data-dir>/scheduler/<run-id>.json`. It finishes even if the caller
 disconnects. After a restart it continues from the step it reached.
@@ -3059,8 +3060,9 @@ disconnects. After a restart it continues from the step it reached.
    is stopped and booted again from its disks, so the check runs in the
    current guest.
 3. **Removing the sandbox.** The final status is written, with Mark
-   complete's acceptance. If the write fails, the sandbox stays until it
-   succeeds. Evidence is captured. The container or VM is stopped and
+   complete's acceptance. The server retries a failed write once after
+   one second, then waits as described below. Evidence is captured.
+   The container or VM is stopped and
    deleted with its root, data and cache disks. Each checkout whose work its
    branch holds is deleted, and the others are kept.
 4. The record goes, and the session has no sandbox.

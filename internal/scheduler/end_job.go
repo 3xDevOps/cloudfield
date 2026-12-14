@@ -589,7 +589,17 @@ func (s *Scheduler) retryEnd(entry *supervised, err error) {
 }
 
 func (s *Scheduler) writeEnd(ctx context.Context, entry *supervised) bool {
-	if err := s.writeEndOnce(ctx, entry); err != nil {
+	err := s.writeEndOnce(ctx, entry)
+	if err == nil {
+		return true
+	}
+	slog.Warn("scheduler: retry the final status in one second", "run", entry.runID, "error", err)
+	select {
+	case <-s.superCtx.Done():
+		return false
+	case <-time.After(time.Second):
+	}
+	if err = s.writeEndOnce(ctx, entry); err != nil {
 		s.retryEnd(entry, fmt.Errorf("write the final status: %w", err))
 		return false
 	}
