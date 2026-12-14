@@ -72,6 +72,12 @@ type AuditQuery struct {
 	Security    bool
 	Before      int64
 	Limit       int
+	// QuestionMethods, with Reach set, keep another member's entry of one
+	// of those methods only when the question it names belongs to a session
+	// that still exists and whose every workspace is in Reach. A nil Reach
+	// keeps them all.
+	QuestionMethods []string
+	Reach           []domain.WorkspaceID
 }
 
 type AuditStore interface {
@@ -175,6 +181,19 @@ func (d *DB) ListAudit(ctx context.Context, q AuditQuery) ([]*AuditEntry, error)
 	if q.Before > 0 {
 		query += ` AND seq < ?`
 		args = append(args, q.Before)
+	}
+	if q.Reach != nil && len(q.QuestionMethods) > 0 {
+		reach, err := reachArgs(q.Reach)
+		if err != nil {
+			return nil, fmt.Errorf("store: list audit: %w", err)
+		}
+		query += ` AND (method NOT IN (?` + strings.Repeat(`, ?`, len(q.QuestionMethods)-1) + `) OR member_id = ? OR EXISTS (
+			SELECT 1 FROM questions qq JOIN visible_runs r ON r.id = qq.run_id WHERE qq.id = audit.target AND ` + runReached + `))`
+		for _, m := range q.QuestionMethods {
+			args = append(args, m)
+		}
+		args = append(args, q.Member)
+		args = append(args, reach...)
 	}
 	rows, err := d.db.QueryContext(ctx, query+` ORDER BY seq DESC LIMIT ?`, append(args, q.Limit)...)
 	if err != nil {

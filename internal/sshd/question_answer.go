@@ -19,8 +19,29 @@ import (
 )
 
 func init() {
-	registerGuarded(protocol.MethodQuestionAnswer, permissions.Steer, questionTarget, (*Server).questionAnswer)
-	registerGuarded(protocol.MethodQuestionDismiss, permissions.Steer, questionTarget, (*Server).questionDismiss)
+	registerMethod(protocol.MethodQuestionAnswer, questionMethod(protocol.MethodQuestionAnswer, (*Server).questionAnswer))
+	registerMethod(protocol.MethodQuestionDismiss, questionMethod(protocol.MethodQuestionDismiss, (*Server).questionDismiss))
+}
+
+// questionMethod is h behind the steer check on the asking session. Until
+// h runs, one not-found stands for a question that does not exist and one
+// in a workspace the caller cannot reach; h's own refusals pass unchanged.
+func questionMethod(method string, h methodHandler) methodHandler {
+	return func(s *Server, ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
+		ran := false
+		out, perr := guarded(method, permissions.Steer, questionTarget, func(s *Server, ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
+			ran = true
+			return h(s, ctx, member, params)
+		})(s, ctx, member, params)
+		if perr != nil && perr.Code == protocol.CodeNotFound && !ran {
+			var p struct {
+				QuestionID string `json:"question_id"`
+			}
+			_ = json.Unmarshal(params, &p)
+			return nil, unknownQuestion(method, p.QuestionID)
+		}
+		return out, perr
+	}
 }
 
 // QuestionService keeps the questions sessions ask their owners (the
@@ -44,7 +65,11 @@ func (s *Server) questionService() (QuestionService, *protocol.Error) {
 	return s.cfg.Services.Questions, nil
 }
 
-func (s *Server) question(ctx context.Context, id string) (*store.Question, *protocol.Error) {
+func unknownQuestion(method, id string) *protocol.Error {
+	return &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf("%s: unknown question %s", method, id)}
+}
+
+func (s *Server) question(ctx context.Context, method, id string) (*store.Question, *protocol.Error) {
 	if id == "" {
 		return nil, invalidParams("question_id is required")
 	}
@@ -54,7 +79,7 @@ func (s *Server) question(ctx context.Context, id string) (*store.Question, *pro
 	}
 	q, err := svc.Question(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
-		return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf("%s: unknown question %s", protocol.MethodQuestionAnswer, id)}
+		return nil, unknownQuestion(method, id)
 	}
 	if err != nil {
 		return nil, rpcError(err)
@@ -68,7 +93,7 @@ func questionTarget(s *Server, ctx context.Context, raw json.RawMessage) (permis
 	if perr != nil {
 		return permissions.Target{}, perr
 	}
-	q, perr := s.question(ctx, p.QuestionID)
+	q, perr := s.question(ctx, protocol.MethodQuestionAnswer, p.QuestionID)
 	if perr != nil {
 		return permissions.Target{}, perr
 	}
@@ -94,7 +119,7 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 	case len(p.Text) > protocol.CoordMaxBodyBytes:
 		return nil, invalidParams(fmt.Sprintf("text exceeds %d bytes", protocol.CoordMaxBodyBytes))
 	}
-	q, perr := s.question(ctx, p.QuestionID)
+	q, perr := s.question(ctx, method, p.QuestionID)
 	if perr != nil {
 		return nil, perr
 	}
@@ -288,7 +313,9 @@ func (s *Server) questionChangeError(ctx context.Context, method string, q, afte
 			"%s: session %s ended and no session it reports to is live, so nothing would read an answer to question %s; launch a follow-up session with your answer, or dismiss the question", method, q.RunID, q.ID)}
 	case errors.Is(err, store.ErrQuestionClosed) && after != nil:
 		return s.questionClosed(ctx, after)
-	case errors.Is(err, permissions.ErrDenied), errors.Is(err, permissions.ErrNoAccess):
+	case errors.Is(err, store.ErrNotFound), errors.Is(err, permissions.ErrNoAccess):
+		return unknownQuestion(method, q.ID)
+	case errors.Is(err, permissions.ErrDenied):
 		return checkError(method, err)
 	}
 	return acpError(err)
@@ -302,7 +329,7 @@ func (s *Server) questionDismiss(ctx context.Context, member domain.MemberID, ra
 	if perr != nil {
 		return nil, perr
 	}
-	q, perr := s.question(ctx, p.QuestionID)
+	q, perr := s.question(ctx, method, p.QuestionID)
 	if perr != nil {
 		return nil, perr
 	}
