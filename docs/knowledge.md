@@ -1,8 +1,8 @@
 # Workspace rules and session context
 
 **Developer nightly only.** This guide is for developers iterating quickly
-on Cloudfield with Knowledge enabled for a workspace. On the default
-v0.10.0 release, use [team memory](memory.md) to share decisions.
+on Cloudfield with Knowledge enabled for a workspace. On v0.10.0,
+use [team memory](memory.md) to share decisions.
 
 ## The Knowledge page
 

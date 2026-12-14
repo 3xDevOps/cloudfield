@@ -20,11 +20,10 @@ dashboard it shows and the project's edge. Effective 2026-10-16.
 
 ## Who publishes it
 
-Cloudfield is published by 3xDevOps, <https://github.com/3xDevOps>. Questions
-about this policy go to <https://github.com/3xDevOps/cloudfield/issues>.
-Privacy requests about what the project's edge holds, such as a copy or a
-deletion, go to <team@cloudfield.ai>; deleting your own account needs no
-request ([What an edge stores](#what-an-edge-stores)).
+Cloudfield is published by 3xDevOps, <https://github.com/3xDevOps>.
+Email <team@cloudfield.ai> with questions about this policy or to request
+a copy or deletion of data held by the project's edge. You can delete
+your own account without a request ([What an edge stores](#what-an-edge-stores)).
 
 ## What the app stores on the phone
 

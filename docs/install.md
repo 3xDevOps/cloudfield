@@ -7,9 +7,9 @@ use the [Linux or macOS installer](#the-install-script) or
 Jump to [upgrading](#upgrading) or [uninstalling](#uninstalling).
 
 Check `cloudfield version` on your computer and `cloudfield-server version`
-on the server. The default release is v0.10.0. For fast iteration while
-developing Cloudfield, [nightly builds](#release-channel) track changes
-on `main` and can change how setup works.
+on the server. The default version is updated regularly.
+[Nightly builds](#release-channel) are for developers iterating quickly
+on Cloudfield. Setup can differ on those builds.
 
 ## What gets installed where
 
@@ -1506,7 +1506,7 @@ those of every channel above it in stability:
 | --- | --- | --- |
 | `stable` | stable releases | an admin promotes a beta |
 | `beta` | beta and stable | an admin promotes a nightly |
-| `nightly` | all three | the newest `main` commit whose CI is green, built at most about every hour |
+| `nightly` | all three | the newest `main` commit whose CI is green |
 
 The tag shows the channel (`v0.9.0-nightly.12`, `v0.9.0-beta.2`, `v0.9.0`),
 and the signed manifest carries it too ([Verified

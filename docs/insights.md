@@ -22,7 +22,8 @@ cloudfield cost --workspace web --runs
 
 ## Pricing and limits
 
-Details are being finalized.
+Hosted pricing is not published yet. You use your own agent logins
+and pay those providers directly.
 
 ## What the page shows
 

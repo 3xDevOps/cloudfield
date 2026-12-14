@@ -37,16 +37,22 @@ versions before following instructions for a different release.
 Give the person who runs your server the platform, versions, time of
 failure, step you took and exact error. Remove private repository names,
 addresses, login details, tokens and invitation links. Share only the
-relevant lines. For a security concern, follow
-[Report a vulnerability](security.md#report-a-vulnerability).
+relevant lines.
 
 ### Support
 
-Details are being finalized.
+- **Questions and private diagnostics** - Email <team@cloudfield.ai>.
+  Include only the relevant, redacted lines. Leave out tokens, login
+  files, credentials and invitation links.
+- **[Security reports](security.md#report-a-vulnerability)** - Do not open a public issue.
+  Email <hugo@cloudfield.ai> and <team@cloudfield.ai> instead.
+- **Other bugs** - Open a [GitHub issue](https://github.com/3xDevOps/cloudfield/issues).
+  Describe how to reproduce the bug, what you expected and what happened.
+  Keep private diagnostics out of the issue.
 
 ## Reading the recovery tables
 
-The steps above cover the default v0.10.0 install. The detailed reference
+The steps above cover v0.10.0. The detailed reference
 below also covers developer nightly builds for rapid iteration. On v0.10.0,
 use `cloudfield` for `cfd` and `cloudfield-server` for `cfd-server`.
 
