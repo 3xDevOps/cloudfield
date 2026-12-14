@@ -1740,11 +1740,11 @@ again and answer that version`, with `data` `{"reason": "version_changed",
 "version": <n>, "state": "open"}`. An answer that loses to another answer is
 refused with `CodeConflict` and `data` `{"reason": "already_answered",
 "version", "state", "answered_by", "answered_by_name", "answered_through",
-"closed_at"}`. An answer that picks an option whose pictures are out of date
-is refused with `CodeConflict`: `option <id> shows pictures that are out of
-date (picture <i>'s packet <packet_id> has expired); ask the session for new
-pictures, or answer in words`, with `data` `{"reason":
-"pictures_out_of_date", "version": <n>, "state"}`. Only an answer the
+"closed_at"}`. An answer that picks an option every picture of which has
+expired is refused with `CodeConflict`: `every picture of option <id> has
+expired; ask the session for new pictures, or answer in words`, with `data`
+`{"reason": "pictures_expired", "version": <n>, "state"}`. An option with at
+least one picture left can be picked. Only an answer the
 question would otherwise take is judged: one naming the current `version`,
 not a retry of the recorded answer, while the workspace has questions on, to
 an open question whose answer would reach a live session, or a defaulted one

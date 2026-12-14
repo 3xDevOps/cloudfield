@@ -120,17 +120,17 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 		return nil, perr
 	}
 	var answered *store.Question
-	var outOfDate *protocol.Error
+	var expired *protocol.Error
 	act := func() error {
-		if outOfDate = s.picturesOutOfDate(ctx, svc, answer); outOfDate != nil {
-			return outOfDate
+		if expired = s.picturesExpired(ctx, svc, answer); expired != nil {
+			return expired
 		}
 		answered, err = svc.AnswerQuestion(ctx, answer)
 		return err
 	}
 	err = s.admitRecipient(ctx, member, q.RunID, method, act)
-	if outOfDate != nil {
-		return nil, s.failDelegateAnswer(ctx, answer, outOfDate)
+	if expired != nil {
+		return nil, s.failDelegateAnswer(ctx, answer, expired)
 	}
 	if errors.Is(err, store.ErrAnswerReplayed) && answered != nil {
 		// A needs-input answer's delivery is not recorded with it, so its

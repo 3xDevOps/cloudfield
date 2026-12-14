@@ -12,13 +12,13 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// picturesOutOfDate refuses an answer that picks an option whose
-// pictures' packet has expired. It reads the question again and judges
+// picturesExpired refuses an answer that picks an option every picture of
+// which has expired. It reads the question again and judges
 // only an answer the question would take: an option of the version it is
 // at, named explicitly, that is not a replay, to a question open, or
 // defaulted while its session is live. Every other answer is left to
 // question.answer's own refusals.
-func (s *Server) picturesOutOfDate(ctx context.Context, svc QuestionService, a store.QuestionAnswer) *protocol.Error {
+func (s *Server) picturesExpired(ctx context.Context, svc QuestionService, a store.QuestionAnswer) *protocol.Error {
 	if a.OptionID == "" || a.Version == 0 {
 		return nil
 	}
@@ -45,16 +45,15 @@ func (s *Server) picturesOutOfDate(ctx context.Context, svc QuestionService, a s
 	if err = s.markExpiredPictures(ctx, q, option, map[string]bool{}); err != nil {
 		return rpcError(err)
 	}
-	for j, p := range option[0].Pictures {
+	for _, p := range option[0].Pictures {
 		if !p.Expired {
-			continue
+			return nil
 		}
-		data, _ := json.Marshal(protocol.QuestionRefusal{Reason: protocol.ErrorReasonPicturesOutOfDate, Version: q.Version, State: q.State})
-		return &protocol.Error{Code: protocol.CodeConflict, Data: data, Message: fmt.Sprintf(
-			"%s: option %s shows pictures that are out of date (picture %d's packet %s has expired); ask the session for new pictures, or answer in words",
-			protocol.MethodQuestionAnswer, a.OptionID, j+1, p.PacketID)}
 	}
-	return nil
+	data, _ := json.Marshal(protocol.QuestionRefusal{Reason: protocol.ErrorReasonPicturesExpired, Version: q.Version, State: q.State})
+	return &protocol.Error{Code: protocol.CodeConflict, Data: data, Message: fmt.Sprintf(
+		"%s: every picture of option %s has expired; ask the session for new pictures, or answer in words",
+		protocol.MethodQuestionAnswer, a.OptionID)}
 }
 
 // takesAnswer reports whether q would record an answer now: its workspace

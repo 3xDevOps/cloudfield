@@ -45,7 +45,7 @@ func TestNeedsYouShowsPictureExpiry(t *testing.T) {
 // words can. The check judges only an answer the question would take, so
 // a replay, an answer that lost, a closed question, a missing version or
 // another version gets the refusal it would get without pictures.
-func TestAnOptionWithOutOfDatePicturesIsRefused(t *testing.T) {
+func TestAnOptionWithExpiredPicturesIsRefused(t *testing.T) {
 	e, svc := newQuestionEnv(t)
 	owner := e.srv.Local(e.member.ID)
 	answer := func(p protocol.QuestionAnswerParams) *protocol.Error {
@@ -76,14 +76,14 @@ func TestAnOptionWithOutOfDatePicturesIsRefused(t *testing.T) {
 	}
 
 	perr := answer(protocol.QuestionAnswerParams{QuestionID: gone, OptionID: "merge", Version: 2})
-	if perr == nil || perr.Code != protocol.CodeConflict || !strings.Contains(perr.Message, "picture 1's packet "+packet+" has expired") ||
-		questionRefusal(t, perr) != (protocol.QuestionRefusal{Reason: protocol.ErrorReasonPicturesOutOfDate, Version: 2, State: protocol.QuestionOpen}) {
-		t.Fatalf("answer picking merge = %v %s, want pictures_out_of_date", perr, perrData(perr))
+	if perr == nil || perr.Code != protocol.CodeConflict || !strings.Contains(perr.Message, "every picture of option merge has expired") ||
+		questionRefusal(t, perr) != (protocol.QuestionRefusal{Reason: protocol.ErrorReasonPicturesExpired, Version: 2, State: protocol.QuestionOpen}) {
+		t.Fatalf("answer picking merge = %v %s, want pictures_expired", perr, perrData(perr))
 	}
 	assistant := e.srv.AssistantLocal(e.member.ID)
 	raw, _ := json.Marshal(protocol.QuestionAnswerParams{QuestionID: gone, OptionID: "merge", Version: 2})
 	_, perr = assistant.Call(t.Context(), protocol.MethodQuestionAnswer, raw)
-	refusedFor("Assistant's answer picking merge", perr, protocol.ErrorReasonPicturesOutOfDate)
+	refusedFor("Assistant's answer picking merge", perr, protocol.ErrorReasonPicturesExpired)
 	refusedFor("answer without a version", answer(protocol.QuestionAnswerParams{QuestionID: gone, OptionID: "merge"}), "")
 	refusedFor("answer to version 1", answer(protocol.QuestionAnswerParams{QuestionID: gone, OptionID: "merge", Version: 1}), protocol.ErrorReasonVersionChanged)
 	if perr = answer(protocol.QuestionAnswerParams{QuestionID: gone, Text: "Ship it", Version: 2}); perr != nil {
@@ -114,6 +114,7 @@ func TestAnOptionWithOutOfDatePicturesIsRefused(t *testing.T) {
 
 // A picture counts only while its packet is the asking session's own in
 // its workspace: one stored naming another session's packet is expired.
+// An option is refused only when every one of its pictures has expired.
 func TestPictureOfAnotherSessionsPacketIsExpired(t *testing.T) {
 	e, _ := newQuestionEnv(t)
 	other := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "other", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
@@ -125,15 +126,27 @@ func TestPictureOfAnotherSessionsPacketIsExpired(t *testing.T) {
 	if err := e.db.CreateEvidencePacket(t.Context(), packet); err != nil {
 		t.Fatal(err)
 	}
-	q := &store.Question{RunID: e.run.ID, Source: store.QuestionFromAsk, IdempotencyKey: "stored", Text: "Merge #12?", Default: "wait",
-		Options: []store.QuestionOption{{ID: "wait", Label: "Wait"}, {ID: "merge", Label: "Merge", Pictures: []store.QuestionPicture{
-			{PacketID: packet.ID, ArtifactID: "ar1", Viewport: protocol.PictureViewportDesktop, Caption: "Merged", Alt: "Merged"}}}}}
-	if _, err := e.db.CreateQuestion(t.Context(), q, 3); err != nil {
-		t.Fatal(err)
+	own := retainPictures(t, e, e.run)
+	ask := func(key string, pictures ...store.QuestionPicture) string {
+		t.Helper()
+		q := &store.Question{RunID: e.run.ID, Source: store.QuestionFromAsk, IdempotencyKey: key, Text: "Merge #12? (" + key + ")", Default: "wait",
+			Options: []store.QuestionOption{{ID: "wait", Label: "Wait"}, {ID: "merge", Label: "Merge", Pictures: pictures}}}
+		if _, err := e.db.CreateQuestion(t.Context(), q, 3); err != nil {
+			t.Fatal(err)
+		}
+		return q.ID
 	}
-	_, perr := answerVersioned(t, e.srv.Local(e.member.ID), protocol.QuestionAnswerParams{QuestionID: q.ID, OptionID: "merge", Version: 1})
-	if questionRefusal(t, perr).Reason != protocol.ErrorReasonPicturesOutOfDate {
-		t.Fatalf("answer picking another session's packet = %v, want pictures_out_of_date", perr)
+	foreign := store.QuestionPicture{PacketID: packet.ID, ArtifactID: "ar1", Viewport: protocol.PictureViewportDesktop, Caption: "Merged", Alt: "Merged"}
+	mixed := ask("mixed", foreign, store.QuestionPicture{PacketID: own, ArtifactID: "ar1", Viewport: protocol.PictureViewportPhone, Caption: "Merged", Alt: "Merged"})
+	only := ask("only", foreign)
+
+	owner := e.srv.Local(e.member.ID)
+	_, perr := answerVersioned(t, owner, protocol.QuestionAnswerParams{QuestionID: only, OptionID: "merge", Version: 1})
+	if questionRefusal(t, perr).Reason != protocol.ErrorReasonPicturesExpired {
+		t.Fatalf("answer picking another session's packet = %v, want pictures_expired", perr)
+	}
+	if _, perr = answerVersioned(t, owner, protocol.QuestionAnswerParams{QuestionID: mixed, OptionID: "merge", Version: 1}); perr != nil {
+		t.Fatalf("answer picking an option with one picture left = %v", perr)
 	}
 }
 
