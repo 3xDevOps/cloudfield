@@ -515,7 +515,8 @@ func (s *Service) withdrawAll(ctx context.Context, m *member) error {
 
 // claim takes the run of approved card c for action a, which records it.
 // Only one claim of a card succeeds, whichever path makes it, and none of a
-// card of an earlier conversation, which it withdraws.
+// card of an earlier conversation or of a member who has the assistant off,
+// which it withdraws.
 func (s *Service) claim(ctx context.Context, m *member, c Card, a protocol.AssistantAction) (bool, error) {
 	current, err := s.current(ctx, m, c.Generation)
 	if err != nil {
@@ -530,7 +531,22 @@ func (s *Service) claim(ctx context.Context, m *member, c Card, a protocol.Assis
 		return false, fmt.Errorf("claim card %s: %w", c.ID, err)
 	}
 	m.notify()
-	return ok, nil
+	if !ok {
+		return false, nil
+	}
+	// Read after the claim: a switch stored before it is seen here, and one
+	// stored after it finds the card started.
+	if err = s.refuseOff(ctx, m.id); err != nil {
+		_, moveErr := s.cfg.Store.MoveAssistantCard(ctx, m.id, c.ID, []string{protocol.AssistantCardRunning},
+			store.AssistantCardMove{State: protocol.AssistantCardWithdrawn})
+		m.notify()
+		s.cardsChanged(m.id)
+		if errors.Is(err, ErrOff) && moveErr == nil {
+			return false, nil
+		}
+		return false, fmt.Errorf("claim card %s: %w", c.ID, errors.Join(err, moveErr))
+	}
+	return true, nil
 }
 
 // fail records card id, in state from, as failed with why.

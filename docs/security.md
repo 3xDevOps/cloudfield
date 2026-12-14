@@ -1092,9 +1092,9 @@ your permissions, and it uses the account you signed it in to.
   approve a card. An unanswered card expires after 10 minutes, or 24 hours
   when a connector turn raised it. In a connector turn, auto-approval never
   passes a call the connector's scopes do not cover. Only your own Cloudfield
-  devices decide a card (`assistant.confirm`), and a connector its own
-  turns' cards (see [ChatGPT and Claude connectors](#chatgpt-and-claude-connectors)),
-  never the assistant's tool socket. A card approved
+  devices approve a card (`assistant.confirm`). A connector can decline its
+  own turns' cards (see [ChatGPT and Claude connectors](#chatgpt-and-claude-connectors));
+  the assistant's tool socket decides none. A card approved
   after its turn ended runs on the server as you, at most once, and only if it
   still reads as the card you approved.
 - A card's push holds only its id and what it does, never a token, and never
@@ -1605,14 +1605,11 @@ there is no terminal, file, settings or git-writing tool.
   dashboard turn's, so content the external host reads, which Cloudfield cannot
   see, can steer them; a method outside the connector's scopes, as they are
   when the call is made, never passes without a card, and a revoked
-  connector's waiting prompts do not run. A connector decides only cards its own turns raised, and
-  only by echoing the card's text, the summary and every parameter whole,
-  byte for byte. The external host's confirmation of that tool call is the
-  human gate, as for `aether_decide_approval`; the echo binds it to the exact
-  card. Deciding is its own tool, `aether_decide_assistant_card`, so the
-  host asks for each decision; a member who sets that tool to **Always
-  allow** lets the external model, and content it read, approve cards
-  without them. Approving needs the scope of the method's own tool. A card
+  connector's waiting prompts do not run. A connector approves no card: a card is approved only by
+  the member, in the Cloudfield app on a signed-in device. A connector
+  declines only cards its own turns raised, with
+  `aether_decide_assistant_card`, and only by echoing the card's text, the
+  summary and every parameter whole, byte for byte. A card
   over 2,000 characters, one showing a saved preference, or one whose summary
   holds a line break or a character not printed as itself is decided only
   in Cloudfield. The assistant's tool socket cannot call `assistant.ask` or

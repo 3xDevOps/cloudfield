@@ -329,6 +329,53 @@ func TestResetWithdrawsOpenCards(t *testing.T) {
 	}
 }
 
+// approveInStore approves card id as a decision does, without running it.
+func approveInStore(w *cardWorld, id string) {
+	w.t.Helper()
+	if ok, err := w.db.MoveAssistantCard(w.t.Context(), w.member, id, []string{protocol.AssistantCardPending},
+		store.AssistantCardMove{State: protocol.AssistantCardApproved}); err != nil || !ok {
+		w.t.Fatalf("approve = %v, %v", ok, err)
+	}
+}
+
+func TestTurningTheAssistantOffWithdrawsCardsThatHaveNotStarted(t *testing.T) {
+	w := newCardWorld(t)
+	approved := w.leaveCard()
+	approveInStore(w, approved.ID)
+	pending := w.leaveCard()
+	off := false
+	if _, err := w.svc.SetSettings(t.Context(), w.member, protocol.AssistantSettingsParams{UseAssistant: &off}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{approved.ID, pending.ID} {
+		if row, err := w.db.AssistantCard(t.Context(), w.member, id); err != nil || row.State != protocol.AssistantCardWithdrawn {
+			t.Fatalf("card %s after the assistant was turned off = %+v, %v, want withdrawn", id, row, err)
+		}
+	}
+	w.svc.runParked(w.m(), approved.ID, nil)
+	if n := w.caller.kills(); n != 0 {
+		t.Fatalf("run.kill ran %d times, want never", n)
+	}
+}
+
+// The switch is stored before the cards are withdrawn, so a card claimed in
+// between must not start either.
+func TestApprovedCardStartsNothingOnceTheAssistantIsOff(t *testing.T) {
+	w := newCardWorld(t)
+	c := w.leaveCard()
+	approveInStore(w, c.ID)
+	if err := w.db.PutAssistantSettings(t.Context(), w.member, store.AssistantSettings{Off: true}); err != nil {
+		t.Fatal(err)
+	}
+	w.svc.runParked(w.m(), c.ID, nil)
+	if row := w.settled(c.ID); row.State != protocol.AssistantCardWithdrawn {
+		t.Fatalf("card = %+v, want withdrawn", row)
+	}
+	if n := w.caller.kills(); n != 0 {
+		t.Fatalf("run.kill ran %d times, want never", n)
+	}
+}
+
 func TestCardOfAnEarlierConversationNeverRuns(t *testing.T) {
 	w := newCardWorld(t)
 	approved := w.leaveCard()

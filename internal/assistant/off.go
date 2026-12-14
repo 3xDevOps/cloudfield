@@ -34,8 +34,8 @@ func (s *Service) refuseOff(ctx context.Context, id domain.MemberID) error {
 }
 
 // SetSettings applies p. When p turns the assistant off it then stops the
-// member's adapter, ending a turn that runs, withdraws the cards that wait
-// for a decision, so no push announces them, and destroys the container
+// member's adapter, ending a turn that runs, withdraws the cards nothing has
+// started, so no push announces them and none runs, and destroys the container
 // the assistant ran in and the one kept ready for the next start; the
 // conversation stays. Turning it on starts nothing.
 func (s *Service) SetSettings(ctx context.Context, id domain.MemberID, p protocol.AssistantSettingsParams) (protocol.AssistantSettings, error) {
@@ -60,8 +60,8 @@ func (s *Service) SetSettings(ctx context.Context, id domain.MemberID, p protoco
 // turnOff destroys the member's containers first, without m.op: a cold
 // sign-in or start holds m.op through its install, and losing its
 // container ends it. Then, under m.op, a start that read the setting before
-// it changed has finished and is stopped, its cards are withdrawn and its
-// containers destroyed again; every later start refuses. A failed step does
+// it changed has finished and is stopped, the cards nothing has started are
+// withdrawn and its containers destroyed again; every later start refuses. A failed step does
 // not skip the others.
 func (s *Service) turnOff(ctx context.Context, id domain.MemberID) error {
 	first := s.cfg.Host.StopAssistantContainers(ctx, id)
@@ -73,7 +73,7 @@ func (s *Service) turnOff(ctx context.Context, id domain.MemberID) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), turnOffTimeout)
 	defer cancel()
 	errs := []error{first, s.forgetRemovedAdapter(ctx, id, s.stop(ctx, m))}
-	rows, err := s.cfg.Store.AssistantCards(ctx, id, protocol.AssistantCardPending)
+	rows, err := s.cfg.Store.AssistantCards(ctx, id, protocol.AssistantCardPending, protocol.AssistantCardApproved)
 	if err != nil {
 		errs = append(errs, fmt.Errorf("list the cards to withdraw: %w", err))
 	}
