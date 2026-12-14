@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -482,6 +483,40 @@ func TestOnlyTheListKeepsWhatAnAnswerRecords(t *testing.T) {
 	list()
 	if seen, ok := e.lastSeen(e.run.ID); ok {
 		t.Fatalf("a list kept %+v, older than an answer records", seen)
+	}
+}
+
+// A session keeps its keptReads latest-started reads: one more drops the
+// oldest, whatever order they end in, and an answer carrying the dropped
+// one records none.
+func TestKeptReadsDropTheOldestPastTheCap(t *testing.T) {
+	e, svc := newQuestionEnv(t)
+	e.seenAgo(e.run.ID, gitengine.CheckoutObservation{}, -1)
+	start := time.Now().Add(-30 * time.Second)
+	for _, i := range []int{1, 0, 2, 3, 4, 5, 6, 7, 8} {
+		e.srv.revisions.keep(e.run.ID, observedCheckout{
+			CheckoutObservation: gitengine.CheckoutObservation{Head: fmt.Sprintf("c%d", i), Clean: true},
+			at:                  start.Add(time.Duration(i) * time.Second),
+		})
+	}
+	e.srv.revisions.mu.Lock()
+	var heads []string
+	for _, seen := range e.srv.revisions.seen[e.run.ID] {
+		heads = append(heads, seen.Head)
+	}
+	e.srv.revisions.mu.Unlock()
+	if want := []string{"c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8"}; !slices.Equal(heads, want) {
+		t.Fatalf("kept %v, want %v", heads, want)
+	}
+	owner := e.srv.Local(e.member.ID)
+	for head, want := range map[string]string{"c0": "", "c1": "c1"} {
+		id := askPictures(t, e, svc, e.run, head, false)
+		if _, perr := answerVersioned(t, owner, protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge", Version: 2, ShownCheckout: &protocol.ShownCheckout{Revision: head}}); perr != nil {
+			t.Fatal(perr)
+		}
+		if got := historyItem(t, e, id); got.AnswerCheckout != want {
+			t.Errorf("answer carrying %s recorded %q, want %q", head, got.AnswerCheckout, want)
+		}
 	}
 }
 

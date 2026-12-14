@@ -1837,14 +1837,25 @@ the reads a Needs you list makes for a member who is the question's
 recipient (`current_revision` below), including a list their connector or
 the Assistant acting for them asks for; workspace access or the right to
 steer alone causes none. Each such read that ends without an error is
-kept, with when it started, up to the last 8 per session, even when it
-ends after its list has answered. A screenshot's reads are not kept for
+kept, with when it started, even when it ends after its list has
+answered; a session keeps its 8 latest-started reads, and a ninth drops
+the oldest. A screenshot's reads are not kept for
 answers. A read that fails, is refused, is still running or ends past
 its deadline keeps nothing. The kept reads are in memory, so after a
-restart a `shown_checkout` matches none, and the next list that has a
-question with pictures drops those older than 60 seconds. The recorded
-checkout says what the answerer's list showed, as the server read it,
-not that the pictures show that code. An option's pictures are out of date when the session's checkout
+restart a `shown_checkout` matches none and the answer is taken
+recording no checkout, and the next list that has a question with
+pictures drops those older than 60 seconds. The answer records what the
+answering client says its screen showed, if the server kept such a read:
+that client may pick any read kept in the last 60 seconds, or send none,
+but no other member's call shapes the record. The recorded checkout says
+what the answerer's list showed, as the server read it, not that the
+pictures show that code. The screen and the record can still differ in
+two cases: when the read the screen showed is more than 60 seconds old at
+the answer, because the read before Confirm failed or was slow, the
+screen may have shown a notice and nothing is recorded; and when the
+option's last `verified` picture expires between the list and the
+answer, the server marks by its own view of the pictures, so a notice
+the screen showed is not recorded as a mark. An option's pictures are out of date when the session's checkout
 is at another commit than one of its `verified` pictures whose packet has
 not expired, or has uncommitted changes while the option has such a
 picture; the answer is marked by this rule, and a client shows it from
