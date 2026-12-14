@@ -1700,8 +1700,9 @@ read them with `cloudfield-internal question q-… --version <n>`.``
 
 Exactly one of answer, deadline, dismissal, withdrawal or supersession changes
 an open question, and only that change writes mail. The server takes due
-defaults when it starts and every minute after, so a restart misses none
-and a default is taken up to a minute after its deadline. A
+defaults when it starts and every minute after, so a restart misses none;
+a default is normally taken at the first sweep after its deadline that
+succeeds, so a failed sweep or downtime delays it. A
 question whose session ended is never defaulted; the default is taken only
 while the session is live and the setting on, both checked when it is
 written. An answer to an ended session's question goes, as its reports do, to
@@ -1826,9 +1827,7 @@ recipient (`current_revision` below), including a list their connector or
 the Assistant acting for them asks for; workspace access or the right to
 steer alone causes none. Each such read that ends without an error is
 kept, with when it started, unless a read that started later was kept
-already, even when it ends after its list has answered; a read that found
-uncommitted changes is kept with its HEAD and those changes, though the
-list shows no revision for it. A screenshot's reads are not kept for
+already, even when it ends after its list has answered. A screenshot's reads are not kept for
 answers. A read that fails, is refused, is still running or ends past
 its deadline leaves the last one seen as it was. What the server saw is
 kept in memory, so a restart forgets it, and the next list that has a
@@ -1867,12 +1866,17 @@ expiry. In `attention.list`, a question with pictures carries
 answer given now would record, from the same kept read. Both are unset
 while the server has kept no read of the checkout from the last 60
 seconds, and on questions without pictures. Only the question's recipient
-lists it, so no other member learns of the changes. One read per session
-is shared for up to 5 seconds, and one list, across all its workspaces,
-waits at most 1 second for reads; a read that ends later is used by the
-next list. A list within 5 seconds of the previous read reuses it, so a
-commit made in that window is not seen, and an answer given then carries
-no warning and no mark for it. `question.history` and `coord.question` never set it.
+lists it, so no other member learns of the changes: the list checks again,
+after its reads end, that it is the recipient's, and leaves out each
+question with pictures whose session another member answers by then. One
+list, across all its workspaces, waits at most 1 second for reads. A read
+that ends after that is kept for answers at once, so an answer can record
+a checkout its list did not show. A session's read is reused for 5
+seconds from when it ended, whether it succeeded or failed: a commit made
+in that window is not seen, and an answer then carries no warning and no
+mark for it, though an earlier kept read that found the checkout at
+another commit or with uncommitted changes still warns and marks.
+`question.history` and `coord.question` never set it.
 A question is its recipient's: the member in control of the
 session while one is (`control_held` for anyone else), else the session's
 current owner (`CodeDenied` for anyone else), who must still have Steer; this

@@ -249,29 +249,66 @@ wait:
 }
 
 // listCurrentRevisions sets current_revision and current_dirty on each
-// question with pictures in a Needs you list, from one listedRevisions for
-// all of them.
-func (s *Server) listCurrentRevisions(ctx context.Context, lists ...[]protocol.AttentionItem) {
+// question with pictures in member's Needs you list, from one
+// listedRevisions for all of them, and drops those of sessions member no
+// longer answers once the reads end.
+func (s *Server) listCurrentRevisions(ctx context.Context, member domain.MemberID, items, defaulted []protocol.AttentionItem) ([]protocol.AttentionItem, []protocol.AttentionItem, error) {
 	var runs []domain.RunID
-	var pictured []*protocol.AttentionItem
-	for _, items := range lists {
-		for i := range items {
-			q := items[i].Question
-			if q == nil || !slices.ContainsFunc(q.Options, func(o protocol.CoordQuestionOption) bool { return len(o.Pictures) > 0 }) {
-				continue
-			}
-			pictured = append(pictured, &items[i])
-			if run := domain.RunID(items[i].RunID); !slices.Contains(runs, run) {
-				runs = append(runs, run)
-			}
+	for _, item := range slices.Concat(items, defaulted) {
+		if run := domain.RunID(item.RunID); pictured(item) && !slices.Contains(runs, run) {
+			runs = append(runs, run)
 		}
+	}
+	if len(runs) == 0 {
+		return items, defaulted, nil
 	}
 	revisions := s.listedRevisions(ctx, runs)
-	for _, item := range pictured {
-		if seen, ok := revisions[domain.RunID(item.RunID)]; ok {
-			item.Question.CurrentRevision, item.Question.CurrentDirty = seen.Head, !seen.Clean
-		}
+	answers, err := s.answeredBy(ctx, member, runs)
+	if err != nil {
+		return nil, nil, err
 	}
+	set := func(list []protocol.AttentionItem) []protocol.AttentionItem {
+		list = slices.DeleteFunc(list, func(item protocol.AttentionItem) bool {
+			return pictured(item) && !answers[domain.RunID(item.RunID)]
+		})
+		for i := range list {
+			if seen, ok := revisions[domain.RunID(list[i].RunID)]; ok && pictured(list[i]) {
+				list[i].Question.CurrentRevision, list[i].Question.CurrentDirty = seen.Head, !seen.Clean
+			}
+		}
+		return list
+	}
+	return set(items), set(defaulted), nil
+}
+
+func pictured(item protocol.AttentionItem) bool {
+	return item.Question != nil && slices.ContainsFunc(item.Question.Options, func(o protocol.CoordQuestionOption) bool { return len(o.Pictures) > 0 })
+}
+
+// answeredBy reports, for each of runs, whether member answers its
+// questions now.
+func (s *Server) answeredBy(ctx context.Context, member domain.MemberID, runs []domain.RunID) (map[domain.RunID]bool, error) {
+	actor, err := resolveActor(ctx, s.cfg.Store, member)
+	if err != nil {
+		return nil, err
+	}
+	current, err := s.cfg.Store.ListRunsByID(ctx, runs)
+	if err != nil {
+		return nil, err
+	}
+	workspaces := map[domain.WorkspaceID]*domain.Workspace{}
+	out := make(map[domain.RunID]bool, len(current))
+	for _, run := range current {
+		ws, ok := workspaces[run.WorkspaceID]
+		if !ok {
+			if ws, err = s.cfg.Store.GetWorkspace(ctx, run.WorkspaceID); err != nil {
+				return nil, err
+			}
+			workspaces[run.WorkspaceID] = ws
+		}
+		out[run.ID] = s.answersFor(actor, ws, run)
+	}
+	return out, nil
 }
 
 func (r *revisionRead) finished() bool {

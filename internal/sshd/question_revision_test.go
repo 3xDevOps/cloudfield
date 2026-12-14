@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -17,17 +18,21 @@ import (
 )
 
 // observingGit reads every checkout as seen, or fails with err, after
-// delay; reads counts the reads.
+// delay; reads counts the reads, and during runs at each read's start.
 type observingGit struct {
 	GitTransport
-	seen  gitengine.CheckoutObservation
-	err   error
-	delay time.Duration
-	reads *atomic.Int32
+	seen   gitengine.CheckoutObservation
+	err    error
+	delay  time.Duration
+	reads  *atomic.Int32
+	during func()
 }
 
 func (g observingGit) ObserveRun(ctx context.Context, _ domain.RunID) (gitengine.CheckoutObservation, error) {
 	g.reads.Add(1)
+	if g.during != nil {
+		g.during()
+	}
 	select {
 	case <-time.After(g.delay):
 	case <-ctx.Done():
@@ -520,5 +525,52 @@ func TestTheListAndTheRecordAgree(t *testing.T) {
 			row.mail == "" && strings.Contains(inbox.Messages[j].Body, "out of date") {
 			t.Errorf("%s: mail %+v, want %q", row.name, inbox.Messages, row.mail)
 		}
+	}
+}
+
+// A Needs you list shows a question with pictures, and the checkout it
+// read, only to the member who answers the session when the read ends.
+func TestTheListShowsTheCheckoutOnlyToWhoAnswersAfterTheRead(t *testing.T) {
+	for name, change := range map[string]func(e *testEnv, bob domain.MemberID){
+		"control taken": func(e *testEnv, bob domain.MemberID) {
+			if _, _, err := e.srv.cfg.Control.Acquire(string(e.run.ID), string(bob), "bob-tab", false); err != nil {
+				t.Error(err)
+			}
+		},
+		"handed over": func(e *testEnv, bob domain.MemberID) {
+			if err := e.db.TransferRun(context.Background(), e.run.ID, bob); err != nil {
+				t.Error(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newTestEnv(t, func(cfg *Config) { cfg.Control = control.New(control.Config{}) })
+			svc := questionService(t, e)
+			_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+			open := askPictures(t, e, svc, e.run, "open", false)
+			late := askPictures(t, e, svc, e.run, "late", false)
+			if _, _, err := e.db.CloseQuestion(t.Context(), store.QuestionClose{ID: late, To: protocol.QuestionDefaulted, Kind: "default", Answer: "wait", At: time.Now()}); err != nil {
+				t.Fatal(err)
+			}
+			e.observe(gitengine.CheckoutObservation{Head: "c1", Clean: true}, nil, 0)
+			if list := attentionResult(t, e, e.member.ID); !slices.ContainsFunc(list.Items, func(it protocol.AttentionItem) bool {
+				return it.Question != nil && it.Question.ID == open
+			}) || len(list.Defaulted) != 1 {
+				t.Fatalf("before the change the owner lists %+v, defaulted %+v; want both questions", list.Items, list.Defaulted)
+			}
+			reads := e.observe(gitengine.CheckoutObservation{Head: "c2"}, nil, 0)
+			o := e.srv.cfg.Git.(observingGit)
+			o.during = func() { change(e, bob.ID) }
+			e.srv.cfg.Git = o
+			list := attentionResult(t, e, e.member.ID)
+			if reads.Load() == 0 {
+				t.Fatal("the list read no checkout")
+			}
+			for _, it := range slices.Concat(list.Items, list.Defaulted) {
+				if it.Question != nil {
+					t.Errorf("the owner lists %+v after Bob came to answer the session during the read, want no question", it.Question)
+				}
+			}
+		})
 	}
 }
