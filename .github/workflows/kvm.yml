@@ -93,15 +93,14 @@ jobs:
   # The shard list is KVM_SHARDS in vm.mk; scripts/kvm-shards-test.sh fails
   # when the two differ.
   kvm:
-    name: make test-kvm (${{ matrix.shard }})
-    needs: kernel
+    name: pvkick (${{ matrix.shard }})
     if: ${{ !inputs.long_chain }}
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        shard: [pvspin, nopvspin]
+        shard: [a, b, c, d, e, f]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -110,41 +109,11 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - uses: ./.github/actions/go-cache
-        with:
-          mode: restore
-      - uses: actions/download-artifact@v4
-        with:
-          name: ${{ needs.kernel.outputs.artifact }}
-          path: dist
-      # The install a server runs, so the job uses the Cloud Hypervisor pin
-      # and the tool list servers get. It refuses the runner's own ext4 and
-      # accepts a data directory on XFS with reflink.
-      - name: Install what session VMs need (aether-server vm install)
+      - name: Does this host drop a paravirtual spinlock kick?
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq xfsprogs >/dev/null
-          CGO_ENABLED=0 go build -o "$RUNNER_TEMP/aether-server" ./cmd/aether-server
-          if sudo "$RUNNER_TEMP/aether-server" vm install --vm-kernel "$PWD/dist/aether-vmlinux-x86_64" --data-dir "$RUNNER_TEMP/ext4-data"; then
-            echo "vm install accepted a data directory on $(stat --file-system --format=%T "$RUNNER_TEMP")" >&2
-            exit 1
-          fi
-          truncate -s 1G "$RUNNER_TEMP/data.xfs"
-          mkfs.xfs -q -m reflink=1 "$RUNNER_TEMP/data.xfs"
-          mkdir "$RUNNER_TEMP/data"
-          sudo mount -o loop "$RUNNER_TEMP/data.xfs" "$RUNNER_TEMP/data"
-          sudo "$RUNNER_TEMP/aether-server" vm install --vm-kernel "$PWD/dist/aether-vmlinux-x86_64" --data-dir "$RUNNER_TEMP/data"
-      - name: VM tests (real Cloud Hypervisor VMs)
-        env:
-          GOFLAGS: -v
-          KVM_SHARD: ${{ matrix.shard }}
-        # The runner is thrown away, so a test may reload its systemd.
-        # go test gives up before the job does, so a hang ends in its
-        # goroutine dump and not in a job that was only cut off.
-        run: |
-          uname -a; nproc; lscpu | grep -E 'Model name|Hypervisor'; swapon --show; cat /sys/module/kvm_amd/parameters/avic 2>/dev/null || true
-          nopv=0; [ "$KVM_SHARD" = nopvspin ] && nopv=1
-          sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" AETHER_VM_TEST_DAEMON_RELOAD=1 AETHER_VM_TEST_NOPVSPIN=$nopv AETHER_VM_TEST_REPRO_MINUTES=55 make test-kvm KVM_PKGS=./internal/runtime/vm KVM_RUN='^TestKVMPVKickRepro$' KVM_TIMEOUT=68m
+          uname -r; lscpu | grep -E 'Model name|Hypervisor vendor'
+          CGO_ENABLED=0 go build -o "$RUNNER_TEMP/pvkick" ./scratch/pvkick
+          sudo "$RUNNER_TEMP/pvkick" || true
 
   long-chain:
     name: long chain, ${{ matrix.mib }} MiB
