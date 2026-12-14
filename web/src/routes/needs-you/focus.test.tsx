@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { AppShell } from '@/components/shell/app-shell'
 import { api, ApiError } from '@/lib/api'
 import type { AttentionItem, AttentionQuestion, QuestionPicture } from '@/lib/types'
-import { useAttention } from '@/routes/needs-you/attention'
+import { refreshAttention, useAttention } from '@/routes/needs-you/attention'
 import { useStore } from '@/store'
 import { hydrate } from '@/store/sync'
 import { fakeApi, workspace } from '@/test/fixtures'
@@ -141,7 +141,7 @@ describe('Focus in Needs you', () => {
   it('asks for a fresh choice when the decision changed, and says when it was answered elsewhere', async () => {
     const send = answer()
       .mockRejectedValueOnce(new ApiError(200, 'question q-chart is at version 3', -32003, { reason: 'version_changed' }))
-      .mockRejectedValueOnce(new ApiError(200, 'question q-chart is already answered', -32003))
+      .mockRejectedValueOnce(new ApiError(200, 'question q-chart is already answered', -32003, { reason: 'already_answered' }))
     const view = await openChart()
     fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
     expect(await view.findByText('This decision changed. Review it again.')).toBeDefined()
@@ -175,5 +175,180 @@ describe('Focus in Needs you', () => {
     expect(again.getByRole('textbox', { name: 'Answer to session run_a' })).toHaveProperty('value', 'Use B\'s layout with A\'s headline.')
     fireEvent.click(again.getByRole('button', { name: 'Send answer' }))
     await waitFor(() => expect(send).toHaveBeenCalledWith('q-chart', { text: 'Use B\'s layout with A\'s headline.' }, { version: 2, idempotency_key: expect.any(String) }))
+  })
+
+  it('shows any other refusal in the server\'s words, keeps the answers, and moves focus to it', async () => {
+    const send = answer().mockRejectedValueOnce(new ApiError(200, 'question q-chart: the session withdrew it', -32003))
+    const view = await openChart()
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    const alert = await view.findByRole('alert')
+    expect(within(alert).getByText('Could not send your answer')).toBeDefined()
+    expect(within(alert).getByText('question q-chart: the session withdrew it')).toBeDefined()
+    expect(document.activeElement).toBe(alert)
+    expect(view.queryByText('This decision was answered elsewhere.')).toBeNull()
+    expect(view.getByRole('button', { name: /Confirm B/ })).toBeDefined()
+    expect(send).toHaveBeenCalledTimes(1)
+  })
+
+  it('falls back from Compare when the chosen option has one size, and shows each frame\'s own picture facts', async () => {
+    const second = { ...picture('a', 'desktop'), artifact_id: 'art-a-desktop-2', caption: 'a second desktop', revision: '0c1d2e3f' }
+    const mixed: AttentionQuestion = {
+      ...chart,
+      options: [
+        { id: 'a', label: 'Daily bars', pictures: [picture('a', 'desktop'), second, { ...picture('a', 'phone'), revision: '99887766' }] },
+        { id: 'b', label: 'Hourly map', pictures: [picture('b', 'desktop'), picture('b', 'phone')] },
+        { id: 'c', label: 'Trend line', pictures: [picture('c', 'desktop')] },
+      ],
+    }
+    await showNeedsYou([ask('run_a', mixed)], 'q-chart')
+    const view = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
+    fireEvent.click(view.getByRole('radio', { name: 'A, Daily bars' }))
+    fireEvent.click(view.getByRole('radio', { name: 'Compare desktop and phone' }))
+    fireEvent.click(view.getByRole('button', { name: 'Next picture' }))
+    expect(view.getByText('a second desktop')).toBeDefined()
+    expect(view.getByText('0c1d2e3')).toBeDefined()
+    expect(view.getByText('a at phone size')).toBeDefined()
+    expect(view.getByText('9988776')).toBeDefined()
+
+    fireEvent.click(view.getByRole('radio', { name: 'C, Trend line' }))
+    expect(await view.findByRole('img', { name: 'c chart, desktop' })).toBeDefined()
+    expect(view.getByRole('radio', { name: 'Desktop' }).getAttribute('aria-checked')).toBe('true')
+    expect(view.getByRole('radio', { name: 'Compare desktop and phone' })).toHaveProperty('disabled', true)
+  })
+
+  it('sends without crypto.randomUUID, as on a phone over plain http', async () => {
+    vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) })
+    onTestFinished(() => {
+      vi.unstubAllGlobals()
+    })
+    const send = answer().mockResolvedValue({ state: 'answered', version: 2 })
+    const view = await openChart()
+    fireEvent.click(view.getByRole('radio', { name: 'C, Trend line' }))
+    fireEvent.click(view.getByRole('button', { name: /Confirm C/ }))
+    await waitFor(() => expect(send).toHaveBeenCalledWith('q-chart', { option_id: 'c' }, { version: 2, idempotency_key: expect.stringMatching(/^answer-/) }))
+  })
+
+  it('sends a different answer to a decision that took its default through Focus, as a late answer', async () => {
+    const send = answer().mockResolvedValue({ state: 'answered_late', version: 2 })
+    const late = { ...ask('run_a', { ...chart, state: 'defaulted', answers: true }), since: '2026-12-04T16:00:00Z' }
+    await showNeedsYou([])
+    vi.mocked(api.attentionList).mockResolvedValue({ items: [], defaulted: [late] })
+    await act(() => refreshAttention())
+    const card = within(await screen.findByRole('group', { name: `session run_a: ${chart.text}` }))
+    fireEvent.click(card.getByRole('button', { name: 'Send a different answer' }))
+    expect(useStore.getState().route).toEqual({ name: 'needs-you', params: { question: 'q-chart' } })
+    const view = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
+    expect(view.getByText('A (Daily bars)')).toBeDefined()
+    expect(view.queryByText(/^Default at/)).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    await waitFor(() => expect(send).toHaveBeenCalledWith('q-chart', { option_id: 'b' }, { version: 2, idempotency_key: expect.any(String) }))
+  })
+
+  it('offers a follow-up or Dismiss when the session ended with nothing to read the answer', async () => {
+    const send = answer()
+    const dismiss = vi.spyOn(api, 'questionDismiss').mockResolvedValue({ state: 'dismissed' })
+    onTestFinished(() => dismiss.mockRestore())
+    const launch = vi.fn()
+    await showNeedsYou([ask('run_a', { ...chart, ended: true })], 'q-chart')
+    useStore.setState({ openLaunchWithTask: launch })
+    const view = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
+    expect(view.getByText('The session ended: nothing reads an answer now. Launch a follow-up session with your answer, or dismiss the question.')).toBeDefined()
+    fireEvent.click(view.getByRole('button', { name: /Follow up: B/ }))
+    expect(launch).toHaveBeenCalledWith(expect.stringContaining('My answer: option b, "Hourly map"'), undefined, { question: 'q-chart', workspace: workspace.id })
+    fireEvent.click(view.getByRole('button', { name: 'Dismiss' }))
+    await waitFor(() => expect(dismiss).toHaveBeenCalledWith('q-chart'))
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('says an answer to an ended child session goes to its parent', async () => {
+    answer().mockResolvedValue({ state: 'answered', version: 2 })
+    await showNeedsYou([ask('run_a', { ...chart, ended: true, to_parent: true })], 'q-chart')
+    const view = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
+    expect(view.getByText('The session ended: your answer goes to its parent session.')).toBeDefined()
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    expect(await screen.findByText('Answer sent to the parent session')).toBeDefined()
+  })
+
+  it('keeps a refusal on the page after its decision leaves the list', async () => {
+    answer().mockRejectedValue(new ApiError(200, 'run_a is controlled by another member', -32003, { reason: 'control_held' }))
+    const view = await openChart()
+    vi.mocked(api.attentionList).mockResolvedValue({ items: all.filter((item) => item.question?.id !== 'q-chart') })
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    const refusal = (await screen.findByText('Your answer to session run_a')).closest('[role=alert]') as HTMLElement
+    expect(within(refusal).getByText('run_a is controlled by another member')).toBeDefined()
+  })
+
+  it('retries under the same key after the person looked at another decision', async () => {
+    const send = answer().mockRejectedValueOnce(new Error('connection reset')).mockResolvedValue({ state: 'answered' })
+    const view = await openChart()
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    expect(await view.findByText('connection reset')).toBeDefined()
+    fireEvent.click(view.getByRole('button', { name: 'Review blocker' }))
+    act(() => useStore.getState().navigate('needs-you', { question: 'q-chart' }))
+    const again = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
+    fireEvent.click(again.getByRole('button', { name: /Confirm B/ }))
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+    expect(send.mock.calls[1][2]!.idempotency_key).toBe(send.mock.calls[0][2]!.idempotency_key)
+  })
+
+  it('stays on the decision the person moved to when an earlier answer lands', async () => {
+    let land = (_: { state: string }) => {}
+    answer().mockReturnValue(new Promise((resolve) => (land = resolve)))
+    const view = await openChart()
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    fireEvent.click(view.getByRole('button', { name: 'Review blocker' }))
+    await act(async () => land({ state: 'answered' }))
+    expect(useStore.getState().route).toEqual({ name: 'needs-you', params: { question: 'q-week' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Back to decisions for session run_a' }))
+    expect(await screen.findByText('Answer sent to the session')).toBeDefined()
+  })
+
+  it('keeps words typed on a plain question while a decision is open', async () => {
+    await showNeedsYou(all)
+    const plainCard = within(await screen.findByRole('group', { name: 'session run_b: Merge #12 now?' }))
+    fireEvent.click(plainCard.getByRole('button', { name: 'Answer in words' }))
+    fireEvent.change(plainCard.getByRole('textbox', { name: 'Answer to session run_b' }), { target: { value: 'After the release.' } })
+    fireEvent.click(screen.getByRole('button', { name: `Review ${chart.text}` }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Back to decisions for session run_a' }))
+    expect(within(await screen.findByRole('group', { name: 'session run_b: Merge #12 now?' })).getByRole('textbox', { name: 'Answer to session run_b' })).toHaveProperty('value', 'After the release.')
+  })
+
+  it('counts Needs you as seen only once its list shows', async () => {
+    await showNeedsYou(all, 'q-chart')
+    vi.mocked(api.attentionList).mockResolvedValue({ items: all, read_at: '2026-12-04T15:00:00Z' })
+    await act(() => refreshAttention())
+    await screen.findByRole('region', { name: `Review ${chart.text}` })
+    const seen = () => Object.keys(localStorage).some((key) => key.startsWith('cloudfield.needs-you.looked.') && localStorage.getItem(key) === '2026-12-04T15:00:00Z')
+    expect(seen()).toBe(false)
+    act(() => useStore.getState().navigate('needs-you', {}))
+    await waitFor(() => expect(seen()).toBe(true))
+  })
+
+  it('moves among options with Home and End', async () => {
+    const view = await openChart()
+    const options = within(view.getByRole('radiogroup', { name: `Options for ${chart.text}` }))
+    fireEvent.keyDown(options.getByRole('radio', { name: 'B, Hourly map' }), { key: 'End' })
+    expect(options.getByRole('radio', { name: 'C, Trend line' }).getAttribute('aria-checked')).toBe('true')
+    fireEvent.keyDown(options.getByRole('radio', { name: 'C, Trend line' }), { key: 'Home' })
+    expect(options.getByRole('radio', { name: 'A, Daily bars' }).getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('shows a failed read of the list above an open decision', async () => {
+    await openChart()
+    act(() => useAttention.setState({ error: 'attention.list: no answer in 15s' }))
+    const alert = within(screen.getByRole('region', { name: `Review ${chart.text}` }).parentElement!).getByText('Could not read what needs you').closest('[role=alert]') as HTMLElement
+    expect(within(alert).getByRole('button', { name: 'Retry' })).toBeDefined()
+    expect(screen.getByRole('region', { name: `Review ${chart.text}` })).toBeDefined()
+  })
+
+  it('flags words written against pictures that were replaced while the person looked elsewhere', async () => {
+    await openChart()
+    fireEvent.click(screen.getByRole('button', { name: 'Answer in words' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Answer to session run_a' }), { target: { value: 'Use B.' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Back to decisions for session run_a' }))
+    act(() => useAttention.setState({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', { ...chart, version: 3 }) : item)) }))
+    fireEvent.click(await screen.findByRole('button', { name: `Review ${chart.text}` }))
+    const view = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
+    expect(view.getByText('New pictures are ready. Review them before confirming.')).toBeDefined()
   })
 })

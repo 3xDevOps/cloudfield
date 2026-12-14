@@ -20,6 +20,12 @@ useStore.subscribe((state, previous) => {
   if (state.identityKey !== previous.identityKey) useSentAnswers.setState({}, true)
 })
 
+const receipt = {
+  session: 'Answer sent to the session',
+  parent: 'Answer sent to the parent session',
+  late: 'Sent: the session reads it after its default',
+}
+
 function facts(item: AttentionItem): string {
   const q = item.question!
   const options = plural(q.options?.length ?? 0, 'option')
@@ -80,7 +86,7 @@ export function DecisionGroupCard({ group, onOpen }: { group: DecisionGroup; onO
             {sent && (
               <p role="status" className="flex items-center gap-1.5 border-b border-seam px-4 py-2.5 text-ui-sm text-state-done">
                 <CircleCheck aria-hidden className="size-4" />
-                Answer sent to the session
+                {receipt[sent.to]}
               </p>
             )}
             <div className="flex flex-col gap-3 p-3 @3xl:grid @3xl:grid-cols-2 @3xl:items-center">
@@ -89,7 +95,7 @@ export function DecisionGroupCard({ group, onOpen }: { group: DecisionGroup; onO
                   <Badge tone="needs-you"><CircleAlert aria-hidden />Blocks work</Badge>
                   <p className="text-title break-words text-text">{lead.question!.text}</p>
                   {lead.question!.in_person && <p className="flex items-center gap-1.5 text-ui-sm text-muted"><Lock aria-hidden className="size-4" />Only you can answer</p>}
-                  <Button onClick={() => onOpen(lead.question!.id)}>Review blocker<ArrowRight aria-hidden className="size-4" /></Button>
+                  <Button className="h-11 px-3" onClick={() => onOpen(lead.question!.id)}>Review blocker<ArrowRight aria-hidden className="size-4" /></Button>
                 </div>
               )}
               {others.length > 0 && (
@@ -105,7 +111,7 @@ export function DecisionGroupCard({ group, onOpen }: { group: DecisionGroup; onO
   )
 }
 
-/** One decision of a group opened in Focus; `onDone` returns to the group after an answer is sent. */
+/** One decision of a group opened in Focus; an answer sent or a dismissal returns to the group if the person is still on it. */
 export function OpenDecision({ group, questionID, onBack, onOpen }: {
   group: DecisionGroup
   questionID: string
@@ -115,6 +121,10 @@ export function OpenDecision({ group, questionID, onBack, onOpen }: {
   const index = group.items.findIndex((item) => item.question!.id === questionID)
   const item = group.items[index]
   const blockers = group.items.filter((other) => other !== item && blocks(other.question!))
+  const leave = () => {
+    const route = useStore.getState().route
+    if (route.name === 'needs-you' && route.params.question === questionID) onBack()
+  }
   return (
     <Decision
       key={item.question!.id}
@@ -126,8 +136,9 @@ export function OpenDecision({ group, questionID, onBack, onOpen }: {
       onReview={onOpen}
       onSent={(sent) => {
         useSentAnswers.setState({ [group.key]: sent })
-        onBack()
+        leave()
       }}
+      onClosed={leave}
     />
   )
 }

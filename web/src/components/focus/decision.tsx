@@ -12,30 +12,42 @@ import { api } from '@/lib/api'
 import { clockTime, message } from '@/lib/format'
 import { memberName } from '@/lib/member-name'
 import type { AttentionItem, AttentionQuestion, QuestionPicture } from '@/lib/types'
-import { cn, focusRingInset } from '@/lib/utils'
+import { cn, focusRingInset, randomID } from '@/lib/utils'
+import { followUpTask, refused, useAnswerRefusals } from '@/routes/needs-you/ask-card'
 import { refreshAttention } from '@/routes/needs-you/attention'
 import { sameIdentity, useStore } from '@/store'
 import { usePastDeadline } from '@/store/optimistic'
 
 type Size = Viewport | 'compare'
 
-/** Words a person started for a question, kept while they look elsewhere. */
-export const useWordDrafts = create<Record<string, string>>(() => ({}))
+/** Words a person started for a question, with the version they were looking at, kept while they look elsewhere. */
+export const useWordDrafts = create<Record<string, { text: string; version: number }>>(() => ({}))
+
+/** The key of each answer whose fate is unknown, by question, version and answer, so a retry after leaving reuses it. */
+const attempts = new Map<string, string>()
 
 useStore.subscribe((state, previous) => {
-  if (state.identityKey !== previous.identityKey) useWordDrafts.setState({}, true)
+  if (state.identityKey === previous.identityKey) return
+  useWordDrafts.setState({}, true)
+  attempts.clear()
 })
 
-const setDraft = (id: string, text: string | undefined) =>
+const setDraft = (id: string, draft: { text: string; version: number } | undefined) =>
   useWordDrafts.setState((all) => {
     const { [id]: _, ...rest } = all
-    return text === undefined ? rest : { ...rest, [id]: text }
+    return draft === undefined ? rest : { ...rest, [id]: draft }
   }, true)
 
-export type Sent = { kind: 'option'; choice: Choice } | { kind: 'words'; text: string }
+export type Sent = ({ kind: 'option'; choice: Choice } | { kind: 'words'; text: string }) & { to: 'session' | 'parent' | 'late' }
 
 const sizeIcon = { desktop: Monitor, phone: Smartphone, compare: Columns2 }
 const sizeLabel = { desktop: 'Desktop', phone: 'Phone', compare: 'Compare' }
+
+/** A refusal takes focus when it appears, as the control that was pressed may have gone. */
+const focusOnShow = (node: HTMLElement | null) => node?.focus()
+
+/** Focus's controls are 44 px tall at every width. */
+const tall = 'h-11 px-3'
 
 function OptionTile({ runID, choice, picked }: { runID: string; choice: Choice; picked: boolean }) {
   const thumb = choice.pictures.desktop[0] ?? choice.pictures.phone[0]
@@ -43,10 +55,18 @@ function OptionTile({ runID, choice, picked }: { runID: string; choice: Choice; 
     <RadioPillsItem
       value={choice.id}
       aria-label={`${choice.letter}, ${choice.label}`}
+      onKeyDown={(event) => {
+        if (event.key !== 'Home' && event.key !== 'End') return
+        event.preventDefault()
+        const items = [...(event.currentTarget.closest('[role=radiogroup]')?.querySelectorAll<HTMLButtonElement>('[role=radio]:not([disabled])') ?? [])]
+        const target = event.key === 'Home' ? items[0] : items[items.length - 1]
+        target?.focus()
+        target?.click()
+      }}
       className="h-auto min-h-11 w-full justify-start gap-3 rounded-panel bg-raised px-2 py-2 text-left whitespace-normal data-[state=checked]:border-accent data-[state=checked]:bg-accent-soft coarse:h-auto"
     >
       {thumb && (
-        <span className="hidden h-11 w-20 shrink-0 overflow-hidden rounded-control border border-seam bg-canvas @3xl:block">
+        <span className="hidden h-16 w-28 shrink-0 overflow-hidden rounded-control border border-seam bg-canvas @3xl:block">
           <Picture runID={runID} picture={thumb} thumbnail />
         </span>
       )}
@@ -80,15 +100,15 @@ function Frame({ runID, choice, viewport, label }: { runID: string; choice: Choi
         )}
       </div>
       {pictures.length > 1 && (
-        <div className="flex items-center gap-2 text-ui-sm text-muted">
-          <Button size="sm" variant="secondary" disabled={at === 0} onClick={() => setIndex(at - 1)}>Previous picture</Button>
+        <div className="flex flex-wrap items-center gap-2 text-ui-sm text-muted">
+          <Button size="sm" variant="secondary" className={tall} disabled={at === 0} onClick={() => setIndex(at - 1)}>Previous picture</Button>
           <span aria-live="polite">{`${at + 1} of ${pictures.length}`}</span>
-          <Button size="sm" variant="secondary" disabled={at === pictures.length - 1} onClick={() => setIndex(at + 1)}>Next picture</Button>
+          <Button size="sm" variant="secondary" className={tall} disabled={at === pictures.length - 1} onClick={() => setIndex(at + 1)}>Next picture</Button>
         </div>
       )}
-      {picture && !label && (
+      {picture && (
         <p className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-ui-sm">
-          <span><span className="text-text">{choice.letter} · {choice.label}</span> <span className="text-muted">{picture.caption}</span></span>
+          <span>{!label && <span className="text-text">{choice.letter} · {choice.label} </span>}<span className="text-muted">{picture.caption}</span></span>
           <Revision picture={picture} />
         </p>
       )}
@@ -103,10 +123,18 @@ function Revision({ picture }: { picture: QuestionPicture }) {
   return <span className="flex items-center gap-1 font-mono text-muted"><GitCommitHorizontal aria-hidden className="size-3.5" />{picture.revision.slice(0, 7)}</span>
 }
 
-function Words({ question: q, title, busy, onSend, onCancel }: { question: AttentionQuestion; title: string; busy: boolean; onSend: (text: string) => void; onCancel: () => void }) {
-  const draft = useWordDrafts((s) => s[q.id] ?? '')
+function Words({ question: q, title, busy, followUp, onSend, onCancel }: {
+  question: AttentionQuestion
+  title: string
+  busy: boolean
+  followUp: boolean
+  onSend: (text: string) => void
+  onCancel: () => void
+}) {
+  const draft = useWordDrafts((s) => s[q.id]?.text ?? '')
   const [empty, setEmpty] = useState(false)
   const send = () => {
+    if (busy) return
     if (!draft.trim()) setEmpty(true)
     else onSend(draft.trim())
   }
@@ -118,7 +146,10 @@ function Words({ question: q, title, busy, onSend, onCancel }: { question: Atten
         send()
       }}
     >
-      <label htmlFor={`words-${q.id}`} className="flex items-center gap-1.5 text-ui-sm text-text"><MessageSquare aria-hidden className="size-3.5" />Answer in words</label>
+      <label htmlFor={`words-${q.id}`} className="flex items-center gap-1.5 text-ui-sm text-text">
+        <MessageSquare aria-hidden className="size-3.5" />
+        {followUp ? 'Follow up in words' : 'Answer in words'}
+      </label>
       <Textarea
         id={`words-${q.id}`}
         autoFocus
@@ -128,7 +159,7 @@ function Words({ question: q, title, busy, onSend, onCancel }: { question: Atten
         value={draft}
         onChange={(event) => {
           setEmpty(false)
-          setDraft(q.id, event.target.value)
+          setDraft(q.id, { text: event.target.value, version: q.version ?? 1 })
         }}
         onKeyDown={(event) => {
           if (!event.nativeEvent.isComposing && (event.metaKey || event.ctrlKey) && event.key === 'Enter') {
@@ -139,20 +170,22 @@ function Words({ question: q, title, busy, onSend, onCancel }: { question: Atten
       />
       {empty && <p role="alert" className="text-ui-sm text-state-failed">Enter an answer before sending.</p>}
       <div className="flex justify-end gap-2">
-        <Button type="button" variant="secondary" disabled={busy} onClick={onCancel}>Cancel</Button>
-        <Button type="submit" disabled={busy}><ArrowUp aria-hidden className="size-4" />Send answer</Button>
+        <Button type="button" variant="secondary" className={tall} aria-disabled={busy || undefined} onClick={() => !busy && onCancel()}>Cancel</Button>
+        <Button type="submit" className={tall} aria-disabled={busy || undefined}>
+          {!followUp && <ArrowUp aria-hidden className="size-4" />}
+          {followUp ? 'Launch a follow-up' : 'Send answer'}
+        </Button>
       </div>
     </form>
   )
 }
 
-type Problem = { kind: 'changed' } | { kind: 'answered' } | { kind: 'failed'; text: string }
-
 /**
  * One decision in Focus: its options in the asker's order, their pictures at a chosen size, and Confirm. Choosing
- * an option or a size sends nothing; Confirm sends the option with the version on screen, under one key per try.
+ * an option or a size sends nothing; Confirm sends the option with the version on screen, under one key per answer.
+ * A session that ended with nothing to read the answer gets a follow-up session instead, as on its plain card.
  */
-export function Decision({ item, position, total, blockers, onBack, onReview, onSent }: {
+export function Decision({ item, position, total, blockers, onBack, onReview, onSent, onClosed }: {
   item: AttentionItem
   position: number
   total: number
@@ -161,24 +194,33 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
   onBack: () => void
   onReview: (questionID: string) => void
   onSent: (sent: Sent) => void
+  onClosed: () => void
 }) {
   const q = item.question!
+  const version = q.version ?? 1
   const all = choices(q)
   const [selected, setSelected] = useState<string | undefined>(q.pick)
-  const shown = useRef(q.version)
-  const [replaced, setReplaced] = useState(false)
-  if (shown.current !== q.version) {
-    shown.current = q.version
+  const shown = useRef(version)
+  const [replaced, setReplaced] = useState(() => {
+    const draft = useWordDrafts.getState()[q.id]
+    return draft !== undefined && draft.version !== version
+  })
+  if (shown.current !== version) {
+    shown.current = version
     setSelected(undefined)
     setReplaced(true)
   }
+  useEffect(() => {
+    const draft = useWordDrafts.getState()[q.id]
+    if (replaced && draft && draft.version !== version) setDraft(q.id, { ...draft, version })
+  }, [replaced, q.id, version])
   const choice = choiceOf(q, selected)
   const [size, setSize] = useState<Size>(() => (all.some((c) => c.pictures.desktop.length > 0) || !all.some((c) => c.pictures.phone.length > 0) ? 'desktop' : 'phone'))
   const [writing, setWriting] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [problem, setProblem] = useState<Problem>()
+  const [problem, setProblem] = useState<'changed' | 'answered'>()
+  const refusal = useAnswerRefusals((s) => s[q.id]?.text)
   const late = usePastDeadline(busy)
-  const keys = useRef(new Map<string, string>())
   const run = useStore((s) => s.runs[item.run_id])
   const viewer = useStore((s) => s.info?.member.id)
   const holder = run?.controller_member_id && run.controller_member_id !== viewer ? run.controller_member_id : undefined
@@ -187,58 +229,81 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
   const fallback = choiceOf(q, q.default)
   const hasPictures = all.some((c) => c.pictures.desktop.length + c.pictures.phone.length > 0)
   const canCompare = choice !== undefined && choice.pictures.desktop.length > 0 && choice.pictures.phone.length > 0
-
-  useEffect(() => {
-    if (size === 'compare' && !canCompare) setSize('desktop')
-  }, [size, canCompare])
+  const view: Size = size !== 'compare' || canCompare ? size : choice?.pictures.desktop.length || !choice?.pictures.phone.length ? 'desktop' : 'phone'
+  const defaulted = q.state === 'defaulted'
+  const followUp = q.ended === true && !q.to_parent && !defaulted
+  const answers = !holder && problem !== 'answered' && (!defaulted || q.answers === true)
 
   const send = async (answer: { option_id: string } | { text: string }, sent: Sent) => {
     if (busy) return
-    const version = q.version ?? 1
-    const attempt = `${version}:${'option_id' in answer ? `option:${answer.option_id}` : `text:${answer.text}`}`
-    const key = keys.current.get(attempt) ?? crypto.randomUUID()
-    keys.current.set(attempt, key)
+    if (followUp) {
+      useStore.getState().openLaunchWithTask(followUpTask(item, q, answer), undefined, { question: q.id, workspace: item.workspace_id })
+      return
+    }
+    const attempt = `${q.id}:${version}:${'option_id' in answer ? `option:${answer.option_id}` : `text:${answer.text}`}`
+    const key = attempts.get(attempt) ?? randomID('answer')
+    attempts.set(attempt, key)
     setBusy(true)
     setProblem(undefined)
     setReplaced(false)
+    refused(q.id)
     const same = sameIdentity()
     try {
-      await api.questionAnswer(q.id, answer, { version, idempotency_key: key })
+      const result = await api.questionAnswer(q.id, answer, { version, idempotency_key: key })
+      attempts.delete(attempt)
       if (!same()) return
       if (sent.kind === 'words') setDraft(q.id, undefined)
-      onSent(sent)
+      onSent({ ...sent, to: result.state === 'answered_late' ? 'late' : sent.to })
     } catch (err) {
       if (!same()) return
-      const refusal = refusalOf(err)
-      if (refusal === 'changed') setSelected(undefined)
-      setProblem(refusal === 'failed' ? { kind: 'failed', text: message(err) } : { kind: refusal })
+      const kind = refusalOf(err)
+      if (kind !== 'failed') attempts.delete(attempt)
+      if (kind === 'changed') setSelected(undefined)
+      setProblem(kind === 'failed' ? undefined : kind)
+      refused(q.id, { title: item.title, text: kind === 'answered' ? 'This decision was answered elsewhere.' : message(err) })
     } finally {
       if (same()) setBusy(false)
       void refreshAttention()
     }
   }
 
-  const confirm = () => {
-    if (choice) void send({ option_id: choice.id }, { kind: 'option', choice })
+  const dismiss = async () => {
+    if (busy) return
+    setBusy(true)
+    refused(q.id)
+    const same = sameIdentity()
+    try {
+      await api.questionDismiss(q.id)
+      if (same()) onClosed()
+    } catch (err) {
+      if (same()) refused(q.id, { title: item.title, text: message(err) })
+    } finally {
+      if (same()) setBusy(false)
+      void refreshAttention()
+    }
   }
-  const answers = !holder && problem?.kind !== 'answered'
-  const defaultLine = fallback && q.deadline && (
+
+  const to = q.ended && q.to_parent ? 'parent' : 'session'
+  const confirm = () => {
+    if (choice) void send({ option_id: choice.id }, { kind: 'option', choice, to })
+  }
+  const verb = followUp ? 'Follow up:' : 'Confirm'
+  const defaultLine = fallback && q.deadline && !defaulted && (
     <>
       <Clock aria-hidden className="size-4" />
       {`Default at ${clockTime(q.deadline)} · ${fallback.letter} (${fallback.label})`}
     </>
   )
-
   return (
     <section aria-label={`Review ${q.text}`} className="@container flex flex-col gap-3">
       <div className="flex items-center gap-2">
-        <Button variant="ghost" onClick={onBack} aria-label={`Back to decisions for ${item.title}`} className="-ml-2 min-w-0">
+        <Button variant="ghost" onClick={onBack} aria-label={`Back to decisions for ${item.title}`} className={cn('-ml-2 min-w-0', tall)}>
           <ArrowLeft aria-hidden className="size-4" />
           <span className="truncate">{item.title}</span>
         </Button>
         <span className="ml-auto shrink-0 text-ui-sm text-muted tabular-nums">{`${position} of ${total}`}</span>
         {blockers.length > 0 && (
-          <Button variant="secondary" onClick={() => onReview(blockers[0].question!.id)} className="shrink-0 text-state-needs-you" aria-label="Review blocker">
+          <Button variant="secondary" onClick={() => onReview(blockers[0].question!.id)} className={cn('shrink-0 text-state-needs-you', tall)} aria-label="Review blocker">
             <CircleAlert aria-hidden className="size-4" />
             {`${blockers.length} blocking`}
           </Button>
@@ -252,14 +317,28 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
         </p>
       )}
       {defaultLine && <p className="flex items-center gap-1.5 text-ui-sm text-muted @3xl:hidden">{defaultLine}</p>}
+      {defaulted && fallback && <p className="text-ui-sm text-muted">Went ahead with: <span className="text-text">{`${fallback.letter} (${fallback.label})`}</span></p>}
+      {q.ended && (
+        <p className="text-ui-sm text-muted">
+          {defaulted
+            ? 'The session ended, so it takes no other answer now.'
+            : q.to_parent
+              ? 'The session ended: your answer goes to its parent session.'
+              : 'The session ended: nothing reads an answer now. Launch a follow-up session with your answer, or dismiss the question.'}
+        </p>
+      )}
       {replaced && <Callout tone="needs-you" role="status">New pictures are ready. Review them before confirming.</Callout>}
-      {problem?.kind === 'changed' && <Callout tone="needs-you" role="alert">This decision changed. Review it again.</Callout>}
+      {problem === 'changed' && (
+        <Callout ref={focusOnShow} tabIndex={-1} tone="needs-you" role="alert" title="This decision changed. Review it again." className="outline-none">
+          {refusal}
+        </Callout>
+      )}
       {hasPictures && (
-        <RadioPills aria-label="Picture size" value={size} onValueChange={(value) => setSize(value as Size)} className="grid w-full grid-cols-3 @3xl:flex @3xl:w-max">
+        <RadioPills aria-label="Picture size" value={view} onValueChange={(value) => setSize(value as Size)} className="grid w-full grid-cols-3 @3xl:flex @3xl:w-max">
           {(['desktop', 'phone', 'compare'] as const).map((value) => {
             const Icon = sizeIcon[value]
             return (
-              <RadioPillsItem key={value} value={value} disabled={value === 'compare' && !canCompare} aria-label={value === 'compare' ? 'Compare desktop and phone' : sizeLabel[value]} className="justify-center">
+              <RadioPillsItem key={value} value={value} disabled={value === 'compare' && !canCompare} aria-label={value === 'compare' ? 'Compare desktop and phone' : sizeLabel[value]} className={cn('justify-center', tall)}>
                 <Icon aria-hidden className="size-4" />
                 {sizeLabel[value]}
               </RadioPillsItem>
@@ -279,19 +358,13 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
         </RadioGroup>
         {hasPictures && (
           choice ? (
-            size === 'compare' ? (
-              <div className="flex flex-col gap-2">
-                <div className="grid grid-cols-[minmax(0,3fr)_minmax(0,1fr)] items-start gap-3 rounded-panel border border-seam bg-chrome p-3">
-                  <Frame runID={item.run_id} choice={choice} viewport="desktop" label />
-                  <Frame runID={item.run_id} choice={choice} viewport="phone" label />
-                </div>
-                <p className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-ui-sm">
-                  <span><span className="text-text">{choice.letter} · {choice.label}</span> <span className="text-muted">{choice.pictures.desktop[0].caption}</span></span>
-                  <Revision picture={choice.pictures.desktop[0]} />
-                </p>
+            view === 'compare' ? (
+              <div key={choice.id} className="grid grid-cols-[minmax(0,3fr)_minmax(0,1fr)] items-start gap-3 rounded-panel border border-seam bg-chrome p-3">
+                <Frame runID={item.run_id} choice={choice} viewport="desktop" label />
+                <Frame runID={item.run_id} choice={choice} viewport="phone" label />
               </div>
             ) : (
-              <Frame key={`${choice.id}/${size}`} runID={item.run_id} choice={choice} viewport={size} />
+              <Frame key={`${choice.id}/${view}`} runID={item.run_id} choice={choice} viewport={view} />
             )
           ) : (
             <p className="grid h-[24rem] place-items-center rounded-panel border border-seam bg-canvas text-ui-sm text-muted">Choose an option or answer in words.</p>
@@ -301,29 +374,34 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
       <div className={cn('flex flex-col gap-3 border-t border-seam pt-3', !writing && '@3xl:flex-row @3xl:items-center')}>
         {defaultLine && !writing && <p className="hidden items-center gap-1.5 text-ui-sm text-muted @3xl:flex">{defaultLine}</p>}
         {holder && <p className="text-ui-sm text-muted">{`${holderName} controls this session, so the question is theirs to answer.`}</p>}
-        {problem?.kind === 'answered' && (
-          <p role="alert" className="text-ui-sm text-text">This decision was answered elsewhere.</p>
+        {problem === 'answered' && (
+          <p ref={focusOnShow} tabIndex={-1} role="alert" className="text-ui-sm text-text outline-none">This decision was answered elsewhere.</p>
         )}
-        {problem?.kind === 'failed' && (
-          <div role="alert" className="text-ui-sm">
+        {refusal && !problem && (
+          <div ref={focusOnShow} tabIndex={-1} role="alert" className="text-ui-sm outline-none">
             <p className="text-state-failed">Could not send your answer</p>
-            <p className="break-words text-muted">{problem.text}</p>
+            <p className="break-words text-muted">{refusal}</p>
           </div>
         )}
         {answers && (writing ? (
-          <div className="w-full"><Words question={q} title={item.title} busy={busy} onSend={(text) => void send({ text }, { kind: 'words', text })} onCancel={() => setWriting(false)} /></div>
+          <div className="w-full">
+            <Words question={q} title={item.title} busy={busy} followUp={followUp} onSend={(text) => void send({ text }, { kind: 'words', text, to })} onCancel={() => setWriting(false)} />
+          </div>
         ) : (
-          <div className="flex gap-2 @3xl:ml-auto">
-            <Button variant="secondary" className="flex-1" disabled={busy} onClick={() => setWriting(true)}>
+          <div className="flex flex-wrap gap-2 @3xl:ml-auto @3xl:flex-nowrap">
+            {q.ended && !defaulted && (
+              <Button variant="secondary" className={cn('flex-1', tall)} aria-disabled={busy || undefined} onClick={() => void dismiss()}>Dismiss</Button>
+            )}
+            <Button variant="secondary" className={cn('flex-1', tall)} aria-disabled={busy || undefined} onClick={() => !busy && setWriting(true)}>
               <MessageSquare aria-hidden className="size-4" />
-              Answer in words
+              {followUp ? 'Follow up in words' : 'Answer in words'}
             </Button>
-            <Button className={cn('flex-1', focusRingInset)} disabled={busy || !choice} onClick={confirm}>
+            <Button className={cn('flex-1', tall, focusRingInset)} disabled={!choice} aria-disabled={busy || undefined} onClick={confirm}>
               {busy ? (late ? 'Checking whether your answer was sent…' : 'Sending…') : choice ? (
                 <>
                   <Check aria-hidden className="size-4" />
-                  <span className="@3xl:hidden">{`Confirm ${choice.letter}`}</span>
-                  <span className="hidden @3xl:inline">{`Confirm ${choice.letter} · ${choice.label}`}</span>
+                  <span className="@3xl:hidden">{`${verb} ${choice.letter}`}</span>
+                  <span className="hidden @3xl:inline">{`${verb} ${choice.letter} · ${choice.label}`}</span>
                 </>
               ) : 'Choose an option or answer in words.'}
             </Button>

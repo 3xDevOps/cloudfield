@@ -32,7 +32,7 @@ useStore.subscribe((state, previous) => {
   if (state.identityKey !== previous.identityKey) useAnswerRefusals.setState({}, true)
 })
 
-const refused = (id: string, refusal?: { title: string; text: string }) =>
+export const refused = (id: string, refusal?: { title: string; text: string }) =>
   useAnswerRefusals.setState((all) => {
     const { [id]: _, ...rest } = all
     return refusal ? { ...rest, [id]: refusal } : rest
@@ -206,7 +206,13 @@ function Answer({ item, question: q, followUp, dismiss, onDone }: {
  * deadline, and its answers. `wentAhead` is one that took its default: while the server would admit a late answer
  * (`answers`), Send a different answer sends one. `focused` is the question a link opened Needs you at.
  */
-export function AskCard({ item, wentAhead = false, focused = false }: { item: AttentionItem; wentAhead?: boolean; focused?: boolean }) {
+export function AskCard({ item, wentAhead = false, focused = false, onAnswerAgain }: {
+  item: AttentionItem
+  wentAhead?: boolean
+  focused?: boolean
+  /** Replaces Send a different answer's inline answers, for a decision whose pictures need review first. */
+  onAnswerAgain?: () => void
+}) {
   const q = item.question!
   const navigate = useStore((s) => s.navigate)
   const run = useStore((s) => s.runs[item.run_id])
@@ -253,7 +259,7 @@ export function AskCard({ item, wentAhead = false, focused = false }: { item: At
             {answers && <Answer key={q.id} item={item} question={q} followUp={q.ended === true && !q.to_parent} dismiss={q.ended === true && !wentAhead} onDone={setDone} />}
             {refusal && <p role="alert" className="text-ui-sm break-words text-state-failed">{refusal}</p>}
             <RequestActions>
-              {wentAhead && !again && !done && !holder && q.answers && <RequestAction label="Send a different answer" onClick={() => setAgain(true)} />}
+              {wentAhead && !again && !done && !holder && q.answers && <RequestAction label="Send a different answer" onClick={() => (onAnswerAgain ? onAnswerAgain() : setAgain(true))} />}
               <RequestAction label="Open session" onClick={open} />
             </RequestActions>
           </RequestFooter>

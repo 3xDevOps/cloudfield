@@ -34,7 +34,7 @@ import { noLongerAnswers, ResumeButton, targetRoute, useRowResume } from '@/rout
 import { runRoute } from '@/routes/run/views'
 import { ProposalsReadError } from '@/routes/members/sign-ins'
 import { asking, finished, freshAttention, refreshAttention, useAccountNeeds, useAttention, useAttentionFeed, useAttentionSupported, useEdgeNeed, useLastLooked, useMarkLooked, wentAhead } from '@/routes/needs-you/attention'
-import { decisionGroupOf, decisionGroups } from '@/components/focus/decisions'
+import { decisionGroupOf, decisionGroups, isDecision } from '@/components/focus/decisions'
 import { DecisionGroupCard, OpenDecision } from '@/components/focus/group'
 import { AnswerRefusals, AskCard } from '@/routes/needs-you/ask-card'
 import { History } from '@/routes/needs-you/history'
@@ -584,7 +584,6 @@ function NeedsYou() {
   const looked = useLastLooked(member)
   const defaulted = useAttention((s) => s.defaulted)
   const went = wentAhead(defaulted, looked)
-  useMarkLooked(member, looked)
   const focus = useStore((s) => (s.route.name === 'needs-you' ? s.route.params.question : undefined))
   const { merges } = useAccountNeeds()
   const edge = useEdgeNeed()
@@ -601,26 +600,34 @@ function NeedsYou() {
   const identity = useStore((s) => s.identityKey)
   const navigate = useStore((s) => s.navigate)
   const decisions = decisionGroups(asks)
-  const opened = decisionGroupOf(decisions, focus)
-  const list = opened ? (
-    <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-[calc(1.5rem+var(--keyboard-inset,0px))] @3xl:px-5">
-      <OpenDecision group={opened} questionID={focus!} onBack={() => navigate('needs-you', {})} onOpen={(question) => navigate('needs-you', { question })} />
-    </div>
-  ) : (
-    <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-[calc(1.5rem+var(--keyboard-inset,0px))]">
+  // A decision that took its default is answered again in Focus, where its pictures are reviewed first.
+  const opened = decisionGroupOf(decisions, focus) ?? decisionGroupOf(decisionGroups(went.filter((item) => item.question?.answers === true)), focus)
+  // Read only while the list shows: a decision open in Focus hides what went ahead since the last look.
+  useMarkLooked(opened ? undefined : member, looked)
+  const readError = error && !bannerError && (
+    <Callout
+      tone="failed"
+      role="alert"
+      title="Could not read what needs you"
+      className="mb-3"
+      actions={<Button size="sm" variant="secondary" onClick={() => void refreshAttention()}>Retry</Button>}
+    >
+      {error}
+    </Callout>
+  )
+  // The list stays mounted under an open decision, so what was typed on its cards survives a look at one.
+  const list = (
+    <>
+      {opened && (
+        <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-[calc(1.5rem+var(--keyboard-inset,0px))] @3xl:px-5">
+          {readError}
+          <OpenDecision group={opened} questionID={focus!} onBack={() => navigate('needs-you', {})} onOpen={(question) => navigate('needs-you', { question })} />
+        </div>
+      )}
+    <div hidden={opened !== undefined} className="min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-[calc(1.5rem+var(--keyboard-inset,0px))]">
       <div className="mb-3 empty:hidden"><SysboxNudge /></div>
       {stale && items === null && <SavedNeeds />}
-      {error && !bannerError && (
-        <Callout
-          tone="failed"
-          role="alert"
-          title="Could not read what needs you"
-          className="mb-3"
-          actions={<Button size="sm" variant="secondary" onClick={() => void refreshAttention()}>Retry</Button>}
-        >
-          {error}
-        </Callout>
-      )}
+      {readError}
       {mergeError && <div className="mb-3"><ProposalsReadError /></div>}
       {superAdmin && edgeError && !stale && (
         <Callout
@@ -669,7 +676,17 @@ function NeedsYou() {
           <SectionLabel as="h2" id="needs-you-went-ahead" className="px-1 pb-1">
             Went ahead on their default · {went.length}
           </SectionLabel>
-          <ul className="flex flex-col gap-3">{went.map((item) => <AskCard key={item.question!.id} item={item} wentAhead focused={item.question!.id === focus} />)}</ul>
+          <ul className="flex flex-col gap-3">
+            {went.map((item) => (
+              <AskCard
+                key={item.question!.id}
+                item={item}
+                wentAhead
+                focused={item.question!.id === focus}
+                onAnswerAgain={isDecision(item.question) ? () => navigate('needs-you', { question: item.question!.id }) : undefined}
+              />
+            ))}
+          </ul>
         </section>
       )}
       {done.length > 0 && (
@@ -681,6 +698,7 @@ function NeedsYou() {
         </section>
       )}
     </div>
+    </>
   )
   return (
     <div className="flex h-full min-w-0 flex-col">

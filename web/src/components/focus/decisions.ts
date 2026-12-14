@@ -61,13 +61,18 @@ export function decisionGroups(items: AttentionItem[]): DecisionGroup[] {
 export const decisionGroupOf = (groups: DecisionGroup[], questionID: string | undefined) =>
   questionID === undefined ? undefined : groups.find((group) => group.items.some((item) => item.question!.id === questionID))
 
-/** What a refused answer means for the person: the question moved to a new version, someone else answered it, or another failure. */
+/**
+ * What a refused answer means for the person: the question moved to a new version, another answer won, or any other
+ * refusal, whose server words are shown. Only the conflict's data.reason tells them apart, never its message.
+ */
 export function refusalOf(err: unknown): 'changed' | 'answered' | 'failed' {
   if (!(err instanceof ApiError) || err.code !== codeConflict) return 'failed'
-  return err.data?.reason === reasonVersionChanged ? 'changed' : 'answered'
+  if (err.data?.reason === reasonVersionChanged) return 'changed'
+  return err.data?.reason === reasonAlreadyAnswered ? 'answered' : 'failed'
 }
 
 const codeConflict = -32003
 const reasonVersionChanged = 'version_changed'
+const reasonAlreadyAnswered = 'already_answered'
 
 export const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`
