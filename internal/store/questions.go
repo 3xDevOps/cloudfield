@@ -26,6 +26,31 @@ var ErrQuestionCap = errors.New("store: too many open questions")
 // session used for another question.
 var ErrQuestionKeyConflict = errors.New("store: question idempotency key was used for another question")
 
+// QuestionKeyCap is the most new idempotency keys a repeated ask may match
+// to one question, and QuestionVersionCap the most versions a question may
+// have. Neither kind of row is removed before its session's.
+const (
+	QuestionKeyCap     = 16
+	QuestionVersionCap = 16
+)
+
+// ErrQuestionKeysFull refuses an ask under a new idempotency key that
+// matches an open question already matched under QuestionKeyCap keys.
+var ErrQuestionKeysFull = errors.New("store: the question already matched as many idempotency keys as it may")
+
+// QuestionKeysFullError is ErrQuestionKeysFull for the question ID.
+type QuestionKeysFullError struct{ ID string }
+
+func (e *QuestionKeysFullError) Error() string {
+	return ErrQuestionKeysFull.Error() + ": question " + e.ID
+}
+
+func (e *QuestionKeysFullError) Unwrap() error { return ErrQuestionKeysFull }
+
+// ErrQuestionVersionsFull refuses a replacement of a question that has
+// QuestionVersionCap versions.
+var ErrQuestionVersionsFull = errors.New("store: the question has as many versions as it may")
+
 // ErrQuestionClosed is a state change that lost: the question is no
 // longer in the state it changes from.
 var ErrQuestionClosed = errors.New("store: question already closed")
@@ -285,6 +310,13 @@ func (d *DB) CreateQuestion(ctx context.Context, q *Question, maxOpen int) (bool
 				return nil
 			}
 			if askedAlike(open, q) && open.DeadlineMinutes == q.DeadlineMinutes {
+				var keys int
+				if txErr = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM question_keys WHERE question_id = ?`, open.ID).Scan(&keys); txErr != nil {
+					return txErr
+				}
+				if keys >= QuestionKeyCap {
+					return &QuestionKeysFullError{ID: open.ID}
+				}
 				if _, txErr = tx.ExecContext(ctx, `INSERT INTO question_keys (run_id, idempotency_key, question_id, version) VALUES (?, ?, ?, ?)`,
 					q.RunID, q.IdempotencyKey, open.ID, open.Version); txErr != nil {
 					return txErr

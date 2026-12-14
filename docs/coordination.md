@@ -1641,7 +1641,10 @@ under a key that asked a question, rather than replaced one, is refused with
 `CodeConflict`. Anything else is refused with
 `CodeInvalidParams`, and a
 question that is not the session's own open one with `CodeNotFound` or
-`CodeConflict`. A needs-input question cannot be replaced.
+`CodeConflict`. A needs-input question cannot be replaced. A question has
+at most 16 versions; a replacement past them is refused with
+`CodeConflict`: `the question replaces names has 16 versions, the most it
+may have; ask a new question instead`.
 
 The answer arrives as inbox mail of kind `reply` whose `correlation_id` is the
 question id, and wakes the session as other mail does:
@@ -1727,6 +1730,10 @@ asks, deadline included; a retry under that ask's, or a replacement's,
 when it asks what that key asked: text, kind of ask, options and their
 pictures, `pick`, `reason`, `default`, `deadline_minutes`, `urgency`,
 `in_person` and `group`. Anything else is refused with `CodeConflict`.
+Such an open question matches at most 16 new `idempotency_key`s; the next
+one is refused with `CodeConflict`: `question q-… already matched 16
+idempotency keys; retry with one of them, or replace it with replaces`. A
+retry under a key it matched still returns it, answered or not.
 
 `cloudfield-internal question q-… --version <n>` (`coord.question`) returns
 that version of a question the session asked, or whose answer mail reached it as the parent of

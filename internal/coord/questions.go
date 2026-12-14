@@ -251,6 +251,7 @@ func newQuestion(run domain.RunID, source, key, text string, c protocol.CoordQue
 const picturesNotYet = "pictures, groups and replaces are not available yet; ask without them"
 
 func questionError(method string, run domain.RunID, err error) *protocol.Error {
+	var full *store.QuestionKeysFullError
 	switch {
 	case errors.Is(err, store.ErrQuestionCap):
 		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
@@ -266,6 +267,12 @@ func questionError(method string, run domain.RunID, err error) *protocol.Error {
 		return invalidParams(method, "a needs-input question cannot be replaced; your next report replaces it")
 	case errors.Is(err, store.ErrQuestionsOff):
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": the workspace has the questions setting off"}
+	case errors.As(err, &full):
+		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
+			"%s: question %s already matched %d idempotency keys; retry with one of them, or replace it with replaces", method, full.ID, store.QuestionKeyCap)}
+	case errors.Is(err, store.ErrQuestionVersionsFull):
+		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
+			"%s: the question replaces names has %d versions, the most it may have; ask a new question instead", method, store.QuestionVersionCap)}
 	case errors.Is(err, store.ErrQuestionReplaceChanges):
 		return invalidParams(method, "replaces keeps the text, options, default, urgency, in_person and group of the question and changes only pictures, pick and reason; ask a new question to change more")
 	}
