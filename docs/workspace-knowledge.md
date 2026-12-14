@@ -25,6 +25,28 @@ repository, paths, your own sessions or a single session.
 - To see what a particular agent received, open that session's
   [Context section](#the-context-section).
 
+## When a command or dashboard request fails
+
+- **`knowledge is not switched on in this workspace` (-32002).**
+  Check with a workspace admin. On a nightly server that supports
+  Knowledge, an admin can use `workspace.settings` with the workspace's
+  `workspace_id` and `"knowledge": true`. Keep this setting off older
+  servers. Use team memory on v0.10.0.
+- **Missing or outdated version.** Run
+  `cloudfield knowledge show --workspace <workspace> <id>`. Review the
+  current text, scope and version. To approve a proposal within your
+  authority, use `cloudfield knowledge activate --workspace <workspace> --version <n> <id>`.
+  Replace `<n>` with the version you reviewed. For an edit, pass
+  `--version` before the ID (`expected_version` in `knowledge.write`).
+- **Permission denied.** Ask a workspace admin to review a shared
+  rule. If you can propose a change, choose **Propose rule**. Withdrawing
+  a rule keeps its [version history](privacy.md#team-memory).
+- **Method not found.** The dashboard gateway accepts only the Rules
+  methods `knowledge.list`, `knowledge.show`, `knowledge.write`,
+  `knowledge.propose`, `knowledge.activate`, `knowledge.supersede` and
+  `knowledge.invalidate`. For other operations, check
+  `cloudfield knowledge help` on the nightly client.
+
 ## The context pack
 
 A context pack is the set of instructions and notes Cloudfield prepares
@@ -36,7 +58,15 @@ can still read it. Keep credentials and personal information out of rules.
 ### How a session gets it
 
 Cloudfield prepares the pack when a session starts or reopens. The route
-depends on the agent. Some agents receive it with the first message.
+depends on the [agent](harnesses.md#agent-instructions-and-the-team-memory-brief).
+It may arrive as instructions, in a file or with the task. Enhanced
+sessions can receive it in the system prompt or first message. If the
+switch turns off or a purge removes the pack before delivery, check
+**Given** for a withdrawal. Previously delivered text can remain in
+the agent's conversation.
+
+`cloudfield knowledge context --session <session-id>` previews what
+the session would get now. To check what it received, use **Context**.
 If you change a rule during a session, check what reached the agent
 before relying on the change.
 
