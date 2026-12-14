@@ -110,6 +110,37 @@ func TestConnectorAnswersAQuestionByVersion(t *testing.T) {
 	}
 }
 
+// The Assistant names no version, so its row of such a question lists none
+// and points at the person, and its one aether_answer call goes to
+// question.answer, where its tool socket gives its own refusal.
+func TestAssistantLeavesAQuestionByVersionToThePerson(t *testing.T) {
+	ask := protocol.AttentionItem{Kind: protocol.AttentionKindAsk, RunID: "run-1", WorkspaceID: "ws-1", Reason: "Asks you",
+		Question: &protocol.AttentionQuestion{ID: "q-1", Version: 2, Text: "Which chart?", Source: "ask", State: protocol.QuestionOpen,
+			Options: []protocol.CoordQuestionOption{{ID: "a", Label: "Bars", Pictures: []protocol.QuestionPicture{
+				{PacketID: "pkt-1", ArtifactID: "art-1", Viewport: "desktop", Caption: "Bars", Alt: "Bars"}}}, {ID: "b", Label: "Line"}}}}
+	f := newFake(t)
+	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{ask}})
+	refusal := "question.answer: question q-1 has pictures, a group or a later version, so the Assistant cannot answer it"
+	f.errs[protocol.MethodQuestionAnswer] = &protocol.Error{Code: protocol.CodeDenied, Message: refusal}
+	as := assistantSession(t, f.call)
+
+	_, out := run(t, as, "aether_needs_attention", map[string]any{})
+	row := out["items"].([]any)[0].(map[string]any)
+	if _, ok := row["version"]; ok {
+		t.Fatalf("assistant's ask row = %v, want no version", row)
+	}
+	if _, ok := row["pictures"]; ok || row["answer_with"] != "a person in Needs you in the Cloudfield dashboard or cloudfield answer; the Assistant may not answer it" {
+		t.Fatalf("assistant's ask row = %v, want no pictures and the person to answer", row)
+	}
+	f.calls = nil
+	if text, _, failed := try(t, as, "aether_answer", map[string]any{"run_id": "run-1", "answer_id": "q-1", "option_id": "a"}); !failed || !strings.Contains(text, refusal) {
+		t.Fatalf("assistant's answer = %q, want the Assistant's own refusal", text)
+	}
+	if got := f.acted(); got.method != protocol.MethodQuestionAnswer || got.params != `{"question_id":"q-1","option_id":"a","idempotency_key":"connector-answer-q-1-v0"}` {
+		t.Fatalf("assistant's aether_answer called %s %s, want question.answer with no version", got.method, got.params)
+	}
+}
+
 // A session with a permission request and a newer question keeps the
 // permission as what it needs, in aether_get_session and
 // aether_list_sessions alike; its questions come apart, by question id.

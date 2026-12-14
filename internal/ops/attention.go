@@ -132,7 +132,7 @@ func attentionLabel(it protocol.AttentionItem) string {
 	return cmp.Or(attentionLabels[it.Kind], it.Kind)
 }
 
-func attentionRowOf(it protocol.AttentionItem, l links) attentionRow {
+func attentionRowOf(it protocol.AttentionItem, l links, s Surface) attentionRow {
 	text := &attentionText{Title: clip(it.Title, maxReport), Reason: clip(it.Reason, maxText)}
 	row := attentionRow{Kind: it.Kind, Reason: attentionLabel(it), RunID: it.RunID, WorkspaceID: it.WorkspaceID,
 		Harness: it.Harness, Since: it.Since, Stalled: it.Stalled, URL: l.run(it.RunID), Untrusted: text}
@@ -158,11 +158,15 @@ func attentionRowOf(it protocol.AttentionItem, l links) attentionRow {
 			text.Options = append(text.Options, protocol.AttentionOption{ID: o.ID, Label: o.Label})
 		}
 		text.Pick, text.PickReason, text.Default, text.Deadline = q.Pick, q.Reason, q.Default, q.Deadline
-		if pinned(q) {
-			row.Version, row.Pictures = q.Version, pictures(q)
-		}
 	}
 	row.AnswerWith = answerWith(it)
+	switch q := it.Question; {
+	case q == nil || !pinned(q):
+	case s != Assistant:
+		row.Version, row.Pictures = q.Version, pictures(q)
+	case strings.HasPrefix(row.AnswerWith, "aether_answer"):
+		row.AnswerWith = "a person in Needs you in the Cloudfield dashboard or cloudfield answer; the Assistant may not answer it"
+	}
 	return row
 }
 
@@ -259,7 +263,7 @@ func needsAttention(ctx context.Context, c calls, in workspaceFilterInput) (stri
 	})
 	rows := make([]attentionRow, 0, min(len(items), maxAttention))
 	for _, it := range items[:min(len(items), maxAttention)] {
-		row := attentionRowOf(it, l)
+		row := attentionRowOf(it, l, c.surface)
 		row.Cut = cutOf(ctx, c.read, it, row)
 		rows = append(rows, row)
 	}

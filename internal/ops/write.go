@@ -117,7 +117,7 @@ var writeOps = []Op{
 		protocol.MethodRunGet, protocol.MethodRunLaunch, protocol.MethodTemplateLaunch),
 	opOf("aether_message_session", "Message session", ScopeWrite, false, nextRuns,
 		"Use this when the user wants to tell a session's agent something, which cannot be taken back; it waits up to 45s if another member controls the session."+
-			idempotencyRule+"aether_get_session with it later reads the state of a delivery still running (state accepted). Without one, a repeat within 60s of a message not refused is sent once.", messageRun).hints(true, true).
+			idempotencyRule+"aether_get_session with it later reads the message's state, such as accepted while delivery runs. Without one, a repeat within 60s of a message not refused is sent once.", messageRun).hints(true, true).
 		offer(TierConfirmed).calling(protocol.MethodServerInfo, protocol.MethodRunInject),
 	opOf("aether_answer", "Answer question", ScopeWrite, true, nextAttention,
 		"Use this when an aether_needs_attention item's answer_with is aether_answer: option_id (and values) for an agent's question, else answer.", answer).hints(true, true).
@@ -734,7 +734,7 @@ func pendingItem(ctx context.Context, read Call, runID, id string) (protocol.Att
 		return protocol.AttentionItem{}, err
 	}
 	for _, it := range items {
-		if it.RunID == runID && attentionRowOf(it, "").AnswerID == id {
+		if it.RunID == runID && attentionRowOf(it, "", Connector).AnswerID == id {
 			return it, nil
 		}
 	}
@@ -798,7 +798,7 @@ func answer(ctx context.Context, c calls, in answerInput) (string, any, error) {
 		if (in.OptionID == "") == (in.Answer == "") || in.Values != nil {
 			return "", nil, invalid("a session's question takes option_id, one of the item's options, or answer, in words")
 		}
-		if in.Version == 0 && pinned(it.Question) {
+		if in.Version == 0 && pinned(it.Question) && c.surface != Assistant {
 			return "", nil, invalid("question %s has pictures, a group or a later version, so aether_answer takes version, the one its aether_needs_attention item lists", in.AnswerID)
 		}
 		var res protocol.QuestionAnswerResult

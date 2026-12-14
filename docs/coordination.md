@@ -1991,7 +1991,9 @@ session is live, however long ago. Connectors answer with `aether_answer`:
 under `needs_you` and lists its questions apart under `questions`, each with
 the `answer_with` that answers it. The Assistant's
 `aether_answer` refuses a session's question before calling the server.
-The Assistant's tool socket refuses, before any card or grant decision, a
+The Assistant's list shows no `version` or `pictures`, and the
+`answer_with` of a question with pictures, a group or a version past 1
+names a person. The Assistant's tool socket refuses, before any card or grant decision, a
 `question.answer` that names a `version`, even 0, or answers a question
 with pictures, a group or a version past 1: `question <id> has pictures, a
 group or a later version, so the Assistant cannot answer it; answer it
