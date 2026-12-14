@@ -48,6 +48,9 @@ const (
 	// CoordMaxBodyBytes is the largest message body coord.send, coord.ask,
 	// and coord.reply accepts.
 	CoordMaxBodyBytes = 4 << 10
+	// CoordMaxRequestBytes bounds one coordination request line, its
+	// newline included.
+	CoordMaxRequestBytes = 64 << 10
 	// CoordMaxUnread is the deepest a run's inbox may get before further
 	// sends to it are refused outright.
 	CoordMaxUnread = 100

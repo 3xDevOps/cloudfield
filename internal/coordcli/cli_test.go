@@ -254,12 +254,14 @@ func TestCLIHelpOffersQuestionsOnlyWithTheirCapability(t *testing.T) {
 		t.Fatalf("help without status:\n%s\n%s", baseAsk, baseReport)
 	}
 	for _, tc := range []struct {
-		capabilities []string
-		owner, file  bool
+		capabilities          []string
+		owner, file, pictures bool
 	}{
-		{nil, false, false},
-		{[]string{protocol.CapabilityReportQuestions}, false, true},
-		{[]string{protocol.CapabilityReportQuestions, protocol.CapabilityAskOwner}, true, true},
+		{nil, false, false, false},
+		{[]string{protocol.CapabilityAskPictures}, false, false, false},
+		{[]string{protocol.CapabilityReportQuestions}, false, true, false},
+		{[]string{protocol.CapabilityReportQuestions, protocol.CapabilityAskOwner}, true, true, false},
+		{[]string{protocol.CapabilityReportQuestions, protocol.CapabilityAskOwner, protocol.CapabilityAskPictures}, true, true, true},
 	} {
 		status, err := json.Marshal(protocol.CoordStatusResult{WireVersion: protocol.CoordWireVersion, RunID: "run-1", Capabilities: tc.capabilities})
 		if err != nil {
@@ -269,7 +271,8 @@ func TestCLIHelpOffersQuestionsOnlyWithTheirCapability(t *testing.T) {
 		ask, report := help(s.path, "ask"), help(s.path, "report")
 		if !strings.HasPrefix(ask, baseAsk) || !strings.HasPrefix(report, baseReport) ||
 			strings.Contains(ask, "ask --owner") != tc.owner || strings.Contains(report, "--questions-file") != tc.file ||
-			strings.Contains(report, "ask --withdraw <question-id>") != tc.file {
+			strings.Contains(report, "ask --withdraw <question-id>") != tc.file ||
+			strings.Contains(ask, "--question-file <path>") != tc.pictures || strings.Contains(report, `"pictures"`) != tc.pictures {
 			t.Fatalf("capabilities %v: ask help %q, report help %q", tc.capabilities, ask, report)
 		}
 	}

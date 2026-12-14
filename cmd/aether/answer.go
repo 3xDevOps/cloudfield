@@ -2,6 +2,8 @@ package main
 
 import (
 	"cmp"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,14 +23,16 @@ func init() {
 		name:  "answer",
 		short: "answer a session's question or permission request (cloudfield sessions <session-id> lists them)",
 		usage: "cloudfield answer <session-id> <request-id> <option-id> [--values <json>] [--always]  (--always requires a running Enhanced session)\n" +
-			"cloudfield answer <session-id> <question-id> <answer|->",
+			"cloudfield answer <session-id> <question-id> --option <option-id> | <answer> | -",
 		example: "cloudfield answer run-d6ay38tj8j req-7 allow-1\n" +
+			"cloudfield answer run-d6ay38tj8j q-1 --option wait\n" +
 			"cloudfield answer run-d6ay38tj8j q-1 \"use the staging database\"",
 		run: runAnswer,
 	})
 }
 
 const answerUsage = "usage: cloudfield answer <session-id> <request-id> <option-id> [--values '<json object>'] [--always]  (--always requires a running Enhanced session)\n" +
+	"   or: cloudfield answer <session-id> <question-id> --option <option-id> | \"<answer>\" | -   (a session's question: --option chooses an option; anything else is your answer in words)\n" +
 	"   or: cloudfield answer <session-id> <question-id> \"<answer>\"|-   (a teammate's question)"
 
 func runAnswer(args []string) error {
@@ -38,11 +42,27 @@ func runAnswer(args []string) error {
 	fs := newFlagSet("answer")
 	values := fs.String("values", "", "form values for an agent's question that has a form, as a JSON object")
 	always := fs.Bool("always", false, "with allow once in a running Enhanced session, also approve later eligible tool requests in this session and its subsessions until cloudfield session set <session-id> --permission-prompts ask")
-	if err := fs.Parse(args[3:]); err != nil {
+	option := fs.String("option", "", "the id of the option to choose for a session's question")
+	reply, rest := args[2], args[3:]
+	if reply != "-" && strings.HasPrefix(reply, "-") {
+		reply, rest = "", args[2:]
+	}
+	if err := fs.Parse(rest); err != nil {
 		return err
 	}
 	if fs.NArg() > 0 {
 		return fmt.Errorf("%s\n   (quote a text answer as one argument)", named(answerUsage))
+	}
+	switch {
+	case *option != "" && (reply != "" || *values != "" || *always):
+		return errors.New("--option chooses an option of a session's question and takes no answer in words, --values or --always")
+	case *option == "" && reply == "":
+		return errors.New(named(answerUsage))
+	}
+	if *option != "" {
+		return withControl(func(c *protocol.Client) error {
+			return chooseOption(c, os.Stdout, args[0], args[1], *option)
+		})
 	}
 	var form map[string]any
 	if *values != "" {
@@ -51,7 +71,7 @@ func runAnswer(args []string) error {
 		}
 	}
 	return withControl(func(c *protocol.Client) error {
-		return answer(c, os.Stdout, os.Stdin, args[0], args[1], args[2], form, *always)
+		return answer(c, os.Stdout, os.Stdin, args[0], args[1], reply, form, *always)
 	})
 }
 
@@ -120,6 +140,9 @@ func needLines(it protocol.AttentionItem, r protocol.Run) []string {
 	head := run + " " + it.Kind
 	if id != "" {
 		head += " " + id
+	}
+	if it.Question != nil && it.Question.Version > 1 {
+		head += fmt.Sprintf(" version %d", it.Question.Version)
 	}
 	lines := []string{head + ": " + printable(text)}
 	add := func(format string, a ...any) { lines = append(lines, "  "+fmt.Sprintf(format, a...)) }
@@ -227,10 +250,26 @@ func askLines(it protocol.AttentionItem, add func(string, ...any)) {
 		add("the session ended; an answer goes to its parent session")
 	}
 	// The server takes only letters, digits, - and _ in an option's id.
+	pictures := 0
 	for _, o := range q.Options {
-		add(named("cloudfield answer %s %s %s    # %s"), run, quoted, o.ID, printable(o.Label))
+		add(named("cloudfield answer %s %s --option %s    # %s"), run, quoted, o.ID, printable(o.Label))
+		for i, p := range o.Pictures {
+			expired := ""
+			if p.Expired {
+				expired = " (expired)"
+			}
+			add("  picture %d, %s: %s%s", i+1, printable(p.Viewport), printable(p.Caption), expired)
+		}
+		pictures += len(o.Pictures)
 	}
 	add(named("cloudfield answer %s %s \"<answer>\""), run, quoted)
+	switch pictures {
+	case 0:
+	case 1:
+		add(named("this question has 1 picture, which a terminal cannot show; view it in Needs you in the Cloudfield dashboard (cloudfield gui)"))
+	default:
+		add(named("this question has %d pictures, which a terminal cannot show; view them in Needs you in the Cloudfield dashboard (cloudfield gui)"), pictures)
+	}
 }
 
 func printNeeds(w io.Writer, r protocol.Run, items []protocol.AttentionItem) error {
@@ -245,31 +284,99 @@ func printNeeds(w io.Writer, r protocol.Run, items []protocol.AttentionItem) err
 	return nil
 }
 
-// answerAsk answers a session's question to its owner: reply is one of its
-// options' ids, else the answer in words, or - to read them from stdin.
-func answerAsk(c *protocol.Client, w io.Writer, stdin io.Reader, it protocol.AttentionItem, reply string) error {
+// answerAsk answers a session's question to its owner with option, or with
+// reply in words, - reading them from stdin. A reply that is an option's
+// id chooses it only where wordsChooseOption says so, and is refused
+// elsewhere.
+func answerAsk(c *protocol.Client, w io.Writer, stdin io.Reader, it protocol.AttentionItem, option, reply string) error {
 	q := it.Question
-	params := protocol.QuestionAnswerParams{QuestionID: q.ID}
-	shown := ""
-	for _, o := range q.Options {
-		if o.ID == reply {
-			params.OptionID, shown = o.ID, fmt.Sprintf("%s (%s)", o.ID, printable(o.Label))
+	params := protocol.QuestionAnswerParams{QuestionID: q.ID, Version: q.Version, IdempotencyKey: answerKey()}
+	quoted := shellquote.Quote(q.ID)
+	label := func(id string) (string, bool) {
+		for _, o := range q.Options {
+			if o.ID == id {
+				return printable(o.Label), true
+			}
 		}
+		return "", false
 	}
-	if params.OptionID == "" {
+	shown := "in words"
+	if option != "" {
+		l, ok := label(option)
+		if !ok {
+			ids := make([]string, 0, len(q.Options))
+			for _, o := range q.Options {
+				ids = append(ids, o.ID)
+			}
+			return fmt.Errorf(named("question %s on session %s has no option %s: choose one of %s, or answer in words: cloudfield answer %s %s \"<answer>\""),
+				q.ID, it.RunID, printable(option), strings.Join(ids, ", "), it.RunID, quoted)
+		}
+		params.OptionID, shown = option, fmt.Sprintf("%s (%s)", option, l)
+	} else if l, ok := label(reply); ok && wordsChooseOption(q) {
+		params.OptionID, shown = reply, fmt.Sprintf("%s (%s)", reply, l)
+	} else {
+		if ok {
+			return fmt.Errorf(named("%s is the id of option %s (%s); to choose it: cloudfield answer %s %s --option %s. To send \"%s\" as words: echo %s | cloudfield answer %s %s -"),
+				reply, reply, l, it.RunID, quoted, reply, reply, reply, it.RunID, quoted)
+		}
 		text, err := stdinText(reply, "answer", stdin)
 		if err != nil {
 			return err
 		}
-		params.Text, shown = text, "in words"
+		params.Text = text
 	}
 	var res protocol.QuestionAnswerResult
 	if err := c.Call(protocol.MethodQuestionAnswer, params, &res); err != nil {
-		return controlHeld(it.RunID, err)
+		return questionRefused(it.RunID, controlHeld(it.RunID, err))
 	}
 	_, err := fmt.Fprintf(w, "session %s question %s: %s %s\n", it.RunID, q.ID, strings.ReplaceAll(res.State, "_", " "), shown)
 	return err
 }
+
+// wordsChooseOption reports whether a reply equal to an option's id
+// chooses that option, as it did before questions had versions: only for
+// a question at version 1 with no pictures and no group.
+func wordsChooseOption(q *protocol.AttentionQuestion) bool {
+	if q.Version > 1 || q.Group != nil {
+		return false
+	}
+	for _, o := range q.Options {
+		if len(o.Pictures) > 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// answerKey is a new idempotency key for one answer.
+func answerKey() string {
+	var b [12]byte
+	_, _ = rand.Read(b[:])
+	return "cli-answer-" + hex.EncodeToString(b[:])
+}
+
+// questionRefused adds where to look next to the server's version_changed
+// and pictures_expired refusals; any other error passes through.
+func questionRefused(runID string, err error) error {
+	var perr *protocol.Error
+	if !errors.As(err, &perr) || perr.Code != protocol.CodeConflict {
+		return err
+	}
+	var data protocol.QuestionRefusal
+	if json.Unmarshal(perr.Data, &data) != nil {
+		return err
+	}
+	switch data.Reason {
+	case protocol.ErrorReasonVersionChanged:
+		return fmt.Errorf(named("%s; cloudfield sessions %s shows it as it is now"), perr.Message, runID)
+	case protocol.ErrorReasonPicturesExpired:
+		return fmt.Errorf(named("%s; "+picturesWhere), perr.Message)
+	}
+	return err
+}
+
+// picturesWhere says where a person sees a question's pictures.
+const picturesWhere = "view the pictures in Needs you in the Cloudfield dashboard (cloudfield gui)"
 
 func controlHeld(runID string, err error) error {
 	var perr *protocol.Error
@@ -283,6 +390,43 @@ func controlHeld(runID string, err error) error {
 		return err
 	}
 	return fmt.Errorf(named("%s; ask the member in control to answer, or send your answer to the agent with cloudfield message %s -"), perr.Message, runID)
+}
+
+// pending is what session r has pending for the caller with id. A
+// question that took its default in a live session still takes a late
+// answer, however long ago, so defaults are read from the session's start;
+// they are not pending, so they are looked up last.
+func pending(c *protocol.Client, r protocol.Run, id string) (*protocol.AttentionItem, error) {
+	var listed protocol.AttentionListResult
+	if err := c.Call(protocol.MethodAttentionList, protocol.AttentionListParams{WorkspaceID: r.WorkspaceID, DefaultedSince: r.CreatedAt}, &listed); err != nil {
+		return nil, err
+	}
+	items := slices.Concat(listed.Items, slices.DeleteFunc(listed.Defaulted, func(it protocol.AttentionItem) bool { return it.Question.Ended }))
+	for i := range items {
+		if items[i].RunID == r.ID && answerID(items[i]) == id {
+			return &items[i], nil
+		}
+	}
+	if slices.ContainsFunc(r.PendingInputs, func(in domain.RunInputRequest) bool { return in.ID == id }) {
+		return nil, fmt.Errorf(named("request %s on session %s is queued behind the one the server is showing; answer that one first, then cloudfield sessions %s shows the next"), id, r.ID, r.ID)
+	}
+	return nil, fmt.Errorf(named("session %s has nothing pending for you with id %s; it may be answered already. cloudfield sessions %s lists what is pending"), r.ID, id, r.ID)
+}
+
+// chooseOption answers a session's question to its owner with option.
+func chooseOption(c *protocol.Client, w io.Writer, runID, id, option string) error {
+	r, err := getRun(c, runID)
+	if err != nil {
+		return err
+	}
+	it, err := pending(c, r, id)
+	if err != nil {
+		return err
+	}
+	if it.Kind != protocol.AttentionKindAsk || it.Question == nil {
+		return fmt.Errorf(named("--option chooses an option of a session's question; %s is a %s: cloudfield answer %s %s <option-id>"), id, it.Kind, r.ID, shellquote.Quote(id))
+	}
+	return answerAsk(c, w, nil, *it, option, "")
 }
 
 func answer(c *protocol.Client, w io.Writer, stdin io.Reader, runID, id, reply string, values map[string]any, always bool) error {
@@ -305,25 +449,9 @@ func answer(c *protocol.Client, w io.Writer, stdin io.Reader, runID, id, reply s
 		_, err = fmt.Fprintf(w, "session %s sudo request %s: answered %s\n", r.ID, id, reply)
 		return err
 	}
-	// A question that took its default in a live session still takes a
-	// late answer, however long ago, so defaults are read from the
-	// session's start; they are not pending, so they are looked up last.
-	var listed protocol.AttentionListResult
-	if err = c.Call(protocol.MethodAttentionList, protocol.AttentionListParams{WorkspaceID: r.WorkspaceID, DefaultedSince: r.CreatedAt}, &listed); err != nil {
+	it, err := pending(c, r, id)
+	if err != nil {
 		return err
-	}
-	items := slices.Concat(listed.Items, slices.DeleteFunc(listed.Defaulted, func(it protocol.AttentionItem) bool { return it.Question.Ended }))
-	var it *protocol.AttentionItem
-	for i := range items {
-		if it == nil && items[i].RunID == r.ID && answerID(items[i]) == id {
-			it = &items[i]
-		}
-	}
-	if it == nil {
-		if slices.ContainsFunc(r.PendingInputs, func(in domain.RunInputRequest) bool { return in.ID == id }) {
-			return fmt.Errorf(named("request %s on session %s is queued behind the one the server is showing; answer that one first, then cloudfield sessions %s shows the next"), id, r.ID, r.ID)
-		}
-		return fmt.Errorf(named("session %s has nothing pending for you with id %s; it may be answered already. cloudfield sessions %s lists what is pending"), r.ID, id, r.ID)
 	}
 	if values != nil && it.Kind != protocol.AttentionKindQuestion {
 		return fmt.Errorf("--values is for an agent's question; %s is a %s", id, it.Kind)
@@ -334,7 +462,7 @@ func answer(c *protocol.Client, w io.Writer, stdin io.Reader, runID, id, reply s
 	key := "cli-answer-" + id
 	switch it.Kind {
 	case protocol.AttentionKindAsk:
-		return answerAsk(c, w, stdin, *it, reply)
+		return answerAsk(c, w, stdin, *it, "", reply)
 	case protocol.AttentionKindRoomQuestion:
 		if it.Message == nil {
 			break

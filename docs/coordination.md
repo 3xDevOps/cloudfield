@@ -1581,6 +1581,38 @@ in a report's `questions`, with `CodeInvalidParams`: `pictures, groups and
 replaces are not available yet; ask without them`. The rest of this
 paragraph and the versioned mail below describe them once they are
 available.
+Where the server takes them, `coord.status` lists the
+`coord.ask.pictures` capability while the workspace has questions on;
+`ask --help`, `report --help` and the session tools `aether_ask` and
+`aether_report` describe them only then. From the CLI, a question with
+pictures or a group is a JSON file:
+
+```sh
+/usr/local/bin/aether-internal ask --owner --question-file question.json \
+  --idempotency-key ask-owner-example-2
+```
+
+`question.json` has the shape of one entry of `report --questions-file`,
+with `group` and each option's `pictures`:
+
+```json
+{"text": "Which chart for weekly insights?",
+ "options": [
+  {"id": "a", "label": "Daily bars", "pictures": [{"packet_id": "pkt-example",
+    "artifact_id": "art-example", "viewport": "desktop",
+    "caption": "Daily bars at 1440 px", "alt": "Seven bars, one per day"}]},
+  {"id": "b", "label": "Weekly line"}],
+ "pick": "a", "reason": "Easier to compare days", "default": "a",
+ "group": {"id": "insights", "name": "Weekly insights"}}
+```
+
+`--question-file` replaces `--body`, `--option` and the other question
+flags, and is refused beside them. `--replaces <question-id>` sends the ask
+with `replaces`, with the file or the flags. Both files refuse a field they
+do not know (`json: unknown field "picture"`) and anything after the JSON
+value. The CLI refuses any request larger than a coordination request line
+before sending it: `coord.report: the request is <n> bytes; the
+coordination socket takes at most 65536 bytes per request`.
 
 Over `coord.ask`, each option may also show up to 4 `pictures`, retained
 captures named by `packet_id` and `artifact_id`, each with a `viewport`
@@ -1867,15 +1899,29 @@ a tapped question push open Needs you at the question
 (`/?page=needs-you&id=<question-id>`).
 
 `cfd sessions <session-id>` prints a question's pick, default and
-deadline and the commands that answer it:
+deadline, its version past 1, the commands that answer it, and under each
+option its pictures' viewports and captions, with `(expired)` on a
+picture whose packet is gone:
 
 ```sh
-cfd answer run-d6ay38tj8j q-a1b2c3d4e5 merge
+cfd answer run-d6ay38tj8j q-a1b2c3d4e5 --option merge
 cfd answer run-d6ay38tj8j q-a1b2c3d4e5 "rebase onto main first"
 ```
 
-An argument that is one of the question's option ids answers with that
-option; anything else, or `-` to read stdin, answers in words. The same
+A terminal cannot show pictures, so a question with any ends with `this
+question has <n> pictures, which a terminal cannot show; view them in Needs
+you in the Cloudfield dashboard (cfd gui)`. `--option <id>` answers with
+that option; any other argument, or `-` to read stdin, answers in words.
+On a question at version 1 with no pictures and no group, an argument that
+is one of its option ids still answers with that option. On any other
+question it is refused, and nothing is sent: `merge is the id of option merge (Merge now); to choose it:
+cfd answer run-… q-… --option merge. To send "merge" as words: echo merge |
+cfd answer run-… q-… -`. Each answer sends the version
+`cfd sessions` listed and a new `idempotency_key`. The server's
+`version_changed` refusal is printed with `; cfd sessions <session-id>
+shows it as it is now` after it, and `pictures_expired` with `; view
+the pictures in Needs you in the Cloudfield dashboard (cfd gui)`; every
+other refusal is printed as the server wrote it. The same
 command sends a late answer to a question that took its default while its
 session is live, however long ago. Connectors answer with `aether_answer`:
 `answer_id` is the question id, with `option_id` or `answer`, and the scopes

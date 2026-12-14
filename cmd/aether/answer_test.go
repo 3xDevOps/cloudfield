@@ -380,52 +380,123 @@ func TestAnswerWithAlwaysAlreadyAnswered(t *testing.T) {
 	}
 }
 
-// cloudfield answer answers a session's question to its owner with an
-// option's id, or in words, and its needs say how; the server's refusal
-// is shown as it is.
-func TestAnswerAnswersASessionsQuestion(t *testing.T) {
-	item := protocol.AttentionItem{Kind: protocol.AttentionKindAsk, RunID: "r1", WorkspaceID: "ws1", Title: "Ship", Reason: "Asks you",
-		Question: &protocol.AttentionQuestion{ID: "q-1", Text: "Merge #12 now?", Source: "ask", Pick: "merge", Reason: "checks are green",
-			Options: []protocol.CoordQuestionOption{{ID: "wait", Label: "Wait for the review"}, {ID: "merge", Label: "Merge now"}},
+func askItem() protocol.AttentionItem {
+	return protocol.AttentionItem{Kind: protocol.AttentionKindAsk, RunID: "r1", WorkspaceID: "ws1", Title: "Ship", Reason: "Asks you",
+		Question: &protocol.AttentionQuestion{ID: "q-1", Version: 2, Text: "Merge #12 now?", Source: "ask", Pick: "merge", Reason: "checks are green",
+			Options: []protocol.CoordQuestionOption{{ID: "wait", Label: "Wait for the review"}, {ID: "merge", Label: "Merge now", Pictures: []protocol.QuestionPicture{
+				{PacketID: "pkt-1", ArtifactID: "art-1", Viewport: "desktop", Caption: "Checks page at 1440", Alt: "All checks green"},
+				{PacketID: "pkt-1", ArtifactID: "art-2", Viewport: "phone", Caption: "Checks page at 390", Alt: "All checks green", Expired: true}}}},
 			Default: "wait", Deadline: "2026-12-04T15:00:00Z", Urgency: protocol.QuestionUrgencySoon, State: protocol.QuestionOpen}}
-	want := []string{
-		"r1 ask q-1: Merge #12 now?",
-		"  the session picks merge (Merge now): checks are green",
-		"  default wait (Wait for the review), taken at 2026-12-04T15:00:00Z if nobody answers",
-		named("  cloudfield answer r1 q-1 wait    # Wait for the review"),
-		named("  cloudfield answer r1 q-1 merge    # Merge now"),
-		named(`  cloudfield answer r1 q-1 "<answer>"`),
-	}
-	if got := needLines(item, dated); !slices.Equal(got, want) {
-		t.Fatalf("need lines = %q, want %q", got, want)
-	}
-	respond := &fakeReply{result: protocol.QuestionAnswerResult{State: protocol.QuestionAnswered}}
-	c := fakeControlMethods(t, map[string]*fakeReply{
+}
+
+func askControl(t *testing.T, respond *fakeReply) *protocol.Client {
+	t.Helper()
+	return fakeControlMethods(t, map[string]*fakeReply{
 		protocol.MethodRunGet:         {result: protocol.RunResult{Run: protocol.Run{ID: "r1", WorkspaceID: "ws1", Status: "running"}}},
-		protocol.MethodAttentionList:  {result: protocol.AttentionListResult{Items: []protocol.AttentionItem{item}}},
+		protocol.MethodAttentionList:  {result: protocol.AttentionListResult{Items: []protocol.AttentionItem{askItem()}}},
 		protocol.MethodQuestionAnswer: respond,
 	})
+}
+
+// A session's question to its owner lists an explicit command per option,
+// each option's picture captions, and where its pictures can be seen.
+func TestNeedLinesNameAQuestionsOptionsAndPictures(t *testing.T) {
+	want := []string{
+		"r1 ask q-1 version 2: Merge #12 now?",
+		"  the session picks merge (Merge now): checks are green",
+		"  default wait (Wait for the review), taken at 2026-12-04T15:00:00Z if nobody answers",
+		named("  cloudfield answer r1 q-1 --option wait    # Wait for the review"),
+		named("  cloudfield answer r1 q-1 --option merge    # Merge now"),
+		"    picture 1, desktop: Checks page at 1440",
+		"    picture 2, phone: Checks page at 390 (expired)",
+		named(`  cloudfield answer r1 q-1 "<answer>"`),
+		named("  this question has 2 pictures, which a terminal cannot show; view them in Needs you in the Cloudfield dashboard (cloudfield gui)"),
+	}
+	if got := needLines(askItem(), dated); !slices.Equal(got, want) {
+		t.Fatalf("need lines = %q, want %q", got, want)
+	}
+}
+
+// cloudfield answer chooses an option only with --option and sends words
+// as words; a reply that is an option's id is refused, not guessed. Each
+// answer names the version listed and carries an idempotency key.
+func TestAnswerChoosesAnOptionOnlyWhenAsked(t *testing.T) {
+	respond := &fakeReply{result: protocol.QuestionAnswerResult{State: protocol.QuestionAnswered, Version: 2}}
+	c := askControl(t, respond)
 	var out bytes.Buffer
-	if err := answer(c, &out, nil, "r1", "q-1", "merge", nil, false); err != nil {
+	sent := func() protocol.QuestionAnswerParams {
+		t.Helper()
+		var p protocol.QuestionAnswerParams
+		if err := json.Unmarshal(respond.params(), &p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	if err := chooseOption(c, &out, "r1", "q-1", "merge"); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := string(respond.params()), `{"question_id":"q-1","option_id":"merge"}`; got != want {
-		t.Fatalf("question.answer params = %s, want %s", got, want)
+	first := sent()
+	if first.OptionID != "merge" || first.Text != "" || first.Version != 2 || !strings.HasPrefix(first.IdempotencyKey, "cli-answer-") {
+		t.Fatalf("question.answer params = %+v, want option merge at version 2 with a key", first)
 	}
-	if err := answer(c, &out, strings.NewReader("use staging\n"), "r1", "q-1", "-", nil, false); err != nil {
+	if err := answer(c, &out, nil, "r1", "q-1", "use staging", nil, false); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := string(respond.params()), `{"question_id":"q-1","text":"use staging"}`; got != want {
-		t.Fatalf("question.answer params = %s, want %s", got, want)
+	if p := sent(); p.OptionID != "" || p.Text != "use staging" || p.Version != 2 || p.IdempotencyKey == "" || p.IdempotencyKey == first.IdempotencyKey {
+		t.Fatalf("question.answer params = %+v, want words at version 2 with a new key", p)
 	}
-	if got, want := out.String(), "session r1 question q-1: answered merge (Merge now)\nsession r1 question q-1: answered in words\n"; got != want {
+	if err := answer(c, &out, strings.NewReader("merge\n"), "r1", "q-1", "-", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if p := sent(); p.OptionID != "" || p.Text != "merge" {
+		t.Fatalf("question.answer params = %+v, want the words merge from stdin", p)
+	}
+	if got, want := out.String(), "session r1 question q-1: answered merge (Merge now)\nsession r1 question q-1: answered in words\nsession r1 question q-1: answered in words\n"; got != want {
 		t.Fatalf("answer printed %q, want %q", got, want)
+	}
+	before := string(respond.params())
+	err := answer(c, &out, nil, "r1", "q-1", "merge", nil, false)
+	if err == nil || err.Error() != named(`merge is the id of option merge (Merge now); to choose it: cloudfield answer r1 q-1 --option merge. To send "merge" as words: echo merge | cloudfield answer r1 q-1 -`) {
+		t.Fatalf("reply equal to an option id = %v", err)
+	}
+	if err = chooseOption(c, &out, "r1", "q-1", "ship"); err == nil || err.Error() != named("question q-1 on session r1 has no option ship: choose one of wait, merge, or answer in words: cloudfield answer r1 q-1 \"<answer>\"") {
+		t.Fatalf("unknown option = %v", err)
+	}
+	if string(respond.params()) != before {
+		t.Fatalf("a refused answer reached the server: %s", respond.params())
+	}
+}
+
+// The server's version_changed, already_answered and pictures_expired
+// refusals are shown in its words, with where to look next.
+func TestAnswerShowsQuestionRefusals(t *testing.T) {
+	respond := &fakeReply{}
+	c := askControl(t, respond)
+	for _, tc := range []struct {
+		reason, message, want string
+	}{
+		{protocol.ErrorReasonVersionChanged, "question.answer: question q-1 changed: it is at version 3 now; review it again and answer that version",
+			named("question.answer: question q-1 changed: it is at version 3 now; review it again and answer that version; cloudfield sessions r1 shows it as it is now")},
+		{"already_answered", "question.answer: question q-1 is already answered by Ada", "rpc error -32003: question.answer: question q-1 is already answered by Ada"},
+		{protocol.ErrorReasonPicturesExpired, "question.answer: every picture of option merge has expired; ask the session for new pictures, or answer in words",
+			named("question.answer: every picture of option merge has expired; ask the session for new pictures, or answer in words; view the pictures in Needs you in the Cloudfield dashboard (cloudfield gui)")},
+	} {
+		data, err := json.Marshal(protocol.QuestionRefusal{Reason: tc.reason, Version: 3, State: protocol.QuestionOpen})
+		if err != nil {
+			t.Fatal(err)
+		}
+		respond.mu.Lock()
+		respond.err = &protocol.Error{Code: protocol.CodeConflict, Message: tc.message, Data: data}
+		respond.mu.Unlock()
+		if err := chooseOption(c, &bytes.Buffer{}, "r1", "q-1", "merge"); err == nil || err.Error() != tc.want {
+			t.Fatalf("%s refusal = %v, want %q", tc.reason, err, tc.want)
+		}
 	}
 	refusal := "question.answer: session r1 belongs to Ada and nobody controls it, so its questions are theirs to answer; ask them, or take control in the dashboard"
 	respond.mu.Lock()
 	respond.err = &protocol.Error{Code: protocol.CodeDenied, Message: refusal}
 	respond.mu.Unlock()
-	if err := answer(c, &out, nil, "r1", "q-1", "wait", nil, false); err == nil || !strings.Contains(err.Error(), refusal) {
+	if err := answer(c, &bytes.Buffer{}, nil, "r1", "q-1", "later", nil, false); err == nil || !strings.Contains(err.Error(), refusal) {
 		t.Fatalf("refused answer = %v, want the server's words", err)
 	}
 }
@@ -447,7 +518,7 @@ func TestAnswerSendsALateAnswerToADefaultedQuestion(t *testing.T) {
 		protocol.MethodQuestionAnswer: respond,
 	})
 	var out bytes.Buffer
-	if err := answer(c, &out, nil, "r1", "q-1", "merge", nil, false); err != nil {
+	if err := chooseOption(c, &out, "r1", "q-1", "merge"); err != nil {
 		t.Fatal(err)
 	}
 	// A default taken days ago still takes a late answer, so defaults are
@@ -462,7 +533,50 @@ func TestAnswerSendsALateAnswerToADefaultedQuestion(t *testing.T) {
 	list.mu.Lock()
 	list.result = protocol.AttentionListResult{Items: []protocol.AttentionItem{}, Defaulted: []protocol.AttentionItem{defaulted(true)}}
 	list.mu.Unlock()
-	if err := answer(c, &out, nil, "r1", "q-1", "merge", nil, false); err == nil || !strings.Contains(err.Error(), "has nothing pending for you with id q-1") {
+	if err := chooseOption(c, &out, "r1", "q-1", "merge"); err == nil || !strings.Contains(err.Error(), "has nothing pending for you with id q-1") {
 		t.Fatalf("answer to an ended session's default = %v, want nothing pending", err)
+	}
+}
+
+// --option is refused beside words, --values or --always before any call.
+func TestRunAnswerRefusesOptionBesideOtherAnswers(t *testing.T) {
+	for _, args := range [][]string{{"r1", "q-1", "--option", "merge", "--always"}, {"r1", "q-1", "--option", "merge", "--values", "{}"}} {
+		if err := runAnswer(args); err == nil || !strings.Contains(err.Error(), "--option chooses an option of a session's question") {
+			t.Fatalf("runAnswer %v = %v", args, err)
+		}
+	}
+	if err := runAnswer([]string{"r1", "q-1", "--option", "merge", "now"}); err == nil || !strings.Contains(err.Error(), "quote a text answer") {
+		t.Fatalf("runAnswer with words after --option = %v", err)
+	}
+}
+
+// On a question at version 1 with no pictures and no group, a reply equal
+// to an option's id still chooses it, as before; a group makes it words-only.
+func TestAnswerKeepsOptionRepliesForPlainQuestions(t *testing.T) {
+	item := askItem()
+	q := item.Question
+	q.Version, q.Options[1].Pictures = 1, nil
+	respond := &fakeReply{result: protocol.QuestionAnswerResult{State: protocol.QuestionAnswered, Version: 1}}
+	list := &fakeReply{result: protocol.AttentionListResult{Items: []protocol.AttentionItem{item}}}
+	c := fakeControlMethods(t, map[string]*fakeReply{
+		protocol.MethodRunGet:         {result: protocol.RunResult{Run: protocol.Run{ID: "r1", WorkspaceID: "ws1", Status: "running"}}},
+		protocol.MethodAttentionList:  list,
+		protocol.MethodQuestionAnswer: respond,
+	})
+	var out bytes.Buffer
+	if err := answer(c, &out, nil, "r1", "q-1", "merge", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	var p protocol.QuestionAnswerParams
+	if err := json.Unmarshal(respond.params(), &p); err != nil || p.OptionID != "merge" || p.Text != "" || p.Version != 1 {
+		t.Fatalf("question.answer params = %s, %v; want option merge", respond.params(), err)
+	}
+	if got, want := out.String(), "session r1 question q-1: answered merge (Merge now)\n"; got != want {
+		t.Fatalf("answer printed %q, want %q", got, want)
+	}
+	q.Group = &protocol.QuestionGroup{ID: "release"}
+	list.answer(protocol.AttentionListResult{Items: []protocol.AttentionItem{item}})
+	if err := answer(c, &out, nil, "r1", "q-1", "merge", nil, false); err == nil || !strings.Contains(err.Error(), "--option merge") {
+		t.Fatalf("reply equal to an option id in a group = %v, want refused", err)
 	}
 }

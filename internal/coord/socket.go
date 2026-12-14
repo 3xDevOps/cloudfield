@@ -61,7 +61,7 @@ const (
 // maxRequestBytes bounds one coordination request line. The largest legal
 // request is a 4 KiB body plus JSON escaping; the control channel's 96 MiB
 // budget belongs to configuration imports and has no business here.
-const maxRequestBytes = 64 << 10
+const maxRequestBytes = protocol.CoordMaxRequestBytes
 
 // The agent behind the socket is only semi-trusted, so its connections are
 // bounded like everything else it can spend. A bridge dials per tool call
