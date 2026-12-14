@@ -1686,7 +1686,7 @@ version answered and says `in words` for an answer in words:
 <text>`, `Your question q-… ("…"), version <n>, was answered: <member> chose
 option <id>: "<label>"`, and `… version <n>, by its deadline, so your default
 stands: …`. An option answer marked out of date adds `The pictures were out
-of date: taken at <revision>, your checkout was at <commit> when the answerer's list read it,
+of date: taken at <revision>, your checkout was at <commit> when the server read it,
 <n> s before the answer.`, with `with uncommitted changes` after the commit when the checkout had them and the
 revisions joined by `and` when there are several; the mail to the parent of
 an ended subsession says `subsession <run_id>'s checkout` instead of `your
@@ -1826,8 +1826,8 @@ it started, if the server kept a read of the session's checkout with that
 commit and that `dirty` flag that started at most 60 seconds before the
 answer, the newest such read; otherwise it records none. The answer's own
 time judges the 60 seconds and is the time the mail counts from. An
-answer that sends no `shown_checkout` records none: the CLI and
-connectors send none, and the dashboard sends what it showed. The
+answer that sends no `shown_checkout` records none; the CLI and
+connectors send none. The
 Assistant answers no question with pictures. `shown_checkout` decides
 only the recorded checkout, the mark and the mail line, never whether or
 which version the answer is taken; a value that matches no kept read
@@ -1838,8 +1838,9 @@ recipient (`current_revision` below), including a list their connector or
 the Assistant acting for them asks for; workspace access or the right to
 steer alone causes none. Each such read that ends without an error is
 kept, with when it started, even when it ends after its list has
-answered; a session keeps its 8 latest-started reads, and a ninth drops
-the oldest. A screenshot's reads are not kept for
+answered; a session keeps its 13 latest-started reads, as many as can
+start in 60 seconds one per 5 seconds, and a fourteenth drops the
+oldest. A screenshot's reads are not kept for
 answers. A read that fails, is refused, is still running or ends past
 its deadline keeps nothing. The kept reads are in memory, so after a
 restart a `shown_checkout` matches none and the answer is taken
@@ -1885,7 +1886,8 @@ and `coord.question` carries `expired` once its packet is gone or past
 expiry. In `attention.list`, a question with pictures carries
 `current_revision`, the commit its session's checkout was at, and
 `current_dirty`, true when that checkout had uncommitted changes, from the
-newest kept read; an answer that carries them back records that read.
+newest kept read; an answer that carries them back records the newest
+kept read with the same values.
 Both are unset
 while the server has kept no read of the checkout from the last 60
 seconds, and on questions without pictures. Only the question's recipient

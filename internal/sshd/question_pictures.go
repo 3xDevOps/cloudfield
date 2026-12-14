@@ -16,48 +16,51 @@ import (
 )
 
 // judgePictures refuses an answer that picks an option every picture of
-// which has expired, and otherwise reports whether the answer is one to
-// record the asking session's checkout with: its option has a verified
-// picture that has not expired. It reads the question again and judges
+// which has expired, and otherwise returns, once each, the revisions of
+// the option's verified pictures that have not expired: an answer records
+// the asking session's checkout, and marks by them, only when there is
+// one. It reads the question again and judges
 // only an answer the question would take: an option of the version it is
 // at, named explicitly, that is not a replay, to a question open, or
 // defaulted while its session is live. Every other answer is left to
 // question.answer's own refusals.
-func (s *Server) judgePictures(ctx context.Context, svc QuestionService, a store.QuestionAnswer) (read bool, perr *protocol.Error) {
+func (s *Server) judgePictures(ctx context.Context, svc QuestionService, a store.QuestionAnswer) (live []string, perr *protocol.Error) {
 	if a.OptionID == "" || a.Version == 0 {
-		return false, nil
+		return nil, nil
 	}
 	q, err := svc.Question(ctx, a.ID)
 	if err != nil {
-		return false, rpcError(err)
+		return nil, rpcError(err)
 	}
 	if a.Version != q.Version || (a.Key != "" && a.Key == q.AnswerKey) {
-		return false, nil
+		return nil, nil
 	}
 	takes, err := s.takesAnswer(ctx, q)
 	if err != nil {
-		return false, rpcError(err)
+		return nil, rpcError(err)
 	}
 	if !takes {
-		return false, nil
+		return nil, nil
 	}
 	i := slices.IndexFunc(q.Options, func(o store.QuestionOption) bool { return o.ID == a.OptionID })
 	if i < 0 || len(q.Options[i].Pictures) == 0 {
-		return false, nil
+		return nil, nil
 	}
 	option := slices.Clone(q.Options[i : i+1])
 	option[0].Pictures = slices.Clone(option[0].Pictures)
 	if err = s.markExpiredPictures(ctx, q, option, map[string]bool{}); err != nil {
-		return false, rpcError(err)
+		return nil, rpcError(err)
 	}
-	if slices.ContainsFunc(option[0].Pictures, func(p store.QuestionPicture) bool { return !p.Expired && p.Verified }) {
-		return true, nil
+	for _, p := range option[0].Pictures {
+		if !p.Expired && p.Verified && !slices.Contains(live, p.Revision) {
+			live = append(live, p.Revision)
+		}
 	}
-	if slices.ContainsFunc(option[0].Pictures, func(p store.QuestionPicture) bool { return !p.Expired }) {
-		return false, nil
+	if live != nil || slices.ContainsFunc(option[0].Pictures, func(p store.QuestionPicture) bool { return !p.Expired }) {
+		return live, nil
 	}
 	data, _ := json.Marshal(protocol.QuestionRefusal{Reason: protocol.ErrorReasonPicturesExpired, Version: q.Version, State: q.State})
-	return false, &protocol.Error{Code: protocol.CodeConflict, Data: data, Message: fmt.Sprintf(
+	return nil, &protocol.Error{Code: protocol.CodeConflict, Data: data, Message: fmt.Sprintf(
 		"%s: every picture of option %s has expired; ask the session for new pictures, or answer in words",
 		protocol.MethodQuestionAnswer, a.OptionID)}
 }
@@ -156,8 +159,10 @@ func (s *Server) shownObservation(run domain.RunID, shown *protocol.ShownCheckou
 	return observedCheckout{}, false
 }
 
-// keptReads bounds the readings of one run's checkout kept for answers.
-const keptReads = 8
+// keptReads bounds the readings of one run's checkout kept for answers:
+// as many as can start within store.AnswerCheckoutMaxAge, one per
+// revisionFresh.
+const keptReads = 1 + int(store.AnswerCheckoutMaxAge/revisionFresh)
 
 // revisionReads shares checkout reads between attention.list calls: a read
 // is reused for revisionFresh, known or not, and one still running is
@@ -308,6 +313,10 @@ func pictured(item protocol.AttentionItem) bool {
 // answeredBy reports, for each of runs, whether member answers its
 // questions now.
 func (s *Server) answeredBy(ctx context.Context, member domain.MemberID, runs []domain.RunID) (map[domain.RunID]bool, error) {
+	// A handoff moves the owner and clears the controller under this lock,
+	// so the owner and controller read here are one moment's.
+	s.authorizationMu.Lock()
+	defer s.authorizationMu.Unlock()
 	actor, err := resolveActor(ctx, s.cfg.Store, member)
 	if err != nil {
 		return nil, err
@@ -321,12 +330,12 @@ func (s *Server) answeredBy(ctx context.Context, member domain.MemberID, runs []
 	for _, run := range current {
 		ws, ok := workspaces[run.WorkspaceID]
 		if !ok {
-			if ws, err = s.cfg.Store.GetWorkspace(ctx, run.WorkspaceID); err != nil {
+			if ws, err = s.cfg.Store.GetWorkspace(ctx, run.WorkspaceID); err != nil && !errors.Is(err, store.ErrNotFound) {
 				return nil, err
 			}
 			workspaces[run.WorkspaceID] = ws
 		}
-		out[run.ID] = s.answersFor(actor, ws, run)
+		out[run.ID] = ws != nil && s.answersFor(actor, ws, run)
 	}
 	return out, nil
 }

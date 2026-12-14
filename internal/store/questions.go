@@ -67,15 +67,19 @@ type QuestionAnswer struct {
 	// Delegate is the delegate's intended call this answer is, which turns
 	// done in the answer's transaction; nil for an answer a person gave.
 	Delegate *DelegateAction
-	// Checkout is the asking session's HEAD as the server last saw it when
-	// an option with pictures was chosen, "" when it had not seen it;
-	// CheckoutDirty is whether the checkout had changes against it and
-	// CheckoutObservedAt when the server saw it. The answer records them
+	// Checkout is the asking session's HEAD as the answerer's list showed
+	// it and the server read it when an option with pictures was chosen,
+	// "" when there is none; CheckoutDirty is whether the checkout had
+	// changes against it and CheckoutObservedAt when that read started. The answer records them
 	// only when CheckoutObservedAt is at most AnswerCheckoutMaxAge before
 	// the answer.
 	Checkout           string
 	CheckoutDirty      bool
 	CheckoutObservedAt time.Time
+	// PictureRevisions are, once each, the revisions of the chosen
+	// option's verified pictures that had not expired when the answer was
+	// judged; the answer is marked out of date by them and Checkout.
+	PictureRevisions []string
 }
 
 // AnswerCheckoutMaxAge is the oldest checkout reading an answer records.

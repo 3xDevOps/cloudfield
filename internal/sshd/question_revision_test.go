@@ -181,12 +181,12 @@ func TestAnAnswerRecordsTheCheckoutItsListShowed(t *testing.T) {
 		mail     string
 	}{
 		{name: "moved", seen: clean("c2"), ago: 3 * time.Second, answer: protocol.QuestionAnswerParams{OptionID: "merge"},
-			checkout: "c2", mail: "The pictures were out of date: taken at c1, your checkout was at c2 when the answerer's list read it, 3 s before the answer."},
+			checkout: "c2", mail: "The pictures were out of date: taken at c1, your checkout was at c2 when the server read it, 3 s before the answer."},
 		{name: "dirty", seen: gitengine.CheckoutObservation{Head: "c1"}, ago: time.Second, answer: protocol.QuestionAnswerParams{OptionID: "merge"},
-			checkout: "c1", mail: "taken at c1, your checkout was at c1 with uncommitted changes when the answerer's list read it, 1 s before the answer."},
+			checkout: "c1", mail: "taken at c1, your checkout was at c1 with uncommitted changes when the server read it, 1 s before the answer."},
 		{name: "same", seen: clean("c1"), answer: protocol.QuestionAnswerParams{OptionID: "merge"}, checkout: "c1"},
 		{name: "inside the age", seen: clean("c2"), ago: store.AnswerCheckoutMaxAge - time.Second, answer: protocol.QuestionAnswerParams{OptionID: "merge"},
-			checkout: "c2", mail: "your checkout was at c2 when the answerer's list read it, 59 s before the answer."},
+			checkout: "c2", mail: "your checkout was at c2 when the server read it, 59 s before the answer."},
 		{name: "past the age", seen: clean("c2"), ago: store.AnswerCheckoutMaxAge + time.Second, answer: protocol.QuestionAnswerParams{OptionID: "merge"}},
 		{name: "never seen", ago: -1, answer: protocol.QuestionAnswerParams{OptionID: "merge"}},
 		{name: "words", seen: clean("c2"), answer: protocol.QuestionAnswerParams{Text: "Merge it anyway"}},
@@ -486,38 +486,38 @@ func TestOnlyTheListKeepsWhatAnAnswerRecords(t *testing.T) {
 	}
 }
 
-// A session keeps its keptReads latest-started reads: one more drops the
-// oldest, whatever order they end in, and an answer carrying the dropped
-// one records none.
+// A session keeps every read that can start within the window, one per
+// revisionFresh, so a dirty read a screen still shows outlives the clean
+// reads lists start after it; one more drops the oldest, whatever order
+// they end in, and an answer carrying the dropped one records none.
 func TestKeptReadsDropTheOldestPastTheCap(t *testing.T) {
 	e, svc := newQuestionEnv(t)
 	e.seenAgo(e.run.ID, gitengine.CheckoutObservation{}, -1)
-	start := time.Now().Add(-30 * time.Second)
-	for _, i := range []int{1, 0, 2, 3, 4, 5, 6, 7, 8} {
-		e.srv.revisions.keep(e.run.ID, observedCheckout{
-			CheckoutObservation: gitengine.CheckoutObservation{Head: fmt.Sprintf("c%d", i), Clean: true},
-			at:                  start.Add(time.Duration(i) * time.Second),
-		})
+	first := time.Now().Add(-store.AnswerCheckoutMaxAge + 2*time.Second)
+	read := func(i int) {
+		seen := gitengine.CheckoutObservation{Head: fmt.Sprintf("c%d", i), Clean: i > 0}
+		e.srv.revisions.keep(e.run.ID, observedCheckout{CheckoutObservation: seen, at: first.Add(time.Duration(i) * revisionFresh)})
 	}
-	e.srv.revisions.mu.Lock()
-	var heads []string
-	for _, seen := range e.srv.revisions.seen[e.run.ID] {
-		heads = append(heads, seen.Head)
-	}
-	e.srv.revisions.mu.Unlock()
-	if want := []string{"c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8"}; !slices.Equal(heads, want) {
-		t.Fatalf("kept %v, want %v", heads, want)
+	read(1)
+	read(0)
+	for i := 2; i < 1+int(store.AnswerCheckoutMaxAge/revisionFresh); i++ {
+		read(i)
 	}
 	owner := e.srv.Local(e.member.ID)
-	for head, want := range map[string]string{"c0": "", "c1": "c1"} {
-		id := askPictures(t, e, svc, e.run, head, false)
-		if _, perr := answerVersioned(t, owner, protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge", Version: 2, ShownCheckout: &protocol.ShownCheckout{Revision: head}}); perr != nil {
+	answer := func(name string, carried protocol.ShownCheckout, want string) {
+		t.Helper()
+		id := askPictures(t, e, svc, e.run, name, false)
+		if _, perr := answerVersioned(t, owner, protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge", Version: 2, ShownCheckout: &carried}); perr != nil {
 			t.Fatal(perr)
 		}
 		if got := historyItem(t, e, id); got.AnswerCheckout != want {
-			t.Errorf("answer carrying %s recorded %q, want %q", head, got.AnswerCheckout, want)
+			t.Errorf("%s: answer carrying %+v recorded %q, want %q", name, carried, got.AnswerCheckout, want)
 		}
 	}
+	answer("full window", protocol.ShownCheckout{Revision: "c0", Dirty: true}, "c0")
+	read(1 + int(store.AnswerCheckoutMaxAge/revisionFresh))
+	answer("past the cap", protocol.ShownCheckout{Revision: "c0", Dirty: true}, "")
+	answer("oldest kept", protocol.ShownCheckout{Revision: "c1"}, "c1")
 }
 
 // A carried checkout records only a reading the server kept for that
@@ -617,11 +617,11 @@ func TestTheListAndTheRecordAgree(t *testing.T) {
 	}{
 		{name: "clean", seen: &gitengine.CheckoutObservation{Head: "c1", Clean: true}, revision: "c1"},
 		{name: "moved", seen: &gitengine.CheckoutObservation{Head: "c2", Clean: true}, revision: "c2", marked: true,
-			mail: "taken at c1, your checkout was at c2 when the answerer's list read it,"},
+			mail: "taken at c1, your checkout was at c2 when the server read it,"},
 		{name: "uncommitted", seen: &gitengine.CheckoutObservation{Head: "c1"}, revision: "c1", dirty: true, marked: true,
-			mail: "taken at c1, your checkout was at c1 with uncommitted changes when the answerer's list read it,"},
+			mail: "taken at c1, your checkout was at c1 with uncommitted changes when the server read it,"},
 		{name: "moved plus uncommitted", seen: &gitengine.CheckoutObservation{Head: "c2"}, revision: "c2", dirty: true, marked: true,
-			mail: "taken at c1, your checkout was at c2 with uncommitted changes when the answerer's list read it,"},
+			mail: "taken at c1, your checkout was at c2 with uncommitted changes when the server read it,"},
 		{name: "no reading"},
 	}
 	ids := map[string]string{}
@@ -708,5 +708,85 @@ func TestTheListShowsTheCheckoutOnlyToWhoAnswersAfterTheRead(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A handoff to the member in control, under way while that member's list
+// reads, never leaves the list judging a run's owner and controller from
+// two moments: the member answers the session before and after, so the
+// list shows them its question.
+func TestTheListKeepsTheRecipientThroughAHandoff(t *testing.T) {
+	e := newTestEnv(t, func(cfg *Config) { cfg.Control = control.New(control.Config{}) })
+	svc := questionService(t, e)
+	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	if _, _, err := e.srv.cfg.Control.Acquire(string(e.run.ID), string(bob.ID), "bob-tab", false); err != nil {
+		t.Fatal(err)
+	}
+	asked := askPictures(t, e, svc, e.run, "k1", false)
+	paused, release := make(chan struct{}), make(chan struct{})
+	e.runs.mu.Lock()
+	e.runs.onRevoke = func(domain.RunID) error {
+		close(paused)
+		<-release
+		return nil
+	}
+	e.runs.mu.Unlock()
+	handedOff := make(chan *protocol.Error, 1)
+	reads := e.observe(gitengine.CheckoutObservation{Head: "c1", Clean: true}, nil, 0)
+	o := e.srv.cfg.Git.(observingGit)
+	o.during = func() {
+		go func() {
+			raw, _ := json.Marshal(protocol.RunHandoffParams{RunID: string(e.run.ID), ToMemberID: string(bob.ID)})
+			_, perr := e.srv.Local(e.member.ID).Call(context.Background(), protocol.MethodRunHandoff, raw)
+			handedOff <- perr
+		}()
+		<-paused
+		time.AfterFunc(300*time.Millisecond, func() { close(release) })
+	}
+	e.srv.cfg.Git = o
+	list := attentionResult(t, e, bob.ID)
+	if perr := <-handedOff; perr != nil {
+		t.Fatalf("handoff = %v", perr)
+	}
+	if reads.Load() == 0 {
+		t.Fatal("the list read no checkout")
+	}
+	if !slices.ContainsFunc(list.Items, func(it protocol.AttentionItem) bool { return it.Question != nil && it.Question.ID == asked }) {
+		t.Fatalf("Bob's list during the handoff to him = %+v, want his question", list.Items)
+	}
+}
+
+// goneWorkspaces is a store whose workspaces read as deleted once gone is
+// set.
+type goneWorkspaces struct {
+	store.Store
+	gone *atomic.Bool
+}
+
+func (s goneWorkspaces) GetWorkspace(ctx context.Context, id domain.WorkspaceID) (*domain.Workspace, error) {
+	if s.gone.Load() {
+		return nil, store.ErrNotFound
+	}
+	return s.Store.GetWorkspace(ctx, id)
+}
+
+// A workspace deleted while a list reads drops that workspace's questions
+// with pictures from the list instead of failing it.
+func TestTheListDropsTheQuestionsOfAWorkspaceDeletedDuringTheRead(t *testing.T) {
+	e, svc := newQuestionEnv(t)
+	pictured := askPictures(t, e, svc, e.run, "pictured", false)
+	plain := askOwner(t, svc, e.run.ID, "plain", protocol.CoordQuestionChoice{})
+	gone := &atomic.Bool{}
+	e.srv.cfg.Store = goneWorkspaces{Store: e.srv.cfg.Store, gone: gone}
+	e.observe(gitengine.CheckoutObservation{Head: "c1", Clean: true}, nil, 0)
+	o := e.srv.cfg.Git.(observingGit)
+	o.during = func() { gone.Store(true) }
+	e.srv.cfg.Git = o
+	list := attentionResult(t, e, e.member.ID)
+	has := func(id string) bool {
+		return slices.ContainsFunc(list.Items, func(it protocol.AttentionItem) bool { return it.Question != nil && it.Question.ID == id })
+	}
+	if has(pictured) || !has(plain) {
+		t.Fatalf("list after its workspace went = %+v, want the plain question only", list.Items)
 	}
 }
