@@ -373,7 +373,10 @@ member's role. Reads such as `run.get`, `run.close_check`, `workspace.timeline`,
 to answer a question. `question.answer` needs `write` for a session's
 `needs-input` question and `control` for any other `blocking` one, and is
 refused for a question marked `in_person`
-([Ask the owner](coordination.md#ask-the-owner-and-keep-working)). `run.launch` with `permission_prompts: allow` needs
+([Ask the owner](coordination.md#ask-the-owner-and-keep-working)). A
+connector's answer sends no `shown_checkout`, so it records no checkout
+and no out-of-date mark for a question with pictures.
+`run.launch` with `permission_prompts: allow` needs
 `control` ([Always allow](local-gateway.md#always-allow)). `run.review` with `complete` needs `control` for a live
 session unless its agent reported success and the session awaits review, since
 completing any other live session ends it. Every other method, such as

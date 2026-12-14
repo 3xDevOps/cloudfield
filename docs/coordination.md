@@ -1686,7 +1686,7 @@ version answered and says `in words` for an answer in words:
 <text>`, `Your question q-… ("…"), version <n>, was answered: <member> chose
 option <id>: "<label>"`, and `… version <n>, by its deadline, so your default
 stands: …`. An option answer marked out of date adds `The pictures were out
-of date: taken at <revision>, your checkout was at <commit> when last seen,
+of date: taken at <revision>, your checkout was at <commit> when the answerer's list read it,
 <n> s before the answer.`, with `with uncommitted changes` after the commit when the checkout had them and the
 revisions joined by `and` when there are several; the mail to the parent of
 an ended subsession says `subsession <run_id>'s checkout` instead of `your
@@ -1768,8 +1768,9 @@ An answer in words
 keeps the person's text as written and maps to no option; the record lists
 the options and pictures of the version it answered. For an option answer
 with pictures the record also carries `checkout`, the session's checkout
-as the server last saw it, at most 60 seconds before the answer (empty
-when it saw none), `checkout_observed_at`, when it saw it,
+as the answer's `shown_checkout` carried it and the server read it, at
+most 60 seconds before the answer (empty when the answer carried none or
+it matched no kept read), `checkout_observed_at`, when that read started,
 `checkout_dirty` and `pictures_out_of_date`; the pictures' own `revision` is the commit each was
 taken at.
 
@@ -1816,24 +1817,34 @@ expired; ask the session for new pictures, or answer in words`, with `data`
 least one picture left can be picked, whatever the session's checkout did
 since. Answering adds no checkout read of its own and waits for no
 observation; its admission still takes the server's authorization lock,
-as before. When the option has a `verified` picture whose packet has not
-expired, the answer, a person's or one through a connector (the
-Assistant answers no question with pictures), records the session's checkout as the server last saw it, with
-when it saw it, if that was at most 60 seconds before the answer, and
-records none otherwise; the answer's own time judges the 60 seconds and
-is the time the mail counts from. The server sees a checkout only through
+as before. `question.answer` takes an optional `shown_checkout`
+`{"revision": "<commit>", "dirty": true}`, the question's
+`current_revision` and `current_dirty` as the answerer's Needs you list
+showed them. When the option has a `verified` picture whose packet has not
+expired, the answer records that checkout, with when the server's read of
+it started, if the server kept a read of the session's checkout with that
+commit and that `dirty` flag that started at most 60 seconds before the
+answer, the newest such read; otherwise it records none. The answer's own
+time judges the 60 seconds and is the time the mail counts from. An
+answer that sends no `shown_checkout` records none: the CLI and
+connectors send none, and the dashboard sends what it showed. The
+Assistant answers no question with pictures. `shown_checkout` decides
+only the recorded checkout, the mark and the mail line, never whether or
+which version the answer is taken; a value that matches no kept read
+records none, and one that is not an object is invalid params. The
+server sees a checkout only through
 the reads a Needs you list makes for a member who is the question's
 recipient (`current_revision` below), including a list their connector or
 the Assistant acting for them asks for; workspace access or the right to
 steer alone causes none. Each such read that ends without an error is
-kept, with when it started, unless a read that started later was kept
-already, even when it ends after its list has answered. A screenshot's reads are not kept for
+kept, with when it started, up to the last 8 per session, even when it
+ends after its list has answered. A screenshot's reads are not kept for
 answers. A read that fails, is refused, is still running or ends past
-its deadline leaves the last one seen as it was. What the server saw is
-kept in memory, so a restart forgets it, and the next list that has a
-question with pictures drops what is older than 60 seconds. The recorded checkout says what the
-server last saw, not what the person saw, nor that the pictures show that
-code. An option's pictures are out of date when the session's checkout
+its deadline keeps nothing. The kept reads are in memory, so after a
+restart a `shown_checkout` matches none, and the next list that has a
+question with pictures drops those older than 60 seconds. The recorded
+checkout says what the answerer's list showed, as the server read it,
+not that the pictures show that code. An option's pictures are out of date when the session's checkout
 is at another commit than one of its `verified` pictures whose packet has
 not expired, or has uncommitted changes while the option has such a
 picture; the answer is marked by this rule, and a client shows it from
@@ -1862,20 +1873,20 @@ closed before it was kept), `answer_version`, `answer_checkout`,
 and `coord.question` carries `expired` once its packet is gone or past
 expiry. In `attention.list`, a question with pictures carries
 `current_revision`, the commit its session's checkout was at, and
-`current_dirty`, true when that checkout had uncommitted changes: what an
-answer given now would record, from the same kept read. Both are unset
+`current_dirty`, true when that checkout had uncommitted changes, from the
+newest kept read; an answer that carries them back records that read.
+Both are unset
 while the server has kept no read of the checkout from the last 60
 seconds, and on questions without pictures. Only the question's recipient
 lists it, so no other member learns of the changes: the list checks again,
 after its reads end, that it is the recipient's, and leaves out each
 question with pictures whose session another member answers by then. One
-list, across all its workspaces, waits at most 1 second for reads. A read
-that ends after that is kept for answers at once, so an answer can record
-a checkout its list did not show. A session's read is reused for 5
-seconds from when it ended, whether it succeeded or failed: a commit made
-in that window is not seen, and an answer then carries no warning and no
-mark for it, though an earlier kept read that found the checkout at
-another commit or with uncommitted changes still warns and marks.
+list, across all its workspaces, waits at most 1 second for reads; a read
+that ends after that is kept, and the next list shows it. A session's
+read is reused for 5 seconds from when it ended, whether it succeeded or
+failed: a commit made in that window is not seen, so the list shows, and
+an answer records, the earlier read, which still warns and marks when it
+found the checkout at another commit or with uncommitted changes.
 `question.history` and `coord.question` never set it.
 A question is its recipient's: the member in control of the
 session while one is (`control_held` for anyone else), else the session's

@@ -64,19 +64,34 @@ func (e *testEnv) seenAgo(run domain.RunID, seen gitengine.CheckoutObservation, 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.seen == nil {
-		r.seen = map[domain.RunID]observedCheckout{}
+		r.seen = map[domain.RunID][]observedCheckout{}
 	}
 	if ago < 0 {
 		delete(r.seen, run)
 	} else {
-		r.seen[run] = observedCheckout{CheckoutObservation: seen, at: time.Now().Add(-ago)}
+		r.seen[run] = []observedCheckout{{CheckoutObservation: seen, at: time.Now().Add(-ago)}}
 	}
 	return reads
 }
 
-func (e *testEnv) lastSeen(run domain.RunID) observedCheckout {
-	seen, _ := e.srv.lastObservation(run)
-	return seen
+// lastSeen is the newest reading of run's checkout kept for answers.
+func (e *testEnv) lastSeen(run domain.RunID) (observedCheckout, bool) {
+	r := &e.srv.revisions
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	kept := r.seen[run]
+	if len(kept) == 0 {
+		return observedCheckout{}, false
+	}
+	return kept[len(kept)-1], true
+}
+
+// shown is what a Needs you list shows of seen, as an answer carries it.
+func shown(seen gitengine.CheckoutObservation) *protocol.ShownCheckout {
+	if seen.Head == "" {
+		return nil
+	}
+	return &protocol.ShownCheckout{Revision: seen.Head, Dirty: !seen.Clean}
 }
 
 func historyItem(t *testing.T, e *testEnv, id string) protocol.QuestionHistoryItem {
@@ -145,12 +160,12 @@ func TestNeedsYouListsTheCurrentRevision(t *testing.T) {
 }
 
 // An option answer reads no checkout and is never refused for one that
-// moved: it records the session's checkout as the server last saw it, at
-// most store.AnswerCheckoutMaxAge before, and marks the pictures out of date in
-// history and the mail only when a verified picture shows another
-// checkout. No observation, or an older one, records nothing, and an
-// answer in words records nothing.
-func TestAnAnswerRecordsTheCheckoutLastSeen(t *testing.T) {
+// moved: it records the checkout its list showed when the server kept that
+// reading at most store.AnswerCheckoutMaxAge before, and marks the
+// pictures out of date in history and the mail only when a verified
+// picture shows another checkout. No reading, or an older one, records
+// nothing, and an answer in words records nothing.
+func TestAnAnswerRecordsTheCheckoutItsListShowed(t *testing.T) {
 	e, svc := newQuestionEnv(t)
 	owner := e.srv.Local(e.member.ID)
 	clean := func(head string) gitengine.CheckoutObservation {
@@ -165,12 +180,12 @@ func TestAnAnswerRecordsTheCheckoutLastSeen(t *testing.T) {
 		mail     string
 	}{
 		{name: "moved", seen: clean("c2"), ago: 3 * time.Second, answer: protocol.QuestionAnswerParams{OptionID: "merge"},
-			checkout: "c2", mail: "The pictures were out of date: taken at c1, your checkout was at c2 when last seen, 3 s before the answer."},
+			checkout: "c2", mail: "The pictures were out of date: taken at c1, your checkout was at c2 when the answerer's list read it, 3 s before the answer."},
 		{name: "dirty", seen: gitengine.CheckoutObservation{Head: "c1"}, ago: time.Second, answer: protocol.QuestionAnswerParams{OptionID: "merge"},
-			checkout: "c1", mail: "taken at c1, your checkout was at c1 with uncommitted changes when last seen, 1 s before the answer."},
+			checkout: "c1", mail: "taken at c1, your checkout was at c1 with uncommitted changes when the answerer's list read it, 1 s before the answer."},
 		{name: "same", seen: clean("c1"), answer: protocol.QuestionAnswerParams{OptionID: "merge"}, checkout: "c1"},
 		{name: "inside the age", seen: clean("c2"), ago: store.AnswerCheckoutMaxAge - time.Second, answer: protocol.QuestionAnswerParams{OptionID: "merge"},
-			checkout: "c2", mail: "your checkout was at c2 when last seen, 59 s before the answer."},
+			checkout: "c2", mail: "your checkout was at c2 when the answerer's list read it, 59 s before the answer."},
 		{name: "past the age", seen: clean("c2"), ago: store.AnswerCheckoutMaxAge + time.Second, answer: protocol.QuestionAnswerParams{OptionID: "merge"}},
 		{name: "never seen", ago: -1, answer: protocol.QuestionAnswerParams{OptionID: "merge"}},
 		{name: "words", seen: clean("c2"), answer: protocol.QuestionAnswerParams{Text: "Merge it anyway"}},
@@ -180,7 +195,7 @@ func TestAnAnswerRecordsTheCheckoutLastSeen(t *testing.T) {
 		id := askPictures(t, e, svc, e.run, c.name, false)
 		ids[c.name] = id
 		reads := e.seenAgo(e.run.ID, c.seen, c.ago)
-		c.answer.QuestionID, c.answer.Version = id, 2
+		c.answer.QuestionID, c.answer.Version, c.answer.ShownCheckout = id, 2, shown(c.seen)
 		if _, perr := answerVersioned(t, owner, c.answer); perr != nil || reads.Load() != 0 {
 			t.Fatalf("%s: answer = %v after %d reads, want it taken with none", c.name, perr, reads.Load())
 		}
@@ -203,12 +218,12 @@ func TestAnAnswerRecordsTheCheckoutLastSeen(t *testing.T) {
 	}
 }
 
-// A connector's option answer records the checkout last seen as a
-// person's does. The Assistant cannot answer a question with pictures,
-// nor repeat a person's answer to one, and records nothing; a Needs you
-// list it asks for on the member's behalf still reads and keeps the
-// checkout.
-func TestOptionAnswersRecordTheCheckoutTheAssistantGivesNone(t *testing.T) {
+// An option answer that carries no shown checkout, such as the CLI's or a
+// connector's, records none and no mark. The Assistant cannot answer a
+// question with pictures, nor repeat a person's answer to one, and records
+// nothing; a Needs you list it asks for on the member's behalf still reads
+// and keeps the checkout.
+func TestAnAnswerCarryingNoCheckoutRecordsNone(t *testing.T) {
 	e, svc := newQuestionEnv(t)
 	connector := e.srv.ConnectorLocal(ConnectorGrant{Member: e.member.ID}, "con-test", "ChatGPT", []string{ConnectorScopeRead, ConnectorScopeWrite, ConnectorScopeControl})
 	for name, caller := range map[string]*Local{"owner": e.srv.Local(e.member.ID), "connector": connector} {
@@ -217,8 +232,8 @@ func TestOptionAnswersRecordTheCheckoutTheAssistantGivesNone(t *testing.T) {
 		if _, perr := answerVersioned(t, caller, protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge", Version: 2}); perr != nil {
 			t.Fatalf("%s's answer = %v", name, perr)
 		}
-		if got := historyItem(t, e, id); got.AnswerCheckout != "c2" || !got.PicturesOutOfDate {
-			t.Fatalf("%s's answer in history %+v, want checkout c2 and the mark", name, got)
+		if got := historyItem(t, e, id); got.AnswerCheckout != "" || got.AnswerCheckoutObservedAt != "" || got.PicturesOutOfDate {
+			t.Fatalf("%s's answer in history %+v, want no checkout and no mark", name, got)
 		}
 	}
 
@@ -246,7 +261,7 @@ func TestOptionAnswersRecordTheCheckoutTheAssistantGivesNone(t *testing.T) {
 	if _, perr := e.srv.AssistantLocal(e.member.ID).Call(t.Context(), protocol.MethodAttentionList, json.RawMessage(`{}`)); perr != nil {
 		t.Fatalf("the Assistant's list = %v", perr)
 	}
-	if got := e.lastSeen(e.run.ID); reads.Load() == 0 || got.Head != "c7" {
+	if got, _ := e.lastSeen(e.run.ID); reads.Load() == 0 || got.Head != "c7" {
 		t.Fatalf("after the Assistant's list: %d reads, kept %+v; want c7 kept", reads.Load(), got)
 	}
 }
@@ -255,7 +270,7 @@ func TestOptionAnswersRecordTheCheckoutTheAssistantGivesNone(t *testing.T) {
 // record: a refused answer records nothing, their lists read no checkout
 // of a session whose questions they may not answer, only a real read
 // stores an observation, and reads held busy store nothing, so the answer
-// records the last real read or, once that is too old, none.
+// records the shown read while it is kept or, once that is too old, none.
 // An option whose pictures are none of them verified and live records
 // nothing.
 func TestOthersCannotShapeTheRecordedCheckout(t *testing.T) {
@@ -265,7 +280,7 @@ func TestOthersCannotShapeTheRecordedCheckout(t *testing.T) {
 
 	refused := askPictures(t, e, svc, e.run, "refused", false)
 	e.seenAgo(e.run.ID, gitengine.CheckoutObservation{Head: "c2", Clean: true}, time.Second)
-	if _, perr := answerVersioned(t, e.srv.Local(bob.ID), protocol.QuestionAnswerParams{QuestionID: refused, OptionID: "merge", Version: 2}); perr == nil || perr.Code != protocol.CodeDenied {
+	if _, perr := answerVersioned(t, e.srv.Local(bob.ID), protocol.QuestionAnswerParams{QuestionID: refused, OptionID: "merge", Version: 2, ShownCheckout: &protocol.ShownCheckout{Revision: "c2"}}); perr == nil || perr.Code != protocol.CodeDenied {
 		t.Fatalf("Bob's answer = %v, want a refusal", perr)
 	}
 	if _, perr := answerVersioned(t, owner, protocol.QuestionAnswerParams{QuestionID: refused, OptionID: "merge", Version: 1}); perr == nil {
@@ -286,7 +301,7 @@ func TestOthersCannotShapeTheRecordedCheckout(t *testing.T) {
 	if item := attentionItems(t, e, e.member.ID, protocol.AttentionListParams{})[e.run.ID]; item.Question == nil || item.Question.CurrentRevision != "c3" {
 		t.Fatalf("the owner's list = %+v, want the session's question at c3", item)
 	}
-	if _, perr := answerVersioned(t, owner, protocol.QuestionAnswerParams{QuestionID: refused, OptionID: "merge", Version: 2}); perr != nil {
+	if _, perr := answerVersioned(t, owner, protocol.QuestionAnswerParams{QuestionID: refused, OptionID: "merge", Version: 2, ShownCheckout: &protocol.ShownCheckout{Revision: "c3"}}); perr != nil {
 		t.Fatal(perr)
 	}
 	if got := historyItem(t, e, refused); got.AnswerCheckout != "c3" {
@@ -300,7 +315,7 @@ func TestOthersCannotShapeTheRecordedCheckout(t *testing.T) {
 		if attentionItems(t, e, e.member.ID, protocol.AttentionListParams{}); busy.Load() == 0 {
 			t.Fatal("the list read no checkout")
 		}
-		if _, perr := answerVersioned(t, owner, protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge", Version: 2}); perr != nil {
+		if _, perr := answerVersioned(t, owner, protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge", Version: 2, ShownCheckout: &protocol.ShownCheckout{Revision: "c4"}}); perr != nil {
 			t.Fatalf("answer while reads are busy = %v", perr)
 		}
 		want := "c4"
@@ -327,7 +342,7 @@ func TestOthersCannotShapeTheRecordedCheckout(t *testing.T) {
 	}
 	e.seenAgo(e.run.ID, gitengine.CheckoutObservation{Head: "c2", Clean: true}, time.Second)
 	for name, id := range map[string]string{"only unverified pictures": unverified, "its verified picture expired": lapsed} {
-		if _, perr := answerVersioned(t, owner, protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge", Version: 1}); perr != nil {
+		if _, perr := answerVersioned(t, owner, protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge", Version: 1, ShownCheckout: &protocol.ShownCheckout{Revision: "c2"}}); perr != nil {
 			t.Fatalf("answer with %s = %v", name, perr)
 		}
 		if got := historyItem(t, e, id); got.AnswerCheckout != "" || got.PicturesOutOfDate {
@@ -420,7 +435,7 @@ func TestNeedsYouWaitsOneBudgetForAllWorkspaces(t *testing.T) {
 // Only a read that returned to a Needs you list without an error is kept
 // for an answer, stamped with when it started: a read made for anything
 // else, such as a screenshot, keeps nothing, a read that returns past its
-// deadline keeps nothing, a read never replaces one that started later,
+// deadline keeps nothing, an older read never becomes the newest kept,
 // and a list forgets what is older than an answer records.
 func TestOnlyTheListKeepsWhatAnAnswerRecords(t *testing.T) {
 	e, svc := newQuestionEnv(t)
@@ -433,7 +448,7 @@ func TestOnlyTheListKeepsWhatAnAnswerRecords(t *testing.T) {
 	e.observe(gitengine.CheckoutObservation{Head: "c2", Clean: true}, nil, 0)
 	before := time.Now()
 	list()
-	kept := e.lastSeen(e.run.ID)
+	kept, _ := e.lastSeen(e.run.ID)
 	if kept.Head != "c2" || !kept.Clean || kept.at.Before(before) || kept.at.After(time.Now()) {
 		t.Fatalf("after a list: kept %+v, want c2 read during the list", kept)
 	}
@@ -442,7 +457,7 @@ func TestOnlyTheListKeepsWhatAnAnswerRecords(t *testing.T) {
 	if _, err := e.srv.cfg.Git.(checkoutObserver).ObserveRun(t.Context(), e.run.ID); err != nil {
 		t.Fatal(err)
 	}
-	if got := e.lastSeen(e.run.ID); got != kept {
+	if got, _ := e.lastSeen(e.run.ID); got != kept {
 		t.Fatalf("after a read outside a list: kept %+v, want %+v", got, kept)
 	}
 
@@ -452,30 +467,108 @@ func TestOnlyTheListKeepsWhatAnAnswerRecords(t *testing.T) {
 	slow := e.srv.revisions.runs[e.run.ID]
 	e.srv.revisions.mu.Unlock()
 	<-slow.done
-	if got := e.lastSeen(e.run.ID); got != kept {
+	if got, _ := e.lastSeen(e.run.ID); got != kept {
 		t.Fatalf("after a read past its deadline: kept %+v, want %+v", got, kept)
 	}
 
 	older := observedCheckout{CheckoutObservation: gitengine.CheckoutObservation{Head: "c4", Clean: true}, at: kept.at.Add(-time.Second)}
 	e.srv.revisions.keep(e.run.ID, older)
-	if got := e.lastSeen(e.run.ID); got != kept {
+	if got, _ := e.lastSeen(e.run.ID); got != kept {
 		t.Fatalf("after an older read ended: kept %+v, want %+v", got, kept)
 	}
 
 	e.seenAgo(e.run.ID, gitengine.CheckoutObservation{Head: "c5", Clean: true}, store.AnswerCheckoutMaxAge+time.Second)
 	e.observe(gitengine.CheckoutObservation{}, gitengine.ErrObserveBusy, 0)
 	list()
-	if seen, ok := e.srv.lastObservation(e.run.ID); ok {
+	if seen, ok := e.lastSeen(e.run.ID); ok {
 		t.Fatalf("a list kept %+v, older than an answer records", seen)
 	}
 }
 
+// A carried checkout records only a reading the server kept for that
+// session within the window, and never refuses the answer: a made-up
+// commit, a commit kept for another session, one kept too long ago, one
+// kept clean carried as dirty, an empty one, and any after a restart
+// forgot the kept reads all record none. Of equal kept readings the
+// newest is recorded. A member who may not answer records nothing with
+// one. A shown_checkout that is not an object is invalid params.
+func TestACarriedCheckoutRecordsOnlyWhatTheServerKept(t *testing.T) {
+	e, svc := newQuestionEnv(t)
+	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	owner := e.srv.Local(e.member.ID)
+	keepAt := func(run domain.RunID, seen gitengine.CheckoutObservation, ago time.Duration) time.Time {
+		at := time.Now().Add(-ago)
+		e.srv.revisions.mu.Lock()
+		if e.srv.revisions.seen == nil {
+			e.srv.revisions.seen = map[domain.RunID][]observedCheckout{}
+		}
+		e.srv.revisions.mu.Unlock()
+		e.srv.revisions.keep(run, observedCheckout{CheckoutObservation: seen, at: at})
+		return at
+	}
+	c2 := gitengine.CheckoutObservation{Head: "c2", Clean: true}
+	for _, c := range []struct {
+		name    string
+		prepare func()
+		carried *protocol.ShownCheckout
+	}{
+		{name: "made-up commit", prepare: func() { keepAt(e.run.ID, c2, time.Second) }, carried: &protocol.ShownCheckout{Revision: "c-made-up"}},
+		{name: "kept for another session", prepare: func() { keepAt("run-other", gitengine.CheckoutObservation{Head: "c8", Clean: true}, time.Second) },
+			carried: &protocol.ShownCheckout{Revision: "c8"}},
+		{name: "kept too long ago", prepare: func() { keepAt(e.run.ID, c2, store.AnswerCheckoutMaxAge+time.Second) }, carried: &protocol.ShownCheckout{Revision: "c2"}},
+		{name: "kept clean, carried dirty", prepare: func() { keepAt(e.run.ID, c2, time.Second) }, carried: &protocol.ShownCheckout{Revision: "c2", Dirty: true}},
+		{name: "empty", prepare: func() { keepAt(e.run.ID, c2, time.Second) }, carried: &protocol.ShownCheckout{}},
+		{name: "after a restart", prepare: func() {
+			keepAt(e.run.ID, c2, time.Second)
+			e.srv.revisions.mu.Lock()
+			e.srv.revisions.seen = nil
+			e.srv.revisions.mu.Unlock()
+		}, carried: &protocol.ShownCheckout{Revision: "c2"}},
+	} {
+		id := askPictures(t, e, svc, e.run, c.name, false)
+		e.seenAgo(e.run.ID, gitengine.CheckoutObservation{}, -1)
+		c.prepare()
+		if _, perr := answerVersioned(t, owner, protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge", Version: 2, ShownCheckout: c.carried}); perr != nil {
+			t.Fatalf("%s: answer = %v, want it taken", c.name, perr)
+		}
+		if got := historyItem(t, e, id); got.AnswerCheckout != "" || got.AnswerCheckoutObservedAt != "" || got.PicturesOutOfDate {
+			t.Errorf("%s: recorded %+v, want no checkout and no mark", c.name, got)
+		}
+	}
+
+	id := askPictures(t, e, svc, e.run, "newest", false)
+	e.seenAgo(e.run.ID, gitengine.CheckoutObservation{}, -1)
+	keepAt(e.run.ID, c2, 10*time.Second)
+	newest := keepAt(e.run.ID, c2, 2*time.Second)
+	keepAt(e.run.ID, gitengine.CheckoutObservation{Head: "c3", Clean: true}, time.Second)
+	if _, perr := answerVersioned(t, e.srv.Local(bob.ID), protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge", Version: 2, ShownCheckout: &protocol.ShownCheckout{Revision: "c2"}}); perr == nil {
+		t.Fatal("Bob's answer was taken")
+	}
+	if q, err := svc.Question(t.Context(), id); err != nil || q.State != protocol.QuestionOpen || q.AnswerCheckout != "" {
+		t.Fatalf("after Bob's answer with a carried checkout: %+v, %v; want the question open with nothing recorded", q, err)
+	}
+	raw := json.RawMessage(`{"question_id":"` + id + `","option_id":"merge","version":2,"shown_checkout":"c2"}`)
+	if _, perr := owner.Call(t.Context(), protocol.MethodQuestionAnswer, raw); perr == nil || perr.Code != protocol.CodeInvalidParams {
+		t.Fatalf("shown_checkout as a string = %v, want invalid params", perr)
+	}
+	if _, perr := answerVersioned(t, owner, protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge", Version: 2, ShownCheckout: &protocol.ShownCheckout{Revision: "c2"}}); perr != nil {
+		t.Fatal(perr)
+	}
+	got := historyItem(t, e, id)
+	observed, err := time.Parse(time.RFC3339Nano, got.AnswerCheckoutObservedAt)
+	if got.AnswerCheckout != "c2" || err != nil || observed.Sub(newest).Abs() > time.Millisecond {
+		t.Fatalf("of two equal kept readings recorded %+v, want c2 read at %v, the newer", got, newest)
+	}
+}
+
 // The screen and the record agree: for a clean checkout at the pictures'
-// commit, one moved to another commit, one with uncommitted changes and
-// one the server has not seen, what Needs you lists (current_revision,
-// current_dirty) is what the recipient's answer within a minute records
-// (answer_checkout, its dirty flag, pictures_out_of_date), and the mail
-// warns exactly when the pictures are out of date.
+// commit, one moved to another commit, one with uncommitted changes, one
+// moved with uncommitted changes and no reading, what Needs you lists
+// (current_revision, current_dirty), carried back as the answer's
+// shown_checkout, is what the answer records (answer_checkout, its dirty
+// flag, answer_checkout_observed_at as the kept read's start,
+// pictures_out_of_date), and the mail warns exactly when the pictures are
+// out of date.
 func TestTheListAndTheRecordAgree(t *testing.T) {
 	e, svc := newQuestionEnv(t)
 	owner := e.srv.Local(e.member.ID)
@@ -489,10 +582,12 @@ func TestTheListAndTheRecordAgree(t *testing.T) {
 	}{
 		{name: "clean", seen: &gitengine.CheckoutObservation{Head: "c1", Clean: true}, revision: "c1"},
 		{name: "moved", seen: &gitengine.CheckoutObservation{Head: "c2", Clean: true}, revision: "c2", marked: true,
-			mail: "taken at c1, your checkout was at c2 when last seen,"},
+			mail: "taken at c1, your checkout was at c2 when the answerer's list read it,"},
 		{name: "uncommitted", seen: &gitengine.CheckoutObservation{Head: "c1"}, revision: "c1", dirty: true, marked: true,
-			mail: "taken at c1, your checkout was at c1 with uncommitted changes when last seen,"},
-		{name: "not seen"},
+			mail: "taken at c1, your checkout was at c1 with uncommitted changes when the answerer's list read it,"},
+		{name: "moved plus uncommitted", seen: &gitengine.CheckoutObservation{Head: "c2"}, revision: "c2", dirty: true, marked: true,
+			mail: "taken at c1, your checkout was at c2 with uncommitted changes when the answerer's list read it,"},
+		{name: "no reading"},
 	}
 	ids := map[string]string{}
 	for _, row := range rows {
@@ -506,13 +601,19 @@ func TestTheListAndTheRecordAgree(t *testing.T) {
 		if listed == nil || listed.CurrentRevision != row.revision || listed.CurrentDirty != row.dirty {
 			t.Fatalf("%s: listed %+v, want current_revision %q, current_dirty %v", row.name, listed, row.revision, row.dirty)
 		}
-		if _, perr := answerVersioned(t, owner, protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge", Version: 2}); perr != nil {
+		carried := shown(gitengine.CheckoutObservation{Head: listed.CurrentRevision, Clean: !listed.CurrentDirty})
+		if _, perr := answerVersioned(t, owner, protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge", Version: 2, ShownCheckout: carried}); perr != nil {
 			t.Fatalf("%s: answer = %v", row.name, perr)
 		}
 		got := historyItem(t, e, id)
 		if got.AnswerCheckout != row.revision || got.AnswerCheckoutDirty != row.dirty || got.PicturesOutOfDate != row.marked {
-			t.Errorf("%s: recorded checkout %q dirty %v out of date %v; the list showed %q dirty %v and wants the mark %v",
-				row.name, got.AnswerCheckout, got.AnswerCheckoutDirty, got.PicturesOutOfDate, row.revision, row.dirty, row.marked)
+			t.Errorf("%s: carried %+v, recorded checkout %q dirty %v out of date %v; the list showed %q dirty %v and wants the mark %v",
+				row.name, carried, got.AnswerCheckout, got.AnswerCheckoutDirty, got.PicturesOutOfDate, row.revision, row.dirty, row.marked)
+		}
+		kept, ok := e.lastSeen(e.run.ID)
+		observed, err := time.Parse(time.RFC3339Nano, got.AnswerCheckoutObservedAt)
+		if ok != (row.seen != nil) || ok && (err != nil || observed.Sub(kept.at).Abs() > time.Millisecond) || !ok && got.AnswerCheckoutObservedAt != "" {
+			t.Errorf("%s: observed_at %q, want the kept read's start %v (kept %v)", row.name, got.AnswerCheckoutObservedAt, kept.at, ok)
 		}
 	}
 	inbox, perr := svc.Inbox(t.Context(), e.run.ID, protocol.CoordInboxParams{})

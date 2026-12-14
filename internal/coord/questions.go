@@ -495,7 +495,7 @@ func (s *Service) AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*
 				now += " with uncommitted changes"
 			}
 			line := "\nThe pictures were out of date: taken at " + strings.Join(taken, " and ") + ", %s checkout was at " + now +
-				fmt.Sprintf(" when last seen, %d s before the answer.", age/time.Second)
+				fmt.Sprintf(" when the answerer's list read it, %d s before the answer.", age/time.Second)
 			outOfDate, parentOutOfDate = fmt.Sprintf(line, "your"), fmt.Sprintf(line, "subsession "+string(q.RunID)+"'s")
 		}
 	}

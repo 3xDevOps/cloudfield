@@ -138,26 +138,37 @@ func (s *Server) observe(ctx context.Context, run domain.RunID) (seen gitengine.
 	return seen, err == nil
 }
 
-// lastObservation is run's last checkout reading that returned to a
-// Needs you list.
-func (s *Server) lastObservation(run domain.RunID) (observedCheckout, bool) {
+// shownObservation is the newest reading of run's checkout kept for a
+// Needs you list that equals shown.
+func (s *Server) shownObservation(run domain.RunID, shown *protocol.ShownCheckout) (observedCheckout, bool) {
+	if shown == nil {
+		return observedCheckout{}, false
+	}
 	r := &s.revisions
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	seen, ok := r.seen[run]
-	return seen, ok
+	kept := r.seen[run]
+	for i := len(kept) - 1; i >= 0; i-- {
+		if kept[i].Head == shown.Revision && kept[i].Clean != shown.Dirty {
+			return kept[i], true
+		}
+	}
+	return observedCheckout{}, false
 }
+
+// keptReads bounds the readings of one run's checkout kept for answers.
+const keptReads = 8
 
 // revisionReads shares checkout reads between attention.list calls: a read
 // is reused for revisionFresh, known or not, and one still running is
-// joined rather than started again. seen keeps each run's last read that
-// returned to the list without an error, for an answer to record, until it
-// is older than an answer records; a read never replaces one that started
-// later.
+// joined rather than started again. seen keeps each run's last keptReads
+// reads that returned to the list without an error, oldest start first,
+// for an answer to match what its list showed, until they are older than
+// an answer records.
 type revisionReads struct {
 	mu   sync.Mutex
 	runs map[domain.RunID]*revisionRead
-	seen map[domain.RunID]observedCheckout
+	seen map[domain.RunID][]observedCheckout
 }
 
 // observedCheckout is a checkout reading and when its read started.
@@ -169,9 +180,16 @@ type observedCheckout struct {
 func (r *revisionReads) keep(run domain.RunID, seen observedCheckout) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if last, ok := r.seen[run]; !ok || seen.at.After(last.at) {
-		r.seen[run] = seen
+	kept := r.seen[run]
+	i := len(kept)
+	for i > 0 && kept[i-1].at.After(seen.at) {
+		i--
 	}
+	kept = slices.Insert(kept, i, seen)
+	if len(kept) > keptReads {
+		kept = kept[len(kept)-keptReads:]
+	}
+	r.seen[run] = kept
 }
 
 type revisionRead struct {
@@ -196,16 +214,18 @@ func (s *Server) listedRevisions(ctx context.Context, runs []domain.RunID) map[d
 		r.runs = map[domain.RunID]*revisionRead{}
 	}
 	if r.seen == nil {
-		r.seen = map[domain.RunID]observedCheckout{}
+		r.seen = map[domain.RunID][]observedCheckout{}
 	}
 	for run, read := range r.runs {
 		if read.finished() && now.Sub(read.at) > time.Minute {
 			delete(r.runs, run)
 		}
 	}
-	for run, seen := range r.seen {
-		if now.Sub(seen.at) > store.AnswerCheckoutMaxAge {
+	for run, kept := range r.seen {
+		if kept = slices.DeleteFunc(kept, func(seen observedCheckout) bool { return now.Sub(seen.at) > store.AnswerCheckoutMaxAge }); len(kept) == 0 {
 			delete(r.seen, run)
+		} else {
+			r.seen[run] = kept
 		}
 	}
 	for _, run := range runs {
@@ -241,8 +261,8 @@ wait:
 	defer r.mu.Unlock()
 	now = time.Now()
 	for _, run := range runs {
-		if seen, ok := r.seen[run]; ok && now.Sub(seen.at) <= store.AnswerCheckoutMaxAge {
-			out[run] = seen.CheckoutObservation
+		if kept := r.seen[run]; len(kept) > 0 && now.Sub(kept[len(kept)-1].at) <= store.AnswerCheckoutMaxAge {
+			out[run] = kept[len(kept)-1].CheckoutObservation
 		}
 	}
 	return out

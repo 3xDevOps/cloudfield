@@ -47,9 +47,9 @@ func TestAnAnswerRecordsWhetherItsPicturesWereOutOfDate(t *testing.T) {
 		line                          string
 	}{
 		{name: "moved", option: "wait", checkout: "c2", outOfDate: true,
-			line: "\nThe pictures were out of date: taken at c1, your checkout was at c2 when last seen, 2 s before the answer."},
+			line: "\nThe pictures were out of date: taken at c1, your checkout was at c2 when the answerer's list read it, 2 s before the answer."},
 		{name: "changed", option: "wait", checkout: "c1", checkoutDirty: true, outOfDate: true,
-			line: "\nThe pictures were out of date: taken at c1, your checkout was at c1 with uncommitted changes when last seen, 2 s before the answer."},
+			line: "\nThe pictures were out of date: taken at c1, your checkout was at c1 with uncommitted changes when the answerer's list read it, 2 s before the answer."},
 		{name: "same", option: "wait", checkout: "c1"},
 		{name: "unknown", option: "wait"},
 		{name: "unverified", option: "merge", checkout: "c2"},
@@ -114,7 +114,7 @@ func TestAnAnswerRecordsWhetherItsPicturesWereOutOfDate(t *testing.T) {
 		}
 	}
 	parent := recorder.closes[ids["moved"]].ParentReply
-	if want := "\nThe pictures were out of date: taken at c1, subsession " + string(run) + "'s checkout was at c2 when last seen, 2 s before the answer."; parent == nil || !strings.Contains(parent.Body, want) {
+	if want := "\nThe pictures were out of date: taken at c1, subsession " + string(run) + "'s checkout was at c2 when the answerer's list read it, 2 s before the answer."; parent == nil || !strings.Contains(parent.Body, want) {
 		t.Errorf("parent's mail = %+v, want the line %q", parent, want)
 	}
 }
@@ -149,7 +149,7 @@ func TestAnAnswerJudgesTheCheckoutsAgeOnce(t *testing.T) {
 		}
 	}
 	for _, body := range inboxBodies(t, h, run) {
-		if strings.Contains(body, "out of date") && !strings.Contains(body, "your checkout was at c2 when last seen, 60 s before the answer.") {
+		if strings.Contains(body, "out of date") && !strings.Contains(body, "your checkout was at c2 when the answerer's list read it, 60 s before the answer.") {
 			t.Errorf("mail %q, want 60 s at most", body)
 		}
 	}

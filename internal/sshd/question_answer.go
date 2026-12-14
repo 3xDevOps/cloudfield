@@ -121,14 +121,14 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 	}
 	var answered *store.Question
 	var expired *protocol.Error
-	// The answer records the session's checkout as a Needs you list last
-	// read it, and reads none itself.
+	// The answer records the checkout its Needs you list showed, when the
+	// server kept that reading, and reads none itself.
 	act := func() error {
 		var record bool
 		if record, expired = s.judgePictures(ctx, svc, answer); expired != nil {
 			return expired
 		}
-		if seen, ok := s.lastObservation(q.RunID); record && ok {
+		if seen, ok := s.shownObservation(q.RunID, p.ShownCheckout); record && ok {
 			answer.Checkout, answer.CheckoutDirty, answer.CheckoutObservedAt = seen.Head, !seen.Clean, seen.at
 		}
 		answered, err = svc.AnswerQuestion(ctx, answer)

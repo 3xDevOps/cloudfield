@@ -341,11 +341,19 @@ func validID(id string, most int) bool {
 // answer to another version is refused. A retry with the same
 // IdempotencyKey and answer returns the first answer's result.
 type QuestionAnswerParams struct {
-	QuestionID     string `json:"question_id"`
-	OptionID       string `json:"option_id,omitempty"`
-	Text           string `json:"text,omitempty"`
-	Version        int    `json:"version,omitempty"`
-	IdempotencyKey string `json:"idempotency_key,omitempty"`
+	QuestionID     string         `json:"question_id"`
+	OptionID       string         `json:"option_id,omitempty"`
+	Text           string         `json:"text,omitempty"`
+	Version        int            `json:"version,omitempty"`
+	IdempotencyKey string         `json:"idempotency_key,omitempty"`
+	ShownCheckout  *ShownCheckout `json:"shown_checkout,omitempty"`
+}
+
+// ShownCheckout is the asking session's checkout as the answerer's Needs
+// you list showed it: the question's current_revision and current_dirty.
+type ShownCheckout struct {
+	Revision string `json:"revision"`
+	Dirty    bool   `json:"dirty,omitempty"`
 }
 
 // QuestionAnswerResult is the question's state after the answer:
