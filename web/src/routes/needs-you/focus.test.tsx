@@ -944,10 +944,12 @@ describe('Focus zoom and receipts', () => {
     opener.focus()
     fireEvent.click(opener)
     const dialog = within(await screen.findByRole('dialog', { name: 'B · Hourly map' }))
-    expect(dialog.getByText('150%')).toBeDefined()
+    expect(dialog.getAllByText('Fit')).toHaveLength(2)
+    fireEvent.click(dialog.getByRole('button', { name: 'Zoom in' }))
+    expect(dialog.getByText('100%')).toBeDefined()
+    fireEvent.click(dialog.getByRole('button', { name: 'Zoom in' }))
     fireEvent.click(dialog.getByRole('button', { name: 'Zoom in' }))
     expect(dialog.getByText('200%')).toBeDefined()
-    fireEvent.click(dialog.getByRole('button', { name: 'Zoom out' }))
     fireEvent.click(dialog.getByRole('button', { name: 'Zoom out' }))
     fireEvent.click(dialog.getByRole('button', { name: 'Zoom out' }))
     expect(dialog.getByText('100%')).toBeDefined()
@@ -964,7 +966,7 @@ describe('Focus zoom and receipts', () => {
     expect(send).not.toHaveBeenCalled()
 
     fireEvent.click(opener)
-    expect(within(await screen.findByRole('dialog', { name: 'B · Hourly map' })).getByText('150%')).toBeDefined()
+    expect(within(await screen.findByRole('dialog', { name: 'B · Hourly map' })).getAllByText('Fit')).toHaveLength(2)
   })
 
   it('keeps a receipt for each decision answered here once it leaves the list, with the proof it was shown', async () => {
@@ -2198,5 +2200,53 @@ describe('Pictures against uncommitted changes', () => {
     expect(view.getByText('This decision changed. Review it again.')).toBeDefined()
     await settled()
     expect(send).not.toHaveBeenCalled()
+  })
+})
+
+describe('Focus actions and pictures in reach', () => {
+  it.each([1440, 390])('pins the actions on a solid ground at %i and keeps what scrolls into view above them', async (width) => {
+    const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.hasAttribute('data-actions') ? 132 : 0
+    })
+    onTestFinished(() => height.mockRestore())
+    await showNeedsYou(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', { ...chart, current_revision: '9c42f06aa' }) : item)), 'q-chart')
+    atViewport(width)
+    const view = await screen.findByRole('region', { name: `Review ${chart.text}` })
+    const scroller = view.querySelector('[data-actions]')!.closest<HTMLElement>('[data-pinned-actions]')!
+    expect(scroller.className).toContain('overflow-y-auto')
+    expect(scroller.className).toContain('[&_[data-actions]]:sticky')
+    expect(scroller.className).toContain('[&_[data-actions]]:bg-canvas')
+    expect(scroller.className).toContain('scroll-pb-[calc(var(--actions-height,6rem)+0.75rem)]')
+    expect(scroller.style.getPropertyValue('--actions-height')).toBe('132px')
+  })
+
+  it('scrolls a control focused behind the pinned actions clear of them, and nothing for a control in them', async () => {
+    const view = within(await openChart().then(() => screen.getByRole('region', { name: `Review ${chart.text}` })))
+    const row = screen.getByRole('region', { name: `Review ${chart.text}` }).querySelector<HTMLElement>('[data-actions]')!
+    const scroller = row.closest<HTMLElement>('[data-pinned-actions]')!
+    const scrolled = vi.fn()
+    scroller.scrollBy = scrolled
+    const at = (el: HTMLElement, top: number, bottom: number) => vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({ top, bottom } as DOMRect)
+    at(row, 700, 790)
+    const zoom = view.getByRole('button', { name: 'Zoom Hourly map' })
+    at(zoom, 706, 750)
+    act(() => zoom.focus())
+    expect(scrolled.mock.calls).toEqual([[{ top: 62 }]])
+    const words = view.getByRole('button', { name: 'Answer in words' })
+    at(words, 720, 764)
+    act(() => words.focus())
+    expect(scrolled).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the top of the phone picture at the desktop picture\'s height in Compare', async () => {
+    const sized = (p: QuestionPicture) => ({ ...p, ...(p.viewport === 'phone' ? { width: 390, height: 1600 } : { width: 1440, height: 900 }) })
+    const shaped = { ...chart, options: chart.options!.map((option) => ({ ...option, pictures: option.pictures!.map(sized) })) }
+    await showNeedsYou(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', shaped) : item)), 'q-chart')
+    const view = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
+    fireEvent.click(view.getByRole('radio', { name: 'Compare desktop and phone' }))
+    const phone = await view.findByRole('img', { name: 'B, Hourly map, Phone, picture 1 of 1' })
+    expect(phone.className).toContain('object-cover object-top')
+    expect(phone.parentElement!.style.aspectRatio).toBe('')
+    expect(phone.closest('.grid')!.className).toContain('grid-cols-[minmax(0,2fr)_minmax(0,1fr)]')
   })
 })

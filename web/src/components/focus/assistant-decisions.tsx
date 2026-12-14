@@ -1,5 +1,6 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { AssistantSheet } from '@/components/assistant/suggestion'
+import { pinnedActions } from '@/components/focus/decision'
 import { blocks, decisionGroups, plural, type DecisionGroup } from '@/components/focus/decisions'
 import { DecisionGroupCard, OpenDecision, useAnsweredGroups, useBatchReceipts, useGroupTally } from '@/components/focus/group'
 import { Button } from '@/components/ui/button'
@@ -95,8 +96,10 @@ export function AssistantDecisions() {
     // also holds a whole picture and its caption above those actions.
     <section
       aria-label="Decisions"
+      data-pinned-actions
       className={cn(
-        'flex max-h-[70%] shrink scroll-pb-24 flex-col gap-4 overflow-y-auto px-3 pt-3 [&_[data-actions]]:sticky [&_[data-actions]]:bottom-0 [&_[data-actions]]:z-10 [&_[data-actions]]:pb-3',
+        'flex max-h-[70%] shrink flex-col gap-4 overflow-y-auto px-3 pt-3',
+        pinnedActions,
         sheet
           ? 'min-h-[min(34rem,60%)] [&_[data-actions]]:bg-raised [&_[data-actions]]:shadow-[0_-1rem_1rem_-0.5rem_var(--color-raised)]'
           : 'min-h-[min(6rem,20%)] [&_[data-actions]]:bg-canvas [&_[data-actions]]:shadow-[0_-1rem_1rem_-0.5rem_var(--color-canvas)]',

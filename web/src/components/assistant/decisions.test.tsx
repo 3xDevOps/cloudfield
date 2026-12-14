@@ -563,3 +563,26 @@ describe('Focus in the Assistant, round 2', () => {
     expect(region.className).not.toContain('shrink-0')
   })
 })
+
+describe('Focus actions stay in reach in the Assistant', () => {
+  const rowHeight = () => {
+    const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.hasAttribute('data-actions') ? 132 : 0
+    })
+    onTestFinished(() => height.mockRestore())
+  }
+
+  it.each(['desktop', 'phone'])('pins the actions on %s and keeps what scrolls into view above them', async (size) => {
+    items = [ask(chart)]
+    rowHeight()
+    if (size === 'phone') atViewport(390)
+    render(<AppShell />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Assistant' }))
+    const region = await screen.findByRole('region', { name: 'Decisions' })
+    const row = (await within(region).findByRole('region', { name: `Review ${chart.text}` })).querySelector('[data-actions]')!
+    expect(row.closest('[data-pinned-actions]')).toBe(region)
+    expect(region.className).toContain('[&_[data-actions]]:sticky')
+    expect(region.className).toContain('scroll-pb-[calc(var(--actions-height,6rem)+0.75rem)]')
+    expect(region.style.getPropertyValue('--actions-height')).toBe('132px')
+  })
+})

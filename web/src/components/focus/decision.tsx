@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type FocusEvent, type ReactNode } from 'react'
 import { create, type StoreApi } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import { ArrowLeft, ArrowUp, Check, CircleAlert, Clock, Columns2, GitCommitHorizontal, Info, MessageSquare, Monitor, RefreshCw, Smartphone, ZoomIn } from '@/components/icons'
@@ -132,6 +132,12 @@ async function askForPictures(item: AttentionItem, q: AttentionQuestion, surface
 /** How long Confirm on a decision with pictures waits for its list read before it sends with what the screen shows. */
 export const confirmReadMs = 1500
 
+/**
+ * For the scroller a decision sits in: its actions stay at the bottom while the rest scrolls, and a control scrolled into
+ * view stops above them, by the room the decision measures for them.
+ */
+export const pinnedActions = 'scroll-pb-[calc(var(--actions-height,6rem)+0.75rem)] [&_[data-actions]]:sticky [&_[data-actions]]:bottom-0 [&_[data-actions]]:z-10 [&_[data-actions]]:pb-3'
+
 /** What the screen shows of a decision with one option chosen; a read that changes it stops Confirm. */
 const shownOf = (q: AttentionQuestion | undefined, option: string) => q && JSON.stringify([
   q.version ?? 1, q.state, q.ended, q.to_parent, q.answers, proofOf(q, option),
@@ -244,12 +250,14 @@ function OptionTile({ runID, choice, picked }: { runID: string; choice: Choice; 
   )
 }
 
-function Frame({ runID, choice, viewport, label, shown }: {
+function Frame({ runID, choice, viewport, label, shown, fill }: {
   runID: string
   choice: Choice
   viewport: Viewport
   label?: boolean
   shown?: [number, (index: number) => void]
+  /** Takes the height its row gives it and shows the top of the picture, as the phone picture beside the desktop one does. */
+  fill?: boolean
 }) {
   const pictures = choice.pictures[viewport]
   const own = useState(0)
@@ -260,14 +268,14 @@ function Frame({ runID, choice, viewport, label, shown }: {
   // A tall phone picture alone is held lower so the actions stay on screen; beside the desktop one it keeps its shape.
   const cap = viewport === 'phone' && !label ? 'min(28rem,38dvh)' : 'min(24rem,55dvh)'
   // A frame of known shape fits its picture, centred; one of unknown shape takes the width at the cap's height.
-  const shape = picture?.width && picture.height
+  const shape = !fill && picture?.width && picture.height
     ? { aspectRatio: `${picture.width} / ${picture.height}`, width: `min(100%, calc(${cap} * ${picture.width} / ${picture.height}))` }
     : undefined
   return (
-    <figure className="flex min-w-0 flex-col gap-2">
+    <figure className={cn('flex min-w-0 flex-col gap-2', fill && 'h-full')}>
       {label && <figcaption className="flex items-center gap-1.5 text-ui-sm text-muted"><Icon aria-hidden className="size-3.5" />{sizeLabel[viewport]}</figcaption>}
       <div
-        className={cn('relative mx-auto overflow-hidden rounded-panel border border-seam bg-canvas', !shape && (viewport === 'phone' && !label ? 'h-[min(28rem,38dvh)] w-full' : 'h-[min(24rem,55dvh)] w-full'))}
+        className={cn('relative mx-auto overflow-hidden rounded-panel border border-seam bg-canvas', fill ? 'min-h-24 w-full flex-1' : !shape && (viewport === 'phone' && !label ? 'h-[min(28rem,38dvh)] w-full' : 'h-[min(24rem,55dvh)] w-full'))}
         style={shape}
       >
         {picture ? (
@@ -277,6 +285,7 @@ function Frame({ runID, choice, viewport, label, shown }: {
               runID={runID}
               picture={picture}
               name={`${choice.letter}, ${choice.label}, ${sizeLabel[viewport]}, picture ${at + 1} of ${pictures.length}`}
+              className={fill ? 'absolute inset-0 object-cover object-top' : undefined}
             />
           </>
         ) : (
@@ -346,9 +355,9 @@ function CompareView({ runID, choice }: { runID: string; choice: Choice }) {
   const sameRevision = desktop.verified === phone.verified && desktop.revision === phone.revision
   return (
     <div className="flex flex-col gap-2">
-      <div className="grid grid-cols-[minmax(0,3fr)_minmax(0,1fr)] items-start gap-3 rounded-panel border border-seam bg-chrome p-3">
+      <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-3 rounded-panel border border-seam bg-chrome p-3 @3xl:grid-cols-[minmax(0,3fr)_minmax(0,1fr)]">
         <Frame runID={runID} choice={choice} viewport="desktop" label shown={desktopAt} />
-        <Frame runID={runID} choice={choice} viewport="phone" label shown={phoneAt} />
+        <Frame runID={runID} choice={choice} viewport="phone" label shown={phoneAt} fill />
       </div>
       <Caption choice={choice} caption={desktop.caption === phone.caption ? desktop.caption : `Desktop: ${desktop.caption} · Phone: ${phone.caption}`}>
         {sameRevision ? <Revision picture={desktop} /> : (
@@ -515,6 +524,25 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
   const [size, setSize] = useState<Size>()
   const [writing, setWriting] = useState(false)
   const shownArea = useRef<HTMLDivElement>(null)
+  const actions = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const row = actions.current
+    const scroller = row?.closest<HTMLElement>('[data-pinned-actions]')
+    if (!row || !scroller) return
+    const room = () => scroller.style.setProperty('--actions-height', `${row.offsetHeight}px`)
+    room()
+    const sized = new ResizeObserver(room)
+    sized.observe(row)
+    return () => sized.disconnect()
+  }, [])
+  // A browser counts a control partly behind the pinned actions as in view, so focus that lands there scrolls it clear.
+  const clearOfActions = (event: FocusEvent) => {
+    const row = actions.current
+    const scroller = row?.closest<HTMLElement>('[data-pinned-actions]')
+    if (!row || !scroller || !scroller.contains(event.target) || row.contains(event.target)) return
+    const hidden = event.target.getBoundingClientRect().bottom - row.getBoundingClientRect().top
+    if (hidden > 0) scroller.scrollBy({ top: hidden + 12 })
+  }
   const busy = useBusy((s) => s[q.id] === true)
   const speaks = stored?.by === undefined || stored.by === surface
   const own = speaks ? focusOnShow : undefined
@@ -680,7 +708,7 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
     </>
   )
   return (
-    <section aria-label={`Review ${q.text}`} className="@container flex flex-col gap-3">
+    <section aria-label={`Review ${q.text}`} className="@container flex flex-col gap-3" onFocus={clearOfActions}>
       <div className="flex items-center gap-2">
         <Button variant="ghost" onClick={onBack} className={cn('-ml-2 min-w-0', tall)}>
           <ArrowLeft aria-hidden className="size-4" />
@@ -776,7 +804,7 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
           )
         )}
       </div>
-      <div data-actions className={cn('flex flex-col gap-3 border-t border-seam pt-3', !writing && '@3xl:flex-row @3xl:items-center')}>
+      <div ref={actions} data-actions className={cn('flex flex-col gap-3 border-t border-seam pt-3', !writing && '@3xl:flex-row @3xl:items-center')}>
         {defaultLine && !writing && <p className="hidden items-center gap-1.5 text-ui-sm text-muted @3xl:flex">{defaultLine}</p>}
         {defaulted && !q.ended && !holder && q.answers !== true && <p className="text-ui-sm text-muted">You can no longer answer this decision.</p>}
         {holder && <p className="text-ui-sm text-muted">{vacant ? `${holderName} owns this session and nobody controls it, so the question is theirs to answer.` : `${holderName} controls this session, so the question is theirs to answer.`}</p>}

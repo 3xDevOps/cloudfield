@@ -25,7 +25,7 @@ export function Zoom({ runID, choice, start, open, onOpenChange, opener }: {
     ? shown(viewport).find((p) => p.packet_id === start.picture.packet_id && p.artifact_id === start.picture.artifact_id) ?? shown(viewport)[0]
     : shown(viewport)[0]
   const { loaded, retry } = usePicture(runID, open ? picture : undefined)
-  const [scale, setScale] = useState<number | null>(1.5)
+  const [scale, setScale] = useState<number | null>(null)
   const [natural, setNatural] = useState<{ width: number; height: number }>()
   const other: Viewport = viewport === 'desktop' ? 'phone' : 'desktop'
   const OtherIcon = other === 'desktop' ? Monitor : Smartphone
