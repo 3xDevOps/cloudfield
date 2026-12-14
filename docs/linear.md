@@ -1,14 +1,13 @@
 # Linear
 
-Cloudfield links a session to a Linear issue and lets each member save a
-personal Linear API key on the server. The server uses the key to read Linear
-issues for that member. It only reads: it never creates or updates a Linear
-issue.
+To link a session to a Linear issue, paste the issue URL into the task
+before you launch it. Check the session header for the issue. You can
+also [supply the URL from the CLI](#link-a-session-to-an-issue).
 
-In the dashboard, **Settings**, **Connections**, **Linear** saves your key, the
-**Linear** page lists your open issues and starts a session from one, and a
-session linked to an issue shows the issue in its header. The **Linear** page
-appears in the navigation once you have saved a key.
+[Save a personal API key](#save-your-api-key) only if you want Cloudfield
+to read issues for you. This adds **Linear** to the dashboard navigation,
+where you can [start a session from an issue](#start-a-session-from-an-issue).
+Cloudfield does not create or update issues.
 
 ## Connect Linear's GitHub integration
 
@@ -18,8 +17,12 @@ Linear under **Settings**, **Integrations**, **GitHub**.
 
 ## Link a session to an issue
 
+Replace the example workspace and issue URL with yours. This example
+uses a configured Claude Code agent.
+
 ```sh
-cfd session "fix the flaky retry" --agent claude --linear-issue https://linear.app/acme/issue/ENG-123
+cloudfield session "fix the flaky retry" --workspace web --agent claude \
+  --linear-issue https://linear.app/acme/issue/ENG-123
 ```
 
 Without `--linear-issue`, the first Linear issue link in the task is used. The
