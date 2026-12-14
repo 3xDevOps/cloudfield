@@ -1867,8 +1867,9 @@ A request never answers or closes the question. It is refused with a
 `data` of `{"reason", "version", "state"}`: `session_ended` once the
 asking session ended, `question_closed` once the question is answered,
 defaulted or otherwise closed, `version_changed` for another version than
-the current one, and `no_pictures` for a version that shows no pictures,
-each `CodeConflict`; `control_held` while another member controls the
+the current one, `no_pictures` for a version that shows no pictures, and
+`answer_first` while the asking session waits on an open needs-input
+question, which is answered first, each `CodeConflict`; `control_held` while another member controls the
 session. A caller who may not ask, whether a connector, the Assistant, a
 member without steer or one who does not answer the question now, gets
 `CodeDenied` with `data` `{"reason": "not_allowed"}` and nothing about the
@@ -1876,13 +1877,16 @@ question. A question in a workspace the caller cannot reach gets the same
 `question.pictures.request: unknown question <id>` as one that does not
 exist. A needs-input question takes none (`CodeInvalidParams`), and the
 method is `CodeUnavailable` while the server takes no picture questions.
-Each request is in the audit history, as answers are.
+Each request is in the audit history, as answers are, with the question
+id as its target. Another member's request is listed only to a reader who
+reaches every workspace of the asking session, and an unknown question's
+entry names no workspace.
 
 A protected session is not woken and cannot replace its pictures, so
 there `requested` only promises the request and its mail are stored.
 `by_name` is the requester's name when they asked. A retry under the first
-request's key returns `requested` even once the question moved to a later
-version.
+request's key returns `requested`, even once the question moved to a later
+version, until a request for a later version is recorded.
 
 #### Where a person sees a question
 
