@@ -92,7 +92,7 @@ var auditedMethods = map[string]bool{
 
 // questionAuditMethods are the audited methods whose entry names a
 // session's question as its target.
-var questionAuditMethods = []string{protocol.MethodQuestionAnswer, protocol.MethodQuestionDismiss}
+var questionAuditMethods = []string{protocol.MethodQuestionAnswer, protocol.MethodQuestionDismiss, protocol.MethodQuestionPicturesRequest}
 
 // assistantReads are the read-only methods the assistant calls that no
 // connector may; with connectorMethodScopes' reads they are not audited.
@@ -248,7 +248,7 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		}
 	case protocol.MethodHostSet, protocol.MethodHostRemove, protocol.MethodHostWorkspaceSet, protocol.MethodHostMemberSet:
 		target = ids.HostID
-	case protocol.MethodQuestionAnswer, protocol.MethodQuestionDismiss:
+	case protocol.MethodQuestionAnswer, protocol.MethodQuestionDismiss, protocol.MethodQuestionPicturesRequest:
 		// The question names its session; no other id in the params does.
 		target, ids.RunID = ids.QuestionID, ""
 		// A question the caller may not see is as unknown as a missing one.

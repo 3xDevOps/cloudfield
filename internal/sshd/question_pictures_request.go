@@ -53,7 +53,7 @@ func picturesRequestTarget(s *Server, ctx context.Context, raw json.RawMessage) 
 	if perr != nil {
 		return permissions.Target{}, perr
 	}
-	q, perr := s.question(ctx, p.QuestionID)
+	q, perr := s.question(ctx, protocol.MethodQuestionPicturesRequest, p.QuestionID)
 	if perr != nil {
 		return permissions.Target{}, perr
 	}
@@ -78,7 +78,7 @@ func (s *Server) questionPicturesRequest(ctx context.Context, member domain.Memb
 	case p.IdempotencyKey == "" || len(p.IdempotencyKey) > protocol.CoordMaxIdempotencyKeyBytes || strings.ContainsAny(p.IdempotencyKey, "\x00\r\n"):
 		return nil, invalidParams("idempotency_key is required and must be valid")
 	}
-	q, perr := s.question(ctx, p.QuestionID)
+	q, perr := s.question(ctx, protocol.MethodQuestionPicturesRequest, p.QuestionID)
 	if perr != nil {
 		return nil, perr
 	}
@@ -151,6 +151,9 @@ func (s *Server) picturesRequestError(method string, q, after *store.Question, a
 	case errors.Is(err, store.ErrQuestionNoPictures):
 		return picturesRefusal(protocol.ErrorReasonNoPictures, after, fmt.Sprintf(
 			"%s: question %s shows no pictures, so there are none to take again; answer it, in words if no option fits", method, q.ID))
+	case errors.Is(err, store.ErrQuestionAnswerFirst):
+		return picturesRefusal(protocol.ErrorReasonAnswerFirst, after, fmt.Sprintf(
+			"%s: session %s waits on a needs-input question; answer that first, then ask for new pictures for question %s", method, q.RunID, q.ID))
 	case errors.Is(err, store.ErrQuestionRunEnded):
 		return picturesRefusal(protocol.ErrorReasonSessionEnded, after, fmt.Sprintf(
 			"%s: session %s has ended, so nothing would take new pictures for question %s", method, q.RunID, q.ID))
