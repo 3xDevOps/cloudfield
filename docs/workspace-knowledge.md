@@ -36,12 +36,19 @@ repository, paths, your own sessions or a single session.
   Send `POST /api/v1/workspace.settings` with `Content-Type: application/json`
   and the body `{"workspace_id":"<id>","knowledge":true}`. Replace
   `<id>` with the workspace ID. Reopen **Knowledge** in that workspace.
-- **`changed since you reviewed it` or `changed since you opened it`.**
-  Run
-  `cloudfield knowledge show --workspace <workspace> <id>`. Review the
-  current text, scope and version. To approve a proposal within your
-  authority, use `cloudfield knowledge activate --workspace <workspace> --version <n> <id>`.
-  Replace `<n>` with the version you reviewed.
+- **`changed since you opened it`.** Your edit was based on an older
+  version. Read the latest text with
+  `cloudfield knowledge show --workspace <workspace> <id>`.
+  Reapply your changes to that text and choose **Save** in the dashboard.
+  From the CLI, use
+  `cloudfield knowledge edit --workspace <workspace> --version <n> <id> "<text>"`.
+  Use the version number you just read for `<n>` and the full revised
+  rule for `<text>`.
+- **`changed since you reviewed it`.** The proposal changed before
+  approval. Run `cloudfield knowledge show --workspace <workspace> <id>`.
+  Review its new text and scope. If you still want to approve it, use
+  `cloudfield knowledge activate --workspace <workspace> --version <n> <id>`
+  with the version number you reviewed.
 - **`--version names the version` or `an edit names the version it replaces`.**
   Pass `--version <n>` before the ID for `activate` or `edit`. An edit
   through `knowledge.write` takes `expected_version`.
