@@ -180,8 +180,27 @@ func TestAnAnswerReadsTheCheckoutHoldingNoSharedLock(t *testing.T) {
 		return <-done
 	}
 
+	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	bobRun := &domain.Run{WorkspaceID: e.run.WorkspaceID, MemberID: bob.ID, Task: "task", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+	if err := e.db.CreateRun(t.Context(), bobRun); err != nil {
+		t.Fatal(err)
+	}
+	bobs := askOwner(t, svc, bobRun.ID, "b1", protocol.CoordQuestionChoice{})
 	kept := askPictures(t, e, svc, e.run, "k1", false)
 	perr := answerDuringRead(kept, func() {
+		answered := make(chan *protocol.Error, 1)
+		go func() {
+			_, bobErr := answerQuestion(t, e.srv.Local(bob.ID), protocol.QuestionAnswerParams{QuestionID: bobs, OptionID: "merge"})
+			answered <- bobErr
+		}()
+		select {
+		case bobErr := <-answered:
+			if bobErr != nil {
+				t.Errorf("another member's answer during the read = %v", bobErr)
+			}
+		case <-time.After(time.Second):
+			t.Error("another member's answer waits on the checkout read")
+		}
 		if !e.srv.authorizationMu.TryLock() {
 			t.Error("authorizationMu is held while the checkout is read")
 		} else {
