@@ -98,13 +98,27 @@ it('counts a connector added before the code as already there, and says when the
   expect(screen.queryByText('ABCD-EFGH')).toBeNull()
 })
 
-it('shows the server error and the edge fix when no code can be minted', async () => {
-  const msg = 'connector.code: this server has no edge (edge-url is empty)'
+it('shows only the edge explanation on a server with no edge, and keeps its connectors', async () => {
   show({
     serverEdge: vi.fn(async (): Promise<ServerEdge> => ({ edge_url: '', server_id: 'srv', owner: null, connected: false, claimed: false })),
-    connectorCode: vi.fn().mockRejectedValue(new ApiError(500, msg)),
+    connectorList: vi.fn().mockResolvedValue({ connectors: [chatgpt] }),
   })
   expect(await screen.findByText(/This server has no edge/)).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'Edge guide' }).getAttribute('href')).toContain('docs/edge.md#turning-it-on')
+  expect(screen.queryByRole('button', { name: 'Get a code' })).toBeNull()
+  expect(screen.queryByRole('tab', { name: 'Claude' })).toBeNull()
+  expect(screen.queryByRole('link', { name: 'ChatGPT Plugins' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Reconnect ChatGPT (chatgpt.com)' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Revoke ChatGPT (chatgpt.com)' })).toBeTruthy()
+})
+
+it('shows the server error and the edge fix when no code can be minted and the edge is unknown', async () => {
+  const msg = 'connector.code: this server has no edge (edge-url is empty)'
+  show({
+    serverEdge: vi.fn().mockRejectedValue(new ApiError(502, 'server.edge: gateway: server unreachable')),
+    connectorCode: vi.fn().mockRejectedValue(new ApiError(500, msg)),
+  })
+  expect(await screen.findByText(/Reading the server's edge failed/)).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Get a code' }))
   const alert = await screen.findByRole('alert')
   expect(alert.textContent).toContain('this server has no edge (edge-url is empty)')

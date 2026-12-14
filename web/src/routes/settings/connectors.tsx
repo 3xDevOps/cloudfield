@@ -519,7 +519,8 @@ function Connectors({ client }: { client: Api }) {
   // A connector on the server's own URL reconnects there, with a code.
   const signsIn = (c: Connector) => signsInAt(info, c.resource)
   const tooOld = listError?.old === true
-  const edgeNote = edge && !edge.edge_url
+  const noEdge = edge !== null && !edge.edge_url
+  const edgeNote = noEdge
     ? <p className="text-muted">This server has no edge, so ChatGPT and Claude cannot reach it. An admin turns one on: <Link href={`${docs}/edge.md#turning-it-on`}>Edge guide</Link>.</p>
     : edgeError && <p className="text-muted">The URL appears with the code. Reading the server's edge failed: {edgeError}</p>
   const offline = edge?.edge_url && !edge.connected
@@ -533,7 +534,8 @@ function Connectors({ client }: { client: Api }) {
         help={<>Launch sessions, see what needs you and answer agents from a chat, on your phone too. The connector acts as you. <Link href={`${docs}/connectors.md`}>Connector guide</Link></>}
       >
         {listError && <FailureCallout failure={listError} />}
-        {!tooOld && (
+        {!tooOld && noEdge && <div className="text-ui-sm">{edgeNote}</div>}
+        {!tooOld && !noEdge && (
           <Tabs value={app} onValueChange={(next) => setApp(next as App)} activationMode="automatic" className="flex min-w-0 flex-col gap-3 text-ui-sm">
             <TabsList look="segmented" aria-label="App" className="self-start">
               <TabsTrigger value="chatgpt">ChatGPT</TabsTrigger>

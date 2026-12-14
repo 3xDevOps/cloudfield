@@ -195,7 +195,7 @@ export function FirstRunStep({
       {caps.hasMethod('connector.list') && (
         <p className="text-ui-sm text-muted">
           Optional:{' '}
-          <Button variant="link" size="sm" onClick={() => navigate('settings', { section: CONNECTORS_SECTION_ID })}>Finish setup and connect ChatGPT or Claude</Button>
+          <Button variant="link" size="sm" onClick={() => navigate('settings', { section: CONNECTORS_SECTION_ID })}>Open connector settings for ChatGPT or Claude</Button>
           {' '}to launch sessions and answer agents from a chat, on your phone too. Settings has it any time.
         </p>
       )}
