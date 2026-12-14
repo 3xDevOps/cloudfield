@@ -581,12 +581,15 @@ until it is back above:
 1. The saved memory of sleeping session VMs, of the member using the most
    disk first and each member's longest asleep first
    ([Sessions in VMs](#sessions-in-vms)). A member's use is what the disk
-   guard last measured of their sessions' sandboxes, awake or asleep, with
-   saved memory and without the shared checkout base. A member using less
-   than the average over the members with a measured sandbox keeps their
-   saved memory here, and their sandboxes below. With no measure, as when
-   the runtime measures no sandbox, any member's may go, the longest asleep
-   first. The timeline notes `Deleted this
+   guard last measured of the sandboxes of the sessions they hold now,
+   handed-off ones included, awake or asleep, with saved memory and
+   without the shared checkout base. A member using less than the average
+   over the members with a measured sandbox keeps the saved memory of
+   their measured sandboxes here, and those sandboxes below. A sandbox the
+   guard has not measured yet may go, after the measured ones of the
+   members at or above the average. With no measure, as when the runtime
+   measures no sandbox, any member's may go, the longest asleep first. The
+   timeline notes `Deleted this
    sleeping session's saved memory because disk space was low: the
    processes it ran have stopped, and it starts again from its disk when it
    next wakes`. At that wake an Enhanced agent restores its conversation,
@@ -610,22 +613,25 @@ that runs after steps 2 and 3 if either removed one and space is still
 short, otherwise in the hourly one.
 
 Still short after all of that, the pass marks one sleeping sandbox due for
-release, whatever its clock: one of the member using the most disk, the
-largest on disk first, or for containers, which it does not measure, the
-one asleep longest. A sandbox that is never
-released is skipped ([Idle release](#idle-release)). The release saves the
-session's work and removes the sandbox on the next poll, ahead of any idle
-release, and the session stays open; a sandbox that wakes meanwhile loses
-the mark. Once it is gone the next pass marks the next one while space stays
-short. This holds with `--run-release-after 0` too. No sandbox is marked
+release, whatever its clock: one of the member using the most disk, by
+the order of step 1. Member totals use the disk guard's measure, of VMs
+and, on a Docker host, of containers. Inside one member the pass measures
+the sleeping VMs again and takes the largest first; containers, which
+that measure leaves out, go the one asleep longest first. A sandbox that
+is never released is skipped ([Idle release](#idle-release)). The release
+saves the session's work and removes the sandbox on the next poll, ahead
+of any idle release, and the session stays open; a sandbox that wakes
+meanwhile loses the mark. While a marked sandbox still sleeps, a pass
+marks no other, even if another member now uses more. Once it is gone the
+next pass marks the next one while space stays short. This holds with `--run-release-after 0` too. No sandbox is marked
 while a session the disk guard paused for filling the disk stays paused:
 that pause, not another session's sandbox, answers its writes.
 
 A save of a session VM's memory may take free space below the growth line,
 and it starts this cleanup like any other fall below the growth line plus
 4 GiB. So after the memory guard or idle sleeps have saved VMs into the save
-band, the next pass deletes the saved memory of the sessions asleep longest
-(step 1) until that line is free again, once the spares, the prepared disks,
+band, the next pass deletes saved memory in the order of step 1 until
+that line is free again, once the spares, the prepared disks,
 the sandboxes of ends that can run and the unused caches, images and scratch
 are gone. The band comes back that way, and not
 as sleeping sessions wake: a woken VM keeps its memory file, which no
@@ -655,10 +661,12 @@ A pass that ran that whole order and left the filesystem below found
 nothing more to free. Cloudfield does not run it again until what it reads
 of the sessions changes or 5 minutes pass: a session or an environment
 terminal starts or is removed, a session closes or is resumed, or is saved
-to disk or woken from it.
+to disk or woken from it, or a new measure moves a member above or below
+the average use.
 Launches and wakes refused meanwhile wait for a pass under way and share its
-result instead of each running their own. A pass that left saved memory or
-a sandbox alone because its member uses less than the average logs
+result instead of each running their own. A pass that ran that whole order
+and left saved memory or a sandbox alone because its member uses less than
+the average logs
 `scheduler: disk reclaim: disk cleanup left the sandboxes of members below
 the average use alone heaviest_member=<member-id>
 heaviest_use_bytes=<n>`.
