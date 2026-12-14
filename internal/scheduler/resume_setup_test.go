@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -17,6 +18,11 @@ type resumeSetupRuntime struct {
 	*sudoRuntime
 	during     func(context.Context) error
 	hangBefore bool
+}
+
+func (r *resumeSetupRuntime) SetupStatus(_ context.Context, id runtime.ID) (bool, bool) {
+	running := r.SettingUp(id)
+	return running, running
 }
 
 func (r *resumeSetupRuntime) Start(ctx context.Context, id runtime.ID) error {
@@ -145,7 +151,7 @@ func TestResumeSetupBudget(t *testing.T) {
 		hung, expire := context.WithCancelCause(t.Context())
 		defer expire(nil)
 		boot := &sandboxBuild{began: time.Now(), timer: time.AfterFunc(buildTimeout, func() { expire(context.DeadlineExceeded) })}
-		if err := boot.startWithSetup(hung, s, &supervised{}, id); !errors.Is(err, context.DeadlineExceeded) || boot.setupRan {
+		if err := s.startWithSetup(context.WithValue(hung, buildKey{}, boot), &supervised{}, &domain.Run{}, id); !errors.Is(err, context.DeadlineExceeded) || boot.setupRan {
 			t.Fatalf("stalled boot: %v, setup ran %t", err, boot.setupRan)
 		}
 		rt.hangBefore = false
@@ -155,7 +161,7 @@ func TestResumeSetupBudget(t *testing.T) {
 			time.Sleep(2 * buildTimeout)
 			return context.Cause(ctx)
 		}
-		if err := b.startWithSetup(ctx, s, &supervised{}, id); err != nil {
+		if err := s.startWithSetup(context.WithValue(ctx, buildKey{}, b), &supervised{}, &domain.Run{}, id); err != nil {
 			t.Fatalf("long setup failed: %v", err)
 		}
 		time.Sleep(buildTimeout - 2*time.Minute)
@@ -183,7 +189,7 @@ func TestReleasedResumeLogsFailedSetup(t *testing.T) {
 	if len(lines) != 1 || strings.Contains(lines[0], "private-output") {
 		t.Fatalf("build timing lines: %v", lines)
 	}
-	for _, field := range []string{"result=failed", "setup_ran=true", "checkout_ms=", "failed_step_ms=", "total_ms="} {
+	for _, field := range []string{"result=failed", "setup_ran=true", "setup_exit_code=1", "setup_observed_ms=", "checkout_ms=", "failed_step_ms=", "total_ms="} {
 		if !strings.Contains(lines[0], field) {
 			t.Errorf("missing %s in %s", field, lines[0])
 		}
@@ -267,4 +273,53 @@ func TestReleasedResumeLogsTimeoutBeforeSetup(t *testing.T) {
 	if len(lines) != 1 || !strings.Contains(lines[0], "result=timeout setup_ran=false") || !strings.Contains(lines[0], "failed_step_ms=") {
 		t.Fatalf("timeout timing: %v", lines)
 	}
+}
+
+func TestResumeWaitingForSetup(t *testing.T) {
+	homes, err := memberhome.New(t.TempDir(), t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		rt := &resumeSetupRuntime{sudoRuntime: &sudoRuntime{fakeRuntime: newFakeRuntime()}}
+		s := &Scheduler{cfg: Config{Runtime: rt, Homes: homes}}
+		first := &domain.Run{MemberID: "m1"}
+		unlock := homes.LockCaches(first.MemberID)
+		id, err := rt.Create(t.Context(), runtime.Spec{Image: "fake", Command: []string{"true"}, SetupScript: "true"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		started := make(chan struct{})
+		rt.during = func(ctx context.Context) error {
+			close(started)
+			time.Sleep(2 * buildTimeout)
+			return context.Cause(ctx)
+		}
+		go func() {
+			defer unlock()
+			if err := s.startWithSetup(t.Context(), &supervised{}, first, id); err != nil {
+				t.Error(err)
+			}
+		}()
+		<-started
+		ctx, stop := context.WithCancelCause(t.Context())
+		defer stop(nil)
+		b := &sandboxBuild{began: time.Now(), timer: time.AfterFunc(buildTimeout, func() { stop(context.DeadlineExceeded) })}
+		defer b.timer.Stop()
+		ctx = context.WithValue(ctx, buildKey{}, b)
+		time.Sleep(time.Minute)
+		release, err := s.lockRunCaches(ctx, first.MemberID, first.MemberID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		if b.setupRan || ctx.Err() != nil {
+			t.Fatalf("waiting build reported setup or expired: %v", ctx.Err())
+		}
+		time.Sleep(buildTimeout - 30*time.Second)
+		synctest.Wait()
+		if !errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
+			t.Fatal("lost original budget after waiting")
+		}
+	})
 }

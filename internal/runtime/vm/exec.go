@@ -60,8 +60,7 @@ func (r *Runtime) SetupStatus(ctx context.Context, id runtime.ID) (ran, running 
 			return false, false
 		}
 	} else {
-		running = r.Docker.SettingUp(id)
-		return running, running
+		return r.Docker.SetupStatus(ctx, id)
 	}
 	state, err := h.Process(guest.SetupID).Status(ctx)
 	return err == nil, err == nil && !state.Exited

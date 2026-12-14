@@ -19,7 +19,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// buildTimeout covers everything except the workspace setup script.
+// buildTimeout excludes time running or waiting on a workspace setup script.
 // The build belongs to all its waiters, so only the scheduler or a
 // kill, close or delete can cancel it during setup.
 const buildTimeout = usageMoveTimeout
@@ -343,7 +343,13 @@ func (s *Scheduler) buildLocked(ctx context.Context, entry *supervised) error {
 	close(done)
 	s.mu.Unlock()
 	s.publishSleep(entry)
-	runtime.LogSteps(timed, "scheduler: sandbox build steps", "run", entry.runID, "build", build.began.UnixNano(), "released", released, "result", result, "setup_ran", build.setupRan)
+	attrs := []any{"run", entry.runID, "build", build.began.UnixNano(), "released", released, "result", result, "setup_ran", build.setupRan}
+	if setup, ok := errors.AsType[*runtime.SetupError](err); ok {
+		attrs = append(attrs, "setup_exit_code", setup.ExitCode)
+	} else if err != nil {
+		attrs = append(attrs, "error", err)
+	}
+	runtime.LogSteps(timed, "scheduler: sandbox build steps", attrs...)
 	if err != nil {
 		return fmt.Errorf("start the session's sandbox: %w", err)
 	}

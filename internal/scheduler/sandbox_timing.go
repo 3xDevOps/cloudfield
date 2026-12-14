@@ -3,7 +3,6 @@ package scheduler
 import (
 	"context"
 	"errors"
-	"io"
 	"log/slog"
 	"sync"
 	"time"
@@ -20,6 +19,7 @@ type sandboxBuild struct {
 	timer    *time.Timer
 	first    sync.Once
 	setupRan bool
+	excluded time.Duration
 }
 
 func (b *sandboxBuild) firstOutput(mode string, at time.Time) {
@@ -33,17 +33,13 @@ func (b *sandboxBuild) firstOutput(mode string, at time.Time) {
 // stream without retaining any of it or changing what the terminal reads.
 type buildTerminal struct {
 	runtime.Attachment
-	out    io.Reader
 	build  *sandboxBuild
 	notice string
 	exit   string
 }
 
-func (t *buildTerminal) Stdout() io.Reader { return t }
-
-func (t *buildTerminal) Read(p []byte) (int, error) {
-	n, err := t.out.Read(p)
-	for _, c := range p[:n] {
+func (t *buildTerminal) AgentOutput(p []byte, at time.Time) {
+	for _, c := range p {
 		if t.build == nil {
 			break
 		}
@@ -63,74 +59,89 @@ func (t *buildTerminal) Read(p []byte) (int, error) {
 			}
 			continue
 		}
-		t.build.firstOutput("standard", time.Now())
+		t.build.firstOutput("standard", at)
 		t.build = nil
 	}
-	return n, err
 }
 
 type setupStatus interface {
 	SetupStatus(context.Context, runtime.ID) (ran, running bool)
 }
 
-// Start also boots the VM or container. Only the time the runtime
-// reports in setup is free. A completed start of a new sandbox or a
-// setup exit status also identifies scripts shorter than a poll.
-func (b *sandboxBuild) startWithSetup(ctx context.Context, s *Scheduler, entry *supervised, cid runtime.ID) error {
-	if !b.timer.Stop() {
-		return context.DeadlineExceeded
+func (s *Scheduler) startWithSetup(ctx context.Context, entry *supervised, run *domain.Run, cid runtime.ID) error {
+	for _, member := range []domain.MemberID{run.HomeMember(), run.AccountMember()} {
+		s.setupStarts.Store(member, cid)
+		defer s.setupStarts.Delete(member)
 	}
+	b, _ := ctx.Value(buildKey{}).(*sandboxBuild)
+	if b == nil {
+		return s.cfg.Runtime.Start(ctx, cid)
+	}
+	before := b.excluded
+	finish := b.watchSetup(ctx, s, entry, func() runtime.ID { return cid })
+	err := s.cfg.Runtime.Start(ctx, cid)
+	finish()
+	_, failed := errors.AsType[*runtime.SetupError](err)
+	b.setupRan = b.setupRan || err == nil || failed
+	if b.setupRan {
+		runtime.Within(ctx, "setup_observed", b.excluded-before)
+	}
+	return err
+}
+
+// A build can wait for its own setup or another setup holding a cache
+// lock. Only a running script pauses the timer, never a stalled probe.
+func (b *sandboxBuild) watchSetup(ctx context.Context, s *Scheduler, entry *supervised, container func() runtime.ID) func() {
 	watch, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		last := time.Now()
-		left := buildTimeout - last.Sub(b.began)
-		defer func() { b.timer.Reset(left) }()
-		paused := false
-		for {
-			wait := time.Second
-			if !paused {
-				wait = min(wait, left)
+		var paused time.Time
+		resume := func() {
+			if paused.IsZero() {
+				return
 			}
+			elapsed := time.Since(paused)
+			b.excluded += elapsed
+			b.timer.Reset(buildTimeout + b.excluded - time.Since(b.began))
+			paused = time.Time{}
+		}
+		defer resume()
+		for {
 			select {
 			case <-watch.Done():
-				if !paused {
-					left -= time.Since(last)
-				}
 				return
-			case <-time.After(wait):
+			case <-time.After(time.Second):
 			}
 			var ran, running bool
-			switch rt := s.cfg.Runtime.(type) {
-			case setupStatus:
-				probe, end := context.WithTimeout(watch, time.Second)
-				ran, running = rt.SetupStatus(probe, cid)
-				end()
-			case runtime.SudoRuntime:
-				running = rt.SettingUp(cid)
+			if cid := container(); cid != "" {
+				if rt, ok := s.cfg.Runtime.(setupStatus); ok {
+					probe, end := context.WithTimeout(watch, time.Second)
+					ran, running = rt.SetupStatus(probe, cid)
+					end()
+				}
 			}
 			if watch.Err() != nil {
 				return
 			}
-			now := time.Now()
-			b.setupRan = b.setupRan || ran || running
-			if running && !paused {
-				s.startStep(entry, "guest_setup")
+			if entry != nil {
+				b.setupRan = b.setupRan || ran || running
 			}
 			if !running {
-				left -= now.Sub(last)
-				if left <= 0 {
+				resume()
+			} else if paused.IsZero() {
+				if !b.timer.Stop() {
 					return
 				}
+				paused = time.Now()
+				if entry != nil {
+					s.startStep(entry, "guest_setup")
+				}
 			}
-			last, paused = now, running
 		}
 	}()
-	err := s.cfg.Runtime.Start(ctx, cid)
-	cancel()
-	<-done
-	_, failed := errors.AsType[*runtime.SetupError](err)
-	b.setupRan = b.setupRan || err == nil || failed
-	return err
+	return func() {
+		cancel()
+		<-done
+	}
 }

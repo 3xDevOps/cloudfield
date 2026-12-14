@@ -868,8 +868,8 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	}
 	timing, _ := ctx.Value(buildKey{}).(*sandboxBuild)
 	var serr error
-	if timing != nil && spec.SetupScript != "" {
-		serr = timing.startWithSetup(ctx, s, entry, cid)
+	if spec.SetupScript != "" {
+		serr = s.startWithSetup(ctx, entry, run, cid)
 	} else {
 		serr = s.cfg.Runtime.Start(ctx, cid)
 	}
@@ -911,7 +911,7 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	}
 	if timing != nil && !run.ACP && !boot.shell {
 		att = &buildTerminal{
-			Attachment: att, out: att.Stdout(), build: timing,
+			Attachment: att, build: timing,
 			notice: "[cloudfield] " + boot.text + "\n", exit: "\n[cloudfield] the agent exited with code ",
 		}
 	}
@@ -968,23 +968,31 @@ func (s *Scheduler) lockRunCaches(ctx context.Context, home, account domain.Memb
 		if member == "" {
 			continue
 		}
-		if ctx.Value(buildKey{}) == nil {
+		b, _ := ctx.Value(buildKey{}).(*sandboxBuild)
+		if b == nil {
 			unlocks = append(unlocks, s.cfg.Homes.LockCaches(member))
 			continue
 		}
-		// Another launch can hold this lock throughout an unlimited setup.
-		for {
-			if unlock, ok := s.cfg.Homes.TryLockCaches(member); ok {
-				unlocks = append(unlocks, unlock)
-				break
+		unlock, free := s.cfg.Homes.TryLockCaches(member)
+		if !free {
+			finish := b.watchSetup(ctx, s, nil, func() runtime.ID {
+				value, _ := s.setupStarts.Load(member)
+				cid, _ := value.(runtime.ID)
+				return cid
+			})
+			for !free {
+				select {
+				case <-ctx.Done():
+					finish()
+					release()
+					return nil, fmt.Errorf("wait for cache lock: %w", context.Cause(ctx))
+				case <-time.After(100 * time.Millisecond):
+					unlock, free = s.cfg.Homes.TryLockCaches(member)
+				}
 			}
-			select {
-			case <-ctx.Done():
-				release()
-				return nil, fmt.Errorf("wait for cache lock: %w", context.Cause(ctx))
-			case <-time.After(100 * time.Millisecond):
-			}
+			finish()
 		}
+		unlocks = append(unlocks, unlock)
 	}
 	return release, nil
 }

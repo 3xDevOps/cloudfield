@@ -676,9 +676,9 @@ func TestSetupStatusOnlyCountsTheScript(t *testing.T) {
 		}
 	}
 	check(false, false)
-	p := newFakeProc(guest.ProcessSpec{ID: guest.SetupID}, "", 0, false)
+	p := newFakeProc(guest.ProcessSpec{ID: guest.SetupID}, "", 1, false)
 	h.guest("run-a").procs[guest.SetupID] = p
 	check(true, true)
-	p.exit(0)
+	p.exit(1)
 	check(true, false)
 }
