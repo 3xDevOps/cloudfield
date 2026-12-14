@@ -66,7 +66,7 @@ export function RepositoryStep({
   }
 
   const identity = caps.hasMethod('member.git') && (
-    <section aria-labelledby="repository-git-identity" className="flex flex-col gap-2 border-b border-seam pb-4">
+    <section aria-labelledby="repository-git-identity" className="flex flex-col gap-2 border-t border-seam pt-4">
       <div className="flex items-baseline gap-2">
         <h3 id="repository-git-identity" className="text-ui font-medium text-text">Git identity</h3>
         <span className="text-ui-sm text-muted">Optional</span>
@@ -82,7 +82,6 @@ export function RepositoryStep({
         title="Choose a repository"
         lead="A workspace is one repository and base branch, and the sessions started from it."
       >
-        {identity}
         <div className="flex min-w-0 items-center gap-2 rounded-panel border border-seam px-3 py-2">
           <FolderGit2 aria-hidden className="size-4 shrink-0 text-muted" />
           <span className="min-w-0 truncate text-ui font-medium text-text">{workspace.name}</span>
@@ -102,6 +101,7 @@ export function RepositoryStep({
           onNext={onNext}
           onLocalChange={onLocalChange}
         />
+        {identity}
       </Step>
     )
   }
@@ -119,7 +119,6 @@ export function RepositoryStep({
         </>
       )}
     >
-      {identity}
       {loading && <div className="h-16"><Skeleton className="size-full" /></div>}
       {error && (
         <Callout tone="failed" role="alert" actions={<Button size="sm" variant="secondary" onClick={() => void refetch()}>Retry workspace list</Button>}>
@@ -149,6 +148,7 @@ export function RepositoryStep({
         </Callout>
       )}
       <WorkspaceCreate client={client} onCreated={choose} onRefresh={() => void refetch()} />
+      {identity}
     </Step>
   )
 }

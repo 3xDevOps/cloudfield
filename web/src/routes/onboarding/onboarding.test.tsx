@@ -101,6 +101,8 @@ const settledRepo = {
   push: compared('pushed', { workspace_commit: localTip }),
 }
 
+const follows = (before: Element, after: Element) => !!(before.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING)
+
 // The Electron preload injects the bridge onto the real window, so a test
 // installs and removes it the same way.
 const shellWindow = window as Window & { aetherDesktop?: AetherDesktop }
@@ -180,7 +182,7 @@ describe('onboarding wizard', () => {
     expect(await screen.findByRole('region', { name: 'Repository' })).toBeDefined()
   })
 
-  it('starts a hosted member at Repository with the git identity on top, without probing the local machine', async () => {
+  it('starts a hosted member at Repository with the git identity after the sources, without probing the local machine', async () => {
     const client = fakeApi()
     seed({ capabilities: { gateway: 'remote', methods: ['*'], ws: ['events', 'attach'] } })
     render(<OnboardingRoute params={{}} client={client} />)
@@ -189,7 +191,7 @@ describe('onboarding wizard', () => {
     expect(screen.queryByText('Connect')).toBeNull()
     const repository = await screen.findByRole('region', { name: 'Repository' })
     const identity = within(repository).getByRole('form', { name: 'Git identity' })
-    expect(identity.compareDocumentPosition(within(repository).getByRole('button', { name: 'Import repository' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(follows(within(repository).getByRole('button', { name: 'Import repository' }), identity)).toBe(true)
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Hosted member' } })
     fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'member@example.test' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save identity' }))
@@ -233,13 +235,15 @@ describe('onboarding wizard', () => {
     expect(currentStep()).toContain('Agent')
   })
 
-  it('prefills the git identity at the top of Repository from this machine and saves it', async () => {
+  it('prefills the git identity below the workspaces from this machine and saves it', async () => {
     const client = fakeApi()
     seed()
     render(<OnboardingRoute params={{}} client={client} />)
 
     const repository = await screen.findByRole('region', { name: 'Repository' })
-    expect(await within(repository).findByRole('form', { name: 'Git identity' })).toBeDefined()
+    const identity = await within(repository).findByRole('form', { name: 'Git identity' })
+    expect(follows(within(repository).getByRole('button', { name: `Use ${workspace.name}` }), identity)).toBe(true)
+    expect(follows(within(repository).getByRole('button', { name: 'Create from local clone' }), identity)).toBe(true)
     await machineIdentity()
     expect(screen.getByLabelText<HTMLInputElement>('Email').value).toBe('alice@example.invalid')
 
@@ -253,6 +257,14 @@ describe('onboarding wizard', () => {
     })
     expect(await screen.findByText('Saved')).toBeDefined()
     expect(currentStep()).toContain('Repository')
+  })
+
+  it('puts the git identity after the chosen workspace and its clone choice', async () => {
+    seed({ onboardingWorkspace: workspace.id })
+    render(<OnboardingRoute params={{}} client={fakeApi()} />)
+    const repository = await screen.findByRole('region', { name: 'Repository' })
+    const identity = await within(repository).findByRole('form', { name: 'Git identity' })
+    expect(follows(within(repository).getByRole('heading', { name: 'Local clone' }), identity)).toBe(true)
   })
 
   it('keeps the identity the member already saved over the machine one', async () => {

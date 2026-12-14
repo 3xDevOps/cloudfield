@@ -11066,7 +11066,7 @@ starts it over.
 
 Git identity is the name and email the member's commits are authored as,
 saved on the server with `member.git` by **Save identity**. Repository shows
-it at the top. Where the gateway serves `git.identity` it prefills
+it last, after the workspace choices. Where the gateway serves `git.identity` it prefills
 them from this machine's own `git config`, without overwriting a field the
 user has typed in; what the member already saved wins over both. Moving on
 without saving leaves the server's fallback in place, so it never blocks the
