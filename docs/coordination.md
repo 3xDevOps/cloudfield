@@ -1693,7 +1693,7 @@ version answered and says `in words` for an answer in words:
 <text>`, `Your question q-… ("…"), version <n>, was answered: <member> chose
 option <id>: "<label>"`, and `… version <n>, by its deadline, so your default
 stands: …`. An option answer marked out of date adds `The pictures were out
-of date: taken at <revision>, your checkout was at <commit> when last seen,
+of date: taken at <revision>, your checkout was at <commit> when the server read it,
 <n> s before the answer.`, with `with uncommitted changes` after the commit when the checkout had them and the
 revisions joined by `and` when there are several; the mail to the parent of
 an ended subsession says `subsession <run_id>'s checkout` instead of `your
@@ -1707,7 +1707,9 @@ read them with `cloudfield-internal question q-… --version <n>`.``
 
 Exactly one of answer, deadline, dismissal, withdrawal or supersession changes
 an open question, and only that change writes mail. The server takes due
-defaults when it starts and every minute after, so a restart misses none. A
+defaults when it starts and every minute after, so a restart misses none;
+a default is normally taken at the first sweep after its deadline that
+succeeds, so a failed sweep or downtime delays it. A
 question whose session ended is never defaulted; the default is taken only
 while the session is live and the setting on, both checked when it is
 written. An answer to an ended session's question goes, as its reports do, to
@@ -1781,8 +1783,9 @@ An answer in words
 keeps the person's text as written and maps to no option; the record lists
 the options and pictures of the version it answered. For an option answer
 with pictures the record also carries `checkout`, the session's checkout
-as the server last saw it, at most 60 seconds before the answer (empty
-when it saw none), `checkout_observed_at`, when it saw it,
+as the answer's `shown_checkout` carried it and the server read it, at
+most 60 seconds before the answer (empty when the answer carried none or
+it matched no kept read), `checkout_observed_at`, when that read started,
 `checkout_dirty` and `pictures_out_of_date`; the pictures' own `revision` is the commit each was
 taken at.
 
@@ -1829,29 +1832,52 @@ expired; ask the session for new pictures, or answer in words`, with `data`
 least one picture left can be picked, whatever the session's checkout did
 since. Answering adds no checkout read of its own and waits for no
 observation; its admission still takes the server's authorization lock,
-as before. When the option has a `verified` picture whose packet has not
-expired, the answer, a person's or one through a connector (the
-Assistant answers no question with pictures), records the session's checkout as the server last saw it, with
-when it saw it, if that was at most 60 seconds before the answer, and
-records none otherwise; the answer's own time judges the 60 seconds and
-is the time the mail counts from. The server sees a checkout only through
+as before. `question.answer` takes an optional `shown_checkout`
+`{"revision": "<commit>", "dirty": true}`, the question's
+`current_revision` and `current_dirty` as the answerer's Needs you list
+showed them. When the option has a `verified` picture whose packet has not
+expired, the answer records that checkout, with when the server's read of
+it started, if the server kept a read of the session's checkout with that
+commit and that `dirty` flag that started at most 60 seconds before the
+answer, the newest such read; otherwise it records none. The answer's own
+time judges the 60 seconds and is the time the mail counts from. An
+answer that sends no `shown_checkout` records none; the CLI and
+connectors send none. The
+Assistant answers no question with pictures. `shown_checkout` decides
+only the recorded checkout, the mark and the mail line, never whether or
+which version the answer is taken; a value that matches no kept read
+records none, and one that is not an object is invalid params. The
+server sees a checkout only through
 the reads a Needs you list makes for a member who is the question's
 recipient (`current_revision` below), including a list their connector or
 the Assistant acting for them asks for; workspace access or the right to
 steer alone causes none. Each such read that ends without an error is
-kept, with when it started, unless a read that started later was kept
-already, even when it ends after its list has answered; a read that found
-uncommitted changes is kept with its HEAD and those changes, though the
-list shows no revision for it. A screenshot's reads are not kept for
+kept, with when it started, even when it ends after its list has
+answered; a session keeps its 13 latest-started reads, as many as can
+start in 60 seconds one per 5 seconds, and a fourteenth drops the
+oldest. A screenshot's reads are not kept for
 answers. A read that fails, is refused, is still running or ends past
-its deadline leaves the last one seen as it was. What the server saw is
-kept in memory, so a restart forgets it, and the next list that has a
-question with pictures drops what is older than 60 seconds. The recorded checkout says what the
-server last saw, not what the person saw, nor that the pictures show that
-code. The answer is marked out of date
-when a `verified` picture of that option whose packet has not expired was
-taken at another commit, or the checkout had uncommitted changes while the
-option has such a picture. An answer that records no checkout is never
+its deadline keeps nothing. The kept reads are in memory, so after a
+restart a `shown_checkout` matches none and the answer is taken
+recording no checkout, and the next list that has a question with
+pictures drops those older than 60 seconds. The answer records what the
+answering client says its screen showed, if the server kept such a read:
+that client may pick any read kept in the last 60 seconds, or send none.
+The commit and uncommitted flag recorded are ones the answerer carried;
+the time recorded, and the age the mail gives, are those of the newest
+kept read of the session with those values, whoever's list started it.
+The recorded checkout says what the answerer's list showed, as the
+server read it, not that the pictures show that code. The screen and the
+record can differ, for instance: when the read the screen showed is more
+than 60 seconds old at the answer, because the read before Confirm
+failed or was slow, the screen may have shown a notice and nothing is
+recorded; and when the `verified` picture that caused the notice expires
+between the list and the answer, the server marks by its own view of the
+pictures, so that notice is not recorded as a mark. An option's pictures are out of date when the session's checkout
+is at another commit than one of its `verified` pictures whose packet has
+not expired, or has uncommitted changes while the option has such a
+picture; the answer is marked by this rule, and a client shows it from
+`current_revision` and `current_dirty` by the same rule. An answer that records no checkout is never
 marked, nor is an option whose pictures are none of them `verified`,
 whatever the checkout holds. Only an answer the
 question would otherwise take is judged: one naming the current `version`,
@@ -1875,11 +1901,28 @@ closed before it was kept), `answer_version`, `answer_checkout`,
 `pictures_out_of_date` as `coord.question` has them, and in `earlier` the versions a replacement retired. Each picture in `attention.list`, `question.history`
 and `coord.question` carries `expired` once its packet is gone or past
 expiry. In `attention.list`, a question with pictures carries
-`current_revision`, the commit its session's checkout is at with no
-uncommitted change; it is empty when the checkout has changes or cannot be
-read, and on questions without pictures. It is for display only: one read
-per session is shared for up to 5 seconds, and one list, across all its
-workspaces, waits at most 1 second for reads, leaving the rest empty. `question.history` and `coord.question` never set it.
+`current_revision`, the commit its session's checkout was at, and
+`current_dirty`, true when that checkout had uncommitted changes, from the
+newest kept read; an answer that carries them back records the newest
+kept read with the same values.
+Both are unset
+while the server has kept no read of the checkout from the last 60
+seconds, and on questions without pictures. Only the question's recipient
+lists it, so no other member learns of the changes: the list checks again,
+after its reads end, that it is the recipient's, and leaves out each
+question with pictures whose session another member answers by then.
+That check waits for no session's control admission while holding the
+server's authorization lock: a session whose admission stays busy, as
+while its agent takes an option change, through five tries 50 ms apart
+keeps its question listed without `current_revision` and
+`current_dirty`. One
+list, across all its workspaces, waits at most 1 second for reads; a read
+that ends after that is kept, and the next list shows it. A session's
+read is reused for 5 seconds from when it ended, whether it succeeded or
+failed: a commit made in that window is not seen, so the list shows, and
+an answer records, the earlier read, which still warns and marks when it
+found the checkout at another commit or with uncommitted changes.
+`question.history` and `coord.question` never set it.
 A question is its recipient's: the member in control of the
 session while one is (`control_held` for anyone else), else the session's
 current owner (`CodeDenied` for anyone else), who must still have Steer; this

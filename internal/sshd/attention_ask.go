@@ -98,7 +98,13 @@ func (s *Server) workspaceAsks(ctx context.Context, ws *domain.Workspace, actor 
 // question.answer admits it (admitRecipient): the member in control of run
 // while one is, else its owner, with Steer on it.
 func (s *Server) answersFor(actor permissions.Actor, ws *domain.Workspace, run *domain.Run) bool {
-	return cmp.Or(s.controllerOf(run.ID), run.MemberID) == actor.ID &&
+	return recipientIs(actor, ws, run, s.controllerOf(run.ID))
+}
+
+// recipientIs reports whether actor answers run's questions while
+// controller, "" for none, controls it.
+func recipientIs(actor permissions.Actor, ws *domain.Workspace, run *domain.Run, controller domain.MemberID) bool {
+	return cmp.Or(controller, run.MemberID) == actor.ID &&
 		permissions.Check(permissions.Steer, actor, runTargetOf(run, ws)) == nil
 }
 

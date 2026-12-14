@@ -102,13 +102,17 @@ type AttentionItem struct {
 // them: a defaulted one takes a late answer only while its session is
 // live. Ended says the session ended; ToParent that an answer then
 // reaches its live parent session, as nothing else would read it.
-// Version is what question.answer's version names. CurrentRevision is
-// empty: the server does not observe the asking session's checkout yet.
+// Version is what question.answer's version names. On a question with
+// pictures, CurrentRevision is the asking session's checkout HEAD from
+// the newest read the server kept, and CurrentDirty whether that checkout
+// had uncommitted changes; an answer records them only when it sends them
+// back as shown_checkout. Both are unset while the server has not seen it.
 type AttentionQuestion struct {
 	ID              string                `json:"id"`
 	Version         int                   `json:"version"`
 	Group           *QuestionGroup        `json:"group,omitempty"`
 	CurrentRevision string                `json:"current_revision,omitempty"`
+	CurrentDirty    bool                  `json:"current_dirty,omitempty"`
 	Text            string                `json:"text"`
 	Source          string                `json:"source"`
 	Options         []CoordQuestionOption `json:"options,omitempty"`

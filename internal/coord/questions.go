@@ -497,9 +497,11 @@ func (s *Service) AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*
 		c.Words = a.Text
 	} else if age := c.At.Sub(a.CheckoutObservedAt); a.Checkout != "" && age >= 0 && age <= store.AnswerCheckoutMaxAge {
 		c.Checkout, c.CheckoutDirty, c.CheckoutObservedAt = a.Checkout, a.CheckoutDirty, a.CheckoutObservedAt
-		taken, takenErr := s.takenElsewhere(ctx, q, a.OptionID, a.Checkout, a.CheckoutDirty)
-		if takenErr != nil {
-			return q, takenErr
+		var taken []string
+		for _, revision := range a.PictureRevisions {
+			if a.CheckoutDirty || revision != a.Checkout {
+				taken = append(taken, revision)
+			}
 		}
 		if len(taken) > 0 {
 			c.OutOfDate = true
@@ -508,7 +510,7 @@ func (s *Service) AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*
 				now += " with uncommitted changes"
 			}
 			line := "\nThe pictures were out of date: taken at " + strings.Join(taken, " and ") + ", %s checkout was at " + now +
-				fmt.Sprintf(" when last seen, %d s before the answer.", age/time.Second)
+				fmt.Sprintf(" when the server read it, %d s before the answer.", age/time.Second)
 			outOfDate, parentOutOfDate = fmt.Sprintf(line, "your"), fmt.Sprintf(line, "subsession "+string(q.RunID)+"'s")
 		}
 	}
@@ -622,28 +624,6 @@ func pictureLines(q *store.Question, id string) string {
 		}
 	}
 	return b.String()
-}
-
-// takenElsewhere lists, once each, the revisions of option id's verified
-// pictures that have not expired and are not the checkout head, with or
-// without its changes.
-func (s *Service) takenElsewhere(ctx context.Context, q *store.Question, id, head string, dirty bool) ([]string, error) {
-	var taken []string
-	for _, o := range q.Options {
-		if o.ID != id {
-			continue
-		}
-		option := []protocol.CoordQuestionOption{{ID: o.ID, Pictures: slices.Clone(o.Pictures)}}
-		if err := s.markExpiredPictures(ctx, q, option); err != nil {
-			return nil, err
-		}
-		for _, p := range option[0].Pictures {
-			if p.Verified && !p.Expired && (dirty || p.Revision != head) && !slices.Contains(taken, p.Revision) {
-				taken = append(taken, p.Revision)
-			}
-		}
-	}
-	return taken, nil
 }
 
 func pictureReference(cli, id string, version int) string {
