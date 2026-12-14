@@ -4,7 +4,7 @@ import { useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
 
 /**
- * What the sign-in dialog is open on: `first` signs an agent's default login in, `add` adds a Claude Code login,
+ * What the sign-in dialog is open on: `first` signs an agent's default login in, `add` adds a named login,
  * `again` signs a login in again. `login` is the added login `again` replaces, or the running sign-in `add` returns to;
  * for that sign-in, `name`, `replaces` and `console` are what agent.login.list said of it, so they hold if it ends before the
  * dialog reads the list. `onAdded` hears of a login `add` added. `switching` signs in again a default login that is signed in,

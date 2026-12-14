@@ -909,3 +909,91 @@ describe('agent config files', () => {
     expect(useStore.getState().route).toEqual({ name: 'files', params: { home: 'open' } })
   })
 })
+
+describe('named Codex logins', () => {
+  const work = { id: 'lgn-work', name: 'work', kind: 'subscription', automatic: false, shared: false, position: 1 } as const
+  const project = { ...work, id: 'lgn-project', name: 'project', kind: 'api_key', per_use: true, position: 2 } as const
+  const logins = [{ ...work, id: 'default', name: 'default', kind: undefined }, work, project]
+
+  beforeEach(() => {
+    useStore.setState({ identityKey: 'member-a', info: { ...serverInfo, features: ['codex-logins'] }, capabilities: { gateway: 'server', methods: ['*'], ws: ['terminal'] } })
+    vi.mocked(api.agentList).mockResolvedValue([agentInfo({ name: 'codex', display_name: 'Codex', login_command: 'codex login --device-auth', api_key_login: true, login_found: false })])
+    vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'codex', logins })
+    vi.mocked(api.accountUsage).mockClear().mockResolvedValue({ login: work.id, account_member_id: serverInfo.member.id, providers: [] })
+  })
+
+  it('offers Add private login beside Codex and keeps Run with a missing default', async () => {
+    mount()
+    await flush()
+    const add = screen.queryByRole('button', { name: /Add private login/ })
+    expect(!!add).toBe(true)
+    fireEvent.click(add!)
+    expect(useSignInDialog.getState().target).toMatchObject({ agent: 'codex', mode: 'add' })
+    expect(screen.getByRole('button', { name: 'Run Codex' })).toBeDefined()
+  })
+
+  it('groups Switch account with the default and Add private login with the private count', async () => {
+    vi.mocked(api.agentList).mockResolvedValue([agentInfo({
+      name: 'codex', display_name: 'Codex', login_found: true, saved_login_kind: 'API key', api_key_login: true,
+    })])
+    mount()
+    const actions = within(await screen.findByRole('group', { name: 'Private Codex logins' }))
+    expect(actions.getByRole('button', { name: 'Add private login for Codex' })).toBeDefined()
+    expect(actions.getByRole('button', { name: 'Manage private Codex logins, 2' })).toBeDefined()
+    const primary = within(screen.getByRole('group', { name: 'Default Codex login' }))
+    expect(primary.getByText('Default login · API key')).toBeDefined()
+    fireEvent.click(primary.getByRole('button', { name: 'Switch the account of Codex' }))
+    expect(useSignInDialog.getState().target).toEqual({ agent: 'codex', mode: 'again', switching: true })
+  })
+
+  it('shows private methods, reads only the named ChatGPT meter by ID and confirms removal', async () => {
+    vi.mocked(api.accountUsage).mockResolvedValue({
+      login: work.id, account_member_id: serverInfo.member.id,
+      providers: [{ provider: 'codex', status: 'ok', checked_at: '2026-11-26T10:00:00Z', windows: [{ id: 'primary', label: 'Primary', used_percent: 30 }] }],
+    })
+    vi.mocked(api.agentLoginRemove).mockClear().mockRejectedValue(new Error('login "work" is in use by your sessions'))
+    mount()
+    const manage = await screen.findByRole('button', { name: /Manage private Codex logins/ })
+    fireEvent.click(manage)
+    const panel = within(screen.getByRole('region', { name: 'Private Codex logins' }))
+    expect(document.activeElement).toBe(panel.getByRole('heading', { name: 'Private Codex logins' }))
+    expect(await panel.findByRole('meter', { name: 'Login work Primary left' })).toHaveProperty('textContent', expect.any(String))
+    expect(api.accountUsage).toHaveBeenCalledExactlyOnceWith({ login: work.id })
+    expect(panel.getByRole('button', { name: 'New session' })).toBeDefined()
+    expect(panel.getByText('API key · billed per use')).toBeDefined()
+    expect(panel.queryByRole('switch')).toBeNull()
+    expect(panel.queryByRole('button', { name: /Move/ })).toBeNull()
+    fireEvent.click(panel.getByRole('button', { name: 'Remove work' }))
+    expect(api.agentLoginRemove).not.toHaveBeenCalled()
+    const dialog = within(screen.getByRole('alertdialog'))
+    expect(dialog.getByText(/does not revoke access at OpenAI/)).toBeDefined()
+    fireEvent.click(dialog.getByRole('button', { name: 'Remove' }))
+    const warning = await dialog.findByRole('alert')
+    expect(warning.textContent).toContain('in use by your sessions')
+    expect(warning.textContent).toContain('wait for their sandboxes to be removed')
+    expect(api.agentLoginRemove).toHaveBeenCalledWith('codex', work.id)
+  })
+
+  it('keeps the default sign-in when a runtime refuses named logins', async () => {
+    vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'codex', logins, added_refused: 'Docker required' })
+    mount()
+    expect(await screen.findByText('Docker required')).toBeDefined()
+    expect(screen.getByRole('button', { name: /Add private login/ })).toHaveProperty('disabled', true)
+    expect(screen.queryByRole('button', { name: 'Run Codex' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Sign in to Codex' })).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: /Manage private Codex logins/ }))
+    expect(screen.getByRole('button', { name: 'Sign in again to work' })).toHaveProperty('disabled', true)
+  })
+
+  it.each(['viewer', 'legacy', 'restricted', 'custom'])('hides private controls for %s', async (reason) => {
+    if (reason === 'legacy') useStore.setState({ info: { ...serverInfo, features: ['logins'] } })
+    if (reason === 'viewer') useStore.setState({ info: { ...serverInfo, features: ['codex-logins'], member: { ...serverInfo.member, role: 'viewer' } } })
+    if (reason === 'restricted') useStore.setState({ capabilities: { gateway: 'remote', methods: ['agent.list'], ws: [] } })
+    if (reason === 'custom') vi.mocked(api.agentList).mockResolvedValue([agentInfo({ name: 'codex', source: 'member' })])
+    vi.mocked(api.agentLoginState).mockClear()
+    mount()
+    await flush()
+    expect(api.agentLoginState).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: /Add private login|Manage private Codex/ })).toBeNull()
+  })
+})

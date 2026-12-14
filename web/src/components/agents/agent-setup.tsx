@@ -1,7 +1,7 @@
 import { type ReactNode, useRef, useState } from 'react'
 import { enhancedSupported, label, loginFor, ready, setupMode, signedOutState } from '@/components/agents/agent-copy'
 import { ModeComparison, type SetupMode } from '@/components/agents/mode-comparison'
-import { codexCheckFailure, serverChanged, useCodexLogin } from '@/components/agents/codex-login'
+import { codexCheckFailure, serverChanged, useCodexLogin, useNamedCodex } from '@/components/agents/codex-login'
 import type { CodexMethod } from '@/components/agents/codex-sign-in'
 import { DefaultSignIn } from '@/components/agents/sign-in-default'
 import { SignInSheet } from '@/components/agents/sign-in-dialog'
@@ -50,6 +50,7 @@ function CodexSetup({ agent, client, check }: { agent: AgentInfo; client: Api; c
   const [method, setMethod] = useState<CodexMethod | null>(null)
   const caps = useCapability()
   const cli = useCommandName()
+  const named = useNamedCodex()
   const switching = !!(agent.api_key_login && agent.login_found && !agent.login_problem)
   const canStart = !switching || caps.hasMethod('agent.login.check')
   const device = canStart && caps.hasWS('terminal')
@@ -63,7 +64,7 @@ function CodexSetup({ agent, client, check }: { agent: AgentInfo; client: Api; c
       <p className="text-ui-sm text-muted">
         Use your ChatGPT plan or pay separately for API usage.
         {agent.login_found && ' Signing in replaces your default Codex login.'}
-        {agent.login_found && (!device || !key) && ' To keep both accounts, use a separate home or Cloudfield installation.'}
+        {agent.login_found && (!device || !key) && (named ? ' To keep both accounts, choose Add private login on Agents.' : ' To keep both accounts, use a separate home or Cloudfield installation.')}
       </p>
       <div className="flex flex-wrap gap-2 empty:hidden">
         {device && <Button variant="secondary" onClick={() => setMethod('device')}><MonitorSmartphone />ChatGPT device code</Button>}

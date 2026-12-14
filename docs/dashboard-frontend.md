@@ -3793,6 +3793,27 @@ heading reads "Neither you nor <owner> has an agent installed." and the note
 says the session uses the owner's login and the caller's installation, or the
 owner's when the caller has none.
 
+**Login for Codex.** With `codex-logins` in `server.info`, the shipped
+agent and the caller's own account, `codex-login-picker.tsx` offers
+**Default login** and the caller's [private logins](agents.md#named-codex-logins)
+when any exist. On phones the field sits above **More options**. A fresh
+form starts on **Default login**, keeps the normal fallback controls and
+sends no `login`. A private choice hides fallback, shows **Private login**
+and the billing method below the field, and reads ChatGPT usage by ID.
+Standard, Enhanced and Background send the ID as `run.launch` `login`
+with `no_fallback: true` and no fallback list.
+
+The draft keeps the private login ID, name, method and owner separately
+from Claude Code's choice. A restored draft waits for live hydration and
+the local gateway link before binding a choice. Clearing it after a
+connection change lets the caller choose again from a fresh list. Launch
+rereads the list on reopen and checks the login, shipped agent, server
+and member again on submit.
+A missing or changed login, a failed read, `problem`, `added_refused` or
+Isolated permission blocks the choice. Switching agents or accounts leaves
+Launch disabled until the selection matches again or the caller chooses
+**Clear private Codex login**.
+
 **Login** (`login-picker.tsx`) is a select under Account for Claude Code on
 the caller's own account, where `server.info` lists the `logins` feature,
 however many logins `agent.login.list` returns. Where the gateway serves the
@@ -8963,7 +8984,7 @@ or "Installed" when the agent reports no login status. Gateways without
 launch access show "Login found" in place of "Ready". A usage limit or
 login warning marks the row that needs attention. "Signed out" and
 "Sign-in refused" keep `login_problem` below unless it repeats the status.
-The Codex row explains that only the default login can be managed here.
+On older servers the Codex row offers only the default login.
 Onboarding and Settings keep the installation status and supported modes
 on each row.
 
@@ -8972,8 +8993,9 @@ ready or **Log in** for setup. With a terminal socket and `login_command`,
 **Sign in** or **Sign in again** opens the dialog for the default login.
 When an added login makes **Run** available, **Sign in again** appears
 beside it only with sign-in support and an explicit `login_problem` on
-the default login. If the default login is simply missing, **Sign in**
-is on its row in the login list when sign-in is available. When the server
+the default login. For a missing default, Claude Code offers **Sign in**
+in the login list and Codex offers **Sign in to default** on its agent row
+when sign-in is available. When the server
 refuses added logins, only the default login can make **Run** available
 on the agent row or in the login panel.
 The first setup action is primary before any install.
@@ -9001,7 +9023,20 @@ command's first word, which is also the executable. A session that is not
 signed in offers its terminal login method, typed as the ACP server command
 (`agent_command` in the session state) with the method's args.
 
-**Several logins.** With the `logins` feature in `server.info` and a
+**Private Codex logins.** On servers advertising `codex-logins`, members
+with launch permission can read their own shipped Codex logins through
+`agent.login.list`. The Codex row groups **Default login** with **Switch
+account** and the private count with **Add private login**. The count opens
+**Private Codex logins** in the same panel as Claude Code's list. **Remove**
+sits beside each login name. On phones **New session** opens the launch
+dialog where the caller chooses a login. Each ChatGPT meter uses `account.usage` with
+`login` set to that ID. API keys show per-use billing without a meter.
+There are no order, sharing or automatic switches. `added_refused`
+disables adding and replacing and shows the server's reason. **Remove**
+confirms deletion before sending `agent.login.remove` with the ID. A
+refusal keeps the dialog open with the server error.
+
+**Claude Code logins.** With the `logins` feature in `server.info` and a
 terminal socket, **Add named login** on the Claude Code row opens
 the sign-in dialog. **Sign in** still signs in the default login.
 The login count opens the list when there are several logins or a lone
@@ -9108,7 +9143,7 @@ bars on narrower lists.
 **Sign-in dialog.** `AppShell` mounts `SignInDialog`
 (`components/agents/sign-in-dialog.tsx`). A surface opens it with
 `openSignIn({ agent, mode, login })` from `store/sign-in-dialog.ts`: `first`
-signs a default login in, `add` adds a Claude Code login (with `login`, it
+signs a default login in, `add` adds a named login (with `login`, it
 returns to that running sign-in), `again` signs a login in again (with
 `login`, an added one; `switching` from **Switch account**); `onAdded` hears of the login an `add` added, which
 the launch dialog picks. The store holds only that, never anything typed, and
@@ -9124,13 +9159,13 @@ wide, or 768px for Codex and any terminal step. A
 `add`, Sign in and Done otherwise, each step checked once done; a sign-in
 that added nothing crosses out the last step and names it "Not added".
 
-**Codex.** **Sign in**, **Sign in again** and **Switch account** offer
+**Default Codex login.** **Sign in**, **Sign in again** and **Switch account** offer
 two methods before anything runs. Cloudfield keeps one default Codex
 login across workspaces. When the server reports `saved_login_kind`,
 the Agents row and replacement prompt show **API key** or **ChatGPT
 sign-in**. Confirm **Replace my existing Codex login**
-to overwrite it, even if the old login has expired. To keep both, use a
-separate home or Cloudfield installation.
+to overwrite it, even if the old login has expired. **Add private login**
+keeps the default intact.
 
 - **ChatGPT device code** uses the ChatGPT plan. **Start device sign-in**
   runs `codex login --device-auth` in a new Environment terminal tab.
@@ -9178,6 +9213,25 @@ Where a gateway cannot start the selected method, run
 `cloudfield agent login codex` on your computer for ChatGPT. On a server
 that supports key sign-in, use `cloudfield agent login codex --with-api-key`,
 adding `--replace` to replace an existing login.
+
+**Private Codex sign-in.** **Add a private Codex login** explains who can
+choose the login before asking for a name. `named-codex-sign-in.tsx`
+checks the name before offering device sign-in or a key. Replacement
+requires confirmation and keeps the method.
+ChatGPT sends `agent.login.add` with `name` to add or
+`replace` set to the existing ID, omitting `shared` and `console`. The
+returned `login_id` opens the dedicated terminal and identifies the
+`agent.login.result` and `agent.login.cancel` calls. A listed `sign_in`
+offers **Return to the sign-in** and **Cancel sign-in**. Returning after
+completion reads the retained result by the original ID. A failed list
+refresh leaves the attached terminal and cancellation available.
+
+Keys use the same masked field and link checks as the default. On entry
+and submission the dialog checks the server feature, member and agent.
+It reads the list again before sending `agent.login.api_key` with either
+`name` or both `login_id` and `replace: true`. A stale connection or changed
+target stops submission. Once the request is sent, the dialog stays open
+until the save answers. A named save must return a matching login record.
 
 **Other shipped agents.** The default sign-in step and setup show the
 agent's native sign-in and its named environment alternative from

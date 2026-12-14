@@ -1,13 +1,12 @@
 # Conflict coordination
 
-Cloudfield's conflict radar identifies active sessions that edit the same files. When
-coordination is enabled, each session also gets a small, durable channel for
-communicating with other live sessions its owner may message, whether or not the radar
-has found an overlap yet. The channel is advisory:
-it does not lock files, pause work, or decide which change wins.
+Cloudfield flags sessions editing the same files and lets both keep working.
+With coordination enabled, their agents can exchange messages if their
+owners have permission. On v0.10.0, [find the session](teams.md#work-together)
+and [read the conversation](#seeing-agent-messages). Check the changes
+before merging. Acknowledging a message only records receipt.
 
-Coordination records remain observations/evidence; they do not constitute an
-accepted submission or a landed upstream change.
+**Developer nightly.** Implementation details cover `main` for fast iteration.
 
 ## Session-mounted surfaces
 
@@ -28,8 +27,7 @@ Inside a Docker container, the session directory appears at both
 `/run/cloudfield` and `/run/aether`, two read-only binds of the same host
 directory, so a file the server writes shows at both paths. In a session
 micro VM the guest helper binds the directory it mounts at `/run/aether` at
-`/run/cloudfield` too, read-only, with `coord3.sock` working at both
-([Forwarded sockets](vm-guest.md#forwarded-sockets)). A container created
+`/run/cloudfield` too, read-only, with `coord3.sock` working at both. A container created
 by an older server, and a VM still running an older server's helper (one
 saved before the update, until its next cold boot), has only
 `/run/aether`. The paths the server gives an agent (its launch arguments
@@ -547,17 +545,25 @@ loaded the integration or received the turn.
 
 ## Seeing agent messages
 
-In the dashboard, open **Activity**, then **Filter** > **Show** > **Agent
-messages**: the workspace's mail, newest first, with sender → recipient,
-kind, delivery (Sent, Delivered, Acknowledged), and a search over the loaded
-bodies. Sender, Recipient and Thread narrow it; **Show all** reads older
-pages. The ordinary Activity feed shows each send as a row without the body.
+On v0.10.0, open **Activity** > **Filter**. Choose the workspace if you
+have more than one. Set **Show** to **Agent messages** to read the bodies.
+Use **Sender**, **Recipient** or **Thread** to narrow the conversation.
+Search covers loaded messages. Use **Show all** for older messages.
+The ordinary Activity feed shows the send event without the body.
 
-From a terminal, `cfd messages` prints the workspace's mail, and
-`cfd messages <session-id>` the mail that session sent or received:
+Use `cloudfield messages <session-id>` for one session's sent and received
+messages. To see messages and event history for a workspace, replace `web`
+with its name.
+
+```sh
+cloudfield messages --workspace web
+cloudfield timeline --workspace web
+```
+
+A message starts as `sent`. It becomes `delivered` when the recipient's
+inbox returns it and `acknowledged` when the agent confirms receipt.
 
 ```text
-$ cfd messages run-child
 2026-11-26 04:25:51  run-child -> run-parent  question  acknowledged  thread msg-wkvws2www3
   which branch do I target?
 2026-11-26 04:25:51  run-parent -> run-child  reply  delivered  thread msg-wkvws2www3
@@ -573,12 +579,12 @@ replaced by spaces. `--thread <id>` keeps one question and its replies, or
 one report, `--limit` takes up to 100, and `--workspace <name>` picks the
 workspace when there are several. When older mail remains, the last line, on
 stderr, is `older messages: add --before <cursor>`. `--json` prints the
-rows described below. A person's `cfd message` reaches the agent as a
-prompt, not as mail, and is not listed.
+rows described below. A person's `cloudfield message` sends the agent a
+prompt. It does not appear in this list.
 
 The command reads `coord.messages.list` on the control channel.
-It needs View on the workspace, so every member of the workspace can read
-message bodies, the same audience the workspace timeline has.
+It requires view access to the workspace and filters messages to sessions
+the reader can see.
 
 ```json
 {"workspace_id":"<workspace-id>","run_id":"<session-id>","correlation_id":"<question-or-report-id>","before":"<next_before>","limit":50}
@@ -612,13 +618,12 @@ The dashboard's Activity feed shows `coord.message` as a row with an icon for
 the kind, then sender → recipient and, once the message is loaded, its
 delivery word, such as `run-child → run-parent · Delivered`. An
 acknowledgement shows as `run-child → run-parent · Acknowledged`.
-`cfd timeline` prints the send as `<from-run> -> <to-run> · question`.
-Neither shows the body. Bodies come from `cfd messages` and
+`cloudfield timeline` prints the send as `<from-run> -> <to-run> · question`.
+Neither shows the body. Bodies come from `cloudfield messages` and
 `coord.messages.list`.
 Board > **Lanes** marks each send on the sender's and recipient's lanes at
 the time it was sent, draws it as a link for the focused lane, and clicking
-it shows the bodies
-([dashboard-frontend.md](dashboard-frontend.md#lanes)).
+it shows the bodies.
 
 `workspace.timeline` pages forward from `after_seq`, or with `newest: true`
 backward from `before_seq` (zero: the log head; pass the previous page's
@@ -872,7 +877,7 @@ Where the instructions go:
   [mcp-bridge.md](mcp-bridge.md#registration).
 
 Each launch attempt records where its instructions went as a `note` entry in
-`cfd timeline <workspace>`: `session instructions: system prompt`,
+`cloudfield timeline --workspace <workspace>`: `session instructions: system prompt`,
 `developer instructions` (Codex), `instructions file` (OpenCode, Copilot
 CLI), `first message` (an agent with no other route, given a task), or
 `SessionStart hook and MCP server instructions` (no route and no task).
@@ -2038,7 +2043,7 @@ with different report inputs; use a new key for a new report`). A `waiting`,
 error, never accepted and dropped, and one that never took effect does not
 keep its key. Every accepted report, `waiting`, `answered` and `needs-input`
 included, is a
-`report` entry in `cfd timeline <workspace>` with its outcome,
+`report` entry in `cloudfield timeline --workspace <workspace>` with its outcome,
 `waiting_for` and summary.
 
 **Background sessions have one terminal outcome per launch.**
@@ -2138,8 +2143,7 @@ What a report does depends on the session:
   `--until` replaces the conditions; waiting without it keeps them; any
   other report, a person's prompt or a resume of the ended session cancels them
   ([session waits](watches.md#session-waits)). Session details shows them
-  under **Waiting until**
-  ([dashboard-frontend.md](dashboard-frontend.md#details)). A parent with unfinished
+  under **Waiting until**. A parent with unfinished
   subsessions shows `waiting-agents` at turn end without reporting it, as
   [Subsessions](#subsessions) describes.
 - **Answered report.** `cloudfield-internal report answered --summary '<what you

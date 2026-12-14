@@ -1,30 +1,24 @@
 # Team memory
 
-Team memory is a shared list of short notes about a workspace: decisions,
-conventions, gotchas and preferences. Every session in the workspace can search
-and add notes, whatever agent it uses. A **workspace** is one repository on the
-server, and a **session** is one agent working on a task in its own sandbox
-(see the [glossary](README.md#concepts)).
+Use team memory for short notes about a [workspace](README.md#concepts),
+such as “Run dashboard tests from `web/`.” Open **Memory** or run
+`cloudfield memory ls` to see who wrote each note and which session it came from.
+On v0.10.0 use `cloudfield` wherever this page says `cfd`.
 
-Notes live in the server's database and are searched with SQLite full-text
-search. Nothing leaves your server. Every note records who wrote it and from
-which session and commit, and agents are told to treat a note as data, not as an
-instruction.
+Everyone with workspace access, including viewers, can search your notes.
+Agents search as their owner. A note from a session that used several
+repositories requires access to all those workspaces. On v0.10.0 only
+super admins can read notes left by a deleted session.
 
-The [knowledge store](knowledge.md) is replacing team memory. It keeps a copy
-of every note and adds rules; it is not switched on yet, and every command
-here works as described.
+Search runs on your server. Pinned titles and search results can reach an
+agent's model provider. A [connector](connectors.md) with read access can
+retrieve notes you can read. Pinning with `--me` changes whose sessions
+get the title. The note stays searchable. For a personal setting use an
+[Assistant preference](assistant.md#preferences).
 
-Team memory is shared with everyone who reaches the workspace, with one
-exception: a session with an extra repository in a workspace you do not reach,
-and every note it wrote, is left out of your searches, `memory show` and briefs,
-and those of your sessions, whose agents read as you. A note of a deleted
-session, pinned ones included, reaches only super admins, since the workspaces
-that session had are no longer known. Adding the text of a note you cannot
-see is refused with a conflict that does not name the note; reword it. To keep something to
-yourself, ask the assistant to remember it as a
-[preference](assistant.md#preferences); preferences are private and live
-in **Settings → Memory**.
+**Developer nightly.** These builds also copy notes to the
+[knowledge store](knowledge.md). See [Team memory and privacy](privacy.md#team-memory)
+for who can read a copy after a session is deleted.
 
 ## What a note holds
 
@@ -79,13 +73,13 @@ agent only when it searches for it.
 
 ## Pin a note
 
-Members pin notes; agents cannot. A pinned note's title goes into the brief of
-every new session:
+Members can pin notes. Agents cannot. Copy the note ID from
+`cloudfield memory ls` and choose where its title should appear.
 
-```sh
-cfd memory pin note-hwwtypyr97          # every new session in the workspace
-cfd memory pin --me note-z7c6ep47d5     # only your own new sessions
-```
+- Check the current scope with `cloudfield memory show <id>`.
+- Keep that scope with `cloudfield memory pin <id>`. A workspace note
+  reaches new sessions across the workspace. A personal pin stays personal.
+- Pin the title for your own new sessions with `cloudfield memory pin --me <id>`.
 
 A pin costs its title plus 64 bytes. Workspace pins share 1024 bytes, and each
 member's own pins share 512. A pin over budget is refused:
@@ -129,8 +123,8 @@ cloudfield: rpc error -32001: memory.pin: permission denied: note-z7c6ep47d5 is 
 - When a session reports `success` or `failure`, the server writes an `outcome`
   note with the first line of the summary as its title and the session's changed
   files. A later report from the same session rewrites the note and clears its
-  pin. No note is written while the session's owner is a
-  viewer, as with `memory.add`. In a workspace with the knowledge switch
+  pin. Isolated sessions and sessions owned by viewers write no notes.
+  On developer nightly, in a workspace with the knowledge switch
   on, a session that has no outcome note yet gets none: its outcome is
   kept in the knowledge store instead
   ([knowledge.md](knowledge.md#session-outcomes)).
@@ -149,13 +143,12 @@ Inside a session, the agent uses `cloudfield-internal memory` (or the MCP tools
 `aether_memory_search` and `aether_memory_add`, see [mcp-bridge.md](mcp-bridge.md)):
 
 ```sh
-cloudfield-internal memory add --kind gotcha --file internal/scheduler/reattach.go "Reattach races the lease sweeper; take the lease before reading the container state."
 cloudfield-internal memory search reattach lease
 cloudfield-internal memory brief                 # the session's own brief
 ```
 
-An agent can add at most 20 notes per session, and only while its owner may push
-(collaborator or admin). It can replace another agent's unpinned workspace
+An agent outside Isolated mode can add at most 20 notes per session while
+its owner may push (collaborator or admin). It can replace another agent's unpinned workspace
 note, and a member note only when its own session wrote it, but it cannot pin,
 unpin or remove anything. A note an agent adds is searchable at
 once and reaches new sessions only after a member pins it. The full agent
@@ -165,7 +158,8 @@ reference is in [coordination.md](coordination.md#team-memory).
 
 Every command takes `--workspace <name-or-id>` and defaults to the only
 workspace. Reading needs only membership. Adding, pinning and removing need the
-collaborator or admin role ([teams.md](teams.md#roles)).
+collaborator or admin role ([teams.md](teams.md#roles)). Export, import
+and the Overview, Map and Timeline views below are for developer nightly.
 
 | Command | What it does |
 | --- | --- |
@@ -251,17 +245,14 @@ warning: Activity may not show that note-hwwtypyr97 was removed: <cause>
 
 ## Remove what a bad session wrote
 
-Find the session in the `RUN` column of `cfd memory ls`, then delete everything
-attributed to it, pinned notes and its outcome note
-included. Where the knowledge switch is on, that includes the session's
-outcome in the knowledge store
-([knowledge.md](knowledge.md#session-outcomes)), which
-`cfd memory rm <kn-id>` also removes on its own:
+Check the note ID and `RUN` column in `cloudfield memory ls`.
+To delete just one note, use `cloudfield memory rm <id>`. To delete
+everything the session wrote, including pins and its outcome note,
+use `cloudfield memory rm --run <session-id>`.
 
-```sh
-cfd memory rm --run run-955qyxqmae
-cfd memory rm note-hwwtypyr97             # or one note
-```
+**Developer nightly.** With the knowledge switch on, removing all of a
+session's notes also removes its [outcome](knowledge.md#session-outcomes).
+`cfd memory rm <kn-id>` removes that outcome alone.
 
 Removal is permanent. Notes the bad session replaced become searchable again,
 unpinned. Deleting a session deletes its unpinned notes, and deleting
@@ -269,12 +260,7 @@ the workspace deletes all of its notes.
 
 ## Promote a note into AGENTS.md or CLAUDE.md
 
-Team memory never edits your repository. When a convention has held long
-enough to be a rule, put it in `AGENTS.md` or `CLAUDE.md` through a pull
-request so it is reviewed with the code, then retire the note:
-
-```sh
-cfd memory show note-h151ddhqzh     # the text and the commit it was written at
-# edit AGENTS.md or CLAUDE.md on a branch and open a pull request
-cfd memory rm note-h151ddhqzh       # once the pull request is merged
-```
+Team memory never edits your repository. Read the text and source commit
+with `cloudfield memory show <id>`. Propose the convention in `AGENTS.md` or
+`CLAUDE.md` through a pull request. After it merges, retire the note with
+`cloudfield memory rm <id>`.

@@ -1141,6 +1141,3 @@ Keep both host names under your control for good, pointing at the edge. A
 server or client that never moved still dials them, and a server checks only
 that whoever answers presents the edge's public key, so whoever held the
 names would receive device tokens, connector tokens and server connections.
-
-The project's own edge follows
-[plans/2026-11-27-retire-onaether-runbook.md](plans/2026-11-27-retire-onaether-runbook.md).

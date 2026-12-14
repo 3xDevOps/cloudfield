@@ -101,13 +101,12 @@ Where `cfd-server` is not found, type `cloudfield-server`, the same command
 
 ## Install tools in your environment
 
-Open your environment with `cfd terminal`, or select **Environment** in the
-dashboard header (under **More navigation** on a narrow screen). It is a
-persistent shell where you install system tools and language runtimes, for
-example:
+Run `cloudfield terminal` on your computer or select **Environment** in
+the dashboard. In the environment, update the package lists before you
+install a tool. For example, install the PostgreSQL client.
 
 ```sh
-sudo apt-get install -y postgresql-client
+sudo apt-get update && sudo apt-get install -y postgresql-client
 ```
 
 Tools under `$HOME` (for example `~/.local/bin`) are available to sessions at once.
@@ -122,10 +121,11 @@ The workspace's setup script and variables apply to sessions, not to this termin
 
 ## Save the environment
 
-Select **Save environment** on the **Environment** page, or run:
+Leave the environment running. Select **Save environment** on the
+**Environment** page or run this in a second shell on your computer.
 
 ```sh
-cfd env save
+cloudfield env save
 ```
 
 Saving pauses the terminal for a few seconds while Docker commits it. The
@@ -520,8 +520,7 @@ machine instead of a container, and so do each member's environment
 terminal, assistant and agent updater, and the
 [dictation](dictation.md#the-engine-container) engine. The development
 browser runs inside the session's VM.
-This is work in progress; [the plan](plans/2026-11-13-microvm-sessions.md)
-lists what is still to come.
+This is work in progress.
 
 ```sh
 sudo cfd-server config set session-runtime vm
@@ -529,16 +528,24 @@ sudo cfd-server vm install
 sudo systemctl restart cloudfield-server
 ```
 
-The server must run as root: it starts each VM in a systemd unit and sets up
-its network, and it removes the files sessions leave behind itself rather than
-through a root container. The host needs `/dev/kvm` and systemd, besides
-Docker; `cfd-server vm install` checks for KVM and installs the rest: Cloud
-Hypervisor, the tools VM disks and the VM firewall need, and the release's
-guest kernel at `/usr/local/lib/aether/vmlinux` (`--vm-kernel`, config key
-`vm-kernel`, names another path, which needs the options in
-[the git service](vm-guest.md#the-git-service)). [Hosts for VM
-sessions](install.md#hosts-for-vm-sessions) lists what it installs and which
-cloud instances work.
+The server runs as root to start each VM in a systemd unit, set up its
+network and clean up session files. The host needs `/dev/kvm`, systemd
+and Docker. [Hosts for VM sessions](install.md#hosts-for-vm-sessions)
+lists supported hosts. On v0.10.0, `cloudfield-server vm install` checks
+for KVM and installs Cloud Hypervisor, disk and firewall tools and the
+release's guest kernel at `/usr/local/lib/aether/vmlinux`.
+
+Use the supplied kernel unless you build your own. The `--vm-kernel`
+flag (config key `vm-kernel`) selects another path. Start from the
+[kernel configuration for v0.10.0](https://github.com/3xDevOps/cloudfield/blob/v0.10.0/images/kernel/config-x86_64)
+or the matching file for your release.
+
+**Developer nightly.** For fast iteration with a custom guest kernel,
+use Linux 5.14 or newer so Git can write checkout objects. Enable
+`CONFIG_NAMESPACES`, `CONFIG_NET_NS`, `CONFIG_SECCOMP`,
+`CONFIG_SECCOMP_FILTER` and `CONFIG_TMPFS`. The guest also needs
+`/proc/kpageflags` (`CONFIG_PROC_PAGE_MONITOR`) and zeroed allocations.
+Enable `CONFIG_INIT_ON_ALLOC_DEFAULT_ON` and keep it enabled at boot.
 
 What changes:
 
@@ -561,20 +568,18 @@ What changes:
   fail with `Cannot connect to the Docker daemon`; the reason is in
   `/var/log/aether-dockerd.log` in the session, which the session's user can
   read. The launch still succeeds unless the setup script fails, and then
-  its output ends with `dockerd exited <code>:` and the end of that log
-  ([vm-guest.md](vm-guest.md#sessions-and-processes)).
+  its output ends with `dockerd exited <code>:` and the end of that log.
 - The VM gets the CPU limit rounded up to whole vCPUs, held to the exact
   limit by the unit's `CPUQuota`. The session gets the whole memory limit
   and swap of a quarter of it on its data disk, as a container does; the
   guest boots with the limit plus a 32nd of it plus 432 MiB for its kernel,
-  the helper and what the helper keeps out of the session
-  ([vm-guest.md](vm-guest.md#limits-stats-and-the-clock)). The
+  the helper and what the helper keeps out of the session. The
   unit's `MemoryMax` allows 512 MiB more for the VM monitor and the file
   service, and its `MemorySwapMax=0` keeps the host from swapping the VM's
   memory: the guest swaps on its own disk instead. The process limit
   applies inside the guest. Processes start at an open-file limit of 1024
   soft and 524288 hard, and any user may listen on ports below 1024 and use
-  `ping` ([vm-guest.md](vm-guest.md#boot)).
+  `ping`.
 - A session's VM starts, and wakes from disk, ahead of the other VMs for
   the server's CPUs: its unit starts with `CPUWeight=1000`, where every
   other VM unit has the default 100. A VM paused in memory wakes at 100:
@@ -606,17 +611,16 @@ What changes:
   session writes, and never more than its size. A write that finds it full
   fails with `No space left on device` until the session deletes files; for
   the session's user in `/tmp` that is at about 15 GiB, 29 GiB in the
-  environment terminal ([vm-guest.md](vm-guest.md#kernel-command-line)). A
+  environment terminal. A
   session's VM made before its disk was 16 GiB keeps its 32 GiB disk, and a
   VM made before the disk had a size keeps its 128 GiB disk. All the disks of a
   session's VM count toward its
   [disk limit](failure-handling.md#disk-limit-per-session).
 - The checkout and each extra repository live on disks of their own, made
   in constant time from a prepared disk per workspace and base commit, and
-  git work on them runs inside the VM ([vm-guest.md](vm-guest.md#checkouts)).
+  git work on them runs inside the VM.
   The home, the login files and the other host files a session mounts go
-  through the VM's file service
-  ([vm-guest.md](vm-guest.md#the-file-service)): a file another session
+  through the VM's file service: a file another session
   wrote reads as written from the next open, shows in listings and `stat`
   within a second, and read-only mounts stay read-only.
 - `/aether-cache` is a copy-on-write
@@ -676,7 +680,7 @@ What changes:
   no VM has used them for 7 days; the next session then starts empty. An
   Isolated session's caches never go back.
 - The agent's program loads from a read-only disk the server builds for
-  each version the home holds ([vm-guest.md](vm-guest.md#agent-programs)).
+  each version the home holds.
   omp (296 MB), Claude Code (377 MB) and its ACP adapter (299 MB) take
   about 1 GB per member who has them installed; a session that runs
   another member's installation on a shared account attaches that member's
@@ -790,8 +794,7 @@ What changes:
   session whose saved image no longer boots starts from the previous one, as
   in [When a saved image cannot start](#when-a-saved-image-cannot-start).
 - The development browser runs inside the session's VM, from a read-only disk
-  built from the browser image that every session VM gets when it boots ([The
-  development browser](vm-guest.md#the-development-browser)). Its memory comes
+  built from the browser image that every session VM gets when it boots. Its memory comes
   out of the session VM's, under the companion's own cap, and a stopped
   browser gives it back. Its pages survive a save and restore of the VM, so a
   session that sleeps keeps them. A session VM that started while the server
@@ -851,11 +854,20 @@ does not.
 
 ### Setup script
 
+The examples below use a workspace named `web`. Substitute your workspace
+name. Check its current script before replacing it.
+
 ```sh
-cfd workspace env script                    # print it
-cfd workspace env script --file setup.sh    # replace it; - reads stdin
-cfd workspace env script --clear
+cloudfield workspace env script --workspace web
 ```
+
+To replace it with a local file, run
+
+```sh
+cloudfield workspace env script --workspace web --file setup.sh
+```
+
+To remove it, run `cloudfield workspace env script --workspace web --clear`.
 
 The script (for a Node project, one line: `npm ci`) runs in each new
 session's sandbox, after it starts and before the agent. It runs as `/bin/sh -ec`
@@ -891,11 +903,14 @@ replaced with `***`.
 
 ### Variables
 
+Check the current variables with `cloudfield workspace env list --workspace web`.
+To set a value for new sessions, run
+
 ```sh
-cfd workspace env list
-cfd workspace env set NODE_ENV=test API_URL=https://api.example.test
-cfd workspace env unset NODE_ENV
+cloudfield workspace env set --workspace web NODE_ENV=test
 ```
+
+To remove it, run `cloudfield workspace env unset --workspace web NODE_ENV`.
 
 A name cannot be empty or contain `=`, and cannot be either name of a variable
 Cloudfield sets inside sessions, such as `CLOUDFIELD_RUN_ID` or
@@ -924,20 +939,22 @@ A secret is a variable whose value the server stores and never returns. Its
 value is read from stdin, so it stays out of your shell history:
 
 ```sh
-cfd workspace env set --secret NPM_TOKEN < token.txt
-cfd workspace env set --secret NPM_TOKEN     # on a terminal: prompts, input hidden
+cloudfield workspace env set --workspace web --secret NPM_TOKEN
 ```
 
-`cfd workspace env list` and the dashboard show only the name, even to
-the workspace's owner or a super admin. To change a secret, set it again.
+Enter the value at the hidden prompt. For a script, redirect input from
+a protected file. The dashboard and `cloudfield workspace env list --workspace web`
+show only the name. Set the secret again to replace it.
 
-Import a `.env` file to add many at once. Values are stored as secrets unless
-you pass `--plain`. The dashboard's **Import .env…** previews each line first.
+To import a local file as secrets, check its contents first. The dashboard's
+**Import .env…** previews each line. From your computer, run
 
 ```sh
-cfd workspace env import .env
-cfd workspace env import --plain .env
+cloudfield workspace env import --workspace web .env
 ```
+
+Use `--plain` only for a file containing no secrets. It makes the imported
+values readable as ordinary variables.
 
 A project that needs the `.env` file, not just the variables, can import them
 as secrets and have the [setup script](#setup-script) write the file:
@@ -962,12 +979,17 @@ Off by default. When the workspace's owner or a super admin turns it on, the wor
 the hosts on its list, which starts as the hosts agents need (below):
 
 ```sh
-cfd workspace env egress on
-cfd workspace env egress allow pypi.example.com '*.mirror.example.com'
-cfd workspace env egress deny raw.githubusercontent.com
-cfd workspace env egress list
-cfd workspace env egress off
+cloudfield workspace env egress list --workspace web
 ```
+
+Choose the change you need.
+
+| Action | Command |
+| --- | --- |
+| Enable the list | `cloudfield workspace env egress on --workspace web` |
+| Add a host | `cloudfield workspace env egress allow --workspace web pypi.example.com` |
+| Remove that host | `cloudfield workspace env egress deny --workspace web pypi.example.com` |
+| Disable the list | `cloudfield workspace env egress off --workspace web` |
 
 The dashboard has the same switch and list under **Environment**. A host is an
 exact name, or `*.` and a domain, which matches every subdomain but not the
