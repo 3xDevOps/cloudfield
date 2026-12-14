@@ -476,8 +476,7 @@ file, `/etc/claude-code/managed-settings.d/cloudfield.json`, that sets
 `cleanupPeriodDays` to 3650; the server keeps it in
 `<data dir>/scheduler/claude-code`. Docker mounts it read-only. A session VM
 writes it as root at every cold boot: a mount there would not fit the
-kernel command line of a session with 17 repositories
-([vm-guest.md](vm-guest.md#kernel-command-line)). Claude Code merges
+kernel command line of a session with 17 repositories. Claude Code merges
 `managed-settings.json` first, then each `managed-settings.d/*.json` in
 alphabetical order, the later file winning for a single value. So an
 image's own `managed-settings.json` and drop-in files keep everything they
@@ -802,8 +801,7 @@ updated <agent> from <old> to <new> for the next launch
 ```
 
 In session VMs the server then builds the new version's program disk, so
-the next launch loads it from that disk
-([vm-guest.md](vm-guest.md#agent-programs)).
+the next launch loads it from that disk.
 
 A failed update never stops a launch. The timeline shows the real cause:
 
@@ -960,8 +958,7 @@ databases as before.
 
 The agent's program loads from a read-only disk of the VM's once the
 server has built one for the installed version, so an update never
-replaces the program under a running agent, even across a sleep
-([vm-guest.md](vm-guest.md#agent-programs)). Inside a session the
+replaces the program under a running agent, even across a sleep. Inside a session the
 program's path is read-only, so the agent's own updater cannot replace it
 there; the server's updates do.
 

@@ -374,8 +374,7 @@ no lock on notes.txt
   snapshot, so a lock held throughout can be missed: ask again.
 - A session in a virtual machine holds its locks only inside its VM, and so
   does the Environment terminal on a server whose sessions run in VMs: none
-  of their locks is listed until VMs take host locks
-  ([vm-guest.md](vm-guest.md#the-file-service)).
+  of their locks is listed until VMs take host locks.
 
 The server's refusals are printed as they are, for example:
 

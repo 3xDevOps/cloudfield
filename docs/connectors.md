@@ -254,10 +254,7 @@ The connector then works in Claude on the web, desktop and mobile.
 ## The universal URL
 
 `https://<edge>/mcp` is one URL for every Cloudfield server, so one ChatGPT
-plugin can serve every Cloudfield user. Once Cloudfield is listed in ChatGPT's
-plugin directory ([chatgpt-plugin.md](chatgpt-plugin.md)) or Claude's connector
-directory ([claude-connector.md](claude-connector.md)), install it from there
-instead of adding a custom MCP server; connecting then works as described here.
+plugin can serve every Cloudfield user.
 
 When you connect, the edge's sign-in page opens: sign in with GitHub if you
 have not. **Choose a server** names the app you are connecting and lists your

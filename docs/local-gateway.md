@@ -6,9 +6,7 @@ the linked server. `cloudfield-server --web-port` serves the same bundle directl
 over HTTPS on the server's tailnet addresses. Both use `internal/webgate`, so
 routes, framing, timeouts, close reasons, capability checks and the control
 method shapes are the same; only authentication, backend and machine-local
-surfaces differ. The SPA is documented in
-[dashboard-frontend.md](dashboard-frontend.md), and the security stances are
-in [security.md](security.md#the-dashboard-gateways).
+surfaces differ. See [dashboard gateway security](security.md#the-dashboard-gateways).
 
 `cfd gui` uses a token on its loopback listener and an SSH-backed backend.
 The server gateway has no browser token: Tailscale WhoIs identifies the source
@@ -94,8 +92,7 @@ the link and refuses any other shape, then appends the whole link, spelled
 dashboard's server. The dashboard takes the fragment off the address
 (`replaceState`) on first load, or on `hashchange` when the page is
 already open, so the secret stays in neither the address bar nor history,
-and opens the sign-in screen with the link
-([dashboard-frontend.md](dashboard-frontend.md#sign-in-screen)).
+and opens the sign-in screen with the link.
 
 Onboarding is an initial landing page, not a reconnect redirect. A gateway that already has a configured server, linked through the edge or through a clone, opens the board instead. Choosing
 **Manage workspaces** during startup keeps that route, and linking a clone
@@ -2393,8 +2390,7 @@ in `.pub`; or when it is
 refuses a credential file, and a folder holding one of those fixed paths,
 with the same code, since a renamed copy would be readable. `home.remove`
 and `home.upload` work on a credential file, except a path a session mounts
-a login over: each agent's login paths, its `CredentialPaths`
-([adapters.md](adapters.md)) and those of the server-wide definitions
+a login over: each agent's login paths, its `CredentialPaths` and those of the server-wide definitions
 (`--agent-definitions`), such as `.claude/.credentials.json` or
 `.codex/auth.json`; `.claude/.claude.json`,
 `.claude/.config.json`, and `.config/anthropic`. Replacing or deleting one
@@ -2656,7 +2652,7 @@ itself, such as for a new subsession, and before a message's
 `workspace.timeline` event; the last two wait at most 2 seconds for that
 snapshot. In a VM a watch that took a snapshot less than 5 seconds earlier
 records none of these first, nor does a polling watch before a HEAD move, nor
-a guest helper from before [`SnapshotNow`](vm-guest.md#the-git-service) before
+a guest helper from before `SnapshotNow` before
 a publish or message.
 
 Each `run.diff` carries `base`, the effective base commit its stats are
@@ -3618,7 +3614,7 @@ reopen immediately - backoff reset - when the browser fires
 timers, so without those two events a tab returning from the pocket would sit
 out the rest of a 30-second wait. The events stream also treats a watchdog tick
 more than 15 seconds late, a `pageshow`, and a settled `navigator.connection`
-`change` as those two events ([dashboard-frontend.md](dashboard-frontend.md)).
+`change` as those two events.
 A foreground return leaves a socket that is
 still there alone; `online` replaces it whatever state it reached, because a
 network switch leaves even an acknowledged socket half open, with the browser

@@ -148,8 +148,7 @@ ships is too old.
 
 Every start of a server with `session-runtime vm` writes two of the host's
 huge page settings and logs each one it changes, so the host backs a booting
-guest's memory with 2 MiB pages
-([vm-guest.md](vm-guest.md#memory-the-guest-returns)):
+guest's memory with 2 MiB pages:
 
 ```sh
 cat /sys/kernel/mm/transparent_hugepage/shmem_enabled               # never becomes advise
@@ -190,7 +189,7 @@ Before installing, put the data directory on XFS made with `reflink=1`,
 the `mkfs.xfs` default. Session VMs run on no other filesystem. A VM that
 wakes from sleep maps its memory from the file its last save wrote, and the
 next save starts from a clone of that file and writes only the pages that
-changed ([vm-guest.md](vm-guest.md#save-and-restore)); a filesystem that
+changed; a filesystem that
 cannot clone would have every sleep write all of the VM's memory. The
 server also copies VM disks with `cp --reflink=auto --sparse=always`, so
 Save environment, a stopped session's caches becoming the member's newest,
@@ -1226,7 +1225,7 @@ than itself, and a client newer than its server gains nothing.
 ### Update the server
 
 A super admin can update from any client or from the dashboard's
-**Updates** dialog ([dashboard-frontend.md](dashboard-frontend.md#update-prompts)),
+**Updates** dialog,
 and root can update on the server host:
 
 ```sh
@@ -1356,7 +1355,7 @@ memory fits on the data disk, while it reconnects sessions, 4 at a time. A
 VM with a checkout disk first writes its dirty data and waits up to 40
 seconds for the host to get its page cache back, so that update's wait at
 the end is longer. A wake then restores the VM from disk, mapping its
-saved memory ([vm-guest.md](vm-guest.md#save-and-restore)), where a paused
+saved memory, where a paused
 VM only resumed.
 
 Those saves are part of the first start, which has 5 minutes from
@@ -1612,8 +1611,7 @@ cfd server update --auto idle
 ```
 
 The dashboard has the same choice in **Settings › Server › Release
-channel › Automatic updates**
-([dashboard-frontend.md](dashboard-frontend.md)). `server.update_status`
+channel › Automatic updates**. `server.update_status`
 carries it as `auto_update`, and `cfd server update --status` prints
 `automatic updates  off`.
 
