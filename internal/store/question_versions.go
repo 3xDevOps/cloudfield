@@ -13,7 +13,7 @@ import (
 )
 
 // ErrQuestionReplaceChanges refuses a replacement that changes more of a
-// question than its pictures, pick and reason.
+// question than its pictures, pick and reason; it keeps the deadline.
 var ErrQuestionReplaceChanges = errors.New("store: a replacement changes only the pictures, pick and reason")
 
 // QuestionVersion is one version of a question: the options and pictures
@@ -35,8 +35,8 @@ func insertQuestionVersion(ctx context.Context, tx *sql.Tx, q *Question, options
 	return err
 }
 
-// questionByKey returns the question run asked or replaced under key as
-// it stands, and as that key asked it.
+// questionByKey returns the question run asked, replaced or matched under
+// key as it stands, and as that key asked it.
 func questionByKey(ctx context.Context, tx *sql.Tx, run domain.RunID, key string) (now, asked *Question, err error) {
 	var (
 		id      string
@@ -45,7 +45,9 @@ func questionByKey(ctx context.Context, tx *sql.Tx, run domain.RunID, key string
 		pick    string
 		reason  string
 	)
-	if err = tx.QueryRowContext(ctx, `SELECT question_id, version, options, asker_pick, asker_reason FROM question_versions WHERE run_id = ? AND idempotency_key = ?`,
+	if err = tx.QueryRowContext(ctx, `SELECT question_id, version, options, asker_pick, asker_reason FROM question_versions WHERE run_id = ?1 AND idempotency_key = ?2
+		UNION ALL SELECT v.question_id, v.version, v.options, v.asker_pick, v.asker_reason FROM question_keys k
+			JOIN question_versions v ON v.question_id = k.question_id AND v.version = k.version WHERE k.run_id = ?1 AND k.idempotency_key = ?2`,
 		run, key).Scan(&id, &version, &options, &pick, &reason); err != nil {
 		return nil, nil, err
 	}
@@ -69,6 +71,12 @@ func askedAlike(a, q *Question) bool {
 				return p.PacketID == r.PacketID && p.ArtifactID == r.ArtifactID && p.Viewport == r.Viewport && p.Caption == r.Caption && p.Alt == r.Alt
 			})
 		})
+}
+
+// plainAsk reports whether q shows no pictures and no group, as every
+// question did before versions: such asks match as they did then.
+func plainAsk(q *Question) bool {
+	return q.GroupID == "" && !slices.ContainsFunc(q.Options, func(o QuestionOption) bool { return len(o.Pictures) > 0 })
 }
 
 // sameFrame reports whether q keeps what a replacement of a may not
@@ -112,7 +120,7 @@ func (d *DB) ReplaceQuestion(ctx context.Context, id string, q *Question) (bool,
 	err = d.inTx(ctx, func(tx *sql.Tx) error {
 		now, asked, txErr := questionByKey(ctx, tx, q.RunID, q.IdempotencyKey)
 		if txErr == nil {
-			if now.ID != id || now.InPerson != q.InPerson || !askedAlike(asked, q) {
+			if now.ID != id || now.InPerson != q.InPerson || !askedAlike(asked, q) || q.DeadlineMinutes != 0 && q.DeadlineMinutes != now.DeadlineMinutes {
 				return fmt.Errorf("%w: %q", ErrQuestionKeyConflict, q.IdempotencyKey)
 			}
 			*q = *now
@@ -135,7 +143,7 @@ func (d *DB) ReplaceQuestion(ctx context.Context, id string, q *Question) (bool,
 			return ErrQuestionNeedsInput
 		case cur.State != "open":
 			return ErrQuestionClosed
-		case cur.InPerson != q.InPerson || !sameFrame(cur, q):
+		case cur.InPerson != q.InPerson || !sameFrame(cur, q) || q.DeadlineMinutes != 0 && q.DeadlineMinutes != cur.DeadlineMinutes:
 			return ErrQuestionReplaceChanges
 		}
 		if _, txErr = tx.ExecContext(ctx, `UPDATE questions SET version = version + 1, options = ?, asker_pick = ?, asker_reason = ?

@@ -49,12 +49,15 @@ func (s *Service) askOwner(ctx context.Context, from domain.RunID, p protocol.Co
 		return protocol.CoordAskResult{}, invalidParams(method, "idempotency_key is required")
 	case len(p.IdempotencyKey) > protocol.CoordMaxIdempotencyKeyBytes || strings.ContainsAny(p.IdempotencyKey, "\x00\r\n"):
 		return protocol.CoordAskResult{}, invalidParams(method, "idempotency_key is invalid")
-	case p.Default == "":
+	case p.Default == "" && p.Replaces == "":
 		return protocol.CoordAskResult{}, invalidParams(method,
 			"to owner needs options and a default, the option taken at the deadline while you keep working; if nothing can proceed without an answer, report needs-input")
 	}
 	if err = protocol.ValidateQuestion(p.Body, p.CoordQuestionChoice); err != nil {
 		return protocol.CoordAskResult{}, invalidParams(method, err.Error())
+	}
+	if !s.cfg.PictureQuestions && (p.Replaces != "" || p.HasPictures() || p.Group != nil) {
+		return protocol.CoordAskResult{}, invalidParams(method, picturesNotYet)
 	}
 	if !s.mailWakes(self) {
 		return protocol.CoordAskResult{}, invalidParams(method, fmt.Sprintf(
@@ -63,6 +66,7 @@ func (s *Service) askOwner(ctx context.Context, from domain.RunID, p protocol.Co
 	q := newQuestion(from, store.QuestionFromAsk, p.IdempotencyKey, p.Body, p.CoordQuestionChoice, s.now())
 	var created bool
 	if p.Replaces != "" {
+		q.DeadlineMinutes = p.DeadlineMinutes
 		created, err = s.cfg.Questions.ReplaceQuestion(ctx, p.Replaces, q)
 	} else {
 		created, err = s.cfg.Questions.CreateQuestion(ctx, q, protocol.CoordMaxOpenQuestions)
@@ -138,6 +142,14 @@ func (s *Service) QuestionRecord(ctx context.Context, from domain.RunID, p proto
 	}
 	if err != nil {
 		return protocol.QuestionAnswerRecord{}, internalError(method, err)
+	}
+	ws, err := s.cfg.Store.GetWorkspace(ctx, q.WorkspaceID)
+	if err != nil {
+		return protocol.QuestionAnswerRecord{}, internalError(method, err)
+	}
+	if !ws.Questions {
+		return protocol.QuestionAnswerRecord{}, &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf(
+			"%s: workspace %s has the questions setting off", method, q.WorkspaceID)}
 	}
 	versions, err := s.cfg.Questions.QuestionVersions(ctx, []string{q.ID})
 	if err != nil {
@@ -220,10 +232,12 @@ func newQuestion(run domain.RunID, source, key, text string, c protocol.CoordQue
 	}
 	if d := c.Deadline(); d > 0 {
 		at := now.Add(d)
-		q.Deadline = &at
+		q.Deadline, q.DeadlineMinutes = &at, int(d/time.Minute)
 	}
 	return q
 }
+
+const picturesNotYet = "pictures, groups and replaces are not available yet; ask without them"
 
 func questionError(method string, run domain.RunID, err error) *protocol.Error {
 	switch {
@@ -317,13 +331,16 @@ func (s *Service) reportQuestionsDone(ctx context.Context, run domain.RunID, p p
 
 // validateReportQuestions refuses a report whose questions the server
 // would not store.
-func validateReportQuestions(questions []protocol.CoordQuestion) string {
+func validateReportQuestions(questions []protocol.CoordQuestion, pictures bool) string {
 	if len(questions) > protocol.CoordMaxReportQuestions {
 		return fmt.Sprintf("questions lists %d; at most %d are allowed", len(questions), protocol.CoordMaxReportQuestions)
 	}
 	for i, q := range questions {
 		if err := protocol.ValidateQuestion(q.Text, q.CoordQuestionChoice); err != nil {
 			return fmt.Sprintf("question %d: %v", i+1, err)
+		}
+		if !pictures && (q.HasPictures() || q.Group != nil) {
+			return fmt.Sprintf("question %d: %s", i+1, picturesNotYet)
 		}
 	}
 	return ""
@@ -447,7 +464,13 @@ func (s *Service) AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*
 	if kind == protocol.AnswerKindWords {
 		c.Words = a.Text
 	}
-	if q.Source != store.QuestionFromNeedsInput {
+	// A retry of an answer, or one to a question no longer open to it, is
+	// the store's to replay or refuse, before any new mail is sized.
+	settled := a.Key != "" && a.Key == q.AnswerKey || q.State != protocol.QuestionOpen && q.State != protocol.QuestionDefaulted
+	if !settled && version != q.Version {
+		return q, fmt.Errorf("question %s is at version %d: %w", q.ID, q.Version, store.ErrQuestionChanged)
+	}
+	if !settled && q.Source != store.QuestionFromNeedsInput {
 		asked, inWords := askedPhrase(q), ""
 		if versioned(q) {
 			inWords = " in words"

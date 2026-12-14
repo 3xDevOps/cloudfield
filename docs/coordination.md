@@ -1568,6 +1568,12 @@ and security disclosure. Options take ids of 1 to 32 letters, digits, `-` or
 `_`, at most 8 of them; `-` alone is refused, as `cfd answer` reads
 an answer in words from stdin for it.
 
+This server refuses `pictures`, `group` and `replaces`, in `coord.ask` and
+in a report's `questions`, with `CodeInvalidParams`: `pictures, groups and
+replaces are not available yet; ask without them`. The rest of this
+paragraph and the versioned mail below describe them once they are
+available.
+
 Over `coord.ask`, each option may also show up to 4 `pictures`, retained
 captures named by `packet_id` and `artifact_id`, each with a `viewport`
 (`desktop` or `phone`), a `caption` of at most 256 bytes and `alt` text of at
@@ -1579,7 +1585,10 @@ pictures for the same decision, ask again with `replaces` set to the
 question's id and a new `idempotency_key`: the question keeps its id and stays
 open, its `version` goes up by one, and the earlier version is kept for
 history and `coord.question`. A replacement may change only the pictures,
-`pick` and `reason`; anything else is refused with `CodeInvalidParams`, and a
+`pick` and `reason`. It names the question's `default`, none for a report's
+question filed without one, and keeps its deadline: `deadline_minutes` left
+out or equal to the question's. Anything else is refused with
+`CodeInvalidParams`, and a
 question that is not the session's own open one with `CodeNotFound` or
 `CodeConflict`. A needs-input question cannot be replaced.
 
@@ -1657,17 +1666,22 @@ with a report and do not ask on their own. Those sessions report
 `needs-input`, which suits only a question without which nothing can proceed.
 A session holds at most 3 open questions; a live subsession's count against
 its lead, and those of sessions that ended count against nobody. A fourth is
-refused with `CodeConflict`. A question that asks exactly what one the session
-holds open asks, from the same kind of ask and with the same `urgency` and
-`in_person`, returns that question's id. A retry under an earlier ask's or
-replacement's `idempotency_key` returns that question and its current
-`version` only when it asks what that key asked: text, kind of ask, options
-and their pictures, `pick`, `reason`, `default`, `urgency`, `in_person` and
-`group`. Anything else is refused with `CodeConflict`.
+refused with `CodeConflict`. A question without pictures or a group, with
+the text of one without them the session holds open, from the same kind of
+ask and with the same `urgency` and `in_person`, returns that question's id;
+a retry under its `idempotency_key` matches on those alone. Any other
+question returns an open one's id only when it asks exactly what that one
+asks, deadline included; a retry under that ask's, or a replacement's,
+`idempotency_key` then returns that question and its current `version` only
+when it asks what that key asked: text, kind of ask, options and their
+pictures, `pick`, `reason`, `default`, `deadline_minutes`, `urgency`,
+`in_person` and `group`. Anything else is refused with `CodeConflict`.
 
 `cloudfield-internal question q-… --version <n>` (`coord.question`) returns
 that version of a question the session asked, or whose answer mail reached it as the parent of
-an ended subsession; any other session gets `CodeNotFound`. An answer in words
+an ended subsession; any other session gets `CodeNotFound`, and it is
+refused with `CodeUnavailable` while the workspace's questions setting is off.
+An answer in words
 keeps the person's text as written and maps to no option; the record lists
 the options and pictures of the version it answered.
 
@@ -1708,7 +1722,9 @@ refused with `CodeConflict` and `data` `{"reason": "already_answered",
 "version", "state", "answered_by", "answered_by_name", "answered_through",
 "closed_at"}`. Every other refusal carries neither reason. A retry with the same `idempotency_key` and
 answer returns the first answer's `state` and `version` and writes no second
-mail; the same key with another answer is refused with `CodeConflict`. The
+mail, except for a needs-input question, where it is refused as
+`already_answered`; the same key with another answer is refused with
+`CodeConflict`. The
 version check, the answer and its mail are one transaction. `question.history`
 items carry `answer_kind` (`option`, `words` or `default`, empty for questions
 closed before it was kept), `answer_version`, and in `earlier` the versions a

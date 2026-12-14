@@ -107,9 +107,12 @@ type Question struct {
 	Reason         string
 	Default        string
 	Deadline       *time.Time
-	Urgency        string
-	InPerson       bool
-	State          string
+	// DeadlineMinutes is the deadline's duration as asked. To ReplaceQuestion
+	// it is the one the replacement names, 0 for none.
+	DeadlineMinutes int
+	Urgency         string
+	InPerson        bool
+	State           string
 	// Version counts the question's versions: a replacement of its
 	// pictures adds one.
 	Version   int
@@ -167,7 +170,7 @@ var _ QuestionStore = (*DB)(nil)
 
 const questionCols = `id, run_id, workspace_id, owner_member_id, source, idempotency_key, text, options, asker_pick, asker_reason,
 	default_option, deadline, urgency, in_person, state, answer, answered_by, answered_through, answered_device, created_at, closed_at,
-	version, group_id, group_name, answer_kind, answer_option, answer_words, answer_version, answer_key`
+	version, group_id, group_name, answer_kind, answer_option, answer_words, answer_version, answer_key, deadline_minutes`
 
 const liveRunStatus = `status NOT IN (` + terminalStatuses + `)`
 
@@ -181,7 +184,7 @@ func scanQuestion(row interface{ Scan(...any) error }) (*Question, error) {
 	if err := row.Scan(&q.ID, &q.RunID, &q.WorkspaceID, &q.OwnerMemberID, &q.Source, &q.IdempotencyKey, &q.Text, &options,
 		&q.Pick, &q.Reason, &q.Default, &deadline, &q.Urgency, &inPerson, &q.State, &q.Answer, &q.AnsweredBy,
 		&q.AnsweredThrough, &q.AnsweredDevice, &createdAt, &closedAt, &q.Version, &q.GroupID, &q.GroupName,
-		&q.AnswerKind, &q.AnswerOption, &q.AnswerWords, &q.AnswerVersion, &q.AnswerKey); err != nil {
+		&q.AnswerKind, &q.AnswerOption, &q.AnswerWords, &q.AnswerVersion, &q.AnswerKey, &q.DeadlineMinutes); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal([]byte(options), &q.Options); err != nil {
@@ -234,7 +237,11 @@ func (d *DB) CreateQuestion(ctx context.Context, q *Question, maxOpen int) (bool
 			// A needs-input question may have been filed in person because
 			// of another open in-person question; a retry may not know that.
 			weaker := prior.InPerson != q.InPerson && (q.Source != QuestionFromNeedsInput || !prior.InPerson)
-			if weaker || prior.Source != q.Source || !askedAlike(asked, q) {
+			alike := askedAlike(asked, q) && asked.DeadlineMinutes == q.DeadlineMinutes
+			if plainAsk(asked) && plainAsk(q) {
+				alike = asked.Text == q.Text && asked.Urgency == q.Urgency
+			}
+			if weaker || prior.Source != q.Source || !alike {
 				return fmt.Errorf("%w: %q", ErrQuestionKeyConflict, q.IdempotencyKey)
 			}
 			*q = *prior
@@ -262,7 +269,15 @@ func (d *DB) CreateQuestion(ctx context.Context, q *Question, maxOpen int) (bool
 			return txErr
 		}
 		for _, open := range alike {
-			if askedAlike(open, q) {
+			if plainAsk(open) && plainAsk(q) {
+				*q = *open
+				return nil
+			}
+			if askedAlike(open, q) && open.DeadlineMinutes == q.DeadlineMinutes {
+				if _, txErr = tx.ExecContext(ctx, `INSERT INTO question_keys (run_id, idempotency_key, question_id, version) VALUES (?, ?, ?, ?)`,
+					q.RunID, q.IdempotencyKey, open.ID, open.Version); txErr != nil {
+					return txErr
+				}
 				*q = *open
 				return nil
 			}
@@ -287,10 +302,10 @@ func (d *DB) CreateQuestion(ctx context.Context, q *Question, maxOpen int) (bool
 			}
 		}
 		_, txErr = tx.ExecContext(ctx, `INSERT INTO questions (id, run_id, workspace_id, owner_member_id, source, idempotency_key, text, options,
-			asker_pick, asker_reason, default_option, deadline, urgency, in_person, state, group_id, group_name, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)`,
+			asker_pick, asker_reason, default_option, deadline, urgency, in_person, state, group_id, group_name, created_at, deadline_minutes)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?)`,
 			id, q.RunID, q.WorkspaceID, q.OwnerMemberID, q.Source, q.IdempotencyKey, q.Text, string(options),
-			q.Pick, q.Reason, q.Default, deadline, q.Urgency, boolToInt(q.InPerson), q.GroupID, q.GroupName, createdAt)
+			q.Pick, q.Reason, q.Default, deadline, q.Urgency, boolToInt(q.InPerson), q.GroupID, q.GroupName, createdAt, q.DeadlineMinutes)
 		if txErr != nil {
 			return mapConstraint(txErr, ErrNotFound)
 		}

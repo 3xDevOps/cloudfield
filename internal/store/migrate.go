@@ -3632,7 +3632,10 @@ ALTER TABLE runs ADD COLUMN last_used_at INTEGER;
 	// history shows replaced pictures. The answer columns record what a
 	// person or the deadline chose and the version chosen from; answer
 	// stays as it was for rows from before them. A default never names a
-	// person, and a person's answer is never a default.
+	// person, and a person's answer is never a default. deadline_minutes is
+	// the duration asked, which a replacement may not change.
+	// question_keys holds the keys a repeated ask matched to an open
+	// question, against the version they matched.
 	`
 ALTER TABLE questions ADD COLUMN version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1);
 ALTER TABLE questions ADD COLUMN group_id TEXT NOT NULL DEFAULT '';
@@ -3640,11 +3643,13 @@ ALTER TABLE questions ADD COLUMN group_name TEXT NOT NULL DEFAULT '';
 ALTER TABLE questions ADD COLUMN answer_kind TEXT NOT NULL DEFAULT ''
 	CHECK (answer_kind IN ('', 'option', 'words', 'default'))
 	CHECK (answer_kind <> 'default' OR (answered_by = '' AND answered_through = '' AND answered_device = '' AND state = 'defaulted'))
-	CHECK (answer_kind NOT IN ('option', 'words') OR answered_by <> '');
+	CHECK (answer_kind NOT IN ('option', 'words') OR answered_by <> '')
+	CHECK (state <> 'defaulted' OR answer_kind IN ('', 'default'));
 ALTER TABLE questions ADD COLUMN answer_option TEXT NOT NULL DEFAULT '';
 ALTER TABLE questions ADD COLUMN answer_words TEXT NOT NULL DEFAULT '';
 ALTER TABLE questions ADD COLUMN answer_version INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE questions ADD COLUMN answer_key TEXT NOT NULL DEFAULT '';
+ALTER TABLE questions ADD COLUMN deadline_minutes INTEGER NOT NULL DEFAULT 0;
 CREATE TABLE question_versions (
 	question_id TEXT NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
 	version INTEGER NOT NULL CHECK (version >= 1),
@@ -3659,6 +3664,14 @@ CREATE TABLE question_versions (
 );
 INSERT INTO question_versions (question_id, version, run_id, idempotency_key, options, asker_pick, asker_reason, created_at)
 	SELECT id, 1, run_id, idempotency_key, options, asker_pick, asker_reason, created_at FROM questions;
+CREATE TABLE question_keys (
+	run_id TEXT NOT NULL,
+	idempotency_key TEXT NOT NULL,
+	question_id TEXT NOT NULL,
+	version INTEGER NOT NULL,
+	PRIMARY KEY (run_id, idempotency_key),
+	FOREIGN KEY (question_id, version) REFERENCES question_versions(question_id, version) ON DELETE CASCADE
+);
 `,
 }
 

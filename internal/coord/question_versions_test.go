@@ -13,6 +13,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
+func withPictureQuestions(c *Config) { c.PictureQuestions = true }
+
 func pictureAsk(key, artifact string) protocol.CoordAskParams {
 	p := askOwnerParams(key, "Merge #12 before its review finishes?")
 	p.Group = &protocol.QuestionGroup{ID: "release", Name: "Release 1.2"}
@@ -40,7 +42,7 @@ func inboxBodies(t *testing.T, h *coordHarness, run domain.RunID) []string {
 // names the version answered and the chosen option's pictures as the
 // server keeps them, never as the asker claimed them.
 func TestReplacedQuestionAnswerNamesVersionAndPictures(t *testing.T) {
-	h := newHarness(t, 1, withQuestions(func(domain.RunID) bool { return true }))
+	h := newHarness(t, 1, withQuestions(func(domain.RunID) bool { return true }), withPictureQuestions)
 	h.questionsOn(true)
 	ctx := context.Background()
 	run := h.run(0)
@@ -82,7 +84,7 @@ func TestReplacedQuestionAnswerNamesVersionAndPictures(t *testing.T) {
 // reads the version's options and pictures beside it with coord.question,
 // and another session cannot read it.
 func TestWordsAnswerKeepsTheOptionsItWasGivenFor(t *testing.T) {
-	h := newHarness(t, 2, withQuestions(func(domain.RunID) bool { return true }))
+	h := newHarness(t, 2, withQuestions(func(domain.RunID) bool { return true }), withPictureQuestions)
 	h.questionsOn(true)
 	ctx := context.Background()
 	h.start()
@@ -122,7 +124,7 @@ func TestWordsAnswerKeepsTheOptionsItWasGivenFor(t *testing.T) {
 // A mail whose pictures would pass the mail limit names the question and
 // version to read them with instead.
 func TestPicturesPastTheMailLimitBecomeAReference(t *testing.T) {
-	h := newHarness(t, 1, withQuestions(func(domain.RunID) bool { return true }))
+	h := newHarness(t, 1, withQuestions(func(domain.RunID) bool { return true }), withPictureQuestions)
 	h.questionsOn(true)
 	ctx := context.Background()
 	run := h.run(0)
@@ -149,7 +151,7 @@ func TestPicturesPastTheMailLimitBecomeAReference(t *testing.T) {
 // The deadline records the default as no one's answer, at the version
 // it took, and its mail names that version and the default's pictures.
 func TestDefaultRecordsNoPerson(t *testing.T) {
-	h := newHarness(t, 1, withQuestions(func(domain.RunID) bool { return true }))
+	h := newHarness(t, 1, withQuestions(func(domain.RunID) bool { return true }), withPictureQuestions)
 	h.questionsOn(true)
 	ctx := context.Background()
 	h.start()
@@ -185,7 +187,7 @@ func TestDefaultRecordsNoPerson(t *testing.T) {
 // Only the session that asked a question replaces its pictures; a peer
 // ask cannot carry a replacement.
 func TestOnlyTheAskerReplacesAQuestion(t *testing.T) {
-	h := newHarness(t, 2, withQuestions(func(domain.RunID) bool { return true }))
+	h := newHarness(t, 2, withQuestions(func(domain.RunID) bool { return true }), withPictureQuestions)
 	h.questionsOn(true)
 	ctx := context.Background()
 	asked, perr := h.svc.Ask(ctx, h.run(0), pictureAsk("k1", "ar2"))

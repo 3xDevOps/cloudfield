@@ -227,6 +227,11 @@ type Config struct {
 	Events Events
 	// QuestionSweep overrides questionSweepInterval, for tests.
 	QuestionSweep time.Duration
+	// PictureQuestions lets a question to the owner show pictures, take a
+	// group or replace another. It stays off until every client that
+	// answers questions sends the version a person saw, without which no
+	// answer to such a question is accepted.
+	PictureQuestions bool
 	// Grace overrides DefaultGrace.
 	Grace time.Duration
 	// WakeSweep overrides wakeSweepInterval, for tests.

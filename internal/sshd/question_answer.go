@@ -126,6 +126,12 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 	}
 	err = s.admitRecipient(ctx, member, q.RunID, method, act)
 	if errors.Is(err, store.ErrAnswerReplayed) && answered != nil {
+		// A needs-input answer's delivery is not recorded with it, so its
+		// retry learns the question is answered, never that the prompt
+		// arrived.
+		if q.Source == store.QuestionFromNeedsInput {
+			return nil, s.failDelegateAnswer(ctx, answer, s.questionClosed(ctx, answered))
+		}
 		return protocol.QuestionAnswerResult{State: answered.State, Version: answered.AnswerVersion}, nil
 	}
 	if perr = s.questionChangeError(ctx, method, q, answered, err); perr != nil {

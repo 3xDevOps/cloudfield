@@ -642,7 +642,7 @@ func (s *Service) CoordReport(ctx context.Context, run domain.RunID, p protocol.
 		}
 		if !on {
 			p.Questions = nil
-		} else if problem := validateReportQuestions(p.Questions); problem != "" {
+		} else if problem := validateReportQuestions(p.Questions, s.cfg.PictureQuestions); problem != "" {
 			return protocol.CoordReportResult{}, invalidParams(method, problem)
 		}
 	}
