@@ -1,4 +1,4 @@
-import { type ReactNode, useRef, useState } from 'react'
+import { type ReactNode, type Ref, useRef, useState } from 'react'
 import { enhancedSupported, label, loginFor, ready, setupMode, signedOutState } from '@/components/agents/agent-copy'
 import { ModeComparison, type SetupMode } from '@/components/agents/mode-comparison'
 import { codexCheckFailure, serverChanged, useCodexLogin, useNamedCodex } from '@/components/agents/codex-login'
@@ -6,7 +6,7 @@ import type { CodexMethod } from '@/components/agents/codex-sign-in'
 import { DefaultSignIn } from '@/components/agents/sign-in-default'
 import { SignInSheet } from '@/components/agents/sign-in-dialog'
 import { LoginAlternative, type SignInKind, SignInKindChoice, signInCommand } from '@/components/agents/sign-in-parts'
-import { KeyRound, MonitorSmartphone } from '@/components/icons'
+import { ArrowDown, KeyRound, MonitorSmartphone } from '@/components/icons'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -18,15 +18,25 @@ import type { Api } from '@/lib/api'
 import { message } from '@/lib/format'
 import { copyText } from '@/lib/clipboard'
 import type { AgentInfo, AgentInstallResult } from '@/lib/types'
+import { cn, focusRing } from '@/lib/utils'
 import { TerminalDock } from '@/routes/environment/terminal-dock'
 import { useStore } from '@/store'
 import { rememberChoice } from '@/store/launch-defaults'
 import { useCapability, useCommandName, useHeaderPrimary } from '@/store/hooks'
 
-function SetupStep({ number, title, children }: { number: number; title: string; children: ReactNode }) {
+function SetupStep({ number, title, headingRef, children }: {
+  number: number
+  title: string
+  headingRef?: Ref<HTMLHeadingElement>
+  children: ReactNode
+}) {
   return (
     <section aria-label={title} className="flex min-w-0 flex-col gap-3">
-      <h3 className="flex items-center gap-2 text-ui font-medium text-text">
+      <h3
+        ref={headingRef}
+        tabIndex={headingRef ? -1 : undefined}
+        className={cn('flex items-center gap-2 text-ui font-medium text-text', headingRef && ['scroll-mt-4', focusRing])}
+      >
         <span aria-hidden className="grid size-5 shrink-0 place-items-center rounded-full bg-chrome text-ui-xs text-muted tabular-nums">
           {number}
         </span>
@@ -97,13 +107,16 @@ export function AgentSetup({
   client,
   onDone,
   requireEnhanced = false,
+  showStepJump = false,
 }: {
   agent: AgentInfo
   client: Api
   onDone: (agent: AgentInfo) => void
   /** Pins Enhanced for a caller that cannot work without its adapter, so the mode choice is skipped. */
   requireEnhanced?: boolean
+  showStepJump?: boolean
 }) {
+  const nextStep = useRef<HTMLHeadingElement>(null)
   const commandSource = useRef<HTMLElement>(null)
   const caps = useCapability()
   const cli = useCommandName()
@@ -178,12 +191,25 @@ export function AgentSetup({
 
   if (changed) return <Callout tone="needs-you" role="alert">{serverChanged}</Callout>
 
+  const title = (
+    <h2 className="flex items-center gap-2 text-title text-text">
+      <AgentGlyph agent={agent.glyph ?? agent.name} colored className="size-5" />
+      Set up {name}
+    </h2>
+  )
   return (
     <section aria-label={`Set up ${name}`} className="flex min-w-0 flex-col gap-6">
-      <h2 className="flex items-center gap-2 text-title text-text">
-        <AgentGlyph agent={agent.glyph ?? agent.name} colored className="size-5" />
-        Set up {name}
-      </h2>
+      {showStepJump ? (
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          {title}
+          <Button variant="link" onClick={() => {
+            nextStep.current?.focus({ preventScroll: true })
+            nextStep.current?.scrollIntoView({ block: 'start' })
+          }}>
+            {codex || showLogin ? 'Go to sign-in' : 'Go to installation'}<ArrowDown />
+          </Button>
+        </div>
+      ) : title}
 
       {requireEnhanced ? (
         <p className="text-ui text-text">The assistant uses {name} in Enhanced mode, so its Enhanced adapter is installed too.</p>
@@ -194,7 +220,11 @@ export function AgentSetup({
         </SetupStep>
       )}
 
-      <SetupStep number={first} title={codex ? 'Codex sign-in' : canInstall ? 'Install and log in' : 'Install and log in in your environment'}>
+      <SetupStep
+        number={first}
+        title={codex ? 'Codex sign-in' : canInstall ? 'Install and log in' : 'Install and log in in your environment'}
+        headingRef={showStepJump ? nextStep : undefined}
+      >
         {canInstall ? (
           <>
             <p className="text-ui text-text">
