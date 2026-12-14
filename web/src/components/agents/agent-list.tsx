@@ -18,11 +18,15 @@ export function usable(agent: AgentInfo, logins?: AgentLogin[] | null, addedRefu
   return !!logins?.some((login) => login.id !== 'default' && login.kind !== undefined && !login.problem)
 }
 
-function facts(agent: AgentInfo): string {
+function facts(agent: AgentInfo, inSettings: boolean): string {
+  if (inSettings && agent.installed === undefined) return 'Installation unknown'
   if (agent.installed !== true) return 'Not installed'
   const kind = savedCodexKind(agent)
   if (agent.login_problem) return kind ? `${signedOutState(agent)} · ${kind}` : signedOutState(agent)
   if (agent.login_found === undefined) return 'Installed'
+  if (inSettings && !agent.login_found && agent.source === 'shipped' && (agent.name === 'claude' || agent.name === 'codex')) {
+    return 'Installed · No default login found'
+  }
   const login = kind ? `Login found · ${kind}` : agent.login_found ? 'Login found' : 'No login found'
   return `Installed · ${login}`
 }
@@ -143,10 +147,14 @@ export function AgentList({
               <span className={cn('flex flex-1 flex-col', compactAction ? 'min-w-0 basis-36 wrap-anywhere' : 'min-w-48')}>
                 <span className={cn('text-ui font-medium text-text', !compactAction && 'truncate')}>{name}</span>
                 <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-ui-sm text-muted">
-                  <StatusDot tone={problem ? 'needs-you' : available ? 'done' : 'neutral'} />
-                  <span>{compactAction && agent.installed === undefined ? 'Installation unknown' : facts(agent)}</span>
-                  <span aria-hidden>·</span>
-                  {support}
+                  <span className={compactAction ? 'inline-flex min-w-0 items-center gap-1.5' : 'contents'}>
+                    <StatusDot tone={problem ? 'needs-you' : available ? 'done' : 'neutral'} />
+                    <span>{facts(agent, !!compactAction)}</span>
+                  </span>
+                  <span className={compactAction ? 'inline-flex items-center gap-1.5' : 'contents'}>
+                    <span aria-hidden>·</span>
+                    {support}
+                  </span>
                 </span>
                 {problem && <span className="font-code text-ui-sm break-words text-muted">{problem}</span>}
               </span>

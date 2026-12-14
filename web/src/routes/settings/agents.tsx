@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { label, loginFor, ready } from '@/components/agents/agent-copy'
 import { AgentList } from '@/components/agents/agent-list'
 import { AgentSetup } from '@/components/agents/agent-setup'
-import { ArrowLeft } from '@/components/icons'
+import { ChevronLeft } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Code } from '@/components/ui/code'
@@ -49,8 +49,8 @@ function AgentSettings({ client }: { client: Api }) {
     }
     return (
       <div id="agents-list" className="flex min-w-0 flex-col gap-4">
-        <Button autoFocus size="sm" variant="ghost" className="self-start" onClick={close}><ArrowLeft />All agents</Button>
-        <AgentSetup agent={setup} client={client} onDone={close} />
+        <Button autoFocus size="sm" variant="ghost" className="-ml-2 self-start" onClick={close}><ChevronLeft />All agents</Button>
+        <AgentSetup showStepJump agent={setup} client={client} onDone={close} />
       </div>
     )
   }
