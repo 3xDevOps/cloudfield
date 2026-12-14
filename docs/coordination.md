@@ -1986,8 +1986,8 @@ message the session for new pictures`; every
 other refusal is printed as the server wrote it. The same
 command sends a late answer to a question that took its default while its
 session is live, however long ago. Connectors answer with `aether_answer`:
-`answer_id` is the question id, with `option_id` or `answer`, and the scopes
-above apply. `aether_get_session` keeps the session's own most urgent need
+`answer_id` is the question id, with `option_id` or `answer`, and
+`version` where its item lists one; the scopes above apply. `aether_get_session` keeps the session's own most urgent need
 under `needs_you` and lists its questions apart under `questions`, each with
 the `answer_with` that answers it. The Assistant's
 `aether_answer` refuses a session's question before calling the server.

@@ -36,7 +36,11 @@ type attentionRow struct {
 	Stalled     string `json:"stalled,omitempty"`
 	AnswerWith  string `json:"answer_with"`
 	AnswerID    string `json:"answer_id,omitempty"`
-	URL         string `json:"url,omitempty"`
+	// Version and Pictures are set for a session's question that
+	// aether_answer must name the version of.
+	Version  int    `json:"version,omitempty"`
+	Pictures int    `json:"pictures,omitempty"`
+	URL      string `json:"url,omitempty"`
 	// Cut says where the whole report is, when untrusted.reason is a report
 	// the server cut.
 	Cut       string         `json:"cut,omitempty"`
@@ -154,9 +158,25 @@ func attentionRowOf(it protocol.AttentionItem, l links) attentionRow {
 			text.Options = append(text.Options, protocol.AttentionOption{ID: o.ID, Label: o.Label})
 		}
 		text.Pick, text.PickReason, text.Default, text.Deadline = q.Pick, q.Reason, q.Default, q.Deadline
+		if pinned(q) {
+			row.Version, row.Pictures = q.Version, pictures(q)
+		}
 	}
 	row.AnswerWith = answerWith(it)
 	return row
+}
+
+// pinned reports whether an answer to q must name the version answered.
+func pinned(q *protocol.AttentionQuestion) bool {
+	return q.Version > 1 || q.Group != nil || pictures(q) > 0
+}
+
+func pictures(q *protocol.AttentionQuestion) int {
+	n := 0
+	for _, o := range q.Options {
+		n += len(o.Pictures)
+	}
+	return n
 }
 
 func answerWith(it protocol.AttentionItem) string {
@@ -188,6 +208,10 @@ func answerWith(it protocol.AttentionItem) string {
 			return "Follow up or Dismiss in Needs you in the Cloudfield dashboard: the session ended and nothing reads an answer"
 		case q.InPerson:
 			return "a person in the Cloudfield dashboard or cloudfield answer; a connector may not answer it"
+		case pictures(q) > 0:
+			return "aether_answer with version and option_id or answer, once the user saw its pictures in Needs you in the Cloudfield dashboard"
+		case pinned(q):
+			return "aether_answer with version and option_id or answer"
 		}
 		return "aether_answer with option_id or answer"
 	case protocol.AttentionKindNeedsInput, protocol.AttentionKindBlocked:

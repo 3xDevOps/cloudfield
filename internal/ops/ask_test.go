@@ -33,8 +33,8 @@ func TestConnectorAnswersASessionsQuestion(t *testing.T) {
 	for _, c := range []struct {
 		field, value, params string
 	}{
-		{"option_id", "merge", `{"question_id":"q-1","option_id":"merge"}`},
-		{"answer", "use staging", `{"question_id":"q-1","text":"use staging"}`},
+		{"option_id", "merge", `{"question_id":"q-1","option_id":"merge","idempotency_key":"connector-answer-q-1-v0"}`},
+		{"answer", "use staging", `{"question_id":"q-1","text":"use staging","idempotency_key":"connector-answer-q-1-v0"}`},
 	} {
 		f.calls = nil
 		if text, _ := run(t, cs, "aether_answer", map[string]any{"run_id": "run-1", "answer_id": "q-1", c.field: c.value}); text != "Session run-1's question q-1: answered." {
@@ -61,8 +61,52 @@ func TestConnectorAnswersASessionsQuestion(t *testing.T) {
 	if text, _ := run(t, as, "aether_answer", map[string]any{"run_id": "run-1", "answer_id": "q-1", "option_id": "merge"}); text != "Session run-1's question q-1: answered." {
 		t.Fatalf("assistant's answer = %q", text)
 	}
-	if got := f.acted(); got.method != protocol.MethodQuestionAnswer || got.params != `{"question_id":"q-1","option_id":"merge"}` {
+	if got := f.acted(); got.method != protocol.MethodQuestionAnswer || got.params != `{"question_id":"q-1","option_id":"merge","idempotency_key":"connector-answer-q-1-v0"}` {
 		t.Fatalf("the assistant's aether_answer called %s %s, want question.answer, which its tool socket and grant decide", got.method, got.params)
+	}
+}
+
+// A question with pictures, a group or a later version lists its version
+// and how many pictures it has, and aether_answer sends the version named,
+// with a key, refusing to answer without one before calling the server.
+func TestConnectorAnswersAQuestionByVersion(t *testing.T) {
+	ask := protocol.AttentionItem{Kind: protocol.AttentionKindAsk, RunID: "run-1", WorkspaceID: "ws-1", Reason: "Asks you",
+		Question: &protocol.AttentionQuestion{ID: "q-1", Version: 2, Text: "Which chart?", Source: "ask", State: protocol.QuestionOpen,
+			Options: []protocol.CoordQuestionOption{{ID: "a", Label: "Bars", Pictures: []protocol.QuestionPicture{
+				{PacketID: "pkt-1", ArtifactID: "art-1", Viewport: "desktop", Caption: "Bars", Alt: "Bars"},
+				{PacketID: "pkt-1", ArtifactID: "art-2", Viewport: "phone", Caption: "Bars", Alt: "Bars"}}}, {ID: "b", Label: "Line"}}}}
+	f := newFake(t)
+	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{ask}})
+	f.answers[protocol.MethodQuestionAnswer] = returns(protocol.QuestionAnswerResult{State: protocol.QuestionAnswered, Version: 2})
+	cs := connectorSession(t, f, ScopeWrite)
+
+	_, out := run(t, cs, "aether_needs_attention", map[string]any{})
+	row := out["items"].([]any)[0].(map[string]any)
+	if row["version"] != float64(2) || row["pictures"] != float64(2) ||
+		row["answer_with"] != "aether_answer with version and option_id or answer, once the user saw its pictures in Needs you in the Cloudfield dashboard" {
+		t.Fatalf("ask row = %v, want its version, its pictures and where to see them", row)
+	}
+	f.calls = nil
+	text, _, failed := try(t, cs, "aether_answer", map[string]any{"run_id": "run-1", "answer_id": "q-1", "option_id": "a"})
+	if !failed || !strings.HasPrefix(text, "question q-1 has pictures, a group or a later version, so aether_answer takes version, the one its aether_needs_attention item lists") {
+		t.Fatalf("answer without a version = %q", text)
+	}
+	for _, c := range f.calls {
+		if c.method == protocol.MethodQuestionAnswer {
+			t.Fatalf("an answer without a version called %s %s", c.method, c.params)
+		}
+	}
+	if _, _, failed = try(t, cs, "aether_answer", map[string]any{"run_id": "run-1", "answer_id": "q-1", "option_id": "a", "version": 1}); failed {
+		t.Fatal("an answer naming an older version failed before the server judged it")
+	}
+	if got := f.acted(); got.method != protocol.MethodQuestionAnswer || got.params != `{"question_id":"q-1","option_id":"a","version":1,"idempotency_key":"connector-answer-q-1-v1"}` {
+		t.Fatalf("aether_answer called %s %s, want the version named and a key", got.method, got.params)
+	}
+	plain := *ask.Question
+	plain.Version, plain.Options = 1, []protocol.CoordQuestionOption{{ID: "a", Label: "Bars"}}
+	plain.Group = &protocol.QuestionGroup{ID: "charts"}
+	if got := answerWith(protocol.AttentionItem{Kind: protocol.AttentionKindAsk, Question: &plain}); got != "aether_answer with version and option_id or answer" {
+		t.Fatalf("answer_with of a grouped question = %q", got)
 	}
 }
 
