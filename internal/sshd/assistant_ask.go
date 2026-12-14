@@ -184,7 +184,8 @@ func (s *Server) askDecide(ctx context.Context, svc AssistantService, member dom
 			"card %s is long or shows a saved preference, so it is decided only in Cloudfield; ask the person to open it there", p.CardID)}
 	}
 	if perr := s.cardRefusal(ctx, id, c); perr != nil {
-		return nil, &protocol.Error{Code: perr.Code, Message: fmt.Sprintf("card %s is decided only in Cloudfield: %s", p.CardID, perr.Message)}
+		return nil, &protocol.Error{Code: perr.Code, Message: fmt.Sprintf(
+			"card %s is outside this connector's scopes, so it is decided only in Cloudfield; ask the person to open it there", p.CardID)}
 	}
 	if p.Card != c.Text {
 		return nil, invalidParams(fmt.Sprintf("card text does not match card %s; show the person the card and pass its text exactly", p.CardID))

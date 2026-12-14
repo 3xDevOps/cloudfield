@@ -115,7 +115,7 @@ func TestConfirmationOutlivesItsCallUntilAReset(t *testing.T) {
 	for pendingCount(t, svc, m) < 2 {
 		time.Sleep(time.Millisecond)
 	}
-	if err := svc.withdrawAll(t.Context(), m); err != nil {
+	if err := svc.withdrawAll(t.Context(), m, errSessionEnded); err != nil {
 		t.Fatal(err)
 	}
 	if err := wait(t, done); !errors.Is(err, errSessionEnded) {
@@ -370,7 +370,7 @@ func TestSuggestionFollowsManualApprovals(t *testing.T) {
 		done := make(chan error, 1)
 		go func() { done <- svc.approver(m)(t.Context(), c) }()
 		pendingCards(t, svc, m)
-		if err := svc.withdrawAll(t.Context(), m); err != nil {
+		if err := svc.withdrawAll(t.Context(), m, errSessionEnded); err != nil {
 			t.Fatal(err)
 		}
 		return wait(t, done)

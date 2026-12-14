@@ -384,7 +384,7 @@ func (s *Service) Confirm(ctx context.Context, member domain.MemberID, id string
 	case err != nil:
 		return err
 	case !current:
-		if err = s.withdraw(ctx, m, id); err != nil {
+		if err = s.withdraw(ctx, m, id, errSessionEnded); err != nil {
 			return err
 		}
 		return fmt.Errorf("%w: %s", ErrNoConfirmation, id)
@@ -492,29 +492,28 @@ func (s *Service) current(ctx context.Context, m *member, generation int64) (boo
 }
 
 // withdraw withdraws card id unless something started it, and ends the
-// wait of its call.
-func (s *Service) withdraw(ctx context.Context, m *member, id string) error {
+// wait of its call with cause.
+func (s *Service) withdraw(ctx context.Context, m *member, id string, cause error) error {
 	if _, err := s.cfg.Store.MoveAssistantCard(ctx, m.id, id, []string{protocol.AssistantCardPending, protocol.AssistantCardApproved},
 		store.AssistantCardMove{State: protocol.AssistantCardWithdrawn}); err != nil {
 		return fmt.Errorf("assistant: withdraw card %s: %w", id, err)
 	}
-	m.confirms.answer(id, errSessionEnded)
+	m.confirms.answer(id, cause)
 	m.notify()
 	s.cardsChanged(m.id)
 	return nil
 }
 
-// withdrawAll withdraws the member's cards nothing has started: a reset
-// discarded the conversation they belong to. A card decided or raised while
-// the reset runs belongs to the old generation, which claim and Confirm
-// refuse.
-func (s *Service) withdrawAll(ctx context.Context, m *member) error {
+// withdrawAll withdraws the member's cards nothing has started, with cause.
+// A card decided or raised while a reset runs belongs to the old
+// generation, which claim and Confirm refuse.
+func (s *Service) withdrawAll(ctx context.Context, m *member, cause error) error {
 	rows, err := s.cfg.Store.AssistantCards(ctx, m.id, protocol.AssistantCardPending, protocol.AssistantCardApproved)
 	if err != nil {
 		return fmt.Errorf("assistant: list the cards to withdraw: %w", err)
 	}
 	for _, row := range rows {
-		if err = s.withdraw(ctx, m, row.ID); err != nil {
+		if err = s.withdraw(ctx, m, row.ID, cause); err != nil {
 			return err
 		}
 	}
@@ -531,17 +530,18 @@ func (s *Service) claim(ctx context.Context, m *member, c Card, a protocol.Assis
 		return false, fmt.Errorf("claim card %s: %w", c.ID, err)
 	}
 	if !current {
-		return false, s.withdraw(ctx, m, c.ID)
+		return false, s.withdraw(ctx, m, c.ID, errSessionEnded)
 	}
-	// Turning the assistant off holds raising while it stores the switch and
-	// withdraws the cards, so a claim is wholly before it or finds the card
-	// withdrawn.
+	// Turning the assistant off withdraws the cards under raising, so a
+	// claim is wholly before that or finds the card withdrawn.
 	m.raising.Lock()
 	defer m.raising.Unlock()
 	if err = s.refuseOff(ctx, m.id); errors.Is(err, ErrOff) {
-		return false, s.withdraw(ctx, m, c.ID)
+		return false, s.withdraw(ctx, m, c.ID, ErrOff)
 	} else if err != nil {
-		return false, fmt.Errorf("claim card %s: %w", c.ID, err)
+		// Left approved, the card would run at the next server start.
+		err = fmt.Errorf("claim card %s: %w", c.ID, err)
+		return false, errors.Join(err, s.fail(m, c.ID, protocol.AssistantCardApproved, err.Error()))
 	}
 	ok, err := s.cfg.Store.MoveAssistantCard(ctx, m.id, c.ID, []string{protocol.AssistantCardApproved},
 		store.AssistantCardMove{State: protocol.AssistantCardRunning, ActionID: a.ID})

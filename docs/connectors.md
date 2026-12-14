@@ -1102,9 +1102,9 @@ Cloudfield: open the Assistant there and select **Approve**. No connector
 approves one.
 
 `aether_decide_assistant_card` declines one: `card_id`, `decision`
-(`decline`, the only value) and `card`, byte for byte. Anything else fails
-with `card text does not match card <id>; show the person the card and pass
-its text exactly` and decides nothing. Declining needs the tool's own `write`
+(`decline`, the only value) and `card`, byte for byte. A `card` that differs
+fails with `card text does not match card <id>; show the person the card and
+pass its text exactly` and decides nothing. Declining needs the tool's own `write`
 scope and nothing more for a card the connector was shown. Only a card a turn
 of this connector raised can be declined. A card reads `Waiting for your
 approval in Cloudfield` and is decided only there, approval and decline
@@ -1114,8 +1114,9 @@ as itself, it forgets a preference or shows a saved one, or its method needs
 a scope the connector lacks now or lacked when the turn ran: `write` for
 launches, messages, answers, pauses, session lifecycle, memory notes and
 watches, `control` for stops, closes, merges, pull requests, mode switches
-and handoffs, and `control` for a method no connector tool calls, such as
-saving the environment or your launch defaults. Rules and auto-approval
+and handoffs. A card of a method no connector tool calls, such as
+saving the environment or your launch defaults, is always decided in
+Cloudfield. Rules and auto-approval
 change only in Cloudfield.
 
 Your [approval rules and auto-approval](assistant.md#auto-approval) apply to

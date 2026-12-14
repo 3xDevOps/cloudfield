@@ -167,7 +167,7 @@ func TestIntegrationAssistantAskCard(t *testing.T) {
 		{"a long card", conA, protocol.AssistantAskParams{CardID: long, Decision: protocol.AssistantAskDecline, Card: "x"},
 			protocol.CodeDenied, "card " + long + " is long or shows a saved preference, so it is decided only in Cloudfield"},
 		{"a card outside its scopes", conA, protocol.AssistantAskParams{CardID: save, Decision: protocol.AssistantAskDecline, Card: textOf(t, env, a, save)},
-			protocol.CodeDenied, "card " + save + " is decided only in Cloudfield: env.save needs the control scope"},
+			protocol.CodeDenied, "card " + save + " is outside this connector's scopes, so it is decided only in Cloudfield; ask the person to open it there"},
 		{"the dashboard", env.srv.ssh.Local(env.member.ID), protocol.AssistantAskParams{CardID: launch, Decision: protocol.AssistantAskDecline, Card: card},
 			protocol.CodeDenied, "assistant.ask is for ChatGPT and Claude connectors"},
 		{"the assistant", env.srv.ssh.AssistantLocal(env.member.ID), protocol.AssistantAskParams{CardID: launch, Decision: protocol.AssistantAskDecline, Card: card},
