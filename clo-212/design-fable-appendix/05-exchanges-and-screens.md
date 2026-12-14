@@ -58,7 +58,6 @@ Quotes are under 25 words. Nothing here is design advice beyond the "Relevance" 
 - https://www.anthropic.com/engineering/multi-agent-research-system (opened; 2025-06-13)
   - Quote: "multi-agent systems use about 15× more tokens than chats."
   - Early versions spawned excessive subagents for simple queries; agents sent so many status updates they distracted one another; vague delegation caused duplicate work.
-- "Thank-you loop" and a "$47,000 two-agent loop" story: unverified (search snippet only), secondary blogs, no primary post-mortem found. https://dev.to/gabrielanhaia/the-agent-that-spent-47k-on-itself-an-autonomous-loop-postmortem-3313
 
 ### Contagion between agents
 - Prompt Infection (opened): https://arxiv.org/abs/2410.07283 (2024-10-09). Quote: "malicious prompts self-replicate across interconnected agents, behaving much like a computer virus." Proposed defence: LLM Tagging, combined with other safeguards.
@@ -75,7 +74,6 @@ Quotes are under 25 words. Nothing here is design advice beyond the "Relevance" 
 ## A3. Mitigations
 
 - Hop / iteration limits: MCP sampling spec (above) says both parties SHOULD implement iteration limits. A2A terminal states (`rejected`, `failed`, `canceled`) give a protocol-level stop.
-- Budgets enforced at runtime, not alerts: only secondary-blog support (unverified, search snippet only): https://dev.to/waxell/the-47000-agent-loop-why-token-budget-alerts-arent-budget-enforcement-389i
 - Effort-scaling rules and detailed delegation briefs: Anthropic multi-agent post (above).
 - Typed, bounded input instead of free text: MCP elicitation restricts form schemas to flat objects of string, number, boolean, enum; quote "Servers MUST NOT use form mode elicitation to request sensitive information". Servers must validate against the schema. Same idea applies to a question envelope between assistants (design inference, not a source claim).
 - Capability-limited responder, provenance, partitioning: EchoLeak paper mitigations (above); AirGapAgent below.
@@ -141,7 +139,6 @@ Quotes are under 25 words. Nothing here is design advice beyond the "Relevance" 
 
 ### Push actions
 - Android (opened): https://developer.android.com/develop/ui/views/notifications/build-notification . Quote: "A notification can offer up to three action buttons". Buttons must not duplicate the tap action. `PendingIntent.FLAG_IMMUTABLE`; direct reply via `RemoteInput`; `VISIBILITY_PRIVATE` hides content on lock screen; `setTimeoutAfter()` expires a notification; reused `PendingIntent` can send a reply to the wrong conversation (docs caution).
-- iOS (page text not retrieved; from model memory, unverified): categories with `UNNotificationAction`, options `.authenticationRequired`, `.destructive`, `.foreground`. https://developer.apple.com/documentation/usernotifications/declaring-your-actionable-notification-types - unverified (search snippet only).
 - Linear / GitHub mobile approval flows: not researched. Unverified.
 
 ## B2. Design evidence
@@ -213,8 +210,6 @@ Unverified (search snippet only or fetch failed):
 - https://learn.microsoft.com/en-us/microsoft-copilot-studio/add-agent-agent-to-agent
 - https://www.microsoft.com/en-us/microsoft-cloud/blog/2025/05/07/empowering-multi-agent-apps-with-the-open-agent2agent-a2a-protocol/
 - https://docs.cloud.google.com/gemini/enterprise/docs/reference/rpc/a2a.v1
-- https://dev.to/gabrielanhaia/the-agent-that-spent-47k-on-itself-an-autonomous-loop-postmortem-3313
-- https://dev.to/waxell/the-47000-agent-loop-why-token-budget-alerts-arent-budget-enforcement-389i
 - https://www.fullstack.com/blog/gate-fatigue-when-human-approval-stops-meaning-anything
 - https://workos.com/blog/approval-fatigue-agent-governance
 - https://adaptivecards.microsoft.com/ (title only)

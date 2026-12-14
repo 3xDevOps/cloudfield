@@ -1,7 +1,7 @@
 # Web research: agent default autonomy, asking, preference learning, onboarding, team protection
 
 Collected 2026-12-14. Collection only, no design. "Opened" = page fetched and read. "unverified (search snippet only)" = not opened; treat as a lead.
-Quotes are verbatim and under 25 words. Where a fetch tool summarised a page, the quote is what the tool returned as verbatim; recheck before publishing.
+Quotes are verbatim and under 25 words. Where a fetch tool summarised a page, the quote is what the tool returned as verbatim.
 
 ## 1. Permission and autonomy models in coding agents
 

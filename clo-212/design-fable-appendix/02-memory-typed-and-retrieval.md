@@ -38,7 +38,6 @@ Collected 2026-12-14. Collection only, no design. "Opened" = page fetched and re
 - Reported on LoCoMo (J, LLM-as-judge, GPT-4o-mini): full-context 72.90 (about 26,031 tokens/query, p95 total latency 17.117 s); Mem0 66.88 (about 1,764 memory tokens, p95 total 1.440 s, p95 search 0.200 s); Mem0 graph variant 68.44 (about 3,616 tokens, p95 total 2.590 s).
 - Abstract claim (opened https://arxiv.org/abs/2504.19413): "91% lower p95 latency" and "saves more than 90% token cost" versus full-context, and "26% relative improvements" over OpenAI memory. Note full-context scored higher on accuracy in the paper's own table.
 - Later vendor claims: 92.5% LoCoMo, 93.4-94.4% LongMemEval for a rewritten 2026 pipeline (search snippet, unverified; vendor, not independently reproduced): https://mem0.ai/library/agent-memory/ai-memory-benchmarks-in-2026
-- Issue reports: self-published audit says 97.8% of 10,134 stored entries were junk (search snippet; the cited issue mem0ai/mem0#4573 not opened, unverified): https://github.kxpsado.workers.dev/jamebobob/mem0-vigil . Blog "auto-resolves memory conflicts until it silently deletes one you still need" (unverified): https://dev.to/mukesh_13/mem0-auto-resolves-memory-conflicts-for-you-until-it-silently-deletes-one-you-still-need-4f4m
 
 **Zep / Graphiti** (paper opened: https://arxiv.org/html/2501.13956, Jan 2025; vendor)
 - Temporal knowledge graph. Each fact edge has t_valid / t_invalid (when true in the world; prompt names valid_at / invalid_at) plus created/expired (when the system learned/retired it).
@@ -55,7 +54,6 @@ Collected 2026-12-14. Collection only, no design. "Opened" = page fetched and re
 **Generative Agents** (https://arxiv.org/html/2304.03442, opened): retrieval = recency (exponential decay, factor 0.995 per game hour since last retrieval) + importance (LLM rates 1-10 at write) + relevance (embedding cosine), each min-max normalised, weights all 1. Reflection fires when summed importance of recent events "exceeds a threshold" (150), about two or three times a day.
 
 **Keyword vs vector vs hybrid**
-- OpenClaw builtin memory (opened: https://docs.openclaw.ai/concepts/memory-builtin): markdown memory files chunked at "400 tokens with 80-token overlap"; keyword via "SQLite FTS5 (BM25 scoring)"; sqlite-vec optional, else in-process cosine; hybrid results get MMR by default; ranking mixes relevance, recency decay and write-time importance; debounced reindex on file change (1.5 s), 30 s polling fallback, 5-minute recovery scan. Hybrid weights not stated in the official page; a blog claims 70% vector / 30% BM25 (unverified): https://dev.to/clawsetup/hybrid-local-memory-in-openclaw-setupclaw-basic-setup-bm25-vectors-sqlite-vec-local-3184. Layout claim (unverified): long-term facts in MEMORY.md, daily notes in memory/YYYY-MM-DD.md.
 - Letta's agent used only grep/search_files/open/close over a file (see next section). No controlled study found where keyword beat embeddings in general.
 - Evidence for hybrid is vendor posts only (search snippets, unverified): embeddings under-weight rare proper nouns/identifiers (https://blogs.oracle.com/developers/hybrid-search-for-oracle-ai-agent-memory-combining-semantic-recall-with-exact-match); RRF fuses by rank, avoiding BM25-vs-cosine score scale mismatch (https://redis.io/blog/hybrid-search-benefits-rag-systems/); Elasticsearch memory layer reports R@10 0.89 on its own 168 questions (https://www.elastic.co/search-labs/kr/blog/agent-memory-elasticsearch).
 
@@ -115,8 +113,6 @@ Collected 2026-12-14. Collection only, no design. "Opened" = page fetched and re
 - https://macrumors.com/2026/03/02/anthropic-memory-import-tool/ (snippet)
 - https://arxiv.org/html/2504.19413 and /abs/2504.19413 (opened)
 - https://mem0.ai/library/agent-memory/ai-memory-benchmarks-in-2026 (snippet)
-- https://github.kxpsado.workers.dev/jamebobob/mem0-vigil (snippet)
-- https://dev.to/mukesh_13/mem0-auto-resolves-memory-conflicts-for-you-until-it-silently-deletes-one-you-still-need-4f4m (snippet)
 - https://docs.mem0.ai/core-concepts/memory-operations/delete (opened)
 - https://arxiv.org/html/2501.13956 and /abs/2501.13956 (opened)
 - https://github.com/getzep/graphiti (opened)
@@ -129,7 +125,6 @@ Collected 2026-12-14. Collection only, no design. "Opened" = page fetched and re
 - https://arxiv.org/abs/2502.12110, /2506.06326, /2405.14831 (abstracts opened)
 - https://arxiv.org/html/2304.03442 (opened)
 - https://docs.openclaw.ai/concepts/memory-builtin (opened)
-- https://dev.to/clawsetup/hybrid-local-memory-in-openclaw-setupclaw-basic-setup-bm25-vectors-sqlite-vec-local-3184 (snippet)
 - https://blogs.oracle.com/developers/hybrid-search-for-oracle-ai-agent-memory-combining-semantic-recall-with-exact-match, https://redis.io/blog/hybrid-search-benefits-rag-systems/, https://www.elastic.co/search-labs/kr/blog/agent-memory-elasticsearch (snippets)
 - https://openai.com/index/march-20-chatgpt-outage/ (snippet)
 - https://arxiv.org/abs/2503.03704, https://arxiv.org/html/2601.05504 (snippets)
