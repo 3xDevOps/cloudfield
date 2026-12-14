@@ -148,7 +148,7 @@ func (s *Session) sdkMessage(raw json.RawMessage) {
 	}
 	if strings.HasPrefix(m.Subtype, "task_") {
 		// A background task reports its tool use, not the work between.
-		s.progressAt = time.Now()
+		s.progressLocked()
 		s.workflowFrameLocked(m)
 	}
 	held := s.heldLocked()
@@ -225,7 +225,7 @@ type childUpdate struct {
 func (s *Session) childUpdate(u childUpdate) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.progressAt = time.Now()
+	s.progressLocked()
 	s.subagentAt = s.progressAt
 	t := s.tasks[u.ChildSessionID]
 	if u.Type == "update" {
