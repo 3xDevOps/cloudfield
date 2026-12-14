@@ -83,6 +83,12 @@ async function showNeedsYou(items: AttentionItem[], focus?: string) {
   return { list }
 }
 
+/** Puts items on the page as a list read would: a read already in flight finds the same items, so it cannot put older ones back. */
+const relist = (items: AttentionItem[]) => {
+  vi.mocked(api.attentionList).mockResolvedValue({ items })
+  act(() => useAttention.setState({ items }))
+}
+
 const picturesRequest = () => {
   const spy = vi.spyOn(api, 'questionPicturesRequest')
   onTestFinished(() => spy.mockRestore())
@@ -189,13 +195,13 @@ describe('Focus in Needs you', () => {
   it('clears the choice when the asker replaces the decision while it is open, and names new pictures only when they are new', async () => {
     const view = await openChart()
     expect(view.getByRole('radio', { name: 'B, Hourly map' }).getAttribute('aria-checked')).toBe('true')
-    act(() => useAttention.setState({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', { ...chart, version: 3, text: chart.text }) : item)) }))
+    relist(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', { ...chart, version: 3, text: chart.text }) : item)))
     expect(await view.findByText('This decision changed. Review it again.')).toBeDefined()
     expect(view.queryByText('New pictures are ready. Review them before confirming.')).toBeNull()
     expect(view.getByRole('radio', { name: 'B, Hourly map' }).getAttribute('aria-checked')).toBe('false')
 
     fireEvent.click(view.getByRole('radio', { name: 'B, Hourly map' }))
-    act(() => useAttention.setState({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', repictured(4)) : item)) }))
+    relist(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', repictured(4)) : item)))
     expect(await view.findByText('New pictures are ready. Review them before confirming.')).toBeDefined()
     expect(view.getByRole('radio', { name: 'B, Hourly map' }).getAttribute('aria-checked')).toBe('false')
   })
@@ -459,7 +465,7 @@ describe('Focus names, sizes and links', () => {
     fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
     expect(await screen.findByText('Answer sent to the session')).toBeDefined()
     const later = ask('run_a', { ...paused, id: 'q-later', text: 'Show weekends?' })
-    act(() => useAttention.setState({ items: [later] }))
+    relist([later])
     expect(await screen.findByRole('button', { name: 'Review Show weekends?' })).toBeDefined()
     expect(screen.queryByText('Answer sent to the session')).toBeNull()
   })
@@ -487,7 +493,7 @@ describe('Focus names, sizes and links', () => {
 
     act(() => useStore.getState().navigate('needs-you', { question: 'q-paused' }))
     await screen.findByRole('region', { name: `Review ${paused.text}` })
-    act(() => useAttention.setState({ items: all.filter((item) => item.question?.id !== 'q-paused') }))
+    relist(all.filter((item) => item.question?.id !== 'q-paused'))
     expect(await screen.findByText('This decision is no longer waiting for an answer.')).toBeDefined()
   })
 })
@@ -498,8 +504,7 @@ describe('Focus round 2 scenarios', () => {
     const view = await openChart()
     fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
     expect(await view.findByRole('button', { name: 'Retry' })).toBeDefined()
-    vi.mocked(api.attentionList).mockResolvedValue({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', repictured(3)) : item)) })
-    act(() => useAttention.setState({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', repictured(3)) : item)) }))
+    relist(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', repictured(3)) : item)))
     expect(await view.findByText('New pictures are ready. Review them before confirming.')).toBeDefined()
     expect(view.queryByRole('button', { name: 'Retry' })).toBeNull()
     expect(view.getByRole('button', { name: 'Choose an option or answer in words.' })).toHaveProperty('disabled', true)
@@ -535,8 +540,7 @@ describe('Focus round 2 scenarios', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Answer to session run_a' }), { target: { value: 'Use B.' } })
     act(() => useStore.getState().navigate('board', {}))
     const replaced = all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', repictured(3)) : item))
-    vi.mocked(api.attentionList).mockResolvedValue({ items: replaced })
-    act(() => useAttention.setState({ items: replaced }))
+    relist(replaced)
     await act(async () => {})
     act(() => useStore.getState().navigate('needs-you', { question: 'q-chart' }))
     const view = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
@@ -577,7 +581,7 @@ describe('Focus round 2 scenarios', () => {
     const view = await openChart()
     fireEvent.click(view.getByRole('radio', { name: 'A, Daily bars' }))
     expect(view.getByRole('button', { name: /Confirm A/ })).toHaveProperty('disabled', false)
-    act(() => useAttention.setState({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', { ...chart, state: 'defaulted', answers: true }) : item)) }))
+    relist(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', { ...chart, state: 'defaulted', answers: true }) : item)))
     expect(await view.findByRole('button', { name: 'Choose an option or answer in words.' })).toHaveProperty('disabled', true)
   })
 
@@ -663,7 +667,7 @@ describe('Focus round 2 scenarios', () => {
 })
 
 describe('No payload chosen under one version or operation is sent under another', () => {
-  const replace = (q: AttentionQuestion) => act(() => useAttention.setState({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', q) : item)) }))
+  const replace = (q: AttentionQuestion) => relist(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', q) : item)))
   const reopen = async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Back to session run_a' }))
     fireEvent.click(await screen.findByRole('button', { name: `Review ${chart.text}` }))
@@ -841,7 +845,7 @@ describe('No payload chosen under one version or operation is sent under another
     const view = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
     fireEvent.click(view.getByRole('button', { name: 'Dismiss' }))
     expect(await view.findByRole('button', { name: 'Retry dismissal' })).toBeDefined()
-    act(() => useAttention.setState({ items: [ask('run_a', { ...chart, ended: true, state: 'defaulted', answers: false })] }))
+    relist([ask('run_a', { ...chart, ended: true, state: 'defaulted', answers: false })])
     await waitFor(() => expect(view.queryByRole('button', { name: 'Retry dismissal' })).toBeNull())
     expect(screen.getByRole('region', { name: `Review ${chart.text}` })).toBeDefined()
     expect(dismiss).toHaveBeenCalledTimes(1)
@@ -902,7 +906,7 @@ describe('Focus round 3 scenarios', () => {
     const view = await openChart()
     fireEvent.click(view.getByRole('button', { name: 'Answer in words' }))
     fireEvent.change(view.getByRole('textbox', { name: 'Answer to session run_a' }), { target: { value: 'Use B.' } })
-    act(() => useAttention.setState({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', repictured(3)) : item)) }))
+    relist(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', repictured(3)) : item)))
     fireEvent.change(view.getByRole('textbox', { name: 'Answer to session run_a' }), { target: { value: 'Use B. ' } })
     fireEvent.keyDown(view.getByRole('textbox', { name: 'Answer to session run_a' }), { key: 'Enter', ctrlKey: true })
     fireEvent.click(view.getByRole('button', { name: 'Send answer' }))
@@ -917,7 +921,7 @@ describe('Focus round 3 scenarios', () => {
     const view = await openChart()
     fireEvent.click(view.getByRole('button', { name: 'Answer in words' }))
     fireEvent.change(view.getByRole('textbox', { name: 'Answer to session run_a' }), { target: { value: 'Use B.' } })
-    act(() => useAttention.setState({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', repictured(3)) : item)) }))
+    relist(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', repictured(3)) : item)))
     expect(view.getByRole('radio', { name: 'B, Hourly map' }).getAttribute('aria-checked')).toBe('false')
     fireEvent.click(await view.findByRole('button', { name: 'View new pictures' }))
     expect(view.getByRole('radio', { name: 'B, Hourly map' }).getAttribute('aria-checked')).toBe('true')
@@ -1476,7 +1480,7 @@ describe('Focus round 1 of the picture states', () => {
   it('never lets a press on Ask for new pictures land on Confirm when the pictures become current', async () => {
     const view = await openWith(shaped({}, { current_revision: '9c42f06aa' }))
     const request = view.getByRole('button', { name: 'Ask for new pictures' })
-    act(() => useAttention.setState({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', shaped({}, { current_revision: '7bd31ae0' })) : item)) }))
+    relist(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', shaped({}, { current_revision: '7bd31ae0' })) : item)))
     const confirm = view.getByRole('button', { name: /Confirm B/ })
     expect(confirm).not.toBe(request)
     expect(request.isConnected).toBe(false)
@@ -1503,7 +1507,7 @@ describe('Focus round 1 of the picture states', () => {
     const view = await openWith(shaped({}, { current_revision: '9c42f06aa' }))
     act(() => useAsks.setState({ 'q-chart\n2': { state: 'failed', error: 'connection reset' } }))
     expect(view.getByText('Could not ask for new pictures')).toBeDefined()
-    act(() => useAttention.setState({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', shaped({}, { current_revision: '9c42f06aa', ended: true, to_parent: true })) : item)) }))
+    relist(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', shaped({}, { current_revision: '9c42f06aa', ended: true, to_parent: true })) : item)))
     expect(view.getByText('This session has ended. New pictures are unavailable.')).toBeDefined()
     expect(view.queryByRole('button', { name: 'Retry' })).toBeNull()
   })
@@ -1550,7 +1554,7 @@ describe('Focus round 1 of the picture states', () => {
     fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
     expect(await view.findByRole('button', { name: 'Retry' })).toBeDefined()
     const gone = { ...q, options: q.options!.map((option) => (option.id === 'b' ? { ...option, pictures: option.pictures!.map((p) => ({ ...p, expired: true })) } : option)) }
-    act(() => useAttention.setState({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', gone) : item)) }))
+    relist(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', gone) : item)))
     expect(view.getByText('Pictures expired')).toBeDefined()
     expect(view.queryByRole('button', { name: 'Retry' })).toBeNull()
     expect(send.mock.calls).toEqual([['q-chart', { option_id: 'b' }, { version: 2, idempotency_key: expect.any(String) }]])
@@ -1591,7 +1595,7 @@ describe('Focus round 1 of the picture states', () => {
     const dialog = within(await screen.findByRole('dialog', { name: 'B · Hourly map' }))
     fireEvent.click(dialog.getByRole('button', { name: 'Phone' }))
     const gone = { ...q, options: q.options!.map((option) => (option.id === 'b' ? { ...option, pictures: option.pictures!.map((p) => (p.viewport === 'phone' ? { ...p, expired: true } : p)) } : option)) }
-    act(() => useAttention.setState({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', gone) : item)) }))
+    relist(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', gone) : item)))
     expect(dialog.getByText('This picture has expired.')).toBeDefined()
     expect(dialog.queryByText('Loading picture…')).toBeNull()
   })
@@ -1602,7 +1606,7 @@ describe('Focus round 1 of the picture states', () => {
     fireEvent.click(await view.findByRole('button', { name: 'Zoom Hourly map' }))
     const dialog = within(await screen.findByRole('dialog', { name: 'B · Hourly map' }))
     const gone = { ...q, options: q.options!.map((option) => (option.id === 'b' ? { ...option, pictures: option.pictures!.map((p) => (p.viewport === 'desktop' ? { ...p, expired: true } : p)) } : option)) }
-    act(() => useAttention.setState({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', gone) : item)) }))
+    relist(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', gone) : item)))
     expect(dialog.getByText('This picture has expired.')).toBeDefined()
     expect(dialog.queryByText('Loading picture…')).toBeNull()
   })
