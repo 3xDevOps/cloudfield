@@ -1852,8 +1852,9 @@ A request never answers or closes the question. It is refused with a
 `data` of `{"reason", "version", "state"}`: `session_ended` once the
 asking session ended, `question_closed` once the question is answered,
 defaulted or otherwise closed, `version_changed` for another version than
-the current one, and `no_pictures` for a version that shows no pictures,
-each `CodeConflict`; `control_held` while another member controls the
+the current one, `no_pictures` for a version that shows no pictures, and
+`answer_first` while the asking session waits on an open needs-input
+question, which is answered first, each `CodeConflict`; `control_held` while another member controls the
 session. A caller who may not ask, whether a connector, the Assistant, a
 member without steer or one who does not answer the question now, gets
 `CodeDenied` with `data` `{"reason": "not_allowed"}` and nothing about the

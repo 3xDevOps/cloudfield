@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -148,8 +149,8 @@ func TestPicturesRequestIsTheRecipientsOncePerVersion(t *testing.T) {
 
 // A request is refused, in the server's words and with its own reason,
 // for a question that closed or whose session ended; a needs-input
-// question takes none, and a request for another question of the same
-// session leaves it open.
+// question takes none, and while one is open the session takes no request
+// for another of its questions, which leaves it open.
 func TestPicturesRequestRefusals(t *testing.T) {
 	e, svc := newQuestionEnv(t)
 	owner := e.srv.Local(e.member.ID)
@@ -162,11 +163,17 @@ func TestPicturesRequestRefusals(t *testing.T) {
 		t.Fatalf("request for the needs-input question = %v, want invalid params", perr)
 	}
 	open := askPictures(t, e, svc, e.run, "k1", false)
-	if state, rerr := requestPictures(t, owner, open, 2, "o1"); rerr != nil || state != protocol.PicturesRequested {
-		t.Fatalf("request = %q, %v", state, rerr)
+	if _, rerr := requestPictures(t, owner, open, 2, "o1"); rerr == nil || questionRefusal(t, rerr).Reason != protocol.ErrorReasonAnswerFirst {
+		t.Fatalf("request while the needs-input question is open = %v, want answer_first", rerr)
 	}
 	if q, err := e.db.QuestionByID(t.Context(), needs.ID); err != nil || q.State != protocol.QuestionOpen || q.PicturesRequested != nil {
 		t.Fatalf("needs-input question = %+v, %v; want it open and untouched", q, err)
+	}
+	if _, err := e.db.SupersedeNeedsInputQuestions(t.Context(), e.run.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if state, rerr := requestPictures(t, owner, open, 2, "o1"); rerr != nil || state != protocol.PicturesRequested {
+		t.Fatalf("request = %q, %v", state, rerr)
 	}
 
 	answered := askPictures(t, e, svc, e.run, "k2", false)
@@ -267,5 +274,58 @@ func TestPicturesRequestNotFoundIsTheSameOutsideTheWorkspace(t *testing.T) {
 		if perr == nil || perr.Code != protocol.CodeNotFound || perr.Message != "question.pictures.request: unknown question "+q || perr.Data != nil {
 			t.Fatalf("request for %s from outside its workspace = %v, want the not-found of a missing question", q, perr)
 		}
+	}
+}
+
+// A session that waits on an open needs-input question takes no request
+// for new pictures until that question is answered or superseded.
+func TestPicturesRequestWaitsForTheNeedsInputAnswer(t *testing.T) {
+	e, svc := newQuestionEnv(t)
+	owner := e.srv.Local(e.member.ID)
+	id := askPictures(t, e, svc, e.run, "k1", false)
+	needs := func(key string) *store.Question {
+		t.Helper()
+		q := &store.Question{RunID: e.run.ID, Source: store.QuestionFromNeedsInput, IdempotencyKey: "needs-input:" + key,
+			Text: "Which region?", Urgency: protocol.QuestionUrgencyBlocking}
+		if _, err := e.db.CreateQuestion(t.Context(), q, 0); err != nil {
+			t.Fatal(err)
+		}
+		return q
+	}
+	refused := func(key string) {
+		t.Helper()
+		_, perr := requestPictures(t, owner, id, 2, key)
+		want := "question.pictures.request: session " + string(e.run.ID) + " waits on a needs-input question; answer that first, then ask for new pictures for question " + id
+		if perr == nil || perr.Code != protocol.CodeConflict || perr.Message != want ||
+			questionRefusal(t, perr) != (protocol.QuestionRefusal{Reason: protocol.ErrorReasonAnswerFirst, Version: 2, State: protocol.QuestionOpen}) {
+			t.Fatalf("request while a needs-input question is open = %v %s, want answer_first", perr, perr.Data)
+		}
+	}
+
+	answered := needs("n1")
+	refused("r1")
+	if _, err := e.db.SupersedeNeedsInputQuestions(t.Context(), e.run.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := e.db.QuestionByID(t.Context(), answered.ID); err != nil || got.State != protocol.QuestionSuperseded {
+		t.Fatalf("needs-input question = %+v, %v; want superseded", got, err)
+	}
+	if state, perr := requestPictures(t, owner, id, 2, "r2"); perr != nil || state != protocol.PicturesRequested {
+		t.Fatalf("request after the needs-input question was superseded = %q, %v", state, perr)
+	}
+
+	next := askPictures(t, e, svc, e.run, "k2", false)
+	open := needs("n2")
+	if _, perr := requestPictures(t, owner, next, 2, "r3"); perr == nil || questionRefusal(t, perr).Reason != protocol.ErrorReasonAnswerFirst {
+		t.Fatalf("request while a needs-input question is open = %v, want answer_first", perr)
+	}
+	if _, _, err := e.db.CloseQuestion(t.Context(), store.QuestionClose{ID: open.ID, To: protocol.QuestionAnswered, Kind: "words", Answer: "us-east", AnsweredBy: e.member.ID, At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if state, perr := requestPictures(t, owner, next, 2, "r4"); perr != nil || state != protocol.PicturesRequested {
+		t.Fatalf("request after the needs-input question was answered = %q, %v", state, perr)
+	}
+	if n := len(pictureMails(t, e, e.run.ID)); n != 2 {
+		t.Fatalf("%d mails, want one per allowed request", n)
 	}
 }
