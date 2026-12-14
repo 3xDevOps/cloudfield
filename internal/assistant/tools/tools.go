@@ -318,8 +318,9 @@ func (s *Server) answersQuestions(ctx context.Context) *protocol.Error {
 }
 
 // refusedAnswerVersion refuses, before any card is made, a question.answer
-// naming a version, even 0: the Assistant answers only a question that
-// needs none, which summarizeAnswer checks.
+// naming a version, even 0 and in any letter case, as the server decodes
+// it: the Assistant answers only a question that needs none, which
+// summarizeAnswer and the server check.
 func refusedAnswerVersion(req protocol.Request) *protocol.Error {
 	if req.Method != protocol.MethodQuestionAnswer {
 		return nil
@@ -328,7 +329,11 @@ func refusedAnswerVersion(req protocol.Request) *protocol.Error {
 	if json.Unmarshal(req.Params, &fields) != nil {
 		return nil
 	}
-	if _, named := fields["version"]; !named {
+	named := false
+	for k := range fields {
+		named = named || strings.EqualFold(k, "version")
+	}
+	if p, err := protocol.DecodeParams[protocol.QuestionAnswerParams](req.Params); !named && (err != nil || p.Version == 0) {
 		return nil
 	}
 	return &protocol.Error{Code: protocol.CodeInvalidParams, Message: req.Method + ": the Assistant answers no question with pictures or a later version, so it names no version; " +

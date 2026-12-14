@@ -64,7 +64,8 @@ func TestAssistantAnswersNameNoVersion(t *testing.T) {
 			return nil
 		}}
 	for _, params := range []string{`{"question_id":"q-1","option_id":"merge","version":2}`, `{"question_id":"q-1","text":"merge","version":1}`,
-		`{"question_id":"q-1","option_id":"merge","version":0}`} {
+		`{"question_id":"q-1","option_id":"merge","version":0}`, `{"question_id":"q-1","option_id":"merge","Version":2}`,
+		`{"question_id":"q-1","option_id":"merge","VERSION":2}`, `{"question_id":"q-1","option_id":"merge","vErSiOn":0}`} {
 		_, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodQuestionAnswer, Params: json.RawMessage(params)})
 		if perr == nil || perr.Code != protocol.CodeInvalidParams || !strings.Contains(perr.Message, "the Assistant answers no question with pictures or a later version") {
 			t.Fatalf("answer %s = %v, want it refused", params, perr)

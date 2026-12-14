@@ -1921,8 +1921,8 @@ stdin, answers in words. Only `--option` and `--version` are read as
 flags there; an answer that starts with them goes after `--`
 (`cfd answer run-… q-… --version 2 -- "--option is fine"`), which takes
 only the answer after it, or through stdin. A lone `--` is the answer
-`--`. `--version` is a whole decimal number from 1, and given twice it
-must be the same number.
+`--`. `--version` is a whole decimal number from 1, only for a session's
+question; `--version` or `--option` given twice must be the same.
 
 On a question at version 1 with no pictures and no group, `--version` may
 be left out, and an argument that is one of its option ids still answers
@@ -1953,7 +1953,9 @@ The Assistant's tool socket refuses, before any card or grant decision, a
 `question.answer` that names a `version`, even 0, or answers a question
 with pictures, a group or a version past 1: `question <id> has pictures, a
 group or a later version, so the Assistant cannot answer it; answer it
-yourself in Needs you or with cloudfield answer`.
+yourself in Needs you or with cloudfield answer`. The server refuses the
+Assistant such a question too, judged when the answer is admitted, and
+writes its answer to a plain question only at the version it judged.
 
 A session's most urgent open question (`blocking`, then `soon`, then `fyi`,
 oldest first) is pushed to the member who may answer it as a need is, `Asks

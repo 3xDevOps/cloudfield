@@ -638,6 +638,8 @@ func TestParseAnswerArgsKeepsRepliesAsBefore(t *testing.T) {
 		{[]string{"r1", "q-1", "--option", "merge", "now"}, "quote a text answer"},
 		{[]string{"r1", "q-1", "--version", "two", "--option", "merge"}, "--version"},
 		{[]string{"r1", "q-1", "--version", "1", "later", "--version=2"}, "given twice, as 1 and 2"},
+		{[]string{"r1", "q-1", "--option", "wait", "--option", "merge"}, "--option: given twice, as wait and merge"},
+		{[]string{"r1", "q-1", "--option=wait", "--version", "2", "--option=merge"}, "--option: given twice, as wait and merge"},
 		{[]string{"r1", "q-1", "--version", "1", "--version", "2", "later"}, "given twice, as 1 and 2"},
 		{[]string{"r1", "q-1", "--version", "1", "--", "later", "--version=2"}, "after -- comes only the answer"},
 		{[]string{"r1", "q-1", "--version", "0x2", "later"}, "not a question version"},
@@ -693,7 +695,8 @@ func TestAnswerKeepsOptionRepliesForPlainQuestions(t *testing.T) {
 	}
 }
 
-// --option on a teammate's question says it is answered in words.
+// --option on a teammate's question says it is answered in words, and
+// --version is refused beside anything but a session's question.
 func TestChooseOptionOnATeammatesQuestion(t *testing.T) {
 	room := protocol.AttentionItem{Kind: protocol.AttentionKindRoomQuestion, RunID: "r1", WorkspaceID: "ws1",
 		Message: &protocol.AttentionMessage{ID: "msg-q", Body: "Ship it?"}}
@@ -704,5 +707,14 @@ func TestChooseOptionOnATeammatesQuestion(t *testing.T) {
 	if err := chooseOption(c, &bytes.Buffer{}, "r1", "msg-q", "yes", 0); err == nil ||
 		err.Error() != named(`msg-q is a teammate's question, answered in words: cloudfield answer r1 msg-q "<answer>"`) {
 		t.Fatalf("--option on a teammate's question = %v", err)
+	}
+	if err := answer(c, &bytes.Buffer{}, nil, "r1", "msg-q", "yes", 2, nil, false); err == nil ||
+		err.Error() != "--version names the version of a session's question; msg-q is a "+protocol.AttentionKindRoomQuestion {
+		t.Fatalf("--version on a teammate's question = %v", err)
+	}
+	sudo := domain.SudoRequestPrefix + "1"
+	if err := answer(c, &bytes.Buffer{}, nil, "r1", sudo, "allow", 2, nil, false); err == nil ||
+		err.Error() != "--version names the version of a session's question; "+sudo+" is a sudo request" {
+		t.Fatalf("--version on a sudo request = %v", err)
 	}
 }

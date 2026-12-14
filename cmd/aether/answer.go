@@ -69,6 +69,24 @@ func (v versionFlag) Set(s string) error {
 	return nil
 }
 
+// optionFlag is --option, given once or always as the same option.
+type optionFlag struct{ id *string }
+
+func (o optionFlag) String() string {
+	if o.id == nil {
+		return ""
+	}
+	return *o.id
+}
+
+func (o optionFlag) Set(s string) error {
+	if *o.id != "" && *o.id != s {
+		return fmt.Errorf("given twice, as %s and %s", printable(*o.id), printable(s))
+	}
+	*o.id = s
+	return nil
+}
+
 // answerArgs is what cloudfield answer was asked: an answer, or an
 // option of a session's question, at version.
 type answerArgs struct {
@@ -85,7 +103,7 @@ func parseAnswerArgs(args []string) (answerArgs, error) {
 	fs := newFlagSet("answer")
 	fs.StringVar(&a.values, "values", "", "form values for an agent's question that has a form, as a JSON object")
 	fs.BoolVar(&a.always, "always", false, "with allow once in a running Enhanced session, also approve later eligible tool requests in this session and its subsessions until cloudfield session set <session-id> --permission-prompts ask")
-	fs.StringVar(&a.option, "option", "", "the id of the option to choose for a session's question")
+	fs.Var(optionFlag{&a.option}, "option", "the id of the option to choose for a session's question")
 	fs.Var(versionFlag{&a.version}, "version", "the version of a session's question you reviewed")
 	rest := args[2:]
 	for len(rest) > 0 {
@@ -544,6 +562,9 @@ func answer(c *protocol.Client, w io.Writer, stdin io.Reader, runID, id, reply s
 	if err != nil {
 		return err
 	}
+	if version != 0 && strings.HasPrefix(id, domain.SudoRequestPrefix) {
+		return fmt.Errorf("--version names the version of a session's question; %s is a sudo request", id)
+	}
 	if always && strings.HasPrefix(id, domain.SudoRequestPrefix) {
 		return fmt.Errorf("--always is for an agent's permission request; %s is a sudo request, which is asked every time", id)
 	}
@@ -562,6 +583,9 @@ func answer(c *protocol.Client, w io.Writer, stdin io.Reader, runID, id, reply s
 	it, err := pending(c, r, id)
 	if err != nil {
 		return err
+	}
+	if version != 0 && it.Kind != protocol.AttentionKindAsk {
+		return fmt.Errorf("--version names the version of a session's question; %s is a %s", id, it.Kind)
 	}
 	if values != nil && it.Kind != protocol.AttentionKindQuestion {
 		return fmt.Errorf("--values is for an agent's question; %s is a %s", id, it.Kind)
