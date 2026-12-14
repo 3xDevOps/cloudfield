@@ -123,20 +123,31 @@ function OptionTile({ runID, choice, picked }: { runID: string; choice: Choice; 
   )
 }
 
-function Frame({ runID, choice, viewport, label }: { runID: string; choice: Choice; viewport: Viewport; label?: boolean }) {
+function Frame({ runID, choice, viewport, label, shown }: {
+  runID: string
+  choice: Choice
+  viewport: Viewport
+  label?: boolean
+  shown?: [number, (index: number) => void]
+}) {
   const pictures = choice.pictures[viewport]
-  const [index, setIndex] = useState(0)
+  const own = useState(0)
+  const [index, setIndex] = shown ?? own
   const at = Math.min(index, Math.max(pictures.length - 1, 0))
   const picture: QuestionPicture | undefined = pictures[at]
   const Icon = sizeIcon[viewport]
-  // A tall phone picture alone gets a fixed frame that leaves the actions on screen; beside the desktop one it keeps its shape.
-  const fixed = !picture?.width || (viewport === 'phone' && !label)
+  // A tall phone picture alone is held lower so the actions stay on screen; beside the desktop one it keeps its shape.
+  const cap = viewport === 'phone' && !label ? 'min(28rem,38dvh)' : 'min(24rem,55dvh)'
+  // A frame of known shape fits its picture, centred; one of unknown shape takes the width at the cap's height.
+  const shape = picture?.width && picture.height
+    ? { aspectRatio: `${picture.width} / ${picture.height}`, width: `min(100%, calc(${cap} * ${picture.width} / ${picture.height}))` }
+    : undefined
   return (
     <figure className="flex min-w-0 flex-col gap-2">
       {label && <figcaption className="flex items-center gap-1.5 text-ui-sm text-muted"><Icon aria-hidden className="size-3.5" />{sizeLabel[viewport]}</figcaption>}
       <div
-        className={cn('relative w-full overflow-hidden rounded-panel border border-seam bg-canvas', fixed ? 'h-[min(28rem,38dvh)]' : 'max-h-[min(24rem,55dvh)]')}
-        style={!fixed && picture?.width && picture.height ? { aspectRatio: `${picture.width} / ${picture.height}` } : undefined}
+        className={cn('relative mx-auto overflow-hidden rounded-panel border border-seam bg-canvas', !shape && (viewport === 'phone' && !label ? 'h-[min(28rem,38dvh)] w-full' : 'h-[min(24rem,55dvh)] w-full'))}
+        style={shape}
       >
         {picture ? (
           <Picture
@@ -159,13 +170,45 @@ function Frame({ runID, choice, viewport, label }: { runID: string; choice: Choi
         </div>
       )}
       {picture && <p className="sr-only" aria-live="polite">{`Showing ${sizeLabel[viewport]}, picture ${at + 1} of ${pictures.length}.`}</p>}
-      {picture && (
-        <p className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-ui-sm">
-          <span>{!label && <span className="text-text">{choice.letter} · {choice.label} </span>}<span className="text-muted">{picture.caption}</span></span>
-          <Revision picture={picture} />
-        </p>
-      )}
+      {picture && !label && <Caption choice={choice} picture={picture} />}
     </figure>
+  )
+}
+
+function Caption({ choice, picture }: { choice: Choice; picture: QuestionPicture }) {
+  return (
+    <p className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-ui-sm">
+      <span><span className="text-text">{choice.letter} · {choice.label} </span><span className="text-muted">{picture.caption}</span></span>
+      <Revision picture={picture} />
+    </p>
+  )
+}
+
+function CompareView({ runID, choice }: { runID: string; choice: Choice }) {
+  const desktopAt = useState(0)
+  const phoneAt = useState(0)
+  const desktop = choice.pictures.desktop[Math.min(desktopAt[0], choice.pictures.desktop.length - 1)]
+  const phone = choice.pictures.phone[Math.min(phoneAt[0], choice.pictures.phone.length - 1)]
+  const sameRevision = desktop.verified === phone.verified && desktop.revision === phone.revision
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="grid grid-cols-[minmax(0,3fr)_minmax(0,1fr)] items-start gap-3 rounded-panel border border-seam bg-chrome p-3">
+        <Frame runID={runID} choice={choice} viewport="desktop" label shown={desktopAt} />
+        <Frame runID={runID} choice={choice} viewport="phone" label shown={phoneAt} />
+      </div>
+      <p className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-ui-sm">
+        <span>
+          <span className="text-text">{choice.letter} · {choice.label} </span>
+          <span className="text-muted">{desktop.caption === phone.caption ? desktop.caption : `Desktop: ${desktop.caption} · Phone: ${phone.caption}`}</span>
+        </span>
+        {sameRevision ? <Revision picture={desktop} /> : (
+          <span className="flex flex-wrap gap-x-3 text-muted">
+            <span className="flex items-center gap-1">Desktop <Revision picture={desktop} /></span>
+            <span className="flex items-center gap-1">Phone <Revision picture={phone} /></span>
+          </span>
+        )}
+      </p>
+    </div>
   )
 }
 
@@ -463,10 +506,7 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
         {hasPictures && (
           choice ? (
             view === 'compare' ? (
-              <div key={choice.id} className="grid grid-cols-[minmax(0,3fr)_minmax(0,1fr)] items-start gap-3 rounded-panel border border-seam bg-chrome p-3">
-                <Frame runID={item.run_id} choice={choice} viewport="desktop" label />
-                <Frame runID={item.run_id} choice={choice} viewport="phone" label />
-              </div>
+              <CompareView key={choice.id} runID={item.run_id} choice={choice} />
             ) : (
               <Frame key={`${choice.id}/${view}`} runID={item.run_id} choice={choice} viewport={view} />
             )

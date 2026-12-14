@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { AppShell } from '@/components/shell/app-shell'
 import { api, ApiError } from '@/lib/api'
-import type { AttentionItem, AttentionQuestion, QuestionPicture } from '@/lib/types'
+import type { AttentionItem, AttentionQuestion, QuestionOption, QuestionPicture } from '@/lib/types'
 import { useSentAnswers } from '@/components/focus/group'
 import { answeredHere, useAnswerRefusals } from '@/routes/needs-you/ask-card'
 import { refreshAttention, useAttention } from '@/routes/needs-you/attention'
@@ -208,7 +208,7 @@ describe('Focus in Needs you', () => {
     expect(send).toHaveBeenCalledTimes(1)
   })
 
-  it('falls back from Compare when the chosen option has one size, and shows each frame\'s own picture facts', async () => {
+  it('falls back from Compare when the chosen option has one size, and captions the two shown pictures once', async () => {
     const second = { ...picture('a', 'desktop'), artifact_id: 'art-a-desktop-2', caption: 'a second desktop', revision: '0c1d2e3f' }
     const mixed: AttentionQuestion = {
       ...chart,
@@ -223,15 +223,30 @@ describe('Focus in Needs you', () => {
     fireEvent.click(view.getByRole('radio', { name: 'A, Daily bars' }))
     fireEvent.click(view.getByRole('radio', { name: 'Compare desktop and phone' }))
     fireEvent.click(view.getByRole('button', { name: 'Next picture' }))
-    expect(view.getByText('a second desktop')).toBeDefined()
-    expect(view.getByText('0c1d2e3')).toBeDefined()
-    expect(view.getByText('a at phone size')).toBeDefined()
-    expect(view.getByText('9988776')).toBeDefined()
+    expect(view.getAllByText('A · Daily bars')).toHaveLength(1)
+    expect(view.getByText('Desktop: a second desktop · Phone: a at phone size')).toBeDefined()
+    expect(view.getByText('0c1d2e3').closest('span')?.parentElement?.textContent).toMatch(/^Desktop/)
+    expect(view.getByText('9988776').closest('span')?.parentElement?.textContent).toMatch(/^Phone/)
 
     fireEvent.click(view.getByRole('radio', { name: 'C, Trend line' }))
     expect(await view.findByRole('img', { name: 'C, Trend line, Desktop, picture 1 of 1' })).toBeDefined()
     expect(view.getByRole('radio', { name: 'Desktop' }).getAttribute('aria-checked')).toBe('true')
     expect(view.getByRole('radio', { name: 'Compare desktop and phone' })).toHaveProperty('disabled', true)
+  })
+
+  it('fits each frame to its picture\'s shape and centres it', async () => {
+    const sized = (id: string): QuestionOption => ({
+      id, label: id, pictures: [{ ...picture(id, 'desktop'), width: 1440, height: 900 }, { ...picture(id, 'phone'), width: 390, height: 844 }],
+    })
+    await showNeedsYou([ask('run_a', { ...chart, options: [sized('a'), sized('b')] })], 'q-chart')
+    const view = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
+    const frame = (await view.findByRole('img', { name: /Desktop, picture 1 of 1/ })).closest<HTMLElement>('.rounded-panel')!
+    expect(frame.style.aspectRatio).toBe('1440 / 900')
+    expect(frame.style.width).toBe('min(100%, 1.6 * min(24rem, 55dvh))')
+    expect(frame.className).toContain('mx-auto')
+    fireEvent.click(view.getByRole('radio', { name: 'Phone' }))
+    const phone = (await view.findByRole('img', { name: /Phone, picture 1 of 1/ })).closest<HTMLElement>('.rounded-panel')!
+    expect(phone.style.width).toMatch(/^min\(100%, 0\.46\d* \* min\(28rem, 38dvh\)\)$/)
   })
 
   it('sends without crypto.randomUUID, as on a phone over plain http', async () => {
