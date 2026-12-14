@@ -1,0 +1,133 @@
+import { create } from 'zustand'
+import { ArrowRight, ChevronRight, CircleAlert, CircleCheck, FileImage, Lock, Pause } from '@/components/icons'
+import { blocks, choices, pictureCount, plural, type DecisionGroup } from '@/components/focus/decisions'
+import { Decision, type Sent } from '@/components/focus/decision'
+import { Picture } from '@/components/focus/picture'
+import { AgentGlyph } from '@/components/ui/agent-glyph'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { IconTile } from '@/components/ui/icon-tile'
+import { RelativeTime } from '@/components/ui/relative-time'
+import { RequestCard } from '@/components/ui/request-card'
+import { clockTime } from '@/lib/format'
+import type { AttentionItem } from '@/lib/types'
+import { useStore } from '@/store'
+
+/** The last answer sent from Focus, by group, shown on the group until the person moves on. */
+export const useSentAnswers = create<Record<string, Sent>>(() => ({}))
+
+useStore.subscribe((state, previous) => {
+  if (state.identityKey !== previous.identityKey) useSentAnswers.setState({}, true)
+})
+
+function facts(item: AttentionItem): string {
+  const q = item.question!
+  const options = plural(q.options?.length ?? 0, 'option')
+  const pictures = pictureCount(q)
+  const fallback = choices(q).find((choice) => choice.id === q.default)
+  const timing = fallback && q.deadline ? `Default at ${clockTime(q.deadline)} · ${fallback.letter}` : 'No deadline'
+  return pictures > 0 ? `${options} · ${plural(pictures, 'picture')}` : `${options} · ${timing}`
+}
+
+function Row({ item, onOpen }: { item: AttentionItem; onOpen: (questionID: string) => void }) {
+  const q = item.question!
+  const thumbs = choices(q).flatMap((choice) => choice.pictures.desktop.slice(0, 1).concat(choice.pictures.desktop.length ? [] : choice.pictures.phone.slice(0, 1))).slice(0, 3)
+  return (
+    <li>
+      <Button
+        variant="ghost"
+        aria-label={`Review ${q.text}`}
+        onClick={() => onOpen(q.id)}
+        className="h-auto min-h-11 w-full items-center justify-start gap-3 rounded-panel px-3 py-3 text-left whitespace-normal text-text coarse:h-auto"
+      >
+        <IconTile aria-hidden>{thumbs.length ? <FileImage className="size-4" /> : <Pause className="size-4" />}</IconTile>
+        <span className="flex min-w-0 flex-1 flex-col gap-1.5">
+          <span className="break-words">{q.text}</span>
+          <span className="text-ui-sm text-muted">{facts(item)}</span>
+          {thumbs.length > 0 && (
+            <span aria-hidden className="hidden gap-1.5 @2xl:flex">
+              {thumbs.map((picture) => (
+                <span key={`${picture.packet_id}/${picture.artifact_id}`} className="h-16 w-32 overflow-hidden rounded-control border border-seam bg-canvas">
+                  <Picture runID={item.run_id} picture={picture} thumbnail />
+                </span>
+              ))}
+            </span>
+          )}
+        </span>
+        <ChevronRight aria-hidden className="size-4 shrink-0 text-muted" />
+      </Button>
+    </li>
+  )
+}
+
+/** A session's decisions: the one that blocks work first, then the rest, each opening into Focus. */
+export function DecisionGroupCard({ group, onOpen }: { group: DecisionGroup; onOpen: (questionID: string) => void }) {
+  const workspace = useStore((s) => s.workspaces[group.item.workspace_id]?.name)
+  const sent = useSentAnswers((s) => s[group.key])
+  const [blocker, ...rest] = group.items
+  const lead = blocks(blocker.question!) ? blocker : undefined
+  const others = lead ? rest : group.items
+  return (
+    <li data-question={group.items[0].question!.id}>
+      <RequestCard
+        aria-label={`Decisions for ${group.item.title}`}
+        avatar={<IconTile aria-hidden><AgentGlyph agent={group.item.harness} className="size-4" /></IconTile>}
+        title={group.name ?? group.item.title}
+        source={[group.name && group.item.title, workspace, plural(group.items.length, 'decision')].filter(Boolean).join(' · ')}
+        meta={group.item.since && <RelativeTime at={group.item.since} compact />}
+        footer={(
+          <div className="flex flex-col gap-3 border-t border-seam p-3">
+            {sent && (
+              <p role="status" className="flex items-center gap-1.5 text-ui-sm text-state-done">
+                <CircleCheck aria-hidden className="size-4" />
+                Answer sent to the session
+              </p>
+            )}
+            <div className="flex flex-col gap-3 @3xl:grid @3xl:grid-cols-2 @3xl:items-center">
+              {lead && (
+                <div className="flex flex-col items-start gap-2 p-2">
+                  <Badge tone="needs-you"><CircleAlert aria-hidden />Blocks work</Badge>
+                  <p className="text-title break-words text-text">{lead.question!.text}</p>
+                  {lead.question!.in_person && <p className="flex items-center gap-1.5 text-ui-sm text-muted"><Lock aria-hidden className="size-4" />Only you can answer</p>}
+                  <Button onClick={() => onOpen(lead.question!.id)}>Review blocker<ArrowRight aria-hidden className="size-4" /></Button>
+                </div>
+              )}
+              {others.length > 0 && (
+                <ul className="flex flex-col divide-y divide-seam rounded-panel border border-seam bg-chrome">
+                  {others.map((item) => <Row key={item.question!.id} item={item} onOpen={onOpen} />)}
+                </ul>
+              )}
+            </div>
+          </div>
+        )}
+      />
+    </li>
+  )
+}
+
+/** One decision of a group opened in Focus; `onDone` returns to the group after an answer is sent. */
+export function OpenDecision({ group, questionID, onBack, onOpen }: {
+  group: DecisionGroup
+  questionID: string
+  onBack: () => void
+  onOpen: (questionID: string) => void
+}) {
+  const index = group.items.findIndex((item) => item.question!.id === questionID)
+  const item = group.items[index]
+  const blockers = group.items.filter((other) => other !== item && blocks(other.question!))
+  return (
+    <Decision
+      key={item.question!.id}
+      item={item}
+      position={index + 1}
+      total={group.items.length}
+      blockers={blockers}
+      onBack={onBack}
+      onReview={onOpen}
+      onSent={(sent) => {
+        useSentAnswers.setState({ [group.key]: sent })
+        onBack()
+      }}
+    />
+  )
+}

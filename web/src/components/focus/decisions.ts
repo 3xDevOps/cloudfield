@@ -1,0 +1,73 @@
+import { ApiError } from '@/lib/api'
+import type { AttentionItem, AttentionQuestion, QuestionOption, QuestionPicture } from '@/lib/types'
+
+export type Viewport = QuestionPicture['viewport']
+
+export interface Choice {
+  id: string
+  letter: string
+  label: string
+  pictures: Record<Viewport, QuestionPicture[]>
+}
+
+/** Questions of one session under one group id, or one question with pictures alone. */
+export interface DecisionGroup {
+  key: string
+  item: AttentionItem
+  name?: string
+  /** Blockers first, then the server's order. */
+  items: AttentionItem[]
+}
+
+const hasPictures = (q: AttentionQuestion) => (q.options ?? []).some((option) => (option.pictures?.length ?? 0) > 0)
+
+/** Focus shows a question with pictures or in a group; any other question keeps its plain card. */
+export const isDecision = (q: AttentionQuestion | undefined): q is AttentionQuestion => q !== undefined && (q.group !== undefined || hasPictures(q))
+
+export const blocks = (q: AttentionQuestion) => q.urgency === 'blocking' || (q.source === 'needs-input' && !q.ended)
+
+/** Options keep the asker's order; the letter is the position, so it never moves. */
+export function choices(q: Pick<AttentionQuestion, 'options'>): Choice[] {
+  return (q.options ?? []).map((option: QuestionOption, index) => ({
+    id: option.id,
+    letter: String.fromCharCode(65 + index),
+    label: option.label,
+    pictures: {
+      desktop: (option.pictures ?? []).filter((picture) => picture.viewport === 'desktop'),
+      phone: (option.pictures ?? []).filter((picture) => picture.viewport === 'phone'),
+    },
+  }))
+}
+
+export const choiceOf = (q: Pick<AttentionQuestion, 'options'>, id: string | undefined) => choices(q).find((choice) => choice.id === id)
+
+export const pictureCount = (q: AttentionQuestion) => (q.options ?? []).reduce((sum, option) => sum + (option.pictures?.length ?? 0), 0)
+
+export function decisionGroups(items: AttentionItem[]): DecisionGroup[] {
+  const groups = new Map<string, DecisionGroup>()
+  for (const item of items) {
+    const q = item.question
+    if (item.kind !== 'ask' || !isDecision(q)) continue
+    const key = `${item.run_id}:${q.group ? `group:${q.group.id}` : q.id}`
+    const group = groups.get(key) ?? { key, item, name: q.group?.name, items: [] }
+    group.items.push(item)
+    groups.set(key, group)
+  }
+  for (const group of groups.values()) group.items.sort((a, b) => Number(blocks(b.question!)) - Number(blocks(a.question!)))
+  return [...groups.values()]
+}
+
+/** The group a question belongs to, also for a plain question the group holds. */
+export const decisionGroupOf = (groups: DecisionGroup[], questionID: string | undefined) =>
+  questionID === undefined ? undefined : groups.find((group) => group.items.some((item) => item.question!.id === questionID))
+
+/** What a refused answer means for the person: the question moved to a new version, someone else answered it, or another failure. */
+export function refusalOf(err: unknown): 'changed' | 'answered' | 'failed' {
+  if (!(err instanceof ApiError) || err.code !== codeConflict) return 'failed'
+  return err.data?.reason === reasonVersionChanged ? 'changed' : 'answered'
+}
+
+const codeConflict = -32003
+const reasonVersionChanged = 'version_changed'
+
+export const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`

@@ -34,6 +34,8 @@ import { noLongerAnswers, ResumeButton, targetRoute, useRowResume } from '@/rout
 import { runRoute } from '@/routes/run/views'
 import { ProposalsReadError } from '@/routes/members/sign-ins'
 import { asking, finished, freshAttention, refreshAttention, useAccountNeeds, useAttention, useAttentionFeed, useAttentionSupported, useEdgeNeed, useLastLooked, useMarkLooked, wentAhead } from '@/routes/needs-you/attention'
+import { decisionGroupOf, decisionGroups } from '@/components/focus/decisions'
+import { DecisionGroupCard, OpenDecision } from '@/components/focus/group'
 import { AnswerRefusals, AskCard } from '@/routes/needs-you/ask-card'
 import { History } from '@/routes/needs-you/history'
 import { MergeProposalCard } from '@/routes/board/merge-card'
@@ -598,7 +600,13 @@ function NeedsYou() {
   const tab = useStore((s) => (s.route.name === 'needs-you' && s.route.params.tab === 'history' && !s.route.params.question ? 'history' : 'waiting'))
   const identity = useStore((s) => s.identityKey)
   const navigate = useStore((s) => s.navigate)
-  const list = (
+  const decisions = decisionGroups(asks)
+  const opened = decisionGroupOf(decisions, focus)
+  const list = opened ? (
+    <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-[calc(1.5rem+var(--keyboard-inset,0px))] @3xl:px-5">
+      <OpenDecision group={opened} questionID={focus!} onBack={() => navigate('needs-you', {})} onOpen={(question) => navigate('needs-you', { question })} />
+    </div>
+  ) : (
     <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-[calc(1.5rem+var(--keyboard-inset,0px))]">
       <div className="mb-3 empty:hidden"><SysboxNudge /></div>
       {stale && items === null && <SavedNeeds />}
@@ -649,7 +657,11 @@ function NeedsYou() {
       <AnswerRefusals listed={[...asks, ...went].flatMap((item) => (item.question ? [item.question.id] : []))} />
       {asks.length > 0 && (
         <ul aria-label="Needs you" className="flex flex-col gap-3">
-          {asks.map((item) => (item.question ? <AskCard key={item.question.id} item={item} focused={item.question.id === focus} /> : <AttentionCard key={item.run_id} item={item} />))}
+          {asks.map((item) => {
+            const group = decisionGroupOf(decisions, item.question?.id)
+            if (group) return group.item === item ? <DecisionGroupCard key={group.key} group={group} onOpen={(question) => navigate('needs-you', { question })} /> : null
+            return item.question ? <AskCard key={item.question.id} item={item} focused={item.question.id === focus} /> : <AttentionCard key={item.run_id} item={item} />
+          })}
         </ul>
       )}
       {went.length > 0 && (

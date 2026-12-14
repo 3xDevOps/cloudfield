@@ -811,8 +811,9 @@ export const api = {
       ...(always ? { always, client: 'dashboard' } : {}),
     }),
   attentionList: (params: { defaulted_since?: string } = {}) => call<{ items: AttentionItem[]; defaulted?: AttentionItem[]; read_at?: string }>('attention.list', params),
-  questionAnswer: (questionID: string, answer: { option_id: string } | { text: string }) =>
-    call<QuestionAnswerResult>('question.answer', { question_id: questionID, ...answer }),
+  /** `seen` binds the answer to the version on screen; a retry with the same key returns the first answer's result. */
+  questionAnswer: (questionID: string, answer: { option_id: string } | { text: string }, seen?: { version: number; idempotency_key: string }) =>
+    call<QuestionAnswerResult>('question.answer', { question_id: questionID, ...answer, ...seen }),
   questionDismiss: (questionID: string) => call<QuestionAnswerResult>('question.dismiss', { question_id: questionID }),
   /** `before` is the `next` of the page before. */
   questionHistory: (params: { before?: string } = {}) => call<{ items: QuestionHistoryItem[]; next?: string }>('question.history', params),
