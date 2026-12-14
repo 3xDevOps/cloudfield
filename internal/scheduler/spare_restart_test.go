@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -255,14 +256,54 @@ func TestARestartKeepsThePoolForAnyLeadsSubsession(t *testing.T) {
 	}
 }
 
+func TestARestartDropsASpareAfterAGuestKernelChange(t *testing.T) {
+	logs := captureLog(t)
+	kernel := spareTestKernel(t)
+	e, rt := newSpareEnv(t, func(cfg *Config) { cfg.VMKernel = kernel })
+	first := e.launchClaude(t, "say pong", domain.LaunchOptions{})
+	e.opened(t, first.ID)
+	spare := e.waitSpare(t)
+	cid, live := e.cid(t, spare), e.cid(t, first.ID)
+	e.sched = e.restartACP(t)
+	if kept := e.spare(); kept != spare || !rt.Halted(t.Context(), cid) {
+		t.Fatalf("with the same kernel the server kept %q, want %s still halted", kept, spare)
+	}
+	e.sched = e.restartAfter(t, func() {
+		if err := os.WriteFile(kernel+".new", []byte("new kernel"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(kernel+".new", kernel); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if kept := e.spare(); kept != "" {
+		t.Fatalf("the new kernel left spare %s available for a launch", kept)
+	}
+	e.waitNoSpares(t)
+	if _, err := rt.get(cid); !errors.Is(err, runtime.ErrNotFound) {
+		t.Fatalf("the spare's VM: %v, want it gone", err)
+	}
+	if n := rt.halts.unhalts.Load(); n != 0 {
+		t.Fatalf("recovery resumed the spare %d times, want it removed while halted", n)
+	}
+	if got := e.cid(t, first.ID); got != live {
+		t.Fatalf("the member's session has VM %s, want its original VM %s", got, live)
+	}
+	lines := logs.of("scheduler: recovery: removed a spare session the last server left", spare)
+	if len(lines) != 1 || !strings.Contains(lines[0], "guest kernel changed") {
+		t.Fatalf("the server logged %q, want one removal for the guest kernel change", lines)
+	}
+}
+
 // A spare on an account shared with its member is kept while the share
 // stands. What removes a spare from a running server removes one the last
 // server left: nobody claims it, and its VM and row are gone.
 func TestARestartRemovesASpareItMayNotKeep(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		down func(t *testing.T, e *testEnv, grace *domain.Member, spare domain.RunID)
-		kept bool
+		down          func(t *testing.T, e *testEnv, grace *domain.Member, spare domain.RunID)
+		kept          bool
+		removedHalted bool
 	}{
 		"nothing changed while no server ran": {kept: true, down: func(*testing.T, *testEnv, *domain.Member, domain.RunID) {}},
 		"the share of its account was revoked while no server ran": {down: func(t *testing.T, e *testEnv, grace *domain.Member, _ domain.RunID) {
@@ -279,6 +320,9 @@ func TestARestartRemovesASpareItMayNotKeep(t *testing.T) {
 			if err = e.sched.writeSidecar(sc); err != nil {
 				t.Fatal(err)
 			}
+		}},
+		"the old server recorded no guest kernel": {removedHalted: true, down: func(t *testing.T, e *testEnv, _ *domain.Member, _ domain.RunID) {
+			e.cfg.VMKernel = spareTestKernel(t)
 		}},
 		"its guest speaks another protocol than the next server": {down: func(t *testing.T, e *testEnv, _ *domain.Member, spare domain.RunID) {
 			sc, err := e.sched.readSidecar(spare)
@@ -309,6 +353,9 @@ func TestARestartRemovesASpareItMayNotKeep(t *testing.T) {
 			e.waitNoSpares(t)
 			if _, err := rt.get(cid); !errors.Is(err, runtime.ErrNotFound) {
 				t.Fatalf("the spare's VM: %v, want it gone", err)
+			}
+			if tc.removedHalted && rt.halts.unhalts.Load() != 0 {
+				t.Fatal("recovery resumed the spare to remove it")
 			}
 			e.nothingPublished(t, spare)
 		})

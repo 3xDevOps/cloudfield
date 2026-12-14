@@ -75,9 +75,10 @@ type EgressProxy interface {
 }
 
 type Config struct {
-	Store   store.Store
-	Runtime runtime.Runtime
-	Bus     events.Bus
+	Store    store.Store
+	Runtime  runtime.Runtime
+	VMKernel string // Path to the kernel session VMs boot, empty in Docker.
+	Bus      events.Bus
 	// WaitConditions reads the conditions agents' waiting reports name; nil
 	// leaves every reported wait unverified.
 	WaitConditions WaitConditions

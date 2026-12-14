@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"slices"
 	"time"
 
@@ -17,7 +18,7 @@ import (
 
 // spareRecord is what a spare's sidecar carries for the next server and its
 // row does not: the digest of the sandbox it started in, whether it serves
-// subsessions, and the guest protocol of the server that made it. Parent is
+// subsessions, and its VM's guest protocol and kernel file identity. Parent is
 // read only: a server that kept one spare for each lead recorded the lead,
 // and such a spare is in no pool.
 type spareRecord struct {
@@ -25,6 +26,34 @@ type spareRecord struct {
 	Subsession bool         `json:"subsession,omitempty"`
 	Parent     domain.RunID `json:"parent,omitempty"`
 	Guest      int          `json:"guest"`
+	Kernel     string       `json:"kernel,omitempty"`
+}
+
+// The server can install the kernel after it constructs the scheduler.
+// Check the file at boot and recovery, including custom kernels and
+// development builds that have no release marker.
+func (s *Scheduler) spareKernel() (string, error) {
+	if s.cfg.VMKernel == "" {
+		return "", nil
+	}
+	info, err := os.Stat(s.cfg.VMKernel)
+	if err != nil {
+		return "", fmt.Errorf("identify the guest kernel: %w", err)
+	}
+	return fmt.Sprint(identityOf(info)), nil
+}
+
+func (s *Scheduler) checkSpareKernel(sp *spare) error {
+	kernel, err := s.spareKernel()
+	switch {
+	case err != nil:
+		return err
+	case sp.kernel == "" && kernel != "":
+		return errors.New("the server that made it did not record its guest kernel")
+	case sp.kernel != kernel:
+		return errors.New("the guest kernel changed since its VM booted")
+	}
+	return nil
 }
 
 // record is nil until the spare's sandbox is digested.
@@ -32,7 +61,7 @@ func (sp *spare) record() *spareRecord {
 	if sp == nil || sp.spec == "" {
 		return nil
 	}
-	return &spareRecord{Spec: sp.spec, Subsession: sp.target.subsession, Guest: sp.guest}
+	return &spareRecord{Spec: sp.spec, Subsession: sp.target.subsession, Guest: sp.guest, Kernel: sp.kernel}
 }
 
 // spareLeft is the spare the last server made as run r, from its row and
@@ -49,7 +78,8 @@ func spareLeft(r *domain.Run, rec *spareRecord) *spare {
 			workspace: r.WorkspaceID, harness: r.Harness, account: r.AccountMember(),
 			permission: cmp.Or(r.Permission, domain.PermissionDefault), limits: r.Limits, subsession: rec.Subsession,
 		},
-		cancel: func() {}, done: done, run: r.ID, since: r.CreatedAt, spec: rec.Spec, guest: rec.Guest,
+		cancel: func() {}, done: done, run: r.ID, since: r.CreatedAt,
+		spec: rec.Spec, guest: rec.Guest, kernel: rec.Kernel,
 	}
 }
 
@@ -255,6 +285,11 @@ func (s *Scheduler) spareAllowed(ctx context.Context, run *domain.Run, sp *spare
 // or says why they keep none more. A kind keeps those the last server left
 // up to the depth of a kind with no burst, as this server knows of none.
 func (s *Scheduler) holdSpare(sp *spare, made time.Time) error {
+	// Check after adopting the halted VM, so removing it never wakes it,
+	// but before putting it where a launch could claim it.
+	if err := s.checkSpareKernel(sp); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.members == nil {

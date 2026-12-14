@@ -323,6 +323,10 @@ func (s *Scheduler) spareFor(ctx context.Context, sp *spare, launch *domain.Run,
 	if spec != sp.spec {
 		return nil, nil, nil, "the session's environment changed"
 	}
+	// An operator can retry vm install while the server runs.
+	if err = s.checkSpareKernel(sp); err != nil {
+		return nil, nil, nil, err.Error()
+	}
 	return run, entry, plan, ""
 }
 

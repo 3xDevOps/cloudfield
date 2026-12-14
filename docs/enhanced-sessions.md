@@ -227,8 +227,9 @@ by its member, among the largest storage owners.
 - **Claim.** Your launch becomes the spare of its kind when the spare is
   the session that launch would start now but for its commit: the same
   member, account, workspace, agent, permission tier, limits, profile
-  snapshot and sandbox (image, user, mounts, environment, secrets, installed agent
-  programs and agent command). The launch makes the spare's branch, named
+  snapshot, guest kernel and sandbox (image, user, mounts, environment,
+  secrets, installed agent programs and agent command). The launch makes
+  the spare's branch, named
   after the task, and returns the spare's session. As after a launch with
   no spare, the rest follows the launch: the waiting agent opens its
   conversation (ACP `session/new`), in the checkout as it is then and with
@@ -305,9 +306,13 @@ by its member, among the largest storage owners.
   still starting, being claimed or reserved for a subsession when the server
   stopped, one past the limits above or past 2 of its kind, one a server
   from before the pools made for the subsessions of one lead, and one whose
-  VM a server with another
-  guest protocol started. Kept spares count toward the
-  pool's 2, so none is made beside them; a kind that had 3 keeps the 2
+  VM uses another guest protocol. If the server installs a new guest kernel
+  or you change your own `vm-kernel`, the server removes spares booted with
+  the old kernel without waking them and logs why. It also removes spares
+  whose server did not record their kernel. Running and sleeping sessions
+  keep their VMs.
+  Kept spares count toward the pool's 2, so none is made beside them;
+  a kind that had 3 keeps the 2
   made last, since the next server does not know of the burst.
   A kept spare is at the commit the base branch had when it was made, and
   the claim switches its checkout to your launch's commit as it does for
