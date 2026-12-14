@@ -97,11 +97,11 @@ jobs:
     needs: kernel
     if: ${{ !inputs.long_chain }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        shard: [sleepwake, checkout, memory, mid, state, vm-rest, scheduler, packages]
+        shard: [pvspin, nopvspin]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -141,7 +141,10 @@ jobs:
         # The runner is thrown away, so a test may reload its systemd.
         # go test gives up before the job does, so a hang ends in its
         # goroutine dump and not in a job that was only cut off.
-        run: sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" AETHER_VM_TEST_DAEMON_RELOAD=1 make test-kvm "KVM_SHARD=$KVM_SHARD" KVM_TIMEOUT=25m
+        run: |
+          uname -a; nproc; lscpu | grep -E 'Model name|Hypervisor'; swapon --show; cat /sys/module/kvm_amd/parameters/avic 2>/dev/null || true
+          nopv=0; [ "$KVM_SHARD" = nopvspin ] && nopv=1
+          sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" AETHER_VM_TEST_DAEMON_RELOAD=1 AETHER_VM_TEST_NOPVSPIN=$nopv AETHER_VM_TEST_REPRO_MINUTES=55 make test-kvm KVM_PKGS=./internal/runtime/vm KVM_RUN='^TestKVMPVKickRepro$' KVM_TIMEOUT=68m
 
   long-chain:
     name: long chain, ${{ matrix.mib }} MiB

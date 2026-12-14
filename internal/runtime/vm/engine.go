@@ -89,8 +89,9 @@ const (
 	// at the default order it stalls with most of it still held. Cloud
 	// Hypervisor never exits on a guest panic, so panic=-1 makes a dead
 	// helper reboot the guest, which its event log reports.
-	cmdlineBase = "root=/dev/vda ro rootfstype=ext4 init=/init console=ttyS0 quiet panic=-1 page_reporting.page_reporting_order=0"
 )
+
+var cmdlineBase = "root=/dev/vda ro rootfstype=ext4 init=/init console=ttyS0 quiet panic=-1 page_reporting.page_reporting_order=0"
 
 // BootTimeout is how long a booting or restored guest's helper has to
 // answer.
