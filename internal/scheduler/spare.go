@@ -65,8 +65,8 @@ type spareTarget struct {
 
 // spare is a session made ahead of a launch: a hidden Enhanced run with no
 // task that a launch of its member claims. run, ready, paused, detached,
-// since, reserved and spec are guarded by Scheduler.mu; spec is written once
-// before the run's sandbox starts.
+// since, reserved, spec and kernel are guarded by Scheduler.mu; spec and
+// kernel are written once before the run's sandbox starts.
 type spare struct {
 	member domain.MemberID
 	target spareTarget
@@ -86,8 +86,9 @@ type spare struct {
 	reserved bool
 	// spec digests the sandbox the spare started in, and guest is the
 	// guest protocol of the server that started it.
-	spec  string
-	guest int
+	spec   string
+	guest  int
+	kernel string
 }
 
 // spareSlot is what the spares follow of one kind of launch of a member,

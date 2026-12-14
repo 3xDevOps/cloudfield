@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"slices"
 	"time"
 
@@ -17,7 +18,7 @@ import (
 
 // spareRecord is what a spare's sidecar carries for the next server and its
 // row does not: the digest of the sandbox it started in, whether it serves
-// subsessions, and the guest protocol of the server that made it. Parent is
+// subsessions, and its VM's guest protocol and kernel file identity. Parent is
 // read only: a server that kept one spare for each lead recorded the lead,
 // and such a spare is in no pool.
 type spareRecord struct {
@@ -25,6 +26,21 @@ type spareRecord struct {
 	Subsession bool         `json:"subsession,omitempty"`
 	Parent     domain.RunID `json:"parent,omitempty"`
 	Guest      int          `json:"guest"`
+	Kernel     string       `json:"kernel,omitempty"`
+}
+
+// The server can install the kernel after it constructs the scheduler.
+// Check the file at boot and recovery, including custom kernels and
+// development builds that have no release marker.
+func (s *Scheduler) spareKernel() (string, error) {
+	if s.cfg.VMKernel == "" {
+		return "", nil
+	}
+	info, err := os.Stat(s.cfg.VMKernel)
+	if err != nil {
+		return "", fmt.Errorf("identify the guest kernel: %w", err)
+	}
+	return fmt.Sprint(identityOf(info)), nil
 }
 
 // record is nil until the spare's sandbox is digested.
@@ -32,7 +48,7 @@ func (sp *spare) record() *spareRecord {
 	if sp == nil || sp.spec == "" {
 		return nil
 	}
-	return &spareRecord{Spec: sp.spec, Subsession: sp.target.subsession, Guest: sp.guest}
+	return &spareRecord{Spec: sp.spec, Subsession: sp.target.subsession, Guest: sp.guest, Kernel: sp.kernel}
 }
 
 // spareLeft is the spare the last server made as run r, from its row and
@@ -49,14 +65,15 @@ func spareLeft(r *domain.Run, rec *spareRecord) *spare {
 			workspace: r.WorkspaceID, harness: r.Harness, account: r.AccountMember(),
 			permission: cmp.Or(r.Permission, domain.PermissionDefault), limits: r.Limits, subsession: rec.Subsession,
 		},
-		cancel: func() {}, done: done, run: r.ID, since: r.CreatedAt, spec: rec.Spec, guest: rec.Guest,
+		cancel: func() {}, done: done, run: r.ID, since: r.CreatedAt,
+		spec: rec.Spec, guest: rec.Guest, kernel: rec.Kernel,
 	}
 }
 
 // leaveSpareHalted reports whether r is a spare the last server left
 // waiting: halted, which a spare is once its agent is initialized and until
 // a claim runs it, with that agent under a keeper, reserved for no
-// subsession, by a server whose guest protocol this one speaks. It is then
+// subsession, with the current guest kernel and protocol. It is then
 // supervised as it stands, with nothing asked of its guest: recoverSpares
 // keeps or removes it, and takeUpSpare attaches to its agent for a claim.
 // Of any other spare it logs why recoverSpares removes it.
@@ -66,6 +83,7 @@ func (s *Scheduler) leaveSpareHalted(ctx context.Context, r *domain.Run, sc side
 	}
 	vms, halts := s.cfg.Runtime.(runtime.HaltRuntime)
 	_, hides := s.cfg.Bus.(runHider)
+	kernel, err := s.spareKernel()
 	var reason string
 	switch {
 	case !halts || !hides:
@@ -74,6 +92,12 @@ func (s *Scheduler) leaveSpareHalted(ctx context.Context, r *domain.Run, sc side
 		reason = "the server that made it kept no record of it for the next"
 	case sc.Spare.Guest != guest.Protocol:
 		reason = fmt.Sprintf("its VM was started for guest protocol %d, and this server speaks %d", sc.Spare.Guest, guest.Protocol)
+	case err != nil:
+		reason = err.Error()
+	case sc.Spare.Kernel == "" && kernel != "":
+		reason = "the server that made it did not record its guest kernel"
+	case sc.Spare.Kernel != kernel:
+		reason = "the guest kernel changed since its VM booted"
 	case sc.Spare.Parent != "":
 		reason = "it was made for the subsessions of one session, which no pool serves"
 	case r.ParentRunID != "":

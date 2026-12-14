@@ -362,6 +362,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	}
 	s.rt = cfg.Runtime
 	var vmCheckouts *gitengine.VM
+	var vmKernel string
 	var ompBrokers *ompbroker.Manager
 	var captureBootLimit time.Duration
 	if s.rt == nil {
@@ -380,7 +381,8 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			for i, m := range members {
 				ids[i] = string(m.ID)
 			}
-			vms, images, vmErr := newVMRuntime(ctx, cfg.DataDir, cmp.Or(cfg.VMKernel, DefaultVMKernel), cfg.BrowserImage, cfg.MinFreeDiskBytes, ledger, ids, s.docker, gitCheckouts{s}, aliases)
+			vmKernel = cmp.Or(cfg.VMKernel, DefaultVMKernel)
+			vms, images, vmErr := newVMRuntime(ctx, cfg.DataDir, vmKernel, cfg.BrowserImage, cfg.MinFreeDiskBytes, ledger, ids, s.docker, gitCheckouts{s}, aliases)
 			if vmErr != nil {
 				return nil, vmErr
 			}
@@ -530,6 +532,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if s.sched, err = scheduler.New(scheduler.Config{
 		Store:          s.db.WithSpares(),
 		Runtime:        s.rt,
+		VMKernel:       vmKernel,
 		Bus:            s.bus,
 		WaitConditions: waitConditions,
 		Egress:         egressProxy,

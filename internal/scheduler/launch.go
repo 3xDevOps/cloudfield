@@ -595,8 +595,12 @@ func (s *Scheduler) provisionSteps(ctx context.Context, entry *supervised, run *
 			if specErr != nil {
 				return nil, specErr
 			}
+			kernel, kernelErr := s.spareKernel()
+			if kernelErr != nil {
+				return nil, kernelErr
+			}
 			s.mu.Lock()
-			entry.spare.spec = spec
+			entry.spare.spec, entry.spare.kernel = spec, kernel
 			s.mu.Unlock()
 		} else {
 			s.updateHarness(run, p, profile)

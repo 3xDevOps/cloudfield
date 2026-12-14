@@ -3,6 +3,8 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -255,6 +257,45 @@ func TestARestartKeepsThePoolForAnyLeadsSubsession(t *testing.T) {
 	}
 }
 
+func TestARestartDropsASpareAfterAGuestKernelChange(t *testing.T) {
+	logs := captureLog(t)
+	kernel := filepath.Join(t.TempDir(), "vmlinux")
+	if err := os.WriteFile(kernel, []byte("old kernel"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e, rt := newSpareEnv(t, func(cfg *Config) { cfg.VMKernel = kernel })
+	first := e.launchClaude(t, "say pong", domain.LaunchOptions{})
+	e.opened(t, first.ID)
+	spare := e.waitSpare(t)
+	cid, live := e.cid(t, spare), e.cid(t, first.ID)
+	e.sched = e.restartACP(t)
+	if kept := e.spare(); kept != spare || !rt.Halted(t.Context(), cid) {
+		t.Fatalf("with the same kernel the server kept %q, want %s still halted", kept, spare)
+	}
+	e.sched = e.restartAfter(t, func() {
+		if err := os.WriteFile(kernel+".new", []byte("new kernel"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(kernel+".new", kernel); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if kept := e.spare(); kept != "" {
+		t.Fatalf("the new kernel left spare %s available for a launch", kept)
+	}
+	e.waitNoSpares(t)
+	if _, err := rt.get(cid); !errors.Is(err, runtime.ErrNotFound) {
+		t.Fatalf("the spare's VM: %v, want it gone", err)
+	}
+	if got := e.cid(t, first.ID); got != live {
+		t.Fatalf("the member's session has VM %s, want its original VM %s", got, live)
+	}
+	lines := logs.of("scheduler: recovery: removed a spare session the last server left", spare)
+	if len(lines) != 1 || !strings.Contains(lines[0], "guest kernel changed") {
+		t.Fatalf("the server logged %q, want one removal for the guest kernel change", lines)
+	}
+}
+
 // A spare on an account shared with its member is kept while the share
 // stands. What removes a spare from a running server removes one the last
 // server left: nobody claims it, and its VM and row are gone.
@@ -277,6 +318,12 @@ func TestARestartRemovesASpareItMayNotKeep(t *testing.T) {
 			}
 			sc.Spare.Parent = "run-lead"
 			if err = e.sched.writeSidecar(sc); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"the old server recorded no guest kernel": {down: func(t *testing.T, e *testEnv, _ *domain.Member, _ domain.RunID) {
+			e.cfg.VMKernel = filepath.Join(t.TempDir(), "vmlinux")
+			if err := os.WriteFile(e.cfg.VMKernel, []byte("kernel"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 		}},
