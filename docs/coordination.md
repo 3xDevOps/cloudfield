@@ -125,7 +125,7 @@ line. The base coordination method set is:
 | `coord.ask` | `to_run_id`, `body`, `idempotency_key`; or `to: "owner"`, `body`, `options`, `default`, optional `pick`, `reason`, `deadline_minutes`, `urgency`, `in_person`, `group` and `replaces`, `idempotency_key` | `question_id`; `version` for the owner; `recipient_status` for a peer |
 | `coord.reply` | `question_id`, `body`, `idempotency_key` | `message_id` |
 | `coord.withdraw` | `question_id` | `question_id`, `state` |
-| `coord.question` | `question_id`, `version` | that version's `text` and `options`, `current_version`, `state`, and the answer given to that version: `kind`, `option_id`, `words`, `answered_at`, and for an option with pictures `checkout`, `checkout_dirty`, `pictures_out_of_date` |
+| `coord.question` | `question_id`, `version` | that version's `text` and `options`, `current_version`, `state`, and the answer given to that version: `kind`, `option_id`, `words`, `answered_at`, and for an option with pictures `checkout`, `checkout_observed_at`, `checkout_dirty`, `pictures_out_of_date` |
 | `coord.report` | `outcome`, `summary`, optional `body`, `waiting_for`, `until`, `evidence_refs` and `questions`, `idempotency_key` | outcome, summary and next action; `question_ids` and `hint` when they apply; for success, failure and blocked also the durable `report_id`, evidence references, automatic `evidence_ref`, and `body_bytes` when a body was stored |
 
 The six advertised coordination methods are unchanged; `coord.withdraw`
@@ -1224,8 +1224,9 @@ checkout's index with HEAD; a VM's guest reads its own checkout, and the
 server confirms that it holds the commit the guest names. When both reads
 succeed and name the same commit, the capture's `git_head` is that commit
 and `dirty` is true if either read found a change. Otherwise both stay
-unset: a read that fails or takes over 2 seconds (it stops then, leaving
-no work running on the session's store), a VM guest older than the server,
+unset: a read that fails or takes over 2 seconds (the server then cancels
+it), one that would wait for a lock other Git work on the session holds, a
+VM guest older than the server,
 a commit the server does not hold, or one of another length than the
 session's base commit, a session with more than one
 repository, a checkout with a repository at a gitlink path (a populated
@@ -1652,8 +1653,8 @@ version answered and says `in words` for an answer in words:
 <text>`, `Your question q-… ("…"), version <n>, was answered: <member> chose
 option <id>: "<label>"`, and `… version <n>, by its deadline, so your default
 stands: …`. An option answer marked out of date adds `The pictures were out
-of date: taken at <revision>, your checkout was at <commit>.`, with `with
-uncommitted changes` after the commit when the checkout had them and the
+of date: taken at <revision>, your checkout was at <commit> when last seen,
+<n> s before the answer.`, with `with uncommitted changes` after the commit when the checkout had them and the
 revisions joined by `and` when there are several; the mail to the parent of
 an ended subsession says `subsession <run_id>'s checkout` instead of `your
 checkout`. An option's mail, and the default's, end with one line per
@@ -1731,9 +1732,10 @@ as `coord.inbox` is.
 An answer in words
 keeps the person's text as written and maps to no option; the record lists
 the options and pictures of the version it answered. For an option answer
-with pictures the record also carries `checkout`, the commit the server
-read at answer time (empty when it could not), `checkout_dirty` and
-`pictures_out_of_date`; the pictures' own `revision` is the commit each was
+with pictures the record also carries `checkout`, the session's checkout
+as the server last saw it, at most 60 seconds before the answer (empty
+when it saw none), `checkout_observed_at`, when it saw it,
+`checkout_dirty` and `pictures_out_of_date`; the pictures' own `revision` is the commit each was
 taken at.
 
 Every outcome of `coord.report` may carry up to 3 `questions` for the owner,
@@ -1777,24 +1779,23 @@ expired is refused with `CodeConflict`: `every picture of option <id> has
 expired; ask the session for new pictures, or answer in words`, with `data`
 `{"reason": "pictures_expired", "version": <n>, "state"}`. An option with at
 least one picture left can be picked, whatever the session's checkout did
-since. When the option has a `verified` picture whose packet has not
-expired, a person's own answer has the server read the checkout first,
-waiting at most 2 seconds, before the answer is admitted: the read holds
-neither the server's authorization lock nor the session's control
-admission, only the call's workspace read lock, so a change that needs the
-workspace alone waits for it. Any member who may steer the session can
-cause a read by answering, whether the answer is then refused or not; a
-session never has more than two reads running, and a read past those is
-not made. The admission then judges the answer again and records the
-commit read, which is the checkout just before the answer was recorded,
-or nothing when the read failed or the option no longer has such a
-picture. An answer through the Assistant or a connector reads nothing and
-records no checkout. The answer is marked out of date when a `verified`
-picture of that option whose packet has not expired was taken at another
-commit, or the checkout has uncommitted changes while the option has such a
-picture. A checkout that could not be read is never marked, nor is an
-option whose pictures are none of them `verified`, whatever the checkout
-holds. Only an answer the
+since. An answer reads no checkout and waits for no Git work. When the
+option has a `verified` picture whose packet has not expired, the answer,
+a person's or one through the Assistant or a connector, records the
+session's checkout as the server last saw it, with when it saw it, if that
+was at most 60 seconds before the answer, and records none otherwise. The
+server sees a checkout each time a read of it ends without an error: the
+reads around each screenshot, and the reads a Needs you list makes for
+the questions its caller may answer (`current_revision` below). A read
+that fails, is refused or is still running leaves the last one seen as it
+was. What the server saw is kept in memory, so a restart forgets it. The
+recorded checkout says what the server last saw, not what the person saw,
+nor that the pictures show that code. The answer is marked out of date
+when a `verified` picture of that option whose packet has not expired was
+taken at another commit, or the checkout had uncommitted changes while the
+option has such a picture. An answer that records no checkout is never
+marked, nor is an option whose pictures are none of them `verified`,
+whatever the checkout holds. Only an answer the
 question would otherwise take is judged: one naming the current `version`,
 not a retry of the recorded answer, while the workspace has questions on, to
 an open question whose answer would reach a live session, or a defaulted one
@@ -1812,8 +1813,8 @@ mail, except for a needs-input question, where it is refused as
 version check, the answer and its mail are one transaction. `question.history`
 items carry `answer_kind` (`option`, `words` or `default`, empty for questions
 closed before it was kept), `answer_version`, `answer_checkout`,
-`answer_checkout_dirty` and `pictures_out_of_date` as `coord.question` has
-them, and in `earlier` the versions a replacement retired. Each picture in `attention.list`, `question.history`
+`answer_checkout_observed_at`, `answer_checkout_dirty` and
+`pictures_out_of_date` as `coord.question` has them, and in `earlier` the versions a replacement retired. Each picture in `attention.list`, `question.history`
 and `coord.question` carries `expired` once its packet is gone or past
 expiry. In `attention.list`, a question with pictures carries
 `current_revision`, the commit its session's checkout is at with no

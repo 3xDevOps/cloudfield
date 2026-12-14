@@ -47,9 +47,9 @@ func TestAnAnswerRecordsWhetherItsPicturesWereOutOfDate(t *testing.T) {
 		line                          string
 	}{
 		{name: "moved", option: "wait", checkout: "c2", outOfDate: true,
-			line: "\nThe pictures were out of date: taken at c1, your checkout was at c2."},
+			line: "\nThe pictures were out of date: taken at c1, your checkout was at c2 when last seen, 2 s before the answer."},
 		{name: "changed", option: "wait", checkout: "c1", checkoutDirty: true, outOfDate: true,
-			line: "\nThe pictures were out of date: taken at c1, your checkout was at c1 with uncommitted changes."},
+			line: "\nThe pictures were out of date: taken at c1, your checkout was at c1 with uncommitted changes when last seen, 2 s before the answer."},
 		{name: "same", option: "wait", checkout: "c1"},
 		{name: "unknown", option: "wait"},
 		{name: "unverified", option: "merge", checkout: "c2"},
@@ -57,6 +57,12 @@ func TestAnAnswerRecordsWhetherItsPicturesWereOutOfDate(t *testing.T) {
 		{name: "older picture expired", option: "wait", checkout: "c1", olderPicture: true},
 	}
 	ids := map[string]string{}
+	seenAt := func(checkout string) time.Time {
+		if checkout == "" {
+			return time.Time{}
+		}
+		return h.svc.now().Add(-2 * time.Second)
+	}
 	for _, c := range cases {
 		p := pictureAsk(c.name, "ar2")
 		if c.olderPicture {
@@ -73,7 +79,7 @@ func TestAnAnswerRecordsWhetherItsPicturesWereOutOfDate(t *testing.T) {
 			h.svc.cfg.EvidencePackets.(packetBook)["old"].ExpiresAt = &past
 		}
 		if _, err := h.svc.AnswerQuestion(ctx, store.QuestionAnswer{ID: asked.QuestionID, OptionID: c.option, Text: c.words, Version: 1,
-			By: h.runs[0].MemberID, ByName: "Ada", Checkout: c.checkout, CheckoutDirty: c.checkoutDirty}); err != nil {
+			By: h.runs[0].MemberID, ByName: "Ada", Checkout: c.checkout, CheckoutDirty: c.checkoutDirty, CheckoutObservedAt: seenAt(c.checkout)}); err != nil {
 			t.Fatalf("%s: answer = %v", c.name, err)
 		}
 	}
@@ -108,7 +114,7 @@ func TestAnAnswerRecordsWhetherItsPicturesWereOutOfDate(t *testing.T) {
 		}
 	}
 	parent := recorder.closes[ids["moved"]].ParentReply
-	if want := "\nThe pictures were out of date: taken at c1, subsession " + string(run) + "'s checkout was at c2."; parent == nil || !strings.Contains(parent.Body, want) {
+	if want := "\nThe pictures were out of date: taken at c1, subsession " + string(run) + "'s checkout was at c2 when last seen, 2 s before the answer."; parent == nil || !strings.Contains(parent.Body, want) {
 		t.Errorf("parent's mail = %+v, want the line %q", parent, want)
 	}
 }

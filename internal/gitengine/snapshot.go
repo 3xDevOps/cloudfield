@@ -924,7 +924,7 @@ func (e *Engine) scratchObjects(ctx context.Context, dir, checkout string, run d
 	ctx, cancel := context.WithTimeout(ctx, snapshotTimeout)
 	defer cancel()
 	locks := e.storeLocksOf(run)
-	if err := locks.alternates.LockContext(ctx); err != nil {
+	if err := lockForRead(ctx, locks.alternates); err != nil {
 		return "", fmt.Errorf("gitengine: wait for the checkout reader of session %s: %w", run, err)
 	}
 	defer locks.alternates.Unlock()

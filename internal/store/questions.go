@@ -67,11 +67,13 @@ type QuestionAnswer struct {
 	// Delegate is the delegate's intended call this answer is, which turns
 	// done in the answer's transaction; nil for an answer a person gave.
 	Delegate *DelegateAction
-	// Checkout is the asking session's HEAD as a fresh read found it when an
-	// option with pictures was chosen, "" when it was not read, and
-	// CheckoutDirty whether the checkout had changes against it.
-	Checkout      string
-	CheckoutDirty bool
+	// Checkout is the asking session's HEAD as the server last saw it when
+	// an option with pictures was chosen, "" when it had not seen it
+	// recently; CheckoutDirty is whether the checkout had changes against
+	// it and CheckoutObservedAt when the server saw it.
+	Checkout           string
+	CheckoutDirty      bool
+	CheckoutObservedAt time.Time
 }
 
 // QuestionOption is one answer a question offers.
@@ -137,14 +139,16 @@ type Question struct {
 	// AnsweredDevice is the device the answer or dismissal came from, ""
 	// when not known.
 	AnsweredDevice domain.DeviceID
-	// AnswerCheckout and AnswerCheckoutDirty are the answer's
-	// QuestionAnswer.Checkout and CheckoutDirty; AnswerOutOfDate is true
-	// when a verified picture of the chosen option showed another checkout.
-	AnswerCheckout      string
-	AnswerCheckoutDirty bool
-	AnswerOutOfDate     bool
-	CreatedAt           time.Time
-	ClosedAt            *time.Time
+	// AnswerCheckout, AnswerCheckoutDirty and AnswerCheckoutObservedAt are
+	// the answer's QuestionAnswer.Checkout, CheckoutDirty and
+	// CheckoutObservedAt; AnswerOutOfDate is true when a verified picture of
+	// the chosen option showed another checkout.
+	AnswerCheckout           string
+	AnswerCheckoutDirty      bool
+	AnswerCheckoutObservedAt *time.Time
+	AnswerOutOfDate          bool
+	CreatedAt                time.Time
+	ClosedAt                 *time.Time
 }
 
 // Label is option id's label, or "" for an answer in words.
@@ -182,7 +186,7 @@ var _ QuestionStore = (*DB)(nil)
 const questionCols = `id, run_id, workspace_id, owner_member_id, source, idempotency_key, text, options, asker_pick, asker_reason,
 	default_option, deadline, urgency, in_person, state, answer, answered_by, answered_through, answered_device, created_at, closed_at,
 	version, group_id, group_name, answer_kind, answer_option, answer_words, answer_version, answer_key, deadline_minutes,
-	answer_checkout, answer_checkout_dirty, answer_out_of_date`
+	answer_checkout, answer_checkout_dirty, answer_out_of_date, answer_checkout_observed_at`
 
 const liveRunStatus = `status NOT IN (` + terminalStatuses + `)`
 
@@ -191,6 +195,7 @@ func scanQuestion(row interface{ Scan(...any) error }) (*Question, error) {
 		q                   Question
 		options             string
 		deadline, closedAt  *int64
+		observedAt          *int64
 		createdAt, inPerson int64
 		dirty, outOfDate    int64
 	)
@@ -198,7 +203,7 @@ func scanQuestion(row interface{ Scan(...any) error }) (*Question, error) {
 		&q.Pick, &q.Reason, &q.Default, &deadline, &q.Urgency, &inPerson, &q.State, &q.Answer, &q.AnsweredBy,
 		&q.AnsweredThrough, &q.AnsweredDevice, &createdAt, &closedAt, &q.Version, &q.GroupID, &q.GroupName,
 		&q.AnswerKind, &q.AnswerOption, &q.AnswerWords, &q.AnswerVersion, &q.AnswerKey, &q.DeadlineMinutes,
-		&q.AnswerCheckout, &dirty, &outOfDate); err != nil {
+		&q.AnswerCheckout, &dirty, &outOfDate, &observedAt); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal([]byte(options), &q.Options); err != nil {
@@ -207,6 +212,7 @@ func scanQuestion(row interface{ Scan(...any) error }) (*Question, error) {
 	q.Deadline, q.ClosedAt = decodeTimePtr(deadline), decodeTimePtr(closedAt)
 	q.CreatedAt, q.InPerson = decodeTime(createdAt), inPerson != 0
 	q.AnswerCheckoutDirty, q.AnswerOutOfDate = dirty != 0, outOfDate != 0
+	q.AnswerCheckoutObservedAt = decodeTimePtr(observedAt)
 	return &q, nil
 }
 
@@ -383,7 +389,9 @@ type QuestionClose struct {
 	Delegate        *DelegateAction
 	Checkout        string
 	CheckoutDirty   bool
-	OutOfDate       bool
+	// CheckoutObservedAt is when the server saw Checkout; zero with none.
+	CheckoutObservedAt time.Time
+	OutOfDate          bool
 }
 
 const questionRunLive = `EXISTS (SELECT 1 FROM visible_runs WHERE id = questions.run_id AND ` + liveRunStatus + `)`
@@ -435,6 +443,12 @@ func (d *DB) CloseQuestion(ctx context.Context, c QuestionClose) (*Question, *Ru
 	if err != nil {
 		return nil, nil, fmt.Errorf("store: close question %s: %w", c.ID, err)
 	}
+	var observedAt *int64
+	if c.Checkout != "" {
+		if observedAt, err = encodeTimePtr(&c.CheckoutObservedAt); err != nil {
+			return nil, nil, fmt.Errorf("store: close question %s: %w", c.ID, err)
+		}
+	}
 	var (
 		q     *Question
 		wrote *RunMessage
@@ -443,10 +457,10 @@ func (d *DB) CloseQuestion(ctx context.Context, c QuestionClose) (*Question, *Ru
 	err = d.inTx(ctx, func(tx *sql.Tx) error {
 		res, txErr := tx.ExecContext(ctx, `UPDATE questions SET state = ?, answer = ?, answered_by = ?, answered_through = ?, answered_device = ?, closed_at = ?,
 			answer_kind = ?, answer_option = ?, answer_words = ?, answer_version = version, answer_key = ?,
-			answer_checkout = ?, answer_checkout_dirty = ?, answer_out_of_date = ?
+			answer_checkout = ?, answer_checkout_dirty = ?, answer_out_of_date = ?, answer_checkout_observed_at = ?
 			WHERE id = ? AND (? = 0 OR version = ?) AND `+questionsOn+` AND state = `+from,
 			c.To, c.Answer, c.AnsweredBy, c.AnsweredThrough, c.AnsweredDevice, at, c.Kind, c.OptionID, c.Words, c.Key,
-			c.Checkout, c.CheckoutDirty, c.OutOfDate, c.ID, c.Version, c.Version)
+			c.Checkout, c.CheckoutDirty, c.OutOfDate, observedAt, c.ID, c.Version, c.Version)
 		if txErr != nil {
 			return txErr
 		}
@@ -582,7 +596,7 @@ func (d *DB) ReopenQuestion(ctx context.Context, id string, by domain.MemberID, 
 		closed_at = CASE WHEN `+newer+` OR `+archived+` THEN ?1 ELSE NULL END,
 		answer = '', answered_by = '', answered_through = '', answered_device = '',
 		answer_kind = '', answer_option = '', answer_words = '', answer_version = 0, answer_key = '',
-		answer_checkout = '', answer_checkout_dirty = 0, answer_out_of_date = 0
+		answer_checkout = '', answer_checkout_dirty = 0, answer_out_of_date = 0, answer_checkout_observed_at = NULL
 		WHERE id = ?2 AND state = 'answered' AND answered_by = ?3 RETURNING state`, ts, id, by).Scan(&state)
 	if errors.Is(err, sql.ErrNoRows) {
 		var q *Question

@@ -185,6 +185,9 @@ func (s *Service) QuestionRecord(ctx context.Context, from domain.RunID, p proto
 		rec.Kind, rec.OptionID, rec.Words = q.AnswerKind, q.AnswerOption, q.AnswerWords
 		rec.AnsweredAt = q.ClosedAt.UTC().Format(time.RFC3339)
 		rec.Checkout, rec.CheckoutDirty, rec.PicturesOutOfDate = q.AnswerCheckout, q.AnswerCheckoutDirty, q.AnswerOutOfDate
+		if q.AnswerCheckoutObservedAt != nil {
+			rec.CheckoutObservedAt = q.AnswerCheckoutObservedAt.UTC().Format(time.RFC3339)
+		}
 	}
 	return rec, nil
 }
@@ -480,7 +483,7 @@ func (s *Service) AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*
 	if kind == protocol.AnswerKindWords {
 		c.Words = a.Text
 	} else if a.Checkout != "" {
-		c.Checkout, c.CheckoutDirty = a.Checkout, a.CheckoutDirty
+		c.Checkout, c.CheckoutDirty, c.CheckoutObservedAt = a.Checkout, a.CheckoutDirty, a.CheckoutObservedAt
 		taken, takenErr := s.takenElsewhere(ctx, q, a.OptionID, a.Checkout, a.CheckoutDirty)
 		if takenErr != nil {
 			return q, takenErr
@@ -491,7 +494,9 @@ func (s *Service) AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*
 			if a.CheckoutDirty {
 				now += " with uncommitted changes"
 			}
-			line := "\nThe pictures were out of date: taken at " + strings.Join(taken, " and ") + ", %s checkout was at " + now + "."
+			before := max(c.At.Sub(a.CheckoutObservedAt), 0) / time.Second
+			line := "\nThe pictures were out of date: taken at " + strings.Join(taken, " and ") + ", %s checkout was at " + now +
+				fmt.Sprintf(" when last seen, %d s before the answer.", before)
 			outOfDate, parentOutOfDate = fmt.Sprintf(line, "your"), fmt.Sprintf(line, "subsession "+string(q.RunID)+"'s")
 		}
 	}

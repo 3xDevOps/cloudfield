@@ -13,7 +13,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	grants "github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -122,25 +121,15 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 	}
 	var answered *store.Question
 	var expired *protocol.Error
-	// The checkout is read before the admission and decides nothing: the
-	// judge before it only chooses whether to read, and the admission judges
-	// the answer again and alone decides whether it takes the reading. Only a
-	// person's own answer reads: the Assistant's grant and a connector's
-	// scopes were decided before this handler ran, so a read would come
-	// after them.
-	var seen gitengine.CheckoutObservation
-	known := false
-	conn, _ := ctx.Value(connIdentityKey{}).(connIdentity)
-	if read, _ := s.judgePictures(ctx, svc, answer); read && !fromAssistant(ctx) && conn.connector == "" {
-		seen, known = s.observe(ctx, q.RunID)
-	}
+	// The answer records the session's checkout as the server last saw it,
+	// and reads none: question.answer never waits on git.
 	act := func() error {
-		var read bool
-		if read, expired = s.judgePictures(ctx, svc, answer); expired != nil {
+		var record bool
+		if record, expired = s.judgePictures(ctx, svc, answer); expired != nil {
 			return expired
 		}
-		if read && known {
-			answer.Checkout, answer.CheckoutDirty = seen.Head, !seen.Clean
+		if seen, ok := s.lastObservation(q.RunID); record && ok {
+			answer.Checkout, answer.CheckoutDirty, answer.CheckoutObservedAt = seen.Head, !seen.Clean, seen.At
 		}
 		answered, err = svc.AnswerQuestion(ctx, answer)
 		return err

@@ -153,6 +153,9 @@ type Engine struct {
 	runStoreLocks map[domain.RunID]*storeLocks
 	// observing counts, under mu, each run's checkout reads still running.
 	observing map[domain.RunID]int
+	// observed holds each run's last finished checkout read, as an
+	// ObservedCheckout; it takes no lock git work takes.
+	observed sync.Map
 	// objectChecks holds, under mu, each run's record of its checkout's
 	// checked packs; checkTurns runs their checks in turn.
 	objectChecks map[domain.RunID]*objectCheck

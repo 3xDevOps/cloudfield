@@ -266,7 +266,7 @@ func (e *Engine) checkoutIndexCopy(ctx context.Context, run domain.RunID, checko
 	}
 	sum = indexSum(read)
 	locks := e.storeLocksOf(run)
-	if err = locks.alternates.LockContext(ctx); err != nil {
+	if err = lockForRead(ctx, locks.alternates); err != nil {
 		return "", "", nil, fmt.Errorf("gitengine: wait for the index copy of session %s: %w", run, err)
 	}
 	defer locks.alternates.Unlock()

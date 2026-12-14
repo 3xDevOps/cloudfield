@@ -71,11 +71,13 @@ type QuestionHistoryItem struct {
 	AnsweredBy      string            `json:"answered_by,omitempty"`
 	AnsweredThrough string            `json:"answered_through,omitempty"`
 	Earlier         []QuestionVersion `json:"earlier,omitempty"`
-	// AnswerCheckout, AnswerCheckoutDirty and PicturesOutOfDate are as in
-	// QuestionAnswerRecord.
-	AnswerCheckout      string `json:"answer_checkout,omitempty"`
-	AnswerCheckoutDirty bool   `json:"answer_checkout_dirty,omitempty"`
-	PicturesOutOfDate   bool   `json:"pictures_out_of_date,omitempty"`
+	// AnswerCheckout, AnswerCheckoutDirty, AnswerCheckoutObservedAt and
+	// PicturesOutOfDate are as Checkout, CheckoutDirty, CheckoutObservedAt
+	// and PicturesOutOfDate in QuestionAnswerRecord.
+	AnswerCheckout           string `json:"answer_checkout,omitempty"`
+	AnswerCheckoutDirty      bool   `json:"answer_checkout_dirty,omitempty"`
+	AnswerCheckoutObservedAt string `json:"answer_checkout_observed_at,omitempty"`
+	PicturesOutOfDate        bool   `json:"pictures_out_of_date,omitempty"`
 }
 
 // QuestionVersion is a version of a question that a later one replaced:
@@ -406,11 +408,14 @@ type QuestionAnswerRecord struct {
 	OptionID   string                `json:"option_id,omitempty"`
 	Words      string                `json:"words,omitempty"`
 	AnsweredAt string                `json:"answered_at,omitempty"`
-	// Checkout is the asking session's HEAD when an option with pictures
-	// was chosen, empty when it could not be read; CheckoutDirty is whether
-	// the checkout had changes against it. PicturesOutOfDate is true when a
-	// verified picture of the chosen option showed another checkout.
-	Checkout          string `json:"checkout,omitempty"`
-	CheckoutDirty     bool   `json:"checkout_dirty,omitempty"`
-	PicturesOutOfDate bool   `json:"pictures_out_of_date,omitempty"`
+	// Checkout is the asking session's HEAD as the server last saw it,
+	// at most a minute before an option with pictures was chosen, empty
+	// when it had not seen it in that time; CheckoutDirty is whether the
+	// checkout had changes against it and CheckoutObservedAt (RFC 3339) when
+	// the server saw it. PicturesOutOfDate is true when a verified picture
+	// of the chosen option showed another checkout.
+	Checkout           string `json:"checkout,omitempty"`
+	CheckoutDirty      bool   `json:"checkout_dirty,omitempty"`
+	CheckoutObservedAt string `json:"checkout_observed_at,omitempty"`
+	PicturesOutOfDate  bool   `json:"pictures_out_of_date,omitempty"`
 }

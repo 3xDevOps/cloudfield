@@ -233,3 +233,89 @@ func TestObserveWaitsNoLongerThanItsCaller(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// LastObservation keeps a run's last read that finished without an error
+// and returns it while every lock git work takes is held. A read refused
+// as busy, or one that fails, leaves it as it was.
+func TestLastObservationKeepsTheLastFinishedRead(t *testing.T) {
+	e, _, _ := boundEngine(t)
+	if _, _, err := e.CreateRunCheckout(t.Context(), "ws1", "run1", "main", "a task", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := e.LastObservation("run1"); ok {
+		t.Fatal("an observation before any read")
+	}
+	seen, err := e.ObserveRun(t.Context(), "run1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, ok := e.LastObservation("run1")
+	if !ok || kept.CheckoutObservation != seen || time.Since(kept.At) > 5*time.Second {
+		t.Fatalf("kept %+v, %v; want %+v read just now", kept, ok, seen)
+	}
+
+	locks := e.storeLocksOf("run1")
+	locks.alternates.Lock()
+	scratchGitMu.Lock()
+	e.mu.Lock()
+	got := make(chan ObservedCheckout, 1)
+	go func() {
+		last, _ := e.LastObservation("run1")
+		got <- last
+	}()
+	select {
+	case last := <-got:
+		if last != kept {
+			t.Errorf("under the locks: %+v, want %+v", last, kept)
+		}
+	case <-time.After(100 * time.Millisecond):
+		t.Error("LastObservation waits on a lock git work takes")
+	}
+	e.observing = map[domain.RunID]int{"run1": maxObservesPerRun}
+	e.mu.Unlock()
+	scratchGitMu.Unlock()
+	locks.alternates.Unlock()
+
+	if _, err := e.ObserveRun(t.Context(), "run1"); !errors.Is(err, ErrObserveBusy) {
+		t.Fatalf("read with the slots full = %v, want ErrObserveBusy", err)
+	}
+	e.mu.Lock()
+	delete(e.observing, "run1")
+	e.mu.Unlock()
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := e.ObserveRun(cancelled, "run1"); err == nil {
+		t.Fatal("a cancelled read succeeded")
+	}
+	time.Sleep(100 * time.Millisecond)
+	if last, _ := e.LastObservation("run1"); last != kept {
+		t.Fatalf("after a busy and a failed read: %+v, want %+v unchanged", last, kept)
+	}
+}
+
+// A read waits for no lock other git work on the session holds: while
+// another holds the session's alternates lock, or the scratch init lock,
+// it fails at once with ErrObserveWaits, and once they are free it reads.
+func TestObserveWaitsForNoLockOthersHold(t *testing.T) {
+	e, _, _ := boundEngine(t)
+	if _, _, err := e.CreateRunCheckout(t.Context(), "ws1", "run1", "main", "a task", ""); err != nil {
+		t.Fatal(err)
+	}
+	alternates := e.storeLocksOf("run1").alternates
+	for name, held := range map[string]struct{ lock, unlock func() }{
+		"alternates": {alternates.Lock, alternates.Unlock},
+		"scratch":    {scratchGitMu.Lock, scratchGitMu.Unlock},
+	} {
+		held.lock()
+		start := time.Now()
+		_, err := e.ObserveRun(t.Context(), "run1")
+		took := time.Since(start)
+		held.unlock()
+		if !errors.Is(err, ErrObserveWaits) || took > 100*time.Millisecond {
+			t.Fatalf("read while another holds the %s lock = %v after %v, want ErrObserveWaits within 100 ms", name, err, took)
+		}
+		if _, err = e.ObserveRun(t.Context(), "run1"); err != nil {
+			t.Fatalf("read once the %s lock is free = %v", name, err)
+		}
+	}
+}

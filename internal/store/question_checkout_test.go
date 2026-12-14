@@ -33,6 +33,9 @@ func TestOnlyAnOptionAnswerWithACheckoutIsMarkedOutOfDate(t *testing.T) {
 			t.Fatal(err)
 		}
 		c.close.ID, c.close.Answer, c.close.Version, c.close.At = q.ID, c.close.OptionID+c.close.Words, 1, time.Now()
+		if c.close.Checkout != "" {
+			c.close.CheckoutObservedAt = c.close.At.Add(-time.Second)
+		}
 		closed, _, err := db.CloseQuestion(ctx, c.close)
 		if !c.marked {
 			if err == nil {
@@ -44,8 +47,13 @@ func TestOnlyAnOptionAnswerWithACheckoutIsMarkedOutOfDate(t *testing.T) {
 			}
 			continue
 		}
-		if err != nil || closed.AnswerCheckout != "c2" || !closed.AnswerCheckoutDirty || !closed.AnswerOutOfDate {
+		if err != nil || closed.AnswerCheckout != "c2" || !closed.AnswerCheckoutDirty || !closed.AnswerOutOfDate || closed.AnswerCheckoutObservedAt == nil {
 			t.Errorf("%s: close = %+v, %v; want marked at c2 with changes", c.name, closed, err)
+		}
+		for _, set := range []string{"answer_checkout_observed_at = NULL", "answer_checkout = ''"} {
+			if _, err = db.db.ExecContext(ctx, "UPDATE questions SET "+set+" WHERE id = ?", q.ID); err == nil {
+				t.Errorf("%s: %s alone was stored, want a checkout and when it was seen kept together", c.name, set)
+			}
 		}
 	}
 }

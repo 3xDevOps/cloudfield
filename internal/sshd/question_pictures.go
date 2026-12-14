@@ -116,9 +116,16 @@ type checkoutObserver interface {
 	ObserveRun(ctx context.Context, run domain.RunID) (gitengine.CheckoutObservation, error)
 }
 
+type observationKeeper interface {
+	LastObservation(run domain.RunID) (gitengine.ObservedCheckout, bool)
+}
+
 const (
-	// answerObserveTimeout bounds the read of a checkout an answer waits on.
-	answerObserveTimeout = 2 * time.Second
+	// observeTimeout bounds one checkout read attention.list starts.
+	observeTimeout = 2 * time.Second
+	// answerObservationAge is the oldest checkout reading an answer
+	// records.
+	answerObservationAge = 60 * time.Second
 	// listObserveBudget bounds what one attention.list waits for reads.
 	listObserveBudget = time.Second
 	// revisionFresh is how long attention.list reuses a read.
@@ -132,10 +139,22 @@ func (s *Server) observe(ctx context.Context, run domain.RunID) (seen gitengine.
 	if !ok {
 		return seen, false
 	}
-	bounded, cancel := context.WithTimeout(ctx, answerObserveTimeout)
+	bounded, cancel := context.WithTimeout(ctx, observeTimeout)
 	defer cancel()
 	seen, err := observer.ObserveRun(bounded, run)
 	return seen, err == nil
+}
+
+// lastObservation is run's last checkout reading, from a list or a
+// screenshot, when it is at most answerObservationAge old.
+func (s *Server) lastObservation(run domain.RunID) (gitengine.ObservedCheckout, bool) {
+	keeper, ok := s.cfg.Git.(observationKeeper)
+	if !ok {
+		return gitengine.ObservedCheckout{}, false
+	}
+	seen, ok := keeper.LastObservation(run)
+	age := time.Since(seen.At)
+	return seen, ok && age >= 0 && age <= answerObservationAge
 }
 
 // revisionReads shares checkout reads between attention.list calls: a read
