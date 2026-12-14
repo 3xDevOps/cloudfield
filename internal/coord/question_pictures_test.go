@@ -1,0 +1,101 @@
+package coord
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+type packetBook map[string]*store.EvidencePacket
+
+func (b packetBook) GetEvidencePacket(_ context.Context, id string) (*store.EvidencePacket, error) {
+	p, ok := b[id]
+	if !ok {
+		return nil, store.ErrNotFound
+	}
+	c := *p
+	return &c, nil
+}
+
+func withPackets(c *Config) { c.EvidencePackets = packetBook{} }
+
+// retain records packet id as run's, in its workspace, holding a clean
+// capture at commit c1 for each artifact.
+func (h *coordHarness) retain(run domain.RunID, id string, artifacts ...string) *store.EvidencePacket {
+	clean := false
+	p := &store.EvidencePacket{ID: id, WorkspaceID: h.workspace, RunID: run, Availability: store.EvidenceAvailable}
+	for _, a := range artifacts {
+		p.Captures = append(p.Captures, store.DevelopmentArtifact{ID: a, RunID: string(run), Width: 1280, Height: 800,
+			GitHead: "c1", Dirty: &clean, Digest: "sha256:" + a})
+	}
+	h.svc.cfg.EvidencePackets.(packetBook)[id] = p
+	return p
+}
+
+// A picture names a capture the asking session retained in its own
+// workspace, in a packet that has not expired; the server fills its
+// digest, revision, verified flag and size from that record and ignores
+// what the asker sent.
+func TestAskPicturesAreTheSessionsOwnRetainedCaptures(t *testing.T) {
+	h := newHarness(t, 2, withQuestions(func(domain.RunID) bool { return true }), withPictureQuestions, withPackets)
+	h.questionsOn(true)
+	ctx := context.Background()
+	run, other := h.run(0), h.run(1)
+	h.retain(run, "pk1", "ar1", "ar2", "ar9")
+	h.retain(other, "theirs", "ar2")
+	h.retain(run, "elsewhere", "ar2").WorkspaceID = "another-workspace"
+	past := h.svc.now().Add(-time.Minute)
+	h.retain(run, "old", "ar2").ExpiresAt = &past
+	h.retain(run, "swept", "ar2").Availability = store.EvidenceExpired
+	h.retain(run, "undigested", "ar2").Captures[0].Digest = ""
+
+	for _, c := range []struct{ packet, artifact, want string }{
+		{"theirs", "ar2", "packet theirs is not one this session retained"},
+		{"elsewhere", "ar2", "packet elsewhere is not one this session retained"},
+		{"missing", "ar2", "packet missing is not one this session retained"},
+		{"old", "ar2", "packet old has expired"},
+		{"swept", "ar2", "packet swept has expired"},
+		{"pk1", "ar7", "capture ar7 is not in packet pk1"},
+		{"undigested", "ar2", "capture ar2 in packet undigested was retained before pictures carried a digest"},
+	} {
+		p := pictureAsk("bad-"+c.packet+c.artifact, "ar2")
+		p.Options[1].Pictures[0].PacketID, p.Options[1].Pictures[0].ArtifactID = c.packet, c.artifact
+		if _, perr := h.svc.Ask(ctx, run, p); perr == nil || perr.Code != protocol.CodeInvalidParams || !strings.Contains(perr.Message, c.want) {
+			t.Errorf("picture %s/%s: ask = %v, want invalid params naming %q", c.packet, c.artifact, perr, c.want)
+		}
+	}
+
+	asked, perr := h.svc.Ask(ctx, run, pictureAsk("k1", "ar2"))
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	next := pictureAsk("k2", "ar2")
+	next.Replaces = asked.QuestionID
+	next.Options[1].Pictures[0].PacketID = "theirs"
+	if _, perr = h.svc.Ask(ctx, run, next); perr == nil || !strings.Contains(perr.Message, "packet theirs is not one this session retained") {
+		t.Fatalf("replacement with another session's packet = %v", perr)
+	}
+	dirty := true
+	h.svc.cfg.EvidencePackets.(packetBook)["pk1"].Captures[1].Dirty = &dirty
+	next.Options[1].Pictures[0].PacketID = "pk1"
+	if _, perr = h.svc.Ask(ctx, run, next); perr != nil {
+		t.Fatal(perr)
+	}
+	record, perr := h.svc.QuestionRecord(ctx, run, protocol.CoordQuestionParams{QuestionID: asked.QuestionID, Version: 2})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	want := protocol.QuestionPicture{PacketID: "pk1", ArtifactID: "ar2", Viewport: protocol.PictureViewportPhone, Caption: "Merged",
+		Alt: "The pull request merged", Digest: "sha256:ar2", Revision: "c1", Width: 1280, Height: 800}
+	if got := record.Options[1].Pictures; len(got) != 1 || got[0] != want {
+		t.Fatalf("stored picture = %+v, want %+v: from the dirty record, not the asker", got, want)
+	}
+	if got := record.Options[0].Pictures[0]; !got.Verified || got.Revision != "c1" {
+		t.Fatalf("clean capture's picture = %+v, want verified at c1", got)
+	}
+}

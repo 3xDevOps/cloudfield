@@ -607,6 +607,8 @@ func collaborationRPCError(err error) *protocol.Error {
 		return &protocol.Error{Code: protocol.CodeConflict, Message: "room message already resolved with a different outcome"}
 	case errors.Is(err, evidence.ErrExpired):
 		return &protocol.Error{Code: protocol.CodeInvalidState, Message: "evidence packet expired"}
+	case errors.Is(err, evidence.ErrCaptureChanged):
+		return &protocol.Error{Code: protocol.CodeInternal, Message: err.Error()}
 	case errors.Is(err, evidence.ErrTranscriptUnavailable):
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: "evidence transcript unavailable"}
 	default:

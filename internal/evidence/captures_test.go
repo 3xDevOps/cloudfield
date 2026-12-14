@@ -157,7 +157,9 @@ func TestRetainedCaptureSurvivesTransientCleanupAndDatabaseRestart(t *testing.T)
 	if !bytes.Equal(data, original) {
 		t.Fatal("retained bytes changed after transient cleanup/restart")
 	}
-	if !reflect.DeepEqual(got, artifact) {
+	retained := artifact
+	retained.Digest = got.Digest
+	if !reflect.DeepEqual(got, retained) || got.Digest == "" {
 		t.Fatalf("original observation lost: got %#v, want %#v", got, artifact)
 	}
 	stored, err := s.Get(t.Context(), f.run.WorkspaceID, packet.ID)

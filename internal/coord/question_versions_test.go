@@ -42,10 +42,11 @@ func inboxBodies(t *testing.T, h *coordHarness, run domain.RunID) []string {
 // names the version answered and the chosen option's pictures as the
 // server keeps them, never as the asker claimed them.
 func TestReplacedQuestionAnswerNamesVersionAndPictures(t *testing.T) {
-	h := newHarness(t, 1, withQuestions(func(domain.RunID) bool { return true }), withPictureQuestions)
+	h := newHarness(t, 1, withQuestions(func(domain.RunID) bool { return true }), withPictureQuestions, withPackets)
 	h.questionsOn(true)
 	ctx := context.Background()
 	run := h.run(0)
+	h.retain(run, "pk1", "ar1", "ar2", "ar3", "ar9")
 	asked, perr := h.svc.Ask(ctx, run, pictureAsk("k1", "ar2"))
 	if perr != nil || asked.Version != 1 {
 		t.Fatalf("ask = %+v, %v", asked, perr)
@@ -74,7 +75,7 @@ func TestReplacedQuestionAnswerNamesVersionAndPictures(t *testing.T) {
 		t.Fatalf("answer to version 2 = %+v, %v", q, err)
 	}
 	want := asked.QuestionID + ` ("Merge #12 before its review finishes?"), version 2, was answered: Ada chose option merge: "Merge now"` +
-		"\nOption merge picture 1: phone, packet pk1, artifact ar9."
+		"\nOption merge picture 1: phone, packet pk1, artifact ar9, digest sha256:ar9, revision c1."
 	if bodies := inboxBodies(t, h, run); len(bodies) != 1 || !strings.HasSuffix(bodies[0], want) {
 		t.Fatalf("mail = %q, want it to end %q", bodies, want)
 	}
@@ -84,7 +85,7 @@ func TestReplacedQuestionAnswerNamesVersionAndPictures(t *testing.T) {
 // reads the version's options and pictures beside it with coord.question,
 // and another session cannot read it.
 func TestWordsAnswerKeepsTheOptionsItWasGivenFor(t *testing.T) {
-	h := newHarness(t, 2, withQuestions(func(domain.RunID) bool { return true }), withPictureQuestions)
+	h := newHarness(t, 2, withQuestions(func(domain.RunID) bool { return true }), withPictureQuestions, withPackets)
 	h.questionsOn(true)
 	ctx := context.Background()
 	h.start()
@@ -94,6 +95,7 @@ func TestWordsAnswerKeepsTheOptionsItWasGivenFor(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	h.retain(run, "pk1", "ar1", "ar2")
 	asked, perr := h.svc.Ask(ctx, run, pictureAsk("k1", "ar2"))
 	if perr != nil {
 		t.Fatal(perr)
@@ -111,7 +113,7 @@ func TestWordsAnswerKeepsTheOptionsItWasGivenFor(t *testing.T) {
 	}
 	if rec.Kind != protocol.AnswerKindWords || rec.Words != words || rec.OptionID != "" || rec.Version != 1 || rec.Current != 1 ||
 		len(rec.Options) != 2 || len(rec.Options[1].Pictures) != 1 || rec.Options[1].Pictures[0].ArtifactID != "ar2" ||
-		rec.Options[1].Pictures[0].Digest != "" || rec.Options[1].Pictures[0].Verified || rec.AnsweredAt == "" {
+		rec.Options[1].Pictures[0].Digest != "sha256:ar2" || rec.AnsweredAt == "" {
 		t.Fatalf("record = %+v", rec)
 	}
 	err := h.dial(t, h.run(1)).Call(protocol.MethodCoordQuestion, protocol.CoordQuestionParams{QuestionID: asked.QuestionID, Version: 1}, &rec)
@@ -124,10 +126,12 @@ func TestWordsAnswerKeepsTheOptionsItWasGivenFor(t *testing.T) {
 // A mail whose pictures would pass the mail limit names the question and
 // version to read them with instead.
 func TestPicturesPastTheMailLimitBecomeAReference(t *testing.T) {
-	h := newHarness(t, 1, withQuestions(func(domain.RunID) bool { return true }), withPictureQuestions)
+	h := newHarness(t, 1, withQuestions(func(domain.RunID) bool { return true }), withPictureQuestions, withPackets)
 	h.questionsOn(true)
 	ctx := context.Background()
 	run := h.run(0)
+	h.retain(run, "pk1", "ar1", "ar2")
+	h.retain(run, strings.Repeat("p", 128), strings.Repeat("a", 128))
 	p := pictureAsk("k1", "ar2")
 	for i := range 4 {
 		p.Options[1].Pictures = append(p.Options[1].Pictures[:i], protocol.QuestionPicture{PacketID: strings.Repeat("p", 128),
@@ -151,11 +155,12 @@ func TestPicturesPastTheMailLimitBecomeAReference(t *testing.T) {
 // The deadline records the default as no one's answer, at the version
 // it took, and its mail names that version and the default's pictures.
 func TestDefaultRecordsNoPerson(t *testing.T) {
-	h := newHarness(t, 1, withQuestions(func(domain.RunID) bool { return true }), withPictureQuestions)
+	h := newHarness(t, 1, withQuestions(func(domain.RunID) bool { return true }), withPictureQuestions, withPackets)
 	h.questionsOn(true)
 	ctx := context.Background()
 	h.start()
 	run := h.run(0)
+	h.retain(run, "pk1", "ar1", "ar2", "ar3", "ar9")
 	asked, perr := h.svc.Ask(ctx, run, pictureAsk("k1", "ar2"))
 	if perr != nil {
 		t.Fatal(perr)
@@ -178,7 +183,7 @@ func TestDefaultRecordsNoPerson(t *testing.T) {
 		t.Fatalf("defaulted question = %+v", q)
 	}
 	want := `version 1, by its deadline, so your default stands: Wait for the review (wait).` +
-		"\nOption wait picture 1: desktop, packet pk1, artifact ar1."
+		"\nOption wait picture 1: desktop, packet pk1, artifact ar1, digest sha256:ar1, revision c1."
 	if bodies := inboxBodies(t, h, run); len(bodies) != 1 || !strings.HasSuffix(bodies[0], want) {
 		t.Fatalf("mail = %q, want it to end %q", bodies, want)
 	}
@@ -187,14 +192,17 @@ func TestDefaultRecordsNoPerson(t *testing.T) {
 // Only the session that asked a question replaces its pictures; a peer
 // ask cannot carry a replacement.
 func TestOnlyTheAskerReplacesAQuestion(t *testing.T) {
-	h := newHarness(t, 2, withQuestions(func(domain.RunID) bool { return true }), withPictureQuestions)
+	h := newHarness(t, 2, withQuestions(func(domain.RunID) bool { return true }), withPictureQuestions, withPackets)
 	h.questionsOn(true)
 	ctx := context.Background()
+	h.retain(h.run(0), "pk1", "ar1", "ar2")
+	h.retain(h.run(1), "pk2", "ar1", "ar9")
 	asked, perr := h.svc.Ask(ctx, h.run(0), pictureAsk("k1", "ar2"))
 	if perr != nil {
 		t.Fatal(perr)
 	}
 	other := pictureAsk("k2", "ar9")
+	other.Options[0].Pictures[0].PacketID, other.Options[1].Pictures[0].PacketID = "pk2", "pk2"
 	other.Replaces = asked.QuestionID
 	if _, perr = h.svc.Ask(ctx, h.run(1), other); perr == nil || perr.Code != protocol.CodeNotFound {
 		t.Fatalf("replacement by another session = %v, want not found", perr)

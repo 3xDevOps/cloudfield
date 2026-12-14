@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -647,6 +648,15 @@ func (s *Service) CoordReport(ctx context.Context, run domain.RunID, p protocol.
 			p.Questions = nil
 		} else if problem := validateReportQuestions(p.Questions, s.cfg.PictureQuestions); problem != "" {
 			return protocol.CoordReportResult{}, invalidParams(method, problem)
+		}
+		p.Questions = slices.Clone(p.Questions)
+		for i := range p.Questions {
+			var problem string
+			if p.Questions[i].CoordQuestionChoice, problem, err = s.resolvePictures(ctx, self, p.Questions[i].CoordQuestionChoice); err != nil {
+				return protocol.CoordReportResult{}, internalError(method, err)
+			} else if problem != "" {
+				return protocol.CoordReportResult{}, invalidParams(method, fmt.Sprintf("question %d: %s", i+1, problem))
+			}
 		}
 	}
 	if p.Outcome == protocol.CoordOutcomeNeedsInput || p.Outcome == protocol.CoordOutcomeWaiting || p.Outcome == protocol.CoordOutcomeAnswered {

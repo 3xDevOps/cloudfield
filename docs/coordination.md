@@ -1211,11 +1211,16 @@ together are bounded to 64 captures and 128 MiB per session, with an 8 MiB limit
 per capture. Transient captures separately have a 64-capture/128 MiB session bound.
 
 Retention copies immutable capture bytes and their original observation
-metadata; the packet's later Git snapshot is a separate boundary, not proof of
-the checkout state when pixels were captured. Unknown capture-time Git state
-stays unknown. Deleting a transient capture does not remove its retained copy.
-Retained copies use existing evidence expiry and broader workspace **View**
-access, not private live-session permissions. Review pixels, URLs and notes for
+metadata, and records the copied bytes' `digest` (`sha256:<hex>`). A retained
+capture whose bytes no longer match its digest is refused with
+`CodeInternal` (`-32603`) and the message `evidence: retained capture bytes do
+not match their digest`, never served. The packet's later Git snapshot is a
+separate boundary, not proof of the checkout state when pixels were captured.
+Unknown capture-time Git state stays unknown. Deleting a transient capture does
+not remove its retained copy. Retained copies use existing evidence expiry and
+broader workspace **View** access, not private live-session permissions: a
+question's pictures load for every workspace member who may view the asking
+session, not only for the member the question goes to. Review pixels, URLs and notes for
 secrets before retaining; no automatic public upload or PR attachment happens.
 
 Retention rechecks current authority after acquiring the session lock, before
@@ -1579,8 +1584,13 @@ available.
 Over `coord.ask`, each option may also show up to 4 `pictures`, retained
 captures named by `packet_id` and `artifact_id`, each with a `viewport`
 (`desktop` or `phone`), a `caption` of at most 256 bytes and `alt` text of at
-most 1 KiB; the server ignores the `digest`, `revision`, `verified`, `width`
-and `height` an asker sends. `group` (`id` of 1 to 64 letters, digits, `-` or
+most 1 KiB. A picture's packet must be one the asking session retained in its
+own workspace and not expired, and must hold the capture; otherwise the ask,
+the replacement or the report is refused with `CodeInvalidParams` naming the
+option and picture. The server sets `digest`, `revision`, `verified`, `width`
+and `height` from the retained capture's record and ignores the values an
+asker sends; `verified` is false while the capture-time checkout is dirty or
+unknown. `group` (`id` of 1 to 64 letters, digits, `-` or
 `_`, optional `name`) shows questions of one session together; each keeps its
 own question id and answer. A question starts at `version` 1. To show new
 pictures for the same decision, ask again with `replaces` set to the

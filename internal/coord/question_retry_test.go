@@ -50,11 +50,12 @@ func TestPictureQuestionsAreNotAvailableYet(t *testing.T) {
 // once the question is no longer defaulted, and an answer to a replaced
 // version is version_changed whatever its size.
 func TestAnswerRetryIsResolvedBeforeItsMailIsSized(t *testing.T) {
-	h := newHarness(t, 1, withQuestions(wakes), withPictureQuestions)
+	h := newHarness(t, 1, withQuestions(wakes), withPictureQuestions, withPackets)
 	h.questionsOn(true)
 	ctx := context.Background()
 	h.start()
 	run := h.run(0)
+	h.retain(run, "pk1", "ar1", "ar2", "ar9")
 	asked, perr := h.svc.Ask(ctx, run, askOwnerParams("k1", "Ship?"))
 	if perr != nil {
 		t.Fatal(perr)
@@ -128,12 +129,13 @@ func TestQuestionReadFollowsTheQuestionsSetting(t *testing.T) {
 // A report question with pictures and no default is replaced like any
 // other: the replacement names no default either.
 func TestReportQuestionWithoutADefaultIsReplaced(t *testing.T) {
-	h := newHarness(t, 1, withQuestions(wakes), withPictureQuestions,
+	h := newHarness(t, 1, withQuestions(wakes), withPictureQuestions, withPackets,
 		func(c *Config) { c.Evidence = &coordReportEvidenceCapture{id: "ev_replace"} })
 	h.questionsOn(true)
 	ctx := context.Background()
 	h.start()
 	run := h.run(0)
+	h.retain(run, "pk1", "ar1", "ar2", "ar9")
 	if _, err := h.svc.Provision(ctx, run, nil); err != nil {
 		t.Fatal(err)
 	}

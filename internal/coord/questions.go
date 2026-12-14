@@ -59,6 +59,12 @@ func (s *Service) askOwner(ctx context.Context, from domain.RunID, p protocol.Co
 	if !s.cfg.PictureQuestions && (p.Replaces != "" || p.HasPictures() || p.Group != nil) {
 		return protocol.CoordAskResult{}, invalidParams(method, picturesNotYet)
 	}
+	var problem string
+	if p.CoordQuestionChoice, problem, err = s.resolvePictures(ctx, self, p.CoordQuestionChoice); err != nil {
+		return protocol.CoordAskResult{}, internalError(method, err)
+	} else if problem != "" {
+		return protocol.CoordAskResult{}, invalidParams(method, problem)
+	}
 	if !s.mailWakes(self) {
 		return protocol.CoordAskResult{}, invalidParams(method, fmt.Sprintf(
 			"mail does not wake session %s, so an answer would wait unread; report needs-input, whose answer comes as your next prompt", from))
@@ -230,12 +236,7 @@ func newQuestion(run domain.RunID, source, key, text string, c protocol.CoordQue
 		q.GroupID, q.GroupName = c.Group.ID, c.Group.Name
 	}
 	for _, o := range c.Options {
-		option := store.QuestionOption{ID: o.ID, Label: o.Label}
-		for _, p := range o.Pictures {
-			option.Pictures = append(option.Pictures, store.QuestionPicture{PacketID: p.PacketID, ArtifactID: p.ArtifactID,
-				Viewport: p.Viewport, Caption: p.Caption, Alt: p.Alt})
-		}
-		q.Options = append(q.Options, option)
+		q.Options = append(q.Options, store.QuestionOption{ID: o.ID, Label: o.Label, Pictures: o.Pictures})
 	}
 	if d := c.Deadline(); d > 0 {
 		at := now.Add(d)
