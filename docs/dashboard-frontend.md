@@ -3537,9 +3537,10 @@ launch defaults. **Cmd+Enter** on Mac and **Ctrl+Enter**
 elsewhere submit the open form when **Launch** is enabled. With a mouse or
 trackpad, **Launch** shows that shortcut as a keycap.
 
-The summary above **Launch** stays in view as the form scrolls, even with
-**More options** closed on a phone. It also describes the button to screen
-readers. **Model** shows the listed name, the exact id for an unlisted
+The summary above **Launch** also describes the button to screen readers.
+It stays in view as the form scrolls on desktop and portrait phones.
+On a phone in landscape it scrolls with the fields to leave room above
+the keyboard. **Model** shows the listed name, the exact id for an unlisted
 model, or **Agent default**. **Sandbox** shows the **Permission** tier and
 **Prompts** shows the selected **Permission prompts** label. Each appears
 only when the form offers its control.

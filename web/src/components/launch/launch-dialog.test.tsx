@@ -1177,6 +1177,26 @@ describe('new run', () => {
     expect(useStore.getState().launchDefaults.claude).not.toHaveProperty('effort')
   })
 
+  it('lets the phone summary scroll with the task and refusal in landscape while Launch stays outside', async () => {
+    atViewport(667, { pointer: 'coarse', height: 375 })
+    useStore.setState({ info: { ...serverInfo, features: ['permission'] } })
+    vi.mocked(api.runLaunch).mockRejectedValueOnce(new Error('launch refused'))
+    await open()
+    setTask('Check the build')
+    const launch = launchButton('Model Agent default Sandbox Default')
+    fireEvent.click(launch)
+    const alert = await screen.findByRole('alert')
+    const summary = document.getElementById(launch.getAttribute('aria-describedby')!)!
+    const scroller = summary.parentElement!
+    expect(scroller.classList).toContain('contents')
+    expect(scroller.classList).toContain('landscape:block')
+    expect(scroller.classList).toContain('landscape:overflow-y-auto')
+    expect(scroller.contains(screen.getByLabelText('Task'))).toBe(true)
+    expect(scroller.contains(alert)).toBe(true)
+    expect(scroller.contains(launch)).toBe(false)
+    expect(launch.form!.classList).toContain('landscape:overflow-visible')
+  })
+
   it('keeps a long phone refusal in the scrolling form and the long model accessible by keyboard', async () => {
     atViewport(320, { pointer: 'coarse', height: 568 })
     const model = 'custom/' + 'long-id-'.repeat(14)
