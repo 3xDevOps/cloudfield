@@ -13,22 +13,39 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 )
 
-func pictureChoice(artifact string, inPerson bool) protocol.CoordQuestionChoice {
+func pictureChoice(packet, artifact string, inPerson bool) protocol.CoordQuestionChoice {
 	return protocol.CoordQuestionChoice{Default: "wait", InPerson: inPerson,
 		Options: []protocol.CoordQuestionOption{
 			{ID: "wait", Label: "Wait for the review"},
-			{ID: "merge", Label: "Merge now", Pictures: []protocol.QuestionPicture{{PacketID: "pk1", ArtifactID: artifact,
+			{ID: "merge", Label: "Merge now", Pictures: []protocol.QuestionPicture{{PacketID: packet, ArtifactID: artifact,
 				Viewport: protocol.PictureViewportDesktop, Caption: "Merged", Alt: "The pull request merged"}}},
 		}}
 }
 
+// retainPictures records, once, run's packet holding captures ar1 and ar2,
+// clean at commit c1, and returns its id.
+func retainPictures(t *testing.T, e *testEnv, run *domain.Run) string {
+	t.Helper()
+	clean := false
+	packet := handlerPacket("pictures", run.WorkspaceID, run.ID, run.MemberID)
+	for _, a := range []string{"ar1", "ar2"} {
+		packet.Captures = append(packet.Captures, protocol.DevArtifact{ID: a, RunID: string(run.ID), ContentType: "image/png", Bytes: 3,
+			Width: 1280, Height: 800, GitHead: "c1", Dirty: &clean, Digest: "sha256:" + a})
+	}
+	if err := e.db.CreateEvidencePacket(t.Context(), packet); err != nil {
+		t.Fatal(err)
+	}
+	return packet.ID
+}
+
 // askPictures asks a question with a picture and replaces the picture, so
 // the question is at version 2.
-func askPictures(t *testing.T, svc *coord.Service, run domain.RunID, key string, inPerson bool) string {
+func askPictures(t *testing.T, e *testEnv, svc *coord.Service, run *domain.Run, key string, inPerson bool) string {
 	t.Helper()
-	id := askOwner(t, svc, run, key, pictureChoice("ar1", inPerson))
-	replaced, perr := svc.Ask(t.Context(), run, protocol.CoordAskParams{To: protocol.CoordAskOwner, Body: "Merge #12 now? (" + key + ")",
-		IdempotencyKey: key + "-2", Replaces: id, CoordQuestionChoice: pictureChoice("ar2", inPerson)})
+	packet := retainPictures(t, e, run)
+	id := askOwner(t, svc, run.ID, key, pictureChoice(packet, "ar1", inPerson))
+	replaced, perr := svc.Ask(t.Context(), run.ID, protocol.CoordAskParams{To: protocol.CoordAskOwner, Body: "Merge #12 now? (" + key + ")",
+		IdempotencyKey: key + "-2", Replaces: id, CoordQuestionChoice: pictureChoice(packet, "ar2", inPerson)})
 	if perr != nil || replaced.Version != 2 {
 		t.Fatalf("replace = %+v, %v", replaced, perr)
 	}
@@ -55,7 +72,7 @@ func answerVersioned(t *testing.T, caller *Local, params protocol.QuestionAnswer
 func TestQuestionAnswerIsBoundToItsVersion(t *testing.T) {
 	e, svc := newQuestionEnv(t)
 	owner := e.srv.Local(e.member.ID)
-	id := askPictures(t, svc, e.run.ID, "k1", false)
+	id := askPictures(t, e, svc, e.run, "k1", false)
 
 	if _, perr := answerVersioned(t, owner, protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge"}); perr == nil ||
 		perr.Code != protocol.CodeInvalidParams || !strings.Contains(perr.Message, "version") {
@@ -115,7 +132,7 @@ func TestQuestionAnswerIsBoundToItsVersion(t *testing.T) {
 // reason: a withdrawn question's says only what happened.
 func TestWithdrawnQuestionRefusalCarriesNoReason(t *testing.T) {
 	e, svc := newQuestionEnv(t)
-	id := askPictures(t, svc, e.run.ID, "k1", false)
+	id := askPictures(t, e, svc, e.run, "k1", false)
 	if _, perr := svc.Withdraw(t.Context(), e.run.ID, protocol.CoordWithdrawParams{QuestionID: id}); perr != nil {
 		t.Fatal(perr)
 	}
@@ -144,7 +161,7 @@ func TestHistoryReadsTheStoredAnswerKind(t *testing.T) {
 func TestConcurrentVersionedAnswersHaveOneWinner(t *testing.T) {
 	e, svc := newQuestionEnv(t)
 	owner := e.srv.Local(e.member.ID)
-	id := askPictures(t, svc, e.run.ID, "k1", false)
+	id := askPictures(t, e, svc, e.run, "k1", false)
 	var (
 		wg      sync.WaitGroup
 		results [2]*protocol.Error
@@ -181,7 +198,7 @@ func TestVersionedPictureQuestionKeepsAuthority(t *testing.T) {
 	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
 	owner := e.srv.Local(e.member.ID)
 
-	personal := askPictures(t, svc, run.ID, "k1", true)
+	personal := askPictures(t, e, svc, run, "k1", true)
 	connector := e.srv.ConnectorLocal(ConnectorGrant{Member: e.member.ID}, "con-test", "ChatGPT",
 		[]string{ConnectorScopeRead, ConnectorScopeWrite, ConnectorScopeControl})
 	for name, caller := range map[string]*Local{"connector": connector, "Assistant": e.srv.AssistantLocal(e.member.ID)} {
@@ -191,7 +208,7 @@ func TestVersionedPictureQuestionKeepsAuthority(t *testing.T) {
 		}
 	}
 
-	id := askPictures(t, svc, run.ID, "k2", false)
+	id := askPictures(t, e, svc, run, "k2", false)
 	if err := e.db.SetWorkspaceQuestions(t.Context(), e.ws.ID, false, ""); err != nil {
 		t.Fatal(err)
 	}

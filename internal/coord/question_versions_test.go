@@ -153,7 +153,8 @@ func TestPicturesPastTheMailLimitBecomeAReference(t *testing.T) {
 }
 
 // The deadline records the default as no one's answer, at the version
-// it took, and its mail names that version and the default's pictures.
+// it took, even when its pictures expired, and its mail names that version
+// and the default's pictures.
 func TestDefaultRecordsNoPerson(t *testing.T) {
 	h := newHarness(t, 1, withQuestions(func(domain.RunID) bool { return true }), withPictureQuestions, withPackets)
 	h.questionsOn(true)
@@ -165,6 +166,7 @@ func TestDefaultRecordsNoPerson(t *testing.T) {
 	if perr != nil {
 		t.Fatal(perr)
 	}
+	h.svc.cfg.EvidencePackets.(packetBook)["pk1"].Availability = store.EvidenceExpired
 	h.advance(protocol.CoordMinQuestionDeadline*time.Minute + time.Second)
 	deadline := time.Now().Add(5 * time.Second)
 	var q *store.Question

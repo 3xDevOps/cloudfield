@@ -347,12 +347,17 @@ type QuestionAnswerResult struct {
 
 // ErrorReasonVersionChanged is the data.reason of the CodeConflict
 // question.answer returns when the question is at another version than
-// the answer names; ErrorReasonAlreadyAnswered when another answer won.
-// Data is a QuestionRefusal. No other refusal carries either.
-const ErrorReasonVersionChanged = "version_changed"
+// the answer names; ErrorReasonAlreadyAnswered when another answer won;
+// ErrorReasonPicturesOutOfDate when the option picked shows pictures that
+// expired or whose checkout changed since. Data is a QuestionRefusal. No
+// other refusal carries any of them.
+const (
+	ErrorReasonVersionChanged    = "version_changed"
+	ErrorReasonPicturesOutOfDate = "pictures_out_of_date"
+)
 
-// QuestionRefusal is the data of a version_changed or already_answered
-// refusal: the question's version and state now and, once answered, who
+// QuestionRefusal is the data of a version_changed, already_answered or
+// pictures_out_of_date refusal: the question's version and state now and, once answered, who
 // answered and when. AnsweredBy is a member id, AnsweredByName their
 // display name.
 type QuestionRefusal struct {

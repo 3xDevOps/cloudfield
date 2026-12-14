@@ -40,7 +40,7 @@ func (h *coordHarness) retain(run domain.RunID, id string, artifacts ...string) 
 // A picture names a capture the asking session retained in its own
 // workspace, in a packet that has not expired; the server fills its
 // digest, revision, verified flag and size from that record and ignores
-// what the asker sent.
+// what the asker sent, and a read says when the packet expired since.
 func TestAskPicturesAreTheSessionsOwnRetainedCaptures(t *testing.T) {
 	h := newHarness(t, 2, withQuestions(func(domain.RunID) bool { return true }), withPictureQuestions, withPackets)
 	h.questionsOn(true)
@@ -97,5 +97,10 @@ func TestAskPicturesAreTheSessionsOwnRetainedCaptures(t *testing.T) {
 	}
 	if got := record.Options[0].Pictures[0]; !got.Verified || got.Revision != "c1" {
 		t.Fatalf("clean capture's picture = %+v, want verified at c1", got)
+	}
+	h.svc.cfg.EvidencePackets.(packetBook)["pk1"].ExpiresAt = &past
+	if record, perr = h.svc.QuestionRecord(ctx, run, protocol.CoordQuestionParams{QuestionID: asked.QuestionID, Version: 2}); perr != nil ||
+		!record.Options[0].Pictures[0].Expired || !record.Options[1].Pictures[0].Expired {
+		t.Fatalf("pictures of an expired packet = %+v, %v; want expired", record.Options, perr)
 	}
 }

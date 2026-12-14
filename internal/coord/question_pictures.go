@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -47,7 +46,7 @@ func (s *Service) resolvePicture(ctx context.Context, run *domain.Run, p protoco
 	if err != nil || packet == nil || packet.RunID != run.ID || packet.WorkspaceID != run.WorkspaceID {
 		return p, fmt.Sprintf("packet %s is not one this session retained; retain your captures with `cloudfield-internal artifact retain` and name the packet_id it returns", p.PacketID), nil
 	}
-	if packetExpired(packet, s.now()) {
+	if packet.Expired(s.now()) {
 		return p, fmt.Sprintf("packet %s has expired; take the pictures again and retain them in a new packet", p.PacketID), nil
 	}
 	i := slices.IndexFunc(packet.Captures, func(c store.DevelopmentArtifact) bool {
@@ -65,6 +64,21 @@ func (s *Service) resolvePicture(ctx context.Context, run *domain.Run, p protoco
 		Width: capture.Width, Height: capture.Height}, "", nil
 }
 
-func packetExpired(p *store.EvidencePacket, now time.Time) bool {
-	return p.Availability == store.EvidenceExpired || (p.ExpiresAt != nil && !now.Before(*p.ExpiresAt))
+// markExpiredPictures marks each picture of options whose packet is gone
+// or past its expiry.
+func (s *Service) markExpiredPictures(ctx context.Context, options []protocol.CoordQuestionOption) error {
+	for i := range options {
+		for j := range options[i].Pictures {
+			p := &options[i].Pictures[j]
+			if s.cfg.EvidencePackets == nil {
+				return errors.New("coord: evidence packet lookup is not attached")
+			}
+			packet, err := s.cfg.EvidencePackets.GetEvidencePacket(ctx, p.PacketID)
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
+				return err
+			}
+			p.Expired = err != nil || packet == nil || packet.Expired(s.now())
+		}
+	}
+	return nil
 }

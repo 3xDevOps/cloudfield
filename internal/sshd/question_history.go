@@ -102,10 +102,19 @@ func (s *Server) questionHistory(ctx context.Context, member domain.MemberID, ra
 	if err != nil {
 		return nil, rpcError(err)
 	}
+	expired := map[string]bool{}
 	for _, q := range page {
 		run := byID[q.RunID]
 		if run == nil || !reachesRun(actor, run) {
 			continue
+		}
+		if err = s.markExpiredPictures(ctx, q.Options, expired); err != nil {
+			return nil, rpcError(err)
+		}
+		for _, v := range versions[q.ID] {
+			if err = s.markExpiredPictures(ctx, v.Options, expired); err != nil {
+				return nil, rpcError(err)
+			}
 		}
 		ask := askItem(run, q, false, false)
 		item := protocol.QuestionHistoryItem{

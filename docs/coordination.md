@@ -1214,9 +1214,15 @@ Retention copies immutable capture bytes and their original observation
 metadata, and records the copied bytes' `digest` (`sha256:<hex>`). A retained
 capture whose bytes no longer match its digest is refused with
 `CodeInternal` (`-32603`) and the message `evidence: retained capture bytes do
-not match their digest`, never served. The packet's later Git snapshot is a
-separate boundary, not proof of the checkout state when pixels were captured.
-Unknown capture-time Git state stays unknown. Deleting a transient capture does
+not match their digest`, never served. A capture records the checkout's
+`git_head` and `dirty` only when the session's diff watch shows the same HEAD
+and files before the picture was taken and in one snapshot right after it,
+with no file change in between; otherwise both stay unset, as unknown. This
+bounds the checkout around the picture, not the build the page was served
+from, and covers only a session without extra repositories. A question's
+picture is `verified` when its capture recorded a HEAD and a clean checkout:
+the checkout was clean at that revision before and after the picture was
+taken. The packet's later Git snapshot is a separate boundary. Deleting a transient capture does
 not remove its retained copy. Retained copies use existing evidence expiry and
 broader workspace **View** access, not private live-session permissions: a
 question's pictures load for every workspace member who may view the asking
@@ -1738,7 +1744,16 @@ again and answer that version`, with `data` `{"reason": "version_changed",
 "version": <n>, "state": "open"}`. An answer that loses to another answer is
 refused with `CodeConflict` and `data` `{"reason": "already_answered",
 "version", "state", "answered_by", "answered_by_name", "answered_through",
-"closed_at"}`. Every other refusal carries neither reason. A retry with the same `idempotency_key` and
+"closed_at"}`. An answer that picks an option whose pictures are out of date
+is refused with `CodeConflict`: `option <id> shows pictures that are out of
+date (<why>); ask the session for new pictures, or answer in words`, with
+`data` `{"reason": "pictures_out_of_date", "version": <n>, "state": "open"}`.
+A picture is out of date when its packet has expired, or when it is
+`verified` at a revision and the asking session's checkout is now known not
+to be clean at that revision. While the checkout is unknown, as after the
+session ended, only expiry counts; an unverified picture never does. An answer
+in words and the deadline's default are never refused for pictures. Every
+other refusal carries none of these reasons. A retry with the same `idempotency_key` and
 answer returns the first answer's `state` and `version` and writes no second
 mail, except for a needs-input question, where it is refused as
 `already_answered`; the same key with another answer is refused with
@@ -1746,7 +1761,12 @@ mail, except for a needs-input question, where it is refused as
 version check, the answer and its mail are one transaction. `question.history`
 items carry `answer_kind` (`option`, `words` or `default`, empty for questions
 closed before it was kept), `answer_version`, and in `earlier` the versions a
-replacement retired. A question is its recipient's: the member in control of the
+replacement retired. Each picture in `attention.list`, `question.history`
+and `coord.question` carries `expired` once its packet is gone or past
+expiry, and an `attention.list` question with pictures carries
+`current_revision`: the asking session's checkout HEAD now, empty when it is
+unknown, differs from HEAD or changed since the diff watch's last snapshot.
+A question is its recipient's: the member in control of the
 session while one is (`control_held` for anyone else), else the session's
 current owner (`CodeDenied` for anyone else), who must still have Steer; this
 is checked under the locks a handoff and a control change take, as the answer

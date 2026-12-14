@@ -120,11 +120,18 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 		return nil, perr
 	}
 	var answered *store.Question
+	var outOfDate *protocol.Error
 	act := func() error {
+		if outOfDate = s.picturesOutOfDate(ctx, q, answer); outOfDate != nil {
+			return outOfDate
+		}
 		answered, err = svc.AnswerQuestion(ctx, answer)
 		return err
 	}
 	err = s.admitRecipient(ctx, member, q.RunID, method, act)
+	if outOfDate != nil {
+		return nil, s.failDelegateAnswer(ctx, answer, outOfDate)
+	}
 	if errors.Is(err, store.ErrAnswerReplayed) && answered != nil {
 		// A needs-input answer's delivery is not recorded with it, so its
 		// retry learns the question is answered, never that the prompt

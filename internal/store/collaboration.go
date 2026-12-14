@@ -261,6 +261,12 @@ type EvidencePacket struct {
 	UpdatedAt             time.Time
 }
 
+// Expired reports whether p is past its expiry at now, or was swept as
+// expired.
+func (p *EvidencePacket) Expired(now time.Time) bool {
+	return p.Availability == EvidenceExpired || (p.ExpiresAt != nil && !now.Before(*p.ExpiresAt))
+}
+
 // EvidencePublication is the durable event outbox entry for a packet. The
 // packet remains the source of truth for the bounded event payload.
 type EvidencePublication struct {

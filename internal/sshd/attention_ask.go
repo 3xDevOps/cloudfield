@@ -24,6 +24,9 @@ type workspaceAsks struct {
 	listed map[domain.RunID]*domain.Run
 	// answers are the sessions whose questions are the member's to answer.
 	answers map[domain.RunID]bool
+	// revisions are the current revisions of the sessions that asked with
+	// pictures.
+	revisions map[domain.RunID]string
 }
 
 // workspaceAsks reads, with the questions setting on, the questions
@@ -80,6 +83,21 @@ func (s *Server) workspaceAsks(ctx context.Context, ws *domain.Workspace, actor 
 			a.answers[run.ID] = s.answersFor(actor, ws, run)
 		}
 	}
+	expired := map[string]bool{}
+	a.revisions = map[domain.RunID]string{}
+	for run, qs := range a.byRun {
+		for _, q := range qs {
+			if !slices.ContainsFunc(q.Options, func(o store.QuestionOption) bool { return len(o.Pictures) > 0 }) {
+				continue
+			}
+			if err = s.markExpiredPictures(ctx, q.Options, expired); err != nil {
+				return nil, err
+			}
+			if _, read := a.revisions[run]; !read {
+				a.revisions[run], _ = s.currentRevision(run)
+			}
+		}
+	}
 	return a, nil
 }
 
@@ -115,14 +133,20 @@ func (a *workspaceAsks) of(run *domain.Run) (open, defaulted []protocol.Attentio
 		switch {
 		case !a.answers[run.ID]:
 		case q.State == protocol.QuestionDefaulted:
-			defaulted = append(defaulted, askItem(run, q, false, !ended))
+			defaulted = append(defaulted, a.item(run, q, false, !ended))
 		case q.Source == store.QuestionFromNeedsInput && !ended && !waitsOnInput(run):
 		default:
 			toParent := a.toParent(run, q)
-			open = append(open, askItem(run, q, toParent, !ended || toParent))
+			open = append(open, a.item(run, q, toParent, !ended || toParent))
 		}
 	}
 	return open, defaulted
+}
+
+func (a *workspaceAsks) item(run *domain.Run, q *store.Question, toParent, answers bool) protocol.AttentionItem {
+	item := askItem(run, q, toParent, answers)
+	item.Question.CurrentRevision = a.revisions[run.ID]
+	return item
 }
 
 func waitsOnInput(run *domain.Run) bool {

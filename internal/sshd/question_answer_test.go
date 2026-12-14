@@ -68,7 +68,7 @@ func questionService(t *testing.T, e *testEnv) *coord.Service {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	svc, err := coord.New(coord.Config{Dir: filepath.Join(dir, "coord"), Store: e.store, Mail: e.db, Bus: e.bus,
-		Peers: noOverlaps{}, Questions: e.db, PictureQuestions: true})
+		Peers: noOverlaps{}, Questions: e.db, EvidencePackets: e.db, PictureQuestions: true})
 	if err != nil {
 		t.Fatal(err)
 	}

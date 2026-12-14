@@ -178,6 +178,9 @@ func (s *Service) QuestionRecord(ctx context.Context, from domain.RunID, p proto
 	for _, o := range versions[q.ID][i].Options {
 		rec.Options = append(rec.Options, protocol.CoordQuestionOption{ID: o.ID, Label: o.Label, Pictures: o.Pictures})
 	}
+	if err = s.markExpiredPictures(ctx, rec.Options); err != nil {
+		return protocol.QuestionAnswerRecord{}, internalError(method, err)
+	}
 	if q.AnswerKind != "" && q.AnswerVersion == p.Version && q.ClosedAt != nil {
 		rec.Kind, rec.OptionID, rec.Words = q.AnswerKind, q.AnswerOption, q.AnswerWords
 		rec.AnsweredAt = q.ClosedAt.UTC().Format(time.RFC3339)
