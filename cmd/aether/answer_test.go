@@ -29,13 +29,13 @@ func TestAnswerAllowsAPermissionOnlyOnce(t *testing.T) {
 	respond := &fakeReply{result: protocol.RunInputRespondResult{Status: protocol.RunInputRespondAnswered}}
 	c, _ := answerControl(t, []protocol.AttentionItem{permissionItem()}, respond)
 	var out bytes.Buffer
-	if err := answer(c, &out, nil, "r1", "req-1", "always-1", nil, false); err == nil || err.Error() != named("option always-1 is not allow once or reject once, and cloudfield answer never answers for always: pick one of allow-1, reject-1, or decide it in the Cloudfield dashboard") {
+	if err := answer(c, &out, nil, "r1", "req-1", "always-1", 0, nil, false); err == nil || err.Error() != named("option always-1 is not allow once or reject once, and cloudfield answer never answers for always: pick one of allow-1, reject-1, or decide it in the Cloudfield dashboard") {
 		t.Fatalf("answer with an always option = %v, want a refusal naming the once options", err)
 	}
 	if respond.params() != nil {
 		t.Fatalf("an always option reached run.input.respond: %s", respond.params())
 	}
-	if err := answer(c, &out, nil, "r1", "req-1", "allow-1", nil, false); err != nil {
+	if err := answer(c, &out, nil, "r1", "req-1", "allow-1", 0, nil, false); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := string(respond.params()), `{"run_id":"r1","request_id":"req-1","option_id":"allow-1"}`; got != want {
@@ -44,7 +44,7 @@ func TestAnswerAllowsAPermissionOnlyOnce(t *testing.T) {
 	if got, want := out.String(), "session r1 permission req-1: answered allow-1 (Allow once)\n"; got != want {
 		t.Fatalf("answer printed %q, want %q", got, want)
 	}
-	if err := answer(c, &out, nil, "r1", "req-9", "allow-1", nil, false); err == nil || !strings.Contains(err.Error(), named("cloudfield sessions r1 lists what is pending")) {
+	if err := answer(c, &out, nil, "r1", "req-9", "allow-1", 0, nil, false); err == nil || !strings.Contains(err.Error(), named("cloudfield sessions r1 lists what is pending")) {
 		t.Fatalf("answer to nothing pending = %v", err)
 	}
 }
@@ -53,7 +53,7 @@ func TestAnswerShowsTheServersSudoRefusal(t *testing.T) {
 	refusal := "run.input.respond: permission denied: allowing a command to run as root requires the session's owner or an admin"
 	respond := &fakeReply{err: &protocol.Error{Code: protocol.CodeDenied, Message: refusal}}
 	c, _ := answerControl(t, nil, respond)
-	if err := answer(c, &bytes.Buffer{}, nil, "r1", "sudo-abc", domain.SudoAllow, nil, false); err == nil || !strings.Contains(err.Error(), refusal) {
+	if err := answer(c, &bytes.Buffer{}, nil, "r1", "sudo-abc", domain.SudoAllow, 0, nil, false); err == nil || !strings.Contains(err.Error(), refusal) {
 		t.Fatalf("answer to a sudo request listed for someone else = %v", err)
 	}
 	if got, want := string(respond.params()), `{"run_id":"r1","request_id":"sudo-abc","option_id":"allow-once"}`; got != want {
@@ -67,7 +67,7 @@ func TestAnswerNamesAQueuedRequest(t *testing.T) {
 			PendingInputs: []domain.RunInputRequest{{ID: "req-1", Kind: "permission"}, {ID: "req-2", Kind: "permission"}}}}},
 		protocol.MethodAttentionList: {result: protocol.AttentionListResult{Items: []protocol.AttentionItem{permissionItem()}}},
 	})
-	err := answer(c, &bytes.Buffer{}, nil, "r1", "req-2", "allow-1", nil, false)
+	err := answer(c, &bytes.Buffer{}, nil, "r1", "req-2", "allow-1", 0, nil, false)
 	if err == nil || !strings.Contains(err.Error(), "request req-2 on session r1 is queued behind") || !strings.Contains(err.Error(), named("cloudfield sessions r1")) {
 		t.Fatalf("answer to a queued request = %v", err)
 	}
@@ -82,7 +82,7 @@ func TestAnswerNamesTheWayPastAControlHolder(t *testing.T) {
 	item := protocol.AttentionItem{Kind: protocol.AttentionKindQuestion, RunID: "r1", WorkspaceID: "ws1",
 		Request: &protocol.AttentionRequest{ID: "q-1", Kind: "question", Title: "Which database?", Options: []protocol.AttentionOption{{ID: "pg", Label: "Postgres"}}}}
 	c, _ := answerControl(t, []protocol.AttentionItem{item}, respond)
-	err = answer(c, &bytes.Buffer{}, nil, "r1", "q-1", "pg", map[string]any{"name": "app"}, false)
+	err = answer(c, &bytes.Buffer{}, nil, "r1", "q-1", "pg", 0, map[string]any{"name": "app"}, false)
 	if err == nil || !strings.HasSuffix(err.Error(), named("send your answer to the agent with cloudfield message r1 -")) {
 		t.Fatalf("answer while control is held = %v", err)
 	}
@@ -98,7 +98,7 @@ func TestAnswerRepliesToATeammatesQuestion(t *testing.T) {
 		Message: &protocol.AttentionMessage{ID: "msg-q", Body: "ship it today?"}}
 	c, post := answerControl(t, []protocol.AttentionItem{item}, nil)
 	var out bytes.Buffer
-	if err := answer(c, &out, strings.NewReader("yes, after CI\n"), "r1", "msg-q", "-", nil, false); err != nil {
+	if err := answer(c, &out, strings.NewReader("yes, after CI\n"), "r1", "msg-q", "-", 0, nil, false); err != nil {
 		t.Fatal(err)
 	}
 	want := `{"workspace_id":"ws1","run_id":"r1","kind":"reply","body":"yes, after CI","correlation_id":"msg-q","idempotency_key":"cli-answer-msg-q"}`
@@ -166,10 +166,10 @@ func TestAnswerBackgroundPermissionOnlyOnce(t *testing.T) {
 		protocol.MethodRunInputRespond: respond,
 	})
 	var out bytes.Buffer
-	if err := answer(c, &out, nil, "r1", "req-1", "allow-1", nil, true); err == nil || !strings.Contains(err.Error(), "running Enhanced session") || respond.params() != nil {
+	if err := answer(c, &out, nil, "r1", "req-1", "allow-1", 0, nil, true); err == nil || !strings.Contains(err.Error(), "running Enhanced session") || respond.params() != nil {
 		t.Fatalf("Background --always = %v, sent %s", err, respond.params())
 	}
-	if err := answer(c, &out, nil, "r1", "req-1", "allow-1", nil, false); err != nil {
+	if err := answer(c, &out, nil, "r1", "req-1", "allow-1", 0, nil, false); err != nil {
 		t.Fatal(err)
 	}
 	if got := string(respond.params()); got != `{"run_id":"r1","request_id":"req-1","option_id":"allow-1"}` {
@@ -185,7 +185,7 @@ func TestAnswerWithAlwaysTurnsAlwaysAllowOnForTheSession(t *testing.T) {
 	plan.Request.ToolKind = "switch_mode"
 	c, _ := answerControl(t, []protocol.AttentionItem{plan}, respond)
 	var out bytes.Buffer
-	if err := answer(c, &out, nil, "r1", "req-1", "allow-1", nil, true); err == nil || !strings.Contains(err.Error(), "--always goes with a request to use a tool") {
+	if err := answer(c, &out, nil, "r1", "req-1", "allow-1", 0, nil, true); err == nil || !strings.Contains(err.Error(), "--always goes with a request to use a tool") {
 		t.Fatalf("--always with a plan approval = %v", err)
 	}
 	tool := permissionItem()
@@ -201,7 +201,7 @@ func TestAnswerWithAlwaysTurnsAlwaysAllowOnForTheSession(t *testing.T) {
 		t.Fatalf("offered --always for ambiguous options: %s", lines)
 	}
 	ac, _ := answerControl(t, []protocol.AttentionItem{ambiguous}, respond)
-	if err := answer(ac, &out, nil, "r1", "req-1", "allow-1", nil, true); err == nil || !strings.Contains(err.Error(), "single allow once") {
+	if err := answer(ac, &out, nil, "r1", "req-1", "allow-1", 0, nil, true); err == nil || !strings.Contains(err.Error(), "single allow once") {
 		t.Fatalf("--always with two allow options = %v", err)
 	}
 	multiline := permissionItem()
@@ -214,23 +214,23 @@ func TestAnswerWithAlwaysTurnsAlwaysAllowOnForTheSession(t *testing.T) {
 	if got := strings.Join(needLines(multiline, dated), "\n"); got != want {
 		t.Fatalf("a multi-line tool request's lines = %q\nwant %q", got, want)
 	}
-	if err := answer(c, &out, nil, "r1", "req-1", "reject-1", nil, true); err == nil || !strings.Contains(err.Error(), "--always goes with the allow once option") {
+	if err := answer(c, &out, nil, "r1", "req-1", "reject-1", 0, nil, true); err == nil || !strings.Contains(err.Error(), "--always goes with the allow once option") {
 		t.Fatalf("--always with a reject = %v", err)
 	}
 	bell := permissionItem()
 	bell.Request.ToolKind = "execute"
 	bell.Request.Options[2].ID = "reject\a1"
 	bc, _ := answerControl(t, []protocol.AttentionItem{bell}, respond)
-	if err := answer(bc, &out, nil, "r1", "req-1", "reject\a1", nil, true); err == nil || !strings.Contains(err.Error(), "--always goes with the allow once option; reject 1 is Reject") {
+	if err := answer(bc, &out, nil, "r1", "req-1", "reject\a1", 0, nil, true); err == nil || !strings.Contains(err.Error(), "--always goes with the allow once option; reject 1 is Reject") {
 		t.Fatalf("--always with a reject whose id has a control character = %q", err)
 	}
-	if err := answer(c, &out, nil, "r1", "sudo-abc", domain.SudoAllow, nil, true); err == nil || !strings.Contains(err.Error(), "sudo request, which is asked every time") {
+	if err := answer(c, &out, nil, "r1", "sudo-abc", domain.SudoAllow, 0, nil, true); err == nil || !strings.Contains(err.Error(), "sudo request, which is asked every time") {
 		t.Fatalf("--always with a sudo request = %v", err)
 	}
 	if respond.params() != nil {
 		t.Fatalf("a refused --always reached run.input.respond: %s", respond.params())
 	}
-	if err := answer(c, &out, nil, "r1", "req-1", "allow-1", nil, true); err != nil {
+	if err := answer(c, &out, nil, "r1", "req-1", "allow-1", 0, nil, true); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := string(respond.params()), `{"run_id":"r1","request_id":"req-1","option_id":"allow-1","always":"session"}`; got != want {
@@ -286,12 +286,12 @@ func TestAnswerRefusesASharedOptionIDAndNamesAnOlderServer(t *testing.T) {
 	shared := permissionItem()
 	shared.Request.Options = []protocol.AttentionOption{{ID: "same", Label: "Allow once", Kind: "allow_once"}, {ID: "same", Label: "Reject", Kind: "reject_once"}}
 	c, _ := answerControl(t, []protocol.AttentionItem{shared}, respond)
-	if err := answer(c, &bytes.Buffer{}, nil, "r1", "req-1", "same", nil, false); err == nil || !strings.Contains(err.Error(), "has 2 options with the id same, so no answer can tell them apart") || strings.Contains(err.Error(), "dashboard") {
+	if err := answer(c, &bytes.Buffer{}, nil, "r1", "req-1", "same", 0, nil, false); err == nil || !strings.Contains(err.Error(), "has 2 options with the id same, so no answer can tell them apart") || strings.Contains(err.Error(), "dashboard") {
 		t.Fatalf("an answer by an id two options share = %v", err)
 	}
 	shared.Request.Options[0].ID, shared.Request.Options[1].ID = "sa\ame", "sa\ame"
 	c, _ = answerControl(t, []protocol.AttentionItem{shared}, respond)
-	if err := answer(c, &bytes.Buffer{}, nil, "r1", "req-1", "sa\ame", nil, false); err == nil || !strings.Contains(err.Error(), "options with the id sa me, so") {
+	if err := answer(c, &bytes.Buffer{}, nil, "r1", "req-1", "sa\ame", 0, nil, false); err == nil || !strings.Contains(err.Error(), "options with the id sa me, so") {
 		t.Fatalf("an answer by a control-character id two options share = %q", err)
 	}
 	if respond.params() != nil {
@@ -304,7 +304,7 @@ func TestAnswerRefusesASharedOptionIDAndNamesAnOlderServer(t *testing.T) {
 		protocol.MethodServerInfo:      {result: protocol.ServerInfoResult{ServerVersion: "v0.9.0"}},
 		protocol.MethodRunInputRespond: respond,
 	})
-	if err := answer(old, &bytes.Buffer{}, nil, "r1", "req-1", "allow-1", nil, true); err == nil || !strings.Contains(err.Error(), "server v0.9.0 has no Always allow") {
+	if err := answer(old, &bytes.Buffer{}, nil, "r1", "req-1", "allow-1", 0, nil, true); err == nil || !strings.Contains(err.Error(), "server v0.9.0 has no Always allow") {
 		t.Fatalf("--always on a server without it = %v", err)
 	}
 }
@@ -372,7 +372,7 @@ func TestAnswerWithAlwaysAlreadyAnswered(t *testing.T) {
 	tool.Request.ToolKind = "execute"
 	c, _ := answerControl(t, []protocol.AttentionItem{tool}, &fakeReply{result: protocol.RunInputRespondResult{Status: protocol.RunInputRespondAlreadyAnswered}})
 	var out bytes.Buffer
-	if err := answer(c, &out, nil, "r1", "req-1", "allow-1", nil, true); err != nil {
+	if err := answer(c, &out, nil, "r1", "req-1", "allow-1", 0, nil, true); err != nil {
 		t.Fatal(err)
 	}
 	if _, said, _ := strings.Cut(out.String(), "already answered\n"); !strings.HasPrefix(said, "This call did not turn Always allow on") {
@@ -398,68 +398,102 @@ func askControl(t *testing.T, respond *fakeReply) *protocol.Client {
 	})
 }
 
-// A session's question to its owner lists an explicit command per option,
-// each option's picture captions, and where its pictures can be seen.
+func sentAnswer(t *testing.T, respond *fakeReply) protocol.QuestionAnswerParams {
+	t.Helper()
+	var p protocol.QuestionAnswerParams
+	if raw := respond.params(); raw != nil {
+		if err := json.Unmarshal(raw, &p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return p
+}
+
+// A session's question lists a command per option, naming the version
+// listed once the question has pictures, a group or a later version, each
+// option's picture captions, and where its pictures can be seen; for an
+// ended session nothing reads, only the commands are left out.
 func TestNeedLinesNameAQuestionsOptionsAndPictures(t *testing.T) {
 	want := []string{
 		"r1 ask q-1 version 2: Merge #12 now?",
 		"  the session picks merge (Merge now): checks are green",
 		"  default wait (Wait for the review), taken at 2026-12-04T15:00:00Z if nobody answers",
-		named("  cloudfield answer r1 q-1 --option wait    # Wait for the review"),
-		named("  cloudfield answer r1 q-1 --option merge    # Merge now"),
+		named("  cloudfield answer r1 q-1 --version 2 --option wait    # Wait for the review"),
+		named("  cloudfield answer r1 q-1 --version 2 --option merge    # Merge now"),
 		"    picture 1, desktop: Checks page at 1440",
 		"    picture 2, phone: Checks page at 390 (expired)",
-		named(`  cloudfield answer r1 q-1 "<answer>"`),
+		named(`  cloudfield answer r1 q-1 --version 2 "<answer>"`),
 		named("  this question has 2 pictures, which a terminal cannot show; view them in Needs you in the Cloudfield dashboard (cloudfield gui)"),
 	}
 	if got := needLines(askItem(), dated); !slices.Equal(got, want) {
 		t.Fatalf("need lines = %q, want %q", got, want)
 	}
+	ended := askItem()
+	ended.Question.Ended = true
+	want = []string{
+		"r1 ask q-1 version 2: Merge #12 now?",
+		"  the session picks merge (Merge now): checks are green",
+		"  default wait (Wait for the review), taken at 2026-12-04T15:00:00Z if nobody answers",
+		"  the session ended and nothing reads an answer now; dismiss it in the Cloudfield dashboard",
+		"  option wait: Wait for the review",
+		"  option merge: Merge now",
+		"    picture 1, desktop: Checks page at 1440",
+		"    picture 2, phone: Checks page at 390 (expired)",
+		named("  this question has 2 pictures, which a terminal cannot show; view them in Needs you in the Cloudfield dashboard (cloudfield gui)"),
+	}
+	if got := needLines(ended, dated); !slices.Equal(got, want) {
+		t.Fatalf("need lines of an ended session = %q, want %q", got, want)
+	}
 }
 
-// cloudfield answer chooses an option only with --option and sends words
-// as words; a reply that is an option's id is refused, not guessed. Each
-// answer names the version listed and carries an idempotency key.
-func TestAnswerChoosesAnOptionOnlyWhenAsked(t *testing.T) {
+// cloudfield answer sends the version the person names and never the one
+// it reads at answer time; without one, a question with pictures is
+// refused before anything is sent. --option chooses an option and words
+// stay words; a reply that is an option's id is refused, not guessed.
+func TestAnswerSendsTheVersionReviewed(t *testing.T) {
 	respond := &fakeReply{result: protocol.QuestionAnswerResult{State: protocol.QuestionAnswered, Version: 2}}
 	c := askControl(t, respond)
 	var out bytes.Buffer
-	sent := func() protocol.QuestionAnswerParams {
-		t.Helper()
-		var p protocol.QuestionAnswerParams
-		if err := json.Unmarshal(respond.params(), &p); err != nil {
-			t.Fatal(err)
+	for _, call := range []func() error{
+		func() error { return chooseOption(c, &out, "r1", "q-1", "merge", 0) },
+		func() error { return answer(c, &out, nil, "r1", "q-1", "use staging", 0, nil, false) },
+	} {
+		if err := call(); err == nil || err.Error() != named("question q-1 on session r1 has pictures, a group or a later version, so name the version you reviewed with --version <n>; "+
+			"cloudfield sessions r1 lists it with the commands that answer it") {
+			t.Fatalf("answer without a version = %v", err)
 		}
-		return p
 	}
-	if err := chooseOption(c, &out, "r1", "q-1", "merge"); err != nil {
+	if respond.params() != nil {
+		t.Fatalf("an answer without a version reached the server: %s", respond.params())
+	}
+	if err := chooseOption(c, &out, "r1", "q-1", "merge", 1); err != nil {
 		t.Fatal(err)
 	}
-	first := sent()
-	if first.OptionID != "merge" || first.Text != "" || first.Version != 2 || !strings.HasPrefix(first.IdempotencyKey, "cli-answer-") {
-		t.Fatalf("question.answer params = %+v, want option merge at version 2 with a key", first)
+	if p := sentAnswer(t, respond); p.OptionID != "merge" || p.Version != 1 || !strings.HasPrefix(p.IdempotencyKey, "cli-answer-") {
+		t.Fatalf("question.answer params = %+v, want option merge at the version named, 1, with a key", p)
 	}
-	if err := answer(c, &out, nil, "r1", "q-1", "use staging", nil, false); err != nil {
+	first := sentAnswer(t, respond).IdempotencyKey
+	if err := answer(c, &out, nil, "r1", "q-1", "use staging", 2, nil, false); err != nil {
 		t.Fatal(err)
 	}
-	if p := sent(); p.OptionID != "" || p.Text != "use staging" || p.Version != 2 || p.IdempotencyKey == "" || p.IdempotencyKey == first.IdempotencyKey {
+	if p := sentAnswer(t, respond); p.OptionID != "" || p.Text != "use staging" || p.Version != 2 || p.IdempotencyKey == first {
 		t.Fatalf("question.answer params = %+v, want words at version 2 with a new key", p)
 	}
-	if err := answer(c, &out, strings.NewReader("merge\n"), "r1", "q-1", "-", nil, false); err != nil {
+	if err := answer(c, &out, strings.NewReader("merge\n"), "r1", "q-1", "-", 2, nil, false); err != nil {
 		t.Fatal(err)
 	}
-	if p := sent(); p.OptionID != "" || p.Text != "merge" {
+	if p := sentAnswer(t, respond); p.OptionID != "" || p.Text != "merge" {
 		t.Fatalf("question.answer params = %+v, want the words merge from stdin", p)
 	}
 	if got, want := out.String(), "session r1 question q-1: answered merge (Merge now)\nsession r1 question q-1: answered in words\nsession r1 question q-1: answered in words\n"; got != want {
 		t.Fatalf("answer printed %q, want %q", got, want)
 	}
 	before := string(respond.params())
-	err := answer(c, &out, nil, "r1", "q-1", "merge", nil, false)
-	if err == nil || err.Error() != named(`merge is the id of option merge (Merge now); to choose it: cloudfield answer r1 q-1 --option merge. To send "merge" as words: echo merge | cloudfield answer r1 q-1 -`) {
+	err := answer(c, &out, nil, "r1", "q-1", "merge", 2, nil, false)
+	if err == nil || err.Error() != named(`merge is the id of option merge (Merge now); to choose it: cloudfield answer r1 q-1 --version 2 --option merge. To send merge as words: printf '%s\n' merge | cloudfield answer r1 q-1 --version 2 -`) {
 		t.Fatalf("reply equal to an option id = %v", err)
 	}
-	if err = chooseOption(c, &out, "r1", "q-1", "ship"); err == nil || err.Error() != named("question q-1 on session r1 has no option ship: choose one of wait, merge, or answer in words: cloudfield answer r1 q-1 \"<answer>\"") {
+	if err = chooseOption(c, &out, "r1", "q-1", "ship", 2); err == nil || err.Error() != named("question q-1 on session r1 has no option ship: choose one of wait, merge, or answer in words: cloudfield answer r1 q-1 \"<answer>\"") {
 		t.Fatalf("unknown option = %v", err)
 	}
 	if string(respond.params()) != before {
@@ -476,10 +510,11 @@ func TestAnswerShowsQuestionRefusals(t *testing.T) {
 		reason, message, want string
 	}{
 		{protocol.ErrorReasonVersionChanged, "question.answer: question q-1 changed: it is at version 3 now; review it again and answer that version",
-			named("question.answer: question q-1 changed: it is at version 3 now; review it again and answer that version; cloudfield sessions r1 shows it as it is now")},
-		{"already_answered", "question.answer: question q-1 is already answered by Ada", "rpc error -32003: question.answer: question q-1 is already answered by Ada"},
+			named("question.answer: question q-1 changed: it is at version 3 now; review it again and answer that version; cloudfield sessions r1 lists it as it is now")},
+		{protocol.ErrorReasonAlreadyAnswered, "question q-1 is already answered since 2026-12-04 14:00 UTC by Ada",
+			named("question q-1 is already answered since 2026-12-04 14:00 UTC by Ada; Past questions in Needs you in the Cloudfield dashboard (cloudfield gui) shows the answer")},
 		{protocol.ErrorReasonPicturesExpired, "question.answer: every picture of option merge has expired; ask the session for new pictures, or answer in words",
-			named("question.answer: every picture of option merge has expired; ask the session for new pictures, or answer in words; view the pictures in Needs you in the Cloudfield dashboard (cloudfield gui)")},
+			named("question.answer: every picture of option merge has expired; ask the session for new pictures, or answer in words; Ask for new pictures is in Needs you in the Cloudfield dashboard (cloudfield gui)")},
 	} {
 		data, err := json.Marshal(protocol.QuestionRefusal{Reason: tc.reason, Version: 3, State: protocol.QuestionOpen})
 		if err != nil {
@@ -488,7 +523,7 @@ func TestAnswerShowsQuestionRefusals(t *testing.T) {
 		respond.mu.Lock()
 		respond.err = &protocol.Error{Code: protocol.CodeConflict, Message: tc.message, Data: data}
 		respond.mu.Unlock()
-		if err := chooseOption(c, &bytes.Buffer{}, "r1", "q-1", "merge"); err == nil || err.Error() != tc.want {
+		if err := chooseOption(c, &bytes.Buffer{}, "r1", "q-1", "merge", 2); err == nil || err.Error() != tc.want {
 			t.Fatalf("%s refusal = %v, want %q", tc.reason, err, tc.want)
 		}
 	}
@@ -496,7 +531,7 @@ func TestAnswerShowsQuestionRefusals(t *testing.T) {
 	respond.mu.Lock()
 	respond.err = &protocol.Error{Code: protocol.CodeDenied, Message: refusal}
 	respond.mu.Unlock()
-	if err := answer(c, &bytes.Buffer{}, nil, "r1", "q-1", "later", nil, false); err == nil || !strings.Contains(err.Error(), refusal) {
+	if err := answer(c, &bytes.Buffer{}, nil, "r1", "q-1", "later", 2, nil, false); err == nil || !strings.Contains(err.Error(), refusal) {
 		t.Fatalf("refused answer = %v, want the server's words", err)
 	}
 }
@@ -518,7 +553,7 @@ func TestAnswerSendsALateAnswerToADefaultedQuestion(t *testing.T) {
 		protocol.MethodQuestionAnswer: respond,
 	})
 	var out bytes.Buffer
-	if err := chooseOption(c, &out, "r1", "q-1", "merge"); err != nil {
+	if err := chooseOption(c, &out, "r1", "q-1", "merge", 0); err != nil {
 		t.Fatal(err)
 	}
 	// A default taken days ago still takes a late answer, so defaults are
@@ -533,29 +568,60 @@ func TestAnswerSendsALateAnswerToADefaultedQuestion(t *testing.T) {
 	list.mu.Lock()
 	list.result = protocol.AttentionListResult{Items: []protocol.AttentionItem{}, Defaulted: []protocol.AttentionItem{defaulted(true)}}
 	list.mu.Unlock()
-	if err := chooseOption(c, &out, "r1", "q-1", "merge"); err == nil || !strings.Contains(err.Error(), "has nothing pending for you with id q-1") {
+	if err := chooseOption(c, &out, "r1", "q-1", "merge", 0); err == nil || !strings.Contains(err.Error(), "has nothing pending for you with id q-1") {
 		t.Fatalf("answer to an ended session's default = %v, want nothing pending", err)
 	}
 }
 
-// --option is refused beside words, --values or --always before any call.
-func TestRunAnswerRefusesOptionBesideOtherAnswers(t *testing.T) {
-	for _, args := range [][]string{{"r1", "q-1", "--option", "merge", "--always"}, {"r1", "q-1", "--option", "merge", "--values", "{}"}} {
-		if err := runAnswer(args); err == nil || !strings.Contains(err.Error(), "--option chooses an option of a session's question") {
-			t.Fatalf("runAnswer %v = %v", args, err)
+// Only --option and --version, given as such, are flags in the reply's
+// place: any other argument there is the reply, as before, even one
+// starting with -; --values and --always still follow it.
+func TestParseAnswerArgsKeepsRepliesAsBefore(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want answerArgs
+	}{
+		{[]string{"r1", "q-1", "-1"}, answerArgs{run: "r1", id: "q-1", reply: "-1"}},
+		{[]string{"r1", "q-1", "-1 day"}, answerArgs{run: "r1", id: "q-1", reply: "-1 day"}},
+		{[]string{"r1", "q-1", "- use staging"}, answerArgs{run: "r1", id: "q-1", reply: "- use staging"}},
+		{[]string{"r1", "q-1", "-"}, answerArgs{run: "r1", id: "q-1", reply: "-"}},
+		{[]string{"r1", "q-1", "--option", "-1"}, answerArgs{run: "r1", id: "q-1", option: "-1"}},
+		{[]string{"r1", "q-1", "--version", "2", "--option", "merge"}, answerArgs{run: "r1", id: "q-1", option: "merge", version: 2}},
+		{[]string{"r1", "q-1", "--option=merge", "--version=2"}, answerArgs{run: "r1", id: "q-1", option: "merge", version: 2}},
+		{[]string{"r1", "q-1", "--version", "2", "-1 day"}, answerArgs{run: "r1", id: "q-1", reply: "-1 day", version: 2}},
+		{[]string{"r1", "q-1", "later", "--version", "2"}, answerArgs{run: "r1", id: "q-1", reply: "later", version: 2}},
+		{[]string{"r1", "req-1", "allow-1", "--always"}, answerArgs{run: "r1", id: "req-1", reply: "allow-1", always: true}},
+		{[]string{"r1", "req-1", "-1", "--values", "{}"}, answerArgs{run: "r1", id: "req-1", reply: "-1", values: "{}"}},
+	} {
+		if got, err := parseAnswerArgs(tc.args); err != nil || got != tc.want {
+			t.Errorf("parseAnswerArgs(%q) = %+v, %v; want %+v", tc.args, got, err, tc.want)
 		}
 	}
-	if err := runAnswer([]string{"r1", "q-1", "--option", "merge", "now"}); err == nil || !strings.Contains(err.Error(), "quote a text answer") {
-		t.Fatalf("runAnswer with words after --option = %v", err)
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"r1", "q-1", "--option", "merge", "--always"}, "--option chooses an option of a session's question"},
+		{[]string{"r1", "q-1", "--option", "merge", "--values", "{}"}, "--option chooses an option of a session's question"},
+		{[]string{"r1", "q-1", "--option", "merge", "now"}, "quote a text answer"},
+		{[]string{"r1", "q-1", "--version", "two", "--option", "merge"}, "--version"},
+		{[]string{"r1", "q-1", "--version", "2"}, "usage"},
+		{[]string{"r1", "q-1", "--option"}, "--option needs a value"},
+	} {
+		if _, err := parseAnswerArgs(tc.args); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("parseAnswerArgs(%q) = %v, want %q", tc.args, err, tc.want)
+		}
 	}
 }
 
 // On a question at version 1 with no pictures and no group, a reply equal
-// to an option's id still chooses it, as before; a group makes it words-only.
+// to an option's id still chooses it, as before, and needs no version; a
+// group makes the version required and such a reply words-only.
 func TestAnswerKeepsOptionRepliesForPlainQuestions(t *testing.T) {
 	item := askItem()
 	q := item.Question
 	q.Version, q.Options[1].Pictures = 1, nil
+	q.Options = append(q.Options, protocol.CoordQuestionOption{ID: "-1", Label: "Roll back one"})
 	respond := &fakeReply{result: protocol.QuestionAnswerResult{State: protocol.QuestionAnswered, Version: 1}}
 	list := &fakeReply{result: protocol.AttentionListResult{Items: []protocol.AttentionItem{item}}}
 	c := fakeControlMethods(t, map[string]*fakeReply{
@@ -564,19 +630,40 @@ func TestAnswerKeepsOptionRepliesForPlainQuestions(t *testing.T) {
 		protocol.MethodQuestionAnswer: respond,
 	})
 	var out bytes.Buffer
-	if err := answer(c, &out, nil, "r1", "q-1", "merge", nil, false); err != nil {
-		t.Fatal(err)
+	for _, reply := range []string{"merge", "-1"} {
+		if err := answer(c, &out, nil, "r1", "q-1", reply, 0, nil, false); err != nil {
+			t.Fatal(err)
+		}
+		if p := sentAnswer(t, respond); p.OptionID != reply || p.Text != "" || p.Version != 0 {
+			t.Fatalf("question.answer params = %+v; want option %s with no version, as before", p, reply)
+		}
 	}
-	var p protocol.QuestionAnswerParams
-	if err := json.Unmarshal(respond.params(), &p); err != nil || p.OptionID != "merge" || p.Text != "" || p.Version != 1 {
-		t.Fatalf("question.answer params = %s, %v; want option merge", respond.params(), err)
-	}
-	if got, want := out.String(), "session r1 question q-1: answered merge (Merge now)\n"; got != want {
+	if got, want := out.String(), "session r1 question q-1: answered merge (Merge now)\nsession r1 question q-1: answered -1 (Roll back one)\n"; got != want {
 		t.Fatalf("answer printed %q, want %q", got, want)
+	}
+	if lines := needLines(item, dated); !slices.Contains(lines, named("  cloudfield answer r1 q-1 --option merge    # Merge now")) {
+		t.Fatalf("need lines = %q, want commands without a version", lines)
 	}
 	q.Group = &protocol.QuestionGroup{ID: "release"}
 	list.answer(protocol.AttentionListResult{Items: []protocol.AttentionItem{item}})
-	if err := answer(c, &out, nil, "r1", "q-1", "merge", nil, false); err == nil || !strings.Contains(err.Error(), "--option merge") {
+	if err := answer(c, &out, nil, "r1", "q-1", "merge", 0, nil, false); err == nil || !strings.Contains(err.Error(), "--version <n>") {
+		t.Fatalf("reply in a group without a version = %v, want the version required", err)
+	}
+	if err := answer(c, &out, nil, "r1", "q-1", "merge", 1, nil, false); err == nil || !strings.Contains(err.Error(), "--version 1 --option merge") {
 		t.Fatalf("reply equal to an option id in a group = %v, want refused", err)
+	}
+}
+
+// --option on a teammate's question says it is answered in words.
+func TestChooseOptionOnATeammatesQuestion(t *testing.T) {
+	room := protocol.AttentionItem{Kind: protocol.AttentionKindRoomQuestion, RunID: "r1", WorkspaceID: "ws1",
+		Message: &protocol.AttentionMessage{ID: "msg-q", Body: "Ship it?"}}
+	c := fakeControlMethods(t, map[string]*fakeReply{
+		protocol.MethodRunGet:        {result: protocol.RunResult{Run: protocol.Run{ID: "r1", WorkspaceID: "ws1", Status: "running"}}},
+		protocol.MethodAttentionList: {result: protocol.AttentionListResult{Items: []protocol.AttentionItem{room}}},
+	})
+	if err := chooseOption(c, &bytes.Buffer{}, "r1", "msg-q", "yes", 0); err == nil ||
+		err.Error() != named(`msg-q is a teammate's question, answered in words: cloudfield answer r1 msg-q "<answer>"`) {
+		t.Fatalf("--option on a teammate's question = %v", err)
 	}
 }

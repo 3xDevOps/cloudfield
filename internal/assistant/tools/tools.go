@@ -248,6 +248,9 @@ func (s *Server) dispatch(ctx context.Context, req protocol.Request) (json.RawMe
 			return nil, rpcErr
 		}
 	}
+	if rpcErr := refusedAnswerVersion(req); rpcErr != nil {
+		return nil, rpcErr
+	}
 	if rpcErr := refusedWatch(req); rpcErr != nil {
 		return nil, rpcErr
 	}
@@ -312,6 +315,21 @@ func (s *Server) answersQuestions(ctx context.Context) *protocol.Error {
 			"give it one with `cloudfield grant set --workspace <name> --allow answer.questions`, or answer the question yourself in Needs you or with `cloudfield answer`"}
 	}
 	return nil
+}
+
+// refusedAnswerVersion refuses, before any card is made, a question.answer
+// naming a version: the server takes a version-less answer only to a
+// question with no pictures at version 1, so a picture question is never
+// approved on a card the model proposed.
+func refusedAnswerVersion(req protocol.Request) *protocol.Error {
+	if req.Method != protocol.MethodQuestionAnswer {
+		return nil
+	}
+	if p, err := protocol.DecodeParams[protocol.QuestionAnswerParams](req.Params); err != nil || p.Version == 0 {
+		return nil
+	}
+	return &protocol.Error{Code: protocol.CodeInvalidParams, Message: req.Method + ": the Assistant answers no question with pictures or a later version, so it names no version; " +
+		"answer that question yourself in Needs you or with `cloudfield answer`"}
 }
 
 // refusedWatch refuses, before any card is made, a watch.create the server

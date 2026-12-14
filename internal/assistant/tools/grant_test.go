@@ -50,6 +50,29 @@ func TestQuestionAnswerOnlyForAMemberWhoUsesGrants(t *testing.T) {
 	}
 }
 
+// TestAssistantAnswersNameNoVersion: a question.answer naming a version,
+// which only a question with pictures or past version 1 needs, is refused
+// before any card or call, so the Assistant never approves a picture
+// question on a card it proposed.
+func TestAssistantAnswersNameNoVersion(t *testing.T) {
+	caller := &attentionCaller{}
+	var cards int
+	s := &Server{Caller: caller, Member: "m1", Delegates: func(context.Context) (bool, error) { return true, nil },
+		Confirm: func(context.Context, protocol.AssistantConfirmation) error {
+			cards++
+			return nil
+		}}
+	for _, params := range []string{`{"question_id":"q-1","option_id":"merge","version":2}`, `{"question_id":"q-1","text":"merge","version":1}`} {
+		_, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodQuestionAnswer, Params: json.RawMessage(params)})
+		if perr == nil || perr.Code != protocol.CodeInvalidParams || !strings.Contains(perr.Message, "the Assistant answers no question with pictures or a later version") {
+			t.Fatalf("answer %s = %v, want it refused", params, perr)
+		}
+	}
+	if cards != 0 || len(caller.calls) != 0 {
+		t.Fatalf("refused answers raised %d cards and called %v", cards, caller.calls)
+	}
+}
+
 // TestAWatchTheServerWouldRefuseIsRefusedBeforeACard: a relaying
 // watch.create from the Assistant naming another source or a server key is
 // refused before any card or call.

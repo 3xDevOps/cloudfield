@@ -23,55 +23,101 @@ func init() {
 		name:  "answer",
 		short: "answer a session's question or permission request (cloudfield sessions <session-id> lists them)",
 		usage: "cloudfield answer <session-id> <request-id> <option-id> [--values <json>] [--always]  (--always requires a running Enhanced session)\n" +
-			"cloudfield answer <session-id> <question-id> --option <option-id> | <answer> | -",
+			"cloudfield answer <session-id> <question-id> [--version <n>] --option <option-id> | <answer> | -",
 		example: "cloudfield answer run-d6ay38tj8j req-7 allow-1\n" +
 			"cloudfield answer run-d6ay38tj8j q-1 --option wait\n" +
+			"cloudfield answer run-d6ay38tj8j q-1 --version 2 --option wait\n" +
 			"cloudfield answer run-d6ay38tj8j q-1 \"use the staging database\"",
 		run: runAnswer,
 	})
 }
 
 const answerUsage = "usage: cloudfield answer <session-id> <request-id> <option-id> [--values '<json object>'] [--always]  (--always requires a running Enhanced session)\n" +
-	"   or: cloudfield answer <session-id> <question-id> --option <option-id> | \"<answer>\" | -   (a session's question: --option chooses an option; anything else is your answer in words)\n" +
-	"   or: cloudfield answer <session-id> <question-id> \"<answer>\"|-   (a teammate's question)"
+	"   or: cloudfield answer <session-id> <question-id> [--version <n>] --option <option-id> | \"<answer>\" | -   (a session's question)\n" +
+	"   or: cloudfield answer <session-id> <question-id> \"<answer>\"|-   (a teammate's question)\n" +
+	"A session's question: --option chooses an option; anything else is your answer in words, - reads it from stdin.\n" +
+	"On a question at version 1 with no pictures and no group, an answer that is an option's id chooses that option, as before;\n" +
+	"send such words with printf '%s\\n' <words> | cloudfield answer <session-id> <question-id> -. Any other question needs --version <n>,\n" +
+	"the version you reviewed, which cloudfield sessions <session-id> prints in each command that answers it."
 
-func runAnswer(args []string) error {
+// answerFlags are the flags an answer's third argument may start with; any
+// other argument there, even one starting with -, is the answer.
+var answerFlags = []string{"option", "version"}
+
+// answerArgs is what cloudfield answer was asked: an answer, or an
+// option of a session's question, at version.
+type answerArgs struct {
+	run, id, reply, option, values string
+	version                        int
+	always                         bool
+}
+
+func parseAnswerArgs(args []string) (answerArgs, error) {
 	if len(args) < 3 || strings.HasPrefix(args[0], "-") || strings.HasPrefix(args[1], "-") {
-		return errors.New(named(answerUsage))
+		return answerArgs{}, errors.New(named(answerUsage))
 	}
+	a := answerArgs{run: args[0], id: args[1]}
 	fs := newFlagSet("answer")
-	values := fs.String("values", "", "form values for an agent's question that has a form, as a JSON object")
-	always := fs.Bool("always", false, "with allow once in a running Enhanced session, also approve later eligible tool requests in this session and its subsessions until cloudfield session set <session-id> --permission-prompts ask")
-	option := fs.String("option", "", "the id of the option to choose for a session's question")
-	reply, rest := args[2], args[3:]
-	if reply != "-" && strings.HasPrefix(reply, "-") {
-		reply, rest = "", args[2:]
+	fs.StringVar(&a.values, "values", "", "form values for an agent's question that has a form, as a JSON object")
+	fs.BoolVar(&a.always, "always", false, "with allow once in a running Enhanced session, also approve later eligible tool requests in this session and its subsessions until cloudfield session set <session-id> --permission-prompts ask")
+	fs.StringVar(&a.option, "option", "", "the id of the option to choose for a session's question")
+	fs.IntVar(&a.version, "version", 0, "the version of a session's question you reviewed")
+	rest := args[2:]
+	for len(rest) > 0 {
+		name, value, inline := strings.Cut(strings.TrimPrefix(rest[0], "--"), "=")
+		if !strings.HasPrefix(rest[0], "--") || !slices.Contains(answerFlags, name) {
+			break
+		}
+		if !inline {
+			if len(rest) < 2 {
+				return answerArgs{}, fmt.Errorf("--%s needs a value", name)
+			}
+			value, rest = rest[1], rest[1:]
+		}
+		if err := fs.Set(name, value); err != nil {
+			return answerArgs{}, fmt.Errorf("--%s: %w", name, err)
+		}
+		rest = rest[1:]
+	}
+	if a.option == "" && len(rest) > 0 {
+		a.reply, rest = rest[0], rest[1:]
 	}
 	if err := fs.Parse(rest); err != nil {
-		return err
-	}
-	if fs.NArg() > 0 {
-		return fmt.Errorf("%s\n   (quote a text answer as one argument)", named(answerUsage))
+		return answerArgs{}, err
 	}
 	switch {
-	case *option != "" && (reply != "" || *values != "" || *always):
-		return errors.New("--option chooses an option of a session's question and takes no answer in words, --values or --always")
-	case *option == "" && reply == "":
-		return errors.New(named(answerUsage))
+	case fs.NArg() > 0:
+		return answerArgs{}, fmt.Errorf("%s\n   (quote a text answer as one argument)", named(answerUsage))
+	case a.option != "" && (a.reply != "" || a.values != "" || a.always):
+		return answerArgs{}, errors.New("--option chooses an option of a session's question and takes no answer in words, --values or --always")
+	case a.version != 0 && (a.values != "" || a.always):
+		return answerArgs{}, errors.New("--version names the version of a session's question and takes no --values or --always")
+	case a.version < 0:
+		return answerArgs{}, errors.New("--version is a question version from 1")
+	case a.option == "" && a.reply == "":
+		return answerArgs{}, errors.New(named(answerUsage))
 	}
-	if *option != "" {
+	return a, nil
+}
+
+func runAnswer(args []string) error {
+	a, err := parseAnswerArgs(args)
+	if err != nil {
+		return err
+	}
+	if a.option != "" {
 		return withControl(func(c *protocol.Client) error {
-			return chooseOption(c, os.Stdout, args[0], args[1], *option)
+			return chooseOption(c, os.Stdout, a.run, a.id, a.option, a.version)
 		})
 	}
 	var form map[string]any
-	if *values != "" {
-		if err := json.Unmarshal([]byte(*values), &form); err != nil {
+	if a.values != "" {
+		if err = json.Unmarshal([]byte(a.values), &form); err != nil {
 			return fmt.Errorf("--values must be a JSON object: %w", err)
 		}
 	}
 	return withControl(func(c *protocol.Client) error {
-		return answer(c, os.Stdout, os.Stdin, args[0], args[1], reply, form, *always)
+		return answer(c, os.Stdout, os.Stdin, a.run, a.id, a.reply, a.version, form, a.always)
 	})
 }
 
@@ -242,17 +288,27 @@ func askLines(it protocol.AttentionItem, add func(string, ...any)) {
 	if q.Default != "" {
 		add("default %s (%s), taken at %s if nobody answers", printable(q.Default), label(q.Default), printable(q.Deadline))
 	}
-	if q.Ended {
-		if !q.ToParent {
-			add("the session ended and nothing reads an answer now; dismiss it in the Cloudfield dashboard")
-			return
-		}
+	answers := !q.Ended || q.ToParent
+	switch {
+	case !answers:
+		add("the session ended and nothing reads an answer now; dismiss it in the Cloudfield dashboard")
+	case q.Ended:
 		add("the session ended; an answer goes to its parent session")
+	}
+	// A question past its first version, with pictures or in a group is
+	// answered only at the version reviewed, so its commands name it.
+	pinned := ""
+	if !wordsChooseOption(q) {
+		pinned = fmt.Sprintf(" --version %d", q.Version)
 	}
 	// The server takes only letters, digits, - and _ in an option's id.
 	pictures := 0
 	for _, o := range q.Options {
-		add(named("cloudfield answer %s %s --option %s    # %s"), run, quoted, o.ID, printable(o.Label))
+		if answers {
+			add(named("cloudfield answer %s %s%s --option %s    # %s"), run, quoted, pinned, o.ID, printable(o.Label))
+		} else {
+			add("option %s: %s", o.ID, printable(o.Label))
+		}
 		for i, p := range o.Pictures {
 			expired := ""
 			if p.Expired {
@@ -262,7 +318,9 @@ func askLines(it protocol.AttentionItem, add func(string, ...any)) {
 		}
 		pictures += len(o.Pictures)
 	}
-	add(named("cloudfield answer %s %s \"<answer>\""), run, quoted)
+	if answers {
+		add(named("cloudfield answer %s %s%s \"<answer>\""), run, quoted, pinned)
+	}
 	switch pictures {
 	case 0:
 	case 1:
@@ -285,13 +343,19 @@ func printNeeds(w io.Writer, r protocol.Run, items []protocol.AttentionItem) err
 }
 
 // answerAsk answers a session's question to its owner with option, or with
-// reply in words, - reading them from stdin. A reply that is an option's
-// id chooses it only where wordsChooseOption says so, and is refused
-// elsewhere.
-func answerAsk(c *protocol.Client, w io.Writer, stdin io.Reader, it protocol.AttentionItem, option, reply string) error {
+// reply in words, - reading them from stdin, at version, the version the
+// person reviewed. A question wordsChooseOption calls plain needs no
+// version, and there a reply that is an option's id chooses it; any other
+// needs version, and refuses such a reply.
+func answerAsk(c *protocol.Client, w io.Writer, stdin io.Reader, it protocol.AttentionItem, option, reply string, version int) error {
 	q := it.Question
-	params := protocol.QuestionAnswerParams{QuestionID: q.ID, Version: q.Version, IdempotencyKey: answerKey()}
+	plain := wordsChooseOption(q)
 	quoted := shellquote.Quote(q.ID)
+	if version == 0 && !plain {
+		return fmt.Errorf(named("question %s on session %s has pictures, a group or a later version, so name the version you reviewed with --version <n>; "+
+			"cloudfield sessions %s lists it with the commands that answer it"), q.ID, it.RunID, it.RunID)
+	}
+	params := protocol.QuestionAnswerParams{QuestionID: q.ID, Version: version, IdempotencyKey: answerKey()}
 	label := func(id string) (string, bool) {
 		for _, o := range q.Options {
 			if o.ID == id {
@@ -312,12 +376,13 @@ func answerAsk(c *protocol.Client, w io.Writer, stdin io.Reader, it protocol.Att
 				q.ID, it.RunID, printable(option), strings.Join(ids, ", "), it.RunID, quoted)
 		}
 		params.OptionID, shown = option, fmt.Sprintf("%s (%s)", option, l)
-	} else if l, ok := label(reply); ok && wordsChooseOption(q) {
+	} else if l, ok := label(reply); ok && plain {
 		params.OptionID, shown = reply, fmt.Sprintf("%s (%s)", reply, l)
 	} else {
 		if ok {
-			return fmt.Errorf(named("%s is the id of option %s (%s); to choose it: cloudfield answer %s %s --option %s. To send \"%s\" as words: echo %s | cloudfield answer %s %s -"),
-				reply, reply, l, it.RunID, quoted, reply, reply, reply, it.RunID, quoted)
+			pinned := fmt.Sprintf("%s %s --version %d", it.RunID, quoted, version)
+			return fmt.Errorf(named("%s is the id of option %s (%s); to choose it: cloudfield answer %s --option %s. To send %s as words: printf '%%s\\n' %s | cloudfield answer %s -"),
+				reply, reply, l, pinned, reply, shellquote.Quote(reply), shellquote.Quote(reply), pinned)
 		}
 		text, err := stdinText(reply, "answer", stdin)
 		if err != nil {
@@ -355,8 +420,9 @@ func answerKey() string {
 	return "cli-answer-" + hex.EncodeToString(b[:])
 }
 
-// questionRefused adds where to look next to the server's version_changed
-// and pictures_expired refusals; any other error passes through.
+// questionRefused adds where to look next to the server's version_changed,
+// already_answered and pictures_expired refusals; any other error passes
+// through.
 func questionRefused(runID string, err error) error {
 	var perr *protocol.Error
 	if !errors.As(err, &perr) || perr.Code != protocol.CodeConflict {
@@ -368,15 +434,14 @@ func questionRefused(runID string, err error) error {
 	}
 	switch data.Reason {
 	case protocol.ErrorReasonVersionChanged:
-		return fmt.Errorf(named("%s; cloudfield sessions %s shows it as it is now"), perr.Message, runID)
+		return fmt.Errorf(named("%s; cloudfield sessions %s lists it as it is now"), perr.Message, runID)
+	case protocol.ErrorReasonAlreadyAnswered:
+		return fmt.Errorf(named("%s; Past questions in Needs you in the Cloudfield dashboard (cloudfield gui) shows the answer"), perr.Message)
 	case protocol.ErrorReasonPicturesExpired:
-		return fmt.Errorf(named("%s; "+picturesWhere), perr.Message)
+		return fmt.Errorf(named("%s; Ask for new pictures is in Needs you in the Cloudfield dashboard (cloudfield gui)"), perr.Message)
 	}
 	return err
 }
-
-// picturesWhere says where a person sees a question's pictures.
-const picturesWhere = "view the pictures in Needs you in the Cloudfield dashboard (cloudfield gui)"
 
 func controlHeld(runID string, err error) error {
 	var perr *protocol.Error
@@ -413,8 +478,9 @@ func pending(c *protocol.Client, r protocol.Run, id string) (*protocol.Attention
 	return nil, fmt.Errorf(named("session %s has nothing pending for you with id %s; it may be answered already. cloudfield sessions %s lists what is pending"), r.ID, id, r.ID)
 }
 
-// chooseOption answers a session's question to its owner with option.
-func chooseOption(c *protocol.Client, w io.Writer, runID, id, option string) error {
+// chooseOption answers a session's question to its owner with option, at
+// version, the version the person reviewed.
+func chooseOption(c *protocol.Client, w io.Writer, runID, id, option string, version int) error {
 	r, err := getRun(c, runID)
 	if err != nil {
 		return err
@@ -423,13 +489,16 @@ func chooseOption(c *protocol.Client, w io.Writer, runID, id, option string) err
 	if err != nil {
 		return err
 	}
-	if it.Kind != protocol.AttentionKindAsk || it.Question == nil {
+	switch {
+	case it.Kind == protocol.AttentionKindRoomQuestion:
+		return fmt.Errorf(named("%s is a teammate's question, answered in words: cloudfield answer %s %s \"<answer>\""), id, r.ID, shellquote.Quote(id))
+	case it.Kind != protocol.AttentionKindAsk || it.Question == nil:
 		return fmt.Errorf(named("--option chooses an option of a session's question; %s is a %s: cloudfield answer %s %s <option-id>"), id, it.Kind, r.ID, shellquote.Quote(id))
 	}
-	return answerAsk(c, w, nil, *it, option, "")
+	return answerAsk(c, w, nil, *it, option, "", version)
 }
 
-func answer(c *protocol.Client, w io.Writer, stdin io.Reader, runID, id, reply string, values map[string]any, always bool) error {
+func answer(c *protocol.Client, w io.Writer, stdin io.Reader, runID, id, reply string, version int, values map[string]any, always bool) error {
 	r, err := getRun(c, runID)
 	if err != nil {
 		return err
@@ -462,7 +531,7 @@ func answer(c *protocol.Client, w io.Writer, stdin io.Reader, runID, id, reply s
 	key := "cli-answer-" + id
 	switch it.Kind {
 	case protocol.AttentionKindAsk:
-		return answerAsk(c, w, stdin, *it, "", reply)
+		return answerAsk(c, w, stdin, *it, "", reply, version)
 	case protocol.AttentionKindRoomQuestion:
 		if it.Message == nil {
 			break

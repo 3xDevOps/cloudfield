@@ -371,8 +371,11 @@ question keeps its id and stays open; its version goes up by one.
 
 // reportPicturesUsage follows reportQuestionsUsage where coord.status
 // lists protocol.CapabilityAskPictures.
-const reportPicturesUsage = `Each question may also carry "group" and, per option, "pictures", as for
-ask --owner --question-file. A field report does not know is refused.
+const reportPicturesUsage = `Each question may also carry "group": {"id", "name"} and, per option,
+"pictures": [{"packet_id", "artifact_id", "viewport", "caption", "alt"}], as
+for ask --owner --question-file. A field report does not know is refused, and
+so is "replaces": new pictures for an open question go through
+ask --owner --question-file <path> --replaces <question-id>.
 `
 
 // reportQuestionsUsage follows report's usage where coord.status lists
@@ -750,8 +753,13 @@ func ask(ctx context.Context, socket string, args []string, in io.Reader, errOut
 		err := coordtransport.Call(ctx, socket, protocol.MethodCoordWithdraw, protocol.CoordWithdrawParams{QuestionID: *withdraw}, &out)
 		return out, err
 	}
-	if !*owner && (*questionFile != "" || *replaces != "") {
+	var replacesSet bool
+	fs.Visit(func(f *flag.Flag) { replacesSet = replacesSet || f.Name == "replaces" })
+	switch {
+	case !*owner && (*questionFile != "" || replacesSet):
 		return protocol.CoordAskResult{}, usageError("--question-file and --replaces go with --owner")
+	case replacesSet && *replaces == "":
+		return protocol.CoordAskResult{}, usageError("--replaces takes the id of your open question")
 	}
 	target := to
 	if *owner {
@@ -893,7 +901,8 @@ func report(ctx context.Context, socket string, args []string, in io.Reader, err
 	}
 	var questions []protocol.CoordQuestion
 	if *questionsFile != "" {
-		if qerr := readQuestions("report: --questions-file", *questionsFile, in, &questions); qerr != nil {
+		var qerr error
+		if questions, qerr = reportQuestions(*questionsFile, in); qerr != nil {
 			return protocol.CoordReportResult{}, qerr
 		}
 	}

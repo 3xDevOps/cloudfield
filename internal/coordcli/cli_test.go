@@ -272,7 +272,7 @@ func TestCLIHelpOffersQuestionsOnlyWithTheirCapability(t *testing.T) {
 		if !strings.HasPrefix(ask, baseAsk) || !strings.HasPrefix(report, baseReport) ||
 			strings.Contains(ask, "ask --owner") != tc.owner || strings.Contains(report, "--questions-file") != tc.file ||
 			strings.Contains(report, "ask --withdraw <question-id>") != tc.file ||
-			strings.Contains(ask, "--question-file <path>") != tc.pictures || strings.Contains(report, `"pictures"`) != tc.pictures {
+			strings.Contains(ask, "--question-file <path>") != tc.pictures || strings.Contains(report, `"pictures": [{"packet_id"`) != tc.pictures || strings.Contains(report, `"replaces"`) != tc.pictures {
 			t.Fatalf("capabilities %v: ask help %q, report help %q", tc.capabilities, ask, report)
 		}
 	}

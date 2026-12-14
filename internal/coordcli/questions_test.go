@@ -44,6 +44,8 @@ func TestCLIQuestionsFileRefusesUnknownFields(t *testing.T) {
 		{`[{"text": "Ship?", "options": [{"id": "a", "label": "Ship", "picture": []}], "default": "a"}]`, `unknown field "picture"`},
 		{`[{"text": "Ship?", "options": [{"id": "a", "label": "Ship"}], "default": "a", "deadline": 30}]`, `unknown field "deadline"`},
 		{`[{"text": "Ship?", "options": [{"id": "a", "label": "Ship"}], "default": "a"}] []`, "after the list"},
+		{`[{"text": "Ship?", "options": [{"id": "a", "label": "Ship"}], "default": "a", "replaces": "q-1"}]`, "replaces is not a question field; use ask --owner --replaces <question-id>"},
+		{`[{"text": "Ship?", "options": [{"id": "a", "label": "Ship", "pictures": [{"packet_id": "p", "artifact_id": "a", "viewport": "phone", "caption": "c", "alt": "a", "verified": false}]}], "default": "a"}]`, `"verified" is set by the server; leave it out`},
 	} {
 		code, raw := runCLI(t, s.path, []string{"report", "waiting", "--questions-file", writeFile(t, tc.file), "--idempotency-key", "k", "waiting on CI"}, "")
 		if code == ExitOK || !strings.Contains(errorMessage(t, raw), tc.want) {
@@ -123,6 +125,12 @@ func TestCLIAskOwnerQuestionFile(t *testing.T) {
 		want string
 	}{
 		{[]string{"ask", "--owner", "--question-file", writeFile(t, `{"text": "Ship?", "options": [{"id": "a", "label": "Ship"}], "default": "a", "to": "owner"}`)}, `unknown field "to"`},
+		{[]string{"ask", "--owner", "--question-file", writeFile(t, `{"text": "Ship?", "options": [{"id": "a", "label": "Ship"}], "default": "a", "replaces": ""}`)}, "use ask --owner --replaces <question-id>"},
+		{[]string{"ask", "--owner", "--question-file", writeFile(t, `{"text": "Ship?", "options": [{"id": "a", "label": "Ship", "pictures": [{"packet_id": "p", "artifact_id": "a", "viewport": "phone", "caption": "c", "alt": "a", "digest": "sha256:0"}]}], "default": "a"}`)}, `"digest" is set by the server; leave it out`},
+		{[]string{"ask", "--owner", "--question-file", file, "--replaces", ""}, "--replaces takes the id of your open question"},
+		{[]string{"ask", "--owner", "--replaces=", "--body", "Ship?"}, "--replaces takes the id of your open question"},
+		{[]string{"ask", "--withdraw", "q-1", "--question-file", file}, "ask --withdraw takes one question id and nothing else"},
+		{[]string{"ask", "--withdraw", "q-1", "--replaces", "q-1"}, "ask --withdraw takes one question id and nothing else"},
 		{[]string{"ask", "--owner", "--question-file", file, "--body", "Ship?"}, "--question-file replaces --body"},
 		{[]string{"ask", "--owner", "--question-file", file, "--option", "a=Ship"}, "--question-file replaces --option"},
 		{[]string{"ask", "--owner", "--question-file", file, "Ship?"}, "--question-file replaces the message body"},
