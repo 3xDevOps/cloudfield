@@ -17,12 +17,9 @@ type AssistantAskParams struct {
 	Card           string `json:"card,omitempty"`
 }
 
-// Decisions on a card from a connector: it declines, and an approval is
-// refused, since only the member approves, from a signed-in device.
-const (
-	AssistantAskApprove = "approve"
-	AssistantAskDecline = "decline"
-)
+// AssistantAskDecline is the one decision a connector makes on a card: only
+// the member approves, from a signed-in device.
+const AssistantAskDecline = "decline"
 
 // States of a connector turn.
 const (

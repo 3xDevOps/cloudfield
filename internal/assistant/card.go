@@ -231,6 +231,14 @@ func (s *Service) raise(ctx context.Context, m *member, c *protocol.AssistantCon
 	// Two equal calls at once must not both find no card and make two.
 	m.raising.Lock()
 	defer m.raising.Unlock()
+	// A call of a turn that turning the assistant off ended raises no card,
+	// while it is off or once it is on again.
+	if err := ctx.Err(); err != nil {
+		return nil, 0, err
+	}
+	if err := s.refuseOff(ctx, m.id); err != nil {
+		return nil, 0, err
+	}
 	conv, err := s.stored(ctx, m.id)
 	if err != nil {
 		return nil, 0, err
@@ -525,28 +533,23 @@ func (s *Service) claim(ctx context.Context, m *member, c Card, a protocol.Assis
 	if !current {
 		return false, s.withdraw(ctx, m, c.ID)
 	}
+	// Turning the assistant off holds raising while it stores the switch and
+	// withdraws the cards, so a claim is wholly before it or finds the card
+	// withdrawn.
+	m.raising.Lock()
+	defer m.raising.Unlock()
+	if err = s.refuseOff(ctx, m.id); errors.Is(err, ErrOff) {
+		return false, s.withdraw(ctx, m, c.ID)
+	} else if err != nil {
+		return false, fmt.Errorf("claim card %s: %w", c.ID, err)
+	}
 	ok, err := s.cfg.Store.MoveAssistantCard(ctx, m.id, c.ID, []string{protocol.AssistantCardApproved},
 		store.AssistantCardMove{State: protocol.AssistantCardRunning, ActionID: a.ID})
 	if err != nil {
 		return false, fmt.Errorf("claim card %s: %w", c.ID, err)
 	}
 	m.notify()
-	if !ok {
-		return false, nil
-	}
-	// Read after the claim: a switch stored before it is seen here, and one
-	// stored after it finds the card started.
-	if err = s.refuseOff(ctx, m.id); err != nil {
-		_, moveErr := s.cfg.Store.MoveAssistantCard(ctx, m.id, c.ID, []string{protocol.AssistantCardRunning},
-			store.AssistantCardMove{State: protocol.AssistantCardWithdrawn})
-		m.notify()
-		s.cardsChanged(m.id)
-		if errors.Is(err, ErrOff) && moveErr == nil {
-			return false, nil
-		}
-		return false, fmt.Errorf("claim card %s: %w", c.ID, errors.Join(err, moveErr))
-	}
-	return true, nil
+	return ok, nil
 }
 
 // fail records card id, in state from, as failed with why.

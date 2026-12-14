@@ -376,6 +376,58 @@ func TestApprovedCardStartsNothingOnceTheAssistantIsOff(t *testing.T) {
 	}
 }
 
+// Turning the assistant off waits for a decision in flight, then withdraws
+// the card it approved, so the card does not run once the assistant is on
+// again either.
+func TestTurningTheAssistantOffWaitsForADecisionAndWithdrawsItsCard(t *testing.T) {
+	w := newCardWorld(t)
+	c := w.leaveCard()
+	m := w.m()
+	m.raising.Lock()
+	done := make(chan error, 1)
+	go func() {
+		off := false
+		_, err := w.svc.SetSettings(context.WithoutCancel(t.Context()), w.member, protocol.AssistantSettingsParams{UseAssistant: &off})
+		done <- err
+	}()
+	time.Sleep(50 * time.Millisecond)
+	if st, err := w.db.AssistantSettings(t.Context(), w.member); err != nil || st.Off {
+		t.Fatalf("settings while a decision is in flight = %+v, %v, want the switch not stored yet", st, err)
+	}
+	approveInStore(w, c.ID)
+	m.raising.Unlock()
+	if err := wait(t, done); err != nil {
+		t.Fatal(err)
+	}
+	on := true
+	if _, err := w.svc.SetSettings(t.Context(), w.member, protocol.AssistantSettingsParams{UseAssistant: &on}); err != nil {
+		t.Fatal(err)
+	}
+	w.svc.runParked(m, c.ID, nil)
+	if row := w.settled(c.ID); row.State != protocol.AssistantCardWithdrawn {
+		t.Fatalf("card = %+v, want withdrawn", row)
+	}
+	if n := w.caller.kills(); n != 0 {
+		t.Fatalf("run.kill ran %d times, want never", n)
+	}
+}
+
+func TestACallRaisesNoCardWhileTheAssistantIsOff(t *testing.T) {
+	w := newCardWorld(t)
+	if err := w.db.PutAssistantSettings(t.Context(), w.member, store.AssistantSettings{Off: true}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	err := coordtransport.Call(ctx, w.sock, protocol.MethodRunKill, protocol.RunIDParams{RunID: "run-1"}, nil)
+	if err == nil || !strings.Contains(err.Error(), ErrOff.Error()) {
+		t.Fatalf("call while the assistant is off = %v, want %v", err, ErrOff)
+	}
+	if ids := pendingIDs(w); len(ids) != 0 {
+		t.Fatalf("cards raised while the assistant is off = %v, want none", ids)
+	}
+}
+
 func TestCardOfAnEarlierConversationNeverRuns(t *testing.T) {
 	w := newCardWorld(t)
 	approved := w.leaveCard()

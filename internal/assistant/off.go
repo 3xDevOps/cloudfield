@@ -47,7 +47,15 @@ func (s *Service) SetSettings(ctx context.Context, id domain.MemberID, p protoco
 	// assistant running behind it.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), turnOffTimeout)
 	defer cancel()
+	// No card is raised, decided or claimed between storing the switch and
+	// withdrawing the cards nothing has started.
+	m := s.member(id)
+	m.raising.Lock()
 	out, err := s.setSettings(ctx, id, p)
+	if err == nil {
+		err = s.withdrawAll(ctx, m)
+	}
+	m.raising.Unlock()
 	if err != nil {
 		return out, err
 	}

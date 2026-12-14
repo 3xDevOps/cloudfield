@@ -166,26 +166,25 @@ func (s *Server) askResult(ctx context.Context, svc AssistantService, member dom
 }
 
 // askDecide declines a card a turn of id's grant raised, when the connector
-// echoes the card's text exactly. It approves none: only the member does,
-// from a signed-in device, with assistant.confirm.
+// was shown its text and echoes it exactly. It approves none: only the
+// member does, from a signed-in device, with assistant.confirm.
 func (s *Server) askDecide(ctx context.Context, svc AssistantService, member domain.MemberID, id connIdentity, p protocol.AssistantAskParams) (any, *protocol.Error) {
 	if p.Prompt != "" || p.TurnID != "" || p.IdempotencyKey != "" {
 		return nil, invalidParams("card_id goes with decision and card only")
 	}
-	if p.Decision != protocol.AssistantAskApprove && p.Decision != protocol.AssistantAskDecline {
-		return nil, invalidParams("decision must be decline")
+	if p.Decision != protocol.AssistantAskDecline {
+		return nil, invalidParams("decision must be decline: a card is approved only in the Cloudfield app, by the person signed in there")
 	}
 	c, err := svc.GrantCard(ctx, member, id.connector, p.CardID)
 	if err != nil {
 		return nil, assistantError(err)
 	}
-	if p.Decision == protocol.AssistantAskApprove {
-		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
-			"card %s is approved only in the Cloudfield app, by the person signed in there: ask them to open the Assistant and approve it; a connector can only decline a card", p.CardID)}
-	}
 	if c.AetherOnly {
 		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
 			"card %s is long or shows a saved preference, so it is decided only in Cloudfield; ask the person to open it there", p.CardID)}
+	}
+	if perr := s.cardRefusal(ctx, id, c); perr != nil {
+		return nil, &protocol.Error{Code: perr.Code, Message: fmt.Sprintf("card %s is decided only in Cloudfield: %s", p.CardID, perr.Message)}
 	}
 	if p.Card != c.Text {
 		return nil, invalidParams(fmt.Sprintf("card text does not match card %s; show the person the card and pass its text exactly", p.CardID))
@@ -196,8 +195,9 @@ func (s *Server) askDecide(ctx context.Context, svc AssistantService, member dom
 	return protocol.AssistantAskResult{CardID: p.CardID, Decision: p.Decision}, nil
 }
 
-// cardRefusal is why card c's text is not shown to id: id's scopes now, or
-// the grant's when c's turn ran, do not cover its method.
+// cardRefusal is why card c is neither shown to id by text nor declined by
+// it: id's scopes now, or the grant's when c's turn ran, do not cover its
+// method.
 func (s *Server) cardRefusal(ctx context.Context, id connIdentity, c assistant.ConnectorCard) *protocol.Error {
 	if perr := s.connectorCardRefusal(ctx, id, c.Method, c.Params); perr != nil {
 		return perr

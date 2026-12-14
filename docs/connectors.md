@@ -1099,17 +1099,16 @@ shown quoted with escapes.
 
 You approve a card only in the Cloudfield app, on a device signed in to
 Cloudfield: open the Assistant there and select **Approve**. No connector
-approves one; a call with `decision` `approve` fails with `card <id> is
-approved only in the Cloudfield app, by the person signed in there: ask them
-to open the Assistant and approve it; a connector can only decline a card`
-and decides nothing.
+approves one.
 
 `aether_decide_assistant_card` declines one: `card_id`, `decision`
-(`decline`) and `card`, byte for byte. Anything else fails with `card text
-does not match card <id>; show the person the card and pass its text
-exactly` and decides nothing. Declining needs no scope. Only a card a turn
+(`decline`, the only value) and `card`, byte for byte. Anything else fails
+with `card text does not match card <id>; show the person the card and pass
+its text exactly` and decides nothing. Declining needs the tool's own `write`
+scope and nothing more for a card the connector was shown. Only a card a turn
 of this connector raised can be declined. A card reads `Waiting for your
-approval in Cloudfield` and is decided only there when its text is over
+approval in Cloudfield` and is decided only there, approval and decline
+alike, when its text is over
 2,000 characters, its summary holds a line break or a character not printed
 as itself, it forgets a preference or shows a saved one, or its method needs
 a scope the connector lacks now or lacked when the turn ran: `write` for
