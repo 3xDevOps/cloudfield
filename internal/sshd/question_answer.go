@@ -286,7 +286,7 @@ func (s *Server) questionChangeError(ctx context.Context, method string, q, afte
 	case errors.Is(err, store.ErrUnknownOption), errors.Is(err, store.ErrAnswerTooLong), errors.Is(err, store.ErrQuestionVersionRequired):
 		return invalidParams(err.Error())
 	case errors.Is(err, store.ErrQuestionChanged) && after != nil:
-		data, _ := json.Marshal(protocol.QuestionRefusal{Reason: protocol.ErrorReasonQuestionChanged, Version: after.Version, State: after.State})
+		data, _ := json.Marshal(protocol.QuestionRefusal{Reason: protocol.ErrorReasonVersionChanged, Version: after.Version, State: after.State})
 		return &protocol.Error{Code: protocol.CodeConflict, Data: data, Message: fmt.Sprintf(
 			"%s: question %s changed: it is at version %d now; review it again and answer that version", method, q.ID, after.Version)}
 	case errors.Is(err, store.ErrAnswerKeyConflict):
@@ -341,7 +341,7 @@ func (s *Server) questionDismiss(ctx context.Context, member domain.MemberID, ra
 // questionClosed refuses an answer that lost to an earlier change of q.
 func (s *Server) questionClosed(ctx context.Context, q *store.Question) *protocol.Error {
 	msg := fmt.Sprintf("question %s is already %s", q.ID, q.State)
-	refusal := protocol.QuestionRefusal{Reason: protocol.ErrorReasonQuestionClosed, Version: q.Version, State: q.State,
+	refusal := protocol.QuestionRefusal{Reason: protocol.ErrorReasonAlreadyAnswered, Version: q.Version, State: q.State,
 		AnsweredBy: string(q.AnsweredBy), AnsweredThrough: q.AnsweredThrough}
 	if q.ClosedAt != nil {
 		msg += " since " + q.ClosedAt.UTC().Format("2006-01-02 15:04 UTC")
@@ -373,6 +373,9 @@ func (s *Server) questionClosed(ctx context.Context, q *store.Question) *protoco
 		msg += ": the session reported again, or a prompt sent to it took its place"
 	case protocol.QuestionWithdrawn:
 		msg += ": the session withdrew it"
+	}
+	if q.State != protocol.QuestionAnswered && q.State != protocol.QuestionAnsweredLate {
+		return &protocol.Error{Code: protocol.CodeConflict, Message: msg}
 	}
 	data, _ := json.Marshal(refusal)
 	return &protocol.Error{Code: protocol.CodeConflict, Message: msg, Data: data}

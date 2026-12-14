@@ -63,8 +63,8 @@ func TestQuestionAnswerIsBoundToItsVersion(t *testing.T) {
 	}
 	if _, perr := answerVersioned(t, owner, protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge", Version: 1}); perr == nil ||
 		perr.Code != protocol.CodeConflict || !strings.Contains(perr.Message, "changed: it is at version 2") ||
-		questionRefusal(t, perr) != (protocol.QuestionRefusal{Reason: protocol.ErrorReasonQuestionChanged, Version: 2, State: protocol.QuestionOpen}) {
-		t.Fatalf("answer to version 1 = %v %s, want a question_changed conflict at version 2", perr, perr.Data)
+		questionRefusal(t, perr) != (protocol.QuestionRefusal{Reason: protocol.ErrorReasonVersionChanged, Version: 2, State: protocol.QuestionOpen}) {
+		t.Fatalf("answer to version 1 = %v %s, want a version_changed conflict at version 2", perr, perr.Data)
 	}
 	var listed *protocol.AttentionQuestion
 	for _, item := range attentionItems(t, e, e.member.ID, protocol.AttentionListParams{WorkspaceID: string(e.ws.ID)}) {
@@ -92,9 +92,9 @@ func TestQuestionAnswerIsBoundToItsVersion(t *testing.T) {
 		perr.Code != protocol.CodeConflict || !strings.Contains(perr.Message, "by "+e.member.DisplayName) {
 		t.Fatalf("another answer under another key = %v, want who answered", perr)
 	}
-	if closed := questionRefusal(t, perr); closed.Reason != protocol.ErrorReasonQuestionClosed || closed.State != protocol.QuestionAnswered || closed.Version != 2 ||
+	if closed := questionRefusal(t, perr); closed.Reason != protocol.ErrorReasonAlreadyAnswered || closed.State != protocol.QuestionAnswered || closed.Version != 2 ||
 		closed.AnsweredBy != string(e.member.ID) || closed.AnsweredByName != e.member.DisplayName || closed.ClosedAt == "" {
-		t.Fatalf("refusal data = %s, want question_closed naming who answered", perr.Data)
+		t.Fatalf("refusal data = %s, want already_answered naming who answered", perr.Data)
 	}
 	inbox, perr := svc.Inbox(t.Context(), e.run.ID, protocol.CoordInboxParams{})
 	if perr != nil || len(inbox.Messages) != 1 || !strings.Contains(inbox.Messages[0].Body, "version 2, was answered") {
@@ -108,6 +108,20 @@ func TestQuestionAnswerIsBoundToItsVersion(t *testing.T) {
 	if item.AnswerKind != protocol.AnswerKindOption || item.AnswerOption != "merge" || item.AnswerVersion != 2 || item.Question.Version != 2 ||
 		len(item.Earlier) != 1 || item.Earlier[0].Version != 1 || item.Earlier[0].Options[1].Pictures[0].ArtifactID != "ar1" {
 		t.Fatalf("history item = %+v", item)
+	}
+}
+
+// Refusals other than a changed version or another answer carry neither
+// reason: a withdrawn question's says only what happened.
+func TestWithdrawnQuestionRefusalCarriesNoReason(t *testing.T) {
+	e, svc := newQuestionEnv(t)
+	id := askPictures(t, svc, e.run.ID, "k1", false)
+	if _, perr := svc.Withdraw(t.Context(), e.run.ID, protocol.CoordWithdrawParams{QuestionID: id}); perr != nil {
+		t.Fatal(perr)
+	}
+	_, perr := answerVersioned(t, e.srv.Local(e.member.ID), protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge", Version: 2})
+	if perr == nil || perr.Code != protocol.CodeConflict || !strings.Contains(perr.Message, "the session withdrew it") || len(perr.Data) != 0 {
+		t.Fatalf("answer to a withdrawn question = %v %s, want a conflict with no data", perr, perr.Data)
 	}
 }
 

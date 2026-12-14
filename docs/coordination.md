@@ -1702,11 +1702,11 @@ Members answer with `question.answer` (`question_id` and `option_id`, or
 the version the person saw; it is required for a question with pictures or
 past version 1, and an answer to another version is refused with
 `CodeConflict`: `question q-… changed: it is at version <n> now; review it
-again and answer that version`, with `data` `{"reason": "question_changed",
-"version": <n>, "state": "open"}`. An answer to a question no longer open is
-refused with `CodeConflict` and `data` `{"reason": "question_closed",
+again and answer that version`, with `data` `{"reason": "version_changed",
+"version": <n>, "state": "open"}`. An answer that loses to another answer is
+refused with `CodeConflict` and `data` `{"reason": "already_answered",
 "version", "state", "answered_by", "answered_by_name", "answered_through",
-"closed_at"}`, the member fields empty when nobody answered. A retry with the same `idempotency_key` and
+"closed_at"}`. Every other refusal carries neither reason. A retry with the same `idempotency_key` and
 answer returns the first answer's `state` and `version` and writes no second
 mail; the same key with another answer is refused with `CodeConflict`. The
 version check, the answer and its mail are one transaction. `question.history`

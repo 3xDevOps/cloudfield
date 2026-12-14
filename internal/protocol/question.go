@@ -343,18 +343,16 @@ type QuestionAnswerResult struct {
 	Version int    `json:"version,omitempty"`
 }
 
-// The data.reason of the CodeConflict question.answer returns when the
-// question is at another version than the answer names, or no longer
-// open; data is a QuestionRefusal.
-const (
-	ErrorReasonQuestionChanged = "question_changed"
-	ErrorReasonQuestionClosed  = "question_closed"
-)
+// ErrorReasonVersionChanged is the data.reason of the CodeConflict
+// question.answer returns when the question is at another version than
+// the answer names; ErrorReasonAlreadyAnswered when another answer won.
+// Data is a QuestionRefusal. No other refusal carries either.
+const ErrorReasonVersionChanged = "version_changed"
 
-// QuestionRefusal is the data of a question_changed or question_closed
-// refusal: the question's version and state now and, once closed, who
-// closed it and when. AnsweredBy is a member id, AnsweredByName their
-// display name; both are empty for a default.
+// QuestionRefusal is the data of a version_changed or already_answered
+// refusal: the question's version and state now and, once answered, who
+// answered and when. AnsweredBy is a member id, AnsweredByName their
+// display name.
 type QuestionRefusal struct {
 	Reason          string `json:"reason"`
 	Version         int    `json:"version"`
