@@ -2,6 +2,8 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { AppShell } from '@/components/shell/app-shell'
 import { api, ApiError } from '@/lib/api'
 import type { AttentionItem, AttentionQuestion, QuestionPicture } from '@/lib/types'
+import { useSentAnswers } from '@/components/focus/group'
+import { answeredHere, useAnswerRefusals } from '@/routes/needs-you/ask-card'
 import { refreshAttention, useAttention } from '@/routes/needs-you/attention'
 import { useStore } from '@/store'
 import { hydrate } from '@/store/sync'
@@ -67,6 +69,9 @@ async function showNeedsYou(items: AttentionItem[], focus?: string) {
     list.mockRestore()
     download.mockRestore()
     useAttention.setState({ items: null, error: undefined })
+    useAnswerRefusals.setState({}, true)
+    answeredHere.clear()
+    useSentAnswers.setState({}, true)
   })
   render(<AppShell />)
   return { list }
@@ -436,13 +441,178 @@ describe('Focus names, sizes and links', () => {
     expect(within(failed).getByRole('button', { name: 'Retry' })).toBeDefined()
   })
 
-  it('does not call a question answered on its own card closed', async () => {
+  it('does not call a question answered on its own card closed, but does one that closed elsewhere while listed', async () => {
     answer().mockResolvedValue({ state: 'answered' })
-    await showNeedsYou(all, 'q-plain')
+    const { list } = await showNeedsYou(all, 'q-plain')
     const card = within(await screen.findByRole('group', { name: 'session run_b: Merge #12 now?' }))
-    act(() => useAttention.setState({ items: all.filter((item) => item.question?.id !== 'q-plain') }))
+    list.mockResolvedValue({ items: all.filter((item) => item.question?.id !== 'q-plain') })
+    fireEvent.click(card.getByRole('button', { name: 'Answer: Merge now' }))
     await waitFor(() => expect(screen.queryByRole('group', { name: 'session run_b: Merge #12 now?' })).toBeNull())
-    expect(card).toBeDefined()
     expect(screen.queryByText('This decision is no longer waiting for an answer.')).toBeNull()
+
+    act(() => useStore.getState().navigate('needs-you', { question: 'q-paused' }))
+    await screen.findByRole('region', { name: `Review ${paused.text}` })
+    act(() => useAttention.setState({ items: all.filter((item) => item.question?.id !== 'q-paused') }))
+    expect(await screen.findByText('This decision is no longer waiting for an answer.')).toBeDefined()
+  })
+})
+
+describe('Focus round 2 scenarios', () => {
+  it('wrong version on Retry: a reset answer to v2 cannot be resent once v3 replaced the pictures', async () => {
+    const send = answer().mockRejectedValueOnce(new Error('connection reset')).mockResolvedValue({ state: 'answered', version: 3 })
+    const view = await openChart()
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    expect(await view.findByRole('button', { name: 'Retry' })).toBeDefined()
+    act(() => useAttention.setState({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', repictured(3)) : item)) }))
+    expect(await view.findByText('New pictures are ready. Review them before confirming.')).toBeDefined()
+    expect(view.queryByRole('button', { name: 'Retry' })).toBeNull()
+    expect(view.getByRole('button', { name: 'Choose an option or answer in words.' })).toHaveProperty('disabled', true)
+    fireEvent.click(view.getByRole('radio', { name: 'B, Hourly map' }))
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+    expect(send.mock.calls[1][2]!.version).toBe(3)
+    expect(send.mock.calls[1][2]!.idempotency_key).not.toBe(send.mock.calls[0][2]!.idempotency_key)
+  })
+
+  it('retry after Dismiss can answer: Retry after a failed dismissal dismisses again and never answers', async () => {
+    const send = answer().mockRejectedValue(new Error('connection reset'))
+    const dismiss = vi.spyOn(api, 'questionDismiss').mockRejectedValueOnce(new Error('connection reset')).mockResolvedValue({ state: 'dismissed' })
+    onTestFinished(() => dismiss.mockRestore())
+    await showNeedsYou([ask('run_a', { ...chart, ended: true, to_parent: true })], 'q-chart')
+    const view = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    expect(await view.findByRole('button', { name: 'Retry' })).toBeDefined()
+    fireEvent.click(view.getByRole('button', { name: 'Dismiss' }))
+    await waitFor(() => expect(dismiss).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(view.getByRole('button', { name: 'Retry' }).getAttribute('aria-disabled')).toBeNull())
+    fireEvent.click(view.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(dismiss).toHaveBeenCalledTimes(2))
+    expect(send).toHaveBeenCalledTimes(1)
+  })
+
+  it('a draft can lose its warning unseen: words written against v2 stay flagged after v3 arrives while the person is away', async () => {
+    const send = answer().mockResolvedValue({ state: 'answered', version: 3 })
+    await openChart()
+    fireEvent.click(screen.getByRole('button', { name: 'Answer in words' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Answer to session run_a' }), { target: { value: 'Use B.' } })
+    act(() => useStore.getState().navigate('board', {}))
+    const replaced = all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', repictured(3)) : item))
+    vi.mocked(api.attentionList).mockResolvedValue({ items: replaced })
+    act(() => useAttention.setState({ items: replaced }))
+    await act(async () => {})
+    act(() => useStore.getState().navigate('needs-you', { question: 'q-chart' }))
+    const view = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
+    fireEvent.click(view.getByRole('button', { name: 'Answer in words' }))
+    const notice = within(view.getByRole('textbox', { name: 'Answer to session run_a' }).closest('form')!)
+    expect(notice.getByText('New pictures are ready. Review them before confirming.')).toBeDefined()
+    fireEvent.click(notice.getByRole('button', { name: 'Send answer' }))
+    expect(send).not.toHaveBeenCalled()
+    fireEvent.change(notice.getByRole('textbox', { name: 'Answer to session run_a' }), { target: { value: 'Use B, as now shown.' } })
+    expect(notice.queryByText('New pictures are ready. Review them before confirming.')).toBeNull()
+    fireEvent.click(notice.getByRole('button', { name: 'Send answer' }))
+    await waitFor(() => expect(send).toHaveBeenCalledWith('q-chart', { text: 'Use B, as now shown.' }, { version: 3, idempotency_key: expect.any(String) }))
+  })
+
+  it('a default can consume the only late answer: the default stays viewable but cannot be confirmed late', async () => {
+    const send = answer()
+    const late = { ...ask('run_a', { ...chart, pick: 'a', state: 'defaulted', answers: true }), since: '2026-12-04T16:00:00Z' }
+    await showNeedsYou([])
+    vi.mocked(api.attentionList).mockResolvedValue({ items: [], defaulted: [late] })
+    await act(() => refreshAttention())
+    act(() => useStore.getState().navigate('needs-you', { question: 'q-chart' }))
+    const view = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
+    expect(view.getByRole('button', { name: 'Choose an option or answer in words.' })).toHaveProperty('disabled', true)
+    fireEvent.click(view.getByRole('radio', { name: 'A, Daily bars' }))
+    expect(await view.findByRole('img', { name: 'A, Daily bars, Desktop, picture 1 of 1' })).toBeDefined()
+    expect(view.getByRole('button', { name: 'Choose an option or answer in words.' })).toHaveProperty('disabled', true)
+    fireEvent.click(view.getByRole('radio', { name: 'C, Trend line' }))
+    expect(view.getByRole('button', { name: /Confirm C/ })).toHaveProperty('disabled', false)
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('a default can consume the only late answer: a decision that defaults while open stops confirming the default', async () => {
+    const view = await openChart()
+    fireEvent.click(view.getByRole('radio', { name: 'A, Daily bars' }))
+    expect(view.getByRole('button', { name: /Confirm A/ })).toHaveProperty('disabled', false)
+    act(() => useAttention.setState({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', { ...chart, state: 'defaulted', answers: true }) : item)) }))
+    expect(await view.findByRole('button', { name: 'Choose an option or answer in words.' })).toHaveProperty('disabled', true)
+  })
+
+  it('hidden Waiting list still counts as read: Past questions does not mark Needs you seen', async () => {
+    vi.spyOn(api, 'questionHistory').mockResolvedValue({ items: [] })
+    await showNeedsYou(all, 'q-chart')
+    vi.mocked(api.attentionList).mockResolvedValue({ items: all, read_at: '2026-12-04T15:00:00Z' })
+    await act(() => refreshAttention())
+    const seen = () => Object.keys(localStorage).some((key) => key.startsWith('cloudfield.needs-you.looked.') && localStorage.getItem(key) === '2026-12-04T15:00:00Z')
+    act(() => useStore.getState().navigate('needs-you', { tab: 'history' }))
+    await screen.findByRole('tabpanel', { name: 'Past questions' })
+    expect(seen()).toBe(false)
+    act(() => useStore.getState().navigate('needs-you', {}))
+    await waitFor(() => expect(seen()).toBe(true))
+  })
+
+  it('drops the outcome of an answer a newer send replaced', async () => {
+    let fail = (_: Error) => {}
+    const send = answer()
+      .mockReturnValueOnce(new Promise((_, reject) => (fail = reject)))
+      .mockResolvedValueOnce({ state: 'answered', version: 2 })
+    const view = await openChart()
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    fireEvent.click(view.getByRole('button', { name: 'Back to session run_a' }))
+    fireEvent.click(await screen.findByRole('button', { name: `Review ${chart.text}` }))
+    const again = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
+    vi.mocked(api.attentionList).mockResolvedValue({ items: all.filter((item) => item.question?.id !== 'q-chart') })
+    fireEvent.click(again.getByRole('button', { name: /Confirm B/ }))
+    expect(await screen.findByText('Answer sent to the session')).toBeDefined()
+    await act(async () => fail(new Error('request timed out')))
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(screen.queryByText('request timed out')).toBeNull()
+  })
+
+  it('keeps View answer on the refusal that outlives an answered-elsewhere decision', async () => {
+    answer().mockRejectedValue(new ApiError(200, 'question q-chart is already answered', -32003, { reason: 'already_answered' }))
+    const view = await openChart()
+    vi.mocked(api.attentionList).mockResolvedValue({ items: all.filter((item) => item.question?.id !== 'q-chart') })
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    const alert = (await screen.findByText('Your answer to session run_a')).closest('[role=alert]') as HTMLElement
+    expect(within(alert).getByText('This decision was answered elsewhere.')).toBeDefined()
+    fireEvent.click(within(alert).getByRole('button', { name: 'View answer' }))
+    expect(useStore.getState().route).toEqual({ name: 'needs-you', params: { tab: 'history' } })
+  })
+
+  it('offers no Retry after the server refused an answer outright', async () => {
+    answer().mockRejectedValue(new ApiError(200, 'text is longer than 4000 bytes', -32602))
+    const view = await openChart()
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    expect(await view.findByText('text is longer than 4000 bytes')).toBeDefined()
+    expect(view.queryByRole('button', { name: 'Retry' })).toBeNull()
+  })
+
+  it('hides Retry once the person edits the words that failed, and sends the edit', async () => {
+    const send = answer().mockRejectedValueOnce(new Error('connection reset')).mockResolvedValue({ state: 'answered', version: 2 })
+    const view = await openChart()
+    fireEvent.click(view.getByRole('button', { name: 'Answer in words' }))
+    fireEvent.change(view.getByRole('textbox', { name: 'Answer to session run_a' }), { target: { value: 'Use B.' } })
+    fireEvent.click(view.getByRole('button', { name: 'Send answer' }))
+    expect(await view.findByRole('button', { name: 'Retry' })).toBeDefined()
+    fireEvent.change(view.getByRole('textbox', { name: 'Answer to session run_a' }), { target: { value: 'Use C.' } })
+    expect(view.queryByRole('button', { name: 'Retry' })).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: 'Send answer' }))
+    await waitFor(() => expect(send).toHaveBeenLastCalledWith('q-chart', { text: 'Use C.' }, { version: 2, idempotency_key: expect.any(String) }))
+  })
+
+  it('shows a late answer sent from Focus on its went-ahead card, which then offers no second one', async () => {
+    answer().mockResolvedValue({ state: 'answered_late', version: 2 })
+    const late = { ...ask('run_a', { ...chart, state: 'defaulted', answers: true }), since: '2026-12-04T16:00:00Z' }
+    await showNeedsYou([])
+    vi.mocked(api.attentionList).mockResolvedValue({ items: [], defaulted: [late] })
+    await act(() => refreshAttention())
+    act(() => useStore.getState().navigate('needs-you', { question: 'q-chart' }))
+    const view = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
+    vi.mocked(api.attentionList).mockRejectedValue(new Error('connection reset'))
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    const card = within(await screen.findByRole('group', { name: `session run_a: ${chart.text}` }))
+    expect(card.getByText('Sent: the session reads it after its default')).toBeDefined()
+    expect(card.queryByRole('button', { name: 'Send a different answer' })).toBeNull()
   })
 })

@@ -26,13 +26,25 @@ export const optionLabel = (q: Pick<AttentionQuestion, 'options'>, id: string) =
  * delivery may have reached the session leaves its question answered, so the card leaves the list and the page
  * shows the refusal on its own (AnswerRefusals).
  */
-export const useAnswerRefusals = create<Record<string, { title: string; text: string }>>(() => ({}))
+export const useAnswerRefusals = create<Record<string, Refusal>>(() => ({}))
+
+/** A refusal's words, and for a decision whether it changed or was answered elsewhere. */
+interface Refusal {
+  title: string
+  text: string
+  kind?: 'changed' | 'answered'
+}
+
+/** Questions answered or dismissed on this page this visit, so their leaving the list is not taken for closing elsewhere. */
+export const answeredHere = new Set<string>()
 
 useStore.subscribe((state, previous) => {
-  if (state.identityKey !== previous.identityKey) useAnswerRefusals.setState({}, true)
+  if (state.identityKey === previous.identityKey) return
+  useAnswerRefusals.setState({}, true)
+  answeredHere.clear()
 })
 
-export const refused = (id: string, refusal?: { title: string; text: string }) =>
+export const refused = (id: string, refusal?: Refusal) =>
   useAnswerRefusals.setState((all) => {
     const { [id]: _, ...rest } = all
     return refusal ? { ...rest, [id]: refusal } : rest
@@ -51,7 +63,14 @@ export function AnswerRefusals({ listed }: { listed: string[] }) {
           tone="failed"
           role="alert"
           title={`Your answer to ${refusal.title}`}
-          actions={<Button size="sm" variant="secondary" onClick={() => refused(id)}>Dismiss</Button>}
+          actions={(
+            <>
+              {refusal.kind === 'answered' && (
+                <Button size="sm" variant="secondary" onClick={() => useStore.getState().navigate('needs-you', { tab: 'history' })}>View answer</Button>
+              )}
+              <Button size="sm" variant="secondary" onClick={() => refused(id)}>Dismiss</Button>
+            </>
+          )}
         >
           {refusal.text}
         </Callout>
@@ -127,6 +146,7 @@ function Answer({ item, question: q, followUp, dismiss, onDone }: {
     try {
       const { state } = await act()
       if (!same()) return
+      answeredHere.add(q.id)
       onDone(state === 'answered_late' ? 'Sent: the session reads it after its default' : state === 'dismissed' ? 'Dismissed' : 'Answered')
       void refreshAttention()
     } catch (err) {
@@ -206,12 +226,14 @@ function Answer({ item, question: q, followUp, dismiss, onDone }: {
  * deadline, and its answers. `wentAhead` is one that took its default: while the server would admit a late answer
  * (`answers`), Send a different answer sends one. `focused` is the question a link opened Needs you at.
  */
-export function AskCard({ item, wentAhead = false, focused = false, onAnswerAgain }: {
+export function AskCard({ item, wentAhead = false, focused = false, onAnswerAgain, sent }: {
   item: AttentionItem
   wentAhead?: boolean
   focused?: boolean
   /** Replaces Send a different answer's inline answers, for a decision whose pictures need review first. */
   onAnswerAgain?: () => void
+  /** What an answer sent from elsewhere on the page, such as Focus, did. */
+  sent?: string
 }) {
   const q = item.question!
   const navigate = useStore((s) => s.navigate)
@@ -219,7 +241,8 @@ export function AskCard({ item, wentAhead = false, focused = false, onAnswerAgai
   const viewer = useStore((s) => s.info?.member.id)
   const holder = run?.controller_member_id && run.controller_member_id !== viewer ? run.controller_member_id : undefined
   const holderName = useStore((s) => (holder ? memberName(s, holder) : undefined))
-  const [done, setDone] = useState<string>()
+  const [answered, setDone] = useState<string>()
+  const done = answered ?? sent
   const refusal = useAnswerRefusals((s) => s[q.id]?.text)
   const [again, setAgain] = useState(false)
   const ref = useRef<HTMLLIElement>(null)

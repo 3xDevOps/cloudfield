@@ -35,8 +35,8 @@ import { runRoute } from '@/routes/run/views'
 import { ProposalsReadError } from '@/routes/members/sign-ins'
 import { asking, finished, freshAttention, refreshAttention, useAccountNeeds, useAttention, useAttentionFeed, useAttentionSupported, useEdgeNeed, useLastLooked, useMarkLooked, wentAhead } from '@/routes/needs-you/attention'
 import { decisionGroupOf, decisionGroups, isDecision } from '@/components/focus/decisions'
-import { DecisionGroupCard, OpenDecision } from '@/components/focus/group'
-import { AnswerRefusals, AskCard } from '@/routes/needs-you/ask-card'
+import { DecisionGroupCard, OpenDecision, useSentNote } from '@/components/focus/group'
+import { AnswerRefusals, answeredHere, AskCard } from '@/routes/needs-you/ask-card'
 import { History } from '@/routes/needs-you/history'
 import { MergeProposalCard } from '@/routes/board/merge-card'
 import { registerRoute } from '@/routes/registry'
@@ -558,6 +558,12 @@ function SavedNeeds() {
   )
 }
 
+/** A question that went ahead on its default, with what an answer sent from Focus did to it. */
+function WentAhead(props: React.ComponentProps<typeof AskCard>) {
+  const sent = useSentNote(props.item.question!.id)
+  return <AskCard {...props} sent={sent} />
+}
+
 /** A phone's shell keeps the list in step; a wider window reached by link does it here. */
 function Feed() {
   useAttentionFeed()
@@ -602,15 +608,10 @@ function NeedsYou() {
   const decisions = decisionGroups(asks)
   // A decision that took its default is answered again in Focus, where its pictures are reviewed first.
   const opened = decisionGroupOf(decisions, focus) ?? decisionGroupOf(decisionGroups(went.filter((item) => item.question?.answers === true)), focus)
-  // Read only while the list shows: a decision open in Focus hides what went ahead since the last look.
-  useMarkLooked(opened ? undefined : member, looked)
+  // Read only while the list shows: Past questions or a decision open in Focus hides what went ahead since the last look.
+  useMarkLooked(opened || tab !== 'waiting' ? undefined : member, looked)
   const listed = [...asks, ...went].flatMap((item) => (item.question ? [item.question.id] : []))
-  // Questions this visit has shown, so a link to one answered here is not taken for a link to a closed one.
-  const shown = useRef(new Set<string>())
-  useEffect(() => {
-    for (const id of listed) shown.current.add(id)
-  })
-  const link = focus && !opened ? (items === null ? (error ? 'failed' : 'loading') : !listed.includes(focus) && !shown.current.has(focus) ? 'closed' : undefined) : undefined
+  const link = focus && !opened ? (items === null ? (error ? 'failed' : 'loading') : !listed.includes(focus) && !answeredHere.has(focus) ? 'closed' : undefined) : undefined
   const readError = link === 'failed' ? (
     <Callout
       tone="failed"
@@ -697,7 +698,7 @@ function NeedsYou() {
           </SectionLabel>
           <ul className="flex flex-col gap-3">
             {went.map((item) => (
-              <AskCard
+              <WentAhead
                 key={item.question!.id}
                 item={item}
                 wentAhead

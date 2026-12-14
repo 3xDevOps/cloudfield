@@ -14,7 +14,13 @@ import type { AttentionItem } from '@/lib/types'
 import { useStore } from '@/store'
 
 /** The last answer sent from Focus, by group, with the group's questions at the time. */
-export const useSentAnswers = create<Record<string, { sent: Sent; asked: string[] }>>(() => ({}))
+export const useSentAnswers = create<Record<string, { sent: Sent; question: string; asked: string[] }>>(() => ({}))
+
+/** What an answer sent from Focus to this question did, for a card that shows the question elsewhere on the page. */
+export const useSentNote = (questionID: string) => useSentAnswers((s) => {
+  const found = Object.values(s).find((entry) => entry.question === questionID)
+  return found && receipt[found.sent.to]
+})
 
 useStore.subscribe((state, previous) => {
   if (state.identityKey !== previous.identityKey) useSentAnswers.setState({}, true)
@@ -137,7 +143,7 @@ export function OpenDecision({ group, questionID, onBack, onOpen }: {
       onBack={onBack}
       onReview={onOpen}
       onSent={(sent) => {
-        useSentAnswers.setState({ [group.key]: { sent, asked: group.items.map((other) => other.question!.id) } })
+        useSentAnswers.setState({ [group.key]: { sent, question: questionID, asked: group.items.map((other) => other.question!.id) } })
         leave()
       }}
       onClosed={leave}

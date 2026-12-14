@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { create } from 'zustand'
 import { ArrowLeft, ArrowUp, Check, CircleAlert, Clock, Columns2, GitCommitHorizontal, MessageSquare, Monitor, Smartphone } from '@/components/icons'
 import { choices, choiceOf, refusalOf, type Choice, type Viewport } from '@/components/focus/decisions'
@@ -8,12 +8,12 @@ import { Callout } from '@/components/ui/callout'
 import { RadioGroup } from '@/components/ui/radio'
 import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
 import { Textarea } from '@/components/ui/textarea'
-import { api } from '@/lib/api'
+import { api, ApiError } from '@/lib/api'
 import { clockTime, message } from '@/lib/format'
 import { memberName } from '@/lib/member-name'
 import type { AttentionItem, AttentionQuestion, QuestionPicture } from '@/lib/types'
 import { cn, focusRingInset, randomID } from '@/lib/utils'
-import { followUpTask, refused, useAnswerRefusals } from '@/routes/needs-you/ask-card'
+import { answeredHere, followUpTask, refused, useAnswerRefusals } from '@/routes/needs-you/ask-card'
 import { refreshAttention } from '@/routes/needs-you/attention'
 import { sameIdentity, useStore } from '@/store'
 import { usePastDeadline } from '@/store/optimistic'
@@ -33,13 +33,39 @@ interface Draft {
 const picturesOf = (q: AttentionQuestion) =>
   (q.options ?? []).flatMap((option) => (option.pictures ?? []).map((picture) => picture.digest || `${picture.packet_id}/${picture.artifact_id}`)).join(',')
 
-/** The key of each answer whose fate is unknown, by question, version and answer, so a retry after leaving reuses it. */
-const attempts = new Map<string, string>()
+/** What a person sends about a decision: an option, words, or a dismissal. */
+type Operation = { kind: 'option'; option: string } | { kind: 'words'; text: string } | { kind: 'dismiss' }
+
+/**
+ * The last send of a question with the version it was chosen under. Retry resends exactly this record under its key,
+ * and only while its version is shown and its payload is still what the person has chosen; a newer send replaces it,
+ * and an outcome that arrives for a replaced record is dropped. A server refusal settles it; only an unknown fate
+ * (`uncertain`) keeps it for Retry.
+ */
+interface Attempt {
+  version: number
+  op: Operation
+  key: string
+  seq: number
+  uncertain: boolean
+}
+
+/** Attempts by question id, kept while the person looks elsewhere. */
+const useAttempts = create<Record<string, Attempt>>(() => ({}))
+let sends = 0
+
+const setAttempt = (id: string, attempt: Attempt | undefined) =>
+  useAttempts.setState((all) => {
+    const { [id]: _, ...rest } = all
+    return attempt === undefined ? rest : { ...rest, [id]: attempt }
+  }, true)
+
+const sameOp = (a: Operation, b: Operation) => JSON.stringify(a) === JSON.stringify(b)
 
 useStore.subscribe((state, previous) => {
   if (state.identityKey === previous.identityKey) return
   useWordDrafts.setState({}, true)
-  attempts.clear()
+  useAttempts.setState({}, true)
 })
 
 const setDraft = (id: string, draft: Draft | undefined) =>
@@ -141,6 +167,11 @@ function Revision({ picture }: { picture: QuestionPicture }) {
   return <span className="flex items-center gap-1 font-mono text-muted"><GitCommitHorizontal aria-hidden className="size-3.5" />{picture.revision.slice(0, 7)}</span>
 }
 
+/**
+ * Words for a decision. A draft keeps the version it was written against until the person edits it or takes the
+ * notice beside it back to the decision; until then it cannot be sent, so words never go with a version they were
+ * not written for.
+ */
 function Words({ question: q, title, busy, followUp, onSend, onCancel }: {
   question: AttentionQuestion
   title: string
@@ -149,12 +180,20 @@ function Words({ question: q, title, busy, followUp, onSend, onCancel }: {
   onSend: (text: string) => void
   onCancel: () => void
 }) {
-  const draft = useWordDrafts((s) => s[q.id]?.text ?? '')
+  const version = q.version ?? 1
+  const pictures = picturesOf(q)
+  const saved = useWordDrafts((s) => s[q.id])
+  const draft = saved?.text ?? ''
+  const behind = saved !== undefined && saved.version !== version
   const [empty, setEmpty] = useState(false)
   const send = () => {
-    if (busy) return
+    if (busy || behind) return
     if (!draft.trim()) setEmpty(true)
     else onSend(draft.trim())
+  }
+  const review = () => {
+    if (saved) setDraft(q.id, { ...saved, version, pictures })
+    onCancel()
   }
   return (
     <form
@@ -168,6 +207,19 @@ function Words({ question: q, title, busy, followUp, onSend, onCancel }: {
         <MessageSquare aria-hidden className="size-3.5" />
         {followUp ? 'Follow up in words' : 'Answer in words'}
       </label>
+      {behind && (
+        <Callout
+          tone="needs-you"
+          role="status"
+          actions={(
+            <Button size="sm" variant="secondary" className={tall} onClick={review}>
+              {pictures && saved.pictures !== pictures ? 'View new pictures' : 'Back to decision'}
+            </Button>
+          )}
+        >
+          {pictures && saved.pictures !== pictures ? 'New pictures are ready. Review them before confirming.' : 'This decision changed. Review it again.'}
+        </Callout>
+      )}
       <Textarea
         id={`words-${q.id}`}
         autoFocus
@@ -177,7 +229,7 @@ function Words({ question: q, title, busy, followUp, onSend, onCancel }: {
         value={draft}
         onChange={(event) => {
           setEmpty(false)
-          setDraft(q.id, { text: event.target.value, version: q.version ?? 1, pictures: picturesOf(q) })
+          setDraft(q.id, { text: event.target.value, version, pictures })
         }}
         onKeyDown={(event) => {
           if (!event.nativeEvent.isComposing && (event.metaKey || event.ctrlKey) && event.key === 'Enter') {
@@ -189,7 +241,7 @@ function Words({ question: q, title, busy, followUp, onSend, onCancel }: {
       {empty && <p role="alert" className="text-ui-sm text-state-failed">Enter an answer before sending.</p>}
       <div className="flex justify-end gap-2">
         <Button type="button" variant="secondary" className={tall} aria-disabled={busy || undefined} onClick={() => !busy && onCancel()}>Cancel</Button>
-        <Button type="submit" className={tall} aria-disabled={busy || undefined}>
+        <Button type="submit" className={tall} aria-disabled={busy || behind || undefined}>
           {!followUp && <ArrowUp aria-hidden className="size-4" />}
           {followUp ? 'Launch a follow-up' : 'Send answer'}
         </Button>
@@ -219,7 +271,10 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
   const q = item.question!
   const version = q.version ?? 1
   const all = choices(q)
-  const [selected, setSelected] = useState<string | undefined>(q.pick)
+  const defaulted = q.state === 'defaulted'
+  // A late answer may not be the default the session already went ahead with: it stays viewable, never confirmable.
+  const allowed = (op: Operation) => !(op.kind === 'option' && defaulted && op.option === q.default)
+  const [selected, setSelected] = useState<string | undefined>(q.pick !== undefined && allowed({ kind: 'option', option: q.pick }) ? q.pick : undefined)
   const pictures = picturesOf(q)
   const shown = useRef({ version, pictures })
   // What changed since the person last saw it: its pictures, or only its text or options.
@@ -234,17 +289,16 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
     setSelected(undefined)
     setReplaced(pictures && before !== pictures ? 'pictures' : 'changed')
   }
-  useEffect(() => {
-    const draft = useWordDrafts.getState()[q.id]
-    if (replaced && draft && draft.version !== version) setDraft(q.id, { ...draft, version, pictures })
-  }, [replaced, q.id, version, pictures])
   const choice = choiceOf(q, selected)
   // Unset until the person picks a size; until then each option shows a size it has.
   const [size, setSize] = useState<Size>()
   const [writing, setWriting] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [problem, setProblem] = useState<'changed' | 'answered'>()
-  const refusal = useAnswerRefusals((s) => s[q.id]?.text)
+  const stored = useAnswerRefusals((s) => s[q.id])
+  const refusal = stored?.text
+  const problem = stored?.kind
+  const attempt = useAttempts((s) => s[q.id])
+  const draft = useWordDrafts((s) => s[q.id])
   const late = usePastDeadline(busy)
   const run = useStore((s) => s.runs[item.run_id])
   const viewer = useStore((s) => s.info?.member.id)
@@ -256,65 +310,61 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
   const canCompare = choice !== undefined && choice.pictures.desktop.length > 0 && choice.pictures.phone.length > 0
   const fits: Viewport = choice?.pictures.desktop.length || !choice?.pictures.phone.length ? 'desktop' : 'phone'
   const view: Size = size === undefined || (size === 'compare' && !canCompare) ? fits : size
-  const defaulted = q.state === 'defaulted'
   const followUp = q.ended === true && !q.to_parent && !defaulted
   const answers = !holder && problem !== 'answered' && (!defaulted || q.answers === true)
 
-  const last = useRef<{ answer: { option_id: string } | { text: string }; sent: Sent }>(undefined)
-  const send = async (answer: { option_id: string } | { text: string }, sent: Sent) => {
-    if (busy) return
-    if (followUp) {
-      useStore.getState().openLaunchWithTask(followUpTask(item, q, answer), undefined, { question: q.id, workspace: item.workspace_id })
+  const to = q.ended && q.to_parent ? 'parent' : 'session'
+  const sentOf = (op: Operation): Sent | undefined =>
+    op.kind === 'option' ? { kind: 'option', choice: choiceOf(q, op.option)!, to } : op.kind === 'words' ? { kind: 'words', text: op.text, to } : undefined
+
+  const submit = async (op: Operation) => {
+    if (busy || !allowed(op)) return
+    if (followUp && op.kind !== 'dismiss') {
+      setAttempt(q.id, undefined)
+      useStore.getState().openLaunchWithTask(followUpTask(item, q, op.kind === 'option' ? { option_id: op.option } : { text: op.text }), undefined, { question: q.id, workspace: item.workspace_id })
       return
     }
-    const attempt = `${q.id}:${version}:${'option_id' in answer ? `option:${answer.option_id}` : `text:${answer.text}`}`
-    const key = attempts.get(attempt) ?? randomID('answer')
-    attempts.set(attempt, key)
-    last.current = { answer, sent }
+    const prior = useAttempts.getState()[q.id]
+    const key = prior && prior.version === version && sameOp(prior.op, op) ? prior.key : randomID('answer')
+    const seq = ++sends
+    setAttempt(q.id, { version, op, key, seq, uncertain: false })
+    const current = () => useAttempts.getState()[q.id]?.seq === seq
     setBusy(true)
-    setProblem(undefined)
     setReplaced(undefined)
     refused(q.id)
     const same = sameIdentity()
     try {
-      const result = await api.questionAnswer(q.id, answer, { version, idempotency_key: key })
-      attempts.delete(attempt)
-      if (!same()) return
-      if (sent.kind === 'words') setDraft(q.id, undefined)
-      onSent({ ...sent, to: result.state === 'answered_late' ? 'late' : sent.to })
+      const result = op.kind === 'dismiss'
+        ? await api.questionDismiss(q.id)
+        : await api.questionAnswer(q.id, op.kind === 'option' ? { option_id: op.option } : { text: op.text }, { version, idempotency_key: key })
+      if (!same() || !current()) return
+      setAttempt(q.id, undefined)
+      answeredHere.add(q.id)
+      if (op.kind === 'words' && useWordDrafts.getState()[q.id]?.text.trim() === op.text) setDraft(q.id, undefined)
+      const sent = sentOf(op)
+      if (sent) onSent({ ...sent, to: result.state === 'answered_late' ? 'late' : sent.to })
+      else onClosed()
     } catch (err) {
-      if (!same()) return
+      if (!same() || !current()) return
       const kind = refusalOf(err)
-      if (kind !== 'failed') attempts.delete(attempt)
+      setAttempt(q.id, err instanceof ApiError ? undefined : { version, op, key, seq, uncertain: true })
       if (kind === 'changed') setSelected(undefined)
-      setProblem(kind === 'failed' ? undefined : kind)
-      refused(q.id, { title: item.title, text: kind === 'answered' ? 'This decision was answered elsewhere.' : message(err) })
+      refused(q.id, { title: item.title, text: kind === 'answered' ? 'This decision was answered elsewhere.' : message(err), kind: kind === 'failed' ? undefined : kind })
     } finally {
       if (same()) setBusy(false)
       void refreshAttention()
     }
   }
 
-  const dismiss = async () => {
-    if (busy) return
-    setBusy(true)
-    refused(q.id)
-    const same = sameIdentity()
-    try {
-      await api.questionDismiss(q.id)
-      if (same()) onClosed()
-    } catch (err) {
-      if (same()) refused(q.id, { title: item.title, text: message(err) })
-    } finally {
-      if (same()) setBusy(false)
-      void refreshAttention()
-    }
-  }
-
-  const to = q.ended && q.to_parent ? 'parent' : 'session'
+  const confirmable = choice !== undefined && allowed({ kind: 'option', option: choice.id })
   const confirm = () => {
-    if (choice) void send({ option_id: choice.id }, { kind: 'option', choice, to })
+    if (confirmable) void submit({ kind: 'option', option: choice.id })
   }
+  // Retry only resends the record as it failed, while it is still what the person has on screen.
+  const retry = attempt?.uncertain && attempt.version === version && allowed(attempt.op) && (
+    attempt.op.kind === 'dismiss'
+    || (attempt.op.kind === 'option' ? attempt.op.option === selected : draft?.version === version && draft.text.trim() === attempt.op.text)
+  ) ? attempt.op : undefined
   const verb = followUp ? 'Follow up:' : 'Confirm'
   const defaultLine = fallback && q.deadline && !defaulted && (
     <>
@@ -419,26 +469,26 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
               <p className="text-state-failed">Could not send your answer</p>
               <p className="break-words text-muted">{refusal}</p>
             </div>
-            {last.current && answers && (
-              <Button variant="secondary" className={tall} aria-disabled={busy || undefined} onClick={() => last.current && void send(last.current.answer, last.current.sent)}>Retry</Button>
+            {retry && answers && (
+              <Button variant="secondary" className={tall} aria-disabled={busy || undefined} onClick={() => void submit(retry)}>Retry</Button>
             )}
           </div>
         )}
         {answers && (writing ? (
           <div className="w-full">
-            <Words question={q} title={item.title} busy={busy} followUp={followUp} onSend={(text) => void send({ text }, { kind: 'words', text, to })} onCancel={() => setWriting(false)} />
+            <Words question={q} title={item.title} busy={busy} followUp={followUp} onSend={(text) => void submit({ kind: 'words', text })} onCancel={() => setWriting(false)} />
           </div>
         ) : (
           <div className="flex flex-wrap gap-2 @3xl:ml-auto @3xl:flex-nowrap">
             {q.ended && !defaulted && (
-              <Button variant="secondary" className={cn('flex-1', tall)} aria-disabled={busy || undefined} onClick={() => void dismiss()}>Dismiss</Button>
+              <Button variant="secondary" className={cn('flex-1', tall)} aria-disabled={busy || undefined} onClick={() => void submit({ kind: 'dismiss' })}>Dismiss</Button>
             )}
             <Button variant="secondary" className={cn('flex-1', tall)} aria-disabled={busy || undefined} onClick={() => !busy && setWriting(true)}>
               <MessageSquare aria-hidden className="size-4" />
               {followUp ? 'Follow up in words' : 'Answer in words'}
             </Button>
-            <Button className={cn('flex-1', tall, focusRingInset)} disabled={!choice} aria-disabled={busy || undefined} onClick={confirm}>
-              {busy ? (late ? 'Checking whether your answer was sent…' : 'Sending…') : choice ? (
+            <Button className={cn('flex-1', tall, focusRingInset)} disabled={!confirmable} aria-disabled={busy || undefined} onClick={confirm}>
+              {busy ? (late ? 'Checking whether your answer was sent…' : 'Sending…') : confirmable ? (
                 <>
                   <Check aria-hidden className="size-4" />
                   <span className="@3xl:hidden">{`${verb} ${choice.letter}`}</span>
