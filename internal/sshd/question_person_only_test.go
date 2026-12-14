@@ -3,11 +3,13 @@ package sshd
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
 	grants "github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // A question with pictures, in a group, or marked in_person is answered
@@ -95,6 +97,78 @@ func TestOnlyAPersonAnswersAQuestionWithPicturesAGroupOrTheInPersonMark(t *testi
 			if _, perr = e.srv.Local(e.member.ID).Call(context.Background(), protocol.MethodQuestionAnswer, raw); perr != nil {
 				t.Fatalf("the owner's answer after %s's refusal = %v", caller.name, perr)
 			}
+		}
+	}
+}
+
+// replacingQuestions runs replace once, as question.answer writes its
+// answer, after the question was judged.
+type replacingQuestions struct {
+	QuestionService
+	replace func()
+}
+
+func (s *replacingQuestions) AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*store.Question, error) {
+	if replace := s.replace; replace != nil {
+		s.replace = nil
+		replace()
+	}
+	return s.QuestionService.AnswerQuestion(ctx, a)
+}
+
+// A connector's answer is held to the version its question was judged
+// at: one naming another version gets the version refusal, and one that a
+// replacement adding pictures overtakes before it is written is refused
+// with nothing recorded, whatever version it named. A plain question
+// still takes a connector's answer with no version or its own.
+func TestAConnectorAnswerIsHeldToTheVersionJudged(t *testing.T) {
+	e, svc := newQuestionEnv(t)
+	connector := e.srv.ConnectorLocal(ConnectorGrant{Member: e.member.ID}, "con-test", "ChatGPT",
+		[]string{ConnectorScopeRead, ConnectorScopeWrite, ConnectorScopeControl})
+	packet := retainPictures(t, e, e.run)
+	plain := protocol.CoordQuestionChoice{Default: "wait", Options: []protocol.CoordQuestionOption{{ID: "wait", Label: "Wait"}, {ID: "merge", Label: "Merge"}}}
+	answer := func(id string, version int) *protocol.Error {
+		raw, _ := json.Marshal(protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge", Version: version})
+		_, perr := connector.Call(context.Background(), protocol.MethodQuestionAnswer, raw)
+		return perr
+	}
+
+	for _, version := range []int{0, 1} {
+		id := askOwner(t, svc, e.run.ID, fmt.Sprintf("plain %d", version), plain)
+		if perr := answer(id, version); perr != nil {
+			t.Fatalf("connector's answer naming version %d to a plain question = %v", version, perr)
+		}
+	}
+	ahead := askOwner(t, svc, e.run.ID, "ahead", plain)
+	if perr := answer(ahead, 2); perr == nil || perr.Code != protocol.CodeConflict ||
+		!strings.Contains(perr.Message, "is at version 1 now; review it again and answer that version") {
+		t.Fatalf("connector's answer naming version 2 of a question at 1 = %v, want the version refusal", perr)
+	}
+	if _, err := svc.Withdraw(context.Background(), e.run.ID, protocol.CoordWithdrawParams{QuestionID: ahead}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, version := range []int{0, 1, 2} {
+		key := fmt.Sprintf("overtaken %d", version)
+		id := askOwner(t, svc, e.run.ID, key, protocol.CoordQuestionChoice{})
+		wrapped := &replacingQuestions{QuestionService: svc, replace: func() {
+			if _, perr := svc.Ask(context.Background(), e.run.ID, protocol.CoordAskParams{To: protocol.CoordAskOwner, Body: "Merge #12 now? (" + key + ")",
+				IdempotencyKey: key + "-2", Replaces: id, CoordQuestionChoice: pictureChoice(packet, "ar1", false)}); perr != nil {
+				t.Error(perr)
+			}
+		}}
+		e.srv.cfg.Services.Questions = wrapped
+		perr := answer(id, version)
+		e.srv.cfg.Services.Questions = svc
+		q, err := e.db.QuestionByID(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if perr == nil || q.State != protocol.QuestionOpen || q.AnswerKind != "" || q.AnsweredBy != "" {
+			t.Errorf("connector's answer naming version %d, overtaken by pictures = %v, question %+v; want it refused with nothing recorded", version, perr, q)
+		}
+		if _, err := svc.Withdraw(context.Background(), e.run.ID, protocol.CoordWithdrawParams{QuestionID: id}); err != nil {
+			t.Fatal(err)
 		}
 	}
 }
