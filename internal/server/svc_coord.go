@@ -81,6 +81,7 @@ func init() {
 			MailWakes:         d.Runs.MailWakes,
 			CLI:               d.Runs.RunCLI,
 			Events:            memberEvents,
+			PictureQuestions:  true,
 		})
 		if err != nil {
 			return nil, err
