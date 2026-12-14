@@ -275,6 +275,8 @@ also enforces these bounds:
 - status returns at most 32 peers and 16 files per peer, with total and
   truncation metadata; task and path strings are capped at 512 bytes;
 - idempotency keys are at most 256 bytes and may not contain control lines;
+  `coord.send`, a peer `coord.ask` and `coord.reply` refuse a key starting
+  with `question:`, which keys the server's question mail;
 - an inbox holds at most 100 unacknowledged messages;
 - an inbox batch holds the oldest messages that fit in 16 KiB as the inbox
   prints them, and at least one, so a harness that clips long tool output
@@ -1587,7 +1589,10 @@ open, its `version` goes up by one, and the earlier version is kept for
 history and `coord.question`. A replacement may change only the pictures,
 `pick` and `reason`. It names the question's `default`, none for a report's
 question filed without one, and keeps its deadline: `deadline_minutes` left
-out or equal to the question's. Anything else is refused with
+out or equal to the question's. A question asked before the server recorded
+`deadline_minutes` takes a replacement only with it left out. A replacement
+under a key that asked a question, rather than replaced one, is refused with
+`CodeConflict`. Anything else is refused with
 `CodeInvalidParams`, and a
 question that is not the session's own open one with `CodeNotFound` or
 `CodeConflict`. A needs-input question cannot be replaced.
@@ -1679,15 +1684,18 @@ pictures, `pick`, `reason`, `default`, `deadline_minutes`, `urgency`,
 
 `cloudfield-internal question q-… --version <n>` (`coord.question`) returns
 that version of a question the session asked, or whose answer mail reached it as the parent of
-an ended subsession; any other session gets `CodeNotFound`, and it is
-refused with `CodeUnavailable` while the workspace's questions setting is off.
+an ended subsession; any other session gets `CodeNotFound`. It is refused
+with `CodeUnavailable` while the workspace's questions setting is off, and
+with `CodeDenied` once the session's owner no longer reaches its workspace,
+as `coord.inbox` is.
 An answer in words
 keeps the person's text as written and maps to no option; the record lists
 the options and pictures of the version it answered.
 
 Every outcome of `coord.report` may carry up to 3 `questions` for the owner,
 each `{"text", "options", "pick", "reason", "default", "deadline_minutes",
-"urgency", "in_person"}`; the CLI reads them as a JSON list from
+"urgency", "in_person"}`, and never `replaces`, which is refused; the CLI
+reads them as a JSON list from
 `--questions-file <path>`. They are filed once the report takes effect, listed
 in the result's `question_ids`, and stay open after a Background session
 ends. A question past the cap is not filed and the result's `hint` says so. A

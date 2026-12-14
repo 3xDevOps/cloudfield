@@ -379,6 +379,9 @@ func (s *Service) Reply(ctx context.Context, from domain.RunID, p protocol.Coord
 		strings.ContainsAny(p.IdempotencyKey, "\x00\r\n") {
 		return protocol.CoordReplyResult{}, invalidParams(method, "idempotency_key is invalid")
 	}
+	if strings.HasPrefix(p.IdempotencyKey, questionMailPrefix) {
+		return protocol.CoordReplyResult{}, invalidParams(method, questionMailKeyRefusal)
+	}
 	question, err := s.cfg.Mail.GetQuestion(ctx, p.QuestionID)
 	if errors.Is(err, store.ErrNotFound) {
 		return protocol.CoordReplyResult{}, &protocol.Error{
@@ -1439,6 +1442,8 @@ func validateMessageParams(method string, from, to domain.RunID, body, key strin
 		return invalidParams(method, fmt.Sprintf("idempotency_key exceeds %d bytes", protocol.CoordMaxIdempotencyKeyBytes))
 	case strings.ContainsAny(key, "\x00\r\n"):
 		return invalidParams(method, "idempotency_key contains control characters")
+	case strings.HasPrefix(key, questionMailPrefix):
+		return invalidParams(method, questionMailKeyRefusal)
 	default:
 		return nil
 	}

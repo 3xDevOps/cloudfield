@@ -199,6 +199,8 @@ type CoordQuestionChoice struct {
 type CoordQuestion struct {
 	Text string `json:"text" jsonschema:"one specific question for your owner"`
 	CoordQuestionChoice
+	// Replaces is kept only so a report that names it is refused.
+	Replaces string `json:"replaces,omitempty"`
 }
 
 // Empty reports a choice with nothing set.

@@ -115,3 +115,39 @@ func TestDefaultedQuestionHoldsNoPersonsAnswer(t *testing.T) {
 		t.Fatal("a defaulted question took a person's answer in words")
 	}
 }
+
+// Only a key that made a replacement replays one: a replacement under a
+// needs-input question's key is refused as a needs-input question, and
+// one under the key that asked a question is a conflict, never a silent
+// success that changes nothing.
+func TestReplacementUnderAnAskKeyIsRefused(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	ws := questionsWorkspace(t, db)
+	run := mustCreateRun(t, db, ws.ID, mustCreateMember(t, db).ID, domain.RunRunning)
+	needs := &Question{RunID: run.ID, Source: QuestionFromNeedsInput, IdempotencyKey: "needs-input:r1", Text: "Which region?", Urgency: "blocking"}
+	if _, err := db.CreateQuestion(ctx, needs, 3); err != nil {
+		t.Fatal(err)
+	}
+	same := &Question{RunID: run.ID, Source: QuestionFromNeedsInput, IdempotencyKey: "needs-input:r1", Text: "Which region?", Urgency: "blocking"}
+	if _, err := db.ReplaceQuestion(ctx, needs.ID, same); !errors.Is(err, ErrQuestionNeedsInput) {
+		t.Fatalf("replace under the needs-input key = %v, want ErrQuestionNeedsInput", err)
+	}
+	q := pictureQuestion(run.ID, "k1")
+	if _, err := db.CreateQuestion(ctx, q, 3); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ReplaceQuestion(ctx, q.ID, pictureQuestion(run.ID, "k1")); !errors.Is(err, ErrQuestionKeyConflict) {
+		t.Fatalf("replace under the asking key = %v, want ErrQuestionKeyConflict", err)
+	}
+	next := pictureQuestion(run.ID, "k2")
+	next.Options[1].Pictures[0].ArtifactID = "ar9"
+	if replaced, err := db.ReplaceQuestion(ctx, q.ID, next); err != nil || !replaced {
+		t.Fatalf("replace = %v, %v", replaced, err)
+	}
+	retry := pictureQuestion(run.ID, "k2")
+	retry.Options[1].Pictures[0].ArtifactID = "ar9"
+	if replaced, err := db.ReplaceQuestion(ctx, q.ID, retry); err != nil || replaced || retry.Version != 2 {
+		t.Fatalf("retry of the replacement = %+v, %v, %v; want version 2 replayed", retry, replaced, err)
+	}
+}

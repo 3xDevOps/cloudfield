@@ -36,8 +36,9 @@ func insertQuestionVersion(ctx context.Context, tx *sql.Tx, q *Question, options
 }
 
 // questionByKey returns the question run asked, replaced or matched under
-// key as it stands, and as that key asked it.
-func questionByKey(ctx context.Context, tx *sql.Tx, run domain.RunID, key string) (now, asked *Question, err error) {
+// key as it stands, and as that key asked it; replaced says the key made a
+// replacement.
+func questionByKey(ctx context.Context, tx *sql.Tx, run domain.RunID, key string) (now, asked *Question, replaced bool, err error) {
 	var (
 		id      string
 		version int
@@ -45,21 +46,21 @@ func questionByKey(ctx context.Context, tx *sql.Tx, run domain.RunID, key string
 		pick    string
 		reason  string
 	)
-	if err = tx.QueryRowContext(ctx, `SELECT question_id, version, options, asker_pick, asker_reason FROM question_versions WHERE run_id = ?1 AND idempotency_key = ?2
-		UNION ALL SELECT v.question_id, v.version, v.options, v.asker_pick, v.asker_reason FROM question_keys k
+	if err = tx.QueryRowContext(ctx, `SELECT question_id, version, options, asker_pick, asker_reason, version > 1 FROM question_versions WHERE run_id = ?1 AND idempotency_key = ?2
+		UNION ALL SELECT v.question_id, v.version, v.options, v.asker_pick, v.asker_reason, 0 FROM question_keys k
 			JOIN question_versions v ON v.question_id = k.question_id AND v.version = k.version WHERE k.run_id = ?1 AND k.idempotency_key = ?2`,
-		run, key).Scan(&id, &version, &options, &pick, &reason); err != nil {
-		return nil, nil, err
+		run, key).Scan(&id, &version, &options, &pick, &reason, &replaced); err != nil {
+		return nil, nil, false, err
 	}
 	if now, err = scanQuestion(tx.QueryRowContext(ctx, `SELECT `+questionCols+` FROM questions WHERE id = ?`, id)); err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	then := *now
 	then.Version, then.Pick, then.Reason, then.Options = version, pick, reason, nil
 	if err = json.Unmarshal([]byte(options), &then.Options); err != nil {
-		return nil, nil, fmt.Errorf("question %s version %d options: %w", id, version, err)
+		return nil, nil, false, fmt.Errorf("question %s version %d options: %w", id, version, err)
 	}
-	return now, &then, nil
+	return now, &then, replaced, nil
 }
 
 // askedAlike reports whether q asks what a asked, apart from its source
@@ -93,7 +94,8 @@ func sameFrame(a, q *Question) bool {
 // and the reason change, the earlier version stays in question_versions
 // and the question stays open. It reports whether q made a new version; a
 // retry under the key returns the question as it stands, or
-// ErrQuestionKeyConflict unless it asks what the key asked. It fails
+// ErrQuestionKeyConflict unless it asks what the key asked; a key that
+// asked a question, rather than replaced one, is a conflict too. It fails
 // ErrNotFound when the run did not ask id, ErrQuestionNeedsInput for a
 // needs-input question, ErrQuestionsOff while the workspace has the
 // questions setting off, ErrQuestionClosed once the question left open
@@ -118,9 +120,12 @@ func (d *DB) ReplaceQuestion(ctx context.Context, id string, q *Question) (bool,
 	}
 	replaced := false
 	err = d.inTx(ctx, func(tx *sql.Tx) error {
-		now, asked, txErr := questionByKey(ctx, tx, q.RunID, q.IdempotencyKey)
+		now, asked, replacedBy, txErr := questionByKey(ctx, tx, q.RunID, q.IdempotencyKey)
 		if txErr == nil {
-			if now.ID != id || now.InPerson != q.InPerson || !askedAlike(asked, q) || q.DeadlineMinutes != 0 && q.DeadlineMinutes != now.DeadlineMinutes {
+			if now.Source == QuestionFromNeedsInput {
+				return ErrQuestionNeedsInput
+			}
+			if !replacedBy || now.ID != id || now.InPerson != q.InPerson || !askedAlike(asked, q) || q.DeadlineMinutes != 0 && q.DeadlineMinutes != now.DeadlineMinutes {
 				return fmt.Errorf("%w: %q", ErrQuestionKeyConflict, q.IdempotencyKey)
 			}
 			*q = *now

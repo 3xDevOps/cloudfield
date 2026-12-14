@@ -143,6 +143,13 @@ func (s *Service) QuestionRecord(ctx context.Context, from domain.RunID, p proto
 	if err != nil {
 		return protocol.QuestionAnswerRecord{}, internalError(method, err)
 	}
+	self, perr := s.resolveRun(ctx, method, from)
+	if perr != nil {
+		return protocol.QuestionAnswerRecord{}, perr
+	}
+	if perr = s.ownerReaches(ctx, method, self); perr != nil {
+		return protocol.QuestionAnswerRecord{}, perr
+	}
 	ws, err := s.cfg.Store.GetWorkspace(ctx, q.WorkspaceID)
 	if err != nil {
 		return protocol.QuestionAnswerRecord{}, internalError(method, err)
@@ -339,8 +346,11 @@ func validateReportQuestions(questions []protocol.CoordQuestion, pictures bool) 
 		if err := protocol.ValidateQuestion(q.Text, q.CoordQuestionChoice); err != nil {
 			return fmt.Sprintf("question %d: %v", i+1, err)
 		}
-		if !pictures && (q.HasPictures() || q.Group != nil) {
+		switch {
+		case !pictures && (q.HasPictures() || q.Group != nil || q.Replaces != ""):
 			return fmt.Sprintf("question %d: %s", i+1, picturesNotYet)
+		case q.Replaces != "":
+			return fmt.Sprintf("question %d: a report's question cannot replace one; replace it with coord.ask to owner and replaces", i+1)
 		}
 	}
 	return ""
@@ -468,6 +478,13 @@ func (s *Service) AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*
 	// the store's to replay or refuse, before any new mail is sized.
 	settled := a.Key != "" && a.Key == q.AnswerKey || q.State != protocol.QuestionOpen && q.State != protocol.QuestionDefaulted
 	if !settled && version != q.Version {
+		ws, wsErr := s.cfg.Store.GetWorkspace(ctx, q.WorkspaceID)
+		if wsErr != nil {
+			return nil, wsErr
+		}
+		if !ws.Questions {
+			return nil, store.ErrQuestionsOff
+		}
 		return q, fmt.Errorf("question %s is at version %d: %w", q.ID, q.Version, store.ErrQuestionChanged)
 	}
 	if !settled && q.Source != store.QuestionFromNeedsInput {
@@ -611,8 +628,15 @@ func questionMail(q *store.Question, to, head, shown, tail string) *store.RunMes
 		Body: cleanCoordText(head, protocol.CoordMaxBodyBytes) + " " + shown + tail, IdempotencyKey: replyKey(q, to)}
 }
 
+// questionMailPrefix starts the key of every mail a question writes, so
+// no mail a session sends can take one first.
+const (
+	questionMailPrefix     = "question:"
+	questionMailKeyRefusal = `idempotency_key may not start with "question:", which keys the server's question mail`
+)
+
 func replyKey(q *store.Question, to string) string {
-	return fmt.Sprintf("question:%s:%d:%s", q.ID, q.Version, to)
+	return fmt.Sprintf("%s%s:%d:%s", questionMailPrefix, q.ID, q.Version, to)
 }
 
 func quoteQuestion(text string) string {

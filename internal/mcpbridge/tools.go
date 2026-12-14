@@ -62,7 +62,6 @@ func askSchema(owner bool) (*jsonschema.Schema, error) {
 		return nil, fmt.Errorf("mcpbridge: aether_ask schema: %w", err)
 	}
 	hideQuestionProof(schema)
-	delete(schema.Properties, "replaces")
 	if owner {
 		schema.Properties["to_run_id"].Description += "; leave it out with to owner"
 		schema.Properties["body"].Description = "one specific question"
@@ -75,10 +74,11 @@ func askSchema(owner bool) (*jsonschema.Schema, error) {
 	return schema, nil
 }
 
-// hideQuestionProof leaves a question's group and pictures out of the
-// session tools until they describe them.
+// hideQuestionProof leaves a question's group, pictures and replaces out
+// of the session tools until they describe them.
 func hideQuestionProof(question *jsonschema.Schema) {
 	delete(question.Properties, "group")
+	delete(question.Properties, "replaces")
 	if options := question.Properties["options"]; options != nil && options.Items != nil {
 		delete(options.Items.Properties, "pictures")
 	}

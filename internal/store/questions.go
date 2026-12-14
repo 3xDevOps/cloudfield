@@ -232,7 +232,7 @@ func (d *DB) CreateQuestion(ctx context.Context, q *Question, maxOpen int) (bool
 	}
 	created := false
 	err = d.inTx(ctx, func(tx *sql.Tx) error {
-		prior, asked, txErr := questionByKey(ctx, tx, q.RunID, q.IdempotencyKey)
+		prior, asked, _, txErr := questionByKey(ctx, tx, q.RunID, q.IdempotencyKey)
 		if txErr == nil {
 			// A needs-input question may have been filed in person because
 			// of another open in-person question; a retry may not know that.
@@ -503,8 +503,7 @@ func questionReply(ctx context.Context, tx *sql.Tx, run domain.RunID, reply, par
 			return nil, err
 		}
 	}
-	wrote, err := insertQuestionReply(ctx, tx, m)
-	if err != nil || !wrote {
+	if err := insertQuestionReply(ctx, tx, m); err != nil {
 		return nil, err
 	}
 	return m, nil
@@ -512,31 +511,36 @@ func questionReply(ctx context.Context, tx *sql.Tx, run domain.RunID, reply, par
 
 // insertQuestionReply writes a question's reply mail. It skips the unread
 // cap: a question writes at most two replies, and the cap would refuse an
-// answer that already won.
-func insertQuestionReply(ctx context.Context, tx *sql.Tx, m *RunMessage) (bool, error) {
+// answer that already won. A reply whose key is taken fails the change, so
+// no answer is recorded without its mail.
+func insertQuestionReply(ctx context.Context, tx *sql.Tx, m *RunMessage) error {
 	id, ts, err := prepareCreate("msg", m.CreatedAt)
 	if err != nil {
-		return false, err
+		return err
 	}
 	createdAt, err := encodeTime(ts)
 	if err != nil {
-		return false, err
+		return err
 	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO run_messages (`+runMessageCols+`)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, NULL, NULL, NULL)
 		ON CONFLICT (from_run, idempotency_key) WHERE idempotency_key <> '' DO NOTHING`,
 		id, m.WorkspaceID, m.FromRun, m.ToRun, m.Body, RunMessageKindReply, m.CorrelationID, m.IdempotencyKey, createdAt)
 	if err != nil {
-		return false, fmt.Errorf("reply mail: %w", err)
+		return fmt.Errorf("reply mail: %w", err)
 	}
-	if n, err := res.RowsAffected(); err != nil || n == 0 {
-		return false, err
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return fmt.Errorf("reply mail: key %q of session %s is taken", m.IdempotencyKey, m.FromRun)
 	}
 	if err := enqueueCoordAudit(ctx, tx, CoordAuditMessage, `m.id = ?`, id); err != nil {
-		return false, err
+		return err
 	}
 	m.ID, m.CreatedAt, m.Kind = id, ts, RunMessageKindReply
-	return true, nil
+	return nil
 }
 
 // ReopenQuestion undoes by's answer whose delivery failed, against what
