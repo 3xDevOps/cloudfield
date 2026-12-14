@@ -228,7 +228,7 @@ export function waitsForGrant(info: ServerInfo | null | undefined): boolean {
   return info?.member.role === 'collaborator' && !!info.features?.includes(workspaceAccessFeature)
 }
 
-/** Whether live, not saved, state shows a member who waits for a grant no workspace. */
+/** Whether live, not saved, state shows no workspace for a member who waits for a grant. */
 export function useWaitingForGrant(): boolean {
   return useStore((s) => s.hydrated && s.staleSince === null && Object.keys(s.workspaces).length === 0 && waitsForGrant(s.info))
 }
