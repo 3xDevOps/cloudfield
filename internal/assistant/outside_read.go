@@ -2,8 +2,41 @@ package assistant
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
+
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
+
+// ErrConversationRead refuses a connector's prompt in a conversation that
+// read outside text: its reply would carry that text to the connector.
+var ErrConversationRead = errors.New("assistant.ask: this conversation has read session content")
+
+// refuseConnectorAsk refuses a prompt from origin, a connector's, while
+// m's conversation is marked.
+func (s *Service) refuseConnectorAsk(ctx context.Context, m *member, origin Origin) error {
+	if origin.Door != protocol.AssistantDoorConnector || !s.outsideRead(ctx, m) {
+		return nil
+	}
+	return fmt.Errorf("%w; start a new conversation in Cloudfield to ask from %s", ErrConversationRead, origin.Client)
+}
+
+// refuseAccess refuses a call of a read behind assistant-access unless the
+// turn running is one the member started, and no adapter a connector's
+// prompt went to may still run: that adapter, and any shell its turn
+// left, can reach the tool socket.
+func (m *member) refuseAccess(method string) *protocol.Error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	switch {
+	case m.connectorShell, m.sess != nil && m.sess.connector, m.origin.Door == protocol.AssistantDoorConnector:
+		return &protocol.Error{Code: protocol.CodeDenied, Message: method + " is not available to connector turns"}
+	case m.running == "" || m.origin.Door == "":
+		return &protocol.Error{Code: protocol.CodeDenied, Message: method + " needs a turn the member started"}
+	}
+	return nil
+}
 
 // outsideRead reports whether m's conversation read outside text, so no
 // call in it passes without a card. It does once a read behind the

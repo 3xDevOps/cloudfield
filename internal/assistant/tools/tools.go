@@ -144,6 +144,9 @@ type Server struct {
 	Marked func(ctx context.Context) bool
 	// ReadPassed marks the conversation once a read of accessTiers passed.
 	ReadPassed func(ctx context.Context)
+	// RefuseAccess refuses a call of accessTiers no turn the member started
+	// may make now, before any card. Nil refuses every one.
+	RefuseAccess func(method string) *protocol.Error
 }
 
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
@@ -253,6 +256,10 @@ func (s *Server) dispatch(ctx context.Context, req protocol.Request) (json.RawMe
 	}
 	shape, screened := accessShape(req.Method)
 	if screened {
+		if rpcErr := s.refuseAccess(req.Method); rpcErr != nil {
+			slog.Info("assistant tool", "method", req.Method, "tier", tier, "outcome", "refused")
+			return nil, rpcErr
+		}
 		if err := secretscreen.Request(shape, req.Params); err != nil {
 			return nil, screenError(req.Method, err)
 		}

@@ -438,6 +438,13 @@ preference shows its card too. A conversation that had a turn before the server
 last started counts as one that did. **New conversation** starts one that has
 not.
 
+Only a turn you started reads: a turn a connector such as ChatGPT started gets
+`<method> is not available to connector turns`. A connector cannot ask in a
+conversation that read: `assistant.ask` answers `this conversation has read
+session content; start a new conversation in Cloudfield to ask from <connector>`,
+and a connector prompt already queued fails with that error when its turn
+comes.
+
 ## Approve an action
 
 An action that asks waits for you. The panel shows a card, **Approve this

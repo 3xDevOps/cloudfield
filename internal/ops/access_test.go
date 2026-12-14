@@ -38,3 +38,13 @@ func TestAccessOpsAreListedOnlyWithAccess(t *testing.T) {
 		}
 	}
 }
+
+// TestNewOpsHaveNoConnectorScope: no connector reaches an op behind
+// assistant-access.
+func TestNewOpsHaveNoConnectorScope(t *testing.T) {
+	for _, o := range Ops {
+		if o.Access && o.Scope != "" {
+			t.Errorf("%s is behind assistant-access and has connector scope %q", o.Name, o.Scope)
+		}
+	}
+}

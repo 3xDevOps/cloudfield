@@ -195,6 +195,9 @@ type member struct {
 	// fresh is a conversation known to have begun empty, and read one an
 	// outside read passed in; any other counts as marked (outsideRead).
 	fresh, read context.Context
+	// connectorShell is set while an adapter a connector prompt went to
+	// may still run after its session ended: its stop failed.
+	connectorShell bool
 	// running is the queue entry whose turn runs; once sent, sentOn is the
 	// session it went to and sentAfter the turn before it.
 	running   string
@@ -229,6 +232,9 @@ type session struct {
 	model        string
 	cancel       context.CancelFunc
 	ended        chan struct{}
+	// connector is set, under the member's mu, once a connector's prompt
+	// went to this adapter.
+	connector bool
 
 	stopOnce sync.Once
 	stopErr  error
@@ -575,7 +581,8 @@ func (s *Service) toolServer(m *member) *tools.Server {
 			m.mu.Lock()
 			defer m.mu.Unlock()
 			m.read = m.conv
-		}}
+		},
+		RefuseAccess: func(method string) *protocol.Error { return m.refuseAccess(method) }}
 	if s.watches != nil {
 		srv.Follow = func(ctx context.Context, run string) {
 			if _, followErr := s.watches.Follow(ctx, m.id, domain.RunID(run)); followErr != nil {
@@ -597,6 +604,13 @@ func (s *Service) openSession(ctx context.Context, m *member, agent string, laun
 	resume, defaultModel := "", ""
 	if row.Agent == agent {
 		resume, defaultModel = row.HarnessSessionID, row.DefaultModel
+	}
+	if resume == "" {
+		m.mu.Lock()
+		if m.read != m.conv {
+			m.fresh = m.conv
+		}
+		m.mu.Unlock()
 	}
 	exec, err := s.cfg.Host.StartAssistantExec(ctx, m.id, agent, runtime.ExecSpec{
 		Argv: argv, CreationKey: "assistant-" + rand.Text(),
@@ -682,19 +696,28 @@ func (s *Service) stopStale(ctx context.Context, m *member, row *store.Assistant
 	if err := s.cfg.Host.StopAssistantExec(ctx, identity); err != nil {
 		return fmt.Errorf("assistant: %w", err)
 	}
-	return s.cfg.Store.ClearAssistantExec(ctx, m.id, row.Generation, row.ExecIdentity)
+	if err := s.cfg.Store.ClearAssistantExec(ctx, m.id, row.Generation, row.ExecIdentity); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	m.connectorShell = false
+	m.mu.Unlock()
+	return nil
 }
 
 // endExec stops the session's adapter once and forgets its recorded
 // identity. A failure keeps the identity, so the next start stops it.
-func (s *Service) endExec(live *session, member domain.MemberID) error {
+func (s *Service) endExec(live *session, m *member) error {
 	live.stopOnce.Do(func() {
 		if live.stopErr = stopExec(live.exec); live.stopErr != nil {
+			m.mu.Lock()
+			m.connectorShell = m.connectorShell || live.connector
+			m.mu.Unlock()
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), stopGrace+10*time.Second)
 		defer cancel()
-		if err := s.cfg.Store.ClearAssistantExec(ctx, member, live.generation, live.identity); err != nil {
+		if err := s.cfg.Store.ClearAssistantExec(ctx, m.id, live.generation, live.identity); err != nil {
 			live.stopErr = fmt.Errorf("assistant: forget the stopped adapter: %w", err)
 		}
 	})
@@ -748,7 +771,7 @@ func (s *Service) listen(id domain.MemberID) (*net.UnixListener, error) {
 func (s *Service) watch(m *member, live *session) {
 	<-live.acp.Done()
 	live.cancel()
-	if err := s.endExec(live, m.id); err != nil {
+	if err := s.endExec(live, m); err != nil {
 		slog.Warn("assistant: the adapter may still run; the next start stops it", "member", m.id, "error", err)
 	}
 	m.mu.Lock()
@@ -772,7 +795,7 @@ func (s *Service) stop(ctx context.Context, m *member) error {
 		return nil
 	}
 	_ = live.acp.Close()
-	if err := s.endExec(live, m.id); err != nil {
+	if err := s.endExec(live, m); err != nil {
 		return err
 	}
 	select {

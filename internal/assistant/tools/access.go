@@ -54,6 +54,13 @@ func (s *Server) marked(ctx context.Context) bool {
 	return s.Marked != nil && s.Marked(ctx)
 }
 
+func (s *Server) refuseAccess(method string) *protocol.Error {
+	if s.RefuseAccess == nil {
+		return &protocol.Error{Code: protocol.CodeDenied, Message: method + " needs a turn the member started"}
+	}
+	return s.RefuseAccess(method)
+}
+
 // accessShape is what the screen keeps of method's reply, for a method of
 // accessTiers, which is screened whatever its tier.
 func accessShape(method string) (secretscreen.Shape, bool) {

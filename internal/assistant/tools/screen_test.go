@@ -47,7 +47,7 @@ func (c *cannedCaller) Call(ctx context.Context, method string, params json.RawM
 // returns none of it through dispatch.
 func TestEveryStringOfANewReadIsScreened(t *testing.T) {
 	withTestRead(t)
-	s := &Server{Caller: &cannedCaller{}, Member: "m1", Access: true}
+	s := &Server{Caller: &cannedCaller{}, Member: "m1", Access: true, RefuseAccess: allowReads}
 	for method := range accessTiers {
 		reply, ok := cannedReplies[method]
 		if !ok || !strings.Contains(reply, screenToken) {
@@ -74,7 +74,7 @@ func TestRawSocketCallIsScreened(t *testing.T) {
 		`"remotes":[{"name":"origin","url":"` + remote + `"}],"output":{"stdout":"` + remote + `"},"upstream":{"remote":"origin","branch":"main"}}`
 	t.Cleanup(func() { delete(cannedReplies, protocol.MethodRunGitStatus) })
 	fc := &cannedCaller{}
-	sock := serveServer(t, &Server{Caller: fc, Member: "m1", Access: true})
+	sock := serveServer(t, &Server{Caller: fc, Member: "m1", Access: true, RefuseAccess: allowReads})
 	err := coordtransport.Call(t.Context(), sock, protocol.MethodFilesRead, protocol.FilesReadParams{WorkspaceID: "ws-1", RunID: "run-1", Path: ".env"}, nil)
 	if rpcCode(t, err) != protocol.CodeDenied || !strings.Contains(err.Error(), "credential file: not read") {
 		t.Fatalf("files.read .env = %v, want it refused as a credential file", err)
