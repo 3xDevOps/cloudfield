@@ -141,6 +141,12 @@ export interface AttentionQuestion {
   pictures_requested?: { at: string; by_name: string }
 }
 
+/** The checkout a person saw a decision against when confirming: the list's current_revision and current_dirty. */
+export interface ShownCheckout {
+  revision: string
+  dirty?: boolean
+}
+
 /** A retained capture an option shows. `revision` is the checkout it was taken at; `verified` is false when that was dirty or unknown. */
 export interface QuestionPicture {
   packet_id: string

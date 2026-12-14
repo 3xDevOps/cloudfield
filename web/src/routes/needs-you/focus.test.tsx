@@ -1041,7 +1041,7 @@ describe('Focus pictures out of date or expired', () => {
     const group = within(await screen.findByRole('group', { name: 'Decisions for session run_a' }))
     expect(await group.findByText('Confirmed B · Hourly map')).toBeDefined()
     expect(group.getByText('Pictures were out of date · 7bd31ae')).toBeDefined()
-    expect(send.mock.calls).toEqual([['q-chart', { option_id: 'b' }, { version: 2, idempotency_key: expect.any(String) }]])
+    expect(send.mock.calls).toEqual([['q-chart', { option_id: 'b', shown_checkout: { revision: '9c42f06aa' } }, { version: 2, idempotency_key: expect.any(String) }]])
   })
   it('still takes words while the pictures are out of date, with the version on screen', async () => {
     const send = answer().mockResolvedValue({ state: 'answered', version: 2 })
@@ -1438,7 +1438,7 @@ describe('Focus round 1 of the picture states', () => {
     expect(view.getByText('The code moved from 7bd31ae to 9c42f06. These pictures were taken before the code moved.')).toBeDefined()
     fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
-    expect(send.mock.calls).toEqual([['q-chart', { option_id: 'b' }, { version: 2, idempotency_key: expect.any(String) }]])
+    expect(send.mock.calls).toEqual([['q-chart', { option_id: 'b', shown_checkout: { revision: '9c42f06aa' } }, { version: 2, idempotency_key: expect.any(String) }]])
   })
   it('a refusal for expired pictures marks only the option it refused', async () => {
     const send = answer().mockRejectedValueOnce(outOfDate).mockResolvedValue({ state: 'answered', version: 2 })
@@ -1744,7 +1744,7 @@ describe('One list read before Confirm sends an option of a decision with pictur
     expect(view.queryByRole('button', { name: 'Retry' })).toBeNull()
     fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
-    expect(send.mock.calls[0]).toEqual(['q-chart', { option_id: 'b' }, { version: 2, idempotency_key: expect.any(String) }])
+    expect(send.mock.calls[0]).toEqual(['q-chart', { option_id: 'b', shown_checkout: { revision: '9c42f06aa' } }, { version: 2, idempotency_key: expect.any(String) }])
   })
 
   it('sends one answer when Confirm is pressed again during its read', async () => {
@@ -2136,14 +2136,14 @@ describe('Pictures against uncommitted changes', () => {
   const listing = (q: AttentionQuestion) => all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', q) : item))
   const moved = 'The code moved from 7bd31ae to 9c42f06. These pictures were taken before the code moved.'
 
-  // The pictures were taken at 7bd31ae0 on a clean checkout; the server's walk records the same three cases.
+  // The pictures were taken at 7bd31ae0 on a clean checkout; the server's walk uses the same five names.
   it.each([
-    ['clean at the pictures\' commit', { current_revision: '7bd31ae0' }, undefined],
-    ['moved to another commit', { current_revision: '9c42f06aa' }, moved],
-    ['uncommitted changes at the pictures\' commit', { current_revision: '7bd31ae0', current_dirty: true }, 'The session has uncommitted changes since 7bd31ae. These pictures were taken before them.'],
-    ['moved and uncommitted changes', { current_revision: '9c42f06aa', current_dirty: true }, 'The code moved from 7bd31ae to 9c42f06 and has uncommitted changes. These pictures were taken before the code moved.'],
-    ['a server that sends no checkout', {}, undefined],
-  ])('shows on screen what the answer records, %s', async (_, checkout, notice) => {
+    ['clean', { current_revision: '7bd31ae0' }, undefined, { revision: '7bd31ae0' }],
+    ['moved', { current_revision: '9c42f06aa' }, moved, { revision: '9c42f06aa' }],
+    ['uncommitted', { current_revision: '7bd31ae0', current_dirty: true }, 'The session has uncommitted changes since 7bd31ae. These pictures were taken before them.', { revision: '7bd31ae0', dirty: true }],
+    ['moved plus uncommitted', { current_revision: '9c42f06aa', current_dirty: true }, 'The code moved from 7bd31ae to 9c42f06 and has uncommitted changes. These pictures were taken before the code moved.', { revision: '9c42f06aa', dirty: true }],
+    ['no reading', {}, undefined, undefined],
+  ])('shows, sends and records the same checkout, %s', async (_, checkout, notice, shown) => {
     const send = answer().mockResolvedValue({ state: 'answered', version: 2 })
     const view = await openWith({ ...chart, ...checkout })
     if (notice) expect(view.getByText(notice)).toBeDefined()
@@ -2154,7 +2154,28 @@ describe('Pictures against uncommitted changes', () => {
     const group = within(await screen.findByRole('group', { name: 'Decisions for session run_a' }))
     expect(await group.findByText('Confirmed B · Hourly map')).toBeDefined()
     expect(group.queryByText('Pictures were out of date · 7bd31ae') !== null).toBe(notice !== undefined)
-    expect(send).toHaveBeenCalledTimes(1)
+    expect(send.mock.calls).toEqual([['q-chart', { option_id: 'b', ...(shown && { shown_checkout: shown }) }, { version: 2, idempotency_key: expect.any(String) }]])
+  })
+
+  it('sends no checkout with words', async () => {
+    const send = answer().mockResolvedValue({ state: 'answered', version: 2 })
+    const view = await openWith({ ...chart, current_revision: '7bd31ae0', current_dirty: true })
+    fireEvent.click(view.getByRole('button', { name: 'Answer in words' }))
+    fireEvent.change(view.getByRole('textbox', { name: 'Answer to session run_a' }), { target: { value: 'Use B.' } })
+    fireEvent.click(view.getByRole('button', { name: 'Send answer' }))
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    expect(send.mock.calls[0][1]).toEqual({ text: 'Use B.' })
+  })
+
+  it('resends the checkout of the attempt it retries', async () => {
+    const send = answer().mockRejectedValueOnce(new Error('connection reset')).mockResolvedValue({ state: 'answered', version: 2 })
+    const view = await openWith({ ...chart, current_revision: '7bd31ae0', current_dirty: true })
+    await settled()
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    fireEvent.click(await view.findByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+    expect(send.mock.calls[1]).toEqual(send.mock.calls[0])
+    expect(send.mock.calls[0][1]).toEqual({ option_id: 'b', shown_checkout: { revision: '7bd31ae0', dirty: true } })
   })
 
   it('counts no expired picture as out of date, as the record does not', async () => {

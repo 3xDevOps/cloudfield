@@ -15,7 +15,7 @@ import { api } from '@/lib/api'
 import { clockTime, message } from '@/lib/format'
 import { memberName } from '@/lib/member-name'
 import { allowed as permitted } from '@/lib/permissions'
-import type { AttentionItem, AttentionQuestion, QuestionPicture } from '@/lib/types'
+import type { AttentionItem, AttentionQuestion, QuestionPicture, ShownCheckout } from '@/lib/types'
 import { cn, focusRingInset, randomID } from '@/lib/utils'
 import { answeredHere, followUpTask, noteHome, onWorkspaceLost, reaches, refused, useAnswerRefusals } from '@/routes/needs-you/ask-card'
 import { readOnce, refreshAttention, useAttention } from '@/routes/needs-you/attention'
@@ -38,7 +38,7 @@ const picturesOf = (q: AttentionQuestion) =>
   (q.options ?? []).flatMap((option) => (option.pictures ?? []).map((picture) => picture.digest || `${picture.packet_id}/${picture.artifact_id}`)).join(',')
 
 /** What a person sends about a decision: an option, words, or a dismissal. */
-type Operation = { kind: 'option'; option: string } | { kind: 'words'; text: string } | { kind: 'dismiss' }
+type Operation = { kind: 'option'; option: string; checkout?: ShownCheckout } | { kind: 'words'; text: string } | { kind: 'dismiss' }
 
 /**
  * The last send of a question with the version it was chosen under. Retry resends exactly this record under its key,
@@ -582,7 +582,7 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
     try {
       const result = op.kind === 'dismiss'
         ? await api.questionDismiss(q.id)
-        : await api.questionAnswer(q.id, op.kind === 'option' ? { option_id: op.option } : { text: op.text }, { version, idempotency_key: key })
+        : await api.questionAnswer(q.id, op.kind === 'option' ? { option_id: op.option, ...(op.checkout && { shown_checkout: op.checkout }) } : { text: op.text }, { version, idempotency_key: key })
       for (const reservation of [...pending.keys()]) if (reservation.startsWith(`${q.id}\n`)) pending.delete(reservation)
       if (!same() || !current() || !reaches(item.workspace_id)) return
       setAttempt(q.id, undefined)
@@ -661,7 +661,8 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
   ))
   const confirmable = choice !== undefined && allowed({ kind: 'option', option: choice.id })
   const confirm = () => {
-    if (confirmable) void submit({ kind: 'option', option: choice.id })
+    // The checkout the notice was drawn from goes with the answer, so the record says what the person saw.
+    if (confirmable) void submit({ kind: 'option', option: choice.id, ...(q.current_revision && { checkout: { revision: q.current_revision, ...(q.current_dirty && { dirty: true }) } }) })
   }
   // Retry only resends the record as it failed, while this view shows it: Dismiss offered, the option chosen, or the words open.
   const retry = attempt?.uncertain && attempt.version === version && allowed(attempt.op) && (
