@@ -176,15 +176,15 @@ func (r *revisionReads) keep(run domain.RunID, seen observedCheckout) {
 
 type revisionRead struct {
 	done chan struct{}
-	head string
 	at   time.Time
 }
 
-// listedRevisions returns the current revision of each of runs for Needs
-// you, empty when unknown, waiting at most listObserveBudget in all; a read
+// listedRevisions returns, for each of runs whose checkout the server saw
+// at most store.AnswerCheckoutMaxAge ago, what an answer would record now,
+// waiting at most listObserveBudget in all for this list's reads; a read
 // that takes longer goes on for the next list.
-func (s *Server) listedRevisions(ctx context.Context, runs []domain.RunID) map[domain.RunID]string {
-	out := map[domain.RunID]string{}
+func (s *Server) listedRevisions(ctx context.Context, runs []domain.RunID) map[domain.RunID]gitengine.CheckoutObservation {
+	out := map[domain.RunID]gitengine.CheckoutObservation{}
 	if _, ok := s.cfg.Git.(checkoutObserver); !ok || len(runs) == 0 {
 		return out
 	}
@@ -215,11 +215,7 @@ func (s *Server) listedRevisions(ctx context.Context, runs []domain.RunID) map[d
 			r.runs[run] = read
 			go func() {
 				started := time.Now()
-				seen, known := s.observe(context.WithoutCancel(ctx), run)
-				if known && seen.Clean {
-					read.head = seen.Head
-				}
-				if known {
+				if seen, known := s.observe(context.WithoutCancel(ctx), run); known {
 					r.keep(run, observedCheckout{CheckoutObservation: seen, at: started})
 				}
 				read.at = time.Now()
@@ -231,31 +227,30 @@ func (s *Server) listedRevisions(ctx context.Context, runs []domain.RunID) map[d
 	r.mu.Unlock()
 	budget := time.NewTimer(listObserveBudget)
 	defer budget.Stop()
-	for run, read := range reads {
+wait:
+	for _, read := range reads {
 		select {
 		case <-read.done:
-			out[run] = read.head
 		case <-budget.C:
-			return finishedReads(reads, out)
+			break wait
 		case <-ctx.Done():
-			return finishedReads(reads, out)
+			break wait
+		}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now = time.Now()
+	for _, run := range runs {
+		if seen, ok := r.seen[run]; ok && now.Sub(seen.at) <= store.AnswerCheckoutMaxAge {
+			out[run] = seen.CheckoutObservation
 		}
 	}
 	return out
 }
 
-// finishedReads adds to out each of reads that has finished.
-func finishedReads(reads map[domain.RunID]*revisionRead, out map[domain.RunID]string) map[domain.RunID]string {
-	for run, read := range reads {
-		if read.finished() {
-			out[run] = read.head
-		}
-	}
-	return out
-}
-
-// listCurrentRevisions sets current_revision on each question with
-// pictures in a Needs you list, from one listedRevisions for all of them.
+// listCurrentRevisions sets current_revision and current_dirty on each
+// question with pictures in a Needs you list, from one listedRevisions for
+// all of them.
 func (s *Server) listCurrentRevisions(ctx context.Context, lists ...[]protocol.AttentionItem) {
 	var runs []domain.RunID
 	var pictured []*protocol.AttentionItem
@@ -273,7 +268,9 @@ func (s *Server) listCurrentRevisions(ctx context.Context, lists ...[]protocol.A
 	}
 	revisions := s.listedRevisions(ctx, runs)
 	for _, item := range pictured {
-		item.Question.CurrentRevision = revisions[domain.RunID(item.RunID)]
+		if seen, ok := revisions[domain.RunID(item.RunID)]; ok {
+			item.Question.CurrentRevision, item.Question.CurrentDirty = seen.Head, !seen.Clean
+		}
 	}
 }
 

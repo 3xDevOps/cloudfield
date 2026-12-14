@@ -87,50 +87,55 @@ func historyItem(t *testing.T, e *testEnv, id string) protocol.QuestionHistoryIt
 	return history.Items[i]
 }
 
-// Needs you lists the asking session's checkout HEAD while the checkout is
-// exactly that commit, and nothing while it is not or cannot be read. A
-// read is shared for a few seconds, and a slow one never holds the list
-// past its budget: it lists nothing then, and the next list has it.
+// Needs you lists the asking session's checkout HEAD, and whether it had
+// uncommitted changes, as an answer now would record it: from the last
+// read kept for answers, so a read that fails or is slow leaves the one
+// kept before, and nothing is listed while none is kept. A read is shared
+// for a few seconds, and a slow one never holds the list past its budget.
 func TestNeedsYouListsTheCurrentRevision(t *testing.T) {
 	e, svc := newQuestionEnv(t)
 	id := askPictures(t, e, svc, e.run, "k1", false)
-	listed := func() string {
+	type listing struct {
+		revision string
+		dirty    bool
+	}
+	listed := func() listing {
 		t.Helper()
 		item := attentionItems(t, e, e.member.ID, protocol.AttentionListParams{WorkspaceID: string(e.ws.ID)})[e.run.ID]
 		if item.Question == nil || item.Question.ID != id {
 			t.Fatalf("Needs you lists %+v, want question %s", item, id)
 		}
-		return item.Question.CurrentRevision
+		return listing{item.Question.CurrentRevision, item.Question.CurrentDirty}
 	}
 
 	reads := e.observe(gitengine.CheckoutObservation{Head: "c2", Clean: true}, nil, 0)
-	if got := listed(); got != "c2" {
-		t.Fatalf("clean checkout: current revision %q, want c2", got)
+	if got := listed(); got != (listing{"c2", false}) {
+		t.Fatalf("clean checkout: listed %+v, want c2", got)
 	}
-	if got := listed(); got != "c2" || reads.Load() != 1 {
-		t.Fatalf("second list: current revision %q after %d reads, want c2 from one read", got, reads.Load())
+	if got := listed(); got != (listing{"c2", false}) || reads.Load() != 1 {
+		t.Fatalf("second list: listed %+v after %d reads, want c2 from one read", got, reads.Load())
 	}
-	for name, read := range map[string]struct {
-		seen gitengine.CheckoutObservation
-		err  error
-	}{
-		"dirty":      {seen: gitengine.CheckoutObservation{Head: "c2"}},
-		"unreadable": {err: errors.New("guest too old")},
-	} {
-		e.observe(read.seen, read.err, 0)
-		if got := listed(); got != "" {
-			t.Fatalf("%s checkout: current revision %q, want none", name, got)
-		}
+	e.observe(gitengine.CheckoutObservation{Head: "c2"}, nil, 0)
+	if got := listed(); got != (listing{"c2", true}) {
+		t.Fatalf("dirty checkout: listed %+v, want c2 with uncommitted changes", got)
+	}
+	e.observe(gitengine.CheckoutObservation{}, errors.New("guest too old"), 0)
+	if got := listed(); got != (listing{"c2", true}) {
+		t.Fatalf("unreadable checkout after a kept read: listed %+v, want the kept c2 with changes", got)
+	}
+	e.seenAgo(e.run.ID, gitengine.CheckoutObservation{}, -1)
+	if got := listed(); got != (listing{}) {
+		t.Fatalf("unreadable checkout with nothing kept: listed %+v, want nothing", got)
 	}
 
 	e.observe(gitengine.CheckoutObservation{Head: "c3", Clean: true}, nil, listObserveBudget+500*time.Millisecond)
 	start := time.Now()
-	if got := listed(); got != "" || time.Since(start) > listObserveBudget+500*time.Millisecond {
-		t.Fatalf("slow checkout: current revision %q after %v, want none within the budget", got, time.Since(start))
+	if got := listed(); got != (listing{}) || time.Since(start) > listObserveBudget+500*time.Millisecond {
+		t.Fatalf("slow checkout: listed %+v after %v, want nothing within the budget", got, time.Since(start))
 	}
 	time.Sleep(time.Second)
-	if got := listed(); got != "c3" {
-		t.Fatalf("list after the slow read finished: current revision %q, want c3", got)
+	if got := listed(); got != (listing{"c3", false}) {
+		t.Fatalf("list after the slow read finished: listed %+v, want c3", got)
 	}
 }
 
@@ -457,5 +462,63 @@ func TestOnlyTheListKeepsWhatAnAnswerRecords(t *testing.T) {
 	list()
 	if seen, ok := e.srv.lastObservation(e.run.ID); ok {
 		t.Fatalf("a list kept %+v, older than an answer records", seen)
+	}
+}
+
+// The screen and the record agree: for a clean checkout at the pictures'
+// commit, one moved to another commit, one with uncommitted changes and
+// one the server has not seen, what Needs you lists (current_revision,
+// current_dirty) is what the recipient's answer within a minute records
+// (answer_checkout, its dirty flag, pictures_out_of_date), and the mail
+// warns exactly when the pictures are out of date.
+func TestTheListAndTheRecordAgree(t *testing.T) {
+	e, svc := newQuestionEnv(t)
+	owner := e.srv.Local(e.member.ID)
+	rows := []struct {
+		name     string
+		seen     *gitengine.CheckoutObservation
+		revision string
+		dirty    bool
+		marked   bool
+		mail     string
+	}{
+		{name: "clean", seen: &gitengine.CheckoutObservation{Head: "c1", Clean: true}, revision: "c1"},
+		{name: "moved", seen: &gitengine.CheckoutObservation{Head: "c2", Clean: true}, revision: "c2", marked: true,
+			mail: "taken at c1, your checkout was at c2 when last seen,"},
+		{name: "uncommitted", seen: &gitengine.CheckoutObservation{Head: "c1"}, revision: "c1", dirty: true, marked: true,
+			mail: "taken at c1, your checkout was at c1 with uncommitted changes when last seen,"},
+		{name: "not seen"},
+	}
+	ids := map[string]string{}
+	for _, row := range rows {
+		id := askPictures(t, e, svc, e.run, row.name, false)
+		ids[row.name] = id
+		e.seenAgo(e.run.ID, gitengine.CheckoutObservation{}, -1)
+		if row.seen != nil {
+			e.observe(*row.seen, nil, 0)
+		}
+		listed := attentionItems(t, e, e.member.ID, protocol.AttentionListParams{})[e.run.ID].Question
+		if listed == nil || listed.CurrentRevision != row.revision || listed.CurrentDirty != row.dirty {
+			t.Fatalf("%s: listed %+v, want current_revision %q, current_dirty %v", row.name, listed, row.revision, row.dirty)
+		}
+		if _, perr := answerVersioned(t, owner, protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge", Version: 2}); perr != nil {
+			t.Fatalf("%s: answer = %v", row.name, perr)
+		}
+		got := historyItem(t, e, id)
+		if got.AnswerCheckout != row.revision || got.AnswerCheckoutDirty != row.dirty || got.PicturesOutOfDate != row.marked {
+			t.Errorf("%s: recorded checkout %q dirty %v out of date %v; the list showed %q dirty %v and wants the mark %v",
+				row.name, got.AnswerCheckout, got.AnswerCheckoutDirty, got.PicturesOutOfDate, row.revision, row.dirty, row.marked)
+		}
+	}
+	inbox, perr := svc.Inbox(t.Context(), e.run.ID, protocol.CoordInboxParams{})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	for _, row := range rows {
+		j := slices.IndexFunc(inbox.Messages, func(m protocol.CoordMessage) bool { return strings.Contains(m.Body, ids[row.name]) })
+		if j < 0 || row.mail != "" && !strings.Contains(inbox.Messages[j].Body, row.mail) ||
+			row.mail == "" && strings.Contains(inbox.Messages[j].Body, "out of date") {
+			t.Errorf("%s: mail %+v, want %q", row.name, inbox.Messages, row.mail)
+		}
 	}
 }

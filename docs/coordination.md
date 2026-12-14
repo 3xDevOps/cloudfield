@@ -1700,7 +1700,8 @@ read them with `cloudfield-internal question q-… --version <n>`.``
 
 Exactly one of answer, deadline, dismissal, withdrawal or supersession changes
 an open question, and only that change writes mail. The server takes due
-defaults when it starts and every minute after, so a restart misses none. A
+defaults when it starts and every minute after, so a restart misses none
+and a default is taken up to a minute after its deadline. A
 question whose session ended is never defaulted; the default is taken only
 while the session is live and the setting on, both checked when it is
 written. An answer to an ended session's question goes, as its reports do, to
@@ -1833,10 +1834,11 @@ its deadline leaves the last one seen as it was. What the server saw is
 kept in memory, so a restart forgets it, and the next list that has a
 question with pictures drops what is older than 60 seconds. The recorded checkout says what the
 server last saw, not what the person saw, nor that the pictures show that
-code. The answer is marked out of date
-when a `verified` picture of that option whose packet has not expired was
-taken at another commit, or the checkout had uncommitted changes while the
-option has such a picture. An answer that records no checkout is never
+code. An option's pictures are out of date when the session's checkout
+is at another commit than one of its `verified` pictures whose packet has
+not expired, or has uncommitted changes while the option has such a
+picture; the answer is marked by this rule, and a client shows it from
+`current_revision` and `current_dirty` by the same rule. An answer that records no checkout is never
 marked, nor is an option whose pictures are none of them `verified`,
 whatever the checkout holds. Only an answer the
 question would otherwise take is judged: one naming the current `version`,
@@ -1860,11 +1862,17 @@ closed before it was kept), `answer_version`, `answer_checkout`,
 `pictures_out_of_date` as `coord.question` has them, and in `earlier` the versions a replacement retired. Each picture in `attention.list`, `question.history`
 and `coord.question` carries `expired` once its packet is gone or past
 expiry. In `attention.list`, a question with pictures carries
-`current_revision`, the commit its session's checkout is at with no
-uncommitted change; it is empty when the checkout has changes or cannot be
-read, and on questions without pictures. It is for display only: one read
-per session is shared for up to 5 seconds, and one list, across all its
-workspaces, waits at most 1 second for reads, leaving the rest empty. `question.history` and `coord.question` never set it.
+`current_revision`, the commit its session's checkout was at, and
+`current_dirty`, true when that checkout had uncommitted changes: what an
+answer given now would record, from the same kept read. Both are unset
+while the server has kept no read of the checkout from the last 60
+seconds, and on questions without pictures. Only the question's recipient
+lists it, so no other member learns of the changes. One read per session
+is shared for up to 5 seconds, and one list, across all its workspaces,
+waits at most 1 second for reads; a read that ends later is used by the
+next list. A list within 5 seconds of the previous read reuses it, so a
+commit made in that window is not seen, and an answer given then carries
+no warning and no mark for it. `question.history` and `coord.question` never set it.
 A question is its recipient's: the member in control of the
 session while one is (`control_held` for anyone else), else the session's
 current owner (`CodeDenied` for anyone else), who must still have Steer; this
