@@ -151,9 +151,12 @@ export function AgentSetup({
   const check = async () => {
     setChecking(true)
     setError(null)
+    const at = useStore.getState().identityKey
     try {
       const list = isCodex ? await read() : await client.agentList()
       if (!list) return
+      // The sign-in dialog reads the agent from the store list, not from setup.
+      if (!isCodex && useStore.getState().identityKey === at) useStore.getState().setAgentList(at, list)
       const listed = list.find((item) => item.name === agent.name)
       if (!listed) throw new Error(`agent.list no longer lists ${agent.name}`)
       setAgent(listed)

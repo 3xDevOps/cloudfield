@@ -355,6 +355,22 @@ describe('guided Claude Code sign-in in setup', () => {
     await waitFor(() => expect(client.agentLoginCheck).toHaveBeenCalledExactlyOnceWith('claude'))
   })
 
+  it('signs in right after installing in setup, while the store still lists the agent as not installed', async () => {
+    const fresh = { ...installed, installed: false }
+    useStore.setState({ agentList: { identity: useStore.getState().identityKey, agents: [fresh] } })
+    const client = fakeApi({ agentList: vi.fn(async () => [installed]) })
+    const { onDone } = setUp(fresh, client)
+    fireEvent.click(screen.getByRole('button', { name: 'Install Claude Code' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in to Claude Code' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(await dialog.findByRole('button', { name: 'Start sign-in' })).toBeDefined()
+    expect(dialog.queryByText(/is not installed/)).toBeNull()
+
+    vi.mocked(client.agentList).mockResolvedValue([{ ...installed, login_found: true }])
+    fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(onDone).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ login_found: true })))
+  })
+
   it('stays in setup when a signed-in agent opens the dialog and cancels', async () => {
     const signedIn = { ...installed, login_found: true }
     const client = fakeApi({ agentList: vi.fn(async () => [signedIn]) })
