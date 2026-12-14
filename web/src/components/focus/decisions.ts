@@ -67,8 +67,12 @@ export const decisionGroupOf = (groups: DecisionGroup[], questionID: string | un
  * apart, never its message; `pictures_out_of_date` is the server's earlier name for the expired refusal.
  */
 export function refusalOf(err: unknown): 'changed' | 'answered' | 'expired' | 'failed' {
-  if (!(err instanceof ApiError) || err.code !== codeConflict) return 'failed'
-  return reasons[String(err.data?.reason)] ?? 'failed'
+  return reasons[reasonOf(err) ?? ''] ?? 'failed'
+}
+
+/** The reason the server gave for refusing a question action, if it refused one. */
+export function reasonOf(err: unknown): string | undefined {
+  return err instanceof ApiError && err.code === codeConflict ? String(err.data?.reason) : undefined
 }
 
 const codeConflict = -32003

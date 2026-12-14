@@ -1,7 +1,7 @@
 import { useId, useRef, useState, type ReactNode } from 'react'
 import { create, type StoreApi } from 'zustand'
 import { ArrowLeft, ArrowUp, Check, CircleAlert, Clock, Columns2, GitCommitHorizontal, Info, MessageSquare, Monitor, RefreshCw, Smartphone, ZoomIn } from '@/components/icons'
-import { blocks, choices, choiceOf, proofOf, refusalOf, type Choice, type Viewport } from '@/components/focus/decisions'
+import { blocks, choices, choiceOf, proofOf, reasonOf, refusalOf, type Choice, type Viewport } from '@/components/focus/decisions'
 import { Picture } from '@/components/focus/picture'
 import { Zoom } from '@/components/focus/zoom'
 import { Badge } from '@/components/ui/badge'
@@ -13,11 +13,13 @@ import { Textarea } from '@/components/ui/textarea'
 import { api } from '@/lib/api'
 import { clockTime, message } from '@/lib/format'
 import { memberName } from '@/lib/member-name'
+import { allowed as permitted } from '@/lib/permissions'
 import type { AttentionItem, AttentionQuestion, QuestionPicture } from '@/lib/types'
 import { cn, focusRingInset, randomID } from '@/lib/utils'
 import { answeredHere, followUpTask, noteHome, onWorkspaceLost, reaches, refused, useAnswerRefusals } from '@/routes/needs-you/ask-card'
 import { refreshAttention } from '@/routes/needs-you/attention'
 import { sameIdentity, useStore } from '@/store'
+import { useSelf } from '@/store/hooks'
 import { refusedByServer, usePastDeadline } from '@/store/optimistic'
 
 type Size = Viewport | 'compare'
@@ -78,30 +80,49 @@ const setBusy = (id: string, busy: boolean) =>
     return busy ? { ...rest, [id]: true } : rest
   }, true)
 
+/**
+ * A request for new pictures sent from here: `by` is the surface that sent it, `focus` whether its failure may take
+ * focus, and `reason` the server's refusal reason.
+ */
+interface Ask {
+  state: 'asking' | 'requested' | 'failed'
+  error?: string
+  reason?: string
+  by?: string
+  focus?: boolean
+}
+
 /** Each request for new pictures sent from here, by question and version, kept while the person looks elsewhere. */
-export const useAsks = create<Record<string, { state: 'asking' | 'requested' | 'failed'; error?: string }>>(() => ({}))
+export const useAsks = create<Record<string, Ask>>(() => ({}))
 const askOf = (q: AttentionQuestion) => `${q.id}\n${q.version ?? 1}`
-const setAsk = (id: string, ask: { state: 'asking' | 'requested' | 'failed'; error?: string }) => useAsks.setState({ [id]: ask })
+const setAsk = (id: string, ask: Ask) => useAsks.setState({ [id]: ask })
 // One key per question version, kept until the server settles it, so a retry cannot ask twice.
 const askKeys = new Map<string, string>()
+// Refusals a resend under this version cannot get past; reading the decision again can.
+const settles = new Set(['version_changed', 'question_closed', 'session_ended', 'no_pictures'])
 
 /** Asks the asking session for new pictures of the version on screen; the decision stays open. */
-async function askForPictures(item: AttentionItem, q: AttentionQuestion) {
+async function askForPictures(item: AttentionItem, q: AttentionQuestion, surface: string, control: HTMLElement) {
   const id = askOf(q)
-  if (useAsks.getState()[id]?.state === 'asking') return
+  if (useAsks.getState()[id]?.state === 'asking' || !reaches(item.workspace_id)) return
   const key = askKeys.get(id) ?? randomID('pictures')
   askKeys.set(id, key)
-  setAsk(id, { state: 'asking' })
+  setAsk(id, { state: 'asking', by: surface })
   const same = sameIdentity()
+  // Losing the workspace drops the key, so a request sent before that settles nothing sent after it.
+  const ours = () => same() && reaches(item.workspace_id) && askKeys.get(id) === key
   try {
     await api.questionPicturesRequest(q.id, q.version ?? 1, key)
-    if (!same() || !reaches(item.workspace_id)) return
+    if (!ours()) return
     askKeys.delete(id)
-    setAsk(id, { state: 'requested' })
+    setAsk(id, { state: 'requested', by: surface })
   } catch (err) {
-    if (!same() || !reaches(item.workspace_id)) return
+    if (!ours()) return
     if (refusedByServer(err)) askKeys.delete(id)
-    setAsk(id, { state: 'failed', error: message(err) })
+    const reason = reasonOf(err)
+    // The control is replaced while it asks only when Retry pressed it; focus left on nothing still belongs to it.
+    const held = document.activeElement === control || (!control.isConnected && (document.activeElement === null || document.activeElement === document.body))
+    setAsk(id, { state: 'failed', error: message(err), reason, by: surface, focus: held })
   } finally {
     void refreshAttention()
   }
@@ -461,7 +482,13 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
   const late = usePastDeadline(busy)
   const run = useStore((s) => s.runs[item.run_id])
   const viewer = useStore((s) => s.info?.member.id)
-  const holder = run?.controller_member_id && run.controller_member_id !== viewer ? run.controller_member_id : undefined
+  const self = useSelf(item.workspace_id)
+  const steerOthers = useStore((s) => s.workspaces[item.workspace_id]?.steer_others)
+  // The server's recipient: the member in control, else the owner while nobody is. A run not loaded here leaves it to the list.
+  const vacant = run?.controller_member_id === ''
+  const recipient = vacant ? run.member_id : run?.controller_member_id
+  const holder = recipient && recipient !== viewer ? recipient : undefined
+  const steers = !run || permitted('steer', self, { owner: run.member_id, protected: run.protected, steerOthers })
   const holderName = useStore((s) => (holder ? memberName(s, holder) : undefined))
   const pick = choiceOf(q, q.pick)
   const fallback = choiceOf(q, q.default)
@@ -470,7 +497,8 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
   const fits: Viewport = choice?.pictures.desktop.length || !choice?.pictures.phone.length ? 'desktop' : 'phone'
   const view: Size = size === undefined || (size === 'compare' && !canCompare) ? fits : size
   const followUp = q.ended === true && !q.to_parent && !defaulted
-  const answers = !holder && problem !== 'answered' && (!defaulted || q.answers === true)
+  const answers = !holder && steers && problem !== 'answered' && (!defaulted || q.answers === true)
+  const reachable = useStore((s) => s.workspaces[item.workspace_id] !== undefined)
 
   const to = q.ended && q.to_parent ? 'parent' : 'session'
   const sentOf = (op: Operation): Sent | undefined => {
@@ -547,24 +575,29 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
   const ask = useAsks((s) => s[askOf(q)])
   const blocked = outdated || expired
   const asked = q.pictures_requested
-  const canAsk = blocked && !q.ended && !defaulted && answers && !asked
+  const canAsk = reachable && blocked && !q.ended && !defaulted && answers && !asked
+  const still = defaulted ? '' : ' This decision is still open.'
+  const requested = reachable && !q.ended && (asked || ask?.state === 'requested') && (
+    <p role="status" className={cn('flex items-start gap-1.5 text-ui-sm text-text', blocked && 'mt-2')}>
+      {ask?.state === 'requested' ? <Check aria-hidden className="mt-0.5 size-4 shrink-0 text-state-done" /> : <Info aria-hidden className="mt-0.5 size-4 shrink-0 text-muted" />}
+      {asked ? `${asked.by_name} asked for new pictures at ${clockTime(asked.at)}.${still}` : `New pictures requested.${still}`}
+    </p>
+  )
+  const mine = ask?.by === undefined || ask.by === surface
   // Once the list records a request, or the session ended, a local failure no longer says anything the banner does not.
   const askOutcome = q.ended ? (
     <p className="mt-2 text-ui-sm text-muted">This session has ended. New pictures are unavailable.</p>
-  ) : asked || ask?.state === 'requested' ? (
-    <p role="status" className="mt-2 flex items-start gap-1.5 text-ui-sm text-text">
-      {ask?.state === 'requested' ? <Check aria-hidden className="mt-0.5 size-4 shrink-0 text-state-done" /> : <Info aria-hidden className="mt-0.5 size-4 shrink-0 text-muted" />}
-      {asked ? `${asked.by_name} asked for new pictures at ${clockTime(asked.at)}. This decision is still open.` : 'New pictures requested. This decision is still open.'}
-    </p>
-  ) : ask?.state === 'failed' && (
+  ) : requested || (reachable && ask?.state === 'failed' && (
     <div className="mt-2 flex flex-wrap items-start gap-x-3 gap-y-2">
-      <div ref={own} tabIndex={-1} role={alert} className="min-w-0 flex-1 basis-48 text-ui-sm outline-none">
+      <div ref={mine && ask.focus ? focusOnShow : undefined} tabIndex={-1} role={mine ? 'alert' : undefined} className="min-w-0 flex-1 basis-48 text-ui-sm outline-none">
         <p className="text-state-failed">Could not ask for new pictures</p>
         <p className="break-words text-muted">{ask.error}</p>
       </div>
-      {canAsk && <Button variant="secondary" className={tall} onClick={() => void askForPictures(item, q)}>Retry</Button>}
+      {ask.reason !== undefined && settles.has(ask.reason)
+        ? <Button variant="secondary" className={tall} onClick={() => void refreshAttention()}>Refresh</Button>
+        : canAsk && <Button variant="secondary" className={tall} onClick={(event) => void askForPictures(item, q, surface, event.currentTarget)}>Retry</Button>}
     </div>
-  )
+  ))
   const confirmable = choice !== undefined && allowed({ kind: 'option', option: choice.id })
   const confirm = () => {
     if (confirmable) void submit({ kind: 'option', option: choice.id })
@@ -630,6 +663,7 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
           {askOutcome}
         </Callout>
       )}
+      {!blocked && requested}
       {replaced === 'pictures' && <Callout tone="needs-you" role="status">New pictures are ready. Review them before confirming.</Callout>}
       {replaced === 'changed' && problem !== 'changed' && <Callout tone="needs-you" role="status">This decision changed. Review it again.</Callout>}
       {problem === 'changed' && (
@@ -679,7 +713,7 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
       <div data-actions className={cn('flex flex-col gap-3 border-t border-seam pt-3', !writing && '@3xl:flex-row @3xl:items-center')}>
         {defaultLine && !writing && <p className="hidden items-center gap-1.5 text-ui-sm text-muted @3xl:flex">{defaultLine}</p>}
         {defaulted && !q.ended && !holder && q.answers !== true && <p className="text-ui-sm text-muted">You can no longer answer this decision.</p>}
-        {holder && <p className="text-ui-sm text-muted">{`${holderName} controls this session, so the question is theirs to answer.`}</p>}
+        {holder && <p className="text-ui-sm text-muted">{vacant ? `${holderName} owns this session and nobody controls it, so the question is theirs to answer.` : `${holderName} controls this session, so the question is theirs to answer.`}</p>}
         {problem === 'answered' && (
           <div className="flex flex-wrap items-center gap-3">
             <p ref={own} tabIndex={-1} role={alert} className="text-ui-sm text-text outline-none">This decision was answered elsewhere.</p>
@@ -711,7 +745,7 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
               {followUp ? 'Follow up in words' : 'Answer in words'}
             </Button>
             {canAsk && ask?.state !== 'requested' && ask?.state !== 'failed' && (
-              <Button key="ask" variant={expired ? 'primary' : 'secondary'} className={cn('flex-1', tall, focusRingInset)} aria-disabled={ask?.state === 'asking' || undefined} onClick={() => void askForPictures(item, q)}>
+              <Button key="ask" variant={expired ? 'primary' : 'secondary'} className={cn('flex-1', tall, focusRingInset)} aria-disabled={ask?.state === 'asking' || undefined} onClick={(event) => void askForPictures(item, q, surface, event.currentTarget)}>
                 <RefreshCw aria-hidden className={cn('size-4', ask?.state === 'asking' && 'animate-spin')} />
                 {ask?.state === 'asking' ? 'Asking for new pictures…' : 'Ask for new pictures'}
               </Button>

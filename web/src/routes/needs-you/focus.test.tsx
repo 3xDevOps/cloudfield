@@ -9,7 +9,7 @@ import { refreshAttention, useAttention } from '@/routes/needs-you/attention'
 import { clockTime } from '@/lib/format'
 import { useStore } from '@/store'
 import { hydrate } from '@/store/sync'
-import { fakeApi, workspace } from '@/test/fixtures'
+import { alice, bob, fakeApi, run, runRecords, workspace } from '@/test/fixtures'
 import { atViewport } from '@/test/viewport'
 
 Element.prototype.scrollIntoView = vi.fn()
@@ -1194,6 +1194,116 @@ describe('Focus pictures out of date or expired', () => {
     const [first, second] = vi.mocked(api.questionPicturesRequest).mock.calls
     expect(second).toEqual(['q-chart', 2, expect.any(String)])
     expect(second[2]).not.toBe(first[2])
+  })
+
+  it('offers no request and names nobody while the workspace is out of reach, and offers it again once back', async () => {
+    const request = picturesRequest().mockResolvedValue({ state: 'requested' })
+    const view = await openWith(expiredChart)
+    act(() => useStore.setState({ workspaces: {} }))
+    expect(view.queryByRole('button', { name: /new pictures/ })).toBeNull()
+    act(() => useStore.setState({ workspaces: { [workspace.id]: workspace } }))
+    expect(view.getByRole('button', { name: 'Ask for new pictures' }).getAttribute('aria-disabled')).toBeNull()
+    expect(request).not.toHaveBeenCalled()
+    cleanup()
+    const asked = await openWith({ ...expiredChart, pictures_requested: { at: '2026-12-04T13:05:00Z', by_name: 'Bob' } })
+    expect(asked.getByText(/^Bob asked for new pictures/)).toBeDefined()
+    act(() => useStore.setState({ workspaces: {} }))
+    expect(asked.queryByText(/asked for new pictures/)).toBeNull()
+  })
+
+  it('keeps the outcome of the request sent last when an earlier one returns after the workspace came back', async () => {
+    let refuse = (_: unknown) => {}
+    let land = (_: { state: 'requested' }) => {}
+    const request = picturesRequest()
+      .mockReturnValueOnce(new Promise((_, reject) => (refuse = reject)))
+      .mockReturnValueOnce(new Promise((resolve) => (land = resolve)))
+    const view = await openWith(expiredChart)
+    fireEvent.click(view.getByRole('button', { name: 'Ask for new pictures' }))
+    act(() => useStore.setState({ workspaces: {} }))
+    act(() => useStore.setState({ workspaces: { [workspace.id]: workspace } }))
+    fireEvent.click(view.getByRole('button', { name: 'Ask for new pictures' }))
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(2))
+    await act(async () => refuse(new ApiError(200, 'question.pictures.request: bob controls session run_a', -32003, { reason: 'control_held', version: 2, state: 'open' })))
+    expect(view.queryByText('Could not ask for new pictures')).toBeNull()
+    expect(view.getByRole('button', { name: 'Asking for new pictures…' })).toBeDefined()
+    await act(async () => land({ state: 'requested' }))
+    expect(view.getByText('New pictures requested. This decision is still open.')).toBeDefined()
+  })
+
+  it('leaves a session nobody controls to its owner, and offers its owner the request', async () => {
+    const view = await openWith(expiredChart)
+    act(() => useStore.setState({ runs: runRecords(run({ id: 'run_a', member_id: bob.id, controller_member_id: '' })) }))
+    expect(view.getByText(/owns this session and nobody controls it, so the question is theirs to answer\.$/)).toBeDefined()
+    expect(view.queryByRole('button', { name: 'Ask for new pictures' })).toBeNull()
+    expect(view.queryByRole('button', { name: 'Answer in words' })).toBeNull()
+    act(() => useStore.setState({ runs: runRecords(run({ id: 'run_a', member_id: alice.id, controller_member_id: '' })) }))
+    expect(view.getByRole('button', { name: 'Ask for new pictures' })).toBeDefined()
+  })
+
+  it.each(['version_changed', 'question_closed', 'session_ended', 'no_pictures'])('offers to read the decision again, not to resend, after a %s refusal', async (reason) => {
+    const request = picturesRequest().mockRejectedValue(new ApiError(200, `question.pictures.request: ${reason}`, -32003, { reason, version: 2, state: 'open' }))
+    const view = await openWith(expiredChart)
+    await act(() => new Promise((resolve) => setTimeout(resolve, 300)))
+    fireEvent.click(view.getByRole('button', { name: 'Ask for new pictures' }))
+    expect(await view.findByText(`question.pictures.request: ${reason}`)).toBeDefined()
+    expect(view.queryByRole('button', { name: 'Retry' })).toBeNull()
+    await waitFor(() => expect(useAttention.getState().items).not.toBeNull())
+    const reads = vi.mocked(api.attentionList).mock.calls.length
+    fireEvent.click(view.getByRole('button', { name: 'Refresh' }))
+    await waitFor(() => expect(vi.mocked(api.attentionList).mock.calls.length).toBe(reads + 1))
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not call a question that went ahead on its default still open', async () => {
+    const at = '2026-12-04T13:05:00Z'
+    const view = await openWith({ ...chart, current_revision: '9c42f06aa', state: 'defaulted', answers: true, pictures_requested: { at, by_name: 'Bob' } })
+    expect(view.getByText(`Bob asked for new pictures at ${clockTime(at)}.`)).toBeDefined()
+    cleanup()
+    const own = await openWith({ ...chart, current_revision: '9c42f06aa', state: 'defaulted', answers: true })
+    act(() => useAsks.setState({ 'q-chart\n2': { state: 'requested' } }))
+    expect(own.getByText('New pictures requested.')).toBeDefined()
+    expect(own.queryByText(/still open/)).toBeNull()
+  })
+
+  it.each([['b', 'the option chosen'], [undefined, 'no option']])('names who asked for new pictures when %s has current pictures (%s)', async (pick, _) => {
+    const at = '2026-12-04T13:05:00Z'
+    const mixed: AttentionQuestion = {
+      ...chart, pick, pictures_requested: { at, by_name: 'Bob' },
+      options: chart.options!.map((option) => (option.id === 'a' ? { ...option, pictures: option.pictures!.map((p) => ({ ...p, expired: true })) } : option)),
+    }
+    const view = await openWith(mixed)
+    expect(view.queryByText('Pictures expired')).toBeNull()
+    expect(view.getAllByText(`Bob asked for new pictures at ${clockTime(at)}. This decision is still open.`)).toHaveLength(1)
+    fireEvent.click(view.getByRole('radio', { name: 'A, Daily bars' }))
+    expect(view.getByText('Pictures expired')).toBeDefined()
+    expect(view.getAllByText(`Bob asked for new pictures at ${clockTime(at)}. This decision is still open.`)).toHaveLength(1)
+  })
+
+  it('leaves focus where the person moved it when a request fails, and lets only the asking place announce it', async () => {
+    let refuse = (_: unknown) => {}
+    picturesRequest().mockReturnValueOnce(new Promise((_, reject) => (refuse = reject)))
+    const view = await openWith({ ...chart, current_revision: '9c42f06aa' })
+    const request = view.getByRole('button', { name: 'Ask for new pictures' })
+    request.focus()
+    fireEvent.click(request)
+    fireEvent.click(view.getByRole('button', { name: 'Answer in words' }))
+    const words = view.getByRole('textbox', { name: 'Answer to session run_a' })
+    words.focus()
+    await act(async () => refuse(new Error('connection reset')))
+    expect(view.getByText('connection reset')).toBeDefined()
+    expect(document.activeElement).toBe(words)
+    act(() => useAsks.setState({ 'q-chart\n2': { state: 'failed', error: 'connection reset', by: 'assistant' } }))
+    expect(view.queryByRole('alert')).toBeNull()
+  })
+
+  it('moves focus to a failed request when focus is still on the request control', async () => {
+    picturesRequest().mockRejectedValue(new Error('connection reset'))
+    const view = await openWith({ ...chart, current_revision: '9c42f06aa' })
+    const request = view.getByRole('button', { name: 'Ask for new pictures' })
+    request.focus()
+    fireEvent.click(request)
+    expect(await view.findByText('connection reset')).toBeDefined()
+    expect(document.activeElement).toBe(view.getByRole('alert'))
   })
   it('shows expired pictures without reading them, refuses every option and offers new pictures', async () => {
     const send = answer()
