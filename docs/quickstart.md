@@ -1,31 +1,38 @@
 # Quickstart
 
-This guide takes you from nothing to an agent's change published as a pull
-request, in eight steps. Each step ends with how you know it worked.
-Cloudfield's terms are defined in the [glossary](README.md#concepts).
-A coding agent can do these steps from the CLI: paste the prompt in
-[agents.md](agents.md) into it.
+Start a Codex session on your Linux server, review its change on your
+computer and open a GitHub pull request. A **session** is one agent working
+on one task in its own sandbox and Git branch.
 
-You need:
+These steps follow v0.10.0. Check the version after installing. **Developer
+nightly** notes cover the newer setup for people iterating on Cloudfield
+([release channels](install.md#release-channel)).
 
-- A Linux machine (amd64 or arm64) with Docker Engine and git, and at least
-  2.5 GiB of available memory and 6 GiB of free disk: the **server**, where
-  agents run. It needs no desktop and no open port
-  ([prerequisites](install.md#server-prerequisites)).
-- Your own computer (Linux, macOS or Windows): the **client**, where you work.
-  The `cloudfield` CLI and the desktop app run here and talk to the server.
-- A GitHub account, and a login for at least one coding agent, such as a Claude
-  or ChatGPT subscription.
+- **Server** - Linux (amd64 or arm64) with sudo, systemd, Docker Engine,
+  git and `ssh-keygen`. Allow at least 2.5 GiB of available memory and 6 GiB
+  of free disk plus space for images. Check the
+  [server prerequisites](install.md#server-prerequisites) first.
+- **Your computer** - Linux, macOS or Windows. Install the client here.
+- **Accounts** - a GitHub repository with at least one commit. You must be able
+  to push a branch and open a pull request. Use a ChatGPT account with
+  Codex access and device code login enabled. [Agents](harnesses.md) covers other CLIs.
 
-Steps 1 to 3 use both machines, and each says which one it runs on. From step 4
-on you work only from your computer. If someone else already runs your server,
-do step 1 on your computer only, join the way
-[teams.md](teams.md#join-the-server) describes instead of step 3, then continue
-at step 5.
+If a teammate invited you, install only the client in step 1. For an
+invitation link, run `cloudfield login` on your computer, then
+`cloudfield link '<invite link>'`. Replace the quoted URL with the whole
+private link and keep the quotes. On Windows, use PowerShell and
+`aether.exe link '<invite link>'` to pass the URL directly.
+Wait for device approval if requested. A server ID alone is insufficient.
+For a direct address or invite code, [choose your connection](networking.md#which-path-to-use).
+Check `cloudfield workspace list` and continue at step 5.
+
+For help from a coding agent, install the client first and give it the
+prompt from `cloudfield help agents`. This reads the installed guide.
+See the [glossary](README.md#concepts) for Cloudfield terms.
 
 ## 1. Install
 
-Run the install script on the server, then on your computer (Linux or macOS):
+Run the install script in a terminal on each Linux or macOS machine.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh
@@ -34,7 +41,7 @@ curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/in
 At the `role` prompt, answer `server` on the server. It installs
 `cloudfield-server` and `cloudfield` in `/usr/local/bin` with `sudo`, then starts the
 setup in step 2. Answer `client` on your computer. It installs the `cloudfield` CLI
-in `~/.local/bin` without `sudo`, then builds the desktop app with `cfd gui
+in `~/.local/bin` without `sudo`, then builds the desktop app with `cloudfield gui
 build`, which downloads Electron and takes a few minutes. If `~/.local/bin` is
 not on your `PATH`, the script prints the line that adds it.
 
@@ -45,20 +52,12 @@ desktop app without administrator rights:
 powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.ps1 | iex"
 ```
 
-The guides type the CLI as `cfd`, which comes with the first release that
-carries it. Where `cfd` is not found or is another program, type `cloudfield`
-or the name the installer printed. An existing install gets `cfd` when it
-first runs after an update to a release that carries it. On macOS the
-installer does not make `cfd`: the client makes it the first time a release
-that knows it runs.
-
-On the server the guides type `cfd-server`. Where `cfd-server` is not found
-or is another program, type `cloudfield-server`, the same command. The
-install script makes `cfd-server`, and an existing server gets it when it
-first starts on a release that carries it.
-
-It worked if `cfd version` (or the name above) prints the release on your
-computer, and `cfd-server version` (or `--version`) on the server.
+Check `cloudfield version` on your computer and `cloudfield-server version`
+on the server after setup. Open a new terminal if the installer changed
+your PATH. You may see `aether` and `aether-server` in the output. These
+[older names](install.md#old-names) run the same programs. Where later
+examples use `cfd` and `cfd-server`, type `cloudfield` and
+`cloudfield-server`. The short names may be missing on macOS.
 
 [install.md](install.md) covers every platform, `--role none` (binaries only),
 upgrades and removal.
@@ -66,18 +65,12 @@ upgrades and removal.
 ## 2. Start the server
 
 Do this on the server. Answering `server` already ran setup. If you skipped it,
-run `sudo cfd-server setup`.
+run `sudo cloudfield-server setup`.
 
-Setup turns on the **edge**, a relay the Cloudfield project runs at
-`https://edge.cloudfield.ai`, through which people sign in with GitHub. The
-server and your computer both dial out to it, so neither needs an open port.
-SSH runs end to end through it: the edge cannot read your traffic, but sees
-host names, IP addresses and who signs in ([edge.md](edge.md)). It signs
-people in, so whoever controls the edge can sign in as any member.
-`cfd-server config set edge-url ""` turns it off, and then nobody new can
-join. On a host where Tailscale runs, members who are on the same tailnet also
-connect to the server directly; a tailnet login alone admits nobody
-([networking.md](networking.md#tailscale)).
+This walkthrough uses the **edge**, Cloudfield's relay at
+`https://edge.cloudfield.ai`. Both machines dial out. SSH runs end to end.
+The relay handles GitHub sign-in and sees host names, IP addresses and
+who signs in ([edge details](edge.md)). You need no inbound port for it.
 
 Setup asks these questions. Enter accepts the default shown in brackets:
 
@@ -86,99 +79,64 @@ Setup asks these questions. Enter accepts the default shown in brackets:
 | `Continue without Docker` | Asked only when Docker does not answer. Enter stops with nothing written. Install or start Docker, then run setup again. |
 | `SSH listen address for Cloudfield, not the system sshd` | Enter keeps `:2222`. |
 | `Data directory` | Enter keeps `/var/lib/aether`. |
-| `Keep signing in members by their Tailscale login` | A **tailnet** is a private network made with Tailscale. Not asked on a new server: only where Tailscale runs and some member joined by tailnet login before GitHub sign-in. Enter (yes) lets them keep signing in by it; no stops it ([networking.md](networking.md#tailscale)). |
-| `Dashboard HTTPS port` | Asked after a yes. Enter serves the dashboard on port 443 to the phones of those members. |
+| `Use Tailscale to reach this server` | If asked, answer no to follow this relay walkthrough. |
+| `Choose 1 or 2` | Choose `1` for invited accounts to join with GitHub or `2` to require approval for new devices too. Setup has no default. |
 | `Write it` | Enter writes `/etc/aether/server.conf` and the systemd unit. |
 | `Let agents use Docker inside their sessions?` | Enter installs Sysbox, the container runtime that lets agents run Docker inside their sessions (Ubuntu and Debian only). |
 
-Setup ends on what it did and the three steps left for you. With the edge on,
-the last step holds the claim code and the claim link:
+**Developer nightly.** On a new server setup uses GitHub through the
+edge and skips the Tailscale and device approval questions.
 
-```
-Done: the server is set up. Server id <server id>.
-Next:
-  1. Start the server here:
-       sudo systemctl daemon-reload && sudo systemctl enable --now aether-server
-  2. On your computer, install Cloudfield (Windows: docs/install.md) and sign in with GitHub:
-       curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --client
-       cloudfield login
-  3. Claim the server. The first GitHub account to claim it owns it:
-       cloudfield link --claim <server id>-<secret>
-     or paste the claim link into the app: aether://claim?edge=https%3A%2F%2Fedge.cloudfield.ai&server=<server id>#<secret>
-     The code is valid for 30 min, until 2026-10-25 15:04 UTC, 5 attempts. New code: sudo cloudfield-server edge claim-code
-```
+Keep the claim link and code that setup prints. Start the service on the
+server. The systemd unit still uses the name `aether-server`.
 
-In a terminal the commands are orange, `Done:` is green and the deadline is
-yellow. `NO_COLOR=1` or `TERM=dumb` turns color off. sudo drops `NO_COLOR`,
-so run the server command as `sudo NO_COLOR=1 cloudfield-server setup` or
-with `TERM=dumb`.
+```sh
+sudo systemctl daemon-reload && sudo systemctl enable --now aether-server
+```
 
 > [!WARNING]
 > Whoever uses the claim link first becomes the server's super admin. It is
-> valid for 30 minutes and 5 attempts. `sudo cfd-server edge claim-code`
+> valid for 30 minutes and 5 attempts. `sudo cloudfield-server edge claim-code`
 > prints a new one until someone has claimed the server.
 
-Item 1 starts the server: run it now, on the server. Item 2 is step 1 on your
-computer, if you have not done it, and signs you in. Item 3 is step 3, so keep
-the claim code.
-
-It worked if `sudo cfd-server edge status` shows `connection  connected since
-<time>`.
+Run `sudo cloudfield-server edge status` on the server. Wait for
+`connected since` on the `connection` line before continuing. If it
+stays disconnected, read the error and check
+`sudo journalctl -u aether-server -n 50`.
 
 ### Set up over ssh, for agents and scripts
 
-To drive setup from an agent over ssh, with no terminal on the server (`sudo`
-there must not ask for a password), run the steps non-interactively:
+Skip this if you ran setup. For an unattended install, run the
+[installer](install.md#the-install-script) with `--role none` on the server.
+On v0.10.0, `sudo cloudfield-server install` needs both
+`--edge-url https://edge.cloudfield.ai` and the owner's choice of
+`--edge-access account` or `--edge-access approved-devices` for this route.
+Add `--sysbox=false` to skip Docker inside sessions. Start the service and
+check the connection as above, then run `sudo cloudfield-server edge claim-code`.
 
-```sh
-ssh <user>@<server> 'curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --role none'
-ssh <user>@<server> 'sudo cloudfield-server install'
-ssh <user>@<server> 'sudo systemctl daemon-reload && sudo systemctl enable --now aether-server'
-ssh <user>@<server> "timeout 300 sh -c 'until sudo cloudfield-server edge status >/dev/null; do sleep 5; done'"
-ssh <user>@<server> 'sudo cloudfield-server edge claim-code'
-```
-
-If the wait times out, `sudo cloudfield-server edge status`
-prints the `connection` line that says why; fix that before you claim. The
-claim code goes to step 3: `cfd login`, then `cfd link --claim <code>`.
+**Developer nightly.** Omit `--edge-access`. The hosted edge is on by
+default for new installs.
 
 ## 3. Sign in and claim your server
 
-Do this on your computer, with the claim link from step 2. Whoever claims the
-server first becomes its **super admin**; there is no password.
+On your computer, choose one route. Use the GitHub account that should own
+the server.
 
-The desktop app opens on **Sign in to Cloudfield** until this computer is
-linked:
+- **Desktop app** - in **Onboarding → Connect**, choose **Cloudfield relay**
+  and **Sign in with GitHub**. Open the address shown and confirm the code.
+  Paste the claim link into **Claim or invite link** and click **Claim and
+  link**. Look for **Connected**.
+- **Terminal** - run `cloudfield login`, open the printed address and enter
+  the code. Run `cloudfield link --claim <code>`, replacing `<code>` with the
+  full claim code from step 2. Use the code on Windows too. A link with
+  `&` can break in the Windows command wrapper. Check for your role
+  `(super_admin)` in the output.
 
-1. Click **Sign in with GitHub**. Your browser opens the sign-in page; enter
-   the code the app shows there.
-2. The app lists **Your servers**: the servers your GitHub account reaches.
-   Paste the claim link into **Have a link to a server?** and click
-   **Use link**. A **Your new server** row appears; click **Claim**.
+**Developer nightly.** In **Sign in to Cloudfield**, choose **Sign in with
+GitHub**. Under **Your servers**, paste the link into **Have a link to a
+server?**, click **Use link**, then **Claim**.
 
-Opening the claim link on your computer opens the same screen with the link
-filled in, so after signing in you only click **Claim**. On your next
-computer the server is already in the list, with **Open**; the first time,
-the row shows the server's ID and goes on only on **Trust and open**, so
-compare it with what `sudo cfd-server edge status` prints on the server.
-Signed in with the wrong GitHub account, click **Sign out** beside its name.
-
-Or in a terminal:
-
-```sh
-cfd login                          # open the address it prints and enter the code
-cfd link --claim '<claim link>'    # or cfd link --claim <server id>-<secret>
-```
-
-On Windows, type `aether` instead of `cfd` for a command that takes a
-link: `cfd.cmd` passes it to `cmd.exe`, which splits it at the `&`
-([install.md](install.md#old-names)).
-
-It worked if the app moves on to **Onboarding → Repository**, or `cfd link`
-prints `Connected to <server>` and your role, such as `Connected to server
-<server id> through edge.cloudfield.ai as <your name> (super_admin).`
-
-`cfd status` shows where you are:
+`cloudfield status` shows where you are:
 
 - What this computer is linked to: the edge it is signed in to, the server and
   your role.
@@ -187,20 +145,12 @@ prints `Connected to <server>` and your role, such as `Connected to server
 - The command for the next missing step. It is prefixed `an admin runs:` or
   `a human runs in a terminal:` when it is not yours or needs a terminal.
 
-`cfd status --json` prints the same as one JSON object. When the server
-cannot be reached, `cfd status` prints what this computer holds and the
+`cloudfield status --json` prints the same as one JSON object. When the server
+cannot be reached, `cloudfield status` prints what this computer holds and the
 error, then exits 1.
 
-The server knows you by your GitHub account. On the server's tailnet your
-computer connects directly, with nothing to type
-([networking.md](networking.md#tailscale)).
-
-Optional: set the name and email your agents commit as (otherwise they commit
-as your display name at `<member-id>@aether.local`):
-
-```sh
-cfd member git --name "Ada Lovelace" --email ada@example.com
-```
+Optional - set the name and email your agents commit as with
+`cloudfield member git --name "<your name>" --email "<your email>"`.
 
 ## 4. Create a workspace
 
@@ -208,10 +158,10 @@ A **workspace** is one repository, its **base branch** (the branch new sessions
 start from), and the sessions started from it. Only an admin or super admin can create one, and the creator owns it ([workspace access](teams.md#workspace-access)).
 
 Open the **dashboard**, the web app where you work with Cloudfield. The desktop
-app shows it, and so does `cfd gui`, which serves it in a browser tab from
+app shows it, and so does `cloudfield gui`, which serves it in a browser tab from
 your computer. It shows **Onboarding** (**Repository**, **Agent**, **First
 session**, which match steps 4 to 6 here) until you finish. If you linked
-in a terminal, it opens at **Home** instead; click **Add your repository**
+in a terminal, it opens at **Board** instead; click **Add your repository**
 there. **Settings → General → Setup guide → Open guide** reopens onboarding.
 
 ### GitHub repository
@@ -221,10 +171,9 @@ there. **Settings → General → Setup guide → Open guide** reopens onboardin
 2. Click **Connect GitHub**, then **Copy code and open GitHub**. Enter the code
    on GitHub and authorize **GitHub CLI**, which Cloudfield uses to connect. The
    dialog shows **Connected as `<login>`** by itself.
-3. Choose a repository. Private and organization repositories need no deploy
-   key.
-4. Check the workspace name, the branch, and **Publish changes to** (where sessions
-   push). **Advanced** changes them: pick a fork, or **None** to not publish.
+3. Choose the GitHub repository you want Codex to work in.
+4. Check the workspace name and branch. Keep **Publish changes to** set to
+   a repository you can push to. Use **Advanced** to choose your fork.
 5. Click **Review repository**. The server creates the workspace and fetches
    the branch.
 6. Check the **Revision**, then click **Use repository**. That exact commit
@@ -233,9 +182,9 @@ there. **Settings → General → Setup guide → Open guide** reopens onboardin
 It worked if onboarding moves on to **Agent**, and the workspace is in the
 sidebar's workspace switcher.
 
-The GitHub connection is stored in your home on the server (step 5 explains
-it); sessions you launch push with it, and later fetches use it. Members see the
-code, not your credentials. If the fetch fails, the workspace still exists:
+Cloudfield saves the GitHub connection in your [home](environment-home.md)
+on the server. Sessions you launch use it to push, and the server uses
+it for later fetches. If the fetch fails, the workspace still exists:
 click **Retry fetch**, or **Source settings** to reconnect. **Settings → GitHub
 → Add repository** adds another repository later.
 
@@ -245,77 +194,61 @@ click **Retry fetch**, or **Source settings** to reconnect. **Settings → GitHu
 | --- | --- |
 | Public Git URL | **From a Git URL → Import repository**, then **Public HTTPS**. |
 | Private Git URL | Same form with **Read-only deploy key**. Install the public key it shows at the Git host, then **Verify** and **Adopt candidate**. |
-| A clone on your computer | **From a local clone → Create from local clone**, then push the base branch. Needs the desktop app or `cfd gui` on that computer. Or [from the CLI](#from-the-cli). |
+| A clone on your computer | **From a local clone → Create from local clone**, then push the base branch. Needs the desktop app or `cloudfield gui` on that computer. Or [from the CLI](#from-the-cli). |
 
 [teams.md](teams.md) covers each source. A workspace can also run a setup script
 (such as `npm ci`) and set variables in new sessions: **Environment** on its
-**Repository** page, or `cfd workspace env`
+**Repository** page, or `cloudfield workspace env`
 ([environments.md](environments.md#workspace-environment)).
 
 ### From the CLI
 
-```sh
-cfd workspace import ~/code/myproject
-cfd workspace import https://github.com/acme/myproject
-```
+As an alternative to the dashboard, run `cloudfield github connect` on
+your computer. Follow the device prompt if shown. This authorizes repository
+access separately from signing in to Cloudfield.
 
-A path creates a workspace named after the clone, with its checked-out branch as
-the base branch, adds the `aether` remote and pushes the base branch, ending
-with `pushed <branch> to workspace <name>`. A GitHub URL makes the server fetch
-the default branch with your GitHub connection and print the
-`cloudfield workspace mirror adopt` command that makes the fetched commit the base;
-review the commit first. Both are safe to re-run: a clone already imported is
-linked to its existing workspace.
+Run `cloudfield workspace import https://github.com/OWNER/REPO` with your
+repository's URL. Check the fetched branch and commit against GitHub, then
+run the printed `workspace mirror adopt` command to accept that commit.
+Keep the workspace name for step 6.
+
+For a local clone instead, `cloudfield workspace import ~/code/myproject`
+pushes its checked-out branch to the server. To publish a pull request,
+check the workspace's push destination first.
 
 ## 5. Set up your agent
 
-An **agent** is the coding CLI a session starts: Claude Code, Codex, OpenCode, pi,
-oh-my-pi, GitHub Copilot CLI, Gemini CLI, Cursor CLI or Antigravity CLI. Agents
-run on the server, not on your computer. You install each one in your
-**environment**, your own sandbox there (a container or virtual machine), with
-the vendor's own login. Your **home** there persists, so this is done once.
+Your **environment** is your personal sandbox on the server. Cloudfield
+installs Codex there when you ask. Its login persists across workspaces.
+Choose one setup method.
 
 1. In **Onboarding → Agent**, or on the **Agents** page, click **Set up**
-   beside an agent.
-2. Choose how sessions show it. **Standard** is the agent's own terminal, as on
+   beside Codex.
+2. Choose **Enhanced**. **Standard** is the agent's own terminal, as on
    your computer. **Enhanced** shows its messages, tool calls, file changes and
-   approvals as dashboard controls; it misses some agent-specific commands and
-   starts a few seconds slower ([enhanced-sessions.md](enhanced-sessions.md)). In both,
-   the agent acts without asking by default; the Enhanced card says whether it
-   can be made to ask.
-3. Click **Install `<agent>`**. It runs the vendor's install command in your
-   environment. A failure shows **Install failed** and the command's output.
-4. Sign in. For Codex, choose ChatGPT device sign-in or an OpenAI API
-   key when offered. For Claude Code, choose a subscription or Anthropic
-   Console. Follow the prompts.
-5. Click **Check**.
+   approvals as dashboard controls. In both modes, the agent acts without
+   asking by default. See [Enhanced sessions](enhanced-sessions.md).
+3. Click **Install Codex**. Once installed, click **Copy login command**.
+   Paste `codex login --device-auth` at the environment's shell prompt,
+   review it and press Enter.
+4. Open the printed URL in your browser and enter the one-time code.
+   Click **Check**. Look for **Installed** and **Login found**, then **Done**.
 
-It worked if the dialog shows **Installed** and **Login found**, and after
-**Done** the agent's button reads **Run**. Cloudfield only looks for the login
-file; the agent proves the login when a session starts.
+**CLI alternative.** Run each command on your computer. On v0.10.0 the
+first two commands attach to your environment's main terminal. Make sure
+it is at a shell prompt before each command. Before you type `exit` to
+return to your computer, save and finish work in other environment
+tabs. Exiting the main shell stops them all.
 
-From the CLI, on your computer. The environment has no `cfd` command, so do
-not run these in its terminal:
+1. Run `cloudfield agent add codex --enhanced`. Wait for installation to finish.
+2. Run `cloudfield agent login codex`. Complete the browser step above.
+3. Run `cloudfield agent list`. Check the Codex row for `yes` under
+   `INSTALLED`, `installed` under `ENHANCED` and `found` under `LOGIN`.
+   This checks for a login file. `cloudfield account usage` checks the subscription.
 
-```sh
-cfd agent add codex
-cfd agent login codex
-cfd agent list
-cfd account usage
-```
-
-For API billing, run `cfd agent login codex --with-api-key` instead of
-`cfd agent login codex`. Enter the key at the hidden prompt or supply it on
-stdin. The saved login applies across workspaces. In Background `codex exec`,
-`CODEX_API_KEY` overrides the saved login and pays for the request. Review
-[replacement and sharing](harnesses.md#codex) before adding `--replace`.
-
-Without a terminal (an agent's shell, CI), `agent add` installs the agent and
-prints the end of the install log. By default `agent login` prints a device
-code for Codex. Other agents need a human at a terminal or a provider key
-([harnesses.md](harnesses.md#use-an-api-key)). `cfd account usage` checks
-subscriptions. Only a successful request using the saved API key verifies it.
-See [Logins and limits per agent](harnesses.md).
+**Developer nightly.** Install and sign-in open their own tabs and close
+them on success. In the dashboard, follow the sign-in dialog. See
+[Codex sign-in](harnesses.md#codex) for API billing.
 
 ### Upload agent configuration
 
@@ -325,45 +258,34 @@ Settings, instruction files such as `CLAUDE.md`, commands, skills, hooks and MCP
 configuration live in a directory such as `~/.claude`; sessions read the same path
 in your home on the server. To copy yours, open **Agents → Agent config files**,
 click **Copy prompt**, and paste it into an agent on the computer that has your
-configuration (it needs the `cloudfield` CLI, linked). That agent previews with
-`cfd config push --dry-run`, asks you, then runs `cfd config push`.
-Logins, tokens, history, and files the secret scanner flags are never uploaded,
-and only `--overwrite` replaces a different server file. Edit uploaded files on
-**Files → My files**. [Upload and edit
+configuration (it needs the `cloudfield` CLI, linked). Review the preview before
+approving the upload. [Upload and edit
 configuration](environment-home.md#upload-and-edit-configuration) lists the
 commands, what is left out and the errors.
 
 ### Connect GitHub for publishing
 
-Sessions push and open pull requests with the GitHub login in your home. If you
-connected GitHub in step 4, skip this. Otherwise click **Connect GitHub** under
-**Agents → GitHub**, or run `cfd github connect` on your computer. It prints
-a code, waits while you approve it at github.com/login/device, then finishes
-the setup ([environment-home.md](environment-home.md#from-the-cli)).
+Skip this if you connected GitHub in step 4. Otherwise open **Agents →
+GitHub → Connect GitHub**. As a collaborator, run the login command the
+dialog shows in the environment terminal. Complete the browser step and
+click **I've logged in**. An admin can also run `cloudfield github connect`
+on their computer and approve the code at github.com/login/device.
+[Check your connection](environment-home.md#from-the-cli) before publishing.
 
 ## 6. Launch a session
 
-A **session** is one agent on one task, in its own sandbox and on its own git
-branch. It uses your home, so your agent login and configuration come along.
+In **First session** or **New session**, select your workspace, **Codex**
+and **Enhanced**. Keep the default [permission](security.md#permission-tiers).
+In **Task**, enter "Add a one-sentence project summary to README.md. Leave
+it for me to review." Click **Launch**.
 
-In the dashboard, click **New session**, or continue to onboarding's **First session**,
-which always launches at Default. In **New session**, **Permission**
-starts on **Default**: the agent runs unprivileged and every `sudo` waits for
-you to allow it. **Root access** lets `sudo` run
-without asking, and **Isolated** keeps every change outside the checkout
-inside the session ([permission tiers](security.md#permission-tiers)). Enter the
-**Task**, pick the **Agent** and the **Mode**, and click **Launch** or press
-**Cmd+Enter** on Mac or **Ctrl+Enter** on Windows and Linux.
-**Background** mode runs the task once with no interaction. On a phone, tap
-**New**, type the task and tap **Launch**: the repository and agent start on
-your last session's unless you saved a default agent, and Permission and Mode
-are under **More options**. From the CLI:
+Or run this on your computer, replacing `myproject` with your workspace name.
 
 ```sh
-cfd session "add a health check endpoint" --workspace myproject --agent claude
+cloudfield session "Add a one-sentence project summary to README.md. Leave it for me to review." --workspace myproject --agent codex --mode enhanced
 ```
 
-It prints `session run-d6ay38tj8j running`. `--mode` picks `standard`, `enhanced`
+It prints `session <session-id> running`. `--mode` picks `standard`, `enhanced`
 or `background`; without it, the session is Enhanced when the agent's Enhanced
 mode is installed, and Standard otherwise. `--model` picks the model,
 `--effort` the effort or thinking level
@@ -373,23 +295,17 @@ agent may change outside its checkout: `root`, `default` (the default) or
 The first session on a server pulls the environment image, so it starts slower. To
 let an agent hand parts of a task to other agents, see [subsessions](teams.md#subsessions).
 
-The session's branch starts as `cloudfield/<task>`, such as
-`cloudfield/add-a-health-check-endpoint`; `cloudfield/` is the default of
-the workspace's [branch prefix](coordination.md#name-the-session-branch).
-After reading its first prompt the agent names it, as `cloudfield/<name>`; an agent that names nothing gets one
-at the end of its first turn, from the session's title and its Linear issue.
-The session's id is added only when another branch has the name. Once the
-branch is pushed or pulled, it keeps its name
-([Name the session branch](coordination.md#name-the-session-branch)).
+**Developer nightly.** The agent [names the branch](coordination.md#name-the-session-branch).
+A launch can [wait for room](agents.md#6-launch-the-first-session).
+Ctrl-C while waiting cancels the launch.
 
-Every launch carries an idempotency key. If the call fails or you press
-Ctrl-C, the CLI prints the exact retry with `--idempotency-key`; running it
-returns the same session instead of starting another. Ctrl-C while the
-command waits for room on a full server cancels the launch instead
-([Launch the first session](agents.md#6-launch-the-first-session)).
+If a launch is interrupted or the reply gets lost, look for a retry
+command with `--idempotency-key`. Use that exact command. It returns
+the session if it already started or starts it once otherwise.
 
-It worked if the session is under **Working** on **Home**, the dashboard's
-page of sessions, and `cfd sessions` lists it.
+Find the session under **Working** on the **Board** (**Home** on a
+developer nightly) or in `cloudfield sessions`. Use its actual ID in place
+of `<session-id>` below.
 
 ### Working across repos
 
@@ -400,12 +316,12 @@ A session belongs to one **primary** workspace, checked out at `/workspace`. Add
 it:
 
 ```sh
-cfd session "rename the /users endpoint in the API and the web client" \
-  --workspace web --repo api --repo shared-types --agent claude
+cloudfield session "rename the /users endpoint in the API and the web client" \
+  --workspace web --repo api --repo shared-types --agent codex
 ```
 
 Each extra repo is cloned to `/repos/<workspace name>` (characters outside
-`A-Za-z0-9._-` become `-`), on its own session branch `cloudfield/<task>` in
+`A-Za-z0-9._-` become `-`), on its own session branch in
 its own workspace. The agent's startup prompt lists the extra paths. The
 dashboard shows each repo on the session page, and the per-session Git, pull request
 and **Changes** methods take a `repo` (the repo's workspace ID) to pick one;
@@ -420,7 +336,7 @@ session run-d6ay38tj8j failed: provisioning: create checkout: repo "api" (worksp
 
 Limits: extras must already exist as workspaces and cannot repeat or include the
 primary one. The setup script, environment, agent account and budget are the
-primary workspace's. `cfd pull <session>` fetches each repo's branch into the
+primary workspace's. `cloudfield pull <session>` fetches each repo's branch into the
 clone linked for its workspace and skips, naming it, an extra repo with no
 linked clone. Evidence packets cover the primary repo only, and the dashboard's
 Compare menu is the primary repo's.
@@ -430,7 +346,7 @@ merge. A subsession inherits its parent's extra repos ([teams.md](teams.md#subse
 
 ## 7. Watch it
 
-**Home** groups sessions into **Needs you**, **Working** and **Finished**.
+The **Board** groups sessions into **Needs you**, **Working** and **Finished**.
 Open a session to see its views:
 
 | View | Shows |
@@ -438,7 +354,7 @@ Open a session to see its views:
 | **Chat** | An Enhanced session's messages, tool calls and approvals, with a message box |
 | **Terminal** | A Standard session's agent terminal, and extra shells in its container |
 | **Changes** | The diff against the base branch |
-| **Files** | The session's checkout; **Save** writes your edit into it, **Upload** or dropping files adds files to it, and a row's **…** menu renames, moves, downloads and deletes. **Go to file** (Ctrl/Cmd-P) opens a file by name, **Search** (Ctrl/Cmd-Shift-F) finds text in every file, and **Open in editor** opens the checkout in VS Code, Cursor or Zed |
+| **Files** | The session's checkout. **Save** writes your edit into it. |
 | **Browser** | A Chromium on the server beside the session, where `localhost` is the session's own app |
 
 On a desktop window, sessions and views sit side by side as tiles. Hover a
@@ -450,22 +366,25 @@ tab never ends its session.
 
 From the CLI, on your computer:
 
-- `cfd message <session-id> "also update the README"` messages the agent and
+- `cloudfield message <session-id> "also update the README"` messages the agent and
   prints the receipt (`delivered`, or `queued` for the member in control).
   Before the session id, `--attach <path>` sends a file with it and `--steer`
   adds it to an Enhanced agent's running turn
   ([Messages and notes](terminal.md#messages-and-notes)).
-- `cfd logs <session-id>` prints what the agent did as plain text.
+- `cloudfield logs <session-id>` prints what the agent did as plain text.
   `--follow` keeps printing an Enhanced session's conversation as it is written.
-- `cfd attach <session-id>` attaches your terminal to a Standard session's agent.
+- `cloudfield attach <session-id>` attaches your terminal to a Standard session's agent.
   Every key, Ctrl-C included, goes to the agent; close the terminal to detach,
-  and the session keeps going. `cfd attach --read-only <session-id>` only watches.
+  and the session keeps going. `cloudfield attach --read-only <session-id>` only watches.
 
-For VS Code, Cursor or Zed, run `cfd ssh-config` once, then **Open in
+For VS Code, Cursor or Zed, run `cloudfield ssh-config` once, then **Open in
 editor…** in the session's **More** menu ([terminal.md](terminal.md)). On a phone,
 use the [Android app](install.md#android-app) in **Cloudfield Edge** mode.
 
 ## 8. Review and publish the result
+
+If Codex finishes and you see **Mark complete?**, choose **Review later**
+to keep the session open for publishing.
 
 1. Open the session's **Changes**. To ask for changes, click **+** beside a line
    number, write what should change and click **Comment**. **Send to agent**
@@ -483,13 +402,20 @@ It worked if the dialog shows **Pushed: yes** and the pull request. The session 
 then shows the pull request number and its checks, such as **2 failing**; a
 failing check has **Send to agent**. Review and merge on GitHub as usual.
 
-`cfd publish <session-id>` is the CLI form of **Publish…**.
+**CLI alternative.** Review **Changes** before publishing. If the edit
+is uncommitted, run
+`cloudfield message <session-id> "Commit the reviewed README.md change"`
+and wait for the commit. Then run `cloudfield publish <session-id>` while
+the session is open. It pushes only commits. Check the pull request link.
 
 When you are done, close the session: **Close session…** in its **More** menu, or
 `cfd close <session-id> --outcome merged` (or `abandoned`). Both first list
 what the close affects, such as an open pull request or a session waiting on
 this one, and ask ([failure-handling.md](failure-handling.md#before-a-close)).
-Closing commits the
+On v0.10.0, save ignored files first. You can use **Relaunch** or
+`cloudfield reopen <session-id>` before the displayed deadline.
+
+**Developer nightly.** Closing commits the
 agent's latest work to the session's branch, then removes the sandbox, with
 the files git ignores. **Resume** on the session's page or on its row in
 any list, **Resume and send** with a message in its box, or
