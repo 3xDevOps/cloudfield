@@ -28,7 +28,7 @@ const (
 
 // reclaimRun is what the ladder below the reclaim line reads of one session: its
 // sandbox, whether a pass may free its saved memory, and whether diskShares
-// lets a pass take from it.
+// lets a pass take that memory or its sleeping sandbox.
 type reclaimRun struct {
 	sandbox  runtime.ID
 	saved    bool
@@ -113,12 +113,8 @@ func (s *Scheduler) reclaimDiskLocked(ctx context.Context, keep domain.MemberID,
 	if !level.low {
 		return
 	}
-	active, err := s.cfg.Store.ListActiveRuns(ctx)
-	if err != nil {
-		slog.Warn("scheduler: disk reclaim: list the open sessions", "error", err)
-	}
 	s.mu.Lock()
-	shares := s.diskSharesLocked(active)
+	shares := s.diskSharesLocked()
 	pass := reclaimPass{
 		runs:      make(map[domain.RunID]reclaimRun, len(s.runs)),
 		terminals: make(map[domain.MemberID]runtime.ID, len(s.terminals)),
@@ -126,7 +122,8 @@ func (s *Scheduler) reclaimDiskLocked(ctx context.Context, keep domain.MemberID,
 	}
 	now, ends := s.cfg.Now(), false
 	for id, e := range s.runs {
-		pass.runs[id] = reclaimRun{sandbox: e.containerID, saved: s.savedLocked(e), eligible: shares.rank[id] >= 0}
+		saved := s.savedLocked(e)
+		pass.runs[id] = reclaimRun{sandbox: e.containerID, saved: saved, eligible: (saved || e.containerID != "" && e.asleep()) && shares.rank[id] >= 0}
 		ends = ends || e.end != nil && e.containerID != "" && e.end.RemoveError == "" && !now.Before(e.end.RetryAt)
 	}
 	for member, terminal := range s.terminals {
@@ -278,9 +275,9 @@ func (s *Scheduler) reclaimSessions(ctx context.Context, keep domain.MemberID, r
 // Sandboxes the runtime does not measure go longest asleep first. None
 // is marked while the disk guard holds a session that filled the disk: the
 // guard alone pauses with no person, and its hold, not another session's
-// sandbox, answers that session's writes. Nor is one marked while one it
-// would take is marked already: that release is this pass's, so a change
-// of rank does not mark a second sandbox for one shortage.
+// sandbox, answers that session's writes. Nor is one marked while a marked
+// one still sleeps, whatever holds it or its filesystem: that release is
+// this shortage's, so a change of rank does not mark a second sandbox.
 func (s *Scheduler) reclaimRelease(ctx context.Context, level diskLevel, rank map[domain.RunID]int64) (marked, skipped bool) {
 	var size map[runtime.ID]runtime.DiskParts
 	if vms, ok := s.cfg.Runtime.(runtime.DiskUseRuntime); ok {
@@ -293,27 +290,28 @@ func (s *Scheduler) reclaimRelease(ctx context.Context, level diskLevel, rank ma
 		entry *supervised
 		cid   runtime.ID
 		since time.Time
-		due   bool
 	}
 	var sandboxes []asleep
+	due := false
 	s.mu.Lock()
 	for _, e := range s.runs {
 		if e.paused && !e.personPaused && e.asleepSince.IsZero() && !e.finalizing && !e.status.Terminal() {
 			s.mu.Unlock()
 			return false, false
 		}
+		due = due || e.releaseDue != "" && !e.asleepSince.IsZero() && !e.gone && e.end == nil
 		if e.containerID != "" && e.asleep() {
-			sandboxes = append(sandboxes, asleep{e, e.containerID, e.asleepSince, e.releaseDue != ""})
+			sandboxes = append(sandboxes, asleep{e, e.containerID, e.asleepSince})
 		}
 	}
 	s.mu.Unlock()
+	if due {
+		return true, false
+	}
 	sandboxes = slices.DeleteFunc(sandboxes, func(a asleep) bool {
 		_, vm := s.saver(a.cid)
 		return vm && !level.vms || !vm && !level.containers || s.releaseHold(a.entry) != ""
 	})
-	if slices.ContainsFunc(sandboxes, func(a asleep) bool { return a.due }) {
-		return true, false
-	}
 	slices.SortFunc(sandboxes, func(a, b asleep) int {
 		return cmp.Or(cmp.Compare(size[b.cid].Total(), size[a.cid].Total()), a.since.Compare(b.since))
 	})
@@ -327,35 +325,31 @@ func (s *Scheduler) reclaimRelease(ctx context.Context, level diskLevel, rank ma
 
 // diskShares is what a pass reads of the members' use of the disk as it
 // starts. use is each member's sum of the disk guard's last measure of
-// their sessions' sandboxes, saved memory in and the shared checkout base
-// out; a member with no measured sandbox is absent. rank is, for a session
-// with a measured sandbox, its member's use when that is at least the
-// average over use and -1, left alone, when it is below. A session with
-// no measured sandbox ranks 0, so with no measure at all every one does.
+// the sandboxes of the sessions they launched, saved memory in and the
+// prepared checkout base left out; a member with no measured sandbox is
+// absent. rank is, for a session with a measured sandbox, its member's use
+// when that is at least the average over use and -1, left alone, when it
+// is below. A session with no measured sandbox ranks 0, so with no measure
+// at all every one does.
 type diskShares struct {
 	use  map[domain.MemberID]int64
 	rank map[domain.RunID]int64
 }
 
-// diskSharesLocked reads diskShares, each session's member as active says,
-// which a handoff changes, else its home's. The caller holds s.mu.
-func (s *Scheduler) diskSharesLocked(active []*domain.Run) diskShares {
-	current := make(map[domain.RunID]domain.MemberID, len(active))
-	for _, r := range active {
-		current[r.ID] = r.MemberID
-	}
+// diskSharesLocked reads diskShares. The caller holds s.mu.
+func (s *Scheduler) diskSharesLocked() diskShares {
 	shares := diskShares{use: map[domain.MemberID]int64{}, rank: map[domain.RunID]int64{}}
 	var total int64
-	for id, e := range s.runs {
+	for _, e := range s.runs {
 		if e.containerID != "" && !e.disk.at.IsZero() {
 			n := e.disk.parts.Total() - e.disk.parts.Base
-			shares.use[cmp.Or(current[id], e.memberID)] += n
+			shares.use[e.memberID] += n
 			total += n
 		}
 	}
 	for id, e := range s.runs {
 		if e.containerID != "" && !e.disk.at.IsZero() {
-			n := shares.use[cmp.Or(current[id], e.memberID)]
+			n := shares.use[e.memberID]
 			shares.rank[id] = n
 			if n*int64(len(shares.use)) < total {
 				shares.rank[id] = -1

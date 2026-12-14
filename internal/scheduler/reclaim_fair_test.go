@@ -65,16 +65,29 @@ func newMembersEnv(t *testing.T) (*testEnv, *saveRuntime, domain.MemberID, func(
 	return e, sr, other.ID, measure
 }
 
-// handTo hands run's session to member, which keeps its sandbox and home.
-func handTo(t *testing.T, e *testEnv, run domain.RunID, member domain.MemberID) {
+// launchedBy launches a session as member and waits for its first turn.
+func launchedBy(t *testing.T, e *testEnv, member domain.MemberID) domain.RunID {
 	t.Helper()
-	if err := e.db.TransferRunWithHandoff(t.Context(), &store.HandoffOutbox{
-		ID: "handoff-" + string(run), WorkspaceID: e.ws.ID, RunID: run, ActorID: e.member.ID,
-		FromMemberID: e.member.ID, ToMemberID: member,
-		EvidenceState: store.HandoffEvidencePending, PublicationState: store.HandoffPublicationPending,
-	}); err != nil {
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, member, member, "say pong", "fake", domain.LaunchACP)
+	if err != nil {
 		t.Fatal(err)
 	}
+	e.opened(t, run.ID)
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	return run.ID
+}
+
+// asleepBy launches a session as member and puts it to sleep.
+func asleepBy(t *testing.T, e *testEnv, member domain.MemberID) domain.RunID {
+	t.Helper()
+	run := launchedBy(t, e, member)
+	e.sleepRun(t, run)
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run]
+	e.sched.mu.Unlock()
+	entry.lifecycleMu.Lock()
+	entry.lifecycleMu.Unlock() //nolint:staticcheck // only waits for the holder
+	return run
 }
 
 // A pass that must release a sandbox takes one of the member using the most
@@ -83,9 +96,8 @@ func handTo(t *testing.T, e *testEnv, run domain.RunID, member domain.MemberID) 
 func TestTheHostSweepReleasesASandboxOfTheMemberUsingTheMostDisk(t *testing.T) {
 	t.Parallel()
 	e, sr, b, measure := newMembersEnv(t)
-	other := e.asleepACP(t)
+	other := asleepBy(t, e, b)
 	heavy := []domain.RunID{e.asleepACP(t), e.asleepACP(t), e.asleepACP(t)}
-	handTo(t, e, other, b)
 	measure(other, 5<<30)
 	for _, run := range heavy {
 		measure(run, 3<<30)
@@ -106,8 +118,7 @@ func TestTheHostSweepReleasesASandboxOfTheMemberUsingTheMostDisk(t *testing.T) {
 func TestTheHostSweepDropsSavedMemoryOfTheMemberUsingTheMostDiskFirst(t *testing.T) {
 	t.Parallel()
 	e, sr, b, measure := newMembersEnv(t)
-	other, first, second := e.asleepACP(t), e.asleepACP(t), e.asleepACP(t)
-	handTo(t, e, other, b)
+	other, first, second := asleepBy(t, e, b), e.asleepACP(t), e.asleepACP(t)
 	measure(other, 2<<30)
 	measure(first, 3<<30)
 	measure(second, 3<<30)
@@ -135,9 +146,8 @@ func TestTheHostSweepLeavesMembersBelowTheAverageUseAlone(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 	e, sr, b, measure := newMembersEnv(t)
-	awake := heldAwake(t, e)
-	other := e.asleepACP(t)
-	handTo(t, e, other, b)
+	awake := heldAwake(t, e, e.member.ID)
+	other := asleepBy(t, e, b)
 	measure(awake, 9<<30)
 	measure(other, 2<<30)
 	var free atomic.Uint64
@@ -159,8 +169,7 @@ func TestTheHostSweepLeavesMembersBelowTheAverageUseAlone(t *testing.T) {
 func TestTheHostSweepMarksOneSandboxForAShortage(t *testing.T) {
 	t.Parallel()
 	e, _, b, measure := newMembersEnv(t)
-	first, other := e.asleepACP(t), e.asleepACP(t)
-	handTo(t, e, other, b)
+	first, other := e.asleepACP(t), asleepBy(t, e, b)
 	measure(first, 12<<30)
 	measure(other, 10<<30)
 	var free atomic.Uint64
@@ -174,11 +183,99 @@ func TestTheHostSweepMarksOneSandboxForAShortage(t *testing.T) {
 	}
 }
 
-// heldAwake launches a session and keeps it awake.
-func heldAwake(t *testing.T, e *testEnv) domain.RunID {
+// A marked sandbox that a wake holds still answers its shortage: a pass
+// meanwhile marks no other.
+func TestTheHostSweepMarksOneSandboxForAShortageWhileTheMarkedOneWakes(t *testing.T) {
+	t.Parallel()
+	e, _, b, measure := newMembersEnv(t)
+	first, other := e.asleepACP(t), asleepBy(t, e, b)
+	measure(first, 12<<30)
+	measure(other, 10<<30)
+	var free atomic.Uint64
+	free.Store(512 << 20)
+	setFreeBytes(e, &free)
+	e.sched.reclaimDisk(t.Context(), "")
+	e.sched.mu.Lock()
+	entry := e.sched.runs[first]
+	entry.waking = make(chan struct{})
+	e.sched.mu.Unlock()
+	t.Cleanup(func() {
+		e.sched.mu.Lock()
+		entry.waking = nil
+		e.sched.mu.Unlock()
+	})
+	measure(other, 20<<30)
+	e.sched.reclaimDisk(t.Context(), "")
+	if due := releasesDue(e.sched); !maps.Equal(due, map[domain.RunID]bool{first: true}) {
+		t.Fatalf("sandboxes due %v, want only %s", due, first)
+	}
+}
+
+// A session handed to another member counts toward the member who launched
+// it: the receiving member's own sleeping session is not taken while the
+// launching member uses the most.
+func TestTheHostSweepCountsASessionTowardTheMemberWhoLaunchedIt(t *testing.T) {
+	t.Parallel()
+	e, sr, b, measure := newMembersEnv(t)
+	handed, own := e.asleepACP(t), asleepBy(t, e, b)
+	if err := e.db.TransferRunWithHandoff(t.Context(), &store.HandoffOutbox{
+		ID: "handoff-" + string(handed), WorkspaceID: e.ws.ID, RunID: handed, ActorID: e.member.ID,
+		FromMemberID: e.member.ID, ToMemberID: b,
+		EvidenceState: store.HandoffEvidencePending, PublicationState: store.HandoffPublicationPending,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	measure(handed, 9<<30)
+	measure(own, 2<<30)
+	var free atomic.Uint64
+	free.Store(512 << 20)
+	setFreeBytes(e, &free)
+	e.sched.reclaimDisk(t.Context(), "")
+	if due := releasesDue(e.sched); !maps.Equal(due, map[domain.RunID]bool{handed: true}) || !sr.isSaved(e.cid(t, own)) {
+		t.Fatalf("sandboxes due %v, the receiving member's memory saved %t; want it kept and only %s due", due, sr.isSaved(e.cid(t, own)), handed)
+	}
+}
+
+// A change of use that moves only an awake session above or below the
+// average does not run a spent pass again; one that lets a pass take a
+// sleeping session does.
+func TestTheHostSweepRunsAgainOnlyForAChangeItCanTake(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	e, _, b, measure := newMembersEnv(t)
+	c := &domain.Member{DisplayName: "Cy", PublicKey: testPublicKey(t), Color: "#4363d8", Role: domain.RoleCollaborator}
+	if err := e.db.CreateMember(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	most, middle := heldAwake(t, e, e.member.ID), heldAwake(t, e, b)
+	asleep := asleepBy(t, e, c.ID)
+	measure(most, 14<<30)
+	measure(middle, 10<<30)
+	measure(asleep, 6<<30)
+	var free atomic.Uint64
+	free.Store(512 << 20)
+	setFreeBytes(e, &free)
+	e.sched.reclaimDisk(t.Context(), "")
+	for _, size := range []int64{10<<30 - 4096, 10 << 30, 10<<30 - 4096} {
+		measure(middle, size)
+		e.sched.reclaimDisk(t.Context(), "")
+	}
+	if n := strings.Count(logs.String(), "left the sandboxes of members below the average use alone"); n != 1 {
+		t.Fatalf("the pass ran %d times, want once:\n%s", n, logs.String())
+	}
+	measure(asleep, 12<<30)
+	e.sched.reclaimDisk(t.Context(), "")
+	if due := releasesDue(e.sched); !maps.Equal(due, map[domain.RunID]bool{asleep: true}) {
+		t.Fatalf("sandboxes due %v, want only %s", due, asleep)
+	}
+}
+
+// heldAwake launches a session as member and keeps it awake.
+func heldAwake(t *testing.T, e *testEnv, member domain.MemberID) domain.RunID {
 	t.Helper()
-	awake := e.launchACP(t, "say pong").ID
-	waitItems(t, e.sched, awake, "the task's turn", turnEnded("end_turn", 1))
+	awake := launchedBy(t, e, member)
 	release, err := e.sched.HoldRunAwake(t.Context(), awake)
 	if err != nil {
 		t.Fatal(err)
@@ -192,9 +289,8 @@ func heldAwake(t *testing.T, e *testEnv) domain.RunID {
 func TestTheHostSweepReleasesAnUnmeasuredSandbox(t *testing.T) {
 	t.Parallel()
 	e, sr, b, measure := newMembersEnv(t)
-	awake := heldAwake(t, e)
-	other := e.asleepACP(t)
-	handTo(t, e, other, b)
+	awake := heldAwake(t, e, e.member.ID)
+	other := asleepBy(t, e, b)
 	measure(awake, 9<<30)
 	var free atomic.Uint64
 	free.Store(512 << 20)
@@ -210,9 +306,8 @@ func TestTheHostSweepReleasesAnUnmeasuredSandbox(t *testing.T) {
 func TestTheHostSweepRunsAgainWhenAMemberFallsBelowTheAverage(t *testing.T) {
 	t.Parallel()
 	e, _, b, measure := newMembersEnv(t)
-	awake := heldAwake(t, e)
-	other := e.asleepACP(t)
-	handTo(t, e, other, b)
+	awake := heldAwake(t, e, e.member.ID)
+	other := asleepBy(t, e, b)
 	measure(awake, 9<<30)
 	measure(other, 8<<30)
 	var free atomic.Uint64

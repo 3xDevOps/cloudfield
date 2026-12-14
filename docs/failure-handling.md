@@ -581,9 +581,14 @@ until it is back above:
 1. The saved memory of sleeping session VMs, of the member using the most
    disk first and each member's longest asleep first
    ([Sessions in VMs](#sessions-in-vms)). A member's use is what the disk
-   guard last measured of the sandboxes of the sessions they hold now,
-   handed-off ones included, awake or asleep, with saved memory and
-   without the shared checkout base. A member using less than the average
+   guard last measured of the sandboxes of the sessions they launched,
+   awake or asleep, with saved memory and without the prepared base of
+   their checkout disks. A session counts toward the member who launched
+   it, also after a handoff. A member's use does not count their home,
+   their environment terminal, cache pools, or [Docker inside
+   sessions](environments.md#docker-inside-sessions) of a container
+   session. The order between members does not apply to the
+   stopped environments of step 2. A member using less than the average
    over the members with a measured sandbox keeps the saved memory of
    their measured sandboxes here, and those sandboxes below. A sandbox the
    guard has not measured yet may go, after the measured ones of the
@@ -622,8 +627,9 @@ is never released is skipped ([Idle release](#idle-release)). The release
 saves the session's work and removes the sandbox on the next poll, ahead
 of any idle release, and the session stays open; a sandbox that wakes
 meanwhile loses the mark. While a marked sandbox still sleeps, a pass
-marks no other, even if another member now uses more. Once it is gone the
-next pass marks the next one while space stays short. This holds with `--run-release-after 0` too. No sandbox is marked
+marks no other, even while a wake under way holds it or another member
+now uses more. Once it is gone the next pass marks the next one while
+space stays short. This holds with `--run-release-after 0` too. No sandbox is marked
 while a session the disk guard paused for filling the disk stays paused:
 that pause, not another session's sandbox, answers its writes.
 
@@ -662,7 +668,7 @@ nothing more to free. Cloudfield does not run it again until what it reads
 of the sessions changes or 5 minutes pass: a session or an environment
 terminal starts or is removed, a session closes or is resumed, or is saved
 to disk or woken from it, or a new measure moves a member above or below
-the average use.
+the average use and so changes what step 1 or the release may take.
 Launches and wakes refused meanwhile wait for a pass under way and share its
 result instead of each running their own. A pass that ran that whole order
 and left saved memory or a sandbox alone because its member uses less than
