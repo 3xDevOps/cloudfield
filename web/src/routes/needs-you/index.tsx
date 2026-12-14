@@ -604,7 +604,24 @@ function NeedsYou() {
   const opened = decisionGroupOf(decisions, focus) ?? decisionGroupOf(decisionGroups(went.filter((item) => item.question?.answers === true)), focus)
   // Read only while the list shows: a decision open in Focus hides what went ahead since the last look.
   useMarkLooked(opened ? undefined : member, looked)
-  const readError = error && !bannerError && (
+  const listed = [...asks, ...went].flatMap((item) => (item.question ? [item.question.id] : []))
+  // Questions this visit has shown, so a link to one answered here is not taken for a link to a closed one.
+  const shown = useRef(new Set<string>())
+  useEffect(() => {
+    for (const id of listed) shown.current.add(id)
+  })
+  const link = focus && !opened ? (items === null ? (error ? 'failed' : 'loading') : !listed.includes(focus) && !shown.current.has(focus) ? 'closed' : undefined) : undefined
+  const readError = link === 'failed' ? (
+    <Callout
+      tone="failed"
+      role="alert"
+      title="Could not load this decision"
+      className="mb-3"
+      actions={<Button size="sm" variant="secondary" onClick={() => void refreshAttention()}>Retry</Button>}
+    >
+      {error}
+    </Callout>
+  ) : error && !bannerError && (
     <Callout
       tone="failed"
       role="alert"
@@ -628,6 +645,8 @@ function NeedsYou() {
       <div className="mb-3 empty:hidden"><SysboxNudge /></div>
       {stale && items === null && <SavedNeeds />}
       {readError}
+      {link === 'loading' && <p role="status" className="mb-3 text-ui-sm text-muted">Loading decisions…</p>}
+      {link === 'closed' && <Callout tone="neutral" role="status" className="mb-3">This decision is no longer waiting for an answer.</Callout>}
       {mergeError && <div className="mb-3"><ProposalsReadError /></div>}
       {superAdmin && edgeError && !stale && (
         <Callout
@@ -661,7 +680,7 @@ function NeedsYou() {
           Requests from your sessions and sign-in merges show up here.
         </EmptyState>
       )}
-      <AnswerRefusals listed={[...asks, ...went].flatMap((item) => (item.question ? [item.question.id] : []))} />
+      <AnswerRefusals listed={listed} />
       {asks.length > 0 && (
         <ul aria-label="Needs you" className="flex flex-col gap-3">
           {asks.map((item) => {

@@ -13,8 +13,8 @@ import { clockTime } from '@/lib/format'
 import type { AttentionItem } from '@/lib/types'
 import { useStore } from '@/store'
 
-/** The last answer sent from Focus, by group, shown on the group until the person moves on. */
-export const useSentAnswers = create<Record<string, Sent>>(() => ({}))
+/** The last answer sent from Focus, by group, with the group's questions at the time. */
+export const useSentAnswers = create<Record<string, { sent: Sent; asked: string[] }>>(() => ({}))
 
 useStore.subscribe((state, previous) => {
   if (state.identityKey !== previous.identityKey) useSentAnswers.setState({}, true)
@@ -69,7 +69,9 @@ function Row({ item, onOpen }: { item: AttentionItem; onOpen: (questionID: strin
 /** A session's decisions: the one that blocks work first, then the rest, each opening into Focus. */
 export function DecisionGroupCard({ group, onOpen }: { group: DecisionGroup; onOpen: (questionID: string) => void }) {
   const workspace = useStore((s) => s.workspaces[group.item.workspace_id]?.name)
-  const sent = useSentAnswers((s) => s[group.key])
+  // Only while the group holds no question it did not hold when the answer was sent: a later group under the same id is new.
+  const last = useSentAnswers((s) => s[group.key])
+  const sent = last && group.items.every((item) => last.asked.includes(item.question!.id)) ? last.sent : undefined
   const [blocker, ...rest] = group.items
   const lead = blocks(blocker.question!) ? blocker : undefined
   const others = lead ? rest : group.items
@@ -135,10 +137,11 @@ export function OpenDecision({ group, questionID, onBack, onOpen }: {
       onBack={onBack}
       onReview={onOpen}
       onSent={(sent) => {
-        useSentAnswers.setState({ [group.key]: sent })
+        useSentAnswers.setState({ [group.key]: { sent, asked: group.items.map((other) => other.question!.id) } })
         leave()
       }}
       onClosed={leave}
+      onHistory={() => useStore.getState().navigate('needs-you', { tab: 'history' })}
     />
   )
 }

@@ -28,6 +28,11 @@ const chart: AttentionQuestion = {
   urgency: 'soon',
   state: 'open',
 }
+const repictured = (version: number): AttentionQuestion => ({
+  ...chart,
+  version,
+  options: chart.options!.map((option) => ({ ...option, pictures: option.pictures!.map((p) => ({ ...p, digest: `sha-${version}` })) })),
+})
 const weekStart: AttentionQuestion = {
   id: 'q-week', version: 1, group: { id: 'insights' }, text: 'Which day starts the week?', source: 'ask',
   options: [{ id: 'mon', label: 'Monday' }, { id: 'sun', label: 'Sunday' }], urgency: 'blocking', in_person: true, state: 'open',
@@ -104,15 +109,15 @@ describe('Focus in Needs you', () => {
     const options = within(view.getByRole('radiogroup', { name: `Options for ${chart.text}` }))
     expect(options.getAllByRole('radio').map((radio) => radio.getAttribute('aria-label'))).toEqual(['A, Daily bars', 'B, Hourly map', 'C, Trend line'])
     expect(options.getByRole('radio', { name: 'B, Hourly map' }).getAttribute('aria-checked')).toBe('true')
-    expect(await view.findByRole('img', { name: 'b chart, desktop' })).toBeDefined()
+    expect(await view.findByRole('img', { name: 'B, Hourly map, Desktop, picture 1 of 1' })).toBeDefined()
 
     fireEvent.click(options.getByRole('radio', { name: 'C, Trend line' }))
     const sizes = within(view.getByRole('radiogroup', { name: 'Picture size' }))
     fireEvent.click(sizes.getByRole('radio', { name: 'Phone' }))
-    expect(await view.findByRole('img', { name: 'c chart, phone' })).toBeDefined()
+    expect(await view.findByRole('img', { name: 'C, Trend line, Phone, picture 1 of 1' })).toBeDefined()
     fireEvent.click(sizes.getByRole('radio', { name: 'Compare desktop and phone' }))
-    expect(await view.findByRole('img', { name: 'c chart, desktop' })).toBeDefined()
-    expect(view.getByRole('img', { name: 'c chart, phone' })).toBeDefined()
+    expect(await view.findByRole('img', { name: 'C, Trend line, Desktop, picture 1 of 1' })).toBeDefined()
+    expect(view.getByRole('img', { name: 'C, Trend line, Phone, picture 1 of 1' })).toBeDefined()
     expect(view.getAllByText(/^Default at .+ · A \(Daily bars\)$/)).toHaveLength(2)
     expect(send).not.toHaveBeenCalled()
   })
@@ -133,7 +138,7 @@ describe('Focus in Needs you', () => {
     fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
     expect(await view.findByText('Could not send your answer')).toBeDefined()
     expect(view.getByText('session is not running')).toBeDefined()
-    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    fireEvent.click(view.getByRole('button', { name: 'Retry' }))
     await waitFor(() => expect(send).toHaveBeenCalledTimes(2))
     expect(send.mock.calls[1][2]!.idempotency_key).toBe(send.mock.calls[0][2]!.idempotency_key)
   })
@@ -153,12 +158,20 @@ describe('Focus in Needs you', () => {
     expect(await view.findByText('This decision was answered elsewhere.')).toBeDefined()
     expect(view.queryByRole('button', { name: /Confirm/ })).toBeNull()
     expect(send).toHaveBeenCalledTimes(2)
+    fireEvent.click(view.getByRole('button', { name: 'View answer' }))
+    expect(useStore.getState().route).toEqual({ name: 'needs-you', params: { tab: 'history' } })
   })
 
-  it('clears the choice when the asker replaces the pictures while they are open', async () => {
+  it('clears the choice when the asker replaces the decision while it is open, and names new pictures only when they are new', async () => {
     const view = await openChart()
     expect(view.getByRole('radio', { name: 'B, Hourly map' }).getAttribute('aria-checked')).toBe('true')
-    act(() => useAttention.setState({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', { ...chart, version: 3 }) : item)) }))
+    act(() => useAttention.setState({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', { ...chart, version: 3, text: chart.text }) : item)) }))
+    expect(await view.findByText('This decision changed. Review it again.')).toBeDefined()
+    expect(view.queryByText('New pictures are ready. Review them before confirming.')).toBeNull()
+    expect(view.getByRole('radio', { name: 'B, Hourly map' }).getAttribute('aria-checked')).toBe('false')
+
+    fireEvent.click(view.getByRole('radio', { name: 'B, Hourly map' }))
+    act(() => useAttention.setState({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', repictured(4)) : item)) }))
     expect(await view.findByText('New pictures are ready. Review them before confirming.')).toBeDefined()
     expect(view.getByRole('radio', { name: 'B, Hourly map' }).getAttribute('aria-checked')).toBe('false')
   })
@@ -168,7 +181,7 @@ describe('Focus in Needs you', () => {
     const view = await openChart()
     fireEvent.click(view.getByRole('button', { name: 'Answer in words' }))
     fireEvent.change(view.getByRole('textbox', { name: 'Answer to session run_a' }), { target: { value: 'Use B\'s layout with A\'s headline.' } })
-    fireEvent.click(view.getByRole('button', { name: 'Back to decisions for session run_a' }))
+    fireEvent.click(view.getByRole('button', { name: 'Back to session run_a' }))
     fireEvent.click(await screen.findByRole('button', { name: `Review ${chart.text}` }))
     const again = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
     fireEvent.click(again.getByRole('button', { name: 'Answer in words' }))
@@ -211,7 +224,7 @@ describe('Focus in Needs you', () => {
     expect(view.getByText('9988776')).toBeDefined()
 
     fireEvent.click(view.getByRole('radio', { name: 'C, Trend line' }))
-    expect(await view.findByRole('img', { name: 'c chart, desktop' })).toBeDefined()
+    expect(await view.findByRole('img', { name: 'C, Trend line, Desktop, picture 1 of 1' })).toBeDefined()
     expect(view.getByRole('radio', { name: 'Desktop' }).getAttribute('aria-checked')).toBe('true')
     expect(view.getByRole('radio', { name: 'Compare desktop and phone' })).toHaveProperty('disabled', true)
   })
@@ -283,7 +296,7 @@ describe('Focus in Needs you', () => {
     const view = await openChart()
     fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
     expect(await view.findByText('connection reset')).toBeDefined()
-    fireEvent.click(view.getByRole('button', { name: 'Review blocker' }))
+    fireEvent.click(view.getByRole('button', { name: '1 blocking' }))
     act(() => useStore.getState().navigate('needs-you', { question: 'q-chart' }))
     const again = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
     fireEvent.click(again.getByRole('button', { name: /Confirm B/ }))
@@ -296,10 +309,10 @@ describe('Focus in Needs you', () => {
     answer().mockReturnValue(new Promise((resolve) => (land = resolve)))
     const view = await openChart()
     fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
-    fireEvent.click(view.getByRole('button', { name: 'Review blocker' }))
+    fireEvent.click(view.getByRole('button', { name: '1 blocking' }))
     await act(async () => land({ state: 'answered' }))
     expect(useStore.getState().route).toEqual({ name: 'needs-you', params: { question: 'q-week' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Back to decisions for session run_a' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Back to session run_a' }))
     expect(await screen.findByText('Answer sent to the session')).toBeDefined()
   })
 
@@ -309,7 +322,7 @@ describe('Focus in Needs you', () => {
     fireEvent.click(plainCard.getByRole('button', { name: 'Answer in words' }))
     fireEvent.change(plainCard.getByRole('textbox', { name: 'Answer to session run_b' }), { target: { value: 'After the release.' } })
     fireEvent.click(screen.getByRole('button', { name: `Review ${chart.text}` }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Back to decisions for session run_a' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Back to session run_a' }))
     expect(within(await screen.findByRole('group', { name: 'session run_b: Merge #12 now?' })).getByRole('textbox', { name: 'Answer to session run_b' })).toHaveProperty('value', 'After the release.')
   })
 
@@ -345,10 +358,91 @@ describe('Focus in Needs you', () => {
     await openChart()
     fireEvent.click(screen.getByRole('button', { name: 'Answer in words' }))
     fireEvent.change(screen.getByRole('textbox', { name: 'Answer to session run_a' }), { target: { value: 'Use B.' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Back to decisions for session run_a' }))
-    act(() => useAttention.setState({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', { ...chart, version: 3 }) : item)) }))
+    fireEvent.click(screen.getByRole('button', { name: 'Back to session run_a' }))
+    act(() => useAttention.setState({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', repictured(3)) : item)) }))
     fireEvent.click(await screen.findByRole('button', { name: `Review ${chart.text}` }))
     const view = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
     expect(view.getByText('New pictures are ready. Review them before confirming.')).toBeDefined()
+  })
+})
+
+describe('Focus names, sizes and links', () => {
+  it('opens at a size the pick has, names an option without pictures, and says why Compare is off', async () => {
+    const sizes: AttentionQuestion = {
+      ...chart,
+      options: [
+        { id: 'a', label: 'Daily bars', pictures: [picture('a', 'desktop')] },
+        { id: 'b', label: 'Hourly map', pictures: [picture('b', 'phone')] },
+        { id: 'c', label: 'Trend line' },
+      ],
+    }
+    await showNeedsYou([ask('run_a', sizes)], 'q-chart')
+    const view = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
+    expect(await view.findByRole('img', { name: 'B, Hourly map, Phone, picture 1 of 1' })).toBeDefined()
+    expect(view.queryByText('No desktop picture.')).toBeNull()
+    expect(view.getByText('Compare needs both a desktop and a phone picture.')).toBeDefined()
+    expect(view.getByText('Selected B, Hourly map.')).toBeDefined()
+    expect(view.getByText('Showing Phone, picture 1 of 1.')).toBeDefined()
+    fireEvent.click(view.getByRole('radio', { name: 'C, Trend line' }))
+    expect(view.getByText('No picture for this option.')).toBeDefined()
+    expect(view.getByText('Selected C, Trend line.')).toBeDefined()
+  })
+
+  it('reads a picture with its description and caption, and says when access to it was refused', async () => {
+    const guarded: AttentionQuestion = {
+      ...chart,
+      options: chart.options!.map((option) => (option.id === 'c' ? { ...option, pictures: [picture('c', 'desktop'), { ...picture('c', 'phone'), artifact_id: 'art-c-guarded' }] } : option)),
+    }
+    await showNeedsYou([ask('run_a', guarded)], 'q-chart')
+    const view = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
+    const shown = await view.findByRole('img', { name: 'B, Hourly map, Desktop, picture 1 of 1' })
+    expect(document.getElementById(shown.getAttribute('aria-describedby')!)!.textContent).toBe('b chart, desktop. b at desktop size')
+    vi.mocked(api.devArtifactDownload).mockRejectedValue(new ApiError(200, 'run_a: you may not read its captures', -32001))
+    fireEvent.click(view.getByRole('radio', { name: 'C, Trend line' }))
+    fireEvent.click(view.getByRole('radio', { name: 'Phone' }))
+    expect(await view.findByText('You can’t view this picture.')).toBeDefined()
+    expect(view.getByText('run_a: you may not read its captures')).toBeDefined()
+    expect(view.queryByRole('button', { name: 'Retry' })).toBeNull()
+  })
+
+  it('names the back and blocker buttons by what they show', async () => {
+    const view = await openChart()
+    fireEvent.click(view.getByRole('button', { name: '1 blocking' }))
+    expect(useStore.getState().route).toEqual({ name: 'needs-you', params: { question: 'q-week' } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Back to session run_a' }))
+    expect(useStore.getState().route).toEqual({ name: 'needs-you', params: {} })
+  })
+
+  it('shows the receipt only to the group it was sent from, not a later group under the same id', async () => {
+    answer().mockResolvedValue({ state: 'answered', version: 2 })
+    const view = await openChart()
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    expect(await screen.findByText('Answer sent to the session')).toBeDefined()
+    const later = ask('run_a', { ...paused, id: 'q-later', text: 'Show weekends?' })
+    act(() => useAttention.setState({ items: [later] }))
+    expect(await screen.findByRole('button', { name: 'Review Show weekends?' })).toBeDefined()
+    expect(screen.queryByText('Answer sent to the session')).toBeNull()
+  })
+
+  it('says while a linked decision loads, when it could not be read, and when it no longer waits', async () => {
+    await showNeedsYou(all, 'q-gone')
+    expect(await screen.findByText('This decision is no longer waiting for an answer.')).toBeDefined()
+
+    act(() => useAttention.setState({ items: null, error: undefined }))
+    expect(await screen.findByText('Loading decisions…')).toBeDefined()
+    act(() => useAttention.setState({ items: null, error: 'attention.list: no answer in 15s' }))
+    const failed = (await screen.findByText('Could not load this decision')).closest('[role=alert]') as HTMLElement
+    expect(within(failed).getByText('attention.list: no answer in 15s')).toBeDefined()
+    expect(within(failed).getByRole('button', { name: 'Retry' })).toBeDefined()
+  })
+
+  it('does not call a question answered on its own card closed', async () => {
+    answer().mockResolvedValue({ state: 'answered' })
+    await showNeedsYou(all, 'q-plain')
+    const card = within(await screen.findByRole('group', { name: 'session run_b: Merge #12 now?' }))
+    act(() => useAttention.setState({ items: all.filter((item) => item.question?.id !== 'q-plain') }))
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'session run_b: Merge #12 now?' })).toBeNull())
+    expect(card).toBeDefined()
+    expect(screen.queryByText('This decision is no longer waiting for an answer.')).toBeNull()
   })
 })

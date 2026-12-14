@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { FileImage } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { api } from '@/lib/api'
+import { api, ApiError, codeDenied } from '@/lib/api'
 import { message } from '@/lib/format'
 import type { QuestionPicture } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -29,7 +29,7 @@ function read(runID: string, picture: QuestionPicture): Promise<string> {
   return pending
 }
 
-type Loaded = { url: string } | { error: string } | null
+type Loaded = { url: string } | { error: string; denied: boolean } | null
 
 export function usePicture(runID: string, picture: QuestionPicture | undefined): { loaded: Loaded; retry: () => void } {
   const [attempt, setAttempt] = useState(0)
@@ -40,7 +40,7 @@ export function usePicture(runID: string, picture: QuestionPicture | undefined):
     let live = true
     read(runID, picture).then(
       (url) => live && setLoaded({ key, value: { url } }),
-      (err: unknown) => live && setLoaded({ key, value: { error: message(err) } }),
+      (err: unknown) => live && setLoaded({ key, value: { error: message(err), denied: err instanceof ApiError && err.code === codeDenied } }),
     )
     return () => {
       live = false
@@ -49,11 +49,18 @@ export function usePicture(runID: string, picture: QuestionPicture | undefined):
   return { loaded: loaded.key === key ? loaded.value : null, retry: () => setAttempt((n) => n + 1) }
 }
 
-/** A capture an option shows, fit inside its box; `alt` is the asker's description, read with its caption. */
-export function Picture({ runID, picture, className, thumbnail = false }: { runID: string; picture: QuestionPicture; className?: string; thumbnail?: boolean }) {
+/** A capture an option shows, fit inside its box. `name` says which picture it is; the asker's description and caption are read with it. */
+export function Picture({ runID, picture, name, className, thumbnail = false }: { runID: string; picture: QuestionPicture; name?: string; className?: string; thumbnail?: boolean }) {
   const { loaded, retry } = usePicture(runID, picture)
+  const described = useId()
   if (loaded && 'url' in loaded) {
-    return <img src={loaded.url} alt={thumbnail ? '' : picture.alt} className={cn('size-full object-contain', className)} />
+    if (thumbnail) return <img src={loaded.url} alt="" className={cn('size-full object-contain', className)} />
+    return (
+      <>
+        <img src={loaded.url} alt={name ?? picture.alt} aria-describedby={name ? described : undefined} className={cn('size-full object-contain', className)} />
+        {name && <span id={described} hidden>{`${picture.alt}. ${picture.caption}`}</span>}
+      </>
+    )
   }
   if (thumbnail) return <span aria-hidden className={cn('block size-full bg-chrome', className)} />
   return (
@@ -63,9 +70,9 @@ export function Picture({ runID, picture, className, thumbnail = false }: { runI
       ) : (
         <>
           <FileImage aria-hidden className="size-4" />
-          <p className="text-text">Could not load this picture</p>
+          <p className="text-text">{loaded.denied ? 'You can’t view this picture.' : 'Could not load this picture'}</p>
           <p className="break-words">{loaded.error}</p>
-          <Button size="sm" variant="secondary" onClick={retry}>Retry</Button>
+          {!loaded.denied && <Button size="sm" variant="secondary" className="h-11 px-3" onClick={retry}>Retry</Button>}
         </>
       )}
     </div>

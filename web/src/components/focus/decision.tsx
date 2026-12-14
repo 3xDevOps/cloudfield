@@ -20,8 +20,18 @@ import { usePastDeadline } from '@/store/optimistic'
 
 type Size = Viewport | 'compare'
 
-/** Words a person started for a question, with the version they were looking at, kept while they look elsewhere. */
-export const useWordDrafts = create<Record<string, { text: string; version: number }>>(() => ({}))
+/** Words a person started for a question, kept while they look elsewhere. */
+export const useWordDrafts = create<Record<string, Draft>>(() => ({}))
+
+/** Words a person started, and the version and pictures they were looking at. */
+interface Draft {
+  text: string
+  version: number
+  pictures: string
+}
+
+const picturesOf = (q: AttentionQuestion) =>
+  (q.options ?? []).flatMap((option) => (option.pictures ?? []).map((picture) => picture.digest || `${picture.packet_id}/${picture.artifact_id}`)).join(',')
 
 /** The key of each answer whose fate is unknown, by question, version and answer, so a retry after leaving reuses it. */
 const attempts = new Map<string, string>()
@@ -32,7 +42,7 @@ useStore.subscribe((state, previous) => {
   attempts.clear()
 })
 
-const setDraft = (id: string, draft: { text: string; version: number } | undefined) =>
+const setDraft = (id: string, draft: Draft | undefined) =>
   useWordDrafts.setState((all) => {
     const { [id]: _, ...rest } = all
     return draft === undefined ? rest : { ...rest, [id]: draft }
@@ -94,18 +104,26 @@ function Frame({ runID, choice, viewport, label }: { runID: string; choice: Choi
         style={!fixed && picture?.width && picture.height ? { aspectRatio: `${picture.width} / ${picture.height}` } : undefined}
       >
         {picture ? (
-          <Picture key={`${picture.packet_id}/${picture.artifact_id}`} runID={runID} picture={picture} />
+          <Picture
+            key={`${picture.packet_id}/${picture.artifact_id}`}
+            runID={runID}
+            picture={picture}
+            name={`${choice.letter}, ${choice.label}, ${sizeLabel[viewport]}, picture ${at + 1} of ${pictures.length}`}
+          />
         ) : (
-          <p className="grid size-full place-items-center p-4 text-center text-ui-sm text-muted">{viewport === 'desktop' ? 'No desktop picture.' : 'No phone picture.'}</p>
+          <p className="grid size-full place-items-center p-4 text-center text-ui-sm text-muted">
+            {choice.pictures.desktop.length + choice.pictures.phone.length === 0 ? 'No picture for this option.' : viewport === 'desktop' ? 'No desktop picture.' : 'No phone picture.'}
+          </p>
         )}
       </div>
       {pictures.length > 1 && (
         <div className="flex flex-wrap items-center gap-2 text-ui-sm text-muted">
           <Button size="sm" variant="secondary" className={tall} disabled={at === 0} onClick={() => setIndex(at - 1)}>Previous picture</Button>
-          <span aria-live="polite">{`${at + 1} of ${pictures.length}`}</span>
+          <span>{`${at + 1} of ${pictures.length}`}</span>
           <Button size="sm" variant="secondary" className={tall} disabled={at === pictures.length - 1} onClick={() => setIndex(at + 1)}>Next picture</Button>
         </div>
       )}
+      {picture && <p className="sr-only" aria-live="polite">{`Showing ${sizeLabel[viewport]}, picture ${at + 1} of ${pictures.length}.`}</p>}
       {picture && (
         <p className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-ui-sm">
           <span>{!label && <span className="text-text">{choice.letter} · {choice.label} </span>}<span className="text-muted">{picture.caption}</span></span>
@@ -159,7 +177,7 @@ function Words({ question: q, title, busy, followUp, onSend, onCancel }: {
         value={draft}
         onChange={(event) => {
           setEmpty(false)
-          setDraft(q.id, { text: event.target.value, version: q.version ?? 1 })
+          setDraft(q.id, { text: event.target.value, version: q.version ?? 1, pictures: picturesOf(q) })
         }}
         onKeyDown={(event) => {
           if (!event.nativeEvent.isComposing && (event.metaKey || event.ctrlKey) && event.key === 'Enter') {
@@ -185,7 +203,7 @@ function Words({ question: q, title, busy, followUp, onSend, onCancel }: {
  * an option or a size sends nothing; Confirm sends the option with the version on screen, under one key per answer.
  * A session that ended with nothing to read the answer gets a follow-up session instead, as on its plain card.
  */
-export function Decision({ item, position, total, blockers, onBack, onReview, onSent, onClosed }: {
+export function Decision({ item, position, total, blockers, onBack, onReview, onSent, onClosed, onHistory }: {
   item: AttentionItem
   position: number
   total: number
@@ -195,27 +213,34 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
   onReview: (questionID: string) => void
   onSent: (sent: Sent) => void
   onClosed: () => void
+  /** Past questions, where an answer given elsewhere shows. */
+  onHistory: () => void
 }) {
   const q = item.question!
   const version = q.version ?? 1
   const all = choices(q)
   const [selected, setSelected] = useState<string | undefined>(q.pick)
-  const shown = useRef(version)
-  const [replaced, setReplaced] = useState(() => {
+  const pictures = picturesOf(q)
+  const shown = useRef({ version, pictures })
+  // What changed since the person last saw it: its pictures, or only its text or options.
+  const [replaced, setReplaced] = useState<'pictures' | 'changed' | undefined>(() => {
     const draft = useWordDrafts.getState()[q.id]
-    return draft !== undefined && draft.version !== version
+    if (draft === undefined || draft.version === version) return undefined
+    return pictures && draft.pictures !== pictures ? 'pictures' : 'changed'
   })
-  if (shown.current !== version) {
-    shown.current = version
+  if (shown.current.version !== version) {
+    const before = shown.current.pictures
+    shown.current = { version, pictures }
     setSelected(undefined)
-    setReplaced(true)
+    setReplaced(pictures && before !== pictures ? 'pictures' : 'changed')
   }
   useEffect(() => {
     const draft = useWordDrafts.getState()[q.id]
-    if (replaced && draft && draft.version !== version) setDraft(q.id, { ...draft, version })
-  }, [replaced, q.id, version])
+    if (replaced && draft && draft.version !== version) setDraft(q.id, { ...draft, version, pictures })
+  }, [replaced, q.id, version, pictures])
   const choice = choiceOf(q, selected)
-  const [size, setSize] = useState<Size>(() => (all.some((c) => c.pictures.desktop.length > 0) || !all.some((c) => c.pictures.phone.length > 0) ? 'desktop' : 'phone'))
+  // Unset until the person picks a size; until then each option shows a size it has.
+  const [size, setSize] = useState<Size>()
   const [writing, setWriting] = useState(false)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<'changed' | 'answered'>()
@@ -229,11 +254,13 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
   const fallback = choiceOf(q, q.default)
   const hasPictures = all.some((c) => c.pictures.desktop.length + c.pictures.phone.length > 0)
   const canCompare = choice !== undefined && choice.pictures.desktop.length > 0 && choice.pictures.phone.length > 0
-  const view: Size = size !== 'compare' || canCompare ? size : choice?.pictures.desktop.length || !choice?.pictures.phone.length ? 'desktop' : 'phone'
+  const fits: Viewport = choice?.pictures.desktop.length || !choice?.pictures.phone.length ? 'desktop' : 'phone'
+  const view: Size = size === undefined || (size === 'compare' && !canCompare) ? fits : size
   const defaulted = q.state === 'defaulted'
   const followUp = q.ended === true && !q.to_parent && !defaulted
   const answers = !holder && problem !== 'answered' && (!defaulted || q.answers === true)
 
+  const last = useRef<{ answer: { option_id: string } | { text: string }; sent: Sent }>(undefined)
   const send = async (answer: { option_id: string } | { text: string }, sent: Sent) => {
     if (busy) return
     if (followUp) {
@@ -243,9 +270,10 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
     const attempt = `${q.id}:${version}:${'option_id' in answer ? `option:${answer.option_id}` : `text:${answer.text}`}`
     const key = attempts.get(attempt) ?? randomID('answer')
     attempts.set(attempt, key)
+    last.current = { answer, sent }
     setBusy(true)
     setProblem(undefined)
-    setReplaced(false)
+    setReplaced(undefined)
     refused(q.id)
     const same = sameIdentity()
     try {
@@ -297,13 +325,13 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
   return (
     <section aria-label={`Review ${q.text}`} className="@container flex flex-col gap-3">
       <div className="flex items-center gap-2">
-        <Button variant="ghost" onClick={onBack} aria-label={`Back to decisions for ${item.title}`} className={cn('-ml-2 min-w-0', tall)}>
+        <Button variant="ghost" onClick={onBack} className={cn('-ml-2 min-w-0', tall)}>
           <ArrowLeft aria-hidden className="size-4" />
-          <span className="truncate">{item.title}</span>
+          <span className="truncate">{`Back to ${item.title}`}</span>
         </Button>
         <span className="ml-auto shrink-0 text-ui-sm text-muted tabular-nums">{`${position} of ${total}`}</span>
         {blockers.length > 0 && (
-          <Button variant="secondary" onClick={() => onReview(blockers[0].question!.id)} className={cn('shrink-0 text-state-needs-you', tall)} aria-label="Review blocker">
+          <Button variant="secondary" onClick={() => onReview(blockers[0].question!.id)} className={cn('shrink-0 text-state-needs-you', tall)}>
             <CircleAlert aria-hidden className="size-4" />
             {`${blockers.length} blocking`}
           </Button>
@@ -327,7 +355,8 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
               : 'The session ended: nothing reads an answer now. Launch a follow-up session with your answer, or dismiss the question.'}
         </p>
       )}
-      {replaced && <Callout tone="needs-you" role="status">New pictures are ready. Review them before confirming.</Callout>}
+      {replaced === 'pictures' && <Callout tone="needs-you" role="status">New pictures are ready. Review them before confirming.</Callout>}
+      {replaced === 'changed' && problem !== 'changed' && <Callout tone="needs-you" role="status">This decision changed. Review it again.</Callout>}
       {problem === 'changed' && (
         <Callout ref={focusOnShow} tabIndex={-1} tone="needs-you" role="alert" title="This decision changed. Review it again." className="outline-none">
           {refusal}
@@ -346,6 +375,10 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
           })}
         </RadioPills>
       )}
+      {choice && !canCompare && choice.pictures.desktop.length + choice.pictures.phone.length > 0 && (
+        <p className="text-ui-sm text-muted">Compare needs both a desktop and a phone picture.</p>
+      )}
+      <p className="sr-only" aria-live="polite">{choice ? `Selected ${choice.letter}, ${choice.label}.` : ''}</p>
       <div className="flex flex-col gap-3 @3xl:grid @3xl:grid-cols-[16rem_minmax(0,1fr)] @3xl:items-start">
         <RadioGroup
           aria-label={`Options for ${q.text}`}
@@ -375,12 +408,20 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
         {defaultLine && !writing && <p className="hidden items-center gap-1.5 text-ui-sm text-muted @3xl:flex">{defaultLine}</p>}
         {holder && <p className="text-ui-sm text-muted">{`${holderName} controls this session, so the question is theirs to answer.`}</p>}
         {problem === 'answered' && (
-          <p ref={focusOnShow} tabIndex={-1} role="alert" className="text-ui-sm text-text outline-none">This decision was answered elsewhere.</p>
+          <div className="flex flex-wrap items-center gap-3">
+            <p ref={focusOnShow} tabIndex={-1} role="alert" className="text-ui-sm text-text outline-none">This decision was answered elsewhere.</p>
+            <Button variant="secondary" className={tall} onClick={onHistory}>View answer</Button>
+          </div>
         )}
         {refusal && !problem && (
-          <div ref={focusOnShow} tabIndex={-1} role="alert" className="text-ui-sm outline-none">
-            <p className="text-state-failed">Could not send your answer</p>
-            <p className="break-words text-muted">{refusal}</p>
+          <div className="flex flex-wrap items-center gap-3">
+            <div ref={focusOnShow} tabIndex={-1} role="alert" className="min-w-0 flex-1 text-ui-sm outline-none">
+              <p className="text-state-failed">Could not send your answer</p>
+              <p className="break-words text-muted">{refusal}</p>
+            </div>
+            {last.current && answers && (
+              <Button variant="secondary" className={tall} aria-disabled={busy || undefined} onClick={() => last.current && void send(last.current.answer, last.current.sent)}>Retry</Button>
+            )}
           </div>
         )}
         {answers && (writing ? (
