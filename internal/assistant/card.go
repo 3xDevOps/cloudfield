@@ -636,16 +636,37 @@ func (s *Service) runParked(m *member, id string, ready <-chan struct{}) {
 }
 
 // unchanged refuses the call of approved card c when the card would read
-// differently now.
+// differently now. A pause or resume card may differ in the session's title
+// alone, which its agent rewrites while it works.
 func unchanged(ctx context.Context, srv *tools.Server, c protocol.AssistantConfirmation) *protocol.Error {
 	fresh := protocol.AssistantConfirmation{Method: c.Method, Params: c.Params, Defaults: c.Defaults, Reason: c.Reason}
 	if rpcErr := srv.Resummarize(ctx, &fresh); rpcErr != nil {
 		return rpcErr
 	}
-	if fresh.Summary != c.Summary {
+	same := fresh.Summary == c.Summary
+	if !same && (c.Method == protocol.MethodRunPause || c.Method == protocol.MethodRunResume) {
+		p, _ := protocol.DecodeParams[protocol.RunIDParams](c.Params)
+		same = untitled(fresh.Summary, p.RunID) == untitled(c.Summary, p.RunID)
+	}
+	if !same {
 		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("The card changed after you approved it, so nothing was run.\nYou approved: %s\nIt now reads: %s", c.Summary, fresh.Summary)}
 	}
 	return nil
+}
+
+// untitled is card summary with the quoted title of session id taken out.
+func untitled(summary, id string) string {
+	at := "session " + id + " ("
+	i := strings.Index(summary, at)
+	if i < 0 {
+		return summary
+	}
+	i += len(at)
+	title, err := strconv.QuotedPrefix(summary[i:])
+	if err != nil {
+		return summary
+	}
+	return summary[:i] + summary[i+len(title):]
 }
 
 // Resume picks the members' queues and cards up after a restart: a turn or
