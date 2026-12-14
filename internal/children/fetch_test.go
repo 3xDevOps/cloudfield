@@ -33,9 +33,9 @@ func TestFetchReleasedSubsession(t *testing.T) {
 		t.Helper()
 		cmd := exec.CommandContext(t.Context(), "git", append([]string{"-c", "user.name=Alice", "-c", "user.email=alice@example.org"}, args...)...)
 		cmd.Dir = dir
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %v: %s", args, err, out)
+		out, gitErr := cmd.CombinedOutput()
+		if gitErr != nil {
+			t.Fatalf("git %v: %v: %s", args, gitErr, out)
 		}
 		return strings.TrimSpace(string(out))
 	}
@@ -49,7 +49,7 @@ func TestFetchReleasedSubsession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := h.db.SetRunCheckout(h.ctx, id, src, branch); err != nil {
+	if err = h.db.SetRunCheckout(h.ctx, id, src, branch); err != nil {
 		t.Fatal(err)
 	}
 	git(src, "commit", "--allow-empty", "-m", "result")
@@ -57,10 +57,10 @@ func TestFetchReleasedSubsession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := engine.RemoveRunCheckout(h.ctx, id); err != nil {
+	if err = engine.RemoveRunCheckout(h.ctx, id); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.db.SetRunSandboxReleased(h.ctx, id, h.now); err != nil {
+	if err = h.db.SetRunSandboxReleased(h.ctx, id, h.now); err != nil {
 		t.Fatal(err)
 	}
 	result, err := h.svc.HandleAgent(h.ctx, parent.ID, protocol.MethodChildFetch, json.RawMessage(`{"run_id":"`+child.RunID+`"}`))
