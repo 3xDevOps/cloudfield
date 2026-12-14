@@ -284,6 +284,18 @@ if [ -n "$matches" ]; then
 	failed=1
 fi
 
+# The product embeds every top-level Markdown file in docs/.
+unlisted=$(find docs -name '*.md' ! -path docs/README.md | while IFS= read -r page; do
+	name=${page#docs/}
+	if ! grep -Fq -e "]($name)" -e "]($name#" -e "](./$name)" -e "](./$name#" docs/README.md; then
+		printf '%s\n' "$page"
+	fi
+done)
+if [ -n "$unlisted" ]; then
+	printf 'Link these guides from docs/README.md or move contributor notes to engineering/.\n%s\n' "$unlisted"
+	failed=1
+fi
+
 if [ "$failed" -ne 0 ]; then
 	echo 'public audit: FAIL' >&2
 	exit 1

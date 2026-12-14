@@ -13,8 +13,8 @@ Link each new guide from the reader task it supports in `docs/README.md`.
 
 Put new engineering notes, design records and contributor guides in
 [engineering/](engineering/README.md). Never put working notes in `docs/`.
-For an existing reference, follow the engineering index and edit the file
-it links to, even if that file still lives under `docs/`. Keep one copy.
+Edit shared guides at the path in the engineering index. Keep one copy.
+Run `make public-audit` to catch guides missing from the reader index.
 Keep temporary scratch work out of git. Both directories are public.
 The repository does not contain private planning, tracker, or deployment data.
 
@@ -101,9 +101,9 @@ bun run test
 - Comment only when the code cannot say it: a constraint, an invariant, or an
   external quirk that is not obvious from the diff, and keep it concise. Never
   restate what the code does, narrate a change, add section banners or leave
-  commented-out code. Most files need no comments at all. How something works,
-  why it is designed that way, and how to operate it belong in `docs/` and the
-  commit message, not in comments.
+  commented-out code. Most files need no comments at all. Explain
+  operation in `docs/` and design decisions in `engineering/` or the commit
+  message.
 - Keep Go files below 1000 lines where practical.
 - Return errors with context; do not log and swallow them.
 - Avoid speculative configuration, abstractions, and compatibility paths.
