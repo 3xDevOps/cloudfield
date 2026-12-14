@@ -10477,12 +10477,20 @@ Categories:
   rule (the store's `ruleSaves`) or another member signs in. **Change in Settings** in the assistant panel opens
   `{section: "auto-approve"}`; the Syncing badge opens `mirror` and the
   Insights quota link opens `usage`.
-- **Agents**, where the server offers `agent.list`: each agent's install and
-  login state (`useAgentList`, read again each time the section opens,
-  rendered by the Agents page's `AgentList` without its actions) and **Open
-  Agents**, which leads to the Agents page; that page still owns install,
-  sign-in, update and removal. Search finds it by "sign in", "login", "Claude",
-  "install" or "agents".
+- **Agents** appears when the gateway offers `agent.list`. Search for
+  "set up", "sign in" or an agent such as "Codex". **Set up** opens
+  `AgentSetup` for a missing agent. A missing default login gets **Sign in**
+  and a `login_problem` gets **Sign in again**. Both open the default
+  sign-in dialog. Terminal sign-in needs a terminal socket and
+  `login_command`. Codex can also accept a key without a terminal when
+  the agent offers `api_key_login` and the gateway serves `agent.login.api_key`.
+  Where an action is unavailable, the row shows CLI instructions or
+  **Sign-in options** for the instructions in setup. Above the mode previews,
+  **Go to installation** or **Go to sign-in** moves focus to the next step.
+  Installing still requires choosing **Install** or running the command.
+  Returning from setup or sign-in refreshes `agent.list` and focuses the
+  row's action, or the row itself when the action is gone. **Open Agents**
+  leads to the full list to manage logins, change modes or remove an agent.
 - **Launch**, where the server offers `launch.defaults.get`: **Saved
   defaults** says who saved them (you or the assistant) and when, or
   "Nothing saved yet". It lists each agent's saved mode and model with
