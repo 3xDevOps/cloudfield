@@ -75,7 +75,7 @@ func TestReplacedQuestionAnswerNamesVersionAndPictures(t *testing.T) {
 		t.Fatalf("answer to version 2 = %+v, %v", q, err)
 	}
 	want := asked.QuestionID + ` ("Merge #12 before its review finishes?"), version 2, was answered: Ada chose option merge: "Merge now"` +
-		"\nOption merge picture 1: phone, packet pk1, artifact ar9, digest sha256:ar9, revision c1."
+		"\nOption merge picture 1: phone, packet pk1, artifact ar9, digest sha256:ar9."
 	if bodies := inboxBodies(t, h, run); len(bodies) != 1 || !strings.HasSuffix(bodies[0], want) {
 		t.Fatalf("mail = %q, want it to end %q", bodies, want)
 	}
@@ -185,7 +185,7 @@ func TestDefaultRecordsNoPerson(t *testing.T) {
 		t.Fatalf("defaulted question = %+v", q)
 	}
 	want := `version 1, by its deadline, so your default stands: Wait for the review (wait).` +
-		"\nOption wait picture 1: desktop, packet pk1, artifact ar1, digest sha256:ar1, revision c1."
+		"\nOption wait picture 1: desktop, packet pk1, artifact ar1, digest sha256:ar1."
 	if bodies := inboxBodies(t, h, run); len(bodies) != 1 || !strings.HasSuffix(bodies[0], want) {
 		t.Fatalf("mail = %q, want it to end %q", bodies, want)
 	}

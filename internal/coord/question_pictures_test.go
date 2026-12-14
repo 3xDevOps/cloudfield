@@ -22,6 +22,14 @@ func (b packetBook) GetEvidencePacket(_ context.Context, id string) (*store.Evid
 	return &c, nil
 }
 
+func (b packetBook) GetRunEvidencePacket(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, id string) (*store.EvidencePacket, error) {
+	p, err := b.GetEvidencePacket(ctx, id)
+	if err == nil && (p.WorkspaceID != workspace || p.RunID != run) {
+		return nil, store.ErrNotFound
+	}
+	return p, err
+}
+
 func withPackets(c *Config) { c.EvidencePackets = packetBook{} }
 
 // retain records packet id as run's, in its workspace, holding a clean
@@ -91,12 +99,12 @@ func TestAskPicturesAreTheSessionsOwnRetainedCaptures(t *testing.T) {
 		t.Fatal(perr)
 	}
 	want := protocol.QuestionPicture{PacketID: "pk1", ArtifactID: "ar2", Viewport: protocol.PictureViewportPhone, Caption: "Merged",
-		Alt: "The pull request merged", Digest: "sha256:ar2", Revision: "c1", Width: 1280, Height: 800}
+		Alt: "The pull request merged", Digest: "sha256:ar2", Width: 1280, Height: 800}
 	if got := record.Options[1].Pictures; len(got) != 1 || got[0] != want {
 		t.Fatalf("stored picture = %+v, want %+v: from the dirty record, not the asker", got, want)
 	}
-	if got := record.Options[0].Pictures[0]; !got.Verified || got.Revision != "c1" {
-		t.Fatalf("clean capture's picture = %+v, want verified at c1", got)
+	if got := record.Options[0].Pictures[0]; got.Verified || got.Revision != "" {
+		t.Fatalf("clean capture's picture = %+v, want unverified with no revision", got)
 	}
 	h.svc.cfg.EvidencePackets.(packetBook)["pk1"].ExpiresAt = &past
 	if record, perr = h.svc.QuestionRecord(ctx, run, protocol.CoordQuestionParams{QuestionID: asked.QuestionID, Version: 2}); perr != nil ||

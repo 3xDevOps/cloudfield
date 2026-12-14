@@ -122,7 +122,7 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 	var answered *store.Question
 	var outOfDate *protocol.Error
 	act := func() error {
-		if outOfDate = s.picturesOutOfDate(ctx, q, answer); outOfDate != nil {
+		if outOfDate = s.picturesOutOfDate(ctx, svc, answer); outOfDate != nil {
 			return outOfDate
 		}
 		answered, err = svc.AnswerQuestion(ctx, answer)

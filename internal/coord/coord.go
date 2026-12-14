@@ -77,6 +77,7 @@ type EvidenceCapture interface {
 // recapturing or mutating the report.
 type EvidencePacketLookup interface {
 	GetEvidencePacket(context.Context, string) (*store.EvidencePacket, error)
+	GetRunEvidencePacket(context.Context, domain.WorkspaceID, domain.RunID, string) (*store.EvidencePacket, error)
 }
 
 // Runs resolves the runs and members a message is attributed to;

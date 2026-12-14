@@ -385,6 +385,7 @@ type OpenRoomRequestStore interface {
 type EvidencePacketStore interface {
 	CreateEvidencePacket(context.Context, *EvidencePacket) error
 	GetEvidencePacket(context.Context, string) (*EvidencePacket, error)
+	GetRunEvidencePacket(context.Context, domain.WorkspaceID, domain.RunID, string) (*EvidencePacket, error)
 	ListEvidencePackets(context.Context, domain.WorkspaceID, domain.RunID, string, int) (*EvidencePacketPage, error)
 	ListExpiredEvidencePackets(context.Context, time.Time, int) ([]*EvidencePacket, error)
 	DeleteEvidencePacket(context.Context, string) error

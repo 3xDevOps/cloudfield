@@ -8,38 +8,25 @@ import (
 	"slices"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-type checkoutReader interface {
-	CheckoutState(run domain.RunID) (gitengine.CheckoutState, bool)
-}
-
-// currentRevision is run's checkout HEAD now; known is false when its diff
-// watch does not know it, and head is empty when the checkout is not
-// HEAD's tree or changed since the watch's last snapshot.
-func (s *Server) currentRevision(run domain.RunID) (head string, known bool) {
-	git, ok := s.cfg.Git.(checkoutReader)
-	if !ok {
-		return "", false
+// picturesOutOfDate refuses an answer that picks an option whose
+// pictures' packet has expired. It reads the question again and judges
+// only an answer the question would take: an option of the version it is
+// at, named explicitly, that is not a replay, to a question open, or
+// defaulted while its session is live. Every other answer is left to
+// question.answer's own refusals.
+func (s *Server) picturesOutOfDate(ctx context.Context, svc QuestionService, a store.QuestionAnswer) *protocol.Error {
+	if a.OptionID == "" || a.Version == 0 {
+		return nil
 	}
-	state, known := git.CheckoutState(run)
-	if !known || !state.Clean || state.Changed.After(state.At) {
-		return "", known
+	q, err := svc.Question(ctx, a.ID)
+	if err != nil {
+		return rpcError(err)
 	}
-	return state.Head, true
-}
-
-// picturesOutOfDate refuses an answer that picks an option whose pictures
-// can no longer back it: a packet expired, or a picture verified at a
-// revision that is not the asking session's clean checkout now, when that
-// is known. Words, a replay and an answer to another version pass, the
-// last to be refused as version_changed.
-func (s *Server) picturesOutOfDate(ctx context.Context, q *store.Question, a store.QuestionAnswer) *protocol.Error {
-	if a.OptionID == "" || (a.Version != 0 && a.Version != q.Version) || (a.Key != "" && a.Key == q.AnswerKey) {
+	if a.Version != q.Version || (a.Key != "" && a.Key == q.AnswerKey) || !s.takesAnswer(ctx, q) {
 		return nil
 	}
 	i := slices.IndexFunc(q.Options, func(o store.QuestionOption) bool { return o.ID == a.OptionID })
@@ -48,26 +35,30 @@ func (s *Server) picturesOutOfDate(ctx context.Context, q *store.Question, a sto
 	}
 	option := slices.Clone(q.Options[i : i+1])
 	option[0].Pictures = slices.Clone(option[0].Pictures)
-	if err := s.markExpiredPictures(ctx, option, map[string]bool{}); err != nil {
+	if err = s.markExpiredPictures(ctx, option, map[string]bool{}); err != nil {
 		return rpcError(err)
 	}
-	head, known := s.currentRevision(q.RunID)
 	for j, p := range option[0].Pictures {
-		why := ""
-		switch {
-		case p.Expired:
-			why = fmt.Sprintf("picture %d's packet %s has expired", j+1, p.PacketID)
-		case p.Verified && known && head != p.Revision:
-			why = fmt.Sprintf("picture %d was taken at %s and the session's checkout has changed since", j+1, p.Revision)
-		default:
+		if !p.Expired {
 			continue
 		}
 		data, _ := json.Marshal(protocol.QuestionRefusal{Reason: protocol.ErrorReasonPicturesOutOfDate, Version: q.Version, State: q.State})
 		return &protocol.Error{Code: protocol.CodeConflict, Data: data, Message: fmt.Sprintf(
-			"%s: option %s shows pictures that are out of date (%s); ask the session for new pictures, or answer in words",
-			protocol.MethodQuestionAnswer, a.OptionID, why)}
+			"%s: option %s shows pictures that are out of date (picture %d's packet %s has expired); ask the session for new pictures, or answer in words",
+			protocol.MethodQuestionAnswer, a.OptionID, j+1, p.PacketID)}
 	}
 	return nil
+}
+
+func (s *Server) takesAnswer(ctx context.Context, q *store.Question) bool {
+	switch q.State {
+	case protocol.QuestionOpen:
+		return true
+	case protocol.QuestionDefaulted:
+		run, err := s.cfg.Store.GetRun(ctx, q.RunID)
+		return err == nil && !run.Status.Terminal()
+	}
+	return false
 }
 
 // markExpiredPictures marks each picture of options whose packet is gone

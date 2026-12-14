@@ -346,6 +346,9 @@ func (s *Service) OpenArtifact(ctx context.Context, workspace domain.WorkspaceID
 			return empty, nil, err
 		}
 		if !info.Mode().IsRegular() || info.Size() != artifact.Bytes {
+			if artifact.Digest != "" && info.Mode().IsRegular() {
+				return empty, nil, ErrCaptureChanged
+			}
 			return empty, nil, errors.New("evidence: retained capture missing or changed")
 		}
 		reader, err := s.fs.Open(path)

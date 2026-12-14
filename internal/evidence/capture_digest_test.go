@@ -52,13 +52,15 @@ func TestRetainedCaptureServesOnlyBytesMatchingItsDigest(t *testing.T) {
 	if err = os.Chmod(path, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(path, changed, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, reader, err = s.OpenArtifact(t.Context(), f.run.WorkspaceID, packet.ID, artifact.ID); !errors.Is(err, ErrCaptureChanged) {
-		if reader != nil {
-			_ = reader.Close()
+	for name, content := range map[string][]byte{"same length": changed, "longer": append(changed, 0)} {
+		if err = os.WriteFile(path, content, 0o600); err != nil {
+			t.Fatal(err)
 		}
-		t.Fatalf("bytes that differ from the digest were served: %v", err)
+		if _, reader, err = s.OpenArtifact(t.Context(), f.run.WorkspaceID, packet.ID, artifact.ID); !errors.Is(err, ErrCaptureChanged) {
+			if reader != nil {
+				_ = reader.Close()
+			}
+			t.Fatalf("%s bytes that differ from the digest were served: %v", name, err)
+		}
 	}
 }

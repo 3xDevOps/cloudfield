@@ -781,3 +781,25 @@ func TestRoomMessageSurvivesActorRemovalWithDisplaySnapshot(t *testing.T) {
 		t.Fatalf("listed room history = %+v, want immutable actor attribution", page.Items)
 	}
 }
+
+func TestRunEvidencePacketIsOnlyThatRunsInItsWorkspace(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	workspace, other := mustCreateWorkspace(t, db), mustCreateWorkspace(t, db)
+	member := mustCreateMember(t, db)
+	run := mustCreateRun(t, db, workspace.ID, member.ID, domain.RunCompleted)
+	peer := mustCreateRun(t, db, workspace.ID, member.ID, domain.RunCompleted)
+	packet := &EvidencePacket{WorkspaceID: workspace.ID, RunID: run.ID, CreatorID: member.ID, Trigger: EvidenceReport,
+		Objective: "pictures", IdempotencyKey: "scoped-evidence"}
+	if err := db.CreateEvidencePacket(ctx, packet); err != nil {
+		t.Fatalf("CreateEvidencePacket: %v", err)
+	}
+	if got, err := db.GetRunEvidencePacket(ctx, workspace.ID, run.ID, packet.ID); err != nil || got.ID != packet.ID {
+		t.Fatalf("own packet = %+v, %v", got, err)
+	}
+	for name, scope := range map[string][2]string{"another run": {string(workspace.ID), string(peer.ID)}, "another workspace": {string(other.ID), string(run.ID)}} {
+		if got, err := db.GetRunEvidencePacket(ctx, domain.WorkspaceID(scope[0]), domain.RunID(scope[1]), packet.ID); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("%s: packet = %+v, %v; want ErrNotFound", name, got, err)
+		}
+	}
+}
