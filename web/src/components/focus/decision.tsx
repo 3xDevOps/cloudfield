@@ -14,8 +14,9 @@ import { clockTime, message } from '@/lib/format'
 import { memberName } from '@/lib/member-name'
 import type { AttentionItem, AttentionQuestion, QuestionPicture } from '@/lib/types'
 import { cn, focusRingInset, randomID } from '@/lib/utils'
+import { deliveryLabel } from '@/components/palette/inject-dialog'
 import { answeredHere, followUpTask, refused, useAnswerRefusals } from '@/routes/needs-you/ask-card'
-import { refreshAttention } from '@/routes/needs-you/attention'
+import { refreshAttention, useAttention } from '@/routes/needs-you/attention'
 import { sameIdentity, useStore } from '@/store'
 import { usePastDeadline } from '@/store/optimistic'
 
@@ -72,36 +73,49 @@ const pendingOf = (question: string, version: number, op: Operation) => `${quest
 const definite = (err: unknown) => err instanceof ApiError && err.code !== undefined
 
 /** Each request for new pictures, by question and version, kept while the person looks elsewhere. */
-export const useAsks = create<Record<string, { state: 'asking' | 'requested' | 'failed'; error?: string }>>(() => ({}))
+export const useAsks = create<Record<string, { state: 'asking' | 'requested' | 'failed'; error?: string; refusals: number }>>(() => ({}))
 const askOf = (q: AttentionQuestion) => `${q.id}\n${q.version ?? 1}`
 
 /**
  * Asks the session for new pictures of a question as the person's own message, once per question version: the key is
- * the question and version, so a retry after an unknown fate cannot ask twice. It never answers the question.
+ * the question and version, so a repeat or a retry after an unknown fate cannot ask twice. A refusal the server gave
+ * sent nothing and is replayed under its key, so the next try takes the next key. It never answers the question.
  */
 async function requestPictures(runID: string, q: AttentionQuestion) {
   const ask = askOf(q)
   const was = useAsks.getState()[ask]
   if (was?.state === 'asking' || was?.state === 'requested') return
-  useAsks.setState({ [ask]: { state: 'asking' } })
+  const refusals = was?.refusals ?? 0
+  useAsks.setState({ [ask]: { state: 'asking', refusals } })
   const same = sameIdentity()
+  const settle = (state: 'requested' | 'failed', error?: string, refused = false) => {
+    if (same()) useAsks.setState({ [ask]: { state, error, refusals: refused ? refusals + 1 : refusals } })
+  }
   try {
-    await api.runInject(
+    const result = await api.runInject(
       runID,
       `Your owner asks for new pictures for your question ${q.id}. Take them again and replace that question's pictures; the question stays open.`,
-      `pictures-${q.id}-${q.version ?? 1}`,
+      `pictures-${q.id}-${q.version ?? 1}${refusals ? `-${refusals}` : ''}`,
     )
-    if (same()) useAsks.setState({ [ask]: { state: 'requested' } })
+    const reason = result.message.failure?.message ?? deliveryLabel(result)
+    if (result.receipt === 'uncertain' || result.message.state === 'uncertain') settle('failed', reason)
+    else if (result.receipt === 'not_sent' || result.message.state === 'not_sent' || result.message.state === 'denied') settle('failed', reason, true)
+    else settle('requested')
   } catch (err) {
-    if (same()) useAsks.setState({ [ask]: { state: 'failed', error: message(err) } })
+    settle('failed', message(err), definite(err))
   }
 }
+
+/** Options the server refused for out-of-date pictures, with its words, by question, version and option: a new version leaves them behind. */
+export const useOutdated = create<Record<string, string>>(() => ({}))
+const markOf = (question: string, version: number, option: string) => `${question}\n${version}\n${option}`
 
 useStore.subscribe((state, previous) => {
   if (state.identityKey === previous.identityKey) return
   useWordDrafts.setState({}, true)
   useAttempts.setState({}, true)
   useAsks.setState({}, true)
+  useOutdated.setState({}, true)
   pending.clear()
 })
 
@@ -387,13 +401,12 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
   const stored = useAnswerRefusals((s) => s[q.id])
   const refusal = stored?.text
   const problem = stored?.kind
-  const proof = proofOf(q)
-  const outdated = proof?.kind === 'outdated' || (problem === 'outdated' && stored?.version === version)
-  const expired = proof?.kind === 'expired'
-  // An option is confirmed only on pictures that still show the session's code, and a late answer never repeats the
-  // default the session already went ahead with; words stay possible in every case.
+  const marks = useOutdated()
+  const proofFor = (option: string) => proofOf(q, option) ?? (markOf(q.id, version, option) in marks ? { kind: 'outdated' as const, words: marks[markOf(q.id, version, option)] } : undefined)
+  // An option is confirmed only on its own pictures while they still show the session's code, and a late answer never
+  // repeats the default the session already went ahead with; words stay possible in every case.
   const wentAhead = (option: string) => defaulted && option === q.default
-  const allowed = (op: Operation) => op.kind !== 'option' || !(outdated || expired || wentAhead(op.option))
+  const allowed = (op: Operation) => op.kind !== 'option' || !(proofFor(op.option) || wentAhead(op.option))
   const [selected, setSelected] = useState<string | undefined>(q.pick !== undefined && !wentAhead(q.pick) ? q.pick : undefined)
   const pictures = picturesOf(q)
   const shown = useRef({ version, pictures })
@@ -410,6 +423,9 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
     setReplaced(pictures && before !== pictures ? 'pictures' : 'changed')
   }
   const choice = choiceOf(q, selected)
+  const proof = choice && proofFor(choice.id)
+  const outdated = proof?.kind === 'outdated'
+  const expired = proof?.kind === 'expired'
   // Unset until the person picks a size; until then each option shows a size it has.
   const [size, setSize] = useState<Size>()
   const [writing, setWriting] = useState(false)
@@ -470,7 +486,8 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
       const kind = refusalOf(err)
       setAttempt(q.id, definite(err) ? undefined : { version, op, key, seq, uncertain: true })
       if (kind === 'changed') setSelected(undefined)
-      refused(q.id, { title: item.title, text: kind === 'answered' ? 'This decision was answered elsewhere.' : message(err), kind: kind === 'failed' ? undefined : kind, version })
+      if (kind === 'outdated' && op.kind === 'option') useOutdated.setState({ [markOf(q.id, version, op.option)]: message(err) })
+      refused(q.id, { title: item.title, text: kind === 'answered' ? 'This decision was answered elsewhere.' : message(err), kind: kind === 'failed' ? undefined : kind })
     } finally {
       if (same()) setBusy(false)
       void refreshAttention()
@@ -489,8 +506,11 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
   }
 
   const ask = useAsks((s) => s[askOf(q)])
-  const askForPictures = () => void requestPictures(item.run_id, q)
+  // A message to a session that waits on its own needs-input question would answer that question instead.
+  const awaitsInput = useAttention((s) => (s.items ?? []).some((other) => other.run_id === item.run_id && other.question?.source === 'needs-input' && other.question.id !== q.id && !other.question.ended))
   const blocked = outdated || expired
+  const canAsk = blocked && !q.ended && answers && !awaitsInput
+  const askForPictures = () => canAsk && void requestPictures(item.run_id, q)
   const confirmable = choice !== undefined && allowed({ kind: 'option', option: choice.id })
   const confirm = () => {
     if (confirmable) void submit({ kind: 'option', option: choice.id })
@@ -542,7 +562,7 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
       )}
       {outdated && (
         <Callout ref={problem === 'outdated' ? focusOnShow : undefined} tabIndex={-1} tone="needs-you" role={problem === 'outdated' ? 'alert' : 'status'} title={<span className="flex items-center gap-1.5"><CircleAlert aria-hidden className="size-4 shrink-0" />Pictures out of date</span>} className="outline-none">
-          {proof?.kind === 'outdated' ? `The code moved from ${proof.before} to ${proof.after}. Ask for new pictures before choosing.` : refusal}
+          {'before' in proof ? `The code moved from ${proof.before} to ${proof.after}. Ask for new pictures before choosing.` : proof.words}
         </Callout>
       )}
       {expired && <Callout tone="needs-you" role="status" title={<span className="flex items-center gap-1.5"><CircleAlert aria-hidden className="size-4 shrink-0" />Pictures expired</span>}>The session no longer has these pictures.</Callout>}
@@ -594,6 +614,7 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
       </div>
       <div className={cn('flex flex-col gap-3 border-t border-seam pt-3', !writing && '@3xl:flex-row @3xl:items-center')}>
         {defaultLine && !writing && <p className="hidden items-center gap-1.5 text-ui-sm text-muted @3xl:flex">{defaultLine}</p>}
+        {defaulted && !q.ended && !holder && q.answers !== true && <p className="text-ui-sm text-muted">You can no longer answer this decision.</p>}
         {holder && <p className="text-ui-sm text-muted">{`${holderName} controls this session, so the question is theirs to answer.`}</p>}
         {problem === 'answered' && (
           <div className="flex flex-wrap items-center gap-3">
@@ -602,13 +623,13 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
           </div>
         )}
         {blocked && q.ended && <p className="text-ui-sm text-muted">This session has ended. New pictures are unavailable.</p>}
-        {ask?.state === 'failed' && (
+        {blocked && ask?.state === 'failed' && (
           <div className="flex flex-wrap items-center gap-3">
             <div ref={focusOnShow} tabIndex={-1} role="alert" className="min-w-0 flex-1 text-ui-sm outline-none">
               <p className="text-state-failed">Could not ask for new pictures</p>
               <p className="break-words text-muted">{ask.error}</p>
             </div>
-            <Button variant="secondary" className={tall} onClick={askForPictures}>Retry</Button>
+            {canAsk && <Button variant="secondary" className={tall} onClick={askForPictures}>Retry</Button>}
           </div>
         )}
         {refusal && !problem && (
@@ -641,13 +662,13 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
                 New pictures requested. This decision is still open.
               </p>
             )}
-            {blocked ? !q.ended && ask?.state !== 'requested' && ask?.state !== 'failed' && (
-              <Button className={cn('flex-1', tall, focusRingInset)} aria-disabled={ask?.state === 'asking' || undefined} onClick={askForPictures}>
+            {blocked ? canAsk && ask?.state !== 'requested' && ask?.state !== 'failed' && (
+              <Button key="ask" className={cn('flex-1', tall, focusRingInset)} aria-disabled={ask?.state === 'asking' || undefined} onClick={askForPictures}>
                 <RefreshCw aria-hidden className="size-4" />
                 {ask?.state === 'asking' ? 'Asking for new pictures…' : 'Ask for new pictures'}
               </Button>
             ) : (
-              <Button className={cn('flex-1', tall, focusRingInset)} disabled={!confirmable} aria-disabled={busy || undefined} onClick={confirm}>
+              <Button key="confirm" className={cn('flex-1', tall, focusRingInset)} disabled={!confirmable} aria-disabled={busy || undefined} onClick={confirm}>
                 {busy ? (late ? 'Checking whether your answer was sent…' : 'Sending…') : confirmable ? (
                   <>
                     <Check aria-hidden className="size-4" />

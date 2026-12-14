@@ -20,8 +20,9 @@ export function Zoom({ runID, choice, start, open, onOpenChange, opener }: {
   opener: RefObject<HTMLButtonElement | null>
 }) {
   const [viewport, setViewport] = useState(start.viewport)
-  const picture = viewport === start.viewport ? start.picture : choice.pictures[viewport][0]
-  const { loaded } = usePicture(runID, picture)
+  const shown = (size: Viewport) => choice.pictures[size].filter((picture) => !picture.expired)
+  const picture = viewport === start.viewport ? start.picture : shown(viewport)[0]
+  const { loaded, retry } = usePicture(runID, open ? picture : undefined)
   const [scale, setScale] = useState<number | null>(1.5)
   const [natural, setNatural] = useState<{ width: number; height: number }>()
   const other: Viewport = viewport === 'desktop' ? 'phone' : 'desktop'
@@ -47,7 +48,7 @@ export function Zoom({ runID, choice, start, open, onOpenChange, opener }: {
         </div>
         <div
           tabIndex={0}
-          aria-label={`Zoom ${choice.label}`}
+          aria-label={`${choice.letter}, ${choice.label}, ${viewport === 'desktop' ? 'Desktop' : 'Phone'} picture, zoomed`}
           className="min-h-0 flex-1 overflow-auto bg-canvas outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset"
           onKeyDown={(event) => {
             const delta = { ArrowLeft: [-panBy, 0], ArrowRight: [panBy, 0], ArrowUp: [0, -panBy], ArrowDown: [0, panBy] }[event.key]
@@ -64,8 +65,14 @@ export function Zoom({ runID, choice, start, open, onOpenChange, opener }: {
               className={scale === null ? 'size-full object-contain' : 'max-w-none'}
               style={scale !== null && width ? { width: width * scale } : undefined}
             />
+          ) : loaded ? (
+            <div role="alert" className="flex size-full flex-col items-center justify-center gap-2 p-4 text-center text-ui-sm text-muted">
+              <p className="text-text">{loaded.denied ? 'You can’t view this picture.' : 'Could not load this picture'}</p>
+              <p className="break-words">{loaded.error}</p>
+              {!loaded.denied && <Button size="sm" variant="secondary" className="h-11 px-3" onClick={retry}>Retry</Button>}
+            </div>
           ) : (
-            <p role="status" className="grid size-full place-items-center text-ui-sm text-muted">{loaded ? 'Could not load this picture' : 'Loading picture…'}</p>
+            <p role="status" className="grid size-full place-items-center text-ui-sm text-muted">Loading picture…</p>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2 border-t border-seam px-4 py-2">
@@ -74,7 +81,7 @@ export function Zoom({ runID, choice, start, open, onOpenChange, opener }: {
           <span aria-live="polite" className="w-12 text-center text-ui-sm text-text tabular-nums">{scale === null ? 'Fit' : `${scale * 100}%`}</span>
           <Button variant="secondary" size="icon" label="Zoom in" className="size-11" disabled={at === steps.length - 1} onClick={() => setScale(at === -1 ? steps[0] : steps[at + 1])}><ZoomIn /></Button>
           <Button variant="secondary" className="h-11 px-3" onClick={() => setScale(null)}><Maximize2 aria-hidden className="size-4" />Fit</Button>
-          {choice.pictures[other].length > 0 && (
+          {shown(other).length > 0 && (
             <Button variant="secondary" className="ml-auto h-11 px-3" onClick={() => setViewport(other)}>
               <OtherIcon aria-hidden className="size-4" />
               {other === 'desktop' ? 'Desktop' : 'Phone'}

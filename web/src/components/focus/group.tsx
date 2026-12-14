@@ -13,7 +13,7 @@ import { clockTime } from '@/lib/format'
 import type { AttentionItem, QuestionPicture } from '@/lib/types'
 import { useStore } from '@/store'
 
-/** An answer sent from Focus, with the question as it was answered and the group's questions at the time. */
+/** An answer sent from Focus, with the question as it was answered and every question its batch of the group held. */
 interface Receipt {
   item: AttentionItem
   sent: Sent
@@ -59,7 +59,7 @@ function proofOf(sent: Sent): string | undefined {
   return [desktop.length > 0 && `Desktop · ${revision(desktop)}`, phone.length > 0 && `Phone · ${revision(phone)}`].filter(Boolean).join(', ') || undefined
 }
 
-function ReceiptRow({ receipt }: { receipt: Receipt }) {
+function ReceiptRow({ receipt, to }: { receipt: Receipt; to: boolean }) {
   const { item, sent } = receipt
   const thumb = sent.kind === 'option' ? sent.choice.pictures.desktop[0] ?? sent.choice.pictures.phone[0] : undefined
   const proof = proofOf(sent)
@@ -71,6 +71,7 @@ function ReceiptRow({ receipt }: { receipt: Receipt }) {
         <span className="break-words text-ui-sm text-state-done">{sent.kind === 'option' ? `Confirmed ${sent.choice.letter} · ${sent.choice.label}` : 'Answered in words'}</span>
         {sent.kind === 'words' && <span className="text-ui-sm break-words whitespace-pre-wrap text-muted">{sent.text}</span>}
         {proof && <span className="text-ui-sm text-muted">{proof}</span>}
+        {to && <span className="text-ui-sm text-muted">{sentTo[sent.to]}</span>}
       </span>
       {thumb && (
         <span aria-hidden className="hidden h-14 w-28 shrink-0 overflow-hidden rounded-control border border-seam bg-canvas @2xl:block">
@@ -115,12 +116,16 @@ function Row({ item, onOpen }: { item: AttentionItem; onOpen: (questionID: strin
 /** A session's decisions: the one that blocks work first, then the rest, each opening into Focus. */
 export function DecisionGroupCard({ group, onOpen }: { group: DecisionGroup; onOpen: (questionID: string) => void }) {
   const workspace = useStore((s) => s.workspaces[group.item.workspace_id]?.name)
-  // Only receipts sent while the group held no question it holds now: a later group under the same id is new.
+  // Only receipts of the batch that holds every question waiting now: a later group under the same id is new.
   const sent = (useSentAnswers((s) => s[group.key]) ?? []).filter((receipt) => group.items.every((item) => receipt.asked.includes(item.question!.id)))
   // A question the server still lists still waits, whatever was sent to it.
   const waiting = group.items
   const receipts = sent.filter((receipt) => !waiting.some((item) => item.question!.id === receipt.item.question!.id))
-  const total = waiting.length + receipts.length
+  // The batch's questions; one that defaulted, was withdrawn or was answered by someone else counts, unanswered here.
+  const members = new Set([...waiting.map((item) => item.question!.id), ...sent.flatMap((receipt) => receipt.asked)])
+  const total = members.size
+  const done = waiting.length === 0 && [...members].every((id) => receipts.some((receipt) => receipt.item.question!.id === id))
+  const destinations = new Set(sent.map((receipt) => receipt.sent.to))
   const lead = waiting[0] && blocks(waiting[0].question!) ? waiting[0] : undefined
   const others = lead ? waiting.slice(1) : waiting
   return (
@@ -133,13 +138,13 @@ export function DecisionGroupCard({ group, onOpen }: { group: DecisionGroup; onO
         meta={group.item.since && <RelativeTime at={group.item.since} compact />}
         footer={(
           <div className="flex flex-col border-t border-seam">
-            {sent.length > 0 && (
+            {destinations.size === 1 && (
               <p role="status" className="flex items-center gap-1.5 border-b border-seam px-4 py-2.5 text-ui-sm text-state-done">
                 <CircleCheck aria-hidden className="size-4" />
                 {sentTo[sent[0].sent.to]}
               </p>
             )}
-            {waiting.length === 0 && <p className="px-4 pt-3 text-ui-sm text-text">All decisions answered.</p>}
+            {done && <p className="px-4 pt-3 text-ui-sm text-text">All decisions answered.</p>}
             <div className="flex flex-col gap-3 p-3 @3xl:grid @3xl:grid-cols-2 @3xl:items-center">
               {lead && (
                 <div className="flex flex-col items-start gap-2 px-1 py-2">
@@ -151,7 +156,7 @@ export function DecisionGroupCard({ group, onOpen }: { group: DecisionGroup; onO
               )}
               {others.length + receipts.length > 0 && (
                 <ul className="flex flex-col divide-y divide-seam overflow-hidden rounded-panel border border-seam bg-chrome">
-                  {receipts.map((receipt) => <ReceiptRow key={receipt.item.question!.id} receipt={receipt} />)}
+                  {receipts.map((receipt) => <ReceiptRow key={receipt.item.question!.id} receipt={receipt} to={destinations.size > 1} />)}
                   {others.map((item) => <Row key={item.question!.id} item={item} onOpen={onOpen} />)}
                 </ul>
               )}
@@ -195,8 +200,13 @@ export function OpenDecision({ group, questionID, onBack, onOpen }: {
       onBack={onBack}
       onReview={onOpen}
       onSent={(sent) => {
-        const asked = group.items.map((other) => other.question!.id)
-        useSentAnswers.setState((all) => ({ [group.key]: [{ item, sent, asked }, ...(all[group.key] ?? []).filter((receipt) => receipt.item.question!.id !== item.question!.id)] }))
+        const ids = group.items.map((other) => other.question!.id)
+        useSentAnswers.setState((all) => {
+          // Receipts of this batch carry its whole membership; an earlier batch under the same id is dropped.
+          const batch = (all[group.key] ?? []).filter((receipt) => ids.every((id) => receipt.asked.includes(id)))
+          const asked = [...new Set([...ids, ...batch.flatMap((receipt) => receipt.asked)])]
+          return { [group.key]: [{ item, sent, asked }, ...batch.filter((receipt) => receipt.item.question!.id !== item.question!.id).map((receipt) => ({ ...receipt, asked }))] }
+        })
         leave()
       }}
       onClosed={leave}

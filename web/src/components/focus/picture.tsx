@@ -31,7 +31,9 @@ function read(runID: string, picture: QuestionPicture): Promise<string> {
 
 type Loaded = { url: string } | { error: string; denied: boolean } | null
 
-export function usePicture(runID: string, picture: QuestionPicture | undefined): { loaded: Loaded; retry: () => void } {
+/** Reads a capture once it is needed; an expired one is never read. */
+export function usePicture(runID: string, wanted: QuestionPicture | undefined): { loaded: Loaded; retry: () => void } {
+  const picture = wanted?.expired ? undefined : wanted
   const [attempt, setAttempt] = useState(0)
   const [loaded, setLoaded] = useState<{ key: string; value: Loaded }>({ key: '', value: null })
   const key = picture ? `${runID}/${picture.packet_id}/${picture.artifact_id}/${attempt}` : ''
@@ -51,7 +53,7 @@ export function usePicture(runID: string, picture: QuestionPicture | undefined):
 
 /** A capture an option shows, fit inside its box. `name` says which picture it is; the asker's description and caption are read with it. */
 export function Picture({ runID, picture, name, className, thumbnail = false }: { runID: string; picture: QuestionPicture; name?: string; className?: string; thumbnail?: boolean }) {
-  const { loaded, retry } = usePicture(runID, picture.expired ? undefined : picture)
+  const { loaded, retry } = usePicture(runID, picture)
   const described = useId()
   if (picture.expired) {
     if (thumbnail) return <span aria-hidden className={cn('block size-full bg-chrome', className)} />

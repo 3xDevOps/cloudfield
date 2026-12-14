@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AppShell } from '@/components/shell/app-shell'
 import { api, ApiError, codeMethodNotFound } from '@/lib/api'
@@ -229,9 +229,36 @@ describe('History', () => {
     await showNeedsYou({ tab: 'history' })
     fireEvent.click(await panel().findByText('Earlier pictures · 2'))
     const rows = () => panel().getAllByRole('listitem').map((row) => row.textContent)
-    expect(rows()).toContainEqual(expect.stringMatching(/^Asked .* · A Wait, B Skip the reviewAgent picks B$/))
+    await waitFor(() => expect(rows()).toContainEqual(expect.stringMatching(/^Asked .* · A Wait, B Skip the reviewAgent picks B$/)))
     expect(panel().getByText('Agent picks B')).toBeDefined()
     expect(panel().queryByText(/[Vv]ersion/)).toBeNull()
     expect(rows()).toContainEqual(expect.stringMatching(/^Asked .* · A Wait for the review, B Merge now$/))
+  })
+
+  it('reads the pictures of an earlier version only once opened, and shows expired and denied ones as such', async () => {
+    const download = vi.spyOn(api, 'devArtifactDownload').mockImplementation(async ({ artifact_id }) => {
+      if (artifact_id === 'art-denied') throw new ApiError(200, 'bob owns this capture', -32001)
+      return new Blob(['png'])
+    })
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:x'), revokeObjectURL: vi.fn() }))
+    onTestFinished(() => download.mockRestore())
+    const shot = (artifact_id: string, over = {}) => ({ packet_id: 'pkt-h', artifact_id, viewport: 'desktop' as const, caption: artifact_id, alt: artifact_id, ...over })
+    readHistory(async () => ({
+      items: [entry('q-p', 'answered', {
+        answer_option: 'merge', answer_kind: 'option', answer_version: 2, answered_by: bob.id,
+        earlier: [{ version: 1, asked_at: '2026-12-04T10:00:00Z', options: [
+          { id: 'wait', label: 'Wait', pictures: [shot('art-live')] },
+          { id: 'skip', label: 'Skip', pictures: [shot('art-gone', { expired: true }), shot('art-denied')] },
+        ] }],
+      })],
+    }))
+    await showNeedsYou({ tab: 'history' })
+    const summary = await panel().findByText('Earlier pictures · 1')
+    expect(download).not.toHaveBeenCalled()
+    fireEvent.click(summary)
+    expect(await panel().findByRole('img', { name: 'A, Wait, Desktop, picture 1' })).toBeDefined()
+    expect(panel().getByText('B, Skip, Desktop, picture 1: This picture has expired.')).toBeDefined()
+    expect(await panel().findByText('You can’t view this picture.')).toBeDefined()
+    expect(download.mock.calls.map(([params]) => params.artifact_id).sort()).toEqual(['art-denied', 'art-live'])
   })
 })

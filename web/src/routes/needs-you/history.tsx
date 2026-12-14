@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { choices } from '@/components/focus/decisions'
+import { Picture } from '@/components/focus/picture'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -100,11 +101,21 @@ function Entry({ item, today }: { item: QuestionHistoryItem; today: boolean }) {
         </p>
         {said.detail && <p className="text-muted">{said.detail}</p>}
         {otherPick && <p className="text-muted">Its pick: {optionLabel(q, q.pick!)}</p>}
-        {item.earlier && item.earlier.length > 0 && (
-          <details className="text-muted">
-            <summary className="flex min-h-11 cursor-pointer items-center">{`Earlier pictures · ${item.earlier.length}`}</summary>
-            <ul className="mt-1 flex flex-col gap-2 border-l border-seam pl-3">
-              {item.earlier.map((earlier) => (
+        {item.earlier && item.earlier.length > 0 && <Earlier item={item} />}
+      </div>
+    </InsetListItem>
+  )
+}
+
+/** A replaced question's earlier versions; their pictures are read only once the person opens them. */
+function Earlier({ item }: { item: QuestionHistoryItem }) {
+  const [open, setOpen] = useState(false)
+  const earlier = item.earlier ?? []
+  return (
+          <details className="text-muted" onToggle={(event) => setOpen(event.currentTarget.open)}>
+            <summary className="flex min-h-11 cursor-pointer items-center">{`Earlier pictures · ${earlier.length}`}</summary>
+            {open && <ul className="mt-1 flex flex-col gap-2 border-l border-seam pl-3">
+              {earlier.map((earlier) => (
                 <li key={earlier.version} className="break-words">
                   <p>
                     <span className="text-text">{`Asked ${clockTime(earlier.asked_at)}`}</span>
@@ -114,13 +125,17 @@ function Entry({ item, today }: { item: QuestionHistoryItem; today: boolean }) {
                     ))}
                   </p>
                   {earlier.pick && <p>{`Agent picks ${choices(earlier).find((choice) => choice.id === earlier.pick)?.letter ?? optionLabel(earlier, earlier.pick)}`}</p>}
+                  <span className="mt-2 flex flex-wrap gap-2">
+                    {choices(earlier).flatMap((choice) => [...choice.pictures.desktop, ...choice.pictures.phone].map((picture, index) => (
+                      <span key={`${picture.packet_id}/${picture.artifact_id}`} className="h-28 w-44 overflow-hidden rounded-control border border-seam bg-canvas">
+                        <Picture runID={item.run_id} picture={picture} name={`${choice.letter}, ${choice.label}, ${picture.viewport === 'desktop' ? 'Desktop' : 'Phone'}, picture ${index + 1}`} />
+                      </span>
+                    )))}
+                  </span>
                 </li>
               ))}
-            </ul>
+            </ul>}
           </details>
-        )}
-      </div>
-    </InsetListItem>
   )
 }
 

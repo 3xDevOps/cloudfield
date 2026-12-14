@@ -81,12 +81,12 @@ const reasons: Record<string, 'changed' | 'answered' | 'outdated'> = {
 export type Proof = { kind: 'outdated'; before: string; after: string } | { kind: 'expired' }
 
 /**
- * Whether a question's pictures still show what an option would ship: out of date once a verified picture was taken at
- * another checkout than the session's current one, expired once the session kept none of them. A picture whose
- * revision is unknown never makes them out of date.
+ * Whether an option's own pictures still show what it would ship, as the server judges the option an answer names: out
+ * of date once a verified picture was taken at another checkout than the session's current one, expired once the
+ * session kept none of them. A picture whose revision is unknown never makes them out of date.
  */
-export function proofOf(q: AttentionQuestion): Proof | undefined {
-  const pictures = (q.options ?? []).flatMap((option) => option.pictures ?? [])
+export function proofOf(q: AttentionQuestion, optionID: string): Proof | undefined {
+  const pictures = q.options?.find((option) => option.id === optionID)?.pictures ?? []
   if (pictures.length > 0 && pictures.every((picture) => picture.expired)) return { kind: 'expired' }
   const now = q.current_revision
   const moved = now ? pictures.find((picture) => !picture.expired && picture.verified && picture.revision && picture.revision !== now) : undefined

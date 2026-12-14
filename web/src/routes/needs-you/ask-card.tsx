@@ -28,12 +28,11 @@ export const optionLabel = (q: Pick<AttentionQuestion, 'options'>, id: string) =
  */
 export const useAnswerRefusals = create<Record<string, Refusal>>(() => ({}))
 
-/** A refusal's words, and for a decision whether it changed, was answered elsewhere or had out-of-date pictures, at which version. */
+/** A refusal's words, and for a decision whether it changed, was answered elsewhere or had out-of-date pictures. */
 interface Refusal {
   title: string
   text: string
   kind?: 'changed' | 'answered' | 'outdated'
-  version?: number
 }
 
 /** Questions answered or dismissed on this page this visit, so their leaving the list is not taken for closing elsewhere. */
