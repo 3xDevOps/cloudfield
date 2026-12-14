@@ -5,9 +5,10 @@ import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Code } from '@/components/ui/code'
 import { Spinner } from '@/components/ui/spinner'
-import type { Api } from '@/lib/api'
+import { type Api, ApiError, codeUnavailable } from '@/lib/api'
 import { canLaunch } from '@/lib/commands'
 import { message } from '@/lib/format'
+import type { Capability } from '@/lib/capability'
 import type { Workspace } from '@/lib/types'
 import { Step } from '@/routes/onboarding/layout'
 import { CONNECTORS_SECTION_ID } from '@/routes/settings/connectors'
@@ -15,16 +16,19 @@ import { sameIdentity, useStore } from '@/store'
 import { rememberChoice, useLaunchDefaultsRead } from '@/store/launch-defaults'
 import { useCapability, useIsAdmin, useSelfRole } from '@/store/hooks'
 
-function useSourceCheck(client: Api, workspaceID: string | undefined) {
-  const caps = useCapability()
+/** `missing` only when files.tree answers -32004, which it does when the workspace has no base yet, as the board reads it. */
+export function useSourceCheck(client: Api, workspaceID: string | undefined, given?: Capability) {
+  const gateway = useCapability()
+  const caps = given ?? gateway
   const isAdmin = useIsAdmin()
-  const [check, setCheck] = useState<{ workspace: string; error: string | null } | null>(null)
+  const [check, setCheck] = useState<{ workspace: string; error: string | null; missing: boolean } | null>(null)
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     let live = true
     setCheck(null)
     if (!workspaceID) return
     void (async () => {
+      let missing = false
       try {
         if (caps.hasMethod('workspace.mirror.status')) {
           const source = await client.workspaceMirrorStatus(workspaceID)
@@ -32,16 +36,21 @@ function useSourceCheck(client: Api, workspaceID: string | undefined) {
             throw new Error(source.last_error || `Source is ${source.status ?? 'pending'}; ${isAdmin ? 'verify and adopt the candidate' : 'ask an administrator to verify and adopt the candidate'} before launching: Review source mirror → Adopt candidate under Advanced on the workspace settings page.`)
           }
         }
-        if (caps.hasMethod('files.tree')) await client.filesTree({ workspace_id: workspaceID, path: '' })
-        if (live) setCheck({ workspace: workspaceID, error: null })
+        if (caps.hasMethod('files.tree')) {
+          await client.filesTree({ workspace_id: workspaceID, path: '' }).catch((cause: unknown) => {
+            missing = cause instanceof ApiError && cause.code === codeUnavailable
+            throw cause
+          })
+        }
+        if (live) setCheck({ workspace: workspaceID, error: null, missing: false })
       } catch (cause) {
-        if (live) setCheck({ workspace: workspaceID, error: message(cause) })
+        if (live) setCheck({ workspace: workspaceID, error: message(cause), missing })
       }
     })()
     return () => { live = false }
   }, [client, caps, isAdmin, workspaceID, attempt])
   const current = check?.workspace === workspaceID ? check : null
-  return { checked: current !== null, error: current?.error ?? null, retry: () => setAttempt((n) => n + 1) }
+  return { checked: current !== null, error: current?.error ?? null, missing: current?.missing ?? false, retry: () => setAttempt((n) => n + 1) }
 }
 
 export function FirstRunStep({

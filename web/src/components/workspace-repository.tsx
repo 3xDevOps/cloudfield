@@ -7,6 +7,7 @@ import { api, type Api } from '@/lib/api'
 import { shellQuote } from '@/lib/shell'
 import type { Workspace, WorkspaceMirrorResult } from '@/lib/types'
 import { actionRow } from '@/routes/onboarding/layout'
+import { useSourceCheck } from '@/routes/onboarding/first-run-step'
 import { RepoStep } from '@/routes/onboarding/repo-step'
 import { OnboardingSourceOption } from '@/routes/onboarding/source-option'
 import { useStore } from '@/store'
@@ -45,6 +46,8 @@ export function WorkspaceRepository({ client = api, caps, workspace, initialLoca
 
   const packaged = androidGateway(caps)
   const notReady = source?.enabled === true && (source.status !== 'ready' || !source.accepted_commit)
+  const base = useSourceCheck(client, workspace.id, caps)
+  const verified = base.checked && base.error === null && caps.hasMethod('files.tree')
 
   return <section aria-label="Workspace repository" className="flex min-w-0 flex-col gap-4">
     {notReady && (
@@ -54,13 +57,16 @@ export function WorkspaceRepository({ client = api, caps, workspace, initialLoca
     )}
     {!packaged && <div className="flex flex-col items-start gap-2">
       <h3 className="text-ui font-medium text-text">Local clone</h3>
+      {verified && !local && onNext && (
+        <p className="text-ui-sm text-text"><Code>{workspace.base_branch}</Code> is ready on the server. You can continue without linking a local clone.</p>
+      )}
       <p className="text-ui-sm text-muted">
         {source?.enabled
           ? 'Link a clone on this computer to pull session branches. The base branch stays server-owned.'
-          : <>Link a clone on this computer and Cloudfield pushes <Code>{workspace.base_branch}</Code> for you. Linking adds an <Code>aether</Code> remote; your history and origin stay as they are.</>}
+          : <>Linking adds an <Code>aether</Code> remote to your clone. Your history and origin stay as they are. To send <Code>{workspace.base_branch}</Code> to the server, choose <strong className="font-medium">Push now</strong> or run the Git command.</>}
       </p>
       {!local && <Button size="sm" variant="secondary" onClick={() => { setLocal(true); onLocalChange?.(true) }}>Link local repository</Button>}
-      {local && <RepoStep client={client} caps={caps} workspace={workspace} mirrored={source?.enabled === true} sourcePending={source === null} back={back} cancel={<Button size="sm" variant="secondary" onClick={() => { setLocal(false); onLocalChange?.(false) }}>Cancel</Button>} onNext={onNext ?? (() => { setLocal(false); onLocalChange?.(false) })} />}
+      {local && <RepoStep client={client} caps={caps} workspace={workspace} mirrored={source?.enabled === true} sourcePending={source === null} baseMissing={base.missing} onRecheck={base.retry} back={back} cancel={<Button size="sm" variant="secondary" onClick={() => { setLocal(false); onLocalChange?.(false) }}>Cancel</Button>} onNext={onNext ?? (() => { setLocal(false); onLocalChange?.(false) })} />}
     </div>}
     <div className="border-t border-seam pt-1">
       <Collapsible defaultOpen={advancedOpen}>

@@ -3,6 +3,8 @@ import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { message } from '@/lib/format'
 import { shellQuote } from '@/lib/shell'
 import { Button } from '@/components/ui/button'
+import { Callout } from '@/components/ui/callout'
+import { Code } from '@/components/ui/code'
 import {
   Collapsible,
   CollapsibleContent,
@@ -49,6 +51,8 @@ export function RepoStep({
   onNext,
   mirrored = false,
   sourcePending = true,
+  baseMissing = false,
+  onRecheck,
 }: {
   client: Api
   caps: Capability
@@ -59,6 +63,9 @@ export function RepoStep({
   onNext: () => void
   mirrored?: boolean
   sourcePending?: boolean
+  /** The server answered that the workspace has no base branch yet. */
+  baseMissing?: boolean
+  onRecheck?: () => void
 }) {
   // In the UI slice so walking back does not ask for a connected path again.
   const remembered = useStore((s) => s.onboardingRepo)
@@ -168,6 +175,7 @@ export function RepoStep({
     pushed?.state === 'up-to-date'
   // A clone the workspace has moved past would only get `! [rejected]`.
   const manual = !mirrored && !sourcePending && canWrite && (!pushed?.state || pushed.state === 'pushed')
+  const unpushed = baseMissing && !settled && !mirrored && canWrite
   const resolveCmds =
     pushed?.state === 'diverged'
       ? [
@@ -228,7 +236,10 @@ export function RepoStep({
       if (version !== linkVersion.current || !stillLinked(origin) || !pushAllowed.current) return
       const result = await client.localRepoPush(origin.workspace)
       const current = stillLinked(origin)
-      if (version === linkVersion.current && current) setConnected({ ...current, push: result })
+      if (version === linkVersion.current && current) {
+        setConnected({ ...current, push: result })
+        if (result.state === 'pushed' || result.state === 'up-to-date') onRecheck?.()
+      }
     } catch (err) {
       if (version === linkVersion.current && stillLinked(origin)) {
         setPushError(message(err))
@@ -428,6 +439,11 @@ export function RepoStep({
               </>
             )}
           </p>
+          {unpushed && (
+            <Callout tone="needs-you" className="self-stretch" actions={onRecheck && <Button size="sm" variant="secondary" onClick={onRecheck}>Check again</Button>}>
+              Push <Code>{branch}</Code> before you start a session. You can set up an agent first.
+            </Callout>
+          )}
           {pushed?.state === 'behind' && !forwarded && caps.hasLocal('repo.fast-forward') && (
             <div className="flex flex-col gap-2 rounded-panel bg-state-needs-you-soft px-3 py-2" aria-live="polite">
               <p className="text-ui">
@@ -582,7 +598,7 @@ export function RepoStep({
               variant={canPush && !settled ? 'secondary' : 'primary'}
               onClick={onNext}
             >
-              Continue
+              {unpushed ? 'Continue without pushing' : 'Continue'}
             </Button>
             <Button variant="secondary" onClick={repoint}>
               Use a different repository

@@ -94,8 +94,9 @@ class RepositoryStep extends Step {
       .locator('pre')
   }
 
+  /** Continue, or Continue without pushing while the server has no base branch. */
   continue(): Locator {
-    return this.button('Continue')
+    return this.section.getByRole('button', { name: /^Continue( without pushing)?$/ })
   }
 
   continueToAgent(): Locator {
