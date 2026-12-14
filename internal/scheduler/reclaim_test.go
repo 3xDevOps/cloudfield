@@ -214,6 +214,45 @@ func TestTheHostSweepFreesCachesBeforeSavedMemory(t *testing.T) {
 	}
 }
 
+// An image only a stopped terminal held goes in the same pass that removes
+// that terminal, before any sandbox is marked due for release.
+func TestTheHostSweepRemovesTheImageAStoppedTerminalHeld(t *testing.T) {
+	t.Parallel()
+	e, _, _ := newSaveEnv(t, false)
+	e.asleepACP(t)
+	if _, err := e.sched.EnsureTerminal(t.Context(), e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.StopTerminal(t.Context(), e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	terminal, err := e.rt.FindByCreationKey(t.Context(), terminalCreationKey(e.member.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const held = "sha256:held"
+	e.rt.mu.Lock()
+	e.rt.untagged = map[string]string{held: terminalCreationKey(e.member.ID)}
+	e.rt.destroyHook = func(id runtime.ID) {
+		if id == terminal {
+			e.rt.holdImage(held, false)
+		}
+	}
+	e.rt.mu.Unlock()
+	e.rt.holdImage(held, true)
+	e.sched.cfg.filesystemCapacity = func(string) (disk.Usage, error) {
+		free := uint64(80 << 30)
+		if e.rt.hasImage(held) {
+			free = 512 << 20
+		}
+		return disk.Usage{TotalBytes: 100 << 30, FreeBytes: free}, nil
+	}
+	e.sched.reclaimDisk(t.Context(), "")
+	if due := releasesDue(e.sched); e.rt.hasImage(held) || len(due) != 0 {
+		t.Fatalf("image kept %t, due %v; want the image the stopped terminal held removed and nothing due", e.rt.hasImage(held), due)
+	}
+}
+
 // The host sweep marks one sandbox at a time: the largest sleeping one,
 // before one asleep longer and whatever its clock, past a larger one whose
 // saved memory holds a turn.

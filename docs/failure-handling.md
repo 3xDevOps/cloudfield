@@ -525,9 +525,14 @@ each saves its session's work before it removes the sandbox, and while free
 space stays below that line each starts the next as it finishes, one at a
 time. Once no such end can run, because none is left or each one left backs
 off after a refused boot or a failed sandbox removal, Cloudfield removes
-every cache, image and scratch directory nobody uses, whatever its age or
-size. Still short, it frees what open sessions and members would lose, in
-this order, until it is back above:
+every cache nobody uses, whatever its age or size, and the unused images
+and leftover scratch directories above. Two still wait: a scratch
+directory no session or terminal owns goes once it has not changed for an
+hour, and a member's newest session VM cache once no VM has used it for 7
+days
+([Environments](environments.md#sessions-in-virtual-machines)). Still
+short, it frees what open sessions and members would lose, in this order,
+until it is back above:
 
 1. The saved memory of sleeping session VMs, the longest asleep first
    ([Sessions in VMs](#sessions-in-vms)). The timeline notes `Deleted this
@@ -546,10 +551,12 @@ this order, until it is back above:
    a time; one that is still running is kept. What the member installed in
    it and did not save is lost; it would have come back only with
    `session-runtime` set back to `docker`. The server logs `vm runtime:
-   removed a terminal container a VM replaced` for each. The image a
-   container was created from, unless it is still the member's saved or
-   previous image, goes in an image cleanup that runs once these are
-   removed, if space is still short, otherwise in the hourly one.
+   removed a terminal container a VM replaced` for each.
+
+The image a removed environment or container was created from, unless it
+is still the member's saved or previous image, goes in an image cleanup
+that runs after steps 2 and 3 if either removed one and space is still
+short, otherwise in the hourly one.
 
 Still short after all of that, the pass marks one sleeping sandbox due for
 release, whatever its clock: the largest on disk first, or for containers,
