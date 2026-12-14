@@ -18,7 +18,7 @@ import { allowed as permitted } from '@/lib/permissions'
 import type { AttentionItem, AttentionQuestion, QuestionPicture } from '@/lib/types'
 import { cn, focusRingInset, randomID } from '@/lib/utils'
 import { answeredHere, followUpTask, noteHome, onWorkspaceLost, reaches, refused, useAnswerRefusals } from '@/routes/needs-you/ask-card'
-import { readOnce, refreshAttention } from '@/routes/needs-you/attention'
+import { readOnce, refreshAttention, useAttention } from '@/routes/needs-you/attention'
 import { sameIdentity, useStore } from '@/store'
 import { refusedByServer, usePastDeadline } from '@/store/optimistic'
 
@@ -139,19 +139,21 @@ const shownOf = (q: AttentionQuestion | undefined, option: string) => q && JSON.
   q.pictures_requested?.by_name, q.pictures_requested?.at,
 ])
 
+const listed = (list: { items?: AttentionItem[] | null; defaulted?: AttentionItem[] }, questionID: string) =>
+  [...(list.items ?? []), ...(list.defaulted ?? [])].find((i) => i.question?.id === questionID)?.question
+
 /**
  * Reads the list once for Confirm, waiting at most `confirmReadMs`, so the server records the checkout a fresh read
- * observed. A read that lands later, fails or is refused counts as unchanged, and its result is never written.
+ * observed. Only Confirm compares it; a read that lands later, fails or is refused is undefined.
  */
-async function readForConfirm(q: AttentionQuestion, option: string) {
+async function readForConfirm() {
   let timer: ReturnType<typeof setTimeout> | undefined
   const read = await Promise.race([readOnce(), new Promise<undefined>((resolve) => (timer = setTimeout(() => resolve(undefined), confirmReadMs)))])
   clearTimeout(timer)
-  const now = read && [...read.items, ...(read.defaulted ?? [])].find((i) => i.question?.id === q.id)?.question
-  return { changed: read !== undefined && shownOf(now, option) !== shownOf(q, option), version: now?.version, publish: read?.publish }
+  return read
 }
 
-/** Each Confirm waiting on its read, by question: losing the workspace or the person ends it for good. */
+/** The press that owns each question's send, from its read to its answer: losing the workspace or the person ends it for good. */
 const presses = new Map<string, object>()
 
 /** Whether the viewer is the one the server takes this session's answers from now, as the controls show it. */
@@ -547,21 +549,24 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
       useStore.getState().openLaunchWithTask(followUpTask(item, q, op.kind === 'option' ? { option_id: op.option } : { text: op.text }), undefined, { question: q.id, workspace: item.workspace_id })
       return
     }
+    if (!reaches(item.workspace_id)) return
+    const press = {}
+    presses.set(q.id, press)
+    // A purge for the person or the workspace ends this press for good and frees its guard; a later press owns it then.
+    const owns = () => presses.get(q.id) === press
+    setBusy(q.id, true)
     // Before any key or attempt, so a Confirm the read stops leaves nothing to resend.
     if (op.kind === 'option' && hasPictures) {
-      if (!reaches(item.workspace_id)) return
-      const press = {}
-      presses.set(q.id, press)
-      setBusy(q.id, true)
-      const read = await readForConfirm(q, op.option)
-      // A purge for the person or the workspace ended this press and freed its guard; a later one belongs to another press.
-      if (presses.get(q.id) !== press) return
-      presses.delete(q.id)
+      const read = await readForConfirm()
+      if (!owns()) return
+      const shown = shownOf(q, op.option)
       const now = standing(useStore.getState(), item)
-      if (read.changed || now.holder || !now.steers) {
-        if (read.changed) read.publish?.()
+      const listNow = listed(useAttention.getState(), q.id)
+      if ((read && shownOf(listed(read, q.id), op.option) !== shown) || shownOf(listNow, op.option) !== shown || now.holder || !now.steers) {
+        presses.delete(q.id)
         setBusy(q.id, false)
-        if (read.changed && read.version === q.version) setReplaced('changed')
+        if (listNow?.version === q.version) setReplaced('changed')
+        void refreshAttention()
         return
       }
     }
@@ -571,7 +576,6 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
     const seq = ++sends
     setAttempt(q.id, { version, op, key, seq, uncertain: false })
     const current = () => useAttempts.getState()[q.id]?.seq === seq
-    setBusy(q.id, true)
     setReplaced(undefined)
     refused(q.id)
     const same = sameIdentity()
@@ -606,7 +610,10 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
         by: surface,
       })
     } finally {
-      if (same()) setBusy(q.id, false)
+      if (owns()) {
+        presses.delete(q.id)
+        setBusy(q.id, false)
+      }
       void refreshAttention()
     }
   }

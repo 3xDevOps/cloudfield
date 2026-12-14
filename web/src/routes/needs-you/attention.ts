@@ -235,26 +235,11 @@ export function refreshAttention(): Promise<boolean> {
   return inFlight
 }
 
-/**
- * One list read for a caller that judges it itself: it neither takes nor waits for the shared read, and writes nothing
- * unless `publish` is called. `publish` writes it as a shared read would, unless the person changed or a shared read
- * started after it; a shared read still in flight from before it is superseded.
- */
-export async function readOnce(): Promise<{ items: AttentionItem[]; defaulted?: AttentionItem[]; publish: () => void } | undefined> {
-  const same = sameIdentity()
-  const started = fetches
-  const used = cutoff
+/** One list read whose result goes only to its caller: it neither takes nor waits for the shared read, and writes nothing. */
+export async function readOnce(): Promise<{ items: AttentionItem[]; defaulted?: AttentionItem[] } | undefined> {
   try {
-    const { items, defaulted, read_at: readAt } = await api.attentionList(used?.since ? { defaulted_since: used.since } : {})
-    return {
-      items,
-      defaulted,
-      publish: () => {
-        if (!same() || fetches !== started) return
-        fetches++
-        useAttention.setState({ items, defaulted, readAt, readCutoff: used, error: undefined })
-      },
-    }
+    const { items, defaulted } = await api.attentionList(cutoff?.since ? { defaulted_since: cutoff.since } : {})
+    return { items, defaulted }
   } catch {
     return undefined
   }
