@@ -128,9 +128,10 @@ sessions.
 
 ## Paravirtual spinlocks
 
-The guest kernel is built without `CONFIG_PARAVIRT_SPINLOCKS`. With it, Cloud
-Hypervisor passes on the host's `KVM_FEATURE_PV_UNHALT`, and a vCPU that waits
-long for a contended spinlock halts until the lock's holder wakes it with the
+The guest kernel is built without `CONFIG_PARAVIRT_SPINLOCKS`. Cloud
+Hypervisor passes the host's `KVM_FEATURE_PV_UNHALT` to the guest, and a
+kernel built with the option then makes a vCPU that waits long for a
+contended spinlock halt until the lock's holder wakes it with the
 `KVM_HC_KICK_CPU` hypercall. On a host from Linux 6.15 on, KVM drops a kick
 that lands just before the waiter halts if an async page fault completes on
 that vCPU in between (`kvm_arch_async_page_present` clears `pv_unhalted`). A
@@ -142,15 +143,19 @@ wakes the halted vCPU, and the guest carries on with nothing lost
 ([failure-handling.md](../docs/failure-handling.md#what-happens-when)).
 
 Without the option, a waiter spins on the test-and-set lock the kernel uses
-in a VM without paravirtual spinlocks, and never halts. On a GitHub runner with Linux 7.0 on an
-AMD EPYC 9V45, an 8-vCPU guest on 4 host CPUs ran its fork and page
-allocation loops as fast as with paravirtual spinlocks, and answered
-commands as quickly. The `nopvspin` boot option also avoids the halt, but it
-switches to the fair queued lock, under which the same guest ran a sixth of
-the forks and answered commands four times slower. The cost of leaving the
-option out is `vcpu_is_preempted`, which the kernel wires up only with it.
-A VM booted before this change keeps paravirtual spinlocks through every
-sleep until it next starts from its disks.
+in a VM without paravirtual spinlocks, and never halts. That lock is unfair,
+and `vcpu_is_preempted` always reads false: a vCPU waiting on another's
+function call no longer yields to it when the host has descheduled it, mutex
+and rwsem spinners keep spinning on a descheduled owner, and the scheduler no
+longer passes over descheduled idle vCPUs. Steal time and paravirtual TLB
+flushes and IPIs stay. On GitHub runners with Linux 7.0 on an AMD EPYC 9V45,
+an 8-vCPU guest on 4 host CPUs ran fork and page allocation loops as fast as
+with paravirtual spinlocks, and answered commands as quickly; larger guests,
+other CPUs and build workloads were not measured. The `nopvspin` boot option
+also avoids the halt, but it switches to the fair queued lock, under which
+the same guest ran a sixth of the forks and answered commands four times
+slower. A VM booted before this change keeps paravirtual spinlocks through
+every sleep until it next starts from its disks.
 
 ## Kernel command line
 
