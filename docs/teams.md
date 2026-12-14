@@ -1012,21 +1012,34 @@ their own task and must coordinate by message.
 
 ### Budgets
 
+A workspace budget applies to the total spend its agents have reported.
+The [Insights chart](insights.md#understand-usage) covers a shorter period.
+Unmetered sessions can cost money too.
+
+On your computer, replace `web` with the workspace name to see its budget.
+
 ```sh
-cfd budget                                  # show
-cfd budget set --limit 25 --warn 20         # hard cap and soft warning, in USD
-cfd budget set --override                   # admit new sessions past the cap
-cfd budget set --override=false             # and stop again
+cloudfield budget --workspace web
 ```
 
-An omitted flag keeps its value, and `--limit 0` clears the budget. At the cap,
-new sessions are refused and running sessions finish. Claude Code reports spend in
-Background and Enhanced sessions, and OpenCode and omp in Enhanced sessions and
-Background sessions over ACP. An Enhanced session's spend counts as each turn ends.
-Every other session is unmetered, so totals are a floor. Deleting a session or a member
-keeps their spend in the totals. Only the workspace's admin sets a budget. The workspace's admins and super admins are
-[notified](networking.md#notifications) once when spend reaches the warning and
-once at the cap; a budget change that puts spend back below either re-arms it.
+At the cap, you cannot start a session or reopen a retained one unless
+an admin has enabled the override. Existing sessions keep working.
+Deleting a session does not subtract its recorded spend.
+
+A workspace admin can change the budget with
+`cloudfield budget set --workspace web` followed by the desired options.
+Use your own amounts in US dollars. Omitted options keep their values.
+
+| Option | Effect |
+| --- | --- |
+| `--limit <amount>` | Set the cap. Zero clears the budget. |
+| `--warn <amount>` | Set a warning threshold. Zero disables the warning. |
+| `--override` | Allow new sessions past the cap. |
+| `--override=false` | Enforce the cap again. |
+
+Check the budget again after a change. The workspace owner and super
+admins can receive [notifications](networking.md#notifications)
+when spend reaches the warning or the cap.
 
 ### Team memory
 

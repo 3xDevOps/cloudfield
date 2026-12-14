@@ -117,9 +117,9 @@ logs it on the server.
 ## What it sends
 
 Exactly what web push sends ([the table of needs and lines](networking.md#notifications)),
-to the same member, when the session starts needing them, and to every admin when
-a workspace's spend reaches its budget's warning or cap. The wait is the same:
-while you use a dashboard, nothing is sent until you have left every dashboard
+to the same member when a session needs them. Budget warnings and cap
+notifications go to the workspace owner and super admins who linked Slack.
+While you use a dashboard, nothing is sent until you have left every dashboard
 alone for a minute. A budget notice is a new direct message with a link to the
 workspace's budget.
 
