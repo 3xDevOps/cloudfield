@@ -497,7 +497,7 @@ func questionRefused(runID string, err error, now func() string) error {
 	case protocol.ErrorReasonAlreadyAnswered:
 		return fmt.Errorf(named("%s; Past questions in Needs you in the Cloudfield dashboard (cloudfield gui) shows the answer"), perr.Message)
 	case protocol.ErrorReasonPicturesExpired:
-		return fmt.Errorf("%s; answer in words, or message the session for new pictures", perr.Message)
+		return fmt.Errorf(named("%s; Ask for new pictures is in Needs you in the Cloudfield dashboard (cloudfield gui)"), perr.Message)
 	}
 	return err
 }
