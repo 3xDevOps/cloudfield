@@ -193,14 +193,13 @@ func TestAnAnswerRecordsTheCheckoutLastSeen(t *testing.T) {
 	}
 }
 
-// An option answer on the Assistant's or a connector's authority records
-// the checkout last seen as a person's does. An Assistant answer that
-// repeats a person's is refused, and its intent failed, so the Assistant
-// may answer again.
+// An option answer on a connector's authority records the checkout last
+// seen as a person's does. The Assistant is refused a question with
+// pictures, every time.
 func TestEveryOptionAnswerRecordsTheCheckout(t *testing.T) {
 	e, svc := newQuestionEnv(t)
 	connector := e.srv.ConnectorLocal(ConnectorGrant{Member: e.member.ID}, "con-test", "ChatGPT", []string{ConnectorScopeRead, ConnectorScopeWrite, ConnectorScopeControl})
-	for name, caller := range map[string]*Local{"Assistant": e.srv.AssistantLocal(e.member.ID), "connector": connector} {
+	for name, caller := range map[string]*Local{"connector": connector} {
 		id := askPictures(t, e, svc, e.run, name, false)
 		e.seenAgo(e.run.ID, gitengine.CheckoutObservation{Head: "c2", Clean: true}, time.Second)
 		if _, perr := answerVersioned(t, caller, protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge", Version: 2}); perr != nil {
@@ -217,8 +216,8 @@ func TestEveryOptionAnswerRecordsTheCheckout(t *testing.T) {
 		t.Fatal(perr)
 	}
 	for i := range 2 {
-		if _, perr := answerVersioned(t, e.srv.AssistantLocal(e.member.ID), answer); perr == nil || !strings.Contains(perr.Message, "is already answered") {
-			t.Fatalf("Assistant repeating the person's answer, try %d = %v, want it refused as already answered", i+1, perr)
+		if _, perr := answerVersioned(t, e.srv.AssistantLocal(e.member.ID), answer); perr == nil || !strings.Contains(perr.Message, "so the Assistant cannot answer it") {
+			t.Fatalf("Assistant repeating the person's answer, try %d = %v, want the Assistant refused a question with pictures", i+1, perr)
 		}
 	}
 }

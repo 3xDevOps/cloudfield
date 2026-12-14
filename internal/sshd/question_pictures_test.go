@@ -83,7 +83,9 @@ func TestAnOptionWithExpiredPicturesIsRefused(t *testing.T) {
 	assistant := e.srv.AssistantLocal(e.member.ID)
 	raw, _ := json.Marshal(protocol.QuestionAnswerParams{QuestionID: gone, OptionID: "merge", Version: 2})
 	_, perr = assistant.Call(t.Context(), protocol.MethodQuestionAnswer, raw)
-	refusedFor("Assistant's answer picking merge", perr, protocol.ErrorReasonPicturesExpired)
+	if perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "so the Assistant cannot answer it") {
+		t.Fatalf("Assistant's answer picking merge = %v, want the Assistant refused a question with pictures", perr)
+	}
 	refusedFor("answer without a version", answer(protocol.QuestionAnswerParams{QuestionID: gone, OptionID: "merge"}), "")
 	refusedFor("answer to version 1", answer(protocol.QuestionAnswerParams{QuestionID: gone, OptionID: "merge", Version: 1}), protocol.ErrorReasonVersionChanged)
 	if perr = answer(protocol.QuestionAnswerParams{QuestionID: gone, Text: "Ship it", Version: 2}); perr != nil {
