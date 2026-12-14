@@ -51,6 +51,15 @@ func (e *QuestionKeysFullError) Unwrap() error { return ErrQuestionKeysFull }
 // QuestionVersionCap versions.
 var ErrQuestionVersionsFull = errors.New("store: the question has as many versions as it may")
 
+// QuestionVersionsFullError is ErrQuestionVersionsFull for the question ID.
+type QuestionVersionsFullError struct{ ID string }
+
+func (e *QuestionVersionsFullError) Error() string {
+	return ErrQuestionVersionsFull.Error() + ": question " + e.ID
+}
+
+func (e *QuestionVersionsFullError) Unwrap() error { return ErrQuestionVersionsFull }
+
 // ErrQuestionClosed is a state change that lost: the question is no
 // longer in the state it changes from.
 var ErrQuestionClosed = errors.New("store: question already closed")

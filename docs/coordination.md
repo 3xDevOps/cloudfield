@@ -1643,8 +1643,10 @@ under a key that asked a question, rather than replaced one, is refused with
 question that is not the session's own open one with `CodeNotFound` or
 `CodeConflict`. A needs-input question cannot be replaced. A question has
 at most 16 versions; a replacement past them is refused with
-`CodeConflict`: `the question replaces names has 16 versions, the most it
-may have; ask a new question instead`.
+`CodeConflict`: `question q-… has 16 versions, the most it may have;
+withdraw it with ask --withdraw q-…, then ask again under a new
+idempotency key; if the withdrawal is refused because the question was
+answered, read that answer in your inbox instead`.
 
 The answer arrives as inbox mail of kind `reply` whose `correlation_id` is the
 question id, and wakes the session as other mail does:
@@ -1732,8 +1734,12 @@ pictures, `pick`, `reason`, `default`, `deadline_minutes`, `urgency`,
 `in_person` and `group`. Anything else is refused with `CodeConflict`.
 Such an open question matches at most 16 new `idempotency_key`s; the next
 one is refused with `CodeConflict`: `question q-… already matched 16
-idempotency keys; retry with one of them, or replace it with replaces`. A
-retry under a key it matched still returns it, answered or not.
+idempotency keys; retry one of those asks with its key and its payload
+unchanged, or replace the question with replaces`. A retry under a key it
+matched, with what that key asked, still returns it, answered or not. In
+`coord.report`, such a question is not refused: the report takes effect,
+lists the open question's id, files its other questions, and says in
+`hint` that the question is still open.
 
 `cloudfield-internal question q-… --version <n>` (`coord.question`) returns
 that version of a question the session asked, or whose answer mail reached it as the parent of

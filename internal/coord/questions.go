@@ -252,6 +252,7 @@ const picturesNotYet = "pictures, groups and replaces are not available yet; ask
 
 func questionError(method string, run domain.RunID, err error) *protocol.Error {
 	var full *store.QuestionKeysFullError
+	var versions *store.QuestionVersionsFullError
 	switch {
 	case errors.Is(err, store.ErrQuestionCap):
 		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
@@ -269,10 +270,11 @@ func questionError(method string, run domain.RunID, err error) *protocol.Error {
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": the workspace has the questions setting off"}
 	case errors.As(err, &full):
 		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
-			"%s: question %s already matched %d idempotency keys; retry with one of them, or replace it with replaces", method, full.ID, store.QuestionKeyCap)}
-	case errors.Is(err, store.ErrQuestionVersionsFull):
+			"%s: question %s already matched %d idempotency keys; retry one of those asks with its key and its payload unchanged, or replace the question with replaces", method, full.ID, store.QuestionKeyCap)}
+	case errors.As(err, &versions):
 		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
-			"%s: the question replaces names has %d versions, the most it may have; ask a new question instead", method, store.QuestionVersionCap)}
+			"%s: question %s has %d versions, the most it may have; withdraw it with ask --withdraw %s, then ask again under a new idempotency key; if the withdrawal is refused because the question was answered, read that answer in your inbox instead",
+			method, versions.ID, store.QuestionVersionCap, versions.ID)}
 	case errors.Is(err, store.ErrQuestionReplaceChanges):
 		return invalidParams(method, "replaces keeps the text, options, default, urgency, in_person and group of the question and changes only pictures, pick and reason; ask a new question to change more")
 	}
@@ -321,12 +323,19 @@ func (s *Service) reportQuestionsDone(ctx context.Context, run domain.RunID, p p
 	for _, q := range superseded {
 		s.questionChanged(ctx, q)
 	}
-	var refused []string
+	var refused, hints []string
 	for i, asked := range p.Questions {
 		q := newQuestion(run, store.QuestionFromReport, fmt.Sprintf("report:%s:%d", p.IdempotencyKey, i), asked.Text, asked.CoordQuestionChoice, s.now())
 		created, err := s.cfg.Questions.CreateQuestion(ctx, q, protocol.CoordMaxOpenQuestions)
 		if errors.Is(err, store.ErrQuestionCap) {
 			refused = append(refused, fmt.Sprint(i+1))
+			continue
+		}
+		var full *store.QuestionKeysFullError
+		if errors.As(err, &full) {
+			hints = append(hints, fmt.Sprintf("Question %d is question %s, still open; it already matched %d idempotency keys, so this report's was not added, and its answer reaches your inbox as before.",
+				i+1, full.ID, store.QuestionKeyCap))
+			result.QuestionIDs = append(result.QuestionIDs, full.ID)
 			continue
 		}
 		if err != nil {
@@ -338,8 +347,11 @@ func (s *Service) reportQuestionsDone(ctx context.Context, run domain.RunID, p p
 		result.QuestionIDs = append(result.QuestionIDs, q.ID)
 	}
 	if len(refused) > 0 {
-		result.Hint = fmt.Sprintf("Question %s was not filed: this session and its lead's other subsessions hold %d open questions, the limit. File it again once one is answered.",
-			strings.Join(refused, ", "), protocol.CoordMaxOpenQuestions)
+		hints = append([]string{fmt.Sprintf("Question %s was not filed: this session and its lead's other subsessions hold %d open questions, the limit. File it again once one is answered.",
+			strings.Join(refused, ", "), protocol.CoordMaxOpenQuestions)}, hints...)
+	}
+	if len(hints) > 0 {
+		result.Hint = strings.Join(hints, " ")
 	} else if len(p.Questions) == 0 && p.Outcome != protocol.CoordOutcomeNeedsInput &&
 		(strings.Contains(p.Summary, "?") || strings.Contains(p.Summary, "ASK")) {
 		result.Hint = "Your summary may ask something. A question written in a summary reaches nobody: if you need your owner's answer, put it in questions or ask with to owner."

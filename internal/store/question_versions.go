@@ -152,7 +152,7 @@ func (d *DB) ReplaceQuestion(ctx context.Context, id string, q *Question) (bool,
 		case cur.InPerson != q.InPerson || !sameFrame(cur, q) || q.DeadlineMinutes != 0 && q.DeadlineMinutes != cur.DeadlineMinutes:
 			return ErrQuestionReplaceChanges
 		case cur.Version >= QuestionVersionCap:
-			return ErrQuestionVersionsFull
+			return &QuestionVersionsFullError{ID: id}
 		}
 		if _, txErr = tx.ExecContext(ctx, `UPDATE questions SET version = version + 1, options = ?, asker_pick = ?, asker_reason = ?
 			WHERE id = ? AND state = 'open' AND version = ?`, string(options), q.Pick, q.Reason, id, cur.Version); txErr != nil {
