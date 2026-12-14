@@ -98,8 +98,9 @@ func sameFrame(a, q *Question) bool {
 // asked a question, rather than replaced one, is a conflict too. It fails
 // ErrNotFound when the run did not ask id, ErrQuestionNeedsInput for a
 // needs-input question, ErrQuestionsOff while the workspace has the
-// questions setting off, ErrQuestionClosed once the question left open
-// and ErrQuestionReplaceChanges when q changes anything else.
+// questions setting off, ErrQuestionClosed once the question left open,
+// ErrQuestionReplaceChanges when q changes anything else and
+// ErrQuestionVersionsFull at QuestionVersionCap versions.
 func (d *DB) ReplaceQuestion(ctx context.Context, id string, q *Question) (bool, error) {
 	if q == nil || q.RunID == "" || q.IdempotencyKey == "" {
 		return false, errors.New("store: replace question: run_id and idempotency_key are required")
@@ -150,6 +151,8 @@ func (d *DB) ReplaceQuestion(ctx context.Context, id string, q *Question) (bool,
 			return ErrQuestionClosed
 		case cur.InPerson != q.InPerson || !sameFrame(cur, q) || q.DeadlineMinutes != 0 && q.DeadlineMinutes != cur.DeadlineMinutes:
 			return ErrQuestionReplaceChanges
+		case cur.Version >= QuestionVersionCap:
+			return &QuestionVersionsFullError{ID: id, NoDefault: cur.Default == ""}
 		}
 		if _, txErr = tx.ExecContext(ctx, `UPDATE questions SET version = version + 1, options = ?, asker_pick = ?, asker_reason = ?
 			WHERE id = ? AND state = 'open' AND version = ?`, string(options), q.Pick, q.Reason, id, cur.Version); txErr != nil {

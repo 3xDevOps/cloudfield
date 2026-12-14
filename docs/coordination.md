@@ -1663,7 +1663,14 @@ under a key that asked a question, rather than replaced one, is refused with
 `CodeConflict`. Anything else is refused with
 `CodeInvalidParams`, and a
 question that is not the session's own open one with `CodeNotFound` or
-`CodeConflict`. A needs-input question cannot be replaced.
+`CodeConflict`. A needs-input question cannot be replaced. A question has
+at most 16 versions; a replacement past them is refused with
+`CodeConflict`: `question q-… has 16 versions, the most it may have;
+withdraw it with ask --withdraw q-…, then ask again under a new
+idempotency key; if the withdrawal is refused because the question was
+answered, read that answer in your inbox instead`. For a question without
+a default, which `ask --owner` cannot file, the refusal says instead to
+put it in your next report's questions under a new idempotency key.
 
 The answer arrives as inbox mail of kind `reply` whose `correlation_id` is the
 question id, and wakes the session as other mail does:
@@ -1757,6 +1764,14 @@ asks, deadline included; a retry under that ask's, or a replacement's,
 when it asks what that key asked: text, kind of ask, options and their
 pictures, `pick`, `reason`, `default`, `deadline_minutes`, `urgency`,
 `in_person` and `group`. Anything else is refused with `CodeConflict`.
+Such an open question matches at most 16 new `idempotency_key`s; the next
+one is refused with `CodeConflict`: `question q-… already matched 16
+idempotency keys; retry one of those asks with its key and its payload
+unchanged, or, while it has fewer than 16 versions, replace it with
+replaces`. A retry under a key it matched, with what that key asked,
+still returns it, answered or not. A report's question is not refused:
+its match takes the place of the question's oldest matched key, so a
+retry of any of the latest 16 reports that asked it still returns it.
 
 `cloudfield-internal question q-… --version <n>` (`coord.question`) returns
 that version of a question the session asked, or whose answer mail reached it as the parent of
@@ -1937,6 +1952,52 @@ answered or dismissed it and the device the call came from, when the
 connection names one; both methods are in the
 [audit history](connectors.md#audit-history) with the question id.
 
+#### Ask for new pictures
+
+A person who may answer a question with pictures may ask the session for
+new ones instead (`question.pictures.request`: `question_id`, the
+`version` they saw and an `idempotency_key`). It admits exactly who
+`question.answer` admits, and refuses any connector and the Assistant
+with `CodeDenied`. In one transaction the server records the request on
+the question and writes the asking session this mail, of kind
+`message`, composed from the question id alone:
+`` Your owner asks for new pictures for your question q-…. Take them again
+and replace that question's pictures; the question stays open. Replace them
+with `cloudfield-internal ask --owner --question-file <path> --replaces
+q-…`, or aether_ask with replaces. `` It wakes the session as other mail
+does; it is never a prompt, so it neither answers nor supersedes a
+needs-input question. `requested` means the mail is written. A question
+takes one request per version, whoever asks and from whatever client: a
+later one returns `already_requested` and writes nothing, and a retry under
+the first request's key returns `requested`. An `ask` item's question
+carries `pictures_requested` (`at`, `by_name`) while its current
+version has a request; a replacement, which raises the version, clears it.
+
+A request never answers or closes the question. It is refused with a
+`data` of `{"reason", "version", "state"}`: `session_ended` once the
+asking session ended, `question_closed` once the question is answered,
+defaulted or otherwise closed, `version_changed` for another version than
+the current one, `no_pictures` for a version that shows no pictures, and
+`answer_first` while the asking session waits on an open needs-input
+question, which is answered first, each `CodeConflict`; `control_held` while another member controls the
+session. A caller who may not ask, whether a connector, the Assistant, a
+member without steer or one who does not answer the question now, gets
+`CodeDenied` with `data` `{"reason": "not_allowed"}` and nothing about the
+question. A question in a workspace the caller cannot reach gets the same
+`question.pictures.request: unknown question <id>` as one that does not
+exist. A needs-input question takes none (`CodeInvalidParams`), and the
+method is `CodeUnavailable` while the server takes no picture questions.
+Each request is in the audit history, as answers are, with the question
+id as its target. Another member's request is listed only to a reader who
+reaches every workspace of the asking session, and an unknown question's
+entry names no workspace.
+
+A protected session is not woken and cannot replace its pictures, so
+there `requested` only promises the request and its mail are stored.
+`by_name` is the requester's name when they asked. A retry under the first
+request's key returns `requested`, even once the question moved to a later
+version, until a request for a later version is recorded.
+
 #### Where a person sees a question
 
 With the setting on, `attention.list` lists each open question as an item of
@@ -2054,12 +2115,14 @@ is in Needs you in the Cloudfield dashboard (cfd gui)`; every
 other refusal is printed as the server wrote it. The same
 command sends a late answer to a question that took its default while its
 session is live, however long ago. Connectors answer with `aether_answer`:
-`answer_id` is the question id, with `option_id` or `answer`, and the scopes
-above apply. `aether_get_session` keeps the session's own most urgent need
+`answer_id` is the question id, with `option_id` or `answer`, and
+`version` where its item lists one; the scopes above apply. `aether_get_session` keeps the session's own most urgent need
 under `needs_you` and lists its questions apart under `questions`, each with
 the `answer_with` that answers it. The Assistant's
 `aether_answer` refuses a session's question before calling the server.
-The Assistant's tool socket refuses, before any card or grant decision, a
+The Assistant's list shows no `version` or `pictures`, and the
+`answer_with` of a question with pictures, a group or a version past 1
+names a person. The Assistant's tool socket refuses, before any card or grant decision, a
 `question.answer` that names a `version`, even 0, or answers a question
 with pictures, a group or a version past 1: `question <id> has pictures, a
 group or a later version, so the Assistant cannot answer it; answer it

@@ -255,6 +255,8 @@ func newQuestion(run domain.RunID, source, key, text string, c protocol.CoordQue
 const picturesNotYet = "pictures, groups and replaces are not available yet; ask without them"
 
 func questionError(method string, run domain.RunID, err error) *protocol.Error {
+	var full *store.QuestionKeysFullError
+	var versions *store.QuestionVersionsFullError
 	switch {
 	case errors.Is(err, store.ErrQuestionCap):
 		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
@@ -270,6 +272,17 @@ func questionError(method string, run domain.RunID, err error) *protocol.Error {
 		return invalidParams(method, "a needs-input question cannot be replaced; your next report replaces it")
 	case errors.Is(err, store.ErrQuestionsOff):
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": the workspace has the questions setting off"}
+	case errors.As(err, &full):
+		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
+			"%s: question %s already matched %d idempotency keys; retry one of those asks with its key and its payload unchanged, or, while it has fewer than %d versions, replace it with replaces", method, full.ID, store.QuestionKeyCap, store.QuestionVersionCap)}
+	case errors.As(err, &versions):
+		again := "ask again under a new idempotency key"
+		if versions.NoDefault {
+			again = "put it in your next report's questions under a new idempotency key, as it has no default"
+		}
+		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
+			"%s: question %s has %d versions, the most it may have; withdraw it with ask --withdraw %s, then %s; if the withdrawal is refused because the question was answered, read that answer in your inbox instead",
+			method, versions.ID, store.QuestionVersionCap, versions.ID, again)}
 	case errors.Is(err, store.ErrQuestionReplaceChanges):
 		return invalidParams(method, "replaces keeps the text, options, default, urgency, in_person and group of the question and changes only pictures, pick and reason; ask a new question to change more")
 	}
