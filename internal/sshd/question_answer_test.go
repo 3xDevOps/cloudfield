@@ -167,7 +167,7 @@ func TestConnectorQuestionAnswerScopes(t *testing.T) {
 		t.Fatalf("write connector on a blocking question = %v, want the control scope", perr)
 	}
 	if _, perr := answerQuestion(t, connector(ConnectorScopeControl), protocol.QuestionAnswerParams{QuestionID: inPerson, OptionID: "wait"}); perr == nil ||
-		perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "is for a person in the Cloudfield app or CLI") {
+		perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "is marked for a person, so only a person answers it") {
 		t.Fatalf("connector on an in-person question = %v, want a refusal", perr)
 	}
 	if state, perr := answerQuestion(t, connector(ConnectorScopeControl), protocol.QuestionAnswerParams{QuestionID: blocking, OptionID: "merge"}); perr != nil || state != protocol.QuestionAnswered {
@@ -201,7 +201,7 @@ func TestInPersonNeedsInputRefusesConnectors(t *testing.T) {
 	}
 	write := e.srv.ConnectorLocal(ConnectorGrant{Member: e.member.ID}, "con-test", "ChatGPT", []string{ConnectorScopeRead, ConnectorScopeWrite})
 	if _, perr := answerQuestion(t, write, protocol.QuestionAnswerParams{QuestionID: needs.ID, Text: "yes, rotate it"}); perr == nil ||
-		perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "is for a person in the Cloudfield app or CLI") {
+		perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "is marked for a person, so only a person answers it") {
 		t.Fatalf("write connector on the needs-input question = %v, want an in-person refusal", perr)
 	}
 }
