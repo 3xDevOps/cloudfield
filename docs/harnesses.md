@@ -1,18 +1,21 @@
 # Agents
 
-Cloudfield does not install or bundle coding agents. You install the agent CLI
-in your [environment](environments.md) (your own persistent container shell) and
-sign in with the vendor's own login. Sessions then launch that CLI inside a
-container. This guide lists which agents work, how to sign in to each, and what
-does not work. Terms such as session, subsession and workspace are in the
-[glossary](README.md#concepts).
+Choose a coding agent, install its CLI and sign in with the vendor.
+For a supported agent, Cloudfield runs the installer when you click
+**Install** in **Set up** or run
+`cloudfield agent add <name>`. It installs into your [environment](environments.md),
+your personal sandbox on the server. Your sessions use that installation.
+
+On v0.10.0, [sign in to Codex](#codex) with a device code.
+**Developer nightly** notes describe newer options for fast iteration. If your release lacks the `cfd`
+shortcut, use `cloudfield` throughout this guide.
 
 ## Supported agents
 
-Cloudfield launches an agent in one of two modes. **Standard** shows the agent's
+Cloudfield has three launch modes. **Standard** shows the agent's
 own terminal UI. **Enhanced** drives the agent over the Agent Client Protocol
 and shows messages, tool calls and permission prompts as dashboard controls
-([Enhanced sessions](enhanced-sessions.md)). A third mode, **Background**, runs the
+([Enhanced sessions](enhanced-sessions.md)). **Background** runs the
 agent once without input, commits the result and exits.
 
 | `--agent` | CLI | Sign in | Known limits |
@@ -27,7 +30,7 @@ agent once without input, commits the result and exits.
 | `opencode` | OpenCode | `opencode auth login` | Never auto-updated; reports no usage |
 | `pi` | pi | `/login` inside `pi` | None known |
 
-What each agent can do:
+What each agent can do (side questions require a developer nightly):
 
 | `--agent` | Standard status | Standard mail | Enhanced | Mode switch | Background tasks | Idle sleep | Side questions | Set up suggests |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -88,13 +91,16 @@ Other CLIs work as [custom agents](#custom-and-unlisted-agents).
 
 You do this once per agent, per person.
 
-1. On your own computer, install the agent:
+1. On your own computer, replace `<name>` with an agent from the table.
+   For example, install Codex with its Enhanced adapter by running
+   `cloudfield agent add codex --enhanced`. For Standard, use
+   `cloudfield agent add <name>`.
 
-   ```sh
-   cfd agent add <name>
-   ```
+   On v0.10.0, run the command with your environment's main terminal at
+   a shell prompt. The CLI runs the installer in that terminal and leaves
+   you there. Wait for it to finish and type `exit` to return to your computer.
 
-   For a shipped agent, on a terminal, this opens a new tab of your
+   **Developer nightly.** For a shipped agent, the CLI opens a new tab of your
    environment's terminal, named `install-<name>-<six letters or digits>`,
    types `sh -c '<install command>' && exit` into it and attaches your
    terminal until the tab closes. A successful install closes the tab; a
@@ -114,10 +120,17 @@ You do this once per agent, per person.
    **Agents** page or onboarding's **Agent** step does the same: it lets you
    pick Standard or Enhanced, installs the agent and offers sign-in.
 
-   The environment has no `cfd` command, so run
-   `cfd` commands on your computer, never in this shell.
+   Run `cloudfield` on your computer. It is not installed in the environment.
 
-2. Sign in. In the dashboard, **Agents** > **Sign in** on the agent's row opens
+2. Sign in. On v0.10.0, click **Log in** for the installed agent
+   on the **Agents** page. If setup is still open, continue there. Choose
+   **Copy login command**, paste it at a shell prompt in the environment
+   terminal, check the command and press Enter. For the CLI, run
+   `cloudfield agent login <name>` on your computer with the same terminal
+   free. Complete sign-in. Before typing `exit` at the main shell prompt,
+   save any work in other environment tabs. They close too.
+
+   **Developer nightly.** **Agents** > **Sign in** on the agent's row opens
    the sign-in dialog ([agents.md](agents.md#sign-in-from-the-dashboard)).
    [Codex API key sign-in](#codex) needs no terminal. Otherwise the dialog runs
    the agent's own sign-in command (the **Sign in** column above, such as
@@ -126,31 +139,24 @@ You do this once per agent, per person.
    appear only for Claude Code's and Codex's own sign-in hosts. When the
    sign-in link redirects to a `localhost` callback (a loopback OAuth link,
    as opencode, pi and omp print), the dialog shows it only in its terminal:
-   run `cfd forward terminal <callback-port>` on your computer, then
+   run `cloudfield forward terminal <callback-port>` on your computer, then
    copy the link the sign-in printed and open it on that computer. Or sign in
    in a terminal tab of the Environment page on a gateway that can forward,
    where clicking the link starts the forward. The alternative, from your own
-   computer:
-
-   ```sh
-   cfd agent login <name>
-   ```
+   computer, is `cloudfield agent login <name>`.
 
    On a terminal, this opens the environment's terminal with the agent's
    sign-in command typed (the **Sign in** column above); finish it there. The
    environment has no browser: open the URL the CLI prints in your own browser.
    In a dashboard terminal tab (not the sign-in dialog), clicking an OAuth URL
    with a loopback redirect starts the callback forward for you. From the CLI, start it yourself in a second
-   terminal on your computer before you finish the browser flow:
-
-   ```sh
-   cfd forward terminal <callback-port>
-   ```
+   terminal on your computer before you finish the browser flow. Run
+   `cloudfield forward terminal <callback-port>` with the port from the URL.
 
    Device-code logins need no forward.
 
    Without a terminal, Codex accepts a [key on stdin](#codex) or a
-   device code. By default `cfd agent login codex` runs
+   device code. By default `cloudfield agent login codex` runs
    `codex login --device-auth` in a new terminal tab, `login-codex-<id>`,
    prints its output as plain text as it arrives, so the URL and code reach
    you, and waits for it to end. It then prints
@@ -176,7 +182,7 @@ You do this once per agent, per person.
 3. Check the agent:
 
    ```sh
-   cfd agent list
+   cloudfield agent list
    ```
 
    ```text
@@ -194,7 +200,7 @@ You do this once per agent, per person.
    login when it starts. To check a Claude Code or Codex subscription, run
 
    ```sh
-   cfd account usage
+   cloudfield account usage
    ```
 
    ```text
@@ -207,20 +213,20 @@ You do this once per agent, per person.
    `--json` prints the `account.usage` result.
 
 The login and executable live in your home, so every container you launch sees
-them. If you skip the login, the agent's own login prompt appears in the session's
-terminal. Attach with `cfd attach <session>` and finish it there.
+them. If sign-in fails, return to step 2 and retry.
 
 Installing `codex`, `pi`, `opencode`, `copilot` or `gemini` needs `npm`. If `npm` is not on
 the environment's `PATH`, the install fails with, for example,
 `npm is not in this environment's PATH, and codex installs through npm`. The
-dashboard's **Set up** and `cfd agent add` without a terminal run the
+dashboard's **Set up** and `cloudfield agent add` without a terminal run the
 install under `mktemp` and `timeout`, so the image must provide both. Without
 them it fails with `timeout: not found` and exit status 127.
 
 ### Use an API key
 
-For [Codex](#codex), save the key for all session modes with
-`cfd agent login codex --with-api-key`.
+**Developer nightly.** For [Codex](#codex), save the key for all session
+modes with `cloudfield agent login codex --with-api-key`. On v0.10.0 use
+[device sign-in](#codex).
 
 For an agent that reads a key from the environment, a workspace secret
 supplies it to sessions in one workspace. For example, for Claude Code run
@@ -275,9 +281,9 @@ While the server knows a login is signed out:
 | **Agents** page | **Signed out** or **Sign-in refused** with the problem, and **Sign in again** (**Log in** where the gateway serves no terminal socket) |
 | **Settings → Agents** | **Signed out** or **Sign-in refused** with the problem and no sign-in action: **Open Agents** is the route. The signed-out band offers **Sign in again** there only when the server has the terminal socket |
 | Launch dialog | **Signed out** or **Sign-in refused** on the account or agent, with the problem and the way to sign in |
-| `cfd agent list` | `signed out` under `LOGIN`, then `claude is signed out: <problem>` and `sign in again: ...` |
+| `cloudfield agent list` | `signed out` under `LOGIN`, then `claude is signed out: <problem>` and `sign in again: ...` |
 | `cfd status` | `agent: claude: installed, signed out: <problem>` and `next:` naming `cfd agent login claude` |
-| `cfd agent list --json`, `agent.list` | `login_problem`, and `login_blocks_launch` |
+| `cloudfield agent list --json`, `agent.list` | `login_problem`, and `login_blocks_launch` |
 | Connector `aether_launch_options`, `aether_list_workspaces` | `signed_in: false` and `signed_out` with the problem, the way to sign in, and whether a launch is refused until then |
 | A refused turn or open | The session's reason ends with whose login it is and where to sign in ([enhanced-sessions.md](enhanced-sessions.md)) |
 
@@ -305,7 +311,7 @@ the server cannot see, such as an `apiKeyHelper` or `env` in
 login with the agent's own sign-out, or sign in again.
 
 The account's owner signs in again on the **Agents** page (**Sign in again**) or with
-`cfd agent login <name>`. Nothing needs dismissing: every surface reads the
+`cloudfield agent login <name>`. Nothing needs dismissing: every surface reads the
 login again and clears by itself.
 
 ### Enhanced adapters
@@ -313,7 +319,7 @@ login again and clears by itself.
 Some agents serve ACP from their own CLI (`omp acp`, `opencode acp`,
 `copilot --acp`, `gemini --acp`, `agent --force acp`). Installing the agent
 installs that. Claude Code, Codex and pi need a separate npm adapter package:
-`claude-agent-acp`, `codex-acp` and `pi-acp`. `cfd agent add <name>
+`claude-agent-acp`, `codex-acp` and `pi-acp`. `cloudfield agent add <name>
 --enhanced` installs the agent and its adapter, pinned to the version Cloudfield
 tests against. The dashboard's **Set up** does the same when you pick Enhanced.
 
@@ -336,18 +342,18 @@ account owner's that a session on a shared account borrows, the session runs
 `--version` of the CLI it finds on `PATH` before the adapter starts, one more
 start of the CLI, and a CLI that prints no version Cloudfield can read within
 10 seconds counts as older. Update a CLI in your home in
-`cfd terminal`, with `claude update` or the `npm install` line under
+`cloudfield terminal`, with `claude update` or the `npm install` line under
 [Codex](#codex), and one installed in the image by rebuilding the image. A
 `CLAUDE_CODE_EXECUTABLE` or `CODEX_PATH` set as a workspace variable wins, so
 a session can go back to the adapter's own Codex with `CODEX_PATH` set to
 `<home>/.local/lib/node_modules/@agentclientprotocol/codex-acp/node_modules/.bin/codex`,
-where `<home>` is what `echo "$HOME"` prints in `cfd terminal`: `/root`, or
+where `<home>` is what `echo "$HOME"` prints in `cloudfield terminal`: `/root`, or
 `/home/aether` in an image whose user is not root.
 
 ### Per-agent setup
 
 Run each login from the dashboard's **Agents** page, or in your environment's
-shell, which `cfd terminal` opens from your computer. API keys set in the server's environment
+shell, which `cloudfield terminal` opens from your computer. API keys set in the server's environment
 (`/etc/aether/aether-server.env` with the shipped systemd unit) replace the
 login. To send an agent through a model gateway such as LiteLLM or OpenRouter,
 also set the base-URL variable its section names. A variable Cloudfield does not
@@ -365,9 +371,11 @@ Console account** saves an Anthropic profile and creates no API key, and
 describes the question at `/login` and lists settings, such as
 `forceLoginOrgUUID`, under which the first answer is not offered
 ([Claude Code authentication](https://code.claude.com/docs/en/authentication#sign-in-without-an-api-key)).
-The table below says where each is kept by what was saved. The dashboard's
+The table below says where each is kept by what was saved.
+
+**Developer nightly.** The dashboard's
 sign-in dialog asks **Claude subscription** or **Anthropic Console** and runs
-the matching command; the CLI runs the second with `cfd agent login
+the matching command; the CLI runs the second with `cloudfield agent login
 claude --console` ([agents.md](agents.md#claude-subscription-or-anthropic-console)).
 `/status` shows which credential is active. Where the login lands depends on
 the account:
@@ -459,11 +467,11 @@ Cloudfield updates Claude Code itself, with `claude update`
 gets `DISABLE_AUTOUPDATER=1`: no Claude Code a session starts downloads an
 update of its own into the home all your sessions share. The variable also
 stops Claude Code's automatic plugin updates in sessions; `claude` in
-`cfd terminal` still makes them.
+`cloudfield terminal` still makes them.
 
 Claude Code deletes conversations older than its `cleanupPeriodDays`, 30
 days by default, including ones a session may still resume. Every session's
-container or VM, `cfd terminal`, a sign-in and the update container get one
+container or VM, `cloudfield terminal`, a sign-in and the update container get one
 file, `/etc/claude-code/managed-settings.d/cloudfield.json`, that sets
 `cleanupPeriodDays` to 3650; the server keeps it in
 `<data dir>/scheduler/claude-code`. Docker mounts it read-only. A session VM
@@ -505,24 +513,22 @@ shows in an Enhanced session's chat.
 
 #### Codex
 
-From your computer, choose how to sign in to your default Codex account.
-
-```sh
-cfd agent login codex                  # ChatGPT device code
-cfd agent login codex --with-api-key   # OpenAI API billing
-```
-
-The first runs `codex login --device-auth`. Open the URL and enter the
-one-time code. Enable device codes in your ChatGPT security settings or
+For ChatGPT device sign-in, run `cloudfield agent login codex` on your
+computer. It starts `codex login --device-auth` in your environment.
+Open the URL and enter the one-time code.
+Enable device codes in your ChatGPT security settings or
 your ChatGPT workspace permissions ([OpenAI](https://learn.chatgpt.com/docs/auth)).
 
-The second prompts with input hidden or reads one key from stdin (up to
+**Developer nightly.** API key sign-in and named Codex logins require a
+newer release than v0.10.0. For API billing, run
+`cloudfield agent login codex --with-api-key` instead. It prompts with
+input hidden or reads one key from stdin (up to
 4096 printable ASCII bytes without spaces, with an optional final newline).
 Never pass the key as an argument. Cloudfield runs
 [`codex login --with-api-key`](https://developers.openai.com/codex/cli/reference/)
 with a pipe in your environment. It checks that Codex saved the supplied
 key. Only a successful request using that key proves that OpenAI accepts it.
-`cfd account usage` reports `unsupported` for API keys.
+`cloudfield account usage` reports `unsupported` for API keys.
 
 Both save the default login in `~/.codex/auth.json` for Standard, Enhanced
 and Background sessions across workspaces. Completing device sign-in replaces
@@ -608,7 +614,7 @@ the agent database under `~/.omp/agent/`. `ANTHROPIC_API_KEY` or
 `ANTHROPIC_BASE_URL` sends Anthropic requests to a gateway.
 
 `omp` is a shipped name, and a shipped name always wins over a definition you
-stored with `cfd agent add omp`. To launch your own build, register it under
+stored with `cloudfield agent add omp`. To launch your own build, register it under
 a name Cloudfield does not ship.
 
 #### OpenCode
@@ -1213,7 +1219,7 @@ prints it from the server on a resume or a compaction.
 Any CLI can be a session's agent. Register one for yourself:
 
 ```sh
-cfd agent add mycli --standard "mycli {task}" --background "mycli -p {task}"
+cloudfield agent add mycli --standard "mycli {task}" --background "mycli -p {task}"
 ```
 
 Without flags the command prompts for `Standard command [<name> {task}]:` and
@@ -1230,7 +1236,7 @@ in.
 | `--login <path>` | A login file, such as `--login ~/.cursor/auth.json`. With it the Agents page shows **Login found**. Without it setup never shows the agent as logged in |
 
 The name is what you choose at launch, and it need not match the executable.
-`cfd agent add mycursor --standard "agent {task}"` runs `agent`. Cloudfield
+`cloudfield agent add mycursor --standard "agent {task}"` runs `agent`. Cloudfield
 ships inbox hooks for a fixed set of names, so a differently named agent gets
 none and `cloudfield-internal skill` says `no packaged integration`.
 
