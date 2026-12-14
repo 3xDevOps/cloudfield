@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { create } from 'zustand'
-import { ArrowLeft, Check, CircleAlert, Clock, Columns2, GitCommitHorizontal, MessageSquare, Monitor, Smartphone } from '@/components/icons'
+import { ArrowLeft, ArrowUp, Check, CircleAlert, Clock, Columns2, GitCommitHorizontal, MessageSquare, Monitor, Smartphone } from '@/components/icons'
 import { choices, choiceOf, refusalOf, type Choice, type Viewport } from '@/components/focus/decisions'
 import { Picture } from '@/components/focus/picture'
 import { Button } from '@/components/ui/button'
@@ -51,7 +51,7 @@ function OptionTile({ runID, choice, picked }: { runID: string; choice: Choice; 
         </span>
       )}
       <span className="flex min-w-0 flex-col items-start gap-1">
-        <span className="break-words"><span className="text-muted">{choice.letter}</span> {choice.label}</span>
+        <span className="break-words"><span className="text-muted">{choice.letter}</span> <span className="text-text">{choice.label}</span></span>
         {picked && <span className="hidden h-5 items-center rounded-chip bg-accent-soft px-1.5 text-ui-sm text-accent @3xl:inline-flex">Agent’s pick</span>}
       </span>
     </RadioPillsItem>
@@ -64,12 +64,14 @@ function Frame({ runID, choice, viewport, label }: { runID: string; choice: Choi
   const at = Math.min(index, Math.max(pictures.length - 1, 0))
   const picture: QuestionPicture | undefined = pictures[at]
   const Icon = sizeIcon[viewport]
+  // A tall phone picture alone gets a fixed frame that leaves the actions on screen; beside the desktop one it keeps its shape.
+  const fixed = !picture?.width || (viewport === 'phone' && !label)
   return (
     <figure className="flex min-w-0 flex-col gap-2">
       {label && <figcaption className="flex items-center gap-1.5 text-ui-sm text-muted"><Icon aria-hidden className="size-3.5" />{sizeLabel[viewport]}</figcaption>}
       <div
-        className={cn('relative w-full overflow-hidden rounded-panel border border-seam bg-canvas', viewport === 'phone' ? 'max-h-[28rem]' : 'max-h-[24rem]', !picture?.width && (viewport === 'phone' ? 'h-[28rem]' : 'h-[24rem]'))}
-        style={picture?.width && picture.height ? { aspectRatio: `${picture.width} / ${picture.height}` } : undefined}
+        className={cn('relative w-full overflow-hidden rounded-panel border border-seam bg-canvas', fixed ? 'h-[min(28rem,38dvh)]' : 'max-h-[min(24rem,55dvh)]')}
+        style={!fixed && picture?.width && picture.height ? { aspectRatio: `${picture.width} / ${picture.height}` } : undefined}
       >
         {picture ? (
           <Picture key={`${picture.packet_id}/${picture.artifact_id}`} runID={runID} picture={picture} />
@@ -110,7 +112,7 @@ function Words({ question: q, title, busy, onSend, onCancel }: { question: Atten
   }
   return (
     <form
-      className="flex flex-col gap-2"
+      className="flex flex-col gap-3"
       onSubmit={(event) => {
         event.preventDefault()
         send()
@@ -138,7 +140,7 @@ function Words({ question: q, title, busy, onSend, onCancel }: { question: Atten
       {empty && <p role="alert" className="text-ui-sm text-state-failed">Enter an answer before sending.</p>}
       <div className="flex justify-end gap-2">
         <Button type="button" variant="secondary" disabled={busy} onClick={onCancel}>Cancel</Button>
-        <Button type="submit" disabled={busy}>Send answer</Button>
+        <Button type="submit" disabled={busy}><ArrowUp aria-hidden className="size-4" />Send answer</Button>
       </div>
     </form>
   )
@@ -253,11 +255,11 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
       {replaced && <Callout tone="needs-you" role="status">New pictures are ready. Review them before confirming.</Callout>}
       {problem?.kind === 'changed' && <Callout tone="needs-you" role="alert">This decision changed. Review it again.</Callout>}
       {hasPictures && (
-        <RadioPills aria-label="Picture size" value={size} onValueChange={(value) => setSize(value as Size)}>
+        <RadioPills aria-label="Picture size" value={size} onValueChange={(value) => setSize(value as Size)} className="grid w-full grid-cols-3 @3xl:flex @3xl:w-max">
           {(['desktop', 'phone', 'compare'] as const).map((value) => {
             const Icon = sizeIcon[value]
             return (
-              <RadioPillsItem key={value} value={value} disabled={value === 'compare' && !canCompare} aria-label={value === 'compare' ? 'Compare desktop and phone' : sizeLabel[value]}>
+              <RadioPillsItem key={value} value={value} disabled={value === 'compare' && !canCompare} aria-label={value === 'compare' ? 'Compare desktop and phone' : sizeLabel[value]} className="justify-center">
                 <Icon aria-hidden className="size-4" />
                 {sizeLabel[value]}
               </RadioPillsItem>
@@ -279,11 +281,14 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
           choice ? (
             size === 'compare' ? (
               <div className="flex flex-col gap-2">
-                <div className="grid grid-cols-[minmax(0,3fr)_minmax(0,1fr)] gap-3 rounded-panel border border-seam bg-chrome p-3">
+                <div className="grid grid-cols-[minmax(0,3fr)_minmax(0,1fr)] items-start gap-3 rounded-panel border border-seam bg-chrome p-3">
                   <Frame runID={item.run_id} choice={choice} viewport="desktop" label />
                   <Frame runID={item.run_id} choice={choice} viewport="phone" label />
                 </div>
-                <p className="text-ui-sm"><span className="text-text">{choice.letter} · {choice.label}</span> <span className="text-muted">{choice.pictures.desktop[0]?.caption}</span></p>
+                <p className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-ui-sm">
+                  <span><span className="text-text">{choice.letter} · {choice.label}</span> <span className="text-muted">{choice.pictures.desktop[0].caption}</span></span>
+                  <Revision picture={choice.pictures.desktop[0]} />
+                </p>
               </div>
             ) : (
               <Frame key={`${choice.id}/${size}`} runID={item.run_id} choice={choice} viewport={size} />

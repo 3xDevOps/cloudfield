@@ -45,9 +45,9 @@ function Row({ item, onOpen }: { item: AttentionItem; onOpen: (questionID: strin
           <span className="break-words">{q.text}</span>
           <span className="text-ui-sm text-muted">{facts(item)}</span>
           {thumbs.length > 0 && (
-            <span aria-hidden className="hidden gap-1.5 @2xl:flex">
+            <span aria-hidden className="flex gap-1.5">
               {thumbs.map((picture) => (
-                <span key={`${picture.packet_id}/${picture.artifact_id}`} className="h-16 w-32 overflow-hidden rounded-control border border-seam bg-canvas">
+                <span key={`${picture.packet_id}/${picture.artifact_id}`} className="h-12 min-w-0 flex-1 overflow-hidden @2xl:h-16 @2xl:w-32 @2xl:flex-none rounded-control border border-seam bg-canvas">
                   <Picture runID={item.run_id} picture={picture} thumbnail />
                 </span>
               ))}
@@ -76,16 +76,16 @@ export function DecisionGroupCard({ group, onOpen }: { group: DecisionGroup; onO
         source={[group.name && group.item.title, workspace, plural(group.items.length, 'decision')].filter(Boolean).join(' · ')}
         meta={group.item.since && <RelativeTime at={group.item.since} compact />}
         footer={(
-          <div className="flex flex-col gap-3 border-t border-seam p-3">
+          <div className="flex flex-col border-t border-seam">
             {sent && (
-              <p role="status" className="flex items-center gap-1.5 text-ui-sm text-state-done">
+              <p role="status" className="flex items-center gap-1.5 border-b border-seam px-4 py-2.5 text-ui-sm text-state-done">
                 <CircleCheck aria-hidden className="size-4" />
                 Answer sent to the session
               </p>
             )}
-            <div className="flex flex-col gap-3 @3xl:grid @3xl:grid-cols-2 @3xl:items-center">
+            <div className="flex flex-col gap-3 p-3 @3xl:grid @3xl:grid-cols-2 @3xl:items-center">
               {lead && (
-                <div className="flex flex-col items-start gap-2 p-2">
+                <div className="flex flex-col items-start gap-2 px-1 py-2">
                   <Badge tone="needs-you"><CircleAlert aria-hidden />Blocks work</Badge>
                   <p className="text-title break-words text-text">{lead.question!.text}</p>
                   {lead.question!.in_person && <p className="flex items-center gap-1.5 text-ui-sm text-muted"><Lock aria-hidden className="size-4" />Only you can answer</p>}
