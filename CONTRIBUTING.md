@@ -7,6 +7,12 @@ server (`cloudfield-server`) that runs coding agents in containers, a client CLI
 binaries. Terms such as session, workspace and environment are explained in the
 [glossary](docs/README.md#concepts).
 
+If a test, CI job or packaging tool names a missing contributor file
+under `docs/`, look for the same path under [engineering/](engineering/README.md).
+For example, `docs/testing.md` moved to [engineering/testing.md](engineering/testing.md).
+The [connector listings](engineering/README.md#maintain-listings-and-examples)
+and their policy drafts moved there too.
+
 ```mermaid
 flowchart LR
   A[Change code] --> B[make build]
@@ -513,7 +519,9 @@ has the local check and how to force the CI jobs on a branch.
 Commit messages, pull request titles and code style follow
 [AGENTS.md](AGENTS.md#commits). For any change a user sees, update the
 [reader guides](docs/README.md) in the same pull request. Link new guides
-from the index. Cloudfield embeds the Markdown files at the top of `docs/`.
+from the index with a relative link such as `[Install](install.md)`.
+Cloudfield embeds the Markdown files at the top of `docs/`. Run
+`make public-audit` to check for unlisted guides.
 Put new engineering notes, designs and contributor guides in
 [engineering/](engineering/README.md), outside the product. Update
 existing references at the paths in that index. Both directories are
