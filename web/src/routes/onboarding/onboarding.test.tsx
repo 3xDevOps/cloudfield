@@ -223,14 +223,77 @@ describe('onboarding wizard', () => {
     expect(currentStep()).toContain('Repository')
   })
 
-  it('gives a member who cannot add a workspace an Ask an admin state and a way on to Agent', async () => {
-    seed({ info: { ...serverInfo, member: { ...alice, role: 'collaborator' } }, members: { [alice.id]: { ...alice, role: 'collaborator' } } })
+  const asRole = (role: 'collaborator' | 'viewer', features = serverInfo.features) => ({
+    info: { ...serverInfo, features, member: { ...alice, role } },
+    members: { [alice.id]: { ...alice, role } },
+  })
+
+  it('tells a collaborator with no workspace to ask for access, checks again and offers a way on to Agent', async () => {
+    seed({ ...asRole('collaborator'), workspaces: {} })
+    let answer: (list: typeof workspace[]) => void = () => {}
+    const workspaceListFull = vi.fn().mockResolvedValueOnce([]).mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
+    render(<OnboardingRoute params={{}} client={fakeApi({ workspaceListFull })} />)
+
+    expect(await screen.findByText('Ask for workspace access')).toBeDefined()
+    expect(screen.getByText('Ask the workspace owner or a super admin to give you access. If the project is new, ask an admin to add it. You can set up an agent while you wait.')).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Create from local clone' })).toBeNull()
+    const again = screen.getByRole<HTMLButtonElement>('button', { name: 'Check again' })
+    fireEvent.click(again)
+    await waitFor(() => expect(again.disabled).toBe(true))
+    act(() => answer([workspace]))
+    expect(await screen.findByRole('button', { name: `Use ${workspace.name}` })).toBeDefined()
+    expect(screen.queryByText('Ask for workspace access')).toBeNull()
+    expect(workspaceListFull).toHaveBeenCalledTimes(2)
+  })
+
+  it('lets a collaborator waiting for access go on to Agent', async () => {
+    seed({ ...asRole('collaborator'), workspaces: {} })
     render(<OnboardingRoute params={{}} client={fakeApi({ workspaceListFull: vi.fn(async () => []) })} />)
 
-    expect(await screen.findByText('Ask an admin to add a workspace')).toBeDefined()
-    expect(screen.queryByRole('button', { name: 'Create from local clone' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Continue to Agent' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue to Agent' }))
     expect(currentStep()).toContain('Agent')
+  })
+
+  it('keeps the error and its retry, without access advice, when checking again fails', async () => {
+    seed({ ...asRole('collaborator'), workspaces: {} })
+    const workspaceListFull = vi.fn().mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('workspace.list: server unreachable'))
+    render(<OnboardingRoute params={{}} client={fakeApi({ workspaceListFull })} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Check again' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('server unreachable')
+    expect(screen.getByRole('button', { name: 'Retry workspace list' })).toBeDefined()
+    expect(screen.queryByText('Ask for workspace access')).toBeNull()
+  })
+
+  it('keeps the Ask an admin state for a viewer and on a server without workspace access', async () => {
+    for (const extra of [asRole('viewer'), asRole('collaborator', [])]) {
+      seed({ ...extra, workspaces: {} })
+      const view = render(<OnboardingRoute params={{}} client={fakeApi({ workspaceListFull: vi.fn(async () => []) })} />)
+      expect(await screen.findByText('Ask an admin to add a workspace')).toBeDefined()
+      expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull()
+      expect(screen.getByRole('button', { name: 'Continue to Agent' })).toBeDefined()
+      view.unmount()
+    }
+  })
+
+  it('sends a collaborator with no workspace from First session to check access', async () => {
+    seed({ ...asRole('collaborator'), workspaces: {}, onboardingStep: 'First session', onboardingFurthest: 'First session' })
+    render(<OnboardingRoute params={{}} client={fakeApi({ workspaceListFull: vi.fn(async () => []) })} />)
+
+    const firstRun = await screen.findByRole('region', { name: 'First session' })
+    expect(firstRun.textContent).toContain('Ask the workspace owner or a super admin for access before you start a session.')
+    expect(firstRun.textContent).not.toContain('choose a workspace first')
+    fireEvent.click(within(firstRun).getByRole('button', { name: 'Check workspace access' }))
+    expect(currentStep()).toContain('Repository')
+  })
+
+  it('still offers the chooser in First session to a collaborator with workspaces but none chosen', async () => {
+    seed({ ...asRole('collaborator'), onboardingStep: 'First session', onboardingFurthest: 'First session' })
+    render(<OnboardingRoute params={{}} client={fakeApi()} />)
+
+    const firstRun = await screen.findByRole('region', { name: 'First session' })
+    expect(firstRun.textContent).toContain('choose a workspace first')
+    expect(within(firstRun).getByRole('button', { name: 'Choose a repository' })).toBeDefined()
   })
 
   it('prefills the git identity at the top of Repository from this machine and saves it', async () => {

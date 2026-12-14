@@ -442,7 +442,9 @@ function InviteForm({ draft, error, pending, onClose, onInvite, onNewLink }: {
               ? 'You can invite once you own a workspace. Ask a super admin.'
               : selfRole !== 'super_admin'
                 ? 'Pick at least one: you invite people into workspaces you own.'
-                : 'They reach only the workspaces you pick. Leave all unchecked to choose later.'}
+                : role === 'collaborator' && picked.length === 0
+                  ? 'No workspaces selected. They can join, but they need access to a workspace to start a session. You can grant access later.'
+                  : 'They reach only the workspaces you pick. Leave all unchecked to choose later.'}
             onChange={setPicked}
           />
         )}

@@ -13,7 +13,7 @@ import { Step } from '@/routes/onboarding/layout'
 import { CONNECTORS_SECTION_ID } from '@/routes/settings/connectors'
 import { sameIdentity, useStore } from '@/store'
 import { rememberChoice, useLaunchDefaultsRead } from '@/store/launch-defaults'
-import { useCapability, useIsAdmin, useSelfRole } from '@/store/hooks'
+import { useCapability, useIsAdmin, useSelfRole, useWaitingForGrant } from '@/store/hooks'
 
 function useSourceCheck(client: Api, workspaceID: string | undefined) {
   const caps = useCapability()
@@ -70,6 +70,7 @@ export function FirstRunStep({
   const dictating = useDictating()
   const choice = useAgentChoice({ account: '', ownAccountID: '', saved, preferred: draft.harness, preferredModel: draft.model, preferredEffort: draft.effort, client })
   const source = useSourceCheck(client, workspace?.id)
+  const waitingForGrant = useWaitingForGrant()
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const { harness, mode, model, effort, agentError, noAgents } = choice
@@ -99,8 +100,8 @@ export function FirstRunStep({
       <Step
         label="First session"
         title="Start your first session"
-        lead="A session is one agent working on its own branch in its own sandbox, a container or virtual machine on the server. It starts from a workspace's base branch, so choose a workspace first."
-        actions={<><Button onClick={onBackToRepository}>Choose a repository</Button><Button variant="secondary" onClick={goToBoard}>Go to board</Button>{back}</>}
+        lead={`A session is one agent working on its own branch in its own sandbox, a container or virtual machine on the server. ${waitingForGrant ? 'Ask the workspace owner or a super admin for access before you start a session.' : "It starts from a workspace's base branch, so choose a workspace first."}`}
+        actions={<><Button onClick={onBackToRepository}>{waitingForGrant ? 'Check workspace access' : 'Choose a repository'}</Button><Button variant="secondary" onClick={goToBoard}>Go to board</Button>{back}</>}
       />
     )
   }

@@ -15,7 +15,7 @@ import { GitIdentityForm } from '@/routes/onboarding/git-identity'
 import { Step } from '@/routes/onboarding/layout'
 import { useStore } from '@/store'
 import type { Capability } from '@/lib/capability'
-import { useIsAdmin } from '@/store/hooks'
+import { useIsAdmin, waitsForGrant } from '@/store/hooks'
 
 export function RepositoryStep({
   client,
@@ -37,8 +37,10 @@ export function RepositoryStep({
   onNext: () => void
 }) {
   const isAdmin = useIsAdmin()
+  const needsGrant = useStore((s) => waitsForGrant(s.info))
   const [workspaces, setWorkspaces] = useState<Workspace[] | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [checking, setChecking] = useState(false)
   const [choosing, setChoosing] = useState(workspace === null)
   const fetchVersion = useRef(0)
 
@@ -52,6 +54,11 @@ export function RepositoryStep({
     }).catch((err) => { if (version === fetchVersion.current) setError(message(err)) })
   }, [client])
 
+  const checkAgain = () => {
+    setChecking(true)
+    void refetch().finally(() => setChecking(false))
+  }
+
   useEffect(() => {
     void refetch()
     return () => { fetchVersion.current += 1 }
@@ -60,6 +67,7 @@ export function RepositoryStep({
   const loading = useDelayed(workspaces === null && error === null)
   const canAdd = isAdmin && (caps.hasMethod('workspace.add') || caps.hasMethod('workspace.import'))
   const askAdmin = workspaces?.length === 0 && !canAdd
+  const askAccess = askAdmin && needsGrant && error === null
   const choose = (next: Workspace, source?: 'local' | 'remote', accepted?: boolean) => {
     setChoosing(false)
     onChoose(next, source, accepted)
@@ -114,6 +122,7 @@ export function RepositoryStep({
       actions={(askAdmin || back) && (
         <>
           {askAdmin && <Button onClick={onNext}>Continue to Agent</Button>}
+          {askAccess && <Button variant="secondary" disabled={checking} onClick={checkAgain}>Check again</Button>}
           {workspace && <Button variant="secondary" onClick={() => setChoosing(false)}>Keep {workspace.name}</Button>}
           {back}
         </>
@@ -143,7 +152,12 @@ export function RepositoryStep({
           </InsetList>
         </section>
       )}
-      {askAdmin && (
+      {askAccess && (
+        <Callout tone="needs-you" title="Ask for workspace access">
+          Ask the workspace owner or a super admin to give you access. If the project is new, ask an admin to add it. You can set up an agent while you wait.
+        </Callout>
+      )}
+      {askAdmin && !needsGrant && (
         <Callout tone="needs-you" title="Ask an admin to add a workspace">
           Only an admin can add a repository to this server. You can set up an agent in the meantime.
         </Callout>
