@@ -9499,8 +9499,9 @@ for installed shipped agents so the CLI instructions stay reachable.
 An installed shipped Claude Code with a `login_command`, on a gateway with a
 terminal socket, gets **Sign in to Claude Code** first: the same local sheet
 runs `DefaultSignIn`, as a signed-in default login's switch when one is
-found. When the sheet closes, setup checks; a read that can run finishes
-setup at once (`signedIn` in `agent-setup.tsx`), any other leaves **Check**.
+found. When the sheet closes, setup checks. If the agent could not run when
+the sheet opened and now can, setup finishes at once (`signedIn` in
+`agent-setup.tsx`); otherwise it stays, with **Check** or **Done**.
 The manual steps below sit in **Use the terminal instead**.
 
 For other agents setup mounts an Environment dock. Claude Code offers

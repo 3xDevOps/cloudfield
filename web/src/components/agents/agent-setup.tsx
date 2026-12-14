@@ -129,7 +129,7 @@ export function AgentSetup({
   const [installError, setInstallError] = useState<string | null>(null)
   const [checking, setChecking] = useState(false)
   const [checked, setChecked] = useState(false)
-  const [signingIn, setSigningIn] = useState(false)
+  const [signingIn, setSigningIn] = useState<{ wasReady: boolean } | null>(null)
   const name = label(agent)
   const first = requireEnhanced ? 1 : 2
   const enhanced = mode === 'acp'
@@ -191,11 +191,12 @@ export function AgentSetup({
   const runnable = (read: AgentInfo) => read.installed === true && (!enhanced || read.enhanced_installed === true) && ready(read)
   const done = checked && runnable(agent)
   const guided = showLogin && hasTerminal && shipped && agent.name === loginAgent && !!agent.login_command
-  // A guided sign-in the server reads as ready finishes setup without a second Done.
+  // A guided sign-in that makes the agent ready finishes setup without a second Done.
   const signedIn = async () => {
-    setSigningIn(false)
+    const wasReady = signingIn?.wasReady
+    setSigningIn(null)
     const read = await check()
-    if (read && runnable(read)) finish(read)
+    if (read && !wasReady && runnable(read)) finish(read)
   }
   useHeaderPrimary(!changed && ((canInstall && needsInstall) || done))
 
@@ -315,7 +316,7 @@ export function AgentSetup({
         {codex && !installing && <CodexSetup key={identity} agent={agent} client={client} check={check} />}
         {guided ? (
           <>
-            <Button className="self-start" onClick={() => setSigningIn(true)}>Sign in to {name}</Button>
+            <Button className="self-start" variant={(canInstall && needsInstall) || done ? 'secondary' : 'primary'} onClick={() => setSigningIn({ wasReady: runnable(agent) })}>Sign in to {name}</Button>
             <Collapsible>
               <CollapsibleTrigger>Use the terminal instead</CollapsibleTrigger>
               <CollapsibleContent className="flex min-w-0 flex-col gap-3 pt-3">{manual}</CollapsibleContent>

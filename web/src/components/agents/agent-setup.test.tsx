@@ -355,6 +355,22 @@ describe('guided Claude Code sign-in in setup', () => {
     await waitFor(() => expect(client.agentLoginCheck).toHaveBeenCalledExactlyOnceWith('claude'))
   })
 
+  it('stays in setup when a signed-in agent opens the dialog and cancels', async () => {
+    const signedIn = { ...installed, login_found: true }
+    const client = fakeApi({ agentList: vi.fn(async () => [signedIn]) })
+    const { onDone } = setUp(signedIn, client)
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in to Claude Code' }))
+    fireEvent.click(await within(await screen.findByRole('dialog')).findByRole('button', { name: 'Cancel' }))
+    expect(await screen.findByRole('button', { name: 'Done' })).toBeDefined()
+    expect(onDone).not.toHaveBeenCalled()
+  })
+
+  it('keeps Sign in secondary while the Enhanced adapter still needs installing', () => {
+    setUp({ ...installed, enhanced_default: true, enhanced_installed: false })
+    expect(screen.getByRole('button', { name: 'Install Claude Code' }).className).toContain('bg-action')
+    expect(screen.getByRole('button', { name: 'Sign in to Claude Code' }).className).not.toContain('bg-action')
+  })
+
   it('keeps the terminal steps for Claude Code on a gateway without a terminal', () => {
     useStore.setState({ capabilities: caps })
     setUp(installed)
