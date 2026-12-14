@@ -113,7 +113,7 @@ describe('Focus in Needs you', () => {
     fireEvent.click(sizes.getByRole('radio', { name: 'Compare desktop and phone' }))
     expect(await view.findByRole('img', { name: 'c chart, desktop' })).toBeDefined()
     expect(view.getByRole('img', { name: 'c chart, phone' })).toBeDefined()
-    expect(view.getByText(/^Default at .+ · A \(Daily bars\)$/)).toBeDefined()
+    expect(view.getAllByText(/^Default at .+ · A \(Daily bars\)$/)).toHaveLength(2)
     expect(send).not.toHaveBeenCalled()
   })
 

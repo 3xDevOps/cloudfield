@@ -67,7 +67,10 @@ function Frame({ runID, choice, viewport, label }: { runID: string; choice: Choi
   return (
     <figure className="flex min-w-0 flex-col gap-2">
       {label && <figcaption className="flex items-center gap-1.5 text-ui-sm text-muted"><Icon aria-hidden className="size-3.5" />{sizeLabel[viewport]}</figcaption>}
-      <div className={cn('relative overflow-hidden rounded-panel border border-seam bg-canvas', viewport === 'phone' ? 'h-[28rem]' : 'h-[24rem]')}>
+      <div
+        className={cn('relative w-full overflow-hidden rounded-panel border border-seam bg-canvas', viewport === 'phone' ? 'max-h-[28rem]' : 'max-h-[24rem]', !picture?.width && (viewport === 'phone' ? 'h-[28rem]' : 'h-[24rem]'))}
+        style={picture?.width && picture.height ? { aspectRatio: `${picture.width} / ${picture.height}` } : undefined}
+      >
         {picture ? (
           <Picture key={`${picture.packet_id}/${picture.artifact_id}`} runID={runID} picture={picture} />
         ) : (
@@ -217,6 +220,12 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
     if (choice) void send({ option_id: choice.id }, { kind: 'option', choice })
   }
   const answers = !holder && problem?.kind !== 'answered'
+  const defaultLine = fallback && q.deadline && (
+    <>
+      <Clock aria-hidden className="size-4" />
+      {`Default at ${clockTime(q.deadline)} · ${fallback.letter} (${fallback.label})`}
+    </>
+  )
 
   return (
     <section aria-label={`Review ${q.text}`} className="@container flex flex-col gap-3">
@@ -240,6 +249,7 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
           {q.reason && <span className="ml-2 text-muted">{q.reason}</span>}
         </p>
       )}
+      {defaultLine && <p className="flex items-center gap-1.5 text-ui-sm text-muted @3xl:hidden">{defaultLine}</p>}
       {replaced && <Callout tone="needs-you" role="status">New pictures are ready. Review them before confirming.</Callout>}
       {problem?.kind === 'changed' && <Callout tone="needs-you" role="alert">This decision changed. Review it again.</Callout>}
       {hasPictures && (
@@ -284,12 +294,7 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
         )}
       </div>
       <div className={cn('flex flex-col gap-3 border-t border-seam pt-3', !writing && '@3xl:flex-row @3xl:items-center')}>
-        {fallback && q.deadline && !writing && (
-          <p className="flex items-center gap-1.5 text-ui-sm text-muted">
-            <Clock aria-hidden className="size-4" />
-            {`Default at ${clockTime(q.deadline)} · ${fallback.letter} (${fallback.label})`}
-          </p>
-        )}
+        {defaultLine && !writing && <p className="hidden items-center gap-1.5 text-ui-sm text-muted @3xl:flex">{defaultLine}</p>}
         {holder && <p className="text-ui-sm text-muted">{`${holderName} controls this session, so the question is theirs to answer.`}</p>}
         {problem?.kind === 'answered' && (
           <p role="alert" className="text-ui-sm text-text">This decision was answered elsewhere.</p>
