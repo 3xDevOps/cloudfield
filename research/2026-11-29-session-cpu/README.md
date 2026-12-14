@@ -1,7 +1,7 @@
 # How much CPU a session gets: research
 
 The plan this evidence supports is
-[`docs/plans/2026-11-29-session-cpu.md`](../../docs/plans/2026-11-29-session-cpu.md).
+[`engineering/plans/2026-11-29-session-cpu.md`](../../engineering/plans/2026-11-29-session-cpu.md).
 The page for the owner is [`for-varsh.md`](for-varsh.md). Nothing here
 changes product code.
 

@@ -39,7 +39,7 @@ In practice, across docs, CLI output, and dashboard copy:
 - Put the actions people use most on the surface, as visible buttons and
   controls beside what they act on. Overflow menus are for rare actions,
   never the only way to a common one
-  ([docs/styles.md](docs/styles.md#surface-the-common-actions)).
+  ([engineering/styles.md](engineering/styles.md#surface-the-common-actions)).
 
 ## Before changing code
 
@@ -187,7 +187,7 @@ ignores it, so copy it and fill in the copy:
   there instead. Test data only: no real names, hosts or ids. The files
   live on a branch that holds nothing else, never on `main`, and are linked
   by commit.
-  [docs/testing.md](docs/testing.md#pictures-for-a-pull-request) has the
+  [engineering/testing.md](engineering/testing.md#pictures-for-a-pull-request) has the
   commands.
 - A fault outside the goal that is the same on `main` is not fixed in this
   pull request: open an issue (`gh issue create`) and list it under
@@ -219,7 +219,7 @@ Many sessions share the same CI runners.
   (`make vet-client`); the Windows client tests themselves run only on
   the push to `main`.
 - Push milestones freely. Do not wait on CI or rerun it between pushes.
-- Locally, run the check [docs/testing.md](docs/testing.md#which-suite-to-run)
+- Locally, run the check [engineering/testing.md](engineering/testing.md#which-suite-to-run)
   maps to your change, narrowed to the tests you added or touched
   (`go test -run`) where it can be. Skip a full suite that pull request CI
   or the merge queue runs for you (Go unit tests, integration, dashboard
