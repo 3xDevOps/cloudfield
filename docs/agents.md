@@ -16,6 +16,9 @@ server and clients dial out to, so neither needs an open port. The
 `cloudfield <command> --help` prints any command's usage, flags and an example.
 `cloudfield help agents` prints this guide.
 
+This guide assumes the project relay. For a self-hosted relay, check
+[the sign-in address](teams.md#another-edge) before adding a laptop.
+
 ## The prompt
 
 The human pastes this into their coding agent:
@@ -276,12 +279,19 @@ its workspace.
 
 ## Add another laptop
 
-For an existing member on v0.10.0, install the client on the new laptop.
-If the team runs [another edge](teams.md#another-edge), add `--edge` with
-its verified URL to each of the following commands.
-Run `cloudfield login --json` and let the human sign in with the same
-GitHub account. Run `cloudfield servers` and have them confirm the server
-ID with their admin. Substitute that ID in `cloudfield link <server-id>`.
+Install the CLI there (step 1), then:
+
+```sh
+cloudfield login --json
+cloudfield servers
+```
+
+These commands use the default relay on a fresh laptop. For
+[another edge](teams.md#another-edge), add `--edge` with its verified
+URL to both commands and to the link command below.
+
+Have the human sign in with their existing GitHub account. Confirm
+the server ID with their admin, then run `cloudfield link <server-id>`.
 If approval is required, wait for the human to
 [approve the device](teams.md#devices) and retry the link command.
 
