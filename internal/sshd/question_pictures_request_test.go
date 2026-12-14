@@ -229,14 +229,29 @@ func TestPicturesRequestRefusalsTellOnlyTheRecipient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	type row struct {
+		code      int
+		workspace string
+	}
+	ws := string(e.ws.ID)
+	// The connector is refused before the question is looked up.
+	want := map[string]row{
+		ViaDashboard + " " + id: {protocol.CodeDenied, ws}, ViaConnector + " " + id: {protocol.CodeDenied, ""},
+		ViaAssistant + " " + id: {protocol.CodeDenied, ws}, ViaDashboard + " " + plain: {protocol.CodeConflict, ws},
+	}
 	audited := 0
 	for _, a := range audit {
-		if a.Method == protocol.MethodQuestionPicturesRequest {
-			audited++
+		if a.Method != protocol.MethodQuestionPicturesRequest {
+			continue
+		}
+		audited++
+		w, ok := want[a.Via+" "+a.Target]
+		if !ok || a.Code != w.code || a.WorkspaceID != w.workspace {
+			t.Fatalf("audit entry %+v; want the question id as target, the workspace and the refusal's code", a)
 		}
 	}
-	if audited == 0 {
-		t.Fatalf("audit = %+v, want the requests in it", audit)
+	if audited != 5 {
+		t.Fatalf("audit = %+v, want the 5 requests in it", audit)
 	}
 }
 
