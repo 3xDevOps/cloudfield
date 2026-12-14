@@ -1,12 +1,13 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { AddAgent } from '@/components/agents/add-agent'
-import { firstAutomaticLogin, LoginList, loginAgent, useAgentLogins, useLoginEdits } from '@/components/agents/agent-logins'
+import { firstAutomaticLogin, LoginList, LoginPanel, loginAgent, useAgentLogins, useLoginEdits } from '@/components/agents/agent-logins'
 import { defaultMode, enhancedSupported, label } from '@/components/agents/agent-copy'
 import { AgentExtras } from '@/components/agents/agent-extras'
 import { agentAction, usable } from '@/components/agents/agent-list'
 import { useLoginUsage } from '@/components/agents/agent-usage'
 import { RemainingMeters } from '@/components/agents/remaining-meters'
-import { savedCodexKind } from '@/components/agents/codex-login'
+import { CodexLogins } from '@/components/agents/codex-logins'
+import { codexDevice, savedCodexKind, useNamedCodex } from '@/components/agents/codex-login'
 import { useClock } from '@/lib/clock'
 import { currentWindows, limitWords } from '@/routes/settings/usage'
 import { agentLabels } from './labels'
@@ -101,11 +102,20 @@ function AgentsPage({ client }: { client: Api }) {
   const [github, setGithub] = useState<GitHubConnectResult | null>(null)
   const [removing, setRemoving] = useState<AgentInfo | null>(null)
   const addButton = useRef<HTMLButtonElement>(null)
-  const [editing, setEditing] = useState(false)
+  const [editing, setEditing] = useState<string>()
   const scroll = useRef<HTMLDivElement>(null)
+  const manageCodex = useRef<HTMLButtonElement>(null)
   const manage = useRef<HTMLButtonElement>(null)
   const loginsHeading = useRef<HTMLHeadingElement>(null)
   const claude = agents?.find((agent) => agent.name === loginAgent && agent.installed === true)
+  const codex = agents?.find((agent) => agent.name === 'codex' && agent.source === 'shipped' && agent.installed)
+  const namedCodex = useNamedCodex() && !!codex
+  const privateLogins = useAgentLogins(client, namedCodex, 'codex')
+  const named = privateLogins.logins?.filter((item) => item.id.startsWith('lgn-')) ?? []
+  const device = codexDevice(caps)
+  const pending = device ? privateLogins.signIn : null
+  const reloadCodex = privateLogins.reload
+  useSignInResult(client, 'codex', pending?.login_id, () => void reloadCodex())
   const loginsServer = useLoginsServer()
   const identity = useStore((s) => s.identityKey)
   const logins = useAgentLogins(client, !!claude && loginsServer)
@@ -139,8 +149,9 @@ function AgentsPage({ client }: { client: Api }) {
       opened.current = false
       reload()
       void reloadLogins()
+      void reloadCodex()
     }
-  }, [dialogOpen, reload, reloadLogins])
+  }, [dialogOpen, reload, reloadLogins, reloadCodex])
   const canSignIn = useCanSignIn()
   const canAddLogin = canSignIn && loginsServer && logins.logins !== null
   const addedRefusedID = useId()
@@ -150,7 +161,7 @@ function AgentsPage({ client }: { client: Api }) {
   const primary = !installed?.length && canInstall ? agents?.[0]?.name : undefined
   // The phone tab bar yields to setup and sign-in prompts.
   const prompt = canSignIn && installed?.some((agent) => agent.login_command && (agent.login_found === false || agent.login_problem))
-  useHeaderPrimary(!screen && (primary !== undefined || !!prompt || (!!signIn && loginsServer && !!claude)))
+  useHeaderPrimary(!screen && (primary !== undefined || !!prompt || !!pending || (!!signIn && loginsServer && !!claude)))
   const loading = useDelayed(agents === null && error === null)
   const settingUp = agents?.find((agent) => agent.name === screen)
   const close = () => {
@@ -166,13 +177,12 @@ function AgentsPage({ client }: { client: Api }) {
   }, [focus, returnFocusTo, error, screen, identity])
 
   const loginList = shown && logins.logins
-  const detail = editing && !screen && loginList && claude
-  const inspecting = !!detail
-  const wasInspecting = useRef(false)
+  const detail = screen ? undefined : editing === 'codex' && named.length ? codex : editing === loginAgent && loginList ? claude : undefined
+  const inspecting = detail?.name
+  const wasInspecting = useRef<string>(undefined)
   const edits = useLoginEdits(logins.logins, logins.reload)
   useClock()
   const now = Date.now()
-  const codex = installed?.find((agent) => agent.name === 'codex' && agent.source === 'shipped')
   const readUsage = caps.hasMethod('account.usage') && !dialogOpen && (!claude || !loginsServer || !!logins.logins || !!logins.error)
   const readDefault = (claude?.source === 'shipped' && claude.login_found && !claude.login_problem)
     || (codex?.login_found && !codex.login_problem && savedCodexKind(codex) !== 'API key')
@@ -186,18 +196,19 @@ function AgentsPage({ client }: { client: Api }) {
   const codexProvider = codex?.login_found && !codex.login_problem && savedCodexKind(codex) !== 'API key' ? usage.codex?.provider : undefined
   const codexLimit = codexProvider?.status === 'ok' && currentWindows(codexProvider, now).find((window) => window.used_percent >= 95)
   const automaticOff = loginList && !loginList.some((login) => login.automatic)
-  const agentLogins = (agent: AgentInfo) => agent === claude ? logins.logins ?? undefined : undefined
-  const needsSignIn = (agent: AgentInfo) => !usable(agent, agentLogins(agent), logins.addedRefused)
-  const issues = installed?.filter((agent) => needsSignIn(agent) || agent.login_problem || (agent === codex && codexLimit)
+  const agentLogins = (agent: AgentInfo) => agent === claude ? logins.logins ?? undefined : agent === codex ? privateLogins.logins ?? undefined : undefined
+  const refusal = (agent: AgentInfo) => agent === codex ? privateLogins.addedRefused : logins.addedRefused
+  const needsSignIn = (agent: AgentInfo) => !usable(agent, agentLogins(agent), refusal(agent))
+  const issues = installed?.filter((agent) => needsSignIn(agent) || agent.login_problem || (agent === codex && (codexLimit || privateLogins.error || named.some((item) => item.problem)))
     || (agent === claude && (limits.length || logins.error || logins.addedRefused || automaticOff || loginList && loginList.some((login) => login.problem)))) ?? []
   const need = issues.every(needsSignIn) ? 'sign-in' : 'attention'
   const readyCount = (installed?.length ?? 0) - issues.length
   const readyText = readyCount && caps.hasMethod('run.launch') ? `${readyCount} ready to run` : ''
-  const headline = signIn ? 'Sign-in in progress' : issues.length
+  const headline = signIn || pending ? 'Sign-in in progress' : issues.length
     ? [readyText, `${issues.length} ${issues.length === 1 ? 'needs' : 'need'} ${need}`].filter(Boolean).join(' · ')
     : readyText || 'Installed'
   const warning = (agent: AgentInfo) => {
-    if (agent === claude && signIn) return 'Sign-in in progress'
+    if (agent === claude && signIn || agent === codex && pending) return 'Sign-in in progress'
     if (issues.includes(agent)) return 'Needs attention'
   }
   useEffect(() => {
@@ -205,30 +216,26 @@ function AgentsPage({ client }: { client: Api }) {
       if (scroll.current) scroll.current.scrollTop = 0
       loginsHeading.current?.focus({ preventScroll: true })
     } else if (wasInspecting.current) {
-      setEditing(false)
+      setEditing(undefined)
       if (!screen) {
-        const target = manage.current ?? document.querySelector<HTMLElement>(`[data-agent-action="${loginAgent}"]`)
+        const target = (wasInspecting.current === 'codex' ? manageCodex : manage).current ?? document.querySelector<HTMLElement>(`[data-agent-action="${wasInspecting.current}"]`)
         target?.focus()
       }
     }
     wasInspecting.current = inspecting
   }, [inspecting, screen])
-  const readError = logins.error && (
-    <Callout tone="failed" role="alert" actions={<Button size="sm" variant="secondary" onClick={logins.reload}>Retry</Button>}>
-      Logins not read: <span className="font-code">{logins.error}</span>
-    </Callout>
-  )
-  const addLogin = canAddLogin && (
-    <Button
-      variant="link"
-      className="min-h-11 @min-[27rem]/list:min-h-8.5 @min-[27rem]/list:coarse:min-h-11"
-      disabled={!!logins.addedRefused}
-      aria-describedby={logins.addedRefused ? addedRefusedID : undefined}
-      onClick={() => openSignIn({ agent: loginAgent, mode: 'add' })}
-    >
-      <Plus />{agentLabels.addLogin}
+  const codexRefusedID = useId()
+  const addLogin = (agent: string, refused: string | null, id: string) => (
+    <Button variant="link" className="min-h-11 @min-[27rem]/list:min-h-8.5 @min-[27rem]/list:coarse:min-h-11"
+      aria-label={agent === 'codex' ? 'Add private login for Codex' : undefined}
+      disabled={!!refused} aria-describedby={refused ? id : undefined}
+      onClick={() => openSignIn({ agent, mode: 'add' })}>
+      <Plus />{agent === 'codex' ? 'Add private login' : agentLabels.addLogin}
     </Button>
   )
+  const addClaude = canAddLogin && addLogin(loginAgent, logins.addedRefused, addedRefusedID)
+  const addCodex = privateLogins.logins && (device && codex?.login_command || codex?.api_key_login && caps.hasMethod('agent.login.api_key'))
+    && addLogin('codex', privateLogins.addedRefused, codexRefusedID)
 
   // A shipped agent keeps its row and its Set up button; a member agent's row goes, and Add agent… brings it back.
   const focusAfterRemoval = (agent: AgentInfo) => {
@@ -260,40 +267,56 @@ function AgentsPage({ client }: { client: Api }) {
       </CollapsibleContent>
     </Collapsible>
   )
-  const notices = (
-    <>
-      {signIn && loginsServer && (
-        <RunningSignIn
-          signIn={signIn}
-          client={client}
-          agent={loginAgent}
-          onReturn={() => openSignIn({ agent: loginAgent, mode: 'add', login: signIn.login_id, name: signIn.name, replaces: signIn.replaces ?? null, console: !!signIn.console })}
-          onCancelled={() => void logins.reload()}
-        />
-      )}
-      {readError}
-      {logins.addedRefused && (
-        <span id={addedRefusedID} className="text-ui-sm wrap-anywhere text-muted">Added logins cannot run on this server: <span className="font-code">{logins.addedRefused}</span></span>
-      )}
-    </>
-  )
-  const inspector = detail && loginList && (
+  const notices = (agent: string, state: typeof logins, id: string) => {
+    const running = agent === 'codex' ? pending : signIn
+    return (
+      <>
+        {running && (
+          <RunningSignIn signIn={running} client={client} agent={agent}
+            onReturn={() => openSignIn({ agent, mode: 'add', login: running.login_id, name: running.name, replaces: running.replaces ?? null, console: !!running.console })}
+            onCancelled={() => void state.reload()} />
+        )}
+        {state.error && (
+          <Callout tone="failed" role="alert" actions={<Button size="sm" variant="secondary" onClick={state.reload}>Retry</Button>}>
+            Logins not read: <span className="font-code">{state.error}</span>
+          </Callout>
+        )}
+        {state.addedRefused && (
+          <span id={id} className="text-ui-sm wrap-anywhere text-muted">{agent === 'codex' ? 'Private' : 'Added'} logins cannot run on this server: <span className="font-code">{state.addedRefused}</span></span>
+        )}
+      </>
+    )
+  }
+  const claudeNotices = notices(loginAgent, logins, addedRefusedID)
+  const codexNotices = notices('codex', privateLogins, codexRefusedID)
+  const panel = detail && {
+    headingRef: loginsHeading,
+    back: <Button size="icon" label="All agents" variant="ghost" className="-ml-2.5 size-11 coarse:min-h-11 coarse:min-w-11 @min-[900px]/agents:ml-0 @min-[900px]/agents:size-8.5"
+      onClick={() => setEditing(undefined)}>
+      <ArrowLeft className="@min-[900px]/agents:hidden" /><X className="hidden @min-[900px]/agents:block" />
+    </Button>,
+    mode: <DefaultMode agent={detail} />,
+    launch: caps.hasMethod('run.launch') && !needsSignIn(detail) && (
+      <Button variant="ghost" className={cn('h-11 min-w-21 font-semibold', agentAction)} aria-label={detail === codex ? undefined : `Run ${label(detail)}`} onClick={() => run(detail)}>
+        <Play />{detail === codex ? 'New session' : 'Run'}
+      </Button>
+    ),
+  }
+  const inspector = detail && panel && (detail === codex ? (
+    <LoginPanel {...panel} title="Private Codex logins" addLogin={addCodex}>
+      {codexNotices}
+      <CodexLogins agent={codex} client={client} logins={named} onChanged={reloadCodex}
+        refusedBy={privateLogins.addedRefused ? codexRefusedID : undefined} signingIn={dialogOpen} />
+    </LoginPanel>
+  ) : loginList && (
     <LoginList
+      {...panel}
       edits={edits}
       firstAutomatic={first ? first.id : undefined}
-      headingRef={loginsHeading}
       usage={usage}
-      back={<Button size="icon" label="All agents" variant="ghost" className="-ml-2.5 size-11 coarse:min-h-11 coarse:min-w-11 @min-[900px]/agents:ml-0 @min-[900px]/agents:size-8.5"
-        onClick={() => setEditing(false)}>
-        <ArrowLeft className="@min-[900px]/agents:hidden" /><X className="hidden @min-[900px]/agents:block" />
-      </Button>}
-      mode={<DefaultMode agent={detail} />}
-      launch={caps.hasMethod('run.launch') && !needsSignIn(detail) && (
-        <Button variant="ghost" className={cn('h-11 min-w-21 font-semibold', agentAction)} aria-label={`Run ${label(detail)}`} onClick={() => run(detail)}><Play />Run</Button>
-      )}
       logins={loginList}
-      readError={notices}
-      addLogin={addLogin}
+      readError={claudeNotices}
+      addLogin={addClaude}
       defaultProblem={detail.login_problem}
       sharedWith={sharedWith.members}
       sharedError={sharedWith.error}
@@ -309,8 +332,8 @@ function AgentsPage({ client }: { client: Api }) {
       } : undefined}
       addedRefusedBy={logins.addedRefused ? addedRefusedID : undefined}
     />
-  )
-  const summary = (agent: AgentInfo) => {
+  ))
+  const summary = (agent: AgentInfo, defaultAction?: ReactNode) => {
     if (agent !== claude && agent !== codex) return null
     const kind = savedCodexKind(agent)
     const count = loginList && (loginList.length === 1 ? '1 login' : `${loginList.length} logins`)
@@ -326,23 +349,40 @@ function AgentsPage({ client }: { client: Api }) {
             {first && <span className="wrap-anywhere"><span className="text-muted">Automatic · </span>Tries {first.name} first</span>}
             <Button ref={manage} variant="link" aria-label={`Manage logins, ${count}`} className="min-h-11 @min-[27rem]/list:min-h-8.5 @min-[27rem]/list:coarse:min-h-11"
               onClick={() => {
-                if (detail) loginsHeading.current?.focus()
-                else setEditing(true)
+                if (detail === claude) loginsHeading.current?.focus()
+                else setEditing(loginAgent)
               }}>
               {count}<ChevronRight />
             </Button>
           </div>
         )}
-        {agent === codex && (
+        {agent === codex && (namedCodex ? (
+          <div role="group" aria-label="Default Codex login" className="flex flex-wrap items-center justify-between gap-x-3">
+            <span className="text-ui font-medium">Default login{kind ? ` · ${kind}` : agent.login_found === false ? ' · Signed out' : ''}</span>
+            {defaultAction}
+          </div>
+        ) : (
           <div className="flex flex-col gap-0.5 empty:hidden">
             {kind && <span className="text-ui font-medium">Default login · {kind}</span>}
             {canSignIn && agent.login_command && <span className="text-ui-sm text-muted">{agentLabels.codexLogin}</span>}
           </div>
-        )}
+        ))}
         {showUsage && <RemainingMeters label={label(agent)} windows={windows} now={now} />}
         {(agent === claude ? limits : codexLimit ? [`At its limit (${codexLimit.label})`] : []).map((limit) => (
           <span key={limit} className="flex items-center gap-2 text-ui-sm wrap-anywhere text-state-needs-you"><Gauge className="size-4 shrink-0" />{limit}</span>
         ))}
+        {agent === codex && (named.length > 0 || addCodex) && (
+          <div role="group" aria-label="Private Codex logins" className="flex flex-wrap items-center justify-between gap-x-3">
+            {named.length > 0 && (
+              <Button ref={manageCodex} variant="link" className="min-h-11 @min-[27rem]/list:min-h-8.5 @min-[27rem]/list:coarse:min-h-11"
+                aria-label={`Manage private Codex logins, ${named.length}`}
+                onClick={() => detail === codex ? loginsHeading.current?.focus() : setEditing('codex')}>
+                {named.length} private {named.length === 1 ? 'login' : 'logins'}<ChevronRight />
+              </Button>
+            )}
+            {addCodex}
+          </div>
+        )}
       </>
     )
   }
@@ -400,12 +440,12 @@ function AgentsPage({ client }: { client: Api }) {
               {(agents?.length === 0 || (!agents && error)) && settingsPanel}
               {agents && agents.length > 0 && (
                 <Directory
-                  attention={!!signIn || !!issues.length}
+                  attention={!!signIn || !!pending || !!issues.length}
                   headline={headline}
                   settingsPanel={settingsPanel}
-                  summary={summary}
+                  summary={(agent) => agent === codex && namedCodex ? null : summary(agent)}
                   warning={warning}
-                  selected={detail ? loginAgent : undefined}
+                  selected={inspecting}
                   detail={inspector}
                   mode={(agent) => <DefaultMode agent={agent} />}
                   agents={focus?.waitForInstall && !returnFocusTo ? agents.filter((agent) => agent.name !== focus.name) : agents}
@@ -415,27 +455,36 @@ function AgentsPage({ client }: { client: Api }) {
                   onRun={caps.hasMethod('run.launch') ? run : undefined}
                   onRemove={caps.hasMethod('agent.remove') ? setRemoving : undefined}
                   onSignIn={canSignIn ? (agent) => openSignIn({ agent: agent.name, mode: agent.login_problem ? 'again' : 'first' }) : undefined}
-                  settings={(agent, runnable) => {
+                  settings={(agent, runnable, recovery) => {
                     const canSwitch = runnable && agent.login_found && !agent.login_problem
                     const switchClaude = canSignIn && !shown && agent.name === loginAgent && agent.console_login_command
                     const switchCodex = agent.name === 'codex' && agent.source === 'shipped' && agent.api_key_login
                       && caps.hasMethod('agent.login.check') && (canSignIn || caps.hasMethod('agent.login.api_key'))
-                    return (
-                      <>
-                        {!enhancedSupported(agent) && <span className="text-ui-sm text-muted">No Enhanced mode</span>}
-                        {canSwitch && (switchClaude || switchCodex) && (
-                          <Button variant="link" className="min-h-11 @min-[27rem]/list:min-h-8.5 @min-[27rem]/list:coarse:min-h-11" aria-label={`Switch the account of ${label(agent)}`} onClick={() => openSignIn(switchClaude ? switchDefault : { agent: 'codex', mode: 'again', switching: true })}>
-                            <ArrowRightLeft />Switch account
-                          </Button>
-                        )}
-                        {agent.name === loginAgent && addLogin}
-                      </>
+                    const swap = canSwitch && (switchClaude || switchCodex) && (
+                      <Button variant="link" className="min-h-11 @min-[27rem]/list:min-h-8.5 @min-[27rem]/list:coarse:min-h-11" aria-label={`Switch the account of ${label(agent)}`} onClick={() => openSignIn(switchClaude ? switchDefault : { agent: 'codex', mode: 'again', switching: true })}>
+                        <ArrowRightLeft />Switch account
+                      </Button>
                     )
+                    const unavailable = !enhancedSupported(agent) && <span className="text-ui-sm text-muted">No Enhanced mode</span>
+                    if (agent === codex && namedCodex) {
+                      const signIn = runnable && canSignIn && agent.login_command && agent.login_found === false && !agent.login_problem && (
+                        <Button variant="link" className="min-h-11" onClick={() => openSignIn({ agent: 'codex', mode: 'first' })}>Sign in to default</Button>
+                      )
+                      return (
+                        <>
+                          {unavailable}
+                          <div className="flex w-full min-w-0 flex-col gap-2">
+                            {summary(agent, swap || recovery || signIn)}
+                          </div>
+                        </>
+                      )
+                    }
+                    return <>{recovery}{unavailable}{swap}{agent.name === loginAgent && addClaude}</>
                   }}
                   primary={primary}
                   logins={agentLogins}
-                  addedRefused={logins.addedRefused}
-                  below={(agent) => agent.name === loginAgent && !detail && notices}
+                  addedRefused={refusal}
+                  below={(agent) => agent !== detail && (agent === claude ? claudeNotices : agent === codex && codexNotices)}
                   returnFocusTo={returnFocusTo}
                 />
               )}

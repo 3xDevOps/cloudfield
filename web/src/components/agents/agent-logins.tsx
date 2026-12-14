@@ -24,12 +24,13 @@ import type { AgentLogin, AgentLoginListResult, Member } from '@/lib/types'
 import { currentWindows, limitWords } from '@/routes/settings/usage'
 import { cn, focusRing } from '@/lib/utils'
 import { useStore } from '@/store'
+import { codexBusy } from './codex-login'
 import { useCommandName } from '@/store/hooks'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 import type { Usage } from './agent-usage'
 import { RemainingMeters } from './remaining-meters'
 
-/** Only Claude Code has added logins. */
+/** Agent with automatic login order and sharing. */
 export const loginAgent = 'claude'
 
 const loginsGuide = 'https://github.com/3xDevOps/cloudfield/blob/main/docs/agents.md#several-logins'
@@ -37,7 +38,7 @@ const loginsGuide = 'https://github.com/3xDevOps/cloudfield/blob/main/docs/agent
 export type LoginsClient = Pick<Api, 'agentLoginRename' | 'agentLoginRemove' | 'agentLoginOrder' | 'agentLoginAutomatic' | 'agentLoginShare'>
 
 /** The signed-in member's logins, running sign-in and remembered share choice: a read made for another identity never shows. */
-export function useAgentLogins(client: Pick<Api, 'agentLoginState'>, enabled: boolean) {
+export function useAgentLogins(client: Pick<Api, 'agentLoginState'>, enabled: boolean, agent = loginAgent) {
   const identity = useStore((s) => s.identityKey)
   const [read, setRead] = useState<{ identity: string | null; state: AgentLoginListResult | null; error: string | null }>({ identity: null, state: null, error: null })
   // Only the newest read lands, so an older answer arriving last never replaces it.
@@ -52,9 +53,14 @@ export function useAgentLogins(client: Pick<Api, 'agentLoginState'>, enabled: bo
     const settle = (landed: boolean) => {
       for (const resolve of waiting.current.splice(0)) resolve(landed)
     }
-    client.agentLoginState(loginAgent).then(
+    client.agentLoginState(agent).then(
       (state) => {
         if (read !== reads.current) return
+        if (state.agent !== agent || (agent === 'codex' && state.sign_in && !state.sign_in.login_id.startsWith('lgn-'))) {
+          setRead({ identity: at, state: null, error: 'The server returned an unexpected login list.' })
+          settle(false)
+          return
+        }
         setRead({ identity: at, state, error: null })
         settle(true)
       },
@@ -65,7 +71,7 @@ export function useAgentLogins(client: Pick<Api, 'agentLoginState'>, enabled: bo
       },
     )
     return done
-  }, [client, enabled])
+  }, [client, enabled, agent])
   useEffect(() => { void reload() }, [reload, identity])
   const shown = enabled && read.identity === identity
   const state = shown ? read.state : null
@@ -173,7 +179,7 @@ const runIDs = /\brun-[0-9a-z]{10}\b/g
 const revokeCommand = 'cloudfield account revoke'
 const teammateSessions = "of your teammates' sessions"
 
-export function RemoveLogin({ login, client, onChanged, onClose }: { login: AgentLogin; client: LoginsClient; onChanged: () => void; onClose: () => void }) {
+export function RemoveLogin({ login, client, onChanged, onClose, agent = loginAgent }: { agent?: string; login: AgentLogin; client: LoginsClient; onChanged: () => void; onClose: () => void }) {
   const navigate = useStore((s) => s.navigate)
   const returnFocus = useReturnFocus()
   const [busy, setBusy] = useState(false)
@@ -191,12 +197,15 @@ export function RemoveLogin({ login, client, onChanged, onClose }: { login: Agen
         <AlertDialogHeader>
           <AlertDialogTitle className="break-words">Remove the login “{login.name}”?</AlertDialogTitle>
           <AlertDialogDescription className="break-words">
-            {who && <>Signed in as {who}. </>}Deletes this login&apos;s files from the server, so no session starts or moves onto it again. It does not sign the login out at Anthropic: its sign-in stays valid there until Anthropic expires it or you revoke it.
+            {agent === 'codex'
+              ? 'Deletes this private login and its Codex files from Cloudfield. This does not revoke access at OpenAI.'
+              : <>{who && <>Signed in as {who}. </>}Deletes this login&apos;s files from the server, so no session starts or moves onto it again. It does not sign the login out at Anthropic: its sign-in stays valid there until Anthropic expires it or you revoke it.</>}
           </AlertDialogDescription>
         </AlertDialogHeader>
         {error !== null && (
           <Callout tone="failed" role="alert" title="Not removed">
-            {!login.shared && error.includes(teammateSessions) && (
+            {agent === 'codex' && error.includes('in use') && <p>{codexBusy}</p>}
+            {agent === loginAgent && !login.shared && error.includes(teammateSessions) && (
               <p className="mb-1">Use for shares is off, so no teammate&apos;s session starts or moves onto this login now; one already on it holds it until it ends.</p>
             )}
             <span className="font-code">{error}</span>
@@ -217,7 +226,7 @@ export function RemoveLogin({ login, client, onChanged, onClose }: { login: Agen
               event.preventDefault()
               setBusy(true)
               setError(null)
-              client.agentLoginRemove(loginAgent, login.id).then(
+              client.agentLoginRemove(agent, login.id).then(
                 () => {
                   onChanged()
                   onClose()
@@ -482,20 +491,7 @@ export function LoginList({ headingRef, readError, back, launch, mode, addLogin,
   // A session that names no login, as the launch dialog's Automatic does, starts nothing on a lone login with Automatic off.
   const lone = logins.length === 1 ? logins[0] : undefined
   return (
-    <section aria-label="Claude Code logins" className="@container flex min-w-0 flex-col wrap-anywhere [&_:is(button,a,input)]:scroll-mt-36 @min-[900px]/agents:[&_:is(button,a,input)]:scroll-mt-24">
-      <div className="sticky top-0 z-10 border-b border-seam bg-chrome py-2 @min-[900px]/agents:py-4.5">
-        <div className="flex items-center gap-1.5 @min-[900px]/agents:gap-3">
-          {back && <div className="flex shrink-0 @min-[900px]/agents:order-last">{back}</div>}
-          <h2 ref={headingRef} tabIndex={-1} className={cn(focusRing, 'min-w-0 flex-1 text-title text-text')}>Claude Code logins</h2>
-          {back && launch && <div className="flex shrink-0 @min-[900px]/agents:hidden">{launch}</div>}
-        </div>
-        {back && (mode || addLogin) && (
-          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2 *:min-h-11 @min-[900px]/agents:hidden">
-            {mode}
-            {addLogin}
-          </div>
-        )}
-      </div>
+    <LoginPanel title="Claude Code logins" headingRef={headingRef} back={back} launch={launch} mode={mode} addLogin={addLogin}>
       <div className="mt-3.5 mb-1.5 flex flex-col gap-1.5 text-ui-sm leading-[1.5] text-muted @min-[900px]/agents:mt-3">
         <p>
           {lone && !lone.automatic
@@ -547,6 +543,35 @@ export function LoginList({ headingRef, readError, back, launch, mode, addLogin,
           onClose={() => setRemoving(null)}
         />
       )}
+    </LoginPanel>
+  )
+}
+
+export function LoginPanel({ title, headingRef, back, launch, mode, addLogin, children }: {
+  title: string
+  headingRef?: Ref<HTMLHeadingElement>
+  back?: ReactNode
+  launch?: ReactNode
+  mode?: ReactNode
+  addLogin?: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <section aria-label={title} className="@container flex min-w-0 flex-col wrap-anywhere [&_:is(button,a,input)]:scroll-mt-36 @min-[900px]/agents:[&_:is(button,a,input)]:scroll-mt-24">
+      <div className="sticky top-0 z-10 border-b border-seam bg-chrome py-2 @min-[900px]/agents:py-4.5">
+        <div className="flex items-center gap-1.5 @min-[900px]/agents:gap-3">
+          {back && <div className="flex shrink-0 @min-[900px]/agents:order-last">{back}</div>}
+          <h2 ref={headingRef} tabIndex={-1} className={cn(focusRing, 'min-w-0 flex-1 text-title text-text')}>{title}</h2>
+          {back && launch && <div className="flex shrink-0 @min-[900px]/agents:hidden">{launch}</div>}
+        </div>
+        {back && (mode || addLogin) && (
+          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2 *:min-h-11 @min-[900px]/agents:hidden">
+            {mode}
+            {addLogin}
+          </div>
+        )}
+      </div>
+      {children}
     </section>
   )
 }

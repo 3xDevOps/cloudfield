@@ -16,6 +16,9 @@ server and clients dial out to, so neither needs an open port. The
 `cloudfield <command> --help` prints any command's usage, flags and an example.
 `cloudfield help agents` prints this guide.
 
+This guide assumes the project relay. For a self-hosted relay, check
+[the sign-in address](teams.md#another-edge) before adding a laptop.
+
 ## The prompt
 
 The human pastes this into their coding agent:
@@ -37,12 +40,14 @@ Rules:
    - which repository: a path on this computer or a GitHub URL
    - whether sessions may use Docker inside them, which installs Sysbox and
      changes /etc/docker/daemon.json on the server
+   - for a new v0.10.0 server, whether each new device needs approval
+     (approved-devices) or GitHub sign-in suffices for a member (account)
    - CLI only, or the desktop app too
 3. Never ask me for a password, sudo password, token or key in chat.
 4. Hand every sign-in to me as "open this URL and enter this code", then wait
    for it to finish.
-5. Never invite anyone unless I ask you to, and never approve session
-   permission requests yourself.
+5. Never invite anyone unless I ask you to. Leave member, device and session
+   approvals to me.
 6. Ask before anything that costs money or publishes: firewall changes,
    deploy keys, pushes to GitHub, pull requests.
 7. If a command fails, stop and show me the real error and the command it
@@ -96,26 +101,22 @@ The first `ssh` to a new server fails without a terminal to confirm its host
 key. **Human:** ssh to it once and check the key. Never pass
 `StrictHostKeyChecking=no` or `accept-new`.
 
-Add `--sysbox=false` to the `cloudfield-server install` commands below unless the
-human allowed Docker inside sessions.
+On a fresh v0.10.0 server, run the following over SSH, one step at a time.
 
-```sh
-ssh <user>@<host> 'curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --role none'
-```
+1. Install the binaries with
+   `curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --role none`.
+2. Run `sudo cloudfield-server install --edge-url https://edge.cloudfield.ai --edge-access <policy> --tailnet-require-key`.
+   Replace `<policy>` with the human's choice of `approved-devices` or
+   `account`. The `--tailnet-require-key` flag matches declining Tailscale
+   sign-in during setup. Add `--sysbox=false` unless the human allowed
+   Docker inside sessions.
+3. Run `sudo systemctl daemon-reload && sudo systemctl enable --now aether-server`.
+4. Check `sudo cloudfield-server edge status`. Exit 3 means the server
+   is still connecting or cannot connect. Show the human the `connection`
+   line if it stays disconnected. Continue once the command exits 0.
 
-```sh
-ssh <user>@<host> 'sudo cloudfield-server install'
-ssh <user>@<host> 'sudo systemctl daemon-reload && sudo systemctl enable --now aether-server'
-ssh <user>@<host> "timeout 300 sh -c 'until sudo cloudfield-server edge status >/dev/null; do sleep 5; done'"
-ssh <user>@<host> 'sudo cloudfield-server edge claim-code'
-```
-
-`install` turns on the edge and prints what the edge can see: show that to the
-human. `edge status` exits 0 when connected and 3 otherwise, while connecting
-or when it cannot connect. If the wait times out, run
-`sudo cloudfield-server edge status` once more and show the human its
-`connection` line. `claim-code` prints the claim code, valid for
-30 minutes.
+**Developer nightly.** On `main` omit both `--edge-access <policy>` and
+`--tailnet-require-key`.
 
 If `install` prints a `warning:` line or `Docker does not answer`, show it to
 the human before you go on.
@@ -128,19 +129,10 @@ cloudfield login --json
 
 **Human:** open `verification_uri` from the first JSON line, sign in with
 GitHub and enter `user_code`. The second line reads `"state":"signed_in"`.
-Then claim the server, which makes the human its administrator:
-
-```sh
-cloudfield link --claim <claim code>
-```
-
-It prints `Connected to server <server id> through edge.cloudfield.ai as <name>
-(super_admin).` If the code expired, `sudo cloudfield-server edge claim-code` on the
-server prints a new one.
-
-Only the claim code makes the first admin. With Tailscale on the server and
-this computer, the link connects directly over the tailnet by itself
-([networking.md](networking.md#tailscale)).
+In your own terminal on the server, run `sudo cloudfield-server edge claim-code`.
+On your computer, run `cloudfield link --claim <code>` with that private
+code within 30 minutes. Look for `claimed server` and `(super_admin)`.
+If the code expires, print a new one on the server.
 
 ### 4. Add the repository
 
@@ -292,24 +284,36 @@ Install the CLI there (step 1), then:
 ```sh
 cloudfield login --json
 cloudfield servers
-cloudfield link <server id>
 ```
+
+These commands use the default relay on a fresh laptop. For
+[another edge](teams.md#another-edge), add `--edge` with its verified
+URL to both commands and to the link command below.
+
+Have the human sign in with their existing GitHub account. Confirm
+the server ID with their admin, then run `cloudfield link <server-id>`.
+If approval is required, wait for the human to
+[approve the device](teams.md#devices) and retry the link command.
 
 ## Add a teammate
 
-When the human asks you to add a teammate, ask for their GitHub login and
-role, then run:
+On v0.10.0, confirm the GitHub login, role and workspace with the admin.
+An admin can invite collaborators and viewers into workspaces they own.
+[Check the workspace](teams.md#invite-a-teammate) with `cloudfield workspace list`.
 
-```sh
-cloudfield invite --github <login> --role collaborator
-```
+Have the human run `cloudfield invite --github <login> --role <role> --workspace <workspace>`
+in their own terminal and send the private link directly to the teammate.
+They need [the link](teams.md#join-with-your-invitation) to join.
+On `approved-devices` the inviting admin or a super admin approves the
+device. Then both [confirm access](teams.md#check-your-workspace).
 
-It prints the server id and an invite link. The teammate runs
+**Developer nightly.** Builds from `main` are for fast iteration. An
+invited account can usually join from **Your servers** after GitHub
+sign-in, without a separate device approval. In a terminal, use the
+server ID for an account invitation or the full link if needed.
+The teammate runs
 `cloudfield login`, then `cloudfield link <server id>` or
-`cloudfield link '<invite link>'` (`aether link` on Windows). Their other
-devices reach the server once they sign in with the same GitHub account.
-Nothing notifies the teammate, so the human tells them. Joining is in
-[teams.md](teams.md#join-the-server), roles in [teams.md](teams.md#roles).
+`cloudfield link '<invite link>'` (`aether link` on Windows).
 
 ## Add a coding agent
 
@@ -336,9 +340,9 @@ agent in from your Environment terminal. Agent names: `claude`, `codex`, `openco
 
 ## Sign in from the dashboard
 
-The dashboard signs an agent in without a terminal of your own. It needs a
-gateway that serves the terminal socket, as `cloudfield gui` does; where it does
-not, the buttons below are absent and the CLI is the way. Every entry opens one
+The dashboard signs an agent in without a terminal of your own. Interactive
+sign-in needs a gateway that serves the terminal socket, as `cloudfield gui`
+does. Saving a Codex API key needs no terminal. Each entry opens one
 sign-in dialog, with the steps **Name** (adding a login only), **Sign in** and
 **Done**:
 
@@ -352,11 +356,11 @@ sign-in dialog, with the steps **Name** (adding a login only), **Sign in** and
   without a problem and the server offers Console sign-in. You can
   [switch the default login's account](#switch-the-default-logins-account)
   using either sign-in method.
-- **Agents**, **Add login**: adds a Claude Code login beside the default one
-  ([Several logins](#several-logins)). **Sign in again** on an added login's
-  row signs that login in again.
-- The launch dialog's **Login** field, **Add a login…**: adds a login and picks
-  it for the session. A refusal naming a signed-out added login has **Sign in
+- On **Agents**, choose **Add private login** beside [Codex](#named-codex-logins)
+  or **Add named login** beside [Claude Code](#several-logins) to keep another
+  login alongside the default. Select the login count to manage those logins.
+- In the launch dialog for Claude Code, **Add a login…** under **Login**
+  adds a login and picks it for the session. A refusal naming a signed-out added login has **Sign in
   to `<name>` again** beside it, and a signed-out agent has **Sign in again**.
 - The signed-out band, which reports the default login's problems only: **Sign
   in again**.
@@ -371,11 +375,11 @@ anything runs, except when it signs an added login of known kind in again,
 which runs that kind ([Claude subscription or Anthropic Console](#claude-subscription-or-anthropic-console)).
 
 For Codex, choose ChatGPT device sign-in or an OpenAI API key when the
-server offers it. Saving a key uses no terminal tab. The dialog changes
-your default Codex login across workspaces. To keep more than one account,
-[add a named login from the CLI](#named-codex-logins). Saving a key over
-an existing login needs confirmation. A later account share can give
-teammates access to the key ([Codex](harnesses.md#codex)).
+server offers it. **Sign in** and **Switch account** change your default
+Codex login across workspaces. Saving a key over an existing login needs
+confirmation. A later account share can give teammates access to the
+default key ([Codex](harnesses.md#codex)). [Named Codex logins](#named-codex-logins)
+stay private.
 
 For terminal sign-ins, the dialog opens a terminal and types the agent's own
 sign-in command, such as `claude auth login`. For a sign-in link on a
@@ -384,15 +388,13 @@ opens it and **Copy link** copies it, so you can sign in on another device;
 for any other agent, use the terminal. **Paste code** is only for Claude Code:
 enter the code the page gives you and choose **Send**. Codex with ChatGPT shows a device
 code in the terminal, which you enter on the website. The default login runs its
-command in a new tab of your Environment terminal; an added login runs the
-chosen `claude auth login` command in a sandbox of its own (a container, or a
-VM on a server that runs sessions as VMs), as the CLI does
-([Add a login](#add-a-login)). **Cancel sign-in** stops it. **Close** leaves it
+command in a new tab of your Environment terminal. A named login runs
+the sign-in command in its own sandbox, as the CLI does. **Cancel sign-in** stops it. **Close** leaves it
 running. For an added login, **Agents** then shows **Return to the sign-in**,
-from this or any other device, and choosing **Add login** again while it runs
-offers the same button. A default login's sign-in keeps running in the
-Environment terminal tab the dialog names, and opening **Sign in** again starts
-a new one. **Done** shows the login Cloudfield found.
+from this or any other device. Opening **Add private login** for Codex or
+**Add named login** for Claude Code while it runs offers the same button.
+A default login's sign-in keeps running in the Environment terminal tab the
+dialog names. Opening **Sign in** again starts a new one. **Done** shows the login Cloudfield found.
 
 The CLI does the same:
 
@@ -526,8 +528,32 @@ account (API usage billing) instead`.
 
 ## Named Codex logins
 
-Use `--as` to keep another ChatGPT account or API key alongside your
-default. Choose a different name for each login.
+A collaborator or admin can add private logins for the shipped Codex agent
+on a server with the `codex-logins` feature. On **Agents**, choose
+**Add private login** beside Codex. Give it a unique name and choose
+**Continue**. For **ChatGPT device code**, enable device code login in
+ChatGPT’s security settings or your workspace’s permissions. Choose
+**Start device sign-in** and enter the code on the sign-in page. **Close** leaves
+it running. On **Agents**, choose **Return to the sign-in** to reconnect
+or **Cancel sign-in** to stop it. For **OpenAI API key**, use the masked
+field over HTTPS or localhost and choose **Save API key**.
+
+Select the count next to **Add private login** to open **Private Codex
+logins**. Each row shows its method and any remaining ChatGPT usage.
+**Sign in again** uses the same ChatGPT account.
+**Replace API key** changes the saved key. Confirm either replacement or
+**Remove** on the login you chose.
+
+In **New session**, choose your own account and Codex, then choose the
+name under **Login**. New sessions start with **Default login** unless
+you choose a private login. On a phone, **New session** in **Private Codex
+logins** opens the launch dialog. **Login** is above **More options**.
+Standard, Enhanced and Background can use a private login even when the
+default is signed out. If the login disappears, pick another or explicitly
+choose **Default login**. After changing agents or accounts, restore your choice
+or choose **Clear private Codex login** to continue without it.
+
+From your computer, use `--as` to add the login and `--login` to select it.
 
 ```sh
 cloudfield agent login codex --as work
@@ -580,7 +606,7 @@ A **login** is one sign-in of an agent. Your **default login** is the one in
 your home, which **Agents** > **Sign in** or `cloudfield agent login claude`
 signs in. Claude Code can also keep **added logins**, stored on the server
 outside your home, so that a session can start or continue on another of your
-subscriptions when one runs out. Add one with **Agents** > **Add login** or from
+subscriptions when one runs out. Add one with **Agents** > **Add named login** or from
 the CLI:
 
 ```sh
@@ -607,7 +633,7 @@ also needs Claude Code installed in your environment, or the CLI stops with
 claude first`, and a server that advertises the `logins` feature; against an
 older one it stops with `--as: server <version> lacks the "logins" feature, so
 it keeps only the login in your home; update the server with cloudfield
-server update`, which a super admin runs. In the dashboard, **Add login** is
+server update`, which a super admin runs. In the dashboard, **Add named login** is
 disabled with the server's reason when the server refuses added logins, and a
 member whose role may not launch sessions sees the server's refusal under
 **Sign-in not started** when they choose **Start sign-in**.
@@ -729,7 +755,7 @@ A launch on a signed-out added login is refused with the reason
 ([harnesses.md](harnesses.md#claude-code)), which `agent.login.list` also
 returns as the login's `problem`. **Sign in again**, on the login's row on the
 **Agents** page, **Sign in to `<name>` again** beside that refusal in the launch
-dialog, or in the Chat of an Enhanced session that has not ended, on a login of yours the agent refused, opens the same dialog as **Add login**
+dialog, or in the Chat of an Enhanced session that has not ended, on a login of yours the agent refused, opens the same dialog as **Add named login**
 without the **Name** step: it says which kind the login signs in with, as
 this login does, and that the other kind needs a new login, and for an
 Anthropic Console login what an API key leads to (nothing is replaced); then
