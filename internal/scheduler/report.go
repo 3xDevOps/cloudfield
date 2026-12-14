@@ -172,6 +172,16 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 	finishes := entry.reported != "" && turnEnd(execution) && len(pending) == 0
 	reason := report.Reason
 	showsIdle, clearsIdle := false, false
+	priorMailTurn := entry.serverTurn
+	if report.State != "" && !entry.appServer {
+		at, marked := s.mailTurns.LoadAndDelete(run)
+		switch {
+		case marked && at.(time.Time).After(entry.startedAt) && report.State == agentstatus.Working:
+			entry.serverTurn = true
+		case report.State == agentstatus.Idle:
+			entry.serverTurn = false
+		}
+	}
 	held := entry.questionHeld(execution)
 	settled := turnEnd(execution) || (entry.betweenTurns && entry.asks() && backgroundWork(execution))
 	switch {
@@ -202,7 +212,8 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 		turnAt = report.StartedAt.UTC()
 	}
 	var oldSidecar sidecar
-	persist := inputsChanged || reportChanged || showsIdle || clearsIdle || unshows || turnStarts
+	persist := inputsChanged || reportChanged || showsIdle || clearsIdle || unshows || turnStarts ||
+		entry.serverTurn != priorMailTurn
 	if persist {
 		oldSidecar = entry.sidecar()
 		next := oldSidecar
@@ -232,6 +243,7 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 			next.IdleReason, next.IdleShown = "", false
 		}
 		if err := s.writeSidecar(next); err != nil {
+			entry.serverTurn = priorMailTurn
 			return nil, fmt.Errorf("scheduler: persist agent report: %w", err)
 		}
 	}

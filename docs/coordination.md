@@ -1658,7 +1658,9 @@ agent cannot tell that prompt from an answer. The session's next report of
 any outcome marks it `superseded`, and so does a `run.inject` prompt whose
 receipt is `sent` (only a question filed before the prompt was posted: one
 the agent files while the prompt is delivered stays open), or an answer typed into a Standard session's terminal,
-once the agent's working report clears the question the session showed. An
+once the agent's working report clears the question the session showed. A
+turn that mail woke the agent for is not an answer: the question stays
+through it and is cleared by the working report of the turn after it. An
 answer from a page that still shows the question is then
 refused with `question q-… is already superseded … : the session reported
 again, or a prompt sent to it took its place`.

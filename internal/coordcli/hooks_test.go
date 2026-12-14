@@ -41,6 +41,11 @@ func outsideEnhancedRun(t *testing.T) {
 
 func hookRun(t *testing.T, files []string, unread bool) (*coord.Service, *store.DB, string, domain.RunID) {
 	t.Helper()
+	return hookRunMarking(t, files, unread, nil)
+}
+
+func hookRunMarking(t *testing.T, files []string, unread bool, mailTurn func(domain.RunID) func()) (*coord.Service, *store.DB, string, domain.RunID) {
+	t.Helper()
 	outsideEnhancedRun(t)
 	dir, err := os.MkdirTemp("", "ah-")
 	if err != nil {
@@ -83,6 +88,7 @@ func hookRun(t *testing.T, files []string, unread bool) (*coord.Service, *store.
 		WakeAdmission: func(_ context.Context, run domain.RunID, dispatch func() error) error {
 			return admission.Admit(string(run), dispatch)
 		},
+		MailTurn: mailTurn,
 	})
 	if err != nil {
 		t.Fatal(err)

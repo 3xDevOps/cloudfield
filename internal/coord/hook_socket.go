@@ -99,7 +99,13 @@ func (s *Service) serveHookWait(ctx context.Context, conn net.Conn, run domain.R
 			}
 			status.WakeAdmitted = true
 			attempted = true
-			writeErr = writeStatus()
+			undo := func() {}
+			if s.cfg.MailTurn != nil {
+				undo = s.cfg.MailTurn(run)
+			}
+			if writeErr = writeStatus(); writeErr != nil {
+				undo()
+			}
 			return writeErr
 		})
 		if attempted {

@@ -1043,6 +1043,17 @@ func (s *Scheduler) Inject(ctx context.Context, run domain.RunID, actor domain.M
 		s.mu.Unlock()
 		return "", fmt.Errorf("%w: the agent is waiting for an answer in its terminal; answer it there, then send the message again", domain.ErrPromptNotSent)
 	}
+	if live && !entry.acp && !entry.appServer {
+		// A member's message answers a shown question even in a turn mail
+		// started.
+		s.mailTurns.Delete(run)
+		if entry.serverTurn {
+			entry.serverTurn = false
+			if err := s.writeSidecar(entry.sidecar()); err != nil {
+				slog.Warn("scheduler: persist the end of the run's mail turn", "run", run, "error", err)
+			}
+		}
+	}
 	if live {
 		workspace := entry.workspaceID
 		s.mu.Unlock()

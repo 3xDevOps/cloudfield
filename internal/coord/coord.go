@@ -168,6 +168,12 @@ type Config struct {
 	WakeAdmission WakeAdmission
 	// Nil leaves the runs it wakes to read mail on their own.
 	Waker SessionWaker
+	// MailTurn marks that a native hook is about to wake run for mail, so
+	// the turn that starts does not answer a shown question (the
+	// scheduler's MarkMailTurn), and returns its undo. It is called under
+	// the inbox admission lock, so it must take no lock and write no file.
+	// Nil marks nothing.
+	MailTurn func(run domain.RunID) (undo func())
 	// ReminderAdmission is WakeAdmission for a report reminder and for a
 	// wake typed into a terminal (SessionWaker.TypedWake), which also
 	// refuses a run a member controls: the next prompt is theirs. Nil sends

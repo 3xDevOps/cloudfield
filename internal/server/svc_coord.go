@@ -74,6 +74,7 @@ func init() {
 			Children:          childAuthority,
 			WakeAdmission:     newCoordWakeAdmission(d),
 			Waker:             d.Runs,
+			MailTurn:          d.Runs.MarkMailTurn,
 			ReminderAdmission: newCoordReminderAdmission(d),
 			HoldWake:          rooms.HoldWake,
 			WakeSweep:         d.Config.WakeSweep,

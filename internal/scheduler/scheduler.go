@@ -247,6 +247,10 @@ func defaultHarnesses() map[string]HarnessSpec {
 // Scheduler is the run lifecycle engine behind the sshd.RunController seam.
 type Scheduler struct {
 	setupStarts sync.Map // member whose cache lock is held to starting container ID
+	// mailTurns holds when a native hook was last let wake each run for
+	// mail (MarkMailTurn), until the run's next agent report takes it. It
+	// is a leaf: marking takes no scheduler lock and writes no file.
+	mailTurns sync.Map
 
 	// owners serializes a handoff's transfer of a run with the first
 	// delivery of its launch's context pack (holdForLaunch). launchHolds
@@ -705,7 +709,8 @@ type supervised struct {
 	uncharged events.RunCostPayload
 	// appServer marks a Standard run whose terminal is attached to the
 	// agent's app-server (appServerDriver). serverTurn marks a turn mail or
-	// a report reminder started there, which does not answer a shown question.
+	// a report reminder started there, or mail a native hook woke the agent
+	// for (MarkMailTurn), which does not answer a shown question.
 	appServer  bool
 	serverTurn bool
 	// idleWake marks a Standard run whose terminal loads an idle wake

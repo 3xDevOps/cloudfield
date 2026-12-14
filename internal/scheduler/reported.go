@@ -546,6 +546,15 @@ func (e *supervised) questionHeld(report agentstatus.Report) bool {
 	return e.idleShown && e.asks() && (e.launchMode == domain.LaunchACP || e.serverTurn) && report.State == agentstatus.Working
 }
 
+// MarkMailTurn records that a native hook is about to wake run for mail, so
+// the turn the run's next working report starts is the mail's, until its
+// next idle report. It returns the undo for a wake that was not sent.
+func (s *Scheduler) MarkMailTurn(run domain.RunID) (undo func()) {
+	at := time.Now().UTC()
+	s.mailTurns.Store(run, at)
+	return func() { s.mailTurns.CompareAndDelete(run, at) }
+}
+
 // answerReached clears the run's question once a member's message sent after
 // it was asked reached the agent, whether or not the question shows yet, and
 // returns a run working under a shown question to running. A question asked
