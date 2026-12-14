@@ -121,15 +121,15 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 	}
 	var answered *store.Question
 	var expired *protocol.Error
-	// The answer records the session's checkout as the server last saw it,
-	// and reads none: question.answer never waits on git.
+	// The answer records the session's checkout as a Needs you list last
+	// read it, and reads none itself.
 	act := func() error {
 		var record bool
 		if record, expired = s.judgePictures(ctx, svc, answer); expired != nil {
 			return expired
 		}
 		if seen, ok := s.lastObservation(q.RunID); record && ok {
-			answer.Checkout, answer.CheckoutDirty, answer.CheckoutObservedAt = seen.Head, !seen.Clean, seen.At
+			answer.Checkout, answer.CheckoutDirty, answer.CheckoutObservedAt = seen.Head, !seen.Clean, seen.at
 		}
 		answered, err = svc.AnswerQuestion(ctx, answer)
 		return err

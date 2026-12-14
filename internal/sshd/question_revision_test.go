@@ -6,7 +6,6 @@ import (
 	"errors"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -14,65 +13,65 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // observingGit reads every checkout as seen, or fails with err, after
-// delay; reads counts the reads. As gitengine does, it keeps each run's
-// last read that finished without an error, in last.
+// delay; reads counts the reads.
 type observingGit struct {
 	GitTransport
 	seen  gitengine.CheckoutObservation
 	err   error
 	delay time.Duration
 	reads *atomic.Int32
-	last  *sync.Map
 }
 
-func (g observingGit) ObserveRun(ctx context.Context, run domain.RunID) (gitengine.CheckoutObservation, error) {
+func (g observingGit) ObserveRun(ctx context.Context, _ domain.RunID) (gitengine.CheckoutObservation, error) {
 	g.reads.Add(1)
 	select {
 	case <-time.After(g.delay):
 	case <-ctx.Done():
 		return gitengine.CheckoutObservation{}, ctx.Err()
 	}
-	if g.err == nil {
-		g.last.Store(run, gitengine.ObservedCheckout{CheckoutObservation: g.seen, At: time.Now()})
-	}
 	return g.seen, g.err
 }
 
-func (g observingGit) LastObservation(run domain.RunID) (gitengine.ObservedCheckout, bool) {
-	seen, ok := g.last.Load(run)
-	if !ok {
-		return gitengine.ObservedCheckout{}, false
-	}
-	return seen.(gitengine.ObservedCheckout), true
-}
-
-// observe makes every later read find seen or err, keeping the
-// observations earlier reads left.
+// observe makes every later read find seen or err, and the next list read
+// again, keeping what earlier lists saw.
 func (e *testEnv) observe(seen gitengine.CheckoutObservation, err error, delay time.Duration) *atomic.Int32 {
 	reads := &atomic.Int32{}
-	transport, last := e.srv.cfg.Git, &sync.Map{}
+	transport := e.srv.cfg.Git
 	if o, ok := transport.(observingGit); ok {
-		transport, last = o.GitTransport, o.last
+		transport = o.GitTransport
 	}
-	e.srv.cfg.Git = observingGit{GitTransport: transport, seen: seen, err: err, delay: delay, reads: reads, last: last}
-	e.srv.revisions = revisionReads{}
+	e.srv.cfg.Git = observingGit{GitTransport: transport, seen: seen, err: err, delay: delay, reads: reads}
+	e.srv.revisions.mu.Lock()
+	e.srv.revisions.runs = nil
+	e.srv.revisions.mu.Unlock()
 	return reads
 }
 
-// seenAgo sets the run's last observation to seen, finished ago before
+// seenAgo sets what a list last saw of the run to seen, read ago before
 // now, or forgets it when ago is negative, and makes every later read fail.
 func (e *testEnv) seenAgo(run domain.RunID, seen gitengine.CheckoutObservation, ago time.Duration) *atomic.Int32 {
 	reads := e.observe(gitengine.CheckoutObservation{}, errors.New("no read expected"), 0)
-	last := e.srv.cfg.Git.(observingGit).last
+	r := &e.srv.revisions
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.seen == nil {
+		r.seen = map[domain.RunID]observedCheckout{}
+	}
 	if ago < 0 {
-		last.Delete(run)
+		delete(r.seen, run)
 	} else {
-		last.Store(run, gitengine.ObservedCheckout{CheckoutObservation: seen, At: time.Now().Add(-ago)})
+		r.seen[run] = observedCheckout{CheckoutObservation: seen, at: time.Now().Add(-ago)}
 	}
 	return reads
+}
+
+func (e *testEnv) lastSeen(run domain.RunID) observedCheckout {
+	seen, _ := e.srv.lastObservation(run)
+	return seen
 }
 
 func historyItem(t *testing.T, e *testEnv, id string) protocol.QuestionHistoryItem {
@@ -137,7 +136,7 @@ func TestNeedsYouListsTheCurrentRevision(t *testing.T) {
 
 // An option answer reads no checkout and is never refused for one that
 // moved: it records the session's checkout as the server last saw it, at
-// most answerObservationAge before, and marks the pictures out of date in
+// most store.AnswerCheckoutMaxAge before, and marks the pictures out of date in
 // history and the mail only when a verified picture shows another
 // checkout. No observation, or an older one, records nothing, and an
 // answer in words records nothing.
@@ -160,9 +159,9 @@ func TestAnAnswerRecordsTheCheckoutLastSeen(t *testing.T) {
 		{name: "dirty", seen: gitengine.CheckoutObservation{Head: "c1"}, ago: time.Second, answer: protocol.QuestionAnswerParams{OptionID: "merge"},
 			checkout: "c1", mail: "taken at c1, your checkout was at c1 with uncommitted changes when last seen, 1 s before the answer."},
 		{name: "same", seen: clean("c1"), answer: protocol.QuestionAnswerParams{OptionID: "merge"}, checkout: "c1"},
-		{name: "inside the age", seen: clean("c2"), ago: answerObservationAge - time.Second, answer: protocol.QuestionAnswerParams{OptionID: "merge"},
+		{name: "inside the age", seen: clean("c2"), ago: store.AnswerCheckoutMaxAge - time.Second, answer: protocol.QuestionAnswerParams{OptionID: "merge"},
 			checkout: "c2", mail: "your checkout was at c2 when last seen, 59 s before the answer."},
-		{name: "past the age", seen: clean("c2"), ago: answerObservationAge + time.Second, answer: protocol.QuestionAnswerParams{OptionID: "merge"}},
+		{name: "past the age", seen: clean("c2"), ago: store.AnswerCheckoutMaxAge + time.Second, answer: protocol.QuestionAnswerParams{OptionID: "merge"}},
 		{name: "never seen", ago: -1, answer: protocol.QuestionAnswerParams{OptionID: "merge"}},
 		{name: "words", seen: clean("c2"), answer: protocol.QuestionAnswerParams{Text: "Merge it anyway"}},
 	}
@@ -266,7 +265,7 @@ func TestOthersCannotShapeTheRecordedCheckout(t *testing.T) {
 		t.Fatalf("answer after Bob's list recorded %q, want c3, what the read found", got.AnswerCheckout)
 	}
 
-	for _, ago := range []time.Duration{time.Second, answerObservationAge + time.Second} {
+	for _, ago := range []time.Duration{time.Second, store.AnswerCheckoutMaxAge + time.Second} {
 		id := askPictures(t, e, svc, e.run, "busy "+ago.String(), false)
 		e.seenAgo(e.run.ID, gitengine.CheckoutObservation{Head: "c4", Clean: true}, ago)
 		busy := e.observe(gitengine.CheckoutObservation{}, gitengine.ErrObserveBusy, 0)
@@ -277,7 +276,7 @@ func TestOthersCannotShapeTheRecordedCheckout(t *testing.T) {
 			t.Fatalf("answer while reads are busy = %v", perr)
 		}
 		want := "c4"
-		if ago > answerObservationAge {
+		if ago > store.AnswerCheckoutMaxAge {
 			want = ""
 		}
 		if got := historyItem(t, e, id); got.AnswerCheckout != want {
@@ -387,5 +386,58 @@ func TestNeedsYouWaitsOneBudgetForAllWorkspaces(t *testing.T) {
 	}
 	if revisions[slowQuestion] != "" || revisions[plain] != "" {
 		t.Fatalf("listed %v, want no revision for the slow read nor for the question without pictures", revisions)
+	}
+}
+
+// Only a read that returned to a Needs you list without an error is kept
+// for an answer, stamped with when it started: a read made for anything
+// else, such as a screenshot, keeps nothing, a read that returns past its
+// deadline keeps nothing, a read never replaces one that started later,
+// and a list forgets what is older than an answer records.
+func TestOnlyTheListKeepsWhatAnAnswerRecords(t *testing.T) {
+	e, svc := newQuestionEnv(t)
+	askPictures(t, e, svc, e.run, "k1", false)
+	list := func() {
+		t.Helper()
+		attentionItems(t, e, e.member.ID, protocol.AttentionListParams{})
+	}
+
+	e.observe(gitengine.CheckoutObservation{Head: "c2", Clean: true}, nil, 0)
+	before := time.Now()
+	list()
+	kept := e.lastSeen(e.run.ID)
+	if kept.Head != "c2" || !kept.Clean || kept.at.Before(before) || kept.at.After(time.Now()) {
+		t.Fatalf("after a list: kept %+v, want c2 read during the list", kept)
+	}
+
+	e.observe(gitengine.CheckoutObservation{Head: "c9"}, nil, 0)
+	if _, err := e.srv.cfg.Git.(checkoutObserver).ObserveRun(t.Context(), e.run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.lastSeen(e.run.ID); got != kept {
+		t.Fatalf("after a read outside a list: kept %+v, want %+v", got, kept)
+	}
+
+	e.observe(gitengine.CheckoutObservation{Head: "c3", Clean: true}, nil, observeTimeout+200*time.Millisecond)
+	list()
+	e.srv.revisions.mu.Lock()
+	slow := e.srv.revisions.runs[e.run.ID]
+	e.srv.revisions.mu.Unlock()
+	<-slow.done
+	if got := e.lastSeen(e.run.ID); got != kept {
+		t.Fatalf("after a read past its deadline: kept %+v, want %+v", got, kept)
+	}
+
+	older := observedCheckout{CheckoutObservation: gitengine.CheckoutObservation{Head: "c4", Clean: true}, at: kept.at.Add(-time.Second)}
+	e.srv.revisions.keep(e.run.ID, older)
+	if got := e.lastSeen(e.run.ID); got != kept {
+		t.Fatalf("after an older read ended: kept %+v, want %+v", got, kept)
+	}
+
+	e.seenAgo(e.run.ID, gitengine.CheckoutObservation{Head: "c5", Clean: true}, store.AnswerCheckoutMaxAge+time.Second)
+	e.observe(gitengine.CheckoutObservation{}, gitengine.ErrObserveBusy, 0)
+	list()
+	if seen, ok := e.srv.lastObservation(e.run.ID); ok {
+		t.Fatalf("a list kept %+v, older than an answer records", seen)
 	}
 }

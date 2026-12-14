@@ -68,13 +68,18 @@ type QuestionAnswer struct {
 	// done in the answer's transaction; nil for an answer a person gave.
 	Delegate *DelegateAction
 	// Checkout is the asking session's HEAD as the server last saw it when
-	// an option with pictures was chosen, "" when it had not seen it
-	// recently; CheckoutDirty is whether the checkout had changes against
-	// it and CheckoutObservedAt when the server saw it.
+	// an option with pictures was chosen, "" when it had not seen it;
+	// CheckoutDirty is whether the checkout had changes against it and
+	// CheckoutObservedAt when the server saw it. The answer records them
+	// only when CheckoutObservedAt is at most AnswerCheckoutMaxAge before
+	// the answer.
 	Checkout           string
 	CheckoutDirty      bool
 	CheckoutObservedAt time.Time
 }
+
+// AnswerCheckoutMaxAge is the oldest checkout reading an answer records.
+const AnswerCheckoutMaxAge = 60 * time.Second
 
 // QuestionOption is one answer a question offers.
 type QuestionOption struct {

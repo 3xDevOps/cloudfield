@@ -116,16 +116,9 @@ type checkoutObserver interface {
 	ObserveRun(ctx context.Context, run domain.RunID) (gitengine.CheckoutObservation, error)
 }
 
-type observationKeeper interface {
-	LastObservation(run domain.RunID) (gitengine.ObservedCheckout, bool)
-}
-
 const (
 	// observeTimeout bounds one checkout read attention.list starts.
 	observeTimeout = 2 * time.Second
-	// answerObservationAge is the oldest checkout reading an answer
-	// records.
-	answerObservationAge = 60 * time.Second
 	// listObserveBudget bounds what one attention.list waits for reads.
 	listObserveBudget = time.Second
 	// revisionFresh is how long attention.list reuses a read.
@@ -145,24 +138,40 @@ func (s *Server) observe(ctx context.Context, run domain.RunID) (seen gitengine.
 	return seen, err == nil
 }
 
-// lastObservation is run's last checkout reading, from a list or a
-// screenshot, when it is at most answerObservationAge old.
-func (s *Server) lastObservation(run domain.RunID) (gitengine.ObservedCheckout, bool) {
-	keeper, ok := s.cfg.Git.(observationKeeper)
-	if !ok {
-		return gitengine.ObservedCheckout{}, false
-	}
-	seen, ok := keeper.LastObservation(run)
-	age := time.Since(seen.At)
-	return seen, ok && age >= 0 && age <= answerObservationAge
+// lastObservation is run's last checkout reading that returned to a
+// Needs you list.
+func (s *Server) lastObservation(run domain.RunID) (observedCheckout, bool) {
+	r := &s.revisions
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	seen, ok := r.seen[run]
+	return seen, ok
 }
 
 // revisionReads shares checkout reads between attention.list calls: a read
 // is reused for revisionFresh, known or not, and one still running is
-// joined rather than started again.
+// joined rather than started again. seen keeps each run's last read that
+// returned to the list without an error, for an answer to record, until it
+// is older than an answer records; a read never replaces one that started
+// later.
 type revisionReads struct {
 	mu   sync.Mutex
 	runs map[domain.RunID]*revisionRead
+	seen map[domain.RunID]observedCheckout
+}
+
+// observedCheckout is a checkout reading and when its read started.
+type observedCheckout struct {
+	gitengine.CheckoutObservation
+	at time.Time
+}
+
+func (r *revisionReads) keep(run domain.RunID, seen observedCheckout) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if last, ok := r.seen[run]; !ok || seen.at.After(last.at) {
+		r.seen[run] = seen
+	}
 }
 
 type revisionRead struct {
@@ -186,9 +195,17 @@ func (s *Server) listedRevisions(ctx context.Context, runs []domain.RunID) map[d
 	if r.runs == nil {
 		r.runs = map[domain.RunID]*revisionRead{}
 	}
+	if r.seen == nil {
+		r.seen = map[domain.RunID]observedCheckout{}
+	}
 	for run, read := range r.runs {
 		if read.finished() && now.Sub(read.at) > time.Minute {
 			delete(r.runs, run)
+		}
+	}
+	for run, seen := range r.seen {
+		if now.Sub(seen.at) > store.AnswerCheckoutMaxAge {
+			delete(r.seen, run)
 		}
 	}
 	for _, run := range runs {
@@ -197,8 +214,13 @@ func (s *Server) listedRevisions(ctx context.Context, runs []domain.RunID) map[d
 			read = &revisionRead{done: make(chan struct{})}
 			r.runs[run] = read
 			go func() {
-				if seen, known := s.observe(context.WithoutCancel(ctx), run); known && seen.Clean {
+				started := time.Now()
+				seen, known := s.observe(context.WithoutCancel(ctx), run)
+				if known && seen.Clean {
 					read.head = seen.Head
+				}
+				if known {
+					r.keep(run, observedCheckout{CheckoutObservation: seen, at: started})
 				}
 				read.at = time.Now()
 				close(read.done)

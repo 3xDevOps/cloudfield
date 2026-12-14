@@ -59,11 +59,7 @@ func (e *Engine) checkoutObjectFormat(workTree string) (string, error) {
 func (e *Engine) ensureScratchGitDir(ctx context.Context, dir, workTree string) error {
 	// Git 2.44 and later write config before HEAD, so only both mark a
 	// finished init; a killed init leaves config alone and is run again.
-	if ctx.Value(observeKey{}) == nil {
-		scratchGitMu.Lock()
-	} else if !scratchGitMu.TryLock() {
-		return ErrObserveWaits
-	}
+	scratchGitMu.Lock()
 	defer scratchGitMu.Unlock()
 	ready := true
 	for _, name := range []string{"config", "HEAD"} {

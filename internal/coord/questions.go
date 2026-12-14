@@ -482,7 +482,7 @@ func (s *Service) AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*
 	outOfDate, parentOutOfDate := "", ""
 	if kind == protocol.AnswerKindWords {
 		c.Words = a.Text
-	} else if a.Checkout != "" {
+	} else if age := c.At.Sub(a.CheckoutObservedAt); a.Checkout != "" && age >= 0 && age <= store.AnswerCheckoutMaxAge {
 		c.Checkout, c.CheckoutDirty, c.CheckoutObservedAt = a.Checkout, a.CheckoutDirty, a.CheckoutObservedAt
 		taken, takenErr := s.takenElsewhere(ctx, q, a.OptionID, a.Checkout, a.CheckoutDirty)
 		if takenErr != nil {
@@ -494,9 +494,8 @@ func (s *Service) AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*
 			if a.CheckoutDirty {
 				now += " with uncommitted changes"
 			}
-			before := max(c.At.Sub(a.CheckoutObservedAt), 0) / time.Second
 			line := "\nThe pictures were out of date: taken at " + strings.Join(taken, " and ") + ", %s checkout was at " + now +
-				fmt.Sprintf(" when last seen, %d s before the answer.", before)
+				fmt.Sprintf(" when last seen, %d s before the answer.", age/time.Second)
 			outOfDate, parentOutOfDate = fmt.Sprintf(line, "your"), fmt.Sprintf(line, "subsession "+string(q.RunID)+"'s")
 		}
 	}

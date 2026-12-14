@@ -1225,8 +1225,7 @@ server confirms that it holds the commit the guest names. When both reads
 succeed and name the same commit, the capture's `git_head` is that commit
 and `dirty` is true if either read found a change. Otherwise both stay
 unset: a read that fails or takes over 2 seconds (the server then cancels
-it), one that would wait for a lock other Git work on the session holds, a
-VM guest older than the server,
+it), a VM guest older than the server,
 a commit the server does not hold, or one of another length than the
 session's base commit, a session with more than one
 repository, a checkout with a repository at a gitlink path (a populated
@@ -1779,18 +1778,22 @@ expired is refused with `CodeConflict`: `every picture of option <id> has
 expired; ask the session for new pictures, or answer in words`, with `data`
 `{"reason": "pictures_expired", "version": <n>, "state"}`. An option with at
 least one picture left can be picked, whatever the session's checkout did
-since. An answer reads no checkout and waits for no Git work. When the
-option has a `verified` picture whose packet has not expired, the answer,
-a person's or one through the Assistant or a connector, records the
-session's checkout as the server last saw it, with when it saw it, if that
-was at most 60 seconds before the answer, and records none otherwise. The
-server sees a checkout each time a read of it ends without an error: the
-reads around each screenshot, and the reads a Needs you list makes for
-the questions its caller may answer (`current_revision` below). A read
-that fails, is refused or is still running leaves the last one seen as it
-was. What the server saw is kept in memory, so a restart forgets it. The
-recorded checkout says what the server last saw, not what the person saw,
-nor that the pictures show that code. The answer is marked out of date
+since. Answering adds no checkout read and waits for no observation.
+When the option has a `verified` picture whose packet has not expired,
+the answer, a person's or one through the Assistant or a connector,
+records the session's checkout as the server last saw it, with when it
+saw it, if that was at most 60 seconds before the answer, and records
+none otherwise; the answer's own time judges the 60 seconds and is the
+time the mail counts from. The server sees a checkout only through the
+reads a Needs you list makes for the questions its caller may answer
+(`current_revision` below): each one that returns to the list without an
+error is kept, with when the read started, unless a read that started
+later was kept already. A screenshot's reads are not kept for answers. A
+read that fails, is refused, is still running or ends past its deadline
+leaves the last one seen as it was. What the server saw is kept in
+memory, so a restart forgets it. The recorded checkout says what the
+server last saw, not what the person saw, nor that the pictures show that
+code. The answer is marked out of date
 when a `verified` picture of that option whose packet has not expired was
 taken at another commit, or the checkout had uncommitted changes while the
 option has such a picture. An answer that records no checkout is never

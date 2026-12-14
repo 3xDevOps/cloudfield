@@ -118,3 +118,39 @@ func TestAnAnswerRecordsWhetherItsPicturesWereOutOfDate(t *testing.T) {
 		t.Errorf("parent's mail = %+v, want the line %q", parent, want)
 	}
 }
+
+// An answer judges the checkout's age, stores it and says it in the mail
+// from one answer time: a checkout seen AnswerCheckoutMaxAge before is
+// recorded and the mail says 60 s; one seen earlier, or after the answer,
+// records nothing, so the mail never says more than 60 s.
+func TestAnAnswerJudgesTheCheckoutsAgeOnce(t *testing.T) {
+	h := newHarness(t, 1, withQuestions(func(domain.RunID) bool { return true }), withPictureQuestions, withPackets)
+	h.questionsOn(true)
+	ctx := context.Background()
+	run := h.run(0)
+	h.retain(run, "pk1", "ar1", "ar2")
+	for name, ago := range map[string]time.Duration{
+		"at the limit":     store.AnswerCheckoutMaxAge,
+		"past the limit":   store.AnswerCheckoutMaxAge + time.Millisecond,
+		"after the answer": -time.Second,
+	} {
+		asked, perr := h.svc.Ask(ctx, run, pictureAsk(name, "ar2"))
+		if perr != nil {
+			t.Fatal(perr)
+		}
+		answered, err := h.svc.AnswerQuestion(ctx, store.QuestionAnswer{ID: asked.QuestionID, OptionID: "wait", Version: 1,
+			By: h.runs[0].MemberID, ByName: "Ada", Checkout: "c2", CheckoutObservedAt: h.now().Add(-ago)})
+		if err != nil {
+			t.Fatalf("%s: answer = %v", name, err)
+		}
+		recorded := ago >= 0 && ago <= store.AnswerCheckoutMaxAge
+		if (answered.AnswerCheckout == "c2") != recorded || answered.AnswerOutOfDate != recorded {
+			t.Errorf("%s: answer recorded %q, marked %v; want recorded %v", name, answered.AnswerCheckout, answered.AnswerOutOfDate, recorded)
+		}
+	}
+	for _, body := range inboxBodies(t, h, run) {
+		if strings.Contains(body, "out of date") && !strings.Contains(body, "your checkout was at c2 when last seen, 60 s before the answer.") {
+			t.Errorf("mail %q, want 60 s at most", body)
+		}
+	}
+}
