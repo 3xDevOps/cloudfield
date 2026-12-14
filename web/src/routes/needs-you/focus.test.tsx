@@ -1130,6 +1130,8 @@ describe('Focus round 1 of the picture states', () => {
   it('judges each option by its own pictures: an option whose pictures all expired is refused while a current one is confirmed', async () => {
     const send = answer().mockResolvedValue({ state: 'answered', version: 2 })
     const view = await openWith(shaped({ a: { expired: true } }))
+    expect(view.getByRole('radio', { name: 'A, Daily bars' }).querySelector('[data-expired]')?.textContent).toBe('Expired')
+    expect(view.getByRole('radio', { name: 'B, Hourly map' }).querySelector('[data-expired]')).toBeNull()
     fireEvent.click(view.getByRole('radio', { name: 'A, Daily bars' }))
     expect(view.getByText('Pictures expired')).toBeDefined()
     expect(view.queryByRole('button', { name: /Confirm A/ })).toBeNull()

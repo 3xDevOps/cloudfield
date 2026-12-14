@@ -110,7 +110,8 @@ const focusOnShow = (node: HTMLElement | null) => node?.focus()
 const tall = 'h-11 px-3'
 
 function OptionTile({ runID, choice, picked }: { runID: string; choice: Choice; picked: boolean }) {
-  const thumb = [...choice.pictures.desktop, ...choice.pictures.phone].find((picture) => !picture.expired)
+  const all = [...choice.pictures.desktop, ...choice.pictures.phone]
+  const thumb = all.find((picture) => !picture.expired) ?? all[0]
   return (
     <RadioPillsItem
       value={choice.id}

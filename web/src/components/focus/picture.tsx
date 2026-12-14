@@ -69,7 +69,14 @@ export function Picture({ runID, picture, name, className, thumbnail = false }: 
   const { loaded, retry } = usePicture(runID, picture)
   const described = useId()
   if (picture.expired) {
-    if (thumbnail) return <span aria-hidden className={cn('block size-full bg-chrome', className)} />
+    if (thumbnail) {
+      return (
+        <span aria-hidden data-expired className={cn('flex size-full items-center justify-center gap-1 bg-chrome text-ui-sm text-muted', className)}>
+          <FileImage className="size-3.5 shrink-0" />
+          Expired
+        </span>
+      )
+    }
     return (
       <div className={cn('flex size-full items-center justify-center gap-2 p-4 text-ui-sm text-muted', className)}>
         <FileImage aria-hidden className="size-4" />

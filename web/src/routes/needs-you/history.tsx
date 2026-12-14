@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react'
-import { choices } from '@/components/focus/decisions'
+import { useEffect, useRef, useState } from 'react'
+import { ChevronRight, ZoomIn } from '@/components/icons'
+import { choiceOf, choices, type Choice } from '@/components/focus/decisions'
 import { Picture, useReach } from '@/components/focus/picture'
+import { Zoom } from '@/components/focus/zoom'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -16,7 +18,7 @@ import { useClock } from '@/lib/clock'
 import { clockTime, message } from '@/lib/format'
 import { useDelayed } from '@/lib/hooks'
 import { memberName } from '@/lib/member-name'
-import type { QuestionHistoryItem } from '@/lib/types'
+import type { QuestionHistoryItem, QuestionPicture } from '@/lib/types'
 import { optionLabel } from '@/routes/needs-you/ask-card'
 import { runRoute } from '@/routes/run/views'
 import { useStore } from '@/store'
@@ -45,12 +47,19 @@ function dayHeading(iso: string, now: number): string {
   return at.toLocaleDateString(undefined, at.getFullYear() === new Date(now).getFullYear() ? { month: 'short', day: 'numeric' } : { dateStyle: 'medium' })
 }
 
+/** An option as the person saw it: a decision's options carry their letter, as in Focus. */
+function named(q: QuestionHistoryItem['question'], id: string): string {
+  const decision = q.group !== undefined || (q.options ?? []).some((option) => option.pictures?.length)
+  const choice = decision ? choiceOf(q, id) : undefined
+  return choice ? `${choice.letter} · ${choice.label}` : optionLabel(q, id)
+}
+
 /** What was decided, in words: `who` is "You" or the member who answered or dismissed it. */
 function outcome(item: QuestionHistoryItem, who: string | undefined): { tone: Tone; text: string; detail?: string } {
   const q = item.question
-  const answer = item.answer_option ? optionLabel(q, item.answer_option) : item.answer_text ?? ''
+  const answer = item.answer_option ? named(q, item.answer_option) : item.answer_text ?? ''
   const through = item.answered_through ? ` through ${item.answered_through}` : ''
-  const fallback = optionLabel(q, q.default ?? '')
+  const fallback = named(q, q.default ?? '')
   switch (q.state) {
     case 'answered':
       return { tone: 'done', text: `${who ?? 'Someone'} answered${through}: ${answer}` }
@@ -100,7 +109,7 @@ function Entry({ item, today }: { item: QuestionHistoryItem; today: boolean }) {
           <span className="min-w-0 break-words whitespace-pre-wrap text-text">{said.text}</span>
         </p>
         {said.detail && <p className="text-muted">{said.detail}</p>}
-        {otherPick && <p className="text-muted">Its pick: {optionLabel(q, q.pick!)}</p>}
+        {otherPick && <p className="text-muted">Its pick: {named(q, q.pick!)}</p>}
         {item.earlier && item.earlier.length > 0 && <Earlier item={item} />}
       </div>
     </InsetListItem>
@@ -112,30 +121,50 @@ function Earlier({ item }: { item: QuestionHistoryItem }) {
   const [open, setOpen] = useState(false)
   const earlier = item.earlier ?? []
   return (
-          <details className="text-muted" onToggle={(event) => setOpen(event.currentTarget.open)}>
-            <summary className="flex min-h-11 cursor-pointer items-center">{`Earlier pictures · ${earlier.length}`}</summary>
-            {open && <ul className="mt-1 flex flex-col gap-2 border-l border-seam pl-3">
-              {earlier.map((earlier) => (
-                <li key={earlier.version} className="break-words">
-                  <p>
-                    <span className="text-text">{`Asked ${clockTime(earlier.asked_at)}`}</span>
-                    {' · '}
-                    {choices(earlier).map((choice, index) => (
-                      <span key={choice.id}>{index > 0 && ', '}<span className="whitespace-nowrap">{`${choice.letter} ${choice.label}`}</span></span>
-                    ))}
-                  </p>
-                  {earlier.pick && <p>{`Agent picks ${choices(earlier).find((choice) => choice.id === earlier.pick)?.letter ?? optionLabel(earlier, earlier.pick)}`}</p>}
-                  <span className="mt-2 flex flex-wrap gap-2">
-                    {choices(earlier).flatMap((choice) => [...choice.pictures.desktop, ...choice.pictures.phone].map((picture, index) => (
-                      <span key={`${picture.packet_id}/${picture.artifact_id}`} className="flex min-h-28 w-44 overflow-hidden rounded-control border border-seam bg-canvas [&>img]:h-28">
-                        <Picture runID={item.run_id} picture={picture} name={`${choice.letter}, ${choice.label}, ${picture.viewport === 'desktop' ? 'Desktop' : 'Phone'}, picture ${index + 1}`} />
-                      </span>
-                    )))}
-                  </span>
-                </li>
+    <details className="group text-muted" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1 [&::-webkit-details-marker]:hidden">
+        <ChevronRight aria-hidden className="size-4 transition-transform group-open:rotate-90" />
+        {`Asked earlier · ${earlier.length}`}
+      </summary>
+      {open && <ul className="mt-1 flex flex-col gap-2 border-l border-seam pl-3">
+        {earlier.map((earlier) => (
+          <li key={earlier.version} className="break-words">
+            <p>
+              <span className="text-text">{`Asked ${clockTime(earlier.asked_at)}`}</span>
+              {' · '}
+              {choices(earlier).map((choice, index) => (
+                <span key={choice.id}>{index > 0 && ', '}<span className="whitespace-nowrap">{`${choice.letter} ${choice.label}`}</span></span>
               ))}
-            </ul>}
-          </details>
+            </p>
+            {earlier.pick && <p>{`Agent picks ${choices(earlier).find((choice) => choice.id === earlier.pick)?.letter ?? optionLabel(earlier, earlier.pick)}`}</p>}
+            <span className="mt-2 flex flex-wrap gap-2">
+              {choices(earlier).flatMap((choice) => [...choice.pictures.desktop, ...choice.pictures.phone].map((picture, index) => (
+                <Thumbnail key={`${picture.packet_id}/${picture.artifact_id}`} runID={item.run_id} choice={choice} picture={picture} position={index + 1} />
+              )))}
+            </span>
+          </li>
+        ))}
+      </ul>}
+    </details>
+  )
+}
+
+function Thumbnail({ runID, choice, picture, position }: { runID: string; choice: Choice; picture: QuestionPicture; position: number }) {
+  const [zoomed, setZoomed] = useState(false)
+  const opener = useRef<HTMLButtonElement>(null)
+  const size = picture.viewport === 'desktop' ? 'Desktop' : 'Phone'
+  return (
+    <span className="relative flex min-h-28 w-44 overflow-hidden rounded-control border border-seam bg-canvas [&>img]:h-28">
+      <Picture runID={runID} picture={picture} name={`${choice.letter}, ${choice.label}, ${size}, picture ${position}`} />
+      {!picture.expired && (
+        <>
+          <Button variant="secondary" size="icon" label={`Zoom ${choice.label}, ${size}, picture ${position}`} ref={opener} className="absolute right-1 bottom-1 size-11" onClick={() => setZoomed(true)}>
+            <ZoomIn />
+          </Button>
+          {zoomed && <Zoom runID={runID} choice={choice} start={{ viewport: picture.viewport, picture }} open onOpenChange={setZoomed} opener={opener} />}
+        </>
+      )}
+    </span>
   )
 }
 
