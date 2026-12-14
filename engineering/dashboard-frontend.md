@@ -9010,6 +9010,9 @@ in the login list and Codex offers **Sign in to default** on its agent row
 when sign-in is available. When the server
 refuses added logins, only the default login can make **Run** available
 on the agent row or in the login panel.
+The onboarding Agent step passes `signInOnly="claude"`, so only Claude Code's
+row offers **Sign in** there; other rows keep **Log in**, which opens setup.
+The step reads `agent.list` again when the dialog closes, as Agents does.
 The first setup action is primary before any install.
 Missing logins get equally prominent **Sign in** actions. A running sign-in takes precedence over both.
 
@@ -9492,6 +9495,13 @@ the sheet locally so it also works in onboarding without `AppShell`.
 Closing it refreshes **Check**. A gateway without a terminal can still
 serve the key method. Even a gateway that only lists agents offers setup
 for installed shipped agents so the CLI instructions stay reachable.
+
+An installed shipped Claude Code with a `login_command`, on a gateway with a
+terminal socket, gets **Sign in to Claude Code** first: the same local sheet
+runs `DefaultSignIn`, as a signed-in default login's switch when one is
+found. When the sheet closes, setup checks; a read that can run finishes
+setup at once (`signedIn` in `agent-setup.tsx`), any other leaves **Check**.
+The manual steps below sit in **Use the terminal instead**.
 
 For other agents setup mounts an Environment dock. Claude Code offers
 **Claude subscription** or **Anthropic Console** when both commands are

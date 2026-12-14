@@ -228,11 +228,18 @@ Choose one setup method.
    your computer. **Enhanced** shows its messages, tool calls, file changes and
    approvals as dashboard controls. In both modes, the agent acts without
    asking by default. See [Enhanced sessions](enhanced-sessions.md).
-3. Click **Install Codex**. Once installed, click **Copy login command**.
-   Paste `codex login --device-auth` at the environment's shell prompt,
-   review it and press Enter.
-4. Open the printed URL in your browser and enter the one-time code.
-   Click **Check**. Look for **Installed** and **Login found**, then **Done**.
+3. Click **Install Codex**.
+
+   **Developer nightly** — Choose **ChatGPT device code → Start device
+   sign-in** for your ChatGPT plan. Follow the browser prompt and choose
+   **Done** in the dialog.
+
+   **v0.10.0** — Click **Copy login command**. Paste
+   `codex login --device-auth` at the environment's shell prompt, review it
+   and press Enter. Open the printed URL in your browser and enter the
+   one-time code. Click **Check**.
+4. **Both versions** — Look for **Installed** and **Login found**, then
+   **Done**.
 
 **CLI alternative.** Run each command on your computer. On v0.10.0 the
 first two commands attach to your environment's main terminal. Make sure
