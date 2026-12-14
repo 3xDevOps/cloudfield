@@ -62,7 +62,7 @@ beforeEach(() => {
 })
 
 const signedOut = '~/.claude/.credentials.json: Claude OAuth access token is missing or invalid'
-const launchButton = () => screen.getByRole('button', { name: 'Launch' }) as HTMLButtonElement
+const launchButton = (description?: string) => screen.getByRole('button', { name: 'Launch', description }) as HTMLButtonElement
 const agentSelect = () => screen.getByRole('combobox', { name: 'Agent' })
 const accountSelect = () => screen.getByRole('combobox', { name: 'Account' })
 const modeSegment = (name: string) => within(screen.getByRole('radiogroup', { name: 'Mode' })).getByRole('radio', { name }) as HTMLButtonElement
@@ -1139,7 +1139,8 @@ describe('new run', () => {
     vi.mocked(api.agentModels).mockResolvedValue({ models: [{ id: 'claude-opus-4-1', name: 'Opus 4.1' }], source: 'agent' })
     await open()
     await pickModel(screen.getByRole('combobox', { name: 'Model' }), /^Opus 4.1/)
-    fireEvent.click(launchButton())
+    expect(api.agentModels).toHaveBeenCalledOnce()
+    fireEvent.click(launchButton('Model Opus 4.1'))
 
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith({ workspace_id: workspace.id, harness: 'claude', mode: 'acp', model: 'claude-opus-4-1' }))
   })
@@ -1176,6 +1177,92 @@ describe('new run', () => {
     expect(useStore.getState().launchDefaults.claude).not.toHaveProperty('effort')
   })
 
+  it('lets the phone summary scroll with the task and refusal in landscape while Launch stays outside', async () => {
+    atViewport(667, { pointer: 'coarse', height: 375 })
+    useStore.setState({ info: { ...serverInfo, features: ['permission'] } })
+    vi.mocked(api.runLaunch).mockRejectedValueOnce(new Error('launch refused'))
+    await open()
+    setTask('Check the build')
+    const launch = launchButton('Model Agent default Sandbox Default')
+    fireEvent.click(launch)
+    const alert = await screen.findByRole('alert')
+    const summary = document.getElementById(launch.getAttribute('aria-describedby')!)!
+    const scroller = summary.parentElement!
+    expect(scroller.classList).toContain('contents')
+    expect(scroller.classList).toContain('landscape:block')
+    expect(scroller.classList).toContain('landscape:overflow-y-auto')
+    expect(scroller.contains(screen.getByLabelText('Task'))).toBe(true)
+    expect(scroller.contains(alert)).toBe(true)
+    expect(scroller.contains(launch)).toBe(false)
+    expect(launch.form!.classList).toContain('landscape:overflow-visible')
+  })
+
+  it('keeps a long phone refusal in the scrolling form and the long model accessible by keyboard', async () => {
+    atViewport(320, { pointer: 'coarse', height: 568 })
+    const model = 'custom/' + 'long-id-'.repeat(14)
+    const branch = 'invalid branch '.repeat(10)
+    const refusal = `invalid branch name "${branch.trim()}"`
+    vi.mocked(api.runLaunch).mockRejectedValueOnce(new Error(refusal))
+    useStore.setState({ launchDraft: draft({ model }) })
+    await open()
+    fireEvent.click(screen.getByRole('button', { name: /^More options/ }))
+    const field = screen.getByLabelText('New branch name')
+    fireEvent.change(field, { target: { value: branch } })
+    const launch = launchButton()
+    fireEvent.click(launch)
+    const alert = await screen.findByRole('alert')
+    field.focus()
+    expect(alert.textContent).toContain(refusal)
+    expect(launch.form!.contains(alert)).toBe(true)
+    expect(launch.closest('form')).toBeNull()
+    const summary = document.getElementById(launch.getAttribute('aria-describedby')!)!
+    const modelLine = within(summary).getByText(model).closest<HTMLElement>('[tabindex="0"]')!
+    modelLine.focus()
+    expect(document.activeElement).toBe(modelLine)
+  })
+
+  it('shows the saved model and permission by Launch on a phone with More options shut', async () => {
+    atViewport(390, { pointer: 'coarse' })
+    useStore.setState({ info: { ...serverInfo, features: ['permission'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
+    vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 3, defaults: { agent: 'claude', agents: { claude: { mode: 'acp', model: 'saved-model' } }, permission: 'isolated' } })
+    await open()
+    expect(screen.getByRole('button', { name: /^More options/ }).getAttribute('aria-expanded')).toBe('false')
+    expect(screen.getByText('saved-model')).toBeDefined()
+    expect(launchButton('Model saved-model Sandbox Isolated').disabled).toBe(false)
+  })
+
+  it('shows the reported default on a shared account and follows edits in More options', async () => {
+    atViewport(390, { pointer: 'coarse' })
+    useStore.setState({ info: { ...serverInfo, features: ['permission'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
+    vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob], shared_with: [] })
+    vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 1, defaults: { account_member_id: bob.id } })
+    vi.mocked(api.agentModels).mockResolvedValueOnce({ source: 'agent', models: [], default_label: 'Reported model' })
+    await open()
+    const more = screen.getByRole('button', { name: /^More options/ })
+    expect(more.textContent).toContain("Bob's account")
+    await screen.findByRole('button', { name: 'Launch', description: 'Model Agent default · Reported model Sandbox Default' })
+    fireEvent.click(more)
+    await chooseModel(screen.getByRole('combobox', { name: 'Model' }), 'custom-id')
+    fireEvent.click(screen.getByRole('radio', { name: 'Root access' }))
+    fireEvent.click(more)
+    expect(more.getAttribute('aria-expanded')).toBe('false')
+    expect(api.agentModels).toHaveBeenCalledExactlyOnceWith('claude', bob.id, false)
+    fireEvent.click(launchButton('Model custom-id Sandbox Root access'))
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith({ workspace_id: workspace.id, harness: 'claude', mode: 'acp', account_member_id: bob.id, model: 'custom-id', permission: 'root' }))
+  })
+
+  it('keeps the restored model and permission outside the scrolling desktop form', async () => {
+    atViewport(1280, { height: 720 })
+    useStore.setState({ info: { ...serverInfo, features: ['permission'] }, launchDraft: draft({ model: 'custom/model', permission: 'root' }) })
+    await open()
+    const launch = launchButton('Model custom/model Sandbox Root access')
+    const summary = document.getElementById(launch.getAttribute('aria-describedby')!)!
+    expect(summary.closest('form')).toBeNull()
+    expect(screen.getByRole('dialog', { name: 'New session' }).classList).toContain('overflow-clip')
+    expect(launch.form!.classList).toContain('overflow-y-auto')
+    expect(launch.form!.contains(screen.getByRole('combobox', { name: 'Model' }))).toBe(true)
+  })
+
   it('starts on the saved permission, saves a change at once, and launches with it', async () => {
     useStore.setState({ info: { ...serverInfo, features: ['permission'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 3, defaults: { permission: 'isolated' } })
@@ -1192,16 +1279,32 @@ describe('new run', () => {
     useStore.setState({ info: { ...serverInfo, features: ['auto-allow', 'permission-prompt-defaults'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
   }
 
+  it('distinguishes the sandbox tier from saved and overridden prompts on a phone', async () => {
+    atViewport(375, { pointer: 'coarse', height: 667 })
+    useStore.setState({ info: { ...serverInfo, features: ['permission', 'permission-prompt-defaults'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
+    vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 1, defaults: { permission: 'isolated' }, permission_prompts: { state: 'allow', set_at: '2026-11-28T10:00:00Z', sessions: 1 } })
+    await open()
+    expect(launchButton('Model Agent default Sandbox Isolated Prompts Always allow').disabled).toBe(false)
+    const more = screen.getByRole('button', { name: /^More options/ })
+    fireEvent.click(more)
+    fireEvent.click(screen.getByRole('radio', { name: 'Ask me' }))
+    fireEvent.click(more)
+    expect(launchButton('Model Agent default Sandbox Isolated Prompts Ask me').disabled).toBe(false)
+  })
+
   it('shows automatic approval by default on a shared account and omits the launch override', async () => {
     enablePromptDefaults()
+    vi.mocked(api.agentModels).mockResolvedValueOnce({ source: 'agent', models: [{ id: 'first', name: 'First listed model' }] })
     vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob], shared_with: [] })
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: { account_member_id: bob.id }, permission_prompts: { state: 'allow', sessions: 0 } })
     await open()
     const group = within(await screen.findByRole('radiogroup', { name: 'Permission prompts' }))
     expect(group.getByRole('radio', { name: 'Auto-allow' }).getAttribute('aria-checked')).toBe('true')
+    expect(launchButton('Model Agent default Prompts Auto-allow').disabled).toBe(false)
     expect(screen.getByText(/Allow once for each eligible tool request on your own and shared accounts.*follows your personal setting/)).toBeDefined()
     await userEvent.click(group.getByRole('radio', { name: 'Always allow' }))
     expect(group.getByRole('radio', { name: 'Always allow' }).getAttribute('aria-checked')).toBe('true')
+    expect(launchButton('Model Agent default Prompts Always allow').disabled).toBe(false)
     expect(screen.getByText(/even if you change your personal setting later/)).toBeDefined()
     await userEvent.click(group.getByRole('radio', { name: 'Auto-allow' }))
     fireEvent.click(launchButton())
@@ -1251,6 +1354,7 @@ describe('new run', () => {
     vi.mocked(api.launchDefaultsGet).mockRejectedValue(new Error('launch.defaults.get: connection refused'))
     await open()
     expect(screen.getByText(/will use your setting for tool requests/)).toBeDefined()
+    expect(launchButton('Model Agent default Prompts Default').disabled).toBe(false)
     await userEvent.click(screen.getByRole('radio', { name: 'Ask me' }))
     fireEvent.click(launchButton())
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ permission_prompts: 'ask', client: 'dashboard' })))
@@ -1294,6 +1398,7 @@ describe('new run', () => {
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'allow', sessions: 0 } })
     await open()
     expect(screen.queryByRole('radiogroup', { name: 'Permission prompts' })).toBeNull()
+    expect(launchButton('Model Agent default').disabled).toBe(false)
   })
 
   it('hides permission prompts outside Enhanced on older auto-allow servers', async () => {
@@ -1306,7 +1411,7 @@ describe('new run', () => {
     expect(screen.queryByRole('radiogroup', { name: 'Permission prompts' })).toBeNull()
     await userEvent.click(modeSegment('Standard'))
     expect(screen.queryByRole('radiogroup', { name: 'Permission prompts' })).toBeNull()
-    fireEvent.click(launchButton())
+    fireEvent.click(launchButton('Model Agent default'))
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith({ workspace_id: workspace.id, harness: 'claude', mode: 'tui' }))
   })
 

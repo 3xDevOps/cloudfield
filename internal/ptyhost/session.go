@@ -181,6 +181,10 @@ func (s *session) pump() {
 	}
 }
 
+type OutputObserver interface {
+	AgentOutput([]byte, time.Time)
+}
+
 func (s *session) deliver(p []byte) {
 	if len(p) == 0 {
 		return
@@ -194,8 +198,13 @@ func (s *session) deliver(p []byte) {
 	// These scanners and clocks describe when bytes arrived from the PTY,
 	// rather than when a slow geometry RPC eventually lets the emulator
 	// consume them.
-	if s.consumeEcho(p, now) && now.After(s.paintQuietUntil) {
-		s.lastOut = now
+	if s.consumeEcho(p, now) {
+		if observer, ok := s.att.(OutputObserver); ok {
+			defer observer.AgentOutput(p, now)
+		}
+		if now.After(s.paintQuietUntil) {
+			s.lastOut = now
+		}
 	}
 	s.title.scan(p, s.onTitle)
 	for {

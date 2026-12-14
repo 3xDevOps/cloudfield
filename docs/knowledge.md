@@ -25,6 +25,43 @@ repository, paths, your own sessions or a single session.
 - To see what a particular agent received, open that session's
   [Context section](#the-context-section).
 
+## When a command or dashboard request fails
+
+- **`knowledge is not switched on in this workspace` (-32002).**
+  On v0.10.0, use team memory. To preserve the workspace's messaging
+  settings, **never send a Knowledge setting to an older server**, even
+  `false`. Ask a workspace admin to confirm the server is a developer
+  nightly that supports Knowledge. Only then can the admin enable it
+  through the [authenticated dashboard API](local-gateway.md#post-apiv1method).
+  Send `POST /api/v1/workspace.settings` with `Content-Type: application/json`
+  and the body `{"workspace_id":"<id>","knowledge":true}`. Replace
+  `<id>` with the workspace ID. Reopen **Knowledge** in that workspace.
+- **`changed since you opened it`.** Your edit was based on an older
+  version. Read the latest text with
+  `cloudfield knowledge show --workspace <workspace> <id>`.
+  Reapply your changes to that text and choose **Save** in the dashboard.
+  From the CLI, use
+  `cloudfield knowledge edit --workspace <workspace> --version <n> <id> "<text>"`.
+  Use the version number you just read for `<n>` and the full revised
+  rule for `<text>`.
+- **`changed since you reviewed it`.** The proposal changed before
+  approval. Run `cloudfield knowledge show --workspace <workspace> <id>`.
+  Review its new text and scope. If you still want to approve it, use
+  `cloudfield knowledge activate --workspace <workspace> --version <n> <id>`
+  with the version number you reviewed.
+- **`--version names the version` or `an edit names the version it replaces`.**
+  Pass `--version <n>` before the ID for `activate` or `edit`. An edit
+  through `knowledge.write` takes `expected_version`.
+- **`permission denied`.** Ask a workspace admin to review a shared
+  rule. If you can propose a change, choose **Propose rule**. Withdrawing
+  a rule keeps its [version history](privacy.md#team-memory).
+- **`method not found`.** The dashboard's Rules tab uses
+  `knowledge.list`, `knowledge.show`, `knowledge.write`,
+  `knowledge.propose`, `knowledge.activate`, `knowledge.supersede` and
+  `knowledge.invalidate`. The session's Context section uses
+  `knowledge.delivery`. For other operations, check
+  `cloudfield knowledge help` on the nightly client.
+
 ## The context pack
 
 A context pack is the set of instructions and notes Cloudfield prepares
@@ -36,7 +73,15 @@ can still read it. Keep credentials and personal information out of rules.
 ### How a session gets it
 
 Cloudfield prepares the pack when a session starts or reopens. The route
-depends on the agent. Some agents receive it with the first message.
+depends on the [agent](harnesses.md#agent-instructions-and-the-team-memory-brief).
+It may arrive as instructions, in a file or with the task. Enhanced
+sessions can receive it in the system prompt or first message. If the
+switch turns off or a purge removes the pack before delivery, check
+**Given** for a withdrawal. Previously delivered text can remain in
+the agent's conversation.
+
+`cloudfield knowledge context --session <session-id>` previews what
+the session would get now. To check what it received, use **Context**.
 If you change a rule during a session, check what reached the agent
 before relying on the change.
 

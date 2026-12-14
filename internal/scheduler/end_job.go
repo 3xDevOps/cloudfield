@@ -32,8 +32,8 @@ const endKindEnding = "ending"
 // made. Prefix starts its commit message. Accept is Mark complete's
 // acceptance, written with the status. BootTries counts the boots for its
 // commit that host memory refused, BootError is the last refusal's or
-// failed boot's error, RemoveError the error of the last removal of the
-// sandbox that failed, and RetryAt when it tries again. Left marks the end
+// failed boot's error. Failures counts other failed attempts, RemoveError
+// holds the latest error and RetryAt sets the next try. Left marks the end
 // of a sandbox an earlier server kept for a session that had ended. Disk
 // marks a release at the session's disk limit, which freezes the sandbox
 // first and leaves the session for a person to resume.
@@ -50,6 +50,7 @@ type endIntent struct {
 	Published   string           `json:"published,omitempty"`
 	BootTries   int              `json:"boot_tries,omitempty"`
 	BootError   string           `json:"boot_error,omitempty"`
+	Failures    int              `json:"failures,omitempty"`
 	RemoveError string           `json:"remove_error,omitempty"`
 	RetryAt     time.Time        `json:"retry_at,omitzero"`
 	Left        bool             `json:"left,omitempty"`
@@ -66,10 +67,6 @@ var errEnding = fmt.Errorf("%w: the session is ending: Cloudfield is saving its 
 // errRecordGone sends a caller whose record went before its end was
 // recorded back to look the session up again.
 var errRecordGone = errors.New("scheduler: the session's record is gone")
-
-// endRetryPoll is how long an end waits before it writes a refused status
-// again.
-const endRetryPoll = time.Second
 
 const (
 	leftNote        = "Cloudfield removed the sandbox this ended session kept: it no longer keeps the sandbox of a session that has ended. "
@@ -285,10 +282,7 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 			entry.containerID = found
 			s.mu.Unlock()
 		case !errors.Is(err, runtime.ErrNotFound):
-			slog.Warn("scheduler: find the sandbox of an ending session; trying again", "run", entry.runID, "error", err)
-			s.updateEnd(entry, func(i *endIntent) {
-				i.RetryAt, i.RemoveError = s.cfg.Now(), publicRunStatusReason("find the sandbox: "+err.Error())
-			})
+			s.retryEnd(entry, fmt.Errorf("find the sandbox: %w", err))
 			return
 		}
 	}
@@ -532,6 +526,7 @@ func (s *Scheduler) bootForEnd(entry *supervised, booter runtime.CaptureRuntime,
 	var retry cleanupRetry
 	s.updateEnd(entry, func(i *endIntent) {
 		retry = cleanupRetry{attempts: i.BootTries}.failed(time.Time{}, s.cfg.Now())
+		i.RemoveError = ""
 		i.BootTries, i.BootError, i.RetryAt = retry.attempts, publicRunStatusReason(err.Error()), retry.next
 	})
 	if retry.spent() {
@@ -584,23 +579,31 @@ func (s *Scheduler) noBoot(ctx context.Context, entry *supervised, err error) {
 	s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, fmt.Sprintf(noBootNote, text))
 }
 
-// writeEnd writes the status of entry's end as recorded now, which a close
-// of the ended session changes, and Mark complete's acceptance with it. A
-// write that fails is tried again, never undone. It reports false when the
-// server stops first.
+func (s *Scheduler) retryEnd(entry *supervised, err error) {
+	var retry cleanupRetry
+	s.updateEnd(entry, func(i *endIntent) {
+		retry = cleanupRetry{attempts: i.Failures}.failed(time.Time{}, s.cfg.Now())
+		i.Failures, i.RemoveError, i.RetryAt = retry.attempts, publicRunStatusReason(err.Error()), retry.next
+	})
+	slog.Warn("scheduler: session end will retry", "run", entry.runID, "attempt", retry.attempts, "retry_at", retry.next, "error", err)
+}
+
 func (s *Scheduler) writeEnd(ctx context.Context, entry *supervised) bool {
-	for {
-		err := s.writeEndOnce(ctx, entry)
-		if err == nil {
-			return true
-		}
-		slog.Warn("scheduler: write the status of an ending session; trying again", "run", entry.runID, "error", err)
-		select {
-		case <-time.After(endRetryPoll):
-		case <-s.superCtx.Done():
-			return false
-		}
+	err := s.writeEndOnce(ctx, entry)
+	if err == nil {
+		return true
 	}
+	slog.Warn("scheduler: retry the final status in one second", "run", entry.runID, "error", err)
+	select {
+	case <-s.superCtx.Done():
+		return false
+	case <-time.After(time.Second):
+	}
+	if err = s.writeEndOnce(ctx, entry); err != nil {
+		s.retryEnd(entry, fmt.Errorf("write the final status: %w", err))
+		return false
+	}
+	return true
 }
 
 func (s *Scheduler) writeEndOnce(ctx context.Context, entry *supervised) error {
@@ -670,8 +673,7 @@ func (s *Scheduler) removeSandbox(ctx context.Context, entry *supervised, cid ru
 		return true
 	}
 	if err := s.destroyDevelopmentContainer(ctx, run, cid); err != nil {
-		slog.Warn("scheduler: remove an ending session's sandbox; trying again", "run", run, "error", err)
-		s.updateEnd(entry, func(i *endIntent) { i.RetryAt, i.RemoveError = s.cfg.Now(), publicRunStatusReason(err.Error()) })
+		s.retryEnd(entry, fmt.Errorf("remove the sandbox: %w", err))
 		return false
 	}
 	return true

@@ -61,8 +61,8 @@ func (s *Scheduler) reclaimDisk(ctx context.Context, keep domain.MemberID) {
 // full or below its reclaim line (disk.Lines). Its tight sweep frees what
 // nobody loses, unused images, caches past their budget or age and scratch,
 // then the checkout disks kept for the next launch, until every filesystem
-// is down to reclaimTargetUsed. Below the reclaim line it then frees what
-// open sessions and members would lose, and every cache, and stops as soon
+// is down to reclaimTargetUsed. Below the reclaim line it then frees every
+// cache, then what open sessions and members would lose, and stops as soon
 // as the filesystem is back at that line. Still short, it marks one
 // sleeping sandbox due for release, which saves its session's work and
 // removes it off the pass. The tight sweep only removes: it saves, boots
@@ -154,12 +154,6 @@ func (s *Scheduler) reclaimDiskLocked(ctx context.Context, keep domain.MemberID,
 		s.reclaimSpent = pass
 		return
 	}
-	if s.reclaimSessions(ctx, keep, floor) {
-		return
-	}
-	if s.reclaimReplacedTerminals(ctx, floor) {
-		return
-	}
 	s.sweepCaches(ctx, true)
 	if floor("caches and images") {
 		return
@@ -167,6 +161,21 @@ func (s *Scheduler) reclaimDiskLocked(ctx context.Context, keep domain.MemberID,
 	s.sweepScratch(ctx)
 	if floor("scratch") {
 		return
+	}
+	enough, stopped := s.reclaimSessions(ctx, keep, floor)
+	if enough {
+		return
+	}
+	enough, replaced := s.reclaimReplacedTerminals(ctx, floor)
+	if enough {
+		return
+	}
+	// A removed terminal no longer holds the image it was created from.
+	if stopped || replaced {
+		s.sweepCaches(ctx, true)
+		if floor("images of removed terminals") {
+			return
+		}
 	}
 	pass.releasing = s.reclaimRelease(ctx, level)
 	pass.at = s.cfg.Now()
@@ -204,8 +213,9 @@ func (s *Scheduler) reclaimKeptDisks(level diskLevel, recovered func(step string
 }
 
 // reclaimSessions frees, in order, sleeping VMs' saved memory and members'
-// stopped terminals, and reports whether recovered said that was enough.
-func (s *Scheduler) reclaimSessions(ctx context.Context, keep domain.MemberID, recovered func(step string) bool) bool {
+// stopped terminals, and reports whether recovered said that was enough and
+// whether it removed a terminal.
+func (s *Scheduler) reclaimSessions(ctx context.Context, keep domain.MemberID, recovered func(step string) bool) (enough, removed bool) {
 	for _, entry := range s.savedByAge() {
 		note, err := s.dropSavedState(ctx, entry)
 		if err != nil {
@@ -217,7 +227,7 @@ func (s *Scheduler) reclaimSessions(ctx context.Context, keep domain.MemberID, r
 		}
 		s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, note)
 		if recovered("saved session state") {
-			return true
+			return true, false
 		}
 	}
 
@@ -233,12 +243,13 @@ func (s *Scheduler) reclaimSessions(ctx context.Context, keep domain.MemberID, r
 				slog.Warn("scheduler: disk reclaim: destroy stopped terminal", "member", member.ID, "error", err)
 				continue
 			}
+			removed = removed || destroyed
 			if destroyed && recovered("stopped terminal") {
-				return true
+				return true, true
 			}
 		}
 	}
-	return false
+	return false, removed
 }
 
 // reclaimRelease marks the largest sleeping sandbox on a short filesystem
@@ -287,31 +298,32 @@ func (s *Scheduler) reclaimRelease(ctx context.Context, level diskLevel) bool {
 }
 
 // reclaimReplacedTerminals removes the stopped Docker containers VMs replaced
-// as members' terminals, and reports whether recovered said that was enough.
-// It is the last step anyone loses by: each holds what its member installed
-// and never saved, for a server switched back to the Docker runtime. The
-// image a container was created from goes in the image sweep after it.
-func (s *Scheduler) reclaimReplacedTerminals(ctx context.Context, recovered func(step string) bool) bool {
+// as members' terminals, and reports whether recovered said that was enough
+// and whether it removed one. It is the last step anyone loses by: each holds
+// what its member installed and never saved, for a server switched back to
+// the Docker runtime.
+func (s *Scheduler) reclaimReplacedTerminals(ctx context.Context, recovered func(step string) bool) (enough, removed bool) {
 	kept, ok := s.cfg.Runtime.(replacedContainerRemover)
 	if !ok {
-		return false
+		return false, false
 	}
 	members, err := s.cfg.Store.ListMembers(ctx)
 	if err != nil {
 		slog.Warn("scheduler: disk reclaim: list members", "error", err)
-		return false
+		return false, false
 	}
 	for _, member := range members {
-		removed, err := kept.RemoveReplacedContainer(ctx, terminalCreationKey(member.ID), true)
+		one, err := kept.RemoveReplacedContainer(ctx, terminalCreationKey(member.ID), true)
 		if err != nil {
 			slog.Warn("scheduler: disk reclaim: remove the terminal container a VM replaced", "member", member.ID, "error", err)
 			continue
 		}
-		if removed && recovered("terminal container a VM replaced") {
-			return true
+		removed = removed || one
+		if one && recovered("terminal container a VM replaced") {
+			return true, true
 		}
 	}
-	return false
+	return false, removed
 }
 
 // diskLevel is one measurement of the filesystems against a used share.
