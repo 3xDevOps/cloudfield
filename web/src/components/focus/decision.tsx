@@ -654,7 +654,7 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
               </>
             )}
             {!expired && (
-              <Button key="confirm" className={cn('flex-1', tall, focusRingInset)} disabled={!confirmable} aria-disabled={busy || undefined} onClick={confirm}>
+              <Button key="confirm" className={cn('flex-1', tall, focusRingInset, blocked && '@max-3xl:order-first @max-3xl:basis-full')} disabled={!confirmable} aria-disabled={busy || undefined} onClick={confirm}>
                 {busy ? (late ? 'Checking whether your answer was sent…' : 'Sending…') : confirmable ? (
                   <>
                     <Check aria-hidden className="size-4" />

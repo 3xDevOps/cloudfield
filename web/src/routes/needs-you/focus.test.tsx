@@ -988,6 +988,14 @@ describe('Focus pictures out of date or expired', () => {
   }
   const expiredChart: AttentionQuestion = { ...chart, options: chart.options!.map((option) => ({ ...option, pictures: option.pictures!.map((p) => ({ ...p, expired: true })) })) }
 
+  it('leads the actions with Confirm at full width on a phone while pictures are out of date, and only then', async () => {
+    const stale = await openWith({ ...chart, current_revision: '9c42f06aa' })
+    expect(stale.getByRole('button', { name: /Confirm B/ }).className).toEqual(expect.stringContaining('@max-3xl:order-first @max-3xl:basis-full'))
+    cleanup()
+    const fresh = await openWith(chart)
+    expect(fresh.getByRole('button', { name: /Confirm B/ }).className).not.toContain('@max-3xl:order-first')
+  })
+
   it.each([1440, 390])('warns of the code move and still confirms, with Ask for new pictures beside Confirm that no press can send yet, at %i', async (width) => {
     const view = await openWith({ ...chart, current_revision: '9c42f06aa' })
     atViewport(width)
