@@ -246,6 +246,13 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		target = ids.HostID
 	case protocol.MethodQuestionAnswer, protocol.MethodQuestionDismiss:
 		target = ids.QuestionID
+	case protocol.MethodQuestionPicturesRequest:
+		// The question names its session; no other id in the params does.
+		target, ids.RunID = ids.QuestionID, ""
+		// A question the caller may not see is as unknown as a missing one.
+		if perr != nil && perr.Code == protocol.CodeNotFound {
+			workspace = ""
+		}
 	}
 	if workspace == "" && ids.RunID != "" {
 		if r, err := s.cfg.Store.GetRun(ctx, domain.RunID(ids.RunID)); err == nil {
@@ -351,6 +358,9 @@ func (s *Server) auditList(ctx context.Context, member domain.MemberID, raw json
 			switch {
 			case e.Member == member:
 				return true
+			case e.Method == protocol.MethodQuestionPicturesRequest:
+				q, perr := s.question(ctx, e.Target)
+				return perr == nil && runs.reaches(ctx, actor, q.RunID)
 			case strings.HasPrefix(e.Target, "run-"):
 				return runs.reaches(ctx, actor, domain.RunID(e.Target))
 			case strings.HasPrefix(e.Method, "memory.") && e.Target != "":
