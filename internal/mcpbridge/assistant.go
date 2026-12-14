@@ -9,8 +9,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/ops"
 )
 
-// AssistantSocketPath is the assistant tool socket inside the member's
-// environment container.
+// AssistantSocketPath is the assistant tool socket inside the assistant's
+// own sandbox.
 const AssistantSocketPath = "/run/aether-assistant/assistant.sock"
 
 func registerAssistantTools(srv *mcp.Server, socket string) {

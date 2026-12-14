@@ -338,8 +338,10 @@ connector's client name and the word connector, such as
 refused.
 
 Installing a toolchain or editing a file is not a Cloudfield action. The
-assistant does it in its own shell in your environment, then offers to save the
-environment.
+assistant does it in its own shell, in its [own sandbox](#where-it-runs), which
+your environment does not see. **Save environment** saves your environment as
+it is, not the assistant's sandbox: to change your environment, run the
+commands the assistant gives you in `cfd terminal`, then let it offer the save.
 
 ## What a launch's task holds
 
@@ -707,8 +709,8 @@ not covered   the assistant's own shell and file tools, which never ask
 > With auto-approval on, nothing checks a launch, a message to your own session or
 > a save before it happens. Text the assistant reads from sessions, files and web
 > pages can carry injected instructions. The assistant is told to treat it as
-> data, and nothing enforces that. Any program in your environment can also
-> call the assistant's tools and gets the same pass. See
+> data, and nothing enforces that. Any program in its sandbox, such as a
+> command it runs, can also call the assistant's tools and gets the same pass. See
 > [security.md](security.md#the-assistant).
 
 After you approve three cards in a row that auto-approval would have passed,
@@ -723,7 +725,7 @@ then never. **Don't suggest again** stops it.
 The assistant's own shell and file tools run without asking, with or without
 auto-approval. The session starts in the same mode Enhanced sessions use: Claude
 Code `bypassPermissions`, Codex `agent-full-access`. Installing a tool, editing
-a file or running a command in your environment needs no click. A question the
+a file or running a command in its sandbox needs no click. A question the
 agent asks you still appears as a card.
 
 ## Notifications
