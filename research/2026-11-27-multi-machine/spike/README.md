@@ -1,7 +1,7 @@
 # The several-machines spike
 
 Measurements for "The spike, before any phase 1 code" in
-[docs/plans/2026-11-27-multi-machine.md](../../../docs/plans/2026-11-27-multi-machine.md).
+[engineering/plans/2026-11-27-multi-machine.md](../../../engineering/plans/2026-11-27-multi-machine.md).
 Run on 2026-12-03 on Azure test machines: 8 vCPU, 32 GiB, Ubuntu 24.04,
 kernel 7.0, Cloud Hypervisor v55.0. Scripts and raw output only; no product
 code. Addresses, host names and key material are replaced by `<primary>`,
