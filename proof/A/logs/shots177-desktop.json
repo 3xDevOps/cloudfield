@@ -1,0 +1,167 @@
+{
+  "network": [
+    {
+      "name": "capabilities"
+    },
+    {
+      "name": "link.status"
+    },
+    {
+      "name": "update.check"
+    },
+    {
+      "name": "attention.list"
+    },
+    {
+      "name": "server.edge"
+    },
+    {
+      "name": "launch.defaults.get"
+    },
+    {
+      "name": "member.list"
+    },
+    {
+      "name": "server.info"
+    },
+    {
+      "name": "workspace.list"
+    },
+    {
+      "name": "run.list"
+    },
+    {
+      "name": "run.overlaps"
+    },
+    {
+      "name": "capabilities"
+    },
+    {
+      "name": "workspace.selection"
+    },
+    {
+      "name": "link.status"
+    },
+    {
+      "name": "server.edge"
+    },
+    {
+      "name": "member.device.list"
+    },
+    {
+      "name": "watch.list"
+    },
+    {
+      "name": "member.merge.pending"
+    },
+    {
+      "name": "server.edge"
+    },
+    {
+      "name": "server.update_status"
+    },
+    {
+      "name": "agent.list"
+    },
+    {
+      "name": "launch.waiting.list"
+    },
+    {
+      "name": "server.sysbox.status"
+    },
+    {
+      "name": "assistant.status"
+    },
+    {
+      "name": "launch.defaults.get"
+    },
+    {
+      "name": "linear.status"
+    },
+    {
+      "name": "launch.waiting.list"
+    },
+    {
+      "name": "server.edge"
+    },
+    {
+      "name": "presence.roster"
+    },
+    {
+      "name": "disk"
+    },
+    {
+      "name": "budget.get"
+    },
+    {
+      "name": "workspace.selection"
+    },
+    {
+      "name": "attention.list"
+    },
+    {
+      "name": "c6b824bfdc539484ef78c5f15a3b45a3"
+    },
+    {
+      "name": "d8308a6b20302f359be46a6c5d17e853"
+    },
+    {
+      "name": "6e145b6e1ef43d387d10a706b398cd03"
+    },
+    {
+      "name": "attention.list"
+    },
+    {
+      "name": "push.active"
+    },
+    {
+      "name": "presence.heartbeat"
+    },
+    {
+      "name": "c9301262b2918f6e9a1f15731898df9e"
+    },
+    {
+      "name": "attention.list"
+    },
+    {
+      "name": "question.answer",
+      "params": {
+        "question_id": "q-y0m4gfd9wq",
+        "option_id": "b",
+        "version": 1
+      }
+    },
+    {
+      "name": "attention.list"
+    },
+    {
+      "name": "presence.heartbeat"
+    },
+    {
+      "name": "attention.list"
+    },
+    {
+      "name": "attention.list"
+    }
+  ],
+  "response42": {
+    "name": "question.answer",
+    "status": 200,
+    "json": {
+      "state": "answered",
+      "version": 1
+    }
+  },
+  "confirm": {
+    "calls": [
+      "attention.list",
+      "question.answer",
+      "attention.list",
+      "presence.heartbeat",
+      "attention.list",
+      "attention.list"
+    ],
+    "preflight": 1,
+    "sent": true
+  }
+}

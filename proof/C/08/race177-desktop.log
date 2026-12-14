@@ -1,0 +1,6 @@
+2026-12-14T06:57:58.973Z drive /tmp/race177.ts on desktop (1280x720, dark), run /tmp/cfv-DgvZrm, members alice and bob
+2026-12-14T06:57:58.980Z step Two tabs select different options, release both answers together
+2026-12-14T06:58:01.999Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/race177-desktop/01-race.png
+2026-12-14T06:58:03.129Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/race177-desktop/02-tab-a.png
+2026-12-14T06:58:03.470Z   ok (4490 ms)
+2026-12-14T06:58:04.196Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/race177-desktop

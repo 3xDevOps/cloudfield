@@ -1,0 +1,54 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - paragraph: Sessions
+  - radiogroup "Sessions view":
+    - radio "List" [checked]
+    - radio "Lanes"
+  - button "Search"
+- main:
+  - heading "Sessions" [level=1]
+  - toolbar "Sessions actions":
+    - combobox "Session owner": Everyone
+  - region "Sessions":
+    - heading "Needs you 1" [level=2]:
+      - button "Needs you 1" [expanded]
+    - list:
+      - listitem:
+        - button "Needs you · Build weekly insights · Asks you, and works on with its default meanwhile · 15 seconds ago · your session":
+          - text: Build weekly insights 12/14/2026, 7:06:34 AM
+          - time: now
+        - button "Answer"
+    - 'heading "Finished: review 1" [level=2]':
+      - 'button "Finished: review 1" [expanded]'
+    - list:
+      - listitem:
+        - 'button "Finished: review · Test workspace filters · Not opened yet · 7 seconds ago · your session"':
+          - text: Test workspace filters 12/14/2026, 7:06:42 AM
+          - time: now
+    - heading "Working 1" [level=2]:
+      - button "Working 1" [expanded]
+    - list:
+      - listitem:
+        - button "Working · Polish the search field · 7 seconds ago · your session":
+          - text: Polish the search field 12/14/2026, 7:06:42 AM
+          - time: now
+    - heading "Finished 1" [level=2]:
+      - button "Finished 1" [expanded]
+    - list:
+      - listitem:
+        - button "Merged · Add keyboard shortcuts · 6 seconds ago · your session": Add keyboard shortcuts 12/14/2026, 7:06:43 AM
+        - button "Resume"
+- navigation "Main navigation":
+  - list:
+    - listitem:
+      - button "Needs you, 1": Needs you
+    - listitem:
+      - button "Sessions"
+    - listitem:
+      - button "New session": New
+    - listitem:
+      - button "More pages": More
+- status
+- region "Notifications alt+T"
+- alert

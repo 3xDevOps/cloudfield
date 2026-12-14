@@ -1,0 +1,74 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - paragraph: Home
+  - button "Search"
+- main:
+  - heading "Home" [level=1]
+  - tablist "Board view":
+    - tab "Board" [selected]
+    - tab "Map"
+    - tab "Lanes"
+  - toolbar "Home actions":
+    - combobox "Session owner": Everyone
+  - tabpanel "Board":
+    - paragraph: Let agents use Docker in their sessions
+    - paragraph: Agents can build and run containers inside their own sessions, isolated from this server.
+    - button "Install"
+    - button "Dismiss"
+    - region "Needs you":
+      - heading "Needs you 1" [level=2]
+      - list:
+        - listitem:
+          - article:
+            - heading "Build weekly insights" [level=3]:
+              - button "Build weekly insights"
+            - paragraph: Asks you, and works on with its default meanwhile
+            - img "Needs you"
+            - text: Needs you ·
+            - time: now
+            - text: mock
+            - img "admin": A
+            - button "Answer"
+    - 'region "Finished: review"':
+      - 'heading "Finished: review 1" [level=2]'
+      - list:
+        - listitem:
+          - article:
+            - heading "Test workspace filters" [level=3]:
+              - button "Test workspace filters"
+            - 'img "Finished: review"'
+            - text: "Finished: review ·"
+            - time: now
+            - text: mock
+            - img "admin": A
+    - region "Working":
+      - heading "Working 1" [level=2]
+      - list:
+        - listitem:
+          - article:
+            - heading "Polish the search field" [level=3]:
+              - button "Polish the search field"
+            - img "Working"
+            - text: Working ·
+            - time: now
+            - text: mock
+            - img "admin": A
+    - region "Finished":
+      - heading "Finished 1" [level=2]:
+        - button "Finished 1"
+      - button "More finished-session actions"
+  - status: 1 needs you
+- navigation "Main navigation":
+  - list:
+    - listitem:
+      - button "Needs you, 1": Needs you
+    - listitem:
+      - button "Sessions"
+    - listitem:
+      - button "New session": New
+    - listitem:
+      - button "More pages": More
+- status
+- region "Notifications alt+T"
+- alert

@@ -1,0 +1,40 @@
+$ cloudfield answer run-e2z0arz3mb q-pdr1xfgyax --version 1 --option a
+session run-e2z0arz3mb question q-pdr1xfgyax: answered a (Monday)
+[exit 0]
+
+$ cloudfield answer run-e2z0arz3mb q-d6ywdkneq8 --version 1 --option a
+session run-e2z0arz3mb question q-d6ywdkneq8: answered a (Exclude paused sessions)
+[exit 0]
+
+$ cloudfield answer run-e2z0arz3mb q-4hpzsm31jn --version 1 --option b
+cloudfield: question.answer: question q-4hpzsm31jn changed: it is at version 2 now; review it again and answer that version; it is now:
+run-e2z0arz3mb ask q-4hpzsm31jn version 2: How should Insights show session activity?
+  since 2026-12-14T06:58:46.738697667Z
+  the session picks b (Hourly map): Peak hours are easy to spot.
+  default a (Daily bars), taken at 2026-12-14T08:58:46.73869268Z if nobody answers
+  cloudfield answer run-e2z0arz3mb q-4hpzsm31jn --version 2 --option a    # Daily bars
+    picture 1, desktop: Total sessions for each day
+    picture 2, phone: Total sessions for each day
+  cloudfield answer run-e2z0arz3mb q-4hpzsm31jn --version 2 --option b    # Hourly map
+    picture 1, desktop: Starts by day and hour
+    picture 2, phone: Starts by day and hour
+  cloudfield answer run-e2z0arz3mb q-4hpzsm31jn --version 2 --option c    # Trend line
+    picture 1, desktop: Change from day to day
+    picture 2, phone: Change from day to day
+  cloudfield answer run-e2z0arz3mb q-4hpzsm31jn --version 2 "<answer>"
+  this question has 6 pictures, which a terminal cannot show; view them in Needs you in the Cloudfield dashboard (cloudfield gui)
+[exit 1]
+
+$ cloudfield answer run-e2z0arz3mb q-4hpzsm31jn --version 2 --option b
+session run-e2z0arz3mb question q-4hpzsm31jn: answered b (Hourly map)
+[exit 0]
+
+$ cloudfield message run-e2z0arz3mb run echo Weekend >> insights.txt; echo Edited
+message room-9ry4gcsmtw delivered to session run-e2z0arz3mb
+[exit 0]
+
+$ cloudfield close run-e2z0arz3mb --outcome abandoned
+session run-e2z0arz3mb abandoned
+Before closing run-e2z0arz3mb:
+  unmerged_work: Commits on cloudfield/build-weekly-insights are not merged into main
+[exit 0]

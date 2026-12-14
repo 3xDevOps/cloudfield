@@ -1,0 +1,280 @@
+{
+  "network": [
+    {
+      "name": "capabilities"
+    },
+    {
+      "name": "link.status"
+    },
+    {
+      "name": "update.check"
+    },
+    {
+      "name": "attention.list"
+    },
+    {
+      "name": "member.list"
+    },
+    {
+      "name": "server.info"
+    },
+    {
+      "name": "workspace.list"
+    },
+    {
+      "name": "run.list"
+    },
+    {
+      "name": "run.overlaps"
+    },
+    {
+      "name": "capabilities"
+    },
+    {
+      "name": "workspace.selection"
+    },
+    {
+      "name": "link.status"
+    },
+    {
+      "name": "server.edge"
+    },
+    {
+      "name": "member.device.list"
+    },
+    {
+      "name": "watch.list"
+    },
+    {
+      "name": "member.merge.pending"
+    },
+    {
+      "name": "server.edge"
+    },
+    {
+      "name": "server.update_status"
+    },
+    {
+      "name": "agent.list"
+    },
+    {
+      "name": "launch.waiting.list"
+    },
+    {
+      "name": "attention.list"
+    },
+    {
+      "name": "assistant.status"
+    },
+    {
+      "name": "linear.status"
+    },
+    {
+      "name": "launch.waiting.list"
+    },
+    {
+      "name": "presence.roster"
+    },
+    {
+      "name": "disk"
+    },
+    {
+      "name": "budget.get"
+    },
+    {
+      "name": "workspace.selection"
+    },
+    {
+      "name": "push.active"
+    },
+    {
+      "name": "attention.list"
+    },
+    {
+      "name": "workspace.timeline"
+    },
+    {
+      "name": "run.list"
+    },
+    {
+      "name": "attention.list"
+    },
+    {
+      "name": "presence.heartbeat"
+    },
+    {
+      "name": "capabilities"
+    },
+    {
+      "name": "update.check"
+    },
+    {
+      "name": "agent.list"
+    },
+    {
+      "name": "server.sysbox.status"
+    },
+    {
+      "name": "agent.list"
+    },
+    {
+      "name": "assistant.status"
+    },
+    {
+      "name": "presence.roster"
+    },
+    {
+      "name": "disk"
+    },
+    {
+      "name": "budget.get"
+    },
+    {
+      "name": "link.status"
+    },
+    {
+      "name": "server.update_status"
+    },
+    {
+      "name": "presence.roster"
+    },
+    {
+      "name": "disk"
+    },
+    {
+      "name": "budget.get"
+    },
+    {
+      "name": "member.list"
+    },
+    {
+      "name": "server.info"
+    },
+    {
+      "name": "workspace.list"
+    },
+    {
+      "name": "run.list"
+    },
+    {
+      "name": "run.overlaps"
+    },
+    {
+      "name": "capabilities"
+    },
+    {
+      "name": "workspace.selection"
+    },
+    {
+      "name": "link.status"
+    },
+    {
+      "name": "member.device.list"
+    },
+    {
+      "name": "watch.list"
+    },
+    {
+      "name": "member.merge.pending"
+    },
+    {
+      "name": "server.edge"
+    },
+    {
+      "name": "linear.status"
+    },
+    {
+      "name": "launch.waiting.list"
+    },
+    {
+      "name": "attention.list"
+    },
+    {
+      "name": "attention.list"
+    },
+    {
+      "name": "push.active"
+    },
+    {
+      "name": "server.sysbox.status"
+    },
+    {
+      "name": "attention.list"
+    },
+    {
+      "name": "server.edge"
+    },
+    {
+      "name": "presence.heartbeat"
+    },
+    {
+      "name": "attention.list"
+    },
+    {
+      "name": "question.answer",
+      "params": {
+        "question_id": "q-k5eet7msrc",
+        "option_id": "a"
+      }
+    },
+    {
+      "name": "attention.list"
+    },
+    {
+      "name": "attention.list"
+    }
+  ],
+  "response71": {
+    "name": "question.answer",
+    "status": 200,
+    "json": {
+      "state": "answered",
+      "version": 1
+    }
+  },
+  "plain-send": {
+    "calls": [
+      "question.answer",
+      "attention.list",
+      "attention.list"
+    ],
+    "preflight": 0,
+    "sent": true
+  },
+  "history": {
+    "items": [
+      {
+        "run_id": "run-2rn6mrh8m9",
+        "workspace_id": "ws-j86jpy72hy",
+        "title": "Build weekly insights",
+        "harness": "mock",
+        "asked_at": "2026-12-14T07:04:25.670599384Z",
+        "closed_at": "2026-12-14T07:04:53.811901921Z",
+        "question": {
+          "id": "q-k5eet7msrc",
+          "version": 1,
+          "text": "Which chart should we use?",
+          "source": "ask",
+          "options": [
+            {
+              "id": "a",
+              "label": "Bars"
+            },
+            {
+              "id": "b",
+              "label": "Lines"
+            }
+          ],
+          "default": "a",
+          "deadline": "2026-12-14T09:04:25.670592454Z",
+          "urgency": "soon",
+          "state": "answered"
+        },
+        "answer_option": "a",
+        "answer_kind": "option",
+        "answer_version": 1,
+        "answered_by": "mem-f1ddffw514"
+      }
+    ]
+  }
+}

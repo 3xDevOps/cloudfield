@@ -1,0 +1,133 @@
+{
+  "network": [
+    {
+      "name": "capabilities"
+    },
+    {
+      "name": "link.status"
+    },
+    {
+      "name": "update.check"
+    },
+    {
+      "name": "attention.list"
+    },
+    {
+      "name": "launch.defaults.get"
+    },
+    {
+      "name": "member.list"
+    },
+    {
+      "name": "server.info"
+    },
+    {
+      "name": "workspace.list"
+    },
+    {
+      "name": "run.list"
+    },
+    {
+      "name": "run.overlaps"
+    },
+    {
+      "name": "capabilities"
+    },
+    {
+      "name": "workspace.selection"
+    },
+    {
+      "name": "link.status"
+    },
+    {
+      "name": "server.edge"
+    },
+    {
+      "name": "member.device.list"
+    },
+    {
+      "name": "watch.list"
+    },
+    {
+      "name": "member.merge.pending"
+    },
+    {
+      "name": "server.edge"
+    },
+    {
+      "name": "server.update_status"
+    },
+    {
+      "name": "agent.list"
+    },
+    {
+      "name": "launch.waiting.list"
+    },
+    {
+      "name": "attention.list"
+    },
+    {
+      "name": "server.sysbox.status"
+    },
+    {
+      "name": "agent.list"
+    },
+    {
+      "name": "assistant.status"
+    },
+    {
+      "name": "launch.defaults.get"
+    },
+    {
+      "name": "linear.status"
+    },
+    {
+      "name": "launch.waiting.list"
+    },
+    {
+      "name": "presence.roster"
+    },
+    {
+      "name": "disk"
+    },
+    {
+      "name": "budget.get"
+    },
+    {
+      "name": "workspace.selection"
+    },
+    {
+      "name": "push.active"
+    },
+    {
+      "name": "server.sysbox.status"
+    },
+    {
+      "name": "workspace.timeline"
+    },
+    {
+      "name": "run.list"
+    },
+    {
+      "name": "server.sysbox.status"
+    },
+    {
+      "name": "server.sysbox.status"
+    },
+    {
+      "name": "attention.list"
+    },
+    {
+      "name": "server.edge"
+    },
+    {
+      "name": "presence.heartbeat"
+    },
+    {
+      "name": "attention.list"
+    },
+    {
+      "name": "attention.list"
+    }
+  ]
+}

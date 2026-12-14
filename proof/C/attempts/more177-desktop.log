@@ -1,0 +1,25 @@
+2026-12-14T06:56:30.491Z drive /tmp/more177.ts on desktop (1280x720, dark), run /tmp/cfv-DgvZrm, members alice and bob
+2026-12-14T06:56:30.494Z step Answer in words
+2026-12-14T06:57:00.611Z   FAIL expect(locator).toBeVisible() failed
+
+Locator: getByRole('radio', { name: 'B, Hourly map', exact: true }).first()
+Expected: visible
+Timeout: 30000ms
+Error: element(s) not found
+
+Call log:
+  - Expect "toBeVisible" getByRole('radio', { name: 'B, Hourly map', exact: true }).first() with timeout 30000ms
+  - waiting for getByRole('radio', { name: 'B, Hourly map', exact: true }).first()
+
+2026-12-14T06:57:00.612Z drive failed: expect(locator).toBeVisible() failed
+
+Locator: getByRole('radio', { name: 'B, Hourly map', exact: true }).first()
+Expected: visible
+Timeout: 30000ms
+Error: element(s) not found
+
+Call log:
+  - Expect "toBeVisible" getByRole('radio', { name: 'B, Hourly map', exact: true }).first() with timeout 30000ms
+  - waiting for getByRole('radio', { name: 'B, Hourly map', exact: true }).first()
+
+2026-12-14T06:57:04.864Z FAILED; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/more177-desktop

@@ -1,0 +1,6 @@
+2026-12-14T06:54:48.193Z drive /tmp/launch177.ts on desktop (1280x720, dark), run /tmp/cfv-DgvZrm, members alice and bob
+2026-12-14T06:54:48.194Z step Sign in as the test member and switch off Assistant
+2026-12-14T06:54:48.201Z   ok (7 ms)
+2026-12-14T06:54:48.201Z step Launch Build weekly insights
+2026-12-14T06:54:49.986Z   ok (1785 ms)
+2026-12-14T06:54:50.421Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/launch177-desktop

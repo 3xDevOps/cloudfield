@@ -1,0 +1,22 @@
+2026-12-14T06:55:43.830Z drive /tmp/shots177.ts on phone (412x839, dark), run /tmp/cfv-DgvZrm, members alice and bob
+2026-12-14T06:55:43.843Z step Three decisions, one blocker
+2026-12-14T06:55:45.185Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/shots177-phone/01-group-dark.png
+2026-12-14T06:55:45.514Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/shots177-phone/02-group-light.png
+2026-12-14T06:55:45.587Z   ok (1744 ms)
+2026-12-14T06:55:45.587Z step Choose Hourly map, view both sizes and zoom
+2026-12-14T06:55:45.995Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/shots177-phone/03-open-dark.png
+2026-12-14T06:55:46.330Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/shots177-phone/04-open-light.png
+2026-12-14T06:55:46.731Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/shots177-phone/05-zoom-dark.png
+2026-12-14T06:55:47.069Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/shots177-phone/06-zoom-light.png
+2026-12-14T06:55:47.540Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/shots177-phone/07-phone-dark.png
+2026-12-14T06:55:47.855Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/shots177-phone/08-phone-light.png
+2026-12-14T06:55:48.251Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/shots177-phone/09-compare-dark.png
+2026-12-14T06:55:48.562Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/shots177-phone/10-compare-light.png
+2026-12-14T06:55:48.994Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/shots177-phone/11-words-dark.png
+2026-12-14T06:55:49.319Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/shots177-phone/12-words-light.png
+2026-12-14T06:55:49.391Z   ok (3804 ms)
+2026-12-14T06:55:49.391Z step Answer from Needs you
+2026-12-14T06:55:50.058Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/shots177-phone/13-confirmed-dark.png
+2026-12-14T06:55:50.371Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/shots177-phone/14-confirmed-light.png
+2026-12-14T06:55:50.372Z   ok (981 ms)
+2026-12-14T06:55:50.628Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/shots177-phone

@@ -1,0 +1,31 @@
+{
+  "assistant": {
+    "auto_approve": false,
+    "suggest_auto_approve": false,
+    "suggestion_off": false,
+    "share_view": true,
+    "preferences_enabled": true,
+    "temporary": false,
+    "approval_chosen": false,
+    "use_assistant": false
+  },
+  "off": {
+    "auto_approve": false,
+    "suggest_auto_approve": false,
+    "suggestion_off": false,
+    "share_view": true,
+    "preferences_enabled": true,
+    "temporary": false,
+    "approval_chosen": false,
+    "use_assistant": false
+  },
+  "launch": {
+    "params": {
+      "workspace_id": "ws-mn6vs33m1y",
+      "task": "Build weekly insights",
+      "harness": "mock",
+      "mode": "acp"
+    },
+    "id": "run-e2z0arz3mb"
+  }
+}

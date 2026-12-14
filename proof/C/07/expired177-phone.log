@@ -1,0 +1,6 @@
+2026-12-14T07:00:24.838Z drive /tmp/expired177.ts on phone (412x839, dark), run /tmp/cfv-DgvZrm, members alice and bob
+2026-12-14T07:00:26.072Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/expired177-phone/01-expired-dark.png
+2026-12-14T07:00:26.421Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/expired177-phone/02-expired-light.png
+2026-12-14T07:00:26.931Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/expired177-phone/03-valid.png
+2026-12-14T07:00:27.808Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/expired177-phone/04-confirmed-a.png
+2026-12-14T07:00:28.032Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/expired177-phone

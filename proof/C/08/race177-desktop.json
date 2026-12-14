@@ -1,0 +1,312 @@
+{
+  "network": [
+    {
+      "name": "capabilities"
+    },
+    {
+      "name": "link.status"
+    },
+    {
+      "name": "update.check"
+    },
+    {
+      "name": "attention.list"
+    },
+    {
+      "name": "server.edge"
+    },
+    {
+      "name": "launch.defaults.get"
+    },
+    {
+      "name": "member.list"
+    },
+    {
+      "name": "server.info"
+    },
+    {
+      "name": "workspace.list"
+    },
+    {
+      "name": "run.list"
+    },
+    {
+      "name": "run.overlaps"
+    },
+    {
+      "name": "capabilities"
+    },
+    {
+      "name": "workspace.selection"
+    },
+    {
+      "name": "link.status"
+    },
+    {
+      "name": "server.edge"
+    },
+    {
+      "name": "member.device.list"
+    },
+    {
+      "name": "watch.list"
+    },
+    {
+      "name": "member.merge.pending"
+    },
+    {
+      "name": "server.edge"
+    },
+    {
+      "name": "server.update_status"
+    },
+    {
+      "name": "agent.list"
+    },
+    {
+      "name": "launch.waiting.list"
+    },
+    {
+      "name": "server.sysbox.status"
+    },
+    {
+      "name": "assistant.status"
+    },
+    {
+      "name": "launch.defaults.get"
+    },
+    {
+      "name": "linear.status"
+    },
+    {
+      "name": "launch.waiting.list"
+    },
+    {
+      "name": "server.edge"
+    },
+    {
+      "name": "presence.roster"
+    },
+    {
+      "name": "disk"
+    },
+    {
+      "name": "budget.get"
+    },
+    {
+      "name": "workspace.selection"
+    },
+    {
+      "name": "attention.list"
+    },
+    {
+      "name": "c6b824bfdc539484ef78c5f15a3b45a3"
+    },
+    {
+      "name": "d8308a6b20302f359be46a6c5d17e853"
+    },
+    {
+      "name": "6e145b6e1ef43d387d10a706b398cd03"
+    },
+    {
+      "name": "attention.list"
+    },
+    {
+      "name": "push.active"
+    },
+    {
+      "name": "attention.list"
+    },
+    {
+      "name": "question.answer",
+      "params": {
+        "question_id": "q-73vhbpy32f",
+        "option_id": "a",
+        "version": 1
+      }
+    },
+    {
+      "name": "attention.list"
+    },
+    {
+      "name": "attention.list"
+    },
+    {
+      "name": "attention.list"
+    },
+    {
+      "name": "attention.list"
+    }
+  ],
+  "second": "- link \"Skip to content\":\n  - /url: \"#main\"\n- banner:\n  - navigation \"Main navigation\":\n    - list:\n      - listitem:\n        - button \"Home\"\n      - listitem:\n        - button \"Agents\"\n      - listitem:\n        - button \"Environment\"\n      - listitem:\n        - button \"Files\"\n      - listitem:\n        - button \"Memory\"\n      - listitem:\n        - button \"Templates\"\n      - listitem:\n        - button \"Insights\"\n      - listitem:\n        - button \"Activity\"\n  - img \"Cloudfield\"\n  - text: dev\n- navigation \"Cloudfield\":\n  - 'button \"Workspace: project, 1 session needs you\"':\n    - text: project main\n    - img \"1 session needs you\": \"1\"\n  - button \"Hide sidebar\"\n  - group \"New session\":\n    - button \"New session\"\n  - button \"Needs you, 1 waiting\"\n  - button \"Assistant\"\n  - button \"Search\"\n  - combobox \"Session owner\": Everyone\n  - region \"Sessions\":\n    - heading \"Needs you 1\" [level=2]:\n      - button \"Needs you 1\" [expanded]\n    - list:\n      - listitem:\n        - button \"Needs you · Build weekly insights · Asks you, and works on with its default meanwhile · 27 seconds ago · your session\":\n          - text: Build weekly insights 12/14/2026, 6:57:34 AM\n          - time: now\n        - button \"Answer\"\n        - button \"Open to the side\"\n  - list:\n    - listitem:\n      - button \"Manage workspaces\"\n    - listitem:\n      - button \"Members\"\n    - listitem:\n      - button \"Settings\"\n  - button \"admin, server alice, Live\":\n    - img \"admin\": A\n    - text: admin alice\n- separator \"Resize sidebar\"\n- main:\n  - heading \"Needs you\" [level=1]\n  - tablist \"Needs you view\":\n    - tab \"Waiting\" [selected]\n    - tab \"Past questions\"\n  - tabpanel \"Waiting\":\n    - region \"Review Who should see this chart?\":\n      - button \"Back to Build weekly insights\"\n      - text: 1 of 1\n      - heading \"Who should see this chart?\" [level=2]\n      - paragraph: Agent picks BPeak hours are easy to spot.\n      - status:\n        - paragraph: Pictures out of date\n        - text: The code moved from 28ab4c2 to cfde08d. These pictures were taken before the code moved.\n      - radiogroup \"Picture size\":\n        - radio \"Desktop\" [checked]\n        - radio \"Phone\"\n        - radio \"Compare desktop and phone\": Compare\n      - paragraph: Selected B, Hourly map.\n      - radiogroup \"Options for Who should see this chart?\":\n        - radio \"A, Daily bars\": A Daily bars\n        - radio \"B, Hourly map\" [checked]: B Hourly map Agent’s pick\n        - radio \"C, Trend line\": C Trend line\n      - figure:\n        - img \"B, Hourly map, Desktop, picture 1 of 1\"\n        - paragraph: Showing Desktop, picture 1 of 1.\n        - text: B · Hourly map · Starts by day and hour 28ab4c2\n        - button \"Zoom Hourly map\"\n      - paragraph: Default at 08:56 AM · A (Daily bars)\n      - button \"Answer in words\"\n      - button \"Ask for new pictures\"\n      - button \"Confirm B · Hourly map\"\n- status\n- region \"Notifications alt+T\"\n- alert",
+  "response40": {
+    "name": "question.answer",
+    "status": 409,
+    "json": {
+      "error": {
+        "code": -32003,
+        "message": "question q-73vhbpy32f is already answered since 2026-12-14 06:58 UTC by admin",
+        "data": {
+          "reason": "already_answered",
+          "version": 1,
+          "state": "answered",
+          "answered_by": "mem-54grzv0bgp",
+          "answered_by_name": "admin",
+          "closed_at": "2026-12-14T06:58:02Z"
+        }
+      }
+    }
+  },
+  "races": [
+    {
+      "tab": "A",
+      "status": 409,
+      "body": {
+        "error": {
+          "code": -32003,
+          "message": "question q-73vhbpy32f is already answered since 2026-12-14 06:58 UTC by admin",
+          "data": {
+            "reason": "already_answered",
+            "version": 1,
+            "state": "answered",
+            "answered_by": "mem-54grzv0bgp",
+            "answered_by_name": "admin",
+            "closed_at": "2026-12-14T06:58:02Z"
+          }
+        }
+      }
+    },
+    {
+      "tab": "B",
+      "status": 200,
+      "body": {
+        "state": "answered",
+        "version": 1
+      }
+    }
+  ],
+  "tab-b": "- link \"Skip to content\":\n  - /url: \"#main\"\n- banner:\n  - navigation \"Main navigation\":\n    - list:\n      - listitem:\n        - button \"Home\"\n      - listitem:\n        - button \"Agents\"\n      - listitem:\n        - button \"Environment\"\n      - listitem:\n        - button \"Files\"\n      - listitem:\n        - button \"Memory\"\n      - listitem:\n        - button \"Templates\"\n      - listitem:\n        - button \"Insights\"\n      - listitem:\n        - button \"Activity\"\n  - img \"Cloudfield\"\n  - text: dev\n- navigation \"Cloudfield\":\n  - 'button \"Workspace: project, 1 session needs you\"':\n    - text: project main\n    - img \"1 session needs you\": \"1\"\n  - button \"Hide sidebar\"\n  - group \"New session\":\n    - button \"New session\"\n  - button \"Needs you, 1 waiting\"\n  - button \"Assistant\"\n  - button \"Search\"\n  - combobox \"Session owner\": Everyone\n  - region \"Sessions\":\n    - heading \"Needs you 1\" [level=2]:\n      - button \"Needs you 1\" [expanded]\n    - list:\n      - listitem:\n        - button \"Needs you · Build weekly insights · Asks you, and works on with its default meanwhile · 27 seconds ago · your session\":\n          - text: Build weekly insights 12/14/2026, 6:57:34 AM\n          - time: now\n        - button \"Answer\"\n        - button \"Open to the side\"\n  - list:\n    - listitem:\n      - button \"Manage workspaces\"\n    - listitem:\n      - button \"Members\"\n    - listitem:\n      - button \"Settings\"\n  - button \"admin, server alice, Live\":\n    - img \"admin\": A\n    - text: admin alice\n- separator \"Resize sidebar\"\n- main:\n  - heading \"Needs you\" [level=1]\n  - tablist \"Needs you view\":\n    - tab \"Waiting\" [selected]\n    - tab \"Past questions\"\n  - tabpanel \"Waiting\":\n    - paragraph: Let agents use Docker in their sessions\n    - paragraph: Agents can build and run containers inside their own sessions, isolated from this server.\n    - button \"Install\"\n    - button \"Dismiss\"\n    - list \"Answered decisions\":\n      - listitem:\n        - group \"Decisions for Build weekly insights\":\n          - paragraph: Weekly insights\n          - paragraph: Build weekly insights · project · 1 of 1 answered\n          - time: 2m\n          - status: Answer sent to the session\n          - paragraph: All decisions answered.\n          - list:\n            - listitem: Who should see this chart? Confirmed B · Hourly map Pictures were out of date · 28ab4c2 Desktop and phone · 28ab4c2\n    - list \"Needs you\":\n      - listitem:\n        - group \"Decisions for Build weekly insights\":\n          - paragraph: Weekly insights\n          - paragraph: Build weekly insights · project · 1 decision\n          - time: 2m\n          - list:\n            - listitem:\n              - button \"Review Which chart should we use by default?\": Which chart should we use by default? 3 options · 6 pictures\n- status\n- region \"Notifications alt+T\"\n- alert",
+  "history-race": {
+    "run_id": "run-e2z0arz3mb",
+    "workspace_id": "ws-mn6vs33m1y",
+    "title": "Build weekly insights",
+    "harness": "mock",
+    "asked_at": "2026-12-14T06:56:20.226358005Z",
+    "closed_at": "2026-12-14T06:58:02.076033934Z",
+    "question": {
+      "id": "q-73vhbpy32f",
+      "version": 1,
+      "group": {
+        "id": "race",
+        "name": "Weekly insights"
+      },
+      "text": "Who should see this chart?",
+      "source": "ask",
+      "options": [
+        {
+          "id": "a",
+          "label": "Daily bars",
+          "pictures": [
+            {
+              "packet_id": "evid-73n4c00746",
+              "artifact_id": "c6b824bfdc539484ef78c5f15a3b45a3",
+              "viewport": "desktop",
+              "caption": "Total sessions for each day",
+              "alt": "Three summary figures. Seven bars peak at 35 sessions on Wednesday and fall to six each on Saturday and Sunday.",
+              "digest": "sha256:512c734c3572355bca789b1adaeef57fb9b5dec9060366e0ce13e15617c6469b",
+              "revision": "28ab4c2e05781eab4b0d214a81f35d0e84d6d0d9",
+              "verified": true,
+              "width": 1440,
+              "height": 900
+            },
+            {
+              "packet_id": "evid-w0jq4bt2jb",
+              "artifact_id": "2bcb681df74b660818fb2945ed166066",
+              "viewport": "phone",
+              "caption": "Total sessions for each day",
+              "alt": "Two summary figures. Seven bars peak at 35 sessions on Wednesday and fall to six each on Saturday and Sunday.",
+              "digest": "sha256:021029dcf8b571741b29f56d9f5e984596bf0cceaf3cd75793ebcbbf936a08dd",
+              "revision": "28ab4c2e05781eab4b0d214a81f35d0e84d6d0d9",
+              "verified": true,
+              "width": 390,
+              "height": 844
+            }
+          ]
+        },
+        {
+          "id": "b",
+          "label": "Hourly map",
+          "pictures": [
+            {
+              "packet_id": "evid-jkhhmxq53q",
+              "artifact_id": "d8308a6b20302f359be46a6c5d17e853",
+              "viewport": "desktop",
+              "caption": "Starts by day and hour",
+              "alt": "Three summary figures. Each row is a day. The brightest squares cluster between 08:00 and 18:00 on weekdays.",
+              "digest": "sha256:b4a9459905ba15fde1d36957ec6aee21298b5ad1e92585b4294fe67b1c73d65c",
+              "revision": "28ab4c2e05781eab4b0d214a81f35d0e84d6d0d9",
+              "verified": true,
+              "width": 1440,
+              "height": 900
+            },
+            {
+              "packet_id": "evid-q9b3b874te",
+              "artifact_id": "c9301262b2918f6e9a1f15731898df9e",
+              "viewport": "phone",
+              "caption": "Starts by day and hour",
+              "alt": "Two summary figures. Each row is a day. The brightest squares cluster between 08:00 and 18:00 on weekdays.",
+              "digest": "sha256:f573c5f2b4ccb73d444b48a67b3ab499faf0162edbcb1ab357d997dbac39b7a6",
+              "revision": "28ab4c2e05781eab4b0d214a81f35d0e84d6d0d9",
+              "verified": true,
+              "width": 390,
+              "height": 844
+            }
+          ]
+        },
+        {
+          "id": "c",
+          "label": "Trend line",
+          "pictures": [
+            {
+              "packet_id": "evid-dhxb9028xc",
+              "artifact_id": "6e145b6e1ef43d387d10a706b398cd03",
+              "viewport": "desktop",
+              "caption": "Change from day to day",
+              "alt": "Three summary figures. Starts climb through Wednesday, drop Thursday and rebound Friday before a quiet weekend.",
+              "digest": "sha256:4fd4bcfef06ab55cb3c72ff9df8a80dc742c015ccfb359bdd301552f39bbd5f6",
+              "revision": "28ab4c2e05781eab4b0d214a81f35d0e84d6d0d9",
+              "verified": true,
+              "width": 1440,
+              "height": 900
+            },
+            {
+              "packet_id": "evid-s0kr65e6gh",
+              "artifact_id": "9cd37dc0ffd082583460084ca3c5d72f",
+              "viewport": "phone",
+              "caption": "Change from day to day",
+              "alt": "Two summary figures. Starts climb through Wednesday, drop Thursday and rebound Friday before a quiet weekend.",
+              "digest": "sha256:fb2600891e1a8633b27d5b158320161102e6063fb7c617a94e0a8f0e393928d5",
+              "revision": "28ab4c2e05781eab4b0d214a81f35d0e84d6d0d9",
+              "verified": true,
+              "width": 390,
+              "height": 844
+            }
+          ]
+        }
+      ],
+      "pick": "b",
+      "reason": "Peak hours are easy to spot.",
+      "default": "a",
+      "deadline": "2026-12-14T08:56:20.226351345Z",
+      "urgency": "soon",
+      "state": "answered"
+    },
+    "answer_option": "b",
+    "answer_kind": "option",
+    "answer_version": 1,
+    "answered_by": "mem-54grzv0bgp",
+    "answer_checkout": "cfde08d79638a4c84bd62852fb646a22c831ffa8",
+    "answer_checkout_observed_at": "2026-12-14T06:57:59.492480944Z",
+    "pictures_out_of_date": true
+  }
+}

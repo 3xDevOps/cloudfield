@@ -1,0 +1,145 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - navigation "Main navigation":
+    - list:
+      - listitem:
+        - button "Home"
+      - listitem:
+        - button "Agents"
+      - listitem:
+        - button "Environment"
+      - listitem:
+        - button "Files"
+      - listitem:
+        - button "Memory"
+      - listitem:
+        - button "Templates"
+      - listitem:
+        - button "Insights"
+      - listitem:
+        - button "Activity"
+  - img "Cloudfield"
+  - text: dev
+- navigation "Cloudfield":
+  - 'button "Workspace: project, 1 session needs you"':
+    - text: project main
+    - img "1 session needs you": "1"
+  - button "Hide sidebar"
+  - group "New session":
+    - button "New session"
+  - button "Needs you, 1 waiting"
+  - button "Search"
+  - combobox "Session owner": Everyone
+  - region "Sessions":
+    - heading "Needs you 1" [level=2]:
+      - button "Needs you 1" [expanded]
+    - list:
+      - listitem:
+        - button "Needs you · Build weekly insights · Asks you, and works on with its default meanwhile · 12 seconds ago · your session":
+          - text: Build weekly insights 12/14/2026, 7:04:15 AM
+          - time: now
+        - button "Answer"
+        - button "Open to the side"
+    - 'heading "Finished: review 1" [level=2]':
+      - 'button "Finished: review 1" [expanded]'
+    - list:
+      - listitem:
+        - 'button "Finished: review · Test workspace filters · Not opened yet · 4 seconds ago · your session"':
+          - text: Test workspace filters 12/14/2026, 7:04:23 AM
+          - time: now
+        - button "Open to the side"
+    - heading "Working 1" [level=2]:
+      - button "Working 1" [expanded]
+    - list:
+      - listitem:
+        - button "Working · Polish the search field · 4 seconds ago · your session":
+          - text: Polish the search field 12/14/2026, 7:04:23 AM
+          - time: now
+        - button "Open to the side"
+    - heading "Finished 1" [level=2]:
+      - button "Finished 1" [expanded]
+    - list:
+      - listitem:
+        - button "Merged · Add keyboard shortcuts · 3 seconds ago · your session":
+          - text: Add keyboard shortcuts 12/14/2026, 7:04:24 AM
+          - time: now
+        - button "Resume"
+        - button "Open to the side"
+  - list:
+    - listitem:
+      - button "Manage workspaces"
+    - listitem:
+      - button "Members"
+    - listitem:
+      - button "Settings"
+  - button "admin, server alice, Live":
+    - img "admin": A
+    - text: admin alice
+- separator "Resize sidebar"
+- main:
+  - heading "Home" [level=1]
+  - tablist "Board view":
+    - tab "Board" [selected]
+    - tab "List"
+    - tab "Map"
+    - tab "Lanes"
+  - toolbar "Home actions":
+    - combobox "Session owner": Everyone
+  - tabpanel "Board":
+    - paragraph: Let agents use Docker in their sessions
+    - paragraph: Agents can build and run containers inside their own sessions, isolated from this server.
+    - button "Install"
+    - button "Dismiss"
+    - region "Needs you":
+      - heading "Needs you 1" [level=2]
+      - list:
+        - listitem:
+          - article:
+            - heading "Build weekly insights" [level=3]:
+              - button "Build weekly insights"
+            - paragraph: Asks you, and works on with its default meanwhile
+            - img "Needs you"
+            - text: Needs you ·
+            - time: now
+            - text: mock
+            - img "admin": A
+    - region "Working":
+      - heading "Working 1" [level=2]
+      - list:
+        - listitem:
+          - article:
+            - heading "Polish the search field" [level=3]:
+              - button "Polish the search field"
+            - img "Working"
+            - text: Working ·
+            - time: now
+            - text: mock
+            - img "admin": A
+    - region "Finished":
+      - heading "Finished 2" [level=2]
+      - button "More finished-session actions"
+      - list:
+        - listitem:
+          - article:
+            - heading "Test workspace filters" [level=3]:
+              - button "Test workspace filters"
+            - 'img "Finished: review"'
+            - text: "Finished: review ·"
+            - time: now
+            - text: mock
+            - img "admin": A
+        - listitem:
+          - article:
+            - heading "Add keyboard shortcuts" [level=3]:
+              - button "Add keyboard shortcuts"
+            - img "Merged"
+            - text: Merged ·
+            - time: now
+            - text: mock
+            - img "admin": A
+            - button "Resume"
+  - status: 1 needs you
+- status
+- region "Notifications alt+T"
+- alert

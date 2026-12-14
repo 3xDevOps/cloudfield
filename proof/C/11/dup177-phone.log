@@ -1,0 +1,6 @@
+2026-12-14T06:59:07.562Z drive /tmp/dup177.ts on phone (412x839, dark), run /tmp/cfv-DgvZrm, members alice and bob
+2026-12-14T06:59:07.567Z step Second member sees original request
+2026-12-14T06:59:08.894Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/dup177-phone/01-bob-already-dark.png
+2026-12-14T06:59:09.376Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/dup177-phone/02-bob-already-light.png
+2026-12-14T06:59:09.907Z   ok (2340 ms)
+2026-12-14T06:59:10.074Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/dup177-phone

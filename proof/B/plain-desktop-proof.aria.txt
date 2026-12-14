@@ -1,0 +1,116 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - navigation "Main navigation":
+    - list:
+      - listitem:
+        - button "Home"
+      - listitem:
+        - button "Agents"
+      - listitem:
+        - button "Environment"
+      - listitem:
+        - button "Files"
+      - listitem:
+        - button "Memory"
+      - listitem:
+        - button "Templates"
+      - listitem:
+        - button "Insights"
+      - listitem:
+        - button "Activity"
+  - img "Cloudfield"
+  - text: dev
+- navigation "Cloudfield":
+  - 'button "Workspace: project, 1 session needs you"':
+    - text: project main
+    - img "1 session needs you": "1"
+  - button "Hide sidebar"
+  - group "New session":
+    - button "New session"
+  - button "Needs you, 1 waiting"
+  - button "Search"
+  - combobox "Session owner": Everyone
+  - region "Sessions":
+    - heading "Needs you 1" [level=2]:
+      - button "Needs you 1" [expanded]
+    - list:
+      - listitem:
+        - button "Needs you · Build weekly insights · Asks you, and works on with its default meanwhile · 32 seconds ago · your session":
+          - text: Build weekly insights 12/14/2026, 7:04:15 AM
+          - time: now
+        - button "Answer"
+        - button "Open to the side"
+    - 'heading "Finished: review 1" [level=2]':
+      - 'button "Finished: review 1" [expanded]'
+    - list:
+      - listitem:
+        - 'button "Finished: review · Test workspace filters · Not opened yet · 24 seconds ago · your session"':
+          - text: Test workspace filters 12/14/2026, 7:04:23 AM
+          - time: now
+        - button "Open to the side"
+    - heading "Working 1" [level=2]:
+      - button "Working 1" [expanded]
+    - list:
+      - listitem:
+        - button "Working · Polish the search field · 24 seconds ago · your session":
+          - text: Polish the search field 12/14/2026, 7:04:23 AM
+          - time: now
+        - button "Open to the side"
+    - heading "Finished 1" [level=2]:
+      - button "Finished 1" [expanded]
+    - list:
+      - listitem:
+        - button "Merged · Add keyboard shortcuts · 23 seconds ago · your session":
+          - text: Add keyboard shortcuts 12/14/2026, 7:04:24 AM
+          - time: now
+        - button "Resume"
+        - button "Open to the side"
+  - list:
+    - listitem:
+      - button "Manage workspaces"
+    - listitem:
+      - button "Members"
+    - listitem:
+      - button "Settings"
+  - button "admin, server alice, Live":
+    - img "admin": A
+    - text: admin alice
+- separator "Resize sidebar"
+- main:
+  - heading "Needs you" [level=1]
+  - tablist "Needs you view":
+    - tab "Waiting" [selected]
+    - tab "Past questions"
+  - tabpanel "Waiting":
+    - paragraph: Let agents use Docker in their sessions
+    - paragraph: Agents can build and run containers inside their own sessions, isolated from this server.
+    - button "Install"
+    - button "Dismiss"
+    - list "Needs you":
+      - listitem:
+        - 'group "Build weekly insights: Which chart should we use?"':
+          - paragraph:
+            - button "Build weekly insights"
+          - time: now
+          - text: Asks you, and works on with its default meanwhile Which chart should we use?
+          - list:
+            - listitem:
+              - text: "Default: Bars, taken at 09:04 AM ("
+              - time: in 2 hours
+              - text: ) if nobody answers
+          - group "Answers to Build weekly insights":
+            - 'button "Answer: Bars"'
+            - 'button "Answer: Lines"'
+          - button "Answer in words"
+          - button "Open session"
+    - 'region "Finished: review the result · 1"':
+      - 'heading "Finished: review the result · 1" [level=2]'
+      - list:
+        - listitem:
+          - button "Test workspace filters now":
+            - text: Test workspace filters
+            - time: now
+- status
+- region "Notifications alt+T"
+- alert

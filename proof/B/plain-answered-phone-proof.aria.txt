@@ -1,0 +1,38 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - paragraph: Needs you
+  - button "Search"
+- main:
+  - heading "Needs you" [level=1]
+  - tablist "Needs you view":
+    - tab "Waiting" [selected]
+    - tab "Past questions"
+  - tabpanel "Waiting":
+    - paragraph: Let agents use Docker in their sessions
+    - paragraph: Agents can build and run containers inside their own sessions, isolated from this server.
+    - button "Install"
+    - button "Dismiss"
+    - heading "Nothing needs you" [level=2]
+    - paragraph: Requests from your sessions and sign-in merges show up here.
+    - button "See past questions"
+    - 'region "Finished: review the result · 1"':
+      - 'heading "Finished: review the result · 1" [level=2]'
+      - list:
+        - listitem:
+          - button "Test workspace filters now":
+            - text: Test workspace filters
+            - time: now
+- navigation "Main navigation":
+  - list:
+    - listitem:
+      - button "Needs you"
+    - listitem:
+      - button "Sessions"
+    - listitem:
+      - button "New session": New
+    - listitem:
+      - button "More pages": More
+- status
+- region "Notifications alt+T"
+- alert

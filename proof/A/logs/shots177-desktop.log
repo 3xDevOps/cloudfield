@@ -1,0 +1,22 @@
+2026-12-14T06:55:34.137Z drive /tmp/shots177.ts on desktop (1280x720, dark), run /tmp/cfv-DgvZrm, members alice and bob
+2026-12-14T06:55:34.145Z step Three decisions, one blocker
+2026-12-14T06:55:35.633Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/shots177-desktop/01-group-dark.png
+2026-12-14T06:55:35.946Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/shots177-desktop/02-group-light.png
+2026-12-14T06:55:36.056Z   ok (1911 ms)
+2026-12-14T06:55:36.056Z step Choose Hourly map, view both sizes and zoom
+2026-12-14T06:55:36.438Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/shots177-desktop/03-open-dark.png
+2026-12-14T06:55:36.746Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/shots177-desktop/04-open-light.png
+2026-12-14T06:55:37.124Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/shots177-desktop/05-zoom-dark.png
+2026-12-14T06:55:37.424Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/shots177-desktop/06-zoom-light.png
+2026-12-14T06:55:37.864Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/shots177-desktop/07-phone-dark.png
+2026-12-14T06:55:38.185Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/shots177-desktop/08-phone-light.png
+2026-12-14T06:55:38.535Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/shots177-desktop/09-compare-dark.png
+2026-12-14T06:55:38.852Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/shots177-desktop/10-compare-light.png
+2026-12-14T06:55:39.396Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/shots177-desktop/11-words-dark.png
+2026-12-14T06:55:39.695Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/shots177-desktop/12-words-light.png
+2026-12-14T06:55:39.750Z   ok (3694 ms)
+2026-12-14T06:55:39.750Z step Answer from Needs you
+2026-12-14T06:55:40.177Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/shots177-desktop/13-confirmed-dark.png
+2026-12-14T06:55:40.461Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/shots177-desktop/14-confirmed-light.png
+2026-12-14T06:55:40.463Z   ok (713 ms)
+2026-12-14T06:55:41.340Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/shots177-desktop

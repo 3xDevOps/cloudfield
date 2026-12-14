@@ -1,0 +1,54 @@
+/tmp/cfv-DgvZrm/data/checkouts/run-e2z0arz3mb
+$ /usr/local/bin/cloudfield-internal browser open --params-file - {"url": "http://127.0.0.1:5173/a-desktop.png", "width": 1440, "height": 900, "control_session_id": "test-insights", "control_generation": 0}
+{"schema_version":"v3","ok":true,"result":{"page":{"session_id":"1c5777d3-2d5a-4bdb-b24b-e44d8d956c7c","page_id":"0b68260a-ef36-472e-866e-1b303ab2f6e4","page_revision":2,"viewport_id":"f873a57d-275e-48bf-a913-e392772b7790","url":"http://127.0.0.1:5173/a-desktop.png","title":"a-desktop.png (1760×960)","width":1440,"height":900},"control":{"control_session_id":"test-insights","control_generation":1}}}
+
+$ /usr/local/bin/cloudfield-internal browser screenshot --params-file - {"session_id": "1c5777d3-2d5a-4bdb-b24b-e44d8d956c7c", "page_id": "0b68260a-ef36-472e-866e-1b303ab2f6e4", "page_revision": 2}
+{"schema_version":"v3","ok":true,"result":{"artifact":{"id":"c6b824bfdc539484ef78c5f15a3b45a3","path":"/run/aether/captures/c6b824bfdc539484ef78c5f15a3b45a3.png","source":"browser","run_id":"run-e2z0arz3mb","incarnation":"1c5777d3-2d5a-4bdb-b24b-e44d8d956c7c","page_id":"0b68260a-ef36-472e-866e-1b303ab2f6e4","page_revision":2,"viewport_id":"f873a57d-275e-48bf-a913-e392772b7790","url":"http://127.0.0.1:5173/a-desktop.png","captured_at":"2026-12-14T06:55:04.278000000Z","content_type":"image/png","bytes":63402,"width":1440,"height":900,"git_head":"28ab4c2e05781eab4b0d214a81f35d0e84d6d0d9","dirty":false,"truncated":false}}}
+
+$ /usr/local/bin/cloudfield-internal artifact retain --params-file - {"artifact_ids": ["c6b824bfdc539484ef78c5f15a3b45a3"], "verification_notes": "Weekly insights test chart a-desktop.png", "idempotency_key": "v1-test-a-desktop-png"}
+{"schema_version":"v3","ok":true,"result":{"packet_id":"evid-73n4c00746"}}
+
+$ /usr/local/bin/cloudfield-internal browser open --params-file - {"url": "http://127.0.0.1:5173/a-phone.png", "width": 390, "height": 844, "session_id": "1c5777d3-2d5a-4bdb-b24b-e44d8d956c7c", "control_session_id": "test-insights", "control_generation": 1}
+{"schema_version":"v3","ok":true,"result":{"page":{"session_id":"1c5777d3-2d5a-4bdb-b24b-e44d8d956c7c","page_id":"5116f5bb-8443-4749-85b3-8fe27869beb9","page_revision":2,"viewport_id":"b969dac7-5f06-480d-8a7a-1887f834304c","url":"http://127.0.0.1:5173/a-phone.png","title":"a-phone.png (780×1160)","width":390,"height":844},"control":{"control_session_id":"test-insights","control_generation":1}}}
+
+$ /usr/local/bin/cloudfield-internal browser screenshot --params-file - {"session_id": "1c5777d3-2d5a-4bdb-b24b-e44d8d956c7c", "page_id": "5116f5bb-8443-4749-85b3-8fe27869beb9", "page_revision": 2}
+{"schema_version":"v3","ok":true,"result":{"artifact":{"id":"2bcb681df74b660818fb2945ed166066","path":"/run/aether/captures/2bcb681df74b660818fb2945ed166066.png","source":"browser","run_id":"run-e2z0arz3mb","incarnation":"1c5777d3-2d5a-4bdb-b24b-e44d8d956c7c","page_id":"5116f5bb-8443-4749-85b3-8fe27869beb9","page_revision":2,"viewport_id":"b969dac7-5f06-480d-8a7a-1887f834304c","url":"http://127.0.0.1:5173/a-phone.png","captured_at":"2026-12-14T06:55:05.806000000Z","content_type":"image/png","bytes":22903,"width":390,"height":844,"git_head":"28ab4c2e05781eab4b0d214a81f35d0e84d6d0d9","dirty":false,"truncated":false}}}
+
+$ /usr/local/bin/cloudfield-internal artifact retain --params-file - {"artifact_ids": ["2bcb681df74b660818fb2945ed166066"], "verification_notes": "Weekly insights test chart a-phone.png", "idempotency_key": "v1-test-a-phone-png"}
+{"schema_version":"v3","ok":true,"result":{"packet_id":"evid-w0jq4bt2jb"}}
+
+$ /usr/local/bin/cloudfield-internal browser open --params-file - {"url": "http://127.0.0.1:5173/b-desktop.png", "width": 1440, "height": 900, "session_id": "1c5777d3-2d5a-4bdb-b24b-e44d8d956c7c", "control_session_id": "test-insights", "control_generation": 1}
+{"schema_version":"v3","ok":true,"result":{"page":{"session_id":"1c5777d3-2d5a-4bdb-b24b-e44d8d956c7c","page_id":"2af6fc5c-518f-48b0-977e-5558a72234dd","page_revision":2,"viewport_id":"1590609d-2fc1-4804-9a7a-88370ddf9f69","url":"http://127.0.0.1:5173/b-desktop.png","title":"b-desktop.png (1760×960)","width":1440,"height":900},"control":{"control_session_id":"test-insights","control_generation":1}}}
+
+$ /usr/local/bin/cloudfield-internal browser screenshot --params-file - {"session_id": "1c5777d3-2d5a-4bdb-b24b-e44d8d956c7c", "page_id": "2af6fc5c-518f-48b0-977e-5558a72234dd", "page_revision": 2}
+{"schema_version":"v3","ok":true,"result":{"artifact":{"id":"d8308a6b20302f359be46a6c5d17e853","path":"/run/aether/captures/d8308a6b20302f359be46a6c5d17e853.png","source":"browser","run_id":"run-e2z0arz3mb","incarnation":"1c5777d3-2d5a-4bdb-b24b-e44d8d956c7c","page_id":"2af6fc5c-518f-48b0-977e-5558a72234dd","page_revision":2,"viewport_id":"1590609d-2fc1-4804-9a7a-88370ddf9f69","url":"http://127.0.0.1:5173/b-desktop.png","captured_at":"2026-12-14T06:55:07.337000000Z","content_type":"image/png","bytes":73712,"width":1440,"height":900,"git_head":"28ab4c2e05781eab4b0d214a81f35d0e84d6d0d9","dirty":false,"truncated":false}}}
+
+$ /usr/local/bin/cloudfield-internal artifact retain --params-file - {"artifact_ids": ["d8308a6b20302f359be46a6c5d17e853"], "verification_notes": "Weekly insights test chart b-desktop.png", "idempotency_key": "v1-test-b-desktop-png"}
+{"schema_version":"v3","ok":true,"result":{"packet_id":"evid-jkhhmxq53q"}}
+
+$ /usr/local/bin/cloudfield-internal browser open --params-file - {"url": "http://127.0.0.1:5173/b-phone.png", "width": 390, "height": 844, "session_id": "1c5777d3-2d5a-4bdb-b24b-e44d8d956c7c", "control_session_id": "test-insights", "control_generation": 1}
+{"schema_version":"v3","ok":true,"result":{"page":{"session_id":"1c5777d3-2d5a-4bdb-b24b-e44d8d956c7c","page_id":"6faf7940-1794-498d-b6a9-f991a80e1d48","page_revision":2,"viewport_id":"97233b8c-412a-4807-b31d-d65a7c4777f1","url":"http://127.0.0.1:5173/b-phone.png","title":"b-phone.png (780×1160)","width":390,"height":844},"control":{"control_session_id":"test-insights","control_generation":1}}}
+
+$ /usr/local/bin/cloudfield-internal browser screenshot --params-file - {"session_id": "1c5777d3-2d5a-4bdb-b24b-e44d8d956c7c", "page_id": "6faf7940-1794-498d-b6a9-f991a80e1d48", "page_revision": 2}
+{"schema_version":"v3","ok":true,"result":{"artifact":{"id":"c9301262b2918f6e9a1f15731898df9e","path":"/run/aether/captures/c9301262b2918f6e9a1f15731898df9e.png","source":"browser","run_id":"run-e2z0arz3mb","incarnation":"1c5777d3-2d5a-4bdb-b24b-e44d8d956c7c","page_id":"6faf7940-1794-498d-b6a9-f991a80e1d48","page_revision":2,"viewport_id":"97233b8c-412a-4807-b31d-d65a7c4777f1","url":"http://127.0.0.1:5173/b-phone.png","captured_at":"2026-12-14T06:55:08.671000000Z","content_type":"image/png","bytes":29129,"width":390,"height":844,"git_head":"28ab4c2e05781eab4b0d214a81f35d0e84d6d0d9","dirty":false,"truncated":false}}}
+
+$ /usr/local/bin/cloudfield-internal artifact retain --params-file - {"artifact_ids": ["c9301262b2918f6e9a1f15731898df9e"], "verification_notes": "Weekly insights test chart b-phone.png", "idempotency_key": "v1-test-b-phone-png"}
+{"schema_version":"v3","ok":true,"result":{"packet_id":"evid-q9b3b874te"}}
+
+$ /usr/local/bin/cloudfield-internal browser open --params-file - {"url": "http://127.0.0.1:5173/c-desktop.png", "width": 1440, "height": 900, "session_id": "1c5777d3-2d5a-4bdb-b24b-e44d8d956c7c", "control_session_id": "test-insights", "control_generation": 1}
+{"schema_version":"v3","ok":true,"result":{"page":{"session_id":"1c5777d3-2d5a-4bdb-b24b-e44d8d956c7c","page_id":"224d1852-c6a5-4637-8715-999d5cc0e1b7","page_revision":2,"viewport_id":"455158bf-5794-4614-866c-65b389589853","url":"http://127.0.0.1:5173/c-desktop.png","title":"c-desktop.png (1760×960)","width":1440,"height":900},"control":{"control_session_id":"test-insights","control_generation":1}}}
+
+$ /usr/local/bin/cloudfield-internal browser screenshot --params-file - {"session_id": "1c5777d3-2d5a-4bdb-b24b-e44d8d956c7c", "page_id": "224d1852-c6a5-4637-8715-999d5cc0e1b7", "page_revision": 2}
+{"schema_version":"v3","ok":true,"result":{"artifact":{"id":"6e145b6e1ef43d387d10a706b398cd03","path":"/run/aether/captures/6e145b6e1ef43d387d10a706b398cd03.png","source":"browser","run_id":"run-e2z0arz3mb","incarnation":"1c5777d3-2d5a-4bdb-b24b-e44d8d956c7c","page_id":"224d1852-c6a5-4637-8715-999d5cc0e1b7","page_revision":2,"viewport_id":"455158bf-5794-4614-866c-65b389589853","url":"http://127.0.0.1:5173/c-desktop.png","captured_at":"2026-12-14T06:55:10.102000000Z","content_type":"image/png","bytes":80110,"width":1440,"height":900,"git_head":"28ab4c2e05781eab4b0d214a81f35d0e84d6d0d9","dirty":false,"truncated":false}}}
+
+$ /usr/local/bin/cloudfield-internal artifact retain --params-file - {"artifact_ids": ["6e145b6e1ef43d387d10a706b398cd03"], "verification_notes": "Weekly insights test chart c-desktop.png", "idempotency_key": "v1-test-c-desktop-png"}
+{"schema_version":"v3","ok":true,"result":{"packet_id":"evid-dhxb9028xc"}}
+
+$ /usr/local/bin/cloudfield-internal browser open --params-file - {"url": "http://127.0.0.1:5173/c-phone.png", "width": 390, "height": 844, "session_id": "1c5777d3-2d5a-4bdb-b24b-e44d8d956c7c", "control_session_id": "test-insights", "control_generation": 1}
+{"schema_version":"v3","ok":true,"result":{"page":{"session_id":"1c5777d3-2d5a-4bdb-b24b-e44d8d956c7c","page_id":"33f43dd5-926e-43f6-8344-c77bc0285c10","page_revision":2,"viewport_id":"1267579f-a045-4e99-8a29-98e565359ebd","url":"http://127.0.0.1:5173/c-phone.png","title":"c-phone.png (780×1160)","width":390,"height":844},"control":{"control_session_id":"test-insights","control_generation":1}}}
+
+$ /usr/local/bin/cloudfield-internal browser screenshot --params-file - {"session_id": "1c5777d3-2d5a-4bdb-b24b-e44d8d956c7c", "page_id": "33f43dd5-926e-43f6-8344-c77bc0285c10", "page_revision": 2}
+{"schema_version":"v3","ok":true,"result":{"artifact":{"id":"9cd37dc0ffd082583460084ca3c5d72f","path":"/run/aether/captures/9cd37dc0ffd082583460084ca3c5d72f.png","source":"browser","run_id":"run-e2z0arz3mb","incarnation":"1c5777d3-2d5a-4bdb-b24b-e44d8d956c7c","page_id":"33f43dd5-926e-43f6-8344-c77bc0285c10","page_revision":2,"viewport_id":"1267579f-a045-4e99-8a29-98e565359ebd","url":"http://127.0.0.1:5173/c-phone.png","captured_at":"2026-12-14T06:55:11.438000000Z","content_type":"image/png","bytes":28527,"width":390,"height":844,"git_head":"28ab4c2e05781eab4b0d214a81f35d0e84d6d0d9","dirty":false,"truncated":false}}}
+
+$ /usr/local/bin/cloudfield-internal artifact retain --params-file - {"artifact_ids": ["9cd37dc0ffd082583460084ca3c5d72f"], "verification_notes": "Weekly insights test chart c-phone.png", "idempotency_key": "v1-test-c-phone-png"}
+{"schema_version":"v3","ok":true,"result":{"packet_id":"evid-s0kr65e6gh"}}

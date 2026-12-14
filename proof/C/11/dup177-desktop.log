@@ -1,0 +1,10 @@
+2026-12-14T06:59:02.881Z drive /tmp/dup177.ts on desktop (1280x720, dark), run /tmp/cfv-DgvZrm, members alice and bob
+2026-12-14T06:59:02.889Z step The requester sees the result on desktop too
+2026-12-14T06:59:04.301Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/dup177-desktop/01-requested-dark.png
+2026-12-14T06:59:04.609Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/dup177-desktop/02-requested-light.png
+2026-12-14T06:59:05.292Z   ok (2403 ms)
+2026-12-14T06:59:05.292Z step Second member sees original request
+2026-12-14T06:59:06.544Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/dup177-desktop/03-bob-already-dark.png
+2026-12-14T06:59:06.836Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/dup177-desktop/04-bob-already-light.png
+2026-12-14T06:59:06.839Z   ok (1547 ms)
+2026-12-14T06:59:07.190Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/dup177-desktop

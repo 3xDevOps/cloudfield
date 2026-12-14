@@ -1,0 +1,12 @@
+2026-12-14T06:58:55.936Z drive /tmp/request177.ts on phone (412x839, dark), run /tmp/cfv-DgvZrm, members alice and bob
+2026-12-14T06:58:55.943Z step Drop a request from this browser before it reaches the gateway
+2026-12-14T06:58:57.318Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/request177-phone/01-asking-dark.png
+2026-12-14T06:58:57.662Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/request177-phone/02-asking-light.png
+2026-12-14T06:58:58.052Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/request177-phone/03-failed-dark.png
+2026-12-14T06:58:58.425Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/request177-phone/04-failed-light.png
+2026-12-14T06:58:58.426Z   ok (2483 ms)
+2026-12-14T06:58:58.426Z step Retry for real
+2026-12-14T06:58:58.843Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/request177-phone/05-requested-dark.png
+2026-12-14T06:58:59.171Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/request177-phone/06-requested-light.png
+2026-12-14T06:58:59.175Z   ok (749 ms)
+2026-12-14T06:58:59.385Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/request177-phone

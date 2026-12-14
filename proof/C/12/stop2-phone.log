@@ -1,0 +1,7 @@
+2026-12-14T06:58:21.906Z drive /tmp/stop2.ts on phone (412x839, dark), run /tmp/cfv-DgvZrm, members alice and bob
+2026-12-14T06:58:21.913Z step Move checkout as Confirm requests the list
+2026-12-14T06:58:23.242Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/stop2-phone/01-before.png
+2026-12-14T06:58:30.012Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/stop2-phone/02-stopped-dark.png
+2026-12-14T06:58:30.358Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/stop2-phone/03-stopped-light.png
+2026-12-14T06:58:30.359Z   ok (8446 ms)
+2026-12-14T06:58:30.503Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/stop2-phone

@@ -1,0 +1,132 @@
+{
+  "network": [
+    {
+      "name": "capabilities"
+    },
+    {
+      "name": "link.status"
+    },
+    {
+      "name": "update.check"
+    },
+    {
+      "name": "attention.list"
+    },
+    {
+      "name": "server.edge"
+    },
+    {
+      "name": "launch.defaults.get"
+    },
+    {
+      "name": "member.list"
+    },
+    {
+      "name": "server.info"
+    },
+    {
+      "name": "workspace.list"
+    },
+    {
+      "name": "run.list"
+    },
+    {
+      "name": "run.overlaps"
+    },
+    {
+      "name": "capabilities"
+    },
+    {
+      "name": "workspace.selection"
+    },
+    {
+      "name": "link.status"
+    },
+    {
+      "name": "server.edge"
+    },
+    {
+      "name": "member.device.list"
+    },
+    {
+      "name": "watch.list"
+    },
+    {
+      "name": "member.merge.pending"
+    },
+    {
+      "name": "server.edge"
+    },
+    {
+      "name": "server.update_status"
+    },
+    {
+      "name": "agent.list"
+    },
+    {
+      "name": "launch.waiting.list"
+    },
+    {
+      "name": "server.sysbox.status"
+    },
+    {
+      "name": "assistant.status"
+    },
+    {
+      "name": "launch.defaults.get"
+    },
+    {
+      "name": "linear.status"
+    },
+    {
+      "name": "launch.waiting.list"
+    },
+    {
+      "name": "server.edge"
+    },
+    {
+      "name": "presence.roster"
+    },
+    {
+      "name": "disk"
+    },
+    {
+      "name": "budget.get"
+    },
+    {
+      "name": "workspace.selection"
+    },
+    {
+      "name": "attention.list"
+    },
+    {
+      "name": "c5813426bc3470da61154342e4ff9142"
+    },
+    {
+      "name": "6f16ff8d44b357c9ad44be31e40ecb85"
+    },
+    {
+      "name": "c6b824bfdc539484ef78c5f15a3b45a3"
+    },
+    {
+      "name": "d8308a6b20302f359be46a6c5d17e853"
+    },
+    {
+      "name": "6e145b6e1ef43d387d10a706b398cd03"
+    },
+    {
+      "name": "attention.list"
+    },
+    {
+      "name": "push.active"
+    }
+  ],
+  "expired": {
+    "params": {
+      "question_id": "q-b4n7a0ypdd",
+      "option_id": "b",
+      "version": 1
+    },
+    "error": "GatewayError: /api/v1/question.answer: 409: {\"error\":{\"code\":-32003,\"message\":\"question.answer: every picture of option b has expired; ask the session for new pictures, or answer in words\",\"data\":{\"reason\":\"pictures_expired\",\"version\":1,\"state\":\"open\"}}}\n"
+  }
+}

@@ -1,0 +1,7 @@
+2026-12-14T06:58:09.505Z drive /tmp/stop2.ts on desktop (1280x720, dark), run /tmp/cfv-DgvZrm, members alice and bob
+2026-12-14T06:58:09.511Z step Move checkout as Confirm requests the list
+2026-12-14T06:58:11.497Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/stop2-desktop/01-before.png
+2026-12-14T06:58:18.185Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/stop2-desktop/02-stopped-dark.png
+2026-12-14T06:58:18.663Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/stop2-desktop/03-stopped-light.png
+2026-12-14T06:58:18.664Z   ok (9153 ms)
+2026-12-14T06:58:19.850Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/stop2-desktop

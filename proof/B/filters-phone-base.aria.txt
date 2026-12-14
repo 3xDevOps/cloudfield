@@ -1,0 +1,5 @@
+- region "Notifications alt+T"
+- listbox:
+  - option "Everyone" [selected]
+  - option "admin (you)"
+  - option "bob"

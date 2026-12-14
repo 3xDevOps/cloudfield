@@ -1,0 +1,3 @@
+/tmp/cfv-MENM5S/data/checkouts/run-fpaact6dsd
+$ /usr/local/bin/cloudfield-internal inbox
+{"schema_version":"v3","ok":true,"result":{"messages":[{"id":"msg-xs8cn988zf","kind":"reply","correlation_id":"q-831pyhq3ka","from_run_id":"run-fpaact6dsd","body":"Your question q-831pyhq3ka (\"Which chart should we use?\") was answered: admin chose option a: \"Bars\"","created_at":"2026-12-14T07:06:59Z"}]}}

@@ -1,0 +1,37 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - paragraph: Sessions
+  - radiogroup "Sessions view":
+    - radio "List" [checked]
+    - radio "Lanes"
+  - button "Search"
+- main:
+  - heading "Sessions" [level=1]
+  - toolbar "Sessions actions":
+    - combobox "Session owner": bob
+  - region "Sessions":
+    - heading "Needs you 1" [level=2]:
+      - button "Needs you 1" [expanded]
+    - list:
+      - listitem:
+        - button "Needs you · Build weekly insights · Asks you, and works on with its default meanwhile · 22 seconds ago · your session":
+          - text: Build weekly insights 12/14/2026, 7:06:34 AM
+          - time: now
+        - button "Answer"
+    - paragraph:
+      - text: No sessions of bob here.
+      - button "Show everyone"
+- navigation "Main navigation":
+  - list:
+    - listitem:
+      - button "Needs you, 1": Needs you
+    - listitem:
+      - button "Sessions"
+    - listitem:
+      - button "New session": New
+    - listitem:
+      - button "More pages": More
+- status
+- region "Notifications alt+T"
+- alert

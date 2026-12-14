@@ -1,0 +1,11 @@
+revision 8d8fe0e2b758bc9097b1b1d42575d43962ec6be6
+{"schema_version":"v3","ok":false,"error":{"code":-32602,"message":"ask: --question-file: \"revision\" is set by the server; leave it out"}}
+exit=2
+
+/run/aether/captures/c6b824bfdc539484ef78c5f15a3b45a3.json
+/run/aether ro,relatime
+writable-exit=1
+eed673f5f6b24cbc5c0594e4bb5952f90d2ff534a63d209988a45f5aff40601f  /run/aether/captures/c6b824bfdc539484ef78c5f15a3b45a3.json
+
+$ /usr/local/bin/cloudfield-internal artifact get --params-file - {"artifact_id": "c6b824bfdc539484ef78c5f15a3b45a3"}
+{"schema_version":"v3","ok":true,"result":{"artifact":{"id":"c6b824bfdc539484ef78c5f15a3b45a3","path":"/run/aether/captures/c6b824bfdc539484ef78c5f15a3b45a3.png","source":"browser","run_id":"run-e2z0arz3mb","incarnation":"1c5777d3-2d5a-4bdb-b24b-e44d8d956c7c","page_id":"0b68260a-ef36-472e-866e-1b303ab2f6e4","page_revision":2,"viewport_id":"f873a57d-275e-48bf-a913-e392772b7790","url":"http://127.0.0.1:5173/a-desktop.png","captured_at":"2026-12-14T06:55:04.278000000Z","content_type":"image/png","bytes":63402,"width":1440,"height":900,"git_head":"28ab4c2e05781eab4b0d214a81f35d0e84d6d0d9","dirty":false,"truncated":false}}}

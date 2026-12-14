@@ -1,0 +1,123 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - navigation "Main navigation":
+    - list:
+      - listitem:
+        - button "Home"
+      - listitem:
+        - button "Agents"
+      - listitem:
+        - button "Environment"
+      - listitem:
+        - button "Files"
+      - listitem:
+        - button "Memory"
+      - listitem:
+        - button "Templates"
+      - listitem:
+        - button "Insights"
+      - listitem:
+        - button "Activity"
+  - img "Cloudfield"
+  - text: dev
+- navigation "Cloudfield":
+  - 'button "Workspace: project, 1 session needs you"':
+    - text: project main
+    - img "1 session needs you": "1"
+  - button "Hide sidebar"
+  - group "New session":
+    - button "New session"
+  - button "Needs you, 1 waiting"
+  - button "Search"
+  - combobox "Session owner": Everyone
+  - region "Sessions":
+    - heading "Needs you 1" [level=2]:
+      - button "Needs you 1" [expanded]
+    - list:
+      - listitem:
+        - button "Needs you · Build weekly insights · Asks you, and works on with its default meanwhile · 32 seconds ago · your session":
+          - text: Build weekly insights 12/14/2026, 7:04:15 AM
+          - time: now
+        - button "Answer"
+        - button "Open to the side"
+    - 'heading "Finished: review 1" [level=2]':
+      - 'button "Finished: review 1" [expanded]'
+    - list:
+      - listitem:
+        - 'button "Finished: review · Test workspace filters · Not opened yet · 24 seconds ago · your session"':
+          - text: Test workspace filters 12/14/2026, 7:04:23 AM
+          - time: now
+        - button "Open to the side"
+    - heading "Working 1" [level=2]:
+      - button "Working 1" [expanded]
+    - list:
+      - listitem:
+        - button "Working · Polish the search field · 24 seconds ago · your session":
+          - text: Polish the search field 12/14/2026, 7:04:23 AM
+          - time: now
+        - button "Open to the side"
+    - heading "Finished 1" [level=2]:
+      - button "Finished 1" [expanded]
+    - list:
+      - listitem:
+        - button "Merged · Add keyboard shortcuts · 23 seconds ago · your session":
+          - text: Add keyboard shortcuts 12/14/2026, 7:04:24 AM
+          - time: now
+        - button "Resume"
+        - button "Open to the side"
+  - list:
+    - listitem:
+      - button "Manage workspaces"
+    - listitem:
+      - button "Members"
+    - listitem:
+      - button "Settings"
+  - button "admin, server alice, Live":
+    - img "admin": A
+    - text: admin alice
+- separator "Resize sidebar"
+- main:
+  - heading "Home" [level=1]
+  - tablist "Board view":
+    - tab "Board"
+    - tab "List"
+    - tab "Map"
+    - tab "Lanes" [selected]
+  - toolbar "Home actions":
+    - combobox "Session owner": Everyone
+  - tabpanel "Lanes":
+    - paragraph: Let agents use Docker in their sessions
+    - paragraph: Agents can build and run containers inside their own sessions, isolated from this server.
+    - button "Install"
+    - button "Dismiss"
+    - region "Session lanes view":
+      - heading "Sessions 4" [level=2]
+      - combobox "Lanes workspace scope": project
+      - radiogroup "Time window":
+        - radio "1h" [checked]
+        - radio "6h"
+        - radio "24h"
+        - radio "7d"
+      - button "Show"
+      - combobox "Group lanes by": By status
+      - switch "Show finished" [checked]
+      - text: Show finished
+      - button "Legend"
+      - region "Session lanes":
+        - group "Timeline window": Left and right arrows move through time, plus and minus zoom, and zero returns to now.
+        - tree "Session lanes":
+          - treeitem "Needs you, 1 session" [expanded] [level=1]: Needs you 1
+          - treeitem "Build weekly insights, Needs you, Asks you, and works on with its default meanwhile, started 07:04 AM, <1m, admin" [level=2]: Build weekly insights Needs you mock · Enhanced now
+          - 'treeitem "Finished: review, 1 session" [expanded] [level=1]': "Finished: review 1"
+          - 'treeitem "Test workspace filters, Finished: review, started 07:04 AM, <1m, admin" [level=2]': "Test workspace filters Finished: review mock · Enhanced now"
+          - treeitem "Working, 1 session" [expanded] [level=1]: Working 1
+          - treeitem "Polish the search field, Working, started 07:04 AM, <1m, admin" [level=2]: Polish the search field mock · Enhanced now
+          - treeitem "Finished, 1 session" [level=1]: Finished 1
+          - treeitem "1 finished" [level=2]
+        - status
+      - status
+  - status: 1 needs you
+- status
+- region "Notifications alt+T"
+- alert

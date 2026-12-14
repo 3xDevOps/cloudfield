@@ -1,0 +1,39 @@
+proofstay
+run       /tmp/cfv-DgvZrm
+ok   alice's gateway serves the dashboard of 14e3aa296 (14e3aa296)
+ok   alice's gateway signs in as alice mem-54grzv0bgp (super_admin) on server 14e3aa296 in 1 ms
+ok   alice reaches workspace project ws-mn6vs33m1y
+ok   agent mock is installed for alice
+ok   bob's gateway serves the dashboard of 14e3aa296 (14e3aa296)
+ok   bob's gateway signs in as bob mem-7xva5jyzz0 (collaborator) on server 14e3aa296 in 0 ms
+ok   bob reaches workspace project ws-mn6vs33m1y
+ok   agent mock is installed for bob
+worth driving
+removed /tmp/cfv-DgvZrm
+no root-owned file in /workspace
+boardproof
+run       /tmp/cfv-AJqLeb
+ok   alice's gateway serves the dashboard of 14e3aa296 (14e3aa296)
+ok   alice's gateway signs in as alice mem-f1ddffw514 (super_admin) on server 14e3aa296 in 0 ms
+ok   alice reaches workspace project ws-j86jpy72hy
+ok   agent mock is installed for alice
+ok   bob's gateway serves the dashboard of 14e3aa296 (14e3aa296)
+ok   bob's gateway signs in as bob mem-5gmaq4e98m (collaborator) on server 14e3aa296 in 0 ms
+ok   bob reaches workspace project ws-j86jpy72hy
+ok   agent mock is installed for bob
+worth driving
+removed /tmp/cfv-AJqLeb
+no root-owned file in /workspace
+boardbase
+run       /tmp/cfv-MENM5S
+ok   alice's gateway serves the dashboard of d4f45203d (d4f45203d)
+ok   alice's gateway signs in as alice mem-z0ehhtrgtb (super_admin) on server d4f45203d in 2 ms
+ok   alice reaches workspace project ws-n57c05y5ga
+ok   agent mock is installed for alice
+ok   bob's gateway serves the dashboard of d4f45203d (d4f45203d)
+ok   bob's gateway signs in as bob mem-thvxrf3pvz (collaborator) on server d4f45203d in 1 ms
+ok   bob reaches workspace project ws-n57c05y5ga
+ok   agent mock is installed for bob
+worth driving
+removed /tmp/cfv-MENM5S
+no root-owned file in /workspace

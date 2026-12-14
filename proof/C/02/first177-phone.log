@@ -1,0 +1,11 @@
+2026-12-14T06:55:16.332Z drive /tmp/first177.ts on phone (412x839, dark), run /tmp/cfv-DgvZrm, members alice and bob
+2026-12-14T06:55:16.342Z step Assistant off before navigation
+2026-12-14T06:55:16.346Z   ok (4 ms)
+2026-12-14T06:55:16.346Z step Open Needs you and review the question
+2026-12-14T06:55:17.625Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/first177-phone/01-needs-you.png
+2026-12-14T06:55:18.207Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/first177-phone/02-selected.png
+2026-12-14T06:55:18.212Z   ok (1866 ms)
+2026-12-14T06:55:18.212Z step Confirm B without opening Assistant
+2026-12-14T06:55:18.886Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/first177-phone/03-confirmed.png
+2026-12-14T06:55:18.893Z   ok (681 ms)
+2026-12-14T06:55:19.046Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/first177-phone

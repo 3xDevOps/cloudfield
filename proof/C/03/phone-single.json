@@ -1,0 +1,502 @@
+{
+  "item": {
+    "kind": "ask",
+    "run_id": "run-2rn6mrh8m9",
+    "workspace_id": "ws-j86jpy72hy",
+    "title": "Build weekly insights",
+    "harness": "mock",
+    "reason": "Asks you, and works on with its default meanwhile",
+    "since": "2026-12-14T07:05:14.748270962Z",
+    "question": {
+      "id": "q-rn2pkk382w",
+      "version": 1,
+      "group": {
+        "id": "insights",
+        "name": "Weekly insights"
+      },
+      "current_revision": "c4acea4f6ec39b9ddf554710a0b43a3045889fd9",
+      "text": "How should Insights show session activity?",
+      "source": "ask",
+      "options": [
+        {
+          "id": "a",
+          "label": "Daily bars",
+          "pictures": [
+            {
+              "packet_id": "evid-sgzqswvt6z",
+              "artifact_id": "0de19a59af0c838f09d81daaab555bcd",
+              "viewport": "desktop",
+              "caption": "Total sessions for each day",
+              "alt": "Three summary figures. Seven bars peak at 35 sessions on Wednesday and fall to six each on Saturday and Sunday.",
+              "digest": "sha256:512c734c3572355bca789b1adaeef57fb9b5dec9060366e0ce13e15617c6469b",
+              "revision": "c4acea4f6ec39b9ddf554710a0b43a3045889fd9",
+              "verified": true,
+              "width": 1440,
+              "height": 900
+            },
+            {
+              "packet_id": "evid-an3wm0krbd",
+              "artifact_id": "f92b8fa474530d983426bce95326ad93",
+              "viewport": "phone",
+              "caption": "Total sessions for each day",
+              "alt": "Two summary figures. Seven bars peak at 35 sessions on Wednesday and fall to six each on Saturday and Sunday.",
+              "digest": "sha256:021029dcf8b571741b29f56d9f5e984596bf0cceaf3cd75793ebcbbf936a08dd",
+              "revision": "c4acea4f6ec39b9ddf554710a0b43a3045889fd9",
+              "verified": true,
+              "width": 390,
+              "height": 844
+            }
+          ]
+        },
+        {
+          "id": "b",
+          "label": "Hourly map",
+          "pictures": [
+            {
+              "packet_id": "evid-xf8xs5qz98",
+              "artifact_id": "019dae51280304f3d1bb4101978b4f62",
+              "viewport": "desktop",
+              "caption": "Starts by day and hour",
+              "alt": "Three summary figures. Each row is a day. The brightest squares cluster between 08:00 and 18:00 on weekdays.",
+              "digest": "sha256:b4a9459905ba15fde1d36957ec6aee21298b5ad1e92585b4294fe67b1c73d65c",
+              "revision": "c4acea4f6ec39b9ddf554710a0b43a3045889fd9",
+              "verified": true,
+              "width": 1440,
+              "height": 900
+            },
+            {
+              "packet_id": "evid-d2pckab4a1",
+              "artifact_id": "efd41eedc0e8f6df03489701d91ea7a7",
+              "viewport": "phone",
+              "caption": "Starts by day and hour",
+              "alt": "Two summary figures. Each row is a day. The brightest squares cluster between 08:00 and 18:00 on weekdays.",
+              "digest": "sha256:f573c5f2b4ccb73d444b48a67b3ab499faf0162edbcb1ab357d997dbac39b7a6",
+              "revision": "c4acea4f6ec39b9ddf554710a0b43a3045889fd9",
+              "verified": true,
+              "width": 390,
+              "height": 844
+            }
+          ]
+        },
+        {
+          "id": "c",
+          "label": "Trend line",
+          "pictures": [
+            {
+              "packet_id": "evid-4yep8wfhen",
+              "artifact_id": "047e74b66780f04f5f9f8a683958a2d1",
+              "viewport": "desktop",
+              "caption": "Change from day to day",
+              "alt": "Three summary figures. Starts climb through Wednesday, drop Thursday and rebound Friday before a quiet weekend.",
+              "digest": "sha256:4fd4bcfef06ab55cb3c72ff9df8a80dc742c015ccfb359bdd301552f39bbd5f6",
+              "revision": "c4acea4f6ec39b9ddf554710a0b43a3045889fd9",
+              "verified": true,
+              "width": 1440,
+              "height": 900
+            },
+            {
+              "packet_id": "evid-5dztnspa8p",
+              "artifact_id": "7e94d4f415b5c233e451a86dae2850c3",
+              "viewport": "phone",
+              "caption": "Change from day to day",
+              "alt": "Two summary figures. Starts climb through Wednesday, drop Thursday and rebound Friday before a quiet weekend.",
+              "digest": "sha256:fb2600891e1a8633b27d5b158320161102e6063fb7c617a94e0a8f0e393928d5",
+              "revision": "c4acea4f6ec39b9ddf554710a0b43a3045889fd9",
+              "verified": true,
+              "width": 390,
+              "height": 844
+            }
+          ]
+        }
+      ],
+      "pick": "b",
+      "reason": "Peak hours are easy to spot.",
+      "default": "a",
+      "deadline": "2026-12-14T09:05:14.74826286Z",
+      "urgency": "soon",
+      "state": "open",
+      "answers": true
+    }
+  },
+  "network": [
+    {
+      "name": "capabilities"
+    },
+    {
+      "name": "link.status"
+    },
+    {
+      "name": "update.check"
+    },
+    {
+      "name": "attention.list"
+    },
+    {
+      "name": "server.edge"
+    },
+    {
+      "name": "member.list"
+    },
+    {
+      "name": "server.info"
+    },
+    {
+      "name": "workspace.list"
+    },
+    {
+      "name": "run.list"
+    },
+    {
+      "name": "run.overlaps"
+    },
+    {
+      "name": "capabilities"
+    },
+    {
+      "name": "workspace.selection"
+    },
+    {
+      "name": "link.status"
+    },
+    {
+      "name": "server.edge"
+    },
+    {
+      "name": "member.device.list"
+    },
+    {
+      "name": "watch.list"
+    },
+    {
+      "name": "member.merge.pending"
+    },
+    {
+      "name": "server.edge"
+    },
+    {
+      "name": "server.update_status"
+    },
+    {
+      "name": "agent.list"
+    },
+    {
+      "name": "server.sysbox.status"
+    },
+    {
+      "name": "assistant.status"
+    },
+    {
+      "name": "linear.status"
+    },
+    {
+      "name": "launch.waiting.list"
+    },
+    {
+      "name": "server.edge"
+    },
+    {
+      "name": "presence.roster"
+    },
+    {
+      "name": "disk"
+    },
+    {
+      "name": "budget.get"
+    },
+    {
+      "name": "workspace.selection"
+    },
+    {
+      "name": "attention.list"
+    },
+    {
+      "name": "0de19a59af0c838f09d81daaab555bcd"
+    },
+    {
+      "name": "019dae51280304f3d1bb4101978b4f62"
+    },
+    {
+      "name": "047e74b66780f04f5f9f8a683958a2d1"
+    },
+    {
+      "name": "attention.list"
+    },
+    {
+      "name": "push.active"
+    },
+    {
+      "name": "presence.heartbeat"
+    },
+    {
+      "name": "capabilities"
+    },
+    {
+      "name": "update.check"
+    },
+    {
+      "name": "agent.list"
+    },
+    {
+      "name": "server.sysbox.status"
+    },
+    {
+      "name": "agent.list"
+    },
+    {
+      "name": "assistant.status"
+    },
+    {
+      "name": "presence.roster"
+    },
+    {
+      "name": "disk"
+    },
+    {
+      "name": "budget.get"
+    },
+    {
+      "name": "link.status"
+    },
+    {
+      "name": "server.update_status"
+    },
+    {
+      "name": "presence.roster"
+    },
+    {
+      "name": "disk"
+    },
+    {
+      "name": "budget.get"
+    },
+    {
+      "name": "member.list"
+    },
+    {
+      "name": "server.info"
+    },
+    {
+      "name": "workspace.list"
+    },
+    {
+      "name": "run.list"
+    },
+    {
+      "name": "run.overlaps"
+    },
+    {
+      "name": "capabilities"
+    },
+    {
+      "name": "workspace.selection"
+    },
+    {
+      "name": "link.status"
+    },
+    {
+      "name": "member.device.list"
+    },
+    {
+      "name": "watch.list"
+    },
+    {
+      "name": "member.merge.pending"
+    },
+    {
+      "name": "server.edge"
+    },
+    {
+      "name": "linear.status"
+    },
+    {
+      "name": "launch.waiting.list"
+    },
+    {
+      "name": "attention.list"
+    },
+    {
+      "name": "attention.list"
+    },
+    {
+      "name": "push.active"
+    },
+    {
+      "name": "assistant.status"
+    },
+    {
+      "name": "0de19a59af0c838f09d81daaab555bcd"
+    },
+    {
+      "name": "019dae51280304f3d1bb4101978b4f62"
+    },
+    {
+      "name": "047e74b66780f04f5f9f8a683958a2d1"
+    },
+    {
+      "name": "attention.list"
+    },
+    {
+      "name": "assistant.status"
+    },
+    {
+      "name": "attention.list"
+    },
+    {
+      "name": "attention.list"
+    },
+    {
+      "name": "question.answer",
+      "params": {
+        "question_id": "q-rn2pkk382w",
+        "option_id": "b",
+        "version": 1
+      }
+    },
+    {
+      "name": "attention.list"
+    },
+    {
+      "name": "attention.list"
+    }
+  ],
+  "setting": {
+    "auto_approve": false,
+    "suggest_auto_approve": false,
+    "suggestion_off": false,
+    "share_view": true,
+    "preferences_enabled": true,
+    "temporary": false,
+    "approval_chosen": false,
+    "use_assistant": true
+  },
+  "response76": {
+    "name": "question.answer",
+    "status": 200,
+    "json": {
+      "state": "answered",
+      "version": 1
+    }
+  },
+  "history-panel": {
+    "run_id": "run-2rn6mrh8m9",
+    "workspace_id": "ws-j86jpy72hy",
+    "title": "Build weekly insights",
+    "harness": "mock",
+    "asked_at": "2026-12-14T07:05:14.748270962Z",
+    "closed_at": "2026-12-14T07:05:27.718860957Z",
+    "question": {
+      "id": "q-rn2pkk382w",
+      "version": 1,
+      "group": {
+        "id": "insights",
+        "name": "Weekly insights"
+      },
+      "text": "How should Insights show session activity?",
+      "source": "ask",
+      "options": [
+        {
+          "id": "a",
+          "label": "Daily bars",
+          "pictures": [
+            {
+              "packet_id": "evid-sgzqswvt6z",
+              "artifact_id": "0de19a59af0c838f09d81daaab555bcd",
+              "viewport": "desktop",
+              "caption": "Total sessions for each day",
+              "alt": "Three summary figures. Seven bars peak at 35 sessions on Wednesday and fall to six each on Saturday and Sunday.",
+              "digest": "sha256:512c734c3572355bca789b1adaeef57fb9b5dec9060366e0ce13e15617c6469b",
+              "revision": "c4acea4f6ec39b9ddf554710a0b43a3045889fd9",
+              "verified": true,
+              "width": 1440,
+              "height": 900
+            },
+            {
+              "packet_id": "evid-an3wm0krbd",
+              "artifact_id": "f92b8fa474530d983426bce95326ad93",
+              "viewport": "phone",
+              "caption": "Total sessions for each day",
+              "alt": "Two summary figures. Seven bars peak at 35 sessions on Wednesday and fall to six each on Saturday and Sunday.",
+              "digest": "sha256:021029dcf8b571741b29f56d9f5e984596bf0cceaf3cd75793ebcbbf936a08dd",
+              "revision": "c4acea4f6ec39b9ddf554710a0b43a3045889fd9",
+              "verified": true,
+              "width": 390,
+              "height": 844
+            }
+          ]
+        },
+        {
+          "id": "b",
+          "label": "Hourly map",
+          "pictures": [
+            {
+              "packet_id": "evid-xf8xs5qz98",
+              "artifact_id": "019dae51280304f3d1bb4101978b4f62",
+              "viewport": "desktop",
+              "caption": "Starts by day and hour",
+              "alt": "Three summary figures. Each row is a day. The brightest squares cluster between 08:00 and 18:00 on weekdays.",
+              "digest": "sha256:b4a9459905ba15fde1d36957ec6aee21298b5ad1e92585b4294fe67b1c73d65c",
+              "revision": "c4acea4f6ec39b9ddf554710a0b43a3045889fd9",
+              "verified": true,
+              "width": 1440,
+              "height": 900
+            },
+            {
+              "packet_id": "evid-d2pckab4a1",
+              "artifact_id": "efd41eedc0e8f6df03489701d91ea7a7",
+              "viewport": "phone",
+              "caption": "Starts by day and hour",
+              "alt": "Two summary figures. Each row is a day. The brightest squares cluster between 08:00 and 18:00 on weekdays.",
+              "digest": "sha256:f573c5f2b4ccb73d444b48a67b3ab499faf0162edbcb1ab357d997dbac39b7a6",
+              "revision": "c4acea4f6ec39b9ddf554710a0b43a3045889fd9",
+              "verified": true,
+              "width": 390,
+              "height": 844
+            }
+          ]
+        },
+        {
+          "id": "c",
+          "label": "Trend line",
+          "pictures": [
+            {
+              "packet_id": "evid-4yep8wfhen",
+              "artifact_id": "047e74b66780f04f5f9f8a683958a2d1",
+              "viewport": "desktop",
+              "caption": "Change from day to day",
+              "alt": "Three summary figures. Starts climb through Wednesday, drop Thursday and rebound Friday before a quiet weekend.",
+              "digest": "sha256:4fd4bcfef06ab55cb3c72ff9df8a80dc742c015ccfb359bdd301552f39bbd5f6",
+              "revision": "c4acea4f6ec39b9ddf554710a0b43a3045889fd9",
+              "verified": true,
+              "width": 1440,
+              "height": 900
+            },
+            {
+              "packet_id": "evid-5dztnspa8p",
+              "artifact_id": "7e94d4f415b5c233e451a86dae2850c3",
+              "viewport": "phone",
+              "caption": "Change from day to day",
+              "alt": "Two summary figures. Starts climb through Wednesday, drop Thursday and rebound Friday before a quiet weekend.",
+              "digest": "sha256:fb2600891e1a8633b27d5b158320161102e6063fb7c617a94e0a8f0e393928d5",
+              "revision": "c4acea4f6ec39b9ddf554710a0b43a3045889fd9",
+              "verified": true,
+              "width": 390,
+              "height": 844
+            }
+          ]
+        }
+      ],
+      "pick": "b",
+      "reason": "Peak hours are easy to spot.",
+      "default": "a",
+      "deadline": "2026-12-14T09:05:14.74826286Z",
+      "urgency": "soon",
+      "state": "answered"
+    },
+    "answer_option": "b",
+    "answer_kind": "option",
+    "answer_version": 1,
+    "answered_by": "mem-f1ddffw514",
+    "answer_checkout": "c4acea4f6ec39b9ddf554710a0b43a3045889fd9",
+    "answer_checkout_observed_at": "2026-12-14T07:05:23.660867883Z"
+  }
+}

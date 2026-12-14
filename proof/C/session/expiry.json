@@ -1,0 +1,74 @@
+{
+  "text": "Which chart can we still use?",
+  "default": "a",
+  "pick": "b",
+  "reason": "Peak hours are easy to spot.",
+  "urgency": "soon",
+  "deadline_minutes": 120,
+  "options": [
+    {
+      "id": "a",
+      "label": "Daily bars",
+      "pictures": [
+        {
+          "artifact_id": "c5813426bc3470da61154342e4ff9142",
+          "packet_id": "evid-fta21z66kg",
+          "viewport": "desktop",
+          "caption": "Total sessions for each day",
+          "alt": "Three summary figures. Seven bars peak at 35 sessions on Wednesday and fall to six each on Saturday and Sunday."
+        },
+        {
+          "artifact_id": "5ec618486ad5c6271243338be301bbd9",
+          "packet_id": "evid-m309j4rwbc",
+          "viewport": "phone",
+          "caption": "Total sessions for each day",
+          "alt": "Two summary figures. Seven bars peak at 35 sessions on Wednesday and fall to six each on Saturday and Sunday."
+        }
+      ]
+    },
+    {
+      "id": "b",
+      "label": "Hourly map",
+      "pictures": [
+        {
+          "artifact_id": "48aa6368cd583536575104e7cc981e64",
+          "packet_id": "evid-7a2x2a9e8k",
+          "viewport": "desktop",
+          "caption": "Starts by day and hour",
+          "alt": "Three summary figures. Each row is a day. The brightest squares cluster between 08:00 and 18:00 on weekdays."
+        },
+        {
+          "artifact_id": "f8610e4836eb244ed0911419c6506a31",
+          "packet_id": "evid-h687tpakxw",
+          "viewport": "phone",
+          "caption": "Starts by day and hour",
+          "alt": "Two summary figures. Each row is a day. The brightest squares cluster between 08:00 and 18:00 on weekdays."
+        }
+      ]
+    },
+    {
+      "id": "c",
+      "label": "Trend line",
+      "pictures": [
+        {
+          "artifact_id": "6f16ff8d44b357c9ad44be31e40ecb85",
+          "packet_id": "evid-8jay7s1v9p",
+          "viewport": "desktop",
+          "caption": "Change from day to day",
+          "alt": "Three summary figures. Starts climb through Wednesday, drop Thursday and rebound Friday before a quiet weekend."
+        },
+        {
+          "artifact_id": "79876520919d68adb39d7cef2c3bbdf5",
+          "packet_id": "evid-nc9h2s10jw",
+          "viewport": "phone",
+          "caption": "Change from day to day",
+          "alt": "Two summary figures. Starts climb through Wednesday, drop Thursday and rebound Friday before a quiet weekend."
+        }
+      ]
+    }
+  ],
+  "group": {
+    "id": "expiry",
+    "name": "Weekly insights"
+  }
+}

@@ -1,0 +1,15 @@
+2026-12-14T06:57:15.326Z drive /tmp/more177.ts on desktop (1280x720, dark), run /tmp/cfv-DgvZrm, members alice and bob
+2026-12-14T06:57:15.333Z step Answer in words
+2026-12-14T06:57:17.541Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/wordsrace-desktop/01-written.png
+2026-12-14T06:57:18.279Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/wordsrace-desktop/02-receipt.png
+2026-12-14T06:57:18.285Z   ok (2952 ms)
+2026-12-14T06:57:18.285Z step Two tabs select different options, release both answers together
+2026-12-14T06:57:49.173Z   FAIL click: Timeout 30000ms exceeded.
+Call log:
+  - waiting for getByRole('radio', { name: 'B, Hourly map', exact: true })
+
+2026-12-14T06:57:49.173Z drive failed: click: Timeout 30000ms exceeded.
+Call log:
+  - waiting for getByRole('radio', { name: 'B, Hourly map', exact: true })
+
+2026-12-14T06:57:54.394Z FAILED; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/wordsrace-desktop

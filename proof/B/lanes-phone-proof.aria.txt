@@ -1,0 +1,46 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - paragraph: Sessions
+  - radiogroup "Sessions view":
+    - radio "List"
+    - radio "Lanes" [checked]
+  - button "Search"
+- main:
+  - heading "Sessions" [level=1]
+  - toolbar "Sessions actions":
+    - combobox "Session owner": Everyone
+  - region "Session lanes view":
+    - heading "Sessions 4" [level=2]
+    - radiogroup "Time window":
+      - radio "1h" [checked]
+      - radio "6h"
+      - radio "24h"
+      - radio "7d"
+    - button "Filters"
+    - region "Session lanes":
+      - group "Timeline window": Left and right arrows move through time, plus and minus zoom, and zero returns to now.
+      - tree "Session lanes":
+        - treeitem "Needs you, 1 session" [expanded] [level=1]: Needs you 1
+        - treeitem "Build weekly insights, Needs you, Asks you, and works on with its default meanwhile, started 07:04 AM, <1m, admin" [level=2]: Build weekly insights now
+        - 'treeitem "Finished: review, 1 session" [expanded] [level=1]': "Finished: review 1"
+        - 'treeitem "Test workspace filters, Finished: review, started 07:04 AM, <1m, admin" [level=2]': Test workspace filters now
+        - treeitem "Working, 1 session" [expanded] [level=1]: Working 1
+        - treeitem "Polish the search field, Working, started 07:04 AM, <1m, admin" [level=2]: Polish the search field now
+        - treeitem "Finished, 1 session" [level=1]: Finished 1
+        - treeitem "1 finished" [level=2]
+      - status
+    - status
+- navigation "Main navigation":
+  - list:
+    - listitem:
+      - button "Needs you, 1": Needs you
+    - listitem:
+      - button "Sessions"
+    - listitem:
+      - button "New session": New
+    - listitem:
+      - button "More pages": More
+- status
+- region "Notifications alt+T"
+- alert

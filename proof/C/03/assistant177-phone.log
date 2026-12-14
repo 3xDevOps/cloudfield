@@ -1,0 +1,13 @@
+2026-12-14T06:56:12.785Z drive /tmp/assistant177.ts on phone (412x839, dark), run /tmp/cfv-DgvZrm, members alice and bob
+2026-12-14T06:56:12.790Z step Same decision in Needs you and Assistant
+2026-12-14T06:56:13.688Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/assistant177-phone/01-same-dark.png
+2026-12-14T06:56:14.010Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/assistant177-phone/02-same-light.png
+2026-12-14T06:56:15.295Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/assistant177-phone/03-assistant-dark.png
+2026-12-14T06:56:15.734Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/assistant177-phone/04-assistant-light.png
+2026-12-14T06:56:15.735Z   ok (2945 ms)
+2026-12-14T06:56:15.735Z step The person confirms B from the Assistant
+2026-12-14T06:56:16.250Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/assistant177-phone/05-assistant-confirmed-dark.png
+2026-12-14T06:56:16.585Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/assistant177-phone/06-assistant-confirmed-light.png
+2026-12-14T06:56:17.492Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/assistant177-phone/07-needs-after.png
+2026-12-14T06:56:17.492Z   ok (1757 ms)
+2026-12-14T06:56:17.641Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/assistant177-phone

@@ -1,0 +1,8 @@
+2026-12-14T06:56:06.262Z drive /tmp/assistant177.ts on desktop (1280x720, dark), run /tmp/cfv-DgvZrm, members alice and bob
+2026-12-14T06:56:06.272Z step Same decision in Needs you and Assistant
+2026-12-14T06:56:07.364Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/assistant177-desktop/01-same-dark.png
+2026-12-14T06:56:07.679Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/assistant177-desktop/02-same-light.png
+2026-12-14T06:56:09.066Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/assistant177-desktop/03-assistant-dark.png
+2026-12-14T06:56:09.415Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/assistant177-desktop/04-assistant-light.png
+2026-12-14T06:56:09.416Z   ok (3144 ms)
+2026-12-14T06:56:10.191Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/assistant177-desktop

@@ -1,0 +1,27 @@
+=== RUN   TestAssistantAnswersNameNoVersion
+2026/12/14 07:03:21 INFO assistant tool method=question.answer tier=confirmed outcome="error -32001"
+    grant_test.go:81: dispatch question.answer {"question_id":"q-pictures","option_id":"a"} => rpc error -32001: question.answer: question q-pictures has pictures, a group or a later version, so the Assistant cannot answer it; answer it yourself in Needs you or with `cloudfield answer`
+2026/12/14 07:03:21 INFO assistant tool method=question.answer tier=confirmed outcome="error -32001"
+    grant_test.go:81: dispatch question.answer {"question_id":"q-pictures","text":"bars"} => rpc error -32001: question.answer: question q-pictures has pictures, a group or a later version, so the Assistant cannot answer it; answer it yourself in Needs you or with `cloudfield answer`
+2026/12/14 07:03:21 INFO assistant tool method=question.answer tier=confirmed outcome="error -32001"
+    grant_test.go:81: dispatch question.answer {"question_id":"q-v2","option_id":"a"} => rpc error -32001: question.answer: question q-v2 has pictures, a group or a later version, so the Assistant cannot answer it; answer it yourself in Needs you or with `cloudfield answer`
+2026/12/14 07:03:21 INFO assistant tool method=question.answer tier=confirmed outcome="error -32001"
+    grant_test.go:81: dispatch question.answer {"question_id":"q-group","text":"ship"} => rpc error -32001: question.answer: question q-group has pictures, a group or a later version, so the Assistant cannot answer it; answer it yourself in Needs you or with `cloudfield answer`
+--- PASS: TestAssistantAnswersNameNoVersion (0.00s)
+PASS
+ok  	github.com/3xDevOps/cloudfield/internal/assistant/tools	0.005s
+=== RUN   TestAssistantCannotAnswerAQuestionWithPicturesOrALaterVersion
+    question_delegate_test.go:146: AssistantLocal question.answer {"question_id":"q-04j2fp5heh","option_id":"merge","Version":2} => rpc error -32001: question.answer: question q-04j2fp5heh has pictures, a group or a later version, so the Assistant cannot answer it, even on a card
+    question_delegate_test.go:147: AssistantLocal question.answer {"question_id":"q-04j2fp5heh","option_id":"merge"} => rpc error -32001: question.answer: question q-04j2fp5heh has pictures, a group or a later version, so the Assistant cannot answer it, even on a card
+    question_delegate_test.go:150: AssistantLocal question.answer {"question_id":"q-8wybnbs323","text":"merge it"} => rpc error -32001: question.answer: question q-8wybnbs323 has pictures, a group or a later version, so the Assistant cannot answer it, even on a card
+--- PASS: TestAssistantCannotAnswerAQuestionWithPicturesOrALaterVersion (0.49s)
+PASS
+ok  	github.com/3xDevOps/cloudfield/internal/sshd	0.506s
+=== RUN   TestConnectorAnswersAQuestionByVersion
+    ask_test.go:91: no version => question q-1 has pictures, a group or a later version, so aether_answer takes version, the one its aether_needs_attention item lists; call aether_needs_attention for what is pending
+    ask_test.go:103: version 1 => question.answer {"question_id":"q-1","option_id":"a","version":1,"idempotency_key":"connector-answer-q-1-v1"}
+--- PASS: TestConnectorAnswersAQuestionByVersion (0.01s)
+=== RUN   TestAssistantLeavesAQuestionByVersionToThePerson
+--- PASS: TestAssistantLeavesAQuestionByVersionToThePerson (0.00s)
+PASS
+ok  	github.com/3xDevOps/cloudfield/internal/ops	0.013s

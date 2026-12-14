@@ -1,0 +1,7 @@
+2026-12-14T07:00:00.706Z drive /tmp/refuse177.ts on desktop (1280x720, dark), run /tmp/cfv-DgvZrm, members alice and bob
+2026-12-14T07:00:00.719Z step Replace a question as its request leaves. Hold list refreshes while reading the refusal.
+2026-12-14T07:00:02.798Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/refuse177-desktop/01-refused-dark.png
+2026-12-14T07:00:03.125Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/refuse177-desktop/02-refused-light.png
+2026-12-14T07:00:03.902Z shot /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/refuse177-desktop/03-refreshed.png
+2026-12-14T07:00:03.902Z   ok (3183 ms)
+2026-12-14T07:00:04.258Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-DgvZrm/refuse177-desktop
