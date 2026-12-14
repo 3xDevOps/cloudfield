@@ -363,7 +363,7 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
   // Retry only resends the record as it failed, while it is still what the person has on screen.
   const retry = attempt?.uncertain && attempt.version === version && allowed(attempt.op) && (
     attempt.op.kind === 'dismiss'
-    || (attempt.op.kind === 'option' ? attempt.op.option === selected : draft?.version === version && draft.text.trim() === attempt.op.text)
+      || !followUp && (attempt.op.kind === 'option' ? attempt.op.option === selected : draft?.version === version && draft.text.trim() === attempt.op.text)
   ) ? attempt.op : undefined
   const verb = followUp ? 'Follow up:' : 'Confirm'
   const defaultLine = fallback && q.deadline && !defaulted && (
