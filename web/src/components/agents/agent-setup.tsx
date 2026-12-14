@@ -1,4 +1,4 @@
-import { type ReactNode, type Ref, useRef, useState } from 'react'
+import { type ReactNode, type Ref, useEffect, useRef, useState } from 'react'
 import { enhancedSupported, label, loginFor, ready, setupMode, signedOutState } from '@/components/agents/agent-copy'
 import { ModeComparison, type SetupMode } from '@/components/agents/mode-comparison'
 import { loginAgent } from '@/components/agents/agent-logins'
@@ -130,6 +130,10 @@ export function AgentSetup({
   const [checking, setChecking] = useState(false)
   const [checked, setChecked] = useState(false)
   const [signingIn, setSigningIn] = useState<{ wasReady: boolean } | null>(null)
+  const signInButton = useRef<HTMLButtonElement>(null)
+  const [landed, setLanded] = useState(0)
+  // The install output pushes the next action below the sticky action row.
+  useEffect(() => { if (landed) signInButton.current?.scrollIntoView({ block: 'center' }) }, [landed])
   const name = label(agent)
   const first = requireEnhanced ? 1 : 2
   const enhanced = mode === 'acp'
@@ -178,7 +182,10 @@ export function AgentSetup({
       setResult(answer)
       setAgent((current) => ({ ...current, installed: answer.installed, enhanced_installed: answer.enhanced_installed }))
       if (answer.error) setInstallError(answer.error)
-      else await check()
+      else {
+        await check()
+        setLanded((n) => n + 1)
+      }
     } catch (err) {
       setInstallError(message(err))
     } finally {
@@ -319,7 +326,7 @@ export function AgentSetup({
         {codex && !installing && <CodexSetup key={identity} agent={agent} client={client} check={check} />}
         {guided ? (
           <>
-            <Button className="self-start" variant={(canInstall && needsInstall) || done ? 'secondary' : 'primary'} onClick={() => setSigningIn({ wasReady: runnable(agent) })}>Sign in to {name}</Button>
+            <Button ref={signInButton} className="self-start" variant={(canInstall && needsInstall) || done ? 'secondary' : 'primary'} onClick={() => setSigningIn({ wasReady: runnable(agent) })}>Sign in to {name}</Button>
             <Collapsible>
               <CollapsibleTrigger>Use the terminal instead</CollapsibleTrigger>
               <CollapsibleContent className="flex min-w-0 flex-col gap-3 pt-3">{manual}</CollapsibleContent>
