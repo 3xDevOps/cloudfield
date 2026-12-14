@@ -67,6 +67,7 @@ import {
   FoldVertical as LucideFoldVertical,
   ListFilter as LucideListFilter,
   CircleHelp as LucideCircleHelp,
+  Info as LucideInfo,
   Reply as LucideReply,
   ArrowRight as LucideArrowRight,
   WrapText as LucideWrapText,
@@ -287,6 +288,7 @@ export const Folder = icon(LucideFolder)
 export const FoldVertical = icon(LucideFoldVertical)
 export const ListFilter = icon(LucideListFilter)
 export const CircleHelp = icon(LucideCircleHelp)
+export const Info = icon(LucideInfo)
 export const Reply = icon(LucideReply)
 export const ArrowRight = icon(LucideArrowRight)
 export const Pencil = icon(LucidePencil)

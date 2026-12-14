@@ -1109,19 +1109,44 @@ describe('Focus pictures out of date or expired', () => {
     expect(third[2]).not.toBe(first[2])
   })
 
-  it.each([
-    ['answer_first', 'question.pictures.request: session run_a waits on a needs-input question; answer that first, then ask for new pictures for question q-chart', true],
-    ['session_ended', 'question.pictures.request: session run_a ended', false],
-  ])('shows a %s refusal in the server\'s words, with Retry only while asking can still succeed', async (reason, words, retry) => {
-    picturesRequest().mockRejectedValue(new ApiError(200, words, -32003, { reason, version: 2, state: 'open' }))
+  it('shows an answer_first refusal in the server\'s words inside the out-of-date banner, with Retry', async () => {
+    const words = 'question.pictures.request: session run_a waits on a needs-input question; answer that first, then ask for new pictures for question q-chart'
+    picturesRequest().mockRejectedValue(new ApiError(200, words, -32003, { reason: 'answer_first', version: 2, state: 'open' }))
+    const view = await openWith({ ...chart, current_revision: '9c42f06aa' })
+    fireEvent.click(view.getByRole('button', { name: 'Ask for new pictures' }))
+    const banner = (await view.findByText(words)).closest('[data-slot=callout]')!
+    expect(within(banner as HTMLElement).getByText('Pictures out of date')).toBeDefined()
+    expect(within(banner as HTMLElement).getByRole('button', { name: 'Retry' })).toBeDefined()
+  })
+
+  it('says only that the session ended once the list shows it, after a session_ended refusal', async () => {
+    const words = 'question.pictures.request: session run_a ended'
+    picturesRequest().mockRejectedValue(new ApiError(200, words, -32003, { reason: 'session_ended', version: 2, state: 'open' }))
     const view = await openWith({ ...chart, current_revision: '9c42f06aa' })
     await act(() => new Promise((resolve) => setTimeout(resolve, 300)))
-    if (!retry) vi.mocked(api.attentionList).mockResolvedValue({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', { ...chart, current_revision: '9c42f06aa', ended: true }) : item)) })
+    vi.mocked(api.attentionList).mockResolvedValue({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', { ...chart, current_revision: '9c42f06aa', ended: true }) : item)) })
     fireEvent.click(view.getByRole('button', { name: 'Ask for new pictures' }))
-    expect(await view.findByText(words)).toBeDefined()
-    expect(view.getByText('Could not ask for new pictures')).toBeDefined()
-    if (retry) expect(view.getByRole('button', { name: 'Retry' })).toBeDefined()
-    else await waitFor(() => expect(view.queryByRole('button', { name: 'Retry' })).toBeNull())
+    expect(await view.findByText('This session has ended. New pictures are unavailable.')).toBeDefined()
+    expect(view.queryByText(words)).toBeNull()
+    expect(view.queryByRole('button', { name: 'Retry' })).toBeNull()
+  })
+
+  it('drops a failed request once the list records a request for the version', async () => {
+    picturesRequest().mockRejectedValue(new ApiError(0, 'question.pictures.request: server did not answer'))
+    const view = await openWith({ ...chart, current_revision: '9c42f06aa' })
+    await act(() => new Promise((resolve) => setTimeout(resolve, 300)))
+    const asked = { ...chart, current_revision: '9c42f06aa', pictures_requested: { at: '2026-12-04T13:05:00Z', by_name: 'Bob' } }
+    vi.mocked(api.attentionList).mockResolvedValue({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', asked) : item)) })
+    fireEvent.click(view.getByRole('button', { name: 'Ask for new pictures' }))
+    expect(await view.findByText(`Bob asked for new pictures at ${clockTime('2026-12-04T13:05:00Z')}. This decision is still open.`)).toBeDefined()
+    expect(view.queryByText('Could not ask for new pictures')).toBeNull()
+    expect(view.queryByRole('button', { name: 'Retry' })).toBeNull()
+  })
+
+  it('offers no request on a question that went ahead on its default, which the server takes as closed', async () => {
+    const view = await openWith({ ...chart, current_revision: '9c42f06aa', state: 'defaulted', answers: true })
+    expect(view.getByText('Pictures out of date')).toBeDefined()
+    expect(view.queryByRole('button', { name: 'Ask for new pictures' })).toBeNull()
   })
 
   it('sends one request at a time for a version', async () => {

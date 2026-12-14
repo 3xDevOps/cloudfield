@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type ReactNode } from 'react'
 import { create, type StoreApi } from 'zustand'
-import { ArrowLeft, ArrowUp, Check, CircleAlert, Clock, Columns2, GitCommitHorizontal, MessageSquare, Monitor, RefreshCw, Smartphone, ZoomIn } from '@/components/icons'
+import { ArrowLeft, ArrowUp, Check, CircleAlert, Clock, Columns2, GitCommitHorizontal, Info, MessageSquare, Monitor, RefreshCw, Smartphone, ZoomIn } from '@/components/icons'
 import { blocks, choices, choiceOf, proofOf, refusalOf, type Choice, type Viewport } from '@/components/focus/decisions'
 import { Picture } from '@/components/focus/picture'
 import { Zoom } from '@/components/focus/zoom'
@@ -547,7 +547,24 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
   const ask = useAsks((s) => s[askOf(q)])
   const blocked = outdated || expired
   const asked = q.pictures_requested
-  const canAsk = blocked && !q.ended && answers && !asked
+  const canAsk = blocked && !q.ended && !defaulted && answers && !asked
+  // Once the list records a request, or the session ended, a local failure no longer says anything the banner does not.
+  const askOutcome = q.ended ? (
+    <p className="mt-2 text-ui-sm text-muted">This session has ended. New pictures are unavailable.</p>
+  ) : asked || ask?.state === 'requested' ? (
+    <p role="status" className="mt-2 flex items-start gap-1.5 text-ui-sm text-text">
+      {ask?.state === 'requested' ? <Check aria-hidden className="mt-0.5 size-4 shrink-0 text-state-done" /> : <Info aria-hidden className="mt-0.5 size-4 shrink-0 text-muted" />}
+      {asked ? `${asked.by_name} asked for new pictures at ${clockTime(asked.at)}. This decision is still open.` : 'New pictures requested. This decision is still open.'}
+    </p>
+  ) : ask?.state === 'failed' && (
+    <div className="mt-2 flex flex-wrap items-start gap-x-3 gap-y-2">
+      <div ref={own} tabIndex={-1} role={alert} className="min-w-0 flex-1 basis-48 text-ui-sm outline-none">
+        <p className="text-state-failed">Could not ask for new pictures</p>
+        <p className="break-words text-muted">{ask.error}</p>
+      </div>
+      {canAsk && <Button variant="secondary" className={tall} onClick={() => void askForPictures(item, q)}>Retry</Button>}
+    </div>
+  )
   const confirmable = choice !== undefined && allowed({ kind: 'option', option: choice.id })
   const confirm = () => {
     if (confirmable) void submit({ kind: 'option', option: choice.id })
@@ -604,11 +621,13 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
       {outdated && (
         <Callout tone="needs-you" role="status" title={<span className="flex items-center gap-1.5"><CircleAlert aria-hidden className="size-4 shrink-0" />Pictures out of date</span>}>
           {`The code moved from ${proof.before} to ${proof.after}. These pictures were taken before the code moved.`}
+          {askOutcome}
         </Callout>
       )}
       {expired && (
         <Callout ref={problem === 'expired' ? own : undefined} tabIndex={-1} tone="needs-you" role={problem === 'expired' ? alert : 'status'} title={<span className="flex items-center gap-1.5"><CircleAlert aria-hidden className="size-4 shrink-0" />Pictures expired</span>} className="outline-none">
           {problem === 'expired' && refusal && choice && markOf(q.id, version, choice.id) in marks ? refusal : 'The session no longer has these pictures.'}
+          {askOutcome}
         </Callout>
       )}
       {replaced === 'pictures' && <Callout tone="needs-you" role="status">New pictures are ready. Review them before confirming.</Callout>}
@@ -667,16 +686,6 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
             <Button variant="secondary" className={tall} onClick={onHistory}>View answer</Button>
           </div>
         )}
-        {blocked && q.ended && <p className="text-ui-sm text-muted">This session has ended. New pictures are unavailable.</p>}
-        {blocked && ask?.state === 'failed' && (
-          <div className="flex flex-wrap items-center gap-3">
-            <div ref={own} tabIndex={-1} role={alert} className="min-w-0 flex-1 text-ui-sm outline-none">
-              <p className="text-state-failed">Could not ask for new pictures</p>
-              <p className="break-words text-muted">{ask.error}</p>
-            </div>
-            {canAsk && <Button variant="secondary" className={tall} onClick={() => void askForPictures(item, q)}>Retry</Button>}
-          </div>
-        )}
         {refusal && !problem && (
           <div className="flex flex-wrap items-center gap-3">
             <div ref={own} tabIndex={-1} role={alert} className="min-w-0 flex-1 text-ui-sm outline-none">
@@ -701,15 +710,9 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
               <MessageSquare aria-hidden className="size-4" />
               {followUp ? 'Follow up in words' : 'Answer in words'}
             </Button>
-            {blocked && (asked || ask?.state === 'requested') && (
-              <p role="status" className="flex min-h-11 flex-1 items-center gap-1.5 text-ui-sm text-text @3xl:order-first @3xl:whitespace-nowrap">
-                <Check aria-hidden className="size-4 shrink-0 text-state-done" />
-                {asked ? `${asked.by_name} asked for new pictures at ${clockTime(asked.at)}. This decision is still open.` : 'New pictures requested. This decision is still open.'}
-              </p>
-            )}
             {canAsk && ask?.state !== 'requested' && ask?.state !== 'failed' && (
               <Button key="ask" variant={expired ? 'primary' : 'secondary'} className={cn('flex-1', tall, focusRingInset)} aria-disabled={ask?.state === 'asking' || undefined} onClick={() => void askForPictures(item, q)}>
-                <RefreshCw aria-hidden className="size-4" />
+                <RefreshCw aria-hidden className={cn('size-4', ask?.state === 'asking' && 'animate-spin')} />
                 {ask?.state === 'asking' ? 'Asking for new pictures…' : 'Ask for new pictures'}
               </Button>
             )}
