@@ -1223,8 +1223,9 @@ checkout's index with HEAD; a VM's guest reads its own checkout, and the
 server confirms that it holds the commit the guest names. When both reads
 succeed and name the same commit, the capture's `git_head` is that commit
 and `dirty` is true if either read found a change. Otherwise both stay
-unset: a read that fails or takes over 2 seconds, a VM guest older than the
-server, a commit the server does not hold, a session with more than one
+unset: a read that fails or takes over 2 seconds (it stops then, leaving
+no work running on the session's store), a VM guest older than the server,
+a commit the server does not hold, a session with more than one
 repository, a checkout with a repository at a gitlink path (a populated
 submodule), two earlier reads of the session still running, or a commit
 made during the screenshot. A clean `git_head` says only what the session's
@@ -1774,11 +1775,19 @@ expired is refused with `CodeConflict`: `every picture of option <id> has
 expired; ask the session for new pictures, or answer in words`, with `data`
 `{"reason": "pictures_expired", "version": <n>, "state"}`. An option with at
 least one picture left can be picked, whatever the session's checkout did
-since: for it the server reads the checkout afresh, waiting at most 2
-seconds, and records its commit with the answer, or nothing when the read
-fails. It reads after checking the answer and before recording it, holding
-no lock another member's call needs, and judges the question again before
-the answer lands. The answer is marked out of date when a `verified`
+since. When the option has a `verified` picture whose packet has not
+expired, a person's own answer has the server read the checkout first,
+waiting at most 2 seconds, before the answer is admitted: the read holds
+neither the server's authorization lock nor the session's control
+admission, only the call's workspace read lock, so a change that needs the
+workspace alone waits for it. Any member who may steer the session can
+cause a read by answering, whether the answer is then refused or not; a
+session never has more than two reads running, and a read past those is
+not made. The admission then judges the answer again and records the
+commit read, which is the checkout just before the answer was recorded,
+or nothing when the read failed or the option no longer has such a
+picture. An answer through the Assistant or a connector reads nothing and
+records no checkout. The answer is marked out of date when a `verified`
 picture of that option whose packet has not expired was taken at another
 commit, or the checkout has uncommitted changes while the option has such a
 picture. A checkout that could not be read is never marked, nor is an

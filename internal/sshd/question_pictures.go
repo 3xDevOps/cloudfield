@@ -17,7 +17,8 @@ import (
 
 // judgePictures refuses an answer that picks an option every picture of
 // which has expired, and otherwise reports whether the answer is one to
-// record the asking session's checkout with. It reads the question again and judges
+// record the asking session's checkout with: its option has a verified
+// picture that has not expired. It reads the question again and judges
 // only an answer the question would take: an option of the version it is
 // at, named explicitly, that is not a replay, to a question open, or
 // defaulted while its session is live. Every other answer is left to
@@ -49,8 +50,11 @@ func (s *Server) judgePictures(ctx context.Context, svc QuestionService, a store
 	if err = s.markExpiredPictures(ctx, q, option, map[string]bool{}); err != nil {
 		return false, rpcError(err)
 	}
-	if slices.ContainsFunc(option[0].Pictures, func(p store.QuestionPicture) bool { return !p.Expired }) {
+	if slices.ContainsFunc(option[0].Pictures, func(p store.QuestionPicture) bool { return !p.Expired && p.Verified }) {
 		return true, nil
+	}
+	if slices.ContainsFunc(option[0].Pictures, func(p store.QuestionPicture) bool { return !p.Expired }) {
+		return false, nil
 	}
 	data, _ := json.Marshal(protocol.QuestionRefusal{Reason: protocol.ErrorReasonPicturesExpired, Version: q.Version, State: q.State})
 	return false, &protocol.Error{Code: protocol.CodeConflict, Data: data, Message: fmt.Sprintf(

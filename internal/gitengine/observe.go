@@ -55,7 +55,14 @@ func (e *Engine) ObserveRun(ctx context.Context, run domain.RunID) (CheckoutObse
 		err  error
 	}
 	done := make(chan result, 1)
+	// The read is cancelled, never past its deadline, when the caller's
+	// context ends: work that outlives a deadline (checkoutReader) stops
+	// only on cancellation, and it holds the run's alternates lock.
+	readCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(ctx, cancel)
 	go func() {
+		defer stop()
+		defer cancel()
 		defer func() {
 			e.mu.Lock()
 			if e.observing[run]--; e.observing[run] == 0 {
@@ -63,7 +70,7 @@ func (e *Engine) ObserveRun(ctx context.Context, run domain.RunID) (CheckoutObse
 			}
 			e.mu.Unlock()
 		}()
-		seen, err := e.observeRun(ctx, run)
+		seen, err := e.observeRun(readCtx, run)
 		done <- result{seen, err}
 	}()
 	select {

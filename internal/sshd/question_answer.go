@@ -13,6 +13,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	grants "github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -121,39 +122,39 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 	}
 	var answered *store.Question
 	var expired *protocol.Error
-	// An answer to record a checkout with reads it between two admissions:
-	// no lock another member's call needs is held while it is read, and the
-	// second admission judges the question again before the answer lands.
-	read, readNow := false, true
+	// The checkout is read before the admission and decides nothing: the
+	// judge before it only chooses whether to read, and the admission judges
+	// the answer again and alone decides whether it takes the reading. Only a
+	// person's own answer reads: the Assistant's grant and a connector's
+	// scopes were decided before this handler ran, so a read would come
+	// after them.
+	var seen gitengine.CheckoutObservation
+	known := false
+	conn, _ := ctx.Value(connIdentityKey{}).(connIdentity)
+	if read, _ := s.judgePictures(ctx, svc, answer); read && !fromAssistant(ctx) && conn.connector == "" {
+		seen, known = s.observe(ctx, q.RunID)
+	}
 	act := func() error {
+		var read bool
 		if read, expired = s.judgePictures(ctx, svc, answer); expired != nil {
 			return expired
 		}
-		if read && readNow {
-			return nil
-		}
-		if !read {
-			answer.Checkout, answer.CheckoutDirty = "", false
+		if read && known {
+			answer.Checkout, answer.CheckoutDirty = seen.Head, !seen.Clean
 		}
 		answered, err = svc.AnswerQuestion(ctx, answer)
 		return err
 	}
 	err = s.admitRecipient(ctx, member, q.RunID, method, act)
-	if err == nil && read && readNow {
-		if seen, known := s.observe(ctx, q.RunID); known {
-			answer.Checkout, answer.CheckoutDirty = seen.Head, !seen.Clean
-		}
-		readNow = false
-		err = s.admitRecipient(ctx, member, q.RunID, method, act)
-	}
 	if expired != nil {
 		return nil, s.failDelegateAnswer(ctx, answer, expired)
 	}
 	if errors.Is(err, store.ErrAnswerReplayed) && answered != nil {
 		// A needs-input answer's delivery is not recorded with it, so its
 		// retry learns the question is answered, never that the prompt
-		// arrived.
-		if q.Source == store.QuestionFromNeedsInput {
+		// arrived. The Assistant's answer never replays its own: one it
+		// repeats is a person's, which landed instead.
+		if q.Source == store.QuestionFromNeedsInput || answer.Delegate != nil {
 			return nil, s.failDelegateAnswer(ctx, answer, s.questionClosed(ctx, answered))
 		}
 		return protocol.QuestionAnswerResult{State: answered.State, Version: answered.AnswerVersion}, nil
