@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -354,6 +355,49 @@ func TestResumeOfAnotherMembersRunAsksOnACardNamingTheOwner(t *testing.T) {
 	if len(got) != 1 || !slices.Equal(outcomes(got[0]), []string{protocol.AssistantActionApproved, protocol.AssistantActionSucceeded}) ||
 		got[0][0].Approval != "card" || got[0][0].OtherOwner != "Dana" || got[0][0].Summary != `Resume session run-2 ("Docs"), owned by Dana` {
 		t.Fatalf("records = %+v, want the resume approved on a card naming Dana as the owner, then succeeded", got)
+	}
+}
+
+// releasedServer answers run.get of run-2 with no sandbox once released is
+// set.
+type releasedServer struct {
+	actionServer
+	released atomic.Bool
+}
+
+func (f *releasedServer) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
+	if method == protocol.MethodRunGet && f.released.Load() && strings.Contains(string(params), "run-2") {
+		f.mu.Lock()
+		f.calls = append(f.calls, method)
+		f.mu.Unlock()
+		return json.RawMessage(`{"run":{"id":"run-2","member_id":"m2","workspace_id":"ws-1","title":"Docs","sandbox":{"state":"none"}}}`), nil
+	}
+	return f.actionServer.Call(ctx, method, params)
+}
+
+func TestApprovedResumeRunsOnlyWhileItsCardStillReadsTheSame(t *testing.T) {
+	svc, m, _ := newActionService(t)
+	fake := &releasedServer{}
+	sock := serveCaller(t, svc, m, fake)
+	done := make(chan error, 1)
+	go func() {
+		done <- coordtransport.Call(t.Context(), sock, protocol.MethodRunResume, protocol.RunIDParams{RunID: "run-2"}, nil)
+	}()
+	card := pendingCards(t, svc, m)[0]
+	fake.released.Store(true)
+	if err := svc.Confirm(t.Context(), m.id, card.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	err := wait(t, done)
+	if err == nil || !strings.Contains(err.Error(), "The card changed after you approved it, so nothing was run") || !strings.Contains(err.Error(), "in a new sandbox") {
+		t.Fatalf("resume = %v, want it refused with the card as it now reads", err)
+	}
+	if fake.ran(protocol.MethodRunResume) {
+		t.Fatal("run.resume ran after its card changed")
+	}
+	got := actions(t, svc, m)
+	if len(got) != 1 || got[0][len(got[0])-1].Outcome != protocol.AssistantActionFailed {
+		t.Fatalf("records = %+v, want the resume recorded as failed", got)
 	}
 }
 

@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/memberevent"
@@ -616,11 +617,7 @@ func (s *Service) runParked(m *member, id string, ready <-chan struct{}) {
 		return
 	}
 	srv := s.toolServer(m)
-	fresh := protocol.AssistantConfirmation{Method: c.Method, Params: c.Params, Defaults: c.Defaults, Reason: c.Reason}
-	rpcErr := srv.Resummarize(ctx, &fresh)
-	if rpcErr == nil && fresh.Summary != c.Summary {
-		rpcErr = &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("The card changed after you approved it, so nothing was run.\nYou approved: %s\nIt now reads: %s", c.Summary, fresh.Summary)}
-	}
+	rpcErr := unchanged(ctx, srv, c)
 	if rpcErr == nil {
 		a.Outcome, a.Approval = protocol.AssistantActionApproved, "card"
 		if err = s.noteAction(ctx, conv, m, a, c.Method+" runs now: you approved its card after the call that asked stopped waiting."); err != nil {
@@ -636,6 +633,19 @@ func (s *Service) runParked(m *member, id string, ready <-chan struct{}) {
 	}
 	m.actions.hold(conv, a, c.Params, c.Shown, nil, "")
 	_, _ = srv.Call(ctx, c.Method, c.Params)
+}
+
+// unchanged refuses the call of approved card c when the card would read
+// differently now.
+func unchanged(ctx context.Context, srv *tools.Server, c protocol.AssistantConfirmation) *protocol.Error {
+	fresh := protocol.AssistantConfirmation{Method: c.Method, Params: c.Params, Defaults: c.Defaults, Reason: c.Reason}
+	if rpcErr := srv.Resummarize(ctx, &fresh); rpcErr != nil {
+		return rpcErr
+	}
+	if fresh.Summary != c.Summary {
+		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("The card changed after you approved it, so nothing was run.\nYou approved: %s\nIt now reads: %s", c.Summary, fresh.Summary)}
+	}
+	return nil
 }
 
 // Resume picks the members' queues and cards up after a restart: a turn or

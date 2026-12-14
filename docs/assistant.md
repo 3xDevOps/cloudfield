@@ -476,6 +476,9 @@ the card itself approves.
   would read differently, for example the session changed owner or the
   template changed, the card fails with what it reads now and nothing runs.
   The outcome is written into the conversation; the assistant is not woken.
+- A pause or resume card is built again the same way when you approve it
+  while its call waits, so a session that changed owner or lost its sandbox
+  in the meantime fails the card and nothing runs.
 - Each card runs at most once. A run cut off by a server restart is recorded
   as `Failed: the server restarted while it ran; check before retrying`, and
   is not run again.
