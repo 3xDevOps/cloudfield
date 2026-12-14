@@ -203,7 +203,7 @@ func TestVersionedPictureQuestionKeepsAuthority(t *testing.T) {
 		[]string{ConnectorScopeRead, ConnectorScopeWrite, ConnectorScopeControl})
 	for name, caller := range map[string]*Local{"connector": connector, "Assistant": e.srv.AssistantLocal(e.member.ID)} {
 		if _, perr := answerVersioned(t, caller, protocol.QuestionAnswerParams{QuestionID: personal, OptionID: "merge", Version: 2}); perr == nil ||
-			perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "is for a person in the Cloudfield app or CLI") {
+			perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "is marked for a person, so only a person answers it") {
 			t.Fatalf("%s's answer to an in-person question = %v, want an in-person refusal", name, perr)
 		}
 	}

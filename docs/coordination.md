@@ -1846,9 +1846,9 @@ it started, if the server kept a read of the session's checkout with that
 commit and that `dirty` flag that started at most 60 seconds before the
 answer, the newest such read; otherwise it records none. The answer's own
 time judges the 60 seconds and is the time the mail counts from. An
-answer that sends no `shown_checkout` records none; the CLI and
-connectors send none. The
-Assistant answers no question with pictures. `shown_checkout` decides
+answer that sends no `shown_checkout` records none; the CLI sends
+none. No connector or Assistant answers a question with pictures (see
+the recipient rule below). `shown_checkout` decides
 only the recorded checkout, the mark and the mail line, never whether or
 which version the answer is taken; a value that matches no kept read
 records none, and one that is not an object is invalid params. The
@@ -1942,10 +1942,20 @@ a receipt of `uncertain`, may come after the agent took the prompt, so the
 question stays answered and the error says to check the session before
 sending it again; for `uncertain` it names the room message and its failure. A server restart after the answer is
 recorded and before the prompt is posted leaves it answered with no prompt,
-so type the prompt instead. A connector needs `write` for a needs-input
-question and `control` for any other `blocking` one, and is refused every
-`in_person` question. The Assistant is refused every `in_person` question
-and answers any other once, without a card under an `answer.questions` grant
+so type the prompt instead. A question with pictures, in a group, or
+marked `in_person` is answered only by a person on their own signed-in
+device: the dashboard through `cloudfield gui`, the server-hosted
+dashboard, or the CLI. A connector, whatever its scopes, and the
+Assistant, on a card or under a grant, may list and read it, and their
+answer is refused with `CodeDenied`: ``question.answer: question q-… has
+pictures, so only a person answers it, on their own signed-in device;
+<connector> cannot answer it. Answer it under Needs you in the Cloudfield
+dashboard, or with `cloudfield answer` ``, with `is part of a group` or
+`is marked for a person` in place of `has pictures`, and `the Assistant`
+for the Assistant. The refused question stays open with nothing recorded.
+A connector needs `write` for a needs-input question and `control` for
+any other `blocking` one. The Assistant answers no question past
+version 1, and any other once, without a card under an `answer.questions` grant
 ([assistant.md](assistant.md#grants-and-pause)). An answer that
 loses returns `CodeConflict`: `question q-… is already answered since <time>
 by <member>`. One that lost to the default while the session is live says

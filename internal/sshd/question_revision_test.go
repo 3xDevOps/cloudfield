@@ -218,26 +218,23 @@ func TestAnAnswerRecordsTheCheckoutItsListShowed(t *testing.T) {
 	}
 }
 
-// An option answer that carries no shown checkout, such as the CLI's or a
-// connector's, records none and no mark. The Assistant cannot answer a
-// question with pictures, nor repeat a person's answer to one, and records
-// nothing; a Needs you list it asks for on the member's behalf still reads
-// and keeps the checkout.
+// An option answer that carries no shown checkout, such as the CLI's,
+// records none and no mark. The Assistant cannot answer a question with
+// pictures, nor repeat a person's answer to one, and records nothing; a
+// Needs you list it asks for on the member's behalf still reads and keeps
+// the checkout.
 func TestAnAnswerCarryingNoCheckoutRecordsNone(t *testing.T) {
 	e, svc := newQuestionEnv(t)
-	connector := e.srv.ConnectorLocal(ConnectorGrant{Member: e.member.ID}, "con-test", "ChatGPT", []string{ConnectorScopeRead, ConnectorScopeWrite, ConnectorScopeControl})
-	for name, caller := range map[string]*Local{"owner": e.srv.Local(e.member.ID), "connector": connector} {
-		id := askPictures(t, e, svc, e.run, name, false)
-		e.seenAgo(e.run.ID, gitengine.CheckoutObservation{Head: "c2", Clean: true}, time.Second)
-		if _, perr := answerVersioned(t, caller, protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge", Version: 2}); perr != nil {
-			t.Fatalf("%s's answer = %v", name, perr)
-		}
-		if got := historyItem(t, e, id); got.AnswerCheckout != "" || got.AnswerCheckoutObservedAt != "" || got.PicturesOutOfDate {
-			t.Fatalf("%s's answer in history %+v, want no checkout and no mark", name, got)
-		}
+	id := askPictures(t, e, svc, e.run, "owner", false)
+	e.seenAgo(e.run.ID, gitengine.CheckoutObservation{Head: "c2", Clean: true}, time.Second)
+	if _, perr := answerVersioned(t, e.srv.Local(e.member.ID), protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge", Version: 2}); perr != nil {
+		t.Fatalf("owner's answer = %v", perr)
+	}
+	if got := historyItem(t, e, id); got.AnswerCheckout != "" || got.AnswerCheckoutObservedAt != "" || got.PicturesOutOfDate {
+		t.Fatalf("owner's answer in history %+v, want no checkout and no mark", got)
 	}
 
-	id := askPictures(t, e, svc, e.run, "assistant", false)
+	id = askPictures(t, e, svc, e.run, "assistant", false)
 	e.seenAgo(e.run.ID, gitengine.CheckoutObservation{Head: "c2", Clean: true}, time.Second)
 	if _, perr := answerVersioned(t, e.srv.AssistantLocal(e.member.ID), protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge", Version: 2}); perr == nil {
 		t.Fatal("the Assistant answered a question with pictures")
