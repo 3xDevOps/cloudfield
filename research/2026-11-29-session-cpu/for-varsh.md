@@ -1,6 +1,6 @@
 # CPU per session: one page
 
-Full plan: [`docs/plans/2026-11-29-session-cpu.md`](../../docs/plans/2026-11-29-session-cpu.md).
+Full plan: [`engineering/plans/2026-11-29-session-cpu.md`](../../engineering/plans/2026-11-29-session-cpu.md).
 Nothing is built. Everything below was measured in a one-CPU session
 sandbox or read from the code. Nothing could be measured on two CPUs, and
 the server itself could not be read.
