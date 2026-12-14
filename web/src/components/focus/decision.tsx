@@ -14,9 +14,8 @@ import { clockTime, message } from '@/lib/format'
 import { memberName } from '@/lib/member-name'
 import type { AttentionItem, AttentionQuestion, QuestionPicture } from '@/lib/types'
 import { cn, focusRingInset, randomID } from '@/lib/utils'
-import { deliveryLabel } from '@/components/palette/inject-dialog'
 import { answeredHere, followUpTask, refused, useAnswerRefusals } from '@/routes/needs-you/ask-card'
-import { refreshAttention, useAttention } from '@/routes/needs-you/attention'
+import { refreshAttention } from '@/routes/needs-you/attention'
 import { sameIdentity, useStore } from '@/store'
 import { usePastDeadline } from '@/store/optimistic'
 
@@ -72,39 +71,12 @@ const pendingOf = (question: string, version: number, op: Operation) => `${quest
 /** Only a refusal with an RPC code came from the server; a gateway failure without one leaves the answer's fate unknown. */
 const definite = (err: unknown) => err instanceof ApiError && err.code !== undefined
 
-/** Each request for new pictures, by question and version, kept while the person looks elsewhere. */
-export const useAsks = create<Record<string, { state: 'asking' | 'requested' | 'failed'; error?: string; refusals: number }>>(() => ({}))
-const askOf = (q: AttentionQuestion) => `${q.id}\n${q.version ?? 1}`
-
 /**
- * Asks the session for new pictures of a question as the person's own message, once per question version: the key is
- * the question and version, so a repeat or a retry after an unknown fate cannot ask twice. A refusal the server gave
- * sent nothing and is replayed under its key, so the next try takes the next key. It never answers the question.
+ * Each request for new pictures, by question and version, kept while the person looks elsewhere. The server operation
+ * that sends one comes with 2d; until then the request is offered but nothing sets this, so nothing is sent.
  */
-async function requestPictures(runID: string, q: AttentionQuestion) {
-  const ask = askOf(q)
-  const was = useAsks.getState()[ask]
-  if (was?.state === 'asking' || was?.state === 'requested') return
-  const refusals = was?.refusals ?? 0
-  useAsks.setState({ [ask]: { state: 'asking', refusals } })
-  const same = sameIdentity()
-  const settle = (state: 'requested' | 'failed', error?: string, refused = false) => {
-    if (same()) useAsks.setState({ [ask]: { state, error, refusals: refused ? refusals + 1 : refusals } })
-  }
-  try {
-    const result = await api.runInject(
-      runID,
-      `Your owner asks for new pictures for your question ${q.id}. Take them again and replace that question's pictures; the question stays open.`,
-      `pictures-${q.id}-${q.version ?? 1}${refusals ? `-${refusals}` : ''}`,
-    )
-    const reason = result.message.failure?.message ?? deliveryLabel(result)
-    if (result.receipt === 'uncertain' || result.message.state === 'uncertain') settle('failed', reason)
-    else if (result.receipt === 'not_sent' || result.message.state === 'not_sent' || result.message.state === 'denied') settle('failed', reason, true)
-    else settle('requested')
-  } catch (err) {
-    settle('failed', message(err), definite(err))
-  }
-}
+export const useAsks = create<Record<string, { state: 'asking' | 'requested' | 'failed'; error?: string }>>(() => ({}))
+const askOf = (q: AttentionQuestion) => `${q.id}\n${q.version ?? 1}`
 
 /** Options the server refused for out-of-date pictures, with its words, by question, version and option: a new version leaves them behind. */
 export const useOutdated = create<Record<string, string>>(() => ({}))
@@ -506,11 +478,8 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
   }
 
   const ask = useAsks((s) => s[askOf(q)])
-  // A message to a session that waits on its own needs-input question would answer that question instead.
-  const awaitsInput = useAttention((s) => (s.items ?? []).some((other) => other.run_id === item.run_id && other.question?.source === 'needs-input' && other.question.id !== q.id && !other.question.ended))
   const blocked = outdated || expired
-  const canAsk = blocked && !q.ended && answers && !awaitsInput
-  const askForPictures = () => canAsk && void requestPictures(item.run_id, q)
+  const canAsk = blocked && !q.ended && answers
   const confirmable = choice !== undefined && allowed({ kind: 'option', option: choice.id })
   const confirm = () => {
     if (confirmable) void submit({ kind: 'option', option: choice.id })
@@ -629,7 +598,7 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
               <p className="text-state-failed">Could not ask for new pictures</p>
               <p className="break-words text-muted">{ask.error}</p>
             </div>
-            {canAsk && <Button variant="secondary" className={tall} onClick={askForPictures}>Retry</Button>}
+            {canAsk && <Button variant="secondary" className={tall} aria-disabled>Retry</Button>}
           </div>
         )}
         {refusal && !problem && (
@@ -663,7 +632,7 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
               </p>
             )}
             {blocked ? canAsk && ask?.state !== 'requested' && ask?.state !== 'failed' && (
-              <Button key="ask" className={cn('flex-1', tall, focusRingInset)} aria-disabled={ask?.state === 'asking' || undefined} onClick={askForPictures}>
+              <Button key="ask" className={cn('flex-1', tall, focusRingInset)} aria-disabled>
                 <RefreshCw aria-hidden className="size-4" />
                 {ask?.state === 'asking' ? 'Asking for new pictures…' : 'Ask for new pictures'}
               </Button>
