@@ -149,7 +149,7 @@ no panel, no Assistant button or phone tab, no `Ctrl+Shift+Space`, no
 **Ask Cloudfield**, **Ask about this page** or **Ask the assistant to fix
 this session** in the palette, no **Fix this** or **Ask the assistant** on a
 failed session, no button beside a failing check or an open pull request,
-no **Ask Cloudfield** on an empty board and no **Stuck? Ask Cloudfield**
+no **Ask Cloudfield** on an empty board and no **Ask the Assistant (optional)**
 during setup. Each of those places keeps its own actions: **Retry
 Enhanced**, **Open in Standard**, **Sign in again** and the terminal login on
 a failed session, the check's link to GitHub, the pull request's number,
@@ -195,8 +195,10 @@ Codex. An agent is ready when you signed it in for the assistant; a sign-in in
 your environment does not count, because your sessions can change it. A row that
 is not ready says `Not signed in for the assistant` and has **Sign in**.
 
-The first time you open the panel, while no agent has ever been signed in for
-the assistant, the panel starts the sign-in of the first agent the server
+**Developer nightly.** Open the Assistant and choose **Sign in** beside Claude
+Code or Codex. Close the panel to continue without the Assistant.
+**On v0.10.0**, the first time you open the panel, while no agent has ever
+been signed in for the assistant, the panel starts the sign-in of the first agent the server
 lists, Claude Code before Codex. It never starts one on its own again: the
 server reports `sign_in_recorded` in the assistant status once any agent's
 sign-in has begun (`<data>/assistant/<member>/signin/started`, kept when a
