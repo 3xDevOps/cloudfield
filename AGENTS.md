@@ -11,8 +11,10 @@ in the product. Read the affected guides before changing code. Update them
 in the same pull request as any user-visible behavior, command or UI change.
 Link each new guide from the reader task it supports in `docs/README.md`.
 
-Keep engineering notes, designs, test instructions and contributor reference
-in [engineering/](engineering/README.md). Never put working notes in `docs/`.
+Put new engineering notes, design records and contributor guides in
+[engineering/](engineering/README.md). Never put working notes in `docs/`.
+For an existing reference, follow the engineering index and edit the file
+it links to, even if that file still lives under `docs/`. Keep one copy.
 Keep temporary scratch work out of git. Both directories are public.
 The repository does not contain private planning, tracker, or deployment data.
 

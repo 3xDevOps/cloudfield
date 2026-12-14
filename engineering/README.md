@@ -9,6 +9,9 @@ For a change to how people use Cloudfield, update the relevant
 [user guide](../docs/README.md) in the same pull request. The product
 embeds top-level Markdown files from `docs/`.
 
+Edit each existing reference at the linked path, including those still
+under `docs/`. Put new contributor guides here and add them to this index.
+
 ## Build and test
 
 - [Choose a test suite](../docs/testing.md#which-suite-to-run) and

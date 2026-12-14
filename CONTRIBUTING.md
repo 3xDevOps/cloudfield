@@ -514,9 +514,10 @@ Commit messages, pull request titles and code style follow
 [AGENTS.md](AGENTS.md#commits). For any change a user sees, update the
 [reader guides](docs/README.md) in the same pull request. Link new guides
 from the index. Cloudfield embeds the Markdown files at the top of `docs/`.
-Keep working notes, design records and contributor reference in
-[engineering/](engineering/README.md), outside the product. Commit only
-material suitable for the public repository.
+Put new engineering notes, designs and contributor guides in
+[engineering/](engineering/README.md), outside the product. Update
+existing references at the paths in that index. Both directories are
+public.
 
 An agent working inside a Cloudfield session ends
 every pull request description with `Opened from Cloudfield session <session id>`, using
