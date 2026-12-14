@@ -61,8 +61,8 @@ the release's named proof on a private instance.
 
 Eight release pull requests carry the overhaul: R1, W, M, C1, C2, D, X and T.
 Two small preparation pull requests (the Floor change and one refactor,
-section H.3) and the one-line switch-on follow-ups are extra. About 70,000
-lines in all (H.6). Up to four releases are built at the same time (H.5).
+section H.3) and the one-line switch-on follow-ups are extra. About 80,000
+to 90,000 lines in all (H.6). Up to four releases are built at the same time (H.5).
 
 **Three ideas carry most of the weight.**
 
@@ -804,7 +804,7 @@ The primary button names the effect: **Carry my work · Ask before merging**,
 - A part is reviewed on its commit range by one fresh reviewer, and a second from another model family where the part changes authorization, stored data, concurrency or delivery. When the last part is in, one fresh reviewer reads the whole release, then one security-minded pass. Fixes land on the same branch.
 - Local checks per part are the focused tests for that part. CI runs once on the final head.
 - Every release merges **switched off**. Its switch stays as the off switch. Switching on is a separate one-line pull request after the named proof passes on a private instance; a release with steps has one such follow-up per step.
-- All of a release's schema changes sit in its last commit, written against `len(migrations)` and numbered at the final rebase (`internal/store/migrate.go:16-19` makes the list positional).
+- A part that changes the schema carries a provisional migration so its tests run. They are squashed into the release's last commit, written against `len(migrations)` and numbered at the final rebase (`internal/store/migrate.go:16-19` makes the list positional).
 
 Risk tier: **high** = changes who may act, stored data, or delivery: two reviewers on those parts and the security pass. **normal** = one reviewer.
 
@@ -831,27 +831,27 @@ Assistant off.
 
 | Part | Adds | Was | Lines | Needs | Risk |
 |---|---|---|---|---|---|
-| W-01 | The rules of the Assistant's sandbox: turns run with its tools; the network is the model vendor and the server; the vendor sign-in is held by the agent process; no turn has a shell or file-write tool, so each action is a tool call with an audit row; the vendor's own memory and user-level instruction files are off; a test per agent | R2-16 part | 550 | spike a, b | high |
+| W-01 | The rules of the Assistant's sandbox: turns run with its tools; the network is the model vendor and the server; the vendor sign-in is held by the agent process; no turn has a shell or file-write tool, so each action is a tool call with an audit row; the vendor's own memory and user-level instruction files are off; a test per agent | R2-16 part | 1,200 | spike a, b | high |
 | W-02 | A wake turn is a separate agent session with no shell and no file tools, set per session for each supported agent | R2-16 | 600 | W-01 | high |
 | W-03 | A typed actor (`person`, `assistant_card`, `assistant_rule`, `assistant_level`, `default`, `connector`) on every answer, permission reply, note and message; shown in Needs you | R2-01..04 | 1,300 | CLO-177 server changes merged | high |
-| W-04 | Budget store and counters: wakes, answered needs, launches, live sessions; over-budget goes to the inbox with one push | R2-17, R2-18 | 600 | | high |
+| W-04 | Budget store and counters: wakes, answered needs, launches, live sessions; over-budget goes to the inbox with one push | R2-17, R2-18 | 900 |  | high |
 | W-05 | History kept across New conversation with a divider; Delete history; earlier conversations paged | R2-05..07 | 850 | | high |
 | W-06 | Session and pull request items in the conversation, reply-to-item marks, tool results as cards | R2-08..11 | 1,300 | W-05 | normal |
-| W-07 | The home with the Assistant off. Rules, grants and auto-approval are kept and wait while it is off; switching it on lists what resumes before anything passes | R2-12 | 450 | Floor, onboarding changes merged | high |
+| W-07 | The home with the Assistant off. Rules, grants and auto-approval are kept and wait while it is off; switching it on lists what resumes before anything passes | R2-12 | 900 | Floor, onboarding changes merged | high |
 | W-08 | Push opens the item it is about | R2-13 | 250 | W-06 | normal |
-| W-09 | Events for every own session of a member who uses the Assistant; three stall kinds as events | R2-14 | 350 | | high |
-| W-10 | The consumer: a closed batch starts a wake turn; state machine; start errors, usage limit, backoff; Pause, Revoke and Off cancel a running wake | R2-19..21 | 1,300 | W-02, W-04, W-09 | high |
+| W-09 | Events for every own session of a member who uses the Assistant; three stall kinds as events. Whether a member is eligible for wakes is separate from whether anything may pass, so shadow covers every member who uses the Assistant | R2-14 | 350 |  | high |
+| W-10 | The consumer: a closed batch starts a wake turn; state machine; start errors, usage limit, backoff; Pause, Revoke and Off cancel a running wake. Batches are per session tree and context level (C.4) | R2-19..21 | 1,900 | W-02, W-04, W-09 | high |
 | W-11 | The standing block on every turn, built from registered sections with byte budgets; the brief | R2-29, R2-30 | 700 | S4 | normal |
 | W-12 | The wake door in the grant decision: a call from a wake either passes, parks as a card or is refused; an unknown door fails closed | R2-15 | 400 | S3 | high |
-| W-13 | The shadow record: per handled item the pick, reason, evidence, the rules and entries used, and "would have passed at level n". On a random fifth of items the pick is hidden until the person answers | R2-22 + new | 600 | W-03, W-12 | high |
+| W-13 | The shadow record: per handled item the pick, reason, evidence, the rules and entries used, and "would have passed at level n". On a random fifth of items the pick is hidden until the person answers. The "would have passed" column is filled by each Carry condition run as a dry run over these records (C-06, C-17, C-18, C-20), versioned with the condition | R2-22 + new | 1,000 | W-03, W-12 | high |
 | W-14 | The pick beside a question; Handled for you on desktop and phone; one conversation line per handled item | R2-23, 24, 26..28 | 1,400 | W-13 | high |
 | W-15 | Activity view | R2-25 | 400 | W-13 | normal |
-| W-16 | Evals and proof | R2-31 | 400 | all | normal |
+| W-16 | Evals and proof. The evals run real wake turns against a scripted agent | R2-31 | 400 | all | normal |
 | W-17 | Context levels (C.4): the source table at tool dispatch, failing closed for a tool with no row; the map from a forge login to a workspace member; the audience matrix for free text. From here the context level decides which cards show | R2-22 part | 900 | S1, S3, R1 | high |
 | W-18 | Switch | R2-32 | 100 | | high |
-| W-19 | The Assistant's directory is sized per member and counted in the member's disk use | R2-05 part | 300 | | high |
+| W-19 | The Assistant's directory is sized per member and counted in the member's disk use | R2-05 part | 600 |  | high |
 
-About **12,800 lines**. **Off switch:** the server wake switch; Pause; Use the
+About **15,500 lines**. **Off switch:** the server wake switch; Pause; Use the
 Assistant. **Proof "six quiet hours":** on a private instance with two members
 and scripted sessions: six idle hours produce no wake; a session question gets
 a pick with its reason and the person's answer is unaffected; a hostile report
@@ -873,16 +873,16 @@ and phone, with the Assistant on or off.
 | M-04 | Four memory tools (search, read, write, retire), refused on rules and decisions. An entry written from a context at level *team* or *outside* is quarantined until the person keeps it. A search or read lowers the context level | new | 700 | M-02, W-17 | high |
 | M-05 | Private entries, and the check that keeps them out of outbound writes | R4-09 | 300 | M-02 | high |
 | M-06 | Supersede, expiry, Forget. Forgetting a narrowing rule's words keeps the restriction as a hold only the person lifts. No model tidy turn | R4-10 | 400 | M-02 | high |
-| M-07 | Rules as rows (C.5): the person's quoted words, a typed predicate where one exists, enforced or judged, scope, until. Narrowing takes effect at once. Approval rules stay beside it (D.10) | R3-07 + new | 1,200 | M-02, S3 | high |
-| M-08 | Settings → Memory, desktop and phone | R4-13 | 1,200 | M-02..06 | normal |
-| M-09 | Settings → Rules | new | 700 | M-07 | normal |
+| M-07 | Rules as rows (C.5): the person's quoted words, a typed predicate where one exists, enforced or judged, scope, until. Narrowing takes effect at once. Approval rules stay beside it (D.10). Includes the gate that makes an enforced narrowing turn a matching call into a card, and the one-transaction write of a rule with its grant version | R3-07 + new | 2,000 | M-02, S3, W-12 | high |
+| M-08 | Settings → Memory, desktop and phone | R4-13 | 1,800 | M-02..06 | normal |
+| M-09 | Settings → Rules | new | 1,100 | M-07 | normal |
 | M-10 | Search of earlier conversations and past questions | R4-11 | 300 | W-05 | normal |
 | M-11 | `present`: `recommend`, `order`, `open`, `rule`; the `screen` item kind; the client `kinds` declaration | new | 900 | S5 | high |
-| M-12 | Question rows with a source and no session; `decide` with option actions; attention rows without a session; who answered and on which device. Built last | new | 1,500 | CLO-177 merged | high |
+| M-12 | Question rows with a source and no session; `decide` with option actions; attention rows without a session; who answered and on which device. Built last. Includes answering a session-less question from the CLI, the desktop notification link and the Android shell, and separate retry keys for session-less answers. The merge action on an option arrives with C-19 | new | 3,000 | CLO-177 merged | high |
 | M-13 | Evals and proof | | 400 | | normal |
 | M-14 | Switch | | 100 | | high |
 
-About **10,000 lines**. **Off switch:** the release switch; memory off per
+About **13,300 lines**. **Off switch:** the release switch; memory off per
 member; temporary chat. **Proof "remember and decide":** a stated preference
 appears as a dated entry with its source and in `MEMORY.md` on the next turn;
 a correction on the page supersedes it; text from an *outside* read cannot
@@ -905,19 +905,19 @@ Handled for you, overrule any, and carry or stop carrying one session.
 | C-03 | One floor for every client that answers for a person, connectors included | R3-06 part | 250 | C-02 | high |
 | C-04 | Method classes (C.3): one column in the method table, raise-only classifiers, the test that every state-changing method has a class; the same check when a parked card runs | new | 600 | S1 | high |
 | C-05 | The four levels as presets; the member-level default applied in each workspace the member has or joins; "Ask me everything" is an empty grant version: nothing passes alone, widening rules wait, narrowing rules and approval rules for the person's own turns keep working | R3-01 | 600 | S2 | high |
-| C-06 | Conditions: answer an own session's question when a listed option fits; allow or deny a tool permission once, never a lasting or elevated one | R3-05, R3-06 | 900 | C-04, S2, W-12 | high |
+| C-06 | Conditions: answer an own session's question when a listed option fits; allow or deny a tool permission once, never a lasting or elevated one. Each condition has a dry-run mode for the shadow record. Only scaffolding can be written before C-01, C-02, C-04 and W-12 exist | R3-05, R3-06 | 1,400 | C-04, S2, W-12 | high |
 | C-07 | Overrule; the push held back for what the Assistant may answer, never past half a question's remaining time | R3-03, R3-04 | 650 | W-13 | high |
 | C-08 | Carried sets per session tree; carry one session; the work strip with **Ask me first on this one** and **Take over** | R3-09..12 | 1,500 | C-05 | high |
 | C-09 | Nothing alone on a session another member controls; a card is rebuilt when the controller changes | R3-13 | 150 | C-08 | high |
-| C-10 | Enforced rules as a gate; the three-refusal breaker; stuck work comes to the person | new | 500 | M-07, S3 | high |
+| C-10 | Widening rules as a gate (narrowing is M-07); the three-refusal breaker; stuck work comes to the person | new | 500 | M-07, S3 | high |
 | C-11 | Inference (C.6): agreement from the hidden-pick sample; a proposal after repeated unchanged approvals; never for merging | new | 600 | W-13, M-11 | high |
 | C-12 | The setup screen (G) without the merge question; the setup record; one transaction; the card for existing members; one decision per new ability | new | 1,200 | M-07, S5 | high |
-| C-13 | Settings → Assistant → How I work: level, budgets, Pause, the words on each change; desktop and phone | R3-08 | 500 | C-05 | normal |
+| C-13 | Settings → Assistant → How I work: level, budgets, Pause, the words on each change; desktop and phone | R3-08 | 900 | C-05 | normal |
 | C-14 | Workspace default and cap for admins | R3-14 | 350 | C-13 | high |
 | C-15 | Evals and proof for step 1; the measured cost | R3-25 part | 500 | | normal |
 | C-16 | Switch-on of step 1 (the follow-up) | R3-26 | 100 | proof | high |
 
-About **10,800 lines**. **Off switch:** the step switch; the level; Pause; Off.
+About **11,700 lines**. **Off switch:** the step switch; the level; Pause; Off.
 **Proof:** the step-1 row of the table in C.8.
 
 #### C2 Carry: keep moving, close, merge (switch-on steps 2, 3, 4)
@@ -932,14 +932,14 @@ everything" and confirm with one tap.
 | C-17 | Conditions: message, steer, and mail to the member's own session | R3-15, R3-16 | 750 | C1 | high |
 | C-18 | Condition: launch with bound inputs; launch budgets; a launched session is held to the grant that launched it | R3-17..19 | 1,050 | C1, W-04 | high |
 | C-19 | Merge (C.7): readiness read by the server on the exact head, including required reviews or a queue; the default ceiling and the one notice to admins; the workspace switch; a parked card of any method re-reads its typed facts when it runs | R3-22..24 + new | 1,400 | C-01 | high |
-| C-20 | Condition: open a pull request from the server's template | R3-20 | 250 | C1 | high |
-| C-21 | Condition: close a session whose close check is clean | R3-21 | 300 | C1 | high |
+| C-20 | Condition: open a pull request from the server's template | R3-20 | 500 | C1 | high |
+| C-21 | Condition: close a session whose close check is clean | R3-21 | 500 | C1 | high |
 | C-22 | The merge question on the setup screen and as one decision for members who already answered; "start merging everything" as a rule with **Turn on** | new | 400 | C-12, C-19 | high |
-| C-23 | The result page | new | 600 | M-11 | normal |
+| C-23 | The result page | new | 1,200 | M-11 | normal |
 | C-24 | Evals and proofs for steps 2 to 4 | R3-25 part | 600 | | normal |
 | C-25 | Three switch-ons, one follow-up each | new | 100 | proofs | high |
 
-About **5,500 lines**. **Off switch:** one switch per step; the level; the
+About **6,600 lines**. Step 2 is not switched on anywhere C-01 is unproven. **Off switch:** one switch per step; the level; the
 workspace merge switch; Pause; Off. **Proofs:** rows 2 to 4 of the table in C.8.
 
 #### D Daily actions
@@ -952,7 +952,7 @@ ask "why did you do that?"; export memory as a folder.
 |---|---|---|---|---|---|
 | D-01 | Interrupt, retune, wake, release sessions on a card | R4-01 | 350 | S1 | normal |
 | D-02 | Owner questions on a card | R4-02 | 350 | S1 | high |
-| D-03 | Versioned answers by the version read; groups without pictures | R4-03 | 250 | CLO-177 merged | high |
+| D-03 | Versioned answers by the version read | R4-03 | 250 | CLO-177 merged | high |
 | D-04 | Branch, effort and prompts on a launch card | R4-04 | 300 | S1 | high |
 | D-05 | Edit, commit and push a checkout on a card | R4-05 | 350 | S1 | normal |
 | D-06 | Republish branches, switch subscriptions on a card | R4-06 | 150 | S1 | high |
@@ -983,17 +983,17 @@ about quiet, stale and failing sessions.
 | X-01 | Spike: the server as an MCP client against local fakes; a fake tracker for tests | R5-01, R5-02 | 650 | | normal |
 | X-02 | Connection and tool-list tables; versions pinned; an admin classes each tool, write until marked read | R5-03, R5-04 | 800 | X-01 | high |
 | X-03 | Sign-in files outside the database; OAuth with PKCE; dynamic registration; one refresh at a time; address checks on every hop | R5-05..08 | 1,500 | X-02 | high |
-| X-04 | Settings pages for admins and members; the two connector names; a new guide | R5-09, R5-10 | 700 | X-02, S7 | high |
+| X-04 | Settings pages for admins and members; the two connector names; a new guide | R5-09, R5-10 | 1,300 | X-02, S7 | high |
 | X-05 | List and read tools. Every result is at level *outside* (C.4) | R5-11, R5-12 | 550 | X-03, W-17 | high |
 | X-06 | A write is a card that shows the whole arguments; intended, done, failed, uncertain | R5-13, R5-14 | 650 | X-05 | high |
 | X-07 | The tracker role, the ticket template, launch from a ticket | R5-15..18 | 1,300 | X-06 | high |
-| X-08 | Server detectors for quiet, stale and failing sessions, as events | R5-19, R5-20 | 700 | W-09 | normal |
+| X-08 | Server detectors for quiet, stale and failing sessions, as events | R5-19, R5-20 | 1,100 | W-09 merged | normal |
 | X-09 | Write permission per connection or tool, as rows beside the grant, never a new capability; on carried sets | R5-21, R5-22 | 600 | C1, S2 | high |
 | X-10 | An admin-run container for a server that only speaks stdio | R6-13, R6-14 | 700 | X-02 | high |
 | X-11 | Evals and proof | R5-23 | 600 | | normal |
 | X-12 | Switch | R5-24 | 100 | | high |
 
-About **8,900 lines**. **Off switch:** the release switch; a connection's
+About **9,900 lines**. **Off switch:** the release switch; a connection's
 `disabled`; sign out; no write permission. **Proof "a fake tracker":** added,
 classed, two members sign in; a ticket is filed from a card showing its whole
 arguments; text returned by the tracker cannot make anything pass alone; a
@@ -1007,15 +1007,15 @@ Admins see each member's Assistant settings.
 
 | Part | Adds | Was | Lines | Needs | Risk |
 |---|---|---|---|---|---|
-| T-01 | The lookup store (E.3): four tables, idempotency, sender from the socket, audit | new | 700 | | high |
+| T-01 | The lookup store (E.3): four tables, idempotency, sender from the socket, audit | new | 1,000 |  | high |
 | T-02 | Lookups answered by the server: work state read as the asker from a fixed method list; every read recorded | new | 900 | T-01 | high |
 | T-03 | The memory filter: shareable and not quarantined only; one `unavailable`; **Preview as teammate** | new | 450 | M-02 | high |
-| T-04 | Holds | new | 450 | T-02, C1 | high |
-| T-05 | `ask_person`: a Needs you item with Reply, Decline, Mute; works with the Assistant off | R6 part | 500 | M-12 | high |
+| T-04 | Holds | new | 450 | T-02, C-17, C-19 | high |
+| T-05 | `ask_person`: a Needs you item with Reply, Decline, Mute; works with the Assistant off | R6 part | 1,000 | M-12 | high |
 | T-06 | `fyi` with a count in the brief | new | 200 | T-01 | normal |
 | T-07 | Limits, cooldowns, the 10-minute stored answer | new | 300 | T-02 | high |
 | T-08 | The tool and its instructions: read first, then ask | new | 300 | S1, S8 | normal |
-| T-09 | Activity → Between Assistants; mute, ask me each time, off; the workspace switch and counts for admins | new | 800 | T-02 | high |
+| T-09 | Activity → Between Assistants; mute, ask me each time, off; the workspace switch and counts for admins | new | 1,400 | T-02 | high |
 | T-10 | Share proposals on an unshared match; the asker sees `unavailable` | new | 300 | T-03 | normal |
 | T-11 | Admin view of each member's Assistant settings | R6 part | 500 | C-14 | high |
 | T-12 | The responder (E.6): the per-request session with three tools, its queue behind the member's turns, limits and budget, the record, the member's switch; evals and its own proof | new | 1,900 | T-02, T-03, W-02, W-04 | high |
@@ -1023,7 +1023,7 @@ Admins see each member's Assistant settings.
 | T-13 | Evals and proof | | 500 | | normal |
 | T-14 | Switch | | 80 | | high |
 
-About **8,000 lines**. **Off switch:** the release switch; the responder's
+About **9,400 lines**. **Off switch:** the release switch; the responder's
 own switch; the workspace switch; the member's switches; mute. **Proof "two members, no interruptions":**
 member A's Assistant gets a cited answer about member B's work with neither
 person notified; an unshared and a private entry both return `unavailable`,
@@ -1039,15 +1039,15 @@ test: F-01, a card is approved from a person's signed-in device (the
 connectors guide changes with it); F-02, switching the Assistant off stops
 every card that has not started. Its files are not among R1's.
 
-**Seams** (`refactor(assistant)`, about 1,300 lines, no behaviour change, after
+**Seams** (`refactor(assistant)`, about 2,000 lines with fixtures and the tests that pin each derived list, no behaviour change, after
 R1 merges; the pause-and-resume card change it also waited for merged as
 `77f8ddec7`). Without it every track edits
-the same few lists and W, M and C cannot be built side by side.
+the same few lists.
 
 | Seam | Today | After |
 |---|---|---|
-| S1 method table | Facts about a method live in eight hand-kept lists (`internal/assistant/tools/tools.go:44`, `act.go:18`, `internal/coordtransport/client.go:40`, `internal/grant/decide.go:92-127`, `internal/sshd/audit.go:94`, two more that R1 adds) | One table in a leaf package, a row per method registered from each track's own file; the old lists are derived. A test compares every derived list with today's |
-| S2 conditions | The pass path is written for answering a question (`internal/grant/decide.go:213-258`) | A condition per capability, one file each |
+| S1 method table | Facts about a method live in eight hand-kept lists (`internal/assistant/tools/tools.go:44`, `act.go:18`, `internal/coordtransport/client.go:40`, `internal/grant/decide.go:92-127`, `internal/sshd/audit.go:94`, two more that R1 adds) | One table in a leaf package, a row per method registered from each track's own file; the old lists are derived. The same for the operations list (`internal/ops/ops.go:405`), the dashboard's action list (`web/src/lib/assistant-actions.ts:49`) and the confirmed-call test fixtures (`internal/assistant/tools/ops_test.go:85`). A test compares every derived list with today's |
+| S2 conditions | The pass path is written for answering a question (`internal/grant/decide.go:213-258`) | A condition per capability, one file each, and the dispatch in front of them (`internal/grant/decide.go:194-207`) made a table with a slot for the wake door and for per-tool rows, so C2 and X-09 add files and no branch |
 | S3 gate list | The order of checks is one closure (`internal/assistant/confirm.go:54-160`) | An ordered list of named gates; a test pins the order |
 | S4 standing sections | One function builds the wake facts (`internal/assistant/statepack.go:71`) | Registered sections, each with a byte budget |
 | S5 panel slots | The panel body is one tree (`web/src/components/assistant/panel.tsx:146-245`) | Named slots; a track ships a component file |
@@ -1089,21 +1089,21 @@ Conventions, no code:
 | Wave | Leads at once | Builds | Merges when |
 |---|---|---|---|
 | **0** (now) | R1 lead; one for Floor and spikes | R1. Floor. Four spikes, each a short written result and no product change: (a) a wake turn with no shell in each supported agent's adapter; (b) the network rule of the Assistant's sandbox; (c) the MCP client; (d) C-01 on the forge. Then the seams refactor | Floor now. Seams after R1 |
-| **1** | **W**, **M**, **X**, and one for D's cards | W whole. M with M-12 last. X-01 to X-08 and X-10. D-01 to D-08. T-01, T-02, T-07 can start here as a new package | W and M as each finishes; they share only the migration list, the gate order list and guides |
-| **2** | **C1**, **D** (rest), **T** | C1's condition files can be written during wave 1 on the seams; its branch rebases when W and M merge. D-09 to D-13. T's remaining parts | C1 after W and M. D after M. T after M, W and C1; the hold step of T's proof runs once C2's merge step is on |
-| **3** | **C2**, **X** (last part) | C2. X-09 | C2 after C1's step 1 is on. X after C1 |
+| **1** | **W**, **M**, **X**, and one for D's cards | W whole. M on its own files first (store, pages, rules), then the parts that sit on W (M-04, M-10, M-11, M-12). X-01 to X-04 and X-10. D-01 to D-08. T-01, T-02, T-07 can start here as a new package | W first. M after W: M-04 and M-10 need W-17 and W-05, and both edit the conversation view and the question store |
+| **2** | **C1**, **X** (middle), **D** (rest) | C1; only its scaffolding can precede W and M. X-05 to X-08 once W has merged. D-09 to D-13. T's remaining parts except holds | C1 after W and M. D after C1 (D-10 needs C-07) |
+| **3** | **C2**, **T** | C2. X-09. T-04 | C2 after C1's step 1 is on. X after C1. T after C2 (a hold acts on C-17 and C-19) |
 
 Serial chains that no staffing removes:
-1. R1 → seams → W → C1 → C2 (the grant decision, the gate order, the shadow data each step's proof reads).
-2. M → C1 (rules, setup answers); M → D-09..13; M → T-03, T-05.
+1. R1 → seams → W → M → C1 → C2 (the grant decision, the gate order, rules, the shadow data each step's proof reads).
+2. C1 → D; M → T-03, T-05; C2 → T; W → X-05..08; C1 → X-09.
 3. CLO-177 merged → W-03, M-12, C-02, D-03, T-05.
 4. Onboarding changes merged → S5 → every panel part.
 5. Each switch-on waits for its proof; step n+1 of Carry needs step n's shadow data from real use.
 
-Peak is four leads in wave 1. X is the most independent release (a new
+Leads who can truly work at once: two in wave 0, four in wave 1, three in wave 2, two in wave 3. Step 1's proof needs about 1,000 eligible decisions to yield 200 hidden picks, and step 2's the same again, so the calendar between switch-ons is set by real use, not by building. X is the most independent release (a new
 package, new tables, its own pages) and T's store the next. C cannot be made
 independent of W and M and is the critical path:
-**R1 → seams → W → C1 → C2**, about 35,000 lines in series; everything else
+**R1 → seams → W → M → C1 → C2**, about 54,000 lines in series, of which M's own files (about 8,000) are built beside W; everything else
 fits beside it.
 
 ### H.6 Sizes
@@ -1112,15 +1112,15 @@ fits beside it.
 |---|---|---|
 | R1 | 5,000 | its own design's total |
 | Floor | 400 | two refusals and tests |
-| Seams | 1,300 | H.3 |
-| W | 12,800 | events, batches and the state pack were about 2,900 merged; W-01 and W-02 are runtime work |
-| M | 10,000 | a settings page with its end-to-end spec is about 2,000; a store with a migration about 3,000 |
-| C1 | 10,800 | one capability's pass path was about 730 merged; the whole grant train for one capability about 4,900 |
-| C2 | 5,500 | the same |
+| Seams | 2,000 | H.3 |
+| W | 15,500 | events, batches and the state pack were about 2,900 merged; W-01 and W-02 are runtime work |
+| M | 13,300 | a settings page with its end-to-end spec is about 2,000; a store with a migration about 3,000 |
+| C1 | 11,700 | one capability's pass path was about 730 merged; the whole grant train for one capability about 4,900 |
+| C2 | 6,600 | the same |
 | D | 6,700 | |
-| X | 8,900 | |
-| T | 8,000 | of which the responder is about 2,000: a per-request session, queue and budget of the kind W-02 and W-10 build |
-| **Total** | **about 70,000** | the first plan said 42,000 for less |
+| X | 9,900 | |
+| T | 9,400 | of which the responder is about 2,000: a per-request session, queue and budget of the kind W-02 and W-10 build |
+| **Total** | **about 80,000** | the first plan said 42,000 for less. A second reviewer, pricing twenty parts against whole merged pull requests of the same kind, reached 90,000; plan for 80,000 to 90,000 |
 
 The first plan priced a capability condition, a settings page and the wake
 runtime at a few hundred lines each; merged work of the same kind cost two to
@@ -1226,7 +1226,7 @@ nothing from C2, D, X or T.
 6. **Proposals are question rows with a source, not a new table.** One Needs you list, one answer path, one set of components.
 7. **Context level belongs to the model's context, not to a turn or a conversation**, and only falls until a new context starts.
 8. **Carry is two release pull requests**, split where the first switch-on is: answers, then the rest. Step 1 can be switched on and gather shadow data for step 2 while C2 is built.
-9. **One seams refactor before wave 1.** Without it W, M and C cannot be built side by side.
+9. **One seams refactor before wave 1.** Without it the tracks edit the same lists. Even with it W merges before M, and M before C1.
 10. **Thresholds to measure, not fixed:** 95% agreement over 200 hidden picks; a fifth of items hidden; 90 minutes for stuck; budgets of 100 wakes a day, 24 answers a session tree a day, 6 launches a day, 3 live sessions; the lookup limits in E.4.
 11. **Tool-list bytes allocated per release** (H.3).
 12. **Confinement first, with a stated fallback.** If C-01 cannot be proven on a forge, carried sessions there answer only with the option the asking session itself named as its default.
@@ -1261,7 +1261,7 @@ decided: after the named proof, by the reviewer, who tells the owner.
 | Memory leaks between members | Share class per entry, private by default for personal kinds; the filter and **Preview as teammate**; one `unavailable`; every lookup read recorded |
 | Assistants loop or spend | No model for work-state lookups; the responder is one request, one reply, with its own daily budget on the answering member's account; one request, one answer; limits and cooldowns; wake and launch budgets; cost measured in each proof |
 | A hosted team's members affect each other | Per-member budgets and disk limits; the Assistant's sandbox reaches only the vendor and the server; workspace caps; admins see counts, never content |
-| C is the critical path and large | Split at the first switch-on; condition files written early on the seams; confinement proven in wave 0 |
+| The critical path is long (W, M, C1, C2 in series) | M's own files are built beside W; C split at the first switch-on; C-01 proven in wave 0; X, D's cards and T's store fill the waves beside it |
 | CLO-177 lands late | It holds five parts (H.7), each the last of its release where possible; M can merge without M-12 only if `decide` moves to a follow-up release, which the reviewer would decide then |
 | A no-shell wake turn is not possible in an agent's adapter | That agent's members get no wakes until it is; the Assistant still works in conversation. Spike a answers this before W starts |
 | Long integration branches drift | The seams; per-track files; rebase at every release merge; migrations numbered last |
