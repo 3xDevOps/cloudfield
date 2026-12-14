@@ -640,7 +640,7 @@ function NeedsYou() {
   const list = (
     <>
       {opened && (
-        <div data-pinned-actions className={cn('min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-[calc(1.5rem+var(--keyboard-inset,0px))] @3xl:px-5 [&_[data-actions]]:bg-canvas [&_[data-actions]]:shadow-[0_-1rem_1rem_-0.5rem_var(--color-canvas)]', pinnedActions)}>
+        <div data-pinned-actions className={cn('min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-[calc(1.5rem+var(--keyboard-inset,0px))] @3xl:px-5 [&_[data-actions]]:bg-canvas [&_[data-actions]]:shadow-[0_-2rem_1.5rem_-0.5rem_var(--color-canvas)]', pinnedActions, '[&_[data-actions]]:-bottom-6 [&_[data-actions]]:pb-9')}>
           {readError}
           <OpenDecision group={opened} questionID={focus!} onBack={() => navigate('needs-you', {})} onOpen={(question) => navigate('needs-you', { question })} />
         </div>

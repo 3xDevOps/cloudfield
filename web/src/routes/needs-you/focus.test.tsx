@@ -945,6 +945,7 @@ describe('Focus zoom and receipts', () => {
     fireEvent.click(opener)
     const dialog = within(await screen.findByRole('dialog', { name: 'B · Hourly map' }))
     expect(dialog.getAllByText('Fit')).toHaveLength(2)
+    expect(dialog.getByRole('button', { name: 'Fit' })).toHaveProperty('disabled', true)
     fireEvent.click(dialog.getByRole('button', { name: 'Zoom in' }))
     expect(dialog.getByText('100%')).toBeDefined()
     fireEvent.click(dialog.getByRole('button', { name: 'Zoom in' }))
@@ -2216,8 +2217,46 @@ describe('Focus actions and pictures in reach', () => {
     expect(scroller.className).toContain('overflow-y-auto')
     expect(scroller.className).toContain('[&_[data-actions]]:sticky')
     expect(scroller.className).toContain('[&_[data-actions]]:bg-canvas')
+    // The row's ground reaches past the scroller's bottom padding, so nothing shows below it.
+    expect(scroller.className).toContain('[&_[data-actions]]:-bottom-6 [&_[data-actions]]:pb-9')
+    expect(scroller.className).not.toContain('[&_[data-actions]]:bottom-0')
     expect(scroller.className).toContain('scroll-pb-[calc(var(--actions-height,6rem)+0.75rem)]')
     expect(scroller.style.getPropertyValue('--actions-height')).toBe('132px')
+  })
+
+  it('opens Zoom at Fit and says how large Fit shows the picture', async () => {
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return (this.getAttribute('aria-label')?.endsWith('picture, zoomed') ? { width: 440, height: 300 } : { width: 0, height: 0 }) as DOMRect
+    })
+    onTestFinished(() => rect.mockRestore())
+    const sized = (p: QuestionPicture) => ({ ...p, width: 880, height: 480 })
+    const shaped = { ...chart, options: chart.options!.map((option) => ({ ...option, pictures: option.pictures!.map(sized) })) }
+    await showNeedsYou(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', shaped) : item)), 'q-chart')
+    const view = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
+    fireEvent.click(view.getByRole('button', { name: 'Zoom Hourly map' }))
+    const dialog = within(await screen.findByRole('dialog', { name: 'B · Hourly map' }))
+    expect(dialog.getByText('50%')).toBeDefined()
+    expect(dialog.getByRole('button', { name: 'Fit' })).toHaveProperty('disabled', true)
+    expect(dialog.getByRole('button', { name: 'Zoom out' })).toHaveProperty('disabled', true)
+    fireEvent.click(dialog.getByRole('button', { name: 'Zoom in' }))
+    expect(dialog.getByText('100%')).toBeDefined()
+    expect(dialog.getByRole('button', { name: 'Fit' })).toHaveProperty('disabled', false)
+  })
+
+  it.each([['in', '150%'], ['out', '100%']])('zooms %s from a Fit larger than full size to the next step that way', async (way, next) => {
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return (this.getAttribute('aria-label')?.endsWith('picture, zoomed') ? { width: 1250, height: 700 } : { width: 0, height: 0 }) as DOMRect
+    })
+    onTestFinished(() => rect.mockRestore())
+    const sized = (p: QuestionPicture) => ({ ...p, width: 880, height: 480 })
+    const shaped = { ...chart, options: chart.options!.map((option) => ({ ...option, pictures: option.pictures!.map(sized) })) }
+    await showNeedsYou(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', shaped) : item)), 'q-chart')
+    const view = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
+    fireEvent.click(view.getByRole('button', { name: 'Zoom Hourly map' }))
+    const dialog = within(await screen.findByRole('dialog', { name: 'B · Hourly map' }))
+    expect(dialog.getByText('142%')).toBeDefined()
+    fireEvent.click(dialog.getByRole('button', { name: `Zoom ${way}` }))
+    expect(dialog.getByText(next)).toBeDefined()
   })
 
   it('scrolls a control focused behind the pinned actions clear of them, and nothing for a control in them', async () => {
