@@ -83,6 +83,44 @@ async function showNeedsYou(items: AttentionItem[], focus?: string) {
   return { list }
 }
 
+/** Puts items on the page as a list read would: a read already in flight finds the same items, so it cannot put older ones back. */
+const relist = (items: AttentionItem[]) => {
+  vi.mocked(api.attentionList).mockResolvedValue({ items })
+  act(() => useAttention.setState({ items }))
+}
+
+/** The zoomed area's size, as a browser lays it out; every other element measures nothing. */
+const zoomArea = (width: number, height: number) => {
+  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    return (this.getAttribute('aria-label')?.endsWith('picture, zoomed') ? { width, height } : { width: 0, height: 0 }) as DOMRect
+  })
+  onTestFinished(() => rect.mockRestore())
+}
+const sizedChart: AttentionQuestion = { ...chart, options: chart.options!.map((option) => ({ ...option, pictures: option.pictures!.map((p) => ({ ...p, width: 880, height: 480 })) })) }
+
+/** Resize observers that fire when a test says an element changed size; jsdom lays nothing out. */
+const resizes = () => {
+  const watched: { callback: ResizeObserverCallback; targets: Element[] }[] = []
+  const stub = globalThis.ResizeObserver
+  globalThis.ResizeObserver = class {
+    targets: Element[] = []
+    constructor(callback: ResizeObserverCallback) {
+      watched.push({ callback, targets: this.targets })
+    }
+    observe(target: Element) {
+      this.targets.push(target)
+    }
+    unobserve() {}
+    disconnect() {
+      this.targets.length = 0
+    }
+  } as unknown as typeof ResizeObserver
+  onTestFinished(() => {
+    globalThis.ResizeObserver = stub
+  })
+  return (el: Element) => act(() => watched.filter((w) => w.targets.includes(el)).forEach((w) => w.callback([], {} as ResizeObserver)))
+}
+
 const picturesRequest = () => {
   const spy = vi.spyOn(api, 'questionPicturesRequest')
   onTestFinished(() => spy.mockRestore())
@@ -189,13 +227,13 @@ describe('Focus in Needs you', () => {
   it('clears the choice when the asker replaces the decision while it is open, and names new pictures only when they are new', async () => {
     const view = await openChart()
     expect(view.getByRole('radio', { name: 'B, Hourly map' }).getAttribute('aria-checked')).toBe('true')
-    act(() => useAttention.setState({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', { ...chart, version: 3, text: chart.text }) : item)) }))
+    relist(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', { ...chart, version: 3, text: chart.text }) : item)))
     expect(await view.findByText('This decision changed. Review it again.')).toBeDefined()
     expect(view.queryByText('New pictures are ready. Review them before confirming.')).toBeNull()
     expect(view.getByRole('radio', { name: 'B, Hourly map' }).getAttribute('aria-checked')).toBe('false')
 
     fireEvent.click(view.getByRole('radio', { name: 'B, Hourly map' }))
-    act(() => useAttention.setState({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', repictured(4)) : item)) }))
+    relist(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', repictured(4)) : item)))
     expect(await view.findByText('New pictures are ready. Review them before confirming.')).toBeDefined()
     expect(view.getByRole('radio', { name: 'B, Hourly map' }).getAttribute('aria-checked')).toBe('false')
   })
@@ -459,7 +497,7 @@ describe('Focus names, sizes and links', () => {
     fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
     expect(await screen.findByText('Answer sent to the session')).toBeDefined()
     const later = ask('run_a', { ...paused, id: 'q-later', text: 'Show weekends?' })
-    act(() => useAttention.setState({ items: [later] }))
+    relist([later])
     expect(await screen.findByRole('button', { name: 'Review Show weekends?' })).toBeDefined()
     expect(screen.queryByText('Answer sent to the session')).toBeNull()
   })
@@ -487,7 +525,7 @@ describe('Focus names, sizes and links', () => {
 
     act(() => useStore.getState().navigate('needs-you', { question: 'q-paused' }))
     await screen.findByRole('region', { name: `Review ${paused.text}` })
-    act(() => useAttention.setState({ items: all.filter((item) => item.question?.id !== 'q-paused') }))
+    relist(all.filter((item) => item.question?.id !== 'q-paused'))
     expect(await screen.findByText('This decision is no longer waiting for an answer.')).toBeDefined()
   })
 })
@@ -498,8 +536,7 @@ describe('Focus round 2 scenarios', () => {
     const view = await openChart()
     fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
     expect(await view.findByRole('button', { name: 'Retry' })).toBeDefined()
-    vi.mocked(api.attentionList).mockResolvedValue({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', repictured(3)) : item)) })
-    act(() => useAttention.setState({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', repictured(3)) : item)) }))
+    relist(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', repictured(3)) : item)))
     expect(await view.findByText('New pictures are ready. Review them before confirming.')).toBeDefined()
     expect(view.queryByRole('button', { name: 'Retry' })).toBeNull()
     expect(view.getByRole('button', { name: 'Choose an option or answer in words.' })).toHaveProperty('disabled', true)
@@ -535,8 +572,7 @@ describe('Focus round 2 scenarios', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Answer to session run_a' }), { target: { value: 'Use B.' } })
     act(() => useStore.getState().navigate('board', {}))
     const replaced = all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', repictured(3)) : item))
-    vi.mocked(api.attentionList).mockResolvedValue({ items: replaced })
-    act(() => useAttention.setState({ items: replaced }))
+    relist(replaced)
     await act(async () => {})
     act(() => useStore.getState().navigate('needs-you', { question: 'q-chart' }))
     const view = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
@@ -577,7 +613,7 @@ describe('Focus round 2 scenarios', () => {
     const view = await openChart()
     fireEvent.click(view.getByRole('radio', { name: 'A, Daily bars' }))
     expect(view.getByRole('button', { name: /Confirm A/ })).toHaveProperty('disabled', false)
-    act(() => useAttention.setState({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', { ...chart, state: 'defaulted', answers: true }) : item)) }))
+    relist(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', { ...chart, state: 'defaulted', answers: true }) : item)))
     expect(await view.findByRole('button', { name: 'Choose an option or answer in words.' })).toHaveProperty('disabled', true)
   })
 
@@ -663,7 +699,7 @@ describe('Focus round 2 scenarios', () => {
 })
 
 describe('No payload chosen under one version or operation is sent under another', () => {
-  const replace = (q: AttentionQuestion) => act(() => useAttention.setState({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', q) : item)) }))
+  const replace = (q: AttentionQuestion) => relist(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', q) : item)))
   const reopen = async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Back to session run_a' }))
     fireEvent.click(await screen.findByRole('button', { name: `Review ${chart.text}` }))
@@ -841,7 +877,7 @@ describe('No payload chosen under one version or operation is sent under another
     const view = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
     fireEvent.click(view.getByRole('button', { name: 'Dismiss' }))
     expect(await view.findByRole('button', { name: 'Retry dismissal' })).toBeDefined()
-    act(() => useAttention.setState({ items: [ask('run_a', { ...chart, ended: true, state: 'defaulted', answers: false })] }))
+    relist([ask('run_a', { ...chart, ended: true, state: 'defaulted', answers: false })])
     await waitFor(() => expect(view.queryByRole('button', { name: 'Retry dismissal' })).toBeNull())
     expect(screen.getByRole('region', { name: `Review ${chart.text}` })).toBeDefined()
     expect(dismiss).toHaveBeenCalledTimes(1)
@@ -902,7 +938,7 @@ describe('Focus round 3 scenarios', () => {
     const view = await openChart()
     fireEvent.click(view.getByRole('button', { name: 'Answer in words' }))
     fireEvent.change(view.getByRole('textbox', { name: 'Answer to session run_a' }), { target: { value: 'Use B.' } })
-    act(() => useAttention.setState({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', repictured(3)) : item)) }))
+    relist(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', repictured(3)) : item)))
     fireEvent.change(view.getByRole('textbox', { name: 'Answer to session run_a' }), { target: { value: 'Use B. ' } })
     fireEvent.keyDown(view.getByRole('textbox', { name: 'Answer to session run_a' }), { key: 'Enter', ctrlKey: true })
     fireEvent.click(view.getByRole('button', { name: 'Send answer' }))
@@ -917,7 +953,7 @@ describe('Focus round 3 scenarios', () => {
     const view = await openChart()
     fireEvent.click(view.getByRole('button', { name: 'Answer in words' }))
     fireEvent.change(view.getByRole('textbox', { name: 'Answer to session run_a' }), { target: { value: 'Use B.' } })
-    act(() => useAttention.setState({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', repictured(3)) : item)) }))
+    relist(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', repictured(3)) : item)))
     expect(view.getByRole('radio', { name: 'B, Hourly map' }).getAttribute('aria-checked')).toBe('false')
     fireEvent.click(await view.findByRole('button', { name: 'View new pictures' }))
     expect(view.getByRole('radio', { name: 'B, Hourly map' }).getAttribute('aria-checked')).toBe('true')
@@ -935,21 +971,26 @@ describe('Focus zoom and receipts', () => {
     const send = answer()
     const pan = vi.fn()
     Element.prototype.scrollBy = pan
-    const view = await openChart()
+    zoomArea(440, 300)
+    await showNeedsYou(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', sizedChart) : item)), 'q-chart')
+    const view = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
     const opener = await view.findByRole('button', { name: 'Zoom Hourly map' })
     opener.focus()
     fireEvent.click(opener)
     const dialog = within(await screen.findByRole('dialog', { name: 'B · Hourly map' }))
-    expect(dialog.getByText('150%')).toBeDefined()
+    expect(dialog.getByText('50%')).toBeDefined()
+    expect(dialog.getByRole('button', { name: 'Fit' })).toHaveProperty('disabled', true)
+    fireEvent.click(dialog.getByRole('button', { name: 'Zoom in' }))
+    expect(dialog.getByText('100%')).toBeDefined()
+    fireEvent.click(dialog.getByRole('button', { name: 'Zoom in' }))
     fireEvent.click(dialog.getByRole('button', { name: 'Zoom in' }))
     expect(dialog.getByText('200%')).toBeDefined()
-    fireEvent.click(dialog.getByRole('button', { name: 'Zoom out' }))
     fireEvent.click(dialog.getByRole('button', { name: 'Zoom out' }))
     fireEvent.click(dialog.getByRole('button', { name: 'Zoom out' }))
     expect(dialog.getByText('100%')).toBeDefined()
     expect(dialog.getByRole('button', { name: 'Zoom out' })).toHaveProperty('disabled', true)
     fireEvent.click(dialog.getByRole('button', { name: 'Fit' }))
-    expect(dialog.getAllByText('Fit')).toHaveLength(2)
+    expect(dialog.getByText('50%')).toBeDefined()
     fireEvent.keyDown(dialog.getByLabelText('B, Hourly map, Desktop picture, zoomed'), { key: 'ArrowRight' })
     expect(pan).toHaveBeenCalledWith({ left: 48, top: 0 })
     fireEvent.click(dialog.getByRole('button', { name: 'Phone' }))
@@ -960,7 +1001,7 @@ describe('Focus zoom and receipts', () => {
     expect(send).not.toHaveBeenCalled()
 
     fireEvent.click(opener)
-    expect(within(await screen.findByRole('dialog', { name: 'B · Hourly map' })).getByText('150%')).toBeDefined()
+    expect(within(await screen.findByRole('dialog', { name: 'B · Hourly map' })).getByText('50%')).toBeDefined()
   })
 
   it('keeps a receipt for each decision answered here once it leaves the list, with the proof it was shown', async () => {
@@ -1041,7 +1082,7 @@ describe('Focus pictures out of date or expired', () => {
     const group = within(await screen.findByRole('group', { name: 'Decisions for session run_a' }))
     expect(await group.findByText('Confirmed B · Hourly map')).toBeDefined()
     expect(group.getByText('Pictures were out of date · 7bd31ae')).toBeDefined()
-    expect(send.mock.calls).toEqual([['q-chart', { option_id: 'b' }, { version: 2, idempotency_key: expect.any(String) }]])
+    expect(send.mock.calls).toEqual([['q-chart', { option_id: 'b', shown_checkout: { revision: '9c42f06aa' } }, { version: 2, idempotency_key: expect.any(String) }]])
   })
   it('still takes words while the pictures are out of date, with the version on screen', async () => {
     const send = answer().mockResolvedValue({ state: 'answered', version: 2 })
@@ -1438,7 +1479,7 @@ describe('Focus round 1 of the picture states', () => {
     expect(view.getByText('The code moved from 7bd31ae to 9c42f06. These pictures were taken before the code moved.')).toBeDefined()
     fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
-    expect(send.mock.calls).toEqual([['q-chart', { option_id: 'b' }, { version: 2, idempotency_key: expect.any(String) }]])
+    expect(send.mock.calls).toEqual([['q-chart', { option_id: 'b', shown_checkout: { revision: '9c42f06aa' } }, { version: 2, idempotency_key: expect.any(String) }]])
   })
   it('a refusal for expired pictures marks only the option it refused', async () => {
     const send = answer().mockRejectedValueOnce(outOfDate).mockResolvedValue({ state: 'answered', version: 2 })
@@ -1476,7 +1517,7 @@ describe('Focus round 1 of the picture states', () => {
   it('never lets a press on Ask for new pictures land on Confirm when the pictures become current', async () => {
     const view = await openWith(shaped({}, { current_revision: '9c42f06aa' }))
     const request = view.getByRole('button', { name: 'Ask for new pictures' })
-    act(() => useAttention.setState({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', shaped({}, { current_revision: '7bd31ae0' })) : item)) }))
+    relist(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', shaped({}, { current_revision: '7bd31ae0' })) : item)))
     const confirm = view.getByRole('button', { name: /Confirm B/ })
     expect(confirm).not.toBe(request)
     expect(request.isConnected).toBe(false)
@@ -1503,7 +1544,7 @@ describe('Focus round 1 of the picture states', () => {
     const view = await openWith(shaped({}, { current_revision: '9c42f06aa' }))
     act(() => useAsks.setState({ 'q-chart\n2': { state: 'failed', error: 'connection reset' } }))
     expect(view.getByText('Could not ask for new pictures')).toBeDefined()
-    act(() => useAttention.setState({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', shaped({}, { current_revision: '9c42f06aa', ended: true, to_parent: true })) : item)) }))
+    relist(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', shaped({}, { current_revision: '9c42f06aa', ended: true, to_parent: true })) : item)))
     expect(view.getByText('This session has ended. New pictures are unavailable.')).toBeDefined()
     expect(view.queryByRole('button', { name: 'Retry' })).toBeNull()
   })
@@ -1550,20 +1591,20 @@ describe('Focus round 1 of the picture states', () => {
     fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
     expect(await view.findByRole('button', { name: 'Retry' })).toBeDefined()
     const gone = { ...q, options: q.options!.map((option) => (option.id === 'b' ? { ...option, pictures: option.pictures!.map((p) => ({ ...p, expired: true })) } : option)) }
-    act(() => useAttention.setState({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', gone) : item)) }))
+    relist(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', gone) : item)))
     expect(view.getByText('Pictures expired')).toBeDefined()
     expect(view.queryByRole('button', { name: 'Retry' })).toBeNull()
     expect(send.mock.calls).toEqual([['q-chart', { option_id: 'b' }, { version: 2, idempotency_key: expect.any(String) }]])
   })
 
-  it('warns about an option whose expired verified picture was taken at other code, though its live one is current', async () => {
+  it('does not warn about an option whose expired picture was taken at other code while its kept one is current, as the record does not', async () => {
     const q = shaped({}, { current_revision: '9c42f06aa' })
     q.options = q.options!.map((option) => (option.id === 'b'
       ? { ...option, pictures: option.pictures!.map((p) => (p.viewport === 'desktop' ? { ...p, expired: true } : { ...p, revision: '9c42f06aa' })) }
       : option))
     const view = await openWith(q)
     fireEvent.click(view.getByRole('radio', { name: 'B, Hourly map' }))
-    expect(view.getByText('The code moved from 7bd31ae to 9c42f06. These pictures were taken before the code moved.')).toBeDefined()
+    expect(view.queryByText('Pictures out of date')).toBeNull()
     expect(view.getByRole('button', { name: /Confirm B/ })).toBeDefined()
   })
 
@@ -1591,7 +1632,7 @@ describe('Focus round 1 of the picture states', () => {
     const dialog = within(await screen.findByRole('dialog', { name: 'B · Hourly map' }))
     fireEvent.click(dialog.getByRole('button', { name: 'Phone' }))
     const gone = { ...q, options: q.options!.map((option) => (option.id === 'b' ? { ...option, pictures: option.pictures!.map((p) => (p.viewport === 'phone' ? { ...p, expired: true } : p)) } : option)) }
-    act(() => useAttention.setState({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', gone) : item)) }))
+    relist(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', gone) : item)))
     expect(dialog.getByText('This picture has expired.')).toBeDefined()
     expect(dialog.queryByText('Loading picture…')).toBeNull()
   })
@@ -1602,7 +1643,7 @@ describe('Focus round 1 of the picture states', () => {
     fireEvent.click(await view.findByRole('button', { name: 'Zoom Hourly map' }))
     const dialog = within(await screen.findByRole('dialog', { name: 'B · Hourly map' }))
     const gone = { ...q, options: q.options!.map((option) => (option.id === 'b' ? { ...option, pictures: option.pictures!.map((p) => (p.viewport === 'desktop' ? { ...p, expired: true } : p)) } : option)) }
-    act(() => useAttention.setState({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', gone) : item)) }))
+    relist(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', gone) : item)))
     expect(dialog.getByText('This picture has expired.')).toBeDefined()
     expect(dialog.queryByText('Loading picture…')).toBeNull()
   })
@@ -1744,7 +1785,7 @@ describe('One list read before Confirm sends an option of a decision with pictur
     expect(view.queryByRole('button', { name: 'Retry' })).toBeNull()
     fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
-    expect(send.mock.calls[0]).toEqual(['q-chart', { option_id: 'b' }, { version: 2, idempotency_key: expect.any(String) }])
+    expect(send.mock.calls[0]).toEqual(['q-chart', { option_id: 'b', shown_checkout: { revision: '9c42f06aa' } }, { version: 2, idempotency_key: expect.any(String) }])
   })
 
   it('sends one answer when Confirm is pressed again during its read', async () => {
@@ -2124,5 +2165,330 @@ describe('Confirm\'s read only compares', () => {
     await act(async () => settle({ state: 'answered', version: 2 }))
     expect(useBusy.getState()['q-chart']).toBe(true)
     await act(async () => land({ items: all }))
+  })
+})
+
+describe('Pictures against uncommitted changes', () => {
+  const settled = () => act(() => new Promise((resolve) => setTimeout(resolve, 300)))
+  const openWith = async (q: AttentionQuestion) => {
+    await showNeedsYou(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', q) : item)), 'q-chart')
+    return within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
+  }
+  const listing = (q: AttentionQuestion) => all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', q) : item))
+  const moved = 'The code moved from 7bd31ae to 9c42f06. These pictures were taken before the code moved.'
+  const both = 'The code moved from 7bd31ae to 9c42f06 and has uncommitted changes. These pictures do not show the current code.'
+
+  // The pictures were taken at 7bd31ae0 on a clean checkout; the server's walk uses the same five names.
+  it.each([
+    ['clean', { current_revision: '7bd31ae0' }, undefined, { revision: '7bd31ae0' }],
+    ['moved', { current_revision: '9c42f06aa' }, moved, { revision: '9c42f06aa' }],
+    ['uncommitted', { current_revision: '7bd31ae0', current_dirty: true }, 'The session has uncommitted changes since 7bd31ae. These pictures were taken before them.', { revision: '7bd31ae0', dirty: true }],
+    ['moved plus uncommitted', { current_revision: '9c42f06aa', current_dirty: true }, both, { revision: '9c42f06aa', dirty: true }],
+    ['no reading', {}, undefined, undefined],
+  ])('shows, sends and records the same checkout, %s', async (_, checkout, notice, shown) => {
+    const send = answer().mockResolvedValue({ state: 'answered', version: 2 })
+    const view = await openWith({ ...chart, ...checkout })
+    if (notice) expect(view.getByText(notice)).toBeDefined()
+    expect(view.queryByText('Pictures out of date') !== null).toBe(notice !== undefined)
+    await settled()
+    listAfterAnswer({ items: all.filter((item) => item.question?.id !== 'q-chart') })
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    const group = within(await screen.findByRole('group', { name: 'Decisions for session run_a' }))
+    expect(await group.findByText('Confirmed B · Hourly map')).toBeDefined()
+    expect(group.queryByText('Pictures were out of date · 7bd31ae') !== null).toBe(notice !== undefined)
+    expect(send.mock.calls).toEqual([['q-chart', { option_id: 'b', ...(shown && { shown_checkout: shown }) }, { version: 2, idempotency_key: expect.any(String) }]])
+  })
+
+  it('sends no checkout with words', async () => {
+    const send = answer().mockResolvedValue({ state: 'answered', version: 2 })
+    const view = await openWith({ ...chart, current_revision: '7bd31ae0', current_dirty: true })
+    fireEvent.click(view.getByRole('button', { name: 'Answer in words' }))
+    fireEvent.change(view.getByRole('textbox', { name: 'Answer to session run_a' }), { target: { value: 'Use B.' } })
+    fireEvent.click(view.getByRole('button', { name: 'Send answer' }))
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    expect(send.mock.calls[0][1]).toEqual({ text: 'Use B.' })
+  })
+
+  it('resends the checkout of the attempt it retries', async () => {
+    const send = answer().mockRejectedValueOnce(new Error('connection reset')).mockResolvedValue({ state: 'answered', version: 2 })
+    const view = await openWith({ ...chart, current_revision: '7bd31ae0', current_dirty: true })
+    await settled()
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    fireEvent.click(await view.findByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+    expect(send.mock.calls[1]).toEqual(send.mock.calls[0])
+    expect(send.mock.calls[0][1]).toEqual({ option_id: 'b', shown_checkout: { revision: '7bd31ae0', dirty: true } })
+  })
+
+  // The list changes between the failed send and Retry; the receipt follows the checkout the attempt sent, as the record does.
+  it.each([
+    ['clean, then uncommitted', { current_revision: '7bd31ae0' }, { current_revision: '7bd31ae0', current_dirty: true }, false],
+    ['uncommitted, then clean', { current_revision: '7bd31ae0', current_dirty: true }, { current_revision: '7bd31ae0' }, true],
+  ])('marks the receipt of a retried answer by the checkout it sent, %s', async (_, sent, later, marked) => {
+    const send = answer().mockRejectedValueOnce(new Error('connection reset')).mockResolvedValue({ state: 'answered', version: 2 })
+    const view = await openWith({ ...chart, ...sent })
+    await settled()
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    expect(await view.findByRole('button', { name: 'Retry' })).toBeDefined()
+    relist(listing({ ...chart, ...later }))
+    expect(view.queryByText('Pictures out of date') !== null).toBe(!marked)
+    await settled()
+    listAfterAnswer({ items: all.filter((item) => item.question?.id !== 'q-chart') })
+    fireEvent.click(view.getByRole('button', { name: 'Retry' }))
+    const group = within(await screen.findByRole('group', { name: 'Decisions for session run_a' }))
+    expect(await group.findByText('Confirmed B · Hourly map')).toBeDefined()
+    expect(send.mock.calls[1]).toEqual(send.mock.calls[0])
+    expect(group.queryByText('Pictures were out of date · 7bd31ae') !== null).toBe(marked)
+  })
+
+  it('sends no checkout the screen did not show, though Confirm\'s read has one', async () => {
+    const send = answer().mockResolvedValue({ state: 'answered', version: 2 })
+    const view = await openWith(chart)
+    await settled()
+    vi.mocked(api.attentionList).mockResolvedValue({ items: listing({ ...chart, current_revision: '7bd31ae0' }) })
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    expect(send.mock.calls[0][1]).toEqual({ option_id: 'b' })
+  })
+
+  // A kept picture at the current commit beside one at an older commit: the notice names the move, in either order.
+  it.each([['desktop first', ['desktop', 'phone']], ['phone first', ['phone', 'desktop']]])('names the move beside uncommitted changes whichever picture is listed first, %s', async (_, order) => {
+    const at = (p: QuestionPicture) => ({ ...p, revision: p.viewport === 'desktop' ? '9c42f06aa' : '7bd31ae0' })
+    const sorted = (pictures: QuestionPicture[]) => order.map((viewport) => pictures.find((p) => p.viewport === viewport)!)
+    const view = await openWith({ ...chart, current_revision: '9c42f06aa', current_dirty: true, options: chart.options!.map((option) => ({ ...option, pictures: sorted(option.pictures!.map(at)) })) })
+    expect(view.getByText(both)).toBeDefined()
+  })
+
+  it('counts no expired picture as out of date, as the record does not', async () => {
+    const kept = (p: QuestionPicture) => (p.viewport === 'desktop' ? { ...p, revision: '0a0b0c0d', expired: true } : p)
+    const view = await openWith({ ...chart, current_revision: '7bd31ae0', current_dirty: false, options: chart.options!.map((option) => ({ ...option, pictures: option.pictures!.map(kept) })) })
+    expect(view.queryByText('Pictures out of date')).toBeNull()
+  })
+
+  it('stops Confirm when its read finds uncommitted changes, and shows them', async () => {
+    const send = answer().mockResolvedValue({ state: 'answered', version: 2 })
+    const view = await openWith({ ...chart, current_revision: '7bd31ae0' })
+    await settled()
+    vi.mocked(api.attentionList).mockResolvedValue({ items: listing({ ...chart, current_revision: '7bd31ae0', current_dirty: true }) })
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    expect(await view.findByText('The session has uncommitted changes since 7bd31ae. These pictures were taken before them.')).toBeDefined()
+    expect(view.getByText('This decision changed. Review it again.')).toBeDefined()
+    await settled()
+    expect(send).not.toHaveBeenCalled()
+  })
+})
+
+describe('Focus actions and pictures in reach', () => {
+  it.each([1440, 390])('pins the actions on a solid ground at %i and keeps what scrolls into view above them', async (width) => {
+    const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.hasAttribute('data-actions') ? 132 : 0
+    })
+    onTestFinished(() => height.mockRestore())
+    await showNeedsYou(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', { ...chart, current_revision: '9c42f06aa' }) : item)), 'q-chart')
+    atViewport(width)
+    const view = await screen.findByRole('region', { name: `Review ${chart.text}` })
+    const scroller = view.querySelector('[data-actions]')!.closest<HTMLElement>('[data-pinned-actions]')!
+    expect(scroller.className).toContain('overflow-y-auto')
+    expect(scroller.className).toContain('[&_[data-actions]]:sticky')
+    expect(scroller.className).toContain('[&_[data-actions]]:bg-canvas')
+    // The row's ground reaches past the scroller's bottom padding, so nothing shows below it.
+    expect(scroller.className).toContain('[&_[data-actions]]:-bottom-6 [&_[data-actions]]:pb-9')
+    expect(scroller.className).not.toContain('[&_[data-actions]]:bottom-0')
+    expect(scroller.className).toContain('scroll-pb-[calc(var(--actions-height,6rem)+0.75rem)]')
+    expect(scroller.style.getPropertyValue('--actions-height')).toBe('132px')
+  })
+
+  it('opens Zoom at Fit and says how large Fit shows the picture', async () => {
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return (this.getAttribute('aria-label')?.endsWith('picture, zoomed') ? { width: 440, height: 300 } : { width: 0, height: 0 }) as DOMRect
+    })
+    onTestFinished(() => rect.mockRestore())
+    const sized = (p: QuestionPicture) => ({ ...p, width: 880, height: 480 })
+    const shaped = { ...chart, options: chart.options!.map((option) => ({ ...option, pictures: option.pictures!.map(sized) })) }
+    await showNeedsYou(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', shaped) : item)), 'q-chart')
+    const view = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
+    fireEvent.click(view.getByRole('button', { name: 'Zoom Hourly map' }))
+    const dialog = within(await screen.findByRole('dialog', { name: 'B · Hourly map' }))
+    expect(dialog.getByText('50%')).toBeDefined()
+    expect(dialog.getByRole('button', { name: 'Fit' })).toHaveProperty('disabled', true)
+    expect(dialog.getByRole('button', { name: 'Zoom out' })).toHaveProperty('disabled', true)
+    fireEvent.click(dialog.getByRole('button', { name: 'Zoom in' }))
+    expect(dialog.getByText('100%')).toBeDefined()
+    expect(dialog.getByRole('button', { name: 'Fit' })).toHaveProperty('disabled', false)
+  })
+
+  it.each([['in', '150%'], ['out', '100%']])('zooms %s from a Fit larger than full size to the next step that way', async (way, next) => {
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return (this.getAttribute('aria-label')?.endsWith('picture, zoomed') ? { width: 1250, height: 700 } : { width: 0, height: 0 }) as DOMRect
+    })
+    onTestFinished(() => rect.mockRestore())
+    const sized = (p: QuestionPicture) => ({ ...p, width: 880, height: 480 })
+    const shaped = { ...chart, options: chart.options!.map((option) => ({ ...option, pictures: option.pictures!.map(sized) })) }
+    await showNeedsYou(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', shaped) : item)), 'q-chart')
+    const view = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
+    fireEvent.click(view.getByRole('button', { name: 'Zoom Hourly map' }))
+    const dialog = within(await screen.findByRole('dialog', { name: 'B · Hourly map' }))
+    expect(dialog.getByText('142%')).toBeDefined()
+    fireEvent.click(dialog.getByRole('button', { name: `Zoom ${way}` }))
+    expect(dialog.getByText(next)).toBeDefined()
+  })
+
+  it('scrolls a control focused behind the pinned actions clear of them, and nothing for a control in them', async () => {
+    const view = within(await openChart().then(() => screen.getByRole('region', { name: `Review ${chart.text}` })))
+    const row = screen.getByRole('region', { name: `Review ${chart.text}` }).querySelector<HTMLElement>('[data-actions]')!
+    const scroller = row.closest<HTMLElement>('[data-pinned-actions]')!
+    const scrolled = vi.fn()
+    scroller.scrollBy = scrolled
+    const at = (el: HTMLElement, top: number, bottom: number) => vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({ top, bottom } as DOMRect)
+    at(row, 700, 790)
+    const zoom = view.getByRole('button', { name: 'Zoom Hourly map' })
+    at(zoom, 706, 750)
+    act(() => zoom.focus())
+    expect(scrolled.mock.calls).toEqual([[{ top: 62 }]])
+    const words = view.getByRole('button', { name: 'Answer in words' })
+    at(words, 720, 764)
+    act(() => words.focus())
+    expect(scrolled).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the top of the phone picture at the desktop picture\'s height in Compare', async () => {
+    const sized = (p: QuestionPicture) => ({ ...p, ...(p.viewport === 'phone' ? { width: 390, height: 1600 } : { width: 1440, height: 900 }) })
+    const shaped = { ...chart, options: chart.options!.map((option) => ({ ...option, pictures: option.pictures!.map(sized) })) }
+    await showNeedsYou(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', shaped) : item)), 'q-chart')
+    const view = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
+    fireEvent.click(view.getByRole('radio', { name: 'Compare desktop and phone' }))
+    const phone = await view.findByRole('img', { name: 'B, Hourly map, Phone, picture 1 of 1' })
+    // As wide as its column from the top, whatever its height: only what falls below the shared height is cut.
+    expect(phone.className).toContain('absolute inset-x-0 top-0 h-auto w-full')
+    expect(phone.className).not.toContain('object-cover')
+    expect(phone.parentElement!.style.aspectRatio).toBe('')
+    expect(phone.parentElement!.className).toContain('overflow-hidden')
+    const figure = phone.closest('figure')!
+    expect(figure.className).toContain('row-span-full grid grid-cols-[minmax(0,1fr)] grid-rows-subgrid')
+    expect(figure.parentElement!.className).toContain('grid-cols-[minmax(0,2fr)_minmax(0,1fr)]')
+    expect(figure.parentElement!.className).toContain('grid-rows-[auto_auto]')
+  })
+
+  it('gives a paged picture in Compare a row of its own below the shared picture height', async () => {
+    const more = { ...chart, options: chart.options!.map((option) => ({ ...option, pictures: [...option.pictures!, { ...option.pictures!.find((p) => p.viewport === 'desktop')!, artifact_id: `${option.id}-desktop-2` }] })) }
+    await showNeedsYou(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', more) : item)), 'q-chart')
+    const view = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
+    fireEvent.click(view.getByRole('radio', { name: 'Compare desktop and phone' }))
+    const next = await view.findByRole('button', { name: 'Next picture' })
+    const figure = next.closest('figure')!
+    expect(figure.className).toContain('grid-rows-subgrid')
+    // One column no wider than its share, and a pager of icons that wraps, so a narrow column keeps its picture inside it.
+    expect(figure.className).toContain('grid-cols-[minmax(0,1fr)]')
+    expect(next.textContent).toBe('')
+    expect(next.parentElement!.className).toContain('flex-wrap')
+    expect(figure.parentElement!.className).toContain('grid-rows-[auto_auto_auto]')
+  })
+
+  it('keeps a phone picture that failed to load, and its Retry, in the flow of Compare, not cropped', async () => {
+    // Its own artifact, as reads are kept per artifact.
+    const broken = { ...chart, options: chart.options!.map((option) => ({ ...option, pictures: option.pictures!.map((p) => (p.viewport === 'phone' ? { ...p, artifact_id: `${p.artifact_id}-broken` } : p)) })) }
+    await showNeedsYou(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', broken) : item)), 'q-chart')
+    vi.mocked(api.devArtifactDownload).mockImplementation(async (params) => {
+      if (JSON.stringify(params).includes('-broken')) throw new Error('artifact store unavailable')
+      return new Blob(['png'])
+    })
+    const view = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
+    fireEvent.click(view.getByRole('radio', { name: 'Compare desktop and phone' }))
+    const failed = (await view.findByText('Could not load this picture')).parentElement!
+    expect(failed.className).not.toContain('absolute')
+    expect(within(failed).getByRole('button', { name: 'Retry' })).toBeDefined()
+    // An error names a path without spaces; it breaks anywhere rather than run past a narrow column.
+    expect(within(failed).getByText(/artifact store unavailable/).className).toContain('wrap-anywhere')
+    // Outside Compare's cropped column the panel wraps as before.
+    fireEvent.click(view.getByRole('radio', { name: 'Phone' }))
+    const alone = await view.findByText(/artifact store unavailable/)
+    expect(alone.className).toContain('break-words')
+    expect(alone.className).not.toContain('wrap-anywhere')
+  })
+
+  it('scrolls the focused control clear of the actions when a layout change moves it under them, and not one below them', async () => {
+    const resized = resizes()
+    await openChart()
+    const section = screen.getByRole('region', { name: `Review ${chart.text}` })
+    const row = section.querySelector<HTMLElement>('[data-actions]')!
+    const scroller = row.closest<HTMLElement>('[data-pinned-actions]')!
+    const scrolled = vi.fn()
+    scroller.scrollBy = scrolled
+    const at = (el: HTMLElement, top: number, bottom: number) => vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({ top, bottom } as DOMRect)
+    at(row, 700, 790)
+    const a = within(section).getByRole('radio', { name: 'A, Daily bars' })
+    at(a, 600, 650)
+    act(() => a.focus())
+    expect(scrolled).not.toHaveBeenCalled()
+    at(a, 720, 770)
+    resized(section)
+    expect(scrolled.mock.calls).toEqual([[{ top: 82 }]])
+    at(a, 800, 850)
+    resized(row)
+    expect(scrolled).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves a control where the person scrolled it behind the actions, and corrects only what a layout change adds', async () => {
+    const resized = resizes()
+    await openChart()
+    const section = screen.getByRole('region', { name: `Review ${chart.text}` })
+    const row = section.querySelector<HTMLElement>('[data-actions]')!
+    const scroller = row.closest<HTMLElement>('[data-pinned-actions]')!
+    const scrolled = vi.fn()
+    scroller.scrollBy = scrolled
+    const at = (el: HTMLElement, top: number, bottom: number) => vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({ top, bottom } as DOMRect)
+    at(row, 700, 790)
+    const compare = within(section).getByRole('radio', { name: 'Compare desktop and phone' })
+    at(compare, 600, 650)
+    act(() => compare.focus())
+    at(compare, 720, 770)
+    fireEvent.scroll(scroller)
+    resized(section)
+    expect(scrolled).not.toHaveBeenCalled()
+    at(compare, 740, 790)
+    resized(section)
+    expect(scrolled.mock.calls).toEqual([[{ top: 20 }]])
+  })
+
+  it('measures the pinned actions again each time they change size', async () => {
+    const resized = resizes()
+    let tall = 132
+    const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.hasAttribute('data-actions') ? tall : 0
+    })
+    onTestFinished(() => height.mockRestore())
+    await openChart()
+    const row = screen.getByRole('region', { name: `Review ${chart.text}` }).querySelector<HTMLElement>('[data-actions]')!
+    const scroller = row.closest<HTMLElement>('[data-pinned-actions]')!
+    expect(scroller.style.getPropertyValue('--actions-height')).toBe('132px')
+    tall = 184
+    resized(row)
+    expect(scroller.style.getPropertyValue('--actions-height')).toBe('184px')
+  })
+
+  it('reads a phone picture without a size as Fit, not at the last picture\'s scale, and steps once it loads', async () => {
+    zoomArea(1250, 700)
+    const phoneUnsized = { ...sizedChart, options: sizedChart.options!.map((option) => ({ ...option, pictures: option.pictures!.map((p) => (p.viewport === 'phone' ? { ...p, width: undefined, height: undefined } : p)) })) }
+    await showNeedsYou(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', phoneUnsized) : item)), 'q-chart')
+    const view = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
+    fireEvent.click(view.getByRole('button', { name: 'Zoom Hourly map' }))
+    const dialog = within(await screen.findByRole('dialog', { name: 'B · Hourly map' }))
+    const loaded = (img: HTMLElement, width: number, height: number) => {
+      Object.defineProperties(img, { naturalWidth: { value: width }, naturalHeight: { value: height } })
+      fireEvent.load(img)
+    }
+    loaded(await dialog.findByRole('img', { name: 'b chart, desktop' }), 880, 480)
+    expect(dialog.getByText('142%')).toBeDefined()
+    fireEvent.click(dialog.getByRole('button', { name: 'Phone' }))
+    const phone = await dialog.findByRole('img', { name: 'b chart, phone' })
+    expect(dialog.getAllByText('Fit')).toHaveLength(2)
+    expect(dialog.getByRole('button', { name: 'Zoom in' })).toHaveProperty('disabled', true)
+    expect(dialog.getByRole('button', { name: 'Zoom out' })).toHaveProperty('disabled', true)
+    // Its height limits Fit: 700 / 844 of full size.
+    loaded(phone, 390, 844)
+    expect(dialog.getByText('83%')).toBeDefined()
+    expect(dialog.getByRole('button', { name: 'Zoom out' })).toHaveProperty('disabled', true)
+    fireEvent.click(dialog.getByRole('button', { name: 'Zoom in' }))
+    expect(dialog.getByText('100%')).toBeDefined()
   })
 })

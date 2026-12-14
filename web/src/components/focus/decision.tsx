@@ -1,7 +1,7 @@
-import { useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { create, type StoreApi } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
-import { ArrowLeft, ArrowUp, Check, CircleAlert, Clock, Columns2, GitCommitHorizontal, Info, MessageSquare, Monitor, RefreshCw, Smartphone, ZoomIn } from '@/components/icons'
+import { ArrowLeft, ArrowUp, Check, ChevronLeft, ChevronRight, CircleAlert, Clock, Columns2, GitCommitHorizontal, Info, MessageSquare, Monitor, RefreshCw, Smartphone, ZoomIn } from '@/components/icons'
 import { blocks, choices, choiceOf, proofOf, reasonOf, refusalOf, type Choice, type Viewport } from '@/components/focus/decisions'
 import { Picture } from '@/components/focus/picture'
 import { Zoom } from '@/components/focus/zoom'
@@ -15,7 +15,7 @@ import { api } from '@/lib/api'
 import { clockTime, message } from '@/lib/format'
 import { memberName } from '@/lib/member-name'
 import { allowed as permitted } from '@/lib/permissions'
-import type { AttentionItem, AttentionQuestion, QuestionPicture } from '@/lib/types'
+import type { AttentionItem, AttentionQuestion, QuestionPicture, ShownCheckout } from '@/lib/types'
 import { cn, focusRingInset, randomID } from '@/lib/utils'
 import { answeredHere, followUpTask, noteHome, onWorkspaceLost, reaches, refused, useAnswerRefusals } from '@/routes/needs-you/ask-card'
 import { readOnce, refreshAttention, useAttention } from '@/routes/needs-you/attention'
@@ -38,7 +38,7 @@ const picturesOf = (q: AttentionQuestion) =>
   (q.options ?? []).flatMap((option) => (option.pictures ?? []).map((picture) => picture.digest || `${picture.packet_id}/${picture.artifact_id}`)).join(',')
 
 /** What a person sends about a decision: an option, words, or a dismissal. */
-type Operation = { kind: 'option'; option: string } | { kind: 'words'; text: string } | { kind: 'dismiss' }
+type Operation = { kind: 'option'; option: string; checkout?: ShownCheckout } | { kind: 'words'; text: string } | { kind: 'dismiss' }
 
 /**
  * The last send of a question with the version it was chosen under. Retry resends exactly this record under its key,
@@ -131,6 +131,43 @@ async function askForPictures(item: AttentionItem, q: AttentionQuestion, surface
 
 /** How long Confirm on a decision with pictures waits for its list read before it sends with what the screen shows. */
 export const confirmReadMs = 1500
+
+/** Scroll padding for the tallest pinned row a scroller holds; with none left it is cleared. */
+function roomFor(scroller: HTMLElement) {
+  const rows = [...scroller.querySelectorAll<HTMLElement>('[data-actions]')]
+  if (rows.length === 0) scroller.style.removeProperty('--actions-height')
+  else scroller.style.setProperty('--actions-height', `${Math.max(...rows.map((row) => row.offsetHeight))}px`)
+}
+
+/** How far the focused control reached under a decision's actions when focus or the person's scrolling last placed it. */
+type Placed = { target: Element | null; hidden: number }
+
+/**
+ * A browser counts a control partly behind a decision's pinned actions as in view, so focus that lands there scrolls it
+ * clear. A layout change scrolls only by the overlap it adds to where the control was placed, never to one below them.
+ */
+function clearOfActions(row: HTMLElement | null, target: Element, placed: Placed, moved: boolean) {
+  const scroller = row?.closest<HTMLElement>('[data-pinned-actions]')
+  if (!row || !scroller || !scroller.contains(target) || row.contains(target)) return
+  const box = target.getBoundingClientRect()
+  const pinned = row.getBoundingClientRect()
+  const hidden = box.bottom - pinned.top
+  const before = placed.target === target ? placed.hidden : undefined
+  placed.target = target
+  placed.hidden = hidden
+  if (moved && (before === undefined || box.top >= pinned.bottom)) return
+  const added = before !== undefined && moved ? hidden - Math.max(before, 0) : hidden
+  if (hidden <= 0 || added <= 0.5) return
+  const kept = moved && before !== undefined && before > 0
+  scroller.scrollBy({ top: kept ? added : hidden + 12 })
+  placed.hidden = kept ? before : -12
+}
+
+/**
+ * For the scroller a decision sits in: its actions stay at the bottom while the rest scrolls, and a control scrolled into
+ * view stops above them, by the room the decision measures for them.
+ */
+export const pinnedActions = 'has-[[data-actions]]:scroll-pb-[calc(var(--actions-height,6rem)+0.75rem)] [&_[data-actions]]:sticky [&_[data-actions]]:bottom-0 [&_[data-actions]]:z-10 [&_[data-actions]]:pb-3'
 
 /** What the screen shows of a decision with one option chosen; a read that changes it stops Confirm. */
 const shownOf = (q: AttentionQuestion | undefined, option: string) => q && JSON.stringify([
@@ -244,12 +281,14 @@ function OptionTile({ runID, choice, picked }: { runID: string; choice: Choice; 
   )
 }
 
-function Frame({ runID, choice, viewport, label, shown }: {
+function Frame({ runID, choice, viewport, label, shown, fill }: {
   runID: string
   choice: Choice
   viewport: Viewport
   label?: boolean
   shown?: [number, (index: number) => void]
+  /** Takes the height its row gives it and shows the top of the picture, as the phone picture beside the desktop one does. */
+  fill?: boolean
 }) {
   const pictures = choice.pictures[viewport]
   const own = useState(0)
@@ -260,14 +299,14 @@ function Frame({ runID, choice, viewport, label, shown }: {
   // A tall phone picture alone is held lower so the actions stay on screen; beside the desktop one it keeps its shape.
   const cap = viewport === 'phone' && !label ? 'min(28rem,38dvh)' : 'min(24rem,55dvh)'
   // A frame of known shape fits its picture, centred; one of unknown shape takes the width at the cap's height.
-  const shape = picture?.width && picture.height
+  const shape = !fill && picture?.width && picture.height
     ? { aspectRatio: `${picture.width} / ${picture.height}`, width: `min(100%, calc(${cap} * ${picture.width} / ${picture.height}))` }
     : undefined
   return (
-    <figure className="flex min-w-0 flex-col gap-2">
+    <figure className={cn('min-w-0 gap-2', label ? 'row-span-full grid grid-cols-[minmax(0,1fr)] grid-rows-subgrid' : 'flex flex-col')}>
       {label && <figcaption className="flex items-center gap-1.5 text-ui-sm text-muted"><Icon aria-hidden className="size-3.5" />{sizeLabel[viewport]}</figcaption>}
       <div
-        className={cn('relative mx-auto overflow-hidden rounded-panel border border-seam bg-canvas', !shape && (viewport === 'phone' && !label ? 'h-[min(28rem,38dvh)] w-full' : 'h-[min(24rem,55dvh)] w-full'))}
+        className={cn('relative mx-auto overflow-hidden rounded-panel border border-seam bg-canvas', fill ? 'min-h-24 w-full' : !shape && (viewport === 'phone' && !label ? 'h-[min(28rem,38dvh)] w-full' : 'h-[min(24rem,55dvh)] w-full'))}
         style={shape}
       >
         {picture ? (
@@ -277,6 +316,7 @@ function Frame({ runID, choice, viewport, label, shown }: {
               runID={runID}
               picture={picture}
               name={`${choice.letter}, ${choice.label}, ${sizeLabel[viewport]}, picture ${at + 1} of ${pictures.length}`}
+              crop={fill}
             />
           </>
         ) : (
@@ -286,10 +326,21 @@ function Frame({ runID, choice, viewport, label, shown }: {
         )}
       </div>
       {pictures.length > 1 && (
+        // In Compare a column can be narrower than a worded button, so its pager takes icons and wraps.
         <div className="flex flex-wrap items-center gap-2 text-ui-sm text-muted">
-          <Button size="sm" variant="secondary" className={tall} disabled={at === 0} onClick={() => setIndex(at - 1)}>Previous picture</Button>
-          <span>{`${at + 1} of ${pictures.length}`}</span>
-          <Button size="sm" variant="secondary" className={tall} disabled={at === pictures.length - 1} onClick={() => setIndex(at + 1)}>Next picture</Button>
+          {label ? (
+            <>
+              <Button size="icon" variant="secondary" label="Previous picture" className="size-11" disabled={at === 0} onClick={() => setIndex(at - 1)}><ChevronLeft /></Button>
+              <span>{`${at + 1} of ${pictures.length}`}</span>
+              <Button size="icon" variant="secondary" label="Next picture" className="size-11" disabled={at === pictures.length - 1} onClick={() => setIndex(at + 1)}><ChevronRight /></Button>
+            </>
+          ) : (
+            <>
+              <Button size="sm" variant="secondary" className={tall} disabled={at === 0} onClick={() => setIndex(at - 1)}>Previous picture</Button>
+              <span>{`${at + 1} of ${pictures.length}`}</span>
+              <Button size="sm" variant="secondary" className={tall} disabled={at === pictures.length - 1} onClick={() => setIndex(at + 1)}>Next picture</Button>
+            </>
+          )}
         </div>
       )}
       {picture && <p className="sr-only" aria-live="polite">{`Showing ${sizeLabel[viewport]}, picture ${at + 1} of ${pictures.length}.`}</p>}
@@ -346,9 +397,10 @@ function CompareView({ runID, choice }: { runID: string; choice: Choice }) {
   const sameRevision = desktop.verified === phone.verified && desktop.revision === phone.revision
   return (
     <div className="flex flex-col gap-2">
-      <div className="grid grid-cols-[minmax(0,3fr)_minmax(0,1fr)] items-start gap-3 rounded-panel border border-seam bg-chrome p-3">
+      {/* Each figure takes the rows of its label, picture and pager, so both pictures share one height and pagers sit below it. */}
+      <div className={cn('grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-x-3 gap-y-2 rounded-panel border border-seam bg-chrome p-3 @3xl:grid-cols-[minmax(0,3fr)_minmax(0,1fr)]', choice.pictures.desktop.length > 1 || choice.pictures.phone.length > 1 ? 'grid-rows-[auto_auto_auto]' : 'grid-rows-[auto_auto]')}>
         <Frame runID={runID} choice={choice} viewport="desktop" label shown={desktopAt} />
-        <Frame runID={runID} choice={choice} viewport="phone" label shown={phoneAt} />
+        <Frame runID={runID} choice={choice} viewport="phone" label shown={phoneAt} fill />
       </div>
       <Caption choice={choice} caption={desktop.caption === phone.caption ? desktop.caption : `Desktop: ${desktop.caption} · Phone: ${phone.caption}`}>
         {sameRevision ? <Revision picture={desktop} /> : (
@@ -515,6 +567,36 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
   const [size, setSize] = useState<Size>()
   const [writing, setWriting] = useState(false)
   const shownArea = useRef<HTMLDivElement>(null)
+  const actions = useRef<HTMLDivElement>(null)
+  const decision = useRef<HTMLElement>(null)
+  const placed = useRef<Placed>({ target: null, hidden: 0 })
+  useEffect(() => {
+    const row = actions.current
+    const section = decision.current
+    const scroller = row?.closest<HTMLElement>('[data-pinned-actions]')
+    if (!row || !section || !scroller) return
+    const resized = () => {
+      roomFor(scroller)
+      const active = document.activeElement
+      if (active && section.contains(active)) clearOfActions(row, active, placed.current, true)
+    }
+    // Where the person scrolls the focused control is where they placed it.
+    const scrolled = () => {
+      const active = document.activeElement
+      if (!active || !section.contains(active) || row.contains(active)) return
+      placed.current = { target: active, hidden: active.getBoundingClientRect().bottom - row.getBoundingClientRect().top }
+    }
+    resized()
+    const sized = new ResizeObserver(resized)
+    sized.observe(row)
+    sized.observe(section)
+    scroller.addEventListener('scroll', scrolled, { passive: true })
+    return () => {
+      sized.disconnect()
+      scroller.removeEventListener('scroll', scrolled)
+      roomFor(scroller)
+    }
+  }, [])
   const busy = useBusy((s) => s[q.id] === true)
   const speaks = stored?.by === undefined || stored.by === surface
   const own = speaks ? focusOnShow : undefined
@@ -538,7 +620,8 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
   const sentOf = (op: Operation): Sent | undefined => {
     if (op.kind === 'words') return { kind: 'words', text: op.text, to }
     if (op.kind === 'dismiss') return undefined
-    const stale = proofFor(op.option)
+    // The server records the mark from the checkout this attempt sent, not from what the list shows now.
+    const stale = proofOf({ ...q, current_revision: op.checkout?.revision, current_dirty: op.checkout?.dirty }, op.option)
     return { kind: 'option', choice: choiceOf(q, op.option)!, to, ...(stale?.kind === 'outdated' && { outdated: stale.before }) }
   }
 
@@ -582,7 +665,7 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
     try {
       const result = op.kind === 'dismiss'
         ? await api.questionDismiss(q.id)
-        : await api.questionAnswer(q.id, op.kind === 'option' ? { option_id: op.option } : { text: op.text }, { version, idempotency_key: key })
+        : await api.questionAnswer(q.id, op.kind === 'option' ? { option_id: op.option, ...(op.checkout && { shown_checkout: op.checkout }) } : { text: op.text }, { version, idempotency_key: key })
       for (const reservation of [...pending.keys()]) if (reservation.startsWith(`${q.id}\n`)) pending.delete(reservation)
       if (!same() || !current() || !reaches(item.workspace_id)) return
       setAttempt(q.id, undefined)
@@ -661,7 +744,8 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
   ))
   const confirmable = choice !== undefined && allowed({ kind: 'option', option: choice.id })
   const confirm = () => {
-    if (confirmable) void submit({ kind: 'option', option: choice.id })
+    // The checkout the notice was drawn from goes with the answer, so the record says what the person saw.
+    if (confirmable) void submit({ kind: 'option', option: choice.id, ...(q.current_revision && { checkout: { revision: q.current_revision, ...(q.current_dirty && { dirty: true }) } }) })
   }
   // Retry only resends the record as it failed, while this view shows it: Dismiss offered, the option chosen, or the words open.
   const retry = attempt?.uncertain && attempt.version === version && allowed(attempt.op) && (
@@ -679,7 +763,7 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
     </>
   )
   return (
-    <section aria-label={`Review ${q.text}`} className="@container flex flex-col gap-3">
+    <section ref={decision} aria-label={`Review ${q.text}`} className="@container flex flex-col gap-3" onFocus={(event) => clearOfActions(actions.current, event.target, placed.current, false)}>
       <div className="flex items-center gap-2">
         <Button variant="ghost" onClick={onBack} className={cn('-ml-2 min-w-0', tall)}>
           <ArrowLeft aria-hidden className="size-4" />
@@ -714,7 +798,11 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
       )}
       {outdated && (
         <Callout tone="needs-you" role="status" title={<span className="flex items-center gap-1.5"><CircleAlert aria-hidden className="size-4 shrink-0" />Pictures out of date</span>}>
-          {`The code moved from ${proof.before} to ${proof.after}. These pictures were taken before the code moved.`}
+          {!proof.dirty
+            ? `The code moved from ${proof.before} to ${proof.after}. These pictures were taken before the code moved.`
+            : proof.before === proof.after
+              ? `The session has uncommitted changes since ${proof.before}. These pictures were taken before them.`
+              : `The code moved from ${proof.before} to ${proof.after} and has uncommitted changes. These pictures do not show the current code.`}
           {askOutcome}
         </Callout>
       )}
@@ -771,7 +859,7 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
           )
         )}
       </div>
-      <div data-actions className={cn('flex flex-col gap-3 border-t border-seam pt-3', !writing && '@3xl:flex-row @3xl:items-center')}>
+      <div ref={actions} data-actions className={cn('flex flex-col gap-3 border-t border-seam pt-3', !writing && '@3xl:flex-row @3xl:items-center')}>
         {defaultLine && !writing && <p className="hidden items-center gap-1.5 text-ui-sm text-muted @3xl:flex">{defaultLine}</p>}
         {defaulted && !q.ended && !holder && q.answers !== true && <p className="text-ui-sm text-muted">You can no longer answer this decision.</p>}
         {holder && <p className="text-ui-sm text-muted">{vacant ? `${holderName} owns this session and nobody controls it, so the question is theirs to answer.` : `${holderName} controls this session, so the question is theirs to answer.`}</p>}

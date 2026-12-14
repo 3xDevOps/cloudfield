@@ -177,6 +177,7 @@ import type {
   WorkspaceVariable,
   SystemStatsParams,
   SystemStatsResult,
+  ShownCheckout,
 } from '@/lib/types'
 import type {
   DevArtifactDownloadRequest,
@@ -812,7 +813,7 @@ export const api = {
     }),
   attentionList: (params: { defaulted_since?: string } = {}) => call<{ items: AttentionItem[]; defaulted?: AttentionItem[]; read_at?: string }>('attention.list', params),
   /** `seen` binds the answer to the version on screen; a retry with the same key returns the first answer's result. */
-  questionAnswer: (questionID: string, answer: { option_id: string } | { text: string }, seen?: { version: number; idempotency_key: string }) =>
+  questionAnswer: (questionID: string, answer: { option_id: string; shown_checkout?: ShownCheckout } | { text: string }, seen?: { version: number; idempotency_key: string }) =>
     call<QuestionAnswerResult>('question.answer', { question_id: questionID, ...answer, ...seen }),
   questionDismiss: (questionID: string) => call<QuestionAnswerResult>('question.dismiss', { question_id: questionID }),
   /** Asks the session for new pictures of the version on screen; a retry under the same key returns the first result. */
