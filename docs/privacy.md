@@ -12,8 +12,7 @@ session can read its transcript or terminal recording after you close it.
 - An [edge](#what-an-edge-stores) handles sign-in and relays traffic.
   If your server uses the project's edge at `auth.cloudfield.ai` and
   `edge.cloudfield.ai` or its older addresses, an invitation can send your
-  GitHub username or email and role there before you sign in. Developer
-  nightly builds also send the invitation expiry.
+  GitHub username or email, role and invitation expiry there before you sign in.
 
 This policy covers the Cloudfield Android app (`ai.cloudfield.android` or
 the older `io.aether.android`) from GitHub Releases or Google Play, the

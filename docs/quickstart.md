@@ -485,8 +485,8 @@ failing check has **Send to agent**. Review and merge on GitHub as usual.
 
 `cfd publish <session-id>` is the CLI form of **Publish…**.
 
-**Before closing**, check **Changes** against the pull request. Publish
-any remaining changes you want reviewed. Copy out files you need that
+**Before closing**, check **Changes** against the pull request. Commit and publish
+any remaining changes you want reviewed with **Publish…**. Copy out files you need that
 Git ignores and anything you want to keep from `/tmp`.
 
 After merging on GitHub, choose **More → Close session… → Close as merged** or run
@@ -494,7 +494,7 @@ After merging on GitHub, choose **More → Close session… → Close as merged*
 the change, choose **Close as abandoned** or use `--outcome abandoned`. Read any
 [close warnings](failure-handling.md#before-a-close) before confirming.
 Closing tries to save work to the session branch. It can finish even if
-a commit or push fails. Verify the commit on the branch before closing.
+a commit or push fails. After closing, verify the commit on the branch.
 Closing does not merge a pull request.
 
 On **v0.10.0** the branch and chat history outlast the sandbox. To continue
@@ -529,32 +529,33 @@ Inspect the reason and who needs to act. Read `cloudfield logs <session-id>`
 and `cloudfield sessions <session-id>` before answering a request.
 Review the work before [publishing and closing](#8-review-and-publish-the-result).
 
-`cfd wait` exits 0 when the session finished, 1 when it failed, 3 when it needs
+`cloudfield wait` exits 0 when the session finished, 1 when it failed, 3 when it needs
 attention (possibly from another member) by the [Needs you](failure-handling.md#needs-you) rule (a question, a
 permission request, a `needs-input` or `blocked` report, or a disconnected
 agent), 4 when it is parked with nothing pending, because its turn ended with
-an `answered` report or no report or it went silent, and a message continues it (`cfd message
+an `answered` report or no report or it went silent, and a message continues it (`cloudfield message
 <session-id> "<reply>"`), 5 when its wait broke (a condition it waited on resolved
 and the wake never reached the agent, or its source went unread for an hour; see [Waits Cloudfield can
-check](failure-handling.md#waits-cloudfield-can-check)) or it is
-[stalled](failure-handling.md#stalled) by `owed-wake` (mail it was to be
-woken by sat unread for 10 minutes and no turn started) or `ready-not-queued`
-(a pull request it waits on can merge and nobody queued it; a
-`message-behind-turn` stall exits 3), and 124 on timeout.
+check](failure-handling.md#waits-cloudfield-can-check)) and 124 on timeout.
+
+**Developer nightly.** The CLI also exits 5 if the session is
+[stalled](failure-handling.md#stalled) by `owed-wake` or `ready-not-queued`.
+A `message-behind-turn` stall exits 3.
+
 Before exiting it prints `session
-<session-id> <state>: <reason>`, with the state as `cfd sessions` labels it. It keeps waiting
+<session-id> <state>: <reason>`, with the state as `cloudfield sessions` labels it. It keeps waiting
 while the session waits on agents, CI or a process. When Cloudfield cannot vouch for that wait
 it says so once on stderr: `session <session-id> still waits, but <condition>: status
 unknown (last read 12m ago): <error>`. It also exits 1 on its
 own error, such as an unknown session id, with the error on stderr and nothing on
-stdout. `cfd sessions --needs-you` lists the sessions waiting on a member, then on stderr what each
+stdout. `cloudfield sessions --needs-you` lists the sessions waiting on a member, then on stderr what each
 needs from you with the command that answers it, or that it waits on another member, and
-`cfd sessions <session-id>` prints that for one session on stdout. `cfd answer` allows a
+`cloudfield sessions <session-id>` prints that for one session on stdout. `cloudfield answer` allows a
 permission request once or denies it once, never always.
-`--json` on `cfd sessions <session-id>` and `cfd wait` prints the session as one JSON
+`--json` on `cloudfield sessions <session-id>` and `cloudfield wait` prints the session as one JSON
 object.
 
-`cfd wait <session-id> <session-id> ...` waits on several sessions. It returns when the
+`cloudfield wait <session-id> <session-id> ...` waits on several sessions. It returns when the
 first of them would end a wait on it alone, prints that session and exits with its code; when
 more than one would, the first in the order given. A session already in such a state (finished,
 failed, needs you, parked or a broken wait) ends the wait at once every time, so leave it out to

@@ -2753,7 +2753,7 @@ has a separate lifetime.
 ### Relaunching a closed session
 
 On **v0.10.0**, **Close** tries to commit and publish to the session
-branch. Check for the expected commit first. A closed session alone
+branch. Check for the expected commit afterwards. A closed session alone
 does not confirm that the commit or push succeeded. A retained session
 shows a deadline for **Relaunch**. Select it where the message box was,
 or run `cloudfield reopen <session-id>` on your computer. The same session
