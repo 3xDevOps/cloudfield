@@ -389,10 +389,12 @@ func askItem() protocol.AttentionItem {
 			Default: "wait", Deadline: "2026-12-04T15:00:00Z", Urgency: protocol.QuestionUrgencySoon, State: protocol.QuestionOpen}}
 }
 
+var askRun = protocol.Run{ID: "r1", WorkspaceID: "ws1", Status: "running"}
+
 func askControl(t *testing.T, respond *fakeReply) *protocol.Client {
 	t.Helper()
 	return fakeControlMethods(t, map[string]*fakeReply{
-		protocol.MethodRunGet:         {result: protocol.RunResult{Run: protocol.Run{ID: "r1", WorkspaceID: "ws1", Status: "running"}}},
+		protocol.MethodRunGet:         {result: protocol.RunResult{Run: askRun}},
 		protocol.MethodAttentionList:  {result: protocol.AttentionListResult{Items: []protocol.AttentionItem{askItem()}}},
 		protocol.MethodQuestionAnswer: respond,
 	})
@@ -458,8 +460,8 @@ func TestAnswerSendsTheVersionReviewed(t *testing.T) {
 		func() error { return chooseOption(c, &out, "r1", "q-1", "merge", 0) },
 		func() error { return answer(c, &out, nil, "r1", "q-1", "use staging", 0, nil, false) },
 	} {
-		if err := call(); err == nil || err.Error() != named("question q-1 on session r1 has pictures, a group or a later version, so name the version you reviewed with --version <n>; "+
-			"cloudfield sessions r1 lists it with the commands that answer it") {
+		if err := call(); err == nil || err.Error() != named("question q-1 on session r1 has pictures, a group or a later version, so name the version you reviewed with --version <n>; it is now:\n")+
+			strings.Join(needLines(askItem(), askRun), "\n") {
 			t.Fatalf("answer without a version = %v", err)
 		}
 	}
@@ -493,7 +495,7 @@ func TestAnswerSendsTheVersionReviewed(t *testing.T) {
 	if err == nil || err.Error() != named(`merge is the id of option merge (Merge now); to choose it: cloudfield answer r1 q-1 --version 2 --option merge. To send merge as words: printf '%s\n' merge | cloudfield answer r1 q-1 --version 2 -`) {
 		t.Fatalf("reply equal to an option id = %v", err)
 	}
-	if err = chooseOption(c, &out, "r1", "q-1", "ship", 2); err == nil || err.Error() != named("question q-1 on session r1 has no option ship: choose one of wait, merge, or answer in words: cloudfield answer r1 q-1 \"<answer>\"") {
+	if err = chooseOption(c, &out, "r1", "q-1", "ship", 2); err == nil || err.Error() != named("question q-1 on session r1 has no option ship: choose one of wait, merge, or answer in words: cloudfield answer r1 q-1 --version 2 \"<answer>\"") {
 		t.Fatalf("unknown option = %v", err)
 	}
 	if string(respond.params()) != before {
@@ -510,11 +512,11 @@ func TestAnswerShowsQuestionRefusals(t *testing.T) {
 		reason, message, want string
 	}{
 		{protocol.ErrorReasonVersionChanged, "question.answer: question q-1 changed: it is at version 3 now; review it again and answer that version",
-			named("question.answer: question q-1 changed: it is at version 3 now; review it again and answer that version; cloudfield sessions r1 lists it as it is now")},
+			"question.answer: question q-1 changed: it is at version 3 now; review it again and answer that version; it is now:\n" + strings.Join(needLines(askItem(), askRun), "\n")},
 		{protocol.ErrorReasonAlreadyAnswered, "question q-1 is already answered since 2026-12-04 14:00 UTC by Ada",
 			named("question q-1 is already answered since 2026-12-04 14:00 UTC by Ada; Past questions in Needs you in the Cloudfield dashboard (cloudfield gui) shows the answer")},
 		{protocol.ErrorReasonPicturesExpired, "question.answer: every picture of option merge has expired; ask the session for new pictures, or answer in words",
-			named("question.answer: every picture of option merge has expired; ask the session for new pictures, or answer in words; Ask for new pictures is in Needs you in the Cloudfield dashboard (cloudfield gui)")},
+			"question.answer: every picture of option merge has expired; ask the session for new pictures, or answer in words; answer in words, or message the session for new pictures"},
 	} {
 		data, err := json.Marshal(protocol.QuestionRefusal{Reason: tc.reason, Version: 3, State: protocol.QuestionOpen})
 		if err != nil {
@@ -573,6 +575,30 @@ func TestAnswerSendsALateAnswerToADefaultedQuestion(t *testing.T) {
 	}
 }
 
+// A question replaced at version 2 that then took its default is not in
+// cloudfield sessions, so a late answer to version 1 refused as
+// version_changed lists the question as it is now, with the commands that
+// answer version 2.
+func TestLateAnswerToAReplacedQuestionListsItAsItIsNow(t *testing.T) {
+	item := askItem()
+	item.Question.State = protocol.QuestionDefaulted
+	data, err := json.Marshal(protocol.QuestionRefusal{Reason: protocol.ErrorReasonVersionChanged, Version: 2, State: protocol.QuestionDefaulted})
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusal := "question.answer: question q-1 changed: it is at version 2 now; review it again and answer that version"
+	c := fakeControlMethods(t, map[string]*fakeReply{
+		protocol.MethodRunGet:         {result: protocol.RunResult{Run: askRun}},
+		protocol.MethodAttentionList:  {result: protocol.AttentionListResult{Defaulted: []protocol.AttentionItem{item}}},
+		protocol.MethodQuestionAnswer: {err: &protocol.Error{Code: protocol.CodeConflict, Message: refusal, Data: data}},
+	})
+	err = answer(c, &bytes.Buffer{}, nil, "r1", "q-1", "use staging", 1, nil, false)
+	if err == nil || !strings.HasPrefix(err.Error(), refusal+"; it is now:\nr1 ask q-1 version 2: Merge #12 now?\n") ||
+		!strings.Contains(err.Error(), named("cloudfield answer r1 q-1 --version 2 --option merge")) {
+		t.Fatalf("late answer to a replaced question = %v, want it listed as it is now", err)
+	}
+}
+
 // Only --option and --version, given as such, are flags in the reply's
 // place: any other argument there is the reply, as before, even one
 // starting with -; --values and --always still follow it.
@@ -592,6 +618,12 @@ func TestParseAnswerArgsKeepsRepliesAsBefore(t *testing.T) {
 		{[]string{"r1", "q-1", "later", "--version", "2"}, answerArgs{run: "r1", id: "q-1", reply: "later", version: 2}},
 		{[]string{"r1", "req-1", "allow-1", "--always"}, answerArgs{run: "r1", id: "req-1", reply: "allow-1", always: true}},
 		{[]string{"r1", "req-1", "-1", "--values", "{}"}, answerArgs{run: "r1", id: "req-1", reply: "-1", values: "{}"}},
+		{[]string{"r1", "q-1", "--"}, answerArgs{run: "r1", id: "q-1", reply: "--"}},
+		{[]string{"r1", "q-1", "--", "--version=1"}, answerArgs{run: "r1", id: "q-1", reply: "--version=1"}},
+		{[]string{"r1", "q-1", "--version", "1", "--", "--version=2"}, answerArgs{run: "r1", id: "q-1", reply: "--version=2", version: 1}},
+		{[]string{"r1", "q-1", "--version", "2", "--", "--option merge"}, answerArgs{run: "r1", id: "q-1", reply: "--option merge", version: 2}},
+		{[]string{"r1", "q-1", "--version", "2", "later", "--version", "2"}, answerArgs{run: "r1", id: "q-1", reply: "later", version: 2}},
+		{[]string{"r1", "q-1", "--version", "010", "later"}, answerArgs{run: "r1", id: "q-1", reply: "later", version: 10}},
 	} {
 		if got, err := parseAnswerArgs(tc.args); err != nil || got != tc.want {
 			t.Errorf("parseAnswerArgs(%q) = %+v, %v; want %+v", tc.args, got, err, tc.want)
@@ -605,6 +637,13 @@ func TestParseAnswerArgsKeepsRepliesAsBefore(t *testing.T) {
 		{[]string{"r1", "q-1", "--option", "merge", "--values", "{}"}, "--option chooses an option of a session's question"},
 		{[]string{"r1", "q-1", "--option", "merge", "now"}, "quote a text answer"},
 		{[]string{"r1", "q-1", "--version", "two", "--option", "merge"}, "--version"},
+		{[]string{"r1", "q-1", "--version", "1", "later", "--version=2"}, "given twice, as 1 and 2"},
+		{[]string{"r1", "q-1", "--version", "1", "--version", "2", "later"}, "given twice, as 1 and 2"},
+		{[]string{"r1", "q-1", "--version", "1", "--", "later", "--version=2"}, "after -- comes only the answer"},
+		{[]string{"r1", "q-1", "--version", "0x2", "later"}, "not a question version"},
+		{[]string{"r1", "q-1", "--version", "+2", "later"}, "not a question version"},
+		{[]string{"r1", "q-1", "--version", "0", "later"}, "not a question version"},
+		{[]string{"r1", "q-1", "--version", "-1", "later"}, "not a question version"},
 		{[]string{"r1", "q-1", "--version", "2"}, "usage"},
 		{[]string{"r1", "q-1", "--option"}, "--option needs a value"},
 	} {

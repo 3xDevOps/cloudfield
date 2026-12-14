@@ -35,7 +35,7 @@ type fileQuestion struct {
 	Urgency         string                  `json:"urgency"`
 	InPerson        bool                    `json:"in_person"`
 	Group           *protocol.QuestionGroup `json:"group"`
-	Replaces        *string                 `json:"replaces"`
+	Replaces        json.RawMessage         `json:"replaces"`
 }
 
 type fileOption struct {

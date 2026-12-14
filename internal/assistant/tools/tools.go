@@ -318,14 +318,17 @@ func (s *Server) answersQuestions(ctx context.Context) *protocol.Error {
 }
 
 // refusedAnswerVersion refuses, before any card is made, a question.answer
-// naming a version: the server takes a version-less answer only to a
-// question with no pictures at version 1, so a picture question is never
-// approved on a card the model proposed.
+// naming a version, even 0: the Assistant answers only a question that
+// needs none, which summarizeAnswer checks.
 func refusedAnswerVersion(req protocol.Request) *protocol.Error {
 	if req.Method != protocol.MethodQuestionAnswer {
 		return nil
 	}
-	if p, err := protocol.DecodeParams[protocol.QuestionAnswerParams](req.Params); err != nil || p.Version == 0 {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(req.Params, &fields) != nil {
+		return nil
+	}
+	if _, named := fields["version"]; !named {
 		return nil
 	}
 	return &protocol.Error{Code: protocol.CodeInvalidParams, Message: req.Method + ": the Assistant answers no question with pictures or a later version, so it names no version; " +
@@ -629,6 +632,10 @@ func (s *Server) summarizeAnswer(ctx context.Context, req protocol.Request, c *p
 		q := it.Question
 		if it.Kind != protocol.AttentionKindAsk || q == nil || q.ID != p.QuestionID {
 			continue
+		}
+		if q.Version > 1 || q.Group != nil || (protocol.CoordQuestionChoice{Options: q.Options}).HasPictures() {
+			return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf("%s: question %s has pictures, a group or a later version, so the Assistant cannot answer it; "+
+				"answer it yourself in Needs you or with `cloudfield answer`", req.Method, q.ID)}
 		}
 		run, rpcErr := s.ownedRun(ctx, it.RunID, c)
 		if rpcErr != nil {

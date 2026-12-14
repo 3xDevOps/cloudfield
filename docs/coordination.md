@@ -1918,24 +1918,29 @@ nothing reads, the options, captions and that line stay and the commands
 are left out. `--option <id>` answers with that option; any other
 argument, even one starting with `-` such as `-1 day`, or `-` to read
 stdin, answers in words. Only `--option` and `--version` are read as
-flags there.
+flags there; an answer that starts with them goes after `--`
+(`cfd answer run-… q-… --version 2 -- "--option is fine"`), which takes
+only the answer after it, or through stdin. A lone `--` is the answer
+`--`. `--version` is a whole decimal number from 1, and given twice it
+must be the same number.
 
 On a question at version 1 with no pictures and no group, `--version` may
 be left out, and an argument that is one of its option ids still answers
 with that option. Any other question needs `--version <n>`, the version
-you reviewed; without it nothing is sent: `question <id> on session <id>
-has pictures, a group or a later version, so name the version you reviewed
-with --version <n>; cfd sessions <session-id> lists it with the commands
-that answer it`. There an argument that is an option id is refused too:
-`merge is the id of option merge (Merge now); to choose it: cfd answer
-run-… q-… --version 2 --option merge. To send merge as words: printf
-'%s\n' merge | cfd answer run-… q-… --version 2 -`. Each answer sends
-exactly the version given and a new `idempotency_key`. The server's
-`version_changed` refusal is printed with `; cfd sessions <session-id>
-lists it as it is now` after it, `already_answered` with `; Past
-questions in Needs you in the Cloudfield dashboard (cfd gui) shows the
-answer`, and `pictures_expired` with `; Ask for new pictures is in Needs
-you in the Cloudfield dashboard (cfd gui)`; every
+you reviewed; without it nothing is sent, and the question is printed as it
+is now, as `cfd sessions` lists it: `question <id> on session <id> has
+pictures, a group or a later version, so name the version you reviewed with
+--version <n>; it is now:` and the listing. There an argument that is an
+option id is refused too: `merge is the id of option merge (Merge now); to
+choose it: cfd answer run-… q-… --version 2 --option merge. To send merge as
+words: printf '%s\n' merge | cfd answer run-… q-… --version 2 -`. Each
+answer sends exactly the version given and a new `idempotency_key`. The
+server's `version_changed` refusal is printed with `; it is now:` and the
+question's listing after it, which also covers a replaced question that
+took its default and so is not in `cfd sessions`; `already_answered`
+with `; Past questions in Needs you in the Cloudfield dashboard (cfd gui)
+shows the answer`, and `pictures_expired` with `; answer in words, or
+message the session for new pictures`; every
 other refusal is printed as the server wrote it. The same
 command sends a late answer to a question that took its default while its
 session is live, however long ago. Connectors answer with `aether_answer`:
@@ -1944,9 +1949,11 @@ above apply. `aether_get_session` keeps the session's own most urgent need
 under `needs_you` and lists its questions apart under `questions`, each with
 the `answer_with` that answers it. The Assistant's
 `aether_answer` refuses a session's question before calling the server.
-The Assistant's tool socket refuses a `question.answer` that names a
-`version` before any card, so the Assistant never answers a question with
-pictures or past version 1.
+The Assistant's tool socket refuses, before any card or grant decision, a
+`question.answer` that names a `version`, even 0, or answers a question
+with pictures, a group or a version past 1: `question <id> has pictures, a
+group or a later version, so the Assistant cannot answer it; answer it
+yourself in Needs you or with cloudfield answer`.
 
 A session's most urgent open question (`blocking`, then `soon`, then `fyi`,
 oldest first) is pushed to the member who may answer it as a need is, `Asks
