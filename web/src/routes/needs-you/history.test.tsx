@@ -262,7 +262,10 @@ describe('History', () => {
     expect(download.mock.calls.map(([params]) => params.artifact_id).sort()).toEqual(['art-denied', 'art-live'])
   })
 
-  it('reads past questions and their earlier pictures again once what the person reaches changes', async () => {
+  it.each([
+    ['an access change', () => useStore.getState().noteReachChange()],
+    ['a snapshot without one of their workspaces', () => useStore.getState().setWorkspaces([workspace])],
+  ])('reads past questions and their earlier pictures again after %s', async (_, change) => {
     const download = vi.spyOn(api, 'devArtifactDownload').mockResolvedValue(new Blob(['png']))
     vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:x'), revokeObjectURL: vi.fn() }))
     onTestFinished(() => download.mockRestore())
@@ -276,10 +279,11 @@ describe('History', () => {
     })
     const read = readHistory(page, page)
     await showNeedsYou({ tab: 'history' })
+    act(() => useStore.setState({ workspaces: { [workspace.id]: workspace, 'ws-other': { ...workspace, id: 'ws-other', name: 'other' } } }))
     const summary = await panel().findByText('Earlier pictures · 1')
     fireEvent.click(summary)
     expect(await panel().findByRole('img', { name: 'A, Wait, Desktop, picture 1' })).toBeDefined()
-    act(() => useStore.getState().noteReachChange())
+    act(change)
     expect(screen.queryByRole('img', { name: 'A, Wait, Desktop, picture 1' })).toBeNull()
     fireEvent.click(await panel().findByText('Earlier pictures · 1'))
     expect(await panel().findByRole('img', { name: 'A, Wait, Desktop, picture 1' })).toBeDefined()

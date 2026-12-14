@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from 'react'
+import { create } from 'zustand'
 import { FileImage } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { api, ApiError, codeDenied } from '@/lib/api'
@@ -10,11 +11,22 @@ import { useStore } from '@/store'
 // One read per capture for every place that shows it; a new member, or a change in what they reach, reads afresh.
 const reads = new Map<string, Promise<string>>()
 
+// Counts workspaces leaving the list however that is learnt, a reconnect's snapshot included, which notes no reach change.
+const useDropped = create<{ count: number }>(() => ({ count: 0 }))
+
 useStore.subscribe((state, previous) => {
-  if (state.identityKey === previous.identityKey && state.reachChanges === previous.reachChanges) return
+  const dropped = state.workspaces !== previous.workspaces && Object.keys(previous.workspaces).some((id) => !state.workspaces[id])
+  if (state.identityKey === previous.identityKey && state.reachChanges === previous.reachChanges && !dropped) return
   for (const read of reads.values()) void read.then(URL.revokeObjectURL, () => undefined)
   reads.clear()
+  if (dropped) useDropped.setState((s) => ({ count: s.count + 1 }))
 })
+
+/** What the signed-in person reaches, as a key: it changes with the member, an access change or a workspace leaving the list. */
+export function useReach(): string {
+  const reach = useStore((s) => `${s.identityKey}\n${s.reachChanges}`)
+  return `${reach}\n${useDropped((s) => s.count)}`
+}
 
 function read(runID: string, picture: QuestionPicture): Promise<string> {
   const key = `${runID}/${picture.packet_id}/${picture.artifact_id}`
@@ -34,7 +46,7 @@ type Loaded = { url: string } | { error: string; denied: boolean } | null
 /** Reads a capture once it is needed; an expired one is never read. */
 export function usePicture(runID: string, wanted: QuestionPicture | undefined): { loaded: Loaded; retry: () => void } {
   const picture = wanted?.expired ? undefined : wanted
-  const reach = useStore((s) => `${s.identityKey}\n${s.reachChanges}`)
+  const reach = useReach()
   const [attempt, setAttempt] = useState(0)
   const [loaded, setLoaded] = useState<{ key: string; value: Loaded }>({ key: '', value: null })
   const key = picture ? `${runID}/${picture.packet_id}/${picture.artifact_id}/${attempt}/${reach}` : ''

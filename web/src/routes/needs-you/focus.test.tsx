@@ -1328,12 +1328,16 @@ describe('Focus round 1 of the picture states', () => {
     expect(dialog.queryByText('Loading picture…')).toBeNull()
   })
 
-  it('reads a shown picture again once what the person reaches changes', async () => {
+  it.each([
+    ['an access change', () => useStore.getState().noteReachChange()],
+    ['a snapshot without one of their workspaces', () => useStore.getState().setWorkspaces([workspace])],
+  ])('reads a shown picture again after %s', async (_, change) => {
     const view = await openWith(shaped({}))
+    act(() => useStore.setState({ workspaces: { [workspace.id]: workspace, 'ws-other': { ...workspace, id: 'ws-other', name: 'other' } } }))
     const reads = () => vi.mocked(api.devArtifactDownload).mock.calls.filter(([params]) => params.artifact_id.startsWith('art-b-desktop')).length
     expect(await view.findByRole('img', { name: 'B, Hourly map, Desktop, picture 1 of 1' })).toBeDefined()
     expect(reads()).toBe(1)
-    act(() => useStore.getState().noteReachChange())
+    act(change)
     expect(view.queryByRole('img', { name: 'B, Hourly map, Desktop, picture 1 of 1' })).toBeNull()
     expect(await view.findByRole('img', { name: 'B, Hourly map, Desktop, picture 1 of 1' })).toBeDefined()
     expect(reads()).toBe(2)

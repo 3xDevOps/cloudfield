@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { choices } from '@/components/focus/decisions'
-import { Picture } from '@/components/focus/picture'
+import { Picture, useReach } from '@/components/focus/picture'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -142,7 +142,7 @@ function Earlier({ item }: { item: QuestionHistoryItem }) {
 /** The closed questions of the viewer's sessions, newest first, read again on each `run.question` event while shown. */
 export function History() {
   const events = useStore((s) => s.questionEvents)
-  const reach = useStore((s) => `${s.identityKey}\n${s.reachChanges}`)
+  const reach = useReach()
   const now = useClock()
   const [page, setPage] = useState<{ reach: string; shown: Shown } | null>(null)
   const shown = page?.reach === reach ? page.shown : null
