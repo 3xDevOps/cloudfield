@@ -149,7 +149,10 @@ func attentionRowOf(it protocol.AttentionItem, l links) attentionRow {
 	case it.Question != nil:
 		row.AnswerID = it.Question.ID
 		q := it.Question
-		text.Text, text.Options = clip(q.Text, maxText), q.Options
+		text.Text = clip(q.Text, maxText)
+		for _, o := range q.Options {
+			text.Options = append(text.Options, protocol.AttentionOption{ID: o.ID, Label: o.Label})
+		}
 		text.Pick, text.PickReason, text.Default, text.Deadline = q.Pick, q.Reason, q.Default, q.Deadline
 	}
 	row.AnswerWith = answerWith(it)

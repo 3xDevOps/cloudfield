@@ -15,7 +15,7 @@ import (
 func TestConnectorAnswersASessionsQuestion(t *testing.T) {
 	ask := protocol.AttentionItem{Kind: protocol.AttentionKindAsk, RunID: "run-1", WorkspaceID: "ws-1", Reason: "Asks you",
 		Question: &protocol.AttentionQuestion{ID: "q-1", Text: "Merge #12 now?", Source: "ask", Pick: "merge", Reason: "checks are green",
-			Options: []protocol.AttentionOption{{ID: "wait", Label: "Wait"}, {ID: "merge", Label: "Merge"}}, Default: "wait",
+			Options: []protocol.CoordQuestionOption{{ID: "wait", Label: "Wait"}, {ID: "merge", Label: "Merge"}}, Default: "wait",
 			Deadline: "2026-12-04T15:00:00Z", Urgency: protocol.QuestionUrgencySoon, State: protocol.QuestionOpen}}
 	f := newFake(t)
 	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{ask}})

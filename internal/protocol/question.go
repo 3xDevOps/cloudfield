@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // MethodQuestionAnswer answers a question a session asked its owner. It
@@ -74,11 +76,11 @@ type QuestionHistoryItem struct {
 // QuestionVersion is a version of a question that a later one replaced:
 // its options and pictures, and when it was asked.
 type QuestionVersion struct {
-	Version int               `json:"version"`
-	AskedAt string            `json:"asked_at"`
-	Options []AttentionOption `json:"options,omitempty"`
-	Pick    string            `json:"pick,omitempty"`
-	Reason  string            `json:"reason,omitempty"`
+	Version int                   `json:"version"`
+	AskedAt string                `json:"asked_at"`
+	Options []CoordQuestionOption `json:"options,omitempty"`
+	Pick    string                `json:"pick,omitempty"`
+	Reason  string                `json:"reason,omitempty"`
 }
 
 // QuestionDismissParams names the question to dismiss.
@@ -161,19 +163,9 @@ const (
 // PacketID, ArtifactID, Viewport, Caption and Alt; the server fills the
 // rest from the capture and ignores what the asker sent for them.
 // Revision is the checkout the capture was taken at; Verified is false
-// when the revision is dirty or unknown.
-type QuestionPicture struct {
-	PacketID   string `json:"packet_id"`
-	ArtifactID string `json:"artifact_id"`
-	Viewport   string `json:"viewport"`
-	Caption    string `json:"caption"`
-	Alt        string `json:"alt"`
-	Digest     string `json:"digest,omitempty"`
-	Revision   string `json:"revision,omitempty"`
-	Verified   bool   `json:"verified,omitempty"`
-	Width      int    `json:"width,omitempty"`
-	Height     int    `json:"height,omitempty"`
-}
+// when the revision is dirty or unknown. Expired says the capture is no
+// longer kept.
+type QuestionPicture = store.QuestionPicture
 
 // QuestionGroup puts questions of one session asked under the same ID
 // together; each keeps its own question ID and answer.
@@ -349,6 +341,28 @@ type QuestionAnswerParams struct {
 type QuestionAnswerResult struct {
 	State   string `json:"state"`
 	Version int    `json:"version,omitempty"`
+}
+
+// The data.reason of the CodeConflict question.answer returns when the
+// question is at another version than the answer names, or no longer
+// open; data is a QuestionRefusal.
+const (
+	ErrorReasonQuestionChanged = "question_changed"
+	ErrorReasonQuestionClosed  = "question_closed"
+)
+
+// QuestionRefusal is the data of a question_changed or question_closed
+// refusal: the question's version and state now and, once closed, who
+// closed it and when. AnsweredBy is a member id, AnsweredByName their
+// display name; both are empty for a default.
+type QuestionRefusal struct {
+	Reason          string `json:"reason"`
+	Version         int    `json:"version"`
+	State           string `json:"state"`
+	AnsweredBy      string `json:"answered_by,omitempty"`
+	AnsweredByName  string `json:"answered_by_name,omitempty"`
+	AnsweredThrough string `json:"answered_through,omitempty"`
+	ClosedAt        string `json:"closed_at,omitempty"`
 }
 
 // Answer kinds: an option, words, or the default taken at the deadline.

@@ -316,7 +316,8 @@ type CoordAskParams struct {
 
 // CoordAskResult is the result of coord.ask. RecipientStatus is the
 // recipient run's lifecycle status when the receipt was issued, or held.
-// Version is the version of a question to the owner the ask filed.
+// Version is the current version of the question to the owner the ask
+// filed, replaced or returned.
 type CoordAskResult struct {
 	QuestionID      string `json:"question_id"`
 	Version         int    `json:"version,omitempty"`

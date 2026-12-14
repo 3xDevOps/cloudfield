@@ -122,14 +122,15 @@ line. The base coordination method set is:
 | `coord.status` | none | v3 wire version, this session's identity and assignment, authorized peers, unread count, capabilities, and `vm_held_back` |
 | `coord.send` | `to_run_id`, `body`, `idempotency_key` | `message_id`, `recipient_status` |
 | `coord.inbox` | optional `ack_token`, optional `wait_seconds`, optional `ack_only` | oldest-first `messages`, the `ack_token` for that batch, and `more`, the unacknowledged messages after it |
-| `coord.ask` | `to_run_id`, `body`, `idempotency_key`; or `to: "owner"`, `body`, `options`, `default`, optional `pick`, `reason`, `deadline_minutes`, `urgency` and `in_person`, `idempotency_key` | `question_id`; `recipient_status` for a peer |
+| `coord.ask` | `to_run_id`, `body`, `idempotency_key`; or `to: "owner"`, `body`, `options`, `default`, optional `pick`, `reason`, `deadline_minutes`, `urgency`, `in_person`, `group` and `replaces`, `idempotency_key` | `question_id`; `version` for the owner; `recipient_status` for a peer |
 | `coord.reply` | `question_id`, `body`, `idempotency_key` | `message_id` |
 | `coord.withdraw` | `question_id` | `question_id`, `state` |
+| `coord.question` | `question_id`, `version` | that version's `text` and `options`, `current_version`, `state`, and the answer given to that version: `kind`, `option_id`, `words`, `answered_at` |
 | `coord.report` | `outcome`, `summary`, optional `body`, `waiting_for`, `until`, `evidence_refs` and `questions`, `idempotency_key` | outcome, summary and next action; `question_ids` and `hint` when they apply; for success, failure and blocked also the durable `report_id`, evidence references, automatic `evidence_ref`, and `body_bytes` when a body was stored |
 
 The six advertised coordination methods are unchanged; `coord.withdraw`
 closes a question to the owner and needs the workspace's questions setting
-on, as `coord.ask.owner` does ([below](#ask-the-owner-and-keep-working)). Native hooks use
+on, as `coord.ask.owner` does, and `coord.question` reads one back ([below](#ask-the-owner-and-keep-working)). Native hooks use
 `coord.hook.status`, an internal endpoint with a separate request budget, not
 an additional agent capability or MCP tool. Absent or null parameters retain
 the ordinary read-only result and authorization of `coord.status`. A params
@@ -1567,6 +1568,21 @@ and security disclosure. Options take ids of 1 to 32 letters, digits, `-` or
 `_`, at most 8 of them; `-` alone is refused, as `cfd answer` reads
 an answer in words from stdin for it.
 
+Over `coord.ask`, each option may also show up to 4 `pictures`, retained
+captures named by `packet_id` and `artifact_id`, each with a `viewport`
+(`desktop` or `phone`), a `caption` of at most 256 bytes and `alt` text of at
+most 1 KiB; the server ignores the `digest`, `revision`, `verified`, `width`
+and `height` an asker sends. `group` (`id` of 1 to 64 letters, digits, `-` or
+`_`, optional `name`) shows questions of one session together; each keeps its
+own question id and answer. A question starts at `version` 1. To show new
+pictures for the same decision, ask again with `replaces` set to the
+question's id and a new `idempotency_key`: the question keeps its id and stays
+open, its `version` goes up by one, and the earlier version is kept for
+history and `coord.question`. A replacement may change only the pictures,
+`pick` and `reason`; anything else is refused with `CodeInvalidParams`, and a
+question that is not the session's own open one with `CodeNotFound` or
+`CodeConflict`. A needs-input question cannot be replaced.
+
 The answer arrives as inbox mail of kind `reply` whose `correlation_id` is the
 question id, and wakes the session as other mail does:
 `Your question q-… ("…") was answered by <member>: <text>` for an answer in
@@ -1579,7 +1595,22 @@ answered. At the deadline the mail says
 still answer after that while the session is live; the mail then says
 `<member> answered your question q-… ("…") after your default was taken:
 <text>`, or for an option `Your question q-… ("…") was answered after your
-default was taken: <member> chose option <id>: "<label>"`. Exactly one of answer, deadline, dismissal, withdrawal or supersession changes
+default was taken: <member> chose option <id>: "<label>"`. The question
+records a default as kind `default` with no member, device or connector.
+
+For a question with pictures, a group or a replacement, the mail names the
+version answered and says `in words` for an answer in words:
+`Your question q-… ("…"), version <n>, was answered by <member> in words:
+<text>`, `Your question q-… ("…"), version <n>, was answered: <member> chose
+option <id>: "<label>"`, and `… version <n>, by its deadline, so your default
+stands: …`. An option's mail, and the default's, end with one line per
+picture of that option: `Option <id> picture <i>: <viewport>, packet
+<packet_id>, artifact <artifact_id>, digest <digest>, revision <revision>.`
+(digest and revision when the server recorded them). When those lines would
+pass the 4 KiB mail limit they become ``Its pictures do not fit this mail:
+read them with `cloudfield-internal question q-… --version <n>`.``
+
+Exactly one of answer, deadline, dismissal, withdrawal or supersession changes
 an open question, and only that change writes mail. The server takes due
 defaults when it starts and every minute after, so a restart misses none. A
 question whose session ended is never defaulted; the default is taken only
@@ -1626,11 +1657,19 @@ with a report and do not ask on their own. Those sessions report
 `needs-input`, which suits only a question without which nothing can proceed.
 A session holds at most 3 open questions; a live subsession's count against
 its lead, and those of sessions that ended count against nobody. A fourth is
-refused with `CodeConflict`. A question with the text of one the session holds
-open, from the same kind of ask and with the same `urgency` and `in_person`,
-returns that question's id. A retry under an earlier ask's `idempotency_key`
-returns that question only when its text, kind of ask, `urgency` and
-`in_person` match, and is refused with `CodeConflict` otherwise.
+refused with `CodeConflict`. A question that asks exactly what one the session
+holds open asks, from the same kind of ask and with the same `urgency` and
+`in_person`, returns that question's id. A retry under an earlier ask's or
+replacement's `idempotency_key` returns that question and its current
+`version` only when it asks what that key asked: text, kind of ask, options
+and their pictures, `pick`, `reason`, `default`, `urgency`, `in_person` and
+`group`. Anything else is refused with `CodeConflict`.
+
+`cloudfield-internal question q-… --version <n>` (`coord.question`) returns
+that version of a question the session asked, or whose answer mail reached it as the parent of
+an ended subsession; any other session gets `CodeNotFound`. An answer in words
+keeps the person's text as written and maps to no option; the record lists
+the options and pictures of the version it answered.
 
 Every outcome of `coord.report` may carry up to 3 `questions` for the owner,
 each `{"text", "options", "pick", "reason", "default", "deadline_minutes",
@@ -1659,7 +1698,21 @@ refused with `question q-… is already superseded … : the session reported
 again, or a prompt sent to it took its place`.
 
 Members answer with `question.answer` (`question_id` and `option_id`, or
-`text` in words). A question is its recipient's: the member in control of the
+`text` in words, with optional `version` and `idempotency_key`). `version` is
+the version the person saw; it is required for a question with pictures or
+past version 1, and an answer to another version is refused with
+`CodeConflict`: `question q-… changed: it is at version <n> now; review it
+again and answer that version`, with `data` `{"reason": "question_changed",
+"version": <n>, "state": "open"}`. An answer to a question no longer open is
+refused with `CodeConflict` and `data` `{"reason": "question_closed",
+"version", "state", "answered_by", "answered_by_name", "answered_through",
+"closed_at"}`, the member fields empty when nobody answered. A retry with the same `idempotency_key` and
+answer returns the first answer's `state` and `version` and writes no second
+mail; the same key with another answer is refused with `CodeConflict`. The
+version check, the answer and its mail are one transaction. `question.history`
+items carry `answer_kind` (`option`, `words` or `default`, empty for questions
+closed before it was kept), `answer_version`, and in `earlier` the versions a
+replacement retired. A question is its recipient's: the member in control of the
 session while one is (`control_held` for anyone else), else the session's
 current owner (`CodeDenied` for anyone else), who must still have Steer; this
 is checked under the locks a handoff and a control change take, as the answer

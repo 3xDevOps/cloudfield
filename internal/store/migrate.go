@@ -3626,6 +3626,40 @@ ALTER TABLE workspaces ADD COLUMN branch_prefix TEXT;
 	`
 ALTER TABLE runs ADD COLUMN last_used_at INTEGER;
 `,
+	// v166: versioned questions (store/questions.go). question_versions
+	// keeps every version a question had, each under the idempotency key
+	// that asked it, so a retry compares against what that key asked and
+	// history shows replaced pictures. The answer columns record what a
+	// person or the deadline chose and the version chosen from; answer
+	// stays as it was for rows from before them. A default never names a
+	// person, and a person's answer is never a default.
+	`
+ALTER TABLE questions ADD COLUMN version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1);
+ALTER TABLE questions ADD COLUMN group_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE questions ADD COLUMN group_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE questions ADD COLUMN answer_kind TEXT NOT NULL DEFAULT ''
+	CHECK (answer_kind IN ('', 'option', 'words', 'default'))
+	CHECK (answer_kind <> 'default' OR (answered_by = '' AND answered_through = '' AND answered_device = '' AND state = 'defaulted'))
+	CHECK (answer_kind NOT IN ('option', 'words') OR answered_by <> '');
+ALTER TABLE questions ADD COLUMN answer_option TEXT NOT NULL DEFAULT '';
+ALTER TABLE questions ADD COLUMN answer_words TEXT NOT NULL DEFAULT '';
+ALTER TABLE questions ADD COLUMN answer_version INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE questions ADD COLUMN answer_key TEXT NOT NULL DEFAULT '';
+CREATE TABLE question_versions (
+	question_id TEXT NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
+	version INTEGER NOT NULL CHECK (version >= 1),
+	run_id TEXT NOT NULL,
+	idempotency_key TEXT NOT NULL,
+	options TEXT NOT NULL,
+	asker_pick TEXT NOT NULL DEFAULT '',
+	asker_reason TEXT NOT NULL DEFAULT '',
+	created_at INTEGER NOT NULL,
+	PRIMARY KEY (question_id, version),
+	UNIQUE (run_id, idempotency_key)
+);
+INSERT INTO question_versions (question_id, version, run_id, idempotency_key, options, asker_pick, asker_reason, created_at)
+	SELECT id, 1, run_id, idempotency_key, options, asker_pick, asker_reason, created_at FROM questions;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

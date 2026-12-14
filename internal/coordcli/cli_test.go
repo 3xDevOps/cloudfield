@@ -638,3 +638,32 @@ func TestCLIAskWithdraw(t *testing.T) {
 		}
 	}
 }
+
+// question sends coord.question with the id and version in either order,
+// and refuses a missing id or version before the socket.
+func TestCLIQuestionReadsOneVersion(t *testing.T) {
+	var got []protocol.Request
+	s := newCLISocket(t, func(req protocol.Request) protocol.Response {
+		got = append(got, req)
+		return protocol.Response{Result: json.RawMessage(`{"question_id":"q-1","version":2,"current_version":2,"state":"answered","text":"Merge?","options":[],"kind":"words","words":"later"}`)}
+	})
+	for _, args := range [][]string{{"question", "q-1", "--version", "2"}, {"question", "--version=2", "q-1"}} {
+		if code, raw := runCLI(t, s.path, args, ""); code != ExitOK || !strings.Contains(raw, `"words":"later"`) {
+			t.Fatalf("%v = code %d, %s", args, code, raw)
+		}
+	}
+	for _, args := range [][]string{{"question", "q-1"}, {"question", "--version", "2"}, {"question", "q-1", "q-2", "--version", "2"}, {"question", "q-1", "--version", "0"}} {
+		if code, raw := runCLI(t, s.path, args, ""); code == ExitOK {
+			t.Fatalf("%v = ok, %s; want a usage error", args, raw)
+		}
+	}
+	for _, req := range got {
+		var p protocol.CoordQuestionParams
+		if req.Method != protocol.MethodCoordQuestion || json.Unmarshal(req.Params, &p) != nil || p.QuestionID != "q-1" || p.Version != 2 {
+			t.Fatalf("call = %s %s, want coord.question for q-1 version 2", req.Method, req.Params)
+		}
+	}
+	if len(got) != 2 {
+		t.Fatalf("%d calls, want 2", len(got))
+	}
+}

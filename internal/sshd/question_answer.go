@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/collab"
@@ -93,12 +94,16 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 		return nil, invalidParams("one of option_id and text is required")
 	case len(p.Text) > protocol.CoordMaxBodyBytes:
 		return nil, invalidParams(fmt.Sprintf("text exceeds %d bytes", protocol.CoordMaxBodyBytes))
+	case p.Version < 0:
+		return nil, invalidParams("version must be a question version from 1")
+	case len(p.IdempotencyKey) > protocol.CoordMaxIdempotencyKeyBytes || strings.ContainsAny(p.IdempotencyKey, "\x00\r\n"):
+		return nil, invalidParams("idempotency_key is invalid")
 	}
 	q, perr := s.question(ctx, p.QuestionID)
 	if perr != nil {
 		return nil, perr
 	}
-	answer := store.QuestionAnswer{ID: q.ID, OptionID: p.OptionID, Text: p.Text, By: member, Device: connDevice(ctx)}
+	answer := store.QuestionAnswer{ID: q.ID, OptionID: p.OptionID, Text: p.Text, Version: p.Version, Key: p.IdempotencyKey, By: member, Device: connDevice(ctx)}
 	if perr = s.connectorQuestionRefusal(ctx, q, &answer); perr != nil {
 		return nil, perr
 	}
@@ -120,6 +125,9 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 		return err
 	}
 	err = s.admitRecipient(ctx, member, q.RunID, method, act)
+	if errors.Is(err, store.ErrAnswerReplayed) && answered != nil {
+		return protocol.QuestionAnswerResult{State: answered.State, Version: answered.AnswerVersion}, nil
+	}
 	if perr = s.questionChangeError(ctx, method, q, answered, err); perr != nil {
 		return nil, s.failDelegateAnswer(ctx, answer, perr)
 	}
@@ -146,7 +154,7 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 		}
 		svc.QuestionSettled(ctx, answered)
 	}
-	return protocol.QuestionAnswerResult{State: answered.State}, nil
+	return protocol.QuestionAnswerResult{State: answered.State, Version: answered.AnswerVersion}, nil
 }
 
 // intendDelegateAnswer refuses the Assistant a question for a person, and
@@ -275,8 +283,15 @@ func (s *Server) questionChangeError(ctx context.Context, method string, q, afte
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, store.ErrUnknownOption), errors.Is(err, store.ErrAnswerTooLong):
+	case errors.Is(err, store.ErrUnknownOption), errors.Is(err, store.ErrAnswerTooLong), errors.Is(err, store.ErrQuestionVersionRequired):
 		return invalidParams(err.Error())
+	case errors.Is(err, store.ErrQuestionChanged) && after != nil:
+		data, _ := json.Marshal(protocol.QuestionRefusal{Reason: protocol.ErrorReasonQuestionChanged, Version: after.Version, State: after.State})
+		return &protocol.Error{Code: protocol.CodeConflict, Data: data, Message: fmt.Sprintf(
+			"%s: question %s changed: it is at version %d now; review it again and answer that version", method, q.ID, after.Version)}
+	case errors.Is(err, store.ErrAnswerKeyConflict):
+		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
+			"%s: idempotency_key already answered question %s with another answer; use a new key for a new answer", method, q.ID)}
 	case errors.Is(err, store.ErrQuestionsOff):
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf(
 			"%s: workspace %s has the questions setting off (a workspace admin turns it on with `cloudfield workspace settings --questions on`)", method, q.WorkspaceID)}
@@ -326,14 +341,18 @@ func (s *Server) questionDismiss(ctx context.Context, member domain.MemberID, ra
 // questionClosed refuses an answer that lost to an earlier change of q.
 func (s *Server) questionClosed(ctx context.Context, q *store.Question) *protocol.Error {
 	msg := fmt.Sprintf("question %s is already %s", q.ID, q.State)
+	refusal := protocol.QuestionRefusal{Reason: protocol.ErrorReasonQuestionClosed, Version: q.Version, State: q.State,
+		AnsweredBy: string(q.AnsweredBy), AnsweredThrough: q.AnsweredThrough}
 	if q.ClosedAt != nil {
 		msg += " since " + q.ClosedAt.UTC().Format("2006-01-02 15:04 UTC")
+		refusal.ClosedAt = q.ClosedAt.UTC().Format(time.RFC3339)
 	}
 	if q.AnsweredBy != "" {
 		name := string(q.AnsweredBy)
 		if m, err := s.cfg.Store.GetMember(ctx, q.AnsweredBy); err == nil {
 			name = m.DisplayName
 		}
+		refusal.AnsweredByName = name
 		msg += " by " + name
 		if q.AnsweredThrough != "" {
 			msg += " through " + q.AnsweredThrough
@@ -355,7 +374,8 @@ func (s *Server) questionClosed(ctx context.Context, q *store.Question) *protoco
 	case protocol.QuestionWithdrawn:
 		msg += ": the session withdrew it"
 	}
-	return &protocol.Error{Code: protocol.CodeConflict, Message: msg}
+	data, _ := json.Marshal(refusal)
+	return &protocol.Error{Code: protocol.CodeConflict, Message: msg, Data: data}
 }
 
 // QuestionAnswerScopes are the connector scopes, any one of which lets a

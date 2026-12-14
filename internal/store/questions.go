@@ -44,12 +44,19 @@ var ErrQuestionNoReader = errors.New("store: no session reads an answer to the q
 // the questions setting off.
 var ErrQuestionsOff = errors.New("store: the workspace's questions setting is off")
 
+// ErrQuestionVersionRequired refuses an answer that names no version to
+// a question with pictures or past version 1.
+var ErrQuestionVersionRequired = errors.New("store: the answer must name the question version it answers")
+
 // QuestionAnswer is a person's answer to a question: an option's id, or
-// words in Text.
+// words in Text. Version is the version answered, 0 for version 1 of a
+// question without pictures; Key the answer's idempotency key.
 type QuestionAnswer struct {
 	ID       string
 	OptionID string
 	Text     string
+	Version  int
+	Key      string
 	By       domain.MemberID
 	ByName   string
 	// Through names the connector and client that answered, "" for the
@@ -64,29 +71,59 @@ type QuestionAnswer struct {
 
 // QuestionOption is one answer a question offers.
 type QuestionOption struct {
-	ID    string `json:"id"`
-	Label string `json:"label"`
+	ID       string            `json:"id"`
+	Label    string            `json:"label"`
+	Pictures []QuestionPicture `json:"pictures,omitempty"`
+}
+
+// QuestionPicture is one retained capture an option shows
+// (protocol.QuestionPicture).
+type QuestionPicture struct {
+	PacketID   string `json:"packet_id"`
+	ArtifactID string `json:"artifact_id"`
+	Viewport   string `json:"viewport"`
+	Caption    string `json:"caption"`
+	Alt        string `json:"alt"`
+	Digest     string `json:"digest,omitempty"`
+	Revision   string `json:"revision,omitempty"`
+	Verified   bool   `json:"verified,omitempty"`
+	Width      int    `json:"width,omitempty"`
+	Height     int    `json:"height,omitempty"`
+	Expired    bool   `json:"expired,omitempty"`
 }
 
 // Question is a question a session asked its owner. OwnerMemberID follows
 // the run through a handoff. State is a protocol.Question* value.
 type Question struct {
-	ID              string
-	RunID           domain.RunID
-	WorkspaceID     domain.WorkspaceID
-	OwnerMemberID   domain.MemberID
-	Source          string
-	IdempotencyKey  string
-	Text            string
-	Options         []QuestionOption
-	Pick            string
-	Reason          string
-	Default         string
-	Deadline        *time.Time
-	Urgency         string
-	InPerson        bool
-	State           string
+	ID             string
+	RunID          domain.RunID
+	WorkspaceID    domain.WorkspaceID
+	OwnerMemberID  domain.MemberID
+	Source         string
+	IdempotencyKey string
+	Text           string
+	Options        []QuestionOption
+	Pick           string
+	Reason         string
+	Default        string
+	Deadline       *time.Time
+	Urgency        string
+	InPerson       bool
+	State          string
+	// Version counts the question's versions: a replacement of its
+	// pictures adds one.
+	Version   int
+	GroupID   string
+	GroupName string
+	// Answer is the option id or words an answer chose, as rows from
+	// before AnswerKind keep it. AnswerKind is option, words or default,
+	// and AnswerVersion the version answered.
 	Answer          string
+	AnswerKind      string
+	AnswerOption    string
+	AnswerWords     string
+	AnswerVersion   int
+	AnswerKey       string
 	AnsweredBy      domain.MemberID
 	AnsweredThrough string
 	// AnsweredDevice is the device the answer or dismissal came from, ""
@@ -109,7 +146,10 @@ func (q *Question) Label(id string) string {
 // QuestionStore keeps questions.
 type QuestionStore interface {
 	CreateQuestion(ctx context.Context, q *Question, maxOpen int) (bool, error)
+	ReplaceQuestion(ctx context.Context, id string, q *Question) (bool, error)
 	QuestionByID(ctx context.Context, id string) (*Question, error)
+	QuestionForReader(ctx context.Context, id string, reader domain.RunID) (*Question, error)
+	QuestionVersions(ctx context.Context, ids []string) (map[string][]QuestionVersion, error)
 	CloseQuestion(ctx context.Context, c QuestionClose) (*Question, *RunMessage, error)
 	ReopenQuestion(ctx context.Context, id string, by domain.MemberID, at time.Time) (string, error)
 	DismissQuestion(ctx context.Context, id string, by domain.MemberID, device domain.DeviceID, at time.Time) (*Question, error)
@@ -126,7 +166,8 @@ type QuestionStore interface {
 var _ QuestionStore = (*DB)(nil)
 
 const questionCols = `id, run_id, workspace_id, owner_member_id, source, idempotency_key, text, options, asker_pick, asker_reason,
-	default_option, deadline, urgency, in_person, state, answer, answered_by, answered_through, answered_device, created_at, closed_at`
+	default_option, deadline, urgency, in_person, state, answer, answered_by, answered_through, answered_device, created_at, closed_at,
+	version, group_id, group_name, answer_kind, answer_option, answer_words, answer_version, answer_key`
 
 const liveRunStatus = `status NOT IN (` + terminalStatuses + `)`
 
@@ -139,7 +180,8 @@ func scanQuestion(row interface{ Scan(...any) error }) (*Question, error) {
 	)
 	if err := row.Scan(&q.ID, &q.RunID, &q.WorkspaceID, &q.OwnerMemberID, &q.Source, &q.IdempotencyKey, &q.Text, &options,
 		&q.Pick, &q.Reason, &q.Default, &deadline, &q.Urgency, &inPerson, &q.State, &q.Answer, &q.AnsweredBy,
-		&q.AnsweredThrough, &q.AnsweredDevice, &createdAt, &closedAt); err != nil {
+		&q.AnsweredThrough, &q.AnsweredDevice, &createdAt, &closedAt, &q.Version, &q.GroupID, &q.GroupName,
+		&q.AnswerKind, &q.AnswerOption, &q.AnswerWords, &q.AnswerVersion, &q.AnswerKey); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal([]byte(options), &q.Options); err != nil {
@@ -150,11 +192,12 @@ func scanQuestion(row interface{ Scan(...any) error }) (*Question, error) {
 	return &q, nil
 }
 
-// CreateQuestion stores q as open for its run's current owner and reports
-// whether it is new. A retry under q's idempotency key returns the question
-// filed under it, or ErrQuestionKeyConflict unless text, source, urgency and
-// in_person match; an open question of the run alike in all four is
-// returned instead too, so neither returns one with weaker admission.
+// CreateQuestion stores q as version 1 of an open question for its run's
+// current owner and reports whether it is new. A retry under an
+// idempotency key the run used returns the question filed under it, or
+// ErrQuestionKeyConflict unless it asks what that key asked (askedAlike)
+// with no weaker in_person; an open question of the run that q asks alike
+// is returned instead too, so neither returns one with weaker admission.
 // With maxOpen above zero it fails ErrQuestionCap when the open questions
 // of the run's lead and the lead's live subsessions reach maxOpen; those
 // of runs that ended count against no one.
@@ -186,13 +229,12 @@ func (d *DB) CreateQuestion(ctx context.Context, q *Question, maxOpen int) (bool
 	}
 	created := false
 	err = d.inTx(ctx, func(tx *sql.Tx) error {
-		prior, txErr := scanQuestion(tx.QueryRowContext(ctx,
-			`SELECT `+questionCols+` FROM questions WHERE run_id = ? AND idempotency_key = ?`, q.RunID, q.IdempotencyKey))
+		prior, asked, txErr := questionByKey(ctx, tx, q.RunID, q.IdempotencyKey)
 		if txErr == nil {
 			// A needs-input question may have been filed in person because
 			// of another open in-person question; a retry may not know that.
 			weaker := prior.InPerson != q.InPerson && (q.Source != QuestionFromNeedsInput || !prior.InPerson)
-			if prior.Text != q.Text || prior.Source != q.Source || weaker || prior.Urgency != q.Urgency {
+			if weaker || prior.Source != q.Source || !askedAlike(asked, q) {
 				return fmt.Errorf("%w: %q", ErrQuestionKeyConflict, q.IdempotencyKey)
 			}
 			*q = *prior
@@ -209,15 +251,21 @@ func (d *DB) CreateQuestion(ctx context.Context, q *Question, maxOpen int) (bool
 				return txErr
 			}
 		}
-		prior, txErr = scanQuestion(tx.QueryRowContext(ctx,
-			`SELECT `+questionCols+` FROM questions WHERE run_id = ? AND state = 'open' AND source = ? AND text = ? AND in_person = ? AND urgency = ? LIMIT 1`,
-			q.RunID, q.Source, q.Text, boolToInt(q.InPerson), q.Urgency))
-		if txErr == nil {
-			*q = *prior
-			return nil
-		}
-		if !errors.Is(txErr, sql.ErrNoRows) {
+		rows, txErr := tx.QueryContext(ctx,
+			`SELECT `+questionCols+` FROM questions WHERE run_id = ? AND state = 'open' AND source = ? AND text = ? AND in_person = ? AND urgency = ?`,
+			q.RunID, q.Source, q.Text, boolToInt(q.InPerson), q.Urgency)
+		if txErr != nil {
 			return txErr
+		}
+		alike, txErr := scanQuestions(rows)
+		if txErr != nil {
+			return txErr
+		}
+		for _, open := range alike {
+			if askedAlike(open, q) {
+				*q = *open
+				return nil
+			}
 		}
 		if txErr = tx.QueryRowContext(ctx, `SELECT workspace_id, member_id FROM visible_runs WHERE id = ?`, q.RunID).
 			Scan(&q.WorkspaceID, &q.OwnerMemberID); txErr != nil {
@@ -238,14 +286,18 @@ func (d *DB) CreateQuestion(ctx context.Context, q *Question, maxOpen int) (bool
 				return ErrQuestionCap
 			}
 		}
-		_, txErr = tx.ExecContext(ctx, `INSERT INTO questions (`+questionCols+`)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', '', '', '', '', ?, NULL)`,
+		_, txErr = tx.ExecContext(ctx, `INSERT INTO questions (id, run_id, workspace_id, owner_member_id, source, idempotency_key, text, options,
+			asker_pick, asker_reason, default_option, deadline, urgency, in_person, state, group_id, group_name, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)`,
 			id, q.RunID, q.WorkspaceID, q.OwnerMemberID, q.Source, q.IdempotencyKey, q.Text, string(options),
-			q.Pick, q.Reason, q.Default, deadline, q.Urgency, boolToInt(q.InPerson), createdAt)
+			q.Pick, q.Reason, q.Default, deadline, q.Urgency, boolToInt(q.InPerson), q.GroupID, q.GroupName, createdAt)
 		if txErr != nil {
 			return mapConstraint(txErr, ErrNotFound)
 		}
-		q.ID, q.CreatedAt, q.State = id, ts, "open"
+		q.ID, q.CreatedAt, q.State, q.Version = id, ts, "open", 1
+		if txErr = insertQuestionVersion(ctx, tx, q, string(options), createdAt); txErr != nil {
+			return txErr
+		}
 		created = true
 		return nil
 	})
@@ -279,10 +331,19 @@ func (d *DB) QuestionByID(ctx context.Context, id string) (*Question, error) {
 // that parent's attached subsession. CloseQuestion sets the recipient.
 // Delegate, when set, is the delegate's intended call the change is, which
 // turns done in the same transaction.
+//
+// Kind is the answer's kind: option with OptionID, words with Words, or
+// default, which names no member. Version, when not zero, is the version
+// the answer chose from; Key the answer's idempotency key.
 type QuestionClose struct {
 	ID              string
 	To              string
 	Answer          string
+	Kind            string
+	OptionID        string
+	Words           string
+	Version         int
+	Key             string
 	AnsweredBy      domain.MemberID
 	AnsweredThrough string
 	AnsweredDevice  domain.DeviceID
@@ -296,12 +357,36 @@ const questionRunLive = `EXISTS (SELECT 1 FROM visible_runs WHERE id = questions
 
 const questionsOn = `workspace_id IN (SELECT id FROM workspaces WHERE questions = 1)`
 
+// ErrQuestionChanged refuses an answer to a version the question no
+// longer has.
+var ErrQuestionChanged = errors.New("store: the question changed since that version")
+
+// ErrAnswerReplayed is a retry of the answer the question already
+// records under the same idempotency key.
+var ErrAnswerReplayed = errors.New("store: the answer was already recorded under this idempotency key")
+
+// ErrAnswerKeyConflict refuses an answer whose idempotency key recorded
+// another answer.
+var ErrAnswerKeyConflict = errors.New("store: the answer idempotency key recorded another answer")
+
 // CloseQuestion applies c and returns the question as it stands after it,
 // and the reply it wrote, if any. Only one change from a state wins; a
 // losing one returns the question as the winner left it and
 // ErrQuestionClosed, or ErrQuestionsOff while its workspace has the
-// questions setting off.
+// questions setting off. It fails ErrQuestionChanged when the question is
+// in the state c changes from at another version than c.Version, and for
+// c's key ErrAnswerReplayed when the question records c already, or
+// ErrAnswerKeyConflict when it records another answer under it.
 func (d *DB) CloseQuestion(ctx context.Context, c QuestionClose) (*Question, *RunMessage, error) {
+	personal := c.AnsweredBy != "" || c.AnsweredThrough != "" || c.AnsweredDevice != ""
+	switch {
+	case c.Kind == "default" && (personal || c.To != "defaulted"):
+		return nil, nil, fmt.Errorf("store: close question %s: a default names no person", c.ID)
+	case (c.Kind == "option" || c.Kind == "words") && (c.AnsweredBy == "" || c.To == "defaulted"):
+		return nil, nil, fmt.Errorf("store: close question %s: a person's answer names the person", c.ID)
+	case c.Kind != "default" && c.Kind != "option" && c.Kind != "words":
+		return nil, nil, fmt.Errorf("store: close question %s: unknown answer kind %q", c.ID, c.Kind)
+	}
 	var from string
 	switch c.To {
 	case "answered":
@@ -323,8 +408,10 @@ func (d *DB) CloseQuestion(ctx context.Context, c QuestionClose) (*Question, *Ru
 		lost  error
 	)
 	err = d.inTx(ctx, func(tx *sql.Tx) error {
-		res, txErr := tx.ExecContext(ctx, `UPDATE questions SET state = ?, answer = ?, answered_by = ?, answered_through = ?, answered_device = ?, closed_at = ?
-			WHERE id = ? AND `+questionsOn+` AND state = `+from, c.To, c.Answer, c.AnsweredBy, c.AnsweredThrough, c.AnsweredDevice, at, c.ID)
+		res, txErr := tx.ExecContext(ctx, `UPDATE questions SET state = ?, answer = ?, answered_by = ?, answered_through = ?, answered_device = ?, closed_at = ?,
+			answer_kind = ?, answer_option = ?, answer_words = ?, answer_version = version, answer_key = ?
+			WHERE id = ? AND (? = 0 OR version = ?) AND `+questionsOn+` AND state = `+from,
+			c.To, c.Answer, c.AnsweredBy, c.AnsweredThrough, c.AnsweredDevice, at, c.Kind, c.OptionID, c.Words, c.Key, c.ID, c.Version, c.Version)
 		if txErr != nil {
 			return txErr
 		}
@@ -340,6 +427,15 @@ func (d *DB) CloseQuestion(ctx context.Context, c QuestionClose) (*Question, *Ru
 			if on, onErr := workspaceQuestionsOn(ctx, tx, q.WorkspaceID); onErr != nil || !on {
 				lost = ErrQuestionsOff
 				return onErr
+			}
+			switch {
+			case c.Key != "" && q.AnswerKey == c.Key && q.AnswerKind == c.Kind && q.AnswerOption == c.OptionID && q.AnswerWords == c.Words &&
+				q.AnsweredBy == c.AnsweredBy && (c.Version == 0 || q.AnswerVersion == c.Version):
+				lost = ErrAnswerReplayed
+			case c.Key != "" && q.AnswerKey == c.Key:
+				lost = ErrAnswerKeyConflict
+			case c.Version != 0 && q.Version != c.Version && (q.State == "open" || q.State == "defaulted" && c.To == "answered_late"):
+				lost = ErrQuestionChanged
 			}
 			return nil
 		}
@@ -445,7 +541,8 @@ func (d *DB) ReopenQuestion(ctx context.Context, id string, by domain.MemberID, 
 	err = d.db.QueryRowContext(ctx, `UPDATE questions SET
 		state = CASE WHEN `+newer+` THEN 'superseded' WHEN `+archived+` THEN 'dismissed' ELSE 'open' END,
 		closed_at = CASE WHEN `+newer+` OR `+archived+` THEN ?1 ELSE NULL END,
-		answer = '', answered_by = '', answered_through = '', answered_device = ''
+		answer = '', answered_by = '', answered_through = '', answered_device = '',
+		answer_kind = '', answer_option = '', answer_words = '', answer_version = 0, answer_key = ''
 		WHERE id = ?2 AND state = 'answered' AND answered_by = ?3 RETURNING state`, ts, id, by).Scan(&state)
 	if errors.Is(err, sql.ErrNoRows) {
 		var q *Question

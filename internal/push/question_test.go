@@ -46,7 +46,11 @@ func (h *harness) ask(run *domain.Run, key, urgency string) *store.Question {
 
 func (h *harness) closeQuestion(run *domain.Run, q *store.Question, to string) {
 	h.t.Helper()
-	if _, _, err := h.db.CloseQuestion(h.ctx, store.QuestionClose{ID: q.ID, To: to, Answer: "wait", At: time.Now()}); err != nil {
+	c := store.QuestionClose{ID: q.ID, To: to, Kind: protocol.AnswerKindDefault, Answer: "wait", At: time.Now()}
+	if to != protocol.QuestionDefaulted {
+		c.Kind, c.AnsweredBy = protocol.AnswerKindWords, q.OwnerMemberID
+	}
+	if _, _, err := h.db.CloseQuestion(h.ctx, c); err != nil {
 		h.t.Fatal(err)
 	}
 	h.publish(run, events.RunQuestionPayload{QuestionID: q.ID, State: to})

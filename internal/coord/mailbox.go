@@ -330,8 +330,8 @@ func (s *Service) Ask(ctx context.Context, from domain.RunID, p protocol.CoordAs
 	default:
 		return protocol.CoordAskResult{}, invalidParams(method, fmt.Sprintf("to must be %q or left out", protocol.CoordAskOwner))
 	}
-	if !p.Empty() {
-		return protocol.CoordAskResult{}, invalidParams(method, "options, pick, reason, default, deadline_minutes, urgency and in_person are only for to owner")
+	if !p.Empty() || p.Replaces != "" {
+		return protocol.CoordAskResult{}, invalidParams(method, "options, pick, reason, default, deadline_minutes, urgency, in_person, group and replaces are only for to owner")
 	}
 	to := domain.RunID(p.ToRunID)
 	if err := validateMessageParams(method, from, to, p.Body, p.IdempotencyKey); err != nil {

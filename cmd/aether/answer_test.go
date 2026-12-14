@@ -386,7 +386,7 @@ func TestAnswerWithAlwaysAlreadyAnswered(t *testing.T) {
 func TestAnswerAnswersASessionsQuestion(t *testing.T) {
 	item := protocol.AttentionItem{Kind: protocol.AttentionKindAsk, RunID: "r1", WorkspaceID: "ws1", Title: "Ship", Reason: "Asks you",
 		Question: &protocol.AttentionQuestion{ID: "q-1", Text: "Merge #12 now?", Source: "ask", Pick: "merge", Reason: "checks are green",
-			Options: []protocol.AttentionOption{{ID: "wait", Label: "Wait for the review"}, {ID: "merge", Label: "Merge now"}},
+			Options: []protocol.CoordQuestionOption{{ID: "wait", Label: "Wait for the review"}, {ID: "merge", Label: "Merge now"}},
 			Default: "wait", Deadline: "2026-12-04T15:00:00Z", Urgency: protocol.QuestionUrgencySoon, State: protocol.QuestionOpen}}
 	want := []string{
 		"r1 ask q-1: Merge #12 now?",
@@ -437,7 +437,7 @@ func TestAnswerSendsALateAnswerToADefaultedQuestion(t *testing.T) {
 	defaulted := func(ended bool) protocol.AttentionItem {
 		return protocol.AttentionItem{Kind: protocol.AttentionKindAsk, RunID: "r1", WorkspaceID: "ws1", Reason: "Went ahead on its default: Wait",
 			Question: &protocol.AttentionQuestion{ID: "q-1", Text: "Merge #12 now?", Source: "ask", Default: "wait", Ended: ended,
-				Options: []protocol.AttentionOption{{ID: "wait", Label: "Wait"}, {ID: "merge", Label: "Merge now"}}, State: protocol.QuestionDefaulted}}
+				Options: []protocol.CoordQuestionOption{{ID: "wait", Label: "Wait"}, {ID: "merge", Label: "Merge now"}}, State: protocol.QuestionDefaulted}}
 	}
 	list := &fakeReply{result: protocol.AttentionListResult{Items: []protocol.AttentionItem{}, Defaulted: []protocol.AttentionItem{defaulted(false)}}}
 	respond := &fakeReply{result: protocol.QuestionAnswerResult{State: protocol.QuestionAnsweredLate}}

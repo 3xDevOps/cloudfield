@@ -61,14 +61,19 @@ func (s *Service) askOwner(ctx context.Context, from domain.RunID, p protocol.Co
 			"mail does not wake session %s, so an answer would wait unread; report needs-input, whose answer comes as your next prompt", from))
 	}
 	q := newQuestion(from, store.QuestionFromAsk, p.IdempotencyKey, p.Body, p.CoordQuestionChoice, s.now())
-	created, err := s.cfg.Questions.CreateQuestion(ctx, q, protocol.CoordMaxOpenQuestions)
+	var created bool
+	if p.Replaces != "" {
+		created, err = s.cfg.Questions.ReplaceQuestion(ctx, p.Replaces, q)
+	} else {
+		created, err = s.cfg.Questions.CreateQuestion(ctx, q, protocol.CoordMaxOpenQuestions)
+	}
 	if err != nil {
 		return protocol.CoordAskResult{}, questionError(method, from, err)
 	}
 	if created {
 		s.questionChanged(ctx, q)
 	}
-	return protocol.CoordAskResult{QuestionID: q.ID}, nil
+	return protocol.CoordAskResult{QuestionID: q.ID, Version: q.Version}, nil
 }
 
 // Withdraw is coord.withdraw: it closes one of from's own open questions
@@ -109,6 +114,50 @@ func (s *Service) Withdraw(ctx context.Context, from domain.RunID, p protocol.Co
 	}
 	s.questionChanged(ctx, q)
 	return protocol.CoordWithdrawResult{QuestionID: q.ID, State: q.State}, nil
+}
+
+// QuestionRecord is coord.question: one version of a question from asked,
+// or whose reply mail reached from as its parent, with the answer given to
+// that version.
+func (s *Service) QuestionRecord(ctx context.Context, from domain.RunID, p protocol.CoordQuestionParams) (protocol.QuestionAnswerRecord, *protocol.Error) {
+	const method = protocol.MethodCoordQuestion
+	if s.cfg.Disabled || s.cfg.Questions == nil {
+		return protocol.QuestionAnswerRecord{}, unavailable(method)
+	}
+	if !s.enterRun(from) {
+		return protocol.QuestionAnswerRecord{}, runClosing(method)
+	}
+	defer s.leaveRun(from)
+	if p.QuestionID == "" || p.Version < 1 {
+		return protocol.QuestionAnswerRecord{}, invalidParams(method, "question_id and a version from 1 are required")
+	}
+	q, err := s.cfg.Questions.QuestionForReader(ctx, p.QuestionID, from)
+	if errors.Is(err, store.ErrNotFound) {
+		return protocol.QuestionAnswerRecord{}, &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf(
+			"%s: session %s did not ask question %s and no answer to it reached the session", method, from, p.QuestionID)}
+	}
+	if err != nil {
+		return protocol.QuestionAnswerRecord{}, internalError(method, err)
+	}
+	versions, err := s.cfg.Questions.QuestionVersions(ctx, []string{q.ID})
+	if err != nil {
+		return protocol.QuestionAnswerRecord{}, internalError(method, err)
+	}
+	i := slices.IndexFunc(versions[q.ID], func(v store.QuestionVersion) bool { return v.Version == p.Version })
+	if i < 0 {
+		return protocol.QuestionAnswerRecord{}, &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf(
+			"%s: question %s has no version %d; it is at version %d", method, q.ID, p.Version, q.Version)}
+	}
+	rec := protocol.QuestionAnswerRecord{QuestionID: q.ID, Version: p.Version, Current: q.Version, State: q.State, Text: q.Text,
+		Options: []protocol.CoordQuestionOption{}}
+	for _, o := range versions[q.ID][i].Options {
+		rec.Options = append(rec.Options, protocol.CoordQuestionOption{ID: o.ID, Label: o.Label, Pictures: o.Pictures})
+	}
+	if q.AnswerKind != "" && q.AnswerVersion == p.Version && q.ClosedAt != nil {
+		rec.Kind, rec.OptionID, rec.Words = q.AnswerKind, q.AnswerOption, q.AnswerWords
+		rec.AnsweredAt = q.ClosedAt.UTC().Format(time.RFC3339)
+	}
+	return rec, nil
 }
 
 // mailWakes reports whether mail starts a turn in run, which coord.ask to
@@ -158,8 +207,16 @@ func (s *Service) questionChanged(ctx context.Context, q *store.Question) {
 func newQuestion(run domain.RunID, source, key, text string, c protocol.CoordQuestionChoice, now time.Time) *store.Question {
 	q := &store.Question{RunID: run, Source: source, IdempotencyKey: key, Text: text,
 		Pick: c.Pick, Reason: c.Reason, Default: c.Default, Urgency: c.Urgency, InPerson: c.InPerson}
+	if c.Group != nil {
+		q.GroupID, q.GroupName = c.Group.ID, c.Group.Name
+	}
 	for _, o := range c.Options {
-		q.Options = append(q.Options, store.QuestionOption{ID: o.ID, Label: o.Label})
+		option := store.QuestionOption{ID: o.ID, Label: o.Label}
+		for _, p := range o.Pictures {
+			option.Pictures = append(option.Pictures, store.QuestionPicture{PacketID: p.PacketID, ArtifactID: p.ArtifactID,
+				Viewport: p.Viewport, Caption: p.Caption, Alt: p.Alt})
+		}
+		q.Options = append(q.Options, option)
 	}
 	if d := c.Deadline(); d > 0 {
 		at := now.Add(d)
@@ -176,6 +233,16 @@ func questionError(method string, run domain.RunID, err error) *protocol.Error {
 			method, run, protocol.CoordMaxOpenQuestions)}
 	case errors.Is(err, store.ErrQuestionKeyConflict):
 		return &protocol.Error{Code: protocol.CodeConflict, Message: method + ": " + err.Error() + "; use a new key for a new question"}
+	case errors.Is(err, store.ErrNotFound):
+		return &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf("%s: replaces names no question session %s asked", method, run)}
+	case errors.Is(err, store.ErrQuestionClosed):
+		return &protocol.Error{Code: protocol.CodeConflict, Message: method + ": the question replaces names is no longer open; read your inbox for what closed it"}
+	case errors.Is(err, store.ErrQuestionNeedsInput):
+		return invalidParams(method, "a needs-input question cannot be replaced; your next report replaces it")
+	case errors.Is(err, store.ErrQuestionsOff):
+		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": the workspace has the questions setting off"}
+	case errors.Is(err, store.ErrQuestionReplaceChanges):
+		return invalidParams(method, "replaces keeps the text, options, default, urgency, in_person and group of the question and changes only pictures, pick and reason; ask a new question to change more")
 	}
 	return internalError(method, err)
 }
@@ -332,10 +399,19 @@ func (s *Service) RunQuestions(ctx context.Context, runs []domain.RunID, default
 // changes. The mail of an answer a grant passed names the member's
 // Assistant and the grant, which a.Through holds, and says it is not the
 // member's consent for restricted actions (the liaison plan's reply rule).
+// The answer binds to a.Version, or to version 1 of a question without
+// pictures when a.Version is 0; store.ErrQuestionChanged refuses another.
 func (s *Service) AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*store.Question, error) {
 	q, err := s.Question(ctx, a.ID)
 	if err != nil {
 		return nil, err
+	}
+	version := a.Version
+	if version == 0 {
+		if q.Version > 1 || hasPictures(q) {
+			return q, fmt.Errorf("question %s is at version %d: %w", q.ID, q.Version, store.ErrQuestionVersionRequired)
+		}
+		version = 1
 	}
 	answer := a.Text
 	shown := strings.Map(func(r rune) rune {
@@ -351,6 +427,7 @@ func (s *Service) AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*
 	case a.Through != "":
 		who += " through " + a.Through
 	}
+	kind, pictures := protocol.AnswerKindWords, ""
 	if a.OptionID != "" {
 		label := q.Label(a.OptionID)
 		if label == "" {
@@ -358,35 +435,49 @@ func (s *Service) AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*
 		}
 		// The session wrote the label: quoted on one line, it cannot pass for
 		// more of the person's answer or for another mail.
-		answer = a.OptionID
+		answer, kind, pictures = a.OptionID, protocol.AnswerKindOption, pictureLines(q, a.OptionID)
 		shown = fmt.Sprintf("%s chose option %s: %q", cleanCoordText(who, protocol.CoordMaxBodyBytes), a.OptionID, cleanCoordText(label, protocol.CoordMaxBodyBytes))
 	}
 	to := protocol.QuestionAnswered
 	if q.State == protocol.QuestionDefaulted {
 		to = protocol.QuestionAnsweredLate
 	}
-	c := store.QuestionClose{ID: q.ID, To: to, Answer: answer, AnsweredBy: a.By, AnsweredThrough: a.Through, AnsweredDevice: a.Device, At: s.now(), Delegate: a.Delegate}
+	c := store.QuestionClose{ID: q.ID, To: to, Answer: answer, Kind: kind, OptionID: a.OptionID, Version: version, Key: a.Key,
+		AnsweredBy: a.By, AnsweredThrough: a.Through, AnsweredDevice: a.Device, At: s.now(), Delegate: a.Delegate}
+	if kind == protocol.AnswerKindWords {
+		c.Words = a.Text
+	}
 	if q.Source != store.QuestionFromNeedsInput {
-		quoted := quoteQuestion(q.Text)
-		switch {
-		case a.OptionID != "" && to == protocol.QuestionAnsweredLate:
-			c.Reply = questionMail(q, to, fmt.Sprintf("Your question %s (%s) was answered after your default was taken:", q.ID, quoted), shown)
-		case a.OptionID != "":
-			c.Reply = questionMail(q, to, fmt.Sprintf("Your question %s (%s) was answered:", q.ID, quoted), shown)
-			c.ParentReply = questionMail(q, to, fmt.Sprintf("Your subsession %s ended before its question %s (%s) was answered. Its answer:", q.RunID, q.ID, quoted), shown)
-		case to == protocol.QuestionAnsweredLate:
-			c.Reply = questionMail(q, to, fmt.Sprintf("%s answered your question %s (%s) after your default was taken:", who, q.ID, quoted), shown)
-		default:
-			c.Reply = questionMail(q, to, fmt.Sprintf("Your question %s (%s) was answered by %s:", q.ID, quoted, who), shown)
-			c.ParentReply = questionMail(q, to, fmt.Sprintf("Your subsession %s ended before its question %s (%s) was answered. %s answered:", q.RunID, q.ID, quoted, who), shown)
+		asked, inWords := askedPhrase(q), ""
+		if versioned(q) {
+			inWords = " in words"
 		}
-		if a.Delegate != nil && a.Delegate.GrantID != "" {
-			consent := fmt.Sprintf("\nThis is not %s's consent for releases, credentials, repository settings or other restricted actions.", cleanCoordText(a.ByName, protocol.CoordMaxBodyBytes))
-			for _, m := range []*store.RunMessage{c.Reply, c.ParentReply} {
-				if m != nil {
-					m.Body += consent
+		mails := func(tail string) {
+			c.Reply, c.ParentReply = nil, nil
+			switch {
+			case kind == protocol.AnswerKindOption && to == protocol.QuestionAnsweredLate:
+				c.Reply = questionMail(q, to, fmt.Sprintf("Your %s was answered after your default was taken:", asked), shown, tail)
+			case kind == protocol.AnswerKindOption:
+				c.Reply = questionMail(q, to, fmt.Sprintf("Your %s was answered:", asked), shown, tail)
+				c.ParentReply = questionMail(q, to, fmt.Sprintf("Your subsession %s ended before its %s was answered. Its answer:", q.RunID, asked), shown, tail)
+			case to == protocol.QuestionAnsweredLate:
+				c.Reply = questionMail(q, to, fmt.Sprintf("%s answered your %s%s after your default was taken:", who, asked, inWords), shown, tail)
+			default:
+				c.Reply = questionMail(q, to, fmt.Sprintf("Your %s was answered by %s%s:", asked, who, inWords), shown, tail)
+				c.ParentReply = questionMail(q, to, fmt.Sprintf("Your subsession %s ended before its %s was answered. %s answered%s:", q.RunID, asked, who, inWords), shown, tail)
+			}
+			if a.Delegate != nil && a.Delegate.GrantID != "" {
+				consent := fmt.Sprintf("\nThis is not %s's consent for releases, credentials, repository settings or other restricted actions.", cleanCoordText(a.ByName, protocol.CoordMaxBodyBytes))
+				for _, m := range []*store.RunMessage{c.Reply, c.ParentReply} {
+					if m != nil {
+						m.Body += consent
+					}
 				}
 			}
+		}
+		mails(pictures)
+		if pictures != "" && longestMail(c.Reply, c.ParentReply) > protocol.CoordMaxBodyBytes {
+			mails(pictureReference(s.cli(ctx, q.RunID), q.ID, version))
 		}
 		most := protocol.CoordMaxBodyBytes
 		for _, m := range []*store.RunMessage{c.Reply, c.ParentReply} {
@@ -415,6 +506,60 @@ func (s *Service) AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*
 	return q, nil
 }
 
+func hasPictures(q *store.Question) bool {
+	return slices.ContainsFunc(q.Options, func(o store.QuestionOption) bool { return len(o.Pictures) > 0 })
+}
+
+// versioned reports whether q's mail names its version: a question with
+// pictures, a group or a replacement. Any other's mail reads as before
+// versions.
+func versioned(q *store.Question) bool {
+	return q.Version > 1 || q.GroupID != "" || hasPictures(q)
+}
+
+func askedPhrase(q *store.Question) string {
+	if versioned(q) {
+		return fmt.Sprintf("question %s (%s), version %d,", q.ID, quoteQuestion(q.Text), q.Version)
+	}
+	return fmt.Sprintf("question %s (%s)", q.ID, quoteQuestion(q.Text))
+}
+
+// pictureLines lists the pictures of q's option id, one line each, as the
+// reply mail names them.
+func pictureLines(q *store.Question, id string) string {
+	var b strings.Builder
+	for _, o := range q.Options {
+		if o.ID != id {
+			continue
+		}
+		for i, p := range o.Pictures {
+			fmt.Fprintf(&b, "\nOption %s picture %d: %s, packet %s, artifact %s", o.ID, i+1, p.Viewport, p.PacketID, p.ArtifactID)
+			if p.Digest != "" {
+				b.WriteString(", digest " + p.Digest)
+			}
+			if p.Revision != "" {
+				b.WriteString(", revision " + p.Revision)
+			}
+			b.WriteString(".")
+		}
+	}
+	return b.String()
+}
+
+func pictureReference(cli, id string, version int) string {
+	return fmt.Sprintf("\nIts pictures do not fit this mail: read them with `%s question %s --version %d`.", cli, id, version)
+}
+
+func longestMail(ms ...*store.RunMessage) int {
+	n := 0
+	for _, m := range ms {
+		if m != nil {
+			n = max(n, len(m.Body))
+		}
+	}
+	return n
+}
+
 // QuestionSettled tells Needs you and pushes that the delivery of q's
 // answer as its run's next prompt settled, delivered or uncertain.
 func (s *Service) QuestionSettled(ctx context.Context, q *store.Question) {
@@ -436,10 +581,15 @@ func (s *Service) SupersedeNeedsInput(ctx context.Context, run domain.RunID, pos
 }
 
 // questionMail is the reply an answer writes: the cleaned head, then the
-// answer as the person wrote it. CloseQuestion picks its recipient.
-func questionMail(q *store.Question, to, head, shown string) *store.RunMessage {
+// answer as the person wrote it, then tail, which the server wrote.
+// CloseQuestion picks its recipient.
+func questionMail(q *store.Question, to, head, shown, tail string) *store.RunMessage {
 	return &store.RunMessage{WorkspaceID: q.WorkspaceID, FromRun: q.RunID, CorrelationID: q.ID,
-		Body: cleanCoordText(head, protocol.CoordMaxBodyBytes) + " " + shown, IdempotencyKey: "question:" + q.ID + ":" + to}
+		Body: cleanCoordText(head, protocol.CoordMaxBodyBytes) + " " + shown + tail, IdempotencyKey: replyKey(q, to)}
+}
+
+func replyKey(q *store.Question, to string) string {
+	return fmt.Sprintf("question:%s:%d:%s", q.ID, q.Version, to)
 }
 
 func quoteQuestion(text string) string {
@@ -473,14 +623,18 @@ func (s *Service) defaultDueQuestions(ctx context.Context) {
 			return
 		}
 		for _, q := range due {
+			head := cleanNoticeText(fmt.Sprintf("Nobody answered your %s by its deadline, so your default stands: %s (%s).",
+				askedPhrase(q), q.Label(q.Default), q.Default), protocol.CoordMaxBodyBytes)
+			tail := pictureLines(q, q.Default)
+			if len(head)+len(tail) > protocol.CoordMaxBodyBytes {
+				tail = pictureReference(s.cli(ctx, q.RunID), q.ID, q.Version)
+			}
 			reply := &store.RunMessage{WorkspaceID: q.WorkspaceID, FromRun: q.RunID, CorrelationID: q.ID,
-				IdempotencyKey: "question:" + q.ID + ":" + protocol.QuestionDefaulted,
-				Body: cleanNoticeText(fmt.Sprintf("Nobody answered your question %s (%s) by its deadline, so your default stands: %s (%s).",
-					q.ID, quoteQuestion(q.Text), q.Label(q.Default), q.Default), protocol.CoordMaxBodyBytes)}
+				IdempotencyKey: replyKey(q, protocol.QuestionDefaulted), Body: head + tail}
 			closed, wrote, err := s.cfg.Questions.CloseQuestion(ctx, store.QuestionClose{ID: q.ID, To: protocol.QuestionDefaulted,
-				Answer: q.Default, At: s.now(), Reply: reply})
+				Answer: q.Default, Kind: protocol.AnswerKindDefault, OptionID: q.Default, Version: q.Version, At: s.now(), Reply: reply})
 			switch {
-			case errors.Is(err, store.ErrQuestionClosed), errors.Is(err, store.ErrQuestionsOff):
+			case errors.Is(err, store.ErrQuestionClosed), errors.Is(err, store.ErrQuestionsOff), errors.Is(err, store.ErrQuestionChanged):
 				continue
 			case err != nil:
 				slog.Warn("coord: take a question's default; the next sweep tries again", "question", q.ID, "error", err)

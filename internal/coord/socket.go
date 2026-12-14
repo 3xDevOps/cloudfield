@@ -597,6 +597,13 @@ func (s *Service) handleParsed(ctx context.Context, run domain.RunID, req protoc
 			return resp
 		}
 		result, rpcErr = s.Withdraw(ctx, run, p)
+	case protocol.MethodCoordQuestion:
+		p, perr := decodeParams[protocol.CoordQuestionParams](req.Method, req.Params)
+		if perr != nil {
+			resp.Error = perr
+			return resp
+		}
+		result, rpcErr = s.QuestionRecord(ctx, run, p)
 	case protocol.MethodCoordReport:
 		p, perr := decodeParams[protocol.CoordReportParams](req.Method, req.Params)
 		if perr != nil {

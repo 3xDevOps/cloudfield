@@ -154,6 +154,8 @@ func Run(ctx context.Context, args []string, cfg Config) (int, error) {
 		result, err = childCommand(ctx, cfg.Socket, args[1:], cfg.In, cfg.ErrOut)
 	case "branch":
 		result, err = branch(ctx, cfg.Socket, args[1:])
+	case "question":
+		result, err = question(ctx, cfg.Socket, args[1:])
 	default:
 		return fail(cfg.Out, protocol.CodeMethodNotFound, "unknown command: "+args[0])
 	}
@@ -177,6 +179,7 @@ Commands:
   ack         acknowledge the inbox batch you handled
   ask         ask any live session a durable question
   reply       answer a durable question
+  question    read a question you asked your owner and its answer
   report      record your state: an outcome, a question, or what you wait on
   branch      name this session's git branch after reading your first prompt
   memory      search and add team memory notes
@@ -255,6 +258,15 @@ it, your first turn ended (Cloudfield then names it after the session's
 title), it was pushed to a remote, a pull request or a subsession was
 started from it, or a member pulled it; a later call is refused with the
 reason.
+`,
+	"question": `usage: aether-internal question <question-id> --version <n>
+
+Read version <n> of a question you asked your owner, or one whose answer
+reached you as the parent of an ended subsession: its text, the options
+and pictures that version offered, and the answer given to it, with kind
+option, words or default. An answer in words is the person's text as
+written and names no option. Answer mail names this command when the
+chosen option's pictures do not fit the mail.
 `,
 	"reply": `usage: aether-internal reply --question-id <id> (--body <text> | --body-file <path>) [--idempotency-key <key>]
 
@@ -393,6 +405,29 @@ func writeHelp(out io.Writer, command, name, extra string) (int, error) {
 		return ExitFailure, fmt.Errorf("write help: %w", err)
 	}
 	return ExitOK, nil
+}
+
+func question(ctx context.Context, socket string, args []string) (protocol.QuestionAnswerRecord, error) {
+	fs := newFlags("question")
+	version := fs.Int("version", 0, "the question version to read")
+	id := ""
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		id, args = args[0], args[1:]
+	}
+	if err := parseFlags(fs, args); err != nil {
+		return protocol.QuestionAnswerRecord{}, err
+	}
+	if id == "" && fs.NArg() == 1 {
+		id = fs.Arg(0)
+	} else if fs.NArg() != 0 {
+		id = ""
+	}
+	if id == "" || *version < 1 {
+		return protocol.QuestionAnswerRecord{}, usageError("question requires one question id and --version from 1")
+	}
+	var out protocol.QuestionAnswerRecord
+	err := coordtransport.Call(ctx, socket, protocol.MethodCoordQuestion, protocol.CoordQuestionParams{QuestionID: id, Version: *version}, &out)
+	return out, err
 }
 
 func branch(ctx context.Context, socket string, args []string) (protocol.RunBranchNameResult, error) {
