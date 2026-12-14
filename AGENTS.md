@@ -6,8 +6,16 @@ the operational guides needed to run them on your own hardware.
 
 ## Public documentation
 
-Project documentation lives in `docs/`. Read the guides affected by a change
-before editing code, and update those guides when behavior or commands change.
+Write for users in [docs/](docs/README.md). Top-level Markdown there ships
+in the product. Read the affected guides before changing code. Update them
+in the same pull request as any user-visible behavior, command or UI change.
+Link each new guide from the reader task it supports in `docs/README.md`.
+
+Put new engineering notes, design records and contributor guides in
+[engineering/](engineering/README.md). Never put working notes in `docs/`.
+For an existing reference, follow the engineering index and edit the file
+it links to, even if that file still lives under `docs/`. Keep one copy.
+Keep temporary scratch work out of git. Both directories are public.
 The repository does not contain private planning, tracker, or deployment data.
 
 Docs carry no fluff. Every sentence earns its place; cut filler, marketing
@@ -280,6 +288,7 @@ Many sessions share the same CI runners.
   packages.
 - `web/` contains the embedded dashboard source.
 - `desktop/` and `android/` are the two thin shells around the dashboard.
-- `docs/` contains public operational and protocol documentation.
+- `docs/` contains the guides shipped to users.
+- `engineering/` contains contributor guides and engineering records.
 
 `CLAUDE.md` carries the same public guidance for tools that look for that file.
