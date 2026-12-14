@@ -3393,8 +3393,8 @@ end waits to go on ([How a session ends](#how-a-session-ends)).
 The new sandbox is built on the session's branch. The call answers at once,
 and the session shows the step the start is at: `Starting sandbox`, then
 `Checking out the branch` and `Running setup` in a VM, then `Reopening the
-conversation`. A start that has not
-finished after 5 minutes fails.
+conversation`. The start has 5 minutes, excluding time spent running a
+[setup script](environments.md#setup-script) or waiting for one to finish.
 
 - **The checkout.** A checkout the server still keeps
   ([A kept checkout](#a-kept-checkout)), a directory or a VM
