@@ -474,10 +474,10 @@ func (c *sessionCaller) Call(ctx context.Context, method string, params json.Raw
 }
 
 // The Assistant asks before pausing or resuming another member's session,
-// and before resuming a session whose sandbox was released, which starts a
-// new one; pausing or resuming the member's own session that keeps its
-// sandbox runs at once.
-func TestPauseAndResumeAskFirstForAnotherMembersSessionOrAReleasedSandbox(t *testing.T) {
+// and before resuming a session that has no sandbox, which starts a new
+// one; pausing or resuming the member's own session that keeps its sandbox
+// runs at once.
+func TestPauseAndResumeAskFirstForAnotherMembersSessionOrNoSandbox(t *testing.T) {
 	session := func(member, sandbox string) string {
 		return `{"id":"run-1","title":"Fix login","member_id":"` + member + `","status":"running","sandbox":` + sandbox + `}`
 	}
@@ -490,6 +490,8 @@ func TestPauseAndResumeAskFirstForAnotherMembersSessionOrAReleasedSandbox(t *tes
 		{"pause of another member's session", protocol.MethodRunPause, session("m2", awake), `Pause session run-1 ("Fix login"), owned by Grace`},
 		{"resume of another member's session", protocol.MethodRunResume, session("m2", awake), `Resume session run-1 ("Fix login"), owned by Grace`},
 		{"resume of a session whose sandbox was released", protocol.MethodRunResume, session("m1", `{"state":"none","released_at":"2026-12-01T10:00:00Z"}`),
+			`Resume session run-1 ("Fix login") in a new sandbox`},
+		{"resume of a session with no sandbox and no release", protocol.MethodRunResume, session("m1", `{"state":"none"}`),
 			`Resume session run-1 ("Fix login") in a new sandbox`},
 		{"resume of a session whose sandbox is being released", protocol.MethodRunResume, session("m1", `{"state":"releasing","step":"Saving work"}`),
 			`Resume session run-1 ("Fix login") in a new sandbox`},

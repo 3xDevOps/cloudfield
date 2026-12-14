@@ -32,8 +32,8 @@ Read tier, free to call:
 Reversible tier, runs at once: `aether_pause_session`, `aether_resume_session`, and
 `aether_watch`: watch a session or pull request, or change or pause a
 watch. `aether_resume_session` on an ended session reopens it in a sandbox, a
-Background session as a Standard one, and on a session whose sandbox was
-released starts a new one, so it blocks until the member approves a card, as
+Background session as a Standard one, and on a session that has no sandbox,
+or whose sandbox is being released, starts a new one, so it blocks until the member approves a card, as
 the confirmed tier does. So do `aether_pause_session` and
 `aether_resume_session` on another member's session.
 

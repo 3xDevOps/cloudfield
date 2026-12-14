@@ -280,7 +280,7 @@ func (s *Server) dispatch(ctx context.Context, req protocol.Request) (json.RawMe
 // first, and names the ended session a run.resume reopens. A call on
 // another member's session is confirmed like every other write on one. A
 // resume that reopens an ended session, or starts a new sandbox for an open
-// one whose sandbox was released, starts it on the member's login as a
+// one that has none, starts it on the member's login as a
 // launch does, so it is confirmed like run.relaunch.
 func (s *Server) pausesOrResumes(ctx context.Context, req protocol.Request) (bool, string, *protocol.Error) {
 	if req.Method != protocol.MethodRunPause && req.Method != protocol.MethodRunResume {
@@ -301,14 +301,15 @@ func (s *Server) pausesOrResumes(ctx context.Context, req protocol.Request) (boo
 	if domain.RunStatus(run.Status).Terminal() {
 		return true, run.ID, nil
 	}
-	return run.MemberID != s.Member || releasedSandbox(run), "", nil
+	return run.MemberID != s.Member || noSandbox(run), "", nil
 }
 
-// releasedSandbox reports an open session whose sandbox was released or is
-// being released, as the server judges it when a resume starts a new one.
-func releasedSandbox(run protocol.Run) bool {
+// noSandbox reports an open session that has no sandbox or whose sandbox is
+// being released, so a resume starts a new one. A sandbox record lost to a
+// server restart reports none with no released_at.
+func noSandbox(run protocol.Run) bool {
 	sb := run.Sandbox
-	return sb != nil && (sb.State == protocol.SandboxReleasing || sb.State == protocol.SandboxNone && sb.ReleasedAt != nil)
+	return sb != nil && (sb.State == protocol.SandboxReleasing || sb.State == protocol.SandboxNone)
 }
 
 // answersQuestions refuses question.answer to a member who does not use

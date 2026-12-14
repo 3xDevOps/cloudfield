@@ -83,7 +83,7 @@ var resumeOpen = runSummary(func(p protocol.RunResumeParams, run protocol.Run) s
 	switch {
 	case domain.RunStatus(run.Status).Terminal():
 		return endedVerb(p, run)
-	case releasedSandbox(run):
+	case noSandbox(run):
 		return "Resume %s in a new sandbox"
 	}
 	return "Resume %s"
