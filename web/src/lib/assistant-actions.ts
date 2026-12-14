@@ -70,7 +70,7 @@ const toolMethods: Record<string, string | string[] | ((input: Record<string, un
   aether_unwatch: 'watch.delete',
 }
 
-function toolMethod(tool: string, input: Record<string, unknown>): string[] {
+export function toolMethod(tool: string, input: Record<string, unknown>): string[] {
   const method = toolMethods[tool]
   const named = typeof method === 'function' ? method(input) : method
   return named === undefined ? [] : [named].flat()
@@ -184,7 +184,7 @@ function runTarget(id: string): ActionTarget {
   return { kind: 'run', id, route: { name: 'run', params: { runId: id } } }
 }
 
-function target(tool: string, input: Record<string, unknown>, result: Record<string, unknown>, saved?: AssistantActionRecord): ActionTarget | undefined {
+export function target(tool: string, input: Record<string, unknown>, result: Record<string, unknown>, saved?: AssistantActionRecord): ActionTarget | undefined {
   if (tool === 'aether_remember') {
     const id = text(record(result.preference).id)
     return id ? { kind: 'preference', id, route: { name: 'settings', params: { section: 'memory', entry: id } } } : undefined
