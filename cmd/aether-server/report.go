@@ -130,6 +130,7 @@ func report(args []string) {
 		Tools:        rep.Tools,
 		Subagent:     rep.Subagent,
 		TurnStart:    rep.TurnStart,
+		PromptTurns:  rep.PromptTurns,
 		Stop:         rep.Stop && harness == "claude",
 		LastMessage:  rep.LastMessage,
 		SessionEnd:   rep.SessionEnd,

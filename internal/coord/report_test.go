@@ -161,13 +161,13 @@ func TestRunReportCarriesTurnStartAndSessionEnd(t *testing.T) {
 	}
 	client := h.dial(t, run)
 	for _, state := range []agentstatus.State{agentstatus.Working, agentstatus.Idle} {
-		if err := client.Call(protocol.MethodRunReport, protocol.RunReportParams{State: string(state), TurnStart: true, SessionEnd: true}, nil); err != nil {
+		if err := client.Call(protocol.MethodRunReport, protocol.RunReportParams{State: string(state), TurnStart: true, SessionEnd: true, PromptTurns: true}, nil); err != nil {
 			t.Fatalf("run.report %s turn_start session_end: %v", state, err)
 		}
 	}
 	_, got := sink.reports()
-	if len(got) != 2 || !got[0].TurnStart || got[1].TurnStart || got[0].SessionEnd || !got[1].SessionEnd {
-		t.Fatalf("reports %+v, want turn start only on the working report and session end only on the idle one", got)
+	if len(got) != 2 || !got[0].TurnStart || got[1].TurnStart || got[0].SessionEnd || !got[1].SessionEnd || !got[0].PromptTurns || !got[1].PromptTurns {
+		t.Fatalf("reports %+v, want turn start only on the working report, session end only on the idle one, and prompt_turns on both", got)
 	}
 }
 

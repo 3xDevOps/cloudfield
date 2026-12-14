@@ -51,7 +51,9 @@ func seedLastUsed(r *domain.Run, sc sidecar) time.Time {
 func (s *Scheduler) agentAtWork(e *supervised) bool {
 	s.mu.Lock()
 	paused := e.personPaused
-	working := e.memorySaved > 0 || e.reporter != harness.ReporterNone && e.activity == domain.ActivityWorking ||
+	// A turn a shown question holds through still reports working.
+	working := e.memorySaved > 0 || e.reporter != harness.ReporterNone &&
+		(e.activity == domain.ActivityWorking || e.questionHeld(e.agentReport, false)) ||
 		e.activity == domain.ActivityWaitingTools || e.betweenTurns
 	s.mu.Unlock()
 	if paused {
