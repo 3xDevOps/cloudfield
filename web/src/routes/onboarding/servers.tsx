@@ -344,7 +344,8 @@ function OwnServer({ defaultOpen }: { defaultOpen: boolean }) {
         <p>On a Linux machine with Docker, run:</p>
         <CopyableCommand command={installCommand} />
         <p>
-          Setup ends by printing a claim link: paste it above. Whoever uses it first becomes the server&apos;s admin. It
+          Run the command under “Start the server here” in the setup output. Then paste the claim link above. Whoever
+          uses it first becomes the server&apos;s admin. It
           lasts 30 minutes; to print a new one, run:
         </p>
         <CopyableCommand command="sudo cloudfield-server edge claim-code" />

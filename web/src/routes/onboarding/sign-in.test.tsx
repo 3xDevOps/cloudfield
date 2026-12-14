@@ -356,7 +356,7 @@ describe('the servers an account reaches', () => {
       expect(screen.getByText(command).className).not.toContain('pre-wrap')
       expect(screen.getByRole('button', { name: `Copy ${command}` })).toBeDefined()
     }
-    expect(screen.getByText(/Setup ends by printing a claim link/)).toBeDefined()
+    expect(screen.getByText(/Run the command under “Start the server here” in the setup output\. Then paste the claim link above\./)).toBeDefined()
     const field = screen.getByRole('textbox', { name: 'Have a link to a server?' })
     expect(field.getAttribute('placeholder')).toBe('Paste an invite or claim link')
     expect(field.className).toContain('placeholder:font-sans')
