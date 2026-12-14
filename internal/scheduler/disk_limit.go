@@ -40,12 +40,14 @@ const (
 
 // diskMeasure is the guard's last counted measure of a sandbox: its parts,
 // when the reading began, when the guard first saw the sandbox, before
-// which no reading counts, and the total the sleep event last carried.
+// which no reading counts, and the total and checkout base the sleep event
+// last carried.
 type diskMeasure struct {
-	parts runtime.DiskParts
-	at    time.Time
-	since time.Time
-	shown int64
+	parts     runtime.DiskParts
+	at        time.Time
+	since     time.Time
+	shown     int64
+	shownBase int64
 }
 
 // diskLimit is the most one session's sandbox may take of the disk; zero
@@ -201,10 +203,11 @@ func (s *Scheduler) judgeDiskLocked(e *supervised, p runtime.DiskParts, at time.
 		}
 		return 0
 	}
-	shown = first || max(total-e.disk.shown, e.disk.shown-total) >= diskShownStep || limit > 0 && band(total) != band(e.disk.shown)
+	moved := func(n, last int64) bool { return max(n-last, last-n) >= diskShownStep }
+	shown = first || moved(total, e.disk.shown) || moved(p.Base, e.disk.shownBase) || limit > 0 && band(total) != band(e.disk.shown)
 	e.disk.parts, e.disk.at = p, at
 	if shown {
-		e.disk.shown = total
+		e.disk.shown, e.disk.shownBase = total, p.Base
 	}
 	if limit <= 0 {
 		e.diskAllowance, e.diskAtSleep = 0, false
