@@ -28,8 +28,7 @@ Inside a Docker container, the session directory appears at both
 `/run/cloudfield` and `/run/aether`, two read-only binds of the same host
 directory, so a file the server writes shows at both paths. In a session
 micro VM the guest helper binds the directory it mounts at `/run/aether` at
-`/run/cloudfield` too, read-only, with `coord3.sock` working at both
-([Forwarded sockets](vm-guest.md#forwarded-sockets)). A container created
+`/run/cloudfield` too, read-only, with `coord3.sock` working at both. A container created
 by an older server, and a VM still running an older server's helper (one
 saved before the update, until its next cold boot), has only
 `/run/aether`. The paths the server gives an agent (its launch arguments
@@ -617,8 +616,7 @@ Neither shows the body. Bodies come from `cfd messages` and
 `coord.messages.list`.
 Board > **Lanes** marks each send on the sender's and recipient's lanes at
 the time it was sent, draws it as a link for the focused lane, and clicking
-it shows the bodies
-([dashboard-frontend.md](dashboard-frontend.md#lanes)).
+it shows the bodies.
 
 `workspace.timeline` pages forward from `after_seq`, or with `newest: true`
 backward from `before_seq` (zero: the log head; pass the previous page's
@@ -2138,8 +2136,7 @@ What a report does depends on the session:
   `--until` replaces the conditions; waiting without it keeps them; any
   other report, a person's prompt or a resume of the ended session cancels them
   ([session waits](watches.md#session-waits)). Session details shows them
-  under **Waiting until**
-  ([dashboard-frontend.md](dashboard-frontend.md#details)). A parent with unfinished
+  under **Waiting until**. A parent with unfinished
   subsessions shows `waiting-agents` at turn end without reporting it, as
   [Subsessions](#subsessions) describes.
 - **Answered report.** `cloudfield-internal report answered --summary '<what you
