@@ -3537,6 +3537,14 @@ launch defaults. **Cmd+Enter** on Mac and **Ctrl+Enter**
 elsewhere submit the open form when **Launch** is enabled. With a mouse or
 trackpad, **Launch** shows that shortcut as a keycap.
 
+The summary above **Launch** also describes the button to screen readers.
+It stays in view as the form scrolls on desktop and portrait phones.
+On a phone in landscape it scrolls with the fields to leave room above
+the keyboard. **Model** shows the listed name, the exact id for an unlisted
+model, or **Agent default**. **Sandbox** shows the **Permission** tier and
+**Prompts** shows the selected **Permission prompts** label. Each appears
+only when the form offers its control.
+
 The task and launch settings save on change in browser-local storage, scoped
 to the server and signed-in member. Refreshing or reopening the dashboard in
 the same browser profile restores a collapsed draft and offers the closed
@@ -3562,8 +3570,9 @@ Below 768px the same form is a bottom sheet (`phone-launch.tsx`): **Task**
 first, focused; then the **Repository** chip, the base
 branch as muted text ("from main"; sessions always start from it) and the
 **Agent** chip; then **Launch** pinned under the form. Mode, Model, Effort,
-the account and fallback, Permission, Subsessions, extra repositories, Session limits and
-**New branch name** sit under **More options**, whose caption names the mode
+the account and fallback, Permission, Permission prompts, Subsessions,
+extra repositories, Session limits and **New branch name** sit under
+**More options**, whose caption names the mode
 and, on a shared account, "<owner>'s account", only the name truncated.
 The Agent chip's list ends with **Install more agents…**, as on desktop.
 Closing the sheet returns focus to what opened it. The repository starts
@@ -3575,10 +3584,9 @@ on desktop. A line under the chips says which of the two match that session. A r
 this launch. If the chosen workspace is deleted while the form is open,
 Launch turns off and a callout says so; the task is kept. With no workspace
 at all the sheet says so and offers **Add a
-workspace**, which opens Manage workspaces. A refusal shows between the
-form and Launch, outside the scrolling form, so the keyboard cannot hide it;
-past 40% of the screen it scrolls. So a quick task is three steps: **New**,
-type, Launch.
+workspace**, which opens Manage workspaces. A refusal scrolls into view
+at the end of the form. With the keyboard open you can scroll between
+the refusal and the fields while **Launch** stays above the keyboard.
 
 **Sharing from another app.** Opening `/?new=1&prompt=<encodeURIComponent(text)>`, or
 the gateway URL with `&new=1&prompt=...` through an edge, opens New session
@@ -3647,10 +3655,13 @@ installed; an empty task is left out.
 `run.launch` and passed to the agent as is
 ([per-agent flags](harnesses.md#choose-a-model)). Its first entry, **Agent
 default**, sends no `model` and shows what that default resolves to when the
-agent reports it, in the list and on the closed field (`Agent default ·
-Opus 5.5`). The rest come from `agent.models` for the chosen agent and
-account, fetched when the field first shows and kept for the page session;
-the refresh button asks again with `refresh: true`. The list says when it is
+agent reports it, in the list, on the closed field and above **Launch**
+(`Agent default · Opus 5.5`). The summary and picker share the
+`agent.models` result for the chosen agent and account for the page session.
+On desktop and phone, opening **New session** can list models and start
+your environment, even before you expand **More options**. Listing models
+on a shared account never starts its owner's environment.
+The refresh button asks again with `refresh: true`. The list says when it is
 the agent's cache, and shows a failed discovery's error verbatim without
 blocking a choice, after **List from <age>** when it keeps the last list that
 worked. Search matches id, name and description;
