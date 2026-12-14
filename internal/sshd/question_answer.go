@@ -19,18 +19,21 @@ import (
 )
 
 func init() {
-	registerQuestionMethod(protocol.MethodQuestionAnswer, (*Server).questionAnswer)
-	registerQuestionMethod(protocol.MethodQuestionDismiss, (*Server).questionDismiss)
+	registerMethod(protocol.MethodQuestionAnswer, questionMethod(protocol.MethodQuestionAnswer, (*Server).questionAnswer))
+	registerMethod(protocol.MethodQuestionDismiss, questionMethod(protocol.MethodQuestionDismiss, (*Server).questionDismiss))
 }
 
-// registerQuestionMethod registers h behind the steer check on the asking
-// session, with one not-found for a question that does not exist and one
-// in a workspace the caller cannot reach.
-func registerQuestionMethod(method string, h methodHandler) {
-	g := guarded(method, permissions.Steer, questionTarget, h)
-	registerMethod(method, func(s *Server, ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
-		out, perr := g(s, ctx, member, params)
-		if perr != nil && perr.Code == protocol.CodeNotFound {
+// questionMethod is h behind the steer check on the asking session. Until
+// h runs, one not-found stands for a question that does not exist and one
+// in a workspace the caller cannot reach; h's own refusals pass unchanged.
+func questionMethod(method string, h methodHandler) methodHandler {
+	return func(s *Server, ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
+		ran := false
+		out, perr := guarded(method, permissions.Steer, questionTarget, func(s *Server, ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
+			ran = true
+			return h(s, ctx, member, params)
+		})(s, ctx, member, params)
+		if perr != nil && perr.Code == protocol.CodeNotFound && !ran {
 			var p struct {
 				QuestionID string `json:"question_id"`
 			}
@@ -38,7 +41,7 @@ func registerQuestionMethod(method string, h methodHandler) {
 			return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf("%s: unknown question %s", method, p.QuestionID)}
 		}
 		return out, perr
-	})
+	}
 }
 
 // QuestionService keeps the questions sessions ask their owners (the

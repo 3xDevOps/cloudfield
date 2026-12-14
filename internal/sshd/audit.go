@@ -89,6 +89,10 @@ var auditedMethods = map[string]bool{
 	protocol.MethodQuestionDismiss: true,
 }
 
+// questionAuditMethods are the audited methods whose entry names a
+// session's question as its target.
+var questionAuditMethods = []string{protocol.MethodQuestionAnswer, protocol.MethodQuestionDismiss}
+
 // assistantReads are the read-only methods the assistant calls that no
 // connector may; with connectorMethodScopes' reads they are not audited.
 var assistantReads = map[string]bool{
@@ -343,21 +347,24 @@ func (s *Server) auditList(ctx context.Context, member domain.MemberID, raw json
 				q.Workspaces = append(q.Workspaces, ws)
 			}
 		}
+		reach, err := s.reachableIDs(ctx, actor)
+		if err != nil {
+			return nil, rpcError(err)
+		}
+		q.QuestionMethods, q.Reach = questionAuditMethods, reach
 		runs := newRunScopes(s.cfg.Store)
 		notes, _ := s.cfg.Store.(interface {
 			GetMemory(ctx context.Context, workspace domain.WorkspaceID, id string, workspaces []domain.WorkspaceID) (*store.Memory, []*store.Memory, error)
 		})
-		// Another member's entry about a session, or about a note from
-		// one, is shown only to a reader who reaches every workspace of
-		// that session; one about a deleted session or note, whose scope
-		// can no longer be checked, only to super admins.
+		// Another member's entry about a session, about a note from one or
+		// about a session's question (in the query), is shown only to a
+		// reader who reaches every workspace of that session; one about a
+		// deleted session or note, whose scope can no longer be checked,
+		// only to super admins.
 		shows = func(e *store.AuditEntry) bool {
 			switch {
 			case e.Member == member:
 				return true
-			case e.Method == protocol.MethodQuestionAnswer || e.Method == protocol.MethodQuestionDismiss:
-				q, perr := s.question(ctx, e.Target)
-				return perr == nil && runs.reaches(ctx, actor, q.RunID)
 			case strings.HasPrefix(e.Target, "run-"):
 				return runs.reaches(ctx, actor, domain.RunID(e.Target))
 			case strings.HasPrefix(e.Method, "memory.") && e.Target != "":
@@ -396,6 +403,11 @@ func (s *Server) auditList(ctx context.Context, member domain.MemberID, raw json
 			Outcome: "ok", Code: e.Code, Security: e.Security}
 		if e.Code != 0 {
 			w.Outcome = "error"
+		}
+		// Entries recorded before an unknown question's entry named no
+		// workspace may still name one.
+		if e.Code == protocol.CodeNotFound && slices.Contains(questionAuditMethods, e.Method) {
+			w.WorkspaceID = ""
 		}
 		out.Entries = append(out.Entries, w)
 	}

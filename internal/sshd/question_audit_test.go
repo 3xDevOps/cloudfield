@@ -1,12 +1,15 @@
 package sshd
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 type questionAuditWorld struct {
@@ -84,7 +87,7 @@ func callRaw(t *testing.T, caller *Local, method, params string) *protocol.Error
 
 // A not-found answer's or dismissal's audit row holds the question id it
 // named and no workspace, whether the question exists or not, and whatever
-// other ids its params carry.
+// other ids its params carry: the rows differ in nothing else.
 func TestQuestionAuditNotFoundRowsAreAlike(t *testing.T) {
 	w := newQuestionAuditWorld(t)
 	svc := questionService(t, w.e)
@@ -94,6 +97,7 @@ func TestQuestionAuditNotFoundRowsAreAlike(t *testing.T) {
 	real := []string{askOwner(t, svc, mounting.ID, "k-mounting", protocol.CoordQuestionChoice{}), askOwner(t, svc, inB.ID, "k-b", protocol.CoordQuestionChoice{})}
 	uma := w.e.srv.Local(w.uma.ID)
 	for _, method := range []string{protocol.MethodQuestionAnswer, protocol.MethodQuestionDismiss} {
+		var named []string
 		for _, id := range append(real, "q-missing") {
 			for _, params := range []string{
 				`{"question_id":"` + id + `","option_id":"wait"}`,
@@ -102,44 +106,100 @@ func TestQuestionAuditNotFoundRowsAreAlike(t *testing.T) {
 				if method == protocol.MethodQuestionDismiss {
 					params = strings.Replace(params, `,"option_id":"wait"`, "", 1)
 				}
-				if perr := callRaw(t, uma, method, params); perr == nil || perr.Code != protocol.CodeNotFound {
-					t.Fatalf("%s %s = %v, want not found", method, params, perr)
+				perr := callRaw(t, uma, method, params)
+				if perr == nil || perr.Code != protocol.CodeNotFound || perr.Message != method+": unknown question "+id || perr.Data != nil {
+					t.Fatalf("%s %s = %v, want the not-found of an unknown question", method, params, perr)
 				}
+				named = append(named, id)
 			}
 		}
-		rows := w.auditRows(t, w.uma.ID, method, true)
-		if len(rows) != 6 {
-			t.Fatalf("%s audit rows %+v, want 6", method, rows)
+		entries, err := w.e.db.ListAudit(t.Context(), store.AuditQuery{Member: w.uma.ID, Method: method, Limit: 50})
+		if err != nil {
+			t.Fatal(err)
 		}
-		for _, r := range rows {
-			if r.WorkspaceID != "" || r.Code != protocol.CodeNotFound || r.Outcome != "error" || r.MemberID != string(w.uma.ID) {
-				t.Fatalf("audit row %+v; want no workspace and the not-found code", r)
+		if len(entries) != len(named) {
+			t.Fatalf("%s audit entries %+v, want %d", method, entries, len(named))
+		}
+		first := *entries[0]
+		for i, e := range entries {
+			if want := named[len(named)-1-i]; e.Target != want {
+				t.Fatalf("%s entry %d target %q, want %q", method, i, e.Target, want)
 			}
-			if r.Target != real[0] && r.Target != real[1] && r.Target != "q-missing" {
-				t.Fatalf("audit row target %q, want the question id named", r.Target)
+			got := *e
+			got.Seq, got.At, got.Target = first.Seq, first.At, first.Target
+			if got != first {
+				t.Fatalf("%s entries differ beyond time and question id:\n%+v\n%+v", method, *e, *entries[0])
 			}
+		}
+		if first.WorkspaceID != "" || first.Code != protocol.CodeNotFound || first.Member != w.uma.ID {
+			t.Fatalf("%s entry %+v; want no workspace and the not-found code", method, first)
 		}
 	}
 }
 
-// Another member's answer is listed only to a reader who reaches every
-// workspace of the asking session, with the question id as its target.
+// Another member's answer or dismissal is listed only to a reader who
+// reaches every workspace of the asking session, with the question id as
+// its target.
 func TestQuestionAuditRowNeedsTheSessionsReach(t *testing.T) {
 	w := newQuestionAuditWorld(t)
 	svc := questionService(t, w.e)
 	mounting := w.run(t, w.wsA, w.petra.ID, w.wsB)
-	id := askOwner(t, svc, mounting.ID, "k1", protocol.CoordQuestionChoice{})
-	if perr := callRaw(t, w.e.srv.Local(w.petra.ID), protocol.MethodQuestionAnswer, `{"question_id":"`+id+`","option_id":"merge"}`); perr != nil {
+	answered := askOwner(t, svc, mounting.ID, "k1", protocol.CoordQuestionChoice{})
+	if perr := callRaw(t, w.e.srv.Local(w.petra.ID), protocol.MethodQuestionAnswer, `{"question_id":"`+answered+`","option_id":"merge"}`); perr != nil {
 		t.Fatalf("answer: %v", perr)
 	}
-	if rows := w.auditRows(t, w.ada.ID, protocol.MethodQuestionAnswer, false); len(rows) != 0 {
-		t.Fatalf("audit rows for an admin who does not reach b: %+v, want none", rows)
+	ended := w.run(t, w.wsA, w.petra.ID, w.wsB)
+	dismissed := askOwner(t, svc, ended.ID, "k2", protocol.CoordQuestionChoice{})
+	ended.Status = domain.RunCompleted
+	if err := w.e.db.UpdateRun(t.Context(), ended); err != nil {
+		t.Fatal(err)
+	}
+	if perr := callRaw(t, w.e.srv.Local(w.petra.ID), protocol.MethodQuestionDismiss, `{"question_id":"`+dismissed+`"}`); perr != nil {
+		t.Fatalf("dismiss: %v", perr)
+	}
+	for _, method := range []string{protocol.MethodQuestionAnswer, protocol.MethodQuestionDismiss} {
+		if rows := w.auditRows(t, w.ada.ID, method, false); len(rows) != 0 {
+			t.Fatalf("%s audit rows for an admin who does not reach b: %+v, want none", method, rows)
+		}
 	}
 	if err := w.e.db.GrantWorkspace(t.Context(), w.wsB.ID, w.ada.ID, w.e.member.ID); err != nil {
 		t.Fatal(err)
 	}
-	rows := w.auditRows(t, w.ada.ID, protocol.MethodQuestionAnswer, false)
-	if len(rows) != 1 || rows[0].Target != id || rows[0].MemberID != string(w.petra.ID) || rows[0].Outcome != "ok" || rows[0].WorkspaceID != string(w.wsA.ID) {
-		t.Fatalf("audit rows for an admin who reaches a and b: %+v, want Petra's answer of %s", rows, id)
+	for method, id := range map[string]string{protocol.MethodQuestionAnswer: answered, protocol.MethodQuestionDismiss: dismissed} {
+		rows := w.auditRows(t, w.ada.ID, method, false)
+		if len(rows) != 1 || rows[0].Target != id || rows[0].MemberID != string(w.petra.ID) || rows[0].Outcome != "ok" || rows[0].WorkspaceID != string(w.wsA.ID) {
+			t.Fatalf("%s audit rows for an admin who reaches a and b: %+v, want Petra's call on %s", method, rows, id)
+		}
+	}
+}
+
+// An unknown question's entry recorded with a workspace, as before entries
+// named none, is listed without it.
+func TestQuestionAuditNotFoundRowListsNoWorkspace(t *testing.T) {
+	w := newQuestionAuditWorld(t)
+	for _, method := range []string{protocol.MethodQuestionAnswer, protocol.MethodQuestionDismiss} {
+		if err := w.e.db.AddAudit(t.Context(), &store.AuditEntry{At: time.Now(), Member: w.uma.ID, Via: ViaDashboard, Method: method,
+			WorkspaceID: string(w.wsA.ID), Target: "q-old", Code: protocol.CodeNotFound}); err != nil {
+			t.Fatal(err)
+		}
+		rows := w.auditRows(t, w.uma.ID, method, true)
+		if len(rows) != 1 || rows[0].WorkspaceID != "" || rows[0].Target != "q-old" {
+			t.Fatalf("%s rows %+v, want the old entry with no workspace", method, rows)
+		}
+	}
+}
+
+// A refusal of the call itself, once the steer check passed, reaches the
+// caller unchanged, not-found or not.
+func TestQuestionMethodKeepsTheHandlersRefusal(t *testing.T) {
+	e := newScopedTestEnv(t, nil)
+	svc := questionService(t, e)
+	id := askOwner(t, svc, e.run.ID, "k1", protocol.CoordQuestionChoice{})
+	refusal := &protocol.Error{Code: protocol.CodeNotFound, Message: "question.answer: the prompt was not sent; question " + id + " is open again"}
+	h := questionMethod(protocol.MethodQuestionAnswer, func(*Server, context.Context, domain.MemberID, json.RawMessage) (any, *protocol.Error) {
+		return nil, refusal
+	})
+	if _, perr := h(e.srv, t.Context(), e.member.ID, json.RawMessage(`{"question_id":"`+id+`","option_id":"wait"}`)); perr != refusal {
+		t.Fatalf("refusal = %v, want the handler's %v", perr, refusal)
 	}
 }
