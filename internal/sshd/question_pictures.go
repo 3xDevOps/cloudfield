@@ -6,19 +6,23 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// picturesExpired refuses an answer that picks an option every picture of
-// which has expired. It reads the question again and judges
+// judgePictures refuses an answer that picks an option every picture of
+// which has expired, and otherwise records on a the asking session's
+// checkout as a fresh read finds it. It reads the question again and judges
 // only an answer the question would take: an option of the version it is
 // at, named explicitly, that is not a replay, to a question open, or
 // defaulted while its session is live. Every other answer is left to
 // question.answer's own refusals.
-func (s *Server) picturesExpired(ctx context.Context, svc QuestionService, a store.QuestionAnswer) *protocol.Error {
+func (s *Server) judgePictures(ctx context.Context, svc QuestionService, a *store.QuestionAnswer) *protocol.Error {
 	if a.OptionID == "" || a.Version == 0 {
 		return nil
 	}
@@ -45,10 +49,11 @@ func (s *Server) picturesExpired(ctx context.Context, svc QuestionService, a sto
 	if err = s.markExpiredPictures(ctx, q, option, map[string]bool{}); err != nil {
 		return rpcError(err)
 	}
-	for _, p := range option[0].Pictures {
-		if !p.Expired {
-			return nil
+	if slices.ContainsFunc(option[0].Pictures, func(p store.QuestionPicture) bool { return !p.Expired }) {
+		if seen, known := s.observe(ctx, q.RunID); known {
+			a.Checkout, a.CheckoutDirty = seen.Head, !seen.Clean
 		}
+		return nil
 	}
 	data, _ := json.Marshal(protocol.QuestionRefusal{Reason: protocol.ErrorReasonPicturesExpired, Version: q.Version, State: q.State})
 	return &protocol.Error{Code: protocol.CodeConflict, Data: data, Message: fmt.Sprintf(
@@ -104,4 +109,104 @@ func (s *Server) markExpiredPictures(ctx context.Context, q *store.Question, opt
 		}
 	}
 	return nil
+}
+
+type checkoutObserver interface {
+	ObserveRun(ctx context.Context, run domain.RunID) (gitengine.CheckoutObservation, error)
+}
+
+const (
+	// answerObserveTimeout bounds the read of a checkout an answer waits on.
+	answerObserveTimeout = 2 * time.Second
+	// listObserveBudget bounds what one attention.list waits for reads.
+	listObserveBudget = time.Second
+	// revisionFresh is how long attention.list reuses a read.
+	revisionFresh = 5 * time.Second
+)
+
+// observe reads run's checkout now; known is false when it could not be
+// read.
+func (s *Server) observe(ctx context.Context, run domain.RunID) (seen gitengine.CheckoutObservation, known bool) {
+	observer, ok := s.cfg.Git.(checkoutObserver)
+	if !ok {
+		return seen, false
+	}
+	bounded, cancel := context.WithTimeout(ctx, answerObserveTimeout)
+	defer cancel()
+	seen, err := observer.ObserveRun(bounded, run)
+	return seen, err == nil
+}
+
+// revisionReads shares checkout reads between attention.list calls: a read
+// is reused for revisionFresh, known or not, and one still running is
+// joined rather than started again.
+type revisionReads struct {
+	mu   sync.Mutex
+	runs map[domain.RunID]*revisionRead
+}
+
+type revisionRead struct {
+	done chan struct{}
+	head string
+	at   time.Time
+}
+
+// listedRevisions returns the current revision of each of runs for Needs
+// you, empty when unknown, waiting at most listObserveBudget in all; a read
+// that takes longer goes on for the next list.
+func (s *Server) listedRevisions(ctx context.Context, runs []domain.RunID) map[domain.RunID]string {
+	out := map[domain.RunID]string{}
+	if _, ok := s.cfg.Git.(checkoutObserver); !ok || len(runs) == 0 {
+		return out
+	}
+	now := time.Now()
+	r := &s.revisions
+	reads := make(map[domain.RunID]*revisionRead, len(runs))
+	r.mu.Lock()
+	if r.runs == nil {
+		r.runs = map[domain.RunID]*revisionRead{}
+	}
+	for run, read := range r.runs {
+		if read.finished() && now.Sub(read.at) > time.Minute {
+			delete(r.runs, run)
+		}
+	}
+	for _, run := range runs {
+		read := r.runs[run]
+		if read == nil || read.finished() && now.Sub(read.at) >= revisionFresh {
+			read = &revisionRead{done: make(chan struct{})}
+			r.runs[run] = read
+			go func() {
+				if seen, known := s.observe(context.WithoutCancel(ctx), run); known && seen.Clean {
+					read.head = seen.Head
+				}
+				read.at = time.Now()
+				close(read.done)
+			}()
+		}
+		reads[run] = read
+	}
+	r.mu.Unlock()
+	budget := time.NewTimer(listObserveBudget)
+	defer budget.Stop()
+	for run, read := range reads {
+		select {
+		case <-read.done:
+			out[run] = read.head
+		case <-budget.C:
+			return out
+		case <-ctx.Done():
+			return out
+		}
+	}
+	return out
+}
+
+func (r *revisionRead) finished() bool {
+	select {
+	case <-r.done:
+		return true
+	default:
+		return false
+	}
 }

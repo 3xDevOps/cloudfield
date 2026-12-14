@@ -41,7 +41,7 @@ func captureFixture(t *testing.T, s *Scheduler, id domain.RunID) protocol.DevArt
 		t.Fatal(err)
 	}
 	capture := browser.Capture{Bytes: encoded.Bytes(), Metadata: browser.Metadata{Page: browser.Page{SessionID: "session-1", PageID: "page-1", PageRevision: 1, ViewportID: "viewport-1", Width: 2, Height: 1}, ContentType: "image/png", CapturedAt: time.Now().UTC()}}
-	artifact, err := s.saveDevelopmentCapture(t.Context(), id, "browser", "", capture, 0)
+	artifact, err := s.saveDevelopmentCapture(t.Context(), id, "browser", "", capture, 0, checkoutSeen{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +176,7 @@ func TestDevelopmentCapturesAreBoundedAndRunScoped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = e.sched.saveDevelopmentCapture(t.Context(), run.ID, "browser", "", browser.Capture{Bytes: imageBytes, Metadata: browser.Metadata{ContentType: "image/png"}}, 0)
+	_, err = e.sched.saveDevelopmentCapture(t.Context(), run.ID, "browser", "", browser.Capture{Bytes: imageBytes, Metadata: browser.Metadata{ContentType: "image/png"}}, 0, checkoutSeen{})
 	if err == nil {
 		t.Fatal("capture count capacity exceeded")
 	}

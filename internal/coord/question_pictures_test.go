@@ -47,9 +47,8 @@ func (h *coordHarness) retain(run domain.RunID, id string, artifacts ...string) 
 
 // A picture names a capture the asking session retained in its own
 // workspace, in a packet that has not expired; the server fills its
-// digest and size from that record, leaves it unverified with no revision
-// and ignores what the asker sent, and a read says when the packet expired
-// since.
+// digest, revision, verified flag and size from that record and ignores
+// what the asker sent, and a read says when the packet expired since.
 func TestAskPicturesAreTheSessionsOwnRetainedCaptures(t *testing.T) {
 	h := newHarness(t, 2, withQuestions(func(domain.RunID) bool { return true }), withPictureQuestions, withPackets)
 	h.questionsOn(true)
@@ -100,12 +99,12 @@ func TestAskPicturesAreTheSessionsOwnRetainedCaptures(t *testing.T) {
 		t.Fatal(perr)
 	}
 	want := protocol.QuestionPicture{PacketID: "pk1", ArtifactID: "ar2", Viewport: protocol.PictureViewportPhone, Caption: "Merged",
-		Alt: "The pull request merged", Digest: "sha256:ar2", Width: 1280, Height: 800}
+		Alt: "The pull request merged", Digest: "sha256:ar2", Revision: "c1", Width: 1280, Height: 800}
 	if got := record.Options[1].Pictures; len(got) != 1 || got[0] != want {
 		t.Fatalf("stored picture = %+v, want %+v: from the dirty record, not the asker", got, want)
 	}
-	if got := record.Options[0].Pictures[0]; got.Verified || got.Revision != "" {
-		t.Fatalf("clean capture's picture = %+v, want unverified with no revision", got)
+	if got := record.Options[0].Pictures[0]; !got.Verified || got.Revision != "c1" {
+		t.Fatalf("clean capture's picture = %+v, want verified at c1", got)
 	}
 	h.svc.cfg.EvidencePackets.(packetBook)["pk1"].ExpiresAt = &past
 	if record, perr = h.svc.QuestionRecord(ctx, run, protocol.CoordQuestionParams{QuestionID: asked.QuestionID, Version: 2}); perr != nil ||

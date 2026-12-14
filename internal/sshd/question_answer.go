@@ -122,7 +122,7 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 	var answered *store.Question
 	var expired *protocol.Error
 	act := func() error {
-		if expired = s.picturesExpired(ctx, svc, answer); expired != nil {
+		if expired = s.judgePictures(ctx, svc, &answer); expired != nil {
 			return expired
 		}
 		answered, err = svc.AnswerQuestion(ctx, answer)

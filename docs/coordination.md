@@ -125,7 +125,7 @@ line. The base coordination method set is:
 | `coord.ask` | `to_run_id`, `body`, `idempotency_key`; or `to: "owner"`, `body`, `options`, `default`, optional `pick`, `reason`, `deadline_minutes`, `urgency`, `in_person`, `group` and `replaces`, `idempotency_key` | `question_id`; `version` for the owner; `recipient_status` for a peer |
 | `coord.reply` | `question_id`, `body`, `idempotency_key` | `message_id` |
 | `coord.withdraw` | `question_id` | `question_id`, `state` |
-| `coord.question` | `question_id`, `version` | that version's `text` and `options`, `current_version`, `state`, and the answer given to that version: `kind`, `option_id`, `words`, `answered_at` |
+| `coord.question` | `question_id`, `version` | that version's `text` and `options`, `current_version`, `state`, and the answer given to that version: `kind`, `option_id`, `words`, `answered_at`, and for an option with pictures `checkout`, `checkout_dirty`, `pictures_out_of_date` |
 | `coord.report` | `outcome`, `summary`, optional `body`, `waiting_for`, `until`, `evidence_refs` and `questions`, `idempotency_key` | outcome, summary and next action; `question_ids` and `hint` when they apply; for success, failure and blocked also the durable `report_id`, evidence references, automatic `evidence_ref`, and `body_bytes` when a body was stored |
 
 The six advertised coordination methods are unchanged; `coord.withdraw`
@@ -1214,8 +1214,13 @@ Retention copies immutable capture bytes and their original observation
 metadata, and records the copied bytes' `digest` (`sha256:<hex>`). A retained
 capture whose bytes no longer match its digest is refused with
 `CodeInternal` (`-32603`) and the message `evidence: retained capture bytes do
-not match their digest`, never served. A capture's checkout state at the
-moment it was taken is not observed: its `git_head` and `dirty` stay unset.
+not match their digest`, never served. The server reads the session's
+checkout just before and just after each screenshot. When both reads succeed
+and name the same commit, the capture's `git_head` is that commit and `dirty`
+is true if either read found a change against it, ignored files aside.
+Otherwise both stay unset: a read that fails or takes over 2 seconds, a VM
+guest older than the server, a session with more than one repository, or a
+commit made during the screenshot.
 The packet's later Git snapshot is a separate boundary, not proof of the
 checkout when pixels were captured. Deleting a transient capture does
 not remove its retained copy. Retained copies use existing evidence expiry and
@@ -1590,9 +1595,10 @@ own workspace and not expired, and must hold the capture; otherwise the ask,
 the replacement or the report is refused with `CodeInvalidParams` naming the
 option and picture. The server sets `digest`, `width` and `height` from the
 retained capture's record and ignores the `digest`, `revision`, `verified`,
-`width` and `height` an asker sends. `verified` is always false and
-`revision` empty, since the checkout a picture was taken at is not
-observed. `group` (`id` of 1 to 64 letters, digits, `-` or
+`width` and `height` an asker sends. `revision` is the capture's `git_head`,
+and `verified` is true when its `dirty` is false
+([Development terminals, browser and captures](#development-terminals-browser-and-captures)); a capture without them
+gives an empty `revision` and `verified` false. `group` (`id` of 1 to 64 letters, digits, `-` or
 `_`, optional `name`) shows questions of one session together; each keeps its
 own question id and answer. A question starts at `version` 1. To show new
 pictures for the same decision, ask again with `replaces` set to the
@@ -1629,7 +1635,10 @@ version answered and says `in words` for an answer in words:
 `Your question q-… ("…"), version <n>, was answered by <member> in words:
 <text>`, `Your question q-… ("…"), version <n>, was answered: <member> chose
 option <id>: "<label>"`, and `… version <n>, by its deadline, so your default
-stands: …`. An option's mail, and the default's, end with one line per
+stands: …`. An option answer marked out of date adds `The pictures were out
+of date: taken at <revision>, your checkout was at <commit>.`, with `with
+uncommitted changes` after the commit when the checkout had them and the
+revisions joined by `and` when there are several. An option's mail, and the default's, end with one line per
 picture of that option: `Option <id> picture <i>: <viewport>, packet
 <packet_id>, artifact <artifact_id>, digest <digest>, revision <revision>.`
 (digest and revision when the server recorded them). When those lines would
@@ -1702,7 +1711,11 @@ with `CodeDenied` once the session's owner no longer reaches its workspace,
 as `coord.inbox` is.
 An answer in words
 keeps the person's text as written and maps to no option; the record lists
-the options and pictures of the version it answered.
+the options and pictures of the version it answered. For an option answer
+with pictures the record also carries `checkout`, the commit the server
+read at answer time (empty when it could not), `checkout_dirty` and
+`pictures_out_of_date`; the pictures' own `revision` is the commit each was
+taken at.
 
 Every outcome of `coord.report` may carry up to 3 `questions` for the owner,
 each `{"text", "options", "pick", "reason", "default", "deadline_minutes",
@@ -1744,14 +1757,20 @@ refused with `CodeConflict` and `data` `{"reason": "already_answered",
 expired is refused with `CodeConflict`: `every picture of option <id> has
 expired; ask the session for new pictures, or answer in words`, with `data`
 `{"reason": "pictures_expired", "version": <n>, "state"}`. An option with at
-least one picture left can be picked. Only an answer the
+least one picture left can be picked, whatever the session's checkout did
+since: for it the server reads the checkout afresh, waiting at most 2
+seconds, and records its commit with the answer, or nothing when the read
+fails. The answer is marked out of date when a `verified` picture of that
+option was taken at another commit, or the checkout has uncommitted
+changes; a checkout that could not be read is never marked. Only an answer the
 question would otherwise take is judged: one naming the current `version`,
 not a retry of the recorded answer, while the workspace has questions on, to
 an open question whose answer would reach a live session, or a defaulted one
 whose session is live. Any other answer gets the refusal it would get
 without pictures. A picture counts only while its packet is the asking
-session's own in its workspace. When the server cannot read what it needs
-to judge, the option's answer is refused with that error. An answer in words and the deadline's default are never
+session's own in its workspace. When the server cannot read the question,
+its session or the packets it needs to judge expiry, the option's answer is
+refused with that error. An answer in words and the deadline's default are never
 refused for pictures. Every
 other refusal carries none of these reasons. A retry with the same `idempotency_key` and
 answer returns the first answer's `state` and `version` and writes no second
@@ -1760,10 +1779,16 @@ mail, except for a needs-input question, where it is refused as
 `CodeConflict`. The
 version check, the answer and its mail are one transaction. `question.history`
 items carry `answer_kind` (`option`, `words` or `default`, empty for questions
-closed before it was kept), `answer_version`, and in `earlier` the versions a
-replacement retired. Each picture in `attention.list`, `question.history`
+closed before it was kept), `answer_version`, `answer_checkout`,
+`answer_checkout_dirty` and `pictures_out_of_date` as `coord.question` has
+them, and in `earlier` the versions a replacement retired. Each picture in `attention.list`, `question.history`
 and `coord.question` carries `expired` once its packet is gone or past
-expiry. `attention.list`'s `current_revision` is always empty.
+expiry. In `attention.list`, a question with pictures carries
+`current_revision`, the commit its session's checkout is at with no
+uncommitted change; it is empty when the checkout has changes or cannot be
+read. It is for display only: one read per session is shared for up to 5
+seconds, and the list waits at most 1 second for reads, leaving the rest
+empty. `question.history` and `coord.question` never set it.
 A question is its recipient's: the member in control of the
 session while one is (`control_held` for anyone else), else the session's
 current owner (`CodeDenied` for anyone else), who must still have Steer; this

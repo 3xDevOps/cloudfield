@@ -3673,6 +3673,18 @@ CREATE TABLE question_keys (
 	FOREIGN KEY (question_id, version) REFERENCES question_versions(question_id, version) ON DELETE CASCADE
 );
 `,
+	// v167: the asking session's checkout when an option with pictures was
+	// chosen, '' when it could not be read, and whether a verified picture
+	// of that option showed another checkout (store/questions.go).
+	`
+ALTER TABLE questions ADD COLUMN answer_checkout TEXT NOT NULL DEFAULT '';
+ALTER TABLE questions ADD COLUMN answer_checkout_dirty INTEGER NOT NULL DEFAULT 0
+	CHECK (answer_checkout_dirty IN (0, 1))
+	CHECK (answer_checkout_dirty = 0 OR answer_checkout <> '');
+ALTER TABLE questions ADD COLUMN answer_out_of_date INTEGER NOT NULL DEFAULT 0
+	CHECK (answer_out_of_date IN (0, 1))
+	CHECK (answer_out_of_date = 0 OR (answer_kind = 'option' AND answer_checkout <> ''));
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

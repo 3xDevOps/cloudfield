@@ -11,7 +11,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// resolvePictures returns c with each picture's digest and size taken from the capture record of the packet it names, never
+// resolvePictures returns c with each picture's digest, revision, verified
+// flag and size taken from the capture record of the packet it names, never
 // from the asker, and refuses a packet that is not run's own unexpired one
 // in its workspace or does not hold the capture.
 // The problem it returns is the asker's to fix; the error is the server's.
@@ -59,7 +60,8 @@ func (s *Service) resolvePicture(ctx context.Context, run *domain.Run, p protoco
 		return p, fmt.Sprintf("capture %s in packet %s was retained before pictures carried a digest; retain it again", p.ArtifactID, p.PacketID), nil
 	}
 	return protocol.QuestionPicture{PacketID: p.PacketID, ArtifactID: p.ArtifactID, Viewport: p.Viewport, Caption: p.Caption, Alt: p.Alt,
-		Digest: capture.Digest, Width: capture.Width, Height: capture.Height}, "", nil
+		Digest: capture.Digest, Revision: capture.GitHead, Verified: capture.GitHead != "" && capture.Dirty != nil && !*capture.Dirty,
+		Width: capture.Width, Height: capture.Height}, "", nil
 }
 
 // markExpiredPictures marks each picture of options whose packet is gone

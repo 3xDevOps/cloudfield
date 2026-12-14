@@ -184,6 +184,7 @@ func (s *Service) QuestionRecord(ctx context.Context, from domain.RunID, p proto
 	if q.AnswerKind != "" && q.AnswerVersion == p.Version && q.ClosedAt != nil {
 		rec.Kind, rec.OptionID, rec.Words = q.AnswerKind, q.AnswerOption, q.AnswerWords
 		rec.AnsweredAt = q.ClosedAt.UTC().Format(time.RFC3339)
+		rec.Checkout, rec.CheckoutDirty, rec.PicturesOutOfDate = q.AnswerCheckout, q.AnswerCheckoutDirty, q.AnswerOutOfDate
 	}
 	return rec, nil
 }
@@ -475,8 +476,19 @@ func (s *Service) AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*
 	}
 	c := store.QuestionClose{ID: q.ID, To: to, Answer: answer, Kind: kind, OptionID: a.OptionID, Version: version, Key: a.Key,
 		AnsweredBy: a.By, AnsweredThrough: a.Through, AnsweredDevice: a.Device, At: s.now(), Delegate: a.Delegate}
+	outOfDate := ""
 	if kind == protocol.AnswerKindWords {
 		c.Words = a.Text
+	} else if a.Checkout != "" {
+		c.Checkout, c.CheckoutDirty = a.Checkout, a.CheckoutDirty
+		if taken := takenElsewhere(q, a.OptionID, a.Checkout, a.CheckoutDirty); len(taken) > 0 {
+			c.OutOfDate = true
+			now := a.Checkout
+			if a.CheckoutDirty {
+				now += " with uncommitted changes"
+			}
+			outOfDate = fmt.Sprintf("\nThe pictures were out of date: taken at %s, your checkout was at %s.", strings.Join(taken, " and "), now)
+		}
 	}
 	// A retry of an answer, or one to a question no longer open to it, is
 	// the store's to replay or refuse, before any new mail is sized.
@@ -519,9 +531,9 @@ func (s *Service) AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*
 				}
 			}
 		}
-		mails(pictures)
+		mails(outOfDate + pictures)
 		if pictures != "" && longestMail(c.Reply, c.ParentReply) > protocol.CoordMaxBodyBytes {
-			mails(pictureReference(s.cli(ctx, q.RunID), q.ID, version))
+			mails(outOfDate + pictureReference(s.cli(ctx, q.RunID), q.ID, version))
 		}
 		most := protocol.CoordMaxBodyBytes
 		for _, m := range []*store.RunMessage{c.Reply, c.ParentReply} {
@@ -588,6 +600,23 @@ func pictureLines(q *store.Question, id string) string {
 		}
 	}
 	return b.String()
+}
+
+// takenElsewhere lists, once each, the revisions of option id's verified
+// pictures that are not the checkout head, with or without its changes.
+func takenElsewhere(q *store.Question, id, head string, dirty bool) []string {
+	var taken []string
+	for _, o := range q.Options {
+		if o.ID != id {
+			continue
+		}
+		for _, p := range o.Pictures {
+			if p.Verified && (dirty || p.Revision != head) && !slices.Contains(taken, p.Revision) {
+				taken = append(taken, p.Revision)
+			}
+		}
+	}
+	return taken
 }
 
 func pictureReference(cli, id string, version int) string {

@@ -111,7 +111,7 @@ func listCaptures(dir string, id domain.RunID) ([]protocol.DevArtifact, error) {
 	})
 	return out, nil
 }
-func (s *Scheduler) saveDevelopmentCapture(ctx context.Context, id domain.RunID, source, terminal string, capture browser.Capture, geometry uint64) (protocol.DevArtifact, error) {
+func (s *Scheduler) saveDevelopmentCapture(ctx context.Context, id domain.RunID, source, terminal string, capture browser.Capture, geometry uint64, git checkoutSeen) (protocol.DevArtifact, error) {
 	var out protocol.DevArtifact
 	if err := ctx.Err(); err != nil {
 		return out, err
@@ -160,8 +160,7 @@ func (s *Scheduler) saveDevelopmentCapture(ctx context.Context, id domain.RunID,
 	handle := hex.EncodeToString(nonce[:])
 	m := capture.Metadata
 	out = protocol.DevArtifact{ID: handle, Path: "/run/aether/captures/" + handle + ".png", Source: source, RunID: string(id), Incarnation: m.SessionID, TerminalID: terminal, PageID: m.PageID, PageRevision: m.PageRevision, ScreenRevision: m.ScreenRevision, GeometryRevision: geometry, ViewportID: m.ViewportID, URL: m.URL, CapturedAt: m.CapturedAt.UTC().Format("2006-01-02T15:04:05.000000000Z07:00"), ContentType: m.ContentType, Bytes: int64(len(capture.Bytes)), Width: m.Width, Height: m.Height, Cols: uint(m.Cols), Rows: uint(m.Rows)}
-	// No Git boundary is claimed: rendering pixels does not atomically observe
-	// checkout HEAD/dirty state, and later edits cannot be inferred from it.
+	out.GitHead, out.Dirty = git.head, git.dirty
 	imagePath := filepath.Join(dir, handle+".png")
 	f, err := os.OpenFile(imagePath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o444)
 	if err != nil {
@@ -336,6 +335,7 @@ func (s *Scheduler) captureTerminal(ctx context.Context, id domain.RunID, raw js
 	if admitErr != nil {
 		return nil, admitErr
 	}
+	observed := s.observeAround(ctx, id)
 	capture, renderErr := client.RenderTerminal(ctx, browser.TerminalSnapshot{SessionID: terminal.Incarnation, ScreenRevision: screen.Revision, OutputPosition: uint64(screen.Position.Sequence), CapturedAt: capturedAt, Cols: int(screen.Cols), Rows: int(screen.Rows), VT: string(screen.Snapshot.Data)})
 	if renderErr != nil {
 		return nil, renderErr
@@ -343,7 +343,7 @@ func (s *Scheduler) captureTerminal(ctx context.Context, id domain.RunID, raw js
 	if err := auth(); err != nil {
 		return nil, err
 	}
-	artifact, err := s.saveDevelopmentCapture(ctx, id, "terminal", terminal.TerminalID, capture, screen.GeometryRevision)
+	artifact, err := s.saveDevelopmentCapture(ctx, id, "terminal", terminal.TerminalID, capture, screen.GeometryRevision, observed())
 	return protocol.DevTerminalScreenshotResult{Artifact: artifact}, err
 }
 
