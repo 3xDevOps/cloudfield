@@ -2,7 +2,7 @@
 
 Written 2026-12-03 for the owner's local agent, which has a shell on the
 hosted edge's host. It carries out steps 1 and 2 of
-[`docs/plans/2026-12-03-edge-at-scale.md`](../../docs/plans/2026-12-03-edge-at-scale.md)
+[`engineering/plans/2026-12-03-edge-at-scale.md`](../../engineering/plans/2026-12-03-edge-at-scale.md)
 (section 2, the table; section 7, the readings). Follow it top to bottom.
 
 Every command, path, flag, variable, unit and metric below comes from this

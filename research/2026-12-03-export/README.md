@@ -1,6 +1,6 @@
 # Evidence for the export design
 
-Research behind [`docs/plans/2026-12-03-export.md`](../../docs/plans/2026-12-03-export.md),
+Research behind [`engineering/plans/2026-12-03-export.md`](../../engineering/plans/2026-12-03-export.md),
 gathered on 2026-12-03 against `main` at `6f177c29b`. Each report was written
 by a research agent with a fresh context. Every claim carries a file and
 line of this repository, a command that was run, or the URL that was read;
