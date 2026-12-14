@@ -13,7 +13,7 @@ import { cn } from '@/lib/utils'
 import { sameIdentity, useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
 
-/** The models `harness` offers on the account, fetched the first time a field shows them. */
+/** Opening New session on phone or desktop can list models and start the member's environment. */
 export function useModelSelection(harness: string, value: string, accountMemberID?: string) {
   const key = `${accountMemberID ?? ''}/${harness}`
   const supported = useCapability().hasMethod('agent.models')

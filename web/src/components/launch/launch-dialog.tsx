@@ -13,7 +13,7 @@ import { LoginPicker, MoveSwitch, useOwnLogins } from '@/components/launch/login
 import { automaticFallback, BranchField, ChildRunsSwitch, type ChildRunsChoice, fallbackParams, FallbackOptions, ownLoginsOnly, RunLimitsOption, WorkspaceLine } from '@/components/launch/launch-options'
 import { useModelSelection } from '@/components/launch/model-picker'
 import { PermissionControl, permissionFeature, permissionLabel } from '@/components/launch/permission-control'
-import { PermissionPromptsControl } from '@/components/launch/permission-prompts-control'
+import { PermissionPromptsControl, permissionPromptSelection } from '@/components/launch/permission-prompts-control'
 import { ExtraRepos } from '@/components/launch/extra-repos'
 import { handLaunchImages, useLaunchImages } from '@/components/launch/launch-images'
 import { PhoneLaunchSheet } from '@/components/launch/phone-launch'
@@ -228,16 +228,11 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   const promptSetting = saved?.permission_prompts
   const promptDefaults = features?.includes(permissionPromptDefaultsFeature) ?? false
   const promptsOffered = promptDefaults || (promptSetting && mode === 'acp' && features?.includes(autoAllowFeature))
-  const promptsChoice = promptsOffered && (
-    <PermissionPromptsControl
-      value={prompts}
-      setting={promptSetting}
-      mode={mode}
-      agent={choice.agent}
-      defaults={promptDefaults}
-      onChange={setPrompts}
-      disabled={launching}
-    />
+  const promptSelection = promptsOffered
+    ? permissionPromptSelection({ value: prompts, setting: promptSetting, mode, agent: choice.agent, defaults: promptDefaults })
+    : undefined
+  const promptsChoice = promptSelection && (
+    <PermissionPromptsControl selection={promptSelection} onChange={setPrompts} disabled={launching} />
   )
   useWarmBase(open && cap.hasMethod('workspace.mirror.warm') ? workspaceID : '', task)
   const dictating = useDictating()
@@ -660,7 +655,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   if (!visible) return null
 
   const summary = harness && agents && !agentError && (
-    <LaunchSummary id={summaryID} choice={choice} permission={permissionOffered ? permission : undefined} />
+    <LaunchSummary id={summaryID} choice={choice} permission={permissionOffered ? permission : undefined} prompts={promptSelection?.label} />
   )
 
   if (phone) {
@@ -802,16 +797,20 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   )
 }
 
-function LaunchSummary({ id, choice, permission }: {
+function LaunchSummary({ id, choice, permission, prompts }: {
   id: string
   choice: ReturnType<typeof useAgentChoice>
   permission?: Permission
+  prompts?: string
 }) {
   const { label } = useModelSelection(choice.harness, choice.model.trim(), choice.accountMemberID)
   return (
-    <div id={id} className="flex justify-between gap-3 text-ui-sm text-muted">
-      <p className="min-w-0 max-h-[2lh] overflow-y-auto [overflow-wrap:anywhere]">Model <span className="text-text">{label}</span></p>
-      {permission && <p className="shrink-0">Permission <span className={permission === 'root' ? 'text-state-needs-you' : 'text-text'}>{permissionLabel(permission)}</span></p>}
+    <div id={id} className="flex flex-col gap-1 border-t border-seam pt-2 text-ui-sm text-muted">
+      <p tabIndex={0} className={cn(focusRing, 'max-h-[2lh] overflow-y-auto [overflow-wrap:anywhere]')}>Model <span className="text-text">{label}</span></p>
+      <div className="flex flex-wrap gap-x-4 gap-y-1 empty:hidden">
+        {permission && <p>Sandbox <span className={permission === 'root' ? 'text-state-needs-you' : 'text-text'}>{permissionLabel(permission)}</span></p>}
+        {prompts && <p>Prompts <span className="text-text">{prompts}</span></p>}
+      </div>
     </div>
   )
 }
