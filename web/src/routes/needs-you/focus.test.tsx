@@ -2364,7 +2364,7 @@ describe('Focus actions and pictures in reach', () => {
     expect(phone.parentElement!.style.aspectRatio).toBe('')
     expect(phone.parentElement!.className).toContain('overflow-hidden')
     const figure = phone.closest('figure')!
-    expect(figure.className).toContain('row-span-full grid grid-rows-subgrid')
+    expect(figure.className).toContain('row-span-full grid grid-cols-[minmax(0,1fr)] grid-rows-subgrid')
     expect(figure.parentElement!.className).toContain('grid-cols-[minmax(0,2fr)_minmax(0,1fr)]')
     expect(figure.parentElement!.className).toContain('grid-rows-[auto_auto]')
   })
@@ -2377,6 +2377,10 @@ describe('Focus actions and pictures in reach', () => {
     const next = await view.findByRole('button', { name: 'Next picture' })
     const figure = next.closest('figure')!
     expect(figure.className).toContain('grid-rows-subgrid')
+    // One column no wider than its share, and a pager of icons that wraps, so a narrow column keeps its picture inside it.
+    expect(figure.className).toContain('grid-cols-[minmax(0,1fr)]')
+    expect(next.textContent).toBe('')
+    expect(next.parentElement!.className).toContain('flex-wrap')
     expect(figure.parentElement!.className).toContain('grid-rows-[auto_auto_auto]')
   })
 
@@ -2395,6 +2399,11 @@ describe('Focus actions and pictures in reach', () => {
     expect(within(failed).getByRole('button', { name: 'Retry' })).toBeDefined()
     // An error names a path without spaces; it breaks anywhere rather than run past a narrow column.
     expect(within(failed).getByText(/artifact store unavailable/).className).toContain('wrap-anywhere')
+    // Outside Compare's cropped column the panel wraps as before.
+    fireEvent.click(view.getByRole('radio', { name: 'Phone' }))
+    const alone = await view.findByText(/artifact store unavailable/)
+    expect(alone.className).toContain('break-words')
+    expect(alone.className).not.toContain('wrap-anywhere')
   })
 
   it('scrolls the focused control clear of the actions when a layout change moves it under them, and not one below them', async () => {
@@ -2417,6 +2426,28 @@ describe('Focus actions and pictures in reach', () => {
     at(a, 800, 850)
     resized(row)
     expect(scrolled).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves a control where the person scrolled it behind the actions, and corrects only what a layout change adds', async () => {
+    const resized = resizes()
+    await openChart()
+    const section = screen.getByRole('region', { name: `Review ${chart.text}` })
+    const row = section.querySelector<HTMLElement>('[data-actions]')!
+    const scroller = row.closest<HTMLElement>('[data-pinned-actions]')!
+    const scrolled = vi.fn()
+    scroller.scrollBy = scrolled
+    const at = (el: HTMLElement, top: number, bottom: number) => vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({ top, bottom } as DOMRect)
+    at(row, 700, 790)
+    const compare = within(section).getByRole('radio', { name: 'Compare desktop and phone' })
+    at(compare, 600, 650)
+    act(() => compare.focus())
+    at(compare, 720, 770)
+    fireEvent.scroll(scroller)
+    resized(section)
+    expect(scrolled).not.toHaveBeenCalled()
+    at(compare, 740, 790)
+    resized(section)
+    expect(scrolled.mock.calls).toEqual([[{ top: 20 }]])
   })
 
   it('measures the pinned actions again each time they change size', async () => {

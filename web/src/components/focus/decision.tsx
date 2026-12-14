@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { create, type StoreApi } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
-import { ArrowLeft, ArrowUp, Check, CircleAlert, Clock, Columns2, GitCommitHorizontal, Info, MessageSquare, Monitor, RefreshCw, Smartphone, ZoomIn } from '@/components/icons'
+import { ArrowLeft, ArrowUp, Check, ChevronLeft, ChevronRight, CircleAlert, Clock, Columns2, GitCommitHorizontal, Info, MessageSquare, Monitor, RefreshCw, Smartphone, ZoomIn } from '@/components/icons'
 import { blocks, choices, choiceOf, proofOf, reasonOf, refusalOf, type Choice, type Viewport } from '@/components/focus/decisions'
 import { Picture } from '@/components/focus/picture'
 import { Zoom } from '@/components/focus/zoom'
@@ -139,25 +139,35 @@ function roomFor(scroller: HTMLElement) {
   else scroller.style.setProperty('--actions-height', `${Math.max(...rows.map((row) => row.offsetHeight))}px`)
 }
 
+/** How far the focused control reached under a decision's actions when focus or the person's scrolling last placed it. */
+type Placed = { target: Element | null; hidden: number }
+
 /**
  * A browser counts a control partly behind a decision's pinned actions as in view, so focus that lands there scrolls it
- * clear. A layout change that moves the focused control under them does too, but never one the person scrolled below them.
+ * clear. A layout change scrolls only by the overlap it adds to where the control was placed, never to one below them.
  */
-function clearOfActions(row: HTMLElement | null, target: Element, moved: boolean) {
+function clearOfActions(row: HTMLElement | null, target: Element, placed: Placed, moved: boolean) {
   const scroller = row?.closest<HTMLElement>('[data-pinned-actions]')
   if (!row || !scroller || !scroller.contains(target) || row.contains(target)) return
   const box = target.getBoundingClientRect()
   const pinned = row.getBoundingClientRect()
-  if (moved && box.top >= pinned.bottom) return
   const hidden = box.bottom - pinned.top
-  if (hidden > 0) scroller.scrollBy({ top: hidden + 12 })
+  const before = placed.target === target ? placed.hidden : undefined
+  placed.target = target
+  placed.hidden = hidden
+  if (moved && (before === undefined || box.top >= pinned.bottom)) return
+  const added = before !== undefined && moved ? hidden - Math.max(before, 0) : hidden
+  if (hidden <= 0 || added <= 0.5) return
+  const kept = moved && before !== undefined && before > 0
+  scroller.scrollBy({ top: kept ? added : hidden + 12 })
+  placed.hidden = kept ? before : -12
 }
 
 /**
  * For the scroller a decision sits in: its actions stay at the bottom while the rest scrolls, and a control scrolled into
  * view stops above them, by the room the decision measures for them.
  */
-export const pinnedActions = 'scroll-pb-[calc(var(--actions-height,6rem)+0.75rem)] [&_[data-actions]]:sticky [&_[data-actions]]:bottom-0 [&_[data-actions]]:z-10 [&_[data-actions]]:pb-3'
+export const pinnedActions = 'has-[[data-actions]]:scroll-pb-[calc(var(--actions-height,6rem)+0.75rem)] [&_[data-actions]]:sticky [&_[data-actions]]:bottom-0 [&_[data-actions]]:z-10 [&_[data-actions]]:pb-3'
 
 /** What the screen shows of a decision with one option chosen; a read that changes it stops Confirm. */
 const shownOf = (q: AttentionQuestion | undefined, option: string) => q && JSON.stringify([
@@ -293,7 +303,7 @@ function Frame({ runID, choice, viewport, label, shown, fill }: {
     ? { aspectRatio: `${picture.width} / ${picture.height}`, width: `min(100%, calc(${cap} * ${picture.width} / ${picture.height}))` }
     : undefined
   return (
-    <figure className={cn('min-w-0 gap-2', label ? 'row-span-full grid grid-rows-subgrid' : 'flex flex-col')}>
+    <figure className={cn('min-w-0 gap-2', label ? 'row-span-full grid grid-cols-[minmax(0,1fr)] grid-rows-subgrid' : 'flex flex-col')}>
       {label && <figcaption className="flex items-center gap-1.5 text-ui-sm text-muted"><Icon aria-hidden className="size-3.5" />{sizeLabel[viewport]}</figcaption>}
       <div
         className={cn('relative mx-auto overflow-hidden rounded-panel border border-seam bg-canvas', fill ? 'min-h-24 w-full' : !shape && (viewport === 'phone' && !label ? 'h-[min(28rem,38dvh)] w-full' : 'h-[min(24rem,55dvh)] w-full'))}
@@ -316,10 +326,21 @@ function Frame({ runID, choice, viewport, label, shown, fill }: {
         )}
       </div>
       {pictures.length > 1 && (
+        // In Compare a column can be narrower than a worded button, so its pager takes icons and wraps.
         <div className="flex flex-wrap items-center gap-2 text-ui-sm text-muted">
-          <Button size="sm" variant="secondary" className={tall} disabled={at === 0} onClick={() => setIndex(at - 1)}>Previous picture</Button>
-          <span>{`${at + 1} of ${pictures.length}`}</span>
-          <Button size="sm" variant="secondary" className={tall} disabled={at === pictures.length - 1} onClick={() => setIndex(at + 1)}>Next picture</Button>
+          {label ? (
+            <>
+              <Button size="icon" variant="secondary" label="Previous picture" className="size-11" disabled={at === 0} onClick={() => setIndex(at - 1)}><ChevronLeft /></Button>
+              <span>{`${at + 1} of ${pictures.length}`}</span>
+              <Button size="icon" variant="secondary" label="Next picture" className="size-11" disabled={at === pictures.length - 1} onClick={() => setIndex(at + 1)}><ChevronRight /></Button>
+            </>
+          ) : (
+            <>
+              <Button size="sm" variant="secondary" className={tall} disabled={at === 0} onClick={() => setIndex(at - 1)}>Previous picture</Button>
+              <span>{`${at + 1} of ${pictures.length}`}</span>
+              <Button size="sm" variant="secondary" className={tall} disabled={at === pictures.length - 1} onClick={() => setIndex(at + 1)}>Next picture</Button>
+            </>
+          )}
         </div>
       )}
       {picture && <p className="sr-only" aria-live="polite">{`Showing ${sizeLabel[viewport]}, picture ${at + 1} of ${pictures.length}.`}</p>}
@@ -548,6 +569,7 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
   const shownArea = useRef<HTMLDivElement>(null)
   const actions = useRef<HTMLDivElement>(null)
   const decision = useRef<HTMLElement>(null)
+  const placed = useRef<Placed>({ target: null, hidden: 0 })
   useEffect(() => {
     const row = actions.current
     const section = decision.current
@@ -556,14 +578,22 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
     const resized = () => {
       roomFor(scroller)
       const active = document.activeElement
-      if (active && section.contains(active)) clearOfActions(row, active, true)
+      if (active && section.contains(active)) clearOfActions(row, active, placed.current, true)
+    }
+    // Where the person scrolls the focused control is where they placed it.
+    const scrolled = () => {
+      const active = document.activeElement
+      if (!active || !section.contains(active) || row.contains(active)) return
+      placed.current = { target: active, hidden: active.getBoundingClientRect().bottom - row.getBoundingClientRect().top }
     }
     resized()
     const sized = new ResizeObserver(resized)
     sized.observe(row)
     sized.observe(section)
+    scroller.addEventListener('scroll', scrolled, { passive: true })
     return () => {
       sized.disconnect()
+      scroller.removeEventListener('scroll', scrolled)
       roomFor(scroller)
     }
   }, [])
@@ -733,7 +763,7 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
     </>
   )
   return (
-    <section ref={decision} aria-label={`Review ${q.text}`} className="@container flex flex-col gap-3" onFocus={(event) => clearOfActions(actions.current, event.target, false)}>
+    <section ref={decision} aria-label={`Review ${q.text}`} className="@container flex flex-col gap-3" onFocus={(event) => clearOfActions(actions.current, event.target, placed.current, false)}>
       <div className="flex items-center gap-2">
         <Button variant="ghost" onClick={onBack} className={cn('-ml-2 min-w-0', tall)}>
           <ArrowLeft aria-hidden className="size-4" />

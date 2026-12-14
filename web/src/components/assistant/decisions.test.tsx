@@ -603,5 +603,9 @@ describe('Focus actions stay in reach in the Assistant', () => {
     await waitFor(() => expect(region.style.getPropertyValue('--actions-height')).toBe('100px'))
     await userEvent.click(within(weekView).getByRole('button', { name: /^Back to/ }))
     await waitFor(() => expect(region.style.getPropertyValue('--actions-height')).toBe(''))
+    // The scroll padding applies only while the region holds actions, so a folded panel reserves no room for them.
+    const classes = region.className.split(' ')
+    expect(classes).toContain('has-[[data-actions]]:scroll-pb-[calc(var(--actions-height,6rem)+0.75rem)]')
+    expect(classes).not.toContain('scroll-pb-[calc(var(--actions-height,6rem)+0.75rem)]')
   })
 })

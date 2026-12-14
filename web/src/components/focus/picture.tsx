@@ -109,7 +109,7 @@ export function Picture({ runID, picture, name, className, thumbnail = false, cr
         <>
           <FileImage aria-hidden className="size-4" />
           <p className="text-text">{loaded.denied ? 'You can’t view this picture.' : 'Could not load this picture'}</p>
-          <p className="wrap-anywhere">{loaded.error}</p>
+          <p className={crop ? 'wrap-anywhere' : 'break-words'}>{loaded.error}</p>
           {!loaded.denied && <Button size="sm" variant="secondary" className="h-11 px-3" onClick={retry}>Retry</Button>}
         </>
       )}
