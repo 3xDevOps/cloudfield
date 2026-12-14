@@ -104,6 +104,10 @@ const CapabilityAskOwner = "coord.ask.owner"
 // session's workspace has questions on: coord.report takes questions.
 const CapabilityReportQuestions = "coord.report.questions"
 
+// CapabilityAskPictures is in coord.status's capabilities while questions
+// to the owner may carry pictures, a group and replaces.
+const CapabilityAskPictures = "coord.ask.pictures"
+
 // CoordAskOwner is coord.ask's to for a question to the session's owner.
 const CoordAskOwner = "owner"
 

@@ -50,6 +50,47 @@ func TestQuestionAnswerOnlyForAMemberWhoUsesGrants(t *testing.T) {
 	}
 }
 
+// TestAssistantAnswersNameNoVersion: a question.answer naming a version,
+// even 0, or answering a question with pictures, a group or a later
+// version, is refused before any card, and so before any grant decides or
+// records it, so the Assistant never approves such a question; a card
+// written again for one is refused too.
+func TestAssistantAnswersNameNoVersion(t *testing.T) {
+	caller := &attentionCaller{}
+	var cards int
+	s := &Server{Caller: caller, Member: "m1", Delegates: func(context.Context) (bool, error) { return true, nil },
+		Confirm: func(context.Context, protocol.AssistantConfirmation) error {
+			cards++
+			return nil
+		}}
+	for _, params := range []string{`{"question_id":"q-1","option_id":"merge","version":2}`, `{"question_id":"q-1","text":"merge","version":1}`,
+		`{"question_id":"q-1","option_id":"merge","version":0}`, `{"question_id":"q-1","option_id":"merge","Version":2}`,
+		`{"question_id":"q-1","option_id":"merge","VERSION":2}`, `{"question_id":"q-1","option_id":"merge","vErSiOn":0}`} {
+		_, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodQuestionAnswer, Params: json.RawMessage(params)})
+		if perr == nil || perr.Code != protocol.CodeInvalidParams || !strings.Contains(perr.Message, "the Assistant answers no question with pictures or a later version") {
+			t.Fatalf("answer %s = %v, want it refused", params, perr)
+		}
+	}
+	if cards != 0 || len(caller.calls) != 0 {
+		t.Fatalf("refused answers raised %d cards and called %v", cards, caller.calls)
+	}
+	for _, params := range []string{`{"question_id":"q-pictures","option_id":"a"}`, `{"question_id":"q-pictures","text":"bars"}`,
+		`{"question_id":"q-v2","option_id":"a"}`, `{"question_id":"q-group","text":"ship"}`} {
+		req := protocol.Request{Method: protocol.MethodQuestionAnswer, Params: json.RawMessage(params)}
+		_, perr := s.dispatch(t.Context(), req)
+		if perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "has pictures, a group or a later version, so the Assistant cannot answer it") {
+			t.Fatalf("answer %s = %v, want it refused before a card", params, perr)
+		}
+		c := protocol.AssistantConfirmation{Method: req.Method, Params: req.Params}
+		if perr = s.Resummarize(t.Context(), &c); perr == nil || perr.Code != protocol.CodeDenied {
+			t.Fatalf("card of %s written again = %v, want it refused", params, perr)
+		}
+	}
+	if cards != 0 || slices.Contains(caller.calls, protocol.MethodQuestionAnswer) {
+		t.Fatalf("refused answers raised %d cards and called %v", cards, caller.calls)
+	}
+}
+
 // TestAWatchTheServerWouldRefuseIsRefusedBeforeACard: a relaying
 // watch.create from the Assistant naming another source or a server key is
 // refused before any card or call.

@@ -139,6 +139,9 @@ func (s *Service) Status(ctx context.Context, run domain.RunID) (protocol.CoordS
 	}
 	if on {
 		capabilities = appendCapability(capabilities, protocol.CapabilityReportQuestions)
+		if s.cfg.PictureQuestions {
+			capabilities = appendCapability(capabilities, protocol.CapabilityAskPictures)
+		}
 		if s.mailWakes(self) {
 			capabilities = appendCapability(capabilities, protocol.CapabilityAskOwner)
 		}

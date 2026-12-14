@@ -177,9 +177,10 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 	return protocol.QuestionAnswerResult{State: answered.State, Version: answered.AnswerVersion}, nil
 }
 
-// intendDelegateAnswer refuses the Assistant a question for a person, and
-// records its answer to any other in delegate_actions as intended before it
-// runs, refusing a second one for the question, and marks a with it. An
+// intendDelegateAnswer refuses the Assistant a question for a person or
+// one with pictures, a group or a later version, and records its answer to
+// any other in delegate_actions as intended before it runs, refusing a
+// second one for the question, and marks a with it. An
 // answer a grant passed names the grant in a.Through; one a person approved
 // on a card stays theirs.
 func (s *Server) intendDelegateAnswer(ctx context.Context, member domain.MemberID, q *store.Question, a *store.QuestionAnswer) *protocol.Error {
@@ -191,6 +192,13 @@ func (s *Server) intendDelegateAnswer(ctx context.Context, member domain.MemberI
 		return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
 			"%s: question %s is for a person in the Cloudfield app or CLI, so the Assistant cannot answer it, even on a card", method, q.ID)}
 	}
+	if q.Version > 1 || q.GroupID != "" || slices.ContainsFunc(q.Options, func(o store.QuestionOption) bool { return len(o.Pictures) > 0 }) {
+		return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
+			"%s: question %s has pictures, a group or a later version, so the Assistant cannot answer it, even on a card", method, q.ID)}
+	}
+	// Pinned to the version judged here: a replacement before the answer
+	// is written raises the version, and the write refuses it.
+	a.Version = q.Version
 	st, ok := s.cfg.Store.(store.DelegateActionStore)
 	if !ok {
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": this server keeps no record of the Assistant's answers, so the Assistant cannot answer"}

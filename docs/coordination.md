@@ -1600,6 +1600,40 @@ in a report's `questions`, with `CodeInvalidParams`: `pictures, groups and
 replaces are not available yet; ask without them`. The rest of this
 paragraph and the versioned mail below describe them once they are
 available.
+Where the server takes them, `coord.status` lists the
+`coord.ask.pictures` capability while the workspace has questions on;
+`ask --help`, `report --help` and the session tools `aether_ask` and
+`aether_report` describe them only then. From the CLI, a question with
+pictures or a group is a JSON file:
+
+```sh
+/usr/local/bin/aether-internal ask --owner --question-file question.json \
+  --idempotency-key ask-owner-example-2
+```
+
+`question.json` has the shape of one entry of `report --questions-file`,
+with `group` and each option's `pictures`:
+
+```json
+{"text": "Which chart for weekly insights?",
+ "options": [
+  {"id": "a", "label": "Daily bars", "pictures": [{"packet_id": "pkt-example",
+    "artifact_id": "art-example", "viewport": "desktop",
+    "caption": "Daily bars at 1440 px", "alt": "Seven bars, one per day"}]},
+  {"id": "b", "label": "Weekly line"}],
+ "pick": "a", "reason": "Easier to compare days", "default": "a",
+ "group": {"id": "insights", "name": "Weekly insights"}}
+```
+
+`--question-file` replaces `--body`, `--option` and the other question
+flags, and is refused beside them. `--replaces <question-id>` sends the ask
+with `replaces`, with the file or the flags. Both files refuse a field they
+do not know (`json: unknown field "picture"`) and anything after the JSON
+value, and refuse `replaces` (`use ask --owner --replaces <question-id>`)
+and the picture fields the server sets (`"digest" is set by the server;
+leave it out`). `aether-internal` refuses any request larger than a
+coordination request line before sending it: `coord.report: the request is <n> bytes; the
+coordination socket takes at most 65536 bytes per request`.
 
 Over `coord.ask`, each option may also show up to 4 `pictures`, retained
 captures named by `packet_id` and `artifact_id`, each with a `viewport`
@@ -1934,15 +1968,47 @@ a tapped question push open Needs you at the question
 (`/?page=needs-you&id=<question-id>`).
 
 `cfd sessions <session-id>` prints a question's pick, default and
-deadline and the commands that answer it:
+deadline, its version past 1, the commands that answer it, and under each
+option its pictures' viewports and captions, with `(expired)` on a
+picture whose packet is gone. A question with pictures, a group or a
+version past 1 prints `--version <n>` in each command:
 
 ```sh
-cfd answer run-d6ay38tj8j q-a1b2c3d4e5 merge
-cfd answer run-d6ay38tj8j q-a1b2c3d4e5 "rebase onto main first"
+cfd answer run-d6ay38tj8j q-a1b2c3d4e5 --version 2 --option merge
+cfd answer run-d6ay38tj8j q-a1b2c3d4e5 --version 2 "rebase onto main first"
 ```
 
-An argument that is one of the question's option ids answers with that
-option; anything else, or `-` to read stdin, answers in words. The same
+A terminal cannot show pictures, so a question with any ends with `this
+question has <n> pictures, which a terminal cannot show; view them in Needs
+you in the Cloudfield dashboard (cfd gui)`. For an ended session that
+nothing reads, the options, captions and that line stay and the commands
+are left out. `--option <id>` answers with that option; any other
+argument, even one starting with `-` such as `-1 day`, or `-` to read
+stdin, answers in words. Only `--option` and `--version` are read as
+flags there; an answer that starts with them goes after `--`
+(`cfd answer run-… q-… --version 2 -- "--option is fine"`), which takes
+only the answer after it, or through stdin. A lone `--` is the answer
+`--`. `--version` is a whole decimal number from 1, only for a session's
+question; `--version` or `--option` given twice must be the same.
+
+On a question at version 1 with no pictures and no group, `--version` may
+be left out, and an argument that is one of its option ids still answers
+with that option. Any other question needs `--version <n>`, the version
+you reviewed; without it nothing is sent, and the question is printed as it
+is now, as `cfd sessions` lists it: `question <id> on session <id> has
+pictures, a group or a later version, so name the version you reviewed with
+--version <n>; it is now:` and the listing. There an argument that is an
+option id is refused too: `merge is the id of option merge (Merge now); to
+choose it: cfd answer run-… q-… --version 2 --option merge. To send merge as
+words: printf '%s\n' merge | cfd answer run-… q-… --version 2 -`. Each
+answer sends exactly the version given and a new `idempotency_key`. The
+server's `version_changed` refusal is printed with `; it is now:` and the
+question's listing after it, which also covers a replaced question that
+took its default and so is not in `cfd sessions`; `already_answered`
+with `; Past questions in Needs you in the Cloudfield dashboard (cfd gui)
+shows the answer`, and `pictures_expired` with `; answer in words, or
+message the session for new pictures`; every
+other refusal is printed as the server wrote it. The same
 command sends a late answer to a question that took its default while its
 session is live, however long ago. Connectors answer with `aether_answer`:
 `answer_id` is the question id, with `option_id` or `answer`, and the scopes
@@ -1950,6 +2016,13 @@ above apply. `aether_get_session` keeps the session's own most urgent need
 under `needs_you` and lists its questions apart under `questions`, each with
 the `answer_with` that answers it. The Assistant's
 `aether_answer` refuses a session's question before calling the server.
+The Assistant's tool socket refuses, before any card or grant decision, a
+`question.answer` that names a `version`, even 0, or answers a question
+with pictures, a group or a version past 1: `question <id> has pictures, a
+group or a later version, so the Assistant cannot answer it; answer it
+yourself in Needs you or with cloudfield answer`. The server refuses the
+Assistant such a question too, judged when the answer is admitted, and
+writes its answer to a plain question only at the version it judged.
 
 A session's most urgent open question (`blocking`, then `soon`, then `fyi`,
 oldest first) is pushed to the member who may answer it as a need is, `Asks

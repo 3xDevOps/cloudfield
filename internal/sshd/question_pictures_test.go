@@ -41,10 +41,11 @@ func TestNeedsYouShowsPictureExpiry(t *testing.T) {
 	}
 }
 
-// An option whose pictures expired cannot be picked, through any client;
-// words can. The check judges only an answer the question would take, so
-// a replay, an answer that lost, a closed question, a missing version or
-// another version gets the refusal it would get without pictures.
+// An option whose pictures expired cannot be picked; words can, and the
+// Assistant is refused the question. The check judges only an answer the
+// question would take, so a replay, an answer that lost, a closed
+// question, a missing version or another version gets the refusal it
+// would get without pictures.
 func TestAnOptionWithExpiredPicturesIsRefused(t *testing.T) {
 	e, svc := newQuestionEnv(t)
 	owner := e.srv.Local(e.member.ID)
@@ -83,7 +84,9 @@ func TestAnOptionWithExpiredPicturesIsRefused(t *testing.T) {
 	assistant := e.srv.AssistantLocal(e.member.ID)
 	raw, _ := json.Marshal(protocol.QuestionAnswerParams{QuestionID: gone, OptionID: "merge", Version: 2})
 	_, perr = assistant.Call(t.Context(), protocol.MethodQuestionAnswer, raw)
-	refusedFor("Assistant's answer picking merge", perr, protocol.ErrorReasonPicturesExpired)
+	if perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "so the Assistant cannot answer it") {
+		t.Fatalf("Assistant's answer picking merge = %v, want the Assistant refused a question with pictures", perr)
+	}
 	refusedFor("answer without a version", answer(protocol.QuestionAnswerParams{QuestionID: gone, OptionID: "merge"}), "")
 	refusedFor("answer to version 1", answer(protocol.QuestionAnswerParams{QuestionID: gone, OptionID: "merge", Version: 1}), protocol.ErrorReasonVersionChanged)
 	if perr = answer(protocol.QuestionAnswerParams{QuestionID: gone, Text: "Ship it", Version: 2}); perr != nil {
