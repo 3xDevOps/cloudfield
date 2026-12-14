@@ -96,7 +96,8 @@ export function proofOf(q: AttentionQuestion, optionID: string): Proof | undefin
   if (pictures.length > 0 && pictures.every((picture) => picture.expired)) return { kind: 'expired' }
   const now = q.current_revision
   const dirty = q.current_dirty === true
-  const moved = now ? pictures.find((picture) => picture.verified && !picture.expired && picture.revision && (dirty || picture.revision !== now)) : undefined
+  const kept = pictures.filter((picture) => picture.verified && !picture.expired && picture.revision)
+  const moved = now ? (kept.find((picture) => picture.revision !== now) ?? (dirty ? kept[0] : undefined)) : undefined
   return moved && now ? { kind: 'outdated', before: moved.revision!.slice(0, 7), after: now.slice(0, 7), dirty } : undefined
 }
 

@@ -2142,13 +2142,14 @@ describe('Pictures against uncommitted changes', () => {
   }
   const listing = (q: AttentionQuestion) => all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', q) : item))
   const moved = 'The code moved from 7bd31ae to 9c42f06. These pictures were taken before the code moved.'
+  const both = 'The code moved from 7bd31ae to 9c42f06 and has uncommitted changes. These pictures do not show the current code.'
 
   // The pictures were taken at 7bd31ae0 on a clean checkout; the server's walk uses the same five names.
   it.each([
     ['clean', { current_revision: '7bd31ae0' }, undefined, { revision: '7bd31ae0' }],
     ['moved', { current_revision: '9c42f06aa' }, moved, { revision: '9c42f06aa' }],
     ['uncommitted', { current_revision: '7bd31ae0', current_dirty: true }, 'The session has uncommitted changes since 7bd31ae. These pictures were taken before them.', { revision: '7bd31ae0', dirty: true }],
-    ['moved plus uncommitted', { current_revision: '9c42f06aa', current_dirty: true }, 'The code moved from 7bd31ae to 9c42f06 and has uncommitted changes. These pictures were taken before the code moved.', { revision: '9c42f06aa', dirty: true }],
+    ['moved plus uncommitted', { current_revision: '9c42f06aa', current_dirty: true }, both, { revision: '9c42f06aa', dirty: true }],
     ['no reading', {}, undefined, undefined],
   ])('shows, sends and records the same checkout, %s', async (_, checkout, notice, shown) => {
     const send = answer().mockResolvedValue({ state: 'answered', version: 2 })
@@ -2183,6 +2184,45 @@ describe('Pictures against uncommitted changes', () => {
     await waitFor(() => expect(send).toHaveBeenCalledTimes(2))
     expect(send.mock.calls[1]).toEqual(send.mock.calls[0])
     expect(send.mock.calls[0][1]).toEqual({ option_id: 'b', shown_checkout: { revision: '7bd31ae0', dirty: true } })
+  })
+
+  // The list changes between the failed send and Retry; the receipt follows the checkout the attempt sent, as the record does.
+  it.each([
+    ['clean, then uncommitted', { current_revision: '7bd31ae0' }, { current_revision: '7bd31ae0', current_dirty: true }, false],
+    ['uncommitted, then clean', { current_revision: '7bd31ae0', current_dirty: true }, { current_revision: '7bd31ae0' }, true],
+  ])('marks the receipt of a retried answer by the checkout it sent, %s', async (_, sent, later, marked) => {
+    const send = answer().mockRejectedValueOnce(new Error('connection reset')).mockResolvedValue({ state: 'answered', version: 2 })
+    const view = await openWith({ ...chart, ...sent })
+    await settled()
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    expect(await view.findByRole('button', { name: 'Retry' })).toBeDefined()
+    relist(listing({ ...chart, ...later }))
+    expect(view.queryByText('Pictures out of date') !== null).toBe(!marked)
+    await settled()
+    listAfterAnswer({ items: all.filter((item) => item.question?.id !== 'q-chart') })
+    fireEvent.click(view.getByRole('button', { name: 'Retry' }))
+    const group = within(await screen.findByRole('group', { name: 'Decisions for session run_a' }))
+    expect(await group.findByText('Confirmed B · Hourly map')).toBeDefined()
+    expect(send.mock.calls[1]).toEqual(send.mock.calls[0])
+    expect(group.queryByText('Pictures were out of date · 7bd31ae') !== null).toBe(marked)
+  })
+
+  it('sends no checkout the screen did not show, though Confirm\'s read has one', async () => {
+    const send = answer().mockResolvedValue({ state: 'answered', version: 2 })
+    const view = await openWith(chart)
+    await settled()
+    vi.mocked(api.attentionList).mockResolvedValue({ items: listing({ ...chart, current_revision: '7bd31ae0' }) })
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    expect(send.mock.calls[0][1]).toEqual({ option_id: 'b' })
+  })
+
+  // A kept picture at the current commit beside one at an older commit: the notice names the move, in either order.
+  it.each([['desktop first', ['desktop', 'phone']], ['phone first', ['phone', 'desktop']]])('names the move beside uncommitted changes whichever picture is listed first, %s', async (_, order) => {
+    const at = (p: QuestionPicture) => ({ ...p, revision: p.viewport === 'desktop' ? '9c42f06aa' : '7bd31ae0' })
+    const sorted = (pictures: QuestionPicture[]) => order.map((viewport) => pictures.find((p) => p.viewport === viewport)!)
+    const view = await openWith({ ...chart, current_revision: '9c42f06aa', current_dirty: true, options: chart.options!.map((option) => ({ ...option, pictures: sorted(option.pictures!.map(at)) })) })
+    expect(view.getByText(both)).toBeDefined()
   })
 
   it('counts no expired picture as out of date, as the record does not', async () => {
