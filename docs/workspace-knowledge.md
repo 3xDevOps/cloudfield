@@ -28,23 +28,31 @@ repository, paths, your own sessions or a single session.
 ## When a command or dashboard request fails
 
 - **`knowledge is not switched on in this workspace` (-32002).**
-  Check with a workspace admin. On a nightly server that supports
-  Knowledge, an admin can use `workspace.settings` with the workspace's
-  `workspace_id` and `"knowledge": true`. Keep this setting off older
-  servers. Use team memory on v0.10.0.
-- **Missing or outdated version.** Run
+  On v0.10.0, use team memory. To preserve the workspace's messaging
+  settings, **never send a Knowledge setting to an older server**, even
+  `false`. Ask a workspace admin to confirm the server is a developer
+  nightly that supports Knowledge. Only then can the admin enable it
+  through the [authenticated dashboard API](local-gateway.md#post-apiv1method).
+  Send `POST /api/v1/workspace.settings` with `Content-Type: application/json`
+  and the body `{"workspace_id":"<id>","knowledge":true}`. Replace
+  `<id>` with the workspace ID. Reopen **Knowledge** in that workspace.
+- **`changed since you reviewed it` or `changed since you opened it`.**
+  Run
   `cloudfield knowledge show --workspace <workspace> <id>`. Review the
   current text, scope and version. To approve a proposal within your
   authority, use `cloudfield knowledge activate --workspace <workspace> --version <n> <id>`.
-  Replace `<n>` with the version you reviewed. For an edit, pass
-  `--version` before the ID (`expected_version` in `knowledge.write`).
-- **Permission denied.** Ask a workspace admin to review a shared
+  Replace `<n>` with the version you reviewed.
+- **`--version names the version` or `an edit names the version it replaces`.**
+  Pass `--version <n>` before the ID for `activate` or `edit`. An edit
+  through `knowledge.write` takes `expected_version`.
+- **`permission denied`.** Ask a workspace admin to review a shared
   rule. If you can propose a change, choose **Propose rule**. Withdrawing
   a rule keeps its [version history](privacy.md#team-memory).
-- **Method not found.** The dashboard gateway accepts only the Rules
-  methods `knowledge.list`, `knowledge.show`, `knowledge.write`,
+- **`method not found`.** The dashboard's Rules tab uses
+  `knowledge.list`, `knowledge.show`, `knowledge.write`,
   `knowledge.propose`, `knowledge.activate`, `knowledge.supersede` and
-  `knowledge.invalidate`. For other operations, check
+  `knowledge.invalidate`. The session's Context section uses
+  `knowledge.delivery`. For other operations, check
   `cloudfield knowledge help` on the nightly client.
 
 ## The context pack
