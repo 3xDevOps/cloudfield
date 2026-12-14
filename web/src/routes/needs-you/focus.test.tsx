@@ -1784,4 +1784,181 @@ describe('One list read before Confirm sends an option of a decision with pictur
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
     expect(screen.queryByText('This decision changed. Review it again.')).toBeNull()
   })
+  const listing = (q: AttentionQuestion) => all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', q) : item))
+  const readDone = async (view: ReturnType<typeof within>) => {
+    await waitFor(() => expect(view.queryByRole('button', { name: 'Sending…' })).toBeNull(), { timeout: confirmReadMs + 1000 })
+    await settled()
+  }
+  const chosen = (change: (picture: QuestionPicture, index: number) => QuestionPicture): AttentionQuestion => ({
+    ...chart, options: chart.options!.map((option) => (option.id === 'b' ? { ...option, pictures: option.pictures!.map(change) } : option)),
+  })
+
+  it.each([
+    ['the code moved', { ...chart, current_revision: '9c42f06aa' }],
+    ['a new version', { ...chart, version: 3 }],
+    ['another state', { ...chart, state: 'defaulted' as const }],
+    ['a replaced picture of the chosen option', chosen((p, i) => (i === 0 ? { ...p, digest: 'sha-new' } : p))],
+    ['an expired picture of the chosen option', chosen((p, i) => (i === 0 ? { ...p, expired: true } : p))],
+    ['a request for new pictures', { ...chart, pictures_requested: { at: '2026-12-04T13:05:00Z', by_name: 'Bob' } }],
+  ])('sends nothing when the read shows %s', async (_, changed) => {
+    const send = answer().mockResolvedValue({ state: 'answered', version: 2 })
+    const view = await openChart()
+    await settled()
+    vi.mocked(api.attentionList).mockResolvedValue({ items: listing(changed) })
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    await readDone(view)
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('stops again on the next press while the list keeps changing', async () => {
+    const send = answer().mockResolvedValue({ state: 'answered', version: 2 })
+    const view = await openChart()
+    await settled()
+    let reads = 0
+    vi.mocked(api.attentionList).mockImplementation(async () => ({ items: listing({ ...chart, current_revision: `9c42f0${reads++}` }) }))
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    await readDone(view)
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    await readDone(view)
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('reads exactly once before Confirm sends, and not before Dismiss', async () => {
+    const log: string[] = []
+    const send = answer().mockImplementation(async () => {
+      log.push('answer')
+      return { state: 'answered', version: 2 }
+    })
+    const view = await openChart()
+    await settled()
+    const read = vi.mocked(api.attentionList).getMockImplementation()!
+    vi.mocked(api.attentionList).mockImplementation(async (...args) => {
+      log.push('read')
+      return read(...args)
+    })
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    expect(log.slice(0, log.indexOf('answer') + 1)).toEqual(['read', 'answer'])
+    cleanup()
+    log.length = 0
+    const dismiss = vi.spyOn(api, 'questionDismiss').mockImplementation(async () => {
+      log.push('dismiss')
+      return { state: 'dismissed' }
+    })
+    onTestFinished(() => dismiss.mockRestore())
+    await showNeedsYou([ask('run_a', { ...chart, ended: true, to_parent: true })], 'q-chart')
+    const ended = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
+    await settled()
+    const again = vi.mocked(api.attentionList).getMockImplementation()!
+    vi.mocked(api.attentionList).mockImplementation(async (...args) => {
+      log.push('read')
+      return again(...args)
+    })
+    fireEvent.click(ended.getByRole('button', { name: 'Dismiss' }))
+    await waitFor(() => expect(dismiss).toHaveBeenCalledTimes(1))
+    expect(log[0]).toBe('dismiss')
+  })
+
+  it('still stops for a change the read returns at 1.2 s, inside the limit', async () => {
+    const send = answer().mockResolvedValue({ state: 'answered', version: 2 })
+    const view = await openChart()
+    await settled()
+    vi.mocked(api.attentionList).mockImplementation(() => new Promise((resolve) => setTimeout(() => resolve({ items: listing({ ...chart, current_revision: '9c42f06aa' }) }), 1200)))
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    await readDone(view)
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('writes nothing from a read that lands past the limit, and the read after the answer shows its receipt', async () => {
+    const send = answer().mockResolvedValue({ state: 'answered', version: 2 })
+    const view = await openChart()
+    await settled()
+    let land = (_: { items: AttentionItem[] }) => {}
+    vi.mocked(api.attentionList)
+      .mockImplementationOnce(() => new Promise((resolve) => (land = resolve)))
+      .mockResolvedValue({ items: all.filter((item) => item.question?.id !== 'q-chart') })
+    const stale: unknown[] = []
+    onTestFinished(useAttention.subscribe((state) => {
+      if (state.items?.some((item) => item.question?.current_revision === '9c42f06aa')) stale.push(state.items)
+    }))
+    const reads = vi.mocked(api.attentionList).mock.calls.length
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1), { timeout: confirmReadMs + 1000 })
+    await waitFor(() => expect(vi.mocked(api.attentionList).mock.calls.length).toBeGreaterThanOrEqual(reads + 2))
+    expect(await screen.findByText('Answer sent to the session')).toBeDefined()
+    await act(async () => land({ items: listing({ ...chart, current_revision: '9c42f06aa' }) }))
+    await settled()
+    expect(stale).toEqual([])
+    expect(useAttention.getState().items!.some((item) => item.question?.id === 'q-chart')).toBe(false)
+  })
+
+  it('does not write its read over a newer one that started during it', async () => {
+    const send = answer().mockResolvedValue({ state: 'answered', version: 2 })
+    const view = await openChart()
+    await settled()
+    let land = (_: { items: AttentionItem[] }) => {}
+    vi.mocked(api.attentionList)
+      .mockImplementationOnce(() => new Promise((resolve) => (land = resolve)))
+      .mockResolvedValue({ items: listing({ ...chart, current_revision: '1111111aa' }) })
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    await act(() => refreshAttention())
+    await act(async () => land({ items: listing({ ...chart, current_revision: '9c42f06aa' }) }))
+    await readDone(view)
+    expect(useAttention.getState().items!.find((item) => item.question?.id === 'q-chart')!.question!.current_revision).toBe('1111111aa')
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('sends nothing when the workspace leaves and returns during the read', async () => {
+    const send = answer().mockResolvedValue({ state: 'answered', version: 2 })
+    const view = await openChart()
+    await settled()
+    const release = holdReads()
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    act(() => useStore.setState({ workspaces: {} }))
+    act(() => useStore.setState({ workspaces: { [workspace.id]: workspace } }))
+    await act(async () => release())
+    await settled()
+    expect(send).not.toHaveBeenCalled()
+    expect(view.getByRole('button', { name: /Confirm B/ })).toBeDefined()
+  })
+
+  it('leaves Confirm ready when it was pressed with the workspace out of reach', async () => {
+    const send = answer().mockResolvedValue({ state: 'answered', version: 2 })
+    const view = await openChart()
+    await settled()
+    act(() => useStore.setState({ workspaces: {} }))
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    await settled()
+    act(() => useStore.setState({ workspaces: { [workspace.id]: workspace } }))
+    await settled()
+    expect(view.getByRole('button', { name: /Confirm B/ }).getAttribute('aria-disabled')).toBeNull()
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('sends nothing when control of the session moves to a teammate during the read', async () => {
+    const send = answer().mockResolvedValue({ state: 'answered', version: 2 })
+    const view = await openChart()
+    act(() => useStore.setState({ runs: runRecords(run({ id: 'run_a', member_id: alice.id, controller_member_id: alice.id })) }))
+    await settled()
+    const release = holdReads()
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    act(() => useStore.setState({ runs: runRecords(run({ id: 'run_a', member_id: alice.id, controller_member_id: bob.id })) }))
+    await act(async () => release())
+    await settled()
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('reads a picture that failed again only when asked, not when the list is read again', async () => {
+    const view = await openChart()
+    await settled()
+    vi.mocked(api.devArtifactDownload).mockRejectedValue(new Error('capture gone'))
+    act(() => useStore.setState((s) => ({ reachChanges: s.reachChanges + 1 })))
+    expect((await view.findAllByText('Could not load this picture')).length).toBeGreaterThan(0)
+    const downloads = vi.mocked(api.devArtifactDownload).mock.calls.length
+    vi.mocked(api.attentionList).mockResolvedValue({ items: structuredClone(all) })
+    await act(() => refreshAttention())
+    await settled()
+    expect(vi.mocked(api.devArtifactDownload).mock.calls.length).toBe(downloads)
+    expect(view.getAllByText('Could not load this picture').length).toBeGreaterThan(0)
+  })
 })
