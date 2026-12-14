@@ -20,7 +20,7 @@ flowchart LR
 | For v0.10.0 | What you need | How to join |
 | --- | --- | --- |
 | [Edge](#through-an-edge) | GitHub account and a private invitation link | [Join with your invitation](teams.md#join-with-your-invitation). The server may require device approval. |
-| [Tailscale](#tailscale) | Client and server on the same private Tailscale network (tailnet), with tailnet sign-in enabled | Link by host name. An admin usually approves your membership. |
+| [Tailscale](#tailscale) | Client and server on the same private Tailscale network (tailnet), with tailnet sign-in enabled | Link by host name. If a registered key is required, get a one-time code first. |
 | [Direct address](#a-direct-address) | A reachable server on a LAN or VPN | An admin sends a one-time code to register your SSH key. |
 
 For all three, [check workspace access](teams.md#check-your-workspace)
@@ -35,12 +35,16 @@ shorten the route to the server.
 server`. Tailnet sign-in uses the device owner's identity. On shared
 machines the admin can also require a registered SSH key.
 
-Once the first admin has linked, a teammate on the same tailnet runs
-`cloudfield link <host>:2222` with the server's Tailscale name and SSH
-port. If the output says `pending`, the admin checks `cloudfield member list`
-and runs `cloudfield member approve <member-id>`. Automatic joining
-(`--tailnet-auto-join`) skips this approval. The owner still needs to
-[grant workspace access](teams.md#check-your-workspace).
+Once the first admin has linked, check which route applies.
+
+- **Registered key required.** New members need a [one-time code](#a-direct-address).
+  Use the server's Tailscale name as the host in the command with `--invite`.
+- **No key required.** On the same tailnet, run
+  `cloudfield link <host>:2222` with the server's Tailscale name and SSH
+  port. If the output says `pending`, the admin checks `cloudfield member list`
+  and runs `cloudfield member approve <member-id>`. Allowing automatic
+  joining during setup skips this approval. The owner still needs to
+  [grant workspace access](teams.md#check-your-workspace).
 
 **Developer nightly reference.** The rest of this section covers `main`.
 
@@ -246,7 +250,9 @@ connection goes through the edge and the client says why on stderr.
 
 ## A direct address
 
-**v0.10.0.** Keep the SSH port behind a firewall or VPN. The admin runs
+**v0.10.0.** Keep the SSH port behind a firewall or VPN. To issue a code,
+an admin must connect with an approved device, a member SSH key or a
+tailnet connection. This applies even with account access. The admin runs
 `cloudfield invite --ttl 3600 --workspace <workspace>` for a workspace
 they own and sends the one-time code privately. It expires in an hour.
 The teammate runs `cloudfield link <host>:2222 --invite <code>` with the
@@ -255,7 +261,10 @@ them as a collaborator. [Check access](teams.md#check-your-workspace).
 
 Already linked through the edge? Use
 `cloudfield link <server-id> --addr <host>:2222` to try the direct route
-before the edge.
+before the edge. A direct connection with your edge device key requires
+[device approval](teams.md#devices) under either access policy.
+Otherwise the client can fall back to the relay. An admin can review
+devices on the server with `sudo cloudfield-server device review`.
 
 **Developer nightly reference.** The rest of this page describes `main`.
 

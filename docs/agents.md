@@ -102,15 +102,18 @@ On a fresh v0.10.0 server, run the following over SSH, one step at a time.
 
 1. Install the binaries with
    `curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --role none`.
-2. Run `sudo cloudfield-server install --edge-url https://edge.cloudfield.ai --edge-access <policy>`.
+2. Run `sudo cloudfield-server install --edge-url https://edge.cloudfield.ai --edge-access <policy> --tailnet-require-key`.
    Replace `<policy>` with the human's choice of `approved-devices` or
-   `account`. Add `--sysbox=false` unless they allowed Docker inside sessions.
+   `account`. The `--tailnet-require-key` flag matches declining Tailscale
+   sign-in during setup. Add `--sysbox=false` unless the human allowed
+   Docker inside sessions.
 3. Run `sudo systemctl daemon-reload && sudo systemctl enable --now aether-server`.
 4. Check `sudo cloudfield-server edge status`. Exit 3 means the server
    is still connecting or cannot connect. Show the human the `connection`
    line if it stays disconnected. Continue once the command exits 0.
 
-**Developer nightly.** On `main` omit `--edge-access <policy>`.
+**Developer nightly.** On `main` omit both `--edge-access <policy>` and
+`--tailnet-require-key`.
 
 If `install` prints a `warning:` line or `Docker does not answer`, show it to
 the human before you go on.
@@ -274,6 +277,8 @@ its workspace.
 ## Add another laptop
 
 For an existing member on v0.10.0, install the client on the new laptop.
+If the team runs [another edge](teams.md#another-edge), add `--edge` with
+its verified URL to each of the following commands.
 Run `cloudfield login --json` and let the human sign in with the same
 GitHub account. Run `cloudfield servers` and have them confirm the server
 ID with their admin. Substitute that ID in `cloudfield link <server-id>`.

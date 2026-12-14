@@ -37,7 +37,8 @@ they own. A super admin can invite any role, including `admin` and
 ### Join with your invitation
 
 1. [Install the client](quickstart.md#1-install) on your computer.
-2. Open the link from your admin, sign in with the invited GitHub account
+2. If your team runs [another edge](#another-edge), use its sign-in steps
+   below. Otherwise open the link and sign in with the invited GitHub account
    and select **Join** in the desktop app. In a terminal, run
    `cloudfield login`, then `cloudfield link '<invite link>'`. Replace
    `<invite link>` with the whole URL and keep the quotes. A server ID
@@ -52,6 +53,18 @@ If the link expired or was revoked, ask your admin for a new one. If you see
 `open this edge in a browser to confirm them`, sign in to the edge again.
 The server checks the login or email against a GitHub sign-in from the last
 24 hours.
+
+### Another edge
+
+For a self-hosted relay on v0.10.0, confirm its address with your admin.
+Replace `https://edge.example.com` with that address in these commands.
+
+- Run `cloudfield login --edge https://edge.example.com`. To redeem an
+  invitation, use the complete link as in step 2. The link already names
+  the edge, so omit `--edge` from that command.
+- For an existing member on another laptop, use
+  `cloudfield servers --edge https://edge.example.com`, confirm the ID and
+  run `cloudfield link <server-id> --edge https://edge.example.com`.
 
 ### Devices
 
@@ -68,14 +81,17 @@ key fingerprint with the teammate. Choose **Approve** on the device's
 computer, then `cloudfield device approve <device-id>`. Check the details
 and answer `y` at `approve it? [y/N]` only if they match.
 
-**Another laptop.** Run `cloudfield login` with the same account, then
+**Another laptop.** For [another edge](#another-edge), use its address
+as shown above. Otherwise run `cloudfield login` with the same account, then
 `cloudfield servers`. Confirm the server ID with your admin and run
 `cloudfield link <server-id>`. If approval is required, approve from your
 existing device or ask your admin, then retry the link command. If the
 only super admin has no approved device and sees an approval code, they
 can run `sudo cloudfield-server device approve <code>` on the server.
 
-To revoke your own device, run `cloudfield device revoke <device-id>`.
+From another linked device, run `cloudfield device revoke <device-id>`.
+If you revoke the device you are using, the connection can end before
+you see the result. Check `cloudfield device list` on another device.
 To remove a person, see [Remove access](#remove-access).
 
 **Developer nightly.** Devices sign in without approval. Use **Sign out**
