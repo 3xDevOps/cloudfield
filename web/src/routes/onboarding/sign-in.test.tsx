@@ -89,7 +89,7 @@ describe('the first screen, signed out', () => {
     expect(document.activeElement).toBe(document.body)
   })
 
-  it('shows the code large with one button that copies it and opens the sign-in page, then the servers once the gateway reports the sign-in', async () => {
+  it('shows the code large with one button that copies it and another that opens the sign-in page, then the servers once the gateway reports the sign-in', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     // The desktop shell refuses a blank window and opens the address itself.
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
@@ -119,10 +119,12 @@ describe('the first screen, signed out', () => {
     expect(screen.getByText('Enter this code in your browser.')).toBeDefined()
     expect(screen.getByRole('status')).toBe(status)
     expect(status.textContent).toBe('Waiting for you to confirm the code')
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Copy code and open sign-in page' }))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Copy code' }))
     open.mockClear()
-    fireEvent.click(screen.getByRole('button', { name: 'Copy code and open sign-in page' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Copy code' }))
     expect(writeText).toHaveBeenCalledWith('WDJB-MJHT')
+    expect(open).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Open sign-in page' }))
     expect(open).toHaveBeenCalledWith(pending.verification_uri, '_blank', 'noopener,noreferrer')
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Sign in to Cloudfield')
 
