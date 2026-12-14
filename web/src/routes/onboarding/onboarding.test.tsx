@@ -240,6 +240,7 @@ describe('onboarding wizard', () => {
     const again = screen.getByRole<HTMLButtonElement>('button', { name: 'Check again' })
     fireEvent.click(again)
     await waitFor(() => expect(again.disabled).toBe(true))
+    expect(again.getAttribute('aria-busy')).toBe('true')
     act(() => answer([workspace]))
     expect(await screen.findByRole('button', { name: `Use ${workspace.name}` })).toBeDefined()
     expect(screen.queryByText('Ask for workspace access')).toBeNull()

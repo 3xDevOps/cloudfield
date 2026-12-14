@@ -103,13 +103,23 @@ it('shows only the edge explanation on a server with no edge, and keeps its conn
     serverEdge: vi.fn(async (): Promise<ServerEdge> => ({ edge_url: '', server_id: 'srv', owner: null, connected: false, claimed: false })),
     connectorList: vi.fn().mockResolvedValue({ connectors: [chatgpt] }),
   })
-  expect(await screen.findByText(/This server has no edge/)).toBeTruthy()
+  expect((await screen.findByText(/This server has no edge/)).closest('[data-slot=callout]')).not.toBeNull()
   expect(screen.getByRole('link', { name: 'Edge guide' }).getAttribute('href')).toContain('docs/edge.md#turning-it-on')
   expect(screen.queryByRole('button', { name: 'Get a code' })).toBeNull()
   expect(screen.queryByRole('tab', { name: 'Claude' })).toBeNull()
   expect(screen.queryByRole('link', { name: 'ChatGPT Plugins' })).toBeNull()
   expect(screen.getByRole('button', { name: 'Reconnect ChatGPT (chatgpt.com)' })).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Revoke ChatGPT (chatgpt.com)' })).toBeTruthy()
+})
+
+it('drops No connectors yet on a server with no edge and no connectors', async () => {
+  const client = show({
+    serverEdge: vi.fn(async (): Promise<ServerEdge> => ({ edge_url: '', server_id: 'srv', owner: null, connected: false, claimed: false })),
+  })
+  expect(await screen.findByText(/This server has no edge/)).toBeTruthy()
+  await waitFor(() => expect(client.connectorList).toHaveBeenCalled())
+  await act(async () => {})
+  expect(screen.queryByText('No connectors yet')).toBeNull()
 })
 
 it('shows the server error and the edge fix when no code can be minted and the edge is unknown', async () => {
@@ -119,6 +129,7 @@ it('shows the server error and the edge fix when no code can be minted and the e
     connectorCode: vi.fn().mockRejectedValue(new ApiError(500, msg)),
   })
   expect(await screen.findByText(/Reading the server's edge failed/)).toBeTruthy()
+  expect(await screen.findByText('No connectors yet')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Get a code' }))
   const alert = await screen.findByRole('alert')
   expect(alert.textContent).toContain('this server has no edge (edge-url is empty)')

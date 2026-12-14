@@ -78,10 +78,10 @@ describe('invite workspace rules', () => {
     const scope = 'They reach only the workspaces you pick. Leave all unchecked to choose later.'
     const warning = 'No workspaces selected. They can join, but they need access to a workspace to start a session. You can grant access later.'
     expect(roles(dialog)).toEqual(['viewer', 'collaborator', 'admin', 'super_admin'])
-    expect(dialog.getByText(warning)).toBeDefined()
+    expect(dialog.getByText(warning).closest('.text-state-needs-you')).not.toBeNull()
     fireEvent.click(dialog.getByRole('button', { name: 'Select all' }))
     expect(dialog.getAllByRole('checkbox').map((c) => c.getAttribute('aria-checked'))).toEqual(['true', 'true'])
-    expect(dialog.getByText(scope)).toBeDefined()
+    expect(dialog.getByText(scope).closest('.text-state-needs-you')).toBeNull()
     fireEvent.click(dialog.getByRole('button', { name: 'Clear all' }))
     expect(dialog.getAllByRole('checkbox').map((c) => c.getAttribute('aria-checked'))).toEqual(['false', 'false'])
     expect(dialog.getByText(warning)).toBeDefined()

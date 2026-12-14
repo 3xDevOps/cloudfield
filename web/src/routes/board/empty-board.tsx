@@ -72,7 +72,9 @@ export function EmptyBoard({ agents, hiddenByOwner }: { agents: AgentInfo[] | nu
   if (waitingForGrant) {
     const noAgent = Array.isArray(agents) && !agents.some((agent) => agent.installed)
     return (
+      // Wider than the other states so its three actions share a row; max-w-88 is the sentence width max-w-sm leaves them.
       <EmptyState
+        className="max-w-xl"
         title="Ask for workspace access"
         action={withAsk(
           <>
@@ -81,7 +83,7 @@ export function EmptyBoard({ agents, hiddenByOwner }: { agents: AgentInfo[] | nu
           </>,
         )}
       >
-        A workspace is a repository and the branch your sessions start from. Ask the workspace owner or a super admin for access.
+        <span className="mx-auto block max-w-88">A workspace is a repository and the branch your sessions start from. Ask the workspace owner or a super admin for access.</span>
       </EmptyState>
     )
   }

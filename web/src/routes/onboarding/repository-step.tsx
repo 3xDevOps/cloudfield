@@ -5,6 +5,7 @@ import { Callout } from '@/components/ui/callout'
 import { Code } from '@/components/ui/code'
 import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Spinner } from '@/components/ui/spinner'
 import { WorkspaceCreate } from '@/components/workspace-create'
 import { WorkspaceRepository } from '@/components/workspace-repository'
 import type { Api } from '@/lib/api'
@@ -127,7 +128,12 @@ export function RepositoryStep({
       actions={(askAdmin || back) && (
         <>
           {askAdmin && <Button onClick={onNext}>Continue to Agent</Button>}
-          {askAccess && <Button variant="secondary" disabled={checking} onClick={checkAgain}>Check again</Button>}
+          {askAccess && (
+            <Button variant="secondary" disabled={checking} aria-busy={checking || undefined} onClick={checkAgain}>
+              {checking && <Spinner className="size-3 text-current" />}
+              Check again
+            </Button>
+          )}
           {workspace && <Button variant="secondary" onClick={() => setChoosing(false)}>Keep {workspace.name}</Button>}
           {back}
         </>

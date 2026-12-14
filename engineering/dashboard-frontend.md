@@ -10387,8 +10387,8 @@ Categories:
   `url` other than `universal_url` adds how to link a GitHub account. Without
   a `url`, `server.edge` only says whether the server has an edge or is
   connected to it. When `server.edge` answers with no edge URL, the section
-  shows only that explanation and the Edge guide link, without the tabs,
-  steps or **Get a code**. While a code or watch lives, `connector.list` is polled
+  shows only that explanation and the Edge guide link in a neutral callout,
+  without the tabs, steps, **Get a code** or the **No connectors yet** row. While a code or watch lives, `connector.list` is polled
   every 3 s, and once more when it ends; a
   connector of the tab's app at the URL shown, absent at mint time, or for a
   sign-in absent from the list shown before **Watch for the connection**,
