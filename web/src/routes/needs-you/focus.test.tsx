@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { AppShell } from '@/components/shell/app-shell'
 import { api, ApiError } from '@/lib/api'
 import type { AttentionItem, AttentionQuestion, QuestionOption, QuestionPicture } from '@/lib/types'
-import { useAsks, useBusy, useExpired } from '@/components/focus/decision'
+import { confirmReadMs, useAsks, useAttempts, useBusy, useExpired } from '@/components/focus/decision'
 import { useBatches, useSentAnswers } from '@/components/focus/group'
 import { answeredHere, useAnswerRefusals } from '@/routes/needs-you/ask-card'
 import { refreshAttention, useAttention } from '@/routes/needs-you/attention'
@@ -92,6 +92,14 @@ const answer = () => {
   const spy = vi.spyOn(api, 'questionAnswer')
   onTestFinished(() => spy.mockRestore())
   return spy
+}
+
+/** The list a read returns once an answer was sent; a read before it, as Confirm's own, still finds what the page shows. */
+const listAfterAnswer = (next: { items: AttentionItem[]; defaulted?: AttentionItem[] }) => {
+  const sent = vi.mocked(api.questionAnswer).mock.calls.length
+  const { items, defaulted } = useAttention.getState()
+  const before = { items: items ?? [], defaulted }
+  vi.mocked(api.attentionList).mockImplementation(async () => (vi.mocked(api.questionAnswer).mock.calls.length > sent ? next : before))
 }
 
 async function openChart() {
@@ -316,7 +324,7 @@ describe('Focus in Needs you', () => {
   it('keeps a refusal on the page after its decision leaves the list', async () => {
     answer().mockRejectedValue(new ApiError(200, 'run_a is controlled by another member', -32003, { reason: 'control_held' }))
     const view = await openChart()
-    vi.mocked(api.attentionList).mockResolvedValue({ items: all.filter((item) => item.question?.id !== 'q-chart') })
+    listAfterAnswer({ items: all.filter((item) => item.question?.id !== 'q-chart') })
     fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
     const refusal = (await screen.findByText('Your answer to session run_a')).closest('[role=alert]') as HTMLElement
     expect(within(refusal).getByText('run_a is controlled by another member')).toBeDefined()
@@ -489,6 +497,7 @@ describe('Focus round 2 scenarios', () => {
     const view = await openChart()
     fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
     expect(await view.findByRole('button', { name: 'Retry' })).toBeDefined()
+    vi.mocked(api.attentionList).mockResolvedValue({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', repictured(3)) : item)) })
     act(() => useAttention.setState({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', repictured(3)) : item)) }))
     expect(await view.findByText('New pictures are ready. Review them before confirming.')).toBeDefined()
     expect(view.queryByRole('button', { name: 'Retry' })).toBeNull()
@@ -604,7 +613,7 @@ describe('Focus round 2 scenarios', () => {
   it('keeps View answer on the refusal that outlives an answered-elsewhere decision', async () => {
     answer().mockRejectedValue(new ApiError(200, 'question q-chart is already answered', -32003, { reason: 'already_answered' }))
     const view = await openChart()
-    vi.mocked(api.attentionList).mockResolvedValue({ items: all.filter((item) => item.question?.id !== 'q-chart') })
+    listAfterAnswer({ items: all.filter((item) => item.question?.id !== 'q-chart') })
     fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
     const alert = (await screen.findByText('Your answer to session run_a')).closest('[role=alert]') as HTMLElement
     expect(within(alert).getByText('This decision was answered elsewhere.')).toBeDefined()
@@ -956,7 +965,7 @@ describe('Focus zoom and receipts', () => {
   it('keeps a receipt for each decision answered here once it leaves the list, with the proof it was shown', async () => {
     answer().mockResolvedValue({ state: 'answered', version: 2 })
     const view = await openChart()
-    vi.mocked(api.attentionList).mockResolvedValue({ items: all.filter((item) => item.question?.id !== 'q-chart') })
+    listAfterAnswer({ items: all.filter((item) => item.question?.id !== 'q-chart') })
     fireEvent.click(view.getByRole('radio', { name: 'C, Trend line' }))
     fireEvent.click(view.getByRole('button', { name: /Confirm C/ }))
     const group = within(await screen.findByRole('group', { name: 'Decisions for session run_a' }))
@@ -1026,7 +1035,7 @@ describe('Focus pictures out of date or expired', () => {
   it('confirms an out-of-date option with the version shown, and its receipt says the pictures were out of date', async () => {
     const send = answer().mockResolvedValue({ state: 'answered', version: 2 })
     const view = await openWith({ ...chart, current_revision: '9c42f06aa' })
-    vi.mocked(api.attentionList).mockResolvedValue({ items: all.filter((item) => item.question?.id !== 'q-chart') })
+    listAfterAnswer({ items: all.filter((item) => item.question?.id !== 'q-chart') })
     fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
     const group = within(await screen.findByRole('group', { name: 'Decisions for session run_a' }))
     expect(await group.findByText('Confirmed B · Hourly map')).toBeDefined()
@@ -1626,7 +1635,7 @@ describe('Focus round 1 of the receipts', () => {
     const two = [ask('run_a', chart), ask('run_a', paused)]
     await showNeedsYou(two, 'q-chart')
     const view = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
-    vi.mocked(api.attentionList).mockResolvedValue({ items: [] })
+    listAfterAnswer({ items: [] })
     fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
     await waitFor(() => expect(api.questionAnswer).toHaveBeenCalledTimes(1))
     await act(() => refreshAttention())
@@ -1645,7 +1654,7 @@ describe('Focus round 1 of the receipts', () => {
     const view = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
     vi.mocked(api.attentionList).mockResolvedValue({ items: [ask('run_a', chart)], defaulted: [late] })
     await act(() => refreshAttention())
-    vi.mocked(api.attentionList).mockResolvedValue({ items: [], defaulted: [late] })
+    listAfterAnswer({ items: [], defaulted: [late] })
     fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
     await act(() => refreshAttention())
@@ -1667,5 +1676,112 @@ describe('Focus round 1 of the receipts', () => {
       ['q-chart', { option_id: 'b' }, { version: 2, idempotency_key: expect.any(String) }],
       ['q-paused', { option_id: 'no' }, { version: 1, idempotency_key: expect.any(String) }],
     ])
+  })
+})
+
+describe('One list read before Confirm sends an option of a decision with pictures', () => {
+  // Holds every list read until released; the test's end releases it so no read outlives the test.
+  const holdReads = () => {
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const read = vi.mocked(api.attentionList).getMockImplementation()!
+    vi.mocked(api.attentionList).mockImplementation(async (...args) => {
+      await gate
+      return read(...args)
+    })
+    onTestFinished(() => release())
+    return release
+  }
+  const settled = () => act(() => new Promise((resolve) => setTimeout(resolve, 300)))
+
+  it('reads nothing first for words or for a decision without pictures', async () => {
+    const send = answer().mockResolvedValue({ state: 'answered', version: 2 })
+    const view = await openChart()
+    await settled()
+    holdReads()
+    fireEvent.click(view.getByRole('button', { name: 'Answer in words' }))
+    fireEvent.change(view.getByRole('textbox', { name: 'Answer to session run_a' }), { target: { value: 'Ship B.' } })
+    fireEvent.click(view.getByRole('button', { name: 'Send answer' }))
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    cleanup()
+    await showNeedsYou(all, 'q-week')
+    const week = within(await screen.findByRole('region', { name: `Review ${weekStart.text}` }))
+    await settled()
+    holdReads()
+    fireEvent.click(week.getByRole('radio', { name: 'A, Monday' }))
+    fireEvent.click(week.getByRole('button', { name: /Confirm A/ }))
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+  })
+
+  it('sends with the version on screen when the read is slow or fails', async () => {
+    const send = answer().mockResolvedValue({ state: 'answered', version: 2 })
+    const view = await openChart()
+    await settled()
+    const release = holdReads()
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1), { timeout: confirmReadMs + 1000 })
+    release()
+    cleanup()
+    const again = await openChart()
+    await settled()
+    vi.mocked(api.attentionList).mockRejectedValue(new Error('connection reset'))
+    fireEvent.click(again.getByRole('button', { name: /Confirm B/ }))
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+    expect(send.mock.calls.map((call) => call[2]!.version)).toEqual([2, 2])
+  })
+
+  it('does not send when the read changes the chosen option, shows the change, and sends on the next press', async () => {
+    const send = answer().mockResolvedValue({ state: 'answered', version: 2 })
+    const view = await openChart()
+    await settled()
+    vi.mocked(api.attentionList).mockResolvedValue({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', { ...chart, current_revision: '9c42f06aa' }) : item)) })
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    expect(await view.findByText('Pictures out of date')).toBeDefined()
+    expect(await view.findByText('This decision changed. Review it again.')).toBeDefined()
+    expect(send).not.toHaveBeenCalled()
+    expect(useAttempts.getState()['q-chart']).toBeUndefined()
+    expect(view.queryByRole('button', { name: 'Retry' })).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    expect(send.mock.calls[0]).toEqual(['q-chart', { option_id: 'b' }, { version: 2, idempotency_key: expect.any(String) }])
+  })
+
+  it('sends one answer when Confirm is pressed again during its read', async () => {
+    const send = answer().mockResolvedValue({ state: 'answered', version: 2 })
+    const view = await openChart()
+    await settled()
+    const release = holdReads()
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    fireEvent.click(view.getByRole('button', { name: 'Sending…' }))
+    release()
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    await settled()
+    expect(send).toHaveBeenCalledTimes(1)
+  })
+
+  it('sends nothing when the person changes during the read', async () => {
+    const send = answer().mockResolvedValue({ state: 'answered', version: 2 })
+    const view = await openChart()
+    await settled()
+    const release = holdReads()
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    act(() => useStore.setState({ identityKey: 'someone-else' }))
+    await act(async () => release())
+    await settled()
+    expect(send).not.toHaveBeenCalled()
+    expect(useAttempts.getState()).toEqual({})
+  })
+
+  it('shows Confirm busy during the read and nothing else when the read comes back the same', async () => {
+    const send = answer().mockResolvedValue({ state: 'answered', version: 2 })
+    const view = await openChart()
+    await settled()
+    const release = holdReads()
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    expect(view.getByRole('button', { name: 'Sending…' }).getAttribute('aria-disabled')).toBe('true')
+    expect(send).not.toHaveBeenCalled()
+    release()
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    expect(screen.queryByText('This decision changed. Review it again.')).toBeNull()
   })
 })

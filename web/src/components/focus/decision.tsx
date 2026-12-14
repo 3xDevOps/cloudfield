@@ -17,7 +17,7 @@ import { allowed as permitted } from '@/lib/permissions'
 import type { AttentionItem, AttentionQuestion, QuestionPicture } from '@/lib/types'
 import { cn, focusRingInset, randomID } from '@/lib/utils'
 import { answeredHere, followUpTask, noteHome, onWorkspaceLost, reaches, refused, useAnswerRefusals } from '@/routes/needs-you/ask-card'
-import { refreshAttention } from '@/routes/needs-you/attention'
+import { freshAttention, refreshAttention, useAttention } from '@/routes/needs-you/attention'
 import { sameIdentity, useStore } from '@/store'
 import { useSelf } from '@/store/hooks'
 import { refusedByServer, usePastDeadline } from '@/store/optimistic'
@@ -127,6 +127,32 @@ async function askForPictures(item: AttentionItem, q: AttentionQuestion, surface
   } finally {
     void refreshAttention()
   }
+}
+
+/** How long Confirm on a decision with pictures waits for its list read before it sends with what the screen shows. */
+export const confirmReadMs = 1500
+
+const listed = (questionID: string) => {
+  const { items, defaulted } = useAttention.getState()
+  return [...(items ?? []), ...(defaulted ?? [])].find((i) => i.question?.id === questionID)?.question
+}
+
+/** What the screen shows of a decision with one option chosen; a read that changes it stops Confirm. */
+const shownOf = (q: AttentionQuestion | undefined, option: string) => q && JSON.stringify([
+  q.version ?? 1, q.state, q.ended, q.to_parent, q.answers, proofOf(q, option),
+  q.options?.find((o) => o.id === option)?.pictures?.map((p) => [p.digest, p.expired === true]),
+])
+
+/**
+ * Reads the list once, waiting at most `confirmReadMs`, so the server records the checkout a fresh read observed.
+ * Says whether the read changed what the screen shows; a failed or slow read changes nothing.
+ */
+async function changedOnRead(q: AttentionQuestion, option: string) {
+  const before = shownOf(q, option)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  await Promise.race([freshAttention(), new Promise((resolve) => (timer = setTimeout(resolve, confirmReadMs)))])
+  clearTimeout(timer)
+  return shownOf(listed(q.id), option) !== before
 }
 
 /** Options the server refused because their pictures expired, by question, version and option: a new version leaves them behind. */
@@ -515,6 +541,18 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
       setAttempt(q.id, undefined)
       useStore.getState().openLaunchWithTask(followUpTask(item, q, op.kind === 'option' ? { option_id: op.option } : { text: op.text }), undefined, { question: q.id, workspace: item.workspace_id })
       return
+    }
+    // Before any key or attempt, so a Confirm the read stops leaves nothing to resend.
+    if (op.kind === 'option' && hasPictures) {
+      setBusy(q.id, true)
+      const same = sameIdentity()
+      const changed = await changedOnRead(q, op.option)
+      if (!same() || !reaches(item.workspace_id)) return
+      if (changed) {
+        setBusy(q.id, false)
+        if (listed(q.id)?.version === q.version) setReplaced('changed')
+        return
+      }
     }
     const reserved = pendingOf(q.id, version, op)
     const key = pending.get(reserved) ?? randomID('answer')
