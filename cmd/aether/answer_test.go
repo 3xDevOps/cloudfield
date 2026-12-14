@@ -516,7 +516,7 @@ func TestAnswerShowsQuestionRefusals(t *testing.T) {
 		{protocol.ErrorReasonAlreadyAnswered, "question q-1 is already answered since 2026-12-04 14:00 UTC by Ada",
 			named("question q-1 is already answered since 2026-12-04 14:00 UTC by Ada; Past questions in Needs you in the Cloudfield dashboard (cloudfield gui) shows the answer")},
 		{protocol.ErrorReasonPicturesExpired, "question.answer: every picture of option merge has expired; ask the session for new pictures, or answer in words",
-			"question.answer: every picture of option merge has expired; ask the session for new pictures, or answer in words; answer in words, or message the session for new pictures"},
+			named("question.answer: every picture of option merge has expired; ask the session for new pictures, or answer in words; Ask for new pictures is in Needs you in the Cloudfield dashboard (cloudfield gui)")},
 	} {
 		data, err := json.Marshal(protocol.QuestionRefusal{Reason: tc.reason, Version: 3, State: protocol.QuestionOpen})
 		if err != nil {
