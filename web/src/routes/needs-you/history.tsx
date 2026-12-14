@@ -127,7 +127,7 @@ function Earlier({ item }: { item: QuestionHistoryItem }) {
                   {earlier.pick && <p>{`Agent picks ${choices(earlier).find((choice) => choice.id === earlier.pick)?.letter ?? optionLabel(earlier, earlier.pick)}`}</p>}
                   <span className="mt-2 flex flex-wrap gap-2">
                     {choices(earlier).flatMap((choice) => [...choice.pictures.desktop, ...choice.pictures.phone].map((picture, index) => (
-                      <span key={`${picture.packet_id}/${picture.artifact_id}`} className="h-28 w-44 overflow-hidden rounded-control border border-seam bg-canvas">
+                      <span key={`${picture.packet_id}/${picture.artifact_id}`} className="flex min-h-28 w-44 overflow-hidden rounded-control border border-seam bg-canvas [&>img]:h-28">
                         <Picture runID={item.run_id} picture={picture} name={`${choice.letter}, ${choice.label}, ${picture.viewport === 'desktop' ? 'Desktop' : 'Phone'}, picture ${index + 1}`} />
                       </span>
                     )))}
@@ -142,8 +142,10 @@ function Earlier({ item }: { item: QuestionHistoryItem }) {
 /** The closed questions of the viewer's sessions, newest first, read again on each `run.question` event while shown. */
 export function History() {
   const events = useStore((s) => s.questionEvents)
+  const reach = useStore((s) => `${s.identityKey}\n${s.reachChanges}`)
   const now = useClock()
-  const [shown, setShown] = useState<Shown | null>(null)
+  const [page, setPage] = useState<{ reach: string; shown: Shown } | null>(null)
+  const shown = page?.reach === reach ? page.shown : null
   const [error, setError] = useState<string>()
   const [unsupported, setUnsupported] = useState<string>()
   const [attempt, setAttempt] = useState(0)
@@ -153,7 +155,7 @@ export function History() {
     api.questionHistory().then(
       (first) => {
         if (!current) return
-        setShown((previous) => merged(first, previous))
+        setPage((previous) => ({ reach, shown: merged(first, previous?.reach === reach ? previous.shown : null) }))
         setError(undefined)
       },
       (err) => {
@@ -165,13 +167,13 @@ export function History() {
     return () => {
       current = false
     }
-  }, [events, attempt])
+  }, [events, attempt, reach])
   const loadMore = async () => {
     if (!shown?.next) return
     setMore({ busy: true })
     try {
-      const page = await api.questionHistory({ before: shown.next })
-      setShown((previous) => previous && { items: [...previous.items, ...page.items], next: page.next })
+      const older = await api.questionHistory({ before: shown.next })
+      setPage((previous) => previous?.reach === reach ? { reach, shown: { items: [...previous.shown.items, ...older.items], next: older.next } } : previous)
       setMore({ busy: false })
     } catch (err) {
       setMore({ busy: false, error: message(err) })

@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { create } from 'zustand'
 import { ArrowRight, ChevronRight, CircleAlert, CircleCheck, FileImage, Lock, Pause } from '@/components/icons'
 import { blocks, choices, pictureCount, plural, type DecisionGroup } from '@/components/focus/decisions'
@@ -29,8 +30,23 @@ export const useSentNote = (questionID: string) => useSentAnswers((s) => {
   return found && sentTo[found.sent.to]
 })
 
+/** Each group's batch: the questions it held when first shown here, joined by any that arrive while one of them still waits. A group sharing none of them is a new batch. */
+export const useBatches = create<Record<string, string[]>>(() => ({}))
+
+const joined = (batch: string[] | undefined, ids: string[]) =>
+  ids.length === 0 ? batch ?? [] : batch && ids.some((id) => batch.includes(id)) ? [...new Set([...batch, ...ids])] : ids
+
+function useBatch(group: DecisionGroup) {
+  const ids = group.items.map((item) => item.question!.id).join('\n')
+  useEffect(() => {
+    if (ids) useBatches.setState((all) => ({ [group.key]: joined(all[group.key], ids.split('\n')) }))
+  }, [group.key, ids])
+}
+
 useStore.subscribe((state, previous) => {
-  if (state.identityKey !== previous.identityKey) useSentAnswers.setState({}, true)
+  if (state.identityKey === previous.identityKey) return
+  useSentAnswers.setState({}, true)
+  useBatches.setState({}, true)
 })
 
 const sentTo = {
@@ -116,13 +132,15 @@ function Row({ item, onOpen }: { item: AttentionItem; onOpen: (questionID: strin
 /** A session's decisions: the one that blocks work first, then the rest, each opening into Focus. */
 export function DecisionGroupCard({ group, onOpen }: { group: DecisionGroup; onOpen: (questionID: string) => void }) {
   const workspace = useStore((s) => s.workspaces[group.item.workspace_id]?.name)
-  // Only receipts of the batch that holds every question waiting now: a later group under the same id is new.
-  const sent = (useSentAnswers((s) => s[group.key]) ?? []).filter((receipt) => group.items.every((item) => receipt.asked.includes(item.question!.id)))
+  useBatch(group)
+  const batch = joined(useBatches((s) => s[group.key]), group.items.map((item) => item.question!.id))
+  // Only receipts of this batch: a later group under the same id that shares none of its questions is new.
+  const sent = (useSentAnswers((s) => s[group.key]) ?? []).filter((receipt) => receipt.asked.some((id) => batch.includes(id)))
   // A question the server still lists still waits, whatever was sent to it.
   const waiting = group.items
   const receipts = sent.filter((receipt) => !waiting.some((item) => item.question!.id === receipt.item.question!.id))
   // The batch's questions; one that defaulted, was withdrawn or was answered by someone else counts, unanswered here.
-  const members = new Set([...waiting.map((item) => item.question!.id), ...sent.flatMap((receipt) => receipt.asked)])
+  const members = new Set([...batch, ...sent.flatMap((receipt) => receipt.asked)])
   const total = members.size
   const done = waiting.length === 0 && [...members].every((id) => receipts.some((receipt) => receipt.item.question!.id === id))
   const destinations = new Set(sent.map((receipt) => receipt.sent.to))
@@ -186,6 +204,7 @@ export function OpenDecision({ group, questionID, onBack, onOpen }: {
   const index = group.items.findIndex((item) => item.question!.id === questionID)
   const item = group.items[index]
   const blockers = group.items.filter((other) => other !== item && blocks(other.question!))
+  useBatch(group)
   const leave = () => {
     const route = useStore.getState().route
     if (route.name === 'needs-you' && route.params.question === questionID) onBack()
@@ -200,10 +219,10 @@ export function OpenDecision({ group, questionID, onBack, onOpen }: {
       onBack={onBack}
       onReview={onOpen}
       onSent={(sent) => {
-        const ids = group.items.map((other) => other.question!.id)
+        const ids = joined(useBatches.getState()[group.key], group.items.map((other) => other.question!.id))
         useSentAnswers.setState((all) => {
           // Receipts of this batch carry its whole membership; an earlier batch under the same id is dropped.
-          const batch = (all[group.key] ?? []).filter((receipt) => ids.every((id) => receipt.asked.includes(id)))
+          const batch = (all[group.key] ?? []).filter((receipt) => receipt.asked.some((id) => ids.includes(id)))
           const asked = [...new Set([...ids, ...batch.flatMap((receipt) => receipt.asked)])]
           return { [group.key]: [{ item, sent, asked }, ...batch.filter((receipt) => receipt.item.question!.id !== item.question!.id).map((receipt) => ({ ...receipt, asked }))] }
         })

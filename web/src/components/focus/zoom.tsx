@@ -21,14 +21,16 @@ export function Zoom({ runID, choice, start, open, onOpenChange, opener }: {
 }) {
   const [viewport, setViewport] = useState(start.viewport)
   const shown = (size: Viewport) => choice.pictures[size].filter((picture) => !picture.expired)
-  const picture = viewport === start.viewport ? start.picture : shown(viewport)[0]
+  const picture: QuestionPicture | undefined = viewport === start.viewport
+    ? shown(viewport).find((p) => p.packet_id === start.picture.packet_id && p.artifact_id === start.picture.artifact_id) ?? shown(viewport)[0]
+    : shown(viewport)[0]
   const { loaded, retry } = usePicture(runID, open ? picture : undefined)
   const [scale, setScale] = useState<number | null>(1.5)
   const [natural, setNatural] = useState<{ width: number; height: number }>()
   const other: Viewport = viewport === 'desktop' ? 'phone' : 'desktop'
   const OtherIcon = other === 'desktop' ? Monitor : Smartphone
-  const width = picture.width ?? natural?.width
-  const height = picture.height ?? natural?.height
+  const width = picture?.width ?? natural?.width
+  const height = picture?.height ?? natural?.height
   const at = scale === null ? -1 : steps.indexOf(scale)
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -42,7 +44,7 @@ export function Zoom({ runID, choice, start, open, onOpenChange, opener }: {
           <DialogTitle className="text-ui font-medium">{`${choice.letter} · ${choice.label}`}</DialogTitle>
           <p className="flex flex-wrap items-center gap-x-2 text-ui-sm text-muted">
             <span>{[viewport === 'desktop' ? 'Desktop' : 'Phone', width && height ? `${width} × ${height}` : undefined].filter(Boolean).join(' · ')}</span>
-            {picture.verified && picture.revision ? <span className="flex items-center gap-1 font-mono"><GitCommitHorizontal aria-hidden className="size-3.5" />{picture.revision.slice(0, 7)}</span> : <span>Revision unknown</span>}
+            {!picture ? null : picture.verified && picture.revision ? <span className="flex items-center gap-1 font-mono"><GitCommitHorizontal aria-hidden className="size-3.5" />{picture.revision.slice(0, 7)}</span> : <span>Revision unknown</span>}
           </p>
           <DialogDescription className="sr-only">Use the arrow keys to pan.</DialogDescription>
         </div>
@@ -57,7 +59,9 @@ export function Zoom({ runID, choice, start, open, onOpenChange, opener }: {
             event.currentTarget.scrollBy({ left: delta[0], top: delta[1] })
           }}
         >
-          {loaded && 'url' in loaded ? (
+          {!picture ? (
+            <p role="status" className="grid size-full place-items-center p-4 text-center text-ui-sm text-muted">This picture has expired.</p>
+          ) : loaded && 'url' in loaded ? (
             <img
               src={loaded.url}
               alt={picture.alt}
@@ -76,7 +80,7 @@ export function Zoom({ runID, choice, start, open, onOpenChange, opener }: {
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2 border-t border-seam px-4 py-2">
-          <p className="min-w-0 basis-full text-ui-sm text-muted md:basis-0 md:flex-1">{picture.caption}</p>
+          <p className="min-w-0 basis-full text-ui-sm text-muted md:basis-0 md:flex-1">{picture?.caption}</p>
           <Button variant="secondary" size="icon" label="Zoom out" className="size-11" disabled={at === 0} onClick={() => setScale(at <= 0 ? steps[0] : steps[at - 1])}><ZoomOut /></Button>
           <span aria-live="polite" className="w-12 text-center text-ui-sm text-text tabular-nums">{scale === null ? 'Fit' : `${scale * 100}%`}</span>
           <Button variant="secondary" size="icon" label="Zoom in" className="size-11" disabled={at === steps.length - 1} onClick={() => setScale(at === -1 ? steps[0] : steps[at + 1])}><ZoomIn /></Button>

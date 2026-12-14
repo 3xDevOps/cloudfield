@@ -89,7 +89,7 @@ export function proofOf(q: AttentionQuestion, optionID: string): Proof | undefin
   const pictures = q.options?.find((option) => option.id === optionID)?.pictures ?? []
   if (pictures.length > 0 && pictures.every((picture) => picture.expired)) return { kind: 'expired' }
   const now = q.current_revision
-  const moved = now ? pictures.find((picture) => !picture.expired && picture.verified && picture.revision && picture.revision !== now) : undefined
+  const moved = now ? pictures.find((picture) => picture.verified && picture.revision && picture.revision !== now) : undefined
   return moved && now ? { kind: 'outdated', before: moved.revision!.slice(0, 7), after: now.slice(0, 7) } : undefined
 }
 

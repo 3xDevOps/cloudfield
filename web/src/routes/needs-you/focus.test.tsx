@@ -3,7 +3,7 @@ import { AppShell } from '@/components/shell/app-shell'
 import { api, ApiError } from '@/lib/api'
 import type { AttentionItem, AttentionQuestion, QuestionOption, QuestionPicture } from '@/lib/types'
 import { useAsks, useOutdated } from '@/components/focus/decision'
-import { useSentAnswers } from '@/components/focus/group'
+import { useBatches, useSentAnswers } from '@/components/focus/group'
 import { answeredHere, useAnswerRefusals } from '@/routes/needs-you/ask-card'
 import { refreshAttention, useAttention } from '@/routes/needs-you/attention'
 import { useStore } from '@/store'
@@ -73,6 +73,7 @@ async function showNeedsYou(items: AttentionItem[], focus?: string) {
     useAnswerRefusals.setState({}, true)
     answeredHere.clear()
     useSentAnswers.setState({}, true)
+    useBatches.setState({}, true)
     useAsks.setState({}, true)
     useOutdated.setState({}, true)
   })
@@ -1217,6 +1218,105 @@ describe('Focus round 1 of the picture states', () => {
     expect(dialog.getByText('bob owns this capture')).toBeDefined()
     expect(dialog.queryByRole('button', { name: 'Retry' })).toBeNull()
     expect(dialog.getByLabelText('B, Hourly map, Phone picture, zoomed')).toBeDefined()
+    fireEvent.keyDown(dialog.getByLabelText('B, Hourly map, Phone picture, zoomed'), { key: 'Escape' })
+    let broken = true
+    vi.mocked(api.devArtifactDownload).mockImplementation(async ({ artifact_id }) => {
+      if (broken && artifact_id.startsWith('art-c-phone')) throw new Error('connection reset')
+      return new Blob(['png'])
+    })
+    fireEvent.click(view.getByRole('radio', { name: 'C, Trend line' }))
+    fireEvent.click(await view.findByRole('button', { name: 'Zoom Trend line' }))
+    const failed = within(await screen.findByRole('dialog', { name: 'C · Trend line' }))
+    fireEvent.click(failed.getByRole('button', { name: 'Phone' }))
+    expect(await failed.findByText('Could not load this picture')).toBeDefined()
+    expect(failed.getByText('connection reset')).toBeDefined()
+    broken = false
+    fireEvent.click(failed.getByRole('button', { name: 'Retry' }))
+    expect(await failed.findByRole('img', { name: 'c chart, phone' })).toBeDefined()
+  })
+
+  it('holds back an option whose expired verified picture was taken at other code, though its live one is current', async () => {
+    const send = answer().mockResolvedValue({ state: 'answered', version: 2 })
+    const q = shaped({}, { current_revision: '9c42f06aa' })
+    q.options = q.options!.map((option) => (option.id === 'b'
+      ? { ...option, pictures: option.pictures!.map((p) => (p.viewport === 'desktop' ? { ...p, expired: true } : { ...p, revision: '9c42f06aa' })) }
+      : option))
+    const view = await openWith(q)
+    fireEvent.click(view.getByRole('radio', { name: 'B, Hourly map' }))
+    expect(view.getByText('The code moved from 7bd31ae to 9c42f06. Ask for new pictures before choosing.')).toBeDefined()
+    expect(view.queryByRole('button', { name: /Confirm B/ })).toBeNull()
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('records a late refusal for out-of-date pictures against its own option after a newer send in words failed', async () => {
+    let refuse = (_: Error) => {}
+    const send = answer()
+      .mockReturnValueOnce(new Promise((_, reject) => (refuse = reject)))
+      .mockRejectedValueOnce(new Error('connection reset'))
+      .mockResolvedValue({ state: 'answered', version: 2 })
+    const view = await openWith(shaped({}))
+    fireEvent.click(view.getByRole('radio', { name: 'A, Daily bars' }))
+    fireEvent.click(view.getByRole('button', { name: /Confirm A/ }))
+    fireEvent.click(view.getByRole('button', { name: 'Back to session run_a' }))
+    fireEvent.click(await screen.findByRole('button', { name: `Review ${chart.text}` }))
+    const again = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
+    fireEvent.click(again.getByRole('button', { name: 'Answer in words' }))
+    fireEvent.change(again.getByRole('textbox', { name: 'Answer to session run_a' }), { target: { value: 'Use B.' } })
+    fireEvent.click(again.getByRole('button', { name: 'Send answer' }))
+    expect(await again.findByText('connection reset')).toBeDefined()
+    await act(async () => refuse(outOfDate))
+    fireEvent.click(again.getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(again.getByRole('radio', { name: 'A, Daily bars' }))
+    expect(again.getByText('pictures for a were taken at 7bd31ae; the session is at 9c42f06')).toBeDefined()
+    expect(again.queryByRole('button', { name: /Confirm A/ })).toBeNull()
+    expect(send.mock.calls).toEqual([
+      ['q-chart', { option_id: 'a' }, { version: 2, idempotency_key: expect.any(String) }],
+      ['q-chart', { text: 'Use B.' }, { version: 2, idempotency_key: expect.any(String) }],
+    ])
+  })
+
+  it('says a zoomed picture expired when the size switched to lost its only picture', async () => {
+    const q = shaped({})
+    const view = await openWith(q)
+    fireEvent.click(await view.findByRole('button', { name: 'Zoom Hourly map' }))
+    const dialog = within(await screen.findByRole('dialog', { name: 'B · Hourly map' }))
+    fireEvent.click(dialog.getByRole('button', { name: 'Phone' }))
+    const gone = { ...q, options: q.options!.map((option) => (option.id === 'b' ? { ...option, pictures: option.pictures!.map((p) => (p.viewport === 'phone' ? { ...p, expired: true } : p)) } : option)) }
+    act(() => useAttention.setState({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', gone) : item)) }))
+    expect(dialog.getByText('This picture has expired.')).toBeDefined()
+    expect(dialog.queryByText('Loading picture…')).toBeNull()
+  })
+
+  it('says a zoomed picture expired when the picture it opened on expires', async () => {
+    const q = shaped({})
+    const view = await openWith(q)
+    fireEvent.click(await view.findByRole('button', { name: 'Zoom Hourly map' }))
+    const dialog = within(await screen.findByRole('dialog', { name: 'B · Hourly map' }))
+    const gone = { ...q, options: q.options!.map((option) => (option.id === 'b' ? { ...option, pictures: option.pictures!.map((p) => (p.viewport === 'desktop' ? { ...p, expired: true } : p)) } : option)) }
+    act(() => useAttention.setState({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', gone) : item)) }))
+    expect(dialog.getByText('This picture has expired.')).toBeDefined()
+    expect(dialog.queryByText('Loading picture…')).toBeNull()
+  })
+
+  it('reads a shown picture again once what the person reaches changes', async () => {
+    const view = await openWith(shaped({}))
+    const reads = () => vi.mocked(api.devArtifactDownload).mock.calls.filter(([params]) => params.artifact_id.startsWith('art-b-desktop')).length
+    expect(await view.findByRole('img', { name: 'B, Hourly map, Desktop, picture 1 of 1' })).toBeDefined()
+    expect(reads()).toBe(1)
+    act(() => useStore.getState().noteReachChange())
+    expect(view.queryByRole('img', { name: 'B, Hourly map, Desktop, picture 1 of 1' })).toBeNull()
+    expect(await view.findByRole('img', { name: 'B, Hourly map, Desktop, picture 1 of 1' })).toBeDefined()
+    expect(reads()).toBe(2)
+  })
+
+  it('tells why Ask for new pictures does nothing yet, and names each Compare zoom by its size', async () => {
+    const view = await openWith(shaped({}, { current_revision: '9c42f06aa' }))
+    expect(view.getByRole('button', { name: 'Ask for new pictures' }).getAttribute('aria-describedby')).toBe(view.getByText('Asking for new pictures is not available yet. Answer in words.').id)
+    cleanup()
+    const current = await openWith(shaped({}))
+    fireEvent.click(current.getByRole('radio', { name: 'Compare desktop and phone' }))
+    expect(current.getByRole('button', { name: 'Zoom Hourly map, Desktop' })).toBeDefined()
+    expect(current.getByRole('button', { name: 'Zoom Hourly map, Phone' })).toBeDefined()
   })
 })
 
@@ -1235,5 +1335,37 @@ describe('Focus round 1 of the receipts', () => {
     expect(group.getByText(/1 of 2 answered/)).toBeDefined()
     expect(group.queryByText('All decisions answered.')).toBeNull()
   })
-})
 
+  it('keeps the group as first shown when one decision defaults before the other is answered, and answers both', async () => {
+    const send = answer()
+      .mockResolvedValueOnce({ state: 'answered', version: 2 })
+      .mockResolvedValueOnce({ state: 'answered_late', version: 1 })
+    const late = { ...ask('run_a', { ...paused, state: 'defaulted', answers: true }), since: '2026-12-04T16:00:00Z' }
+    await showNeedsYou([ask('run_a', chart), ask('run_a', paused)], 'q-chart')
+    const view = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
+    vi.mocked(api.attentionList).mockResolvedValue({ items: [ask('run_a', chart)], defaulted: [late] })
+    await act(() => refreshAttention())
+    vi.mocked(api.attentionList).mockResolvedValue({ items: [], defaulted: [late] })
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    await act(() => refreshAttention())
+    const group = within(await screen.findByRole('group', { name: 'Decisions for session run_a' }))
+    expect(await group.findByText('Confirmed B · Hourly map')).toBeDefined()
+    expect(group.getByText(/1 of 2 answered/)).toBeDefined()
+    expect(group.queryByText('All decisions answered.')).toBeNull()
+    act(() => useStore.getState().navigate('needs-you', { question: 'q-paused' }))
+    const second = within(await screen.findByRole('region', { name: `Review ${paused.text}` }))
+    vi.mocked(api.attentionList).mockResolvedValue({ items: [], defaulted: [] })
+    fireEvent.click(second.getByRole('radio', { name: 'B, No' }))
+    fireEvent.click(second.getByRole('button', { name: /Confirm B/ }))
+    expect(await screen.findByText('All decisions answered.')).toBeDefined()
+    const done = within(screen.getByRole('group', { name: 'Decisions for session run_a' }))
+    expect(done.getByText('Confirmed B · Hourly map')).toBeDefined()
+    expect(done.getByText('Confirmed B · No')).toBeDefined()
+    expect(done.getByText(/2 of 2 answered/)).toBeDefined()
+    expect(send.mock.calls).toEqual([
+      ['q-chart', { option_id: 'b' }, { version: 2, idempotency_key: expect.any(String) }],
+      ['q-paused', { option_id: 'no' }, { version: 1, idempotency_key: expect.any(String) }],
+    ])
+  })
+})

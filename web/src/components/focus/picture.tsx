@@ -7,11 +7,11 @@ import type { QuestionPicture } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
 
-// One read per capture for every place that shows it; a new member reads afresh.
+// One read per capture for every place that shows it; a new member, or a change in what they reach, reads afresh.
 const reads = new Map<string, Promise<string>>()
 
 useStore.subscribe((state, previous) => {
-  if (state.identityKey === previous.identityKey) return
+  if (state.identityKey === previous.identityKey && state.reachChanges === previous.reachChanges) return
   for (const read of reads.values()) void read.then(URL.revokeObjectURL, () => undefined)
   reads.clear()
 })
@@ -34,9 +34,10 @@ type Loaded = { url: string } | { error: string; denied: boolean } | null
 /** Reads a capture once it is needed; an expired one is never read. */
 export function usePicture(runID: string, wanted: QuestionPicture | undefined): { loaded: Loaded; retry: () => void } {
   const picture = wanted?.expired ? undefined : wanted
+  const reach = useStore((s) => `${s.identityKey}\n${s.reachChanges}`)
   const [attempt, setAttempt] = useState(0)
   const [loaded, setLoaded] = useState<{ key: string; value: Loaded }>({ key: '', value: null })
-  const key = picture ? `${runID}/${picture.packet_id}/${picture.artifact_id}/${attempt}` : ''
+  const key = picture ? `${runID}/${picture.packet_id}/${picture.artifact_id}/${attempt}/${reach}` : ''
   useEffect(() => {
     if (!picture) return
     let live = true

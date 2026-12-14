@@ -261,4 +261,29 @@ describe('History', () => {
     expect(await panel().findByText('You can’t view this picture.')).toBeDefined()
     expect(download.mock.calls.map(([params]) => params.artifact_id).sort()).toEqual(['art-denied', 'art-live'])
   })
+
+  it('reads past questions and their earlier pictures again once what the person reaches changes', async () => {
+    const download = vi.spyOn(api, 'devArtifactDownload').mockResolvedValue(new Blob(['png']))
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:x'), revokeObjectURL: vi.fn() }))
+    onTestFinished(() => download.mockRestore())
+    const page = async () => ({
+      items: [entry('q-r', 'answered', {
+        answer_option: 'merge', answer_kind: 'option', answer_version: 2, answered_by: bob.id,
+        earlier: [{ version: 1, asked_at: '2026-12-04T10:00:00Z', options: [
+          { id: 'wait', label: 'Wait', pictures: [{ packet_id: 'pkt-r', artifact_id: 'art-reach', viewport: 'desktop' as const, caption: 'reach', alt: 'reach' }] },
+        ] }],
+      })],
+    })
+    const read = readHistory(page, page)
+    await showNeedsYou({ tab: 'history' })
+    const summary = await panel().findByText('Earlier pictures · 1')
+    fireEvent.click(summary)
+    expect(await panel().findByRole('img', { name: 'A, Wait, Desktop, picture 1' })).toBeDefined()
+    act(() => useStore.getState().noteReachChange())
+    expect(screen.queryByRole('img', { name: 'A, Wait, Desktop, picture 1' })).toBeNull()
+    fireEvent.click(await panel().findByText('Earlier pictures · 1'))
+    expect(await panel().findByRole('img', { name: 'A, Wait, Desktop, picture 1' })).toBeDefined()
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(download.mock.calls.map(([params]) => params.artifact_id)).toEqual(['art-reach', 'art-reach'])
+  })
 })

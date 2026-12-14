@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react'
+import { useId, useRef, useState, type ReactNode } from 'react'
 import { create } from 'zustand'
 import { ArrowLeft, ArrowUp, Check, CircleAlert, Clock, Columns2, GitCommitHorizontal, MessageSquare, Monitor, RefreshCw, Smartphone, ZoomIn } from '@/components/icons'
 import { choices, choiceOf, proofOf, refusalOf, type Choice, type Viewport } from '@/components/focus/decisions'
@@ -205,26 +205,27 @@ function Caption({ choice, caption, children }: { choice: Choice; caption: strin
   )
 }
 
-function ZoomButton({ runID, choice, viewport, picture }: { runID: string; choice: Choice; viewport: Viewport; picture: QuestionPicture }) {
+function ZoomButton({ runID, choice, viewport, picture, sized }: { runID: string; choice: Choice; viewport: Viewport; picture: QuestionPicture; sized?: boolean }) {
   const [zoomed, setZoomed] = useState(false)
   const [opens, setOpens] = useState(0)
   const opener = useRef<HTMLButtonElement>(null)
-  if (picture.expired) return null
   return (
     <>
-      <Button
-        variant="secondary"
-        size="icon"
-        label={`Zoom ${choice.label}`}
-        ref={opener}
-        className="size-11"
-        onClick={() => {
-          setOpens(opens + 1)
-          setZoomed(true)
-        }}
-      >
-        <ZoomIn />
-      </Button>
+      {!picture.expired && (
+        <Button
+          variant="secondary"
+          size="icon"
+          label={sized ? `Zoom ${choice.label}, ${sizeLabel[viewport]}` : `Zoom ${choice.label}`}
+          ref={opener}
+          className="size-11"
+          onClick={() => {
+            setOpens(opens + 1)
+            setZoomed(true)
+          }}
+        >
+          <ZoomIn />
+        </Button>
+      )}
       <Zoom key={opens} runID={runID} choice={choice} start={{ viewport, picture }} open={zoomed} onOpenChange={setZoomed} opener={opener} />
     </>
   )
@@ -249,7 +250,8 @@ function CompareView({ runID, choice }: { runID: string; choice: Choice }) {
             <span className="flex items-center gap-1">Phone <Revision picture={phone} /></span>
           </span>
         )}
-        <ZoomButton runID={runID} choice={choice} viewport="desktop" picture={desktop} />
+        <ZoomButton runID={runID} choice={choice} viewport="desktop" picture={desktop} sized />
+        <ZoomButton runID={runID} choice={choice} viewport="phone" picture={phone} sized />
       </Caption>
     </div>
   )
@@ -374,6 +376,7 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
   const refusal = stored?.text
   const problem = stored?.kind
   const marks = useOutdated()
+  const askNote = useId()
   const proofFor = (option: string) => proofOf(q, option) ?? (markOf(q.id, version, option) in marks ? { kind: 'outdated' as const, words: marks[markOf(q.id, version, option)] } : undefined)
   // An option is confirmed only on its own pictures while they still show the session's code, and a late answer never
   // repeats the default the session already went ahead with; words stay possible in every case.
@@ -454,11 +457,12 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
       else onClosed()
     } catch (err) {
       if (definite(err)) pending.delete(reserved)
-      if (!same() || !current()) return
+      if (!same()) return
       const kind = refusalOf(err)
+      if (kind === 'outdated' && op.kind === 'option') useOutdated.setState({ [markOf(q.id, version, op.option)]: message(err) })
+      if (!current()) return
       setAttempt(q.id, definite(err) ? undefined : { version, op, key, seq, uncertain: true })
       if (kind === 'changed') setSelected(undefined)
-      if (kind === 'outdated' && op.kind === 'option') useOutdated.setState({ [markOf(q.id, version, op.option)]: message(err) })
       refused(q.id, { title: item.title, text: kind === 'answered' ? 'This decision was answered elsewhere.' : message(err), kind: kind === 'failed' ? undefined : kind })
     } finally {
       if (same()) setBusy(false)
@@ -535,6 +539,7 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
         </Callout>
       )}
       {expired && <Callout tone="needs-you" role="status" title={<span className="flex items-center gap-1.5"><CircleAlert aria-hidden className="size-4 shrink-0" />Pictures expired</span>}>The session no longer has these pictures.</Callout>}
+      {canAsk && <p id={askNote} className="text-ui-sm text-muted">Asking for new pictures is not available yet. Answer in words.</p>}
       {replaced === 'pictures' && <Callout tone="needs-you" role="status">New pictures are ready. Review them before confirming.</Callout>}
       {replaced === 'changed' && problem !== 'changed' && <Callout tone="needs-you" role="status">This decision changed. Review it again.</Callout>}
       {problem === 'changed' && (
@@ -632,7 +637,7 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
               </p>
             )}
             {blocked ? canAsk && ask?.state !== 'requested' && ask?.state !== 'failed' && (
-              <Button key="ask" className={cn('flex-1', tall, focusRingInset)} aria-disabled>
+              <Button key="ask" className={cn('flex-1', tall, focusRingInset)} aria-disabled aria-describedby={askNote}>
                 <RefreshCw aria-hidden className="size-4" />
                 {ask?.state === 'asking' ? 'Asking for new pictures…' : 'Ask for new pictures'}
               </Button>
