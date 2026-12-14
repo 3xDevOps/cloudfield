@@ -184,6 +184,10 @@ func (s *Service) QuestionRecord(ctx context.Context, from domain.RunID, p proto
 	if q.AnswerKind != "" && q.AnswerVersion == p.Version && q.ClosedAt != nil {
 		rec.Kind, rec.OptionID, rec.Words = q.AnswerKind, q.AnswerOption, q.AnswerWords
 		rec.AnsweredAt = q.ClosedAt.UTC().Format(time.RFC3339)
+		rec.Checkout, rec.CheckoutDirty, rec.PicturesOutOfDate = q.AnswerCheckout, q.AnswerCheckoutDirty, q.AnswerOutOfDate
+		if q.AnswerCheckoutObservedAt != nil {
+			rec.CheckoutObservedAt = q.AnswerCheckoutObservedAt.UTC().Format(time.RFC3339)
+		}
 	}
 	return rec, nil
 }
@@ -488,8 +492,25 @@ func (s *Service) AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*
 	}
 	c := store.QuestionClose{ID: q.ID, To: to, Answer: answer, Kind: kind, OptionID: a.OptionID, Version: version, Key: a.Key,
 		AnsweredBy: a.By, AnsweredThrough: a.Through, AnsweredDevice: a.Device, At: s.now(), Delegate: a.Delegate}
+	outOfDate, parentOutOfDate := "", ""
 	if kind == protocol.AnswerKindWords {
 		c.Words = a.Text
+	} else if age := c.At.Sub(a.CheckoutObservedAt); a.Checkout != "" && age >= 0 && age <= store.AnswerCheckoutMaxAge {
+		c.Checkout, c.CheckoutDirty, c.CheckoutObservedAt = a.Checkout, a.CheckoutDirty, a.CheckoutObservedAt
+		taken, takenErr := s.takenElsewhere(ctx, q, a.OptionID, a.Checkout, a.CheckoutDirty)
+		if takenErr != nil {
+			return q, takenErr
+		}
+		if len(taken) > 0 {
+			c.OutOfDate = true
+			now := a.Checkout
+			if a.CheckoutDirty {
+				now += " with uncommitted changes"
+			}
+			line := "\nThe pictures were out of date: taken at " + strings.Join(taken, " and ") + ", %s checkout was at " + now +
+				fmt.Sprintf(" when last seen, %d s before the answer.", age/time.Second)
+			outOfDate, parentOutOfDate = fmt.Sprintf(line, "your"), fmt.Sprintf(line, "subsession "+string(q.RunID)+"'s")
+		}
 	}
 	// A retry of an answer, or one to a question no longer open to it, is
 	// the store's to replay or refuse, before any new mail is sized.
@@ -513,10 +534,10 @@ func (s *Service) AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*
 			c.Reply, c.ParentReply = nil, nil
 			switch {
 			case kind == protocol.AnswerKindOption && to == protocol.QuestionAnsweredLate:
-				c.Reply = questionMail(q, to, fmt.Sprintf("Your %s was answered after your default was taken:", asked), shown, tail)
+				c.Reply = questionMail(q, to, fmt.Sprintf("Your %s was answered after your default was taken:", asked), shown, outOfDate+tail)
 			case kind == protocol.AnswerKindOption:
-				c.Reply = questionMail(q, to, fmt.Sprintf("Your %s was answered:", asked), shown, tail)
-				c.ParentReply = questionMail(q, to, fmt.Sprintf("Your subsession %s ended before its %s was answered. Its answer:", q.RunID, asked), shown, tail)
+				c.Reply = questionMail(q, to, fmt.Sprintf("Your %s was answered:", asked), shown, outOfDate+tail)
+				c.ParentReply = questionMail(q, to, fmt.Sprintf("Your subsession %s ended before its %s was answered. Its answer:", q.RunID, asked), shown, parentOutOfDate+tail)
 			case to == protocol.QuestionAnsweredLate:
 				c.Reply = questionMail(q, to, fmt.Sprintf("%s answered your %s%s after your default was taken:", who, asked, inWords), shown, tail)
 			default:
@@ -594,13 +615,35 @@ func pictureLines(q *store.Question, id string) string {
 			if p.Digest != "" {
 				b.WriteString(", digest " + p.Digest)
 			}
-			if p.Revision != "" {
+			if p.Verified {
 				b.WriteString(", revision " + p.Revision)
 			}
 			b.WriteString(".")
 		}
 	}
 	return b.String()
+}
+
+// takenElsewhere lists, once each, the revisions of option id's verified
+// pictures that have not expired and are not the checkout head, with or
+// without its changes.
+func (s *Service) takenElsewhere(ctx context.Context, q *store.Question, id, head string, dirty bool) ([]string, error) {
+	var taken []string
+	for _, o := range q.Options {
+		if o.ID != id {
+			continue
+		}
+		option := []protocol.CoordQuestionOption{{ID: o.ID, Pictures: slices.Clone(o.Pictures)}}
+		if err := s.markExpiredPictures(ctx, q, option); err != nil {
+			return nil, err
+		}
+		for _, p := range option[0].Pictures {
+			if p.Verified && !p.Expired && (dirty || p.Revision != head) && !slices.Contains(taken, p.Revision) {
+				taken = append(taken, p.Revision)
+			}
+		}
+	}
+	return taken, nil
 }
 
 func pictureReference(cli, id string, version int) string {

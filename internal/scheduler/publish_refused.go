@@ -22,6 +22,16 @@ type refusalRecordingGit struct {
 	s *Scheduler
 }
 
+// ObserveRun passes a checkout read through to an engine that can read
+// one; any other engine's checkout is unknown.
+func (g refusalRecordingGit) ObserveRun(ctx context.Context, run domain.RunID) (gitengine.CheckoutObservation, error) {
+	observer, ok := g.GitEngine.(checkoutObserver)
+	if !ok {
+		return gitengine.CheckoutObservation{}, errors.New("scheduler: the git engine cannot read a checkout")
+	}
+	return observer.ObserveRun(ctx, run)
+}
+
 func (g refusalRecordingGit) PublishRunBranch(ctx context.Context, run domain.RunID) (string, error) {
 	commit, err := g.GitEngine.PublishRunBranch(ctx, run)
 	g.s.recordPublish(ctx, run, err)

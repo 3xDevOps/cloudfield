@@ -3687,6 +3687,21 @@ ALTER TABLE questions ADD COLUMN pictures_requested_by TEXT NOT NULL DEFAULT ''
 ALTER TABLE questions ADD COLUMN pictures_requested_by_name TEXT NOT NULL DEFAULT '';
 ALTER TABLE questions ADD COLUMN pictures_requested_key TEXT NOT NULL DEFAULT '';
 `,
+	// v168: the asking session's checkout as the server last saw it when an
+	// option with pictures was chosen, '' when it had not seen it recently,
+	// when it saw it, and whether a verified picture of that option showed
+	// another checkout (store/questions.go).
+	`
+ALTER TABLE questions ADD COLUMN answer_checkout TEXT NOT NULL DEFAULT '';
+ALTER TABLE questions ADD COLUMN answer_checkout_dirty INTEGER NOT NULL DEFAULT 0
+	CHECK (answer_checkout_dirty IN (0, 1))
+	CHECK (answer_checkout_dirty = 0 OR answer_checkout <> '');
+ALTER TABLE questions ADD COLUMN answer_out_of_date INTEGER NOT NULL DEFAULT 0
+	CHECK (answer_out_of_date IN (0, 1))
+	CHECK (answer_out_of_date = 0 OR (answer_kind = 'option' AND answer_checkout <> ''));
+ALTER TABLE questions ADD COLUMN answer_checkout_observed_at INTEGER
+	CHECK ((answer_checkout_observed_at IS NULL) = (answer_checkout = ''));
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

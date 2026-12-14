@@ -146,9 +146,15 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 	}
 	var answered *store.Question
 	var expired *protocol.Error
+	// The answer records the session's checkout as a Needs you list last
+	// read it, and reads none itself.
 	act := func() error {
-		if expired = s.picturesExpired(ctx, svc, answer); expired != nil {
+		var record bool
+		if record, expired = s.judgePictures(ctx, svc, answer); expired != nil {
 			return expired
+		}
+		if seen, ok := s.lastObservation(q.RunID); record && ok {
+			answer.Checkout, answer.CheckoutDirty, answer.CheckoutObservedAt = seen.Head, !seen.Clean, seen.at
 		}
 		answered, err = svc.AnswerQuestion(ctx, answer)
 		return err
@@ -160,8 +166,9 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 	if errors.Is(err, store.ErrAnswerReplayed) && answered != nil {
 		// A needs-input answer's delivery is not recorded with it, so its
 		// retry learns the question is answered, never that the prompt
-		// arrived.
-		if q.Source == store.QuestionFromNeedsInput {
+		// arrived. The Assistant's answer never replays its own: one it
+		// repeats is a person's, which landed instead.
+		if q.Source == store.QuestionFromNeedsInput || answer.Delegate != nil {
 			return nil, s.failDelegateAnswer(ctx, answer, s.questionClosed(ctx, answered))
 		}
 		return protocol.QuestionAnswerResult{State: answered.State, Version: answered.AnswerVersion}, nil

@@ -13,8 +13,8 @@ import (
 )
 
 // Needs you shows each picture as the server keeps it and whether its
-// packet has expired; nothing is verified and no current revision is
-// listed, even for a capture that records a clean HEAD.
+// packet has expired; with no way to read the checkout, no current
+// revision is listed.
 func TestNeedsYouShowsPictureExpiry(t *testing.T) {
 	e, svc := newQuestionEnv(t)
 	id := askPictures(t, e, svc, e.run, "k1", false)
@@ -29,7 +29,7 @@ func TestNeedsYouShowsPictureExpiry(t *testing.T) {
 
 	q := listed()
 	want := protocol.QuestionPicture{PacketID: retainPictures(t, e, e.run), ArtifactID: "ar2", Viewport: protocol.PictureViewportDesktop,
-		Caption: "Merged", Alt: "The pull request merged", Digest: "sha256:ar2", Width: 1280, Height: 800}
+		Caption: "Merged", Alt: "The pull request merged", Digest: "sha256:ar2", Revision: "c1", Verified: true, Width: 1280, Height: 800}
 	if q.CurrentRevision != "" || q.Options[1].Pictures[0] != want {
 		t.Fatalf("listed current revision %q, picture %+v; want none and %+v", q.CurrentRevision, q.Options[1].Pictures[0], want)
 	}

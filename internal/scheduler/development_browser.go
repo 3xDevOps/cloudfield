@@ -303,14 +303,11 @@ func (s *Scheduler) developmentBrowser(ctx context.Context, id domain.RunID, p c
 		}
 		req = browserTarget(p.DevBrowserPageTarget)
 		req.FullPage = p.FullPage
-		capture, captureErr := client.Capture(ctx, req)
-		if captureErr != nil {
-			return nil, captureErr
-		}
-		if err := auth(); err != nil {
+		capture, checkout, err := s.shotBetweenReads(ctx, id, func() (browser.Capture, error) { return client.Capture(ctx, req) }, auth)
+		if err != nil {
 			return nil, err
 		}
-		artifact, err := s.saveDevelopmentCapture(ctx, id, "browser", "", capture, 0)
+		artifact, err := s.saveDevelopmentCapture(ctx, id, "browser", "", capture, 0, checkout)
 		return protocol.DevBrowserScreenshotResult{Artifact: artifact}, err
 	case protocol.MethodDevBrowserViewport:
 		var p protocol.DevBrowserViewportParams

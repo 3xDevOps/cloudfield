@@ -122,6 +122,8 @@ func (s *Server) questionHistory(ctx context.Context, member domain.MemberID, ra
 			AskedAt: since(&q.CreatedAt), ClosedAt: since(q.ClosedAt), Question: *ask.Question,
 			AnsweredBy: string(q.AnsweredBy), AnsweredThrough: q.AnsweredThrough,
 			AnswerKind: q.AnswerKind, AnswerVersion: q.AnswerVersion,
+			AnswerCheckout: q.AnswerCheckout, AnswerCheckoutDirty: q.AnswerCheckoutDirty, PicturesOutOfDate: q.AnswerOutOfDate,
+			AnswerCheckoutObservedAt: since(q.AnswerCheckoutObservedAt),
 		}
 		switch {
 		case q.AnswerKind == protocol.AnswerKindWords:

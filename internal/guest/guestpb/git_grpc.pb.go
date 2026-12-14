@@ -31,6 +31,7 @@ const (
 	Git_Counted_FullMethodName     = "/aether.guest.v1.Git/Counted"
 	Git_Patch_FullMethodName       = "/aether.guest.v1.Git/Patch"
 	Git_Head_FullMethodName        = "/aether.guest.v1.Git/Head"
+	Git_Observe_FullMethodName     = "/aether.guest.v1.Git/Observe"
 	Git_Stage_FullMethodName       = "/aether.guest.v1.Git/Stage"
 	Git_Install_FullMethodName     = "/aether.guest.v1.Git/Install"
 	Git_Switch_FullMethodName      = "/aether.guest.v1.Git/Switch"
@@ -82,6 +83,9 @@ type GitClient interface {
 	Patch(ctx context.Context, in *PatchRequest, opts ...grpc.CallOption) (*PatchReply, error)
 	// Head returns the commit the checkout's HEAD names.
 	Head(ctx context.Context, in *HeadRequest, opts ...grpc.CallOption) (*HeadReply, error)
+	// Observe reads the checkout now: the commit HEAD names, and whether
+	// its files are exactly that commit's.
+	Observe(ctx context.Context, in *ObserveRequest, opts ...grpc.CallOption) (*ObserveReply, error)
 	// Stage writes a tree of the whole checkout, as a snapshot does: for the
 	// server's final commit over a copy of the checkout's own index, which
 	// Install can then make the checkout's, or, for a server older than
@@ -223,6 +227,16 @@ func (c *gitClient) Head(ctx context.Context, in *HeadRequest, opts ...grpc.Call
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(HeadReply)
 	err := c.cc.Invoke(ctx, Git_Head_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *gitClient) Observe(ctx context.Context, in *ObserveRequest, opts ...grpc.CallOption) (*ObserveReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ObserveReply)
+	err := c.cc.Invoke(ctx, Git_Observe_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -413,6 +427,9 @@ type GitServer interface {
 	Patch(context.Context, *PatchRequest) (*PatchReply, error)
 	// Head returns the commit the checkout's HEAD names.
 	Head(context.Context, *HeadRequest) (*HeadReply, error)
+	// Observe reads the checkout now: the commit HEAD names, and whether
+	// its files are exactly that commit's.
+	Observe(context.Context, *ObserveRequest) (*ObserveReply, error)
 	// Stage writes a tree of the whole checkout, as a snapshot does: for the
 	// server's final commit over a copy of the checkout's own index, which
 	// Install can then make the checkout's, or, for a server older than
@@ -488,6 +505,9 @@ func (UnimplementedGitServer) Patch(context.Context, *PatchRequest) (*PatchReply
 }
 func (UnimplementedGitServer) Head(context.Context, *HeadRequest) (*HeadReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method Head not implemented")
+}
+func (UnimplementedGitServer) Observe(context.Context, *ObserveRequest) (*ObserveReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method Observe not implemented")
 }
 func (UnimplementedGitServer) Stage(context.Context, *StageRequest) (*StageReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method Stage not implemented")
@@ -660,6 +680,24 @@ func _Git_Head_Handler(srv interface{}, ctx context.Context, dec func(interface{
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(GitServer).Head(ctx, req.(*HeadRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Git_Observe_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ObserveRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GitServer).Observe(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Git_Observe_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GitServer).Observe(ctx, req.(*ObserveRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -884,6 +922,10 @@ var Git_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Head",
 			Handler:    _Git_Head_Handler,
+		},
+		{
+			MethodName: "Observe",
+			Handler:    _Git_Observe_Handler,
 		},
 		{
 			MethodName: "Stage",

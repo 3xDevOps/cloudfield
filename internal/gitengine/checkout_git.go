@@ -311,14 +311,20 @@ func (e *Engine) checkoutIndexCopy(ctx context.Context, run domain.RunID, checko
 	return filepath.Join(dir, "index"), sum, locks.copies.RUnlock, nil
 }
 
-// indexSum names the checkout index read: its SHA-256, or "none" for a
-// checkout without one.
+// indexSum names the checkout index read: its SHA-256, with a split index's
+// shared index name and bytes after it, or "none" for a checkout without
+// one.
 func indexSum(read checkoutIndex) string {
 	if read.data == nil {
 		return "none"
 	}
-	hash := sha256.Sum256(read.data)
-	return hex.EncodeToString(hash[:])
+	hash := sha256.New()
+	hash.Write(read.data)
+	if read.sharedName != "" {
+		hash.Write([]byte(read.sharedName + "\x00"))
+		hash.Write(read.shared)
+	}
+	return hex.EncodeToString(hash.Sum(nil))
 }
 
 // seedIndexCopy writes read into a new directory and renames it to dir, so
