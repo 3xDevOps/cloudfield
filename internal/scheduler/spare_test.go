@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -99,6 +100,15 @@ func (r *spareRuntime) Save(ctx context.Context, id runtime.ID) error {
 func (r *spareRuntime) Freeze(id runtime.ID) (bool, error) {
 	r.note("freeze", id)
 	return r.freezeRuntime.Freeze(id)
+}
+
+func spareTestKernel(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "vmlinux")
+	if err := os.WriteFile(path, []byte("old kernel"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 // newSpareEnv's scheduler reads spare sessions, as the server's does, while
@@ -432,6 +442,12 @@ func TestALaunchTheSpareDiffersFromRemovesItAndRunsCold(t *testing.T) {
 			e.git.switchErr = errors.New("it holds files a new checkout would not")
 			return e.ws.ID
 		},
+		"the guest kernel changed without a server restart": func(t *testing.T, e *testEnv) domain.WorkspaceID {
+			if err := os.WriteFile(e.cfg.VMKernel, []byte("updated kernel"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			return e.ws.ID
+		},
 		"the sandbox changed": func(t *testing.T, e *testEnv) domain.WorkspaceID {
 			if err := e.db.SetWorkspaceEnvironment(t.Context(), e.ws.ID, domain.WorkspaceEnvironment{Variables: map[string]string{"WS": "2"}}); err != nil {
 				t.Fatal(err)
@@ -453,7 +469,7 @@ func TestALaunchTheSpareDiffersFromRemovesItAndRunsCold(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			e, rt := newSpareEnv(t)
+			e, rt := newSpareEnv(t, func(cfg *Config) { cfg.VMKernel = spareTestKernel(t) })
 			e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
 			spare := e.waitSpare(t)
 			cid := e.cid(t, spare)

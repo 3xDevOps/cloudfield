@@ -43,6 +43,19 @@ func (s *Scheduler) spareKernel() (string, error) {
 	return fmt.Sprint(identityOf(info)), nil
 }
 
+func (s *Scheduler) checkSpareKernel(sp *spare) error {
+	kernel, err := s.spareKernel()
+	switch {
+	case err != nil:
+		return err
+	case sp.kernel == "" && kernel != "":
+		return errors.New("the server that made it did not record its guest kernel")
+	case sp.kernel != kernel:
+		return errors.New("the guest kernel changed since its VM booted")
+	}
+	return nil
+}
+
 // record is nil until the spare's sandbox is digested.
 func (sp *spare) record() *spareRecord {
 	if sp == nil || sp.spec == "" {
@@ -73,7 +86,7 @@ func spareLeft(r *domain.Run, rec *spareRecord) *spare {
 // leaveSpareHalted reports whether r is a spare the last server left
 // waiting: halted, which a spare is once its agent is initialized and until
 // a claim runs it, with that agent under a keeper, reserved for no
-// subsession, with the current guest kernel and protocol. It is then
+// subsession, by a server whose guest protocol this one speaks. It is then
 // supervised as it stands, with nothing asked of its guest: recoverSpares
 // keeps or removes it, and takeUpSpare attaches to its agent for a claim.
 // Of any other spare it logs why recoverSpares removes it.
@@ -83,7 +96,6 @@ func (s *Scheduler) leaveSpareHalted(ctx context.Context, r *domain.Run, sc side
 	}
 	vms, halts := s.cfg.Runtime.(runtime.HaltRuntime)
 	_, hides := s.cfg.Bus.(runHider)
-	kernel, err := s.spareKernel()
 	var reason string
 	switch {
 	case !halts || !hides:
@@ -92,12 +104,6 @@ func (s *Scheduler) leaveSpareHalted(ctx context.Context, r *domain.Run, sc side
 		reason = "the server that made it kept no record of it for the next"
 	case sc.Spare.Guest != guest.Protocol:
 		reason = fmt.Sprintf("its VM was started for guest protocol %d, and this server speaks %d", sc.Spare.Guest, guest.Protocol)
-	case err != nil:
-		reason = err.Error()
-	case sc.Spare.Kernel == "" && kernel != "":
-		reason = "the server that made it did not record its guest kernel"
-	case sc.Spare.Kernel != kernel:
-		reason = "the guest kernel changed since its VM booted"
 	case sc.Spare.Parent != "":
 		reason = "it was made for the subsessions of one session, which no pool serves"
 	case r.ParentRunID != "":
@@ -279,6 +285,11 @@ func (s *Scheduler) spareAllowed(ctx context.Context, run *domain.Run, sp *spare
 // or says why they keep none more. A kind keeps those the last server left
 // up to the depth of a kind with no burst, as this server knows of none.
 func (s *Scheduler) holdSpare(sp *spare, made time.Time) error {
+	// Check after adopting the halted VM, so removing it never wakes it,
+	// but before putting it where a launch could claim it.
+	if err := s.checkSpareKernel(sp); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.members == nil {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -259,10 +258,7 @@ func TestARestartKeepsThePoolForAnyLeadsSubsession(t *testing.T) {
 
 func TestARestartDropsASpareAfterAGuestKernelChange(t *testing.T) {
 	logs := captureLog(t)
-	kernel := filepath.Join(t.TempDir(), "vmlinux")
-	if err := os.WriteFile(kernel, []byte("old kernel"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	kernel := spareTestKernel(t)
 	e, rt := newSpareEnv(t, func(cfg *Config) { cfg.VMKernel = kernel })
 	first := e.launchClaude(t, "say pong", domain.LaunchOptions{})
 	e.opened(t, first.ID)
@@ -287,6 +283,9 @@ func TestARestartDropsASpareAfterAGuestKernelChange(t *testing.T) {
 	if _, err := rt.get(cid); !errors.Is(err, runtime.ErrNotFound) {
 		t.Fatalf("the spare's VM: %v, want it gone", err)
 	}
+	if n := rt.halts.unhalts.Load(); n != 0 {
+		t.Fatalf("recovery resumed the spare %d times, want it removed while halted", n)
+	}
 	if got := e.cid(t, first.ID); got != live {
 		t.Fatalf("the member's session has VM %s, want its original VM %s", got, live)
 	}
@@ -302,8 +301,9 @@ func TestARestartDropsASpareAfterAGuestKernelChange(t *testing.T) {
 func TestARestartRemovesASpareItMayNotKeep(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		down func(t *testing.T, e *testEnv, grace *domain.Member, spare domain.RunID)
-		kept bool
+		down          func(t *testing.T, e *testEnv, grace *domain.Member, spare domain.RunID)
+		kept          bool
+		removedHalted bool
 	}{
 		"nothing changed while no server ran": {kept: true, down: func(*testing.T, *testEnv, *domain.Member, domain.RunID) {}},
 		"the share of its account was revoked while no server ran": {down: func(t *testing.T, e *testEnv, grace *domain.Member, _ domain.RunID) {
@@ -321,11 +321,8 @@ func TestARestartRemovesASpareItMayNotKeep(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
-		"the old server recorded no guest kernel": {down: func(t *testing.T, e *testEnv, _ *domain.Member, _ domain.RunID) {
-			e.cfg.VMKernel = filepath.Join(t.TempDir(), "vmlinux")
-			if err := os.WriteFile(e.cfg.VMKernel, []byte("kernel"), 0o644); err != nil {
-				t.Fatal(err)
-			}
+		"the old server recorded no guest kernel": {removedHalted: true, down: func(t *testing.T, e *testEnv, _ *domain.Member, _ domain.RunID) {
+			e.cfg.VMKernel = spareTestKernel(t)
 		}},
 		"its guest speaks another protocol than the next server": {down: func(t *testing.T, e *testEnv, _ *domain.Member, spare domain.RunID) {
 			sc, err := e.sched.readSidecar(spare)
@@ -356,6 +353,9 @@ func TestARestartRemovesASpareItMayNotKeep(t *testing.T) {
 			e.waitNoSpares(t)
 			if _, err := rt.get(cid); !errors.Is(err, runtime.ErrNotFound) {
 				t.Fatalf("the spare's VM: %v, want it gone", err)
+			}
+			if tc.removedHalted && rt.halts.unhalts.Load() != 0 {
+				t.Fatal("recovery resumed the spare to remove it")
 			}
 			e.nothingPublished(t, spare)
 		})
