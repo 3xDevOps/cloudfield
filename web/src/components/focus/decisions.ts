@@ -83,7 +83,8 @@ const reasons: Record<string, 'changed' | 'answered' | 'expired'> = {
   pictures_out_of_date: 'expired',
 }
 
-export type Proof = { kind: 'outdated'; before: string; after: string; dirty: boolean } | { kind: 'expired' }
+/** `mixed`: some counted pictures were taken at the current commit, so only some predate the move. */
+export type Proof = { kind: 'outdated'; before: string; after: string; dirty: boolean; mixed: boolean } | { kind: 'expired' }
 
 /**
  * Whether an option's own pictures still show what it would ship, by the rule the server records an answer with: out of
@@ -98,7 +99,8 @@ export function proofOf(q: AttentionQuestion, optionID: string): Proof | undefin
   const dirty = q.current_dirty === true
   const kept = pictures.filter((picture) => picture.verified && !picture.expired && picture.revision)
   const moved = now ? (kept.find((picture) => picture.revision !== now) ?? (dirty ? kept[0] : undefined)) : undefined
-  return moved && now ? { kind: 'outdated', before: moved.revision!.slice(0, 7), after: now.slice(0, 7), dirty } : undefined
+  const mixed = kept.some((picture) => picture.revision === now)
+  return moved && now ? { kind: 'outdated', before: moved.revision!.slice(0, 7), after: now.slice(0, 7), dirty, mixed } : undefined
 }
 
 export const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`

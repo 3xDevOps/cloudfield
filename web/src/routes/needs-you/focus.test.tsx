@@ -2251,6 +2251,15 @@ describe('Pictures against uncommitted changes', () => {
     expect(send.mock.calls[0][1]).toEqual({ option_id: 'b' })
   })
 
+  // A clean checkout that moved, with one kept picture at the current commit and one at the old: only some predate it.
+  it.each([['desktop first', ['desktop', 'phone']], ['phone first', ['phone', 'desktop']]])('says only some pictures predate a move when one was taken at the current commit, %s', async (_, order) => {
+    const at = (p: QuestionPicture) => ({ ...p, revision: p.viewport === 'desktop' ? '9c42f06aa' : '7bd31ae0' })
+    const sorted = (pictures: QuestionPicture[]) => order.map((viewport) => pictures.find((p) => p.viewport === viewport)!)
+    const view = await openWith({ ...chart, current_revision: '9c42f06aa', options: chart.options!.map((option) => ({ ...option, pictures: sorted(option.pictures!.map(at)) })) })
+    expect(view.getByText('The code moved from 7bd31ae to 9c42f06. Some of these pictures were taken before the code moved.')).toBeDefined()
+    expect(view.queryByText(moved)).toBeNull()
+  })
+
   // A kept picture at the current commit beside one at an older commit: the notice names the move, in either order.
   it.each([['desktop first', ['desktop', 'phone']], ['phone first', ['phone', 'desktop']]])('names the move beside uncommitted changes whichever picture is listed first, %s', async (_, order) => {
     const at = (p: QuestionPicture) => ({ ...p, revision: p.viewport === 'desktop' ? '9c42f06aa' : '7bd31ae0' })
