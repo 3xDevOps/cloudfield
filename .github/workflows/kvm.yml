@@ -93,14 +93,15 @@ jobs:
   # The shard list is KVM_SHARDS in vm.mk; scripts/kvm-shards-test.sh fails
   # when the two differ.
   kvm:
-    name: pvkick (${{ matrix.shard }})
+    name: spinlock cost (${{ matrix.shard }})
+    needs: kernel
     if: ${{ !inputs.long_chain }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 70
     strategy:
       fail-fast: false
       matrix:
-        shard: [a, b, c, d, e, f]
+        shard: [a, b, c]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -109,11 +110,38 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - name: Does this host drop a paravirtual spinlock kick?
+      - uses: ./.github/actions/go-cache
+        with:
+          mode: restore
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.kernel.outputs.artifact }}
+          path: dist
+      - name: Build a guest kernel without CONFIG_PARAVIRT_SPINLOCKS
+        run: |
+          sed -i '/^CONFIG_PARAVIRT_SPINLOCKS=y$/d' images/kernel/config-x86_64
+          make kernel DIST=dist-cfgoff
+          git checkout images/kernel/config-x86_64
+      - name: Install what session VMs need (aether-server vm install)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xfsprogs >/dev/null
+          CGO_ENABLED=0 go build -o "$RUNNER_TEMP/aether-server" ./cmd/aether-server
+          truncate -s 1G "$RUNNER_TEMP/data.xfs"
+          mkfs.xfs -q -m reflink=1 "$RUNNER_TEMP/data.xfs"
+          mkdir "$RUNNER_TEMP/data"
+          sudo mount -o loop "$RUNNER_TEMP/data.xfs" "$RUNNER_TEMP/data"
+          sudo "$RUNNER_TEMP/aether-server" vm install --vm-kernel "$PWD/dist/aether-vmlinux-x86_64" --data-dir "$RUNNER_TEMP/data"
+      - name: Measure, variants interleaved
         run: |
           uname -r; lscpu | grep -E 'Model name|Hypervisor vendor'
-          CGO_ENABLED=0 go build -o "$RUNNER_TEMP/pvkick" ./scratch/pvkick
-          sudo "$RUNNER_TEMP/pvkick" || true
+          for round in 1 2 3; do for v in pv nopvspin cfgoff; do
+            nopv=0; kernel=$PWD/dist/aether-vmlinux-x86_64
+            [ $v = nopvspin ] && nopv=1
+            [ $v = cfgoff ] && kernel=$PWD/dist-cfgoff/aether-vmlinux-x86_64
+            sudo env "PATH=$PATH" "HOME=$HOME" GOFLAGS=-v AETHER_VM_TEST_DAEMON_RELOAD=1 AETHER_VM_TEST_NOPVSPIN=$nopv AETHER_VM_TEST_VARIANT=$v \
+              make test-kvm KVM_PKGS=./internal/runtime/vm KVM_RUN='^TestKVMSpinlockCost$' KVM_KERNEL=$kernel KVM_TIMEOUT=10m 2>&1 | grep -E 'RESULT|FAIL|panic|^ok ' || true
+          done; done
 
   long-chain:
     name: long chain, ${{ matrix.mib }} MiB
