@@ -104,7 +104,7 @@ func (e *Engine) observeRun(ctx context.Context, run domain.RunID) (CheckoutObse
 	if err != nil {
 		return CheckoutObservation{}, vmErr(err)
 	}
-	if !validObjectID(head) {
+	if !validObjectID(head) || len(head) != len(meta.Base) {
 		return CheckoutObservation{}, fmt.Errorf("gitengine: observe %s: the guest named no commit", run)
 	}
 	store, err := e.snapshotStorePath(run)

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/browser"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -99,6 +100,22 @@ func TestScreenshotPixelsComeBetweenTheReads(t *testing.T) {
 	}
 	if got := strings.Join(git.log, ","); got != "read,pixels,read" {
 		t.Fatalf("order %s, want read,pixels,read", got)
+	}
+}
+
+// A browser screenshot reads the checkout again as soon as its pixels are
+// taken, before the call's authority is checked again.
+func TestBrowserScreenshotReadsBeforeTheAuthorityCheck(t *testing.T) {
+	git := &loggingObserver{fakeGit: &fakeGit{}}
+	s := &Scheduler{cfg: Config{Git: git}}
+	_, seen, err := s.shotBetweenReads(t.Context(), "run1",
+		func() (browser.Capture, error) { git.note("pixels"); return browser.Capture{}, nil },
+		func() error { git.note("auth"); return nil })
+	if err != nil || seen.head != "c1" {
+		t.Fatalf("shot = %+v, %v; want clean at c1", seen, err)
+	}
+	if got := strings.Join(git.log, ","); got != "read,pixels,read,auth" {
+		t.Fatalf("order %s, want read,pixels,read,auth", got)
 	}
 }
 

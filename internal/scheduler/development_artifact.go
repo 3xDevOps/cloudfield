@@ -307,8 +307,8 @@ func (s *Scheduler) captureTerminal(ctx context.Context, id domain.RunID, raw js
 	if terminalErr != nil {
 		return nil, terminalErr
 	}
-	observed := observe()
 	capturedAt := time.Now().UTC()
+	observed := observe()
 	if screen.ProtocolError != "" {
 		return nil, errors.New(screen.ProtocolError)
 	}

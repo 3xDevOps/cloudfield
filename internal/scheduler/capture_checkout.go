@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/browser"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 )
@@ -45,4 +46,20 @@ func (s *Scheduler) observeAround(ctx context.Context, id domain.RunID) func() c
 		dirty := !first.Clean || !after.Clean
 		return checkoutSeen{head: after.Head, dirty: &dirty}
 	}
+}
+
+// shotBetweenReads takes a browser screenshot with shoot between two reads
+// of id's checkout: the second read starts as soon as shoot returns, before
+// auth checks the call's authority again.
+func (s *Scheduler) shotBetweenReads(ctx context.Context, id domain.RunID, shoot func() (browser.Capture, error), auth func() error) (browser.Capture, checkoutSeen, error) {
+	observed := s.observeAround(ctx, id)
+	capture, err := shoot()
+	if err != nil {
+		return browser.Capture{}, checkoutSeen{}, err
+	}
+	seen := observed()
+	if err = auth(); err != nil {
+		return browser.Capture{}, checkoutSeen{}, err
+	}
+	return capture, seen, nil
 }

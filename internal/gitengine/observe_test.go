@@ -104,6 +104,27 @@ func TestObserveReadsTheCheckoutNow(t *testing.T) {
 	commit("no gitlink")
 	observe("gitlink removed", true)
 
+	runCheckoutGit(t, checkout, "update-index", "--split-index")
+	observe("split index", true)
+	shared, err := filepath.Glob(filepath.Join(checkout, ".git", "sharedindex.*"))
+	if err != nil || len(shared) != 1 {
+		t.Fatalf("shared index files %v, %v; want one", shared, err)
+	}
+	whole, err := os.ReadFile(shared[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Truncate(shared[0], 64); err != nil {
+		t.Fatal(err)
+	}
+	if seen, readErr := e.ObserveRun(t.Context(), "run1"); readErr == nil {
+		t.Fatalf("checkout whose shared index was cut short = %+v, want an error", seen)
+	}
+	if err = os.WriteFile(shared[0], whole, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runCheckoutGit(t, checkout, "update-index", "--no-split-index")
+
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
 	if seen, err := e.ObserveRun(cancelled, "run1"); err == nil {
@@ -139,9 +160,11 @@ func TestObserveAsksTheGuestOfAVMSession(t *testing.T) {
 	for name, tc := range map[string]struct {
 		guest func(string) guestpb.GitServer
 		want  error
+		base  string
 	}{
 		"current guest": {guest: known},
-		"older guest":   {guest: func(c string) guestpb.GitServer { return packingGuest{checkout: c} }, want: guest.ErrGuestObserveOutdated},
+		"a commit id of another width than the session's base": {guest: known, base: strings.Repeat("b", 64)},
+		"older guest": {guest: func(c string) guestpb.GitServer { return packingGuest{checkout: c} }, want: guest.ErrGuestObserveOutdated},
 		"no commit named": {guest: func(c string) guestpb.GitServer {
 			return observingGuest{packingGuest{checkout: c}, "HEAD", true}
 		}},
@@ -151,6 +174,9 @@ func TestObserveAsksTheGuestOfAVMSession(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newBaseReceiveServing(t, tc.guest)
+			if tc.base != "" {
+				r.meta.Base = tc.base
+			}
 			if err := r.e.writeRunMeta(baseRun, r.meta); err != nil {
 				t.Fatal(err)
 			}

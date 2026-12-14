@@ -1216,7 +1216,8 @@ capture whose bytes no longer match its digest is refused with
 `CodeInternal` (`-32603`) and the message `evidence: retained capture bytes do
 not match their digest`, never served. The server reads the session's
 checkout just before and just after each screenshot: the first read ends
-before the pixels are taken, and for a terminal the two reads surround the
+before the pixels are taken, the second starts as soon as they are, and
+for a terminal the two reads surround the
 moment its screen is copied, before the browser that renders it starts. A
 read compares the files with HEAD, ignored files aside, and a copy of the
 checkout's index with HEAD; a VM's guest reads its own checkout, and the
@@ -1225,7 +1226,8 @@ succeed and name the same commit, the capture's `git_head` is that commit
 and `dirty` is true if either read found a change. Otherwise both stay
 unset: a read that fails or takes over 2 seconds (it stops then, leaving
 no work running on the session's store), a VM guest older than the server,
-a commit the server does not hold, a session with more than one
+a commit the server does not hold, or one of another length than the
+session's base commit, a session with more than one
 repository, a checkout with a repository at a gitlink path (a populated
 submodule), two earlier reads of the session still running, or a commit
 made during the screenshot. A clean `git_head` says only what the session's
