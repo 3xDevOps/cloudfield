@@ -528,15 +528,24 @@ sudo cfd-server vm install
 sudo systemctl restart cloudfield-server
 ```
 
-The server must run as root: it starts each VM in a systemd unit and sets up
-its network, and it removes the files sessions leave behind itself rather than
-through a root container. The host needs `/dev/kvm` and systemd, besides
-Docker; `cfd-server vm install` checks for KVM and installs the rest: Cloud
-Hypervisor, the tools VM disks and the VM firewall need, and the release's
-guest kernel at `/usr/local/lib/aether/vmlinux` (`--vm-kernel`, config key
-`vm-kernel`, can select another kernel built with the same options). [Hosts for VM
-sessions](install.md#hosts-for-vm-sessions) lists what it installs and which
-cloud instances work.
+The server runs as root to start each VM in a systemd unit, set up its
+network and clean up session files. The host needs `/dev/kvm`, systemd
+and Docker. [Hosts for VM sessions](install.md#hosts-for-vm-sessions)
+lists supported hosts. On v0.10.0, `cloudfield-server vm install` checks
+for KVM and installs Cloud Hypervisor, disk and firewall tools and the
+release's guest kernel at `/usr/local/lib/aether/vmlinux`.
+
+Use the supplied kernel unless you build your own. The `--vm-kernel`
+flag (config key `vm-kernel`) selects another path. Start from the
+[kernel configuration for v0.10.0](https://github.com/3xDevOps/cloudfield/blob/v0.10.0/images/kernel/config-x86_64)
+or the matching file for your release.
+
+**Developer nightly.** For fast iteration with a custom guest kernel,
+use Linux 5.14 or newer so Git can write checkout objects. Enable
+`CONFIG_NAMESPACES`, `CONFIG_NET_NS`, `CONFIG_SECCOMP`,
+`CONFIG_SECCOMP_FILTER` and `CONFIG_TMPFS`. The guest also needs
+`/proc/kpageflags` (`CONFIG_PROC_PAGE_MONITOR`) and zeroed allocations.
+Enable `CONFIG_INIT_ON_ALLOC_DEFAULT_ON` and keep it enabled at boot.
 
 What changes:
 
