@@ -93,9 +93,9 @@ func TestListAuditQuestionEntriesNeedTheSessionsReach(t *testing.T) {
 	}
 	add(reader.ID, "question.answer", qMounting.ID)
 	add(asker.ID, "run.launch", "")
-	list := func(reach []domain.WorkspaceID) []string {
+	list := func(reach []domain.WorkspaceID, limit int) []string {
 		t.Helper()
-		entries, err := db.ListAudit(ctx, AuditQuery{Member: reader.ID, Workspaces: []domain.WorkspaceID{a.ID}, Limit: 50,
+		entries, err := db.ListAudit(ctx, AuditQuery{Member: reader.ID, Workspaces: []domain.WorkspaceID{a.ID}, Limit: limit,
 			QuestionMethods: []string{"question.answer", "question.dismiss"}, Reach: reach})
 		if err != nil {
 			t.Fatal(err)
@@ -111,13 +111,15 @@ func TestListAuditQuestionEntriesNeedTheSessionsReach(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		reach []domain.WorkspaceID
+		limit int
 		want  []string
 	}{
-		{"reach a", []domain.WorkspaceID{a.ID}, []string{launch, own, answered(qA)}},
-		{"reach a and b", []domain.WorkspaceID{a.ID, b.ID}, []string{launch, own, answered(qMounting), answered(qA)}},
-		{"no reach limit", nil, []string{launch, own, answered(qDeleted), answered(qMounting), answered(qA)}},
+		{"reach a", []domain.WorkspaceID{a.ID}, 50, []string{launch, own, answered(qA)}},
+		{"reach a, a page of 3 past two hidden entries", []domain.WorkspaceID{a.ID}, 3, []string{launch, own, answered(qA)}},
+		{"reach a and b", []domain.WorkspaceID{a.ID, b.ID}, 50, []string{launch, own, answered(qMounting), answered(qA)}},
+		{"no reach limit", nil, 50, []string{launch, own, answered(qDeleted), answered(qMounting), answered(qA)}},
 	} {
-		if got := list(tc.reach); strings.Join(got, "\n") != strings.Join(tc.want, "\n") {
+		if got := list(tc.reach, tc.limit); strings.Join(got, "\n") != strings.Join(tc.want, "\n") {
 			t.Errorf("%s: entries\n%s\nwant\n%s", tc.name, strings.Join(got, "\n"), strings.Join(tc.want, "\n"))
 		}
 	}

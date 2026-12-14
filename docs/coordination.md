@@ -1689,7 +1689,8 @@ by <member>`. One that lost to the default while the session is live says
 the session as a late answer`. `question.dismiss` closes an open question of a
 session that ended (`dismissed`), with the same recipient rule, and archiving
 a session dismisses its open questions. For an id that names no question,
-or a question in a workspace the caller cannot reach, both refuse with
+a question in a workspace the caller cannot reach, or one whose session is
+deleted or whose workspace the caller loses during the call, both refuse with
 `CodeNotFound` and `question.answer: unknown question <id>` (or
 `question.dismiss: …`). The question records the member who
 answered or dismissed it and the device the call came from, when the
