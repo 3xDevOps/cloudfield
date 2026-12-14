@@ -261,6 +261,12 @@ type EvidencePacket struct {
 	UpdatedAt             time.Time
 }
 
+// Expired reports whether p is past its expiry at now, or was swept as
+// expired.
+func (p *EvidencePacket) Expired(now time.Time) bool {
+	return p.Availability == EvidenceExpired || (p.ExpiresAt != nil && !now.Before(*p.ExpiresAt))
+}
+
 // EvidencePublication is the durable event outbox entry for a packet. The
 // packet remains the source of truth for the bounded event payload.
 type EvidencePublication struct {
@@ -379,6 +385,7 @@ type OpenRoomRequestStore interface {
 type EvidencePacketStore interface {
 	CreateEvidencePacket(context.Context, *EvidencePacket) error
 	GetEvidencePacket(context.Context, string) (*EvidencePacket, error)
+	GetRunEvidencePacket(context.Context, domain.WorkspaceID, domain.RunID, string) (*EvidencePacket, error)
 	ListEvidencePackets(context.Context, domain.WorkspaceID, domain.RunID, string, int) (*EvidencePacketPage, error)
 	ListExpiredEvidencePackets(context.Context, time.Time, int) ([]*EvidencePacket, error)
 	DeleteEvidencePacket(context.Context, string) error

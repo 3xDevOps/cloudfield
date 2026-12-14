@@ -15,7 +15,7 @@ const (
 	ACPHistoryMaxLimit = 1000
 
 	// ErrorReasonAlreadyAnswered is the data.reason of the CodeConflict
-	// run.input.answer returns when another answer won.
+	// run.input.answer and question.answer return when another answer won.
 	ErrorReasonAlreadyAnswered = "already_answered"
 
 	// MethodRunModeSwitch moves a live run between Standard (tui) and

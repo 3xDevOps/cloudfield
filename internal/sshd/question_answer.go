@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/collab"
@@ -118,12 +119,16 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 		return nil, invalidParams("one of option_id and text is required")
 	case len(p.Text) > protocol.CoordMaxBodyBytes:
 		return nil, invalidParams(fmt.Sprintf("text exceeds %d bytes", protocol.CoordMaxBodyBytes))
+	case p.Version < 0:
+		return nil, invalidParams("version must be a question version from 1")
+	case len(p.IdempotencyKey) > protocol.CoordMaxIdempotencyKeyBytes || strings.ContainsAny(p.IdempotencyKey, "\x00\r\n"):
+		return nil, invalidParams("idempotency_key is invalid")
 	}
 	q, perr := s.question(ctx, method, p.QuestionID)
 	if perr != nil {
 		return nil, perr
 	}
-	answer := store.QuestionAnswer{ID: q.ID, OptionID: p.OptionID, Text: p.Text, By: member, Device: connDevice(ctx)}
+	answer := store.QuestionAnswer{ID: q.ID, OptionID: p.OptionID, Text: p.Text, Version: p.Version, Key: p.IdempotencyKey, By: member, Device: connDevice(ctx)}
 	if perr = s.connectorQuestionRefusal(ctx, q, &answer); perr != nil {
 		return nil, perr
 	}
@@ -140,11 +145,27 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 		return nil, perr
 	}
 	var answered *store.Question
+	var expired *protocol.Error
 	act := func() error {
+		if expired = s.picturesExpired(ctx, svc, answer); expired != nil {
+			return expired
+		}
 		answered, err = svc.AnswerQuestion(ctx, answer)
 		return err
 	}
 	err = s.admitRecipient(ctx, member, q.RunID, method, act)
+	if expired != nil {
+		return nil, s.failDelegateAnswer(ctx, answer, expired)
+	}
+	if errors.Is(err, store.ErrAnswerReplayed) && answered != nil {
+		// A needs-input answer's delivery is not recorded with it, so its
+		// retry learns the question is answered, never that the prompt
+		// arrived.
+		if q.Source == store.QuestionFromNeedsInput {
+			return nil, s.failDelegateAnswer(ctx, answer, s.questionClosed(ctx, answered))
+		}
+		return protocol.QuestionAnswerResult{State: answered.State, Version: answered.AnswerVersion}, nil
+	}
 	if perr = s.questionChangeError(ctx, method, q, answered, err); perr != nil {
 		return nil, s.failDelegateAnswer(ctx, answer, perr)
 	}
@@ -171,12 +192,13 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 		}
 		svc.QuestionSettled(ctx, answered)
 	}
-	return protocol.QuestionAnswerResult{State: answered.State}, nil
+	return protocol.QuestionAnswerResult{State: answered.State, Version: answered.AnswerVersion}, nil
 }
 
-// intendDelegateAnswer refuses the Assistant a question for a person, and
-// records its answer to any other in delegate_actions as intended before it
-// runs, refusing a second one for the question, and marks a with it. An
+// intendDelegateAnswer refuses the Assistant a question for a person or
+// one with pictures, a group or a later version, and records its answer to
+// any other in delegate_actions as intended before it runs, refusing a
+// second one for the question, and marks a with it. An
 // answer a grant passed names the grant in a.Through; one a person approved
 // on a card stays theirs.
 func (s *Server) intendDelegateAnswer(ctx context.Context, member domain.MemberID, q *store.Question, a *store.QuestionAnswer) *protocol.Error {
@@ -188,6 +210,13 @@ func (s *Server) intendDelegateAnswer(ctx context.Context, member domain.MemberI
 		return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
 			"%s: question %s is for a person in the Cloudfield app or CLI, so the Assistant cannot answer it, even on a card", method, q.ID)}
 	}
+	if q.Version > 1 || q.GroupID != "" || slices.ContainsFunc(q.Options, func(o store.QuestionOption) bool { return len(o.Pictures) > 0 }) {
+		return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
+			"%s: question %s has pictures, a group or a later version, so the Assistant cannot answer it, even on a card", method, q.ID)}
+	}
+	// Pinned to the version judged here: a replacement before the answer
+	// is written raises the version, and the write refuses it.
+	a.Version = q.Version
 	st, ok := s.cfg.Store.(store.DelegateActionStore)
 	if !ok {
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": this server keeps no record of the Assistant's answers, so the Assistant cannot answer"}
@@ -300,8 +329,15 @@ func (s *Server) questionChangeError(ctx context.Context, method string, q, afte
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, store.ErrUnknownOption), errors.Is(err, store.ErrAnswerTooLong):
+	case errors.Is(err, store.ErrUnknownOption), errors.Is(err, store.ErrAnswerTooLong), errors.Is(err, store.ErrQuestionVersionRequired):
 		return invalidParams(err.Error())
+	case errors.Is(err, store.ErrQuestionChanged) && after != nil:
+		data, _ := json.Marshal(protocol.QuestionRefusal{Reason: protocol.ErrorReasonVersionChanged, Version: after.Version, State: after.State})
+		return &protocol.Error{Code: protocol.CodeConflict, Data: data, Message: fmt.Sprintf(
+			"%s: question %s changed: it is at version %d now; review it again and answer that version", method, q.ID, after.Version)}
+	case errors.Is(err, store.ErrAnswerKeyConflict):
+		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
+			"%s: idempotency_key already answered question %s with another answer; use a new key for a new answer", method, q.ID)}
 	case errors.Is(err, store.ErrQuestionsOff):
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf(
 			"%s: workspace %s has the questions setting off (a workspace admin turns it on with `cloudfield workspace settings --questions on`)", method, q.WorkspaceID)}
@@ -353,14 +389,18 @@ func (s *Server) questionDismiss(ctx context.Context, member domain.MemberID, ra
 // questionClosed refuses an answer that lost to an earlier change of q.
 func (s *Server) questionClosed(ctx context.Context, q *store.Question) *protocol.Error {
 	msg := fmt.Sprintf("question %s is already %s", q.ID, q.State)
+	refusal := protocol.QuestionRefusal{Reason: protocol.ErrorReasonAlreadyAnswered, Version: q.Version, State: q.State,
+		AnsweredBy: string(q.AnsweredBy), AnsweredThrough: q.AnsweredThrough}
 	if q.ClosedAt != nil {
 		msg += " since " + q.ClosedAt.UTC().Format("2006-01-02 15:04 UTC")
+		refusal.ClosedAt = q.ClosedAt.UTC().Format(time.RFC3339)
 	}
 	if q.AnsweredBy != "" {
 		name := string(q.AnsweredBy)
 		if m, err := s.cfg.Store.GetMember(ctx, q.AnsweredBy); err == nil {
 			name = m.DisplayName
 		}
+		refusal.AnsweredByName = name
 		msg += " by " + name
 		if q.AnsweredThrough != "" {
 			msg += " through " + q.AnsweredThrough
@@ -382,7 +422,11 @@ func (s *Server) questionClosed(ctx context.Context, q *store.Question) *protoco
 	case protocol.QuestionWithdrawn:
 		msg += ": the session withdrew it"
 	}
-	return &protocol.Error{Code: protocol.CodeConflict, Message: msg}
+	if q.State != protocol.QuestionAnswered && q.State != protocol.QuestionAnsweredLate {
+		return &protocol.Error{Code: protocol.CodeConflict, Message: msg}
+	}
+	data, _ := json.Marshal(refusal)
+	return &protocol.Error{Code: protocol.CodeConflict, Message: msg, Data: data}
 }
 
 // QuestionAnswerScopes are the connector scopes, any one of which lets a

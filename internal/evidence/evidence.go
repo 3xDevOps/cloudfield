@@ -56,6 +56,7 @@ const tombstoneRetention = 30 * 24 * time.Hour
 
 var (
 	ErrExpired               = errors.New("evidence: packet expired")
+	ErrCaptureChanged        = errors.New("evidence: retained capture bytes do not match their digest")
 	ErrTranscriptUnavailable = errors.New("evidence: transcript unavailable")
 	ErrInvalidRequest        = errors.New("evidence: invalid capture request")
 )

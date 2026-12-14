@@ -120,14 +120,15 @@ line. The base coordination method set is:
 | `coord.status` | none | v3 wire version, this session's identity and assignment, authorized peers, unread count, capabilities, and `vm_held_back` |
 | `coord.send` | `to_run_id`, `body`, `idempotency_key` | `message_id`, `recipient_status` |
 | `coord.inbox` | optional `ack_token`, optional `wait_seconds`, optional `ack_only` | oldest-first `messages`, the `ack_token` for that batch, and `more`, the unacknowledged messages after it |
-| `coord.ask` | `to_run_id`, `body`, `idempotency_key`; or `to: "owner"`, `body`, `options`, `default`, optional `pick`, `reason`, `deadline_minutes`, `urgency` and `in_person`, `idempotency_key` | `question_id`; `recipient_status` for a peer |
+| `coord.ask` | `to_run_id`, `body`, `idempotency_key`; or `to: "owner"`, `body`, `options`, `default`, optional `pick`, `reason`, `deadline_minutes`, `urgency`, `in_person`, `group` and `replaces`, `idempotency_key` | `question_id`; `version` for the owner; `recipient_status` for a peer |
 | `coord.reply` | `question_id`, `body`, `idempotency_key` | `message_id` |
 | `coord.withdraw` | `question_id` | `question_id`, `state` |
+| `coord.question` | `question_id`, `version` | that version's `text` and `options`, `current_version`, `state`, and the answer given to that version: `kind`, `option_id`, `words`, `answered_at` |
 | `coord.report` | `outcome`, `summary`, optional `body`, `waiting_for`, `until`, `evidence_refs` and `questions`, `idempotency_key` | outcome, summary and next action; `question_ids` and `hint` when they apply; for success, failure and blocked also the durable `report_id`, evidence references, automatic `evidence_ref`, and `body_bytes` when a body was stored |
 
 The six advertised coordination methods are unchanged; `coord.withdraw`
 closes a question to the owner and needs the workspace's questions setting
-on, as `coord.ask.owner` does ([below](#ask-the-owner-and-keep-working)). Native hooks use
+on, as `coord.ask.owner` does, and `coord.question` reads one back ([below](#ask-the-owner-and-keep-working)). Native hooks use
 `coord.hook.status`, an internal endpoint with a separate request budget, not
 an additional agent capability or MCP tool. Absent or null parameters retain
 the ordinary read-only result and authorization of `coord.status`. A params
@@ -272,6 +273,8 @@ also enforces these bounds:
 - status returns at most 32 peers and 16 files per peer, with total and
   truncation metadata; task and path strings are capped at 512 bytes;
 - idempotency keys are at most 256 bytes and may not contain control lines;
+  `coord.send`, a peer `coord.ask` and `coord.reply` refuse a key starting
+  with `question:`, which keys the server's question mail;
 - an inbox holds at most 100 unacknowledged messages;
 - an inbox batch holds the oldest messages that fit in 16 KiB as the inbox
   prints them, and at least one, so a harness that clips long tool output
@@ -1213,11 +1216,17 @@ together are bounded to 64 captures and 128 MiB per session, with an 8 MiB limit
 per capture. Transient captures separately have a 64-capture/128 MiB session bound.
 
 Retention copies immutable capture bytes and their original observation
-metadata; the packet's later Git snapshot is a separate boundary, not proof of
-the checkout state when pixels were captured. Unknown capture-time Git state
-stays unknown. Deleting a transient capture does not remove its retained copy.
-Retained copies use existing evidence expiry and broader workspace **View**
-access, not private live-session permissions. Review pixels, URLs and notes for
+metadata, and records the copied bytes' `digest` (`sha256:<hex>`). A retained
+capture whose bytes no longer match its digest is refused with
+`CodeInternal` (`-32603`) and the message `evidence: retained capture bytes do
+not match their digest`, never served. A capture's checkout state at the
+moment it was taken is not observed: its `git_head` and `dirty` stay unset.
+The packet's later Git snapshot is a separate boundary, not proof of the
+checkout when pixels were captured. Deleting a transient capture does
+not remove its retained copy. Retained copies use existing evidence expiry and
+broader workspace **View** access, not private live-session permissions: a
+question's pictures load for every workspace member who may view the asking
+session, not only for the member the question goes to. Review pixels, URLs and notes for
 secrets before retaining; no automatic public upload or PR attachment happens.
 
 Retention rechecks current authority after acquiring the session lock, before
@@ -1572,6 +1581,80 @@ and security disclosure. Options take ids of 1 to 32 letters, digits, `-` or
 `_`, at most 8 of them; `-` alone is refused, as `cfd answer` reads
 an answer in words from stdin for it.
 
+This server refuses `pictures`, `group` and `replaces`, in `coord.ask` and
+in a report's `questions`, with `CodeInvalidParams`: `pictures, groups and
+replaces are not available yet; ask without them`. The rest of this
+paragraph and the versioned mail below describe them once they are
+available.
+Where the server takes them, `coord.status` lists the
+`coord.ask.pictures` capability while the workspace has questions on;
+`ask --help`, `report --help` and the session tools `aether_ask` and
+`aether_report` describe them only then. From the CLI, a question with
+pictures or a group is a JSON file:
+
+```sh
+/usr/local/bin/aether-internal ask --owner --question-file question.json \
+  --idempotency-key ask-owner-example-2
+```
+
+`question.json` has the shape of one entry of `report --questions-file`,
+with `group` and each option's `pictures`:
+
+```json
+{"text": "Which chart for weekly insights?",
+ "options": [
+  {"id": "a", "label": "Daily bars", "pictures": [{"packet_id": "pkt-example",
+    "artifact_id": "art-example", "viewport": "desktop",
+    "caption": "Daily bars at 1440 px", "alt": "Seven bars, one per day"}]},
+  {"id": "b", "label": "Weekly line"}],
+ "pick": "a", "reason": "Easier to compare days", "default": "a",
+ "group": {"id": "insights", "name": "Weekly insights"}}
+```
+
+`--question-file` replaces `--body`, `--option` and the other question
+flags, and is refused beside them. `--replaces <question-id>` sends the ask
+with `replaces`, with the file or the flags. Both files refuse a field they
+do not know (`json: unknown field "picture"`) and anything after the JSON
+value, and refuse `replaces` (`use ask --owner --replaces <question-id>`)
+and the picture fields the server sets (`"digest" is set by the server;
+leave it out`). `aether-internal` refuses any request larger than a
+coordination request line before sending it: `coord.report: the request is <n> bytes; the
+coordination socket takes at most 65536 bytes per request`.
+
+Over `coord.ask`, each option may also show up to 4 `pictures`, retained
+captures named by `packet_id` and `artifact_id`, each with a `viewport`
+(`desktop` or `phone`), a `caption` of at most 256 bytes and `alt` text of at
+most 1 KiB. A picture's packet must be one the asking session retained in its
+own workspace and not expired, and must hold the capture; otherwise the ask,
+the replacement or the report is refused with `CodeInvalidParams` naming the
+option and picture. The server sets `digest`, `width` and `height` from the
+retained capture's record and ignores the `digest`, `revision`, `verified`,
+`width` and `height` an asker sends. `verified` is always false and
+`revision` empty, since the checkout a picture was taken at is not
+observed. `group` (`id` of 1 to 64 letters, digits, `-` or
+`_`, optional `name`) shows questions of one session together; each keeps its
+own question id and answer. A question starts at `version` 1. To show new
+pictures for the same decision, ask again with `replaces` set to the
+question's id and a new `idempotency_key`: the question keeps its id and stays
+open, its `version` goes up by one, and the earlier version is kept for
+history and `coord.question`. A replacement may change only the pictures,
+`pick` and `reason`. It names the question's `default`, none for a report's
+question filed without one, and keeps its deadline: `deadline_minutes` left
+out or equal to the question's. A question asked before the server recorded
+`deadline_minutes` takes a replacement only with it left out. A replacement
+under a key that asked a question, rather than replaced one, is refused with
+`CodeConflict`. Anything else is refused with
+`CodeInvalidParams`, and a
+question that is not the session's own open one with `CodeNotFound` or
+`CodeConflict`. A needs-input question cannot be replaced. A question has
+at most 16 versions; a replacement past them is refused with
+`CodeConflict`: `question q-… has 16 versions, the most it may have;
+withdraw it with ask --withdraw q-…, then ask again under a new
+idempotency key; if the withdrawal is refused because the question was
+answered, read that answer in your inbox instead`. For a question without
+a default, which `ask --owner` cannot file, the refusal says instead to
+put it in your next report's questions under a new idempotency key.
+
 The answer arrives as inbox mail of kind `reply` whose `correlation_id` is the
 question id, and wakes the session as other mail does:
 `Your question q-… ("…") was answered by <member>: <text>` for an answer in
@@ -1584,7 +1667,22 @@ answered. At the deadline the mail says
 still answer after that while the session is live; the mail then says
 `<member> answered your question q-… ("…") after your default was taken:
 <text>`, or for an option `Your question q-… ("…") was answered after your
-default was taken: <member> chose option <id>: "<label>"`. Exactly one of answer, deadline, dismissal, withdrawal or supersession changes
+default was taken: <member> chose option <id>: "<label>"`. The question
+records a default as kind `default` with no member, device or connector.
+
+For a question with pictures, a group or a replacement, the mail names the
+version answered and says `in words` for an answer in words:
+`Your question q-… ("…"), version <n>, was answered by <member> in words:
+<text>`, `Your question q-… ("…"), version <n>, was answered: <member> chose
+option <id>: "<label>"`, and `… version <n>, by its deadline, so your default
+stands: …`. An option's mail, and the default's, end with one line per
+picture of that option: `Option <id> picture <i>: <viewport>, packet
+<packet_id>, artifact <artifact_id>, digest <digest>, revision <revision>.`
+(digest and revision when the server recorded them). When those lines would
+pass the 4 KiB mail limit they become ``Its pictures do not fit this mail:
+read them with `cloudfield-internal question q-… --version <n>`.``
+
+Exactly one of answer, deadline, dismissal, withdrawal or supersession changes
 an open question, and only that change writes mail. The server takes due
 defaults when it starts and every minute after, so a restart misses none. A
 question whose session ended is never defaulted; the default is taken only
@@ -1631,15 +1729,39 @@ with a report and do not ask on their own. Those sessions report
 `needs-input`, which suits only a question without which nothing can proceed.
 A session holds at most 3 open questions; a live subsession's count against
 its lead, and those of sessions that ended count against nobody. A fourth is
-refused with `CodeConflict`. A question with the text of one the session holds
-open, from the same kind of ask and with the same `urgency` and `in_person`,
-returns that question's id. A retry under an earlier ask's `idempotency_key`
-returns that question only when its text, kind of ask, `urgency` and
-`in_person` match, and is refused with `CodeConflict` otherwise.
+refused with `CodeConflict`. A question without pictures or a group, with
+the text of one without them the session holds open, from the same kind of
+ask and with the same `urgency` and `in_person`, returns that question's id;
+a retry under its `idempotency_key` matches on those alone. Any other
+question returns an open one's id only when it asks exactly what that one
+asks, deadline included; a retry under that ask's, or a replacement's,
+`idempotency_key` then returns that question and its current `version` only
+when it asks what that key asked: text, kind of ask, options and their
+pictures, `pick`, `reason`, `default`, `deadline_minutes`, `urgency`,
+`in_person` and `group`. Anything else is refused with `CodeConflict`.
+Such an open question matches at most 16 new `idempotency_key`s; the next
+one is refused with `CodeConflict`: `question q-… already matched 16
+idempotency keys; retry one of those asks with its key and its payload
+unchanged, or, while it has fewer than 16 versions, replace it with
+replaces`. A retry under a key it matched, with what that key asked,
+still returns it, answered or not. A report's question is not refused:
+its match takes the place of the question's oldest matched key, so a
+retry of any of the latest 16 reports that asked it still returns it.
+
+`cloudfield-internal question q-… --version <n>` (`coord.question`) returns
+that version of a question the session asked, or whose answer mail reached it as the parent of
+an ended subsession; any other session gets `CodeNotFound`. It is refused
+with `CodeUnavailable` while the workspace's questions setting is off, and
+with `CodeDenied` once the session's owner no longer reaches its workspace,
+as `coord.inbox` is.
+An answer in words
+keeps the person's text as written and maps to no option; the record lists
+the options and pictures of the version it answered.
 
 Every outcome of `coord.report` may carry up to 3 `questions` for the owner,
 each `{"text", "options", "pick", "reason", "default", "deadline_minutes",
-"urgency", "in_person"}`; the CLI reads them as a JSON list from
+"urgency", "in_person"}`, and never `replaces`, which is refused; the CLI
+reads them as a JSON list from
 `--questions-file <path>`. They are filed once the report takes effect, listed
 in the result's `question_ids`, and stay open after a Background session
 ends. A question past the cap is not filed and the result's `hint` says so. A
@@ -1664,7 +1786,39 @@ refused with `question q-… is already superseded … : the session reported
 again, or a prompt sent to it took its place`.
 
 Members answer with `question.answer` (`question_id` and `option_id`, or
-`text` in words). A question is its recipient's: the member in control of the
+`text` in words, with optional `version` and `idempotency_key`). `version` is
+the version the person saw; it is required for a question with pictures or
+past version 1, and an answer to another version is refused with
+`CodeConflict`: `question q-… changed: it is at version <n> now; review it
+again and answer that version`, with `data` `{"reason": "version_changed",
+"version": <n>, "state": "open"}`. An answer that loses to another answer is
+refused with `CodeConflict` and `data` `{"reason": "already_answered",
+"version", "state", "answered_by", "answered_by_name", "answered_through",
+"closed_at"}`. An answer that picks an option every picture of which has
+expired is refused with `CodeConflict`: `every picture of option <id> has
+expired; ask the session for new pictures, or answer in words`, with `data`
+`{"reason": "pictures_expired", "version": <n>, "state"}`. An option with at
+least one picture left can be picked. Only an answer the
+question would otherwise take is judged: one naming the current `version`,
+not a retry of the recorded answer, while the workspace has questions on, to
+an open question whose answer would reach a live session, or a defaulted one
+whose session is live. Any other answer gets the refusal it would get
+without pictures. A picture counts only while its packet is the asking
+session's own in its workspace. When the server cannot read what it needs
+to judge, the option's answer is refused with that error. An answer in words and the deadline's default are never
+refused for pictures. Every
+other refusal carries none of these reasons. A retry with the same `idempotency_key` and
+answer returns the first answer's `state` and `version` and writes no second
+mail, except for a needs-input question, where it is refused as
+`already_answered`; the same key with another answer is refused with
+`CodeConflict`. The
+version check, the answer and its mail are one transaction. `question.history`
+items carry `answer_kind` (`option`, `words` or `default`, empty for questions
+closed before it was kept), `answer_version`, and in `earlier` the versions a
+replacement retired. Each picture in `attention.list`, `question.history`
+and `coord.question` carries `expired` once its packet is gone or past
+expiry. `attention.list`'s `current_revision` is always empty.
+A question is its recipient's: the member in control of the
 session while one is (`control_held` for anyone else), else the session's
 current owner (`CodeDenied` for anyone else), who must still have Steer; this
 is checked under the locks a handoff and a control change take, as the answer
@@ -1699,6 +1853,48 @@ connection names one; both methods are in the
 Another member's entry is listed only to a reader who reaches every
 workspace of the asking session, and an unknown question's entry names
 no workspace.
+
+#### Ask for new pictures
+
+A person who may answer a question with pictures may ask the session for
+new ones instead (`question.pictures.request`: `question_id`, the
+`version` they saw and an `idempotency_key`). It admits exactly who
+`question.answer` admits, and refuses any connector and the Assistant
+with `CodeDenied`. In one transaction the server records the request on
+the question and writes the asking session this mail, of kind
+`message`, composed from the question id alone:
+`` Your owner asks for new pictures for your question q-…. Take them again
+and replace that question's pictures; the question stays open. Replace them
+with `cloudfield-internal ask --owner --question-file <path> --replaces
+q-…`, or aether_ask with replaces. `` It wakes the session as other mail
+does; it is never a prompt, so it neither answers nor supersedes a
+needs-input question. `requested` means the mail is written. A question
+takes one request per version, whoever asks and from whatever client: a
+later one returns `already_requested` and writes nothing, and a retry under
+the first request's key returns `requested`. An `ask` item's question
+carries `pictures_requested` (`at`, `by_name`) while its current
+version has a request; a replacement, which raises the version, clears it.
+
+A request never answers or closes the question. It is refused with a
+`data` of `{"reason", "version", "state"}`: `session_ended` once the
+asking session ended, `question_closed` once the question is answered,
+defaulted or otherwise closed, `version_changed` for another version than
+the current one, and `no_pictures` for a version that shows no pictures,
+each `CodeConflict`; `control_held` while another member controls the
+session. A caller who may not ask, whether a connector, the Assistant, a
+member without steer or one who does not answer the question now, gets
+`CodeDenied` with `data` `{"reason": "not_allowed"}` and nothing about the
+question. A question in a workspace the caller cannot reach gets the same
+`question.pictures.request: unknown question <id>` as one that does not
+exist. A needs-input question takes none (`CodeInvalidParams`), and the
+method is `CodeUnavailable` while the server takes no picture questions.
+Each request is in the audit history, as answers are.
+
+A protected session is not woken and cannot replace its pictures, so
+there `requested` only promises the request and its mail are stored.
+`by_name` is the requester's name when they asked. A retry under the first
+request's key returns `requested` even once the question moved to a later
+version.
 
 #### Where a person sees a question
 
@@ -1774,22 +1970,63 @@ a tapped question push open Needs you at the question
 (`/?page=needs-you&id=<question-id>`).
 
 `cfd sessions <session-id>` prints a question's pick, default and
-deadline and the commands that answer it:
+deadline, its version past 1, the commands that answer it, and under each
+option its pictures' viewports and captions, with `(expired)` on a
+picture whose packet is gone. A question with pictures, a group or a
+version past 1 prints `--version <n>` in each command:
 
 ```sh
-cfd answer run-d6ay38tj8j q-a1b2c3d4e5 merge
-cfd answer run-d6ay38tj8j q-a1b2c3d4e5 "rebase onto main first"
+cfd answer run-d6ay38tj8j q-a1b2c3d4e5 --version 2 --option merge
+cfd answer run-d6ay38tj8j q-a1b2c3d4e5 --version 2 "rebase onto main first"
 ```
 
-An argument that is one of the question's option ids answers with that
-option; anything else, or `-` to read stdin, answers in words. The same
+A terminal cannot show pictures, so a question with any ends with `this
+question has <n> pictures, which a terminal cannot show; view them in Needs
+you in the Cloudfield dashboard (cfd gui)`. For an ended session that
+nothing reads, the options, captions and that line stay and the commands
+are left out. `--option <id>` answers with that option; any other
+argument, even one starting with `-` such as `-1 day`, or `-` to read
+stdin, answers in words. Only `--option` and `--version` are read as
+flags there; an answer that starts with them goes after `--`
+(`cfd answer run-… q-… --version 2 -- "--option is fine"`), which takes
+only the answer after it, or through stdin. A lone `--` is the answer
+`--`. `--version` is a whole decimal number from 1, only for a session's
+question; `--version` or `--option` given twice must be the same.
+
+On a question at version 1 with no pictures and no group, `--version` may
+be left out, and an argument that is one of its option ids still answers
+with that option. Any other question needs `--version <n>`, the version
+you reviewed; without it nothing is sent, and the question is printed as it
+is now, as `cfd sessions` lists it: `question <id> on session <id> has
+pictures, a group or a later version, so name the version you reviewed with
+--version <n>; it is now:` and the listing. There an argument that is an
+option id is refused too: `merge is the id of option merge (Merge now); to
+choose it: cfd answer run-… q-… --version 2 --option merge. To send merge as
+words: printf '%s\n' merge | cfd answer run-… q-… --version 2 -`. Each
+answer sends exactly the version given and a new `idempotency_key`. The
+server's `version_changed` refusal is printed with `; it is now:` and the
+question's listing after it, which also covers a replaced question that
+took its default and so is not in `cfd sessions`; `already_answered`
+with `; Past questions in Needs you in the Cloudfield dashboard (cfd gui)
+shows the answer`, and `pictures_expired` with `; answer in words, or
+message the session for new pictures`; every
+other refusal is printed as the server wrote it. The same
 command sends a late answer to a question that took its default while its
 session is live, however long ago. Connectors answer with `aether_answer`:
-`answer_id` is the question id, with `option_id` or `answer`, and the scopes
-above apply. `aether_get_session` keeps the session's own most urgent need
+`answer_id` is the question id, with `option_id` or `answer`, and
+`version` where its item lists one; the scopes above apply. `aether_get_session` keeps the session's own most urgent need
 under `needs_you` and lists its questions apart under `questions`, each with
 the `answer_with` that answers it. The Assistant's
 `aether_answer` refuses a session's question before calling the server.
+The Assistant's list shows no `version` or `pictures`, and the
+`answer_with` of a question with pictures, a group or a version past 1
+names a person. The Assistant's tool socket refuses, before any card or grant decision, a
+`question.answer` that names a `version`, even 0, or answers a question
+with pictures, a group or a version past 1: `question <id> has pictures, a
+group or a later version, so the Assistant cannot answer it; answer it
+yourself in Needs you or with cloudfield answer`. The server refuses the
+Assistant such a question too, judged when the answer is admitted, and
+writes its answer to a plain question only at the version it judged.
 
 A session's most urgent open question (`blocking`, then `soon`, then `fyi`,
 oldest first) is pushed to the member who may answer it as a need is, `Asks

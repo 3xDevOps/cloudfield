@@ -56,26 +56,62 @@ var ownerFields = []string{"to", "options", "pick", "reason", "default", "deadli
 
 // askSchema is aether_ask's input schema; without owner, a workspace with
 // questions off, it is the peer question alone.
-func askSchema(owner bool) (*jsonschema.Schema, error) {
+func askSchema(owner, pictures bool) (*jsonschema.Schema, error) {
 	schema, err := jsonschema.For[protocol.CoordAskParams](nil)
 	if err != nil {
 		return nil, fmt.Errorf("mcpbridge: aether_ask schema: %w", err)
+	}
+	questionInput(schema, pictures)
+	if pictures {
+		schema.Properties["replaces"].Description = "the question_id of your own open question to show new pictures for: same text, options and default; new pictures, pick or reason; deadline_minutes left out; a new idempotency_key; it keeps its id and its version goes up by one"
+	} else {
+		delete(schema.Properties, "replaces")
 	}
 	if owner {
 		schema.Properties["to_run_id"].Description += "; leave it out with to owner"
 		schema.Properties["body"].Description = "one specific question"
 		return schema, nil
 	}
-	for _, name := range ownerFields {
+	for _, name := range append(ownerFields, "group", "replaces") {
 		delete(schema.Properties, name)
 	}
 	schema.Required = append([]string{"to_run_id"}, schema.Required...)
 	return schema, nil
 }
 
+// questionInput leaves a question's group and pictures out of the session
+// tools, or, where the server takes them, describes them without the
+// picture fields the server sets.
+func questionInput(question *jsonschema.Schema, pictures bool) {
+	options := question.Properties["options"]
+	if !pictures {
+		delete(question.Properties, "group")
+		delete(options.Items.Properties, "pictures")
+		return
+	}
+	group := question.Properties["group"]
+	group.Description = "puts this question beside your others with the same id; each keeps its own question_id and answer"
+	group.Properties["id"].Description = "1 to 64 letters, digits, - or _"
+	group.Properties["name"].Description = "a short name shown above the group"
+	list := options.Items.Properties["pictures"]
+	most := protocol.CoordMaxOptionPictures
+	list.MaxItems = &most
+	list.Description = "up to 4 captures this session retained with artifact retain, shown with this option"
+	picture := list.Items
+	for _, name := range []string{"digest", "revision", "verified", "width", "height", "expired"} {
+		delete(picture.Properties, name)
+	}
+	picture.Properties["packet_id"].Description = "the packet_id artifact retain returned"
+	picture.Properties["artifact_id"].Description = "the capture's artifact id in that packet"
+	picture.Properties["viewport"].Description = "desktop or phone"
+	picture.Properties["viewport"].Enum = []any{protocol.PictureViewportDesktop, protocol.PictureViewportPhone}
+	picture.Properties["caption"].Description = "what the picture shows, at most 256 bytes"
+	picture.Properties["alt"].Description = "a description for a screen reader, at most 1 KiB"
+}
+
 // askDescription is aether_ask's description, which offers to owner only
 // where the workspace has questions on.
-func askDescription(owner bool) string {
+func askDescription(owner, pictures bool) string {
 	if !owner {
 		return "Ask any live run_id a durable, correlated question when the decision is theirs; this does not ask the user. " +
 			"The reply arrives in aether_inbox; delivery and denials work as for aether_send. " +
@@ -87,26 +123,38 @@ func askDescription(owner bool) string {
 		"With to owner, ask the person who owns this session: give options, your pick with its reason, and a default, the option cheapest to undo, never one that skips a gate such as a review or pictures; set in_person for releases, tags, credentials, repository settings and security disclosure. " +
 		"It returns question_id at once; the answer, or at the deadline the news that your default stands, arrives in aether_inbox. " +
 		"to owner is refused where mail does not wake this session; report needs-input with aether_report there, and only when nothing can proceed without an answer. " +
+		picturesUse(pictures) +
 		"An explicit stable idempotency_key is required; retries with the same key return the original question_id."
 }
 
+// picturesUse is the sentence aether_ask's description has where the
+// server takes pictures.
+func picturesUse(pictures bool) string {
+	if !pictures {
+		return ""
+	}
+	return "An option may show pictures, captures this session retained, so your owner sees what each choice looks like; to show new pictures for your open question, ask again with replaces. "
+}
+
 // questionsOffered reports whether this session may ask its owner with
-// aether_ask, and whether aether_report takes questions: the workspace has
-// questions on, and for asking, mail wakes the session.
-func questionsOffered(ctx context.Context, socket string) (owner, questions bool) {
+// aether_ask, whether aether_report takes questions, and whether those
+// take pictures: the workspace has questions on, for asking mail wakes the
+// session, and for pictures the server takes them.
+func questionsOffered(ctx context.Context, socket string) (owner, questions, pictures bool) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	var status protocol.CoordStatusResult
 	if coordtransport.Call(ctx, socket, protocol.MethodCoordStatus, nil, &status) != nil {
-		return false, false
+		return false, false, false
 	}
 	return slices.Contains(status.Capabilities, protocol.CapabilityAskOwner),
-		slices.Contains(status.Capabilities, protocol.CapabilityReportQuestions)
+		slices.Contains(status.Capabilities, protocol.CapabilityReportQuestions),
+		slices.Contains(status.Capabilities, protocol.CapabilityAskPictures)
 }
 
 // reportSchema is aether_report's input schema with its outcome
 // enumerated; questions only where the workspace has them on.
-func reportSchema(questions bool) (*jsonschema.Schema, error) {
+func reportSchema(questions, pictures bool) (*jsonschema.Schema, error) {
 	schema, err := jsonschema.For[protocol.CoordReportParams](nil)
 	if err != nil {
 		return nil, fmt.Errorf("mcpbridge: aether_report schema: %w", err)
@@ -126,6 +174,8 @@ func reportSchema(questions bool) (*jsonschema.Schema, error) {
 	if questions {
 		maxQuestions := protocol.CoordMaxReportQuestions
 		schema.Properties["questions"].MaxItems = &maxQuestions
+		questionInput(schema.Properties["questions"].Items, pictures)
+		delete(schema.Properties["questions"].Items.Properties, "replaces")
 	} else {
 		delete(schema.Properties, "questions")
 	}
@@ -133,12 +183,12 @@ func reportSchema(questions bool) (*jsonschema.Schema, error) {
 }
 
 func registerTools(ctx context.Context, srv *mcp.Server, socket string, g *gate, cli string) error {
-	owner, questions := questionsOffered(ctx, socket)
-	report, err := reportSchema(questions)
+	owner, questions, pictures := questionsOffered(ctx, socket)
+	report, err := reportSchema(questions, pictures)
 	if err != nil {
 		return err
 	}
-	ask, err := askSchema(owner)
+	ask, err := askSchema(owner, pictures)
 	if err != nil {
 		return err
 	}
@@ -217,7 +267,7 @@ func registerTools(ctx context.Context, srv *mcp.Server, socket string, g *gate,
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        toolAsk,
-		Description: askDescription(owner),
+		Description: askDescription(owner, pictures),
 		InputSchema: ask,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in protocol.CoordAskParams) (*mcp.CallToolResult, protocol.CoordAskResult, error) {
 		var out protocol.CoordAskResult

@@ -102,21 +102,29 @@ type AttentionItem struct {
 // them: a defaulted one takes a late answer only while its session is
 // live. Ended says the session ended; ToParent that an answer then
 // reaches its live parent session, as nothing else would read it.
+// Version is what question.answer's version names. CurrentRevision is
+// empty: the server does not observe the asking session's checkout yet.
 type AttentionQuestion struct {
-	ID       string            `json:"id"`
-	Text     string            `json:"text"`
-	Source   string            `json:"source"`
-	Options  []AttentionOption `json:"options,omitempty"`
-	Pick     string            `json:"pick,omitempty"`
-	Reason   string            `json:"reason,omitempty"`
-	Default  string            `json:"default,omitempty"`
-	Deadline string            `json:"deadline,omitempty"`
-	Urgency  string            `json:"urgency"`
-	InPerson bool              `json:"in_person,omitempty"`
-	State    string            `json:"state"`
-	Ended    bool              `json:"ended,omitempty"`
-	ToParent bool              `json:"to_parent,omitempty"`
-	Answers  bool              `json:"answers,omitempty"`
+	ID              string                `json:"id"`
+	Version         int                   `json:"version"`
+	Group           *QuestionGroup        `json:"group,omitempty"`
+	CurrentRevision string                `json:"current_revision,omitempty"`
+	Text            string                `json:"text"`
+	Source          string                `json:"source"`
+	Options         []CoordQuestionOption `json:"options,omitempty"`
+	Pick            string                `json:"pick,omitempty"`
+	Reason          string                `json:"reason,omitempty"`
+	Default         string                `json:"default,omitempty"`
+	Deadline        string                `json:"deadline,omitempty"`
+	Urgency         string                `json:"urgency"`
+	InPerson        bool                  `json:"in_person,omitempty"`
+	State           string                `json:"state"`
+	Ended           bool                  `json:"ended,omitempty"`
+	ToParent        bool                  `json:"to_parent,omitempty"`
+	Answers         bool                  `json:"answers,omitempty"`
+	// PicturesRequested is set once new pictures were asked for this
+	// version.
+	PicturesRequested *QuestionPicturesRequested `json:"pictures_requested,omitempty"`
 }
 
 // AttentionRequest is an enhanced run's pending request, answered with

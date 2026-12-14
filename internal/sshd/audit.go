@@ -85,8 +85,9 @@ var auditedMethods = map[string]bool{
 	protocol.MethodAgentLoginRename: true,
 	protocol.MethodAgentLoginRemove: true,
 
-	protocol.MethodQuestionAnswer:  true,
-	protocol.MethodQuestionDismiss: true,
+	protocol.MethodQuestionAnswer:          true,
+	protocol.MethodQuestionDismiss:         true,
+	protocol.MethodQuestionPicturesRequest: true,
 }
 
 // questionAuditMethods are the audited methods whose entry names a

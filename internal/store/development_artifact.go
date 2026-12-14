@@ -24,5 +24,6 @@ type DevelopmentArtifact struct {
 	Rows             uint   `json:"rows,omitempty"`
 	GitHead          string `json:"git_head,omitempty"`
 	Dirty            *bool  `json:"dirty,omitempty"`
+	Digest           string `json:"digest,omitempty"`
 	Truncated        bool   `json:"truncated"`
 }

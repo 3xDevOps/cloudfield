@@ -57,7 +57,7 @@ func TestQuestionHistoryListsHowEachQuestionClosed(t *testing.T) {
 	defaulted := askOwner(t, svc, e.run.ID, "defaulted", protocol.CoordQuestionChoice{})
 	late := askOwner(t, svc, e.run.ID, "late", protocol.CoordQuestionChoice{})
 	for _, id := range []string{defaulted, late} {
-		if _, _, err := e.db.CloseQuestion(ctx, store.QuestionClose{ID: id, To: protocol.QuestionDefaulted, Answer: "wait", At: time.Now()}); err != nil {
+		if _, _, err := e.db.CloseQuestion(ctx, store.QuestionClose{ID: id, To: protocol.QuestionDefaulted, Kind: "default", OptionID: "wait", Answer: "wait", At: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -140,7 +140,7 @@ func TestQuestionHistoryFollowsTheOwnerAndTheirReach(t *testing.T) {
 	closed := func(r *domain.Run, key string) string {
 		t.Helper()
 		id := askOwner(t, svc, r.ID, key, protocol.CoordQuestionChoice{})
-		if _, _, err := e.db.CloseQuestion(ctx, store.QuestionClose{ID: id, To: protocol.QuestionAnswered, Answer: "merge", AnsweredBy: u.ID, At: time.Now()}); err != nil {
+		if _, _, err := e.db.CloseQuestion(ctx, store.QuestionClose{ID: id, To: protocol.QuestionAnswered, Kind: "words", Answer: "merge", AnsweredBy: u.ID, At: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
 		return id

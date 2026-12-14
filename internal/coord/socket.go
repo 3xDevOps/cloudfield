@@ -61,7 +61,7 @@ const (
 // maxRequestBytes bounds one coordination request line. The largest legal
 // request is a 4 KiB body plus JSON escaping; the control channel's 96 MiB
 // budget belongs to configuration imports and has no business here.
-const maxRequestBytes = 64 << 10
+const maxRequestBytes = protocol.CoordMaxRequestBytes
 
 // The agent behind the socket is only semi-trusted, so its connections are
 // bounded like everything else it can spend. A bridge dials per tool call
@@ -597,6 +597,13 @@ func (s *Service) handleParsed(ctx context.Context, run domain.RunID, req protoc
 			return resp
 		}
 		result, rpcErr = s.Withdraw(ctx, run, p)
+	case protocol.MethodCoordQuestion:
+		p, perr := decodeParams[protocol.CoordQuestionParams](req.Method, req.Params)
+		if perr != nil {
+			resp.Error = perr
+			return resp
+		}
+		result, rpcErr = s.QuestionRecord(ctx, run, p)
 	case protocol.MethodCoordReport:
 		p, perr := decodeParams[protocol.CoordReportParams](req.Method, req.Params)
 		if perr != nil {
