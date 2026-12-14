@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Dialog as DialogPrimitive } from 'radix-ui'
 import { toast } from 'sonner'
@@ -11,8 +11,9 @@ import { loginAgent } from '@/components/agents/agent-logins'
 import { useCodexPicker } from '@/components/launch/codex-login-picker'
 import { LoginPicker, MoveSwitch, useOwnLogins } from '@/components/launch/login-picker'
 import { automaticFallback, BranchField, ChildRunsSwitch, type ChildRunsChoice, fallbackParams, FallbackOptions, ownLoginsOnly, RunLimitsOption, WorkspaceLine } from '@/components/launch/launch-options'
-import { PermissionControl, permissionFeature } from '@/components/launch/permission-control'
-import { PermissionPromptsControl } from '@/components/launch/permission-prompts-control'
+import { useModelSelection } from '@/components/launch/model-picker'
+import { PermissionControl, permissionFeature, permissionLabel } from '@/components/launch/permission-control'
+import { PermissionPromptsControl, permissionPromptSelection } from '@/components/launch/permission-prompts-control'
 import { ExtraRepos } from '@/components/launch/extra-repos'
 import { handLaunchImages, useLaunchImages } from '@/components/launch/launch-images'
 import { PhoneLaunchSheet } from '@/components/launch/phone-launch'
@@ -227,16 +228,11 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   const promptSetting = saved?.permission_prompts
   const promptDefaults = features?.includes(permissionPromptDefaultsFeature) ?? false
   const promptsOffered = promptDefaults || (promptSetting && mode === 'acp' && features?.includes(autoAllowFeature))
-  const promptsChoice = promptsOffered && (
-    <PermissionPromptsControl
-      value={prompts}
-      setting={promptSetting}
-      mode={mode}
-      agent={choice.agent}
-      defaults={promptDefaults}
-      onChange={setPrompts}
-      disabled={launching}
-    />
+  const promptSelection = promptsOffered
+    ? permissionPromptSelection({ value: prompts, setting: promptSetting, mode, agent: choice.agent, defaults: promptDefaults })
+    : undefined
+  const promptsChoice = promptSelection && (
+    <PermissionPromptsControl selection={promptSelection} onChange={setPrompts} disabled={launching} />
   )
   useWarmBase(open && cap.hasMethod('workspace.mirror.warm') ? workspaceID : '', task)
   const dictating = useDictating()
@@ -655,7 +651,12 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     if (!event.repeat) submitIfReady()
   }
 
+  const summaryID = useId()
   if (!visible) return null
+
+  const summary = harness && agents && !agentError && (
+    <LaunchSummary id={summaryID} choice={choice} permission={permissionOffered ? permission : undefined} prompts={promptSelection?.label} />
+  )
 
   if (phone) {
     return (
@@ -696,7 +697,8 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
         disabled={launching}
         onSetUp={setUp}
         returnFocus={returnFocus}
-        launch={<Button type="submit" form="launch-form" className="w-full" disabled={launchDisabled}>{launchLabel}</Button>}
+        summary={summary}
+        launch={<Button type="submit" form="launch-form" aria-describedby={summary ? summaryID : undefined} className="w-full" disabled={launchDisabled}>{launchLabel}</Button>}
       />
     )
   }
@@ -727,7 +729,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
         }}
         onEscapeKeyDown={(event) => { event.preventDefault(); collapse() }}
         onInteractOutside={(event) => event.preventDefault()}
-        className={cn(surface, 'relative grid h-full w-full grid-rows-[auto_minmax(0,1fr)_auto] gap-3 overflow-hidden rounded-none border-y-0 border-l-0 p-4 pt-[calc(1rem+var(--safe-top))] shadow-dialog outline-none')}
+        className={cn(surface, 'relative grid h-full w-full grid-cols-1 grid-rows-[auto_minmax(0,1fr)] gap-3 overflow-clip rounded-none border-y-0 border-l-0 p-4 pt-[calc(1rem+var(--safe-top))] shadow-dialog outline-none')}
       >
         <DialogHeader>
           <DialogTitle>New session</DialogTitle>
@@ -758,6 +760,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
           <div className={group}>{branchChoice}</div>
           {failure}
         </form>
+        {summary}
         <DialogFooter className="sm:items-center">
           <div className="min-w-0 max-sm:order-last sm:mr-auto">
             <WorkspaceLine workspace={workspace} />
@@ -765,7 +768,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
           {reopened
             ? <Button variant="ghost" className="text-state-failed hover:not-aria-disabled:text-state-failed" onClick={() => discard(false)}>Delete draft</Button>
             : <Button variant="secondary" onClick={() => discard(false)}>Cancel</Button>}
-          <Button type="submit" form="launch-form" disabled={launchDisabled}>
+          <Button type="submit" form="launch-form" aria-describedby={summary ? summaryID : undefined} disabled={launchDisabled}>
             {launchLabel}
             <Kbd size="sm" aria-hidden className="border-current/35 text-current coarse:hidden">{shortcutLabel('launch-submit')}</Kbd>
           </Button>
@@ -791,6 +794,24 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
       </DialogPrimitive.Content>
       </SlideOut>
     </Dialog>
+  )
+}
+
+function LaunchSummary({ id, choice, permission, prompts }: {
+  id: string
+  choice: ReturnType<typeof useAgentChoice>
+  permission?: Permission
+  prompts?: string
+}) {
+  const { label } = useModelSelection(choice.harness, choice.model.trim(), choice.accountMemberID)
+  return (
+    <div id={id} className="flex flex-col gap-1 border-t border-seam pt-2 text-ui-sm text-muted">
+      <p tabIndex={0} className={cn(focusRing, 'max-h-[2lh] overflow-y-auto [overflow-wrap:anywhere]')}>Model <span className="text-text">{label}</span></p>
+      <div className="flex flex-wrap gap-x-4 gap-y-1 empty:hidden">
+        {permission && <p>Sandbox <span className={permission === 'root' ? 'text-state-needs-you' : 'text-text'}>{permissionLabel(permission)}</span></p>}
+        {prompts && <p>Prompts <span className="text-text">{prompts}</span></p>}
+      </div>
+    </div>
   )
 }
 

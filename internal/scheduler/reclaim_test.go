@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"context"
 	"errors"
 	"maps"
 	"os"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -189,6 +191,77 @@ func TestTheHostSweepDropsSavedMemoryBeforeItMarksSandboxesDue(t *testing.T) {
 		t.Fatalf("with every saved memory not enough: newer saved %t, due %v; want its memory dropped, then the session asleep longest due",
 			sr.isSaved(newerCID), due)
 	}
+}
+
+// Below the reclaim line the host sweep frees caches nobody holds before any
+// saved memory, and keeps the memory once that is enough.
+func TestTheHostSweepFreesCachesBeforeSavedMemory(t *testing.T) {
+	t.Parallel()
+	e, _, sr := newSaveEnv(t, false)
+	run := e.asleepACP(t)
+	cid := e.cid(t, run)
+	cache := writeCacheFixture(t, e, e.member.ID, memberhome.CachePoolTerminal, 4096)
+	e.sched.cfg.filesystemCapacity = func(string) (disk.Usage, error) {
+		free := uint64(80 << 30)
+		if _, err := os.Stat(cache); err == nil {
+			free = 512 << 20
+		}
+		return disk.Usage{TotalBytes: 100 << 30, FreeBytes: free}, nil
+	}
+	e.sched.reclaimDisk(t.Context(), "")
+	requireCacheExists(t, cache, false)
+	if !sr.isSaved(cid) {
+		t.Fatal("the host sweep dropped saved memory when removing an unused cache was enough")
+	}
+}
+
+// An image only a stopped terminal held goes in the same pass that removes
+// that terminal, before any sandbox is marked due for release.
+func TestTheHostSweepRemovesTheImageAStoppedTerminalHeld(t *testing.T) {
+	t.Parallel()
+	e, _, _ := newSaveEnv(t, false, func(cfg *Config) {
+		cfg.Runtime = cacheEnvironmentSaveRuntime{cfg.Runtime.(*saveRuntime)}
+	})
+	e.asleepACP(t)
+	if _, err := e.sched.EnsureTerminal(t.Context(), e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.StopTerminal(t.Context(), e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	terminal, err := e.rt.FindByCreationKey(t.Context(), terminalCreationKey(e.member.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const held = "sha256:held"
+	e.rt.mu.Lock()
+	e.rt.untagged = map[string]string{held: terminalCreationKey(e.member.ID)}
+	e.rt.destroyHook = func(id runtime.ID) {
+		if id == terminal {
+			e.rt.holdImage(held, false)
+		}
+	}
+	e.rt.mu.Unlock()
+	e.rt.holdImage(held, true)
+	e.sched.cfg.filesystemCapacity = func(string) (disk.Usage, error) {
+		free := uint64(80 << 30)
+		if e.rt.hasImage(held) {
+			free = 512 << 20
+		}
+		return disk.Usage{TotalBytes: 100 << 30, FreeBytes: free}, nil
+	}
+	e.sched.reclaimDisk(t.Context(), "")
+	if due := releasesDue(e.sched); e.rt.hasImage(held) || len(due) != 0 {
+		t.Fatalf("image kept %t, due %v; want the image the stopped terminal held removed and nothing due", e.rt.hasImage(held), due)
+	}
+}
+
+// cacheEnvironmentSaveRuntime reads an image's cache settings, as Docker and
+// the VM runtime do, so the pressure sweep reaches a member's images.
+type cacheEnvironmentSaveRuntime struct{ *saveRuntime }
+
+func (cacheEnvironmentSaveRuntime) ImageCacheEnvironment(context.Context, string) (map[string]string, error) {
+	return map[string]string{}, nil
 }
 
 // The host sweep marks one sandbox at a time: the largest sleeping one,
