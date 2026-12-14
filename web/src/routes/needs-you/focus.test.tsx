@@ -89,6 +89,38 @@ const relist = (items: AttentionItem[]) => {
   act(() => useAttention.setState({ items }))
 }
 
+/** The zoomed area's size, as a browser lays it out; every other element measures nothing. */
+const zoomArea = (width: number, height: number) => {
+  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    return (this.getAttribute('aria-label')?.endsWith('picture, zoomed') ? { width, height } : { width: 0, height: 0 }) as DOMRect
+  })
+  onTestFinished(() => rect.mockRestore())
+}
+const sizedChart: AttentionQuestion = { ...chart, options: chart.options!.map((option) => ({ ...option, pictures: option.pictures!.map((p) => ({ ...p, width: 880, height: 480 })) })) }
+
+/** Resize observers that fire when a test says an element changed size; jsdom lays nothing out. */
+const resizes = () => {
+  const watched: { callback: ResizeObserverCallback; targets: Element[] }[] = []
+  const stub = globalThis.ResizeObserver
+  globalThis.ResizeObserver = class {
+    targets: Element[] = []
+    constructor(callback: ResizeObserverCallback) {
+      watched.push({ callback, targets: this.targets })
+    }
+    observe(target: Element) {
+      this.targets.push(target)
+    }
+    unobserve() {}
+    disconnect() {
+      this.targets.length = 0
+    }
+  } as unknown as typeof ResizeObserver
+  onTestFinished(() => {
+    globalThis.ResizeObserver = stub
+  })
+  return (el: Element) => act(() => watched.filter((w) => w.targets.includes(el)).forEach((w) => w.callback([], {} as ResizeObserver)))
+}
+
 const picturesRequest = () => {
   const spy = vi.spyOn(api, 'questionPicturesRequest')
   onTestFinished(() => spy.mockRestore())
@@ -939,12 +971,14 @@ describe('Focus zoom and receipts', () => {
     const send = answer()
     const pan = vi.fn()
     Element.prototype.scrollBy = pan
-    const view = await openChart()
+    zoomArea(440, 300)
+    await showNeedsYou(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', sizedChart) : item)), 'q-chart')
+    const view = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
     const opener = await view.findByRole('button', { name: 'Zoom Hourly map' })
     opener.focus()
     fireEvent.click(opener)
     const dialog = within(await screen.findByRole('dialog', { name: 'B · Hourly map' }))
-    expect(dialog.getAllByText('Fit')).toHaveLength(2)
+    expect(dialog.getByText('50%')).toBeDefined()
     expect(dialog.getByRole('button', { name: 'Fit' })).toHaveProperty('disabled', true)
     fireEvent.click(dialog.getByRole('button', { name: 'Zoom in' }))
     expect(dialog.getByText('100%')).toBeDefined()
@@ -956,7 +990,7 @@ describe('Focus zoom and receipts', () => {
     expect(dialog.getByText('100%')).toBeDefined()
     expect(dialog.getByRole('button', { name: 'Zoom out' })).toHaveProperty('disabled', true)
     fireEvent.click(dialog.getByRole('button', { name: 'Fit' }))
-    expect(dialog.getAllByText('Fit')).toHaveLength(2)
+    expect(dialog.getByText('50%')).toBeDefined()
     fireEvent.keyDown(dialog.getByLabelText('B, Hourly map, Desktop picture, zoomed'), { key: 'ArrowRight' })
     expect(pan).toHaveBeenCalledWith({ left: 48, top: 0 })
     fireEvent.click(dialog.getByRole('button', { name: 'Phone' }))
@@ -967,7 +1001,7 @@ describe('Focus zoom and receipts', () => {
     expect(send).not.toHaveBeenCalled()
 
     fireEvent.click(opener)
-    expect(within(await screen.findByRole('dialog', { name: 'B · Hourly map' })).getAllByText('Fit')).toHaveLength(2)
+    expect(within(await screen.findByRole('dialog', { name: 'B · Hourly map' })).getByText('50%')).toBeDefined()
   })
 
   it('keeps a receipt for each decision answered here once it leaves the list, with the proof it was shown', async () => {
@@ -2324,8 +2358,104 @@ describe('Focus actions and pictures in reach', () => {
     const view = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
     fireEvent.click(view.getByRole('radio', { name: 'Compare desktop and phone' }))
     const phone = await view.findByRole('img', { name: 'B, Hourly map, Phone, picture 1 of 1' })
-    expect(phone.className).toContain('object-cover object-top')
+    // As wide as its column from the top, whatever its height: only what falls below the shared height is cut.
+    expect(phone.className).toContain('absolute inset-x-0 top-0 h-auto w-full')
+    expect(phone.className).not.toContain('object-cover')
     expect(phone.parentElement!.style.aspectRatio).toBe('')
-    expect(phone.closest('.grid')!.className).toContain('grid-cols-[minmax(0,2fr)_minmax(0,1fr)]')
+    expect(phone.parentElement!.className).toContain('overflow-hidden')
+    const figure = phone.closest('figure')!
+    expect(figure.className).toContain('row-span-full grid grid-rows-subgrid')
+    expect(figure.parentElement!.className).toContain('grid-cols-[minmax(0,2fr)_minmax(0,1fr)]')
+    expect(figure.parentElement!.className).toContain('grid-rows-[auto_auto]')
+  })
+
+  it('gives a paged picture in Compare a row of its own below the shared picture height', async () => {
+    const more = { ...chart, options: chart.options!.map((option) => ({ ...option, pictures: [...option.pictures!, { ...option.pictures!.find((p) => p.viewport === 'desktop')!, artifact_id: `${option.id}-desktop-2` }] })) }
+    await showNeedsYou(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', more) : item)), 'q-chart')
+    const view = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
+    fireEvent.click(view.getByRole('radio', { name: 'Compare desktop and phone' }))
+    const next = await view.findByRole('button', { name: 'Next picture' })
+    const figure = next.closest('figure')!
+    expect(figure.className).toContain('grid-rows-subgrid')
+    expect(figure.parentElement!.className).toContain('grid-rows-[auto_auto_auto]')
+  })
+
+  it('keeps a phone picture that failed to load, and its Retry, in the flow of Compare, not cropped', async () => {
+    // Its own artifact, as reads are kept per artifact.
+    const broken = { ...chart, options: chart.options!.map((option) => ({ ...option, pictures: option.pictures!.map((p) => (p.viewport === 'phone' ? { ...p, artifact_id: `${p.artifact_id}-broken` } : p)) })) }
+    await showNeedsYou(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', broken) : item)), 'q-chart')
+    vi.mocked(api.devArtifactDownload).mockImplementation(async (params) => {
+      if (JSON.stringify(params).includes('-broken')) throw new Error('artifact store unavailable')
+      return new Blob(['png'])
+    })
+    const view = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
+    fireEvent.click(view.getByRole('radio', { name: 'Compare desktop and phone' }))
+    const failed = (await view.findByText('Could not load this picture')).parentElement!
+    expect(failed.className).not.toContain('absolute')
+    expect(within(failed).getByRole('button', { name: 'Retry' })).toBeDefined()
+  })
+
+  it('scrolls the focused control clear of the actions when a layout change moves it under them, and not one below them', async () => {
+    const resized = resizes()
+    await openChart()
+    const section = screen.getByRole('region', { name: `Review ${chart.text}` })
+    const row = section.querySelector<HTMLElement>('[data-actions]')!
+    const scroller = row.closest<HTMLElement>('[data-pinned-actions]')!
+    const scrolled = vi.fn()
+    scroller.scrollBy = scrolled
+    const at = (el: HTMLElement, top: number, bottom: number) => vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({ top, bottom } as DOMRect)
+    at(row, 700, 790)
+    const a = within(section).getByRole('radio', { name: 'A, Daily bars' })
+    at(a, 600, 650)
+    act(() => a.focus())
+    expect(scrolled).not.toHaveBeenCalled()
+    at(a, 720, 770)
+    resized(section)
+    expect(scrolled.mock.calls).toEqual([[{ top: 82 }]])
+    at(a, 800, 850)
+    resized(row)
+    expect(scrolled).toHaveBeenCalledTimes(1)
+  })
+
+  it('measures the pinned actions again each time they change size', async () => {
+    const resized = resizes()
+    let tall = 132
+    const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.hasAttribute('data-actions') ? tall : 0
+    })
+    onTestFinished(() => height.mockRestore())
+    await openChart()
+    const row = screen.getByRole('region', { name: `Review ${chart.text}` }).querySelector<HTMLElement>('[data-actions]')!
+    const scroller = row.closest<HTMLElement>('[data-pinned-actions]')!
+    expect(scroller.style.getPropertyValue('--actions-height')).toBe('132px')
+    tall = 184
+    resized(row)
+    expect(scroller.style.getPropertyValue('--actions-height')).toBe('184px')
+  })
+
+  it('reads a phone picture without a size as Fit, not at the last picture\'s scale, and steps once it loads', async () => {
+    zoomArea(1250, 700)
+    const phoneUnsized = { ...sizedChart, options: sizedChart.options!.map((option) => ({ ...option, pictures: option.pictures!.map((p) => (p.viewport === 'phone' ? { ...p, width: undefined, height: undefined } : p)) })) }
+    await showNeedsYou(all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', phoneUnsized) : item)), 'q-chart')
+    const view = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
+    fireEvent.click(view.getByRole('button', { name: 'Zoom Hourly map' }))
+    const dialog = within(await screen.findByRole('dialog', { name: 'B · Hourly map' }))
+    const loaded = (img: HTMLElement, width: number, height: number) => {
+      Object.defineProperties(img, { naturalWidth: { value: width }, naturalHeight: { value: height } })
+      fireEvent.load(img)
+    }
+    loaded(await dialog.findByRole('img', { name: 'b chart, desktop' }), 880, 480)
+    expect(dialog.getByText('142%')).toBeDefined()
+    fireEvent.click(dialog.getByRole('button', { name: 'Phone' }))
+    const phone = await dialog.findByRole('img', { name: 'b chart, phone' })
+    expect(dialog.getAllByText('Fit')).toHaveLength(2)
+    expect(dialog.getByRole('button', { name: 'Zoom in' })).toHaveProperty('disabled', true)
+    expect(dialog.getByRole('button', { name: 'Zoom out' })).toHaveProperty('disabled', true)
+    // Its height limits Fit: 700 / 844 of full size.
+    loaded(phone, 390, 844)
+    expect(dialog.getByText('83%')).toBeDefined()
+    expect(dialog.getByRole('button', { name: 'Zoom out' })).toHaveProperty('disabled', true)
+    fireEvent.click(dialog.getByRole('button', { name: 'Zoom in' }))
+    expect(dialog.getByText('100%')).toBeDefined()
   })
 })

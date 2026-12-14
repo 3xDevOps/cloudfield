@@ -585,4 +585,23 @@ describe('Focus actions stay in reach in the Assistant', () => {
     expect(region.className).toContain('scroll-pb-[calc(var(--actions-height,6rem)+0.75rem)]')
     expect(region.style.getPropertyValue('--actions-height')).toBe('132px')
   })
+
+  it('pads for the tallest open decision\'s actions and clears the padding once none is open', async () => {
+    items = [ask(chart), ask({ ...week, group: { id: 'calendar', name: 'calendar' } })]
+    const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      if (!this.hasAttribute('data-actions')) return 0
+      return this.closest(`[aria-label="Review ${chart.text}"]`) ? 140 : 100
+    })
+    onTestFinished(() => height.mockRestore())
+    render(<AppShell />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Assistant' }))
+    const region = await screen.findByRole('region', { name: 'Decisions' })
+    const chartView = await within(region).findByRole('region', { name: `Review ${chart.text}` })
+    const weekView = await within(region).findByRole('region', { name: `Review ${week.text}` })
+    expect(region.style.getPropertyValue('--actions-height')).toBe('140px')
+    await userEvent.click(within(chartView).getByRole('button', { name: /^Back to/ }))
+    await waitFor(() => expect(region.style.getPropertyValue('--actions-height')).toBe('100px'))
+    await userEvent.click(within(weekView).getByRole('button', { name: /^Back to/ }))
+    await waitFor(() => expect(region.style.getPropertyValue('--actions-height')).toBe(''))
+  })
 })

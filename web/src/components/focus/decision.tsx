@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FocusEvent, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { create, type StoreApi } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import { ArrowLeft, ArrowUp, Check, CircleAlert, Clock, Columns2, GitCommitHorizontal, Info, MessageSquare, Monitor, RefreshCw, Smartphone, ZoomIn } from '@/components/icons'
@@ -131,6 +131,27 @@ async function askForPictures(item: AttentionItem, q: AttentionQuestion, surface
 
 /** How long Confirm on a decision with pictures waits for its list read before it sends with what the screen shows. */
 export const confirmReadMs = 1500
+
+/** Scroll padding for the tallest pinned row a scroller holds; with none left it is cleared. */
+function roomFor(scroller: HTMLElement) {
+  const rows = [...scroller.querySelectorAll<HTMLElement>('[data-actions]')]
+  if (rows.length === 0) scroller.style.removeProperty('--actions-height')
+  else scroller.style.setProperty('--actions-height', `${Math.max(...rows.map((row) => row.offsetHeight))}px`)
+}
+
+/**
+ * A browser counts a control partly behind a decision's pinned actions as in view, so focus that lands there scrolls it
+ * clear. A layout change that moves the focused control under them does too, but never one the person scrolled below them.
+ */
+function clearOfActions(row: HTMLElement | null, target: Element, moved: boolean) {
+  const scroller = row?.closest<HTMLElement>('[data-pinned-actions]')
+  if (!row || !scroller || !scroller.contains(target) || row.contains(target)) return
+  const box = target.getBoundingClientRect()
+  const pinned = row.getBoundingClientRect()
+  if (moved && box.top >= pinned.bottom) return
+  const hidden = box.bottom - pinned.top
+  if (hidden > 0) scroller.scrollBy({ top: hidden + 12 })
+}
 
 /**
  * For the scroller a decision sits in: its actions stay at the bottom while the rest scrolls, and a control scrolled into
@@ -272,10 +293,10 @@ function Frame({ runID, choice, viewport, label, shown, fill }: {
     ? { aspectRatio: `${picture.width} / ${picture.height}`, width: `min(100%, calc(${cap} * ${picture.width} / ${picture.height}))` }
     : undefined
   return (
-    <figure className={cn('flex min-w-0 flex-col gap-2', fill && 'h-full')}>
+    <figure className={cn('min-w-0 gap-2', label ? 'row-span-full grid grid-rows-subgrid' : 'flex flex-col')}>
       {label && <figcaption className="flex items-center gap-1.5 text-ui-sm text-muted"><Icon aria-hidden className="size-3.5" />{sizeLabel[viewport]}</figcaption>}
       <div
-        className={cn('relative mx-auto overflow-hidden rounded-panel border border-seam bg-canvas', fill ? 'min-h-24 w-full flex-1' : !shape && (viewport === 'phone' && !label ? 'h-[min(28rem,38dvh)] w-full' : 'h-[min(24rem,55dvh)] w-full'))}
+        className={cn('relative mx-auto overflow-hidden rounded-panel border border-seam bg-canvas', fill ? 'min-h-24 w-full' : !shape && (viewport === 'phone' && !label ? 'h-[min(28rem,38dvh)] w-full' : 'h-[min(24rem,55dvh)] w-full'))}
         style={shape}
       >
         {picture ? (
@@ -285,7 +306,7 @@ function Frame({ runID, choice, viewport, label, shown, fill }: {
               runID={runID}
               picture={picture}
               name={`${choice.letter}, ${choice.label}, ${sizeLabel[viewport]}, picture ${at + 1} of ${pictures.length}`}
-              className={fill ? 'absolute inset-0 object-cover object-top' : undefined}
+              crop={fill}
             />
           </>
         ) : (
@@ -355,7 +376,8 @@ function CompareView({ runID, choice }: { runID: string; choice: Choice }) {
   const sameRevision = desktop.verified === phone.verified && desktop.revision === phone.revision
   return (
     <div className="flex flex-col gap-2">
-      <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-3 rounded-panel border border-seam bg-chrome p-3 @3xl:grid-cols-[minmax(0,3fr)_minmax(0,1fr)]">
+      {/* Each figure takes the rows of its label, picture and pager, so both pictures share one height and pagers sit below it. */}
+      <div className={cn('grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-x-3 gap-y-2 rounded-panel border border-seam bg-chrome p-3 @3xl:grid-cols-[minmax(0,3fr)_minmax(0,1fr)]', choice.pictures.desktop.length > 1 || choice.pictures.phone.length > 1 ? 'grid-rows-[auto_auto_auto]' : 'grid-rows-[auto_auto]')}>
         <Frame runID={runID} choice={choice} viewport="desktop" label shown={desktopAt} />
         <Frame runID={runID} choice={choice} viewport="phone" label shown={phoneAt} fill />
       </div>
@@ -525,24 +547,26 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
   const [writing, setWriting] = useState(false)
   const shownArea = useRef<HTMLDivElement>(null)
   const actions = useRef<HTMLDivElement>(null)
+  const decision = useRef<HTMLElement>(null)
   useEffect(() => {
     const row = actions.current
+    const section = decision.current
     const scroller = row?.closest<HTMLElement>('[data-pinned-actions]')
-    if (!row || !scroller) return
-    const room = () => scroller.style.setProperty('--actions-height', `${row.offsetHeight}px`)
-    room()
-    const sized = new ResizeObserver(room)
+    if (!row || !section || !scroller) return
+    const resized = () => {
+      roomFor(scroller)
+      const active = document.activeElement
+      if (active && section.contains(active)) clearOfActions(row, active, true)
+    }
+    resized()
+    const sized = new ResizeObserver(resized)
     sized.observe(row)
-    return () => sized.disconnect()
+    sized.observe(section)
+    return () => {
+      sized.disconnect()
+      roomFor(scroller)
+    }
   }, [])
-  // A browser counts a control partly behind the pinned actions as in view, so focus that lands there scrolls it clear.
-  const clearOfActions = (event: FocusEvent) => {
-    const row = actions.current
-    const scroller = row?.closest<HTMLElement>('[data-pinned-actions]')
-    if (!row || !scroller || !scroller.contains(event.target) || row.contains(event.target)) return
-    const hidden = event.target.getBoundingClientRect().bottom - row.getBoundingClientRect().top
-    if (hidden > 0) scroller.scrollBy({ top: hidden + 12 })
-  }
   const busy = useBusy((s) => s[q.id] === true)
   const speaks = stored?.by === undefined || stored.by === surface
   const own = speaks ? focusOnShow : undefined
@@ -709,7 +733,7 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
     </>
   )
   return (
-    <section aria-label={`Review ${q.text}`} className="@container flex flex-col gap-3" onFocus={clearOfActions}>
+    <section ref={decision} aria-label={`Review ${q.text}`} className="@container flex flex-col gap-3" onFocus={(event) => clearOfActions(actions.current, event.target, false)}>
       <div className="flex items-center gap-2">
         <Button variant="ghost" onClick={onBack} className={cn('-ml-2 min-w-0', tall)}>
           <ArrowLeft aria-hidden className="size-4" />

@@ -67,8 +67,11 @@ export function usePicture(runID: string, wanted: QuestionPicture | undefined): 
   return { loaded: loaded.key === key ? loaded.value : null, retry: () => setAttempt((n) => n + 1) }
 }
 
-/** A capture an option shows, fit inside its box. `name` says which picture it is; the asker's description and caption are read with it. */
-export function Picture({ runID, picture, name, className, thumbnail = false }: { runID: string; picture: QuestionPicture; name?: string; className?: string; thumbnail?: boolean }) {
+/**
+ * A capture an option shows, fit inside its box, or with `crop` as wide as its box from the top, the box clipping what
+ * falls below. `name` says which picture it is; the asker's description and caption are read with it.
+ */
+export function Picture({ runID, picture, name, className, thumbnail = false, crop = false }: { runID: string; picture: QuestionPicture; name?: string; className?: string; thumbnail?: boolean; crop?: boolean }) {
   const { loaded, retry } = usePicture(runID, picture)
   const described = useId()
   if (picture.expired) {
@@ -92,7 +95,7 @@ export function Picture({ runID, picture, name, className, thumbnail = false }: 
     if (thumbnail) return <img src={loaded.url} alt="" className={cn('size-full object-contain', className)} />
     return (
       <>
-        <img src={loaded.url} alt={name ?? picture.alt} aria-describedby={name ? described : undefined} className={cn('size-full object-contain', className)} />
+        <img src={loaded.url} alt={name ?? picture.alt} aria-describedby={name ? described : undefined} className={cn(crop ? 'absolute inset-x-0 top-0 h-auto w-full' : 'size-full object-contain', className)} />
         {name && <span id={described} hidden>{`${picture.alt}. ${picture.caption}`}</span>}
       </>
     )

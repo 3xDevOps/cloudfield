@@ -27,17 +27,20 @@ export function Zoom({ runID, choice, start, open, onOpenChange, opener }: {
     : shown(viewport)[0]
   const { loaded, retry } = usePicture(runID, open ? picture : undefined)
   const [scale, setScale] = useState<number | null>(null)
-  const [natural, setNatural] = useState<{ width: number; height: number }>()
+  const key = picture && `${picture.packet_id}/${picture.artifact_id}`
+  // Kept per capture: another one's size until this one loads would give Fit and its steps the wrong scale.
+  const [natural, setNatural] = useState<{ key: string; width: number; height: number }>()
+  const own = natural?.key === key ? natural : undefined
   const other: Viewport = viewport === 'desktop' ? 'phone' : 'desktop'
   const OtherIcon = other === 'desktop' ? Monitor : Smartphone
-  const width = picture?.width ?? natural?.width
-  const height = picture?.height ?? natural?.height
+  const width = picture?.width ?? own?.width
+  const height = picture?.height ?? own?.height
   const at = scale === null ? -1 : steps.indexOf(scale)
   const [area, room] = useElementSize<HTMLDivElement>()
   const fit = width && height && room.width && room.height ? Math.round(Math.min(room.width / width, room.height / height) * 100) : undefined
-  // From Fit, the steps go on from the size Fit shows.
-  const larger = scale === null ? steps.find((step) => fit === undefined || step * 100 > fit) : steps[at + 1]
-  const smaller = scale === null ? steps.filter((step) => fit !== undefined && step * 100 < fit).at(-1) : steps[at - 1]
+  // From Fit, the steps go on from the size Fit shows, so they wait until it is known.
+  const larger = scale === null ? (fit === undefined ? undefined : steps.find((step) => step * 100 > fit)) : steps[at + 1]
+  const smaller = scale === null ? (fit === undefined ? undefined : steps.filter((step) => step * 100 < fit).at(-1)) : steps[at - 1]
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
@@ -72,7 +75,7 @@ export function Zoom({ runID, choice, start, open, onOpenChange, opener }: {
             <img
               src={loaded.url}
               alt={picture.alt}
-              onLoad={(event) => setNatural({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
+              onLoad={(event) => setNatural({ key: key!, width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
               className={scale === null ? 'size-full object-contain' : 'max-w-none'}
               style={scale !== null && width ? { width: width * scale } : undefined}
             />
