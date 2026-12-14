@@ -11,7 +11,7 @@ import type { Api } from '@/lib/api'
 import { message } from '@/lib/format'
 import { useDelayed } from '@/lib/hooks'
 import type { Workspace } from '@/lib/types'
-import { GitIdentityForm } from '@/routes/onboarding/git-identity'
+import { GitIdentityForm, type IdentityDraft } from '@/routes/onboarding/git-identity'
 import { Step } from '@/routes/onboarding/layout'
 import { useStore } from '@/store'
 import type { Capability } from '@/lib/capability'
@@ -41,6 +41,8 @@ export function RepositoryStep({
   const [error, setError] = useState<string | null>(null)
   const [choosing, setChoosing] = useState(workspace === null)
   const fetchVersion = useRef(0)
+  // The form moves with the clone choice, which remounts it.
+  const identityDraft = useRef<IdentityDraft | null>(null)
 
   const refetch = useCallback(() => {
     const version = ++fetchVersion.current
@@ -71,7 +73,7 @@ export function RepositoryStep({
         <h3 id="repository-git-identity" className="text-ui font-medium text-text">Git identity</h3>
         <span className="text-ui-sm text-muted">Optional</span>
       </div>
-      <GitIdentityForm client={client} caps={caps} />
+      <GitIdentityForm client={client} caps={caps} draft={identityDraft} />
     </section>
   )
 

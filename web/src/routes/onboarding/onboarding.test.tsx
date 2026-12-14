@@ -271,6 +271,19 @@ describe('onboarding wizard', () => {
     expect(follows(identity, within(repository).getByRole('button', { name: /^Continue/ }))).toBe(true)
   })
 
+  it('keeps a typed git name while the clone choice moves the form', async () => {
+    seed({ onboardingWorkspace: workspace.id, onboardingSource: 'remote' })
+    render(<OnboardingRoute params={{}} client={fakeApi()} />)
+    const repository = await screen.findByRole('region', { name: 'Repository' })
+    const name = () => within(within(repository).getByRole('form', { name: 'Git identity' })).getByLabelText('Name')
+    await within(repository).findByRole('form', { name: 'Git identity' })
+    fireEvent.change(name(), { target: { value: 'Typed Name' } })
+    fireEvent.click(within(repository).getByRole('button', { name: 'Link local repository' }))
+    expect(name()).toHaveProperty('value', 'Typed Name')
+    fireEvent.click(within(repository).getByRole('button', { name: 'Cancel' }))
+    expect(name()).toHaveProperty('value', 'Typed Name')
+  })
+
   it('keeps the identity the member already saved over the machine one', async () => {
     const client = fakeApi()
     seed({
