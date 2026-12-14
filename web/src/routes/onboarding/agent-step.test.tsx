@@ -146,6 +146,8 @@ describe('the agent the step set up', () => {
 
   it('checks a device login finished after Close before replacing it from the same setup', async () => {
     StubSocket.install()
+    // An Environment terminal an earlier test left open can reconnect here; only sign-in sockets count.
+    const logins = () => StubSocket.opened.filter((socket) => socket.url.includes('tab=login-'))
     useStore.setState({ linkStatus: link })
     const client = fakeApi({
       agentList: vi.fn(async () => [codex]),
@@ -157,7 +159,7 @@ describe('the agent the step set up', () => {
     const device = screen.getByRole('button', { name: 'ChatGPT device code' })
     fireEvent.click(device)
     fireEvent.click(await screen.findByRole('button', { name: 'Start device sign-in' }))
-    await waitFor(() => expect(StubSocket.opened).toHaveLength(1))
+    await waitFor(() => expect(logins()).toHaveLength(1))
     fireEvent.click(screen.getByText('Close', { selector: 'button' }))
     await screen.findByText('No login found')
     vi.mocked(client.agentList).mockResolvedValue([{ ...codex, login_found: true }])
@@ -172,7 +174,7 @@ describe('the agent the step set up', () => {
     expect(warning).toMatch(/your home.*another account/i)
     expect(warning).not.toContain('run-test000001')
     expect(client.agentLoginCheck).toHaveBeenCalledTimes(2)
-    expect(StubSocket.opened).toHaveLength(1)
+    expect(logins()).toHaveLength(1)
   })
 
   it('saves the Codex key through the opening local link and finishes without the app shell or a terminal', async () => {
