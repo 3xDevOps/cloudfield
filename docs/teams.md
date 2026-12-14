@@ -114,6 +114,9 @@ The owner runs `cloudfield member list` to find the teammate's ID,
 missing or is an admin, ask a super admin. Check the teammate's workspace
 list again, then [work together](#work-together).
 
+**Developer nightly.** After the owner grants access, choose **Check
+workspace access** on the board or **Check again** in Repository.
+
 ### Developer nightly sign-in
 
 Nightly builds track `main` for fast iteration. After GitHub sign-in, choose
