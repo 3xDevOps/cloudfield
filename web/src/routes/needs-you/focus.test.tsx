@@ -1305,6 +1305,63 @@ describe('Focus pictures out of date or expired', () => {
     expect(await view.findByText('connection reset')).toBeDefined()
     expect(document.activeElement).toBe(view.getByRole('alert'))
   })
+
+  describe('a failed request takes focus once, when it fails', () => {
+    const expiredOnly = (ids: string[]): AttentionQuestion => ({
+      ...chart, options: chart.options!.map((option) => (ids.includes(option.id) ? { ...option, pictures: option.pictures!.map((p) => ({ ...p, expired: true })) } : option)),
+    })
+    const failOnA = async () => {
+      picturesRequest().mockRejectedValue(new Error('connection reset'))
+      const view = await openWith(expiredOnly(['a']))
+      await act(() => new Promise((resolve) => setTimeout(resolve, 300)))
+      fireEvent.click(view.getByRole('radio', { name: 'A, Daily bars' }))
+      const request = view.getByRole('button', { name: 'Ask for new pictures' })
+      request.focus()
+      fireEvent.click(request)
+      expect(await view.findByText('connection reset')).toBeDefined()
+      expect(document.activeElement).toBe(view.getByRole('alert'))
+      return view
+    }
+
+    it('keeps focus in the options when the person goes back to the option whose request failed', async () => {
+      const view = await failOnA()
+      const b = view.getByRole('radio', { name: 'B, Hourly map' })
+      b.focus()
+      fireEvent.click(b)
+      expect(view.queryByText('connection reset')).toBeNull()
+      fireEvent.keyDown(b, { key: 'Home' })
+      expect(view.getByText('connection reset')).toBeDefined()
+      expect(document.activeElement).toBe(view.getByRole('radio', { name: 'A, Daily bars' }))
+    })
+
+    it('keeps focus in the words when the option being answered expires on a later read', async () => {
+      const view = await failOnA()
+      fireEvent.click(view.getByRole('radio', { name: 'B, Hourly map' }))
+      fireEvent.click(view.getByRole('button', { name: 'Answer in words' }))
+      const words = view.getByRole('textbox', { name: 'Answer to session run_a' })
+      words.focus()
+      vi.mocked(api.attentionList).mockResolvedValue({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', expiredOnly(['a', 'b'])) : item)) })
+      await act(() => refreshAttention())
+      expect(view.getByText('connection reset')).toBeDefined()
+      expect(document.activeElement).toBe(words)
+    })
+  })
+
+  it('drops Refresh once the list shows the question went ahead on its default, and keeps the server\'s words', async () => {
+    const words = 'question.pictures.request: question q-chart is already defaulted, so it takes no new pictures'
+    picturesRequest().mockRejectedValue(new ApiError(200, words, -32003, { reason: 'question_closed', version: 2, state: 'defaulted' }))
+    const view = await openWith(expiredChart)
+    await act(() => new Promise((resolve) => setTimeout(resolve, 300)))
+    fireEvent.click(view.getByRole('button', { name: 'Ask for new pictures' }))
+    expect(await view.findByText(words)).toBeDefined()
+    expect(view.getByRole('button', { name: 'Refresh' })).toBeDefined()
+    vi.mocked(api.attentionList).mockResolvedValue({ items: all.map((item) => (item.question?.id === 'q-chart' ? ask('run_a', { ...expiredChart, state: 'defaulted', answers: true }) : item)) })
+    await act(() => refreshAttention())
+    expect(view.getByText('Went ahead with:')).toBeDefined()
+    expect(view.getByText(words)).toBeDefined()
+    expect(view.queryByRole('button', { name: 'Refresh' })).toBeNull()
+    expect(view.getByRole('button', { name: 'Answer in words' })).toBeDefined()
+  })
   it('shows expired pictures without reading them, refuses every option and offers new pictures', async () => {
     const send = answer()
     const view = await openWith(expiredChart)

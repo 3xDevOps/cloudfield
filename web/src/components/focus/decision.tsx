@@ -81,15 +81,13 @@ const setBusy = (id: string, busy: boolean) =>
   }, true)
 
 /**
- * A request for new pictures sent from here: `by` is the surface that sent it, `focus` whether its failure may take
- * focus, and `reason` the server's refusal reason.
+ * A request for new pictures sent from here: `by` is the surface that sent it, and `reason` the server's refusal reason.
  */
 interface Ask {
   state: 'asking' | 'requested' | 'failed'
   error?: string
   reason?: string
   by?: string
-  focus?: boolean
 }
 
 /** Each request for new pictures sent from here, by question and version, kept while the person looks elsewhere. */
@@ -100,6 +98,8 @@ const setAsk = (id: string, ask: Ask) => useAsks.setState({ [id]: ask })
 const askKeys = new Map<string, string>()
 // Refusals a resend under this version cannot get past; reading the decision again can.
 const settles = new Set(['version_changed', 'question_closed', 'session_ended', 'no_pictures'])
+// The failure that takes focus as it appears, by surface and question version; the render that shows it uses it up.
+let focusFailure: string | undefined
 
 /** Asks the asking session for new pictures of the version on screen; the decision stays open. */
 async function askForPictures(item: AttentionItem, q: AttentionQuestion, surface: string, control: HTMLElement) {
@@ -122,7 +122,8 @@ async function askForPictures(item: AttentionItem, q: AttentionQuestion, surface
     const reason = reasonOf(err)
     // The control is replaced while it asks only when Retry pressed it; focus left on nothing still belongs to it.
     const held = document.activeElement === control || (!control.isConnected && (document.activeElement === null || document.activeElement === document.body))
-    setAsk(id, { state: 'failed', error: message(err), reason, by: surface, focus: held })
+    if (held) focusFailure = `${surface}\n${id}`
+    setAsk(id, { state: 'failed', error: message(err), reason, by: surface })
   } finally {
     void refreshAttention()
   }
@@ -589,13 +590,17 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
     <p className="mt-2 text-ui-sm text-muted">This session has ended. New pictures are unavailable.</p>
   ) : requested || (reachable && ask?.state === 'failed' && (
     <div className="mt-2 flex flex-wrap items-start gap-x-3 gap-y-2">
-      <div ref={mine && ask.focus ? focusOnShow : undefined} tabIndex={-1} role={mine ? 'alert' : undefined} className="min-w-0 flex-1 basis-48 text-ui-sm outline-none">
+      <div ref={(node) => {
+        if (!node || focusFailure !== `${surface}\n${askOf(q)}`) return
+        focusFailure = undefined
+        node.focus()
+      }} tabIndex={-1} role={mine ? 'alert' : undefined} className="min-w-0 flex-1 basis-48 text-ui-sm outline-none">
         <p className="text-state-failed">Could not ask for new pictures</p>
         <p className="break-words text-muted">{ask.error}</p>
       </div>
-      {ask.reason !== undefined && settles.has(ask.reason)
+      {canAsk && (ask.reason !== undefined && settles.has(ask.reason)
         ? <Button variant="secondary" className={tall} onClick={() => void refreshAttention()}>Refresh</Button>
-        : canAsk && <Button variant="secondary" className={tall} onClick={(event) => void askForPictures(item, q, surface, event.currentTarget)}>Retry</Button>}
+        : <Button variant="secondary" className={tall} onClick={(event) => void askForPictures(item, q, surface, event.currentTarget)}>Retry</Button>)}
     </div>
   ))
   const confirmable = choice !== undefined && allowed({ kind: 'option', option: choice.id })
