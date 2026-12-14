@@ -538,7 +538,8 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
   const sentOf = (op: Operation): Sent | undefined => {
     if (op.kind === 'words') return { kind: 'words', text: op.text, to }
     if (op.kind === 'dismiss') return undefined
-    const stale = proofFor(op.option)
+    // The server records the mark from the checkout this attempt sent, not from what the list shows now.
+    const stale = proofOf({ ...q, current_revision: op.checkout?.revision, current_dirty: op.checkout?.dirty }, op.option)
     return { kind: 'option', choice: choiceOf(q, op.option)!, to, ...(stale?.kind === 'outdated' && { outdated: stale.before }) }
   }
 
@@ -719,7 +720,7 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
             ? `The code moved from ${proof.before} to ${proof.after}. These pictures were taken before the code moved.`
             : proof.before === proof.after
               ? `The session has uncommitted changes since ${proof.before}. These pictures were taken before them.`
-              : `The code moved from ${proof.before} to ${proof.after} and has uncommitted changes. These pictures were taken before the code moved.`}
+              : `The code moved from ${proof.before} to ${proof.after} and has uncommitted changes. These pictures do not show the current code.`}
           {askOutcome}
         </Callout>
       )}
