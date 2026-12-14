@@ -414,6 +414,7 @@ Choices that are hard to undo, and what each waits for: deleting kept checkouts 
 | --- | --- | --- | --- |
 | 1 | Fresh Claude Opus, as the co-founder, an infrastructure engineer and a founder | 29 of 30 | 1 |
 | 1 | Codex gpt-6.3-astra subsession (review at a91f5da3c) | 44 of 49 | 5 |
+| 2 | Fresh Claude Opus, the fixes only | 16 of 16 | 0 |
 
 What the reviews changed:
 
