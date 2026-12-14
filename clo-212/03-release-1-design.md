@@ -2,9 +2,19 @@
 
 Status: design for building. Nothing in it is built yet. Every fact about today's code was read at `origin/main` `9d08a81a1`, and each one cites `file:line` at that commit. Where this design does not settle something, it says "to be decided in the part". It extends sections A, B, P0, E.4, F and I of the overhaul plan (`02-assistant-overhaul.md`) and the close list in `appendix/06-access-parity.md` §5.
 
+## Decided for this release
+
+- GitHub reads run on the server. A pull request named by number is read with the caller's own GitHub sign-in.
+- The server log comes from an in-memory ring, redacted on write, for a super admin only.
+- Release notes come from the GitHub release body, cached per tag.
+- **The release PR merges with `assistant-access` off and keeps the option.** Switching on is a separate one-line follow-up PR that changes the default. It is opened as a draft and merged only on the owner's yes, after the proof. The option stays as an admin off switch; whether to remove it is decided after the last release.
+- A screenshot of what a terminal or the preview browser shows now is a read. Anything that navigates, clicks or types is not, and no such action is reachable in this release.
+- Config file contents and environment values wait for a later release. No new CLI commands in this release.
+- Linear: only the four Linear reads that exist today are offered to the Assistant. No new Linear method or screen. Tracker work is vendor-neutral and belongs to the connections release.
+
 ## 0. Shape of the release
 
-- **One pull request, built on one integration branch.** What the plan called PRs 1.02-1.16 are now **parts** R1-a to R1-q. A part is an ordinary commit, or a short range of commits, on the branch.
+- **One pull request, built on one integration branch.** What the plan called PRs 1.02-1.16 are now **parts** R1-a to R1-p, plus one follow-up PR that switches the reads on. A part is an ordinary commit, or a short range of commits, on the branch.
 - **Review.** Each part is reviewed when it lands: round 1 covers its commit range, round 2 covers the fixes. When every part is in, the whole release gets one more pass, followed by a security pass for the parts that touch authority. CI runs once, on the release PR. While building, each part runs its own focused tests locally (`go test -run …`).
 - **Before the branch.** One separate PR lands first: *the Assistant asks before pausing or resuming a teammate's session.*
 - **Release PR title** (61 characters): `feat(assistant): let the assistant read what a member can see`
@@ -29,7 +39,7 @@ Status: design for building. Nothing in it is built yet. Every fact about today'
 | R1-n | 1.13 | Read the member's own settings and accounts | ~300 | 1 Opus |
 | R1-o | 1.14 | Read Linear issues | ~200 | 1 Opus |
 | R1-p | 1.15 + proof | Evals, the tool-list byte test, the fake GitHub, the proof | ~400 | 1 Opus |
-| R1-q | 1.16 | Switch the new reads on | ~80 | whole-release + security |
+| follow-up | 1.16 | Not in the release PR: a one-line PR that turns `assistant-access` on by default | ~20 | owner's yes after the proof |
 | **Total** | | | **~4,590** | |
 
 "2 + security" means a second reviewer from another model family and a security pass, as CLAUDE.md requires for authorization or credential changes. The release PR's diff is far over 400 lines, so the whole-release round always has two reviewers.
@@ -55,7 +65,7 @@ Status: design for building. Nothing in it is built yet. Every fact about today'
 | R1-d, then R1-e, then R1-f | R1-g, then R1-h, then R1-i |
 | R1-l, R1-m | R1-j, then R1-k |
 | R1-n | R1-o |
-| R1-p (both), then R1-q | |
+| R1-p (both) | |
 
 **What keeps the two sets of parts apart.**
 - Each part puts its ops in **its own new file** under `internal/ops/`, with its own slice: `files.go`/`filesOps`, `screens.go`/`screensOps`, `capture.go`/`captureOps`, `server_state.go`/`serverStateOps`, `pullrequest.go`/`pullRequestOps`, `team.go`/`teamOps`, `settings.go`/`settingsOps`, `linear.go`/`linearOps`.
@@ -82,7 +92,7 @@ Before handing in a part, the builder rebases onto the branch tip. If two parts 
 
 *The Assistant asks before pausing or resuming a teammate's session.* That is a separate PR that lands before the branch is cut. It is not behind the switch, because it only narrows what the Assistant does alone.
 
-### 1.2 The off switch (built in R1-c, flipped in R1-q)
+### 1.2 The off switch (built in R1-c, switched on by the follow-up PR)
 
 **Name.** Server option `assistant-access`. It is a bool, default `false`. It is both a `serve` flag and a config-file key.
 
@@ -111,8 +121,8 @@ Before handing in a part, the builder rebases onto the branch tip. If two parts 
 - They grant nothing a member lacks: `server.log.tail` is super-admin-only, and the PR reads follow the rules in R1-j.
 - See open point OP-3.
 
-**How R1-q flips it.** R1-q merges `accessTiers` into `tiers` and deletes `Op.access`, `.behindAccess()`, the bridge environment variable and the flag. That leaves one code path, per CLAUDE.md's "no flags nobody sets". Turning it off afterwards means a revert, as the plan's switch column says.
-- **Docs.** R1-c adds the row to the server options table in `docs/install.md` (around `:984-1023`). R1-q removes it.
+**How it is switched on.** Not in the release PR. A one-line follow-up PR changes the option's default to on, with its sentence in `docs/install.md`. It stays a draft until the owner says yes after the proof. The option, `accessTiers`, `Op.access` and the bridge variable all stay, so a server admin can turn the reads off again.
+- **Docs.** R1-c adds the row to the server options table in `docs/install.md` (around `:984-1023`).
 
 **Tests (R1-c).**
 - `TestNewReadsAreNotFoundWhileAccessIsOff`
@@ -815,21 +825,11 @@ The eval spends tokens and never runs in CI (`internal/assistant/eval/eval_test.
 
 **Lines.** ~400.
 
-### R1-q `feat(assistant): offer the new reads`
+### Follow-up PR `feat(assistant): turn the new reads on by default`
 
-**Goal.** The new reads are on for every server.
+**Not part of the release PR.** It changes the default of `assistant-access` to on and updates the option's row in `docs/install.md`. Opened as a draft when the release PR merges; merged only on the owner's yes after the §5 proof. The whole-release review and the security pass happen on the release PR, with the option off.
 
-**Review.** Whole-release round with two reviewers, then the security pass.
-
-**Change.**
-- Merge `accessTiers` into `tiers`.
-- Delete `Op.access`, `.behindAccess()`, `Server.Access`, the bridge variable and the `assistant-access` option.
-- Remove its row from `docs/install.md`.
-- `TestAssistantToolListStaysInBudget` drops the access-off branch.
-
-**Precondition.** It lands only after the §5 proof passes on the branch.
-
-**Lines.** ~80.
+**Lines.** ~20.
 
 ---
 
@@ -845,7 +845,7 @@ The eval spends tokens and never runs in CI (`internal/assistant/eval/eval_test.
 | R1-k | R1-j (target rules, `pr_read.go`) |
 | R1-m | R1-c |
 | R1-p | all of R1-d to R1-o (scenarios and byte test), R1-b |
-| R1-q | R1-p, the proof |
+| follow-up PR | the release PR merged, the proof, the owner's yes |
 
 ---
 
@@ -899,8 +899,8 @@ The eval spends tokens and never runs in CI (`internal/assistant/eval/eval_test.
 | # | Point | Pick | Why |
 |---|---|---|---|
 | OP-1 | Bridge learns the switch | Variable in the bridge's environment; the server refuses regardless | Smallest; the server-side refusal is the real gate |
-| OP-2 | R1-q removes the option, or keeps it as a kill switch | Removes it | CLAUDE.md: no flags nobody sets; revert is the off switch |
-| OP-3 | New control methods live before R1-q | Live for members under their own role checks | They grant nothing a member lacks; each is reviewed with a security pass |
+| OP-2 | The option after switch-on | Decided: it stays as an admin off switch; removal is decided after the last release | A server admin can turn the reads off without a revert |
+| OP-3 | New control methods live before the switch-on | Live for members under their own role checks | They grant nothing a member lacks; each is reviewed with a security pass |
 | OP-4 | Screenshots (`take_*`) on read tier | Read | They create a capture within the session's quota and change nothing a person acts on |
 | OP-5 | GitHub reads server-side, not `gh` in the session | Server-side | Works without a sandbox; one path; existing rate-limit handling |
 | OP-6 | Credential for a PR named by number | The caller's own sign-in | Least reach; the session account is used only for that session's PRs |
