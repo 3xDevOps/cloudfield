@@ -88,11 +88,8 @@ const (
 	// Page reporting order 0 lets freed guest page cache back to the host;
 	// at the default order it stalls with most of it still held. Cloud
 	// Hypervisor never exits on a guest panic, so panic=-1 makes a dead
-	// helper reboot the guest, which its event log reports. nopvspin makes
-	// a vCPU waiting on a contended spinlock spin rather than halt for the
-	// holder's kick, which a Linux 6.15 or later host can drop when an async
-	// page fault completes, leaving the guest frozen.
-	cmdlineBase = "root=/dev/vda ro rootfstype=ext4 init=/init console=ttyS0 quiet panic=-1 page_reporting.page_reporting_order=0 nopvspin"
+	// helper reboot the guest, which its event log reports.
+	cmdlineBase = "root=/dev/vda ro rootfstype=ext4 init=/init console=ttyS0 quiet panic=-1 page_reporting.page_reporting_order=0"
 )
 
 // BootTimeout is how long a booting or restored guest's helper has to

@@ -96,7 +96,7 @@ func TestNewSessionMountsItsDirectoryAtBothPaths(t *testing.T) {
 }
 
 // vmCmdlineBase is runtime/vm's cmdlineBase (engine.go).
-const vmCmdlineBase = "root=/dev/vda ro rootfstype=ext4 init=/init console=ttyS0 quiet panic=-1 page_reporting.page_reporting_order=0 nopvspin"
+const vmCmdlineBase = "root=/dev/vda ro rootfstype=ext4 init=/init console=ttyS0 quiet panic=-1 page_reporting.page_reporting_order=0"
 
 // sessionVMKernelArgs is the kernel command line runtime/vm builds for a
 // VM with spec's mounts and checkouts checkout disks, as bootLaunch and
@@ -165,7 +165,7 @@ func TestSessionVMKernelCommandLineKeepsItsLength(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := 1997 + len(" nopvspin"); len(cmdline) != want {
+	if want := 1997; len(cmdline) != want {
 		t.Fatalf("the kernel command line is %d bytes, want %d:\n%s", len(cmdline), want, cmdline)
 	}
 }

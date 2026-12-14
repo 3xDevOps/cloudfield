@@ -545,7 +545,10 @@ use Linux 5.14 or newer so Git can write checkout objects. Enable
 `CONFIG_NAMESPACES`, `CONFIG_NET_NS`, `CONFIG_SECCOMP`,
 `CONFIG_SECCOMP_FILTER` and `CONFIG_TMPFS`. The guest also needs
 `/proc/kpageflags` (`CONFIG_PROC_PAGE_MONITOR`) and zeroed allocations.
-Enable `CONFIG_INIT_ON_ALLOC_DEFAULT_ON` and keep it enabled at boot.
+Enable `CONFIG_INIT_ON_ALLOC_DEFAULT_ON` and keep it enabled at boot. Leave
+`CONFIG_PARAVIRT_SPINLOCKS` off: with it, a VM on a host from Linux 6.15 on
+can freeze until it gets an NMI ([What happens
+when](failure-handling.md#what-happens-when)).
 
 What changes:
 
