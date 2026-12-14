@@ -1005,7 +1005,9 @@ describe('Focus pictures out of date or expired', () => {
       fireEvent.click(view.getByRole('button', { name: 'Ask for new pictures' }))
       expect(await view.findByText('New pictures requested. This decision is still open.')).toBeDefined()
       expect(view.queryByRole('button', { name: 'Ask for new pictures' })).toBeNull()
-      expect(asks.mock.calls).toEqual([['run_a', `Your owner asks for new pictures for question q-chart: "${chart.text}". Take them again and replace the question's pictures; the question stays open.`, 'pictures-q-chart-2']])
+      expect(asks.mock.calls).toEqual([['run_a', "Your owner asks for new pictures for your question q-chart. Take them again and replace that question's pictures; the question stays open.", 'pictures-q-chart-2']])
+      const sent = asks.mock.calls[0][1]
+      for (const words of [chart.text, chart.reason!, ...chart.options!.map((option) => option.label)]) expect(sent).not.toContain(words)
       expect(view.getByRole('button', { name: 'Answer in words' })).toBeDefined()
       expect(send).not.toHaveBeenCalled()
     }

@@ -88,7 +88,7 @@ async function requestPictures(runID: string, q: AttentionQuestion) {
   try {
     await api.runInject(
       runID,
-      `Your owner asks for new pictures for question ${q.id}: "${q.text}". Take them again and replace the question's pictures; the question stays open.`,
+      `Your owner asks for new pictures for your question ${q.id}. Take them again and replace that question's pictures; the question stays open.`,
       `pictures-${q.id}-${q.version ?? 1}`,
     )
     if (same()) useAsks.setState({ [ask]: { state: 'requested' } })
