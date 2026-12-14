@@ -304,13 +304,25 @@ describe('onboarding wizard', () => {
     expect(within(repository).getByRole('form', { name: 'Git identity' })).toBeDefined()
   })
 
-  it('drops a typed git name when another member signs in', async () => {
+  it('keeps a git name typed before the first identity arrives', async () => {
+    seed({ identityKey: null, onboardingWorkspace: '' })
+    render(<OnboardingRoute params={{}} client={fakeApi()} />)
+    const repository = await screen.findByRole('region', { name: 'Repository' })
+    const name = () => within(within(repository).getByRole('form', { name: 'Git identity' })).getByLabelText('Name')
+    await within(repository).findByRole('form', { name: 'Git identity' })
+    fireEvent.change(name(), { target: { value: 'Typed Name' } })
+    act(() => useStore.setState({ identityKey: 'server:alice' }))
+    expect(name()).toHaveProperty('value', 'Typed Name')
+  })
+
+  it.each([false, true])('drops a typed git name when another member signs in (through a sign-out: %s)', async (signedOut) => {
     seed({ identityKey: 'server:alice', onboardingWorkspace: workspace.id, onboardingSource: 'remote' })
     render(<OnboardingRoute params={{}} client={fakeApi()} />)
     const repository = await screen.findByRole('region', { name: 'Repository' })
     const name = () => within(within(repository).getByRole('form', { name: 'Git identity' })).getByLabelText('Name')
     await within(repository).findByRole('form', { name: 'Git identity' })
     fireEvent.change(name(), { target: { value: 'Typed Name' } })
+    if (signedOut) act(() => useStore.setState({ identityKey: null }))
     act(() => useStore.setState({ identityKey: 'server:bob', info: { ...serverInfo, member: { ...alice, git_name: 'Bob Saved' } } }))
     expect(name()).toHaveProperty('value', 'Bob Saved')
     fireEvent.click(within(repository).getByRole('button', { name: 'Link local repository' }))
