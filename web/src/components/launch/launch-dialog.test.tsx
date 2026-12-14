@@ -62,7 +62,7 @@ beforeEach(() => {
 })
 
 const signedOut = '~/.claude/.credentials.json: Claude OAuth access token is missing or invalid'
-const launchButton = () => screen.getByRole('button', { name: 'Launch' }) as HTMLButtonElement
+const launchButton = (description?: string) => screen.getByRole('button', { name: 'Launch', description }) as HTMLButtonElement
 const agentSelect = () => screen.getByRole('combobox', { name: 'Agent' })
 const accountSelect = () => screen.getByRole('combobox', { name: 'Account' })
 const modeSegment = (name: string) => within(screen.getByRole('radiogroup', { name: 'Mode' })).getByRole('radio', { name }) as HTMLButtonElement
@@ -1139,7 +1139,8 @@ describe('new run', () => {
     vi.mocked(api.agentModels).mockResolvedValue({ models: [{ id: 'claude-opus-4-1', name: 'Opus 4.1' }], source: 'agent' })
     await open()
     await pickModel(screen.getByRole('combobox', { name: 'Model' }), /^Opus 4.1/)
-    fireEvent.click(launchButton())
+    expect(api.agentModels).toHaveBeenCalledOnce()
+    fireEvent.click(launchButton('Model Opus 4.1'))
 
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith({ workspace_id: workspace.id, harness: 'claude', mode: 'acp', model: 'claude-opus-4-1' }))
   })
@@ -1176,6 +1177,48 @@ describe('new run', () => {
     expect(useStore.getState().launchDefaults.claude).not.toHaveProperty('effort')
   })
 
+  it('shows the saved model and permission by Launch on a phone with More options shut', async () => {
+    atViewport(390, { pointer: 'coarse' })
+    useStore.setState({ info: { ...serverInfo, features: ['permission'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
+    vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 3, defaults: { agent: 'claude', agents: { claude: { mode: 'acp', model: 'saved-model' } }, permission: 'isolated' } })
+    await open()
+    expect(screen.getByRole('button', { name: /^More options/ }).getAttribute('aria-expanded')).toBe('false')
+    expect(screen.getByText('saved-model')).toBeDefined()
+    expect(launchButton('Model saved-model Permission Isolated').disabled).toBe(false)
+  })
+
+  it('shows the reported default on a shared account and follows edits in More options', async () => {
+    atViewport(390, { pointer: 'coarse' })
+    useStore.setState({ info: { ...serverInfo, features: ['permission'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
+    vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob], shared_with: [] })
+    vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 1, defaults: { account_member_id: bob.id } })
+    vi.mocked(api.agentModels).mockResolvedValueOnce({ source: 'agent', models: [], default_label: 'Reported model' })
+    await open()
+    const more = screen.getByRole('button', { name: /^More options/ })
+    expect(more.textContent).toContain("Bob's account")
+    await screen.findByRole('button', { name: 'Launch', description: 'Model Agent default · Reported model Permission Default' })
+    fireEvent.click(more)
+    await chooseModel(screen.getByRole('combobox', { name: 'Model' }), 'custom-id')
+    fireEvent.click(screen.getByRole('radio', { name: 'Root access' }))
+    fireEvent.click(more)
+    expect(more.getAttribute('aria-expanded')).toBe('false')
+    expect(api.agentModels).toHaveBeenCalledExactlyOnceWith('claude', bob.id, false)
+    fireEvent.click(launchButton('Model custom-id Permission Root access'))
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith({ workspace_id: workspace.id, harness: 'claude', mode: 'acp', account_member_id: bob.id, model: 'custom-id', permission: 'root' }))
+  })
+
+  it('keeps the restored model and permission outside the scrolling desktop form', async () => {
+    atViewport(1280, { height: 720 })
+    useStore.setState({ info: { ...serverInfo, features: ['permission'] }, launchDraft: draft({ model: 'custom/model', permission: 'root' }) })
+    await open()
+    const launch = launchButton('Model custom/model Permission Root access')
+    const summary = document.getElementById(launch.getAttribute('aria-describedby')!)!
+    expect(summary.closest('form')).toBeNull()
+    expect(screen.getByRole('dialog', { name: 'New session' }).classList).toContain('overflow-clip')
+    expect(launch.form!.classList).toContain('overflow-y-auto')
+    expect(launch.form!.contains(screen.getByRole('combobox', { name: 'Model' }))).toBe(true)
+  })
+
   it('starts on the saved permission, saves a change at once, and launches with it', async () => {
     useStore.setState({ info: { ...serverInfo, features: ['permission'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 3, defaults: { permission: 'isolated' } })
@@ -1194,11 +1237,13 @@ describe('new run', () => {
 
   it('shows automatic approval by default on a shared account and omits the launch override', async () => {
     enablePromptDefaults()
+    vi.mocked(api.agentModels).mockResolvedValueOnce({ source: 'agent', models: [{ id: 'first', name: 'First listed model' }] })
     vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob], shared_with: [] })
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: { account_member_id: bob.id }, permission_prompts: { state: 'allow', sessions: 0 } })
     await open()
     const group = within(await screen.findByRole('radiogroup', { name: 'Permission prompts' }))
     expect(group.getByRole('radio', { name: 'Auto-allow' }).getAttribute('aria-checked')).toBe('true')
+    expect(launchButton('Model Agent default').disabled).toBe(false)
     expect(screen.getByText(/Allow once for each eligible tool request on your own and shared accounts.*follows your personal setting/)).toBeDefined()
     await userEvent.click(group.getByRole('radio', { name: 'Always allow' }))
     expect(group.getByRole('radio', { name: 'Always allow' }).getAttribute('aria-checked')).toBe('true')

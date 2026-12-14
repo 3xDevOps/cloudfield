@@ -3537,6 +3537,12 @@ launch defaults. **Cmd+Enter** on Mac and **Ctrl+Enter**
 elsewhere submit the open form when **Launch** is enabled. With a mouse or
 trackpad, **Launch** shows that shortcut as a keycap.
 
+The selected model and, where supported, the sandbox **Permission** tier
+stay above **Launch** as the form scrolls, even with **More options**
+closed on a phone. They also describe the button to screen readers.
+The model shows its listed name, the exact id for an unlisted model, or
+**Agent default**.
+
 The task and launch settings save on change in browser-local storage, scoped
 to the server and signed-in member. Refreshing or reopening the dashboard in
 the same browser profile restores a collapsed draft and offers the closed
@@ -3647,10 +3653,10 @@ installed; an empty task is left out.
 `run.launch` and passed to the agent as is
 ([per-agent flags](harnesses.md#choose-a-model)). Its first entry, **Agent
 default**, sends no `model` and shows what that default resolves to when the
-agent reports it, in the list and on the closed field (`Agent default ·
-Opus 5.5`). The rest come from `agent.models` for the chosen agent and
-account, fetched when the field first shows and kept for the page session;
-the refresh button asks again with `refresh: true`. The list says when it is
+agent reports it, in the list, on the closed field and above **Launch**
+(`Agent default · Opus 5.5`). The summary and picker share the
+`agent.models` result for the chosen agent and account for the page session.
+The refresh button asks again with `refresh: true`. The list says when it is
 the agent's cache, and shows a failed discovery's error verbatim without
 blocking a choice, after **List from <age>** when it keeps the last list that
 worked. Search matches id, name and description;

@@ -38,6 +38,7 @@ export function PhoneLaunchSheet({
   options,
   notes,
   failure,
+  summary,
   launch,
   disabled,
   onSetUp,
@@ -70,6 +71,7 @@ export function PhoneLaunchSheet({
   notes: ReactNode
   /** Stays above Launch, outside the scrolling form, so the keyboard cannot hide it. */
   failure: ReactNode
+  summary: ReactNode
   launch: ReactNode
   /** A launch is in flight. */
   disabled: boolean
@@ -80,7 +82,7 @@ export function PhoneLaunchSheet({
   const offered = (agents ?? []).filter(launchable)
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent {...returnFocus} onKeyDown={onKeyDown} variant="bottom" className="grid-rows-[auto_minmax(0,1fr)_auto_auto] gap-3 overflow-hidden">
+      <DialogContent {...returnFocus} onKeyDown={onKeyDown} variant="bottom" className="grid-cols-1 grid-rows-[auto_minmax(2.75rem,1fr)] gap-3 overflow-clip">
         <div className="flex flex-col gap-0.5 pr-10">
           <DialogTitle>New session</DialogTitle>
           <DialogDescription className="sr-only">Starts an agent in its own sandbox on the workspace&apos;s base branch.</DialogDescription>
@@ -145,6 +147,7 @@ export function PhoneLaunchSheet({
           {notes}
         </form>
         {failure && <div className="max-h-[40dvh] overflow-y-auto">{failure}</div>}
+        {summary}
         {onDelete
           ? <div className="flex gap-3"><Button type="button" variant="ghost" className="text-state-failed hover:not-aria-disabled:text-state-failed" onClick={onDelete} disabled={disabled}>Delete draft</Button><div className="min-w-0 flex-1">{launch}</div></div>
           : launch}
