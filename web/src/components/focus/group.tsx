@@ -130,6 +130,13 @@ function Row({ item, onOpen }: { item: AttentionItem; onOpen: (questionID: strin
   )
 }
 
+/** The receipts of the group's current batch: a later group under the same id that shares none of its questions is new. */
+export function useBatchReceipts(group: DecisionGroup): Receipt[] {
+  const batch = joined(useBatches((s) => s[group.key]), group.items.map((item) => item.question!.id))
+  const receipts = useSentAnswers((s) => s[group.key])
+  return (receipts ?? []).filter((receipt) => receipt.asked.some((id) => batch.includes(id)))
+}
+
 /** A session's decisions: the one that blocks work first, then the rest, each opening into Focus. */
 export function DecisionGroupCard({ group, onOpen, onward }: {
   group: DecisionGroup
@@ -140,8 +147,7 @@ export function DecisionGroupCard({ group, onOpen, onward }: {
   const workspace = useStore((s) => s.workspaces[group.item.workspace_id]?.name)
   useBatch(group)
   const batch = joined(useBatches((s) => s[group.key]), group.items.map((item) => item.question!.id))
-  // Only receipts of this batch: a later group under the same id that shares none of its questions is new.
-  const sent = (useSentAnswers((s) => s[group.key]) ?? []).filter((receipt) => receipt.asked.some((id) => batch.includes(id)))
+  const sent = useBatchReceipts(group)
   // A question the server still lists still waits, whatever was sent to it.
   const waiting = group.items
   const receipts = sent.filter((receipt) => !waiting.some((item) => item.question!.id === receipt.item.question!.id))
@@ -211,13 +217,15 @@ const shownInNeedsYou = (questionID: string) => {
 }
 
 /** One decision of a group opened in Focus; an answer sent or a dismissal returns to the group if the person is still on it. */
-export function OpenDecision({ group, questionID, onBack, onOpen, showing = shownInNeedsYou }: {
+export function OpenDecision({ group, questionID, onBack, onOpen, showing = shownInNeedsYou, onHistory = () => useStore.getState().navigate('needs-you', { tab: 'history' }) }: {
   group: DecisionGroup
   questionID: string
   onBack: () => void
   onOpen: (questionID: string) => void
   /** Whether the place that opened it still shows this question, so a late outcome does not move the person. */
   showing?: (questionID: string) => boolean
+  /** Past questions, where an answer given elsewhere shows. */
+  onHistory?: () => void
 }) {
   const index = group.items.findIndex((item) => item.question!.id === questionID)
   const item = group.items[index]
@@ -246,7 +254,7 @@ export function OpenDecision({ group, questionID, onBack, onOpen, showing = show
         leave()
       }}
       onClosed={leave}
-      onHistory={() => useStore.getState().navigate('needs-you', { tab: 'history' })}
+      onHistory={onHistory}
     />
   )
 }

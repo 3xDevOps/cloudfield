@@ -1,10 +1,12 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { AssistantSheet } from '@/components/assistant/suggestion'
 import { blocks, decisionGroups, plural, type DecisionGroup } from '@/components/focus/decisions'
-import { DecisionGroupCard, OpenDecision, useAnsweredGroups, useSentAnswers } from '@/components/focus/group'
+import { DecisionGroupCard, OpenDecision, useAnsweredGroups, useBatchReceipts, useBatches } from '@/components/focus/group'
 import { Button } from '@/components/ui/button'
-import { refreshAttention, useAttention, useAttentionSupported } from '@/routes/needs-you/attention'
+import { memberName } from '@/lib/member-name'
 import { cn } from '@/lib/utils'
+import { AnswerRefusals } from '@/routes/needs-you/ask-card'
+import { refreshAttention, useAttention, useAttentionFeed, useAttentionSupported } from '@/routes/needs-you/attention'
 import { useStore } from '@/store'
 
 const work = (group: DecisionGroup) => group.name ?? group.item.title
@@ -15,6 +17,40 @@ function arrival(group: DecisionGroup, answered: number): string {
   return blocking > 0 ? `${head} ${blocking} ${blocking === 1 ? 'blocks' : 'block'} work.` : head
 }
 
+/** Which session and workspace asked, and who, when it is not the viewer: the Assistant spans workspaces. */
+function Identity({ group }: { group: DecisionGroup }) {
+  const workspace = useStore((s) => s.workspaces[group.item.workspace_id]?.name)
+  const asker = useStore((s) => {
+    const owner = s.runs[group.item.run_id]?.member_id
+    return owner && owner !== s.info?.member.id ? memberName(s, owner) : undefined
+  })
+  return <p className="break-words text-ui-sm text-muted">{[group.item.title, workspace, asker && `Asked by ${asker}`].filter(Boolean).join(' · ')}</p>
+}
+
+function Group({ group, question, onFold, onShow, showing, onHistory }: {
+  group: DecisionGroup
+  question: string | undefined
+  onFold: () => void
+  onShow: (questionID: string) => void
+  showing: (questionID: string) => boolean
+  onHistory: () => void
+}) {
+  const answered = useBatchReceipts(group).length
+  return (
+    <div className="flex flex-col gap-3">
+      <p role="status" className="text-ui-sm text-text">{arrival(group, answered)}</p>
+      {question ? (
+        <>
+          <Identity group={group} />
+          <OpenDecision group={group} questionID={question} onBack={onFold} onOpen={onShow} showing={showing} onHistory={onHistory} />
+        </>
+      ) : (
+        <ul className="flex flex-col"><DecisionGroupCard group={group} onOpen={onShow} /></ul>
+      )}
+    </div>
+  )
+}
+
 /**
  * The decisions waiting on the signed-in person, in the Assistant: the same groups, Focus and answer path as Needs
  * you, rendered by the dashboard and never by the model. Each group opens on its first decision, the blocker first;
@@ -23,44 +59,49 @@ function arrival(group: DecisionGroup, answered: number): string {
 export function AssistantDecisions() {
   const sheet = useContext(AssistantSheet)
   const supported = useAttentionSupported()
-  const items = useAttention((s) => s.items)
+  useAttentionFeed()
   useEffect(() => {
-    if (supported && items === null) void refreshAttention()
-  }, [supported, items])
+    if (supported) void refreshAttention()
+  }, [supported])
+  const items = useAttention((s) => s.items)
   const groups = useMemo(() => decisionGroups(items ?? []), [items])
   const answered = useAnsweredGroups(groups)
-  const sent = useSentAnswers()
+  const decisions = Object.values(useBatches()).flat()
+  const listed = (items ?? []).flatMap((item) => (item.question ? [item.question.id] : []))
   // Per group: the open question, or null once folded to its card; absent opens the first.
   const [open, setOpen] = useState<Record<string, string | null>>({})
   const shown = useRef(open)
   shown.current = open
-  if (groups.length + answered.length === 0) return null
+  // On a phone the Assistant covers the page, so it closes when it sends the person there.
+  const go = (params: Record<string, string>) => {
+    useStore.getState().navigate('needs-you', params)
+    if (sheet) useStore.getState().setAssistantOpen(false)
+  }
+  const refusals = <AnswerRefusals listed={listed} only={decisions} onHistory={() => go({ tab: 'history' })} />
+  if (groups.length + answered.length === 0) return <div className="shrink-0 px-3 pt-3 empty:hidden">{refusals}</div>
   const fold = (key: string) => setOpen((all) => ({ ...all, [key]: null }))
   const show = (key: string, questionID: string) => setOpen((all) => ({ ...all, [key]: questionID }))
   return (
-    // A decision's actions stay in view while its pictures scroll in the panel's share of the height.
-    <section aria-label="Decisions" className={cn('flex max-h-[70%] min-h-0 shrink-0 flex-col gap-4 overflow-y-auto px-3 pt-3 [&_[data-actions]]:sticky [&_[data-actions]]:bottom-0 [&_[data-actions]]:z-10 [&_[data-actions]]:pb-3', sheet ? '[&_[data-actions]]:bg-raised' : '[&_[data-actions]]:bg-canvas')}>
+    // Shares the panel's height with what sits below it: it gives way down to a floor that keeps a decision's actions,
+    // which stay in view while its pictures scroll; a control scrolled into view stops above them.
+    <section aria-label="Decisions" className={cn('flex max-h-[70%] min-h-[min(6rem,20%)] shrink scroll-pb-24 flex-col gap-4 overflow-y-auto px-3 pt-3 [&_[data-actions]]:sticky [&_[data-actions]]:bottom-0 [&_[data-actions]]:z-10 [&_[data-actions]]:pb-3', sheet ? '[&_[data-actions]]:bg-raised' : '[&_[data-actions]]:bg-canvas')}>
+      {refusals}
       {groups.map((group) => {
         const chosen = open[group.key]
         const question = chosen === null ? undefined : group.items.find((item) => item.question!.id === chosen)?.question!.id ?? (chosen === undefined ? group.items[0].question!.id : undefined)
         return (
-          <div key={group.key} className="flex flex-col gap-3">
-            <p className="text-ui-sm text-text">{arrival(group, (sent[group.key] ?? []).length)}</p>
-            {question ? (
-              <OpenDecision
-                group={group}
-                questionID={question}
-                onBack={() => fold(group.key)}
-                onOpen={(id) => show(group.key, id)}
-                showing={(id) => {
-                  const now = shown.current[group.key]
-                  return now === id || (now === undefined && group.items[0].question!.id === id)
-                }}
-              />
-            ) : (
-              <ul className="flex flex-col"><DecisionGroupCard group={group} onOpen={(id) => show(group.key, id)} /></ul>
-            )}
-          </div>
+          <Group
+            key={group.key}
+            group={group}
+            question={question}
+            onFold={() => fold(group.key)}
+            onShow={(id) => show(group.key, id)}
+            showing={(id) => {
+              const now = shown.current[group.key]
+              return now === id || (now === undefined && group.items[0].question!.id === id)
+            }}
+            onHistory={() => go({ tab: 'history' })}
+          />
         )
       })}
       {answered.map((group) => (
@@ -68,7 +109,7 @@ export function AssistantDecisions() {
           <DecisionGroupCard
             group={group}
             onOpen={() => undefined}
-            onward={<Button variant="secondary" className="h-11 px-3" onClick={() => useStore.getState().navigate('needs-you', {})}>Back to Needs you</Button>}
+            onward={<Button variant="secondary" className="h-11 px-3" onClick={() => go({})}>Back to Needs you</Button>}
           />
         </ul>
       ))}

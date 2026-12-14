@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { AppShell } from '@/components/shell/app-shell'
 import { api, ApiError } from '@/lib/api'
 import type { AttentionItem, AttentionQuestion, QuestionOption, QuestionPicture } from '@/lib/types'
-import { useAsks, useExpired } from '@/components/focus/decision'
+import { useAsks, useBusy, useExpired } from '@/components/focus/decision'
 import { useBatches, useSentAnswers } from '@/components/focus/group'
 import { answeredHere, useAnswerRefusals } from '@/routes/needs-you/ask-card'
 import { refreshAttention, useAttention } from '@/routes/needs-you/attention'
@@ -75,6 +75,7 @@ async function showNeedsYou(items: AttentionItem[], focus?: string) {
     useSentAnswers.setState({}, true)
     useBatches.setState({}, true)
     useAsks.setState({}, true)
+    useBusy.setState({}, true)
     useExpired.setState({}, true)
   })
   render(<AppShell />)
@@ -577,25 +578,21 @@ describe('Focus round 2 scenarios', () => {
     await waitFor(() => expect(seen()).toBe(true))
   })
 
-  it('drops the outcome of an answer a newer send replaced, and resends it under the same key while its fate is unknown', async () => {
-    let fail = (_: Error) => {}
-    const send = answer()
-      .mockReturnValueOnce(new Promise((_, reject) => (fail = reject)))
-      .mockResolvedValueOnce({ state: 'answered', version: 2 })
+  it('keeps one send per question in flight: a reopened decision stays Sending and sends nothing more until it lands', async () => {
+    let land = (_: { state: 'answered'; version: number }) => {}
+    const send = answer().mockReturnValueOnce(new Promise((resolve) => (land = resolve)))
     const view = await openChart()
     fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
     fireEvent.click(view.getByRole('button', { name: 'Back to session run_a' }))
     fireEvent.click(await screen.findByRole('button', { name: `Review ${chart.text}` }))
     const again = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
+    fireEvent.click(again.getByRole('button', { name: 'Sending…' }))
+    fireEvent.click(again.getByRole('button', { name: 'Answer in words' }))
+    expect(again.queryByRole('textbox')).toBeNull()
     vi.mocked(api.attentionList).mockResolvedValue({ items: all.filter((item) => item.question?.id !== 'q-chart') })
-    fireEvent.click(again.getByRole('button', { name: /Confirm B/ }))
+    await act(async () => land({ state: 'answered', version: 2 }))
     expect(await screen.findByText('Answer sent to the session')).toBeDefined()
-    await act(async () => fail(new Error('request timed out')))
-    expect(send.mock.calls).toEqual([
-      ['q-chart', { option_id: 'b' }, { version: 2, idempotency_key: send.mock.calls[0][2]!.idempotency_key }],
-      ['q-chart', { option_id: 'b' }, { version: 2, idempotency_key: send.mock.calls[0][2]!.idempotency_key }],
-    ])
-    expect(screen.queryByText('request timed out')).toBeNull()
+    expect(send.mock.calls).toEqual([['q-chart', { option_id: 'b' }, { version: 2, idempotency_key: expect.any(String) }]])
   })
 
   it('keeps View answer on the refusal that outlives an answered-elsewhere decision', async () => {
@@ -1280,31 +1277,22 @@ describe('Focus round 1 of the picture states', () => {
     expect(view.getByText('The code moved from 7bd31ae to 9c42f06. These pictures were taken before the code moved.')).toBeDefined()
     expect(view.getByRole('button', { name: /Confirm B/ })).toBeDefined()
   })
-  it('records a late refusal for expired pictures against its own option after a newer send in words failed', async () => {
+
+  it('records a refusal for expired pictures that lands after the person left and came back', async () => {
     let refuse = (_: Error) => {}
-    const send = answer()
-      .mockReturnValueOnce(new Promise((_, reject) => (refuse = reject)))
-      .mockRejectedValueOnce(new Error('connection reset'))
-      .mockResolvedValue({ state: 'answered', version: 2 })
+    const send = answer().mockReturnValueOnce(new Promise((_, reject) => (refuse = reject)))
     const view = await openWith(shaped({}))
     fireEvent.click(view.getByRole('radio', { name: 'A, Daily bars' }))
     fireEvent.click(view.getByRole('button', { name: /Confirm A/ }))
     fireEvent.click(view.getByRole('button', { name: 'Back to session run_a' }))
     fireEvent.click(await screen.findByRole('button', { name: `Review ${chart.text}` }))
     const again = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
-    fireEvent.click(again.getByRole('button', { name: 'Answer in words' }))
-    fireEvent.change(again.getByRole('textbox', { name: 'Answer to session run_a' }), { target: { value: 'Use B.' } })
-    fireEvent.click(again.getByRole('button', { name: 'Send answer' }))
-    expect(await again.findByText('connection reset')).toBeDefined()
     await act(async () => refuse(outOfDate))
-    fireEvent.click(again.getByRole('button', { name: 'Cancel' }))
     fireEvent.click(again.getByRole('radio', { name: 'A, Daily bars' }))
     expect(again.getByText('Pictures expired')).toBeDefined()
+    expect(again.getByText('the pictures for this option expired')).toBeDefined()
     expect(again.queryByRole('button', { name: /Confirm A/ })).toBeNull()
-    expect(send.mock.calls).toEqual([
-      ['q-chart', { option_id: 'a' }, { version: 2, idempotency_key: expect.any(String) }],
-      ['q-chart', { text: 'Use B.' }, { version: 2, idempotency_key: expect.any(String) }],
-    ])
+    expect(send.mock.calls).toEqual([['q-chart', { option_id: 'a' }, { version: 2, idempotency_key: expect.any(String) }]])
   })
 
   it('says a zoomed picture expired when the size switched to lost its only picture', async () => {

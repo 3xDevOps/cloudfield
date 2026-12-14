@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { create } from 'zustand'
 import { ArrowLeft, ArrowUp, Check, CircleAlert, Clock, Columns2, GitCommitHorizontal, MessageSquare, Monitor, RefreshCw, Smartphone, ZoomIn } from '@/components/icons'
 import { blocks, choices, choiceOf, proofOf, refusalOf, type Choice, type Viewport } from '@/components/focus/decisions'
@@ -72,6 +72,19 @@ const pendingOf = (question: string, version: number, op: Operation) => `${quest
 /** Only a refusal with an RPC code came from the server; a gateway failure without one leaves the answer's fate unknown. */
 const definite = (err: unknown) => err instanceof ApiError && err.code !== undefined
 
+/** Questions with a send in flight, from any view of them: one at a time per question. */
+export const useBusy = create<Record<string, true>>(() => ({}))
+
+const setBusy = (id: string, busy: boolean) =>
+  useBusy.setState((all) => {
+    const { [id]: _, ...rest } = all
+    return busy ? { ...rest, [id]: true } : rest
+  }, true)
+
+/** The view that sent each question's last answer; it alone moves focus to and announces the outcome while it is shown. */
+const speakers = new Map<string, string>()
+const mountedViews = new Set<string>()
+
 /**
  * Each request for new pictures, by question and version, kept while the person looks elsewhere. The server operation
  * that sends one comes with 2d; until then the request is offered but nothing sets this, so nothing is sent.
@@ -89,7 +102,9 @@ useStore.subscribe((state, previous) => {
   useAttempts.setState({}, true)
   useAsks.setState({}, true)
   useExpired.setState({}, true)
+  useBusy.setState({}, true)
   pending.clear()
+  speakers.clear()
 })
 
 const setDraft = (id: string, draft: Draft | undefined) =>
@@ -293,6 +308,7 @@ function Words({ question: q, title, busy, followUp, onSend, onCancel, onReview 
   const draft = saved?.text ?? ''
   const behind = saved !== undefined && saved.version !== version
   const [empty, setEmpty] = useState(false)
+  const field = useId()
   const send = () => {
     if (busy || behind) return
     if (!draft.trim()) setEmpty(true)
@@ -306,7 +322,7 @@ function Words({ question: q, title, busy, followUp, onSend, onCancel, onReview 
         send()
       }}
     >
-      <label htmlFor={`words-${q.id}`} className="flex items-center gap-1.5 text-ui-sm text-text">
+      <label htmlFor={field} className="flex items-center gap-1.5 text-ui-sm text-text">
         <MessageSquare aria-hidden className="size-3.5" />
         {followUp ? 'Follow up in words' : 'Answer in words'}
       </label>
@@ -324,7 +340,7 @@ function Words({ question: q, title, busy, followUp, onSend, onCancel, onReview 
         </Callout>
       )}
       <Textarea
-        id={`words-${q.id}`}
+        id={field}
         autoFocus
         rows={2}
         aria-label={`Answer to ${title}`}
@@ -408,7 +424,18 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
   const [size, setSize] = useState<Size>()
   const [writing, setWriting] = useState(false)
   const shownArea = useRef<HTMLDivElement>(null)
-  const [busy, setBusy] = useState(false)
+  const busy = useBusy((s) => s[q.id] === true)
+  const me = useId()
+  useEffect(() => {
+    mountedViews.add(me)
+    return () => {
+      mountedViews.delete(me)
+    }
+  }, [me])
+  const speaker = speakers.get(q.id)
+  const speaks = speaker === undefined || speaker === me || !mountedViews.has(speaker)
+  const own = speaks ? focusOnShow : undefined
+  const alert = speaks ? 'alert' as const : undefined
   const attempt = useAttempts((s) => s[q.id])
   const draft = useWordDrafts((s) => s[q.id])
   const late = usePastDeadline(busy)
@@ -434,7 +461,7 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
   }
 
   const submit = async (op: Operation) => {
-    if (busy || !allowed(op)) return
+    if (useBusy.getState()[q.id] || !allowed(op)) return
     if (followUp && op.kind !== 'dismiss') {
       setAttempt(q.id, undefined)
       useStore.getState().openLaunchWithTask(followUpTask(item, q, op.kind === 'option' ? { option_id: op.option } : { text: op.text }), undefined, { question: q.id, workspace: item.workspace_id })
@@ -446,7 +473,8 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
     const seq = ++sends
     setAttempt(q.id, { version, op, key, seq, uncertain: false })
     const current = () => useAttempts.getState()[q.id]?.seq === seq
-    setBusy(true)
+    setBusy(q.id, true)
+    speakers.set(q.id, me)
     setReplaced(undefined)
     refused(q.id)
     const same = sameIdentity()
@@ -472,7 +500,7 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
       if (kind === 'changed') setSelected(undefined)
       refused(q.id, { title: item.title, text: kind === 'answered' ? 'This decision was answered elsewhere.' : message(err), kind: kind === 'failed' ? undefined : kind })
     } finally {
-      if (same()) setBusy(false)
+      if (same()) setBusy(q.id, false)
       void refreshAttention()
     }
   }
@@ -495,10 +523,12 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
   const confirm = () => {
     if (confirmable) void submit({ kind: 'option', option: choice.id })
   }
-  // Retry only resends the record as it failed, while it is still what the person has on screen.
+  // Retry only resends the record as it failed, while this view shows it: the option chosen, or the words open.
   const retry = attempt?.uncertain && attempt.version === version && allowed(attempt.op) && (
     attempt.op.kind === 'dismiss'
-      || !followUp && (attempt.op.kind === 'option' ? attempt.op.option === selected : draft?.version === version && draft.text.trim() === attempt.op.text)
+      || !followUp && (attempt.op.kind === 'option'
+        ? !writing && attempt.op.option === selected
+        : writing && draft?.version === version && draft.text.trim() === attempt.op.text)
   ) ? attempt.op : undefined
   const verb = followUp ? 'Follow up:' : 'Confirm'
   const defaultLine = fallback && q.deadline && !defaulted && (
@@ -547,14 +577,14 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
         </Callout>
       )}
       {expired && (
-        <Callout ref={problem === 'expired' ? focusOnShow : undefined} tabIndex={-1} tone="needs-you" role={problem === 'expired' ? 'alert' : 'status'} title={<span className="flex items-center gap-1.5"><CircleAlert aria-hidden className="size-4 shrink-0" />Pictures expired</span>} className="outline-none">
+        <Callout ref={problem === 'expired' ? own : undefined} tabIndex={-1} tone="needs-you" role={problem === 'expired' ? alert : 'status'} title={<span className="flex items-center gap-1.5"><CircleAlert aria-hidden className="size-4 shrink-0" />Pictures expired</span>} className="outline-none">
           {problem === 'expired' && refusal && choice && markOf(q.id, version, choice.id) in marks ? refusal : 'The session no longer has these pictures.'}
         </Callout>
       )}
       {replaced === 'pictures' && <Callout tone="needs-you" role="status">New pictures are ready. Review them before confirming.</Callout>}
       {replaced === 'changed' && problem !== 'changed' && <Callout tone="needs-you" role="status">This decision changed. Review it again.</Callout>}
       {problem === 'changed' && (
-        <Callout ref={focusOnShow} tabIndex={-1} tone="needs-you" role="alert" title="This decision changed. Review it again." className="outline-none">
+        <Callout ref={own} tabIndex={-1} tone="needs-you" role={alert} title="This decision changed. Review it again." className="outline-none">
           {refusal}
         </Callout>
       )}
@@ -603,14 +633,14 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
         {holder && <p className="text-ui-sm text-muted">{`${holderName} controls this session, so the question is theirs to answer.`}</p>}
         {problem === 'answered' && (
           <div className="flex flex-wrap items-center gap-3">
-            <p ref={focusOnShow} tabIndex={-1} role="alert" className="text-ui-sm text-text outline-none">This decision was answered elsewhere.</p>
+            <p ref={own} tabIndex={-1} role={alert} className="text-ui-sm text-text outline-none">This decision was answered elsewhere.</p>
             <Button variant="secondary" className={tall} onClick={onHistory}>View answer</Button>
           </div>
         )}
         {blocked && q.ended && <p className="text-ui-sm text-muted">This session has ended. New pictures are unavailable.</p>}
         {blocked && ask?.state === 'failed' && (
           <div className="flex flex-wrap items-center gap-3">
-            <div ref={focusOnShow} tabIndex={-1} role="alert" className="min-w-0 flex-1 text-ui-sm outline-none">
+            <div ref={own} tabIndex={-1} role={alert} className="min-w-0 flex-1 text-ui-sm outline-none">
               <p className="text-state-failed">Could not ask for new pictures</p>
               <p className="break-words text-muted">{ask.error}</p>
             </div>
@@ -619,7 +649,7 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
         )}
         {refusal && !problem && (
           <div className="flex flex-wrap items-center gap-3">
-            <div ref={focusOnShow} tabIndex={-1} role="alert" className="min-w-0 flex-1 text-ui-sm outline-none">
+            <div ref={own} tabIndex={-1} role={alert} className="min-w-0 flex-1 text-ui-sm outline-none">
               <p className="text-state-failed">Could not send your answer</p>
               <p className="break-words text-muted">{refusal}</p>
             </div>

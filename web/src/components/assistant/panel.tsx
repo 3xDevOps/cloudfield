@@ -174,7 +174,8 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
   if (status.state === 'setup') {
     const prompts = unsent(status.queue ?? [], undefined)
     return (
-      <div className="flex min-h-0 flex-1 flex-col">
+      // Cards, decisions and setup share one height: setup stays reachable by scrolling past them.
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         <DecidedCard />
         {cards}
         <AssistantDecisions />

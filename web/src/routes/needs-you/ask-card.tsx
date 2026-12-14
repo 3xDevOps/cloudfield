@@ -51,9 +51,14 @@ export const refused = (id: string, refusal?: Refusal) =>
   }, true)
 
 /** The refusals of answers whose question is no longer listed, each until the person dismisses it. */
-export function AnswerRefusals({ listed }: { listed: string[] }) {
+export function AnswerRefusals({ listed, only, onHistory = () => useStore.getState().navigate('needs-you', { tab: 'history' }) }: {
+  listed: string[]
+  /** The questions shown here; unset, every one. */
+  only?: string[]
+  onHistory?: () => void
+}) {
   const refusals = useAnswerRefusals()
-  const gone = Object.entries(refusals).filter(([id]) => !listed.includes(id))
+  const gone = Object.entries(refusals).filter(([id]) => !listed.includes(id) && (!only || only.includes(id)))
   if (gone.length === 0) return null
   return (
     <div className="mb-3 flex flex-col gap-3">
@@ -66,7 +71,7 @@ export function AnswerRefusals({ listed }: { listed: string[] }) {
           actions={(
             <>
               {refusal.kind === 'answered' && (
-                <Button size="sm" variant="secondary" onClick={() => useStore.getState().navigate('needs-you', { tab: 'history' })}>View answer</Button>
+                <Button size="sm" variant="secondary" onClick={onHistory}>View answer</Button>
               )}
               <Button size="sm" variant="secondary" onClick={() => refused(id)}>Dismiss</Button>
             </>
