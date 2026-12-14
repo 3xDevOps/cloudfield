@@ -617,7 +617,10 @@ func (s *Service) runParked(m *member, id string, ready <-chan struct{}) {
 		return
 	}
 	srv := s.toolServer(m)
-	rpcErr := unchanged(ctx, srv, c)
+	rpcErr := srv.Reachable(c.Method)
+	if rpcErr == nil {
+		rpcErr = unchanged(ctx, srv, c)
+	}
 	if rpcErr == nil {
 		a.Outcome, a.Approval = protocol.AssistantActionApproved, "card"
 		if err = s.noteAction(ctx, conv, m, a, c.Method+" runs now: you approved its card after the call that asked stopped waiting."); err != nil {

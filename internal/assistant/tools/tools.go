@@ -134,6 +134,9 @@ type Server struct {
 	// Delegates reports whether the member uses grants (store.DelegateEngaged);
 	// question.answer is refused to anyone else. Nil refuses it.
 	Delegates func(ctx context.Context) (bool, error)
+	// Access is the server's assistant-access option: with it off, the
+	// methods of accessTiers are not served.
+	Access bool
 }
 
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
@@ -236,11 +239,10 @@ func (s *Server) dispatchWatched(ctx context.Context, conn net.Conn, r *bufio.Re
 }
 
 func (s *Server) dispatch(ctx context.Context, req protocol.Request) (json.RawMessage, *protocol.Error) {
-	tier, allowed := tiers[req.Method]
+	tier, allowed := s.tier(req.Method)
 	if !allowed {
 		slog.Info("assistant tool", "method", req.Method, "tier", "none", "outcome", "method_not_found")
-		return nil, &protocol.Error{Code: protocol.CodeMethodNotFound, Message: fmt.Sprintf(
-			"method not found: %s; allowed methods: %s", req.Method, strings.Join(allowedMethods(), ", "))}
+		return nil, s.Reachable(req.Method)
 	}
 	if req.Method == protocol.MethodQuestionAnswer {
 		if rpcErr := s.answersQuestions(ctx); rpcErr != nil {
@@ -1252,15 +1254,6 @@ func docTopics() ([]string, error) {
 		}
 	}
 	return topics, nil
-}
-
-func allowedMethods() []string {
-	names := make([]string, 0, len(tiers))
-	for name := range tiers {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	return names
 }
 
 // capReader fails the read past left bytes so one oversized line cannot

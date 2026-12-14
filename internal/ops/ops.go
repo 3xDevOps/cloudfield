@@ -188,7 +188,10 @@ type Op struct {
 	Scope Scope
 	Tier  Tier
 	// Methods are every RPC method the op may call; a call to another fails.
-	Methods                []string
+	Methods []string
+	// Access marks an op the assistant offers only while the server's
+	// assistant-access option is on.
+	Access                 bool
 	Idempotent             bool
 	Destructive, OpenWorld bool
 	// waits marks an op that waits for a person or a launch and is safe
@@ -312,6 +315,11 @@ func (o Op) offer(t Tier) Op {
 	return o
 }
 
+func (o Op) behindAccess() Op {
+	o.Access = true
+	return o
+}
+
 func (o Op) calling(methods ...string) Op {
 	o.Methods = methods
 	return o
@@ -402,7 +410,20 @@ func (o Op) description(s Surface) string {
 }
 
 // Ops is the registry: every op either surface serves.
-var Ops = slices.Concat(readOps, launchOps, changesOps, writeOps, controlOps, actOps, prOps, memoryOps, watchOps, askOps, assistantOps, preferenceOps)
+var Ops = slices.Concat(
+	readOps,
+	launchOps,
+	changesOps,
+	writeOps,
+	controlOps,
+	actOps,
+	prOps,
+	memoryOps,
+	watchOps,
+	askOps,
+	assistantOps,
+	preferenceOps,
+)
 
 // RegisterConnector adds to srv the ops a ChatGPT or Claude connector
 // serves whose scope is granted, so tools/list shows none the connector
@@ -411,9 +432,10 @@ func RegisterConnector(srv *mcp.Server, call Call, granted func(Scope) bool, lon
 	register(srv, Connector, call, long, func(o Op) bool { return o.Scope != "" && granted(o.Scope) })
 }
 
-// RegisterAssistant adds to srv every op the assistant offers.
-func RegisterAssistant(srv *mcp.Server, call Call) {
-	register(srv, Assistant, call, nil, func(o Op) bool { return o.Tier != TierNone })
+// RegisterAssistant adds to srv every op the assistant offers; those
+// behind the assistant-access option only with access.
+func RegisterAssistant(srv *mcp.Server, call Call, access bool) {
+	register(srv, Assistant, call, nil, func(o Op) bool { return o.Tier != TierNone && (access || !o.Access) })
 }
 
 func register(srv *mcp.Server, s Surface, call Call, long *LongCalls, offered func(Op) bool) {

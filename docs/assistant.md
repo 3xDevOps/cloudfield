@@ -406,6 +406,15 @@ you wrote, then the page, then recent pages, and asks when more than one fits
 or you moved away from the session it last discussed. Only this assistant sees your
 page; assistants connected from outside Cloudfield, such as ChatGPT, do not.
 
+## What it reads
+
+Some reads sit behind the server option `assistant-access`
+([install.md](install.md#server-options)), off by default. Each gives the
+assistant only what you could see yourself in the dashboard or CLI with your
+role, checked on every call. With the option off, the assistant's tools do not
+list them, its tool socket answers `method not found: <method>`, and a card
+approved for one fails with that error and runs nothing.
+
 ## Approve an action
 
 An action that asks waits for you. The panel shows a card, **Approve this

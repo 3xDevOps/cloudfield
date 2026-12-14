@@ -85,6 +85,9 @@ type Config struct {
 	// Events records each failed card as its member's event; nil records
 	// none.
 	Events Events
+	// Access is the server's assistant-access option: it lets the assistant
+	// reach the reads the tool socket serves only with it on.
+	Access bool
 }
 
 // Events records a member's events. Satisfied by *memberevent.Recorder.
@@ -562,7 +565,8 @@ func (s *Service) open(ctx context.Context, m *member, agent string, row *store.
 func (s *Service) toolServer(m *member) *tools.Server {
 	srv := &tools.Server{Caller: grantGate{Caller: s.preferenceCaller(m, actionCaller{Caller: s.cfg.Caller(m.id), s: s, m: m}), s: s, m: m}, Confirm: s.approver(m), Member: string(m.id),
 		View:      func() protocol.AssistantViewContextResult { return s.turnView(m) },
-		Delegates: func(ctx context.Context) (bool, error) { return s.cfg.Store.DelegateEngaged(ctx, m.id) }}
+		Delegates: func(ctx context.Context) (bool, error) { return s.cfg.Store.DelegateEngaged(ctx, m.id) },
+		Access:    s.cfg.Access}
 	if s.watches != nil {
 		srv.Follow = func(ctx context.Context, run string) {
 			if _, followErr := s.watches.Follow(ctx, m.id, domain.RunID(run)); followErr != nil {
@@ -611,11 +615,15 @@ func (s *Service) openSession(ctx context.Context, m *member, agent string, laun
 	// The callback runs before Start returns; it learns its session then.
 	var own atomic.Pointer[acphost.Session]
 	profile, _ := harness.Lookup(agent)
+	env := []acp.EnvVariable{}
+	if s.cfg.Access {
+		env = append(env, acp.EnvVariable{Name: coordtransport.AssistantAccessEnv, Value: "1"})
+	}
 	cfg := acphost.Config{
 		LogPath: s.logPath(m.id),
 		Cwd:     scheduler.AssistantCwd,
 		MCPServers: []acp.McpServer{{Stdio: &acp.McpServerStdio{
-			Name: "aether", Command: coordtransport.BinaryPath, Args: []string{"mcp", "--assistant"}, Env: []acp.EnvVariable{},
+			Name: "aether", Command: coordtransport.BinaryPath, Args: []string{"mcp", "--assistant"}, Env: env,
 		}}},
 		SessionID:       resume,
 		ReplaceLost:     true,
