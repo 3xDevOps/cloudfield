@@ -28,12 +28,12 @@ export function useReach(): string {
   return `${reach}\n${useDropped((s) => s.count)}`
 }
 
-function read(runID: string, picture: QuestionPicture): Promise<string> {
-  const key = `${runID}/${picture.packet_id}/${picture.artifact_id}`
+function read(runID: string, packet: string, artifact: string): Promise<string> {
+  const key = `${runID}/${packet}/${artifact}`
   let pending = reads.get(key)
   if (!pending) {
     pending = api
-      .devArtifactDownload({ run_id: runID, artifact_id: picture.artifact_id, evidence_packet_id: picture.packet_id })
+      .devArtifactDownload({ run_id: runID, artifact_id: artifact, evidence_packet_id: packet })
       .then((blob) => URL.createObjectURL(blob))
     pending.catch(() => reads.delete(key))
     reads.set(key, pending)
@@ -49,18 +49,21 @@ export function usePicture(runID: string, wanted: QuestionPicture | undefined): 
   const reach = useReach()
   const [attempt, setAttempt] = useState(0)
   const [loaded, setLoaded] = useState<{ key: string; value: Loaded }>({ key: '', value: null })
-  const key = picture ? `${runID}/${picture.packet_id}/${picture.artifact_id}/${attempt}/${reach}` : ''
+  const packet = picture?.packet_id
+  const artifact = picture?.artifact_id
+  const key = picture ? `${runID}/${packet}/${artifact}/${attempt}/${reach}` : ''
+  // Keyed on the capture, not the picture record: each list read brings new records for the same capture.
   useEffect(() => {
-    if (!picture) return
+    if (packet === undefined || artifact === undefined) return
     let live = true
-    read(runID, picture).then(
+    read(runID, packet, artifact).then(
       (url) => live && setLoaded({ key, value: { url } }),
       (err: unknown) => live && setLoaded({ key, value: { error: message(err), denied: err instanceof ApiError && err.code === codeDenied } }),
     )
     return () => {
       live = false
     }
-  }, [runID, picture, key])
+  }, [runID, packet, artifact, key])
   return { loaded: loaded.key === key ? loaded.value : null, retry: () => setAttempt((n) => n + 1) }
 }
 

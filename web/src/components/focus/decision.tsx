@@ -1,5 +1,6 @@
 import { useId, useRef, useState, type ReactNode } from 'react'
 import { create, type StoreApi } from 'zustand'
+import { useShallow } from 'zustand/react/shallow'
 import { ArrowLeft, ArrowUp, Check, CircleAlert, Clock, Columns2, GitCommitHorizontal, Info, MessageSquare, Monitor, RefreshCw, Smartphone, ZoomIn } from '@/components/icons'
 import { blocks, choices, choiceOf, proofOf, reasonOf, refusalOf, type Choice, type Viewport } from '@/components/focus/decisions'
 import { Picture } from '@/components/focus/picture'
@@ -17,9 +18,8 @@ import { allowed as permitted } from '@/lib/permissions'
 import type { AttentionItem, AttentionQuestion, QuestionPicture } from '@/lib/types'
 import { cn, focusRingInset, randomID } from '@/lib/utils'
 import { answeredHere, followUpTask, noteHome, onWorkspaceLost, reaches, refused, useAnswerRefusals } from '@/routes/needs-you/ask-card'
-import { refreshAttention } from '@/routes/needs-you/attention'
+import { readOnce, refreshAttention, useAttention } from '@/routes/needs-you/attention'
 import { sameIdentity, useStore } from '@/store'
-import { useSelf } from '@/store/hooks'
 import { refusedByServer, usePastDeadline } from '@/store/optimistic'
 
 type Size = Viewport | 'compare'
@@ -129,6 +129,46 @@ async function askForPictures(item: AttentionItem, q: AttentionQuestion, surface
   }
 }
 
+/** How long Confirm on a decision with pictures waits for its list read before it sends with what the screen shows. */
+export const confirmReadMs = 1500
+
+/** What the screen shows of a decision with one option chosen; a read that changes it stops Confirm. */
+const shownOf = (q: AttentionQuestion | undefined, option: string) => q && JSON.stringify([
+  q.version ?? 1, q.state, q.ended, q.to_parent, q.answers, proofOf(q, option),
+  q.options?.find((o) => o.id === option)?.pictures?.map((p) => [p.digest, p.expired === true]),
+  q.pictures_requested?.by_name, q.pictures_requested?.at,
+])
+
+const listed = (list: { items?: AttentionItem[] | null; defaulted?: AttentionItem[] }, questionID: string) =>
+  [...(list.items ?? []), ...(list.defaulted ?? [])].find((i) => i.question?.id === questionID)?.question
+
+/**
+ * Reads the list once for Confirm, waiting at most `confirmReadMs`, so the server records the checkout a fresh read
+ * observed. Only Confirm compares it; a read that lands later, fails or is refused is undefined.
+ */
+async function readForConfirm() {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const read = await Promise.race([readOnce(), new Promise<undefined>((resolve) => (timer = setTimeout(() => resolve(undefined), confirmReadMs)))])
+  clearTimeout(timer)
+  return read
+}
+
+/** The press that owns each question's send, from its read to its answer: losing the workspace or the person ends it for good. */
+const presses = new Map<string, object>()
+
+/** Whether the viewer is the one the server takes this session's answers from now, as the controls show it. */
+function standing(s: ReturnType<typeof useStore.getState>, item: AttentionItem) {
+  const run = s.runs[item.run_id]
+  const viewer = s.info?.member.id
+  // The member in control, else the owner while nobody is. A run not loaded here leaves it to the list.
+  const vacant = run?.controller_member_id === ''
+  const recipient = vacant ? run.member_id : run?.controller_member_id
+  const holder = recipient && recipient !== viewer ? recipient : undefined
+  const role = s.workspaces[item.workspace_id]?.role ?? s.info?.member.role ?? null
+  const steers = !run || permitted('steer', { id: viewer ?? null, role }, { owner: run.member_id, protected: run.protected, steerOthers: s.workspaces[item.workspace_id]?.steer_others })
+  return { holder, vacant, steers }
+}
+
 /** Options the server refused because their pictures expired, by question, version and option: a new version leaves them behind. */
 export const useExpired = create<Record<string, true>>(() => ({}))
 const markOf = (question: string, version: number, option: string) => `${question}\n${version}\n${option}`
@@ -142,6 +182,7 @@ useStore.subscribe((state, previous) => {
   useBusy.setState({}, true)
   pending.clear()
   askKeys.clear()
+  presses.clear()
 })
 
 // Keys open with the question's id: alone, or followed by a line break and the version.
@@ -152,7 +193,7 @@ const forget = <T,>(store: StoreApi<Record<string, T>>, lost: Set<string>) => {
 }
 onWorkspaceLost((lost) => {
   for (const store of [useWordDrafts, useAttempts, useAsks, useExpired, useBusy] as StoreApi<Record<string, unknown>>[]) forget(store, lost)
-  for (const keys of [pending, askKeys]) for (const key of [...keys.keys()]) if (ofLost(key, lost)) keys.delete(key)
+  for (const keys of [pending, askKeys, presses]) for (const key of [...keys.keys()]) if (ofLost(key, lost)) keys.delete(key)
 })
 
 const setDraft = (id: string, draft: Draft | undefined) =>
@@ -481,15 +522,7 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
   const attempt = useAttempts((s) => s[q.id])
   const draft = useWordDrafts((s) => s[q.id])
   const late = usePastDeadline(busy)
-  const run = useStore((s) => s.runs[item.run_id])
-  const viewer = useStore((s) => s.info?.member.id)
-  const self = useSelf(item.workspace_id)
-  const steerOthers = useStore((s) => s.workspaces[item.workspace_id]?.steer_others)
-  // The server's recipient: the member in control, else the owner while nobody is. A run not loaded here leaves it to the list.
-  const vacant = run?.controller_member_id === ''
-  const recipient = vacant ? run.member_id : run?.controller_member_id
-  const holder = recipient && recipient !== viewer ? recipient : undefined
-  const steers = !run || permitted('steer', self, { owner: run.member_id, protected: run.protected, steerOthers })
+  const { holder, vacant, steers } = useStore(useShallow((s) => standing(s, item)))
   const holderName = useStore((s) => (holder ? memberName(s, holder) : undefined))
   const pick = choiceOf(q, q.pick)
   const fallback = choiceOf(q, q.default)
@@ -516,13 +549,33 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
       useStore.getState().openLaunchWithTask(followUpTask(item, q, op.kind === 'option' ? { option_id: op.option } : { text: op.text }), undefined, { question: q.id, workspace: item.workspace_id })
       return
     }
+    if (!reaches(item.workspace_id)) return
+    const press = {}
+    presses.set(q.id, press)
+    // A purge for the person or the workspace ends this press for good and frees its guard; a later press owns it then.
+    const owns = () => presses.get(q.id) === press
+    setBusy(q.id, true)
+    // Before any key or attempt, so a Confirm the read stops leaves nothing to resend.
+    if (op.kind === 'option' && hasPictures) {
+      const read = await readForConfirm()
+      if (!owns()) return
+      const shown = shownOf(q, op.option)
+      const now = standing(useStore.getState(), item)
+      const listNow = listed(useAttention.getState(), q.id)
+      if ((read && shownOf(listed(read, q.id), op.option) !== shown) || shownOf(listNow, op.option) !== shown || now.holder || !now.steers) {
+        presses.delete(q.id)
+        setBusy(q.id, false)
+        if (listNow?.version === q.version) setReplaced('changed')
+        void refreshAttention()
+        return
+      }
+    }
     const reserved = pendingOf(q.id, version, op)
     const key = pending.get(reserved) ?? randomID('answer')
     if (op.kind !== 'dismiss') pending.set(reserved, key)
     const seq = ++sends
     setAttempt(q.id, { version, op, key, seq, uncertain: false })
     const current = () => useAttempts.getState()[q.id]?.seq === seq
-    setBusy(q.id, true)
     setReplaced(undefined)
     refused(q.id)
     const same = sameIdentity()
@@ -557,7 +610,10 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
         by: surface,
       })
     } finally {
-      if (same()) setBusy(q.id, false)
+      if (owns()) {
+        presses.delete(q.id)
+        setBusy(q.id, false)
+      }
       void refreshAttention()
     }
   }

@@ -83,6 +83,18 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
+/** The list reads return once the next answer was sent; a read before it, as Confirm's own, still finds what the page shows. */
+function afterAnswer(next: AttentionItem[]) {
+  const sent = vi.mocked(api.questionAnswer).mock.calls.length
+  vi.mocked(api.attentionList).mockImplementation(async () => {
+    if (vi.mocked(api.questionAnswer).mock.calls.length > sent) {
+      items = next
+      vi.mocked(api.attentionList).mockImplementation(async () => ({ items }))
+    }
+    return { items }
+  })
+}
+
 async function openDecisions() {
   render(<AppShell />)
   await userEvent.click(await screen.findByRole('button', { name: 'Assistant' }))
@@ -104,7 +116,7 @@ describe('Focus in the Assistant', () => {
     fireEvent.click(view.getByRole('button', { name: 'Back to session run_a' }))
     fireEvent.click(view.getByRole('button', { name: `Review ${chart.text}` }))
     const decision = within(view.getByRole('region', { name: `Review ${chart.text}` }))
-    items = [ask(week)]
+    afterAnswer([ask(week)])
     fireEvent.click(decision.getByRole('button', { name: /Confirm B/ }))
     await waitFor(() => expect(api.questionAnswer).toHaveBeenCalledTimes(1))
     expect(vi.mocked(api.questionAnswer).mock.calls[0]).toEqual(['q-chart', { option_id: 'b' }, { version: 2, idempotency_key: expect.any(String) }])
@@ -112,6 +124,19 @@ describe('Focus in the Assistant', () => {
     expect(await view.findByText('1 decision left. 1 blocks work.')).toBeDefined()
     expect(view.getByText('Confirmed B · Hourly map')).toBeDefined()
     expect(api.assistantPrompt).not.toHaveBeenCalled()
+  })
+
+  it('reads the list before Confirm as Needs you does, and does not send when the read changes the chosen option', async () => {
+    vi.mocked(api.questionAnswer).mockResolvedValue({ state: 'answered', version: 2 })
+    const view = await openDecisions()
+    fireEvent.click(view.getByRole('button', { name: 'Back to session run_a' }))
+    fireEvent.click(view.getByRole('button', { name: `Review ${chart.text}` }))
+    const decision = within(view.getByRole('region', { name: `Review ${chart.text}` }))
+    items = [ask({ ...chart, current_revision: '9c42f06aa' }), ask(week)]
+    fireEvent.click(decision.getByRole('button', { name: /Confirm B/ }))
+    expect(await decision.findByText('This decision changed. Review it again.')).toBeDefined()
+    expect(decision.getByText('Pictures out of date')).toBeDefined()
+    expect(api.questionAnswer).not.toHaveBeenCalled()
   })
 
   it('shares one attempt with Needs you: an answer whose fate is unknown keeps its key across both homes', async () => {
@@ -134,7 +159,7 @@ describe('Focus in the Assistant', () => {
     vi.mocked(api.questionAnswer).mockResolvedValue({ state: 'answered', version: 2 })
     items = [ask(chart)]
     const view = await openDecisions()
-    items = []
+    afterAnswer([])
     fireEvent.click(within(view.getByRole('region', { name: `Review ${chart.text}` })).getByRole('button', { name: /Confirm B/ }))
     expect(await view.findByText('All decisions answered.')).toBeDefined()
     fireEvent.click(view.getByRole('button', { name: 'Back to Needs you' }))
@@ -241,7 +266,7 @@ describe('Focus in the Assistant, round 1', () => {
     vi.mocked(api.questionAnswer).mockRejectedValueOnce(elsewhere)
     const view = await openDecisions()
     act(() => refused('q-plain', { title: 'session run_b', text: 'a plain refusal', workspace: workspace.id }))
-    items = []
+    afterAnswer([])
     fireEvent.click(within(view.getByRole('region', { name: `Review ${chart.text}` })).getByRole('button', { name: /Confirm B/ }))
     const aside = within(await screen.findByRole('complementary', { name: 'Assistant' }))
     expect(await aside.findByText('Your answer to session run_a')).toBeDefined()
@@ -280,7 +305,7 @@ describe('Focus in the Assistant, round 1', () => {
     vi.mocked(api.questionAnswer).mockResolvedValue({ state: 'answered', version: 2 })
     const view = await openDecisions()
     expect(view.getByText('1 decision on weekly insights.').getAttribute('role')).toBe('status')
-    items = []
+    afterAnswer([])
     fireEvent.click(within(view.getByRole('region', { name: `Review ${chart.text}` })).getByRole('button', { name: /Confirm B/ }))
     expect(await view.findByText('All decisions answered.')).toBeDefined()
     items = [ask({ ...week, id: 'q-next' })]
@@ -317,7 +342,7 @@ describe('Focus in the Assistant, round 1', () => {
     items = [ask(chart)]
     vi.mocked(api.questionAnswer).mockResolvedValueOnce({ state: 'answered', version: 2 })
     const sheet = await onPhone()
-    items = []
+    afterAnswer([])
     fireEvent.click(within(await sheet.findByRole('region', { name: `Review ${chart.text}` })).getByRole('button', { name: /Confirm B/ }))
     fireEvent.click(await sheet.findByRole('button', { name: 'Back to Needs you' }))
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Assistant' })).toBeNull())
@@ -328,7 +353,7 @@ describe('Focus in the Assistant, round 1', () => {
     items = [ask(chart)]
     vi.mocked(api.questionAnswer).mockRejectedValueOnce(elsewhere)
     const sheet = await onPhone()
-    items = []
+    afterAnswer([])
     fireEvent.click(within(await sheet.findByRole('region', { name: `Review ${chart.text}` })).getByRole('button', { name: /Confirm B/ }))
     expect(await sheet.findByText('Your answer to session run_a')).toBeDefined()
     fireEvent.click(sheet.getByRole('button', { name: 'View answer' }))
@@ -360,7 +385,7 @@ describe('Focus in the Assistant, round 2', () => {
     const view = await openDecisions()
     fireEvent.click(view.getByRole('button', { name: 'Back to session run_a' }))
     fireEvent.click(view.getByRole('button', { name: `Review ${chart.text}` }))
-    items = [ask(week)]
+    afterAnswer([ask(week)])
     fireEvent.click(within(view.getByRole('region', { name: `Review ${chart.text}` })).getByRole('button', { name: /Confirm B/ }))
     expect(await view.findByText('Answer sent to the session')).toBeDefined()
     act(() => {
@@ -432,11 +457,13 @@ describe('Focus in the Assistant, round 2', () => {
     }))
     items = [ask(chart)]
     const view = await openDecisions()
+    afterAnswer([])
     fireEvent.click(within(view.getByRole('region', { name: `Review ${chart.text}` })).getByRole('button', { name: /Confirm B/ }))
+    await waitFor(() => expect(api.questionAnswer).toHaveBeenCalledTimes(1))
     act(() => useStore.setState({ workspaces: {} }))
-    items = []
     await act(async () => settle(land, fail))
     await act(() => refreshAttention())
+    expect(useAttention.getState().items).toEqual([])
     expect(vi.mocked(api.questionAnswer).mock.calls).toEqual([['q-chart', { option_id: 'b' }, { version: 2, idempotency_key: expect.any(String) }]])
     expect(useAnswerRefusals.getState()).toEqual({})
     expect(useSentAnswers.getState()).toEqual({})
@@ -487,7 +514,7 @@ describe('Focus in the Assistant, round 2', () => {
     items = [ask(chart)]
     vi.mocked(api.questionAnswer).mockRejectedValueOnce(elsewhere)
     const view = await openDecisions()
-    items = []
+    afterAnswer([])
     fireEvent.click(within(view.getByRole('region', { name: `Review ${chart.text}` })).getByRole('button', { name: /Confirm B/ }))
     const aside = within(await screen.findByRole('complementary', { name: 'Assistant' }))
     expect(await aside.findByText('Your answer to session run_a')).toBeDefined()
@@ -513,7 +540,7 @@ describe('Focus in the Assistant, round 2', () => {
   it('announces a departed decision\'s refusal only in the home that sent it', async () => {
     vi.mocked(api.questionAnswer).mockRejectedValueOnce(elsewhere)
     const { panel } = await both()
-    items = [ask(week)]
+    afterAnswer([ask(week)])
     fireEvent.click(panel().getByRole('button', { name: /Confirm B/ }))
     const aside = within(await screen.findByRole('complementary', { name: 'Assistant' }))
     expect(await aside.findByText('Your answer to session run_a')).toBeDefined()
@@ -526,7 +553,7 @@ describe('Focus in the Assistant, round 2', () => {
     items = [ask(chart)]
     vi.mocked(api.questionAnswer).mockRejectedValueOnce(elsewhere)
     const view = await openDecisions()
-    items = []
+    afterAnswer([])
     fireEvent.click(within(view.getByRole('region', { name: `Review ${chart.text}` })).getByRole('button', { name: /Confirm B/ }))
     const region = await screen.findByRole('region', { name: 'Decisions' })
     expect(await within(region).findByText('Your answer to session run_a')).toBeDefined()
