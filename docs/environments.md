@@ -101,13 +101,12 @@ Where `cfd-server` is not found, type `cloudfield-server`, the same command
 
 ## Install tools in your environment
 
-Open your environment with `cfd terminal`, or select **Environment** in the
-dashboard header (under **More navigation** on a narrow screen). It is a
-persistent shell where you install system tools and language runtimes, for
-example:
+Run `cloudfield terminal` on your computer or select **Environment** in
+the dashboard. In the environment, update the package lists before you
+install a tool. For example, install the PostgreSQL client.
 
 ```sh
-sudo apt-get install -y postgresql-client
+sudo apt-get update && sudo apt-get install -y postgresql-client
 ```
 
 Tools under `$HOME` (for example `~/.local/bin`) are available to sessions at once.
@@ -122,10 +121,11 @@ The workspace's setup script and variables apply to sessions, not to this termin
 
 ## Save the environment
 
-Select **Save environment** on the **Environment** page, or run:
+Leave the environment running. Select **Save environment** on the
+**Environment** page or run this in a second shell on your computer.
 
 ```sh
-cfd env save
+cloudfield env save
 ```
 
 Saving pauses the terminal for a few seconds while Docker commits it. The
@@ -851,11 +851,20 @@ does not.
 
 ### Setup script
 
+The examples below use a workspace named `web`. Substitute your workspace
+name. Check its current script before replacing it.
+
 ```sh
-cfd workspace env script                    # print it
-cfd workspace env script --file setup.sh    # replace it; - reads stdin
-cfd workspace env script --clear
+cloudfield workspace env script --workspace web
 ```
+
+To replace it with a local file, run
+
+```sh
+cloudfield workspace env script --workspace web --file setup.sh
+```
+
+To remove it, run `cloudfield workspace env script --workspace web --clear`.
 
 The script (for a Node project, one line: `npm ci`) runs in each new
 session's sandbox, after it starts and before the agent. It runs as `/bin/sh -ec`
@@ -891,11 +900,14 @@ replaced with `***`.
 
 ### Variables
 
+Check the current variables with `cloudfield workspace env list --workspace web`.
+To set a value for new sessions, run
+
 ```sh
-cfd workspace env list
-cfd workspace env set NODE_ENV=test API_URL=https://api.example.test
-cfd workspace env unset NODE_ENV
+cloudfield workspace env set --workspace web NODE_ENV=test
 ```
+
+To remove it, run `cloudfield workspace env unset --workspace web NODE_ENV`.
 
 A name cannot be empty or contain `=`, and cannot be either name of a variable
 Cloudfield sets inside sessions, such as `CLOUDFIELD_RUN_ID` or
@@ -924,20 +936,22 @@ A secret is a variable whose value the server stores and never returns. Its
 value is read from stdin, so it stays out of your shell history:
 
 ```sh
-cfd workspace env set --secret NPM_TOKEN < token.txt
-cfd workspace env set --secret NPM_TOKEN     # on a terminal: prompts, input hidden
+cloudfield workspace env set --workspace web --secret NPM_TOKEN
 ```
 
-`cfd workspace env list` and the dashboard show only the name, even to
-the workspace's owner or a super admin. To change a secret, set it again.
+Enter the value at the hidden prompt. For a script, redirect input from
+a protected file. The dashboard and `cloudfield workspace env list --workspace web`
+show only the name. Set the secret again to replace it.
 
-Import a `.env` file to add many at once. Values are stored as secrets unless
-you pass `--plain`. The dashboard's **Import .env…** previews each line first.
+To import a local file as secrets, check its contents first. The dashboard's
+**Import .env…** previews each line. From your computer, run
 
 ```sh
-cfd workspace env import .env
-cfd workspace env import --plain .env
+cloudfield workspace env import --workspace web .env
 ```
+
+Use `--plain` only for a file containing no secrets. It makes the imported
+values readable as ordinary variables.
 
 A project that needs the `.env` file, not just the variables, can import them
 as secrets and have the [setup script](#setup-script) write the file:
@@ -962,12 +976,17 @@ Off by default. When the workspace's owner or a super admin turns it on, the wor
 the hosts on its list, which starts as the hosts agents need (below):
 
 ```sh
-cfd workspace env egress on
-cfd workspace env egress allow pypi.example.com '*.mirror.example.com'
-cfd workspace env egress deny raw.githubusercontent.com
-cfd workspace env egress list
-cfd workspace env egress off
+cloudfield workspace env egress list --workspace web
 ```
+
+Choose the change you need.
+
+| Action | Command |
+| --- | --- |
+| Enable the list | `cloudfield workspace env egress on --workspace web` |
+| Add a host | `cloudfield workspace env egress allow --workspace web pypi.example.com` |
+| Remove that host | `cloudfield workspace env egress deny --workspace web pypi.example.com` |
+| Disable the list | `cloudfield workspace env egress off --workspace web` |
 
 The dashboard has the same switch and list under **Environment**. A host is an
 exact name, or `*.` and a domain, which matches every subdomain but not the

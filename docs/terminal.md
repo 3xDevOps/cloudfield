@@ -14,12 +14,15 @@ You can also reach a session over SSH from your own editor.
 
 ## Open your environment
 
+On your computer, open the main tab.
+
 ```sh
-cfd terminal                # open the main tab
-cfd terminal --tab t2       # open or create another tab
-cfd terminal status
-cfd terminal stop
+cloudfield terminal
 ```
+
+To open another tab, run `cloudfield terminal --tab t2` in a second
+terminal on your computer. Check the environment with
+`cloudfield terminal status`.
 
 In the dashboard, select **Environment** in the header (under **More
 navigation** on a narrow screen), or press `g` then `e`. The first open reads
@@ -33,7 +36,10 @@ keeps working. A new shell keeps the scrollback but starts with those modes off
 and on the normal screen. If a program killed under a running shell leaves
 mouse movement printing text at the prompt, run `reset`.
 
-**Stop environment…** stops the container and every tab process. Your home,
+To stop the environment and every tab process, select **Stop environment…**
+or run `cloudfield terminal stop` on your computer.
+
+Your home,
 saved image and unsaved changes remain. Saving, resetting and installing tools
 are in [environments.md](environments.md).
 
