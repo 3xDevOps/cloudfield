@@ -196,6 +196,9 @@ click **Retry fetch**, or **Source settings** to reconnect. **Settings → GitHu
 | Private Git URL | Same form with **Read-only deploy key**. Install the public key it shows at the Git host, then **Verify** and **Adopt candidate**. |
 | A clone on your computer | **From a local clone → Create from local clone**, then push the base branch. Needs the desktop app or `cloudfield gui` on that computer. Or [from the CLI](#from-the-cli). |
 
+**Developer nightly.** Linking a local clone adds the remote. Choose **Push now**
+or run the displayed Git command to put the branch on the server.
+
 [teams.md](teams.md) covers each source. A workspace can also run a setup script
 (such as `npm ci`) and set variables in new sessions: **Environment** on its
 **Repository** page, or `cloudfield workspace env`
