@@ -1778,20 +1778,26 @@ expired is refused with `CodeConflict`: `every picture of option <id> has
 expired; ask the session for new pictures, or answer in words`, with `data`
 `{"reason": "pictures_expired", "version": <n>, "state"}`. An option with at
 least one picture left can be picked, whatever the session's checkout did
-since. Answering adds no checkout read and waits for no observation.
-When the option has a `verified` picture whose packet has not expired,
-the answer, a person's or one through the Assistant or a connector,
-records the session's checkout as the server last saw it, with when it
-saw it, if that was at most 60 seconds before the answer, and records
-none otherwise; the answer's own time judges the 60 seconds and is the
-time the mail counts from. The server sees a checkout only through the
-reads a Needs you list makes for the questions its caller may answer
-(`current_revision` below): each one that returns to the list without an
-error is kept, with when the read started, unless a read that started
-later was kept already. A screenshot's reads are not kept for answers. A
-read that fails, is refused, is still running or ends past its deadline
-leaves the last one seen as it was. What the server saw is kept in
-memory, so a restart forgets it. The recorded checkout says what the
+since. Answering adds no checkout read of its own and waits for no
+observation; its admission still takes the server's authorization lock,
+as before. When the option has a `verified` picture whose packet has not
+expired, the answer, a person's or one through the Assistant or a
+connector, records the session's checkout as the server last saw it, with
+when it saw it, if that was at most 60 seconds before the answer, and
+records none otherwise; the answer's own time judges the 60 seconds and
+is the time the mail counts from. The server sees a checkout only through
+the reads a Needs you list makes for a member who is the question's
+recipient (`current_revision` below), including a list their connector or
+the Assistant acting for them asks for; workspace access or the right to
+steer alone causes none. Each such read that ends without an error is
+kept, with when it started, unless a read that started later was kept
+already, even when it ends after its list has answered; a read that found
+uncommitted changes is kept with its HEAD and those changes, though the
+list shows no revision for it. A screenshot's reads are not kept for
+answers. A read that fails, is refused, is still running or ends past
+its deadline leaves the last one seen as it was. What the server saw is
+kept in memory, so a restart forgets it, and the next list that has a
+question with pictures drops what is older than 60 seconds. The recorded checkout says what the
 server last saw, not what the person saw, nor that the pictures show that
 code. The answer is marked out of date
 when a `verified` picture of that option whose packet has not expired was
