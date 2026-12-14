@@ -79,8 +79,8 @@ func TestPicturesRequestIsTheRecipientsOncePerVersion(t *testing.T) {
 	}
 	_, perr := requestPictures(t, e.srv.Local(bob.ID), id, 2, "b0")
 	notAllowed("a collaborator's request with nobody in control", perr)
-	if questionRefusal(t, perr).Reason != protocol.ErrorReasonNotAllowed || !strings.Contains(perr.Message, "belongs to "+e.member.DisplayName) {
-		t.Fatalf("refusal = %v %s, want not_allowed naming the owner", perr, perr.Data)
+	if string(perr.Data) != string(notAllowedData) || strings.Contains(perr.Message, e.member.DisplayName) {
+		t.Fatalf("refusal = %v %s, want only the reason not_allowed", perr, perr.Data)
 	}
 	_, perr = requestPictures(t, e.srv.ConnectorLocal(ConnectorGrant{Member: e.member.ID}, "con-test", "ChatGPT",
 		[]string{ConnectorScopeRead, ConnectorScopeWrite, ConnectorScopeControl}), id, 2, "c0")
@@ -106,7 +106,7 @@ func TestPicturesRequestIsTheRecipientsOncePerVersion(t *testing.T) {
 	mails := pictureMails(t, e, run.ID)
 	want := "Your owner asks for new pictures for your question " + id + ". Take them again and replace that question's pictures; the question stays open. " +
 		"Replace them with `aether-internal ask --owner --question-file <path> --replaces " + id + "`, or aether_ask with replaces."
-	if len(mails) != 1 || mails[0].Body != want || mails[0].Kind != store.RunMessageKindMessage || mails[0].FromRun != run.ID {
+	if len(mails) != 1 || mails[0].Body != want || mails[0].Kind != store.RunMessageKindMessage || mails[0].FromRun != run.ID || mails[0].CorrelationID != id {
 		t.Fatalf("mails = %+v, want one message to the session: %q", mails, want)
 	}
 	listed := listedQuestion(t, e, e.member.ID, id)
@@ -189,5 +189,68 @@ func TestPicturesRequestRefusals(t *testing.T) {
 	}
 	if n := len(pictureMails(t, e, e.run.ID)); n != 1 {
 		t.Fatalf("%d mails, want only the first request's", n)
+	}
+}
+
+// A caller who may not ask learns only the reason not_allowed, whichever
+// check refuses them; a question version that shows no pictures is
+// refused with its own reason. Each request is audited.
+func TestPicturesRequestRefusalsTellOnlyTheRecipient(t *testing.T) {
+	e, svc := newQuestionEnv(t)
+	id := askPictures(t, e, svc, e.run, "k1", false)
+	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	_, vera := addMember(t, e, "Vera", domain.RoleViewer, false)
+	for name, caller := range map[string]*Local{
+		"a collaborator": e.srv.Local(bob.ID),
+		"a viewer":       e.srv.Local(vera.ID),
+		"a connector":    e.srv.ConnectorLocal(ConnectorGrant{Member: e.member.ID}, "con-test", "ChatGPT", []string{ConnectorScopeRead, ConnectorScopeWrite, ConnectorScopeControl}),
+		"the Assistant":  e.srv.AssistantLocal(e.member.ID),
+	} {
+		_, perr := requestPictures(t, caller, id, 2, "k-"+name)
+		if perr == nil || perr.Code != protocol.CodeDenied || string(perr.Data) != string(notAllowedData) ||
+			strings.Contains(perr.Message, e.member.DisplayName) || strings.Contains(perr.Message, "version") {
+			t.Fatalf("%s's request = %v %s, want Denied with only the reason not_allowed", name, perr, perr.Data)
+		}
+	}
+
+	plain := askOwner(t, svc, e.run.ID, "k2", protocol.CoordQuestionChoice{})
+	if _, perr := requestPictures(t, e.srv.Local(e.member.ID), plain, 1, "o1"); perr == nil || perr.Code != protocol.CodeConflict ||
+		questionRefusal(t, perr) != (protocol.QuestionRefusal{Reason: protocol.ErrorReasonNoPictures, Version: 1, State: protocol.QuestionOpen}) {
+		t.Fatalf("request for a question with no pictures = %v %s, want no_pictures", perr, perr.Data)
+	}
+	if q, err := e.db.QuestionByID(t.Context(), plain); err != nil || q.PicturesRequested != nil {
+		t.Fatalf("question = %+v, %v; want no request recorded", q, err)
+	}
+	if n := len(pictureMails(t, e, e.run.ID)); n != 0 {
+		t.Fatalf("%d mails after refused requests, want none", n)
+	}
+
+	audit, err := e.db.ListAudit(t.Context(), store.AuditQuery{Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	audited := 0
+	for _, a := range audit {
+		if a.Method == protocol.MethodQuestionPicturesRequest {
+			audited++
+		}
+	}
+	if audited == 0 {
+		t.Fatalf("audit = %+v, want the requests in it", audit)
+	}
+}
+
+// A question in a workspace the caller cannot reach gets the same
+// not-found as one that does not exist.
+func TestPicturesRequestNotFoundIsTheSameOutsideTheWorkspace(t *testing.T) {
+	e := newScopedTestEnv(t, nil)
+	svc := questionService(t, e)
+	id := askPictures(t, e, svc, e.run, "k1", false)
+	_, uma := addMember(t, e, "Uma", domain.RoleCollaborator, false)
+	for _, q := range []string{id, "q-missing"} {
+		_, perr := requestPictures(t, e.srv.Local(uma.ID), q, 2, "u-"+q)
+		if perr == nil || perr.Code != protocol.CodeNotFound || perr.Message != "question.pictures.request: unknown question "+q || perr.Data != nil {
+			t.Fatalf("request for %s from outside its workspace = %v, want the not-found of a missing question", q, perr)
+		}
 	}
 }

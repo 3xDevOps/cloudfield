@@ -37,10 +37,12 @@ type QuestionPicturesRequested struct {
 
 // The data.reason of a question.pictures.request refusal, beside
 // ErrorReasonVersionChanged: the session that asked ended, the question
-// is no longer open, or the caller may not ask for it. Data is a
-// QuestionRefusal.
+// is no longer open, the version asked for shows no pictures, or the
+// caller may not ask for it. Data is a QuestionRefusal, except that a
+// not_allowed refusal carries only its reason.
 const (
 	ErrorReasonSessionEnded   = "session_ended"
 	ErrorReasonQuestionClosed = "question_closed"
+	ErrorReasonNoPictures     = "no_pictures"
 	ErrorReasonNotAllowed     = "not_allowed"
 )

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -24,14 +25,18 @@ type PicturesRequest struct {
 // ended, which nothing would read.
 var ErrQuestionRunEnded = errors.New("store: the session that asked has ended")
 
+// ErrQuestionNoPictures is a request for new pictures for a question
+// version that shows none, so it has nothing to take again.
+var ErrQuestionNoPictures = errors.New("store: the question version shows no pictures")
+
 // RequestQuestionPictures records r as the request for new pictures for
 // version r.Version of open question id, and writes mail, addressed to the
 // run that asked it, in the same transaction. It reports false, writing
 // nothing, when another request for that version came first; a retry by
 // r.By under r.Key reports true and writes nothing. It fails ErrNotFound,
 // ErrQuestionsOff, ErrQuestionNeedsInput, ErrQuestionClosed,
-// ErrQuestionChanged or ErrQuestionRunEnded, returning the question as it
-// is for the last three.
+// ErrQuestionChanged, ErrQuestionNoPictures or ErrQuestionRunEnded,
+// returning the question as it is for the last four.
 func (d *DB) RequestQuestionPictures(ctx context.Context, id string, r PicturesRequest, mail *RunMessage) (bool, *RunMessage, *Question, error) {
 	if r.Version < 1 || r.By == "" || r.Key == "" || mail == nil {
 		return false, nil, nil, errors.New("store: request question pictures: version, member, key and mail are required")
@@ -70,6 +75,8 @@ func (d *DB) RequestQuestionPictures(ctx context.Context, id string, r PicturesR
 			return ErrQuestionClosed
 		case q.Version != r.Version:
 			return ErrQuestionChanged
+		case !slices.ContainsFunc(q.Options, func(o QuestionOption) bool { return len(o.Pictures) > 0 }):
+			return ErrQuestionNoPictures
 		case !live:
 			return ErrQuestionRunEnded
 		case q.PicturesRequested != nil && q.PicturesRequested.Version == q.Version:

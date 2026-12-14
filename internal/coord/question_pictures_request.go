@@ -28,7 +28,7 @@ func (s *Service) RequestQuestionPictures(ctx context.Context, id string, versio
 	if err != nil {
 		return false, nil, err
 	}
-	mail := &store.RunMessage{IdempotencyKey: fmt.Sprintf("%s%s:%d:pictures", questionMailPrefix, q.ID, version),
+	mail := &store.RunMessage{IdempotencyKey: fmt.Sprintf("%s%s:%d:pictures", questionMailPrefix, q.ID, version), CorrelationID: q.ID,
 		Body: fmt.Sprintf("Your owner asks for new pictures for your question %s. Take them again and replace that question's pictures; the question stays open. "+
 			"Replace them with `%s ask --owner --question-file <path> --replaces %s`, or aether_ask with replaces.", q.ID, s.cli(ctx, q.RunID), q.ID)}
 	requested, wrote, after, err := s.cfg.Questions.RequestQuestionPictures(ctx, id,

@@ -85,8 +85,9 @@ var auditedMethods = map[string]bool{
 	protocol.MethodAgentLoginRename: true,
 	protocol.MethodAgentLoginRemove: true,
 
-	protocol.MethodQuestionAnswer:  true,
-	protocol.MethodQuestionDismiss: true,
+	protocol.MethodQuestionAnswer:          true,
+	protocol.MethodQuestionDismiss:         true,
+	protocol.MethodQuestionPicturesRequest: true,
 }
 
 // assistantReads are the read-only methods the assistant calls that no

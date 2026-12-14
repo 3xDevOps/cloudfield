@@ -1851,12 +1851,23 @@ version has a request; a replacement, which raises the version, clears it.
 A request never answers or closes the question. It is refused with a
 `data` of `{"reason", "version", "state"}`: `session_ended` once the
 asking session ended, `question_closed` once the question is answered,
-defaulted or otherwise closed, and `version_changed` for another version
-than the current one, each `CodeConflict`; `not_allowed` for a caller who
-may not answer it (`CodeDenied`), and `control_held` while another member
-controls the session. A needs-input question takes none
-(`CodeInvalidParams`), and the method is `CodeUnavailable` while the server
-takes no picture questions.
+defaulted or otherwise closed, `version_changed` for another version than
+the current one, and `no_pictures` for a version that shows no pictures,
+each `CodeConflict`; `control_held` while another member controls the
+session. A caller who may not ask, whether a connector, the Assistant, a
+member without steer or one who does not answer the question now, gets
+`CodeDenied` with `data` `{"reason": "not_allowed"}` and nothing about the
+question. A question in a workspace the caller cannot reach gets the same
+`question.pictures.request: unknown question <id>` as one that does not
+exist. A needs-input question takes none (`CodeInvalidParams`), and the
+method is `CodeUnavailable` while the server takes no picture questions.
+Each request is in the audit history, as answers are.
+
+A protected session is not woken and cannot replace its pictures, so
+there `requested` only promises the request and its mail are stored.
+`by_name` is the requester's name when they asked. A retry under the first
+request's key returns `requested` even once the question moved to a later
+version.
 
 #### Where a person sees a question
 
