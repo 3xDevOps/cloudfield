@@ -46,7 +46,8 @@ export function WorkspaceRepository({ client = api, caps, workspace, initialLoca
 
   const packaged = androidGateway(caps)
   const notReady = source?.enabled === true && (source.status !== 'ready' || !source.accepted_commit)
-  const base = useSourceCheck(client, workspace.id, caps)
+  // Only onboarding checks the base; the settings page reads nothing extra.
+  const base = useSourceCheck(client, onNext ? workspace.id : undefined, caps)
   const verified = base.checked && base.error === null && caps.hasMethod('files.tree')
 
   return <section aria-label="Workspace repository" className="flex min-w-0 flex-col gap-4">
@@ -66,7 +67,7 @@ export function WorkspaceRepository({ client = api, caps, workspace, initialLoca
           : <>Linking adds an <Code>aether</Code> remote to your clone. Your history and origin stay as they are. To send <Code>{workspace.base_branch}</Code> to the server, choose <strong className="font-medium">Push now</strong> or run the Git command.</>}
       </p>
       {!local && <Button size="sm" variant="secondary" onClick={() => { setLocal(true); onLocalChange?.(true) }}>Link local repository</Button>}
-      {local && <RepoStep client={client} caps={caps} workspace={workspace} mirrored={source?.enabled === true} sourcePending={source === null} baseMissing={base.missing} onRecheck={base.retry} back={back} cancel={<Button size="sm" variant="secondary" onClick={() => { setLocal(false); onLocalChange?.(false) }}>Cancel</Button>} onNext={onNext ?? (() => { setLocal(false); onLocalChange?.(false) })} />}
+      {local && <RepoStep client={client} caps={caps} workspace={workspace} mirrored={source?.enabled === true} sourcePending={source === null} baseMissing={base.missing} rechecking={base.checking} onRecheck={base.retry} back={back} cancel={<Button size="sm" variant="secondary" onClick={() => { setLocal(false); onLocalChange?.(false) }}>Cancel</Button>} onNext={onNext ?? (() => { setLocal(false); onLocalChange?.(false) })} />}
     </div>}
     <div className="border-t border-seam pt-1">
       <Collapsible defaultOpen={advancedOpen}>

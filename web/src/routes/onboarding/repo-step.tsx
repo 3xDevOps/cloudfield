@@ -52,6 +52,7 @@ export function RepoStep({
   mirrored = false,
   sourcePending = true,
   baseMissing = false,
+  rechecking = false,
   onRecheck,
 }: {
   client: Api
@@ -65,6 +66,7 @@ export function RepoStep({
   sourcePending?: boolean
   /** The server answered that the workspace has no base branch yet. */
   baseMissing?: boolean
+  rechecking?: boolean
   onRecheck?: () => void
 }) {
   // In the UI slice so walking back does not ask for a connected path again.
@@ -440,7 +442,7 @@ export function RepoStep({
             )}
           </p>
           {unpushed && (
-            <Callout tone="needs-you" className="self-stretch" actions={onRecheck && <Button size="sm" variant="secondary" onClick={onRecheck}>Check again</Button>}>
+            <Callout tone="needs-you" className="self-stretch" actions={onRecheck && <Button size="sm" variant="secondary" aria-disabled={rechecking} onClick={rechecking ? undefined : onRecheck}>Check again</Button>}>
               Push <Code>{branch}</Code> before you start a session. You can set up an agent first.
             </Callout>
           )}

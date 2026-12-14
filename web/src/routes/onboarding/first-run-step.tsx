@@ -16,16 +16,19 @@ import { sameIdentity, useStore } from '@/store'
 import { rememberChoice, useLaunchDefaultsRead } from '@/store/launch-defaults'
 import { useCapability, useIsAdmin, useSelfRole } from '@/store/hooks'
 
-/** `missing` only when files.tree answers -32004, which it does when the workspace has no base yet, as the board reads it. */
+/** The server's files.tree refusal for a workspace without a base. The gateway's transport failures share its code. */
+const noBase = 'files.tree: workspace has no repository yet'
+
+/** A re-check keeps the last `missing` until it answers, so what shows it stays mounted. */
 export function useSourceCheck(client: Api, workspaceID: string | undefined, given?: Capability) {
   const gateway = useCapability()
   const caps = given ?? gateway
   const isAdmin = useIsAdmin()
-  const [check, setCheck] = useState<{ workspace: string; error: string | null; missing: boolean } | null>(null)
+  const [check, setCheck] = useState<{ workspace: string; error: string | null; missing: boolean; pending?: boolean } | null>(null)
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     let live = true
-    setCheck(null)
+    setCheck((last) => (last && last.workspace === workspaceID ? { ...last, pending: true } : null))
     if (!workspaceID) return
     void (async () => {
       let missing = false
@@ -38,7 +41,7 @@ export function useSourceCheck(client: Api, workspaceID: string | undefined, giv
         }
         if (caps.hasMethod('files.tree')) {
           await client.filesTree({ workspace_id: workspaceID, path: '' }).catch((cause: unknown) => {
-            missing = cause instanceof ApiError && cause.code === codeUnavailable
+            missing = cause instanceof ApiError && cause.code === codeUnavailable && cause.message === noBase
             throw cause
           })
         }
@@ -50,7 +53,8 @@ export function useSourceCheck(client: Api, workspaceID: string | undefined, giv
     return () => { live = false }
   }, [client, caps, isAdmin, workspaceID, attempt])
   const current = check?.workspace === workspaceID ? check : null
-  return { checked: current !== null, error: current?.error ?? null, missing: current?.missing ?? false, retry: () => setAttempt((n) => n + 1) }
+  const settled = current?.pending ? null : current
+  return { checked: settled !== null, error: settled?.error ?? null, missing: current?.missing ?? false, checking: !!current?.pending, retry: () => setAttempt((n) => n + 1) }
 }
 
 export function FirstRunStep({

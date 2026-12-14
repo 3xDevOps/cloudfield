@@ -269,6 +269,34 @@ describe('the base branch on the server', () => {
     expect(screen.getByRole('button', { name: 'Continue' })).toBeDefined()
   })
 
+  it('keeps Check again focused while the check runs again', async () => {
+    let answer: (error: ApiError) => void = () => {}
+    const filesTree = vi.fn().mockRejectedValueOnce(noBase()).mockReturnValueOnce(new Promise((_, reject) => { answer = reject }))
+    seed()
+    render(<WorkspaceRepository client={fakeApi({ filesTree })} caps={caps} workspace={workspace} initialLocal onNext={() => {}} />)
+    await screen.findByText(askToPush)
+    const again = screen.getByRole('button', { name: 'Check again' })
+    again.focus()
+    fireEvent.click(again)
+    await waitFor(() => expect(filesTree).toHaveBeenCalledTimes(2))
+    expect(again.getAttribute('aria-disabled')).toBe('true')
+    expect(document.activeElement).toBe(again)
+    await act(async () => answer(noBase()))
+    expect(again.getAttribute('aria-disabled')).toBe('false')
+    expect(document.activeElement).toBe(again)
+  })
+
+  it('checks nothing on the workspace settings page', async () => {
+    const filesTree = vi.fn(async () => { throw noBase() })
+    seed()
+    render(<WorkspaceRepository client={fakeApi({ filesTree })} caps={caps} workspace={workspace} initialLocal />)
+    await screen.findByRole('button', { name: 'Use a different repository' })
+    await act(async () => {})
+    expect(filesTree).not.toHaveBeenCalled()
+    expect(screen.queryByText(askToPush)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeDefined()
+  })
+
   it('labels Continue before the push', async () => {
     seed()
     render(<WorkspaceRepository client={fakeApi({ filesTree: vi.fn(async () => { throw noBase() }) })} caps={caps} workspace={workspace} initialLocal onNext={() => {}} />)
@@ -277,6 +305,7 @@ describe('the base branch on the server', () => {
 
   it.each([
     { check: 'failed', filesTree: vi.fn(async () => { throw new Error('connection refused') }), methods: ['*'] },
+    { check: 'could not reach the server', filesTree: vi.fn(async () => { throw new ApiError(200, 'server unreachable: dial tcp: connection refused', -32004) }), methods: ['*'] },
     { check: 'unsupported', filesTree: vi.fn(async () => ({ entries: [] })), methods: ['workspace.mirror.status'] },
   ])('claims nothing about the base when the check $check', async ({ filesTree, methods }) => {
     seed({ capabilities: { ...localCaps, methods } })
