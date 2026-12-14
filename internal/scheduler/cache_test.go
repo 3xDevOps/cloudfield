@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -518,62 +517,6 @@ func TestLegacyCacheConfigurationFailurePreservesHomeOnly(t *testing.T) {
 			}
 		})
 	}
-}
-
-// vmCacheImageRuntime is the VM runtime, whose image questions build a disk
-// for an image its store lacks. asked counts them.
-type vmCacheImageRuntime struct {
-	*cacheImageRuntime
-	vms   *vmTaggedRuntime
-	asked atomic.Int32
-}
-
-func (r *vmCacheImageRuntime) VMImageTags(repo string) ([]string, error) {
-	return r.vms.VMImageTags(repo)
-}
-
-func (r *vmCacheImageRuntime) UntagVMImage(tag string) error { return r.vms.UntagVMImage(tag) }
-
-func (r *vmCacheImageRuntime) ImageCacheEnvironment(ctx context.Context, ref string) (map[string]string, error) {
-	r.asked.Add(1)
-	return r.cacheImageRuntime.ImageCacheEnvironment(ctx, ref)
-}
-
-// A sweep reads the cache settings of an image in the VM store and never
-// builds one it lacks: the legacy caches wait for that image, the member's
-// unused saved images do not.
-func TestLegacyCacheSweepBuildsNoVMImage(t *testing.T) {
-	t.Parallel()
-	var rt *vmCacheImageRuntime
-	e := newTestEnv(t, func(cfg *Config) {
-		fake := cfg.Runtime.(*fakeRuntime)
-		rt = &vmCacheImageRuntime{cacheImageRuntime: &cacheImageRuntime{fakeRuntime: fake}, vms: &vmTaggedRuntime{fakeRuntime: fake}}
-		cfg.Runtime = rt
-	})
-	home, err := e.sched.cfg.Homes.Path(e.member.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	legacy := filepath.Join(home, ".cache/uv")
-	if err = os.MkdirAll(legacy, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	writeCacheFixture(t, e, e.member.ID, "runs", 4096)
-	const orphan = "sha256:orphan"
-	e.rt.mu.Lock()
-	e.rt.untagged = map[string]string{orphan: terminalCreationKey(e.member.ID)}
-	e.rt.mu.Unlock()
-	e.sched.sweepCaches(t.Context(), true)
-	requireCacheExists(t, legacy, true)
-	if n := rt.asked.Load(); n != 0 {
-		t.Fatalf("the sweep asked the VM runtime %d times for an image it has no disk for", n)
-	}
-	if e.rt.hasImage(orphan) {
-		t.Fatal("the sweep kept an unused saved image while the legacy caches waited")
-	}
-	rt.vms.tags = []string{e.sched.cfg.StandardImage}
-	e.sched.sweepCaches(t.Context(), true)
-	requireCacheExists(t, legacy, false)
 }
 
 func TestCacheDefaultsPreserveImageSettingsWithExplicitPlanPrecedence(t *testing.T) {

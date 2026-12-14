@@ -384,7 +384,6 @@ func (s *Scheduler) sweepCaches(ctx context.Context, pressure bool) {
 			if info.Pool != memberhome.CachePoolTerminal {
 				return
 			}
-			s.sweepMemberImages(ctx, info.Member, "")
 			// Legacy caches share HOME, so both pools' owners must be absent.
 			// Under pressure open runs, retained containers and terminals do
 			// not block removal: applyCacheEnvironment sends every container's
@@ -417,6 +416,7 @@ func (s *Scheduler) sweepCaches(ctx context.Context, pressure bool) {
 					}
 				}
 			}
+			s.sweepMemberImages(ctx, info.Member, "")
 		}()
 	}
 	// Unlocked so a long trim never delays a launch: owners keep using the

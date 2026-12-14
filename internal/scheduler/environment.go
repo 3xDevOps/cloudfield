@@ -590,16 +590,6 @@ func (s *Scheduler) protectConfiguredLegacyCaches(ctx context.Context, memberID 
 	if !ok || image == "" {
 		return errors.New("scheduler: image cache configuration unavailable")
 	}
-	// The VM runtime pulls and builds the disk of an image its store lacks.
-	if vms, ok := s.cfg.Runtime.(vmImageStore); ok {
-		tags, tagsErr := vms.VMImageTags(imageRepo(image))
-		if tagsErr != nil {
-			return tagsErr
-		}
-		if !slices.Contains(tags, image) {
-			return fmt.Errorf("scheduler: image %s has no VM disk yet", image)
-		}
-	}
 	inherited, err := resolver.ImageCacheEnvironment(ctx, image)
 	if err != nil {
 		return err

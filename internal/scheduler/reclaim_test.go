@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"context"
 	"errors"
 	"maps"
 	"os"
@@ -218,7 +219,9 @@ func TestTheHostSweepFreesCachesBeforeSavedMemory(t *testing.T) {
 // that terminal, before any sandbox is marked due for release.
 func TestTheHostSweepRemovesTheImageAStoppedTerminalHeld(t *testing.T) {
 	t.Parallel()
-	e, _, _ := newSaveEnv(t, false)
+	e, _, _ := newSaveEnv(t, false, func(cfg *Config) {
+		cfg.Runtime = cacheEnvironmentSaveRuntime{cfg.Runtime.(*saveRuntime)}
+	})
 	e.asleepACP(t)
 	if _, err := e.sched.EnsureTerminal(t.Context(), e.member.ID); err != nil {
 		t.Fatal(err)
@@ -251,6 +254,14 @@ func TestTheHostSweepRemovesTheImageAStoppedTerminalHeld(t *testing.T) {
 	if due := releasesDue(e.sched); e.rt.hasImage(held) || len(due) != 0 {
 		t.Fatalf("image kept %t, due %v; want the image the stopped terminal held removed and nothing due", e.rt.hasImage(held), due)
 	}
+}
+
+// cacheEnvironmentSaveRuntime reads an image's cache settings, as Docker and
+// the VM runtime do, so the pressure sweep reaches a member's images.
+type cacheEnvironmentSaveRuntime struct{ *saveRuntime }
+
+func (cacheEnvironmentSaveRuntime) ImageCacheEnvironment(context.Context, string) (map[string]string, error) {
+	return map[string]string{}, nil
 }
 
 // The host sweep marks one sandbox at a time: the largest sleeping one,
