@@ -126,6 +126,37 @@ which is latched), and escape the session cgroup ([Checkouts](#checkouts)).
 The VM, not these settings, is what isolates it from the host and from other
 sessions.
 
+## Paravirtual spinlocks
+
+The guest kernel is built without `CONFIG_PARAVIRT_SPINLOCKS`. Cloud
+Hypervisor passes the host's `KVM_FEATURE_PV_UNHALT` to the guest, and a
+kernel built with the option then makes a vCPU that waits long for a
+contended spinlock halt until the lock's holder wakes it with the
+`KVM_HC_KICK_CPU` hypercall. On a host from Linux 6.15 on, KVM drops a kick
+that lands just before the waiter halts if an async page fault completes on
+that vCPU in between (`kvm_arch_async_page_present` clears `pv_unhalted`). A
+waiter with interrupts off then halts for good, and the other vCPUs spin in
+`smp_call_function_many_cond` waiting for it to answer their interrupts.
+Async page faults are common here: a woken guest's memory is read from its
+memory file as it touches it ([Save and restore](#save-and-restore)). An NMI
+wakes the halted vCPU, and the guest carries on with nothing lost
+([failure-handling.md](../docs/failure-handling.md#what-happens-when)).
+
+Without the option, a waiter spins on the test-and-set lock the kernel uses
+in a VM without paravirtual spinlocks, and never halts. That lock is unfair,
+and `vcpu_is_preempted` always reads false: a vCPU waiting on another's
+function call no longer yields to it when the host has descheduled it, mutex
+and rwsem spinners keep spinning on a descheduled owner, and the scheduler no
+longer passes over descheduled idle vCPUs. Steal time and paravirtual TLB
+flushes and IPIs stay. On GitHub runners with Linux 7.0 on an AMD EPYC 9V45,
+an 8-vCPU guest on 4 host CPUs ran fork and page allocation loops as fast as
+with paravirtual spinlocks, and answered commands as quickly; larger guests,
+other CPUs and build workloads were not measured. The `nopvspin` boot option
+also avoids the halt, but it switches to the fair queued lock, under which
+the same guest ran a sixth of the forks and answered commands four times
+slower. A VM booted before this change keeps paravirtual spinlocks through
+every sleep until it next starts from its disks.
+
 ## Kernel command line
 
 The server builds these arguments with `guest.Config.KernelArgs`, which puts

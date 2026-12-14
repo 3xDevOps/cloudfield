@@ -538,7 +538,10 @@ release's guest kernel at `/usr/local/lib/aether/vmlinux`.
 Use the supplied kernel unless you build your own. The `--vm-kernel`
 flag (config key `vm-kernel`) selects another path. Start from the
 [kernel configuration for v0.10.0](https://github.com/3xDevOps/cloudfield/blob/v0.10.0/images/kernel/config-x86_64)
-or the matching file for your release.
+or the matching file for your release. Leave `CONFIG_PARAVIRT_SPINLOCKS`
+off, which the v0.10.0 configuration turns on: with it, a VM on a host from
+Linux 6.15 on can freeze until it gets an NMI
+([What happens when](failure-handling.md#what-happens-when)).
 
 **Developer nightly.** For fast iteration with a custom guest kernel,
 use Linux 5.14 or newer so Git can write checkout objects. Enable

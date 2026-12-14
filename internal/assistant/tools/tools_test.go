@@ -447,10 +447,97 @@ func TestResumeOfAnEndedSessionAsksTheMemberFirst(t *testing.T) {
 }
 
 // The assistant's client waits for a card only on the methods
-// coordtransport lists, so a resume that can ask for one is listed.
-func TestAResumeCallOutlastsItsCard(t *testing.T) {
-	if !slices.Contains(coordtransport.ConfirmedMethods, protocol.MethodRunResume) {
-		t.Fatalf("%s can wait for a card, but coordtransport.ConfirmedMethods does not list it: the call gives up before the member decides", protocol.MethodRunResume)
+// coordtransport lists, so a pause or resume that can ask for one is listed.
+func TestAPauseOrResumeCallOutlastsItsCard(t *testing.T) {
+	for _, method := range []string{protocol.MethodRunPause, protocol.MethodRunResume} {
+		if !slices.Contains(coordtransport.ConfirmedMethods, method) {
+			t.Errorf("%s can wait for a card, but coordtransport.ConfirmedMethods does not list it: the call gives up before the member decides", method)
+		}
+	}
+}
+
+type sessionCaller struct {
+	fakeCaller
+	run  string
+	fail *protocol.Error
+}
+
+func (c *sessionCaller) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
+	if method == protocol.MethodRunGet {
+		_, _ = c.fakeCaller.Call(ctx, method, params)
+		if c.fail != nil {
+			return nil, c.fail
+		}
+		return json.RawMessage(`{"run":` + c.run + `}`), nil
+	}
+	return c.fakeCaller.Call(ctx, method, params)
+}
+
+// The Assistant asks before pausing or resuming another member's session,
+// and before resuming a session that has no sandbox, which starts a new
+// one; pausing or resuming the member's own session that keeps its sandbox
+// runs at once.
+func TestPauseAndResumeAskFirstForAnotherMembersSessionOrNoSandbox(t *testing.T) {
+	session := func(member, sandbox string) string {
+		return `{"id":"run-1","title":"Fix login","member_id":"` + member + `","status":"running","sandbox":` + sandbox + `}`
+	}
+	awake := `{"state":"awake"}`
+	for _, tc := range []struct {
+		name, method, run, card string
+	}{
+		{"pause of the member's own session", protocol.MethodRunPause, session("m1", awake), ""},
+		{"resume of the member's own session", protocol.MethodRunResume, session("m1", awake), ""},
+		{"pause of another member's session", protocol.MethodRunPause, session("m2", awake), `Pause session run-1 ("Fix login"), owned by Grace`},
+		{"resume of another member's session", protocol.MethodRunResume, session("m2", awake), `Resume session run-1 ("Fix login"), owned by Grace`},
+		{"resume of a session whose sandbox was released", protocol.MethodRunResume, session("m1", `{"state":"none","released_at":"2026-12-01T10:00:00Z"}`),
+			`Resume session run-1 ("Fix login") in a new sandbox`},
+		{"resume of a session with no sandbox and no release", protocol.MethodRunResume, session("m1", `{"state":"none"}`),
+			`Resume session run-1 ("Fix login") in a new sandbox`},
+		{"resume of a session whose sandbox is being released", protocol.MethodRunResume, session("m1", `{"state":"releasing","step":"Saving work"}`),
+			`Resume session run-1 ("Fix login") in a new sandbox`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var cards []protocol.AssistantConfirmation
+			caller := &sessionCaller{run: tc.run}
+			srv := &Server{Caller: caller, Member: "m1", Confirm: func(_ context.Context, c protocol.AssistantConfirmation) error {
+				cards = append(cards, c)
+				return errors.New("no")
+			}}
+			raw, _ := json.Marshal(protocol.RunIDParams{RunID: "run-1"})
+			_, perr := srv.dispatch(t.Context(), protocol.Request{Method: tc.method, Params: raw})
+			ran := slices.Contains(caller.called(), tc.method)
+			if tc.card == "" {
+				if perr != nil || len(cards) != 0 || !ran {
+					t.Fatalf("%v, cards %+v, called %v; want it called with no card", perr, cards, caller.called())
+				}
+				return
+			}
+			if perr == nil || perr.Code != protocol.CodeDenied || ran || len(cards) != 1 || cards[0].Summary != tc.card {
+				t.Fatalf("declined: %v, cards %+v, called %v; want one card %q and no call", perr, cards, caller.called(), tc.card)
+			}
+			if other := strings.Contains(tc.card, "owned by"); cards[0].OtherMember != other || other && cards[0].OtherOwner != "Grace" {
+				t.Fatalf("card marks another member %v, owner %q", cards[0].OtherMember, cards[0].OtherOwner)
+			}
+		})
+	}
+}
+
+// A pause or resume of a session the Assistant cannot read is refused with
+// the server's error, before any card or call.
+func TestPauseAndResumeOfASessionThatCannotBeReadAreRefused(t *testing.T) {
+	for _, method := range []string{protocol.MethodRunPause, protocol.MethodRunResume} {
+		t.Run(method, func(t *testing.T) {
+			caller := &sessionCaller{fail: &protocol.Error{Code: protocol.CodeNotFound, Message: "run not found: run-1"}}
+			srv := &Server{Caller: caller, Member: "m1", Confirm: func(context.Context, protocol.AssistantConfirmation) error {
+				t.Error("a card was raised")
+				return nil
+			}}
+			raw, _ := json.Marshal(protocol.RunIDParams{RunID: "run-1"})
+			_, perr := srv.dispatch(t.Context(), protocol.Request{Method: method, Params: raw})
+			if perr == nil || perr.Code != protocol.CodeNotFound || !strings.Contains(perr.Message, "run not found: run-1") || slices.Contains(caller.called(), method) {
+				t.Fatalf("%v, called %v; want the not-found error and no call", perr, caller.called())
+			}
+		})
 	}
 }
 
