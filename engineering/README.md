@@ -21,6 +21,14 @@ under `docs/`. Put new contributor guides here and add them to this index.
   [follow the UI conventions](../docs/styles.md).
 - [Build the VM helper](../docs/vm-guest.md).
 
+## Shared user and contributor guides
+
+Keep these references in the user guides. Contributors use the same pages.
+
+- [Dashboard gateways](../docs/local-gateway.md)
+- [Session coordination](../docs/coordination.md)
+- [MCP bridge](../docs/mcp-bridge.md)
+
 ## Maintain listings and examples
 
 - [Prepare the ChatGPT plugin](../docs/chatgpt-plugin.md) or
