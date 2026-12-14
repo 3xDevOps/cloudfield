@@ -44,7 +44,7 @@ func TestSessionDirAliasFitsAFullKernelCommandLine(t *testing.T) {
 		},
 		Sockets: []guest.Socket{{Port: 1025, Path: "/run/aether/coord3.sock"}, {Port: 1026, Path: "/run/aether-signing/agent.sock"}},
 	}
-	const base = "root=/dev/vda ro rootfstype=ext4 init=/init console=ttyS0 quiet panic=-1 page_reporting.page_reporting_order=0"
+	const base = "root=/dev/vda ro rootfstype=ext4 init=/init console=ttyS0 quiet panic=-1 page_reporting.page_reporting_order=0 nopvspin"
 	var line string
 	for i := 0; ; i++ {
 		next := cfg

@@ -126,6 +126,25 @@ which is latched), and escape the session cgroup ([Checkouts](#checkouts)).
 The VM, not these settings, is what isolates it from the host and from other
 sessions.
 
+## Paravirtual spinlocks
+
+The kernel's own arguments include `nopvspin`, so a vCPU that waits on a
+contended spinlock spins instead of halting until the lock's holder wakes it
+with the `KVM_HC_KICK_CPU` hypercall. The guest would otherwise use the
+halting wait, since Cloud Hypervisor passes on the host's
+`KVM_FEATURE_PV_UNHALT`. On a host from Linux 6.15 on, KVM drops a kick that
+lands just before the waiter halts if an async page fault completes on that
+vCPU in between (`kvm_arch_async_page_present` clears `pv_unhalted`). A
+waiter with interrupts off then halts for good, and the other vCPUs spin in
+`smp_call_function_many_cond` waiting for it to answer their interrupts.
+Async page faults are common here: a woken guest's memory is read from its
+memory file as it touches it ([Save and restore](#save-and-restore)). An NMI
+wakes the halted vCPU, and the guest carries on with nothing lost
+([failure-handling.md](../docs/failure-handling.md#what-happens-when)). The
+other paravirtual features, such as steal time and `vcpu_is_preempted`, stay
+on. A VM booted before `nopvspin` keeps the halting wait through every sleep
+until it next starts from its disks.
+
 ## Kernel command line
 
 The server builds these arguments with `guest.Config.KernelArgs`, which puts
