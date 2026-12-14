@@ -11,15 +11,18 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/ops"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/secretscreen"
 )
 
 // testRead is a read only accessTiers lists, for the tests: no read method
 // is behind the option yet.
 const testRead = "test.read"
 
+var testReadShape = secretscreen.Shape{Fields: []string{"title", "items[].name", "notes"}}
+
 func withTestRead(t *testing.T) {
 	t.Helper()
-	t.Cleanup(AccessMethodForTest(testRead, false))
+	t.Cleanup(AccessMethodForTest(testRead, false, testReadShape))
 }
 
 // serveServer serves s on a new tool socket and returns its path.

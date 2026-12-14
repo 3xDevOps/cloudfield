@@ -1,0 +1,273 @@
+// Package secretscreen screens what a read behind the assistant-access
+// option returns before it leaves the assistant's tool socket: it keeps
+// only the fields a method lists, drops credential files, and replaces
+// text shaped like a known secret in every string and key. It is not a
+// scanner: a secret in a shape it does not know passes.
+package secretscreen
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/profile"
+)
+
+// Shape is what Reply keeps of a method's reply.
+type Shape struct {
+	// Fields are the reply's fields the assistant receives, as dotted
+	// paths with [] for each item of an array, such as "entries[].name";
+	// a path keeps everything below it. Every other field is dropped.
+	Fields []string
+	Files  Files
+}
+
+// Files says where a call names files of a checkout, for the files rule.
+type Files struct {
+	// Read is the request field naming a file the reply holds whole, under
+	// content.
+	Read string
+	// List is the reply field listing paths, or entries whose Key field is
+	// a path; Dir is the request field those paths are relative to.
+	List, Key, Dir string
+}
+
+// ErrCredentialFile refuses a credential file, or a read whose content the
+// files rule cannot clear whole.
+var ErrCredentialFile = errors.New("credential file: not read")
+
+// Request refuses a call that reads a credential file whole.
+func Request(s Shape, params json.RawMessage) error {
+	if s.Files.Read == "" {
+		return nil
+	}
+	if CredentialFile(stringField(params, s.Files.Read)) {
+		return ErrCredentialFile
+	}
+	return nil
+}
+
+// Reply is reply as the assistant may receive it: the files rule, then
+// only s's fields, then the text rule on every string and key.
+func Reply(s Shape, params, reply json.RawMessage) (json.RawMessage, error) {
+	dec := json.NewDecoder(bytes.NewReader(reply))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, fmt.Errorf("secretscreen: decode the reply: %w", err)
+	}
+	root, _ := v.(map[string]any)
+	if root == nil {
+		return nil, errors.New("secretscreen: the reply is not an object")
+	}
+	if err := s.Files.apply(params, root); err != nil {
+		return nil, err
+	}
+	kept, _ := keep(root, tree(s.Fields))
+	out, err := json.Marshal(screen(kept))
+	if err != nil {
+		return nil, fmt.Errorf("secretscreen: encode the reply: %w", err)
+	}
+	return out, nil
+}
+
+var pemBegin = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*-----`)
+
+func (f Files) apply(params json.RawMessage, root map[string]any) error {
+	if f.Read != "" {
+		content, _ := root["content"].(string)
+		if truncated, _ := root["truncated"].(bool); truncated || pemBegin.MatchString(content) {
+			return ErrCredentialFile
+		}
+	}
+	if f.List == "" {
+		return nil
+	}
+	items, _ := root[f.List].([]any)
+	dir := stringField(params, f.Dir)
+	kept := make([]any, 0, len(items))
+	for _, item := range items {
+		p, _ := item.(string)
+		if entry, ok := item.(map[string]any); ok && f.Key != "" {
+			p, _ = entry[f.Key].(string)
+		}
+		if !CredentialFile(path.Join(dir, p)) {
+			kept = append(kept, item)
+		}
+	}
+	if items != nil {
+		root[f.List] = kept
+	}
+	return nil
+}
+
+func stringField(raw json.RawMessage, field string) string {
+	var fields map[string]any
+	_ = json.Unmarshal(raw, &fields)
+	s, _ := fields[field].(string)
+	return s
+}
+
+// keyFiles are credential files named by an exact path component.
+var keyFiles = []string{".netrc", ".git-credentials", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"}
+
+// CredentialFile reports whether p, a slash-separated path in a checkout,
+// is a credential file. Every component counts, at any depth: one the
+// member home's deny names cover, .netrc, .git-credentials, gh/hosts.yml,
+// anything below .ssh but *.pub, a private key's name, or *.key, *.p12 or
+// *.pfx.
+func CredentialFile(p string) bool {
+	p = path.Clean(p)
+	if profile.DeniedBasename(p, memberhome.ShippedDenyNames()) {
+		return true
+	}
+	parts := strings.Split(strings.ToLower(p), "/")
+	last := parts[len(parts)-1]
+	for i, part := range parts {
+		switch {
+		case slices.Contains(keyFiles, part),
+			strings.HasSuffix(part, ".key"), strings.HasSuffix(part, ".p12"), strings.HasSuffix(part, ".pfx"),
+			part == "hosts.yml" && i > 0 && parts[i-1] == "gh",
+			part == ".ssh" && i < len(parts)-1 && !strings.HasSuffix(last, ".pub"):
+			return true
+		}
+	}
+	return false
+}
+
+// node is a trie of field paths; a node without children keeps everything
+// below it.
+type node map[string]node
+
+func tree(paths []string) node {
+	root := node{}
+	for _, p := range paths {
+		n := root
+		for _, step := range steps(p) {
+			if n[step] == nil {
+				n[step] = node{}
+			}
+			n = n[step]
+		}
+	}
+	return root
+}
+
+// steps splits "entries[].name" into entries, [] and name.
+func steps(p string) []string {
+	var out []string
+	for _, part := range strings.Split(p, ".") {
+		name, items := strings.CutSuffix(part, "[]")
+		out = append(out, name)
+		if items {
+			out = append(out, "[]")
+		}
+	}
+	return out
+}
+
+// keep is what n keeps of v, and false when it keeps nothing.
+func keep(v any, n node) (any, bool) {
+	if len(n) == 0 {
+		return v, true
+	}
+	switch v := v.(type) {
+	case map[string]any:
+		out := map[string]any{}
+		for key, child := range n {
+			if value, ok := v[key]; ok && key != "[]" {
+				if kept, ok := keep(value, child); ok {
+					out[key] = kept
+				}
+			}
+		}
+		return out, true
+	case []any:
+		child, ok := n["[]"]
+		if !ok {
+			return nil, false
+		}
+		out := make([]any, 0, len(v))
+		for _, item := range v {
+			if kept, ok := keep(item, child); ok {
+				out = append(out, kept)
+			}
+		}
+		return out, true
+	}
+	return nil, false
+}
+
+func screen(v any) any {
+	switch v := v.(type) {
+	case string:
+		return Text(v)
+	case []any:
+		for i := range v {
+			v[i] = screen(v[i])
+		}
+		return v
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for key, value := range v {
+			out[Text(key)] = screen(value)
+		}
+		return out
+	}
+	return v
+}
+
+const secret = "[secret]"
+
+var (
+	urlPattern = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"'<>]+`)
+	shapes     = []*regexp.Regexp{
+		regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*-----.*?(?:-----END [A-Z0-9 ]*-----|$)`),
+		regexp.MustCompile(`gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+`),
+		regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{16,}`),
+		regexp.MustCompile(`\bxox[abposr]-[A-Za-z0-9-]+`),
+	}
+	bearer = regexp.MustCompile(`(?i)\b(bearer[ \t]+)[A-Za-z0-9._~+/=-]{8,}`)
+	pair   = regexp.MustCompile(`(?i)([A-Za-z0-9_.-]*(?:token|secret|password|passwd|api_key|apikey|private_key|credential)[A-Za-z0-9_.-]*["']?[ \t]*[:=][ \t]*)("[^"\n]*"|'[^'\n]*'|[^\s,;]+)`)
+)
+
+// Text is s with every URL cut to its scheme, host and plain path
+// segments, then each known secret shape replaced by [secret]: GitHub,
+// OpenAI-style and Slack tokens, a Bearer credential, a PEM block, and the
+// value of a NAME=value or NAME: value pair whose name says it is a token,
+// secret, password, API key, private key or credential.
+func Text(s string) string {
+	s = urlPattern.ReplaceAllStringFunc(s, screenURL)
+	for _, re := range shapes {
+		s = re.ReplaceAllString(s, secret)
+	}
+	s = bearer.ReplaceAllString(s, "${1}"+secret)
+	return pair.ReplaceAllString(s, "${1}"+secret)
+}
+
+// screenURL keeps raw's scheme, host and path, with each path segment
+// longer than 24 characters or holding a digit replaced by *; userinfo,
+// query and fragment are dropped. Punctuation that ends a sentence stays
+// outside the URL.
+func screenURL(raw string) string {
+	trimmed := strings.TrimRight(raw, ".,;:!?)]}")
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Host == "" {
+		return secret + raw[len(trimmed):]
+	}
+	segments := strings.Split(u.EscapedPath(), "/")
+	for i, seg := range segments {
+		if utf8.RuneCountInString(seg) > 24 || strings.ContainsAny(seg, "0123456789") {
+			segments[i] = "*"
+		}
+	}
+	return u.Scheme + "://" + u.Host + strings.Join(segments, "/") + raw[len(trimmed):]
+}

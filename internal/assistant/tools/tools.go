@@ -24,6 +24,7 @@ import (
 	"github.com/3xDevOps/cloudfield/docs"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/secretscreen"
 	"github.com/3xDevOps/cloudfield/internal/templates"
 )
 
@@ -244,6 +245,12 @@ func (s *Server) dispatch(ctx context.Context, req protocol.Request) (json.RawMe
 		slog.Info("assistant tool", "method", req.Method, "tier", "none", "outcome", "method_not_found")
 		return nil, s.Reachable(req.Method)
 	}
+	shape, screened := accessShape(req.Method)
+	if screened {
+		if err := secretscreen.Request(shape, req.Params); err != nil {
+			return nil, screenError(req.Method, err)
+		}
+	}
 	if req.Method == protocol.MethodQuestionAnswer {
 		if rpcErr := s.answersQuestions(ctx); rpcErr != nil {
 			slog.Info("assistant tool", "method", req.Method, "tier", tier, "outcome", "no_grants")
@@ -268,6 +275,12 @@ func (s *Server) dispatch(ctx context.Context, req protocol.Request) (json.RawMe
 		tier = tierConfirmed
 	}
 	result, rpcErr := s.run(ctx, req, tier)
+	if rpcErr == nil && screened {
+		var err error
+		if result, err = secretscreen.Reply(shape, req.Params, result); err != nil {
+			result, rpcErr = nil, screenError(req.Method, err)
+		}
+	}
 	outcome := "ok"
 	if rpcErr != nil {
 		outcome = fmt.Sprintf("error %d", rpcErr.Code)

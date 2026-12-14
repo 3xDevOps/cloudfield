@@ -415,6 +415,22 @@ role, checked on every call. With the option off, the assistant's tools do not
 list them, its tool socket answers `method not found: <method>`, and a card
 approved for one fails with that error and runs nothing.
 
+Before a read reaches your model provider, Cloudfield removes credential files
+and text shaped like known tokens, keys and passwords; a secret printed in
+another form, in a terminal, a log or a page, and anything in a picture, is not
+removed. A credential file is one whose path, at any depth, has a part named
+`.env`, `.env.*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `.netrc`,
+`.git-credentials`, `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`, an agent's
+sign-in file such as `credentials.json` or `oauth_creds.json`, `hosts.yml` in a
+`gh` folder, or anything in a `.ssh` folder but `*.pub`; reading one answers
+`credential file: not read`, and so does a file holding a `-----BEGIN` line
+or one the server returns cut short.
+Text such as `ghp_…`, `github_pat_…`, `sk-…`, `xoxb-…`, `Bearer …`, a PEM block
+or the value of `DB_PASSWORD=…` reads `[secret]`. A link keeps its host and
+path; its user name, password, query and fragment are dropped, and a path part
+longer than 24 characters or holding a digit reads `*`. Each read returns only
+the fields it lists.
+
 ## Approve an action
 
 An action that asks waits for you. The panel shows a card, **Approve this

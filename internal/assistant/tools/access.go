@@ -1,18 +1,24 @@
 package tools
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/secretscreen"
 )
 
 // accessTiers are the methods the assistant reaches only while the
 // server's assistant-access option is on, by the bridge, the raw socket or
 // an approved card.
 var accessTiers = map[string]string{}
+
+// fields is, per method of accessTiers, what secretscreen.Reply keeps of
+// its reply: the fields the assistant receives, and where it names files.
+var fields = map[string]secretscreen.Shape{}
 
 // tier is method's tier and whether the socket serves it: tiers always,
 // accessTiers only with Access.
@@ -43,13 +49,32 @@ func (s *Server) allowedMethods() []string {
 	return names
 }
 
-// AccessMethodForTest adds method to accessTiers, confirmed or a read,
-// until restore: no method is behind the option yet.
-func AccessMethodForTest(method string, confirmed bool) (restore func()) {
+// accessShape is what the screen keeps of method's reply, for a method of
+// accessTiers, which is screened whatever its tier.
+func accessShape(method string) (secretscreen.Shape, bool) {
+	if _, ok := accessTiers[method]; !ok {
+		return secretscreen.Shape{}, false
+	}
+	return fields[method], true
+}
+
+func screenError(method string, err error) *protocol.Error {
+	if errors.Is(err, secretscreen.ErrCredentialFile) {
+		return &protocol.Error{Code: protocol.CodeDenied, Message: method + ": " + err.Error()}
+	}
+	return &protocol.Error{Code: protocol.CodeInternal, Message: method + ": " + err.Error()}
+}
+
+// AccessMethodForTest adds method to accessTiers, confirmed or a read, and
+// its shape to fields, until restore: no method is behind the option yet.
+func AccessMethodForTest(method string, confirmed bool, shape secretscreen.Shape) (restore func()) {
 	tier := tierRead
 	if confirmed {
 		tier = tierConfirmed
 	}
-	accessTiers[method] = tier
-	return func() { delete(accessTiers, method) }
+	accessTiers[method], fields[method] = tier, shape
+	return func() {
+		delete(accessTiers, method)
+		delete(fields, method)
+	}
 }

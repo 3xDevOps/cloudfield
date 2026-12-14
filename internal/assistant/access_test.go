@@ -7,6 +7,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/secretscreen"
 )
 
 // testReview is a confirmed method only accessTiers lists, for the tests.
@@ -16,7 +17,7 @@ const testReview = "test.review"
 // method behind assistant-access, approved and left for a restart, fails
 // at the restart while the option is off, and its call never runs.
 func TestApprovedCardOfAnAccessMethodFailsWhileAccessIsOff(t *testing.T) {
-	t.Cleanup(tools.AccessMethodForTest(testReview, true))
+	t.Cleanup(tools.AccessMethodForTest(testReview, true, secretscreen.Shape{Fields: []string{"state"}}))
 	w := newCardWorld(t)
 	kill := w.leaveCard()
 	row, err := w.db.AssistantCard(t.Context(), w.member, kill.ID)
