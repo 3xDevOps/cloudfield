@@ -1695,6 +1695,9 @@ or a question in a workspace the caller cannot reach, both refuse with
 answered or dismissed it and the device the call came from, when the
 connection names one; both methods are in the
 [audit history](connectors.md#audit-history) with the question id.
+Another member's entry is listed only to a reader who reaches every
+workspace of the asking session, and an unknown question's entry names
+no workspace.
 
 #### Where a person sees a question
 
