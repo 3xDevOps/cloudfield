@@ -11,6 +11,7 @@ Status: design for building. Nothing in it is built yet. Every fact about today'
 - A screenshot of what a terminal or the preview browser shows now is a read. Anything that navigates, clicks or types is not, and no such action is reachable in this release.
 - Config file contents and environment values wait for a later release. No new CLI commands in this release.
 - Linear: only the four Linear reads that exist today are offered to the Assistant. No new Linear method or screen. Tracker work is vendor-neutral and belongs to the connections release.
+- **Terminal text, CI log tails and pictures stay in Release 1**, with the residual of §1.5. The member's own session agents already send the same terminal content to the model provider the member chose. Condition: the guide says in one plain sentence what is screened and what is not (R1-c), and `assistant-access` stays off by default.
 
 ## 0. Shape of the release
 
@@ -25,22 +26,22 @@ Status: design for building. Nothing in it is built yet. Every fact about today'
 |---|---|---|---|---|
 | R1-a | 1.02 | The guide and instructions say the Assistant runs in its own sandbox | ~60 | 1 Opus |
 | R1-b | 1.03 | Local checks run a scripted Assistant that calls real tools | ~400 | 1 Opus |
-| R1-c | new | The `assistant-access` option, the secret screens, the outside-read rule and the connector refusal | ~550 | 2 + security |
-| R1-d | 1.04 | Read a session's files, evidence packets and git status | ~300 | 2 + security |
-| R1-e | 1.05 | Read a session's dev terminals and preview browser as text | ~250 | 1 Opus |
+| R1-c | new | The `assistant-access` option, the secret screen, the outside-read rule and the connector rules | ~650 | 2 + security |
+| R1-d | 1.04 | Read a session's files, evidence packets and git status | ~280 | 2 + security |
+| R1-e | 1.05 | Read a session's dev terminals and preview browser as text | ~260 | 1 Opus |
 | R1-f | 1.06 | The Assistant looks at an existing capture as a picture | ~350 | 2 + security |
 | R1-g | 1.07 | Read server version, disk, load, capacity, hosts, cost, audit | ~280 | 1 Opus |
 | R1-h | 1.08 | Read a release's notes and the update state | ~230 | 1 Opus |
 | R1-i | 1.09 | A super admin's Assistant reads the server's own log, redacted | ~320 | 2 + security |
 | R1-j | 1.10a | Read a PR's size, files and checks, also for a PR no session made | ~400 | 2 + security |
-| R1-k | 1.10b | Read a failing check's log, its annotations and the merge queue | ~400 | 2 + security |
-| R1-l | 1.11 | See who owns and controls sessions, plus team state | ~300 | 1 Opus |
+| R1-k | 1.10b | Read a failing check's log, its annotations and the merge queue | ~380 | 2 + security |
+| R1-l | 1.11 | See who owns and controls sessions, plus team state | ~310 | 1 Opus |
 | R1-m | 1.12 | Mark a result reviewed on a card; read a long request | ~230 | 2 + security |
 | R1-n | 1.13 | Read the member's own settings and accounts | ~250 | 1 Opus |
 | R1-o | 1.14 | Read Linear issues | ~180 | 1 Opus |
 | R1-p | 1.15 + proof | Evals, the tool-list byte test, the fake GitHub, the proof | ~450 | 1 Opus |
 | follow-up | 1.16 | Not in the release PR: a one-line PR that turns `assistant-access` on by default | ~20 | owner's yes after the proof |
-| **Total** | | | **~4,970** | |
+| **Total** | | | **~5,050** | |
 
 "2 + security" means a second reviewer from another model family and a security pass, as CLAUDE.md requires for authorization or credential changes. The release PR's diff is far over 400 lines, so the whole-release round always has two reviewers.
 
@@ -78,7 +79,8 @@ Status: design for building. Nothing in it is built yet. Every fact about today'
 |---|---|
 | `internal/ops/ops.go:405` (`var Ops = slices.Concat(...)`) | R1-c rewrites it with one slice name per line. Each later part adds one line, in alphabetical order. |
 | `accessTiers` map that R1-c adds in `internal/assistant/tools/tools.go` beside `tiers` (`:44-113`) | One line per method, in a block appended after the previous part's block. |
-| `screens` map that R1-c adds beside `accessTiers` (§1.5) | One line per method, naming its screen. |
+| `fields` map that R1-c adds beside `accessTiers` (§1.5) | One line per method, listing the result fields it returns. |
+| Canned replies of `TestEveryStringOfANewReadIsScreened` (§1.5) | One per new method. |
 | `assistantReads` in `internal/sshd/audit.go:94-99` | One line per new read method. |
 | `docs/assistant.md` "What it reads" table that R1-c adds | One row per part. |
 | `coordtransport.ConfirmedMethods` (`internal/coordtransport/client.go:40-45`) | R1-c adds the reversible methods (§1.3 rule 3); R1-m adds `run.review`. |
@@ -145,28 +147,33 @@ Every part states how it meets these five principles. Each requirement below nam
 - A read that streams or makes several outside calls re-checks authority between steps, using the method's existing `authorize` callback: R1-f (capture bytes), R1-j and R1-k (GitHub).
 - GitHub reads resolve the credential on every call; no token is cached across calls (R1-j).
 
-**P2. No secret values.** Tokens, keys, sign-in files, environment values and `.env`-like file contents never reach the Assistant. The screens of §1.5 run on the server side of the tool socket, per method, so a raw socket call gets exactly what the op gets. Where §1.5 says a screen is not reliable, the read is cut (see "Deferred") or the residual risk is listed for the liaison.
+**P2. No secret values.** Tokens, keys, sign-in files, environment values and `.env`-like file contents never reach the Assistant. One screen (§1.5) runs at one place, the server side of the tool socket, on every string of every new read's reply, so a raw socket call gets exactly what the op gets and no field is left to a per-field choice. Where §1.5 says the screen is not reliable, the read is cut (see "Deferred") or the residual is stated in the guide.
 
 **P3. Read text is data (A2).** No call that passes without a card may be driven by text a read brought in.
 - Requirement (R1-c): from the first passed `accessTiers` read in a conversation until that conversation ends, auto-approval (`internal/assistant/confirm.go:227-248`), approval rules (`grant.RuleMethods`, `internal/grant/decide.go:92`) and grant passes (`confirm.go:252-260`) do not apply to that conversation: every confirmed call shows its card.
 - The reversible tier (`run.pause`, `run.resume`, `assistant.remember`, `watch.create`, `watch.update`; `tools.go:80-81, 103, 109-110`) is raised to a card in such a conversation, as `dispatch` already raises a relay (`tools.go:265-267`). R1-c adds `run.pause` and `assistant.remember` to `coordtransport.ConfirmedMethods`, so the call outlasts the card.
 - The mark lasts for the conversation, not the turn, because the agent keeps the text in its context across turns. It is kept in memory per conversation generation; after a server restart, every conversation that began before it counts as marked.
 - The socket reports each passed `accessTiers` read to the service through a hook beside `Follow`; the agent cannot clear the mark.
-- Tests: `TestOutsideReadStopsAutoApprovalForTheConversation`, `TestOutsideReadRaisesReversibleCallsToACard`, `TestConversationFromBeforeARestartCountsAsMarked`, `TestANewConversationIsUnmarked`.
+- In a marked conversation, `dispatch` does not try the keyed `template.launch` replay (`replayTemplateLaunch`, `internal/assistant/tools/tools.go:410-412, 475-496`), which runs before the card and follows the run it returns: the call goes straight to its card.
+- Tests: `TestOutsideReadStopsAutoApprovalForTheConversation`, `TestOutsideReadRaisesReversibleCallsToACard`, `TestConversationFromBeforeARestartCountsAsMarked`, `TestANewConversationIsUnmarked`, `TestMarkedConversationSkipsTheLaunchReplay` (no `replay_only` call reaches the server, no launch receipt is reserved, no watch is made before the card is approved).
 - The text-level defense stays as well: read text goes under `untrusted` with `untrustedRule` (rule 4 below).
 
 **P4. No connector reach (A1, A12).**
 - Directly: each new op's `Scope` is empty, and `RegisterConnector` registers only ops whose `o.Scope != ""` (`internal/ops/ops.go:411`). The server refuses any method missing from `connectorMethodScopes` to every connector call (`connector_scope.go:113-123`); no new method is added there.
-- Through `assistant.ask`: a connector's prompt runs an Assistant turn whose reply goes back to the connector (`internal/sshd/assistant_ask.go:158-163, 254-255`), and `grantGate` (`internal/assistant/connector.go:290-310`) checks only reversible calls. Requirement (R1-c): on a turn whose origin door is a connector, every `accessTiers` method is refused with `<method> is not available to connector turns`, before any card is raised. No connector scope covers the new reads in Release 1.
-- `aether_read_request` and `aether_mark_reviewed` keep their existing connector scopes (`internal/ops/read.go:100`, `internal/ops/write.go:132`); the connector surface is unchanged.
-- Tests: `TestNewOpsHaveNoConnectorScope` covers the nine new tools only (B2); `TestConnectorTurnCannotCallAccessReads`; `TestConnectorTurnRaisesNoMarkReviewedCard`.
+- Through `assistant.ask`: a connector's prompt runs an Assistant turn whose reply goes back to the connector (`internal/sshd/assistant_ask.go:158-163, 254-255`), and `grantGate` (`internal/assistant/connector.go:290-310`) checks only reversible calls. The turn runs in the member's own conversation (`internal/assistant/assistant.go:585-586`, resume), and the reply filter withholds only saved preferences (`connector.go:190-224`). So the rule holds for three things, not only the turn's own calls. Requirements (R1-c):
+  1. **The turn's calls.** An `accessTiers` call on the socket is served only while a turn runs whose origin door is the member's own (not a connector). Otherwise it is refused with `<method> is not available to connector turns` (connector origin) or `<method> needs a turn the member started` (no turn running: `member.turn()`, `assistant.go:1072-1078`, returns an empty origin), before any card is raised.
+  2. **The conversation's content.** While `assistant-access` is on, a connector prompt is refused on a conversation that carries the outside-read mark of P3, with `assistant.ask: this conversation has read session content; start a new conversation in Cloudfield to ask from <connector>`. It is checked when `assistant.ask` queues the prompt and again when the queue sends it (`dispatch`, `internal/assistant/queue.go:235-259`), so a prompt queued before a read is refused too. The member's new conversation clears the mark.
+  3. **The socket's lifetime.** From the moment a connector-origin prompt is sent to an adapter process until that process is stopped, every `accessTiers` call on the member's tool socket is refused, whatever the current turn's origin. `endEntry` clears the turn's origin before `endTurn` stops the adapter (`queue.go:273-296, 339-363`), and a failed stop leaves the process to the next start; the refusal holds through both.
+- No connector scope covers the new reads in Release 1. `aether_read_request` and `aether_mark_reviewed` keep their existing connector scopes (`internal/ops/read.go:100`, `internal/ops/write.go:132`); the connector surface is unchanged.
+- Tests: `TestNewOpsHaveNoConnectorScope` covers the nine new tools only (B2); `TestConnectorTurnCannotCallAccessReads`; `TestConnectorTurnRaisesNoMarkReviewedCard`; `TestReadWithNoTurnRunningIsRefused`; `TestConnectorPromptIsRefusedOnAMarkedConversation`; `TestConnectorPromptQueuedBeforeAReadIsRefusedWhenSent`; `TestConnectorTurnsShellCannotReadAfterTheTurnEnds` (a call between `endEntry` and `endTurn`, and one after a failed stop).
 
-**P5. Off means off, and a read never changes state.** With `assistant-access` off, no `accessTiers` method is reachable by the bridge, the raw socket or an approved card (§1.2). A read wakes no released sandbox, starts no browser, invalidates no one's handles and reschedules nothing. Every read whose handler could do one of these is cut or narrowed in its part; R1-e and R1-f each carry a test on a released sandbox.
+**P5. Off means off, and a read never changes state.** With `assistant-access` off, no `accessTiers` method is reachable by the bridge, the raw socket or an approved card (§1.2). A read wakes no released sandbox, starts no browser, invalidates no one's handles and reschedules nothing beyond the upkeep the dashboard's own call to the same method runs. Every read whose handler could do one of these is cut or narrowed in its part; R1-e and R1-f each carry a test on a released sandbox.
+- The one upkeep a reached method runs: `dev.terminal.list` reattaches to a running terminal keeper and restores the control lease an earlier server process recorded (`internal/scheduler/dev_terminal.go:293-301`; `dev_terminal_keeper.go:202-208`), for every caller with Steer, as the session page's list does. Requirement (R1-e): the op calls `dev.terminal.list` at most once per tool call and never in a loop; test `TestScreensOpListsTerminalsOncePerCall`.
 
 **Rules.**
 1. **Read tier.** Each tool is `TierRead`. Each method is `tierRead` in `accessTiers`, and `grant.Acts` is false for it. `TestEveryActionHasAGrantCapability` (`internal/assistant/tools/grant_test.go:17-23`) enforces both. The one write is `run.review`, which R1-m puts on a card and on `restricted`.
 2. **Grouped tools.** One op per area, with an `action` enum (`Op.enum`, `ops.go:322-329`). The ops layer refuses any method an op did not declare (`ops.go:424-428`).
-3. **Gate order on the socket.** `dispatch` checks, in order: `tiers`/`accessTiers` with `Access`; the connector-turn refusal (P4); the per-method parameter refusals (such as R1-g's `refresh`); the outside-read mark (P3); then the call; then the method's screen (§1.5).
+3. **Gate order on the socket.** `dispatch` checks, in order: `tiers`/`accessTiers` with `Access`; the turn and socket refusals (P4 1 and 3); the per-method parameter refusals (R1-e `format: raw` and `contains`, R1-g `refresh`, R1-l `id`); the outside-read mark (P3); then the call; then the screen (§1.5) on the whole reply.
 4. **Untrusted text.** Text that agents, pages, GitHub or Linear users wrote goes under the result's `untrusted` key, clipped with `clip`/`maxText` (600 runes, `internal/ops/read.go:25`; `ops.go:557-565`). Each such tool's description ends with `untrustedRule` (`ops.go:567-569`).
 5. **Not audited, with one exception.** Reads are not audited. Every new read method goes into `assistantReads` (`internal/sshd/audit.go:92-99`). Without that, a method missing from the connector read scopes counts as a write and is audited on every Assistant call (`audit.go:155-158`). `server.log.tail` is the exception: R1-i puts it in `auditedMethods`, so it is audited for every caller.
 
@@ -197,38 +204,32 @@ Every part states how it meets these five principles. Each requirement below nam
 - It asserts the three limits and `t.Logf`s the measurement.
 - With access off, it asserts exactly today's 40 names.
 
-### 1.5 Secret screens (built in R1-c, applied per method)
+### 1.5 The secret screen (built in R1-c, one place for every new read)
 
-**Where.** A `screens` map in `internal/assistant/tools`, beside `accessTiers`, from method to screen. `dispatch` applies it to the result of every `accessTiers` call before returning it on the socket, so the bridge, a raw socket call and an approved card get the same result. A method in `accessTiers` without an entry fails `TestEveryAccessMethodHasAScreen`. The screen functions live in a new package `internal/secretscreen`, shared with R1-i.
+**Choice.** One screen runs on the whole reply of every new read, instead of a screen picked per field. Picking per field missed filenames, paths, check names, titles, objectives, task text and release notes, each a field nobody listed. The only per-method choice left is which fields a method returns.
 
-**The three screens.**
+**Where.** `dispatch` passes the reply of every `accessTiers` call through `secretscreen.Reply(method, reply)` before it leaves the socket, so the bridge, a raw socket call and an approved card get the same bytes. New package `internal/secretscreen`, shared with R1-i. Three steps, in order:
 
-| Screen | Rule | Reliable? |
-|---|---|---|
-| **Name** | A path is a credential file when `memberhome`'s home rule holds for it: `profile.DeniedBasename` with every shipped harness's `DenyNames` (`internal/memberhome/home.go:52-58`, which adds names such as `oauth_creds.json`, `harness/harness.go:777`), plus `.git-credentials`, `.netrc` and anything under a `.ssh/` component except `*.pub` (`home.go:62-72`). R1-c exports that rule from `memberhome` and reuses it; it does not pass `nil` deny names. | Yes for names. It does not see a secret inside a file with another name. |
-| **Value** | In free text, replace with `[secret]`: GitHub `gh?_…` and `github_pat_…` (the pattern of `internal/scheduler/github_oauth.go:58`), `sk-…`, Slack `xox?-…`, `Bearer …`, PEM blocks, URL userinfo, and the value of a `NAME=value` or `NAME: value` pair whose name contains `token`, `secret`, `password`, `passwd`, `api_key`, `apikey`, `private_key` or `credential` (any case). | No. It catches known shapes only; a value printed in another form passes. |
-| **URL** | In every structured URL field, drop userinfo, query and fragment. | Yes for structured fields. |
+1. **Fields.** A `fields` map beside `accessTiers` lists, per method, the result fields (JSON paths) the Assistant receives; every other field is dropped. A method without an entry fails `TestEveryAccessMethodHasAFieldList`. No byte field (a `[]byte`, base64 on the wire) is listed, except `capture.image` `data`, the picture.
+2. **Files rule** (`files.tree`, `files.find`, `files.read`, `run.git.status` and the file list of `pr.details`; it decides whole files). A checkout path is a credential file when any component, at any depth:
+   - is denied by `profile.DeniedBasename` with every shipped harness's `DenyNames` (already per component: `.env`, `.env.*`, `*.pem`, `credentials.json`, `oauth_creds.json` among them; `internal/profile/profile.go:53-57, 585-611`; `internal/memberhome/home.go:52-58`);
+   - is `.netrc` or `.git-credentials`, is `hosts.yml` under a `gh` directory, or is a `.ssh` directory (everything below it except `*.pub`). The home rule anchors these four at the home's root (`home.go:60-71`); in a checkout they match at any depth;
+   - ends in `.key`, `.p12` or `.pfx`, or is `id_rsa`, `id_dsa`, `id_ecdsa` or `id_ed25519`.
 
-**Where each applies.**
+   Such entries are dropped from lists; `files.read` of one is refused with `credential file: not read`. `files.read` returns a whole file (`internal/protocol/files.go:53-68`); a reply whose content holds a PEM `-----BEGIN` line, or that is `truncated`, is refused whole with the same text.
+3. **Every string.** Every remaining string value and every object key passes the text rule, whatever field it is in:
+   - known shapes become `[secret]`: GitHub `gh?_…` and `github_pat_…` (the pattern of `internal/scheduler/github_oauth.go:58`), `sk-…`, Slack `xox?-…`, `Bearer …`, PEM blocks, and the value of a `NAME=value` or `NAME: value` pair whose name contains `token`, `secret`, `password`, `passwd`, `api_key`, `apikey`, `private_key` or `credential` (any case);
+   - every URL in a string, a whole field or inside free text: userinfo, query and fragment are dropped, and each path segment longer than 24 characters or holding a digit becomes `*` (`/reset/3f9ac2…` reads `/reset/*`). Cost: ids in paths show as `*`.
 
-| Method (part) | Screen |
-|---|---|
-| `files.tree`, `files.find` (R1-d) | Name: entries dropped. |
-| `files.search` (R1-d) | Name: matches in such files dropped; Value on each match line. |
-| `files.read` (R1-d) | Name: refused with `credential file: not read`; Value on the content. |
-| `run.git.status` (R1-d) | Result narrowed to branch, head, detached, unborn, changes, truncated and upstream. `remotes` (URLs can carry a token in userinfo, `internal/runrepo/git.go:100-129`) and `output` are removed. |
-| `run.evidence.get` (R1-d) | Value on verification notes and unresolved facts; URL on capture URLs. |
-| `dev.terminal.*` reads (R1-e) | Value on all text. **Residual**: terminal text is not reliably screened. |
-| `dev.browser.status`, `pages` (R1-e) | URL on page URLs; Value on titles. |
-| `dev.browser.console`, `network` (R1-e) | Value on text; URL on request URLs. **Residual**: console text. |
-| `dev.artifact.list`, `capture.image` (R1-f) | URL on capture URLs. **Residual**: a picture cannot be screened. |
-| `server.log.tail` (R1-i) | Its own allow-list on write (R1-i), then Value. |
-| `pr.details`, `pr.queue` (R1-j, R1-k) | Value on titles. |
-| `pr.check_log` (R1-k) | Value on output, annotations and the log tail. GitHub masks the secrets a workflow registers. **Residual**: an unregistered value in a log. |
-| `question.history`, `run.side.list`, `run.room.status` (R1-l) | Value on text. |
-| Every other new method | Identity screen: the handler returns no secret field (named in its part). |
+**What it does not catch (stated in the guide, R1-c).** A secret in a form the text rule does not know: in terminal text, console text, CI log output and tails, server-log `error` values, or anything a person or an agent wrote; a URL path token of 24 or fewer letters with no digit; a token split across a line break. Pictures are not screened. Release 1 keeps these reads (see "Decided for this release").
 
-**Tests (R1-c, plus one per part).** `TestNameScreenMatchesTheHomeRule` (including `oauth_creds.json` and `.ssh/id_ed25519`), `TestValueScreenReplacesKnownShapes`, `TestURLScreenDropsUserinfoQueryAndFragment`, `TestEveryAccessMethodHasAScreen`, and `TestRawSocketCallIsScreened`, which calls `files.read` on `.env` and `run.git.status` on a checkout whose remote URL carries userinfo, through the socket with no bridge.
+**Tests (R1-c).**
+- `TestFilesRuleMatchesAtAnyDepth`: `build/.netrc`, `a/.git-credentials`, `x/.ssh/id_ed25519`, `y/.config/gh/hosts.yml`, `oauth_creds.json`, `certs/server.key` are credential files; `x/.ssh/id_ed25519.pub` is not.
+- `TestFileWithAPEMBlockIsRefusedWhole`, `TestTruncatedReadIsRefused`.
+- `TestTextRuleReplacesKnownShapes`, `TestURLRuleDropsUserinfoQueryFragmentAndTokenSegments`.
+- `TestEveryAccessMethodHasAFieldList`, `TestUnlistedFieldsAreDropped`.
+- `TestEveryStringOfANewReadIsScreened`: for every method in `accessTiers`, a canned reply with a GitHub token in every string value and key of its listed fields, sent through `dispatch`; no token survives. Each part adds its methods' canned replies, so a filename, a check name, a run title, a waiting launch's task, a memory brief, an evidence objective, release notes and a Linear title are each covered by the part that reaches them.
+- `TestRawSocketCallIsScreened`: `files.read` on `.env` and `run.git.status` on a checkout whose remote URL carries userinfo, through the socket with no bridge.
 
 ---
 
@@ -293,21 +294,22 @@ Each part below lists: its title, its goal, and its review. Then the methods it 
 
 ### R1-c `feat(assistant): add an off switch for the assistant's new reads`
 
-**Goal.** The server option of §1.2 exists and defaults to off. The secret screens (§1.5), the outside-read rule (P3) and the connector-turn refusal (P4) exist before any read does.
+**Goal.** The server option of §1.2 exists and defaults to off. The secret screen (§1.5), the outside-read rule (P3) and the connector rules (P4) exist before any read does.
 
 **Review.** Two reviewers and a security pass: it decides which methods the Assistant reaches and which calls pass without a card.
 
 **Files.**
 - `cmd/aether-server/main.go`
 - `internal/server/server.go`
-- `internal/assistant/assistant.go`, `internal/assistant/confirm.go` (outside-read mark), `internal/assistant/connector.go` (connector-turn refusal in `grantGate`), `internal/assistant/card.go` (approved-card lookup)
-- `internal/assistant/tools/tools.go` (new `accessTiers` and `screens` maps, `Access` field, read hook)
+- `internal/assistant/assistant.go` (adapter marked by a connector prompt), `internal/assistant/queue.go` (connector prompt refused on a marked conversation when sent), `internal/assistant/confirm.go` (outside-read mark), `internal/assistant/connector.go` (connector-turn refusal in `grantGate`), `internal/assistant/card.go` (approved-card lookup)
+- `internal/sshd/assistant_ask.go` (connector prompt refused on a marked conversation when queued)
+- `internal/assistant/tools/tools.go` (new `accessTiers` and `fields` maps, `Access` field, read hook, turn and socket refusals, no replay in a marked conversation)
 - `internal/coordtransport/client.go` (`run.pause`, `assistant.remember` in `ConfirmedMethods`)
-- New `internal/secretscreen`; `internal/memberhome/home.go` (export the home credential rule)
+- New `internal/secretscreen` (fields, files rule, text rule); `internal/memberhome/home.go` (export the home credential names for the files rule)
 - `internal/mcpbridge/mcpbridge.go` and `internal/mcpbridge/assistant.go`
 - `internal/ops/ops.go` (`access` field, `.behindAccess()`, `RegisterAssistant(srv, call, access)`, a multi-line `Ops` concat)
 - `docs/install.md` (server options)
-- `docs/assistant.md` (new section "What it reads", one sentence saying the server option holds it; one sentence that a conversation that read outside text shows every card)
+- `docs/assistant.md`: new section "What it reads"; one sentence saying the server option holds it; one sentence that a conversation that read outside text shows every card and cannot be asked from a connector; and, required, this sentence or one as plain: "Before a read reaches your model provider, Cloudfield removes credential files and text shaped like known tokens, keys and passwords; a secret printed in another form, in a terminal, a log or a page, and anything in a picture, is not removed." The reviewer checks it is there.
 
 **Tests.** As listed in §1.2, §1.3 (P3, P4) and §1.5.
 
@@ -315,7 +317,7 @@ Each part below lists: its title, its goal, and its review. Then the methods it 
 
 ### R1-d `feat(assistant): read a session's files, evidence and git state`
 
-**Goal.** The Assistant opens, lists and searches files in a checkout or a workspace base, and reads evidence packets and git status.
+**Goal.** The Assistant opens, lists and finds files in a checkout or a workspace base, and reads evidence packets and git status.
 
 **Review.** Two reviewers and a security pass: it is the first read of file contents.
 
@@ -326,7 +328,6 @@ Each part below lists: its title, its goal, and its review. Then the methods it 
 | `files.tree` | `internal/sshd/files.go:35` View, `filesTarget` | `files.go:64` |
 | `files.read` | `files.go:36` View | `files.go:105` |
 | `files.find` | `files.go:38` View | `files.go:140` |
-| `files.search` | `files.go:39` View | `files.go:159` |
 | `run.git.status` | `internal/sshd/runrepo.go:36` View | `runrepo.go:213` |
 | `run.evidence.get` | `internal/sshd/collaboration.go:69` View, `evidencePacketTarget` | `collaboration.go:500` |
 | `run.evidence.list` | already in `tiers` (`tools.go:73`) | — |
@@ -336,6 +337,7 @@ Each part below lists: its title, its goal, and its review. Then the methods it 
 Not reached here:
 - `files.diff`: given a directory path, it diffs every file below it (`internal/gitengine/files.go:906-907`), including credential files. See "Deferred".
 - `run.evidence.patch` and `run.evidence.transcript`: a whole-tree diff (`internal/gitengine/evidence.go:249-250`) and a raw agent transcript (`collaboration.go:564-568`). See "Deferred".
+- `files.search`: the query runs over unscreened content before any screen can, so the 1,000-match cap filled before filtering (`internal/gitengine/files_search.go:369-378, 532-541`), the `truncated` flag and the match offsets answer questions about a secret even when its line is screened, and single lines of a key file lose the delimiters the text rule needs. See "Deferred".
 - `run.patch` (`internal/sshd/gateway.go:18`): `aether_session_changes` already reads the same diff through `run.git.diff`.
 - `files.download`: not applicable, per appendix §2.4.
 
@@ -343,13 +345,12 @@ Not reached here:
 
 ```text
 aether_session_files   tier read
-  in:  { action: tree|read|find|search|status, workspace_id, run_id?, repo?,
-         path?, query?, regex?, case_sensitive?, offset? }
+  in:  { action: tree|read|find|status, workspace_id, run_id?, repo?,
+         path?, offset? }
   out: tree:   { entries:[{name,kind,size}] ≤200, next_offset? }
        read:   { path, size, binary, revision, truncated, next_offset?,
                  untrusted:{ content } }                 // ≤24 KiB per page
        find:   { paths ≤500, next_offset?, truncated }
-       search: { untrusted:{ matches:[{path,line,text}] ≤50 }, next_offset?, truncated }
        status: { branch, head, detached, files:[{path,status}] ≤200, upstream? }
                // run.git.status has no ahead/behind (internal/protocol/runrepo.go:90-107)
 
@@ -361,33 +362,37 @@ aether_session_evidence   tier read
 
 **Caps and paging.** The server-side limits are:
 - `files.read` up to 64 MiB (`internal/gitengine/files.go:43`).
-- `files.find` up to 50,000 paths; `files.search` up to 1,000 matches (`internal/gitengine/files_search.go:26-28`).
+- `files.find` up to 50,000 paths (`internal/gitengine/files_search.go:26-28`).
 
-The op pages below those limits as shown above. Search lines are clipped to `maxText`.
+The op pages below those limits as shown above.
 
 **What stays unreadable, and how.**
-- **Leaving the checkout.** `gitengine.ValidatePath` refuses absolute paths, `..`, `.`, `.git` and control characters (`internal/gitengine/files.go:63-85`). Checkout reads go through an `os.Root` (`files.go:289`). Symlinks are left out of trees and search (`files_search.go:137-138`).
+- **Leaving the checkout.** `gitengine.ValidatePath` refuses absolute paths, `..`, `.`, `.git` and control characters (`internal/gitengine/files.go:63-85`). Checkout reads go through an `os.Root` (`files.go:289`). Symlinks are left out of trees (`files_search.go:137-138`).
 - **Another workspace's files.**
   - `registerGuarded` checks `View` on the run or workspace target (`internal/sshd/files.go:47-62`).
   - `resolveRepo` refuses a run the member cannot reach and a repo the run does not have (`internal/sshd/repos.go:12-33`).
-- **Credential files and values.** The Name and Value screens of §1.5, on the socket. The handler does not filter (`files.go:105-123`) and the agent can call the socket without the op, so the op is not the gate. `.env.example` is refused too, a stated cost.
-- **Remote URLs.** `run.git.status` reaches the Assistant without `remotes` and `output` (§1.5).
+- **Credential files and values.** The files rule and the text rule of §1.5, on the socket, at any depth of the checkout. The handler does not filter (`files.go:105-123`) and the agent can call the socket without the op, so the op is not the gate. `.env.example` is refused too, a stated cost.
+- **Names.** Every entry name, path and git status path passes the text rule, so a token in a filename reads `[secret]`.
+- **Remote URLs.** The `fields` line of `run.git.status` lists branch, head, detached, unborn, files, truncated and upstream; `remotes` (URLs can carry a token in userinfo, `internal/runrepo/git.go:100-129`) and `output` are dropped.
+- **Evidence.** The `fields` line of `run.evidence.get` lists the facts above; every string in it, the objective included, passes the text rule.
 - **Member home.** `home.*` stays person-only (plan B.2). No `home.*` method is added.
 
 **Files.**
 - New: `internal/ops/files.go`, `internal/ops/files_test.go`.
-- One line each in `ops.go`, `accessTiers`, `screens` and `assistantReads`.
+- One line each in `ops.go`, `accessTiers`, `fields` and `assistantReads`.
 - `docs/assistant.md`, row in "What it reads".
 
 **Tests.**
-- `TestReadingACredentialFileIsRefusedOnTheSocket` (`.env`, `oauth_creds.json`, `.ssh/id_ed25519`, `.git-credentials`)
-- `TestSearchLeavesOutCredentialFiles`
+- `TestReadingACredentialFileIsRefusedOnTheSocket` (`.env`, `oauth_creds.json`, `.ssh/id_ed25519`, `.git-credentials`, `build/.netrc`, `certs/server.key`, and `notes.txt` holding a PEM private key)
+- `TestTreeAndFindLeaveOutCredentialFilesAtAnyDepth`
+- `TestATokenInAFilenameIsScreenedInTreeFindAndStatus`
+- `TestFilesSearchIsNotReachable`, through the raw socket
 - `TestGitStatusCarriesNoRemoteURL`
 - `TestFileReadPagesAtTheCap`
 - `TestAPathOutsideTheCheckoutIsRefusedByTheServer`
 - `TestEvidenceNeedsNoWorkspaceFromTheCaller`
 
-**Lines.** ~300.
+**Lines.** ~280.
 
 ### R1-e `feat(assistant): read a session's terminals and browser`
 
@@ -407,6 +412,11 @@ The op pages below those limits as shown above. Search lines are clipped to `max
 
 See "Deferred".
 
+**Rendered text only (P2).** The text rule screens text; it cannot screen bytes, single cells or a test the server runs on unscreened text. So:
+- `dev.terminal.output` with `format: raw` (base64 bytes, `internal/protocol/development.go:227-228`; `internal/scheduler/dev_terminal_io.go:117-121`) is refused on the socket before the call.
+- `dev.terminal.wait` with `contains` is refused on the socket: the server matches it against the unscreened screen (`internal/ptyhost/observation.go:288-289`), so `matched` would answer whether a secret holds a substring. `wait` keeps its cursor and revision forms.
+- The `fields` line of `dev.terminal.screen` lists the whole visible `text`, cursor and revisions; per-row `lines`, their `cells` and the palette (`dev_terminal_io.go:53-62`) are dropped.
+
 **Targets.** Terminal reads need the terminal's current `incarnation` (`internal/scheduler/dev_terminal.go:840`), and page reads need `session_id`, `page_id` and `page_revision` (`internal/browser/validate.go:13-17`). The op reads them from `dev.terminal.list` or `dev.browser.pages` in the same call. A target that changed in between returns the real `stale_target` or `session replaced` error.
 
 **Tool.**
@@ -422,7 +432,7 @@ aether_session_screens   tier read
 **Caps.**
 - The server caps output at 8 KiB, log pages at 100 entries and waits at 30 s (`internal/protocol/development.go:47-58`). Results are capped at 48 KiB (`:48`, `:97-106`).
 - The op sets a default limit of 50 entries and clips each text to `maxText`.
-- Network URLs and console text go under `untrusted`, after the URL and Value screens (§1.5).
+- Page URLs, titles, network URLs and console text go under `untrusted`, after the screen (§1.5); a URL path keeps no segment that holds a digit or is longer than 24 characters.
 
 **Unreadable.** This needs the member's Steer on that session. Another workspace's sessions fail `checkSteer`. No input, navigation, snapshot or lease method is added.
 
@@ -431,10 +441,14 @@ aether_session_screens   tier read
 **Tests.**
 - `TestScreensNeedSteer`, through `AssistantLocal`.
 - `TestTerminalTextIsUntrustedClippedAndScreened`
+- `TestRawOutputAndWaitContainsAreRefusedOnTheSocket`
+- `TestScreenReplyCarriesNoCells`
+- `TestBrowserURLPathTokenIsScreened`: a page at `/reset/<token>` and a failed request to it read `/reset/*`.
 - `TestNoBrowserActionOrSnapshotIsReachable`
 - `TestScreenReadsWakeNoReleasedSandbox`: every action on a session whose sandbox was released leaves it released.
+- `TestScreensOpListsTerminalsOncePerCall` (P5)
 
-**Lines.** ~250.
+**Lines.** ~260.
 
 ### R1-f `feat(assistant): show the assistant a session's captures`
 
@@ -649,10 +663,10 @@ Error strings can carry host paths, as `server.disk` notes (`internal/sshd/gatew
    - The ring covers only the current process. The result says `since <start>`, and older lines stay in the journal.
 2. **Redaction rules, applied on write.**
    - **Allow-list of keys (A7).** A deny-list misses keys nobody listed: `runtime: setup script exited nonzero` logs the whole setup script under `script` (`internal/runtime/docker.go:723, 727`), and a script can hold a literal password. So only string values under these keys are kept: `run`, `member`, `workspace`, `vm`, `container`, `host`, `device`, `method`, `tier`, `outcome`, `action`, `card`, `state`, `status`, `agent`, `error`. Every other string value becomes `[redacted]`. Numbers, booleans, durations and times are kept. The exact list is fixed in the part from the key count above; adding a key needs a reviewer.
-   - **Kept values are still screened.** Absolute paths inside a kept value become `<path>`; the Value screen of §1.5 (`internal/secretscreen`) runs on it.
+   - **Kept values are still screened.** Absolute paths inside a kept value become `<path>`; the text rule of §1.5 (`internal/secretscreen`) runs on it, and the whole reply passes the screen again on the socket.
    - **Length.** Every string value is clipped to 300 runes.
    - **Message.** The record's message is a constant in the code and is kept, then screened as a value.
-   - **Residual.** An `error` string can quote command output. The Value screen catches known shapes only (§1.5).
+   - **Residual.** An `error` string can quote command output. The text rule catches known shapes only (§1.5).
 3. **Method.** `server.log.tail {limit ≤500 (default 200), level?, grep? ≤200 bytes substring, since_ms?}` returns `{lines:[{t, level, msg, attrs}], started_at, dropped_before}`, capped at 32 KiB.
    - It is registered with `registerMethod`, and the handler calls `requireSuperAdmin` (`internal/sshd/admin.go:38`), as `server.update` does (`internal/sshd/serverupdate.go:75`).
    - It is in `auditedMethods`.
@@ -695,10 +709,10 @@ Error strings can carry host paths, as `server.disk` notes (`internal/sshd/gatew
 
 | Target | Credential | Allowed when |
 |---|---|---|
-| `run_id` (the session's recorded PR, `store.RunPullRequests`, `runrepo.go:433`) | the session's home member, as `runrepo.go:497` already does | `runRepoAuthority(ctx, member, run, repo, false)` passes (`runrepo.go:95-147`): View on the run and on the repo's workspace, the session account unchanged, and `fallback.ResolveRunLogin` (A8). Its `authorize` callback is passed into the GitHub read and re-run between requests, as `runPRFeedback` does (`runrepo.go:497-498`). Only a PR the run recorded for that repo's workspace is read: the filter of `recordedPRStatus` (`runrepo.go:437-440`, A9). |
+| `run_id` (the session's recorded PR, `store.RunPullRequests`, `runrepo.go:433`) | the session's home member (`run.HomeMember()`, the launcher) **only when the caller is that member**; any other caller reads with **their own** sign-in. The login check of `runRepoAuthority` is about the harness account (`fallback.ResolveRunLogin`, `internal/fallback/fallback.go:542-554`), not GitHub, so it does not decide whose GitHub sign-in a viewer may use. | `runRepoAuthority(ctx, member, run, repo, false)` passes (`runrepo.go:95-147`): View on the run and on the repo's workspace, the session account unchanged, and `fallback.ResolveRunLogin` (A8). Its `authorize` callback is passed into the GitHub read and re-run between requests, as `runPRFeedback` does (`runrepo.go:497-498`). Only a PR the run recorded for that repo's workspace is read: the filter of `recordedPRStatus` (`runrepo.go:437-440`, A9). |
 | `repository` + `number` | **the caller's own** GitHub sign-in | `repository` equals the owner/name in the `Origin` (`internal/domain/domain.go:502-505`) of a workspace the caller reaches with View, checked on every call; anything else answers `not found: only a workspace's own repository` |
 
-A session's recorded PR can be on an upstream repository other than the workspace's `Origin`. That read is the one `run.pr.feedback` already makes for the same member with the same login (`runrepo.go:478-498`), so it gives nothing new.
+A session's recorded PR can be on an upstream repository other than the workspace's `Origin`. The launcher reads it with their own login; anyone else reads it only as far as their own GitHub sign-in reaches it.
 
 - **No GitHub sign-in.** The real error is returned, plus `connect GitHub in Settings`. With a `run_id`, the error names whose sign-in is missing.
 - **Account shown.** Every result carries `read_as: <login>` and `account: session|you`.
@@ -706,8 +720,10 @@ A session's recorded PR can be on an upstream repository other than the workspac
 **Method.** `pr.details {run_id? | repository+number, repo?, files?: bool, files_offset?}` returns:
 - `{repository, number, state, head, additions, deletions, changed_files}`;
 - `checks`: the head commit's check runs, up to 100, as `{id, name, status, conclusion, app}` (the snapshot read keeps `ID` and `AppID`, `internal/github/snapshot.go:95-106, 295-302`). This gives the check-run ids R1-k needs for a PR named by number, where `run.pr.feedback` has none (`internal/protocol/runrepo.go:313-318`; `internal/ops/read.go:904-929`; B17);
-- with `files`, up to 100 `{path, status, additions, deletions}` per page, from REST pulls and pull files;
+- with `files`, up to 100 `{path, status, additions, deletions}` per page, from REST pulls and pull files; a path the files rule matches (§1.5) is dropped;
 - `read_as`, and `untrusted:{title}`.
+
+Every string here, paths and check names included, passes the screen (§1.5).
 
 **Op.** `aether_pull_request`, action `details`.
 
@@ -721,7 +737,8 @@ A session's recorded PR can be on an upstream repository other than the workspac
 **Tests.**
 - `TestPRByNumberOnlyForAWorkspacesOwnRepository`
 - `TestPRByNumberReadsWithTheCallersSignIn`
-- `TestSessionPRReadsWithTheSessionsAccount`
+- `TestSessionPRReadsWithTheSessionsAccount`: the launcher's call reads as the launcher
+- `TestSessionPRReadsWithTheViewersOwnSignIn`: a viewer, including one who owns the session's borrowed harness account, reads as themselves, and a signed-out viewer gets the real error
 - `TestSessionPRNeedsTheRunRepoAuthority`: a changed session account and a missing login are refused
 - `TestSessionPRReadsOnlyARecordedPROfThatWorkspace`
 - `TestSignOutStopsTheNextPRRead` and `TestAccountSwitchChangesReadAs`
@@ -750,13 +767,13 @@ These use the HTTP fake of `internal/github/snapshot_test.go:20-35`.
    - It streams at most 8 MiB and keeps the last `tail_bytes`.
    - **No parsing in the server.** The model reads the annotations and the tail to find the failing test.
    - A check that is not from GitHub Actions returns output, annotations and `details_url`, and says `log not on GitHub Actions`.
-   - Logs of a completed job are cached in memory for 10 minutes, up to 32 entries (to be decided in the part). The cache is keyed by repository, check-run id and `read_as` login, and is consulted only after the call's authority, credential and head checks pass.
+   - **No log cache.** Every call fetches the log with the credential `Credentials` returned in that call. A cache keyed by login would serve a log to a later token of the same login that GitHub would refuse (`internal/github/github.go:67-91` verifies the login, not the token's permissions).
 2. **`pr.queue {target}`.**
    - Returns the PR's existing `MergeQueue` facts (queued, can merge, computing, last removal and its reason) through `MergeQueueState` (`internal/github/mergequeue.go:20-60`).
    - Also returns the repository's queue entries for the base branch (position, number, state, enqueued_at; up to 50) through a new GraphQL read. The schema is to be confirmed in the part. Titles go under `untrusted`.
    - A rate limit answers with GitHub's retry time, as `pr_source.go:292-298` does.
 
-**Op.** `aether_pull_request`, actions `check_log` and `queue`. `log_tail`, `summary` and `annotations` go under `untrusted`, after the Value screen (§1.5). GitHub masks the secrets a workflow registers; a value printed some other way is a stated residual.
+**Op.** `aether_pull_request`, actions `check_log` and `queue`. `log_tail`, `summary` and `annotations` go under `untrusted`, after the screen (§1.5). GitHub masks the secrets a workflow registers; a value printed some other way is a stated residual.
 
 **Files.** `internal/github/checklog.go`, `internal/github/mergequeue.go`; `internal/sshd/pr_read.go`; ops, tests, docs row.
 
@@ -765,11 +782,13 @@ These use the HTTP fake of `internal/github/snapshot_test.go:20-35`.
 - `TestCheckLogFollowsOneRedirectWithoutTheToken`
 - `TestCheckLogKeepsOnlyTheTail`
 - `TestCheckLogTailIsScreened`
+- `TestCheckLogFetchesWithEachCallsToken`: two calls, the second with a new token of the same login that the fake refuses for logs; the second gets the real error
+- `TestQueueOfAViewersSessionPRReadsWithTheViewersSignIn`
 - `TestNonActionsCheckHasNoLog`
 - `TestQueueRateLimitNamesTheRetryTime`
 - `TestQueueEntryTitlesAreUntrusted`
 
-**Lines.** ~400.
+**Lines.** ~380.
 
 ### R1-l `feat(assistant): read who owns and steers sessions, and team state`
 
@@ -794,16 +813,19 @@ These use the HTTP fake of `internal/github/snapshot_test.go:20-35`.
 
 **Tool.** `aether_team_state`, actions `roster|questions|side|room|waiting|schedules`. Question text, side answers and room text go under `untrusted`. Pages hold at most 30 rows.
 
-**Unreadable.** Others' waiting launches: the list holds only the caller's. The op offers no lookup by id.
+**Unreadable.** Others' waiting launches. The list holds only the caller's, and `dispatch` refuses `launch.waiting.list` with `id` on the socket before the call, as R1-g refuses `refresh`: by id the handler answers a super admin with any member's launch (`internal/sshd/launch_wait.go:176-181, 199-202`), and `tools.Prepare` refuses only parameters named `member_id` (`internal/assistant/tools/tools.go:1169-1176`).
+
+**Screen.** Waiting launches carry the launch's task text and schedules their parameters; with question text, side answers and room text, every string passes the screen (§1.5).
 
 **Off.** Owner, controller and launcher ids are on `run.list` rows today, and `member.list` is in `tiers` (§1.2, A13). With the switch off the rows print no names; nothing new is reachable.
 
 **Tests.**
 - `TestRowsNameOwnerControllerAndLauncher`
-- `TestTeamTextIsUntrustedAndScreened`
+- `TestTeamTextIsUntrustedAndScreened`, including a GitHub token in a waiting launch's task
+- `TestWaitingLaunchByIDIsRefusedOnTheSocket`, as a super admin
 - `TestRowsPrintNoNamesWhileAccessIsOff`
 
-**Lines.** ~300.
+**Lines.** ~310.
 
 ### R1-m `feat(assistant): mark results reviewed and read requests`
 
@@ -863,7 +885,7 @@ These use the HTTP fake of `internal/github/snapshot_test.go:20-35`.
 - **Config file contents.** `config.read` is not reached. Credential files are hidden by name (`internal/memberhome/config.go:305, 346`), but agent config files can hold tokens inside, such as MCP server `env` blocks, and no filter reads values. `config.read` waits for Release 7, with a value scrubber.
 - **Member home.** `home.*` stays person-only (plan B.2). That includes `home.tree` and `home.locks`, which appendix §2.12 would open.
 
-Every method in the table returns no secret field; each gets the identity screen (§1.5), and the part names the result fields it checked.
+Each method gets a `fields` line listing the result fields it returns, and every string in them passes the screen (§1.5); `memory.brief` text and run titles included.
 
 **Tests.**
 - `TestEnvironmentAndConfigReadAreNotReachable`, through the raw socket
@@ -964,7 +986,9 @@ The eval spends tokens and never runs in CI (`internal/assistant/eval/eval_test.
 
 | Never readable | Enforced by |
 |---|---|
-| Credential files in a checkout | Name screen on the socket, with every harness's deny names and the home rule (§1.5, R1-c, R1-d) |
+| Credential files in a checkout, at any depth, and files holding a PEM block | Files rule on the socket (§1.5, R1-c, R1-d) |
+| Known token shapes in any string of a new read: names, paths, titles, check names, task text, notes, URLs | One screen on the whole reply, every string and key (§1.5, R1-c) |
+| Bytes, terminal cells, substring tests on unscreened text | Fields list; `format: raw` and `contains` refused (R1-e); `files.search` not reached (R1-d) |
 | Directory diffs, evidence patches and transcripts | Not reached (R1-d, "Deferred") |
 | Remote URLs with userinfo | `run.git.status` narrowed on the socket (§1.5) |
 | Environment values and setup scripts | `workspace.environment.get` not reached (R1-n) |
@@ -972,14 +996,14 @@ The eval spends tokens and never runs in CI (`internal/assistant/eval/eval_test.
 | Member home | `home.*` not in `tiers` (plan B.2) |
 | Paths outside a checkout | `ValidatePath` and `os.Root` (`internal/gitengine/files.go:63-85, 289`) |
 | Another workspace's files or sessions | `registerGuarded` View or Steer; `resolveRepo`; `openDevelopmentArtifact` with its `authorize` run per chunk (cited per part) |
-| GitHub repositories that are not a workspace's own | `Origin` match; a session PR only through `runRepoAuthority` and the recorded-PR filter (R1-j) |
+| GitHub repositories that are not a workspace's own; another member's GitHub sign-in | `Origin` match; a session PR only through `runRepoAuthority` and the recorded-PR filter, read with the launcher's sign-in only for the launcher (R1-j) |
 | A check run not on the PR's head | Head check in the same call (R1-k) |
-| Reads with a signed-out or switched GitHub account | `Credentials` on every call, no token cache (R1-j) |
+| Reads with a signed-out or switched GitHub account | `Credentials` on every call, no token or log cache (R1-j, R1-k) |
 | GitHub and Linear tokens | Services exclude credential access from handlers (`internal/sshd/github.go:71`); job-log redirect followed without the token (R1-k) |
 | Server log for non-super-admins; log values under keys not on the allow-list | `requireSuperAdmin` on every call; allow-list redaction on write (R1-i) |
-| Any new read from an inbound connector, directly or through `assistant.ask` | Empty Scope (`internal/ops/ops.go:411`); unlisted method refused (`internal/sshd/connector_scope.go:113-123`); connector-turn refusal (P4, R1-c) |
+| Any new read from an inbound connector, directly, through `assistant.ask`, through the conversation it resumes, or through a shell its turn left | Empty Scope (`internal/ops/ops.go:411`); unlisted method refused (`internal/sshd/connector_scope.go:113-123`); the three connector rules (P4, R1-c) |
 | Any new read, card replay or name with the switch off | `accessTiers` lookup in `dispatch` and in `runParked` (§1.2) |
-| A call without a card driven by read text | Outside-read mark (P3, R1-c) |
+| A call without a card driven by read text | Outside-read mark, no launch replay in a marked conversation (P3, R1-c) |
 | A read that changes state | Waking, snapshot, screenshot and refresh calls not reached or refused (P5) |
 
 ---
@@ -990,7 +1014,7 @@ The eval spends tokens and never runs in CI (`internal/assistant/eval/eval_test.
 
 1. Build from the branch. Run `control-cloudfield launch --second-member --scripted-assistant --fake-github --assistant-access` (R1-b, R1-p; the last writes the key to `<run>/server-options`). Run `doctor`: it must say `worth driving`.
 2. Member-a launches a `mock` session in `project` with the existing `drives/launch-session.ts`. A new drive script opens the session's files in the dashboard and writes `src/billing.js` and `.env` with a test value through the editor (`files.write`, `web/src/lib/api.ts:1260`).
-3. The scripted Assistant calls `aether_session_files` read on `src/billing.js` (content returned), then on `.env` (refused, naming credential files), then search for `total` (no `.env` match). Then `raw files.read` on `.env` (refused on the socket) and `raw run.git.status` (no `remotes`).
+3. The scripted Assistant calls `aether_session_files` read on `src/billing.js` (content returned), then on `.env` (refused, naming credential files). Then `raw files.read` on `.env` (refused on the socket), `raw files.search` (`method not found`) and `raw run.git.status` (no `remotes`).
 4. The same drive script starts a dev terminal on the session's page (`dev.terminal.start`, `api.ts:706`), types `echo proof-ok`, and takes a capture with the dashboard's capture control (`dev.terminal.screenshot`, `api.ts:708`). `aether_session_screens` screen returns `proof-ok` under `untrusted`.
 5. `aether_view_capture` list, then show on that capture. The scripted agent reports `image/png`, a byte count and a sha256. `sha256sum` of the capture file `<coordDir>/captures/<id>.png` on the host (`internal/scheduler/development_artifact.go:28-47`) must match. The text fallback is covered by `TestImageForAnAgentWithoutPicturesIsATextFallback`.
 6. `aether_server_state` with disk, capacity, load and version: real numbers, and the version string of the build.
@@ -1028,14 +1052,22 @@ Each read below is cut from Release 1 under P2 or P5. None has a surface in this
 | `server.update_status` with `refresh` | Moves the check schedule (`internal/serverupdate/check.go:418-430`). |
 | Linear descriptions | No Linear query fetches them (`internal/linear/api/client.go:133-134, 150`); this release adds no Linear method. |
 | Ahead/behind in git status | `run.git.status` has no such field (`internal/protocol/runrepo.go:90-107`). |
+| `files.search` | The query runs over unscreened content: the match cap, `truncated` and match offsets answer questions about a secret whose line is screened (`internal/gitengine/files_search.go:369-378, 532-541`). Needs the screen inside the search walk. |
+| `dev.terminal.output` `format: raw`, screen `lines`/`cells`, `dev.terminal.wait` `contains` | Bytes and single cells cannot be screened; `contains` tests unscreened text (`internal/ptyhost/observation.go:288-289`). |
+| `launch.waiting.list` by `id` | By id the handler answers a super admin with any member's launch (`internal/sshd/launch_wait.go:199-202`). |
 
 ## For the liaison
 
-- Terminal text, console text, CI log tails and server-log `error` values pass only the Value screen, which catches known token shapes; pictures are not screened at all. A secret printed in plain form can reach the model provider. The alternative is to cut terminal reads and terminal captures from Release 1.
+- **Decided:** terminal text, CI log tails and pictures stay in Release 1. The member's own session agents already send the same terminal content to the same model provider the member chose. The guide says in one sentence what is screened and what is not (R1-c), and the option stays off by default.
 - After any new read, auto-approval, rules and grants stay off for the rest of that conversation, and for every conversation that began before a server restart. Whether today's reads in `tiers` (session history, PR feedback) should set the same mark is your choice; doing so makes auto-approval inactive in nearly every conversation.
-- The screens apply only to the reads this release adds. Whether today's reads in `tiers` (`run.git.diff` among them) get the same screens is your choice.
-- Connector turns get none of the new reads. Offering them later needs a connector scope decision.
+- The screen applies only to the reads this release adds. Whether today's reads in `tiers` (`run.git.diff` among them) get it is your choice.
+- Connector turns get none of the new reads, and a connector cannot ask in a conversation that read session content (P4). With the option on, that includes every conversation from before a server restart, until the member starts a new one. Offering reads to connectors later needs a connector scope decision.
 - `capture.image` sits outside `dev.*` so the bridge's 64 KiB reply cap for development methods does not apply. The alternative is a paged read: about 80 calls for a 3.5 MiB picture.
+
+## For plan v2
+
+- A stricter screen for hosted teams.
+- `files.search` with the screen inside the search walk.
 
 ## Open points for the reviewer
 
@@ -1046,7 +1078,7 @@ Each read below is cut from Release 1 under P2 or P5. None has a surface in this
 | OP-3 | New control methods live before the switch-on | Live for members under their own role checks | They grant nothing a member lacks; each is reviewed with a security pass |
 | OP-4 | Screenshots (`take_*`) on read tier | Withdrawn: not reached (P5) | Taking a capture starts a browser companion or wakes a sandbox |
 | OP-5 | GitHub reads server-side, not `gh` in the session | Server-side | Works without a sandbox; one path; existing rate-limit handling; credential verified per call |
-| OP-6 | Credential for a PR named by number | The caller's own sign-in | Least reach; the session account is used only for that session's PRs |
+| OP-6 | Credential for a PR named by number, and for a session PR read by someone other than its launcher | The caller's own sign-in | Least reach; the launcher's sign-in reads only for the launcher |
 | OP-7 | Release notes source | GitHub release body, fetched and cached per tag | Covers past releases; signing notes into the manifest needs a pipeline change |
 | OP-8 | Server log source | In-memory redacted ring | No journal permission needed; nothing unredacted is held |
 | OP-9 | `.env.example` refused with `.env.*` | Refuse | Reuses the existing deny rule unchanged |
@@ -1058,7 +1090,8 @@ Each read below is cut from Release 1 under P2 or P5. None has a surface in this
 - **How a read shows in the conversation.** Each read shows as today's tool row, named by its tool. A picture the Assistant looked at does **not** appear in the panel in Release 1. The row names the capture, and the reply links to it on the session's page. One alternative: show a thumbnail in the row.
 - **A new card.** It reads: `Mark "<session title>" reviewed: complete, which closes it`. The approval rules and auto-approval never pass it, and a ChatGPT or Claude connector never sees it.
 - **More cards after a read.** Once a conversation has read files, screens, logs, GitHub or Linear, every action in it shows its card, even with auto-approval on.
-- **New words in the guide.** A section "What it reads", with one row per area: files, terminals and browser, captures, server, pull requests, team, your settings, Linear. Also the sentences: "Some agents cannot see pictures; the Assistant then says so and links the capture." and "After the Assistant reads something written outside your own words, it asks before every action for the rest of that conversation."
+- **New words in the guide.** A section "What it reads", with one row per area: files, terminals and browser, captures, server, pull requests, team, your settings, Linear. Also the sentences: "Some agents cannot see pictures; the Assistant then says so and links the capture." and "After the Assistant reads something written outside your own words, it asks before every action for the rest of that conversation, and connectors cannot ask in it." and the sentence on what is screened (R1-c).
+- **Connectors after a read.** ChatGPT or Claude cannot ask the Assistant in a conversation that has read session content; it answers with the reason, and a new conversation in Cloudfield lets it ask again.
 - **Release 1 merges off.** Switching it on for everyone is your decision, after the proof.
 
 ## What I could not establish from the code
