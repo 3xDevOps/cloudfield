@@ -297,8 +297,8 @@ func TestResumeWaitingForSetup(t *testing.T) {
 		}
 		go func() {
 			defer unlock()
-			if err := s.startWithSetup(t.Context(), &supervised{}, first, id); err != nil {
-				t.Error(err)
+			if startErr := s.startWithSetup(t.Context(), &supervised{}, first, id); startErr != nil {
+				t.Error(startErr)
 			}
 		}()
 		<-started
