@@ -28,7 +28,9 @@ var ErrQuestionKeyConflict = errors.New("store: question idempotency key was use
 
 // QuestionKeyCap is the most new idempotency keys a repeated ask may match
 // to one question, and QuestionVersionCap the most versions a question may
-// have. Neither kind of row is removed before its session's.
+// have. A report's match past QuestionKeyCap takes the place of the
+// question's oldest key; no other key or version row is removed before its
+// session's.
 const (
 	QuestionKeyCap     = 16
 	QuestionVersionCap = 16
@@ -51,8 +53,12 @@ func (e *QuestionKeysFullError) Unwrap() error { return ErrQuestionKeysFull }
 // QuestionVersionCap versions.
 var ErrQuestionVersionsFull = errors.New("store: the question has as many versions as it may")
 
-// QuestionVersionsFullError is ErrQuestionVersionsFull for the question ID.
-type QuestionVersionsFullError struct{ ID string }
+// QuestionVersionsFullError is ErrQuestionVersionsFull for the question ID,
+// which NoDefault says has no default.
+type QuestionVersionsFullError struct {
+	ID        string
+	NoDefault bool
+}
 
 func (e *QuestionVersionsFullError) Error() string {
 	return ErrQuestionVersionsFull.Error() + ": question " + e.ID
@@ -323,7 +329,15 @@ func (d *DB) CreateQuestion(ctx context.Context, q *Question, maxOpen int) (bool
 				if txErr = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM question_keys WHERE question_id = ?`, open.ID).Scan(&keys); txErr != nil {
 					return txErr
 				}
-				if keys >= QuestionKeyCap {
+				switch {
+				case keys >= QuestionKeyCap && q.Source == QuestionFromReport:
+					// A report's retry must still find its question, so the
+					// latest reports keep their keys.
+					if _, txErr = tx.ExecContext(ctx, `DELETE FROM question_keys WHERE rowid = (SELECT MIN(rowid) FROM question_keys WHERE question_id = ?)`,
+						open.ID); txErr != nil {
+						return txErr
+					}
+				case keys >= QuestionKeyCap:
 					return &QuestionKeysFullError{ID: open.ID}
 				}
 				if _, txErr = tx.ExecContext(ctx, `INSERT INTO question_keys (run_id, idempotency_key, question_id, version) VALUES (?, ?, ?, ?)`,

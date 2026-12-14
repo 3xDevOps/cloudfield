@@ -1646,7 +1646,9 @@ at most 16 versions; a replacement past them is refused with
 `CodeConflict`: `question q-… has 16 versions, the most it may have;
 withdraw it with ask --withdraw q-…, then ask again under a new
 idempotency key; if the withdrawal is refused because the question was
-answered, read that answer in your inbox instead`.
+answered, read that answer in your inbox instead`. For a question without
+a default, which `ask --owner` cannot file, the refusal says instead to
+put it in your next report's questions under a new idempotency key.
 
 The answer arrives as inbox mail of kind `reply` whose `correlation_id` is the
 question id, and wakes the session as other mail does:
@@ -1735,11 +1737,11 @@ pictures, `pick`, `reason`, `default`, `deadline_minutes`, `urgency`,
 Such an open question matches at most 16 new `idempotency_key`s; the next
 one is refused with `CodeConflict`: `question q-… already matched 16
 idempotency keys; retry one of those asks with its key and its payload
-unchanged, or replace the question with replaces`. A retry under a key it
-matched, with what that key asked, still returns it, answered or not. In
-`coord.report`, such a question is not refused: the report takes effect,
-lists the open question's id, files its other questions, and says in
-`hint` that the question is still open.
+unchanged, or, while it has fewer than 16 versions, replace it with
+replaces`. A retry under a key it matched, with what that key asked,
+still returns it, answered or not. A report's question is not refused:
+its match takes the place of the question's oldest matched key, so a
+retry of any of the latest 16 reports that asked it still returns it.
 
 `cloudfield-internal question q-… --version <n>` (`coord.question`) returns
 that version of a question the session asked, or whose answer mail reached it as the parent of
