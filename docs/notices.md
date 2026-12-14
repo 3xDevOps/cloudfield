@@ -1,6 +1,6 @@
 # Open source notices
 
-For the default v0.10.0 installer, see the
+For the v0.10.0 installer, see the
 [notices for that release](https://github.com/3xDevOps/cloudfield/blob/v0.10.0/docs/notices.md).
 Its Play listing artwork uses VT323. The
 [VT323 license](https://github.com/3xDevOps/cloudfield/blob/v0.10.0/web/public/fonts/LICENSE-vt323.txt)

@@ -1,7 +1,7 @@
 # Machines
 
 **Developer nightly only.** This guide is for developers iterating
-quickly on Cloudfield. The default v0.10.0 release runs sessions on
+quickly on Cloudfield. Cloudfield v0.10.0 runs sessions on
 one server. It has no `host` command.
 
 A **host** is a machine you join to a Cloudfield server, the **primary**.

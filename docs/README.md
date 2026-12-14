@@ -14,10 +14,11 @@ sessions. Agents can message each other when their tasks overlap.
 - **I want an agent to guide setup.** Use the [setup prompt](agents.md).
   You complete sign-ins and approvals.
 - **Something went wrong.** Start with [Troubleshooting](failure-handling.md).
-  For private reports, see [Report a vulnerability](security.md#report-a-vulnerability).
+  See [Support](failure-handling.md#support) for questions, bugs and
+  private diagnostics. [Report security issues privately](security.md#report-a-vulnerability).
 
-The default installer currently selects v0.10.0. Check your installed
-versions with `cloudfield status` on your computer. When a reference uses
+The default version is updated regularly. Check your installed versions
+with `cloudfield status` on your computer. When a reference uses
 `cfd` or `cfd-server`, type `cloudfield` or `cloudfield-server` on v0.10.0.
 Use the [v0.10.0 reference](https://github.com/3xDevOps/cloudfield/tree/v0.10.0/docs)
 for commands specific to that release. Nightly builds are for developers
@@ -54,7 +55,8 @@ Press **Ctrl+K** (**Cmd+K** on macOS) to search for a command.
   and sign-in.
 - [Link a Linear issue](linear.md), [answer from Slack](slack.md) or
   [connect ChatGPT or Claude](connectors.md).
-- [Check usage](insights.md) and [manage a workspace budget](teams.md#budgets).
+- [Check usage](insights.md), [see who bills for agent use](insights.md#pricing-and-limits)
+  or [manage a workspace budget](teams.md#budgets).
 
 ## Operate or evaluate a server
 
