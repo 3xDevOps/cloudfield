@@ -1,9 +1,10 @@
 import { useId, useRef, useState, type ReactNode } from 'react'
 import { create } from 'zustand'
 import { ArrowLeft, ArrowUp, Check, CircleAlert, Clock, Columns2, GitCommitHorizontal, MessageSquare, Monitor, RefreshCw, Smartphone, ZoomIn } from '@/components/icons'
-import { choices, choiceOf, proofOf, refusalOf, type Choice, type Viewport } from '@/components/focus/decisions'
+import { blocks, choices, choiceOf, proofOf, refusalOf, type Choice, type Viewport } from '@/components/focus/decisions'
 import { Picture } from '@/components/focus/picture'
 import { Zoom } from '@/components/focus/zoom'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { RadioGroup } from '@/components/ui/radio'
@@ -201,7 +202,7 @@ function Frame({ runID, choice, viewport, label, shown }: {
 function Caption({ choice, caption, children }: { choice: Choice; caption: string; children: ReactNode }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-ui-sm">
-      <span className="min-w-0"><span className="text-text">{choice.letter} · {choice.label} </span><span className="text-muted">{caption}</span></span>
+      <span className="min-w-0"><span className="text-text">{choice.letter} · {choice.label} · </span><span className="text-muted">{caption}</span></span>
       <span className="ml-auto flex items-center gap-2">{children}</span>
     </div>
   )
@@ -521,6 +522,7 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
           </Button>
         )}
       </div>
+      {blocks(q) && <Badge tone="needs-you" className="self-start"><CircleAlert aria-hidden />Blocks work</Badge>}
       <h2 className="text-title break-words text-text">{q.text}</h2>
       {pick && (
         <p className="text-ui-sm">
@@ -595,7 +597,7 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
           )
         )}
       </div>
-      <div className={cn('flex flex-col gap-3 border-t border-seam pt-3', !writing && '@3xl:flex-row @3xl:items-center')}>
+      <div data-actions className={cn('flex flex-col gap-3 border-t border-seam pt-3', !writing && '@3xl:flex-row @3xl:items-center')}>
         {defaultLine && !writing && <p className="hidden items-center gap-1.5 text-ui-sm text-muted @3xl:flex">{defaultLine}</p>}
         {defaulted && !q.ended && !holder && q.answers !== true && <p className="text-ui-sm text-muted">You can no longer answer this decision.</p>}
         {holder && <p className="text-ui-sm text-muted">{`${holderName} controls this session, so the question is theirs to answer.`}</p>}

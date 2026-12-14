@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { create } from 'zustand'
 import { ArrowRight, ChevronRight, CircleAlert, CircleCheck, FileImage, Lock, Pause } from '@/components/icons'
 import { blocks, choices, pictureCount, plural, type DecisionGroup } from '@/components/focus/decisions'
@@ -131,7 +131,12 @@ function Row({ item, onOpen }: { item: AttentionItem; onOpen: (questionID: strin
 }
 
 /** A session's decisions: the one that blocks work first, then the rest, each opening into Focus. */
-export function DecisionGroupCard({ group, onOpen }: { group: DecisionGroup; onOpen: (questionID: string) => void }) {
+export function DecisionGroupCard({ group, onOpen, onward }: {
+  group: DecisionGroup
+  onOpen: (questionID: string) => void
+  /** A way on, beside the line that says every decision was answered. */
+  onward?: ReactNode
+}) {
   const workspace = useStore((s) => s.workspaces[group.item.workspace_id]?.name)
   useBatch(group)
   const batch = joined(useBatches((s) => s[group.key]), group.items.map((item) => item.question!.id))
@@ -163,7 +168,12 @@ export function DecisionGroupCard({ group, onOpen }: { group: DecisionGroup; onO
                 {sentTo[sent[0].sent.to]}
               </p>
             )}
-            {done && <p className="px-4 pt-3 text-ui-sm text-text">All decisions answered.</p>}
+            {done && (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3">
+                <p className="text-ui-sm text-text">All decisions answered.</p>
+                {onward}
+              </div>
+            )}
             <div className="flex flex-col gap-3 p-3 @3xl:grid @3xl:grid-cols-2 @3xl:items-center">
               {lead && (
                 <div className="flex flex-col items-start gap-2 px-1 py-2">
@@ -195,20 +205,26 @@ export function useAnsweredGroups(live: DecisionGroup[]): DecisionGroup[] {
     .map(([key, receipts]) => ({ key, item: receipts[0].item, name: receipts[0].item.question!.group?.name, items: [] }))
 }
 
+const shownInNeedsYou = (questionID: string) => {
+  const route = useStore.getState().route
+  return route.name === 'needs-you' && route.params.question === questionID
+}
+
 /** One decision of a group opened in Focus; an answer sent or a dismissal returns to the group if the person is still on it. */
-export function OpenDecision({ group, questionID, onBack, onOpen }: {
+export function OpenDecision({ group, questionID, onBack, onOpen, showing = shownInNeedsYou }: {
   group: DecisionGroup
   questionID: string
   onBack: () => void
   onOpen: (questionID: string) => void
+  /** Whether the place that opened it still shows this question, so a late outcome does not move the person. */
+  showing?: (questionID: string) => boolean
 }) {
   const index = group.items.findIndex((item) => item.question!.id === questionID)
   const item = group.items[index]
   const blockers = group.items.filter((other) => other !== item && blocks(other.question!))
   useBatch(group)
   const leave = () => {
-    const route = useStore.getState().route
-    if (route.name === 'needs-you' && route.params.question === questionID) onBack()
+    if (showing(questionID)) onBack()
   }
   return (
     <Decision

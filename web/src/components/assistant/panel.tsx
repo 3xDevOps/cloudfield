@@ -12,6 +12,7 @@ import { ApprovalChoice, AutoApproveConfirm } from '@/components/assistant/appro
 import { AssistantSheet, AutoApproveSuggestion } from '@/components/assistant/suggestion'
 import { assistantRows, Transcript, unsent } from '@/components/assistant/transcript'
 import { Confirm } from '@/components/confirm'
+import { AssistantDecisions } from '@/components/focus/assistant-decisions'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
@@ -176,6 +177,7 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
       <div className="flex min-h-0 flex-1 flex-col">
         <DecidedCard />
         {cards}
+        <AssistantDecisions />
         {prompts.length > 0 && (
           <div className="flex max-h-[30%] min-h-0 shrink-0 flex-col gap-2 overflow-y-auto px-3 pt-3">
             {prompts.map((entry) => <QueuedPrompt key={entry.id} entry={entry} />)}
@@ -220,6 +222,7 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
           }} />
         </>
       )}
+      <AssistantDecisions />
       {connection && session?.stream !== 'refused' && hasRows && (
         <p role="status" className="shrink-0 px-3 pb-1 text-ui-sm text-muted">{connection}</p>
       )}
