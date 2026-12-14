@@ -304,14 +304,16 @@ func TestAutoApprovalStillAsksForAnotherMembersRunAndUnlistedMethods(t *testing.
 	for _, c := range []protocol.AssistantConfirmation{
 		{Method: protocol.MethodRunInject, Summary: `Send to run r1, owned by Grace: "hi"`, OtherMember: true},
 		{Method: protocol.MethodRunKill, Summary: "Stop session r1, owned by Grace", OtherMember: true},
+		{Method: protocol.MethodRunPause, Summary: "Pause session r1, owned by Grace", OtherMember: true},
+		{Method: protocol.MethodRunResume, Summary: "Resume session r1, owned by Grace", OtherMember: true},
 		{Method: "run.delete", Summary: "Delete session r1"},
 	} {
 		if err := answerCard(t, svc, m, c, true); err != nil {
 			t.Fatalf("%s: approved card = %v", c.Summary, err)
 		}
 	}
-	if b, _ := os.ReadFile(svc.logPath("m1")); strings.Contains(string(b), "Auto-approved") || strings.Count(string(b), `"title":"Approved: `) != 3 {
-		t.Fatalf("transcript = %q, want three approved cards and no auto-approval", b)
+	if b, _ := os.ReadFile(svc.logPath("m1")); strings.Contains(string(b), "Auto-approved") || strings.Count(string(b), `"title":"Approved: `) != 5 {
+		t.Fatalf("transcript = %q, want five approved cards and no auto-approval", b)
 	}
 	if got := st.settings["m1"].Approvals; got != 0 {
 		t.Fatalf("approvals counted = %d, want none for calls auto-approval does not cover", got)

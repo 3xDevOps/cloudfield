@@ -287,7 +287,7 @@ you run.
 | What | Examples | Asks first? |
 | --- | --- | --- |
 | Read | List sessions, workspaces and agents. Read one session and its conversation. See your remaining agent quota and your environment's state. Search and show [team memory](memory.md) notes. | No |
-| Pause and resume | Pause or resume a session | No; Yes for a resume of an ended session, which reopens it in a new sandbox, an ended Background session as a Standard one |
+| Pause and resume | Pause or resume a session | No for your own open session that has its sandbox. Yes for another member's session; for a resume of an ended session, which reopens it in a new sandbox, an ended Background session as a Standard one; and for a resume of a session whose sandbox was released, which starts a new one |
 | Launch a session | Start a session with a workspace, agent and task | Yes |
 | Message a session | Send a message to a session's agent | Yes |
 | Watch | Watch a session or pull request, change or pause a watch | No; Yes, even with auto-approval, when the watch relays notices into sessions (`relay_to`), except to pause it |
@@ -306,7 +306,7 @@ has no source, as for releases and deployments. An agent's success report alone
 is not proof. "Continue" never repeats a launch, message or merge; the
 assistant proposes the next step and launches only when you ask.
 
-Pausing and resuming an open session take effect at once; a resume of an ended session asks first, as a launch does. The session's events name you as the actor.
+Pausing and resuming your own open session take effect at once. A pause or resume of another member's session asks first, with the owner named on the card. A resume of an ended session, or of one whose sandbox was released, asks first, as a launch does. No approval rule, auto-approval or grant passes these cards. The session's events name you as the actor.
 After each action the assistant says what it did, to which session, and the result.
 
 An approved message reaches the agent at once when you control the session, or
@@ -500,7 +500,7 @@ follows when the call returns:
 | `Done: <summary>` | It succeeded, with the session it launched |
 | `Failed: <summary>` | The server refused it, the card changed before it ran, the server restarted while it ran, or the approval could not be read or counted, with the exact error. In the last three cases nothing ran, or you check whether it did |
 
-Pausing and resuming are recorded as `Done` or `Failed` without an approval.
+A pause or resume that took effect at once is recorded as `Done` or `Failed` without an approval.
 Each record carries the target's session and workspace id, and the owner when the
 session is another member's; the [protocol reference](local-gateway.md) gives the
 fields. Resetting the conversation drops the records of actions still in

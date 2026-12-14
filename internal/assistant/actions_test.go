@@ -344,31 +344,28 @@ func TestCreatedNamesOnlyNewIDs(t *testing.T) {
 	}
 }
 
-func TestReversibleCallOnAnotherMembersRunNamesTheOwner(t *testing.T) {
+func TestResumeOfAnotherMembersRunAsksOnACardNamingTheOwner(t *testing.T) {
 	svc, m, _ := newActionService(t)
 	sock, _ := serveTools(t, svc, m)
-	if err := callTool(t, svc, sock, m, protocol.MethodRunResume, protocol.RunIDParams{RunID: "run-2"}, false, false); err != nil {
+	if err := callTool(t, svc, sock, m, protocol.MethodRunResume, protocol.RunIDParams{RunID: "run-2"}, true, true); err != nil {
 		t.Fatal(err)
 	}
 	got := actions(t, svc, m)
-	if len(got) != 1 || got[0][0].OtherOwner != "Dana" || got[0][0].Summary != "Resume session run-2, owned by Dana" {
-		t.Fatalf("records = %+v, want the resume naming Dana as the owner", got)
+	if len(got) != 1 || !slices.Equal(outcomes(got[0]), []string{protocol.AssistantActionApproved, protocol.AssistantActionSucceeded}) ||
+		got[0][0].Approval != "card" || got[0][0].OtherOwner != "Dana" || got[0][0].Summary != `Resume session run-2 ("Docs"), owned by Dana` {
+		t.Fatalf("records = %+v, want the resume approved on a card naming Dana as the owner, then succeeded", got)
 	}
 }
 
-func TestReversibleCallWhoseOwnerCannotBeReadFailsWithoutRunning(t *testing.T) {
+func TestPauseOfARunThatCannotBeReadIsRefusedWithoutRunning(t *testing.T) {
 	svc, m, _ := newActionService(t)
 	sock, fake := serveTools(t, svc, m)
 	err := callTool(t, svc, sock, m, protocol.MethodRunPause, protocol.RunIDParams{RunID: "run-gone"}, false, false)
-	if err == nil || !strings.Contains(err.Error(), "look up the owner of session run-gone: session run-gone not found") {
-		t.Fatalf("pause = %v, want the owner lookup's error", err)
+	if err == nil || !strings.Contains(err.Error(), "run.pause: read session run-gone: session run-gone not found") {
+		t.Fatalf("pause = %v, want the session lookup's error", err)
 	}
 	if fake.ran(protocol.MethodRunPause) {
 		t.Fatal("run.pause ran without its owner known")
-	}
-	got := actions(t, svc, m)
-	if len(got) != 1 || got[0][0].Outcome != protocol.AssistantActionFailed || !strings.Contains(got[0][0].Error, "session run-gone not found") {
-		t.Fatalf("records = %+v, want the pause recorded as failed with the lookup's error", got)
 	}
 }
 
