@@ -923,7 +923,7 @@ then `none`, with the size reached and the limit in `error` once it is
 absent while it starts or has none: `bytes`, `limit_bytes` (absent with no
 limit), `allowance_bytes`, the size it started at over the limit and may
 keep, `parts` (`root`, `data`, `cache`, `state`, `checkouts`, `memory` and
-`base`, each absent when zero) and `measured_at` (RFC 3339)
+`base`, each absent when zero; `bytes` leaves out `base`) and `measured_at` (RFC 3339)
 ([Disk limit per session](failure-handling.md#disk-limit-per-session)). A session this server holds no record of,
 such as an ended one whose end is done, reads `none`.
 
