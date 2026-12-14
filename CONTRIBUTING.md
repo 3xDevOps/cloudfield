@@ -511,8 +511,14 @@ has the local check and how to force the CI jobs on a branch.
 ## Commits and pull requests
 
 Commit messages, pull request titles and code style follow
-[AGENTS.md](AGENTS.md#commits). Update the guide in `docs/` that a change
-affects in the same pull request. An agent working inside a Cloudfield session ends
+[AGENTS.md](AGENTS.md#commits). For any change a user sees, update the
+[reader guides](docs/README.md) in the same pull request. Link new guides
+from the index. Cloudfield embeds the Markdown files at the top of `docs/`.
+Keep working notes, design records and contributor reference in
+[engineering/](engineering/README.md), outside the product. Commit only
+material suitable for the public repository.
+
+An agent working inside a Cloudfield session ends
 every pull request description with `Opened from Cloudfield session <session id>`, using
 the `run_id` that `cloudfield-internal status` reports, so the server records the
 pull request for that session.
