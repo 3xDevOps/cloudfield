@@ -208,6 +208,9 @@ func sanitizeAssistantLogin(root *os.Root, rel string, allow map[string][]string
 // made. Whose account it holds is checked at the next start. A sign-in in
 // the member's own home does not count; their runs can write it.
 func (s *Scheduler) AssistantLoginFound(member domain.MemberID, agent string) (bool, error) {
+	if fakeAssistant(agent) {
+		return true, nil
+	}
 	profile, ok := harness.Lookup(agent)
 	if !ok {
 		return false, fmt.Errorf("agent %q cannot run the assistant", agent)

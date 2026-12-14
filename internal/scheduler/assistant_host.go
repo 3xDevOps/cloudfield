@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -41,10 +42,23 @@ func (s *Scheduler) AssistantAdapter(agent string) (AssistantLaunch, error) {
 	maps.Copy(env, profile.Env)
 	maps.Copy(env, assistantEnv)
 	launch := AssistantLaunch{Argv: profile.ACPArgs, Mode: profile.ACPMode}
+	if fakeAssistant(agent) {
+		launch.Argv = []string{"acp-mock", "--assistant"}
+	}
 	for _, key := range slices.Sorted(maps.Keys(env)) {
 		launch.Env = append(launch.Env, key+"="+env[key])
 	}
 	return launch, nil
+}
+
+// fakeAssistantEnv, set in the server's environment for local checks and
+// proofs only, runs the scripted acp-mock as the claude assistant. The
+// mock is copied into the claude install beforehand: nothing is installed
+// and no sign-in is needed.
+const fakeAssistantEnv = "AETHER_FAKE_ASSISTANT"
+
+func fakeAssistant(agent string) bool {
+	return agent == "claude" && envname.Getenv(fakeAssistantEnv) != ""
 }
 
 // assistantEnv turns off what would keep notes across conversations, which
@@ -171,8 +185,10 @@ func (s *Scheduler) freshAssistantContainer(ctx context.Context, member domain.M
 	if err = s.removeAssistantContainer(ctx, member); err != nil {
 		return "", err
 	}
-	if err = s.installAssistant(ctx, member, profile, installing); err != nil {
-		return "", err
+	if !fakeAssistant(agent) {
+		if err = s.installAssistant(ctx, member, profile, installing); err != nil {
+			return "", err
+		}
 	}
 	removed, err := s.prepareAssistantHome(ctx, member)
 	if err != nil {
@@ -200,8 +216,10 @@ func (s *Scheduler) freshAssistantContainer(ctx context.Context, member domain.M
 	if len(removed) > 0 {
 		return "", fmt.Errorf("scheduler: the assistant's sign-in held what Cloudfield does not keep, and it was removed: %s. Retry starts with the rest; if the agent then reports no sign-in, sign in for the assistant again", strings.Join(removed, "; "))
 	}
-	if err = s.verifyAssistantSignIn(ctx, member, agent); err != nil {
-		return "", err
+	if !fakeAssistant(agent) {
+		if err = s.verifyAssistantSignIn(ctx, member, agent); err != nil {
+			return "", err
+		}
 	}
 	return s.takeAssistantContainer(ctx, member)
 }
