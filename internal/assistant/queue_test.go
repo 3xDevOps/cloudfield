@@ -660,7 +660,7 @@ func TestACallBeforeTheTurnsOriginIsSetIsUnattended(t *testing.T) {
 		}
 	}
 
-	spy := &pauseSpy{reached: make(chan struct{})}
+	spy := &pauseSpy{reached: make(chan struct{}), run: `{"run":{"id":"` + string(run.ID) + `","member_id":"` + string(w.member) + `","status":"running"}}`}
 	w.svc.cfg.Caller = func(domain.MemberID) tools.Caller { return spy }
 	starting, release := make(chan struct{}), make(chan struct{})
 	w.host.mu.Lock()
@@ -702,15 +702,20 @@ func TestACallBeforeTheTurnsOriginIsSetIsUnattended(t *testing.T) {
 	}
 }
 
-// pauseSpy is agentLister, and closes reached when run.pause reaches it.
+// pauseSpy is agentLister that answers run.get with run, and closes
+// reached when run.pause reaches it.
 type pauseSpy struct {
 	agentLister
+	run     string
 	reached chan struct{}
 	once    sync.Once
 }
 
 func (p *pauseSpy) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
-	if method == protocol.MethodRunPause {
+	switch method {
+	case protocol.MethodRunGet:
+		return json.RawMessage(p.run), nil
+	case protocol.MethodRunPause:
 		p.once.Do(func() { close(p.reached) })
 	}
 	return p.agentLister.Call(ctx, method, params)
