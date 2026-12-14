@@ -14,12 +14,12 @@ under `docs/`. Put new contributor guides here and add them to this index.
 
 ## Build and test
 
-- [Choose a test suite](../docs/testing.md#which-suite-to-run) and
-  [capture PR screenshots](../docs/testing.md#pictures-for-a-pull-request).
-- [Add an agent or an adapter](../docs/adapters.md).
-- [Work on the dashboard](../docs/dashboard-frontend.md) and
-  [follow the UI conventions](../docs/styles.md).
-- [Build the VM helper](../docs/vm-guest.md).
+- [Choose a test suite](testing.md#which-suite-to-run) and
+  [capture PR screenshots](testing.md#pictures-for-a-pull-request).
+- [Add an agent or an adapter](adapters.md).
+- [Work on the dashboard](dashboard-frontend.md) and
+  [follow the UI conventions](styles.md).
+- [Build the VM helper](vm-guest.md).
 
 ## Shared user and contributor guides
 
@@ -31,14 +31,14 @@ Keep these references in the user guides. Contributors use the same pages.
 
 ## Maintain listings and examples
 
-- [Prepare the ChatGPT plugin](../docs/chatgpt-plugin.md) or
-  [the Claude connector listing](../docs/claude-connector.md).
-- [Record the README demo](../docs/media/README.md).
-- [Connector policy drafts](../docs/legal/) are for review only.
+- [Prepare the ChatGPT plugin](chatgpt-plugin.md) or
+  [the Claude connector listing](claude-connector.md).
+- [Record the README demo](media/README.md).
+- [Connector policy drafts](legal/) are for review only.
 
 ## Read design records
 
-- [Dated plans](../docs/plans/) record decisions at the time of writing.
-- [Separating agents from execution](../docs/agent-execution-separation.md)
+- [Dated plans](plans/) record decisions at the time of writing.
+- [Separating agents from execution](agent-execution-separation.md)
   describes a proposed change.
-- [Knowledge](../docs/knowledge.md) describes an experimental store.
+- [Knowledge](knowledge.md) describes an experimental store.

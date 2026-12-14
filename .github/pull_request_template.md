@@ -4,7 +4,7 @@
 
 <!-- Only for a change to what a person sees; otherwise delete this section.
 Dark mode, test data only, files linked by commit from a branch that holds nothing else.
-Commands: docs/testing.md, "Pictures for a pull request". A CLI change: a terminal transcript instead. -->
+Commands: engineering/testing.md, "Pictures for a pull request". A CLI change: a terminal transcript instead. -->
 
 | | Before | After |
 | --- | --- | --- |

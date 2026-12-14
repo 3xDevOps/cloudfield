@@ -49,7 +49,7 @@ Press **Ctrl+K** (**Cmd+K** on macOS) to search for a command.
   repository, its base branch and the sessions started from it.
 - [Coordinate agents](coordination.md), see which files overlap and
   [share decisions in team memory](memory.md).
-- **Developer nightly** - [Check which workspace rules reached a session](workspace-knowledge.md).
+- **Developer nightly** - [Check which workspace rules reached a session](knowledge.md).
 - [Ask the assistant](assistant.md) about your work. It has its own sandbox
   and sign-in.
 - [Link a Linear issue](linear.md), [answer from Slack](slack.md) or
