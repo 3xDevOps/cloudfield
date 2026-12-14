@@ -193,13 +193,15 @@ func TestAnAnswerRecordsTheCheckoutLastSeen(t *testing.T) {
 	}
 }
 
-// An option answer on a connector's authority records the checkout last
-// seen as a person's does. The Assistant is refused a question with
-// pictures, every time.
-func TestEveryOptionAnswerRecordsTheCheckout(t *testing.T) {
+// A connector's option answer records the checkout last seen as a
+// person's does. The Assistant cannot answer a question with pictures,
+// nor repeat a person's answer to one, and records nothing; a Needs you
+// list it asks for on the member's behalf still reads and keeps the
+// checkout.
+func TestOptionAnswersRecordTheCheckoutTheAssistantGivesNone(t *testing.T) {
 	e, svc := newQuestionEnv(t)
 	connector := e.srv.ConnectorLocal(ConnectorGrant{Member: e.member.ID}, "con-test", "ChatGPT", []string{ConnectorScopeRead, ConnectorScopeWrite, ConnectorScopeControl})
-	for name, caller := range map[string]*Local{"connector": connector} {
+	for name, caller := range map[string]*Local{"owner": e.srv.Local(e.member.ID), "connector": connector} {
 		id := askPictures(t, e, svc, e.run, name, false)
 		e.seenAgo(e.run.ID, gitengine.CheckoutObservation{Head: "c2", Clean: true}, time.Second)
 		if _, perr := answerVersioned(t, caller, protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge", Version: 2}); perr != nil {
@@ -210,15 +212,32 @@ func TestEveryOptionAnswerRecordsTheCheckout(t *testing.T) {
 		}
 	}
 
-	id := askPictures(t, e, svc, e.run, "replayed", false)
+	id := askPictures(t, e, svc, e.run, "assistant", false)
+	e.seenAgo(e.run.ID, gitengine.CheckoutObservation{Head: "c2", Clean: true}, time.Second)
+	if _, perr := answerVersioned(t, e.srv.AssistantLocal(e.member.ID), protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge", Version: 2}); perr == nil {
+		t.Fatal("the Assistant answered a question with pictures")
+	}
+	if q, err := svc.Question(t.Context(), id); err != nil || q.State != protocol.QuestionOpen || q.AnswerCheckout != "" {
+		t.Fatalf("after the Assistant's refused answer: %+v, %v; want the question open with nothing recorded", q, err)
+	}
+
 	answer := protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge", Version: 2, IdempotencyKey: "a1"}
 	if _, perr := answerVersioned(t, e.srv.Local(e.member.ID), answer); perr != nil {
 		t.Fatal(perr)
 	}
 	for i := range 2 {
-		if _, perr := answerVersioned(t, e.srv.AssistantLocal(e.member.ID), answer); perr == nil || !strings.Contains(perr.Message, "so the Assistant cannot answer it") {
-			t.Fatalf("Assistant repeating the person's answer, try %d = %v, want the Assistant refused a question with pictures", i+1, perr)
+		if _, perr := answerVersioned(t, e.srv.AssistantLocal(e.member.ID), answer); perr == nil {
+			t.Fatalf("Assistant repeating the person's answer, try %d, was taken", i+1)
 		}
+	}
+
+	askPictures(t, e, svc, e.run, "listed", false)
+	reads := e.observe(gitengine.CheckoutObservation{Head: "c7", Clean: true}, nil, 0)
+	if _, perr := e.srv.AssistantLocal(e.member.ID).Call(t.Context(), protocol.MethodAttentionList, json.RawMessage(`{}`)); perr != nil {
+		t.Fatalf("the Assistant's list = %v", perr)
+	}
+	if got := e.lastSeen(e.run.ID); reads.Load() == 0 || got.Head != "c7" {
+		t.Fatalf("after the Assistant's list: %d reads, kept %+v; want c7 kept", reads.Load(), got)
 	}
 }
 

@@ -1830,8 +1830,8 @@ least one picture left can be picked, whatever the session's checkout did
 since. Answering adds no checkout read of its own and waits for no
 observation; its admission still takes the server's authorization lock,
 as before. When the option has a `verified` picture whose packet has not
-expired, the answer, a person's or one through the Assistant or a
-connector, records the session's checkout as the server last saw it, with
+expired, the answer, a person's or one through a connector (the
+Assistant answers no question with pictures), records the session's checkout as the server last saw it, with
 when it saw it, if that was at most 60 seconds before the answer, and
 records none otherwise; the answer's own time judges the 60 seconds and
 is the time the mail counts from. The server sees a checkout only through
