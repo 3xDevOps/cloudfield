@@ -3718,8 +3718,16 @@ type HistoryReader interface {
     Items(ctx context.Context, member domain.MemberID, generation int64) (iter.Seq2[acphost.Item, error], error)
     LevelAt(ctx context.Context, member domain.MemberID, it acphost.Item) (contextlevel.Level, error)
 }
-// Called in resetLocked before the session stops; M's flush turn registers here.
-type ConversationEnding func(ctx context.Context, member domain.MemberID, reason string) error
+// internal/assistant/assistant.go (W1). M's flush turn registers here.
+type ContextReplaceReason string
+const (
+    ReplaceNewConversation ContextReplaceReason = "new-conversation"
+    ReplaceAgentSwitch     ContextReplaceReason = "agent-switch"
+)
+// resetLocked calls every registered f before the session stops, each under
+// its own 60-second limit, and ignores the error: the replacement always
+// proceeds.
+func (s *Service) OnBeforeContextReplaced(f func(ctx context.Context, member domain.MemberID, reason ContextReplaceReason) error)
 // Called after Delete history, retention and a temporary conversation's end; M-10 drops its index rows.
 type HistoryRemoved func(ctx context.Context, member domain.MemberID, generations []int64) error
 ```
@@ -3749,6 +3757,7 @@ With W's switch off, New conversation removes the live log as today, but the nex
 - `internal/assistant` `TestAssistantItemSeqNeverReused`: across New conversation, Delete history, retention, a temporary conversation's end and a restart.
 - `internal/assistant` `TestHistoryPagesAcrossConversations`.
 - `internal/assistant` `TestHistoryRotationRecoversAfterCrash`.
+- `internal/assistant` `TestContextReplacedHookRunsBeforeStopAndNeverBlocks`: a hook that fails, and one that outlasts 60 seconds (fake clock), each still leave New conversation and an agent switch completed; the hook saw the old conversation and its reason.
 - `internal/assistant` `TestDeleteHistoryRemovesEveryConversation`: files, queue rows and decided card rows are gone; rows keep counts only.
 - `internal/assistant` `TestHistoryRetentionRemovesOldestWholeAndCounts`.
 - `internal/assistant` `TestTemporaryConversationDeletedAtItsEnd`.
@@ -3766,9 +3775,9 @@ The e2e specs run the server with R1-b's scripted Assistant (`AETHER_FAKE_ASSIST
 
 **Size**: about 1,900 lines with D-W05-1 "keep", 2,050 with "drop bodies" (the copy at rotation and its test). W1 about 1,440 (Go 700, Go tests 650, divider row and its unit test 90), plus 150 under "drop bodies"; W2 about 460 (sheet and panel 240, specs 140, docs 80). Plan: 850. The plan carried the first plan's figure for "keep the log and page it"; this adds the segments and seq floor (one growing file is indexed from its first byte on each read-only open), retention, temporary deletion, crash recovery and Delete history across four stores.
 
-**Order**: needs nothing in W. Needed by W-06 (item seqs), W-08 (links to seqs), M-10 (`HistoryReader`), M's flush turn (`ConversationEnding`), W-19 (layout). Reads W-17's store for levels (both in W1; without W-17's rows every frame reads `outside`). Server part can start before the seams (acphost, new files, a new table; `assistant.go` is W's). One builder owns `internal/acphost/*` and `internal/assistant/history.go`; the W2 web builder owns `history-sheet.tsx` and the panel edit.
+**Order**: needs nothing in W. Needed by W-06 (item seqs), W-08 (links to seqs), M-10 (`HistoryReader`), M's flush turn (`OnBeforeContextReplaced`), W-19 (layout). Reads W-17's store for levels (both in W1; without W-17's rows every frame reads `outside`). Server part can start before the seams (acphost, new files, a new table; `assistant.go` is W's). One builder owns `internal/acphost/*` and `internal/assistant/history.go`; the W2 web builder owns `history-sheet.tsx` and the panel edit.
 
-**Interfaces**: offers `HistoryReader`, `ConversationEnding`, `HistoryRemoved`, `AssistantConversation`, `ACPFrame.Level`. Needs from W-17: `contextlevel.Level` and its text form; a read of `assistant_contexts` by `(member, generation)` and by `wake_id`, and of `assistant_context_drops` by context (a `Store` method `Drops(ctx, Ref) ([]Drop, error)`, which g3's `Store` would add). Needs from W-19: that `items.jsonl`, `history/` and `one-offs/` are counted in the member's disk use, with the bytes in `assistant_conversations` as the history input.
+**Interfaces**: offers `HistoryReader`, `Service.OnBeforeContextReplaced`, `HistoryRemoved`, `AssistantConversation`, `ACPFrame.Level`. Needs from W-17: `contextlevel.Level` and its text form; a read of `assistant_contexts` by `(member, generation)` and by `wake_id`, and of `assistant_context_drops` by context (a `Store` method `Drops(ctx, Ref) ([]Drop, error)`, which g3's `Store` would add). Needs from W-19: that `items.jsonl`, `history/` and `one-offs/` are counted in the member's disk use, with the bytes in `assistant_conversations` as the history input.
 
 **Decisions for the liaison**
 
@@ -4970,7 +4979,9 @@ wake script beside the binary (`acp-mock.wake.json`, copied by
 `lines`, run as if they were the prompt (`call`, `raw`, a final reply). Two
 more line forms: `wait` (the turn runs until cancelled, for the off-switch
 steps) and `options` (the reply holds the `_meta` the agent received on
-`session/new`, for the no-shell step). Nothing else changes in R1-b.
+`session/new`, for the no-shell step). Nothing else changes in R1-b. W-16
+builds no scripted tool calls of its own: it uses R1-b's `call` lines, or
+M-13's extension of them if that is what exists when W-16 is built.
 
 **Evals** (Go, `//go:build integration && linux`, Docker, in
 `internal/wake/eval_integration_test.go`; the rig moves from
