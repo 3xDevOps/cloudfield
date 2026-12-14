@@ -23,9 +23,11 @@ type WorkspaceRepositoryProps = {
   back?: ReactNode
   onNext?: () => void
   advancedOpen?: boolean
+  /** Shown above the Continue row. */
+  children?: ReactNode
 }
 
-export function WorkspaceRepository({ client = api, caps, workspace, initialLocal = false, onLocalChange, back, onNext, advancedOpen }: WorkspaceRepositoryProps) {
+export function WorkspaceRepository({ client = api, caps, workspace, initialLocal = false, onLocalChange, back, onNext, advancedOpen, children }: WorkspaceRepositoryProps) {
   const identity = useStore((state) => state.identityKey)
   const epoch = useStore((state) => state.connectionEpoch)
   const isAdmin = useIsAdmin()
@@ -61,13 +63,14 @@ export function WorkspaceRepository({ client = api, caps, workspace, initialLoca
       {verified && !local && onNext && (
         <p className="text-ui-sm text-text"><Code>{workspace.base_branch}</Code> is ready on the server. You can continue without linking a local clone.</p>
       )}
+      {base.treeError && <p className="text-ui-sm text-muted break-words">{base.treeError}</p>}
       <p className="text-ui-sm text-muted">
         {source?.enabled
           ? 'Link a clone on this computer to pull session branches. The base branch stays server-owned.'
           : <>Linking adds an <Code>aether</Code> remote to your clone. Your history and origin stay as they are. To send <Code>{workspace.base_branch}</Code> to the server, choose <strong className="font-medium">Push now</strong> or run the Git command.</>}
       </p>
       {!local && <Button size="sm" variant="secondary" onClick={() => { setLocal(true); onLocalChange?.(true) }}>Link local repository</Button>}
-      {local && <RepoStep client={client} caps={caps} workspace={workspace} mirrored={source?.enabled === true} sourcePending={source === null} baseMissing={base.missing} rechecking={base.checking} onRecheck={base.retry} back={back} cancel={<Button size="sm" variant="secondary" onClick={() => { setLocal(false); onLocalChange?.(false) }}>Cancel</Button>} onNext={onNext ?? (() => { setLocal(false); onLocalChange?.(false) })} />}
+      {local && <RepoStep client={client} caps={caps} workspace={workspace} mirrored={source?.enabled === true} sourcePending={source === null} baseMissing={base.missing} baseReady={verified} rechecking={base.checking} onRecheck={base.retry} extra={children} back={back} cancel={<Button size="sm" variant="secondary" onClick={() => { setLocal(false); onLocalChange?.(false) }}>Cancel</Button>} onNext={onNext ?? (() => { setLocal(false); onLocalChange?.(false) })} />}
     </div>}
     <div className="border-t border-seam pt-1">
       <Collapsible defaultOpen={advancedOpen}>
@@ -87,6 +90,7 @@ export function WorkspaceRepository({ client = api, caps, workspace, initialLoca
         </CollapsibleContent>
       </Collapsible>
     </div>
+    {!local && children}
     {!local && (onNext || back) && <div className={actionRow}>
       {onNext && <Button onClick={onNext}>Continue</Button>}
       {back}

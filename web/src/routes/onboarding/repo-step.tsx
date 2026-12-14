@@ -11,6 +11,7 @@ import {
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
 import { Input } from '@/components/ui/input'
+import { Spinner } from '@/components/ui/spinner'
 import { Label } from '@/components/ui/label'
 import { desktopBridge } from '@/components/shell/window-bar'
 import type { Api } from '@/lib/api'
@@ -52,8 +53,10 @@ export function RepoStep({
   mirrored = false,
   sourcePending = true,
   baseMissing = false,
+  baseReady = false,
   rechecking = false,
   onRecheck,
+  extra,
 }: {
   client: Api
   caps: Capability
@@ -66,8 +69,12 @@ export function RepoStep({
   sourcePending?: boolean
   /** The server answered that the workspace has no base branch yet. */
   baseMissing?: boolean
+  /** The check found the base on the server. */
+  baseReady?: boolean
   rechecking?: boolean
   onRecheck?: () => void
+  /** Shown above the Continue row. */
+  extra?: ReactNode
 }) {
   // In the UI slice so walking back does not ask for a connected path again.
   const remembered = useStore((s) => s.onboardingRepo)
@@ -441,11 +448,6 @@ export function RepoStep({
               </>
             )}
           </p>
-          {unpushed && (
-            <Callout tone="needs-you" className="self-stretch" actions={onRecheck && <Button size="sm" variant="secondary" aria-disabled={rechecking} onClick={rechecking ? undefined : onRecheck}>Check again</Button>}>
-              Push <Code>{branch}</Code> before you start a session. You can set up an agent first.
-            </Callout>
-          )}
           {pushed?.state === 'behind' && !forwarded && caps.hasLocal('repo.fast-forward') && (
             <div className="flex flex-col gap-2 rounded-panel bg-state-needs-you-soft px-3 py-2" aria-live="polite">
               <p className="text-ui">
@@ -553,7 +555,7 @@ export function RepoStep({
           ) : (
             canPush && (
               <>
-                <Button size="sm" disabled={pushing} onClick={() => void push()}>
+                <Button size="sm" variant={baseReady ? 'secondary' : 'primary'} disabled={pushing} onClick={() => void push()}>
                   {pushing ? 'Pushing…' : 'Push now'}
                 </Button>
                 {pushError && (
@@ -595,9 +597,24 @@ export function RepoStep({
               </div>
             </>
           )}
+          {unpushed && (
+            <Callout
+              tone="needs-you"
+              className="self-stretch"
+              actions={onRecheck && (
+                <Button size="sm" variant="secondary" aria-disabled={rechecking || undefined} aria-busy={rechecking || undefined} onClick={rechecking ? undefined : onRecheck}>
+                  {rechecking && <Spinner />}
+                  Check again
+                </Button>
+              )}
+            >
+              Push <Code>{branch}</Code> before you start a session. You can set up an agent first.
+            </Callout>
+          )}
+          {extra}
           <div className={`${actionRow} self-stretch`}>
             <Button
-              variant={canPush && !settled ? 'secondary' : 'primary'}
+              variant={canPush && !settled && !baseReady ? 'secondary' : 'primary'}
               onClick={onNext}
             >
               {unpushed ? 'Continue without pushing' : 'Continue'}
@@ -609,6 +626,7 @@ export function RepoStep({
           </div>
         </div>
       )}
+      {!connected && extra}
     </section>
   )
 }

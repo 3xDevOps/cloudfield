@@ -259,12 +259,16 @@ describe('onboarding wizard', () => {
     expect(currentStep()).toContain('Repository')
   })
 
-  it('puts the git identity after the chosen workspace and its clone choice', async () => {
-    seed({ onboardingWorkspace: workspace.id })
+  it.each([
+    { clone: 'no clone', extra: { onboardingSource: 'remote' as const }, after: 'Advanced' },
+    { clone: 'a linked clone', extra: { onboardingRepo: connectedRepo }, after: 'Push now' },
+  ])('puts the git identity after the chosen workspace and $clone, above Continue', async ({ extra, after }) => {
+    seed({ onboardingWorkspace: workspace.id, ...extra })
     render(<OnboardingRoute params={{}} client={fakeApi()} />)
     const repository = await screen.findByRole('region', { name: 'Repository' })
     const identity = await within(repository).findByRole('form', { name: 'Git identity' })
-    expect(follows(within(repository).getByRole('heading', { name: 'Local clone' }), identity)).toBe(true)
+    expect(follows(within(repository).getByRole('button', { name: new RegExp(`^${after}`) }), identity)).toBe(true)
+    expect(follows(identity, within(repository).getByRole('button', { name: /^Continue/ }))).toBe(true)
   })
 
   it('keeps the identity the member already saved over the machine one', async () => {

@@ -280,10 +280,46 @@ describe('the base branch on the server', () => {
     fireEvent.click(again)
     await waitFor(() => expect(filesTree).toHaveBeenCalledTimes(2))
     expect(again.getAttribute('aria-disabled')).toBe('true')
+    expect(again.getAttribute('aria-busy')).toBe('true')
+    expect(again.querySelector('[data-slot=spinner]')).not.toBeNull()
     expect(document.activeElement).toBe(again)
     await act(async () => answer(noBase()))
-    expect(again.getAttribute('aria-disabled')).toBe('false')
+    expect(again.getAttribute('aria-disabled')).toBeNull()
+    expect(again.getAttribute('aria-busy')).toBeNull()
     expect(document.activeElement).toBe(again)
+  })
+
+  it('puts the push callout after the push command, with Push now right after its sentence', async () => {
+    seed()
+    render(<WorkspaceRepository client={fakeApi({ filesTree: vi.fn(async () => { throw noBase() }) })} caps={caps} workspace={workspace} initialLocal onNext={() => {}} />)
+    const callout = await screen.findByText(askToPush)
+    const command = screen.getByLabelText('Push command')
+    expect(command.compareDocumentPosition(callout) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(callout.compareDocumentPosition(screen.getByRole('button', { name: 'Continue without pushing' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('makes Continue the primary action once the check finds the base on the server', async () => {
+    seed()
+    render(<WorkspaceRepository client={fakeApi()} caps={caps} workspace={workspace} initialLocal onNext={() => {}} />)
+    const push = await screen.findByRole('button', { name: 'Push now' })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Continue' }).className).toContain('bg-action'))
+    expect(push.className).not.toContain('bg-action')
+  })
+
+  it.each([
+    { state: 'files.tree fails', mirror: { enabled: false }, shown: true },
+    { state: 'the mirror is not adopted yet', mirror: { ...mirrored, status: 'pending' as const }, shown: false },
+  ])('shows the failed check where the ready line goes only when $state', async ({ mirror, shown }) => {
+    const failure = 'server unreachable: dial tcp: connection refused'
+    seed({ onboardingRepo: null })
+    const client = fakeApi({
+      workspaceMirrorStatus: vi.fn(async () => mirror),
+      filesTree: vi.fn(async () => { throw new ApiError(200, failure, -32004) }),
+    })
+    render(<WorkspaceRepository client={client} caps={caps} workspace={workspace} onNext={() => {}} />)
+    await waitFor(() => expect(client.workspaceMirrorStatus).toHaveBeenCalled())
+    await act(async () => {})
+    expect(!!screen.queryByText(failure)).toBe(shown)
   })
 
   it('checks nothing on the workspace settings page', async () => {

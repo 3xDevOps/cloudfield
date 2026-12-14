@@ -19,12 +19,12 @@ import { useCapability, useIsAdmin, useSelfRole } from '@/store/hooks'
 /** The server's files.tree refusal for a workspace without a base. The gateway's transport failures share its code. */
 const noBase = 'files.tree: workspace has no repository yet'
 
-/** A re-check keeps the last `missing` until it answers, so what shows it stays mounted. */
+/** A re-check keeps the last `missing` until it answers, so what shows it stays mounted. `treeError` is a files.tree failure other than the missing base: the mirror state has its own screen. */
 export function useSourceCheck(client: Api, workspaceID: string | undefined, given?: Capability) {
   const gateway = useCapability()
   const caps = given ?? gateway
   const isAdmin = useIsAdmin()
-  const [check, setCheck] = useState<{ workspace: string; error: string | null; missing: boolean; pending?: boolean } | null>(null)
+  const [check, setCheck] = useState<{ workspace: string; error: string | null; missing: boolean; tree?: boolean; pending?: boolean } | null>(null)
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     let live = true
@@ -32,6 +32,7 @@ export function useSourceCheck(client: Api, workspaceID: string | undefined, giv
     if (!workspaceID) return
     void (async () => {
       let missing = false
+      let tree = false
       try {
         if (caps.hasMethod('workspace.mirror.status')) {
           const source = await client.workspaceMirrorStatus(workspaceID)
@@ -41,20 +42,22 @@ export function useSourceCheck(client: Api, workspaceID: string | undefined, giv
         }
         if (caps.hasMethod('files.tree')) {
           await client.filesTree({ workspace_id: workspaceID, path: '' }).catch((cause: unknown) => {
+            tree = true
             missing = cause instanceof ApiError && cause.code === codeUnavailable && cause.message === noBase
             throw cause
           })
         }
         if (live) setCheck({ workspace: workspaceID, error: null, missing: false })
       } catch (cause) {
-        if (live) setCheck({ workspace: workspaceID, error: message(cause), missing })
+        if (live) setCheck({ workspace: workspaceID, error: message(cause), missing, tree })
       }
     })()
     return () => { live = false }
   }, [client, caps, isAdmin, workspaceID, attempt])
   const current = check?.workspace === workspaceID ? check : null
   const settled = current?.pending ? null : current
-  return { checked: settled !== null, error: settled?.error ?? null, missing: current?.missing ?? false, checking: !!current?.pending, retry: () => setAttempt((n) => n + 1) }
+  const treeError = settled?.tree && !settled.missing ? settled.error : null
+  return { checked: settled !== null, error: settled?.error ?? null, missing: current?.missing ?? false, treeError, checking: !!current?.pending, retry: () => setAttempt((n) => n + 1) }
 }
 
 export function FirstRunStep({

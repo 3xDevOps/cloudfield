@@ -66,7 +66,7 @@ export function RepositoryStep({
   }
 
   const identity = caps.hasMethod('member.git') && (
-    <section aria-labelledby="repository-git-identity" className="flex flex-col gap-2 border-t border-seam pt-4">
+    <section aria-labelledby="repository-git-identity" className="flex flex-col gap-2 self-stretch border-t border-seam pt-4">
       <div className="flex items-baseline gap-2">
         <h3 id="repository-git-identity" className="text-ui font-medium text-text">Git identity</h3>
         <span className="text-ui-sm text-muted">Optional</span>
@@ -100,8 +100,9 @@ export function RepositoryStep({
           initialLocal={local}
           onNext={onNext}
           onLocalChange={onLocalChange}
-        />
-        {identity}
+        >
+          {identity}
+        </WorkspaceRepository>
       </Step>
     )
   }
