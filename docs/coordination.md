@@ -1215,12 +1215,23 @@ metadata, and records the copied bytes' `digest` (`sha256:<hex>`). A retained
 capture whose bytes no longer match its digest is refused with
 `CodeInternal` (`-32603`) and the message `evidence: retained capture bytes do
 not match their digest`, never served. The server reads the session's
-checkout just before and just after each screenshot. When both reads succeed
-and name the same commit, the capture's `git_head` is that commit and `dirty`
-is true if either read found a change against it, ignored files aside.
-Otherwise both stay unset: a read that fails or takes over 2 seconds, a VM
-guest older than the server, a session with more than one repository, or a
-commit made during the screenshot.
+checkout just before and just after each screenshot: the first read ends
+before the pixels are taken, and for a terminal the two reads surround the
+moment its screen is copied, before the browser that renders it starts. A
+read compares the files with HEAD, ignored files aside, and a copy of the
+checkout's index with HEAD; a VM's guest reads its own checkout, and the
+server confirms that it holds the commit the guest names. When both reads
+succeed and name the same commit, the capture's `git_head` is that commit
+and `dirty` is true if either read found a change. Otherwise both stay
+unset: a read that fails or takes over 2 seconds, a VM guest older than the
+server, a commit the server does not hold, a session with more than one
+repository, a checkout with a repository at a gitlink path (a populated
+submodule), two earlier reads of the session still running, or a commit
+made during the screenshot. A clean `git_head` says only what the session's
+checkout was just before and just after the picture was taken, not that
+the picture shows that code: a development server serving another worktree
+or another commit, or a page built from another commit and left open,
+shows other code under a clean `git_head`.
 The packet's later Git snapshot is a separate boundary, not proof of the
 checkout when pixels were captured. Deleting a transient capture does
 not remove its retained copy. Retained copies use existing evidence expiry and
@@ -1596,9 +1607,11 @@ the replacement or the report is refused with `CodeInvalidParams` naming the
 option and picture. The server sets `digest`, `width` and `height` from the
 retained capture's record and ignores the `digest`, `revision`, `verified`,
 `width` and `height` an asker sends. `revision` is the capture's `git_head`,
-and `verified` is true when its `dirty` is false
-([Development terminals, browser and captures](#development-terminals-browser-and-captures)); a capture without them
-gives an empty `revision` and `verified` false. `group` (`id` of 1 to 64 letters, digits, `-` or
+and `verified` is true when its `dirty` is false: the session's checkout was
+at that commit with no uncommitted changes just before and just after the
+picture was taken, which does not say the picture shows that code
+([Development terminals, browser and captures](#development-terminals-browser-and-captures)).
+A capture without them gives an empty `revision` and `verified` false. `group` (`id` of 1 to 64 letters, digits, `-` or
 `_`, optional `name`) shows questions of one session together; each keeps its
 own question id and answer. A question starts at `version` 1. To show new
 pictures for the same decision, ask again with `replaces` set to the
@@ -1638,10 +1651,13 @@ option <id>: "<label>"`, and `… version <n>, by its deadline, so your default
 stands: …`. An option answer marked out of date adds `The pictures were out
 of date: taken at <revision>, your checkout was at <commit>.`, with `with
 uncommitted changes` after the commit when the checkout had them and the
-revisions joined by `and` when there are several. An option's mail, and the default's, end with one line per
+revisions joined by `and` when there are several; the mail to the parent of
+an ended subsession says `subsession <run_id>'s checkout` instead of `your
+checkout`. An option's mail, and the default's, end with one line per
 picture of that option: `Option <id> picture <i>: <viewport>, packet
 <packet_id>, artifact <artifact_id>, digest <digest>, revision <revision>.`
-(digest and revision when the server recorded them). When those lines would
+(digest when the server recorded it, revision only for a `verified`
+picture). When those lines would
 pass the 4 KiB mail limit they become ``Its pictures do not fit this mail:
 read them with `cloudfield-internal question q-… --version <n>`.``
 
@@ -1760,9 +1776,14 @@ expired; ask the session for new pictures, or answer in words`, with `data`
 least one picture left can be picked, whatever the session's checkout did
 since: for it the server reads the checkout afresh, waiting at most 2
 seconds, and records its commit with the answer, or nothing when the read
-fails. The answer is marked out of date when a `verified` picture of that
-option was taken at another commit, or the checkout has uncommitted
-changes; a checkout that could not be read is never marked. Only an answer the
+fails. It reads after checking the answer and before recording it, holding
+no lock another member's call needs, and judges the question again before
+the answer lands. The answer is marked out of date when a `verified`
+picture of that option whose packet has not expired was taken at another
+commit, or the checkout has uncommitted changes while the option has such a
+picture. A checkout that could not be read is never marked, nor is an
+option whose pictures are none of them `verified`, whatever the checkout
+holds. Only an answer the
 question would otherwise take is judged: one naming the current `version`,
 not a retry of the recorded answer, while the workspace has questions on, to
 an open question whose answer would reach a live session, or a defaulted one
@@ -1786,9 +1807,9 @@ and `coord.question` carries `expired` once its packet is gone or past
 expiry. In `attention.list`, a question with pictures carries
 `current_revision`, the commit its session's checkout is at with no
 uncommitted change; it is empty when the checkout has changes or cannot be
-read. It is for display only: one read per session is shared for up to 5
-seconds, and the list waits at most 1 second for reads, leaving the rest
-empty. `question.history` and `coord.question` never set it.
+read, and on questions without pictures. It is for display only: one read
+per session is shared for up to 5 seconds, and one list, across all its
+workspaces, waits at most 1 second for reads, leaving the rest empty. `question.history` and `coord.question` never set it.
 A question is its recipient's: the member in control of the
 session while one is (`control_held` for anyone else), else the session's
 current owner (`CodeDenied` for anyone else), who must still have Steer; this

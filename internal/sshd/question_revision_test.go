@@ -2,6 +2,7 @@ package sshd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -9,23 +10,30 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // observingGit reads every checkout as seen, or fails with err, after
-// delay; reads counts the reads.
+// delay; reads counts the reads. With held set, each read first sends on
+// held and waits for it to be closed.
 type observingGit struct {
 	GitTransport
 	seen  gitengine.CheckoutObservation
 	err   error
 	delay time.Duration
 	reads *atomic.Int32
+	held  chan struct{}
 }
 
 func (g observingGit) ObserveRun(ctx context.Context, _ domain.RunID) (gitengine.CheckoutObservation, error) {
 	g.reads.Add(1)
+	if g.held != nil {
+		g.held <- struct{}{}
+		<-g.held
+	}
 	select {
 	case <-time.After(g.delay):
 	case <-ctx.Done():
@@ -143,5 +151,144 @@ func TestAnAnswerRecordsTheCheckoutItWasGivenAt(t *testing.T) {
 		if j < 0 || strings.Contains(inbox.Messages[j].Body, line) != c.marked {
 			t.Errorf("%s: mail %+v, want the out-of-date line %v", c.name, inbox.Messages, c.marked)
 		}
+	}
+}
+
+// An answer reads the checkout holding no lock another member's call
+// needs, and judges the question again after the read: a question
+// withdrawn while its checkout was read takes no answer.
+func TestAnAnswerReadsTheCheckoutHoldingNoSharedLock(t *testing.T) {
+	e, svc := newQuestionEnv(t)
+	e.srv.cfg.Control = control.New(control.Config{})
+	owner := e.srv.Local(e.member.ID)
+	answerDuringRead := func(id string, during func()) *protocol.Error {
+		t.Helper()
+		e.observe(gitengine.CheckoutObservation{Head: "c2", Clean: true}, nil, 0)
+		held := make(chan struct{})
+		o := e.srv.cfg.Git.(observingGit)
+		o.held = held
+		e.srv.cfg.Git = o
+		done := make(chan *protocol.Error, 1)
+		go func() {
+			raw, _ := json.Marshal(protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge", Version: 2})
+			_, perr := owner.Call(context.Background(), protocol.MethodQuestionAnswer, raw)
+			done <- perr
+		}()
+		<-held
+		during()
+		close(held)
+		return <-done
+	}
+
+	kept := askPictures(t, e, svc, e.run, "k1", false)
+	perr := answerDuringRead(kept, func() {
+		if !e.srv.authorizationMu.TryLock() {
+			t.Error("authorizationMu is held while the checkout is read")
+		} else {
+			e.srv.authorizationMu.Unlock()
+		}
+		admitted := make(chan error, 1)
+		go func() {
+			admitted <- e.srv.cfg.Control.AdmitSnapshot(string(e.run.ID), func(control.Snapshot, bool) error { return nil })
+		}()
+		select {
+		case <-admitted:
+		case <-time.After(time.Second):
+			t.Error("the session's control admission is held while the checkout is read")
+		}
+	})
+	if perr != nil {
+		t.Fatalf("answer = %v", perr)
+	}
+
+	withdrawn := askPictures(t, e, svc, e.run, "k2", false)
+	perr = answerDuringRead(withdrawn, func() {
+		if _, werr := svc.Withdraw(t.Context(), e.run.ID, protocol.CoordWithdrawParams{QuestionID: withdrawn}); werr != nil {
+			t.Error(werr)
+		}
+	})
+	if perr == nil || !strings.Contains(perr.Message, "withdrawn") {
+		t.Fatalf("answer to a question withdrawn during the read = %v, want its withdrawal", perr)
+	}
+}
+
+// One Needs you list across workspaces waits one budget for all its
+// reads, keeps every read that finished when the budget ends, and lists a
+// current revision only on questions with pictures.
+func TestNeedsYouWaitsOneBudgetForAllWorkspaces(t *testing.T) {
+	e, svc := newQuestionEnv(t)
+	ctx := t.Context()
+	other := &domain.Workspace{Name: "other", BaseBranch: "main"}
+	if err := e.db.CreateWorkspace(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.SetWorkspaceQuestions(ctx, other.ID, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	newRun := func(ws domain.WorkspaceID) *domain.Run {
+		t.Helper()
+		r := &domain.Run{WorkspaceID: ws, MemberID: e.member.ID, Task: "task", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+		if err := e.db.CreateRun(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	there := newRun(other.ID)
+	pictured := map[string]domain.RunID{
+		askPictures(t, e, svc, e.run, "here", false):  e.run.ID,
+		askPictures(t, e, svc, there, "there", false): there.ID,
+	}
+	plain := askOwner(t, svc, e.run.ID, "plain", protocol.CoordQuestionChoice{})
+	listed := func() map[string]string {
+		t.Helper()
+		raw, perr := callJSON(t, e, e.member.ID, protocol.MethodAttentionList, protocol.AttentionListParams{})
+		if perr != nil {
+			t.Fatal(perr)
+		}
+		var result protocol.AttentionListResult
+		if err := json.Unmarshal(raw, &result); err != nil {
+			t.Fatal(err)
+		}
+		revisions := map[string]string{}
+		for _, item := range result.Items {
+			if item.Question != nil {
+				revisions[item.Question.ID] = item.Question.CurrentRevision
+			}
+		}
+		return revisions
+	}
+	slow := func(delay time.Duration) {
+		o := e.srv.cfg.Git.(observingGit)
+		o.delay = delay
+		e.srv.cfg.Git = o
+	}
+
+	e.observe(gitengine.CheckoutObservation{Head: "c2", Clean: true}, nil, 0)
+	slow(listObserveBudget + 700*time.Millisecond)
+	start := time.Now()
+	revisions := listed()
+	if took := time.Since(start); took > listObserveBudget+500*time.Millisecond {
+		t.Fatalf("list over two workspaces with slow reads took %v, want one budget of %v", took, listObserveBudget)
+	}
+	for id := range pictured {
+		if _, ok := revisions[id]; !ok || revisions[id] != "" {
+			t.Fatalf("slow reads listed %v, want question %s listed with no revision", revisions, id)
+		}
+	}
+	time.Sleep(time.Second)
+
+	third := newRun(e.ws.ID)
+	slowQuestion := askPictures(t, e, svc, third, "third", false)
+	revisions = listed()
+	for id := range pictured {
+		if revisions[id] != "c2" {
+			t.Fatalf("finished reads while another is slow listed %v, want %s at c2", revisions, id)
+		}
+	}
+	if _, ok := revisions[plain]; !ok {
+		t.Fatalf("listed %v, want question %s without pictures listed too", revisions, plain)
+	}
+	if revisions[slowQuestion] != "" || revisions[plain] != "" {
+		t.Fatalf("listed %v, want no revision for the slow read nor for the question without pictures", revisions)
 	}
 }

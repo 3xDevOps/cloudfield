@@ -121,14 +121,31 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 	}
 	var answered *store.Question
 	var expired *protocol.Error
+	// An answer to record a checkout with reads it between two admissions:
+	// no lock another member's call needs is held while it is read, and the
+	// second admission judges the question again before the answer lands.
+	read, readNow := false, true
 	act := func() error {
-		if expired = s.judgePictures(ctx, svc, &answer); expired != nil {
+		if read, expired = s.judgePictures(ctx, svc, answer); expired != nil {
 			return expired
+		}
+		if read && readNow {
+			return nil
+		}
+		if !read {
+			answer.Checkout, answer.CheckoutDirty = "", false
 		}
 		answered, err = svc.AnswerQuestion(ctx, answer)
 		return err
 	}
 	err = s.admitRecipient(ctx, member, q.RunID, method, act)
+	if err == nil && read && readNow {
+		if seen, known := s.observe(ctx, q.RunID); known {
+			answer.Checkout, answer.CheckoutDirty = seen.Head, !seen.Clean
+		}
+		readNow = false
+		err = s.admitRecipient(ctx, member, q.RunID, method, act)
+	}
 	if expired != nil {
 		return nil, s.failDelegateAnswer(ctx, answer, expired)
 	}

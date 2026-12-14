@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 )
@@ -50,6 +53,57 @@ func TestObserveReadsTheCheckoutNow(t *testing.T) {
 	runCheckoutGit(t, checkout, "reset", "-q", "--soft", "HEAD^")
 	observe("HEAD moved back with the files kept", false)
 
+	runCheckoutGit(t, checkout, "reset", "-q", "--hard")
+	if err := os.Remove(filepath.Join(checkout, "new.txt")); err != nil {
+		t.Fatal(err)
+	}
+	commit := func(message string) {
+		t.Helper()
+		runCheckoutGit(t, checkout, append(strings.Fields(testAuthor), "commit", "-q", "-a", "-m", message)...)
+	}
+	write("a.txt", "one\n")
+	runCheckoutGit(t, checkout, "add", "a.txt")
+	commit("a")
+	observe("a.txt committed", true)
+	write("a.txt", "staged\n")
+	runCheckoutGit(t, checkout, "add", "a.txt")
+	write("a.txt", "one\n")
+	observe("an edit staged, the file then put back", false)
+
+	runCheckoutGit(t, checkout, "reset", "-q", "--hard")
+	runCheckoutGit(t, checkout, "checkout", "-q", "-b", "side")
+	write("a.txt", "side\n")
+	commit("side")
+	runCheckoutGit(t, checkout, "checkout", "-q", "-")
+	write("a.txt", "main\n")
+	commit("main")
+	merge := exec.Command("git", append(strings.Fields(testAuthor), "merge", "-q", "side")...)
+	merge.Dir, merge.Env = checkout, append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
+	if out, err := merge.CombinedOutput(); err == nil {
+		t.Fatalf("merge = %s, want a conflict", out)
+	}
+	write("a.txt", "main\n")
+	observe("a conflict, the file put back", false)
+
+	runCheckoutGit(t, checkout, "reset", "-q", "--hard")
+	nested := filepath.Join(checkout, "sub")
+	runCheckoutGit(t, checkout, "init", "-q", nested)
+	write("sub/s.txt", "s\n")
+	runCheckoutGit(t, nested, "add", "s.txt")
+	runCheckoutGit(t, nested, append(strings.Fields(testAuthor), "commit", "-q", "-m", "s")...)
+	runCheckoutGit(t, checkout, "add", "sub")
+	commit("gitlink")
+	write("sub/s.txt", "changed inside\n")
+	if seen, err := e.ObserveRun(t.Context(), "run1"); !errors.Is(err, ErrObserveNestedRepos) {
+		t.Fatalf("checkout with a repository at a gitlink = %+v, %v; want ErrObserveNestedRepos", seen, err)
+	}
+	if err := os.RemoveAll(nested); err != nil {
+		t.Fatal(err)
+	}
+	runCheckoutGit(t, checkout, "rm", "-q", "--cached", "sub")
+	commit("no gitlink")
+	observe("gitlink removed", true)
+
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
 	if seen, err := e.ObserveRun(cancelled, "run1"); err == nil {
@@ -73,17 +127,27 @@ func (g observingGuest) Observe(context.Context, *guestpb.ObserveRequest) (*gues
 	return &guestpb.ObserveReply{Head: g.head, Clean: g.clean}, nil
 }
 
-// A session in a VM is observed by its guest; a guest older than the read,
-// or one that names no commit, is an error.
+// A session in a VM is observed by its guest, for a commit the server
+// holds; a guest older than the read, one that names no commit, or one
+// naming a commit the server does not hold is an error.
 func TestObserveAsksTheGuestOfAVMSession(t *testing.T) {
-	head := strings.Repeat("a", 40)
+	var head string
+	known := func(c string) guestpb.GitServer {
+		head = gitOutput(t, c, "rev-parse", "HEAD^")
+		return observingGuest{packingGuest{checkout: c}, head, true}
+	}
 	for name, tc := range map[string]struct {
 		guest func(string) guestpb.GitServer
 		want  error
 	}{
-		"current guest":   {guest: func(c string) guestpb.GitServer { return observingGuest{packingGuest{checkout: c}, head, true} }},
-		"older guest":     {guest: func(c string) guestpb.GitServer { return packingGuest{checkout: c} }, want: guest.ErrGuestObserveOutdated},
-		"no commit named": {guest: func(c string) guestpb.GitServer { return observingGuest{packingGuest{checkout: c}, "HEAD", true} }},
+		"current guest": {guest: known},
+		"older guest":   {guest: func(c string) guestpb.GitServer { return packingGuest{checkout: c} }, want: guest.ErrGuestObserveOutdated},
+		"no commit named": {guest: func(c string) guestpb.GitServer {
+			return observingGuest{packingGuest{checkout: c}, "HEAD", true}
+		}},
+		"a commit the server does not hold": {guest: func(c string) guestpb.GitServer {
+			return observingGuest{packingGuest{checkout: c}, strings.Repeat("a", 40), true}
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newBaseReceiveServing(t, tc.guest)
@@ -92,13 +156,54 @@ func TestObserveAsksTheGuestOfAVMSession(t *testing.T) {
 			}
 			seen, err := r.e.ObserveRun(t.Context(), baseRun)
 			switch {
-			case name == "current guest" && (err != nil || seen != CheckoutObservation{Head: head, Clean: true}):
-				t.Fatalf("observed %+v, %v; want clean at %s", seen, err, head)
+			case name == "current guest":
+				if err != nil || seen != (CheckoutObservation{Head: head, Clean: true}) {
+					t.Fatalf("observed %+v, %v; want clean at %s", seen, err, head)
+				}
 			case tc.want != nil && !errors.Is(err, tc.want):
 				t.Fatalf("observed %+v, %v; want %v", seen, err, tc.want)
-			case name == "no commit named" && err == nil:
+			case err == nil:
 				t.Fatalf("observed %+v, want an error", seen)
 			}
 		})
+	}
+}
+
+// A read returns once its caller's context ends, even while the read goes
+// on, and a session with maxObservesPerRun reads still running is refused
+// at once until one ends.
+func TestObserveWaitsNoLongerThanItsCaller(t *testing.T) {
+	r := newBaseReceiveServing(t, func(c string) guestpb.GitServer { return observingGuest{packingGuest{checkout: c}, "", true} })
+	if err := r.e.writeRunMeta(baseRun, r.meta); err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	r.e.cfg.VM.Guest = func(context.Context, domain.RunID) (*guest.Git, error) {
+		<-release
+		return nil, guest.ErrVMNotRunning
+	}
+	for i := range maxObservesPerRun {
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		start := time.Now()
+		_, err := r.e.ObserveRun(ctx, baseRun)
+		cancel()
+		if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > time.Second {
+			t.Fatalf("read %d = %v after %v, want the caller's deadline", i+1, err, time.Since(start))
+		}
+	}
+	if _, err := r.e.ObserveRun(t.Context(), baseRun); !errors.Is(err, ErrObserveBusy) {
+		t.Fatalf("read while %d still run = %v, want ErrObserveBusy", maxObservesPerRun, err)
+	}
+	close(release)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		_, err := r.e.ObserveRun(t.Context(), baseRun)
+		if errors.Is(err, guest.ErrVMNotRunning) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("read after the others ended = %v, want the VM's own error", err)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

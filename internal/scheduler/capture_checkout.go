@@ -22,9 +22,10 @@ type checkoutSeen struct {
 	dirty *bool
 }
 
-// observeAround starts reading id's checkout as a screenshot starts; the
-// function it returns reads it again once the screenshot is taken and
-// returns what both reads saw. Neither read runs under a shared lock.
+// observeAround reads id's checkout and returns once the read is done; the
+// function it returns reads it again, to be called as soon as the
+// screenshot's pixels are fixed, and returns what both reads saw. Neither
+// read runs under a shared lock.
 func (s *Scheduler) observeAround(ctx context.Context, id domain.RunID) func() checkoutSeen {
 	observer, ok := s.cfg.Git.(checkoutObserver)
 	if !ok {
@@ -35,22 +36,13 @@ func (s *Scheduler) observeAround(ctx context.Context, id domain.RunID) func() c
 		defer cancel()
 		return observer.ObserveRun(bounded, id)
 	}
-	type result struct {
-		seen gitengine.CheckoutObservation
-		err  error
-	}
-	before := make(chan result, 1)
-	go func() {
-		seen, err := read()
-		before <- result{seen, err}
-	}()
+	first, firstErr := read()
 	return func() checkoutSeen {
 		after, err := read()
-		first := <-before
-		if err != nil || first.err != nil || first.seen.Head != after.Head {
+		if err != nil || firstErr != nil || first.Head != after.Head {
 			return checkoutSeen{}
 		}
-		dirty := !first.seen.Clean || !after.Clean
+		dirty := !first.Clean || !after.Clean
 		return checkoutSeen{head: after.Head, dirty: &dirty}
 	}
 }

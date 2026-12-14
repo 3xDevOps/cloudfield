@@ -302,10 +302,12 @@ func (s *Scheduler) captureTerminal(ctx context.Context, id domain.RunID, raw js
 	if liveErr != nil {
 		return nil, liveErr
 	}
+	observe := s.observeAround(ctx, id)
 	terminal, screen, terminalErr := s.CaptureDevelopmentTerminal(ctx, id, req.DevTerminalTarget)
 	if terminalErr != nil {
 		return nil, terminalErr
 	}
+	observed := observe()
 	capturedAt := time.Now().UTC()
 	if screen.ProtocolError != "" {
 		return nil, errors.New(screen.ProtocolError)
@@ -335,7 +337,6 @@ func (s *Scheduler) captureTerminal(ctx context.Context, id domain.RunID, raw js
 	if admitErr != nil {
 		return nil, admitErr
 	}
-	observed := s.observeAround(ctx, id)
 	capture, renderErr := client.RenderTerminal(ctx, browser.TerminalSnapshot{SessionID: terminal.Incarnation, ScreenRevision: screen.Revision, OutputPosition: uint64(screen.Position.Sequence), CapturedAt: capturedAt, Cols: int(screen.Cols), Rows: int(screen.Rows), VT: string(screen.Snapshot.Data)})
 	if renderErr != nil {
 		return nil, renderErr
@@ -343,7 +344,7 @@ func (s *Scheduler) captureTerminal(ctx context.Context, id domain.RunID, raw js
 	if err := auth(); err != nil {
 		return nil, err
 	}
-	artifact, err := s.saveDevelopmentCapture(ctx, id, "terminal", terminal.TerminalID, capture, screen.GeometryRevision, observed())
+	artifact, err := s.saveDevelopmentCapture(ctx, id, "terminal", terminal.TerminalID, capture, screen.GeometryRevision, observed)
 	return protocol.DevTerminalScreenshotResult{Artifact: artifact}, err
 }
 

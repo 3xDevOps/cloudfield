@@ -4,17 +4,31 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
+// closeRecorder keeps each question close it passes on, by question.
+type closeRecorder struct {
+	store.QuestionStore
+	closes map[string]store.QuestionClose
+}
+
+func (r closeRecorder) CloseQuestion(ctx context.Context, c store.QuestionClose) (*store.Question, *store.RunMessage, error) {
+	r.closes[c.ID] = c
+	return r.QuestionStore.CloseQuestion(ctx, c)
+}
+
 // An option answer records the asking session's checkout as the server
 // read it, and marks the pictures out of date, in coord.question and in
-// the mail, only when a verified picture of that option shows another
-// checkout. An unread checkout, an unverified picture and an answer in
-// words carry no mark.
+// the mail, only when a live verified picture of that option shows
+// another checkout; a parent's mail names the subsession whose checkout it
+// was. An unread checkout, an unverified or expired picture and an answer
+// in words carry no mark, and a mail gives a revision only for a verified
+// picture.
 func TestAnAnswerRecordsWhetherItsPicturesWereOutOfDate(t *testing.T) {
 	h := newHarness(t, 1, withQuestions(func(domain.RunID) bool { return true }), withPictureQuestions, withPackets)
 	h.questionsOn(true)
@@ -22,10 +36,14 @@ func TestAnAnswerRecordsWhetherItsPicturesWereOutOfDate(t *testing.T) {
 	run := h.run(0)
 	dirty := true
 	h.retain(run, "pk1", "ar1", "ar2").Captures[1].Dirty = &dirty
+	h.retain(run, "old", "ar1").Captures[0].GitHead = "c0"
+	recorder := closeRecorder{QuestionStore: h.svc.cfg.Questions, closes: map[string]store.QuestionClose{}}
+	h.svc.cfg.Questions = recorder
 
 	cases := []struct {
 		name, option, words, checkout string
 		checkoutDirty, outOfDate      bool
+		olderPicture                  bool
 		line                          string
 	}{
 		{name: "moved", option: "wait", checkout: "c2", outOfDate: true,
@@ -36,14 +54,24 @@ func TestAnAnswerRecordsWhetherItsPicturesWereOutOfDate(t *testing.T) {
 		{name: "unknown", option: "wait"},
 		{name: "unverified", option: "merge", checkout: "c2"},
 		{name: "words", words: "Ship it", checkout: "c2"},
+		{name: "older picture expired", option: "wait", checkout: "c1", olderPicture: true},
 	}
 	ids := map[string]string{}
 	for _, c := range cases {
-		asked, perr := h.svc.Ask(ctx, run, pictureAsk(c.name, "ar2"))
+		p := pictureAsk(c.name, "ar2")
+		if c.olderPicture {
+			p.Options[0].Pictures = append(p.Options[0].Pictures,
+				protocol.QuestionPicture{PacketID: "old", ArtifactID: "ar1", Viewport: protocol.PictureViewportPhone, Caption: "Before", Alt: "Before"})
+		}
+		asked, perr := h.svc.Ask(ctx, run, p)
 		if perr != nil {
 			t.Fatal(perr)
 		}
 		ids[c.name] = asked.QuestionID
+		if c.olderPicture {
+			past := h.svc.now().Add(-time.Minute)
+			h.svc.cfg.EvidencePackets.(packetBook)["old"].ExpiresAt = &past
+		}
 		if _, err := h.svc.AnswerQuestion(ctx, store.QuestionAnswer{ID: asked.QuestionID, OptionID: c.option, Text: c.words, Version: 1,
 			By: h.runs[0].MemberID, ByName: "Ada", Checkout: c.checkout, CheckoutDirty: c.checkoutDirty}); err != nil {
 			t.Fatalf("%s: answer = %v", c.name, err)
@@ -72,5 +100,15 @@ func TestAnAnswerRecordsWhetherItsPicturesWereOutOfDate(t *testing.T) {
 		if mail == "" || c.line != "" && !strings.Contains(mail, c.line) || c.line == "" && strings.Contains(mail, "out of date") {
 			t.Errorf("%s: mail %q, want the line %q", c.name, mail, c.line)
 		}
+		if c.name == "unverified" && strings.Contains(mail, "revision") {
+			t.Errorf("unverified picture's mail %q names a revision", mail)
+		}
+		if c.name == "moved" && !strings.Contains(mail, "revision c1.") {
+			t.Errorf("verified picture's mail %q, want its revision", mail)
+		}
+	}
+	parent := recorder.closes[ids["moved"]].ParentReply
+	if want := "\nThe pictures were out of date: taken at c1, subsession " + string(run) + "'s checkout was at c2."; parent == nil || !strings.Contains(parent.Body, want) {
+		t.Errorf("parent's mail = %+v, want the line %q", parent, want)
 	}
 }

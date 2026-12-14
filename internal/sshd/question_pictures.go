@@ -16,47 +16,44 @@ import (
 )
 
 // judgePictures refuses an answer that picks an option every picture of
-// which has expired, and otherwise records on a the asking session's
-// checkout as a fresh read finds it. It reads the question again and judges
+// which has expired, and otherwise reports whether the answer is one to
+// record the asking session's checkout with. It reads the question again and judges
 // only an answer the question would take: an option of the version it is
 // at, named explicitly, that is not a replay, to a question open, or
 // defaulted while its session is live. Every other answer is left to
 // question.answer's own refusals.
-func (s *Server) judgePictures(ctx context.Context, svc QuestionService, a *store.QuestionAnswer) *protocol.Error {
+func (s *Server) judgePictures(ctx context.Context, svc QuestionService, a store.QuestionAnswer) (read bool, perr *protocol.Error) {
 	if a.OptionID == "" || a.Version == 0 {
-		return nil
+		return false, nil
 	}
 	q, err := svc.Question(ctx, a.ID)
 	if err != nil {
-		return rpcError(err)
+		return false, rpcError(err)
 	}
 	if a.Version != q.Version || (a.Key != "" && a.Key == q.AnswerKey) {
-		return nil
+		return false, nil
 	}
 	takes, err := s.takesAnswer(ctx, q)
 	if err != nil {
-		return rpcError(err)
+		return false, rpcError(err)
 	}
 	if !takes {
-		return nil
+		return false, nil
 	}
 	i := slices.IndexFunc(q.Options, func(o store.QuestionOption) bool { return o.ID == a.OptionID })
 	if i < 0 || len(q.Options[i].Pictures) == 0 {
-		return nil
+		return false, nil
 	}
 	option := slices.Clone(q.Options[i : i+1])
 	option[0].Pictures = slices.Clone(option[0].Pictures)
 	if err = s.markExpiredPictures(ctx, q, option, map[string]bool{}); err != nil {
-		return rpcError(err)
+		return false, rpcError(err)
 	}
 	if slices.ContainsFunc(option[0].Pictures, func(p store.QuestionPicture) bool { return !p.Expired }) {
-		if seen, known := s.observe(ctx, q.RunID); known {
-			a.Checkout, a.CheckoutDirty = seen.Head, !seen.Clean
-		}
-		return nil
+		return true, nil
 	}
 	data, _ := json.Marshal(protocol.QuestionRefusal{Reason: protocol.ErrorReasonPicturesExpired, Version: q.Version, State: q.State})
-	return &protocol.Error{Code: protocol.CodeConflict, Data: data, Message: fmt.Sprintf(
+	return false, &protocol.Error{Code: protocol.CodeConflict, Data: data, Message: fmt.Sprintf(
 		"%s: every picture of option %s has expired; ask the session for new pictures, or answer in words",
 		protocol.MethodQuestionAnswer, a.OptionID)}
 }
@@ -194,12 +191,45 @@ func (s *Server) listedRevisions(ctx context.Context, runs []domain.RunID) map[d
 		case <-read.done:
 			out[run] = read.head
 		case <-budget.C:
-			return out
+			return finishedReads(reads, out)
 		case <-ctx.Done():
-			return out
+			return finishedReads(reads, out)
 		}
 	}
 	return out
+}
+
+// finishedReads adds to out each of reads that has finished.
+func finishedReads(reads map[domain.RunID]*revisionRead, out map[domain.RunID]string) map[domain.RunID]string {
+	for run, read := range reads {
+		if read.finished() {
+			out[run] = read.head
+		}
+	}
+	return out
+}
+
+// listCurrentRevisions sets current_revision on each question with
+// pictures in a Needs you list, from one listedRevisions for all of them.
+func (s *Server) listCurrentRevisions(ctx context.Context, lists ...[]protocol.AttentionItem) {
+	var runs []domain.RunID
+	var pictured []*protocol.AttentionItem
+	for _, items := range lists {
+		for i := range items {
+			q := items[i].Question
+			if q == nil || !slices.ContainsFunc(q.Options, func(o protocol.CoordQuestionOption) bool { return len(o.Pictures) > 0 }) {
+				continue
+			}
+			pictured = append(pictured, &items[i])
+			if run := domain.RunID(items[i].RunID); !slices.Contains(runs, run) {
+				runs = append(runs, run)
+			}
+		}
+	}
+	revisions := s.listedRevisions(ctx, runs)
+	for _, item := range pictured {
+		item.Question.CurrentRevision = revisions[domain.RunID(item.RunID)]
+	}
 }
 
 func (r *revisionRead) finished() bool {

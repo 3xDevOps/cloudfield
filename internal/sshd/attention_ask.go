@@ -24,9 +24,6 @@ type workspaceAsks struct {
 	listed map[domain.RunID]*domain.Run
 	// answers are the sessions whose questions are the member's to answer.
 	answers map[domain.RunID]bool
-	// revisions are the current revisions of the sessions that asked with
-	// pictures, empty where unknown.
-	revisions map[domain.RunID]string
 }
 
 // workspaceAsks reads, with the questions setting on, the questions
@@ -84,8 +81,7 @@ func (s *Server) workspaceAsks(ctx context.Context, ws *domain.Workspace, actor 
 		}
 	}
 	expired := map[string]bool{}
-	var pictured []domain.RunID
-	for run, qs := range a.byRun {
+	for _, qs := range a.byRun {
 		for _, q := range qs {
 			if !slices.ContainsFunc(q.Options, func(o store.QuestionOption) bool { return len(o.Pictures) > 0 }) {
 				continue
@@ -93,12 +89,8 @@ func (s *Server) workspaceAsks(ctx context.Context, ws *domain.Workspace, actor 
 			if err = s.markExpiredPictures(ctx, q, q.Options, expired); err != nil {
 				return nil, err
 			}
-			if !slices.Contains(pictured, run) {
-				pictured = append(pictured, run)
-			}
 		}
 	}
-	a.revisions = s.listedRevisions(ctx, pictured)
 	return a, nil
 }
 
@@ -134,11 +126,11 @@ func (a *workspaceAsks) of(run *domain.Run) (open, defaulted []protocol.Attentio
 		switch {
 		case !a.answers[run.ID]:
 		case q.State == protocol.QuestionDefaulted:
-			defaulted = append(defaulted, a.item(run, q, false, !ended))
+			defaulted = append(defaulted, askItem(run, q, false, !ended))
 		case q.Source == store.QuestionFromNeedsInput && !ended && !waitsOnInput(run):
 		default:
 			toParent := a.toParent(run, q)
-			open = append(open, a.item(run, q, toParent, !ended || toParent))
+			open = append(open, askItem(run, q, toParent, !ended || toParent))
 		}
 	}
 	return open, defaulted
@@ -169,12 +161,6 @@ func (a *workspaceAsks) toParent(run *domain.Run, q *store.Question) bool {
 	}
 	parent, ok := a.listed[run.ParentRunID]
 	return ok && !parent.Status.Terminal()
-}
-
-func (a *workspaceAsks) item(run *domain.Run, q *store.Question, toParent, answers bool) protocol.AttentionItem {
-	item := askItem(run, q, toParent, answers)
-	item.Question.CurrentRevision = a.revisions[run.ID]
-	return item
 }
 
 func askItem(run *domain.Run, q *store.Question, toParent, answers bool) protocol.AttentionItem {

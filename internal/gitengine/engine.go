@@ -151,6 +151,8 @@ type Engine struct {
 	publishLocks map[domain.RunID]*sync.Mutex
 	// runStoreLocks holds, under mu, each run's snapshot store locks.
 	runStoreLocks map[domain.RunID]*storeLocks
+	// observing counts, under mu, each run's checkout reads still running.
+	observing map[domain.RunID]int
 	// objectChecks holds, under mu, each run's record of its checkout's
 	// checked packs; checkTurns runs their checks in turn.
 	objectChecks map[domain.RunID]*objectCheck

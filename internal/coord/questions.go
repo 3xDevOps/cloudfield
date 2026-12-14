@@ -476,18 +476,23 @@ func (s *Service) AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*
 	}
 	c := store.QuestionClose{ID: q.ID, To: to, Answer: answer, Kind: kind, OptionID: a.OptionID, Version: version, Key: a.Key,
 		AnsweredBy: a.By, AnsweredThrough: a.Through, AnsweredDevice: a.Device, At: s.now(), Delegate: a.Delegate}
-	outOfDate := ""
+	outOfDate, parentOutOfDate := "", ""
 	if kind == protocol.AnswerKindWords {
 		c.Words = a.Text
 	} else if a.Checkout != "" {
 		c.Checkout, c.CheckoutDirty = a.Checkout, a.CheckoutDirty
-		if taken := takenElsewhere(q, a.OptionID, a.Checkout, a.CheckoutDirty); len(taken) > 0 {
+		taken, takenErr := s.takenElsewhere(ctx, q, a.OptionID, a.Checkout, a.CheckoutDirty)
+		if takenErr != nil {
+			return q, takenErr
+		}
+		if len(taken) > 0 {
 			c.OutOfDate = true
 			now := a.Checkout
 			if a.CheckoutDirty {
 				now += " with uncommitted changes"
 			}
-			outOfDate = fmt.Sprintf("\nThe pictures were out of date: taken at %s, your checkout was at %s.", strings.Join(taken, " and "), now)
+			line := "\nThe pictures were out of date: taken at " + strings.Join(taken, " and ") + ", %s checkout was at " + now + "."
+			outOfDate, parentOutOfDate = fmt.Sprintf(line, "your"), fmt.Sprintf(line, "subsession "+string(q.RunID)+"'s")
 		}
 	}
 	// A retry of an answer, or one to a question no longer open to it, is
@@ -512,10 +517,10 @@ func (s *Service) AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*
 			c.Reply, c.ParentReply = nil, nil
 			switch {
 			case kind == protocol.AnswerKindOption && to == protocol.QuestionAnsweredLate:
-				c.Reply = questionMail(q, to, fmt.Sprintf("Your %s was answered after your default was taken:", asked), shown, tail)
+				c.Reply = questionMail(q, to, fmt.Sprintf("Your %s was answered after your default was taken:", asked), shown, outOfDate+tail)
 			case kind == protocol.AnswerKindOption:
-				c.Reply = questionMail(q, to, fmt.Sprintf("Your %s was answered:", asked), shown, tail)
-				c.ParentReply = questionMail(q, to, fmt.Sprintf("Your subsession %s ended before its %s was answered. Its answer:", q.RunID, asked), shown, tail)
+				c.Reply = questionMail(q, to, fmt.Sprintf("Your %s was answered:", asked), shown, outOfDate+tail)
+				c.ParentReply = questionMail(q, to, fmt.Sprintf("Your subsession %s ended before its %s was answered. Its answer:", q.RunID, asked), shown, parentOutOfDate+tail)
 			case to == protocol.QuestionAnsweredLate:
 				c.Reply = questionMail(q, to, fmt.Sprintf("%s answered your %s%s after your default was taken:", who, asked, inWords), shown, tail)
 			default:
@@ -531,9 +536,9 @@ func (s *Service) AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*
 				}
 			}
 		}
-		mails(outOfDate + pictures)
+		mails(pictures)
 		if pictures != "" && longestMail(c.Reply, c.ParentReply) > protocol.CoordMaxBodyBytes {
-			mails(outOfDate + pictureReference(s.cli(ctx, q.RunID), q.ID, version))
+			mails(pictureReference(s.cli(ctx, q.RunID), q.ID, version))
 		}
 		most := protocol.CoordMaxBodyBytes
 		for _, m := range []*store.RunMessage{c.Reply, c.ParentReply} {
@@ -593,7 +598,7 @@ func pictureLines(q *store.Question, id string) string {
 			if p.Digest != "" {
 				b.WriteString(", digest " + p.Digest)
 			}
-			if p.Revision != "" {
+			if p.Verified {
 				b.WriteString(", revision " + p.Revision)
 			}
 			b.WriteString(".")
@@ -603,20 +608,25 @@ func pictureLines(q *store.Question, id string) string {
 }
 
 // takenElsewhere lists, once each, the revisions of option id's verified
-// pictures that are not the checkout head, with or without its changes.
-func takenElsewhere(q *store.Question, id, head string, dirty bool) []string {
+// pictures that have not expired and are not the checkout head, with or
+// without its changes.
+func (s *Service) takenElsewhere(ctx context.Context, q *store.Question, id, head string, dirty bool) ([]string, error) {
 	var taken []string
 	for _, o := range q.Options {
 		if o.ID != id {
 			continue
 		}
-		for _, p := range o.Pictures {
-			if p.Verified && (dirty || p.Revision != head) && !slices.Contains(taken, p.Revision) {
+		option := []protocol.CoordQuestionOption{{ID: o.ID, Pictures: slices.Clone(o.Pictures)}}
+		if err := s.markExpiredPictures(ctx, q, option); err != nil {
+			return nil, err
+		}
+		for _, p := range option[0].Pictures {
+			if p.Verified && !p.Expired && (dirty || p.Revision != head) && !slices.Contains(taken, p.Revision) {
 				taken = append(taken, p.Revision)
 			}
 		}
 	}
-	return taken
+	return taken, nil
 }
 
 func pictureReference(cli, id string, version int) string {

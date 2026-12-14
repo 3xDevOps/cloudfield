@@ -161,6 +161,7 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 		}
 		return cmp.Or(cmp.Compare(finished(a), finished(b)), compareSince(a.Since, b.Since), cmp.Compare(a.RunID, b.RunID))
 	})
+	s.listCurrentRevisions(ctx, items, defaulted)
 	result := protocol.AttentionListResult{Items: items, Defaulted: defaulted}
 	if asked {
 		result.ReadAt = readAt.UTC().Format(time.RFC3339Nano)
