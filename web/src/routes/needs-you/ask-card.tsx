@@ -28,20 +28,51 @@ export const optionLabel = (q: Pick<AttentionQuestion, 'options'>, id: string) =
  */
 export const useAnswerRefusals = create<Record<string, Refusal>>(() => ({}))
 
-/** A refusal's words, and for a decision whether it changed, was answered elsewhere or its pictures expired. */
+/**
+ * A refusal's words and the workspace it belongs to; for a decision, whether it changed, was answered elsewhere or its
+ * pictures expired, whether a dismissal failed, and the place that sent it (`by`), which alone announces it.
+ */
 interface Refusal {
   title: string
   text: string
+  workspace: string
   kind?: 'changed' | 'answered' | 'expired'
+  decision?: boolean
+  dismissal?: boolean
+  by?: string
 }
 
 /** Questions answered or dismissed on this page this visit, so their leaving the list is not taken for closing elsewhere. */
 export const answeredHere = new Set<string>()
 
+/** Whether the person still reaches a workspace: a refusal or receipt from one they lost is never shown again. */
+export const reaches = (workspaceID: string) => useStore.getState().workspaces[workspaceID] !== undefined
+
+/** The workspace of each question shown or answered here, so all that is kept about it goes when its workspace does. */
+const homes = new Map<string, string>()
+export const noteHome = (questionID: string, workspaceID: string) => void homes.set(questionID, workspaceID)
+const forgetters = new Set<(questions: Set<string>) => void>()
+/** Runs `forget` with the questions of the workspaces the person no longer reaches. */
+export const onWorkspaceLost = (forget: (questions: Set<string>) => void) => void forgetters.add(forget)
+
 useStore.subscribe((state, previous) => {
-  if (state.identityKey === previous.identityKey) return
-  useAnswerRefusals.setState({}, true)
-  answeredHere.clear()
+  if (state.identityKey !== previous.identityKey) {
+    useAnswerRefusals.setState({}, true)
+    answeredHere.clear()
+    homes.clear()
+    return
+  }
+  if (state.workspaces === previous.workspaces) return
+  const all = useAnswerRefusals.getState()
+  const kept = Object.fromEntries(Object.entries(all).filter(([, refusal]) => state.workspaces[refusal.workspace] !== undefined))
+  if (Object.keys(kept).length !== Object.keys(all).length) useAnswerRefusals.setState(kept, true)
+  const lost = new Set([...homes].filter(([, workspaceID]) => state.workspaces[workspaceID] === undefined).map(([questionID]) => questionID))
+  if (lost.size === 0) return
+  for (const questionID of lost) {
+    homes.delete(questionID)
+    answeredHere.delete(questionID)
+  }
+  for (const forget of forgetters) forget(lost)
 })
 
 export const refused = (id: string, refusal?: Refusal) =>
@@ -50,15 +81,22 @@ export const refused = (id: string, refusal?: Refusal) =>
     return refusal ? { ...rest, [id]: refusal } : rest
   }, true)
 
+/** The refusals of answers whose question is no longer listed; with `decisions`, only those of decisions. */
+export function useDepartedRefusals(listed: string[], decisions = false): [string, Refusal][] {
+  const refusals = useAnswerRefusals()
+  return Object.entries(refusals).filter(([id, refusal]) => !listed.includes(id) && (!decisions || refusal.decision === true))
+}
+
 /** The refusals of answers whose question is no longer listed, each until the person dismisses it. */
-export function AnswerRefusals({ listed, only, onHistory = () => useStore.getState().navigate('needs-you', { tab: 'history' }) }: {
+export function AnswerRefusals({ listed, decisions = false, surface = 'needs-you', onHistory = () => useStore.getState().navigate('needs-you', { tab: 'history' }) }: {
   listed: string[]
-  /** The questions shown here; unset, every one. */
-  only?: string[]
+  /** Only decisions' refusals, as the Assistant shows. */
+  decisions?: boolean
+  /** The place showing them: only the one that sent an answer announces its refusal. */
+  surface?: string
   onHistory?: () => void
 }) {
-  const refusals = useAnswerRefusals()
-  const gone = Object.entries(refusals).filter(([id]) => !listed.includes(id) && (!only || only.includes(id)))
+  const gone = useDepartedRefusals(listed, decisions)
   if (gone.length === 0) return null
   return (
     <div className="mb-3 flex flex-col gap-3">
@@ -66,7 +104,7 @@ export function AnswerRefusals({ listed, only, onHistory = () => useStore.getSta
         <Callout
           key={id}
           tone="failed"
-          role="alert"
+          role={refusal.by === undefined || refusal.by === surface ? 'alert' : undefined}
           title={`Your answer to ${refusal.title}`}
           actions={(
             <>
@@ -150,12 +188,13 @@ function Answer({ item, question: q, followUp, dismiss, onDone }: {
     const same = sameIdentity()
     try {
       const { state } = await act()
-      if (!same()) return
+      if (!same() || !reaches(item.workspace_id)) return
+      noteHome(q.id, item.workspace_id)
       answeredHere.add(q.id)
       onDone(state === 'answered_late' ? 'Sent: the session reads it after its default' : state === 'dismissed' ? 'Dismissed' : 'Answered')
       void refreshAttention()
     } catch (err) {
-      if (same()) refused(q.id, { title: item.title, text: message(err) })
+      if (same() && reaches(item.workspace_id)) refused(q.id, { title: item.title, text: message(err), workspace: item.workspace_id })
     } finally {
       setBusy(null)
     }

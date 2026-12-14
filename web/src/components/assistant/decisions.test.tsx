@@ -5,9 +5,9 @@ import type * as apiModule from '@/lib/api'
 import { api, ApiError } from '@/lib/api'
 import type { AssistantStatus } from '@/lib/assistant-types'
 import type { AttentionItem, AttentionQuestion, QuestionPicture } from '@/lib/types'
-import { useAsks, useBusy, useExpired } from '@/components/focus/decision'
+import { useAsks, useAttempts, useBusy, useExpired, useWordDrafts } from '@/components/focus/decision'
 import { useBatches, useSentAnswers } from '@/components/focus/group'
-import { answeredHere, refused, useAnswerRefusals } from '@/routes/needs-you/ask-card'
+import { answeredHere, noteHome, refused, useAnswerRefusals } from '@/routes/needs-you/ask-card'
 import { refreshAttention, useAttention } from '@/routes/needs-you/attention'
 import { useStore } from '@/store'
 import { alice, bob, run, runRecords, serverInfo, workspace } from '@/test/fixtures'
@@ -76,6 +76,8 @@ afterEach(async () => {
   useAsks.setState({}, true)
   useBusy.setState({}, true)
   useExpired.setState({}, true)
+  useWordDrafts.setState({}, true)
+  useAttempts.setState({}, true)
   answeredHere.clear()
   vi.clearAllMocks()
   vi.unstubAllGlobals()
@@ -144,6 +146,14 @@ describe('Focus in the Assistant', () => {
     vi.mocked(api.assistantStatus).mockResolvedValue(status({ state: 'setup' }))
     const view = await openDecisions()
     expect(view.getByRole('region', { name: `Review ${week.text}` })).toBeDefined()
+  })
+
+  it('mounts no part of the Assistant\'s decisions while the panel stays closed', async () => {
+    useStore.setState({ route: { name: 'needs-you', params: {} } })
+    render(<AppShell />)
+    expect((await screen.findAllByText(week.text)).length).toBeGreaterThan(0)
+    expect(screen.queryByRole('region', { name: 'Decisions', hidden: true })).toBeNull()
+    expect(screen.queryByRole('complementary', { name: 'Assistant', hidden: true })).toBeNull()
   })
 
   it('shows nothing when no decision waits', async () => {
@@ -230,7 +240,7 @@ describe('Focus in the Assistant, round 1', () => {
     items = [ask(chart)]
     vi.mocked(api.questionAnswer).mockRejectedValueOnce(elsewhere)
     const view = await openDecisions()
-    act(() => refused('q-plain', { title: 'session run_b', text: 'a plain refusal' }))
+    act(() => refused('q-plain', { title: 'session run_b', text: 'a plain refusal', workspace: workspace.id }))
     items = []
     fireEvent.click(within(view.getByRole('region', { name: `Review ${chart.text}` })).getByRole('button', { name: /Confirm B/ }))
     const aside = within(await screen.findByRole('complementary', { name: 'Assistant' }))
@@ -311,5 +321,205 @@ describe('Focus in the Assistant, round 1', () => {
     fireEvent.click(sheet.getByRole('button', { name: 'View answer' }))
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Assistant' })).toBeNull())
     expect(useStore.getState().route).toEqual({ name: 'needs-you', params: { tab: 'history' } })
+  })
+})
+
+describe('Focus in the Assistant, round 2', () => {
+  const both = async () => {
+    const view = await openDecisions()
+    fireEvent.click(view.getByRole('button', { name: 'Back to session run_a' }))
+    fireEvent.click(view.getByRole('button', { name: `Review ${chart.text}` }))
+    act(() => useStore.getState().navigate('needs-you', { question: 'q-chart' }))
+    const main = within(await screen.findByRole('main'))
+    return {
+      view,
+      panel: () => within(view.getByRole('region', { name: `Review ${chart.text}` })),
+      page: within(await main.findByRole('region', { name: `Review ${chart.text}` })),
+    }
+  }
+  const elsewhere = new ApiError(200, 'question q-chart was already answered', -32003, { reason: 'already_answered', version: 2, state: 'answered' })
+  const other = { ...workspace, id: 'ws-other', name: 'other' }
+  const answerAlerts = () => screen.getAllByRole('alert').filter((alert) => /Your answer to|Could not send your answer/.test(alert.textContent ?? ''))
+
+  it('drops a decision\'s receipts and errors when its workspace is no longer visible, and keeps the rest', async () => {
+    vi.mocked(api.questionAnswer).mockResolvedValue({ state: 'answered', version: 2 })
+    useStore.setState({ workspaces: { [workspace.id]: workspace, [other.id]: other } })
+    const view = await openDecisions()
+    fireEvent.click(view.getByRole('button', { name: 'Back to session run_a' }))
+    fireEvent.click(view.getByRole('button', { name: `Review ${chart.text}` }))
+    items = [ask(week)]
+    fireEvent.click(within(view.getByRole('region', { name: `Review ${chart.text}` })).getByRole('button', { name: /Confirm B/ }))
+    expect(await view.findByText('Answer sent to the session')).toBeDefined()
+    act(() => {
+      refused('q-gone', { title: 'session run_b', text: 'refused here', workspace: workspace.id, decision: true })
+      refused('q-kept', { title: 'session run_c', text: 'refused there', workspace: other.id, decision: true })
+    })
+    act(() => useStore.setState({ workspaces: { [other.id]: other } }))
+    expect(Object.keys(useAnswerRefusals.getState())).toEqual(['q-kept'])
+    expect(useSentAnswers.getState()).toEqual({})
+    expect(screen.queryByText('Answer sent to the session')).toBeNull()
+    expect(screen.queryByText('Your answer to session run_b')).toBeNull()
+    expect(screen.getByText('Your answer to session run_c')).toBeDefined()
+  })
+
+  it('forgets every draft, attempt, key and mark kept about a decision when its workspace is no longer visible', async () => {
+    vi.mocked(api.questionAnswer).mockReturnValueOnce(new Promise(() => {})).mockRejectedValueOnce(new Error('connection reset')).mockResolvedValue({ state: 'answered', version: 2 })
+    useStore.setState({ workspaces: { [workspace.id]: workspace, [other.id]: other } })
+    const view = await openDecisions()
+    const decision = () => within(view.getByRole('region', { name: `Review ${chart.text}` }))
+    const week = within(view.getByRole('region', { name: 'Review Which day starts the week?' }))
+    fireEvent.click(week.getByRole('radio', { name: 'A, Monday' }))
+    fireEvent.click(week.getByRole('button', { name: /Confirm A/ }))
+    fireEvent.click(view.getByRole('button', { name: 'Back to session run_a' }))
+    fireEvent.click(view.getByRole('button', { name: `Review ${chart.text}` }))
+    const words = () => {
+      if (!decision().queryByRole('textbox', { name: 'Answer to session run_a' })) fireEvent.click(decision().getByRole('button', { name: 'Answer in words' }))
+      fireEvent.change(decision().getByRole('textbox', { name: 'Answer to session run_a' }), { target: { value: 'Use C' } })
+    }
+    words()
+    fireEvent.click(decision().getByRole('button', { name: 'Send answer' }))
+    expect(await decision().findByRole('button', { name: 'Retry' })).toBeDefined()
+    act(() => {
+      useExpired.setState({ 'q-chart\n2\nb': true, 'q-else\n1\na': true })
+      useAsks.setState({ 'q-chart\n2': { state: 'failed', error: 'not now' } })
+      noteHome('q-else', other.id)
+    })
+    expect(Object.keys(useWordDrafts.getState())).toEqual(['q-chart'])
+    expect(useAttempts.getState()['q-chart']).toEqual({ version: 2, op: { kind: 'words', text: 'Use C' }, key: expect.any(String), seq: expect.any(Number), uncertain: true })
+    expect(useBusy.getState()).toEqual({ 'q-week': true })
+    expect(Object.values(useBatches.getState()).flat().sort()).toEqual(['q-chart', 'q-week'])
+    act(() => useStore.setState({ workspaces: { [other.id]: other } }))
+    expect(useWordDrafts.getState()).toEqual({})
+    expect(useAttempts.getState()).toEqual({})
+    expect(useBusy.getState()).toEqual({})
+    expect(useAsks.getState()).toEqual({})
+    expect(useExpired.getState()).toEqual({ 'q-else\n1\na': true })
+    expect(useBatches.getState()).toEqual({})
+    expect(useAnswerRefusals.getState()).toEqual({})
+    act(() => useStore.setState({ workspaces: { [workspace.id]: workspace, [other.id]: other } }))
+    words()
+    expect(decision().queryByRole('button', { name: 'Retry' })).toBeNull()
+    fireEvent.click(decision().getByRole('button', { name: 'Send answer' }))
+    await waitFor(() => expect(api.questionAnswer).toHaveBeenCalledTimes(3))
+    const [, failed, again] = vi.mocked(api.questionAnswer).mock.calls
+    expect(failed).toEqual(['q-chart', { text: 'Use C' }, { version: 2, idempotency_key: expect.any(String) }])
+    expect(again).toEqual(['q-chart', { text: 'Use C' }, { version: 2, idempotency_key: expect.any(String) }])
+    expect(again[2]!.idempotency_key).not.toBe(failed[2]!.idempotency_key)
+  })
+
+  it.each([
+    ['success', (land: (v: { state: 'answered'; version: number }) => void, _: (e: unknown) => void) => land({ state: 'answered', version: 2 })],
+    ['failure', (_: (v: { state: 'answered'; version: number }) => void, fail: (e: unknown) => void) => fail(elsewhere)],
+  ])('adds nothing when an answer\'s %s returns after its workspace is no longer visible', async (_, settle) => {
+    let land = (_: { state: 'answered'; version: number }) => {}
+    let fail = (_: unknown) => {}
+    vi.mocked(api.questionAnswer).mockReturnValueOnce(new Promise((resolve, reject) => {
+      land = resolve
+      fail = reject
+    }))
+    items = [ask(chart)]
+    const view = await openDecisions()
+    fireEvent.click(within(view.getByRole('region', { name: `Review ${chart.text}` })).getByRole('button', { name: /Confirm B/ }))
+    act(() => useStore.setState({ workspaces: {} }))
+    items = []
+    await act(async () => settle(land, fail))
+    await act(() => refreshAttention())
+    expect(vi.mocked(api.questionAnswer).mock.calls).toEqual([['q-chart', { option_id: 'b' }, { version: 2, idempotency_key: expect.any(String) }]])
+    expect(useAnswerRefusals.getState()).toEqual({})
+    expect(useSentAnswers.getState()).toEqual({})
+    expect(answeredHere.has('q-chart')).toBe(false)
+    expect(screen.queryByText(/Your answer to|Answer sent to the session/)).toBeNull()
+  })
+
+  it('names a failed dismissal and offers Retry dismissal only where Dismiss shows, not beside words being written', async () => {
+    items = [ask({ ...chart, ended: true, to_parent: true }), ask(week)]
+    vi.mocked(api.questionDismiss).mockRejectedValueOnce(new Error('connection reset')).mockResolvedValue({ state: 'dismissed' })
+    const { panel, page } = await both()
+    fireEvent.click(panel().getByRole('button', { name: 'Answer in words' }))
+    fireEvent.click(page.getByRole('button', { name: 'Dismiss' }))
+    expect(await page.findByRole('button', { name: 'Retry dismissal' })).toBeDefined()
+    expect(page.getByText('Could not dismiss the question')).toBeDefined()
+    expect(panel().getByText('Could not dismiss the question')).toBeDefined()
+    expect(panel().queryByRole('button', { name: /Retry/ })).toBeNull()
+    fireEvent.click(page.getByRole('button', { name: 'Retry dismissal' }))
+    await waitFor(() => expect(api.questionDismiss).toHaveBeenCalledTimes(2))
+    expect(vi.mocked(api.questionDismiss).mock.calls).toEqual([['q-chart'], ['q-chart']])
+    expect(api.questionAnswer).not.toHaveBeenCalled()
+  })
+
+  it('keeps the key and offers Retry when the gateway says the server did not answer, and drops it on a real refusal', async () => {
+    const timeout = new ApiError(200, 'server did not answer question.answer within 1m0s', -32004)
+    const invalid = new ApiError(200, 'question.answer: option z is not offered', -32602)
+    vi.mocked(api.questionAnswer).mockRejectedValueOnce(timeout).mockRejectedValueOnce(timeout).mockRejectedValueOnce(invalid).mockResolvedValue({ state: 'answered', version: 2 })
+    items = [ask(chart)]
+    const view = await openDecisions()
+    const decision = () => within(view.getByRole('region', { name: `Review ${chart.text}` }))
+    fireEvent.click(decision().getByRole('button', { name: /Confirm B/ }))
+    fireEvent.click(await decision().findByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(api.questionAnswer).toHaveBeenCalledTimes(2))
+    fireEvent.click(await decision().findByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(api.questionAnswer).toHaveBeenCalledTimes(3))
+    expect(await decision().findByText('question.answer: option z is not offered')).toBeDefined()
+    expect(decision().queryByRole('button', { name: 'Retry' })).toBeNull()
+    fireEvent.click(decision().getByRole('button', { name: /Confirm B/ }))
+    await waitFor(() => expect(api.questionAnswer).toHaveBeenCalledTimes(4))
+    const calls = vi.mocked(api.questionAnswer).mock.calls
+    const first = calls[0][2]!.idempotency_key
+    expect(calls.slice(0, 3)).toEqual([0, 1, 2].map(() => ['q-chart', { option_id: 'b' }, { version: 2, idempotency_key: first }]))
+    expect(calls[3]).toEqual(['q-chart', { option_id: 'b' }, { version: 2, idempotency_key: expect.any(String) }])
+    expect(calls[3][2]!.idempotency_key).not.toBe(first)
+  })
+
+  it('keeps a decision\'s refusal when a new batch arrives without it', async () => {
+    items = [ask(chart)]
+    vi.mocked(api.questionAnswer).mockRejectedValueOnce(elsewhere)
+    const view = await openDecisions()
+    items = []
+    fireEvent.click(within(view.getByRole('region', { name: `Review ${chart.text}` })).getByRole('button', { name: /Confirm B/ }))
+    const aside = within(await screen.findByRole('complementary', { name: 'Assistant' }))
+    expect(await aside.findByText('Your answer to session run_a')).toBeDefined()
+    items = [ask({ ...week, id: 'q-next' })]
+    await act(() => refreshAttention())
+    expect(await aside.findByRole('region', { name: `Review ${week.text}` })).toBeDefined()
+    expect(aside.getByText('Your answer to session run_a')).toBeDefined()
+    expect(aside.getByText('This decision was answered elsewhere.')).toBeDefined()
+  })
+
+  it('announces a failure only in the home that sent it, after that home remounts', async () => {
+    vi.mocked(api.questionAnswer).mockRejectedValueOnce(new Error('connection reset'))
+    const { view, panel, page } = await both()
+    fireEvent.click(panel().getByRole('button', { name: /Confirm B/ }))
+    expect(await panel().findByRole('alert')).toBeDefined()
+    fireEvent.click(view.getByRole('button', { name: 'Back to session run_a' }))
+    fireEvent.click(view.getByRole('button', { name: `Review ${chart.text}` }))
+    expect(panel().getByText('connection reset')).toBeDefined()
+    expect(page.getByText('connection reset')).toBeDefined()
+    expect(answerAlerts()).toEqual([panel().getByRole('alert')])
+  })
+
+  it('announces a departed decision\'s refusal only in the home that sent it', async () => {
+    vi.mocked(api.questionAnswer).mockRejectedValueOnce(elsewhere)
+    const { panel } = await both()
+    items = [ask(week)]
+    fireEvent.click(panel().getByRole('button', { name: /Confirm B/ }))
+    const aside = within(await screen.findByRole('complementary', { name: 'Assistant' }))
+    expect(await aside.findByText('Your answer to session run_a')).toBeDefined()
+    const main = within(screen.getByRole('main'))
+    expect(await main.findByText('Your answer to session run_a')).toBeDefined()
+    expect(answerAlerts()).toEqual([aside.getByRole('alert')])
+  })
+
+  it('holds a refusal with nothing else waiting in the same bounded, scrolling region', async () => {
+    items = [ask(chart)]
+    vi.mocked(api.questionAnswer).mockRejectedValueOnce(elsewhere)
+    const view = await openDecisions()
+    items = []
+    fireEvent.click(within(view.getByRole('region', { name: `Review ${chart.text}` })).getByRole('button', { name: /Confirm B/ }))
+    const region = await screen.findByRole('region', { name: 'Decisions' })
+    expect(await within(region).findByText('Your answer to session run_a')).toBeDefined()
+    expect(within(region).queryByRole('region', { name: `Review ${chart.text}` })).toBeNull()
+    expect(region.className).toContain('max-h-[70%]')
+    expect(region.className).toContain('overflow-y-auto')
+    expect(region.className).not.toContain('shrink-0')
   })
 })

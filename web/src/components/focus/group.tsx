@@ -12,6 +12,7 @@ import { RelativeTime } from '@/components/ui/relative-time'
 import { RequestCard } from '@/components/ui/request-card'
 import { clockTime } from '@/lib/format'
 import type { AttentionItem, QuestionPicture } from '@/lib/types'
+import { onWorkspaceLost } from '@/routes/needs-you/ask-card'
 import { useStore } from '@/store'
 
 /** An answer sent from Focus, with the question as it was answered and every question its batch of the group held. */
@@ -44,9 +45,22 @@ function useBatch(group: DecisionGroup) {
 }
 
 useStore.subscribe((state, previous) => {
-  if (state.identityKey === previous.identityKey) return
-  useSentAnswers.setState({}, true)
-  useBatches.setState({}, true)
+  if (state.identityKey !== previous.identityKey) {
+    useSentAnswers.setState({}, true)
+    useBatches.setState({}, true)
+    return
+  }
+  // Receipts of a workspace the person no longer reaches go with it.
+  if (state.workspaces === previous.workspaces) return
+  const all = useSentAnswers.getState()
+  const kept = Object.fromEntries(Object.entries(all).filter(([, receipts]) => state.workspaces[receipts[0].item.workspace_id] !== undefined))
+  if (Object.keys(kept).length !== Object.keys(all).length) useSentAnswers.setState(kept, true)
+})
+
+onWorkspaceLost((lost) => {
+  const all = useBatches.getState()
+  if (!Object.values(all).flat().some((id) => lost.has(id))) return
+  useBatches.setState(Object.fromEntries(Object.entries(all).map(([key, ids]) => [key, ids.filter((id) => !lost.has(id))]).filter(([, ids]) => ids.length > 0)), true)
 })
 
 const sentTo = {
@@ -217,7 +231,7 @@ const shownInNeedsYou = (questionID: string) => {
 }
 
 /** One decision of a group opened in Focus; an answer sent or a dismissal returns to the group if the person is still on it. */
-export function OpenDecision({ group, questionID, onBack, onOpen, showing = shownInNeedsYou, onHistory = () => useStore.getState().navigate('needs-you', { tab: 'history' }) }: {
+export function OpenDecision({ group, questionID, onBack, onOpen, showing = shownInNeedsYou, surface = 'needs-you', onHistory = () => useStore.getState().navigate('needs-you', { tab: 'history' }) }: {
   group: DecisionGroup
   questionID: string
   onBack: () => void
@@ -226,6 +240,8 @@ export function OpenDecision({ group, questionID, onBack, onOpen, showing = show
   showing?: (questionID: string) => boolean
   /** Past questions, where an answer given elsewhere shows. */
   onHistory?: () => void
+  /** Where it is shown, as `Decision` takes it. */
+  surface?: string
 }) {
   const index = group.items.findIndex((item) => item.question!.id === questionID)
   const item = group.items[index]
@@ -255,6 +271,7 @@ export function OpenDecision({ group, questionID, onBack, onOpen, showing = show
       }}
       onClosed={leave}
       onHistory={onHistory}
+      surface={surface}
     />
   )
 }

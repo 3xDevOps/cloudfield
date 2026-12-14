@@ -1,11 +1,11 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { AssistantSheet } from '@/components/assistant/suggestion'
 import { blocks, decisionGroups, plural, type DecisionGroup } from '@/components/focus/decisions'
-import { DecisionGroupCard, OpenDecision, useAnsweredGroups, useBatchReceipts, useBatches } from '@/components/focus/group'
+import { DecisionGroupCard, OpenDecision, useAnsweredGroups, useBatchReceipts } from '@/components/focus/group'
 import { Button } from '@/components/ui/button'
 import { memberName } from '@/lib/member-name'
 import { cn } from '@/lib/utils'
-import { AnswerRefusals } from '@/routes/needs-you/ask-card'
+import { AnswerRefusals, useDepartedRefusals } from '@/routes/needs-you/ask-card'
 import { refreshAttention, useAttention, useAttentionFeed, useAttentionSupported } from '@/routes/needs-you/attention'
 import { useStore } from '@/store'
 
@@ -42,7 +42,7 @@ function Group({ group, question, onFold, onShow, showing, onHistory }: {
       {question ? (
         <>
           <Identity group={group} />
-          <OpenDecision group={group} questionID={question} onBack={onFold} onOpen={onShow} showing={showing} onHistory={onHistory} />
+          <OpenDecision group={group} questionID={question} onBack={onFold} onOpen={onShow} showing={showing} onHistory={onHistory} surface="assistant" />
         </>
       ) : (
         <ul className="flex flex-col"><DecisionGroupCard group={group} onOpen={onShow} /></ul>
@@ -66,7 +66,6 @@ export function AssistantDecisions() {
   const items = useAttention((s) => s.items)
   const groups = useMemo(() => decisionGroups(items ?? []), [items])
   const answered = useAnsweredGroups(groups)
-  const decisions = Object.values(useBatches()).flat()
   const listed = (items ?? []).flatMap((item) => (item.question ? [item.question.id] : []))
   // Per group: the open question, or null once folded to its card; absent opens the first.
   const [open, setOpen] = useState<Record<string, string | null>>({})
@@ -77,15 +76,15 @@ export function AssistantDecisions() {
     useStore.getState().navigate('needs-you', params)
     if (sheet) useStore.getState().setAssistantOpen(false)
   }
-  const refusals = <AnswerRefusals listed={listed} only={decisions} onHistory={() => go({ tab: 'history' })} />
-  if (groups.length + answered.length === 0) return <div className="shrink-0 px-3 pt-3 empty:hidden">{refusals}</div>
+  const departed = useDepartedRefusals(listed, true)
+  if (groups.length + answered.length + departed.length === 0) return null
   const fold = (key: string) => setOpen((all) => ({ ...all, [key]: null }))
   const show = (key: string, questionID: string) => setOpen((all) => ({ ...all, [key]: questionID }))
   return (
     // Shares the panel's height with what sits below it: it gives way down to a floor that keeps a decision's actions,
     // which stay in view while its pictures scroll; a control scrolled into view stops above them.
     <section aria-label="Decisions" className={cn('flex max-h-[70%] min-h-[min(6rem,20%)] shrink scroll-pb-24 flex-col gap-4 overflow-y-auto px-3 pt-3 [&_[data-actions]]:sticky [&_[data-actions]]:bottom-0 [&_[data-actions]]:z-10 [&_[data-actions]]:pb-3', sheet ? '[&_[data-actions]]:bg-raised' : '[&_[data-actions]]:bg-canvas')}>
-      {refusals}
+      <AnswerRefusals listed={listed} decisions surface="assistant" onHistory={() => go({ tab: 'history' })} />
       {groups.map((group) => {
         const chosen = open[group.key]
         const question = chosen === null ? undefined : group.items.find((item) => item.question!.id === chosen)?.question!.id ?? (chosen === undefined ? group.items[0].question!.id : undefined)

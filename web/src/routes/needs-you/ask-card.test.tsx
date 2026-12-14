@@ -171,7 +171,7 @@ describe('a session\'s question in Needs you', () => {
     const refusal = 'question.answer: session run_d is controlled by Bob, so its questions are theirs to answer'
     const went = { ...ask('run_d', question({ id: 'q-2', state: 'defaulted', answers: false })), since: new Date().toISOString() }
     await showNeedsYou([ask('run_a', question({}))], [went])
-    act(() => useAnswerRefusals.setState({ 'q-2': { title: 'session run_d', text: refusal } }, true))
+    act(() => useAnswerRefusals.setState({ 'q-2': { title: 'session run_d', text: refusal, workspace: workspace.id } }, true))
     const card = within(within(screen.getByRole('region', { name: /Went ahead on their default · 1/ })).getByRole('group', { name: 'session run_d: Merge #12 now?' }))
     expect((await card.findByRole('alert')).textContent).toBe(refusal)
     expect(screen.queryByText('Your answer to session run_d')).toBeNull()
@@ -196,7 +196,7 @@ describe('a session\'s question in Needs you', () => {
     const answer = vi.spyOn(api, 'questionAnswer').mockReturnValue(new Promise((_, no) => { reject = no }))
     onTestFinished(() => answer.mockRestore())
     const { cards } = await showNeedsYou([ask('run_a', question({}))])
-    useAnswerRefusals.setState({ 'q-9': { title: 'session run_z', text: 'question.answer: refused' } }, true)
+    useAnswerRefusals.setState({ 'q-9': { title: 'session run_z', text: 'question.answer: refused', workspace: workspace.id } }, true)
     fireEvent.click(within(cards.getByRole('group', { name: 'session run_a: Merge #12 now?' })).getByRole('button', { name: 'Answer: Merge now' }))
     await waitFor(() => expect(answer).toHaveBeenCalled())
     const { identityKey } = useStore.getState()

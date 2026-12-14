@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { create } from 'zustand'
+import { useId, useRef, useState, type ReactNode } from 'react'
+import { create, type StoreApi } from 'zustand'
 import { ArrowLeft, ArrowUp, Check, CircleAlert, Clock, Columns2, GitCommitHorizontal, MessageSquare, Monitor, RefreshCw, Smartphone, ZoomIn } from '@/components/icons'
 import { blocks, choices, choiceOf, proofOf, refusalOf, type Choice, type Viewport } from '@/components/focus/decisions'
 import { Picture } from '@/components/focus/picture'
@@ -10,15 +10,15 @@ import { Callout } from '@/components/ui/callout'
 import { RadioGroup } from '@/components/ui/radio'
 import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
 import { Textarea } from '@/components/ui/textarea'
-import { api, ApiError } from '@/lib/api'
+import { api } from '@/lib/api'
 import { clockTime, message } from '@/lib/format'
 import { memberName } from '@/lib/member-name'
 import type { AttentionItem, AttentionQuestion, QuestionPicture } from '@/lib/types'
 import { cn, focusRingInset, randomID } from '@/lib/utils'
-import { answeredHere, followUpTask, refused, useAnswerRefusals } from '@/routes/needs-you/ask-card'
+import { answeredHere, followUpTask, noteHome, onWorkspaceLost, reaches, refused, useAnswerRefusals } from '@/routes/needs-you/ask-card'
 import { refreshAttention } from '@/routes/needs-you/attention'
 import { sameIdentity, useStore } from '@/store'
-import { usePastDeadline } from '@/store/optimistic'
+import { refusedByServer, usePastDeadline } from '@/store/optimistic'
 
 type Size = Viewport | 'compare'
 
@@ -53,7 +53,7 @@ interface Attempt {
 }
 
 /** Attempts by question id, kept while the person looks elsewhere. */
-const useAttempts = create<Record<string, Attempt>>(() => ({}))
+export const useAttempts = create<Record<string, Attempt>>(() => ({}))
 let sends = 0
 
 const setAttempt = (id: string, attempt: Attempt | undefined) =>
@@ -69,9 +69,6 @@ const setAttempt = (id: string, attempt: Attempt | undefined) =>
 const pending = new Map<string, string>()
 const pendingOf = (question: string, version: number, op: Operation) => `${question}\n${version}\n${JSON.stringify(op)}`
 
-/** Only a refusal with an RPC code came from the server; a gateway failure without one leaves the answer's fate unknown. */
-const definite = (err: unknown) => err instanceof ApiError && err.code !== undefined
-
 /** Questions with a send in flight, from any view of them: one at a time per question. */
 export const useBusy = create<Record<string, true>>(() => ({}))
 
@@ -80,10 +77,6 @@ const setBusy = (id: string, busy: boolean) =>
     const { [id]: _, ...rest } = all
     return busy ? { ...rest, [id]: true } : rest
   }, true)
-
-/** The view that sent each question's last answer; it alone moves focus to and announces the outcome while it is shown. */
-const speakers = new Map<string, string>()
-const mountedViews = new Set<string>()
 
 /**
  * Each request for new pictures, by question and version, kept while the person looks elsewhere. The server operation
@@ -104,7 +97,17 @@ useStore.subscribe((state, previous) => {
   useExpired.setState({}, true)
   useBusy.setState({}, true)
   pending.clear()
-  speakers.clear()
+})
+
+// Keys open with the question's id: alone, or followed by a line break and the version.
+const ofLost = (key: string, lost: Set<string>) => lost.has(key.split('\n')[0])
+const forget = <T,>(store: StoreApi<Record<string, T>>, lost: Set<string>) => {
+  const all = store.getState()
+  if (Object.keys(all).some((key) => ofLost(key, lost))) store.setState(Object.fromEntries(Object.entries(all).filter(([key]) => !ofLost(key, lost))), true)
+}
+onWorkspaceLost((lost) => {
+  for (const store of [useWordDrafts, useAttempts, useAsks, useExpired, useBusy] as StoreApi<Record<string, unknown>>[]) forget(store, lost)
+  for (const key of [...pending.keys()]) if (ofLost(key, lost)) pending.delete(key)
 })
 
 const setDraft = (id: string, draft: Draft | undefined) =>
@@ -374,7 +377,7 @@ function Words({ question: q, title, busy, followUp, onSend, onCancel, onReview 
  * an option or a size sends nothing; Confirm sends the option with the version on screen, under one key per answer.
  * A session that ended with nothing to read the answer gets a follow-up session instead, as on its plain card.
  */
-export function Decision({ item, position, total, blockers, onBack, onReview, onSent, onClosed, onHistory }: {
+export function Decision({ item, position, total, blockers, surface, onBack, onReview, onSent, onClosed, onHistory }: {
   item: AttentionItem
   position: number
   total: number
@@ -386,9 +389,12 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
   onClosed: () => void
   /** Past questions, where an answer given elsewhere shows. */
   onHistory: () => void
+  /** Where it is shown: only the place that sent an answer moves focus to its outcome and announces it. */
+  surface: string
 }) {
   const q = item.question!
   const version = q.version ?? 1
+  noteHome(q.id, item.workspace_id)
   const all = choices(q)
   const defaulted = q.state === 'defaulted'
   const stored = useAnswerRefusals((s) => s[q.id])
@@ -425,15 +431,7 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
   const [writing, setWriting] = useState(false)
   const shownArea = useRef<HTMLDivElement>(null)
   const busy = useBusy((s) => s[q.id] === true)
-  const me = useId()
-  useEffect(() => {
-    mountedViews.add(me)
-    return () => {
-      mountedViews.delete(me)
-    }
-  }, [me])
-  const speaker = speakers.get(q.id)
-  const speaks = speaker === undefined || speaker === me || !mountedViews.has(speaker)
+  const speaks = stored?.by === undefined || stored.by === surface
   const own = speaks ? focusOnShow : undefined
   const alert = speaks ? 'alert' as const : undefined
   const attempt = useAttempts((s) => s[q.id])
@@ -474,7 +472,6 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
     setAttempt(q.id, { version, op, key, seq, uncertain: false })
     const current = () => useAttempts.getState()[q.id]?.seq === seq
     setBusy(q.id, true)
-    speakers.set(q.id, me)
     setReplaced(undefined)
     refused(q.id)
     const same = sameIdentity()
@@ -483,7 +480,7 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
         ? await api.questionDismiss(q.id)
         : await api.questionAnswer(q.id, op.kind === 'option' ? { option_id: op.option } : { text: op.text }, { version, idempotency_key: key })
       for (const reservation of [...pending.keys()]) if (reservation.startsWith(`${q.id}\n`)) pending.delete(reservation)
-      if (!same() || !current()) return
+      if (!same() || !current() || !reaches(item.workspace_id)) return
       setAttempt(q.id, undefined)
       answeredHere.add(q.id)
       if (op.kind === 'words' && useWordDrafts.getState()[q.id]?.text.trim() === op.text) setDraft(q.id, undefined)
@@ -491,14 +488,23 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
       if (sent) onSent({ ...sent, to: result.state === 'answered_late' ? 'late' : sent.to })
       else onClosed()
     } catch (err) {
-      if (definite(err)) pending.delete(reserved)
-      if (!same()) return
+      const settled = refusedByServer(err)
+      if (settled) pending.delete(reserved)
+      if (!same() || !reaches(item.workspace_id)) return
       const kind = refusalOf(err)
       if (kind === 'expired' && op.kind === 'option') useExpired.setState({ [markOf(q.id, version, op.option)]: true })
       if (!current()) return
-      setAttempt(q.id, definite(err) ? undefined : { version, op, key, seq, uncertain: true })
+      setAttempt(q.id, settled ? undefined : { version, op, key, seq, uncertain: true })
       if (kind === 'changed') setSelected(undefined)
-      refused(q.id, { title: item.title, text: kind === 'answered' ? 'This decision was answered elsewhere.' : message(err), kind: kind === 'failed' ? undefined : kind })
+      refused(q.id, {
+        title: item.title,
+        text: kind === 'answered' ? 'This decision was answered elsewhere.' : message(err),
+        workspace: item.workspace_id,
+        kind: kind === 'failed' ? undefined : kind,
+        decision: true,
+        dismissal: op.kind === 'dismiss',
+        by: surface,
+      })
     } finally {
       if (same()) setBusy(q.id, false)
       void refreshAttention()
@@ -523,10 +529,11 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
   const confirm = () => {
     if (confirmable) void submit({ kind: 'option', option: choice.id })
   }
-  // Retry only resends the record as it failed, while this view shows it: the option chosen, or the words open.
+  // Retry only resends the record as it failed, while this view shows it: Dismiss offered, the option chosen, or the words open.
   const retry = attempt?.uncertain && attempt.version === version && allowed(attempt.op) && (
     attempt.op.kind === 'dismiss'
-      || !followUp && (attempt.op.kind === 'option'
+      ? !writing && q.ended === true && !defaulted
+      : !followUp && (attempt.op.kind === 'option'
         ? !writing && attempt.op.option === selected
         : writing && draft?.version === version && draft.text.trim() === attempt.op.text)
   ) ? attempt.op : undefined
@@ -650,11 +657,11 @@ export function Decision({ item, position, total, blockers, onBack, onReview, on
         {refusal && !problem && (
           <div className="flex flex-wrap items-center gap-3">
             <div ref={own} tabIndex={-1} role={alert} className="min-w-0 flex-1 text-ui-sm outline-none">
-              <p className="text-state-failed">Could not send your answer</p>
+              <p className="text-state-failed">{stored?.dismissal ? 'Could not dismiss the question' : 'Could not send your answer'}</p>
               <p className="break-words text-muted">{refusal}</p>
             </div>
             {retry && answers && (
-              <Button variant="secondary" className={tall} aria-disabled={busy || undefined} onClick={() => void submit(retry)}>Retry</Button>
+              <Button variant="secondary" className={tall} aria-disabled={busy || undefined} onClick={() => void submit(retry)}>{retry.kind === 'dismiss' ? 'Retry dismissal' : 'Retry'}</Button>
             )}
           </div>
         )}
