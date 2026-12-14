@@ -1939,8 +1939,8 @@ server's `version_changed` refusal is printed with `; it is now:` and the
 question's listing after it, which also covers a replaced question that
 took its default and so is not in `cfd sessions`; `already_answered`
 with `; Past questions in Needs you in the Cloudfield dashboard (cfd gui)
-shows the answer`, and `pictures_expired` with `; answer in words, or
-message the session for new pictures`; every
+shows the answer`, and `pictures_expired` with `; Ask for new pictures
+is in Needs you in the Cloudfield dashboard (cfd gui)`; every
 other refusal is printed as the server wrote it. The same
 command sends a late answer to a question that took its default while its
 session is live, however long ago. Connectors answer with `aether_answer`:
