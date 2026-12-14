@@ -78,12 +78,34 @@ const setBusy = (id: string, busy: boolean) =>
     return busy ? { ...rest, [id]: true } : rest
   }, true)
 
-/**
- * Each request for new pictures, by question and version, kept while the person looks elsewhere. The server operation
- * that sends one comes with 2d; until then the request is offered but nothing sets this, so nothing is sent.
- */
+/** Each request for new pictures sent from here, by question and version, kept while the person looks elsewhere. */
 export const useAsks = create<Record<string, { state: 'asking' | 'requested' | 'failed'; error?: string }>>(() => ({}))
 const askOf = (q: AttentionQuestion) => `${q.id}\n${q.version ?? 1}`
+const setAsk = (id: string, ask: { state: 'asking' | 'requested' | 'failed'; error?: string }) => useAsks.setState({ [id]: ask })
+// One key per question version, kept until the server settles it, so a retry cannot ask twice.
+const askKeys = new Map<string, string>()
+
+/** Asks the asking session for new pictures of the version on screen; the decision stays open. */
+async function askForPictures(item: AttentionItem, q: AttentionQuestion) {
+  const id = askOf(q)
+  if (useAsks.getState()[id]?.state === 'asking') return
+  const key = askKeys.get(id) ?? randomID('pictures')
+  askKeys.set(id, key)
+  setAsk(id, { state: 'asking' })
+  const same = sameIdentity()
+  try {
+    await api.questionPicturesRequest(q.id, q.version ?? 1, key)
+    if (!same() || !reaches(item.workspace_id)) return
+    askKeys.delete(id)
+    setAsk(id, { state: 'requested' })
+  } catch (err) {
+    if (!same() || !reaches(item.workspace_id)) return
+    if (refusedByServer(err)) askKeys.delete(id)
+    setAsk(id, { state: 'failed', error: message(err) })
+  } finally {
+    void refreshAttention()
+  }
+}
 
 /** Options the server refused because their pictures expired, by question, version and option: a new version leaves them behind. */
 export const useExpired = create<Record<string, true>>(() => ({}))
@@ -97,6 +119,7 @@ useStore.subscribe((state, previous) => {
   useExpired.setState({}, true)
   useBusy.setState({}, true)
   pending.clear()
+  askKeys.clear()
 })
 
 // Keys open with the question's id: alone, or followed by a line break and the version.
@@ -107,7 +130,7 @@ const forget = <T,>(store: StoreApi<Record<string, T>>, lost: Set<string>) => {
 }
 onWorkspaceLost((lost) => {
   for (const store of [useWordDrafts, useAttempts, useAsks, useExpired, useBusy] as StoreApi<Record<string, unknown>>[]) forget(store, lost)
-  for (const key of [...pending.keys()]) if (ofLost(key, lost)) pending.delete(key)
+  for (const keys of [pending, askKeys]) for (const key of [...keys.keys()]) if (ofLost(key, lost)) keys.delete(key)
 })
 
 const setDraft = (id: string, draft: Draft | undefined) =>
@@ -401,7 +424,6 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
   const refusal = stored?.text
   const problem = stored?.kind
   const marks = useExpired()
-  const askNote = useId()
   const proofFor = (option: string) => (markOf(q.id, version, option) in marks ? { kind: 'expired' as const } : proofOf(q, option))
   // Out-of-date pictures warn and still confirm; an option whose pictures expired is refused, and a late answer never
   // repeats the default the session already went ahead with. Words stay possible in every case.
@@ -524,7 +546,8 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
 
   const ask = useAsks((s) => s[askOf(q)])
   const blocked = outdated || expired
-  const canAsk = blocked && !q.ended && answers
+  const asked = q.pictures_requested
+  const canAsk = blocked && !q.ended && answers && !asked
   const confirmable = choice !== undefined && allowed({ kind: 'option', option: choice.id })
   const confirm = () => {
     if (confirmable) void submit({ kind: 'option', option: choice.id })
@@ -651,7 +674,7 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
               <p className="text-state-failed">Could not ask for new pictures</p>
               <p className="break-words text-muted">{ask.error}</p>
             </div>
-            {canAsk && <Button variant="secondary" className={tall} aria-disabled>Retry</Button>}
+            {canAsk && <Button variant="secondary" className={tall} onClick={() => void askForPictures(item, q)}>Retry</Button>}
           </div>
         )}
         {refusal && !problem && (
@@ -678,20 +701,17 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
               <MessageSquare aria-hidden className="size-4" />
               {followUp ? 'Follow up in words' : 'Answer in words'}
             </Button>
-            {blocked && ask?.state === 'requested' && (
+            {blocked && (asked || ask?.state === 'requested') && (
               <p role="status" className="flex min-h-11 flex-1 items-center gap-1.5 text-ui-sm text-text @3xl:order-first @3xl:whitespace-nowrap">
                 <Check aria-hidden className="size-4 shrink-0 text-state-done" />
-                New pictures requested. This decision is still open.
+                {asked ? `${asked.by_name} asked for new pictures at ${clockTime(asked.at)}. This decision is still open.` : 'New pictures requested. This decision is still open.'}
               </p>
             )}
             {canAsk && ask?.state !== 'requested' && ask?.state !== 'failed' && (
-              <>
-                <Button key="ask" variant={expired ? 'primary' : 'secondary'} className={cn('flex-1', tall, focusRingInset)} aria-disabled aria-describedby={askNote}>
-                  <RefreshCw aria-hidden className="size-4" />
-                  {ask?.state === 'asking' ? 'Asking for new pictures…' : 'Ask for new pictures'}
-                </Button>
-                <span id={askNote} hidden>Asking for new pictures is not available yet.</span>
-              </>
+              <Button key="ask" variant={expired ? 'primary' : 'secondary'} className={cn('flex-1', tall, focusRingInset)} aria-disabled={ask?.state === 'asking' || undefined} onClick={() => void askForPictures(item, q)}>
+                <RefreshCw aria-hidden className="size-4" />
+                {ask?.state === 'asking' ? 'Asking for new pictures…' : 'Ask for new pictures'}
+              </Button>
             )}
             {!expired && (
               <Button key="confirm" className={cn('flex-1', tall, focusRingInset, blocked && '@max-3xl:order-first @max-3xl:basis-full')} disabled={!confirmable} aria-disabled={busy || undefined} onClick={confirm}>

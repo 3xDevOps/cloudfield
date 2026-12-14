@@ -135,6 +135,8 @@ export interface AttentionQuestion {
   answers?: boolean
   /** The session's checkout now; empty while the server cannot read it soundly. */
   current_revision?: string
+  /** Set while new pictures were asked for this version, by anyone. */
+  pictures_requested?: { at: string; by_name: string }
 }
 
 /** A retained capture an option shows. `revision` is the checkout it was taken at; `verified` is false when that was dirty or unknown. */
