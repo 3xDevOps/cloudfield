@@ -103,10 +103,19 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 	if perr != nil {
 		return nil, perr
 	}
-	if perr = personAnswersRefusal(ctx, q); perr != nil {
+	caller := notAPerson(ctx)
+	if perr = personAnswersRefusal(caller, q); perr != nil {
 		return nil, perr
 	}
 	answer := store.QuestionAnswer{ID: q.ID, OptionID: p.OptionID, Text: p.Text, Version: p.Version, Key: p.IdempotencyKey, By: member, Device: connDevice(ctx)}
+	if caller != "" {
+		// Pinned to the version judged here: a replacement before the
+		// answer is written raises the version, and the write refuses it.
+		if p.Version != 0 && p.Version != q.Version {
+			return nil, s.questionChangeError(ctx, method, q, q, store.ErrQuestionChanged)
+		}
+		answer.Version = q.Version
+	}
 	if perr = s.connectorQuestionRefusal(ctx, q, &answer); perr != nil {
 		return nil, perr
 	}
@@ -432,17 +441,24 @@ func (s *Server) connectorQuestionRefusal(ctx context.Context, q *store.Question
 	return scopeRefusal(id, protocol.MethodQuestionAnswer, QuestionAnswerScopes(q))
 }
 
-// personAnswersRefusal refuses an answer from a connector or the
-// Assistant to a question only a person answers: one with pictures, in a
+// notAPerson names the connector or the Assistant the call behind ctx
+// comes from, "" for a person's own client.
+func notAPerson(ctx context.Context) string {
+	if id, ok := ctx.Value(connIdentityKey{}).(connIdentity); ok && id.connector != "" {
+		return ConnectorLabel(id.connectorClient, id.connector)
+	}
+	if fromAssistant(ctx) {
+		return "the Assistant"
+	}
+	return ""
+}
+
+// personAnswersRefusal refuses an answer from caller, a connector or the
+// Assistant, to a question only a person answers: one with pictures, in a
 // group, or marked in_person. Scopes, grants and always-allow do not
 // change it.
-func personAnswersRefusal(ctx context.Context, q *store.Question) *protocol.Error {
-	var caller string
-	if id, ok := ctx.Value(connIdentityKey{}).(connIdentity); ok && id.connector != "" {
-		caller = ConnectorLabel(id.connectorClient, id.connector)
-	} else if fromAssistant(ctx) {
-		caller = "the Assistant"
-	} else {
+func personAnswersRefusal(caller string, q *store.Question) *protocol.Error {
+	if caller == "" {
 		return nil
 	}
 	var why string
