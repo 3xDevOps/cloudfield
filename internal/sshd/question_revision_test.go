@@ -790,3 +790,81 @@ func TestTheListDropsTheQuestionsOfAWorkspaceDeletedDuringTheRead(t *testing.T) 
 		t.Fatalf("list after its workspace went = %+v, want the plain question only", list.Items)
 	}
 }
+
+// A list whose session's control admission is held, as by an agent's
+// option change, never holds the server's authorization lock while it
+// waits: another session's answer finishes meanwhile, and the list still
+// answers, showing the busy session's question with no checkout.
+func TestABusySessionDoesNotHoldOtherAnswersBehindAList(t *testing.T) {
+	e := newTestEnv(t, func(cfg *Config) { cfg.Control = control.New(control.Config{}) })
+	svc := questionService(t, e)
+	other := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "task", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+	if err := e.db.CreateRun(t.Context(), other); err != nil {
+		t.Fatal(err)
+	}
+	listed := askPictures(t, e, svc, e.run, "busy", false)
+	held, release := make(chan struct{}), make(chan struct{})
+	admitted := make(chan error, 1)
+	e.observe(gitengine.CheckoutObservation{Head: "c1", Clean: true}, nil, 0)
+	o := e.srv.cfg.Git.(observingGit)
+	o.during = func() {
+		go func() {
+			admitted <- e.srv.cfg.Control.Admit(string(e.run.ID), func() error {
+				close(held)
+				<-release
+				return nil
+			})
+		}()
+		<-held
+	}
+	e.srv.cfg.Git = o
+	type listing struct {
+		result protocol.AttentionListResult
+		perr   *protocol.Error
+	}
+	lists := make(chan listing, 1)
+	go func() {
+		raw, perr := e.srv.Local(e.member.ID).Call(context.Background(), protocol.MethodAttentionList, json.RawMessage(`{}`))
+		l := listing{perr: perr}
+		if perr == nil {
+			if err := json.Unmarshal(raw, &l.result); err != nil {
+				l.perr = &protocol.Error{Message: err.Error()}
+			}
+		}
+		lists <- l
+	}()
+	<-held
+	time.Sleep(200 * time.Millisecond)
+	answer := askPictures(t, e, svc, other, "other", false)
+	answered := make(chan *protocol.Error, 1)
+	go func() {
+		raw, _ := json.Marshal(protocol.QuestionAnswerParams{QuestionID: answer, OptionID: "merge", Version: 2})
+		_, perr := e.srv.Local(e.member.ID).Call(context.Background(), protocol.MethodQuestionAnswer, raw)
+		answered <- perr
+	}()
+	select {
+	case perr := <-answered:
+		if perr != nil {
+			t.Errorf("the other session's answer = %v", perr)
+		}
+	case <-time.After(3 * time.Second):
+		t.Error("the other session's answer waited behind the list while the busy session's admission was held")
+	}
+	var l listing
+	select {
+	case l = <-lists:
+	case <-time.After(3 * time.Second):
+		t.Error("the list waited for the busy session's admission")
+	}
+	close(release)
+	if err := <-admitted; err != nil || t.Failed() {
+		t.FailNow()
+	}
+	if l.perr != nil {
+		t.Fatalf("the list = %v", l.perr)
+	}
+	i := slices.IndexFunc(l.result.Items, func(it protocol.AttentionItem) bool { return it.Question != nil && it.Question.ID == listed })
+	if i < 0 || l.result.Items[i].Question.CurrentRevision != "" || l.result.Items[i].Question.CurrentDirty {
+		t.Fatalf("the list = %+v, want the busy session's question with no checkout", l.result.Items)
+	}
+}

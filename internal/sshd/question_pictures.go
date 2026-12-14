@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -288,16 +289,17 @@ func (s *Server) listCurrentRevisions(ctx context.Context, member domain.MemberI
 		return items, defaulted, nil
 	}
 	revisions := s.listedRevisions(ctx, runs)
-	answers, err := s.answeredBy(ctx, member, runs)
+	answers, unsettled, err := s.answeredBy(ctx, member, runs)
 	if err != nil {
 		return nil, nil, err
 	}
 	set := func(list []protocol.AttentionItem) []protocol.AttentionItem {
 		list = slices.DeleteFunc(list, func(item protocol.AttentionItem) bool {
-			return pictured(item) && !answers[domain.RunID(item.RunID)]
+			run := domain.RunID(item.RunID)
+			return pictured(item) && !answers[run] && !slices.Contains(unsettled, run)
 		})
 		for i := range list {
-			if seen, ok := revisions[domain.RunID(list[i].RunID)]; ok && pictured(list[i]) {
+			if seen, ok := revisions[domain.RunID(list[i].RunID)]; ok && pictured(list[i]) && answers[domain.RunID(list[i].RunID)] {
 				list[i].Question.CurrentRevision, list[i].Question.CurrentDirty = seen.Head, !seen.Clean
 			}
 		}
@@ -310,9 +312,38 @@ func pictured(item protocol.AttentionItem) bool {
 	return item.Question != nil && slices.ContainsFunc(item.Question.Options, func(o protocol.CoordQuestionOption) bool { return len(o.Pictures) > 0 })
 }
 
+const (
+	// recheckTries bounds how often a list checks again the recipients of
+	// sessions whose control admission was busy.
+	recheckTries = 5
+	// recheckPause is how long a list waits, holding no lock, before it
+	// checks such sessions again.
+	recheckPause = 50 * time.Millisecond
+)
+
 // answeredBy reports, for each of runs, whether member answers its
-// questions now.
-func (s *Server) answeredBy(ctx context.Context, member domain.MemberID, runs []domain.RunID) (map[domain.RunID]bool, error) {
+// questions now; unsettled are those whose control admission stayed busy,
+// such as behind an agent's option change, through every try.
+func (s *Server) answeredBy(ctx context.Context, member domain.MemberID, runs []domain.RunID) (answers map[domain.RunID]bool, unsettled []domain.RunID, err error) {
+	answers = make(map[domain.RunID]bool, len(runs))
+	for try := 0; len(runs) > 0 && try < recheckTries; try++ {
+		if try > 0 {
+			select {
+			case <-time.After(recheckPause):
+			case <-ctx.Done():
+				return answers, runs, nil
+			}
+		}
+		if runs, err = s.recheckRecipients(ctx, member, runs, answers); err != nil {
+			return nil, nil, err
+		}
+	}
+	return answers, runs, nil
+}
+
+// recheckRecipients sets answers for each of runs whose control admission
+// it takes without waiting, and returns the rest.
+func (s *Server) recheckRecipients(ctx context.Context, member domain.MemberID, runs []domain.RunID, answers map[domain.RunID]bool) (busy []domain.RunID, err error) {
 	// A handoff moves the owner and clears the controller under this lock,
 	// so the owner and controller read here are one moment's.
 	s.authorizationMu.Lock()
@@ -326,7 +357,6 @@ func (s *Server) answeredBy(ctx context.Context, member domain.MemberID, runs []
 		return nil, err
 	}
 	workspaces := map[domain.WorkspaceID]*domain.Workspace{}
-	out := make(map[domain.RunID]bool, len(current))
 	for _, run := range current {
 		ws, ok := workspaces[run.WorkspaceID]
 		if !ok {
@@ -335,9 +365,28 @@ func (s *Server) answeredBy(ctx context.Context, member domain.MemberID, runs []
 			}
 			workspaces[run.WorkspaceID] = ws
 		}
-		out[run.ID] = ws != nil && s.answersFor(actor, ws, run)
+		if ws == nil {
+			continue
+		}
+		if s.cfg.Control == nil {
+			answers[run.ID] = recipientIs(actor, ws, run, "")
+			continue
+		}
+		err = s.cfg.Control.TryAdmitSnapshot(string(run.ID), func(holder control.Snapshot, held bool) error {
+			var controller domain.MemberID
+			if held {
+				controller = holder.MemberID
+			}
+			answers[run.ID] = recipientIs(actor, ws, run, controller)
+			return nil
+		})
+		if errors.Is(err, control.ErrAdmissionBusy) {
+			busy = append(busy, run.ID)
+		} else if err != nil {
+			return nil, err
+		}
 	}
-	return out, nil
+	return busy, nil
 }
 
 func (r *revisionRead) finished() bool {

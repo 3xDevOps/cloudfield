@@ -1847,16 +1847,18 @@ restart a `shown_checkout` matches none and the answer is taken
 recording no checkout, and the next list that has a question with
 pictures drops those older than 60 seconds. The answer records what the
 answering client says its screen showed, if the server kept such a read:
-that client may pick any read kept in the last 60 seconds, or send none,
-but no other member's call shapes the record. The recorded checkout says
-what the answerer's list showed, as the server read it, not that the
-pictures show that code. The screen and the record can still differ in
-two cases: when the read the screen showed is more than 60 seconds old at
-the answer, because the read before Confirm failed or was slow, the
-screen may have shown a notice and nothing is recorded; and when the
-option's last `verified` picture expires between the list and the
-answer, the server marks by its own view of the pictures, so a notice
-the screen showed is not recorded as a mark. An option's pictures are out of date when the session's checkout
+that client may pick any read kept in the last 60 seconds, or send none.
+The commit and uncommitted flag recorded are ones the answerer carried;
+the time recorded, and the age the mail gives, are those of the newest
+kept read of the session with those values, whoever's list started it.
+The recorded checkout says what the answerer's list showed, as the
+server read it, not that the pictures show that code. The screen and the
+record can differ, for instance: when the read the screen showed is more
+than 60 seconds old at the answer, because the read before Confirm
+failed or was slow, the screen may have shown a notice and nothing is
+recorded; and when the `verified` picture that caused the notice expires
+between the list and the answer, the server marks by its own view of the
+pictures, so that notice is not recorded as a mark. An option's pictures are out of date when the session's checkout
 is at another commit than one of its `verified` pictures whose packet has
 not expired, or has uncommitted changes while the option has such a
 picture; the answer is marked by this rule, and a client shows it from
@@ -1893,7 +1895,12 @@ while the server has kept no read of the checkout from the last 60
 seconds, and on questions without pictures. Only the question's recipient
 lists it, so no other member learns of the changes: the list checks again,
 after its reads end, that it is the recipient's, and leaves out each
-question with pictures whose session another member answers by then. One
+question with pictures whose session another member answers by then.
+That check waits for no session's control admission while holding the
+server's authorization lock: a session whose admission stays busy, as
+while its agent takes an option change, through five tries 50 ms apart
+keeps its question listed without `current_revision` and
+`current_dirty`. One
 list, across all its workspaces, waits at most 1 second for reads; a read
 that ends after that is kept, and the next list shows it. A session's
 read is reused for 5 seconds from when it ended, whether it succeeded or
