@@ -2393,6 +2393,8 @@ describe('Focus actions and pictures in reach', () => {
     const failed = (await view.findByText('Could not load this picture')).parentElement!
     expect(failed.className).not.toContain('absolute')
     expect(within(failed).getByRole('button', { name: 'Retry' })).toBeDefined()
+    // An error names a path without spaces; it breaks anywhere rather than run past a narrow column.
+    expect(within(failed).getByText(/artifact store unavailable/).className).toContain('wrap-anywhere')
   })
 
   it('scrolls the focused control clear of the actions when a layout change moves it under them, and not one below them', async () => {
