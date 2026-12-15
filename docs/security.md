@@ -1025,6 +1025,35 @@ To revoke the connection:
 
 `cfd env reset` does none of this; it leaves the home alone.
 
+## Carried sessions
+
+A carried session is one your Assistant may act on for you. When its sandbox
+starts confined, it holds no GitHub login:
+
+- Its home is an overlay over your member home, as at Isolated: changes it
+  makes to home files are not kept in your home. The agent's own login files
+  are written through, so a token refresh is kept.
+- It never sees `~/.config/gh/hosts.yml`, `~/.git-credentials`,
+  `~/.config/git/credentials`, `~/.netrc`, the Copilot CLI's
+  `~/.copilot/config.json` unless Copilot is its agent, the sockets of git's
+  credential cache, SSH keys and sockets in `~/.ssh`, or a git configuration
+  file that names its own credential helper, holds a URL with a password, or
+  holds a secret. A Docker session reads a placeholder there; a session VM
+  finds nothing.
+- `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`,
+  `GH_HOST`, `GH_CONFIG_DIR`, `XDG_CONFIG_HOME`, `GIT_CONFIG_GLOBAL`,
+  `GIT_ASKPASS`, `SSH_ASKPASS` and `SSH_AUTH_SOCK` are empty, as is any workspace variable or
+  secret whose value is a GitHub, GitLab or Bitbucket token. The session's
+  timeline names the ones it emptied.
+- git uses no credential helper, and each checkout's `origin` is
+  `http://git.cloudfield.internal/<workspace>.git`.
+- Its tool cache is a pool of its own, shared only by your other confined
+  sessions in the same workspace.
+
+When one of those paths is a symlink, lies under a symlink, or has a second
+hard link in your home, the session starts unconfined instead, with the
+reason `home_links`.
+
 ## Workspace secrets
 
 A workspace variable marked secret ([environments.md](environments.md#secrets))

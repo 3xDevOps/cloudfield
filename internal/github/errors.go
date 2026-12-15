@@ -145,10 +145,7 @@ func errorMessage(body io.Reader, token string) string {
 	if err != nil || json.Unmarshal(data, &record) != nil {
 		return ""
 	}
-	message := record.Message
-	if token != "" {
-		message = strings.ReplaceAll(message, token, "[redacted]")
-	}
+	message := Redact(record.Message, token)
 	message = strings.Join(strings.FieldsFunc(message, func(r rune) bool { return !unicode.IsPrint(r) || unicode.IsSpace(r) }), " ")
 	return truncate(message, errorMessageMax)
 }

@@ -56,6 +56,9 @@ type GitEngine interface {
 	// DropReopenedCheckout removes the ones it made new.
 	ReopenRunCheckout(ctx context.Context, run *domain.Run, origins map[domain.WorkspaceID]string, copyObjects bool) (gitengine.Reopened, error)
 	DropReopenedCheckout(ctx context.Context, reopened gitengine.Reopened) error
+	// ReoriginRunCheckout gives run's checkouts still on disk the origins a
+	// reopen would.
+	ReoriginRunCheckout(ctx context.Context, run *domain.Run, origins map[domain.WorkspaceID]string) error
 	// CreateSpareCheckoutAt is CreateRunCheckoutAt for a spare session,
 	// which has no branch in the workspace's repository until a launch
 	// claims it.

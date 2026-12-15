@@ -19,3 +19,10 @@ const (
 	Running         Reason = "running"
 	HomeLinks       Reason = "home_links"
 )
+
+// A repository whose GitHub Actions can write (C-01f).
+const (
+	CIWrite    Reason = "ci_write"
+	CIUnparsed Reason = "ci_unparsed"
+	CIUnknown  Reason = "ci_unknown"
+)

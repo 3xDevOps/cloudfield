@@ -21,6 +21,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
@@ -74,6 +75,14 @@ type EgressProxy interface {
 	Prepare(context.Context) (map[string]string, error)
 }
 
+// Confiner decides at each sandbox start whether a carried session runs
+// confined, and keeps the decision once the sandbox exists.
+type Confiner interface {
+	Confine(ctx context.Context, run *domain.Run, ws *domain.Workspace, f carry.Facts) (carry.Confinement, error)
+	Record(ctx context.Context, run domain.RunID, c carry.Confinement) error
+	Wanted(ctx context.Context, run *domain.Run) (bool, error)
+}
+
 type Config struct {
 	Store   store.Store
 	Runtime runtime.Runtime
@@ -116,6 +125,8 @@ type Config struct {
 	// Egress points a run of a workspace with egress control on at the egress
 	// proxy; nil fails such a launch.
 	Egress EgressProxy
+	// Carry confines carried sessions; nil confines none.
+	Carry Confiner
 	// DefaultStandardImage is this build's image; a server update moves the
 	// standard image only when StandardImage still equals it.
 	DefaultStandardImage string
@@ -539,6 +550,9 @@ type supervised struct {
 	// egress is the workspace's egress control when the run launched; an
 	// account move keeps it, since turning it off applies to new runs only.
 	egress bool
+	// confined is what the current sandbox start decided for a carried
+	// session; mutated only under Scheduler.mu.
+	confined carry.Confinement
 	// Mutated only under Scheduler.mu. reason and activity are the row's
 	// since its last transition; cause is what chose activity and wait is
 	// the evidence behind the reported wait it shows.

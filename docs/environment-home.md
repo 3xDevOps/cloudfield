@@ -71,6 +71,11 @@ image, workspace or profile sets them:
 | `YARN_CACHE_FOLDER` | `/aether-cache/yarn` |
 | `npm_config_store_dir` (pnpm) | `/aether-cache/pnpm` |
 
+Your sessions share one cache pool, and your Environment terminals another.
+A [carried session](security.md#carried-sessions) whose sandbox starts
+confined uses a third, one per workspace, which no other sandbox mounts. Each
+pool counts in your total and follows the rules below.
+
 You do not need to clean them. Every hour, while a member's caches hold more
 than 20 GiB, Cloudfield deletes their least recently used Go build cache
 (`go-build`) files until the member is back under. It deletes no other

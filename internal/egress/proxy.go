@@ -90,6 +90,7 @@ type Proxy struct {
 	addr     netip.AddrPort
 	reported map[domain.RunID]map[string]bool
 	blocked  []netip.Addr
+	carry    Carry
 }
 
 func New(network Network, store Store, bus Publisher) *Proxy {
@@ -258,6 +259,23 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 		refuse(w, r, status, "cloudfield: "+err.Error())
 		return
 	}
+	conf, confined, err := p.confinement(ctx, run.ID)
+	if err != nil {
+		refuse(w, r, http.StatusBadGateway, "cloudfield: read the session's confinement: "+err.Error())
+		return
+	}
+	if c := p.carried(); c != nil && host == ReservedGitHost {
+		if r.Method == http.MethodConnect {
+			refuse(w, r, http.StatusForbidden, "cloudfield: the carried endpoint serves only git fetch and push")
+			return
+		}
+		c.ServeGit(w, r, run, ws)
+		return
+	}
+	if confined && allowed(conf.Forge, host) {
+		p.deny(w, r, run, host, carriedLine(host))
+		return
+	}
 	if !allowed(runHosts(run, ws), host) {
 		msg := fmt.Sprintf("cloudfield: egress to %s denied; allow it with cloudfield workspace env egress allow --workspace %s %s", host, ws.ID, host)
 		if run.Permission == domain.PermissionIsolated {
@@ -282,8 +300,19 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 		p.deny(w, r, run, host, fmt.Sprintf("cloudfield: egress to %s denied: it resolves to %s, and the proxy never connects to loopback, private, link-local or this server's addresses", host, joinAddrs(resolved)))
 		return
 	}
+	if confined {
+		shared, shareErr := p.sharesForgeAddr(ctx, conf, resolved)
+		if shareErr != nil {
+			refuse(w, r, http.StatusBadGateway, "cloudfield: "+shareErr.Error())
+			return
+		}
+		if shared {
+			p.deny(w, r, run, host, carriedLine(host))
+			return
+		}
+	}
 	if r.Method == http.MethodConnect {
-		p.tunnel(w, r.WithContext(context.WithValue(ctx, addrsKey{}, addrs)), run, host, port)
+		p.tunnel(w, r.WithContext(context.WithValue(ctx, addrsKey{}, addrs)), run, host, port, confined)
 		return
 	}
 	// A forwarded request still ends when its client goes away.
@@ -291,7 +320,7 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	done := make(chan struct{})
 	defer close(done)
-	go p.closeWhenDenied(done, run, host, cancel)
+	go p.closeWhenDenied(done, run, host, cancel, confined)
 	p.forwarder.ServeHTTP(w, r.WithContext(forward))
 }
 
@@ -322,6 +351,12 @@ func (p *Proxy) source(ctx context.Context, remote string) (*domain.Run, *domain
 }
 
 func (p *Proxy) deny(w http.ResponseWriter, r *http.Request, run *domain.Run, host, msg string) {
+	p.note(r.Context(), run, host, msg)
+	refuse(w, r, http.StatusForbidden, msg)
+}
+
+// note adds msg to run's timeline the first time host is denied.
+func (p *Proxy) note(ctx context.Context, run *domain.Run, host, msg string) {
 	p.mu.Lock()
 	hosts := p.reported[run.ID]
 	if hosts == nil {
@@ -337,7 +372,7 @@ func (p *Proxy) deny(w http.ResponseWriter, r *http.Request, run *domain.Run, ho
 	}
 	p.mu.Unlock()
 	if first {
-		if _, err := p.bus.Publish(context.WithoutCancel(r.Context()), events.Event{
+		if _, err := p.bus.Publish(context.WithoutCancel(ctx), events.Event{
 			WorkspaceID: run.WorkspaceID,
 			RunID:       run.ID,
 			Payload:     events.TimelinePayload{Kind: events.TimelineNote, Message: msg},
@@ -345,10 +380,11 @@ func (p *Proxy) deny(w http.ResponseWriter, r *http.Request, run *domain.Run, ho
 			slog.Warn("egress: record a denial on the run timeline", "run", run.ID, "host", host, "error", err)
 		}
 	}
-	refuse(w, r, http.StatusForbidden, msg)
 }
 
-func (p *Proxy) tunnel(w http.ResponseWriter, r *http.Request, run *domain.Run, host, port string) {
+// tunnel of a confined sandbox passes on nothing until the ClientHello
+// names host.
+func (p *Proxy) tunnel(w http.ResponseWriter, r *http.Request, run *domain.Run, host, port string, confined bool) {
 	upstream, err := dialChecked(r.Context(), "tcp", net.JoinHostPort(r.URL.Hostname(), port))
 	if err != nil {
 		refuse(w, r, http.StatusBadGateway, fmt.Sprintf("cloudfield: connect to %s: %v", r.URL.Host, err))
@@ -367,13 +403,29 @@ func (p *Proxy) tunnel(w http.ResponseWriter, r *http.Request, run *domain.Run, 
 	if _, err = io.WriteString(conn, "HTTP/1.1 200 Connection established\r\n\r\n"); err != nil {
 		return
 	}
+	if confined {
+		if conn.SetReadDeadline(time.Now().Add(helloTimeout)) != nil {
+			return
+		}
+		hello, helloErr := checkSNI(buffered.Reader, host)
+		if helloErr != nil {
+			p.note(r.Context(), run, host, helloErr.Error())
+			return
+		}
+		if conn.SetReadDeadline(time.Time{}) != nil {
+			return
+		}
+		if _, err = upstream.Write(hello); err != nil {
+			return
+		}
+	}
 	closeBoth := func() {
 		_ = upstream.Close()
 		_ = conn.Close()
 	}
 	done := make(chan struct{})
 	defer close(done)
-	go p.closeWhenDenied(done, run, host, closeBoth)
+	go p.closeWhenDenied(done, run, host, closeBoth, confined)
 	go func() {
 		_, copyErr := io.Copy(upstream, buffered.Reader)
 		if copyErr == nil {
@@ -389,8 +441,8 @@ func (p *Proxy) tunnel(w http.ResponseWriter, r *http.Request, run *domain.Run, 
 }
 
 // closeWhenDenied ends a connection once its host leaves the run's list, or
-// once the list cannot be read.
-func (p *Proxy) closeWhenDenied(done <-chan struct{}, run *domain.Run, host string, end func()) {
+// joins a confined run's forge set, or once either cannot be read.
+func (p *Proxy) closeWhenDenied(done <-chan struct{}, run *domain.Run, host string, end func(), confined bool) {
 	ticker := time.NewTicker(p.recheck)
 	defer ticker.Stop()
 	for {
@@ -402,6 +454,13 @@ func (p *Proxy) closeWhenDenied(done <-chan struct{}, run *domain.Run, host stri
 			if err != nil || !allowed(runHosts(run, ws), host) {
 				end()
 				return
+			}
+			if confined {
+				c, ok, carryErr := p.confinement(context.Background(), run.ID)
+				if carryErr != nil || ok && allowed(c.Forge, host) {
+					end()
+					return
+				}
 			}
 		}
 	}

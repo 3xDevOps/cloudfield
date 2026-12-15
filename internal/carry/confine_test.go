@@ -1,0 +1,296 @@
+package carry_test
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+type lfsOf map[string]bool
+
+func (r lfsOf) UsesLFS(_ context.Context, ws domain.WorkspaceID, commit string) (bool, error) {
+	return r[string(ws)+"@"+commit], nil
+}
+
+type defaultsOf map[string]string
+
+func (d defaultsOf) DefaultBranch(_ context.Context, _ domain.MemberID, origin string) (string, error) {
+	return d[origin], nil
+}
+
+type failingWorkspaces struct{ err error }
+
+func (w failingWorkspaces) GetRun(context.Context, domain.RunID) (*domain.Run, error) {
+	return nil, w.err
+}
+
+func (w failingWorkspaces) GetWorkspace(context.Context, domain.WorkspaceID) (*domain.Workspace, error) {
+	return nil, w.err
+}
+
+const appOrigin = "https://github.com/acme/app.git"
+
+// confineFixture is a marked run of the fixture's owner on a GitHub
+// workspace with one extra repository on another host.
+// confineFix is a fixture with the confinement decision over its service.
+type confineFix struct {
+	*fixture
+	conf *carry.Confiner
+	ci   *ciChecks
+}
+
+// ciChecks records the CI checks a confined start runs; err fails them,
+// and modes gives a repository's mode, confined when absent.
+type ciChecks struct {
+	err     error
+	modeErr error
+	modes   map[string]reason.Reason
+	checked []string
+}
+
+func (c *ciChecks) CIMode(_ context.Context, repository string) (carry.Mode, reason.Reason, error) {
+	if c.modeErr != nil {
+		return carry.ModeOff, "", c.modeErr
+	}
+	if why, ok := c.modes[repository]; ok {
+		return carry.ModeFallback, why, nil
+	}
+	return carry.ModeConfined, "", nil
+}
+
+func (c *ciChecks) Check(_ context.Context, repository string, ws domain.WorkspaceID, base, baseCommit string, _ domain.MemberID) error {
+	c.checked = append(c.checked, repository+"|"+string(ws)+"|"+base+"|"+baseCommit)
+	return c.err
+}
+
+func confineFixture(t *testing.T) (*confineFix, *domain.Run) {
+	t.Helper()
+	ctx := context.Background()
+	f := &confineFix{fixture: newFixture(t), ci: &ciChecks{}}
+	f.ws.Origin = appOrigin
+	if err := f.db.SetWorkspaceOrigin(ctx, f.ws.ID, appOrigin); err != nil {
+		t.Fatal(err)
+	}
+	lib := &domain.Workspace{Name: "lib", Origin: "git@git.example.test:acme/lib.git"}
+	if err := f.db.CreateWorkspace(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	run := f.run(t, f.owner.ID)
+	run.Branch, run.BaseBranch, run.BaseCommit = "cloudfield/fix-login", "main", "c0ffee"
+	run.Extras = []domain.RunRepo{{WorkspaceID: lib.ID, Branch: "cloudfield/fix-login-lib", BaseBranch: "main", BaseCommit: "beef"}}
+	f.marks.Mark(run.ID, true)
+	f.conf = carry.NewConfiner(f.svc, f.db, lfsOf{}, defaultsOf{appOrigin: "main"}, f.ci)
+	return f, run
+}
+
+// TestConfinementGateWalk drives every outcome of the confinement decision
+// at a sandbox start. None of them waits on a person.
+func TestConfinementGateWalk(t *testing.T) {
+	ctx := context.Background()
+	start := carry.Facts{HasProxy: true}
+
+	t.Run("confined", func(t *testing.T) {
+		f, run := confineFixture(t)
+		c, err := f.conf.Confine(ctx, run, f.ws, start)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !c.Confined || c.Reason != "" {
+			t.Fatalf("got %+v, want confined with no reason", c)
+		}
+		want := []string{"github.com", "*.github.com", "git.example.test"}
+		if !slices.Equal(c.Forge, want) {
+			t.Fatalf("forge set %v, want %v", c.Forge, want)
+		}
+		if c.Branches[run.WorkspaceID] != "cloudfield/fix-login" || c.Branches[run.Extras[0].WorkspaceID] != "cloudfield/fix-login-lib" {
+			t.Fatalf("branches %v", c.Branches)
+		}
+		wantChecks := []string{"acme/app|" + string(run.WorkspaceID) + "|main|c0ffee", "|" + string(run.Extras[0].WorkspaceID) + "|main|beef"}
+		if !slices.Equal(f.ci.checked, wantChecks) {
+			t.Fatalf("CI checks %q, want %q", f.ci.checked, wantChecks)
+		}
+		if err = f.conf.Record(ctx, run.ID, c); err == nil {
+			t.Fatal("recorded a confinement with no sandbox")
+		}
+		c.Sandbox = "sbx-1"
+		if err = f.conf.Record(ctx, run.ID, c); err != nil {
+			t.Fatal(err)
+		}
+		row, err := f.db.NewestCarrySandbox(ctx, run.ID)
+		if err != nil || row.Sandbox != "sbx-1" || !row.Confined || row.Reason != "" || !row.StartedAt.Equal(f.now) {
+			t.Fatalf("recorded %+v err %v", row, err)
+		}
+		got, ok, err := f.conf.Sandbox(ctx, run.ID)
+		if err != nil || !ok || !got.Confined || !slices.Contains(got.Forge, "github.com") {
+			t.Fatalf("Sandbox: %+v ok %v err %v", got, ok, err)
+		}
+	})
+
+	reasons := []struct {
+		name  string
+		setup func(f *confineFix, run *domain.Run, facts *carry.Facts)
+		want  reason.Reason
+	}{
+		{"machine", func(_ *confineFix, run *domain.Run, _ *carry.Facts) { run.Machine = "box-2" }, reason.Machine},
+		{"no_proxy", func(_ *confineFix, _ *domain.Run, facts *carry.Facts) { facts.HasProxy = false }, reason.NoProxy},
+		{"lfs", func(f *confineFix, run *domain.Run, _ *carry.Facts) {
+			f.conf = carry.NewConfiner(f.svc, f.db, lfsOf{string(run.Extras[0].WorkspaceID) + "@beef": true}, defaultsOf{}, f.ci)
+		}, reason.LFS},
+		{"default_branch base", func(_ *confineFix, run *domain.Run, _ *carry.Facts) { run.Branch = "main" }, reason.DefaultBranch},
+		{"default_branch forge", func(f *confineFix, _ *domain.Run, _ *carry.Facts) {
+			f.conf = carry.NewConfiner(f.svc, f.db, lfsOf{}, defaultsOf{appOrigin: "cloudfield/fix-login"}, f.ci)
+		}, reason.DefaultBranch},
+		{"account_dir_login", func(_ *confineFix, _ *domain.Run, facts *carry.Facts) {
+			facts.DirLogin = func(context.Context) (bool, error) { return true, nil }
+		}, reason.AccountDirLogin},
+		{"home_links", func(_ *confineFix, _ *domain.Run, facts *carry.Facts) {
+			facts.Home = func(context.Context) (reason.Reason, error) { return reason.HomeLinks, nil }
+		}, reason.HomeLinks},
+		{"ci_write", func(f *confineFix, _ *domain.Run, _ *carry.Facts) {
+			f.ci.modes = map[string]reason.Reason{"acme/app": reason.CIWrite}
+		}, reason.CIWrite},
+		{"ci_unparsed", func(f *confineFix, _ *domain.Run, _ *carry.Facts) {
+			f.ci.modes = map[string]reason.Reason{"acme/app": reason.CIUnparsed}
+		}, reason.CIUnparsed},
+		{"ci_unknown check failed", func(f *confineFix, _ *domain.Run, _ *carry.Facts) {
+			f.ci.err = errors.New("scan the workflows: object not found")
+		}, reason.CIUnknown},
+		{"ci_unknown mode unread", func(f *confineFix, _ *domain.Run, _ *carry.Facts) {
+			f.ci.modeErr = errors.New("database is locked")
+		}, reason.CIUnknown},
+	}
+	for _, tc := range reasons {
+		t.Run(tc.name, func(t *testing.T) {
+			f, run := confineFixture(t)
+			facts := start
+			tc.setup(f, run, &facts)
+			c, err := f.conf.Confine(ctx, run, f.ws, facts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.Confined || c.Reason != tc.want {
+				t.Fatalf("got %+v, want unconfined with reason %q", c, tc.want)
+			}
+			if !strings.HasPrefix(string(tc.want), "ci_") && len(f.ci.checked) != 0 {
+				t.Fatalf("a start that falls back ran the CI check: %q", f.ci.checked)
+			}
+			c.Sandbox = "sbx-1"
+			if err = f.conf.Record(ctx, run.ID, c); err != nil {
+				t.Fatal(err)
+			}
+			row, err := f.db.NewestCarrySandbox(ctx, run.ID)
+			if err != nil || row.Confined || row.Reason != string(tc.want) {
+				t.Fatalf("recorded %+v err %v, want an unconfined row with reason %q", row, err, tc.want)
+			}
+			mode, reason, _, _, err := f.svc.ModeOf(ctx, run.ID, true)
+			if err != nil || mode != carry.ModeFallback || reason != tc.want {
+				t.Fatalf("mode %q reason %q err %v, want fallback with %q", mode, reason, err, tc.want)
+			}
+			if _, ok, err := f.conf.Sandbox(ctx, run.ID); err != nil || ok {
+				t.Fatalf("Sandbox: ok %v err %v, want unconfined", ok, err)
+			}
+		})
+	}
+
+	t.Run("no mark", func(t *testing.T) {
+		f, run := confineFixture(t)
+		f.marks.Mark(run.ID, false)
+		dirAsked := false
+		c, err := f.conf.Confine(ctx, run, f.ws, carry.Facts{HasProxy: true, DirLogin: func(context.Context) (bool, error) {
+			dirAsked = true
+			return false, nil
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.Confined || c.Reason != "" || c.Forge != nil || c.Branches != nil {
+			t.Fatalf("got %+v, want the zero Confinement", c)
+		}
+		if dirAsked {
+			t.Fatal("an unmarked run's login was read")
+		}
+		c.Sandbox = "sbx-1"
+		if err = f.conf.Record(ctx, run.ID, c); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.db.NewestCarrySandbox(ctx, run.ID); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("an unmarked run's start was recorded (err %v)", err)
+		}
+		if mode, _, _, _, err := f.svc.ModeOf(ctx, run.ID, false); err != nil || mode != carry.ModeOff {
+			t.Fatalf("mode %q err %v, want off", mode, err)
+		}
+	})
+
+	t.Run("mark unreadable", func(t *testing.T) {
+		f, run := confineFixture(t)
+		f.marks.Err = errors.New("database is locked")
+		if _, err := f.conf.Confine(ctx, run, f.ws, start); !errors.Is(err, f.marks.Err) {
+			t.Fatalf("got %v, want the store's error", err)
+		}
+	})
+
+	t.Run("no ci check", func(t *testing.T) {
+		f, run := confineFixture(t)
+		f.conf = carry.NewConfiner(f.svc, f.db, lfsOf{}, defaultsOf{}, nil)
+		if c, err := f.conf.Confine(ctx, run, f.ws, start); err == nil || c.Confined {
+			t.Fatalf("got %+v, %v; want an error and no confinement", c, err)
+		}
+		f.marks.Mark(run.ID, false)
+		if _, err := f.conf.Confine(ctx, run, f.ws, start); err != nil {
+			t.Fatalf("an unmarked run with no CI check: %v", err)
+		}
+	})
+
+	t.Run("workspace unreadable", func(t *testing.T) {
+		f, run := confineFixture(t)
+		read := errors.New("disk I/O error")
+		f.conf = carry.NewConfiner(f.svc, failingWorkspaces{read}, lfsOf{}, defaultsOf{}, f.ci)
+		if _, err := f.conf.Confine(ctx, run, f.ws, start); !errors.Is(err, read) {
+			t.Fatalf("got %v, want the store's error", err)
+		}
+	})
+}
+
+// TestChildOfConfinedSessionIsWanted holds that a session created by a
+// confined one is to be confined whoever owns it, and one created by an
+// unconfined one is not.
+func TestChildOfConfinedSessionIsWanted(t *testing.T) {
+	ctx := context.Background()
+	f, parent := confineFixture(t)
+	f.marks.Mark(parent.ID, false)
+	child := &domain.Run{ID: "run-child", WorkspaceID: parent.WorkspaceID, MemberID: f.other.ID, ParentRunID: parent.ID}
+	if wanted, err := f.conf.Wanted(ctx, child); err != nil || wanted {
+		t.Fatalf("child of a session with no sandbox row: wanted %v err %v", wanted, err)
+	}
+	f.start(t, parent.ID, "sbx-1", true, "")
+	if wanted, err := f.conf.Wanted(ctx, child); err != nil || !wanted {
+		t.Fatalf("child of a confined session: wanted %v err %v", wanted, err)
+	}
+	f.start(t, parent.ID, "sbx-2", false, reason.Machine)
+	if wanted, err := f.conf.Wanted(ctx, child); err != nil || wanted {
+		t.Fatalf("child of a session whose newest sandbox is unconfined: wanted %v err %v", wanted, err)
+	}
+}
+
+func TestOriginHost(t *testing.T) {
+	for origin, want := range map[string]string{
+		"https://github.com/acme/app.git":      "github.com",
+		"https://user:pw@GitHub.com./acme/app": "github.com",
+		"git@git.example.test:acme/lib.git":    "git.example.test",
+		"ssh://git@git.example.test:2222/x":    "git.example.test",
+		"git.example.test:acme/lib.git":        "git.example.test",
+		"/srv/repos/app.git":                   "",
+		"":                                     "",
+	} {
+		if got := carry.OriginHost(origin); got != want {
+			t.Errorf("OriginHost(%q) = %q, want %q", origin, got, want)
+		}
+	}
+}

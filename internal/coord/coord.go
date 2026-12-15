@@ -156,6 +156,9 @@ type Config struct {
 	// methods, lets a parent and child message each other, and routes a
 	// child's reports to its parent.
 	Children ChildService
+	// Carry answers a confined session's carry.pr methods. Nil leaves them
+	// not found.
+	Carry CarryPR
 	// Development is independent of conflict policy. Nil advertises
 	// no development methods and leaves their dispatch unavailable.
 	Development DevelopmentService
@@ -201,9 +204,9 @@ type Config struct {
 	// Sudo runs a Default run's sudo commands (the scheduler); nil leaves
 	// run.sudo unavailable.
 	Sudo SudoRunner
-	// Carry refuses a confined carried session's mail to a session that is
+	// CarryMail refuses a confined carried session's mail to a session that is
 	// not; nil refuses none.
-	Carry CarryMail
+	CarryMail CarryMail
 	// Evidence captures and durably retains the run state before coord.report
 	// accepts an outcome. It is required for coord.report.
 	Evidence EvidenceCapture

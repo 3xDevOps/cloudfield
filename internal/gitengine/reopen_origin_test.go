@@ -1,0 +1,53 @@
+package gitengine
+
+import (
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+)
+
+// A checkout a reopen keeps takes the origin it is given when the move is
+// to or from the carried endpoint, and keeps its own otherwise.
+func TestReopenOfAKeptCheckoutMovesItsOriginToAndFromTheEndpoint(t *testing.T) {
+	e := newUnitEngine(t)
+	ctx := t.Context()
+	repo, err := e.InitWorkspaceRepo(ctx, "ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedBareMain(t, e, "ws1")
+	fork := runCheckoutGit(t, repo, "rev-parse", "refs/heads/main")
+	const workspace, moved, endpoint = "https://git.example.test/acme/app.git", "https://git.example.test/acme/moved.git", "http://git.cloudfield.internal/ws1.git"
+	checkout, branch, err := e.CreateRunCheckoutAt(ctx, "ws1", "run-kept", fork, "main", domain.DefaultBranchPrefix, "a task", workspace, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := domain.Run{ID: "run-kept", WorkspaceID: "ws1", Branch: branch, BaseBranch: "main", BaseCommit: fork}
+	steps := []struct{ given, want string }{
+		{moved, workspace},
+		{endpoint, endpoint},
+		{endpoint, endpoint},
+		{workspace, workspace},
+	}
+	t.Run("reopen", func(t *testing.T) {
+		for _, step := range steps {
+			got, err := e.ReopenRunCheckout(ctx, &run, map[domain.WorkspaceID]string{"ws1": step.given}, false)
+			if err != nil || len(got) != 1 || got[0].How != ReopenReused {
+				t.Fatalf("ReopenRunCheckout = %+v, %v; want the checkout reused", got, err)
+			}
+			if origin := runCheckoutGit(t, checkout, "remote", "get-url", "origin"); origin != step.want {
+				t.Errorf("given %s: origin = %s, want %s", step.given, origin, step.want)
+			}
+		}
+	})
+	t.Run("account move", func(t *testing.T) {
+		for _, step := range steps {
+			if err := e.ReoriginRunCheckout(ctx, &run, map[domain.WorkspaceID]string{"ws1": step.given}); err != nil {
+				t.Fatal(err)
+			}
+			if origin := runCheckoutGit(t, checkout, "remote", "get-url", "origin"); origin != step.want {
+				t.Errorf("given %s: origin = %s, want %s", step.given, origin, step.want)
+			}
+		}
+	})
+}
