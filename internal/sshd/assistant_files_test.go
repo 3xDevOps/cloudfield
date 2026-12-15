@@ -83,6 +83,24 @@ func assistantSocket(t *testing.T, e *testEnv, member domain.MemberID) string {
 
 const testPrivateKey = "-----BEGIN OPENSSH PRIVATE KEY-----\nAAAAtestonly\n-----END OPENSSH PRIVATE KEY-----\n"
 
+// TestABinaryFileReadsWithoutContentOnTheSocket: files.read of a binary
+// file, such as UTF-16 text, returns its size and binary flag on the
+// assistant's socket and none of its content.
+func TestABinaryFileReadsWithoutContentOnTheSocket(t *testing.T) {
+	var utf16 strings.Builder
+	for _, r := range "db_password=example-only\n" {
+		utf16.WriteString(string(r) + "\x00")
+	}
+	sock, at, _ := assistantFilesSocket(t, map[string]string{"notes.txt": utf16.String()})
+	var read protocol.FilesReadResult
+	if err := coordtransport.Call(t.Context(), sock, protocol.MethodFilesRead, protocol.FilesReadParams{WorkspaceID: at.WorkspaceID, RunID: at.RunID, Path: "notes.txt"}, &read); err != nil {
+		t.Fatal(err)
+	}
+	if !read.Binary || read.Size != int64(utf16.Len()) || read.Content != "" {
+		t.Fatalf("files.read notes.txt = %+v, want binary, its size and no content", read)
+	}
+}
+
 // TestReadingACredentialFileIsRefusedOnTheSocket: files.read of a
 // credential file, at any depth, or of a file holding a private key, is
 // refused on the assistant's socket; another file reads.

@@ -112,6 +112,10 @@ func (s *Server) filesRead(ctx context.Context, member domain.MemberID, params j
 		return nil, perr
 	}
 	result.Writable = result.Writable && s.filesWritable(ctx, member, workspace, domain.RunID(p.RunID))
+	// The screen judges text, which binary content is not.
+	if result.Binary && fromAssistant(ctx) {
+		result.Content = nil
+	}
 	return protocol.FilesReadResult{
 		Content:   string(result.Content),
 		Truncated: result.Truncated,
