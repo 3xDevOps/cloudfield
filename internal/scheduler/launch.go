@@ -699,6 +699,19 @@ func (s *Scheduler) leaveIfRevoked(ctx context.Context, entry *supervised, run *
 	})
 }
 
+// sharedDirLogin reports whether run uses another member's login that is a
+// whole directory, which Isolated's mount rules refuse.
+func (s *Scheduler) sharedDirLogin(ctx context.Context, run *domain.Run, member *domain.Member, profile harness.Profile) (bool, error) {
+	if s.cfg.Homes == nil || run.AccountMemberID == "" || run.AccountMemberID == member.ID || run.AccountLogin.Added() {
+		return false, nil
+	}
+	shared, err := s.accountLogins(ctx, run.AccountMemberID, profile)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(shared, func(l accountLogin) bool { return l.dir }), nil
+}
+
 func (s *Scheduler) runPlan(ctx context.Context, entry *supervised, run *domain.Run, ws *domain.Workspace, actor *domain.Member, profile harness.Profile) (*EnvironmentPlan, error) {
 	plan, err := s.BuildEnvironmentPlan(ctx, run, ws, actor, profile, EnvironmentPurposeRun)
 	if err != nil {
@@ -865,6 +878,13 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	}
 	if killed {
 		return nil, s.failContainer(ctx, entry, cid, "create container", errKillRequested)
+	}
+	if s.cfg.Carry != nil {
+		// Before the agent starts: the proxy and the endpoint read this row.
+		plan.Carry.Sandbox = cid
+		if err = s.cfg.Carry.Record(ctx, run.ID, plan.Carry); err != nil {
+			return nil, s.failContainer(ctx, entry, cid, "record the session's confinement", err)
+		}
 	}
 	timing, _ := ctx.Value(buildKey{}).(*sandboxBuild)
 	var serr error

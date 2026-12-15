@@ -21,6 +21,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
@@ -74,6 +75,14 @@ type EgressProxy interface {
 	Prepare(context.Context) (map[string]string, error)
 }
 
+// Confiner decides at each sandbox start whether a carried session runs
+// confined, and keeps the decision once the sandbox exists.
+type Confiner interface {
+	Decide(ctx context.Context, run *domain.Run, ws *domain.Workspace, f carry.Facts) (carry.Confinement, error)
+	Record(ctx context.Context, run domain.RunID, c carry.Confinement) error
+	Wanted(ctx context.Context, run *domain.Run) (bool, error)
+}
+
 type Config struct {
 	Store   store.Store
 	Runtime runtime.Runtime
@@ -116,6 +125,8 @@ type Config struct {
 	// Egress points a run of a workspace with egress control on at the egress
 	// proxy; nil fails such a launch.
 	Egress EgressProxy
+	// Carry confines carried sessions; nil confines none.
+	Carry Confiner
 	// DefaultStandardImage is this build's image; a server update moves the
 	// standard image only when StandardImage still equals it.
 	DefaultStandardImage string
