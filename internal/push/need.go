@@ -186,11 +186,8 @@ func needOf(run *domain.Run, inputs []domain.RunInputRequest, held bool) *need {
 		return nil
 	}
 	background := run.Mode == domain.LaunchHeadless
-	for i := range inputs {
-		if inputs[i].SessionID == domain.CarrySessionID {
-			return &need{key: inputKey(&inputs[i]), body: clip(inputs[i].Title, maxBodyRunes), urgency: urgencyHigh, answer: inputs[i].ID, member: inputs[i].For}
-		}
-	}
+	// A carried session's requests are needs of their own (watchCarry).
+	inputs = slices.DeleteFunc(slices.Clone(inputs), func(in domain.RunInputRequest) bool { return in.SessionID == domain.CarrySessionID })
 	for i := range inputs {
 		if inputs[i].SessionID == domain.SudoSessionID {
 			return &need{key: inputKey(&inputs[i]), body: "Permission requested", urgency: urgencyHigh, answer: inputs[i].ID}

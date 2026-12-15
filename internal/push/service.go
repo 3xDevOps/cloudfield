@@ -161,6 +161,8 @@ type Service struct {
 	// watched holds, for every run with a watcher, the signal that has it
 	// read the run again.
 	watched map[domain.RunID]chan struct{}
+	// carryWatched holds the same for each carry request of a run.
+	carryWatched map[domain.RunID]map[string]chan struct{}
 	// notices holds, for every admin with a workspace's budget notice
 	// to send, what hands its watcher the state to announce.
 	notices map[budgetKey]chan budgetDue
@@ -228,13 +230,14 @@ func New(cfg Config) (*Service, error) {
 		quiet:   cfg.Quiet,
 		now:     cfg.Now,
 
-		recovered: cfg.Recovered,
-		sink:      noSink{},
-		sources:   map[string]DigestSource{},
-		active:    map[domain.MemberID]time.Time{},
-		watched:   map[domain.RunID]chan struct{}{},
-		notices:   map[budgetKey]chan budgetDue{},
-		bursts:    map[domain.MemberID][]*burst{},
+		recovered:    cfg.Recovered,
+		sink:         noSink{},
+		sources:      map[string]DigestSource{},
+		active:       map[domain.MemberID]time.Time{},
+		watched:      map[domain.RunID]chan struct{}{},
+		carryWatched: map[domain.RunID]map[string]chan struct{}{},
+		notices:      map[budgetKey]chan budgetDue{},
+		bursts:       map[domain.MemberID][]*burst{},
 
 		cardPushes: cardPushes{cards: map[domain.MemberID]map[string]announced{}, held: map[domain.MemberID]bool{}, members: map[domain.MemberID]*sync.Mutex{}},
 
@@ -312,6 +315,7 @@ func (s *Service) consume(ctx context.Context, sub events.Subscription) {
 				s.wg.Go(func() { s.cardsChanged(ctx, p.MemberID) })
 			default:
 				s.changed(ctx, e.RunID)
+				s.carryChanged(ctx, e.RunID)
 			}
 		}
 	}
