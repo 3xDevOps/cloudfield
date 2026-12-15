@@ -24,6 +24,7 @@ CREATE TABLE peer_request (
 	reuse_of          TEXT REFERENCES peer_request(id) ON DELETE CASCADE,
 	recipient_visible INTEGER NOT NULL DEFAULT 0 CHECK (recipient_visible IN (0,1)),
 	revoked           INTEGER NOT NULL DEFAULT 0 CHECK (revoked IN (0,1)),
+	delivery_stopped  INTEGER NOT NULL DEFAULT 0 CHECK (delivery_stopped IN (0,1)),
 	UNIQUE (from_member, idempotency_key),
 	CHECK ((state IN ('pending','passed_to_person')) = (closed_at IS NULL)),
 	CHECK ((closed_at IS NULL) = (expires_at IS NOT NULL)),

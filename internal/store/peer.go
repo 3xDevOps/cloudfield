@@ -67,13 +67,13 @@ func peerActor(ctx context.Context, tx *sql.Tx, id domain.MemberID, ws domain.Wo
 
 type peerRow struct {
 	peer.Record
-	hash    []byte
-	revoked bool
+	hash                     []byte
+	revoked, deliveryStopped bool
 }
 
 const peerColumns = `id, from_member, origin, approval, card_id, workspace_id, to_member, kind, subject,
 	topic_tag, note, idempotency_key, payload_hash, state, answered_by, effective_kind, COALESCE(reuse_of,''),
-	recipient_visible, created_at, closed_at, expires_at, revoked`
+	recipient_visible, created_at, closed_at, expires_at, revoked, delivery_stopped`
 
 func scanPeer(row *sql.Row) (peerRow, error) {
 	var p peerRow
@@ -83,7 +83,7 @@ func scanPeer(row *sql.Row) (peerRow, error) {
 	b, r := &p.Binding, &p.Request
 	if err := row.Scan(&p.ID, &b.Member, &b.Turn, &b.Approval, &b.CardID, &r.Workspace, &r.To, &r.Kind, &subject,
 		&r.Topic, &r.Note, &r.Key, &p.hash, &p.State, &p.AnsweredBy, &p.EffectiveKind, &p.ReuseOf,
-		&p.RecipientVisible, &created, &closed, &expires, &p.revoked); err != nil {
+		&p.RecipientVisible, &created, &closed, &expires, &p.revoked, &p.deliveryStopped); err != nil {
 		return peerRow{}, err
 	}
 	if err := json.Unmarshal([]byte(subject), &r.Subject); err != nil {
@@ -329,11 +329,16 @@ func (s PeerStore) Finish(ctx context.Context, b peer.Binding, id string, reads 
 		if p.Binding != b {
 			return peer.ErrUnavailable
 		}
-		if p.State != "pending" {
-			return peer.ErrConflict
-		}
 		if !peer.ReadOnly(p.EffectiveKind) {
 			return peer.ErrInvalid
+		}
+		// A personal or workspace choice may close an in-flight lookup.
+		// Keep its observations without publishing or changing the outcome.
+		if p.State == "unavailable" && p.deliveryStopped {
+			return savePeerReads(ctx, tx, p.Record, reads, now)
+		}
+		if p.State != "pending" {
+			return peer.ErrConflict
 		}
 		if p.EffectiveKind == "owner_of" && answer != nil {
 			if len(reads) != 0 {
@@ -377,7 +382,7 @@ func (s PeerStore) receipt(ctx context.Context, tx *sql.Tx, b peer.Binding, p pe
 		return PeerReceipt{}, peer.ErrUnavailable
 	}
 	missing := PeerReceipt{ID: p.ID, State: "unavailable"}
-	if p.State == "unavailable" || p.revoked {
+	if p.State == "unavailable" || p.revoked || p.deliveryStopped {
 		return missing, nil
 	}
 	if p.ExpiresAt != nil && !now.Before(*p.ExpiresAt) {
@@ -418,7 +423,7 @@ func (s PeerStore) receipt(ctx context.Context, tx *sql.Tx, b peer.Binding, p pe
 		var facts, cites string
 		var at int64
 		err = tx.QueryRowContext(ctx, `SELECT a.answer_kind,a.facts,a.cites,a.observed_at FROM peer_answer a
-			JOIN peer_request r ON r.id=a.request_id WHERE r.id=? AND r.revoked=0 AND r.state='answered'
+			JOIN peer_request r ON r.id=a.request_id WHERE r.id=? AND r.revoked=0 AND r.delivery_stopped=0 AND r.state='answered'
 			AND r.from_member=? AND r.payload_hash=? AND r.created_at>?`, source, p.Binding.Member, p.hash, now.Add(-peerRetention).UnixNano()).Scan(&answer.Kind, &facts, &cites, &at)
 		if errors.Is(err, sql.ErrNoRows) {
 			return missing, nil

@@ -70,7 +70,7 @@ func Check(ctx context.Context, tx *sql.Tx, b Binding, r Request, effectiveKind 
 	err = tx.QueryRowContext(ctx, `SELECT p.id FROM peer_request p JOIN peer_answer a ON a.request_id = p.id
 		WHERE p.from_member = ? AND p.payload_hash = ? AND p.to_member = ? AND p.workspace_id = ?
 		  AND p.kind = ? AND p.effective_kind = p.kind AND a.answer_kind = p.kind
-		  AND p.state = 'answered' AND p.reuse_of IS NULL AND p.revoked = 0 AND p.recipient_visible = 1
+		  AND p.state = 'answered' AND p.reuse_of IS NULL AND p.revoked = 0 AND p.delivery_stopped = 0 AND p.recipient_visible = 1
 		  AND a.observed_at > ? AND a.observed_at <= ?
 		ORDER BY p.created_at DESC LIMIT 1`,
 		b.Member, hash[:], r.To, r.Workspace, r.Kind, now.Add(-ReuseWindow).UnixNano(), now.UnixNano(),

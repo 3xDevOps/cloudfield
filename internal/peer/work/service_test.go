@@ -214,3 +214,35 @@ func TestPeerControllerUsesOneRecordedRead(t *testing.T) {
 		t.Fatalf("owner result %+v, %v", got, err)
 	}
 }
+
+func TestPeerMuteDuringControllerSample(t *testing.T) {
+	f := setup(t)
+	s := f.service(t)
+	f.run(t, "run-live", false)
+	ctx := t.Context()
+	r := f.request("owner_of", peer.Subject{Run: "run-live"})
+	f.exec(t, peer.PolicySchema)
+	d := &domain.Device{Member: f.owner, Provider: "github", Subject: "owner", Label: "phone", Credential: "test-device", Status: domain.DeviceApproved}
+	if err := f.server.BindIdentity(ctx, &domain.Identity{Member: f.owner, Provider: d.Provider, Subject: d.Subject, Login: d.Subject}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.server.RegisterDevice(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	policy := store.PeerPolicyStore{DB: f.server, Now: s.Now, SignedIn: func(context.Context, *sql.Tx, domain.MemberID) (bool, error) { return true, nil }}
+	device := peer.Device{ID: d.ID, Member: f.owner}
+	if err := policy.Enroll(ctx, device, f.ws); err != nil {
+		t.Fatal(err)
+	}
+	s.Controller = func(ctx context.Context, _ domain.RunID) (domain.MemberID, error) {
+		return f.owner, policy.SetMute(ctx, device, f.ws, f.asker, 0, true)
+	}
+	got, err := s.Ask(ctx, r.Binding, r.Request)
+	if err != nil || got.ID == "" || got.State != "unavailable" || got.Answer != nil {
+		t.Fatalf("result %+v, %v", got, err)
+	}
+	var count int
+	if err = f.db.QueryRow("SELECT COUNT(*) FROM peer_read WHERE request_id=?", got.ID).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("recorded reads %d, %v", count, err)
+	}
+}
