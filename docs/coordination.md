@@ -1339,8 +1339,8 @@ named, by its agent or at the end of its first turn. A name typed at launch
 takes no prefix. When a branch pushed after the change gets in
 the prefix's way, new names start with `aether/run-` instead.
 
-With no prefix, an agent cannot name its branch `main`, `master`, `HEAD`,
-the base branch, or `release`, `develop`, `staging`, `production` or
+With no prefix, an agent cannot name its branch `main`, `master`, the base
+branch, or `release`, `develop`, `staging`, `production` or
 `trunk` in any case: `run.branch.name` refuses it with `-32602` and
 `cannot name the branch "release": it is a protected branch name. Choose
 another name.` A name typed at launch may be one of those five.
