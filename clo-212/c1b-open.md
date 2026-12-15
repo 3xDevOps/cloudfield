@@ -11,15 +11,15 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 
 | Part | Head | Findings open | Round | Hours |
 |---|---|---|---|---|
-| Class leaf | landed, in `aabcfbab0` | 0 | 2 done | 0 |
-| Carry scaffolding | landed, in `aabcfbab0` | 0 | 2 done | 0 |
-| Grant store | landed, in `aabcfbab0` | 0 | 2 done | 0 |
-| Setup | landed, in `aabcfbab0` | 0 | 2 and design done | 0 |
+| Class leaf | landed, in `76a58580f` | 0 | 2 done | 0 |
+| Carry scaffolding | landed, in `76a58580f` | 0 | 2 done | 0 |
+| Grant store | landed, in `76a58580f` | 0 | 2 done | 0 |
+| Setup | landed, in `76a58580f` | 0 | 2 and design done | 0 |
 | Main merge (M1) | landed, `6d2c26053` | 0 | none: a merge | 0 |
-| Setup rules, store side | landed, in `aabcfbab0` | 1 low, fixed with the setup follow-ups | 2 done | 0 |
-| Widening writer, store side | landed, in `aabcfbab0` | 0 | 2 done | 0 |
-| Setup: production wiring and rules half | landed, in `aabcfbab0` | 0 | 2 done | 0 |
-| Home view | landed, `aabcfbab0` | 0 | 2 and the security pass done | 0 |
+| Setup rules, store side | landed, in `76a58580f` | 1 low, fixed with the setup follow-ups | 2 done | 0 |
+| Widening writer, store side | landed, in `76a58580f` | 0 | 2 done | 0 |
+| Setup: production wiring and rules half | landed, in `76a58580f` | 0 | 2 done | 0 |
+| Home view | landed, `76a58580f` | 0 | 2 and the security pass done | 0 |
 | Carried sets and owner request | `019599923`, fixes not pushed | 5 from the security pass being fixed; mutation checks done, none survived | security pass done; its fixes, then landing | 3-5 |
 
 Migrations on the release branch move behind main's at each merge of main. Main now holds
