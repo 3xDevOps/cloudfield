@@ -260,11 +260,13 @@ that workspace's limit.
 
 **Settings > Assistant > How I work** shows your level, each workspace where a
 cap, a Pause or a revoked grant changes it, what the Assistant asks you first
-about, and every change with its words. **Change** sets the level, and
-**Review all answers** opens the setup questions again. With the Assistant off,
-what you save there applies once you turn it on. The setup questions and an
-**Ordinary sessions** row in Settings say which of your agents start sessions as ordinary sessions, with your GitHub
-login, rather than carried sessions, and why. They check your launch-default
+about, and every change with its words. **Change** sets the level,
+**Review all answers** opens the setup questions again, and **All rules** opens
+**Settings > Rules** on a server that keeps them. With the Assistant off, what
+you save there applies once you turn it on. The setup questions and an
+**Ordinary sessions** row in Settings say which of your agents start sessions
+as ordinary sessions, with your GitHub login, rather than carried sessions, and
+why. They check your launch-default
 agent and then each agent you have a login for, five agents at most, and only
 the agent and its login; a reason that comes from a repository, such as Git
 LFS, shows when a session starts there.

@@ -270,6 +270,21 @@ describe('How I work', () => {
     await waitFor(() => expect(levelApi.get).toHaveBeenCalledTimes(2))
   })
 
+  it('links every rule from what it asks first about, only where the Rules page exists', async () => {
+    const asked = { ...form, prefill: { level: 'carry', chips: [] } }
+    vi.mocked(setupApi.get).mockResolvedValue(asked)
+    show(['assistant-carry-answers'])
+    await screen.findByRole('button', { name: 'Change what I ask first' })
+    expect(screen.queryByRole('button', { name: 'All rules' })).toBeNull()
+    cleanup()
+    for (const feature of ['assistant-memory', 'assistant-rules']) {
+      show(['assistant-carry-answers', feature])
+      await userEvent.click(await screen.findByRole('button', { name: 'All rules' }))
+      expect(useStore.getState().route).toMatchObject({ name: 'settings', params: { section: 'rules' } })
+      cleanup()
+    }
+  })
+
   it('shows the server’s refusal as it is', async () => {
     vi.mocked(setupApi.get).mockRejectedValue(new Error('assistant.setup.get: the setup questions are off on this server (assistant-carry-answers)'))
     show(['assistant-carry-answers'])
