@@ -37,11 +37,32 @@ func TestAssistantWakePushOpensItsURL(t *testing.T) {
 		t.Fatalf("AssistantWake: %v", err)
 	}
 	m := <-got
-	want := "Your Assistant prepared 100 times in 24 hours. Until 09:12 UTC your sessions' questions come to you without its pick."
-	if m.Title != "Assistant: wake budget reached" || m.Body != want || m.URL != AssistantLink || m.Tag != "assistant:budget:wake:over" || !m.Notice {
+	want := "Your Assistant prepared picks 100 times in 24 hours. Until 09:12 UTC your sessions' questions come to you without its pick."
+	if m.Title != "Assistant: daily limit reached" || m.Body != want || m.URL != AssistantLink || m.Tag != "assistant:budget:wake:over" || !m.Notice {
 		t.Fatalf("push = %+v; want the limit push opening %s, tagged by its topic, as a notice, while the dashboard is open", m, AssistantLink)
 	}
-	if w := WakeBudgetWarning(80, 100); w.Topic != TopicWakeBudgetWarn || w.Body != "Your Assistant prepared 80 of 100 times in 24 hours." {
+	if w := WakeBudgetWarning(80, 100); w.Topic != TopicWakeBudgetWarn || w.Title != "Assistant: 80% of its daily limit" || w.Body != "Your Assistant prepared picks 80 of 100 times in 24 hours." {
 		t.Fatalf("warning = %+v", w)
+	}
+}
+
+func TestAssistantWakePushReachesTheSinkWithNoDevice(t *testing.T) {
+	h := newHarness(t)
+	if err := h.svc.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	heard := noticeSink{heard: make(chan string, 1)}
+	h.sink = heard
+	h.start()
+	if err := h.svc.AssistantWake(h.ctx, h.ada.ID, WakeBudgetReached(100, time.Date(2026, 12, 15, 9, 12, 0, 0, time.UTC))); err != nil {
+		t.Fatalf("AssistantWake: %v", err)
+	}
+	select {
+	case got := <-heard.heard:
+		if want := string(h.ada.ID) + " hears "; got != want {
+			t.Fatalf("sink heard %q, want %q", got, want)
+		}
+	default:
+		t.Fatal("a member with a linked sink and no device did not hear the limit notice")
 	}
 }

@@ -29,8 +29,8 @@ type AssistantWakePush struct {
 func WakeBudgetWarning(used, limit int) AssistantWakePush {
 	return AssistantWakePush{
 		Topic: TopicWakeBudgetWarn,
-		Title: "Assistant: 80% of its wake budget",
-		Body:  fmt.Sprintf("Your Assistant prepared %d of %d times in 24 hours.", used, limit),
+		Title: "Assistant: 80% of its daily limit",
+		Body:  fmt.Sprintf("Your Assistant prepared picks %d of %d times in 24 hours.", used, limit),
 		URL:   AssistantLink,
 	}
 }
@@ -40,15 +40,16 @@ func WakeBudgetWarning(used, limit int) AssistantWakePush {
 func WakeBudgetReached(limit int, frees time.Time) AssistantWakePush {
 	return AssistantWakePush{
 		Topic: TopicWakeBudgetOver,
-		Title: "Assistant: wake budget reached",
-		Body: fmt.Sprintf("Your Assistant prepared %d times in 24 hours. Until %s your sessions' questions come to you without its pick.",
+		Title: "Assistant: daily limit reached",
+		Body: fmt.Sprintf("Your Assistant prepared picks %d times in 24 hours. Until %s your sessions' questions come to you without its pick.",
 			limit, frees.UTC().Format("15:04 UTC")),
 		URL: AssistantLink,
 	}
 }
 
-// AssistantWake sends p to member's devices at once, as a notice: the
-// caller has already limited it to once a day.
+// AssistantWake sends p to member's devices at once, as a notice, then
+// through the sink, as Inform does: the caller has already limited it to
+// once a day.
 func (s *Service) AssistantWake(ctx context.Context, member domain.MemberID, p AssistantWakePush) error {
 	results, err := s.Deliver(ctx, member, Message{Title: p.Title, Body: p.Body, URL: p.URL, Topic: "assistant:" + p.Topic, Notice: true})
 	if err != nil {
@@ -58,6 +59,9 @@ func (s *Service) AssistantWake(ctx context.Context, member domain.MemberID, p A
 		if r.Err != nil {
 			slog.Warn("push: notification not delivered", "member", member, "topic", p.Topic, "error", r.Err)
 		}
+	}
+	if err = s.sink.Notice(ctx, member, Notice{Title: p.Title, Body: p.Body}); err != nil {
+		return fmt.Errorf("push: tell %s of %s: %w", member, p.Topic, err)
 	}
 	return nil
 }
