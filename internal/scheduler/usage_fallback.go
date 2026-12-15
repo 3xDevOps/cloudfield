@@ -1071,7 +1071,7 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 	// A start refused here leaves the session where it is, in its sandbox,
 	// whose home overlay is mounted: the start decides again once it is gone.
 	wasConfined := s.sandboxConfined(run.ID)
-	if _, err = s.confine(ctx, &next, ws, home, false); err != nil {
+	if _, err = s.confine(ctx, &next, ws, home); err != nil {
 		s.mu.Lock()
 		entry.replacing, entry.accountSwap = false, nil
 		if werr := s.writeSidecar(entry.sidecar()); werr != nil {

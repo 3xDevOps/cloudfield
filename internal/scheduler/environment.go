@@ -219,7 +219,7 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 	}
 	var nestings map[string]string
 	if s.cfg.Homes == nil {
-		view, viewErr := carry.HomeView("", "", env, confined, agentLogins)
+		view, viewErr := carry.HomeView(env, confined)
 		if viewErr != nil {
 			return nil, fmt.Errorf("scheduler: %w", viewErr)
 		}
@@ -231,22 +231,32 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 			return nil, fmt.Errorf("scheduler: resolve member home: %w", pathErr)
 		}
 		homeMount := runtime.Mount{HostPath: homePath, ContainerPath: home}
-		upper := ""
 		if isolated || confined {
 			var overlayErr error
 			if homeMount.Overlay, overlayErr = s.ensureOverlay(run.ID, "home"); overlayErr != nil {
 				return nil, overlayErr
 			}
-			upper = s.homeUpper(run.ID)
 		}
-		view, viewErr := carry.HomeView(homePath, upper, env, confined, agentLogins)
+		if confined {
+			var emptyErr error
+			if homeMount.HostPath, emptyErr = s.carriedEmptyDir(run.ID); emptyErr != nil {
+				return nil, emptyErr
+			}
+		}
+		view, viewErr := carry.HomeView(env, confined)
 		if viewErr != nil {
 			return nil, fmt.Errorf("scheduler: %w", viewErr)
 		}
 		plan.Emptied = view.Emptied
 		confineGitConfig(env, home, confined)
-		homeMount.Hidden = strings.Join(view.Hidden, "\n")
 		plan.Mounts = append(plan.Mounts, homeMount)
+		if confined {
+			carried, carriedErr := s.carriedHomeMounts(run, member, profile, homePath, home, env)
+			if carriedErr != nil {
+				return nil, carriedErr
+			}
+			plan.Mounts = append(plan.Mounts, carried...)
+		}
 		var install []runtime.Mount
 		if (isolated || view.Overlay) && !run.AccountLogin.Added() && (run.AccountMemberID == "" || run.AccountMemberID == member.ID) {
 			logins, loginErr := ownLoginFiles(s.cfg.Homes, member.ID, profile, homePath, home)
@@ -289,7 +299,7 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 			} else if len(logins) > 0 {
 				plan.Mounts = append(plan.Mounts, logins...)
 				plan.LoginMember = run.AccountMemberID
-				if ac := profile.AccountConfig; ac != nil {
+				if ac := profile.AccountConfig; ac != nil && !confined {
 					config, configErr := s.accountConfigMounts(filepath.Join(s.accountConfigRoot(), string(run.ID)), member.ID, profile, home, false)
 					if configErr != nil {
 						return nil, configErr
@@ -298,9 +308,11 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 					env[ac.Env] = path.Join(home, ac.Dir)
 				}
 			}
-			install, err = s.installMounts(member.ID, run.AccountMemberID, profile, home)
-			if err != nil {
-				return nil, err
+			if !confined {
+				install, err = s.installMounts(member.ID, run.AccountMemberID, profile, home)
+				if err != nil {
+					return nil, err
+				}
 			}
 			if len(install) > 0 {
 				plan.Mounts = append(plan.Mounts, install...)
@@ -580,7 +592,7 @@ func (s *Scheduler) harnessEnvironment(ctx context.Context, run *domain.Run, pro
 	if err := harness.MergeEnv(env, profile.ModelLaunchEnv(model)); err != nil {
 		return nil, fmt.Errorf("scheduler: apply the session's model over the workspace variables: %w", err)
 	}
-	if _, err := carry.HomeView("", "", env, s.sandboxConfined(run.ID), nil); err != nil {
+	if _, err := carry.HomeView(env, s.sandboxConfined(run.ID)); err != nil {
 		return nil, fmt.Errorf("scheduler: %w", err)
 	}
 	return env, nil

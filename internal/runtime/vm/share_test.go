@@ -59,13 +59,13 @@ func TestPlanMountsRoutesEachMountAndForwardsSockets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []share{{Source: checkout}}; !reflect.DeepEqual(p.shares, want) {
+	if want := []share{{Source: checkout}}; !slices.Equal(p.shares, want) {
 		t.Errorf("virtio-fs shares = %+v", p.shares)
 	}
 	wantHome := []home.Share{
 		{Source: memberHome, ReadOnly: true}, {Source: memberHome, Subpath: ".claude/.credentials.json"}, {Source: coord, ReadOnly: true},
 	}
-	if !reflect.DeepEqual(p.home, wantHome) {
+	if !slices.Equal(p.home, wantHome) {
 		t.Errorf("file service shares = %+v", p.home)
 	}
 	wantMounts := []guest.Mount{

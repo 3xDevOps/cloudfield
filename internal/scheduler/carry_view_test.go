@@ -81,7 +81,7 @@ func TestConfinedStartEmptiesForgeTokens(t *testing.T) {
 		}
 		homeMount := plan.Mounts[0]
 		if !confined {
-			if plan.Env["GITHUB_TOKEN"] != "made-up" || plan.Env["NPM_TOKEN"] != token || homeMount.Overlay != "" || homeMount.Hidden != "" || plan.Emptied != nil {
+			if plan.Env["GITHUB_TOKEN"] != "made-up" || plan.Env["NPM_TOKEN"] != token || homeMount.Overlay != "" || homeMount.HostPath != home || plan.Emptied != nil {
 				t.Errorf("an unconfined start changed its view: env %v, home %+v, emptied %v", plan.Env, homeMount, plan.Emptied)
 			}
 			continue
@@ -105,8 +105,8 @@ func TestConfinedStartEmptiesForgeTokens(t *testing.T) {
 		if want := []string{"GITHUB_TOKEN", "NPM_TOKEN"}; !slices.Equal(plan.Emptied, want) {
 			t.Errorf("emptied = %v, want %v", plan.Emptied, want)
 		}
-		if homeMount.Overlay == "" || !slices.Contains(homeMount.HiddenPaths(), ".config/gh/hosts.yml") {
-			t.Errorf("home mount = %+v, want an overlay hiding gh's login", homeMount)
+		if homeMount.Overlay == "" || homeMount.HostPath == home {
+			t.Errorf("home mount = %+v, want an overlay over an empty directory", homeMount)
 		}
 	}
 }
@@ -178,8 +178,8 @@ func TestConfinedCheckoutOriginIsTheEndpoint(t *testing.T) {
 			}
 		}
 		spec := e.container(t, run.ID).spec
-		if spec.Mounts[0].Overlay == "" || spec.Mounts[0].Hidden == "" {
-			t.Errorf("the confined sandbox's home = %+v, want an overlay with hidden paths", spec.Mounts[0])
+		if spec.Mounts[0].Overlay == "" || filepath.Base(spec.Mounts[0].HostPath) != carriedEmptyDirName {
+			t.Errorf("the confined sandbox's home = %+v, want an overlay over an empty directory", spec.Mounts[0])
 		}
 	})
 }
@@ -210,7 +210,7 @@ func TestUnconfinedStartAfterConfinedRestoresOrigin(t *testing.T) {
 		if got != want {
 			t.Errorf("confined %v: origin = %q, want %q", confined, got, want)
 		}
-		if home := e.container(t, run.ID).spec.Mounts[0]; (home.Hidden != "") != confined {
+		if home := e.container(t, run.ID).spec.Mounts[0]; (filepath.Base(home.HostPath) == carriedEmptyDirName) != confined {
 			t.Errorf("confined %v: home mount = %+v", confined, home)
 		}
 		if err := e.sched.ReportAgentState(ctx, run.ID, agentstatus.Report{State: agentstatus.Idle, Reason: agentstatus.ReasonIdle}); err != nil {
@@ -487,7 +487,7 @@ func TestCarryReopenWithLocalGitAuthorization(t *testing.T) {
 			}
 			e.git.keptCheckouts[run.ID] = tc.kept
 			e.git.mu.Unlock()
-			got, err := e.sched.viewReason(run, "", nil, true)
+			got, err := e.sched.viewReason(run, "", harness.Profile{})
 			if err != nil || got != tc.want {
 				t.Errorf("reason = %q, %v; want %q", got, err, tc.want)
 			}

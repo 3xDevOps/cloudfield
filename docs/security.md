@@ -1028,33 +1028,37 @@ To revoke the connection:
 ## Carried sessions
 
 A carried session is one your Assistant may act on for you. A carried
-session holds no GitHub login:
+session holds no GitHub login. Its home holds only:
 
-- Its home is an overlay over your member home: changes it makes to home
-  files are not kept in your home. Only the agent's own login files are
-  written through, so a token refresh is kept; nothing else, such as omp's
-  plugins or another agent's login, is shared with your home. Its `/tmp` is
-  its own.
-- It never sees `~/.config/gh/hosts.yml`, `~/.git-credentials`,
-  `~/.config/git/credentials`, `~/.netrc`, `~/_netrc`, the Copilot CLI's
-  `~/.copilot/config.json` unless Copilot is its agent, the sockets of git's
-  credential cache, `~/.ssh`, `~/.gnupg`, `~/.config/cloudfield` and
-  `~/.config/aether` and everything in them, or a git configuration file
-  that names its own credential helper, sets an HTTP extra header, holds a
-  URL with a password, or holds a secret, or the file or socket git's own
-  `store` or `cache` helper is told to keep credentials in with `--file`
-  or `--socket`. Files an earlier start of
-  the session left in its overlay are read the same way. A Docker session
-  reads a placeholder at each of those paths, and a later start as an
-  ordinary session shows your files again; a session VM finds nothing there.
+- its agent's login files, written back to your home, so a token refresh
+  is kept;
+- a read-only copy of its agent's install: the agent's directories under
+  `~/.local`, its npm package and its ACP adapter's under
+  `~/.local/lib/node_modules`, and their launchers in `~/.local/bin`;
+- its own copy of its agent's account settings, holding only what the
+  agent needs to start signed in: for Claude Code,
+  `~/.claude/.claude.json` with its setup marked done;
+- `~/.gitconfig`, holding your git name and email and, once
+  `cloudfield github connect` made you a signing key, the settings that
+  sign commits with it.
+
+Nothing else of your home is in it. What the session writes in its home
+stays in the session, not in your home. A carried session has none of
+your shell startup files, agent settings, `CLAUDE.md` or `AGENTS.md`,
+skills, hooks or MCP servers, tools installed in your home, such as those
+under `~/.cargo` or `~/go`, or git settings beyond identity and signing.
+Its agent conversation is kept in the session's home, not in yours. What
+another session of yours writes into the paths above is visible to a
+carried session.
+
+- Its `/tmp` is its own.
 - `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`,
   `GH_HOST`, `GH_CONFIG_DIR`, `XDG_CONFIG_HOME`, `GIT_ASKPASS` and
   `SSH_ASKPASS` are empty, as is any workspace variable or secret whose
   value is a GitHub, GitLab or Bitbucket token. The session's timeline names
-  the ones it emptied. `GIT_CONFIG_GLOBAL` names `~/.gitconfig`, which holds
-  your git identity and signing settings, and `SSH_AUTH_SOCK` is
-  Cloudfield's commit signing agent, which holds only the key
-  `cloudfield github connect` registers on GitHub as a signing key.
+  the ones it emptied. `GIT_CONFIG_GLOBAL` names that `~/.gitconfig`, and
+  `SSH_AUTH_SOCK` is Cloudfield's commit signing agent, which holds only
+  the key `cloudfield github connect` registers on GitHub as a signing key.
 - git uses no credential helper, and each checkout's `origin` is
   `http://git.cloudfield.internal/<workspace>.git`.
 - Its tool cache is a pool of its own, shared only by your other carried
@@ -1069,42 +1073,30 @@ session, with your GitHub login, and gives the reason:
 | `no_proxy` | The server has no egress proxy. |
 | `lfs` | A repository uses Git LFS. |
 | `default_branch` | It works on the default branch. |
-| `account_dir_login` | It uses a shared login that is a directory. |
-| `home_links` | A credential path in its home is a link (below). |
-| `home_token` | A file in its home sets or holds a forge token (below). |
+| `account_dir_login` | Its agent's login is a directory, as omp's is. |
+| `agent_forge_login` | Its agent signs in with a GitHub token, as the Copilot CLI does. |
+| `home_links` | A login file of its agent is a link (below). |
+| `install_link` | Its agent's install cannot be linked into its home (below). |
 | `checkout_credential` | A checkout holds its own credential (below). |
 | `ci_write` | GitHub Actions can write to the repository. |
 | `ci_unparsed` | The workflow files cannot be read. |
 | `ci_unknown` | GitHub did not say whether Actions can write. |
 
-It gives `home_links` when one of those paths is a symlink, lies under a
-symlink, or has a second hard link in your home, or a git configuration
-file includes one outside your home, one that is missing or whose path git
-cannot parse, more than 32 in all, or one larger than 4 MiB, or names a
-`store` or `cache` file other than a plain `~/` path. A symlink or second
-name the session itself left in its overlay at, or on the way to, one of
-these paths or a file read for tokens is removed from the overlay first
-and gives no reason, except at a move to another account, which decides
-while the session's sandbox still runs: there it is left and gives
-`home_links`. Your home is never changed.
+It gives `home_links` when one of its agent's login files in your home is
+a symlink, lies under a symlink, or is not a regular file.
+
+It gives `install_link` when your home and the server's `scratch`
+directory are on different filesystems, or a symlink stands at or on the
+way to one of its agent's install directories. The server log has the
+error.
 
 It gives `checkout_credential` when a checkout it keeps holds a
 credential in its own `.git/config`, sets a push URL or a URL rewrite
-there, has an include that cannot be read as above, or is on a session VM
-disk that last ran as an ordinary session.
-
-It gives `home_token` when one of these files sets `GH_TOKEN`,
-`GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`, `GH_HOST`,
-`GH_CONFIG_DIR`, `XDG_CONFIG_HOME`, `GIT_CONFIG_GLOBAL`, `GIT_ASKPASS` or
-`SSH_ASKPASS`, or holds a GitHub, GitLab or Bitbucket token: `~/.bashrc`,
-`~/.bash_profile`, `~/.bash_login`, `~/.profile`, `~/.zshenv`,
-`~/.zprofile`, `~/.zshrc`, `~/.zlogin`, `~/.config/fish/config.fish`,
-`~/.npmrc`, `~/.docker/config.json`, `~/.claude.json`,
-`~/.claude/settings.json`, `~/.codex/config.toml`,
-`~/.config/opencode/opencode.json`, `~/.config/opencode/opencode.jsonc`,
-`~/.gemini/settings.json`, `~/.gemini/.env` or `~/.copilot/mcp-config.json`.
-None of these files is hidden, and tokens in any other file of your home
-are not looked for.
+there, tells git's own `store` or `cache` helper where to keep
+credentials, has a configuration file that is a symlink or has a second
+name, includes a file outside the checkout, one that is missing or whose
+path git cannot parse, more than 32 in all, or one larger than 4 MiB, or is
+on a session VM disk that last ran as an ordinary session.
 
 A session that ran as a carried session before, or whose parent session
 runs as one, never starts as an ordinary session. When it cannot run as a

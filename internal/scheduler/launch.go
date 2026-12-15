@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"path"
@@ -723,6 +724,35 @@ func (s *Scheduler) sharedDirLogin(ctx context.Context, run *domain.Run, member 
 	return slices.ContainsFunc(shared, func(l accountLogin) bool { return l.dir }), nil
 }
 
+// agentReason is why run's agent, profile, cannot run in a carried home:
+// its login is a forge token (reason.AgentForgeLogin), or, on member's own
+// account, a whole directory of member's home (reason.AccountDirLogin).
+func (s *Scheduler) agentReason(run *domain.Run, member *domain.Member, profile harness.Profile) (reason.Reason, error) {
+	if profile.ForgeLogin {
+		return reason.AgentForgeLogin, nil
+	}
+	if s.cfg.Homes == nil || run.AccountMemberID != "" && run.AccountMemberID != member.ID || run.AccountLogin.Added() {
+		return "", nil
+	}
+	paths, err := profile.LoginPaths()
+	if err != nil {
+		return "", fmt.Errorf("scheduler: %w", err)
+	}
+	for _, rel := range paths {
+		dir, err := s.cfg.Homes.LoginPathIsDir(member.ID, rel)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return "", fmt.Errorf("scheduler: %w", err)
+		}
+		if dir {
+			return reason.AccountDirLogin, nil
+		}
+	}
+	return "", nil
+}
+
 // decideConfinement decides once per sandbox start whether run's sandbox
 // starts confined, and keeps the decision on entry for the plan and the
 // record.
@@ -730,7 +760,7 @@ func (s *Scheduler) decideConfinement(ctx context.Context, entry *supervised, ru
 	if s.confiner() == nil {
 		return nil
 	}
-	conf, err := s.confine(ctx, run, ws, member, true)
+	conf, err := s.confine(ctx, run, ws, member)
 	if err != nil {
 		return err
 	}
@@ -742,10 +772,8 @@ func (s *Scheduler) decideConfinement(ctx context.Context, entry *supervised, ru
 
 // confine decides whether a sandbox start of run, whose home is member,
 // starts confined. A run that must start confined and cannot gets a
-// *carry.HeldError. reset is false while a sandbox of run has its home
-// overlay mounted: links left in the overlay are then not removed and give
-// their reason.
-func (s *Scheduler) confine(ctx context.Context, run *domain.Run, ws *domain.Workspace, member *domain.Member, reset bool) (carry.Confinement, error) {
+// *carry.HeldError.
+func (s *Scheduler) confine(ctx context.Context, run *domain.Run, ws *domain.Workspace, member *domain.Member) (carry.Confinement, error) {
 	confiner := s.confiner()
 	if confiner == nil {
 		return carry.Confinement{}, nil
@@ -764,22 +792,21 @@ func (s *Scheduler) confine(ctx context.Context, run *domain.Run, ws *domain.Wor
 			return s.sharedDirLogin(ctx, run, member, p)
 		},
 		Home: func(context.Context) (reason.Reason, error) {
-			if s.cfg.Homes == nil {
-				return s.viewReason(run, "", nil, reset)
-			}
 			p, err := profile()
 			if err != nil {
 				return "", err
+			}
+			if why, err := s.agentReason(run, member, p); why != "" || err != nil {
+				return why, err
+			}
+			if s.cfg.Homes == nil {
+				return s.viewReason(run, "", p)
 			}
 			home, err := s.cfg.Homes.Path(run.HomeMember())
 			if err != nil {
 				return "", err
 			}
-			logins, err := p.LoginPaths()
-			if err != nil {
-				return "", err
-			}
-			return s.viewReason(run, home, logins, reset)
+			return s.viewReason(run, home, p)
 		},
 	})
 	if _, held := errors.AsType[*carry.HeldError](err); held {

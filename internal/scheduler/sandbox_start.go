@@ -823,14 +823,22 @@ func (s *Scheduler) checkoutOrigins(ctx context.Context, run *domain.Run, ws *do
 	return origins, nil
 }
 
-// viewReason is why run's sandbox cannot be given the confined view: its
-// member home at home, with what its earlier sandboxes left in the home
-// overlay (carry.HomeReason with reset), or a checkout it keeps
-// (checkoutReason).
-func (s *Scheduler) viewReason(run *domain.Run, home string, logins []string, reset bool) (reason.Reason, error) {
-	why, err := carry.HomeReason(home, s.homeUpper(run.ID), logins, reset)
-	if why != "" || err != nil {
-		return why, err
+// viewReason is why run's sandbox cannot be given the carried home: a
+// login of profile in the member home at home that is not a plain file
+// (carry.LoginReason), an install that cannot be linked
+// (linkCarriedInstall), or a checkout it keeps (checkoutReason).
+func (s *Scheduler) viewReason(run *domain.Run, home string, profile harness.Profile) (reason.Reason, error) {
+	if home != "" {
+		logins, err := profile.LoginPaths()
+		if err != nil {
+			return "", fmt.Errorf("scheduler: %w", err)
+		}
+		if why, err := carry.LoginReason(home, logins); why != "" || err != nil {
+			return why, err
+		}
+		if why, err := s.linkCarriedInstall(run.ID, home, profile); why != "" || err != nil {
+			return why, err
+		}
 	}
 	return s.checkoutReason(run)
 }

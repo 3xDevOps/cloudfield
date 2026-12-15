@@ -20,9 +20,10 @@ const (
 	HomeLinks       Reason = "home_links"
 	// A kept checkout whose own git configuration holds a credential.
 	CheckoutCredential Reason = "checkout_credential"
-	// A home file Cloudfield reads for tokens sets a forge token variable or
-	// holds a forge token.
-	HomeToken Reason = "home_token"
+	// An agent whose login is a forge token.
+	AgentForgeLogin Reason = "agent_forge_login"
+	// An agent install the start cannot link into the home view.
+	InstallLink Reason = "install_link"
 )
 
 // A repository whose GitHub Actions can write.
@@ -52,11 +53,13 @@ func (r Reason) Words() string {
 	case DefaultBranch:
 		return "it works on the default branch"
 	case AccountDirLogin:
-		return "it uses a shared login that is a directory"
+		return "its agent's login is a directory"
 	case HomeLinks:
-		return "a credential path in its home is a link"
-	case HomeToken:
-		return "a file in its home sets or holds a forge token"
+		return "a login file of its agent is a link"
+	case AgentForgeLogin:
+		return "its agent signs in with a GitHub token"
+	case InstallLink:
+		return "its agent's install cannot be linked into its home"
 	case CheckoutCredential:
 		return "a checkout holds its own credential"
 	case CIWrite:

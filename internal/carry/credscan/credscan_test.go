@@ -3,14 +3,32 @@ package credscan
 import (
 	"errors"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 )
 
-func TestGitConfigsReadIncludesAndCredentials(t *testing.T) {
+func writeCheckout(t *testing.T, files map[string]string) *os.Root {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for rel, content := range files {
+		if err := os.WriteFile(filepath.Join(dir, ".git", rel), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	return root
+}
+
+func TestCheckoutConfigReadsIncludesAndCredentials(t *testing.T) {
 	for name, tc := range map[string]struct {
 		files      map[string]string
 		want       []string
@@ -18,83 +36,59 @@ func TestGitConfigsReadIncludesAndCredentials(t *testing.T) {
 	}{
 		"include on the header's line": {
 			files: map[string]string{
-				".gitconfig": "[include] path = more\n",
-				"more":       "[credential]\n\thelper = \"!f() { echo password=made-up; }; f\"\n",
+				"config": "[include] path = more\n",
+				"more":   "[credential]\n\thelper = \"!f() { echo password=made-up; }; f\"\n",
 			},
-			want: []string{"more"},
+			want: []string{".git/more"},
 		},
 		"includeIf": {
 			files: map[string]string{
-				".gitconfig": "[includeIf \"gitdir:~/work/\"]\n\tpath = work\n",
-				"work":       "[url \"https://made-up:made-up@example.invalid/\"]\n\tinsteadOf = https://example.invalid/\n",
+				"config": "[includeIf \"gitdir:~/work/\"]\n\tpath = work\n",
+				"work":   "[url \"https://made-up:made-up@example.invalid/\"]\n\tinsteadOf = https://example.invalid/\n",
 			},
-			want: []string{"work"},
+			want: []string{".git/work"},
 		},
 		"HTTP extra header": {
-			files: map[string]string{".gitconfig": "[http \"https://example.invalid/\"]\n\textraHeader = Authorization: Basic bWFkZS11cA==\n"},
-			want:  []string{".gitconfig"},
+			files: map[string]string{"config": "[http \"https://example.invalid/\"]\n\textraHeader = Authorization: Basic bWFkZS11cA==\n"},
+			want:  []string{".git/config"},
 		},
 		"git's own helper and a submodule path": {
-			files: map[string]string{".gitconfig": "[credential]\n\thelper = store\n[submodule \"lib\"]\n\tpath = /elsewhere\n"},
-		},
-		"store told its file": {
-			files: map[string]string{".gitconfig": "[credential]\n\thelper = store --file ~/.made-up-credentials\n"},
-			want:  []string{".made-up-credentials"},
-		},
-		"store told its file after an equals sign": {
-			files: map[string]string{".gitconfig": "[credential]\n\thelper = \"store --file=~/.made-up-credentials\"\n"},
-			want:  []string{".made-up-credentials"},
-		},
-		"cache told its socket and timeout": {
-			files: map[string]string{".gitconfig": "[credential]\n\thelper = cache --timeout 3600 --socket ~/.made-up/socket\n"},
-			want:  []string{".made-up/socket"},
+			files: map[string]string{"config": "[credential]\n\thelper = store\n[submodule \"lib\"]\n\tpath = /elsewhere\n"},
 		},
 		"cache told only its timeout": {
-			files: map[string]string{".gitconfig": "[credential]\n\thelper = cache --timeout=3600\n"},
+			files: map[string]string{"config": "[credential]\n\thelper = cache --timeout=3600\n"},
 		},
-		"store file a shell expands": {
-			files:      map[string]string{".gitconfig": "[credential]\n\thelper = store --file $HOME/.made-up-credentials\n"},
+		"store told its file": {
+			files:      map[string]string{"config": "[credential]\n\thelper = store --file ~/.made-up-credentials\n"},
 			unreadable: true,
 		},
-		"store file outside the tree": {
-			files:      map[string]string{".gitconfig": "[credential]\n\thelper = store --file /etc/made-up-credentials\n"},
+		"cache told its socket": {
+			files:      map[string]string{"config": "[credential]\n\thelper = cache --timeout 3600 --socket=/made-up/socket\n"},
 			unreadable: true,
 		},
 		"helper past the first 64 KiB": {
-			files: map[string]string{".gitconfig": strings.Repeat("# made-up\n", 8000) + "[credential]\n\thelper = !made-up\n"},
-			want:  []string{".gitconfig"},
+			files: map[string]string{"config": strings.Repeat("# made-up\n", 8000) + "[credential]\n\thelper = !made-up\n"},
+			want:  []string{".git/config"},
 		},
 		"too large to read whole": {
-			files:      map[string]string{".gitconfig": strings.Repeat("# made-up\n", MaxGitConfigSize/10+1)},
+			files:      map[string]string{"config": strings.Repeat("# made-up\n", MaxGitConfigSize/10+1)},
 			unreadable: true,
 		},
 		"include outside the tree": {
-			files:      map[string]string{".gitconfig": "[include]\n\tpath = ../outside\n"},
+			files:      map[string]string{"config": "[include]\n\tpath = ../../outside\n"},
 			unreadable: true,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			dir := t.TempDir()
-			for rel, content := range tc.files {
-				if err := os.WriteFile(filepath.Join(dir, rel), []byte(content), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			root, err := os.OpenRoot(dir)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = root.Close() }()
-			got, err := GitConfigs(root, []string{".gitconfig"}, true)
-			var u *Unreadable
+			got, _, err := CheckoutConfig(writeCheckout(t, tc.files))
 			if tc.unreadable {
-				if !errors.As(err, &u) {
-					t.Fatalf("err = %v, want unreadable", err)
+				if _, ok := errors.AsType[*Unreadable](err); !ok {
+					t.Fatalf("CheckoutConfig = %v, %v; want unreadable", got, err)
 				}
 				return
 			}
 			if err != nil || !slices.Equal(got, tc.want) {
-				t.Errorf("GitConfigs = %v, %v; want %v", got, err, tc.want)
+				t.Errorf("CheckoutConfig = %v, %v; want %v", got, err, tc.want)
 			}
 		})
 	}
@@ -102,59 +96,34 @@ func TestGitConfigsReadIncludesAndCredentials(t *testing.T) {
 
 // An include path is read as git reads it, comments and quoting included;
 // one that cannot be read, or names no file, is Unreadable.
-func TestGitConfigsIncludeWithTrailingComment(t *testing.T) {
-	header := "[http]\n\textraHeader = AUTHORIZATION: basic bWFkZS11cA==\n"
-	for _, root := range []struct {
-		name, config string
-		tildeIsRoot  bool
+func TestCheckoutConfigIncludeWithTrailingComment(t *testing.T) {
+	for name, tc := range map[string]struct {
+		include    string
+		unreadable bool
 	}{
-		{"home", ".gitconfig", true},
-		{"checkout", ".git/config", false},
+		"hash comment":      {include: "work.inc # work"},
+		"semicolon comment": {include: "work.inc;work"},
+		"quoted":            {include: "\"work.inc\" # work"},
+		"open quote":        {include: "\"work.inc", unreadable: true},
+		"unknown escape":    {include: "work\\.inc", unreadable: true},
+		"next line":         {include: "work.inc \\", unreadable: true},
+		"missing file":      {include: "other.inc", unreadable: true},
 	} {
-		dir := path.Dir(root.config)
-		for name, tc := range map[string]struct {
-			include    string
-			want       []string
-			unreadable bool
-		}{
-			"hash comment":      {include: "work.inc # work", want: []string{path.Join(dir, "work.inc")}},
-			"semicolon comment": {include: "work.inc;work", want: []string{path.Join(dir, "work.inc")}},
-			"quoted":            {include: "\"work.inc\" # work", want: []string{path.Join(dir, "work.inc")}},
-			"open quote":        {include: "\"work.inc", unreadable: true},
-			"unknown escape":    {include: "work\\.inc", unreadable: true},
-			"next line":         {include: "work.inc \\", unreadable: true},
-			"missing file":      {include: "other.inc", unreadable: true},
-		} {
-			t.Run(root.name+"/"+name, func(t *testing.T) {
-				top := t.TempDir()
-				for rel, content := range map[string]string{
-					root.config:                "[include]\n\tpath = " + tc.include + "\n",
-					path.Join(dir, "work.inc"): header,
-				} {
-					if err := os.MkdirAll(filepath.Join(top, filepath.Dir(rel)), 0o755); err != nil {
-						t.Fatal(err)
-					}
-					if err := os.WriteFile(filepath.Join(top, rel), []byte(content), 0o600); err != nil {
-						t.Fatal(err)
-					}
+		t.Run(name, func(t *testing.T) {
+			got, _, err := CheckoutConfig(writeCheckout(t, map[string]string{
+				"config":   "[include]\n\tpath = " + tc.include + "\n",
+				"work.inc": "[http]\n\textraHeader = AUTHORIZATION: basic bWFkZS11cA==\n",
+			}))
+			if tc.unreadable {
+				if _, ok := errors.AsType[*Unreadable](err); !ok {
+					t.Fatalf("CheckoutConfig = %v, %v; want unreadable", got, err)
 				}
-				tree, err := os.OpenRoot(top)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer func() { _ = tree.Close() }()
-				got, err := GitConfigs(tree, []string{root.config}, root.tildeIsRoot)
-				if tc.unreadable {
-					if _, ok := errors.AsType[*Unreadable](err); !ok {
-						t.Fatalf("GitConfigs = %v, %v; want unreadable", got, err)
-					}
-					return
-				}
-				if err != nil || !slices.Equal(got, tc.want) {
-					t.Errorf("GitConfigs = %v, %v; want %v", got, err, tc.want)
-				}
-			})
-		}
+				return
+			}
+			if want := []string{".git/work.inc"}; err != nil || !slices.Equal(got, want) {
+				t.Errorf("CheckoutConfig = %v, %v; want %v", got, err, want)
+			}
+		})
 	}
 }
 
@@ -170,20 +139,7 @@ func TestCheckoutConfigRedirects(t *testing.T) {
 		"push URL in an include": {config: "[include]\n\tpath = more\n", redirects: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			dir := t.TempDir()
-			if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			for rel, content := range map[string]string{".git/config": tc.config, ".git/more": "[remote \"origin\"]\n\tpushurl = https://example.invalid/other.git\n"} {
-				if err := os.WriteFile(filepath.Join(dir, rel), []byte(content), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			root, err := os.OpenRoot(dir)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = root.Close() }()
+			root := writeCheckout(t, map[string]string{"config": tc.config, "more": "[remote \"origin\"]\n\tpushurl = https://example.invalid/other.git\n"})
 			found, redirects, err := CheckoutConfig(root)
 			if err != nil || len(found) != 0 || redirects != tc.redirects {
 				t.Errorf("CheckoutConfig = %v, %v, %v; want no credential and redirects %v", found, redirects, err, tc.redirects)

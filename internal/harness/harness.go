@@ -325,6 +325,9 @@ type Profile struct {
 	// CredentialPaths is the allowlist of paths an account share exposes from
 	// the owner's home. Resolve them with LoginPaths.
 	CredentialPaths []string
+	// ForgeLogin marks an agent whose login is a forge token, so a session
+	// that runs it holds a forge login.
+	ForgeLogin bool
 	// InstallPaths are home-relative directories the ~/.local/bin launcher
 	// links into, mounted read-only when a launch borrows the owner's install.
 	InstallPaths []string
@@ -742,6 +745,7 @@ var profiles = map[string]Profile{
 		// the token in config.json. Copilot replaces it by rename, but it is
 		// not pinned: whether Copilot can write it as a mount is unverified.
 		CredentialPaths: []string{".copilot/config.json"},
+		ForgeLogin:      true,
 		// The session index ~/.copilot/session-store.db sits beside the
 		// login, and COPILOT_HOME moves both. The login is a GitHub OAuth
 		// app token, which no use invalidates, so a copy of it is safe.
