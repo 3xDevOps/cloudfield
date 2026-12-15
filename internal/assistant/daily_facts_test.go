@@ -145,6 +145,7 @@ func TestParkedDailyCardRefusesWhenAFactChanged(t *testing.T) {
 	c, done := w.callDaily(ctx)
 	hangUp()
 	_ = wait(t, done)
+	w.detached(c.ID)
 	head.set("def456", nil)
 	w.approve(c.ID)
 	if got := w.settled(c.ID); got.State != protocol.AssistantCardFailed || got.Error != headChanged {
@@ -370,6 +371,7 @@ func TestRetitledSessionKeepsItsDailyCard(t *testing.T) {
 	parked, doneParked := w.callDaily(ctx)
 	hangUp()
 	_ = wait(t, doneParked)
+	w.detached(parked.ID)
 	w.retitle("Fix the login redirect")
 	w.approve(parked.ID)
 	if got := w.settled(parked.ID); got.State != protocol.AssistantCardSucceeded {

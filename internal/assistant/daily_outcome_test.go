@@ -45,6 +45,7 @@ func TestADailyWriteThatFailedAfterItsWriteIsRecordedFailed(t *testing.T) {
 		c, done := w.callDailyMethod(ctx, testDailyPartial)
 		hangUp()
 		_ = wait(t, done)
+		w.detached(c.ID)
 		w.approve(c.ID)
 		if got := w.settled(c.ID); got.State != protocol.AssistantCardFailed || got.Error != partialFailure {
 			t.Fatalf("parked card = %s %q, want failed: %q", got.State, got.Error, partialFailure)
