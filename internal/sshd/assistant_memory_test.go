@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/memstore"
 	"github.com/3xDevOps/cloudfield/internal/preference"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
@@ -224,6 +225,48 @@ func TestMemoryForgetThroughThePage(t *testing.T) {
 	var found protocol.AssistantMemorySearchResult
 	if perr := call(protocol.MethodAssistantMemorySearch, protocol.AssistantMemorySearchParams{Query: "release"}, &found); perr != nil || len(found.Entries) != 0 {
 		t.Fatalf("search after forget = %+v, %v", found.Entries, perr)
+	}
+}
+
+func TestMemoryForgetRewritesFilesAfterCommit(t *testing.T) {
+	t.Parallel()
+	type rewrite struct {
+		member domain.MemberID
+		left   int
+	}
+	var rewrites []rewrite
+	e := newTestEnv(t, func(c *Config) {
+		db, ok := testDBOK(c.Store)
+		if !ok {
+			t.Fatalf("store is %T, want *store.DB", c.Store)
+		}
+		c.AssistantMemory = true
+		db.SetAssistantMemory(true)
+		c.Services.Preferences = preference.New(db, filepath.Join(t.TempDir(), "preference-tombstones"))
+		c.RewriteMemoryFiles = func(ctx context.Context, member domain.MemberID) error {
+			found, err := db.SearchAssistantMemory(ctx, member, memstore.Search{Query: "release", Audience: memstore.AudiencePage})
+			if err != nil {
+				return err
+			}
+			rewrites = append(rewrites, rewrite{member, len(found)})
+			return nil
+		}
+	})
+	_, a := addMember(t, e, "Member A", domain.RoleCollaborator, false)
+	call := memoryCaller(t, e, a.ID, "dev-a")
+	entry := addEntry(t, call, "lessons/flaky-ci.md", "retry the release job once")
+	var res protocol.AssistantMemoryForgetResult
+	if perr := call(protocol.MethodAssistantMemoryForget, protocol.AssistantMemoryForgetParams{ID: entry.ID, ExpectedVersion: 1}, &res); perr != nil {
+		t.Fatal(perr)
+	}
+	if len(rewrites) != 0 {
+		t.Fatalf("a preview rewrote the files: %+v", rewrites)
+	}
+	if perr := call(protocol.MethodAssistantMemoryForget, protocol.AssistantMemoryForgetParams{ID: entry.ID, ExpectedVersion: 1, Confirm: true}, &res); perr != nil {
+		t.Fatal(perr)
+	}
+	if len(rewrites) != 1 || rewrites[0].member != a.ID || rewrites[0].left != 0 {
+		t.Fatalf("rewrites = %+v; want one for the member, after the entry is gone", rewrites)
 	}
 }
 

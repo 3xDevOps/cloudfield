@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/pmezard/go-difflib/difflib"
@@ -77,12 +78,15 @@ func memoryError(err error) *protocol.Error {
 		limit    *memstore.LimitError
 		path     *memstore.PathError
 		share    *memstore.ShareRefusal
+		undo     *memstore.UndoError
 	)
 	switch {
 	case errors.As(err, &typed):
 		return typed
 	case errors.As(err, &notFound):
 		return &protocol.Error{Code: protocol.CodeNotFound, Message: notFound.Error()}
+	case errors.As(err, &undo):
+		return &protocol.Error{Code: protocol.CodeConflict, Message: undo.Error()}
 	case errors.As(err, &stale):
 		return &protocol.Error{Code: protocol.CodeConflict, Message: stale.Error()}
 	case errors.As(err, &limit):
@@ -355,6 +359,11 @@ func (c memoryCall) purge(ctx context.Context, id string, version int, why strin
 		return nil, err
 	}
 	prefs.Scrub()
+	if rewrite := c.s.cfg.RewriteMemoryFiles; rewrite != nil {
+		if err = rewrite(context.WithoutCancel(ctx), c.member); err != nil {
+			return nil, fmt.Errorf("sshd: rewrite the instruction files after a forget: %w", err)
+		}
+	}
 	out := protocol.AssistantMemoryForgetResult{Forgotten: []string{}}
 	for _, e := range purged {
 		out.Forgotten = append(out.Forgotten, e.EntryID)

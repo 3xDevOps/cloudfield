@@ -274,7 +274,8 @@ func TestPathReuseCannotShareOrUndo(t *testing.T) {
 	if _, err := db.SetMemoryShare(ctx, a, first.ID, memstore.ShareShareable, first.Version, "dev-1"); !errors.As(err, &stale) {
 		t.Fatalf("share with the old id and version: %v", err)
 	}
-	if _, err := db.UndoMemoryWrite(ctx, a, first.ID, first.Version, "dev-1"); !errors.As(err, &stale) {
+	var undo *memstore.UndoError
+	if _, err := db.UndoMemoryWrite(ctx, a, first.ID, first.Version, "dev-1"); !errors.As(err, &undo) || !errors.Is(err, ErrConflict) {
 		t.Fatalf("undo with the old id and version: %v", err)
 	}
 	if got, _ := db.GetMemoryEntry(ctx, a, second.ID, memstore.AudiencePage); got.Share != memstore.ShareMine || got.Version != 1 {
