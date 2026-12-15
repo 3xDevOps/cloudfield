@@ -2,6 +2,7 @@ package push
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -10,7 +11,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-const ceiling = "the check of the 2048-byte pack passed its 2h0m0s limit, the longest a check gets: split it in the session with git repack -a -d --max-pack-size=64m, or close the session and Discard its checkout"
+const ceiling = "the 2048-byte pack's check passed its 2h0m0s maximum: split it in the session with git repack -a -d --max-pack-size=64m, or close it and Discard its checkout"
 
 // restart runs a new Service on the harness's store in place of the last,
 // as a server restart does.
@@ -122,7 +123,7 @@ func TestARefusedCheckoutIsToldOnce(t *testing.T) {
 
 	h.refuse(run, run.ID, ceiling)
 	phone.expect(t, notification{Title: "Tidy the build", Body: clip("Diff not current: "+ceiling, maxBodyRunes), Run: string(run.ID)})
-	h.refuse(run, run.ID, "the checkout's object file .git/objects/ab/cd is cut short")
+	h.refuse(run, run.ID, "file .git/objects/ab/cd is cut short")
 	phone.expectNone(t, testQuiet)
 	h.clock.advance(refusedEvery)
 	h.restart()
@@ -136,7 +137,7 @@ func TestARefusedCheckoutIsToldOnce(t *testing.T) {
 
 	h.current(run, run.ID)
 	h.clock.advance(refusedEvery)
-	h.refuse(run, run.ID, "gitengine: "+ceiling+": git verify-pack: signal: killed")
+	h.refuse(run, run.ID, "git fsck failed on its pack (exit status 4). git said: "+strings.Repeat("error in tree "+strings.Repeat("ab", 20)+": hasDotgit: contains '.git' ", 3))
 	phone.expect(t, notification{Title: "Tidy the build", Body: refusedTooLong, Run: string(run.ID)})
 }
 

@@ -43,9 +43,10 @@ func (e *Engine) noteRefusal(key domain.RunID, state *events.DiffNotCurrent, sin
 	return e.cfg.Refusals.SetCheckoutRefused(ctx, run, key, since, state.Error, state.Reported)
 }
 
-// refusalText is refusal err as a person reads it: from the outermost error
-// that begins with ErrObjectsRefused, without the server's steps before it
-// or the package's prefixes; err's whole text when none begins so.
+// refusalText is err, a refusal or why a checkout is kept, as a person
+// reads it: from the outermost error that begins with ErrObjectsRefused,
+// without the server's steps before it, or err's whole text when none
+// begins so; either without the package's prefixes.
 func refusalText(err error) string {
 	for e := err; e != nil; {
 		if text := strings.TrimPrefix(e.Error(), "gitengine: "); strings.HasPrefix(text, ErrObjectsRefused.Error()) {
@@ -66,7 +67,7 @@ func refusalText(err error) string {
 			e = nil
 		}
 	}
-	return err.Error()
+	return strings.ReplaceAll(err.Error(), "gitengine: ", "")
 }
 
 // forgetNotCurrent removes checkout key's not-current state file and its

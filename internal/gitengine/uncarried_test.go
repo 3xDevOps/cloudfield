@@ -357,8 +357,9 @@ func TestACheckoutIsDeletedOnlyWhenRuleFivePasses(t *testing.T) {
 			if !errors.Is(err, ErrCheckoutKept) || !strings.Contains(err.Error(), tc.kept) || statErr != nil {
 				t.Fatalf("removal = %v with the checkout's stat %v; want it kept, naming %q", err, statErr, tc.kept)
 			}
-			if f := FinalFailures(err); len(f) != 1 || f[0].Outcome != domain.PublishCheckoutKept || f[0].Branch != branch {
-				t.Fatalf("kept checkouts = %+v, want run1's on %s", f, branch)
+			if f := FinalFailures(err); len(f) != 1 || f[0].Outcome != domain.PublishCheckoutKept || f[0].Branch != branch ||
+				f[0].Failure == "" || strings.Contains(f[0].Failure, "gitengine:") || strings.Contains(f[0].Failure, "keep the checkout of session") {
+				t.Fatalf("kept checkouts = %+v, want run1's on %s, with why in a person's words", f, branch)
 			}
 			if err = e.DiscardRunCheckout(t.Context(), "run1"); err != nil {
 				t.Fatal(err)

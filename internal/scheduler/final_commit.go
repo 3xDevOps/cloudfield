@@ -149,19 +149,19 @@ func finalFailures(main domain.PublishRefusal, err error) []domain.PublishRefusa
 	var rows []domain.PublishRefusal
 	for _, f := range gitengine.FinalFailures(err) {
 		row := f.PublishRefusal
-		row.Failure = boundedError(f.Err)
+		row.Failure = boundedError(f.Err.Error())
 		rows = append(rows, row)
 	}
 	if len(rows) == 0 && len(gitengine.PublishRefusals(err)) == 0 {
-		main.Failure = boundedError(err)
+		main.Failure = boundedError(err.Error())
 		rows = append(rows, main)
 	}
 	return rows
 }
 
-// boundedError is err's text cut to domain.PublishErrorLimit bytes.
-func boundedError(err error) string {
-	msg := err.Error()
+// boundedError is msg, why a row's commit, publish or checkout failed, cut
+// to domain.PublishErrorLimit bytes.
+func boundedError(msg string) string {
 	if len(msg) <= domain.PublishErrorLimit {
 		return msg
 	}

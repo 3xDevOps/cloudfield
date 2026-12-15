@@ -20,7 +20,7 @@ import (
 // past its limit that is checked again later and one waiting its turn to
 // be are not.
 func TestOnlyARefusalAPersonActsOnIsRefused(t *testing.T) {
-	ceiling := fmt.Errorf("gitengine: %w: the check passed its 2h0m0s limit, the longest a check gets", ErrObjectsRefused)
+	ceiling := fmt.Errorf("gitengine: %w: the 2048-byte pack's check passed its 2h0m0s maximum", ErrObjectsRefused)
 	again := fmt.Errorf("pack/x: %w", fmt.Errorf("%w: %w", ErrObjectsRefused, checkAgain{errors.New("checked again from later")}))
 	waiting := fmt.Errorf("pack/x: %w", (&retryWait{turns: &retryTurns{}, size: 2048, limit: time.Second, after: 2 * time.Second}).err())
 	if !Refused(ceiling) {
@@ -111,8 +111,8 @@ func TestAWatchRecordsARefusalBeforeItPublishesIt(t *testing.T) {
 	e := &Engine{cfg: Config{Refusals: refusals, Bus: refusals}}
 	w := &diffWatch{e: e, run: "run-1-r2", checkout: filepath.Join(t.TempDir(), "checkout")}
 	checking := fmt.Errorf("gitengine: %w", ErrObjectsChecking)
-	ceiling := fmt.Errorf("gitengine: %w: the check passed its 2h0m0s limit, the longest a check gets", ErrObjectsRefused)
-	cut := fmt.Errorf("gitengine: %w: the checkout's object file is cut short", ErrObjectsRefused)
+	ceiling := fmt.Errorf("gitengine: %w: the 2048-byte pack's check passed its 2h0m0s maximum", ErrObjectsRefused)
+	cut := fmt.Errorf("gitengine: %w: file .git/objects/ab/cd is cut short", ErrObjectsRefused)
 
 	w.publishNotCurrent(checking)
 	if got := refusals.take(); len(got) != 1 || !got[0].published {
@@ -151,7 +151,7 @@ func TestARefusalRecordedLateIsPublishedAgain(t *testing.T) {
 	refusals := &notedRefusals{fail: 1}
 	e := &Engine{cfg: Config{Refusals: refusals, Bus: refusals}}
 	w := &diffWatch{e: e, run: "run-1", checkout: filepath.Join(t.TempDir(), "checkout")}
-	cut := fmt.Errorf("gitengine: %w: the checkout's object file is cut short", ErrObjectsRefused)
+	cut := fmt.Errorf("gitengine: %w: file .git/objects/ab/cd is cut short", ErrObjectsRefused)
 
 	w.publishNotCurrent(cut)
 	if got := refusals.take(); len(got) != 1 || !got[0].published {
@@ -184,7 +184,7 @@ func TestARecheckDoesNotEndARefusal(t *testing.T) {
 	}
 	e := &Engine{cfg: Config{Refusals: db}}
 	checkout := filepath.Join(t.TempDir(), "checkout")
-	ceiling := fmt.Errorf("gitengine: %w: the check passed its 2h0m0s limit, the longest a check gets", ErrObjectsRefused)
+	ceiling := fmt.Errorf("gitengine: %w: the 2048-byte pack's check passed its 2h0m0s maximum", ErrObjectsRefused)
 	w := &diffWatch{e: e, run: run.ID, checkout: checkout}
 	w.publishNotCurrent(ceiling)
 	began, ok, err := db.CheckoutRefusal(ctx, run.ID)
@@ -215,7 +215,7 @@ func TestAVMSnapshotMarkedRefusedIsRecorded(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(e.cfg.CheckoutsDir, "run-vm"+snapshotStoreSuffix), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	ceiling := "the check of the 2048-byte pack passed its 2h0m0s limit, the longest a check gets"
+	ceiling := "the 2048-byte pack's check passed its 2h0m0s maximum"
 	_ = w.markNotCurrent(vmSnapshotFailed, "", ceiling, true)
 	if got := refusals.take(); len(got) != 1 || got[0].ended || got[0].reason != vmSnapshotFailed || got[0].reported != ceiling {
 		t.Fatalf("a refused VM snapshot recorded %+v; want the VM's words %q", got, ceiling)

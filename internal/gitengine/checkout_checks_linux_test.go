@@ -10,17 +10,22 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/push"
 )
 
 // checkedCheckout is readerRun's checkout of a base holding file.txt
@@ -830,7 +835,7 @@ func TestALooseObjectIsCheckedForItsFormat(t *testing.T) {
 			e, checkout := checkedCheckout(t)
 			id := plantLoose(t, checkout, c.body(runCheckoutGit(t, checkout, "rev-parse", "HEAD:file.txt")))
 			_, err := checkedGit(t, e, checkout, "cat-file", "-t", id)
-			if err == nil || !strings.Contains(err.Error(), "the checkout's loose objects") && !strings.Contains(err.Error(), "a loose object of the checkout") || !strings.Contains(err.Error(), c.want) {
+			if err == nil || !strings.Contains(err.Error(), "loose object") || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("cat-file -t %s = %v, want the check's %q", id, err, c.want)
 			}
 			store, storeErr := e.snapshotStorePath(readerRun)
@@ -930,7 +935,7 @@ func TestACutShortLooseObjectNamesItsFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "the checkout's object file " + file + " is cut short and git writes no object over it: delete that file in the session (Resume it first if it has ended), then end the session again"
+	want := "file " + file + " is cut short and git will not replace it: delete it in the session, resumed if it ended"
 	for _, step := range []string{"cut short", "written again"} {
 		if _, err = checkedGit(t, e, checkout, "rev-parse", "--git-dir"); !errors.Is(err, ErrObjectsRefused) || !strings.Contains(err.Error(), want) {
 			t.Fatalf("read with the object %s = %v, want a refusal a person acts on: %q", step, err, want)
@@ -1149,7 +1154,7 @@ func TestARefusalIsRecordedFromItsOwnSentence(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("the refusal recorded %+v; want it recorded, then published", got)
 	}
-	want := "the server refused an object of the checkout: the checkout's object file .git/objects/" + id[:2] + "/" + id[2:] + " is cut short"
+	want := "the server refused an object of the checkout: file .git/objects/" + id[:2] + "/" + id[2:] + " is cut short"
 	for _, reason := range []string{got[0].reason, w.notCurrent.Error} {
 		if !strings.HasPrefix(reason, want) || strings.Contains(reason, "gitengine:") {
 			t.Fatalf("the refusal's reason = %q, want it to start %q with no step of the server's before it", reason, want)
@@ -1220,8 +1225,79 @@ func TestARefusedCheckoutIsKeptAtRemoval(t *testing.T) {
 				strings.Contains(err.Error(), ErrCheckoutKept.Error()) {
 				t.Fatalf("RemoveRunCheckout = %v, want the checkout kept with the check's %q as the reason", err, want)
 			}
+			if f := FinalFailures(err); len(f) != 1 || !strings.HasPrefix(f[0].Failure, ErrObjectsRefused.Error()+": ") ||
+				!strings.Contains(f[0].Failure, want) || strings.Contains(f[0].Failure, "gitengine:") {
+				t.Fatalf("kept checkouts = %+v, want one whose reason is the refusal's own sentence", f)
+			}
 			if _, statErr := os.Stat(checkout); statErr != nil {
 				t.Fatalf("the checkout went: %v", statErr)
+			}
+		})
+	}
+}
+
+// pushBodyRunes is the most a push carries of a refusal's reason, as
+// push's maxBodyRunes.
+const pushBodyRunes = 240
+
+// TestEachRefusalFitsAPush has the server refuse a cut-short loose object,
+// a loose tree and a packed tree git fsck refuses, and a pack whose check
+// passes the ceiling. Each reason starts with the refusal's own sentence
+// and, with a SHA-256 object id, the largest pack size and the real ceiling
+// in place of the test's, a push carries it whole.
+func TestEachRefusalFitsAPush(t *testing.T) {
+	ceiling := checkCeiling.String()
+	refusals := map[string]func(t *testing.T) error{
+		"a cut-short loose object": func(t *testing.T) error {
+			e, checkout := checkedCheckout(t)
+			putFile(t, filepath.Join(checkout, "cut.txt"), "a blob whose object file is cut short\n")
+			id := runCheckoutGit(t, checkout, "hash-object", "-w", "cut.txt")
+			path := filepath.Join(checkout, ".git", "objects", id[:2], id[2:])
+			info, err := os.Stat(path)
+			if err == nil {
+				err = os.Chmod(path, 0o644)
+			}
+			if err == nil {
+				err = os.Truncate(path, info.Size()/2)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = checkedGit(t, e, checkout, "rev-parse", "--git-dir")
+			return err
+		},
+		"a loose tree listing .git": func(t *testing.T) error {
+			e, checkout := checkedCheckout(t)
+			bad := plantLoose(t, checkout, dotGitTree(t, runCheckoutGit(t, checkout, "rev-parse", "HEAD:file.txt")))
+			_, err := checkedGit(t, e, checkout, "cat-file", "-t", bad)
+			return err
+		},
+		"a packed tree listing .git": func(t *testing.T) error {
+			e, checkout := checkedCheckout(t)
+			bad := plantLoose(t, checkout, dotGitTree(t, runCheckoutGit(t, checkout, "rev-parse", "HEAD:file.txt")))
+			packLoose(t, checkout, bad)
+			_, err := checkedGit(t, e, checkout, "cat-file", "-t", bad)
+			return err
+		},
+		"a check past the ceiling": func(t *testing.T) error {
+			_, refresh := slowPackCheck(t, 2*time.Second)
+			return refresh()
+		},
+	}
+	ids, sizes := regexp.MustCompile(`[0-9a-f]{38,40}`), regexp.MustCompile(`\d+-byte`)
+	for name, refuse := range refusals {
+		t.Run(name, func(t *testing.T) {
+			err := refuse(t)
+			if !Refused(err) {
+				t.Fatalf("read = %v, want a refusal", err)
+			}
+			reason := refusalText(err)
+			worst := ids.ReplaceAllStringFunc(reason, func(id string) string { return strings.Repeat("f", len(id)+24) })
+			worst = sizes.ReplaceAllString(worst, strconv.FormatInt(math.MaxInt64, 10)+"-byte")
+			worst = strings.Replace(worst, " 2s ", " "+ceiling+" ", 1)
+			if body := push.RefusedReason(worst, ""); !strings.HasPrefix(reason, ErrObjectsRefused.Error()+": ") || utf8.RuneCountInString(body) > pushBodyRunes {
+				t.Fatalf("the push of %q is %d characters: %q; want the refusal's own sentence in at most %d",
+					reason, utf8.RuneCountInString(body), body, pushBodyRunes)
 			}
 		})
 	}
@@ -1297,7 +1373,7 @@ func TestACheckPastItsLimitIsCheckedAgain(t *testing.T) {
 // again.
 func TestACheckPastTheCeilingIsNotTriedAgain(t *testing.T) {
 	count, refresh := slowPackCheck(t, 2*time.Second)
-	const want = "passed its 2s limit, the longest a check gets: split it in the session with git repack"
+	const want = "pack's check passed its 2s maximum: split it in the session with git repack"
 	if err := refresh(); !errors.Is(err, ErrObjectsRefused) || !strings.Contains(err.Error(), want) {
 		t.Fatalf("refresh with a check past the ceiling = %v, want a refusal a person acts on", err)
 	}

@@ -204,7 +204,8 @@ func PublishRefusals(err error) []domain.PublishRefusal {
 // session, other than a refusal, or its checkout kept as it holds work its
 // branch lacks: its Key and Branch, the Outcome (commit-failed,
 // publish-failed or checkout-kept) and, for a publish, the Head it was to
-// publish, with the error.
+// publish, with the error. A kept checkout's Failure is why, as a person
+// reads it.
 type FinalFailure struct {
 	domain.PublishRefusal
 	Err error
@@ -795,6 +796,7 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 		// fast-forward.
 		_, err = e.publishCheckout(context.WithoutCancel(ctx), run, meta, checkout, repo, tip, head, !e.publishedBySession(ctx, run, meta, store, tip))
 	}
+	why := err
 	if errors.Is(err, ErrObjectsRefused) || errors.Is(err, ErrObjectsChecking) {
 		err = checkoutKept{fmt.Errorf("gitengine: keep the checkout of session %s: %w", run, err)}
 	} else if err != nil && !errors.Is(err, ErrRepoNotFound) {
@@ -803,7 +805,7 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 		return nil
 	}
 	f := &FinalFailure{Err: err}
-	f.Key, f.Branch, f.Outcome = run, meta.Branch, domain.PublishCheckoutKept
+	f.Key, f.Branch, f.Outcome, f.Failure = run, meta.Branch, domain.PublishCheckoutKept, refusalText(why)
 	return f
 }
 

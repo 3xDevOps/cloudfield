@@ -3058,10 +3058,9 @@ checkout: <git's error>` until its file changes or goes. git does not
 flush loose objects to disk by default, so a sandbox that stops uncleanly
 can leave one cut short; a checkout made since this release sets
 `core.fsync=objects,derived-metadata` and `core.fsyncMethod=batch` in its
-`.git/config` against that. A cut-short object is refused with `the
-checkout's object file .git/objects/<xx>/<rest> is cut short and git writes
-no object over it: delete that file in the session (Resume it first if it
-has ended), then end the session again`: `git add` of the same content
+`.git/config` against that. A cut-short object is refused with `file
+.git/objects/<xx>/<rest> is cut short and git will not replace it: delete
+it in the session, resumed if it ended`: `git add` of the same content
 leaves the file as it is, and `git gc` fails on it. Checks run apart
 from reads, one at a time per session and at most one per four CPUs on the
 server (at least one), each with one thread, in the order asked; a session
@@ -3077,10 +3076,10 @@ turns; while one waits, the pack is refused with `The check of the
 again with a <twice the limit> limit: next in line`, or `behind <k> other
 checks` in place of `next in line`, and its limit starts when its turn
 comes. A check past 2 hours is not
-tried again, and refuses the pack with `the check of the <n>-byte pack
-passed its 2h0m0s limit, the longest a check gets: split it in the session
-with git repack -a -d --max-pack-size=64m, or close the session and Discard
-its checkout` until it changes. When a refusal, such as that one or a
+tried again, and refuses the pack with `the <n>-byte pack's check passed
+its 2h0m0s maximum: split it in the session with git repack -a -d
+--max-pack-size=64m, or close it and Discard its checkout` until it
+changes. When a refusal, such as that one or a
 cut-short object, stops an open session's diff, the session is in its
 owner's **Needs you** as `Diff not current: <error>`, since the refusal
 began, also while the session is asleep. `attention.list` returns it as
@@ -3116,9 +3115,8 @@ stops, waits for none. Evidence capture and checkout removal,
 which hold every session's operations, check nothing themselves and fail at
 once with that error on an object not yet checked. Cleanup that meets a
 refused object, or one not yet checked, keeps the checkout as for
-unpublished commits, with `keep the checkout of session <run-id>: <the
-error>` as its reason. Each copy, and each pack indexed, needs its size
-plus 128 MiB free on that disk beyond other writes in progress. Otherwise that session's snapshots, diffs and
+unpublished commits, with the refusal or that error as its reason.
+Each copy, and each pack indexed, needs its size plus 128 MiB free on that disk beyond other writes in progress. Otherwise that session's snapshots, diffs and
 publishes fail with `snapshot input exceeds storage limit: the disk of
 <folder> has <n> bytes free`; free space on that disk and the next one
 succeeds. Files the checkout no longer holds leave after what it holds now
