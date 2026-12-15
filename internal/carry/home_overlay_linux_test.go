@@ -8,6 +8,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
@@ -98,6 +99,24 @@ func TestConfinedMoveHidesUpperOnlySSH(t *testing.T) {
 	}
 }
 
+// Without reset, as while a sandbox has the overlay mounted, a link the
+// session left stays in the overlay and gives home_links.
+func TestOverlayLinksStayWithoutReset(t *testing.T) {
+	home := writeHome(t, map[string]string{"elsewhere/hosts.yml": "made-up\n"})
+	upper := filepath.Join(newOverlay(t), "upper")
+	link := filepath.Join(upper, ".git-credentials")
+	if err := os.Symlink("elsewhere/hosts.yml", link); err != nil {
+		t.Fatal(err)
+	}
+	got, err := HomeReason(home, upper, nil, false)
+	if err != nil || got != reason.HomeLinks {
+		t.Fatalf("HomeReason = %q, %v; want %q", got, err, reason.HomeLinks)
+	}
+	if target, err := os.Readlink(link); err != nil || target != "elsewhere/hosts.yml" {
+		t.Errorf("upper .git-credentials = %q, %v; want the link kept", target, err)
+	}
+}
+
 func containsAll(got, want []string) bool {
 	for _, w := range want {
 		if !slices.Contains(got, w) {
@@ -126,7 +145,7 @@ func TestOverlayLinksAreResetBeforeTheReasons(t *testing.T) {
 	if err := os.Link(filepath.Join(upper, ".gitconfig"), filepath.Join(upper, "other-name")); err != nil {
 		t.Fatal(err)
 	}
-	got, err := HomeReason(home, upper, nil)
+	got, err := HomeReason(home, upper, nil, true)
 	if err != nil || got != "" {
 		t.Fatalf("HomeReason = %q, %v; want none", got, err)
 	}

@@ -730,7 +730,7 @@ func (s *Scheduler) decideConfinement(ctx context.Context, entry *supervised, ru
 	if s.confiner() == nil {
 		return nil
 	}
-	conf, err := s.confine(ctx, run, ws, member)
+	conf, err := s.confine(ctx, run, ws, member, true)
 	if err != nil {
 		return err
 	}
@@ -742,8 +742,10 @@ func (s *Scheduler) decideConfinement(ctx context.Context, entry *supervised, ru
 
 // confine decides whether a sandbox start of run, whose home is member,
 // starts confined. A run that must start confined and cannot gets a
-// *carry.HeldError.
-func (s *Scheduler) confine(ctx context.Context, run *domain.Run, ws *domain.Workspace, member *domain.Member) (carry.Confinement, error) {
+// *carry.HeldError. reset is false while a sandbox of run has its home
+// overlay mounted: links left in the overlay are then not removed and give
+// their reason.
+func (s *Scheduler) confine(ctx context.Context, run *domain.Run, ws *domain.Workspace, member *domain.Member, reset bool) (carry.Confinement, error) {
 	confiner := s.confiner()
 	if confiner == nil {
 		return carry.Confinement{}, nil
@@ -763,7 +765,7 @@ func (s *Scheduler) confine(ctx context.Context, run *domain.Run, ws *domain.Wor
 		},
 		Home: func(context.Context) (reason.Reason, error) {
 			if s.cfg.Homes == nil {
-				return s.viewReason(run, "", nil)
+				return s.viewReason(run, "", nil, reset)
 			}
 			p, err := profile()
 			if err != nil {
@@ -777,7 +779,7 @@ func (s *Scheduler) confine(ctx context.Context, run *domain.Run, ws *domain.Wor
 			if err != nil {
 				return "", err
 			}
-			return s.viewReason(run, home, logins)
+			return s.viewReason(run, home, logins, reset)
 		},
 	})
 	if _, held := errors.AsType[*carry.HeldError](err); held {

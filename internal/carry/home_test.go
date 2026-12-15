@@ -206,7 +206,7 @@ func TestHomeViewGateWalk(t *testing.T) {
 			home := t.TempDir()
 			setup(t, home)
 			logins := []string{".claude/.credentials"}
-			if got, err := HomeReason(home, "", logins); got != reason.HomeLinks || err != nil {
+			if got, err := HomeReason(home, "", logins, true); got != reason.HomeLinks || err != nil {
 				t.Errorf("reason = %q, %v; want %q", got, err, reason.HomeLinks)
 			}
 			// A link made after the decision fails the confined start.
@@ -224,7 +224,7 @@ func TestHomeViewGateWalk(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, h := range []string{"", home} {
-			if got, err := HomeReason(h, "", nil); got != "" || err != nil {
+			if got, err := HomeReason(h, "", nil, true); got != "" || err != nil {
 				t.Errorf("home %q: reason = %q, %v; want none", h, got, err)
 			}
 		}
@@ -250,7 +250,7 @@ func TestHomeViewHidesTheCloudfieldClientLogin(t *testing.T) {
 	if err := os.Symlink("../elsewhere", filepath.Join(linked, ".config", "cloudfield")); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := HomeReason(linked, "", nil); err != nil || got != reason.HomeLinks {
+	if got, err := HomeReason(linked, "", nil, true); err != nil || got != reason.HomeLinks {
 		t.Errorf("HomeReason = %q, %v; want %q", got, err, reason.HomeLinks)
 	}
 }
@@ -284,7 +284,7 @@ func TestHomeReasonForATokenInAKnownFile(t *testing.T) {
 					}
 				}
 			}
-			got, err := HomeReason(home, upper, nil)
+			got, err := HomeReason(home, upper, nil, true)
 			if err != nil || got != tc.want {
 				t.Fatalf("HomeReason = %q, %v; want %q", got, err, tc.want)
 			}
@@ -298,7 +298,7 @@ func TestHomeReasonForATokenInAKnownFile(t *testing.T) {
 		if err := os.Symlink("elsewhere", filepath.Join(home, ".bashrc")); err != nil {
 			t.Fatal(err)
 		}
-		if got, err := HomeReason(home, "", nil); err != nil || got != reason.HomeLinks {
+		if got, err := HomeReason(home, "", nil, true); err != nil || got != reason.HomeLinks {
 			t.Errorf("HomeReason = %q, %v; want %q", got, err, reason.HomeLinks)
 		}
 	})
