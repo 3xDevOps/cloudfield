@@ -28,10 +28,16 @@ The Assistant does not:
 - make an edit whose diff is over 32 KiB or 600 lines, or that leaves the
   file over 1 MiB. Make it in the Files tab.
 - write a file with Windows line endings (CR LF). Edit it in the Files tab.
+- show a card holding text shaped like a secret, such as a token beside the
+  line it edits.
 - change a credential file, such as `.env`, `*.key` or anything under `.ssh`.
 - push to the workspace's base branch or to the destination repository's
   default branch, read from the destination when the card is made and again
   when it runs. Open a pull request instead.
+
+An edit the Assistant cannot show on a card or make gets one answer,
+whatever the reason, so the answer tells nothing of what the file holds:
+`daily.checkout.change: the Assistant cannot show or make this change. Each edit's old text must be found exactly once in a text file with LF line endings, and the change must alter the file, keep it within 1 MiB, fit a card of 32 KiB or 600 lines, change no sign-in setting and show nothing shaped like a secret. Make this change yourself.`
 
 ## Templates and schedules
 

@@ -11,8 +11,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/pmezard/go-difflib/difflib"
-
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
@@ -157,28 +155,7 @@ func (s *Server) readEnvironmentChange(ctx context.Context, member domain.Member
 		return c, perr
 	}
 	c.card.Facts = append([]protocol.DailyFact{{Name: "member", Label: "Member", Value: string(member)}}, c.card.Facts...)
-	return c, screenedCard(&c.card)
-}
-
-// screenedCard refuses a card that shows text the secret screen would
-// replace, such as a token in a config file's diff.
-func screenedCard(card *protocol.DailyCard) *protocol.Error {
-	texts := []string{card.Title, card.Target.Label, card.Warning, card.Lost}
-	for _, l := range card.Lines {
-		texts = append(texts, l.Value)
-	}
-	if card.Body != nil {
-		texts = append(texts, card.Body.Text)
-		for _, row := range card.Body.Rows {
-			texts = append(texts, row...)
-		}
-	}
-	for _, text := range texts {
-		if secretscreen.Text(text) != text {
-			return cannotShow()
-		}
-	}
-	return nil
+	return c, screenedCard(environmentMethod, &c.card)
 }
 
 func (s *Server) runEnvironmentChange(ctx context.Context, member domain.MemberID, c environmentChange) (any, *protocol.Error) {
@@ -274,7 +251,7 @@ func (s *Server) recipeCard(ctx context.Context, member domain.MemberID, c *envi
 		return invalidParams(environmentMethod + ": your recipe already holds this draft")
 	}
 	content := draft
-	_, diff, perr := editedFile(protocol.EnvRecipePath, old, exists, &content, nil)
+	_, diff, perr := editedText(environmentMethod, protocol.EnvRecipePath, old, exists, &content, nil)
 	if perr != nil {
 		return perr
 	}
@@ -302,7 +279,7 @@ func homeText(ctx context.Context, homes *memberhome.Manager, member domain.Memb
 	case err != nil:
 		return "", false, configError(err)
 	case read.Binary || read.Truncated:
-		return "", false, cannotShow()
+		return "", false, cannotShow(environmentMethod)
 	}
 	return string(read.Content), true, nil
 }
@@ -418,7 +395,7 @@ func (s *Server) configText(ctx context.Context, member domain.MemberID, agent, 
 	case err != nil:
 		return "", false, configError(err)
 	case read.Binary || read.Truncated:
-		return "", false, cannotShow()
+		return "", false, cannotShow(environmentMethod)
 	}
 	return read.Content, true, nil
 }
@@ -442,12 +419,12 @@ func (s *Server) configCard(ctx context.Context, member domain.MemberID, c *envi
 	if exists && p.Content != nil {
 		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("%s: %s exists; send edits to change it", environmentMethod, p.Path)}
 	}
-	next, diff, perr := editedFile(p.Path, old, exists, p.Content, p.Edits)
+	next, diff, perr := editedText(environmentMethod, p.Path, old, exists, p.Content, p.Edits)
 	if perr != nil {
 		return perr
 	}
 	if signInSettingChanged(path.Join(root, path.Clean(p.Path)), old, next) {
-		return cannotShow()
+		return cannotShow(environmentMethod)
 	}
 	c.what = p.Agent + " config"
 	c.content = []byte(next)
@@ -466,48 +443,6 @@ func (s *Server) configCard(ctx context.Context, member domain.MemberID, c *envi
 	}
 	c.card.Facts = fileFacts([]protocol.DailyPinnedFile{pinFile(p.Path, []byte(old), exists)})
 	return nil
-}
-
-// editedFile applies content, for a new file, or edits, each old text
-// found exactly once, to old and returns the unified diff a card shows,
-// within the limits of a checkout edit.
-func editedFile(name, old string, exists bool, content *string, edits []protocol.DailyEdit) (next, diff string, perr *protocol.Error) {
-	switch {
-	case content != nil && len(edits) > 0, content == nil && len(edits) == 0:
-		return "", "", invalidParams(environmentMethod + ": a write takes edits for an existing file or content for a new one")
-	case !exists && content == nil:
-		return "", "", &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf("%s: %s does not exist; send content to create it", environmentMethod, name)}
-	}
-	next = old
-	if content != nil {
-		next = *content
-	}
-	for i, e := range edits {
-		switch {
-		case e.Old == "":
-			return "", "", invalidParams(fmt.Sprintf("%s: edit %d has no old text; name the text it replaces", environmentMethod, i+1))
-		case strings.Count(next, e.Old) != 1:
-			return "", "", cannotShow()
-		}
-		next = strings.Replace(next, e.Old, e.New, 1)
-	}
-	if !textFile([]byte(next)) || strings.Contains(next, "\r") || len(next) > protocol.DailyEditMaxFileBytes {
-		return "", "", cannotShow()
-	}
-	from := "a/" + name
-	if !exists {
-		from = "/dev/null"
-	}
-	diff, err := difflib.GetUnifiedDiffString(difflib.UnifiedDiff{A: diffLines(old), B: diffLines(next), FromFile: from, ToFile: "b/" + name, Context: 3})
-	if err != nil {
-		return "", "", &protocol.Error{Code: protocol.CodeInternal, Message: environmentMethod + ": diff " + name + ": " + err.Error()}
-	}
-	switch {
-	case diff == "" && !exists:
-	case diff == "", len(diff) > protocol.DailyEditMaxDiffBytes, strings.Count(diff, "\n") > protocol.DailyEditMaxDiffLines:
-		return "", "", cannotShow()
-	}
-	return next, diff, nil
 }
 
 // shippedProfile is name's shipped profile, which a config snapshot
@@ -565,12 +500,12 @@ func (s *Server) profilePushCard(ctx context.Context, member domain.MemberID, c 
 			return rerr
 		}
 		content := f.Content
-		_, diff, derr := editedFile(f.Path, old, exists, &content, nil)
+		_, diff, derr := editedText(environmentMethod, f.Path, old, exists, &content, nil)
 		if derr != nil {
 			return derr
 		}
 		if signInSettingChanged(path.Join(root, path.Clean(f.Path)), old, content) {
-			return cannotShow()
+			return cannotShow(environmentMethod)
 		}
 		diffs.WriteString(diff)
 		c.live = append(c.live, pinFile(f.Path, []byte(old), exists))
@@ -634,7 +569,7 @@ func (s *Server) profileRollbackCard(ctx context.Context, member domain.MemberID
 			return rerr
 		}
 		if signInSettingChanged(path.Join(root, path.Clean(f.Path)), old, string(f.Content)) {
-			return cannotShow()
+			return cannotShow(environmentMethod)
 		}
 		c.live = append(c.live, pinFile(f.Path, []byte(old), exists))
 		switch {

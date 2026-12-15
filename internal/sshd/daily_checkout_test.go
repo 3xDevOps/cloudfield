@@ -141,30 +141,72 @@ func TestDailyCheckoutSecretPathRefused(t *testing.T) {
 	}
 }
 
-func TestDailyCheckoutEditLimits(t *testing.T) {
+// TestCheckoutEditRefusalsAreFixedSentences: a checkout edit that cannot be
+// shown or made answers one code and one sentence whatever the reason, so a
+// refusal tells nothing of a file's content.
+func TestCheckoutEditRefusalsAreFixedSentences(t *testing.T) {
 	t.Parallel()
 	e, checkout := newCheckoutEnv(t)
 	writeFile(t, checkout, "big.txt", strings.Repeat("x", protocol.DailyEditMaxFileBytes-10)+"\nend\n")
 	writeFile(t, checkout, "blob.bin", "a\x00b")
 	writeFile(t, checkout, "twice.txt", "same\nsame\n")
-	run := string(e.run.ID)
+	writeFile(t, checkout, "crlf.txt", "one\r\ntwo\r\n")
+	writeFile(t, checkout, "keys.txt", "name = docs\nkey = "+madeUpKey+"\n")
 	wide := strings.Repeat("w", 40<<10)
-	long := strings.Repeat("line\n", 601)
-	for _, tc := range []struct {
+	long := strings.Repeat("line\n", protocol.DailyEditMaxDiffLines+1)
+	crlf := "a\r\nb\r\n"
+	edit := func(name, old, next string) protocol.DailyCheckoutParams {
+		return protocol.DailyCheckoutParams{Path: name, Edits: []protocol.DailyEdit{{Old: old, New: next}}}
+	}
+	reasons := []struct {
 		name string
 		p    protocol.DailyCheckoutParams
-		want string
 	}{
-		{"diff bytes", protocol.DailyCheckoutParams{Path: "a.txt", Edits: []protocol.DailyEdit{{Old: "two", New: wide}}}, "a card shows at most 32 KiB"},
-		{"diff lines", protocol.DailyCheckoutParams{Path: "new.txt", Content: &long}, "a card shows at most 600 lines"},
-		{"file size", protocol.DailyCheckoutParams{Path: "big.txt", Edits: []protocol.DailyEdit{{Old: "end", New: strings.Repeat("y", 100)}}}, "the Assistant edits files up to 1 MiB"},
-		{"binary", protocol.DailyCheckoutParams{Path: "blob.bin", Edits: []protocol.DailyEdit{{Old: "a", New: "c"}}}, "text files only"},
-		{"found twice", protocol.DailyCheckoutParams{Path: "twice.txt", Edits: []protocol.DailyEdit{{Old: "same", New: "other"}}}, "2 times"},
-	} {
-		tc.p.Action, tc.p.RunID = protocol.DailyCheckoutWrite, run
-		if _, perr := checkoutCard(t, e, e.member.ID, tc.p); perr == nil || !strings.Contains(perr.Message, tc.want) {
-			t.Errorf("%s = %+v, want refused naming %q", tc.name, perr, tc.want)
+		{"old text missing", edit("a.txt", "zzz", "x")},
+		{"old text found twice", edit("twice.txt", "same", "other")},
+		{"no change", edit("a.txt", "two", "two")},
+		{"binary", edit("blob.bin", "a", "c")},
+		{"CR line endings", edit("crlf.txt", "two", "2")},
+		{"new file with CR line endings", protocol.DailyCheckoutParams{Path: "new.txt", Content: &crlf}},
+		{"file over 1 MiB", edit("big.txt", "end", strings.Repeat("y", 100))},
+		{"diff over 32 KiB", edit("a.txt", "two", wide)},
+		{"diff over 600 lines", protocol.DailyCheckoutParams{Path: "new.txt", Content: &long}},
+		{"secret beside the edit", edit("keys.txt", "docs", "guides")},
+		{"right prefix of a key", edit("keys.txt", "key = sk-made-up-00", "kay = sk-made-up-00")},
+		{"wrong prefix of a key", edit("keys.txt", "key = sk-made-up-01", "kay = sk-made-up-01")},
+	}
+	var first *protocol.Error
+	for _, r := range reasons {
+		r.p.Action, r.p.RunID = protocol.DailyCheckoutWrite, string(e.run.ID)
+		_, perr := checkoutCard(t, e, e.member.ID, r.p)
+		if first == nil {
+			first = perr
 		}
+		if perr == nil || first == nil || perr.Code != first.Code || perr.Message != first.Message {
+			t.Errorf("%s = %+v; %s = %+v; want the same code and sentence", r.name, perr, reasons[0].name, first)
+		}
+	}
+}
+
+// TestCheckoutCardNeverShowsSecretShapedText: a checkout card whose diff or
+// body would show text shaped like a secret, a context line included, is
+// refused without the text.
+func TestCheckoutCardNeverShowsSecretShapedText(t *testing.T) {
+	t.Parallel()
+	e, checkout := newCheckoutEnv(t)
+	writeFile(t, checkout, "keys.txt", "name = docs\nkey = "+madeUpKey+"\n")
+	withKey := "key = " + madeUpKey + "\n"
+	for _, p := range []protocol.DailyCheckoutParams{
+		{Path: "keys.txt", Edits: []protocol.DailyEdit{{Old: "docs", New: "guides"}}},
+		{Path: "new.txt", Content: &withKey},
+	} {
+		p.Action, p.RunID = protocol.DailyCheckoutWrite, string(e.run.ID)
+		if _, perr := checkoutCard(t, e, e.member.ID, p); perr == nil || perr.Code != protocol.CodeDenied || strings.Contains(perr.Message, madeUpKey) {
+			t.Errorf("%s = %+v, want refused without the key", p.Path, perr)
+		}
+	}
+	if got, _ := os.ReadFile(filepath.Join(checkout, "keys.txt")); !strings.Contains(string(got), "name = docs") {
+		t.Fatalf("keys.txt = %q after a refused card", got)
 	}
 }
 
@@ -368,22 +410,6 @@ func TestDailyCheckoutCreatesAnEmptyFile(t *testing.T) {
 	}
 	if info, err := os.Stat(filepath.Join(checkout, "pkg/__init__.py")); err != nil || info.Size() != 0 {
 		t.Fatalf("pkg/__init__.py = %v, %v", info, err)
-	}
-}
-
-func TestDailyCheckoutNamesWindowsLineEndings(t *testing.T) {
-	t.Parallel()
-	e, checkout := newCheckoutEnv(t)
-	writeFile(t, checkout, "crlf.txt", "one\r\ntwo\r\n")
-	crlf := "a\r\nb\r\n"
-	for _, p := range []protocol.DailyCheckoutParams{
-		{Path: "crlf.txt", Edits: []protocol.DailyEdit{{Old: "two", New: "2"}}},
-		{Path: "new.txt", Content: &crlf},
-	} {
-		p.Action, p.RunID = protocol.DailyCheckoutWrite, string(e.run.ID)
-		if _, perr := checkoutCard(t, e, e.member.ID, p); perr == nil || perr.Code != protocol.CodeInvalidParams || !strings.Contains(perr.Message, p.Path+" would have Windows line endings") {
-			t.Errorf("%s = %+v, want refused naming the line endings", p.Path, perr)
-		}
 	}
 }
 

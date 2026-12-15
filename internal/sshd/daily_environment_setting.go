@@ -8,19 +8,9 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/pelletier/go-toml/v2"
 )
-
-// cannotShow answers every change the Assistant cannot show on a card or
-// make, whatever about the file is the reason, so the answer tells nothing
-// of what the file holds.
-func cannotShow() *protocol.Error {
-	return &protocol.Error{Code: protocol.CodeDenied, Message: environmentMethod + ": the Assistant cannot show or make this change. " +
-		"Each edit's old text must be found exactly once in a text file with LF line endings, and the change must alter the file, keep it within 1 MiB, " +
-		"fit a card of 32 KiB or 600 lines, change no sign-in setting and show nothing shaped like a secret. Make this change yourself."}
-}
 
 // signInSettingChanged reports whether the home file at rel, going from
 // before to after, adds, removes or alters a setting an agent reads to

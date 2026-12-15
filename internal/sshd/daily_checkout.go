@@ -14,8 +14,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/pmezard/go-difflib/difflib"
-
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
@@ -202,14 +200,14 @@ func (s *Server) readCheckoutChange(ctx context.Context, member domain.MemberID,
 	default:
 		perr = invalidParams(fmt.Sprintf("%s: action %q: the actions are write, rename, remove, commit and push. The Assistant writes text files only; upload a file yourself.", checkoutMethod, p.Action))
 	}
-	return c, perr
+	if perr != nil {
+		return c, perr
+	}
+	return c, screenedCard(checkoutMethod, &c.card)
 }
 
 func (s *Server) writeCard(ctx context.Context, member domain.MemberID, c *checkoutChange, was *protocol.DailyCheckoutPin) *protocol.Error {
 	p := c.p
-	if (p.Content == nil) == (len(p.Edits) == 0) {
-		return invalidParams(checkoutMethod + ": write takes edits for an existing file or content for a new one")
-	}
 	read, perr := s.checkoutReader(ctx, member, c)
 	if perr != nil {
 		return perr
@@ -222,55 +220,12 @@ func (s *Server) writeCard(ctx context.Context, member domain.MemberID, c *check
 	if perr = filesHold(was, pinned); perr != nil {
 		return perr
 	}
-	switch {
-	case exists && p.Content != nil:
+	if exists && p.Content != nil {
 		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("%s: %s exists; send edits to change it", checkoutMethod, p.Path)}
-	case !exists && p.Content == nil:
-		return &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf("%s: %s does not exist; send content to create it", checkoutMethod, p.Path)}
-	case !textFile(old):
-		return invalidParams("The Assistant writes text files only; upload this file yourself.")
 	}
-	next := string(old)
-	if p.Content != nil {
-		next = *p.Content
-	}
-	for i, e := range p.Edits {
-		n := strings.Count(next, e.Old)
-		switch {
-		case e.Old == "":
-			return invalidParams(fmt.Sprintf("%s: edit %d has no old text; name the text it replaces", checkoutMethod, i+1))
-		case n == 0:
-			return invalidParams(fmt.Sprintf("%s: edit %d: its old text is not in %s", checkoutMethod, i+1, p.Path))
-		case n > 1:
-			return invalidParams(fmt.Sprintf("%s: edit %d: its old text is in %s %d times; include more of the text so it is found once", checkoutMethod, i+1, p.Path, n))
-		}
-		next = strings.Replace(next, e.Old, e.New, 1)
-	}
-	if !textFile([]byte(next)) {
-		return invalidParams("The Assistant writes text files only; upload this file yourself.")
-	}
-	if strings.Contains(next, "\r") {
-		return invalidParams(fmt.Sprintf("%s would have Windows line endings (CR LF); the Assistant edits files with LF line endings only. Make this edit in the Files tab.", p.Path))
-	}
-	if len(next) > protocol.DailyEditMaxFileBytes {
-		return invalidParams(fmt.Sprintf("The file would be %.1f MiB; the Assistant edits files up to 1 MiB.", float64(len(next))/(1<<20)))
-	}
-	from := "a/" + p.Path
-	if !exists {
-		from = "/dev/null"
-	}
-	diff, err := difflib.GetUnifiedDiffString(difflib.UnifiedDiff{A: diffLines(string(old)), B: diffLines(next), FromFile: from, ToFile: "b/" + p.Path, Context: 3})
-	if err != nil {
-		return &protocol.Error{Code: protocol.CodeInternal, Message: checkoutMethod + ": diff " + p.Path + ": " + err.Error()}
-	}
-	switch lines := strings.Count(diff, "\n"); {
-	case diff == "" && !exists:
-	case diff == "":
-		return invalidParams(fmt.Sprintf("%s: the edits leave %s as it is", checkoutMethod, p.Path))
-	case len(diff) > protocol.DailyEditMaxDiffBytes:
-		return invalidParams(fmt.Sprintf("The change is %d KiB; a card shows at most 32 KiB. Make this edit in the Files tab.", (len(diff)+1023)/1024))
-	case lines > protocol.DailyEditMaxDiffLines:
-		return invalidParams(fmt.Sprintf("The change is %d lines; a card shows at most 600 lines.", lines))
+	next, diff, perr := editedText(checkoutMethod, p.Path, string(old), exists, p.Content, p.Edits)
+	if perr != nil {
+		return perr
 	}
 	c.content = []byte(next)
 	c.p.Pin.Files, c.p.Pin.After = []protocol.DailyPinnedFile{pinned}, sha256Hex([]byte(next))
