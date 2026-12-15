@@ -19,6 +19,7 @@ import (
 
 type fakeFiles struct {
 	treeErr  error
+	read     gitengine.FileRead
 	readErr  error
 	writeErr error
 	diffErr  error
@@ -29,7 +30,7 @@ func (f *fakeFiles) FilesTree(context.Context, domain.WorkspaceID, domain.RunID,
 }
 
 func (f *fakeFiles) FilesRead(context.Context, domain.WorkspaceID, domain.RunID, string, string, int) (gitengine.FileRead, error) {
-	return gitengine.FileRead{}, f.readErr
+	return f.read, f.readErr
 }
 
 func (f *fakeFiles) FilesWrite(context.Context, domain.WorkspaceID, domain.RunID, string, string, []byte, string, domain.GitIdentity, []byte) (gitengine.FileRead, error) {
@@ -91,6 +92,35 @@ func TestFilesReadDoesNotEchoServicePath(t *testing.T) {
 	}
 	if strings.Contains(pe.Message, "/var/lib/aether") {
 		t.Fatalf("files.read leaked host path: %q", pe.Message)
+	}
+}
+
+func TestFilesReadFailureInSession(t *testing.T) {
+	reader := &fakeFiles{readErr: errors.New("open /var/lib/aether/checkouts/run: permission denied")}
+	e := newTestEnv(t, func(c *Config) { c.Services.Files = reader })
+	c := controlClient(t, e)
+	params := protocol.FilesReadParams{WorkspaceID: string(e.ws.ID), RunID: string(e.run.ID), Path: "file.txt"}
+	for _, method := range []string{protocol.MethodFilesRead, protocol.MethodFilesDownload} {
+		pe := wireErrOf(t, c.Call(method, params, nil))
+		if pe.Code != protocol.CodeUnavailable || pe.Message != method+": file could not be read. Check the file permissions and try again." {
+			t.Errorf("%s service failure = %+v", method, pe)
+		}
+	}
+}
+
+func TestFilesDownloadTooLarge(t *testing.T) {
+	reader := &fakeFiles{read: gitengine.FileRead{Truncated: true, Size: gitengine.MaxFileBytes + 1}}
+	e := newTestEnv(t, func(c *Config) { c.Services.Files = reader })
+	c := controlClient(t, e)
+	for run, hint := range map[string]string{
+		string(e.run.ID): "For a live session, use cloudfield ssh <session-id> cat <path>.",
+		"":               "Read the file from the base branch in your Git clone.",
+	} {
+		params := protocol.FilesReadParams{WorkspaceID: string(e.ws.ID), RunID: run, Path: "large.bin"}
+		pe := wireErrOf(t, c.Call(protocol.MethodFilesDownload, params, nil))
+		if pe.Code != protocol.CodeInvalidParams || pe.Message != "files.download: large.bin is 67108865 bytes, over the 64 MiB limit. "+hint {
+			t.Errorf("download for run %q = %+v", run, pe)
+		}
 	}
 }
 

@@ -2268,8 +2268,12 @@ Check the file and try again.` A file over 64 MiB is not replaced
 `files.download` returns one file's bytes as base64, with the
 same **View** access and addressing as `files.read`: a session checkout with
 `run_id`, the workspace base branch without it. Both methods return `-32000`
-for a missing file in a session checkout. A file over 64 MiB answers
-`-32602` `files.download: <path> is <size> bytes, over the 64 MiB limit`.
+for a missing file in a session checkout. Other read failures in an existing
+checkout can return `-32004` `file could not be read. Check the file permissions
+and try again.` A file over 64 MiB answers `-32602`
+`files.download: <path> is <size> bytes, over the 64 MiB limit.` followed by
+`For a live session, use cloudfield ssh <session-id> cat <path>.` or
+`Read the file from the base branch in your Git clone.`
 For a VM session whose VM is not running, such as one asleep, it reads the
 last snapshot the server recorded, as `files.read` does, and wakes nothing:
 a text file there has had the line-ending and `working-tree-encoding` rules

@@ -132,7 +132,11 @@ func (s *Server) filesDownload(ctx context.Context, member domain.MemberID, para
 		return nil, perr
 	}
 	if result.Truncated {
-		return nil, invalidParams(fmt.Sprintf("%s: %s is %d bytes, over the 64 MiB limit", protocol.MethodFilesDownload, p.Path, result.Size))
+		hint := "Read the file from the base branch in your Git clone."
+		if p.RunID != "" {
+			hint = "For a live session, use cloudfield ssh <session-id> cat <path>."
+		}
+		return nil, invalidParams(fmt.Sprintf("%s: %s is %d bytes, over the 64 MiB limit. %s", protocol.MethodFilesDownload, p.Path, result.Size, hint))
 	}
 	return protocol.FilesDownloadResult{Content: result.Content, Size: result.Size}, nil
 }
@@ -493,7 +497,7 @@ func filesReadError(method, run string, err error) *protocol.Error {
 		if errors.Is(err, fs.ErrNotExist) {
 			return &protocol.Error{Code: protocol.CodeNotFound, Message: method + ": file not found. Check the path and try again."}
 		}
-		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": file could not be read"}
+		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": file could not be read. Check the file permissions and try again."}
 	}
 	if (method == protocol.MethodFilesFind || method == protocol.MethodFilesSearch) &&
 		(run != "" && !gone || run == "" && !errors.Is(err, gitengine.ErrRepoNotFound)) {
