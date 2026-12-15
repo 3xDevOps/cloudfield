@@ -195,13 +195,11 @@ describe('action cards', () => {
 
   it('offers no Retry for a refusal the server repeats whatever the moment, and keeps it for any other error', async () => {
     const refusals = [
-      'daily.environment: the card would show text shaped like a secret, so the Assistant cannot make this change. Make it yourself.',
       "daily.environment: only you change an agent's config files, config snapshots and definitions, even on a card. Change them in the dashboard or with cloudfield profile and cloudfield agent.",
       'run.inject: the Assistant runs this only from a card you approve in the Cloudfield app',
       "daily.checkout.change: The Assistant does not change an agent's settings or sign-in files. Change them yourself.",
       "The Assistant does not set variables that choose a provider, an endpoint or a key. Set AWS_PROFILE yourself in the workspace's environment settings.",
       "run.children.allow: only you turn a session's subsessions on, from its More menu (Allow subsessions); the Assistant turns them off",
-      "daily.edit: the Assistant cannot show or make this change. Each edit's old text must be found exactly once in a text file with LF line endings, and the change must alter the file, keep it within 1 MiB, fit a card of 32 KiB or 600 lines, change no sign-in setting and show no control character and nothing shaped like a secret. Make this change yourself.",
     ]
     const aside = await openPanel([
       item('turn_start', 1),
@@ -222,6 +220,27 @@ describe('action cards', () => {
       expect(within(failed[i]!).queryByRole('button', { name: 'Retry' })).toBeNull()
     }
     for (const other of failed.slice(refusals.length)) expect(within(other).getByRole('button', { name: 'Retry' })).toBeDefined()
+  })
+
+  it('keeps Retry on a refusal over content that can change between tries, and hides it on one fixed by what was asked', async () => {
+    const changing = [
+      'daily.environment: the card would show text shaped like a secret, so the Assistant cannot make this change. Make it yourself.',
+      "daily.edit: the Assistant cannot show or make this change. Each edit's old text must be found exactly once in a text file with LF line endings, and the change must alter the file, keep it within 1 MiB, fit a card of 32 KiB or 600 lines, change no sign-in setting and show no control character and nothing shaped like a secret. Make this change yourself.",
+    ]
+    const fixed = [
+      "daily.checkout.change: The Assistant does not change an agent's settings or sign-in files. Change them yourself.",
+      "The Assistant does not set variables that choose a provider, an endpoint or a key. Set AWS_PROFILE yourself in the workspace's environment settings.",
+    ]
+    const aside = await openPanel([
+      item('turn_start', 1),
+      say(1, 'user', 'Change it'),
+      ...[...changing, ...fixed].map((error, i) => aether(1, `c${i}`, 'aether_message_session', 'failed', { raw_input: { run_id: 'run_fix', message: `change ${i}` }, raw_output: error })),
+      item('turn_end', 1, { stop_reason: 'end_turn' }),
+    ])
+    const failed = await within(aside).findAllByRole('group', { name: /^Message session fix-login\. Failed$/ })
+    expect(failed).toHaveLength(changing.length + fixed.length)
+    for (const card of failed.slice(0, changing.length)) expect(within(card).getByRole('button', { name: 'Retry' })).toBeDefined()
+    for (const card of failed.slice(changing.length)) expect(within(card).queryByRole('button', { name: 'Retry' })).toBeNull()
   })
 
   it('marks an auto-approved action and keeps the note of a call it cannot match', async () => {

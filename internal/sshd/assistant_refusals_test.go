@@ -44,8 +44,9 @@ var refusalPassThrough = []string{
 }
 
 // mayPassLater are the CodeDenied refusals of the daily surface that turn
-// on state a person or the server can change, so the same call can pass
-// later and the dashboard keeps Retry.
+// on content or state that can change between tries, so the same call can
+// pass later and the dashboard keeps Retry. Only a refusal fixed by what
+// the call asked goes in web/src/lib/assistant-refusals.json.
 var mayPassLater = []string{
 	// Whoever is in control of the session changes.
 	"{}: session {} is {}'s to answer now; ask them, or take control in the dashboard",
@@ -58,6 +59,21 @@ var mayPassLater = []string{
 	// A new card shows what this one missed.
 	"grant.revoke: the approved card showed no grant version",
 	"workspace.delete: the approved card did not count the sessions, team notes and members who reach the workspace",
+	// What the card would show, read from the file, environment or session
+	// now: a secret-shaped line, the edit's old text, the file's size.
+	"{}: the card would show text shaped like a secret, so the Assistant cannot make this change. Make it yourself.",
+	"{}: the Assistant cannot show or make this change. Each edit's old text must be found exactly once in a text file with LF line endings, and the change must alter the file, keep it within 1 MiB, fit a card of 32 KiB or 600 lines, change no sign-in setting and show no control character and nothing shaped like a secret. Make this change yourself.",
+	"workspace.environment.set: the card would show text shaped like a secret, so the Assistant cannot make this change. Make it yourself.",
+	// The server's options and the tool socket, which an admin changes.
+	"{}: {} needs the server option assistant-actions, which is off",
+	"{}: this tool socket cannot read your grants, so the Assistant answers no question",
+	"{}: only the Assistant reads this card, while the server's assistant-actions option is on",
+	"daily.checkout.change: only the Assistant calls this, from a card you approve, while the server's assistant-actions option is on",
+	"daily.environment: only the Assistant calls this, from a card you approve, while the server's assistant-actions option is on",
+	// The member's role in the workspace, and whether a variable is marked
+	// secret now.
+	"Only the schedule's creator or a workspace admin may change it.",
+	"{} holds a secret; only you change or remove it.",
 }
 
 // refusalShapes walks every CodeDenied refusal of the daily surface and
@@ -279,11 +295,9 @@ func TestDashboardRefusalsMatchWhatTheServerSends(t *testing.T) {
 	_, fromCard := (&Server{}).approvedCard(ctx, "", protocol.MethodRunInject, nil)
 	listed := assistantRefusals(t)
 	for _, err := range []string{
-		fmt.Sprintf(secretShown, protocol.MethodWorkspaceEnvironmentSet),
 		fmt.Sprintf(signInRefused, "AWS_PROFILE"),
 		"The Assistant does not set variables that choose a provider, an endpoint or a key. Set AWS_PROFILE yourself in the workspace's environment settings.",
 		"daily.checkout.change: The Assistant does not change an agent's settings or sign-in files. Change them yourself.",
-		cannotShow(checkoutMethod).Message,
 		personOnly().Message,
 		fromCard.Message,
 		(&Server{}).cardCall(ctx, "", protocol.MethodRunInject, nil).Message,
@@ -295,6 +309,8 @@ func TestDashboardRefusalsMatchWhatTheServerSends(t *testing.T) {
 	}
 	for _, err := range []string{
 		"run.inject: session run-1 has no live agent",
+		fmt.Sprintf(secretShown, protocol.MethodWorkspaceEnvironmentSet),
+		cannotShow(checkoutMethod).Message,
 		protocol.MethodRunInject + ": the Assistant runs this only from a card you approve in the Cloudfield app, then retry",
 		"Retry later: the Assistant runs this only from a card you approve in the Cloudfield app",
 	} {

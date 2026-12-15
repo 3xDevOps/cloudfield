@@ -213,7 +213,7 @@ function stoppedWaiting(error: string | undefined): boolean {
 }
 
 /**
- * The server's refusals of a call that it refuses again whatever the moment, each with `{}` where a part varies: at the
+ * The server's refusals fixed by what a call asked, which the same call meets again, each with `{}` where a part varies: at the
  * start one word, as a method or a name is, and elsewhere any text. A Go test walks the server's refusals and fails when
  * one is in neither this list nor its list of refusals that may pass later.
  */
