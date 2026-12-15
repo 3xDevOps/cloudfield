@@ -227,6 +227,23 @@ func TestReleaseCardShowsTheSandboxStateOnce(t *testing.T) {
 	}
 }
 
+func TestWakeCardShowsWhenTheSessionFellAsleepOnce(t *testing.T) {
+	card, _, facts, rpcErr := cardOf(t, sessionRun(""), protocol.MethodRunWake, `{"run_id":"run-1"}`)
+	if rpcErr != nil {
+		t.Fatal(rpcErr)
+	}
+	shown := 0
+	for _, l := range card.Lines {
+		shown += strings.Count(l.Label+l.Value, "2026-12-01T09:00:00Z")
+	}
+	for _, f := range facts {
+		shown += strings.Count(f.Label+f.Value, "2026-12-01T09:00:00Z")
+	}
+	if got := factOf(facts, "asleep"); got == nil || *got != "2026-12-01T09:00:00Z" || shown != 1 {
+		t.Errorf("wake card shows the time asleep %d times: lines %+v, facts %+v", shown, card.Lines, facts)
+	}
+}
+
 // TestDailyReleaseCannotFreeAReplacementSandbox: a release card pins the
 // sandbox it shows, in its facts and in the call it runs, and a session
 // with no sandbox it can name gets no card.
@@ -500,8 +517,7 @@ func init() {
 			Lines: []protocol.DailyLine{{Label: "Model", Value: "opus → sonnet"}, {Label: "Effort", Value: "unchanged"},
 				{Label: "Effect", Value: "The agent may report a value under another name; the session's page shows what it took."}},
 			Facts: facts(protocol.DailyFact{Name: "model", Label: "Model", Value: "opus"}, protocol.DailyFact{Name: "effort", Label: "Effort", Value: "high"})}},
-		protocol.MethodRunWake: {id, run(""), protocol.DailyCard{Title: "Wake session", Confirm: "Wake", Target: target,
-			Lines: []protocol.DailyLine{{Label: "Asleep since", Value: "2026-12-01T09:00:00Z"}}, Facts: sleep}},
+		protocol.MethodRunWake: {id, run(""), protocol.DailyCard{Title: "Wake session", Confirm: "Wake", Target: target, Facts: sleep}},
 		protocol.MethodRunRelease: {id, run(""), protocol.DailyCard{Title: "Free the sandbox", Confirm: "Free the sandbox", Lost: "Its running processes and terminals stop.", Target: target,
 			Lines: []protocol.DailyLine{{Label: "Freed", Value: "the sandbox, its running processes and terminals"},
 				{Label: "Kept", Value: "the session, its checkout, branch and conversation"}, {Label: "Then", Value: "Resume starts a new sandbox."}},

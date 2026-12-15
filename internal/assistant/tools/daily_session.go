@@ -191,7 +191,7 @@ func wakeCard(s *Server, ctx context.Context, req protocol.Request, c *protocol.
 		}
 		card.Lines = append(card.Lines, protocol.DailyLine{Label: "Sandbox", Value: "No sandbox: a new one starts on " + account + "."})
 	case run.AsleepSince != nil:
-		card.Lines = append(card.Lines, protocol.DailyLine{Label: "Asleep since", Value: *run.AsleepSince})
+		// The asleep fact shows the time.
 	default:
 		return card, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("%s: session %s is awake; there is nothing to wake", req.Method, run.ID)}
 	}
