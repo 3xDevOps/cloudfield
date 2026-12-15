@@ -22,6 +22,7 @@ const session = (a: AssistantAction, n: ActionNames) => `session ${runName(a, n)
 const ofSession = (what: string) => (a: AssistantAction, n: ActionNames) => `${what} of session ${runName(a, n)}`
 const inSession = (what: (a: AssistantAction) => string) => (a: AssistantAction, n: ActionNames) => `${what(a)} in session ${runName(a, n)}`
 const params = (a: AssistantAction) => record(a.input.params)
+const paths = (a: AssistantAction) => (Array.isArray(a.input.paths) ? a.input.paths.filter((p): p is string => typeof p === 'string') : [])
 const inWorkspace = (what: (p: Record<string, unknown>) => string) => (a: AssistantAction, n: ActionNames) => {
   const workspace = text(params(a).workspace_id)
   return [what(params(a)), workspace && `in ${n.workspace(workspace) ?? workspace}`].filter(Boolean).join(' ')
@@ -58,9 +59,9 @@ export const daily: Record<string, ToolRow> = {
   aether_checkout_change: actions({
     write: ['daily.checkout.change', ['Edit', 'Edited', 'Editing'], inSession((a) => text(a.input.path) ?? 'a file')],
     rename: ['daily.checkout.change', ['Rename', 'Renamed', 'Renaming'], inSession((a) => `${text(a.input.path) ?? 'a file'} to ${text(a.input.to) ?? 'a new name'}`)],
-    remove: ['daily.checkout.change', ['Remove', 'Removed', 'Removing'], inSession((a) => text(a.input.path) ?? 'a file')],
+    remove: ['daily.checkout.change', ['Remove', 'Removed', 'Removing'], inSession((a) => paths(a).join(', ') || 'a file')],
     commit: ['daily.checkout.change', ['Commit', 'Committed', 'Committing'], inSession((a) => {
-      const count = Array.isArray(a.input.paths) ? a.input.paths.length : 0
+      const count = paths(a).length
       return `${count} ${count === 1 ? 'file' : 'files'}`
     })],
     push: ['daily.checkout.change', ['Push', 'Pushed', 'Pushing'], ofSession('the branch')],

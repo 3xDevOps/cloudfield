@@ -77,7 +77,8 @@ describe('daily tool rows', () => {
     ['aether_session_control', { action: 'subsessions', run_id: 'r1', subsessions: 'off' }, 'Stopped subsessions for session Fix login'],
     ['aether_session_follow_up', { action: 'side_ask', run_id: 'r1', question: 'Why?' }, 'Asked session Fix login a side question'],
     ['aether_checkout_change', { action: 'commit', run_id: 'r1', paths: ['a.go', 'b.go', 'c.go'] }, 'Committed 3 files in session Fix login'],
-    ['aether_checkout_change', { action: 'rename', run_id: 'r1', path: 'a.go', to: 'b.go' }, 'Renamed a.go to b.go in session Fix login'],
+    ['aether_checkout_change', { action: 'remove', run_id: 'r1', paths: ['a.go', 'docs/b.md'] }, 'Removed a.go, docs/b.md in session Fix login'],
+    ['aether_checkout_change', { action: 'rename',run_id: 'r1', path: 'a.go', to: 'b.go' }, 'Renamed a.go to b.go in session Fix login'],
     ['aether_workspace_admin', { action: 'schedule_save', params: { workspace_id: 'ws1', template: 'nightly-deps', cron: '0 3 * * 1-5' } }, 'Saved the schedule of template nightly-deps in Shop'],
   ])('says what %s did', (tool, input, done) => {
     const action: AssistantAction = { id: 'a1', tool, read: false, at: '2026-12-15T10:00:00Z', state: 'done', input, result: {} }
