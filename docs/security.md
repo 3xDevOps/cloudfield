@@ -1039,11 +1039,11 @@ starts confined, it holds no GitHub login:
   `~/.config/git/credentials`, `~/.netrc`, `~/_netrc`, the Copilot CLI's
   `~/.copilot/config.json` unless Copilot is its agent, the sockets of git's
   credential cache, `~/.ssh`, `~/.gnupg`, `~/.config/cloudfield` and
-  `~/.config/aether` and everything in them, or a git configuration file that names its own
-  credential helper, sets an HTTP extra header,
-  holds a URL with a password, or holds a secret, or the file or socket
-  git's own `store` or `cache` helper is told to keep credentials in with
-  `--file` or `--socket`. Files an earlier start of
+  `~/.config/aether` and everything in them, or a git configuration file
+  that names its own credential helper, sets an HTTP extra header, holds a
+  URL with a password, or holds a secret, or the file or socket git's own
+  `store` or `cache` helper is told to keep credentials in with `--file`
+  or `--socket`. Files an earlier start of
   the session left in its overlay are read the same way. A Docker session
   reads a placeholder at each of those paths, and a later unconfined start
   shows your files again; a session VM finds nothing there.
