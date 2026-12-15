@@ -20,7 +20,7 @@ type WakeReads interface {
 	MemberWorkspaces(ctx context.Context, member domain.MemberID) (domain.WorkspaceAccess, error)
 	GetWatch(ctx context.Context, id string) (*store.Watch, error)
 	RunPullRequests(ctx context.Context, run domain.RunID) ([]*store.RunPullRequest, error)
-	OpenMemberEvents(ctx context.Context, member domain.MemberID) ([]*store.MemberEvent, error)
+	WokenMemberEvents(ctx context.Context, member domain.MemberID, batch string) ([]*store.MemberEvent, error)
 	// MarkAssistantFirstPrompt enrols member: their needs may start turns.
 	MarkAssistantFirstPrompt(ctx context.Context, member domain.MemberID, at time.Time) error
 }

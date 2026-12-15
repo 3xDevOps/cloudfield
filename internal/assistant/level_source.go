@@ -126,6 +126,24 @@ func (s *Service) connectorPrompt(ctx context.Context, member domain.MemberID, g
 	return nil
 }
 
+// viewPrompt lowers the conversation at generation by view, which a
+// prompt carries to the agent, as the view tool's reply of it would.
+func (s *Service) viewPrompt(ctx context.Context, member domain.MemberID, generation int64, view *protocol.AssistantViewContext) error {
+	if view == nil || s.cfg.Contexts == nil || s.cfg.Levels == nil {
+		return nil
+	}
+	seen, err := levelSource{s}.Resolve(ctx, member, tools.ViewSource(view))
+	if err == nil {
+		seen.Method, seen.Prompt = "prompt:view", true
+		ref := contextlevel.Ref{Member: member, Kind: contextlevel.KindConversation, Generation: generation}
+		_, err = s.cfg.Contexts.Lower(ctx, ref, seen)
+	}
+	if err != nil {
+		return fmt.Errorf("assistant: the prompt was not sent: recording the page it carries in this conversation failed: %w", err)
+	}
+	return nil
+}
+
 // readLevelError refuses a connector's prompt to a conversation that read
 // text below server; it is ErrConversationRead.
 type readLevelError struct {

@@ -45,6 +45,9 @@ func (d *DB) RecordCall(ctx context.Context, r shadow.Row) error {
 			return txErr
 		}
 		r.Level = contextlevel.Level(level)
+		if txErr = inWakeBatch(ctx, tx, r); txErr != nil {
+			return txErr
+		}
 		closed, txErr := itemState(ctx, tx, it)
 		if txErr != nil {
 			return txErr
@@ -86,6 +89,33 @@ func (d *DB) RecordCall(ctx context.Context, r shadow.Row) error {
 	})
 	if err != nil {
 		return fmt.Errorf("store: record shadow call on %s for %s: %w", it.Key, it.Member, err)
+	}
+	return nil
+}
+
+// inWakeBatch checks in tx that the need r answers is one r's wake holds
+// for its member: a recorded answer's own item, or a parked call's need.
+func inWakeBatch(ctx context.Context, tx *sql.Tx, r shadow.Row) error {
+	need := r.Need
+	switch r.Door {
+	case shadow.DoorPark:
+	case shadow.DoorRecorded:
+		kind, id, _ := strings.Cut(r.Item.Key, ":")
+		need = kind + ":" + id
+		if kind == "permission" {
+			run, request, _ := strings.Cut(id, ":")
+			need = domain.InputNeed(domain.RunID(run), request)
+		}
+	default:
+		return nil
+	}
+	var held bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM member_events WHERE member_id = ? AND need_key = ? AND batch_id = ? AND state = ?)`,
+		r.Item.Member, need, r.Wake, MemberEventWoken).Scan(&held); err != nil {
+		return err
+	}
+	if !held {
+		return fmt.Errorf("%s is %w", need, shadow.ErrNotThisTurn)
 	}
 	return nil
 }

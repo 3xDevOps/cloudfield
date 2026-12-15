@@ -11,19 +11,41 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/shadow"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func TestAnsweredRequestRevealsItsPick(t *testing.T) {
 	e, run := newACPEnv(t)
 	e.runs.acpStream = scheduler.ACPStream{Items: make(chan acphost.Item)}
 	ctx := t.Context()
-	if err := e.db.Open(ctx, contextlevel.Ref{Member: e.member.ID, Kind: contextlevel.KindWake, Wake: "wb-1"},
+	ev := &store.MemberEvent{MemberID: e.member.ID, NeedKey: domain.InputNeed(run.ID, "r1"), Kind: "input", Priority: 1, RunID: run.ID,
+		State: store.MemberEventOpen}
+	if err := e.db.GrantWorkspace(ctx, run.WorkspaceID, e.member.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if created, err := e.db.RecordMemberEvent(ctx, ev); err != nil || !created {
+		t.Fatalf("record the request's need = %v, %v", created, err)
+	}
+	if err := e.db.PlaceUnplacedEvents(ctx, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	batches, err := e.db.WakeBatches(ctx, e.member.ID)
+	if err != nil || len(batches) != 1 {
+		t.Fatalf("wake batches = %+v, %v; want one", batches, err)
+	}
+	if _, err = e.db.CloseWakeBatches(ctx, time.Now().Add(24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.db.ClaimWake(ctx, batches[0].ID, time.Now().Add(24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.Open(ctx, contextlevel.Ref{Member: e.member.ID, Kind: contextlevel.KindWake, Wake: batches[0].ID},
 		contextlevel.Seen{Level: contextlevel.Own, Trees: []domain.RunID{run.ID}, Method: "event:input"}); err != nil {
 		t.Fatal(err)
 	}
 	key := shadow.PermissionItem(run.ID, "r1")
 	if err := e.db.RecordCall(ctx, shadow.Row{ID: "shc-r1", Hidden: true, CreatedAt: time.Now().UTC(), Call: shadow.Call{
-		Item: shadow.Item{Member: e.member.ID, Key: key, Workspace: run.WorkspaceID, Run: run.ID}, Wake: "wb-1",
+		Item: shadow.Item{Member: e.member.ID, Key: key, Workspace: run.WorkspaceID, Run: run.ID}, Wake: batches[0].ID,
 		Method: protocol.MethodRunInputRespond, Params: json.RawMessage(`{}`), Door: shadow.DoorRecorded, Pick: "allow",
 	}}); err != nil {
 		t.Fatal(err)

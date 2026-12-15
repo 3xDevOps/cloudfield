@@ -73,8 +73,9 @@ type OneOffSpec struct {
 	// after its exec is created and before it starts. An error from it
 	// stops the one-off before the exec starts, and RunOneOff returns it.
 	Started func(execIdentity string) error
-	// Sent, when set, is called once after the prompt is written to the
-	// agent. An error from it stops the one-off, and RunOneOff returns it.
+	// Sent, when set, is called once just before the prompt is written to
+	// the agent. An error from it stops the one-off with nothing written,
+	// and RunOneOff returns it.
 	Sent func() error
 }
 
@@ -522,8 +523,21 @@ func (s *Service) oneOff(run context.Context, m *member, agent string, spec OneO
 			return failed(fmt.Errorf("assistant: set the %q mode: %w", launch.Mode, err)), nil, nil
 		}
 	}
-	// The prompt's write, not the agent's acceptance, calls Sent, so the
-	// prompt is sent beside the wait for its turn.
+	// Sent decides before the prompt is written: its refusal writes nothing.
+	// A one-off that ends while Sent decides writes nothing and leaves its
+	// result to the caller.
+	if spec.Sent != nil {
+		sent := make(chan error, 1)
+		go func() { sent <- spec.Sent() }()
+		select {
+		case sentErr := <-sent:
+			if sentErr != nil {
+				return OneOffResult{}, nil, sentErr
+			}
+		case <-run.Done():
+			return ended(run), sent, nil
+		}
+	}
 	prompted := make(chan error, 1)
 	go func() {
 		_, promptErr := sess.Prompt(run, []acp.ContentBlock{acp.TextBlock(spec.Prompt)}, false, nil)
@@ -531,27 +545,20 @@ func (s *Service) oneOff(run context.Context, m *member, agent string, spec OneO
 	}()
 	wrote := (<-chan promptWrite)(written)
 	var turn int64
-	// sent gives Sent's result until the loop takes it.
-	var sent chan error
-	// take handles the write's result: Sent starts once it returned without
-	// an error, which turn ends then belong to the prompt.
+	// take handles the write's result: the turns that end from then on
+	// belong to the prompt.
 	take := func(w promptWrite) (OneOffResult, bool) {
 		wrote = nil
 		if w.err != nil {
 			return failed(fmt.Errorf("assistant: write the one-off's prompt: %w", w.err)), true
 		}
 		turn = w.turn
-		if spec.Sent != nil {
-			ch := make(chan error, 1)
-			go func() { ch <- spec.Sent() }()
-			sent = ch
-		}
 		return OneOffResult{}, false
 	}
 	var res OneOffResult
 	for over := false; !over; {
 		// The write's result goes first: a prompt written as the one-off
-		// ends still gets its Sent.
+		// ends still names its turn.
 		select {
 		case w := <-wrote:
 			res, over = take(w)
@@ -561,11 +568,6 @@ func (s *Service) oneOff(run context.Context, m *member, agent string, spec OneO
 		select {
 		case w := <-wrote:
 			res, over = take(w)
-		case sentErr := <-sent:
-			sent = nil
-			if sentErr != nil {
-				return OneOffResult{}, nil, sentErr
-			}
 		case promptErr := <-prompted:
 			prompted = nil
 			if promptErr == nil || run.Err() != nil {
@@ -597,8 +599,8 @@ func (s *Service) oneOff(run context.Context, m *member, agent string, spec OneO
 			}
 		}
 	}
-	// A prompt the agent took before the one-off ended still gets its Sent:
-	// the write returns at once after the agent read it.
+	// A prompt the agent took before the one-off ended still names its
+	// turn: the write returns at once after the agent read it.
 	if wrote != nil {
 		select {
 		case w := <-wrote:
@@ -623,7 +625,7 @@ func (s *Service) oneOff(run context.Context, m *member, agent string, spec OneO
 	spendMu.Lock()
 	res.Spend = spend
 	spendMu.Unlock()
-	return res, sent, nil
+	return res, nil, nil
 }
 
 // promptWrite is how the write of a one-off's prompt returned.

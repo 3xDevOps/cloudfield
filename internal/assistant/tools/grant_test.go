@@ -123,6 +123,34 @@ func TestAnInPersonQuestionIsLeftToAPerson(t *testing.T) {
 	}
 }
 
+// TestATurnTheAssistantStartedRecordsAPickOnAnInPersonQuestion: in a
+// turn the Assistant started on its own, an option for a question marked
+// in_person goes to its door, which only records it as a pick; a question
+// with pictures, a group or a later version is still refused before it,
+// and no answer reaches the session.
+func TestATurnTheAssistantStartedRecordsAPickOnAnInPersonQuestion(t *testing.T) {
+	caller := &attentionCaller{}
+	var doors []string
+	recorded := &protocol.Error{Code: protocol.CodeDenied, Message: "Recorded as your pick for question q-person; the person answers it."}
+	s := &Server{Caller: caller, Member: "m1", Wake: true, Confirm: func(_ context.Context, c protocol.AssistantConfirmation) error {
+		doors = append(doors, string(c.Params))
+		return recorded
+	}}
+	req := protocol.Request{Method: protocol.MethodQuestionAnswer, Params: json.RawMessage(`{"question_id":"q-person","option_id":"a"}`)}
+	if _, perr := s.dispatch(t.Context(), req); perr != recorded || len(doors) != 1 {
+		t.Fatalf("an option for an in-person question from a wake turn = %v after %d door calls, want it recorded at the door", perr, len(doors))
+	}
+	for _, id := range []string{"q-pictures", "q-group", "q-v2"} {
+		req := protocol.Request{Method: protocol.MethodQuestionAnswer, Params: json.RawMessage(`{"question_id":"` + id + `","option_id":"a"}`)}
+		if _, perr := s.dispatch(t.Context(), req); perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "so the Assistant cannot answer it") {
+			t.Fatalf("answer to %s from a wake turn = %v, want it refused before the door", id, perr)
+		}
+	}
+	if len(doors) != 1 || slices.Contains(caller.calls, protocol.MethodQuestionAnswer) {
+		t.Fatalf("door calls %v and session calls %v, want only the in-person pick at the door and no answer", doors, caller.calls)
+	}
+}
+
 // TestAPersonOnlyQuestionIsRefusedWithAssistantAccess: with the
 // assistant-access option on, in a conversation that read outside text, an
 // answer to a question with pictures, a group, a later version or the

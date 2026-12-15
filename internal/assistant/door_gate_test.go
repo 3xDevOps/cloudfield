@@ -36,10 +36,14 @@ func (doorFacts) InputRequest(context.Context, domain.RunID, string) (*grant.Inp
 	return nil, store.ErrNotFound
 }
 
-// batchEvents is WakeReads whose wake batch wkb-1 holds one need of run-1.
+// batchEvents is WakeReads whose claimed wake batch wkb-1 holds one need
+// of run-1.
 type batchEvents struct{ WakeReads }
 
-func (batchEvents) OpenMemberEvents(context.Context, domain.MemberID) ([]*store.MemberEvent, error) {
+func (batchEvents) WokenMemberEvents(_ context.Context, _ domain.MemberID, batch string) ([]*store.MemberEvent, error) {
+	if batch != "wkb-1" {
+		return nil, nil
+	}
 	return []*store.MemberEvent{{NeedKey: domain.QuestionNeed("q-1"), RunID: "run-1", BatchID: "wkb-1"}}, nil
 }
 

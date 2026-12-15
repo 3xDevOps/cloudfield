@@ -225,6 +225,21 @@ func (d *DB) OpenMemberEvents(ctx context.Context, member domain.MemberID) ([]*M
 	return out, nil
 }
 
+// WokenMemberEvents lists member's events batch's claimed wake holds,
+// oldest first.
+func (d *DB) WokenMemberEvents(ctx context.Context, member domain.MemberID, batch string) ([]*MemberEvent, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT `+memberEventCols+` FROM member_events WHERE member_id = ? AND batch_id = ? AND state = ?
+		ORDER BY created_at, id`, member, batch, MemberEventWoken)
+	if err != nil {
+		return nil, fmt.Errorf("store: woken member events of %s in %s: %w", member, batch, err)
+	}
+	out, err := collect(rows, scanMemberEvent)
+	if err != nil {
+		return nil, fmt.Errorf("store: woken member events of %s in %s: %w", member, batch, err)
+	}
+	return out, nil
+}
+
 // GetMemberEvent returns member's event for needKey, ErrNotFound for none.
 func (d *DB) GetMemberEvent(ctx context.Context, member domain.MemberID, needKey string) (*MemberEvent, error) {
 	e, err := scanMemberEvent(d.db.QueryRowContext(ctx, `SELECT `+memberEventCols+` FROM member_events WHERE member_id = ? AND need_key = ?`,

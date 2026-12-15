@@ -188,13 +188,13 @@ func (s *Service) parkedNeed(ctx context.Context, m *member, origin Origin, c *p
 		RunID string `json:"run_id"`
 	}
 	_ = json.Unmarshal(c.Params, &target)
-	events, err := s.cfg.WakeReads.OpenMemberEvents(ctx, m.id)
+	events, err := s.cfg.WakeReads.WokenMemberEvents(ctx, m.id, origin.Batch)
 	if err != nil {
 		return "", fmt.Errorf("read the needs this turn prepares for: %w", err)
 	}
 	var needs []string
 	for _, e := range events {
-		if e.BatchID == origin.Batch && target.RunID != "" && string(e.RunID) == target.RunID {
+		if target.RunID != "" && string(e.RunID) == target.RunID {
 			needs = append(needs, e.NeedKey)
 		}
 	}

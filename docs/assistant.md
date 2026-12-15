@@ -1165,8 +1165,9 @@ at most 100 times in any 24 hours.
 
 A one-off session reads what the need is about, and it never acts:
 
-- An answer to a question or a permission request is recorded as its
-  pick. You answer as before; the session gets only your answer.
+- An answer to a question or a permission request it was started for is
+  recorded as its pick; an answer to any other is refused. You answer as
+  before; the session gets only your answer.
 - Any other action on that session, such as a message to it, shows you
   a card, even where an [approval rule](#approval-rules), a
   [grant](#grants-and-pause) or [auto-approval](#auto-approval) would

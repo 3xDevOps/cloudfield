@@ -1142,6 +1142,9 @@ func (s *Service) send(ctx context.Context, m *member, conv context.Context, gen
 	if err = s.connectorPrompt(ctx, m.id, row.Generation, origin); err != nil {
 		return false, err
 	}
+	if err = s.viewPrompt(ctx, m.id, row.Generation, view); err != nil {
+		return false, err
+	}
 	m.mu.Lock()
 	wait := m.notesSettled
 	m.mu.Unlock()
