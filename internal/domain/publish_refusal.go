@@ -42,8 +42,7 @@ func (o PublishOutcome) Failed() bool {
 // size is whole rather than a lower bound, and the bound it was over; a
 // failed commit or publish has no bound. Failure is git's error for a
 // failed one, at most PublishErrorLimit bytes. Told is whether a push told
-// the session's owner of a kept checkout; on a new row it carries a telling
-// over from the row the hourly pass replaced.
+// the session's owner of a kept checkout, which only the store sets.
 type PublishRefusal struct {
 	Run       RunID
 	Key       RunID

@@ -6,6 +6,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -93,7 +94,8 @@ func TestACheckoutKeptForItsUnpublishedCommitsIsOneRowUntilItIsRemoved(t *testin
 
 // A kept checkout whose owner was told stays told through the hourly pass:
 // a publish of the session's other repository, whose final commit it
-// retries, does not make the checkout kept anew.
+// retries, leaves the kept checkout's row to the removal that follows, so
+// no reader finds it gone in between.
 func TestAKeptCheckoutStaysToldThroughTheHourlyPass(t *testing.T) {
 	t.Parallel()
 	e, row, _ := endedKeeping(t, keptError)
@@ -106,7 +108,18 @@ func TestAKeptCheckoutStaysToldThroughTheHourlyPass(t *testing.T) {
 		Outcome: domain.PublishCommitFailed, Failure: "cannot lock ref", UpdatedAt: time.Now().UTC()}); err != nil {
 		t.Fatal(err)
 	}
+	var gone atomic.Bool
+	e.git.mu.Lock()
+	e.git.removeHook = func(domain.RunID) {
+		if _, ok := keptRow(t, e, row.ID); !ok {
+			gone.Store(true)
+		}
+	}
+	e.git.mu.Unlock()
 	e.sched.sweepKept(t, ctx)
+	if gone.Load() {
+		t.Fatal("the kept checkout's row was gone when the pass came to remove the checkout")
+	}
 	rows, err := e.db.ListPublishRefusals(ctx, row.ID)
 	if err != nil {
 		t.Fatal(err)

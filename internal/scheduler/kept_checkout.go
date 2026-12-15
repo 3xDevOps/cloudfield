@@ -111,9 +111,8 @@ func (s *Scheduler) holdKept(ctx context.Context, run domain.RunID) (*domain.Run
 // r with why; once none is kept, every row of r goes and r's checkout is
 // forgotten. The caller holds the session, so nothing starts in a checkout
 // meanwhile. The evidence service keeps one packet per evidenceKey and
-// holds the session from that capture through the removal. A checkout kept
-// of a repository in told is recorded as told already.
-func (s *Scheduler) removeCheckoutByRule(ctx context.Context, r *domain.Run, evidenceKey string, told []domain.RunID) error {
+// holds the session from that capture through the removal.
+func (s *Scheduler) removeCheckoutByRule(ctx context.Context, r *domain.Run, evidenceKey string) error {
 	active, err := s.cfg.Store.ListActiveRuns(ctx)
 	if err != nil {
 		return fmt.Errorf("scheduler: list the open sessions before removing session %s's checkout: %w", r.ID, err)
@@ -131,7 +130,7 @@ func (s *Scheduler) removeCheckoutByRule(ctx context.Context, r *domain.Run, evi
 		}
 		kept := slices.DeleteFunc(held, func(h domain.PublishRefusal) bool { return h.Outcome != domain.PublishCheckoutKept || h.Key == r.ID })
 		failure := boundedError(fmt.Errorf("%s: %w", keptCheckFailed, checkErr))
-		s.recordKeptCheckouts(ctx, r, append(kept, domain.PublishRefusal{Key: r.ID, Outcome: domain.PublishCheckoutKept, Failure: failure}), told)
+		s.recordKeptCheckouts(ctx, r, append(kept, domain.PublishRefusal{Key: r.ID, Outcome: domain.PublishCheckoutKept, Failure: failure}))
 		return err
 	}
 	remove := func(cleanupCtx context.Context) error {
@@ -159,7 +158,7 @@ func (s *Scheduler) removeCheckoutByRule(ctx context.Context, r *domain.Run, evi
 		}
 	}
 	if len(kept) > 0 {
-		s.recordKeptCheckouts(ctx, r, kept, told)
+		s.recordKeptCheckouts(ctx, r, kept)
 	}
 	if err != nil {
 		return err
@@ -287,6 +286,11 @@ func (s *Scheduler) keptRuns(ctx context.Context) ([]domain.RunID, error) {
 	return runs, nil
 }
 
+// hourlyPassKey marks retryKept's context: a publish in it leaves the kept
+// checkout rows to the removal that follows in the same pass, so a reader
+// never finds a kept checkout gone and then kept anew.
+type hourlyPassKey struct{}
+
 // retryKept is goRetryKept's pass over run.
 func (s *Scheduler) retryKept(ctx context.Context, run domain.RunID) error {
 	r, release, err := s.holdKept(ctx, run)
@@ -299,18 +303,7 @@ func (s *Scheduler) retryKept(ctx context.Context, run domain.RunID) error {
 	if elsewhere(r) || !r.Status.Terminal() {
 		return nil
 	}
-	// A publish in retryHeld drops the kept rows the removal below records
-	// again: a checkout still kept stays told.
-	held, err := s.cfg.Store.ListPublishRefusals(ctx, r.ID)
-	if err != nil {
-		return fmt.Errorf("read session %s's unpublished branches: %w", r.ID, err)
-	}
-	var told []domain.RunID
-	for _, h := range held {
-		if h.Outcome == domain.PublishCheckoutKept && h.Told {
-			told = append(told, h.Key)
-		}
-	}
+	ctx = context.WithValue(ctx, hourlyPassKey{}, true)
 	if err = s.retryHeld(ctx, r); err != nil {
 		return err
 	}
@@ -326,7 +319,7 @@ func (s *Scheduler) retryKept(ctx context.Context, run domain.RunID) error {
 	if identity == "" {
 		identity = "none"
 	}
-	return s.removeCheckoutByRule(ctx, r, "cleanup:"+string(r.ID)+":"+identity, told)
+	return s.removeCheckoutByRule(ctx, r, "cleanup:"+string(r.ID)+":"+identity)
 }
 
 // DiscardKept deletes, whatever they hold, the checkouts Cloudfield keeps
