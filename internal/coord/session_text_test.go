@@ -78,6 +78,9 @@ func TestADetachedCarriedChildReadsAsTheLineToItsParent(t *testing.T) {
 		Branch: "cloudfield/quokka-tests", Error: reason, Report: &protocol.ChildReport{Outcome: "failure", Summary: "quokka summary"},
 	}}
 	h.start()
+	if _, err := h.svc.Provision(ctx, parent, nil); err != nil {
+		t.Fatal(err)
+	}
 	client := h.dial(t, parent)
 	check := func(method string, c protocol.Child) {
 		t.Helper()

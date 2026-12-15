@@ -544,11 +544,6 @@ func (s *Service) handleParsed(ctx context.Context, run domain.RunID, req protoc
 		result any
 		rpcErr *protocol.Error
 	)
-	text, served := socketMethods[req.Method]
-	if !served {
-		resp.Error = &protocol.Error{Code: protocol.CodeMethodNotFound, Message: "method not found: " + req.Method}
-		return resp
-	}
 	if isKnowledgeMethod(req.Method) && s.cfg.Memory != nil {
 		if resp.Error = s.refuseKnowledgeOff(ctx, run, req.Method); resp.Error != nil {
 			return resp
@@ -561,6 +556,11 @@ func (s *Service) handleParsed(ctx context.Context, run domain.RunID, req protoc
 		if resp.Error = s.refuseCarriedMail(ctx, run, req); resp.Error != nil {
 			return resp
 		}
+	}
+	text, served := socketMethods[req.Method]
+	if !served {
+		resp.Error = &protocol.Error{Code: protocol.CodeMethodNotFound, Message: "method not found: " + req.Method}
+		return resp
 	}
 	switch req.Method {
 	case protocol.MethodCoordStatus:
