@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha1" //nolint:gosec // git names objects by SHA-1 in a SHA-1 repository.
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -40,6 +41,9 @@ type checkoutChange struct {
 	run     *domain.Run
 	card    protocol.DailyCard
 	content []byte
+	// blobs is the git object ID of each file a commit card lists, empty
+	// for one it deletes.
+	blobs map[string]string
 }
 
 func decodeCheckout(raw json.RawMessage) (protocol.DailyCheckoutParams, *protocol.Error) {
@@ -117,29 +121,41 @@ func (s *Server) dailyCheckoutChange(ctx context.Context, member domain.MemberID
 		}
 		return protocol.DailyCheckoutResult{Revision: cardDigest(written.Revision)}, nil
 	case protocol.DailyCheckoutRename:
+		files, ferr := s.pinnedFiles(c.run.ID)
+		if ferr != nil {
+			return nil, ferr
+		}
 		perr = s.changeFiles(ctx, member, checkoutMethod, p.Repo, ws, p.RunID, []string{p.Path, p.To}, func(fc fileChange) *protocol.Error {
-			if err := fc.files.FilesRename(ctx, fc.workspace, fc.checkout, p.Path, p.To); err != nil {
-				return filesWriteError(checkoutMethod, p.RunID, err)
+			if err := files.FilesRenamePinned(ctx, fc.workspace, fc.checkout, p.Path, p.To, c.p.Pin.Files[0].SHA256); err != nil {
+				return pinnedChangeError(p.RunID, p.Path, err)
 			}
 			return nil
 		})
 	case protocol.DailyCheckoutRemove:
+		files, ferr := s.pinnedFiles(c.run.ID)
+		if ferr != nil {
+			return nil, ferr
+		}
 		perr = s.changeFiles(ctx, member, checkoutMethod, p.Repo, ws, p.RunID, p.Paths, func(fc fileChange) *protocol.Error {
-			for _, name := range p.Paths {
-				if err := fc.files.FilesRemove(ctx, fc.workspace, fc.checkout, name); err != nil {
-					return filesWriteError(checkoutMethod, p.RunID, err)
+			for i, f := range c.p.Pin.Files {
+				err := files.FilesRemovePinned(ctx, fc.workspace, fc.checkout, f.Path, f.SHA256)
+				if i > 0 && errors.Is(err, gitengine.ErrRevisionConflict) {
+					return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("Stopped at %s: it changed after this card was made. The %d files listed before it were removed.", f.Path, i)}
+				}
+				if err != nil {
+					return pinnedChangeError(p.RunID, f.Path, err)
 				}
 			}
 			return nil
 		})
 	case protocol.DailyCheckoutCommit:
-		params, _ := json.Marshal(protocol.RunGitCommitParams{Repo: p.Repo, RunID: p.RunID, Expected: *c.p.Pin.Expected, Paths: p.Paths, Message: p.Message})
-		result, gerr := s.runGitCommit(ctx, member, params)
-		if gerr != nil {
-			return nil, gerr
+		call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, true)
+		if err != nil {
+			return nil, rpcError(err)
 		}
-		commit := result.(protocol.RunGitCommitResult)
-		return protocol.DailyCheckoutResult{Commit: &commit}, nil
+		commit, err := call.native.Commit(ctx, call.execution, runrepo.CommitRequest{Expected: *c.p.Pin.Expected, Paths: p.Paths, Message: p.Message, Blobs: c.blobs})
+		return protocol.DailyCheckoutResult{Commit: &protocol.RunGitCommitResult{Repo: p.Repo, Committed: commit.Committed, Head: commit.Head, IndexUpdated: commit.IndexUpdated,
+			Output: runrepo.FailureOutput(commit.Output, err), Error: repoError(err), Actual: repoActual(err)}}, nil
 	case protocol.DailyCheckoutPush:
 		params, _ := json.Marshal(protocol.RunGitPushParams{Repo: p.Repo, RunID: p.RunID, Expected: *c.p.Pin.Expected, Target: *p.Target})
 		result, gerr := s.runGitPush(ctx, member, params)
@@ -278,6 +294,9 @@ func (s *Server) renameCard(ctx context.Context, member domain.MemberID, c *chec
 	if p.Path == "" || p.To == "" {
 		return invalidParams(checkoutMethod + ": rename takes path and to")
 	}
+	if _, perr := s.pinnedFiles(c.run.ID); perr != nil {
+		return perr
+	}
 	read, perr := s.checkoutReader(ctx, member, c)
 	if perr != nil {
 		return perr
@@ -314,6 +333,9 @@ func (s *Server) removeCard(ctx context.Context, member domain.MemberID, c *chec
 		return invalidParams(checkoutMethod + ": remove takes the paths of the files it removes")
 	case len(p.Paths) > protocol.DailyRemoveMaxFiles:
 		return invalidParams(fmt.Sprintf("%d files is more than the Assistant removes at once (at most 200).", len(p.Paths)))
+	}
+	if _, perr := s.pinnedFiles(c.run.ID); perr != nil {
+		return perr
 	}
 	read, perr := s.checkoutReader(ctx, member, c)
 	if perr != nil {
@@ -375,6 +397,7 @@ func (s *Server) commitCard(ctx context.Context, member domain.MemberID, c *chec
 		return perr
 	}
 	var pinned []protocol.DailyPinnedFile
+	c.blobs = make(map[string]string, len(p.Paths))
 	rows := [][]string{{"Path", "Change", "Size"}}
 	for _, name := range p.Paths {
 		i := slices.IndexFunc(state.Changes, func(ch protocol.RunGitChange) bool { return ch.Path == name || ch.Renamed() && ch.OriginalPath == name })
@@ -398,6 +421,10 @@ func (s *Server) commitCard(ctx context.Context, member domain.MemberID, c *chec
 		}
 		f := pinFile(name, content, exists)
 		pinned = append(pinned, f)
+		c.blobs[name] = ""
+		if exists {
+			c.blobs[name] = gitBlobID(content, len(state.Head) == 2*sha256.Size)
+		}
 		size := fmt.Sprintf("%d bytes", len(content))
 		if !exists {
 			size = "-"
@@ -527,6 +554,43 @@ func (s *Server) checkoutReader(ctx context.Context, member domain.MemberID, c *
 		}
 		return read.Content, true, nil
 	}, nil
+}
+
+// pinnedFiles is the files engine of a checkout that removes and renames a
+// file only while it holds its pin.
+type pinnedFiles interface {
+	IsVMCheckout(run domain.RunID) bool
+	FilesRenamePinned(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, from, to, sum string) error
+	FilesRemovePinned(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, name, sum string) error
+}
+
+// pinnedFiles is the files engine that checks run's checkout against a
+// card's pins as it removes or renames a file: one on the server, as a
+// VM's checkout changes in the VM.
+func (s *Server) pinnedFiles(run domain.RunID) (pinnedFiles, *protocol.Error) {
+	files, ok := s.cfg.Services.Files.(pinnedFiles)
+	if !ok || files.IsVMCheckout(run) {
+		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: checkoutMethod + ": The Assistant removes and renames files only in a checkout on the server, not in a session's VM. Do it yourself there."}
+	}
+	return files, nil
+}
+
+func pinnedChangeError(run, name string, err error) *protocol.Error {
+	if errors.Is(err, gitengine.ErrRevisionConflict) {
+		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("Not run: %s changed after this card was made.", name)}
+	}
+	return filesWriteError(checkoutMethod, run, err)
+}
+
+// gitBlobID is the object ID git gives content as a file: SHA-256 in a
+// repository of SHA-256 objects, SHA-1 otherwise.
+func gitBlobID(content []byte, sha256Objects bool) string {
+	h := sha1.New()
+	if sha256Objects {
+		h = sha256.New()
+	}
+	h.Write(append(fmt.Appendf(nil, "blob %d\x00", len(content)), content...))
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 func (s *Server) mayChange(ctx context.Context, member domain.MemberID, run domain.RunID, caps ...permissions.Capability) *protocol.Error {

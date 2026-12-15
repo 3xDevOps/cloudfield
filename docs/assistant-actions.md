@@ -22,12 +22,18 @@ head of a commit or push, and the commits a push adds. If any of them
 changes before the card runs, nothing runs and the card says which changed,
 for example `Not run: a.txt changed after this card was made.` A card
 shows a SHA-256 by its first 32 hex digits, and after a `write` the
-Assistant reads back the file's new SHA-256 the same way.
+Assistant reads back the file's new SHA-256 the same way. The server checks each file
+again as it renames or removes it, and a commit's staged content against
+the pins as it commits: a rename or removal takes only a regular file, never
+a folder or a symlink. A removal of several files that meets a changed one
+stops there and says how many it removed.
 
 The Assistant does not:
 
 - change a workspace base; `run_id` is required.
 - change a session's extra repository; a call naming `repo` is refused.
+- rename or remove a file in a VM session's checkout. Do it in the Files
+  tab.
 - upload or edit a binary file. Upload it in the Files tab.
 - make an edit whose diff is over 32 KiB or 600 lines, or that leaves the
   file over 1 MiB. Make it in the Files tab.

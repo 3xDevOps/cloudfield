@@ -133,6 +133,39 @@ func TestCommitRenameIncludesDeletionAndRejectsDirectories(t *testing.T) {
 	}
 }
 
+// TestCommitRunsOnlyOnTheBlobsItWasGiven: a commit given blobs commits
+// only while each selected path stages as a regular file with its blob, or
+// is absent where its blob is empty.
+func TestCommitRunsOnlyOnTheBlobsItWasGiven(t *testing.T) {
+	s, run, expected := newRepo(t)
+	gitCmd(t, run.WorkDir, "mv", "selected", "moved")
+	writeFile(t, run.WorkDir, "unrelated", "edited\n")
+	shown := gitCmd(t, run.WorkDir, "hash-object", "unrelated")
+	moved := gitCmd(t, run.WorkDir, "hash-object", "moved")
+	writeFile(t, run.WorkDir, "unrelated", "edited again\n")
+	paths := []string{"moved", "selected", "unrelated"}
+	for name, blobs := range map[string]map[string]string{
+		"a changed file":        {"moved": moved, "selected": "", "unrelated": shown},
+		"a path with no blob":   {"moved": moved, "unrelated": gitCmd(t, run.WorkDir, "hash-object", "unrelated")},
+		"a deleted path's blob": {"moved": moved, "selected": moved, "unrelated": gitCmd(t, run.WorkDir, "hash-object", "unrelated")},
+	} {
+		if _, err := s.Commit(context.Background(), run, CommitRequest{Expected: expected, Paths: paths, Message: "pinned", Blobs: blobs}); err == nil {
+			t.Errorf("commit with %s passed", name)
+		}
+	}
+	if got := gitCmd(t, run.WorkDir, "rev-parse", "HEAD"); got != expected.Head {
+		t.Fatalf("head moved to %s", got)
+	}
+	blobs := map[string]string{"moved": moved, "selected": "", "unrelated": gitCmd(t, run.WorkDir, "hash-object", "unrelated")}
+	result, err := s.Commit(context.Background(), run, CommitRequest{Expected: expected, Paths: paths, Message: "pinned", Blobs: blobs})
+	if err != nil || !result.Committed {
+		t.Fatalf("commit = %+v, %v", result, err)
+	}
+	if got := gitCmd(t, run.WorkDir, "ls-tree", "--name-only", result.Head); got != "moved\nunrelated" {
+		t.Fatalf("committed tree: %q", got)
+	}
+}
+
 func TestCommitCASRejectsConcurrentNativeCommit(t *testing.T) {
 	s, run, expected := newRepo(t)
 	writeFile(t, run.WorkDir, "selected", "ours\n")

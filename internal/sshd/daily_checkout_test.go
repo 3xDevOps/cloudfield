@@ -226,6 +226,26 @@ func TestDailyCheckoutRefusesAgentSignInConfig(t *testing.T) {
 	mustCheckoutCard(t, e, protocol.DailyCheckoutParams{Action: protocol.DailyCheckoutRename, RunID: run, Path: "settings.json", To: "config/settings.json"})
 }
 
+// TestDailyCheckoutMovesOnlyFilesItCanCheckAsItMovesThem: the Assistant
+// removes and renames files only in a checkout the server holds, where it
+// checks each file against its pin as it moves it; a VM's checkout is not.
+func TestDailyCheckoutMovesOnlyFilesItCanCheckAsItMovesThem(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(c *Config) {
+		c.Services.Files, c.AssistantActions = &fakeFiles{read: gitengine.FileRead{Content: []byte("x\n")}}, true
+	})
+	want := checkoutMethod + ": The Assistant removes and renames files only in a checkout on the server, not in a session's VM. Do it yourself there."
+	for _, p := range []protocol.DailyCheckoutParams{
+		{Action: protocol.DailyCheckoutRemove, Paths: []string{"a.txt"}},
+		{Action: protocol.DailyCheckoutRename, Path: "a.txt", To: "c.txt"},
+	} {
+		p.RunID = string(e.run.ID)
+		if _, perr := checkoutCard(t, e, e.member.ID, p); perr == nil || perr.Code != protocol.CodeDenied || perr.Message != want {
+			t.Errorf("%s card = %+v, want %q", p.Action, perr, want)
+		}
+	}
+}
+
 func TestDailyCheckoutUploadNotOffered(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, func(c *Config) { c.Services.Files, c.AssistantActions = &fakeFiles{}, true })
