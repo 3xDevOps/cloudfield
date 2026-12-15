@@ -597,11 +597,6 @@ func (s *Server) runSnapshot(run *domain.Run) protocol.Run {
 		out.Switching = string(s.cfg.Runs.Switching(run.ID))
 		out.PublishRefusals = s.cfg.Runs.PublishRefusals(context.Background(), run)
 	}
-	if git, ok := s.cfg.Git.(ObjectsRefusals); ok && run.Status.Live() {
-		if _, state, refused := git.ObjectsRefused(run.ID); refused {
-			out.CheckoutRefused = &protocol.RunCheckoutRefused{Since: state.RefusedAt().UTC().Format(time.RFC3339Nano), Error: state.Error, Reported: state.Reported}
-		}
-	}
 	if s.cfg.Control != nil {
 		if holder, ok := s.cfg.Control.Status(string(run.ID)); ok {
 			out.ControllerMemberID = string(holder.MemberID)

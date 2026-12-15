@@ -6,18 +6,11 @@ import (
 	"slices"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/push"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
-
-// ObjectsRefusals is the git engine's record of the checkouts whose diff a
-// refusal of their objects stopped (gitengine.Engine.ObjectsRefused).
-type ObjectsRefusals interface {
-	ObjectsRefused(run domain.RunID) (repo domain.WorkspaceID, state events.DiffNotCurrent, ok bool)
-}
 
 // keptRuns are the ended sessions with a checkout-kept row.
 func (s *Server) keptRuns(ctx context.Context) ([]*domain.Run, error) {

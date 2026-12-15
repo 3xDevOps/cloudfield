@@ -323,6 +323,7 @@ func (s *Scheduler) buildLocked(ctx context.Context, entry *supervised) error {
 	} else {
 		err = fmt.Errorf("record the start: %w", err)
 		s.sandboxGone(entry, err)
+		s.showNotStarted(ctx, entry)
 	}
 	build.timer.Stop()
 	result := "success"

@@ -1365,7 +1365,9 @@ a program: its parent is told once that a message to it, or its owner or
 another member who may steer it with Resume, starts it again from its disk,
 and no longer waits on it until it starts again. These notices name the
 owner by display name, or by member id when the server has no name for
-them. Each of these stops is recognised by the subsession's state, never by
+them. When a stopped subsession stops in another way before it works
+again, its parent is told once more, once per kind of stop, with what starts
+it now. Each of these stops is recognised by the subsession's state, never by
 words in its reason, so a summary its agent reports never reads as one. A subsession that reported success stays open until its
 parent or a person ends it; after 48 hours without use its sandbox is
 released like any session's, and its parent's mail starts a new one

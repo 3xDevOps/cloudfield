@@ -40,8 +40,6 @@ type fakeGit struct {
 	calls []string
 	// landed holds the commits a base branch holds, as "branch commit".
 	landed map[string]bool
-	// refused is each session's ObjectsRefused state.
-	refused map[domain.RunID]events.DiffNotCurrent
 }
 
 func (g *fakeGit) Landed(_ context.Context, _ domain.WorkspaceID, base, tip string) (bool, error) {

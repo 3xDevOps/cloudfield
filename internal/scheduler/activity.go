@@ -240,7 +240,9 @@ func (s *Scheduler) activityLocked(ctx context.Context, run domain.RunID, entry 
 	}
 	f.turn = to == domain.RunRunning && !f.waitingAgents && !f.waitingCI && !f.waitingTools
 	inferred, workers := false, false
-	if parked && entry != nil && !stalled && !f.disconnected && !f.human && !f.failed && !f.finished &&
+	// A session whose agent is not running is shown as that, ahead of a
+	// wait inferred from its subsessions.
+	if parked && entry != nil && !stalled && !strings.HasPrefix(written, agentNotRunningReason) && !f.disconnected && !f.human && !f.failed && !f.finished &&
 		!f.waitingAgents && !f.waitingCI && !f.waitingTools {
 		waiting, err := s.childWait(ctx, run, entry.turnStartedAt)
 		if err != nil {

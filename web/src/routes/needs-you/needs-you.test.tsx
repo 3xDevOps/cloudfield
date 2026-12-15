@@ -209,8 +209,8 @@ describe('Needs you cards', () => {
   })
 
   it('keeps a git command in a reason on one line', async () => {
-    const reason = 'Diff not current: split it in the session with git repack -a -d --max-pack-size=64m, or close the session and Discard its checkout'
-    const cards = await showNeedsYou([{ ...base, kind: 'checkout-refused', run_id: 'run_r', title: 'repack the vendor tree', reason }])
+    const reason = 'Agent asks: may I split the pack with git repack -a -d --max-pack-size=64m, or wait?'
+    const cards = await showNeedsYou([{ ...base, kind: 'needs-input', run_id: 'run_r', title: 'repack the vendor tree', reason }])
     const card = within(cards.getByLabelText('repack the vendor tree'))
     expect(card.getByText('git repack -a -d --max-pack-size=64m').className).toContain('whitespace-nowrap')
   })

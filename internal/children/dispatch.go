@@ -468,7 +468,7 @@ func (s *Service) noticeIdle(ctx context.Context) error {
 	quiet := func(activity domain.RunActivity, reason string) bool {
 		return activity.Quiet(reason) && !stopped(activity, reason)
 	}
-	return s.noticeSpells(ctx, "child-idle:", idleNoticeAfter, quiet, func(c store.ChildSpell, now time.Time, cli string) string {
+	return s.noticeSpells(ctx, "child-idle:", idleNoticeAfter, quiet, nil, func(c store.ChildSpell, now time.Time, cli string) string {
 		return fmt.Sprintf("Subsession %s (%s) has been %s for %s.", c.Child.RunID, c.Child.Purpose, c.Run.Activity, now.Sub(c.Since).Round(time.Minute)) +
 			"\nCheck what it is doing, then wake it with an instruction: " + cli + " send --to " + string(c.Child.RunID) +
 			" --body <text>, or stop it: " + cli + " subsession cancel --run-id " + string(c.Child.RunID)
@@ -514,51 +514,76 @@ func behindTurn(reason string) bool {
 		strings.HasPrefix(reason, domain.WaitBrokenReasonPrefix) && strings.HasSuffix(reason, domain.LegacyInterruptOrWait)
 }
 
-// noticeStopped tells each parent once per stopped spell about an attached
-// child that stopped for over stoppedNoticeAfter.
+// Kinds of stop, as noticeStopped words them.
+const (
+	stopBehindTurn        = "behind-turn"
+	stopReadyNotQueued    = "ready-not-queued"
+	stopAgentNotRunning   = "agent-not-running"
+	stopSandboxNotStarted = "sandbox-not-started"
+	stopVMStopped         = "vm-stopped"
+	stopDiskLimit         = "disk-limit"
+	stopDisconnected      = "disconnected"
+	stopError             = "error"
+)
+
+// stopKind is the kind of stop a stopped run is in.
+func stopKind(r *domain.Run) string {
+	switch {
+	case r.Activity == domain.ActivityNeedsYou && behindTurn(r.Reason):
+		return stopBehindTurn
+	case r.Activity == domain.ActivityNeedsYou && strings.HasPrefix(r.Reason, domain.WaitBrokenReasonPrefix) && strings.HasSuffix(r.Reason, domain.MergeOrQueueIt):
+		return stopReadyNotQueued
+	case r.ParkedOn(domain.AgentNotRunningReasonPrefix):
+		return stopAgentNotRunning
+	case r.ParkedOn(domain.SandboxNotStartedReasonPrefix):
+		return stopSandboxNotStarted
+	case r.ParkedOn(domain.GuestStoppedReasonPrefix):
+		return stopVMStopped
+	case strings.HasPrefix(r.Reason, domain.DiskLimitReasonPrefix):
+		return stopDiskLimit
+	case r.Activity == domain.ActivityDisconnected:
+		return stopDisconnected
+	}
+	return stopError
+}
+
+// noticeStopped tells each parent once per kind of stop in a stopped spell
+// about an attached child that stopped for over stoppedNoticeAfter: a stop
+// whose kind changes says again what starts the child.
 func (s *Service) noticeStopped(ctx context.Context) error {
-	return s.noticeSpells(ctx, "child-stopped:", stoppedNoticeAfter, stopped, func(c store.ChildSpell, _ time.Time, cli string) string {
+	return s.noticeSpells(ctx, "child-stopped:", stoppedNoticeAfter, stopped, stopKind, func(c store.ChildSpell, _ time.Time, cli string) string {
 		id := string(c.Child.RunID)
-		msg := fmt.Sprintf("Subsession %s (%s) stopped (%s) and does not continue on its own.", id, c.Child.Purpose, c.Run.Activity)
-		if c.Run.Activity == domain.ActivityNeedsYou && behindTurn(c.Run.Reason) {
+		cancel := "\nTo go on without it: " + cli + " subsession cancel --run-id " + id
+		switch stopKind(c.Run) {
+		case stopBehindTurn:
 			// A message to it would wait behind the same turn.
 			return fmt.Sprintf("Subsession %s (%s) has a message waiting behind a turn that shows no progress (%s).", id, c.Child.Purpose, c.Run.Activity) +
-				"\nAnother message waits behind that turn too. It goes on when the turn ends, or when a person interrupts the turn." +
-				"\nTo go on without it: " + cli + " subsession cancel --run-id " + id
-		}
-		if c.Run.Activity == domain.ActivityNeedsYou && strings.HasPrefix(c.Run.Reason, domain.WaitBrokenReasonPrefix) && strings.HasSuffix(c.Run.Reason, domain.MergeOrQueueIt) {
+				"\nAnother message waits behind that turn too. It goes on when the turn ends, or when a person interrupts the turn." + cancel
+		case stopReadyNotQueued:
 			// Its wait is healthy: the merge it waits for wakes it.
 			return fmt.Sprintf("Subsession %s (%s) waits on a pull request that can merge and that nobody has queued (%s).", id, c.Child.Purpose, c.Run.Activity) +
-				"\nIt continues when the pull request merges: merge or queue it, or have the subsession do it: " + cli + " send --to " + id + " --body <text>." +
-				"\nTo go on without it: " + cli + " subsession cancel --run-id " + id
-		}
-		if c.Run.ParkedOn(domain.AgentNotRunningReasonPrefix) {
+				"\nIt continues when the pull request merges: merge or queue it, or have the subsession do it: " + cli + " send --to " + id + " --body <text>." + cancel
+		case stopAgentNotRunning:
 			return fmt.Sprintf("Subsession %s (%s) stopped: its agent is not running, so it will not report, and messages to it wait unread.", id, c.Child.Purpose) +
-				"\nIts owner " + s.ownerName(ctx, c.Run) + ", or another member who may steer it, can start the agent again with Resume or Start a new conversation on its page, or cloudfield resume " + id + "." +
-				"\nTo go on without it: " + cli + " subsession cancel --run-id " + id
-		}
-		if c.Run.ParkedOn(domain.SandboxNotStartedReasonPrefix) {
+				"\nIts owner " + s.ownerName(ctx, c.Run) + ", or another member who may steer it, can start the agent again with Resume or Start a new conversation on its page, or cloudfield resume " + id + "." + cancel
+		case stopSandboxNotStarted:
 			return fmt.Sprintf("Subsession %s (%s) stopped: its sandbox did not start, and Cloudfield does not start it on its own again, so it will not report, and messages to it wait unread.", id, c.Child.Purpose) +
-				"\nIts owner " + s.ownerName(ctx, c.Run) + ", or another member who may steer it, can try again with Resume on its page, or cloudfield resume " + id + "." +
-				"\nTo go on without it: " + cli + " subsession cancel --run-id " + id
-		}
-		if c.Run.ParkedOn(domain.GuestStoppedReasonPrefix) {
+				"\nIts owner " + s.ownerName(ctx, c.Run) + ", or another member who may steer it, can try again with Resume on its page, or cloudfield resume " + id + "." + cancel
+		case stopVMStopped:
 			return fmt.Sprintf("Subsession %s (%s) stopped: Cloudfield stopped its VM, which could not start a program, and kept its disks, so it will not report until it starts again.", id, c.Child.Purpose) +
 				"\nA message to it starts it again from its disk: " + cli + " send --to " + id + " --body <text>." +
-				"\nIts owner " + s.ownerName(ctx, c.Run) + ", or another member who may steer it, can also start it with Resume on its page, or cloudfield resume " + id + "." +
-				"\nTo go on without it: " + cli + " subsession cancel --run-id " + id
-		}
-		if strings.HasPrefix(c.Run.Reason, domain.DiskLimitReasonPrefix) {
+				"\nIts owner " + s.ownerName(ctx, c.Run) + ", or another member who may steer it, can also start it with Resume on its page, or cloudfield resume " + id + "." + cancel
+		case stopDiskLimit:
 			return fmt.Sprintf("Subsession %s (%s) reached its disk limit: Cloudfield committed its work to its branch and removed its sandbox.", id, c.Child.Purpose) +
-				"\nMessages do not start it again; they wait unread until a person resumes it." +
-				"\nTo go on without it: " + cli + " subsession cancel --run-id " + id
+				"\nMessages do not start it again; they wait unread until a person resumes it." + cancel
 		}
+		msg := fmt.Sprintf("Subsession %s (%s) stopped (%s) and does not continue on its own.", id, c.Child.Purpose, c.Run.Activity)
 		if c.Run.Activity == domain.ActivityDisconnected {
 			msg += "\nIts agent is not running, so messages wait unread until a person reopens it with Retry Enhanced in its Chat view."
 		} else {
 			msg += "\nOnce the cause below is fixed, wake it with an instruction: " + cli + " send --to " + id + " --body <text>."
 		}
-		return msg + "\nTo go on without it: " + cli + " subsession cancel --run-id " + id
+		return msg + cancel
 	})
 }
 
@@ -566,9 +591,11 @@ func (s *Service) noticeStopped(ctx context.Context) error {
 // whose states have satisfied in for longer than after; head writes the
 // first lines of the message with the command name of the parent's
 // container. The notice's key holds the spell's start, so new work starts a
-// new spell. A run a person paused, or whose result already reached its
-// parent, is left alone.
-func (s *Service) noticeSpells(ctx context.Context, prefix string, after time.Duration, in func(domain.RunActivity, string) bool, head func(store.ChildSpell, time.Time, string) string) error {
+// new spell, and the kind of the child's state, empty when kind is nil. A
+// run a person paused, or whose result already reached its parent, is left
+// alone.
+func (s *Service) noticeSpells(ctx context.Context, prefix string, after time.Duration, in func(domain.RunActivity, string) bool, kind func(*domain.Run) string,
+	head func(store.ChildSpell, time.Time, string) string) error {
 	now := s.cfg.Now()
 	spells, err := s.cfg.Store.ChildrenInSpell(ctx, now.Add(-after), in)
 	if err != nil {
@@ -586,6 +613,9 @@ func (s *Service) noticeSpells(ctx context.Context, prefix string, after time.Du
 		// An idle body names a growing duration, so a resend under the same
 		// key would be refused as a different message.
 		key := prefix + string(c.Child.RunID) + ":" + c.Since.UTC().Format(time.RFC3339Nano)
+		if kind != nil {
+			key += ":" + kind(c.Run)
+		}
 		if _, err := s.cfg.Store.GetRunMessageByIdempotency(ctx, c.Child.RunID, key); err == nil {
 			continue
 		} else if !errors.Is(err, store.ErrNotFound) {

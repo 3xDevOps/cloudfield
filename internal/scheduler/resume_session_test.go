@@ -642,3 +642,31 @@ func TestARestartDuringTheSaveOfAKeptSandboxSaysTheResumeDidNotHappen(t *testing
 		t.Fatalf("row after the restart's end = %+v, %v; want it merged again", row, err)
 	}
 }
+
+// A start that cannot record that it began fails as any start does: its
+// owner finds the session in Needs you, saying its sandbox did not start.
+func TestAStartThatCannotRecordItselfNeedsItsOwner(t *testing.T) {
+	t.Parallel()
+	e := releaseEnv(t)
+	ctx := t.Context()
+	run := e.idleSession(t)
+	e.unused(run.ID)
+	e.releasePasses(t, run.ID)
+	e.waitReleased(t, run.ID)
+	dir := e.sched.cfg.StateDir
+	if err := os.Rename(dir, dir+".away"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = os.Remove(dir)
+		_ = os.Rename(dir+".away", dir)
+	})
+	if err := os.WriteFile(dir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = e.sched.Resume(ctx, run.ID, e.member.ID)
+	waitFor(t, "the failed start in Needs you", func() bool {
+		row, err := e.db.GetRun(ctx, run.ID)
+		return err == nil && row.Activity == domain.ActivityNeedsYou && strings.HasPrefix(row.Reason, domain.SandboxNotStartedReasonPrefix+"record the start: ")
+	})
+}

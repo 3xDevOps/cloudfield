@@ -57,8 +57,6 @@ type need struct {
 	// digest sends it in the member's digest even when their level pushes
 	// a need at once.
 	digest bool
-	// quiet marks it announced without a push or the sink.
-	quiet bool
 	// url is the dashboard path a click opens, empty for the run.
 	url string
 }

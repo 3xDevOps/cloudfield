@@ -47,10 +47,6 @@ const (
 	// run.discard deletes it. It stands in for the session's ended or ready
 	// row.
 	AttentionKindCheckoutKept = "checkout-kept"
-	// AttentionKindCheckoutRefused is an open session whose diff stopped
-	// being current because the server refused an object of its checkout;
-	// the reason says what to do in the session.
-	AttentionKindCheckoutRefused = "checkout-refused"
 	// AttentionKindAsk is a question a session asked its owner
 	// (question.answer), listed by question, beside the session's own row.
 	// Only workspaces with the questions setting on list it.

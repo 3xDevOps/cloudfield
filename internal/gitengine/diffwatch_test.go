@@ -46,13 +46,9 @@ func TestDiffWatchSkipsTheFilesASaveStages(t *testing.T) {
 }
 
 func TestVMDiffCannotSayNotCurrent(t *testing.T) {
-	p, reported, refused, err := decodeVMDiff([]byte(`{"files":null,"not_current":{"since":"2026-12-06T14:02:00Z","error":"made up"}}`))
-	if err != nil || p.NotCurrent != nil || reported != "made up" || refused {
-		t.Fatalf("decoded = %+v, %q, %v, %v; want no not_current and only its error as the session's text", p, reported, refused, err)
-	}
-	p, _, refused, err = decodeVMDiff([]byte(`{"files":null,"not_current":{"since":"2026-12-06T14:02:00Z","error":"made up","refused":true}}`))
-	if err != nil || p.NotCurrent != nil || !refused {
-		t.Fatalf("decoded a refusal = %+v, %v, %v; want no not_current and the refusal's mark", p, refused, err)
+	p, reported, err := decodeVMDiff([]byte(`{"files":null,"not_current":{"since":"2026-12-06T14:02:00Z","error":"made up"}}`))
+	if err != nil || p.NotCurrent != nil || reported != "made up" {
+		t.Fatalf("decoded = %+v, %q, %v; want no not_current and only its error as the session's text", p, reported, err)
 	}
 }
 

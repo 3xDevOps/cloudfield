@@ -9,6 +9,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
@@ -146,4 +147,44 @@ func TestAnAnswerFromTheGuestStartsItsFailuresOver(t *testing.T) {
 
 	e.guestFindsNoShell()
 	e.stayAwake(t, run.ID, "its guest had answered since its failures began")
+}
+
+// A stop the server wrote outranks the wait its agent reported before it,
+// across a restart too, until the session starts again.
+func TestAStoppedVMOutranksItsReportedWaitAcrossARestart(t *testing.T) {
+	t.Parallel()
+	e, _, sr := newSaveEnv(t, true)
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	if err := e.sched.ReportWaiting(t.Context(), run.ID, "wait-ci", protocol.CoordWaitingForCI, "CI checks", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	overdue(e.sched, run.ID)
+	waitFor(t, "the wait shown", func() bool {
+		got, err := e.db.GetRun(t.Context(), run.ID)
+		return err == nil && got.Activity == domain.ActivityWaitingCI
+	})
+	e.guestFindsNoShell()
+	sub := e.subscribe(t)
+	e.waitIdle(t, run.ID)
+	e.stayAwake(t, run.ID, "its guest had only begun to fail to start programs")
+	e.guestStopped(t, sub, sr, run.ID)
+
+	s2 := e.restartACP(t)
+	overdue(s2, run.ID)
+	s2.refreshActivities(t.Context())
+	got, err := e.db.GetRun(t.Context(), run.ID)
+	if err != nil || got.Activity != domain.ActivityNeedsYou || !strings.HasPrefix(got.Reason, domain.GuestStoppedReasonPrefix) {
+		t.Fatalf("after the restart: %s %q, %v; want the stopped VM still in Needs you", got.Activity, got.Reason, err)
+	}
+}
+
+// overdue moves run's reported outcome past its deadline and settles it.
+func overdue(s *Scheduler, run domain.RunID) {
+	s.mu.Lock()
+	if entry := s.runs[run]; entry != nil {
+		entry.idleReportAt = entry.idleReportAt.Add(-reportFinishDeadline)
+	}
+	s.mu.Unlock()
+	s.finishOverdueReports()
 }

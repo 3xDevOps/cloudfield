@@ -947,7 +947,6 @@ func (w *diffWatch) snapshot() {
 		if w.polling {
 			w.lastChange.Store(time.Now().UnixNano())
 		}
-		w.e.noteRefused(w.run, nil)
 		if err := w.e.publishRunDiff(ctx, w.run, payload); err != nil {
 			return err
 		}
@@ -1011,7 +1010,7 @@ func (w *diffWatch) snapshot() {
 				payload.SnapshotError = "Snapshot history unavailable: visible input exceeds 128 MiB or free disk headroom."
 			}
 			if w.e.cfg.Relay != nil {
-				payload.NotCurrent = &events.DiffNotCurrent{Error: treeErr.Error(), Refused: Refused(treeErr)}
+				payload.NotCurrent = &events.DiffNotCurrent{Error: treeErr.Error()}
 			}
 			if err := publish(payload); err != nil {
 				w.warnSnapshot(err)
@@ -1052,23 +1051,16 @@ func (w *diffWatch) awaitsCheck(err error) bool {
 }
 
 // publishNotCurrent publishes that the diff stopped being current when a
-// snapshot first fails, and again when the error or its refusal mark
-// changes. In a VM the guest
+// snapshot first fails, and again when the error changes. In a VM the guest
 // publishes none: the server records the state itself (vmWatch.notCurrent).
 func (w *diffWatch) publishNotCurrent(cause error) {
-	if w.e.cfg.Relay != nil {
+	if w.e.cfg.Relay != nil || (w.notCurrent != nil && w.notCurrent.Error == cause.Error()) {
 		return
 	}
-	if w.notCurrent != nil && w.notCurrent.Error == cause.Error() && w.notCurrent.Refused == Refused(cause) {
-		w.e.noteRefused(w.run, w.notCurrent)
-		return
-	}
-	state := &events.DiffNotCurrent{Since: time.Now().UTC(), Error: cause.Error(), Refused: Refused(cause)}
+	state := &events.DiffNotCurrent{Since: time.Now().UTC(), Error: cause.Error()}
 	if w.notCurrent != nil && !w.notCurrent.Since.IsZero() {
 		state.Since = w.notCurrent.Since
 	}
-	refusedSince(state, w.notCurrent)
-	w.e.noteRefused(w.run, state)
 	// The failed snapshot may have spent its own deadline.
 	ctx, cancel := context.WithTimeout(context.Background(), snapshotTimeout)
 	defer cancel()

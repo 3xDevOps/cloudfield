@@ -55,7 +55,6 @@ export type NeedsYouID =
   | 'disconnected'
   | 'blocked'
   | 'needs-input'
-  | 'checkout-refused'
   | 'failed'
   | 'checkout-kept'
   | 'ended'
@@ -375,20 +374,6 @@ export const needsYouConditions: NeedsYouCondition[] = [
       if (!stalled) return plainNeedsInputAction(run)
       return replyAnswers(stalled) && run.mode !== 'headless' ? { kind: 'reply', label: 'Reply' } : openAction
     },
-  }),
-  // Mirrors the checkout-refused row in internal/sshd/attention.go and push.RefusedReason.
-  condition({
-    id: 'checkout-refused',
-    target: 'changes',
-    background: true,
-    holds: (run) => run.checkout_refused !== undefined,
-    resolvers: (run) => [run.member_id],
-    reason: (run) => {
-      const refused = run.checkout_refused!
-      return `Diff not current: ${refused.error}${refused.reported ? ` Reported by the session: ${refused.reported}` : ''}`
-    },
-    since: (run) => run.checkout_refused?.since,
-    action: () => openAction,
   }),
   condition({
     id: 'failed',

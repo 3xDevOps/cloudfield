@@ -90,3 +90,30 @@ func TestASummaryThatReadsLikeAStopIsNoStop(t *testing.T) {
 		})
 	}
 }
+
+// A stop whose kind changes within one stopped spell tells the parent once
+// more, with what starts the subsession now, and once per kind.
+func TestAStopOfANewKindIsToldOnceMore(t *testing.T) {
+	h := newHarness(t)
+	parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
+	h.runs.newCLI = map[domain.RunID]bool{parent.ID: true}
+	child := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex", Purpose: "review", Task: "c"})
+	h.settle()
+	h.mail.db = h.db
+	set := func(reason string, activity domain.RunActivity) {
+		t.Helper()
+		if _, err := h.db.UpdateRunStatus(h.ctx, domain.RunID(child.RunID), domain.RunNeedsAttention, reason, activity, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		h.now = h.now.Add(2 * time.Minute)
+		h.settle()
+	}
+	disconnected := "enhanced session failed: open the agent conversation: no such file or directory"
+	set(disconnected, domain.ActivityDisconnected)
+	set(domain.GuestStoppedReasonPrefix+"Cloudfield could not start a program in it since 2026-12-15 09:00 UTC.", domain.ActivityNeedsYou)
+	set(disconnected, domain.ActivityDisconnected)
+	told := h.noticesFrom(child.RunID)
+	if len(told) != 2 || !strings.Contains(told[0], "Retry Enhanced") || !strings.Contains(told[1], "Cloudfield stopped its VM") {
+		t.Fatalf("notices = %q, want the disconnect, then the stopped VM, once each", told)
+	}
+}

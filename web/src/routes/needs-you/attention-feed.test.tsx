@@ -45,21 +45,6 @@ describe('useAttentionFeed', () => {
     await vi.advanceTimersByTimeAsync(300)
     expect(api.attentionList).toHaveBeenCalledTimes(1)
   })
-
-  it('reads the list again when another refusal stops a session diff since the same time', async () => {
-    const since = '2026-08-14T10:00:00Z'
-    const refused = (error: string) => useStore.getState().upsertRun(run({ checkout_refused: { since, error, refused: true } }))
-    useStore.setState({ runs: {} })
-    refused('the object file a is cut short')
-    refused('the object file a is cut short')
-    useAttention.setState({ items: [] })
-    renderHook(() => useAttentionFeed())
-    await vi.advanceTimersByTimeAsync(300)
-    vi.mocked(api.attentionList).mockClear()
-    refused('the object file b is cut short')
-    await vi.advanceTimersByTimeAsync(300)
-    expect(api.attentionList).toHaveBeenCalledTimes(1)
-  })
 })
 
 describe('useEndedRuns', () => {

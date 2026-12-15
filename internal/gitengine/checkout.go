@@ -885,12 +885,12 @@ func (e *Engine) removeRunCheckout(ctx context.Context, run domain.RunID, keep b
 		return err
 	}
 	e.stopDiffWatch(run, true)
-	e.noteRefused(run, nil)
 	if keep {
 		if err = e.keepUnpublished(ctx, run, checkout); err != nil {
 			return err
 		}
 	}
+	e.forgetChecks(run)
 	if e.IsVMCheckout(run) {
 		return e.removeVMCheckout(ctx, run, checkout, meta)
 	}
