@@ -213,12 +213,21 @@ function stoppedWaiting(error: string | undefined): boolean {
 }
 
 /**
- * Whether the same call would be refused again, so retrying it is no use: its error is `<method>: ` then one of the
- * server's whole fixed refusal sentences, which a Go test holds equal to what the server sends.
+ * The server's refusals of a call that it refuses again whatever the moment, each with `{}` where a part varies: at the
+ * start one word, as a method or a name is, and elsewhere any text. A Go test walks the server's refusals and fails when
+ * one is in neither this list nor its list of refusals that may pass later.
  */
+const refusalPatterns = refusals.map((entry) => {
+  const pieces = entry.split('{}').map((piece) => piece.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  const parts = pieces.slice(1).map((piece, i) => (i === 0 && pieces[0] === '' ? '\\S+' : '.+') + piece)
+  return new RegExp(`^${pieces[0]}${parts.join('')}$`)
+})
+
+/** Whether the same call would be refused again, so retrying it is no use; a method prefix the list does not show is dropped. */
 export function refusedAgain(error: string | undefined): boolean {
-  const said = /^[a-z_]+(?:\.[a-z_]+)+: (.*)$/s.exec(error ?? '')
-  return !!said && refusals.includes(said[1]!)
+  if (!error) return false
+  const bare = error.replace(/^[a-z_]+(?:\.[a-z_]+)+: /, '')
+  return refusalPatterns.some((pattern) => pattern.test(error) || pattern.test(bare))
 }
 
 function actionOutcome(

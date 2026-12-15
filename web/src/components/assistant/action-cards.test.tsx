@@ -193,11 +193,14 @@ describe('action cards', () => {
     expect(within(failed).getByRole('button', { name: 'Retry' })).toBeDefined()
   })
 
-  it('offers no Retry for an error that is a method then a whole fixed refusal sentence, and keeps it for any other error', async () => {
+  it('offers no Retry for a refusal the server repeats whatever the moment, and keeps it for any other error', async () => {
     const refusals = [
       'daily.environment: the card would show text shaped like a secret, so the Assistant cannot make this change. Make it yourself.',
       "daily.environment: only you change an agent's config files, config snapshots and definitions, even on a card. Change them in the dashboard or with cloudfield profile and cloudfield agent.",
       'run.inject: the Assistant runs this only from a card you approve in the Cloudfield app',
+      "daily.checkout.change: The Assistant does not change an agent's settings or sign-in files. Change them yourself.",
+      "The Assistant does not set variables that choose a provider, an endpoint or a key. Set AWS_PROFILE yourself in the workspace's environment settings.",
+      "run.children.allow: only you turn a session's subsessions on, from its More menu (Allow subsessions); the Assistant turns them off",
       "daily.edit: the Assistant cannot show or make this change. Each edit's old text must be found exactly once in a text file with LF line endings, and the change must alter the file, keep it within 1 MiB, fit a card of 32 KiB or 600 lines, change no sign-in setting and show no control character and nothing shaped like a secret. Make this change yourself.",
     ]
     const aside = await openPanel([
@@ -208,11 +211,12 @@ describe('action cards', () => {
         'run.inject: session run_fix has no live agent',
         'run.inject: the Assistant runs this only from a card you approve in the Cloudfield app, said the reviewer',
         'Retry later: the Assistant runs this only from a card you approve in the Cloudfield app',
+        "run.children.allow: your subsession setting is on, so following it turns this session's subsessions on; only you do that, from its More menu; the Assistant turns them off",
       ].map((other, i) => aether(1, `t${i}`, 'aether_message_session', 'failed', { raw_input: { run_id: 'run_fix', message: `retry ${i}` }, raw_output: other })),
       item('turn_end', 1, { stop_reason: 'end_turn' }),
     ])
     const failed = await within(aside).findAllByRole('group', { name: /^Message session fix-login\. Failed$/ })
-    expect(failed).toHaveLength(refusals.length + 3)
+    expect(failed).toHaveLength(refusals.length + 4)
     for (const [i, refusal] of refusals.entries()) {
       expect(within(failed[i]!).getByRole('alert').textContent).toBe(refusal)
       expect(within(failed[i]!).queryByRole('button', { name: 'Retry' })).toBeNull()
