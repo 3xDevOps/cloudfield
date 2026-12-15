@@ -252,3 +252,52 @@ func TestConnectorTurnsShellCannotReadAfterTheTurnEnds(t *testing.T) {
 	}
 	w.until(next.ID, protocol.AssistantQueueFailed)
 }
+
+// TestReadAfterAConnectorTurnNeedsTheMembersTurn: after a connector turn
+// whose adapter stopped and was replaced, a read behind assistant-access is refused with no
+// turn running and in a turn whose origin is not set yet, until a turn the
+// member started runs.
+func TestReadAfterAConnectorTurnNeedsTheMembersTurn(t *testing.T) {
+	w := newAccessQueueWorld(t)
+	m := w.svc.member(w.member)
+	turn := w.running("k0", chatGPT())
+	adapter := w.host.started()[w.from]
+	if err := w.svc.Cancel(t.Context(), w.member); err != nil {
+		t.Fatal(err)
+	}
+	w.until(turn.ID, protocol.AssistantQueueFailed)
+	for deadline := time.Now().Add(10 * time.Second); !adapter.stopped() || len(w.host.started()) < w.from+2 || m.live() == nil; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the connector turn's adapter was not replaced")
+		}
+	}
+	sock := filepath.Join(w.dir, "next.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() { _ = w.svc.toolServer(m).Serve(ctx, ln) }()
+	read := func() error { return coordtransport.Call(t.Context(), sock, testRead, struct{}{}, nil) }
+	wantRefused(t, read(), testRead+" needs a turn the member started")
+	m.mu.Lock()
+	m.running, m.origin = "entry-next", Origin{}
+	m.mu.Unlock()
+	err = read()
+	m.mu.Lock()
+	m.running = ""
+	m.mu.Unlock()
+	wantRefused(t, err, testRead+" needs a turn the member started")
+	next := w.running("k1", Door(protocol.AssistantDoorPhone))
+	if err = read(); err != nil {
+		t.Fatalf("%s in the member's turn after the connector turn = %v", testRead, err)
+	}
+	if err = w.call(testRead); err != nil {
+		t.Fatalf("%s on the new session's socket in the member's turn = %v", testRead, err)
+	}
+	if err = w.svc.Cancel(t.Context(), w.member); err != nil {
+		t.Fatal(err)
+	}
+	w.until(next.ID, protocol.AssistantQueueFailed)
+}
