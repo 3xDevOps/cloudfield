@@ -281,6 +281,8 @@ func Holds(a *store.Authority, ws domain.WorkspaceID, capability store.GrantCapa
 		return rules(string(capability) + " is not granted in this release")
 	case g == nil:
 		return rules("no grant in workspace " + string(ws))
+	case scopePaused(a) != nil:
+		return scopePausedDecision(scopePaused(a))
 	case a.Pause != nil:
 		return paused(a.Pause)
 	case g.Revoked:
@@ -296,11 +298,12 @@ func Holds(a *store.Authority, ws domain.WorkspaceID, capability store.GrantCapa
 }
 
 // Observes is whether a lets the delegate observe at now: a grant that is
-// not paused, revoked or expired holds a capability the ceiling allows.
+// not paused, in a workspace or on a server not paused, not revoked or
+// expired, holds a capability the ceiling allows.
 // Observe is the least capability, so any of them observes.
 func Observes(a *store.Authority, now time.Time) bool {
 	g := a.Grant
-	if g == nil || a.Pause != nil || g.Revoked || g.ExpiresAt != nil && !now.Before(*g.ExpiresAt) {
+	if g == nil || a.Pause != nil || scopePaused(a) != nil || g.Revoked || g.ExpiresAt != nil && !now.Before(*g.ExpiresAt) {
 		return false
 	}
 	return slices.ContainsFunc(g.Capabilities, func(c store.GrantCapability) bool { return slices.Contains(a.Ceiling.Capabilities, c) })
@@ -335,6 +338,9 @@ func (d *Decider) stopped(ctx context.Context, c Call) (Decision, error) {
 		}
 		if aerr != nil {
 			return Decision{Kind: CardOnly}, fmt.Errorf("grant: read the grant in %s: %w", ws, aerr)
+		}
+		if p := scopePaused(a); p != nil {
+			return scopePausedDecision(p), nil
 		}
 		if a.Grant != nil && a.Grant.Revoked {
 			return revoked(ws), nil
@@ -376,6 +382,23 @@ func (d *Decider) workspaces(ctx context.Context, c Call) ([]domain.WorkspaceID,
 
 func paused(p *store.Pause) Decision {
 	return Decision{Kind: CardOnly, Reason: "paused at " + p.PausedAt.UTC().Format(time.RFC3339) + " from " + p.Via}
+}
+
+// scopePaused is the server's Pause, else the workspace's, that a holds;
+// nil when neither does.
+func scopePaused(a *store.Authority) *store.ScopedPause {
+	if a.ServerPause != nil {
+		return a.ServerPause
+	}
+	return a.WorkspacePause
+}
+
+func scopePausedDecision(p *store.ScopedPause) Decision {
+	where := "server_paused: every Assistant on this server is paused"
+	if p.Scope != store.ServerScope {
+		where = "workspace_paused: every Assistant in workspace " + string(p.Workspace) + " is paused"
+	}
+	return Decision{Kind: CardOnly, Reason: where + " since " + p.PausedAt.UTC().Format(time.RFC3339) + " by " + string(p.PausedBy)}
 }
 
 func revoked(ws domain.WorkspaceID) Decision {
@@ -440,6 +463,9 @@ func (d *Decider) Unattended(ctx context.Context, c Call) (Decision, error) {
 		if err != nil {
 			return refuse(err.Error()), fmt.Errorf("grant: read the grant in %s: %w", ws, err)
 		}
+		if p := scopePaused(a); p != nil {
+			return refuse(scopePausedDecision(p).Reason), nil
+		}
 		if a.Grant != nil && a.Grant.Revoked {
 			return refuse("your grant in workspace " + string(ws) + " is revoked"), nil
 		}
@@ -499,6 +525,13 @@ func (d *Decider) Relay(ctx context.Context, member domain.MemberID, run *domain
 		return refuse(paused(pause).Reason), nil
 	case run.MemberID != member:
 		return refuse("session " + string(run.ID) + " is another member's, and your Assistant writes into it only in a turn"), nil
+	}
+	a, err := d.Store.DelegateAuthority(ctx, member, run.WorkspaceID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return refuse("the Pauses could not be read: " + err.Error()), fmt.Errorf("grant: read the grant in %s: %w", run.WorkspaceID, err)
+	}
+	if err == nil && a != nil && scopePaused(a) != nil {
+		return refuse(scopePausedDecision(scopePaused(a)).Reason), nil
 	}
 	return rules("the relay's card approved it"), nil
 }
