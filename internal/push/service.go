@@ -311,18 +311,25 @@ func (s *Service) consume(ctx context.Context, sub events.Subscription) {
 				s.budget(ctx, e, p)
 			case events.AssistantCardsPayload:
 				s.wg.Go(func() { s.cardsChanged(ctx, p.MemberID) })
+			case events.RunFinishOpenedPayload:
+				// Opening a run only ends a need, and a run with one is watched.
+				s.changed(ctx, e.RunID, false)
 			default:
-				s.changed(ctx, e.RunID)
+				s.changed(ctx, e.RunID, true)
 			}
 		}
 	}
 }
 
-// changed has the run read again, by its watcher or by a new one.
-func (s *Service) changed(ctx context.Context, id domain.RunID) {
+// changed has the run read again, by its watcher or, when start is set, by
+// a new one.
+func (s *Service) changed(ctx context.Context, id domain.RunID, start bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	signal, watching := s.watched[id]
+	if !watching && !start {
+		return
+	}
 	if !watching {
 		signal = make(chan struct{}, 1)
 		s.watched[id] = signal

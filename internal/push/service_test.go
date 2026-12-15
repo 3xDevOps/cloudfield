@@ -1194,6 +1194,22 @@ func TestARefusedSubsessionIsClearedOnceOpenedOrArchived(t *testing.T) {
 	}
 }
 
+func TestOpeningARunWithNoNeedReadsNothing(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	heard := &sink{heard: make(chan string, 64)}
+	h.sink = heard
+	_ = h.svc.Close()
+	h.start()
+	run := h.run(h.ada, "Port the schema", domain.LaunchACP)
+	h.publish(run, events.RunFinishOpenedPayload{})
+	select {
+	case got := <-heard.heard:
+		t.Fatalf("the run was read: %s", got)
+	case <-time.After(testQuiet):
+	}
+}
+
 func TestASubsessionOutcomeIsNeverPushed(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
