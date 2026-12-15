@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -248,7 +249,8 @@ func sessionName(run *domain.Run) string { return cmp.Or(run.Title, string(run.I
 // another pair of commits withdraws the waiting one as replaced and is a
 // new request, waiting since the first. A merge request withdraws the
 // run's waiting merge requests for its pull request as replaced, in the
-// transaction that records it.
+// transaction that records it; hiding or announcing those once it is
+// recorded is logged when it fails, as the new request stands.
 func (s *Service) Raise(ctx context.Context, r Request) (string, error) {
 	run, err := s.sessions.Run(ctx, r.RunID)
 	if err != nil {
@@ -264,7 +266,6 @@ func (s *Service) Raise(ctx context.Context, r Request) (string, error) {
 	if r.Kind != RequestMerge {
 		waiting, err = s.store.WaitingCarryRequest(ctx, row)
 	}
-	var replaced error
 	switch {
 	case r.Kind == RequestMerge:
 		row.CreatedAt = s.now()
@@ -272,7 +273,9 @@ func (s *Service) Raise(ctx context.Context, r Request) (string, error) {
 		if rerr != nil {
 			return "", fmt.Errorf("carry: raise %s: %w", r.Kind, rerr)
 		}
-		replaced = s.withdrawn(ctx, r.RunID, gone, MergesReplaced, r.PRNumber)
+		if werr := s.withdrawn(ctx, r.RunID, gone, MergesReplaced, r.PRNumber); werr != nil {
+			slog.Warn("carry: hide the merge requests a new one replaced", "run", r.RunID, "request", row.ID, "error", werr)
+		}
 	case err == nil && r.Kind == RequestForcePush && (r.Old != waiting.Old || r.New != waiting.New):
 		// An answer allows the pair its item showed: other commits are a
 		// new request, waiting since the first.
@@ -305,9 +308,9 @@ func (s *Service) Raise(ctx context.Context, r Request) (string, error) {
 		return row.ID, fmt.Errorf("carry: show request %s: %w", row.ID, err)
 	}
 	if err = s.sessions.ShowRequest(ctx, r.RunID, row.ID, RequestTitle(shown, sessionName(run)), owner, row.CreatedAt); err != nil {
-		return row.ID, errors.Join(fmt.Errorf("carry: show request %s: %w", row.ID, err), replaced)
+		return row.ID, fmt.Errorf("carry: show request %s: %w", row.ID, err)
 	}
-	return row.ID, replaced
+	return row.ID, nil
 }
 
 // RequestMerge raises a merge request for the pull request m names.

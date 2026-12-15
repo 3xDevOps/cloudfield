@@ -102,7 +102,8 @@ func TestWithdrawMergesLeavesTheKeptAndOtherPullRequests(t *testing.T) {
 }
 
 // TestMergeRequestReplacesTheWaitingOne: a new merge request for a pull
-// request withdraws the waiting one as replaced and shows in its place.
+// request withdraws the waiting one as replaced and shows in its place,
+// and is raised even when hiding the older one fails.
 func TestMergeRequestReplacesTheWaitingOne(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
@@ -113,9 +114,10 @@ func TestMergeRequestReplacesTheWaitingOne(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.Base = "dev"
+	f.sessions.HideErr = errors.New("the event bus is closed")
 	next, err := f.svc.RequestMerge(ctx, *r, f.ws.ID, m)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("a merge request whose older one could not be hidden = %v; want it raised", err)
 	}
 	if got, gerr := f.svc.Get(ctx, first); gerr != nil || got.State != carry.RequestWithdrawn || got.Result != carry.MergesReplaced {
 		t.Fatalf("first request = %+v, %v; want withdrawn as replaced", got, gerr)
