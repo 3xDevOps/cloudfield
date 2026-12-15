@@ -20,7 +20,7 @@ func (unreadableMarks) WroteCarried(context.Context, domain.RunID) (bool, error)
 	return false, errors.New("disk I/O error")
 }
 
-func TestReadableIsTheTreeAndItsOwner(t *testing.T) {
+func TestReadableByKind(t *testing.T) {
 	f := newFixture(t)
 	ctx := t.Context()
 	root, outside := f.run(t, f.owner.ID), f.run(t, f.owner.ID)
@@ -33,8 +33,9 @@ func TestReadableIsTheTreeAndItsOwner(t *testing.T) {
 		run    domain.RunID
 		want   bool
 	}{
-		{"the owner", carry.Viewer{Member: f.owner.ID}, root.ID, true},
-		{"another member", carry.Viewer{Member: f.other.ID}, root.ID, false},
+		{"the owner's Assistant", carry.Viewer{Member: f.owner.ID}, root.ID, true},
+		{"another member's Assistant", carry.Viewer{Member: f.other.ID}, root.ID, false},
+		{"another member as a person", carry.Person(f.other.ID), root.ID, true},
 		{"a session of the tree", carry.Viewer{Member: f.owner.ID, Run: root.ID}, root.ID, true},
 		{"the owner's session outside the tree", carry.Viewer{Member: f.owner.ID, Run: outside.ID}, root.ID, false},
 		{"another member, of a tree nobody carries", carry.Viewer{Member: f.other.ID}, outside.ID, true},
@@ -45,11 +46,17 @@ func TestReadableIsTheTreeAndItsOwner(t *testing.T) {
 	}
 	line := fmt.Sprintf(carry.HiddenLine, "Ada")
 	if got, hidden := f.svc.Reads(carry.Viewer{Member: f.other.ID}).Text(ctx, root.ID, "a summary"); got != line || !hidden {
-		t.Errorf("another member reads %q (hidden %v), want %q", got, hidden, line)
+		t.Errorf("another member's Assistant reads %q (hidden %v), want %q", got, hidden, line)
+	}
+	if got, hidden := f.svc.Reads(carry.Person(f.other.ID)).Text(ctx, root.ID, "a summary"); got != "a summary" || hidden {
+		t.Errorf("another member reads %q (hidden %v), want the summary", got, hidden)
 	}
 	unread := carry.NewService(unreadableMarks{f.db}, &carrytest.Marks{}, nil)
 	if unread.Readable(ctx, carry.Viewer{Member: f.owner.ID}, outside.ID) {
-		t.Error("a failed read of the mark lets the text be read")
+		t.Error("a failed read of the mark lets an agent read the text")
+	}
+	if !unread.Readable(ctx, carry.Person(f.other.ID), outside.ID) {
+		t.Error("a failed read of the mark keeps the text from a person")
 	}
 }
 
@@ -97,8 +104,9 @@ func TestEveryCopyOfWhatACarriedSessionWroteReadsAsTheLine(t *testing.T) {
 		reads  *carry.Reads
 		hidden bool
 	}{
-		{"another member", f.svc.Reads(carry.Viewer{Member: f.other.ID}), true},
-		{"the owner", f.svc.Reads(carry.Viewer{Member: f.owner.ID}), false},
+		{"another member's Assistant", f.svc.Reads(carry.Viewer{Member: f.other.ID}), true},
+		{"the owner's Assistant", f.svc.Reads(carry.Viewer{Member: f.owner.ID}), false},
+		{"another member", f.svc.Reads(carry.Person(f.other.ID)), false},
 	} {
 		want := func(got, text, hidden string) {
 			t.Helper()
@@ -120,19 +128,10 @@ func TestEveryCopyOfWhatACarriedSessionWroteReadsAsTheLine(t *testing.T) {
 		ev := c.reads.Event(ctx, events.Event{RunID: root.ID, Payload: events.RunInputPayload{PendingInputs: []domain.RunInputRequest{
 			{ID: "carry-1", SessionID: domain.CarrySessionID, Title: "Start ibex title?"}}}})
 		want(ev.Payload.(events.RunInputPayload).PendingInputs[0].Title, "Start ibex title?", name)
-		for _, gated := range []bool{true, false} {
-			carry.TranscriptsGated = gated
-			detail := "ibex detail"
-			if c.hidden && gated {
-				detail = line
-			}
-			ev = c.reads.Event(ctx, events.Event{RunID: root.ID, Payload: events.AgentEventPayload{Kind: events.AgentToolCall, Detail: "ibex detail"}})
-			if got := ev.Payload.(events.AgentEventPayload).Detail; got != detail {
-				t.Errorf("%s reads the activity detail %q with transcripts gated %v, want %q", c.who, got, gated, detail)
-			}
-		}
-		carry.TranscriptsGated = false
-		read := f.svc.ReadRun(ctx, map[bool]domain.MemberID{true: f.other.ID, false: f.owner.ID}[c.hidden], root)
+		ev = c.reads.Event(ctx, events.Event{RunID: root.ID, Payload: events.AgentEventPayload{Kind: events.AgentToolCall, Detail: "ibex detail"}})
+		want(ev.Payload.(events.AgentEventPayload).Detail, "ibex detail", line)
+		read := *root
+		c.reads.DomainRun(ctx, &read)
 		want(read.Title, root.Title, name)
 	}
 }

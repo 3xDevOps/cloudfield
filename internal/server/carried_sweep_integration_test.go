@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/coord"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
@@ -366,12 +365,6 @@ func init() {
 	}
 }
 
-// sweepTranscripts are the methods that read a session's transcripts: while
-// carry.TranscriptsGated is false a carried session's transcripts read as
-// they are, so the sweep does not call them.
-var sweepTranscripts = []string{protocol.MethodTerminalHistory, protocol.MethodRunACPHistory, protocol.MethodRunACPItem,
-	protocol.MethodRunEvidenceTranscript}
-
 // sweepSkipResults are the result types of the methods in sweepSkips that
 // the sshd tests in sweepSkipUnits do not call as an outsider.
 var sweepSkipResults = map[string]any{
@@ -545,8 +538,8 @@ func fillSweepStruct(v reflect.Value, values map[string]any) bool {
 // agent's title, the task and purpose it gives a subsession, that
 // subsession's report and its evidence packet, a question to its owner with
 // its options' labels, a question that took its default, a subsession's
-// notice and provisional report, and its request to start; and, while
-// carry.TranscriptsGated, in its transcripts: its agent's activity detail,
+// notice and provisional report, and its request to start; and in its
+// transcripts: its agent's activity detail,
 // its ACP history, its terminal output and the evidence transcript that
 // copies it. It
 // then calls every method of the control channel's registry as a member
@@ -554,20 +547,8 @@ func fillSweepStruct(v reflect.Value, values map[string]any) bool {
 // who controls the session, reads the event stream with its history as each,
 // and reads the push the controller is sent: the canary is nowhere, while
 // carried and after the owner takes the tree over. The owner and a session
-// of the tree still read it. It runs with carry.TranscriptsGated set each
-// way; while false, the sweep does not call sweepTranscripts.
+// of the tree still read it.
 func TestCarriedTextSweep(t *testing.T) {
-	for _, gated := range []bool{true, false} {
-		t.Run(map[bool]string{true: "on", false: "off"}[gated], func(t *testing.T) {
-			was := carry.TranscriptsGated
-			carry.TranscriptsGated = gated
-			t.Cleanup(func() { carry.TranscriptsGated = was })
-			sweepCarriedSession(t)
-		})
-	}
-}
-
-func sweepCarriedSession(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
 	t.Setenv("AETHER_FAKE_AGENT", "fake-agent {task}")
@@ -589,12 +570,7 @@ func sweepCarriedSession(t *testing.T) {
 		provisional = "quokkaprovisional last words"
 		question    = "quokkaquestion: which way?"
 	)
-	// Every outsider reads a carried session's transcripts unless they are
-	// gated, so the canary starts them only then.
-	transcript := "wombat"
-	if carry.TranscriptsGated {
-		transcript = sweepCanary
-	}
+	transcript := sweepCanary
 	for _, task := range []string{rootTask, otherTask, child2Task} {
 		e.e2e(t).script(task, func(*e2eContainer) { <-release })
 	}
@@ -902,7 +878,7 @@ func sweepCarriedSession(t *testing.T) {
 		for _, o := range outsiders {
 			leaked(pass, o.name, "the event stream", drain(o.id))
 			for _, method := range registry {
-				if _, skip := sweepSkips[method]; skip || !carry.TranscriptsGated && slices.Contains(sweepTranscripts, method) {
+				if _, skip := sweepSkips[method]; skip {
 					continue
 				}
 				proto, ok := sweepParams[method]

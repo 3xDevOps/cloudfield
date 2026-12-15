@@ -1,6 +1,7 @@
 package carry
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -12,42 +13,47 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-// HiddenLine is what a reader reads in place of text a carried session
-// wrote, with the name of its tree's owner.
-const HiddenLine = "Only %s and this session's own sessions can read what a carried session reports."
+// HiddenLine is what an agent outside a carried session's tree reads in
+// place of text the session wrote, with the name of the tree's owner;
+// HiddenLineNoName when that name cannot be read.
+const (
+	HiddenLine       = "Only %s and this session's own sessions' agents can read what a carried session writes."
+	HiddenLineNoName = "Only the owner and this session's own sessions' agents can read what a carried session writes."
+)
 
-// HiddenTitle is what a reader reads in place of a title a carried session
-// set, with the name of its tree's owner.
+// HiddenTitle is what such an agent reads in place of a title the session
+// set, with the name of the tree's owner, or hiddenOwner when that name
+// cannot be read.
 const HiddenTitle = "%s's carried session"
 
-// TranscriptsGated puts a carried session's transcripts behind the same
-// gate as the rest of what it writes: its agent's activity details, its
-// ACP and terminal history and its evidence transcripts. It stays false
-// until that rule is decided; tests set it to prove both reads.
-var TranscriptsGated = false
-
-// hiddenOwner names the owner in HiddenLine and HiddenTitle when the
-// owner's name cannot be read.
-const hiddenOwner = "its owner"
+const hiddenOwner = "Its owner"
 
 // waitedSummary starts the scheduler's reason for a wait that went stale
 // (its waitedReasonPrefix); after the span, ": " and the agent's summary.
 const waitedSummary = "no update for "
 
-// Viewer is who reads what a session wrote: a member, or, with Run set, a
-// session, which reads as a session of its own tree whatever member it
-// runs for.
+// Viewer is who reads what a session wrote. A person, built by Person,
+// reads everything. Every other Viewer is an agent: a session, with Run
+// set, which reads as a session of its own tree whatever member it runs
+// for, or an agent acting for Member, such as their Assistant or a
+// connector.
 type Viewer struct {
 	Member domain.MemberID
 	Run    domain.RunID
+	person bool
 }
 
-// Readable reports whether reader may read what run wrote: always, unless
-// run writes as a carried session or once did (store WroteCarried), and
-// then only the tree's owner and the sessions of the tree. A failed read
-// answers false.
+// Person is member reading as a person.
+func Person(member domain.MemberID) Viewer {
+	return Viewer{Member: member, person: true}
+}
+
+// Readable reports whether reader may read what run wrote: a person
+// always; an agent unless run writes as a carried session or once did
+// (store WroteCarried), and then only the tree's owner's agents and the
+// sessions of the tree. A failed read answers false.
 func (s *Service) Readable(ctx context.Context, reader Viewer, run domain.RunID) bool {
-	if s == nil {
+	if s == nil || reader.person {
 		return true
 	}
 	marked, err := s.store.WroteCarried(ctx, run)
@@ -93,49 +99,62 @@ func SessionReason(reason string, activity domain.RunActivity) bool {
 type Reads struct {
 	s      *Service
 	reader Viewer
-	owners map[domain.RunID]string
+	owners map[domain.RunID]hiding
 }
 
-// Reads returns reader's Reads; a nil Service hides nothing.
+// hiding is whether a reader reads the line in place of what a session
+// wrote, and the name of its tree's owner, "" when it cannot be read.
+type hiding struct {
+	hidden bool
+	owner  string
+}
+
+// Reads returns reader's Reads: nil, which hides nothing, for a person or
+// a nil Service.
 func (s *Service) Reads(reader Viewer) *Reads {
-	return &Reads{s: s, reader: reader, owners: map[domain.RunID]string{}}
+	if s == nil || reader.person {
+		return nil
+	}
+	return &Reads{s: s, reader: reader, owners: map[domain.RunID]hiding{}}
 }
 
 // Line is the line reader reads in place of what run wrote, "" when it
 // reads the text itself.
 func (v *Reads) Line(ctx context.Context, run domain.RunID) string {
-	if owner := v.owner(ctx, run); owner != "" {
-		return fmt.Sprintf(HiddenLine, owner)
+	h := v.hidden(ctx, run)
+	switch {
+	case !h.hidden:
+		return ""
+	case h.owner == "":
+		return HiddenLineNoName
 	}
-	return ""
+	return fmt.Sprintf(HiddenLine, h.owner)
 }
 
-// owner names the owner of run's tree when reader does not read what run
-// wrote, "" when it does.
-func (v *Reads) owner(ctx context.Context, run domain.RunID) string {
-	if v == nil || v.s == nil || run == "" {
-		return ""
+func (v *Reads) hidden(ctx context.Context, run domain.RunID) hiding {
+	if v == nil || run == "" {
+		return hiding{}
 	}
-	if name, ok := v.owners[run]; ok {
-		return name
+	if h, ok := v.owners[run]; ok {
+		return h
 	}
-	name := ""
+	var h hiding
 	if !v.s.Readable(ctx, v.reader, run) {
-		name = v.s.ownerName(ctx, run)
+		h = hiding{hidden: true, owner: v.s.ownerName(ctx, run)}
 	}
-	v.owners[run] = name
-	return name
+	v.owners[run] = h
+	return h
 }
 
 func (s *Service) ownerName(ctx context.Context, run domain.RunID) string {
 	_, owner, err := s.store.CarryTreeOwner(ctx, run)
 	if err != nil || owner == "" || s.sessions == nil {
-		return hiddenOwner
+		return ""
 	}
-	if name, nerr := s.sessions.Name(ctx, owner); nerr == nil && name != "" {
+	if name, nerr := s.sessions.Name(ctx, owner); nerr == nil {
 		return name
 	}
-	return hiddenOwner
+	return ""
 }
 
 // Text is text run's session wrote as reader reads it, and whether it is
@@ -148,15 +167,6 @@ func (v *Reads) Text(ctx context.Context, run domain.RunID, text string) (string
 		return line, true
 	}
 	return text, false
-}
-
-// Transcript is the line reader reads in place of run's transcript, "" when
-// it reads the transcript (TranscriptsGated).
-func (v *Reads) Transcript(ctx context.Context, run domain.RunID) string {
-	if !TranscriptsGated {
-		return ""
-	}
-	return v.Line(ctx, run)
 }
 
 // Reason is run's status reason as reader reads it: a reason the session
@@ -196,10 +206,11 @@ func (v *Reads) Title(ctx context.Context, run domain.RunID, title string) (stri
 // Name is what reader reads in place of a name run's session gave itself
 // (HiddenTitle), "" when it reads the name.
 func (v *Reads) Name(ctx context.Context, run domain.RunID) string {
-	if owner := v.owner(ctx, run); owner != "" {
-		return fmt.Sprintf(HiddenTitle, owner)
+	h := v.hidden(ctx, run)
+	if !h.hidden {
+		return ""
 	}
-	return ""
+	return fmt.Sprintf(HiddenTitle, cmp.Or(h.owner, hiddenOwner))
 }
 
 // WireRun puts in r, in place of each field its session or its parent
@@ -296,8 +307,8 @@ func (v *Reads) DomainRun(ctx context.Context, r *domain.Run) {
 }
 
 // Event is ev as reader reads it: a report or a status reason a carried
-// session wrote becomes the line, marked as such, and an activity detail
-// its agent wrote the line (Transcript).
+// session wrote becomes the line, marked as such, and so does an activity
+// detail its agent wrote.
 func (v *Reads) Event(ctx context.Context, ev events.Event) events.Event {
 	switch p := ev.Payload.(type) {
 	case events.TimelinePayload:
@@ -325,7 +336,7 @@ func (v *Reads) Event(ctx context.Context, ev events.Event) events.Event {
 		if p.Detail == "" {
 			return ev
 		}
-		if line := v.Transcript(ctx, ev.RunID); line != "" {
+		if line := v.Line(ctx, ev.RunID); line != "" {
 			p.Detail = line
 			ev.Payload = p
 		}

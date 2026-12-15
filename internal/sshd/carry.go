@@ -53,7 +53,7 @@ func (s *Server) carryLiftCall(ctx context.Context, member domain.MemberID, raw 
 // transcriptRefusal refuses member run's transcript, with the line as its
 // message, when they read the line in its place (carry.Reads.Transcript).
 func (s *Server) transcriptRefusal(ctx context.Context, member domain.MemberID, run domain.RunID) *protocol.Error {
-	if line := s.cfg.Carry.Reads(carry.Viewer{Member: member}).Transcript(ctx, run); line != "" {
+	if line := s.cfg.Carry.Reads(carry.Viewer{Member: member}).Line(ctx, run); line != "" {
 		return &protocol.Error{Code: protocol.CodeDenied, Message: line}
 	}
 	return nil

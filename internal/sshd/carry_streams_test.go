@@ -112,16 +112,9 @@ func (c *carriedStreamEnv) attach(t *testing.T, member domain.MemberID, framed b
 	return term, ack, err
 }
 
-// eachGate runs f with carry.TranscriptsGated true, then false.
+// eachGate runs f with the transcripts gated.
 func eachGate(t *testing.T, f func(t *testing.T, gated bool)) {
-	for _, gated := range []bool{true, false} {
-		t.Run(fmt.Sprintf("gated=%v", gated), func(t *testing.T) {
-			was := carry.TranscriptsGated
-			carry.TranscriptsGated = gated
-			t.Cleanup(func() { carry.TranscriptsGated = was })
-			f(t, gated)
-		})
-	}
+	f(t, true)
 }
 
 func TestCarriedAttachReachesOnlyItsOwner(t *testing.T) {
