@@ -139,7 +139,7 @@ func TestDailyLaunchCardShowsBranchEffortAndPromptsWhole(t *testing.T) {
 			t.Fatalf("line %d = %+v, want %+v", i, d.Lines[i], want[i])
 		}
 	}
-	if d.Warning != "This session will run tools without asking you." || d.Confirm != "Launch" {
+	if d.Warning != "This session will run tools without asking you." || d.Confirm != "Launch with always allow" {
 		t.Fatalf("warning %q, confirm %q", d.Warning, d.Confirm)
 	}
 	if !strings.Contains(card.Summary, branch) || !strings.Contains(card.Summary, "tool requests always allowed") {

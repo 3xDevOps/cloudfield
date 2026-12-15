@@ -154,7 +154,8 @@ passes it, and its card offers no **Always approve**. With
 branch, the effort, the choice and the whole task. For `allow` it reads
 "Always allow: Cloudfield answers this session's tool requests, and its
 subsessions', with allow once, without asking you" and warns "This session
-will run tools without asking you." A launch that names `effort` alone
+will run tools without asking you." Its button is **Launch with always
+allow**. A launch that names `effort` alone
 passes a rule whose key names the same effort, as before.
 
 The card of a launch with extra repositories (`extra_workspace_ids`) or a

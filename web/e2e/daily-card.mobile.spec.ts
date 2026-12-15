@@ -98,8 +98,8 @@ test('allow warning visible with Confirm', async ({ page, aether }) => {
   expect(await warning.evaluate((line) => getComputedStyle(line).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)')
   // The title names the workspace, so the line under it does not repeat it.
   await expect(waiting.getByText(workspace.name, { exact: true })).toHaveCount(0)
-  await expect(bar.getByRole('button', { name: 'Launch', exact: true })).toBeInViewport()
-  await inReach(page, waiting, 'Launch')
+  await expect(bar.getByRole('button', { name: 'Launch with always allow', exact: true })).toBeInViewport()
+  await inReach(page, waiting, 'Launch with always allow')
 })
 
 test('a checkout card keeps its target label on a line and its diff on the first screen', async ({ page, aether }) => {
