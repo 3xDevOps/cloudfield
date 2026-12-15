@@ -997,7 +997,7 @@ func (s *Service) resetLocked(ctx context.Context, m *member, reason ContextRepl
 	if err != nil {
 		return err
 	}
-	if err = s.replaceConversation(ctx, m, row, floor); err != nil {
+	if err = s.replaceConversation(ctx, m, row); err != nil {
 		return errors.Join(err, s.restoreLog(m.id, kept))
 	}
 	s.retireConversation(m)
@@ -1007,11 +1007,12 @@ func (s *Service) resetLocked(ctx context.Context, m *member, reason ContextRepl
 	return nil
 }
 
-// replaceConversation puts the next log in place, then discards what the
-// ended conversation left and starts the next generation.
-func (s *Service) replaceConversation(ctx context.Context, m *member, row *store.AssistantSession, floor int64) error {
-	if err := replaceLog(s.logPath(m.id), floor); err != nil {
-		return fmt.Errorf("assistant: start the next item log: %w", err)
+// replaceConversation removes the ended conversation's item log, then
+// discards what else it left and starts the next generation. The next log
+// starts above the stored floor when it is created.
+func (s *Service) replaceConversation(ctx context.Context, m *member, row *store.AssistantSession) error {
+	if err := removeLog(s.logPath(m.id)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("assistant: remove the item log: %w", err)
 	}
 	if err := s.stopStale(ctx, m, row); err != nil {
 		return err

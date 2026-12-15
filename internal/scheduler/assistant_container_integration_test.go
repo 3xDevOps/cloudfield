@@ -176,7 +176,7 @@ func TestIntegrationAssistantContainerIsolationDocker(t *testing.T) {
 			t.Errorf("%s from the member's home is visible to the assistant: %s", p, out)
 		}
 	}
-	if code, out := assistant.sh(t, "grep -rl -e run-planted-7c1 -e ada-login /root /assistant /opt/aether-assistant /etc /run /tmp"); code != 1 {
+	if code, out := assistant.sh(t, "find /root /assistant /opt/aether-assistant /etc /run /tmp -type f -exec grep -l -e run-planted-7c1 -e ada-login {} +"); code != 1 {
 		t.Errorf("a file from Ada's home reached the assistant container: %s", out)
 	}
 	assistant.want(t, `[ -d `+coordtransport.AssistantMountDir+` ] && [ -f `+coordtransport.BinaryPath+` ] && echo ok`, "ok\n")

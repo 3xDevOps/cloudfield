@@ -28,8 +28,8 @@ var hookLimit = func(ctx context.Context) (context.Context, context.CancelFunc) 
 	return context.WithTimeout(ctx, contextReplacedLimit)
 }
 
-// replaceLog is acphost.ReplaceLogAfter; tests make it fail.
-var replaceLog = acphost.ReplaceLogAfter
+// removeLog is os.Remove; tests make it fail.
+var removeLog = os.Remove
 
 // ContextReplaceReason is why the Assistant's context is about to be
 // replaced.

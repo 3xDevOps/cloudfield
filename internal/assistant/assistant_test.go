@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -311,14 +312,8 @@ func TestResetStartsANewGeneration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if l, openErr := acphost.OpenLogReadOnly(s.logPath("m1")); openErr != nil || l.LastSeq() != 3 {
-		t.Fatalf("log after reset: %v, want one that continues after seq 3", openErr)
-	} else {
-		page, histErr := l.History(0x7fffffffffffffff, 10)
-		_ = l.Close()
-		if histErr != nil || len(page.Items) != 0 {
-			t.Fatalf("items after reset: %+v %v, want none", page.Items, histErr)
-		}
+	if _, statErr := os.Stat(s.logPath("m1")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("log after reset: %v, want it removed", statErr)
 	}
 	if row, _ := db.GetAssistantSession(t.Context(), "m1"); row == nil || row.LastSeq != 3 {
 		t.Fatalf("stored floor after reset = %+v, want 3", row)
@@ -328,6 +323,9 @@ func TestResetStartsANewGeneration(t *testing.T) {
 	}
 	if generation, _ := s.Generation(t.Context(), "m1"); generation != 1 {
 		t.Fatalf("generation = %d, want 1", generation)
+	}
+	if err = s.ensureLog(t.Context(), "m1"); err != nil {
+		t.Fatal(err)
 	}
 	log(5)
 

@@ -62,8 +62,13 @@ func newReplaceWorld(t *testing.T) *replaceWorld {
 	return w
 }
 
+// add appends n items to the member's item log, created as the service's
+// writers create it.
 func (w *replaceWorld) add(n int) {
 	w.t.Helper()
+	if err := w.svc.ensureLog(w.t.Context(), w.m.id); err != nil {
+		w.t.Fatal(err)
+	}
 	l, err := acphost.OpenLog(w.svc.logPath(w.m.id))
 	if err != nil {
 		w.t.Fatal(err)
@@ -138,17 +143,14 @@ func TestItemSeqsContinueAcrossConversations(t *testing.T) {
 	if row, err := w.db.GetAssistantSession(t.Context(), "m1"); err != nil || row.LastSeq != 3 {
 		t.Fatalf("stored floor = %+v, %v, want 3", row, err)
 	}
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("item log after a reset: %v, want it removed", err)
 	}
 	if err := w.reset(t.Context(), ReplaceNewConversation); err != nil {
 		t.Fatal(err)
 	}
-	if got := lastSeq(t, path); got != 3 {
-		t.Fatalf("log after a reset without one continues after %d, want the stored floor 3", got)
-	}
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
+	if row, err := w.db.GetAssistantSession(t.Context(), "m1"); err != nil || row.LastSeq != 3 {
+		t.Fatalf("stored floor after a reset without a log = %+v, %v, want 3", row, err)
 	}
 	if err := w.svc.record(t.Context(), w.m, acphost.Notice{Title: "after"}); err != nil {
 		t.Fatal(err)
@@ -169,8 +171,8 @@ func TestMissingLogStartsAboveTheFloorWhenAnAdapterStarts(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.crash()
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("item log after a reset: %v, want it removed", err)
 	}
 	w.start()
 	got := items(t, path)
@@ -220,11 +222,11 @@ func TestFailedLogReplaceKeepsTheGeneration(t *testing.T) {
 	if err := w.db.AddAssistantCard(t.Context(), card); err != nil {
 		t.Fatal(err)
 	}
-	// The rename lands, then its directory sync fails.
-	replaceLog = func(p string, seq int64) error {
-		return errors.Join(acphost.ReplaceLogAfter(p, seq), errors.New("sync failed"))
+	// The removal lands, then fails all the same.
+	removeLog = func(p string) error {
+		return errors.Join(os.Remove(p), errors.New("sync failed"))
 	}
-	t.Cleanup(func() { replaceLog = acphost.ReplaceLogAfter })
+	t.Cleanup(func() { removeLog = os.Remove })
 	if err := w.reset(t.Context(), ReplaceNewConversation); err == nil {
 		t.Fatal("new conversation whose log could not be replaced succeeded")
 	}
@@ -246,15 +248,15 @@ func TestFailedLogReplaceKeepsTheGeneration(t *testing.T) {
 	if kept, _ := filepath.Glob(path + keptSuffix + "*"); len(kept) != 0 {
 		t.Fatalf("ended logs left = %v, want none", kept)
 	}
-	replaceLog = acphost.ReplaceLogAfter
+	removeLog = os.Remove
 	if err := w.reset(t.Context(), ReplaceNewConversation); err != nil {
 		t.Fatal(err)
 	}
 	if g := w.generation(); g != 1 {
 		t.Fatalf("generation after the repeat = %d, want 1", g)
 	}
-	if got := items(t, path); len(got) != 0 {
-		t.Fatalf("items of the new generation = %+v, want none of the one before", got)
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("item log after the repeat: %v, want it removed", err)
 	}
 }
 
@@ -292,7 +294,7 @@ func TestStartFinishesAnInterruptedReplacement(t *testing.T) {
 		w.add(2)
 		path := w.svc.logPath(w.m.id)
 		kept := path + keptSuffix + "0"
-		if err := errors.Join(os.Link(path, kept), acphost.ReplaceLogAfter(path, 2)); err != nil {
+		if err := errors.Join(os.Link(path, kept), os.Remove(path)); err != nil {
 			t.Fatal(err)
 		}
 		if committed {
@@ -305,12 +307,12 @@ func TestStartFinishesAnInterruptedReplacement(t *testing.T) {
 		if err := svc.Resume(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		want := 2
 		if committed {
-			want = 0
-		}
-		if got := items(t, path); len(got) != want {
-			t.Fatalf("committed %v: items after the start = %+v, want %d", committed, got, want)
+			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("committed: item log after the start: %v, want it removed", err)
+			}
+		} else if got := items(t, path); len(got) != 2 {
+			t.Fatalf("not committed: items after the start = %+v, want the conversation's two", got)
 		}
 		if _, err := os.Stat(kept); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("committed %v: ended log after the start: %v, want it gone", committed, err)
@@ -342,8 +344,8 @@ func TestEndedConversationTakesNoWrites(t *testing.T) {
 	if err := action(); !errors.Is(err, errConversationEnded) {
 		t.Fatalf("action of the ended conversation = %v, want errConversationEnded", err)
 	}
-	b, err := json.Marshal(items(t, w.svc.logPath(w.m.id)))
-	if err != nil {
+	b, err := os.ReadFile(w.svc.logPath(w.m.id))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
 	}
 	if bytes.Contains(b, []byte("marker-41aa")) {
@@ -448,7 +450,7 @@ func TestReplacementFinishesAfterItsCallerStopsWaiting(t *testing.T) {
 		t.Fatal("the hooks finished within the caller's deadline; the test proves nothing")
 	}
 	path := w.svc.logPath(w.m.id)
-	if calls != 2 || w.generation() != 1 || lastSeq(t, path) != 1 || len(items(t, path)) != 0 {
+	if _, err := os.Stat(path); calls != 2 || w.generation() != 1 || !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("calls %d generation %d, want both hooks and one completed replacement", calls, w.generation())
 	}
 }
