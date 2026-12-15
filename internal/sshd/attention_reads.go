@@ -3,6 +3,7 @@ package sshd
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -23,7 +24,10 @@ var sessionReasonKinds = map[string]bool{
 // attentionReads puts in each item, in place of what a carried session
 // wrote that member does not read, what they read: its title as Reads
 // reads the run, and the line for a status reason the session wrote, the
-// question it asks and the title of its request.
+// question it asks with its options' labels and the label of a default it
+// took, and its agent's request: its title and its options' labels, with
+// no form or link. A request the server raised for it reads as the server
+// wrote it, a carried session's to its person as Name.
 func (s *Server) attentionReads(ctx context.Context, member domain.MemberID, lists ...[]protocol.AttentionItem) error {
 	if s.cfg.Carry == nil {
 		return nil
@@ -52,11 +56,24 @@ func (s *Server) attentionReads(ctx context.Context, member domain.MemberID, lis
 			if read.Reason != run.Reason && sessionReasonKinds[it.Kind] {
 				it.Reason = line
 			}
-			if it.Question != nil {
-				it.Question.Text, it.Question.Reason = line, ""
+			if q := it.Question; q != nil {
+				q.Text, q.Reason = line, ""
+				for o := range q.Options {
+					q.Options[o].Label = line
+				}
+				if q.State == protocol.QuestionDefaulted {
+					it.Reason = wentAhead + line
+				}
 			}
-			if it.Request != nil && it.Request.Carry {
-				it.Request.Title = reads.Name(ctx, id)
+			switch r := it.Request; {
+			case r == nil:
+			case r.Carry:
+				r.Title = reads.Name(ctx, id)
+			case !strings.HasPrefix(r.ID, domain.SudoRequestPrefix):
+				r.Title, r.Schema, r.URL = line, nil, ""
+				for o := range r.Options {
+					r.Options[o].Label = line
+				}
 			}
 		}
 	}
