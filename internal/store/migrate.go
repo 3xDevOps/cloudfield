@@ -3993,6 +3993,36 @@ CREATE TABLE carry_repo_ci (
 	stated_at INTEGER
 );
 `,
+	// v173: a carried session's owner may be asked to start it as an
+	// ordinary session.
+	`
+CREATE TABLE carry_requests_v173 (
+	id TEXT PRIMARY KEY,
+	run_id TEXT NOT NULL,
+	workspace_id TEXT NOT NULL,
+	kind TEXT NOT NULL CHECK (kind IN ('force_push', 'merge', 'github_login', 'publish', 'protected', 'unconfined_start')),
+	ref TEXT NOT NULL DEFAULT '',
+	old TEXT NOT NULL DEFAULT '',
+	new TEXT NOT NULL DEFAULT '',
+	pr_number INTEGER NOT NULL DEFAULT 0,
+	repository TEXT NOT NULL DEFAULT '',
+	head TEXT NOT NULL DEFAULT '',
+	base TEXT NOT NULL DEFAULT '',
+	login TEXT NOT NULL DEFAULT '',
+	merge_method TEXT NOT NULL DEFAULT '',
+	state TEXT NOT NULL CHECK (state IN ('waiting', 'allowed', 'denied', 'withdrawn', 'done', 'failed')),
+	created_at INTEGER NOT NULL,
+	decided_at INTEGER,
+	decided_by TEXT,
+	decided_device TEXT,
+	result TEXT NOT NULL DEFAULT ''
+);
+INSERT INTO carry_requests_v173 SELECT id, run_id, workspace_id, kind, ref, old, new, pr_number, repository, head, base, login,
+	merge_method, state, created_at, decided_at, decided_by, decided_device, result FROM carry_requests;
+DROP TABLE carry_requests;
+ALTER TABLE carry_requests_v173 RENAME TO carry_requests;
+CREATE INDEX idx_carry_requests_run ON carry_requests(run_id, state);
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

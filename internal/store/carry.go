@@ -49,6 +49,9 @@ type CarryStore interface {
 	FinishCarryRequest(ctx context.Context, id, from, to, result string) error
 	AllowedCarryRewrite(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, repository, ref, old, new string, notBefore time.Time) (string, error)
 	ConsumeCarryRewrite(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, repository, ref, old, new string, notBefore time.Time) (string, error)
+	// ConsumeCarryStart marks done run's oldest start request allowed at or
+	// after notBefore and returns its id, or "" when there is none.
+	ConsumeCarryStart(ctx context.Context, run domain.RunID, notBefore time.Time) (string, error)
 	StaleCarryForcePushes(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, ref string, at time.Time) ([]CarryRequest, error)
 	WithdrawCarryRequests(ctx context.Context, run domain.RunID, at time.Time) ([]CarryRequest, error)
 	// WithdrawCarryMerges withdraws run's waiting merge requests for pull
@@ -517,6 +520,21 @@ func (d *DB) carryRewrite(ctx context.Context, what, query string, run domain.Ru
 	}
 	if err != nil {
 		return "", fmt.Errorf("store: %s: %w", what, err)
+	}
+	return id, nil
+}
+
+func (d *DB) ConsumeCarryStart(ctx context.Context, run domain.RunID, notBefore time.Time) (string, error) {
+	var id string
+	err := d.db.QueryRowContext(ctx,
+		`UPDATE carry_requests SET state = 'done', result = 'started' WHERE id = (
+			SELECT id FROM carry_requests WHERE run_id = ? AND kind = 'unconfined_start' AND state = 'allowed' AND decided_at >= ?
+			ORDER BY decided_at LIMIT 1) RETURNING id`, run, notBefore.UnixNano()).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("store: consume carry start: %w", err)
 	}
 	return id, nil
 }

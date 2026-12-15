@@ -1,0 +1,57 @@
+package carry
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+)
+
+// startWindow is how long an allowed start may be taken by a start of the
+// session.
+const startWindow = time.Hour
+
+// Starter starts a stopped session again.
+type Starter interface {
+	StartAgain(ctx context.Context, run domain.RunID) error
+}
+
+// SetStarter sets what starts a session its owner allowed to start with
+// their GitHub login.
+func (s *Service) SetStarter(st Starter) { s.starter = st }
+
+// RequestStart asks the owner of run's tree to start run, which cannot
+// start as a carried session because of why, as an ordinary session with
+// their GitHub login. The session stays stopped while the request waits.
+func (s *Service) RequestStart(ctx context.Context, run domain.Run, why reason.Reason) (string, error) {
+	return s.Raise(ctx, Request{RunID: run.ID, WorkspaceID: run.WorkspaceID, Kind: RequestStart, Result: string(why)})
+}
+
+// TakeStart reports whether a start of run may go ahead with its owner's
+// GitHub login, and uses up the allowance: one allowed request lets one
+// start through within startWindow of the answer.
+func (s *Service) TakeStart(ctx context.Context, run domain.RunID) (bool, error) {
+	id, err := s.store.ConsumeCarryStart(ctx, run, s.now().Add(-startWindow))
+	if err != nil {
+		return false, fmt.Errorf("carry: take the allowed start of %s: %w", run, err)
+	}
+	return id != "", nil
+}
+
+// startAllowed tells the session and the timeline that by allowed r, then
+// starts the session.
+func (s *Service) startAllowed(ctx context.Context, run *domain.Run, r Request, name string, by domain.MemberID) error {
+	words := reason.Reason(r.Result).Words()
+	err := errors.Join(
+		s.sessions.Message(ctx, run.ID, fmt.Sprintf("%s let this session start as an ordinary session, with their GitHub login. It could not start as a carried session: %s.", name, words), r.ID+":"+string(r.State)),
+		s.sessions.Note(ctx, run.ID, by, fmt.Sprintf("%s let this session start once as an ordinary session, with their GitHub login (%s).", name, words)))
+	if s.starter != nil {
+		if startErr := s.starter.StartAgain(ctx, run.ID); startErr != nil {
+			err = errors.Join(err, fmt.Errorf("carry: start session %s: %w", run.ID, startErr))
+		}
+	}
+	return err
+}

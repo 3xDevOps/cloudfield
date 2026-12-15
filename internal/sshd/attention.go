@@ -432,6 +432,8 @@ func carryOptions(kind carry.RequestKind) []protocol.AttentionOption {
 		allow = "Connect GitHub"
 	case carry.RequestPublish, carry.RequestProtected:
 		allow = "Publish myself"
+	case carry.RequestStart:
+		allow, deny = "Start with my GitHub login", "Keep it stopped"
 	}
 	return []protocol.AttentionOption{
 		{ID: domain.SudoAllow, Label: allow, Kind: "allow_once"},

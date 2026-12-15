@@ -45,6 +45,9 @@ const (
 	RequestGitHubLogin RequestKind = "github_login"
 	RequestPublish     RequestKind = "publish"
 	RequestProtected   RequestKind = "protected"
+	// RequestStart asks to start a session that cannot start carried,
+	// with its owner's GitHub login; Result holds the reason.Reason.
+	RequestStart RequestKind = "unconfined_start"
 )
 
 // RequestState is where a request stands.
@@ -228,6 +231,8 @@ func RequestTitle(r Request, session string) string {
 		return fmt.Sprintf("Publish %s: %s kept it here", branch, session)
 	case RequestProtected:
 		return fmt.Sprintf("Publish %s: GitHub protects it from %s's push", branch, session)
+	case RequestStart:
+		return fmt.Sprintf("Start %s as an ordinary session, with your GitHub login? It cannot start as a carried session: %s.", session, reason.Reason(r.Result).Words())
 	}
 	return fmt.Sprintf("Connect GitHub so %s can push %s", session, branch)
 }
@@ -255,10 +260,10 @@ func sessionName(run *domain.Run) string { return cmp.Or(run.Title, string(run.I
 // Raise records r as waiting and shows it to the owner of the run's
 // session tree, who may allow it. Except for a merge, a waiting request of
 // the same run, workspace, kind and ref is returned and shown again instead
-// of a second one, shown again only where it is not showing; a publish
-// request takes r's head, which its item does not show. A force push of
-// another pair of commits withdraws the waiting one as replaced and is a
-// new request, waiting since the first.
+// of a second one, shown again only where it is not showing. Other commits
+// than the waiting request names, a force push's pair or a publish
+// request's head, withdraw the waiting one as replaced and are a new
+// request, waiting since the first.
 func (s *Service) Raise(ctx context.Context, r Request) (string, error) {
 	run, err := s.sessions.Run(ctx, r.RunID)
 	if err != nil {
@@ -434,6 +439,10 @@ func (s *Service) decided(ctx context.Context, run *domain.Run, r Request, by do
 	case r.Kind == RequestPublish || r.Kind == RequestProtected:
 		message = fmt.Sprintf("%s is not publishing %s now; it stays in Cloudfield.", name, branch)
 		note = message
+	case r.Kind == RequestStart && allowed:
+		return r, s.startAllowed(ctx, run, r, name, by)
+	case r.Kind == RequestStart:
+		return r, s.sessions.Note(ctx, run.ID, by, fmt.Sprintf("%s kept this session stopped.", name))
 	default:
 		message = fmt.Sprintf("%s did not connect GitHub now; your push waits until they do.", name)
 		note = message

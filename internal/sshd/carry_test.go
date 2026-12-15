@@ -169,8 +169,9 @@ func TestCarryRequestReachesAuthorizedResponder(t *testing.T) {
 		carry.RequestGitHubLogin: {"Connect GitHub", "Not now"},
 		carry.RequestPublish:     {"Publish myself", "Not now"},
 		carry.RequestProtected:   {"Publish myself", "Not now"},
+		carry.RequestStart:       {"Start with my GitHub login", "Keep it stopped"},
 	}
-	for _, kind := range []carry.RequestKind{carry.RequestMerge, carry.RequestForcePush, carry.RequestGitHubLogin, carry.RequestPublish, carry.RequestProtected} {
+	for _, kind := range []carry.RequestKind{carry.RequestMerge, carry.RequestForcePush, carry.RequestGitHubLogin, carry.RequestPublish, carry.RequestProtected, carry.RequestStart} {
 		t.Run(string(kind), func(t *testing.T) {
 			id, err := c.svc.Raise(t.Context(), carry.Request{RunID: run, WorkspaceID: c.ws.ID, Kind: kind,
 				Ref: "refs/heads/" + c.run.Branch, Old: "o1", New: "n1", PRNumber: 3, Base: "main"})
