@@ -487,6 +487,20 @@ func TestASessionThatIsEndingSaysSo(t *testing.T) {
 	}
 }
 
+// A sleeping session's view names what wakes it: opening its terminal does,
+// before anything is typed.
+func TestASleepingSessionNamesWhatWakesIt(t *testing.T) {
+	asleep := "2026-12-08T09:00:00Z"
+	r := protocol.Run{ID: "r1", Status: "needs-attention", AsleepSince: &asleep, Harness: "claude", MemberID: "m1", AccountMemberID: "m1", Title: "Old", Task: "task"}
+	var buf bytes.Buffer
+	if err := printRunView(&buf, viewOf(r, "demo", nil, nil), ""); err != nil {
+		t.Fatal(err)
+	}
+	if want := named("its container is stopped until a message, opening its terminal (the dashboard's Terminal view, or cloudfield attach without --read-only), cloudfield ssh or cloudfield resume wakes it\n"); !strings.Contains(buf.String(), want) {
+		t.Errorf("sessions r1 asleep =\n%s\nwant %q", buf.String(), want)
+	}
+}
+
 // An open session whose sandbox is being released says so in its view and
 // in the list, in place of the sleep its sandbox was in, and a failed try
 // is a release's.
