@@ -555,6 +555,13 @@ func (s *Server) runGet(ctx context.Context, member domain.MemberID, params json
 // learned from the stream.
 func (s *Server) runSnapshot(ctx context.Context, member domain.MemberID, run *domain.Run) protocol.Run {
 	out := protocol.RunFromDomain(run)
+	if len(run.Extras) > 0 {
+		name := string(run.WorkspaceID)
+		if ws, err := s.cfg.Store.GetWorkspace(context.Background(), run.WorkspaceID); err == nil {
+			name = ws.Name
+		}
+		out.Repos = protocol.RunRepos(run, name)
+	}
 	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
 	reads.WireRun(ctx, &out)
 	out.AutoAllow, out.AutoAllowOff, out.AutoAllowLostBy = s.runAutoAllow(context.Background(), run)
@@ -619,13 +626,6 @@ func (s *Server) runSnapshot(ctx context.Context, member domain.MemberID, run *d
 			out.ControllerMemberID = string(holder.MemberID)
 		}
 		out.LastControllerMemberID = string(s.cfg.Control.LastHolder(string(run.ID)))
-	}
-	if len(run.Extras) > 0 {
-		name := string(run.WorkspaceID)
-		if ws, err := s.cfg.Store.GetWorkspace(context.Background(), run.WorkspaceID); err == nil {
-			name = ws.Name
-		}
-		out.Repos = protocol.RunRepos(run, name)
 	}
 	return out
 }

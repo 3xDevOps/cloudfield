@@ -135,12 +135,13 @@ func (b brief) String() string {
 
 // hideTasks puts in place of each run's task its parent session wrote
 // that reader does not read the line that says who does, and reports
-// which.
+// which; it empties each branch reader does not read (carry.Reads Branch).
 func (s *Service) hideTasks(ctx context.Context, reader carry.Viewer, runs []*store.MemoryBriefRun) map[domain.RunID]bool {
 	reads := s.carried.Reads(reader)
 	hidden := make(map[domain.RunID]bool, len(runs))
 	for _, r := range runs {
 		r.Task, hidden[r.ID] = reads.Task(ctx, r.Parent, r.Task)
+		r.Branch, _ = reads.Branch(ctx, r.ID, r.Branch, r.BranchSource)
 	}
 	return hidden
 }

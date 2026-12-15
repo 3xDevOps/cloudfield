@@ -219,6 +219,23 @@ func (v *Reads) Name(ctx context.Context, run domain.RunID) string {
 	return fmt.Sprintf(HiddenTitle, cmp.Or(h.owner, hiddenOwner))
 }
 
+// Branch is run's branch as reader reads it, and whether it is hidden:
+// empty when branchShown does not show it and reader does not read run's
+// text.
+func (v *Reads) Branch(ctx context.Context, run domain.RunID, branch string, source domain.BranchSource) (string, bool) {
+	if branch == "" || branchShown(source) || v.Line(ctx, run) == "" {
+		return branch, false
+	}
+	return "", true
+}
+
+// branchShown reports whether an agent that does not read a session's text
+// reads its branch, named by source: a name a person typed at launch, but
+// not one its agent gave or the server made from its task or title.
+func branchShown(source domain.BranchSource) bool {
+	return source == domain.BranchLaunch
+}
+
 // WireRun puts in r, in place of each field its session or its parent
 // session wrote that reader does not read, the line, and marks the field.
 func (v *Reads) WireRun(ctx context.Context, r *protocol.Run) {
@@ -229,6 +246,11 @@ func (v *Reads) WireRun(ctx context.Context, r *protocol.Run) {
 	r.ChildPurpose, purpose = v.Task(ctx, parent, r.ChildPurpose)
 	r.TaskRedacted = r.TaskRedacted || purpose
 	r.Title, r.TitleRedacted = v.Title(ctx, id, r.Title)
+	if r.Branch, r.BranchRedacted = v.Branch(ctx, id, r.Branch, domain.BranchSource(r.BranchSource)); r.BranchRedacted {
+		for i := range r.Repos {
+			r.Repos[i].Branch = ""
+		}
+	}
 }
 
 // WireChild is WireRun on subsession c, whose run is nil while it has
@@ -239,6 +261,9 @@ func (v *Reads) WireChild(ctx context.Context, c *protocol.Child, run *domain.Ru
 	c.Purpose, c.PurposeRedacted = v.Task(ctx, domain.RunID(c.ParentRunID), c.Purpose)
 	if run != nil && c.Error != "" && c.Error == run.Reason {
 		c.Error, c.ErrorRedacted = v.Reason(ctx, id, c.Error, run.Activity)
+	}
+	if run != nil {
+		c.Branch, c.BranchRedacted = v.Branch(ctx, id, c.Branch, run.BranchSource)
 	}
 	if c.Report != nil {
 		c.Report.Summary, c.Report.SummaryRedacted = v.Text(ctx, id, c.Report.Summary)
@@ -316,6 +341,13 @@ func (v *Reads) DomainRun(ctx context.Context, r *domain.Run) {
 	r.Task, _ = v.Task(ctx, r.ParentRunID, r.Task)
 	r.ChildPurpose, _ = v.Task(ctx, r.ParentRunID, r.ChildPurpose)
 	r.Title, _ = v.Title(ctx, r.ID, r.Title)
+	var hidden bool
+	if r.Branch, hidden = v.Branch(ctx, r.ID, r.Branch, r.BranchSource); hidden && len(r.Extras) > 0 {
+		r.Extras = slices.Clone(r.Extras)
+		for i := range r.Extras {
+			r.Extras[i].Branch = ""
+		}
+	}
 }
 
 // Event is ev as reader reads it: a report or a status reason a carried

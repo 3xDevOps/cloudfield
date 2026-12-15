@@ -900,10 +900,12 @@ type MemoryBriefRun struct {
 	Status     domain.RunStatus
 	Outcome    CoordOutcome
 	Branch     string
-	PRNumber   int
-	PRState    string
-	FinishedAt time.Time
-	Task       string
+	// BranchSource is who named Branch.
+	BranchSource domain.BranchSource
+	PRNumber     int
+	PRState      string
+	FinishedAt   time.Time
+	Task         string
 }
 
 func (d *DB) ReadMemoryBrief(ctx context.Context, q MemoryBriefQuery) (*MemoryBrief, error) {
@@ -943,7 +945,7 @@ func (d *DB) ReadMemoryBrief(ctx context.Context, q MemoryBriefQuery) (*MemoryBr
 	rows, err = tx.QueryContext(ctx, `SELECT r.id, COALESCE((SELECT parent_run_id FROM run_children WHERE run_id = r.id), ''), COALESCE(member.display_name, ''), r.harness, r.status,
 			COALESCE((SELECT outcome FROM coord_reports WHERE run_id = r.id AND state = 'finalized'
 				AND outcome IN ('success', 'failure') AND superseded_at IS NULL ORDER BY created_at DESC LIMIT 1), ''),
-			r.branch, COALESCE(pr.number, 0), COALESCE(pr.state, ''), r.finished_at,
+			r.branch, r.branch_source, COALESCE(pr.number, 0), COALESCE(pr.state, ''), r.finished_at,
 			r.task
 		FROM visible_runs r
 		LEFT JOIN members member ON member.id = r.member_id
@@ -957,7 +959,7 @@ func (d *DB) ReadMemoryBrief(ctx context.Context, q MemoryBriefQuery) (*MemoryBr
 	brief.Runs, err = collect(rows, func(row interface{ Scan(...any) error }) (*MemoryBriefRun, error) {
 		var r MemoryBriefRun
 		var finished int64
-		if scanErr := row.Scan(&r.ID, &r.Parent, &r.MemberName, &r.Harness, &r.Status, &r.Outcome, &r.Branch,
+		if scanErr := row.Scan(&r.ID, &r.Parent, &r.MemberName, &r.Harness, &r.Status, &r.Outcome, &r.Branch, &r.BranchSource,
 			&r.PRNumber, &r.PRState, &finished, &r.Task); scanErr != nil {
 			return nil, scanErr
 		}

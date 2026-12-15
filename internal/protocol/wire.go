@@ -150,11 +150,14 @@ type Run struct {
 	Branch         string          `json:"branch"`
 	// BranchSource is who named Branch: agent, fallback, or launch for a
 	// person at launch; empty while the name is provisional.
-	BranchSource string  `json:"branch_source,omitempty"`
-	LastCommit   string  `json:"last_commit,omitempty"`
-	LastCommitAt *string `json:"last_commit_at,omitempty"`
-	Protected    bool    `json:"protected,omitempty"`
-	ArchivedAt   *string `json:"archived_at,omitempty"`
+	BranchSource string `json:"branch_source,omitempty"`
+	// BranchRedacted marks a branch of a carried session that the reader
+	// does not read: Branch and each repo's branch are then empty.
+	BranchRedacted bool    `json:"branch_redacted,omitempty"`
+	LastCommit     string  `json:"last_commit,omitempty"`
+	LastCommitAt   *string `json:"last_commit_at,omitempty"`
+	Protected      bool    `json:"protected,omitempty"`
+	ArchivedAt     *string `json:"archived_at,omitempty"`
 	// run.seen clears OutcomeUnseen for the owner and FinishUnopened for
 	// any member.
 	OutcomeUnseen   bool    `json:"outcome_unseen,omitempty"`
