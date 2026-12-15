@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -103,6 +104,29 @@ func TestConnectionAccountsAndCatalogsStaySeparate(t *testing.T) {
 	defer b.Close()
 	if len(list(t, open(t, a, "blue"))) != 4 || len(list(t, open(t, a, "green"))) != 1 || list(t, open(t, b, "blue"))[0].Name == "search_issues" {
 		t.Fatal("expected separate catalogs")
+	}
+}
+
+func TestConnectionCatalogStableSchemaOrder(t *testing.T) {
+	tr := connectiontest.NewTracker()
+	srv := httptest.NewTLSServer(tr)
+	defer srv.Close()
+	page := func(schema string) []connection.Tool {
+		items := make([]mcp.Tool, 51)
+		for i := range items {
+			items[i] = tool(fmt.Sprintf("book_%d", i))
+			items[i].InputSchema = json.RawMessage(schema)
+		}
+		tr.SetTools("a", items)
+		return list(t, open(t, srv, "a"))
+	}
+	first := page(`{"type":"object","const":9007199254740993}`)
+	next := page(`{"const":9007199254740993,"type":"object"}`)
+	if len(first) != 51 || len(next) != 51 || !reflect.DeepEqual(first, next) {
+		t.Fatal("expected stable catalog entries across pages")
+	}
+	if changed := page(`{"type":"object","const":9007199254740992}`); first[50].Pin == changed[50].Pin {
+		t.Fatal("expected the new definition to have a distinct pin")
 	}
 }
 

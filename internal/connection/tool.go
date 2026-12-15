@@ -19,6 +19,11 @@ type Tool struct {
 
 // Descriptor returns the exact bytes covered by the review pin.
 func (t Tool) Descriptor() ([]byte, error) {
+	return t.canonicalDescriptor()
+}
+
+// Return the same schema bytes on every page covered by a review pin.
+func (t *Tool) canonicalDescriptor() ([]byte, error) {
 	t.Pin = ""
 	for _, field := range []*json.RawMessage{&t.InputSchema, &t.OutputSchema, &t.Annotations} {
 		if *field == nil && field != &t.InputSchema {
@@ -43,7 +48,7 @@ func (t Tool) Descriptor() ([]byte, error) {
 }
 
 func (t *Tool) pin() (int, error) {
-	data, err := t.Descriptor()
+	data, err := t.canonicalDescriptor()
 	if err != nil || t.Name == "" {
 		return 0, ErrInvalidList
 	}
