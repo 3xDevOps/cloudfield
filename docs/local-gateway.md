@@ -1697,9 +1697,9 @@ of the caller's whose checkout the server keeps (reason `Checkout kept for
 branch <branch>: <reason>`), in place of its `ended` or `ready` item;
 `run.resume` takes the checkout up and `run.discard` deletes it.
 `checkout-refused` is an open session of the caller's whose diff a refused
-object of its checkout stopped (reason `Diff not current: <error>`), since
-the refusal began; while the session has a `failed` or `ready` item,
-that item is listed instead. `ask` is an
+object of its checkout stopped. Its reason is `Diff not current: <error>`,
+and its time is when the refusal began. While the session has a `failed` or
+`ready` item, that item is listed instead. `ask` is an
 open question a session asked the caller, one item per question beside the
 session's own item, listed only in a workspace with the questions setting
 on. It carries `question: {id, text, source, options, pick, reason,
@@ -2756,13 +2756,13 @@ dashboard shows it as plain text after "Reported by the session:", the CLI
 quotes it, and the server log quotes it with `%q`; nothing on the server
 acts on it. `not_current.refused` is true when a refusal of the session's
 objects stopped the diff, such as a check past its 2-hour ceiling or a
-cut-short loose object, and never while a check runs or waits to run again;
-a VM's snapshot sets it the same way. While a refusal stops the diff of any
-of an open session's repositories, the session's snapshot carries
-`checkout_refused` with its `error` and `reported`, and `since` the time
+cut-short loose object. It is never true while a check runs or waits to run
+again. A VM's snapshot sets it the same way. While a refusal stops the diff
+of any of an open session's repositories, the session's snapshot carries
+`checkout_refused` with its `error` and `reported`. Its `since` is the time
 the refusal began, which the server keeps across a restart and the
-session's sleep; its owner's Needs you lists it as kind `checkout-refused`
-since that time
+session's sleep. The owner's Needs you lists the session as kind
+`checkout-refused` since that time
 ([failure-handling.md](failure-handling.md#what-stays-after-a-session-ends)).
 An older VM that sends no error has its `snapshot_error` shown
 there instead. Memory notes, session context and file overlaps read the
