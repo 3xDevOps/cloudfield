@@ -11,13 +11,13 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 
 | Part | Head | Findings open | Round | Hours |
 |---|---|---|---|---|
-| Class leaf | landed, in `2fc3f7960` | 0 | 2 done | 0 |
-| Carry scaffolding | landed, in `2fc3f7960` | 0 | 2 done | 0 |
-| Grant store | landed, in `2fc3f7960` | 0 | 2 done | 0 |
-| Setup | landed, in `2fc3f7960` | 0 | 2 and design done | 0 |
-| Main merge (M1) | landed, `2fc3f7960` | 0 | none: a merge | 0 |
-| Setup rules, store side | landed, in `2fc3f7960` | 1 low, fixed with the setup follow-ups | 2 done | 0 |
-| Widening writer, store side | landed, in `2fc3f7960` | 0 | 2 done | 0 |
+| Class leaf | landed, in `6d2c26053` | 0 | 2 done | 0 |
+| Carry scaffolding | landed, in `6d2c26053` | 0 | 2 done | 0 |
+| Grant store | landed, in `6d2c26053` | 0 | 2 done | 0 |
+| Setup | landed, in `6d2c26053` | 0 | 2 and design done | 0 |
+| Main merge (M1) | landed, `6d2c26053` | 0 | none: a merge | 0 |
+| Setup rules, store side | landed, in `6d2c26053` | 1 low, fixed with the setup follow-ups | 2 done | 0 |
+| Widening writer, store side | landed, in `6d2c26053` | 0 | 2 done | 0 |
 | Setup: production wiring and rules half | `bf8df6de2` | 0 known | round 2 running | 2-3 |
 | Home view | `e81c43b4c` | 0 known | rounds, security pass and its fixes done; waits for the main merge, then its landing run | 1-2 |
 | Carried sets and owner request | `019599923` | 5 from the security pass; 11 fixes to be mutation-checked | rounds and security pass done; its fixes next | 4-6 |
