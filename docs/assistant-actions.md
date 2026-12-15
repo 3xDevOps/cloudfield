@@ -103,7 +103,17 @@ The Assistant does not change these; it refuses each before any card:
   changed only by you, in the workspace's environment settings."
 - A secret, and a variable that holds a secret now: "Only you set a secret,
   in the workspace's environment settings." and "NAME holds a secret; only
-  you change or remove it." No card shows a secret's value.
+  you change or remove it." No card shows a secret's value. The Assistant's
+  socket refuses `secret`, `setup_script` and `steer_others` as unknown
+  fields before it asks the server for a card.
+- One variable named twice in a call: "NAME is named more than once; a
+  change names each variable once."
+- A source or origin that may carry a credential, a user other than `git`,
+  a password, a query or a fragment: "The source may hold a credential,
+  which no card shows; only you change it, by hand."
+- A card whose text is shaped like a secret: "METHOD: the card would show
+  text shaped like a secret, so the Assistant cannot make this change. Make
+  it yourself."
 - A variable that chooses or makes the sign-in a session uses and bills,
   set, changed or removed, also in a workspace it adds: the Bedrock, Vertex
   and other `CLAUDE_CODE_USE_` switches and each agent's API key, auth token
@@ -126,16 +136,28 @@ type. A delete card lists every session it deletes. A workspace whose list
 does not fit a card, over 199 sessions or past the card's 32 KiB size limit,
 which long titles and unmerged work reach sooner, is refused: "A delete card
 lists every session it deletes, and the N sessions of NAME do not fit on
-one. Delete NAME from its page in the dashboard."
+one. Delete NAME from its page in the dashboard." So is a workspace with a
+session in another workspace you cannot see: "1 session of NAME is in a
+workspace you cannot see, and a delete card lists every session it
+deletes." The card runs the delete's own checks first, so a workspace that
+a schedule still uses is refused with the server's error, and it counts the
+team notes and knowledge items it deletes. Making the card fetches nothing.
 
 `access_revoke` is refused before the card while the member has a session
 or a schedule in the workspace, naming each.
 
-A card reads again when you approve it the values it shows: the switches,
-origin, variables and egress hosts, the mirror, the member's access and
-role, your subsession settings, the workspace's sessions and your role. A
-settings change, an environment change and a delete check them again in the
-same step that writes. If one changed, nothing runs and the card names it.
+A workspace card names the workspace and each member by name and id, and
+lists the members with access to the workspace. It reads again when you
+approve it the values it shows: the switches, origin, variables and egress
+hosts, the mirror, the member's access and when it was granted, the members
+with access, your subsession settings, the workspace's sessions, notes and
+your role. A settings change, an environment change, an access removal and
+a delete check them again in the same step that writes. If one changed,
+nothing runs and the card names it.
+
+When an approved action's reply says part of it failed, such as an import
+whose workspace was made but whose mirror could not fetch, the Assistant
+reports `ACTION did not finish: ERROR`, not `Done`.
 
 ## Your own settings
 
@@ -186,8 +208,12 @@ or the cloudfield CLI". `grant.revoke` and `assistant.rules.revoke` run from
 the Assistant only on the card you approved for that call, with
 `assistant-actions` on; from a connector they stay refused.
 
-A card reads its facts again when you approve it: your settings as shown,
-your logins, the grant's version and the rule. If one changed, nothing runs and the card
+A notification card shows quiet hours whenever the change clears them. A
+card reads its facts again when you approve it: your settings as shown,
+your logins, the grant's version, your saved Linear key and the rule. A
+grant revoke and a Linear disconnect compare them again in the step that
+writes, so a grant or key replaced while the card waited is kept. If one
+changed, nothing runs and the card
 names it, for example `Nothing was run: Your grant changed after the card
 was made. It was version 1; it is now version 2.`
 

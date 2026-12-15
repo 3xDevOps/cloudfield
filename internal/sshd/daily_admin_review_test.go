@@ -275,6 +275,38 @@ func TestRevocationsKeepReplacementGrantsAndKeys(t *testing.T) {
 	}
 }
 
+// TestAdminCardsIdentifyTargetsAndAffectedMembers: a workspace card names
+// the workspace and a member by id beside the name, and pins who has
+// access to the workspace it changes.
+func TestAdminCardsIdentifyTargetsAndAffectedMembers(t *testing.T) {
+	t.Parallel()
+	e := workspaceCardEnv(t)
+	asSuperAdmin(t, e)
+	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	if err := e.db.GrantWorkspace(t.Context(), e.ws.ID, bob.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	settings := protocol.WorkspaceSettingsParams{WorkspaceID: string(e.ws.ID), Questions: new(false)}
+	card := mustAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceSettings, settings)
+	if got := cardLine(card, "Workspace"); !strings.Contains(got, string(e.ws.ID)) || !strings.Contains(got, e.ws.Name) {
+		t.Errorf("workspace line = %q, want its name and id", got)
+	}
+	if got := cardFact(card, "people"); !strings.Contains(got, "Bob ("+string(bob.ID)+")") {
+		t.Errorf("people fact = %q, want everyone with access by name and id", got)
+	}
+	revoke := mustAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceAccessRevoke, protocol.WorkspaceAccessRevokeParams{WorkspaceID: string(e.ws.ID), MemberID: string(bob.ID)})
+	if got := cardLine(revoke, "Member"); !strings.Contains(got, string(bob.ID)) {
+		t.Errorf("member line = %q, want Bob's id", got)
+	}
+	_, carol := addMember(t, e, "Carol", domain.RoleCollaborator, false)
+	if err := e.db.GrantWorkspace(t.Context(), e.ws.ID, carol.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if perr := runAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceSettings, settings, card); perr == nil {
+		t.Error("settings after a new member got access ran, want refused")
+	}
+}
+
 // TestCardsShowActualSettingsAndEnvironmentChanges: a card shows what the
 // call changes, including what it clears without naming it, and refuses a
 // call that names one variable twice.

@@ -71,7 +71,14 @@ func actionsOp(name, title, does string, actions [][2]string) Op {
 			if err := c.act(ctx, a[1], in.Params, &out); err != nil {
 				return "", nil, err
 			}
-			return fmt.Sprintf("Done: %s.", in.Action), map[string]any{"write": writeDone, "result": out}, nil
+			text := fmt.Sprintf("Done: %s.", in.Action)
+			var failed struct {
+				Error string `json:"error"`
+			}
+			if json.Unmarshal(out, &failed) == nil && failed.Error != "" {
+				text = fmt.Sprintf("%s did not finish: %s", in.Action, failed.Error)
+			}
+			return text, map[string]any{"write": writeDone, "result": out}, nil
 		}
 		return "", nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: fmt.Sprintf("action %q is not one of %s", in.Action, strings.Join(labels, ", "))}
 	}).enum("action", enum...).hints(true, false).offer(TierConfirmed).behindAccess().calling(methods...)

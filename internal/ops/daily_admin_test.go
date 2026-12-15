@@ -2,7 +2,10 @@ package ops
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // TestWorkspaceAdminActionsCallTheirMethod: each action of the registered
@@ -21,6 +24,17 @@ func TestWorkspaceAdminActionsCallTheirMethod(t *testing.T) {
 	}
 	if len(adminActions) != 30 {
 		t.Errorf("aether_workspace_admin has %d actions, want 30", len(adminActions))
+	}
+}
+
+// TestWorkspaceAdminReportsAFailureAfterItsWrite: an action whose reply
+// says part of it failed reports that failure, not that it was done.
+func TestWorkspaceAdminReportsAFailureAfterItsWrite(t *testing.T) {
+	f := newFake(t)
+	f.answers[protocol.MethodWorkspaceImport] = returns(map[string]any{"created": true, "error": "mirror: the source refused the fetch"})
+	text, _ := run(t, sessionControlTools(t, f), "aether_workspace_admin", map[string]any{"action": "workspace_import", "params": map[string]any{"name": "web"}})
+	if strings.HasPrefix(text, "Done") || !strings.Contains(text, "mirror: the source refused the fetch") {
+		t.Fatalf("text = %q, want the failure reported", text)
 	}
 }
 

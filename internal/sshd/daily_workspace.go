@@ -101,9 +101,45 @@ func mayHoldCredential(raw string) bool {
 func workspaceCard[P any](capability permissions.Capability, workspaceOf func(P) string, write func(*Server, context.Context, *adminCard, P) (protocol.DailyCard, *protocol.Error)) adminCardWriter {
 	return func(s *Server, ctx context.Context, member domain.MemberID, call protocol.DailyAdminCardParams) (protocol.DailyCard, *protocol.Error) {
 		return adminCardOf(s, ctx, member, call, capability, workspaceOf, func(ctx context.Context, a *adminCard, p P) (protocol.DailyCard, *protocol.Error) {
-			return write(s, ctx, a, p)
+			card, perr := write(s, ctx, a, p)
+			if perr != nil {
+				return protocol.DailyCard{}, perr
+			}
+			people, perr := s.workspacePeople(ctx, a)
+			if perr != nil {
+				return protocol.DailyCard{}, perr
+			}
+			card.Lines = append(card.Lines, protocol.DailyLine{Label: "Workspace", Value: fmt.Sprintf("%s (%s)", a.name, a.workspace)})
+			card.Facts = append(card.Facts, protocol.DailyFact{Name: "people", Label: "Members with access", Value: people})
+			return card, nil
 		})
 	}
+}
+
+// workspacePeople names the workspace's owner and every member granted
+// access, each by name and id.
+func (s *Server) workspacePeople(ctx context.Context, a *adminCard) (string, *protocol.Error) {
+	ws, err := s.cfg.Store.GetWorkspace(ctx, a.workspace)
+	if err != nil {
+		return "", rpcError(err)
+	}
+	grants, err := s.cfg.Store.ListWorkspaceGrants(ctx, a.workspace)
+	if err != nil {
+		return "", rpcError(err)
+	}
+	var ids []domain.MemberID
+	for _, g := range grants {
+		ids = append(ids, g.MemberID)
+	}
+	if ws.OwnerID != "" {
+		ids = append(ids, ws.OwnerID)
+	}
+	slices.Sort(ids)
+	names := make([]string, 0, len(ids))
+	for _, id := range slices.Compact(ids) {
+		names = append(names, fmt.Sprintf("%s (%s)", s.adminMemberName(ctx, a.member, id), id))
+	}
+	return strings.Join(names, ", "), nil
 }
 
 func denied(message string) *protocol.Error {
@@ -568,7 +604,7 @@ func (s *Server) accessRevokeCard(ctx context.Context, a *adminCard, p protocol.
 		return protocol.DailyCard{}, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("%s still has %s in %s; they must be ended first.", person, strings.Join(uses, ", "), a.name)}
 	}
 	return protocol.DailyCard{Title: fmt.Sprintf("Remove %s from %s", person, a.name), Confirm: "Remove " + person, Keep: "Keep it", Warning: fmt.Sprintf(accessLost, person, a.name),
-		Lines: []protocol.DailyLine{{Label: "Member", Value: fmt.Sprintf("%s, %s", person, m.Role)}},
+		Lines: []protocol.DailyLine{{Label: "Member", Value: fmt.Sprintf("%s (%s), %s", person, id, m.Role)}},
 		Facts: []protocol.DailyFact{{Name: "access", Label: "Their access", Value: "granted " + granted}, {Name: "member_role", Label: "Their role", Value: string(m.Role)}}}, nil
 }
 
@@ -756,8 +792,6 @@ func childChoices(c protocol.ChildSettings) string {
 	return fmt.Sprintf("%s; off: %s", onOff(c.Enabled), cmp.Or(strings.Join(off, ", "), "none"))
 }
 
-// childSettingsCard shows the member's own subsession default before and
-// after.
 // subsessionsOnFromAssistant refuses the Assistant turning subsessions, or
 // one choice of them, on: they may cost money, so only the member does.
 func subsessionsOnFromAssistant(ctx context.Context, p protocol.ChildSettingsParams) *protocol.Error {
@@ -767,6 +801,8 @@ func subsessionsOnFromAssistant(ctx context.Context, p protocol.ChildSettingsPar
 	return nil
 }
 
+// childSettingsCard shows the member's own subsession default before and
+// after.
 func (s *Server) childSettingsCard(ctx context.Context, member domain.MemberID, call protocol.DailyAdminCardParams) (protocol.DailyCard, *protocol.Error) {
 	p, perr := decodeLaunchParams[protocol.ChildSettingsParams](call.Params)
 	if perr != nil {

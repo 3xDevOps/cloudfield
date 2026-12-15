@@ -351,7 +351,7 @@ func TestAccessRevokeCardNamesPerson(t *testing.T) {
 		t.Fatal(err)
 	}
 	card := mustAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceAccessRevoke, params)
-	if card.Title != "Remove Bob from proj" || card.Confirm != "Remove Bob" || cardLine(card, "Member") != "Bob, collaborator" || card.Warning != "Bob loses access to proj. Their sessions there must be ended first." {
+	if card.Title != "Remove Bob from proj" || card.Confirm != "Remove Bob" || cardLine(card, "Member") != "Bob ("+string(bob.ID)+"), collaborator" || card.Warning != "Bob loses access to proj. Their sessions there must be ended first." {
 		t.Fatalf("card = %+v", card)
 	}
 	if err := e.db.CreateRun(t.Context(), &domain.Run{WorkspaceID: e.ws.ID, MemberID: bob.ID, Task: "x", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}); err != nil {
