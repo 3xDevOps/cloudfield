@@ -73,6 +73,17 @@ func TestIntegrationMasterTerminal(t *testing.T) {
 	t2 := openTerminal(t, client, "t2")
 	t2.stdin.Write([]byte("echo tab-two-ready\n"))
 	t2.waitOutput(t, "tab-two-ready")
+	for _, tab := range []*attachConn{main, t2} {
+		tab.stdin.Write([]byte("sh -c 'printf \"\\033[?1003h\\033[?1006h\"; kill -9 $$'\necho after-$((7*8))\n"))
+		tab.waitOutput(t, "after-56")
+		clientScreen := xterm.New(xterm.WithCols(120), xterm.WithRows(30))
+		clientScreen.WriteString(tab.output())
+		mode := clientScreen.DecPrivateModes().MouseTrackingMode
+		clientScreen.Dispose()
+		if mode != "" && mode != "NONE" {
+			t.Errorf("shell tracks the mouse (%s) after the program was killed", mode)
+		}
+	}
 
 	var status protocol.TerminalStatusResult
 	if err := ctrl.Call(protocol.MethodTerminalStatus, struct{}{}, &status); err != nil {

@@ -165,18 +165,37 @@ func realDir(root *os.Root, dir string, known map[string]bool) bool {
 // tracked, untracked and ignored ones, but nothing in a folder ignored as a
 // whole.
 func (e *Engine) checkoutPaths(ctx context.Context, run domain.RunID, checkout, dir string) ([]string, error) {
+	call, release, err := e.checkoutGit(ctx, run, checkout)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	worktrees, err := e.linkedWorktreeDirs(checkout)
+	if err != nil {
+		return nil, err
+	}
 	var pathspec []string
 	if dir != "" {
-		pathspec = []string{"--", strings.TrimSuffix(dir, "/") + "/"}
+		prefix := strings.TrimSuffix(dir, "/") + "/"
+		// Git 2.43 can drop tracked files when an exclusion is shorter
+		// than the directory prefix. Only exclude worktrees below it.
+		for _, wt := range worktrees {
+			if strings.HasPrefix(prefix, wt+"/") {
+				return nil, nil
+			}
+		}
+		worktrees = slices.DeleteFunc(worktrees, func(wt string) bool { return !strings.HasPrefix(wt, prefix) })
+		pathspec = []string{"--", ":(top,literal)" + prefix}
 	}
-	output, _, err := e.gitCheckoutBounded(ctx, run, checkout, -1, append([]string{"ls-files", "-z", "--cached", "--others", "--exclude-standard"}, pathspec...)...)
+	pathspec = excludePathspecs(pathspec, worktrees)
+	output, _, err := e.runGitWith(ctx, call, nil, -1, append([]string{"ls-files", "-z", "--cached", "--others", "--exclude-standard"}, pathspec...)...)
 	if err != nil {
 		return nil, err
 	}
 	// Ignored files such as an uploaded .env are listed; --directory reports a
 	// wholly ignored folder such as node_modules as one "name/" record, which
 	// is skipped rather than walked.
-	ignored, _, err := e.gitCheckoutBounded(ctx, run, checkout, -1, append([]string{"ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"}, pathspec...)...)
+	ignored, _, err := e.runGitWith(ctx, call, nil, -1, append([]string{"ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"}, pathspec...)...)
 	if err != nil {
 		return nil, err
 	}

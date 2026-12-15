@@ -46,6 +46,10 @@ test('keyboard focus survives a member row, the invite dialog and the workspace 
   const remove = page.getByRole('region', { name: 'Danger zone' }).getByRole('button', { name: 'Delete…' })
   await remove.click()
   await expect(page.getByRole('alertdialog', { name: 'Delete project?' })).toBeVisible()
+  // Opened by a click, so `:focus-visible` does not match the Cancel the dialog focuses.
+  const cancel = page.getByRole('alertdialog', { name: 'Delete project?' }).getByRole('button', { name: 'Cancel' })
+  await expect(cancel).toBeFocused()
+  expect(await cancel.evaluate((node) => getComputedStyle(node).outlineStyle)).toBe('solid')
   await page.keyboard.press('Escape')
   await expect(remove).toBeFocused()
 })

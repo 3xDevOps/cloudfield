@@ -306,6 +306,36 @@ describe('a launched session whose agent failed to start', () => {
     expect(screen.getByRole('button', { name: 'Enhanced agent failed · start the agent: exec: "claude-agent-acp": executable file not found in $PATH' })).toBeDefined()
   })
 
+  it.each([{}, namedCodex])("quotes the agent's own words for a refused turn, not the error the call wrapped them in (%o)", (over) => {
+    const view = renderCallout(failed('acphost: session/prompt: {"code":-32000,"message":"Authentication required"}', 'Prompt failed'), over)
+    expect(screen.getByText('Authentication required', { selector: 'pre' })).toBeDefined()
+    expect(view.container.textContent).not.toMatch(/acphost|session\/prompt|-32000|[{}"]/)
+  })
+
+  const advice = "; Ada's Claude Code login may be signed out. Sign in: cloudfield terminal, then claude's own sign-in."
+  const shown = () => document.querySelector('pre')?.textContent
+
+  it('quotes the agent and keeps the advice after it for a conversation the agent refused to open', () => {
+    renderCallout(failed('open the agent conversation: acphost: session/new: {"code":-32000,"message":"Authentication required"}' + advice))
+    expect(shown()).toBe('open the agent conversation: Authentication required' + advice)
+  })
+
+  it('reads both refusals of a conversation whose load failed before the agent refused a new one', () => {
+    renderCallout(failed('open the agent conversation: acphost: session/load: {"code":-32603,"message":"load broke"}\nacphost: session/new: {"code":-32000,"message":"Authentication required"}' + advice))
+    expect(shown()).toBe('open the agent conversation: load broke\nAuthentication required' + advice)
+  })
+
+  it("keeps an exit's code and everything the agent printed, JSON included", () => {
+    const exit = `the agent's ACP server exited with code 1; stderr: not logged in\n{"message":"shutting down"}`
+    renderCallout(failed(exit, 'Enhanced agent exited'))
+    expect(shown()).toBe(exit)
+  })
+
+  it('keeps a refusal with no JSON in it as the server wrote it', () => {
+    renderCallout(failed('open the agent conversation: not logged in'))
+    expect(screen.getByText('open the agent conversation: not logged in', { selector: 'pre' })).toBeDefined()
+  })
+
   it('keeps "send your message again" for a refused turn on an agent that is asleep', () => {
     useStore.setState({ acpSessions: {}, agentList: null, info: serverInfo })
     const store = useStore.getState()
