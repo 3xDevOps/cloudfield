@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"strings"
@@ -425,5 +426,34 @@ func TestCarriedLaunchStillSchedulesTheUpdate(t *testing.T) {
 	waitHarnessUpdates(t, e)
 	if !scheduled {
 		t.Error("no update of the member home's install")
+	}
+}
+
+// A carried session's git identity is the member's own and its git
+// configuration includes nothing, whatever the member home's configuration
+// includes.
+func TestCarriedGitIdentityIgnoresIncludes(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	h, err := e.cfg.Homes.Path(e.member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeCarryHome(t, h)
+	writeHomeFile(t, h, ".gitconfig", "[include]\n\tpath = ~/.gitconfig-work\n[includeIf \"gitdir:/\"]\n\tpath = ~/.gitconfig-work\n")
+	writeHomeFile(t, h, ".gitconfig-work", "[user]\n\tname = Made Up Work\n\temail = work@example.invalid\n[credential]\n\thelper = store\n")
+	plan := carriedClaudePlan(t, e)
+	got := hostPathOf(plan, ".gitconfig")
+	out, err := exec.Command("git", "config", "--file", got, "--includes", "--list").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := e.member.GitIdentity()
+	want := "user.name=" + id.Name + "\nuser.email=" + id.Email + "\n"
+	if string(out) != want {
+		t.Errorf("the carried git configuration reads %q, want %q", out, want)
+	}
+	if _, ok := viewOf(t, plan).files[".gitconfig-work"]; ok {
+		t.Error("the included file is in the carried home")
 	}
 }
