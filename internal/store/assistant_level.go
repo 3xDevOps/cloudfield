@@ -122,7 +122,8 @@ type MemberLevel struct {
 // the person was shown the choice and Accept the steps they accepted, a
 // subset of it. Words is what the person was shown, SourceRef where (such
 // as setup:v1:q2, settings or ability:<id>). BaseVersion is the level
-// version the writer saw; 0 skips the check.
+// version the writer saw; 0 skips the check unless FirstSave, which
+// refuses the change once a level is saved.
 type LevelChange struct {
 	Member      domain.MemberID
 	Level       Level
@@ -132,6 +133,7 @@ type LevelChange struct {
 	SourceRef   string
 	Writer      GrantWriter
 	BaseVersion int
+	FirstSave   bool
 }
 
 // LevelConflictError refuses a level change from a stale base. Saved is the
@@ -208,7 +210,7 @@ func (d *DB) applyLevel(ctx context.Context, tx *sql.Tx, c LevelChange) (int, er
 	if cur != nil {
 		version, from = cur.Version+1, cur.Level
 	}
-	if c.BaseVersion != 0 && c.BaseVersion != version-1 {
+	if c.BaseVersion != 0 && c.BaseVersion != version-1 || c.FirstSave && cur != nil {
 		return 0, &LevelConflictError{Saved: cur}
 	}
 	now, err := encodeTime(time.Now())

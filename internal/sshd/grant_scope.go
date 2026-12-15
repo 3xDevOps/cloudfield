@@ -152,7 +152,8 @@ func (s *Server) assistantLevelSet(ctx context.Context, member domain.MemberID, 
 		accept = cur.Accept
 	}
 	if _, err = st.SaveLevel(ctx, store.LevelChange{Member: member, Level: level, StepsOn: on, Accept: accept,
-		Words: levelLabels[level], SourceRef: "settings", Writer: grantWriter(ctx, member), BaseVersion: p.BaseVersion}); err != nil {
+		Words: levelLabels[level], SourceRef: "settings", Writer: grantWriter(ctx, member), BaseVersion: p.BaseVersion,
+		FirstSave: p.BaseVersion == 0}); err != nil {
 		return nil, rpcError(err)
 	}
 	saved, err := st.MemberLevel(ctx, member)

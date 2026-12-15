@@ -165,9 +165,13 @@ func TestAssistantLevelSetAndGet(t *testing.T) {
 		set.Level.Level != "carry" || set.Level.Version != 1 {
 		t.Fatalf("level set = %+v, %v", set, perr)
 	}
-	if perr := call(protocol.MethodAssistantLevelSet, protocol.AssistantLevelSetParams{Level: "keep_moving", BaseVersion: 0}, &set); perr != nil ||
+	if perr := call(protocol.MethodAssistantLevelSet, protocol.AssistantLevelSetParams{Level: "ask_everything", BaseVersion: 0}, nil); perr == nil ||
+		perr.Code != protocol.CodeConflict {
+		t.Fatalf("a first save after a level is saved = %v, want a conflict", perr)
+	}
+	if perr := call(protocol.MethodAssistantLevelSet, protocol.AssistantLevelSetParams{Level: "keep_moving", BaseVersion: 1}, &set); perr != nil ||
 		set.Level.Version != 2 {
-		t.Fatalf("level set with no base = %+v, %v", set, perr)
+		t.Fatalf("level set from base 1 = %+v, %v", set, perr)
 	}
 	if perr := call(protocol.MethodAssistantLevelSet, protocol.AssistantLevelSetParams{Level: "carry", BaseVersion: 1}, nil); perr == nil ||
 		perr.Code != protocol.CodeConflict {
@@ -207,5 +211,58 @@ func TestAssistantLevelSetAndGet(t *testing.T) {
 	}
 	if _, perr := e.srv.AssistantLocal(member).Call(t.Context(), protocol.MethodAssistantLevelGet, nil); perr != nil {
 		t.Fatalf("level read from the Assistant: %v", perr)
+	}
+}
+
+// TestWorkspaceOwnerCapsAndPausesOnlyTheirWorkspace: an admin who owns a
+// workspace and is not a super admin caps, pauses and resumes it, and
+// neither another workspace nor the server.
+func TestWorkspaceOwnerCapsAndPausesOnlyTheirWorkspace(t *testing.T) {
+	t.Parallel()
+	e := newScopedTestEnv(t, nil)
+	ctx := t.Context()
+	_, olu := addMember(t, e, "Olu", domain.RoleAdmin, false)
+	if _, err := e.db.SetWorkspaceOwner(ctx, e.run.WorkspaceID, olu.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	other := &domain.Workspace{Name: "lib", BaseBranch: "main"}
+	if err := e.db.CreateWorkspace(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	device := context.WithValue(ctx, connIdentityKey{}, connIdentity{member: olu.ID, device: "dev-olu"})
+	call := func(method string, params any) *protocol.Error {
+		t.Helper()
+		raw, err := json.Marshal(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, perr := e.srv.dispatch(device, olu.ID, method, raw)
+		return perr
+	}
+	own := string(e.run.WorkspaceID)
+	if perr := call(protocol.MethodCeilingSet, protocol.CeilingSetParams{WorkspaceID: own, Level: "answer_routine"}); perr != nil {
+		t.Fatalf("cap of the owned workspace: %v", perr)
+	}
+	if perr := call(protocol.MethodDelegateScopePause, protocol.DelegateScopeParams{WorkspaceID: own}); perr != nil {
+		t.Fatalf("pause of the owned workspace: %v", perr)
+	}
+	if perr := call(protocol.MethodDelegateScopeResume, protocol.DelegateScopeParams{WorkspaceID: own}); perr != nil {
+		t.Fatalf("resume of the owned workspace: %v", perr)
+	}
+	for _, refused := range []struct {
+		method string
+		params any
+	}{
+		{protocol.MethodCeilingSet, protocol.CeilingSetParams{WorkspaceID: string(other.ID), Level: "answer_routine"}},
+		{protocol.MethodDelegateScopePause, protocol.DelegateScopeParams{WorkspaceID: string(other.ID)}},
+		{protocol.MethodDelegateScopePause, protocol.DelegateScopeParams{Server: true}},
+		{protocol.MethodDelegateScopeResume, protocol.DelegateScopeParams{Server: true}},
+	} {
+		if perr := call(refused.method, refused.params); perr == nil {
+			t.Errorf("%s %+v by a workspace owner = nil, want refused", refused.method, refused.params)
+		}
+	}
+	if p, err := e.db.GetScopePause(ctx, store.ServerScope); err != nil || p != nil {
+		t.Fatalf("server pause = %+v, %v; want none", p, err)
 	}
 }

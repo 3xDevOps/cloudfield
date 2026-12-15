@@ -158,7 +158,7 @@ func TestApplyLevelStaleBaseReturnsTheSavedLevel(t *testing.T) {
 	db := openTestDB(t)
 	m, _ := levelMember(t, db, 1)
 	first := levelChange(m.ID, LevelKeepMoving)
-	first.BaseVersion = 0
+	first.FirstSave = true
 	if _, err := applyLevel(t, db, first); err != nil {
 		t.Fatal(err)
 	}
@@ -176,6 +176,11 @@ func TestApplyLevelStaleBaseReturnsTheSavedLevel(t *testing.T) {
 		t.Fatalf("save from a stale base = %v; want the saved answer_routine at version 2", err)
 	}
 
+	second := levelChange(m.ID, LevelCarry)
+	second.FirstSave = true
+	if _, err = applyLevel(t, db, second); !errors.As(err, &conflict) || conflict.Saved == nil || conflict.Saved.Version != 2 {
+		t.Fatalf("a first save over a saved level = %v; want the saved level at version 2", err)
+	}
 	stale := levelChange(m.ID, LevelCarry)
 	stale.StepsOn = []int{1, 2}
 	if _, err = applyLevel(t, db, stale); !errors.Is(err, ErrConflict) {
