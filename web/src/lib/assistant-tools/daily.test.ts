@@ -61,6 +61,13 @@ const designed: Record<string, Record<string, string>> = {
     rules: 'assistant.rules',
     rule_revoke: 'assistant.rules.revoke',
   },
+  aether_environment: {
+    stop: 'daily.environment',
+    reset: 'daily.environment',
+    draft_recipe: 'daily.environment',
+    agent_install: 'daily.environment',
+    agent_remove: 'daily.environment',
+  },
   aether_team_knowledge: {
     list: 'daily.knowledge.read',
     search: 'daily.knowledge.read',
@@ -91,8 +98,8 @@ describe('daily tool rows', () => {
       expect(toolMethod(tool, { action: 'unknown' })).toEqual([])
     }
     for (const [method, from] of tools) expect([method, [...from]]).toEqual([method, [...from].slice(0, 1)])
-    // Each method but the checkout's and the knowledge read's comes from one action; those take their action as a param.
-    const actions = Object.values(designed).flatMap((table) => Object.values(table)).filter((method) => method !== 'daily.checkout.change' && method !== 'daily.knowledge.read')
+    // Each method but the checkout's, the environment's and the knowledge read's comes from one action; those take their action as a param.
+    const actions = Object.values(designed).flatMap((table) => Object.values(table)).filter((method) => !['daily.checkout.change', 'daily.environment', 'daily.knowledge.read'].includes(method))
     expect(new Set(actions).size).toBe(actions.length)
   })
 
@@ -114,6 +121,15 @@ describe('daily tool rows', () => {
     ['aether_workspace_admin', { action: 'schedule_save', params: { workspace_id: 'ws1', template: 'nightly-deps', cron: '0 3 * * 1-5' } }, 'Saved the schedule of template nightly-deps in Shop'],
     ['aether_workspace_admin', { action: 'workspace_delete', params: { workspace_id: 'ws1' } }, 'Deleted workspace Shop'],
     ['aether_workspace_admin', { action: 'grant_revoke', params: { workspace_id: 'ws1' } }, 'Revoked my grant in Shop'],
+    ['aether_workspace_admin', { action: 'rules', params: {} }, 'Listed your approval rules'],
+    ['aether_workspace_admin', { action: 'rule_revoke', params: { id: 'rule1' } }, 'Removed an approval rule'],
+    ['aether_environment', { action: 'stop' }, 'Stopped your environment'],
+    ['aether_environment', { action: 'reset' }, 'Reset your environment'],
+    ['aether_environment', { action: 'draft_recipe' }, 'Drafted a recipe of your environment'],
+    ['aether_environment', { action: 'agent_install', agent: 'codex', enhanced: true }, 'Installed codex with Enhanced mode in your environment'],
+    ['aether_environment', { action: 'agent_remove', agent: 'codex' }, 'Removed codex from your environment'],
+    ['aether_team_knowledge', { action: 'search', workspace_id: 'ws1', words: 'retry' }, 'Searched team knowledge for "retry" in Shop'],
+    ['aether_team_knowledge', { action: 'show', workspace_id: 'ws1', id: 'k7' }, 'Read team item k7 in Shop'],
   ])('says what %s did', (tool, input, done) => {
     const action: AssistantAction = { id: 'a1', tool, read: false, at: '2026-12-15T10:00:00Z', state: 'done', input, result: {} }
     expect(actionSummary(action, names)).toBe(done)

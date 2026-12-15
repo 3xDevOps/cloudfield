@@ -33,7 +33,12 @@ const workspaceName = (a: AssistantAction, n: ActionNames) => {
   return n.workspace(id) ?? id
 }
 
-const teamIn = (what: string) => (a: AssistantAction, n: ActionNames) => {
+const agentName = (a: AssistantAction, n: ActionNames) => {
+  const agent = text(a.input.agent)
+  return agent ? n.agent(agent) ?? agent : 'an agent'
+}
+
+const teamIn =(what: string) => (a: AssistantAction, n: ActionNames) => {
   const workspace = text(a.input.workspace_id)
   return [what, workspace && `in ${n.workspace(workspace) ?? workspace}`].filter(Boolean).join(' ')
 }
@@ -108,10 +113,17 @@ export const daily: Record<string, ToolRow> = {
     rules: ['assistant.rules', ['List', 'Listed', 'Listing'], () => 'your approval rules'],
     rule_revoke: ['assistant.rules.revoke', ['Remove', 'Removed', 'Removing'], () => 'an approval rule'],
   }),
+  aether_environment: actions({
+    stop: ['daily.environment', ['Stop', 'Stopped', 'Stopping'], () => 'your environment'],
+    reset: ['daily.environment', ['Reset', 'Reset', 'Resetting'], () => 'your environment'],
+    draft_recipe: ['daily.environment', ['Draft', 'Drafted', 'Drafting'], () => 'a recipe of your environment'],
+    agent_install: ['daily.environment', ['Install', 'Installed', 'Installing'], (a, n) => `${agentName(a, n)}${a.input.enhanced === true ? ' with Enhanced mode' : ''} in your environment`],
+    agent_remove: ['daily.environment', ['Remove', 'Removed', 'Removing'], (a, n) => `${agentName(a, n)} from your environment`],
+  }),
   aether_team_knowledge: actions({
     list: ['daily.knowledge.read', ['List', 'Listed', 'Listing'], teamIn('team knowledge')],
-    search: ['daily.knowledge.read', ['Search', 'Searched', 'Searching'], teamIn('team knowledge')],
-    show: ['daily.knowledge.read', ['Read', 'Read', 'Reading'], teamIn('a team item')],
+    search: ['daily.knowledge.read', ['Search', 'Searched', 'Searching'], (a, n) => teamIn(text(a.input.words) ? `team knowledge for "${text(a.input.words)}"` : 'team knowledge')(a, n)],
+    show: ['daily.knowledge.read', ['Read', 'Read', 'Reading'], (a, n) => teamIn(text(a.input.id) ? `team item ${text(a.input.id)}` : 'a team item')(a, n)],
     propose: ['daily.knowledge.propose', ['Propose', 'Proposed', 'Proposing'], teamIn('a team rule')],
   }),
 }

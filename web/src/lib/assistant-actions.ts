@@ -522,8 +522,14 @@ export function assistantView(rows: SessionRow[], confirmations: AssistantConfir
       action.state = 'failed'
       action.error ??= text(watched.error)
     }
+    // A write whose reply carries an error ran only in part: the call says it did not finish.
+    const partial = action.state === 'done' && record(action.result).write === 'done' ? text(record(record(action.result).result).error) : undefined
+    if (partial) {
+      action.state = 'failed'
+      action.error = line ?? `${text(action.input.action) ?? action.tool} did not finish: ${partial}`
+    }
     action.target = target(action.tool, action.input, record(action.result), saved)
-    if (saved?.daily) action.daily = { ...saved, daily: saved.daily }
+    if (saved?.daily && !partial) action.daily = { ...saved, daily: saved.daily }
   }
   // The live line would name the running call by its raw tool title; its card already says what it does, and the approval card asks for a call waiting on it.
   const running = new Map(drafts.filter((d) => d.entry.status === 'running').map((d) => [d.entry.label, d.action]))
