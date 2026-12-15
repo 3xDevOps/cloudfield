@@ -1,6 +1,7 @@
 // The contract is docs/local-gateway.md: POST /api/v1/<rpc.method> with the
 // method's params as the body, bearer token from `aether gui`.
 
+import { ConnectionError, connectionMessage, type ConnectionOptions } from '@/lib/connection'
 import type {
   AccountAccess,
   AgentDefinition,
@@ -177,6 +178,7 @@ import type {
   WorkspaceVariable,
   SystemStatsParams,
   SystemStatsResult,
+  ShownCheckout,
 } from '@/lib/types'
 import type {
   DevArtifactDownloadRequest,
@@ -379,8 +381,8 @@ async function refusal(res: Response, label: string): Promise<ApiError> {
   // knowledge refusal as the wire words it.
   const text = err.message.startsWith(`${label}: `) || label.startsWith('knowledge.') ? err.message : `${label}: ${err.message}`
   const refused = new ApiError(res.status, text, err.code, err.data)
-  // A gateway may echo a secret in an error. Keep key-login responses out of the global upgrade notice.
-  const required = label === 'agent.login.api_key' ? null : upgradeRequired(refused)
+  // Keep credential responses in the page that requested them.
+  const required = label === 'agent.login.api_key' || label.startsWith('connection.') ? null : upgradeRequired(refused)
   if (required) upgradeListener(required)
   return refused
 }
@@ -426,6 +428,7 @@ export async function call<T>(method: string, params: unknown = {}, signal?: Abo
     signal,
     ...(keepalive ? { keepalive } : {}),
     ...(method === 'agent.login.api_key' && { redirect: 'error' }),
+    ...(method.startsWith('connection.') && { redirect: 'error', cache: 'no-store' }),
   })
   if (!res.ok) throw await refusal(res, method)
   return (await res.json()) as T
@@ -474,9 +477,24 @@ async function local<T>(
     // stops a profile-wide walk instead of just no longer waiting for it.
     signal,
     keepalive,
+    ...(verb.startsWith('connection.') && { redirect: 'error', cache: 'no-store' }),
   })
   if (!res.ok) throw await refusal(res, verb)
   return (await res.json()) as T
+}
+
+export async function connectionRequest<T>(method: string, params: object, options: ConnectionOptions): Promise<T> {
+  try {
+    const send = options.local ? local : call
+    return await send<T>(method, params, options.signal, options.keepalive)
+  } catch (error) {
+    if (!(error instanceof ApiError)) throw connectionMessage(error)
+    const code = error.code ?? error.status
+    const detail = typeof error.data?.detail === 'string' ? error.data.detail : 'Request refused.'
+    const action = typeof error.data?.action === 'string' ? error.data.action : undefined
+    const diagnostic = typeof error.data?.diagnostic === 'string' ? error.data.diagnostic : undefined
+    throw new ConnectionError(`Request failed. ${detail}`, code, action, diagnostic)
+  }
 }
 
 export interface LocalForward {
@@ -811,9 +829,13 @@ export const api = {
       ...(always ? { always, client: 'dashboard' } : {}),
     }),
   attentionList: (params: { defaulted_since?: string } = {}) => call<{ items: AttentionItem[]; defaulted?: AttentionItem[]; read_at?: string }>('attention.list', params),
-  questionAnswer: (questionID: string, answer: { option_id: string } | { text: string }) =>
-    call<QuestionAnswerResult>('question.answer', { question_id: questionID, ...answer }),
+  /** `seen` binds the answer to the version on screen; a retry with the same key returns the first answer's result. */
+  questionAnswer: (questionID: string, answer: { option_id: string; shown_checkout?: ShownCheckout } | { text: string }, seen?: { version: number; idempotency_key: string }) =>
+    call<QuestionAnswerResult>('question.answer', { question_id: questionID, ...answer, ...seen }),
   questionDismiss: (questionID: string) => call<QuestionAnswerResult>('question.dismiss', { question_id: questionID }),
+  /** Asks the session for new pictures of the version on screen; a retry under the same key returns the first result. */
+  questionPicturesRequest: (questionID: string, version: number, idempotencyKey: string) =>
+    call<{ state: 'requested' | 'already_requested' }>('question.pictures.request', { question_id: questionID, version, idempotency_key: idempotencyKey }),
   /** `before` is the `next` of the page before. */
   questionHistory: (params: { before?: string } = {}) => call<{ items: QuestionHistoryItem[]; next?: string }>('question.history', params),
   assistantStatus: () => call<AssistantStatus>('assistant.status', {}),

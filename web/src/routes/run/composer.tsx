@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type * as React from 'react'
+import { flushSync } from 'react-dom'
 import { Confirm } from '@/components/confirm'
 import { DictationButton } from '@/components/dictation/dictation-button'
 import { DictationNotice } from '@/components/dictation/dictation-notice'
@@ -648,10 +649,14 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
     if (!trigger) return
     const next = body.slice(0, trigger.start) + item.insert + body.slice(caret)
     const at = trigger.start + item.insert.length
-    setBody(next)
-    setCaret(at)
-    setActive(0)
-    requestAnimationFrame(() => textarea.current?.setSelectionRange(at, at))
+    // A key can arrive before the next frame. Place the caret as soon
+    // as React writes the inserted text, before that key moves it.
+    flushSync(() => {
+      setBody(next)
+      setCaret(at)
+      setActive(0)
+    })
+    textarea.current?.setSelectionRange(at, at)
   }
 
   const modelOption = state?.config_options?.find((option) => option.category === 'model' && option.type === 'select')

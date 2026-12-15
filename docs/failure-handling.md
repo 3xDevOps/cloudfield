@@ -961,11 +961,12 @@ idle first, until twice the floor plus what the start and the
 starts in flight take is free, then checks once more. The launches and
 wakes of a burst take this step one at a time, each measuring again first:
 it counts the room the saves before it freed and what the starts admitted
-before it have yet to take, so it saves only what is still missing. It waits at most 30
-seconds for any one save: a save still running then goes on alone, and the
-check runs at once, so the launch or wake is likely refused until that save
-lands. It never saves a VM
-whose agent is working. It saves none when all idle VMs together hold too
+before it have yet to take, so it saves only what is still missing. A start
+that arrives during a save leaves room for the one that asked for the save.
+The server waits at most 30 seconds for any one save. A slower save
+continues in the background. The server checks memory again immediately,
+so it may refuse the launch or wake until the save finishes. It never
+saves a VM whose agent is working. It saves none when all idle VMs together hold too
 little to admit the start, or when only the server's own memory pressure
 refused it.
 
@@ -2600,7 +2601,10 @@ page reads **Freeing the sandbox. Saving work.**, then **No sandbox since
 &lt;time&gt;**. `cfd sessions` shows `releasing` in its `SANDBOX` column,
 and `cfd sessions <session-id>` prints `sandbox  releasing: <step>`, and
 while the release waits after a failed boot or sandbox removal,
-`release failed  <error>` and `tries again  from <time>`. A **Resume** (`run.resume`) or `run.wake` meanwhile is
+`release failed  <error>` and `tries again  from <time>`. When Docker did
+not answer, `<error>` is `the server could not reach Docker (the server log
+has the full error); the server's operator can check Docker with: sudo
+systemctl status docker.` A **Resume** (`run.resume`) or `run.wake` meanwhile is
 answered at once with the session, still `releasing`, and `cfd resume`
 prints `its sandbox is being released, and a new one starts once that is
 done; a message sent now is delivered once it is up`. A message meanwhile

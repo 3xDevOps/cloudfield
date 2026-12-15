@@ -101,7 +101,7 @@ func TestControllerListsTheDefaultsOfTheirSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	asked := askOwner(t, svc, e.run.ID, "k1", protocol.CoordQuestionChoice{})
-	if _, _, err := e.db.CloseQuestion(t.Context(), store.QuestionClose{ID: asked, To: protocol.QuestionDefaulted, Answer: "wait", At: time.Now().Add(-time.Hour)}); err != nil {
+	if _, _, err := e.db.CloseQuestion(t.Context(), store.QuestionClose{ID: asked, To: protocol.QuestionDefaulted, Kind: "default", Answer: "wait", At: time.Now().Add(-time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 	if list := attentionResult(t, e, bob.ID); len(list.Defaulted) != 1 || list.Defaulted[0].Question.ID != asked || !list.Defaulted[0].Question.Answers {

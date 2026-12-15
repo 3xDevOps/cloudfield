@@ -109,7 +109,7 @@ export function NoteThread({ run, room, nav, wide }: { run: RunRecord; room: Run
   const error = useStore((s) => s.roomError[runID])
   const selfID = useStore((s) => s.info?.member.id)
   const [all, setAll] = useState(false)
-  const [olderFailed, setOlderFailed] = useState(false)
+  const retryOlder = useRef(false)
   // A wide layout has a sticky rail for open comments, so the thread here
   // keeps only questions; a narrow one has no rail, so it keeps the open
   // comments too, as the thread always did before resolution existed.
@@ -129,12 +129,13 @@ export function NoteThread({ run, room, nav, wide }: { run: RunRecord; room: Run
   const canLoadOlder = earlier === 0 && pagination?.exhausted !== true
   const showOlder = async () => {
     setAll(true)
+    // The store can show Retry before loadOlder returns.
+    retryOlder.current = true
     await room.loadOlder()
-    setOlderFailed(useStore.getState().roomError[runID] !== undefined)
+    if (useStore.getState().roomError[runID] === undefined) retryOlder.current = false
   }
   const retry = () => {
-    if (olderFailed) return void showOlder()
-    setOlderFailed(false)
+    if (retryOlder.current) return void showOlder()
     void room.refresh()
   }
 

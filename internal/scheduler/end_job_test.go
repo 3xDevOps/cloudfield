@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,6 +17,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/moby/moby/client"
 )
 
 // sweepKept runs the hourly pass over kept checkouts in line.
@@ -301,6 +303,36 @@ func TestAnEndThatWaitsSaysWhyAndWhenItTriesAgain(t *testing.T) {
 			}
 		}
 	})
+}
+
+// An end whose sandbox removal found Docker unreachable says so in plain
+// words, without the daemon's socket path.
+func TestAnEndDockerDidNotAnswerSaysSoWithoutTheSocketPath(t *testing.T) {
+	t.Parallel()
+	socket := "unix://" + filepath.Join(t.TempDir(), "docker.sock")
+	cli, err := client.New(client.WithHost(socket))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, unreachable := cli.ContainerRemove(t.Context(), "made-up", client.ContainerRemoveOptions{})
+	if !strings.Contains(fmt.Sprint(unreachable), "docker.sock") {
+		t.Fatalf("Docker's error = %v, want one naming its socket", unreachable)
+	}
+	e := newTestEnv(t, nil)
+	run, _ := e.launchFake(t, "removal finds no Docker")
+	e.rt.mu.Lock()
+	e.rt.destroyErr = fmt.Errorf("runtime: destroy container: %w", unreachable)
+	e.rt.mu.Unlock()
+	_ = e.end(t, run.ID, "close")
+	waitFor(t, "the end to wait after the failed removal", func() bool {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		entry := e.sched.runs[run.ID]
+		return entry != nil && entry.end != nil && entry.end.RemoveError != "" && entry.endDone == nil
+	})
+	if got := e.sched.Sandbox(run.ID); got.Error != endDockerUnreachable || !strings.HasSuffix(got.Error, "sudo systemctl status docker.") {
+		t.Fatalf("sandbox error while the end waits = %q, want %q", got.Error, endDockerUnreachable)
+	}
 }
 
 // A person's end waiting for the one capture boot goes ahead of a

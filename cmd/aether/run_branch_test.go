@@ -11,7 +11,7 @@ import (
 // --branch reaches run.launch as typed, the server's refusal is the
 // command's error, and the retry command carries the name.
 func TestSessionBranchIsSentAndItsRefusalShown(t *testing.T) {
-	const refusal = `invalid branch name "main": it is a protected branch name`
+	const refusal = `cannot name the branch "main": it is a protected branch name. Choose another name.`
 	launch := &fakeReply{err: &protocol.Error{Code: protocol.CodeInvalidParams, Message: refusal}}
 	fakeLinkedServer(t, map[string]*fakeReply{
 		protocol.MethodWorkspaceList: {result: protocol.WorkspaceListResult{Workspaces: []protocol.Workspace{{ID: "ws-1", Name: "app"}}}},

@@ -10,6 +10,8 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,6 +36,9 @@ type Config struct {
 type Gateway struct {
 	core *webgate.Gateway
 	ssh  *sshd.Server
+	// node is the server's own tailnet addresses; Start sets it before
+	// any listener serves.
+	node []netip.Addr
 	lns  []net.Listener
 	// Bounds the certificate refresh Start begins; Close cancels it.
 	ctx    context.Context
@@ -63,7 +68,9 @@ func New(cfg Config) (*Gateway, error) {
 		cancel()
 		return nil, err
 	}
+	core.Handler(g)
 	g.core = core
+	core.HandleFunc(protocol.ConnectionCallbackPath, g.connectionReturn)
 	return g, nil
 }
 
@@ -71,8 +78,18 @@ func New(cfg Config) (*Gateway, error) {
 // way in when its tailnet login is no member's, instead of a dashboard
 // that cannot load.
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method == http.MethodGet && strings.Contains(r.Header.Get("Accept"), "text/html") &&
-		!strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/ws/") {
+	page := !strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/ws/")
+	if page && g.ownNode(r) {
+		if r.URL.Path == protocol.ConnectionCallbackPath {
+			protocol.WriteConnectionReturn(w, http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, errOwnNode.Error()+".\n")
+		return
+	}
+	if page && r.URL.Path != protocol.ConnectionCallbackPath && r.Method == http.MethodGet && strings.Contains(r.Header.Get("Accept"), "text/html") {
 		var notMember *sshd.NotMemberError
 		if _, err := g.member(r); errors.As(err, &notMember) {
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -90,7 +107,17 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.core.ServeHTTP(w, r)
 }
 
+var errOwnNode = errors.New("the server's own tailnet node; the tailnet dashboard is for a person's own machines: open it from another machine signed in to the tailnet as you")
+
+func (g *Gateway) ownNode(r *http.Request) bool {
+	ap, err := netip.ParseAddrPort(r.RemoteAddr)
+	return err == nil && slices.Contains(g.node, ap.Addr().Unmap())
+}
+
 func (g *Gateway) member(r *http.Request) (*domain.Member, error) {
+	if g.ownNode(r) {
+		return nil, errOwnNode
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), identityTimeout)
 	defer cancel()
 	return g.ssh.TailnetMember(ctx, r.RemoteAddr)
@@ -105,6 +132,12 @@ func (g *Gateway) authorize(r *http.Request, _ bool) (webgate.Backend, *webgate.
 		return nil, &webgate.Refusal{
 			Status: http.StatusForbidden,
 			Error:  &protocol.Error{Code: protocol.CodeDenied, Message: notMember.Error()},
+		}
+	}
+	if errors.Is(err, errOwnNode) {
+		return nil, &webgate.Refusal{
+			Status: http.StatusForbidden,
+			Error:  &protocol.Error{Code: protocol.CodeDenied, Message: err.Error()},
 		}
 	}
 	if errors.Is(err, sshd.ErrTaggedNode) {
@@ -125,7 +158,14 @@ func (g *Gateway) authorize(r *http.Request, _ bool) (webgate.Backend, *webgate.
 			},
 		}
 	}
-	return backend{local: g.ssh.Local(m.ID)}, nil
+	b := backend{local: g.ssh.Local(m.ID)}
+	if r.TLS != nil && g.ssh.ConnectionSignInEnabled() {
+		peer, origin := r.RemoteAddr, "https://"+r.Host
+		b.dashboard = func(ctx context.Context) context.Context {
+			return sshd.WithConnectionDashboard(ctx, m.ID, peer, origin)
+		}
+	}
+	return b, nil
 }
 
 // Done is closed when every tailnet listener has died with an error.

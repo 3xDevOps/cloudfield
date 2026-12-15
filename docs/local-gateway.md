@@ -886,7 +886,8 @@ a branch name to `git check-ref-format`, starts with `-` or `refs/`, is longer
 than 200 bytes, is `main`, `master`, `HEAD`, the base branch or the mirrored
 base, or that an existing branch holds or nests with (`x` beside `x/y`) is
 `-32602`, such as
-`invalid branch name "fix/login": a branch of that name already exists`, and
+`cannot name the branch "fix/login": a branch of that name already exists. Choose another name.`,
+while a name that is not a branch name reads `invalid branch name "<name>": <why>`, and
 the launch starts nothing. A name holding any of
 ``$ ` ; | & < > ( ) ' " ! # { }`` is refused the same way. Each such refusal
 carries error data `{"reason":"invalid_branch_name","field":"branch"}`.
@@ -1669,6 +1670,7 @@ These serve a client with no dashboard and no stream, such as the
 | `run.input.respond` | `{"run_id":"...","request_id":"...","option_id":"...","values":{...}}`; Steer | `{"status":"answered"}`, or `{"status":"already_answered"}` when an earlier answer won |
 | `question.answer` | `{"question_id":"q-...","option_id":"..."}` or `{"question_id":"q-...","text":"..."}`; Steer, and the recipient | `{"state":"answered"}`, or `{"state":"answered_late"}` after the question's default was taken ([Ask the owner](coordination.md#ask-the-owner-and-keep-working)) |
 | `question.dismiss` | `{"question_id":"q-..."}`; Steer, and the recipient; only for a session that ended | `{"state":"dismissed"}` |
+| `question.pictures.request` | `{"question_id":"q-...","version":2,"idempotency_key":"..."}`; Steer, and the recipient; never a connector or the Assistant | `{"state":"requested"}`, or `{"state":"already_requested"}` when another request for that version came first ([Ask for new pictures](coordination.md#ask-for-new-pictures)) |
 | `question.history` | `{"workspace_id":"...","before":"...","limit":50}`, each optional: `workspace_id` narrows to one workspace, `before` is the previous page's `next`, `limit` is 1 to 100 (50 when omitted). View | `{"items":[QuestionHistoryItem],"next":"..."}`: the closed questions of the caller's own sessions, the last closed first ([Where a person sees a question](coordination.md#where-a-person-sees-a-question)). `next` is set while older ones remain; a page may hold fewer than `limit` with it set |
 | `run.report.get` | `{"run_id":"...","report_id":"..."}` (View); `report_id` is a success, failure or blocked report's `report_id` from the session's `workspace.timeline` entry | `{"report":{"id":"...","run_id":"...","outcome":"...","summary":"...","next_action":"...","body":"...","created_at":"..."}}`; `body` is absent for a report sent without one. A report of another session answers `-32000` exactly as an id that does not exist |
 
@@ -1684,7 +1686,18 @@ item with `released_for` `disk` and the reason `Sandbox removed at its disk
 limit: <size> of <limit>`; only `run.resume` answers it. `kind` is one of
 `permission`, `question`, `queued-message`, `room-question`,
 `conversation`, `disconnected`,
-`blocked`, `needs-input`, `ready`, `failed` or `ended`. `conversation` is an
+`blocked`, `needs-input`, `ready`, `failed`, `ended` or `ask`. `ask` is an
+open question a session asked the caller, one item per question beside the
+session's own item, listed only in a workspace with the questions setting
+on. It carries `question: {id, text, source, options, pick, reason,
+default, deadline, urgency, in_person, state, ended, to_parent, answers}`.
+`answers` is true when `question.answer` takes an answer now: while the
+session is live, or after it ended when the answer goes to its live parent
+(`to_parent`); otherwise `question.dismiss` closes it. Questions that took
+their default while nobody answered are not in `items` but in the result's
+`defaulted` array, as `ask` items with `state` `defaulted`, from the last
+24 hours or since `defaulted_since`.
+`conversation` is an
 Enhanced session whose agent did not restore its conversation (reason
 `Conversation not restored: <the agent's error>`), listed to its owner and
 answered with `run.conversation`. `ready` is a finished session

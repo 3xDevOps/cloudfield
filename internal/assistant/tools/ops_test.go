@@ -59,7 +59,15 @@ func (c *attentionCaller) Call(ctx context.Context, method string, params json.R
 		return json.RawMessage(`{"items":[
 			{"kind":"permission","run_id":"run-1","workspace_id":"ws-1","request":{"id":"req-1","title":"Run git push","options":[{"id":"once","label":"Allow once","kind":"allow_once"},{"id":"no","label":"Reject","kind":"reject_once"}]}},
 			{"kind":"ask","run_id":"run-1","workspace_id":"ws-1","question":{"id":"q-1","text":"Merge #12 now?","source":"ask",
-				"options":[{"id":"wait","label":"Wait"},{"id":"merge","label":"Merge now"}],"urgency":"soon","state":"open"}}]}`), nil
+				"options":[{"id":"wait","label":"Wait"},{"id":"merge","label":"Merge now"}],"urgency":"soon","state":"open"}},
+			{"kind":"ask","run_id":"run-1","workspace_id":"ws-1","question":{"id":"q-pictures","version":1,"text":"Which chart?","source":"ask","state":"open",
+				"options":[{"id":"a","label":"Bars","pictures":[{"packet_id":"pkt-1","artifact_id":"art-1","viewport":"phone","caption":"Bars","alt":"Bars"}]},{"id":"b","label":"Line"}]}},
+			{"kind":"ask","run_id":"run-1","workspace_id":"ws-1","question":{"id":"q-v2","version":2,"text":"Ship?","source":"ask","state":"open",
+				"options":[{"id":"a","label":"Ship"},{"id":"b","label":"Wait"}]}},
+			{"kind":"ask","run_id":"run-1","workspace_id":"ws-1","question":{"id":"q-group","version":1,"text":"Ship?","source":"ask","state":"open",
+				"group":{"id":"release"},"options":[{"id":"a","label":"Ship"},{"id":"b","label":"Wait"}]}},
+			{"kind":"ask","run_id":"run-1","workspace_id":"ws-1","question":{"id":"q-person","version":1,"text":"Tag v1.2?","source":"ask","state":"open",
+				"in_person":true,"options":[{"id":"a","label":"Tag"},{"id":"b","label":"Wait"}]}}]}`), nil
 	case protocol.MethodMemoryShow:
 		return json.RawMessage(`{"item":{"id":"mem-1","kind":"gotcha","scope":"member","title":"CI needs Docker","pinned_by":"m2","pinned_by_name":"Grace","pinned_at":"2026-10-26T10:00:00Z"}}`), nil
 	case protocol.MethodAssistantPreferenceShow:

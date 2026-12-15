@@ -73,7 +73,10 @@ scheduler: harness "custom" has no command for mode "acp"
 ```
 
 The launch returns once the session's sandbox runs, without waiting for the
-agent to start. A message sent while the agent starts is held: `run.inject`
+agent to start. If you pause before the first conversation opens, **Resume**
+reuses the agent if the server connected to its keeper during startup.
+
+The server holds messages sent while the agent starts. `run.inject`
 answers `outcome: "queued"`, the message reads **Queued**, and the agent gets
 the task first, then each held message in the order sent. If the agent does
 not start, each held message reads `not_sent` with the error that stopped it
@@ -103,7 +106,7 @@ which fails the turn with its own error, for example `Claude Code 2.1.287
 does not support this model; version 2.1.290 or newer is required. Run
 'claude update'`. A model you
 pick later from the composer menu becomes the session's recorded model and survives a
-reopen, a server restart and a switch to Standard. A model id Cloudfield cannot
+**Resume**, a server restart and a switch to Standard. A model id Cloudfield cannot
 store (whitespace, a leading `-`, or over 128 bytes) shows a **Model not
 recorded** notice.
 
@@ -113,7 +116,7 @@ option, so the first turn already runs at it. Copilot reads
 flag instead. If the agent rejects the effort or advertises no effort option,
 the Chat view shows an **Effort not set** error notice, and a Background session
 driven over ACP fails rather than run at the default. An effort you pick later
-from the composer menu becomes the session's recorded effort and survives a reopen
+from the composer menu becomes the session's recorded effort and survives a **Resume**
 and a switch to Standard, like the model.
 
 To change either on a running Enhanced session from a shell:
@@ -489,7 +492,8 @@ and the button sends. The button changes with the turn:
 
 `Enter` never interrupts. `Mod+Shift+Enter` always queues, except a `/btw`
 message. `/` lists the agent's commands, led by `/btw` where the agent answers
-side questions, and `@` completes a path in the session's checkout. The menus under the box
+side questions, and `@` completes a path in the session's checkout. Pick a
+suggestion to insert it at the cursor and keep typing after it. The menus under the box
 set the agent's mode, and its model and effort together (**Fable 5.2 / High**). The footer shows context window use, such
 as **43%**, and turns the needs-you colour from 90%; click it for the breakdown, and for
 **Compact** when the agent has a `/compact` command.
@@ -776,7 +780,7 @@ decides, so a right lost and given back meanwhile does not end it.
   covers it.
 
 A session's own on lasts until someone turns it off, the server ends it, or
-the session is closed, after which a reopened session follows a parent's
+the session is closed, after which a session brought back with **Resume** follows a parent's
 choice or your setting if one covers it; an ask survives closing, but not a
 turn-on of your setting while the session runs (above). Your setting lasts until you
 turn it off. Both are kept on the server, so they survive a server restart;
@@ -848,7 +852,7 @@ Standard session whose agent reports its turns. The reason tells you how it ende
 | `turn interrupted` | `needs-you` | The connection that ran the turn ended first, as after a server restart. Send a message to continue |
 | `turn ended: <stop reason>` | `needs-you` | Any other ACP stop reason, such as `max_tokens` or `refusal`. Send a message to continue |
 | `enhanced turn failed: <error>` | `failed` | The agent failed the prompt but stayed connected |
-| `enhanced session ended: <cause>` | `disconnected` | The adapter exited. Reopening the session clears it |
+| `enhanced session ended: <cause>` | `disconnected` | The adapter exited. **Retry Enhanced** starts it again and clears it |
 | `enhanced session failed: <error>` | `disconnected` | The adapter could not start or open the session, or the agent lost its session twice within 5 minutes |
 
 ### Background work

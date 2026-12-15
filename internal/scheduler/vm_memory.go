@@ -180,7 +180,12 @@ func (s *Scheduler) reserveWithSaves(ctx context.Context, claim *memoryClaim, re
 	defer s.vmMemoryMu.Unlock()
 	release, err := s.tryReserveCapacity(ctx, claim)
 	var short *memoryShortage
-	if !errors.As(err, &short) || !s.saveIdleVMs(ctx, short.need+short.claimed) {
+	if !errors.As(err, &short) {
+		return release, err
+	}
+	s.savingFor.Store(claim)
+	defer s.savingFor.Store(nil)
+	if !s.saveIdleVMs(ctx, short.need+short.claimed) {
 		return release, err
 	}
 	return s.tryReserveCapacity(ctx, claim)
