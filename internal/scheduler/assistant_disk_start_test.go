@@ -127,11 +127,17 @@ func TestAssistantDirectoryMeasuredAtStartAndTurnEnd(t *testing.T) {
 	if turnEnd == nil || turnEnd.Parts.History != 5<<20 {
 		t.Fatalf("measure at the turn's end %+v, want the history of 5 MiB", turnEnd)
 	}
+	// The start writes its own files after its measure, so the one-off's
+	// log is compared with a measure taken just before it.
+	if err := e.sched.MeasureAssistantDisk(e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	base := e.sched.AssistantDisk(e.member.ID)
 	sparseFile(t, filepath.Join(dir, "one-offs", "w1.log"), 7<<20)
 	if err := e.sched.MeasureAssistantDisk(e.member.ID); err != nil {
 		t.Fatal(err)
 	}
-	if d := e.sched.AssistantDisk(e.member.ID); d == nil || d.Parts.History != 5<<20 || d.TotalBytes-turnEnd.TotalBytes != 7<<20 {
-		t.Fatalf("measure at the one-off's end %+v, want its log of 7 MiB in the total", d)
+	if d := e.sched.AssistantDisk(e.member.ID); d == nil || d.Parts.History != 5<<20 || d.Bytes != base.Bytes || d.TotalBytes-base.TotalBytes != 7<<20 {
+		t.Fatalf("measure at the one-off's end %+v, want its log of 7 MiB in the total only", d)
 	}
 }
