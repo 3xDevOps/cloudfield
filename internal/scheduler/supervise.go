@@ -62,13 +62,11 @@ const finalizeTimeout = time.Minute
 
 const completedCommitPrefix = "cloudfield: "
 
-// superviseWait finalizes the run when its container exits. Cancelling the
+// superviseWait finalizes the run when its container cid, entry's at sleep
+// generation gen when the caller started this wait, exits. Cancelling the
 // supervision context ends supervision without touching the container or run.
-func (s *Scheduler) superviseWait(entry *supervised) {
+func (s *Scheduler) superviseWait(entry *supervised, cid runtime.ID, gen uint64) {
 	defer s.wg.Done()
-	s.mu.Lock()
-	cid, gen := entry.containerID, entry.sleepGen
-	s.mu.Unlock()
 	st, err := waitForExit(s.superCtx, func(ctx context.Context) (runtime.ExitStatus, error) {
 		return s.cfg.Runtime.Wait(ctx, cid)
 	})

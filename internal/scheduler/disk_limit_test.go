@@ -210,6 +210,29 @@ func TestASessionAtItsLimitIsSavedAndReleased(t *testing.T) {
 	}
 }
 
+// A supervision started for a sandbox that a release at its disk limit has
+// since taken away ends without recording an end, so the session stays open.
+func TestASupervisionStartedBeforeAReleaseLeavesTheSessionOpen(t *testing.T) {
+	t.Parallel()
+	e, sizes, _, _ := diskEnv(t)
+	run := e.idleSession(t)
+	entry := e.entryOf(run.ID)
+	e.sched.mu.Lock()
+	cid, gen := entry.containerID, entry.sleepGen
+	e.sched.wg.Add(1)
+	e.sched.mu.Unlock()
+
+	releaseAtLimit(t, e, sizes, run.ID)
+	e.sched.superviseWait(entry, cid, gen)
+
+	if got := e.sched.Sandbox(run.ID); got.ReleasedFor != protocol.ReleasedForDisk || got.State != protocol.SandboxNone {
+		t.Fatalf("sandbox %+v; want none, released for its disk", got)
+	}
+	if row, err := e.db.GetRun(t.Context(), run.ID); err != nil || row.Status != domain.RunNeedsAttention || !strings.HasPrefix(row.Reason, domain.DiskLimitReasonPrefix) {
+		t.Fatalf("row %+v, %v; want the session open, needing a person for its disk", row, err)
+	}
+}
+
 // A sandbox whose files the gauge could not count is kept at its first
 // measure and released at the next, with that reason, while another one
 // is still judged on each reading.

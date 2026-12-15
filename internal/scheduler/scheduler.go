@@ -1004,9 +1004,10 @@ func (s *Scheduler) startSupervision(entry *supervised) {
 		return
 	}
 	entry.waitStarted = true
+	cid, gen := entry.containerID, entry.sleepGen
 	s.wg.Add(1)
 	s.mu.Unlock()
-	go s.superviseWait(entry)
+	go s.superviseWait(entry, cid, gen)
 }
 
 func (s *Scheduler) closeDone(entry *supervised) {
