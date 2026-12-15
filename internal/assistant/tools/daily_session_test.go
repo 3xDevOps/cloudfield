@@ -199,6 +199,34 @@ func TestDailyCancelLaunchShowsWholeTask(t *testing.T) {
 	}
 }
 
+// TestReleaseCardShowsTheSandboxStateOnce: a release card shows the
+// sandbox's state in one row, with the time the session fell asleep when
+// it did, and no value twice.
+func TestReleaseCardShowsTheSandboxStateOnce(t *testing.T) {
+	for _, tc := range []struct{ over, want string }{
+		{`"asleep_since":null`, "awake"},
+		{`"asleep_since":"2026-12-01T09:00:00Z","sandbox":{"state":"asleep","instance":"0123456789abcdef0123456789abcdef"}`, "asleep since 2026-12-01T09:00:00Z"},
+	} {
+		card, _, facts, rpcErr := cardOf(t, sessionRun(tc.over), protocol.MethodRunRelease, `{"run_id":"run-1"}`)
+		if rpcErr != nil {
+			t.Fatal(rpcErr)
+		}
+		if got := factOf(facts, "sandbox"); got == nil || *got != tc.want {
+			t.Errorf("release card of %s: facts %+v, want sandbox %q", tc.over, facts, tc.want)
+		}
+		var values []string
+		for _, l := range card.Lines {
+			values = append(values, l.Value)
+		}
+		for _, f := range facts {
+			values = append(values, f.Value)
+		}
+		if len(slices.Compact(slices.Sorted(slices.Values(values)))) != len(values) {
+			t.Errorf("release card of %s shows a value twice: lines %+v, facts %+v", tc.over, card.Lines, facts)
+		}
+	}
+}
+
 // TestDailyReleaseCannotFreeAReplacementSandbox: a release card pins the
 // sandbox it shows, in its facts and in the call it runs, and a session
 // with no sandbox it can name gets no card.
@@ -212,6 +240,10 @@ func TestDailyReleaseCannotFreeAReplacementSandbox(t *testing.T) {
 	again, _ := dailyFacts[protocol.MethodRunRelease](&Server{Caller: &sessionCaller{run: replaced}, Member: "m1"}, t.Context(), c.Params)
 	if after := factOf(again, "sandbox_instance"); after == nil || *after == instance {
 		t.Fatalf("release facts on a replaced sandbox = %+v, want them changed", again)
+	}
+	slept := strings.Replace(sessionRun(""), `"state":"awake"`, `"state":"asleep"`, 1)
+	if again, _ = dailyFacts[protocol.MethodRunRelease](&Server{Caller: &sessionCaller{run: slept}, Member: "m1"}, t.Context(), c.Params); slices.Equal(again, facts) {
+		t.Fatalf("release facts on a sandbox that fell asleep = %+v, want them changed", again)
 	}
 	starting := strings.Replace(sessionRun(""), `,"instance":"`+instance+`"`, "", 1)
 	if _, _, _, rpcErr = cardOf(t, starting, protocol.MethodRunRelease, `{"run_id":"run-1"}`); rpcErr == nil || rpcErr.Code != protocol.CodeInvalidState {
@@ -391,7 +423,7 @@ func TestSleepFactLabelAgreesWithItsValue(t *testing.T) {
 		{`"asleep_since":null`, "Sleep state", "awake"},
 		{"", "Asleep since", "2026-12-01T09:00:00Z"},
 	} {
-		_, _, facts, rpcErr := cardOf(t, sessionRun(tc.over), protocol.MethodRunRelease, `{"run_id":"run-1"}`)
+		facts, rpcErr := dailyFacts[protocol.MethodRunWake](&Server{Caller: &sessionCaller{run: sessionRun(tc.over)}, Member: "m1"}, t.Context(), json.RawMessage(`{"run_id":"run-1"}`))
 		if rpcErr != nil {
 			t.Fatal(rpcErr)
 		}
@@ -473,7 +505,8 @@ func init() {
 		protocol.MethodRunRelease: {id, run(""), protocol.DailyCard{Title: "Free the sandbox", Confirm: "Free the sandbox", Lost: "Its running processes and terminals stop.", Target: target,
 			Lines: []protocol.DailyLine{{Label: "Freed", Value: "the sandbox, its running processes and terminals"},
 				{Label: "Kept", Value: "the session, its checkout, branch and conversation"}, {Label: "Then", Value: "Resume starts a new sandbox."}},
-			Facts: append(slices.Clone(sleep), protocol.DailyFact{Name: "sandbox_instance", Label: "Sandbox instance", Value: "0123456789abcdef0123456789abcdef"})}},
+			Facts: facts(protocol.DailyFact{Name: "status", Label: "Status", Value: "running"}, protocol.DailyFact{Name: "sandbox", Label: "Sandbox", Value: "awake, session asleep since 2026-12-01T09:00:00Z"},
+				protocol.DailyFact{Name: "sandbox_instance", Label: "Sandbox instance", Value: "0123456789abcdef0123456789abcdef"})}},
 		protocol.MethodRunWaitCancel: {map[string]string{"run_id": "run-1", "wait_id": "w-1"}, run(""), protocol.DailyCard{Title: "Cancel a wait", Confirm: "Cancel the wait", Target: target,
 			Lines: []protocol.DailyLine{{Label: "Waits for", Value: "pr:acme/shop#7 merged"}, {Label: "Effect", Value: "The session's wait returns cancelled."}},
 			Facts: facts(protocol.DailyFact{Name: "wait", Label: "Wait", Value: "pending"})}},

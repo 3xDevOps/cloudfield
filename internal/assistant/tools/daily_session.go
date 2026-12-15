@@ -433,14 +433,24 @@ func sleepFacts(run protocol.Run, _ json.RawMessage) []protocol.DailyFact {
 	return []protocol.DailyFact{{Name: "status", Label: "Status", Value: run.Status}, asleep, {Name: "sandbox", Label: "Sandbox", Value: sandbox}}
 }
 
-// releaseFacts are sleepFacts and the sandbox's instance, which the
-// release compares again under its own lock.
-func releaseFacts(run protocol.Run, params json.RawMessage) []protocol.DailyFact {
-	instance := "none"
+// releaseFacts pin what sleepFacts do, with the sandbox's state and the
+// time the session fell asleep in one fact so the card shows the state
+// once, and the sandbox's instance, which the release compares again under
+// its own lock.
+func releaseFacts(run protocol.Run, _ json.RawMessage) []protocol.DailyFact {
+	state, instance := "unknown", "none"
 	if run.Sandbox != nil {
-		instance = cmp.Or(run.Sandbox.Instance, instance)
+		state, instance = run.Sandbox.State, cmp.Or(run.Sandbox.Instance, instance)
 	}
-	return append(sleepFacts(run, params), protocol.DailyFact{Name: "sandbox_instance", Label: "Sandbox instance", Value: instance})
+	switch at := deref(run.AsleepSince); {
+	case at == "":
+	case state == protocol.SandboxAsleep:
+		state = "asleep since " + at
+	default:
+		state += ", session asleep since " + at
+	}
+	return []protocol.DailyFact{{Name: "status", Label: "Status", Value: run.Status}, {Name: "sandbox", Label: "Sandbox", Value: state},
+		{Name: "sandbox_instance", Label: "Sandbox instance", Value: instance}}
 }
 
 func waitFact(run protocol.Run, params json.RawMessage) []protocol.DailyFact {

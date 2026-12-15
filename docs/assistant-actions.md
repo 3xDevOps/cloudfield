@@ -304,7 +304,7 @@ session's control its **Controlled by** line names them.
 | `interrupt` | Stop the current turn | `run.interrupt` | Its agent stops the turn the card shows and waits for your next message. |
 | `set_model` | Change model and effort | `run.option.set` | An Enhanced session's model or effort changes. The card shows each value before and after, whole. |
 | `wake` | Wake session | `run.wake` | A sleeping session wakes, or a session with no sandbox starts a new one on the account the card names. |
-| `release` | Free the sandbox | `run.release` | The sandbox, its running processes and terminals are freed; the session, its checkout, branch and conversation are kept. Resume starts a new sandbox. |
+| `release` | Free the sandbox | `run.release` | The sandbox, its running processes and terminals are freed; the session, its checkout, branch and conversation are kept. Resume starts a new sandbox. The card shows the sandbox's state in one row, with the time the session fell asleep if it did. |
 | `cancel_wait` | Cancel a wait | `run.wait.cancel` | The wait the card shows returns cancelled to the session. |
 | `cancel_launch` | Cancel a waiting launch | `launch.waiting.cancel` | One of your launches that waits for room is cancelled. The card shows its task whole. |
 | `conversation` | Retry the conversation, or Start a new conversation | `run.conversation` | A session whose conversation is not open restores it, or starts a new one from a brief of the old one. |
