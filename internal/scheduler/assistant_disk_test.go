@@ -88,6 +88,21 @@ func TestAssistantDirectoryPartsFollowTheLayout(t *testing.T) {
 	}
 }
 
+func TestNewConversationMeasuresTheAssistantDirectory(t *testing.T) {
+	t.Parallel()
+	e, dir := newAssistantDiskEnv(t, true)
+	sparseFile(t, filepath.Join(dir, "home", ".claude", "projects", "-assistant", "s.jsonl"), 2<<30)
+	if err := e.sched.MeasureAssistantDisk(e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.DiscardAssistantState(t.Context(), e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if d := e.sched.AssistantDisk(e.member.ID); d == nil || d.Parts.Home >= 1<<20 || d.TotalBytes >= 1<<30 {
+		t.Fatalf("measure after New conversation %+v, want the deleted conversation files gone from it", d)
+	}
+}
+
 func TestAssistantDirectoryCountsInTheMembersDiskUse(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

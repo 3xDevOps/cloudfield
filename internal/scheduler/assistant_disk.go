@@ -34,20 +34,28 @@ func (s *Scheduler) AssistantDisk(member domain.MemberID) *protocol.AssistantDis
 // MeasureAssistantDisk measures the member's Assistant directory again, as
 // when a one-off ends, with the sandbox option on.
 func (s *Scheduler) MeasureAssistantDisk(member domain.MemberID) error {
-	if !s.cfg.AssistantSandbox {
-		return nil
-	}
 	lock := s.assistantLock(member)
 	lock.Lock()
 	defer lock.Unlock()
+	return s.remeasureAssistantDisk(member)
+}
+
+// remeasureAssistantDisk measures the member's Assistant directory with the
+// sandbox option on. The caller holds the member's assistantLock.
+func (s *Scheduler) remeasureAssistantDisk(member domain.MemberID) error {
+	if !s.cfg.AssistantSandbox {
+		return nil
+	}
 	_, err := s.measureAssistantDisk(member)
 	return err
 }
 
 // checkAssistantDisk refuses a start other than a sign-in, with the
 // sandbox option on, when the member's conversation files and history are
-// at or over assistantDiskLimit, or too many to measure. It refuses only
-// on the measure it takes. The caller holds the member's assistantLock.
+// at or over assistantDiskLimit, or too many to measure. It runs after the
+// start cleaned the home, so it counts only what the start keeps, and
+// refuses only on the measure it takes. The caller holds the member's
+// assistantLock.
 func (s *Scheduler) checkAssistantDisk(member domain.MemberID, signIn string) error {
 	if !s.cfg.AssistantSandbox || signIn != "" {
 		return nil

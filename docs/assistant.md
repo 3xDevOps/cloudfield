@@ -83,9 +83,10 @@ example:
 scheduler: your Assistant's files take 2.1 GB, over their 2.0 GB limit (conversation files 1.9 GB, history 0.2 GB, measured 2026-12-15 10:04:00 UTC). New turns start again below it: New conversation deletes the conversation files; Delete history deletes the history
 ```
 
-A sign-in is never refused. Each start measures again before it refuses, so
-the next start after **New conversation** or **Delete history** passes once
-the files are below the limit. The adapter install, the managed settings
+A sign-in is never refused. Each start measures after it deletes what the
+agent left in the home, so only the files it keeps count, and **New
+conversation** measures again, so the next start after it or **Delete
+history** passes once the files are below the limit. The adapter install, the managed settings
 and the VM database disks count in your disk use, not in the limit:
 `cfd member assistant` shows the last measure as
 `files  <size> of <limit> (conversation <size>, history <size>; measured <time>)`,

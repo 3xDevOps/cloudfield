@@ -41,7 +41,7 @@ func TestAssistantTurnRefusedAtTheDirectoryLimit(t *testing.T) {
 		t.Fatalf("the start after New conversation: %v", err)
 	}
 
-	if err = os.MkdirAll(filepath.Join(dir, "home", strings.Repeat("d/", disk.SessionDepth+2)), 0o755); err != nil {
+	if err = os.MkdirAll(filepath.Join(dir, "history", strings.Repeat("d/", disk.SessionDepth+2)), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	want = fmt.Sprintf("scheduler: your Assistant's files are too many to measure (more than %d files and folders, or nested more than %d deep); New conversation deletes the conversation files", disk.SessionEntries, disk.SessionDepth)
@@ -73,14 +73,31 @@ func TestAssistantStartRemeasuresBeforeRefusing(t *testing.T) {
 	if d := e.sched.AssistantDisk(e.member.ID); d == nil || d.Bytes < d.LimitBytes {
 		t.Fatalf("cached measure %+v, want one at the limit", d)
 	}
-	if err := e.sched.DiscardAssistantState(t.Context(), e.member.ID); err != nil {
+	// The files go without a measure, as when a turn deletes them, so the
+	// kept measure is still at the limit when the start comes.
+	if err := os.Remove(filepath.Join(dir, assistantSession)); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.startAssistant(t); err != nil {
-		t.Fatalf("the start after New conversation: %v", err)
+		t.Fatalf("the start after the files went: %v", err)
 	}
 	if d := e.sched.AssistantDisk(e.member.ID); d == nil || d.Parts.Home >= 1<<20 {
 		t.Fatalf("measure after the start %+v, want the emptied home", d)
+	}
+}
+
+// TestAssistantLeftoversDoNotCountAgainstTheLimit: a start deletes what the
+// agent left in the home outside its sign-in and sessions before it
+// measures, so those files alone never refuse it.
+func TestAssistantLeftoversDoNotCountAgainstTheLimit(t *testing.T) {
+	t.Parallel()
+	e, dir := newAssistantDiskEnv(t, true)
+	sparseFile(t, filepath.Join(dir, "home", "leftover.bin"), 3<<30)
+	if err := e.startAssistant(t); err != nil {
+		t.Fatalf("a start whose home holds 3 GiB of leftovers: %v", err)
+	}
+	if d := e.sched.AssistantDisk(e.member.ID); d == nil || d.Parts.Home >= 1<<20 {
+		t.Fatalf("measure after the start %+v, want the leftovers left out", d)
 	}
 }
 
