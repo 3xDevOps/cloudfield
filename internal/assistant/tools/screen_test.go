@@ -137,7 +137,7 @@ func (c errorCaller) Call(context.Context, string, json.RawMessage) (json.RawMes
 // countMarks counts the conversation marks s's reads make.
 func countMarks(s *Server) *atomic.Int32 {
 	var n atomic.Int32
-	s.ReadPassed = func(context.Context) { n.Add(1) }
+	s.AdmitRead = func(context.Context) func() { return func() { n.Add(1) } }
 	return &n
 }
 

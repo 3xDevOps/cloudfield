@@ -577,10 +577,15 @@ func (s *Service) toolServer(m *member) *tools.Server {
 		Delegates: func(ctx context.Context) (bool, error) { return s.cfg.Store.DelegateEngaged(ctx, m.id) },
 		Access:    s.cfg.Access,
 		Marked:    func(ctx context.Context) bool { return s.outsideRead(ctx, m) },
-		ReadPassed: func(context.Context) {
-			m.mu.Lock()
-			defer m.mu.Unlock()
-			m.read = m.conv
+		AdmitRead: func(context.Context) func() {
+			conv := m.conversation()
+			return func() {
+				m.mu.Lock()
+				defer m.mu.Unlock()
+				if m.conv == conv {
+					m.read = conv
+				}
+			}
 		},
 		RefuseAccess: func(method string) *protocol.Error { return m.refuseAccess(method) }}
 	if s.watches != nil {

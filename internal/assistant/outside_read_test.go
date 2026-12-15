@@ -157,6 +157,35 @@ func TestANewConversationIsUnmarked(t *testing.T) {
 	}
 }
 
+// TestAReadFinishingAfterAResetLeavesTheNewConversationUnmarked: a read a
+// conversation admitted marks that conversation only, even when it
+// finishes after a reset started the next.
+func TestAReadFinishingAfterAResetLeavesTheNewConversationUnmarked(t *testing.T) {
+	w := newAccessWorld(t)
+	entered, release := make(chan struct{}), make(chan struct{})
+	w.caller.mu.Lock()
+	w.caller.entered, w.caller.release = entered, release
+	w.caller.mu.Unlock()
+	done := make(chan error, 1)
+	go func() { done <- coordtransport.Call(t.Context(), w.sock, testRead, struct{}{}, nil) }()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the read did not reach the server")
+	}
+	if _, err := w.svc.Reset(t.Context(), w.member); err != nil {
+		t.Fatal(err)
+	}
+	inTurn(w.m())
+	close(release)
+	if err := wait(t, done); err != nil {
+		t.Fatal(err)
+	}
+	if !w.passes(protocol.MethodRunPause, run1) {
+		t.Fatal("run.pause in the new conversation raised a card after the old conversation's read finished")
+	}
+}
+
 // TestOutsideReadRuleChangesNothingWhileAccessIsOff: with assistant-access
 // off, a conversation from before a restart is not marked: auto-approval
 // and reversible calls pass as they did.

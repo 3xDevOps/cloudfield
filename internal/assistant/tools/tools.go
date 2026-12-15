@@ -142,9 +142,10 @@ type Server struct {
 	// accessTiers passed in it. Then every call that changes state shows
 	// its card. Nil marks none.
 	Marked func(ctx context.Context) bool
-	// ReadPassed marks the conversation once a read of accessTiers returned
-	// text, a result or an error, to the assistant.
-	ReadPassed func(ctx context.Context)
+	// AdmitRead is called as a read of accessTiers starts; once the read
+	// returned text, a result or an error, to the assistant, the func it
+	// returns marks the conversation the read started in.
+	AdmitRead func(ctx context.Context) (passed func())
 	// RefuseAccess refuses a call of accessTiers no turn the member started
 	// may make now, before any card. Nil refuses every one.
 	RefuseAccess func(method string) *protocol.Error
@@ -290,12 +291,15 @@ func (s *Server) dispatch(ctx context.Context, req protocol.Request) (json.RawMe
 	if len(relay) > 0 || asks || tier == tierReversible && s.marked(ctx) {
 		tier = tierConfirmed
 	}
+	passed := func() {}
+	if screened && tier == tierRead && s.AdmitRead != nil {
+		passed = s.AdmitRead(ctx)
+	}
 	result, rpcErr := s.run(ctx, req, tier)
 	if screened {
 		var received bool
-		result, rpcErr, received = screenReply(req.Method, shape, req.Params, result, rpcErr)
-		if received && tier == tierRead && s.ReadPassed != nil {
-			s.ReadPassed(ctx)
+		if result, rpcErr, received = screenReply(req.Method, shape, req.Params, result, rpcErr); received {
+			passed()
 		}
 	}
 	outcome := "ok"

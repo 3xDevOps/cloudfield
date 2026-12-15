@@ -28,6 +28,10 @@ type countingCaller struct {
 	mu    sync.Mutex
 	runs  map[string]int
 	owner string
+	// entered and release, when set, hold each read of testRead: it sends
+	// on entered, then waits for release to close.
+	entered chan struct{}
+	release chan struct{}
 }
 
 func (c *countingCaller) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
@@ -36,8 +40,12 @@ func (c *countingCaller) Call(ctx context.Context, method string, params json.Ra
 		c.runs = map[string]int{}
 	}
 	c.runs[method+" "+string(params)]++
-	owner := c.owner
+	owner, entered, release := c.owner, c.entered, c.release
 	c.mu.Unlock()
+	if method == testRead && entered != nil {
+		entered <- struct{}{}
+		<-release
+	}
 	if method == protocol.MethodRunGet && owner != "" {
 		return json.RawMessage(`{"run":{"id":"run-1","member_id":"` + owner + `","workspace_id":"ws-1","title":"Fix login"}}`), nil
 	}
