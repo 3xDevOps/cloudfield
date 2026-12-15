@@ -21,17 +21,18 @@ type Refusals interface {
 	DeleteCheckoutRefusal(ctx context.Context, key domain.RunID) error
 }
 
-// noteRefusal records whether state, checkout key's not-current state, is
-// a refusal, which begins at since unless one already stands; nil is a
-// current diff. Callers note it before they publish the state, so a reader
-// the event wakes finds it.
+// noteRefusal records state, checkout key's not-current state, if it is a
+// refusal, which begins at since unless one already stands; nil is a
+// current diff, which alone ends one: a check that runs or waits to run
+// again does not. Callers note it before they publish the state, so a
+// reader the event wakes finds it.
 func (e *Engine) noteRefusal(key domain.RunID, state *events.DiffNotCurrent, since time.Time) error {
-	if e.cfg.Refusals == nil {
+	if e.cfg.Refusals == nil || state != nil && !state.Refused {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), snapshotTimeout)
 	defer cancel()
-	if state == nil || !state.Refused {
+	if state == nil {
 		return e.cfg.Refusals.EndCheckoutRefusal(ctx, key)
 	}
 	run := key

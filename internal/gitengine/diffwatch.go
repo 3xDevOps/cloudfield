@@ -1062,33 +1062,41 @@ func (w *diffWatch) awaitsCheck(err error) bool {
 // publishNotCurrent publishes that the diff stopped being current when a
 // snapshot first fails, and again when the error or whether it is a
 // refusal changes, which it notes first. A state the watch read back is
-// noted once, a refusal since that state's time. In a VM the guest
-// publishes none: the server records the state itself (vmWatch.notCurrent).
+// noted once, a refusal since that state's time. A refusal noted late, read
+// back or after its note failed, is published again once noted. In a VM
+// the guest publishes none: the server records the state itself
+// (vmWatch.notCurrent).
 func (w *diffWatch) publishNotCurrent(cause error) {
 	if w.e.cfg.Relay != nil {
 		return
 	}
 	refused, readBack := Refused(cause), !w.noted && w.notCurrent != nil && w.notCurrent.Error == cause.Error()
-	if w.notCurrent != nil && w.notCurrent.Error == cause.Error() && w.notCurrent.Refused == refused {
-		if readBack {
-			err := w.e.noteRefusal(w.run, w.notCurrent, w.notCurrent.Since)
-			if w.noted = err == nil; err != nil {
+	state := w.notCurrent
+	same := state != nil && state.Error == cause.Error() && state.Refused == refused
+	switch {
+	case same && w.noted:
+		return
+	case same:
+		err := w.e.noteRefusal(w.run, state, state.Since)
+		if w.noted = err == nil; err != nil || !refused {
+			if err != nil {
 				w.warnSnapshot(err)
 			}
+			return
 		}
-		return
-	}
-	state := &events.DiffNotCurrent{Since: time.Now().UTC(), Error: cause.Error(), Refused: refused}
-	refusedAt := state.Since
-	if w.notCurrent != nil && !w.notCurrent.Since.IsZero() {
-		state.Since = w.notCurrent.Since
-	}
-	if readBack {
-		refusedAt = state.Since
-	}
-	err := w.e.noteRefusal(w.run, state, refusedAt)
-	if w.noted = err == nil; err != nil {
-		w.warnSnapshot(err)
+	default:
+		state = &events.DiffNotCurrent{Since: time.Now().UTC(), Error: cause.Error(), Refused: refused}
+		refusedAt := state.Since
+		if w.notCurrent != nil && !w.notCurrent.Since.IsZero() {
+			state.Since = w.notCurrent.Since
+		}
+		if readBack {
+			refusedAt = state.Since
+		}
+		err := w.e.noteRefusal(w.run, state, refusedAt)
+		if w.noted = err == nil; err != nil {
+			w.warnSnapshot(err)
+		}
 	}
 	// The failed snapshot may have spent its own deadline.
 	ctx, cancel := context.WithTimeout(context.Background(), snapshotTimeout)
