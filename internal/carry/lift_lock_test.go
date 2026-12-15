@@ -127,3 +127,24 @@ func TestMergeOfAMergedOrGonePullRequestIsWithdrawn(t *testing.T) {
 		})
 	}
 }
+
+func TestAnAllowedMergeIsCarriedOutWhenItsItemFailsToClose(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	r := f.confined(t, f.owner.ID)
+	id, err := f.svc.RequestMerge(ctx, *r, f.ws.ID, carry.Request{PRNumber: 7, Repository: "acme/app", Base: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.sessions.HideErr = errors.New("the scheduler is closing")
+	got, err := f.svc.Decide(ctx, r.ID, id, true, person(f.owner))
+	if err == nil || got.State != carry.RequestDone {
+		t.Fatalf("decide: %+v %v, want done and the close error", got, err)
+	}
+	if merged := f.merger.Merged(); len(merged) != 1 || merged[0] != 7 {
+		t.Fatalf("merged %v", merged)
+	}
+	if stored, getErr := f.svc.Get(ctx, id); getErr != nil || stored.State != carry.RequestDone {
+		t.Fatalf("stored: %+v %v", stored, getErr)
+	}
+}

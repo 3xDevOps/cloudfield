@@ -310,11 +310,14 @@ func (s *Service) Decide(ctx context.Context, runID domain.RunID, id string, all
 		}
 		return Request{}, fmt.Errorf("carry: decide request %s: %w", id, err)
 	}
-	if err := s.sessions.HideRequest(ctx, run.ID, id); err != nil {
-		return Request{}, fmt.Errorf("carry: close request %s: %w", id, err)
-	}
 	row.State, row.DecidedBy, row.DecidedDevice = string(state), by.Member, string(by.Device)
-	return s.decided(ctx, run, requestOf(row), by.Member)
+	// The decision is carried out before its item goes, so an item that
+	// fails to go never leaves an allowed request undone.
+	decided, err := s.decided(ctx, run, requestOf(row), by.Member)
+	if hideErr := s.sessions.HideRequest(ctx, run.ID, id); hideErr != nil {
+		err = errors.Join(err, fmt.Errorf("carry: close request %s: %w", id, hideErr))
+	}
+	return decided, err
 }
 
 // decided tells the session and the timeline what by decided on r, and
