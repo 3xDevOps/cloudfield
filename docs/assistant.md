@@ -689,8 +689,8 @@ reported success awaits review when it acts, so a card approved before the
 session was relaunched closes nothing:
 `run.review complete: session <id> has no reported success awaiting review; the Assistant marks only a reported success reviewed`.
 **Captures** (`aether_view_capture`): the screenshots a session's terminals
-and browser already took (`list`, up to 100 a page, each with its size and
-page link), and one of them as a picture (`show`): a live one with your Steer
+and browser already took (`list`, up to 100 a page, each with its size, and a
+browser capture with its page's address), and one of them as a picture (`show`): a live one with your Steer
 on the session, a retained one from an evidence packet with View, both checked
 again while the picture is read. It takes no screenshot, opens no page and
 wakes no released sandbox. Only Claude Code passes a picture to its model; for
