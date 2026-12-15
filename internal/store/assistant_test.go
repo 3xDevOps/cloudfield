@@ -81,8 +81,12 @@ func TestAssistantSettings(t *testing.T) {
 	if _, err := db.ResetAssistantSession(ctx, ada); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := db.AssistantSettings(ctx, ada); err != nil || got != want {
-		t.Fatalf("settings after a new conversation = %+v, %v, want %+v", got, err, want)
+	got, err := db.AssistantSettings(ctx, ada)
+	if err != nil || got.HeldSince == nil {
+		t.Fatalf("settings after a new conversation = %+v, %v, want a hold since turning off", got, err)
+	}
+	if got.HeldSince = nil; got != want {
+		t.Fatalf("settings after a new conversation = %+v, want %+v", got, want)
 	}
 	if off, err := db.AssistantOffMembers(ctx); err != nil || len(off) != 1 || off[0] != ada {
 		t.Fatalf("members with the assistant off = %v, %v, want Ada", off, err)

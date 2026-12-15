@@ -80,12 +80,12 @@ func (d *DB) AssistantBriefRuns(ctx context.Context, member domain.MemberID, sin
 	}
 	var finished int
 	if err = tx.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM runs r WHERE r.member_id = ? AND r.spare = 0 AND r.finished_at >= ? AND r.status IN (?, ?) AND `+runReached,
+		`SELECT COUNT(*) FROM visible_runs r WHERE r.member_id = ? AND r.finished_at >= ? AND r.status IN (?, ?) AND `+runReached,
 		append([]any{member, from, domain.RunCompleted, domain.RunMerged}, reached...)...).Scan(&finished); err != nil {
 		return 0, nil, fmt.Errorf("store: count the finished sessions: %w", err)
 	}
 	rows, err := tx.QueryContext(ctx,
-		`SELECT r.id FROM runs r WHERE r.member_id = ? AND r.spare = 0 AND r.archived_at IS NULL AND substr(r.reason, 1, ?) = ?
+		`SELECT r.id FROM visible_runs r WHERE r.member_id = ? AND r.archived_at IS NULL AND substr(r.reason, 1, ?) = ?
 		   AND r.status IN (?`+strings.Repeat(", ?", len(live)-1)+`) AND `+runReached+` ORDER BY r.created_at`,
 		append(append([]any{member, len(domain.UsageLimitReasonPrefix), domain.UsageLimitReasonPrefix}, live...), reached...)...)
 	if err != nil {
