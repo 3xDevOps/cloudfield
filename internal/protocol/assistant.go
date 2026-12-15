@@ -114,6 +114,9 @@ type AssistantConfirmation struct {
 	// Rule is the approval rule approving this card with always would
 	// save, when the card may become one.
 	Rule *AssistantRuleOffer `json:"rule,omitempty"`
+	// AskedBy is the member's rule that made this call a card. The card
+	// stores the rule id only; the words are read when it is served.
+	AskedBy *AssistantAskedBy `json:"asked_by,omitempty"`
 	// State is one of the AssistantCard states; a card is listed while it
 	// is pending, approved or running. DecidedAt is when it left pending.
 	State     string    `json:"state,omitempty"`
@@ -129,6 +132,15 @@ type AssistantConfirmation struct {
 	// DailyDigest is DailyDigest(Daily), which assistant.confirm returns to
 	// approve the card. It is not stored.
 	DailyDigest string `json:"daily_digest,omitempty"`
+	// PrivateRead is the card's reason when the conversation that made the
+	// call had read a private note. Such a card is decided only in a
+	// Cloudfield client, and its notification never shows the call's text.
+	PrivateRead string `json:"private_read,omitempty"`
+	// ConnectorHidden means that when the card was raised its conversation
+	// had read the member's memory or a private note, or the card showed a
+	// rule's words or a title the memory index lists. A connector is not
+	// shown its text and cannot decide it.
+	ConnectorHidden bool `json:"connector_hidden,omitempty"`
 }
 
 // States of an assistant approval card. Approved is the decision; running
@@ -278,6 +290,9 @@ type AssistantSettingsParams struct {
 	// UseAssistant turns the assistant on or off for the member. Off, it
 	// refuses to start or take prompts, and turning it off stops it.
 	UseAssistant *bool `json:"use_assistant,omitempty"`
+	// MemoryHistory, only true, keeps versions of rules and entries from
+	// before memory on Edit; it cannot be turned back off.
+	MemoryHistory *bool `json:"memory_history,omitempty"`
 }
 
 type AssistantSettings struct {
@@ -297,6 +312,9 @@ type AssistantSettings struct {
 	ModelAgent string `json:"model_agent,omitempty"`
 	// UseAssistant is false once the member turned the assistant off.
 	UseAssistant bool `json:"use_assistant"`
+	// MemoryHistory is set once the member keeps versions of rules and
+	// entries from before memory.
+	MemoryHistory bool `json:"memory_history,omitempty"`
 }
 
 type AssistantStartParams struct {

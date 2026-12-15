@@ -355,6 +355,7 @@ func (s *Service) openCards(ctx context.Context, id domain.MemberID) ([]protocol
 			return nil, err
 		}
 		c.Private = s.privateCard(ctx, id, c.AssistantConfirmation)
+		s.fillAskedBy(ctx, id, &c.AssistantConfirmation)
 		out = append(out, c.AssistantConfirmation)
 	}
 	return out, nil

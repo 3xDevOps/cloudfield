@@ -33,7 +33,7 @@ func launchInput(t *testing.T, tools []*mcp.Tool) map[string]any {
 func dailyAssistantSession(t *testing.T, call Call, actions bool) *mcp.ClientSession {
 	t.Helper()
 	srv := mcp.NewServer(&mcp.Implementation{Name: "aether", Version: "v0"}, nil)
-	RegisterAssistant(srv, call, true, actions)
+	RegisterAssistant(srv, call, true, actions, func(string) bool { return false })
 	st, ct := mcp.NewInMemoryTransports()
 	if _, err := srv.Connect(t.Context(), st, nil); err != nil {
 		t.Fatal(err)

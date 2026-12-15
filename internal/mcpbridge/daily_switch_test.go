@@ -20,7 +20,7 @@ func TestBridgeListsR1ToolsWhileActionsAreOff(t *testing.T) {
 	t.Cleanup(func() { ops.Ops = saved })
 	var want, all []string
 	for _, o := range ops.Ops {
-		if o.Tier == ops.TierNone {
+		if o.Tier == ops.TierNone || o.Switch != "" {
 			continue
 		}
 		all = append(all, o.Name)

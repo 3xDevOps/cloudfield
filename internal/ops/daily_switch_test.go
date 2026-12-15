@@ -16,7 +16,7 @@ const dailyToolBudget = 6500
 func assistantTools(t *testing.T, access, actions bool) []*mcp.Tool {
 	t.Helper()
 	srv := mcp.NewServer(&mcp.Implementation{Name: "aether", Version: "v0"}, nil)
-	RegisterAssistant(srv, func(context.Context, string, any, any) error { return nil }, access, actions)
+	RegisterAssistant(srv, func(context.Context, string, any, any) error { return nil }, access, actions, func(string) bool { return false })
 	st, ct := mcp.NewInMemoryTransports()
 	if _, err := srv.Connect(t.Context(), st, nil); err != nil {
 		t.Fatal(err)

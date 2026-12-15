@@ -100,38 +100,47 @@ func (s *Service) record(ctx context.Context, m *member, n acphost.Notice) error
 
 // recordLocked is record for a caller that holds m.op.
 func (s *Service) recordLocked(ctx context.Context, m *member, n acphost.Notice) error {
+	_, err := s.appendLocked(ctx, m, acphost.Item{Kind: acphost.KindNotice, Notice: &n},
+		func(live *acphost.Session) (int64, error) { return 0, live.Record(n) })
+	return err
+}
+
+// appendLocked writes it through the live session with write, or else to
+// the item log, for a caller that holds m.op. It returns the item's
+// sequence number where the write reports one.
+func (s *Service) appendLocked(ctx context.Context, m *member, it acphost.Item, write func(*acphost.Session) (int64, error)) (int64, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return 0, err
 	}
 	if m.removing {
-		return ErrRemoving
+		return 0, ErrRemoving
 	}
 	if live := m.live(); live != nil {
-		err := live.acp.Record(n)
+		seq, err := write(live.acp)
 		if err == nil {
-			return nil
+			return seq, nil
 		}
 		if !errors.Is(err, acphost.ErrClosed) {
-			return err
+			return 0, err
 		}
 		select {
 		case <-live.acp.Done():
 		case <-time.After(sessionEndWait):
-			return fmt.Errorf("the closing session did not end: %w", err)
+			return 0, fmt.Errorf("the closing session did not end: %w", err)
 		}
 	}
 	log, err := acphost.OpenLog(s.logPath(m.id))
 	if err != nil {
-		return err
+		return 0, err
 	}
-	appendErr := log.Append(&acphost.Item{Kind: acphost.KindNotice, Notice: &n})
+	appendErr := log.Append(&it)
 	if err = errors.Join(appendErr, log.Close()); err != nil {
-		return err
+		return 0, err
 	}
 	m.mu.Lock()
 	m.signalLocked()
 	m.mu.Unlock()
-	return nil
+	return it.Seq, nil
 }
 
 // note is record without waiting for m.op while a session is live: a stopped

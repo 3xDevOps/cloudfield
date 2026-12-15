@@ -96,6 +96,17 @@ func call(s Scenario) ops.Call {
 			return s.Errors[method+":"+idOf(params)]
 		case s.Errors[method] != nil:
 			return s.Errors[method]
+		case method == protocol.MethodAssistantMyMemoryWrite || method == protocol.MethodAssistantMyMemoryRetire:
+			var p protocol.AssistantMyMemoryWriteParams
+			_ = json.Unmarshal(mustMarshal(params), &p)
+			state := "active"
+			if method == protocol.MethodAssistantMyMemoryRetire {
+				state = "retired"
+			}
+			raw = mustMarshal(protocol.AssistantMyMemoryWriteResult{ID: "mem-eval", Path: p.Path, Version: 1, State: state, Created: state == "active"})
+		case method == protocol.MethodAssistantPresent:
+			raw = mustMarshal(protocol.PresentResult{RequestID: "req-eval", State: protocol.PresentShown,
+				Rule: &protocol.PresentRuleResult{State: protocol.PresentShown, Enforcement: "judged"}})
 		case s.Answers[method+":"+idOf(params)] != nil:
 			raw = s.Answers[method+":"+idOf(params)]
 		case s.Answers[method] != nil:
@@ -126,7 +137,7 @@ func (s *Server) Close() { s.http.Close() }
 // describe a capability before it exists.
 func NewServer(s Scenario) *Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "aether", Version: "eval"}, nil)
-	ops.RegisterAssistant(srv, call(s), true, false)
+	ops.RegisterAssistant(srv, call(s), true, false, func(string) bool { return true })
 	rec := &Recorder{}
 	for name, stub := range s.Stubs {
 		if Offered(name) {

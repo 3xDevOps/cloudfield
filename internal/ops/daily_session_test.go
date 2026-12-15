@@ -12,7 +12,7 @@ import (
 func sessionControlTools(t *testing.T, f *fakeServer) *mcp.ClientSession {
 	t.Helper()
 	srv := mcp.NewServer(&mcp.Implementation{Name: "aether", Version: "v0"}, nil)
-	RegisterAssistant(srv, f.call, true, true)
+	RegisterAssistant(srv, f.call, true, true, func(string) bool { return false })
 	st, ct := mcp.NewInMemoryTransports()
 	if _, err := srv.Connect(t.Context(), st, nil); err != nil {
 		t.Fatal(err)

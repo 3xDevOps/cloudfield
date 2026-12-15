@@ -44,6 +44,7 @@ var (
 // may have any of them.
 type Store interface {
 	WorkspaceAccessStore
+	AssistantMemoryStore
 	AgentLoginStore
 	HostStore
 

@@ -56,6 +56,7 @@ Press **Ctrl+K** (**Cmd+K** on macOS) to search for a command.
 - [Ask the assistant](assistant.md) about your work. It has its own sandbox
   and sign-in. With `-assistant-actions` on, see
   [what the Assistant does on a card](assistant-actions.md).
+- **Developer nightly** - [Give the assistant a memory and your own rules](assistant-memory.md).
 - [Link a Linear issue](linear.md), [answer from Slack](slack.md) or
   [connect ChatGPT or Claude](connectors.md).
 - [Check usage](insights.md), [see who bills for agent use](insights.md#pricing-and-limits)

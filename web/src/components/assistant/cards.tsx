@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { createContext, useContext, useState } from 'react'
 import { toast } from 'sonner'
 import { DailyCardBody, DailyLeft, DailyOpen, DailySource, DailyWarning, dailyAction, slashed } from '@/components/assistant/daily-card'
 import { originLabel } from '@/components/assistant/labels'
@@ -135,8 +135,12 @@ export function queuedHeading(count: number): string {
 // lists them (internal/grant/decide.go); no setting passes any other card.
 const skippable = new Set(['run.launch', 'run.inject', 'run.kill', 'env.save'])
 
+/** The Assistant panel's New conversation action; null outside a panel that offers it. */
+export const NewConversation = createContext<(() => void) | null>(null)
+
 export function ConfirmationCard({ confirmation }: { confirmation: AssistantConfirmation }) {
   const { busy, error, run } = useAction()
+  const startFresh = useContext(NewConversation)
   const { harness } = useAssistantAgent()
   const confirm = (approve: boolean) => approve && confirmation.daily_digest
     ? api.assistantConfirm(confirmation.id, approve, confirmation.daily_digest)
@@ -171,6 +175,13 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
         // scrolls inside it, so its actions stay pinned below.
         // While the dock has more below, a fade over the card's last rows shows that they go on under the buttons.
         <RequestFooter className={daily ? "before:pointer-events-none before:absolute before:inset-x-0 before:-top-10 before:hidden before:h-10 before:bg-linear-to-t before:from-raised before:to-transparent before:content-[''] group-data-[more]/dock:before:block" : 'static'}>
+          {confirmation.private_read && (
+            <p className="text-ui-sm text-muted">
+              {confirmation.private_read}
+              {startFresh && <>{' '}<Button variant="link" className="text-ui-sm" onClick={startFresh}>Start fresh</Button></>}
+            </p>
+          )}
+          {confirmation.asked_by?.line && <p className="text-ui-sm text-muted">{confirmation.asked_by.line}</p>}
           {daily && <DailyWarning daily={daily} />}
           {daily && <DailyLeft daily={daily} />}
           <RequestActions extras={daily && <DailyOpen daily={daily} />}>

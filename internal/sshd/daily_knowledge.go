@@ -173,7 +173,7 @@ func (s *Server) dailyKnowledgeCard(ctx context.Context, member domain.MemberID,
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	applies, approves, perr := s.ruleScope(ctx, member, pinned, self)
+	applies, approves, perr := s.proposedRuleScope(ctx, member, pinned, self)
 	if perr != nil {
 		return nil, perr
 	}
@@ -233,12 +233,12 @@ func (s *Server) proposalFacts(ctx context.Context, member domain.MemberID, svc 
 		Value: fmt.Sprintf("%d (SHA-256 %s)", len(rules), cardDigest(hex.EncodeToString(sum[:])))}), nil
 }
 
-// ruleScope is what a proposal's card says the rule applies to and who
+// proposedRuleScope is what a proposal's card says the rule applies to and who
 // may approve it: a workspace admin, the member a member scope names or
 // the owner of a session scope's session, and member when self is set.
 // A member that member does not see is refused as one that does not
 // exist.
-func (s *Server) ruleScope(ctx context.Context, member domain.MemberID, p protocol.KnowledgeWriteParams, self bool) (applies, approves string, perr *protocol.Error) {
+func (s *Server) proposedRuleScope(ctx context.Context, member domain.MemberID, p protocol.KnowledgeWriteParams, self bool) (applies, approves string, perr *protocol.Error) {
 	name := func(id domain.MemberID) (string, *protocol.Error) {
 		if id == member {
 			return "you", nil
