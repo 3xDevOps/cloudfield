@@ -496,12 +496,13 @@ The Assistant does not:
 
 - run a command of its own in your environment, or change any other file
   of your home.
-- read or change a recipe or `~/.local/bin` link where a sign-in is kept:
+- read or change a recipe, a `~/.local/bin` link or an agent's install
+  folder that is or holds a place where a sign-in is kept:
   a place in your home (`.ssh/`, `.netrc`, `.git-credentials`,
   `.config/gh/hosts.yml`, `.config/anthropic/`), every shipped agent's
   login and account config, the logins of agents your administrator
   defines, or the `credential_paths` of an agent you define. The path is
-  refused before the file is opened:
+  refused before anything is read or an install runs:
   `<path> is where a sign-in is kept. The Assistant cannot change it; edit it in the Environment terminal.`
 - show a card holding text shaped like a secret, such as a token in a
   drafted recipe.

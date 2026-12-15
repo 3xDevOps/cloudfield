@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -26,7 +27,16 @@ func yesNo(b bool) string {
 	return "no"
 }
 
-func (s *Server) agentInstallCard(member domain.MemberID, c *environmentChange) *protocol.Error {
+// agentLinks are the home paths of prof's links in ~/.local/bin.
+func agentLinks(prof harness.Profile) []string {
+	bins := []string{".local/bin/" + prof.TUIArgs[0]}
+	if len(prof.ACPArgs) > 0 && prof.ACPArgs[0] != prof.TUIArgs[0] {
+		bins = append(bins, ".local/bin/"+prof.ACPArgs[0])
+	}
+	return bins
+}
+
+func (s *Server) agentInstallCard(ctx context.Context, member domain.MemberID, c *environmentChange) *protocol.Error {
 	p := c.p
 	prof, ok := harness.Lookup(p.Agent)
 	if !ok || prof.InstallScript == "" {
@@ -34,6 +44,9 @@ func (s *Server) agentInstallCard(member domain.MemberID, c *environmentChange) 
 	}
 	if p.Enhanced && prof.EnhancedSupport() == harness.EnhancedNone {
 		return invalidParams(fmt.Sprintf("agent %q has no enhanced mode", p.Agent))
+	}
+	if perr := s.signInPaths(ctx, member, slices.Concat(agentLinks(prof), prof.InstallPaths)...); perr != nil {
+		return perr
 	}
 	installed, acp, err := s.agentInstalled(member, member, prof.TUIArgs[0], prof)
 	if err != nil {
@@ -61,11 +74,8 @@ func (s *Server) agentRemoveCard(ctx context.Context, member domain.MemberID, c 
 	if s.cfg.Homes == nil {
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: "persistent homes are not enabled"}
 	}
-	bins := []string{".local/bin/" + prof.TUIArgs[0]}
-	if len(prof.ACPArgs) > 0 && prof.ACPArgs[0] != prof.TUIArgs[0] {
-		bins = append(bins, ".local/bin/"+prof.ACPArgs[0])
-	}
-	if perr := s.signInPaths(ctx, member, bins...); perr != nil {
+	bins := agentLinks(prof)
+	if perr := s.signInPaths(ctx, member, slices.Concat(bins, prof.InstallPaths)...); perr != nil {
 		return perr
 	}
 	installed, acp, err := s.agentInstalled(member, member, prof.TUIArgs[0], prof)

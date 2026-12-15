@@ -168,23 +168,34 @@ func TestEnvironmentCardsRenderAndMatch(t *testing.T) {
 
 // TestDailyTouchesNoOtherLogin: a recipe draft, an agent install and an
 // agent remove read or delete nothing where a sign-in is kept: the recipe
-// and links a definition declares as its login are refused before they are
-// read, and an install checks only that the agent is installed.
+// and an agent's links and install folders, where a definition declares
+// its login, are refused before they are read or an install runs, and an
+// install checks only that the agent is installed.
 func TestDailyTouchesNoOtherLogin(t *testing.T) {
 	t.Parallel()
 	e, _, homes := newEnvironmentEnv(t)
 	installedClaude(t, homes, e.member.ID)
 	homeFile(t, homes, e.member.ID, protocol.EnvRecipePath, madeUpSignIn)
-	defineAgent(t, e, "mine", `{"Name":"mine","Executable":"mine","TUIArgs":["mine"],"HeadlessArgs":["mine"],"CredentialPaths":["/root/.aether/environment.sh","/root/.local/bin/claude"]}`)
+	defineAgent(t, e, "mine", `{"Name":"mine","Executable":"mine","TUIArgs":["mine"],"HeadlessArgs":["mine"],"CredentialPaths":["/root/.aether/environment.sh","/root/.local/bin/claude","/root/.local/share/cursor-agent/state"]}`)
 	for _, p := range []protocol.DailyEnvironmentParams{
 		{Action: protocol.DailyEnvironmentDraftRecipe},
 		{Action: protocol.DailyEnvironmentAgentRemove, Agent: "claude"},
+		{Action: protocol.DailyEnvironmentAgentInstall, Agent: "claude"},
+		{Action: protocol.DailyEnvironmentAgentInstall, Agent: "cursor"},
 	} {
 		if _, perr := envCard(t, e, e.member.ID, p); perr == nil || !strings.Contains(perr.Message, "is where a sign-in is kept") || strings.Contains(perr.Message, madeUpSignIn) {
-			t.Errorf("%s over a declared login = %+v, want refused", p.Action, perr)
+			t.Errorf("%s %s over a declared login = %+v, want refused", p.Action, p.Agent, perr)
+		}
+		raw, err := json.Marshal(protocol.DailyEnvironmentParams{Action: p.Action, Agent: p.Agent, Pin: "pin-made-up"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, perr := runEnvCard(t, e, e.member.ID, protocol.DailyEnvironmentCardResult{Params: raw}); perr == nil || !strings.Contains(perr.Message, "is where a sign-in is kept") {
+			t.Errorf("run of %s %s over a declared login = %+v, want refused", p.Action, p.Agent, perr)
+
 		}
 	}
-	if got := append(runsRecorded(e, "env-draft"), runsRecorded(e, "agent-remove")...); len(got) != 0 {
+	if got := append(append(runsRecorded(e, "env-draft"), runsRecorded(e, "agent-remove")...), runsRecorded(e, "agent-install")...); len(got) != 0 {
 		t.Errorf("a declared login was read or removed: %v", got)
 	}
 	install := mustEnvCard(t, e, protocol.DailyEnvironmentParams{Action: protocol.DailyEnvironmentAgentInstall, Agent: "codex"})

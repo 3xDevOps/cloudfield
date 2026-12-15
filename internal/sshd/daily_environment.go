@@ -147,7 +147,7 @@ func (s *Server) readEnvironmentChange(ctx context.Context, member domain.Member
 	case protocol.DailyEnvironmentDraftRecipe:
 		perr = s.recipeCard(ctx, member, &c)
 	case protocol.DailyEnvironmentAgentInstall:
-		perr = s.agentInstallCard(member, &c)
+		perr = s.agentInstallCard(ctx, member, &c)
 	case protocol.DailyEnvironmentAgentRemove:
 		perr = s.agentRemoveCard(ctx, member, &c)
 	default:
@@ -283,8 +283,9 @@ func homeText(ctx context.Context, homes *memberhome.Manager, member domain.Memb
 	return string(read.Content), true, nil
 }
 
-// signInPaths refuses any of rels, home-relative, where the home or any
-// agent keeps a sign-in, by its place or its name, before any is read: the
+// signInPaths refuses any of rels, home-relative, that is or holds a place
+// where the home or any agent keeps a sign-in, by its place or its name,
+// before any is read: the
 // home's own places, each server-wide definition's logins and each of
 // member's definitions' credential paths.
 func (s *Server) signInPaths(ctx context.Context, member domain.MemberID, rels ...string) *protocol.Error {
@@ -308,7 +309,9 @@ func (s *Server) signInPaths(ctx context.Context, member domain.MemberID, rels .
 	for _, rel := range rels {
 		clean := path.Clean(rel)
 		if memberhome.HomeLocked(clean) || profilesvc.DeniedBasename(clean, memberhome.ShippedDenyNames()) || secretscreen.CredentialFile(clean) ||
-			slices.ContainsFunc(places, func(p string) bool { return p != "" && (p == "." || clean == p || strings.HasPrefix(clean, p+"/")) }) {
+			slices.ContainsFunc(places, func(p string) bool {
+				return p != "" && (p == "." || clean == p || strings.HasPrefix(clean, p+"/") || strings.HasPrefix(p, clean+"/"))
+			}) {
 			return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf("%s is where a sign-in is kept. The Assistant cannot change it; edit it in the Environment terminal.", rel)}
 		}
 	}
