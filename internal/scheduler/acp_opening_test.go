@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"context"
 	"errors"
 	"os"
 	"slices"
@@ -207,12 +208,59 @@ func TestEnhancedRunPausedAndResumedWhileItsAgentStartsKeepsItsTask(t *testing.T
 		return e.sched.runs[run.ID].resuming
 	})
 	open(nil)
-	if err := <-resumed; err != nil {
-		t.Fatal(err)
+	select {
+	case err := <-resumed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(waitTimeout):
+		t.Fatalf("resume did not return after the agent was released (%d agents started)", len(rt.all()))
 	}
 	items := waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 	if execs := rt.all(); len(execs) != 1 || interrupted(items) {
 		t.Fatalf("the resume started %d agents, task interrupted %t; want the one the launch started", len(execs), interrupted(items))
+	}
+}
+
+// Pause after the keeper starts but before the launch can open the agent.
+func TestEnhancedResumeUsesTheKeeperStartedBeforeThePause(t *testing.T) {
+	t.Parallel()
+	e, rt := newACPEnv(t)
+	e.rt.attachHook = func(ctx context.Context, id runtime.ID) (runtime.Attachment, error) {
+		run := e.runOf(t, id)
+		e.sched.acp.mu.Lock()
+		ahead := e.sched.acp.ahead[run]
+		e.sched.acp.mu.Unlock()
+		if ahead == nil {
+			return nil, errors.New("the launch did not start a keeper")
+		}
+		select {
+		case <-ahead.done:
+			if err := errors.Join(ahead.err, ahead.startErr); err != nil {
+				return nil, err
+			}
+		case <-time.After(waitTimeout):
+			return nil, errors.New("the keeper did not attach")
+		}
+		if err := e.sched.Pause(ctx, run, e.member.ID); err != nil {
+			return nil, err
+		}
+		e.rt.mu.Lock()
+		e.rt.attachHook = nil
+		e.rt.mu.Unlock()
+		return e.rt.Attach(ctx, id)
+	}
+	run := e.launchACP(t, "the task")
+	if err := e.sched.Resume(t.Context(), run.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	execs := rt.all()
+	if len(execs) != 1 {
+		t.Fatalf("the launch and resume started %d agents, want one", len(execs))
+	}
+	if got := sentPrompts(t, execs[0]); !slices.Equal(got, []string{"the task"}) {
+		t.Fatalf("the agent got %q, want the task once", got)
 	}
 }
 

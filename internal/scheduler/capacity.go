@@ -332,7 +332,11 @@ func (s *Scheduler) fitMemory(ctx context.Context, available, floor uint64, clai
 	if claim.spare {
 		floor *= 2
 	}
-	if claimed := s.claimedMemory(ctx); available < floor+claim.bytes+claimed {
+	claimed := s.claimedMemory(ctx)
+	if saving := s.savingFor.Load(); saving != nil && saving != claim {
+		claimed += saving.bytes
+	}
+	if available < floor+claim.bytes+claimed {
 		return &memoryShortage{available: available, floor: floor, need: claim.bytes, claimed: claimed}
 	}
 	return nil
@@ -494,6 +498,8 @@ func (s *Scheduler) tryReserveCapacity(ctx context.Context, claim *memoryClaim) 
 		return nil, fmt.Errorf("%w: capacity probe: %w", ErrCapacityUnknown, err)
 	}
 	admitted = true
+	// Transfer the claim under capacityGate so no probe counts it twice.
+	s.savingFor.CompareAndSwap(claim, nil)
 	s.memoryClaims = append(s.memoryClaims, claim)
 	var once sync.Once
 	return func() {

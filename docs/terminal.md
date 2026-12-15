@@ -249,7 +249,7 @@ attach them.
 A reported outcome leaves an interactive session open, so send a follow-up or type
 into its terminal. **Close** ends the session. Notes are for people only: the
 agent never sees them. Add one under **Details → Add a note for people on this
-session**.
+session**. If **Show older** fails, **Retry** asks for the same page of notes.
 
 Attachments (images up to 8 MiB, other files up to 64 MiB, eight per message)
 are stored under `$HOME/.aether/terminal-images/` and

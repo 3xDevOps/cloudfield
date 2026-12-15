@@ -380,13 +380,16 @@ func (d *acpDriver) stopBridge(run domain.RunID, bridge runtime.ManagedExec) {
 	}
 }
 
-// bridgeConn is the bridge exec's stdio as one stream. Closing it ends the
-// bridge's input, which detaches it from the keeper.
+// bridgeConn is the bridge exec's stdio as one stream.
 type bridgeConn struct{ att runtime.Attachment }
 
 func (c bridgeConn) Read(p []byte) (int, error)  { return c.att.Stdout().Read(p) }
 func (c bridgeConn) Write(p []byte) (int, error) { return c.att.Stdin().Write(p) }
-func (c bridgeConn) Close() error                { return c.att.Stdin().Close() }
+func (c bridgeConn) Close() error {
+	// A frozen bridge cannot answer EOF. Detach its output too so
+	// cancelling a handshake interrupts a read of the welcome.
+	return errors.Join(c.att.Stdin().Close(), c.att.Close())
+}
 
 func (c bridgeConn) WriteContext(ctx context.Context, p []byte) (int, error) {
 	if w, ok := c.att.Stdin().(runtime.ContextWriter); ok {

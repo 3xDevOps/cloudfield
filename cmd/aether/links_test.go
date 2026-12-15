@@ -9,11 +9,14 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/version"
 )
+
+var readOnlyUpdateUser *syscall.SysProcAttr
 
 // TestUpdateWithNothingToInstallLinks runs this binary installed as
 // aether (aether.exe on Windows), the layout an updater from before the second names leaves:
@@ -22,18 +25,23 @@ import (
 // say it again on every run.
 func TestUpdateWithNothingToInstallLinks(t *testing.T) {
 	if argv := os.Getenv("AETHER_CLI_TEST_ARGV"); argv != "" {
+		if _, ok := os.LookupEnv("UPDATE_TEST_PARENT"); ok {
+			t.Fatal("unexpected parent setting in update fixture")
+		}
 		os.Args = strings.Split(argv, "\x1f")
 		main()
 		return
 	}
-	if os.Geteuid() == 0 {
-		t.Skip("root writes into a read-only directory")
-	}
+	t.Setenv("UPDATE_TEST_PARENT", "test")
 	bin := "aether"
 	if runtime.GOOS == "windows" {
 		bin = "aether.exe"
 	}
-	dir := t.TempDir()
+	dir, err := os.MkdirTemp("", "aether-update-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	self, err := os.Open(os.Args[0])
 	if err != nil {
 		t.Fatal(err)
@@ -49,17 +57,14 @@ func TestUpdateWithNothingToInstallLinks(t *testing.T) {
 	if err = f.Close(); err != nil {
 		t.Fatal(err)
 	}
-	update := func() string {
+	update := func(user *syscall.SysProcAttr) string {
 		t.Helper()
 		cmd := exec.Command(filepath.Join(dir, bin), "-test.run=^TestUpdateWithNothingToInstallLinks$")
-		home := t.TempDir()
-		for _, kv := range os.Environ() {
-			if !strings.HasPrefix(kv, "AETHER_") {
-				cmd.Env = append(cmd.Env, kv)
-			}
+		cmd.SysProcAttr = user
+		cmd.Env = []string{
+			"PATH=" + dir, "HOME=" + dir, "XDG_CONFIG_HOME=" + dir,
+			"AETHER_CLI_TEST_ARGV=" + strings.Join([]string{"aether", "update", "--version", version.Version, "--no-app"}, "\x1f"),
 		}
-		cmd.Env = append(cmd.Env, "HOME="+home, "XDG_CONFIG_HOME="+home,
-			"AETHER_CLI_TEST_ARGV="+strings.Join([]string{"aether", "update", "--version", version.Version, "--no-app"}, "\x1f"))
 		out, runErr := cmd.CombinedOutput()
 		if runErr != nil {
 			t.Fatalf("aether update: %v\n%s", runErr, out)
@@ -73,14 +78,20 @@ func TestUpdateWithNothingToInstallLinks(t *testing.T) {
 		if err = os.Chmod(dir, 0o555); err != nil {
 			t.Fatal(err)
 		}
-		if out := update(); strings.Contains(out, "warning") || strings.Contains(out, "ln -s") {
+		if err = os.Chmod(filepath.Join(dir, bin), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if out := update(readOnlyUpdateUser); strings.Contains(out, "warning") || strings.Contains(out, "ln -s") {
 			t.Fatalf("update with nothing to install in a directory it may not write printed:\n%s", out)
+		}
+		if _, err = os.Lstat(filepath.Join(dir, "cloudfield")); !os.IsNotExist(err) {
+			t.Fatalf("cloudfield exists or could not be checked in the read-only directory: %v", err)
 		}
 		if err = os.Chmod(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if out := update(); strings.Contains(out, "warning") {
+	if out := update(nil); strings.Contains(out, "warning") {
 		t.Fatalf("update printed a warning:\n%s", out)
 	}
 	if runtime.GOOS == "windows" {
