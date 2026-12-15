@@ -12,7 +12,7 @@ import (
 // agent in whatever its login, those that would sign Codex in apart from
 // its named login, and the keys and base URLs each agent passes through.
 func SignInVariables() []string {
-	keys := append(signInKeys("claude", domain.LaunchTUI), signInKeys("codex", domain.LaunchHeadless)...)
+	keys := append(SignInKeys("claude", domain.LaunchTUI), SignInKeys("codex", domain.LaunchHeadless)...)
 	keys = append(keys, codexLoginKeys...)
 	for _, p := range harness.Profiles() {
 		keys = append(keys, p.EnvPassthrough...)
