@@ -20,6 +20,14 @@ import (
 // member's tool-socket directory.
 const AssistantSocket = "egress.sock"
 
+// ForwardCommand is the server binary's subcommand that runs as the
+// Assistant sandbox's main process and pipes loopback connections to
+// AssistantSocket.
+const ForwardCommand = "egress-forward"
+
+// AssistantProxyAddr is where the forwarder listens in the sandbox.
+const AssistantProxyAddr = "127.0.0.1:3128"
+
 // AssistantHosts are the hosts each agent's Assistant sandbox reaches, for
 // its turns and for its sign-in.
 var AssistantHosts = map[string][]string{

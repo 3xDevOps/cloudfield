@@ -28,6 +28,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/codexapp"
 	"github.com/3xDevOps/cloudfield/internal/coordcli"
 	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
+	"github.com/3xDevOps/cloudfield/internal/egress"
 	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/gitview"
 	"github.com/3xDevOps/cloudfield/internal/guest/helper"
@@ -59,6 +60,10 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == scheduler.TerminalChildCommand {
 		exitOn(scheduler.TerminalChild(os.Args[2:]))
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == egress.ForwardCommand {
+		exitOn(egressForward(os.Args[2:]))
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == acpkeeper.Command {
