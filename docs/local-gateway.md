@@ -2537,7 +2537,7 @@ so an import has no end-to-end time limit. With no import in flight, the
 connection's writes have no deadline.
 These are transfer protections, not limits on a directory.
 SSH frames exceeding 64 KiB require a separate server admission: two globally
-and one per member, retained through the response. A frame admission refuses
+and one per member, retained through the response, except that a dictation call gives its slot back once its parameters are checked. A frame admission refuses
 is read to its end and dropped, then answered with `-32004`
 `server is busy: you already have a large request in progress; try again` or
 `server is busy: 2 large requests are in progress; try again`, and its

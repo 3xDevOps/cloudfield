@@ -29,7 +29,7 @@ second of stopping.
 
 The text goes where your cursor was when you started, replacing any selected
 text, and is never sent on its own: read it, edit it, then press **Send**. A
-failure shows in a notice above the box as the browser or server reported it, such as
+failure shows in a notice above the message box, or below the **New session** task box, as the browser or server reported it, such as
 `Microphone: NotAllowedError: Permission denied` when microphone access is
 blocked, or the server's `run: sudo cloudfield-server dictation install` when
 dictation is not installed. Browsers offer the microphone only on `https` pages
@@ -247,7 +247,7 @@ numbers, the session cap and expiry) stays the same for another backend.
 | `-32004` | `start the dictation engine: runtime: ...` | Docker refused the container; the message carries Docker's error. For `--gpu` without the NVIDIA Container Toolkit, Docker reports that it cannot select a device driver with the `gpu` capability. |
 | `-32004` | `the dictation engine exited with status N: ...` | The engine failed; the message ends with the last 3 lines of its output. A missing CUDA library shows here. |
 | `-32004` | `the dictation engine was killed: out of memory (limit 2.5 GiB)` | The container hit its memory cap. |
-| `-32004` | `server is busy: 2 large requests are in progress; try again` or `server is busy: you already have a large request in progress; try again` | A clip is a large request, and the server reads two at a time, one per member, such as clips, terminal images and attached files. Try again when one ends. |
+| `-32004` | `server is busy: 2 large requests are in progress; try again` or `server is busy: you already have a large request in progress; try again` | Through `cloudfield gui`, a clip over 64 KiB (about 1.5 s of speech) needs one of the two server slots for large requests, one per member, which terminal images and attached files use too; the clip gives its slot back once the server has read it. Try again when one ends. |
 | `-32004` | `dictation is busy: 4 requests queued; try again`, `dictation is busy: waited 1m0s and N requests are still queued; try again` or `dictation is busy: you already have a dictation transcribing or queued` | Wait for the queue. |
 
 ## Privacy
