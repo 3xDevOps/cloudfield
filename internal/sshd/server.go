@@ -164,6 +164,8 @@ type Server struct {
 	cfg Config
 	// homeLockLookups holds each member's *ctxlock.Mutex for home.locks.
 	homeLockLookups sync.Map
+	// revisions holds the checkout reads Needs you shares.
+	revisions revisionReads
 	// landedRefreshed holds, under landedMu, when a close check last
 	// started a fetch of each workspace's base branch.
 	landedMu        sync.Mutex

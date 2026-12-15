@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
 import { ApiError, type Api } from '@/lib/api'
 import { StubSocket } from '@/test/stub-socket'
@@ -8,6 +8,7 @@ import { OnboardingRoute } from '@/routes/onboarding'
 import { AgentStep } from '@/routes/onboarding/agent-step'
 import { FirstRunStep } from '@/routes/onboarding/first-run-step'
 import { useStore } from '@/store'
+import { closeSignIn, useSignInDialog } from '@/store/sign-in-dialog'
 import { capability } from '@/lib/capability'
 import {
   agentInfo,
@@ -145,6 +146,8 @@ describe('the agent the step set up', () => {
 
   it('checks a device login finished after Close before replacing it from the same setup', async () => {
     StubSocket.install()
+    // An Environment terminal an earlier test left open can reconnect here; only sign-in sockets count.
+    const logins = () => StubSocket.opened.filter((socket) => socket.url.includes('tab=login-'))
     useStore.setState({ linkStatus: link })
     const client = fakeApi({
       agentList: vi.fn(async () => [codex]),
@@ -156,7 +159,7 @@ describe('the agent the step set up', () => {
     const device = screen.getByRole('button', { name: 'ChatGPT device code' })
     fireEvent.click(device)
     fireEvent.click(await screen.findByRole('button', { name: 'Start device sign-in' }))
-    await waitFor(() => expect(StubSocket.opened).toHaveLength(1))
+    await waitFor(() => expect(logins()).toHaveLength(1))
     fireEvent.click(screen.getByText('Close', { selector: 'button' }))
     await screen.findByText('No login found')
     vi.mocked(client.agentList).mockResolvedValue([{ ...codex, login_found: true }])
@@ -171,7 +174,7 @@ describe('the agent the step set up', () => {
     expect(warning).toMatch(/your home.*another account/i)
     expect(warning).not.toContain('run-test000001')
     expect(client.agentLoginCheck).toHaveBeenCalledTimes(2)
-    expect(StubSocket.opened).toHaveLength(1)
+    expect(logins()).toHaveLength(1)
   })
 
   it('saves the Codex key through the opening local link and finishes without the app shell or a terminal', async () => {
@@ -195,6 +198,27 @@ describe('the agent the step set up', () => {
     expect(await screen.findByText('Login found')).toBeDefined()
     fireEvent.click(screen.getByRole('button', { name: 'Done' }))
     expect(await screen.findByRole('button', { name: 'Run Codex' })).toBeDefined()
+  })
+
+  it('opens the sign-in dialog from a signed-out Claude Code row, leaves Codex on Log in, and reads the list again on close', async () => {
+    const signedOut = agentInfo({ display_name: 'Claude Code', login_found: false, login_command: 'claude auth login' })
+    const client = fakeApi({ agentList: vi.fn(async () => [signedOut, codex]) })
+    renderStep(client)
+    expect(await screen.findByRole('button', { name: 'Log in Codex' })).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in to Claude Code' }))
+    expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'first' })
+
+    vi.mocked(client.agentList).mockResolvedValue([{ ...signedOut, login_found: true }, codex])
+    act(() => closeSignIn())
+    expect(await screen.findByRole('button', { name: 'Run Claude Code' })).toBeDefined()
+  })
+
+  it('keeps Log in for Claude Code on a gateway without a terminal', async () => {
+    const client = fakeApi({ agentList: vi.fn(async () => [agentInfo({ display_name: 'Claude Code', login_found: false, login_command: 'claude auth login' })]) })
+    renderStep(client, { ...localCaps, ws: ['events', 'attach'] })
+    fireEvent.click(await screen.findByRole('button', { name: 'Log in Claude Code' }))
+    expect(useSignInDialog.getState().target).toBeNull()
+    expect(await screen.findByRole('region', { name: 'Set up Claude Code' })).toBeDefined()
   })
 
   it('remembers Run as the agent the first run starts on and moves on', async () => {
