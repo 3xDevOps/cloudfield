@@ -1,10 +1,13 @@
 package push
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -78,5 +81,32 @@ func TestStartFailurePushCarriesNoErrorText(t *testing.T) {
 	}
 	if p := WakeSignedOut(); p.Title != "Assistant signed out" || p.Body != "It cannot prepare picks until you sign it in again." {
 		t.Fatalf("signed out push = %+v", p)
+	}
+}
+
+// A provider's refusal is logged by its kind only: the text it answered
+// with can name the subscription.
+func TestAssistantWakeLogsNoProviderText(t *testing.T) {
+	var logged bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	h := newHarness(t)
+	phone := newBrowser(t)
+	service := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "subscription /send/marker-path-7f3 is unknown", http.StatusBadRequest)
+	}))
+	t.Cleanup(service.Close)
+	if err := h.svc.Subscribe(h.ctx, h.ada.ID, service.URL+"/send/marker-path-7f3", phone.p256dh(), phone.authKey()); err != nil {
+		t.Fatalf("Subscribe: %v", err)
+	}
+	if err := h.svc.AssistantWake(h.ctx, h.ada.ID, WakeStartFailed()); err != nil {
+		t.Fatalf("AssistantWake: %v", err)
+	}
+	if strings.Contains(logged.String(), "marker-path-7f3") {
+		t.Fatalf("log = %q; want no provider text", logged.String())
+	}
+	if !strings.Contains(logged.String(), "push: notification not delivered") {
+		t.Fatalf("log = %q; want the failed delivery logged", logged.String())
 	}
 }

@@ -2,6 +2,7 @@ package push
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -78,16 +79,24 @@ func WakeStartFailed() AssistantWakePush {
 
 // AssistantWake sends p to member's devices at once, as a notice, then
 // through the sink, as Inform does: the caller has already limited it to
-// once a day.
+// once a day. A device that refused it is logged by count only: a push
+// service's answer can name the subscription.
 func (s *Service) AssistantWake(ctx context.Context, member domain.MemberID, p AssistantWakePush) error {
 	results, err := s.Deliver(ctx, member, Message{Title: p.Title, Body: p.Body, URL: p.URL, Topic: "assistant:" + p.Topic, Notice: true})
 	if err != nil {
 		return err
 	}
+	failed, invalid := 0, 0
 	for _, r := range results {
-		if r.Err != nil {
-			slog.Warn("push: notification not delivered", "member", member, "topic", p.Topic, "error", r.Err)
+		switch {
+		case errors.Is(r.Err, ErrInvalid):
+			invalid++
+		case r.Err != nil:
+			failed++
 		}
+	}
+	if failed+invalid > 0 {
+		slog.Warn("push: notification not delivered", "member", member, "topic", p.Topic, "devices", failed, "invalid_subscriptions", invalid)
 	}
 	if err = s.sink.Notice(ctx, member, Notice{Title: p.Title, Body: p.Body}); err != nil {
 		return fmt.Errorf("push: tell %s of %s: %w", member, p.Topic, err)
