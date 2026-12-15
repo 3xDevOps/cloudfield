@@ -544,6 +544,11 @@ func (s *Service) handleParsed(ctx context.Context, run domain.RunID, req protoc
 		result any
 		rpcErr *protocol.Error
 	)
+	text, served := socketMethods[req.Method]
+	if !served {
+		resp.Error = &protocol.Error{Code: protocol.CodeMethodNotFound, Message: "method not found: " + req.Method}
+		return resp
+	}
 	if isKnowledgeMethod(req.Method) && s.cfg.Memory != nil {
 		if resp.Error = s.refuseKnowledgeOff(ctx, run, req.Method); resp.Error != nil {
 			return resp
@@ -651,6 +656,9 @@ func (s *Service) handleParsed(ctx context.Context, run domain.RunID, req protoc
 			return resp
 		}
 	}
+	if rpcErr == nil && text.project != nil {
+		result, rpcErr = s.readResult(ctx, run, req.Method, text, result)
+	}
 	if rpcErr != nil {
 		resp.Error = rpcError(req.Method, rpcErr)
 		return resp
@@ -708,23 +716,23 @@ func (s *Service) handleDevelopment(ctx context.Context, run domain.RunID, metho
 	return result, rpcError(method, err)
 }
 
+// developmentMethods is the run socket's development allowlist.
+var developmentMethods = []string{
+	protocol.MethodDevTerminalList, protocol.MethodDevTerminalStart,
+	protocol.MethodDevTerminalOutput, protocol.MethodDevTerminalScreen,
+	protocol.MethodDevTerminalScreenshot, protocol.MethodDevTerminalInput,
+	protocol.MethodDevTerminalResize, protocol.MethodDevTerminalWait, protocol.MethodDevTerminalStop,
+	protocol.MethodDevBrowserStatus, protocol.MethodDevBrowserOpen, protocol.MethodDevBrowserPages,
+	protocol.MethodDevBrowserNavigate, protocol.MethodDevBrowserSnapshot, protocol.MethodDevBrowserInspect, protocol.MethodDevBrowserAction,
+	protocol.MethodDevBrowserScreenshot, protocol.MethodDevBrowserViewport, protocol.MethodDevBrowserWait,
+	protocol.MethodDevBrowserConsole, protocol.MethodDevBrowserNetwork, protocol.MethodDevBrowserReset,
+	protocol.MethodDevBrowserClose, protocol.MethodDevControlStatus, protocol.MethodDevControlAcquire,
+	protocol.MethodDevControlRelease, protocol.MethodDevArtifactList, protocol.MethodDevArtifactGet,
+	protocol.MethodDevArtifactDelete, protocol.MethodDevArtifactRetain,
+}
+
 func isDevelopmentMethod(method string) bool {
-	switch method {
-	case protocol.MethodDevTerminalList, protocol.MethodDevTerminalStart,
-		protocol.MethodDevTerminalOutput, protocol.MethodDevTerminalScreen,
-		protocol.MethodDevTerminalScreenshot, protocol.MethodDevTerminalInput,
-		protocol.MethodDevTerminalResize, protocol.MethodDevTerminalWait, protocol.MethodDevTerminalStop,
-		protocol.MethodDevBrowserStatus, protocol.MethodDevBrowserOpen, protocol.MethodDevBrowserPages,
-		protocol.MethodDevBrowserNavigate, protocol.MethodDevBrowserSnapshot, protocol.MethodDevBrowserInspect, protocol.MethodDevBrowserAction,
-		protocol.MethodDevBrowserScreenshot, protocol.MethodDevBrowserViewport, protocol.MethodDevBrowserWait,
-		protocol.MethodDevBrowserConsole, protocol.MethodDevBrowserNetwork, protocol.MethodDevBrowserReset,
-		protocol.MethodDevBrowserClose, protocol.MethodDevControlStatus, protocol.MethodDevControlAcquire,
-		protocol.MethodDevControlRelease, protocol.MethodDevArtifactList, protocol.MethodDevArtifactGet,
-		protocol.MethodDevArtifactDelete, protocol.MethodDevArtifactRetain:
-		return true
-	default:
-		return false
-	}
+	return slices.Contains(developmentMethods, method)
 }
 
 // leavesRun reports whether method writes somewhere other runs read:
