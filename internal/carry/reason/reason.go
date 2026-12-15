@@ -87,7 +87,7 @@ var Infos = map[Reason]Info{
 	Controlled:      {Person: "<name> controls this session, so it is theirs to answer.", Next: leaveIt},
 	PersonOnly:      {Person: "<floor>", Next: leaveIt},
 	Floor:           {Person: "<floor>", Next: leaveIt},
-	Fallback:        {Person: "This session runs outside its sandbox for now, so I only take its own default.", Next: "answer with the option the question names as its default, or leave it to the person"},
+	Fallback:        {Person: "On this session your Assistant only takes the session's own default.", Next: "answer with the option the question names as its default, or leave it to the person"},
 	FreeText:        {Person: "This needs an answer in words.", Next: "pick a listed option, or leave it to the person"},
 	NoListedOption:  {Person: "None of its options fits.", Next: "answer with one of the option ids the question lists now"},
 	BringClass:      {Widenable: true, Person: "<class>, so it's yours.", Next: leaveIt},

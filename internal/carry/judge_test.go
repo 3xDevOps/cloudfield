@@ -261,3 +261,20 @@ func TestOnlyBringClassIsWidenable(t *testing.T) {
 		}
 	}
 }
+
+// A call raised to a bring class that a context card also stops shows the
+// context card: bring_class is decided where a widening could lift it.
+func TestBringClassWithAContextCardShowsTheContextCard(t *testing.T) {
+	com := passing()
+	raise(&com, class.Irreversible, reason.NoOptions)
+	com.LevelVerdict = "card"
+	f := questionFacts(t, com)
+	if v := (carry.AnswerQuestions{}).Check(f.Call, f); v.Code != reason.ContextLevel {
+		t.Fatalf("%+v, want context_level", v)
+	}
+	com.LevelVerdict = "none"
+	f = questionFacts(t, com)
+	if v := (carry.AnswerQuestions{}).Check(f.Call, f); v.Code != reason.BringClass {
+		t.Fatalf("%+v, want bring_class", v)
+	}
+}

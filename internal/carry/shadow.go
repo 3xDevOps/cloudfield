@@ -2,6 +2,8 @@ package carry
 
 import (
 	"encoding/json"
+	"maps"
+	"slices"
 
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/class"
@@ -57,19 +59,33 @@ func CouldPass(capability store.GrantCapability, f CallFacts, a Assume) (bool, r
 		f.Common.State = State{Carried: true, Mode: ModeConfined}
 	}
 	var q class.QuestionFacts
+	var listed []string
 	kind := class.AnswerPermission
 	if capability == store.CapAnswerQuestions {
 		var own QuestionOwn
 		if err := json.Unmarshal(f.Own, &own); err != nil {
 			return false, reason.ReadError
 		}
-		q, kind = own.Question, class.AnswerQuestion
+		q, kind, listed = own.Question, class.AnswerQuestion, own.Options
+	} else {
+		var own PermissionOwn
+		if err := json.Unmarshal(f.Own, &own); err != nil {
+			return false, reason.ReadError
+		}
+		listed = slices.Sorted(maps.Keys(own.Permission.OptionKinds))
+	}
+	offered := make([]class.Offer, len(listed))
+	for i, o := range listed {
+		offered[i] = class.Offer{Option: o, Verdict: f.Common.Class}
 	}
 	v := Judge(cond.Capability(), cond.Step(), f.Common, func() (reason.Reason, string) {
-		if class.Answerable(f.Common.Class, f.Common.carryFacts(), q, kind) {
+		if class.Answerable(f.Common.carryFacts(), q, kind, offered) {
 			return "", ""
 		}
-		return answer(f.Common, q, class.AnswerFacts{Kind: kind, Option: q.Default}, Call{Option: q.Default}, []string{q.Default}, none)()
+		if code, detail := answer(f.Common, q, class.AnswerFacts{Kind: kind, Option: q.Default}, Call{Option: q.Default}, []string{q.Default}, none)(); code != "" {
+			return code, detail
+		}
+		return reason.NoListedOption, ""
 	})
 	return v.Kind == VerdictPass, v.Code
 }
