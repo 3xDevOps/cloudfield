@@ -137,7 +137,7 @@ func (d *DB) CarryTreeOwner(ctx context.Context, run domain.RunID) (domain.RunID
 	var root domain.RunID
 	var owner domain.MemberID
 	err := d.db.QueryRowContext(ctx,
-		`SELECT id, COALESCE(NULLIF(home_member_id, ''), member_id) FROM runs
+		`SELECT id, COALESCE(NULLIF(home_member_id, ''), member_id) FROM visible_runs
 		WHERE id = COALESCE((SELECT root_run_id FROM run_children WHERE run_id = ?1 AND detached = 0), ?1)`,
 		run).Scan(&root, &owner)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -538,9 +538,9 @@ func (d *DB) CloseCarryLoginRequests(ctx context.Context, member domain.MemberID
 	return d.queryCarryRequests(ctx, "close carry login requests",
 		`UPDATE carry_requests SET state = 'done', result = 'connected', decided_at = ?
 		WHERE kind = 'github_login' AND state = 'waiting' AND run_id IN (
-			SELECT r.id FROM runs r
+			SELECT r.id FROM visible_runs r
 			LEFT JOIN run_children c ON c.run_id = r.id AND c.detached = 0
-			JOIN runs root ON root.id = COALESCE(c.root_run_id, r.id)
+			JOIN visible_runs root ON root.id = COALESCE(c.root_run_id, r.id)
 			WHERE COALESCE(NULLIF(root.home_member_id, ''), root.member_id) = ?)
 		RETURNING `+carryRequestColumns, at.UnixNano(), member)
 }
