@@ -392,20 +392,8 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   // otherwise Details must keep showing them, or they appear nowhere.
   const notesShownInRail = view === 'session' && notesWide
   const pullRequest = useRunPullRequest(run, agent, agentName, nav)
-  // Every view Details opens shows behind it, in this tile or another, so the sheet over it closes first.
-  const detailsNav: RunNavigation = {
-    ...nav,
-    go: (...args) => {
-      setOverlayDetails(false)
-      nav.go(...args)
-    },
-    focusComposer: () => {
-      setOverlayDetails(false)
-      nav.focusComposer()
-    },
-  }
   const details = (inset: boolean) => (
-    <RunDetails run={run} shown={shown} agent={agent} agentName={agentName} room={room} nav={detailsNav} inset={inset} noteFocus={noteFocus} onNoteFocused={() => setNoteFocus(false)} notesWide={notesShownInRail} pullRequest={pullRequest} />
+    <RunDetails run={run} shown={shown} agent={agent} agentName={agentName} room={room} nav={nav} inset={inset} noteFocus={noteFocus} onNoteFocused={() => setNoteFocus(false)} notesWide={notesShownInRail} pullRequest={pullRequest} />
   )
 
   return (
