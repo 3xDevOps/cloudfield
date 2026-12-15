@@ -143,6 +143,28 @@ var fields = map[string]secretscreen.Shape{
 		"updated_at"}},
 }
 
+// plainFields are the only fields of fields the name rule leaves alone,
+// each with why its name holds a secret word but its value is no secret.
+// The text rule still runs on them.
+var plainFields = []struct{ method, path, reason string }{
+	{protocol.MethodFilesTree, "entries[].kind", "file or dir, beside an entry whose name may hold a secret word"},
+	{protocol.MethodFilesTree, "entries[].size", "a byte count, beside an entry whose name may hold a secret word"},
+	{protocol.MethodServerDisk, "sessions", "each session's run id, bytes, limit and kept flag"},
+	{protocol.MethodWorkspaceMirrorStatus, "auth", "the mirror's mode: public, deploy-key or github"},
+	{protocol.MethodLinearStatus, "url_key", "the Linear workspace's URL slug"},
+	{protocol.MethodLinearTeams, "teams[].key", "a team's short key, such as CLO"},
+	{protocol.MethodLinearIssues, "issues[].team.key", "a team's short key, such as CLO"},
+	{protocol.MethodLinearIssue, "team.key", "a team's short key, such as CLO"},
+}
+
+func init() {
+	for _, p := range plainFields {
+		shape := fields[p.method]
+		shape.Plain = append(shape.Plain, p.path)
+		fields[p.method] = shape
+	}
+}
+
 // updateStatusRead is server.update_status's params without refresh,
 // which runs a release check and moves its schedule: the screen refuses it
 // as a field this type lacks.

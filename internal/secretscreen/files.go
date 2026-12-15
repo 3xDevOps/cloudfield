@@ -169,8 +169,17 @@ func (f Files) credential(root, chain, p string) bool {
 // Check refuses a Shape whose files rule names something that cannot
 // match: a Read or Dir that is not a string field of its Params, a List its
 // Fields do not keep, or a key of Keys its Fields do not list as
-// List[].key.
+// List[].key; or a Plain path its Fields do not keep or that lies under
+// Environment.
 func Check(s Shape) error {
+	for _, p := range s.Plain {
+		if !slices.ContainsFunc(s.Fields, func(f string) bool { return within(p, f) }) {
+			return fmt.Errorf("secretscreen: the fields do not keep the plain field %q", p)
+		}
+		if slices.ContainsFunc(s.Environment, func(e string) bool { return within(p, e) }) {
+			return fmt.Errorf("secretscreen: the plain field %q is under an environment field", p)
+		}
+	}
 	for _, field := range []string{s.Files.Read, s.Files.Dir} {
 		if field != "" && !stringParam(s.Params, field) {
 			return fmt.Errorf("secretscreen: the params have no string field %q", field)

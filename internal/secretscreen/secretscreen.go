@@ -35,6 +35,10 @@ type Shape struct {
 	// Environment are fields, as paths like Fields', that hold an
 	// environment: one reads [secret] whole, its names too.
 	Environment []string
+	// Plain are fields, as paths like Environment's, the name rule leaves
+	// alone: neither their own name nor a name field beside them blanks
+	// them. The text rule still runs on them.
+	Plain []string
 }
 
 // Files says where a call names files of a checkout, for the files rule.
@@ -103,7 +107,8 @@ func decoded(typ any, raw json.RawMessage) (json.RawMessage, error) {
 // Reply is reply as the assistant may receive it: refused whole when any of
 // its strings or keys holds a BEGIN line, then the files rule, then
 // only s's fields, with its environment fields blanked, then the text rule
-// on every string and key, and every value a secret's name holds blanked.
+// on every string and key, and every value a secret's name holds blanked
+// but Plain's.
 func Reply(s Shape, params, reply json.RawMessage) (json.RawMessage, error) {
 	if len(s.Fields) == 0 {
 		return nil, errors.New("secretscreen: the method lists no fields")
@@ -131,7 +136,7 @@ func Reply(s Shape, params, reply json.RawMessage) (json.RawMessage, error) {
 	for _, p := range s.Environment {
 		kept = at(kept, steps(p), blankWhole)
 	}
-	out, err := json.Marshal(screen(kept))
+	out, err := json.Marshal(screen(kept, tree(s.Plain)))
 	if err != nil {
 		return nil, fmt.Errorf("secretscreen: encode the reply: %w", err)
 	}
@@ -302,14 +307,20 @@ func blank(v any) any {
 	return secret
 }
 
-func screen(v any) any {
+// screen is v through the text rule and the name rule, which leaves alone
+// each field at a leaf of plain, a trie of Plain paths at v.
+func screen(v any, plain node) any {
 	switch v := v.(type) {
 	case string:
 		return Text(v)
 	case []any:
-		return screenItems(v)
+		items, ok := plain["[]"]
+		if !ok {
+			items = plain
+		}
+		return screenItems(v, items)
 	case map[string]any:
-		return screenMap(v)
+		return screenMap(v, plain)
 	}
 	return v
 }
@@ -317,7 +328,7 @@ func screen(v any) any {
 // screenItems screens each run of adjacent strings of items as one text, a
 // line each, so a secret split across them is judged whole, then splits it
 // back into as many items.
-func screenItems(items []any) []any {
+func screenItems(items []any, plain node) []any {
 	for i := 0; i < len(items); {
 		var run []string
 		for j := i; j < len(items); j++ {
@@ -328,7 +339,7 @@ func screenItems(items []any) []any {
 			run = append(run, s)
 		}
 		if len(run) == 0 {
-			items[i] = screen(items[i])
+			items[i] = screen(items[i], plain)
 			i++
 			continue
 		}
@@ -350,8 +361,9 @@ var nameKeys = []string{"name", "key", "variable", "var"}
 // screenMap screens m's keys and values, but blanks each value a secret's
 // name holds, other than a number, true, false or null: by its own key, or
 // by a name field beside it whose value is a secret's name. A name field
-// beside a value field is a name whatever its own key says.
-func screenMap(m map[string]any) map[string]any {
+// beside a value field is a name whatever its own key says. A field at a
+// leaf of plain is never blanked.
+func screenMap(m map[string]any, plain node) map[string]any {
 	var names []string
 	named, valued := false, false
 	for key, value := range m {
@@ -366,10 +378,12 @@ func screenMap(m map[string]any) map[string]any {
 	for key, value := range m {
 		isName := slices.Contains(names, key)
 		_, number := value.(json.Number)
-		if !number && (named && !isName || secretName(key) && (!isName || !valued)) {
+		below, ok := plain[key]
+		left := ok && len(below) == 0
+		if !left && !number && (named && !isName || secretName(key) && (!isName || !valued)) {
 			out[Text(key)] = blank(value)
 		} else {
-			out[Text(key)] = screen(value)
+			out[Text(key)] = screen(value, below)
 		}
 	}
 	return out

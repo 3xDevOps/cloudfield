@@ -108,6 +108,40 @@ func TestTheNameRuleKeepsNumbersAndLiterals(t *testing.T) {
 	}
 }
 
+// TestTheNameRuleLeavesPlainFields: a Plain field is not blanked by its own
+// name or by a name field beside it, and does not count as a name itself;
+// the text rule still runs on its value, and other fields are judged as
+// before.
+func TestTheNameRuleLeavesPlainFields(t *testing.T) {
+	const token = "ghp_TESTONLYnotarealtoken0123456789abcd"
+	s := Shape{Fields: []string{"entries", "auth", "url_key", "team", "issues", "secret"},
+		Plain: []string{"entries[].kind", "auth", "url_key", "team.key", "issues[].team.key"}}
+	got := screened(t, s, `{"entries":[{"name":"token.go","kind":"file","size":3},{"name":"keys","kind":"`+token+`"}],`+
+		`"auth":"none","url_key":"acme","team":{"key":"AUTH","name":"Platform"},"issues":[{"team":{"key":"KEY","name":"Core"}}],"secret":"sampleXYZ"}`)
+	want := `{"auth":"none","entries":[{"kind":"file","name":"token.go","size":3},{"kind":"[secret]","name":"keys"}],` +
+		`"issues":[{"team":{"key":"KEY","name":"Core"}}],"secret":"[secret]","team":{"key":"AUTH","name":"Platform"},"url_key":"acme"}`
+	if got != want {
+		t.Fatalf("Reply = %s, want %s", got, want)
+	}
+}
+
+// TestCheckRefusesAPlainFieldItCannotKeep: a Plain path must be kept by
+// Fields and not lie under Environment.
+func TestCheckRefusesAPlainFieldItCannotKeep(t *testing.T) {
+	if err := Check(Shape{Fields: []string{"team", "auth"}, Plain: []string{"team.key", "auth"}}); err != nil {
+		t.Errorf("Check = %v, want nil", err)
+	}
+	for _, s := range []Shape{
+		{Fields: []string{"team.name"}, Plain: []string{"team.key"}},
+		{Fields: []string{"launch"}, Environment: []string{"launch.env"}, Plain: []string{"launch.env"}},
+		{Fields: []string{"launch"}, Environment: []string{"launch.env"}, Plain: []string{"launch.env.HOME"}},
+	} {
+		if err := Check(s); err == nil {
+			t.Errorf("Check(%+v) = nil, want an error", s)
+		}
+	}
+}
+
 // TestAnEnvironmentFieldIsBlankedWhole: a field the shape marks as an
 // environment reads [secret] whole, names and values, in every shape it
 // takes and wherever its path meets an array or a map of items.
