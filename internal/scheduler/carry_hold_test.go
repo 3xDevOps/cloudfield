@@ -23,7 +23,15 @@ import (
 type ciReason struct {
 	mu     sync.Mutex
 	why    reason.Reason
+	then   reason.Reason
 	checks int
+}
+
+// after has every check after the next one give why.
+func (c *ciReason) after(why reason.Reason) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.then = why
 }
 
 func (c *ciReason) set(why reason.Reason) {
@@ -42,8 +50,12 @@ func (c *ciReason) CheckMode(context.Context, string, domain.WorkspaceID, string
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.checks++
-	if c.why != "" {
-		return carry.ModeFallback, c.why, nil
+	why := c.why
+	if c.then != "" {
+		c.why, c.then = c.then, ""
+	}
+	if why != "" {
+		return carry.ModeFallback, why, nil
 	}
 	return carry.ModeConfined, "", nil
 }
@@ -350,5 +362,63 @@ func TestAccountMoveLeavesTheLiveHomeOverlayAlone(t *testing.T) {
 	}
 	if c := e.rt.byName(string(run.ID)); c != first {
 		t.Fatalf("the session's sandbox after the refused move is %+v, want %s kept", c, first.id)
+	}
+}
+
+// TestAccountMoveRefusedAfterOldSandboxGoneKeepsSession holds that an
+// account move refused after it removed the session's sandbox leaves the
+// session open with no sandbox, as a refused wake does, on the account the
+// move recorded, and a resume starts it once the reason is gone.
+func TestAccountMoveRefusedAfterOldSandboxGoneKeepsSession(t *testing.T) {
+	t.Parallel()
+	e, _, _ := newFallbackEnv(t, func(cfg *Config) {
+		delete(cfg.Harnesses, "claude")
+		cfg.Egress = fakeEgress{}
+	})
+	ci := &ciReason{}
+	confiner := carry.NewConfiner(carry.NewService(e.db, marksOf{}, nil), e.db, noLFS{}, noForge{}, ci)
+	e.sched.SetConfiner(confiner)
+	e.share(t)
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix it", "claude", domain.LaunchTUI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = e.sched.ReportAgentState(t.Context(), run.ID, agentstatus.Report{State: agentstatus.Working, SessionID: "sess-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err = confiner.Record(t.Context(), run.ID, carry.Confinement{Confined: true, Sandbox: e.rt.byName(string(run.ID)).id}); err != nil {
+		t.Fatal(err)
+	}
+	e.confine(run.ID, true)
+	ci.after(reason.CIWrite)
+	limit, _ := agentstatus.FromClaudeHook([]byte(`{"session_id":"sess-1","hook_event_name":"StopFailure","error":"rate_limit","last_assistant_message":"You've hit your session limit · resets 3pm (UTC)"}`))
+	if err = e.sched.ReportAgentState(t.Context(), run.ID, limit); err != nil {
+		t.Fatal(err)
+	}
+	want := "This session ran as a carried session before and can only run that way. It cannot right now: " + reason.CIWrite.Words() + ". Fix that, or start a new session."
+	waitFor(t, "the refused start's reason", func() bool {
+		row, rowErr := e.db.GetRun(t.Context(), run.ID)
+		return rowErr == nil && row.Reason == want
+	})
+	row, err := e.db.GetRun(t.Context(), run.ID)
+	if err != nil || row.Status != domain.RunNeedsAttention || row.Activity != domain.ActivityNeedsYou || row.AccountMemberID != e.owner.ID {
+		t.Fatalf("run %+v, %v; want it needing you on the account the move recorded", row, err)
+	}
+	if c := e.rt.byName(string(run.ID)); c != nil {
+		t.Fatalf("the refused move left the container %s", c.id)
+	}
+
+	ci.set("")
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run.ID]
+	e.sched.mu.Unlock()
+	if err = e.sched.wake(context.WithValue(t.Context(), resuming{}, true), entry); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.sched.confinementOf(run.ID); !got.Confined || e.rt.byName(string(run.ID)) == nil {
+		t.Fatalf("resumed with the reason gone: confinement %+v, want confined in a new sandbox", got)
+	}
+	if row, err = e.db.GetRun(t.Context(), run.ID); err != nil || domain.CarriedRefusal(row.Reason) {
+		t.Fatalf("after the resume: reason %q, %v; want the refusal gone", row.Reason, err)
 	}
 }

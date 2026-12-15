@@ -617,6 +617,21 @@ func (s *Scheduler) consumeUsageLimits(ctx context.Context, sub events.Subscript
 	}
 }
 
+// moveRefused leaves a run whose move removed its sandbox and then could
+// not start it again, for err, as a refused wake leaves one: open on the
+// account the move recorded, with no sandbox, needing its member.
+func (s *Scheduler) moveRefused(ctx context.Context, entry *supervised, run domain.RunID, from domain.Account, err error) {
+	s.mu.Lock()
+	entry.accountSwap = nil
+	entry.finalizing, entry.moving, entry.moveFrom, entry.replacing = false, false, "", false
+	entry.waitStarted, entry.waitYielded, entry.exitYielded = false, false, false
+	entry.usageLimit = ""
+	s.mu.Unlock()
+	s.publishAccount(ctx, run, from)
+	s.unpark(run)
+	_ = s.startFailed(ctx, entry, err)
+}
+
 func (s *Scheduler) finalizeWithReason(entry *supervised, reason string) {
 	s.mu.Lock()
 	entry.failReason, entry.moving, entry.moveFrom = reason, false, ""
@@ -1140,6 +1155,10 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 	}
 	if err = s.decideConfinement(ctx, entry, &next, ws, home); err != nil {
 		s.finishStandard(ctx, entry, move, err)
+		if _, held := errors.AsType[*carry.HeldError](err); held {
+			s.moveRefused(ctx, entry, run.ID, from, err)
+			return usageContinued, ""
+		}
 		return failed(err)
 	}
 	carried := wasConfined
