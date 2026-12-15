@@ -1199,6 +1199,10 @@ func TestARefusedSubsessionIsClearedOnceOpenedOrArchived(t *testing.T) {
 func TestOpeningAnOrdinaryRunReadsNothing(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
+	heard := &sink{heard: make(chan string, 64)}
+	h.sink = heard
+	_ = h.svc.Close()
+	h.start()
 	h.level(h.ada, protocol.NotifyAll)
 	phone := h.subscribe(h.ada)
 	idle := h.run(h.ada, "Port the schema", domain.LaunchACP)
@@ -1208,7 +1212,9 @@ func TestOpeningAnOrdinaryRunReadsNothing(t *testing.T) {
 	}
 	h.publish(failed, events.RunStatusPayload{To: domain.RunNeedsAttention, Activity: domain.ActivityFailed, OutcomeUnseen: true})
 	phone.expect(t, notification{Title: "Upgrade the linter", Body: "Agent reported failure, review the result", Run: string(failed.ID)})
-	phone.expectNone(t, testQuiet)
+	// The sink takes the need after the watcher's last read: from then on
+	// the watcher waits for an event.
+	heard.expect(t, fmt.Sprintf("%s needs %q, answered by %q", failed.ID, "Agent reported failure, review the result", ""))
 	h.runs.mu.Lock()
 	before := len(h.runs.readers)
 	h.runs.mu.Unlock()
