@@ -186,6 +186,7 @@ func (d *DB) SearchAssistantMemory(ctx context.Context, member domain.MemberID, 
 	for _, i := range order {
 		out = append(out, cands[i])
 	}
+	out = out[min(q.Offset, len(out)):]
 	if q.Limit > 0 && len(out) > q.Limit {
 		out = out[:q.Limit]
 	}

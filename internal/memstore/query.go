@@ -177,7 +177,9 @@ type Search struct {
 	State    State
 	Scope    domain.WorkspaceID
 	Audience Audience
-	Limit    int
+	// Offset skips that many of the ranked results, for the next page.
+	Offset int
+	Limit  int
 }
 
 // SharedQuery selects a member's shareable entries for a teammate's
