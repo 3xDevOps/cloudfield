@@ -1,24 +1,40 @@
-// Settings → Rules on a phone, against a real gateway and server with the
-// member's rules answered by rules-script.ts: every row keeps Edit and
-// History as visible buttons inside the screen, the switch and its On text
-// are one 44 px target, and Add a rule stays docked while the list scrolls.
+// Settings → Rules on a phone, against a real gateway and a server with
+// `--assistant-memory`: every row keeps Edit and History as visible buttons
+// inside the screen, the switch and its On text are one 44 px target, and
+// Add a rule stays docked while the list scrolls. The enforced rows and the
+// kept restriction are what only a live Assistant makes (agent-rules.ts).
 
 import type { Page } from '@playwright/test'
-import { expect, test } from './fixtures'
+import type { MemberRule } from '../src/lib/member-rule-types'
+import { agentRules, enforcedRule, heldRule } from './agent-rules'
+import { expect, type Member, test } from './fixtures'
 import { signInAdmin } from './harness/setup'
+import { assistantMemoryServer } from './pages/memory-settings'
 import { RulesSettings } from './pages/rules-settings'
-import { lapsedRule, rule, scriptRules } from './rules-script'
 
-test.use({ colorScheme: 'dark' })
+test.use({ colorScheme: 'dark', serverOptions: assistantMemoryServer })
 
-const many = () => [
-  rule(),
-  rule({ id: 'rul-rel', words: 'Never merge into the release branch without me.', sentence: 'Asks you before any merge into release/* in shop.', versions: 2, applied_count: 12 }),
-  rule({ id: 'rul-hold', words: '', held: true, sentence: 'Asks you before closing any session in shop.', held_at: new Date().toISOString(), reason: '' }),
-  rule({ id: 'rul-bill', words: 'ask me about anything touching billing logic', enforcement: 'judged', sentence: undefined, used_count: 2 }),
-  rule({ id: 'rul-commit', words: 'write commit messages in the imperative, under 72 characters', enforcement: 'judged', sentence: undefined, workspace_id: undefined, workspace_name: undefined, source: 'settings' }),
-  lapsedRule(),
-]
+const lapsedWords = "don't launch new sessions on the payments service until the PCI review is done"
+
+async function typed(member: Member, words: string, over: Record<string, unknown> = {}): Promise<MemberRule> {
+  const { rule } = await member.api.rpc<{ rule: MemberRule }>('assistant.memory.rules.add', { words, ...over })
+  return rule
+}
+
+/** Two typed rules and a lapsed one on the server, two enforced rules and a kept restriction from the Assistant. */
+async function many(page: Page, member: Member) {
+  const ending = await typed(member, lapsedWords, { until: { at: new Date(Date.now() + 2_000).toISOString() } })
+  await typed(member, 'write commit messages in the imperative, under 72 characters')
+  await typed(member, 'ask me about anything touching billing logic')
+  await expect
+    .poll(async () => (await member.api.rpc<{ rules: MemberRule[] }>('assistant.memory.rules.list', { view: 'all' })).rules.find((r) => r.id === ending.id)?.lapsed, { timeout: 15_000 })
+    .toBe(true)
+  await agentRules(page, [
+    enforcedRule(),
+    enforcedRule({ id: 'rul-agent-rel', words: 'Never merge into the release branch without me.', sentence: 'Asks you before any merge into release/* in shop.', versions: 2, applied_count: 12 }),
+    heldRule('Asks you before closing any session in shop.'),
+  ])
+}
 
 async function openRules(page: Page, url: string) {
   const link = new URL(url)
@@ -33,7 +49,7 @@ for (const width of [360, 390, 430]) {
     await page.setViewportSize({ width, height: 844 })
     const member = await aether.member('member-a')
     await signInAdmin(member, aether.server)
-    await scriptRules(page, many())
+    await many(page, member)
     const rules = await openRules(page, member.url)
 
     for (const words of ['ask me about database migrations first', 'Never merge into the release branch without me.', 'ask me about anything touching billing logic']) {
@@ -49,7 +65,7 @@ for (const width of [360, 390, 430]) {
     const hold = rules.hold('Asks you before closing any session in shop.')
     await expect(hold.getByRole('button', { name: /^Review restriction/ })).toBeVisible()
     await expect(hold.getByRole('button', { name: /^Lift restriction/ })).toBeVisible()
-    const lapsed = rules.rule(lapsedRule().words)
+    const lapsed = rules.rule(lapsedWords)
     await expect(lapsed.getByRole('button', { name: 'Keep…' })).toBeVisible()
     await expect(lapsed.getByRole('button', { name: 'Remove' })).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
@@ -59,8 +75,7 @@ for (const width of [360, 390, 430]) {
 test('tapping the On label switches the rule and the target is at least 44 px', async ({ page, aether }) => {
   const member = await aether.member('member-a')
   await signInAdmin(member, aether.server)
-  const said = rule()
-  const server = await scriptRules(page, [said])
+  const said = await typed(member, 'ask me about anything touching billing logic')
   const rules = await openRules(page, member.url)
 
   const row = rules.rule(said.words)
@@ -69,20 +84,22 @@ test('tapping the On label switches the rule and the target is at least 44 px', 
   expect(box.width).toBeGreaterThanOrEqual(44)
   expect(box.height).toBeGreaterThanOrEqual(44)
   await row.getByText('On', { exact: true }).tap()
-  await expect.poll(() => server.sent.find((s) => s.method === 'assistant.memory.rules.set_state')?.params).toMatchObject({ id: said.id, state: 'off' })
   await expect(rules.toggle(said.words)).toHaveAttribute('aria-checked', 'false')
+  await expect
+    .poll(async () => (await member.api.rpc<{ rules: MemberRule[] }>('assistant.memory.rules.list', { view: 'all' })).rules.find((r) => r.id === said.id)?.state)
+    .toBe('off')
 })
 
 test('Add a rule stays docked while scrolling and no Now bar shows', async ({ page, aether }) => {
   const member = await aether.member('member-a')
   await signInAdmin(member, aether.server)
-  await scriptRules(page, many())
+  await many(page, member)
   const rules = await openRules(page, member.url)
 
   const dock = rules.add.getByRole('button', { name: 'Add a rule…' })
   await expect(dock).toBeInViewport()
   const before = (await dock.boundingBox())!.y
-  await rules.rule(lapsedRule().words).scrollIntoViewIfNeeded()
+  await rules.rule(lapsedWords).scrollIntoViewIfNeeded()
   await expect(dock).toBeInViewport()
   expect((await dock.boundingBox())!.y).toBe(before)
   await expect(page.getByRole('region', { name: 'Now' })).toHaveCount(0)
