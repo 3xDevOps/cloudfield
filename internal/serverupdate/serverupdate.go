@@ -21,6 +21,7 @@
 package serverupdate
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -247,8 +248,13 @@ type Service struct {
 	// Only the loop reads and writes it.
 	nextLook time.Time
 	kick     chan struct{}
-	stop     context.CancelFunc
-	loop     sync.WaitGroup
+	// notes is the last release notes fetched, or the fetch's error, and
+	// notesTried when that fetch ran; notesMu holds them through a fetch.
+	notesMu    sync.Mutex
+	notes      *protocol.ReleaseNotes
+	notesTried time.Time
+	stop       context.CancelFunc
+	loop       sync.WaitGroup
 }
 
 // New builds the service. It never fails on a deployment fact: self-update
@@ -374,6 +380,9 @@ func (s *Service) Status(ctx context.Context, p protocol.ServerUpdateStatusParam
 	s.checkMu.Unlock()
 	if err := s.describeChannel(ctx, &out, check); err != nil {
 		return protocol.ServerUpdateStatusResult{}, err
+	}
+	if p.Notes {
+		out.Notes = s.releaseNotes(ctx, cmp.Or(out.LatestVersion, version.Version))
 	}
 	if !check.CheckedAt.IsZero() {
 		out.CheckedAt = check.CheckedAt.UTC().Format(time.RFC3339)

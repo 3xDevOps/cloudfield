@@ -58,7 +58,8 @@ var cannedReplies = map[string]string{
 	protocol.MethodScheduleList: `{"schedules":[{"id":"` + screenToken + `","workspace_id":"` + screenToken + `","template":"` + screenToken + `","cron":"` + screenToken + `",` +
 		`"member_id":"` + screenToken + `","created_at":"` + screenToken + `","last_fire_at":"` + screenToken + `","next_fire_at":"` + screenToken + `"}]}`,
 	protocol.MethodServerUpdateStatus: `{"server_version":"v1 ` + screenToken + `","check_error":"` + screenToken + `","error":"` + screenToken + `",` +
-		`"incapable":"` + screenToken + `","schedule_error":"` + screenToken + `","last":{"version":"v1","outcome":"failed","detail":"` + screenToken + `"}}`,
+		`"incapable":"` + screenToken + `","schedule_error":"` + screenToken + `","last":{"version":"v1","outcome":"failed","detail":"` + screenToken + `"},` +
+		`"latest_commit":"` + screenToken + `","notes":{"tag":"v1","text":"Fixes ` + screenToken + `","error":"` + screenToken + `"}}`,
 	protocol.MethodServerDisk:         `{"used_bytes":1,"warnings":["` + screenToken + `"],"containers_error":"` + screenToken + `","docker":{"error":"` + screenToken + `"}}`,
 	protocol.MethodServerCapacity:     `{"memory_error":"` + screenToken + `","last_launch_refusal":{"at":"t","op":"launch","cause":"memory","text":"` + screenToken + `"}}`,
 	protocol.MethodSystemStats:        `{"host_error":"` + screenToken + `","containers":[{"owner_kind":"run","owner_id":"run-1","title":"` + screenToken + `"}]}`,

@@ -84,7 +84,7 @@ var fields = map[string]secretscreen.Shape{
 			"schedules[].created_at", "schedules[].last_fire_at", "schedules[].next_fire_at"}},
 	protocol.MethodServerUpdateStatus: {Params: updateStatusRead{}, Fields: []string{"server_version", "server_build", "server_hotfix",
 		"channel", "channel_pending", "channel_wait", "auto_update", "prompt", "declined", "schedule_error", "latest_version", "latest_channel",
-		"latest_build", "latest_hotfix", "notes_url", "checked_at", "check_error", "update_available", "phase", "error", "from_version",
+		"latest_build", "latest_hotfix", "latest_commit", "latest_published_at", "notes_url", "notes", "checked_at", "check_error", "update_available", "phase", "error", "from_version",
 		"to_version", "capable", "incapable", "pending", "waiting", "last"}},
 	protocol.MethodServerDisk: {Fields: []string{"used_bytes", "total_bytes", "free_bytes", "worktree_bytes", "transcript_bytes",
 		"database_bytes", "repo_bytes", "home_bytes", "cache_bytes", "evidence_bytes", "scratch_bytes", "other_bytes", "snapshot_bytes",
@@ -112,7 +112,9 @@ var fields = map[string]secretscreen.Shape{
 // updateStatusRead is server.update_status's params without refresh,
 // which runs a release check and moves its schedule: the screen refuses it
 // as a field this type lacks.
-type updateStatusRead struct{}
+type updateStatusRead struct {
+	Notes bool `json:"notes,omitempty"`
+}
 
 // tier is method's tier and whether the socket serves it: tiers always,
 // accessTiers only with Access.

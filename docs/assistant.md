@@ -536,6 +536,10 @@ hour's least, mean and greatest load, CPU, available memory and pressure, with
 the ten busiest containers you can see; it never returns the samples. The
 assistant never forces a release check: its socket answers
 `server.update_status: invalid params: json: unknown field "refresh"`.
+With the version come the newest release's commit and publication time from
+its signed manifest, and its notes: the body of its GitHub release, cut at
+16 KiB. The notes are not signed, so the assistant reads them as untrusted
+text.
 
 ## Approve an action
 
