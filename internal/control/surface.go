@@ -82,6 +82,10 @@ func (s *Service) validatePrincipal(run string, p Principal) error {
 		if p.MemberID == "" && p.RunID == domain.RunID(run) && p.RunID != "" {
 			return nil
 		}
+	case PrincipalAssistant:
+		if p.MemberID != "" && p.RunID == "" {
+			return nil
+		}
 	}
 	return ErrInvalid
 }
@@ -136,7 +140,8 @@ func (s *Service) cleanSurfaceLocked(state *surfaceState) error {
 }
 
 func (s *Service) expireSurfaceLocked(run string, surface Surface, state *surfaceState, now time.Time) {
-	if state.current != nil && !state.current.connected && !state.current.expiresAt.After(now) {
+	c := state.current
+	if c != nil && (!c.connected || state.principal.Kind == PrincipalAssistant && !c.expiresAt.IsZero()) && !c.expiresAt.After(now) {
 		state.current = nil
 		_ = s.cleanSurfaceLocked(state)
 		_ = s.recordSurfaceStateLocked(run, surface, state)
@@ -168,6 +173,9 @@ func (s *Service) AcquireSurface(run string, surface Surface, principal Principa
 	}
 	if force && principal.Kind == PrincipalRunAgent {
 		return SurfaceSnapshot{}, nil, ErrAgentTakeover
+	}
+	if force && principal.Kind == PrincipalAssistant {
+		return SurfaceSnapshot{}, nil, ErrAssistantTakeover
 	}
 	if authorize == nil {
 		return SurfaceSnapshot{}, nil, ErrInvalid
@@ -206,7 +214,9 @@ func (s *Service) AcquireSurface(run string, surface Surface, principal Principa
 			c.generation = generation
 			c.connected = true
 			c.restored = false
-			c.expiresAt = time.Time{}
+			if principal.Kind != PrincipalAssistant {
+				c.expiresAt = time.Time{}
+			}
 			return surfaceSnapshot(run, surface, state), nil, nil
 		}
 		if !force {
@@ -228,6 +238,9 @@ func (s *Service) AcquireSurface(run string, surface Surface, principal Principa
 		return SurfaceSnapshot{}, nil, errors.Join(err, s.recordSurfaceStateLocked(run, surface, state))
 	}
 	next := &lease{sessionID: session, generation: state.generation + 1, connected: true, acquiredAt: now}
+	if principal.Kind == PrincipalAssistant {
+		next.expiresAt = now.Add(AssistantLeaseMax)
+	}
 	if err := s.recordSurfaceLocked(run, surface, next.generation, principal, next); err != nil {
 		return SurfaceSnapshot{}, nil, err
 	}
@@ -318,7 +331,10 @@ func (s *Service) DisconnectSurface(run string, surface Surface, principal Princ
 	_ = s.withSurface(run, surface, func(state *surfaceState) error {
 		if s.matchSurface(state, principal, session, generation, true) {
 			state.current.connected = false
-			state.current.expiresAt = s.now().Add(s.reconnectWindow)
+			expires := s.now().Add(s.reconnectWindow)
+			if principal.Kind != PrincipalAssistant || expires.Before(state.current.expiresAt) {
+				state.current.expiresAt = expires
+			}
 			_ = s.cleanSurfaceLocked(state)
 		}
 		return nil
