@@ -1691,11 +1691,14 @@ item with `released_for` `disk` and the reason `Sandbox removed at its disk
 limit: <size> of <limit>`; only `run.resume` answers it. `kind` is one of
 `permission`, `question`, `queued-message`, `room-question`,
 `conversation`, `disconnected`,
-`blocked`, `needs-input`, `ready`, `failed`, `ended`, `checkout-kept` or
-`ask`. `checkout-kept` is an ended, unarchived session
+`blocked`, `needs-input`, `ready`, `failed`, `ended`, `checkout-kept`,
+`checkout-refused` or `ask`. `checkout-kept` is an ended, unarchived session
 of the caller's whose checkout the server keeps (reason `Checkout kept for
 branch <branch>: <reason>`), in place of its `ended` or `ready` item;
-`run.resume` takes the checkout up and `run.discard` deletes it. `ask` is an
+`run.resume` takes the checkout up and `run.discard` deletes it.
+`checkout-refused` is an open session of the caller's whose diff a refused
+object of its checkout stopped (reason `Diff not current: <error>`), since
+the refusal began. `ask` is an
 open question a session asked the caller, one item per question beside the
 session's own item, listed only in a workspace with the questions setting
 on. It carries `question: {id, text, source, options, pick, reason,
@@ -2750,7 +2753,17 @@ joiner characters among them) removed, each run of white space one space,
 at most 1 KiB. The
 dashboard shows it as plain text after "Reported by the session:", the CLI
 quotes it, and the server log quotes it with `%q`; nothing on the server
-acts on it. An older VM that sends no error has its `snapshot_error` shown
+acts on it. `not_current.refused` is true when a refusal of the session's
+objects stopped the diff, such as a check past its 2-hour ceiling or a
+cut-short loose object, and never while a check runs or waits to run again;
+a VM's snapshot sets it the same way. While a refusal stops the diff of any
+of an open session's repositories, the session's snapshot carries
+`checkout_refused` with its `error` and `reported`, and `since` the time
+the refusal began, which the server keeps across a restart and the
+session's sleep; its owner's Needs you lists it as kind `checkout-refused`
+since that time
+([failure-handling.md](failure-handling.md#what-stays-after-a-session-ends)).
+An older VM that sends no error has its `snapshot_error` shown
 there instead. Memory notes, session context and file overlaps read the
 newest `run.diff` without `not_current`, so a VM session keeps its last
 verified file list while its diff is not current.

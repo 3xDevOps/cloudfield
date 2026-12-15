@@ -57,6 +57,11 @@ type Store interface {
 	ListMembers(ctx context.Context) ([]*domain.Member, error)
 	RunQuestions(ctx context.Context, runs []domain.RunID, defaultedSince time.Time) ([]*store.Question, error)
 	WithdrawnQuestions(ctx context.Context, run domain.RunID, since time.Time) (int, error)
+	ListPublishRefusals(ctx context.Context, run domain.RunID) ([]domain.PublishRefusal, error)
+	CheckoutRefusal(ctx context.Context, run domain.RunID) (store.CheckoutRefusal, bool, error)
+	TellCheckoutRefusal(ctx context.Context, run, key domain.RunID, since, at time.Time) error
+	TellKeptCheckouts(ctx context.Context, run domain.RunID, keys []domain.RunID, at time.Time) error
+	UntoldCheckouts(ctx context.Context) ([]domain.RunID, error)
 	store.PushStore
 }
 
@@ -254,6 +259,7 @@ func (s *Service) Start(ctx context.Context) error {
 		events.TypeRunStatus, events.TypeRunInput, events.TypeRunOutcomeSeen,
 		events.TypeRunReview, events.TypeRunMode, events.TypeTimeline, events.TypeRunDeleted,
 		events.TypeRunArchived, events.TypeBudget, events.TypeAssistantCards, events.TypeRunQuestion, events.TypeRunController,
+		events.TypeRunDiff,
 	}}})
 	if err != nil {
 		return fmt.Errorf("push: subscribe: %w", err)
@@ -265,6 +271,7 @@ func (s *Service) Start(ctx context.Context) error {
 	restored := s.restoreCards(ctx)
 	s.wg.Go(func() { s.consume(loopCtx, sub) })
 	s.wg.Go(func() { s.digests(loopCtx) })
+	s.wg.Go(func() { s.untold(loopCtx) })
 	s.wg.Go(func() {
 		for _, member := range restored {
 			s.cardsChanged(loopCtx, member)
@@ -310,6 +317,14 @@ func (s *Service) consume(ctx context.Context, sub events.Subscription) {
 				s.budget(ctx, e, p)
 			case events.AssistantCardsPayload:
 				s.wg.Go(func() { s.cardsChanged(ctx, p.MemberID) })
+			case events.RunDiffPayload:
+				// Only a refusal can start a need; any other diff can end only
+				// one a watcher already follows.
+				if p.NotCurrent != nil && p.NotCurrent.Refused {
+					s.changed(ctx, e.RunID)
+				} else {
+					s.signal(e.RunID)
+				}
 			default:
 				s.changed(ctx, e.RunID)
 			}
@@ -334,6 +349,16 @@ func (s *Service) changed(ctx context.Context, id domain.RunID) {
 	}
 }
 
+// signal has the run's watcher, if it has one, read it again.
+func (s *Service) signal(id domain.RunID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	select {
+	case s.watched[id] <- struct{}{}:
+	default:
+	}
+}
+
 // watch follows one run from the event that brought it up until it needs
 // nothing. Every notification for a run replaces the last one on a device,
 // so this goroutine alone decides and sends them, one device at a turn: none
@@ -349,6 +374,9 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 	// shown is the need the sink last took, so one announced before and
 	// back after another is shown again.
 	var shown string
+	// stamped is every need this watcher recorded told, as it set out to
+	// hand it on.
+	stamped := map[string]bool{}
 	for {
 		run, n, _, err := s.read(ctx, id)
 		var wake <-chan time.Time
@@ -377,6 +405,7 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 				return
 			}
 			clear(announced)
+			clear(stamped)
 			// A device still to be told keeps its entry for the next try.
 			for device, member := range offered {
 				if member == "" {
@@ -410,12 +439,26 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 				continue
 			}
 		}
-		if n != nil && !n.since.IsZero() && n.since.Before(s.startedAt()) {
+		// A need the store keeps was told when it says so; any other one
+		// entered before this server started was told by the one before.
+		if n != nil && !stamped[n.key] && (n.told || n.stamp == nil && !n.since.IsZero() && n.since.Before(s.startedAt())) {
 			announced[n.key] = true
 		}
-		if n != nil && (!announced[n.key] || shown != "" && shown != n.key) {
+		if n != nil && !announced[n.key] && !stamped[n.key] && n.quietUntil.After(s.now()) {
+			wake = time.After(n.quietUntil.Sub(s.now()))
+		} else if n != nil && (!announced[n.key] || shown != "" && shown != n.key) {
 			if wait := s.freeAt(n.member).Sub(s.now()); wait > 0 {
 				wake = time.After(wait)
+			} else if !announced[n.key] && n.stamp != nil && !stamped[n.key] {
+				// Recorded before it is sent: a server that stops between
+				// the two misses this push rather than sending it twice.
+				if err = n.stamp(ctx, s.now()); err != nil {
+					slog.Warn("push: record a need told; trying again later", "run", id, "in", retry, "error", err)
+					wake = time.After(retry)
+				} else {
+					stamped[n.key] = true
+					continue
+				}
 			} else if !announced[n.key] && s.offer(ctx, run, n, offered) {
 				continue
 			} else if err = s.sink.Need(ctx, run, Need{Key: n.key, Body: n.body, Answer: n.answer, Member: n.member}); err != nil {
@@ -632,6 +675,9 @@ func (s *Service) read(ctx context.Context, id domain.RunID) (*domain.Run, *need
 		if n, err = s.asked(ctx, run, n); err != nil {
 			return nil, nil, false, err
 		}
+	}
+	if n, err = s.checkoutNeed(ctx, run, n, held); err != nil {
+		return nil, nil, false, err
 	}
 	if n == nil {
 		return run, nil, held, nil

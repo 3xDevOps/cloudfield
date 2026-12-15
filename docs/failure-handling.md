@@ -497,7 +497,8 @@ reported to its parent" in a muted check, and `cfd sessions` as
 | `failed`, result not yet seen by the owner | Yes, while the session is live | Once: `Failed, review the result`. |
 | `failed`, result seen | No | No. |
 | `interrupted`, or `failed` with no report from its agent, not opened since | Yes, as Ended, for 7 days, the owner only | No. |
-| Ended, unarchived, with a [kept checkout](#a-kept-checkout) | Yes, as Checkout kept, in place of Ended or Finished: review, the owner only | No. |
+| Ended, unarchived, with a [kept checkout](#a-kept-checkout) | Yes, as Checkout kept, in place of Ended or Finished: review, the owner only | Once each time a repository's checkout is first kept: `Checkout kept for branch <branch>: Resume the session to work in it, or Discard it`, or with more than one kept, `Checkouts kept in <n> repositories for branch <branch>: Resume the session to work in them, or Discard them` (`branches <a>, <b>` when they differ). |
+| Live, its diff not current because the server refused an object of its checkout | Yes, as Diff not current, the owner only, asleep too | Once per refusal, at most once an hour for the session: `Diff not current: <error>`, or `Diff not current: open the session's Changes tab to see what to do.` when that is over 240 characters. Not while a check runs, or while a check past its limit waits to run again. |
 | Review ready, live or `completed` | No: Finished: review | Once per success, quietly: `Finished: review the result`, at normal urgency, never in the desktop badge. |
 | Review marked **Review later**, **Not yet** or complete | No | No. |
 | A broken wait (`wait-fault`), including a [stalled](#stalled) session | Yes | Once: `Wait broken, send a message to continue: <condition> ...`; for `ready-not-queued`, `Stalled: a pull request this session waits on can merge and is not queued: merge or queue it`. |
@@ -3079,7 +3080,21 @@ comes. A check past 2 hours is not
 tried again, and refuses the pack with `the check of the <n>-byte pack
 passed its 2h0m0s limit, the longest a check gets: split it in the session
 with git repack -a -d --max-pack-size=64m, or close the session and Discard
-its checkout` until it changes. A pause of a session's VM, whose clock
+its checkout` until it changes. When a refusal, such as that one or a
+cut-short object, stops an open session's diff, the session is in its
+owner's **Needs you** as `Diff not current: <error>`, since the refusal
+began, also while the session is asleep, and `attention.list` returns it
+as kind `checkout-refused`. Its owner gets one push for it, with the same
+time, and at most one an hour for the session: a refusal that begins
+within an hour of the last push is pushed when the hour ends if it still
+stands. A refusal standing when the server starts that was never pushed
+is pushed then. A reason longer than a push carries (240 characters) is
+pushed as `Diff not current: open the session's Changes tab to see what to
+do.` A check still running, and a pack waiting for its next check, put
+nothing there. The item ends with the next current diff, or when the
+checkout is discarded or the session's history removed. A session in a VM
+is listed the same way when its VM reports the refusal; the VM's own error
+follows as `Reported by the session: <error>`. A pause of a session's VM, whose clock
 goes on, takes at most a 64th of the limit. A pack's check is not bound by a
 read's deadline and runs once; for 5 seconds from its start reads wait for
 it, then they fail with `the session's objects are being checked; try again
@@ -3378,8 +3393,12 @@ reason. The session's page shows it in a **Checkout kept** box with
 no sandbox shows it too. An ended session's kept checkout is in its
 owner's **Needs you** as `Checkout kept for branch <branch>: <reason>`,
 since the session ended, with **Resume** and **Discard…** on the row, and
-`attention.list` returns it as kind `checkout-kept`. The item ends when
-the checkout is resumed, discarded or removed, or the session is archived.
+`attention.list` returns it as kind `checkout-kept`. Its owner gets one
+push each time a repository's checkout is first kept, naming how many are
+kept; the hourly pass and a server restart do not repeat it, and a
+checkout kept when the server starts that was never pushed is pushed
+then. The item ends when the checkout is resumed, discarded or removed, or
+the session is archived.
 
 At start and then hourly, a pass goes over every ended session with an
 unpublished branch or whose checkout is still on the server, one session

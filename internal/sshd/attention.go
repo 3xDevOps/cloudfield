@@ -37,6 +37,8 @@ type attentionRun struct {
 	// none is for want of a person's choice: an Enhanced agent did not
 	// restore it, or a Standard session's agent is not running.
 	conversationErr string
+	// refused is the refusal of the run's checkout that stops its diff.
+	refused *store.CheckoutRefusal
 	// opened is when each of inputs opened, and asked the one the item
 	// being built carries.
 	opened     map[domain.RunInputRequest]time.Time
@@ -280,6 +282,13 @@ func (s *Server) attentionRun(ctx context.Context, run *domain.Run) (*attentionR
 		r.opened = s.cfg.Runs.InputOpened(run.ID)
 		if run.ACP && len(r.inputs) > 0 {
 			r.pending = s.cfg.Runs.ACPPending(run.ID)
+		}
+		refused, ok, err := s.cfg.Store.CheckoutRefusal(ctx, run.ID)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			r.refused = &refused
 		}
 	}
 	if s.cfg.Control != nil {
@@ -580,6 +589,15 @@ var attentionRows = []attentionRow{
 			default:
 				item.Reason = "Open the session to see its request"
 			}
+		},
+	},
+	{
+		kind:       protocol.AttentionKindCheckoutRefused,
+		background: true,
+		holds:      func(r *attentionRun) bool { return r.refused != nil },
+		resolvers:  owner,
+		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
+			item.Reason, item.Since = push.RefusedReason(r.refused.Error, r.refused.Reported), since(&r.refused.Since)
 		},
 	},
 	{

@@ -59,6 +59,12 @@ type need struct {
 	digest bool
 	// url is the dashboard path a click opens, empty for the run.
 	url string
+	// stamp, set for a need whose telling the store keeps, records it told
+	// at a time, before it is handed on; told is whether it was, by this
+	// server or one before it. quietUntil holds it back until then.
+	stamp      func(ctx context.Context, at time.Time) error
+	told       bool
+	quietUntil time.Time
 }
 
 // loopingDefaults is how many of a run's questions may take their default
