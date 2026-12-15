@@ -139,7 +139,10 @@ The Assistant does not change these; it refuses each before any card:
   which no card shows; only you change it, by hand."
 - A card whose text is shaped like a secret: "METHOD: the card would show
   text shaped like a secret, so the Assistant cannot make this change. Make
-  it yourself."
+  it yourself." A variable whose name holds a word such as `password`,
+  `token`, `key`, `secret` or `session` counts as a secret on every card:
+  the Assistant does not set it or add a workspace with it, and a card that
+  removes it shows "set, not shown" in place of its value.
 - A variable that chooses or makes the sign-in a session uses and bills,
   set, changed or removed, also in a workspace it adds or imports: the
   Bedrock, Vertex and other `CLAUDE_CODE_USE_` switches, each agent's API

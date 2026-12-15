@@ -194,6 +194,37 @@ func TestDailyWorkspaceLeavesProviderIdentityAndRoutingToPeople(t *testing.T) {
 	}
 }
 
+// TestDailyEnvironmentScreensVariableNamesWithValues: a variable whose name
+// is a secret's is shown on no card with its value; a card that would have
+// to show its value is refused.
+func TestDailyEnvironmentScreensVariableNamesWithValues(t *testing.T) {
+	t.Parallel()
+	e := workspaceCardEnv(t)
+	ws := string(e.ws.ID)
+	const value = "hunter2"
+	setEnvironment(t, e, protocol.WorkspaceEnvironmentSetParams{Set: []protocol.WorkspaceVariable{{Name: "DB_PASSWORD", Value: value}}})
+	refused := protocol.MethodWorkspaceEnvironmentSet + ": the card would show text shaped like a secret"
+	remove := protocol.WorkspaceEnvironmentSetParams{WorkspaceID: ws, Unset: []string{"DB_PASSWORD"}}
+	card, perr := adminCardFor(t, e, e.member.ID, protocol.MethodWorkspaceEnvironmentSet, remove)
+	if perr != nil {
+		t.Fatalf("remove card: %v", perr)
+	}
+	if shown, _ := json.Marshal(card); strings.Contains(string(shown), value) {
+		t.Errorf("the remove card shows the value: %s", shown)
+	}
+	for _, name := range []string{"DB_PASSWORD", "apiToken", "SESSION_ID"} {
+		set := protocol.WorkspaceEnvironmentSetParams{WorkspaceID: ws, Set: []protocol.WorkspaceVariable{{Name: name, Value: "plain"}}}
+		_, perr = adminCardFor(t, e, e.member.ID, protocol.MethodWorkspaceEnvironmentSet, set)
+		refusedWith(t, "card setting "+name, perr, refused)
+		env := protocol.WorkspaceEnvironment{Variables: map[string]string{"MODE": "dev", name: "plain"}}
+		_, perr = adminCardFor(t, e, e.member.ID, protocol.MethodWorkspaceAdd, protocol.WorkspaceAddParams{Name: "web", Environment: env})
+		refusedWith(t, "add card "+name, perr, protocol.MethodWorkspaceAdd+": the card would show text shaped like a secret")
+		imp := protocol.WorkspaceImportParams{Name: "web", SourceURL: "https://example.com/acme/web.git", BaseBranch: "main", Auth: string(domain.MirrorAuthPublic), Environment: env}
+		_, perr = adminCardFor(t, e, e.member.ID, protocol.MethodWorkspaceImport, imp)
+		refusedWith(t, "import card "+name, perr, protocol.MethodWorkspaceImport+": the card would show text shaped like a secret")
+	}
+}
+
 func TestSecretValueRefusedFromAssistant(t *testing.T) {
 	t.Parallel()
 	e := workspaceCardEnv(t)

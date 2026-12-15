@@ -18,6 +18,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/secretscreen"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -345,12 +346,19 @@ func (s *Server) environmentCard(ctx context.Context, a *adminCard, p protocol.W
 	rows := [][]string{{"Change", "Name", "Before", "After"}}
 	var pinned []string
 	for _, v := range p.Set {
+		if secretscreen.SecretName(v.Name) {
+			return protocol.DailyCard{}, denied(fmt.Sprintf(secretShown, protocol.MethodWorkspaceEnvironmentSet))
+		}
 		rows = append(rows, []string{"set", v.Name, valueOf(v.Name), v.Value})
 		pinned = append(pinned, v.Name)
 	}
 	for _, name := range p.Unset {
 		if _, ok := plain[name]; ok {
-			rows = append(rows, []string{"remove", name, plain[name], "not set"})
+			before := plain[name]
+			if secretscreen.SecretName(name) {
+				before = "set, not shown"
+			}
+			rows = append(rows, []string{"remove", name, before, "not set"})
 			pinned = append(pinned, name)
 		}
 	}
@@ -770,6 +778,9 @@ func (s *Server) newWorkspaceCard(ctx context.Context, member domain.MemberID, m
 	if len(env.Variables) > 0 {
 		rows := [][]string{{"Variable", "Value"}}
 		for _, name := range slices.Sorted(maps.Keys(env.Variables)) {
+			if secretscreen.SecretName(name) {
+				return protocol.DailyCard{}, denied(fmt.Sprintf(secretShown, method))
+			}
 			rows = append(rows, []string{name, env.Variables[name]})
 		}
 		card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyTable, Label: "Variables", Rows: rows}

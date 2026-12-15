@@ -417,7 +417,7 @@ func screenMap(m map[string]any, plain node) map[string]any {
 		valued = valued || lower == "value"
 		if s, ok := value.(string); ok && slices.Contains(nameKeys, lower) {
 			names = append(names, key)
-			named = named || secretName(s)
+			named = named || SecretName(s)
 		}
 	}
 	out := make(map[string]any, len(m))
@@ -426,7 +426,7 @@ func screenMap(m map[string]any, plain node) map[string]any {
 		_, number := value.(json.Number)
 		below, ok := plain[key]
 		left := ok && len(below) == 0
-		if !left && !number && (named && !isName || secretName(key) && (!isName || !valued)) {
+		if !left && !number && (named && !isName || SecretName(key) && (!isName || !valued)) {
 			out[Text(key)] = blank(value)
 		} else {
 			out[Text(key)] = screen(value, below)
@@ -443,9 +443,9 @@ var secretWords = []string{"password", "passwd", "pwd", "pass", "passphrase", "p
 
 var identifier = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 
-// secretName reports whether name is an identifier with a word of
+// SecretName reports whether name is an identifier with a word of
 // secretWords, in any case or in the plural.
-func secretName(name string) bool {
+func SecretName(name string) bool {
 	if !identifier.MatchString(name) {
 		return false
 	}
@@ -506,7 +506,7 @@ var (
 		{re: regexp.MustCompile(`(?i)\b(bearer[ \t]+)(?:[A-Za-z0-9._~+/=-]{8,}|[A-Za-z0-9._~+/=-]*[0-9._~+/=-][A-Za-z0-9._~+/=-]*)`)},
 		// The value of a command-line flag with a secret's name.
 		{re: regexp.MustCompile(`((?:^|[^A-Za-z0-9_-])--?([A-Za-z0-9][A-Za-z0-9_-]*)(?:[ \t]+|=))(?:"(?:[^"\\\n]|\\.)*"?|'[^'\n]*'?|[^\s"'-]\S*)`),
-			when: func(s string, m []int) bool { return secretName(s[m[4]:m[5]]) }},
+			when: func(s string, m []int) bool { return SecretName(s[m[4]:m[5]]) }},
 		// -p, a password only after these commands.
 		{re: regexp.MustCompile(`(?i)((?:^|[^A-Za-z0-9_-])(?:sshpass|login|mysql|mysqldump|mysqladmin|mariadb)\b[^\n]*?[ \t]-p[ \t]*)\S+`)},
 		{re: regexp.MustCompile(`((?:^|[^A-Za-z0-9_-])(?:-u|--user)(?:[ \t]+|=)[^\s:]+:)\S+`)},
@@ -516,7 +516,7 @@ var (
 		{re: regexp.MustCompile(`(<([A-Za-z][A-Za-z0-9_.:-]*)(?:[ \t][^>\n]*)?>)[^<]*`),
 			when: func(s string, m []int) bool {
 				name := s[m[4]:m[5]]
-				return secretName(name) && strings.HasPrefix(s[m[1]:], "</"+name+">")
+				return SecretName(name) && strings.HasPrefix(s[m[1]:], "</"+name+">")
 			}},
 		// A run of 48 or more base64 or hex characters: longer than a git
 		// commit's hash, with a margin.
@@ -621,7 +621,7 @@ func pairs(s string, lines bool) string {
 			break
 		}
 		name := s[m[4]:m[5]]
-		if !secretName(name) || strings.HasSuffix(strings.ToLower(name), "authorization") || s[m[6]:m[7]] == ":" && strings.EqualFold(name, "pass") {
+		if !SecretName(name) || strings.HasSuffix(strings.ToLower(name), "authorization") || s[m[6]:m[7]] == ":" && strings.EqualFold(name, "pass") {
 			b.WriteString(s[:m[5]])
 			s = s[m[5]:]
 			continue
