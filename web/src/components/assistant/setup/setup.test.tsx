@@ -331,6 +331,30 @@ describe('the setup questions against a server that keeps state', () => {
     expect(sentBases().at(-1)).toEqual(['answered', 2, 2])
   })
 
+  it('say only that the level changed when the level alone moved since the form opened', async () => {
+    const { server } = fakeServer()
+    const aside = await openPanel()
+    const region = await within(aside).findByRole('region', { name: 'How I work' })
+    await waitFor(() => expect(outcomes()).toEqual(['shown']))
+    server.level = 'ask_everything'
+    server.levelVersion++
+    await userEvent.click(within(region).getByRole('button', { name: 'Carry my work' }))
+    expect(await within(aside).findByText('Your level changed to Ask me everything since this opened. Check the answers and save again.')).toBeDefined()
+    expect(within(aside).queryByText(/Saved on your other device/)).toBeNull()
+  })
+
+  it('read again, without recording the show twice, when the read after it fails', async () => {
+    fakeServer()
+    const get = vi.mocked(setupApi.get).getMockImplementation()!
+    vi.mocked(setupApi.get).mockImplementationOnce(get).mockRejectedValueOnce(new Error('assistant.setup.get: read caps: database is locked'))
+    const aside = await openPanel()
+    const alert = await within(aside).findByRole('alert')
+    expect(alert.textContent).toContain('The setup questions did not load · read caps: database is locked')
+    await userEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
+    expect(await within(aside).findByRole('region', { name: 'How I work' })).toBeDefined()
+    expect(outcomes()).toEqual(['shown'])
+  })
+
   it('end the visit with the answers saved on another device when the window comes back', async () => {
     const { elsewhere } = fakeServer()
     const aside = await openPanel()

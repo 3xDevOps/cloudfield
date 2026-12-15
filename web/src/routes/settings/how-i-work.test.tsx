@@ -210,6 +210,18 @@ describe('How I work', () => {
     expect(within(sheet).getByRole('button', { name: 'Save' }).parentElement?.className).toContain('sticky')
   })
 
+  it('keeps Settings’ form without first-use buttons after a conflict, and says when the level alone moved', async () => {
+    vi.mocked(setupApi.get).mockResolvedValue(form)
+    vi.mocked(setupApi.save).mockResolvedValue({ state: 'conflict', record: form.record!,
+      form: { ...form, offer: 'form', level_version: 2, prefill: { level: 'ask_everything', chips: [] } } })
+    show(['assistant-carry-answers'])
+    await userEvent.click(await screen.findByRole('button', { name: 'Review all answers' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Carry my work' }))
+    expect(await screen.findByText('Your level changed to Ask me everything since this opened. Check the answers and save again.')).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Use defaults for now' })).toBeNull()
+    expect(screen.queryByText(/Until you choose/)).toBeNull()
+  })
+
   it('shows the server’s refusal as it is', async () => {
     vi.mocked(setupApi.get).mockRejectedValue(new Error('assistant.setup.get: the setup questions are off on this server (assistant-carry-answers)'))
     show(['assistant-carry-answers'])

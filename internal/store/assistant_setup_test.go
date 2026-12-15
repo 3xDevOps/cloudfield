@@ -26,7 +26,8 @@ func (f *fakeSetupTx) ApplyLevel(ctx context.Context, tx *sql.Tx, m domain.Membe
 	if f.levelErr != nil {
 		return 0, f.levelErr
 	}
-	// As the level store: base 0 is a first save, refused once a level is saved.
+	// As SetupTx.ApplyLevel requires: base 0 is a first save, refused once a
+	// level is saved.
 	if l.BaseVersion != f.version {
 		return 0, ErrConflict
 	}

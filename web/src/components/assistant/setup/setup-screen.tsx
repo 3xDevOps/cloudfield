@@ -41,16 +41,18 @@ export function SetupScreen({ form: opened, onDone, onBack, onForm = showSetupFo
           : `Using the defaults: ${levelName(form, form.prefill.level)}. I’ll show these questions once more next time.`)
         return
       }
+      if (res.state === 'conflict') {
+        const recordMoved = res.record.version !== (form.record?.version ?? 0)
+        setConflict(recordMoved
+          ? `Saved on your other device at ${clockTime(res.record.changed_at)}: ${res.form ? savedLine(res.form, res.record) : ''}`
+          : `Your level changed to ${res.form ? levelName(res.form, res.form.prefill.level) : ''} since this opened. Check the answers and save again.`)
+      }
       if (res.form) {
-        setForm(res.form)
+        setForm({ ...res.form, offer: form.offer })
         if (res.state === 'conflict') setAnswers(res.form.prefill)
         onForm(res.form)
       }
-      if (res.state === 'conflict') {
-        setConflict(`Saved on your other device at ${clockTime(res.record.changed_at)}: ${res.form ? savedLine(res.form, res.record) : ''}`)
-      } else {
-        setProblem('What your team allows here changed since this opened. Check the answers and save again.')
-      }
+      if (res.state === 'form_changed') setProblem('What your team allows here changed since this opened. Check the answers and save again.')
     }, (err: unknown) => {
       if (useStore.getState().identityKey === identity) setProblem(`Not saved · ${errorSentence(err)}. Nothing changed.`)
     }).finally(() => setBusy(null))

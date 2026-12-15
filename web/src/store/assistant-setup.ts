@@ -6,7 +6,8 @@ import { useStore } from '@/store'
 /**
  * The setup for one opening of the panel by the member signed in as `identity`. `armed` says this opening may offer
  * the setup at all; `visit` is the form it offers, kept for the whole opening so recording the first show does not
- * take it away. `first` is that recording: the screen shows only once it succeeded. `dismissed` hides the setup until
+ * take it away. `first` is that recording and the read of what it committed: the screen shows only once both
+ * succeeded, and a failed read is read again rather than recorded twice. `dismissed` hides the setup until
  * the panel next opens; `reviewing` shows the form from the card or after a conflict; `notice` is the line a save
  * leaves in the panel; `readError` is why the form did not load.
  */
@@ -14,7 +15,7 @@ type SetupState = {
   identity: string | null
   armed: boolean
   visit: SetupForm | null
-  first: 'idle' | 'writing' | 'done' | 'failed'
+  first: 'idle' | 'writing' | 'reading' | 'done' | 'failed'
   firstError: string | null
   dismissed: boolean
   reviewing: boolean
@@ -32,11 +33,11 @@ const finalOutcome = (form: SetupForm) => form.record?.outcome === 'answered' ||
  * Reads the form. The first read of an armed opening becomes its visit; `adopt` takes the versions a write of this
  * visit committed. A later read that shows answers saved elsewhere ends the visit with them.
  */
-export function loadSetup(adopt = false): Promise<void> {
+export function loadSetup(adopt = false): Promise<boolean> {
   const identity = useStore.getState().identityKey
   return setupApi.get().then(
     (form) => {
-      if (useStore.getState().identityKey !== identity) return
+      if (useStore.getState().identityKey !== identity) return false
       if (useSetupStore.getState().identity !== identity) useSetupStore.setState({ identity, ...fresh })
       const { visit, armed, reviewing } = useSetupStore.getState()
       if (!visit) {
@@ -49,11 +50,22 @@ export function loadSetup(adopt = false): Promise<void> {
       } else {
         useSetupStore.setState({ readError: null })
       }
+      return true
     },
     (err: unknown) => {
       if (useStore.getState().identityKey === identity) useSetupStore.setState({ readError: errorSentence(err) })
+      return false
     },
   )
+}
+
+/** Reads what the first show committed; the screen appears once it is read. */
+export function readFirstShow() {
+  const identity = useStore.getState().identityKey
+  useSetupStore.setState({ first: 'reading' })
+  void loadSetup(true).then((ok) => {
+    if (ok && useStore.getState().identityKey === identity) useSetupStore.setState({ first: 'done' })
+  })
 }
 
 /** Records the first show of this visit, then reads the versions it committed. The screen waits for it. */
@@ -63,9 +75,9 @@ export function recordFirstShow() {
   const identity = useStore.getState().identityKey
   useSetupStore.setState({ first: 'writing', firstError: null })
   setupApi.save(visit, visit.offer === 'card' ? 'card_shown' : 'shown').then(
-    () => loadSetup(true).then(() => {
-      if (useStore.getState().identityKey === identity) useSetupStore.setState({ first: 'done' })
-    }),
+    () => {
+      if (useStore.getState().identityKey === identity) readFirstShow()
+    },
     (err: unknown) => {
       if (useStore.getState().identityKey === identity) useSetupStore.setState({ first: 'failed', firstError: errorSentence(err) })
     },

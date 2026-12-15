@@ -16,6 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/push"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // fakeSetupTx stands in for the level store and the rules store. Its
@@ -45,7 +46,8 @@ func (f *fakeSetupTx) ApplyLevel(ctx context.Context, tx *sql.Tx, m domain.Membe
 	if err != nil {
 		return 0, err
 	}
-	// As the level store: base 0 is a first save, refused once a level is saved.
+	// As SetupTx.ApplyLevel requires: base 0 is a first save, refused once a
+	// level is saved.
 	if l.BaseVersion != version {
 		return 0, store.ErrConflict
 	}
@@ -127,9 +129,17 @@ type setupEnv struct {
 
 func newSetupEnv(t *testing.T, on bool) *setupEnv {
 	t.Helper()
+	return newSetupEnvWith(t, on, nil)
+}
+
+func newSetupEnvWith(t *testing.T, on bool, mod func(*Config)) *setupEnv {
+	t.Helper()
 	se := &setupEnv{status: &protocol.AssistantStatus{State: protocol.AssistantStateIdle, UseAssistant: true}, informed: new(int)}
 	se.fake = &fakeSetupTx{workspaces: 1, words: map[string]string{}}
 	se.e = newTestEnv(t, func(c *Config) {
+		if mod != nil {
+			mod(c)
+		}
 		c.CarryAnswers = on
 		c.Setup = se.fake
 		c.Services.Assistant = setupAssistant{status: se.status}
@@ -700,5 +710,25 @@ func TestSetupDefaultUnderCaps(t *testing.T) {
 	}
 	if strings.Join(se.fake.levelCalls, ",") != setup.LevelAsk || !strings.HasSuffix(se.fake.levelWords[0], setup.LevelNames[setup.LevelAsk]) {
 		t.Fatalf("level applied = %v %q, want ask_everything in its own words", se.fake.levelCalls, se.fake.levelWords)
+	}
+}
+
+// deviceReadFails is a store whose device read fails for a reason other
+// than a missing device.
+type deviceReadFails struct{ storetest.Unscoped }
+
+func (deviceReadFails) GetDevice(context.Context, domain.DeviceID) (*domain.Device, error) {
+	return nil, errors.New("database is locked")
+}
+
+// TestSetupGetReportsADeviceReadError: a device that cannot be read is an
+// error of the call, not an offer of nothing.
+func TestSetupGetReportsADeviceReadError(t *testing.T) {
+	t.Parallel()
+	se := newSetupEnvWith(t, true, func(c *Config) { c.Store = deviceReadFails{c.Store.(storetest.Unscoped)} })
+	m := se.e.member.ID
+	_, perr := se.e.srv.dispatch(se.device(m), m, protocol.MethodAssistantSetupGet, nil)
+	if perr == nil || perr.Code == protocol.CodeDenied || !strings.Contains(perr.Message, "database is locked") {
+		t.Fatalf("get with the device read failing = %v, want the error", perr)
 	}
 }

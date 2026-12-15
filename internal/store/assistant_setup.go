@@ -53,8 +53,9 @@ type SetupRule struct {
 }
 
 // SetupTx writes the level and the rules of a setup save inside its
-// transaction. AddRule returns the id of an identical active rule without
-// writing another.
+// transaction. ApplyLevel refuses a level whose version is not
+// l.BaseVersion, 0 included, with an error matching ErrConflict. AddRule
+// returns the id of an identical active rule without writing another.
 type SetupTx interface {
 	ApplyLevel(ctx context.Context, tx *sql.Tx, m domain.MemberID, l SetupLevel, w GrantWriter) (int, error)
 	AddRule(ctx context.Context, tx *sql.Tx, m domain.MemberID, r SetupRule, w GrantWriter) (string, error)

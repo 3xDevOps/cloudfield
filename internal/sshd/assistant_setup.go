@@ -125,7 +125,9 @@ func (s *Server) readSetup(ctx context.Context, member domain.MemberID, method s
 	out.form.LevelVersion = out.levelVer
 	out.form.AssistantOff = out.status != nil && !out.status.UseAssistant
 	out.form.Offer = out.offer()
-	if s.setupDevice(ctx, method) != nil {
+	if perr := s.setupDevice(ctx, method); perr != nil && perr.Code != protocol.CodeDenied {
+		return nil, perr
+	} else if perr != nil {
 		// A caller whose save would be refused is offered nothing, so the
 		// panel never shows a form it cannot record.
 		out.form.Offer = protocol.SetupOfferNone

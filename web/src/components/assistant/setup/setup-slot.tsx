@@ -4,8 +4,7 @@ import { SetupScreen } from '@/components/assistant/setup/setup-screen'
 import { Button } from '@/components/ui/button'
 import { carryAnswersFeature } from '@/lib/assistant-setup'
 import { useStore } from '@/store'
-import { openedForACard } from '@/store/assistant'
-import { disarmSetup, dismissSetup, finishSetup, loadSetup, openSetupVisit, recordFirstShow, showSetupForm, useSetupStore } from '@/store/assistant-setup'
+import { disarmSetup, dismissSetup, finishSetup, loadSetup, openSetupVisit, readFirstShow, recordFirstShow, showSetupForm, useSetupStore } from '@/store/assistant-setup'
 import { useSignInDialog } from '@/store/sign-in-dialog'
 
 const settled = new Set(['idle', 'starting', 'running'])
@@ -36,8 +35,7 @@ export function useSetupClaims(hold: boolean): boolean {
 
 /**
  * The setup questions or the existing-member card, read once per opening of the panel. An opening offers them only when
- * nothing else was in the way: one that starts with a card waiting, from a notification, or before the option was on,
- * waits for the next. The first show is recorded before the screen appears, which applies the default level; closing
+ * nothing else was in the way: one that starts with a card waiting, or before the option was on, waits for the next. The first show is recorded before the screen appears, which applies the default level; closing
  * the panel or sending a prompt leaves it.
  */
 export function SetupSlot({ hold }: { hold: boolean }) {
@@ -46,7 +44,7 @@ export function SetupSlot({ hold }: { hold: boolean }) {
   const claims = useSetupClaims(hold)
   const { armed, visit, notice, reviewing, first, firstError, readError } = useSetupStore()
 
-  const armedAtOpen = useRef(!blocked && !openedForACard())
+  const armedAtOpen = useRef(!blocked)
   useEffect(() => openSetupVisit(armedAtOpen.current), [])
 
   useEffect(() => {
@@ -88,6 +86,11 @@ export function SetupSlot({ hold }: { hold: boolean }) {
               <Button size="sm" variant="secondary" onClick={dismissSetup}>Back to the conversation</Button>
             </div>
           </>
+        ) : first === 'reading' && readError ? (
+          <p role="alert" className="text-state-failed">
+            The setup questions did not load · {readError}{' '}
+            <Button variant="link" size="sm" onClick={readFirstShow}>Try again</Button>
+          </p>
         ) : (
           <p role="status" className="text-muted">Opening How I work…</p>
         )}
