@@ -1,0 +1,75 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+)
+
+const memberAssistantResumeUsage = "usage: cloudfield member assistant resume [--digest <digest>]"
+
+// memberAssistantResume implements `aether member assistant resume`:
+// without --digest it lists what the hold kept since the caller turned the
+// Assistant off; with the digest that list printed, it resumes them.
+func memberAssistantResume(args []string) error {
+	fs := newFlagSet("member assistant resume")
+	digest := fs.String("digest", "", "the digest the list printed")
+	if err := fs.Parse(args); err != nil {
+		return fmt.Errorf("%w\n%s", err, named(memberAssistantResumeUsage))
+	}
+	if fs.NArg() > 0 {
+		return errors.New(named(memberAssistantResumeUsage))
+	}
+	return withControl(func(c *protocol.Client) error { return assistantResume(c, os.Stdout, *digest) })
+}
+
+func assistantResume(c *protocol.Client, w io.Writer, digest string) error {
+	var res protocol.AssistantResumeResult
+	err := c.Call(protocol.MethodAssistantResume, protocol.AssistantResumeParams{Digest: digest}, &res)
+	var rpcErr *protocol.Error
+	if errors.As(err, &rpcErr) && rpcErr.Code == protocol.CodeConflict {
+		var list protocol.AssistantResume
+		if json.Unmarshal(rpcErr.Data, &list) == nil {
+			if werr := printResume(w, list); werr != nil {
+				return werr
+			}
+		}
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	switch {
+	case res.Resumed:
+		_, err = fmt.Fprintln(w, "resumed: your rules, grants and auto-approval apply again")
+	case res.Resume == nil:
+		_, err = fmt.Fprintln(w, "nothing is held")
+	default:
+		err = printResume(w, *res.Resume)
+	}
+	return err
+}
+
+func printResume(w io.Writer, list protocol.AssistantResume) error {
+	since := list.HeldSince
+	if t, err := time.Parse(time.RFC3339, since); err == nil {
+		since = t.Local().Format("2006-01-02 15:04")
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "held since %s: these pass nothing until you resume:\n", since)
+	for _, it := range list.Items {
+		fmt.Fprintf(&b, "  %s\n", printable(it.Wording))
+		if it.Inactive != "" {
+			fmt.Fprintf(&b, "    Inactive: %s\n", printable(it.Inactive))
+		}
+	}
+	fmt.Fprintf(&b, "Resume: cloudfield member assistant resume --digest %s\n", list.Digest)
+	_, err := io.WriteString(w, b.String())
+	return err
+}

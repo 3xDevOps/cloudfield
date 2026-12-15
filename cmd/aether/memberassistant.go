@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	memberAssistantUsage      = "usage: cloudfield member assistant [--auto-approve on|off]\n       cloudfield member assistant rules [--revoke <id>]"
+	memberAssistantUsage      = "usage: cloudfield member assistant [--auto-approve on|off]\n       cloudfield member assistant rules [--revoke <id>]\n       cloudfield member assistant resume [--digest <digest>]"
 	memberAssistantRulesUsage = "usage: cloudfield member assistant rules [--revoke <id>]"
 )
 
@@ -22,6 +22,9 @@ const (
 func memberAssistant(args []string) error {
 	if len(args) > 0 && args[0] == "rules" {
 		return memberAssistantRules(args[1:])
+	}
+	if len(args) > 0 && args[0] == "resume" {
+		return memberAssistantResume(args[1:])
 	}
 	fs := newFlagSet("member assistant")
 	auto := fs.String("auto-approve", "", "on or off")
