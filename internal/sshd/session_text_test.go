@@ -75,6 +75,8 @@ var readsSessionText = map[string]string{
 	protocol.MethodRunSideList:           "runSideList: Text",
 	protocol.MethodMemoryBrief:           "memory.Service DescribeBrief: hideTasks",
 	protocol.MethodKnowledgeContext:      "memory.Service KnowledgeContext: hideTasks",
+	protocol.MethodKnowledgeDelivery:     "knowledgeDelivery: Task of each session line, Text of the pack",
+	protocol.MethodRunWaitCancel:         "runWaitCancel: Text of the detail of a condition on a session",
 }
 
 // noSessionText names every other control method, with why its result

@@ -3,6 +3,7 @@ package sshd
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -58,7 +59,43 @@ func init() {
 	// Members only: the session socket does not serve it, so no session
 	// reads a pack before Release 1 of the knowledge layer is on.
 	registerMemoryOn(protocol.MethodKnowledgeContext, permissions.View, runTarget, MemoryService.KnowledgeContext)
-	registerMemoryOn(protocol.MethodKnowledgeDelivery, permissions.View, runTarget, MemoryService.KnowledgeDelivery)
+	registerGuarded(protocol.MethodKnowledgeDelivery, permissions.View, runTarget, (*Server).knowledgeDelivery)
+}
+
+// knowledgeDelivery is the newest context pack a session was given as the
+// caller reads it: each session the pack names by its task's first line,
+// which its parent session wrote (carry.Reads Task), and the pack's text,
+// which holds the tasks of the sessions of its tree, as what that session
+// wrote.
+func (s *Server) knowledgeDelivery(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	svc, perr := s.memory(protocol.MethodKnowledgeDelivery)
+	if perr != nil {
+		return nil, perr
+	}
+	p, perr := decodeParams[protocol.KnowledgeDeliveryParams](raw)
+	if perr != nil {
+		return nil, perr
+	}
+	out, err := svc.KnowledgeDelivery(ctx, member, p)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
+	if reads == nil || out.Delivery == nil {
+		return out, nil
+	}
+	for i, l := range out.Delivery.Lines {
+		if !l.Session || l.Title == "" {
+			continue
+		}
+		run, err := s.cfg.Store.GetRun(ctx, domain.RunID(l.ID))
+		if err != nil {
+			return nil, rpcError(fmt.Errorf("%s: read session %s the pack names: %w", protocol.MethodKnowledgeDelivery, l.ID, err))
+		}
+		out.Delivery.Lines[i].Title, _ = reads.Task(ctx, run.ParentRunID, l.Title)
+	}
+	out.Delivery.Text, _ = reads.Text(ctx, domain.RunID(p.RunID), out.Delivery.Text)
+	return out, nil
 }
 
 // registerMemory serves one team memory method on a workspace behind cap.

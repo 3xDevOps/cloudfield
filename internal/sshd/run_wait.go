@@ -214,5 +214,10 @@ func (s *Server) runWaitCancel(ctx context.Context, member domain.MemberID, para
 	if !s.seesWaitDetails(ctx, member, run) {
 		redactWait(&w)
 	}
+	// The detail of a condition on another session is that session's
+	// reason, read as what it wrote.
+	if w.RunID != "" {
+		w.Detail, _ = s.cfg.Carry.Reads(carryViewer(ctx, member)).Text(ctx, domain.RunID(w.RunID), w.Detail)
+	}
 	return protocol.RunWaitCancelResult{Wait: w}, nil
 }
