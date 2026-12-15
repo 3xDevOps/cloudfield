@@ -51,6 +51,7 @@ func (g *Gateway) Start(ctx context.Context, tn Tailnet) error {
 	if err != nil {
 		return fmt.Errorf("servergw: HTTPS certificate for %s: %w; enable MagicDNS and HTTPS certificates for the tailnet in the Tailscale admin console (DNS page), or set web-port to 0", tn.Node.DNSName, err)
 	}
+	g.node = tn.Node.Addrs
 	g.core.TLS(&tls.Config{
 		MinVersion:     tls.VersionTLS12,
 		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return certs.current(), nil },

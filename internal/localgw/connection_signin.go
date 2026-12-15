@@ -86,19 +86,19 @@ func (g *Gateway) listenSignIn(_ *http.Request, data []byte) (any, *protocol.Err
 		server := &http.Server{ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, MaxHeaderBytes: 16 << 10,
 			Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				result, ok := protocol.ConnectionCallback(r)
-				accepted := false
+				status := http.StatusBadRequest
 				s.mu.Lock()
 				if ok && s.listener == ln && r.Host == ln.Addr().String() {
 					for _, pickup := range s.pickups {
 						if pickup.state == result.State && pickup.result.State == "" && time.Now().Before(pickup.expires) {
 							pickup.result = result
-							accepted = true
+							status = http.StatusOK
 							break
 						}
 					}
 				}
 				s.mu.Unlock()
-				protocol.WriteConnectionReturn(w, accepted)
+				protocol.WriteConnectionReturn(w, status)
 			})}
 		server.SetKeepAlivesEnabled(false)
 		go func() {

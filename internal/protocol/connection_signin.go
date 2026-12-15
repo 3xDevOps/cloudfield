@@ -125,15 +125,13 @@ func ConnectionCallback(r *http.Request) (ConnectionReturn, bool) {
 	return result, true
 }
 
-func WriteConnectionReturn(w http.ResponseWriter, accepted bool) {
+func WriteConnectionReturn(w http.ResponseWriter, status int) {
 	const script = `history.replaceState(null,"",location.pathname)`
 	sum := sha256.Sum256([]byte(script))
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; script-src 'sha256-"+base64.StdEncoding.EncodeToString(sum[:])+"'")
-	if !accepted {
-		w.WriteHeader(http.StatusBadRequest)
-	}
+	w.WriteHeader(status)
 	_, _ = io.WriteString(w, `<!doctype html><title>Cloudfield</title><script>`+script+`</script>Return to the Cloudfield tab where you started sign-in.`)
 }

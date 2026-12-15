@@ -9,12 +9,14 @@ import (
 
 func (g *Gateway) connectionReturn(w http.ResponseWriter, r *http.Request) {
 	result, ok := protocol.ConnectionCallback(r)
-	accepted := false
+	status := http.StatusBadRequest
 	if ok && r.TLS != nil {
 		if m, err := g.member(r); err == nil {
 			ctx := sshd.WithConnectionDashboard(r.Context(), m.ID, r.RemoteAddr, "https://"+r.Host)
-			accepted = g.ssh.ConnectionReturn(ctx, m.ID, result)
+			if g.ssh.ConnectionReturn(ctx, m.ID, result) {
+				status = http.StatusOK
+			}
 		}
 	}
-	protocol.WriteConnectionReturn(w, accepted)
+	protocol.WriteConnectionReturn(w, status)
 }
