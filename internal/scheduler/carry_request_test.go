@@ -1,7 +1,6 @@
 package scheduler
 
 import (
-	"context"
 	"errors"
 	"path/filepath"
 	"slices"
@@ -200,7 +199,7 @@ func TestRequestGateWalk(t *testing.T) {
 	}
 
 	for _, closes := range closing {
-		if err := c.db.UpdateRunStatus(ctx, closes.ID, domain.RunCompleted, "closed", "", nil, nil); err != nil {
+		if _, err := c.db.UpdateRunStatus(ctx, closes.ID, domain.RunCompleted, "closed", "", nil, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
