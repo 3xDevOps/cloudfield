@@ -70,6 +70,7 @@ a ruling.
 16. `[!]` Title an agent outside the tree reads, without a name: "Its owner's carried session"
 17. `[!]` Guide paragraph, as it will read after the approved changes:
     "Every person on the team reads what a carried session writes, as with any session. An agent reads it only as its tree's: your Assistant, your connector, or a session of the tree. Any other agent reads this in its place: "Only <your name> and this session's own sessions' agents can read what a carried session writes." That covers another member's session, Assistant or connector. It covers the session's reports, status, the titles it sets, the tasks it gives subsessions, its questions, requests, mail and transcripts. It holds after the tree stops being carried. After a handoff the new owner reads that text in person; only the first owner's agents read it. An agent that uses your teammate's signed-in CLI on their own machine reads as that teammate. In the API the field holds the line and a `<field>_redacted` flag beside it is `true`. That agent's search skips the words, and its live streams are refused. A carried session writes no team memory note or knowledge item."
+84. `[!]` Guide, after the reader paragraph: "It also covers what the session wrote before its tree was carried."
 
 ### Home view and instructions
 
