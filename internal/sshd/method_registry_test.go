@@ -21,7 +21,7 @@ func TestServerRegistersEachMethodOnce(t *testing.T) {
 		protocol.MethodAssistantMemorySearch, protocol.MethodAssistantMemoryUndo, protocol.MethodAssistantMemoryReview,
 		protocol.MethodMemberRulesList, protocol.MethodMemberRulesRead, protocol.MethodMemberRulesAdd, protocol.MethodMemberRulesEdit,
 		protocol.MethodMemberRulesSetState, protocol.MethodMemberRulesUndo, protocol.MethodMemberRulesLiftHold,
-		protocol.MethodMemberRulesRemove,
+		protocol.MethodMemberRulesRemove, protocol.MethodMemberRulesDismiss,
 	} {
 		if methodHandlers[method] == nil {
 			t.Errorf("%s has no handler", method)

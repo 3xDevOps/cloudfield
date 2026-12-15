@@ -2,7 +2,7 @@ import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { RuleChip } from '@/components/assistant/screens/rule-chip'
 import type * as apiModule from '@/lib/api'
-import { ApiError, api, codeInvalidState, codeNotFound } from '@/lib/api'
+import { ApiError, api, codeDenied, codeInvalidState, codeNotFound } from '@/lib/api'
 import type { MemberRule } from '@/lib/member-rule-types'
 import type { SessionScreen } from '@/lib/session-types'
 
@@ -155,14 +155,37 @@ describe('rule chip', () => {
     expect(screen.queryByText('Judged')).toBeNull()
   })
 
-  it('Dismiss hides the chip in this page only, without a call', async () => {
-    const { unmount } = render(<RuleChip screen={parked('prs-9')} />)
-    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
-    expect(screen.queryByText(words)).toBeNull()
-    expect(api.assistantMemoryRuleAdd).not.toHaveBeenCalledWith(expect.objectContaining({ request_id: 'prs-9' }))
-    unmount()
+  it('Dismiss asks the server to dismiss the request, then hides the chip', async () => {
+    vi.mocked(api.assistantMemoryRuleDismiss).mockResolvedValueOnce({ request_id: 'prs-9', state: 'dismissed' })
     render(<RuleChip screen={parked('prs-9')} />)
-    expect(screen.queryByText(words)).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(api.assistantMemoryRuleDismiss).toHaveBeenCalledWith('prs-9')
+    await vi.waitFor(() => expect(screen.queryByText(words)).toBeNull())
+    expect(api.assistantMemoryRuleAdd).not.toHaveBeenCalledWith(expect.objectContaining({ request_id: 'prs-9' }))
+  })
+
+  it('a Dismiss the server refuses keeps the chip and shows the server\'s answer', async () => {
+    vi.mocked(api.assistantMemoryRuleDismiss).mockRejectedValueOnce(
+      new ApiError(403, 'assistant.memory.rules.dismiss: rules are changed only by you in the Cloudfield app or CLI on a signed-in device', codeDenied))
+    render(<RuleChip screen={parked('prs-8')} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('assistant.memory.rules.dismiss: rules are changed only by you in the Cloudfield app or CLI on a signed-in device')
+    expect(screen.getByText(words)).toBeTruthy()
+  })
+
+  it('Dismiss of a request the server no longer holds hides the chip without a call', async () => {
+    vi.mocked(api.assistantMemoryRuleAdd).mockRejectedValueOnce(new ApiError(404, 'assistant.memory.rules.add: request prs-7 not found', codeNotFound))
+    render(<RuleChip screen={parked('prs-7')} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Save rule' }))
+    await screen.findByRole('alert')
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    await vi.waitFor(() => expect(screen.queryByText(words)).toBeNull())
+    expect(api.assistantMemoryRuleDismiss).not.toHaveBeenCalledWith('prs-7')
+  })
+
+  it('draws nothing once the request was dismissed', () => {
+    const { container } = render(<RuleChip screen={{ request_id: 'prs-1', kind: 'rule', state: 'dismissed', workspace_id: 'ws-shop' }} />)
+    expect(container.innerHTML).toBe('')
   })
 
   it('shows the server\'s refusal in the conversation', () => {

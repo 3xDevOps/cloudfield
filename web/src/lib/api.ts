@@ -865,6 +865,7 @@ export const api = {
   assistantMemoryRuleUndo: (id: string) => call<MemberRuleUndoResult>('assistant.memory.rules.undo', { id }),
   assistantMemoryRuleRemove: (id: string) => call<MemberRuleResult>('assistant.memory.rules.remove', { id }),
   assistantMemoryRuleLiftHold: (id: string) => call<MemberRuleResult>('assistant.memory.rules.lift_hold', { id }),
+  assistantMemoryRuleDismiss: (requestID: string) => call<unknown>('assistant.memory.rules.dismiss', { request_id: requestID }),
 
   assistantItem: (seq: number) => call<{ item: SessionItem }>('assistant.item', { seq }).then((r) => r.item),
   assistantReset: () => call<AssistantStatus>('assistant.reset', {}),

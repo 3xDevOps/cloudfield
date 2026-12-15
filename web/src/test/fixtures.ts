@@ -635,6 +635,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     assistantMemoryRuleUndo: vi.fn<Api['assistantMemoryRuleUndo']>(async () => needsOverride('assistantMemoryRuleUndo')),
     assistantMemoryRuleRemove: vi.fn<Api['assistantMemoryRuleRemove']>(async () => needsOverride('assistantMemoryRuleRemove')),
     assistantMemoryRuleLiftHold: vi.fn<Api['assistantMemoryRuleLiftHold']>(async () => needsOverride('assistantMemoryRuleLiftHold')),
+    assistantMemoryRuleDismiss: vi.fn<Api['assistantMemoryRuleDismiss']>(async () => needsOverride('assistantMemoryRuleDismiss')),
     assistantQueueRemove: vi.fn(async () => needsOverride('assistantQueueRemove')),
     assistantItem: vi.fn(async () => needsOverride('assistantItem')),
     assistantReset: vi.fn(async () => needsOverride('assistantReset')),

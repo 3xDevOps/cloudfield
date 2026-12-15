@@ -18,9 +18,6 @@ function parkedLine(screen: SessionScreen): string {
   return `Not saved yet: this conversation has read text from ${readFrom[screen.rule?.level ?? ''] ?? readFrom.outside}.`
 }
 
-/** Dismiss is the person's own and kept only in this page: the request stays parked on the server. */
-const dismissed = new Set<string>()
-
 type Local = { kind: 'saved'; rule: MemberRule } | { kind: 'undone' } | { kind: 'dismissed' } | null
 
 /** The server's sentence, with its `code` spans (path globs) set as code. */
@@ -31,7 +28,7 @@ export function RuleSentence({ text }: { text: string }) {
 /** The rule chip: a rule the person asked for in the conversation, saved, waiting for their Save rule, or refused. */
 export function RuleChip({ screen }: { screen: SessionScreen }) {
   const requestID = screen.request_id ?? ''
-  const [local, setLocal] = useState<Local>(() => (dismissed.has(requestID) ? { kind: 'dismissed' } : null))
+  const [local, setLocal] = useState<Local>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   // The server no longer holds the request: saying the rule again is the way forward.
@@ -46,7 +43,7 @@ export function RuleChip({ screen }: { screen: SessionScreen }) {
   }
   const failure = error && <p role="alert" className="rounded-control bg-state-failed-soft px-2 py-1 font-code text-ui-sm break-words whitespace-pre-wrap text-text">{error}</p>
 
-  if (local?.kind === 'dismissed' || screen.state === 'closed') return null
+  if (local?.kind === 'dismissed' || screen.state === 'closed' || screen.state === 'dismissed') return null
   if (local?.kind === 'undone' || screen.state === 'withdrawn') {
     return <Chip state="undone"><p className="text-muted">Rule removed. Nothing else changed.</p></Chip>
   }
@@ -78,10 +75,11 @@ export function RuleChip({ screen }: { screen: SessionScreen }) {
           }))}>
             Save rule
           </Button>
-          <Button variant="ghost" size="sm" disabled={busy} onClick={() => {
-            dismissed.add(requestID)
-            setLocal({ kind: 'dismissed' })
-          }}>
+          <Button variant="ghost" size="sm" disabled={busy} onClick={() => act(async () => {
+            // A request the server no longer holds has nothing left to clear.
+            if (!gone) await api.assistantMemoryRuleDismiss(requestID)
+            return { kind: 'dismissed' }
+          })}>
             Dismiss
           </Button>
         </div>

@@ -88,6 +88,26 @@ func (s *Server) rulesAddRequest(svc MemberRuleService, ctx context.Context, mem
 	return protocol.MemberRuleResult{Rule: wr}, nil
 }
 
+// rulesDismiss dismisses the member's rule request still waiting for Save
+// rule, on the person's Dismiss: its words and reason are cleared and its
+// chip is replaced by one that holds neither.
+func (s *Server) rulesDismiss(svc MemberRuleService, ctx context.Context, member domain.MemberID, p protocol.RulesDismissParams) (any, error) {
+	if _, ok := s.PersonPresent(ctx); !ok {
+		return nil, errNoDevice
+	}
+	req, err := svc.DismissPresentRule(ctx, member, p.RequestID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: "request " + p.RequestID + " not found"}
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err = s.recordScreens(ctx, member, []protocol.Screen{present.Replaced(req, protocol.PresentDismissed, "", nil)}); err != nil {
+		return nil, err
+	}
+	return protocol.RulesDismissResult{RequestID: req.ID, State: req.State}, nil
+}
+
 // replaceRuleChips replaces the chip of every saved request naming rule
 // with one in state.
 func (s *Server) replaceRuleChips(ctx context.Context, svc MemberRuleService, member domain.MemberID, rule, state string) error {

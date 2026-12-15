@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/memstore"
 )
 
 // PresentRequest is one screen the Assistant asked to show its member, kept
@@ -217,9 +218,61 @@ func ClosePresentRulesTx(ctx context.Context, tx *sql.Tx, member domain.MemberID
 	return out, nil
 }
 
+// DismissPresentRule marks the member's rule request id dismissed while it
+// waits for Save rule, clearing its reason, body and payload hash. Any
+// other request, saved or not the member's, reads as missing.
+func (d *DB) DismissPresentRule(ctx context.Context, member domain.MemberID, id string) (PresentRequest, error) {
+	r, err := scanPresentRequest(d.db.QueryRowContext(ctx, `UPDATE present_requests
+		SET state = 'dismissed', closed_at = ?, reason = '', body = '{}', payload_hash = ''
+		WHERE member_id = ? AND id = ? AND kind = 'rule' AND state = 'parked' RETURNING `+presentRequestColumns,
+		time.Now().Unix(), member, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return PresentRequest{}, fmt.Errorf("store: dismiss rule request: %w", ErrNotFound)
+	}
+	if err != nil {
+		return PresentRequest{}, fmt.Errorf("store: dismiss rule request: %w", err)
+	}
+	return r, nil
+}
+
+// closeParkedPresentRulesTx closes every rule request of the member still
+// waiting for Save rule and clears its reason, body and payload hash: a
+// Forget leaves no unsaved copy of a rule's words.
+func closeParkedPresentRulesTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, _ []memstore.PurgedEntry) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE present_requests SET state = 'closed', closed_at = ?, reason = '', body = '{}', payload_hash = ''
+		WHERE member_id = ? AND kind = 'rule' AND state = 'parked'`, time.Now().Unix(), member); err != nil {
+		return fmt.Errorf("store: close waiting rule requests: %w", err)
+	}
+	return nil
+}
+
+// parkedPresentRules is every rule request of the member waiting for Save
+// rule.
+func (d *DB) parkedPresentRules(ctx context.Context, member domain.MemberID) ([]PresentRequest, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT `+presentRequestColumns+` FROM present_requests
+		WHERE member_id = ? AND kind = 'rule' AND state = 'parked' ORDER BY created_at, id`, member)
+	if err != nil {
+		return nil, fmt.Errorf("store: waiting rule requests: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []PresentRequest
+	for rows.Next() {
+		r, serr := scanPresentRequest(rows)
+		if serr != nil {
+			return nil, fmt.Errorf("store: waiting rule requests: %w", serr)
+		}
+		out = append(out, r)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: waiting rule requests: %w", err)
+	}
+	return out, nil
+}
+
 // PresentRuleRequestsOfEntry is every saved rule request of the member
-// naming a rule kept in entry id or its lineage: the requests a Forget of
-// that entry closes.
+// naming a rule kept in entry id or its lineage, and every rule request of
+// the member waiting for Save rule: the requests a Forget of that entry
+// closes.
 func (d *DB) PresentRuleRequestsOfEntry(ctx context.Context, member domain.MemberID, id string) ([]PresentRequest, error) {
 	tx, err := d.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -241,7 +294,10 @@ func (d *DB) PresentRuleRequestsOfEntry(ctx context.Context, member domain.Membe
 	if err = tx.Rollback(); err != nil {
 		return nil, err
 	}
-	var out []PresentRequest
+	out, err := d.parkedPresentRules(ctx, member)
+	if err != nil {
+		return nil, err
+	}
 	for _, rule := range rules {
 		reqs, qerr := d.PresentRuleRequestsNaming(ctx, member, rule)
 		if qerr != nil {

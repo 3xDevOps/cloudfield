@@ -16,14 +16,15 @@ const (
 	PresentOpen      = "open"
 )
 
-// States of a request. Withdrawn and closed are reached after a request was
-// stored; a request is never sent in them.
+// States of a request. Withdrawn, closed and dismissed are reached after a
+// request was stored; a request is never sent in them.
 const (
 	PresentShown     = "shown"
 	PresentParked    = "parked"
 	PresentRefused   = "refused"
 	PresentWithdrawn = "withdrawn"
 	PresentClosed    = "closed"
+	PresentDismissed = "dismissed"
 )
 
 const (

@@ -152,9 +152,11 @@ chip with your words, **Enforced** or **Judged**, and the server's
 sentence. In this release every rule request waits for you: the chip reads
 `Not saved yet: this conversation has read text from outside your team.`
 (or `this is a temporary conversation`, `memory is off`) with **Save rule**
-and **Dismiss**. **Save rule** saves exactly what the chip shows; the chip
-then reads `Rule saved · Enforced` or `Rule saved · I apply this myself and
-can miss it`, with **Undo** for 24 hours. A judged chip may offer
+and **Dismiss**. **Dismiss** removes the chip and clears the request's
+words and reason from the server. **Save rule** saves exactly what the chip
+shows; the chip then reads `Rule saved · Enforced` or
+`Rule saved · I apply this myself and can miss it`, with **Undo** for 24
+hours. A judged chip may offer
 **Enforce this** with the closest enforced rule.
 
 Only your own message in the Cloudfield app makes a rule: a request from a

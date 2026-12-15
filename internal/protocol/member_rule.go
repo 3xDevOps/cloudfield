@@ -77,6 +77,7 @@ const (
 	MethodMemberRulesUndo     = "assistant.memory.rules.undo"
 	MethodMemberRulesLiftHold = "assistant.memory.rules.lift_hold"
 	MethodMemberRulesRemove   = "assistant.memory.rules.remove"
+	MethodMemberRulesDismiss  = "assistant.memory.rules.dismiss"
 )
 
 // MemberRule is one of the member's rules as the Rules page shows it. A
@@ -198,6 +199,17 @@ type RulesAddParams struct {
 	Scope       *MemberRuleScope `json:"scope,omitempty"`
 	Until       *MemberRuleUntil `json:"until,omitempty"`
 	Merges      []string         `json:"merges,omitempty"`
+}
+
+// RulesDismissParams dismisses a rule request still waiting for Save rule;
+// its words and reason are cleared.
+type RulesDismissParams struct {
+	RequestID string `json:"request_id"`
+}
+
+type RulesDismissResult struct {
+	RequestID string `json:"request_id"`
+	State     string `json:"state"`
 }
 
 // RulesEditParams replaces a rule's words, reason, end or scope. A null

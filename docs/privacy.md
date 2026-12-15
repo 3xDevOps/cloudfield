@@ -792,7 +792,8 @@ member's memory and rules in `<data-dir>/aether.db`:
   switched off or on, undone, lapsed, held or lifted, and from which
   device, without words.
 - `present_requests`: each rule the Assistant asked you to save, with its
-  words.
+  words and the Assistant's reason while it waits for **Save rule**.
+  **Dismiss** clears both and keeps the request as dismissed.
 
 `MEMORY.md` in `<data-dir>/assistant/<member>/instructions/` holds your
 rules and an index of your entries, written from these tables.
@@ -822,7 +823,8 @@ every start deletes again each entry recorded there, so restoring an older
 copy of the database does not bring it back. Forgetting a rule's words
 clears them from `member_rules`, from the request that saved it and from
 `MEMORY.md`; an enforced rule keeps its restriction without words until
-you lift it. Forgetting does not remove:
+you lift it. Every Forget also clears the words and reason of each of your
+rule requests still waiting for **Save rule**. Forgetting does not remove:
 
 - the current conversation, until **New conversation**, and the
   transcript where it was said (`items.jsonl`, [The assistant](#the-assistant));
