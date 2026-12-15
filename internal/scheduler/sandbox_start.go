@@ -323,6 +323,7 @@ func (s *Scheduler) buildLocked(ctx context.Context, entry *supervised) error {
 	} else {
 		err = fmt.Errorf("record the start: %w", err)
 		s.sandboxGone(entry, err)
+		s.showNotStarted(ctx, entry)
 	}
 	build.timer.Stop()
 	result := "success"
@@ -582,7 +583,7 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		slog.Warn("scheduler: persist the session's new sandbox", "run", run.ID, "error", werr)
 	}
 	// An Enhanced agent's restored conversation may report nothing new.
-	if strings.HasPrefix(entry.reason, domain.DiskLimitReasonPrefix) {
+	if strings.HasPrefix(entry.reason, domain.DiskLimitReasonPrefix) || strings.HasPrefix(entry.reason, domain.SandboxNotStartedReasonPrefix) {
 		if terr := s.transitionLocked(ctx, run.ID, run.WorkspaceID, entry.status, domain.RunNeedsAttention, "", ""); terr != nil {
 			slog.Warn("scheduler: take a session with a new sandbox off its disk limit", "run", run.ID, "error", terr)
 		}
@@ -658,7 +659,20 @@ func (s *Scheduler) startFailed(ctx context.Context, entry *supervised, err erro
 		return errStartStopped
 	}
 	s.sandboxGone(entry, err)
+	s.showNotStarted(ctx, entry)
 	return err
+}
+
+// showNotStarted gives entry's open session, left with no sandbox and a
+// start error, the reason that says its sandbox did not start.
+func (s *Scheduler) showNotStarted(ctx context.Context, entry *supervised) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.runs[entry.runID] == entry && entry.status.Live() && entry.startErr != "" {
+		if err := s.transitionLocked(context.WithoutCancel(ctx), entry.runID, entry.workspaceID, entry.status, domain.RunNeedsAttention, domain.SandboxNotStartedReasonPrefix+entry.startErr, ""); err != nil {
+			slog.Warn("scheduler: show that a session's sandbox did not start", "run", entry.runID, "error", err)
+		}
+	}
 }
 
 // endUnremoved ends, as failed, a session whose build left a sandbox the
@@ -746,6 +760,7 @@ func (s *Scheduler) recoverNoSandbox(ctx context.Context, r *domain.Run, sc *sid
 	s.mu.Unlock()
 	if built {
 		s.sandboxGone(entry, errors.New("the server restarted while the sandbox was starting"))
+		s.showNotStarted(ctx, entry)
 	}
 	return true
 }

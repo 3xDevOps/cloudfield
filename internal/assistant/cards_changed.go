@@ -90,7 +90,8 @@ func (s *Service) CardState(ctx context.Context, member domain.MemberID, id stri
 }
 
 // privateCard reports whether c saves, forgets or sends a saved preference,
-// in its parameters or in the text the card shows, which a template
+// or shows a saved rule's words, in its parameters or in the text the card
+// shows, which a template
 // launch renders from parameters nested in its own. Disabled preferences
 // count, and a card found private stays so: disabling a preference while
 // its card waits must not let the card's text reach a locked screen.
@@ -104,11 +105,22 @@ func (s *Service) privateCard(ctx context.Context, member domain.MemberID, c pro
 	if _, ok := s.privateCards.Load(c.ID); ok {
 		return true
 	}
-	if !s.sendsPreference(ctx, member, c) {
+	if !s.sendsPreference(ctx, member, c) && !s.showsRuleWords(ctx, member, c) {
 		return false
 	}
 	s.privateCards.Store(c.ID, true)
 	return true
+}
+
+// showsRuleWords reports whether the text c shows holds the words of one of
+// the member's rules or a title the index lists, as a connector compares
+// them. A failed read counts as holding them.
+func (s *Service) showsRuleWords(ctx context.Context, member domain.MemberID, c protocol.AssistantConfirmation) bool {
+	if s.cfg.MemoryNeverOn {
+		return false
+	}
+	words, err := s.memoryWords(ctx, member)
+	return err != nil || showsAny(words, Card{AssistantConfirmation: c}.shownValues())
 }
 
 // sendsPreference reports whether c's parameters or shown text hold the

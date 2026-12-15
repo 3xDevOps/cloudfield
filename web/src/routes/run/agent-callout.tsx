@@ -96,7 +96,7 @@ useStore.subscribe((state, previous) => {
   }
 })
 
-function useMaySteer(run: RunRecord): boolean {
+export function useMaySteer(run: RunRecord): boolean {
   const self = useSelf(run.workspace_id)
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
   return allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers })

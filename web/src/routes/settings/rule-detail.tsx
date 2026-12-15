@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { RuleSentence } from '@/components/assistant/screens/rule-chip'
 import { ChevronLeft, Trash2 } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -77,10 +78,10 @@ function DetailBody({ client, id, onForgotten }: { client: Api; id: string; onFo
           {rule.lapsed ? <Badge>Ended {rule.until_at ? endDay(rule.until_at) : day(rule.changed_at)}</Badge> : <Badge tone={rule.enforcement === 'enforced' ? 'done' : 'neutral'}>{rule.enforcement === 'enforced' ? 'Enforced' : 'Judged'}</Badge>}
           <Badge>{rule.workspace_id ? rule.workspace_name ?? rule.workspace_id : 'All my workspaces'}</Badge>
           {rule.work_id && <Badge>Only {rule.work_name ?? rule.work_id}</Badge>}
-          <Badge>{stateWord[rule.state]}</Badge>
+          {rule.state !== 'active' && <Badge>{stateWord[rule.state]}</Badge>}
         </span>
         <p className="text-ui-sm text-muted">{ruleCaption(rule, title)}</p>
-        {rule.sentence && <p className="text-ui-sm text-text">{rule.held ? rule.sentence : `Enforced as: ${rule.sentence}`}</p>}
+        {rule.sentence && <p className="text-ui-sm text-text">{!rule.held && 'Enforced as: '}<RuleSentence text={rule.sentence} /></p>}
         <WaitingLine rule={rule.id} />
       </div>
       {!rule.held && <Versions rule={rule} chain={chain} />}
@@ -103,6 +104,7 @@ export function RuleDetail({ client, id, phone, onClose, onForgotten }: { client
     return (
       <div className="flex min-w-0 flex-col gap-3">
         <Button variant="ghost" size="sm" className="-ml-2 self-start" onClick={onClose}><ChevronLeft />Rules</Button>
+        <h2 className="text-title text-text">History</h2>
         <DetailBody client={client} id={id} onForgotten={onForgotten} />
       </div>
     )

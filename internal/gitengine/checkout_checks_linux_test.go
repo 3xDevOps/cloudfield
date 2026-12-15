@@ -911,6 +911,40 @@ func TestARefusedLooseObjectFailsReadsUntilItGoes(t *testing.T) {
 	}
 }
 
+// TestACutShortLooseObjectNamesItsFile cuts short the file of a loose blob
+// no commit holds: reads are refused with the file to delete, writing the
+// blob again leaves the file as it is, and deleting it ends the refusal.
+func TestACutShortLooseObjectNamesItsFile(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	putFile(t, filepath.Join(checkout, "cut.txt"), "a blob whose object file is cut short\n")
+	id := runCheckoutGit(t, checkout, "hash-object", "-w", "cut.txt")
+	file := filepath.Join(".git", "objects", id[:2], id[2:])
+	path := filepath.Join(checkout, file)
+	info, err := os.Stat(path)
+	if err == nil {
+		err = os.Chmod(path, 0o644)
+	}
+	if err == nil {
+		err = os.Truncate(path, info.Size()/2)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "the checkout's object file " + file + " is cut short and git writes no object over it: delete that file in the session (Resume it first if it has ended), then end the session again"
+	for _, step := range []string{"cut short", "written again"} {
+		if _, err = checkedGit(t, e, checkout, "rev-parse", "--git-dir"); !errors.Is(err, ErrObjectsRefused) || !strings.Contains(err.Error(), want) {
+			t.Fatalf("read with the object %s = %v, want a refusal a person acts on: %q", step, err, want)
+		}
+		runCheckoutGit(t, checkout, "hash-object", "-w", "cut.txt")
+	}
+	if err = os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = checkedGit(t, e, checkout, "rev-parse", "--git-dir"); err != nil {
+		t.Fatalf("read once the file went = %v", err)
+	}
+}
+
 // rawObject writes into the checkout a loose object of kind holding body,
 // as git would not, and returns its id.
 func rawObject(t *testing.T, checkout, kind, body string) string {
@@ -1129,27 +1163,28 @@ func TestASmallPacksCheckEndsAtTheFloor(t *testing.T) {
 	}
 }
 
-// TestACheckPastItsLimitIsRefusedUntilThePackChanges has index-pack outlast
-// a lowered limit: the pack is refused with that error and not checked
-// again until it changes.
-func TestACheckPastItsLimitIsRefusedUntilThePackChanges(t *testing.T) {
-	saved := checkFloor
-	checkFloor = 300 * time.Millisecond
-	t.Cleanup(func() { checkFloor = saved })
+// slowPackCheck gives a checkout a new pack whose index-pack takes 3
+// seconds, under a 2-second first limit and ceiling; it returns how often
+// index-pack ran and a refresh that waits out the checks.
+func slowPackCheck(t *testing.T, ceiling time.Duration) (count func() int, refresh func() error) {
+	t.Helper()
+	savedFloor, savedCeiling := checkFloor, checkCeiling
+	checkFloor, checkCeiling = 2*time.Second, ceiling
+	t.Cleanup(func() { checkFloor, checkCeiling = savedFloor, savedCeiling })
 	e, checkout := checkedCheckout(t)
 	readerSnapshot(t, e, checkout)
 	newPack(t, checkout, 1<<10)
 	dir := t.TempDir()
 	runs := filepath.Join(dir, "runs")
-	useGitWrapper(t, e, filepath.Join(dir, "git"), fmt.Sprintf("case \"$*\" in *index-pack*--max-input-size*) echo >> %s; sleep 2;; esac", q(runs)))
-	count := func() int {
+	useGitWrapper(t, e, filepath.Join(dir, "git"), fmt.Sprintf("case \"$*\" in *index-pack*--max-input-size*) echo >> %s; sleep 3;; esac", q(runs)))
+	count = func() int {
 		data, err := os.ReadFile(runs)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return bytes.Count(data, []byte("\n"))
 	}
-	refused := func() error {
+	refresh = func() error {
 		var err error
 		for range 100 {
 			if _, err = refreshReader(t.Context(), e, checkout); !errors.Is(err, ErrObjectsChecking) {
@@ -1158,21 +1193,279 @@ func TestACheckPastItsLimitIsRefusedUntilThePackChanges(t *testing.T) {
 		}
 		return err
 	}
+	return count, refresh
+}
+
+// TestACheckPastItsLimitIsCheckedAgain has index-pack outlast the first
+// limit: the pack is refused with that error and not checked again until as
+// long again has passed; then a check with twice the limit takes it.
+func TestACheckPastItsLimitIsCheckedAgain(t *testing.T) {
+	count, refresh := slowPackCheck(t, time.Hour)
 	for range 2 {
-		if err := refused(); !errors.Is(err, ErrObjectsRefused) || !strings.Contains(err.Error(), "passed its 300ms limit") {
-			t.Fatalf("refresh with a check past its limit = %v", err)
+		if err := refresh(); !errors.Is(err, ErrObjectsRefused) ||
+			!strings.Contains(err.Error(), "passed its 2s limit; it is checked again from ") || !strings.Contains(err.Error(), "with a 4s limit") {
+			t.Fatalf("refresh with a check past its limit = %v, want a refusal checked again later", err)
 		}
 	}
 	if n := count(); n != 1 {
-		t.Fatalf("index-pack ran %d times for an unchanged pack, want once", n)
+		t.Fatalf("index-pack ran %d times before the retry was due, want once", n)
 	}
-	pack, _, _ := readerPack(t, checkout)
-	readerFuture(t, pack, time.Hour)
-	if err := refused(); !errors.Is(err, ErrObjectsRefused) {
-		t.Fatalf("refresh once the pack changed = %v", err)
+	time.Sleep(checkFloor)
+	if err := refresh(); err != nil {
+		t.Fatalf("refresh once the retry was due = %v, want the pack checked with twice the limit and taken", err)
 	}
 	if n := count(); n != 2 {
-		t.Fatalf("index-pack ran %d times once the pack changed, want twice", n)
+		t.Fatalf("index-pack ran %d times, want twice", n)
+	}
+}
+
+// TestACheckPastTheCeilingIsNotTriedAgain has index-pack outlast a limit
+// at the ceiling: the pack is refused with the way out, and not checked
+// again.
+func TestACheckPastTheCeilingIsNotTriedAgain(t *testing.T) {
+	count, refresh := slowPackCheck(t, 2*time.Second)
+	const want = "passed its 2s limit, the longest a check gets: split it in the session with git repack"
+	if err := refresh(); !errors.Is(err, ErrObjectsRefused) || !strings.Contains(err.Error(), want) {
+		t.Fatalf("refresh with a check past the ceiling = %v, want a refusal a person acts on", err)
+	}
+	time.Sleep(2 * checkFloor)
+	if err := refresh(); !errors.Is(err, ErrObjectsRefused) || !strings.Contains(err.Error(), want) {
+		t.Fatalf("refresh later = %v, want the same refusal", err)
+	}
+	if n := count(); n != 1 {
+		t.Fatalf("index-pack ran %d times, want once", n)
+	}
+}
+
+// TestACheckAgainTakesItsTurnApartFromFirstChecks has, on a server with one
+// check turn, one session's check again hold the turn for checks again: a
+// third session's first check takes the check turn at once, and a second
+// session's check again waits for its turn with the limit it had, its pack
+// still checked again later, then takes it with twice that limit.
+func TestACheckAgainTakesItsTurnApartFromFirstChecks(t *testing.T) {
+	savedFloor, savedCeiling, savedTurns := checkFloor, checkCeiling, maxObjectChecks
+	checkFloor, checkCeiling, maxObjectChecks = 3*time.Second, time.Hour, 1
+	t.Cleanup(func() { checkFloor, checkCeiling, maxObjectChecks = savedFloor, savedCeiling, savedTurns })
+	e, first := checkedCheckout(t)
+	held, waits, fresh := readerRun, domain.RunID("run-waits"), domain.RunID("run-fresh")
+	checkouts := map[domain.RunID]string{held: first}
+	for _, run := range []domain.RunID{waits, fresh} {
+		checkout, _, err := e.CreateRunCheckout(t.Context(), readerWS, run, "main", "write", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkouts[run] = checkout
+	}
+	for run, checkout := range checkouts {
+		if err := e.writeSnapshotTreeOnce(t, run, checkout); err != nil {
+			t.Fatal(err)
+		}
+		newPack(t, checkout, 1<<10)
+	}
+	dir := t.TempDir()
+	hold := func(run domain.RunID) string { return filepath.Join(dir, string(run)) }
+	useGitWrapper(t, e, filepath.Join(dir, "git"), fmt.Sprintf(
+		`case "$*" in *index-pack*--max-input-size*) for r in %[2]s %[3]s; do case "$*" in *"$r"*) echo >> %[1]s/$r.runs; while [ -e %[1]s/$r ]; do sleep 0.1; done;; esac; done;; esac`,
+		q(dir), held, waits))
+	runs := func(run domain.RunID) int {
+		data, err := os.ReadFile(hold(run) + ".runs")
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			t.Fatal(err)
+		}
+		return bytes.Count(data, []byte("\n"))
+	}
+	refresh := func(run domain.RunID) error {
+		locks := e.storeLocksOf(run)
+		locks.alternates.Lock()
+		defer locks.alternates.Unlock()
+		_, err := e.checkoutReader(t.Context(), run, checkouts[run])
+		return err
+	}
+	refreshUntil := func(run domain.RunID, done func(error) bool) error {
+		var err error
+		for range 200 {
+			if err = refresh(run); done(err) {
+				return err
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		return err
+	}
+	settled := func(err error) bool { return !errors.Is(err, ErrObjectsChecking) }
+	for _, run := range []domain.RunID{held, waits} {
+		putFile(t, hold(run), "")
+		if err := refreshUntil(run, settled); !errors.Is(err, ErrObjectsRefused) {
+			t.Fatalf("refresh of %s with a check past its limit = %v, want a refusal checked again later", run, err)
+		}
+	}
+	time.Sleep(checkFloor)
+	heldDone := make(chan error, 1)
+	go func() { heldDone <- refreshUntil(held, settled) }()
+	for i := 0; runs(held) < 2; i++ {
+		if i == 500 {
+			t.Fatal("the first session's check again never started")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := refresh(fresh); err != nil {
+		t.Fatalf("a first check while a check again runs = %v, want the pack taken at once", err)
+	}
+	c := e.objectCheckOf(waits)
+	asked, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := e.awaitPackCheck(asked, waits, checkouts[waits], c); !errors.Is(err, ErrObjectsChecking) {
+		t.Fatalf("asking for the second session's check = %v, want %v", err, ErrObjectsChecking)
+	}
+	var waiting packResult
+	var key string
+	for i := 0; key == ""; i++ {
+		if i == 500 {
+			t.Fatal("the second session's check again never waited for its turn")
+		}
+		c.mu.Lock()
+		for k, r := range c.checked {
+			if r.waiting != nil {
+				waiting, key = r, k
+			}
+		}
+		c.mu.Unlock()
+		time.Sleep(10 * time.Millisecond)
+	}
+	const want = "passed its 3s limit. It is waiting its turn to be checked again with a 6s limit: next in line"
+	if waitErr := waiting.waiting.err(); waiting.limit != checkFloor || !strings.Contains(waitErr.Error(), want) || !errors.Is(waitErr, ErrObjectsRefused) || runs(waits) != 1 {
+		t.Fatalf("a check again waiting for its turn has limit %s, error %v, and ran %d times; want %s, %q checked again later, once",
+			waiting.limit, waitErr, runs(waits), checkFloor, want)
+	}
+	if err := refresh(waits); !strings.Contains(fmt.Sprint(err), want) {
+		t.Fatalf("refresh while the check again waits = %v, want %q", err, want)
+	}
+	for _, run := range []domain.RunID{held, waits} {
+		if err := os.Remove(hold(run)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := <-heldDone; err != nil {
+		t.Fatalf("refresh of the session holding the turn = %v", err)
+	}
+	if err := refreshUntil(waits, func(err error) bool { return err == nil }); err != nil {
+		t.Fatalf("refresh of the session that waited = %v, want its pack taken", err)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if r := c.checked[key]; r.err != nil || r.limit != 2*checkFloor {
+		t.Fatalf("the waiting session's check again = %v with a %s limit, want taken with %s", r.err, r.limit, 2*checkFloor)
+	}
+}
+
+// queueRetry has c ask for the turn of a check again of pack while the turn
+// is taken, and returns once it waits; ended gets what the ask returns.
+func queueRetry(t *testing.T, e *Engine, ctx context.Context, c *objectCheck, pack string) (ended chan error) {
+	t.Helper()
+	ended = make(chan error, 1)
+	last := packResult{err: errors.New("checked again later"), limit: 2 * time.Second, retry: time.Now()}
+	go func() { ended <- e.takeRetryTurn(ctx, c, pack, 2048, last) }()
+	for i := 0; ; i++ {
+		c.mu.Lock()
+		waits := c.checked[pack].waiting != nil
+		c.mu.Unlock()
+		if waits {
+			return ended
+		}
+		if i == 500 {
+			t.Fatal("the check again never waited for its turn")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// waitingText is what a read of c's pack says while its check again waits,
+// or "" once it does not wait.
+func waitingText(c *objectCheck, pack string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if w := c.checked[pack].waiting; w != nil {
+		return w.err().Error()
+	}
+	return ""
+}
+
+// TestAWaitingCheckAgainSaysItsPlaceAsItIs queues two checks again behind a
+// running one: each says its place in the queue as it is when read.
+func TestAWaitingCheckAgainSaysItsPlaceAsItIs(t *testing.T) {
+	e := &Engine{}
+	e.retryTurns.busy = true
+	first, second := newCheck(), newCheck()
+	queueRetry(t, e, t.Context(), first, "pack")
+	queueRetry(t, e, t.Context(), second, "pack")
+	if got := waitingText(second, "pack"); !strings.HasSuffix(got, "with a 4s limit: behind 1 other check") {
+		t.Fatalf("the second in the queue says %q", got)
+	}
+	e.retryTurns.release()
+	for i := 0; waitingText(first, "pack") != ""; i++ {
+		if i == 500 {
+			t.Fatal("the first in the queue never had its turn")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if got := waitingText(second, "pack"); !strings.HasSuffix(got, "with a 4s limit: next in line") {
+		t.Fatalf("once the first had its turn, the second says %q", got)
+	}
+}
+
+// TestANewPackTakesAWaitingCheckAgainOutOfItsQueue reads a session whose
+// check again waits, with a pack never checked: the check again leaves the
+// queue, and its pack is due again.
+func TestANewPackTakesAWaitingCheckAgainOutOfItsQueue(t *testing.T) {
+	e := &Engine{}
+	e.retryTurns.busy = true
+	c := newCheck()
+	ended := queueRetry(t, e, t.Context(), c, "old")
+	dir := t.TempDir()
+	putFile(t, filepath.Join(dir, "pack-new.pack"), "pack")
+	putFile(t, filepath.Join(dir, "pack-new.idx"), "idx")
+	src, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = src.Close() }()
+	if err = c.keep(src, map[string]bool{"pack-new.pack": true, "pack-new.idx": true}, t.TempDir(), &objectCopies{}); !errors.Is(err, errPacksUnchecked) {
+		t.Fatalf("keep with a new pack = %v, want %v", err, errPacksUnchecked)
+	}
+	select {
+	case err = <-ended:
+		if !errors.Is(err, errRetryLeft) {
+			t.Fatalf("the waiting check again ended with %v, want %v", err, errRetryLeft)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the check again still waits for its turn")
+	}
+	if len(e.retryTurns.waiting) != 0 || !c.checked["old"].due() {
+		t.Fatalf("after it left, the queue holds %d and the pack is %+v", len(e.retryTurns.waiting), c.checked["old"])
+	}
+}
+
+// TestForgettingACheckoutEndsItsWaitingCheckAgain forgets the checkout of a
+// session whose check again waits: the check stops and its place goes.
+func TestForgettingACheckoutEndsItsWaitingCheckAgain(t *testing.T) {
+	e := &Engine{cfg: Config{CheckoutsDir: t.TempDir()}}
+	e.retryTurns.busy = true
+	c := e.objectCheckOf("run-gone")
+	ctx, stop := context.WithCancel(t.Context())
+	c.stop = stop
+	ended := queueRetry(t, e, ctx, c, "pack")
+	e.forgetChecks("run-gone")
+	select {
+	case err := <-ended:
+		if !errors.Is(err, ErrObjectsChecking) {
+			t.Fatalf("the waiting check again ended with %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the forgotten checkout's check again still waits for its turn")
+	}
+	e.retryTurns.mu.Lock()
+	defer e.retryTurns.mu.Unlock()
+	if len(e.retryTurns.waiting) != 0 {
+		t.Fatalf("the queue still holds %d", len(e.retryTurns.waiting))
 	}
 }
 

@@ -349,6 +349,42 @@ func TestConnectorCardHiddenAfterMemoryReadOrRuleWords(t *testing.T) {
 	}
 }
 
+// A card showing a saved rule's words is pushed, and listed as Needs you,
+// as a private card is, with the switch on and after it is switched off.
+func TestCardShowingRuleWordsPushesPrivate(t *testing.T) {
+	f := newStoreMemFixture(t)
+	ctx := t.Context()
+	b := f.b.m.id
+	const words = "always run the billing migration tests first"
+	if _, err := f.db.AddMemberRule(ctx, store.RuleWrite{Member: b, Words: words, Source: "settings",
+		SaidAt: time.Now(), Actor: store.RuleActor{Via: "dashboard"}}); err != nil {
+		t.Fatal(err)
+	}
+	on := New(Config{Dir: t.TempDir(), Store: f.db, Host: &fakeHost{}, Memory: true, MemoryStore: StoreMemory{DB: f.db}, Rules: f.db,
+		Caller: func(domain.MemberID) tools.Caller { return f.next }})
+	t.Cleanup(func() { _ = on.Close() })
+	m := inTurn(on.member(b))
+	m.mu.Lock()
+	m.origin = ConnectorOrigin("ChatGPT", "con-1", "grant-1", []string{"write"})
+	m.mu.Unlock()
+	_ = on.approver(m)(ctx, protocol.AssistantConfirmation{Method: protocol.MethodRunInject, Summary: "Message run-1: Reminder: " + words,
+		Params: json.RawMessage(`{"run_id":"run-1","message":"Reminder: ` + words + `"}`)})
+	id := pendingCards(t, on, m)[0].ID
+	off := New(Config{Dir: t.TempDir(), Store: f.db, Host: &fakeHost{}, MemoryIndex: StoreMemory{DB: f.db}, Rules: f.db,
+		Caller: func(domain.MemberID) tools.Caller { return f.next }})
+	t.Cleanup(func() { _ = off.Close() })
+	want := privateSummary(protocol.MethodRunInject)
+	for name, svc := range map[string]*Service{"on": on, "off after on": off} {
+		pending, err := svc.PendingCards(ctx, b)
+		if err != nil || len(pending) != 1 || pending[0].Summary != want || !pending[0].Private {
+			t.Fatalf("%s: pushed cards = %+v, %v; want the card without the rule's words", name, pending, err)
+		}
+		if _, summary, serr := svc.CardState(ctx, b, id); serr != nil || summary != want {
+			t.Fatalf("%s: card state summary = %q, %v; want %q", name, summary, serr, want)
+		}
+	}
+}
+
 // Rule words and the text shown are compared in one normal form, NFKC,
 // so a card or reply quoting a rule in another form of the same letters
 // shows the rule's words.

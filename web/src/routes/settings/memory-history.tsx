@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowLeft } from '@/components/icons'
+import { ArrowLeft, ChevronRight } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
+import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { ListRow } from '@/components/ui/list-row'
 import { Markdown } from '@/components/ui/markdown'
 import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
@@ -15,7 +16,7 @@ import { memoryDate } from '@/routes/settings/memory-caption'
 
 const writers: Record<string, string | undefined> & Record<MemoryWriter, string> = { person: 'you', assistant: 'your Assistant', server: 'the server' }
 
-export const versionLine = (v: MemoryVersion, now = new Date()) => `Version ${v.version} · ${memoryDate(v.created_at, now)} · ${writers[v.changed_by] ?? v.changed_by}`
+const versionWhen = (v: MemoryVersion) => `${memoryDate(v.created_at, new Date())} · ${writers[v.changed_by] ?? v.changed_by}`
 
 /** An entry's versions, newest first; choosing one shows what changed from the one before it, as the Changes view draws a patch. */
 export function EntryHistory({ client, entry, version, phone, onVersion, onBack }: {
@@ -62,22 +63,40 @@ export function EntryHistory({ client, entry, version, phone, onVersion, onBack 
   const body = versions?.find((v) => v.version === shown)?.body
   const whole = mode === 'whole' || shown < 2
 
-  const list = versions && (
-    <ol aria-label={`History, ${versions.length} versions`} className={cn('flex flex-col gap-px', !phone && 'w-44 shrink-0')}>
-      {versions.map((v) => (
-        <li key={v.version}>
-          <ListRow selected={!listOnly && v.version === shown} className={cn('h-auto py-1 [&_span]:whitespace-normal', phone && 'min-h-11')} onClick={() => onVersion(v.version)}>
-            {versionLine(v)}
-          </ListRow>
-        </li>
-      ))}
-    </ol>
+  const name = `History, ${versions?.length ?? 0} versions`
+  const lines = (v: MemoryVersion) => (
+    <span className="flex min-w-0 flex-col">
+      <span className="text-ui text-text">{`Version ${v.version}`}</span>
+      <span className="text-ui-sm text-muted">{versionWhen(v)}</span>
+    </span>
   )
+  const list = versions && (listOnly
+    ? (
+      <InsetList aria-label={name}>
+        {versions.map((v) => (
+          <InsetListItem key={v.version} onOpen={() => onVersion(v.version)}>
+            <span className="min-w-0 flex-1">{lines(v)}</span>
+            <ChevronRight aria-hidden className="size-4 shrink-0 text-muted" />
+          </InsetListItem>
+        ))}
+      </InsetList>
+    )
+    : (
+      <ol aria-label={name} className="flex w-44 shrink-0 flex-col gap-px">
+        {versions.map((v) => (
+          <li key={v.version}>
+            <ListRow selected={v.version === shown} className="h-auto py-1 coarse:h-auto coarse:min-h-11 [&_span]:whitespace-normal" onClick={() => onVersion(v.version)}>
+              {lines(v)}
+            </ListRow>
+          </li>
+        ))}
+      </ol>
+    ))
 
   return (
     <section aria-label="History" className="flex min-w-0 flex-col gap-3">
       <div className="flex min-w-0 flex-col">
-        <h3 tabIndex={-1} data-history-heading className="text-title text-text outline-none">{shown < 2 ? `Version ${shown}` : `Version ${shown - 1} → ${shown}`}</h3>
+        <h3 tabIndex={-1} data-history-heading className="text-title text-text outline-none">{listOnly ? 'History' : shown < 2 ? `Version ${shown}` : <>{`Version ${shown - 1} `}<span className="align-middle">→</span>{` ${shown}`}</>}</h3>
         <p className="font-code text-ui-sm break-all text-muted">{entry.path}</p>
       </div>
       {!phone && <Button size="sm" variant="ghost" className="-ml-2 self-start" onClick={onBack}><ArrowLeft />Back to the entry</Button>}

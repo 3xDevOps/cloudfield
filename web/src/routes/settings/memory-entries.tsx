@@ -38,11 +38,11 @@ export function EntryDate({ at, now = new Date() }: { at: string; now?: Date }) 
   return <span className="shrink-0 text-ui-sm text-muted tabular-nums">{memoryDate(at, now, false)}</span>
 }
 
-function EntryRow({ entry, selected, onOpen }: { entry: MemoryEntry; selected: boolean; onOpen: () => void }) {
+function EntryRow({ entry, selected, phone, onOpen }: { entry: MemoryEntry; selected: boolean; phone?: boolean; onOpen: () => void }) {
   const badges = entryBadges(entry)
   const second = firstLine(entry.body)
   return (
-    <InsetListItem onOpen={onOpen} data-entry={entry.id} aria-current={selected || undefined} className={cn('flex-col items-stretch gap-0.5 py-2 coarse:min-h-15', selected && 'bg-selection')}>
+    <InsetListItem onOpen={onOpen} data-entry={entry.id} aria-current={selected || undefined} className={cn('flex-col items-stretch gap-0.5 py-2 coarse:min-h-15', phone && 'px-4', selected && 'bg-selection')}>
       <span aria-hidden className="flex min-w-0 items-baseline gap-2">
         <span className="min-w-0 flex-1 truncate font-code text-ui text-text">{nameOf(entry.path)}</span>
         <EntryDate at={entry.updated_at} />
@@ -57,13 +57,18 @@ function EntryRow({ entry, selected, onOpen }: { entry: MemoryEntry; selected: b
 }
 
 /** The folder's header: name and count, who writes it or its read-only note, and New entry where a person may add. */
-export function FolderHeader({ folder, onNew }: { folder: Folder; onNew?: () => void }) {
+export function FolderHeader({ folder, phone, onNew }: { folder: Folder; phone?: boolean; onNew?: () => void }) {
+  const add = folder.add && onNew && <Button size="sm" variant="secondary" onClick={onNew}><Plus />New entry</Button>
   return (
-    <div className="flex flex-col gap-1 px-3 pt-3 pb-2">
-      <div className="flex min-h-7 items-center justify-between gap-2">
-        <SectionLabel as="h3" tabIndex={-1} data-list-heading className="outline-none">{`${folder.label} · ${folder.count}`}</SectionLabel>
-        {folder.add && onNew && <Button size="sm" variant="secondary" onClick={onNew}><Plus />New entry</Button>}
-      </div>
+    <div className={cn('flex flex-col gap-1 pt-3 pb-2', phone ? 'px-4' : 'px-3')}>
+      {phone
+        ? add && <span className="self-start">{add}</span>
+        : (
+          <div className="flex min-h-7 items-center justify-between gap-2">
+            <SectionLabel as="h3" tabIndex={-1} data-list-heading className="outline-none">{`${folder.label} · ${folder.count}`}</SectionLabel>
+            {add}
+          </div>
+        )}
       {readOnly(folder) ? (
         <p className="flex items-start gap-1 text-ui-sm text-muted">
           <Lock aria-hidden className="mt-0.5 size-3 shrink-0" />
@@ -77,26 +82,26 @@ export function FolderHeader({ folder, onNew }: { folder: Folder; onNew?: () => 
 }
 
 /** The entries of one folder, newest change first; superseded and retired ones under Show N older. */
-export function EntryList({ folder, entries, selected, onOpen }: { folder: Folder; entries: MemoryEntry[]; selected?: string; onOpen: (e: MemoryEntry) => void }) {
+export function EntryList({ folder, entries, selected, phone, onOpen }: { folder: Folder; entries: MemoryEntry[]; selected?: string; phone?: boolean; onOpen: (e: MemoryEntry) => void }) {
   const listID = useId()
   const current = entries.filter((e) => e.state === 'active')
   const older = entries.filter((e) => e.state === 'superseded' || e.state === 'retired')
   if (entries.length === 0) {
-    return <p className="px-3 py-2 text-ui text-muted">{`No ${folder.label.toLowerCase()} yet.`}</p>
+    return <p className={cn('py-2 text-ui text-muted', phone ? 'px-4' : 'px-3')}>{`No ${folder.label.toLowerCase()} yet.`}</p>
   }
   return (
     <>
       {current.length > 0 && (
         <InsetList id={listID} aria-label={folder.label} className="rounded-none border-x-0 border-b-0">
-          {current.map((e) => <EntryRow key={e.id} entry={e} selected={e.id === selected} onOpen={() => onOpen(e)} />)}
+          {current.map((e) => <EntryRow key={e.id} entry={e} selected={e.id === selected} phone={phone} onOpen={() => onOpen(e)} />)}
         </InsetList>
       )}
       {older.length > 0 && (
-        <Collapsible defaultOpen={older.some((e) => e.id === selected)} className="border-t border-seam px-2 py-1">
+        <Collapsible defaultOpen={older.some((e) => e.id === selected)} className={cn('border-t border-seam py-1', phone ? 'px-4' : 'px-2')}>
           <CollapsibleTrigger className="text-muted">{`Show ${older.length} older`}</CollapsibleTrigger>
           <CollapsibleContent>
-            <InsetList aria-label={`${folder.label}, older`} className="-mx-2 rounded-none border-x-0 border-b-0">
-              {older.map((e) => <EntryRow key={e.id} entry={e} selected={e.id === selected} onOpen={() => onOpen(e)} />)}
+            <InsetList aria-label={`${folder.label}, older`} className={cn('rounded-none border-x-0 border-b-0', phone ? '-mx-4' : '-mx-2')}>
+              {older.map((e) => <EntryRow key={e.id} entry={e} selected={e.id === selected} phone={phone} onOpen={() => onOpen(e)} />)}
             </InsetList>
           </CollapsibleContent>
         </Collapsible>

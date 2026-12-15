@@ -31,8 +31,8 @@ async function many(page: Page, member: Member) {
     .toBe(true)
   await agentRules(page, [
     enforcedRule(),
-    enforcedRule({ id: 'rul-agent-rel', words: 'Never merge into the release branch without me.', sentence: 'Asks you before any merge into release/* in shop.', versions: 2, applied_count: 12 }),
-    heldRule('Asks you before closing any session in shop.'),
+    enforcedRule({ id: 'rul-agent-rel', words: 'Never merge into the release branch without me.', sentence: "I ask you first before I merge pull requests in shop on branch release/* (the session's branch or the one it merges into).", until_at: undefined, versions: 2, applied_count: 12 }),
+    heldRule('I ask you first before I stop, close or archive sessions in shop.'),
   ])
 }
 
@@ -62,7 +62,7 @@ for (const width of [360, 390, 430]) {
       }
       await expect(row.getByRole('button', { name: 'Actions' })).toHaveCount(0)
     }
-    const hold = rules.hold('Asks you before closing any session in shop.')
+    const hold = rules.hold('I ask you first before I stop, close or archive sessions in shop.')
     await expect(hold.getByRole('button', { name: /^Review restriction/ })).toBeVisible()
     await expect(hold.getByRole('button', { name: /^Lift restriction/ })).toBeVisible()
     const lapsed = rules.rule(lapsedWords)

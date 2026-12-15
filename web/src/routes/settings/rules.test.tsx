@@ -21,7 +21,7 @@ describe('Settings › Rules', () => {
     showRules([
       rule({ id: 'rul-off', words: 'off rule', state: 'off', ended_reason: 'off' }),
       rule({ id: 'rul-judged', words: 'ask me about anything touching billing logic', enforcement: 'judged', sentence: undefined }),
-      rule({ id: 'rul-held', words: '', held: true, sentence: 'Asks you before closing any session in shop.', said_at: '2026-12-15T09:00:00Z', held_at: '2026-12-12T09:00:00Z' }),
+      rule({ id: 'rul-held', words: '', held: true, sentence: 'I ask you first before I stop, close or archive sessions in shop.', until_at: undefined, said_at: '2026-12-15T09:00:00Z', held_at: '2026-12-12T09:00:00Z' }),
       rule({ id: 'rul-lapsed', words: 'lapsed rule', state: 'retired', ended_reason: 'lapsed', lapsed: true }),
       rule({ id: 'rul-old', words: 'older enforced', said_at: '2026-12-01T10:00:00Z' }),
       rule(),
@@ -67,7 +67,7 @@ describe('Settings › Rules', () => {
     expect(within(row).getByText('Enforced')).toBeDefined()
     expect(within(row).getByText('shop')).toBeDefined()
     expect(within(row).getByText('You said this on 14 Dec in the Assistant · because CI is flaky on the release branch this week · until 21 Dec · applied 12 times')).toBeDefined()
-    expect(within(row).getByText('Enforced as: Asks you before any merge into release/* in shop.')).toBeDefined()
+    expect(within(row).getByText("Enforced as: I ask you first before I merge pull requests in shop on branch release/* (the session's branch or the one it merges into), until Mon 21 Dec.")).toBeDefined()
     expect(within(row).getByRole('button', { name: 'Edit' })).toBeDefined()
     expect(within(row).getByRole('button', { name: 'History 2' })).toBeDefined()
     expect(within(row).getByRole('switch', { name: '“Never merge into the release branch without me.”' }).getAttribute('aria-checked')).toBe('true')
@@ -123,6 +123,25 @@ describe('Settings › Rules', () => {
     expect(screen.queryByText('“Never merge into release without me.”')).toBeNull()
   })
 
+  it('Edit replaces the quoted words with the editor, labels Why and brings the editor into view', async () => {
+    showRules([rule()])
+    const scroll = vi.mocked(Element.prototype.scrollIntoView)
+    scroll.mockClear()
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    expect(screen.queryByText('“Never merge into the release branch without me.”')).toBeNull()
+    const why = screen.getByRole('textbox', { name: 'Why' }) as HTMLInputElement
+    expect(why.closest('label')!.textContent).toBe('Why')
+    expect(why.placeholder).toBe('')
+    expect(scroll).toHaveBeenCalledWith({ block: 'nearest' })
+  })
+
+  it('a server sentence sets its path globs as code on the row', async () => {
+    showRules([rule({ sentence: 'I ask you first before I merge pull requests in shop whose changes touch `**/migrations/**`, until Mon 21 Dec.' })])
+    const row = (await screen.findByText('“Never merge into the release branch without me.”')).closest('li')!
+    expect(within(row).getByText('**/migrations/**').tagName).toBe('CODE')
+    expect(row.textContent).toContain('Enforced as: I ask you first before I merge pull requests in shop whose changes touch **/migrations/**, until Mon 21 Dec.')
+  })
+
   it('Edit of a rule that keeps no versions offers no Undo', async () => {
     const kept = rule({ from_preference: true, keeps_history: false })
     const edited = { ...kept, words: 'Never merge into release without me.', changed_at: '2026-12-15T10:00:00Z' }
@@ -161,17 +180,17 @@ describe('Settings › Rules', () => {
   })
 
   it('a hold row has no words and lifts only after Lift', async () => {
-    const hold = rule({ id: 'rul-h', words: '', held: true, sentence: 'Asks you before closing any session in shop.', said_at: '2026-11-28T10:00:00Z', held_at: '2026-12-12T10:00:00Z', applied_count: 4, reason: '', until_at: undefined })
+    const hold = rule({ id: 'rul-h', words: '', held: true, sentence: 'I ask you first before I stop, close or archive sessions in shop.', said_at: '2026-11-28T10:00:00Z', held_at: '2026-12-12T10:00:00Z', applied_count: 4, reason: '', until_at: undefined })
     const lift = vi.fn(async () => ({ rule: { ...hold, state: 'retired' as const, ended_reason: 'lifted' as const } }))
     const client = showRules([hold], { assistantMemoryRuleLiftHold: lift })
     const row = (await screen.findByText('Restriction kept · Review or lift')).closest('li')!
     expect(within(row).queryByText(/“/)).toBeNull()
-    expect(within(row).getByText('Asks you before closing any session in shop.')).toBeDefined()
+    expect(within(row).getByText('I ask you first before I stop, close or archive sessions in shop.')).toBeDefined()
     expect(within(row).getByText('Since 28 Nov · words forgotten 12 Dec · applied 4 times')).toBeDefined()
-    expect(within(row).getByRole('button', { name: 'Review restriction: Asks you before closing any session in shop.' })).toBeDefined()
-    await userEvent.click(within(row).getByRole('button', { name: 'Lift restriction: Asks you before closing any session in shop.' }))
+    expect(within(row).getByRole('button', { name: 'Review restriction: I ask you first before I stop, close or archive sessions in shop.' })).toBeDefined()
+    await userEvent.click(within(row).getByRole('button', { name: 'Lift restriction: I ask you first before I stop, close or archive sessions in shop.' }))
     const dialog = await screen.findByRole('alertdialog', { name: 'Lift this restriction?' })
-    expect(within(dialog).getByText('Your Assistant will no longer ask you before closing any session in shop because of it. Your other rules and the default still apply.')).toBeDefined()
+    expect(within(dialog).getByText('Your Assistant will no longer “I ask you first before I stop, close or archive sessions in shop.” because of it. Your other rules and the default still apply.')).toBeDefined()
     expect(lift).not.toHaveBeenCalled()
     await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
     expect(lift).not.toHaveBeenCalled()
@@ -180,6 +199,20 @@ describe('Settings › Rules', () => {
     await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Lift' }))
     expect(lift).toHaveBeenCalledWith('rul-h')
     await waitFor(() => expect(screen.queryByText('Restriction kept · Review or lift')).toBeNull())
+  })
+
+  it.each([
+    "I ask you first before I act on sessions in shop whose changes touch `**/migrations/**`, until Fri 18 Dec.",
+    "I ask you first before I merge pull requests in every workspace on branch release/* (the session's branch or the one it merges into).",
+    "I ask you first before I launch or relaunch sessions on Fix checkout and its subsessions that touch billing, until Fix checkout ends.",
+  ])('Lift quotes the server sentence unchanged in its confirmation: %s', async (sentence) => {
+    showRules([rule({ id: 'rul-h', words: '', held: true, sentence, until_at: undefined })])
+    const row = (await screen.findByText('Restriction kept · Review or lift')).closest('li')!
+    await userEvent.click(within(row).getByRole('button', { name: `Lift restriction: ${sentence}` }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Lift this restriction?' })
+    const plain = sentence.replaceAll('`', '')
+    expect(dialog.textContent).toContain(`Your Assistant will no longer “${plain}” because of it. Your other rules and the default still apply.`)
+    if (sentence.includes('`')) expect(within(dialog).getByText('**/migrations/**').tagName).toBe('CODE')
   })
 
   it('a list holding a widening row shows no row and no Turn on', async () => {
@@ -196,6 +229,12 @@ describe('Settings › Rules', () => {
     expect(within(group).getByText('A judged rule is applied by your Assistant from your words. It can miss one; when it does, nothing is done that an enforced rule stops.')).toBeDefined()
   })
 
+  it('the Enforced group states that the server checks it every time', async () => {
+    showRules([rule()])
+    const group = await screen.findByRole('region', { name: 'Enforced, 1 rules' })
+    expect(within(group).getByText('Enforced: the server checks it every time.')).toBeDefined()
+  })
+
   it('TestNarrowingWaitShownOnRuleAndSession: a rule with two waiting cards reads Waiting on you: 2 · oldest 1 h 20 min with a link to each, a hold the same, a rule with none shows no line', async () => {
     const oldest = new Date(Date.now() - 80 * 60_000).toISOString()
     const newer = new Date(Date.now() - 10 * 60_000).toISOString()
@@ -204,7 +243,7 @@ describe('Settings › Rules', () => {
     useStore.setState({ assistantStatus: { state: 'idle', agents: [], auto_approve: false, suggest_auto_approve: false, share_view: true, confirmations: [card('card-a', 'rul-1', 'run_a', oldest), card('card-b', 'rul-1', 'run_b', newer), card('card-c', 'rul-h', 'run_a', oldest)] } as never })
     showRules([
       rule(),
-      rule({ id: 'rul-h', words: '', held: true, sentence: 'Asks you before closing any session in shop.' }),
+      rule({ id: 'rul-h', words: '', held: true, sentence: 'I ask you first before I stop, close or archive sessions in shop.', until_at: undefined }),
       rule({ id: 'rul-none', words: 'nothing waits' }),
     ])
     const row = (await screen.findByText('“Never merge into the release branch without me.”')).closest('li')!
@@ -246,7 +285,7 @@ describe('Settings › Rules', () => {
     showRules([
       rule(),
       rule({ id: 'rul-off', words: 'off rule', state: 'off', ended_reason: 'off' }),
-      rule({ id: 'rul-h', words: '', held: true, sentence: 'Asks you before closing any session in shop.' }),
+      rule({ id: 'rul-h', words: '', held: true, sentence: 'I ask you first before I stop, close or archive sessions in shop.', until_at: undefined }),
     ])
     await screen.findByText('“Never merge into the release branch without me.”')
     expect(screen.queryByRole('textbox', { name: 'Add a rule' })).toBeNull()
@@ -263,7 +302,8 @@ describe('Settings › Rules', () => {
     expect(await screen.findByText('No rules yet')).toBeDefined()
     expect(screen.getByText('Say “ask me before merging anything” to your Assistant, or add one above.')).toBeDefined()
     expect(screen.getByText('Questions with pictures, anything on a teammate’s session, sign-ins and keys, and anything that changes what your Assistant may do.')).toBeDefined()
-    expect(screen.getByText(/Approval rules from Always approve on a card are in Settings → Assistant\./)).toBeDefined()
+    const approval = screen.getByText(/Approval rules from Always approve on a card are in Settings → Assistant\./)
+    expect(approval.textContent).toContain('Settings\u00a0→\u00a0Assistant.')
   })
 
   it('a read error shows the server text and tries again', async () => {
@@ -289,7 +329,16 @@ describe('Settings › Rules', () => {
     const sheet = await screen.findByRole('dialog', { name: 'History' })
     expect(await within(sheet).findByText('Version 2 · 14 Dec · Active')).toBeDefined()
     expect(within(sheet).getByText('Never merge release without me')).toBeDefined()
+    expect(within(sheet).queryByText('Active')).toBeNull()
     expect(read).toHaveBeenCalledWith({ id: 'rul-1' })
+  })
+
+  it("a rule's detail names its state only when it is not active", async () => {
+    const off = rule({ state: 'off', ended_reason: 'off' })
+    useStore.setState({ route: { name: 'settings', params: { section: 'rules', entry: 'rul-1' } } })
+    showRules([off], { assistantMemoryRule: vi.fn(async () => ({ rule: off, chain: [off], events: [] })) })
+    const sheet = await screen.findByRole('dialog', { name: 'History' })
+    expect(await within(sheet).findByText('Off')).toBeDefined()
   })
 
   it('Forget the words forgets the rule’s own entry by its id and version, with no memory list', async () => {

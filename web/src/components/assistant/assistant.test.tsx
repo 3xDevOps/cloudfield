@@ -926,6 +926,24 @@ describe('the approval card', () => {
     expect(within(card).getByText('Grace owns this session, so this asks even with auto-approval on.')).toBeDefined()
     expect(within(card).queryByRole('button', { name: 'Skip these cards…' })).toBeNull()
   })
+
+  it('shows the line the server wrote for the rule that asked', async () => {
+    const aside = await openPanel()
+    acpOpen()
+    const line = 'Asked because of your rule: "ask me before you message my sessions in shop"'
+    assistantSocket().send({ status: status({ confirmations: [{ ...stop, asked_by: { rule_id: 'rul-1', line } }] }) })
+    const card = await within(aside).findByRole('group', { name: `Approve this action? ${stop.summary}` })
+    expect(within(card).getByText(line)).toBeDefined()
+  })
+
+  it('shows the server\'s reason when the conversation read a private note', async () => {
+    const aside = await openPanel()
+    acpOpen()
+    const reason = 'This conversation has read a private note, so I ask before I send anything.'
+    assistantSocket().send({ status: status({ confirmations: [{ ...stop, private_read: reason }] }) })
+    const card = await within(aside).findByRole('group', { name: `Approve this action? ${stop.summary}` })
+    expect(within(card).getByText(reason)).toBeDefined()
+  })
 })
 
 describe('on a phone', () => {

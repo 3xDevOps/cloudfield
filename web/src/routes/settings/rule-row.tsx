@@ -1,5 +1,6 @@
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import { RuleSentence } from '@/components/assistant/screens/rule-chip'
 import { Confirm } from '@/components/confirm'
 import { History, Pencil } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
@@ -185,7 +186,9 @@ function RuleEditor({ rule, actions, onDone }: { rule: MemberRule; actions: RowA
   const [untilTouched, setUntilTouched] = useState(false)
   const [scope, setScope] = useState<Scope>(rule.workspace_id ? 'workspace' : 'all')
   const { busy, error, run } = useWrite()
-  const scopeChanged = scope !== (rule.workspace_id ? 'workspace' : 'all')
+  const editor = useRef<HTMLDivElement>(null)
+  useEffect(() => editor.current?.scrollIntoView({ block: 'nearest' }), [])
+  const scopeChanged =scope !== (rule.workspace_id ? 'workspace' : 'all')
   const changed = words.trim() !== rule.words || reason.trim() !== (rule.reason ?? '') || untilTouched || scopeChanged
   const scopeTo: MemberRuleScope | null = scope === 'workspace' ? { workspace: rule.workspace_id ?? activeWorkspace } : null
   const save = () => run(async () => {
@@ -217,10 +220,10 @@ function RuleEditor({ rule, actions, onDone }: { rule: MemberRule; actions: RowA
     })
   })
   return (
-    <div className="flex min-w-0 flex-col gap-2">
+    <div ref={editor} className="flex min-w-0 flex-col gap-2">
       <Textarea aria-label="Rule words" rows={2} value={words} disabled={busy} onChange={(event) => setWords(event.target.value)} />
       {rule.enforcement === 'enforced' && <p className="text-ui-sm text-muted">Changing the words does not change what is enforced. To change that, say it in the conversation.</p>}
-      <Input aria-label="Why" placeholder="Why" value={reason} disabled={busy} onChange={(event) => setReason(event.target.value)} />
+      <label className="flex min-w-0 items-center gap-2 text-ui-sm text-muted">Why<Input className="min-w-0 flex-1" value={reason} disabled={busy} onChange={(event) => setReason(event.target.value)} /></label>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-ui-sm text-muted">
         <span className="flex items-center gap-2">Until<UntilField choice={choice} picked={picked} disabled={busy} onChoice={(c) => { setChoice(c); setUntilTouched(true) }} onPicked={(d) => { setPicked(d); setUntilTouched(true) }} /></span>
         <span className="flex items-center gap-2">Applies to<ScopePills label="Applies to" value={scope} onChange={setScope} disabled={busy} workspace={rule.workspace_name ?? activeWorkspaceName} /></span>
@@ -302,25 +305,25 @@ export function RuleRow({ rule, actions, workspaceName, selectable, selected, on
 
   return (
     <li id={`rule-${rule.id}`} data-rule={rule.id} className="flex min-w-0 scroll-mt-4 flex-col gap-1.5 px-3 py-3">
-      <div className="flex items-start justify-between gap-3">
+      {mode !== 'edit' && <div className="flex items-start justify-between gap-3">
         {selectable && (
           <Checkbox aria-labelledby={wordsID} checked={selected} onCheckedChange={(checked) => onSelect?.(checked === true)} className="mt-0.5" />
         )}
         <p id={wordsID} className={cn('min-w-0 flex-1 text-ui font-medium break-words whitespace-pre-wrap', on || lapsed ? 'text-text' : 'text-muted')}>{quoted(rule.words)}</p>
-        {showSwitch && mode !== 'edit' && (
+        {showSwitch && (
           <label className="-my-2 -mr-2 flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-end gap-2 rounded-control px-2 text-ui-sm text-muted hover:bg-hover">
             {on ? 'On' : 'Off'}
             <Switch data-rule-switch={rule.id} checked={on} disabled={busy} aria-labelledby={wordsID} aria-describedby={captionID} onCheckedChange={(next) => void setState(next)} />
           </label>
         )}
-      </div>
+      </div>}
       {mode === 'edit'
         ? <RuleEditor rule={rule} actions={actions} onDone={() => setMode('view')} />
         : (
           <>
             <Badges rule={rule} workspaceName={workspaceName} />
             <p id={captionID} className="text-ui-sm text-muted">{ruleCaption(rule, title)}</p>
-            {rule.enforcement === 'enforced' && rule.sentence && !lapsed && <p className="text-ui-sm text-text">Enforced as: {rule.sentence}</p>}
+            {rule.enforcement === 'enforced' && rule.sentence && !lapsed && <p className="text-ui-sm text-text">Enforced as: <RuleSentence text={rule.sentence} /></p>}
             {!lapsed && rule.overrides?.map((id) => {
               const wording = actions.approvalWording(id)
               return wording && <p key={id} className="text-ui-sm text-muted">{`Asks even where your approval rule "${wording}" would pass`}</p>
@@ -330,8 +333,8 @@ export function RuleRow({ rule, actions, workspaceName, selectable, selected, on
               ? mode === 'keep'
                 ? <KeepLapsed rule={rule} actions={actions} onDone={() => setMode('view')} />
                 : (
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    <p className="mr-auto text-ui-sm text-text">It no longer applies.</p>
+                  <div className="flex flex-col items-start gap-2 pt-1">
+                    <p className="text-ui-sm text-text">It no longer applies.</p>
                     {!readOnly && (
                       <div className={cn('flex gap-2', phone && 'w-full [&>*]:flex-1')}>
                         <Button size="sm" variant="secondary" disabled={busy} onClick={() => setMode('keep')}>Keep…</Button>
@@ -353,8 +356,6 @@ export function RuleRow({ rule, actions, workspaceName, selectable, selected, on
   )
 }
 
-// The server's sentence reads "Asks you before …"; after "will no longer" it takes the verb's base form.
-const lowerSentence = (sentence: string) => (sentence.charAt(0).toLowerCase() + sentence.slice(1)).replace(/^asks\b/, 'ask').replace(/\.$/, '')
 
 /** A restriction kept after its words were forgotten: no words, the server's sentence, and Lift behind a confirmation. */
 export function HoldRow({ rule, actions }: { rule: MemberRule; actions: RowActions }) {
@@ -367,7 +368,7 @@ export function HoldRow({ rule, actions }: { rule: MemberRule; actions: RowActio
     <li id={`rule-${rule.id}`} data-rule={rule.id} data-hold className="flex min-w-0 scroll-mt-4 flex-col gap-1.5 bg-state-needs-you-soft/40 px-3 py-3">
       <p className="text-ui font-medium text-text">Restriction kept · Review or lift</p>
       <Badges rule={rule} />
-      <p className="text-ui-sm text-text">{sentence}</p>
+      <p className="text-ui-sm text-text"><RuleSentence text={sentence} /></p>
       <p className="text-ui-sm text-muted">{ruleCaption(rule, title)}</p>
       <WaitingLine rule={rule.id} />
       <div className={cn('flex gap-2 pt-1', phone ? 'w-full [&>*]:flex-1' : 'justify-end')}>
@@ -377,7 +378,7 @@ export function HoldRow({ rule, actions }: { rule: MemberRule; actions: RowActio
       {lifting && (
         <Confirm
           title="Lift this restriction?"
-          description={`Your Assistant will no longer ${lowerSentence(sentence)} because of it. Your other rules and the default still apply.`}
+          description={<>Your Assistant will no longer “<RuleSentence text={sentence} />” because of it. Your other rules and the default still apply.</>}
           action="Lift"
           onConfirm={async () => {
             await client.assistantMemoryRuleLiftHold(rule.id)

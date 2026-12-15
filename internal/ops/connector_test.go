@@ -589,7 +589,7 @@ func TestConnectorReadTools(t *testing.T) {
 	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{
 		{Kind: protocol.AttentionKindNeedsInput, RunID: "run-unqueued", Stalled: string(domain.StallReadyNotQueued), Reason: "Stalled: a pull request this session waits on can merge and is not queued: merge or queue it"},
 		{Kind: protocol.AttentionKindNeedsInput, RunID: "run-newer", Stalled: "a-rule-this-build-does-not-know", Reason: "Stalled: something"},
-		{Kind: protocol.AttentionKindNeedsInput, RunID: "run-behind", Stalled: string(domain.StallMessageBehindTurn), Reason: "Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it"},
+		{Kind: protocol.AttentionKindNeedsInput, RunID: "run-behind", Stalled: string(domain.StallMessageBehindTurn), Reason: "Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress. Interrupt the turn, or wait for it."},
 	}})
 	_, out = run(t, cs, "aether_needs_attention", nil)
 	if rows := out["items"].([]any); rows[0].(map[string]any)["reason"] != "Stalled: a pull request it waits on can merge and nobody queued or merged it" ||

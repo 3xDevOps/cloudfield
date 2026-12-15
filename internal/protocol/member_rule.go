@@ -61,6 +61,9 @@ type AssistantAskedBy struct {
 	// Words and Held are filled from the rule when the card is served.
 	Words string `json:"words,omitempty"`
 	Held  bool   `json:"held,omitempty"`
+	// Line is the card's line naming what made the call wait, written when
+	// the card is served.
+	Line string `json:"line,omitempty"`
 }
 
 // The Rules page's methods act on the caller's own rules only. Neither the

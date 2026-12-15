@@ -523,38 +523,22 @@ type ruleView struct {
 	actor   permissions.Actor
 }
 
-// ruleView reads the member's rules and the names their rows show; a name
-// that cannot be read is left empty.
+// ruleView reads the member's rules and the names their rows show.
 func (s *Server) ruleView(ctx context.Context, svc MemberRuleService, member domain.MemberID) (ruleView, error) {
 	all, err := svc.ListMemberRules(ctx, member, store.RuleList{View: "all"})
 	if err != nil {
 		return ruleView{}, err
 	}
-	v := ruleView{all: all, names: memberrule.Names{Workspaces: map[string]string{}, Sessions: map[string]string{}}}
+	v := ruleView{all: all}
 	if v.actor, err = resolveActor(ctx, s.cfg.Store, member); err != nil {
 		return ruleView{}, err
 	}
-	if ws, werr := s.cfg.Store.ListWorkspaces(ctx); werr == nil {
-		for _, w := range ws {
-			if v.actor.Reaches(w.ID) {
-				v.names.Workspaces[string(w.ID)] = w.Name
-			}
-		}
+	scopes := make([]memberrule.Scope, len(all))
+	for i, r := range all {
+		scopes[i] = memberrule.Scope{WorkID: string(r.WorkID), UntilEvent: r.UntilEvent}
 	}
-	for _, r := range all {
-		sessions := []string{string(r.WorkID)}
-		if _, id, ok := strings.Cut(r.UntilEvent, ":"); ok {
-			sessions = append(sessions, id)
-		}
-		for _, id := range sessions {
-			if _, seen := v.names.Sessions[id]; id == "" || seen {
-				continue
-			}
-			v.names.Sessions[id] = ""
-			if run, rerr := s.cfg.Store.GetRun(ctx, domain.RunID(id)); rerr == nil && run.MemberID == member {
-				v.names.Sessions[id] = run.Title
-			}
-		}
+	if v.names, err = memberrule.NamesFor(ctx, s.cfg.Store, member, scopes...); err != nil {
+		return ruleView{}, err
 	}
 	if v.approvals, err = s.cfg.Store.AssistantRules(ctx, member); err != nil {
 		return ruleView{}, err

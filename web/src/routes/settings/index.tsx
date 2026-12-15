@@ -11,6 +11,7 @@ import { useIsMobile } from '@/lib/breakpoints'
 import { prefersReducedMotion } from '@/lib/hooks'
 import { useKeybindings } from '@/lib/keybindings'
 import { surfaces } from '@/lib/surfaces'
+import { cn } from '@/lib/utils'
 import { registerRoute, type RouteProps } from '@/routes/registry'
 import { AgentsSection } from '@/routes/settings/agents'
 import { AssistantSection } from '@/routes/settings/assistant'
@@ -148,6 +149,7 @@ export function SettingsRoute({ params, client = api }: RouteProps & { client?: 
   const visible = visibleCategories(shown)
   const linked = target ? categoryOf(target, shown) : undefined
   const current = linked ?? (phone ? undefined : visible[0])
+  const ruleOpen = current?.id === 'rules' && params.entry?.startsWith('rul-') === true
   const heading = useRef<HTMLHeadingElement>(null)
   const left = useRef<string | null>(null)
   const search = useRef<HTMLInputElement>(null)
@@ -212,9 +214,9 @@ export function SettingsRoute({ params, client = api }: RouteProps & { client?: 
           </div>
         )}
         {current && (
-          <section aria-labelledby={headingID} className="min-w-0 flex-1 overflow-y-auto">
+          <section aria-labelledby={headingID} className={cn('min-w-0 flex-1 overflow-y-auto', phone && current.id === 'rules' && 'scroll-pb-20')}>
             <PageBody key={current.id} width={current.id === 'memory' && memory ? 'xl' : 'md'}>
-              {!(phone && memory && current.id === 'memory' && params.entry) && <div className="flex min-w-0 flex-col items-start gap-1">
+              {!(phone && ((memory && current.id === 'memory' && params.entry) || ruleOpen)) && <div className="flex min-w-0 flex-col items-start gap-1">
                 {phone && (
                   <Button
                     variant="ghost"

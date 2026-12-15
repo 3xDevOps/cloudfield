@@ -480,13 +480,13 @@ func (c *memoryCaller) retire(ctx context.Context, raw json.RawMessage) (any, er
 	case err != nil:
 		return nil, err
 	case !exists:
-		return nil, refuseMissing(p.Path)
+		return nil, c.retiredOrMissing(ctx, st, t, k, slug, p.Path)
 	}
 	level, err := c.level.Of(ctx)
 	if err != nil {
 		level = protocol.ContextLevelOutside
 	}
-	if memstore.StateOnWrite(level) == memstore.StateQuarantined && cur.State != memstore.StateQuarantined {
+	if memstore.StateOnWrite(level) == memstore.StateQuarantined {
 		return nil, refuseLowRetire(p.Path)
 	}
 	e, err := c.s.cfg.MemoryStore.RetireMemoryEntry(ctx, c.m.id, cur.ID, memstore.Retire{By: memstore.ByAssistant, Reason: p.Reason,
@@ -508,6 +508,35 @@ func (c *memoryCaller) retire(ctx context.Context, raw json.RawMessage) (any, er
 		return nil, fmt.Errorf("%s was retired, but recording that in the conversation failed: %w", p.Path, err)
 	}
 	return protocol.AssistantMyMemoryWriteResult{ID: e.ID, Path: p.Path, Version: e.Version, State: string(e.State), Previous: cur.Version}, nil
+}
+
+// retiredOrMissing answers a retire whose path has no live entry: a retired
+// entry is only known to this context through the versions it read.
+func (c *memoryCaller) retiredOrMissing(ctx context.Context, st *memoryState, t memoryTurn, k memstore.Kind, slug, path string) error {
+	a, err := c.lookupAudience(ctx, t)
+	if err != nil {
+		return err
+	}
+	var changed *protocol.Error
+	for id, read := range st.read {
+		e, err := c.s.cfg.MemoryStore.GetMemoryEntry(ctx, c.m.id, id, a)
+		var missing *memstore.NotFoundError
+		switch {
+		case errors.As(err, &missing):
+			continue
+		case err != nil:
+			return err
+		case e.Kind != k || e.Slug != slug || e.State != memstore.StateRetired:
+			continue
+		case read == e.Version:
+			return refuseRetired(path)
+		}
+		changed = refuseChanged(path, read, e.Version)
+	}
+	if changed != nil {
+		return changed
+	}
+	return refuseMissing(path)
 }
 
 func (c *memoryCaller) read(ctx context.Context, raw json.RawMessage) (any, error) {

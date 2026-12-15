@@ -85,6 +85,12 @@ func (r *ruleStore) GetMemberRule(_ context.Context, member domain.MemberID, id 
 	return nil, store.ErrNotFound
 }
 
+func (r *ruleStore) GetMember(_ context.Context, id domain.MemberID) (*domain.Member, error) {
+	return &domain.Member{ID: id}, nil
+}
+
+func (r *ruleStore) ListWorkspaces(context.Context) ([]*domain.Workspace, error) { return nil, nil }
+
 func (r *ruleStore) GetWorkspace(_ context.Context, id domain.WorkspaceID) (*domain.Workspace, error) {
 	return &domain.Workspace{ID: id, BaseBranch: "main"}, nil
 }

@@ -872,6 +872,8 @@ export const api = {
   assistantAccount: (agent: string) => call<AssistantAccount>('assistant.account', { agent }),
   assistantHistory: (beforeSeq?: number, limit?: number) =>
     call<SessionHistory>('assistant.history', { before_seq: beforeSeq, limit }),
+  /** The turn's interrupt for a caller with no session stream, refused while another member holds control. */
+  runInterrupt: (runID: string) => call<unknown>('run.interrupt', { run_id: runID }),
   runACPCancel: (runID: string, lease: SessionLease) =>
     call<unknown>('run.acp.cancel', { run_id: runID, ...lease }),
   runACPSetOption: (runID: string, optionID: string, value: string | boolean, lease: SessionLease) =>

@@ -191,7 +191,7 @@ function RulesBody({ client }: { client: Api }) {
 
   const detailID = entry?.startsWith('rul-') ? entry.split('@')[0] : undefined
   const missing = detailID !== undefined && load.kind === 'ready' && !rules.some((rule) => rule.id === detailID)
-  if (phone && detailID && !missing) return <RuleDetail client={client} id={detailID} phone onClose={closeDetail} onForgotten={forgotten} />
+  if (phone && detailID) return <RuleDetail client={client} id={detailID} phone onClose={closeDetail} onForgotten={forgotten} />
 
   const row = (rule: MemberRule) => (rule.held
     ? <HoldRow key={rule.id} rule={rule} actions={actions} />
@@ -232,7 +232,7 @@ function RulesBody({ client }: { client: Api }) {
         </EmptyState>
       )}
       {groups.enforced.length > 0 && (
-        <RulesGroup title="Enforced" count={groups.enforced.length}>
+        <RulesGroup title="Enforced" count={groups.enforced.length} lead={<p className="text-ui-sm text-muted">Enforced: the server checks it every time.</p>}>
           <ul className={box}>{groups.enforced.map(row)}</ul>
         </RulesGroup>
       )}
@@ -260,7 +260,7 @@ function RulesBody({ client }: { client: Api }) {
         </RulesGroup>
       )}
       <p className="text-ui-sm text-muted">
-        Approval rules from Always approve on a card are in Settings → Assistant.{' '}
+        Approval rules from Always approve on a card are in Settings&nbsp;→&nbsp;Assistant.{' '}
         <Button variant="link" className="text-ui-sm" onClick={() => navigate('settings', { section: 'approval-rules' })}>Open</Button>
       </p>
       {migrated && !readOnly && (

@@ -159,6 +159,17 @@ describe('Settings › Memory with the Assistant memory', () => {
     expect(await screen.findByText('Teammates and admins cannot read it. Server operators can read the server database.')).toBeDefined()
   })
 
+  it('on a phone a folder is titled once, with its count, and its rows share the page edge', async () => {
+    seed('procedures/')
+    atViewport(390, { pointer: 'coarse' })
+    show(memoryServer(sampleEntries()))
+    expect(await screen.findByRole('heading', { name: 'Procedures · 3', level: 2 })).toBeDefined()
+    expect(screen.queryByRole('heading', { level: 3 })).toBeNull()
+    expect(screen.getByRole('button', { name: 'New entry' })).toBeDefined()
+    const rows = await screen.findByRole('list', { name: 'Procedures' })
+    expect(within(rows).getAllByRole('button')[0].className).toContain('px-4')
+  })
+
   it('names a missing entry the same as a forgotten one', async () => {
     seed('procedures/gone.md')
     show()

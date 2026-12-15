@@ -5,8 +5,10 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/memberrule"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -77,6 +79,50 @@ func TestPresentRuleParksBelowServer(t *testing.T) {
 	}
 	if rules, err := f.db.ListMemberRules(t.Context(), f.a.m.id, store.RuleList{View: "all"}); err != nil || len(rules) != 0 {
 		t.Fatalf("parked requests wrote rules: %v, %v", rules, err)
+	}
+}
+
+// A parked request's sentence names a workspace the member reaches as the
+// saved rule's sentence does; one not reached shows as its id in both.
+func TestPresentRuleSentenceNamesWorkspaceAsSavedRule(t *testing.T) {
+	f := newStoreMemFixture(t)
+	f.svc.cfg.Rules = f.db
+	ctx := t.Context()
+	shop, left := &domain.Workspace{Name: "shop"}, &domain.Workspace{Name: "left"}
+	for _, ws := range []*domain.Workspace{shop, left} {
+		if err := f.db.CreateWorkspace(ctx, ws); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.db.GrantWorkspace(ctx, shop.ID, f.a.m.id, ""); err != nil {
+		t.Fatal(err)
+	}
+	for ws, want := range map[domain.WorkspaceID]string{
+		shop.ID: "I ask you first before I merge pull requests in shop.",
+		left.ID: "I ask you first before I merge pull requests in " + string(left.ID) + ".",
+	} {
+		pred := `{"capability":"merge.when"}`
+		got := f.a.saveRule(t, appPrompt, true, `{"words":"ask me before you merge anything into main","predicate":`+pred+`,"scope":{"workspace":"`+string(ws)+`"}}`)
+		if got.State != protocol.PresentParked || got.Sentence != want {
+			t.Errorf("parked in %s = %+v; want the sentence %q", ws, got, want)
+		}
+		saved, err := f.db.AddMemberRule(ctx, store.RuleWrite{Member: f.a.m.id, Words: "ask me before you merge anything into main", Source: "message",
+			SaidAt: time.Now(), Workspace: ws, Predicate: json.RawMessage(pred), Actor: store.RuleActor{Via: "dashboard"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := memberrule.ParsePredicate(saved.Predicate)
+		if err != nil {
+			t.Fatal(err)
+		}
+		scope := memberrule.Scope{Workspace: string(saved.Workspace)}
+		names, err := memberrule.NamesFor(ctx, f.db, f.a.m.id, scope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s := memberrule.Sentence(&p, scope, names); s != got.Sentence {
+			t.Errorf("saved in %s reads %q; parked read %q", ws, s, got.Sentence)
+		}
 	}
 }
 

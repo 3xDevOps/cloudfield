@@ -10,7 +10,12 @@ import type { MemberRule } from '../src/lib/member-rule-types'
 
 const iso = (offset: number) => new Date(Date.now() + offset).toISOString()
 
-/** An enforced rule as the server lists it; test data only. */
+// The server writes a rule's end as its last day, "Sat 19 Dec".
+const lastDay = (at: string) => new Date(Date.parse(at) - 24 * 3_600_000).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })
+
+const untilAt = `${iso(5 * 24 * 3_600_000).slice(0, 10)}T00:00:00Z`
+
+/** An enforced rule as the server lists it, scoped to shop, with the sentence the server writes for its predicate; test data only. */
 export function enforcedRule(over: Partial<MemberRule> = {}): MemberRule {
   return {
     id: 'rul-agent-mig',
@@ -18,8 +23,10 @@ export function enforcedRule(over: Partial<MemberRule> = {}): MemberRule {
     held: false,
     direction: 'narrow',
     enforcement: 'enforced',
-    sentence: 'Asks you before anything in shop that changes files under db/migrations/.',
-    until_at: `${iso(5 * 24 * 3_600_000).slice(0, 10)}T00:00:00Z`,
+    sentence: `I ask you first before I merge pull requests in shop whose changes touch \`**/migrations/**\`, until ${lastDay(untilAt)}.`,
+    workspace_id: 'ws-shop',
+    workspace_name: 'shop',
+    until_at: untilAt,
     said_at: iso(-3_600_000),
     source: 'message',
     reason: 'we are mid-freeze',

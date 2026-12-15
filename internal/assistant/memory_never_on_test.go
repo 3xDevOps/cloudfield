@@ -94,6 +94,12 @@ func TestMemoryNeverOnReadsNoMemoryTable(t *testing.T) {
 	if c.ConnectorHidden || c.PrivateRead != "" || c.AskedBy != nil {
 		t.Fatalf("card = %+v; want today's card", c)
 	}
+	if pushed, perr := svc.PendingCards(t.Context(), dm.ID); perr != nil || len(pushed) != 1 || pushed[0].Private {
+		t.Fatalf("pushed cards = %+v, %v; want today's card", pushed, perr)
+	}
+	if _, _, err = svc.CardState(t.Context(), dm.ID, c.ID); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = svc.writeInstructions(t.Context(), dm.ID); err != nil {
 		t.Fatal(err)
 	}

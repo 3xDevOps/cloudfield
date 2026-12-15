@@ -18,8 +18,10 @@ import (
 )
 
 // RuleGate is what the narrowing gate reads: the member's enforced
-// narrowings, the workspaces a launch names, and where it counts a match.
+// narrowings, the workspaces a launch names, and where it counts a match;
+// and the names a rule request's sentence shows.
 type RuleGate interface {
+	memberrule.NameReader
 	EnforcedNarrowings(ctx context.Context, member domain.MemberID, now time.Time) ([]store.MemberRule, error)
 	ListMemberRules(ctx context.Context, member domain.MemberID, q store.RuleList) ([]store.MemberRule, error)
 	CountRuleApplied(ctx context.Context, member domain.MemberID, id string, at time.Time) error
@@ -254,14 +256,42 @@ func (s *Service) countNarrowed(ctx context.Context, m *member, n *narrowed) err
 }
 
 // fillAskedBy reads the words of the rule that made c a card as it is
-// served, so the card itself never holds them and a Forget leaves no copy.
+// served, so the card itself never holds them and a Forget leaves no copy,
+// and writes the card's line from them.
 func (s *Service) fillAskedBy(ctx context.Context, member domain.MemberID, c *protocol.AssistantConfirmation) {
-	if c.AskedBy == nil || c.AskedBy.RuleID == "" || s.cfg.Rules == nil {
+	a := c.AskedBy
+	if a == nil {
 		return
 	}
-	r, err := s.cfg.Rules.GetMemberRule(ctx, member, c.AskedBy.RuleID)
-	if err != nil {
-		return
+	var readErr error
+	if a.RuleID != "" && s.cfg.Rules != nil {
+		r, err := s.cfg.Rules.GetMemberRule(ctx, member, a.RuleID)
+		switch {
+		case err == nil:
+			a.Words, a.Held = r.Words, r.Held
+		case !errors.Is(err, store.ErrNotFound):
+			readErr = err
+		}
 	}
-	c.AskedBy.Words, c.AskedBy.Held = r.Words, r.Held
+	a.Line = askedByLine(*a, readErr)
+}
+
+// askedByLine is the card's line naming what made the call wait; a rule
+// whose words are gone and that holds nothing has none.
+func askedByLine(a protocol.AssistantAskedBy, readErr error) string {
+	switch {
+	case a.Error != "" && !a.PathRead:
+		return "Asked because your rules could not be read: " + a.Error
+	case readErr != nil:
+		return "Asked because your rules could not be read: " + readErr.Error()
+	case a.Held:
+		return "Asked because of a restriction you kept"
+	case a.Words == "":
+		return ""
+	case a.PathRead:
+		return `Asked because your rule "` + a.Words + `" needs the session's changed files, and they could not be read: ` + a.Error
+	case a.Overflow:
+		return `Asked because your rule "` + a.Words + `" did not fit in what I load. Review your rules on the Rules page in Settings.`
+	}
+	return `Asked because of your rule: "` + a.Words + `"`
 }

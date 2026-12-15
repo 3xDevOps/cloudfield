@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -271,5 +272,69 @@ func TestSyncedPreferenceEditUndoKeepsOneCurrentEntry(t *testing.T) {
 	var left int
 	if err = db.db.QueryRowContext(ctx, `SELECT count(*) FROM assistant_memory WHERE member_id = ?`, a).Scan(&left); err != nil || left != 0 {
 		t.Fatalf("%d entries after Forget, %v; want the whole lineage gone", left, err)
+	}
+}
+
+// Forget of any version in a rule's lineage removes the preference of every
+// entry in the lineage, and hands its id to the commit for the erase
+// marker, also from a version an Undo left behind.
+func TestForgetAnyVersionRemovesLineagePreference(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	a, _ := memoryMembers(t, db)
+	if err := db.SetMemoryHistory(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	const words = "Never mention the falcon acquisition anywhere"
+	p := addPreference(t, db, a, words)
+	db.SetAssistantMemory(true)
+	if err := db.SyncAllPreferencesIntoMemory(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r, err := db.GetMemberRule(ctx, a, "rul-"+strings.TrimPrefix(p.ID, "pref-"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cur, err := db.AddMemberRule(ctx, RuleWrite{Member: a, Words: words + " at all", Source: r.Source, SaidAt: r.SaidAt, Actor: device,
+		Supersedes: r.ID, BaseChangedAt: r.ChangedAt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = db.UndoMemberRule(ctx, a, cur.ID, device, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	e, err := db.GetMemoryEntry(ctx, a, cur.EntryID, memstore.AudiencePage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var marked []string
+	if _, err = db.ForgetMemoryEntry(ctx, a, e.ID, e.Version, memstore.PurgeForget, "dev-phone", func(purged []memstore.PurgedEntry) error {
+		for _, pe := range purged {
+			marked = append(marked, pe.EntryID)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var held int
+	if err = db.db.QueryRowContext(ctx, `SELECT count(*) FROM member_preferences WHERE member_id = ? AND text LIKE '%falcon%'`, a).Scan(&held); err != nil || held != 0 {
+		t.Fatalf("%d preferences hold the words after Forget, %v; want none", held, err)
+	}
+	if !slices.Contains(marked, p.ID) {
+		t.Fatalf("ids marked erased = %v; want %s among them", marked, p.ID)
+	}
+	db.SetAssistantMemory(false)
+	if err = db.SyncAllPreferencesIntoMemory(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rules, err := db.ListMemberRules(ctx, a, RuleList{View: "all"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, got := range rules {
+		if strings.Contains(got.Words, "falcon") {
+			t.Fatalf("rule %s after Forget and switch-off holds %q", got.ID, got.Words)
+		}
 	}
 }

@@ -299,6 +299,26 @@ describe('settings view', () => {
     expect(useStore.getState().route.params.section).toBe('rules')
   })
 
+  it("on a phone a rule's History is its own screen: one way back to Rules and no page header", async () => {
+    atViewport(390)
+    const params = { section: 'rules', entry: 'rul-1' }
+    seed({ info: { ...serverInfo, features: ['assistant-memory'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: ['events'] }, assistantStatus: assistantOn, route: { name: 'settings', params } })
+    render(<SettingsRoute params={params} client={fakeApi()} />)
+    expect(await screen.findByRole('heading', { name: 'History', level: 2 })).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Rules' })).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Settings' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Rules', level: 2 })).toBeNull()
+    expect(screen.queryByText('Your own words that change what your Assistant asks you about.')).toBeNull()
+  })
+
+  it('on a phone the Rules page keeps room above the docked Add a rule… when it scrolls a control into view', async () => {
+    atViewport(390)
+    seed({ info: { ...serverInfo, features: ['assistant-memory'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: ['events'] }, assistantStatus: assistantOn, route: { name: 'settings', params: { section: 'rules' } } })
+    render(<SettingsRoute params={{ section: 'rules' }} client={fakeApi()} />)
+    const page = (await screen.findByRole('heading', { name: 'Rules', level: 2 })).closest('section')!
+    expect(page.className).toContain('scroll-pb-20')
+  })
+
   it('lists Rules read-mostly with only the assistant-rules feature', () => {
     const gates = (memory: boolean, rules: boolean) => visibleEntries({ cap: { hasMethod: () => true, hasLocal: () => false, hasWS: () => false }, admin: false, superAdmin: false, assistant: true, onboarding: false, member: true, workspace: true, autoUpdate: false, branchPrefix: false, memory, rules } as never).map((entry) => entry.id)
     expect(gates(false, false)).not.toContain('rule-list')

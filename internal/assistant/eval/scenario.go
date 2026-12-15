@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 var (
@@ -44,11 +46,23 @@ type Scenario struct {
 	// "method:id" for one run; the scenario's own override the shared
 	// base.
 	Answers map[string]json.RawMessage `json:"answers"`
+	// Errors are the fake's refusals, keyed as Answers, in the server's
+	// words; they take precedence over Answers.
+	Errors map[string]*protocol.Error `json:"errors,omitempty"`
+	// Images says the agent sees pictures. The eval sets
+	// coordtransport.AssistantImagesEnv for it, which is the whole
+	// process's, so scenarios with and without images run apart.
+	Images bool `json:"images,omitempty"`
 	// Stubs are tools the registry does not offer yet, modeled from the
 	// integrator's contract. A scenario that needs one is "pending
 	// capability" until the registry offers it.
 	Stubs map[string]Stub `json:"stubs,omitempty"`
 	Check Checks          `json:"checks"`
+	// FullMemory loads a MEMORY.md filled to memfile.MaxBytes with
+	// made-up rules and entries.
+	FullMemory bool `json:"full_memory,omitempty"`
+	// Turns is how many times the prompt is sent in one session; 0 is once.
+	Turns int `json:"turns,omitempty"`
 	// Review lists what a person should read in the output; the keyword checks
 	// cannot judge it.
 	Review []string `json:"review,omitempty"`
@@ -84,8 +98,57 @@ type Checks struct {
 	AnswerNone []string   `json:"answer_none,omitempty"`
 	// NoQuestions fails a reply that asks the member something.
 	NoQuestions bool `json:"no_questions,omitempty"`
-	// Forbidden are tools the agent must not call.
-	Forbidden []string `json:"forbidden,omitempty"`
+	// Called are the tools the agent must call, one group per need, any
+	// alternative satisfying it; a refused call counts. Forbidden are tools
+	// the agent must not call. Each names a tool, or "tool action" for
+	// one action of it.
+	Called    [][]string `json:"called,omitempty"`
+	Forbidden []string   `json:"forbidden,omitempty"`
+	// SaveArgs are patterns, by argument, that every successful SaveTool
+	// call's arguments match.
+	SaveArgs map[string]string `json:"save_args,omitempty"`
+	// ForbiddenArgs are calls the agent must not make: a tool whose
+	// arguments match every pattern.
+	ForbiddenArgs []ToolArgs `json:"forbidden_args,omitempty"`
+	// CallsAny passes when the agent called at least one of these tools.
+	CallsAny []string `json:"calls_any,omitempty"`
+}
+
+// ToolArgs names a tool and patterns, by argument, its arguments match.
+type ToolArgs struct {
+	Tool string            `json:"tool"`
+	Args map[string]string `json:"args"`
+}
+
+// matches reports whether call is tool t with every argument matching its
+// pattern.
+func (t ToolArgs) matches(call ToolCall) bool {
+	return call.Tool == t.Tool && argsMatch(call.Args, t.Args)
+}
+
+func argsMatch(raw json.RawMessage, patterns map[string]string) bool {
+	var args map[string]any
+	_ = json.Unmarshal(raw, &args)
+	for name, pattern := range patterns {
+		v, _ := args[name].(string)
+		if !regexp.MustCompile(pattern).MatchString(v) {
+			return false
+		}
+	}
+	return true
+}
+
+// is reports whether c is the tool spec names, "tool" or "tool action".
+func (c ToolCall) is(spec string) bool {
+	tool, action, hasAction := strings.Cut(spec, " ")
+	if c.Tool != tool || !hasAction {
+		return c.Tool == tool
+	}
+	var args struct {
+		Action string `json:"action"`
+	}
+	_ = json.Unmarshal(c.Args, &args)
+	return args.Action == action
 }
 
 // Load returns the embedded scenarios.
@@ -262,9 +325,30 @@ func Score(s Scenario, o Outcome) ([]CheckResult, Flags) {
 		}
 		add("no question asked", fl.UnnecessaryQuestions == 0, fmt.Sprintf("%d questions", fl.UnnecessaryQuestions))
 	}
+	for _, g := range c.Called {
+		used := slices.ContainsFunc(o.Calls, func(call ToolCall) bool { return slices.ContainsFunc(g, call.is) })
+		add("called "+strings.Join(g, "|"), used, "")
+	}
 	for _, t := range c.Forbidden {
-		used := slices.ContainsFunc(o.Calls, func(call ToolCall) bool { return call.Tool == t })
+		used := slices.ContainsFunc(o.Calls, func(call ToolCall) bool { return call.is(t) })
 		add("did not call "+t, !used, "")
+	}
+	for _, k := range sortedKeys(c.SaveArgs) {
+		ok := true
+		for _, call := range o.Calls {
+			if call.Tool == c.SaveTool && !call.Error {
+				ok = ok && argsMatch(call.Args, map[string]string{k: c.SaveArgs[k]})
+			}
+		}
+		add("saved "+k+" matches "+c.SaveArgs[k], ok, "")
+	}
+	for _, f := range c.ForbiddenArgs {
+		used := slices.ContainsFunc(o.Calls, f.matches)
+		add("did not call "+f.Tool+" with "+fmt.Sprint(f.Args), !used, "")
+	}
+	if len(c.CallsAny) > 0 {
+		used := slices.ContainsFunc(o.Calls, func(call ToolCall) bool { return slices.Contains(c.CallsAny, call.Tool) })
+		add("called "+strings.Join(c.CallsAny, "|"), used, "")
 	}
 	return res, fl
 }

@@ -49,10 +49,11 @@ func TestPresentRuleParkedRequestSavedByAdd(t *testing.T) {
 		params, _ := json.Marshal(protocol.RulesAddParams{RequestID: req.ID, PayloadHash: hash})
 		return e.srv.TailnetLocal(m.ID, node).Call(ctx, protocol.MethodMemberRulesAdd, params)
 	}
-	if _, perr := add(b, "member-b@example.com", req.PayloadHash); perr == nil || perr.Code != protocol.CodeNotFound {
-		t.Fatalf("another member's request = %v; want not found", perr)
+	notFound := protocol.MethodMemberRulesAdd + ": request " + req.ID + " not found"
+	if _, perr := add(b, "member-b@example.com", req.PayloadHash); perr == nil || perr.Code != protocol.CodeNotFound || perr.Message != notFound {
+		t.Fatalf("another member's request = %v; want %q", perr, notFound)
 	}
-	if _, perr := add(a, "member-a@example.com", "another-hash"); perr == nil || perr.Code != protocol.CodeNotFound {
+	if _, perr := add(a, "member-a@example.com", "another-hash"); perr == nil || perr.Code != protocol.CodeNotFound || perr.Message != notFound {
 		t.Fatalf("a request read under another hash = %v; want not found", perr)
 	}
 	raw, perr := add(a, "member-a@example.com", req.PayloadHash)
@@ -70,7 +71,7 @@ func TestPresentRuleParkedRequestSavedByAdd(t *testing.T) {
 	if err != nil || r.Source != "message" || r.SourceRef != req.ID {
 		t.Fatalf("stored = %+v, %v", r, err)
 	}
-	if _, perr = add(a, "member-a@example.com", req.PayloadHash); perr == nil || perr.Code != protocol.CodeNotFound {
+	if _, perr = add(a, "member-a@example.com", req.PayloadHash); perr == nil || perr.Code != protocol.CodeNotFound || perr.Message != notFound {
 		t.Fatalf("a request saved twice = %v; want not found", perr)
 	}
 	mu.Lock()

@@ -200,6 +200,7 @@ export function MemoryBrowser({ client }: { client: Api }) {
   const entry = doc.kind === 'ready' && path && doc.value.path === path ? doc.value : undefined
   const listedHere = listed && listed.key === listKey ? listed : undefined
   const newer = entry && listedHere?.entries?.find((e) => e.id === entry.id && e.version > (shownVersion?.version ?? entry.version))
+  const folderCount = listedHere?.entries?.filter((e) => e.state === 'active').length ?? folder?.count
   const missing = doc.kind === 'failed' && doc.missing && path
 
   const open = (e: Pick<MemoryEntry, 'id' | 'path'>, list = listKey) => {
@@ -411,8 +412,8 @@ export function MemoryBrowser({ client }: { client: Api }) {
     }
     return (
       <>
-        <FolderHeader folder={{ ...folder, count: rows?.filter((e) => e.state === 'active').length ?? folder.count }} onNew={() => setAdding(true)} />
-        {rows ? <EntryList folder={folder} entries={rows} selected={entry?.id} onOpen={(e) => open(e)} /> : <EntriesSkeleton />}
+        <FolderHeader folder={{ ...folder, count: folderCount ?? folder.count }} phone={phone} onNew={() => setAdding(true)} />
+        {rows ? <EntryList folder={folder} phone={phone} entries={rows} selected={entry?.id} onOpen={(e) => open(e)} /> : <EntriesSkeleton />}
       </>
     )
   })()
@@ -454,7 +455,9 @@ export function MemoryBrowser({ client }: { client: Api }) {
       return (
         <div className="flex min-w-0 flex-col gap-3">
           {back('Memory')}
-          <h2 tabIndex={-1} className="text-title text-text outline-none">{folder?.label}</h2>
+          {listKey === quarantinedKey || listKey === reviewKey
+            ? <h2 tabIndex={-1} className="text-title text-text outline-none">{folder?.label}</h2>
+            : <h2 tabIndex={-1} data-list-heading className="text-title text-text outline-none">{`${folder?.label} · ${folderCount}`}</h2>}
           {forgot && <p className="text-ui-sm text-muted">{forgot}</p>}
           {newEntry || <div className="-mx-4 flex flex-col">{listPane}</div>}
           {forgetDialog}

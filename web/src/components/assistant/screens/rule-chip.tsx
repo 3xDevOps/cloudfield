@@ -1,7 +1,8 @@
 import { type ReactNode, useState } from 'react'
 import { Undo2 } from '@/components/icons'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { api } from '@/lib/api'
+import { api, ApiError, codeNotFound } from '@/lib/api'
 import { message } from '@/lib/format'
 import type { MemberRule } from '@/lib/member-rule-types'
 import type { SessionScreen } from '@/lib/session-types'
@@ -23,7 +24,7 @@ const dismissed = new Set<string>()
 type Local = { kind: 'saved'; rule: MemberRule } | { kind: 'undone' } | { kind: 'dismissed' } | null
 
 /** The server's sentence, with its `code` spans (path globs) set as code. */
-function Sentence({ text }: { text: string }) {
+export function RuleSentence({ text }: { text: string }) {
   return <>{text.split('`').map((part, i) => (i % 2 ? <code key={i} className="font-code">{part}</code> : part))}</>
 }
 
@@ -33,10 +34,15 @@ export function RuleChip({ screen }: { screen: SessionScreen }) {
   const [local, setLocal] = useState<Local>(() => (dismissed.has(requestID) ? { kind: 'dismissed' } : null))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  // The server no longer holds the request: saying the rule again is the way forward.
+  const [gone, setGone] = useState(false)
   const act = (call: () => Promise<Local>) => {
     setBusy(true)
     setError('')
-    call().then(setLocal, (err: unknown) => setError(message(err))).finally(() => setBusy(false))
+    call().then(setLocal, (err: unknown) => {
+      setError(message(err))
+      if (err instanceof ApiError && err.code === codeNotFound) setGone(true)
+    }).finally(() => setBusy(false))
   }
   const failure = error && <p role="alert" className="rounded-control bg-state-failed-soft px-2 py-1 font-code text-ui-sm break-words whitespace-pre-wrap text-text">{error}</p>
 
@@ -51,15 +57,19 @@ export function RuleChip({ screen }: { screen: SessionScreen }) {
   const quote = words && <q className="break-words">{words}</q>
 
   if (screen.state === 'parked' && !local) {
-    const sentence = screen.rule?.enforcement === 'enforced' ? screen.rule.sentence : undefined
+    const enforcement = screen.rule?.enforcement
+    const sentence = enforcement === 'enforced' ? screen.rule?.sentence : undefined
     return (
       <Chip state="parked">
-        <p className="text-muted">{parkedLine(screen)}</p>
+        <p className="font-medium">{parkedLine(screen)}</p>
         {quote}
-        {sentence && <p className="text-ui-sm break-words text-muted"><Sentence text={sentence} /></p>}
+        {(enforcement === 'enforced' || enforcement === 'judged') && (
+          <span><Badge tone={enforcement === 'enforced' ? 'done' : 'neutral'}>{enforcement === 'enforced' ? 'Enforced' : 'Judged'}</Badge></span>
+        )}
+        {sentence && <p className="text-ui-sm break-words text-muted"><RuleSentence text={sentence} /></p>}
         {failure}
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" disabled={busy} onClick={() => act(async () => ({
+          <Button size="sm" disabled={busy || gone} onClick={() => act(async () => ({
             kind: 'saved',
             rule: (await api.assistantMemoryRuleAdd({ request_id: requestID, payload_hash: screen.rule?.payload_hash ?? '' })).rule,
           }))}>
@@ -86,8 +96,8 @@ export function RuleChip({ screen }: { screen: SessionScreen }) {
     <Chip state="saved">
       <p className="font-medium">{enforced ? 'Rule saved · Enforced' : 'Rule saved · I apply this myself and can miss it'}</p>
       {quote}
-      {enforced && rule.sentence && <p className="text-ui-sm break-words text-muted"><Sentence text={rule.sentence} /></p>}
-      {nearest && <p className="text-ui-sm break-words text-muted">Enforce instead: <Sentence text={nearest} /></p>}
+      {enforced && rule.sentence && <p className="text-ui-sm break-words text-muted"><RuleSentence text={rule.sentence} /></p>}
+      {nearest && <p className="text-ui-sm break-words text-text">Enforce instead: <RuleSentence text={nearest} /></p>}
       {failure}
       <div className="flex flex-wrap items-center gap-2">
         {nearest && (

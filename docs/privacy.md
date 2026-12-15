@@ -774,6 +774,69 @@ records each as deleted in the same file before it commits. Merging two members 
 remains, even past the 200 limit; new saves are then refused until enough
 are forgotten.
 
+## Assistant memory and rules
+
+With the server option `assistant-memory` on
+([Assistant memory and rules](assistant-memory.md)), the server keeps each
+member's memory and rules in `<data-dir>/aether.db`:
+
+- `assistant_memory`: each entry's body, folder and name, scope, who can
+  read it, state, who wrote it and from where, why, until when and how
+  often it was used, with a full-text search index of its name and body.
+- `assistant_memory_versions`: each earlier version's body. Versions older
+  than a year are deleted, except each entry's current one.
+- `assistant_memory_purges`: one row per forgotten entry with its id, kind,
+  how many versions it had, the device and the time; never its text.
+- `member_rules`: each rule's words, why, scope, end, kind, state and how
+  often it applied; `member_rule_events`: when each was saved, edited,
+  switched off or on, undone, lapsed, held or lifted, and from which
+  device, without words.
+- `present_requests`: each rule the Assistant asked you to save, with its
+  words, whether you saved it or not.
+
+`MEMORY.md` in `<data-dir>/assistant/<member>/instructions/` holds your
+rules and an index of your entries, written from these tables.
+
+Your entries and rules are yours alone. Teammates and admins cannot read
+or list them through Cloudfield; anyone with access to the database file
+can. Only you change them, in the Cloudfield app or CLI on a signed-in
+device; any other caller gets
+`memory is changed only by you in the Cloudfield app or CLI on a signed-in device`
+or `rules are changed only by you in the Cloudfield app or CLI on a signed-in device`.
+Connectors such as ChatGPT get
+`memory is private: only you can read or change it, in the Cloudfield app`,
+and a turn a connector sent cannot use the memory tools. Once the
+Assistant has read an entry in a conversation, a connector's reply from it
+reads only `This conversation has read your memory, so the reply is shown
+only in Cloudfield.`; otherwise a rule's words in a connector's reply read
+`[memory withheld]`. A card a rule raised, or in a conversation that read
+memory, is decided only in Cloudfield. Its push reads `<method> waits for
+you because of one of your rules`, without the words.
+
+**Forget** deletes the entry, every earlier or later version linked to it
+by edits, their versions and search rows, and the preference it came
+from, in one transaction. SQLite overwrites the deleted text
+(`secure_delete`). The server appends the entries' ids, never their text,
+to `<data-dir>/preference-tombstones` before the delete commits, and at
+every start deletes again each entry recorded there, so restoring an older
+copy of the database does not bring it back. Forgetting a rule's words
+clears them from `member_rules`, from the request that saved it and from
+`MEMORY.md`; an enforced rule keeps its restriction without words until
+you lift it. Forgetting does not remove:
+
+- the current conversation, until **New conversation**, and the
+  transcript where it was said (`items.jsonl`, [The assistant](#the-assistant));
+- sessions already started with the text;
+- copies a connected app or agent made;
+- server backups taken earlier, until a restore and the next start;
+- a rule request you did not save.
+
+Removing a member deletes their entries, versions, rules, rule events and
+rule requests with the member row, and records their entry ids in the same
+tombstone file before it commits. Merging two members moves all of them to
+the member that remains; an entry whose folder and name the survivor
+already uses is renamed with a suffix from its id.
+
 ## Portable export
 
 `cfd export` writes a portable file of your preferences, the

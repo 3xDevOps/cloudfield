@@ -357,11 +357,7 @@ func (c *preferenceCaller) forget(ctx context.Context, raw json.RawMessage) (any
 	if err == nil {
 		res, err = c.s.cfg.Preferences.Delete(ctx, c.m.id, protocol.PreferenceDeleteParams{ID: p.ID, ExpectedUpdatedAt: held.shown})
 	}
-	if err == nil {
-		if rerr := c.s.RewriteMemoryFiles(context.WithoutCancel(ctx), c.m.id); rerr != nil {
-			err = fmt.Errorf("preference %s was forgotten, but rewriting the instruction files failed: %w", p.ID, rerr)
-		}
-	}
+	err = c.s.rewriteAfterForget(ctx, c.m.id, p.ID, err)
 	if nerr := c.note(held.conv, held.action, p.ID, err); nerr != nil {
 		if err == nil {
 			return nil, fmt.Errorf("preference %s was forgotten, but recording that in the transcript failed: %w", p.ID, nerr)
@@ -589,11 +585,7 @@ func (s *Service) preferenceNotes(ctx context.Context, member domain.MemberID) (
 	changes := s.cfg.Preferences.TakeChanges(ctx, member)
 	notes := changes
 	if why != "" {
-		note := "memory is off for this message: " + why + "; do not use or mention any preference you read earlier in this conversation"
-		if s.cfg.Memory {
-			note = memoryOffNote(why)
-		}
-		notes = append(slices.Clip(notes), note)
+		notes = append(slices.Clip(notes), s.offNote(why))
 	}
 	if len(notes) == 0 {
 		return nil, func() {}, nil

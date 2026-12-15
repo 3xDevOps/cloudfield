@@ -251,3 +251,55 @@ func TestUndoCannotPromoteModelText(t *testing.T) {
 		t.Fatalf("MEMORY.md names the restored entry %q; want its folder and id", name)
 	}
 }
+
+// Retiring a retired entry answers R-26 once the context has read its
+// current version, before the context's level is weighed; an entry retired
+// by the person after the read answers that it changed, and a path the
+// context never read answers missing.
+func TestMemoryRetireOfARetiredEntryAnswersAlreadyRetired(t *testing.T) {
+	f := newStoreMemFixture(t)
+	f.a.mustWrite("lessons/merge-habits.md", "lesson", "rebase before merging")
+	if _, perr := f.a.call(protocol.MethodAssistantMyMemoryRetire, protocol.AssistantMyMemoryRetireParams{Path: "lessons/merge-habits.md", Reason: "no longer true"}); perr != nil {
+		t.Fatal(perr)
+	}
+	f.a.c.level = unknownContext{}
+	_, perr := f.a.call(protocol.MethodAssistantMyMemoryRetire, protocol.AssistantMyMemoryRetireParams{Path: "lessons/merge-habits.md", Reason: "again"})
+	refused(t, "retire a retired entry", perr, refuseRetired("lessons/merge-habits.md"))
+
+	f.a.c.level = f.a.level
+	read := f.a.mustWrite("lessons/ci-cache.md", "lesson", "clear the cache on a red build")
+	if _, err := f.db.RetireMemoryEntry(t.Context(), f.a.m.id, read.ID, memstore.Retire{By: memstore.ByPerson, ExpectedVersion: read.Version}); err != nil {
+		t.Fatal(err)
+	}
+	_, perr = f.a.call(protocol.MethodAssistantMyMemoryRetire, protocol.AssistantMyMemoryRetireParams{Path: "lessons/ci-cache.md", Reason: "done"})
+	refused(t, "retire an entry the person retired after the read", perr, refuseChanged("lessons/ci-cache.md", read.Version, read.Version+1))
+
+	_, perr = f.a.call(protocol.MethodAssistantMyMemoryRetire, protocol.AssistantMyMemoryRetireParams{Path: "lessons/never-read.md", Reason: "done"})
+	refused(t, "retire a path never read", perr, refuseMissing("lessons/never-read.md"))
+}
+
+// A context whose level is not person, server or own cannot retire any
+// entry, one it wrote itself included; the entry keeps its state and
+// version. With no stored level every context is outside.
+func TestMemoryRetireRefusedBelowOwn(t *testing.T) {
+	f := newStoreMemFixture(t)
+	if _, err := f.db.PutMemoryEntry(t.Context(), f.a.m.id, memstore.Write{Kind: memstore.KindProcedure, Slug: "release",
+		Body: "# Release steps\ntag, wait for CI, promote", WrittenBy: memstore.ByPerson,
+		SourceKind: memstore.SourceSettings, Trust: memstore.LevelPerson}); err != nil {
+		t.Fatal(err)
+	}
+	f.a.c.level = unknownContext{}
+	f.a.mustWrite("lessons/merge-habits.md", "lesson", "rebase before merging")
+	for _, path := range []string{"procedures/release.md", "lessons/merge-habits.md"} {
+		before, perr := f.a.read(path)
+		if perr != nil {
+			t.Fatal(perr)
+		}
+		_, perr = f.a.call(protocol.MethodAssistantMyMemoryRetire, protocol.AssistantMyMemoryRetireParams{Path: path, Reason: "no longer true"})
+		refused(t, "retire "+path, perr, refuseLowRetire(path))
+		after, perr := f.a.read(path)
+		if perr != nil || after.Entry.State != before.Entry.State || after.Entry.Version != before.Entry.Version {
+			t.Errorf("%s after a refused retire = %+v, %v; want state %s version %d", path, after.Entry, perr, before.Entry.State, before.Entry.Version)
+		}
+	}
+}

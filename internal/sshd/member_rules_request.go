@@ -4,12 +4,14 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/memberrule"
 	"github.com/3xDevOps/cloudfield/internal/present"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // rulesAddRequest saves the rule of the member's parked rule request on the
@@ -23,6 +25,9 @@ func (s *Server) rulesAddRequest(svc MemberRuleService, ctx context.Context, mem
 		return nil, &memberrule.FieldError{Field: "request_id", Reason: "saves the request as the person read it: leave out words, reason, scope and until"}
 	}
 	req, err := svc.ParkedPresentRule(ctx, member, p.RequestID, p.PayloadHash)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: "request " + p.RequestID + " not found"}
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -164,6 +164,8 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
       footer={pending && (
         // The dock scrolls the whole card: its actions come after every row they approve.
         <RequestFooter className="static">
+          {confirmation.private_read && <p className="text-ui-sm text-muted">{confirmation.private_read}</p>}
+          {confirmation.asked_by?.line && <p className="text-ui-sm text-muted">{confirmation.asked_by.line}</p>}
           <RequestActions>
             <RequestAction label={busy === 'decline' ? 'Declining…' : 'Decline'} disabled={busy !== null} onClick={() => decide(false)} />
             <RequestAction label={busy === 'approve' ? 'Approving…' : 'Approve'} variant="primary" disabled={busy !== null} onClick={() => decide(true)} />

@@ -92,6 +92,10 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 			return nil, invalidParams("defaulted_since: " + err.Error())
 		}
 	}
+	kept, err := s.keptRuns(ctx)
+	if err != nil {
+		return nil, rpcError(err)
+	}
 	items := []protocol.AttentionItem{}
 	var defaulted []protocol.AttentionItem
 	asked := false
@@ -151,6 +155,7 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 			}
 			items = append(items, item)
 		}
+		items = s.keptItems(ctx, ws.ID, actor, member, kept, items)
 	}
 	// A finished run asks nothing of anyone, so it follows every row that does.
 	slices.SortStableFunc(items, func(a, b protocol.AttentionItem) int {
@@ -553,10 +558,13 @@ var attentionRows = []attentionRow{
 			switch {
 			case turnCutShort(reason):
 				item.Reason = plainReason(reason) + warning + " · reply to continue"
+			// The reason says what to do, and it is not a reply: one would
+			// wait behind the same turn, and merging is not the agent's. A
+			// stall from an earlier release keeps the wait broken prefix.
+			case r.stalled == domain.StallMessageBehindTurn && strings.HasPrefix(reason, domain.BehindTurnReasonPrefix):
+				item.Stalled = string(r.stalled)
+				item.Reason = reason + warning
 			case (r.stalled == domain.StallMessageBehindTurn || r.stalled == domain.StallReadyNotQueued) && strings.HasPrefix(reason, waitBrokenPrefix):
-				// The reason says what to do, and it is not a reply: one
-				// would wait behind the same turn, and merging is not the
-				// agent's.
 				item.Stalled = string(r.stalled)
 				item.Reason = "Stalled: " + strings.TrimPrefix(reason, waitBrokenPrefix) + warning
 			case r.stalled != "" && strings.HasPrefix(reason, waitBrokenPrefix):
@@ -566,7 +574,8 @@ var attentionRows = []attentionRow{
 				item.Reason = "Wait broken: " + strings.TrimPrefix(reason, waitBrokenPrefix) + warning + " · reply to continue"
 			case strings.HasPrefix(reason, domain.DiskLimitReasonPrefix):
 				item.Reason, item.ReleasedFor = plainReason(reason)+warning, protocol.ReleasedForDisk
-			case strings.HasPrefix(reason, needsInputPrefix), strings.HasPrefix(reason, usageLimitPrefix):
+			case strings.HasPrefix(reason, needsInputPrefix), strings.HasPrefix(reason, usageLimitPrefix), strings.HasPrefix(reason, domain.GuestStoppedReasonPrefix),
+				strings.HasPrefix(reason, domain.SandboxNotStartedReasonPrefix):
 				item.Reason = plainReason(reason) + warning
 			default:
 				item.Reason = "Open the session to see its request"

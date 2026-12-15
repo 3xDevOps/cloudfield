@@ -16,6 +16,26 @@ func memoryOffNote(why string) string {
 	return "memory is off for this message: " + why + ". Your member's rules still apply: those in MEMORY.md and any rule change below. Do not use or mention any other memory entry, earlier conversation or past question you read earlier in this conversation, and do not read or write memory."
 }
 
+// offNote is the note for a message sent with memory off.
+func (s *Service) offNote(why string) string {
+	if s.cfg.Memory {
+		return memoryOffNote(why)
+	}
+	return "memory is off for this message: " + why + "; do not use or mention any preference you read earlier in this conversation"
+}
+
+// rewriteAfterForget renders the member's files again once preference id
+// is forgotten; err is the Forget's own and is returned unchanged.
+func (s *Service) rewriteAfterForget(ctx context.Context, member domain.MemberID, id string, err error) error {
+	if err != nil {
+		return err
+	}
+	if rerr := s.RewriteMemoryFiles(context.WithoutCancel(ctx), member); rerr != nil {
+		return fmt.Errorf("preference %s was forgotten, but rewriting the instruction files failed: %w", id, rerr)
+	}
+	return nil
+}
+
 // memoryOffWhy is memoryOff for a service that may keep no preferences.
 func (s *Service) memoryOffWhy(ctx context.Context, id domain.MemberID) (string, error) {
 	if s.cfg.Preferences == nil {

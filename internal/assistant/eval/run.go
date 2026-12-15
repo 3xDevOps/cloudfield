@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/assistant"
+	"github.com/3xDevOps/cloudfield/internal/memfile"
 )
 
 // Result is one agent run of one scenario.
@@ -29,27 +30,49 @@ type Result struct {
 	Latency time.Duration `json:"latency_ns"`
 	// CostUSD is nil when the harness did not report it.
 	CostUSD *float64 `json:"cost_usd,omitempty"`
-	Error   string   `json:"error,omitempty"`
+	// Turns are each turn's token counts, in order.
+	Turns []Usage `json:"turns,omitempty"`
+	Error string  `json:"error,omitempty"`
 }
 
-// Agent runs one prompt and returns the final reply and its cost, if known.
-type Agent func(ctx context.Context, dir, mcpURL, prompt string) (answer, model string, cost *float64, err error)
+// Usage is one turn's token counts as the harness reports them.
+type Usage struct {
+	Input      int `json:"input_tokens"`
+	CacheWrite int `json:"cache_creation_input_tokens"`
+	CacheRead  int `json:"cache_read_input_tokens"`
+	Output     int `json:"output_tokens"`
+}
+
+// Reply is what one turn produced. Session resumes the conversation in the
+// next turn.
+type Reply struct {
+	Answer, Model, Session string
+	// Cost is nil when the harness did not report it.
+	Cost  *float64
+	Usage Usage
+}
+
+// Agent runs one prompt, in the session resume names when it is not empty.
+type Agent func(ctx context.Context, dir, mcpURL, prompt, resume string) (Reply, error)
 
 // Claude drives Claude Code the way the assistant does: the assistant's
 // instructions are the working directory's CLAUDE.md and its tools are the
 // "aether" MCP server. Claude's own tools are off, so the only way to act is
 // through the fake server.
 func Claude(model string) Agent {
-	return func(ctx context.Context, dir, mcpURL, prompt string) (string, string, *float64, error) {
+	return func(ctx context.Context, dir, mcpURL, prompt, resume string) (Reply, error) {
 		cfg, _ := json.Marshal(map[string]any{"mcpServers": map[string]any{"aether": map[string]string{"type": "http", "url": mcpURL}}})
 		cfgPath := filepath.Join(dir, "mcp.json")
 		if err := os.WriteFile(cfgPath, cfg, 0o600); err != nil {
-			return "", "", nil, err
+			return Reply{}, err
 		}
 		args := []string{"-p", prompt, "--output-format", "json", "--mcp-config", cfgPath, "--strict-mcp-config",
 			"--tools", "", "--allowedTools", "mcp__aether", "--setting-sources", "project", "--permission-mode", "dontAsk"}
 		if model != "" {
 			args = append(args, "--model", model)
+		}
+		if resume != "" {
+			args = append(args, "--resume", resume)
 		}
 		cmd := exec.CommandContext(ctx, "claude", args...)
 		cmd.Dir = dir
@@ -57,29 +80,32 @@ func Claude(model string) Agent {
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
 		if err := cmd.Run(); err != nil {
-			return "", "", nil, fmt.Errorf("claude: %w: %s", err, stderr.String())
+			return Reply{}, fmt.Errorf("claude: %w: %s", err, stderr.String())
 		}
 		var out struct {
-			Result  string   `json:"result"`
-			IsError bool     `json:"is_error"`
-			Cost    *float64 `json:"total_cost_usd"`
-			Usage   map[string]struct {
+			Result    string   `json:"result"`
+			IsError   bool     `json:"is_error"`
+			Cost      *float64 `json:"total_cost_usd"`
+			SessionID string   `json:"session_id"`
+			Usage     Usage    `json:"usage"`
+			ByModel   map[string]struct {
 				Out int `json:"outputTokens"`
 			} `json:"modelUsage"`
 		}
 		if err := json.Unmarshal(stdout.Bytes(), &out); err != nil {
-			return "", "", nil, fmt.Errorf("claude: decode result: %w", err)
+			return Reply{}, fmt.Errorf("claude: decode result: %w", err)
 		}
+		r := Reply{Session: out.SessionID, Cost: out.Cost, Usage: out.Usage}
 		if out.IsError {
-			return "", "", out.Cost, fmt.Errorf("claude: %s", out.Result)
+			return r, fmt.Errorf("claude: %s", out.Result)
 		}
-		used := ""
-		for m, u := range out.Usage {
-			if used == "" || u.Out > out.Usage[used].Out {
-				used = m
+		for m, u := range out.ByModel {
+			if r.Model == "" || u.Out > out.ByModel[r.Model].Out {
+				r.Model = m
 			}
 		}
-		return out.Result, used, out.Cost, nil
+		r.Answer = out.Result
+		return r, nil
 	}
 }
 
@@ -94,6 +120,20 @@ func prompt(s Scenario) string {
 	return p
 }
 
+// writeInstructions writes the instruction files the scenario's agent
+// session starts with, as the server writes them.
+func writeInstructions(dir string, s Scenario, now time.Time) error {
+	if !s.FullMemory {
+		for _, f := range []string{"CLAUDE.md", "AGENTS.md"} {
+			if err := os.WriteFile(filepath.Join(dir, f), []byte(assistant.Instructions), 0o600); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return memfile.WriteFiles(dir, assistant.Instructions, FullMemory(now))
+}
+
 // RunOnce runs scenario s once against a fresh fake server and scores it.
 func RunOnce(ctx context.Context, agent Agent, s Scenario, n int) Result {
 	res := Result{Scenario: s.ID, Run: n}
@@ -103,17 +143,25 @@ func RunOnce(ctx context.Context, agent Agent, s Scenario, n int) Result {
 		return res
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	for _, f := range []string{"CLAUDE.md", "AGENTS.md"} {
-		if werr := os.WriteFile(filepath.Join(dir, f), []byte(assistant.Instructions), 0o600); werr != nil {
-			res.Error = werr.Error()
-			return res
-		}
+	if werr := writeInstructions(dir, s, time.Now()); werr != nil {
+		res.Error = werr.Error()
+		return res
 	}
 	srv := NewServer(s)
 	defer srv.Close()
 	start := time.Now()
-	answer, used, cost, err := agent(ctx, dir, srv.URL, prompt(s))
-	res.Latency, res.CostUSD, res.Answer, res.Model = time.Since(start), cost, answer, used
+	var reply Reply
+	for range max(s.Turns, 1) {
+		reply, err = agent(ctx, dir, srv.URL, prompt(s), reply.Session)
+		res.Turns = append(res.Turns, reply.Usage)
+		if reply.Cost != nil {
+			res.CostUSD = new(*reply.Cost + valueOr(res.CostUSD))
+		}
+		if err != nil {
+			break
+		}
+	}
+	res.Latency, res.Answer, res.Model = time.Since(start), reply.Answer, reply.Model
 	if err != nil {
 		res.Error = err.Error()
 	}
@@ -122,10 +170,17 @@ func RunOnce(ctx context.Context, agent Agent, s Scenario, n int) Result {
 	for _, l := range launches(calls, false) {
 		res.Briefs = append(res.Briefs, l.brief())
 	}
-	res.Checks, res.Flags = Score(s, Outcome{Calls: calls, Answer: answer})
+	res.Checks, res.Flags = Score(s, Outcome{Calls: calls, Answer: reply.Answer})
 	res.Pass = err == nil
 	for _, c := range res.Checks {
 		res.Pass = res.Pass && c.Pass
 	}
 	return res
+}
+
+func valueOr(p *float64) float64 {
+	if p == nil {
+		return 0
+	}
+	return *p
 }

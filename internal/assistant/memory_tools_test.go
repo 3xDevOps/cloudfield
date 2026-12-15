@@ -511,7 +511,7 @@ func TestMemoryRetire(t *testing.T) {
 		t.Errorf("retire = %+v", got)
 	}
 	_, perr = f.a.call(protocol.MethodAssistantMyMemoryRetire, protocol.AssistantMyMemoryRetireParams{Path: "procedures/old-deploy.md", Reason: "again"})
-	refused(t, "retire a retired entry", perr, refuseMissing("procedures/old-deploy.md"))
+	refused(t, "retire a retired entry", perr, refuseRetired("procedures/old-deploy.md"))
 }
 
 func TestConnectorCannotRecall(t *testing.T) {

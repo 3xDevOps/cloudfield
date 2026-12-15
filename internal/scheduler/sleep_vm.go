@@ -168,10 +168,17 @@ func (s *Scheduler) saveLive(ctx context.Context, entry *supervised, saver runti
 const stoppedOverLimitNote = "Stopped this idle session's VM instead of saving its memory to disk, which would take its sandbox past its disk limit of %s: the processes it ran have stopped, and it starts again from its disk when it next wakes"
 
 // stopOverLimit stops entry's VM instead of saving it, as its saved memory
-// would take the sandbox past its disk limit, and lets go of what this
-// server holds in it. Its next wake starts it from its disks. Caller holds
+// would take the sandbox past its disk limit. Caller holds
 // entry.lifecycleMu and marked the run asleep.
 func (s *Scheduler) stopOverLimit(ctx context.Context, entry *supervised) error {
+	return s.stopVMKeepingDisks(ctx, entry, "whose save would pass its disk limit", fmt.Sprintf(stoppedOverLimitNote, protocol.DiskSize(s.diskLimit())))
+}
+
+// stopVMKeepingDisks stops entry's VM, keeping its disks, lets go of what this
+// server holds in it, and notes why on the timeline. Its next wake starts
+// it from its disks. Caller holds entry.lifecycleMu and marked the run
+// asleep.
+func (s *Scheduler) stopVMKeepingDisks(ctx context.Context, entry *supervised, why, note string) error {
 	s.mu.Lock()
 	cid := entry.containerID
 	// As for a save, exec and terminal recovery leave the VM alone from here.
@@ -180,12 +187,12 @@ func (s *Scheduler) stopOverLimit(ctx context.Context, entry *supervised) error 
 	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), wakeTimeout)
 	defer cancel()
 	if err := s.whileLettingGo(stopCtx, entry, func() error { return s.stopSandbox(stopCtx, entry, cid) }); err != nil {
-		return fmt.Errorf("stop the idle session's VM, whose save would pass its disk limit: %w", err)
+		return fmt.Errorf("stop the idle session's VM, %s: %w", why, err)
 	}
 	if err := s.recordSaved(entry, false); err != nil {
 		return err
 	}
-	s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, fmt.Sprintf(stoppedOverLimitNote, protocol.DiskSize(s.diskLimit())))
+	s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, note)
 	return nil
 }
 

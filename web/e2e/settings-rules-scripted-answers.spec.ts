@@ -29,7 +29,7 @@ test('the page shows a scripted enforced rule with its words, until date and Enf
   const last = new Date(Date.parse(said.until_at!) - 1).toISOString().slice(0, 10)
   await expect(row).toContainText(`until ${new Date(`${last}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`)
   await expect(row).toContainText('because we are mid-freeze')
-  await expect(row).toContainText('Enforced as: Asks you before anything in shop that changes files under db/migrations/.')
+  await expect(row).toContainText(`Enforced as: ${said.sentence!.replaceAll('`', '')}`)
   await expect(rules.toggle(said.words)).toHaveAttribute('aria-checked', 'true')
 })
 
@@ -38,7 +38,7 @@ test("the page sends lift_hold for a scripted kept restriction only after Lift",
 }, async ({ page, aether }) => {
   const member = await aether.member('member-a')
   await signInAdmin(member, aether.server)
-  const sentence = 'Asks you before closing any session in shop.'
+  const sentence = 'I ask you first before I stop, close or archive sessions in shop.'
   const agent = await agentRules(page, [heldRule(sentence)])
   await page.goto(member.url)
   const rules = new RulesSettings(page)
@@ -49,7 +49,7 @@ test("the page sends lift_hold for a scripted kept restriction only after Lift",
   await expect(hold.getByRole('button', { name: `Review restriction: ${sentence}` })).toBeVisible()
   await hold.getByRole('button', { name: `Lift restriction: ${sentence}` }).click()
   const confirm = page.getByRole('alertdialog', { name: 'Lift this restriction?' })
-  await expect(confirm).toContainText('Your Assistant will no longer ask you before closing any session in shop because of it. Your other rules and the default still apply.')
+  await expect(confirm).toContainText('Your Assistant will no longer “I ask you first before I stop, close or archive sessions in shop.” because of it. Your other rules and the default still apply.')
   await confirm.getByRole('button', { name: 'Cancel' }).click()
   expect(agent.sent.some((s) => s.method === 'assistant.memory.rules.lift_hold')).toBe(false)
   await expect(hold).toBeVisible()

@@ -68,16 +68,36 @@ func (s *Service) SaveRuleRequest(ctx context.Context, member domain.MemberID, p
 	if m.rules.n >= maxSavesPerTurn {
 		return refused(fmt.Sprintf("one message saves at most %d rules; ask the member which to keep", maxSavesPerTurn)), nil
 	}
-	shown, err := ruleSentence(body)
+	shown, err := ruleShape(body)
 	if err != nil {
 		return refused(err.Error()), nil
 	}
 	m.rules.n++
+	sentence, err := s.writeSentence(ctx, member, shown)
+	if err != nil {
+		return protocol.PresentRuleResult{}, err
+	}
 	parkedBy, err := s.parkedBy(ctx, member)
 	if err != nil {
 		return protocol.PresentRuleResult{}, err
 	}
-	return protocol.PresentRuleResult{State: protocol.PresentParked, Enforcement: shown.enforcement, Sentence: shown.sentence, Reason: parkedBy}, nil
+	return protocol.PresentRuleResult{State: protocol.PresentParked, Enforcement: shown.enforcement, Sentence: sentence, Reason: parkedBy}, nil
+}
+
+// writeSentence is shown's sentence with the names the member's saved
+// rules show.
+func (s *Service) writeSentence(ctx context.Context, member domain.MemberID, shown ruleShown) (string, error) {
+	if shown.predicate == nil {
+		return "", nil
+	}
+	var names memberrule.Names
+	if s.cfg.Rules != nil {
+		var err error
+		if names, err = memberrule.NamesFor(ctx, s.cfg.Rules, member, shown.scope); err != nil {
+			return "", err
+		}
+	}
+	return memberrule.Sentence(shown.predicate, shown.scope, names), nil
 }
 
 // parkedBy is why a valid rule request waits for Save rule: a temporary
@@ -102,12 +122,16 @@ func (s *Service) parkedBy(ctx context.Context, member domain.MemberID) (string,
 	return protocol.ParkedByLevel, nil
 }
 
-type ruleShown struct{ enforcement, sentence string }
+// ruleShown is what the chip's sentence is written from: the predicate,
+// or for a judged rule its nearest enforced rule, and the scope.
+type ruleShown struct {
+	enforcement string
+	predicate   *protocol.MemberRulePredicate
+	scope       memberrule.Scope
+}
 
-// ruleSentence validates body's predicate or nearest, scope and end, and
-// writes the sentence the chip shows: the predicate's, or for a judged
-// rule its nearest enforced rule's.
-func ruleSentence(body protocol.PresentRuleBody) (ruleShown, error) {
+// ruleShape validates body's predicate or nearest, scope and end.
+func ruleShape(body protocol.PresentRuleBody) (ruleShown, error) {
 	if body.Predicate != nil && body.Nearest != nil {
 		return ruleShown{}, &memberrule.FieldError{Field: "nearest", Reason: "is only offered when predicate is absent"}
 	}
@@ -133,11 +157,10 @@ func ruleSentence(body protocol.PresentRuleBody) (ruleShown, error) {
 		}
 		return ruleShown{}, err
 	}
-	sentence := memberrule.Sentence(p, scope, memberrule.Names{})
 	if body.Predicate == nil {
-		return ruleShown{enforcement: protocol.MemberRuleJudged, sentence: sentence}, nil
+		return ruleShown{enforcement: protocol.MemberRuleJudged, predicate: p, scope: scope}, nil
 	}
-	return ruleShown{enforcement: memberrule.Enforcement(p), sentence: sentence}, nil
+	return ruleShown{enforcement: memberrule.Enforcement(p), predicate: p, scope: scope}, nil
 }
 
 func errText(err error) string {

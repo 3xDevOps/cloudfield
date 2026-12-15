@@ -12,7 +12,7 @@ export function rule(over: Partial<MemberRule> = {}): MemberRule {
     held: false,
     direction: 'narrow',
     enforcement: 'enforced',
-    sentence: 'Asks you before any merge into release/* in shop.',
+    sentence: "I ask you first before I merge pull requests in shop on branch release/* (the session's branch or the one it merges into), until Mon 21 Dec.",
     workspace_id: workspace.id,
     workspace_name: 'shop',
     until_at: '2026-12-22T00:00:00Z',

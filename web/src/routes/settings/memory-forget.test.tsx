@@ -16,7 +16,15 @@ describe('ForgetDialog', () => {
     const { confirm, onClose } = open({ versions: 3, keeps_restriction: true, earlier_wordings: 2, shareable: true })
     const dialog = await screen.findByRole('alertdialog', { name: 'Forget procedures/release-checklist.md?' })
     await within(dialog).findByText(/^The entry and its 3 versions\./)
-    expect(dialog.textContent).toContain('The entry and its 3 versions. Its search rows. Its lines in your log. The server keeps only its id and the time it was forgotten.')
+    const goes = within(dialog).getByText(/^The entry and its 3 versions\./).closest('ul')!
+    expect(within(goes).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      'The entry and its 3 versions.',
+      'Its search rows.',
+      'Its lines in your log.',
+      'The server keeps only its id and the time it was forgotten.',
+      'Its earlier wordings (2), from before each Edit.',
+      "Teammates' Assistants can no longer read it.",
+    ])
     expect(dialog.textContent).toContain('Its earlier wordings (2), from before each Edit.')
     expect(dialog.textContent).toContain("Teammates' Assistants can no longer read it.")
     expect(dialog.textContent).toContain('The restriction: it shows on Rules as "Restriction kept" until you lift it.')
@@ -33,7 +41,13 @@ describe('ForgetDialog', () => {
     const headings = within(dialog).getAllByRole('heading', { level: 4 }).map((h) => h.textContent)
     expect(headings).toEqual(['What goes', 'What stays'])
     const stays = headings && within(dialog).getByText(/^Your current conversation keeps it until New conversation\./)
-    expect(stays.textContent).toBe('Your current conversation keeps it until New conversation. The conversation where it was said keeps it until you delete that history. Sessions already started keep the text they were given. Copies a connected app or agent made. Server backups taken earlier; restoring one forgets it again.')
+    expect(within(stays.closest('ul')!).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      'Your current conversation keeps it until New conversation.',
+      'The conversation where it was said keeps it until you delete that history.',
+      'Sessions already started keep the text they were given.',
+      'Copies a connected app or agent made.',
+      'Server backups taken earlier; restoring one forgets it again.',
+    ])
     expect(dialog.textContent).not.toContain('Restriction kept')
   })
 

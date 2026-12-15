@@ -94,7 +94,7 @@ func (d *DB) purgeMemoryLineageTx(ctx context.Context, tx *sql.Tx, member domain
 }
 
 // ForgetMemoryEntry purges the member's entry and its whole lineage for
-// good. commit runs with the purged entries before the transaction
+// good, with the preference of every entry in the lineage. commit runs with the purged entries before the transaction
 // commits, to write their tombstones; its error forgets nothing.
 func (d *DB) ForgetMemoryEntry(ctx context.Context, member domain.MemberID, id string, expectVersion int, why, device string, commit func([]memstore.PurgedEntry) error) ([]memstore.PurgedEntry, error) {
 	tx, err := d.db.BeginTx(ctx, nil)
@@ -115,12 +115,21 @@ func (d *DB) ForgetMemoryEntry(ctx context.Context, member domain.MemberID, id s
 	if why == memstore.PurgeDrop && e.State != memstore.StateQuarantined {
 		return nil, memstore.ErrNotQuarantined
 	}
+	lineage, err := memoryLineageTx(ctx, tx, member, id)
+	if err != nil {
+		return nil, err
+	}
 	purged, err := d.purgeMemoryLineageTx(ctx, tx, member, id, why, device)
 	if err != nil {
 		return nil, err
 	}
-	if e.PrefOrigin != "" {
-		if _, err = tx.ExecContext(ctx, `DELETE FROM member_preferences WHERE member_id = ? AND id = ?`, member, e.PrefOrigin); err != nil {
+	// A preference's entry has the preference's id, so the purged ids
+	// commit records as erased name every preference deleted here.
+	for _, l := range lineage {
+		if l.PrefOrigin == "" {
+			continue
+		}
+		if _, err = tx.ExecContext(ctx, `DELETE FROM member_preferences WHERE member_id = ? AND id = ?`, member, l.PrefOrigin); err != nil {
 			return nil, fmt.Errorf("store: forget memory: %w", err)
 		}
 	}
