@@ -70,13 +70,16 @@ func assistantResume(c *protocol.Client, w io.Writer, digest string) error {
 	return err
 }
 
-func printResume(w io.Writer, list protocol.AssistantResume) error {
-	since := list.HeldSince
-	if t, err := time.Parse(time.RFC3339, since); err == nil {
-		since = t.Local().Format("2006-01-02 15:04")
+func heldSince(list protocol.AssistantResume) string {
+	if t, err := time.Parse(time.RFC3339, list.HeldSince); err == nil {
+		return t.Local().Format("2006-01-02 15:04")
 	}
+	return list.HeldSince
+}
+
+func printResume(w io.Writer, list protocol.AssistantResume) error {
 	var b strings.Builder
-	fmt.Fprintf(&b, "held since %s: these pass nothing until you resume:\n", since)
+	fmt.Fprintf(&b, "held since %s: these pass nothing until you resume:\n", heldSince(list))
 	pause := strings.NewReplacer(protocol.AssistantResumePaused, named("paused until cloudfield grant resume"))
 	for _, it := range list.Items {
 		fmt.Fprintf(&b, "  %s\n", printable(pause.Replace(it.Wording)))

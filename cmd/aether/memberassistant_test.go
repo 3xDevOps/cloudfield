@@ -36,6 +36,36 @@ func TestMemberAssistantShowsTheAssistantFiles(t *testing.T) {
 	}
 }
 
+func TestMemberAssistantNamesTheHold(t *testing.T) {
+	at := time.Date(2026, 12, 15, 9, 30, 0, 0, time.Local)
+	tail := "covers        launching sessions, messaging and stopping your own sessions, saving your environment\n" +
+		"always asks   messaging or stopping another member's session\n" +
+		"not covered   the assistant's own shell and file tools, which never ask\n"
+	held := "held          since 2026-12-15 09:30: your approval rules, grants and auto-approval pass nothing until you run " +
+		named("cloudfield member assistant resume") + "\n"
+	hold := &protocol.AssistantResume{HeldSince: at.Format(time.RFC3339), Items: []protocol.AssistantResumeItem{}, Digest: "d1"}
+	for _, tc := range []struct {
+		name   string
+		auto   bool
+		resume *protocol.AssistantResume
+		want   string
+	}{
+		{"auto on, held", true, hold, "auto-approve  on, held: each action below waits for your approval on a card until you resume\n" + tail + held},
+		{"auto off, held", false, hold, "auto-approve  off: each action below waits for your approval on a card\n" + tail + held},
+		{"auto on, not held", true, nil, "auto-approve  on: the actions below run without a card, noted in the transcript first\n" + tail},
+		{"auto off, not held", false, nil, "auto-approve  off: each action below waits for your approval on a card\n" + tail},
+	} {
+		c := fakeControlMethods(t, map[string]*fakeReply{
+			protocol.MethodAssistantSettings: {result: protocol.AssistantSettings{AutoApprove: tc.auto}},
+			protocol.MethodAssistantStatus:   {result: protocol.AssistantStatus{UseAssistant: true, Resume: tc.resume}},
+		})
+		var out strings.Builder
+		if err := assistantSettings(c, &out, protocol.AssistantSettingsParams{}); err != nil || out.String() != tc.want {
+			t.Errorf("%s: output %q, %v; want %q", tc.name, out.String(), err, tc.want)
+		}
+	}
+}
+
 func TestMemberAssistantShowsTheSettingWhenTheFilesCannotBeRead(t *testing.T) {
 	c := fakeControlMethods(t, map[string]*fakeReply{
 		protocol.MethodAssistantSettings: {result: protocol.AssistantSettings{AutoApprove: true}},

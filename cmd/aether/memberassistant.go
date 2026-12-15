@@ -51,20 +51,29 @@ func assistantSettings(c *protocol.Client, w io.Writer, p protocol.AssistantSett
 	if err := c.Call(protocol.MethodAssistantSettings, p, &settings); err != nil {
 		return err
 	}
+	var status protocol.AssistantStatus
+	statusErr := c.Call(protocol.MethodAssistantStatus, nil, &status)
+	held := statusErr == nil && status.Resume != nil
 	state := "off: each action below waits for your approval on a card"
-	if settings.AutoApprove {
+	switch {
+	case settings.AutoApprove && held:
+		state = "on, held: each action below waits for your approval on a card until you resume"
+	case settings.AutoApprove:
 		state = "on: the actions below run without a card, noted in the transcript first"
 	}
 	out := "auto-approve  " + state + "\n" +
 		"covers        launching sessions, messaging and stopping your own sessions, saving your environment\n" +
 		"always asks   messaging or stopping another member's session\n" +
 		"not covered   the assistant's own shell and file tools, which never ask\n"
+	if held {
+		out += fmt.Sprintf("held          since %s: your approval rules, grants and auto-approval pass nothing until you run %s\n",
+			heldSince(*status.Resume), named("cloudfield member assistant resume"))
+	}
 	if _, err := io.WriteString(w, out); err != nil {
 		return err
 	}
-	var status protocol.AssistantStatus
-	if err := c.Call(protocol.MethodAssistantStatus, nil, &status); err != nil {
-		return fmt.Errorf("read the size of the Assistant's files: %w", err)
+	if statusErr != nil {
+		return fmt.Errorf("read the size of the Assistant's files: %w", statusErr)
 	}
 	d := status.Disk
 	if d == nil {
