@@ -339,6 +339,14 @@ func TestCarriedMailRule(t *testing.T) {
 	if refused, err := f.svc.RefuseMail(ctx, confined.ID, plain.ID, method); err != nil || refused == "" {
 		t.Fatalf("after a takeover: refused %q err %v", refused, err)
 	}
+	// Both ends of a taken-over tree still run in sandboxes that started
+	// confined: mail between them passes either way.
+	f.marks.Mark(peer.ID, false)
+	for _, c := range [][2]domain.RunID{{confined.ID, peer.ID}, {peer.ID, confined.ID}} {
+		if refused, err := f.svc.RefuseMail(ctx, c[0], c[1], method); err != nil || refused != "" {
+			t.Fatalf("between confined sandboxes after a takeover: refused %q err %v", refused, err)
+		}
+	}
 }
 
 // changedMerger merges nothing: like the merger of a pull request whose head

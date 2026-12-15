@@ -41,8 +41,9 @@ type CarryStore interface {
 	// workspace, kind, ref, repository and pull request number, or
 	// ErrNotFound.
 	WaitingCarryRequest(ctx context.Context, r CarryRequest) (*CarryRequest, error)
-	// SetCarryRequestHead sets the head a waiting request names.
-	SetCarryRequestHead(ctx context.Context, id, head string) error
+	// SetCarryRequestCommits sets the old and new commits a waiting
+	// request names.
+	SetCarryRequestCommits(ctx context.Context, id, old, head string) error
 	DecideCarryRequest(ctx context.Context, id, state string, by domain.MemberID, device string, at time.Time) error
 	FinishCarryRequest(ctx context.Context, id, from, to, result string) error
 	AllowedCarryRewrite(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, ref, old, new string, notBefore time.Time) (string, error)
@@ -427,11 +428,11 @@ func (d *DB) WaitingCarryRequest(ctx context.Context, key CarryRequest) (*CarryR
 	return r, nil
 }
 
-func (d *DB) SetCarryRequestHead(ctx context.Context, id, head string) error {
+func (d *DB) SetCarryRequestCommits(ctx context.Context, id, old, head string) error {
 	err := notFoundOnZeroRows(d.db.ExecContext(ctx,
-		`UPDATE carry_requests SET new = ? WHERE id = ? AND state = 'waiting'`, head, id))
+		`UPDATE carry_requests SET old = ?, new = ? WHERE id = ? AND state = 'waiting'`, old, head, id))
 	if err != nil {
-		return fmt.Errorf("store: set carry request head: %w", err)
+		return fmt.Errorf("store: set carry request commits: %w", err)
 	}
 	return nil
 }
