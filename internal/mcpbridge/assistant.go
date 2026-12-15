@@ -16,5 +16,5 @@ const AssistantSocketPath = "/run/aether-assistant/assistant.sock"
 func registerAssistantTools(srv *mcp.Server, socket string, memory bool) {
 	ops.RegisterAssistant(srv, func(ctx context.Context, method string, params, out any) error {
 		return coordtransport.ProtocolError(coordtransport.Call(ctx, socket, method, params, out))
-	}, func(sw string) bool { return sw == "memory" && memory })
+	}, func(name string) bool { return name == ops.SwitchMemory && memory })
 }

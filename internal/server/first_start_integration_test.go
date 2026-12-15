@@ -106,7 +106,7 @@ func TestIntegrationAFirstStartDrainsOldKeptSandboxes(t *testing.T) {
 	}
 	// Migrations run from the highest version applied, so v163 runs again
 	// only with every later one undone.
-	if _, err = raw.Exec(`DROP TABLE member_rule_events; DROP TABLE member_rules;
+	if _, err = raw.Exec(`DROP TABLE present_requests; DROP TABLE member_rule_events; DROP TABLE member_rules;
 		DROP TABLE assistant_memory_fts; DROP TABLE assistant_memory_versions; DROP TABLE assistant_memory_purges;
 		DROP TABLE assistant_memory; ALTER TABLE assistant_settings DROP COLUMN memory_history;
 		ALTER TABLE assistant_sessions DROP COLUMN private_read_session;

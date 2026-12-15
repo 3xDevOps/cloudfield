@@ -1,0 +1,29 @@
+import { cleanup, render, screen } from '@testing-library/react'
+import { ScreenStep } from '@/components/assistant/screens/screen-step'
+import type { SessionScreen } from '@/lib/session-types'
+
+afterEach(cleanup)
+
+const words = 'ask me about database migrations first'
+const parked: SessionScreen = { request_id: 'prs-1', kind: 'rule', state: 'parked', workspace_id: 'ws-shop',
+  rule: { words, level: 'outside', payload_hash: 'hash-1' } }
+
+describe('ScreenStep', () => {
+  it('draws a rule screen as the rule chip', () => {
+    render(<ScreenStep screen={parked} />)
+    expect(screen.getByText(words)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Save rule' })).toBeTruthy()
+  })
+
+  it('draws a replaced item in its new state', () => {
+    const { rerender } = render(<ScreenStep screen={parked} />)
+    rerender(<ScreenStep screen={{ ...parked, state: 'shown', rule_id: 'rul-1', rule: { words, enforcement: 'judged' } }} />)
+    expect(screen.getByText('Rule saved · I apply this myself and can miss it')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Save rule' })).toBeNull()
+  })
+
+  it('makes nothing for a screen kind it does not draw yet', () => {
+    const { container } = render(<ScreenStep screen={{ kind: 'order', state: 'shown', workspace_id: 'ws-shop' }} />)
+    expect(container.innerHTML).toBe('')
+  })
+})

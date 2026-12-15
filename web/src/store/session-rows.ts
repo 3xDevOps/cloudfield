@@ -1,5 +1,5 @@
 import type { Tone } from '@/components/ui/status-dot'
-import type { SessionItem, SessionRequest, SessionToolCall } from '@/lib/session-types'
+import type { SessionItem, SessionRequest, SessionScreen, SessionToolCall } from '@/lib/session-types'
 import type { RoomCause } from '@/lib/types'
 import { toolTenses } from '@/store/activity'
 import { segmentTurn, type Part, type Step, type WorkItem, type WorkStatus } from '@/store/session-steps'
@@ -76,6 +76,7 @@ export type SessionRow =
   | { kind: 'event'; id: string; at: string; text: string; detail?: string; tone?: Tone; report?: true; full?: true; plain?: true }
   | { kind: 'finished'; id: string; at: string; text: string; tone: Tone }
   | { kind: 'agent-message'; id: string; at: string; messageID: string }
+  | { kind: 'screen'; id: string; at: string; seq: number; screen: SessionScreen }
 
 export interface Turn {
   turn: number
@@ -320,6 +321,9 @@ export function turnRows(turn: Turn): SessionRow[] {
       case 'mode_change':
         if (turn.turn > 0 && item.mode) slots.push({ kind: 'step', step: { kind: 'event', id: `ev:${item.seq}`, at: item.time, text: `Mode set to ${item.mode}` } })
         break
+      case 'screen':
+        if (item.screen) slots.push({ kind: 'step', step: { kind: 'screen', id: `screen:${item.screen.request_id || item.seq}`, at: item.time, seq: item.seq, screen: item.screen } })
+        break
       case 'reset':
         slots.push({ kind: 'reset', id: `ev:${item.seq}`, at: item.time })
         plan = null
@@ -386,6 +390,26 @@ export function turnRows(turn: Turn): SessionRow[] {
     outcome = { kind: 'finished', id: `end:${turn.turn}`, at: ended.time, text: `${text}${tone === 'failed' ? '' : took}`, tone }
   }
   return segmentTurn(turn.turn, parts, { start: started?.time, open: !isEnded, outcome })
+}
+
+/** A later screen item with the same request id replaces the state an
+ * earlier one drew, in the earlier one's place; it may come in a later turn. */
+export function latestScreens(rows: SessionRow[]): SessionRow[] {
+  const latest = new Map<string, Extract<SessionRow, { kind: 'screen' }>>()
+  for (const row of rows) {
+    if (row.kind !== 'screen') continue
+    const held = latest.get(row.id)
+    if (!held || row.seq > held.seq) latest.set(row.id, row)
+  }
+  if (latest.size === rows.filter((row) => row.kind === 'screen').length) return rows
+  const drawn = new Set<string>()
+  return rows.flatMap((row): SessionRow[] => {
+    if (row.kind !== 'screen') return [row]
+    if (drawn.has(row.id)) return []
+    drawn.add(row.id)
+    const last = latest.get(row.id)!
+    return [last === row ? row : { ...row, seq: last.seq, screen: last.screen }]
+  })
 }
 
 const frozen = new WeakMap<Turn, SessionRow[]>()

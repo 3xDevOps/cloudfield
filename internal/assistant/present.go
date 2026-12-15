@@ -1,0 +1,75 @@
+package assistant
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/present"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+)
+
+// presentCaller serves assistant.present on the tool socket and passes every
+// other call on. No control-channel method serves it, so only the
+// Assistant's own tool socket reaches it.
+type presentCaller struct {
+	tools.Caller
+	s      *Service
+	m      *member
+	prompt func() (acphost.UserMessage, bool)
+}
+
+func (s *Service) presentCaller(m *member, next tools.Caller) presentCaller {
+	return presentCaller{Caller: next, s: s, m: m, prompt: s.preferenceCaller(m, nil).prompt}
+}
+
+func (c presentCaller) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
+	if method != protocol.MethodAssistantPresent {
+		return c.Caller.Call(ctx, method, params)
+	}
+	origin, _ := c.m.turn()
+	msg, ok := c.prompt()
+	svc := present.Service{Store: c.s.cfg.Store, Memory: c.s.cfg.Memory,
+		Record: func(ctx context.Context, _ domain.MemberID, sc protocol.Screen) (int64, error) {
+			return c.s.recordScreen(ctx, c.m, sc)
+		}}
+	res, perr := svc.Present(ctx, present.Call{Member: c.m.id, Caller: c.Caller, Origin: origin.AssistantOrigin, Prompt: msg, HavePrompt: ok}, params)
+	if perr != nil {
+		return nil, perr
+	}
+	raw, err := json.Marshal(res)
+	if err != nil {
+		return nil, &protocol.Error{Code: protocol.CodeInternal, Message: method + ": " + err.Error()}
+	}
+	return raw, nil
+}
+
+// RecordScreens appends each screen to the member's conversation in order;
+// a screen with a request id replaces the chip an earlier one drew.
+func (s *Service) RecordScreens(ctx context.Context, member domain.MemberID, screens []protocol.Screen) error {
+	m := s.member(member)
+	for _, sc := range screens {
+		if _, err := s.recordScreen(ctx, m, sc); err != nil {
+			return fmt.Errorf("assistant: record screen for request %s: %w", sc.RequestID, err)
+		}
+	}
+	return nil
+}
+
+// recordScreen puts a screen item in the member's conversation, as note
+// does a notice, and returns its sequence number.
+func (s *Service) recordScreen(ctx context.Context, m *member, sc protocol.Screen) (int64, error) {
+	write := func(live *acphost.Session) (int64, error) { return live.RecordScreen(sc) }
+	if live := m.live(); live != nil {
+		if seq, err := write(live.acp); !errors.Is(err, acphost.ErrClosed) {
+			return seq, err
+		}
+	}
+	m.op.Lock()
+	defer m.op.Unlock()
+	return s.appendLocked(ctx, m, acphost.Item{Kind: acphost.KindScreen, Screen: &sc}, write)
+}

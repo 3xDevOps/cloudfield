@@ -36,22 +36,17 @@ var myMemoryOps = []Op{
 	opOf("aether_my_memory_search", "Search my memory", "", true, "",
 		"Search the member's memory, past conversations and questions. Up to 5 excerpts.", myMemorySearch).
 		enum("kind", "rule", "lesson", "procedure", "context", "promise", "private", "conversation", "question").
-		offer(TierRead).switched("memory").calling(protocol.MethodAssistantMyMemorySearch),
+		offer(TierRead).switched(SwitchMemory).calling(protocol.MethodAssistantMyMemorySearch),
 	opOf("aether_my_memory_read", "Read a memory entry", "", true, "",
 		"Read a memory entry by path.", myMemoryRead).
-		offer(TierRead).switched("memory").calling(protocol.MethodAssistantMyMemoryRead),
+		offer(TierRead).switched(SwitchMemory).calling(protocol.MethodAssistantMyMemoryRead),
 	opOf("aether_my_memory_write", "Write a memory entry", "", false, "",
 		"Save to lessons/, procedures/, context/, promises/ or private/; read an entry before changing it.", myMemoryWrite).
 		enum("kind", "lesson", "procedure", "context", "promise", "private").
-		offer(TierReversible).switched("memory").calling(protocol.MethodAssistantMyMemoryWrite),
+		offer(TierReversible).switched(SwitchMemory).calling(protocol.MethodAssistantMyMemoryWrite),
 	opOf("aether_my_memory_retire", "Retire a memory entry", "", false, "",
 		"Retire an entry that is no longer true.", myMemoryRetire).
-		offer(TierReversible).switched("memory").calling(protocol.MethodAssistantMyMemoryRetire),
-}
-
-func (o Op) switched(sw string) Op {
-	o.Switch = sw
-	return o
+		offer(TierReversible).switched(SwitchMemory).calling(protocol.MethodAssistantMyMemoryRetire),
 }
 
 const (
