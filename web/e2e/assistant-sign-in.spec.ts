@@ -123,12 +123,17 @@ test('the sign-in terminal in the assistant panel keeps its size', async ({ page
   await expectSettled(page, signIns[0]!)
 })
 
-test('the assistant panel starts the first sign-in on its own, once', async ({ page, aether }) => {
+test('the assistant panel starts no sign-in until the member picks an agent', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   await signInAdmin(alice, aether.server)
   const signIns = await playSignIn(page, 'setup', false)
   await page.goto(alice.url)
   await page.getByRole('button', { name: 'Assistant' }).first().click()
+  const agents = page.getByRole('list', { name: 'Agents' })
+  await expect(agents).toBeVisible()
+  await page.waitForTimeout(500)
+  expect(signIns).toHaveLength(0)
+  await agents.getByRole('button', { name: 'Sign in' }).click()
   const pane = page.getByRole('region', { name: 'Sign in to Claude Code' })
   await expect(pane.getByRole('link', { name: 'Open sign-in page' })).toHaveAttribute('href', url)
   await expect(pane.locator('.xterm')).toHaveCount(0)
@@ -140,11 +145,6 @@ test('the assistant panel starts the first sign-in on its own, once', async ({ p
   await signIns[0]!.socket.close({ code: 1000 })
   await expect(pane.locator('.xterm-rows')).toContainText(prompt)
   await pane.getByRole('button', { name: 'Done' }).click()
-  await expect(page.getByRole('list', { name: 'Agents' })).toBeVisible()
-
-  await page.getByRole('button', { name: 'Close assistant' }).click()
-  await page.reload()
-  await page.getByRole('button', { name: 'Assistant' }).first().click()
-  await expect(page.getByRole('list', { name: 'Agents' })).toBeVisible()
+  await expect(agents).toBeVisible()
   expect(signIns).toHaveLength(1)
 })

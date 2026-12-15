@@ -1,7 +1,7 @@
 // The sign-in dialog opened from outside the Agents page: the launch dialog's
-// Add a login…, which returns with the new login picked, and the signed-out
+// Add a login…, which returns with the new login picked, the signed-out
 // band's Sign in again, which opens the dialog in place and never resizes its
-// terminal. The sign-ins run the stand-in `claude`; see sign-in.ts.
+// terminal, and the onboarding Agent row's Sign in. The sign-ins run the stand-in `claude`; see sign-in.ts.
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
@@ -10,6 +10,7 @@ import type { Locator, Page } from '@playwright/test'
 import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
 import { memberID } from './harness/setup'
+import { OnboardingWizard } from './pages/wizard'
 import { expectLink, memberWithStandIn, pasteCode, signInDialog } from './sign-in'
 
 test.skip(!dockerReachable(), 'a sign-in runs in a container of its own')
@@ -100,4 +101,28 @@ test("the signed-out band's Sign in again opens the dialog in place, and the ban
 
   await dialog.getByRole('button', { name: 'Cancel sign-in' }).click()
   await expect(dialog).toBeHidden({ timeout: 60_000 })
+})
+
+test('Sign in on the onboarding Agent row opens the dialog, and Run shows only once agent.list finds the login', async ({ page, aether }) => {
+  const alice = await memberWithStandIn(aether, 'alice', await aether.seedRepo('project'))
+  const wizard = await OnboardingWizard.open(page, alice.url)
+  await wizard.repository.use('project').click()
+  await wizard.repository.continue().click()
+  await wizard.expectStep('Agent')
+  const row = wizard.agent.row('Claude Code')
+  const signIn = row.getByRole('button', { name: 'Sign in to Claude Code' })
+  const dialog = signInDialog(page)
+
+  await signIn.click({ timeout: 90_000 })
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(signIn).toBeVisible()
+
+  await signIn.click()
+  await dialog.getByRole('button', { name: 'Start sign-in' }).click()
+  await expectLink(dialog)
+  await pasteCode(dialog, 'sub-ada')
+  await expect(dialog.getByRole('button', { name: 'Done' })).toBeVisible({ timeout: 60_000 })
+  await dialog.getByRole('button', { name: 'Done' }).click()
+  await expect(row.getByRole('button', { name: 'Run Claude Code' })).toBeVisible()
 })

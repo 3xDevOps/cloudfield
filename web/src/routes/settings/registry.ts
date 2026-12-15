@@ -2,9 +2,33 @@ import type { ComponentType } from 'react'
 import { Bell, Bot, Brain, Cable, Eye, Gauge, Globe, Monitor, Network, Rocket, Server, ServerCog, Settings, Sparkles } from '@/components/icons'
 import type { Capability } from '@/lib/capability'
 
-export type CategoryID = 'general' | 'launch' | 'agents' | 'connections' | 'notifications' | 'watches' | 'memory' | 'assistant' | 'children' | 'usage' | 'this-computer' | 'server' | 'machines' | 'remote-access'
+export type CategoryID =
+  | 'general'
+  | 'launch'
+  | 'agents'
+  | 'connections'
+  | 'notifications'
+  | 'watches'
+  | 'memory'
+  | 'assistant'
+  | 'children'
+  | 'usage'
+  | 'this-computer'
+  | 'server'
+  | 'machines'
+  | 'remote-access'
 
-export type Gates = { cap: Capability; admin: boolean; superAdmin: boolean; assistant: boolean; onboarding: boolean; member: boolean; workspace: boolean; autoUpdate: boolean; branchPrefix: boolean }
+export type Gates = {
+  cap: Capability
+  admin: boolean
+  superAdmin: boolean
+  assistant: boolean
+  onboarding: boolean
+  member: boolean
+  workspace: boolean
+  autoUpdate: boolean
+  branchPrefix: boolean
+}
 
 export type Category = {
   id: CategoryID

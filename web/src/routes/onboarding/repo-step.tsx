@@ -3,12 +3,15 @@ import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { message } from '@/lib/format'
 import { shellQuote } from '@/lib/shell'
 import { Button } from '@/components/ui/button'
+import { Callout } from '@/components/ui/callout'
+import { Code } from '@/components/ui/code'
 import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
 import { Input } from '@/components/ui/input'
+import { Spinner } from '@/components/ui/spinner'
 import { Label } from '@/components/ui/label'
 import { desktopBridge } from '@/components/shell/window-bar'
 import type { Api } from '@/lib/api'
@@ -49,6 +52,11 @@ export function RepoStep({
   onNext,
   mirrored = false,
   sourcePending = true,
+  baseMissing = false,
+  baseReady = false,
+  rechecking = false,
+  onRecheck,
+  extra,
 }: {
   client: Api
   caps: Capability
@@ -59,6 +67,14 @@ export function RepoStep({
   onNext: () => void
   mirrored?: boolean
   sourcePending?: boolean
+  /** The server answered that the workspace has no base branch yet. */
+  baseMissing?: boolean
+  /** The check found the base on the server. */
+  baseReady?: boolean
+  rechecking?: boolean
+  onRecheck?: () => void
+  /** Shown above the Continue row. */
+  extra?: ReactNode
 }) {
   // In the UI slice so walking back does not ask for a connected path again.
   const remembered = useStore((s) => s.onboardingRepo)
@@ -168,6 +184,7 @@ export function RepoStep({
     pushed?.state === 'up-to-date'
   // A clone the workspace has moved past would only get `! [rejected]`.
   const manual = !mirrored && !sourcePending && canWrite && (!pushed?.state || pushed.state === 'pushed')
+  const unpushed = baseMissing && !settled && !mirrored && canWrite
   const resolveCmds =
     pushed?.state === 'diverged'
       ? [
@@ -228,7 +245,10 @@ export function RepoStep({
       if (version !== linkVersion.current || !stillLinked(origin) || !pushAllowed.current) return
       const result = await client.localRepoPush(origin.workspace)
       const current = stillLinked(origin)
-      if (version === linkVersion.current && current) setConnected({ ...current, push: result })
+      if (version === linkVersion.current && current) {
+        setConnected({ ...current, push: result })
+        if (result.state === 'pushed' || result.state === 'up-to-date') onRecheck?.()
+      }
     } catch (err) {
       if (version === linkVersion.current && stillLinked(origin)) {
         setPushError(message(err))
@@ -315,6 +335,7 @@ export function RepoStep({
       <p className="text-ui-sm text-muted">Replace <code>&lt;server-id&gt;</code> with the server ID shown in Settings › Remote access, and the clone path below with yours.</p>
       {sourcePending && <p className="text-ui text-muted">Source ownership is unconfirmed. You can link the clone, but base pushes are unavailable until local-only ownership is confirmed.</p>}
       {workspace && <pre className="overflow-auto whitespace-pre-wrap break-words bg-chrome p-3 text-ui-sm">{`cloudfield link ${shellQuote('<server-id>')} --repo /absolute/path/to/clone --workspace ${shellQuote(workspace.id)}${canWrite && !mirrored && !sourcePending ? ` &&\ngit -C /absolute/path/to/clone push -u aether ${shellQuote(branch)}` : `\n${mirrored ? '# The mirrored base is server-owned; do not push it.' : '# Base pushes require write access and confirmed local-only ownership.'}`}`}</pre>}
+      {extra}
       {back}
     </section>
   }
@@ -535,7 +556,7 @@ export function RepoStep({
           ) : (
             canPush && (
               <>
-                <Button size="sm" disabled={pushing} onClick={() => void push()}>
+                <Button size="sm" variant={baseReady ? 'secondary' : 'primary'} disabled={pushing} onClick={() => void push()}>
                   {pushing ? 'Pushing…' : 'Push now'}
                 </Button>
                 {pushError && (
@@ -577,12 +598,27 @@ export function RepoStep({
               </div>
             </>
           )}
+          {unpushed && (
+            <Callout
+              tone="needs-you"
+              className="self-stretch"
+              actions={onRecheck && (
+                <Button size="sm" variant="secondary" aria-disabled={rechecking || undefined} aria-busy={rechecking || undefined} onClick={rechecking ? undefined : onRecheck}>
+                  {rechecking && <Spinner />}
+                  Check again
+                </Button>
+              )}
+            >
+              Push <Code>{branch}</Code> before you start a session. You can set up an agent first.
+            </Callout>
+          )}
+          {extra}
           <div className={`${actionRow} self-stretch`}>
             <Button
-              variant={canPush && !settled ? 'secondary' : 'primary'}
+              variant={canPush && !settled && !baseReady ? 'secondary' : 'primary'}
               onClick={onNext}
             >
-              Continue
+              {unpushed ? 'Continue without pushing' : 'Continue'}
             </Button>
             <Button variant="secondary" onClick={repoint}>
               Use a different repository
@@ -591,6 +627,7 @@ export function RepoStep({
           </div>
         </div>
       )}
+      {!connected && extra}
     </section>
   )
 }
