@@ -186,14 +186,12 @@ describe('Needs you cards', () => {
       useStore.getState().upsertRun(run({ id: 'run_h', task: 'held by Bob', mode: 'acp', acp: true, status: 'needs-attention', state: 'needs-you', stalled: 'message-behind-turn', reason: behind, controller_member_id: bob.id }))
     })
     const card = within(cards.getByLabelText('wait for CI'))
-    expect(card.getByText('Interrupting the turn also stops the subagents it started.')).toBeDefined()
-    fireEvent.click(await card.findByRole('button', { name: 'Interrupt' }))
+    fireEvent.click(await card.findByRole('button', { name: 'Interrupt', description: 'Interrupting the turn also stops the subagents it started.' }))
     expect(interrupt).toHaveBeenCalledWith('run_q')
     await waitFor(() => expect(card.getByRole('button', { name: 'Interrupt' })).toHaveProperty('disabled', true))
 
     const held = within(cards.getByLabelText('held by Bob'))
-    expect(held.getByRole('button', { name: 'Interrupt' })).toHaveProperty('disabled', true)
-    expect(held.getByText('Bob controls this session, so its turn is theirs to interrupt.')).toBeDefined()
+    expect(held.getByRole('button', { name: 'Interrupt', description: /Bob controls this session, so its turn is theirs to interrupt\.$/ })).toHaveProperty('disabled', true)
 
     act(() => useStore.setState((s) => ({ workspaces: { ...s.workspaces, [workspace.id]: { ...s.workspaces[workspace.id], role: 'viewer' } } })))
     await waitFor(() => expect(card.queryByRole('button', { name: 'Interrupt' })).toBeNull())
@@ -208,6 +206,13 @@ describe('Needs you cards', () => {
     await waitFor(() => expect(card.getByRole('button', { name: 'Open' })).toBeDefined())
     expect(card.queryByRole('button', { name: 'Interrupt' })).toBeNull()
     expect(card.queryByText('Interrupting the turn also stops the subagents it started.')).toBeNull()
+  })
+
+  it('keeps a git command in a reason on one line', async () => {
+    const reason = 'Diff not current: split it in the session with git repack -a -d --max-pack-size=64m, or close the session and Discard its checkout'
+    const cards = await showNeedsYou([{ ...base, kind: 'checkout-refused', run_id: 'run_r', title: 'repack the vendor tree', reason }])
+    const card = within(cards.getByLabelText('repack the vendor tree'))
+    expect(card.getByText('git repack -a -d --max-pack-size=64m').className).toContain('whitespace-nowrap')
   })
 
   it('shows an interrupt that failed in the server\'s words', async () => {

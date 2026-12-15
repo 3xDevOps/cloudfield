@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { toast } from 'sonner'
 import { DecisionButtons } from '@/components/decision-buttons'
@@ -302,7 +302,7 @@ function keepInView(element: HTMLElement | null) {
 }
 
 /** `refused`: the row's need turned to one a message does not answer; a typed draft stays in sight, unsendable. */
-function Reply({ item, onError, refused = false, onOpen, extra }: { item: AttentionItem; onError: (error?: string) => void; refused?: boolean; onOpen?: () => void; extra?: React.ReactNode }) {
+function Reply({ item, onError, refused = false, onOpen, extra, note }: { item: AttentionItem; onError: (error?: string) => void; refused?: boolean; onOpen?: () => void; extra?: React.ReactNode; note?: React.ReactNode }) {
   const [open, setOpen] = useState(false)
   const [body, setBody] = useState('')
   const [sent, setSent] = useState<{ text: string; key: string } | null>(null)
@@ -342,7 +342,7 @@ function Reply({ item, onError, refused = false, onOpen, extra }: { item: Attent
   }
   if (!open) {
     return (
-      <RequestActions>
+      <RequestActions extras={refused && note}>
         {refused && extra}
         {refused ? <RequestAction label="Open" onClick={onOpen} /> : <RequestAction label="Reply…" onClick={() => setOpen(true)} />}
       </RequestActions>
@@ -446,7 +446,7 @@ function OpenOrResume({ run, label, onOpen }: { run: RunRecord; label: string; o
 }
 
 /** The composer's Interrupt for a turn that messages wait behind, for whoever may steer the session while no other member controls it. */
-function InterruptTurn({ run, held, onError }: { run: RunRecord; held: boolean; onError: (error?: string) => void }) {
+function InterruptTurn({ run, held, note, onError }: { run: RunRecord; held: boolean; note: string; onError: (error?: string) => void }) {
   const maySteer = useMaySteer(run)
   const [state, setState] = useState<'idle' | 'busy' | 'done'>('idle')
   if (!maySteer) return null
@@ -461,7 +461,7 @@ function InterruptTurn({ run, held, onError }: { run: RunRecord; held: boolean; 
       setState('idle')
     }
   }
-  return <RequestAction label={state === 'busy' ? 'Interrupting…' : 'Interrupt'} variant="danger" disabled={held || state !== 'idle'} onClick={() => void interrupt()} />
+  return <RequestAction label={state === 'busy' ? 'Interrupting…' : 'Interrupt'} variant="danger" aria-describedby={note} disabled={held || state !== 'idle'} onClick={() => void interrupt()} />
 }
 
 /** A kept checkout's Discard, which asks first in the same dialog as the session's own Discard. */
@@ -495,6 +495,7 @@ function AttentionCard({ item }: { item: AttentionItem }) {
   const Inline = holder && answers ? undefined : refused ? undefined : inline(item, action?.kind === 'reply')
   const opens = action && action.kind === 'open' ? action.label : 'Open'
   const detail = shownDetail(item, reason)
+  const noteID = useId()
   return (
     <li>
       <RequestCard
@@ -509,8 +510,10 @@ function AttentionCard({ item }: { item: AttentionItem }) {
         meta={item.since && <RelativeTime at={item.since} compact />}
         description={(
           <>
-            <span className="text-text">{reason}</span>
-            {interrupts && <span className="mt-1 block text-muted">Interrupting the turn also stops the subagents it started.</span>}
+            <span className="text-text">
+              {/* A browser breaks lines after hyphens: a git command a reason names stays on one line, so it reads and copies whole. */}
+              {reason.split(/(git [a-z-]+(?: -[^\s,]+)+)/).map((part, i) => (i % 2 ? <span key={i} className="whitespace-nowrap">{part}</span> : part))}
+            </span>
             {detail && (
               <Clamped className="mt-1.5 max-h-[5lh]"><CodeBlock className="whitespace-pre-wrap">{detail}</CodeBlock></Clamped>
             )}
@@ -519,9 +522,20 @@ function AttentionCard({ item }: { item: AttentionItem }) {
         footer={(
           <RequestFooter className="static">
             {holder && answers && <p className="text-ui-sm text-muted">{holderName} controls this session, so the request is theirs to answer.</p>}
-            {holder && interrupts && <p className="text-ui-sm text-muted">{holderName} controls this session, so its turn is theirs to interrupt.</p>}
             {refused ? <InlineAnswer key={item.kind}>{(onError) => (
-              <Reply item={item} onError={onError} refused onOpen={openAction} extra={interrupts && run && <InterruptTurn run={run} held={Boolean(holder)} onError={onError} />} />
+              <Reply
+                item={item}
+                onError={onError}
+                refused
+                onOpen={openAction}
+                extra={interrupts && run && <InterruptTurn run={run} held={Boolean(holder)} note={noteID} onError={onError} />}
+                note={interrupts && (
+                  <div id={noteID} className="min-w-0 flex-1 text-ui-sm text-muted max-md:basis-full">
+                    <p>Interrupting the turn also stops the subagents it started.</p>
+                    {holder && <p>{holderName} controls this session, so its turn is theirs to interrupt.</p>}
+                  </div>
+                )}
+              />
             )}</InlineAnswer>
               : Inline ? <InlineAnswer key={ask}>{(onError) => <Inline item={item} onError={onError} />}</InlineAnswer> : (
               <RequestActions>
