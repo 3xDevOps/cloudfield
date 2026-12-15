@@ -237,7 +237,15 @@ func (s *Server) runGitStatus(ctx context.Context, member domain.MemberID, raw j
 	if err == nil {
 		result.Remotes, result.Upstream, err = call.native.Remotes(ctx, call.execution, state.Branch)
 	}
-	if err != nil && fromAssistant(ctx) && !errors.As(err, new(*runrepo.CommandError)) {
+	// The assistant gets no command output, which the screen does not judge.
+	if err != nil && fromAssistant(ctx) {
+		var failed *runrepo.CommandError
+		switch {
+		case errors.Is(err, runrepo.ErrTruncated):
+			return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: protocol.MethodRunGitStatus + ": " + runrepo.ErrTruncated.Error()}
+		case errors.As(err, &failed):
+			return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf("%s: %s exited %d", protocol.MethodRunGitStatus, failed.Operation, failed.Output.ExitCode)}
+		}
 		return nil, rpcError(err)
 	}
 	if err != nil {
