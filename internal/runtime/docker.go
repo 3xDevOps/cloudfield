@@ -175,6 +175,11 @@ func (d *Docker) Create(ctx context.Context, spec Spec) (ID, error) {
 	if err != nil {
 		return "", err
 	}
+	for _, m := range spec.Mounts {
+		if err = WriteHidden(m); err != nil {
+			return "", err
+		}
+	}
 	cfg, hostCfg := d.containerConfig(spec, containerRuntime)
 	hostCfg.CgroupParent = cgroupParent
 	var name string

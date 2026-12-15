@@ -192,6 +192,7 @@ func needOf(run *domain.Run, inputs []domain.RunInputRequest, held bool) *need {
 		return nil
 	}
 	background := run.Mode == domain.LaunchHeadless
+	inputs = withoutCarry(inputs)
 	for i := range inputs {
 		if inputs[i].SessionID == domain.SudoSessionID {
 			return &need{key: inputKey(&inputs[i]), body: "Permission requested", urgency: urgencyHigh, answer: inputs[i].ID}
@@ -248,6 +249,9 @@ func statusBody(run *domain.Run) string {
 		return "Agent not running: " + strings.TrimPrefix(run.Reason, domain.AgentNotRunningReasonPrefix)
 	}
 	if !run.NeedsAttention(false) {
+		if rest, ok := refusedChild(run); ok {
+			return rest
+		}
 		if run.OutcomeHeld() || !run.OutcomeUnseen || run.Status != domain.RunFailed {
 			return ""
 		}
@@ -301,6 +305,14 @@ func statusBody(run *domain.Run) string {
 		return "Agent failed"
 	}
 	return "Agent reported failure, review the result"
+}
+
+// refusedChild is the refusal of a subsession its carried parent's launch
+// could not start, while nobody has opened or archived it.
+func refusedChild(run *domain.Run) (string, bool) {
+	rest, ok := strings.CutPrefix(run.Reason, "provisioning: ")
+	return rest, ok && strings.HasPrefix(rest, domain.CarriedParentReasonPrefix) && run.Status == domain.RunFailed &&
+		run.FinishUnopened && run.ArchivedAt == nil
 }
 
 func firstInput(inputs []domain.RunInputRequest, kinds ...string) *domain.RunInputRequest {

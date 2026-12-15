@@ -140,7 +140,7 @@ func TestAKeptCheckoutIsToldOnceInTheStore(t *testing.T) {
 func TestCheckoutsKeptBeforeTheUpgradeAreToldAlready(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "aether.db")
-	raw := openLegacy(t, path, 171)
+	raw := openLegacy(t, path, 172)
 	if _, err := raw.Exec(`
 		INSERT INTO members (id, display_name, public_key, color, role, created_at)
 			VALUES ('m1', 'Ada', ?, '#e6194b', 'admin', 1);
@@ -157,7 +157,7 @@ func TestCheckoutsKeptBeforeTheUpgradeAreToldAlready(t *testing.T) {
 	}
 	db, err := Open(path)
 	if err != nil {
-		t.Fatalf("Open (migration from v171): %v", err)
+		t.Fatalf("Open (migration from v172): %v", err)
 	}
 	defer func() { _ = db.Close() }()
 	if untold, err := db.UntoldCheckouts(t.Context()); err != nil || len(untold) != 0 {

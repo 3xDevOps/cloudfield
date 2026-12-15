@@ -1,0 +1,207 @@
+package push
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+)
+
+func carryInput(id, title string, to domain.MemberID) domain.RunInputRequest {
+	return domain.RunInputRequest{ID: id, SessionID: domain.CarrySessionID, Kind: "permission", Title: title, For: to}
+}
+
+func TestEachCarryRequestIsPushedOnItsOwn(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone, bobs := h.subscribe(h.ada), h.subscribe(h.bob)
+	run := h.run(h.ada, "Fix the login form", domain.LaunchACP)
+	merge := carryInput("carry-merge", "Merge #7 into main", h.ada.ID)
+	publish := carryInput("carry-publish", "Publish fix-login-form: it was kept here", h.ada.ID)
+	changed := func(inputs ...domain.RunInputRequest) {
+		h.runs.set(run.ID, inputs...)
+		h.publish(run, events.RunInputPayload{PendingInputs: inputs})
+	}
+	topic := func(want string) {
+		t.Helper()
+		if got := phone.topic.Load(); got != topicOf(want) {
+			t.Fatalf("topic = %v, want %s's", got, want)
+		}
+	}
+
+	changed(merge)
+	phone.expect(t, notification{Title: "Fix the login form", Body: merge.Title, Run: string(run.ID)})
+	topic(merge.ID)
+	if got := phone.urgency.Load(); got != urgencyHigh {
+		t.Fatalf("urgency = %v, want %s", got, urgencyHigh)
+	}
+
+	// A second request while the first waits is pushed at once, under its
+	// own topic, so it does not replace the first.
+	changed(merge, publish)
+	phone.expect(t, notification{Title: "Fix the login form", Body: publish.Title, Run: string(run.ID)})
+	topic(publish.ID)
+
+	// The person answers the second first: only its push is cleared.
+	changed(merge)
+	phone.expect(t, notification{Title: "Fix the login form", Body: clearedBody, Run: string(run.ID), Clear: true})
+	topic(publish.ID)
+
+	changed()
+	phone.expect(t, notification{Title: "Fix the login form", Body: clearedBody, Run: string(run.ID), Clear: true})
+	topic(merge.ID)
+	expectQuiet(t, phone, bobs)
+}
+
+func TestACarryRequestGoesToTheMemberItIsFor(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone, bobs := h.subscribe(h.ada), h.subscribe(h.bob)
+	run := h.run(h.ada, "Fix the login form", domain.LaunchACP)
+	force := carryInput("carry-force", "Force-push fix-login-form to GitHub (history rewritten)", h.bob.ID)
+	h.runs.set(run.ID, force)
+	h.publish(run, events.RunInputPayload{PendingInputs: []domain.RunInputRequest{force}})
+	bobs.expect(t, notification{Title: "Fix the login form", Body: force.Title, Run: string(run.ID)})
+	phone.expectNone(t, testQuiet)
+}
+
+// A run's own permission beside a carry request is pushed as it was before
+// carry requests existed, with the run's words.
+func TestARunsOwnNeedIsPushedAsBeforeBesideACarryRequest(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	run := h.run(h.ada, "Upgrade the linter", domain.LaunchACP)
+	merge := carryInput("carry-merge", "Merge #7 into main", h.ada.ID)
+
+	h.runs.set(run.ID, domain.RunInputRequest{ID: "p1", SessionID: "s1", Kind: "permission"}, merge)
+	h.status(run, domain.RunNeedsAttention, domain.ActivityNeedsYou, "")
+	got := map[string]bool{}
+	for range 2 {
+		select {
+		case n := <-phone.received:
+			got[n.Body] = n == notification{Title: "Upgrade the linter", Body: n.Body, Run: string(run.ID)}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("pushes = %v, want the permission and the carry request", got)
+		}
+	}
+	if !got["Permission requested"] || !got[merge.Title] {
+		t.Fatalf("pushes = %v, want the run's permission and the carry request", got)
+	}
+	phone.expectNone(t, testQuiet)
+}
+
+// The sink keeps one message per run: a run that needs nothing of its own
+// shows its oldest waiting carry request there, until none waits.
+func TestASinkShowsTheOldestCarryRequestOfARun(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	heard := &sink{heard: make(chan string, 64)}
+	h.sink = heard
+	h.start()
+	run := h.run(h.ada, "Fix the login form", domain.LaunchACP)
+	merge := carryInput("carry-merge", "Merge #7 into main", h.ada.ID)
+	publish := carryInput("carry-publish", "Publish fix-login-form: it was kept here", h.ada.ID)
+	changed := func(inputs ...domain.RunInputRequest) {
+		h.runs.set(run.ID, inputs...)
+		h.publish(run, events.RunInputPayload{PendingInputs: inputs})
+	}
+
+	changed(merge, publish)
+	heard.expect(t, fmt.Sprintf("%s needs %q, answered by %q", run.ID, merge.Title, merge.ID))
+	changed(publish)
+	heard.expect(t, fmt.Sprintf("%s needs %q, answered by %q", run.ID, publish.Title, publish.ID))
+	changed()
+	select {
+	case got := <-heard.heard:
+		for got != string(run.ID)+" needs nothing" {
+			if !strings.HasPrefix(got, string(run.ID)+" needs \"Publish") {
+				t.Fatalf("sink heard %q, want the request cleared", got)
+			}
+			got = <-heard.heard
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the sink was not cleared when the last carry request closed")
+	}
+}
+
+// A carry request is the tree owner's whoever controls the session: a
+// control change pushes it to nobody else and not again.
+func TestACarryRequestStaysTheOwnersWhenControlChanges(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone, bobs := h.subscribe(h.ada), h.subscribe(h.bob)
+	run := h.run(h.ada, "Fix the login form", domain.LaunchACP)
+	merge := carryInput("carry-merge", "Merge acme/app#7 into main", h.ada.ID)
+	h.runs.set(run.ID, merge)
+	h.publish(run, events.RunInputPayload{PendingInputs: []domain.RunInputRequest{merge}})
+	phone.expect(t, notification{Title: "Fix the login form", Body: merge.Title, Run: string(run.ID)})
+	h.take(run, h.bob)
+	expectQuiet(t, phone, bobs)
+}
+
+// expectQuiet fails if any of devices is sent anything within one quiet
+// window.
+func expectQuiet(t *testing.T, devices ...*device) {
+	t.Helper()
+	time.Sleep(testQuiet)
+	for _, d := range devices {
+		select {
+		case got := <-d.received:
+			t.Fatalf("unexpected notification %+v", got)
+		default:
+		}
+	}
+}
+
+// A run with no carry request is read as it always was: only the run's
+// own read asks the scheduler for its state, whether it needs something
+// or nothing.
+func TestARunWithoutCarryRequestsIsReadOnlyByItsOwnRead(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	heard := &sink{heard: make(chan string, 64)}
+	h.sink = heard
+	h.start()
+	run := h.run(h.ada, "Upgrade the linter", domain.LaunchACP)
+	h.runs.set(run.ID, domain.RunInputRequest{ID: "p1", SessionID: "s1", Kind: "permission"})
+	h.publish(run, events.RunInputPayload{})
+	heard.expect(t, fmt.Sprintf("%s needs %q, answered by %q", run.ID, "Permission requested", "p1"))
+	h.runs.set(run.ID)
+	h.publish(run, events.RunInputPayload{})
+	heard.expect(t, string(run.ID)+" needs nothing")
+	h.runs.mu.Lock()
+	defer h.runs.mu.Unlock()
+	if len(h.runs.readers) == 0 {
+		t.Fatal("the run was never read")
+	}
+	for _, reader := range h.runs.readers {
+		if !strings.HasSuffix(reader, ".(*Service).readInputs") && !strings.HasSuffix(reader, ".(*Service).read") {
+			t.Fatalf("the scheduler was asked for the run's state by %s; readers %v", reader, h.runs.readers)
+		}
+	}
+}
+
+// A carry request that shows new words, such as a force push whose commits
+// changed while it waited, is pushed again once under its own topic.
+func TestACarryRequestWithNewWordsIsPushedAgainOnce(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	run := h.run(h.ada, "Fix the login form", domain.LaunchACP)
+	first := carryInput("carry-force", "Force-push fix-login-form to acme/app on GitHub (o1..n1, history rewritten)", h.ada.ID)
+	h.runs.set(run.ID, first)
+	h.publish(run, events.RunInputPayload{PendingInputs: []domain.RunInputRequest{first}})
+	phone.expect(t, notification{Title: "Fix the login form", Body: first.Title, Run: string(run.ID)})
+
+	next := carryInput("carry-force", "Force-push fix-login-form to acme/app on GitHub (o1..n2, history rewritten)", h.ada.ID)
+	for range 2 {
+		h.runs.set(run.ID, next)
+		h.publish(run, events.RunInputPayload{PendingInputs: []domain.RunInputRequest{next}})
+	}
+	phone.expect(t, notification{Title: "Fix the login form", Body: next.Title, Run: string(run.ID)})
+	phone.expectNone(t, testQuiet)
+}

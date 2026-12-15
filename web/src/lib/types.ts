@@ -92,6 +92,8 @@ export interface AttentionRequest {
   url?: string
   /** The ACP kind of the tool call a permission request is about, such as `execute` or `switch_mode`; absent from older servers. */
   tool_kind?: string
+  /** Set by the server on a carried session's request to its person (internal/carry): its options are the answers. */
+  carry?: boolean
 }
 
 /** In the order the server checks a session, as internal/protocol/attention.go lists them. */

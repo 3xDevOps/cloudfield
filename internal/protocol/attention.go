@@ -175,6 +175,10 @@ type AttentionRequest struct {
 	// ToolKind is the ACP kind of the tool call a permission request is
 	// about, such as execute or switch_mode.
 	ToolKind string `json:"tool_kind,omitempty"`
+	// Carry marks a carried session's request to its person: its options
+	// are its answers, given by the member it is for whoever controls the
+	// session.
+	Carry bool `json:"carry,omitempty"`
 }
 
 // AttentionOption.Kind is the ACP permission option kind: allow_once,

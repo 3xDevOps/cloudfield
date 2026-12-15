@@ -3,6 +3,8 @@ package sshd
 import (
 	"regexp"
 	"strings"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // These mirror web/src/lib/reasons.ts, which words the reasons
@@ -77,6 +79,13 @@ func plainReason(reason string) string {
 		}
 	}
 	return reason
+}
+
+// carriedParentRefusal returns the refusal a subsession's failed launch
+// gives when its carried parent keeps it to starting as a carried session.
+func carriedParentRefusal(reason string) (string, bool) {
+	rest, ok := strings.CutPrefix(reason, "provisioning: ")
+	return rest, ok && strings.HasPrefix(rest, domain.CarriedParentReasonPrefix)
 }
 
 // waitBrokenPrefix mirrors waitBrokenReasonPrefix in

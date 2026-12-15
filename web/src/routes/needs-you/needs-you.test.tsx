@@ -736,3 +736,47 @@ describe('an agent permission request on Needs you', () => {
     expect(cards.queryByRole('group', { name: 'Always allow' })).toBeNull()
   })
 })
+
+describe("a carried session's requests on Needs you", () => {
+  const mergeTitle = 'Merge acme/app#7 at 1a2b3c4 into main (squash, as ada-gh)'
+  const forceTitle = 'Force-push fix-login-form to acme/app on GitHub (o1a2b3c..n4d5e6f, 2 commits rewritten)'
+  const carried = (id: string, title: string, allow: string, deny: string): AttentionItem => ({
+    ...base, kind: 'permission', run_id: 'run_c', title: 'Fix the login form', reason: 'Permission requested',
+    request: {
+      id, kind: 'permission', title, carry: true,
+      options: [{ id: 'allow-once', label: allow, kind: 'allow_once' }, { id: 'deny-once', label: deny, kind: 'reject_once' }],
+    },
+  })
+  const items = [carried('carry-merge', mergeTitle, 'Merge', 'Not now'), carried('carry-force', forceTitle, 'Force push', 'Keep history')]
+
+  async function show() {
+    const cards = await showNeedsYou(items)
+    useStore.getState().upsertRun(run({ id: 'run_c', task: 'Fix the login form', controller_member_id: bob.id }))
+    const card = (title: string) => within(cards.getByText(title).closest('li')!)
+    return { cards, merge: card(mergeTitle), force: card(forceTitle) }
+  }
+
+  it('shows each request of one session with its whole title and the server labels, and its owner answers each by id while a peer controls the session', async () => {
+    const respond = vi.spyOn(api, 'runInputRespond').mockResolvedValue({ status: 'answered' })
+    onTestFinished(() => respond.mockRestore())
+    const { cards, merge, force } = await show()
+    expect(cards.queryByText(/controls this session/)).toBeNull()
+    expect(merge.queryByRole('button', { name: 'Review' })).toBeNull()
+    fireEvent.click(merge.getByRole('button', { name: 'Merge' }))
+    await waitFor(() => expect(respond).toHaveBeenCalledWith('run_c', 'carry-merge', 'allow-once'))
+    expect(await merge.findByText('Answered')).toBeDefined()
+    fireEvent.click(force.getByRole('button', { name: 'Keep history' }))
+    await waitFor(() => expect(respond).toHaveBeenCalledWith('run_c', 'carry-force', 'deny-once'))
+    expect(await force.findByText('Answered')).toBeDefined()
+  })
+
+  it("shows the server's refusal in its own words", async () => {
+    const refusal = 'run.input.respond: permission denied: allowing this needs Ada, whose GitHub login it uses'
+    const respond = vi.spyOn(api, 'runInputRespond').mockRejectedValue(new Error(refusal))
+    onTestFinished(() => respond.mockRestore())
+    const { merge } = await show()
+    fireEvent.click(merge.getByRole('button', { name: 'Merge' }))
+    expect(await merge.findByText(refusal)).toBeDefined()
+    expect(merge.queryByText('Answered')).toBeNull()
+  })
+})

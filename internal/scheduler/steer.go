@@ -421,7 +421,7 @@ func (s *Scheduler) killUnsupervised(ctx context.Context, id domain.RunID, actor
 			return err
 		}
 	}
-	s.touchRunCache(r.HomeMember())
+	s.touchRunCache(r.HomeMember(), id, r.WorkspaceID)
 	s.removeSidecar(id)
 	s.publishTimeline(ctx, r.WorkspaceID, id, actor, events.TimelineKill, "")
 	return nil

@@ -712,7 +712,7 @@ func (s *Scheduler) dropRecord(ctx context.Context, entry *supervised) {
 	if err := s.cfg.Store.SetRunSandboxReleased(ctx, run, time.Now().UTC()); err != nil {
 		slog.Warn("scheduler: record that the ended session has no sandbox", "run", run, "error", err)
 	}
-	s.touchRunCache(entry.memberID)
+	s.touchRunCache(entry.memberID, entry.runID, entry.workspaceID)
 	s.removeSidecar(run)
 	s.closeDone(entry)
 	s.mu.Lock()

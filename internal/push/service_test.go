@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -36,6 +37,8 @@ type fakeRuns struct {
 	afterInputs atomic.Pointer[func()]
 	// afterState runs once, at the next InputState, after it read.
 	afterState atomic.Pointer[func()]
+	// readers is the function that made each InputState call.
+	readers []string
 }
 
 func (f *fakeRuns) PendingInputs(run domain.RunID) []domain.RunInputRequest {
@@ -52,6 +55,11 @@ func (f *fakeRuns) PendingInputs(run domain.RunID) []domain.RunInputRequest {
 }
 
 func (f *fakeRuns) InputState(run domain.RunID) ([]domain.RunInputRequest, bool) {
+	if pc, _, _, ok := runtime.Caller(1); ok {
+		f.mu.Lock()
+		f.readers = append(f.readers, runtime.FuncForPC(pc).Name())
+		f.mu.Unlock()
+	}
 	inputs, held := f.PendingInputs(run), f.paused.Load()
 	if hook := f.afterState.Swap(nil); hook != nil {
 		(*hook)()
@@ -1141,6 +1149,93 @@ func TestAFailedReadDoesNotClearTheSink(t *testing.T) {
 
 // A subsession's failure is for its parent agent only: it is never pushed
 // or shown in the sink, whatever the parent does.
+// TestARefusedSubsessionIsClearedOnceOpenedOrArchived holds that a
+// subsession refused at launch, which only a carried session could run, is
+// pushed at once at any level until the person opens or archives it.
+func TestARefusedSubsessionIsClearedOnceOpenedOrArchived(t *testing.T) {
+	t.Parallel()
+	refusal := domain.CarriedParentReasonPrefix + " and it cannot right now: a repository uses Git LFS. Fix that, or start a new session."
+	for name, settle := range map[string]func(h *harness, child *domain.Run){
+		"opened": func(h *harness, child *domain.Run) {
+			if _, err := h.db.ClearRunFinishUnopened(h.ctx, child.ID); err != nil {
+				h.t.Fatal(err)
+			}
+			h.publish(child, events.RunFinishOpenedPayload{})
+		},
+		"archived": func(h *harness, child *domain.Run) {
+			at := time.Now()
+			if _, err := h.db.SetRunArchived(h.ctx, child.ID, &at); err != nil {
+				h.t.Fatal(err)
+			}
+			h.publish(child, events.RunArchivedPayload{})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			h.level(h.ada, protocol.NotifyBlockers)
+			phone := h.subscribe(h.ada)
+			parent := h.run(h.ada, "Lead the migration", domain.LaunchACP)
+			reserved, _, err := h.db.ReserveChild(h.ctx, &domain.ChildReservation{
+				ParentRunID: parent.ID, RootRunID: parent.ID, TreeKey: string(parent.ID), WorkspaceID: h.ws.ID,
+				OwnerID: h.ada.ID, AccountID: h.ada.ID, Harness: "claude", Mode: domain.LaunchACP, Task: "Port the schema",
+				IdempotencyKey: "child", RequestHash: "child",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			child := &domain.Run{ID: reserved.RunID, WorkspaceID: h.ws.ID, MemberID: h.ada.ID, Task: "Port the schema", Harness: "claude",
+				Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning, ParentRunID: parent.ID}
+			if err = h.db.CreateRunWithID(h.ctx, child); err != nil {
+				t.Fatal(err)
+			}
+			h.status(child, domain.RunFailed, "", "provisioning: "+refusal)
+			phone.expect(t, notification{Title: "Port the schema", Body: refusal, Run: string(child.ID)})
+			phone.expectNone(t, testQuiet)
+			settle(h, child)
+			phone.expect(t, notification{Title: "Port the schema", Body: clearedBody, Run: string(child.ID), Clear: true})
+		})
+	}
+}
+
+// Opening an ordinary run, one push follows for its failure or one it does
+// not follow, asks the scheduler nothing and changes nothing a device shows.
+func TestOpeningAnOrdinaryRunReadsNothing(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	heard := &sink{heard: make(chan string, 64)}
+	h.sink = heard
+	_ = h.svc.Close()
+	h.start()
+	h.level(h.ada, protocol.NotifyAll)
+	phone := h.subscribe(h.ada)
+	idle := h.run(h.ada, "Port the schema", domain.LaunchACP)
+	failed := h.run(h.ada, "Upgrade the linter", domain.LaunchACP)
+	if _, err := h.db.FinishRunReported(h.ctx, failed.ID, domain.RunNeedsAttention, "agent reported failure", domain.ActivityFailed, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.publish(failed, events.RunStatusPayload{To: domain.RunNeedsAttention, Activity: domain.ActivityFailed, OutcomeUnseen: true})
+	phone.expect(t, notification{Title: "Upgrade the linter", Body: "Agent reported failure, review the result", Run: string(failed.ID)})
+	// The sink takes the need after the watcher's last read: from then on
+	// the watcher waits for an event.
+	heard.expect(t, fmt.Sprintf("%s needs %q, answered by %q", failed.ID, "Agent reported failure, review the result", ""))
+	h.runs.mu.Lock()
+	before := len(h.runs.readers)
+	h.runs.mu.Unlock()
+	for _, run := range []*domain.Run{idle, failed} {
+		if _, err := h.db.ClearRunFinishUnopened(h.ctx, run.ID); err != nil {
+			t.Fatal(err)
+		}
+		h.publish(run, events.RunFinishOpenedPayload{})
+	}
+	phone.expectNone(t, testQuiet)
+	h.runs.mu.Lock()
+	defer h.runs.mu.Unlock()
+	if after := len(h.runs.readers); after != before {
+		t.Fatalf("opening asked the scheduler %d times: %v", after-before, h.runs.readers[before:])
+	}
+}
+
 func TestASubsessionOutcomeIsNeverPushed(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
