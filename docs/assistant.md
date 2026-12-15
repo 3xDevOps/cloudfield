@@ -149,7 +149,7 @@ no panel, no Assistant button or phone tab, no `Ctrl+Shift+Space`, no
 **Ask Cloudfield**, **Ask about this page** or **Ask the assistant to fix
 this session** in the palette, no **Fix this** or **Ask the assistant** on a
 failed session, no button beside a failing check or an open pull request,
-no **Ask Cloudfield** on an empty board and no **Stuck? Ask Cloudfield**
+no **Ask Cloudfield** on an empty board and no **Ask the Assistant (optional)**
 during setup. Each of those places keeps its own actions: **Retry
 Enhanced**, **Open in Standard**, **Sign in again** and the terminal login on
 a failed session, the check's link to GitHub, the pull request's number,
@@ -167,8 +167,8 @@ Settings → Assistant → Use the Assistant to use it`.
 Turning it off removes its sandboxes first (the one it runs in, the ready
 one and an agent install's), which ends a sign-in or install in progress,
 then stops the assistant's adapter, ending a turn that runs, and withdraws
-the approval cards that wait for a decision, so no notification announces
-them; its home, with the conversation, stays. A step that fails does not
+every approval card that has not started, whether it waits for a decision
+or was approved, so none runs and no notification announces one; its home, with the conversation, stays. A step that fails does not
 skip the others, and the server finishes the cleanup for every member who
 has it off when it starts again. Prompts still queued fail
 with the same error. Nothing is deleted: the conversation, sign-in, model,
@@ -195,8 +195,10 @@ Codex. An agent is ready when you signed it in for the assistant; a sign-in in
 your environment does not count, because your sessions can change it. A row that
 is not ready says `Not signed in for the assistant` and has **Sign in**.
 
-The first time you open the panel, while no agent has ever been signed in for
-the assistant, the panel starts the sign-in of the first agent the server
+**Developer nightly.** Open the Assistant and choose **Sign in** beside Claude
+Code or Codex. Close the panel to continue without the Assistant.
+**On v0.10.0**, the first time you open the panel, while no agent has ever
+been signed in for the assistant, the panel starts the sign-in of the first agent the server
 lists, Claude Code before Codex. It never starts one on its own again: the
 server reports `sign_in_recorded` in the assistant status once any agent's
 sign-in has begun (`<data>/assistant/<member>/signin/started`, kept when a
@@ -489,7 +491,8 @@ the card itself approves.
 The card's chip names a turn that did not come from the dashboard, such as
 **via ChatGPT** for a turn a connector started with
 [`aether_ask_assistant`](connectors.md#ask-your-assistant). That connector can
-also decide the card with `aether_decide_assistant_card`, by echoing its text. An approved card reads **Approved, running…** until its
+decline the card with `aether_decide_assistant_card`, by echoing its text;
+only you approve it, in the Cloudfield app. An approved card reads **Approved, running…** until its
 outcome is in the conversation.
 
 Every action is recorded in the transcript. The approval is written before the
@@ -641,8 +644,9 @@ uses grants`. The session gets the answer as inbox mail:
 chose option merge: "Merge now"`, then `This is not Ada's consent for
 releases, credentials, repository settings or other restricted actions.` An
 answer the grant does not cover waits on a card, and once you approve it the
-mail names you. A question asked `in_person` is refused to the assistant,
-card or not. The assistant answers each question once: a second answer is
+mail names you. A question with pictures, in a group, past version 1 or
+asked `in_person` is refused to the assistant before any card, with a
+grant or without, and the refusal suggests no grant. The assistant answers each question once: a second answer is
 refused with `your Assistant's answer to question q-… is already done since
 <time>`. An answer a server restart cut off is marked uncertain and never
 sent again.

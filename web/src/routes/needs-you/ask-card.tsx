@@ -26,22 +26,77 @@ export const optionLabel = (q: Pick<AttentionQuestion, 'options'>, id: string) =
  * delivery may have reached the session leaves its question answered, so the card leaves the list and the page
  * shows the refusal on its own (AnswerRefusals).
  */
-export const useAnswerRefusals = create<Record<string, { title: string; text: string }>>(() => ({}))
+export const useAnswerRefusals = create<Record<string, Refusal>>(() => ({}))
+
+/**
+ * A refusal's words and the workspace it belongs to; for a decision, whether it changed, was answered elsewhere or its
+ * pictures expired, whether a dismissal failed, and the place that sent it (`by`), which alone announces it.
+ */
+interface Refusal {
+  title: string
+  text: string
+  workspace: string
+  kind?: 'changed' | 'answered' | 'expired'
+  decision?: boolean
+  dismissal?: boolean
+  by?: string
+}
+
+/** Questions answered or dismissed on this page this visit, so their leaving the list is not taken for closing elsewhere. */
+export const answeredHere = new Set<string>()
+
+/** Whether the person still reaches a workspace: a refusal or receipt from one they lost is never shown again. */
+export const reaches = (workspaceID: string) => useStore.getState().workspaces[workspaceID] !== undefined
+
+/** The workspace of each question shown or answered here, so all that is kept about it goes when its workspace does. */
+const homes = new Map<string, string>()
+export const noteHome = (questionID: string, workspaceID: string) => void homes.set(questionID, workspaceID)
+const forgetters = new Set<(questions: Set<string>) => void>()
+/** Runs `forget` with the questions of the workspaces the person no longer reaches. */
+export const onWorkspaceLost = (forget: (questions: Set<string>) => void) => void forgetters.add(forget)
 
 useStore.subscribe((state, previous) => {
-  if (state.identityKey !== previous.identityKey) useAnswerRefusals.setState({}, true)
+  if (state.identityKey !== previous.identityKey) {
+    useAnswerRefusals.setState({}, true)
+    answeredHere.clear()
+    homes.clear()
+    return
+  }
+  if (state.workspaces === previous.workspaces) return
+  const all = useAnswerRefusals.getState()
+  const kept = Object.fromEntries(Object.entries(all).filter(([, refusal]) => state.workspaces[refusal.workspace] !== undefined))
+  if (Object.keys(kept).length !== Object.keys(all).length) useAnswerRefusals.setState(kept, true)
+  const lost = new Set([...homes].filter(([, workspaceID]) => state.workspaces[workspaceID] === undefined).map(([questionID]) => questionID))
+  if (lost.size === 0) return
+  for (const questionID of lost) {
+    homes.delete(questionID)
+    answeredHere.delete(questionID)
+  }
+  for (const forget of forgetters) forget(lost)
 })
 
-const refused = (id: string, refusal?: { title: string; text: string }) =>
+export const refused = (id: string, refusal?: Refusal) =>
   useAnswerRefusals.setState((all) => {
     const { [id]: _, ...rest } = all
     return refusal ? { ...rest, [id]: refusal } : rest
   }, true)
 
-/** The refusals of answers whose question is no longer listed, each until the person dismisses it. */
-export function AnswerRefusals({ listed }: { listed: string[] }) {
+/** The refusals of answers whose question is no longer listed; with `decisions`, only those of decisions. */
+export function useDepartedRefusals(listed: string[], decisions = false): [string, Refusal][] {
   const refusals = useAnswerRefusals()
-  const gone = Object.entries(refusals).filter(([id]) => !listed.includes(id))
+  return Object.entries(refusals).filter(([id, refusal]) => !listed.includes(id) && (!decisions || refusal.decision === true))
+}
+
+/** The refusals of answers whose question is no longer listed, each until the person dismisses it. */
+export function AnswerRefusals({ listed, decisions = false, surface = 'needs-you', onHistory = () => useStore.getState().navigate('needs-you', { tab: 'history' }) }: {
+  listed: string[]
+  /** Only decisions' refusals, as the Assistant shows. */
+  decisions?: boolean
+  /** The place showing them: only the one that sent an answer announces its refusal. */
+  surface?: string
+  onHistory?: () => void
+}) {
+  const gone = useDepartedRefusals(listed, decisions)
   if (gone.length === 0) return null
   return (
     <div className="mb-3 flex flex-col gap-3">
@@ -49,9 +104,16 @@ export function AnswerRefusals({ listed }: { listed: string[] }) {
         <Callout
           key={id}
           tone="failed"
-          role="alert"
+          role={refusal.by === undefined || refusal.by === surface ? 'alert' : undefined}
           title={`Your answer to ${refusal.title}`}
-          actions={<Button size="sm" variant="secondary" onClick={() => refused(id)}>Dismiss</Button>}
+          actions={(
+            <>
+              {refusal.kind === 'answered' && (
+                <Button size="sm" variant="secondary" onClick={onHistory}>View answer</Button>
+              )}
+              <Button size="sm" variant="secondary" onClick={() => refused(id)}>Dismiss</Button>
+            </>
+          )}
         >
           {refusal.text}
         </Callout>
@@ -126,11 +188,13 @@ function Answer({ item, question: q, followUp, dismiss, onDone }: {
     const same = sameIdentity()
     try {
       const { state } = await act()
-      if (!same()) return
+      if (!same() || !reaches(item.workspace_id)) return
+      noteHome(q.id, item.workspace_id)
+      answeredHere.add(q.id)
       onDone(state === 'answered_late' ? 'Sent: the session reads it after its default' : state === 'dismissed' ? 'Dismissed' : 'Answered')
       void refreshAttention()
     } catch (err) {
-      if (same()) refused(q.id, { title: item.title, text: message(err) })
+      if (same() && reaches(item.workspace_id)) refused(q.id, { title: item.title, text: message(err), workspace: item.workspace_id })
     } finally {
       setBusy(null)
     }
@@ -206,14 +270,23 @@ function Answer({ item, question: q, followUp, dismiss, onDone }: {
  * deadline, and its answers. `wentAhead` is one that took its default: while the server would admit a late answer
  * (`answers`), Send a different answer sends one. `focused` is the question a link opened Needs you at.
  */
-export function AskCard({ item, wentAhead = false, focused = false }: { item: AttentionItem; wentAhead?: boolean; focused?: boolean }) {
+export function AskCard({ item, wentAhead = false, focused = false, onAnswerAgain, sent }: {
+  item: AttentionItem
+  wentAhead?: boolean
+  focused?: boolean
+  /** Replaces Send a different answer's inline answers, for a decision whose pictures need review first. */
+  onAnswerAgain?: () => void
+  /** What an answer sent from elsewhere on the page, such as Focus, did. */
+  sent?: string
+}) {
   const q = item.question!
   const navigate = useStore((s) => s.navigate)
   const run = useStore((s) => s.runs[item.run_id])
   const viewer = useStore((s) => s.info?.member.id)
   const holder = run?.controller_member_id && run.controller_member_id !== viewer ? run.controller_member_id : undefined
   const holderName = useStore((s) => (holder ? memberName(s, holder) : undefined))
-  const [done, setDone] = useState<string>()
+  const [answered, setDone] = useState<string>()
+  const done = answered ?? sent
   const refusal = useAnswerRefusals((s) => s[q.id]?.text)
   const [again, setAgain] = useState(false)
   const ref = useRef<HTMLLIElement>(null)
@@ -253,7 +326,7 @@ export function AskCard({ item, wentAhead = false, focused = false }: { item: At
             {answers && <Answer key={q.id} item={item} question={q} followUp={q.ended === true && !q.to_parent} dismiss={q.ended === true && !wentAhead} onDone={setDone} />}
             {refusal && <p role="alert" className="text-ui-sm break-words text-state-failed">{refusal}</p>}
             <RequestActions>
-              {wentAhead && !again && !done && !holder && q.answers && <RequestAction label="Send a different answer" onClick={() => setAgain(true)} />}
+              {wentAhead && !again && !done && !holder && q.answers && <RequestAction label="Send a different answer" onClick={() => (onAnswerAgain ? onAnswerAgain() : setAgain(true))} />}
               <RequestAction label="Open session" onClick={open} />
             </RequestActions>
           </RequestFooter>

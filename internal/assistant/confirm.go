@@ -110,7 +110,7 @@ func (s *Service) approver(m *member) func(context.Context, protocol.AssistantCo
 			// A card its turn's entry does not list cannot be found from it,
 			// so it does not stay open.
 			if err = s.cfg.Store.AddAssistantQueueCard(context.WithoutCancel(ctx), m.id, entry, c.ID); err != nil {
-				err = errors.Join(fmt.Errorf("record the card on its queued prompt: %w", err), s.withdraw(context.WithoutCancel(ctx), m, c.ID))
+				err = errors.Join(fmt.Errorf("record the card on its queued prompt: %w", err), s.withdraw(context.WithoutCancel(ctx), m, c.ID, errSessionEnded))
 			}
 		}
 		if err == nil && answer == nil {

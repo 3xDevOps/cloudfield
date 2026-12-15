@@ -1,5 +1,7 @@
 import type { Tone } from '@/components/ui/status-dot'
 import type { AssistantActionRecord, AssistantConfirmation } from '@/lib/assistant-types'
+import { phrases, readTools, toolMethods, toolRows } from '@/lib/assistant-tools'
+import { record, text, type Phrase } from '@/lib/assistant-tools/row'
 import { routeFromQuery } from '@/lib/url-state'
 import type { SessionToolCall } from '@/lib/session-types'
 import type { SessionRow, Turn } from '@/store/session-rows'
@@ -45,60 +47,10 @@ export interface AssistantView {
   actions: AssistantAction[]
 }
 
-/** The RPC methods each acting tool may call, by its input where it says which: what a pending card and an action record name. */
-const toolMethods: Record<string, string | string[] | ((input: Record<string, unknown>) => string | undefined)> = {
-  aether_launch_session: 'run.launch',
-  aether_message_session: 'run.inject',
-  aether_stop_session: (input) => (text(input.outcome) ? 'run.close' : 'run.kill'),
-  aether_pause_session: 'run.pause',
-  aether_resume_session: 'run.resume',
-  aether_save_environment: 'env.save',
-  aether_pr_merge: 'run.pr.merge',
-  aether_pr_create: 'run.pr.create',
-  // The question the answer_id names decides: an agent's or a teammate's.
-  aether_answer: ['run.input.respond', 'run.room.post'],
-  aether_decide_approval: 'run.input.respond',
-  aether_session_lifecycle: (input) => ({ relaunch: 'run.relaunch', protect: 'run.protect', unprotect: 'run.protect', archive: 'run.archive', restore: 'run.archive' } as Record<string, string>)[text(input.action) ?? ''],
-  aether_switch_session_mode: 'run.mode.switch',
-  aether_handoff_session: 'run.handoff',
-  aether_discard_checkout: 'run.discard',
-  aether_remember: 'assistant.remember',
-  aether_forget: 'assistant.forget',
-  aether_my_memory_write: 'assistant.my_memory.write',
-  aether_my_memory_retire: 'assistant.my_memory.retire',
-  aether_memory_add: 'memory.add',
-  aether_memory_pin: (input) => (input.pin === false ? 'memory.unpin' : 'memory.pin'),
-  aether_watch: (input) => (text(input.watch_id) ? 'watch.update' : 'watch.create'),
-  aether_unwatch: 'watch.delete',
-}
-
-function toolMethod(tool: string, input: Record<string, unknown>): string[] {
+export function toolMethod(tool: string, input: Record<string, unknown>): string[] {
   const method = toolMethods[tool]
   const named = typeof method === 'function' ? method(input) : method
   return named === undefined ? [] : [named].flat()
-}
-
-const readTools: Record<string, [string, string]> = {
-  aether_list_sessions: ['session list', 'session lists'],
-  aether_get_session: ['session', 'sessions'],
-  aether_session_history: ['session conversation', 'session conversations'],
-  aether_session_changes: ['session diff', 'session diffs'],
-  aether_list_workspaces: ['workspace list', 'workspace lists'],
-  aether_get_workspace: ['workspace', 'workspaces'],
-  aether_list_agents: ['agent list', 'agent lists'],
-  aether_usage: ['usage report', 'usage reports'],
-  aether_environment_status: ['environment status', 'environment statuses'],
-  aether_docs: ['guide', 'guides'],
-  aether_view_context: ['view context', 'view contexts'],
-  aether_memory_search: ['memory search', 'memory searches'],
-  aether_needs_attention: ['attention list', 'attention lists'],
-  aether_pr_status: ['pull request', 'pull requests'],
-  aether_overlaps: ['overlap report', 'overlap reports'],
-  aether_activity_summary: ['activity summary', 'activity summaries'],
-  aether_changes: ['change list', 'change lists'],
-  aether_launch_options: ['launch options', 'launch options'],
-  aether_integration: ['integration status', 'integration statuses'],
-  aether_watches: ['watch list', 'watch lists'],
 }
 
 /** The Aether tool a call's `tool_name` names: Claude Code's `mcp__aether__aether_get_session`, or a bare name. */
@@ -153,14 +105,6 @@ function parsed(value: unknown): unknown {
   }
 }
 
-function record(value: unknown): Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
-}
-
-function text(value: unknown): string | undefined {
-  return typeof value === 'string' && value !== '' ? value : typeof value === 'number' ? String(value) : undefined
-}
-
 /**
  * A deep link the result names. A dashboard link opens in this app whatever
  * its host, since the server writes its own configured dashboard address;
@@ -186,23 +130,17 @@ function runTarget(id: string): ActionTarget {
   return { kind: 'run', id, route: { name: 'run', params: { runId: id } } }
 }
 
-function target(tool: string, input: Record<string, unknown>, result: Record<string, unknown>, saved?: AssistantActionRecord): ActionTarget | undefined {
-  if (tool === 'aether_remember') {
-    const id = text(record(result.preference).id)
-    return id ? { kind: 'preference', id, route: { name: 'settings', params: { section: 'memory', entry: id } } } : undefined
-  }
-  if (tool === 'aether_forget' || tool === 'aether_my_preferences') return undefined
-  if (tool === 'aether_pr_merge' || tool === 'aether_pr_create') {
-    const url = text(record(result.pull_request).url) ?? text(result.pr_url) ?? text(record(result.pr).url)
-    if (url) return { kind: 'pr', id: url, url }
-  }
+export function target(tool: string, input: Record<string, unknown>, result: Record<string, unknown>, saved?: AssistantActionRecord): ActionTarget | undefined {
+  const row = toolRows[tool]
+  const own = row?.target?.(input, result)
+  if (own !== undefined) return own ?? undefined
   const link = text(result.link) ?? text(result.url) ?? text(record(result.launch).url)
   const linked = link ? linkTarget(link) : undefined
   if (linked) return linked
   const ids = record(result.ids)
   const run = text(saved?.result?.run_id) ?? text(result.run_id) ?? text(record(result.run).id) ?? text(ids.run_id)
   const runID = run ?? text(input.run_id)
-  if (tool === 'aether_save_environment') return { kind: 'environment', id: 'environment', route: { name: 'environment', params: {} } }
+  if (row?.unlinked) return row.unlinked
   if (runID) return runTarget(runID)
   const workspace = text(input.workspace_id)
   if (workspace) return { kind: 'workspace', id: workspace, route: { name: 'workspace', params: { workspaceId: workspace } } }
@@ -604,83 +542,6 @@ export interface ActionNames {
   sharer: (id: string) => string | undefined
 }
 
-type Verb = [imperative: string, past: string, present: string]
-
-const words = (verb: string): Verb => {
-  const stem = verb.replace(/e$/, '')
-  return [verb.charAt(0).toUpperCase() + verb.slice(1), `${verb.charAt(0).toUpperCase() + verb.slice(1)}${verb.endsWith('e') ? 'd' : 'ed'}`, `${stem.charAt(0).toUpperCase() + stem.slice(1)}ing`]
-}
-
-const runVerb = (verb: Verb, suffix = '') => ({ verb, object: (a: AssistantAction, n: ActionNames) => `session ${runName(a, n)}${suffix}` })
-
-function runName(action: AssistantAction, names: ActionNames): string {
-  const id = text(action.input.run_id) ?? (action.target?.kind === 'run' ? action.target.id : undefined)
-  return id ? names.run(id) ?? id : ''
-}
-
-function launchObject(kind: string) {
-  return (action: AssistantAction, names: ActionNames) => {
-    const workspace = text(action.input.workspace_id)
-    const agent = text(action.input.harness)
-    return [kind, workspace && `on ${names.workspace(workspace) ?? workspace}`, agent && `with ${names.agent(agent) ?? agent}`].filter(Boolean).join(' ')
-  }
-}
-
-function prName(action: AssistantAction, names: ActionNames): string {
-  const result = record(action.result)
-  const number = text(result.number) ?? text(record(result.pull_request).number) ?? text(record(result.pr).number) ?? text(action.input.number) ?? text(action.input.pr_number)
-  return number ? `PR #${number}` : `the pull request of session ${runName(action, names)}`
-}
-
-function alreadyGone(action: AssistantAction): boolean {
-  return action.state === 'done' && record(action.result).state === 'not_found'
-}
-
-const phrases: Record<string, { verb: Verb | ((action: AssistantAction) => Verb); object: (action: AssistantAction, names: ActionNames) => string }> = {
-  aether_launch_session: { verb: ['Launch', 'Launched', 'Launching'], object: launchObject('session') },
-  aether_message_session: runVerb(['Message', 'Messaged', 'Messaging']),
-  aether_stop_session: {
-    verb: (a) => (text(a.input.outcome) ? ['Close', 'Closed', 'Closing'] : ['Stop', 'Stopped', 'Stopping']),
-    object: (a, n) => `session ${runName(a, n)}${text(a.input.outcome) ? ` as ${text(a.input.outcome)}` : ''}`,
-  },
-  aether_pause_session: runVerb(['Pause', 'Paused', 'Pausing']),
-  aether_resume_session: runVerb(['Resume', 'Resumed', 'Resuming']),
-  aether_close_session: runVerb(['Close', 'Closed', 'Closing']),
-  aether_mark_reviewed: runVerb(['Mark', 'Marked', 'Marking'], ' reviewed'),
-  aether_answer: runVerb(['Answer', 'Answered', 'Answering']),
-  aether_decide_approval: { verb: ['Decide', 'Decided', 'Deciding'], object: (a, n) => `an approval for session ${runName(a, n)}` },
-  aether_pr_merge: {
-    verb: (a) => (record(a.result).write === 'pending' && record(a.result).merged === false ? ['Queue to merge', 'Queued to merge', 'Queueing to merge'] : ['Merge', 'Merged', 'Merging']),
-    object: prName,
-  },
-  aether_save_environment: { verb: ['Save', 'Saved', 'Saving'], object: () => 'your environment' },
-  aether_remember: { verb: ['Remember', 'Remembered', 'Remembering'], object: () => 'a preference' },
-  aether_forget: { verb: ['Forget', 'Forgotten', 'Forgetting'], object: () => 'a preference' },
-  aether_my_preferences: { verb: ['Read', 'Read', 'Reading'], object: () => 'your preferences' },
-  aether_session_lifecycle: { verb: (a) => words(text(a.input.action) ?? 'change'), object: (a, n) => `session ${runName(a, n)}` },
-  aether_switch_session_mode: { verb: ['Switch', 'Switched', 'Switching'], object: (a, n) => `session ${runName(a, n)} to ${text(a.input.mode) ?? 'another'} mode` },
-  aether_handoff_session: { verb: ['Hand off', 'Handed off', 'Handing off'], object: (a, n) => `session ${runName(a, n)} to ${text(a.input.to_member_id) ?? 'a teammate'}` },
-  aether_pr_create: { verb: ['Open', 'Opened', 'Opening'], object: (a, n) => `a pull request for session ${runName(a, n)}` },
-  aether_discard_checkout: { verb: ['Discard', 'Discarded', 'Discarding'], object: (a, n) => `the kept checkout of session ${runName(a, n)}` },
-  aether_memory_add: { verb: ['Add', 'Added', 'Adding'], object: (a) => (text(a.input.kind) ? `a ${text(a.input.kind)} note` : 'a note') },
-  aether_memory_pin: { verb: (a) => (a.input.pin === false ? ['Unpin', 'Unpinned', 'Unpinning'] : ['Pin', 'Pinned', 'Pinning']), object: (a) => `note ${text(a.input.id) ?? ''}`.trimEnd() },
-  aether_watch: {
-    verb: (a) => !text(a.input.watch_id) ? ['Watch', 'Started watching', 'Starting to watch']
-      : a.input.paused === true ? ['Pause', 'Paused', 'Pausing'] : a.input.paused === false ? ['Resume', 'Resumed', 'Resuming'] : ['Change', 'Changed', 'Changing'],
-    object: (a, n) => {
-      const watch = text(a.input.watch_id)
-      const pr = text(a.input.pr)
-      if (watch) return `watch ${watch}`
-      if (pr) return `PR ${pr}`
-      return text(a.input.run_id) ? `session ${runName(a, n)}` : ''
-    },
-  },
-  aether_unwatch: {
-    verb: (a) => (alreadyGone(a) ? ['Delete', 'Found no', 'Deleting'] : ['Delete', 'Deleted', 'Deleting']),
-    object: (a) => `watch ${text(a.input.watch_id) ?? ''}`.trimEnd() + (alreadyGone(a) ? ' to delete' : ''),
-  },
-}
-
 export type PreferenceFacts =
   | { kind: 'saved'; text: string; id: string; updated_at: string }
   | { kind: 'updated'; text: string; id: string; updated_at: string; previous: { text: string; workspace_id?: string } }
@@ -726,7 +587,7 @@ function preferenceSummary(facts: PreferenceFacts): string {
 export function actionSummary(action: AssistantAction, names: ActionNames): string {
   const facts = preferenceFacts(action)
   if (facts) return preferenceSummary(facts)
-  const phrase = phrases[action.tool] ?? { verb: ['Use', 'Used', 'Using'] as Verb, object: () => action.tool }
+  const phrase: Phrase = phrases[action.tool] ?? { verb: ['Use', 'Used', 'Using'], object: () => action.tool }
   const [imperative, past, present] = typeof phrase.verb === 'function' ? phrase.verb(action) : phrase.verb
   const verb = action.state === 'done' ? past : action.state === 'running' || action.state === 'approval' ? present : imperative
   return `${verb} ${phrase.object(action, names)}`.trimEnd()

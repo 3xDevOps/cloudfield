@@ -3,8 +3,12 @@ package sshd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
 
 	grants "github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -103,7 +107,7 @@ func TestAssistantAnswersAQuestionOnce(t *testing.T) {
 		t.Fatalf("second card answer = %v, want it refused", perr)
 	}
 	inPerson := askOwner(t, svc, e.run.ID, "k3", protocol.CoordQuestionChoice{InPerson: true})
-	if _, perr := answer(turn, inPerson); perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "is for a person") {
+	if _, perr := answer(turn, inPerson); perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "is marked for a person") {
 		t.Fatalf("answer to an in-person question = %v, want it refused", perr)
 	}
 
@@ -115,5 +119,59 @@ func TestAssistantAnswersAQuestionOnce(t *testing.T) {
 	}
 	if !strings.Contains(bodies[1], "was answered: "+name+" chose option merge") || strings.Contains(bodies[1], "consent") {
 		t.Fatalf("reply to a card's answer = %q, want it to name the person", bodies[1])
+	}
+}
+
+// The Assistant cannot answer a question with pictures, a group or a
+// later version, whatever version its params name, even on a card. Its
+// answer to a plain question is pinned to the version judged, so a
+// replacement before the answer is written is refused, records no answer
+// and marks the Assistant's answer failed, free to be given again.
+func TestAssistantCannotAnswerAQuestionWithPicturesOrALaterVersion(t *testing.T) {
+	e, svc := newQuestionEnv(t)
+	assistant := e.srv.AssistantLocal(e.member.ID)
+	turn := grants.WithVoucher(t.Context(), grants.Voucher{Turn: "entry-1"})
+	refused := func(id string, params json.RawMessage) {
+		t.Helper()
+		out, perr := assistant.Call(turn, protocol.MethodQuestionAnswer, params)
+		if perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "the Assistant cannot answer it") {
+			t.Fatalf("Assistant's answer %s = %s, %v; want it refused", params, out, perr)
+		}
+		if q, err := e.db.QuestionByID(t.Context(), id); err != nil || q.State != protocol.QuestionOpen {
+			t.Fatalf("question = %+v, %v; want it open", q, err)
+		}
+	}
+	pictures := askPictures(t, e, svc, e.run, "k1", false)
+	refused(pictures, json.RawMessage(`{"question_id":"`+pictures+`","option_id":"merge","Version":2}`))
+	refused(pictures, json.RawMessage(`{"question_id":"`+pictures+`","option_id":"merge"}`))
+	grouped := askOwner(t, svc, e.run.ID, "k2", protocol.CoordQuestionChoice{Default: "wait", Group: &protocol.QuestionGroup{ID: "release"},
+		Options: []protocol.CoordQuestionOption{{ID: "wait", Label: "Wait for the review"}, {ID: "merge", Label: "Merge now"}}})
+	refused(grouped, json.RawMessage(`{"question_id":"`+grouped+`","text":"merge it"}`))
+
+	plain := askOwner(t, svc, e.run.ID, "k3", protocol.CoordQuestionChoice{})
+	judged, err := e.db.QuestionByID(t.Context(), plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packet := retainPictures(t, e, e.run)
+	if _, perr := svc.Ask(t.Context(), e.run.ID, protocol.CoordAskParams{To: protocol.CoordAskOwner, Body: "Merge #12 now? (k3)",
+		IdempotencyKey: "k3-2", Replaces: plain, CoordQuestionChoice: pictureChoice(packet, "ar1", false)}); perr != nil {
+		t.Fatal(perr)
+	}
+	ctx := context.WithValue(turn, assistantCallKey{}, true)
+	a := store.QuestionAnswer{ID: plain, OptionID: "merge", Version: 2, Key: "k-assistant", By: e.member.ID, ByName: e.member.DisplayName}
+	if perr := e.srv.intendDelegateAnswer(ctx, e.member.ID, judged, &a); perr != nil || a.Version != 1 {
+		t.Fatalf("intend on the version judged = %v, version %d; want it pinned to 1", perr, a.Version)
+	}
+	if _, err = svc.AnswerQuestion(ctx, a); !errors.Is(err, store.ErrQuestionChanged) {
+		t.Fatalf("answer after a replacement = %v, want the question changed", err)
+	}
+	_ = e.srv.failDelegateAnswer(ctx, a, &protocol.Error{Code: protocol.CodeConflict, Message: "changed"})
+	if q, qerr := e.db.QuestionByID(t.Context(), plain); qerr != nil || q.State != protocol.QuestionOpen || q.AnswerKind != "" {
+		t.Fatalf("question = %+v, %v; want it open with no answer", q, qerr)
+	}
+	if held, ierr := e.db.IntendDelegateAction(t.Context(), store.DelegateAction{Member: e.member.ID, NeedKey: domain.QuestionNeed(plain),
+		Call: protocol.MethodQuestionAnswer, At: time.Now()}); ierr != nil || held != nil {
+		t.Fatalf("intend again = %+v, %v; want the failed answer free to be given again", held, ierr)
 	}
 }

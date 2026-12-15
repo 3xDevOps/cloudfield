@@ -12,6 +12,7 @@ import { ApprovalChoice, AutoApproveConfirm } from '@/components/assistant/appro
 import { AssistantSheet, AutoApproveSuggestion } from '@/components/assistant/suggestion'
 import { assistantRows, Transcript, unsent } from '@/components/assistant/transcript'
 import { Confirm } from '@/components/confirm'
+import { AssistantDecisions } from '@/components/focus/assistant-decisions'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
@@ -173,9 +174,11 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
   if (status.state === 'setup') {
     const prompts = unsent(status.queue ?? [], undefined)
     return (
-      <div className="flex min-h-0 flex-1 flex-col">
+      // Cards, decisions and setup share one height: setup stays reachable by scrolling past them.
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         <DecidedCard />
         {cards}
+        <AssistantDecisions />
         {prompts.length > 0 && (
           <div className="flex max-h-[30%] min-h-0 shrink-0 flex-col gap-2 overflow-y-auto px-3 pt-3">
             {prompts.map((entry) => <QueuedPrompt key={entry.id} entry={entry} />)}
@@ -220,6 +223,7 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
           }} />
         </>
       )}
+      <AssistantDecisions />
       {connection && session?.stream !== 'refused' && hasRows && (
         <p role="status" className="shrink-0 px-3 pb-1 text-ui-sm text-muted">{connection}</p>
       )}
@@ -407,9 +411,10 @@ export function AssistantPanel() {
   // Closed, the stream stays up only while the assistant works or waits on an approval.
   const streamable = hasSession && (open || state === 'running' || state === 'installing' || state === 'starting' || waiting)
 
+  const opener = useRef<HTMLElement | null>(null)
   const close = () => {
     setOpen(false)
-    if (!phone) queueMicrotask(() => document.getElementById(assistantTriggerID)?.focus())
+    if (!phone) queueMicrotask(() => (opener.current?.isConnected ? opener.current : document.getElementById(assistantTriggerID))?.focus())
   }
 
   useKeybindings('global', supported ? {
@@ -448,7 +453,10 @@ export function AssistantPanel() {
   useEffect(() => {
     const was = opened.current
     opened.current = shown
-    if (shown && !was && !phone) (textarea.current ?? document.getElementById('assistant'))?.focus()
+    if (shown && !was && !phone) {
+      opener.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null
+      ;(textarea.current ?? document.getElementById('assistant'))?.focus()
+    }
   }, [shown, phone])
 
   if (!shown) return null

@@ -19,16 +19,17 @@ type decideCardInput struct {
 	Card     string `json:"card" jsonschema:"the card's text, exactly"`
 }
 
-// Deciding a card is its own tool, so a host's "always allow" for asking
-// never also allows approvals.
+// Declining a card is its own tool, so a host's "always allow" for asking
+// never also allows a decision.
 var askOps = []Op{
 	opOf("aether_ask_assistant", "Ask the Cloudfield assistant", ScopeWrite, false, "",
 		"Use this when the user asks their Cloudfield assistant; each call costs it a turn, so read with other tools. "+
 			"Pass prompt, or turn_id to poll."+untrustedRule, ask).
 		hints(true, true).waiting().calling(protocol.MethodAssistantAsk),
-	opOf("aether_decide_assistant_card", "Decide assistant card", ScopeWrite, false, "",
-		"Use this when the user, shown a pending card's text from aether_ask_assistant, tells you to approve or decline it; never decide on your own.", decideCard).
-		enum("decision", protocol.AssistantAskApprove, protocol.AssistantAskDecline).hints(true, true).
+	opOf("aether_decide_assistant_card", "Decline assistant card", ScopeWrite, false, "",
+		"Use this when the user, shown a pending card from aether_ask_assistant, tells you to decline it; never decide on your own. "+
+			"Only the user approves, in Cloudfield.", decideCard).
+		enum("decision", protocol.AssistantAskDecline).hints(true, true).
 		calling(protocol.MethodAssistantAsk),
 }
 

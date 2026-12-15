@@ -41,6 +41,7 @@ var memberRefs = map[string]bool{
 	"run_children.owner_member_id":             true,
 	"questions.owner_member_id":                true,
 	"questions.answered_by":                    false,
+	"questions.pictures_requested_by":          true,
 	"side_questions.asker_member_id":           false,
 	"launch_intents.member_id":                 true,
 	"member_auto_allow.member_id":              false,
@@ -265,6 +266,9 @@ func TestAcceptMergeMovesOngoingWorkAndKeepsHistory(t *testing.T) {
 	w := mustCreateWorkspace(t, db)
 	runB := mustCreateRun(t, db, w.ID, b.ID, domain.RunCompleted)
 	runC := mustCreateRun(t, db, w.ID, c.ID, domain.RunCompleted)
+	asked := mustAsk(t, db, runC.ID, "Which chart?")
+	mustExec(t, db, `UPDATE questions SET pictures_requested_version = 1, pictures_requested_at = 1, pictures_requested_by = ?, pictures_requested_by_name = 'Bo',
+		pictures_requested_key = 'k1' WHERE id = ?`, string(b.ID), asked.ID)
 	if err := db.PutChildSettings(ctx, c.ID, ChildSettings{Enabled: true, Off: domain.ChildChoicesOff{{Harness: "claude", Account: b.ID}, {Harness: "codex"}, {Harness: "claude", Account: a.ID}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -388,6 +392,9 @@ func TestAcceptMergeMovesOngoingWorkAndKeepsHistory(t *testing.T) {
 		if moved && n != 0 {
 			t.Errorf("%s still names the absorbed member in %d rows", ref, n)
 		}
+	}
+	if q, gerr := db.QuestionByID(ctx, asked.ID); gerr != nil || q.PicturesRequested == nil || q.PicturesRequested.By != a.ID || q.PicturesRequested.ByName != "Bo" {
+		t.Fatalf("Cy's question after the merge = %+v, %v; want its pictures request by the survivor, the name as it was", q, gerr)
 	}
 	var n int
 	mustScan(t, db, &n, `SELECT COUNT(*) FROM events WHERE actor_id = ?`, string(b.ID))

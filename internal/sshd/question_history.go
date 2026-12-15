@@ -92,21 +92,54 @@ func (s *Server) questionHistory(ctx context.Context, member domain.MemberID, ra
 	for _, run := range runs {
 		byID[run.ID] = run
 	}
+	var replaced []string
+	for _, q := range page {
+		if q.Version > 1 {
+			replaced = append(replaced, q.ID)
+		}
+	}
+	versions, err := questions.QuestionVersions(ctx, replaced)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	expired := map[string]bool{}
 	for _, q := range page {
 		run := byID[q.RunID]
 		if run == nil || !reachesRun(actor, run) {
 			continue
+		}
+		if err = s.markExpiredPictures(ctx, q, q.Options, expired); err != nil {
+			return nil, rpcError(err)
+		}
+		for _, v := range versions[q.ID] {
+			if err = s.markExpiredPictures(ctx, q, v.Options, expired); err != nil {
+				return nil, rpcError(err)
+			}
 		}
 		ask := askItem(run, q, false, false)
 		item := protocol.QuestionHistoryItem{
 			RunID: ask.RunID, WorkspaceID: ask.WorkspaceID, Title: ask.Title, Harness: ask.Harness,
 			AskedAt: since(&q.CreatedAt), ClosedAt: since(q.ClosedAt), Question: *ask.Question,
 			AnsweredBy: string(q.AnsweredBy), AnsweredThrough: q.AnsweredThrough,
+			AnswerKind: q.AnswerKind, AnswerVersion: q.AnswerVersion,
+			AnswerCheckout: q.AnswerCheckout, AnswerCheckoutDirty: q.AnswerCheckoutDirty, PicturesOutOfDate: q.AnswerOutOfDate,
+			AnswerCheckoutObservedAt: since(q.AnswerCheckoutObservedAt),
 		}
-		if q.Label(q.Answer) != "" {
+		switch {
+		case q.AnswerKind == protocol.AnswerKindWords:
+			item.AnswerText = q.AnswerWords
+		case q.AnswerKind != "":
+			item.AnswerOption = q.AnswerOption
+		case q.Label(q.Answer) != "":
 			item.AnswerOption = q.Answer
-		} else {
+		default:
 			item.AnswerText = q.Answer
+		}
+		for _, v := range versions[q.ID] {
+			if v.Version < q.Version {
+				item.Earlier = append(item.Earlier, protocol.QuestionVersion{Version: v.Version, AskedAt: since(&v.CreatedAt),
+					Options: attentionOptions(v.Options), Pick: v.Pick, Reason: v.Reason})
+			}
 		}
 		result.Items = append(result.Items, item)
 	}

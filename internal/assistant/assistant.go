@@ -181,6 +181,9 @@ type member struct {
 	// raising orders raising cards, so equal calls share one, and orders
 	// decisions with them, so a decision never lands mid-raise.
 	raising sync.Mutex
+	// switching holds one token, taken to turn the assistant on or off, so
+	// turning it on waits until a turn-off has stopped it.
+	switching chan struct{}
 	// settings orders changes to the member's settings with the calls they
 	// decide.
 	settings sync.Mutex
@@ -256,7 +259,7 @@ func (s *Service) member(id domain.MemberID) *member {
 	defer s.mu.Unlock()
 	m := s.members[id]
 	if m == nil {
-		m = &member{id: id, changed: make(chan struct{}), watchers: make(map[chan struct{}]struct{}), attempts: make(map[string]*attempt)}
+		m = &member{id: id, switching: make(chan struct{}, 1), changed: make(chan struct{}), watchers: make(map[chan struct{}]struct{}), attempts: make(map[string]*attempt)}
 		m.confirms = newConfirmations(m.notify)
 		m.conv, m.endConv = context.WithCancel(context.Background())
 		s.members[id] = m
@@ -830,7 +833,7 @@ func (s *Service) resetLocked(ctx context.Context, m *member) error {
 	if err = s.stopStale(ctx, m, row); err != nil {
 		return err
 	}
-	if err = s.withdrawAll(ctx, m); err != nil {
+	if err = s.withdrawAll(ctx, m, errSessionEnded); err != nil {
 		return err
 	}
 	if err = s.cfg.Host.DiscardAssistantState(ctx, m.id); err != nil {
