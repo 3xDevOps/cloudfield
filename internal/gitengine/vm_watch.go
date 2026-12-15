@@ -597,7 +597,8 @@ const maxLeftOutPathBytes = 4096
 // maxSessionTextBytes bounds what sessionText keeps.
 const maxSessionTextBytes = 1024
 
-// sessionText is text a session reports, made plain: valid UTF-8 with no
+// sessionText is text a session reports, or git says of its checkout's
+// objects, made plain: valid UTF-8 with no
 // control, format (invisible and direction), private-use or other
 // default-ignorable characters, each run of white space one space, cut to
 // maxSessionTextBytes at a character boundary.

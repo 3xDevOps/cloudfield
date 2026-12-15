@@ -494,7 +494,7 @@ func (e *Engine) checkPack(ctx context.Context, run domain.RunID, in *os.File, s
 	cmd := e.quarantineGit(ctx, quarantine, "index-pack", "--stdin", "--max-input-size="+strconv.FormatInt(size, 10))
 	cmd.Stdin = contextReader{ctx, io.NewSectionReader(in, 0, size)}
 	if out, runErr := cmd.CombinedOutput(); runErr != nil {
-		return nil, fmt.Errorf("gitengine: %w: index-pack of the checkout's pack: %w: %s", ErrObjectsRefused, runErr, strings.TrimSpace(string(out)))
+		return nil, fmt.Errorf("gitengine: %w: index-pack of the checkout's pack: %w. git said: %s", ErrObjectsRefused, runErr, sessionText(string(out)))
 	}
 	if err = e.fsckAlone(ctx, run, quarantine, "the checkout's pack"); err != nil {
 		return nil, err
@@ -573,7 +573,7 @@ func (e *Engine) fsckAlone(ctx context.Context, run domain.RunID, quarantine, wh
 			ignore = known
 			continue
 		} else if fsckErr != nil {
-			return fmt.Errorf("gitengine: %w: git fsck of %s: %w: %s", ErrObjectsRefused, what, fsckErr, strings.TrimSpace(string(out)))
+			return fmt.Errorf("gitengine: %w: git fsck of %s: %w. git said: %s", ErrObjectsRefused, what, fsckErr, sessionText(string(out)))
 		}
 		return nil
 	}
@@ -613,7 +613,7 @@ func (e *Engine) checkAside(ctx context.Context, run domain.RunID, dst string, c
 		}
 	}
 	if err != nil {
-		return fmt.Errorf("gitengine: %w: index-pack of the checkout's loose objects: %w: %s", ErrObjectsRefused, err, strings.TrimSpace(packErr.String()+"\n"+indexErr.String()))
+		return fmt.Errorf("gitengine: %w: index-pack of the checkout's loose objects: %w. git said: %s", ErrObjectsRefused, err, sessionText(packErr.String()+"\n"+indexErr.String()))
 	}
 	// A wrong declared size packs under another id, maybe another's: one each.
 	packs := filepath.Join(quarantine, "objects", "pack")
