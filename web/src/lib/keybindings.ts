@@ -48,6 +48,7 @@ export const keybindings = [
     // Taken from a terminal and an editor too: neither gives the chord a meaning of its own.
     when: (event) => !inModal(event.target),
   },
+  { id: 'dictation', keys: '$mod+Shift+M', scope: 'global', label: 'Start or stop dictation in the focused text box' },
   { id: 'shortcuts', keys: '[Shift]+?', scope: 'global', label: 'Open this reference' },
   { id: 'launch', keys: 'n', scope: 'global', label: 'New session' },
   { id: 'launch-submit', keys: '$mod+Enter', scope: 'launch', label: 'Launch the session' },
