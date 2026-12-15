@@ -34,7 +34,9 @@ type replaceHooks struct {
 
 // OnBeforeContextReplaced registers f, which New conversation and an agent
 // switch call before the session stops, each under its own limit. Its error
-// is logged; the replacement always proceeds.
+// is logged; the replacement always proceeds. f runs while the replacement
+// holds the member's operation lock, so it must not call Prompt or another
+// method that waits for that lock.
 func (s *Service) OnBeforeContextReplaced(f func(ctx context.Context, member domain.MemberID, reason ContextReplaceReason) error) {
 	s.replaced.mu.Lock()
 	defer s.replaced.mu.Unlock()
@@ -77,4 +79,20 @@ func (s *Service) seqFloor(id domain.MemberID, stored int64) (int64, error) {
 		return 0, fmt.Errorf("assistant: read the item log's last seq: %w", err)
 	}
 	return max(stored, last), nil
+}
+
+// ensureLog creates the member's missing item log after the stored floor,
+// so no writer starts one below it. The caller holds m.op.
+func (s *Service) ensureLog(ctx context.Context, id domain.MemberID) error {
+	row, err := s.stored(ctx, id)
+	if err != nil {
+		return err
+	}
+	if row.LastSeq == 0 {
+		return nil
+	}
+	if err = acphost.CreateLogAfter(s.logPath(id), row.LastSeq); err != nil && !errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("assistant: start the item log: %w", err)
+	}
+	return nil
 }

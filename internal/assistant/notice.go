@@ -120,6 +120,9 @@ func (s *Service) recordLocked(ctx context.Context, m *member, n acphost.Notice)
 			return fmt.Errorf("the closing session did not end: %w", err)
 		}
 	}
+	if err := s.ensureLog(ctx, m.id); err != nil {
+		return err
+	}
 	log, err := acphost.OpenLog(s.logPath(m.id))
 	if err != nil {
 		return err

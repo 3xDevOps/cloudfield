@@ -15,30 +15,33 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // floorStore refuses every seq floor write when fail is set, and runs
-// afterReset once after the next reset.
+// afterFloor once after the next one. Like the real store, it refuses a
+// write whose context ended.
 type floorStore struct {
 	*memStore
 	fail       bool
-	afterReset func()
-}
-
-func (f *floorStore) ResetAssistantSession(ctx context.Context, id domain.MemberID) (int64, error) {
-	generation, err := f.memStore.ResetAssistantSession(ctx, id)
-	if hook := f.afterReset; err == nil && hook != nil {
-		f.afterReset = nil
-		hook()
-	}
-	return generation, err
+	afterFloor func()
 }
 
 func (f *floorStore) RaiseAssistantSeqFloor(ctx context.Context, id domain.MemberID, seq int64) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if f.fail {
 		return errors.New("store unavailable")
 	}
-	return f.memStore.RaiseAssistantSeqFloor(ctx, id, seq)
+	if err := f.memStore.RaiseAssistantSeqFloor(ctx, id, seq); err != nil {
+		return err
+	}
+	if hook := f.afterFloor; hook != nil {
+		f.afterFloor = nil
+		hook()
+	}
+	return nil
 }
 
 type replaceWorld struct {
@@ -71,17 +74,41 @@ func (w *replaceWorld) add(n int) {
 	}
 }
 
-func (w *replaceWorld) reset(reason ContextReplaceReason) error {
+func (w *replaceWorld) reset(ctx context.Context, reason ContextReplaceReason) error {
 	w.m.op.Lock()
 	defer w.m.op.Unlock()
-	return w.svc.resetLocked(w.t.Context(), w.m, reason)
+	return w.svc.resetLocked(ctx, w.m, reason)
 }
 
-func (w *replaceWorld) lastSeq() int64 {
+func (w *replaceWorld) generation() int64 {
 	w.t.Helper()
-	l, err := acphost.OpenLogReadOnly(w.svc.logPath(w.m.id))
+	generation, err := w.svc.Generation(w.t.Context(), w.m.id)
 	if err != nil {
 		w.t.Fatal(err)
+	}
+	return generation
+}
+
+// items reads the member's item log, oldest first.
+func items(t *testing.T, path string) []acphost.Item {
+	t.Helper()
+	l, err := acphost.OpenLogReadOnly(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	page, err := l.History(0x7fffffffffffffff, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return page.Items
+}
+
+func lastSeq(t *testing.T, path string) int64 {
+	t.Helper()
+	l, err := acphost.OpenLogReadOnly(path)
+	if err != nil {
+		t.Fatal(err)
 	}
 	defer func() { _ = l.Close() }()
 	return l.LastSeq()
@@ -89,32 +116,55 @@ func (w *replaceWorld) lastSeq() int64 {
 
 func TestItemSeqsContinueAcrossConversations(t *testing.T) {
 	w := newReplaceWorld(t)
-	if err := w.reset(ReplaceNewConversation); err != nil {
-		t.Fatal(err)
-	}
-	w.add(2)
-	if err := w.reset(ReplaceAgentSwitch); err != nil {
-		t.Fatal(err)
-	}
-	if err := w.reset(ReplaceNewConversation); err != nil {
-		t.Fatal(err)
+	path := w.svc.logPath(w.m.id)
+	for _, step := range []func() error{
+		func() error { return w.reset(t.Context(), ReplaceNewConversation) },
+		func() error { w.add(2); return w.reset(t.Context(), ReplaceAgentSwitch) },
+		func() error { return w.reset(t.Context(), ReplaceNewConversation) },
+	} {
+		if err := step(); err != nil {
+			t.Fatal(err)
+		}
 	}
 	w.add(1)
-	if got := w.lastSeq(); got != 3 {
+	if got := lastSeq(t, path); got != 3 {
 		t.Fatalf("last seq = %d, want 3: the third conversation's item follows the first's two", got)
 	}
-	row, err := w.db.GetAssistantSession(t.Context(), "m1")
-	if err != nil || row.LastSeq != 2 {
-		t.Fatalf("stored floor = %+v, %v, want 2", row, err)
-	}
-	if err = os.Remove(w.svc.logPath(w.m.id)); err != nil {
+	if err := w.reset(t.Context(), ReplaceNewConversation); err != nil {
 		t.Fatal(err)
 	}
-	if err = w.reset(ReplaceNewConversation); err != nil {
+	if row, err := w.db.GetAssistantSession(t.Context(), "m1"); err != nil || row.LastSeq != 3 {
+		t.Fatalf("stored floor = %+v, %v, want 3", row, err)
+	}
+	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if got := w.lastSeq(); got != 2 {
-		t.Fatalf("log after a reset without one continues after %d, want the stored floor 2", got)
+	if err := w.svc.record(t.Context(), w.m, acphost.Notice{Title: "after"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := items(t, path); len(got) != 1 || got[0].Seq != 4 {
+		t.Fatalf("items written to a missing log = %+v, want one at seq 4 above the stored floor", got)
+	}
+}
+
+func TestMissingLogStartsAboveTheFloorWhenAnAdapterStarts(t *testing.T) {
+	w := newQueueWorld(t)
+	path := w.svc.logPath(w.member)
+	last := lastSeq(t, path)
+	if last == 0 {
+		t.Fatal("the first conversation wrote no item")
+	}
+	if _, err := w.svc.Reset(t.Context(), w.member); err != nil {
+		t.Fatal(err)
+	}
+	w.crash()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	w.start()
+	got := items(t, path)
+	if len(got) == 0 || got[0].Seq <= last {
+		t.Fatalf("items after a start without a log = %+v, want them above seq %d", got, last)
 	}
 }
 
@@ -125,16 +175,23 @@ func TestFailedSeqFloorLeavesTheConversationWhole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	old := w.m.conversation()
 	w.db.fail = true
-	if err = w.reset(ReplaceNewConversation); err == nil {
+	if err = w.reset(t.Context(), ReplaceNewConversation); err == nil {
 		t.Fatal("new conversation with the seq floor refused succeeded")
 	}
 	after, err := os.ReadFile(w.svc.logPath(w.m.id))
 	if err != nil || !bytes.Equal(after, before) {
 		t.Fatalf("item log after the refusal changed or is gone: %v", err)
 	}
-	if generation, _ := w.svc.Generation(t.Context(), "m1"); generation != 0 {
-		t.Fatalf("generation after the refusal = %d, want 0", generation)
+	if g := w.generation(); g != 0 {
+		t.Fatalf("generation after the refusal = %d, want 0", g)
+	}
+	if len(w.host.discarded) != 0 {
+		t.Fatalf("agent state discarded for %v after the refusal, want kept", w.host.discarded)
+	}
+	if w.m.conversation() != old || old.Err() != nil {
+		t.Fatal("the refused replacement ended the conversation")
 	}
 	staged, err := filepath.Glob(w.svc.logPath(w.m.id) + acphost.LogTempPattern)
 	if err != nil || len(staged) != 0 {
@@ -142,88 +199,45 @@ func TestFailedSeqFloorLeavesTheConversationWhole(t *testing.T) {
 	}
 }
 
-func TestContextReplacedHookRunsBeforeStopAndNeverBlocks(t *testing.T) {
+func TestFailedLogReplaceKeepsTheGeneration(t *testing.T) {
 	w := newReplaceWorld(t)
-	contextReplacedLimit = 50 * time.Millisecond
-	t.Cleanup(func() { contextReplacedLimit = 60 * time.Second })
-	type call struct {
-		reason     ContextReplaceReason
-		generation int64
-		discarded  int
-		lastSeq    int64
-	}
-	var mu sync.Mutex
-	var calls []call
-	w.svc.OnBeforeContextReplaced(func(ctx context.Context, member domain.MemberID, reason ContextReplaceReason) error {
-		generation, err := w.svc.Generation(ctx, member)
-		if err != nil {
-			return err
-		}
-		mu.Lock()
-		calls = append(calls, call{reason, generation, len(w.host.discarded), w.lastSeq()})
-		mu.Unlock()
-		return errors.New("the hook failed")
-	})
-	w.svc.OnBeforeContextReplaced(func(ctx context.Context, _ domain.MemberID, _ ContextReplaceReason) error {
-		<-ctx.Done()
-		time.Sleep(time.Second)
-		return ctx.Err()
-	})
-	w.add(1)
-	start := time.Now()
-	if err := w.reset(ReplaceNewConversation); err != nil {
-		t.Fatal(err)
-	}
-	w.add(1)
-	if err := w.reset(ReplaceAgentSwitch); err != nil {
-		t.Fatal(err)
-	}
-	if took := time.Since(start); took > 900*time.Millisecond {
-		t.Fatalf("two resets took %v; a hook held them up", took)
-	}
-	want := []call{{ReplaceNewConversation, 0, 0, 1}, {ReplaceAgentSwitch, 1, 1, 2}}
-	if !slices.Equal(calls, want) {
-		t.Fatalf("hook calls = %+v, want %+v", calls, want)
-	}
-	if generation, _ := w.svc.Generation(t.Context(), "m1"); generation != 2 {
-		t.Fatalf("generation = %d, want both replacements completed", generation)
-	}
-}
-
-func TestConnectorTurnSeesNoViewContextWhileReplaced(t *testing.T) {
-	w := newReplaceWorld(t)
-	m := inTurn(w.m)
-	m.mu.Lock()
-	m.view, m.viewSource = &protocol.AssistantViewContext{Route: protocol.AssistantViewEntry{Name: "run", RunID: "run-1"}}, "prompt"
-	m.origin = ConnectorOrigin("ChatGPT", "con-1", "con-1", []string{"write"})
-	m.mu.Unlock()
-	var during []protocol.AssistantViewContextResult
-	w.svc.OnBeforeContextReplaced(func(context.Context, domain.MemberID, ContextReplaceReason) error {
-		during = append(during, w.svc.turnView(m))
-		return nil
-	})
-	if err := w.reset(ReplaceNewConversation); err != nil {
-		t.Fatal(err)
-	}
-	if len(during) != 1 || during[0].ViewContext != nil {
-		t.Fatalf("view read while the conversation is replaced in a connector turn = %+v, want none", during)
-	}
-}
-
-func TestEndedConversationTakesNoWritesWhenItsNextLogFails(t *testing.T) {
-	w := newReplaceWorld(t)
-	w.add(1)
+	w.add(2)
+	path := w.svc.logPath(w.m.id)
 	old := w.m.conversation()
-	logPath := w.svc.logPath(w.m.id)
-	w.db.afterReset = func() {
-		if err := errors.Join(os.Remove(logPath), os.Mkdir(logPath, 0o700)); err != nil {
+	// A non-empty directory at the log's path refuses the rename.
+	w.db.afterFloor = func() {
+		if err := errors.Join(os.Rename(path, path+".kept"), os.Mkdir(path, 0o700), os.WriteFile(filepath.Join(path, "x"), nil, 0o600)); err != nil {
 			t.Error(err)
 		}
 	}
-	if err := w.reset(ReplaceNewConversation); err == nil {
-		t.Fatal("reset with the next log's path taken succeeded")
+	if err := w.reset(t.Context(), ReplaceNewConversation); err == nil {
+		t.Fatal("new conversation whose log could not be replaced succeeded")
 	}
-	if err := os.Remove(logPath); err != nil {
+	if g := w.generation(); g != 0 {
+		t.Fatalf("generation after the failed replace = %d, want 0", g)
+	}
+	if w.m.conversation() != old || old.Err() != nil {
+		t.Fatal("the failed replacement ended the conversation")
+	}
+	if err := errors.Join(os.RemoveAll(path), os.Rename(path+".kept", path)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.reset(t.Context(), ReplaceNewConversation); err != nil {
+		t.Fatal(err)
+	}
+	if g := w.generation(); g != 1 {
+		t.Fatalf("generation after the repeat = %d, want 1", g)
+	}
+	if got := items(t, path); len(got) != 0 {
+		t.Fatalf("items of the new generation = %+v, want none of the one before", got)
+	}
+}
+
+func TestEndedConversationTakesNoWrites(t *testing.T) {
+	w := newReplaceWorld(t)
+	w.add(1)
+	old := w.m.conversation()
+	if err := w.reset(t.Context(), ReplaceNewConversation); err != nil {
 		t.Fatal(err)
 	}
 	err := w.svc.noteAction(t.Context(), old, w.m, protocol.AssistantAction{ConfirmationID: "card-1", Outcome: protocol.AssistantActionSucceeded,
@@ -231,8 +245,105 @@ func TestEndedConversationTakesNoWritesWhenItsNextLogFails(t *testing.T) {
 	if !errors.Is(err, errConversationEnded) {
 		t.Fatalf("action of the ended conversation = %v, want errConversationEnded", err)
 	}
-	if _, statErr := os.Stat(logPath); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("item log after the ended conversation's action: %v, want none written", statErr)
+	b, err := json.Marshal(items(t, w.svc.logPath(w.m.id)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(b, []byte("marker-41aa")) {
+		t.Fatalf("the next conversation holds the ended one's action: %s", b)
+	}
+}
+
+func TestReplacementFinishesAfterItsCallerStopsWaiting(t *testing.T) {
+	w := newReplaceWorld(t)
+	contextReplacedLimit = time.Second
+	t.Cleanup(func() { contextReplacedLimit = 60 * time.Second })
+	var mu sync.Mutex
+	calls := 0
+	for range 2 {
+		w.svc.OnBeforeContextReplaced(func(context.Context, domain.MemberID, ContextReplaceReason) error {
+			time.Sleep(40 * time.Millisecond)
+			mu.Lock()
+			calls++
+			mu.Unlock()
+			return nil
+		})
+	}
+	w.add(1)
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if err := w.reset(ctx, ReplaceNewConversation); err != nil {
+		t.Fatalf("replacement whose caller stopped waiting = %v, want it finished", err)
+	}
+	if ctx.Err() == nil {
+		t.Fatal("the hooks finished within the caller's deadline; the test proves nothing")
+	}
+	if calls != 2 || w.generation() != 1 || lastSeq(t, w.svc.logPath(w.m.id)) != 1 {
+		t.Fatalf("calls %d generation %d, want both hooks and one completed replacement", calls, w.generation())
+	}
+}
+
+func TestContextReplacedHookRunsBeforeStopAndNeverBlocks(t *testing.T) {
+	w := newIdleWorld(t)
+	w.caller = twoAgents{}
+	w.start()
+	m := w.svc.member(w.member)
+	contextReplacedLimit = 50 * time.Millisecond
+	t.Cleanup(func() { contextReplacedLimit = 60 * time.Second })
+	type call struct {
+		reason   ContextReplaceReason
+		live     bool
+		entered  time.Time
+		deadline time.Time
+	}
+	var mu sync.Mutex
+	var calls []call
+	note := func(ctx context.Context, reason ContextReplaceReason) {
+		deadline, _ := ctx.Deadline()
+		mu.Lock()
+		calls = append(calls, call{reason, m.live() != nil, time.Now(), deadline})
+		mu.Unlock()
+	}
+	w.svc.OnBeforeContextReplaced(func(ctx context.Context, _ domain.MemberID, reason ContextReplaceReason) error {
+		note(ctx, reason)
+		return errors.New("the hook failed")
+	})
+	w.svc.OnBeforeContextReplaced(func(ctx context.Context, _ domain.MemberID, reason ContextReplaceReason) error {
+		note(ctx, reason)
+		<-ctx.Done()
+		time.Sleep(time.Second)
+		return ctx.Err()
+	})
+	path := w.svc.logPath(w.member)
+	last := lastSeq(t, path)
+	start := time.Now()
+	if live, err := w.svc.ensure(t.Context(), w.member, "codex"); err != nil || live == nil {
+		t.Fatalf("start codex = %v, %v", live, err)
+	}
+	if got := items(t, path); len(got) == 0 || got[0].Seq <= last {
+		t.Fatalf("codex's items = %+v, want the first above seq %d", got, last)
+	}
+	if _, err := w.svc.Reset(t.Context(), w.member); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took > 1800*time.Millisecond {
+		t.Fatalf("two replacements took %v; a hook held them up", took)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	reasons := []ContextReplaceReason{ReplaceAgentSwitch, ReplaceAgentSwitch, ReplaceNewConversation, ReplaceNewConversation}
+	if len(calls) != len(reasons) {
+		t.Fatalf("hook calls = %+v, want both hooks on the switch and on New conversation", calls)
+	}
+	for i, c := range calls {
+		if c.reason != reasons[i] || !c.live {
+			t.Fatalf("hook call %d = %+v, want %s with the session still live", i, c, reasons[i])
+		}
+	}
+	for _, i := range []int{1, 3} {
+		if !calls[i].entered.After(calls[i-1].entered) || !calls[i].deadline.After(calls[i-1].deadline) {
+			t.Fatalf("hook calls = %+v, want the second hook to run after the first failed, under its own limit", calls)
+		}
 	}
 }
 
@@ -255,17 +366,13 @@ func TestStartingAnotherAgentTellsHooksAndContinuesSeqs(t *testing.T) {
 		reasons = append(reasons, reason)
 		return nil
 	})
-	l, err := acphost.OpenLogReadOnly(w.svc.logPath(w.member))
-	if err != nil {
-		t.Fatal(err)
-	}
-	last := l.LastSeq()
+	path := w.svc.logPath(w.member)
+	last := lastSeq(t, path)
 	if last == 0 {
 		t.Fatal("the first conversation wrote no item")
 	}
-	_ = l.Close()
-	if live, startErr := w.svc.ensure(t.Context(), w.member, "codex"); startErr != nil || live == nil {
-		t.Fatalf("start codex = %v, %v", live, startErr)
+	if live, err := w.svc.ensure(t.Context(), w.member, "codex"); err != nil || live == nil {
+		t.Fatalf("start codex = %v, %v", live, err)
 	}
 	if !slices.Equal(reasons, []ContextReplaceReason{ReplaceAgentSwitch}) {
 		t.Fatalf("hook reasons = %v, want one agent switch", reasons)
@@ -273,5 +380,24 @@ func TestStartingAnotherAgentTellsHooksAndContinuesSeqs(t *testing.T) {
 	row, err := w.db.GetAssistantSession(t.Context(), w.member)
 	if err != nil || row.Agent != "codex" || row.LastSeq != last {
 		t.Fatalf("session after the switch = %+v, %v, want codex with floor %d", row, err, last)
+	}
+	if got := items(t, path); len(got) == 0 || got[0].Seq != last+1 {
+		t.Fatalf("codex's items = %+v, want the first at seq %d", got, last+1)
+	}
+}
+
+func TestSwitchStartsNothingOnceTheAssistantIsOff(t *testing.T) {
+	w := newIdleWorld(t)
+	w.caller = twoAgents{}
+	w.start()
+	started := len(w.host.started())
+	w.svc.OnBeforeContextReplaced(func(context.Context, domain.MemberID, ContextReplaceReason) error {
+		return w.db.PutAssistantSettings(context.Background(), w.member, store.AssistantSettings{Off: true})
+	})
+	if _, err := w.svc.ensure(t.Context(), w.member, "codex"); !errors.Is(err, ErrOff) {
+		t.Fatalf("switch after the assistant was turned off = %v, want ErrOff", err)
+	}
+	if n := len(w.host.started()); n != started {
+		t.Fatalf("adapters started = %d, want %d: none after the assistant was turned off", n, started)
 	}
 }

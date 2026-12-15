@@ -319,7 +319,7 @@ func TestResetStartsANewGeneration(t *testing.T) {
 	}
 	log(5)
 
-	stale, err := s.Subscribe(t.Context(), "m1", 3, viewer)
+	stale, err := s.Subscribe(t.Context(), "m1", 6, viewer)
 	if err != nil {
 		t.Fatal(err)
 	}

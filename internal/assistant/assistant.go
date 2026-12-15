@@ -493,6 +493,10 @@ func (s *Service) ensureLocked(ctx context.Context, m *member, requested string)
 		if err = s.resetLocked(ctx, m, ReplaceAgentSwitch); err != nil {
 			return nil, err
 		}
+		// The hooks ran without the member's settings held.
+		if err = s.refuseOff(ctx, id); err != nil {
+			return nil, err
+		}
 		if row, err = s.stored(ctx, id); err != nil {
 			return nil, err
 		}
@@ -616,6 +620,9 @@ func (s *Service) openSession(ctx context.Context, m *member, agent string, laun
 	// The callback runs before Start returns; it learns its session then.
 	var own atomic.Pointer[acphost.Session]
 	profile, _ := harness.Lookup(agent)
+	if err = s.ensureLog(ctx, m.id); err != nil {
+		return nil, errors.Join(err, stopExec(exec))
+	}
 	cfg := acphost.Config{
 		LogPath: s.logPath(m.id),
 		Cwd:     scheduler.AssistantCwd,
@@ -801,6 +808,12 @@ func (s *Service) resetLocked(ctx context.Context, m *member, reason ContextRepl
 	// The hooks run while the turn still holds its origin, so a connector
 	// turn reads no view context during them.
 	s.contextReplaced(ctx, m.id, reason)
+	// Once its hooks ran, the replacement finishes even when its caller
+	// stopped waiting; only the service's end stops it.
+	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancel()
+	stopAfter := context.AfterFunc(s.ctx, cancel)
+	defer stopAfter()
 	m.reset.Lock()
 	defer m.reset.Unlock()
 	if err := s.dropQueue(ctx, m); err != nil {
@@ -813,6 +826,13 @@ func (s *Service) resetLocked(ctx context.Context, m *member, reason ContextRepl
 	if err != nil {
 		return err
 	}
+	floor, err := s.seqFloor(m.id, row.LastSeq)
+	if err != nil {
+		return err
+	}
+	if err = s.cfg.Store.RaiseAssistantSeqFloor(ctx, m.id, floor); err != nil {
+		return fmt.Errorf("assistant: %w", err)
+	}
 	if err = s.stopStale(ctx, m, row); err != nil {
 		return err
 	}
@@ -822,20 +842,15 @@ func (s *Service) resetLocked(ctx context.Context, m *member, reason ContextRepl
 	if err = s.cfg.Host.DiscardAssistantState(ctx, m.id); err != nil {
 		return fmt.Errorf("assistant: %w", err)
 	}
-	floor, err := s.seqFloor(m.id, row.LastSeq)
-	if err != nil {
-		return err
-	}
-	if err = s.cfg.Store.RaiseAssistantSeqFloor(ctx, m.id, floor); err != nil {
-		return fmt.Errorf("assistant: %w", err)
+	// The log is replaced before the generation changes, so no generation
+	// ever reads or writes the log of the one before.
+	if err = acphost.ReplaceLogAfter(s.logPath(m.id), floor); err != nil {
+		return fmt.Errorf("assistant: start the next item log: %w", err)
 	}
 	if _, err = s.cfg.Store.ResetAssistantSession(ctx, m.id); err != nil {
 		return fmt.Errorf("assistant: %w", err)
 	}
 	s.retireConversation(m)
-	if err = acphost.ReplaceLogAfter(s.logPath(m.id), floor); err != nil {
-		return fmt.Errorf("assistant: start the next item log: %w", err)
-	}
 	return nil
 }
 
