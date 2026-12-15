@@ -100,12 +100,17 @@ func TestUnconfinedStartShowsItsWait(t *testing.T) {
 	t.Parallel()
 	h := heldChild(t)
 	e, child, request := h.e, h.child, h.request
+	first, readErr := e.db.GetRun(t.Context(), child)
+	if readErr != nil || first.HeldForOwnerAt == nil {
+		t.Fatalf("the session is %+v, %v; want it held for its owner", first, readErr)
+	}
+	held := *first.HeldForOwnerAt
 	shows := func(s *Scheduler) {
 		t.Helper()
 		for in, since := range s.InputOpened(child) {
 			if in.ID == request.ID {
-				if in.SessionID != domain.CarrySessionID || in.For != e.member.ID || !since.Equal(request.CreatedAt) {
-					t.Fatalf("the request shows as %+v waiting since %s, want it for the owner since %s", in, since, request.CreatedAt)
+				if in.SessionID != domain.CarrySessionID || in.For != e.member.ID || !since.Equal(held) {
+					t.Fatalf("the request shows as %+v waiting since %s, want it for the owner since the session was held, %s", in, since, held)
 				}
 				return
 			}
