@@ -49,3 +49,4 @@ Each number identifies one decision. Braces mark values supplied by the server.
 | Copy 37 | What should the owner see under a proposed note? | {date} · {source_kind} · {written_by} · {id}@{version} | Data |
 | Copy 38 | What should appear after a choice? | Saving for up to 5 seconds… · Shared · Dismissed · Unavailable · {actual error} | Limit, data |
 | Copy 39 | How should the server describe the inputs for a suggestion? | expected workspace_id · expected workspace_id, id, a positive expected_version and action share or dismiss | Error |
+| Copy 40 | What does the server keep for a suggestion? | An open suggestion links the entry ID and version to the request. If you choose **Not this one**, the server keeps only the entry ID and version for that choice until the entry changes or you forget it. Sharing applies to future requests. | Data, promise |
