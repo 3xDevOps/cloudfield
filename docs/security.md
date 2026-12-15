@@ -1195,8 +1195,10 @@ runs as one, starts as an ordinary session only when its owner allows it.
 When it cannot run as a carried session, its launch, wake or resume leaves
 it open with no sandbox and shows it on its owner's Needs you, where the
 owner may start it once as an ordinary session with their GitHub login
-(Start with my GitHub login) or keep it stopped (Keep it stopped). The
-request is pushed when it is raised and once more 30 minutes later. A move
+(Start with my GitHub login) or keep it stopped (Keep it stopped). An
+allowed start counts once: when it fails, such as on the checkout reset,
+the next start asks again, and that request ends with `The start you
+allowed before failed:` and the error. The request is pushed when it is raised and once more 30 minutes later. A move
 to another account leaves it on the account it is on. A move decides again
 once the old sandbox is gone; refused then, the session stays on the new
 account with no sandbox and shows on Needs you. The refusal says the

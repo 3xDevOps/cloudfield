@@ -89,6 +89,9 @@ type Request struct {
 	DecidedBy     domain.MemberID
 	DecidedDevice domain.DeviceID
 	Result        string
+	// Failed is, on a start request, the error of the start its owner
+	// allowed before that failed.
+	Failed string
 }
 
 // RefusalKind is the rule a carried session's action was refused by.
@@ -252,7 +255,11 @@ func RequestTitle(r Request, session string) string {
 	case RequestProtected:
 		return fmt.Sprintf("Publish %s: GitHub protects it from %s's push", branch, session)
 	case RequestStart:
-		return fmt.Sprintf("Start %s as an ordinary session, with your GitHub login? It cannot start as a carried session: %s.", session, reason.Reason(r.Result).Words())
+		title := fmt.Sprintf("Start %s as an ordinary session, with your GitHub login? It cannot start as a carried session: %s.", session, reason.Reason(r.Result).Words())
+		if r.Failed != "" {
+			title += fmt.Sprintf(" The start you allowed before failed: %s.", strings.TrimSuffix(r.Failed, "."))
+		}
+		return title
 	}
 	return fmt.Sprintf("Connect GitHub so %s can push %s", session, branch)
 }
@@ -732,7 +739,7 @@ func rowOf(r Request) store.CarryRequest {
 		ID: r.ID, RunID: r.RunID, WorkspaceID: r.WorkspaceID, Kind: string(r.Kind), Ref: r.Ref, Old: r.Old, New: r.New,
 		PRNumber: r.PRNumber, Repository: r.Repository, Head: r.Head, Base: r.Base, Login: r.Login, MergeMethod: r.MergeMethod,
 		State: string(r.State), CreatedAt: r.CreatedAt, DecidedAt: r.DecidedAt,
-		DecidedBy: r.DecidedBy, DecidedDevice: string(r.DecidedDevice), Result: r.Result,
+		DecidedBy: r.DecidedBy, DecidedDevice: string(r.DecidedDevice), Result: r.Result, Failed: r.Failed,
 	}
 }
 
@@ -741,6 +748,6 @@ func requestOf(r *store.CarryRequest) Request {
 		ID: r.ID, RunID: r.RunID, WorkspaceID: r.WorkspaceID, Kind: RequestKind(r.Kind), Ref: r.Ref, Old: r.Old, New: r.New,
 		PRNumber: r.PRNumber, Repository: r.Repository, Head: r.Head, Base: r.Base, Login: r.Login, MergeMethod: r.MergeMethod,
 		State: RequestState(r.State), CreatedAt: r.CreatedAt, DecidedAt: r.DecidedAt,
-		DecidedBy: r.DecidedBy, DecidedDevice: domain.DeviceID(r.DecidedDevice), Result: r.Result,
+		DecidedBy: r.DecidedBy, DecidedDevice: domain.DeviceID(r.DecidedDevice), Result: r.Result, Failed: r.Failed,
 	}
 }

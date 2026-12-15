@@ -4,8 +4,10 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
@@ -147,6 +149,47 @@ func TestUnconfinedStartWaitsForTheOwner(t *testing.T) {
 // reason, and the server stops before it asks; recovery asks the owner
 // again, and the new request, like the session's row, waits since the
 // first hold.
+// TestAFailedStartShowsItsErrorScreenedAndCut holds that the next request
+// to start a session whose allowed start failed ends with that start's
+// error, secret-shaped text replaced and cut to 300 runes.
+func TestAFailedStartShowsItsErrorScreenedAndCut(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	r := f.confined(t, f.owner.ID)
+	held := domain.SandboxNotStartedReasonPrefix + (&carry.HeldError{Reason: reason.LFS}).Error()
+	if _, err := f.db.UpdateRunStatus(ctx, r.ID, domain.RunNeedsAttention, held, domain.ActivityNeedsYou, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	first, err := f.svc.RequestStart(ctx, *r, reason.LFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = f.db.DecideCarryRequest(ctx, first, string(carry.RequestAllowed), f.owner.ID, "", f.now); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := f.svc.TakeStart(ctx, r.ID); err != nil || !ok {
+		t.Fatalf("take the allowed start = %v, %v", ok, err)
+	}
+	token := "ghp_" + strings.Repeat("Zq7w", 9)
+	if err = f.svc.FailStart(ctx, r.ID, errors.New("push with "+token+" failed: "+strings.Repeat("x", 400))); err != nil {
+		t.Fatal(err)
+	}
+	next, err := f.svc.RequestStart(ctx, *r, reason.LFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, failed, found := strings.Cut(f.sessions.Shown()[next], " The start you allowed before failed: ")
+	failed = strings.TrimSuffix(failed, ".")
+	switch {
+	case !found:
+		t.Fatalf("the next request reads %q, want the failed start's error", f.sessions.Shown()[next])
+	case strings.Contains(failed, token):
+		t.Errorf("the next request shows the token: %q", failed)
+	case utf8.RuneCountInString(failed) != 300 || !strings.HasSuffix(failed, "…"):
+		t.Errorf("the failed start's error is %d runes, want 300 ending in …: %q", utf8.RuneCountInString(failed), failed)
+	}
+}
+
 func TestAStartHeldAgainAfterKeepItStoppedIsAskedAgain(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)

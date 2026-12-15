@@ -34,6 +34,9 @@ func (s *Scheduler) carryStarts() CarryStarts {
 // start it ends; it reads only what is in memory to tell whether it ends
 // one, so an ordinary start makes no carry read or write.
 func (s *Scheduler) decideStart(ctx context.Context, entry *supervised, run *domain.Run, ws *domain.Workspace, member *domain.Member) error {
+	s.mu.Lock()
+	entry.allowedStart = false
+	s.mu.Unlock()
 	err := s.decideConfinement(ctx, entry, run, ws, member)
 	starts := s.carryStarts()
 	if starts == nil {
@@ -58,6 +61,7 @@ func (s *Scheduler) decideStart(ctx context.Context, entry *supervised, run *dom
 	}
 	s.mu.Lock()
 	entry.confined = carry.Confinement{Reason: held.Reason}
+	entry.allowedStart = true
 	s.mu.Unlock()
 	s.withdrawStarts(ctx, starts, run.ID)
 	return nil

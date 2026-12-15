@@ -435,6 +435,63 @@ func TestAllowedStartAfterACarriedSandboxResetsTheCheckout(t *testing.T) {
 	}
 }
 
+// TestAStartAskedAfterAnAllowedStartFailedShowsItsError holds that the
+// start request raised after the ordinary start its owner allowed failed
+// shows that start's error, and the request the failed start took keeps it,
+// also once a later start goes ahead.
+func TestAStartAskedAfterAnAllowedStartFailedShowsItsError(t *testing.T) {
+	t.Parallel()
+	h := heldChild(t)
+	e, ctx := h.e, t.Context()
+	e.git.mu.Lock()
+	e.git.reopenHook = func(context.Context) error { return errors.New("reset core.fsmonitor: permission denied") }
+	e.git.mu.Unlock()
+	if err := e.db.DecideCarryRequest(ctx, h.request.ID, string(carry.RequestAllowed), e.member.ID, "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.StartAgain(ctx, h.child); err != nil {
+		t.Fatal(err)
+	}
+	const failed = "check out the session's branch: reset core.fsmonitor: permission denied"
+	waitFor(t, "the allowed start's failure", func() bool {
+		row, err := e.db.GetRun(ctx, h.child)
+		return err == nil && strings.HasSuffix(row.Reason, failed)
+	})
+	if taken, err := e.db.GetCarryRequest(ctx, h.request.ID); err != nil || taken.State != string(carry.RequestFailed) || taken.Failed != failed {
+		t.Fatalf("the taken request %+v, %v; want it failed with %q", taken, err, failed)
+	}
+	e.git.mu.Lock()
+	e.git.reopenHook = nil
+	e.git.mu.Unlock()
+	if err := e.sched.StartAgain(ctx, h.child); err != nil {
+		t.Fatal(err)
+	}
+	var asked []carry.Request
+	waitFor(t, "the next start request", func() bool {
+		var err error
+		asked, err = h.svc.Waiting(ctx, h.child)
+		return err == nil && len(asked) == 1
+	})
+	want := "It cannot start as a carried session: " + reason.CIWrite.Words() + ". The start you allowed before failed: " + failed + "."
+	if title := carry.RequestTitle(asked[0], "Fix it"); !strings.HasSuffix(title, want) {
+		t.Errorf("the next request reads %q, want it to end %q", title, want)
+	}
+	if err := e.db.DecideCarryRequest(ctx, asked[0].ID, string(carry.RequestAllowed), e.member.ID, "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.StartAgain(ctx, h.child); err != nil {
+		t.Fatal(err)
+	}
+	startsOnItsTask(t, e, h.child)
+	for id, want := range map[string]struct{ state, failed string }{
+		h.request.ID: {string(carry.RequestFailed), failed}, asked[0].ID: {"done", failed},
+	} {
+		if row, err := e.db.GetCarryRequest(ctx, id); err != nil || row.State != want.state || row.Failed != want.failed {
+			t.Errorf("request %s after the start went ahead: %+v, %v; want %s with %q", id, row, err, want.state, want.failed)
+		}
+	}
+}
+
 // TestHeldLaunchResumedOrdinarilyStartsOnItsTask holds that a resume of a
 // session held at launch, once what held it is gone, starts it carried on
 // its task, as its launch would have, also after a start the owner allowed

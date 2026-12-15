@@ -713,6 +713,14 @@ func (s *Scheduler) startFailed(ctx context.Context, entry *supervised, err erro
 		s.sandboxGone(entry, nil)
 		return errStartStopped
 	}
+	s.mu.Lock()
+	allowed := entry.allowedStart
+	s.mu.Unlock()
+	if starts := s.carryStarts(); allowed && starts != nil {
+		if failErr := starts.FailStart(context.WithoutCancel(ctx), entry.runID, err); failErr != nil {
+			slog.Warn("scheduler: record the failed start the owner allowed", "run", entry.runID, "error", failErr)
+		}
+	}
 	s.sandboxGone(entry, err)
 	s.showNotStarted(ctx, entry)
 	if held, ok := errors.AsType[*carry.HeldError](err); ok {

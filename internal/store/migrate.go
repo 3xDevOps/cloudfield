@@ -4288,8 +4288,9 @@ CREATE TABLE assistant_setup (
 );
 `,
 	// v180: a carried session's owner may be asked to start it as an
-	// ordinary session; the pushes of that request are counted, and the
-	// first one a device took is timed.
+	// ordinary session; the pushes of that request are counted, the
+	// first one a device took is timed, and a start it let through that
+	// failed keeps its error.
 	`
 CREATE TABLE carry_requests_v173 (
 	id TEXT PRIMARY KEY,
@@ -4312,7 +4313,8 @@ CREATE TABLE carry_requests_v173 (
 	decided_device TEXT,
 	result TEXT NOT NULL DEFAULT '',
 	pushes INTEGER NOT NULL DEFAULT 0,
-	first_pushed_at INTEGER
+	first_pushed_at INTEGER,
+	failed TEXT NOT NULL DEFAULT ''
 );
 INSERT INTO carry_requests_v173 (id, run_id, workspace_id, kind, ref, old, new, pr_number, repository, head, base, login,
 	merge_method, state, created_at, decided_at, decided_by, decided_device, result) SELECT id, run_id, workspace_id, kind, ref, old, new, pr_number, repository, head, base, login,

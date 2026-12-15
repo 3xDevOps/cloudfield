@@ -92,12 +92,14 @@ type Confiner interface {
 // session: TakeStart uses up a start the owner allowed, RequestStart asks
 // them for one, RequestHeldStart asks for one when none was asked for a
 // held start, WithdrawStarts withdraws the requests of a held start
-// another start ended.
+// another start ended, and FailStart records the error of an allowed start
+// that failed on the request it took.
 type CarryStarts interface {
 	RequestStart(ctx context.Context, run domain.Run, why reason.Reason) (string, error)
 	RequestHeldStart(ctx context.Context, run domain.Run) error
 	TakeStart(ctx context.Context, run domain.RunID) (bool, error)
 	WithdrawStarts(ctx context.Context, run domain.RunID) error
+	FailStart(ctx context.Context, run domain.RunID, err error) error
 }
 
 type Config struct {
@@ -588,6 +590,9 @@ type supervised struct {
 	// confined is what the current sandbox start decided for a carried
 	// session; mutated only under Scheduler.mu.
 	confined carry.Confinement
+	// allowedStart is whether the current sandbox start took a start its
+	// owner allowed; mutated only under Scheduler.mu.
+	allowedStart bool
 	// Mutated only under Scheduler.mu. reason and activity are the row's
 	// since its last transition; cause is what chose activity and wait is
 	// the evidence behind the reported wait it shows.

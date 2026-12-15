@@ -8,6 +8,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/secretscreen"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -28,7 +29,33 @@ func (s *Service) SetStarter(st Starter) { s.starter = st }
 // start as a carried session because of why, as an ordinary session with
 // their GitHub login. The session stays stopped while the request waits.
 func (s *Service) RequestStart(ctx context.Context, run domain.Run, why reason.Reason) (string, error) {
-	return s.Raise(ctx, Request{RunID: run.ID, WorkspaceID: run.WorkspaceID, Kind: RequestStart, Result: string(why)})
+	r := Request{RunID: run.ID, WorkspaceID: run.WorkspaceID, Kind: RequestStart, Result: string(why)}
+	last, err := s.store.NewestCarryStart(ctx, run.ID, time.Time{})
+	switch {
+	case err == nil && RequestState(last.State) == RequestFailed:
+		r.Failed = last.Failed
+	case err != nil && !errors.Is(err, store.ErrNotFound):
+		return "", fmt.Errorf("carry: read the start requests of %s: %w", run.ID, err)
+	}
+	return s.Raise(ctx, r)
+}
+
+// maxFailed is the most runes of a failed start's error a start request
+// keeps.
+const maxFailed = 300
+
+// FailStart records, on the start request the newest start of run took,
+// that the start failed with err, screened for secrets and cut to
+// maxFailed runes; the next start request of run shows it.
+func (s *Service) FailStart(ctx context.Context, run domain.RunID, err error) error {
+	failed := []rune(secretscreen.Text(err.Error()))
+	if len(failed) > maxFailed {
+		failed = append(failed[:maxFailed-1], '…')
+	}
+	if err := s.store.FailCarryStart(ctx, run, string(failed)); err != nil {
+		return fmt.Errorf("carry: record the failed start of %s: %w", run, err)
+	}
+	return nil
 }
 
 // RequestHeldStart raises the start request of run, held for its owner

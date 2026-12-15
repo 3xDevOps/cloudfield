@@ -669,7 +669,8 @@ func fillSweepStruct(v reflect.Value, values map[string]any) bool {
 // purpose it gives a subsession, that subsession's report and its evidence
 // packet, questions to its owner with their options' labels, one of which
 // took its default, a subsession's notice and provisional report, its
-// request to start, mail to sessions outside its tree, the branch name its
+// request to start with the error of a start allowed before, mail to
+// sessions outside its tree, the branch name its
 // agent gave and its diff's paths and head subject in their events, and
 // its transcripts: its agent's activity detail, its ACP history, its terminal
 // output and the evidence transcript that copies it. It then calls every
@@ -849,9 +850,28 @@ func TestCarriedTextSweep(t *testing.T) {
 	if err = fallback.ResolveRunLogin(ctx, srv.srv.db, eve.ID, rootRun, nil); err != nil {
 		t.Fatalf("Eve may not use the root's login: %v", err)
 	}
+	// A start its owner allowed failed, with an error that names what the
+	// session wrote; the next request to start shows it.
+	allowed := &store.CarryRequest{RunID: rootRun.ID, WorkspaceID: rootRun.WorkspaceID, Kind: "unconfined_start",
+		Result: string(reason.Machine), CreatedAt: time.Now().Add(-time.Minute)}
+	if err = srv.srv.db.CreateCarryRequest(ctx, allowed); err != nil {
+		t.Fatal(err)
+	}
+	if err = srv.srv.db.DecideCarryRequest(ctx, allowed.ID, "allowed", e.ada.id, "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = srv.srv.db.ConsumeCarryStart(ctx, rootRun.ID, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if err = srv.srv.carry.FailStart(ctx, rootRun.ID, fmt.Errorf("reset %sstart", transcript)); err != nil {
+		t.Fatal(err)
+	}
 	request, err := srv.srv.carry.RequestStart(ctx, *rootRun, reason.Machine)
 	if err != nil {
 		t.Fatalf("raise a request to start: %v", err)
+	}
+	if raised, err := srv.srv.db.GetCarryRequest(ctx, request); err != nil || raised.Failed != "reset "+transcript+"start" {
+		t.Fatalf("the request to start %+v, %v; want it to carry the failed start's error", raised, err)
 	}
 	// A sudo request lists for every workspace admin, its title the
 	// agent's command.
