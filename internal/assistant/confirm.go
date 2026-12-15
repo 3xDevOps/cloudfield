@@ -541,8 +541,9 @@ func (c actionCaller) record(conv context.Context, method string, a protocol.Ass
 	a.FinishedAt = time.Now().UTC()
 	body := ""
 	if rpcErr != nil {
-		a.Outcome, a.Error, body = protocol.AssistantActionFailed, rpcErr.Message, rpcErr.Message
-	} else if refused := refusedIn(result); refused != "" {
+		msg := tools.ScreenedText(method, rpcErr.Message)
+		a.Outcome, a.Error, body = protocol.AssistantActionFailed, msg, msg
+	} else if refused := tools.ScreenedText(method, refusedIn(result)); refused != "" {
 		a.Outcome, a.Error, body = protocol.AssistantActionFailed, refused, refused
 	} else {
 		a.Outcome, a.Result = protocol.AssistantActionSucceeded, created(result, a.Target)

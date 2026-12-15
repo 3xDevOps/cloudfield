@@ -1,9 +1,13 @@
 package assistant
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -12,6 +16,63 @@ import (
 
 // testReview is a confirmed method only accessTiers lists, for the tests.
 const testReview = "test.review"
+
+// fixedReply answers every call with its result or error.
+type fixedReply struct {
+	result json.RawMessage
+	err    *protocol.Error
+}
+
+func (f fixedReply) Call(context.Context, string, json.RawMessage) (json.RawMessage, *protocol.Error) {
+	return f.result, f.err
+}
+
+// TestAnAccessMethodsErrorIsScreenedBeforeItIsStored: what an access
+// method of either tier fails with, as an error or as its result's error
+// field, passes the screen before its card, its action record and the
+// conversation's notice hold it.
+func TestAnAccessMethodsErrorIsScreenedBeforeItIsStored(t *testing.T) {
+	t.Cleanup(tools.AccessMethodForTest(testReview, true, secretscreen.Shape{Fields: []string{"state"}}))
+	t.Cleanup(tools.AccessMethodForTest(testRead, false, secretscreen.Shape{Fields: []string{"title"}}))
+	const leaked = "sampleXYZ"
+	w := newCardWorld(t)
+	m := w.m()
+	var ids []string
+	for i, reply := range []fixedReply{
+		{err: &protocol.Error{Code: protocol.CodeInternal, Message: "load the settings: password=" + leaked}},
+		{result: json.RawMessage(`{"error":"read the config: api_token=` + leaked + `"}`)},
+	} {
+		for _, method := range []string{testReview, testRead} {
+			c := protocol.AssistantConfirmation{ID: fmt.Sprintf("card-%s-%d", method, i), Method: method, Params: json.RawMessage(fmt.Sprintf(`{"n":%d}`, i)),
+				State: protocol.AssistantCardRunning, CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour)}
+			row, err := cardRow(w.member, c, Door(protocol.AssistantDoorDashboard))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = w.db.AddAssistantCard(t.Context(), row); err != nil {
+				t.Fatal(err)
+			}
+			a := newAction(c)
+			a.ConfirmationID = c.ID
+			m.actions.hold(m.conversation(), a, c.Params, time.Now(), nil, "")
+			_, _ = actionCaller{Caller: reply, s: w.svc, m: m}.Call(t.Context(), method, c.Params)
+			ids = append(ids, c.ID)
+		}
+	}
+	for _, id := range ids {
+		row := w.settled(id)
+		if row.State != protocol.AssistantCardFailed || strings.Contains(row.Error+row.Result, leaked) || !strings.Contains(row.Error, "[secret]") {
+			t.Errorf("card %s = %s, error %q, result %s; want failed with the error screened", id, row.State, row.Error, row.Result)
+		}
+	}
+	log, err := os.ReadFile(w.svc.logPath(w.member))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(log), leaked) || strings.Count(string(log), "[secret]") < len(ids) {
+		t.Errorf("conversation log = %s, want every recorded error screened", log)
+	}
+}
 
 // TestApprovedCardOfAnAccessMethodFailsWhileAccessIsOff: a card of a
 // method behind assistant-access, approved and left for a restart, fails

@@ -99,6 +99,16 @@ func screenReply(method string, shape secretscreen.Shape, params, result json.Ra
 	return result, nil, true
 }
 
+// ScreenedText is text, an error a call of method returned or reported in
+// its result, through the text rule when method is one of accessTiers,
+// before anything stores or shows it.
+func ScreenedText(method, text string) string {
+	if _, ok := accessTiers[method]; ok {
+		return secretscreen.Text(text)
+	}
+	return text
+}
+
 // AccessMethodForTest adds method to accessTiers, confirmed or a read, and
 // its shape to fields, until restore: no method is behind the option yet.
 func AccessMethodForTest(method string, confirmed bool, shape secretscreen.Shape) (restore func()) {
