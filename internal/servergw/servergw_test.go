@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -91,9 +93,6 @@ func TestTailnetRequestIdentity(t *testing.T) {
 			for _, path := range paths {
 				r := httptest.NewRequest(http.MethodGet, path, nil)
 				r.RemoteAddr = tc.remote
-				if path == "/" {
-					r.Header.Set("Accept", "text/html")
-				}
 				if strings.HasPrefix(path, "/ws/") {
 					r.Header.Set("Connection", "Upgrade")
 					r.Header.Set("Upgrade", "websocket")
@@ -124,4 +123,22 @@ func TestTailnetRequestIdentity(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("own node page refused on a listener", func(t *testing.T) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		g.node = []netip.Addr{netip.MustParseAddr("127.0.0.1")}
+		g.core.Serve(ln)
+		resp, err := http.Get("http://" + ln.Addr().String() + "/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		page, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden || string(page) != ownNode+".\n" {
+			t.Fatalf("status %d body %q, want 403 and the message", resp.StatusCode, page)
+		}
+	})
 }

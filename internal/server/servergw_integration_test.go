@@ -327,6 +327,15 @@ func TestIntegrationServerGateway(t *testing.T) {
 		!strings.HasPrefix(refusal.Error.Message, "the server's own tailnet node") {
 		t.Fatalf("own node: status %d body %+v", resp.StatusCode, refusal.Error)
 	}
+	resp, err = ownClient.Get(fmt.Sprintf("https://127.0.0.2:%d/", port))
+	if err != nil {
+		t.Fatalf("own node page: %v", err)
+	}
+	ownPage, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden || !strings.HasPrefix(string(ownPage), "the server's own tailnet node") {
+		t.Fatalf("own node page: status %d body %q", resp.StatusCode, ownPage)
+	}
 
 	refusing := fakeTailscaled(t, func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "no certificate for this domain: HTTPS certificates are not enabled", http.StatusInternalServerError)
@@ -824,7 +833,7 @@ func selfSignedPair(t *testing.T, name string) (certPEM, keyPEM []byte) {
 
 func freePort(t *testing.T) int {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := net.Listen("tcp", ":0")
 	if err != nil {
 		t.Fatal(err)
 	}
