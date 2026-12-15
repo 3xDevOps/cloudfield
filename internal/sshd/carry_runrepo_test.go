@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/forgewrite"
 	githubservice "github.com/3xDevOps/cloudfield/internal/github"
@@ -684,8 +685,7 @@ func TestCarryMergeConflictReasks(t *testing.T) {
 }
 
 // TestCarryOriginChangeInvalidatesForwardAndTap: a tap after the workspace
-// origin moved to another repository merges nothing, and the request is
-// withdrawn.
+// origin moved to another repository merges nothing and asks nothing new.
 func TestCarryOriginChangeInvalidatesForwardAndTap(t *testing.T) {
 	c := newCarryPREnv(t, true)
 	c.openCarriedPR(t)
@@ -695,7 +695,7 @@ func TestCarryOriginChangeInvalidatesForwardAndTap(t *testing.T) {
 	}
 	before := len(c.carry.requests)
 	_, err := c.srv.MergeCarriedPR(t.Context(), r)
-	if !errors.Is(err, forgewrite.ErrShownChanged) || !strings.Contains(err.Error(), "acme/other") {
+	if !errors.Is(err, reason.ErrTargetGone) || errors.Is(err, forgewrite.ErrShownChanged) || !strings.Contains(err.Error(), "acme/other") {
 		t.Fatalf("tap after the origin moved: %v", err)
 	}
 	if made := c.forge.made(); len(made) != 0 || len(c.carry.requests) != before {

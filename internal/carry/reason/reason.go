@@ -26,3 +26,7 @@ const (
 	CIUnparsed Reason = "ci_unparsed"
 	CIUnknown  Reason = "ci_unknown"
 )
+
+// ErrTargetGone is the merge error when the workspace's GitHub repository
+// is no longer the one the request named; nothing new waits.
+var ErrTargetGone = errors.New("the pull request's repository is no longer this workspace's")

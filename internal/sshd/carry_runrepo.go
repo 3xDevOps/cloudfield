@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/forgewrite"
 	githubservice "github.com/3xDevOps/cloudfield/internal/github"
@@ -187,7 +188,7 @@ func (s *Server) MergeCarriedPR(ctx context.Context, r carry.Request) (string, e
 		return "", err
 	}
 	if repository != r.Repository {
-		return "", fmt.Errorf("%w: the workspace's GitHub repository is now %s, not %s", forgewrite.ErrShownChanged, repository, r.Repository)
+		return "", fmt.Errorf("%w: the workspace's GitHub repository is now %s, not %s", reason.ErrTargetGone, repository, r.Repository)
 	}
 	pr, err := s.carryRecorded(ctx, method, *run, repo, r.Repository, r.PRNumber)
 	if err != nil {
