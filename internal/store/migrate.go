@@ -4028,7 +4028,8 @@ ALTER TABLE carry_requests_v173 RENAME TO carry_requests;
 CREATE INDEX idx_carry_requests_run ON carry_requests(run_id, state);
 `,
 	// v174: the session trees a member carries, the needs whose push waits
-	// for what the Assistant may answer, and the proposals to carry more.
+	// for what the Assistant may answer, the proposals to carry more, and
+	// the sessions that wrote while carried.
 	`
 CREATE TABLE carried_trees (
 	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
@@ -4083,6 +4084,7 @@ CREATE TABLE carry_proposals (
 );
 CREATE INDEX idx_carry_proposals_member ON carry_proposals(member_id, created_at);
 CREATE UNIQUE INDEX idx_carry_proposals_open ON carry_proposals(member_id, key) WHERE state = 'shown';
+ALTER TABLE runs ADD COLUMN carried_writer INTEGER NOT NULL DEFAULT 0 CHECK (carried_writer IN (0, 1));
 `,
 }
 

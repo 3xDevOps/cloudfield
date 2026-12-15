@@ -172,6 +172,9 @@ func (d *DB) ReserveChild(ctx context.Context, c *domain.ChildReservation) (*dom
 		c.Fallback.Disabled, order, c.IdempotencyKey, c.RequestHash, c.State, createdAt, c.AccountLogin); err != nil {
 		return nil, false, fmt.Errorf("store: reserve subsession: %w", mapConstraint(err, ErrNotFound))
 	}
+	if err = noteCarriedWrite(ctx, tx, c.ParentRunID); err != nil {
+		return nil, false, err
+	}
 	if err = tx.Commit(); err != nil {
 		return nil, false, fmt.Errorf("store: reserve subsession: %w", err)
 	}

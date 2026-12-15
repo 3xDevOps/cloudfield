@@ -14,7 +14,7 @@ import (
 
 type unreadableMarks struct{ store.CarryStore }
 
-func (unreadableMarks) Marked(context.Context, domain.RunID) (bool, error) {
+func (unreadableMarks) WroteCarried(context.Context, domain.RunID) (bool, error) {
 	return false, errors.New("disk I/O error")
 }
 

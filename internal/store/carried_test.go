@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -404,5 +405,71 @@ func TestAdoptCarriesOnlyLiveOwnRootsAllOrNothing(t *testing.T) {
 	mustMarked(t, db, sub.ID, true, "subsession of an adopted root")
 	if n, err := db.UncarriedLiveRoots(ctx, ada.ID); err != nil || n != 0 {
 		t.Fatalf("uncarried live roots after adopt = %d, %v; want 0", n, err)
+	}
+}
+
+func mustWroteCarried(t *testing.T, db *DB, run domain.RunID, want bool, what string) {
+	t.Helper()
+	got, err := db.WroteCarried(context.Background(), run)
+	if err != nil {
+		t.Fatalf("%s: %v", what, err)
+	}
+	if got != want {
+		t.Fatalf("%s: wrote carried = %v, want %v", what, got, want)
+	}
+}
+
+// searchFinds reports whether member's search for word finds run.
+func searchFinds(t *testing.T, db *DB, ws domain.WorkspaceID, member domain.MemberID, word string, run domain.RunID) bool {
+	t.Helper()
+	runs, err := db.SearchRuns(context.Background(), RunFilter{Workspace: ws, Searcher: member}, []string{word}, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return slices.ContainsFunc(runs, func(r *domain.Run) bool { return r.ID == run })
+}
+
+func TestWhatACarriedSessionWroteStaysItsTreesAfterItsMarkChanges(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := openTestDB(t)
+	ws := mustCreateWorkspace(t, db)
+	ada, bob := mustCreateMember(t, db), mustCreateTeammate(t, db)
+
+	before := mustCreateRun(t, db, ws.ID, ada.ID, domain.RunRunning)
+	if err := db.SetRunTitle(ctx, before.ID, "wombat title before the mark"); err != nil {
+		t.Fatal(err)
+	}
+	root := mustCreateRun(t, db, ws.ID, ada.ID, domain.RunRunning)
+	mustSetCarried(t, db, ada.ID, before.ID, CarriedCarried, 0)
+	mustSetCarried(t, db, ada.ID, root.ID, CarriedCarried, 0)
+	if err := db.SetRunTitle(ctx, root.ID, "narwhal title while carried"); err != nil {
+		t.Fatal(err)
+	}
+	child := childOf(t, db, root, ada.ID, "pangolin task the carried root gave")
+	mustSetCarried(t, db, ada.ID, before.ID, CarriedTakenOver, 1)
+	mustSetCarried(t, db, ada.ID, root.ID, CarriedTakenOver, 1)
+	mustMarked(t, db, root.ID, false, "a root taken over")
+	mustWroteCarried(t, db, root.ID, true, "a root that wrote while carried, taken over")
+	mustWroteCarried(t, db, before.ID, false, "a root that wrote only before it was carried, taken over")
+	if err := db.TransferRun(ctx, child.ID, bob.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, c := range []struct {
+		what, word string
+		run        domain.RunID
+		bobFinds   bool
+	}{
+		{"the title a carried session set", "narwhal", root.ID, false},
+		{"the task a carried session gave its detached subsession", "pangolin", child.ID, false},
+		{"a title written before the tree was carried", "wombat", before.ID, true},
+	} {
+		if got := searchFinds(t, db, ws.ID, bob.ID, c.word, c.run); got != c.bobFinds {
+			t.Errorf("another member's search finds %s = %v, want %v", c.what, got, c.bobFinds)
+		}
+		if !searchFinds(t, db, ws.ID, ada.ID, c.word, c.run) {
+			t.Errorf("the tree's owner's search does not find %s", c.what)
+		}
 	}
 }

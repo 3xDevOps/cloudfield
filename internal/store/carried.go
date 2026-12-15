@@ -133,20 +133,51 @@ func (d *DB) markCarriedAtLaunch(ctx context.Context, tx *sql.Tx, r *domain.Run)
 	return addAudit(ctx, tx, carryAudit(&t, ""))
 }
 
+// markedRun is whether the run bound as ?1 is of a tree carried for its own
+// member (Marked).
+const markedRun = `EXISTS (
+		SELECT 1 FROM carried_trees ct JOIN visible_runs r ON r.id = ?1
+		WHERE ct.root_run_id = COALESCE((SELECT root_run_id FROM run_children WHERE run_id = ?1 AND detached = 0), ?1)
+		AND ct.member_id = r.member_id AND COALESCE(NULLIF(r.home_member_id, ''), r.member_id) = r.member_id
+		AND r.adoption_needed = 0 AND ct.state IN ('carried', 'ask_first'))`
+
 // Marked reports whether run's tree is carried for run's own member:
 // its root's row is carried or asks first, whether lifted or not, run is
 // that member's own and was not handed to them.
 func (d *DB) Marked(ctx context.Context, run domain.RunID) (bool, error) {
 	var marked bool
-	err := d.db.QueryRowContext(ctx, `SELECT EXISTS (
-		SELECT 1 FROM carried_trees ct JOIN visible_runs r ON r.id = ?1
-		WHERE ct.root_run_id = COALESCE((SELECT root_run_id FROM run_children WHERE run_id = ?1 AND detached = 0), ?1)
-		AND ct.member_id = r.member_id AND COALESCE(NULLIF(r.home_member_id, ''), r.member_id) = r.member_id
-		AND r.adoption_needed = 0 AND ct.state IN ('carried', 'ask_first'))`, run).Scan(&marked)
-	if err != nil {
+	if err := d.db.QueryRowContext(ctx, `SELECT `+markedRun, run).Scan(&marked); err != nil {
 		return false, fmt.Errorf("store: read the carried mark of %s: %w", run, err)
 	}
 	return marked, nil
+}
+
+// WroteCarried reports whether what run writes is a carried session's: its
+// tree is carried now (Marked), or it wrote while carried, which stays so
+// whatever its tree's mark becomes.
+func (d *DB) WroteCarried(ctx context.Context, run domain.RunID) (bool, error) {
+	var carried bool
+	if err := d.db.QueryRowContext(ctx, `SELECT `+markedRun+` OR EXISTS (SELECT 1 FROM runs WHERE id = ?1 AND carried_writer = 1)`,
+		run).Scan(&carried); err != nil {
+		return false, fmt.Errorf("store: read whether %s writes as a carried session: %w", run, err)
+	}
+	return carried, nil
+}
+
+// noteCarriedWrite records, as run writes, that it writes as a carried
+// session when it does: its tree is carried (Marked) or its newest sandbox
+// started confined. Every write of text a reader reads calls it in the
+// write's own transaction.
+func noteCarriedWrite(ctx context.Context, q execer, run domain.RunID) error {
+	if run == "" {
+		return nil
+	}
+	if _, err := q.ExecContext(ctx, `UPDATE runs SET carried_writer = 1 WHERE id = ?1 AND carried_writer = 0 AND (`+markedRun+`
+		OR COALESCE((SELECT confined FROM carry_sandboxes WHERE run_id = ?1 ORDER BY started_at DESC, rowid DESC LIMIT 1), 0) = 1)`,
+		run); err != nil {
+		return fmt.Errorf("store: record that %s writes as a carried session: %w", run, err)
+	}
+	return nil
 }
 
 // carriedWriter reports whether run writes as a carried session: its tree

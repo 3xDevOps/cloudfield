@@ -36,13 +36,14 @@ type Viewer struct {
 }
 
 // Readable reports whether reader may read what run wrote: always, unless
-// run's tree is carried, and then only the tree's owner and the sessions
-// of the tree. A failed read answers false.
+// run writes as a carried session or once did (store WroteCarried), and
+// then only the tree's owner and the sessions of the tree. A failed read
+// answers false.
 func (s *Service) Readable(ctx context.Context, reader Viewer, run domain.RunID) bool {
 	if s == nil {
 		return true
 	}
-	marked, err := s.store.Marked(ctx, run)
+	marked, err := s.store.WroteCarried(ctx, run)
 	if err != nil {
 		return false
 	}

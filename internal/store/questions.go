@@ -405,6 +405,9 @@ func (d *DB) CreateQuestion(ctx context.Context, q *Question, maxOpen int) (bool
 		if txErr != nil {
 			return mapConstraint(txErr, ErrNotFound)
 		}
+		if txErr = noteCarriedWrite(ctx, tx, q.RunID); txErr != nil {
+			return txErr
+		}
 		q.ID, q.CreatedAt, q.State, q.Version = id, ts, "open", 1
 		if txErr = insertQuestionVersion(ctx, tx, q, string(options), createdAt); txErr != nil {
 			return txErr
@@ -638,6 +641,9 @@ func insertQuestionMail(ctx context.Context, tx *sql.Tx, m *RunMessage, kind Run
 		id, m.WorkspaceID, m.FromRun, m.ToRun, m.Body, kind, m.CorrelationID, m.IdempotencyKey, createdAt)
 	if err != nil {
 		return fmt.Errorf("question mail: %w", err)
+	}
+	if err = noteCarriedWrite(ctx, tx, m.FromRun); err != nil {
+		return err
 	}
 	n, err := res.RowsAffected()
 	if err != nil {

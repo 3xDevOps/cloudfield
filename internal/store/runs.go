@@ -474,6 +474,9 @@ func updateRun(ctx context.Context, tx *sql.Tx, r *domain.Run) error {
 	if err = recordTransition(ctx, tx, r.ID, r.Status, r.Reason, activity, changed, now); err != nil {
 		return fmt.Errorf("store: update session: %w", err)
 	}
+	if err = noteCarriedWrite(ctx, tx, r.ID); err != nil {
+		return err
+	}
 	err = tx.QueryRowContext(ctx,
 		`UPDATE runs SET workspace_id = ?, member_id = ?, account_member_id = ?, task = ?, harness = ?,
 		     mode = ?, status = ?, reason = ?, worktree = ?,
@@ -661,12 +664,16 @@ func (d *DB) SetRunAgentCost(ctx context.Context, id domain.RunID, cost float64)
 // SetRunTitle updates only the run's title, leaving all other columns
 // untouched.
 func (d *DB) SetRunTitle(ctx context.Context, id domain.RunID, title string) error {
-	err := notFoundOnZeroRows(d.db.ExecContext(ctx,
-		`UPDATE runs SET title = ? WHERE id = ?`, title, id))
-	if err != nil && !errors.Is(err, ErrNotFound) {
-		err = fmt.Errorf("store: set session title: %w", err)
-	}
-	return err
+	return d.inTx(ctx, func(tx *sql.Tx) error {
+		err := notFoundOnZeroRows(tx.ExecContext(ctx, `UPDATE runs SET title = ? WHERE id = ?`, title, id))
+		if err != nil {
+			if !errors.Is(err, ErrNotFound) {
+				err = fmt.Errorf("store: set session title: %w", err)
+			}
+			return err
+		}
+		return noteCarriedWrite(ctx, tx, id)
+	})
 }
 
 // SetRunBranch records the run's branch and who named it, leaving every
@@ -799,6 +806,9 @@ func (d *DB) updateRunStatus(ctx context.Context, id domain.RunID, status domain
 	defer func() { _ = tx.Rollback() }()
 	if err = recordTransition(ctx, tx, id, status, reason, activity, changed, changed); err != nil {
 		return RunStatusStamp{}, fmt.Errorf("store: update session status: %w", err)
+	}
+	if err = noteCarriedWrite(ctx, tx, id); err != nil {
+		return RunStatusStamp{}, err
 	}
 	// A write that keeps the run's standing keeps its review, so a replayed
 	// report cannot re-arm one the owner already put off or accepted. A

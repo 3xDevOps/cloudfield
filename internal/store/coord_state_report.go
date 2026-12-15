@@ -58,6 +58,9 @@ func recordCoordStateReport(ctx context.Context, db queryExecer, report *CoordSt
 	if err != nil {
 		return false, fmt.Errorf("store: record coord state report: %w", mapConstraint(err, ErrNotFound))
 	}
+	if err = noteCarriedWrite(ctx, db, report.RunID); err != nil {
+		return false, err
+	}
 	inserted, err := res.RowsAffected()
 	if err != nil {
 		return false, fmt.Errorf("store: record coord state report: %w", err)
