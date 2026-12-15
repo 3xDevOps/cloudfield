@@ -25,6 +25,8 @@ type ciReason struct {
 	why    reason.Reason
 	then   reason.Reason
 	checks int
+	// during runs once, in the first check that gives a reason.
+	during func()
 }
 
 // after has every check after the next one give why.
@@ -55,6 +57,12 @@ func (c *ciReason) CheckMode(context.Context, string, domain.WorkspaceID, string
 		c.why, c.then = c.then, ""
 	}
 	if why != "" {
+		if during := c.during; during != nil {
+			c.during = nil
+			c.mu.Unlock()
+			during()
+			c.mu.Lock()
+		}
 		return carry.ModeFallback, why, nil
 	}
 	return carry.ModeConfined, "", nil
@@ -420,6 +428,58 @@ func TestAccountMoveRefusedAfterOldSandboxGoneKeepsSession(t *testing.T) {
 	}
 	if row, err = e.db.GetRun(t.Context(), run.ID); err != nil || domain.CarriedRefusal(row.Reason) {
 		t.Fatalf("after the resume: reason %q, %v; want the refusal gone", row.Reason, err)
+	}
+}
+
+// TestAccountMoveRefusedAfterKillEndsSession holds that a kill that came
+// while an account move replaced the session's sandbox ends the session when
+// the move is then refused, as it ends after any other failed move.
+func TestAccountMoveRefusedAfterKillEndsSession(t *testing.T) {
+	t.Parallel()
+	e, _, _ := newFallbackEnv(t, func(cfg *Config) {
+		delete(cfg.Harnesses, "claude")
+		cfg.Egress = fakeEgress{}
+	})
+	ci := &ciReason{}
+	confiner := carry.NewConfiner(carry.NewService(e.db, marksOf{}, nil), e.db, noLFS{}, noForge{}, ci)
+	e.sched.SetConfiner(confiner)
+	e.share(t)
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix it", "claude", domain.LaunchTUI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = e.sched.ReportAgentState(t.Context(), run.ID, agentstatus.Report{State: agentstatus.Working, SessionID: "sess-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err = confiner.Record(t.Context(), run.ID, carry.Confinement{Confined: true, Sandbox: e.rt.byName(string(run.ID)).id}); err != nil {
+		t.Fatal(err)
+	}
+	e.confine(run.ID, true)
+	killed := make(chan error, 1)
+	ci.mu.Lock()
+	ci.during = func() {
+		go func() { killed <- e.sched.Kill(context.Background(), run.ID, e.member.ID) }()
+		waitFor(t, "the kill recorded during the move", func() bool {
+			e.sched.mu.Lock()
+			defer e.sched.mu.Unlock()
+			return e.sched.runs[run.ID].killRequested
+		})
+	}
+	ci.mu.Unlock()
+	ci.after(reason.CIWrite)
+	limit, _ := agentstatus.FromClaudeHook([]byte(`{"session_id":"sess-1","hook_event_name":"StopFailure","error":"rate_limit","last_assistant_message":"You've hit your session limit · resets 3pm (UTC)"}`))
+	if err = e.sched.ReportAgentState(t.Context(), run.ID, limit); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the session ended", func() bool {
+		row, rowErr := e.db.GetRun(t.Context(), run.ID)
+		return rowErr == nil && row.Status.Terminal()
+	})
+	if err = <-killed; err != nil {
+		t.Fatalf("kill: %v", err)
+	}
+	if c := e.rt.byName(string(run.ID)); c != nil {
+		t.Fatalf("the ended session kept the container %s", c.id)
 	}
 }
 

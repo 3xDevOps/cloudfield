@@ -619,17 +619,24 @@ func (s *Scheduler) consumeUsageLimits(ctx context.Context, sub events.Subscript
 
 // moveRefused leaves a run whose move removed its sandbox and then could
 // not start it again, for err, as a refused wake leaves one: open on the
-// account the move recorded, with no sandbox, needing its member.
-func (s *Scheduler) moveRefused(ctx context.Context, entry *supervised, run domain.RunID, from domain.Account, err error) {
+// account the move recorded, with no sandbox, needing its member. It
+// reports false, and leaves the move to end the run, when a stop or kill
+// came during the move.
+func (s *Scheduler) moveRefused(ctx context.Context, entry *supervised, run *domain.Run, from domain.Account, err error) bool {
 	s.mu.Lock()
+	if entry.killRequested {
+		s.mu.Unlock()
+		return false
+	}
 	entry.accountSwap = nil
 	entry.finalizing, entry.moving, entry.moveFrom, entry.replacing = false, false, "", false
 	entry.waitStarted, entry.waitYielded, entry.exitYielded = false, false, false
 	entry.usageLimit = ""
 	s.mu.Unlock()
-	s.publishAccount(ctx, run, from)
-	s.unpark(run)
+	s.publishAccount(ctx, run.ID, from)
+	s.unpark(run.ID)
 	_ = s.startFailed(ctx, entry, err)
+	return true
 }
 
 func (s *Scheduler) finalizeWithReason(entry *supervised, reason string) {
@@ -1155,8 +1162,7 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 	}
 	if err = s.decideConfinement(ctx, entry, &next, ws, home); err != nil {
 		s.finishStandard(ctx, entry, move, err)
-		if _, held := errors.AsType[*carry.HeldError](err); held {
-			s.moveRefused(ctx, entry, run.ID, from, err)
+		if _, held := errors.AsType[*carry.HeldError](err); held && s.moveRefused(ctx, entry, run, from, err) {
 			return usageContinued, ""
 		}
 		return failed(err)
