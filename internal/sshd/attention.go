@@ -592,18 +592,6 @@ var attentionRows = []attentionRow{
 		},
 	},
 	{
-		kind:       protocol.AttentionKindCheckoutRefused,
-		background: true,
-		// An outcome the agent reported comes first, seen or not, as in push.
-		holds: func(r *attentionRun) bool {
-			return r.refused != nil && r.run.Activity != domain.ActivityFinished && r.run.Activity != domain.ActivityFailed
-		},
-		resolvers: owner,
-		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
-			item.Reason, item.Since = push.RefusedReason(r.refused.Error, r.refused.Reported), since(&r.refused.Since)
-		},
-	},
-	{
 		kind:       protocol.AttentionKindReady,
 		background: true,
 		completed:  true,
@@ -631,6 +619,17 @@ var attentionRows = []attentionRow{
 			if r.run.Reason != "" && r.run.Reason != "agent reported failure" {
 				item.Reason = plainReason(r.run.Reason) + warned(r.warning)
 			}
+		},
+	},
+	// After the outcome rows: an outcome awaiting its owner comes first, as
+	// in push.
+	{
+		kind:       protocol.AttentionKindCheckoutRefused,
+		background: true,
+		holds:      func(r *attentionRun) bool { return r.refused != nil },
+		resolvers:  owner,
+		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
+			item.Reason, item.Since = push.RefusedReason(r.refused.Error, r.refused.Reported), since(&r.refused.Since)
 		},
 	},
 }

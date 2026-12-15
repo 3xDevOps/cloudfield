@@ -376,20 +376,6 @@ export const needsYouConditions: NeedsYouCondition[] = [
       return replyAnswers(stalled) && run.mode !== 'headless' ? { kind: 'reply', label: 'Reply' } : openAction
     },
   }),
-  // Mirrors the checkout-refused row in internal/sshd/attention.go and push.RefusedReason.
-  condition({
-    id: 'checkout-refused',
-    target: 'changes',
-    background: true,
-    holds: (run) => run.checkout_refused !== undefined && run.state !== 'finished' && run.state !== 'failed',
-    resolvers: (run) => [run.member_id],
-    reason: (run) => {
-      const refused = run.checkout_refused!
-      return `Diff not current: ${refused.error}${refused.reported ? ` Reported by the session: ${refused.reported}` : ''}`
-    },
-    since: (run) => run.checkout_refused?.since,
-    action: () => openAction,
-  }),
   condition({
     id: 'failed',
     state: 'failed',
@@ -402,6 +388,21 @@ export const needsYouConditions: NeedsYouCondition[] = [
       run.reason && run.reason !== 'agent reported failure'
         ? plainReason(run.reason)
         : 'Agent reported failure; review the result. Session remains open for follow-up.',
+  }),
+  // Mirrors the checkout-refused row in internal/sshd/attention.go and push.RefusedReason: after the
+  // failed row, and not while a success awaits review, which the server lists as ready.
+  condition({
+    id: 'checkout-refused',
+    target: 'changes',
+    background: true,
+    holds: (run) => run.checkout_refused !== undefined && !(run.review === 'ready' && run.state === 'finished' && !outcomeHeld(run)),
+    resolvers: (run) => [run.member_id],
+    reason: (run) => {
+      const refused = run.checkout_refused!
+      return `Diff not current: ${refused.error}${refused.reported ? ` Reported by the session: ${refused.reported}` : ''}`
+    },
+    since: (run) => run.checkout_refused?.since,
+    action: () => openAction,
   }),
   // Mirrors keptItems in internal/sshd/attention_checkout.go: it stands in for the session's ended or finished row.
   condition({

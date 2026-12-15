@@ -277,17 +277,39 @@ func TestAPushTellsEveryRefusalStandingThen(t *testing.T) {
 	phone.expectNone(t, testQuiet)
 }
 
-// A session's reported outcome comes before a refusal of its checkout, as
-// in Needs you: a success awaiting review is pushed as itself, and a
-// failure its owner saw leaves no refusal to push.
+// A session's reported outcome comes before a refusal of its checkout while
+// it awaits its owner, as in Needs you: a success awaiting review and an
+// unseen failure are pushed as themselves, and once the success is
+// reviewed or the failure seen the refusal is pushed, since its stored time.
 func TestAReportedOutcomeComesBeforeARefusal(t *testing.T) {
 	h := newHarness(t)
 	phone := h.subscribe(h.ada)
 	h.level(h.ada, protocol.NotifyAll)
+	refusal := func(run *domain.Run) notification {
+		return notification{Title: RunTitle(run), Body: clip("Diff not current: "+ceiling, maxBodyRunes), Run: string(run.ID)}
+	}
+	since := func(run *domain.Run) int64 {
+		t.Helper()
+		r, ok, err := h.db.CheckoutRefusal(h.ctx, run.ID)
+		if err != nil || !ok {
+			t.Fatalf("the refusal reads %+v, %v, %v", r, ok, err)
+		}
+		return r.Since.UnixMilli()
+	}
 	run := h.run(h.ada, "Tidy the build", domain.LaunchACP)
 	h.finish(run)
 	phone.expect(t, notification{Title: "Tidy the build", Body: finishedBody, Run: string(run.ID)})
 	h.refuse(run, run.ID, ceiling)
+	phone.expectNone(t, testQuiet)
+	h.clock.advance(time.Hour)
+	if _, _, err := h.db.SetRunReview(h.ctx, run.ID, domain.ReviewAccepted, domain.ReviewReady); err != nil {
+		t.Fatal(err)
+	}
+	h.publish(run, events.RunReviewPayload{Review: domain.ReviewAccepted})
+	phone.expect(t, refusal(run))
+	if got, want := phone.since.Load(), since(run); got != want {
+		t.Fatalf("the refusal pushed after the review carries since %d, want %d", got, want)
+	}
 	phone.expectNone(t, testQuiet)
 
 	h.clock.advance(time.Hour)
@@ -303,7 +325,10 @@ func TestAReportedOutcomeComesBeforeARefusal(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.publish(failed, events.RunOutcomeSeenPayload{})
-	phone.expect(t, notification{Title: "Bump deps", Body: clearedBody, Run: string(failed.ID), Clear: true})
+	phone.expect(t, refusal(failed))
+	if got, want := phone.since.Load(), since(failed); got != want {
+		t.Fatalf("the refusal pushed after the failure was seen carries since %d, want %d", got, want)
+	}
 	phone.expectNone(t, testQuiet)
 }
 
