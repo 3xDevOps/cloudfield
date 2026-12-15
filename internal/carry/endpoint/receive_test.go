@@ -271,7 +271,7 @@ func TestEndpointAllowedForcePushReachesForge(t *testing.T) {
 	e.forwarded(t, e.base)
 	e.git(t, e.work, "checkout", "--quiet", "--orphan", "unrelated")
 	orphan := e.commit(t, "b.txt", "b")
-	e.carry.allow(e.fullName, "refs/heads/"+testBranch, e.base, orphan)
+	e.carry.allow(e.fullName, e.base, orphan)
 	if out, err := e.push("--force", "origin", "HEAD:"+testBranch); err != nil {
 		t.Fatalf("allowed force push: %v\n%s", err, out)
 	}
@@ -393,7 +393,7 @@ func TestNamedExistingBranchRewriteRetry(t *testing.T) {
 	if raised := e.carry.raised(); len(raised) != 1 || raised[0].Old != theirs || raised[0].New != mine {
 		t.Fatalf("raised %+v, want one force-push request %s..%s", raised, theirs, mine)
 	}
-	e.carry.allow(e.fullName, "refs/heads/"+testBranch, theirs, mine)
+	e.carry.allow(e.fullName, theirs, mine)
 	if out, err := e.push("--force", "origin", "HEAD:"+testBranch); err != nil {
 		t.Fatalf("allowed force push: %v\n%s", err, out)
 	}
@@ -414,7 +414,7 @@ func TestLaunchRewriteAllowanceDoesNotFollowOrigin(t *testing.T) {
 	if out, err := e.push("origin", "HEAD:"+testBranch); err == nil {
 		t.Fatalf("a push that does not descend from the forge's tip went through\n%s", out)
 	}
-	e.carry.allow("fork/app", "refs/heads/"+testBranch, theirs, mine)
+	e.carry.allow("fork/app", theirs, mine)
 	e.mustRefuse(t, carry.RefuseRewrite, "has been asked to allow this force push", "--force", "origin", "HEAD:"+testBranch)
 	if raised := e.carry.raised(); len(raised) != 1 || raised[0].Repository != e.fullName {
 		t.Fatalf("raised %+v, want one force-push request naming %s", raised, e.fullName)
@@ -432,7 +432,7 @@ func TestAllowedForcePushSurvivesUnreachableForge(t *testing.T) {
 	e.forwarded(t, e.base)
 	e.git(t, e.work, "checkout", "--quiet", "--orphan", "unrelated")
 	orphan := e.commit(t, "b.txt", "b")
-	e.carry.allow(e.fullName, "refs/heads/"+testBranch, e.base, orphan)
+	e.carry.allow(e.fullName, e.base, orphan)
 	rules := "/repos/" + e.fullName + "/rules/branches/" + testBranch
 	e.f.Fail(http.MethodGet, rules, http.StatusBadGateway)
 	e.mustRefuse(t, carry.RefuseForgeUnreachable, "could not be read", "--force", "origin", "HEAD:"+testBranch)

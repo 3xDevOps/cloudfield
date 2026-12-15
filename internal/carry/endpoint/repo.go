@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -62,6 +63,11 @@ func (h *Handler) Sweep(ctx context.Context) error {
 // server forwarded.
 func (h *Handler) ensureRepo(ctx context.Context, run *domain.Run, ws *domain.Workspace, branch string) (string, error) {
 	path := h.repoPath(run.ID, ws.ID)
+	stripe := fnv.New32a()
+	_, _ = stripe.Write([]byte(path))
+	mu := &h.openMu[stripe.Sum32()%uint32(len(h.openMu))]
+	mu.Lock()
+	defer mu.Unlock()
 	ws0, err := h.cfg.Repos.CarryRepo(ctx, ws.ID)
 	if err != nil {
 		return "", fmt.Errorf("read the workspace repository of %s: %w", ws.ID, err)
@@ -80,7 +86,7 @@ func (h *Handler) ensureRepo(ctx context.Context, run *domain.Run, ws *domain.Wo
 				return "", ferr
 			}
 			if ok {
-				if _, err = h.git(ctx, path, nil, "update-ref", "refs/heads/"+branch, fwd.Head); err != nil {
+				if err = h.restoreBranch(ctx, run, ws, path, branch, fwd); err != nil {
 					return "", err
 				}
 			}
@@ -91,6 +97,48 @@ func (h *Handler) ensureRepo(ctx context.Context, run *domain.Run, ws *domain.Wo
 		return "", err
 	}
 	return path, nil
+}
+
+// restoreBranch puts branch back at its last forward's head in a rebuilt
+// session repository, fetching the head from the forge with the tree
+// owner's login when no repository the session repository reads holds it.
+// A head neither holds, or a forge that cannot be read, leaves the branch
+// absent, so the session's next push of it is its first.
+func (h *Handler) restoreBranch(ctx context.Context, run *domain.Run, ws *domain.Workspace, repo, branch string, fwd store.CarryForward) error {
+	have, err := h.refTip(ctx, repo, fwd.Head)
+	if err != nil {
+		return err
+	}
+	if have == "" && fwd.Repository != "" {
+		h.fetchForward(ctx, run, ws, repo, branch, fwd.Repository)
+		if have, err = h.refTip(ctx, repo, fwd.Head); err != nil {
+			return err
+		}
+	}
+	if have == "" {
+		return nil
+	}
+	_, err = h.git(ctx, repo, nil, "update-ref", "refs/heads/"+branch, fwd.Head)
+	return err
+}
+
+// fetchForward fetches the forge's tips of branch and its base into repo,
+// best effort: restoreBranch reads what arrived.
+func (h *Handler) fetchForward(ctx context.Context, run *domain.Run, ws *domain.Workspace, repo, branch, fullName string) {
+	owner, err := h.cfg.Carry.Owner(ctx, run.ID)
+	if err != nil {
+		return
+	}
+	token, _, err := h.cfg.Credentials.Credentials(ctx, owner)
+	if err != nil {
+		return
+	}
+	_, base, _ := branchOf(run, ws.ID)
+	refs, err := h.lsRemote(ctx, fullName, token, branch, base)
+	if err != nil {
+		return
+	}
+	_ = h.fetchForge(ctx, repo, fullName, token, branch, base, refs)
 }
 
 // lastForward is the last forward of run's branch in ws; ok is false when

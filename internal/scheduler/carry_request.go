@@ -60,8 +60,8 @@ func (c carrySessions) Name(ctx context.Context, member domain.MemberID) (string
 	return m.DisplayName, nil
 }
 
-func (c carrySessions) ShowRequest(ctx context.Context, run domain.RunID, id, title string, to domain.MemberID) error {
-	return c.s.ShowCarryRequest(ctx, run, id, title, to)
+func (c carrySessions) ShowRequest(ctx context.Context, run domain.RunID, id, title string, to domain.MemberID, since time.Time) error {
+	return c.s.ShowCarryRequest(ctx, run, id, title, to, since)
 }
 
 func (c carrySessions) HideRequest(ctx context.Context, run domain.RunID, id string) error {
@@ -94,10 +94,10 @@ func (c carrySessions) Note(ctx context.Context, run domain.RunID, by domain.Mem
 	return nil
 }
 
-// ShowCarryRequest adds request id to run's pending inputs for member to,
-// who may allow it, and publishes them. Showing one already shown changes
+// ShowCarryRequest adds request id, waiting since since, to run's pending
+// inputs for member to, who may allow it, and publishes them. Showing one already shown changes
 // nothing.
-func (s *Scheduler) ShowCarryRequest(ctx context.Context, run domain.RunID, id, title string, to domain.MemberID) error {
+func (s *Scheduler) ShowCarryRequest(ctx context.Context, run domain.RunID, id, title string, to domain.MemberID, since time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if slices.ContainsFunc(s.carry[run], func(c carryInput) bool { return c.input.ID == id }) {
@@ -108,7 +108,7 @@ func (s *Scheduler) ShowCarryRequest(ctx context.Context, run domain.RunID, id, 
 	}
 	s.carry[run] = append(s.carry[run], carryInput{
 		input:  domain.RunInputRequest{ID: id, SessionID: domain.CarrySessionID, Kind: "permission", Title: title, For: to},
-		opened: time.Now().UTC(),
+		opened: since.UTC(),
 	})
 	return s.carryChangedLocked(ctx, run)
 }

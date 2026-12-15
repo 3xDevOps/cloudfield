@@ -55,10 +55,12 @@ func (c *fakeCarry) Sandbox(_ context.Context, run domain.RunID) (carry.Confinem
 	return carry.Confinement{Confined: true, Sandbox: "sbx-1"}, true, nil
 }
 
-func (c *fakeCarry) allow(repository, ref, old, new string) {
+// allow allows the force push of the session's branch in repository from
+// old to new.
+func (c *fakeCarry) allow(repository, old, new string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.allowed[repository+" "+ref+" "+old+" "+new] = true
+	c.allowed[repository+" refs/heads/"+testBranch+" "+old+" "+new] = true
 }
 
 func (c *fakeCarry) ForcePushAllowed(_ context.Context, _ domain.RunID, _ domain.WorkspaceID, repository, ref, old, new string) (bool, error) {
