@@ -6,7 +6,11 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -17,6 +21,9 @@ import (
 // contextReplacedLimit bounds each hook before a replacement. Tests
 // shorten it.
 var contextReplacedLimit = 60 * time.Second
+
+// replaceLog is acphost.ReplaceLogAfter; tests make it fail.
+var replaceLog = acphost.ReplaceLogAfter
 
 // ContextReplaceReason is why the Assistant's context is about to be
 // replaced.
@@ -91,8 +98,92 @@ func (s *Service) ensureLog(ctx context.Context, id domain.MemberID) error {
 	if row.LastSeq == 0 {
 		return nil
 	}
-	if err = acphost.CreateLogAfter(s.logPath(id), row.LastSeq); err != nil && !errors.Is(err, fs.ErrExist) {
+	path := s.logPath(id)
+	if _, err = os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		if err != nil {
+			return fmt.Errorf("assistant: find the item log: %w", err)
+		}
+		return nil
+	}
+	if err = acphost.CreateLogAfter(path, row.LastSeq); err != nil && !errors.Is(err, fs.ErrExist) {
 		return fmt.Errorf("assistant: start the item log: %w", err)
 	}
 	return nil
+}
+
+const logName = "items.jsonl"
+
+// keptSuffix, after the item log's path and a generation, names the ended
+// log of that generation while a replacement may still put it back.
+const keptSuffix = ".ended-"
+
+// keepLog gives the member's item log of generation a second name, and
+// returns it; empty when there is no log.
+func (s *Service) keepLog(id domain.MemberID, generation int64) (string, error) {
+	path := s.logPath(id)
+	kept := path + keptSuffix + strconv.FormatInt(generation, 10)
+	if err := removeKept(kept); err != nil {
+		return "", err
+	}
+	if err := os.Link(path, kept); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", nil
+		}
+		return "", fmt.Errorf("assistant: keep the ended item log: %w", err)
+	}
+	return kept, nil
+}
+
+// restoreLog puts the kept log back in place of the member's item log.
+func (s *Service) restoreLog(id domain.MemberID, kept string) error {
+	if kept == "" {
+		return nil
+	}
+	if err := os.Rename(kept, s.logPath(id)); err != nil {
+		return fmt.Errorf("assistant: put the item log back: %w", err)
+	}
+	// A rename onto another name of the same file leaves both names.
+	return removeKept(kept)
+}
+
+func removeKept(kept string) error {
+	if kept == "" {
+		return nil
+	}
+	if err := os.Remove(kept); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("assistant: remove the ended item log: %w", err)
+	}
+	return nil
+}
+
+// recoverLogs finishes each replacement a stop interrupted: the kept log
+// goes back when its generation is still current, and goes when the next
+// one started.
+func (s *Service) recoverLogs(ctx context.Context) error {
+	kept, err := filepath.Glob(filepath.Join(s.cfg.Dir, "*", logName+keptSuffix+"*"))
+	if err != nil {
+		return fmt.Errorf("assistant: find the ended item logs: %w", err)
+	}
+	for _, path := range kept {
+		id := domain.MemberID(filepath.Base(filepath.Dir(path)))
+		if err = s.recoverLog(ctx, id, path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) recoverLog(ctx context.Context, id domain.MemberID, kept string) error {
+	generation, err := strconv.ParseInt(kept[strings.LastIndex(kept, keptSuffix)+len(keptSuffix):], 10, 64)
+	if err != nil {
+		return fmt.Errorf("assistant: read the ended item log %s: %w", filepath.Base(kept), err)
+	}
+	row, err := s.stored(ctx, id)
+	if err != nil {
+		return err
+	}
+	if row.Generation == generation {
+		return s.restoreLog(id, kept)
+	}
+	return removeKept(kept)
 }

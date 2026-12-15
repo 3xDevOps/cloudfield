@@ -675,6 +675,9 @@ func untitled(summary, id string) string {
 // are recovered; a pending card expires on time. The ready containers an
 // earlier server process left are removed.
 func (s *Service) Resume(ctx context.Context) error {
+	if err := s.recoverLogs(ctx); err != nil {
+		return err
+	}
 	// Not fatal: each member's next start removes what is left.
 	if err := s.cfg.Host.ReleaseReadyAssistantContainers(ctx); err != nil {
 		slog.Warn("assistant: remove the ready containers an earlier server left", "error", err)

@@ -295,7 +295,7 @@ func (m *member) updates() (<-chan struct{}, func()) {
 }
 
 func (s *Service) logPath(id domain.MemberID) string {
-	return filepath.Join(s.cfg.Dir, string(id), "items.jsonl")
+	return filepath.Join(s.cfg.Dir, string(id), logName)
 }
 
 func (s *Service) Close() error {
@@ -493,7 +493,10 @@ func (s *Service) ensureLocked(ctx context.Context, m *member, requested string)
 		if err = s.resetLocked(ctx, m, ReplaceAgentSwitch); err != nil {
 			return nil, err
 		}
-		// The hooks ran without the member's settings held.
+		// The hooks ran without the member's settings held. The old
+		// conversation is gone, so the switch finishes for a caller that
+		// stopped waiting.
+		ctx = context.WithoutCancel(ctx)
 		if err = s.refuseOff(ctx, id); err != nil {
 			return nil, err
 		}
@@ -805,6 +808,9 @@ func resolve(agents []protocol.AssistantAgent, requested, stored string) (string
 // resetLocked discards the conversation and starts the next generation,
 // whose items continue the seqs of the one before. The caller holds m.op.
 func (s *Service) resetLocked(ctx context.Context, m *member, reason ContextReplaceReason) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	// The hooks run while the turn still holds its origin, so a connector
 	// turn reads no view context during them.
 	s.contextReplaced(ctx, m.id, reason)
@@ -833,24 +839,40 @@ func (s *Service) resetLocked(ctx context.Context, m *member, reason ContextRepl
 	if err = s.cfg.Store.RaiseAssistantSeqFloor(ctx, m.id, floor); err != nil {
 		return fmt.Errorf("assistant: %w", err)
 	}
-	if err = s.stopStale(ctx, m, row); err != nil {
+	// The ended log keeps a second name until the generation changes, so a
+	// failure, or a start after a stop, puts it back.
+	kept, err := s.keepLog(m.id, row.Generation)
+	if err != nil {
 		return err
 	}
-	if err = s.withdrawAll(ctx, m); err != nil {
-		return err
-	}
-	if err = s.cfg.Host.DiscardAssistantState(ctx, m.id); err != nil {
-		return fmt.Errorf("assistant: %w", err)
-	}
-	// The log is replaced before the generation changes, so no generation
-	// ever reads or writes the log of the one before.
-	if err = acphost.ReplaceLogAfter(s.logPath(m.id), floor); err != nil {
-		return fmt.Errorf("assistant: start the next item log: %w", err)
-	}
-	if _, err = s.cfg.Store.ResetAssistantSession(ctx, m.id); err != nil {
-		return fmt.Errorf("assistant: %w", err)
+	if err = s.replaceConversation(ctx, m, row, floor); err != nil {
+		return errors.Join(err, s.restoreLog(m.id, kept))
 	}
 	s.retireConversation(m)
+	if err = removeKept(kept); err != nil {
+		slog.Warn("assistant: remove the ended item log; the next start removes it", "member", m.id, "error", err)
+	}
+	return nil
+}
+
+// replaceConversation puts the next log in place, then discards what the
+// ended conversation left and starts the next generation.
+func (s *Service) replaceConversation(ctx context.Context, m *member, row *store.AssistantSession, floor int64) error {
+	if err := replaceLog(s.logPath(m.id), floor); err != nil {
+		return fmt.Errorf("assistant: start the next item log: %w", err)
+	}
+	if err := s.stopStale(ctx, m, row); err != nil {
+		return err
+	}
+	if err := s.withdrawAll(ctx, m); err != nil {
+		return err
+	}
+	if err := s.cfg.Host.DiscardAssistantState(ctx, m.id); err != nil {
+		return fmt.Errorf("assistant: %w", err)
+	}
+	if _, err := s.cfg.Store.ResetAssistantSession(ctx, m.id); err != nil {
+		return fmt.Errorf("assistant: %w", err)
+	}
 	return nil
 }
 

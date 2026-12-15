@@ -18,13 +18,20 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// floorStore refuses every seq floor write when fail is set, and runs
-// afterFloor once after the next one. Like the real store, it refuses a
+// floorStore refuses every seq floor write when fail is set and the next
+// reset when failReset is set. Like the real store, it refuses a floor
 // write whose context ended.
 type floorStore struct {
 	*memStore
-	fail       bool
-	afterFloor func()
+	fail, failReset bool
+}
+
+func (f *floorStore) ResetAssistantSession(ctx context.Context, id domain.MemberID) (int64, error) {
+	if f.failReset {
+		f.failReset = false
+		return 0, errors.New("store unavailable")
+	}
+	return f.memStore.ResetAssistantSession(ctx, id)
 }
 
 func (f *floorStore) RaiseAssistantSeqFloor(ctx context.Context, id domain.MemberID, seq int64) error {
@@ -34,14 +41,7 @@ func (f *floorStore) RaiseAssistantSeqFloor(ctx context.Context, id domain.Membe
 	if f.fail {
 		return errors.New("store unavailable")
 	}
-	if err := f.memStore.RaiseAssistantSeqFloor(ctx, id, seq); err != nil {
-		return err
-	}
-	if hook := f.afterFloor; hook != nil {
-		f.afterFloor = nil
-		hook()
-	}
-	return nil
+	return f.memStore.RaiseAssistantSeqFloor(ctx, id, seq)
 }
 
 type replaceWorld struct {
@@ -139,6 +139,15 @@ func TestItemSeqsContinueAcrossConversations(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
+	if err := w.reset(t.Context(), ReplaceNewConversation); err != nil {
+		t.Fatal(err)
+	}
+	if got := lastSeq(t, path); got != 3 {
+		t.Fatalf("log after a reset without one continues after %d, want the stored floor 3", got)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
 	if err := w.svc.record(t.Context(), w.m, acphost.Notice{Title: "after"}); err != nil {
 		t.Fatal(err)
 	}
@@ -204,12 +213,16 @@ func TestFailedLogReplaceKeepsTheGeneration(t *testing.T) {
 	w.add(2)
 	path := w.svc.logPath(w.m.id)
 	old := w.m.conversation()
-	// A non-empty directory at the log's path refuses the rename.
-	w.db.afterFloor = func() {
-		if err := errors.Join(os.Rename(path, path+".kept"), os.Mkdir(path, 0o700), os.WriteFile(filepath.Join(path, "x"), nil, 0o600)); err != nil {
-			t.Error(err)
-		}
+	card := &store.AssistantCard{ID: "card-1", MemberID: "m1", Method: protocol.MethodRunPause, Params: "{}", Card: "{}", Origin: "{}",
+		State: protocol.AssistantCardPending}
+	if err := w.db.AddAssistantCard(t.Context(), card); err != nil {
+		t.Fatal(err)
 	}
+	// The rename lands, then its directory sync fails.
+	replaceLog = func(p string, seq int64) error {
+		return errors.Join(acphost.ReplaceLogAfter(p, seq), errors.New("sync failed"))
+	}
+	t.Cleanup(func() { replaceLog = acphost.ReplaceLogAfter })
 	if err := w.reset(t.Context(), ReplaceNewConversation); err == nil {
 		t.Fatal("new conversation whose log could not be replaced succeeded")
 	}
@@ -219,9 +232,19 @@ func TestFailedLogReplaceKeepsTheGeneration(t *testing.T) {
 	if w.m.conversation() != old || old.Err() != nil {
 		t.Fatal("the failed replacement ended the conversation")
 	}
-	if err := errors.Join(os.RemoveAll(path), os.Rename(path+".kept", path)); err != nil {
-		t.Fatal(err)
+	if len(w.host.discarded) != 0 {
+		t.Fatalf("agent state discarded for %v after the failed replace, want kept", w.host.discarded)
 	}
+	if c, err := w.db.AssistantCard(t.Context(), "m1", "card-1"); err != nil || c.State != protocol.AssistantCardPending {
+		t.Fatalf("card after the failed replace = %+v, %v, want it pending", c, err)
+	}
+	if got := items(t, path); len(got) != 2 || got[1].Seq != 2 {
+		t.Fatalf("items after the failed replace = %+v, want the conversation's two", got)
+	}
+	if kept, _ := filepath.Glob(path + keptSuffix + "*"); len(kept) != 0 {
+		t.Fatalf("ended logs left = %v, want none", kept)
+	}
+	replaceLog = acphost.ReplaceLogAfter
 	if err := w.reset(t.Context(), ReplaceNewConversation); err != nil {
 		t.Fatal(err)
 	}
@@ -233,16 +256,88 @@ func TestFailedLogReplaceKeepsTheGeneration(t *testing.T) {
 	}
 }
 
+func TestFailedGenerationWriteKeepsTheTranscript(t *testing.T) {
+	w := newReplaceWorld(t)
+	w.add(2)
+	path := w.svc.logPath(w.m.id)
+	old := w.m.conversation()
+	w.db.failReset = true
+	if err := w.reset(t.Context(), ReplaceNewConversation); err == nil {
+		t.Fatal("new conversation whose generation write failed succeeded")
+	}
+	if g := w.generation(); g != 0 {
+		t.Fatalf("generation after the failed write = %d, want 0", g)
+	}
+	if got := items(t, path); len(got) != 2 || got[1].Seq != 2 {
+		t.Fatalf("items after the failed write = %+v, want the conversation's two", got)
+	}
+	if kept, _ := filepath.Glob(path + keptSuffix + "*"); len(kept) != 0 {
+		t.Fatalf("ended logs left = %v, want none", kept)
+	}
+	err := w.svc.noteAction(t.Context(), old, w.m, protocol.AssistantAction{ConfirmationID: "card-1", Outcome: protocol.AssistantActionSucceeded,
+		Summary: "still current"}, "")
+	if err != nil {
+		t.Fatalf("action of the conversation still current = %v", err)
+	}
+	if got := items(t, path); len(got) != 3 || got[2].Seq != 3 {
+		t.Fatalf("items after the action = %+v, want it third", got)
+	}
+}
+
+func TestStartFinishesAnInterruptedReplacement(t *testing.T) {
+	for _, committed := range []bool{false, true} {
+		w := newReplaceWorld(t)
+		w.add(2)
+		path := w.svc.logPath(w.m.id)
+		kept := path + keptSuffix + "0"
+		if err := errors.Join(os.Link(path, kept), acphost.ReplaceLogAfter(path, 2)); err != nil {
+			t.Fatal(err)
+		}
+		if committed {
+			if _, err := w.db.ResetAssistantSession(t.Context(), "m1"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		svc := New(Config{Dir: w.svc.cfg.Dir, Store: w.db, Host: w.host})
+		t.Cleanup(func() { _ = svc.Close() })
+		if err := svc.Resume(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		want := 2
+		if committed {
+			want = 0
+		}
+		if got := items(t, path); len(got) != want {
+			t.Fatalf("committed %v: items after the start = %+v, want %d", committed, got, want)
+		}
+		if _, err := os.Stat(kept); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("committed %v: ended log after the start: %v, want it gone", committed, err)
+		}
+	}
+}
+
 func TestEndedConversationTakesNoWrites(t *testing.T) {
 	w := newReplaceWorld(t)
 	w.add(1)
 	old := w.m.conversation()
+	action := func() error {
+		return w.svc.noteAction(t.Context(), old, w.m, protocol.AssistantAction{ConfirmationID: "card-1", Outcome: protocol.AssistantActionSucceeded,
+			Summary: "marker-41aa"}, "marker-41aa")
+	}
+	waiting := make(chan error, 1)
+	w.svc.OnBeforeContextReplaced(func(context.Context, domain.MemberID, ContextReplaceReason) error {
+		go func() { waiting <- action() }()
+		// Long enough for the action to wait for the lock the reset holds.
+		time.Sleep(50 * time.Millisecond)
+		return nil
+	})
 	if err := w.reset(t.Context(), ReplaceNewConversation); err != nil {
 		t.Fatal(err)
 	}
-	err := w.svc.noteAction(t.Context(), old, w.m, protocol.AssistantAction{ConfirmationID: "card-1", Outcome: protocol.AssistantActionSucceeded,
-		Summary: "marker-41aa"}, "marker-41aa")
-	if !errors.Is(err, errConversationEnded) {
+	if err := <-waiting; !errors.Is(err, errConversationEnded) {
+		t.Fatalf("action that waited through the reset = %v, want errConversationEnded", err)
+	}
+	if err := action(); !errors.Is(err, errConversationEnded) {
 		t.Fatalf("action of the ended conversation = %v, want errConversationEnded", err)
 	}
 	b, err := json.Marshal(items(t, w.svc.logPath(w.m.id)))
@@ -251,6 +346,80 @@ func TestEndedConversationTakesNoWrites(t *testing.T) {
 	}
 	if bytes.Contains(b, []byte("marker-41aa")) {
 		t.Fatalf("the next conversation holds the ended one's action: %s", b)
+	}
+}
+
+func TestCancelledResetWaitingForTheLockReplacesNothing(t *testing.T) {
+	w := newReplaceWorld(t)
+	w.add(1)
+	var mu sync.Mutex
+	calls := 0
+	w.svc.OnBeforeContextReplaced(func(context.Context, domain.MemberID, ContextReplaceReason) error {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		return nil
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	w.m.op.Lock()
+	done := make(chan error, 1)
+	go func() {
+		_, err := w.svc.Reset(ctx, "m1")
+		done <- err
+	}()
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+	w.m.op.Unlock()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("reset cancelled while it waited = %v, want context.Canceled", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 0 || w.generation() != 0 || len(items(t, w.svc.logPath(w.m.id))) != 1 {
+		t.Fatalf("hook calls %d generation %d, want no hook and the conversation unchanged", calls, w.generation())
+	}
+}
+
+func TestNoticeAppendsToALogInADirectoryThatTakesNoNewFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root creates files in any directory")
+	}
+	w := newReplaceWorld(t)
+	w.add(2)
+	if err := w.reset(t.Context(), ReplaceNewConversation); err != nil {
+		t.Fatal(err)
+	}
+	w.add(1)
+	dir := filepath.Dir(w.svc.logPath(w.m.id))
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if err := w.svc.record(t.Context(), w.m, acphost.Notice{Title: "n"}); err != nil {
+		t.Fatalf("notice to an existing log = %v", err)
+	}
+	if got := lastSeq(t, w.svc.logPath(w.m.id)); got != 4 {
+		t.Fatalf("last seq = %d, want the notice at 4", got)
+	}
+}
+
+func TestConnectorTurnSeesNoViewContextWhileReplaced(t *testing.T) {
+	w := newReplaceWorld(t)
+	m := inTurn(w.m)
+	m.mu.Lock()
+	m.view, m.viewSource = &protocol.AssistantViewContext{Route: protocol.AssistantViewEntry{Name: "run", RunID: "run-1"}}, "prompt"
+	m.origin = ConnectorOrigin("ChatGPT", "con-1", "con-1", []string{"write"})
+	m.mu.Unlock()
+	var during []protocol.AssistantViewContextResult
+	w.svc.OnBeforeContextReplaced(func(context.Context, domain.MemberID, ContextReplaceReason) error {
+		during = append(during, w.svc.turnView(m))
+		return nil
+	})
+	if err := w.reset(t.Context(), ReplaceNewConversation); err != nil {
+		t.Fatal(err)
+	}
+	if len(during) != 1 || during[0].ViewContext != nil {
+		t.Fatalf("view read while the conversation is replaced in a connector turn = %+v, want none", during)
 	}
 }
 
@@ -278,7 +447,8 @@ func TestReplacementFinishesAfterItsCallerStopsWaiting(t *testing.T) {
 	if ctx.Err() == nil {
 		t.Fatal("the hooks finished within the caller's deadline; the test proves nothing")
 	}
-	if calls != 2 || w.generation() != 1 || lastSeq(t, w.svc.logPath(w.m.id)) != 1 {
+	path := w.svc.logPath(w.m.id)
+	if calls != 2 || w.generation() != 1 || lastSeq(t, path) != 1 || len(items(t, path)) != 0 {
 		t.Fatalf("calls %d generation %d, want both hooks and one completed replacement", calls, w.generation())
 	}
 }
@@ -291,17 +461,26 @@ func TestContextReplacedHookRunsBeforeStopAndNeverBlocks(t *testing.T) {
 	contextReplacedLimit = 50 * time.Millisecond
 	t.Cleanup(func() { contextReplacedLimit = 60 * time.Second })
 	type call struct {
-		reason   ContextReplaceReason
-		live     bool
-		entered  time.Time
-		deadline time.Time
+		reason     ContextReplaceReason
+		live       bool
+		entered    time.Time
+		deadline   time.Time
+		generation int64
+		read       time.Time
 	}
 	var mu sync.Mutex
 	var calls []call
 	note := func(ctx context.Context, reason ContextReplaceReason) {
+		entered := time.Now()
 		deadline, _ := ctx.Deadline()
+		live := m.live() != nil
+		// A reader of the conversation is not held up by the replacement.
+		generation, err := w.svc.Generation(ctx, w.member)
+		if err != nil {
+			t.Error(err)
+		}
 		mu.Lock()
-		calls = append(calls, call{reason, m.live() != nil, time.Now(), deadline})
+		calls = append(calls, call{reason, live, entered, deadline, generation, time.Now()})
 		mu.Unlock()
 	}
 	w.svc.OnBeforeContextReplaced(func(ctx context.Context, _ domain.MemberID, reason ContextReplaceReason) error {
@@ -336,8 +515,8 @@ func TestContextReplacedHookRunsBeforeStopAndNeverBlocks(t *testing.T) {
 		t.Fatalf("hook calls = %+v, want both hooks on the switch and on New conversation", calls)
 	}
 	for i, c := range calls {
-		if c.reason != reasons[i] || !c.live {
-			t.Fatalf("hook call %d = %+v, want %s with the session still live", i, c, reasons[i])
+		if c.reason != reasons[i] || !c.live || c.generation != int64(i/2) || !c.read.Before(c.deadline) {
+			t.Fatalf("hook call %d = %+v, want %s with the session still live and generation %d read in time", i, c, reasons[i], i/2)
 		}
 	}
 	for _, i := range []int{1, 3} {
@@ -399,5 +578,24 @@ func TestSwitchStartsNothingOnceTheAssistantIsOff(t *testing.T) {
 	}
 	if n := len(w.host.started()); n != started {
 		t.Fatalf("adapters started = %d, want %d: none after the assistant was turned off", n, started)
+	}
+}
+
+func TestSwitchFinishesForACallerThatStoppedWaiting(t *testing.T) {
+	w := newIdleWorld(t)
+	w.caller = twoAgents{}
+	w.start()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	w.svc.OnBeforeContextReplaced(func(context.Context, domain.MemberID, ContextReplaceReason) error {
+		cancel()
+		return nil
+	})
+	if live, err := w.svc.ensure(ctx, w.member, "codex"); err != nil || live == nil || live.agent != "codex" {
+		t.Fatalf("switch whose caller stopped waiting = %v, %v, want codex started", live, err)
+	}
+	row, err := w.db.GetAssistantSession(t.Context(), w.member)
+	if err != nil || row.Agent != "codex" || row.Generation != 1 {
+		t.Fatalf("session after the switch = %+v, %v, want codex in generation 1", row, err)
 	}
 }
