@@ -317,13 +317,24 @@ describe('the lifecycle, pull request and memory tools', () => {
     ['aether_watch', { run_id: 'r1' }, 'watch.create', 'Watch session r1', 'Started watching session r1'],
     ['aether_watch', { watch_id: 'w-1', paused: true }, 'watch.update', 'Pause watch w-1', 'Paused watch w-1'],
     ['aether_unwatch', { watch_id: 'w-1' }, 'watch.delete', 'Delete watch w-1', 'Deleted watch w-1'],
-    ['aether_mark_reviewed', { run_id: 'r1', action: 'complete' }, 'run.review', 'Mark session r1 reviewed', 'Marked session r1 reviewed'],
+    ['aether_mark_reviewed', { run_id: 'r1', action: 'complete' }, 'run.review', 'Could not mark "r1" complete', 'Marked "r1" complete'],
+    ['aether_mark_reviewed', { run_id: 'r1', action: 'later' }, 'run.review', 'Could not put off review of "r1"', 'Put off review of "r1"'],
+    ['aether_mark_reviewed', { run_id: 'r1', action: 'not-yet' }, 'run.review', 'Could not mark "r1" not finished', 'Marked "r1" not finished'],
   ])('%s %j waits on %s and reads "%s", then "%s"', (tool, input, method, pending, done) => {
     const call = (status: 'running' | 'done') => block({ id: '1:t0', name: tool, status, input })
     const [waiting] = assistantView([call('running')], [confirm(method)]).actions
     expect([waiting!.state, actionSummary({ ...waiting!, state: 'failed' }, names)]).toEqual(['approval', pending])
     const [finished] = assistantView([call('done')], []).actions
     expect(actionSummary(finished!, names)).toBe(done)
+  })
+
+  it.each([
+    ['complete', 'Marking "r1" complete'],
+    ['later', 'Putting off review of "r1"'],
+    ['not-yet', 'Marking "r1" not finished'],
+  ])('reads a mark-reviewed call for %s that waits as "%s"', (action, waiting) => {
+    const [card] = assistantView([block({ id: '1:t0', name: 'aether_mark_reviewed', status: 'running', input: { run_id: 'r1', action } })], [confirm('run.review')]).actions
+    expect(actionSummary(card!, names)).toBe(waiting)
   })
 
   it("shows a watch that cannot check its target as failed, with the server's error", () => {
