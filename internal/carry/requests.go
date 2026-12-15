@@ -195,18 +195,10 @@ func branchOf(ref string) string { return strings.TrimPrefix(ref, "refs/heads/")
 func sessionName(run *domain.Run) string { return cmp.Or(run.Title, string(run.ID)) }
 
 // Raise records r as waiting and shows it to the owner of the run's
-// session tree, who may allow it. A waiting request of the same run, kind
-// and ref is returned instead of a second one, except for a merge.
+// session tree, who may allow it. A waiting request of the same run,
+// workspace, kind, ref, repository and pull request number is returned and
+// shown again instead of a second one; a publish request takes r's head.
 func (s *Service) Raise(ctx context.Context, r Request) (string, error) {
-	if r.Kind != RequestMerge {
-		row, err := s.store.WaitingCarryRequest(ctx, r.RunID, string(r.Kind), r.Ref)
-		if err == nil {
-			return row.ID, nil
-		}
-		if !errors.Is(err, store.ErrNotFound) {
-			return "", fmt.Errorf("carry: raise %s: %w", r.Kind, err)
-		}
-	}
 	run, err := s.sessions.Run(ctx, r.RunID)
 	if err != nil {
 		return "", fmt.Errorf("carry: raise %s: read session %s: %w", r.Kind, r.RunID, err)
@@ -215,13 +207,29 @@ func (s *Service) Raise(ctx context.Context, r Request) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("carry: raise %s: %w", r.Kind, err)
 	}
+	r.WorkspaceID = cmp.Or(r.WorkspaceID, run.WorkspaceID)
 	row := rowOf(r)
-	row.WorkspaceID = cmp.Or(row.WorkspaceID, run.WorkspaceID)
-	row.CreatedAt = s.now()
-	if err := s.store.CreateCarryRequest(ctx, &row); err != nil {
+	waiting, err := s.store.WaitingCarryRequest(ctx, row)
+	switch {
+	case err == nil:
+		if r.Kind == RequestPublish && r.New != "" && waiting.New != r.New {
+			if err = s.store.SetCarryRequestHead(ctx, waiting.ID, r.New); err != nil {
+				return "", fmt.Errorf("carry: raise %s: %w", r.Kind, err)
+			}
+			waiting.New = r.New
+		}
+		row = *waiting
+	case errors.Is(err, store.ErrNotFound):
+		row.CreatedAt = s.now()
+		if err = s.store.CreateCarryRequest(ctx, &row); err != nil {
+			return "", fmt.Errorf("carry: raise %s: %w", r.Kind, err)
+		}
+	default:
 		return "", fmt.Errorf("carry: raise %s: %w", r.Kind, err)
 	}
-	if err := s.sessions.ShowRequest(ctx, r.RunID, row.ID, RequestTitle(r, sessionName(run)), owner); err != nil {
+	shown := requestOf(&row)
+	shown.Rewritten = r.Rewritten
+	if err = s.sessions.ShowRequest(ctx, r.RunID, row.ID, RequestTitle(shown, sessionName(run)), owner); err != nil {
 		return row.ID, fmt.Errorf("carry: show request %s: %w", row.ID, err)
 	}
 	return row.ID, nil

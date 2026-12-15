@@ -153,7 +153,7 @@ func TestCarryTablesConstraints(t *testing.T) {
 		if push.ID[:6] != "carry-" || push.State != "waiting" {
 			t.Fatalf("created %+v", push)
 		}
-		if got, err := db.WaitingCarryRequest(ctx, run.ID, "force_push", "refs/heads/b"); err != nil || got.ID != push.ID {
+		if got, err := db.WaitingCarryRequest(ctx, CarryRequest{RunID: run.ID, WorkspaceID: ws.ID, Kind: "force_push", Ref: "refs/heads/b"}); err != nil || got.ID != push.ID {
 			t.Fatalf("waiting: %+v %v", got, err)
 		}
 		if id, err := db.ConsumeCarryRewrite(ctx, run.ID, ws.ID, "refs/heads/b", "o1", "n1", at); err != nil || id != "" {
