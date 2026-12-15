@@ -1,0 +1,39 @@
+# Team decisions and wording for review
+
+## Open ASKs
+
+No open implementation decisions.
+
+## Wording awaiting review
+
+Each number identifies one decision. Braces mark values supplied by the server.
+
+| No. | Question | Recommended wording | Review flags |
+| --- | --- | --- | --- |
+| Copy 01 | Which feature and view names should we use? | **Between Assistants** · **Team lookups** · **Preview as teammate** · **Assistant settings by member** | Name |
+| Copy 02 | How should we explain the scope of a lookup? | Your Assistant can ask about work you can see and notes a teammate shared in this workspace. You can both open the exchange here. | Data, promise |
+| Copy 03 | How should we describe retention? | Cloudfield keeps exchanges for 30 days. The audit keeps a record without the text. | Data, limit, promise |
+| Copy 04 | What should we call the participation controls? | **Automatic** · **Ask me each time** · **Off** · **Mute** · **Unmute** · **Allow lookups in this workspace** | Data |
+| Copy 05 | How should we distinguish the two off settings? | Switching off lookups stops new requests. If you only turn off your Assistant, teammates can still ask you directly. | Data, promise |
+| Copy 06 | How should we attribute an exchange? | Asked by {member}’s Assistant · Answered by {actor} · Sources · Reads · Checked at {time} · Matching sessions include {sessions}. | Data |
+| Copy 07 | How should we explain authority? | This answer grants no permission. | Promise |
+| Copy 08 | How should we describe request limits? | Up to 3 requests per turn, 30 in 24 hours and 10 to the same teammate. Up to 5 of those can go to the person. Wait 30 minutes before asking about the same topic again. | Limit, promise |
+| Copy 09 | What should the sender see while waiting? | Unavailable · Expires {time} · You can keep working. | Limit, promise |
+| Copy 10 | What should the owner see in a preview? | A teammate’s Assistant can receive this note in {workspace}. / This note isn’t available to teammates’ Assistants. | Data |
+| Copy 11 | How should a quote be attributed? | From {member}’s shared notes · {date} · {source}. Only {member} can give permission. | Data |
+| Copy 12 | How should we describe the size and sharing rules? | A whole note must fit in a 4 KiB answer. Changing its text or workspace makes it yours alone until you share it again. | Limit, data, promise |
+| Copy 13 | How should we describe withdrawal? | Unsharing or forgetting removes saved answers that used this note. It can’t take back words already delivered. | Data, promise |
+| Copy 14 | How should we offer a future share? | A teammate’s Assistant asked about {topic}. Share this note with teammates’ Assistants in {workspace} for future requests? **Share it** · **Not this one** | Data |
+| Copy 15 | What should a hold display? | Held for {member}’s Assistant until {time}. **Lift** | Limit, promise |
+| Copy 16 | How should we explain a hold? | You can still merge or steer this session yourself. A hold lasts up to 24 hours. Another hold from that teammate on the same work within 7 days needs your approval. | Promise, limit |
+| Copy 17 | What should the push say? | **Cloudfield** · A teammate’s Assistant has a question for you. | Data, push |
+| Copy 18 | What should the recipient see? | {member}’s Assistant asks about {subject} in {workspace}. Your reply goes to {member} and their Assistant. This request expires {date and time}. | Data, limit, promise |
+| Copy 19 | Which reply controls should we show? | **Reply** · **Send** · **Decline** · **Mute** · Mute declines this request and stops further requests from {member}. | Data |
+| Copy 20 | What does an acknowledgement send? | **I’ve seen this** sends “I’ve seen this.” This reply takes no action on your work. | Promise |
+| Copy 21 | How should we show a delivery error? | Push delivery failed. {actual error} | Error |
+| Copy 22 | How should updates appear in a brief? | {count} updates from teammates’ Assistants · **Open** | Data |
+| Copy 23 | How should the responder setting describe spending? | **Use my Assistant to answer teammates** · Uses your model account to answer from notes you shared here and work the asker can see. Teammates can still get shared notes when this is off. | Name, price, data, promise |
+| Copy 24 | How should we explain responder limits? | Up to 20 runs in 24 hours. Each can run for 2 minutes. A request waiting 10 minutes expires. | Limit, promise |
+| Copy 25 | How should a synthesized answer be attributed? | {member}’s Assistant summarized these sources. Only {member} can agree to a request. | Data, promise |
+| Copy 26 | How should we display cost? | Reported cost {amount} / Cost unavailable | Price |
+| Copy 27 | What should workspace admins see? | Member · Level · Merge · Workspace limits · Lookups · Responder · Workspace admins can see your work settings here and activity counts. On a small team, counts may suggest who asked. They can’t open exchanges through this page. | Data |
