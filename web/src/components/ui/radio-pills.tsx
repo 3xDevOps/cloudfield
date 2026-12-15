@@ -1,5 +1,6 @@
 import { RadioGroup as RadioGroupPrimitive } from 'radix-ui'
 import type * as React from 'react'
+import { Check } from '@/components/icons'
 import { SlidingIndicator } from '@/components/ui/sliding-indicator'
 import { cn, focusRingInset } from '@/lib/utils'
 
@@ -28,7 +29,7 @@ export function RadioPills({
   )
 }
 
-export function RadioPillsItem({ className, value, onKeyDown, ...props }: React.ComponentProps<typeof RadioGroupPrimitive.Item>) {
+export function RadioPillsItem({ className, value, onKeyDown, children, ...props }: React.ComponentProps<typeof RadioGroupPrimitive.Item>) {
   return (
     <RadioGroupPrimitive.Item
       data-slot="radio-pills-item"
@@ -47,10 +48,13 @@ export function RadioPillsItem({ className, value, onKeyDown, ...props }: React.
         focusRingInset,
         'relative inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-control border border-seam px-2.5 text-ui font-medium whitespace-nowrap text-muted coarse:h-11 coarse:px-3',
         'transition-colors duration-100 motion-reduce:transition-none hover:data-[state=unchecked]:bg-hover hover:data-[state=unchecked]:text-text',
-        'data-[state=checked]:border-transparent data-[state=checked]:text-text',
+        'data-[state=checked]:border-transparent data-[state=checked]:text-text data-[state=checked]:ring-1 data-[state=checked]:ring-accent data-[state=checked]:ring-inset',
         className,
       )}
       {...props}
-    />
+    >
+      <RadioGroupPrimitive.Indicator asChild><Check aria-hidden className="size-3 shrink-0 text-accent" /></RadioGroupPrimitive.Indicator>
+      {children}
+    </RadioGroupPrimitive.Item>
   )
 }
