@@ -60,16 +60,36 @@ var cannedReplies = map[string]string{
 	protocol.MethodServerUpdateStatus: `{"server_version":"v1 ` + screenToken + `","check_error":"` + screenToken + `","error":"` + screenToken + `",` +
 		`"incapable":"` + screenToken + `","schedule_error":"` + screenToken + `","last":{"version":"v1","outcome":"failed","detail":"` + screenToken + `"},` +
 		`"latest_commit":"` + screenToken + `","notes":{"tag":"v1","text":"Fixes ` + screenToken + `","error":"` + screenToken + `"}}`,
-	protocol.MethodServerDisk:         `{"used_bytes":1,"warnings":["` + screenToken + `"],"containers_error":"` + screenToken + `","docker":{"error":"` + screenToken + `"}}`,
-	protocol.MethodServerCapacity:     `{"memory_error":"` + screenToken + `","last_launch_refusal":{"at":"t","op":"launch","cause":"memory","text":"` + screenToken + `"}}`,
-	protocol.MethodSystemStats:        `{"host_error":"` + screenToken + `","containers":[{"owner_kind":"run","owner_id":"run-1","title":"` + screenToken + `"}]}`,
-	protocol.MethodRunHeld:            `{"lines":["held by ` + screenToken + `"]}`,
-	protocol.MethodHostList:           `{"hosts":[{"id":"h1","name":"` + screenToken + `","refusal":"` + screenToken + `","report":{"vm_host_error":"` + screenToken + `"}}]}`,
-	protocol.MethodServerEdge:         `{"edge_url":"https://edge.example/` + screenToken + `","owner":{"provider":"github","login":"` + screenToken + `"},"notice":{"replacement":"` + screenToken + `"}}`,
-	protocol.MethodServerSysboxStatus: `{"state":"failed","reason":"` + screenToken + `"}`,
-	protocol.MethodCostReport:         `{"workspace_id":"` + screenToken + `","runs":[{"run_id":"` + screenToken + `","member_id":"m1"}]}`,
-	protocol.MethodBudgetGet:          `{"workspace_id":"ws-1","state":"` + screenToken + `","budget":{"updated_by":"` + screenToken + `"}}`,
-	protocol.MethodAuditList:          `{"entries":[{"seq":1,"method":"run.launch","target":"` + screenToken + `","outcome":"` + screenToken + `"}]}`,
+	protocol.MethodServerDisk:          `{"used_bytes":1,"warnings":["` + screenToken + `"],"containers_error":"` + screenToken + `","docker":{"error":"` + screenToken + `"}}`,
+	protocol.MethodServerCapacity:      `{"memory_error":"` + screenToken + `","last_launch_refusal":{"at":"t","op":"launch","cause":"memory","text":"` + screenToken + `"}}`,
+	protocol.MethodSystemStats:         `{"host_error":"` + screenToken + `","containers":[{"owner_kind":"run","owner_id":"run-1","title":"` + screenToken + `"}]}`,
+	protocol.MethodRunHeld:             `{"lines":["held by ` + screenToken + `"]}`,
+	protocol.MethodHostList:            `{"hosts":[{"id":"h1","name":"` + screenToken + `","refusal":"` + screenToken + `","report":{"vm_host_error":"` + screenToken + `"}}]}`,
+	protocol.MethodServerEdge:          `{"edge_url":"https://edge.example/` + screenToken + `","owner":{"provider":"github","login":"` + screenToken + `"},"notice":{"replacement":"` + screenToken + `"}}`,
+	protocol.MethodServerSysboxStatus:  `{"state":"failed","reason":"` + screenToken + `"}`,
+	protocol.MethodCostReport:          `{"workspace_id":"` + screenToken + `","runs":[{"run_id":"` + screenToken + `","member_id":"m1"}]}`,
+	protocol.MethodBudgetGet:           `{"workspace_id":"ws-1","state":"` + screenToken + `","budget":{"updated_by":"` + screenToken + `"}}`,
+	protocol.MethodAuditList:           `{"entries":[{"seq":1,"method":"run.launch","target":"` + screenToken + `","outcome":"` + screenToken + `"}]}`,
+	protocol.MethodWorkspaceAccessList: `{"workspace_id":"` + screenToken + `","owner_member_id":"` + screenToken + `","grants":[{"member_id":"` + screenToken + `","granted_by":"` + screenToken + `","created_at":"` + screenToken + `"}]}`,
+	protocol.MethodGrantGet: `{"grant":{"id":"` + screenToken + `","capabilities":["` + screenToken + `"],"written_via":"` + screenToken + `"},` +
+		`"ceiling":{"workspace_id":"` + screenToken + `","written_by":"` + screenToken + `"},"pause":{"via":"` + screenToken + `"}}`,
+	protocol.MethodCeilingGet:     `{"ceiling":{"workspace_id":"` + screenToken + `","capabilities":["` + screenToken + `"],"written_by":"` + screenToken + `"}}`,
+	protocol.MethodNotifyPrefsGet: `{"level":"` + screenToken + `","digest":{"at":"` + screenToken + `","tz":"` + screenToken + `"},"quiet_hours":{"` + screenToken + `":"` + screenToken + `"},"destinations":{"` + screenToken + `":1}}`,
+	protocol.MethodSlackStatus: `{"bot":"` + screenToken + `","team":"` + screenToken + `","error":"` + screenToken + `",` +
+		`"link":{"user_id":"` + screenToken + `","team_id":"` + screenToken + `","linked_at":"` + screenToken + `"}}`,
+	protocol.MethodConnectorList: `{"connectors":[{"id":"` + screenToken + `","client_name":"` + screenToken + `","redirect_host":"` + screenToken + `","resource":"https://edge.example/mcp?t=` + screenToken + `",` +
+		`"scopes":["` + screenToken + `"],"created_at":"` + screenToken + `","last_used_at":"` + screenToken + `","notice":{"state":"` + screenToken + `","url":"` + screenToken + `"}}],` +
+		`"url":"https://edge.example/mcp/` + screenToken + `"}`,
+	protocol.MethodAgentLoginList: `{"agent":"` + screenToken + `","logins":[{"id":"` + screenToken + `","name":"` + screenToken + `","email":"` + screenToken + `","problem":"` + screenToken + `"}],` +
+		`"sign_in":{"login_id":"` + screenToken + `","name":"` + screenToken + `"},"added_refused":"` + screenToken + `"}`,
+	protocol.MethodMemberDeviceList: `{"devices":[{"id":"` + screenToken + `","member_id":"` + screenToken + `","provider":"` + screenToken + `","account":"` + screenToken + `","label":"` + screenToken + `",` +
+		`"status":"` + screenToken + `","created_at":"` + screenToken + `","last_seen_at":"` + screenToken + `","approved_by":"` + screenToken + `"}]}`,
+	protocol.MethodConfigRoots: `{"roots":[{"harness":"` + screenToken + `","display_name":"` + screenToken + `","path":"` + screenToken + `"}]}`,
+	protocol.MethodConfigTree:  `{"entries":[{"name":"` + screenToken + `.json","kind":"` + screenToken + `"}]}`,
+	protocol.MethodMemoryBrief: `{"text":"` + screenToken + `","context":{"pins":[{"id":"` + screenToken + `","title":"` + screenToken + `"}],"recent":["` + screenToken + `"]}}`,
+	protocol.MethodWorkspaceMirrorStatus: `{"source_url":"https://x:` + screenToken + `@github.com/acme/api.git","branch":"` + screenToken + `","auth":"` + screenToken + `","status":"` + screenToken + `",` +
+		`"observed_commit":"` + screenToken + `","accepted_commit":"` + screenToken + `","last_error":"` + screenToken + `","updated_at":"` + screenToken + `",` +
+		`"last_attempt_at":"` + screenToken + `","last_success_at":"` + screenToken + `","warning":"` + screenToken + `"}`,
 }
 
 // cannedParams are the params a method of cannedReplies is called with
