@@ -225,6 +225,7 @@ func TestSSHBackendTransportFailureRetryPolicy(t *testing.T) {
 		{name: "workspace_import_no_replay", method: protocol.MethodWorkspaceImport, wantCalls: 1, wantError: true},
 		{name: "member_import_no_replay", method: protocol.MethodMemberImport, wantCalls: 1, wantError: true},
 		{name: "sign_ins_import_no_replay", method: protocol.MethodMemberSignInsImport, wantCalls: 1, wantError: true},
+		{name: "assistant_setup_save_no_replay", method: protocol.MethodAssistantSetupSave, wantCalls: 1, wantError: true},
 		{name: "sign_ins_export_no_replay", method: protocol.MethodMemberSignInsExport, wantCalls: 1, wantError: true},
 		{name: "home_remove_no_replay", method: protocol.MethodHomeRemove, wantCalls: 1, wantError: true},
 		{name: "agent_remove_no_replay", method: protocol.MethodAgentRemove, wantCalls: 1, wantError: true},

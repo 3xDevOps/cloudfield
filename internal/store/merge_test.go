@@ -76,6 +76,7 @@ var memberRefs = map[string]bool{
 	"member_preferences.member_id":             true,
 	"assistant_settings.member_id":             false,
 	"assistant_rules.member_id":                false,
+	"assistant_setup.member_id":                false,
 	"assistant_rules.account_member_id":        false,
 	"assistant_cards.member_id":                false,
 	"assistant_queue.member_id":                false,

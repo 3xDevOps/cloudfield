@@ -631,6 +631,7 @@ var noReplay = map[string]bool{
 	protocol.MethodAssistantQueueRemove: true,
 	protocol.MethodAssistantReset:       true,
 	protocol.MethodAssistantRuleRevoke:  true,
+	protocol.MethodAssistantSetupSave:   true,
 
 	protocol.MethodPushUnsubscribe:   true,
 	protocol.MethodPushTest:          true,

@@ -28,7 +28,8 @@ const (
 var ErrSetupConflict = errors.New("store: setup was saved since you loaded it")
 
 // SetupLevel is the level a setup save applies through SetupTx.ApplyLevel.
-// BaseVersion is the level version the member's form showed, 0 for none.
+// BaseVersion is the level version the member's form showed; 0 says no
+// level was saved, so the writer refuses it once one is.
 // StepsOn are the steps switched on at the save and Accept those the save
 // accepts; a step switched on later is in neither.
 type SetupLevel struct {
@@ -128,12 +129,19 @@ func (d *DB) SetupExisting(ctx context.Context, m domain.MemberID) (bool, error)
 }
 
 // SetupAnswersGrant reports whether the member's current grant in any
-// workspace lets their Assistant answer questions.
-func (d *DB) SetupAnswersGrant(ctx context.Context, m domain.MemberID) (bool, error) {
+// workspace lets their Assistant answer questions at now: not revoked, not
+// expired, and holding the capability.
+func (d *DB) SetupAnswersGrant(ctx context.Context, m domain.MemberID, now time.Time) (bool, error) {
+	at, err := encodeTime(now)
+	if err != nil {
+		return false, err
+	}
 	var held bool
 	if err := d.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM delegate_grants g
+		JOIN delegate_grant_versions v ON v.grant_id = g.id AND v.version = g.version
 		JOIN delegate_grant_capabilities c ON c.grant_id = g.id AND c.version = g.version
-		WHERE g.member_id = ? AND c.capability = ?)`, m, CapAnswerQuestions).Scan(&held); err != nil {
+		WHERE g.member_id = ? AND c.capability = ? AND NOT v.revoked AND (v.expires_at IS NULL OR v.expires_at > ?))`,
+		m, CapAnswerQuestions, at).Scan(&held); err != nil {
 		return false, fmt.Errorf("store: setup answers grant: %w", err)
 	}
 	return held, nil
@@ -143,7 +151,7 @@ func (d *DB) SetupAnswersGrant(ctx context.Context, m domain.MemberID) (bool, er
 type SetupStore interface {
 	AssistantSetup(ctx context.Context, m domain.MemberID) (*SetupRecord, error)
 	SetupExisting(ctx context.Context, m domain.MemberID) (bool, error)
-	SetupAnswersGrant(ctx context.Context, m domain.MemberID) (bool, error)
+	SetupAnswersGrant(ctx context.Context, m domain.MemberID, now time.Time) (bool, error)
 	SaveAssistantSetup(ctx context.Context, x SetupTx, s SetupSave) (*SetupRecord, error)
 }
 
@@ -199,10 +207,10 @@ func (d *DB) SaveAssistantSetup(ctx context.Context, x SetupTx, s SetupSave) (*S
 				return fmt.Errorf("apply level %s: %w", s.Level.Level, lerr)
 			}
 			levelVersion = lv
-			if next.TakenAt == nil {
-				at := s.At
-				next.TakenAt = &at
-			}
+		}
+		if next.TakenAt == nil && s.Outcome != "card_shown" && s.Outcome != "kept" {
+			at := s.At
+			next.TakenAt = &at
 		}
 		if s.Rules != nil {
 			ids, rerr := replaceSetupRules(ctx, tx, x, s, next.RuleIDs)
@@ -221,6 +229,9 @@ func (d *DB) SaveAssistantSetup(ctx context.Context, x SetupTx, s SetupSave) (*S
 		}
 		if len(ruleIDs) > 0 {
 			target += " rules " + fmt.Sprint(ruleIDs)
+		}
+		if s.Writer.Device != "" {
+			target += " device " + s.Writer.Device
 		}
 		if err := addAudit(ctx, tx, &AuditEntry{At: s.At, Member: s.Writer.By, Via: s.Writer.Via, Method: AuditSetupSave,
 			Target: target, Security: true, GrantVersion: levelVersion}); err != nil {

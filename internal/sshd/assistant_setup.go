@@ -60,14 +60,20 @@ func setupOff(method string) *protocol.Error {
 }
 
 // setupDevice refuses a save from anything but a person's own signed-in
-// device: what it widens is theirs alone to widen.
-func setupDevice(ctx context.Context, method string) *protocol.Error {
+// device, read again at the call: what it widens is theirs alone to widen.
+func (s *Server) setupDevice(ctx context.Context, method string) *protocol.Error {
 	if perr := memberOnly(ctx, method); perr != nil {
 		return perr
 	}
+	denied := &protocol.Error{Code: protocol.CodeDenied, Message: method + ": changing what the Assistant may do without asking needs the Cloudfield app or CLI on a signed-in device"}
 	id, ok := ctx.Value(connIdentityKey{}).(connIdentity)
 	if !ok || id.device == "" || id.edgeSignIn || id.connectorClient != "" {
-		return &protocol.Error{Code: protocol.CodeDenied, Message: method + ": changing what the Assistant may do without asking needs the Cloudfield app or CLI on a signed-in device"}
+		return denied
+	}
+	if err := s.checkConnIdentity(ctx, id); errors.As(err, new(GrantRefused)) {
+		return denied
+	} else if err != nil {
+		return rpcError(fmt.Errorf("%s: %w", method, err))
 	}
 	return nil
 }
@@ -119,6 +125,11 @@ func (s *Server) readSetup(ctx context.Context, member domain.MemberID, method s
 	out.form.LevelVersion = out.levelVer
 	out.form.AssistantOff = out.status != nil && !out.status.UseAssistant
 	out.form.Offer = out.offer()
+	if s.setupDevice(ctx, method) != nil {
+		// A caller whose save would be refused is offered nothing, so the
+		// panel never shows a form it cannot record.
+		out.form.Offer = protocol.SetupOfferNone
+	}
 	if out.form.Prefill, err = out.prefill(ctx, member); err != nil {
 		return nil, rpcError(fmt.Errorf("%s: %w", method, err))
 	}
@@ -150,7 +161,11 @@ func (x *setupState) offer() string {
 func (x *setupState) prefill(ctx context.Context, member domain.MemberID) (protocol.SetupAnswers, error) {
 	a := protocol.SetupAnswers{Level: x.level, Chips: []string{}}
 	if x.record != nil {
-		a.Chips = append(a.Chips, x.record.Chips...)
+		for _, c := range x.record.Chips {
+			if c != setup.TypedKey {
+				a.Chips = append(a.Chips, c)
+			}
+		}
 		if id := x.record.RuleIDs[setup.TypedKey]; id != "" {
 			words, err := x.wiring.RuleWords(ctx, member, id)
 			if err != nil {
@@ -163,19 +178,21 @@ func (x *setupState) prefill(ctx context.Context, member domain.MemberID) (proto
 		return a, nil
 	}
 	a.Level = setup.DefaultLevel
-	if !x.existing {
-		return a, nil
+	if x.existing {
+		grant, err := x.st.SetupAnswersGrant(ctx, member, time.Now())
+		switch {
+		case err != nil:
+			return a, err
+		case x.status != nil && x.status.AutoApprove:
+			a.Level = setup.LevelMoving
+		case grant:
+			a.Level = setup.LevelRoutine
+		default:
+			a.Level = setup.LevelAsk
+		}
 	}
-	grant, err := x.st.SetupAnswersGrant(ctx, member)
-	switch {
-	case err != nil:
-		return a, err
-	case x.status != nil && x.status.AutoApprove:
-		a.Level = setup.LevelMoving
-	case grant:
-		a.Level = setup.LevelRoutine
-	default:
-		a.Level = setup.LevelAsk
+	if setup.Disabled(x.form, a.Level) {
+		a.Level = allowedLevel(x.form)
 	}
 	return a, nil
 }
@@ -220,7 +237,7 @@ func (s *Server) assistantSetupSave(ctx context.Context, member domain.MemberID,
 	if !s.cfg.CarryAnswers {
 		return nil, setupOff(method)
 	}
-	if perr := setupDevice(ctx, method); perr != nil {
+	if perr := s.setupDevice(ctx, method); perr != nil {
 		return nil, perr
 	}
 	p, perr := decodeLaunchParams[protocol.SetupSaveParams](raw)
@@ -259,19 +276,23 @@ func (s *Server) assistantSetupSave(ctx context.Context, member domain.MemberID,
 		l := setup.Level(p.Answers.Level, p.LevelVersion, x.form.Steps, "setup", fmt.Sprintf("setup:v%d:q2", setup.FormVersion))
 		save.Level, save.Rules = &l, rules
 		for _, r := range rules {
-			save.Chips = append(save.Chips, r.Key)
+			if r.Key != setup.TypedKey {
+				save.Chips = append(save.Chips, r.Key)
+			}
 		}
 	case protocol.SetupShown:
-		if x.record == nil {
-			l := setup.Level(setup.DefaultLevel, p.LevelVersion, x.form.Steps, "setup_defaults", fmt.Sprintf("setup:v%d:q2", setup.FormVersion))
-			if setup.Disabled(x.form, setup.DefaultLevel) {
-				l.Level = allowedLevel(x.form)
-			}
+		// The default applies only to a member with no level: one set in
+		// Settings before the first show stays.
+		if x.record == nil && x.level == "" {
+			l := setup.Level(x.form.Prefill.Level, p.LevelVersion, x.form.Steps, "setup_defaults", fmt.Sprintf("setup:v%d:q2", setup.FormVersion))
 			save.Level = &l
 		}
 	}
 	if p.Digest != x.form.Digest {
 		return protocol.SetupSaveResult{State: protocol.SetupStateFormChanged, Record: recordOrEmpty(x), Form: &x.form}, nil
+	}
+	if save.Level != nil && p.LevelVersion != x.levelVer {
+		return protocol.SetupSaveResult{State: protocol.SetupStateConflict, Record: recordOrEmpty(x), Form: &x.form}, nil
 	}
 	saved, err := x.st.SaveAssistantSetup(ctx, x.wiring, save)
 	if errors.Is(err, store.ErrSetupConflict) {

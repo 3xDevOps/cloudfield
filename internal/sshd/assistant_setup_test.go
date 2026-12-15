@@ -12,6 +12,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/assistant/setup"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/push"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -23,10 +24,12 @@ import (
 type fakeSetupTx struct {
 	db                  *store.DB
 	levelErr, ruleErr   error
+	offErr              error
 	workspaces          int
 	caps                []setup.WorkspaceCap
 	words               map[string]string
 	levelCalls, ruleIDs []string
+	levelWords          []string
 	// outside is a level version written outside the setup, as from
 	// Settings; 0 for none.
 	outside int
@@ -34,6 +37,7 @@ type fakeSetupTx struct {
 
 func (f *fakeSetupTx) ApplyLevel(ctx context.Context, tx *sql.Tx, m domain.MemberID, l store.SetupLevel, w store.GrantWriter) (int, error) {
 	f.levelCalls = append(f.levelCalls, l.Level)
+	f.levelWords = append(f.levelWords, l.Words)
 	if f.levelErr != nil {
 		return 0, f.levelErr
 	}
@@ -41,7 +45,8 @@ func (f *fakeSetupTx) ApplyLevel(ctx context.Context, tx *sql.Tx, m domain.Membe
 	if err != nil {
 		return 0, err
 	}
-	if l.BaseVersion != 0 && l.BaseVersion != version {
+	// As the level store: base 0 is a first save, refused once a level is saved.
+	if l.BaseVersion != version {
 		return 0, store.ErrConflict
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO audit (ts, member_id, via, method, target, code, security, grant_version) VALUES (?, ?, ?, 'fake.level', ?, 0, 0, ?)`,
@@ -61,6 +66,9 @@ func (f *fakeSetupTx) AddRule(ctx context.Context, tx *sql.Tx, m domain.MemberID
 }
 
 func (f *fakeSetupTx) RuleOff(ctx context.Context, tx *sql.Tx, m domain.MemberID, id string, w store.GrantWriter) error {
+	if f.offErr != nil {
+		return f.offErr
+	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO audit (ts, member_id, via, method, target, code, security) VALUES (?, ?, ?, 'fake.rule_off', ?, 0, 0)`, time.Now().UnixNano(), m, w.Via, id)
 	return err
 }
@@ -114,6 +122,7 @@ type setupEnv struct {
 	fake     *fakeSetupTx
 	status   *protocol.AssistantStatus
 	informed *int
+	dev      domain.DeviceID
 }
 
 func newSetupEnv(t *testing.T, on bool) *setupEnv {
@@ -127,12 +136,30 @@ func newSetupEnv(t *testing.T, on bool) *setupEnv {
 		c.Services.Push = countingPush{informed: se.informed}
 	})
 	se.fake.db = se.e.db
+	se.dev = registerSetupDevice(t, se.e, se.e.member.ID, "laptop")
 	return se
+}
+
+// registerSetupDevice signs a made-up device in for m and returns its id.
+func registerSetupDevice(t *testing.T, e *testEnv, m domain.MemberID, label string) domain.DeviceID {
+	t.Helper()
+	ctx := context.Background()
+	ids := identities(t, e)
+	subject := "setup-" + label + "-" + string(m)
+	if err := ids.BindIdentity(ctx, &domain.Identity{Member: m, Provider: "github", Subject: subject, Login: "ada-" + label}); err != nil {
+		t.Fatal(err)
+	}
+	dev := &domain.Device{Member: m, Provider: "github", Subject: subject, Credential: edgeproto.DeviceKeyLine(newSigner(t).PublicKey()),
+		Label: label, Status: domain.DeviceApproved}
+	if err := ids.RegisterDevice(ctx, dev); err != nil {
+		t.Fatal(err)
+	}
+	return dev.ID
 }
 
 // device is a call from the member's own signed-in device.
 func (se *setupEnv) device(m domain.MemberID) context.Context {
-	return context.WithValue(context.Background(), connIdentityKey{}, connIdentity{member: m, device: "dev-ada"})
+	return context.WithValue(context.Background(), connIdentityKey{}, connIdentity{member: m, device: se.dev})
 }
 
 func (se *setupEnv) get(t *testing.T, m domain.MemberID) protocol.SetupForm {
@@ -182,7 +209,7 @@ func (se *setupEnv) written(t *testing.T, m domain.MemberID) string {
 		// The refusal of a call is audited too, with its code; only the
 		// store's own entry names a save's outcome.
 		if strings.HasPrefix(e.Method, "fake.") || e.Method == store.AuditSetupSave && e.Code == 0 {
-			out = append(out, e.Method+" "+e.Target)
+			out = append(out, e.Method+" "+strings.TrimSuffix(e.Target, " device "+string(se.dev)))
 		}
 	}
 	return strings.Join(out, "; ")
@@ -271,6 +298,31 @@ func TestSetupSaveGateWalk(t *testing.T) {
 			se.fake.outside = 2 // the level changed from Settings since the form was read
 			return se.device(m), saveParams(f, 1, "answered", carry)
 		}, state: "conflict", writes: "record shown; assistant.setup.save shown carry; fake.level carry"},
+		{name: "conflict: a level saved in Settings before the first save", prepare: func(t *testing.T, se *setupEnv, m domain.MemberID) (context.Context, string) {
+			f := se.get(t, m)
+			se.fake.outside = 1
+			return se.device(m), saveParams(f, 0, "answered", carry)
+		}, state: "conflict"},
+		{name: "saved: defaults after the first show", prepare: func(t *testing.T, se *setupEnv, m domain.MemberID) (context.Context, string) {
+			if _, perr := se.save(se.device(m), m, saveParams(se.get(t, m), 0, "shown", nil)); perr != nil {
+				t.Fatal(perr)
+			}
+			return se.device(m), saveParams(se.get(t, m), 1, "defaults", nil)
+		}, state: "saved", writes: "record defaults; assistant.setup.save defaults; assistant.setup.save shown carry; fake.level carry"},
+		{name: "saved: an unticked chip turns its rule off", prepare: func(t *testing.T, se *setupEnv, m domain.MemberID) (context.Context, string) {
+			if _, perr := se.save(se.device(m), m, saveParams(se.get(t, m), 0, "answered", carry)); perr != nil {
+				t.Fatal(perr)
+			}
+			return se.device(m), saveParams(se.get(t, m), 1, "answered", &protocol.SetupAnswers{Level: setup.LevelCarry, Chips: []string{}})
+		}, state: "saved", writes: "record answered; assistant.setup.save answered carry; fake.rule_off rule-ci-Ask me first about CI changes; fake.level carry; " +
+			"assistant.setup.save answered carry rules [rule-ci-Ask me first about CI changes]; fake.rule rule-ci-Ask me first about CI changes; fake.level carry"},
+		{name: "error: turning a rule off fails", prepare: func(t *testing.T, se *setupEnv, m domain.MemberID) (context.Context, string) {
+			if _, perr := se.save(se.device(m), m, saveParams(se.get(t, m), 0, "answered", carry)); perr != nil {
+				t.Fatal(perr)
+			}
+			se.fake.offErr = errors.New("rule store down")
+			return se.device(m), saveParams(se.get(t, m), 1, "answered", &protocol.SetupAnswers{Level: setup.LevelCarry, Chips: []string{}})
+		}, code: protocol.CodeInternal, message: "rule store down"},
 		{name: "form_changed: a cap set while the form was open", prepare: func(t *testing.T, se *setupEnv, m domain.MemberID) (context.Context, string) {
 			f := se.get(t, m)
 			se.fake.workspaces = 2
@@ -326,7 +378,7 @@ func TestSetupSaveGateWalk(t *testing.T) {
 				_ = json.Unmarshal(raw, &res)
 			case strings.HasPrefix(tc.name, "refused: a connector"):
 				var raw json.RawMessage
-				raw, perr = se.e.srv.ConnectorLocal(ConnectorGrant{Member: m, Device: "dev-ada"}, "conn-1", "client-1", nil).
+				raw, perr = se.e.srv.ConnectorLocal(ConnectorGrant{Member: m, Device: se.dev}, "conn-1", "client-1", nil).
 					Call(context.Background(), protocol.MethodAssistantSetupSave, json.RawMessage(params))
 				_ = json.Unmarshal(raw, &res)
 			default:
@@ -347,11 +399,14 @@ func TestSetupSaveGateWalk(t *testing.T) {
 			} else if wrote != wroteBefore {
 				t.Fatalf("written = %q, want unchanged %q", wrote, wroteBefore)
 			}
-			if tc.state == "conflict" && (res.Record.Outcome != "shown" || res.Form == nil) {
+			if tc.state == "conflict" && (res.Form == nil || res.Form.Record != nil && res.Record.Outcome != res.Form.Record.Outcome) {
 				t.Fatalf("conflict = %+v, want the stored record and the current form", res)
 			}
 			if tc.state == "form_changed" && (res.Form == nil || res.Form.Questions[0].Options[0].Cap == nil) {
 				t.Fatalf("form_changed = %+v, want the new form with the cap", res)
+			}
+			if strings.HasPrefix(tc.name, "held") && (se.status.UseAssistant || !se.get(t, m).AssistantOff) {
+				t.Fatal("a save while the Assistant is off turned it on")
 			}
 			if *se.informed != 0 {
 				t.Fatalf("pushes = %d, want none", *se.informed)
@@ -373,7 +428,7 @@ func TestDeviceLessSetupCannotWiden(t *testing.T) {
 	for _, ctx := range []context.Context{
 		context.Background(),
 		context.WithValue(context.Background(), connIdentityKey{}, connIdentity{member: m}),
-		context.WithValue(context.Background(), connIdentityKey{}, connIdentity{member: m, device: "dev-ada", edgeSignIn: true}),
+		context.WithValue(context.Background(), connIdentityKey{}, connIdentity{member: m, device: se.dev, edgeSignIn: true}),
 	} {
 		for _, outcome := range []string{"shown", "defaults", "answered"} {
 			_, perr := se.save(ctx, m, saveParams(f, 0, outcome, &protocol.SetupAnswers{Level: setup.LevelCarry}))
@@ -384,6 +439,50 @@ func TestDeviceLessSetupCannotWiden(t *testing.T) {
 	}
 	if got := se.written(t, m); got != "" {
 		t.Fatalf("written = %q, want nothing", got)
+	}
+	raw, perr := se.e.srv.dispatch(context.Background(), m, protocol.MethodAssistantSetupGet, nil)
+	var offered protocol.SetupForm
+	if perr != nil || json.Unmarshal(raw, &offered) != nil || offered.Offer != protocol.SetupOfferNone {
+		t.Fatalf("get without a device = %s, %v; want offer none, so the panel shows no form it cannot save", raw, perr)
+	}
+}
+
+// TestSetupStaleLevelVersionIsAConflict: a level saved in Settings after
+// the form was read turns the form's save into a conflict, even from a
+// form that showed no level.
+func TestSetupStaleLevelVersionIsAConflict(t *testing.T) {
+	t.Parallel()
+	se := newSetupEnv(t, true)
+	m := se.e.member.ID
+	existingMember(t, se, m)
+	f := se.get(t, m)
+	if f.LevelVersion != 0 || f.Offer != protocol.SetupOfferCard {
+		t.Fatalf("form = %+v, want the card with no level", f)
+	}
+	se.fake.outside = 1
+	res, perr := se.save(se.device(m), m, saveParams(f, 0, "answered", &protocol.SetupAnswers{Level: setup.LevelMoving}))
+	if perr != nil || res.State != protocol.SetupStateConflict {
+		t.Fatalf("save on a stale level version = %+v, %v; want a conflict", res, perr)
+	}
+	if got := se.written(t, m); got != "" || len(se.fake.levelCalls) != 0 {
+		t.Fatalf("written = %q, levels %v; want nothing", got, se.fake.levelCalls)
+	}
+}
+
+// TestSetupShownKeepsALevelSetInSettings: the first show applies the
+// default only to a member with no level.
+func TestSetupShownKeepsALevelSetInSettings(t *testing.T) {
+	t.Parallel()
+	se := newSetupEnv(t, true)
+	m := se.e.member.ID
+	se.fake.outside = 1
+	f := se.get(t, m)
+	res, perr := se.save(se.device(m), m, saveParams(f, 0, "shown", nil))
+	if perr != nil || res.State != protocol.SetupStateSaved || res.Record.Outcome != protocol.SetupShown {
+		t.Fatalf("shown = %+v, %v", res, perr)
+	}
+	if len(se.fake.levelCalls) != 0 {
+		t.Fatalf("levels applied = %v, want the Settings level kept", se.fake.levelCalls)
 	}
 }
 
@@ -472,6 +571,17 @@ func TestSetupNeverOpenedMemberHasNoChange(t *testing.T) {
 	if !reflect.DeepEqual(a.Items, b.Items) {
 		t.Fatalf("attention with the option on = %+v, off = %+v", a.Items, b.Items)
 	}
+	// The same store served again with the option on, as after a restart
+	// that turns it on: still nothing for a member who never opens it.
+	before := off.attention(t, off.e.member.ID)
+	off.e.srv.cfg.CarryAnswers = true
+	if got := off.written(t, off.e.member.ID); got != "" {
+		t.Fatalf("written after the option came on = %q, want nothing", got)
+	}
+	if after := off.attention(t, off.e.member.ID); after != before {
+		t.Fatalf("attention.list changed when the option came on:\n%s\n%s", before, after)
+	}
+	off.e.srv.cfg.CarryAnswers = false
 	if _, perr := off.e.srv.dispatch(off.device(off.e.member.ID), off.e.member.ID, protocol.MethodAssistantSetupGet, nil); perr == nil ||
 		perr.Code != protocol.CodeUnavailable {
 		t.Fatalf("assistant.setup.get with the option off = %v, want refused", perr)
@@ -492,5 +602,103 @@ func TestCarryAnswersFeatureInServerInfo(t *testing.T) {
 		if got := strings.Contains(strings.Join(info.Features, " "), protocol.FeatureCarryAnswers); got != on {
 			t.Fatalf("feature listed = %t with the option %t", got, on)
 		}
+	}
+}
+
+// TestSetupDeviceIsReadAgain: the device behind a save is read again at
+// the call, so one revoked, or a direct one whose lease ran out, saves
+// nothing and is offered nothing.
+func TestSetupDeviceIsReadAgain(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		direct bool
+		spoil  func(t *testing.T, se *setupEnv)
+	}{
+		{name: "revoked", spoil: func(t *testing.T, se *setupEnv) {
+			if err := identities(t, se.e).RevokeDevice(context.Background(), se.dev, domain.DeviceApproved); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "lease ran out", direct: true, spoil: func(t *testing.T, se *setupEnv) {
+			if err := se.e.db.TouchDevice(context.Background(), se.dev, time.Now().Add(-2*deviceLease)); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			se := newSetupEnv(t, true)
+			m := se.e.member.ID
+			ctx := context.WithValue(context.Background(), connIdentityKey{}, connIdentity{member: m, device: se.dev, direct: tc.direct})
+			f := se.get(t, m)
+			if f.Offer != protocol.SetupOfferForm {
+				t.Fatalf("offer from a live device = %q, want form", f.Offer)
+			}
+			tc.spoil(t, se)
+			_, perr := se.save(ctx, m, saveParams(f, 0, "answered", &protocol.SetupAnswers{Level: setup.LevelCarry}))
+			if perr == nil || perr.Code != protocol.CodeDenied {
+				t.Fatalf("save = %v, want refused", perr)
+			}
+			raw, perr := se.e.srv.dispatch(ctx, m, protocol.MethodAssistantSetupGet, nil)
+			var again protocol.SetupForm
+			if perr != nil || json.Unmarshal(raw, &again) != nil || again.Offer != protocol.SetupOfferNone {
+				t.Fatalf("get = %s, %v; want offer none", raw, perr)
+			}
+			if got := se.written(t, m); got != "" {
+				t.Fatalf("written = %q, want nothing", got)
+			}
+		})
+	}
+}
+
+// TestSetupTypedLineRoundTrip: the member's own line comes back as their
+// words, never as a chip, so the form saves again as read, with the line
+// edited, and with it cleared.
+func TestSetupTypedLineRoundTrip(t *testing.T) {
+	t.Parallel()
+	se := newSetupEnv(t, true)
+	m := se.e.member.ID
+	answers := &protocol.SetupAnswers{Level: setup.LevelCarry, Chips: []string{"ci"}, Typed: "Ask me first about billing"}
+	if res, perr := se.save(se.device(m), m, saveParams(se.get(t, m), 0, "answered", answers)); perr != nil || res.State != protocol.SetupStateSaved {
+		t.Fatalf("first save = %+v, %v", res, perr)
+	}
+	for i, typed := range []string{"Ask me first about billing", "Ask me first about invoices", ""} {
+		f := se.get(t, m)
+		if strings.Join(f.Prefill.Chips, ",") != "ci" || f.Record == nil || strings.Join(f.Record.Chips, ",") != "ci" {
+			t.Fatalf("prefill %+v, record %+v; want the CI chip alone", f.Prefill, f.Record)
+		}
+		next := f.Prefill
+		next.Typed = typed
+		res, perr := se.save(se.device(m), m, saveParams(f, i+1, "answered", &next))
+		if perr != nil || res.State != protocol.SetupStateSaved {
+			t.Fatalf("save %d with typed %q = %+v, %v", i+2, typed, res, perr)
+		}
+	}
+	if f := se.get(t, m); f.Prefill.Typed != "" {
+		t.Fatalf("typed after clearing = %q", f.Prefill.Typed)
+	}
+	if got := se.written(t, m); !strings.Contains(got, "fake.rule_off rule-typed-Ask me first about invoices") {
+		t.Fatalf("written = %q, want the cleared line's rule off", got)
+	}
+}
+
+// TestSetupDefaultUnderCaps: with every workspace capped below the
+// default, the form preselects the highest allowed level and the first
+// show applies it with its own words.
+func TestSetupDefaultUnderCaps(t *testing.T) {
+	t.Parallel()
+	se := newSetupEnv(t, true)
+	m := se.e.member.ID
+	se.fake.caps = []setup.WorkspaceCap{{Workspace: "web", Level: setup.LevelAsk, By: "Mara", Admins: []string{"Mara"}}}
+	f := se.get(t, m)
+	if f.Prefill.Level != setup.LevelAsk {
+		t.Fatalf("prefill = %+v, want ask_everything", f.Prefill)
+	}
+	if _, perr := se.save(se.device(m), m, saveParams(f, 0, "shown", nil)); perr != nil {
+		t.Fatal(perr)
+	}
+	if strings.Join(se.fake.levelCalls, ",") != setup.LevelAsk || !strings.HasSuffix(se.fake.levelWords[0], setup.LevelNames[setup.LevelAsk]) {
+		t.Fatalf("level applied = %v %q, want ask_everything in its own words", se.fake.levelCalls, se.fake.levelWords)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,7 +26,8 @@ func (f *fakeSetupTx) ApplyLevel(ctx context.Context, tx *sql.Tx, m domain.Membe
 	if f.levelErr != nil {
 		return 0, f.levelErr
 	}
-	if l.BaseVersion != 0 && l.BaseVersion != f.version {
+	// As the level store: base 0 is a first save, refused once a level is saved.
+	if l.BaseVersion != f.version {
 		return 0, ErrConflict
 	}
 	f.levels = append(f.levels, l)
@@ -185,5 +187,82 @@ func TestSetupExistingMember(t *testing.T) {
 	}
 	if existing, err := db.SetupExisting(ctx, m); err != nil || !existing {
 		t.Fatalf("member with an approval choice existing = %v, %v", existing, err)
+	}
+}
+
+// TestSetupAnswersGrantNeedsALiveGrant: only a current grant version that
+// is neither revoked nor expired counts toward the existing member's
+// prefill.
+func TestSetupAnswersGrantNeedsALiveGrant(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	w, m := mustCreateWorkspace(t, db), mustCreateMember(t, db)
+	writer := GrantWriter{By: m.ID, Via: "dashboard", Device: "dev-1"}
+	now := time.Now()
+	expires := now.Add(time.Hour)
+	if _, err := db.SetGrant(ctx, GrantChange{Member: m.ID, Workspace: w.ID, Capabilities: []GrantCapability{CapAnswerQuestions},
+		ExpiresAt: &expires, Writer: writer}); err != nil {
+		t.Fatal(err)
+	}
+	if held, err := db.SetupAnswersGrant(ctx, m.ID, now); err != nil || !held {
+		t.Fatalf("live grant = %v, %v; want held", held, err)
+	}
+	if held, err := db.SetupAnswersGrant(ctx, m.ID, expires.Add(time.Second)); err != nil || held {
+		t.Fatalf("expired grant = %v, %v; want not held", held, err)
+	}
+	if _, err := db.RevokeGrant(ctx, m.ID, w.ID, writer); err != nil {
+		t.Fatal(err)
+	}
+	if held, err := db.SetupAnswersGrant(ctx, m.ID, now); err != nil || held {
+		t.Fatalf("revoked grant = %v, %v; want not held", held, err)
+	}
+}
+
+// TestSetupFirstLevelSaveAfterSettings: a form read before any level was
+// saved writes nothing once Settings saved one.
+func TestSetupFirstLevelSaveAfterSettings(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	m := mustCreateMember(t, db).ID
+	x := &fakeSetupTx{version: 1}
+	if _, err := db.SaveAssistantSetup(context.Background(), x, setupSave(m, 0, &SetupLevel{Level: "carry"})); !errors.Is(err, ErrSetupConflict) {
+		t.Fatalf("first-save level over a saved one = %v, want ErrSetupConflict", err)
+	}
+	if len(x.levels) != 0 {
+		t.Fatalf("levels = %+v, want none", x.levels)
+	}
+}
+
+// TestSetupAuditNamesEachDevice: every setup save's audit entry names the
+// device it came from, not only the last one.
+func TestSetupAuditNamesEachDevice(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	m := mustCreateMember(t, db).ID
+	ctx := context.Background()
+	x := &fakeSetupTx{}
+	first := setupSave(m, 0, &SetupLevel{Level: "routine"})
+	first.Writer.Device = "dev-laptop"
+	r, err := db.SaveAssistantSetup(ctx, x, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := setupSave(m, r.Version, &SetupLevel{Level: "ask", BaseVersion: 1})
+	second.Writer.Device = "dev-phone"
+	if _, err = db.SaveAssistantSetup(ctx, x, second); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := db.ListAudit(ctx, AuditQuery{Member: m, Method: AuditSetupSave, Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var targets []string
+	for _, e := range entries {
+		targets = append(targets, e.Target)
+	}
+	if len(targets) != 2 || !slices.ContainsFunc(targets, func(t string) bool { return strings.HasSuffix(t, "device dev-laptop") }) ||
+		!slices.ContainsFunc(targets, func(t string) bool { return strings.HasSuffix(t, "device dev-phone") }) {
+		t.Fatalf("setup audit targets = %q, want one entry per device", targets)
 	}
 }

@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -87,7 +88,7 @@ func TestFormDigestChangesWithCap(t *testing.T) {
 		t.Fatal("carry disabled by a cap in one of two workspaces")
 	}
 	carry := capped.Questions[0].Options[0]
-	if carry.Cap == nil || carry.Cap.Reason != "In web your team allows up to Answer the routine; I work at that there." {
+	if carry.Cap == nil || carry.Cap.Reason != "Your team allows up to Answer the routine in web; I work at that there." {
 		t.Fatalf("carry cap = %+v", carry.Cap)
 	}
 	two := WorkspaceCap{Workspace: "api", Level: LevelAsk, By: "Jon", At: at, Admins: []string{"Jon", "Mara"}}
@@ -97,7 +98,34 @@ func TestFormDigestChangesWithCap(t *testing.T) {
 	}
 	c := every.Questions[0].Options[0].Cap
 	if !slices.Equal(c.Admins, []string{"Mara", "Jon"}) || !slices.Equal(c.Workspaces, []string{"web", "api"}) ||
-		c.Request != "Please let Assistants work at Carry it end to end in web (workspace settings → Assistants)." {
+		c.Request != "Please let Assistants work at Carry it end to end in web and api (workspace settings → Assistants)." {
+		t.Fatalf("cap = %+v", c)
+	}
+	if want := "Your team allows up to Answer the routine in web (set by Mara, 1 Dec 2026); up to Ask me everything in api (set by Jon, 1 Dec 2026)."; c.Reason != want {
+		t.Fatalf("reason = %q, want %q", c.Reason, want)
+	}
+}
+
+// TestCapWordingStaysBounded: a large team capped everywhere names a few
+// workspaces and admins, so the stored wording fits its column.
+func TestCapWordingStaysBounded(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	var caps []WorkspaceCap
+	for i := range 50 {
+		name := fmt.Sprintf("%s-%02d", strings.Repeat("w", 200), i)
+		caps = append(caps, WorkspaceCap{Workspace: name, Level: LevelAsk, By: strings.Repeat("a", 200) + fmt.Sprint(i), At: at.Add(time.Duration(i) * time.Hour),
+			Admins: []string{strings.Repeat("b", 200) + fmt.Sprint(i)}})
+	}
+	f := Build(Facts{Steps: []int{1}, Workspaces: 50, Caps: caps})
+	if !Disabled(f, LevelRoutine) {
+		t.Fatal("routine open under a cap at ask everywhere")
+	}
+	if n := len(Wording(f)); n > 8192 {
+		t.Fatalf("wording is %d bytes, over the 8192 the record holds", n)
+	}
+	c := f.Questions[0].Options[0].Cap
+	if len(c.Workspaces) != 4 || c.Workspaces[3] != "47 more" || len(c.Admins) != 4 || !strings.Contains(c.Reason, "less in 47 more workspaces") {
 		t.Fatalf("cap = %+v", c)
 	}
 }

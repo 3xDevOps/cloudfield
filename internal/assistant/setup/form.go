@@ -187,33 +187,93 @@ func askFirstQuestion() protocol.SetupQuestion {
 
 // optionCap is the cap below level in the member's workspaces, nil when
 // none caps it.
+// capShown and capNameMax bound the names a cap writes into the form, so
+// its stored wording stays small on a team of any size.
+const (
+	capShown   = 3
+	capNameMax = 64
+)
+
+func capName(name string) string {
+	if r := []rune(name); len(r) > capNameMax {
+		return string(r[:capNameMax-1]) + "…"
+	}
+	return name
+}
+
+// capNames lists up to capShown names, then how many more there are.
+func capNames(names []string) []string {
+	out := make([]string, 0, min(len(names), capShown+1))
+	for _, n := range names[:min(len(names), capShown)] {
+		out = append(out, capName(n))
+	}
+	if more := len(names) - capShown; more > 0 {
+		out = append(out, fmt.Sprintf("%d more", more))
+	}
+	return out
+}
+
+func joinNames(names []string) string {
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+}
+
 func optionCap(f Facts, level string) *protocol.SetupCap {
-	var below []WorkspaceCap
+	type group struct {
+		level, by  string
+		at         time.Time
+		workspaces []string
+	}
+	var (
+		groups     []*group
+		workspaces []string
+		admins     []string
+	)
 	for _, c := range f.Caps {
-		if Rank(c.Level) < Rank(level) {
-			below = append(below, c)
+		if Rank(c.Level) >= Rank(level) {
+			continue
 		}
-	}
-	if len(below) == 0 {
-		return nil
-	}
-	c := &protocol.SetupCap{Disabled: f.Workspaces > 0 && len(below) >= f.Workspaces}
-	for _, b := range below {
-		c.Workspaces = append(c.Workspaces, b.Workspace)
-		for _, a := range b.Admins {
-			if !slices.Contains(c.Admins, a) {
-				c.Admins = append(c.Admins, a)
+		workspaces = append(workspaces, c.Workspace)
+		for _, a := range c.Admins {
+			if !slices.Contains(admins, a) {
+				admins = append(admins, a)
 			}
 		}
+		i := slices.IndexFunc(groups, func(g *group) bool { return g.level == c.Level && g.by == c.By && g.at.Equal(c.At) })
+		if i < 0 {
+			groups = append(groups, &group{level: c.Level, by: c.By, at: c.At})
+			i = len(groups) - 1
+		}
+		groups[i].workspaces = append(groups[i].workspaces, c.Workspace)
 	}
-	first := below[0]
+	if len(groups) == 0 {
+		return nil
+	}
+	c := &protocol.SetupCap{Disabled: f.Workspaces > 0 && len(workspaces) >= f.Workspaces,
+		Workspaces: capNames(workspaces), Admins: capNames(admins)}
+	var parts []string
+	for _, g := range groups[:min(len(groups), capShown)] {
+		part := fmt.Sprintf("up to %s in %s", LevelNames[g.level], joinNames(capNames(g.workspaces)))
+		if c.Disabled {
+			part += fmt.Sprintf(" (set by %s, %s)", capName(g.by), g.at.UTC().Format("2 Jan 2006"))
+		}
+		parts = append(parts, part)
+	}
+	if len(groups) > capShown {
+		more := 0
+		for _, g := range groups[capShown:] {
+			more += len(g.workspaces)
+		}
+		parts = append(parts, fmt.Sprintf("less in %d more workspaces", more))
+	}
 	if c.Disabled {
-		c.Reason = fmt.Sprintf("Your team allows up to %s in %s (set by %s, %s).", LevelNames[first.Level], strings.Join(c.Workspaces, ", "),
-			first.By, first.At.UTC().Format("2 Jan 2006"))
+		c.Reason = "Your team allows " + strings.Join(parts, "; ") + "."
 	} else {
-		c.Reason = fmt.Sprintf("In %s your team allows up to %s; I work at that there.", first.Workspace, LevelNames[first.Level])
+		c.Reason = "Your team allows " + strings.Join(parts, "; ") + "; I work at that there."
 	}
-	c.Request = fmt.Sprintf("Please let Assistants work at %s in %s (workspace settings → Assistants).", LevelNames[level], first.Workspace)
+	c.Request = fmt.Sprintf("Please let Assistants work at %s in %s (workspace settings → Assistants).", LevelNames[level], joinNames(capNames(workspaces)))
 	return c
 }
 
