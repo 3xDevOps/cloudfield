@@ -151,7 +151,7 @@ var fields = map[string]secretscreen.Shape{
 	// The picture is not screened; see the guide's residual.
 	protocol.MethodCaptureImage: {Params: protocol.CaptureImageParams{}, Fields: []string{"artifact.id", "artifact.source", "artifact.terminal_id",
 		"artifact.page_id", "artifact.url", "artifact.captured_at", "artifact.content_type", "artifact.bytes", "artifact.width",
-		"artifact.height", "artifact.truncated", "sha256", "refusal"}, Picture: "data"},
+		"artifact.height", "artifact.truncated", "sha256", "refusal", "data"}, Picture: "data"},
 }
 
 // plainFields are the only fields of fields the name rule leaves alone,

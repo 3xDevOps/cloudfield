@@ -41,8 +41,9 @@ type Shape struct {
 	// alone: neither their own name nor a name field beside them blanks
 	// them. The text rule still runs on them.
 	Plain []string
-	// Picture is a top-level reply field holding a PNG in standard base64,
-	// which passes whole, unscreened; anything else there refuses the reply.
+	// Picture is a top-level field of Fields holding a PNG in standard
+	// base64, which passes whole, unscreened by the text and name rules;
+	// anything else there refuses the reply.
 	Picture string
 }
 
@@ -141,6 +142,9 @@ func Reply(s Shape, params, reply json.RawMessage) (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
+	if picture != "" {
+		delete(root, s.Picture)
+	}
 	kept, _ := keep(root, tree(s.Fields))
 	for _, p := range s.Environment {
 		kept = at(kept, steps(p), blankWhole)
@@ -162,7 +166,7 @@ var errNotPicture = errors.New("secretscreen: the picture field holds no PNG")
 // in standard base64 exactly as it encodes.
 func (s Shape) picture(root map[string]any) (string, error) {
 	v, ok := root[s.Picture]
-	if s.Picture == "" || !ok {
+	if s.Picture == "" || !ok || !slices.Contains(s.Fields, s.Picture) {
 		return "", nil
 	}
 	encoded, _ := v.(string)
