@@ -18,7 +18,7 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Main merge (M1) | landed, `2fc3f7960` | 0 | none: a merge | 0 |
 | Setup rules, store side | landed, in `2fc3f7960` | 1 low, fixed with the setup follow-ups | 2 done | 0 |
 | Widening writer, store side | landed, in `2fc3f7960` | 0 | 2 done | 0 |
-| Setup: production wiring and rules half | `284ee7aa8` | 12 from round 1 (4 overlap), triage owed | round 1 done by two readers | 5-8 |
+| Setup: production wiring and rules half | `bf8df6de2` | 0 known | round 2 running | 2-3 |
 | Home view | `ed772b160` | 3 from the security pass, being fixed | rounds done; security pass done, its fixes next | 3-5 |
 | Carried sets and owner request | `548949165` | 17 from round 2 being fixed; 4 fixed | round 2 done; fixes, then the security pass | 8-12 |
 
@@ -164,6 +164,8 @@ a ruling.
 88. Setup chip for a topic whose rule was edited: "Edited in Rules · Open Rules"
 89. `[!]` Note under the question while memory is off: "The Assistant's memory is off on this server, so these answers stay as they are."
 90. `[!]` Refusal: "assistant.setup.save: the Assistant's memory is not switched on on this server"
+91. `[!]` Guide: "A save that keeps your level leaves your workspace grants as they are."
+92. Guide: one new paragraph in docs/assistant.md on `cloudfield/c1b-setup` on how the answers follow Settings > Rules (on, off, kept, edited, conflict, memory off); it replaces line 86.
 
 ### Held push
 
