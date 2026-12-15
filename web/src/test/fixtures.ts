@@ -864,6 +864,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     preferenceAdd: vi.fn<Api['preferenceAdd']>(async () => needsOverride('preferenceAdd')),
     preferenceUpdate: vi.fn<Api['preferenceUpdate']>(async () => needsOverride('preferenceUpdate')),
     preferenceDelete: vi.fn<Api['preferenceDelete']>(async () => needsOverride('preferenceDelete')),
+    assistantMemoryUndo: vi.fn<Api['assistantMemoryUndo']>(async () => needsOverride('assistantMemoryUndo')),
     memberExport: vi.fn<Api['memberExport']>(async () => needsOverride('memberExport')),
     memberImport: vi.fn<Api['memberImport']>(async () => needsOverride('memberImport')),
     memberSignInsExport: vi.fn<Api['memberSignInsExport']>(async () => needsOverride('memberSignInsExport')),
