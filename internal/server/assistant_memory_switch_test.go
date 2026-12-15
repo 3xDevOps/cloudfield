@@ -220,3 +220,79 @@ func TestSwitchNeverOnWritesNoMemoryRow(t *testing.T) {
 		t.Fatalf("member_preferences holds %d rows, %v; want the one saved", prefs, err)
 	}
 }
+
+// The preference methods answer the same with -assistant-memory on as on a
+// server where it was never on: the same results and refusals, field for
+// field, ids and times aside.
+func TestMemoryPreferenceAPIUnchanged(t *testing.T) {
+	run := func(on bool) []string {
+		t.Helper()
+		s := memoryServer(t, t.TempDir(), on)
+		t.Cleanup(func() { _ = s.Close() })
+		ada := memoryMember(t, s, "Ada")
+		var out []string
+		var id string
+		call := func(method string, params any) json.RawMessage {
+			t.Helper()
+			var raw json.RawMessage
+			perr := memoryCall(t, s, ada, method, params, &raw)
+			if perr != nil {
+				out = append(out, method+" refused: "+strings.ReplaceAll(perr.Error(), id, "<id>"))
+				return nil
+			}
+			var v any
+			if err := json.Unmarshal(raw, &v); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, method+": "+string(mustJSON(t, dropVolatile(v))))
+			return raw
+		}
+		var added protocol.PreferenceResult
+		if err := json.Unmarshal(call(protocol.MethodPreferenceAdd, protocol.PreferenceAddParams{Text: "Prefer table output in reports"}), &added); err != nil {
+			t.Fatal(err)
+		}
+		id = added.Preference.ID
+		text, off := "Prefer short tables in reports", false
+		call(protocol.MethodPreferenceUpdate, protocol.PreferenceUpdateParams{ID: id, Text: &text})
+		call(protocol.MethodPreferenceUpdate, protocol.PreferenceUpdateParams{ID: id, Enabled: &off})
+		call(protocol.MethodPreferenceList, protocol.PreferenceListParams{IncludeDisabled: true})
+		call(protocol.MethodPreferenceList, protocol.PreferenceListParams{})
+		call(protocol.MethodPreferenceAdd, protocol.PreferenceAddParams{Text: ""})
+		call(protocol.MethodPreferenceDelete, protocol.PreferenceDeleteParams{ID: id})
+		call(protocol.MethodPreferenceDelete, protocol.PreferenceDeleteParams{ID: id})
+		call(protocol.MethodPreferenceList, protocol.PreferenceListParams{IncludeDisabled: true})
+		return out
+	}
+	never, on := run(false), run(true)
+	if !slices.Equal(never, on) {
+		t.Fatalf("preference API with the switch on differs:\nnever on:\n%s\non:\n%s", strings.Join(never, "\n"), strings.Join(on, "\n"))
+	}
+}
+
+// dropVolatile removes ids and times, which differ between two servers.
+func dropVolatile(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, e := range x {
+			if k == "id" || strings.HasSuffix(k, "_at") {
+				delete(x, k)
+				continue
+			}
+			x[k] = dropVolatile(e)
+		}
+	case []any:
+		for i, e := range x {
+			x[i] = dropVolatile(e)
+		}
+	}
+	return v
+}
+
+func mustJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
