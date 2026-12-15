@@ -8,6 +8,8 @@ import (
 	"time"
 )
 
+const ReuseWindow = 10 * time.Minute
+
 func ReadOnly(kind string) bool {
 	switch kind {
 	case "working_on", "owner_of", "status", "may_i", "decision", "preference", "why", "prefers", "doing":
@@ -71,7 +73,7 @@ func Check(ctx context.Context, tx *sql.Tx, b Binding, r Request, effectiveKind 
 		  AND p.state = 'answered' AND p.reuse_of IS NULL AND p.revoked = 0 AND p.recipient_visible = 1
 		  AND a.observed_at > ? AND a.observed_at <= ?
 		ORDER BY p.created_at DESC LIMIT 1`,
-		b.Member, hash[:], r.To, r.Workspace, r.Kind, now.Add(-10*time.Minute).UnixNano(), now.UnixNano(),
+		b.Member, hash[:], r.To, r.Workspace, r.Kind, now.Add(-ReuseWindow).UnixNano(), now.UnixNano(),
 	).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrUnavailable

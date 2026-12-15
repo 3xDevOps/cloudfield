@@ -199,7 +199,8 @@ func (s PeerStore) Reserve(ctx context.Context, b peer.Binding, r peer.Request) 
 			if err != nil {
 				return err
 			}
-			if replay.Answer == nil {
+			now = s.Now().UTC()
+			if replay.Answer == nil || !now.Before(deadline) || !now.Before(replay.Answer.ObservedAt.Add(peer.ReuseWindow)) {
 				receipt = PeerReceipt{ID: id, State: "unavailable"}
 				return closePeer(ctx, tx, p, now, false)
 			}

@@ -116,3 +116,35 @@ func TestPeerMissesCountTowardQuota(t *testing.T) {
 	}
 	f.count(t, "peer_request", 3)
 }
+
+func TestPeerCacheWindowIncludesPolicyChecks(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		start, advance time.Duration
+	}{
+		{"ten minutes", 10*time.Minute - time.Nanosecond, time.Nanosecond},
+		{"request deadline", time.Minute, 2 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPeerFixture(t)
+			original := f.answer(t)
+			f.now = f.now.Add(tc.start)
+			f.r.Key = "reuse"
+			f.Check = func(_ context.Context, _ *sql.Tx, _ peer.Binding, _ peer.Record, _, _ permissions.Actor, reads []peer.Read) error {
+				if len(reads) > 0 {
+					f.now = f.now.Add(tc.advance)
+				}
+				return nil
+			}
+			got, fresh, err := f.Reserve(t.Context(), f.b, f.r)
+			if err != nil || fresh || got.State != "unavailable" || got.Answer != nil {
+				t.Fatalf("reuse %+v %v %v", got, fresh, err)
+			}
+			f.r.Key = "ask-1"
+			got, fresh, err = f.Reserve(t.Context(), f.b, f.r)
+			if err != nil || fresh || got.ID != original || got.Answer == nil {
+				t.Fatalf("original %+v %v %v", got, fresh, err)
+			}
+		})
+	}
+}
