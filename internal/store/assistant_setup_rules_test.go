@@ -308,4 +308,19 @@ func TestSetupNeverChangesARuleSavedAnotherWay(t *testing.T) {
 	if r, _ := db.GetMemberRule(ctx, m, msg.ID); r.State != "active" {
 		t.Fatalf("the member's own rule is %s after a setup Off", r.State)
 	}
+	if _, err = db.SetMemberRuleState(ctx, m, msg.ID, msg.ChangedAt, "off", device, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if err = setupRuleState(t, db, m, msg.ID, "active", true); err != nil {
+		t.Fatal(err)
+	}
+	if again := addSetupRule(t, db, m, SetupRule{Key: "typed", Words: words, SourceRef: "setup:v1:q3:typed"}); again != id {
+		t.Fatalf("re-save = %s, want the setup's own rule %s", again, id)
+	}
+	if r, _ := db.GetMemberRule(ctx, m, msg.ID); r.State != "off" {
+		t.Fatalf("the member's own rule is %s after a setup On and re-save, want off as the member left it", r.State)
+	}
+	if n := count(t, db, `SELECT COUNT(*) FROM audit WHERE target = ? AND method IN (?, ?)`, msg.ID, AuditRuleOff, AuditRuleOn); n != 0 {
+		t.Fatalf("setup wrote %d audit rows for the member's own rule", n)
+	}
 }
