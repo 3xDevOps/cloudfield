@@ -219,8 +219,22 @@ func readBounds(path string) (logBounds, error) {
 // history kept the conversation moves to history/<generation>.jsonl;
 // otherwise, or for a temporary conversation or Delete history, its log is
 // removed. The floor is stored before any file changes. The caller holds
-// m.op and m.reset.
+// m.op and m.reset. A Temporary switch that lands while it ends decides
+// again whether the conversation is kept.
 func (s *Service) endConversation(ctx context.Context, m *member, end conversationEnd) error {
+	var err error
+	for range endTries {
+		if err = s.endConversationOnce(ctx, m, end); !errors.Is(err, store.ErrAssistantTemporaryChanged) {
+			return err
+		}
+	}
+	return err
+}
+
+// endTries bounds the Temporary switches one end follows.
+const endTries = 3
+
+func (s *Service) endConversationOnce(ctx context.Context, m *member, end conversationEnd) error {
 	id := m.id
 	row, err := s.stored(ctx, id)
 	if err != nil {
@@ -241,6 +255,9 @@ func (s *Service) endConversation(ctx context.Context, m *member, end conversati
 	if err = s.cfg.Store.RaiseAssistantSeqFloor(ctx, id, floor); err != nil {
 		return fmt.Errorf("assistant: keep the conversation: store the last seq: %w", err)
 	}
+	if err = s.writeFloor(id, floor); err != nil {
+		return fmt.Errorf("assistant: keep the conversation: store the last seq: %w", err)
+	}
 	if !s.cfg.Wake {
 		if err = os.Remove(s.logPath(id)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("assistant: remove the item log: %w", err)
@@ -248,6 +265,7 @@ func (s *Service) endConversation(ctx context.Context, m *member, end conversati
 		if _, err = s.cfg.Store.ResetAssistantSession(ctx, id); err != nil {
 			return fmt.Errorf("assistant: %w", err)
 		}
+		s.retireConversation(m)
 		return s.continueLog(id, floor, nil)
 	}
 	removed := ""
@@ -286,6 +304,7 @@ func (s *Service) endConversation(ctx context.Context, m *member, end conversati
 	if err != nil {
 		return fmt.Errorf("assistant: keep the conversation: record it: %w", err)
 	}
+	s.retireConversation(m)
 	mark := &protocol.AssistantConversationMark{V: protocol.AssistantHistoryVersion, Generation: next, Agent: end.agent, Reason: end.reason}
 	if removed == protocol.AssistantRemovedByTemporary {
 		mark.Removed = removed
@@ -294,6 +313,52 @@ func (s *Service) endConversation(ctx context.Context, m *member, end conversati
 		}
 	}
 	return s.continueLog(id, floor, mark)
+}
+
+// floorPath holds the member's seq floor beside their item log. The store
+// keeps it too; the file, synced before any log is removed, keeps it
+// through a host crash that loses the store's last commit.
+func (s *Service) floorPath(id domain.MemberID) string {
+	return filepath.Join(s.cfg.Dir, string(id), "last_seq")
+}
+
+func (s *Service) writeFloor(id domain.MemberID, floor int64) error {
+	path := s.floorPath(id)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(strconv.FormatInt(floor, 10))
+	if err == nil {
+		err = f.Sync()
+	}
+	if err = errors.Join(err, f.Close()); err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
+		return errors.Join(err, removeFile(tmp))
+	}
+	return acphost.SyncDir(filepath.Dir(path))
+}
+
+// readFloor reads the floor writeFloor stored; 0 when there is none.
+func (s *Service) readFloor(id domain.MemberID) (int64, error) {
+	b, err := os.ReadFile(s.floorPath(id))
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("assistant: read the last seq: %w", err)
+	}
+	floor, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("assistant: read the last seq: %w", err)
+	}
+	return floor, nil
 }
 
 func removeFile(path string) error {
@@ -428,7 +493,11 @@ func (s *Service) ensureItemLog(ctx context.Context, id domain.MemberID) error {
 	if err != nil {
 		return err
 	}
-	floor := row.LastSeq
+	floor, err := s.readFloor(id)
+	if err != nil {
+		return err
+	}
+	floor = max(floor, row.LastSeq)
 	segments, err := filepath.Glob(filepath.Join(s.historyDir(id), "*.jsonl"))
 	if err != nil {
 		return fmt.Errorf("assistant: list the kept conversations: %w", err)
@@ -449,12 +518,10 @@ func (s *Service) ensureItemLog(ctx context.Context, id domain.MemberID) error {
 	return s.continueLog(id, floor, nil)
 }
 
-// recoverHistory finishes each move to history a stop interrupted: the
-// current conversation's history file exists while it is still current.
+// recoverHistory removes the staging names a stop left beside each item
+// log, then finishes each move to history a stop interrupted: the current
+// conversation's history file exists while it is still current.
 func (s *Service) recoverHistory(ctx context.Context) error {
-	if !s.cfg.Wake {
-		return nil
-	}
 	dirs, err := os.ReadDir(s.cfg.Dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -465,6 +532,18 @@ func (s *Service) recoverHistory(ctx context.Context) error {
 	for _, d := range dirs {
 		id := domain.MemberID(d.Name())
 		if !d.IsDir() {
+			continue
+		}
+		staged, err := filepath.Glob(s.logPath(id) + acphost.LogTempPattern)
+		if err != nil {
+			return fmt.Errorf("assistant: list staged item logs: %w", err)
+		}
+		for _, path := range staged {
+			if err = removeFile(path); err != nil {
+				return fmt.Errorf("assistant: remove a staged item log: %w", err)
+			}
+		}
+		if !s.cfg.Wake {
 			continue
 		}
 		row, err := s.stored(ctx, id)

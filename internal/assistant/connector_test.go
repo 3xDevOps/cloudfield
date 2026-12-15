@@ -191,6 +191,28 @@ func TestConnectorTurnSeesNoViewContext(t *testing.T) {
 	if got := s.turnView(m); got.ViewContext != nil {
 		t.Fatalf("view in a connector turn = %+v, want none", got)
 	}
+
+	w := newHistoryWorld(t, true)
+	wm := w.svc.member(w.member)
+	wm.mu.Lock()
+	wm.view, wm.viewAt, wm.viewSource = &protocol.AssistantViewContext{Route: protocol.AssistantViewEntry{Name: "run", RunID: "run-1"}}, time.Now(), "prompt"
+	wm.running, wm.origin = "entry-1", Door(protocol.AssistantDoorDashboard)
+	wm.mu.Unlock()
+	if got := w.svc.turnView(wm); got.ViewContext == nil {
+		t.Fatalf("view in a dashboard turn = %+v, want the held view", got)
+	}
+	wm.mu.Lock()
+	wm.origin = ConnectorOrigin("ChatGPT", "con-1", "con-1", []string{"write"})
+	wm.mu.Unlock()
+	var during []protocol.AssistantViewContextResult
+	w.svc.OnBeforeContextReplaced(func(context.Context, domain.MemberID, ContextReplaceReason) error {
+		during = append(during, w.svc.turnView(wm))
+		return nil
+	})
+	w.newConversation()
+	if len(during) != 1 || during[0].ViewContext != nil {
+		t.Fatalf("view read while the conversation is being replaced in a connector turn = %+v, want none", during)
+	}
 }
 
 // In a live connector turn, a call that passes without a card still needs

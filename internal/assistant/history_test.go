@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -39,6 +40,39 @@ type failingStore struct {
 	*store.DB
 	mu   sync.Mutex
 	fail bool
+	// lose drops every seq floor write, as a host crash loses the
+	// store's last commit.
+	lose bool
+	// beforeEnqueue runs once before the next prompt is added, and
+	// beforeFloor before the next seq floor is stored.
+	beforeEnqueue, beforeFloor func()
+	// afterEnd runs once after the next conversation end commits.
+	afterEnd func()
+}
+
+func (f *failingStore) EnqueueAssistantPrompt(ctx context.Context, e *store.AssistantQueueEntry, limit int) (store.AssistantQueueEntry, bool, error) {
+	f.mu.Lock()
+	hook := f.beforeEnqueue
+	f.beforeEnqueue = nil
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	return f.DB.EnqueueAssistantPrompt(ctx, e, limit)
+}
+
+func (f *failingStore) RaiseAssistantSeqFloor(ctx context.Context, member domain.MemberID, seq int64) error {
+	f.mu.Lock()
+	lose, hook := f.lose, f.beforeFloor
+	f.beforeFloor = nil
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	if lose {
+		return nil
+	}
+	return f.DB.RaiseAssistantSeqFloor(ctx, member, seq)
 }
 
 var errInjected = errors.New("injected failure")
@@ -53,7 +87,15 @@ func (f *failingStore) EndAssistantConversation(ctx context.Context, member doma
 	if f.failing() {
 		return 0, errInjected
 	}
-	return f.DB.EndAssistantConversation(ctx, member, end)
+	next, err := f.DB.EndAssistantConversation(ctx, member, end)
+	f.mu.Lock()
+	hook := f.afterEnd
+	f.afterEnd = nil
+	f.mu.Unlock()
+	if err == nil && hook != nil {
+		hook()
+	}
+	return next, err
 }
 
 func (f *failingStore) ResetAssistantSession(ctx context.Context, member domain.MemberID) (int64, error) {
@@ -694,6 +736,143 @@ func TestHistoryOffResetClosesTheOpenConversation(t *testing.T) {
 	}
 }
 
+func TestStagedItemLogLeavesNoSecondName(t *testing.T) {
+	w := newHistoryWorld(t, true)
+	w.say("one")
+	w.newConversation()
+	// A stop after the new log was linked in, before its staging name went.
+	if err := os.Link(w.svc.logPath(w.member), w.svc.logPath(w.member)+".1.tmp"); err != nil {
+		t.Fatal(err)
+	}
+	w.start()
+	w.say("marker-7f3a")
+	w.newConversation()
+	if _, _, err := w.svc.DeleteHistory(t.Context(), w.member); err != nil {
+		t.Fatal(err)
+	}
+	err := filepath.WalkDir(filepath.Dir(w.svc.logPath(w.member)), func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := os.ReadFile(path)
+		if err == nil && strings.Contains(string(b), "marker-7f3a") {
+			t.Errorf("%s keeps the deleted conversation", path)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSeqFloorSurvivesALostStoreCommit(t *testing.T) {
+	for _, mode := range []string{"temporary", "history off"} {
+		t.Run(mode, func(t *testing.T) {
+			w := newHistoryWorld(t, mode == "temporary")
+			if mode == "temporary" {
+				if err := w.db.SetAssistantTemporary(t.Context(), w.member, true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			w.say("one", "two")
+			w.db.lose = true
+			w.newConversation()
+			// A host crash after the old log was removed, before the next
+			// one reached the disk: none of the next log's seqs were used.
+			kept := w.seqs[:0]
+			for _, seq := range w.seqs {
+				if seq <= 2 {
+					kept = append(kept, seq)
+				}
+			}
+			w.seqs = kept
+			if err := os.Remove(w.svc.logPath(w.member)); err != nil {
+				t.Fatal(err)
+			}
+			w.start()
+			w.say("after")
+		})
+	}
+}
+
+func TestPromptAddedAcrossAResetJoinsTheNextConversation(t *testing.T) {
+	w := newHistoryWorld(t, true)
+	ctx := t.Context()
+	w.db.beforeEnqueue = func() {
+		if _, err := w.db.DB.ResetAssistantSession(ctx, w.member); err != nil {
+			t.Error(err)
+		}
+	}
+	if _, err := w.svc.enqueue(ctx, w.svc.member(w.member), "marker-5c1d", "k1", nil, Door(protocol.AssistantDoorDashboard)); err != nil {
+		t.Fatal(err)
+	}
+	row, err := w.svc.stored(ctx, w.member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := w.db.AssistantQueue(ctx, w.member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].Generation != row.Generation || rows[0].Text != "marker-5c1d" {
+		t.Fatalf("queue = %+v, want the prompt once, in generation %d", rows, row.Generation)
+	}
+}
+
+func TestTemporarySwitchDuringAResetDeletesTheConversation(t *testing.T) {
+	w := newHistoryWorld(t, true)
+	ctx := t.Context()
+	w.say("marker-9e2b")
+	w.db.beforeFloor = func() {
+		if err := w.db.SetAssistantTemporary(ctx, w.member, true); err != nil {
+			t.Error(err)
+		}
+	}
+	w.newConversation()
+	if _, err := os.Stat(w.svc.segmentPath(w.member, 0)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("history of the conversation switched to Temporary while it ended: %v, want none", err)
+	}
+	rows := w.rows()
+	if len(rows) != 2 || rows[1].Generation != 0 || rows[1].RemovedBy != protocol.AssistantRemovedByTemporary {
+		t.Fatalf("rows = %+v, want generation 0 removed as temporary", rows)
+	}
+	if got := texts(w.page(0, 100).Items); slices.Contains(got, "marker-9e2b") {
+		t.Fatalf("history = %v, want the temporary conversation gone", got)
+	}
+}
+
+func TestEndedConversationTakesNoWritesWhenItsNextLogFails(t *testing.T) {
+	w := newHistoryWorld(t, true)
+	m := w.svc.member(w.member)
+	w.say("one")
+	old := m.conversation()
+	logPath := w.svc.logPath(w.member)
+	w.db.afterEnd = func() {
+		if err := os.Mkdir(logPath, 0o700); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := w.reset(conversationEnd{reason: protocol.AssistantConversationNew}); err == nil {
+		t.Fatal("reset with the next log's path taken succeeded")
+	}
+	if err := os.Remove(logPath); err != nil {
+		t.Fatal(err)
+	}
+	err := w.svc.noteAction(t.Context(), old, m, protocol.AssistantAction{ConfirmationID: "card-1", Outcome: protocol.AssistantActionSucceeded,
+		Summary: "marker-41aa"}, "marker-41aa")
+	if !errors.Is(err, errConversationEnded) {
+		t.Fatalf("action of the ended conversation = %v, want errConversationEnded", err)
+	}
+	w.say("after")
+	b, err := json.Marshal(w.page(0, 100).Items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "marker-41aa") {
+		t.Fatalf("the next conversation holds the ended one's action: %s", b)
+	}
+}
+
 func TestTemporaryConversationCardsDeletedAtItsEnd(t *testing.T) {
 	w := newHistoryWorld(t, true)
 	ctx := t.Context()
@@ -736,6 +915,20 @@ func TestTemporaryConversationCardsDeletedAtItsEnd(t *testing.T) {
 	}
 	if exists("running") {
 		t.Fatal("the running card is kept after its call finished")
+	}
+
+	add("running-deleted", 2, protocol.AssistantCardApproved, protocol.AssistantCardRunning)
+	if _, _, err := w.svc.DeleteHistory(ctx, w.member); err != nil {
+		t.Fatal(err)
+	}
+	if !exists("running-deleted") {
+		t.Fatal("Delete history removed a card whose call still runs")
+	}
+	if err := w.svc.finishCard(w.svc.member(w.member), protocol.AssistantAction{ConfirmationID: "running-deleted", Outcome: protocol.AssistantActionSucceeded}); err != nil {
+		t.Fatal(err)
+	}
+	if exists("running-deleted") {
+		t.Fatal("the running card of a deleted conversation is kept after its call finished")
 	}
 }
 

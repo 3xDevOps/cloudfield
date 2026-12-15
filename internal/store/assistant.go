@@ -184,6 +184,9 @@ func resetAssistantSession(ctx context.Context, tx *sql.Tx, member domain.Member
 	if _, err = tx.ExecContext(ctx, `DELETE FROM assistant_prompt_keys WHERE member_id = ?`, member); err != nil {
 		return 0, err
 	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM assistant_queue WHERE member_id = ? AND generation < ?`, member, generation); err != nil {
+		return 0, err
+	}
 	return generation, nil
 }
 

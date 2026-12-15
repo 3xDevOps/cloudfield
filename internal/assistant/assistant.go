@@ -815,11 +815,13 @@ func resolve(agents []protocol.AssistantAgent, requested, stored string) (string
 func (s *Service) resetLocked(ctx context.Context, m *member, end conversationEnd) error {
 	m.reset.Lock()
 	defer m.reset.Unlock()
-	if err := s.dropQueue(ctx, m); err != nil {
-		return err
-	}
+	// The hooks run while the turn still holds its origin, so a connector
+	// turn reads no view context during them.
 	if reason, ok := replaceReasons[end.reason]; ok {
 		s.contextReplaced(ctx, m.id, reason)
+	}
+	if err := s.dropQueue(ctx, m); err != nil {
+		return err
 	}
 	if err := s.stop(ctx, m); err != nil {
 		return err
@@ -837,9 +839,13 @@ func (s *Service) resetLocked(ctx context.Context, m *member, end conversationEn
 	if err = s.cfg.Host.DiscardAssistantState(ctx, m.id); err != nil {
 		return fmt.Errorf("assistant: %w", err)
 	}
-	if err = s.endConversation(ctx, m, end); err != nil {
-		return err
-	}
+	return s.endConversation(ctx, m, end)
+}
+
+// retireConversation discards the member's in-memory conversation once the
+// store has ended it, so nothing of it is written into the next. The
+// caller holds m.op.
+func (s *Service) retireConversation(m *member) {
 	m.mu.Lock()
 	m.endConv()
 	m.conv, m.endConv = context.WithCancel(context.Background())
@@ -849,7 +855,6 @@ func (s *Service) resetLocked(ctx context.Context, m *member, end conversationEn
 	m.signalLocked()
 	m.mu.Unlock()
 	m.modelNoted = ""
-	return nil
 }
 
 // Fence stops the member's session and refuses new ones until Unfence or

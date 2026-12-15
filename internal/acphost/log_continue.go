@@ -30,19 +30,21 @@ func CreateLogAfter(path string, seq int64) (*Log, error) {
 	if err != nil {
 		return nil, fmt.Errorf("acphost: encode the continuation record: %w", err)
 	}
-	f, err := os.CreateTemp(dir, filepath.Base(path)+".*.tmp")
+	f, err := os.CreateTemp(dir, filepath.Base(path)+LogTempPattern)
 	if err != nil {
 		return nil, fmt.Errorf("acphost: create item log: %w", err)
 	}
-	defer func() { _ = os.Remove(f.Name()) }()
+	tmp := f.Name()
 	_, err = f.Write(append(line, '\n'))
 	if err == nil {
 		err = f.Sync()
 	}
-	if err = errors.Join(err, f.Close()); err != nil {
-		return nil, fmt.Errorf("acphost: write the continuation record: %w", err)
+	if err = errors.Join(err, f.Close()); err == nil {
+		err = os.Link(tmp, path)
 	}
-	if err = os.Link(f.Name(), path); err != nil {
+	// The temporary name goes before the log is used, so no second name
+	// for it outlives this call.
+	if err = errors.Join(err, os.Remove(tmp)); err != nil {
 		return nil, fmt.Errorf("acphost: create item log: %w", err)
 	}
 	if err = SyncDir(dir); err != nil {
@@ -50,6 +52,10 @@ func CreateLogAfter(path string, seq int64) (*Log, error) {
 	}
 	return OpenLog(path)
 }
+
+// LogTempPattern, after a log's path, globs the names CreateLogAfter
+// stages that log under.
+const LogTempPattern = ".*.tmp"
 
 // SyncDir syncs directory dir, so a file created or renamed in it stays.
 func SyncDir(dir string) error {

@@ -111,6 +111,10 @@ func (d *DB) RaiseAssistantSeqFloor(ctx context.Context, member domain.MemberID,
 	return nil
 }
 
+// ErrAssistantTemporaryChanged refuses to end a conversation whose
+// Temporary setting changed after the caller read it.
+var ErrAssistantTemporaryChanged = errors.New("the conversation's Temporary setting changed while it ended")
+
 func (d *DB) EndAssistantConversation(ctx context.Context, member domain.MemberID, end AssistantConversationEnd) (int64, error) {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -118,12 +122,16 @@ func (d *DB) EndAssistantConversation(ctx context.Context, member domain.MemberI
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
 	var current int64
-	err = tx.QueryRowContext(ctx, `SELECT generation FROM assistant_sessions WHERE member_id = ?`, member).Scan(&current)
+	var temporary bool
+	err = tx.QueryRowContext(ctx, `SELECT generation, temporary FROM assistant_sessions WHERE member_id = ?`, member).Scan(&current, &temporary)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return 0, fmt.Errorf("store: end the assistant conversation: %w", err)
 	}
 	if current != end.Generation {
 		return 0, fmt.Errorf("store: end assistant conversation %d: the current one is %d: %w", end.Generation, current, ErrConflict)
+	}
+	if temporary != end.Temporary {
+		return 0, fmt.Errorf("store: end assistant conversation %d: %w", end.Generation, ErrAssistantTemporaryChanged)
 	}
 	now := end.At.Unix()
 	if end.At.IsZero() {

@@ -468,17 +468,13 @@ func TestQueueEndsWithItsConversation(t *testing.T) {
 	if _, err := w.db.ResetAssistantSession(t.Context(), w.member); err != nil {
 		t.Fatal(err)
 	}
-	// What a prompt that read the conversation before a reset leaves.
-	stale, _, err := w.db.EnqueueAssistantPrompt(t.Context(), &store.AssistantQueueEntry{ID: "turn-stale", MemberID: w.member, Generation: 0,
-		Key: "k0", Text: "run echo stale", Origin: `{"door":"dashboard"}`}, maxQueued)
-	if err != nil {
-		t.Fatal(err)
+	// A prompt that read the conversation before a reset is refused.
+	if _, _, err := w.db.EnqueueAssistantPrompt(t.Context(), &store.AssistantQueueEntry{ID: "turn-stale", MemberID: w.member, Generation: 0,
+		Key: "k0", Text: "run echo stale", Origin: `{"door":"dashboard"}`}, maxQueued); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("enqueue into an ended conversation = %v, want ErrConflict", err)
 	}
-	if err = w.svc.advance(t.Context(), m, ""); err != nil {
+	if err := w.svc.advance(t.Context(), m, ""); err != nil {
 		t.Fatal(err)
-	}
-	if e := w.until(stale.ID, protocol.AssistantQueueRemoved); e.Error != errQueueReset.Error() {
-		t.Fatalf("prompt of an earlier conversation = %+v", e)
 	}
 	if got := w.sent(); len(got) != 0 {
 		t.Fatalf("prompts the agent got = %q, want none", got)

@@ -125,7 +125,23 @@ func (s *Service) Prompt(ctx context.Context, id domain.MemberID, text, key stri
 	return entry, err
 }
 
+// enqueue adds the prompt to the current conversation. A conversation that
+// ended between reading it and adding the prompt ended first, so the prompt
+// goes to the one that follows.
 func (s *Service) enqueue(ctx context.Context, m *member, text, key string, view *protocol.AssistantViewContext, origin Origin) (Entry, error) {
+	for range enqueueTries - 1 {
+		e, err := s.enqueueOnce(ctx, m, text, key, view, origin)
+		if !errors.Is(err, store.ErrConflict) {
+			return e, err
+		}
+	}
+	return s.enqueueOnce(ctx, m, text, key, view, origin)
+}
+
+// enqueueTries bounds the conversations a prompt follows while it is added.
+const enqueueTries = 3
+
+func (s *Service) enqueueOnce(ctx context.Context, m *member, text, key string, view *protocol.AssistantViewContext, origin Origin) (Entry, error) {
 	row, err := s.stored(ctx, m.id)
 	if err != nil {
 		return Entry{}, err

@@ -63,7 +63,8 @@ type AssistantQueueStore interface {
 	// EnqueueAssistantPrompt adds e in state queued and returns it, unless
 	// e's member has an entry with e's key in e's generation that did not
 	// fail unsent: that one is returned, with created false. It fails with ErrAssistantQueueFull
-	// when max entries of the generation are queued.
+	// when max entries of the generation are queued, and with ErrConflict
+	// when e's generation is not the member's current one.
 	EnqueueAssistantPrompt(ctx context.Context, e *AssistantQueueEntry, max int) (entry AssistantQueueEntry, created bool, err error)
 	// AssistantQueueEntry returns ErrNotFound when member has no entry id.
 	AssistantQueueEntry(ctx context.Context, member domain.MemberID, id string) (*AssistantQueueEntry, error)
@@ -128,6 +129,14 @@ func (d *DB) EnqueueAssistantPrompt(ctx context.Context, e *AssistantQueueEntry,
 		return held, false, nil
 	case !errors.Is(err, sql.ErrNoRows):
 		return AssistantQueueEntry{}, false, fmt.Errorf("store: enqueue assistant prompt: %w", err)
+	}
+	var current int64
+	err = tx.QueryRowContext(ctx, `SELECT generation FROM assistant_sessions WHERE member_id = ?`, e.MemberID).Scan(&current)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return AssistantQueueEntry{}, false, fmt.Errorf("store: enqueue assistant prompt: %w", err)
+	}
+	if current != e.Generation {
+		return AssistantQueueEntry{}, false, fmt.Errorf("store: enqueue assistant prompt: generation %d ended: %w", e.Generation, ErrConflict)
 	}
 	var queued int
 	if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM assistant_queue WHERE member_id = ? AND generation = ? AND state = 'queued'`,

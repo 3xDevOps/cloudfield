@@ -91,6 +91,9 @@ func TestTemporaryConversationEndDeletesItsCards(t *testing.T) {
 	if ok, err := db.MoveAssistantCard(ctx, ada, "temp-running", []string{"approved"}, AssistantCardMove{State: "running"}); err != nil || !ok {
 		t.Fatal(err, ok)
 	}
+	if err := db.SetAssistantTemporary(ctx, ada, true); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := db.EndAssistantConversation(ctx, ada, AssistantConversationEnd{Generation: 1, Agent: "claude", FirstSeq: 3, LastSeq: 5, Reason: "new",
 		Removed: "temporary", Temporary: true, NextFirstSeq: 6}); err != nil {
 		t.Fatal(err)
@@ -171,5 +174,42 @@ func TestDeleteAssistantHistoryKeepsCountsOnly(t *testing.T) {
 	}
 	if err := db.DeleteAssistantHistory(ctx, ada); err != nil {
 		t.Fatalf("Delete history again: %v", err)
+	}
+}
+
+func TestEnqueueRefusesAnEndedGenerationAndTheBumpDeletesItsQueue(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	ada := mustCreateMember(t, db).ID
+	if _, _, err := db.EnqueueAssistantPrompt(ctx, &AssistantQueueEntry{ID: "q0", MemberID: ada, Generation: 0, Key: "k0", Text: "marker-q0"}, 10); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ResetAssistantSession(ctx, ada); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := db.EnqueueAssistantPrompt(ctx, &AssistantQueueEntry{ID: "q1", MemberID: ada, Generation: 0, Key: "k1", Text: "marker-q1"}, 10); !errors.Is(err, ErrConflict) {
+		t.Fatalf("enqueue into the ended generation = %v, want ErrConflict", err)
+	}
+	if _, _, err := db.EnqueueAssistantPrompt(ctx, &AssistantQueueEntry{ID: "q2", MemberID: ada, Generation: 1, Key: "k2", Text: "marker-q2"}, 10); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.EndAssistantConversation(ctx, ada, AssistantConversationEnd{Generation: 1, Agent: "claude", FirstSeq: 1, LastSeq: 1, Reason: "new",
+		Temporary: true, Removed: "temporary", NextFirstSeq: 2}); !errors.Is(err, ErrAssistantTemporaryChanged) {
+		t.Fatalf("ending as temporary a conversation that is not = %v, want ErrAssistantTemporaryChanged", err)
+	}
+	if err := db.SetAssistantTemporary(ctx, ada, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.EndAssistantConversation(ctx, ada, AssistantConversationEnd{Generation: 1, Agent: "claude", FirstSeq: 1, LastSeq: 1, Reason: "new",
+		Temporary: true, Removed: "temporary", NextFirstSeq: 2}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.AssistantQueue(ctx, ada)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 0 {
+		t.Fatalf("queue after two generation bumps = %+v, want none of the ended generations' prompts", rows)
 	}
 }

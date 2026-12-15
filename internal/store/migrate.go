@@ -3628,8 +3628,8 @@ ALTER TABLE runs ADD COLUMN last_used_at INTEGER;
 `,
 	// v166: each member's Assistant conversations, kept across New
 	// conversation (store/assistant_history.go); last_seq is the floor no
-	// new item log starts below. A temporary conversation's card that was
-	// running when it ended goes once it stops running.
+	// new item log starts below. A card that was running when its
+	// conversation was removed goes once it stops running.
 	`
 CREATE TABLE assistant_conversations (
 	member_id   TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
@@ -3650,10 +3650,10 @@ CREATE TABLE assistant_conversations (
 );
 CREATE INDEX idx_assistant_conversations_seq ON assistant_conversations(member_id, first_seq);
 ALTER TABLE assistant_sessions ADD COLUMN last_seq INTEGER NOT NULL DEFAULT 0;
-CREATE TRIGGER assistant_cards_temporary_done AFTER UPDATE OF state ON assistant_cards
+CREATE TRIGGER assistant_cards_removed_done AFTER UPDATE OF state ON assistant_cards
 WHEN OLD.state = 'running' AND NEW.state NOT IN ('pending', 'approved', 'running')
 	AND EXISTS (SELECT 1 FROM assistant_conversations c WHERE c.member_id = NEW.member_id AND c.generation = NEW.generation
-		AND c.removed_by = 'temporary')
+		AND c.state = 'removed')
 BEGIN
 	DELETE FROM assistant_cards WHERE member_id = NEW.member_id AND id = NEW.id;
 END;
