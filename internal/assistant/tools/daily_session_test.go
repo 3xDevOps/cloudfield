@@ -309,7 +309,7 @@ func TestDailySessionOffNotServed(t *testing.T) {
 		caller := &launchListCaller{sessionCaller{run: sessionRun("")}}
 		s := &Server{Caller: caller, Member: "m1", Access: true, AdmitRead: allowReads, Confirm: func(context.Context, protocol.AssistantConfirmation) error { return nil }}
 		_, rpcErr, _ := s.dispatch(t.Context(), protocol.Request{Method: method, Params: json.RawMessage(`{"run_id":"run-1"}`)})
-		if rpcErr == nil || rpcErr.Code != protocol.CodeMethodNotFound || len(caller.called()) != 0 || s.Reachable(method) == nil {
+		if rpcErr == nil || rpcErr.Code != protocol.CodeMethodNotFound || len(caller.called()) != 0 || s.Reachable(method, nil) == nil {
 			t.Errorf("%s with assistant-actions off = %v, called %v; want method not found", method, rpcErr, caller.called())
 		}
 	}
