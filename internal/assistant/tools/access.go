@@ -17,17 +17,28 @@ import (
 // server's assistant-access option is on, by the bridge, the raw socket or
 // an approved card.
 var accessTiers = map[string]string{
-	protocol.MethodFilesTree:         tierRead,
-	protocol.MethodFilesRead:         tierRead,
-	protocol.MethodFilesFind:         tierRead,
-	protocol.MethodRunGitStatus:      tierRead,
-	protocol.MethodRunEvidenceGet:    tierRead,
-	protocol.MethodPresenceRoster:    tierRead,
-	protocol.MethodQuestionHistory:   tierRead,
-	protocol.MethodRunSideList:       tierRead,
-	protocol.MethodRunRoomStatus:     tierRead,
-	protocol.MethodLaunchWaitingList: tierRead,
-	protocol.MethodScheduleList:      tierRead,
+	protocol.MethodFilesTree:          tierRead,
+	protocol.MethodFilesRead:          tierRead,
+	protocol.MethodFilesFind:          tierRead,
+	protocol.MethodRunGitStatus:       tierRead,
+	protocol.MethodRunEvidenceGet:     tierRead,
+	protocol.MethodPresenceRoster:     tierRead,
+	protocol.MethodQuestionHistory:    tierRead,
+	protocol.MethodRunSideList:        tierRead,
+	protocol.MethodRunRoomStatus:      tierRead,
+	protocol.MethodLaunchWaitingList:  tierRead,
+	protocol.MethodScheduleList:       tierRead,
+	protocol.MethodServerUpdateStatus: tierRead,
+	protocol.MethodServerDisk:         tierRead,
+	protocol.MethodServerCapacity:     tierRead,
+	protocol.MethodSystemStats:        tierRead,
+	protocol.MethodRunHeld:            tierRead,
+	protocol.MethodHostList:           tierRead,
+	protocol.MethodServerEdge:         tierRead,
+	protocol.MethodServerSysboxStatus: tierRead,
+	protocol.MethodCostReport:         tierRead,
+	protocol.MethodBudgetGet:          tierRead,
+	protocol.MethodAuditList:          tierRead,
 }
 
 // fields is, per method of accessTiers, its params type and what
@@ -71,7 +82,37 @@ var fields = map[string]secretscreen.Shape{
 	protocol.MethodScheduleList: {Params: protocol.ScheduleListParams{},
 		Fields: []string{"schedules[].id", "schedules[].workspace_id", "schedules[].template", "schedules[].cron", "schedules[].member_id",
 			"schedules[].created_at", "schedules[].last_fire_at", "schedules[].next_fire_at"}},
+	protocol.MethodServerUpdateStatus: {Params: updateStatusRead{}, Fields: []string{"server_version", "server_build", "server_hotfix",
+		"channel", "channel_pending", "channel_wait", "auto_update", "prompt", "declined", "schedule_error", "latest_version", "latest_channel",
+		"latest_build", "latest_hotfix", "notes_url", "checked_at", "check_error", "update_available", "phase", "error", "from_version",
+		"to_version", "capable", "incapable", "pending", "waiting", "last"}},
+	protocol.MethodServerDisk: {Fields: []string{"used_bytes", "total_bytes", "free_bytes", "worktree_bytes", "transcript_bytes",
+		"database_bytes", "repo_bytes", "home_bytes", "cache_bytes", "evidence_bytes", "scratch_bytes", "other_bytes", "snapshot_bytes",
+		"vm_bytes", "vm_state_bytes", "warnings", "docker", "containers", "containers_measured_at", "containers_error", "sessions"}},
+	protocol.MethodServerCapacity: {Fields: []string{"memory_total_bytes", "memory_available_bytes", "memory_floor_bytes",
+		"start_memory_bytes", "memory_error", "server_stall", "server_stall_limit", "host_stall", "host_stall_limit", "stall_error", "disks",
+		"start_disk_bytes", "disk_error", "disk_unchecked", "vms", "last_launch_refusal", "last_wake_refusal", "day", "fortnight",
+		"awake_vm_seconds_day", "awake_vm_seconds_fortnight"}},
+	protocol.MethodSystemStats: {Params: protocol.SystemStatsParams{}, Fields: []string{"host", "host_error", "samples",
+		"containers_at_ms", "containers_error", "containers", "others"}},
+	protocol.MethodRunHeld: {Params: protocol.RunIDParams{}, Fields: []string{"lines", "window_seconds", "periods", "throttled_periods",
+		"limit_cpus", "cpu_waited_percent", "frozen_since", "frozen_before_restart", "last_frozen", "memory_saved_at", "last_memory_save"}},
+	protocol.MethodHostList: {Fields: []string{"hosts[].id", "hosts[].name", "hosts[].mode", "hosts[].session_cap", "hosts[].release",
+		"hosts[].link", "hosts[].link_since", "hosts[].round_trip_ms", "hosts[].needs_update", "hosts[].refusal", "hosts[].refusal_at",
+		"hosts[].report", "hosts[].report_at", "hosts[].joined_at", "hosts[].home_allowed", "hosts[].workspaces"}},
+	protocol.MethodServerEdge:         {Fields: []string{"edge_url", "server_id", "access_policy", "owner", "connected", "claimed", "notice", "pending"}},
+	protocol.MethodServerSysboxStatus: {Fields: []string{"state", "reason"}},
+	protocol.MethodCostReport:         {Params: protocol.CostReportParams{}, Fields: []string{"workspace_id", "total", "members", "runs"}},
+	protocol.MethodBudgetGet:          {Params: protocol.BudgetGetParams{}, Fields: []string{"workspace_id", "budget", "state", "spend", "advisory"}},
+	protocol.MethodAuditList: {Params: protocol.AuditListParams{}, Fields: []string{"entries[].seq", "entries[].at", "entries[].member_id",
+		"entries[].via", "entries[].connector_id", "entries[].method", "entries[].workspace_id", "entries[].target", "entries[].outcome",
+		"entries[].code", "entries[].security", "next_before"}},
 }
+
+// updateStatusRead is server.update_status's params without refresh,
+// which runs a release check and moves its schedule: the screen refuses it
+// as a field this type lacks.
+type updateStatusRead struct{}
 
 // tier is method's tier and whether the socket serves it: tiers always,
 // accessTiers only with Access.

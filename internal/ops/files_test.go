@@ -11,20 +11,10 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
+// accessSession is the assistant's tool list with assistant-access on.
 func accessSession(t *testing.T, call Call) *mcp.ClientSession {
 	t.Helper()
-	srv := mcp.NewServer(&mcp.Implementation{Name: "aether", Version: "v0"}, nil)
-	RegisterAssistant(srv, call, true)
-	st, ct := mcp.NewInMemoryTransports()
-	if _, err := srv.Connect(t.Context(), st, nil); err != nil {
-		t.Fatal(err)
-	}
-	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "v0"}, nil).Connect(t.Context(), ct, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = cs.Close() })
-	return cs
+	return assistantSessionWith(t, call, true)
 }
 
 // TestFileReadPagesAtTheCap: a file longer than a page reads in pages of
