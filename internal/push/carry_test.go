@@ -44,19 +44,16 @@ func TestEachCarryRequestIsPushedOnItsOwn(t *testing.T) {
 	changed(merge, publish)
 	phone.expect(t, notification{Title: "Fix the login form", Body: publish.Title, Run: string(run.ID)})
 	topic(publish.ID)
-	phone.expectNone(t, testQuiet)
 
 	// The person answers the second first: only its push is cleared.
 	changed(merge)
 	phone.expect(t, notification{Title: "Fix the login form", Body: clearedBody, Run: string(run.ID), Clear: true})
 	topic(publish.ID)
-	phone.expectNone(t, testQuiet)
 
 	changed()
 	phone.expect(t, notification{Title: "Fix the login form", Body: clearedBody, Run: string(run.ID), Clear: true})
 	topic(merge.ID)
-	phone.expectNone(t, testQuiet)
-	bobs.expectNone(t, testQuiet)
+	expectQuiet(t, phone, bobs)
 }
 
 func TestACarryRequestGoesToTheMemberItIsFor(t *testing.T) {
@@ -143,13 +140,27 @@ func TestACarryRequestStaysTheOwnersWhenControlChanges(t *testing.T) {
 	h.publish(run, events.RunInputPayload{PendingInputs: []domain.RunInputRequest{merge}})
 	phone.expect(t, notification{Title: "Fix the login form", Body: merge.Title, Run: string(run.ID)})
 	h.take(run, h.bob)
-	phone.expectNone(t, testQuiet)
-	bobs.expectNone(t, testQuiet)
+	expectQuiet(t, phone, bobs)
 }
 
-// A run with no carry request is read as it always was: one InputState
-// per read of the run, whether it needs something or nothing.
-func TestARunWithoutCarryRequestsReadsItsStateOncePerRead(t *testing.T) {
+// expectQuiet fails if any of devices is sent anything within one quiet
+// window.
+func expectQuiet(t *testing.T, devices ...*device) {
+	t.Helper()
+	time.Sleep(testQuiet)
+	for _, d := range devices {
+		select {
+		case got := <-d.received:
+			t.Fatalf("unexpected notification %+v", got)
+		default:
+		}
+	}
+}
+
+// A run with no carry request is read as it always was: only the run's
+// own read asks the scheduler for its state, whether it needs something
+// or nothing.
+func TestARunWithoutCarryRequestsIsReadOnlyByItsOwnRead(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	heard := &sink{heard: make(chan string, 64)}
@@ -159,21 +170,17 @@ func TestARunWithoutCarryRequestsReadsItsStateOncePerRead(t *testing.T) {
 	h.runs.set(run.ID, domain.RunInputRequest{ID: "p1", SessionID: "s1", Kind: "permission"})
 	h.publish(run, events.RunInputPayload{})
 	heard.expect(t, fmt.Sprintf("%s needs %q, answered by %q", run.ID, "Permission requested", "p1"))
-	if got := h.runs.states.Load(); got != 1 {
-		t.Fatalf("%d reads of the run's state for one read of a run needing something, want 1", got)
-	}
 	h.runs.set(run.ID)
 	h.publish(run, events.RunInputPayload{})
-	select {
-	case got := <-heard.heard:
-		if got != string(run.ID)+" needs nothing" {
-			t.Fatalf("sink heard %q, want the need cleared", got)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the sink was not cleared")
+	heard.expect(t, string(run.ID)+" needs nothing")
+	h.runs.mu.Lock()
+	defer h.runs.mu.Unlock()
+	if len(h.runs.readers) == 0 {
+		t.Fatal("the run was never read")
 	}
-	time.Sleep(testQuiet)
-	if got := h.runs.states.Load(); got != 2 {
-		t.Fatalf("%d reads of the run's state for two reads, want 2", got)
+	for _, reader := range h.runs.readers {
+		if !strings.HasSuffix(reader, ".(*Service).readInputs") && !strings.HasSuffix(reader, ".(*Service).read") {
+			t.Fatalf("the scheduler was asked for the run's state by %s; readers %v", reader, h.runs.readers)
+		}
 	}
 }

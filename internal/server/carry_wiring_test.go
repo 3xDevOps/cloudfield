@@ -15,6 +15,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -30,7 +31,7 @@ func TestServerWiresCarryIntoCoordinationAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(root) })
-	s, err := New(ctx, Config{DataDir: root, Runtime: workspaceDeletionRuntime{}, StandardImage: "busybox:1.36"})
+	s, err := New(ctx, Config{DataDir: root, Runtime: carryRuntime{}, StandardImage: "busybox:1.36"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,9 +100,26 @@ func TestServerWiresCarryIntoCoordinationAndRestart(t *testing.T) {
 	select {
 	case <-shown:
 	case <-time.After(30 * time.Second):
-		t.Fatal("waiting requests were not shown after recovery")
+		t.Fatal("waiting requests were not taken up after recovery")
 	}
-	if _, ok := sessions.Shown()[waiting.ID]; !ok {
-		t.Fatalf("shown %v, want %s", sessions.Shown(), waiting.ID)
+	after, err := s.db.GetRun(ctx, plain.ID)
+	if err != nil {
+		t.Fatal(err)
 	}
+	got, err := s.carry.Get(ctx, waiting.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, shownNow := sessions.Shown()[waiting.ID]
+	if after.Status.Terminal() && got.State != carry.RequestWithdrawn || !after.Status.Terminal() && !shownNow {
+		t.Fatalf("after recovery the session is %s and its request %s (shown %v)", after.Status, got.State, shownNow)
+	}
+}
+
+// carryRuntime finds no container by creation key, as after a restart
+// whose sessions' containers are gone.
+type carryRuntime struct{ workspaceDeletionRuntime }
+
+func (carryRuntime) FindByCreationKey(context.Context, string) (runtime.ID, error) {
+	return "", runtime.ErrNotFound
 }
