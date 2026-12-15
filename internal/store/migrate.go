@@ -3836,6 +3836,71 @@ CREATE TABLE peer_mute (
 );
 CREATE INDEX peer_mute_asker ON peer_mute(asker);
 `,
+	`
+CREATE TABLE connections (
+	id TEXT PRIMARY KEY,
+	generation INTEGER NOT NULL CHECK (generation > 0),
+	label TEXT NOT NULL,
+	transport TEXT NOT NULL CHECK (transport IN ('http','stdio')),
+	endpoint TEXT NOT NULL,
+	runner_ref TEXT NOT NULL,
+	auth_kind TEXT NOT NULL CHECK (auth_kind IN ('oauth','bearer','none')),
+	oauth_mode TEXT NOT NULL,
+	oauth_digest TEXT NOT NULL,
+	disabled INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE connection_members (
+	connection_id TEXT NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	generation INTEGER NOT NULL,
+	epoch TEXT NOT NULL,
+	state TEXT NOT NULL CHECK (state IN ('active','needs_signin')),
+	list_revision INTEGER NOT NULL DEFAULT 0,
+	listed_at INTEGER,
+	PRIMARY KEY (connection_id, member_id)
+);
+CREATE INDEX connection_members_member ON connection_members(member_id);
+
+CREATE TABLE connection_tools (
+	connection_id TEXT NOT NULL,
+	member_id TEXT NOT NULL,
+	name TEXT NOT NULL,
+	pin TEXT NOT NULL,
+	tool_revision INTEGER NOT NULL,
+	PRIMARY KEY (connection_id, member_id, name),
+	FOREIGN KEY (connection_id, member_id) REFERENCES connection_members ON DELETE CASCADE
+);
+
+CREATE TABLE connection_reviews (
+	connection_id TEXT NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
+	name TEXT NOT NULL,
+	pin TEXT NOT NULL,
+	generation INTEGER NOT NULL,
+	review_revision INTEGER NOT NULL CHECK (review_revision > 0),
+	class TEXT NOT NULL CHECK (class IN ('read','write')),
+	reviewed_by TEXT NOT NULL,
+	reviewed_at INTEGER NOT NULL,
+	PRIMARY KEY (connection_id, name, pin)
+);
+
+CREATE TABLE connection_review_requests (
+	id TEXT PRIMARY KEY,
+	connection_id TEXT NOT NULL,
+	member_id TEXT NOT NULL,
+	generation INTEGER NOT NULL,
+	epoch TEXT NOT NULL,
+	name TEXT NOT NULL,
+	tool_revision INTEGER NOT NULL,
+	pin TEXT NOT NULL,
+	descriptor BLOB NOT NULL CHECK (length(descriptor) BETWEEN 1 AND 1048576),
+	expires_at INTEGER NOT NULL,
+	UNIQUE (connection_id, member_id, name),
+	FOREIGN KEY (connection_id, member_id, name) REFERENCES connection_tools ON DELETE CASCADE
+);
+CREATE INDEX connection_requests_expiry ON connection_review_requests(expires_at);
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

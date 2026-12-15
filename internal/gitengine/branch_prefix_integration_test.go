@@ -145,8 +145,10 @@ func TestSessionBranchesWithNoPrefix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = e.git(ctx, repo, "update-ref", "refs/heads/develop", base); err != nil {
-		t.Fatal(err)
+	for _, b := range []string{"develop", "shared"} {
+		if _, err = e.git(ctx, repo, "update-ref", "refs/heads/"+b, base); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	for run, task := range map[domain.RunID]string{"run-aaaa1": "main", "run-bbbb2": "master", "run-cccc3": "develop"} {
@@ -163,13 +165,28 @@ func TestSessionBranchesWithNoPrefix(t *testing.T) {
 		t.Fatalf("launch with no prefix = %q, %v", branch, err)
 	}
 	for name, why := range map[string]string{"main": "it is a protected branch name", "refs/aether/x": "it starts with refs/"} {
-		if renamed, renameErr := e.RenameRunBranch(ctx, "run-dddd4", "", name, false, renameInCheckout(t, e, "run-dddd4")); !errors.Is(renameErr, ErrBranchName) || !strings.Contains(renameErr.Error(), why) {
+		renamed, renameErr := e.RenameRunBranch(ctx, "run-dddd4", "", name, false, renameInCheckout(t, e, "run-dddd4"))
+		if !errors.Is(renameErr, ErrBranchName) || !strings.Contains(renameErr.Error(), why) {
 			t.Fatalf("RenameRunBranch to %q with no prefix = %q, %v; want ErrBranchName saying %q", name, renamed, renameErr, why)
 		}
+		if want := `cannot name the branch "` + name + `": `; !strings.Contains(renameErr.Error(), want) || strings.Contains(renameErr.Error(), "invalid") {
+			t.Fatalf("RenameRunBranch to %q with no prefix = %v; want %q, the name not called invalid", name, renameErr, want)
+		}
 	}
-	renamed, err := e.RenameRunBranch(ctx, "run-dddd4", "", "develop", false, renameInCheckout(t, e, "run-dddd4"))
-	if err != nil || renamed != "develop-dddd4" {
-		t.Fatalf("RenameRunBranch to an existing branch = %q, %v; want develop-dddd4", renamed, err)
+	// With no prefix an agent may not take a name teams keep for a
+	// long-lived branch, in any case; a person's name at launch may.
+	for name, want := range map[string]string{"release": "release", "Trunk": "trunk", "STAGING": "staging"} {
+		renamed, renameErr := e.RenameRunBranch(ctx, "run-dddd4", "", name, false, renameInCheckout(t, e, "run-dddd4"))
+		if refusal := `cannot name the branch "` + want + `": it is a protected branch name. Choose another name.`; !errors.Is(renameErr, ErrBranchName) || !strings.Contains(renameErr.Error(), refusal) {
+			t.Fatalf("RenameRunBranch to %q with no prefix = %q, %v; want %q", name, renamed, renameErr, refusal)
+		}
+	}
+	if _, branch, launchErr := e.CreateNamedRunCheckoutAt(ctx, "ws1", "run-ffff6", base, "main", "production", "", false); launchErr != nil || branch != "production" {
+		t.Fatalf("launch named production with no prefix = %q, %v; want the name as given", branch, launchErr)
+	}
+	renamed, err := e.RenameRunBranch(ctx, "run-dddd4", "", "shared", false, renameInCheckout(t, e, "run-dddd4"))
+	if err != nil || renamed != "shared-dddd4" {
+		t.Fatalf("RenameRunBranch to an existing branch = %q, %v; want shared-dddd4", renamed, err)
 	}
 	renamed, err = e.RenameRunBranch(ctx, "run-dddd4", "", "main", true, renameInCheckout(t, e, "run-dddd4"))
 	if err != nil || renamed != "main-dddd4" {

@@ -66,7 +66,7 @@ func (e *Engine) runBranchNames(ctx context.Context, repo, baseBranch, prefix st
 		return nil, err
 	}
 	if why := e.reservedBranch(ctx, repo, name, baseBranch); why != "" {
-		return nil, fmt.Errorf("%w %q: %s", ErrBranchName, name, why)
+		return nil, &branchRefusal{name, why}
 	}
 	return []string{name}, nil
 }
@@ -78,10 +78,10 @@ func (e *Engine) launchBranchTaken(ctx context.Context, repo, name string) error
 		return err
 	}
 	if taken {
-		return fmt.Errorf("%w %q: a branch of that name already exists", ErrBranchName, name)
+		return &branchRefusal{name, "a branch of that name already exists"}
 	}
 	if other := e.nestingBranch(ctx, repo, name); other != "" {
-		return fmt.Errorf("%w %q: it nests with the branch %s, and git cannot hold both", ErrBranchName, name, other)
+		return &branchRefusal{name, "it nests with the branch " + other + ", and git cannot hold both"}
 	}
 	return nil
 }
