@@ -1,0 +1,177 @@
+package work
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/peer"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+func (f *fixture) service(t *testing.T) Service {
+	t.Helper()
+	f.exec(t, peer.Schema+peer.AccessSchema)
+	return Service{DB: f.server, Now: func() time.Time { return f.now }, Eligible: func(context.Context, *sql.Tx, peer.Binding, peer.Record, permissions.Actor, permissions.Actor, []peer.Read) error {
+		return nil
+	}}
+}
+
+func TestEveryWorkReadCommitsBeforeReturn(t *testing.T) {
+	f := setup(t)
+	s := f.service(t)
+	f.run(t, "run-live", false)
+	r := f.request("working_on", peer.Subject{Run: "run-live"})
+	f.exec(t, `CREATE TRIGGER record_read BEFORE INSERT ON peer_read BEGIN SELECT RAISE(ABORT,'record read'); END`)
+	if got, err := s.Ask(t.Context(), r.Binding, r.Request); err == nil || got.Answer != nil {
+		t.Fatalf("recording result %+v, %v", got, err)
+	}
+	f.exec(t, `DROP TRIGGER record_read`)
+	r.Request.Key = "next"
+	r.Request.Topic = "next"
+	got, err := s.Ask(t.Context(), r.Binding, r.Request)
+	if err != nil || got.Answer == nil || got.State != "answered" {
+		t.Fatalf("answer %+v, %v", got, err)
+	}
+	var target string
+	if err := f.db.QueryRow("SELECT target FROM peer_read WHERE request_id=? AND as_member=?", got.ID, f.asker).Scan(&target); err != nil || target != "run-live" {
+		t.Fatalf("recorded %q, %v", target, err)
+	}
+	f.exec(t, "UPDATE runs SET member_id=?", f.asker)
+	again, err := s.Result(t.Context(), r.Binding, got.ID)
+	if err != nil || again.Answer != nil || again.State != "unavailable" {
+		t.Fatalf("after handoff %+v, %v", again, err)
+	}
+}
+
+func TestPeerWorkChecksBeforeSnapshot(t *testing.T) {
+	f := setup(t)
+	s := f.service(t)
+	r := f.request("working_on", peer.Subject{Run: "run-live"})
+	calls := 0
+	s.Eligible = func(context.Context, *sql.Tx, peer.Binding, peer.Record, permissions.Actor, permissions.Actor, []peer.Read) error {
+		calls++
+		if calls > 1 {
+			return peer.ErrUnavailable
+		}
+		return nil
+	}
+	f.exec(t, "DROP VIEW visible_runs")
+	got, err := s.Ask(t.Context(), r.Binding, r.Request)
+	if err != nil || got.Answer != nil || got.State != "unavailable" || calls < 2 {
+		t.Fatalf("result %+v, %v, policy calls %d", got, err, calls)
+	}
+}
+
+func TestPeerControllerSampleRechecksBeforePublication(t *testing.T) {
+	f := setup(t)
+	s := f.service(t)
+	f.run(t, "run-live", false)
+	r := f.request("owner_of", peer.Subject{Run: "run-live"})
+	called := false
+	s.Controller = func(_ context.Context, id domain.RunID) (domain.MemberID, error) {
+		called = true
+		f.exec(t, "UPDATE runs SET member_id=? WHERE id=?", f.asker, id)
+		return f.owner, nil
+	}
+	got, err := s.Ask(t.Context(), r.Binding, r.Request)
+	if err != nil || !called || got.State != "unavailable" || got.Answer != nil {
+		t.Fatalf("result %+v, %v, sampled %v", got, err, called)
+	}
+}
+
+func TestPeerWorkRequiresEligibility(t *testing.T) {
+	f := setup(t)
+	s := f.service(t)
+	r := f.request("working_on", peer.Subject{Run: "run-live"})
+	s.Eligible = nil
+	if _, err := s.Ask(t.Context(), r.Binding, r.Request); !errors.Is(err, peer.ErrInvalid) {
+		t.Fatalf("missing eligibility: %v", err)
+	}
+}
+
+func TestWorkDeadlineAndRestartLeaveNoWait(t *testing.T) {
+	f := setup(t)
+	s := f.service(t)
+	f.run(t, "run-live", false)
+	r := f.request("owner_of", peer.Subject{Run: "run-live"})
+	s.Controller = func(context.Context, domain.RunID) (domain.MemberID, error) {
+		f.now = f.now.Add(2 * time.Second)
+		return f.owner, nil
+	}
+	got, err := s.Ask(t.Context(), r.Binding, r.Request)
+	if err != nil || got.State != "unavailable" || got.ExpiresAt != nil || got.Answer != nil {
+		t.Fatalf("deadline %+v %v", got, err)
+	}
+	r.Request.Key, r.Request.Topic = "another", "another"
+	rec, fresh, err := s.store().Reserve(t.Context(), r.Binding, r.Request)
+	if err != nil || !fresh {
+		t.Fatalf("reserve %+v %v", rec, err)
+	}
+	f.now = *rec.ExpiresAt
+	var path string
+	if err := f.db.QueryRow("SELECT file FROM pragma_database_list WHERE name='main'").Scan(&path); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.server.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.server, s.DB = db, db
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	got, err = s.Result(t.Context(), r.Binding, rec.ID)
+	if err != nil || got.State != "unavailable" || got.ExpiresAt != nil || got.Answer != nil {
+		t.Fatalf("interrupted %+v %v", got, err)
+	}
+}
+
+func TestPeerLookupTimeoutIsUnavailable(t *testing.T) {
+	f := setup(t)
+	s := f.service(t)
+	r := f.request("working_on", peer.Subject{Run: "run-live"})
+	s.Eligible = func(context.Context, *sql.Tx, peer.Binding, peer.Record, permissions.Actor, permissions.Actor, []peer.Read) error {
+		return context.DeadlineExceeded
+	}
+	got, err := s.Ask(t.Context(), r.Binding, r.Request)
+	if err != nil || got.State != "unavailable" || got.Answer != nil {
+		t.Fatalf("timeout %+v %v", got, err)
+	}
+}
+
+func TestPeerBusyControllerHonorsLookupDeadline(t *testing.T) {
+	f := setup(t)
+	s := f.service(t)
+	f.run(t, "run-live", false)
+	r := f.request("owner_of", peer.Subject{Run: "run-live"})
+	blocked := make(chan struct{})
+	defer close(blocked)
+	called := false
+	s.Controller = func(ctx context.Context, _ domain.RunID) (domain.MemberID, error) {
+		called = true
+		deadline, ok := ctx.Deadline()
+		if !ok || time.Until(deadline) > 2*time.Second {
+			t.Fatal("controller requires a bounded deadline")
+		}
+		select {
+		case <-blocked:
+			return f.owner, nil
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
+	got, err := s.Ask(t.Context(), r.Binding, r.Request)
+	if !called || err != nil || got.State != "unavailable" || got.Answer != nil {
+		t.Fatalf("controller called=%v, result %+v, %v", called, got, err)
+	}
+}
