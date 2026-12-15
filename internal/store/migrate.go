@@ -3633,7 +3633,8 @@ ALTER TABLE runs ADD COLUMN last_used_at INTEGER;
 	// only for tool results and agent tool calls. trees are the own trees
 	// read, kept while level is own. A drop is the first input that brought
 	// a level down to a value. A tree mark is another member's control of,
-	// or words into, a session tree; it is never removed.
+	// or words into, a session tree, a session's earlier owner, or a tree
+	// from before marks were kept; it is never removed.
 	`
 CREATE TABLE assistant_contexts (
 	id TEXT PRIMARY KEY,
@@ -3665,11 +3666,20 @@ CREATE TABLE assistant_context_drops (
 );
 CREATE TABLE context_tree_marks (
 	root_run_id TEXT NOT NULL,
-	kind TEXT NOT NULL CHECK (kind IN ('control', 'message')),
+	kind TEXT NOT NULL CHECK (kind IN ('control', 'message', 'owner', 'upgrade')),
 	member_id TEXT NOT NULL,
 	at INTEGER NOT NULL,
 	PRIMARY KEY (root_run_id, kind, member_id)
 );
+INSERT OR IGNORE INTO context_tree_marks (root_run_id, kind, member_id, at)
+	SELECT COALESCE(c.root_run_id, r.id), 'upgrade', r.member_id, unixepoch() * 1000000000
+	FROM runs r LEFT JOIN run_children c ON c.run_id = r.id;
+CREATE TRIGGER context_tree_mark_owner AFTER UPDATE OF member_id ON runs
+	WHEN OLD.member_id <> NEW.member_id BEGIN
+	INSERT OR IGNORE INTO context_tree_marks (root_run_id, kind, member_id, at)
+		VALUES (COALESCE((SELECT root_run_id FROM run_children WHERE run_id = NEW.id), NEW.id), 'owner', OLD.member_id,
+			unixepoch() * 1000000000);
+END;
 `,
 	// v167: what the Assistant did in wake turns (store/shadow.go). One
 	// pick row per item a wake handled, whose hidden draw is written once

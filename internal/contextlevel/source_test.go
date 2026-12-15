@@ -118,7 +118,10 @@ func TestTreeReadErrorFailsTheResolve(t *testing.T) {
 
 func TestAuthorsResolvePerItem(t *testing.T) {
 	t.Parallel()
-	r := &Resolver{Trees: aliceTrees()}
+	trees := aliceTrees()
+	trees.runs["run-mk"] = []TreeRun{{ID: "run-mk", Member: alice}}
+	trees.marked["run-mk"] = true
+	r := &Resolver{Trees: trees}
 	cases := []struct {
 		name    string
 		authors []Author
@@ -133,6 +136,10 @@ func TestAuthorsResolvePerItem(t *testing.T) {
 		{"a connector", []Author{{Member: alice}, {Connector: true}}, Outside, false},
 		{"the Assistant in alice's tree", []Author{{Assistant: true, Run: run("run-a", "", alice)}}, Own, false},
 		{"the Assistant in bob's tree", []Author{{Assistant: true, Run: run("run-bo", "", bob)}}, Team, false},
+		{"the Assistant posting as alice in bob's tree", []Author{{Member: alice, Assistant: true, Run: run("run-bo", "", bob)}}, Team, false},
+		{"the Assistant posting as alice in her marked tree", []Author{{Member: alice, Assistant: true, Run: run("run-mk", "", alice)}}, Team, false},
+		{"the Assistant posting as alice in her own tree", []Author{{Member: alice, Assistant: true, Run: run("run-a", "", alice)}}, Own, false},
+		{"the Assistant with no session", []Author{{Member: alice, Assistant: true}}, Team, false},
 		{"nobody", []Author{{}}, Outside, false},
 		{"no items", nil, Server, false},
 	}
@@ -203,5 +210,30 @@ func TestEventLevelMatchesTheBatchItemsSource(t *testing.T) {
 		if c.want != Outside && got.Level != want.Level {
 			t.Errorf("EventLevel(%s) = %s; Runs over its session = %s", c.kind, got.Level, want.Level)
 		}
+	}
+}
+
+func TestUnresolvedSessionCountsAsTeam(t *testing.T) {
+	t.Parallel()
+	trees := aliceTrees()
+	trees.runs["run-gone"] = []TreeRun{{ID: "run-g1", Member: alice}}
+	r := &Resolver{Trees: trees}
+	cases := []struct {
+		name string
+		runs []*domain.Run
+	}{
+		{"no session", []*domain.Run{nil}},
+		{"an own session and no session", []*domain.Run{run("run-a", "", alice), nil}},
+		{"a child whose root is gone", []*domain.Run{run("run-g1", "run-gone", alice)}},
+	}
+	for _, c := range cases {
+		got, err := r.Runs(context.Background(), alice, c.runs)
+		if err != nil || got.Level != Team {
+			t.Errorf("Runs(%s) = %+v, %v; want team", c.name, got, err)
+		}
+	}
+	got, err := r.EventLevel(context.Background(), alice, "question", run("run-g1", "run-gone", alice))
+	if err != nil || got.Level != Team {
+		t.Errorf("EventLevel(a child whose root is gone) = %+v, %v; want team", got, err)
 	}
 }

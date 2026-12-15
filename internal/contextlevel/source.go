@@ -3,6 +3,7 @@ package contextlevel
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
@@ -56,14 +57,15 @@ func Fixed(l Level) Seen { return Seen{Level: l} }
 
 // Tree is the level of the text of the tree rooted at root, read by
 // member: own only while every session in it is the member's, nobody else
-// controls one now, and the tree carries no mark; otherwise team.
+// controls one now, and the tree carries no mark; otherwise team. A tree
+// whose root is gone is team.
 func (r *Resolver) Tree(ctx context.Context, member domain.MemberID, root domain.RunID) (Seen, error) {
 	team := Seen{Level: Team, Ref: string(root)}
 	runs, err := r.Trees.TreeRuns(ctx, root)
 	if err != nil {
 		return Seen{}, fmt.Errorf("contextlevel: read session tree %s: %w", root, err)
 	}
-	if len(runs) == 0 {
+	if !slices.ContainsFunc(runs, func(tr TreeRun) bool { return tr.ID == root }) {
 		return team, nil
 	}
 	for _, tr := range runs {
@@ -86,12 +88,13 @@ func (r *Resolver) Tree(ctx context.Context, member domain.MemberID, root domain
 	return Seen{Level: Own, Trees: []domain.RunID{root}, Ref: string(root)}, nil
 }
 
-// Runs is the lowest level over the trees of runs.
+// Runs is the lowest level over the trees of runs; a nil run is team.
 func (r *Resolver) Runs(ctx context.Context, member domain.MemberID, runs []*domain.Run) (Seen, error) {
 	var seen []Seen
 	done := map[domain.RunID]bool{}
 	for _, rn := range runs {
 		if rn == nil {
+			seen = append(seen, Seen{Level: Team})
 			continue
 		}
 		root := Root(rn)
@@ -116,7 +119,8 @@ type Author struct {
 	// when Member is "".
 	Run       *domain.Run
 	Connector bool
-	// Assistant marks the Assistant's own message.
+	// Assistant marks the Assistant's own message, which counts at the
+	// level of its session's tree, and team with no session.
 	Assistant bool
 }
 
@@ -128,6 +132,13 @@ func (r *Resolver) Authors(ctx context.Context, member domain.MemberID, authors 
 		switch {
 		case a.Connector:
 			s = Seen{Level: Outside}
+		case a.Assistant && a.Run != nil:
+			var err error
+			if s, err = r.Tree(ctx, member, Root(a.Run)); err != nil {
+				return Seen{}, err
+			}
+		case a.Assistant:
+			s = Seen{Level: Team}
 		case a.Member == member && a.Run != nil:
 			s = Seen{Level: Own, Trees: []domain.RunID{Root(a.Run)}}
 		case a.Member == member:
@@ -139,8 +150,6 @@ func (r *Resolver) Authors(ctx context.Context, member domain.MemberID, authors 
 			if s, err = r.Tree(ctx, member, Root(a.Run)); err != nil {
 				return Seen{}, err
 			}
-		case a.Assistant:
-			s = Seen{Level: Own}
 		default:
 			s = Seen{Level: Outside}
 		}

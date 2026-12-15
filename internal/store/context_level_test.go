@@ -262,19 +262,98 @@ func TestTreeRunsAndMarks(t *testing.T) {
 		t.Fatalf("TreeRuns(unknown) = %+v, %v; want none", runs, err)
 	}
 
-	if marked, err := db.TreeMarked(ctx, root.ID); err != nil || marked {
+	other := mustCreateRun(t, db, w.ID, ada.ID, domain.RunRunning)
+	if marked, err := db.TreeMarked(ctx, other.ID); err != nil || marked {
 		t.Fatalf("TreeMarked before any mark = %v, %v", marked, err)
 	}
 	at := time.Unix(1_800_000_000, 0).UTC()
 	for range 2 {
-		if err := db.MarkTree(ctx, root.ID, TreeMarkControl, bob.ID, at); err != nil {
+		if err := db.MarkTree(ctx, other.ID, TreeMarkControl, bob.ID, at); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := db.MarkTree(ctx, root.ID, "visit", bob.ID, at); err == nil {
+	if err := db.MarkTree(ctx, other.ID, "visit", bob.ID, at); err == nil {
 		t.Fatal("a mark of an unknown kind was stored")
 	}
-	if marked, err := db.TreeMarked(ctx, root.ID); err != nil || !marked {
+	if marked, err := db.TreeMarked(ctx, other.ID); err != nil || !marked {
 		t.Fatalf("TreeMarked after a control mark = %v, %v", marked, err)
+	}
+}
+
+func TestTreeMarkedWhenASessionChangesOwner(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	w := mustCreateWorkspace(t, db)
+	ada, bob := mustCreateMember(t, db), mustCreateMember(t, db)
+	r := &contextlevel.Resolver{Trees: db}
+	level := func(rn *domain.Run) contextlevel.Level {
+		t.Helper()
+		got, err := r.Runs(ctx, ada.ID, []*domain.Run{rn})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Level
+	}
+	given := mustCreateRun(t, db, w.ID, bob.ID, domain.RunRunning)
+	if err := db.TransferRun(ctx, given.ID, ada.ID); err != nil {
+		t.Fatal(err)
+	}
+	handed := mustCreateRun(t, db, w.ID, bob.ID, domain.RunRunning)
+	if err := db.TransferRunWithHandoff(ctx, &HandoffOutbox{ID: "handoff-1", WorkspaceID: w.ID, RunID: handed.ID,
+		ActorID: bob.ID, FromMemberID: bob.ID, ToMemberID: ada.ID}); err != nil {
+		t.Fatal(err)
+	}
+	for _, rn := range []*domain.Run{given, handed} {
+		if err := db.AdoptRun(ctx, rn.ID, ada.ID); err != nil {
+			t.Fatal(err)
+		}
+		if l := level(rn); l != contextlevel.Team {
+			t.Fatalf("a session bob handed to ada = %s; want team", l)
+		}
+	}
+	kept := mustCreateRun(t, db, w.ID, ada.ID, domain.RunRunning)
+	if err := db.TransferRun(ctx, kept.ID, ada.ID); err != nil {
+		t.Fatal(err)
+	}
+	if l := level(kept); l != contextlevel.Own {
+		t.Fatalf("a session transferred to its own owner = %s; want own", l)
+	}
+}
+
+func TestStaleConversationOpenIsRefused(t *testing.T) {
+	t.Parallel()
+	path := templateDBPath(t)
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	m := mustCreateMember(t, db)
+	first, second := conversationRef(m.ID, 1), conversationRef(m.ID, 2)
+	start := contextlevel.Seen{Level: contextlevel.Server, Method: "start"}
+	for _, r := range []contextlevel.Ref{first, second} {
+		if err = db.Open(ctx, r, start); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = db.Open(ctx, first, start); !errors.Is(err, contextlevel.ErrStale) {
+		t.Fatalf("Open of an earlier generation = %v; want ErrStale", err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if db, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if n, lerr := db.LowerOpenContexts(ctx, contextlevel.Seen{Level: contextlevel.Outside, Method: "start"}); lerr != nil || n != 1 {
+		t.Fatalf("LowerOpenContexts = %d, %v; want generation 2 alone", n, lerr)
+	}
+	if got, cerr := db.Current(ctx, second); cerr != nil || got.Level != contextlevel.Outside || got.ReadLevel != contextlevel.Outside {
+		t.Fatalf("generation 2 after the option change = %+v, %v; want outside", got, cerr)
+	}
+	if got, cerr := db.Current(ctx, first); cerr != nil || got.Level != contextlevel.Server {
+		t.Fatalf("generation 1 = %+v, %v; want it ended and unchanged", got, cerr)
 	}
 }

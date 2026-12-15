@@ -12,8 +12,10 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
-// The kinds of a session tree mark: another member took a session's
-// control lease, or a teammate's room message or mail reached a session.
+// The kinds of a session tree mark the server writes: another member took
+// a session's control lease, or a teammate's room message or mail reached
+// a session. The schema also marks a session's earlier owner on a change
+// of owner, and every tree from before marks were kept.
 const (
 	TreeMarkControl = "control"
 	TreeMarkMessage = "message"
@@ -50,8 +52,16 @@ func (d *DB) Open(ctx context.Context, r contextlevel.Ref, start contextlevel.Se
 	}
 	err = d.inTx(ctx, func(tx *sql.Tx) error {
 		if r.Kind == contextlevel.KindConversation {
+			var latest sql.NullInt64
+			if txErr := tx.QueryRowContext(ctx, `SELECT max(generation) FROM assistant_contexts WHERE member_id = ? AND kind = 'conversation'`,
+				r.Member).Scan(&latest); txErr != nil {
+				return txErr
+			}
+			if latest.Valid && latest.Int64 > r.Generation {
+				return contextlevel.ErrStale
+			}
 			if _, txErr := tx.ExecContext(ctx, `UPDATE assistant_contexts SET ended_at = ?
-				WHERE member_id = ? AND kind = 'conversation' AND ended_at IS NULL AND generation <> ?`,
+				WHERE member_id = ? AND kind = 'conversation' AND ended_at IS NULL AND generation < ?`,
 				now, r.Member, r.Generation); txErr != nil {
 				return txErr
 			}

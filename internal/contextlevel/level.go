@@ -4,6 +4,7 @@ package contextlevel
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -166,11 +167,16 @@ type Drop struct {
 	At     time.Time
 }
 
+// ErrStale refuses to open a conversation at a generation earlier than
+// the member's latest.
+var ErrStale = errors.New("contextlevel: a later conversation was opened")
+
 // Store keeps contexts. A context with no row counts as Unknown.
 type Store interface {
 	// Open starts a context at start. For a conversation it ends the
-	// member's open conversation context of an earlier generation; a wake
-	// ref that exists keeps its stored state and returns nil.
+	// member's open conversation contexts of earlier generations, and
+	// fails ErrStale for a generation earlier than the latest; a ref that
+	// exists keeps its stored state and returns nil.
 	Open(ctx context.Context, r Ref, start Seen) error
 	// Lower lowers the context by s and returns its state after.
 	Lower(ctx context.Context, r Ref, s Seen) (State, error)

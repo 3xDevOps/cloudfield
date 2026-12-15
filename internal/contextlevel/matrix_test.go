@@ -82,6 +82,14 @@ func TestUnknownStateAndAudienceAreCards(t *testing.T) {
 	if v, _ := Decide(State{Level: Server}, "", false, []AudienceOf{{Param: "x", Audience: 0}}, never); v != Card {
 		t.Fatalf("a text with no audience from server = %v; want a card", v)
 	}
+	for _, l := range []Level{0, -1, Person + 1} {
+		if v, _ := Decide(State{Level: l, ReadLevel: l}, ClassPlain, true, nil, never); v != Card {
+			t.Errorf("a plain carried call from level %d = %v; want a card", l, v)
+		}
+	}
+	if v, _ := Decide(State{Level: Outside, ReadLevel: Outside}, ClassPlain, true, nil, never); v != None {
+		t.Errorf("a plain carried call from outside = %v; want none", v)
+	}
 }
 
 func TestCardNotesSayWhy(t *testing.T) {

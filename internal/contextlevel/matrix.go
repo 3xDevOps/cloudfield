@@ -87,14 +87,15 @@ func Decide(s State, class string, ownCarried bool, texts []AudienceOf, named fu
 			}
 		}
 		return None, ""
-	case Team:
+	case Team, Outside:
+		note := noteTeam
+		if s.Level == Outside {
+			note = noteOutside
+		}
 		if len(texts) == 0 && class == ClassPlain && ownCarried {
 			return None, ""
 		}
-		return Card, noteTeam
-	}
-	if len(texts) == 0 && class == ClassPlain && ownCarried {
-		return None, ""
+		return Card, note
 	}
 	return Card, noteOutside
 }
