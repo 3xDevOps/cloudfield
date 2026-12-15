@@ -10,16 +10,20 @@ import (
 )
 
 // TestServerWiresSetupWithCarryAnswers: with assistant-carry-answers on,
-// the setup methods read the server's store; off, they answer that the
-// setup questions are off, as before.
+// the setup methods read the server's store, and ask what to check first
+// only where the Assistant checks the member's rules; off, they answer
+// that the setup questions are off, as before.
 func TestServerWiresSetupWithCarryAnswers(t *testing.T) {
-	for _, on := range []bool{true, false} {
+	for _, tc := range []struct {
+		on, memory bool
+		questions  int
+	}{{on: true, memory: true, questions: 2}, {on: true, questions: 1}, {}} {
 		root, err := os.MkdirTemp("", "cf-")
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = os.RemoveAll(root) })
-		s, err := New(t.Context(), Config{DataDir: root, Runtime: carryRuntime{}, StandardImage: "busybox:1.36", AssistantCarryAnswers: on})
+		s, err := New(t.Context(), Config{DataDir: root, Runtime: carryRuntime{}, StandardImage: "busybox:1.36", AssistantCarryAnswers: tc.on, AssistantMemory: tc.memory})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -29,15 +33,15 @@ func TestServerWiresSetupWithCarryAnswers(t *testing.T) {
 			t.Fatal(err)
 		}
 		raw, perr := s.ssh.Local(ada.ID).Call(t.Context(), protocol.MethodAssistantSetupGet, nil)
-		if !on {
+		if !tc.on {
 			if perr == nil || perr.Message != protocol.MethodAssistantSetupGet+": the setup questions are off on this server (assistant-carry-answers)" {
 				t.Fatalf("setup get with carried answers off = %s, %v; want the off refusal", raw, perr)
 			}
 			continue
 		}
 		var f protocol.SetupForm
-		if perr != nil || json.Unmarshal(raw, &f) != nil || f.FormVersion == 0 || len(f.Questions) == 0 {
-			t.Fatalf("setup get with carried answers on = %s, %v; want the form", raw, perr)
+		if perr != nil || json.Unmarshal(raw, &f) != nil || f.FormVersion == 0 || len(f.Questions) != tc.questions {
+			t.Fatalf("setup get with carried answers on, memory %v = %s, %v; want the form with %d questions", tc.memory, raw, perr, tc.questions)
 		}
 	}
 }

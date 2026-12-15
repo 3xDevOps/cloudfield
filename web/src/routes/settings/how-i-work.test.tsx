@@ -271,7 +271,8 @@ describe('How I work', () => {
   })
 
   it('links every rule from what it asks first about, only where the Rules page exists', async () => {
-    const asked = { ...form, prefill: { level: 'carry', chips: [] } }
+    const asked = { ...form, questions: [...form.questions, { id: 'q3', kind: 'ask_first', text: 'Anything I should always ask you about first?',
+      options: [{ id: 'ci', label: 'CI changes' }] }] }
     vi.mocked(setupApi.get).mockResolvedValue(asked)
     show(['assistant-carry-answers'])
     await screen.findByRole('button', { name: 'Change what I ask first' })
@@ -283,6 +284,14 @@ describe('How I work', () => {
       expect(useStore.getState().route).toMatchObject({ name: 'settings', params: { section: 'rules' } })
       cleanup()
     }
+  })
+
+  it('shows no Ask me first row where the form asks nothing to check first', async () => {
+    vi.mocked(setupApi.get).mockResolvedValue(form)
+    show(['assistant-carry-answers', 'assistant-memory'])
+    expect(await screen.findByText('Using the defaults')).toBeDefined()
+    expect(screen.queryByText('Ask me first about')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'All rules' })).toBeNull()
   })
 
   it('shows the server’s refusal as it is', async () => {

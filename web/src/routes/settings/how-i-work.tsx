@@ -239,7 +239,7 @@ function HowIWork({ identity }: { identity: string | null }) {
       {form && form.ordinary.length > 0 && !open && (
         <SettingRow label="Ordinary sessions"><OrdinaryLines lines={form.ordinary} /></SettingRow>
       )}
-      {form && answered && (
+      {form && answered && form.questions.some((q) => q.kind === 'ask_first') && (
         <SettingRow label="Ask me first about" help={askFirstLine(form)} stackControl
           control={!open && (
             <>

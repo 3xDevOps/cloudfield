@@ -62,6 +62,26 @@ type SetupTx interface {
 	RuleOff(ctx context.Context, tx *sql.Tx, m domain.MemberID, ruleID string, w GrantWriter) error
 }
 
+// AddSetupRule is SetupTx's AddRule on the member's rules: a chip with
+// paths is an enforced narrowing on them, the typed line a judged one, both
+// from the setup. An identical active rule is returned unwritten.
+func (d *DB) AddSetupRule(ctx context.Context, tx *sql.Tx, m domain.MemberID, r SetupRule, w GrantWriter) (string, error) {
+	rw := RuleWrite{Member: m, Words: r.Words, Source: "setup", SourceRef: r.SourceRef, SaidAt: time.Now().UTC(),
+		Actor: RuleActor{Via: w.Via, Device: w.Device}}
+	if len(r.PathGlobs) > 0 {
+		p, err := json.Marshal(map[string][]string{"path_glob": r.PathGlobs})
+		if err != nil {
+			return "", err
+		}
+		rw.Predicate = p
+	}
+	rule, err := d.addMemberRuleTx(ctx, tx, rw)
+	if err != nil {
+		return "", fmt.Errorf("store: add setup rule %s: %w", r.Key, err)
+	}
+	return rule.ID, nil
+}
+
 // ApplySetupLevel is SetupTx's ApplyLevel on the level store: base 0 is a
 // first save, refused once a level is saved.
 func (d *DB) ApplySetupLevel(ctx context.Context, tx *sql.Tx, m domain.MemberID, l SetupLevel, w GrantWriter) (int, error) {

@@ -13,16 +13,21 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// errSetupRules refuses a setup rule until the rule writer is wired.
-var errSetupRules = errors.New("setup rules are not available on this server yet")
+// errRuleOff refuses turning a setup rule off until the rule writer can
+// in the save's transaction.
+var errRuleOff = errors.New("turning a setup rule off is not available on this server yet")
 
 // StoreSetup is the setup methods' wiring over the server's store. Carry
 // answers CarryReason; nil reports every agent as carried, so the form
-// lists no ordinary sessions.
+// lists no ordinary sessions. RulesGate is whether the Assistant checks the
+// member's rules.
 type StoreSetup struct {
-	DB    *store.DB
-	Carry func(ctx context.Context, m domain.MemberID, agent string) (reason.Reason, string, error)
+	DB        *store.DB
+	Carry     func(ctx context.Context, m domain.MemberID, agent string) (reason.Reason, string, error)
+	RulesGate bool
 }
+
+func (w StoreSetup) RulesLive() bool { return w.RulesGate }
 
 var _ SetupWiring = StoreSetup{}
 
@@ -30,16 +35,20 @@ func (w StoreSetup) ApplyLevel(ctx context.Context, tx *sql.Tx, m domain.MemberI
 	return w.DB.ApplySetupLevel(ctx, tx, m, l, gw)
 }
 
-func (w StoreSetup) AddRule(context.Context, *sql.Tx, domain.MemberID, store.SetupRule, store.GrantWriter) (string, error) {
-	return "", errSetupRules
+func (w StoreSetup) AddRule(ctx context.Context, tx *sql.Tx, m domain.MemberID, r store.SetupRule, gw store.GrantWriter) (string, error) {
+	return w.DB.AddSetupRule(ctx, tx, m, r, gw)
 }
 
 func (w StoreSetup) RuleOff(context.Context, *sql.Tx, domain.MemberID, string, store.GrantWriter) error {
-	return errSetupRules
+	return errRuleOff
 }
 
-func (w StoreSetup) RuleWords(context.Context, domain.MemberID, string) (string, error) {
-	return "", errSetupRules
+func (w StoreSetup) RuleWords(ctx context.Context, m domain.MemberID, ruleID string) (string, error) {
+	r, err := w.DB.GetMemberRule(ctx, m, ruleID)
+	if err != nil {
+		return "", err
+	}
+	return r.Words, nil
 }
 
 func (w StoreSetup) MemberLevel(ctx context.Context, m domain.MemberID) (string, int, error) {

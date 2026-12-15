@@ -19,7 +19,7 @@ import (
 func storeSetupEnv(t *testing.T, carry func(context.Context, domain.MemberID, string) (reason.Reason, string, error)) (*setupEnv, StoreSetup) {
 	t.Helper()
 	se := newSetupEnv(t, true)
-	w := StoreSetup{DB: se.e.db, Carry: carry}
+	w := StoreSetup{DB: se.e.db, Carry: carry, RulesGate: true}
 	se.e.srv.cfg.Setup = w
 	return se, w
 }
@@ -81,6 +81,27 @@ func TestStoreSetupSavesTheLevel(t *testing.T) {
 	}
 	if level, version, err := w.MemberLevel(context.Background(), m); err != nil || level != setup.LevelRoutine || version != 1 {
 		t.Fatalf("level = %q, %d, %v; want answer_routine at 1", level, version, err)
+	}
+}
+
+// TestStoreSetupSavesRules: ticked chips and the typed line become the
+// member's own rules, and the typed line reads back in its words.
+func TestStoreSetupSavesRules(t *testing.T) {
+	t.Parallel()
+	se, _ := storeSetupEnv(t, nil)
+	m := se.e.member.ID
+	ctx := context.Background()
+	f := se.get(t, m)
+	res, perr := se.save(se.device(m), m, saveParams(f, 0, "answered", &protocol.SetupAnswers{Level: setup.LevelCarry, Chips: []string{"ci"}, Typed: "Ask me before touching billing"}))
+	if perr != nil || res.State != protocol.SetupStateSaved {
+		t.Fatalf("save = %+v, %v; want saved", res, perr)
+	}
+	rules, err := se.e.db.ListMemberRules(ctx, m, store.RuleList{})
+	if err != nil || len(rules) != 2 {
+		t.Fatalf("rules = %+v, %v; want the chip and the typed line", rules, err)
+	}
+	if again := se.get(t, m); !slices.Equal(again.Prefill.Chips, []string{"ci"}) || again.Prefill.Typed != "Ask me before touching billing" {
+		t.Fatalf("prefill = %+v, want the saved chip and line", again.Prefill)
 	}
 }
 

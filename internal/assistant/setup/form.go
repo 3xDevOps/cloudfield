@@ -104,6 +104,8 @@ type Facts struct {
 	AnswersPerDay int
 	// PreSetupLive counts the member's live sessions started before setup.
 	PreSetupLive int
+	// NoRules leaves the third question out: no rule would be checked.
+	NoRules bool
 }
 
 // Build writes the form for f. Offer, Prefill, LevelVersion, Record and
@@ -112,9 +114,12 @@ func Build(f Facts) protocol.SetupForm {
 	form := protocol.SetupForm{
 		FormVersion: FormVersion,
 		Opening:     opening(f.Steps),
-		Questions:   []protocol.SetupQuestion{levelQuestion(f), askFirstQuestion()},
+		Questions:   []protocol.SetupQuestion{levelQuestion(f)},
 		Summary:     SummaryLines(f),
 		Steps:       slices.Clone(f.Steps),
+	}
+	if !f.NoRules {
+		form.Questions = append(form.Questions, askFirstQuestion())
 	}
 	if form.Steps == nil {
 		form.Steps = []int{}

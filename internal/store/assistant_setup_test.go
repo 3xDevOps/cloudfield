@@ -341,3 +341,61 @@ func TestSetupLevelOnTheLevelStore(t *testing.T) {
 		t.Fatalf("level = %+v, want answer_routine at version 3", got)
 	}
 }
+
+type ruleStoreSetupTx struct {
+	fakeSetupTx
+	db *DB
+}
+
+func (x *ruleStoreSetupTx) AddRule(ctx context.Context, tx *sql.Tx, m domain.MemberID, r SetupRule, w GrantWriter) (string, error) {
+	return x.db.AddSetupRule(ctx, tx, m, r, w)
+}
+
+// TestSetupRuleOnTheRuleStore: a setup save writes each ticked chip as the
+// member's own enforced rule, from the setup and with its paths, and the
+// typed line as a judged one; saving the same answers again writes no
+// second rule.
+func TestSetupRuleOnTheRuleStore(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	m := mustCreateMember(t, db).ID
+	ctx := context.Background()
+	x := &ruleStoreSetupTx{db: db}
+	ci := SetupRule{Key: "ci", Words: "Ask me first about CI changes", SourceRef: "setup:v1:q3:ci", PathGlobs: []string{".github/workflows/**"}}
+	typed := SetupRule{Key: "typed", Words: "Ask me before touching billing", SourceRef: "setup:v1:q3:typed"}
+	r, err := db.SaveAssistantSetup(ctx, x, setupSave(m, 0, nil, ci, typed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules, err := db.ListMemberRules(ctx, m, RuleList{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rules) != 2 {
+		t.Fatalf("rules = %+v, want two", rules)
+	}
+	byWords := map[string]MemberRule{}
+	for _, rule := range rules {
+		byWords[rule.Words] = rule
+	}
+	got := byWords[ci.Words]
+	if got.Source != "setup" || got.SourceRef != ci.SourceRef || got.Enforcement != "enforced" || got.Direction != "narrow" ||
+		string(got.Predicate) != `{"path_glob":[".github/workflows/**"]}` || got.State != "active" {
+		t.Fatalf("chip rule = %+v", got)
+	}
+	if j := byWords[typed.Words]; j.Source != "setup" || j.Enforcement != "judged" || j.Predicate != nil {
+		t.Fatalf("typed rule = %+v", j)
+	}
+	if r.RuleIDs["ci"] != got.ID {
+		t.Fatalf("record rule ids = %v, want ci → %s", r.RuleIDs, got.ID)
+	}
+	if !slices.Contains(auditMethods(t, db, m), AuditRuleAdd) {
+		t.Fatalf("audit = %v, want the rule's own entry", auditMethods(t, db, m))
+	}
+	if _, err = db.SaveAssistantSetup(ctx, x, setupSave(m, r.Version, nil, ci, typed)); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := db.ListMemberRules(ctx, m, RuleList{}); len(again) != 2 {
+		t.Fatalf("rules after the same answers = %d, want 2", len(again))
+	}
+}

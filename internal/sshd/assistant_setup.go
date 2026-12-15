@@ -40,6 +40,9 @@ type SetupWiring interface {
 	// ordinary sessions, with a detail line; an empty reason when they are
 	// carried. It starts nothing.
 	CarryReason(ctx context.Context, m domain.MemberID, agent string) (reason.Reason, string, error)
+	// RulesLive reports whether the member's rules are checked; without it
+	// the setup asks nothing to check first.
+	RulesLive() bool
 }
 
 // setupState is what both setup methods read before they act.
@@ -127,7 +130,7 @@ func (s *Server) readSetup(ctx context.Context, member domain.MemberID, method s
 	if err != nil {
 		return nil, rpcError(fmt.Errorf("%s: read limits: %w", method, err))
 	}
-	out.form = setup.Build(setup.Facts{Steps: s.setupStepsOn(), Workspaces: workspaces, Caps: caps, AnswersPerDay: perDay})
+	out.form = setup.Build(setup.Facts{Steps: s.setupStepsOn(), Workspaces: workspaces, Caps: caps, AnswersPerDay: perDay, NoRules: !out.wiring.RulesLive()})
 	out.form.LevelVersion = out.levelVer
 	out.form.AssistantOff = out.status != nil && !out.status.UseAssistant
 	out.form.Offer = out.offer()
@@ -196,7 +199,7 @@ func (x *setupState) offer() string {
 
 func (x *setupState) prefill(ctx context.Context, member domain.MemberID) (protocol.SetupAnswers, error) {
 	a := protocol.SetupAnswers{Level: x.level, Chips: []string{}}
-	if x.record != nil {
+	if x.record != nil && x.wiring.RulesLive() {
 		for _, c := range x.record.Chips {
 			if c != setup.TypedKey {
 				a.Chips = append(a.Chips, c)
@@ -304,6 +307,12 @@ func (s *Server) assistantSetupSave(ctx context.Context, member domain.MemberID,
 		rules, err := setup.Rules(*p.Answers)
 		if err != nil {
 			return nil, invalidParams(method + ": " + err.Error())
+		}
+		if !x.wiring.RulesLive() {
+			if len(rules) > 0 {
+				return nil, invalidParams(method + ": this server asks no question q3: its rules would not be checked")
+			}
+			rules = nil
 		}
 		l := setup.Level(p.Answers.Level, p.LevelVersion, x.form.Steps, "setup", fmt.Sprintf("setup:v%d:q2", setup.FormVersion))
 		save.Level, save.Rules = &l, rules

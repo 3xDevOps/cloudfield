@@ -11,11 +11,12 @@ import (
 	"github.com/bmatcuk/doublestar/v4"
 
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
+	"github.com/3xDevOps/cloudfield/internal/memberrule"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-// TestChipPredicatesValidate: every enforced chip's globs are valid and
-// match the files the chip names; a judged chip has none.
+// TestChipPredicatesValidate: every enforced chip's globs are a valid rule
+// predicate and match the files the chip names; a judged chip has none.
 func TestChipPredicatesValidate(t *testing.T) {
 	t.Parallel()
 	hits := map[string][]string{
@@ -35,6 +36,9 @@ func TestChipPredicatesValidate(t *testing.T) {
 			if !doublestar.ValidatePattern(g) {
 				t.Errorf("chip %s: glob %q does not parse", c.ID, g)
 			}
+		}
+		if err := memberrule.Validate(protocol.MemberRulePredicate{PathGlob: c.Globs}); err != nil {
+			t.Errorf("chip %s: not a rule predicate: %v", c.ID, err)
 		}
 		match := func(p string) bool {
 			return slices.ContainsFunc(c.Globs, func(g string) bool { ok, _ := doublestar.Match(g, p); return ok })
