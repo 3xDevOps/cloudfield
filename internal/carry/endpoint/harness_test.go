@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
@@ -188,6 +189,14 @@ func (s *fakeStore) setRun(run domain.Run) {
 	s.runs[run.ID] = run
 }
 
+func (s *fakeStore) setOrigin(ws domain.WorkspaceID, origin string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	w := s.wss[ws]
+	w.Origin = origin
+	s.wss[ws] = w
+}
+
 type fakeRepos map[domain.WorkspaceID]string
 
 func (r fakeRepos) CarryRepo(_ context.Context, ws domain.WorkspaceID) (gitengine.CarryRepo, error) {
@@ -241,6 +250,8 @@ type env struct {
 	work     string
 	sandbox  []string
 	fullName string
+	// posts counts the pushes that reached the endpoint's receive-pack.
+	posts atomic.Int32
 }
 
 const (
@@ -321,6 +332,9 @@ func newEnv(t testing.TB, opts envOptions) *env {
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
+		}
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/git-receive-pack") {
+			e.posts.Add(1)
 		}
 		e.h.ServeGit(w, r, run, ws)
 	}))

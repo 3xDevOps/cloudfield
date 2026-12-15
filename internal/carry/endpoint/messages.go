@@ -44,6 +44,14 @@ func msgDefaultBranch(branch, repo string) string {
 	return fmt.Sprintf("cloudfield: %s is the default branch of %s; work on your own branch: cloudfield-internal branch <short-name>", branch, repo)
 }
 
+func msgStale(branch string) string {
+	return fmt.Sprintf("cloudfield: %s moved since this push began; nothing changed. Fetch it, put your commits on top, and push again: git pull --rebase origin %s", branch, branch)
+}
+
+func msgExistsUnfetched(branch, repo string) string {
+	return fmt.Sprintf("cloudfield: %s exists on github.com/%s; nothing changed. Fetch it and push again: git fetch origin %s", branch, repo, branch)
+}
+
 func msgForeign(branch, repo string) string {
 	return fmt.Sprintf("cloudfield: %s already exists on github.com/%s and is not this session's; name your own: cloudfield-internal branch <short-name>", branch, repo)
 }

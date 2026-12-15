@@ -83,6 +83,7 @@ const (
 	RefuseDelete           RefusalKind = "delete"
 	RefusePushOption       RefusalKind = "push_option"
 	RefuseRewrite          RefusalKind = "rewrite"
+	RefuseStale            RefusalKind = "stale"
 	RefuseWorkflow         RefusalKind = "workflow"
 	RefuseDefaultBranch    RefusalKind = "default_branch"
 	RefuseForeignBranch    RefusalKind = "foreign_branch"

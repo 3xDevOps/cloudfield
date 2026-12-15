@@ -30,7 +30,7 @@ func TestCarryTablesConstraints(t *testing.T) {
 				t.Errorf("accepted %s", q)
 			}
 		}
-		for _, kind := range []string{"ref", "tag", "delete", "push_option", "rewrite", "workflow", "default_branch",
+		for _, kind := range []string{"ref", "tag", "delete", "push_option", "rewrite", "stale", "workflow", "default_branch",
 			"foreign_branch", "forge_refused", "forge_unreachable", "no_login", "mail", "method"} {
 			r := CarryRefusal{RunID: run.ID, TreeRoot: run.ID, WorkspaceID: ws.ID, Kind: kind, Message: "refused", At: at}
 			if err := db.InsertCarryRefusal(ctx, &r); err != nil {
