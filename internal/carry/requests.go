@@ -182,14 +182,15 @@ func RequestTitle(r Request, session string) string {
 		if r.Repository != "" {
 			to = r.Repository + " on GitHub"
 		}
+		pair := short(r.Old) + ".." + short(r.New)
 		if r.Rewritten > 0 {
-			return fmt.Sprintf("Force-push %s to %s (%d commits rewritten)", branch, to, r.Rewritten)
+			return fmt.Sprintf("Force-push %s to %s (%s, %d commits rewritten)", branch, to, pair, r.Rewritten)
 		}
-		return fmt.Sprintf("Force-push %s to %s (history rewritten)", branch, to)
+		return fmt.Sprintf("Force-push %s to %s (%s, history rewritten)", branch, to, pair)
 	case RequestMerge:
 		title := fmt.Sprintf("Merge %s#%d", r.Repository, r.PRNumber)
 		if r.Head != "" {
-			title += " at " + r.Head[:min(len(r.Head), 7)]
+			title += " at " + short(r.Head)
 		}
 		title += " into " + r.Base
 		var how []string
@@ -211,6 +212,8 @@ func RequestTitle(r Request, session string) string {
 	return fmt.Sprintf("Connect GitHub so %s can push %s", session, branch)
 }
 
+func short(commit string) string { return commit[:min(len(commit), 7)] }
+
 func branchOf(ref string) string { return strings.TrimPrefix(ref, "refs/heads/") }
 
 func sessionName(run *domain.Run) string { return cmp.Or(run.Title, string(run.ID)) }
@@ -218,8 +221,8 @@ func sessionName(run *domain.Run) string { return cmp.Or(run.Title, string(run.I
 // Raise records r as waiting and shows it to the owner of the run's
 // session tree, who may allow it. Except for a merge, a waiting request of
 // the same run, workspace, kind and ref is returned and shown again instead
-// of a second one, shown again only where it is not showing; a publish
-// request takes r's head.
+// of a second one. A publish request takes r's head; a force-push request
+// takes r's commits, and its item shows them.
 func (s *Service) Raise(ctx context.Context, r Request) (string, error) {
 	run, err := s.sessions.Run(ctx, r.RunID)
 	if err != nil {
@@ -237,11 +240,17 @@ func (s *Service) Raise(ctx context.Context, r Request) (string, error) {
 	}
 	switch {
 	case err == nil:
-		if r.Kind == RequestPublish && r.New != "" && waiting.New != r.New {
-			if err = s.store.SetCarryRequestHead(ctx, waiting.ID, r.New); err != nil {
+		old := waiting.Old
+		if r.Kind == RequestForcePush {
+			old = r.Old
+		}
+		moved := r.Kind == RequestPublish && r.New != "" && waiting.New != r.New ||
+			r.Kind == RequestForcePush && (waiting.Old != r.Old || waiting.New != r.New)
+		if moved {
+			if err = s.store.SetCarryRequestPair(ctx, waiting.ID, old, r.New); err != nil {
 				return "", fmt.Errorf("carry: raise %s: %w", r.Kind, err)
 			}
-			waiting.New = r.New
+			waiting.Old, waiting.New = old, r.New
 		}
 		row = *waiting
 	case errors.Is(err, store.ErrNotFound):

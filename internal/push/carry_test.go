@@ -146,3 +146,24 @@ func TestACarryRequestStaysTheOwnersWhenControlChanges(t *testing.T) {
 	phone.expectNone(t, testQuiet)
 	bobs.expectNone(t, testQuiet)
 }
+
+// A carry request that shows new words, such as a force push whose commits
+// changed while it waited, is pushed again once under its own topic.
+func TestACarryRequestWithNewWordsIsPushedAgainOnce(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	run := h.run(h.ada, "Fix the login form", domain.LaunchACP)
+	first := carryInput("carry-force", "Force-push fix-login-form to acme/app on GitHub (o1..n1, history rewritten)", h.ada.ID)
+	h.runs.set(run.ID, first)
+	h.publish(run, events.RunInputPayload{PendingInputs: []domain.RunInputRequest{first}})
+	phone.expect(t, notification{Title: "Fix the login form", Body: first.Title, Run: string(run.ID)})
+
+	next := carryInput("carry-force", "Force-push fix-login-form to acme/app on GitHub (o1..n2, history rewritten)", h.ada.ID)
+	for range 2 {
+		h.runs.set(run.ID, next)
+		h.publish(run, events.RunInputPayload{PendingInputs: []domain.RunInputRequest{next}})
+	}
+	phone.expect(t, notification{Title: "Fix the login form", Body: next.Title, Run: string(run.ID)})
+	phone.expectNone(t, testQuiet)
+}

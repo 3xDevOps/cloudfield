@@ -293,3 +293,27 @@ func TestCarryRequestsAreShownAgainAfterARestart(t *testing.T) {
 		t.Fatalf("published after the restart: %v, want %s and %s", published, waiting, early)
 	}
 }
+
+// TestAReplacedForcePushShowsItsNewCommits holds that a force push asked
+// for again with other commits keeps its one item, which shows the new
+// commits.
+func TestAReplacedForcePushShowsItsNewCommits(t *testing.T) {
+	c := newCarryEnv(t)
+	run, _ := c.launchFake(t, "fix the login form")
+	sub := c.subscribe(t)
+	id := c.raise(t, run, carry.RequestForcePush)
+	again, err := c.svc.Raise(t.Context(), carry.Request{
+		RunID: run.ID, Kind: carry.RequestForcePush, Ref: "refs/heads/fix-login-form",
+		Old: "1111111111111111111111111111111111111111", New: "3333333333333333333333333333333333333333",
+	})
+	if err != nil || again != id {
+		t.Fatalf("raise again: %s %v, want %s", again, err, id)
+	}
+	in, ok := c.shown(run.ID, id)
+	if want := "Force-push fix-login-form to GitHub (1111111..3333333, history rewritten)"; !ok || in.Title != want {
+		t.Fatalf("shown %+v %v, want title %q", in, ok, want)
+	}
+	if n := openings(t, c.testEnv, sub, run.ID); n[id] != 1 {
+		t.Fatalf("item opened %d times, want once", n[id])
+	}
+}

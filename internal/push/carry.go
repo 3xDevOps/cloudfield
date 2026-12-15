@@ -49,6 +49,7 @@ func (s *Service) carryChanged(ctx context.Context, run domain.RunID) {
 // from their devices once it no longer waits.
 func (s *Service) watchCarry(ctx context.Context, run domain.RunID, id string, signal chan struct{}) {
 	var pushed domain.MemberID
+	var title string
 	for {
 		r, in, err := s.readCarry(ctx, run, id)
 		var wake <-chan time.Time
@@ -68,7 +69,7 @@ func (s *Service) watchCarry(ctx context.Context, run domain.RunID, id string, s
 			if s.unwatchCarry(run, id, signal) {
 				return
 			}
-		case pushed == "":
+		case pushed == "" || in.Title != title:
 			if at, dueErr := s.carryDue(ctx, in.For); dueErr != nil {
 				slog.Warn("push: read notification settings for a carry request; trying again later", "member", in.For, "error", dueErr)
 				wake = time.After(retry)
@@ -81,7 +82,7 @@ func (s *Service) watchCarry(ctx context.Context, run domain.RunID, id string, s
 				if failed(results, nil) {
 					slog.Warn("push: a carry request was not delivered", "member", in.For, "error", deviceErrors(results))
 				}
-				pushed = in.For
+				pushed, title = in.For, in.Title
 			}
 		}
 		select {

@@ -92,9 +92,17 @@ func (c *fakeCarry) Accepted(_ context.Context, _ domain.RunID, _ domain.Workspa
 	return nil
 }
 
+// Raise keeps one request per kind, workspace, repository and ref, as
+// carry.Service does: a second takes the first one's place and id.
 func (c *fakeCarry) Raise(_ context.Context, r carry.Request) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	for i, w := range c.requests {
+		if w.Kind == r.Kind && w.WorkspaceID == r.WorkspaceID && w.Repository == r.Repository && w.Ref == r.Ref {
+			c.requests[i] = r
+			return fmt.Sprintf("req-%d", i+1), nil
+		}
+	}
 	c.requests = append(c.requests, r)
 	return fmt.Sprintf("req-%d", len(c.requests)), nil
 }

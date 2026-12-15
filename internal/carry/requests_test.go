@@ -40,7 +40,7 @@ func TestRequestDecisions(t *testing.T) {
 		if a != b || len(f.sessions.Pushes()) != 1 {
 			t.Fatalf("second raise made another request: %s %s pushes %v", a, b, f.sessions.Pushes())
 		}
-		if title := f.sessions.Shown()[a]; title != "Force-push fix-login-form to acme/app on GitHub (2 commits rewritten)" {
+		if title := f.sessions.Shown()[a]; title != "Force-push fix-login-form to acme/app on GitHub (o1..n1, 2 commits rewritten)" {
 			t.Fatalf("title %q", title)
 		}
 	})
@@ -355,4 +355,47 @@ func (m *changedMerger) MergePR(ctx context.Context, r carry.Request) (string, e
 		return "", err
 	}
 	return "", fmt.Errorf("merge #%d: %w", r.PRNumber, reason.ErrShownChanged)
+}
+
+// TestAmendWhileForcePushWaitsReplacesPair holds that a force push asked
+// for again with other commits while the first waits replaces the waiting
+// one: the same item shows the new commits and is pushed again once, and
+// allowing it allows only the new commits.
+func TestAmendWhileForcePushWaitsReplacesPair(t *testing.T) {
+	ctx := context.Background()
+	const ref = "refs/heads/fix-login-form"
+	f := newFixture(t)
+	r := f.confined(t, f.owner.ID)
+	ask := func(new string) string {
+		t.Helper()
+		id, err := f.svc.Raise(ctx, carry.Request{RunID: r.ID, WorkspaceID: f.ws.ID, Kind: carry.RequestForcePush,
+			Repository: "acme/app", Ref: ref, Old: "o1", New: new})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	first := ask("n1")
+	if again := ask("n2"); again != first {
+		t.Fatalf("amended force push made request %s beside %s", again, first)
+	}
+	ask("n2")
+	if title := f.sessions.Shown()[first]; title != "Force-push fix-login-form to acme/app on GitHub (o1..n2, history rewritten)" {
+		t.Fatalf("title %q", title)
+	}
+	if pushes := f.sessions.Pushes(); len(pushes) != 2 {
+		t.Fatalf("pushes %v, want the first and one for the new commits", pushes)
+	}
+	if stored, err := f.svc.Get(ctx, first); err != nil || stored.Old != "o1" || stored.New != "n2" {
+		t.Fatalf("stored %+v %v, want o1..n2", stored, err)
+	}
+	if _, err := f.svc.Decide(ctx, r.ID, first, true, person(f.owner)); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := f.svc.ForcePushAllowed(ctx, r.ID, f.ws.ID, "acme/app", ref, "o1", "n2"); err != nil || !ok {
+		t.Fatalf("the new commits: allowed %v %v", ok, err)
+	}
+	if ok, _ := f.svc.ForcePushAllowed(ctx, r.ID, f.ws.ID, "acme/app", ref, "o1", "n1"); ok {
+		t.Fatal("the replaced commits passed")
+	}
 }

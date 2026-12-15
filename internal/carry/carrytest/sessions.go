@@ -16,7 +16,8 @@ type Sent struct {
 	Key  string
 }
 
-// Push is one Needs you item shown, pushed to To.
+// Push is one Needs you item shown, or shown again with a new title,
+// pushed to To.
 type Push struct {
 	ID string
 	To domain.MemberID
@@ -64,7 +65,7 @@ func (s *Sessions) Name(_ context.Context, member domain.MemberID) (string, erro
 func (s *Sessions) ShowRequest(_ context.Context, _ domain.RunID, id, title string, to domain.MemberID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.shown[id]; ok {
+	if shown, ok := s.shown[id]; ok && shown == title {
 		return nil
 	}
 	if s.shown == nil {
