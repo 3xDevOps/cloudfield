@@ -530,6 +530,40 @@ func (e *supervised) asks() bool {
 	return strings.HasPrefix(e.idleReason, needsInputReasonPrefix)
 }
 
+// endServerReasonLocked takes entry off a reason the server gave it while
+// it had no sandbox or VM to run: to the question its agent asked and no
+// person's message has answered since, shown as parkIdleReportLocked shows
+// one, or to no reason. The caller holds s.mu.
+func (s *Scheduler) endServerReasonLocked(ctx context.Context, entry *supervised) error {
+	reason := ""
+	if entry.asks() && !entry.idleReportAt.Before(entry.answeredAt) {
+		reason = entry.idleReason
+		if !entry.idleShown {
+			entry.idleShown = true
+			if err := s.writeSidecar(entry.sidecar()); err != nil {
+				entry.idleShown = false
+				return fmt.Errorf("scheduler: persist the question shown again: %w", err)
+			}
+		}
+	}
+	return s.transitionLocked(ctx, entry.runID, entry.workspaceID, entry.status, domain.RunNeedsAttention, reason, "")
+}
+
+// promptTaken records that the server took a person's message for run's
+// agent at sent, which answers a question the agent asked before it.
+func (s *Scheduler) promptTaken(run domain.RunID, sent time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry := s.runs[run]
+	if entry == nil || !entry.asks() || !entry.idleReportAt.Before(sent) {
+		return
+	}
+	entry.answeredAt = sent
+	if err := s.writeSidecar(entry.sidecar()); err != nil {
+		slog.Warn("scheduler: record the answer to the agent's question", "run", run, "error", err)
+	}
+}
+
 // outcomeDue reports whether the turn the outcome belongs to ended. A
 // question shows once its turn ended even while background tasks run, since
 // they may run long after it. The caller must hold s.mu.
