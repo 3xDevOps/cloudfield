@@ -8,6 +8,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 type lfsOf map[string]bool
@@ -85,9 +86,9 @@ func TestConfinementGateWalk(t *testing.T) {
 		if err = f.svc.Record(ctx, run.ID, c); err != nil {
 			t.Fatal(err)
 		}
-		row, ok, err := f.db.NewestCarrySandbox(ctx, run.ID)
-		if err != nil || !ok || row.Sandbox != "sbx-1" || !row.Confined || row.Reason != "" || !row.StartedAt.Equal(f.now) {
-			t.Fatalf("recorded %+v ok %v err %v", row, ok, err)
+		row, err := f.db.NewestCarrySandbox(ctx, run.ID)
+		if err != nil || row.Sandbox != "sbx-1" || !row.Confined || row.Reason != "" || !row.StartedAt.Equal(f.now) {
+			t.Fatalf("recorded %+v err %v", row, err)
 		}
 		got, ok, err := f.svc.Sandbox(ctx, run.ID)
 		if err != nil || !ok || !got.Confined || !slices.Contains(got.Forge, "github.com") {
@@ -129,9 +130,9 @@ func TestConfinementGateWalk(t *testing.T) {
 			if err = f.svc.Record(ctx, run.ID, c); err != nil {
 				t.Fatal(err)
 			}
-			row, ok, err := f.db.NewestCarrySandbox(ctx, run.ID)
-			if err != nil || !ok || row.Confined || row.Reason != string(tc.want) {
-				t.Fatalf("recorded %+v ok %v err %v, want an unconfined row with reason %q", row, ok, err, tc.want)
+			row, err := f.db.NewestCarrySandbox(ctx, run.ID)
+			if err != nil || row.Confined || row.Reason != string(tc.want) {
+				t.Fatalf("recorded %+v err %v, want an unconfined row with reason %q", row, err, tc.want)
 			}
 			mode, reason, _, _, err := f.svc.ModeOf(ctx, run.ID, true)
 			if err != nil || mode != carry.ModeFallback || reason != tc.want {
@@ -164,8 +165,8 @@ func TestConfinementGateWalk(t *testing.T) {
 		if err = f.svc.Record(ctx, run.ID, c); err != nil {
 			t.Fatal(err)
 		}
-		if _, ok, err := f.db.NewestCarrySandbox(ctx, run.ID); err != nil || ok {
-			t.Fatalf("an unmarked run's start was recorded (ok %v, err %v)", ok, err)
+		if _, err := f.db.NewestCarrySandbox(ctx, run.ID); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("an unmarked run's start was recorded (err %v)", err)
 		}
 		if mode, _, _, _, err := f.svc.ModeOf(ctx, run.ID, false); err != nil || mode != carry.ModeOff {
 			t.Fatalf("mode %q err %v, want off", mode, err)

@@ -2,6 +2,7 @@ package carry
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -160,9 +161,15 @@ func (s *Service) Record(ctx context.Context, run domain.RunID, c Confinement) e
 // an unconfined one. The forge set is read from the workspaces as they are
 // now.
 func (s *Service) Sandbox(ctx context.Context, id domain.RunID) (Confinement, bool, error) {
-	confined, err := s.confined(ctx, id)
-	if err != nil || !confined {
-		return Confinement{}, false, err
+	row, err := s.store.NewestCarrySandbox(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return Confinement{}, false, nil
+	}
+	if err != nil {
+		return Confinement{}, false, fmt.Errorf("read the newest sandbox of %s: %w", id, err)
+	}
+	if !row.Confined {
+		return Confinement{}, false, nil
 	}
 	run, err := s.confine.workspaces.GetRun(ctx, id)
 	if err != nil {
@@ -172,15 +179,15 @@ func (s *Service) Sandbox(ctx context.Context, id domain.RunID) (Confinement, bo
 	if err != nil {
 		return Confinement{}, false, err
 	}
-	return Confinement{Confined: true, Forge: ForgeHosts(wss), Branches: Branches(run)}, true, nil
+	return Confinement{Confined: true, Sandbox: runtime.ID(row.Sandbox), Forge: ForgeHosts(wss), Branches: Branches(run)}, true, nil
 }
 
 func (s *Service) confined(ctx context.Context, id domain.RunID) (bool, error) {
-	row, ok, err := s.store.NewestCarrySandbox(ctx, id)
+	confined, _, err := s.store.LastConfined(ctx, id)
 	if err != nil {
 		return false, fmt.Errorf("read the newest sandbox of %s: %w", id, err)
 	}
-	return ok && row.Confined, nil
+	return confined, nil
 }
 
 // Branches is the ref each of run's repositories may push.
