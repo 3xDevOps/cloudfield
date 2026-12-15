@@ -11,11 +11,12 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-// watchQuestions withdraws a waiting card that answers or dismisses a
-// question once the question leaves the state its card showed, whoever
-// moved it, so the question's own Needs you row is the one left.
+// watchQuestions withdraws, while assistant-actions is on, a waiting daily
+// card that answers or dismisses a question once the question leaves the
+// state its card showed, whoever moved it, so the question's own Needs you
+// row is the one left.
 func (s *Service) watchQuestions(ctx context.Context) error {
-	if s.cfg.Bus == nil {
+	if s.cfg.Bus == nil || !s.cfg.Actions {
 		return nil
 	}
 	sub, err := s.cfg.Bus.Subscribe(ctx, events.SubscribeOptions{Filter: events.Filter{Types: []events.Type{events.TypeRunQuestion}}})
@@ -47,7 +48,7 @@ func (s *Service) watchQuestions(ctx context.Context) error {
 	return nil
 }
 
-// questionMoved withdraws each waiting card on question id whose card
+// questionMoved withdraws each waiting daily card on question id whose card
 // showed it in another state than state, with a line that says so.
 func (s *Service) questionMoved(ctx context.Context, id, state string) error {
 	rows, err := s.cfg.Store.AssistantCards(ctx, "", protocol.AssistantCardPending, protocol.AssistantCardApproved)
@@ -70,12 +71,13 @@ func (s *Service) questionMoved(ctx context.Context, id, state string) error {
 			errs = append(errs, cardErr)
 			continue
 		}
+		if card.Daily == nil {
+			continue
+		}
 		shown := protocol.QuestionOpen
-		if card.Daily != nil {
-			for _, f := range card.Daily.Facts {
-				if f.Name == "question_state" {
-					shown = f.Value
-				}
+		for _, f := range card.Daily.Facts {
+			if f.Name == "question_state" {
+				shown = f.Value
 			}
 		}
 		if state == shown {
