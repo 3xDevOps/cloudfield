@@ -397,3 +397,15 @@ func TestDailyAgentInstallCardShowsTheCommand(t *testing.T) {
 		t.Fatalf("install reply = %s", raw)
 	}
 }
+
+// TestEnvironmentCardButtonsNameTheEnvironment: the stop and reset buttons
+// name what they act on, apart from the Assistant's own Stop.
+func TestEnvironmentCardButtonsNameTheEnvironment(t *testing.T) {
+	t.Parallel()
+	e, _, _ := newEnvironmentEnv(t)
+	for action, want := range map[string]string{protocol.DailyEnvironmentStop: "Stop environment", protocol.DailyEnvironmentReset: "Reset environment"} {
+		if got := mustEnvCard(t, e, protocol.DailyEnvironmentParams{Action: action}).Card.Confirm; got != want {
+			t.Errorf("%s card button = %q, want %q", action, got, want)
+		}
+	}
+}

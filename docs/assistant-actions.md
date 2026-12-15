@@ -545,8 +545,8 @@ auto-approval passes it.
 
 | Action | Takes | The card shows | Button |
 |---|---|---|---|
-| `stop` | nothing | The terminal tabs it closes | **Stop** |
-| `reset` | nothing | Your saved image, and `Deletes the sandbox, unsaved changes and your saved image.` | **Reset** |
+| `stop` | nothing | The terminal tabs it closes | **Stop environment** |
+| `reset` | nothing | Your saved image, and `Deletes the sandbox, unsaved changes and your saved image.` | **Reset environment** |
 | `draft_recipe` | nothing | The drafted `~/.aether/environment.sh` whole, as a diff against the recipe it replaces | **Save recipe** |
 | `agent_install` | `agent`, `enhanced` | The install command whole, and where it runs | **Install** |
 | `agent_remove` | `agent`, a shipped one | The `~/.local/bin` links it removes | **Remove** |

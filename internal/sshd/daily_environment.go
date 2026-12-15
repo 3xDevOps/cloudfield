@@ -212,7 +212,7 @@ func (s *Server) terminalCard(ctx context.Context, member domain.MemberID, c *en
 			return invalidParams(environmentMethod + ": your environment is not running; there is nothing to stop")
 		}
 		tabs := cmp.Or(strings.Join(status.Tabs, ", "), "none")
-		c.card.Title, c.card.Confirm = "Stop your environment", "Stop"
+		c.card.Title, c.card.Confirm = "Stop your environment", "Stop environment"
 		if secretscreen.Text(tabs) != tabs {
 			return cannotShow(environmentMethod)
 		}
@@ -224,7 +224,7 @@ func (s *Server) terminalCard(ctx context.Context, member domain.MemberID, c *en
 		return invalidParams(environmentMethod + ": your environment is not running and has no saved image; reset a stopped sandbox yourself with cloudfield env reset")
 	}
 	saved := cmp.Or(status.SavedImage, "none")
-	c.card.Title, c.card.Confirm = "Reset your environment", "Reset"
+	c.card.Title, c.card.Confirm = "Reset your environment", "Reset environment"
 	if secretscreen.Text(saved) != saved {
 		return cannotShow(environmentMethod)
 	}
