@@ -42,7 +42,7 @@ var classWords = map[Reason]string{
 	BudgetExceeded: "the workspace is over its budget",
 
 	NotCarried:      "it is not a carried session",
-	FallbackDefault: "here your Assistant only takes the session's own default",
+	FallbackDefault: "On this session your Assistant can only pick the session's own default answer.",
 }
 
 // closeWords finish "closing it would" for each close-check warning code.

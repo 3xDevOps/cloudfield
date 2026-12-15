@@ -37,6 +37,9 @@ func TestEveryClassReasonHasWords(t *testing.T) {
 	if w, ok := ClassWords(TeammateControl, "Bo"); !ok || w != "Bo controls the session" {
 		t.Fatalf("ClassWords(teammate_control) = %q, %v", w, ok)
 	}
+	if w, _ := ClassWords(FallbackDefault, ""); w != "On this session your Assistant can only pick the session's own default answer." {
+		t.Fatalf("ClassWords(fallback_default) = %q", w)
+	}
 	if w, ok := ClassWords(Pictures, "ignored"); !ok || w != "it shows pictures" {
 		t.Fatalf("ClassWords(pictures) = %q, %v", w, ok)
 	}
