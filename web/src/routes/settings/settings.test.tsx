@@ -274,7 +274,7 @@ describe('settings view', () => {
   })
 
   it('offers Automatic updates in search only where the row shows', () => {
-    const gates = (autoUpdate: boolean) => ({ cap: { hasMethod: () => true, hasLocal: () => false, hasWS: () => false }, admin: true, superAdmin: true, assistant: false, onboarding: false, member: true, workspace: true, autoUpdate, branchPrefix: true })
+    const gates = (autoUpdate: boolean) => ({ cap: { hasMethod: () => true, hasLocal: () => false, hasWS: () => false }, admin: true, superAdmin: true, assistant: false, onboarding: false, member: true, workspace: true, autoUpdate, branchPrefix: true, memory: false })
     expect(visibleEntries(gates(false)).some((entry) => entry.id === 'auto-update')).toBe(false)
     expect(visibleEntries(gates(true)).some((entry) => entry.id === 'auto-update')).toBe(true)
   })
@@ -553,10 +553,12 @@ describe('settings view', () => {
     const everything: GatewayCapabilities = { ...localCaps, local: [...(localCaps.local ?? []), 'link.reset'] }
 
     it('renders an anchor for every entry its category lists, and lists every anchored section', () => {
+      const assistantMemoryEntries = ['memory-enabled', 'memory-browser', 'memory-search']
       for (const category of categories) {
         seed({ capabilities: everything })
         const view = render(<SettingsRoute params={{ section: category.id }} client={fakeApi()} />)
-        for (const entry of entries.filter((e) => e.category === category.id && !e.link)) {
+        // These show only where the server announces the Assistant's memory; memory-browser.test.tsx holds their anchors.
+        for (const entry of entries.filter((e) => e.category === category.id && !e.link && !assistantMemoryEntries.includes(e.id))) {
           expect(document.getElementById(entry.id), entry.id).not.toBeNull()
         }
         for (const section of view.container.querySelectorAll('section[id]')) {

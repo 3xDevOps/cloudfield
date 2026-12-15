@@ -1,0 +1,108 @@
+import { useEffect, useState } from 'react'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import { Callout } from '@/components/ui/callout'
+import { stickyFooterClass } from '@/components/ui/dialog'
+import { errorSentence } from '@/lib/format'
+import type { MemoryForgetResult } from '@/lib/memory-types'
+import { cn } from '@/lib/utils'
+
+export type ForgetTarget = {
+  path: string
+  /** Forget, or Drop for a quarantined entry. */
+  verb: 'Forget' | 'Drop'
+  /** What goes, from the server's preview (`confirm: false`). */
+  preview: () => Promise<MemoryForgetResult>
+  confirm: () => Promise<void>
+}
+
+/** Forget is a purge with no Undo: the dialog names what goes and what stays before it runs. Rules uses it for a rule's words. */
+export function ForgetDialog({ target, onClose, onCancel }: { target: ForgetTarget | null; onClose: () => void; onCancel: () => void }) {
+  const [preview, setPreview] = useState<MemoryForgetResult | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    setPreview(null)
+    setError(null)
+    if (!target) return
+    let live = true
+    target.preview().then((p) => live && setPreview(p), (err: unknown) => live && setError(errorSentence(err)))
+    return () => {
+      live = false
+    }
+  }, [target])
+
+  const run = async () => {
+    if (!target) return
+    setBusy(true)
+    setError(null)
+    try {
+      await target.confirm()
+      onClose()
+    } catch (err) {
+      setError(errorSentence(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const goes = preview && [
+    `The entry and its ${preview.versions} ${preview.versions === 1 ? 'version' : 'versions'}. Its search rows. Its lines in your log. The server keeps only its id and the time it was forgotten.`,
+    preview.earlier_wordings ? `Its earlier wordings (${preview.earlier_wordings}), from before each Edit.` : null,
+    preview.shareable ? "Teammates' Assistants can no longer read it." : null,
+  ].filter(Boolean).join(' ')
+  const stays = preview && [
+    'Your current conversation keeps it until New conversation. The conversation where it was said keeps it until you delete that history. Sessions already started keep the text they were given. Copies a connected app or agent made. Server backups taken earlier; restoring one forgets it again.',
+    preview.hold ? 'The restriction: it shows on Rules as "Restriction kept" until you lift it.' : null,
+  ].filter(Boolean).join(' ')
+
+  return (
+    <AlertDialog open={target !== null} onOpenChange={(open) => !open && !busy && onCancel()}>
+      <AlertDialogContent
+        onOpenAutoFocus={(event) => {
+          event.preventDefault()
+          ;(event.currentTarget as HTMLElement).querySelector<HTMLElement>('[data-slot=alert-dialog-cancel]')?.focus()
+        }}
+        onCloseAutoFocus={(event) => event.preventDefault()}
+      >
+        <AlertDialogHeader>
+          <AlertDialogTitle className="break-all">{target ? `${target.verb} ${target.path}?` : ''}</AlertDialogTitle>
+          <AlertDialogDescription asChild>
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-col gap-1">
+                <h4 className="text-ui font-medium text-text">What goes</h4>
+                <p className="text-ui text-muted">{goes ?? '…'}</p>
+              </div>
+              <div className="flex flex-col gap-1">
+                <h4 className="text-ui font-medium text-text">What stays</h4>
+                <p className="text-ui text-muted">{stays ?? '…'}</p>
+              </div>
+            </div>
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        {error && <Callout tone="failed" role="alert">{error}</Callout>}
+        <AlertDialogFooter className={cn(stickyFooterClass, 'max-md:[&>button]:h-11')}>
+          <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            disabled={busy || preview === null}
+            onClick={(event) => {
+              event.preventDefault()
+              void run()
+            }}
+          >
+            {target?.verb === 'Drop' ? 'Drop for good' : 'Forget for good'}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  )
+}
