@@ -247,7 +247,6 @@ numbers, the session cap and expiry) stays the same for another backend.
 | `-32004` | `start the dictation engine: runtime: ...` | Docker refused the container; the message carries Docker's error. For `--gpu` without the NVIDIA Container Toolkit, Docker reports that it cannot select a device driver with the `gpu` capability. |
 | `-32004` | `the dictation engine exited with status N: ...` | The engine failed; the message ends with the last 3 lines of its output. A missing CUDA library shows here. |
 | `-32004` | `the dictation engine was killed: out of memory (limit 2.5 GiB)` | The container hit its memory cap. |
-| `-32004` | `server is busy: 2 large requests are in progress; try again` or `server is busy: you already have a large request in progress; try again` | Through `cloudfield gui`, a clip over 64 KiB (about 1.5 s of speech) needs one of the two server slots for large requests, one per member, which terminal images and attached files use too; the clip gives its slot back once the server has read it. Try again when one ends. |
 | `-32004` | `dictation is busy: 4 requests queued; try again`, `dictation is busy: waited 1m0s and N requests are still queued; try again` or `dictation is busy: you already have a dictation transcribing or queued` | Wait for the queue. |
 
 ## Privacy
