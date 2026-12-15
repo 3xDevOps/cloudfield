@@ -40,12 +40,18 @@ func readPullRequest(ctx context.Context, c calls, in pullRequestInput) (string,
 		Files: in.Files, FilesPage: in.FilesPage}, &res); err != nil {
 		return "", nil, err
 	}
+	for i := range res.Checks {
+		res.Checks[i].Name, res.Checks[i].App = clip(res.Checks[i].Name, maxReport), clip(res.Checks[i].App, maxReport)
+	}
+	untrusted := map[string]any{"title": clip(res.Title, maxText), "checks": res.Checks}
 	out := map[string]any{"repository": res.Repository, "number": res.Number, "state": res.State, "head": res.Head,
 		"additions": res.Additions, "deletions": res.Deletions, "changed_files": res.ChangedFiles,
-		"checks": res.Checks, "checks_total": res.ChecksTotal, "read_as": res.ReadAs, "account": res.Account,
-		"untrusted": map[string]any{"title": clip(res.Title, maxText)}}
+		"checks_total": res.ChecksTotal, "read_as": res.ReadAs, "account": res.Account, "untrusted": untrusted}
 	if in.Files {
-		out["files"] = res.Files
+		for i := range res.Files {
+			res.Files[i].Path = clip(res.Files[i].Path, maxReport)
+		}
+		untrusted["files"] = res.Files
 		if res.NextFilesPage > 0 {
 			out["next_files_page"] = res.NextFilesPage
 		}

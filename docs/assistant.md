@@ -617,7 +617,9 @@ navigates, snapshots a page or takes a screenshot.
 **Pull requests** (`aether_pull_request`, method `pr.details`): a pull
 request's state, head commit, additions, deletions, changed files and the
 check runs on its head, with their ids; with `files`, its changed files, 100 a
-page, without credential files. Name a session (`run_id`) for the latest pull
+page, without credential files. The assistant reads the title, cut at 600
+characters, and each check name, check app and file path, cut at 200, as
+untrusted text. Name a session (`run_id`) for the latest pull
 request it recorded, which needs what `run.pr.feedback` on that session needs:
 you see the session, and its agent login is yours or shared with you. Or name
 a `repository` and `number` in the GitHub origin of a workspace you can see;
