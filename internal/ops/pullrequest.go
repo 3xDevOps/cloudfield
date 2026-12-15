@@ -65,16 +65,17 @@ func readCheckLog(ctx context.Context, c calls, p protocol.PRCheckLogParams) (st
 	if err := c.read(ctx, protocol.MethodPRCheckLog, p, &res); err != nil {
 		return "", nil, err
 	}
-	out := map[string]any{"repository": res.Repository, "number": res.Number, "check_run_id": res.CheckRunID, "name": res.Name,
-		"status": res.Status, "conclusion": res.Conclusion, "app": res.App, "details_url": res.DetailsURL, "read_as": res.ReadAs, "account": res.Account,
-		"untrusted": map[string]any{"title": clip(res.Title, maxText), "summary": res.Summary, "annotations": res.Annotations, "log_tail": res.LogTail}}
+	out := map[string]any{"repository": res.Repository, "number": res.Number, "check_run_id": res.CheckRunID,
+		"status": res.Status, "conclusion": res.Conclusion, "details_url": res.DetailsURL, "read_as": res.ReadAs, "account": res.Account,
+		"untrusted": map[string]any{"name": clip(res.Name, maxReport), "app": clip(res.App, maxReport), "title": clip(res.Title, maxText),
+			"summary": res.Summary, "annotations": res.Annotations, "log_tail": res.LogTail}}
 	if res.LogCut {
 		out["log_cut"] = true
 	}
 	if res.NoLog != "" {
 		out["no_log"] = res.NoLog
 	}
-	return fmt.Sprintf("Check %d (%s) on %s#%d is %s %s: %d annotations, %d bytes of log, read as %s.", res.CheckRunID, res.Name,
+	return fmt.Sprintf("Check %d on %s#%d is %s %s: %d annotations, %d bytes of log, read as %s.", res.CheckRunID,
 		res.Repository, res.Number, res.Status, res.Conclusion, len(res.Annotations), len(res.LogTail), res.ReadAs), out, nil
 }
 
