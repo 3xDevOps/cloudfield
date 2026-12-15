@@ -157,7 +157,7 @@ func (d *DB) Marked(ctx context.Context, run domain.RunID) (bool, error) {
 // whatever its tree's mark becomes.
 func (d *DB) WroteCarried(ctx context.Context, run domain.RunID) (bool, error) {
 	var carried bool
-	if err := d.db.QueryRowContext(ctx, `SELECT `+markedRun+` OR EXISTS (SELECT 1 FROM runs WHERE id = ?1 AND carried_writer = 1)`,
+	if err := d.db.QueryRowContext(ctx, `SELECT `+markedRun+` OR EXISTS (SELECT 1 FROM visible_runs WHERE id = ?1 AND carried_writer = 1)`,
 		run).Scan(&carried); err != nil {
 		return false, fmt.Errorf("store: read whether %s writes as a carried session: %w", run, err)
 	}

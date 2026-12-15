@@ -146,6 +146,7 @@ var memberRefs = map[string]bool{
 // notMemberRefs are the columns a member-reference name pattern matches
 // that hold no member id.
 var notMemberRefs = map[string]string{
+	"runs.held_for_owner_at":             "a time, not a member",
 	"peer_request.answered_by":           "the kind of answer provider",
 	"member_merges.confirmed_by":         "describes the accepting connection",
 	"evidence_packets.publication_owner": "an enum, not a member",
