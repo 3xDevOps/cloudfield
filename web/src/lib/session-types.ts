@@ -162,7 +162,18 @@ export interface SessionItem {
   origin?: string
   tasks?: BackgroundTask[]
   follow_up?: boolean
+  /** Set on the reset item that opens an Assistant conversation. */
+  conversation?: ConversationMark
   raw?: unknown
+}
+
+/** Why an Assistant conversation began; removed is temporary when the one before it was deleted at its end. */
+export interface ConversationMark {
+  v: number
+  generation: number
+  agent: string
+  reason: 'first' | 'new' | 'agent_switch' | 'deleted' | (string & {})
+  removed?: string
 }
 
 /** A live Claude Code background task; `holds` marks one the run waits for. */

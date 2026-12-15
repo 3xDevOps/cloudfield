@@ -201,6 +201,22 @@ describe('session rows from the item log', () => {
     ])
   })
 
+  it('a reset item with a conversation mark is drawn as its divider', () => {
+    const mark = (reason: string, extra: Record<string, unknown> = {}) => ({ conversation: { v: 1, generation: 4, agent: 'codex', reason, ...extra } })
+    const rows = turnRows(turnOf([
+      item('reset', 0, mark('new')),
+      item('reset', 0, mark('agent_switch')),
+      item('reset', 0, mark('new', { removed: 'temporary' })),
+      item('reset', 0, { time: '2026-12-01T10:00:00Z', ...mark('deleted') }),
+    ]))
+    expect(rows).toMatchObject([
+      { kind: 'event', text: 'New conversation' },
+      { kind: 'event', text: 'Switched to codex' },
+      { kind: 'event', text: 'New conversation', detail: 'Temporary conversation · deleted when it ended' },
+      { kind: 'event', text: `History deleted on ${new Date('2026-12-01T10:00:00Z').toLocaleDateString()}` },
+    ])
+  })
+
   it('keeps the dismissed-question notice out of the work after it, as plain text', () => {
     const rows = turnRows(turnOf([
       item('notice', 2, { notice: { severity: 'warning', title: 'Codex question dismissed', description: 'Why.' } }),

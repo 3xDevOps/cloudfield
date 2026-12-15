@@ -1,5 +1,5 @@
 import type { Tone } from '@/components/ui/status-dot'
-import type { SessionItem, SessionRequest, SessionToolCall } from '@/lib/session-types'
+import type { ConversationMark, SessionItem, SessionRequest, SessionToolCall } from '@/lib/session-types'
 import type { RoomCause } from '@/lib/types'
 import { toolTenses } from '@/store/activity'
 import { segmentTurn, type Part, type Step, type WorkItem, type WorkStatus } from '@/store/session-steps'
@@ -89,6 +89,18 @@ const inboxWake = /^(?:Aether|Cloudfield) has \d+ unacknowledged inbox item\(s\)
 export function wakeText(prompt: string): string | undefined {
   if (inboxWake.test(prompt)) return 'Woken by new agent messages'
   return undefined
+}
+
+/** The divider an Assistant conversation opens with, or the boundary of a session's new agent conversation. */
+function dividerText(mark: ConversationMark | undefined, at: string): { text: string; detail?: string } {
+  if (!mark) return { text: 'New agent conversation' }
+  switch (mark.reason) {
+    case 'agent_switch':
+      return { text: `Switched to ${mark.agent}` }
+    case 'deleted':
+      return { text: `History deleted on ${new Date(at).toLocaleDateString()}` }
+  }
+  return mark.removed === 'temporary' ? { text: 'New conversation', detail: 'Temporary conversation · deleted when it ended' } : { text: 'New conversation' }
 }
 
 const launchTools = ['Agent', 'Task', 'Workflow']
@@ -191,7 +203,7 @@ function seconds(ms: number): string {
 
 type Slot =
   | { kind: 'step'; step: Step }
-  | { kind: 'reset'; id: string; at: string }
+  | { kind: 'reset'; id: string; at: string; mark?: ConversationMark }
   | { kind: 'message'; id: string; role: string; first: SessionItem; text: string; images: MessageImageRef[]; files: string[]; complete: boolean }
   | { kind: 'tool'; id: string }
   | { kind: 'agent'; id: string }
@@ -321,7 +333,7 @@ export function turnRows(turn: Turn): SessionRow[] {
         if (turn.turn > 0 && item.mode) slots.push({ kind: 'step', step: { kind: 'event', id: `ev:${item.seq}`, at: item.time, text: `Mode set to ${item.mode}` } })
         break
       case 'reset':
-        slots.push({ kind: 'reset', id: `ev:${item.seq}`, at: item.time })
+        slots.push({ kind: 'reset', id: `ev:${item.seq}`, at: item.time, ...(item.conversation ? { mark: item.conversation } : {}) })
         plan = null
         break
     }
@@ -350,7 +362,7 @@ export function turnRows(turn: Turn): SessionRow[] {
       continue
     }
     if (slot.kind === 'reset') {
-      parts.push({ kind: 'boundary', row: { kind: 'event', id: slot.id, at: slot.at, text: 'New agent conversation' } })
+      parts.push({ kind: 'boundary', row: { kind: 'event', id: slot.id, at: slot.at, ...dividerText(slot.mark, slot.at) } })
       continue
     }
     if (slot.kind === 'step') {
