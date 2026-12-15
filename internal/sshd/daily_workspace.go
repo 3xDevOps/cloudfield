@@ -145,7 +145,7 @@ func (s *Server) workspacePeople(ctx context.Context, a *adminCard) (string, *pr
 		}
 	}
 	slices.Sort(reach)
-	return fmt.Sprintf("%d (%s)", len(reach), sha256Hex([]byte(strings.Join(reach, "")))[:12]), nil
+	return fmt.Sprintf("%d (%s)", len(reach), shortSHA(sha256Hex([]byte(strings.Join(reach, ""))))), nil
 }
 
 func denied(message string) *protocol.Error {
@@ -382,9 +382,9 @@ func (s *Server) environmentCard(ctx context.Context, a *adminCard, p protocol.W
 		fmt.Fprintf(&values, "%s=%q\n", name, valueOf(name))
 	}
 	card.Facts = []protocol.DailyFact{
-		{Name: "variables", Label: "The variables it changes (SHA-256)", Value: sha256Hex([]byte(values.String()))},
+		{Name: "variables", Label: "The variables it changes (SHA-256)", Value: shortSHA(sha256Hex([]byte(values.String())))},
 		{Name: "egress", Label: "Egress control", Value: onOff(ws.Environment.Egress.On)},
-		{Name: "egress_hosts", Label: "Egress hosts (SHA-256)", Value: sha256Hex([]byte(strings.Join(slices.Sorted(slices.Values(hosts)), "\n")))},
+		{Name: "egress_hosts", Label: "Egress hosts (SHA-256)", Value: shortSHA(sha256Hex([]byte(strings.Join(slices.Sorted(slices.Values(hosts)), "\n"))))},
 	}
 	return card, nil
 }
@@ -418,8 +418,8 @@ func (s *Server) deleteFacts(ctx context.Context, workspace domain.WorkspaceID) 
 		}
 	}
 	return runs, len(notes), []protocol.DailyFact{
-		{Name: "sessions", Label: "Sessions in the workspace", Value: fmt.Sprintf("%d (%s)", len(runs), sha256Hex([]byte(states.String()))[:12])},
-		{Name: "notes", Label: "Team notes in the workspace", Value: fmt.Sprintf("%d (%s)", len(notes), sha256Hex([]byte(strings.Join(notes, "\n")))[:12])},
+		{Name: "sessions", Label: "Sessions in the workspace", Value: fmt.Sprintf("%d (%s)", len(runs), shortSHA(sha256Hex([]byte(states.String()))))},
+		{Name: "notes", Label: "Team notes in the workspace", Value: fmt.Sprintf("%d (%s)", len(notes), shortSHA(sha256Hex([]byte(strings.Join(notes, "\n")))))},
 	}, nil
 }
 

@@ -19,7 +19,8 @@ The card names the session by its title and whose it is.
 The card pins what it shows: the SHA-256 of every file it lists, the branch
 head of a commit or push, and the commits a push adds. If any of them
 changes before the card runs, nothing runs and the card says which changed,
-for example `Not run: a.txt changed after this card was made.`
+for example `Not run: a.txt changed after this card was made.` A card
+shows a SHA-256 by its first 12 hex digits.
 
 The Assistant does not:
 
@@ -482,7 +483,7 @@ before you approve, nothing runs, for example
 `Not run: the drafted recipe changed after this card was made.`
 A `stop` or `reset` card acts only on the container it was made for, never
 on one that replaced it. The Assistant reads back only what the change did,
-such as the recipe's new SHA-256, never an install's output: an install
+such as the first 12 hex digits of the recipe's new SHA-256, never an install's output: an install
 that does not finish answers
 `daily.environment: the install did not finish. Run it in the environment terminal to see its output.`
 

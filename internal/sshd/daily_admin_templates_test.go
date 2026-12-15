@@ -369,7 +369,7 @@ func TestNoteRemoveCardShowsAndPinsTheWholeNote(t *testing.T) {
 	if card.Body == nil || card.Body.Text != note.Title+"\n\n"+note.Body {
 		t.Fatalf("note card body = %+v, want the whole note", card.Body)
 	}
-	if cardFact(card, "note") != sha256Hex([]byte(card.Body.Text)) {
+	if cardFact(card, "note") != shortSHA(sha256Hex([]byte(card.Body.Text))) {
 		t.Errorf("note fact = %q, want the SHA-256 of the text shown", cardFact(card, "note"))
 	}
 	if card.Confirm != "Remove note" || !strings.Contains(card.Lost, "deleted for everyone") {

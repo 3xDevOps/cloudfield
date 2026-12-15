@@ -269,7 +269,7 @@ func (s *Server) linearDisconnectCard(_ context.Context, member domain.MemberID,
 }
 
 func linearKeyFact(key string) protocol.DailyFact {
-	return fact("linear", "Your saved Linear key (SHA-256)", sha256Hex([]byte(key))[:12])
+	return fact("linear", "Your saved Linear key (SHA-256)", shortSHA(sha256Hex([]byte(key))))
 }
 
 // linearDisconnect deletes member's saved Linear key. From the Assistant
@@ -402,7 +402,7 @@ func (s *Server) ruleRevokeCard(ctx context.Context, member domain.MemberID, p p
 	r := rules[i]
 	return protocol.DailyCard{Title: "Remove approval rule", Confirm: "Remove rule", Keep: "Keep it",
 		Lines: []protocol.DailyLine{line("Rule", r.Wording), line("Covers", r.Summary), line("Method", r.Key.Method)},
-		Facts: []protocol.DailyFact{fact("rule", "The rule", sha256Hex([]byte(r.ID+"\n"+r.Wording+"\n"+r.Summary)))}}, nil
+		Facts: []protocol.DailyFact{fact("rule", "The rule", shortSHA(sha256Hex([]byte(r.ID+"\n"+r.Wording+"\n"+r.Summary))))}}, nil
 }
 
 type grantRevokerAt interface {

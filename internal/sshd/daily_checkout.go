@@ -535,13 +535,13 @@ func sha256Hex(content []byte) string {
 // one SHA-256 over every listed path and its SHA-256.
 func fileFacts(files []protocol.DailyPinnedFile) []protocol.DailyFact {
 	if len(files) == 1 || len(files) == 2 && files[1].SHA256 == "" {
-		return []protocol.DailyFact{{Name: "file_sha256", Label: "SHA-256 of " + truncatedPath(files[0].Path), Value: cmp.Or(files[0].SHA256, "no file")}}
+		return []protocol.DailyFact{{Name: "file_sha256", Label: "SHA-256 of " + truncatedPath(files[0].Path), Value: cmp.Or(shortSHA(files[0].SHA256), "no file")}}
 	}
 	var list bytes.Buffer
 	for _, f := range files {
 		fmt.Fprintf(&list, "%s\x00%s\n", f.Path, f.SHA256)
 	}
-	return []protocol.DailyFact{{Name: "files_sha256", Label: "SHA-256 of the listed files", Value: sha256Hex(list.Bytes())}}
+	return []protocol.DailyFact{{Name: "files_sha256", Label: "SHA-256 of the listed files", Value: shortSHA(sha256Hex(list.Bytes()))}}
 }
 
 func headFacts(head protocol.RunGitExpected) []protocol.DailyFact {
@@ -581,6 +581,8 @@ func textFile(content []byte) bool {
 	return utf8.Valid(content) && bytes.IndexByte(content, 0) < 0
 }
 
+// shortSHA is a commit hash or digest as a card shows it: short enough
+// that the secret screen keeps it.
 func shortSHA(sha string) string {
 	return sha[:min(len(sha), 12)]
 }

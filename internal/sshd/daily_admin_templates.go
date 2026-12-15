@@ -387,7 +387,7 @@ func (s *Server) noteRemoveCard(ctx context.Context, a *adminCard, p protocol.Me
 	return protocol.DailyCard{Title: "Remove 1 team note", Confirm: "Remove note", Lost: fmt.Sprintf(noteDeletedForAll, a.name), Lines: []protocol.DailyLine{
 		{Label: "Note", Value: fmt.Sprintf("%s, %s, by %s", n.ID, n.Kind, cmp.Or(n.AuthorName, n.AuthorID))},
 	}, Body: &protocol.DailyBody{Kind: protocol.DailyBodyText, Label: "Note", Text: text},
-		Facts: []protocol.DailyFact{{Name: "note", Label: "Note text (SHA-256)", Value: sha256Hex([]byte(text))}}}, nil
+		Facts: []protocol.DailyFact{{Name: "note", Label: "Note text (SHA-256)", Value: shortSHA(sha256Hex([]byte(text)))}}}, nil
 }
 
 // asShown runs write under the authorization lock schedule.save holds. For
