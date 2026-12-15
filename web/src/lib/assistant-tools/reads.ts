@@ -10,4 +10,5 @@ export const reads: Record<string, ToolRow> = {
   aether_my_settings: { read: ['setting', 'settings'] },
   aether_linear: { read: ['Linear record', 'Linear records'] },
   aether_read_request: { read: ['long request', 'long requests'] },
+  aether_view_capture: { read: ['session capture', 'session captures'] },
 }

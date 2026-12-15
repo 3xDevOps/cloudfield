@@ -365,6 +365,7 @@ describe('the reads behind assistant-access', () => {
     ['aether_my_settings', { action: 'notifications' }, ['setting', 'settings']],
     ['aether_linear', { action: 'issue', id: 'ENG-12' }, ['Linear record', 'Linear records']],
     ['aether_read_request', { attention_id: 'a1' }, ['long request', 'long requests']],
+    ['aether_view_capture', { run_id: 'r1', action: 'show', artifact_id: 'c1' }, ['session capture', 'session captures']],
   ])('counts %s as a read', (tool, input, noun) => {
     const view = assistantView([block({ id: '1:t0', name: `mcp__aether__${tool}`, input, result: {} }, { id: '1:t1', name: tool, input, result: {} })], [])
     expect([view.actions, readNoun(tool), readSummary([...view.groups.values()].flat().flatMap((g) => (g.kind === 'reads' ? g.actions : [])))])
