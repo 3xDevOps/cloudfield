@@ -34,7 +34,7 @@ type sessionEvidenceInput struct {
 var filesOps = []Op{
 	opOf("aether_session_files", "Read session files", "", true, nextRuns,
 		"Use this when the user asks about the files of a session or a workspace: tree lists a directory, read opens a file, "+
-			"find lists every path, status gives a session's branch and changed files. Credential files are left out."+untrustedRule, sessionFiles).
+			"find lists every path, up to 50,000 or 8 MiB of names, then truncated, status gives a session's branch and changed files. Credential files are left out."+untrustedRule, sessionFiles).
 		enum("action", "tree", "read", "find", "status").
 		offer(TierRead).behindAccess().calling(protocol.MethodFilesTree, protocol.MethodFilesRead, protocol.MethodFilesFind, protocol.MethodRunGitStatus),
 	opOf("aether_session_evidence", "Read session evidence", "", true, nextRuns,

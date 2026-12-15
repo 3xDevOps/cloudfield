@@ -506,8 +506,9 @@ comes.
 **Files** (`aether_session_files`): a directory's entries, a file, or every
 path, from a session's checkout or a workspace's base branch, and a session's
 branch, head, upstream branch and changed files. A file reads in pages of
-24 KiB, a directory in pages of 200 entries, and the path list in pages of 500.
-A binary file, such as UTF-16 text, returns its size and no content. Git status
+24 KiB, a directory in pages of 200 entries, and the path list in pages of 500;
+the path list stops at 50,000 paths or 8 MiB of names and then sets
+`truncated`. A binary file, such as UTF-16 text, returns its size and no content. Git status
 reads a running session's checkout with `git`, runs no `gh`, and gives no
 remote URL and no command output: a failed command answers `run.git.status:
 git exited <code>`. Searching file contents and diffs are not offered.
