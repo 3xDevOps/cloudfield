@@ -68,10 +68,11 @@ func (s *Server) carryLiftCall(ctx context.Context, member domain.MemberID, raw 
 	return struct{}{}, nil
 }
 
-// transcriptRefusal refuses member run's transcript, with the line as its
-// message, when they read the line in its place (carry.Reads.Transcript).
+// transcriptRefusal refuses run's transcripts and live streams to an agent
+// of member's that reads the line in their place, with the line as its
+// message; a person is never refused.
 func (s *Server) transcriptRefusal(ctx context.Context, member domain.MemberID, run domain.RunID) *protocol.Error {
-	if line := s.cfg.Carry.Reads(carry.Viewer{Member: member}).Line(ctx, run); line != "" {
+	if line := s.cfg.Carry.Reads(carryViewer(ctx, member)).Line(ctx, run); line != "" {
 		return &protocol.Error{Code: protocol.CodeDenied, Message: line}
 	}
 	return nil

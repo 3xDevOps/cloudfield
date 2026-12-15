@@ -101,9 +101,9 @@ func (c *carriedStreamEnv) carry(t *testing.T, run domain.RunID) {
 	}
 }
 
-func (c *carriedStreamEnv) attach(t *testing.T, member domain.MemberID, framed bool) (*LocalTerminal, protocol.AttachResponse, error) {
+func (c *carriedStreamEnv) attach(t *testing.T, local *Local, framed bool) (*LocalTerminal, protocol.AttachResponse, error) {
 	t.Helper()
-	term, ack, err := c.srv.Local(member).Attach(t.Context(), protocol.AttachRequest{
+	term, ack, err := local.Attach(t.Context(), protocol.AttachRequest{
 		RunID: string(c.run.ID), ReadOnly: true, Framed: framed, Cols: 80, Rows: 24,
 	})
 	if term != nil {
@@ -112,18 +112,24 @@ func (c *carriedStreamEnv) attach(t *testing.T, member domain.MemberID, framed b
 	return term, ack, err
 }
 
-// eachGate runs f with the transcripts gated.
-func eachGate(t *testing.T, f func(t *testing.T, gated bool)) {
-	f(t, true)
+// eachKind runs f with each member reading as a person, whom no stream
+// refuses, then as their Assistant, which reads only its owner's.
+func eachKind(t *testing.T, f func(t *testing.T, agent bool, local func(*carriedStreamEnv, domain.MemberID) *Local)) {
+	t.Run("person", func(t *testing.T) {
+		f(t, false, func(c *carriedStreamEnv, m domain.MemberID) *Local { return c.srv.Local(m) })
+	})
+	t.Run("agent", func(t *testing.T) {
+		f(t, true, func(c *carriedStreamEnv, m domain.MemberID) *Local { return c.srv.AssistantLocal(m) })
+	})
 }
 
-func TestCarriedAttachReachesOnlyItsOwner(t *testing.T) {
-	eachGate(t, func(t *testing.T, gated bool) {
+func TestCarriedAttachRefusesOnlyAnOutsideAgent(t *testing.T) {
+	eachKind(t, func(t *testing.T, agent bool, local func(*carriedStreamEnv, domain.MemberID) *Local) {
 		c := newCarriedStreamEnv(t)
 		c.testEnv.pty.replay = []byte("before the mark")
 		c.carry(t, c.run.ID)
 		reads := func(who string, member domain.MemberID) {
-			term, ack, err := c.attach(t, member, false)
+			term, ack, err := c.attach(t, local(c, member), false)
 			if err != nil || ack.Replay != len("before the mark") {
 				t.Fatalf("%s attaches: %+v, %v", who, ack, err)
 			}
@@ -133,11 +139,11 @@ func TestCarriedAttachReachesOnlyItsOwner(t *testing.T) {
 			}
 		}
 		for _, o := range c.outsiders {
-			if !gated {
+			if !agent {
 				reads(o.name, o.id)
 				continue
 			}
-			if _, ack, err := c.attach(t, o.id, false); err == nil || ack.Code != protocol.CodeDenied || ack.Error != c.line {
+			if _, ack, err := c.attach(t, local(c, o.id), false); err == nil || ack.Code != protocol.CodeDenied || ack.Error != c.line {
 				t.Errorf("%s attaches: %+v, %v", o.name, ack, err)
 			}
 		}
@@ -145,12 +151,12 @@ func TestCarriedAttachReachesOnlyItsOwner(t *testing.T) {
 	})
 }
 
-func TestCarriedAttachClosesOnAnOutsider(t *testing.T) {
-	eachGate(t, func(t *testing.T, gated bool) {
+func TestCarriedAttachClosesOnAnOutsideAgent(t *testing.T) {
+	eachKind(t, func(t *testing.T, agent bool, local func(*carriedStreamEnv, domain.MemberID) *Local) {
 		for _, framed := range []bool{false, true} {
 			t.Run(fmt.Sprintf("framed=%v", framed), func(t *testing.T) {
 				c := newCarriedStreamEnv(t)
-				term, _, err := c.attach(t, c.outsiders[0].id, framed)
+				term, _, err := c.attach(t, local(c, c.outsiders[0].id), framed)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -172,7 +178,7 @@ func TestCarriedAttachClosesOnAnOutsider(t *testing.T) {
 				}
 				output("before the mark")
 				c.carry(t, c.run.ID)
-				if !gated {
+				if !agent {
 					output("after the mark")
 					return
 				}
@@ -212,13 +218,13 @@ type readerFunc func([]byte) (int, error)
 
 func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 
-func TestCarriedACPStreamReachesOnlyItsOwner(t *testing.T) {
-	eachGate(t, func(t *testing.T, gated bool) {
+func TestCarriedACPStreamRefusesOnlyAnOutsideAgent(t *testing.T) {
+	eachKind(t, func(t *testing.T, agent bool, local func(*carriedStreamEnv, domain.MemberID) *Local) {
 		c := newCarriedStreamEnv(t)
 		c.runs.acpStream = scheduler.ACPStream{Replay: []acphost.Item{{Seq: 1, Kind: acphost.KindTurnStart}}, Items: make(chan acphost.Item)}
 		c.carry(t, c.acpRun.ID)
 		reads := func(who string, member domain.MemberID) {
-			stream, ack, err := c.srv.Local(member).ACP(t.Context(), protocol.ACPStreamRequest{RunID: string(c.acpRun.ID)})
+			stream, ack, err := local(c, member).ACP(t.Context(), protocol.ACPStreamRequest{RunID: string(c.acpRun.ID)})
 			if err != nil || ack.Replay != 1 {
 				t.Fatalf("%s opens the stream: %+v, %v", who, ack, err)
 			}
@@ -228,11 +234,11 @@ func TestCarriedACPStreamReachesOnlyItsOwner(t *testing.T) {
 			}
 		}
 		for _, o := range c.outsiders {
-			if !gated {
+			if !agent {
 				reads(o.name, o.id)
 				continue
 			}
-			_, ack, err := c.srv.Local(o.id).ACP(t.Context(), protocol.ACPStreamRequest{RunID: string(c.acpRun.ID)})
+			_, ack, err := local(c, o.id).ACP(t.Context(), protocol.ACPStreamRequest{RunID: string(c.acpRun.ID)})
 			if err == nil || ack.Code != protocol.CodeDenied || ack.Error != c.line {
 				t.Errorf("%s opens the stream: %+v, %v", o.name, ack, err)
 			}
@@ -241,12 +247,12 @@ func TestCarriedACPStreamReachesOnlyItsOwner(t *testing.T) {
 	})
 }
 
-func TestCarriedACPStreamClosesOnAnOutsider(t *testing.T) {
-	eachGate(t, func(t *testing.T, gated bool) {
+func TestCarriedACPStreamClosesOnAnOutsideAgent(t *testing.T) {
+	eachKind(t, func(t *testing.T, agent bool, local func(*carriedStreamEnv, domain.MemberID) *Local) {
 		c := newCarriedStreamEnv(t)
 		live := make(chan acphost.Item)
 		c.runs.acpStream = scheduler.ACPStream{Items: live}
-		stream, _, err := c.srv.Local(c.outsiders[0].id).ACP(t.Context(), protocol.ACPStreamRequest{RunID: string(c.acpRun.ID)})
+		stream, _, err := local(c, c.outsiders[0].id).ACP(t.Context(), protocol.ACPStreamRequest{RunID: string(c.acpRun.ID)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -258,7 +264,7 @@ func TestCarriedACPStreamClosesOnAnOutsider(t *testing.T) {
 		}
 		c.carry(t, c.acpRun.ID)
 		live <- acphost.Item{Seq: 2, Kind: acphost.KindTurnEnd, StopReason: "after the mark"}
-		if !gated {
+		if !agent {
 			if f := readFrames(t, r, 1)[0]; f.Seq != 2 || !strings.Contains(string(f.Item), "after the mark") {
 				t.Fatalf("frame after the mark %+v", f)
 			}
