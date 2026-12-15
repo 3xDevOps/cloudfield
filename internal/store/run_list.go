@@ -25,9 +25,9 @@ type RunFilter struct {
 	Member    domain.MemberID
 	Query     string
 	TopLevel  bool
-	// Searcher, when set, is the member who searches: the title and a
-	// subsession's task of a session carried for another member hold no
-	// word for them.
+	// Searcher, when set, is the member who searches: the title, the
+	// branch named from the task or title and a subsession's task of a
+	// session carried for another member hold no word for them.
 	Searcher domain.MemberID
 }
 
@@ -162,10 +162,11 @@ func (f RunFilter) where() (string, []any, error) {
 // searches it by, bound by wordArgs.
 func (f RunFilter) holdsWord() string {
 	if f.Searcher == "" {
-		return wordIn(`r.title`, `r.task`)
+		return wordIn(`r.title`, `r.task`, `r.branch`)
 	}
 	return wordIn(`CASE WHEN `+carriedForOther+` THEN '' ELSE r.title END`,
-		`CASE WHEN `+carriedForOther+` AND EXISTS (SELECT 1 FROM run_children WHERE run_id = r.id) THEN '' ELSE r.task END`)
+		`CASE WHEN `+carriedForOther+` AND EXISTS (SELECT 1 FROM run_children WHERE run_id = r.id) THEN '' ELSE r.task END`,
+		`CASE WHEN `+carriedForOther+` THEN '' ELSE r.branch END`)
 }
 
 // wordArgs binds holdsWord to word.
@@ -173,7 +174,7 @@ func (f RunFilter) wordArgs(word string) []any {
 	if f.Searcher == "" {
 		return []any{word}
 	}
-	return []any{f.Searcher, f.Searcher, word}
+	return []any{f.Searcher, f.Searcher, f.Searcher, word}
 }
 
 // carriedForOther is whether the run under alias r is of a tree carried
@@ -183,10 +184,10 @@ const carriedForOther = `EXISTS (SELECT 1 FROM carried_trees ct
 	AND ct.member_id = r.member_id AND COALESCE(NULLIF(r.home_member_id, ''), r.member_id) = r.member_id
 	AND r.adoption_needed = 0 AND ct.state IN ('carried', 'ask_first') AND ct.member_id <> ?)`
 
-// wordIn is whether a word is in title, task and what else a member
-// searches the run under alias r by.
-func wordIn(title, task string) string {
-	return `(instr(lower(` + title + ` || char(10) || ` + task + ` || char(10) || r.branch || char(10) || r.id || char(10) || r.harness
+// wordIn is whether a word is in title, task, branch and what else a
+// member searches the run under alias r by.
+func wordIn(title, task, branch string) string {
+	return `(instr(lower(` + title + ` || char(10) || ` + task + ` || char(10) || ` + branch + ` || char(10) || r.id || char(10) || r.harness
 		|| char(10) || (SELECT name FROM workspaces WHERE id = r.workspace_id)), lower(?)) > 0)`
 }
 
@@ -201,7 +202,7 @@ func (d *DB) SearchRuns(ctx context.Context, f RunFilter, words []string, limit 
 		return nil, fmt.Errorf("store: search sessions: %w", err)
 	}
 	hits := strings.TrimSuffix(strings.Repeat(f.holdsWord()+" + ", len(words)), " + ")
-	query := make([]any, 0, 3*len(words)+len(args)+1)
+	query := make([]any, 0, 4*len(words)+len(args)+1)
 	for _, word := range words {
 		query = append(query, f.wordArgs(word)...)
 	}

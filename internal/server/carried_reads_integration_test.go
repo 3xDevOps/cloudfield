@@ -125,17 +125,22 @@ func TestCarriedSessionWritesReachOnlyItsTreeAndOwner(t *testing.T) {
 		sees bool
 	}{{"the owner", ada, true}, {"a workspace admin who is not the owner", bo, false}, {"another member", cyCtrl, false}}
 	for _, m := range members {
-		var got protocol.RunResult
-		if err := m.ctrl.Call(protocol.MethodRunGet, protocol.RunIDParams{RunID: root.ID}, &got); err != nil {
-			t.Fatalf("%s: run.get root: %v", m.name, err)
+		// Each read decodes into a fresh value: a flag the reply leaves out
+		// reads false.
+		get := func(what, id string) protocol.RunResult {
+			t.Helper()
+			var got protocol.RunResult
+			if err := m.ctrl.Call(protocol.MethodRunGet, protocol.RunIDParams{RunID: id}, &got); err != nil {
+				t.Fatalf("%s: run.get %s: %v", m.name, what, err)
+			}
+			return got
 		}
+		got := get("root", root.ID)
 		check(m.name, "run.get reason", got.Run.Reason, got.Run.ReasonRedacted, rootReason, m.sees)
 		if got.Run.Task != rootTask || got.Run.TaskRedacted {
 			t.Errorf("%s reads the root's typed task = %q (redacted %v), want %q", m.name, got.Run.Task, got.Run.TaskRedacted, rootTask)
 		}
-		if err := m.ctrl.Call(protocol.MethodRunGet, protocol.RunIDParams{RunID: receipt.RunID}, &got); err != nil {
-			t.Fatalf("%s: run.get child: %v", m.name, err)
-		}
+		got = get("child", receipt.RunID)
 		check(m.name, "run.get task", got.Run.Task, got.Run.TaskRedacted, childTask, m.sees)
 		check(m.name, "run.get purpose", got.Run.ChildPurpose, got.Run.TaskRedacted, childPurpose, m.sees)
 		checkTitle := func(what, got string, redacted bool) {
@@ -147,18 +152,13 @@ func TestCarriedSessionWritesReachOnlyItsTreeAndOwner(t *testing.T) {
 				t.Errorf("%s reads %s = %q (redacted %v), want the marked %q", m.name, what, got, redacted, titleLine)
 			}
 		}
-		if err := m.ctrl.Call(protocol.MethodRunGet, protocol.RunIDParams{RunID: untitled.ID}, &got); err != nil {
-			t.Fatalf("%s: run.get untitled: %v", m.name, err)
-		}
+		got = get("untitled", untitled.ID)
 		checkTitle("run.get title the agent set", got.Run.Title, got.Run.TitleRedacted)
-		if err := m.ctrl.Call(protocol.MethodRunGet, protocol.RunIDParams{RunID: typed.ID}, &got); err != nil {
-			t.Fatalf("%s: run.get typed: %v", m.name, err)
-		}
+		got = get("typed", typed.ID)
 		if got.Run.Title != personTitle || got.Run.TitleRedacted {
 			t.Errorf("%s reads the title a person typed = %q (redacted %v), want %q", m.name, got.Run.Title, got.Run.TitleRedacted, personTitle)
 		}
 
-		var listed protocol.RunListResult
 		for _, q := range []struct {
 			params protocol.RunListParams
 			run    string
@@ -166,6 +166,7 @@ func TestCarriedSessionWritesReachOnlyItsTreeAndOwner(t *testing.T) {
 			{protocol.RunListParams{WorkspaceID: string(e.ws.ID), Query: "zebracrossing", Any: true}, receipt.RunID},
 			{protocol.RunListParams{WorkspaceID: string(e.ws.ID), Query: "quokka"}, untitled.ID},
 		} {
+			var listed protocol.RunListResult
 			if err := m.ctrl.Call(protocol.MethodRunList, q.params, &listed); err != nil {
 				t.Fatalf("%s: run.list %+v: %v", m.name, q.params, err)
 			}
