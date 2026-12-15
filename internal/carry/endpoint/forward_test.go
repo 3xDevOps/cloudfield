@@ -155,3 +155,18 @@ func TestProofUsesOnlyFakeForge(t *testing.T) {
 		t.Fatalf("the fake forge received no rules read: %+v", reqs)
 	}
 }
+
+// TestBranchAPIPathKeepsSlashes holds that a branch is sent to the API with
+// its slashes as path separators and every segment escaped.
+func TestBranchAPIPathKeepsSlashes(t *testing.T) {
+	for branch, want := range map[string]string{
+		"fix":               "fix",
+		"cloudfield/fix":    "cloudfield/fix",
+		"cloudfield/a b#c":  "cloudfield/a%20b%23c",
+		"cloudfield/50%/x?": "cloudfield/50%25/x%3F",
+	} {
+		if got := branchPath(branch); got != want {
+			t.Errorf("branchPath(%q) = %q, want %q", branch, got, want)
+		}
+	}
+}
