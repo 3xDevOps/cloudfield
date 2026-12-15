@@ -1,0 +1,45 @@
+package server
+
+import (
+	"fmt"
+	"os"
+
+	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/carry/endpoint"
+	"github.com/3xDevOps/cloudfield/internal/github"
+	"github.com/3xDevOps/cloudfield/internal/sshd"
+)
+
+// carryParts is the carry service with the confinement decision over it;
+// the git endpoint asks both.
+type carryParts struct {
+	*carry.Service
+	*carry.Confiner
+}
+
+// wireCarry builds the git endpoint a confined sandbox fetches and pushes
+// through, gives it to the egress proxies, and gives the confinement
+// decision to the scheduler.
+func (s *Server) wireCarry(cfg Config, ghs sshd.GitHubService) error {
+	gh, ok := ghs.(*github.Service)
+	if !ok {
+		return fmt.Errorf("server: the carry endpoint needs the GitHub service, not %T", ghs)
+	}
+	hook, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("server: find the server binary the carry hook runs: %w", err)
+	}
+	parts := &carryParts{Service: s.carry}
+	if s.carryGit, err = endpoint.New(endpoint.Config{
+		Carry: parts, Store: s.db, Repos: s.git, Credentials: gh, Bus: s.bus,
+		StateDir: cfg.DataDir, HookCommand: hook,
+	}); err != nil {
+		return err
+	}
+	parts.Confiner = carry.NewConfiner(s.carry, s.db, s.git, s.carryGit)
+	for _, proxy := range s.egress {
+		proxy.SetCarry(s.carryGit)
+	}
+	s.sched.SetConfiner(parts.Confiner)
+	return nil
+}

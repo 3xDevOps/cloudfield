@@ -23,6 +23,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/assistant"
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/carry/endpoint"
 	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/connector"
 	"github.com/3xDevOps/cloudfield/internal/control"
@@ -247,6 +248,7 @@ type Server struct {
 	pty       *ptyhost.Host
 	sched     *scheduler.Scheduler
 	carry     *carry.Service
+	carryGit  *endpoint.Handler
 	disk      *storageGauge
 	signing   *signing.Service
 	assistant *assistant.Service
@@ -690,6 +692,9 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	}); err != nil {
 		return nil, err
 	}
+	if err = s.wireCarry(cfg, sshCfg.Services.GitHub); err != nil {
+		return nil, err
+	}
 	rooms := sshCfg.Services.Rooms
 	s.sched.UseUsageFallback(scheduler.UsageFallback{
 		Usage:           sshCfg.Services.Usage,
@@ -979,6 +984,9 @@ func (s *Server) Run(ctx context.Context) error {
 		return errors.Join(fmt.Errorf("server: adapter manager: %w", err), s.Close())
 	}
 	if err := s.startServices(ctx); err != nil {
+		return errors.Join(err, s.Close())
+	}
+	if err := s.carryGit.Listen(ctx); err != nil {
 		return errors.Join(err, s.Close())
 	}
 	// Before the Assistant resumes: a call it then makes is not one a
