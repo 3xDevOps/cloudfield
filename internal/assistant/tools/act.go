@@ -379,15 +379,16 @@ func (s *Server) summarizeForget(ctx context.Context, req protocol.Request, c *p
 	return nil
 }
 
-// summarizeRemember shows the exact text the member would save.
+// summarizeRemember shows the exact text an approved card saves, and the
+// workspace it saves it for.
 func (s *Server) summarizeRemember(_ context.Context, req protocol.Request, c *protocol.AssistantConfirmation) *protocol.Error {
-	p, err := protocol.DecodeParams[protocol.AssistantRememberParams](req.Params)
+	p, err := protocol.DecodeParams[protocol.AssistantRememberCard](req.Params)
 	if err != nil || p.Text == "" {
 		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: req.Method + ": text is required"}
 	}
 	where := "for all workspaces"
-	if p.WorkspaceScoped {
-		where = "for the workspace your message was sent from"
+	if p.WorkspaceID != "" {
+		where = "for workspace " + p.WorkspaceID
 	}
 	c.Summary = fmt.Sprintf("Save your preference %s: %q", where, p.Text)
 	if p.Replaces != "" {

@@ -886,7 +886,10 @@ and connected apps such as ChatGPT cannot reach them.
 
 - **Save one:** say "remember", "from now on" or "always". The assistant
   saves your own words from that message without a card, and the transcript
-  shows **Saved** or **Updated** with the text. A preference is at least 3
+  shows **Saved** or **Updated** with the text. In a conversation that read
+  through the reads of [What it reads](#what-it-reads), it shows a card
+  first, with the words it saves and the workspace, and approving it saves
+  exactly those. A preference is at least 3
   words and 12 characters and at most 500 characters; the assistant saves at
   most 3 per message and you keep at most 200. Saving text you already keep
   for the same workspace, or for all of them, fails with

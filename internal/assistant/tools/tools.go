@@ -443,6 +443,13 @@ func (s *Server) run(ctx context.Context, req protocol.Request, tier string) (js
 		if result, ok := s.replayTemplateLaunch(ctx, req); ok {
 			return result, nil
 		}
+		if req.Method == protocol.MethodAssistantRemember {
+			var pinned protocol.AssistantRememberCard
+			if rpcErr := s.call(ctx, protocol.MethodAssistantRememberCheck, req.Params, &pinned); rpcErr != nil {
+				return nil, rpcErr
+			}
+			req.Params, _ = json.Marshal(pinned)
+		}
 		c := protocol.AssistantConfirmation{Method: req.Method, Params: req.Params, CreatedAt: time.Now().UTC(), Reason: reason}
 		if rpcErr := s.Summarize(ctx, &c); rpcErr != nil {
 			return nil, rpcErr

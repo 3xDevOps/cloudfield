@@ -86,8 +86,8 @@ func TestAccessMethodsAreTiered(t *testing.T) {
 		}
 	}
 	for method, tier := range tiers {
-		if tier == tierReversible && !slices.Contains(coordtransport.ConfirmedMethods, method) {
-			t.Errorf("%s is reversible, so a marked conversation shows its card, but a call of it gives up before the member decides: add it to coordtransport.ConfirmedMethods", method)
+		if tier == tierReversible && !slices.Contains(coordtransport.ConfirmedMethods, method) && !slices.Contains(coordtransport.MarkedMethods, method) {
+			t.Errorf("%s is reversible, so a marked conversation shows its card, but a call of it gives up before the member decides: add it to coordtransport.MarkedMethods", method)
 		}
 	}
 	for _, o := range ops.Ops {
