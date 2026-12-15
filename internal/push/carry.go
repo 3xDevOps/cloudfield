@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -18,6 +19,9 @@ func (s *Service) carryChanged(ctx context.Context, run domain.RunID) {
 	inputs, _ := s.runs.InputState(run)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.carryWatched == nil {
+		s.carryWatched = map[domain.RunID]map[string]chan struct{}{}
+	}
 	watching := s.carryWatched[run]
 	for _, in := range inputs {
 		if in.SessionID != domain.CarrySessionID || watching[in.ID] != nil {
@@ -141,6 +145,22 @@ func (s *Service) unwatchCarry(run domain.RunID, id string, signal chan struct{}
 		delete(s.carryWatched, run)
 	}
 	return true
+}
+
+// withoutCarry is inputs without a carried session's requests, which are
+// needs of their own (watchCarry).
+func withoutCarry(inputs []domain.RunInputRequest) []domain.RunInputRequest {
+	return slices.DeleteFunc(slices.Clone(inputs), func(in domain.RunInputRequest) bool { return in.SessionID == domain.CarrySessionID })
+}
+
+// sinkClear is the sink's update for run, read needing nothing of its
+// own. The sink keeps one message per run, so it shows the oldest carry
+// request that waits, and is cleared when none does.
+func (s *Service) sinkClear(ctx context.Context, run *domain.Run, id domain.RunID) error {
+	if c := s.sinkCarry(run); c != nil {
+		return s.sink.Need(ctx, run, *c)
+	}
+	return s.sink.Clear(ctx, id)
 }
 
 // sinkCarry is the sink's need for run while it needs nothing of its own:

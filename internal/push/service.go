@@ -230,14 +230,13 @@ func New(cfg Config) (*Service, error) {
 		quiet:   cfg.Quiet,
 		now:     cfg.Now,
 
-		recovered:    cfg.Recovered,
-		sink:         noSink{},
-		sources:      map[string]DigestSource{},
-		active:       map[domain.MemberID]time.Time{},
-		watched:      map[domain.RunID]chan struct{}{},
-		carryWatched: map[domain.RunID]map[string]chan struct{}{},
-		notices:      map[budgetKey]chan budgetDue{},
-		bursts:       map[domain.MemberID][]*burst{},
+		recovered: cfg.Recovered,
+		sink:      noSink{},
+		sources:   map[string]DigestSource{},
+		active:    map[domain.MemberID]time.Time{},
+		watched:   map[domain.RunID]chan struct{}{},
+		notices:   map[budgetKey]chan budgetDue{},
+		bursts:    map[domain.MemberID][]*burst{},
 
 		cardPushes: cardPushes{cards: map[domain.MemberID]map[string]announced{}, held: map[domain.MemberID]bool{}, members: map[domain.MemberID]*sync.Mutex{}},
 
@@ -372,15 +371,8 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 			if devicesErr == nil {
 				s.unjoin(ctx, string(id), "")
 			}
-			// The sink keeps one message per run: with no need of the run's
-			// own, it shows the oldest carry request that waits.
-			if c := s.sinkCarry(run); c != nil {
-				err = s.sink.Need(ctx, run, *c)
-			} else {
-				err = s.sink.Clear(ctx, id)
-			}
-			if err != nil {
-				slog.Warn("push: the sink did not take a session's need; trying again later", "run", id, "in", retry, "error", err)
+			if err = s.sinkClear(ctx, run, id); err != nil {
+				slog.Warn("push: the sink did not clear a need; trying again later", "run", id, "in", retry, "error", err)
 			}
 			if devicesErr != nil || err != nil {
 				wake = time.After(retry)
