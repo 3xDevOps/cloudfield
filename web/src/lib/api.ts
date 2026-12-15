@@ -1,6 +1,7 @@
 // The contract is docs/local-gateway.md: POST /api/v1/<rpc.method> with the
 // method's params as the body, bearer token from `aether gui`.
 
+import { ConnectionError, connectionMessage, type ConnectionOptions } from '@/lib/connection'
 import type {
   AccountAccess,
   AgentDefinition,
@@ -379,8 +380,8 @@ async function refusal(res: Response, label: string): Promise<ApiError> {
   // knowledge refusal as the wire words it.
   const text = err.message.startsWith(`${label}: `) || label.startsWith('knowledge.') ? err.message : `${label}: ${err.message}`
   const refused = new ApiError(res.status, text, err.code, err.data)
-  // A gateway may echo a secret in an error. Keep key-login responses out of the global upgrade notice.
-  const required = label === 'agent.login.api_key' ? null : upgradeRequired(refused)
+  // Keep credential responses in the page that requested them.
+  const required = label === 'agent.login.api_key' || label.startsWith('connection.') ? null : upgradeRequired(refused)
   if (required) upgradeListener(required)
   return refused
 }
@@ -426,6 +427,7 @@ export async function call<T>(method: string, params: unknown = {}, signal?: Abo
     signal,
     ...(keepalive ? { keepalive } : {}),
     ...(method === 'agent.login.api_key' && { redirect: 'error' }),
+    ...(method.startsWith('connection.') && { redirect: 'error', cache: 'no-store' }),
   })
   if (!res.ok) throw await refusal(res, method)
   return (await res.json()) as T
@@ -474,9 +476,23 @@ async function local<T>(
     // stops a profile-wide walk instead of just no longer waiting for it.
     signal,
     keepalive,
+    ...(verb.startsWith('connection.') && { redirect: 'error', cache: 'no-store' }),
   })
   if (!res.ok) throw await refusal(res, verb)
   return (await res.json()) as T
+}
+
+export async function connectionRequest<T>(method: string, params: object, options: ConnectionOptions): Promise<T> {
+  try {
+    const send = options.local ? local : call
+    return await send<T>(method, params, options.signal, options.keepalive)
+  } catch (error) {
+    if (!(error instanceof ApiError)) throw new ConnectionError(connectionMessage(error))
+    const code = error.code ?? error.status
+    const detail = typeof error.data?.detail === 'string' ? error.data.detail : 'Request refused.'
+    const action = typeof error.data?.action === 'string' ? error.data.action : undefined
+    throw new ConnectionError(`${code} ${detail}`, code, action)
+  }
 }
 
 export interface LocalForward {

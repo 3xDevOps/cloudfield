@@ -28,6 +28,7 @@ type Props = {
   enabled: boolean
   participating: boolean
   removalOnly?: boolean
+  onEmpty?: () => void
   target?: ConnectionTarget
 }
 
@@ -39,7 +40,7 @@ export function AssistantConnections(props: Props) {
   return <BoundConnections key={JSON.stringify([viewer, gateway, props.removalOnly, props.target])} {...props} viewer={viewer} />
 }
 
-function BoundConnections({ viewer, client, request, removalOnly = false, target }: Props & { viewer: string }) {
+function BoundConnections({ viewer, client, request, removalOnly = false, onEmpty, target }: Props & { viewer: string }) {
   const { ready, error, params: { gateway_link } } = useGatewayBinding(client)
   const [page, setPage] = useState<ConnectionPage>()
   const [retry, setRetry] = useState(0)
@@ -51,11 +52,11 @@ function BoundConnections({ viewer, client, request, removalOnly = false, target
   }, [ready, request, viewer, gateway_link, retry])
   if (error) return <Callout role="alert" tone="failed">{error}</Callout>
   if (!page) return null
-  return <Connections key={retry} page={page} removalOnly={removalOnly} target={target} reopen={() => { setPage(undefined); setRetry(retry + 1) }} />
+  return <Connections key={retry} page={page} removalOnly={removalOnly} onEmpty={onEmpty} target={target} reopen={() => { setPage(undefined); setRetry(retry + 1) }} />
 }
 
-function Connections({ page, removalOnly, target, reopen }: {
-  page: ConnectionPage; removalOnly: boolean; target?: ConnectionTarget; reopen: () => void
+function Connections({ page, removalOnly, onEmpty, target, reopen }: {
+  page: ConnectionPage; removalOnly: boolean; onEmpty?: () => void; target?: ConnectionTarget; reopen: () => void
 }) {
   const [catalog, setCatalog] = useState<Catalog>()
   const [error, setError] = useState('')
@@ -73,12 +74,15 @@ function Connections({ page, removalOnly, target, reopen }: {
         if (!live) return
         rows.push(...(result.connections ?? []))
         cursor = result.next_cursor
-        if (!cursor) setCatalog({ ...result, connections: rows })
+        if (!cursor) {
+          setCatalog({ ...result, connections: rows })
+          if (removalOnly && !rows.some((row) => row.epoch)) onEmpty?.()
+        }
       } while (cursor)
     }
     void read().catch((err) => { if (live) setError(connectionMessage(err)) })
     return () => { live = false }
-  }, [page, revision, removalOnly])
+  }, [page, revision, removalOnly, onEmpty])
   const refresh = () => { setAdding(false); setRevision((n) => n + 1) }
   const rows = catalog?.connections.filter((row) => !removalOnly || row.epoch)
   if (removalOnly && !error && !rows?.length) return null

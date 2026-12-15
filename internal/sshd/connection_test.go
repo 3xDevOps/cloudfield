@@ -34,6 +34,16 @@ func connectionFixture(t *testing.T) (*testEnv, context.Context, domain.Connecti
 		t.Fatal(err)
 	}
 	tool.Pin = fmt.Sprintf("%x", sha256.Sum256(descriptor))
+	service, err := connection.OpenSignIns(ctx, t.TempDir(), e.db, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := service.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	e.srv.cfg.ConnectionSignIn = service
 	e.srv.cfg.ConnectionAccess = func(context.Context, domain.MemberID) bool { return true }
 	e.srv.cfg.Services.Connections = &ConnectionService{DB: e.db, List: func(context.Context, domain.ConnectionMember, func(context.Context) error) ([]connection.Tool, error) {
 		return []connection.Tool{tool}, nil
@@ -314,16 +324,6 @@ func TestConnectionCatalogRechecksConsentAfterListing(t *testing.T) {
 
 func TestConnectionUpdateChangesOnlyNamedFields(t *testing.T) {
 	e, ctx, c, _ := connectionFixture(t)
-	service, err := connection.OpenSignIns(ctx, t.TempDir(), e.db, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := service.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	e.srv.cfg.ConnectionSignIn = service
 	_, perr := connectionRPC(t, e, ctx, e.member.ID, "connection.update", map[string]any{"id": c.ID, "generation": c.Generation, "label": "Books"})
 	if perr != nil {
 		t.Fatal(perr)

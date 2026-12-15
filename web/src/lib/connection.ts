@@ -67,31 +67,8 @@ export function connectionMessage(error: unknown) {
   return error instanceof ConnectionError ? error.message : 'Request failed. Check the connection before trying again.'
 }
 
-type Options = { local?: boolean; signal?: AbortSignal; keepalive?: boolean }
-export type ConnectionRequest = <T>(method: string, params: object, options: Options) => Promise<T>
-
-// Credential responses stay in the initiating page, including upgrade refusals.
-export function connectionRequest(bearer: () => string | null): ConnectionRequest {
-  return async (method, params, { local, signal, keepalive }) => {
-    try {
-      const token = bearer()
-      const response = await fetch(`/${local ? 'local' : 'api'}/v1/${method}`, {
-        method: 'POST', signal, keepalive, redirect: 'error', cache: 'no-store',
-        headers: { 'content-type': 'application/json', ...(token && { authorization: `Bearer ${token}` }) },
-        body: JSON.stringify(params),
-      })
-      const body = await response.json()
-      if (response.ok) return body
-      const { code, data } = body.error ?? {}
-      const number = typeof code === 'number' ? code : response.status
-      const detail = typeof data?.detail === 'string' ? data.detail : 'Request refused.'
-      throw new ConnectionError(`${number} ${detail}`, number, data?.action)
-    } catch (error) {
-      if (error instanceof ConnectionError) throw error
-      throw new ConnectionError(connectionMessage(error))
-    }
-  }
-}
+export type ConnectionOptions = { local?: boolean; signal?: AbortSignal; keepalive?: boolean }
+export type ConnectionRequest = <T>(method: string, params: object, options: ConnectionOptions) => Promise<T>
 
 export type ConnectionPage = ReturnType<typeof openConnections>
 
@@ -102,7 +79,7 @@ export function openConnections(request: ConnectionRequest, binding: { gateway_l
   function check() {
     if (controller.signal.aborted || !current()) throw new ConnectionError('Open Connections again.')
   }
-  async function call<T>(verb: string, params: object, options: Options = {}) {
+  async function call<T>(verb: string, params: object, options: ConnectionOptions = {}) {
     if (!options.keepalive) check()
     if (!local && !tab && verb !== 'catalog') throw new ConnectionError('Open Connections again.')
     const result = await request<T>(`connection.${verb}`, { ...params, ...binding, tab }, {
