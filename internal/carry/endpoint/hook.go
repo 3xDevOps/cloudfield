@@ -191,9 +191,16 @@ func (h *Handler) takePush(nonce string) *push {
 // quarantineEnv makes the objects of a push being received visible to a
 // git child. The object directory must be the repository's own quarantine.
 func quarantineEnv(repo string, req hookRequest) ([]string, error) {
-	objects := filepath.Join(repo, "objects") + string(filepath.Separator)
-	dir := filepath.Clean(req.ObjectDir)
-	if !strings.HasPrefix(dir, objects) || !strings.HasPrefix(filepath.Base(dir), "tmp_objdir-incoming-") {
+	// git names the quarantine from its working directory, symlinks resolved.
+	objects, err := filepath.EvalSymlinks(filepath.Join(repo, "objects"))
+	if err != nil {
+		return nil, fmt.Errorf("read the session repository: %w", err)
+	}
+	dir, err := filepath.EvalSymlinks(req.ObjectDir)
+	if err != nil {
+		return nil, errors.New("the push's object directory is not its repository's quarantine")
+	}
+	if !strings.HasPrefix(dir, objects+string(filepath.Separator)) || !strings.HasPrefix(filepath.Base(dir), "tmp_objdir-incoming-") {
 		return nil, errors.New("the push's object directory is not its repository's quarantine")
 	}
 	return []string{"GIT_OBJECT_DIRECTORY=" + dir, "GIT_ALTERNATE_OBJECT_DIRECTORIES=" + req.Alternates}, nil
