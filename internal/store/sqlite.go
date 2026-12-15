@@ -73,7 +73,7 @@ func Open(path string) (*DB, error) {
 		db.Close() //nolint:errcheck // migrate error takes precedence
 		return nil, err
 	}
-	return &DB{db: db, memory: &memorySettings{}}, nil
+	return &DB{db: db, memory: &memorySettings{purgeHooks: []MemoryPurgeHook{holdRulesForPurgeTx}}}, nil
 }
 
 // OpenReadOnly opens the database at path for reading alone: it creates

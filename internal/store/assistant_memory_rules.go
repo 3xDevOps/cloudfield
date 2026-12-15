@@ -1,0 +1,103 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/memstore"
+)
+
+// memoryRuleEntries keeps each member rule's rules/ entry in the member's
+// memory, in the rule's transaction.
+type memoryRuleEntries struct{}
+
+func (memoryRuleEntries) putRuleEntryTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, ruleID string, w RuleEntryWrite) (string, error) {
+	mw := memstore.Write{Slug: w.Slug, Body: w.Body, Reason: w.Reason, ReasonBy: w.ReasonBy, WrittenBy: memstore.ByPerson,
+		SourceKind: w.SourceKind, SourceRef: w.SourceRef, Trust: memstore.LevelPerson, State: memstore.StateActive,
+		WorkspaceID: w.Workspace, SaidAt: w.SaidAt}
+	if w.UntilAt != nil {
+		mw.UntilAt = *w.UntilAt
+	}
+	if w.UntilEvent != "" {
+		u, err := memstore.ParseUntilEvent(w.UntilEvent)
+		if err != nil {
+			return "", err
+		}
+		mw.UntilEvent = &u
+	}
+	e, err := putRuleEntryTx(ctx, tx, member, ruleID, mw)
+	if err != nil {
+		return "", err
+	}
+	if w.Supersedes == "" {
+		return e.ID, nil
+	}
+	// The successor carries the lineage's preference origin, so a later
+	// sync or mirror finds it.
+	if _, err = tx.ExecContext(ctx, `UPDATE assistant_memory SET
+		supersedes = ?1,
+		pref_origin = (SELECT pref_origin FROM assistant_memory WHERE member_id = ?2 AND id = ?1),
+		erase_on_edit = (SELECT erase_on_edit FROM assistant_memory WHERE member_id = ?2 AND id = ?1)
+		WHERE member_id = ?2 AND id = ?3`, w.Supersedes, member, e.ID); err != nil {
+		return "", fmt.Errorf("store: link rule entry: %w", mapConstraint(err, ErrConflict))
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE assistant_memory SET superseded_by = ? WHERE member_id = ? AND id = ?`,
+		e.ID, member, w.Supersedes); err != nil {
+		return "", fmt.Errorf("store: link rule entry: %w", err)
+	}
+	return e.ID, nil
+}
+
+func (memoryRuleEntries) setRuleEntryStateTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, entryID, state string) error {
+	return setRuleEntryStateTx(ctx, tx, member, entryID, memstore.State(state))
+}
+
+// mirrorPreferenceTx writes a change to a rule that came from a
+// preference back to its member_preferences row, found by the entry's
+// pref_origin, so switching off shows what the member last saw.
+func (memoryRuleEntries) mirrorPreferenceTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, entryID string, change RuleMirror) error {
+	var origin string
+	err := tx.QueryRowContext(ctx, `SELECT pref_origin FROM assistant_memory WHERE member_id = ? AND id = ?`, member, entryID).Scan(&origin)
+	if errors.Is(err, sql.ErrNoRows) {
+		return entryNotFound(entryID)
+	}
+	if err != nil {
+		return fmt.Errorf("store: mirror preference: %w", err)
+	}
+	if origin == "" {
+		return nil
+	}
+	now := time.Now().UnixMilli()
+	if change.Words != nil {
+		if _, err = tx.ExecContext(ctx, `UPDATE member_preferences SET text = ?, updated_at = max(updated_at + 1, ?)
+			WHERE member_id = ? AND id = ?`, *change.Words, now, member, origin); err != nil {
+			return fmt.Errorf("store: mirror preference: %w", err)
+		}
+	}
+	if change.Enabled != nil {
+		if _, err = tx.ExecContext(ctx, `UPDATE member_preferences SET enabled = ?, updated_at = max(updated_at + 1, ?)
+			WHERE member_id = ? AND id = ?`, *change.Enabled, now, member, origin); err != nil {
+			return fmt.Errorf("store: mirror preference: %w", err)
+		}
+	}
+	return nil
+}
+
+// holdRulesForPurgeTx follows each purged rules/ entry onto its rule: an
+// active enforced narrowing keeps its restriction without its words, any
+// other rule ends.
+func holdRulesForPurgeTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, purged []memstore.PurgedEntry) error {
+	for _, p := range purged {
+		if p.Kind != memstore.KindRule {
+			continue
+		}
+		if err := HoldRuleForForgetTx(ctx, tx, member, p.EntryID); err != nil {
+			return err
+		}
+	}
+	return nil
+}

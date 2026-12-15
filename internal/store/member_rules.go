@@ -64,25 +64,9 @@ type ruleEntries interface {
 	mirrorPreferenceTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, entryID string, change RuleMirror) error
 }
 
-type unwiredRuleEntries struct{}
-
-var errRuleEntriesUnwired = errors.New("store: the memory store that keeps rule entries is not available")
-
-func (unwiredRuleEntries) putRuleEntryTx(context.Context, *sql.Tx, domain.MemberID, string, RuleEntryWrite) (string, error) {
-	return "", errRuleEntriesUnwired
-}
-
-func (unwiredRuleEntries) setRuleEntryStateTx(context.Context, *sql.Tx, domain.MemberID, string, string) error {
-	return errRuleEntriesUnwired
-}
-
-func (unwiredRuleEntries) mirrorPreferenceTx(context.Context, *sql.Tx, domain.MemberID, string, RuleMirror) error {
-	return errRuleEntriesUnwired
-}
-
 func (d *DB) entries() ruleEntries {
 	if d.ruleEntries == nil {
-		return unwiredRuleEntries{}
+		return memoryRuleEntries{}
 	}
 	return d.ruleEntries
 }

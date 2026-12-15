@@ -1,0 +1,70 @@
+package store
+
+import (
+	"context"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/memstore"
+)
+
+func TestRuleEntriesFollowTheirRules(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	m := mustCreateMember(t, db)
+	entry := func(id string) memstore.Entry {
+		t.Helper()
+		e, err := db.GetMemoryEntry(ctx, m.ID, id, memstore.AudiencePage)
+		if err != nil {
+			t.Fatalf("entry %s: %v", id, err)
+		}
+		return e
+	}
+
+	first, err := db.AddMemberRule(ctx, enforced(m.ID, "ask me about migrations first", `{"path_glob":["**/migrations/**"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := entry(first.EntryID); e.Kind != memstore.KindRule || e.State != memstore.StateActive || e.RuleID != first.ID ||
+		e.Body != first.Words || e.Trust != memstore.LevelPerson || e.WrittenBy != memstore.ByPerson {
+		t.Fatalf("the rule's entry = %+v", e)
+	}
+	edit := enforced(m.ID, "ask me about database migrations first", `{"path_glob":["**/migrations/**"]}`)
+	edit.Supersedes, edit.BaseChangedAt = first.ID, first.ChangedAt
+	cur, err := db.AddMemberRule(ctx, edit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, now := entry(first.EntryID), entry(cur.EntryID)
+	if old.State != memstore.StateSuperseded || old.SupersededBy != now.ID || now.Supersedes != old.ID || now.State != memstore.StateActive {
+		t.Fatalf("after Edit the old entry = %+v, the new = %+v; want them linked, the new one active", old, now)
+	}
+	judgedRule, err := db.AddMemberRule(ctx, judged(m.ID, "ask me before merging anything"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, id := range []string{cur.EntryID, judgedRule.EntryID} {
+		e := entry(id)
+		if _, err = db.ForgetMemoryEntry(ctx, m.ID, id, e.Version, memstore.PurgeForget, "dev-phone",
+			func([]memstore.PurgedEntry) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{first.EntryID, cur.EntryID, judgedRule.EntryID} {
+		if _, err = db.GetMemoryEntry(ctx, m.ID, id, memstore.AudiencePage); !isNotFound(err) {
+			t.Fatalf("entry %s after Forget: %v", id, err)
+		}
+	}
+	held, err := db.GetMemberRule(ctx, m.ID, cur.ID)
+	if err != nil || held.State != "active" || !held.Held || held.Words != "" || held.EntryID != "" {
+		t.Fatalf("the enforced rule after Forget = %+v, %v; want its restriction kept with no words", held, err)
+	}
+	gone, err := db.GetMemberRule(ctx, m.ID, judgedRule.ID)
+	if err != nil || gone.State != "retired" || gone.EndedReason != "forgotten" || gone.Words != "" {
+		t.Fatalf("the judged rule after Forget = %+v, %v; want it ended with no words", gone, err)
+	}
+	if n := count(t, db, `SELECT COUNT(*) FROM member_rules WHERE member_id = ? AND words LIKE '%migrations%'`, m.ID); n != 0 {
+		t.Fatalf("%d rules still hold the forgotten words", n)
+	}
+}
