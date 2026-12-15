@@ -3,7 +3,9 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -117,6 +119,54 @@ func TestTerminalTextIsUntrustedClippedAndScreened(t *testing.T) {
 		text := untrustedText(t, out)
 		if _, plain := out["text"]; plain || strings.Contains(text, "ghp_") || !strings.Contains(text, "[secret]") || utf8.RuneCountInString(text) > 601 {
 			t.Fatalf("%s = %v; want its text only under untrusted, screened and at most 600 runes", action, out)
+		}
+	}
+}
+
+// pagedScreenCaller is screensCaller with a screen whose page at each row
+// offset is pages' reply, after the terminal and cursor; it refuses any
+// other offset.
+type pagedScreenCaller struct {
+	screensCaller
+	terminal, cursor string
+	pages            map[int]string
+}
+
+func (c *pagedScreenCaller) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
+	if method != protocol.MethodDevTerminalScreen {
+		return c.screensCaller.Call(ctx, method, params)
+	}
+	var p protocol.DevTerminalScreenParams
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: err.Error()}
+	}
+	page, ok := c.pages[p.RowOffset]
+	if !ok {
+		return nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: fmt.Sprintf("no page at row %d", p.RowOffset)}
+	}
+	return json.RawMessage(`{"terminal":` + c.terminal + `,"cursor":` + c.cursor + `,"screen_revision":7,"row_offset":` + strconv.Itoa(p.RowOffset) + `,` + page + `}`), nil
+}
+
+// TestScreenKeepsItsBottomRows: a screen reads as the rows that end on
+// the cursor's row, and as its last 600 runes when longer: the newest
+// output and the prompt are there.
+func TestScreenKeepsItsBottomRows(t *testing.T) {
+	wide := `{"terminal_id":"shell","incarnation":"inc-1","name":"dev server","started_by":"run_agent","cols":200,"rows":50,"process":{"state":"running"}}`
+	for _, tc := range []struct {
+		name   string
+		caller *pagedScreenCaller
+	}{
+		{"past the limit", &pagedScreenCaller{terminal: screensTerminal, cursor: `{"x":2,"y":13}`, pages: map[int]string{
+			0:  `"text":"` + strings.Repeat("old ", 200) + `","next_row":12`,
+			12: `"text":"build failed\n$ "`}}},
+		{"past the pages", &pagedScreenCaller{terminal: wide, cursor: `{"x":2,"y":49}`, pages: map[int]string{
+			0:  `"text":"top","next_row":1`,
+			42: `"text":"build failed\n$ "`}}},
+	} {
+		out := readScreens(t, screensSession(t, tc.caller), map[string]any{"action": "screen", "run_id": "run-1", "terminal_id": "shell"})
+		text := untrustedText(t, out)
+		if !strings.HasSuffix(text, "build failed\n$") || strings.Contains(text, "top") || utf8.RuneCountInString(text) > 601 || out["truncated"] != true {
+			t.Errorf("%s: screen = %q (%d runes), truncated %v; want its bottom rows, cut", tc.name, text, utf8.RuneCountInString(text), out["truncated"])
 		}
 	}
 }

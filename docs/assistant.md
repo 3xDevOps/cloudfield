@@ -593,13 +593,18 @@ the read answers `Linear is not connected: save a personal API key in Settings
 dev terminals and the preview browser as text: the terminals, their recent
 output and what their screen shows; the browser's state, its open pages and
 each page's console and network requests; who controls a terminal or the
-browser; and the ports the session listens on. Each text is cut at 600
-characters. It never gets terminal bytes, screen cells or colours: the tool
-socket refuses `dev.terminal.output` with `format` and `dev.terminal.wait` with
-`contains`, answering `invalid params: json: unknown field "format"` or
-`"contains"`. A read starts no released sandbox and no browser and takes no
-control; nothing the assistant can call types, clicks, navigates, snapshots a
-page or takes a screenshot.
+browser; and the ports the session listens on. The tool
+`aether_session_screens` reads terminal output 600 bytes at a time and cuts
+each text at 600 characters, a terminal or process name at 80; a screen keeps
+its last 600 characters, ending on the cursor's row, where the newest output
+is, or on a full-screen program's last row. A call straight to the tool socket gets what the server returns, screened:
+up to 8 KiB of output (`max_bytes`), one page of a screen of up to 256 cells,
+and up to 100 console or network entries. It never gets terminal bytes, screen
+cells or colours: the tool socket refuses `dev.terminal.output` with `format`
+and `dev.terminal.wait` with `contains`, answering `invalid params: json:
+unknown field "format"` or `"contains"`. A read starts no released sandbox and
+no browser and takes no control; nothing the assistant can call types, clicks,
+navigates, snapshots a page or takes a screenshot.
 
 **Pull requests** (`aether_pull_request`, method `pr.details`): a pull
 request's state, head commit, additions, deletions, changed files and the

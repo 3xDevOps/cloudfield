@@ -146,7 +146,9 @@ func readTerminal(ctx context.Context, c calls, in screensInput, target protocol
 		params := protocol.DevTerminalScreenParams{DevTerminalTarget: target}
 		var text strings.Builder
 		var res protocol.DevTerminalScreenResult
-		for range screensPagesMax {
+		skipped, last := false, 0
+		for page := range screensPagesMax {
+			res = protocol.DevTerminalScreenResult{}
 			if err := c.read(ctx, protocol.MethodDevTerminalScreen, params, &res); err != nil {
 				return "", nil, err
 			}
@@ -154,14 +156,28 @@ func readTerminal(ctx context.Context, c calls, in screensInput, target protocol
 				text.WriteByte('\n')
 			}
 			text.WriteString(res.Text)
-			if res.NextRow == nil || len([]rune(text.String())) >= maxText {
+			// The newest output ends on the cursor's row, or on the last row
+			// of a full-screen program's screen.
+			last = res.Cursor.Y
+			if res.Alternate {
+				last = int(res.Terminal.Rows) - 1
+			}
+			if res.NextRow == nil || *res.NextRow > last {
 				break
 			}
 			params.RowOffset, params.ColumnOffset, params.ExpectedScreenRevision = *res.NextRow, res.NextColumn, res.ScreenRevision
+			if from := last + 1 - (screensPagesMax-1)*protocol.MaxDevScreenCells/max(int(res.Terminal.Cols), 1); page == 0 && from > params.RowOffset {
+				params.RowOffset, params.ColumnOffset, skipped = from, 0, true
+				text.Reset()
+			}
 		}
+		screen := []rune(strings.TrimRight(text.String(), " \n"))
 		out["cols"], out["rows"], out["cursor"], out["screen_revision"], out["alternate"] = res.Terminal.Cols, res.Terminal.Rows, res.Cursor, res.ScreenRevision, res.Alternate
-		out["truncated"] = res.NextRow != nil || len([]rune(text.String())) > maxText
-		out["untrusted"] = map[string]any{"text": clip(text.String(), maxText)}
+		out["truncated"] = skipped || (res.NextRow != nil && *res.NextRow <= last) || len(screen) > maxText
+		if len(screen) > maxText {
+			screen = append([]rune("…"), screen[len(screen)-maxText:]...)
+		}
+		out["untrusted"] = map[string]any{"text": string(screen)}
 		return fmt.Sprintf("Screen of terminal %s at revision %d.", in.TerminalID, res.ScreenRevision), out, nil
 	}
 	params := protocol.DevTerminalWaitParams{DevTerminalTarget: target, TimeoutMS: in.TimeoutMS}
