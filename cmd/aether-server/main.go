@@ -406,7 +406,7 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.edgeReviewer = fs.Bool("edge-reviewer", false,
 		"let a connector authorized by the edge's reviewer account, for an app directory's review, act as the member an admin binds it to "+
 			"with cloudfield member link --reviewer; changed only on this host")
-	o.assistantAccess = fs.Bool("assistant-access", false,
+	o.assistantAccess = fs.Bool("assistant-access", true,
 		"let each member's assistant use the reads its guide lists under \"What it reads\" (docs/assistant.md)")
 	o.conflictCoordination = fs.Bool("conflict-coordination", true, "let overlapping sessions exchange coordination messages")
 	o.agentUpdate = fs.Bool("agent-update", true, "update a shipped agent installed in the member home before launching it")
