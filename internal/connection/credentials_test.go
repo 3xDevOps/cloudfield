@@ -50,7 +50,7 @@ func (s *testStore) GetConnectionMember(ctx context.Context, actor domain.Member
 	return m, nil
 }
 
-func (s *testStore) SignInConnection(ctx context.Context, actor domain.MemberID, id string, g int64, old, epoch string) (domain.ConnectionMember, error) {
+func (s *testStore) SignInConnection(ctx context.Context, actor domain.MemberID, id string, g int64, old, epoch string, tools ...domain.ConnectionTool) (domain.ConnectionMember, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	k := owner{actor, id}
@@ -58,7 +58,7 @@ func (s *testStore) SignInConnection(ctx context.Context, actor domain.MemberID,
 	if s.configs[id].Generation != g || s.configs[id].Disabled || m.Epoch != old {
 		return m, changed
 	}
-	m = domain.ConnectionMember{MemberID: actor, ConnectionID: id, Generation: g, Epoch: epoch, State: "active"}
+	m = domain.ConnectionMember{MemberID: actor, ConnectionID: id, Generation: g, Epoch: epoch, State: "active", ListRevision: 1}
 	s.members[k] = m
 	return m, nil
 }
@@ -84,18 +84,6 @@ func (s *testStore) ConnectionNeedsSignIn(ctx context.Context, actor domain.Memb
 	m.State = "needs_signin"
 	s.members[k] = m
 	return nil
-}
-
-func (s *testStore) ReplaceConnectionTools(ctx context.Context, actor domain.MemberID, m domain.ConnectionMember, tools []domain.ConnectionTool) (domain.ConnectionMember, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	k := owner{actor, m.ConnectionID}
-	if s.members[k].Epoch != m.Epoch {
-		return m, changed
-	}
-	m.ListRevision++
-	s.members[k] = m
-	return m, nil
 }
 
 func (s *testStore) ConnectionFiles(context.Context) ([]domain.Connection, []domain.ConnectionMember, error) {
@@ -218,9 +206,4 @@ func TestConnectionSecretLifecycle(t *testing.T) {
 	if _, err := s.signOut(ctx, b, "one", other.Epoch); err != nil {
 		t.Fatal(err)
 	}
-}
-
-func (s *testStore) InvalidateConnectionTools(ctx context.Context, actor domain.MemberID, m domain.ConnectionMember) error {
-	_, err := s.ReplaceConnectionTools(ctx, actor, m, nil)
-	return err
 }

@@ -340,7 +340,9 @@ func (d *DB) GetConnectionMember(ctx context.Context, actor domain.MemberID, id 
 	return m, err
 }
 
-func (d *DB) SignInConnection(ctx context.Context, actor domain.MemberID, id string, generation int64, expectedEpoch, newEpoch string) (domain.ConnectionMember, error) {
+// SignInConnection commits the initial tool list with the epoch. A nil list
+// means no fetch, while a non-nil empty list records a completed fetch.
+func (d *DB) SignInConnection(ctx context.Context, actor domain.MemberID, id string, generation int64, expectedEpoch, newEpoch string, tools ...domain.ConnectionTool) (domain.ConnectionMember, error) {
 	m := domain.ConnectionMember{ConnectionID: id, MemberID: actor, Generation: generation, Epoch: newEpoch, State: "active"}
 	err := d.inTx(ctx, func(tx *sql.Tx) error {
 		current, err := connectionMember(ctx, tx, actor, id, generation)
@@ -359,6 +361,11 @@ func (d *DB) SignInConnection(ctx context.Context, actor domain.MemberID, id str
 		if _, err = tx.ExecContext(ctx, `INSERT INTO connection_members(connection_id,member_id,generation,epoch,state)
 			VALUES (?,?,?,?,'active')`, id, actor, generation, newEpoch); err != nil {
 			return err
+		}
+		if tools != nil {
+			if err := publishConnectionTools(ctx, tx, &m, tools); err != nil {
+				return err
+			}
 		}
 		return connectionAudit(ctx, tx, actor, "signin", fmt.Sprintf("%s/%d", id, generation))
 	})
@@ -451,41 +458,45 @@ func (d *DB) ReplaceConnectionTools(ctx context.Context, actor domain.MemberID, 
 		if err := requireConnectionList(ctx, tx, actor, m, true); err != nil {
 			return err
 		}
-		current, err := connectionTargets(ctx, tx, m)
-		if err != nil {
-			return err
-		}
-		next := make(map[string]string, len(tools))
-		for _, tool := range tools {
-			if tool.Name == "" || !connectionDigest.MatchString(tool.Pin) || next[tool.Name] != "" {
-				return connectionError("invalid")
-			}
-			next[tool.Name] = tool.Pin
-		}
-		for _, old := range current {
-			if next[old.Name] == old.Pin {
-				delete(next, old.Name)
-				continue
-			}
-			if _, err = tx.ExecContext(ctx, `DELETE FROM connection_tools WHERE connection_id=? AND member_id=? AND name=?`, m.ConnectionID, actor, old.Name); err != nil {
-				return err
-			}
-		}
-		m.ListRevision++
-		for name, pin := range next {
-			if _, err = tx.ExecContext(ctx, `INSERT INTO connection_tools(connection_id,member_id,name,pin,tool_revision) VALUES (?,?,?,?,?)`,
-				m.ConnectionID, actor, name, pin, m.ListRevision); err != nil {
-				return err
-			}
-		}
-		m.ListedAt = time.Now().UTC()
-		_, err = tx.ExecContext(ctx, `UPDATE connection_members SET list_revision=?,listed_at=? WHERE connection_id=? AND member_id=?`, m.ListRevision, m.ListedAt.UnixNano(), m.ConnectionID, actor)
-		return err
+		return publishConnectionTools(ctx, tx, &m, tools)
 	})
 	if err != nil {
 		return domain.ConnectionMember{}, fmt.Errorf("store: replace connection tools: %w", err)
 	}
 	return m, nil
+}
+
+func publishConnectionTools(ctx context.Context, tx *sql.Tx, m *domain.ConnectionMember, tools []domain.ConnectionTool) error {
+	current, err := connectionTargets(ctx, tx, *m)
+	if err != nil {
+		return err
+	}
+	next := make(map[string]string, len(tools))
+	for _, tool := range tools {
+		if tool.Name == "" || !connectionDigest.MatchString(tool.Pin) || next[tool.Name] != "" {
+			return connectionError("invalid")
+		}
+		next[tool.Name] = tool.Pin
+	}
+	for _, old := range current {
+		if next[old.Name] == old.Pin {
+			delete(next, old.Name)
+			continue
+		}
+		if _, err = tx.ExecContext(ctx, `DELETE FROM connection_tools WHERE connection_id=? AND member_id=? AND name=?`, m.ConnectionID, m.MemberID, old.Name); err != nil {
+			return err
+		}
+	}
+	m.ListRevision++
+	for name, pin := range next {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO connection_tools(connection_id,member_id,name,pin,tool_revision) VALUES (?,?,?,?,?)`,
+			m.ConnectionID, m.MemberID, name, pin, m.ListRevision); err != nil {
+			return err
+		}
+	}
+	m.ListedAt = time.Now().UTC()
+	_, err = tx.ExecContext(ctx, `UPDATE connection_members SET list_revision=?,listed_at=? WHERE connection_id=? AND member_id=?`, m.ListRevision, m.ListedAt.UnixNano(), m.ConnectionID, m.MemberID)
+	return err
 }
 
 const connectionTargetSQL = `SELECT t.member_id,t.connection_id,m.generation,m.epoch,t.name,t.tool_revision,t.pin,

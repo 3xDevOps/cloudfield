@@ -670,3 +670,33 @@ func TestConnectionFailedRefreshPreservesUnchangedReviewRequest(t *testing.T) {
 	connectionReason(t, f.CheckConnectionTarget(ctx, f.user, empty, approved), "target_changed")
 	f.pending(t, 0)
 }
+
+func TestConnectionSignInCommitsInitialToolsWithEpoch(t *testing.T) {
+	f := newConnectionFixture(t)
+	ctx := f.Context
+	tool := projection("fetch", firstTool)
+	m, err := f.SignInConnection(ctx, f.user, f.ID, f.Generation, "", "first", tool)
+	connectionOK(t, err)
+	if m.ListRevision != 1 || m.ListedAt.IsZero() {
+		t.Fatal(m)
+	}
+	_, err = f.db.Exec(`CREATE TRIGGER stop_publish BEFORE INSERT ON connection_tools
+		BEGIN SELECT RAISE(ABORT, 'stop'); END`)
+	connectionOK(t, err)
+	_, err = f.SignInConnection(ctx, f.user, f.ID, f.Generation, m.Epoch, "second", projection("save", otherTool))
+	if err == nil {
+		t.Fatal("expected publication error")
+	}
+	current, err := f.GetConnectionMember(ctx, f.user, f.ID, f.Generation)
+	connectionOK(t, err)
+	tools, err := f.ListConnectionTools(ctx, f.user, current)
+	connectionOK(t, err)
+	if current != m || len(tools) != 1 || tools[0].Pin != tool.Pin {
+		t.Fatal(current, tools)
+	}
+	empty, err := f.SignInConnection(ctx, f.user, f.ID, f.Generation, m.Epoch, "third", []domain.ConnectionTool{}...)
+	connectionOK(t, err)
+	if empty.ListRevision != 1 || empty.ListedAt.IsZero() {
+		t.Fatal(empty)
+	}
+}

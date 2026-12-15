@@ -295,7 +295,7 @@ func (a *settingsCall) configure(p protocol.ConnectionConfigParams) (any, error)
 	if (cfg.OAuthMode != "registered" || retainDestination) && (p.ClientSecret != "" || p.ClientID != "") {
 		return nil, settingsError(protocol.CodeInvalidParams, "Choose Registered client.", "open")
 	}
-	saved, err := a.server.cfg.ConnectionSignIn.Configure(a.ctx, cfg.Endpoint, options, p.ClientSecret, func() (domain.Connection, error) {
+	saved, err := a.server.cfg.ConnectionSignIn.Configure(a.ctx, cfg.Endpoint, options, p.ClientSecret, cfg.Disabled, func() (domain.Connection, error) {
 		if cfg.Transport == "stdio" && !cfg.Disabled {
 			actor, err := a.server.memberFor(a.ctx, a.actor)
 			if err != nil {

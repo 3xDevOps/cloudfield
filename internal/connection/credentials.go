@@ -24,11 +24,9 @@ import (
 type SignInStore interface {
 	GetConnection(context.Context, domain.MemberID, string) (domain.Connection, error)
 	GetConnectionMember(context.Context, domain.MemberID, string, int64) (domain.ConnectionMember, error)
-	SignInConnection(context.Context, domain.MemberID, string, int64, string, string) (domain.ConnectionMember, error)
+	SignInConnection(context.Context, domain.MemberID, string, int64, string, string, ...domain.ConnectionTool) (domain.ConnectionMember, error)
 	SignOutConnection(context.Context, domain.MemberID, string, string) error
 	ConnectionNeedsSignIn(context.Context, domain.MemberID, domain.ConnectionMember) error
-	ReplaceConnectionTools(context.Context, domain.MemberID, domain.ConnectionMember, []domain.ConnectionTool) (domain.ConnectionMember, error)
-	InvalidateConnectionTools(context.Context, domain.MemberID, domain.ConnectionMember) error
 	ConnectionFiles(context.Context) ([]domain.Connection, []domain.ConnectionMember, error)
 }
 
@@ -319,10 +317,12 @@ type approved struct {
 	Secret   string      `json:"client_secret,omitempty"`
 }
 
-func (s *SignIns) Configure(ctx context.Context, resource string, options OAuthConfig, secret string, save func() (domain.Connection, error)) (domain.Connection, error) {
+func (s *SignIns) Configure(ctx context.Context, resource string, options OAuthConfig, secret string, disabled bool, save func() (domain.Connection, error)) (domain.Connection, error) {
 	var c domain.Connection
 	if options.ClientMode != "" {
-		if !options.valid() || ValidateEndpoint(resource) != nil || len(secret) > 16384 || options.AuthMethod == "none" && secret != "" {
+		if !options.valid() || ValidateEndpoint(resource) != nil || len(secret) > 16384 ||
+			options.AuthMethod == "none" && secret != "" ||
+			!disabled && options.AuthMethod != "none" && secret == "" {
 			return c, refusal("configuration", "invalid_client")
 		}
 	} else if secret != "" {
@@ -344,8 +344,7 @@ func (s *SignIns) Configure(ctx context.Context, resource string, options OAuthC
 		if c.Endpoint != resource ||
 			c.OAuthDigest != OAuthDigest(options) ||
 			c.OAuthMode != options.ClientMode ||
-			options.ClientMode == "" ||
-			!c.Disabled && options.AuthMethod != "none" && secret == "" {
+			options.ClientMode == "" || c.Disabled != disabled {
 			err = errBinding
 		} else {
 			err = s.write(configFile(c), approved{resource, options, secret})
@@ -507,7 +506,7 @@ func (s *SignIns) credential(ctx context.Context, m domain.ConnectionMember, fai
 	defer stop()
 	l.refreshing = true
 	s.mu.Unlock()
-	updated, err := s.net.refresh(ctx, reg, r)
+	updated, retryable, err := s.net.refresh(ctx, reg, r)
 	s.mu.Lock()
 	l.refreshing = false
 	if l.ctx.Err() != nil {
@@ -516,11 +515,18 @@ func (s *SignIns) credential(ctx context.Context, m domain.ConnectionMember, fai
 	if _, now, check := s.current(context.WithoutCancel(ctx), m); check != nil || now != l {
 		return empty, errBinding
 	}
-	if err == nil {
-		err = s.write(memberFile(m), updated)
+	if err != nil && !retryable {
+		return empty, s.needsSignIn(ctx, m, err)
+	}
+	if retryable {
+		r.Rotating = false
+		updated = r
+	}
+	if saveErr := s.write(memberFile(m), updated); saveErr != nil {
+		return empty, s.needsSignIn(ctx, m, saveErr)
 	}
 	if err != nil {
-		return empty, s.needsSignIn(ctx, m, err)
+		return empty, err
 	}
 	return updated, nil
 }

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
 	"strings"
@@ -76,7 +77,7 @@ func testOAuth(t *testing.T) *oauthTest {
 	c := f.db.configs["one"]
 	c.OAuthMode = options.ClientMode
 	c.OAuthDigest = OAuthDigest(options)
-	_, err = s.Configure(ctx, c.Endpoint, options, "", func() (domain.Connection, error) { f.db.configs[c.ID] = c; return c, nil })
+	_, err = s.Configure(ctx, c.Endpoint, options, "", c.Disabled, func() (domain.Connection, error) { f.db.configs[c.ID] = c; return c, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +296,7 @@ func TestConnectionClientSecretBoundToGenerationAndIssuer(t *testing.T) {
 	c.Generation++
 	c.OAuthMode = opts.ClientMode
 	c.OAuthDigest = OAuthDigest(opts)
-	_, err := f.Configure(ctx, c.Endpoint, opts, "made-up-secret", func() (domain.Connection, error) { f.db.configs[c.ID] = c; return c, nil })
+	_, err := f.Configure(ctx, c.Endpoint, opts, "made-up-secret", c.Disabled, func() (domain.Connection, error) { f.db.configs[c.ID] = c; return c, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -463,7 +464,7 @@ func TestConnectionDisableDropsSecretAndRetainsApproval(t *testing.T) {
 		if disabled {
 			secret = ""
 		}
-		_, err = f.Configure(ctx, c.Endpoint, options, secret, func() (domain.Connection, error) { f.db.configs[c.ID] = c; return c, nil })
+		_, err = f.Configure(ctx, c.Endpoint, options, secret, c.Disabled, func() (domain.Connection, error) { f.db.configs[c.ID] = c; return c, nil })
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -604,5 +605,153 @@ func TestConnectionProtectedResourcePath(t *testing.T) {
 		if (err == nil) != missing {
 			t.Fatal(missing, err)
 		}
+	}
+}
+
+func TestConnectionExchangeKeepsPrivateValuesOffResource(t *testing.T) {
+	const issuer = "https://issuer.example.com"
+	for _, field := range []string{"client_secret", "code_verifier", "code", "refresh_token"} {
+		t.Run(field, func(t *testing.T) {
+			f := testOAuth(t)
+			ctx := t.Context()
+			c := f.db.configs["one"]
+			var exchange, authenticated atomic.Int32
+			f.net = testNetwork(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch "https://" + r.Host + r.URL.Path {
+				case c.Endpoint:
+					if r.Header.Get("Authorization") != "" {
+						authenticated.Add(1)
+					}
+					w.WriteHeader(http.StatusUnauthorized)
+				case testOrigin + "/.well-known/oauth-protected-resource/mcp":
+					_, _ = fmt.Fprintf(w, `{"resource":%q,"authorization_servers":[%q]}`, c.Endpoint, issuer)
+				case issuer + "/.well-known/oauth-authorization-server":
+					_, _ = fmt.Fprintf(w, `{"issuer":%q,"authorization_endpoint":%q,"token_endpoint":%q,"response_types_supported":["code"],"code_challenge_methods_supported":["S256"],"token_endpoint_auth_methods_supported":["client_secret_post"]}`, issuer, issuer+"/authorize", issuer+"/token")
+				case issuer + "/token":
+					exchange.Add(1)
+					access, refresh := "prefix-"+r.PostFormValue(field), "sample-refresh"
+					if field == "refresh_token" {
+						access = refresh
+					} else if r.PostFormValue(field) == "" {
+						t.Error("expected exchange field", field)
+					}
+					_, _ = fmt.Fprintf(w, `{"token_type":"Bearer","access_token":%q,"refresh_token":%q}`, access, refresh)
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			o := OAuthConfig{
+				ClientMode: "registered", ClientID: "sample", AuthMethod: "client_secret_post", AnyPort: true,
+				Issuer: issuer, AuthorizationEndpoint: issuer + "/authorize", TokenEndpoint: issuer + "/token",
+			}
+			c.Generation++
+			c.OAuthMode, c.OAuthDigest = o.ClientMode, OAuthDigest(o)
+			_, err := f.Configure(ctx, c.Endpoint, o, "sample-secret", c.Disabled, func() (domain.Connection, error) {
+				f.db.configs[c.ID] = c
+				return c, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			start, err := f.Handle(ctx, f.p, protocol.MethodConnectionSignInStart, protocol.ConnectionSignInParams{ConnectionID: c.ID, Generation: c.Generation, Port: 45987}, allow)
+			if err != nil {
+				t.Fatal(err)
+			}
+			params := protocol.ConnectionSignInParams{Handle: start.Handle, ConnectionReturn: protocol.ConnectionReturn{State: start.State, Code: "sample-code", Issuer: issuer}}
+			_, err = f.Handle(ctx, f.p, protocol.MethodConnectionSignInFinish, params, allow)
+			var auth *AuthError
+			if !errors.As(err, &auth) || auth.Operation != "exchange" || auth.Code != "invalid_response" || exchange.Load() != 1 || authenticated.Load() != 0 {
+				t.Fatal("exchange", exchange.Load(), "authenticated requests", authenticated.Load(), err)
+			}
+		})
+	}
+}
+
+func TestConnectionTransientRefreshPreservesGrant(t *testing.T) {
+	for _, failure := range []string{"temporarily_unavailable", "dns"} {
+		t.Run(failure, func(t *testing.T) {
+			f := testOAuth(t)
+			ctx := t.Context()
+			m := f.login(t)
+			op, cancel, err := f.Operation(ctx, m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer cancel()
+			before, err := f.readMember(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			original := f.net
+			if failure == "dns" {
+				f.net.lookup = func(context.Context, string, string) ([]netip.Addr, error) { return nil, changed }
+			} else {
+				f.net = testNetwork(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path != "/token" || r.PostFormValue("refresh_token") != before.Refresh {
+						t.Error("expected refresh")
+					}
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusServiceUnavailable)
+					_, _ = io.WriteString(w, `{"error":"temporarily_unavailable"}`)
+				}))
+			}
+			_, err = f.credential(ctx, m, before.Access)
+			var auth *AuthError
+			if !errors.As(err, &auth) || auth.NeedsSignIn || auth.Operation != "refresh" {
+				t.Fatal("refresh", err)
+			}
+			if failure != "dns" && (auth.StatusCode != http.StatusServiceUnavailable || auth.Code != failure) {
+				t.Fatal(auth)
+			}
+			if got, err := f.db.GetConnectionMember(ctx, m.MemberID, m.ConnectionID, m.Generation); err != nil || got != m {
+				t.Fatal(got, err)
+			}
+			if saved, err := f.readMember(m); err != nil || saved.Refresh != before.Refresh || saved.Access != before.Access {
+				t.Fatal("retained grant", err)
+			}
+			f.net = original
+			after, err := f.credential(op, m, before.Access)
+			if err != nil || after.Epoch != m.Epoch || after.Refresh == before.Refresh || f.auth.Count("reader", "refresh_token") != 1 {
+				t.Fatal("retry", err)
+			}
+		})
+	}
+}
+
+func TestConnectionRefreshRequiresSignInAfterLostRotationOrInvalidGrant(t *testing.T) {
+	for _, failure := range []string{"lost", "invalid_grant"} {
+		t.Run(failure, func(t *testing.T) {
+			f := testOAuth(t)
+			ctx := t.Context()
+			m := f.login(t)
+			before, err := f.readMember(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.net = testNetwork(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if failure == "lost" {
+					f.auth.ServeHTTP(httptest.NewRecorder(), r)
+					panic(http.ErrAbortHandler)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = io.WriteString(w, `{"error":"invalid_grant"}`)
+			}))
+			_, err = f.credential(ctx, m, before.Access)
+			var auth *AuthError
+			if !errors.As(err, &auth) || !auth.NeedsSignIn {
+				t.Fatal(err)
+			}
+			if failure == "lost" && f.auth.Count("reader", "refresh_token") != 1 {
+				t.Fatal("expected one rotation")
+			}
+			if got, err := f.db.GetConnectionMember(ctx, m.MemberID, m.ConnectionID, m.Generation); err != nil || got.State != "needs_signin" {
+				t.Fatal(got, err)
+			}
+			if _, err := os.Stat(f.path(memberFile(m))); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal(err)
+			}
+		})
 	}
 }

@@ -9,13 +9,16 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"mime"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
@@ -317,18 +320,17 @@ func (n network) exchange(ctx context.Context, reg registration, scopes []string
 		return empty, fail
 	}
 	if resp.StatusCode != 200 || result.Error != "" {
+		if result.Access != "" || result.Refresh != "" {
+			return empty, fail
+		}
 		switch result.Error {
 		case "invalid_grant", "invalid_scope", "invalid_client", "unauthorized_client", "invalid_request", "access_denied", "temporarily_unavailable":
 			fail.Code = result.Error
 		}
 		return empty, fail
 	}
-	for _, private := range []string{reg.ClientSecret, form.Get("code"), form.Get("code_verifier"), form.Get("refresh_token")} {
-		if private != "" && result.Access == private {
-			return empty, fail
-		}
-	}
-	if !strings.EqualFold(result.Type, "bearer") || !validBearer(result.Access) || len(result.Refresh) > 16384 {
+	if !strings.EqualFold(result.Type, "bearer") || !validBearer(result.Access) || len(result.Refresh) > 16384 ||
+		echoes([]byte(result.Access), reg.ClientSecret, form.Get("code"), form.Get("code_verifier"), form.Get("refresh_token"), result.Refresh) {
 		return empty, fail
 	}
 	if result.Scope != nil {
@@ -349,16 +351,23 @@ func (n network) exchange(ctx context.Context, reg registration, scopes []string
 	return r, nil
 }
 
-func (n network) refresh(ctx context.Context, reg registration, r credential) (credential, error) {
+func (n network) refresh(ctx context.Context, reg registration, r credential) (credential, bool, error) {
+	var connected atomic.Bool
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
+	})
 	result, err := n.exchange(ctx, reg, r.Scope, url.Values{"refresh_token": {r.Refresh}})
 	if err != nil {
-		return credential{}, err
+		// Reuse a single-use grant only before dispatch or on an explicit temporary refusal.
+		var auth *AuthError
+		retryable := !connected.Load() || errors.As(err, &auth) && auth.Code == "temporarily_unavailable"
+		return credential{}, retryable, err
 	}
 	if result.Refresh != "" {
 		r.Refresh = result.Refresh
 	}
 	r.Scope, r.Access, r.Expiry, r.Rotating = result.Scope, result.Access, result.Expiry, false
-	return r, nil
+	return r, false, nil
 }
 
 type attempt struct {
@@ -708,7 +717,13 @@ func (s *SignIns) activate(ctx context.Context, a *attempt, r credential, check 
 			return empty, err
 		}
 	}
-	m, err := s.store.SignInConnection(ctx, member, c.ID, c.Generation, a.epoch, r.Epoch)
+	if err = check(ctx); err != nil {
+		return empty, errors.Join(err, s.erase(name))
+	}
+	if !time.Now().Before(a.expires) || ctx.Err() != nil {
+		return empty, errors.Join(errExpired, s.erase(name))
+	}
+	m, err := s.store.SignInConnection(ctx, member, c.ID, c.Generation, a.epoch, r.Epoch, pins...)
 	if err != nil {
 		return empty, errors.Join(errBinding, s.erase(name))
 	}
@@ -717,13 +732,8 @@ func (s *SignIns) activate(ctx context.Context, a *attempt, r credential, check 
 		old := m
 		old.Epoch = a.epoch
 		if err = s.erase(memberFile(old)); err != nil {
-			return empty, err
+			slog.WarnContext(ctx, "Connection credential cleanup pending reconciliation", "error", err)
 		}
 	}
-	updated, err := s.store.ReplaceConnectionTools(ctx, member, m, pins)
-	if err != nil {
-		invalidate := s.store.InvalidateConnectionTools(context.WithoutCancel(ctx), member, m)
-		return empty, errors.Join(errBinding, invalidate)
-	}
-	return updated, nil
+	return m, nil
 }
