@@ -16,8 +16,8 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Grant store | landed, in `7a6950725` | 0 | 2 done | 0 |
 | Setup | landed, in `7a6950725` | 0 | 2 and design done | 0 |
 | Main merge (M1) | landed, `7a6950725` | 0 | none: a merge | 0 |
-| Setup rules, store side | `029f65d07` on `cloudfield/c1b-setup-rules-1` | 0 known | round 2 running | 2-3 |
-| Widening writer, store side | `3aa89ce9b` | 0 known | round 2 running | 2-3 |
+| Setup rules, store side | landed, in `3aa89ce9b` | 1 low, fixed with the setup follow-ups | 2 done | 0 |
+| Widening writer, store side | landed, `3aa89ce9b` | 0 | 2 done | 0 |
 | Setup: production wiring and rules half | `fb92ab20c` | 0 | not reviewed; waits on the rule writer | 2-3 after it |
 | Home view | `1d3ab4d7f`, fixes not pushed | 9 fixed locally, in their landing run | round 2 of the reset fixes next, then the security pass | 5-7 |
 | Carried sets and owner request | `f127230e1` | 21 from round 2, triage owed | round 2 done by two readers; fixes, then the security pass | 10-14 |
