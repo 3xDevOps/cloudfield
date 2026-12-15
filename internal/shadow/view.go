@@ -27,8 +27,9 @@ var answers = map[string]bool{"answered": true, "answered_late": true}
 const noteUnreached = "Your Assistant's reason cites a workspace you no longer reach."
 
 // View returns the viewer's picks for keys. It is the only way a surface
-// gets a pick: a hidden pick of an open item comes back as Hidden and
-// nothing else, and evidence the viewer no longer reaches is left out
+// gets a pick: a pick of an item in a workspace the viewer no longer
+// reaches is left out, a hidden pick of an open item comes back as Hidden
+// and nothing else, and evidence the viewer no longer reaches is left out
 // with the reason.
 func (r *Recorder) View(ctx context.Context, viewer domain.MemberID, keys []string) (map[string]PickView, error) {
 	rows, err := r.Store.Picks(ctx, viewer, keys)
@@ -37,11 +38,13 @@ func (r *Recorder) View(ctx context.Context, viewer domain.MemberID, keys []stri
 	}
 	out := make(map[string]PickView, len(rows))
 	for k, row := range rows {
-		v, err := r.view(ctx, viewer, row)
+		v, ok, err := r.view(ctx, viewer, row)
 		if err != nil {
 			return nil, err
 		}
-		out[k] = v
+		if ok {
+			out[k] = v
+		}
 	}
 	return out, nil
 }
@@ -59,24 +62,35 @@ func (r *Recorder) AssistantView(ctx context.Context, member domain.MemberID, ke
 		if row.RevealedAt == nil {
 			continue
 		}
-		v, err := r.view(ctx, member, row)
+		v, ok, err := r.view(ctx, member, row)
 		if err != nil {
 			return nil, err
 		}
-		out[k] = v
+		if ok {
+			out[k] = v
+		}
 	}
 	return out, nil
 }
 
-func (r *Recorder) view(ctx context.Context, viewer domain.MemberID, row PickRow) (PickView, error) {
+// view is what viewer may see of row, and false when its item is in a
+// workspace viewer no longer reaches.
+func (r *Recorder) view(ctx context.Context, viewer domain.MemberID, row PickRow) (PickView, bool, error) {
+	reached, err := r.Reach.ReachesWorkspace(ctx, viewer, row.Item.Workspace)
+	if err != nil {
+		return PickView{}, false, fmt.Errorf("shadow: view pick %s: %w", row.Item.Key, err)
+	}
+	if !reached {
+		return PickView{}, false, nil
+	}
 	if row.Hidden && row.RevealedAt == nil {
-		return PickView{Hidden: true}, nil
+		return PickView{Hidden: true}, true, nil
 	}
 	v := PickView{Pick: row.Pick, Reason: row.Reason, Hidden: row.Hidden, RevealedAt: row.RevealedAt, CallID: row.CallID}
 	for _, ref := range row.Evidence {
 		ok, err := r.Reach.Reaches(ctx, viewer, ref)
 		if err != nil {
-			return PickView{}, fmt.Errorf("shadow: view pick %s: %w", row.Item.Key, err)
+			return PickView{}, false, fmt.Errorf("shadow: view pick %s: %w", row.Item.Key, err)
 		}
 		if ok {
 			v.Evidence = append(v.Evidence, ref)
@@ -84,7 +98,7 @@ func (r *Recorder) view(ctx context.Context, viewer domain.MemberID, row PickRow
 			v.Reason, v.Note = "", noteUnreached
 		}
 	}
-	return v, nil
+	return v, true, nil
 }
 
 // ListQuery pages a member's records.
@@ -136,16 +150,12 @@ func (r *Recorder) List(ctx context.Context, member domain.MemberID, q ListQuery
 	}
 	out := make([]Record, 0, len(rows))
 	for _, row := range rows {
-		ok, err := r.Reach.ReachesWorkspace(ctx, member, row.Item.Workspace)
+		v, ok, err := r.view(ctx, member, row)
 		if err != nil {
-			return nil, "", fmt.Errorf("shadow: list picks: %w", err)
+			return nil, "", err
 		}
 		if !ok {
 			continue
-		}
-		v, err := r.view(ctx, member, row)
-		if err != nil {
-			return nil, "", err
 		}
 		rec := Record{Item: row.Item, View: v, Wake: row.Wake, Level: row.Level, LevelVerdict: row.Verdict,
 			Door: row.Door, CardID: row.CardID, ClosedAs: row.ClosedAs, AnswerActor: row.Actor, Agreement: row.Agreement,
@@ -158,21 +168,23 @@ func (r *Recorder) List(ctx context.Context, member domain.MemberID, q ListQuery
 	return out, next, nil
 }
 
-// Handled returns the need keys of the items a wake recorded a pick or
-// parked a card for: a question as question:<id>, a permission request as
-// input:<run>:<request>.
+// Handled returns the need keys a wake recorded a pick or parked a card
+// for: a question as question:<id>, a permission request as
+// input:<run>:<request>, a parked call as the need it answers.
 func (r *Recorder) Handled(ctx context.Context, member domain.MemberID, wake string) (map[string]bool, error) {
-	keys, err := r.Store.WakeItems(ctx, member, wake, []string{DoorRecorded, DoorPark})
+	items, err := r.Store.WakeItems(ctx, member, wake, []string{DoorRecorded, DoorPark})
 	if err != nil {
 		return nil, fmt.Errorf("shadow: items wake %s handled: %w", wake, err)
 	}
 	out := map[string]bool{}
-	for _, k := range keys {
+	for _, it := range items {
 		switch {
-		case strings.HasPrefix(k, "question:"):
-			out[k] = true
-		case strings.HasPrefix(k, "permission:"):
-			out["input:"+strings.TrimPrefix(k, "permission:")] = true
+		case it.Door == DoorPark:
+			out[it.Need] = true
+		case strings.HasPrefix(it.Key, "question:"):
+			out[it.Key] = true
+		case strings.HasPrefix(it.Key, "permission:"):
+			out["input:"+strings.TrimPrefix(it.Key, "permission:")] = true
 		}
 	}
 	return out, nil

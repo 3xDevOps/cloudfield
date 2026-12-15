@@ -2,6 +2,7 @@ package shadow
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -86,6 +87,9 @@ const fillBatch = 200
 // recorded call without that verdict. floor is asked first; a call it
 // refuses is recorded as refuse, whatever the condition says.
 func Fill(ctx context.Context, s VerdictStore, conds []Condition, floor Floor) error {
+	if len(conds) > 0 && floor == nil {
+		return errors.New("shadow: fill: conditions run only behind the floor")
+	}
 	for _, cond := range conds {
 		if cond.Version() < 1 {
 			return fmt.Errorf("shadow: condition %s has version %d; versions start at 1", cond.Name(), cond.Version())
@@ -116,11 +120,9 @@ func Fill(ctx context.Context, s VerdictStore, conds []Condition, floor Floor) e
 
 func dryRun(ctx context.Context, cond Condition, floor Floor, c Row, level int) (VerdictRow, error) {
 	v := VerdictRow{CallID: c.ID, Level: level, Condition: cond.Name(), ConditionVersion: cond.Version(), At: time.Now().UTC()}
-	if floor != nil {
-		if refused, reason := floor(ctx, c.Call, c.Facts); refused {
-			v.Verdict, v.Reason, v.FloorRefused = VerdictRefuse, reason, true
-			return v, nil
-		}
+	if refused, reason := floor(ctx, c.Call, c.Facts); refused {
+		v.Verdict, v.Reason, v.FloorRefused = VerdictRefuse, reason, true
+		return v, nil
 	}
 	verdict, reason, err := cond.DryRun(ctx, c.Call, c.Facts, level)
 	if err != nil {

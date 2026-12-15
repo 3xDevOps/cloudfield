@@ -3687,8 +3687,12 @@ END;
 	// verdicts per call, authority level and condition version. Agreement
 	// is same or different only for a person's answer, never a standing
 	// choice, at the version picked from, on an item not revealed before.
-	// A call recorded on a question that closed meanwhile is revealed with
-	// that close in the same transaction.
+	// A call is written only from a wake context of its member, on an item
+	// that is the member's in the same transaction; on an item that closed
+	// meanwhile it is revealed with that close there. A call keeps the
+	// item version it was made at, and a park the need it answers. A
+	// permission request's close is logged by item key, so a call recorded
+	// after it is revealed too.
 	`
 CREATE TABLE assistant_picks (
 	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
@@ -3702,8 +3706,8 @@ CREATE TABLE assistant_picks (
 	reason TEXT NOT NULL DEFAULT '',
 	call_id TEXT NOT NULL,
 	revealed_at INTEGER,
-	closed_as TEXT NOT NULL DEFAULT '' CHECK (closed_as IN ('', 'answered', 'answered_late', 'defaulted', 'dismissed',
-		'withdrawn', 'superseded', 'cancelled', 'approved', 'declined', 'expired')),
+	closed_as TEXT NOT NULL DEFAULT '' CHECK (closed_as IN ('', 'answered', 'answered_late', 'answered_by_standing', 'overruled',
+		'defaulted', 'dismissed', 'withdrawn', 'superseded', 'cancelled', 'approved', 'declined', 'expired')),
 	answer TEXT NOT NULL DEFAULT '',
 	answer_actor TEXT NOT NULL DEFAULT '',
 	answer_voucher TEXT NOT NULL DEFAULT '',
@@ -3727,6 +3731,8 @@ CREATE TABLE shadow_calls (
 	id TEXT PRIMARY KEY,
 	member_id TEXT NOT NULL,
 	item_key TEXT NOT NULL,
+	item_version INTEGER NOT NULL,
+	need TEXT NOT NULL DEFAULT '',
 	wake_id TEXT NOT NULL,
 	context_id TEXT NOT NULL,
 	context_level TEXT NOT NULL CHECK (context_level IN ('person', 'server', 'own', 'team', 'outside')),
@@ -3746,6 +3752,7 @@ CREATE TABLE shadow_calls (
 	facts TEXT NOT NULL,
 	facts_version INTEGER NOT NULL,
 	created_at INTEGER NOT NULL,
+	CHECK ((door = 'park') = (need <> '')),
 	FOREIGN KEY (member_id, item_key) REFERENCES assistant_picks(member_id, item_key) ON DELETE CASCADE
 );
 CREATE INDEX idx_shadow_calls_member ON shadow_calls(member_id, created_at);
@@ -3761,6 +3768,15 @@ CREATE TABLE shadow_verdicts (
 	evaluated_at INTEGER NOT NULL,
 	CHECK (floor_refused = 0 OR verdict <> 'pass'),
 	PRIMARY KEY (call_id, authority_level, condition, condition_version)
+);
+CREATE TABLE shadow_item_closes (
+	item_key TEXT PRIMARY KEY,
+	closed_as TEXT NOT NULL,
+	answer TEXT NOT NULL,
+	answer_actor TEXT NOT NULL,
+	answer_voucher TEXT NOT NULL,
+	answer_version INTEGER NOT NULL,
+	closed_at INTEGER NOT NULL
 );
 `,
 }

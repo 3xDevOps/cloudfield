@@ -81,7 +81,10 @@ type Facts map[string]json.RawMessage
 
 // Call is one call a wake turn made on an item.
 type Call struct {
-	Item         Item
+	Item Item
+	// Wake is the turn the server started the call in, never a value the
+	// model sent. Context, Level and Trees are that turn's, read from its
+	// stored context where the call is written.
 	Wake         string
 	Context      string
 	Level        contextlevel.Level
@@ -91,6 +94,9 @@ type Call struct {
 	Params       json.RawMessage
 	Door         string
 	CardID       string
+	// Need is the need key of the event a parked call answers, as the
+	// server resolved it from the turn; "" for any other door.
+	Need         string
 	Pick, Reason string
 	Evidence     []Ref
 	Cites        []Cite
@@ -150,9 +156,15 @@ type Store interface {
 	Picks(ctx context.Context, member domain.MemberID, keys []string) (map[string]PickRow, error)
 	// ListPicks pages the member's picks, newest first.
 	ListPicks(ctx context.Context, member domain.MemberID, q ListQuery) ([]PickRow, string, error)
-	// WakeItems lists the item keys a wake recorded a call for with one of
+	// WakeItems lists the items a wake recorded a call for with one of
 	// doors.
-	WakeItems(ctx context.Context, member domain.MemberID, wake string, doors []string) ([]string, error)
+	WakeItems(ctx context.Context, member domain.MemberID, wake string, doors []string) ([]WakeItem, error)
+}
+
+// WakeItem is an item a wake recorded a call for, and the need a parked
+// call answers.
+type WakeItem struct {
+	Key, Door, Need string
 }
 
 // Reach answers what a member may see.
@@ -180,6 +192,10 @@ type Recorder struct {
 // ErrNotYours refuses a call on an item that is not the member's.
 var ErrNotYours = errors.New("not yours")
 
+// ErrNotTurn refuses a call that is not from a wake turn of the item's
+// member.
+var ErrNotTurn = errors.New("not from a turn your Assistant started on its own")
+
 // Record checks c and writes it with its item's pick, and returns the
 // call's id.
 func (r *Recorder) Record(ctx context.Context, c Call) (string, error) {
@@ -189,14 +205,20 @@ func (r *Recorder) Record(ctx context.Context, c Call) (string, error) {
 	}
 	switch c.Door {
 	case DoorRecorded:
-		if c.CardID != "" || !drawable(c.Item.Key) {
+		if c.CardID != "" || c.Need != "" || !drawable(c.Item.Key) {
 			return "", fmt.Errorf("shadow: %s: a recorded answer is on a question or permission request and raises no card", m)
 		}
 	case DoorPark:
 		if c.CardID == "" || c.Item.Key != CallItem(c.CardID) {
 			return "", fmt.Errorf("shadow: %s: a parked call is recorded on its own card's item", m)
 		}
+		if c.Need == "" {
+			return "", fmt.Errorf("shadow: %s: a parked call names the need it answers", m)
+		}
 	case DoorPass:
+		if c.Need != "" {
+			return "", fmt.Errorf("shadow: %s: only a parked call names a need", m)
+		}
 	default:
 		return "", fmt.Errorf("shadow: %s: a call the door answered %q is not recorded here", m, c.Door)
 	}
@@ -248,6 +270,9 @@ func (r *Recorder) Record(ctx context.Context, c Call) (string, error) {
 			return failed(err)
 		}
 	}
+	if row.Params, err = checkedParams(c.Params, row.Evidence, row.Cites); err != nil {
+		return "", fmt.Errorf("%s: %w", m, err)
+	}
 	if row.ID, err = newCallID(); err != nil {
 		return failed(err)
 	}
@@ -255,6 +280,42 @@ func (r *Recorder) Record(ctx context.Context, c Call) (string, error) {
 		return failed(err)
 	}
 	return row.ID, nil
+}
+
+// checkedParams is params with its evidence and cites replaced by the
+// ones that passed the checks, so a dropped reference is kept nowhere.
+func checkedParams(params json.RawMessage, evidence []Ref, cites []Cite) (json.RawMessage, error) {
+	if len(params) == 0 {
+		return params, nil
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(params, &fields); err != nil || fields == nil {
+		return nil, errors.New("the call's arguments are not a JSON object")
+	}
+	delete(fields, "evidence")
+	delete(fields, "cites")
+	if len(evidence) > 0 {
+		b, err := json.Marshal(evidence)
+		if err != nil {
+			return nil, err
+		}
+		fields["evidence"] = b
+	}
+	if len(cites) > 0 {
+		b, err := json.Marshal(cites)
+		if err != nil {
+			return nil, err
+		}
+		fields["cites"] = b
+	}
+	out, err := json.Marshal(fields)
+	if err != nil {
+		return nil, err
+	}
+	if len(out) > MaxParamsBytes {
+		return nil, errors.New("the call's arguments exceed 16 KiB")
+	}
+	return out, nil
 }
 
 func newCallID() (string, error) {

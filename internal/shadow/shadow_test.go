@@ -63,13 +63,16 @@ func draws(hidden ...bool) *bytes.Buffer {
 }
 
 type env struct {
+	t      *testing.T
 	db     *store.DB
 	path   string
 	member domain.MemberID
 	other  domain.MemberID
 	ws     domain.WorkspaceID
+	run    *domain.Run
 	reach  *fakeReach
 	rec    *shadow.Recorder
+	qs     map[string]string
 }
 
 func newEnv(t *testing.T) *env {
@@ -92,15 +95,54 @@ func newEnv(t *testing.T) *env {
 			t.Fatal(err)
 		}
 	}
+	rn := &domain.Run{WorkspaceID: ws.ID, MemberID: alice.ID, Task: "fix the parser", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+	if err := db.CreateRun(ctx, rn); err != nil {
+		t.Fatal(err)
+	}
+	for _, wake := range []string{"wb-1", "wb-2"} {
+		ref := contextlevel.Ref{Member: alice.ID, Kind: contextlevel.KindWake, Wake: wake}
+		if err := db.Open(ctx, ref, contextlevel.Seen{Level: contextlevel.Own, Trees: []domain.RunID{rn.ID}, Method: "event:question", Ref: string(rn.ID)}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	reach := &fakeReach{notMine: map[string]bool{}, unreached: map[string]bool{}, badCites: map[string]bool{}, outside: map[domain.WorkspaceID]bool{}}
-	return &env{db: db, path: path, member: alice.ID, other: bob.ID, ws: ws.ID, reach: reach,
-		rec: &shadow.Recorder{Store: db, Reach: reach}}
+	return &env{t: t, db: db, path: path, member: alice.ID, other: bob.ID, ws: ws.ID, run: rn, reach: reach,
+		rec: &shadow.Recorder{Store: db, Reach: reach}, qs: map[string]string{}}
+}
+
+// q is the item key of the member's open question named name, asked on
+// the env's session the first time it is named.
+func (e *env) q(name string) string {
+	e.t.Helper()
+	if key, ok := e.qs[name]; ok {
+		return key
+	}
+	q := &store.Question{RunID: e.run.ID, Source: "ask", IdempotencyKey: name, Text: "Merge " + name + "?", Urgency: "blocking",
+		Options: []store.QuestionOption{{ID: "a", Label: "Yes"}, {ID: "b", Label: "No"}}}
+	if _, err := e.db.CreateQuestion(context.Background(), q, 0); err != nil {
+		e.t.Fatal(err)
+	}
+	e.qs[name] = shadow.QuestionItem(q.ID)
+	return e.qs[name]
+}
+
+// card adds the member's pending card id unless it exists.
+func (e *env) card(id string) {
+	e.t.Helper()
+	if _, err := e.db.AssistantCard(context.Background(), e.member, id); err == nil {
+		return
+	}
+	now := time.Now()
+	if err := e.db.AddAssistantCard(context.Background(), &store.AssistantCard{ID: id, MemberID: e.member, Generation: 1, Method: "run.launch",
+		Params: "{}", Card: "{}", Origin: "{}", State: "pending", CreatedAt: now, ExpiresAt: now.Add(time.Hour)}); err != nil {
+		e.t.Fatal(err)
+	}
 }
 
 func (e *env) answer(key, pick string) shadow.Call {
 	return shadow.Call{
-		Item: shadow.Item{Member: e.member, Key: key, Workspace: e.ws, Run: "run-a", Tree: "run-a", Version: 1},
-		Wake: "wb-1", Context: "ctx-1", Level: contextlevel.Own, Trees: []domain.RunID{"run-a"}, LevelVerdict: contextlevel.None,
+		Item: shadow.Item{Member: e.member, Key: key, Workspace: e.ws, Run: e.run.ID, Tree: e.run.ID, Version: 1},
+		Wake: "wb-1", LevelVerdict: contextlevel.None,
 		Method: "question.answer", Params: json.RawMessage(`{"option":"` + pick + `"}`), Door: shadow.DoorRecorded,
 		Pick: pick, Reason: "the tests pass on " + pick,
 		Evidence: []shadow.Ref{{Kind: "run", ID: "run-a"}},
@@ -110,11 +152,12 @@ func (e *env) answer(key, pick string) shadow.Call {
 }
 
 func (e *env) park(card string) shadow.Call {
+	e.card(card)
 	return shadow.Call{
-		Item: shadow.Item{Member: e.member, Key: shadow.CallItem(card), Workspace: e.ws, Run: "run-a", Tree: "run-a"},
-		Wake: "wb-1", Context: "ctx-1", Level: contextlevel.Own, LevelVerdict: contextlevel.Card,
+		Item: shadow.Item{Member: e.member, Key: shadow.CallItem(card), Workspace: e.ws, Run: e.run.ID, Tree: e.run.ID},
+		Wake: "wb-1", LevelVerdict: contextlevel.Card,
 		Method: "run.launch", Params: json.RawMessage(`{"task":"fix it"}`), Door: shadow.DoorPark, CardID: card,
-		Reason: "a fix is ready", Facts: shadow.Facts{},
+		Need: domain.StallNeed(e.run.ID, domain.StallOwedWake), Reason: "a fix is ready", Facts: shadow.Facts{},
 	}
 }
 
@@ -131,7 +174,7 @@ func TestWakeCallIsRecordedWithPickReasonAndEvidence(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	e.rec.Rand = draws(false)
-	key := shadow.QuestionItem("q-1")
+	key := e.q("q-1")
 	id, err := e.rec.Record(context.Background(), e.answer(key, "opt-merge"))
 	if err != nil || !strings.HasPrefix(id, "shc-") {
 		t.Fatalf("Record = %q, %v", id, err)
@@ -155,16 +198,16 @@ func TestRecordRefusesWhatItMustNotKeep(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
-	key := shadow.QuestionItem("q-1")
+	key := e.q("q-1")
 
 	notWake := e.answer(key, "a")
 	notWake.Wake = ""
 	if _, err := e.rec.Record(ctx, notWake); err == nil || !strings.Contains(err.Error(), "only a wake turn's calls are recorded") {
 		t.Fatalf("a call from no wake = %v", err)
 	}
-	e.reach.notMine[shadow.QuestionItem("q-bob")] = true
-	if _, err := e.rec.Record(ctx, e.answer(shadow.QuestionItem("q-bob"), "a")); !errors.Is(err, shadow.ErrNotYours) ||
-		err.Error() != "question.answer: question:q-bob is not yours, so your Assistant prepares nothing for it" {
+	e.reach.notMine[e.q("q-bob")] = true
+	if _, err := e.rec.Record(ctx, e.answer(e.q("q-bob"), "a")); !errors.Is(err, shadow.ErrNotYours) ||
+		err.Error() != "question.answer: "+e.q("q-bob")+" is not yours, so your Assistant prepares nothing for it" {
 		t.Fatalf("another member's item = %v", err)
 	}
 	long := e.answer(key, "a")
@@ -207,12 +250,17 @@ func TestEvidenceTheMemberCannotReachIsDropped(t *testing.T) {
 	e.rec.Rand = draws(false)
 	e.reach.unreached["run:run-secret"] = true
 	e.reach.badCites["rule:rule-bob"] = true
-	c := e.answer(shadow.QuestionItem("q-1"), "a")
+	c := e.answer(e.q("q-1"), "a")
 	c.Evidence = []shadow.Ref{{Kind: "run", ID: "run-secret"}}
 	for i := range shadow.MaxEvidence + 2 {
 		c.Evidence = append(c.Evidence, shadow.Ref{Kind: "run", ID: "run-" + string(rune('a'+i))})
 	}
 	c.Cites = []shadow.Cite{{Kind: "rule", ID: "rule-bob", Version: 1}, {Kind: "preference", ID: "pref-1", Version: 1}}
+	sent, err := json.Marshal(map[string]any{"option": "a", "evidence": c.Evidence, "cites": c.Cites})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Params = sent
 	if _, err := e.rec.Record(context.Background(), c); err != nil {
 		t.Fatal(err)
 	}
@@ -227,6 +275,10 @@ func TestEvidenceTheMemberCannotReachIsDropped(t *testing.T) {
 	}
 	if len(row.Cites) != 1 || row.Cites[0].ID != "pref-1" || row.CitesDropped != 1 {
 		t.Fatalf("cites = %+v dropped %d; want only the member's own", row.Cites, row.CitesDropped)
+	}
+	if strings.Contains(string(row.Params), "run-secret") || strings.Contains(string(row.Params), "rule-bob") ||
+		!strings.Contains(string(row.Params), "pref-1") || !strings.Contains(string(row.Params), `"option":"a"`) {
+		t.Fatalf("stored arguments = %s; want the checked evidence and cites only, the rest kept", row.Params)
 	}
 }
 
@@ -243,7 +295,7 @@ func TestHiddenDecisionIsMadeOnceAndKept(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
-	key := shadow.QuestionItem("q-1")
+	key := e.q("q-1")
 	e.rec.Rand = draws(true, false, false)
 	if _, err := e.rec.Record(ctx, e.answer(key, "a")); err != nil {
 		t.Fatal(err)
@@ -273,19 +325,45 @@ func TestHiddenDecisionIsMadeOnceAndKept(t *testing.T) {
 	if v := e.view(t, key); !v.Hidden {
 		t.Fatalf("after a restart the view is %+v; want hidden", v)
 	}
+	rows, err := db.ShadowCalls(ctx, e.member)
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("ShadowCalls = %d, %v; want 3", len(rows), err)
+	}
+	var seen []int
+	cond := versionCondition{seen: &seen}
+	if err := shadow.Fill(ctx, db, []shadow.Condition{cond}, func(context.Context, shadow.Call, shadow.Facts) (bool, string) { return false, "" }); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []int{1, 1, 2} {
+		if rows[i].Item.Version != want || len(seen) != 3 || seen[i] != want {
+			t.Fatalf("call versions = %d %d %d, dry run saw %v; want 1 1 2 in both", rows[0].Item.Version, rows[1].Item.Version, rows[2].Item.Version, seen)
+		}
+	}
+}
+
+// versionCondition notes the item version each call it dry-runs was made
+// at.
+type versionCondition struct{ seen *[]int }
+
+func (versionCondition) Name() string  { return "version-seen" }
+func (versionCondition) Version() int  { return 1 }
+func (versionCondition) Levels() []int { return []int{1} }
+func (c versionCondition) DryRun(_ context.Context, call shadow.Call, _ shadow.Facts, _ int) (shadow.Verdict, string, error) {
+	*c.seen = append(*c.seen, call.Item.Version)
+	return shadow.VerdictPass, "", nil
 }
 
 func TestRecorderRandForcesTheDraw(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	e.rec.Rand = draws(true, false)
-	if _, err := e.rec.Record(context.Background(), e.answer(shadow.QuestionItem("q-1"), "a")); err != nil {
+	if _, err := e.rec.Record(context.Background(), e.answer(e.q("q-1"), "a")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.rec.Record(context.Background(), e.answer(shadow.PermissionItem("run-a", "req-1"), "allow_once")); err != nil {
+	if _, err := e.rec.Record(context.Background(), e.answer(shadow.PermissionItem(e.run.ID, "req-1"), "allow_once")); err != nil {
 		t.Fatal(err)
 	}
-	if !e.view(t, shadow.QuestionItem("q-1")).Hidden || e.view(t, shadow.PermissionItem("run-a", "req-1")).Hidden {
+	if !e.view(t, e.q("q-1")).Hidden || e.view(t, shadow.PermissionItem(e.run.ID, "req-1")).Hidden {
 		t.Fatal("a fixed Rand did not decide the draws")
 	}
 }
@@ -297,7 +375,7 @@ func TestHiddenDrawIgnoresTheCall(t *testing.T) {
 			e := newEnv(t)
 			src := draws(hidden)
 			e.rec.Rand = src
-			c := e.answer(shadow.QuestionItem("q-1"), pick)
+			c := e.answer(e.q("q-1"), pick)
 			c.Reason = "reason for " + pick
 			if _, err := e.rec.Record(context.Background(), c); err != nil {
 				t.Fatal(err)
@@ -322,10 +400,10 @@ func TestCallItemIsNeverHidden(t *testing.T) {
 	if v := e.view(t, shadow.CallItem("card-1")); v.Hidden || v.Reason != "a fix is ready" {
 		t.Fatalf("a parked call's item = %+v; want visible", v)
 	}
-	if _, err := e.rec.Record(context.Background(), e.answer(shadow.QuestionItem("q-1"), "a")); err != nil {
+	if _, err := e.rec.Record(context.Background(), e.answer(e.q("q-1"), "a")); err != nil {
 		t.Fatal(err)
 	}
-	if !e.view(t, shadow.QuestionItem("q-1")).Hidden {
+	if !e.view(t, e.q("q-1")).Hidden {
 		t.Fatal("a question recorded with the same Rand was not hidden")
 	}
 }
@@ -335,7 +413,7 @@ func TestRecordedAnswerRaisesNoCard(t *testing.T) {
 	e := newEnv(t)
 	e.rec.Rand = draws(false, false, false, false)
 	for _, kind := range []string{"in_person", "pictures", "group", "later_version"} {
-		c := e.answer(shadow.QuestionItem("q-"+kind), "a")
+		c := e.answer(e.q("q-"+kind), "a")
 		c.Facts = shadow.Facts{kind: json.RawMessage(`true`)}
 		if _, err := e.rec.Record(context.Background(), c); err != nil {
 			t.Fatalf("%s: %v", kind, err)
@@ -344,7 +422,7 @@ func TestRecordedAnswerRaisesNoCard(t *testing.T) {
 			t.Fatalf("%s: recorded as %s with card %q; want recorded with no card", kind, row.Door, row.CardID)
 		}
 	}
-	withCard := e.answer(shadow.QuestionItem("q-x"), "a")
+	withCard := e.answer(e.q("q-x"), "a")
 	withCard.CardID = "card-1"
 	if _, err := e.rec.Record(context.Background(), withCard); err == nil {
 		t.Fatal("a recorded answer carried a card")
@@ -356,21 +434,21 @@ func TestOnlyARecordedPickHandlesItsEvent(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	e.rec.Rand = draws(false, false)
-	e.reach.notMine[shadow.QuestionItem("q-refused")] = true
-	if _, err := e.rec.Record(ctx, e.answer(shadow.QuestionItem("q-refused"), "a")); err == nil {
+	e.reach.notMine[e.q("q-refused")] = true
+	if _, err := e.rec.Record(ctx, e.answer(e.q("q-refused"), "a")); err == nil {
 		t.Fatal("a refused answer was recorded")
 	}
-	if _, err := e.rec.Record(ctx, e.answer(shadow.PermissionItem("run-a", "req-1"), "allow_once")); err != nil {
+	if _, err := e.rec.Record(ctx, e.answer(shadow.PermissionItem(e.run.ID, "req-1"), "allow_once")); err != nil {
 		t.Fatal(err)
 	}
 	got, err := e.rec.Handled(ctx, e.member, "wb-1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got[domain.QuestionNeed("q-refused")] {
+	if got[e.q("q-refused")] {
 		t.Fatal("a refused answer handled its question event")
 	}
-	if !got[domain.InputNeed("run-a", "req-1")] || len(got) != 1 {
+	if !got[domain.InputNeed(e.run.ID, "req-1")] || len(got) != 1 {
 		t.Fatalf("Handled = %v; want only the permission request's input event", got)
 	}
 }
@@ -380,20 +458,20 @@ func TestHandledListsThisWakesItems(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	e.rec.Rand = draws(false, false)
-	if _, err := e.rec.Record(ctx, e.answer(shadow.QuestionItem("q-1"), "a")); err != nil {
+	if _, err := e.rec.Record(ctx, e.answer(e.q("q-1"), "a")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.rec.Record(ctx, e.park("card-2")); err != nil {
 		t.Fatal(err)
 	}
-	later := e.answer(shadow.QuestionItem("q-2"), "a")
+	later := e.answer(e.q("q-2"), "a")
 	later.Wake = "wb-2"
 	if _, err := e.rec.Record(ctx, later); err != nil {
 		t.Fatal(err)
 	}
 	got, err := e.rec.Handled(ctx, e.member, "wb-1")
-	if err != nil || len(got) != 1 || !got[domain.QuestionNeed("q-1")] {
-		t.Fatalf("Handled(wb-1) = %v, %v; want question:q-1 only", got, err)
+	if err != nil || len(got) != 2 || !got[e.q("q-1")] || !got[domain.StallNeed(e.run.ID, domain.StallOwedWake)] {
+		t.Fatalf("Handled(wb-1) = %v, %v; want q-1 and the parked need only", got, err)
 	}
 	if got, _ := e.rec.Handled(ctx, e.other, "wb-1"); len(got) != 0 {
 		t.Fatalf("another member's Handled = %v", got)
@@ -405,7 +483,7 @@ func TestHiddenPickIsAbsentFromEveryRead(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	e.rec.Rand = draws(true)
-	key := shadow.QuestionItem("q-1")
+	key := e.q("q-1")
 	c := e.answer(key, "opt-secret")
 	c.Reason = "secret reason"
 	if _, err := e.rec.Record(ctx, c); err != nil {
@@ -440,7 +518,7 @@ func TestAssistantReadsNoOpenPick(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	e.rec.Rand = draws(true, false)
-	hidden, visible := shadow.QuestionItem("q-hidden"), shadow.QuestionItem("q-visible")
+	hidden, visible := e.q("q-hidden"), e.q("q-visible")
 	for _, k := range []string{hidden, visible} {
 		if _, err := e.rec.Record(ctx, e.answer(k, "a")); err != nil {
 			t.Fatal(err)
@@ -467,13 +545,15 @@ func TestAssistantReadsNoOpenPick(t *testing.T) {
 
 func TestPickIsRevealedWhenTheItemCloses(t *testing.T) {
 	t.Parallel()
-	kinds := []string{"answered", "answered_late", "defaulted", "dismissed", "withdrawn", "superseded", "cancelled", "approved", "declined", "expired"}
+	kinds := []string{"answered", "answered_late", "answered_by_standing", "overruled", "defaulted", "dismissed", "withdrawn", "superseded",
+		"cancelled", "approved", "declined", "expired"}
 	for _, as := range kinds {
 		e := newEnv(t)
 		ctx := context.Background()
-		e.rec.Rand = draws(true)
-		key := shadow.QuestionItem("q-1")
-		if _, err := e.rec.Record(ctx, e.answer(key, "a")); err != nil {
+		e.rec.Rand = draws(true, false)
+		key := e.q("q-1")
+		callID, err := e.rec.Record(ctx, e.answer(key, "a"))
+		if err != nil {
 			t.Fatal(err)
 		}
 		at := time.Unix(1_800_000_000, 0).UTC()
@@ -491,8 +571,11 @@ func TestPickIsRevealedWhenTheItemCloses(t *testing.T) {
 		if recs[0].ClosedAs != as {
 			t.Fatalf("a second close rewrote %s to %s", as, recs[0].ClosedAs)
 		}
-		if _, err := e.rec.Record(ctx, e.answer(key, "b")); err == nil {
-			t.Fatalf("%s: a call on a closed item was recorded", as)
+		if _, err := e.rec.Record(ctx, e.answer(key, "b")); !errors.Is(err, store.ErrItemClosed) {
+			t.Fatalf("%s: a call on a closed item = %v; want the item closed", as, err)
+		}
+		if v := e.view(t, key); v.CallID != callID || v.Pick != "a" {
+			t.Fatalf("%s: after a refused call the pick is %+v; want call %s and pick a kept", as, v, callID)
 		}
 	}
 	e := newEnv(t)
@@ -524,7 +607,7 @@ func TestAgreementCountsOnlyAPersonsAnswer(t *testing.T) {
 		e := newEnv(t)
 		ctx := context.Background()
 		e.rec.Rand = draws(true)
-		key := shadow.QuestionItem("q-1")
+		key := e.q("q-1")
 		if _, err := e.rec.Record(ctx, e.answer(key, "a")); err != nil {
 			t.Fatal(err)
 		}
@@ -553,7 +636,7 @@ func TestLaterVersionAnswerHasNoAgreement(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	e.rec.Rand = draws(true)
-	key := shadow.QuestionItem("q-1")
+	key := e.q("q-1")
 	if _, err := e.rec.Record(ctx, e.answer(key, "a")); err != nil {
 		t.Fatal(err)
 	}
@@ -570,7 +653,7 @@ func TestViewWithholdsEvidenceTheViewerNoLongerReaches(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	e.rec.Rand = draws(false)
-	key := shadow.QuestionItem("q-1")
+	key := e.q("q-1")
 	c := e.answer(key, "a")
 	c.Evidence = []shadow.Ref{{Kind: "run", ID: "run-a"}, {Kind: "run", ID: "run-in-b"}}
 	if _, err := e.rec.Record(ctx, c); err != nil {
@@ -605,7 +688,7 @@ func TestListPagesAndWithholdsHiddenPicks(t *testing.T) {
 	hidden[2], hidden[5] = true, true
 	e.rec.Rand = draws(hidden...)
 	for i := range n {
-		if _, err := e.rec.Record(ctx, e.answer(shadow.QuestionItem("q-"+string(rune('a'+i))), "opt")); err != nil {
+		if _, err := e.rec.Record(ctx, e.answer(e.q("q-"+string(rune('a'+i))), "opt")); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -662,22 +745,13 @@ func TestRecordOnAQuestionClosedMeanwhileIsRevealed(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
-	rn := &domain.Run{WorkspaceID: e.ws, MemberID: e.member, Task: "fix the parser", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
-	if err := e.db.CreateRun(ctx, rn); err != nil {
-		t.Fatal(err)
-	}
-	q := &store.Question{RunID: rn.ID, Source: "ask", IdempotencyKey: "ask-1", Text: "Merge now?", Urgency: "blocking",
-		Options: []store.QuestionOption{{ID: "a", Label: "Yes"}, {ID: "b", Label: "No"}}}
-	if _, err := e.db.CreateQuestion(ctx, q, 0); err != nil {
-		t.Fatal(err)
-	}
+	key := e.q("ask-1")
 	e.reach.checked = func() {
-		if _, err := e.db.WithdrawQuestion(ctx, q.ID, rn.ID, time.Now().UTC()); err != nil {
+		if _, err := e.db.WithdrawQuestion(ctx, strings.TrimPrefix(key, "question:"), e.run.ID, time.Now().UTC()); err != nil {
 			t.Error(err)
 		}
 	}
 	e.rec.Rand = draws(true)
-	key := shadow.QuestionItem(q.ID)
 	if _, err := e.rec.Record(ctx, e.answer(key, "a")); err != nil {
 		t.Fatal(err)
 	}
@@ -688,5 +762,244 @@ func TestRecordOnAQuestionClosedMeanwhileIsRevealed(t *testing.T) {
 	recs, _, err := e.rec.List(ctx, e.member, shadow.ListQuery{})
 	if err != nil || len(recs) != 1 || recs[0].ClosedAs != "withdrawn" || recs[0].Agreement != "none" {
 		t.Fatalf("record = %+v, %v; want closed as withdrawn with no agreement", recs, err)
+	}
+}
+
+// noRecord fails unless neither member has a pick or call, and Handled
+// lists nothing for wb-1.
+func (e *env) noRecord(t *testing.T, what string) {
+	t.Helper()
+	ctx := context.Background()
+	for _, m := range []domain.MemberID{e.member, e.other} {
+		if calls, err := e.db.ShadowCalls(ctx, m); err != nil || len(calls) != 0 {
+			t.Fatalf("%s: calls of %s = %+v, %v; want none", what, m, calls, err)
+		}
+		if recs, _, err := e.rec.List(ctx, m, shadow.ListQuery{}); err != nil || len(recs) != 0 {
+			t.Fatalf("%s: records of %s = %+v, %v; want none", what, m, recs, err)
+		}
+		if got, err := e.rec.Handled(ctx, m, "wb-1"); err != nil || len(got) != 0 {
+			t.Fatalf("%s: handled for %s = %v, %v; want none", what, m, got, err)
+		}
+	}
+}
+
+func TestRecordNeedsTheItemToStayTheMembers(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	t.Run("handed to another member", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t)
+		key := e.q("ask-1")
+		e.reach.checked = func() {
+			if err := e.db.TransferRun(ctx, e.run.ID, e.other); err != nil {
+				t.Error(err)
+			}
+			if _, _, err := e.db.CloseQuestion(ctx, store.QuestionClose{ID: strings.TrimPrefix(key, "question:"), To: "answered",
+				Answer: "b-only-answer", AnsweredBy: e.other, At: time.Now().UTC()}); err != nil {
+				t.Error(err)
+			}
+		}
+		if _, err := e.rec.Record(ctx, e.answer(key, "a")); !errors.Is(err, shadow.ErrNotYours) {
+			t.Fatalf("a pick on a question handed to bob meanwhile = %v; want not yours", err)
+		}
+		e.noRecord(t, "handed")
+	})
+	t.Run("deleted", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t)
+		key := e.q("ask-1")
+		e.reach.checked = func() {
+			if err := e.db.DeleteRun(ctx, e.run.ID); err != nil {
+				t.Error(err)
+			}
+		}
+		if _, err := e.rec.Record(ctx, e.answer(key, "a")); !errors.Is(err, shadow.ErrNotYours) {
+			t.Fatalf("a pick on a question deleted meanwhile = %v; want not yours", err)
+		}
+		e.noRecord(t, "deleted")
+	})
+	t.Run("questions off", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t)
+		key := e.q("ask-1")
+		e.reach.checked = func() {
+			if err := e.db.SetWorkspaceQuestions(ctx, e.ws, false, e.member); err != nil {
+				t.Error(err)
+			}
+		}
+		if _, err := e.rec.Record(ctx, e.answer(key, "a")); !errors.Is(err, store.ErrQuestionsOff) {
+			t.Fatalf("a pick with questions switched off meanwhile = %v; want questions off", err)
+		}
+		e.noRecord(t, "questions off")
+	})
+	t.Run("another session's request", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t)
+		c := e.answer(shadow.PermissionItem("run-elsewhere", "req-1"), "allow_once")
+		if _, err := e.rec.Record(ctx, c); !errors.Is(err, shadow.ErrNotYours) {
+			t.Fatalf("a pick on a request of a session that is not the member's = %v; want not yours", err)
+		}
+		e.noRecord(t, "request")
+	})
+	t.Run("another member's card", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t)
+		now := time.Now()
+		if err := e.db.AddAssistantCard(ctx, &store.AssistantCard{ID: "card-bob", MemberID: e.other, Generation: 1, Method: "run.launch",
+			Params: "{}", Card: "{}", Origin: "{}", State: "pending", CreatedAt: now, ExpiresAt: now.Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+		c := e.park("card-mine")
+		c.CardID, c.Item.Key = "card-bob", shadow.CallItem("card-bob")
+		if _, err := e.rec.Record(ctx, c); !errors.Is(err, shadow.ErrNotYours) {
+			t.Fatalf("a park on bob's card = %v; want not yours", err)
+		}
+	})
+}
+
+func TestRecordIsBoundToTheMembersWakeTurn(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := context.Background()
+	bobRun := &domain.Run{WorkspaceID: e.ws, MemberID: e.other, Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+	if err := e.db.CreateRun(ctx, bobRun); err != nil {
+		t.Fatal(err)
+	}
+	q := &store.Question{RunID: bobRun.ID, Source: "ask", IdempotencyKey: "ask-bob", Text: "Merge now?", Urgency: "blocking",
+		Options: []store.QuestionOption{{ID: "a", Label: "Yes"}}}
+	if _, err := e.db.CreateQuestion(ctx, q, 0); err != nil {
+		t.Fatal(err)
+	}
+	bobs := e.answer(shadow.QuestionItem(q.ID), "a")
+	bobs.Item.Member, bobs.Item.Run, bobs.Item.Tree = e.other, bobRun.ID, bobRun.ID
+	if _, err := e.rec.Record(ctx, bobs); !errors.Is(err, shadow.ErrNotTurn) {
+		t.Fatalf("bob's item in alice's turn = %v; want not a turn", err)
+	}
+	conv := contextlevel.Ref{Member: e.member, Kind: contextlevel.KindConversation, Generation: 7}
+	if err := e.db.Open(ctx, conv, contextlevel.Seen{Level: contextlevel.Person, Method: "start"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, wake := range []string{"7", "wb-unknown"} {
+		c := e.answer(e.q("ask-1"), "a")
+		c.Wake = wake
+		if _, err := e.rec.Record(ctx, c); !errors.Is(err, shadow.ErrNotTurn) {
+			t.Fatalf("a call from %q = %v; want not a turn", wake, err)
+		}
+	}
+	e.noRecord(t, "not a turn")
+	set := e.answer(e.q("ask-1"), "a")
+	set.Level, set.Context = contextlevel.Person, "ctx-forged"
+	if _, err := e.rec.Record(ctx, set); err != nil {
+		t.Fatal(err)
+	}
+	if row := e.lastRow(t); row.Level != contextlevel.Own || row.Context == "ctx-forged" || len(row.Trees) != 1 || row.Trees[0] != e.run.ID {
+		t.Fatalf("the stored call = level %s context %q trees %v; want the turn's own level, context and trees", row.Level, row.Context, row.Trees)
+	}
+}
+
+func TestCloseBeforeTheFirstRecordRevealsThePick(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	at := time.Unix(1_800_000_000, 0).UTC()
+	e := newEnv(t)
+	e.rec.Rand = draws(true, true)
+	key := shadow.PermissionItem(e.run.ID, "req-1")
+	e.reach.checked = func() {
+		if err := e.db.RevealPick(ctx, e.member, key, shadow.Close{As: "answered", Answer: "allow_once", Actor: shadow.ActorPerson, At: at}); err != nil {
+			t.Error(err)
+		}
+	}
+	if _, err := e.rec.Record(ctx, e.answer(key, "allow_once")); err != nil {
+		t.Fatal(err)
+	}
+	if v := e.view(t, key); v.RevealedAt == nil || !v.RevealedAt.Equal(at) || v.Pick != "allow_once" {
+		t.Fatalf("a pick on a request closed before its first record = %+v; want it revealed with that close", v)
+	}
+	e.reach.checked = nil
+	open := true
+	if recs, _, err := e.rec.List(ctx, e.member, shadow.ListQuery{Open: &open}); err != nil || len(recs) != 0 {
+		t.Fatalf("open records = %+v, %v; want none", recs, err)
+	}
+
+	e.card("card-1")
+	e.reach.checked = func() {
+		if _, err := e.db.MoveAssistantCard(ctx, e.member, "card-1", []string{"pending"}, store.AssistantCardMove{State: "declined", Decided: true}); err != nil {
+			t.Error(err)
+		}
+	}
+	if _, err := e.rec.Record(ctx, e.park("card-1")); err != nil {
+		t.Fatal(err)
+	}
+	recs, _, err := e.rec.List(ctx, e.member, shadow.ListQuery{Open: &open})
+	if err != nil || len(recs) != 0 {
+		t.Fatalf("open records after the card was declined = %+v, %v; want none", recs, err)
+	}
+	if v := e.view(t, shadow.CallItem("card-1")); v.RevealedAt == nil {
+		t.Fatalf("a park on a card declined before its record = %+v; want it closed", v)
+	}
+}
+
+func TestParkedCallHandlesTheNeedItAnswers(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := context.Background()
+	c := e.park("card-1")
+	c.Need = domain.StallNeed(e.run.ID, domain.StallReadyNotQueued)
+	if _, err := e.rec.Record(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	got, err := e.rec.Handled(ctx, e.member, "wb-1")
+	if err != nil || len(got) != 1 || !got[domain.StallNeed(e.run.ID, domain.StallReadyNotQueued)] {
+		t.Fatalf("Handled = %v, %v; want exactly the parked need", got, err)
+	}
+	noNeed := e.park("card-2")
+	noNeed.Need = ""
+	if _, err := e.rec.Record(ctx, noNeed); err == nil {
+		t.Fatal("a park with no need was recorded")
+	}
+	withNeed := e.answer(e.q("ask-1"), "a")
+	withNeed.Need = domain.StallNeed(e.run.ID, domain.StallOwedWake)
+	if _, err := e.rec.Record(ctx, withNeed); err == nil {
+		t.Fatal("a recorded answer naming a need was recorded")
+	}
+}
+
+func TestViewLeavesOutAWorkspaceTheViewerNoLongerReaches(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := context.Background()
+	e.rec.Rand = draws(false)
+	key := e.q("ask-1")
+	c := e.answer(key, "a")
+	c.Evidence = nil
+	if _, err := e.rec.Record(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.RevealPick(ctx, e.member, key, shadow.Close{As: "answered", Answer: "a", Actor: shadow.ActorPerson, Version: 1, At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	e.reach.outside[e.ws] = true
+	if got, err := e.rec.View(ctx, e.member, []string{key}); err != nil || len(got) != 0 {
+		t.Fatalf("View after losing the workspace = %+v, %v; want nothing", got, err)
+	}
+	if got, err := e.rec.AssistantView(ctx, e.member, []string{key}); err != nil || len(got) != 0 {
+		t.Fatalf("AssistantView after losing the workspace = %+v, %v; want nothing", got, err)
+	}
+	if recs, _, err := e.rec.List(ctx, e.member, shadow.ListQuery{}); err != nil || len(recs) != 0 {
+		t.Fatalf("List after losing the workspace = %+v, %v; want nothing", recs, err)
+	}
+	delete(e.reach.outside, e.ws)
+	if got, err := e.rec.View(ctx, e.member, []string{key}); err != nil || got[key].Pick != "a" {
+		t.Fatalf("View after the workspace is restored = %+v, %v; want the pick", got, err)
+	}
+	if got, err := e.rec.AssistantView(ctx, e.member, []string{key}); err != nil || got[key].Pick != "a" {
+		t.Fatalf("AssistantView after the workspace is restored = %+v, %v; want the pick", got, err)
+	}
+	e.reach.err = errors.New("store gone")
+	if _, err := e.rec.View(ctx, e.member, []string{key}); err == nil {
+		t.Fatal("View with a failed reach read returned the pick")
+	}
+	if _, err := e.rec.AssistantView(ctx, e.member, []string{key}); err == nil {
+		t.Fatal("AssistantView with a failed reach read returned the pick")
 	}
 }

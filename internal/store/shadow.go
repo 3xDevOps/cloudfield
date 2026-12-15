@@ -23,26 +23,36 @@ var (
 // ErrItemClosed refuses a call on an item whose pick was revealed.
 var ErrItemClosed = errors.New("the item is closed")
 
+// RecordCall writes r in one transaction with the checks that bind it:
+// the wake context of r's member and wake, whose level and trees it takes,
+// and the item, which must be the member's there. An item that closed
+// meanwhile is revealed with its close.
 func (d *DB) RecordCall(ctx context.Context, r shadow.Row) error {
 	created, err := encodeTime(r.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("store: record shadow call: %w", err)
 	}
-	js := func(v any) (string, error) {
-		b, merr := json.Marshal(v)
-		return string(b), merr
-	}
-	var trees, evidence, cites, loaded, facts string
-	for _, f := range []struct {
-		dst *string
-		v   any
-	}{{&trees, nonNilTrees(r.Trees)}, {&evidence, nonNil(r.Evidence)}, {&cites, nonNil(r.Cites)}, {&loaded, nonNil(r.Loaded)}, {&facts, nonNilFacts(r.Facts)}} {
-		if *f.dst, err = js(f.v); err != nil {
-			return fmt.Errorf("store: record shadow call: %w", err)
-		}
-	}
 	it := r.Item
 	err = d.inTx(ctx, func(tx *sql.Tx) error {
+		var level int
+		var trees string
+		txErr := tx.QueryRowContext(ctx, `SELECT id, level, trees FROM assistant_contexts WHERE member_id = ? AND kind = 'wake' AND wake_id = ?`,
+			it.Member, r.Wake).Scan(&r.Context, &level, &trees)
+		if errors.Is(txErr, sql.ErrNoRows) {
+			return shadow.ErrNotTurn
+		}
+		if txErr != nil {
+			return txErr
+		}
+		r.Level = contextlevel.Level(level)
+		closed, txErr := itemState(ctx, tx, it)
+		if txErr != nil {
+			return txErr
+		}
+		evidence, cites, loaded, facts, txErr := shadowJSON(r)
+		if txErr != nil {
+			return txErr
+		}
 		res, txErr := tx.ExecContext(ctx, `INSERT INTO assistant_picks
 			(member_id, item_key, workspace_id, run_id, tree_id, item_version, hidden, pick, reason, call_id, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -61,14 +71,18 @@ func (d *DB) RecordCall(ctx context.Context, r shadow.Row) error {
 		if n == 0 {
 			return ErrItemClosed
 		}
-		if _, txErr = tx.ExecContext(ctx, `INSERT INTO shadow_calls (id, member_id, item_key, wake_id, context_id, context_level, context_trees,
-			level_verdict, method, params, door, card_id, pick, reason, evidence, evidence_dropped, cites, cites_dropped, loaded,
-			facts, facts_version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			r.ID, it.Member, it.Key, r.Wake, r.Context, r.Level.String(), trees, r.LevelVerdict.String(), r.Method, string(r.Params),
-			r.Door, r.CardID, r.Pick, r.Reason, evidence, r.EvidenceDropped, cites, r.CitesDropped, loaded, facts, shadow.FactsVersion, created); txErr != nil {
+		if _, txErr = tx.ExecContext(ctx, `INSERT INTO shadow_calls (id, member_id, item_key, item_version, need, wake_id, context_id,
+			context_level, context_trees, level_verdict, method, params, door, card_id, pick, reason, evidence, evidence_dropped, cites,
+			cites_dropped, loaded, facts, facts_version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			r.ID, it.Member, it.Key, it.Version, r.Need, r.Wake, r.Context, r.Level.String(), trees, r.LevelVerdict.String(), r.Method,
+			string(r.Params), r.Door, r.CardID, r.Pick, r.Reason, evidence, r.EvidenceDropped, cites, r.CitesDropped, loaded, facts,
+			shadow.FactsVersion, created); txErr != nil {
 			return txErr
 		}
-		return revealClosedQuestion(ctx, tx, it)
+		if closed == nil {
+			return nil
+		}
+		return revealPick(ctx, tx, it.Member, it.Key, *closed)
 	})
 	if err != nil {
 		return fmt.Errorf("store: record shadow call on %s for %s: %w", it.Key, it.Member, err)
@@ -76,10 +90,118 @@ func (d *DB) RecordCall(ctx context.Context, r shadow.Row) error {
 	return nil
 }
 
+func shadowJSON(r shadow.Row) (evidence, cites, loaded, facts string, err error) {
+	for _, f := range []struct {
+		dst *string
+		v   any
+	}{{&evidence, nonNil(r.Evidence)}, {&cites, nonNil(r.Cites)}, {&loaded, nonNil(r.Loaded)}, {&facts, nonNilFacts(r.Facts)}} {
+		b, merr := json.Marshal(f.v)
+		if merr != nil {
+			return "", "", "", "", merr
+		}
+		*f.dst = string(b)
+	}
+	return evidence, cites, loaded, facts, nil
+}
+
+// itemState checks in tx that it is its member's, and returns its close,
+// nil while it is open. An item that is not the member's, or no longer
+// exists, is shadow.ErrNotYours.
+func itemState(ctx context.Context, tx *sql.Tx, it shadow.Item) (*shadow.Close, error) {
+	notYours := fmt.Errorf("%s is %w", it.Key, shadow.ErrNotYours)
+	switch kind, id, _ := strings.Cut(it.Key, ":"); kind {
+	case "question":
+		var (
+			on            bool
+			state, answer string
+			closedAt      *int64
+		)
+		err := tx.QueryRowContext(ctx, `SELECT q.workspace_id IN (SELECT id FROM workspaces WHERE questions = 1), q.state, q.answer, q.closed_at
+			FROM questions q WHERE q.id = ? AND q.owner_member_id = ? AND q.run_id = ? AND q.workspace_id = ?`,
+			id, it.Member, it.Run, it.Workspace).Scan(&on, &state, &answer, &closedAt)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, notYours
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !on {
+			return nil, ErrQuestionsOff
+		}
+		if state == "open" {
+			return nil, nil
+		}
+		if !closeKinds[state] {
+			return nil, fmt.Errorf("question %s closed as %q, which a pick does not know", id, state)
+		}
+		c := shadow.Close{As: state, Answer: answer, At: time.Now().UTC()}
+		if closedAt != nil {
+			c.At = decodeTime(*closedAt)
+		}
+		return &c, nil
+	case "permission":
+		run, _, _ := strings.Cut(id, ":")
+		var owned bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM visible_runs WHERE id = ? AND member_id = ? AND workspace_id = ?)`,
+			run, it.Member, it.Workspace).Scan(&owned); err != nil {
+			return nil, err
+		}
+		if !owned || domain.RunID(run) != it.Run {
+			return nil, notYours
+		}
+		return loggedClose(ctx, tx, it.Key)
+	case "call":
+		var state string
+		var decided int64
+		err := tx.QueryRowContext(ctx, `SELECT state, decided_at FROM assistant_cards WHERE id = ? AND member_id = ?`, id, it.Member).Scan(&state, &decided)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, notYours
+		}
+		if err != nil {
+			return nil, err
+		}
+		as, ok := cardCloses[state]
+		if !ok {
+			return nil, fmt.Errorf("card %s is %q, which a pick does not know", id, state)
+		}
+		if as == "" {
+			return nil, nil
+		}
+		c := shadow.Close{As: as, Answer: as, At: time.Now().UTC()}
+		if decided > 0 {
+			c.At = time.UnixMilli(decided).UTC()
+		}
+		return &c, nil
+	}
+	return nil, fmt.Errorf("item %q is not a question, permission request or card", it.Key)
+}
+
+// cardCloses maps a card's state to the close of its call item; "" is
+// still open.
+var cardCloses = map[string]string{"pending": "", "approved": "approved", "running": "approved", "succeeded": "approved",
+	"failed": "approved", "declined": "declined", "expired": "expired", "withdrawn": "withdrawn"}
+
+func loggedClose(ctx context.Context, tx *sql.Tx, key string) (*shadow.Close, error) {
+	var (
+		c  shadow.Close
+		at int64
+	)
+	err := tx.QueryRowContext(ctx, `SELECT closed_as, answer, answer_actor, answer_voucher, answer_version, closed_at
+		FROM shadow_item_closes WHERE item_key = ?`, key).Scan(&c.As, &c.Answer, &c.Actor, &c.Voucher, &c.Version, &at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	c.At = decodeTime(at)
+	return &c, nil
+}
+
 // ShadowCalls lists the member's recorded wake calls, oldest first.
 func (d *DB) ShadowCalls(ctx context.Context, member domain.MemberID) ([]shadow.Row, error) {
-	rows, err := d.db.QueryContext(ctx, `SELECT c.id, c.member_id, c.item_key, p.workspace_id, p.run_id, p.tree_id, p.item_version, p.hidden,
-		c.wake_id, c.context_id, c.context_level, c.context_trees, c.level_verdict, c.method, c.params, c.door, c.card_id, c.pick, c.reason,
+	rows, err := d.db.QueryContext(ctx, `SELECT c.id, c.member_id, c.item_key, p.workspace_id, p.run_id, p.tree_id, c.item_version, p.hidden,
+		c.wake_id, c.context_id, c.context_level, c.context_trees, c.level_verdict, c.method, c.params, c.door, c.card_id, c.need, c.pick, c.reason,
 		c.evidence, c.evidence_dropped, c.cites, c.cites_dropped, c.loaded, c.facts, c.created_at
 		FROM shadow_calls c JOIN assistant_picks p ON p.member_id = c.member_id AND p.item_key = c.item_key
 		WHERE c.member_id = ? ORDER BY c.created_at, c.rowid`, member)
@@ -106,7 +228,7 @@ func scanShadowCall(row interface{ Scan(...any) error }) (*shadow.Row, error) {
 		created                          int64
 	)
 	if err := row.Scan(&r.ID, &r.Item.Member, &r.Item.Key, &r.Item.Workspace, &r.Item.Run, &r.Item.Tree, &r.Item.Version, &hidden,
-		&r.Wake, &r.Context, &level, &trees, &verdict, &r.Method, &params, &r.Door, &r.CardID, &r.Pick, &r.Reason,
+		&r.Wake, &r.Context, &level, &trees, &verdict, &r.Method, &params, &r.Door, &r.CardID, &r.Need, &r.Pick, &r.Reason,
 		&ev, &r.EvidenceDropped, &ci, &r.CitesDropped, &lo, &facts, &created); err != nil {
 		return nil, err
 	}
@@ -241,7 +363,7 @@ func (d *DB) ListPicks(ctx context.Context, member domain.MemberID, q shadow.Lis
 	return out, next, nil
 }
 
-func (d *DB) WakeItems(ctx context.Context, member domain.MemberID, wake string, doors []string) ([]string, error) {
+func (d *DB) WakeItems(ctx context.Context, member domain.MemberID, wake string, doors []string) ([]shadow.WakeItem, error) {
 	if len(doors) == 0 {
 		return nil, nil
 	}
@@ -249,26 +371,28 @@ func (d *DB) WakeItems(ctx context.Context, member domain.MemberID, wake string,
 	for _, door := range doors {
 		args = append(args, door)
 	}
-	rows, err := d.db.QueryContext(ctx, `SELECT DISTINCT item_key FROM shadow_calls WHERE member_id = ? AND wake_id = ? AND door IN (?`+
-		strings.Repeat(", ?", len(doors)-1)+`) ORDER BY item_key`, args...)
+	rows, err := d.db.QueryContext(ctx, `SELECT DISTINCT item_key, door, need FROM shadow_calls WHERE member_id = ? AND wake_id = ? AND door IN (?`+
+		strings.Repeat(", ?", len(doors)-1)+`) ORDER BY item_key, door, need`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: items of wake %s: %w", wake, err)
 	}
-	out, err := collect(rows, func(row interface{ Scan(...any) error }) (*string, error) {
-		var k string
-		return &k, row.Scan(&k)
+	out, err := collect(rows, func(row interface{ Scan(...any) error }) (*shadow.WakeItem, error) {
+		var it shadow.WakeItem
+		return &it, row.Scan(&it.Key, &it.Door, &it.Need)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("store: items of wake %s: %w", wake, err)
 	}
-	keys := make([]string, len(out))
-	for i, k := range out {
-		keys[i] = *k
+	items := make([]shadow.WakeItem, len(out))
+	for i, it := range out {
+		items[i] = *it
 	}
-	return keys, nil
+	return items, nil
 }
 
 // RevealPick closes the member's pick of key as c, in its own transaction.
+// A permission request's close is also logged by key, so a pick recorded
+// after it is revealed with it.
 func (d *DB) RevealPick(ctx context.Context, member domain.MemberID, key string, c shadow.Close) error {
 	if err := d.inTx(ctx, func(tx *sql.Tx) error { return revealPick(ctx, tx, member, key, c) }); err != nil {
 		return fmt.Errorf("store: reveal pick %s for %s: %w", key, member, err)
@@ -280,23 +404,30 @@ func (d *DB) RevealPick(ctx context.Context, member domain.MemberID, key string,
 // that closes the item. A missing or already revealed pick is left as it
 // is.
 func revealPick(ctx context.Context, tx *sql.Tx, member domain.MemberID, key string, c shadow.Close) error {
+	if err := validClose(c); err != nil {
+		return err
+	}
+	at, err := encodeTime(c.At)
+	if err != nil {
+		return err
+	}
+	if strings.HasPrefix(key, "permission:") {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO shadow_item_closes (item_key, closed_as, answer, answer_actor, answer_voucher,
+			answer_version, closed_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+			key, c.As, c.Answer, c.Actor, c.Voucher, c.Version, at); err != nil {
+			return err
+		}
+	}
 	var (
 		pick    string
 		version int
 		seen    int
 	)
-	err := tx.QueryRowContext(ctx, `SELECT pick, item_version, seen FROM assistant_picks
+	err = tx.QueryRowContext(ctx, `SELECT pick, item_version, seen FROM assistant_picks
 		WHERE member_id = ? AND item_key = ? AND revealed_at IS NULL`, member, key).Scan(&pick, &version, &seen)
 	if errors.Is(err, sql.ErrNoRows) {
-		return validClose(c)
+		return nil
 	}
-	if err != nil {
-		return err
-	}
-	if err = validClose(c); err != nil {
-		return err
-	}
-	at, err := encodeTime(c.At)
 	if err != nil {
 		return err
 	}
@@ -306,38 +437,9 @@ func revealPick(ctx context.Context, tx *sql.Tx, member domain.MemberID, key str
 	return err
 }
 
-// revealClosedQuestion reveals the pick of a question that closed before
-// its pick was recorded, so no pick of a closed question stays hidden.
-// The actor is not known here, so the close never counts as agreement.
-func revealClosedQuestion(ctx context.Context, tx *sql.Tx, it shadow.Item) error {
-	id, ok := strings.CutPrefix(it.Key, "question:")
-	if !ok {
-		return nil
-	}
-	var (
-		state, answer string
-		closedAt      *int64
-	)
-	err := tx.QueryRowContext(ctx, `SELECT state, answer, closed_at FROM questions WHERE id = ?`, id).Scan(&state, &answer, &closedAt)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && state == "open" {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	as := state
-	if !closeKinds[as] {
-		as = "answered"
-	}
-	at := time.Now().UTC()
-	if closedAt != nil {
-		at = decodeTime(*closedAt)
-	}
-	return revealPick(ctx, tx, it.Member, it.Key, shadow.Close{As: as, Answer: answer, At: at})
-}
-
-var closeKinds = map[string]bool{"answered": true, "answered_late": true, "defaulted": true, "dismissed": true, "withdrawn": true,
-	"superseded": true, "cancelled": true, "approved": true, "declined": true, "expired": true}
+var closeKinds = map[string]bool{"answered": true, "answered_late": true, "answered_by_standing": true, "overruled": true,
+	"defaulted": true, "dismissed": true, "withdrawn": true, "superseded": true, "cancelled": true, "approved": true, "declined": true,
+	"expired": true}
 
 func validClose(c shadow.Close) error {
 	if !closeKinds[c.As] {
@@ -347,8 +449,8 @@ func validClose(c shadow.Close) error {
 }
 
 func (d *DB) CallsWithoutVerdict(ctx context.Context, condition string, version, level, limit int) ([]shadow.Row, error) {
-	rows, err := d.db.QueryContext(ctx, `SELECT c.id, c.member_id, c.item_key, p.workspace_id, p.run_id, p.tree_id, p.item_version, p.hidden,
-		c.wake_id, c.context_id, c.context_level, c.context_trees, c.level_verdict, c.method, c.params, c.door, c.card_id, c.pick, c.reason,
+	rows, err := d.db.QueryContext(ctx, `SELECT c.id, c.member_id, c.item_key, p.workspace_id, p.run_id, p.tree_id, c.item_version, p.hidden,
+		c.wake_id, c.context_id, c.context_level, c.context_trees, c.level_verdict, c.method, c.params, c.door, c.card_id, c.need, c.pick, c.reason,
 		c.evidence, c.evidence_dropped, c.cites, c.cites_dropped, c.loaded, c.facts, c.created_at
 		FROM shadow_calls c JOIN assistant_picks p ON p.member_id = c.member_id AND p.item_key = c.item_key
 		WHERE NOT EXISTS (SELECT 1 FROM shadow_verdicts v WHERE v.call_id = c.id AND v.authority_level = ? AND v.condition = ?

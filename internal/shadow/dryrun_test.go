@@ -3,7 +3,9 @@ package shadow_test
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/shadow"
 )
@@ -29,10 +31,12 @@ func (c *condition) DryRun(_ context.Context, _ shadow.Call, f shadow.Facts, _ i
 	return c.verdict, "test condition", nil
 }
 
+func openFloor(context.Context, shadow.Call, shadow.Facts) (bool, string) { return false, "" }
+
 func (e *env) recordOne(t *testing.T) string {
 	t.Helper()
 	e.rec.Rand = draws(false)
-	c := e.answer(shadow.QuestionItem("q-1"), "a")
+	c := e.answer(e.q("q-1"), "a")
 	c.Facts = shadow.Facts{"question_version": json.RawMessage(`1`)}
 	id, err := e.rec.Record(context.Background(), c)
 	if err != nil {
@@ -47,17 +51,17 @@ func TestDryRunVerdictIsVersionedWithItsCondition(t *testing.T) {
 	ctx := context.Background()
 	id := e.recordOne(t)
 	v1 := &condition{name: "answer.questions", version: 1, levels: []int{1, 2}, verdict: shadow.VerdictCard}
-	if err := shadow.Fill(ctx, e.db, []shadow.Condition{v1}, nil); err != nil {
+	if err := shadow.Fill(ctx, e.db, []shadow.Condition{v1}, openFloor); err != nil {
 		t.Fatal(err)
 	}
-	if err := shadow.Fill(ctx, e.db, []shadow.Condition{v1}, nil); err != nil {
+	if err := shadow.Fill(ctx, e.db, []shadow.Condition{v1}, openFloor); err != nil {
 		t.Fatal(err)
 	}
 	if v1.calls != 2 {
 		t.Fatalf("a second Fill dry-ran again: %d dry runs, want 2 (one per level)", v1.calls)
 	}
 	v2 := &condition{name: "answer.questions", version: 2, levels: []int{1, 2}, verdict: shadow.VerdictPass}
-	if err := shadow.Fill(ctx, e.db, []shadow.Condition{v2}, nil); err != nil {
+	if err := shadow.Fill(ctx, e.db, []shadow.Condition{v2}, openFloor); err != nil {
 		t.Fatal(err)
 	}
 	got, err := e.db.Verdicts(ctx, id)
@@ -73,7 +77,7 @@ func TestDryRunVerdictIsVersionedWithItsCondition(t *testing.T) {
 			t.Fatalf("version %d level %d = %s; want %s", v.ConditionVersion, v.Level, v.Verdict, want)
 		}
 	}
-	if err := shadow.Fill(ctx, e.db, []shadow.Condition{&condition{name: "x", version: 0, levels: []int{1}}}, nil); err == nil {
+	if err := shadow.Fill(ctx, e.db, []shadow.Condition{&condition{name: "x", version: 0, levels: []int{1}}}, openFloor); err == nil {
 		t.Fatal("a condition of version 0 was filled")
 	}
 }
@@ -95,9 +99,34 @@ func TestFloorRefusedCallIsNeverRecordedAsPass(t *testing.T) {
 	if pass.calls != 0 {
 		t.Fatal("the condition ran on a call the floor refused")
 	}
-	if err := e.db.PutVerdict(ctx, shadow.VerdictRow{CallID: id, Level: 1, Condition: "c", ConditionVersion: 1,
-		Verdict: shadow.VerdictPass, FloorRefused: true}); err == nil {
-		t.Fatal("the store kept a floor-refused pass")
+	now := time.Now().UTC()
+	if perr := e.db.PutVerdict(ctx, shadow.VerdictRow{CallID: id, Level: 1, Condition: "c", ConditionVersion: 1,
+		Verdict: shadow.VerdictRefuse, FloorRefused: true, At: now}); perr != nil {
+		t.Fatalf("a floor-refused refuse = %v; want it stored", perr)
+	}
+	err = e.db.PutVerdict(ctx, shadow.VerdictRow{CallID: id, Level: 2, Condition: "c", ConditionVersion: 1,
+		Verdict: shadow.VerdictPass, FloorRefused: true, At: now})
+	if err == nil || !strings.Contains(err.Error(), "CHECK constraint failed") {
+		t.Fatalf("a floor-refused pass = %v; want the store's constraint to refuse it", err)
+	}
+}
+
+func TestConditionsNeverRunWithoutTheFloor(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := context.Background()
+	id := e.recordOne(t)
+	pass := &condition{name: "answer.questions", version: 1, levels: []int{3}, verdict: shadow.VerdictPass}
+	if err := shadow.Fill(ctx, e.db, []shadow.Condition{pass}, nil); err == nil {
+		t.Fatal("conditions were filled with no floor")
+	}
+	floor := func(context.Context, shadow.Call, shadow.Facts) (bool, string) { return true, "for a person only" }
+	if err := shadow.Fill(ctx, e.db, []shadow.Condition{pass}, floor); err != nil {
+		t.Fatal(err)
+	}
+	got, err := e.db.Verdicts(ctx, id)
+	if err != nil || len(got) != 1 || got[0].Verdict != shadow.VerdictRefuse || !got[0].FloorRefused {
+		t.Fatalf("verdicts = %+v, %v; want only the floor's refusal", got, err)
 	}
 }
 
@@ -107,7 +136,7 @@ func TestConditionMissingAFactRecordsUnknown(t *testing.T) {
 	ctx := context.Background()
 	id := e.recordOne(t)
 	cond := &condition{name: "answer.questions", version: 1, levels: []int{1}, verdict: shadow.VerdictPass, needs: []string{"grant_ceiling"}}
-	if err := shadow.Fill(ctx, e.db, []shadow.Condition{cond}, nil); err != nil {
+	if err := shadow.Fill(ctx, e.db, []shadow.Condition{cond}, openFloor); err != nil {
 		t.Fatal(err)
 	}
 	got, err := e.db.Verdicts(ctx, id)

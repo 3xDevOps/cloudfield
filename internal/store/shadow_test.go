@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,87 +12,149 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/shadow"
 )
 
-func recordPick(t *testing.T, db *DB, m domain.MemberID, key, pick string, version int, hidden bool) {
+type pickFixture struct {
+	db  *DB
+	m   *domain.Member
+	run *domain.Run
+	n   int
+}
+
+func newPickFixture(t *testing.T) *pickFixture {
 	t.Helper()
-	door, card := shadow.DoorRecorded, ""
-	if len(key) > 5 && key[:5] == "call:" {
-		door, card = shadow.DoorPark, key[5:]
+	db := openTestDB(t)
+	w := mustCreateWorkspace(t, db)
+	m := mustCreateMember(t, db)
+	run := mustCreateRun(t, db, w.ID, m.ID, domain.RunRunning)
+	wake := contextlevel.Ref{Member: m.ID, Kind: contextlevel.KindWake, Wake: "wb-1"}
+	if err := db.Open(context.Background(), wake, contextlevel.Seen{Level: contextlevel.Own, Trees: []domain.RunID{run.ID}, Method: "event:question"}); err != nil {
+		t.Fatal(err)
+	}
+	return &pickFixture{db: db, m: m, run: run}
+}
+
+func (f *pickFixture) question(t *testing.T) string {
+	t.Helper()
+	f.n++
+	q := &Question{RunID: f.run.ID, Source: "ask", IdempotencyKey: "ask-" + string(rune('a'+f.n)), Text: "Merge " + string(rune('a'+f.n)) + "?", Urgency: "blocking",
+		Options: []QuestionOption{{ID: "opt-a", Label: "Yes"}, {ID: "opt-b", Label: "No"}}}
+	if _, err := f.db.CreateQuestion(context.Background(), q, 0); err != nil {
+		t.Fatal(err)
+	}
+	return shadow.QuestionItem(q.ID)
+}
+
+func (f *pickFixture) card(t *testing.T, id string) string {
+	t.Helper()
+	now := time.Now()
+	if err := f.db.AddAssistantCard(context.Background(), &AssistantCard{ID: id, MemberID: f.m.ID, Generation: 1, Method: "run.launch",
+		Params: "{}", Card: "{}", Origin: "{}", State: "pending", CreatedAt: now, ExpiresAt: now.Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	return shadow.CallItem(id)
+}
+
+func (f *pickFixture) record(t *testing.T, key, pick string, version int, hidden bool) {
+	t.Helper()
+	door, card, need := shadow.DoorRecorded, "", ""
+	if id, ok := strings.CutPrefix(key, "call:"); ok {
+		door, card, need = shadow.DoorPark, id, "stall:"+string(f.run.ID)+":idle"
 	}
 	id, err := newID("shc")
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = db.RecordCall(context.Background(), shadow.Row{ID: id, Hidden: hidden, CreatedAt: time.Now().UTC(), Call: shadow.Call{
-		Item: shadow.Item{Member: m, Key: key, Workspace: "ws-1", Version: version}, Wake: "wb-1", Context: "ctx-1",
-		Level: contextlevel.Own, Method: "question.answer", Params: json.RawMessage(`{}`), Door: door, CardID: card, Pick: pick,
+	err = f.db.RecordCall(context.Background(), shadow.Row{ID: id, Hidden: hidden, CreatedAt: time.Now().UTC(), Call: shadow.Call{
+		Item: shadow.Item{Member: f.m.ID, Key: key, Workspace: f.run.WorkspaceID, Run: f.run.ID, Version: version}, Wake: "wb-1",
+		Method: "question.answer", Params: json.RawMessage(`{}`), Door: door, CardID: card, Need: need, Pick: pick,
 	}})
 	if err != nil {
 		t.Fatal(err)
 	}
 }
 
-func agreementOf(t *testing.T, db *DB, m domain.MemberID, key string) string {
+func (f *pickFixture) column(t *testing.T, col, key string) string {
 	t.Helper()
-	var a string
-	if err := db.db.QueryRowContext(context.Background(), `SELECT agreement FROM assistant_picks WHERE member_id = ? AND item_key = ?`, m, key).Scan(&a); err != nil {
+	var v string
+	if err := f.db.db.QueryRowContext(context.Background(), `SELECT `+col+` FROM assistant_picks WHERE member_id = ? AND item_key = ?`, f.m.ID, key).Scan(&v); err != nil {
 		t.Fatal(err)
 	}
-	return a
+	return v
 }
 
 func TestAgreementNeedsTheSameVersionAndNoStandingChoice(t *testing.T) {
 	t.Parallel()
-	db := openTestDB(t)
+	f := newPickFixture(t)
 	ctx := context.Background()
-	m := mustCreateMember(t, db)
 	at := time.Unix(1_800_000_000, 0).UTC()
 
-	replaced := shadow.QuestionItem("q-replaced")
-	recordPick(t, db, m.ID, replaced, "opt-a", 1, true)
-	if err := db.RevealPick(ctx, m.ID, replaced, shadow.Close{As: "answered", Answer: "opt-a", Actor: shadow.ActorPerson, Version: 2, At: at}); err != nil {
+	replaced := f.question(t)
+	f.record(t, replaced, "opt-a", 1, true)
+	if err := f.db.RevealPick(ctx, f.m.ID, replaced, shadow.Close{As: "answered", Answer: "opt-a", Actor: shadow.ActorPerson, Version: 2, At: at}); err != nil {
 		t.Fatalf("the person's answer to the replaced question did not commit: %v", err)
 	}
-	if got := agreementOf(t, db, m.ID, replaced); got != "none" {
+	if got := f.column(t, "agreement", replaced); got != "none" {
 		t.Fatalf("an answer at v2 to a v1 pick recorded %q; want none", got)
 	}
 
-	always := shadow.PermissionItem("run-a", "req-1")
-	recordPick(t, db, m.ID, always, "allow_once", 0, true)
-	if err := db.RevealPick(ctx, m.ID, always, shadow.Close{As: "answered", Answer: "allow_once", Actor: shadow.ActorPerson,
-		Voucher: "always:" + string(m.ID), At: at}); err != nil {
+	always := shadow.PermissionItem(f.run.ID, "req-1")
+	f.record(t, always, "allow_once", 0, true)
+	if err := f.db.RevealPick(ctx, f.m.ID, always, shadow.Close{As: "answered", Answer: "allow_once", Actor: shadow.ActorPerson,
+		Voucher: "always:" + string(f.m.ID), At: at}); err != nil {
 		t.Fatal(err)
 	}
-	if got := agreementOf(t, db, m.ID, always); got != "none" {
+	if got := f.column(t, "agreement", always); got != "none" {
 		t.Fatalf("a request closed by an Always allow reply recorded %q; want none", got)
 	}
 
+	var same string
 	for pick, want := range map[string]string{"opt-a": "same", "opt-b": "different"} {
-		key := shadow.QuestionItem("q-" + pick)
-		recordPick(t, db, m.ID, key, pick, 1, true)
-		if err := db.RevealPick(ctx, m.ID, key, shadow.Close{As: "answered", Answer: "opt-a", Actor: shadow.ActorPerson, Version: 1, At: at}); err != nil {
+		key := f.question(t)
+		f.record(t, key, pick, 1, true)
+		if err := f.db.RevealPick(ctx, f.m.ID, key, shadow.Close{As: "answered", Answer: "opt-a", Actor: shadow.ActorPerson, Version: 1, At: at}); err != nil {
 			t.Fatal(err)
 		}
-		if got := agreementOf(t, db, m.ID, key); got != want {
+		if got := f.column(t, "agreement", key); got != want {
 			t.Fatalf("a v1 person answer to pick %s recorded %q; want %q", pick, got, want)
+		}
+		if want == "same" {
+			same = key
 		}
 	}
 
-	if _, err := db.db.ExecContext(ctx, `UPDATE assistant_picks SET answer_actor = 'connector' WHERE member_id = ? AND item_key = ?`,
-		m.ID, shadow.QuestionItem("q-opt-a")); err == nil {
+	if _, err := f.db.db.ExecContext(ctx, `UPDATE assistant_picks SET answer_actor = 'connector' WHERE member_id = ? AND item_key = ?`,
+		f.m.ID, same); err == nil {
 		t.Fatal("the store kept agreement same on an answer that was not a person's")
 	}
-	if _, err := db.db.ExecContext(ctx, `UPDATE assistant_picks SET closed_as = 'dismissed' WHERE member_id = ? AND item_key = ?`,
-		m.ID, shadow.QuestionItem("q-opt-a")); err == nil {
+	if _, err := f.db.db.ExecContext(ctx, `UPDATE assistant_picks SET closed_as = 'dismissed' WHERE member_id = ? AND item_key = ?`,
+		f.m.ID, same); err == nil {
 		t.Fatal("the store kept agreement same on a dismissal")
 	}
 }
 
 func TestCallItemCannotBeHidden(t *testing.T) {
 	t.Parallel()
-	db := openTestDB(t)
-	m := mustCreateMember(t, db)
-	recordPick(t, db, m.ID, shadow.CallItem("card-1"), "", 0, false)
-	if _, err := db.db.ExecContext(context.Background(), `UPDATE assistant_picks SET hidden = 1 WHERE member_id = ?`, m.ID); err == nil {
+	f := newPickFixture(t)
+	f.record(t, f.card(t, "card-1"), "", 0, false)
+	if _, err := f.db.db.ExecContext(context.Background(), `UPDATE assistant_picks SET hidden = 1 WHERE member_id = ?`, f.m.ID); err == nil {
 		t.Fatal("the store let a call item's pick be hidden")
+	}
+}
+
+func TestStandingAnswerAndOverruleCloseAsThemselves(t *testing.T) {
+	t.Parallel()
+	f := newPickFixture(t)
+	for _, state := range []string{"answered_by_standing", "overruled"} {
+		key := f.question(t)
+		if _, err := f.db.db.ExecContext(context.Background(), `UPDATE questions SET state = ?, answer = 'opt-a', closed_at = 1 WHERE id = ?`,
+			state, strings.TrimPrefix(key, "question:")); err != nil {
+			t.Fatal(err)
+		}
+		f.record(t, key, "opt-a", 0, true)
+		if got := f.column(t, "closed_as", key); got != state {
+			t.Fatalf("a pick on a question closed as %s closed as %q", state, got)
+		}
+		if got := f.column(t, "agreement", key); got != "none" {
+			t.Fatalf("a pick on a question closed as %s recorded agreement %q; want none", state, got)
+		}
 	}
 }
