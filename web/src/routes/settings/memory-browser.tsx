@@ -46,9 +46,13 @@ function go(entry?: string) {
   useStore.getState().navigate('settings', { section: 'memory', ...(entry ? { entry } : {}) })
 }
 
-/** Focuses the first match once it is on screen. */
-function focusSoon(selector: string) {
-  requestAnimationFrame(() => document.querySelector<HTMLElement>(selector)?.focus())
+/** Focuses the first match once it is on screen, waiting up to ten frames for it to render. */
+function focusSoon(selector: string, frames = 10) {
+  requestAnimationFrame(() => {
+    const target = document.querySelector<HTMLElement>(selector)
+    if (target) target.focus()
+    else if (frames > 1) focusSoon(selector, frames - 1)
+  })
 }
 
 const listTitles: Record<string, string> = { [quarantinedKey]: 'Quarantined', [reviewKey]: 'Keep or remove' }
@@ -385,8 +389,12 @@ export function MemoryBrowser({ client }: { client: Api }) {
   const search = <MemorySearchBox onQuery={setQuery} />
 
   if (phone) {
+    const left = entry && !address.history ? entry.id : undefined
     const back = (label: string, to?: string) => (
-      <Button variant="ghost" size="sm" className="-ml-2 self-start coarse:h-11" onClick={() => go(to)}>
+      <Button variant="ghost" size="sm" className="-ml-2 self-start coarse:h-11" onClick={() => {
+        go(to)
+        if (left && to === listKey) focusSoon(`[data-entry="${left}"] button`)
+      }}>
         <ChevronLeft />{label}
       </Button>
     )
