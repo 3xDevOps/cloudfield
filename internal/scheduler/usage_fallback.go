@@ -634,8 +634,10 @@ func (s *Scheduler) moveRefused(ctx context.Context, entry *supervised, run *dom
 	entry.usageLimit = ""
 	s.mu.Unlock()
 	s.publishAccount(ctx, run.ID, from)
-	s.unpark(run.ID)
 	_ = s.startFailed(ctx, entry, err)
+	// Unpark only after startFailed, so a prompt parked during the move
+	// waits for the next start.
+	s.unpark(run.ID)
 	return true
 }
 
@@ -1079,7 +1081,7 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 		}
 		s.mu.Unlock()
 		if held, ok := errors.AsType[*carry.HeldError](err); ok {
-			return usageNoFallback, m.cannotCarry(fromName, held.Reason)
+			return usageNoFallback, m.cannotCarry(fromName, held.Reason) + held.FileLine()
 		}
 		return usageNoFallback, m.cannotContinue(fromName, err.Error())
 	}
