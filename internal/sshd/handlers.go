@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -542,7 +541,7 @@ func (s *Server) runGet(ctx context.Context, member domain.MemberID, params json
 // learned from the stream.
 func (s *Server) runSnapshot(ctx context.Context, member domain.MemberID, run *domain.Run) protocol.Run {
 	out := protocol.RunFromDomain(run)
-	reads := s.cfg.Carry.Reads(carry.Viewer{Member: member})
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
 	reads.WireRun(ctx, &out)
 	out.AutoAllow, out.AutoAllowOff, out.AutoAllowLostBy = s.runAutoAllow(context.Background(), run)
 	if run.AccountLogin.Added() {

@@ -14,12 +14,12 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// TestCarriedRequestsAndAsksReadAsTheLine: in attention.list, a carried
-// session's agent's request (its title, its options' labels, its form and
-// its link), its questions' options' labels and the label of a default it
-// took read as the line to every outsider, while that it went ahead on its
-// default still reads; its owner reads them all.
-func TestCarriedRequestsAndAsksReadAsTheLine(t *testing.T) {
+// TestCarriedRequestsAndAsksReadByKind: in attention.list, every person
+// reads a carried session's agent's request (its title, its options'
+// labels, its form and its link), its questions' options' labels and the
+// label of a default it took. An outsider's Assistant reads the line in
+// their place, while that it went ahead on its default still reads.
+func TestCarriedRequestsAndAsksReadByKind(t *testing.T) {
 	c := newLiftEnv(t)
 	svc := questionService(t, c.testEnv)
 	ctx := t.Context()
@@ -64,28 +64,41 @@ func TestCarriedRequestsAndAsksReadAsTheLine(t *testing.T) {
 		}
 		return request, asked, went
 	}
-	request, asked, went := find(attentionResult(t, c.testEnv, c.member.ID))
-	if request == nil || request.Title != "quokkatool rm -rf build" || request.URL == "" || len(request.Schema) == 0 ||
-		len(request.Options) != 2 || request.Options[0].Label != "quokkaallow" {
-		t.Fatalf("the owner's request = %+v, want the agent's own", request)
+	reads := func(who string, list protocol.AttentionListResult) {
+		t.Helper()
+		request, asked, went := find(list)
+		if request == nil || request.Title != "quokkatool rm -rf build" || request.URL == "" || len(request.Schema) == 0 ||
+			len(request.Options) != 2 || request.Options[0].Label != "quokkaallow" {
+			t.Errorf("%s reads the request = %+v, want the agent's own", who, request)
+		}
+		if asked == nil || asked.Question.Options[0].Label != "quokkawait" {
+			t.Errorf("%s reads the ask = %+v, want its labels", who, asked)
+		}
+		if went == nil || went.Reason != wentAhead+"quokkawait" {
+			t.Errorf("%s reads the defaulted ask = %+v, want its default's label", who, went)
+		}
 	}
-	if asked == nil || asked.Question.Options[0].Label != "quokkawait" {
-		t.Fatalf("the owner's ask = %+v, want its labels", asked)
-	}
-	if went == nil || went.Reason != wentAhead+"quokkawait" {
-		t.Fatalf("the owner's defaulted ask = %+v, want its default's label", went)
-	}
+	reads("the owner", attentionResult(t, c.testEnv, c.member.ID))
 
 	line := fmt.Sprintf(carry.HiddenLine, "Ada")
 	outsiders := carryOutsiders(t, c, run.ID)
 	for who, member := range outsiders {
-		list := attentionResult(t, c.testEnv, member)
-		if text, _ := json.Marshal(list); strings.Contains(string(text), "quokka") {
-			t.Errorf("%s reads the carried session's text in attention.list: %s", who, text)
+		reads(who, attentionResult(t, c.testEnv, member))
+		raw, perr := c.srv.AssistantLocal(member).Call(t.Context(), protocol.MethodAttentionList, json.RawMessage(`{}`))
+		if perr != nil {
+			t.Fatalf("%s's Assistant: attention.list: %v", who, perr)
+		}
+		if strings.Contains(string(raw), "quokka") {
+			t.Errorf("%s's Assistant reads the carried session's text in attention.list: %s", who, raw)
 		}
 		if who != "a member who controls the session" {
 			continue
 		}
+		var list protocol.AttentionListResult
+		if err := json.Unmarshal(raw, &list); err != nil {
+			t.Fatal(err)
+		}
+		who += "'s Assistant"
 		request, asked, went := find(list)
 		if request == nil || request.Title != line || request.URL != "" || request.Schema != nil || request.ToolKind != "execute" ||
 			len(request.Options) != 2 || request.Options[0].Label != line || request.Options[0].ID != "a1" {

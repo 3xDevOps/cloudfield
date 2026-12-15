@@ -21,14 +21,15 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
-// TestCarriedSessionWritesReachOnlyItsTreeAndOwner walks what a carried
-// session writes, a subsession's task, its report and the root's status
-// reason, through every read: the tree's sessions and its owner read the
-// text, and another member, a workspace admin who is not the owner and a
-// session outside the tree read the line in its place, marked. The task a
-// person typed for the root and a reason the server wrote stay readable,
-// and the report writes no team memory.
-func TestCarriedSessionWritesReachOnlyItsTreeAndOwner(t *testing.T) {
+// TestCarriedSessionWritesReadByKind walks what a carried session writes,
+// a subsession's task, its report and the root's status reason, through
+// every read: every person, the owner's Assistant and the tree's sessions
+// read the text, and the Assistant of another member or of a workspace
+// admin who is not the owner, and a session outside the tree, read the
+// line in its place, marked. The task a person typed for the root and a
+// reason the server wrote stay readable, and the report writes no team
+// memory.
+func TestCarriedSessionWritesReadByKind(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	t.Setenv("AETHER_FAKE_AGENT", "fake-agent {task}")
@@ -119,18 +120,39 @@ func TestCarriedSessionWritesReachOnlyItsTreeAndOwner(t *testing.T) {
 			t.Errorf("%s reads %s = %q (redacted %v), want the marked line %q", who, what, got, redacted, line)
 		}
 	}
+	assistant := func(member domain.MemberID) func(string, any, any) error {
+		return func(method string, params, out any) error {
+			raw, err := json.Marshal(params)
+			if err != nil {
+				return err
+			}
+			res, perr := srv.srv.ssh.AssistantLocal(member).Call(ctx, method, raw)
+			if perr != nil {
+				return perr
+			}
+			return json.Unmarshal(res, out)
+		}
+	}
 	members := []struct {
-		name string
-		ctrl *protocol.Client
-		sees bool
-	}{{"the owner", ada, true}, {"a workspace admin who is not the owner", bo, false}, {"another member", cyCtrl, false}}
+		name     string
+		call     func(string, any, any) error
+		sees     bool
+		protects bool
+	}{
+		{"the owner", ada.Call, true, true},
+		{"a workspace admin who is not the owner", bo.Call, true, true},
+		{"another member", cyCtrl.Call, true, false},
+		{"the owner's Assistant", assistant(e.ada.id), true, false},
+		{"a workspace admin's Assistant", assistant(e.bo.id), false, false},
+		{"another member's Assistant", assistant(cy.ID), false, false},
+	}
 	for _, m := range members {
 		// Each read decodes into a fresh value: a flag the reply leaves out
 		// reads false.
 		get := func(what, id string) protocol.RunResult {
 			t.Helper()
 			var got protocol.RunResult
-			if err := m.ctrl.Call(protocol.MethodRunGet, protocol.RunIDParams{RunID: id}, &got); err != nil {
+			if err := m.call(protocol.MethodRunGet, protocol.RunIDParams{RunID: id}, &got); err != nil {
 				t.Fatalf("%s: run.get %s: %v", m.name, what, err)
 			}
 			return got
@@ -167,7 +189,7 @@ func TestCarriedSessionWritesReachOnlyItsTreeAndOwner(t *testing.T) {
 			{protocol.RunListParams{WorkspaceID: string(e.ws.ID), Query: "quokka"}, untitled.ID},
 		} {
 			var listed protocol.RunListResult
-			if err := m.ctrl.Call(protocol.MethodRunList, q.params, &listed); err != nil {
+			if err := m.call(protocol.MethodRunList, q.params, &listed); err != nil {
 				t.Fatalf("%s: run.list %+v: %v", m.name, q.params, err)
 			}
 			found := slices.ContainsFunc(listed.Runs, func(r protocol.Run) bool { return r.ID == q.run })
@@ -176,16 +198,16 @@ func TestCarriedSessionWritesReachOnlyItsTreeAndOwner(t *testing.T) {
 			}
 		}
 
-		if m.ctrl != cyCtrl {
+		if m.protects {
 			var protected protocol.RunResult
-			if err := m.ctrl.Call(protocol.MethodRunProtect, protocol.RunProtectParams{RunID: untitled.ID, Protected: true}, &protected); err != nil {
+			if err := m.call(protocol.MethodRunProtect, protocol.RunProtectParams{RunID: untitled.ID, Protected: true}, &protected); err != nil {
 				t.Fatalf("%s: run.protect: %v", m.name, err)
 			}
 			checkTitle("run.protect's run title", protected.Run.Title, protected.Run.TitleRedacted)
 		}
 
 		var tree protocol.RunChildrenResult
-		if err := m.ctrl.Call(protocol.MethodRunChildren, protocol.RunChildrenParams{RunID: root.ID}, &tree); err != nil {
+		if err := m.call(protocol.MethodRunChildren, protocol.RunChildrenParams{RunID: root.ID}, &tree); err != nil {
 			t.Fatalf("%s: run.children: %v", m.name, err)
 		}
 		if len(tree.Children) != 1 || tree.Children[0].Report == nil {
@@ -196,13 +218,13 @@ func TestCarriedSessionWritesReachOnlyItsTreeAndOwner(t *testing.T) {
 		check(m.name, "run.children report", c.Report.Summary, c.Report.SummaryRedacted, childSummary, m.sees)
 
 		var report protocol.RunReportGetResult
-		if err := m.ctrl.Call(protocol.MethodRunReportGet, protocol.RunReportGetParams{RunID: receipt.RunID, ReportID: reported.ReportID}, &report); err != nil {
+		if err := m.call(protocol.MethodRunReportGet, protocol.RunReportGetParams{RunID: receipt.RunID, ReportID: reported.ReportID}, &report); err != nil {
 			t.Fatalf("%s: run.report.get: %v", m.name, err)
 		}
 		check(m.name, "run.report.get", report.Report.Summary, report.Report.SummaryRedacted, childSummary, m.sees)
 
 		var changes protocol.ChangesListResult
-		if err := m.ctrl.Call(protocol.MethodChangesList, protocol.ChangesListParams{WorkspaceID: string(e.ws.ID),
+		if err := m.call(protocol.MethodChangesList, protocol.ChangesListParams{WorkspaceID: string(e.ws.ID),
 			Kinds: []string{protocol.ChangeKindReports, protocol.ChangeKindStatus}, Limit: 200}, &changes); err != nil {
 			t.Fatalf("%s: changes.list: %v", m.name, err)
 		}
@@ -223,7 +245,7 @@ func TestCarriedSessionWritesReachOnlyItsTreeAndOwner(t *testing.T) {
 		check(m.name, "changes.list reason", reason.Reason, reason.ReasonRedacted, rootReason, m.sees)
 
 		var history protocol.WorkspaceTimelineResult
-		if err := m.ctrl.Call(protocol.MethodWorkspaceTimeline, protocol.WorkspaceTimelineParams{WorkspaceID: string(e.ws.ID),
+		if err := m.call(protocol.MethodWorkspaceTimeline, protocol.WorkspaceTimelineParams{WorkspaceID: string(e.ws.ID),
 			RunID: receipt.RunID, Types: []string{string(events.TypeTimeline)}, Newest: true, Limit: 50}, &history); err != nil {
 			t.Fatalf("%s: workspace.timeline: %v", m.name, err)
 		}
@@ -318,7 +340,7 @@ func TestCarriedSessionWritesReachOnlyItsTreeAndOwner(t *testing.T) {
 	}
 	for _, m := range members {
 		var brief protocol.MemoryBriefResult
-		if err := m.ctrl.Call(protocol.MethodMemoryBrief, protocol.MemoryBriefParams{WorkspaceID: string(e.ws.ID)}, &brief); err != nil {
+		if err := m.call(protocol.MethodMemoryBrief, protocol.MemoryBriefParams{WorkspaceID: string(e.ws.ID)}, &brief); err != nil {
 			t.Fatalf("%s: memory.brief: %v", m.name, err)
 		}
 		checkBrief(m.name, brief.Text, m.sees)

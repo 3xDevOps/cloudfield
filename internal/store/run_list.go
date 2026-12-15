@@ -25,9 +25,9 @@ type RunFilter struct {
 	Member    domain.MemberID
 	Query     string
 	TopLevel  bool
-	// Searcher, when set, is the member who searches: what a carried
-	// session wrote that they do not read holds no word for them
-	// (hiddenFrom).
+	// Searcher, when set, is the member whose agent searches: what a
+	// carried session wrote that it does not read holds no word for it
+	// (hiddenFrom). A person searches with none.
 	Searcher domain.MemberID
 }
 
@@ -159,7 +159,7 @@ func (f RunFilter) where() (string, []any, error) {
 }
 
 // holdsWord is whether the run under alias r holds a word in what a member
-// searches it by, bound by wordArgs. A searcher does not search by what a
+// searches it by, bound by wordArgs. A Searcher does not search by what a
 // carried session wrote that they do not read: the title the run wrote,
 // the task its parent session gave it, and the branch named from either.
 func (f RunFilter) holdsWord() string {
@@ -181,7 +181,7 @@ func (f RunFilter) wordArgs(word string) []any {
 }
 
 // hiddenFrom is whether what the run with id x wrote is hidden from the
-// member bound, as carry.Service.Readable reads it: x writes or wrote as a
+// agent of the member bound, as carry.Service.Readable reads it: x writes or wrote as a
 // carried session (DB.WroteCarried) and the member does not own its tree
 // (DB.CarryTreeOwner).
 func hiddenFrom(x string) string {

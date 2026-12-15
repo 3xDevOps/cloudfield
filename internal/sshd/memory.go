@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -16,7 +17,7 @@ type MemoryService interface {
 	Add(ctx context.Context, member domain.MemberID, p protocol.MemoryAddParams) (protocol.MemoryAddResult, error)
 	Search(ctx context.Context, member domain.MemberID, p protocol.MemorySearchParams) (protocol.MemorySearchResult, error)
 	Show(ctx context.Context, member domain.MemberID, p protocol.MemoryShowParams) (protocol.MemoryShowResult, error)
-	DescribeBrief(ctx context.Context, workspace domain.WorkspaceID, member, reader domain.MemberID) (protocol.MemoryBriefResult, error)
+	DescribeBrief(ctx context.Context, workspace domain.WorkspaceID, member domain.MemberID, reader carry.Viewer) (protocol.MemoryBriefResult, error)
 	Pin(ctx context.Context, member domain.MemberID, p protocol.MemoryPinParams) (protocol.MemoryPinResult, error)
 	Unpin(ctx context.Context, member domain.MemberID, p protocol.MemoryUnpinParams) (protocol.MemoryUnpinResult, error)
 	Remove(ctx context.Context, member domain.MemberID, p protocol.MemoryRmParams) (protocol.MemoryRmResult, error)
@@ -122,7 +123,7 @@ func (s *Server) memoryBrief(ctx context.Context, caller domain.MemberID, raw js
 		}
 		member = m.ID
 	}
-	brief, err := svc.DescribeBrief(ctx, domain.WorkspaceID(p.WorkspaceID), member, caller)
+	brief, err := svc.DescribeBrief(ctx, domain.WorkspaceID(p.WorkspaceID), member, carryViewer(ctx, caller))
 	if err != nil {
 		return nil, rpcError(err)
 	}

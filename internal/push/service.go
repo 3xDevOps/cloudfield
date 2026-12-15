@@ -101,9 +101,6 @@ type Config struct {
 	// Holds has a question's or a request's push wait while the member's
 	// Assistant may answer it. Nil holds none.
 	Holds Holds
-	// Reader renders a push's title and body as its member reads them. Nil
-	// renders them as the session wrote them.
-	Reader Reader
 }
 
 // Need is a need as a Sink hears of it: Key identifies it, Body is the
@@ -155,7 +152,6 @@ type Service struct {
 	sources map[string]DigestSource
 	cards   Cards
 	holds   Holds
-	reader  Reader
 	// recovered is Config.Recovered.
 	recovered <-chan struct{}
 	// started is when Start ran. A run standing in a need it entered before
@@ -257,7 +253,6 @@ func New(cfg Config) (*Service, error) {
 		quiet:   cfg.Quiet,
 		now:     cfg.Now,
 		holds:   cfg.Holds,
-		reader:  cfg.Reader,
 
 		recovered: cfg.Recovered,
 		sink:      noSink{},
@@ -467,7 +462,7 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 				wake = time.After(wait)
 			} else if !announced[n.key] && s.offer(ctx, run, n, offered) {
 				continue
-			} else if err = s.sink.Need(ctx, n.read, Need{Key: n.key, Body: n.body, Answer: n.answer, Member: n.member}); err != nil {
+			} else if err = s.sink.Need(ctx, run, Need{Key: n.key, Body: n.body, Answer: n.answer, Member: n.member}); err != nil {
 				slog.Warn("push: the sink did not take a need; trying again later", "run", id, "in", retry, "error", err)
 				wake = time.After(retry)
 			} else {
@@ -548,6 +543,14 @@ func (s *Service) withdraw(ctx context.Context, run *domain.Run, id domain.RunID
 	if len(devices) == 0 {
 		return nil
 	}
+	message := notification{Body: body, Run: string(id), Clear: true}
+	if run != nil {
+		message.Title = RunTitle(run)
+	}
+	payload, err := json.Marshal(message)
+	if err != nil {
+		return fmt.Errorf("push: encode a cleared notification: %w", err)
+	}
 	forget := func(member domain.MemberID, endpoint string) {
 		for device, took := range offered {
 			if took == member && device[1] == endpoint {
@@ -557,14 +560,6 @@ func (s *Service) withdraw(ctx context.Context, run *domain.Run, id domain.RunID
 	}
 	var errs []error
 	for member, endpoints := range devices {
-		message := notification{Body: body, Run: string(id), Clear: true}
-		if run != nil {
-			message.Title = s.titleFor(ctx, member, run)
-		}
-		payload, err := json.Marshal(message)
-		if err != nil {
-			return fmt.Errorf("push: encode a cleared notification: %w", err)
-		}
 		subs, err := s.store.ListPushSubscriptions(ctx, member)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("push: list the subscriptions of %s to clear a notification: %w", member, err))
@@ -648,7 +643,7 @@ func (s *Service) offer(ctx context.Context, run *domain.Run, n *need, offered m
 	if !started && s.routed(ctx, run, n) {
 		return false
 	}
-	payload, err := json.Marshal(message{notification: notification{Title: n.title, Body: n.body, Run: string(run.ID)}, URL: n.url})
+	payload, err := json.Marshal(message{notification: notification{Title: RunTitle(run), Body: n.body, Run: string(run.ID)}, URL: n.url})
 	if err != nil {
 		slog.Warn("push: encode notification", "run", run.ID, "error", err)
 		return false
@@ -707,7 +702,7 @@ func (s *Service) routed(ctx context.Context, run *domain.Run, n *need) bool {
 		}
 		slog.Warn("push: queue a notification for the digest; pushing at once", "run", run.ID, "error", err)
 	}
-	sum, err := s.join(n.member, string(run.ID), string(run.ID), topicOf(string(run.ID)), n.title, n.body, kind == KindNeed, false)
+	sum, err := s.join(n.member, string(run.ID), string(run.ID), topicOf(string(run.ID)), RunTitle(run), n.body, kind == KindNeed, false)
 	if err != nil || sum == nil {
 		return false
 	}
@@ -800,9 +795,6 @@ func (s *Service) readInputs(ctx context.Context, id domain.RunID) (*domain.Run,
 		if reached {
 			kept = append(kept, n)
 		}
-	}
-	for _, n := range kept {
-		s.shown(ctx, run, n)
 	}
 	return run, kept, inputs, false, nil
 }

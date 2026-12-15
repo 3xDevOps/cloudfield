@@ -7,7 +7,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/sysstats"
@@ -68,7 +67,7 @@ func (s *Server) systemStats(ctx context.Context, member domain.MemberID, params
 		result.ContainersAtMS = snap.ContainersAt.UnixMilli()
 	}
 	admin := s.superAdmin(ctx, member)
-	reads := s.cfg.Carry.Reads(carry.Viewer{Member: member})
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
 	var others protocol.SystemOtherContainers
 	for _, c := range snap.Containers {
 		// No member is shown a spare session, their own included: only a

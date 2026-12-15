@@ -27,6 +27,24 @@ func carryCaller(ctx context.Context, member domain.MemberID) carry.Caller {
 	return carry.Caller{Member: member, Device: id.device, Person: !fromAssistant(ctx) && id.connector == ""}
 }
 
+// carryViewer is who reads a carried session's text on this call: the
+// person carryCaller names, else member's agent.
+func carryViewer(ctx context.Context, member domain.MemberID) carry.Viewer {
+	if carryCaller(ctx, member).Person {
+		return carry.Person(member)
+	}
+	return carry.Viewer{Member: member}
+}
+
+// carrySearcher is the member whose agent searches on this call, "" for a
+// person (store.RunFilter.Searcher).
+func carrySearcher(ctx context.Context, member domain.MemberID) domain.MemberID {
+	if carryCaller(ctx, member).Person {
+		return ""
+	}
+	return member
+}
+
 func (s *Server) carryLift(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	return s.carryLiftCall(ctx, member, raw, s.cfg.Carry.Lift)
 }

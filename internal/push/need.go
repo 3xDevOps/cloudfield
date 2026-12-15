@@ -66,9 +66,6 @@ type need struct {
 	request  *domain.RunInputRequest
 	// due is the earliest the need is announced, zero for at once.
 	due time.Time
-	// read and title are the run and its title as member reads them.
-	read  *domain.Run
-	title string
 }
 
 // loopingDefaults is how many of a run's questions may take their default

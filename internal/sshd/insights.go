@@ -9,7 +9,6 @@ import (
 	"time"
 	_ "time/tzdata" // a server without system zoneinfo still buckets in the member's time zone
 
-	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -196,7 +195,7 @@ func (s *Server) insightsGet(ctx context.Context, member domain.MemberID, raw js
 			Harness: a.Harness, Model: a.Model, Launched: a.Launched, Finished: a.Finished, Failed: a.Failed,
 		})
 	}
-	reads := s.cfg.Carry.Reads(carry.Viewer{Member: member})
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
 	for _, r := range got.Recent {
 		start := r.CreatedAt
 		if r.StartedAt != nil {

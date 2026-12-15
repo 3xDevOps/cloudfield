@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -72,7 +71,7 @@ func (s *Server) runChildren(ctx context.Context, member domain.MemberID, raw js
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	reads := s.cfg.Carry.Reads(carry.Viewer{Member: member})
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
 	for i := range out.Children {
 		c := &out.Children[i]
 		var run *domain.Run

@@ -25,23 +25,25 @@ import (
 // is empty when there is nothing to say. reader is who reads it: it holds
 // only the sessions both member and reader reach.
 func (s *Service) Brief(ctx context.Context, workspace domain.WorkspaceID, member, reader domain.MemberID, self domain.RunID) (string, error) {
-	return s.buildBrief(ctx, workspace, member, reader, self, nil)
+	return s.buildBrief(ctx, workspace, member, carry.Viewer{Member: reader, Run: self}, nil)
 }
 
-// DescribeBrief returns the member's brief and the parts that survived its byte limit.
-func (s *Service) DescribeBrief(ctx context.Context, workspace domain.WorkspaceID, member, reader domain.MemberID) (protocol.MemoryBriefResult, error) {
+// DescribeBrief returns the member's brief as reader reads it and the
+// parts that survived its byte limit.
+func (s *Service) DescribeBrief(ctx context.Context, workspace domain.WorkspaceID, member domain.MemberID, reader carry.Viewer) (protocol.MemoryBriefResult, error) {
 	var parts protocol.MemoryBriefContext
-	text, err := s.buildBrief(ctx, workspace, member, reader, "", &parts)
+	text, err := s.buildBrief(ctx, workspace, member, reader, &parts)
 	return protocol.MemoryBriefResult{Text: text, Context: &parts}, err
 }
 
-func (s *Service) buildBrief(ctx context.Context, workspace domain.WorkspaceID, member, reader domain.MemberID, self domain.RunID, parts *protocol.MemoryBriefContext) (string, error) {
+func (s *Service) buildBrief(ctx context.Context, workspace domain.WorkspaceID, member domain.MemberID, reader carry.Viewer, parts *protocol.MemoryBriefContext) (string, error) {
+	self := reader.Run
 	const method = protocol.MethodMemoryBrief
 	ws, err := s.cfg.Store.GetWorkspace(ctx, workspace)
 	if err != nil {
 		return "", fail(method, err)
 	}
-	reach, err := s.reach(ctx, member, reader)
+	reach, err := s.reach(ctx, member, reader.Member)
 	if err != nil {
 		return "", fail(method, err)
 	}
@@ -52,7 +54,7 @@ func (s *Service) buildBrief(ctx context.Context, workspace domain.WorkspaceID, 
 		return "", fail(method, err)
 	}
 	var runs []string
-	hidden := s.hideTasks(ctx, carry.Viewer{Member: reader, Run: self}, in.Runs)
+	hidden := s.hideTasks(ctx, reader, in.Runs)
 	for _, r := range in.Runs {
 		if r.ID != self && len(runs) < protocol.MemoryBriefMaxRuns {
 			runs = append(runs, runLine(r, hidden[r.ID], now))

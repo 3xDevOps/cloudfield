@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/evidence"
@@ -502,9 +501,12 @@ func (s *Server) runEvidenceList(ctx context.Context, member domain.MemberID, ra
 }
 
 // wirePackets puts in each packet, in place of what a carried session wrote
-// that member does not read, the line (carry.Reads.WirePacket).
+// that member's agent does not read, the line (carry.Reads.WirePacket).
 func (s *Server) wirePackets(ctx context.Context, member domain.MemberID, packets []protocol.EvidencePacket) error {
-	reads := s.cfg.Carry.Reads(carry.Viewer{Member: member})
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
+	if reads == nil {
+		return nil
+	}
 	parents := map[domain.RunID]domain.RunID{}
 	for i := range packets {
 		id := domain.RunID(packets[i].RunID)
@@ -597,7 +599,7 @@ func (s *Server) runEvidenceTranscript(ctx context.Context, member domain.Member
 	if err = s.wirePackets(ctx, member, packets); err != nil {
 		return nil, rpcError(err)
 	}
-	if line := s.cfg.Carry.Reads(carry.Viewer{Member: member}).Line(ctx, domain.RunID(packet.RunID)); line != "" {
+	if line := s.cfg.Carry.Reads(carryViewer(ctx, member)).Line(ctx, domain.RunID(packet.RunID)); line != "" {
 		return protocol.RunEvidenceTranscriptResult{Packet: packets[0], DataBase64: base64.StdEncoding.EncodeToString([]byte(line))}, nil
 	}
 	data, truncated, err := ev.ReadTranscript(ctx, domain.WorkspaceID(p.WorkspaceID), p.PacketID, p.MaxBytes)

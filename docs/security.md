@@ -1132,17 +1132,17 @@ tree merge its own pull requests with your GitHub login;
 you again. A carried session's requests show on Needs you, where its two
 buttons answer them.
 
-What a carried session reports reaches only you and the sessions of its
-tree: its `cloudfield-internal report` summaries, the status it reports,
-and the task and purpose it gives a subsession. Every other member, a
-workspace admin included, and every session outside the tree reads this
-line in their place: "Only <your name> and this session's own sessions can
-read what a carried session reports." In the API the field holds that line
-and a `<field>_redacted` flag beside it is `true`. A title its agent sets
-reads as "<your name>'s carried session", and a session search does not
-match words they cannot read. A task or title a person typed and a status
-the server wrote stay readable. Its reports write no team
-memory note or knowledge item.
+Every person reads what a carried session writes. An agent reads it only
+as its tree's: your Assistant or connector, or a session of the tree. Any
+other agent, such as another member's session, Assistant or connector,
+reads in its place: "Only <your name> and this session's own sessions'
+agents can read what a carried session writes." This covers its reports,
+status, the titles it sets, the tasks it gives subsessions, its questions,
+requests, mail and transcripts, and holds after the tree stops being
+carried. In the API the field holds that line and a `<field>_redacted`
+flag beside it is `true`; that agent's search skips the words, and its
+live streams are refused. A carried session writes no team memory note or
+knowledge item.
 
 ## Workspace secrets
 

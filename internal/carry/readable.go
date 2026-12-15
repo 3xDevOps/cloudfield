@@ -343,15 +343,3 @@ func (v *Reads) Event(ctx context.Context, ev events.Event) events.Event {
 	}
 	return ev
 }
-
-// ReadRun is run as member reads it (DomainRun on a copy).
-func (s *Service) ReadRun(ctx context.Context, member domain.MemberID, run *domain.Run) domain.Run {
-	read := *run
-	s.Reads(Viewer{Member: member}).DomainRun(ctx, &read)
-	return read
-}
-
-// LineFor is the line member reads in place of what run wrote (Line).
-func (s *Service) LineFor(ctx context.Context, member domain.MemberID, run domain.RunID) string {
-	return s.Reads(Viewer{Member: member}).Line(ctx, run)
-}

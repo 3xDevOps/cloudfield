@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/push"
@@ -22,17 +21,17 @@ var sessionReasonKinds = map[string]bool{
 }
 
 // attentionReads puts in each item, in place of what a carried session
-// wrote that member does not read, what they read: its title as Reads
+// wrote that member's agent does not read, what it reads: its title as Reads
 // reads the run, and the line for a status reason the session wrote, the
 // question it asks with its options' labels and the label of a default it
 // took, and its agent's request: its title and its options' labels, with
 // no form or link. A request the server raised for it reads as the server
 // wrote it, a carried session's to its person as Name.
 func (s *Server) attentionReads(ctx context.Context, member domain.MemberID, lists ...[]protocol.AttentionItem) error {
-	if s.cfg.Carry == nil {
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
+	if reads == nil {
 		return nil
 	}
-	reads := s.cfg.Carry.Reads(carry.Viewer{Member: member})
 	runs := map[domain.RunID]*domain.Run{}
 	for _, items := range lists {
 		for i := range items {

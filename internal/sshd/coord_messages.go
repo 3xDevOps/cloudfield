@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -41,7 +40,7 @@ func (s *Server) runReportGet(ctx context.Context, member domain.MemberID, raw j
 		ID: report.ID, RunID: string(report.RunID), Outcome: string(report.Outcome), Summary: report.Summary,
 		NextAction: report.NextAction, Body: report.Body, CreatedAt: report.CreatedAt.UTC().Format(time.RFC3339Nano),
 	}
-	s.cfg.Carry.Reads(carry.Viewer{Member: member}).WireReport(ctx, &out)
+	s.cfg.Carry.Reads(carryViewer(ctx, member)).WireReport(ctx, &out)
 	return protocol.RunReportGetResult{Report: out}, nil
 }
 
@@ -142,7 +141,7 @@ func (s *Server) coordMessagesList(ctx context.Context, member domain.MemberID, 
 		return nil, rpcError(err)
 	}
 	out := protocol.CoordMessagesPageFromStore(page)
-	reads := s.cfg.Carry.Reads(carry.Viewer{Member: member})
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
 	for i := range out.Messages {
 		reads.WireMessage(ctx, &out.Messages[i])
 	}
