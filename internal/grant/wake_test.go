@@ -96,7 +96,9 @@ func wakeSetup() *wakeFixture {
 	f.authority.Ceiling.Capabilities = everything()
 	s := &faultStore{fakeStore: f}
 	facts := &fakeFacts{state: wakeRunning, requests: map[string]*InputRequest{
-		"req-1": {Kind: "permission", State: protocol.QuestionOpen, Options: []string{"allow-once", "reject-once"}},
+		"req-1": {Kind: "permission", State: protocol.QuestionOpen, Options: []InputOption{
+			{ID: "allow-once", Kind: "allow_once"}, {ID: "allow-always", Kind: "allow_always"}, {ID: "reject-once", Kind: "reject_once"},
+		}},
 	}}
 	return &wakeFixture{store: s, facts: facts, doors: &Doors{
 		Decider: &Decider{Store: s, Scopes: scopes, QuestionScopes: questionScopes, Now: func() time.Time { return now }},
@@ -155,7 +157,7 @@ func TestWakeCallNeverPassesInReleaseW(t *testing.T) {
 	parked := []string{
 		protocol.MethodRunInject, protocol.MethodRunRoomPost, protocol.MethodRunLaunch, protocol.MethodRunRelaunch,
 		protocol.MethodRunModeSwitch, protocol.MethodRunKill, protocol.MethodRunClose, protocol.MethodRunArchive,
-		protocol.MethodRunPRCreate, protocol.MethodRunPRMerge, protocol.MethodWatchDelete,
+		protocol.MethodRunPRCreate, protocol.MethodRunPRMerge,
 	}
 	methods := append([]string{protocol.MethodRunList, protocol.MethodRunGet, protocol.MethodAttentionList}, restricted...)
 	methods = append(methods, ungranted...)
@@ -363,11 +365,11 @@ func TestWakePickMustNameACurrentOption(t *testing.T) {
 
 	w.wantRefused(t, wakeCall(protocol.MethodRunInputRespond, `{"run_id":"run-1","request_id":"q-1","option_id":"merge"}`),
 		"merge is not an option of question q-1 now")
-	w.facts.requests["req-2"] = &InputRequest{Kind: "question", State: protocol.QuestionOpen, Options: []string{"a"}}
+	w.facts.requests["req-2"] = &InputRequest{Kind: "question", State: protocol.QuestionOpen, Options: []InputOption{{ID: "a"}}}
 	w.wantRefused(t, wakeCall(protocol.MethodRunInputRespond, `{"run_id":"run-1","request_id":"req-2","option_id":"a"}`),
 		"a is not an option of request req-2 now")
-	w.wantRefused(t, wakeCall(protocol.MethodRunInputRespond, `{"run_id":"run-1","request_id":"req-1","option_id":"allow-always"}`),
-		"allow-always is not an option of permission request req-1 now")
+	w.wantRefused(t, wakeCall(protocol.MethodRunInputRespond, `{"run_id":"run-1","request_id":"req-1","option_id":"allow-sometimes"}`),
+		"allow-sometimes is not an option of permission request req-1 now")
 }
 
 // TestWakePickSetsNoStandingChoice: an answer that would also set a
@@ -380,5 +382,21 @@ func TestWakePickSetsNoStandingChoice(t *testing.T) {
 		`{"run_id":"run-1","request_id":"req-1","option_id":"allow-once","always":"session"}`), refusal)
 	w.wantRefused(t, wakeCall(protocol.MethodRunInputRespond,
 		`{"run_id":"run-1","request_id":"req-1","option_id":"allow-once","values":{"remember":true}}`), refusal)
+	w.wantRefused(t, wakeCall(protocol.MethodRunInputRespond,
+		`{"run_id":"run-1","request_id":"req-1","option_id":"allow-always"}`), refusal)
 	w.wantRecorded(t, wakeCall(protocol.MethodRunInputRespond, permissionAnswer), "permission:run-1:req-1")
+}
+
+// TestWakeDoorRefusesATargetItCannotTellIsOwn: a call that names no
+// session, no workspace, or a watch, whose owner the door does not read.
+func TestWakeDoorRefusesATargetItCannotTellIsOwn(t *testing.T) {
+	t.Parallel()
+	w := wakeSetup()
+	for _, m := range []string{protocol.MethodRunInject, protocol.MethodRunKill, protocol.MethodRunPRMerge, protocol.MethodRunRoomPost} {
+		w.wantRefused(t, wakeCall(m, `{}`), "the call names no session of your own")
+		w.wantRefused(t, wakeCall(m, `{"run_id":""}`), "the call names no session of your own")
+	}
+	w.wantRefused(t, wakeCall(protocol.MethodRunRoomPost, `{"workspace_id":"ws-1"}`), "the call names no session of your own")
+	w.wantRefused(t, wakeCall(protocol.MethodRunLaunch, `{}`), "the call names no workspace of your own")
+	w.wantRefused(t, wakeCall(protocol.MethodWatchDelete, `{"watch_id":"w-1"}`), "watch w-1 is not your own")
 }

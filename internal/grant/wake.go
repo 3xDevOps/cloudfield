@@ -45,8 +45,19 @@ const heldText = "held since you turned the Assistant off: review what resumes i
 type InputRequest struct {
 	Kind    string
 	State   string
-	Options []string
+	Options []InputOption
 }
+
+// InputOption is an option of an input request; Kind is the agent's
+// option kind (allow_once, allow_always, reject_once, reject_always) or "".
+type InputOption struct {
+	ID, Kind string
+}
+
+// lasting are the option kinds that make a standing choice.
+var lasting = []string{"allow_always", "reject_always"}
+
+const lastingText = "a choice that lasts is made only by a person"
 
 // WakeFacts is what the wake door reads besides Store.
 type WakeFacts interface {
@@ -101,6 +112,8 @@ type wakeItem struct {
 	// fits is false when the call's method does not answer this kind of
 	// item.
 	fits bool
+	// lasting are the options that make a standing choice.
+	lasting []string
 }
 
 // wake is the wake door: the first check that applies decides. No call
@@ -145,14 +158,25 @@ func (d *Doors) wake(ctx context.Context, c DoorCall) (DoorDecision, error) {
 		target = string(q.RunID)
 	case protocol.MethodRunLaunch:
 		p, _ := protocol.DecodeParams[protocol.RunLaunchParams](c.Params)
+		if p.WorkspaceID == "" {
+			return refused("the call names no workspace of your own"), nil
+		}
 		workspaces = append(workspaces, domain.WorkspaceID(p.WorkspaceID))
 		for _, id := range p.ExtraWorkspaceIDs {
 			workspaces = append(workspaces, domain.WorkspaceID(id))
 		}
+	case protocol.MethodWatchDelete:
+		// The door reads no watch's owner, so it cannot tell the watch is
+		// the member's own.
+		p, _ := protocol.DecodeParams[protocol.WatchIDParams](c.Params)
+		return refused("watch " + p.WatchID + " is not your own"), nil
 	default:
 		p, _ := protocol.DecodeParams[struct {
 			RunID string `json:"run_id"`
 		}](c.Params)
+		if p.RunID == "" {
+			return refused("the call names no session of your own"), nil
+		}
 		target = p.RunID
 	}
 	if target != "" {
@@ -227,10 +251,13 @@ func (d *Doors) wake(ctx context.Context, c DoorCall) (DoorDecision, error) {
 	if c.Method == protocol.MethodRunInputRespond {
 		p, _ := protocol.DecodeParams[protocol.RunInputRespondParams](c.Params)
 		if p.Always != "" || len(p.Values) > 0 {
-			return refused("a choice that lasts is made only by a person"), nil
+			return refused(lastingText), nil
 		}
 	}
 	option := pickedOption(c)
+	if slices.Contains(item.lasting, option) {
+		return refused(lastingText), nil
+	}
 	if !item.fits || option == "" || !slices.Contains(item.options, option) {
 		if option == "" {
 			option = "an answer in words"
@@ -247,7 +274,13 @@ func (d *Doors) inputItem(ctx context.Context, run domain.RunID, request string)
 	r, err := d.Facts.InputRequest(ctx, run, request)
 	if err == nil {
 		item := &wakeItem{key: "permission:" + string(run) + ":" + request, name: "request " + request,
-			state: r.State, options: r.Options, fits: r.Kind == "permission"}
+			state: r.State, fits: r.Kind == "permission"}
+		for _, o := range r.Options {
+			item.options = append(item.options, o.ID)
+			if slices.Contains(lasting, o.Kind) {
+				item.lasting = append(item.lasting, o.ID)
+			}
+		}
 		if item.fits {
 			item.name = "permission request " + request
 		}
