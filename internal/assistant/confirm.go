@@ -37,7 +37,8 @@ func autoApprovable(c protocol.AssistantConfirmation) bool {
 func settingsOf(st store.AssistantSettings) protocol.AssistantSettings {
 	suggest := !st.AutoApprove && !st.NoSuggest && st.Approvals >= suggestAfter && st.RuleStreak < suggestAfter && !time.Now().Before(st.SnoozedUntil)
 	return protocol.AssistantSettings{AutoApprove: st.AutoApprove, SuggestAutoApprove: suggest, SuggestionOff: st.NoSuggest, ShareView: st.ShareView,
-		PreferencesEnabled: st.PreferencesEnabled, ApprovalChosen: st.ApprovalChosen, Model: st.Model, ModelAgent: st.ModelAgent, UseAssistant: !st.Off}
+		PreferencesEnabled: st.PreferencesEnabled, ApprovalChosen: st.ApprovalChosen, Model: st.Model, ModelAgent: st.ModelAgent, UseAssistant: !st.Off,
+		MemoryHistory: st.MemoryHistory}
 }
 
 // approver passes a confirmed call at once when the member's grant covers

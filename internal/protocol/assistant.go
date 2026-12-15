@@ -279,6 +279,9 @@ type AssistantSettingsParams struct {
 	// UseAssistant turns the assistant on or off for the member. Off, it
 	// refuses to start or take prompts, and turning it off stops it.
 	UseAssistant *bool `json:"use_assistant,omitempty"`
+	// MemoryHistory, only true, keeps versions of rules and entries from
+	// before memory on Edit; it cannot be turned back off.
+	MemoryHistory *bool `json:"memory_history,omitempty"`
 }
 
 type AssistantSettings struct {
@@ -298,6 +301,9 @@ type AssistantSettings struct {
 	ModelAgent string `json:"model_agent,omitempty"`
 	// UseAssistant is false once the member turned the assistant off.
 	UseAssistant bool `json:"use_assistant"`
+	// MemoryHistory is set once the member keeps versions of rules and
+	// entries from before memory.
+	MemoryHistory bool `json:"memory_history,omitempty"`
 }
 
 type AssistantStartParams struct {

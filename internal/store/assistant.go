@@ -65,6 +65,9 @@ type AssistantSettings struct {
 	// Off means the member turned the assistant off: nothing of it starts
 	// for them.
 	Off bool
+	// MemoryHistory keeps versions of entries and rules from before
+	// memory; only SetMemoryHistory sets it, for good.
+	MemoryHistory bool
 }
 
 // AssistantStore persists each member's assistant session. Removing a member
@@ -229,10 +232,10 @@ func (d *DB) AssistantSettings(ctx context.Context, member domain.MemberID) (Ass
 	var until int64
 	err := d.db.QueryRowContext(ctx,
 		`SELECT auto_approve, manual_approvals, suggest_snoozes, suggest_after, suggest_off, share_view, preferences_enabled, rule_streak_key, rule_streak,
-		   approval_chosen, model, model_agent, assistant_off
+		   approval_chosen, model, model_agent, assistant_off, memory_history
 		 FROM assistant_settings WHERE member_id = ?`, member).
 		Scan(&settings.AutoApprove, &settings.Approvals, &settings.Snoozes, &until, &settings.NoSuggest, &settings.ShareView, &settings.PreferencesEnabled,
-			&settings.RuleStreakKey, &settings.RuleStreak, &settings.ApprovalChosen, &settings.Model, &settings.ModelAgent, &settings.Off)
+			&settings.RuleStreakKey, &settings.RuleStreak, &settings.ApprovalChosen, &settings.Model, &settings.ModelAgent, &settings.Off, &settings.MemoryHistory)
 	if errors.Is(err, sql.ErrNoRows) {
 		return AssistantSettings{ShareView: true, PreferencesEnabled: true}, nil
 	}

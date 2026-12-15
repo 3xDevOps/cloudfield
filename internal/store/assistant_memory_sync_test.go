@@ -393,3 +393,40 @@ func TestPreferenceSuccessorStaysCurrent(t *testing.T) {
 		t.Fatalf("the successor after the sync = %+v", cur)
 	}
 }
+
+func TestMemoryHistorySetsKeepsHistory(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	a, b := memoryMembers(t, db)
+	for _, m := range []domain.MemberID{a, b} {
+		if _, err := db.AddMemberRule(ctx, judged(m, "prefer table output in every answer")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.db.Exec(`UPDATE member_rules SET keeps_history = 0`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetMemoryHistory(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	keeps := func(m domain.MemberID) (n, all int) {
+		t.Helper()
+		if err := db.db.QueryRow(`SELECT coalesce(sum(keeps_history), 0), count(*) FROM member_rules WHERE member_id = ?`, m).Scan(&n, &all); err != nil {
+			t.Fatal(err)
+		}
+		return n, all
+	}
+	if n, all := keeps(a); all == 0 || n != all {
+		t.Fatalf("member a: %d of %d rules keep history, want all", n, all)
+	}
+	if n, all := keeps(b); all == 0 || n != 0 {
+		t.Fatalf("member b: %d of %d rules keep history, want none", n, all)
+	}
+	for m, want := range map[domain.MemberID]bool{a: true, b: false} {
+		st, err := db.AssistantSettings(ctx, m)
+		if err != nil || st.MemoryHistory != want {
+			t.Fatalf("settings of %s: memory history %t, %v; want %t", m, st.MemoryHistory, err, want)
+		}
+	}
+}

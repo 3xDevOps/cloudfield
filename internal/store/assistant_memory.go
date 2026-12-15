@@ -572,7 +572,8 @@ func (d *DB) AssistantWritesSince(ctx context.Context, member domain.MemberID, s
 }
 
 // SetMemoryHistory opts the member into versions of entries from before
-// memory: erase_on_edit is cleared on every entry. It cannot be undone.
+// memory: erase_on_edit is cleared on every entry and every rule keeps its
+// history. It cannot be undone.
 func (d *DB) SetMemoryHistory(ctx context.Context, member domain.MemberID) error {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -584,6 +585,9 @@ func (d *DB) SetMemoryHistory(ctx context.Context, member domain.MemberID) error
 		return fmt.Errorf("store: memory history: %w", err)
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE assistant_memory SET erase_on_edit = 0 WHERE member_id = ?`, member); err != nil {
+		return fmt.Errorf("store: memory history: %w", err)
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE member_rules SET keeps_history = 1 WHERE member_id = ? AND keeps_history = 0`, member); err != nil {
 		return fmt.Errorf("store: memory history: %w", err)
 	}
 	if err = tx.Commit(); err != nil {
