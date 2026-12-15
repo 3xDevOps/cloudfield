@@ -19,6 +19,7 @@ import (
 
 type fakeFiles struct {
 	treeErr  error
+	read     gitengine.FileRead
 	readErr  error
 	writeErr error
 	diffErr  error
@@ -29,7 +30,7 @@ func (f *fakeFiles) FilesTree(context.Context, domain.WorkspaceID, domain.RunID,
 }
 
 func (f *fakeFiles) FilesRead(context.Context, domain.WorkspaceID, domain.RunID, string, string, int) (gitengine.FileRead, error) {
-	return gitengine.FileRead{}, f.readErr
+	return f.read, f.readErr
 }
 
 func (f *fakeFiles) FilesWrite(context.Context, domain.WorkspaceID, domain.RunID, string, string, []byte, string, domain.GitIdentity, []byte) (gitengine.FileRead, error) {
@@ -94,6 +95,35 @@ func TestFilesReadDoesNotEchoServicePath(t *testing.T) {
 	}
 }
 
+func TestFilesReadFailureInSession(t *testing.T) {
+	reader := &fakeFiles{readErr: errors.New("open /var/lib/aether/checkouts/run: permission denied")}
+	e := newTestEnv(t, func(c *Config) { c.Services.Files = reader })
+	c := controlClient(t, e)
+	params := protocol.FilesReadParams{WorkspaceID: string(e.ws.ID), RunID: string(e.run.ID), Path: "file.txt"}
+	for _, method := range []string{protocol.MethodFilesRead, protocol.MethodFilesDownload} {
+		pe := wireErrOf(t, c.Call(method, params, nil))
+		if pe.Code != protocol.CodeUnavailable || pe.Message != method+": file could not be read. Try again; if it keeps failing, check the session is running." {
+			t.Errorf("%s service failure = %+v", method, pe)
+		}
+	}
+}
+
+func TestFilesDownloadTooLarge(t *testing.T) {
+	reader := &fakeFiles{read: gitengine.FileRead{Truncated: true, Size: gitengine.MaxFileBytes + 1}}
+	e := newTestEnv(t, func(c *Config) { c.Services.Files = reader })
+	c := controlClient(t, e)
+	for run, hint := range map[string]string{
+		string(e.run.ID): "For a live session, use cloudfield ssh <session-id> cat <path>.",
+		"":               "Read the file from the base branch in your Git clone.",
+	} {
+		params := protocol.FilesReadParams{WorkspaceID: string(e.ws.ID), RunID: run, Path: "large.bin"}
+		pe := wireErrOf(t, c.Call(protocol.MethodFilesDownload, params, nil))
+		if pe.Code != protocol.CodeInvalidParams || pe.Message != "files.download: large.bin is 67108865 bytes, over the 64 MiB limit. "+hint {
+			t.Errorf("download for run %q = %+v", run, pe)
+		}
+	}
+}
+
 func TestFileDiffStagingLimitDoesNotClaimCheckoutRemoved(t *testing.T) {
 	reader := &fakeFiles{diffErr: errors.Join(gitengine.ErrSnapshotStorageLimit, errors.New("private /host/checkout"))}
 	e := newTestEnv(t, func(c *Config) { c.Services.Files = reader })
@@ -147,6 +177,16 @@ func TestFileChangesRefuseWhoCannotSteerTheSession(t *testing.T) {
 	}
 }
 
+func TestFilesUploadConflictDuringReplace(t *testing.T) {
+	reader := &fakeFiles{writeErr: gitengine.ErrRevisionConflict}
+	e := newTestEnv(t, func(c *Config) { c.Services.Files = reader })
+	upload := protocol.FilesUploadParams{WorkspaceID: string(e.ws.ID), RunID: string(e.run.ID), Path: "notes.txt", Overwrite: true}
+	pe := wireErrOf(t, controlClient(t, e).Call(protocol.MethodFilesUpload, upload, nil))
+	if pe.Code != protocol.CodeConflict || pe.Message != "files.upload: file changed during upload. Check the file and try again." {
+		t.Fatalf("replace conflict = %+v", pe)
+	}
+}
+
 func TestFileOperationsInARunCheckout(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -185,7 +225,7 @@ func TestFileOperationsInARunCheckout(t *testing.T) {
 		t.Fatalf("download = %q (%d bytes), %v; want %q", download.Content, download.Size, err, payload)
 	}
 
-	if pe := wireErrOf(t, c.Call(protocol.MethodFilesUpload, upload, nil)); pe.Code != protocol.CodeConflict {
+	if pe := wireErrOf(t, c.Call(protocol.MethodFilesUpload, upload, nil)); pe.Code != protocol.CodeConflict || pe.Message != "files.upload: file already exists. Choose another name or set overwrite to true to replace it." {
 		t.Errorf("upload over an existing file = %+v, want conflict", pe)
 	}
 	replaced := []byte{0, 1, 2, 0xff, 'n', 'e', 'w'}
@@ -223,6 +263,11 @@ func TestFileOperationsInARunCheckout(t *testing.T) {
 	if _, statErr := os.Lstat(filepath.Join(checkout, "img")); !os.IsNotExist(statErr) {
 		t.Fatalf("removed folder: %v", statErr)
 	}
+	for _, method := range []string{protocol.MethodFilesRead, protocol.MethodFilesDownload} {
+		if pe := wireErrOf(t, c.Call(method, read, nil)); pe.Code != protocol.CodeNotFound || pe.Message != method+": file not found. Check the path and try again." {
+			t.Errorf("missing file = %+v, want file not found", pe)
+		}
+	}
 	if pe := wireErrOf(t, c.Call(protocol.MethodFilesRemove, remove, nil)); pe.Code != protocol.CodeNotFound || pe.Message != "files.remove: the file or folder does not exist" {
 		t.Errorf("remove a missing path = %+v, want not found", pe)
 	}
@@ -238,6 +283,9 @@ func TestFileOperationsInARunCheckout(t *testing.T) {
 	}
 	if err = os.RemoveAll(checkout); err != nil {
 		t.Fatal(err)
+	}
+	if pe := wireErrOf(t, c.Call(protocol.MethodFilesRead, read, nil)); pe.Code != protocol.CodeUnavailable || !strings.Contains(pe.Message, "checkout was removed") {
+		t.Errorf("read after removal = %+v, want checkout was removed", pe)
 	}
 	rename.From, rename.To = "a.txt", "b.txt"
 	if pe := wireErrOf(t, c.Call(protocol.MethodFilesRename, rename, nil)); pe.Code != protocol.CodeUnavailable || pe.Message != "files.rename: this session's checkout was removed; pull the branch to edit its files" {

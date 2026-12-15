@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // QueueRemoval is a merge queue removing a pull request without merging
@@ -115,12 +117,7 @@ func (s *Service) mergeQueueState(ctx context.Context, token, repo string, numbe
 		return nil, err
 	}
 	if len(answer.Errors) > 0 {
-		message := truncate(strings.ReplaceAll(answer.Errors[0].Message, token, "[redacted]"), errorMessageMax)
-		// GraphQL answers its rate limit with HTTP 200.
-		if answer.Errors[0].Type == "RATE_LIMITED" {
-			return nil, &RateLimitError{Status: http.StatusOK, Message: message, RetryAt: retryAt(header, time.Now())}
-		}
-		return nil, errors.New("github: GraphQL: " + message)
+		return nil, graphQLError(answer.Errors[0].Type, answer.Errors[0].Message, token, header)
 	}
 	if answer.Data.Repository == nil || answer.Data.Repository.PullRequest == nil {
 		return nil, errors.New("github: GraphQL returned no pull request")
@@ -150,4 +147,130 @@ func (s *Service) mergeQueueState(ctx context.Context, token, repo string, numbe
 		state.Removal = &QueueRemoval{At: nodes[0].CreatedAt, Reason: truncate(nodes[0].Reason, errorMessageMax)}
 	}
 	return state, nil
+}
+
+// graphQLError is a GraphQL answer's first error, with token redacted.
+func graphQLError(typ, message, token string, header http.Header) error {
+	message = truncate(strings.ReplaceAll(message, token, "[redacted]"), errorMessageMax)
+	// GraphQL answers its rate limit with HTTP 200.
+	if typ == "RATE_LIMITED" {
+		return &RateLimitError{Status: http.StatusOK, Message: message, RetryAt: retryAt(header, time.Now())}
+	}
+	return errors.New("github: GraphQL: " + message)
+}
+
+// entriesMax is how many entries of a merge queue one read lists.
+const entriesMax = 50
+
+// QueueEntry is a pull request in a merge queue; Number and Title are
+// empty when the reader cannot see its pull request.
+type QueueEntry struct {
+	Position, Number int
+	State            string
+	EnqueuedAt       time.Time
+	Title            string
+}
+
+// PullQueue is a pull request's MergeQueue and the first entriesMax of
+// EntriesTotal entries in its base branch's queue.
+type PullQueue struct {
+	MergeQueue
+	Entries      []QueueEntry
+	EntriesTotal int
+}
+
+const queueEntriesQuery = `query($owner: String!, $name: String!, $number: Int!, $first: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      mergeQueue {
+        entries(first: $first) {
+          totalCount
+          nodes { position state enqueuedAt pullRequest { number title } }
+        }
+      }
+    }
+  }
+}`
+
+// MemberMergeQueue reads where fullName#number stands with merging and its
+// base branch's queue entries, with member's own GitHub sign-in, read and
+// verified again for this call. check runs before the sign-in is read and
+// before every request.
+func (s *Service) MemberMergeQueue(ctx context.Context, member domain.MemberID, fullName string, number int, check func(context.Context) error) (Account, PullQueue, error) {
+	owner, name, ok := strings.Cut(fullName, "/")
+	if !ok || !validFullName(fullName) || number <= 0 {
+		return Account{}, PullQueue{}, errors.New("github: pull request must be an owner/name on github.com and a positive number")
+	}
+	if err := check(ctx); err != nil {
+		return Account{}, PullQueue{}, err
+	}
+	token, account, err := s.existingCredentials(ctx, member)
+	if err != nil {
+		return Account{}, PullQueue{}, err
+	}
+	if err = check(ctx); err != nil {
+		return Account{}, PullQueue{}, err
+	}
+	state, err := s.mergeQueueState(ctx, token, fullName, number)
+	if err != nil {
+		return Account{}, PullQueue{}, err
+	}
+	if err = check(ctx); err != nil {
+		return Account{}, PullQueue{}, err
+	}
+	query, err := json.Marshal(map[string]any{
+		"query":     queueEntriesQuery,
+		"variables": map[string]any{"owner": owner, "name": name, "number": number, "first": entriesMax},
+	})
+	if err != nil {
+		return Account{}, PullQueue{}, err
+	}
+	var answer struct {
+		Data struct {
+			Repository *struct {
+				PullRequest *struct {
+					MergeQueue *struct {
+						Entries struct {
+							TotalCount int `json:"totalCount"`
+							Nodes      []struct {
+								Position    int       `json:"position"`
+								State       string    `json:"state"`
+								EnqueuedAt  time.Time `json:"enqueuedAt"`
+								PullRequest *struct {
+									Number int    `json:"number"`
+									Title  string `json:"title"`
+								} `json:"pullRequest"`
+							} `json:"nodes"`
+						} `json:"entries"`
+					} `json:"mergeQueue"`
+				} `json:"pullRequest"`
+			} `json:"repository"`
+		} `json:"data"`
+		Errors []struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		} `json:"errors"`
+	}
+	header, _, err := s.request(ctx, token, http.MethodPost, "/graphql", query, "", &answer)
+	if err != nil {
+		return Account{}, PullQueue{}, err
+	}
+	if len(answer.Errors) > 0 {
+		return Account{}, PullQueue{}, graphQLError(answer.Errors[0].Type, answer.Errors[0].Message, token, header)
+	}
+	if answer.Data.Repository == nil || answer.Data.Repository.PullRequest == nil {
+		return Account{}, PullQueue{}, errors.New("github: GraphQL returned no pull request")
+	}
+	q := PullQueue{MergeQueue: *state, Entries: []QueueEntry{}}
+	if mq := answer.Data.Repository.PullRequest.MergeQueue; mq != nil {
+		q.EntriesTotal = mq.Entries.TotalCount
+		for _, n := range mq.Entries.Nodes[:min(len(mq.Entries.Nodes), entriesMax)] {
+			e := QueueEntry{Position: n.Position, State: n.State, EnqueuedAt: n.EnqueuedAt}
+			if n.PullRequest != nil {
+				e.Number, e.Title = n.PullRequest.Number, n.PullRequest.Title
+			}
+			q.Entries = append(q.Entries, e)
+		}
+	}
+	return account, q, nil
 }

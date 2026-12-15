@@ -86,6 +86,9 @@ func TestReadCheckoutFileRejectsSymlinks(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(checkout, ".git", "config"), []byte("url = ssh://host/data\n"), 0o600); err != nil {
 		t.Fatalf("write git config: %v", err)
 	}
+	if err := os.WriteFile(filepath.Join(checkout, ".env"), []byte("TOKEN=x\n"), 0o600); err != nil {
+		t.Fatalf("write .env: %v", err)
+	}
 	for _, test := range []struct {
 		name   string
 		target string
@@ -93,6 +96,7 @@ func TestReadCheckoutFileRejectsSymlinks(t *testing.T) {
 	}{
 		{name: "git metadata alias", target: ".git", path: "gitlink/config"},
 		{name: "absolute escape", target: "/etc", path: "escape/passwd"},
+		{name: "link in the checkout to a credential file", target: ".env", path: "notes.txt"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if err := os.Symlink(test.target, filepath.Join(checkout, strings.Split(test.path, "/")[0])); err != nil {
@@ -360,6 +364,42 @@ func TestListTreeAndFileDiff(t *testing.T) {
 	}
 }
 
+// A path that reads as a Git pattern is diffed as the file of that name.
+func TestFileDiffTakesThePathLiterally(t *testing.T) {
+	e := newUnitEngine(t)
+	ctx := context.Background()
+	repo, err := e.InitWorkspaceRepo(ctx, domain.WorkspaceID("ws1"))
+	if err != nil {
+		t.Fatalf("InitWorkspaceRepo: %v", err)
+	}
+	source := t.TempDir()
+	gitFileTest(t, source, "init", "-q", "-b", "main")
+	gitFileTest(t, source, "config", "user.name", "Files Test")
+	gitFileTest(t, source, "config", "user.email", "files@example.test")
+	if err = os.WriteFile(filepath.Join(source, "README.md"), []byte("seed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitFileTest(t, source, "add", "-A")
+	gitFileTest(t, source, "commit", "-q", "-m", "seed")
+	gitFileTest(t, source, "push", "-q", repo, "main")
+	checkout, _, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "diff files", "")
+	if err != nil {
+		t.Fatalf("CreateRunCheckout: %v", err)
+	}
+	for name, body := range map[string]string{"big file1.bin": "plain one\n", "big file[1].bin": "bracket two\n"} {
+		if err = os.WriteFile(filepath.Join(checkout, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	patch, err := e.FileDiff(ctx, "run1", "big file[1].bin")
+	if err != nil {
+		t.Fatalf("FileDiff: %v", err)
+	}
+	if !strings.Contains(patch.Text, "+bracket two") || strings.Contains(patch.Text, "plain one") {
+		t.Fatalf("FileDiff of big file[1].bin = %q, want that file's diff alone", patch.Text)
+	}
+}
+
 func TestFilesWriteCheckoutIsAtomicAndRevisionChecked(t *testing.T) {
 	e := newUnitEngine(t)
 	ctx := context.Background()
@@ -515,5 +555,23 @@ func TestRunTreeListsIgnoredFilesButNotIgnoredFolders(t *testing.T) {
 	}
 	if strings.Join(names, " ") != ".env .gitignore" {
 		t.Fatalf("run tree = %v, want the ignored .env listed and node_modules left out", names)
+	}
+}
+
+func TestFilesTreeWithLinkedWorktree(t *testing.T) {
+	e := newSearchCheckout(t, map[string]string{"lib/deep/sub/code.txt": "tracked\n"}, nil)
+	checkout, err := e.existingCheckoutPath("run1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitFileTest(t, checkout, "worktree", "add", "-q", "--detach", "wt")
+	gitFileTest(t, checkout, "worktree", "add", "-q", "--detach", "lib/deep/sub/nested")
+	entries, err := e.FilesTree(t.Context(), "ws1", "run1", "", "lib/deep/sub")
+	if err != nil || len(entries) != 1 || entries[0].Name != "code.txt" {
+		t.Fatalf("deep listing = %v, %v; want code.txt", entries, err)
+	}
+	entries, err = e.FilesTree(t.Context(), "ws1", "run1", "", "wt/lib")
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("inside linked worktree = %v, %v; want no entries", entries, err)
 	}
 }

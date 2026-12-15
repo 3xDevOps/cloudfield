@@ -190,7 +190,8 @@ export function StateLine({ run, agentName, narrow, compact, squeeze, accountFol
   const detail = [
     subagents > 0 && !chip && `${subagents} ${subagents === 1 ? 'subagent' : 'subagents'} running`,
     words.label !== stateName(presentation) && words.label,
-    words.detail?.startsWith(`${name}: `) ? words.detail.slice(name.length + 2).replace(/^open the agent conversation: /, '') : words.detail,
+    // Completed already says what Marked complete or Finished would.
+    state !== 'completed' && (words.detail?.startsWith(`${name}: `) ? words.detail.slice(name.length + 2).replace(/^open the agent conversation: /, '') : words.detail),
   ]
     .filter(Boolean)
     .join(' · ')

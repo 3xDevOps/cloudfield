@@ -126,6 +126,10 @@ func (s *Service) describeChannel(ctx context.Context, out *protocol.ServerUpdat
 	latest := check.latest()
 	out.LatestVersion, out.Latest, out.NotesURL = latest.Version, latest.Version, check.NotesURL
 	out.LatestChannel, out.LatestBuild, out.LatestHotfix = latest.Channel, latest.Build, latest.Hotfix
+	out.LatestCommit = check.LatestCommit
+	if !check.LatestPublished.IsZero() {
+		out.LatestPublishedAt = check.LatestPublished.UTC().Format(time.RFC3339)
+	}
 	if latest.Version != "" {
 		out.UpdateAvailable = Offers(check.Channel, running, latest)
 		out.ChannelWait = Waits(running, latest)

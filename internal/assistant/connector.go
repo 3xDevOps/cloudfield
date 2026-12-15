@@ -348,7 +348,8 @@ func (s *Service) GrantTurn(ctx context.Context, member domain.MemberID, grant, 
 // vouches for. A call the approver passed, such as
 // a relaying watch whose card was approved, is held and goes through: the
 // approver judged it, and the turn running when a parked card runs may be
-// another.
+// another. One passed in a conversation a reset discarded since does not
+// run, and its card is withdrawn.
 type grantGate struct {
 	tools.Caller
 	s *Service
@@ -356,7 +357,19 @@ type grantGate struct {
 }
 
 func (g grantGate) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
-	if tools.Reversible(method) && !g.m.actions.holds(method, params) {
+	if !tools.Reversible(method) {
+		return g.Caller.Call(ctx, method, params)
+	}
+	ended := g.m.actions.ended(method, params)
+	for _, held := range ended {
+		if err := g.s.endCard(g.m, held.action.ConfirmationID); err != nil {
+			slog.Warn("assistant: withdraw the card of a discarded conversation", "member", g.m.id, "card", held.action.ConfirmationID, "error", err)
+		}
+	}
+	if !g.m.actions.holds(method, params) {
+		if len(ended) > 0 {
+			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: method + " was not run: " + errConversationEnded.Error() + " before it ran"}
+		}
 		origin, entry := g.m.turn()
 		live, err := g.s.liveOrigin(ctx, g.m.id, origin)
 		if err != nil {
@@ -384,6 +397,28 @@ func (s *Service) authority(ctx context.Context, c grant.Call) (grant.Decision, 
 		return s.grants.Unattended(ctx, c)
 	}
 	return s.grants.Decide(ctx, c)
+}
+
+// ended removes and returns the actions held for a call with method and
+// params whose conversation a reset discarded before the call ran.
+func (h *heldActions) ended(method string, params json.RawMessage) []heldAction {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	key := method + "\x00" + string(params)
+	var out []heldAction
+	kept := slices.DeleteFunc(h.held[key], func(a heldAction) bool {
+		discarded := a.conv.Err() != nil
+		if discarded {
+			out = append(out, a)
+		}
+		return discarded
+	})
+	if len(kept) == 0 {
+		delete(h.held, key)
+	} else {
+		h.held[key] = kept
+	}
+	return out
 }
 
 // holds reports whether a call with method and params was passed and has

@@ -33,8 +33,10 @@ When the `main` shell exits, the environment stops, and opening it starts the
 same sandbox again. Each open replays the tab's scrollback and the terminal
 modes its program turned on, such as mouse reporting, so a full-screen program
 keeps working. A new shell keeps the scrollback but starts with those modes off
-and on the normal screen. If a program killed under a running shell leaves
-mouse movement printing text at the prompt, run `reset`.
+and on the normal screen. In new environments the default shell turns off
+mouse reporting when the prompt returns, even if a program was killed.
+If moving the mouse still prints text in an older environment or with a
+custom prompt, run `reset`.
 
 To stop the environment and every tab process, select **Stop environment…**
 or run `cloudfield terminal stop` on your computer.

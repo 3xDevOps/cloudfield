@@ -1265,7 +1265,9 @@ printf '%s\n' "$capture"
 The previous boot's logs need a persistent journal. Keep the capture out of
 the repository and redact it before you share it: log lines, command lines,
 paths and socket names can be sensitive. Do not send `SIGQUIT` to get a stack
-dump; it stops the server.
+dump; it stops the server. With `assistant-access` on, a super admin's assistant
+reads the newest lines of the running server's log, redacted, without the
+journal ([assistant.md](assistant.md#what-it-reads)).
 
 ## Recover from a failed server update
 
@@ -2601,7 +2603,10 @@ page reads **Freeing the sandbox. Saving work.**, then **No sandbox since
 &lt;time&gt;**. `cfd sessions` shows `releasing` in its `SANDBOX` column,
 and `cfd sessions <session-id>` prints `sandbox  releasing: <step>`, and
 while the release waits after a failed boot or sandbox removal,
-`release failed  <error>` and `tries again  from <time>`. A **Resume** (`run.resume`) or `run.wake` meanwhile is
+`release failed  <error>` and `tries again  from <time>`. When Docker did
+not answer, `<error>` is `the server could not reach Docker (the server log
+has the full error); the server's operator can check Docker with: sudo
+systemctl status docker.` A **Resume** (`run.resume`) or `run.wake` meanwhile is
 answered at once with the session, still `releasing`, and `cfd resume`
 prints `its sandbox is being released, and a new one starts once that is
 done; a message sent now is delivered once it is up`. A message meanwhile

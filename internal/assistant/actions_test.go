@@ -321,7 +321,7 @@ func TestReversibleWatchSummaryNamesWhatItCanRead(t *testing.T) {
 		{protocol.MethodWatchUpdate, `{"watch_id":7}`, "Watch (unreadable parameters)"},
 		{protocol.MethodWatchUpdate, `{"watch_id":"w-1","paused":false}`, "Resume watch w-1"},
 	} {
-		if got := reversibleSummary(tc.method, json.RawMessage(tc.params), "", ""); got != tc.want {
+		if got := tools.ReversibleSummary(tc.method, json.RawMessage(tc.params), "", ""); got != tc.want {
 			t.Errorf("%s %s = %q, want %q", tc.method, tc.params, got, tc.want)
 		}
 	}
@@ -411,6 +411,70 @@ func TestApprovedResumeRunsOnlyWhileItsCardStillReadsTheSame(t *testing.T) {
 			got := actions(t, svc, m)
 			if len(got) != 1 || got[0][len(got[0])-1].Outcome != protocol.AssistantActionFailed {
 				t.Fatalf("records = %+v, want the resume recorded as failed", got)
+			}
+		})
+	}
+}
+
+// TestApprovedReviewRunsOnlyOnTheReportItsCardShowed: an approved
+// run.review card runs only while the session still has the reported
+// success and the owner the card showed; a new title alone still runs it.
+func TestApprovedReviewRunsOnlyOnTheReportItsCardShowed(t *testing.T) {
+	const shown = `{"run":{"id":"run-2","member_id":"m2","workspace_id":"ws-1","title":"Docs","status":"completed","review":"ready","review_changed_at":"2026-12-15T04:00:00Z"}}`
+	for _, tc := range []struct {
+		name, later, refused string
+	}{
+		{name: "retitled", later: `{"run":{"id":"run-2","member_id":"m2","workspace_id":"ws-1","title":"Docs: done","status":"completed","review":"ready","review_changed_at":"2026-12-15T04:00:00Z"}}`},
+		{name: "new report", later: `{"run":{"id":"run-2","member_id":"m2","workspace_id":"ws-1","title":"Docs","status":"running","review":"ready","review_changed_at":"2026-12-15T05:00:00Z"}}`,
+			refused: "success reported 15 Dec 05:00:00 UTC"},
+		{name: "new owner", later: `{"run":{"id":"run-2","member_id":"m3","workspace_id":"ws-1","title":"Docs","status":"completed","review":"ready","review_changed_at":"2026-12-15T04:00:00Z"}}`,
+			refused: `It now reads: Mark session run-2 ("Docs"), owned by m3,`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, m, _ := newActionService(t)
+			svc.cfg.Access = true
+			fake := &changedServer{}
+			first := shown
+			fake.later.Store(&first)
+			svc.cfg.Caller = func(domain.MemberID) tools.Caller { return fake }
+			sock := filepath.Join(t.TempDir(), "a.sock")
+			ln, err := net.Listen("unix", sock)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			served := make(chan error, 1)
+			go func() { served <- svc.toolServer(m).Serve(ctx, ln) }()
+			t.Cleanup(func() {
+				cancel()
+				if serveErr := <-served; serveErr != nil {
+					t.Errorf("Serve: %v", serveErr)
+				}
+			})
+			done := make(chan error, 1)
+			go func() {
+				done <- coordtransport.Call(t.Context(), sock, protocol.MethodRunReview, protocol.RunReviewParams{RunID: "run-2", Action: protocol.RunReviewComplete}, nil)
+			}()
+			card := pendingCards(t, svc, m)[0]
+			if want := `Mark session run-2 ("Docs"), owned by Dana, complete, which closes it; success reported 15 Dec 04:00:00 UTC`; card.Summary != want {
+				t.Fatalf("card %q, want %q", card.Summary, want)
+			}
+			fake.later.Store(&tc.later)
+			if err = svc.Confirm(t.Context(), m.id, card.ID, true); err != nil {
+				t.Fatal(err)
+			}
+			err = wait(t, done)
+			if tc.refused == "" {
+				if err != nil || !fake.ran(protocol.MethodRunReview) {
+					t.Fatalf("review = %v, ran %v; want it run", err, fake.ran(protocol.MethodRunReview))
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "The card changed after you approved it, so nothing was run") || !strings.Contains(err.Error(), tc.refused) {
+				t.Fatalf("review = %v, want it refused with the card as it now reads", err)
+			}
+			if fake.ran(protocol.MethodRunReview) {
+				t.Fatal("run.review ran after its card changed")
 			}
 		})
 	}

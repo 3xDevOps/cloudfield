@@ -38,6 +38,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/server"
+	"github.com/3xDevOps/cloudfield/internal/serverlog"
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
 	"github.com/3xDevOps/cloudfield/internal/serverunit"
 	"github.com/3xDevOps/cloudfield/internal/serverupdate"
@@ -354,6 +355,7 @@ type serveOptions struct {
 	tailnetSignIn        *bool
 	edgeURL              *edgeURLValue
 	edgeReviewer         *bool
+	assistantAccess      *bool
 	conflictCoordination *bool
 	assistantMemory      *bool
 	agentUpdate          *bool
@@ -405,6 +407,8 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.edgeReviewer = fs.Bool("edge-reviewer", false,
 		"let a connector authorized by the edge's reviewer account, for an app directory's review, act as the member an admin binds it to "+
 			"with cloudfield member link --reviewer; changed only on this host")
+	o.assistantAccess = fs.Bool("assistant-access", false,
+		"let each member's assistant use the reads its guide lists under \"What it reads\" (docs/assistant.md)")
 	o.conflictCoordination = fs.Bool("conflict-coordination", true, "let overlapping sessions exchange coordination messages")
 	o.assistantMemory = fs.Bool("assistant-memory", false,
 		"let the Assistant keep memory and rules: memory tools, MEMORY.md, Settings → Memory's documents, Settings → Rules, rule and memory chips, and aether_present's rule kind (default off until release M1's proof)")
@@ -455,6 +459,7 @@ var (
 )
 
 func serve(args []string) error {
+	logRing := serverlog.Install()
 	host := hostProcess()
 	if host.UnderSystemd() {
 		lowerOOMScore()
@@ -544,6 +549,8 @@ func serve(args []string) error {
 		EdgeReviewer: *o.edgeReviewer,
 		ConfigPath:   *configPath,
 
+		AssistantAccess: *o.assistantAccess,
+
 		CoordinationDisabled: !*o.conflictCoordination,
 
 		AssistantMemory: *o.assistantMemory,
@@ -575,6 +582,8 @@ func serve(args []string) error {
 		SessionRuntime:   *o.sessionRuntime,
 		VMKernel:         *o.vmKernel,
 		SysboxInstaller:  true,
+
+		Log: logRing,
 	})
 	if err != nil {
 		return trial.Fail(err)

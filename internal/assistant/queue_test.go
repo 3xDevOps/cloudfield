@@ -42,6 +42,8 @@ type queueWorld struct {
 	wrap func(Store) Store
 	// config, when set before boot, changes the service's config.
 	config func(*Config)
+	// access is the server's assistant-access option.
+	access bool
 }
 
 func newQueueWorld(t *testing.T) *queueWorld {
@@ -92,7 +94,7 @@ func (w *queueWorld) boot() {
 		st = w.wrap(st)
 	}
 	cfg := Config{Dir: w.dir, Store: st, Host: w.host,
-		Caller: func(domain.MemberID) tools.Caller { return agentLister{} }}
+		Caller: func(domain.MemberID) tools.Caller { return agentLister{} }, Access: w.access}
 	if w.config != nil {
 		w.config(&cfg)
 	}

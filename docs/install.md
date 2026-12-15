@@ -1004,6 +1004,7 @@ after the key and value of `config set`.
 | `web-port` | `0` (off) | Serve the dashboard over HTTPS on the tailnet at this port ([networking.md](networking.md#the-dashboard)). |
 | `edge-url` | off; setup and install set `https://edge.cloudfield.ai` | The edge the server enrolls with, through which people sign in and join with GitHub. Empty, nobody new joins, and only tailnet logins and devices that signed in before reach the server, at its address. An invited GitHub account reaches the server through it from every device it signs in on ([edge.md](edge.md#access-policy)). The retired `edge-access` key is ignored. |
 | `edge-reviewer` | off | A connector authorized by the edge's [reviewer account](edge.md#reviewer-account) acts as the member an admin binds it to with `cfd member link --reviewer <login> <member-id>`. |
+| `assistant-access` | off | Let each member's assistant use the reads [What it reads](assistant.md#what-it-reads) lists. Off, its tools do not list them and the server refuses them. |
 | `tailnet-sign-in` | on; setup writes `false` on a server where no member has a tailnet login | When tailscaled runs on the host, a member who joined by tailnet login before GitHub sign-in signs in by it, over SSH and on the dashboard ([networking.md](networking.md#who-is-let-in)). A tailnet login admits nobody new. `false` leaves signed-in devices as the only way in, over the tailnet too, and cannot be combined with `web-port`. The retired `tailnet-require-key = true` reads as `false`; `tailnet-require-key = false` and `tailnet-auto-join` are ignored. |
 | `run-cpus`, `run-memory`, `run-pids` | 8 CPUs (at most the host's), 8 GiB, 4096 | Ceilings per session and member environment, not reservations. |
 | `min-free-disk` | `0` (5% of the filesystem, 5 to 20 GiB) | Free-space reserve the server's own writes leave free and below which a VM session's home takes no new space. With `session-runtime vm`, new sessions are refused that far plus the save band above it, and the writes the server can skip need 4 GiB more ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)). Negative turns every one of these checks off. |
@@ -1250,6 +1251,11 @@ from the moment it commits until the new server is up
 2 minutes for the ones already starting before it restarts; one still
 starting then is cut. `sudo cfd-server update` restarts the service
 without that: a launch in flight ends `failed`.
+
+A release's notes, which the assistant reads with `server.update_status`
+`notes`, come from GitHub's API without a sign-in, once per release and again
+at most hourly after a failed fetch; a dev build or `CLOUDFIELD_NO_UPDATE_CHECK`
+fetches none.
 
 When a rollback puts the database copy back, the error it records says so:
 `database restored to the copy taken at <time>; everything the server

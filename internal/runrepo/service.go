@@ -35,6 +35,9 @@ type Execution struct {
 	// LinearIssue is the identifier, such as ENG-123, of the Linear issue
 	// the run is linked to, or empty.
 	LinearIssue string
+	// NoOptionalLocks runs git with GIT_OPTIONAL_LOCKS=0, so a read such as
+	// status refreshes no index in the checkout.
+	NoOptionalLocks bool
 }
 
 type Service struct{ exec ExecFunc }
@@ -87,6 +90,9 @@ func (s *Service) command(ctx context.Context, run Execution, mutate bool, argv 
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	args := []string{"env", "GIT_TERMINAL_PROMPT=0", "GH_PROMPT_DISABLED=1", "GIT_LITERAL_PATHSPECS=1"}
+	if run.NoOptionalLocks {
+		args = append(args, "GIT_OPTIONAL_LOCKS=0")
+	}
 	args = append(args, argv...)
 	code, stdout, stderr, err := s.exec(ctx, run.ContainerID, args, run.WorkDir)
 	out := boundOutput(CommandOutput{ExitCode: code, Stdout: stdout, Stderr: stderr})

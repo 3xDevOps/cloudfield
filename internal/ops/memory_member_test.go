@@ -16,7 +16,7 @@ var myMemoryTools = []string{"aether_my_memory_search", "aether_my_memory_read",
 func listAssistant(t *testing.T, on func(string) bool) []*mcp.Tool {
 	t.Helper()
 	srv := mcp.NewServer(&mcp.Implementation{Name: "aether", Version: "v0"}, nil)
-	RegisterAssistant(srv, newFake(t).call, on)
+	RegisterAssistant(srv, newFake(t).call, false, on)
 	st, ct := mcp.NewInMemoryTransports()
 	if _, err := srv.Connect(t.Context(), st, nil); err != nil {
 		t.Fatal(err)

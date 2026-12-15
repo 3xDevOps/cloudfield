@@ -157,10 +157,22 @@ func (m *memStore) ResetAssistantSession(_ context.Context, id domain.MemberID) 
 		row = &store.AssistantSession{MemberID: id}
 		m.rows[id] = row
 	}
-	row.Agent, row.HarnessSessionID, row.DefaultModel, row.Temporary = "", "", "", false
+	row.Agent, row.HarnessSessionID, row.DefaultModel, row.Temporary, row.OutsideRead = "", "", "", false, false
 	row.Generation++
 	m.keys = map[string]bool{}
 	return row.Generation, nil
+}
+
+func (m *memStore) MarkAssistantOutsideRead(_ context.Context, id domain.MemberID) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	row := m.rows[id]
+	if row == nil {
+		row = &store.AssistantSession{MemberID: id}
+		m.rows[id] = row
+	}
+	row.OutsideRead = true
+	return nil
 }
 
 func (m *memStore) SetAssistantTemporary(_ context.Context, id domain.MemberID, temporary bool) error {
@@ -358,7 +370,7 @@ func TestLateEndExecLeavesNewerRowAlone(t *testing.T) {
 	}
 
 	db.rows["m1"] = &store.AssistantSession{MemberID: "m1", Generation: 1}
-	if err := s.endExec(old(), "m1"); err != nil {
+	if err := s.endExec(old(), s.member("m1")); err != nil {
 		t.Fatal(err)
 	}
 	if row := db.rows["m1"]; row.HarnessSessionID != "" || row.Agent != "" || row.Generation != 1 {
@@ -366,7 +378,7 @@ func TestLateEndExecLeavesNewerRowAlone(t *testing.T) {
 	}
 
 	db.rows["m1"] = &store.AssistantSession{MemberID: "m1", Agent: "claude", HarnessSessionID: "new", ExecIdentity: "NEW"}
-	if err := s.endExec(old(), "m1"); err != nil {
+	if err := s.endExec(old(), s.member("m1")); err != nil {
 		t.Fatal(err)
 	}
 	if row := db.rows["m1"]; row.ExecIdentity != "NEW" {
@@ -374,7 +386,7 @@ func TestLateEndExecLeavesNewerRowAlone(t *testing.T) {
 	}
 
 	db.rows["m1"] = &store.AssistantSession{MemberID: "m1", ExecIdentity: "OLD"}
-	if err := s.endExec(old(), "m1"); err != nil {
+	if err := s.endExec(old(), s.member("m1")); err != nil {
 		t.Fatal(err)
 	}
 	if row := db.rows["m1"]; row.ExecIdentity != "" {

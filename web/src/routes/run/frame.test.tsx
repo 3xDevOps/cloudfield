@@ -639,6 +639,13 @@ describe('run frame', () => {
     expect(useStore.getState().route.params.repo).toBe(docs.id)
     fireEvent.click(panelSwitch('Files'))
     expect(docsTab().getAttribute('aria-selected')).toBe('true')
+    const files = within(screen.getByRole('region', { name: 'Files' }))
+    expect(files.getByRole('tab', { name: docs.name, selected: true })).toBeTruthy()
+    fireEvent.mouseDown(files.getByRole('tab', { name: workspace.name }))
+    expect(docsTab().getAttribute('aria-selected')).toBe('true')
+    fireEvent.click(files.getByRole('button', { name: 'Close Files' }))
+    fireEvent.click(panelSwitch('Files'))
+    expect(within(screen.getByRole('region', { name: 'Files' })).getByRole('tab', { name: docs.name, selected: true })).toBeTruthy()
   })
 
   it('shows a panel in place on a phone after the window narrows with it open beside Chat', () => {

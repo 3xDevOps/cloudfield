@@ -101,6 +101,9 @@ type Config struct {
 	// what reads a session's changed paths for a path rule.
 	Rules     RuleGate
 	Snapshots RunSnapshots
+	// Access is the server's assistant-access option: it lets the assistant
+	// reach the reads the tool socket serves only with it on.
+	Access bool
 }
 
 // Events records a member's events. Satisfied by *memberevent.Recorder.
@@ -219,6 +222,12 @@ type member struct {
 	viewSource string
 	// origin is the origin of the prompt of the turn running.
 	origin Origin
+	// fresh is a conversation known to have begun empty, and read one an
+	// outside read passed in; any other counts as marked (outsideRead).
+	fresh, read context.Context
+	// connectorShell is set while an adapter a connector prompt went to
+	// may still run after its session ended: its stop failed.
+	connectorShell bool
 	// running is the queue entry whose turn runs; once sent, sentOn is the
 	// session it went to and sentAfter the turn before it.
 	running   string
@@ -255,6 +264,9 @@ type session struct {
 	memory *memoryContext
 	cancel context.CancelFunc
 	ended  chan struct{}
+	// connector is set, under the member's mu, once a connector's prompt
+	// went to this adapter.
+	connector bool
 
 	stopOnce sync.Once
 	stopErr  error
@@ -589,7 +601,11 @@ func (s *Service) open(ctx context.Context, m *member, agent string, row *store.
 func (s *Service) toolServer(m *member) *tools.Server {
 	srv := &tools.Server{Caller: grantGate{Caller: s.memoryCaller(m, s.presentCaller(m, s.preferenceCaller(m, actionCaller{Caller: s.cfg.Caller(m.id), s: s, m: m}))), s: s, m: m}, Confirm: s.approver(m), Member: string(m.id),
 		View:      func() protocol.AssistantViewContextResult { return s.turnView(m) },
-		Delegates: func(ctx context.Context) (bool, error) { return s.cfg.Store.DelegateEngaged(ctx, m.id) }}
+		Delegates: func(ctx context.Context) (bool, error) { return s.cfg.Store.DelegateEngaged(ctx, m.id) },
+		Access:    s.cfg.Access,
+		Marked:    func(ctx context.Context) bool { return s.outsideRead(ctx, m) },
+		AdmitRead: func(ctx context.Context, method string) (func(), *protocol.Error) { return s.admitRead(ctx, m, method) },
+		Pictures:  func() bool { return pictures(m) }}
 	if s.watches != nil {
 		srv.Follow = func(ctx context.Context, run string) {
 			if _, followErr := s.watches.Follow(ctx, m.id, domain.RunID(run)); followErr != nil {
@@ -603,6 +619,18 @@ func (s *Service) toolServer(m *member) *tools.Server {
 	return srv
 }
 
+// pictures reports whether m's live agent passes a tool's picture to its
+// model.
+func pictures(m *member) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.sess == nil {
+		return false
+	}
+	profile, _ := harness.Lookup(m.sess.agent)
+	return profile.Capabilities.Pictures
+}
+
 func (s *Service) openSession(ctx context.Context, m *member, agent string, launch scheduler.AssistantLaunch, row *store.AssistantSession) (*session, error) {
 	argv, mode := launch.Argv, launch.Mode
 	if err := s.stopStale(ctx, m, row); err != nil {
@@ -611,6 +639,13 @@ func (s *Service) openSession(ctx context.Context, m *member, agent string, laun
 	resume, defaultModel := "", ""
 	if row.Agent == agent {
 		resume, defaultModel = row.HarnessSessionID, row.DefaultModel
+	}
+	if resume == "" {
+		m.mu.Lock()
+		if m.read != m.conv {
+			m.fresh = m.conv
+		}
+		m.mu.Unlock()
 	}
 	exec, err := s.cfg.Host.StartAssistantExec(ctx, m.id, agent, runtime.ExecSpec{
 		Argv: argv, CreationKey: "assistant-" + rand.Text(),
@@ -642,11 +677,18 @@ func (s *Service) openSession(ctx context.Context, m *member, agent string, laun
 	if s.cfg.Memory {
 		mcpArgs = append(mcpArgs, "--memory")
 	}
+	env := []acp.EnvVariable{}
+	if s.cfg.Access {
+		env = append(env, acp.EnvVariable{Name: coordtransport.AssistantAccessEnv, Value: "1"})
+		if profile.Capabilities.Pictures {
+			env = append(env, acp.EnvVariable{Name: coordtransport.AssistantImagesEnv, Value: "1"})
+		}
+	}
 	cfg := acphost.Config{
 		LogPath: s.logPath(m.id),
 		Cwd:     scheduler.AssistantCwd,
 		MCPServers: []acp.McpServer{{Stdio: &acp.McpServerStdio{
-			Name: "aether", Command: coordtransport.BinaryPath, Args: mcpArgs, Env: []acp.EnvVariable{},
+			Name: "aether", Command: coordtransport.BinaryPath, Args: mcpArgs, Env: env,
 		}}},
 		SessionID:       resume,
 		ReplaceLost:     true,
@@ -696,19 +738,28 @@ func (s *Service) stopStale(ctx context.Context, m *member, row *store.Assistant
 	if err := s.cfg.Host.StopAssistantExec(ctx, identity); err != nil {
 		return fmt.Errorf("assistant: %w", err)
 	}
-	return s.cfg.Store.ClearAssistantExec(ctx, m.id, row.Generation, row.ExecIdentity)
+	if err := s.cfg.Store.ClearAssistantExec(ctx, m.id, row.Generation, row.ExecIdentity); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	m.connectorShell = false
+	m.mu.Unlock()
+	return nil
 }
 
 // endExec stops the session's adapter once and forgets its recorded
 // identity. A failure keeps the identity, so the next start stops it.
-func (s *Service) endExec(live *session, member domain.MemberID) error {
+func (s *Service) endExec(live *session, m *member) error {
 	live.stopOnce.Do(func() {
 		if live.stopErr = stopExec(live.exec); live.stopErr != nil {
+			m.mu.Lock()
+			m.connectorShell = m.connectorShell || live.connector
+			m.mu.Unlock()
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), stopGrace+10*time.Second)
 		defer cancel()
-		if err := s.cfg.Store.ClearAssistantExec(ctx, member, live.generation, live.identity); err != nil {
+		if err := s.cfg.Store.ClearAssistantExec(ctx, m.id, live.generation, live.identity); err != nil {
 			live.stopErr = fmt.Errorf("assistant: forget the stopped adapter: %w", err)
 		}
 	})
@@ -762,7 +813,7 @@ func (s *Service) listen(id domain.MemberID) (*net.UnixListener, error) {
 func (s *Service) watch(m *member, live *session) {
 	<-live.acp.Done()
 	live.cancel()
-	if err := s.endExec(live, m.id); err != nil {
+	if err := s.endExec(live, m); err != nil {
 		slog.Warn("assistant: the adapter may still run; the next start stops it", "member", m.id, "error", err)
 	}
 	m.mu.Lock()
@@ -786,7 +837,7 @@ func (s *Service) stop(ctx context.Context, m *member) error {
 		return nil
 	}
 	_ = live.acp.Close()
-	if err := s.endExec(live, m.id); err != nil {
+	if err := s.endExec(live, m); err != nil {
 		return err
 	}
 	select {

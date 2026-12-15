@@ -3901,7 +3901,13 @@ CREATE TABLE connection_review_requests (
 );
 CREATE INDEX connection_requests_expiry ON connection_review_requests(expires_at);
 `,
-	// Provisional (release M1, M-02): each member's Assistant memory
+	// v171: the member's assistant conversation called a read behind
+	// assistant-access, which keeps a connector from asking in it whether
+	// the option is on or not (store/assistant.go); a reset clears it.
+	`
+ALTER TABLE assistant_sessions ADD COLUMN outside_read INTEGER NOT NULL DEFAULT 0;
+`,
+	// v172: each member's Assistant memory
 	// (store/assistant_memory.go). Creates only; member_preferences stays
 	// the source of truth until -assistant-memory syncs it in.
 	`
@@ -4007,11 +4013,11 @@ ALTER TABLE assistant_settings ADD COLUMN memory_history INTEGER NOT NULL DEFAUL
 ALTER TABLE assistant_sessions ADD COLUMN private_read_session TEXT NOT NULL DEFAULT '';
 ALTER TABLE assistant_sessions ADD COLUMN memory_read_session TEXT NOT NULL DEFAULT '';
 `,
-	// M-07 (provisional, numbered at the release's rebase): a member's
-	// rules (store/member_rules.go) and what happened to each, holding no
-	// words so a Forget clears words from member_rules alone. workspace_id
-	// and work_id have no foreign key: a deleted workspace's rule keeps its
-	// scope, unreached. Times are Unix nanoseconds.
+	// v173: a member's rules (store/member_rules.go) and what happened to
+	// each, holding no words so a Forget clears words from member_rules
+	// alone. workspace_id and work_id have no foreign key: a deleted
+	// workspace's rule keeps its scope, unreached. Times are Unix
+	// nanoseconds.
 	`
 CREATE TABLE member_rules (
 	id               TEXT PRIMARY KEY,
@@ -4071,7 +4077,7 @@ CREATE TABLE member_rule_events (
 );
 CREATE INDEX member_rule_events_rule ON member_rule_events(rule_id, id);
 `,
-	// Provisional (release M1, M-11a): the screens the Assistant asked to show its member
+	// v174: the screens the Assistant asked to show its member
 	// (store/present.go). A refused row keeps its refusal for its key.
 	`
 CREATE TABLE present_requests (

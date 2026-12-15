@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -41,10 +40,6 @@ type preferenceCaller struct {
 	m *member
 	// prompt is the member's message of the turn running now.
 	prompt func() (acphost.UserMessage, bool)
-
-	mu    sync.Mutex
-	turn  int64
-	saves int
 }
 
 func (s *Service) preferenceCaller(m *member, next tools.Caller) *preferenceCaller {
@@ -65,6 +60,8 @@ func (c *preferenceCaller) Call(ctx context.Context, method string, params json.
 		out, err = c.list(ctx, params)
 	case protocol.MethodAssistantRemember:
 		out, err = c.remember(ctx, params)
+	case protocol.MethodAssistantRememberCheck:
+		out, err = c.check(ctx, params)
 	case protocol.MethodAssistantForget:
 		out, err = c.forget(ctx, params)
 	case protocol.MethodAssistantPreferenceShow:
@@ -201,8 +198,13 @@ func shown(p protocol.Preference) protocol.AssistantPreference {
 
 // remember saves a preference the member asked for in the message of the
 // turn running now, quoting it, and notes it in the conversation the call
-// came in, which a reset may end before the save returns.
+// came in, which a reset may end before the save returns. A save whose
+// card the member approved saves what the card showed, and notes its
+// outcome under the card.
 func (c *preferenceCaller) remember(ctx context.Context, raw json.RawMessage) (any, error) {
+	if held, ok := c.m.actions.take(protocol.MethodAssistantRemember, raw); ok {
+		return c.rememberApproved(ctx, held, raw)
+	}
 	conv := c.m.conversation()
 	p, err := protocol.DecodeParams[protocol.AssistantRememberParams](raw)
 	if err != nil {
@@ -213,48 +215,17 @@ func (c *preferenceCaller) remember(ctx context.Context, raw json.RawMessage) (a
 	if err = c.memoryOff(ctx); err != nil {
 		return nil, err
 	}
-	msg, ok := c.prompt()
-	if !ok {
-		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: "a preference is saved only while answering the member's own message " +
-			"that asked for it; ask them to say it again"}
-	}
-	if p.Text, err = quoted(msg.Text, p.Text); err != nil {
+	msg, ws, err := c.resolve(&p)
+	if err != nil {
 		return nil, err
 	}
 	if err = c.legacySave(ctx, p.Replaces); err != nil {
 		return nil, err
 	}
-	var ws string
-	if p.WorkspaceScoped {
-		if v := promptView(msg.Context); v != nil {
-			ws = v.Route.WorkspaceID
-		}
-		if ws == "" {
-			return nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: "workspace_scoped needs the workspace the member's message was sent from, " +
-				"and it carried none; save it for all workspaces or ask which workspace"}
-		}
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.turn != msg.Turn {
-		c.turn, c.saves = msg.Turn, 0
-	}
-	if c.saves >= maxSavesPerTurn {
-		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
-			"one message saves at most %d preferences; ask the member which to keep", maxSavesPerTurn)}
-	}
-	var res protocol.PreferenceResult
-	if p.Replaces != "" {
-		res, err = c.s.cfg.Preferences.Update(ctx, c.m.id, protocol.PreferenceUpdateParams{
-			ID: p.Replaces, Text: &p.Text, WorkspaceID: ws, ClearWorkspace: ws == "",
-		}, protocol.PreferenceSourceAssistant, msg.MessageID)
-	} else {
-		res, err = c.s.cfg.Preferences.Add(ctx, c.m.id, p.Text, ws, protocol.PreferenceSourceAssistant, msg.MessageID, true)
-	}
+	res, err := c.save(ctx, p.Text, ws, p.Replaces, msg.MessageID)
 	if err != nil {
 		return nil, err
 	}
-	c.saves++
 	summary := fmt.Sprintf("Saved your preference: %q", res.Preference.Text)
 	if res.Previous != nil {
 		summary = fmt.Sprintf("Updated your preference: %q, was %q", res.Preference.Text, res.Previous.Text)
@@ -264,6 +235,113 @@ func (c *preferenceCaller) remember(ctx context.Context, raw json.RawMessage) (a
 		return nil, fmt.Errorf("preference %s was saved, but recording that in the transcript failed: %w", res.Preference.ID, err)
 	}
 	return res, nil
+}
+
+// rememberApproved saves the AssistantRememberCard raw an approved card
+// showed, and notes the outcome under that card.
+func (c *preferenceCaller) rememberApproved(ctx context.Context, held heldAction, raw json.RawMessage) (any, error) {
+	p, err := protocol.DecodeParams[protocol.AssistantRememberCard](raw)
+	var res protocol.PreferenceResult
+	if err == nil {
+		c.m.settings.Lock()
+		if err = c.memoryOff(ctx); err == nil {
+			res, err = c.save(ctx, p.Text, p.WorkspaceID, p.Replaces, p.MessageID)
+		}
+		c.m.settings.Unlock()
+	}
+	if nerr := c.note(held.conv, held.action, res.Preference.ID, err); nerr != nil {
+		if err == nil {
+			return nil, fmt.Errorf("preference %s was saved, but recording that in the transcript failed: %w", res.Preference.ID, nerr)
+		}
+		return nil, fmt.Errorf("%v; recording that in the transcript failed too: %w", err, nerr)
+	}
+	return res, err
+}
+
+// check resolves an assistant.remember for its card: the member's own words
+// it quotes, cleared of secrets, and the workspace it saves them for.
+func (c *preferenceCaller) check(ctx context.Context, raw json.RawMessage) (any, error) {
+	p, err := protocol.DecodeParams[protocol.AssistantRememberParams](raw)
+	if err != nil {
+		return nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: err.Error()}
+	}
+	c.m.settings.Lock()
+	defer c.m.settings.Unlock()
+	if err = c.memoryOff(ctx); err != nil {
+		return nil, err
+	}
+	msg, ws, err := c.resolve(&p)
+	if err != nil {
+		return nil, err
+	}
+	if err = c.legacySave(ctx, p.Replaces); err != nil {
+		return nil, err
+	}
+	if p.Text, err = preference.Clean(p.Text); err != nil {
+		return nil, err
+	}
+	if p.Replaces != "" {
+		if _, err = c.s.cfg.Preferences.Get(ctx, c.m.id, p.Replaces); err != nil {
+			var pe *protocol.Error
+			if errors.As(err, &pe) && pe.Code == protocol.CodeNotFound {
+				return nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: "replaces names none of the member's preferences; read them with aether_my_preferences"}
+			}
+			return nil, err
+		}
+	}
+	return protocol.AssistantRememberCard{AssistantRememberParams: p, WorkspaceID: ws, MessageID: msg.MessageID}, nil
+}
+
+// resolve sets p's text to the span of the member's message of the turn
+// running now that it quotes, and returns that message and the workspace
+// it saves p for.
+func (c *preferenceCaller) resolve(p *protocol.AssistantRememberParams) (acphost.UserMessage, string, error) {
+	msg, ok := c.prompt()
+	if !ok {
+		return msg, "", &protocol.Error{Code: protocol.CodeDenied, Message: "a preference is saved only while answering the member's own message " +
+			"that asked for it; ask them to say it again"}
+	}
+	var err error
+	if p.Text, err = quoted(msg.Text, p.Text); err != nil {
+		return msg, "", err
+	}
+	var ws string
+	if p.WorkspaceScoped {
+		if v := promptView(msg.Context); v != nil {
+			ws = v.Route.WorkspaceID
+		}
+		if ws == "" {
+			return msg, "", &protocol.Error{Code: protocol.CodeInvalidParams, Message: "workspace_scoped needs the workspace the member's message was sent from, " +
+				"and it carried none; save it for all workspaces or ask which workspace"}
+		}
+	}
+	return msg, ws, nil
+}
+
+// save saves text for message messageID, at most maxSavesPerTurn times a
+// message, whether each save was approved on a card or not. The caller
+// holds m.settings, so saves are counted one at a time.
+func (c *preferenceCaller) save(ctx context.Context, text, ws, replaces, messageID string) (protocol.PreferenceResult, error) {
+	mine, err := c.s.cfg.Preferences.List(ctx, c.m.id, protocol.PreferenceListParams{IncludeDisabled: true})
+	if err != nil {
+		return protocol.PreferenceResult{}, err
+	}
+	saved := 0
+	for _, p := range mine.Preferences {
+		if p.Source == protocol.PreferenceSourceAssistant && p.SourceRef == messageID {
+			saved++
+		}
+	}
+	if saved >= maxSavesPerTurn {
+		return protocol.PreferenceResult{}, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
+			"one message saves at most %d preferences; ask the member which to keep", maxSavesPerTurn)}
+	}
+	if replaces != "" {
+		return c.s.cfg.Preferences.Update(ctx, c.m.id, protocol.PreferenceUpdateParams{
+			ID: replaces, Text: &text, WorkspaceID: ws, ClearWorkspace: ws == "",
+		}, protocol.PreferenceSourceAssistant, messageID)
+	}
+	return c.s.cfg.Preferences.Add(ctx, c.m.id, text, ws, protocol.PreferenceSourceAssistant, messageID, true)
 }
 
 func (c *preferenceCaller) forget(ctx context.Context, raw json.RawMessage) (any, error) {

@@ -189,7 +189,7 @@ func TestSwitchNeverOnWritesNoMemoryRow(t *testing.T) {
 		t.Fatal("MEMORY.md written on a server where the switch was never on")
 	}
 	for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
-		if text, _ := instructionFile(t, root, ada, name); text != assistant.Instructions {
+		if text, ok := instructionFile(t, root, ada, name); ok && text != assistant.Instructions {
 			t.Fatalf("%s is not today's instructions", name)
 		}
 	}

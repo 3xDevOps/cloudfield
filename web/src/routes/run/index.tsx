@@ -198,7 +198,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   const named = useStore((s) => (focused ? s.route.params.view : undefined))
   const repo = useStore((s) => (focused ? activeTab(tileList(s.tiles.root).find((each) => each.id === s.tiles.focused)!)?.repo : params.repo))
   const panelParams = useMemo(
-    () => Object.fromEntries(panelOrder.map((item) => [item, item === named ? { ...params, view: item } : { runId: run.id, view: item, ...(item === 'changes' && repo && { repo }) }])),
+    () => Object.fromEntries(panelOrder.map((item) => [item, item === named ? { ...params, view: item } : { runId: run.id, view: item, ...((item === 'changes' || item === 'files') && repo && { repo }) }])),
     [params, named, run.id, repo],
   )
   const setShownRunView = useStore((s) => s.setShownRunView)
@@ -573,7 +573,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
               <RunParamsContext value={panelParams[item]!}>
                 {item === 'terminal' && <TerminalView run={run} agent={agent} shells={shells} onCaptures={openCaptures} />}
                 {item === 'changes' && <ChangesView runID={run.id} agent={agent} agentName={agentName} />}
-                {item === 'files' && <RunFiles run={run} shown />}
+                {item === 'files' && <RunFiles run={run} shown={open.includes('files')} />}
                 {item === 'browser' && <BrowserView runID={run.id} agent={agent} agentName={agentName} onCaptures={openCaptures} />}
               </RunParamsContext>
             )}
@@ -649,11 +649,13 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
               returnTo.current.focus()
             }}
             style={mobile ? undefined : { width: detailsWidth }}
+            // On a phone only Details scrolls, under the title and Close; what sticks inside it holds to that one scroller. Clipped, not
+            // hidden: a hidden overflow is still a scroller, which scrollIntoView would move the title and Close in.
+            className={mobile ? 'flex flex-col overflow-clip' : undefined}
           >
-            {/* The phone sheet scrolls itself; a second scroller here would hold what sticks inside Details. */}
             <div className={cn('flex min-h-0 flex-col gap-1 px-4 pt-4 max-md:p-0', !mobile && 'overflow-y-auto')}>
-              <DialogTitle>Session details</DialogTitle>
-              {details(false)}
+              <DialogTitle className={mobile ? 'border-b border-seam pb-3' : undefined}>Session details</DialogTitle>
+              {mobile ? <div className="-mx-4 min-h-0 overflow-y-auto px-4">{details(false)}</div> : details(false)}
             </div>
             {!mobile && <ResizeDetails width={detailsWidth} max={detailsMaxWidth} onResize={setRunDetailsWidth} className="left-0 coarse:w-4" />}
           </DialogContent>

@@ -15,9 +15,11 @@ import (
 // that changes state names the capability a grant needs for it, is never
 // granted, or is ungranted, so the dispatch backstop sees it; no read is.
 func TestEveryActionHasAGrantCapability(t *testing.T) {
-	for method, tier := range tiers {
-		if acts := grant.Acts(method); acts != (tier != tierRead) {
-			t.Errorf("%s (%s): grant.Acts = %v; map it, list it as restricted or ungranted in internal/grant, or remove it there", method, tier, acts)
+	for _, table := range []map[string]string{tiers, accessTiers} {
+		for method, tier := range table {
+			if acts := grant.Acts(method); acts != (tier != tierRead) {
+				t.Errorf("%s (%s): grant.Acts = %v; map it, list it as restricted or ungranted in internal/grant, or remove it there", method, tier, acts)
+			}
 		}
 	}
 }
@@ -114,6 +116,37 @@ func TestAnInPersonQuestionIsLeftToAPerson(t *testing.T) {
 		c := protocol.AssistantConfirmation{Method: req.Method, Params: req.Params}
 		if perr = s.Resummarize(t.Context(), &c); perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "the in-person mark") {
 			t.Fatalf("card of an in-person answer written again, grants %v = %v, want it refused", engaged, perr)
+		}
+	}
+	if cards != 0 || slices.Contains(caller.calls, protocol.MethodQuestionAnswer) {
+		t.Fatalf("refused answers raised %d cards and called %v", cards, caller.calls)
+	}
+}
+
+// TestAPersonOnlyQuestionIsRefusedWithAssistantAccess: with the
+// assistant-access option on, in a conversation that read outside text, an
+// answer to a question with pictures, a group, a later version or the
+// in-person mark is still refused before any card or call, with grants or
+// without; a card written again for one is refused too.
+func TestAPersonOnlyQuestionIsRefusedWithAssistantAccess(t *testing.T) {
+	caller := &attentionCaller{}
+	var cards int
+	s := &Server{Caller: caller, Member: "m1", Access: true, Marked: func(context.Context) bool { return true },
+		Confirm: func(context.Context, protocol.AssistantConfirmation) error {
+			cards++
+			return nil
+		}}
+	for _, engaged := range []bool{false, true} {
+		s.Delegates = func(context.Context) (bool, error) { return engaged, nil }
+		for _, id := range []string{"q-pictures", "q-group", "q-v2", "q-person"} {
+			req := protocol.Request{Method: protocol.MethodQuestionAnswer, Params: json.RawMessage(`{"question_id":"` + id + `","option_id":"a"}`)}
+			if _, perr := s.dispatch(t.Context(), req); perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "so the Assistant cannot answer it") {
+				t.Fatalf("answer to %s with assistant-access, grants %v = %v, want it refused", id, engaged, perr)
+			}
+			c := protocol.AssistantConfirmation{Method: req.Method, Params: req.Params}
+			if perr := s.Resummarize(t.Context(), &c); perr == nil || perr.Code != protocol.CodeDenied {
+				t.Fatalf("card of an answer to %s written again with assistant-access, grants %v = %v, want it refused", id, engaged, perr)
+			}
 		}
 	}
 	if cards != 0 || slices.Contains(caller.calls, protocol.MethodQuestionAnswer) {

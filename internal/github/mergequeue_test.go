@@ -155,3 +155,62 @@ func TestMergeQueueStateSaysWhetherThePullRequestCanMerge(t *testing.T) {
 		})
 	}
 }
+
+// queueGitHub answers the pull request, its merge queue state with
+// stateBody and the queue's entries with entriesBody, as GraphQL does.
+func queueGitHub(t *testing.T, entries func(*http.Request) *http.Response) *Service {
+	t.Helper()
+	s, _ := newTestService(t, nativeCredentials(), func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Path {
+		case "/user":
+			return accountResponse(), nil
+		case "/graphql":
+			data, _ := io.ReadAll(r.Body)
+			if strings.Contains(string(data), "timelineItems") {
+				return jsonResponse(http.StatusOK, `{"data":{"repository":{"defaultBranchRef":{"name":"main"},"viewerPermission":"WRITE",`+
+					`"pullRequest":{"state":"OPEN","isInMergeQueue":true,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","headRefOid":"`+headSHA+`",`+
+					`"baseRefName":"main","timelineItems":{"nodes":[]}}}}}`), nil
+			}
+			return entries(r), nil
+		}
+		t.Fatalf("request to %s", r.URL)
+		return nil, nil
+	})
+	return s
+}
+
+// TestMemberQueueReadsTheBaseBranchsEntries: a queue read gives the pull
+// request's own state and its base branch's queue entries.
+func TestMemberQueueReadsTheBaseBranchsEntries(t *testing.T) {
+	s := queueGitHub(t, func(*http.Request) *http.Response {
+		return jsonResponse(http.StatusOK, `{"data":{"repository":{"pullRequest":{"mergeQueue":{"entries":{"totalCount":2,"nodes":[`+
+			`{"position":1,"state":"AWAITING_CHECKS","enqueuedAt":"2026-12-15T08:00:00Z","pullRequest":{"number":5,"title":"Add login"}},`+
+			`{"position":2,"state":"QUEUED","enqueuedAt":"2026-12-15T08:05:00Z","pullRequest":{"number":7,"title":"Fix login"}}]}}}}}}`)
+	})
+	account, q, err := s.MemberMergeQueue(t.Context(), "member-1", "acme/app", 7, pass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []QueueEntry{{Position: 1, Number: 5, State: "AWAITING_CHECKS", EnqueuedAt: time.Date(2026, 12, 15, 8, 0, 0, 0, time.UTC), Title: "Add login"},
+		{Position: 2, Number: 7, State: "QUEUED", EnqueuedAt: time.Date(2026, 12, 15, 8, 5, 0, 0, time.UTC), Title: "Fix login"}}
+	if account.Login != "octocat" || !q.Queued || q.Head != headSHA || q.EntriesTotal != 2 || len(q.Entries) != 2 ||
+		q.Entries[0] != want[0] || q.Entries[1] != want[1] {
+		t.Fatalf("queue = %+v as %+v; want queued and two entries", q, account)
+	}
+}
+
+// TestQueueRateLimitNamesTheRetryTime: a rate-limited queue read fails
+// with the time GitHub says to retry after.
+func TestQueueRateLimitNamesTheRetryTime(t *testing.T) {
+	reset := time.Now().Add(20 * time.Minute).Truncate(time.Second)
+	s := queueGitHub(t, func(*http.Request) *http.Response {
+		response := jsonResponse(http.StatusForbidden, `{"message":"API rate limit exceeded for user ID 42."}`)
+		response.Header.Set("X-RateLimit-Remaining", "0")
+		response.Header.Set("X-RateLimit-Reset", strconv.FormatInt(reset.Unix(), 10))
+		return response
+	})
+	_, _, err := s.MemberMergeQueue(t.Context(), "member-1", "acme/app", 7, pass)
+	if err == nil || !strings.HasSuffix(err.Error(), "retry after "+reset.UTC().Format(time.RFC3339)) {
+		t.Fatalf("rate-limited queue read = %v; want the retry time %s", err, reset.UTC().Format(time.RFC3339))
+	}
+}

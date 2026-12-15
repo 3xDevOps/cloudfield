@@ -64,3 +64,4 @@ The launch task reaches the agent wrapped in session instructions, so it is neve
 - [Agent sign-in](agent-sign-in.md): add a Claude Code login with `cloudfield agent login claude --as <name>` against a stand-in `claude`; the four endings and cancel.
 - [Export and import](export-and-import.md): Settings → Memory's Export… and Import… dialogs, `cloudfield export`, `cloudfield import`, onto the same and a second run.
 - [Assistant grants and Pause](assistant-grants.md): `cloudfield grant show`, `set`, `revoke`, `ceiling`, `pause` and `resume`.
+- [Assistant reads through a scripted Assistant](assistant-reads.md): `launch --scripted-assistant`; the prompt lines `call <tool> <json>` and `raw <method> <json>`.

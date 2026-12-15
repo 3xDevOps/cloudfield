@@ -175,6 +175,9 @@ type calls struct {
 	read, act Call
 	surface   Surface
 	long      *LongCalls
+	// access is the server's assistant-access option, on the assistant's
+	// surface.
+	access bool
 }
 
 // Op is one operation. Destructive and OpenWorld are its MCP hints, read
@@ -191,7 +194,10 @@ type Op struct {
 	// means it is always offered.
 	Switch string
 	// Methods are every RPC method the op may call; a call to another fails.
-	Methods                []string
+	Methods []string
+	// Access marks an op the assistant offers only while the server's
+	// assistant-access option is on.
+	Access                 bool
 	Idempotent             bool
 	Destructive, OpenWorld bool
 	// waits marks an op that waits for a person or a launch and is safe
@@ -281,6 +287,10 @@ func opOf[In any](name, title string, scope Scope, idempotent bool, next, does s
 					m["write"] = writeDone
 				}
 			}
+			var picture []mcp.Content
+			if p, ok := out.(pictured); ok {
+				out, picture = p.result, []mcp.Content{&mcp.ImageContent{Data: p.png, MIMEType: "image/png"}}
+			}
 			b, err := json.Marshal(out)
 			if err != nil {
 				return failed(fmt.Errorf("encode result: %w", err)), nil, nil
@@ -289,7 +299,7 @@ func opOf[In any](name, title string, scope Scope, idempotent bool, next, does s
 			if summary != "" {
 				text = summary + "\n" + text
 			}
-			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, out, nil
+			return &mcp.CallToolResult{Content: append([]mcp.Content{&mcp.TextContent{Text: text}}, picture...)}, out, nil
 		})
 	}
 	return Op{Name: name, Title: title, Scope: scope, Idempotent: idempotent, Does: does, add: add}
@@ -326,6 +336,11 @@ func (o Op) memorySwitched() Op {
 
 func (o Op) offer(t Tier) Op {
 	o.Tier = t
+	return o
+}
+
+func (o Op) behindAccess() Op {
+	o.Access = true
 	return o
 }
 
@@ -424,26 +439,50 @@ func (o Op) description(s Surface) string {
 }
 
 // Ops is the registry: every op either surface serves.
-var Ops = slices.Concat(readOps, launchOps, changesOps, writeOps, controlOps, actOps, prOps, memoryOps, watchOps, askOps, assistantOps, preferenceOps,
-	presentOps, myMemoryOps)
+var Ops = slices.Concat(
+	readOps,
+	launchOps,
+	changesOps,
+	writeOps,
+	controlOps,
+	actOps,
+	prOps,
+	memoryOps,
+	watchOps,
+	askOps,
+	assistantOps,
+	preferenceOps,
+	filesOps,
+	teamOps,
+	serverStateOps,
+	settingsOps,
+	linearOps,
+	screensOps,
+	pullRequestOps,
+	captureOps,
+	presentOps,
+	myMemoryOps,
+)
 
 // RegisterConnector adds to srv the ops a ChatGPT or Claude connector
 // serves whose scope is granted, so tools/list shows none the connector
 // cannot call. long, when set, bounds the calls that run long.
 func RegisterConnector(srv *mcp.Server, call Call, granted func(Scope) bool, long *LongCalls) {
-	register(srv, Connector, call, long, func(o Op) bool { return o.Scope != "" && granted(o.Scope) })
+	register(srv, Connector, call, long, false, func(o Op) bool { return o.Scope != "" && granted(o.Scope) })
 }
 
 // SwitchMemory is -assistant-memory.
 const SwitchMemory = "memory"
 
 // RegisterAssistant adds to srv every op the assistant offers whose switch
-// is on.
-func RegisterAssistant(srv *mcp.Server, call Call, on func(name string) bool) {
-	register(srv, Assistant, call, nil, func(o Op) bool { return o.Tier != TierNone && (o.Switch == "" || on(o.Switch)) })
+// is on; those behind the assistant-access option only with access.
+func RegisterAssistant(srv *mcp.Server, call Call, access bool, on func(name string) bool) {
+	register(srv, Assistant, call, nil, access, func(o Op) bool {
+		return o.Tier != TierNone && (access || !o.Access) && (o.Switch == "" || on(o.Switch))
+	})
 }
 
-func register(srv *mcp.Server, s Surface, call Call, long *LongCalls, offered func(Op) bool) {
+func register(srv *mcp.Server, s Surface, call Call, long *LongCalls, access bool, offered func(Op) bool) {
 	for _, o := range Ops {
 		if !offered(o) {
 			continue
@@ -462,7 +501,7 @@ func register(srv *mcp.Server, s Surface, call Call, long *LongCalls, offered fu
 		annotations := &mcp.ToolAnnotations{ReadOnlyHint: o.ReadOnly(), DestructiveHint: new(o.Destructive),
 			IdempotentHint: o.Idempotent, OpenWorldHint: new(o.OpenWorld)}
 		o.add(srv, &mcp.Tool{Name: o.Name, Title: o.Title, Description: o.description(s), Annotations: annotations},
-			calls{read: declared(ScopeRead), act: declared(o.Scope), surface: s, long: long}, o)
+			calls{read: declared(ScopeRead), act: declared(o.Scope), surface: s, long: long, access: access}, o)
 	}
 }
 

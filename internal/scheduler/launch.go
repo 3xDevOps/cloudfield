@@ -388,7 +388,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 	// base it is checked against is known once the launch is admitted.
 	if run == nil && strings.TrimSpace(opts.Branch) != "" {
 		if _, err = s.cfg.Git.CheckLaunchBranch(ctx, workspace, "", opts.Branch); err != nil {
-			return nil, branchNameError(err)
+			return nil, launchBranchError(err)
 		}
 	}
 	if opts.Queue {
@@ -514,7 +514,7 @@ func (s *Scheduler) provision(ctx context.Context, run *domain.Run, ws *domain.W
 	if err := s.provisionSteps(ctx, entry, run, ws, actor, argv, profile, branch); err != nil {
 		s.failProvisioning(run, actor.ID, err)
 		if errors.Is(err, gitengine.ErrBranchName) {
-			return branchNameError(err)
+			return launchBranchError(err)
 		}
 		reason := publicRunStatusReason("provisioning: " + err.Error())
 		var setup *runtime.SetupError
