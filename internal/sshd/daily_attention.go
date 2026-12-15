@@ -13,10 +13,12 @@ import (
 
 // dailyCardItems are member's own cards with a daily payload that wait for
 // them, as Needs you rows: listed from the moment the card is raised, each
-// only to its member. A card whose facts changed is failed first, so it is
-// not listed, and a card on a question listed has that question's row.
+// only to its member. A card on a question listed has that question's
+// row. Unless the Assistant reads them, a card whose facts changed is
+// failed first, so it is not listed: the Assistant's own reads, a fact
+// reader's among them, start no recheck.
 func (s *Server) dailyCardItems(ctx context.Context, member domain.MemberID, listed []protocol.AttentionItem) ([]protocol.AttentionItem, error) {
-	if svc := s.cfg.Services.Assistant; svc != nil {
+	if svc := s.cfg.Services.Assistant; svc != nil && !fromAssistant(ctx) {
 		if err := svc.RecheckCards(ctx, member); err != nil {
 			return nil, fmt.Errorf("check the assistant's waiting cards: %w", err)
 		}

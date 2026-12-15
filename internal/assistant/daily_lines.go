@@ -39,10 +39,17 @@ func (s *Service) recordLinesLocked(ctx context.Context, m *member, lines []acph
 	return errors.Join(errs...)
 }
 
+type recheckKey struct{}
+
 // RecheckCards reads the facts of member's waiting daily cards again and
 // fails each card whose facts changed, with a line naming the fact, so it
-// leaves Needs you before anyone approves it.
+// leaves Needs you before anyone approves it. A fact reader's own reads
+// start no recheck: one called under a recheck does nothing.
 func (s *Service) RecheckCards(ctx context.Context, member domain.MemberID) error {
+	if ctx.Value(recheckKey{}) != nil {
+		return nil
+	}
+	ctx = context.WithValue(ctx, recheckKey{}, true)
 	rows, err := s.cfg.Store.AssistantCards(ctx, member, protocol.AssistantCardPending)
 	if err != nil {
 		return fmt.Errorf("assistant: list the waiting cards: %w", err)
@@ -66,8 +73,11 @@ func (s *Service) RecheckCards(ctx context.Context, member domain.MemberID) erro
 }
 
 // factChanged fails waiting card whose fact changed with rpcErr, which
-// names the fact, and records that line in the card's conversation.
+// names the fact, and records that line in the card's conversation, even
+// once the read that found the change ended.
 func (s *Service) factChanged(ctx context.Context, m *member, card Card, rpcErr *protocol.Error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
 	// A decision between the read and the move would reach neither.
 	m.raising.Lock()
 	defer m.raising.Unlock()
