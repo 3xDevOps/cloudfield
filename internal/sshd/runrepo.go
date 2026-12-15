@@ -245,6 +245,9 @@ func (s *Server) runGitStatus(ctx context.Context, member domain.MemberID, raw j
 	if err == nil {
 		result.Remotes, result.Upstream, err = call.native.Remotes(ctx, call.execution, state.Branch)
 	}
+	if err != nil && fromAssistant(ctx) && !errors.As(err, new(*runrepo.CommandError)) {
+		return nil, rpcError(err)
+	}
 	if err != nil {
 		result.Output = runrepo.FailureOutput(result.Output, err)
 		result.Truncated = errors.Is(err, runrepo.ErrTruncated) || result.Output.Truncated
