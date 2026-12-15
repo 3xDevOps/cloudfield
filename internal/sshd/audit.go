@@ -370,6 +370,9 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 	}
 	if card := s.dailyCardOf(ctx, member, method, params); card != "" {
 		e.Approval, e.CardID = store.ApprovalCard, card
+		if perr == nil && protocol.DailyFailure(result) != "" {
+			e.Code = protocol.CodeInternal
+		}
 	}
 	s.recordAudit(ctx, e)
 }

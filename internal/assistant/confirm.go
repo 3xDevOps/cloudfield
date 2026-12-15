@@ -579,14 +579,11 @@ func (c actionCaller) record(conv context.Context, method string, a protocol.Ass
 
 // failureIn is the failure a successful call of method reports in its
 // result. A daily write that made something and then failed, as an import
-// whose mirror could not fetch, failed.
+// whose mirror could not fetch or a commit or push it made, failed.
 func failureIn(method string, result json.RawMessage) string {
 	if tools.IsDaily(method) {
-		var r struct {
-			Error string `json:"error"`
-		}
-		if json.Unmarshal(result, &r) == nil && r.Error != "" {
-			return r.Error
+		if failed := protocol.DailyFailure(result); failed != "" {
+			return failed
 		}
 	}
 	return refusedIn(result)

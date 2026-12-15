@@ -56,10 +56,14 @@ func TestADailyWriteThatFailedAfterItsWriteIsRecordedFailed(t *testing.T) {
 // is its failure, and a method outside the daily writes keeps its own
 // reading.
 func TestDailyFailureReadsEveryDailyWrite(t *testing.T) {
-	for method, reply := range map[string]string{
-		protocol.MethodWorkspaceImport:  `{"created":true,"error":"mirror: the source refused the fetch"}`,
-		protocol.MethodLinearDisconnect: `{"error":"Nothing was removed: your saved Linear key changed while it was being removed."}`,
+	for _, c := range [][2]string{
+		{protocol.MethodWorkspaceImport, `{"created":true,"error":"mirror: the source refused the fetch"}`},
+		{protocol.MethodLinearDisconnect, `{"error":"Nothing was removed: your saved Linear key changed while it was being removed."}`},
+		{protocol.MethodDailyEnvironment, `{"installed":false,"error":"the install command exited 1"}`},
+		{protocol.MethodDailyCheckoutChange, `{"commit":{"committed":false,"error":"nothing to commit"}}`},
+		{protocol.MethodDailyCheckoutChange, `{"push":{"pushed":false,"error":"the remote refused the push"}}`},
 	} {
+		method, reply := c[0], c[1]
 		if got := failureIn(method, []byte(reply)); got == "" {
 			t.Errorf("%s %s read as done", method, reply)
 		}

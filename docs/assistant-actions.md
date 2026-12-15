@@ -198,10 +198,12 @@ a delete check them again in the same step that writes. If one changed,
 nothing runs and the card names it.
 
 When an approved action's reply says part of it failed, such as an import
-whose workspace was made but whose mirror could not fetch, the call fails
+whose workspace was made but whose mirror could not fetch, an agent install
+that exited non-zero, or a commit or push the server refused, the call fails
 with `ACTION did not finish: ERROR. Its reply: REPLY`, and the card is
 recorded failed with that error, whether the call waited for your approval
-or the card ran after it stopped waiting.
+or the card ran after it stopped waiting. The audit history records the call
+as `error -32603`.
 
 ## Your own settings
 
