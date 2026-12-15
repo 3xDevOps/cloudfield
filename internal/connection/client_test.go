@@ -1,0 +1,410 @@
+package connection_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/3xDevOps/cloudfield/internal/connection"
+	"github.com/3xDevOps/cloudfield/internal/connection/connectiontest"
+)
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func open(t *testing.T, srv *httptest.Server, account string) *connection.Session {
+	t.Helper()
+	client := *srv.Client()
+	base := client.Transport
+	client.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		r.Header.Set("X-Account", account)
+		r.Header.Set("Authorization", "Bearer "+account)
+		res, err := base.RoundTrip(r)
+		if err == nil {
+			connection.RecordStatus(r.Context(), res.StatusCode)
+			if res.ContentLength > 2<<20 {
+				res.Body.Close()
+				return nil, connection.ErrLimit
+			}
+		}
+		return res, err
+	})
+	s, err := connection.Open(t.Context(), &mcp.StreamableClientTransport{
+		Endpoint: srv.URL, HTTPClient: &client, DisableStandaloneSSE: true, MaxRetries: -1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return s
+}
+
+func list(t *testing.T, s *connection.Session) []connection.Tool {
+	t.Helper()
+	tools, err := s.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tools
+}
+
+func TestConnectionListsJSONAndSSEAcrossProtocols(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		for _, sse := range []bool{false, true} {
+			t.Run(fmt.Sprintf("legacy=%t/sse=%t", legacy, sse), func(t *testing.T) {
+				tr := connectiontest.NewTracker()
+				tr.Legacy, tr.SSE, tr.PageSize = legacy, sse, 2
+				srv := httptest.NewTLSServer(tr)
+				defer srv.Close()
+				s := open(t, srv, "blue")
+				if tools := list(t, s); len(tools) != 4 || tools[3].Name != "set_status" || tr.Count("blue", "tools/list") != 2 || (tr.Count("blue", "initialize") == 1) != legacy {
+					t.Fatalf("tools = %+v", tools)
+				}
+				result, err := s.Call(t.Context(), "search_issues", json.RawMessage(`{"query":"green"}`))
+				if err != nil || result.Outcome != "success" || len(result.Text) != 1 || !json.Valid(result.Structured) {
+					t.Fatalf("call = %+v, %v", result, err)
+				}
+			})
+		}
+	}
+}
+
+func tool(name string) mcp.Tool {
+	return mcp.Tool{Name: name, InputSchema: json.RawMessage(`{"type":"object"}`)}
+}
+
+func TestConnectionAccountsAndCatalogsStaySeparate(t *testing.T) {
+	tr := connectiontest.NewTracker()
+	tr.SetTools("green", []mcp.Tool{tool("comment")})
+	a := httptest.NewTLSServer(tr)
+	defer a.Close()
+	b := httptest.NewTLSServer(connectiontest.NewCatalog())
+	defer b.Close()
+	if len(list(t, open(t, a, "blue"))) != 4 || len(list(t, open(t, a, "green"))) != 1 || list(t, open(t, b, "blue"))[0].Name == "search_issues" {
+		t.Fatal("expected separate catalogs")
+	}
+}
+
+func TestConnectionPinCoversReviewedFields(t *testing.T) {
+	tr := connectiontest.NewTracker()
+	srv := httptest.NewTLSServer(tr)
+	defer srv.Close()
+	pin := func(x mcp.Tool, first bool) string {
+		pair := []mcp.Tool{x, tool("other")}
+		if !first {
+			pair[0], pair[1] = pair[1], pair[0]
+		}
+		tr.SetTools("a", pair)
+		tools := list(t, open(t, srv, "a"))
+		if first {
+			return tools[0].Pin
+		}
+		return tools[1].Pin
+	}
+	x := tool("read")
+	x.InputSchema = json.RawMessage(`{"type":"object","required":["a","b"],"const":9007199254740992}`)
+	want := pin(x, true)
+	descriptor, err := list(t, open(t, srv, "a"))[0].Descriptor()
+	if err != nil || fmt.Sprintf("%x", sha256.Sum256(descriptor)) != want {
+		t.Fatal("expected exact descriptor hash")
+	}
+	x.Meta = mcp.Meta{"key": true}
+	x.Icons = []mcp.Icon{{Source: "https://example.invalid/icon"}}
+	x.InputSchema = json.RawMessage(`{"const":9007199254740992,"required":["a","b"],"type":"object"}`)
+	if len(want) != 64 || pin(x, false) != want {
+		t.Fatal("expected stable SHA-256 pin")
+	}
+	for _, change := range []func(*mcp.Tool){
+		func(x *mcp.Tool) { x.Name = "Read" },
+		func(x *mcp.Tool) { x.Title = "title" },
+		func(x *mcp.Tool) { x.Description = "text" },
+		func(x *mcp.Tool) {
+			x.InputSchema = json.RawMessage(`{"const":9007199254740992,"required":["b","a"],"type":"object"}`)
+		},
+		func(x *mcp.Tool) {
+			x.InputSchema = json.RawMessage(`{"const":9007199254740993,"required":["a","b"],"type":"object"}`)
+		},
+		func(x *mcp.Tool) { x.OutputSchema = x.InputSchema },
+		func(x *mcp.Tool) { x.Annotations = &mcp.ToolAnnotations{ReadOnlyHint: true} },
+	} {
+		y := x
+		change(&y)
+		if pin(y, true) == want {
+			t.Errorf("pin for %+v", y)
+		}
+	}
+}
+
+func TestConnectionListAllOrError(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		n, pageSize, size int
+		cause             error
+	}{
+		{"cursor", 3, 1, 0, connection.ErrInvalidList},
+		{"duplicate", 2, 1, 0, connection.ErrInvalidList},
+		{"schema", 2, 1, 0, connection.ErrInvalidList},
+		{"interrupted", 2, 1, 0, connection.ErrTransport},
+		{"pages", 33, 1, 0, connection.ErrLimit},
+		{"tools", 1025, 256, 0, connection.ErrLimit},
+		{"bytes", 8, 1, 1 << 19, connection.ErrLimit},
+		{"descriptor", 1, 1, 1 << 20, connection.ErrLimit},
+		{"boundary", 1024, 32, 0, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := connectiontest.NewTracker()
+			tr.PageSize = tc.pageSize
+			var all []mcp.Tool
+			for i := range tc.n {
+				x := tool(fmt.Sprintf("t%d", i))
+				x.Description = strings.Repeat("a", tc.size)
+				all = append(all, x)
+			}
+			switch tc.name {
+			case "cursor":
+				tr.RepeatCursor = true
+			case "duplicate":
+				all[1] = all[0]
+			case "schema":
+				all[1].InputSchema = nil
+			case "interrupted":
+				tr.FailPage = 2
+			}
+			tr.SetTools("a", all)
+			srv := httptest.NewTLSServer(tr)
+			defer srv.Close()
+			s := open(t, srv, "a")
+			tools, err := s.List(t.Context())
+			if tc.cause == nil && err == nil && len(tools) == tc.n {
+				return
+			}
+			var e *connection.Error
+			if tools != nil || !errors.As(err, &e) || !errors.Is(err, tc.cause) || e.Stage != "list" || e.Dispatched || tr.Count("a", "tools/list") > 32 {
+				t.Fatalf("tools = %d, error = %+v", len(tools), err)
+			}
+			if _, err = s.Call(t.Context(), "t0", json.RawMessage("{}")); !errors.Is(err, connection.ErrInvalidCall) {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestConnectionPreviewAndExecutionEachListFresh(t *testing.T) {
+	tr := connectiontest.NewTracker()
+	tr.CacheTTL = time.Hour
+	srv := httptest.NewTLSServer(tr)
+	defer srv.Close()
+	preview := open(t, srv, "a")
+	before := list(t, preview)
+	if err := preview.Close(); err != nil {
+		t.Fatal(err)
+	}
+	tr.SetTools("a", []mcp.Tool{tool("search_issues")})
+	execute := open(t, srv, "a")
+	after := list(t, execute)
+	if before[0].Pin == after[0].Pin || tr.Count("a", "tools/list") != 2 {
+		t.Fatal("expected a fresh descriptor")
+	}
+}
+
+func TestConnectionClientOffersOnlyToolRequests(t *testing.T) {
+	tr := connectiontest.NewTracker()
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		var req struct {
+			Method string
+			Params struct {
+				Capabilities json.RawMessage
+				Meta         map[string]json.RawMessage `json:"_meta"`
+			}
+		}
+		if err = json.Unmarshal(body, &req); err != nil {
+			t.Error(err)
+			return
+		}
+		switch req.Method {
+		case "server/discover", "tools/list", "tools/call":
+			if string(req.Params.Meta[mcp.MetaKeyClientCapabilities]) != "{}" {
+				t.Error("expected empty capabilities")
+			}
+		default:
+			t.Errorf("method %s", req.Method)
+		}
+		tr.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	tr.InputRequired = true
+	s := open(t, srv, "a")
+	list(t, s)
+	_, err := s.Call(t.Context(), "comment", json.RawMessage("{}"))
+	if !errors.Is(err, connection.ErrInputRequired) || tr.Count("a", "comment") != 1 {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, args string }{{"Comment", "{}"}, {"comment", "[]"}, {"comment", "null"}, {"comment", "{}{}"}} {
+		s := open(t, srv, "a")
+		list(t, s)
+		if _, err := s.Call(t.Context(), tc.name, json.RawMessage(tc.args)); !errors.Is(err, connection.ErrInvalidCall) {
+			t.Fatal(err)
+		}
+	}
+	if tr.Count("a", "tools/call") != 1 {
+		t.Fatal("expected one request")
+	}
+}
+
+func TestConnectionCallReportsLimitAndDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		size  int
+		delay time.Duration
+		cause error
+	}{
+		{"limit", 2 << 20, 0, connection.ErrLimit},
+		{"deadline", 0, time.Second, context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := connectiontest.NewTracker()
+			tr.ReplyBytes, tr.Delay = tc.size, tc.delay
+			srv := httptest.NewTLSServer(tr)
+			defer srv.Close()
+			s := open(t, srv, "a")
+			list(t, s)
+			ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+			defer cancel()
+			result, err := s.Call(ctx, "create_issue", json.RawMessage("{}"))
+			var e *connection.Error
+			if !errors.As(err, &e) || !errors.Is(err, tc.cause) || !e.Dispatched || e.Stage != "call" || result.Outcome != "stopped" {
+				t.Fatalf("%+v, %v", result, err)
+			}
+			list(t, open(t, srv, "a"))
+		})
+	}
+}
+
+func TestConnectionWriteSendsOnce(t *testing.T) {
+	for _, status := range []int{401, 403, 0} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			tr := connectiontest.NewTracker()
+			tr.CallStatus, tr.LostReply = status, status == 0
+			srv := httptest.NewTLSServer(tr)
+			defer srv.Close()
+			s := open(t, srv, "a")
+			list(t, s)
+			_, err := s.Call(t.Context(), "create_issue", json.RawMessage("{}"))
+			var e *connection.Error
+			if !errors.As(err, &e) || !e.Dispatched || e.StatusCode != status || e.Stage != "call" || strings.Contains(err.Error(), "outside") {
+				t.Fatal(err)
+			}
+			if _, err = s.Call(t.Context(), "create_issue", json.RawMessage("{}")); !errors.Is(err, connection.ErrInvalidCall) || tr.Count("a", "create_issue") != 1 {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestConnectionOAuthAccount(t *testing.T) {
+	auth := connectiontest.NewOAuth()
+	tr := connectiontest.NewTracker()
+	tr.Account = auth.Authorize
+	resource := httptest.NewTLSServer(tr)
+	defer resource.Close()
+	srv := httptest.NewTLSServer(auth)
+	defer srv.Close()
+	auth.BaseURL, auth.Resource, auth.Account = srv.URL, resource.URL, "blue"
+	client := *srv.Client()
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	for _, path := range []string{"/.well-known/oauth-protected-resource", "/.well-known/oauth-authorization-server"} {
+		resp, err := client.Get(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != 200 {
+			t.Fatal(resp.Status)
+		}
+	}
+	redirect := srv.URL + "/callback"
+	resp, err := client.Post(srv.URL+"/register", "application/json", strings.NewReader(`{"redirect_uris":["`+redirect+`"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var registration struct {
+		ID string `json:"client_id"`
+	}
+	if err = json.NewDecoder(resp.Body).Decode(&registration); err != nil || registration.ID == "" {
+		t.Fatal("expected client registration")
+	}
+	verifier := strings.Repeat("v", 43)
+	hash := sha256.Sum256([]byte(verifier))
+	q := url.Values{"response_type": {"code"}, "resource": {resource.URL}, "client_id": {registration.ID}, "redirect_uri": {redirect}, "state": {"state"}, "code_challenge_method": {"S256"}, "code_challenge": {base64.RawURLEncoding.EncodeToString(hash[:])}}
+	resp, err = client.Get(srv.URL + "/authorize?" + q.Encode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	location, err := resp.Location()
+	if err != nil || location.Query().Get("state") != "state" {
+		t.Fatal("expected callback")
+	}
+	form := url.Values{"grant_type": {"authorization_code"}, "code": {location.Query().Get("code")}, "client_id": {registration.ID}, "redirect_uri": {redirect}, "resource": {resource.URL}, "code_verifier": {"other"}}
+	exchange := func(status int) (string, string) {
+		t.Helper()
+		resp, err := client.PostForm(srv.URL+"/token", form)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != status {
+			t.Fatal(resp.Status)
+		}
+		var pair struct {
+			Access  string `json:"access_token"`
+			Refresh string `json:"refresh_token"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&pair); err != nil {
+			t.Fatal(err)
+		}
+		return pair.Access, pair.Refresh
+	}
+	exchange(400)
+	form.Set("code_verifier", verifier)
+	form.Set("resource", srv.URL)
+	exchange(400)
+	form.Set("resource", resource.URL)
+	_, refresh := exchange(200)
+	exchange(400)
+	form = url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "client_id": {registration.ID}, "resource": {resource.URL}}
+	access, next := exchange(200)
+	exchange(400)
+	if next == "" || refresh == next || auth.Count("blue", "refresh_token") != 1 || auth.Count("blue", "authorization_code") != 1 {
+		t.Fatal("expected one exchange and one rotation")
+	}
+	list(t, open(t, resource, access))
+	if tr.Count("blue", "tools/list") != 1 {
+		t.Fatal("expected blue account")
+	}
+}
