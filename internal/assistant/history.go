@@ -34,7 +34,8 @@ var (
 
 const previewBytes = 80
 
-var errHistoryOff = errors.New("assistant: conversation history is off on this server")
+// ErrHistoryOff means this server keeps no conversation history.
+var ErrHistoryOff = errors.New("assistant: conversation history is off on this server")
 
 // ContextReplaceReason is why the Assistant's context is about to be
 // replaced.
@@ -720,7 +721,7 @@ func (s *Service) pageConversations(ctx context.Context, id domain.MemberID, row
 // newest first.
 func (s *Service) Conversations(ctx context.Context, id domain.MemberID, before int64, limit int) ([]protocol.AssistantConversation, bool, error) {
 	if !s.cfg.Wake {
-		return nil, false, errHistoryOff
+		return nil, false, ErrHistoryOff
 	}
 	if limit <= 0 || limit > protocol.AssistantConversationsMaxLimit {
 		limit = protocol.AssistantConversationsMaxLimit
@@ -860,7 +861,7 @@ func (s *Service) LevelAt(ctx context.Context, id domain.MemberID, it acphost.It
 // Items reads every kept item of the member's conversation generation.
 func (s *Service) Items(ctx context.Context, id domain.MemberID, generation int64) (iter.Seq2[acphost.Item, error], error) {
 	if !s.cfg.Wake {
-		return nil, errHistoryOff
+		return nil, ErrHistoryOff
 	}
 	row, err := s.stored(ctx, id)
 	if err != nil {
