@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
@@ -172,6 +173,9 @@ func (s *Scheduler) startSandbox(ctx context.Context, entry *supervised, run *do
 	p, err := plan()
 	if err != nil {
 		return nil, err
+	}
+	if p.Confined {
+		s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote, carry.EmptiedNote(p.Emptied))
 	}
 	return s.startRunContainer(ctx, entry, run, home, argv, profile, p, unlockCaches, open)
 }
@@ -450,13 +454,9 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	if err != nil {
 		return err
 	}
-	origins := map[domain.WorkspaceID]string{ws.ID: ws.Origin}
-	for _, extra := range run.Extras {
-		extraWS, wsErr := s.cfg.Store.GetWorkspace(ctx, extra.WorkspaceID)
-		if wsErr != nil {
-			return fmt.Errorf("repo %q (workspace %s): %w", extra.Name, extra.WorkspaceID, wsErr)
-		}
-		origins[extraWS.ID] = extraWS.Origin
+	origins, err := s.checkoutOrigins(ctx, run, ws)
+	if err != nil {
+		return err
 	}
 	if reopened, err = s.cfg.Git.ReopenRunCheckout(ctx, run, origins, run.Permission != domain.PermissionIsolated || serverUnprivileged); err != nil {
 		return fmt.Errorf("check out the session's branch: %w", err)
@@ -748,4 +748,19 @@ func (s *Scheduler) recoverNoSandbox(ctx context.Context, r *domain.Run, sc *sid
 		s.sandboxGone(entry, errors.New("the server restarted while the sandbox was starting"))
 	}
 	return true
+}
+
+// checkoutOrigins names the origin of each of run's workspaces, ws its
+// own, for the sandbox of run now starting.
+func (s *Scheduler) checkoutOrigins(ctx context.Context, run *domain.Run, ws *domain.Workspace) (map[domain.WorkspaceID]string, error) {
+	confined := s.sandboxConfined(run.ID)
+	origins := map[domain.WorkspaceID]string{ws.ID: carry.Origin(ws, confined)}
+	for _, extra := range run.Extras {
+		extraWS, err := s.cfg.Store.GetWorkspace(ctx, extra.WorkspaceID)
+		if err != nil {
+			return nil, fmt.Errorf("repo %q (workspace %s): %w", extra.Name, extra.WorkspaceID, err)
+		}
+		origins[extraWS.ID] = carry.Origin(extraWS, confined)
+	}
+	return origins, nil
 }

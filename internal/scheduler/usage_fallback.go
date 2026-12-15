@@ -1121,6 +1121,14 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 		}
 		next.MemberID = move.run.MemberID
 	}
+	origins, err := s.checkoutOrigins(ctx, &next, ws)
+	if err == nil {
+		err = s.cfg.Git.ReoriginRunCheckout(ctx, &next, origins)
+	}
+	if err != nil {
+		s.finishStandard(ctx, entry, move, err)
+		return failed(err)
+	}
 	_, err = s.startSandbox(ctx, entry, &next, home, profile, argv, move, func() (*EnvironmentPlan, error) {
 		plan, planErr := s.runPlan(ctx, entry, &next, ws, home, profile)
 		if planErr != nil {

@@ -270,6 +270,7 @@ func (s *gitService) setup(ctx context.Context, checkouts []*guestpb.Checkout) e
 		id := guest.Checkout{
 			Key: c.GetKey(), Workspace: c.GetWorkspace(), Branch: c.GetBranch(), Base: c.GetBase(),
 			BaseBranch: c.GetBaseBranch(), Origin: c.GetOrigin(), UID: int(c.GetUid()), GID: int(c.GetGid()), Spare: c.GetSpare(), Head: c.GetHead(),
+			SetOrigin: c.GetSetOrigin(),
 		}
 		if !guest.ValidCheckoutKey(id.Key) {
 			return fmt.Errorf("checkout key %q is invalid", id.Key)
@@ -283,6 +284,11 @@ func (s *gitService) setup(ctx context.Context, checkouts []*guestpb.Checkout) e
 		}
 		if err := prepareBranch(ctx, dir, id); err != nil {
 			return fmt.Errorf("checkout %s: %w", id.Key, err)
+		}
+		if id.SetOrigin && id.Origin != "" {
+			if _, err := ownerGitOutput(ctx, dir, nil, "remote", "set-url", "origin", id.Origin); err != nil {
+				return fmt.Errorf("checkout %s: set origin: %s", id.Key, strings.ReplaceAll(err.Error(), id.Origin, "<origin>"))
+			}
 		}
 		if err := s.engine.AdoptCheckout(id); err != nil {
 			return err

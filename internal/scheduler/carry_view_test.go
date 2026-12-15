@@ -1,0 +1,282 @@
+package scheduler
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/disk"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/secretstore"
+)
+
+// confine marks the sandbox of run now starting as confined, or not.
+func (e *testEnv) confine(run domain.RunID, confined bool) {
+	e.sched.mu.Lock()
+	defer e.sched.mu.Unlock()
+	entry := e.sched.runs[run]
+	if entry == nil {
+		entry = &supervised{runID: run}
+		e.sched.runs[run] = entry
+	}
+	entry.confined = confined
+}
+
+func cacheMountOf(plan *EnvironmentPlan) runtime.Mount {
+	for _, m := range plan.Mounts {
+		if m.ContainerPath == "/aether-cache" {
+			return m
+		}
+	}
+	return runtime.Mount{}
+}
+
+func TestConfinedStartEmptiesForgeTokens(t *testing.T) {
+	t.Parallel()
+	secrets := secretstore.New(t.TempDir())
+	e := newTestEnv(t, func(cfg *Config) { cfg.Secrets = secrets })
+	ctx := t.Context()
+	token := "ghp_" + fmt.Sprintf("%x", sha256.Sum256([]byte("made-up")))[:36]
+	e.ws.Environment.Variables = map[string]string{"GITHUB_TOKEN": "made-up", "PLAIN": "kept"}
+	if err := e.db.UpdateWorkspace(ctx, e.ws); err != nil {
+		t.Fatal(err)
+	}
+	if err := secrets.Put(e.ws.ID, map[string]string{"NPM_TOKEN": token}); err != nil {
+		t.Fatal(err)
+	}
+	home, err := e.cfg.Homes.Path(e.member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.MkdirAll(filepath.Join(home, ".config", "gh"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(home, ".config", "gh", "hosts.yml"), []byte("github.com:\n    user: made-up\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, confined := range []bool{true, false} {
+		run := &domain.Run{ID: domain.RunID(fmt.Sprintf("run-confined-%v", confined)), Permission: domain.PermissionDefault}
+		e.confine(run.ID, confined)
+		plan, err := e.sched.BuildEnvironmentPlan(ctx, run, e.ws, e.member, harness.Profile{}, EnvironmentPurposeRun)
+		if err != nil {
+			t.Fatalf("confined %v: %v", confined, err)
+		}
+		if plan.Confined != confined {
+			t.Errorf("plan confined = %v, want %v", plan.Confined, confined)
+		}
+		homeMount := plan.Mounts[0]
+		if !confined {
+			if plan.Env["GITHUB_TOKEN"] != "made-up" || plan.Env["NPM_TOKEN"] != token || homeMount.Overlay != "" || homeMount.Hidden != "" || plan.Emptied != nil {
+				t.Errorf("an unconfined start changed its view: env %v, home %+v, emptied %v", plan.Env, homeMount, plan.Emptied)
+			}
+			continue
+		}
+		// Set, and empty: an image's ENV cannot supply one that is absent.
+		for _, name := range carry.ForgeTokenVariables {
+			if name == "SSH_AUTH_SOCK" {
+				continue
+			}
+			if value, set := plan.Env[name]; !set || value != "" {
+				t.Errorf("%s = %q, set %v; want set empty", name, value, set)
+			}
+		}
+		if plan.Env["NPM_TOKEN"] != "" || plan.Env["PLAIN"] != "kept" {
+			t.Errorf("NPM_TOKEN = %q, PLAIN = %q", plan.Env["NPM_TOKEN"], plan.Env["PLAIN"])
+		}
+		if want := []string{"GITHUB_TOKEN", "NPM_TOKEN"}; !slices.Equal(plan.Emptied, want) {
+			t.Errorf("emptied = %v, want %v", plan.Emptied, want)
+		}
+		if homeMount.Overlay == "" || !slices.Contains(homeMount.HiddenPaths(), ".config/gh/hosts.yml") {
+			t.Errorf("home mount = %+v, want an overlay hiding gh's login", homeMount)
+		}
+	}
+}
+
+func TestConfinedCheckoutOriginIsTheEndpoint(t *testing.T) {
+	t.Parallel()
+	e := releaseEnv(t)
+	ctx := t.Context()
+	e.ws.Origin = "https://github.com/example/project.git"
+	if err := e.db.UpdateWorkspace(ctx, e.ws); err != nil {
+		t.Fatal(err)
+	}
+	extra := &domain.Workspace{Name: "extra", BaseBranch: "main", Origin: "https://github.com/example/extra.git"}
+	if err := e.db.CreateWorkspace(ctx, extra); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("create", func(t *testing.T) {
+		run := &domain.Run{ID: "run-create", BaseCommit: testBaseCommit, BaseBranch: "main",
+			Extras: []domain.RunRepo{{WorkspaceID: extra.ID, Name: "extra", Key: "run-create-extra", BaseCommit: testBaseCommit, BaseBranch: "main"}}}
+		e.confine(run.ID, true)
+		if _, _, err := e.sched.createCheckouts(ctx, run, e.ws, ""); err != nil {
+			t.Fatal(err)
+		}
+		if got := e.git.originFor(run.ID); got != carry.OriginURL(e.ws.ID) {
+			t.Errorf("primary origin = %q, want the endpoint", got)
+		}
+		if got := e.git.originFor("run-create-extra"); got != carry.OriginURL(extra.ID) {
+			t.Errorf("extra origin = %q, want the endpoint", got)
+		}
+	})
+
+	t.Run("reopen", func(t *testing.T) {
+		sub, err := e.bus.Subscribe(ctx, events.SubscribeOptions{Filter: events.Filter{Types: []events.Type{events.TypeTimeline}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		run := e.idleSession(t)
+		if err := e.sched.Release(ctx, run.ID, e.member.ID); err != nil {
+			t.Fatal(err)
+		}
+		e.waitReleased(t, run.ID)
+		e.confine(run.ID, true)
+		if err := e.sched.Resume(ctx, run.ID, e.member.ID); err != nil {
+			t.Fatal(err)
+		}
+		waitAwake(t, e.sched, run.ID)
+		e.git.mu.Lock()
+		origins := e.git.reopenOrigins
+		e.git.mu.Unlock()
+		if origins[e.ws.ID] != carry.OriginURL(e.ws.ID) {
+			t.Errorf("reopen origins = %v, want the endpoint", origins)
+		}
+		for {
+			ev := waitTimelineEvent(t, sub, run.ID, events.TimelineNote)
+			if msg := ev.Payload.(events.TimelinePayload).Message; strings.HasPrefix(msg, "Carried: this session started without your GitHub login.") {
+				break
+			}
+		}
+		spec := e.container(t, run.ID).spec
+		if spec.Mounts[0].Overlay == "" || spec.Mounts[0].Hidden == "" {
+			t.Errorf("the confined sandbox's home = %+v, want an overlay with hidden paths", spec.Mounts[0])
+		}
+	})
+}
+
+func TestUnconfinedStartAfterConfinedRestoresOrigin(t *testing.T) {
+	t.Parallel()
+	e := releaseEnv(t)
+	ctx := t.Context()
+	e.ws.Origin = "https://github.com/example/project.git"
+	if err := e.db.UpdateWorkspace(ctx, e.ws); err != nil {
+		t.Fatal(err)
+	}
+	run := e.idleSession(t)
+	for _, confined := range []bool{true, false} {
+		if err := e.sched.Release(ctx, run.ID, e.member.ID); err != nil {
+			t.Fatal(err)
+		}
+		e.waitReleased(t, run.ID)
+		e.confine(run.ID, confined)
+		if err := e.sched.Resume(ctx, run.ID, e.member.ID); err != nil {
+			t.Fatal(err)
+		}
+		waitAwake(t, e.sched, run.ID)
+		e.git.mu.Lock()
+		got := e.git.reopenOrigins[e.ws.ID]
+		e.git.mu.Unlock()
+		want := carry.Origin(e.ws, confined)
+		if got != want {
+			t.Errorf("confined %v: origin = %q, want %q", confined, got, want)
+		}
+		if home := e.container(t, run.ID).spec.Mounts[0]; (home.Hidden != "") != confined {
+			t.Errorf("confined %v: home mount = %+v", confined, home)
+		}
+		if err := e.sched.ReportAgentState(ctx, run.ID, agentstatus.Report{State: agentstatus.Idle, Reason: agentstatus.ReasonIdle}); err != nil {
+			t.Fatal(err)
+		}
+		e.waitStoreStatus(t, run.ID, domain.RunNeedsAttention)
+	}
+}
+
+func TestCarriedCachePoolOnlyInConfinedSandboxes(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	ctx := t.Context()
+	other := &domain.Workspace{Name: "other", BaseBranch: "main"}
+	if err := e.db.CreateWorkspace(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	pool := func(ws *domain.Workspace, run domain.RunID, confined bool, purpose EnvironmentPurpose) string {
+		t.Helper()
+		var r *domain.Run
+		if purpose == EnvironmentPurposeRun {
+			r = &domain.Run{ID: run, Permission: domain.PermissionDefault}
+			e.confine(run, confined)
+		}
+		plan, err := e.sched.BuildEnvironmentPlan(ctx, r, ws, e.member, harness.Profile{}, purpose)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := cacheMountOf(plan)
+		return filepath.Base(filepath.Dir(m.HostPath))
+	}
+	carried := memberhome.CarriedCachePool(e.ws.ID)
+	if a, b := pool(e.ws, "run-a", true, EnvironmentPurposeRun), pool(e.ws, "run-b", true, EnvironmentPurposeRun); a != carried || b != carried {
+		t.Errorf("two confined sessions mount %q and %q, want both %q", a, b, carried)
+	}
+	if got := pool(e.ws, "run-c", false, EnvironmentPurposeRun); got != memberhome.CachePoolRuns {
+		t.Errorf("an unconfined session mounts %q, want %q", got, memberhome.CachePoolRuns)
+	}
+	if got := pool(nil, "", false, EnvironmentPurposeTerminal); got != memberhome.CachePoolTerminal {
+		t.Errorf("a terminal mounts %q, want %q", got, memberhome.CachePoolTerminal)
+	}
+	if got := pool(other, "run-d", true, EnvironmentPurposeRun); got != memberhome.CarriedCachePool(other.ID) || got == carried {
+		t.Errorf("a confined session in another workspace mounts %q, want its own pool", got)
+	}
+}
+
+func TestCarriedPoolCountsInMemberCaches(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	ctx := t.Context()
+	homes := e.cfg.Homes
+	pool := memberhome.CarriedCachePool(e.ws.ID)
+	data, err := homes.CachePath(e.member.ID, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(data, "built"), make([]byte, 4096), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	infos, err := homes.ListCaches()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(infos, func(i memberhome.CacheInfo) bool { return i.Member == e.member.ID && i.Pool == pool }) {
+		t.Errorf("caches = %+v, want the carried pool listed", infos)
+	}
+	sizes, err := disk.MeasureCachePools(homes.CacheRoot())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sizes[cacheKey(e.member.ID, pool)] == 0 {
+		t.Errorf("measured pools = %v, want the carried pool counted", sizes)
+	}
+	retentions, err := e.sched.CacheRetentions(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := retentions[cacheKey(e.member.ID, pool)]; !ok {
+		t.Errorf("retentions = %v, want the carried pool", retentions)
+	}
+	if err = homes.RemoveCache(ctx, e.member.ID, pool); err != nil {
+		t.Fatalf("the sweep's removal of the carried pool: %v", err)
+	}
+	for _, bad := range []string{"carried-", "carried-../runs", "carried-.x", "other"} {
+		if _, err := homes.CachePath(e.member.ID, bad); err == nil {
+			t.Errorf("pool %q was admitted", bad)
+		}
+	}
+}

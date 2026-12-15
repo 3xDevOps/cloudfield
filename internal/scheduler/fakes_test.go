@@ -829,6 +829,8 @@ type fakeGit struct {
 	// for, and reopenHook, when set, runs first and its error is the answer.
 	reopened   gitengine.Reopened
 	reopenHook func(context.Context) error
+	// reopenOrigins is the origins the last ReopenRunCheckout was given.
+	reopenOrigins map[domain.WorkspaceID]string
 
 	mu sync.Mutex
 	// historyErr fails RemoveRunHistory.
@@ -1032,10 +1034,18 @@ func (g *fakeGit) CreateRunCheckoutAt(_ context.Context, ws domain.WorkspaceID, 
 	return path, branch, nil
 }
 
+func (g *fakeGit) ReoriginRunCheckout(_ context.Context, run *domain.Run, origins map[domain.WorkspaceID]string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.reopenOrigins = maps.Clone(origins)
+	return nil
+}
+
 // ReopenRunCheckout reuses a checkout CreateRunCheckoutAt left, and makes
 // any other new at the branch tip.
-func (g *fakeGit) ReopenRunCheckout(ctx context.Context, run *domain.Run, _ map[domain.WorkspaceID]string, _ bool) (gitengine.Reopened, error) {
+func (g *fakeGit) ReopenRunCheckout(ctx context.Context, run *domain.Run, origins map[domain.WorkspaceID]string, _ bool) (gitengine.Reopened, error) {
 	g.mu.Lock()
+	g.reopenOrigins = maps.Clone(origins)
 	hook := g.reopenHook
 	g.mu.Unlock()
 	if hook != nil {
