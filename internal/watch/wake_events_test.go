@@ -2,6 +2,7 @@ package watch
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -292,4 +293,58 @@ func TestANeedGoneBeforeATurnIsSettled(t *testing.T) {
 	h.runs.stall(stalled.ID, "")
 	h.status(stalled, domain.RunRunning, domain.ActivityWorking, "")
 	gone(stall)
+}
+
+// A follow paused in Settings, or changed to finished only, still has its
+// session's needs recorded as events, with no notice; with wakes off a
+// stall no notice announces records nothing, as before wakes.
+func TestNeedsAreRecordedWhateverTheFollowNotifies(t *testing.T) {
+	t.Parallel()
+	for _, change := range []string{"paused", "finished only"} {
+		t.Run(change, func(t *testing.T) {
+			t.Parallel()
+			h := newWakeEventsHarness(t)
+			run := h.run(h.ada, "Fix the login redirect")
+			var w *store.Watch
+			h.eventually("a held watch on the session", func() bool { w = h.heldWatch(h.ada, run); return w != nil })
+			for {
+				got := h.watchState(w.ID)
+				if change == "paused" {
+					got.State = protocol.WatchPaused
+				} else {
+					got.Conditions = []string{protocol.WatchFinished}
+				}
+				err := h.db.UpdateWatch(h.ctx, got)
+				if err == nil {
+					break
+				}
+				if !errors.Is(err, store.ErrConflict) {
+					t.Fatal(err)
+				}
+			}
+			h.settle()
+			seq := h.stalledFor(run, domain.StallMessageBehindTurn, domain.WaitBrokenReasonPrefix+"a message is queued"+domain.InterruptOrWait)
+			need := domain.StallNeed(run.ID, domain.StallMessageBehindTurn, seq)
+			h.eventually("the stall's event", func() bool { return h.event(h.ada.ID, need) != nil })
+			h.settle()
+			if notes := h.notices(w.ID); len(notes) != 0 {
+				t.Fatalf("notices = %q; want none", bodies(notes))
+			}
+			if open, err := h.db.OpenMemberEvents(h.ctx, h.ada.ID); err != nil || len(open) != 1 {
+				t.Fatalf("open events = %+v, %v; want the one stall", open, err)
+			}
+		})
+	}
+	t.Run("wakes off", func(t *testing.T) {
+		t.Parallel()
+		h := newEventsHarness(t)
+		run := h.run(h.ada, "Fix the login redirect")
+		h.eventually("a held watch on the session", func() bool { return h.heldWatch(h.ada, run) != nil })
+		h.settle()
+		h.stalledFor(run, domain.StallMessageBehindTurn, domain.WaitBrokenReasonPrefix+"a message is queued"+domain.InterruptOrWait)
+		h.settle()
+		if open, err := h.db.OpenMemberEvents(h.ctx, h.ada.ID); err != nil || len(open) != 0 {
+			t.Fatalf("open events with wakes off = %+v, %v; want none", open, err)
+		}
+	})
 }

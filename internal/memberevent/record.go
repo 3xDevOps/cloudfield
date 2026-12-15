@@ -229,6 +229,9 @@ func (r *Recorder) Follows(ctx context.Context, member domain.MemberID, ws domai
 	return r.Store.UsesAssistant(ctx, member)
 }
 
+// Waking reports whether the assistant-wake server option is on.
+func (r *Recorder) Waking() bool { return r.Wake }
+
 // CloseBatches closes every wake batch whose close time has come.
 func (r *Recorder) CloseBatches(ctx context.Context) error {
 	_, err := r.Store.CloseWakeBatches(ctx, r.Now())

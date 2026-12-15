@@ -20,6 +20,8 @@ type Events interface {
 	CloseBatches(ctx context.Context) error
 	Members(ctx context.Context) ([]domain.MemberID, error)
 	Follows(ctx context.Context, member domain.MemberID, ws domain.WorkspaceID) (bool, error)
+	// Waking reports whether the assistant-wake server option is on.
+	Waking() bool
 }
 
 // recordEvents records an event for each notice of notes that a watch
@@ -114,7 +116,7 @@ func (s *Service) quietStall(run *domain.Run) domain.Stall {
 // recordQuietStall records the event of the stall r's run waits in with no
 // notice, for a watch that records events.
 func (s *Service) recordQuietStall(ctx context.Context, w *store.Watch, r reading) error {
-	if s.events == nil || !followed(w) && !w.Held || r.run == nil || r.quiet == "" {
+	if s.events == nil || !s.events.Waking() || !followed(w) && !w.Held || r.run == nil || r.quiet == "" {
 		return nil
 	}
 	if err := s.events.Record(ctx, s.stallEvent(w.MemberID, r.run, r.quiet)); err != nil {

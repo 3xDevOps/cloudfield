@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/memberevent"
@@ -115,6 +116,13 @@ func (s *Service) followGranted(ctx context.Context) error {
 				errs = append(errs, rerr)
 			}
 		}
+		// A paused watch is not evaluated and one without needs_you reads
+		// no need, so the needs of its run are recorded here.
+		if w.State == protocol.WatchPaused || !slices.Contains(w.Conditions, protocol.WatchNeedsYou) {
+			if rerr = s.recordNeeds(ctx, w.MemberID, run); rerr != nil {
+				errs = append(errs, rerr)
+			}
+		}
 	}
 	members, err := s.events.Members(ctx)
 	if err != nil {
@@ -179,28 +187,38 @@ func (s *Service) sweep(ctx context.Context) error {
 }
 
 // recordNeeds records member's event for each need run stands in now, as
-// the watch path would for its notices.
+// the watch path would for its notices, and, with its needs not held,
+// settles the events of its requests and stalls it no longer stands in.
 func (s *Service) recordNeeds(ctx context.Context, member domain.MemberID, run *domain.Run) error {
 	run, needs, held, err := s.matchedNeeds(ctx, run)
 	if err != nil {
 		return err
 	}
-	if len(needs) == 0 && !held {
+	var events []memberevent.Event
+	if len(needs) == 0 && !held && s.events.Waking() {
 		if stall := s.quietStall(run); stall != "" {
-			return s.events.Record(ctx, s.stallEvent(member, run, stall))
+			events = append(events, s.stallEvent(member, run, stall))
 		}
 	}
 	r := reading{run: run, inputs: map[string]*domain.RunInputRequest{}}
-	var errs []error
 	for _, n := range needs {
 		if n.input != nil {
 			r.inputs[n.key] = n.input
 		}
-		e, ok := s.eventOf(member, r, &store.WatchNotification{Condition: protocol.WatchNeedsYou, Key: n.key})
-		if !ok {
-			continue
+		if e, ok := s.eventOf(member, r, &store.WatchNotification{Condition: protocol.WatchNeedsYou, Key: n.key}); ok {
+			events = append(events, e)
 		}
+	}
+	var errs []error
+	current := make([]string, 0, len(events))
+	for _, e := range events {
+		current = append(current, e.NeedKey)
 		if err = s.events.Record(ctx, e); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if !held {
+		if err = s.store.SettleGoneRunNeeds(ctx, member, run.ID, current, s.now()); err != nil {
 			errs = append(errs, err)
 		}
 	}
