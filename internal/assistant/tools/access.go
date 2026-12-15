@@ -16,13 +16,40 @@ import (
 // accessTiers are the methods the assistant reaches only while the
 // server's assistant-access option is on, by the bridge, the raw socket or
 // an approved card.
-var accessTiers = map[string]string{}
+var accessTiers = map[string]string{
+	protocol.MethodPresenceRoster:    tierRead,
+	protocol.MethodQuestionHistory:   tierRead,
+	protocol.MethodRunSideList:       tierRead,
+	protocol.MethodRunRoomStatus:     tierRead,
+	protocol.MethodLaunchWaitingList: tierRead,
+	protocol.MethodScheduleList:      tierRead,
+}
 
 // fields is, per method of accessTiers, its params type and what
 // secretscreen.Reply keeps of its reply: the fields the assistant
 // receives, and where it names files. A method without an entry returns
 // nothing.
-var fields = map[string]secretscreen.Shape{}
+var fields = map[string]secretscreen.Shape{
+	protocol.MethodPresenceRoster: {Params: protocol.PresenceRosterParams{},
+		Fields: []string{"members[].member_id", "members[].state", "members[].watching", "members[].last_seen"}},
+	protocol.MethodQuestionHistory: {Params: protocol.QuestionHistoryParams{},
+		Fields: []string{"items[].run_id", "items[].workspace_id", "items[].title", "items[].harness", "items[].asked_at", "items[].closed_at", "items[].question",
+			"items[].answer_option", "items[].answer_text", "items[].answered_by", "items[].answered_through", "next"}},
+	protocol.MethodRunSideList: {Params: protocol.RunIDParams{},
+		Fields: []string{"side_questions[].id", "side_questions[].run_id", "side_questions[].asker_member_id", "side_questions[].question", "side_questions[].answer",
+			"side_questions[].state", "side_questions[].error", "side_questions[].created_at", "side_questions[].answered_at"}},
+	protocol.MethodRunRoomStatus: {Params: protocol.RunRoomStatusParams{},
+		Fields: []string{"workspace_id", "run_id", "protected", "controller.member_id", "controller.connected", "controller.acquired_at", "controller.expires_at",
+			"watchers", "queued_steers"}},
+	// No params: by id the handler answers a super admin with any member's
+	// waiting launch.
+	protocol.MethodLaunchWaitingList: {
+		Fields: []string{"waiting[].id", "waiting[].workspace_id", "waiting[].harness", "waiting[].task", "waiting[].state", "waiting[].refusal",
+			"waiting[].attempts", "waiting[].passed", "waiting[].created_at", "waiting[].expires_at", "waiting[].ended_at"}},
+	protocol.MethodScheduleList: {Params: protocol.ScheduleListParams{},
+		Fields: []string{"schedules[].id", "schedules[].workspace_id", "schedules[].template", "schedules[].cron", "schedules[].member_id",
+			"schedules[].created_at", "schedules[].last_fire_at", "schedules[].next_fire_at"}},
+}
 
 // tier is method's tier and whether the socket serves it: tiers always,
 // accessTiers only with Access.

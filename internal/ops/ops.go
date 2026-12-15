@@ -175,6 +175,9 @@ type calls struct {
 	read, act Call
 	surface   Surface
 	long      *LongCalls
+	// access is the server's assistant-access option, on the assistant's
+	// surface.
+	access bool
 }
 
 // Op is one operation. Destructive and OpenWorld are its MCP hints, read
@@ -423,22 +426,23 @@ var Ops = slices.Concat(
 	askOps,
 	assistantOps,
 	preferenceOps,
+	teamOps,
 )
 
 // RegisterConnector adds to srv the ops a ChatGPT or Claude connector
 // serves whose scope is granted, so tools/list shows none the connector
 // cannot call. long, when set, bounds the calls that run long.
 func RegisterConnector(srv *mcp.Server, call Call, granted func(Scope) bool, long *LongCalls) {
-	register(srv, Connector, call, long, func(o Op) bool { return o.Scope != "" && granted(o.Scope) })
+	register(srv, Connector, call, long, false, func(o Op) bool { return o.Scope != "" && granted(o.Scope) })
 }
 
 // RegisterAssistant adds to srv every op the assistant offers; those
 // behind the assistant-access option only with access.
 func RegisterAssistant(srv *mcp.Server, call Call, access bool) {
-	register(srv, Assistant, call, nil, func(o Op) bool { return o.Tier != TierNone && (access || !o.Access) })
+	register(srv, Assistant, call, nil, access, func(o Op) bool { return o.Tier != TierNone && (access || !o.Access) })
 }
 
-func register(srv *mcp.Server, s Surface, call Call, long *LongCalls, offered func(Op) bool) {
+func register(srv *mcp.Server, s Surface, call Call, long *LongCalls, access bool, offered func(Op) bool) {
 	for _, o := range Ops {
 		if !offered(o) {
 			continue
@@ -457,7 +461,7 @@ func register(srv *mcp.Server, s Surface, call Call, long *LongCalls, offered fu
 		annotations := &mcp.ToolAnnotations{ReadOnlyHint: o.ReadOnly(), DestructiveHint: new(o.Destructive),
 			IdempotentHint: o.Idempotent, OpenWorldHint: new(o.OpenWorld)}
 		o.add(srv, &mcp.Tool{Name: o.Name, Title: o.Title, Description: o.description(s), Annotations: annotations},
-			calls{read: declared(ScopeRead), act: declared(o.Scope), surface: s, long: long}, o)
+			calls{read: declared(ScopeRead), act: declared(o.Scope), surface: s, long: long, access: access}, o)
 	}
 }
 
