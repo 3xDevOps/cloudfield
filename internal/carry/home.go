@@ -38,9 +38,9 @@ var alwaysHidden = []string{
 	".netrc", "_netrc", ".copilot/config.json",
 }
 
-// hiddenDirs are directories a confined sandbox never sees, whole: SSH
-// keys and the Cloudfield client's own login.
-var hiddenDirs = []string{".ssh", ".config/cloudfield", ".config/aether"}
+// hiddenDirs are directories a confined sandbox never sees, whole: SSH and
+// GnuPG keys and agent sockets, and the Cloudfield client's own login.
+var hiddenDirs = []string{".ssh", ".gnupg", ".config/cloudfield", ".config/aether"}
 
 // gitConfigs are the git configuration files of a home; each may include
 // more.

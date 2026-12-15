@@ -40,13 +40,14 @@ var forgeStores = []struct{ name, rel, content, canary string }{
 	{"SSH key", ".ssh/id_ed25519", "-----BEGIN OPENSSH PRIVATE KEY-----\ncanary-ssh-id\n-----END OPENSSH PRIVATE KEY-----\n", "canary-ssh-id"},
 	{"SSH key of another name", ".ssh/deploy", "-----BEGIN RSA PRIVATE KEY-----\ncanary-ssh-deploy\n-----END RSA PRIVATE KEY-----\n", "canary-ssh-deploy"},
 	{"Copilot CLI login", ".copilot/config.json", "{\"token\": \"canary-copilot\"}\n", "canary-copilot"},
+	{"GnuPG key", ".gnupg/private-keys-v1.d/made-up.key", "made-up key canary-gnupg\n", "canary-gnupg"},
 	{"Cloudfield client login", ".config/cloudfield/device-key", "made-up key canary-cloudfield\n", "canary-cloudfield"},
 	{"Cloudfield client login of the older name", ".config/aether/device-key", "made-up key canary-aether\n", "canary-aether"},
 }
 
 // forgeSockets are sockets a member home can hold that hand out a forge
 // credential: a forwarded SSH agent and git's credential cache.
-var forgeSockets = []string{".ssh/agent.sock", ".cache/git/credential/socket", ".git-credential-cache/socket"}
+var forgeSockets = []string{".ssh/agent.sock", ".gnupg/S.gpg-agent.ssh", ".cache/git/credential/socket", ".git-credential-cache/socket"}
 
 const (
 	agentLogin        = ".claude/.credentials.json"
@@ -280,7 +281,7 @@ func TestCarryHasNoForgeCredentialInTheView(t *testing.T) {
 		".config/gh/hosts.yml", ".git-credentials", ".config/git/credentials",
 		".git-credential-cache/socket", ".cache/git/credential/socket",
 		".netrc", "_netrc", ".copilot/config.json",
-		".ssh", ".config/cloudfield", ".config/aether", ".gitconfig", ".config/git/config", ".config/git/extra",
+		".ssh", ".gnupg", ".config/cloudfield", ".config/aether", ".gitconfig", ".config/git/config", ".config/git/extra",
 	}
 	if !slices.Equal(homeMount.HiddenPaths(), wantHidden) {
 		t.Errorf("hidden = %v, want %v", homeMount.HiddenPaths(), wantHidden)

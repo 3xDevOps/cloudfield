@@ -1038,8 +1038,8 @@ starts confined, it holds no GitHub login:
 - It never sees `~/.config/gh/hosts.yml`, `~/.git-credentials`,
   `~/.config/git/credentials`, `~/.netrc`, `~/_netrc`, the Copilot CLI's
   `~/.copilot/config.json` unless Copilot is its agent, the sockets of git's
-  credential cache, `~/.ssh`, `~/.config/cloudfield` and `~/.config/aether`
-  and everything in them, or a git configuration file that names its own
+  credential cache, `~/.ssh`, `~/.gnupg`, `~/.config/cloudfield` and
+  `~/.config/aether` and everything in them, or a git configuration file that names its own
   credential helper, sets an HTTP extra header,
   holds a URL with a password, or holds a secret, or the file or socket
   git's own `store` or `cache` helper is told to keep credentials in with
