@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,6 +38,21 @@ func (s *Service) PendingCards(ctx context.Context, member domain.MemberID) ([]p
 		out = append(out, card)
 	}
 	return out, nil
+}
+
+// CardMembers lists the members with a card that waits for a decision.
+func (s *Service) CardMembers(ctx context.Context) ([]domain.MemberID, error) {
+	rows, err := s.cfg.Store.AssistantCards(ctx, "", protocol.AssistantCardPending)
+	if err != nil {
+		return nil, fmt.Errorf("assistant: list the pending cards: %w", err)
+	}
+	var members []domain.MemberID
+	for _, row := range rows {
+		if !slices.Contains(members, row.MemberID) {
+			members = append(members, row.MemberID)
+		}
+	}
+	return members, nil
 }
 
 // privateSummaries is what a notification shows for a card that saves or

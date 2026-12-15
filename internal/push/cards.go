@@ -41,6 +41,8 @@ type Card struct {
 // CardState is a card's state and its summary as a push may show it.
 type Cards interface {
 	PendingCards(ctx context.Context, member domain.MemberID) ([]Card, error)
+	// CardMembers lists the members with a card that waits for a decision.
+	CardMembers(ctx context.Context) ([]domain.MemberID, error)
 	CardState(ctx context.Context, member domain.MemberID, id string) (state, summary string, err error)
 }
 
@@ -95,7 +97,8 @@ func cardTopic(id string) string { return "card:" + id }
 
 // restoreCards takes up the cards a server before this one pushed, before
 // any event can announce one, and returns the members whose pushes may need
-// withdrawing.
+// withdrawing and those with a card waiting, which no server may have
+// pushed yet.
 func (s *Service) restoreCards(ctx context.Context) []domain.MemberID {
 	if s.cards == nil {
 		return nil
@@ -112,6 +115,15 @@ func (s *Service) restoreCards(ctx context.Context) []domain.MemberID {
 			known[id] = announced{pushed: true}
 		}
 		members = append(members, member)
+	}
+	waiting, err := s.cards.CardMembers(ctx)
+	if err != nil {
+		slog.Warn("push: list the members with a waiting card", "error", err)
+	}
+	for _, member := range waiting {
+		if _, ok := pushed[member]; !ok {
+			members = append(members, member)
+		}
 	}
 	return members
 }
@@ -130,8 +142,8 @@ func (s *Service) knownCards(member domain.MemberID) (*sync.Mutex, map[string]an
 
 // cardsChanged withdraws the pushes of member's cards decided, expired or
 // withdrawn, and pushes their new pending cards once they have left every
-// dashboard alone, as needs wait. A card raised before the service started
-// was announced, if at all, by the server before this one.
+// dashboard alone, as needs wait. A card a server before this one pushed
+// is not pushed again.
 func (s *Service) cardsChanged(ctx context.Context, member domain.MemberID) {
 	if s.cards == nil {
 		return
@@ -167,9 +179,8 @@ func (s *Service) cardsChanged(ctx context.Context, member domain.MemberID) {
 		s.cardsAgain(ctx, member, wait)
 		return
 	}
-	started := s.startedAt()
 	for _, c := range pending {
-		if _, ok := known[c.ID]; ok || c.CreatedAt.Before(started) {
+		if _, ok := known[c.ID]; ok {
 			continue
 		}
 		pushed, err := s.announceCard(ctx, member, c)

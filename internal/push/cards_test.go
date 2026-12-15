@@ -29,6 +29,18 @@ func (f *fakeCards) CardState(_ context.Context, _ domain.MemberID, id string) (
 	return protocol.AssistantCardDeclined, "card " + id, nil
 }
 
+func (f *fakeCards) CardMembers(context.Context) ([]domain.MemberID, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var members []domain.MemberID
+	for member, cards := range f.pending {
+		if len(cards) > 0 {
+			members = append(members, member)
+		}
+	}
+	return members, nil
+}
+
 func (f *fakeCards) set(member domain.MemberID, cards ...Card) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
