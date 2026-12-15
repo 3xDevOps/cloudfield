@@ -280,7 +280,7 @@ func writeLevelGrant(ctx context.Context, tx *sql.Tx, member domain.MemberID, ws
 		return nil
 	}
 	w.Via = LevelVia
-	_, err = writeGrantTx(ctx, tx, member, ws, nil, caps, nil, false, grantLevel{level, version}, w)
+	_, err = writeGrantTx(ctx, tx, member, ws, nil, caps, nil, false, grantLevel{level: level, version: version}, w)
 	return err
 }
 
@@ -363,7 +363,7 @@ func (d *DB) ensureLevelGrant(ctx context.Context, tx *sql.Tx, member domain.Mem
 		return false, err
 	}
 	caps := LevelCapabilities(level.Level, d.StepsOn(), level.Accept)
-	if _, err = writeGrantTx(ctx, tx, member, ws, nil, caps, nil, false, grantLevel{level.Level, level.Version},
+	if _, err = writeGrantTx(ctx, tx, member, ws, nil, caps, nil, false, grantLevel{level: level.Level, version: level.Version},
 		GrantWriter{By: member, Via: LevelVia}); err != nil {
 		return false, err
 	}

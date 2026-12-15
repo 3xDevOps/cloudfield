@@ -59,7 +59,8 @@ func (d *DB) SetMemberRuleState(ctx context.Context, member domain.MemberID, id 
 	})
 }
 
-// turnRuleTx turns r off, or back on, and records the event.
+// turnRuleTx turns r off, or back on, and records the event; a widening
+// also writes its grant versions.
 func (d *DB) turnRuleTx(ctx context.Context, tx *sql.Tx, r *MemberRule, state string, by RuleActor, now time.Time) error {
 	kind, reason := "off", "off"
 	if state == "active" {
@@ -78,7 +79,13 @@ func (d *DB) turnRuleTx(ctx context.Context, tx *sql.Tx, r *MemberRule, state st
 	if err := d.endRuleTx(ctx, tx, r, state, reason, now); err != nil {
 		return err
 	}
-	return addRuleEvent(ctx, tx, r, kind, now, by)
+	if err := addRuleEvent(ctx, tx, r, kind, now, by); err != nil {
+		return err
+	}
+	if r.Direction == "widen" {
+		return turnWideningTx(ctx, tx, r, state == "active", by, now)
+	}
+	return nil
 }
 
 // UndoMemberRule retires a rule saved in the last 24 hours and returns the

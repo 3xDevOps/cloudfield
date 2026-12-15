@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -56,6 +57,9 @@ func (d *DB) setupRuleState(ctx context.Context, tx *sql.Tx, m domain.MemberID, 
 	}
 	if r.Held {
 		return ErrRuleHeld
+	}
+	if r.Direction != "narrow" {
+		return fmt.Errorf("%w: rule %s is not a narrowing", ErrConflict, r.ID)
 	}
 	method, from := AuditRuleOff, "active"
 	if state == "active" {

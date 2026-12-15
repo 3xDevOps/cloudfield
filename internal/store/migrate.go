@@ -4193,7 +4193,8 @@ CREATE INDEX idx_present_requests_hour ON present_requests(member_id, created_at
 	// v176: the level a member saved for their Assistant and every change
 	// to it (store/assistant_level.go), the level and rule that wrote a
 	// grant or ceiling version, and the Pauses of a workspace's or the
-	// server's Assistants (store/delegate_scope.go).
+	// server's Assistants (store/delegate_scope.go), and the classes each
+	// widening rule lifts (store/member_rule_widen.go).
 	`
 CREATE TABLE assistant_levels (
 	member_id      TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
@@ -4228,6 +4229,10 @@ CREATE TABLE delegate_scope_pauses (
 	via          TEXT NOT NULL,
 	device       TEXT NOT NULL DEFAULT '',
 	CHECK ((scope = 'server' AND workspace_id IS NULL) OR (workspace_id IS NOT NULL AND scope = 'workspace:' || workspace_id))
+);
+CREATE TABLE member_rule_widenings (
+	rule_id TEXT PRIMARY KEY REFERENCES member_rules(id) ON DELETE CASCADE,
+	classes TEXT NOT NULL CHECK (json_valid(classes) AND json_array_length(classes) > 0)
 );
 `,
 	// v177: each member's setup answers and how they were saved
