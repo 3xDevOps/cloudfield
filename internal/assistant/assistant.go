@@ -580,7 +580,8 @@ func (s *Service) toolServer(m *member) *tools.Server {
 		Delegates: func(ctx context.Context) (bool, error) { return s.cfg.Store.DelegateEngaged(ctx, m.id) },
 		Access:    s.cfg.Access,
 		Marked:    func(ctx context.Context) bool { return s.outsideRead(ctx, m) },
-		AdmitRead: func(ctx context.Context, method string) (func(), *protocol.Error) { return s.admitRead(ctx, m, method) }}
+		AdmitRead: func(ctx context.Context, method string) (func(), *protocol.Error) { return s.admitRead(ctx, m, method) },
+		Pictures:  func() bool { return pictures(m) }}
 	if s.watches != nil {
 		srv.Follow = func(ctx context.Context, run string) {
 			if _, followErr := s.watches.Follow(ctx, m.id, domain.RunID(run)); followErr != nil {
@@ -592,6 +593,18 @@ func (s *Service) toolServer(m *member) *tools.Server {
 		}
 	}
 	return srv
+}
+
+// pictures reports whether m's live agent passes a tool's picture to its
+// model.
+func pictures(m *member) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.sess == nil {
+		return false
+	}
+	profile, _ := harness.Lookup(m.sess.agent)
+	return profile.Capabilities.Pictures
 }
 
 func (s *Service) openSession(ctx context.Context, m *member, agent string, launch scheduler.AssistantLaunch, row *store.AssistantSession) (*session, error) {

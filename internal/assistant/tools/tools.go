@@ -148,6 +148,10 @@ type Server struct {
 	// read's passed runs once its reply, a result or an error, was written
 	// to the socket. Nil refuses every one.
 	AdmitRead func(ctx context.Context, method string) (passed func(), refused *protocol.Error)
+	// Pictures reports whether the member's agent passes a tool's picture
+	// to its model; without it a reply keeps no picture field. Nil passes
+	// none.
+	Pictures func() bool
 }
 
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
@@ -259,6 +263,9 @@ func (s *Server) dispatch(ctx context.Context, req protocol.Request) (json.RawMe
 		return nil, s.Reachable(req.Method)
 	}
 	shape, screened := accessShape(req.Method)
+	if shape.Picture != "" && (s.Pictures == nil || !s.Pictures()) {
+		shape.Fields = slices.DeleteFunc(slices.Clone(shape.Fields), func(f string) bool { return f == shape.Picture })
+	}
 	var admitted func()
 	if screened {
 		passed, rpcErr := s.admitRead(ctx, req.Method)

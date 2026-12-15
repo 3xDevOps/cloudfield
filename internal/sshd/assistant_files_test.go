@@ -67,7 +67,7 @@ func assistantSocket(t *testing.T, e *testEnv, member domain.MemberID) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := &tools.Server{Caller: e.srv.AssistantLocal(member), Member: string(member), Access: true,
+	srv := &tools.Server{Caller: e.srv.AssistantLocal(member), Member: string(member), Access: true, Pictures: func() bool { return true },
 		AdmitRead: func(context.Context, string) (func(), *protocol.Error) { return func() {}, nil }}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
