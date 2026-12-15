@@ -544,7 +544,8 @@ git exited <code>`. Searching file contents and diffs are not offered.
 
 **Evidence** (`aether_session_evidence`): a session's evidence packets, then one
 packet's changed files, sources, capture details, expiry, objective,
-verification notes and open facts; not its patch or transcript.
+verification notes and open facts; not its patch or transcript. Its changed
+files leave out credential files.
 
 Session rows, from the assistant and from connectors, carry `owner_id`,
 `controller_id` and `launched_by_id`; with the option on, the assistant's rows
