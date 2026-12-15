@@ -196,3 +196,71 @@ func mustGrantWorkspace(t *testing.T, db *DB, ws domain.WorkspaceID, members ...
 		}
 	}
 }
+
+// A need recorded again while open re-arms its event, as new and in a
+// batch, once it was dropped for a session not yet adopted, or handled for
+// a question that is open again; a closed question's stays handled.
+func TestAnOpenNeedReArmsItsSettledEvent(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := openTestDB(t)
+	w := mustCreateWorkspace(t, db)
+	if _, err := db.db.ExecContext(ctx, `UPDATE workspaces SET questions = 1 WHERE id = ?`, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	ada, bob := mustCreateMember(t, db), mustCreateMember(t, db)
+	mustGrantWorkspace(t, db, w.ID, ada.ID, bob.ID)
+	run := mustCreateRun(t, db, w.ID, bob.ID, domain.RunRunning)
+	if err := db.TransferRun(ctx, run.ID, ada.ID); err != nil {
+		t.Fatal(err)
+	}
+	q := &Question{RunID: run.ID, Source: QuestionFromAsk, IdempotencyKey: "k", Text: "keep the token?", Urgency: "blocking", CreatedAt: time.Now()}
+	if _, err := db.CreateQuestion(ctx, q, 0); err != nil {
+		t.Fatal(err)
+	}
+	need := domain.QuestionNeed(q.ID)
+	record := func(state string) (bool, *MemberEvent) {
+		t.Helper()
+		e := &MemberEvent{MemberID: ada.ID, RunID: run.ID, TreeRoot: run.ID, Level: "own", NeedKey: need, Kind: "question", State: state,
+			Priority: BlockingPriority, CreatedAt: time.Now()}
+		created, err := db.RecordMemberEvent(ctx, e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return created, e
+	}
+	armed := func(when string, created bool, e *MemberEvent) {
+		t.Helper()
+		if !created || e.State != MemberEventOpen || e.BatchID == "" || e.HandledAt != nil || e.Attempts != 0 {
+			t.Fatalf("%s: record = %v, %+v; want the event open again, in a batch", when, created, e)
+		}
+	}
+
+	if _, e := record(MemberEventDropped); e.State != MemberEventDropped {
+		t.Fatalf("event before adoption = %+v; want dropped", e)
+	}
+	if err := db.AdoptRun(ctx, run.ID, ada.ID); err != nil {
+		t.Fatal(err)
+	}
+	created, e := record(MemberEventOpen)
+	armed("after adoption", created, e)
+
+	if _, _, err := db.CloseQuestion(ctx, QuestionClose{ID: q.ID, To: "answered", Answer: "keep", AnsweredBy: ada.ID,
+		AnsweredThrough: "cli", At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if moved, err := db.SettleMemberEvent(ctx, ada.ID, need, time.Now()); err != nil || !moved {
+		t.Fatalf("settle = %v, %v", moved, err)
+	}
+	if created, e = record(MemberEventOpen); created || e.State != MemberEventHandled {
+		t.Fatalf("record while the question is closed = %v, %+v; want it left handled", created, e)
+	}
+	if state, err := db.ReopenQuestion(ctx, q.ID, ada.ID, time.Now()); err != nil || state != "open" {
+		t.Fatalf("reopen = %s, %v", state, err)
+	}
+	created, e = record(MemberEventOpen)
+	armed("after the question reopened", created, e)
+	if open, err := db.OpenMemberEvents(ctx, ada.ID); err != nil || len(open) != 1 {
+		t.Fatalf("open events = %+v, %v; want exactly one", open, err)
+	}
+}

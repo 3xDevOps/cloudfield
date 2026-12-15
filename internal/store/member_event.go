@@ -70,6 +70,8 @@ type MemberEvent struct {
 type MemberEventStore interface {
 	// RecordMemberEvent stores e and reports true, or, when the member
 	// already has an event for e's need, sets e to it and reports false.
+	// An open e re-arms a dropped event for its need, or a handled one of a
+	// question open again, as new, and reports true.
 	// An open, inbox or digest event of a session the member does not own
 	// now, adopted, in workspaces they all reach, is not stored: it reports
 	// false and leaves e as it was.
@@ -135,6 +137,19 @@ func (d *DB) RecordMemberEvent(ctx context.Context, e *MemberEvent) (bool, error
 		n, txErr := res.RowsAffected()
 		if txErr != nil {
 			return txErr
+		}
+		if n == 0 && e.State == MemberEventOpen {
+			if res, txErr = tx.ExecContext(ctx, `UPDATE member_events AS e SET state = ?, handled_at = NULL, batch_id = NULL, attempts = 0,
+					kind = ?, priority = ?, run_id = ?, payload = ?, created_at = ?, tree_root = ?, level = ?
+				WHERE member_id = ? AND need_key = ? AND (state = ? OR state = ? AND substr(need_key, 1, 9) = 'question:'
+					AND EXISTS (SELECT 1 FROM questions q WHERE q.id = substr(e.need_key, 10) AND q.state = 'open'))`,
+				MemberEventOpen, e.Kind, e.Priority, e.RunID, string(payload), createdAt, e.TreeRoot, e.Level,
+				e.MemberID, e.NeedKey, MemberEventDropped, MemberEventHandled); txErr != nil {
+				return txErr
+			}
+			if n, txErr = res.RowsAffected(); txErr != nil {
+				return txErr
+			}
 		}
 		created = n == 1
 		got, txErr := scanMemberEvent(tx.QueryRowContext(ctx, `SELECT `+memberEventCols+` FROM member_events WHERE member_id = ? AND need_key = ?`,
