@@ -421,3 +421,17 @@ and `assistant-carry-answers` is not switched on while one is open.
 | A carried session whose start is refused keeps the question its agent had asked | C-15 | Proof step: a carried session asks, sleeps, its wake is refused, the cause is fixed, it is resumed, and the question is back on Needs you with its first waiting time |
 | A start that cannot be carried waits for the tree owner, who answers in one tap | C-01e, in C1b's first part | `TestUnconfinedStartWaitsForTheOwner` walks both answers and no answer and asserts a push and a Needs you item for each waiting outcome |
 | What a carried session may write where another session or member reads it (reports, the text of a task it gives a subsession) is decided before the mark exists | C-08 | `TestCarriedSessionWritesReachOnlyItsTreeAndOwner` |
+
+### Follow-up named by section 11: carrying a sign-in kept in settings
+
+In step 1 a member whose agent signs in through its settings file starts
+ordinary sessions, with the reason `login_settings`. Carrying them is a
+follow-up with two halves. A profile sign-in (an access token that expires
+and is refreshed) can be carried like a login file: its two files mounted
+through the agent's own configuration directory variable, the credentials
+written back so a refresh is kept. A long-lived key needs its own decision:
+the session would hold a credential that does not expire, so the design must
+say which hosts the session may reach with it and how a commit, a transcript
+and the timeline are screened for it. A helper command or environment keys in
+the settings file are never carried. The follow-up carries the profile kind
+first and keeps keys as `login_settings` until that decision is made.
