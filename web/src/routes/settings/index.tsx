@@ -25,12 +25,13 @@ import { MemorySection } from '@/routes/settings/memory'
 import { NotificationSections } from '@/routes/settings/notifications'
 import { type CategoryID, categoryOf, visibleCategories, visibleEntries } from '@/routes/settings/registry'
 import { RemoteAccessSection } from '@/routes/settings/remote-access'
+import { RulesSection } from '@/routes/settings/rules'
 import { ServerSection } from '@/routes/settings/server'
 import { ThisComputerSections } from '@/routes/settings/this-computer'
 import { UsageSection } from '@/routes/settings/usage'
 import { WatchesSection } from '@/routes/settings/watches'
 import { useStore } from '@/store'
-import { useCapability, useIsAdmin, useIsSuperAdmin } from '@/store/hooks'
+import { useAssistantMemory, useAssistantRules, useCapability, useIsAdmin, useIsSuperAdmin } from '@/store/hooks'
 
 const bodies: Record<CategoryID, (client: Api) => ReactNode> = {
   general: () => <GeneralSections />,
@@ -40,6 +41,7 @@ const bodies: Record<CategoryID, (client: Api) => ReactNode> = {
   notifications: (client) => <NotificationSections client={client} />,
   watches: (client) => <WatchesSection client={client} />,
   memory: (client) => <MemorySection client={client} />,
+  rules: (client) => <RulesSection client={client} />,
   assistant: (client) => <AssistantSection client={client} />,
   children: (client) => <ChildRunsSection client={client} />,
   usage: (client) => <UsageSection client={client} />,
@@ -71,8 +73,10 @@ export function SettingsRoute({ params, client = api }: RouteProps & { client?: 
   const branchPrefix = useStore((s) => s.workspaces[s.activeWorkspace]?.branch_prefix !== undefined)
   const navigate = useStore((s) => s.navigate)
   const hydrated = useStore((s) => s.hydrated)
+  const memory = useAssistantMemory()
+  const rules = useAssistantRules()
   const onboarding = surfaces(cap).some((surface) => surface.name === 'onboarding')
-  const shown = useMemo(() => visibleEntries({ cap, admin, superAdmin, assistant, onboarding, member, workspace, autoUpdate, branchPrefix }), [cap, admin, superAdmin, assistant, onboarding, member, workspace, autoUpdate, branchPrefix])
+  const shown = useMemo(() => visibleEntries({ cap, admin, superAdmin, assistant, onboarding, member, workspace, autoUpdate, branchPrefix, memory, rules }), [cap, admin, superAdmin, assistant, onboarding, member, workspace, autoUpdate, branchPrefix, memory, rules])
   const visible = visibleCategories(shown)
   const target = params.section
   const linked = target ? categoryOf(target, shown) : undefined
