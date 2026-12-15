@@ -510,3 +510,23 @@ func TestPeerReplayDeadlineIncludesPolicyChecks(t *testing.T) {
 		}
 	}
 }
+
+func TestPeerLookupKeepsConnectionTimeout(t *testing.T) {
+	f := newPeerFixture(t)
+	f.DB.db.SetMaxOpenConns(1)
+	if _, err := f.DB.db.Exec("PRAGMA busy_timeout=4321"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	f.Check = func(context.Context, *sql.Tx, peer.Binding, peer.Record, permissions.Actor, permissions.Actor, []peer.Read) error {
+		return peer.ErrInvalid
+	}
+	if _, _, err := f.Reserve(ctx, f.b, f.r); !errors.Is(err, peer.ErrInvalid) {
+		t.Fatalf("reserve: %v", err)
+	}
+	var timeout int
+	if err := f.DB.db.QueryRow("PRAGMA busy_timeout").Scan(&timeout); err != nil || timeout != 4321 {
+		t.Fatalf("connection timeout = %d, %v", timeout, err)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,6 +26,46 @@ type PeerStore struct {
 	DB    *DB
 	Now   func() time.Time
 	Check PeerCheck
+}
+
+// SQLite can wait for a writer inside BEGIN IMMEDIATE past context
+// cancellation. Limit that wait on the checked-out connection only.
+func (s PeerStore) inTx(ctx context.Context, fn func(*sql.Tx) error) (err error) {
+	deadline, bounded := ctx.Deadline()
+	if !bounded {
+		return s.DB.inTx(ctx, fn)
+	}
+	conn, err := s.DB.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	var prior int64
+	if err = conn.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&prior); err != nil {
+		return err
+	}
+	wait := min(prior, max(0, time.Until(deadline).Milliseconds()), 250)
+	defer func() {
+		if _, resetErr := conn.ExecContext(context.WithoutCancel(ctx), fmt.Sprintf("PRAGMA busy_timeout=%d", prior)); resetErr != nil {
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+			err = errors.Join(err, fmt.Errorf("restore busy timeout: %w", resetErr))
+		}
+	}()
+	if _, err = conn.ExecContext(ctx, fmt.Sprintf("PRAGMA busy_timeout=%d", wait)); err != nil {
+		return err
+	}
+	tx, err := conn.BeginTx(ctx, nil)
+	if isBusy(err) {
+		return peer.ErrUnavailable
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err = fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 type PeerReceipt struct {
@@ -123,7 +164,7 @@ func (s PeerStore) Reserve(ctx context.Context, b peer.Binding, r peer.Request) 
 	}
 	var receipt PeerReceipt
 	var fresh bool
-	err := s.DB.inTx(ctx, func(tx *sql.Tx) error {
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		now := s.Now().UTC()
 		h := r.Hash()
 		prior, err := scanPeer(tx.QueryRowContext(ctx, "SELECT "+peerColumns+" FROM peer_request WHERE from_member=? AND idempotency_key=?", b.Member, r.Key))
@@ -320,7 +361,7 @@ func (s PeerStore) Finish(ctx context.Context, b peer.Binding, id string, reads 
 	if s.Check == nil {
 		return peer.ErrInvalid
 	}
-	err := s.DB.inTx(ctx, func(tx *sql.Tx) error {
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		now := s.Now().UTC()
 		p, err := peerByID(ctx, tx, b, id, now)
 		if err != nil {
@@ -332,9 +373,9 @@ func (s PeerStore) Finish(ctx context.Context, b peer.Binding, id string, reads 
 		if !peer.ReadOnly(p.EffectiveKind) {
 			return peer.ErrInvalid
 		}
-		// A personal or workspace choice may close an in-flight lookup.
+		// A retry, expiry or policy change may close an in-flight lookup.
 		// Keep its observations without publishing or changing the outcome.
-		if p.State == "unavailable" && p.deliveryStopped {
+		if p.State == "unavailable" {
 			return savePeerReads(ctx, tx, p.Record, reads, now)
 		}
 		if p.State != "pending" {
@@ -447,7 +488,7 @@ func (s PeerStore) Result(ctx context.Context, b peer.Binding, id string) (PeerR
 		return PeerReceipt{}, peer.ErrInvalid
 	}
 	var result PeerReceipt
-	err := s.DB.inTx(ctx, func(tx *sql.Tx) error {
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		now := s.Now().UTC()
 		p, err := peerByID(ctx, tx, b, id, now)
 		if err != nil {

@@ -256,7 +256,7 @@ func (p *projection) recordedPR(ctx context.Context) (pullRequest, error) {
 	var checked int64
 	err := p.tx.QueryRowContext(ctx, `SELECT run_id,repo,number,state,checked_at FROM run_pull_requests
         WHERE run_id=? AND workspace_id=? AND repo_workspace_id='' AND repo=? AND number=?
-        AND state IN ('open','closed','merged')`, s.Run, p.request.Workspace, s.Repository, s.Number).Scan(&pr.Run, &pr.Repository, &pr.Number, &pr.State, &checked)
+        AND state IN ('open','closed','merged')`, s.Run, p.request.Workspace, strings.ToLower(s.Repository), s.Number).Scan(&pr.Run, &pr.Repository, &pr.Number, &pr.State, &checked)
 	if errors.Is(err, sql.ErrNoRows) {
 		return pr, peer.ErrUnavailable
 	}

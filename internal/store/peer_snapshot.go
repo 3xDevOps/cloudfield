@@ -60,7 +60,7 @@ func (s PeerStore) RecordOwnerRead(ctx context.Context, b peer.Binding, id strin
 	if s.Check == nil || len(reads) != 1 {
 		return peer.ErrInvalid
 	}
-	return s.DB.inTx(ctx, func(tx *sql.Tx) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
 		p, err := s.pending(ctx, tx, b, id, reads)
 		if err != nil {
 			return err

@@ -243,3 +243,61 @@ func TestPeerMuteDuringControllerSample(t *testing.T) {
 		t.Fatalf("recorded reads %d, %v", count, err)
 	}
 }
+
+func TestPeerRetryDuringControllerHandoff(t *testing.T) {
+	f := setup(t)
+	s := f.service()
+	f.run(t, "run-live", false)
+	r := f.request("owner_of", peer.Subject{Run: "run-live"})
+	var retry store.PeerReceipt
+	s.Controller = func(ctx context.Context, id domain.RunID) (domain.MemberID, error) {
+		f.exec(t, "UPDATE runs SET member_id=? WHERE id=?", f.asker, id)
+		var err error
+		retry, err = s.Ask(ctx, r.Binding, r.Request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f.owner, nil
+	}
+	got, err := s.Ask(t.Context(), r.Binding, r.Request)
+	if err != nil || got.ID == "" || got.ID != retry.ID {
+		t.Fatalf("original %+v, %v, retry %+v", got, err, retry)
+	}
+	for _, result := range []store.PeerReceipt{got, retry} {
+		if result.State != "unavailable" || result.Answer != nil || result.ExpiresAt != nil {
+			t.Fatalf("result %+v", result)
+		}
+	}
+	var reads, closed int
+	err = f.db.QueryRow(`SELECT (SELECT count(*) FROM peer_read WHERE request_id=?),
+		(SELECT count(*) FROM audit WHERE target=? AND method='assistant.peer.unavailable')`, got.ID, got.ID).Scan(&reads, &closed)
+	if err != nil || reads != 1 || closed != 1 {
+		t.Fatalf("reads=%d terminal records=%d: %v", reads, closed, err)
+	}
+}
+
+func TestPeerBusyWriterHonorsLookupDeadline(t *testing.T) {
+	f := setup(t)
+	s := f.service()
+	r := f.request("working_on", peer.Subject{Run: "run-live"})
+	writer := f.tx(t, false)
+	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	got, err := s.Ask(ctx, r.Binding, r.Request)
+	if elapsed := time.Since(start); elapsed > 2*time.Second || err != nil || got.State != "unavailable" || got.ExpiresAt != nil {
+		t.Fatalf("busy writer: %v in %v, %v", got, elapsed, err)
+	}
+	start = time.Now()
+	got, err = s.Result(t.Context(), r.Binding, "prq-test")
+	if elapsed := time.Since(start); elapsed > 2*time.Second || err != nil || got.State != "unavailable" || got.Answer != nil {
+		t.Fatalf("busy result: %v in %v, %v", got, elapsed, err)
+	}
+	if err = writer.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	var requests int
+	if err = f.db.QueryRow("SELECT count(*) FROM peer_request").Scan(&requests); err != nil || requests != 0 {
+		t.Fatalf("requests after timeout: %d, %v", requests, err)
+	}
+}

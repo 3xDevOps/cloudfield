@@ -415,3 +415,19 @@ func TestWorkEmptyReadNamesOnlyWorkspace(t *testing.T) {
 		}
 	}
 }
+
+func TestStatusMatchesMixedCaseRepository(t *testing.T) {
+	f := setup(t)
+	f.run(t, "run-live", false)
+	pr := store.RunPullRequest{RunID: "run-live", Repository: "team/demo", Number: 42, State: "open", ObservedAt: f.now}
+	if err := f.server.RecordRunPullRequest(t.Context(), &pr); err != nil {
+		t.Fatal(err)
+	}
+	r := f.request("status", peer.Subject{Run: pr.RunID, Repository: "Team/Demo", Number: pr.Number})
+	a, reads := f.lookup(t, r, nil)
+	var got pullRequest
+	if err := json.Unmarshal(a.Facts, &got); err != nil || got.Repository != pr.Repository || got.Number != pr.Number {
+		t.Fatalf("recorded PR %s, %v", a.Facts, err)
+	}
+	f.recheck(t, r, reads, nil)
+}

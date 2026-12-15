@@ -35,8 +35,18 @@ func (s Service) store() store.PeerStore {
 	}}
 }
 
+func unavailable(ctx context.Context, err error) bool {
+	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, peer.ErrUnavailable) || errors.Is(ctx.Err(), context.DeadlineExceeded)
+}
+
 func (s Service) Result(ctx context.Context, b peer.Binding, id string) (store.PeerReceipt, error) {
-	return s.store().Result(ctx, b, id)
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	result, err := s.store().Result(ctx, b, id)
+	if unavailable(ctx, err) {
+		return store.PeerReceipt{State: "unavailable"}, nil
+	}
+	return result, err
 }
 
 func (s Service) Ask(ctx context.Context, b peer.Binding, r peer.Request) (result store.PeerReceipt, err error) {
@@ -48,7 +58,7 @@ func (s Service) Ask(ctx context.Context, b peer.Binding, r peer.Request) (resul
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	defer func() {
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, peer.ErrUnavailable) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		if unavailable(ctx, err) {
 			result, err = store.PeerReceipt{State: "unavailable"}, nil
 		}
 	}()
