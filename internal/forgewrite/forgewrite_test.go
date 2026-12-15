@@ -87,7 +87,7 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(f.open)
 	case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/app/pulls":
 		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(pullJSON(12, body["head"].(string), "open", "1111111111111111111111111111111111111111"))
+		_ = json.NewEncoder(w).Encode(pullJSON(body["head"].(string), "open", "1111111111111111111111111111111111111111"))
 	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/app/pulls/12":
 		_ = json.NewEncoder(w).Encode(f.pull)
 	case r.Method == http.MethodPut && r.URL.Path == "/repos/acme/app/pulls/12/merge":
@@ -104,10 +104,10 @@ func (f *fakeAPI) requests() []seenRequest {
 	return append([]seenRequest(nil), f.seen...)
 }
 
-func pullJSON(number int, head, state, sha string) map[string]any {
+func pullJSON(head, state, sha string) map[string]any {
 	_, branch, _ := strings.Cut(head, ":")
 	return map[string]any{
-		"number": number, "html_url": "https://github.com/acme/app/pull/12", "state": state, "title": "Fix it", "draft": false,
+		"number": 12, "html_url": "https://github.com/acme/app/pull/12", "state": state, "title": "Fix it", "draft": false,
 		"head": map[string]any{"ref": branch, "sha": sha, "repo": map[string]any{"full_name": "acme/app"}},
 		"base": map[string]any{"ref": "main", "repo": map[string]any{"full_name": "acme/app"}},
 	}
@@ -158,7 +158,7 @@ func TestCreatePRUsesOwnBranchAndMarker(t *testing.T) {
 
 func TestCreatePRReusesOpenPR(t *testing.T) {
 	api := newFakeAPI(t)
-	api.open = []map[string]any{pullJSON(12, "acme:cloudfield/fix-it", "open", "1111111111111111111111111111111111111111")}
+	api.open = []map[string]any{pullJSON("acme:cloudfield/fix-it", "open", "1111111111111111111111111111111111111111")}
 	s := api.service(fakeLogins{token: madeUpToken})
 	pr, err := s.CreatePR(t.Context(), target(), "Fix it", "Body", false)
 	if err != nil {
@@ -179,7 +179,7 @@ func TestCreatePRReusesOpenPR(t *testing.T) {
 
 func TestMergePRSendsExpectedHead(t *testing.T) {
 	head := "1111111111111111111111111111111111111111"
-	retargeted := pullJSON(12, "acme:cloudfield/fix-it", "open", head)
+	retargeted := pullJSON("acme:cloudfield/fix-it", "open", head)
 	retargeted["base"] = map[string]any{"ref": "dev"}
 	otherLogin := target()
 	otherLogin.Login = "someone"
@@ -189,12 +189,12 @@ func TestMergePRSendsExpectedHead(t *testing.T) {
 		target Target
 		want   string
 	}{
-		{"own branch", pullJSON(12, "acme:cloudfield/fix-it", "open", head), target(), ""},
-		{"other branch", pullJSON(12, "acme:someone-else", "open", head), target(), "not this session's branch"},
-		{"closed", pullJSON(12, "acme:cloudfield/fix-it", "closed", head), target(), "is closed"},
-		{"head changed", pullJSON(12, "acme:cloudfield/fix-it", "open", "3333333333333333333333333333333333333333"), target(), "head moved"},
+		{"own branch", pullJSON("acme:cloudfield/fix-it", "open", head), target(), ""},
+		{"other branch", pullJSON("acme:someone-else", "open", head), target(), "not this session's branch"},
+		{"closed", pullJSON("acme:cloudfield/fix-it", "closed", head), target(), "is closed"},
+		{"head changed", pullJSON("acme:cloudfield/fix-it", "open", "3333333333333333333333333333333333333333"), target(), "head moved"},
 		{"base changed", retargeted, target(), "now merges into dev"},
-		{"login changed", pullJSON(12, "acme:cloudfield/fix-it", "open", head), otherLogin, "login is now octocat"},
+		{"login changed", pullJSON("acme:cloudfield/fix-it", "open", head), otherLogin, "login is now octocat"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			api := newFakeAPI(t)
@@ -297,7 +297,7 @@ func TestForgeWriteErrorsCarryNoCredential(t *testing.T) {
 	for endpoint, call := range calls {
 		t.Run(endpoint, func(t *testing.T) {
 			api := newFakeAPI(t)
-			api.pull = pullJSON(12, "acme:cloudfield/fix-it", "open", head)
+			api.pull = pullJSON("acme:cloudfield/fix-it", "open", head)
 			api.fail[endpoint] = http.StatusForbidden
 			api.echo = " " + strings.Join(forms, " ")
 			err := call(api.service(fakeLogins{token: madeUpToken}))
@@ -315,7 +315,7 @@ func TestForgeWriteErrorsCarryNoCredential(t *testing.T) {
 	echoed := " " + strings.Join(forms, " ")
 	t.Run("answer fields", func(t *testing.T) {
 		api := newFakeAPI(t)
-		pull := pullJSON(12, "acme:cloudfield/fix-it", "open", head)
+		pull := pullJSON("acme:cloudfield/fix-it", "open", head)
 		pull["title"], pull["html_url"] = "Fix it"+echoed, "https://github.com/acme/app/pull/12"+echoed
 		api.open = []map[string]any{pull}
 		pr, err := api.service(fakeLogins{token: madeUpToken}).FindOpenPR(t.Context(), target())
@@ -330,7 +330,7 @@ func TestForgeWriteErrorsCarryNoCredential(t *testing.T) {
 	})
 	t.Run("changed base in the error", func(t *testing.T) {
 		api := newFakeAPI(t)
-		api.pull = pullJSON(12, "acme:cloudfield/fix-it", "open", head)
+		api.pull = pullJSON("acme:cloudfield/fix-it", "open", head)
 		api.pull["base"] = map[string]any{"ref": "dev" + echoed}
 		_, err := api.service(fakeLogins{token: madeUpToken}).MergePR(t.Context(), target(), 12, "squash", head)
 		if !errors.Is(err, ErrShownChanged) {

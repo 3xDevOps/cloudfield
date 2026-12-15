@@ -81,7 +81,7 @@ func (c *CI) Check(ctx context.Context, repository string, ws domain.WorkspaceID
 	if err != nil {
 		return err
 	}
-	if err := c.store.RecordCarryRepoScan(ctx, repository, baseCommit, explicitWrite, unparsed); err != nil {
+	if err = c.store.RecordCarryRepoScan(ctx, repository, baseCommit, explicitWrite, unparsed); err != nil {
 		return err
 	}
 	ci, err := c.store.CarryRepoCI(ctx, repository)
