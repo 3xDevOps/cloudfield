@@ -161,7 +161,7 @@ func TestHelpNamesTheCommandThatRunsIt(t *testing.T) {
 				"because " + tc.name + " agent logins remove deletes the login's files from\nCloudfield: " + tc.name + " agent logins remove personal --yes`",
 				"with cloudfield account revoke <member-id>, moves their running sessions off it",
 				"name one with cloudfield session --agent claude --login <name>",
-				"\n" + tc.name + ": rpc error -32003: ",
+				"\n" + tc.name + ": your default login is in use by ",
 			} {
 				if !strings.Contains(guide, want) {
 					t.Errorf("help agents lacks %q", want)
