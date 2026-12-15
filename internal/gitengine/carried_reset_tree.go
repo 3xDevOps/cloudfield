@@ -1,0 +1,473 @@
+package gitengine
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/3xDevOps/cloudfield/internal/rootfs"
+)
+
+// resetGitPaths are the paths under a checkout's .git, beside its config
+// and hooks, that make git run, follow or resume something; ResetCarriedGit
+// removes them, with every BISECT_ file. A new checkout has none of them:
+// it is a clone of a workspace repository, which is never shallow.
+var resetGitPaths = []string{
+	"AUTO_MERGE", "CHERRY_PICK_HEAD", "MERGE_HEAD", "MERGE_MODE", "MERGE_MSG", "MERGE_RR", "REVERT_HEAD",
+	"branches", "commondir", "config.worktree", "info/attributes", "info/grafts", "modules",
+	"objects/info/alternates", "objects/info/http-alternates", "rebase-apply", "rebase-merge",
+	"remotes", "rr-cache", "sequencer", "shallow", "worktrees",
+}
+
+const (
+	// resetPlanFile is where a reset records what it removes before it
+	// removes anything.
+	resetPlanFile = "cloudfield-reset-plan"
+	// setAsidePrefix starts the name of the folder under .git a reset moves
+	// git directories to, numbered so that it is always a new one.
+	setAsidePrefix = "cloudfield-set-aside-"
+	// maxResetEntries bounds the entries a reset reads from one listing
+	// and, in all, from the work tree.
+	maxResetEntries = 1 << 20
+	// maxPlanBytes and maxPlanNames bound what a reset reads of a plan
+	// it finds.
+	maxPlanBytes = 1 << 20
+	maxPlanNames = 200
+	// maxNoteName bounds each key or path a reset names.
+	maxNoteName = 120
+)
+
+// planUnread is the note for a plan a reset finds and cannot read.
+const planUnread = "An earlier record in .git/" + resetPlanFile + " could not be read and was dropped."
+
+// resetRun is one ResetCarriedGit: the checkout's roots, the owner of its
+// .git, and what it removed and notes so far.
+type resetRun struct {
+	root, git *os.Root
+	owner     *syscall.Stat_t
+	removed   []string
+	notes     []string
+	// aside is the folder under .git this run sets aside to, once made,
+	// and moved how many entries it holds.
+	aside string
+	moved int
+}
+
+// remove names each of names as removed, once.
+func (r *resetRun) remove(names ...string) {
+	for _, name := range names {
+		if name = noteName(name); !slices.Contains(r.removed, name) {
+			r.removed = append(r.removed, name)
+		}
+	}
+}
+
+// note adds the sentence s, once.
+func (r *resetRun) note(s string) {
+	if !slices.Contains(r.notes, s) {
+		r.notes = append(r.notes, s)
+	}
+}
+
+// noteName is s as a reset names it: quoted when it holds a control
+// character or is not UTF-8, and cut to maxNoteName bytes.
+func noteName(s string) string {
+	if !utf8.ValidString(s) || strings.IndexFunc(s, unicode.IsControl) >= 0 {
+		s = strconv.Quote(s)
+	}
+	if len(s) <= maxNoteName {
+		return s
+	}
+	cut := maxNoteName - len("...")
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "..."
+}
+
+type resetPlan struct {
+	Removed []string `json:"removed"`
+	Notes   []string `json:"notes"`
+}
+
+// readPlan adds the names of a plan an earlier attempt left, at most
+// maxPlanNames of each kind, as noteName gives them; a plan it cannot
+// read adds planUnread. A plan never decides what is removed.
+func (r *resetRun) readPlan() {
+	f, err := rootfs.Open(r.git, resetPlanFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	var plan resetPlan
+	if err == nil {
+		var data []byte
+		data, err = io.ReadAll(io.LimitReader(f, maxPlanBytes+1))
+		_ = f.Close()
+		if err == nil && len(data) > maxPlanBytes {
+			err = errors.New("too large")
+		}
+		if err == nil {
+			err = json.Unmarshal(data, &plan)
+		}
+	}
+	if err != nil {
+		r.note(planUnread)
+		return
+	}
+	r.remove(plan.Removed[:min(len(plan.Removed), maxPlanNames)]...)
+	for _, n := range plan.Notes[:min(len(plan.Notes), maxPlanNames)] {
+		r.note(noteName(n))
+	}
+}
+
+// writePlan records what the run removed and notes so far.
+func (r *resetRun) writePlan() error {
+	data, err := json.Marshal(resetPlan{Removed: r.removed, Notes: r.notes})
+	if err != nil {
+		return err
+	}
+	if err = r.git.RemoveAll(resetPlanFile); err != nil {
+		return fmt.Errorf("record the reset: %w", err)
+	}
+	if err = replaceGitFile(r.git, resetPlanFile, data, r.owner); err != nil {
+		return fmt.Errorf("record the reset: %w", err)
+	}
+	return nil
+}
+
+// gitStatePaths lists, under gitRoot, each hook other than git's samples,
+// or "hooks" when that is not a directory, then each of resetGitPaths and
+// BISECT_ files there, as removeUnder would remove it.
+func gitStatePaths(gitRoot *os.Root) ([]string, error) {
+	var out []string
+	info, err := gitRoot.Lstat("hooks")
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return nil, err
+	case !info.IsDir():
+		out = append(out, "hooks")
+	default:
+		var hooks []fs.DirEntry
+		if hooks, err = listDir(gitRoot, "hooks"); err != nil {
+			return nil, err
+		}
+		for _, e := range hooks {
+			if !strings.HasSuffix(e.Name(), ".sample") || !e.Type().IsRegular() {
+				out = append(out, "hooks/"+e.Name())
+			}
+		}
+	}
+	top, err := listDir(gitRoot, ".")
+	if err != nil {
+		return nil, err
+	}
+	paths := slices.Clone(resetGitPaths)
+	for _, e := range top {
+		if strings.HasPrefix(e.Name(), "BISECT_") {
+			paths = append(paths, e.Name())
+		}
+	}
+	for _, rel := range paths {
+		at, err := underPath(gitRoot, rel)
+		if err != nil {
+			return nil, err
+		}
+		if at != "" && !slices.Contains(out, at) {
+			out = append(out, at)
+		}
+	}
+	return out, nil
+}
+
+// listDir lists the directory rel of root, opened without following a
+// symlink, sorted, at most maxResetEntries entries.
+func listDir(root *os.Root, rel string) ([]fs.DirEntry, error) {
+	dir := root
+	if rel != "." {
+		var err error
+		if dir, err = rootfs.OpenRoot(root, rel); err != nil {
+			return nil, err
+		}
+		defer func() { _ = dir.Close() }()
+	}
+	f, err := dir.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	entries, err := f.ReadDir(maxResetEntries + 1)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	if len(entries) > maxResetEntries {
+		return nil, fmt.Errorf("%s holds more than %d entries", rel, maxResetEntries)
+	}
+	slices.SortFunc(entries, func(a, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
+	return entries, nil
+}
+
+// underPath is what removeUnder would remove for rel: rel, or the first
+// directory on the way that is a symlink or another file; "" when there is
+// nothing there.
+func underPath(gitRoot *os.Root, rel string) (string, error) {
+	parts := strings.Split(rel, "/")
+	for i := range parts {
+		at := path.Join(parts[:i+1]...)
+		info, err := gitRoot.Lstat(at)
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if i == len(parts)-1 || !info.IsDir() {
+			return at, nil
+		}
+	}
+	return "", nil
+}
+
+// removeUnder removes what underPath names for rel, following nothing.
+func removeUnder(gitRoot *os.Root, rel string) error {
+	at, err := underPath(gitRoot, rel)
+	if err != nil || at == "" {
+		return err
+	}
+	return gitRoot.RemoveAll(at)
+}
+
+// removeGitPath removes rel, one of gitStatePaths, and puts an empty
+// hooks directory in place of a hooks path that was not one.
+func removeGitPath(gitRoot *os.Root, rel string, owner *syscall.Stat_t) error {
+	if hook, ok := strings.CutPrefix(rel, "hooks/"); ok {
+		hooks, err := rootfs.OpenRoot(gitRoot, "hooks")
+		if err != nil {
+			return err
+		}
+		defer func() { _ = hooks.Close() }()
+		return hooks.RemoveAll(hook)
+	}
+	if err := removeUnder(gitRoot, rel); err != nil {
+		return err
+	}
+	if rel == "hooks" {
+		return mkdirOwned(gitRoot, "hooks", owner)
+	}
+	return nil
+}
+
+// nestedGit is a git directory in a work tree: a .git, a directory when
+// dir is true, or a bare repository, which dir also marks.
+type nestedGit struct {
+	path string
+	dir  bool
+}
+
+// nestedGitDirs walks the work tree of root, following no symlink, for
+// every .git other than its own and every directory bareRepo takes for a
+// repository. It does not walk into either. It reads
+// at most maxResetEntries entries in all.
+func nestedGitDirs(root *os.Root) ([]nestedGit, error) {
+	var out []nestedGit
+	queue, seen := []string{"."}, 0
+	for len(queue) > 0 {
+		dir := queue[0]
+		queue = queue[1:]
+		entries, err := listDir(root, dir)
+		if err != nil {
+			return nil, fmt.Errorf("look for git directories in the work tree: %w", err)
+		}
+		if seen += len(entries); seen > maxResetEntries {
+			return nil, fmt.Errorf("look for git directories in the work tree: it holds more than %d entries", maxResetEntries)
+		}
+		for _, e := range entries {
+			rel := path.Join(dir, e.Name())
+			switch {
+			case e.Name() == ".git" && dir == ".":
+			case e.Name() == ".git":
+				out = append(out, nestedGit{path: rel, dir: e.IsDir()})
+			case !e.IsDir():
+			case bareRepo(root, rel):
+				out = append(out, nestedGit{path: rel, dir: true})
+			default:
+				queue = append(queue, rel)
+			}
+		}
+	}
+	return out, nil
+}
+
+// bareRepo reports whether the directory rel of root is one git takes for
+// a repository: it holds a HEAD that is not a directory, and objects and
+// refs, or a commondir naming where they are. Any kind of entry counts,
+// since git follows a symlink there.
+func bareRepo(root *os.Root, rel string) bool {
+	dir, err := rootfs.OpenRoot(root, rel)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = dir.Close() }()
+	if head, headErr := dir.Lstat("HEAD"); headErr != nil || head.IsDir() {
+		return false
+	}
+	if _, err = dir.Lstat("commondir"); err == nil {
+		return true
+	}
+	for _, sub := range []string{"objects", "refs"} {
+		if _, err = dir.Lstat(sub); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// dropNested removes n when it is a file and sets it aside when it is a
+// directory.
+func (r *resetRun) dropNested(n nestedGit) error {
+	if !n.dir {
+		if err := r.root.Remove(n.path); err != nil {
+			return fmt.Errorf("remove %s: %w", n.path, err)
+		}
+		return nil
+	}
+	return r.setAside(n.path, func(to string) string {
+		return noteName(n.path) + " was moved to " + to + "; mv " + to + " " + noteName(n.path) + " puts it back."
+	})
+}
+
+// setAside moves rel of the work tree to the next numbered entry of this
+// run's folder under .git, made on first use under a name nothing holds,
+// and notes it in the words say gives for where it went. The note goes
+// into the plan before the move.
+func (r *resetRun) setAside(rel string, say func(to string) string) error {
+	if r.aside == "" {
+		for n := 1; ; n++ {
+			if n > 1000 {
+				return fmt.Errorf("set aside %s: .git holds 1000 folders named %s<n>", rel, setAsidePrefix)
+			}
+			name := setAsidePrefix + strconv.Itoa(n)
+			if _, err := r.git.Lstat(name); errors.Is(err, fs.ErrNotExist) {
+				if err = r.git.Mkdir(name, 0o700); err != nil {
+					return fmt.Errorf("set aside %s: %w", rel, err)
+				}
+				if r.owner != nil {
+					if err = r.git.Lchown(name, int(r.owner.Uid), int(r.owner.Gid)); err != nil {
+						return fmt.Errorf("set aside %s: %w", rel, err)
+					}
+				}
+				r.aside = name
+				break
+			} else if err != nil {
+				return fmt.Errorf("set aside %s: %w", rel, err)
+			}
+		}
+	}
+	r.moved++
+	to := ".git/" + r.aside + "/" + strconv.Itoa(r.moved)
+	r.note(say(to))
+	if err := r.writePlan(); err != nil {
+		return err
+	}
+	if err := r.root.Rename(rel, to); err != nil {
+		return fmt.Errorf("set aside %s: %w", rel, err)
+	}
+	return nil
+}
+
+// setAsideGitlinks sets aside the folder of each gitlink of the index that
+// is a directory with entries, so the submodule can be checked out again
+// once its git directory under .git/modules is gone.
+func (r *resetRun) setAsideGitlinks(git ResetGit) error {
+	out, err := git(true, nil, "ls-files", "--stage", "-z")
+	if err != nil {
+		return fmt.Errorf("list the gitlinks of the index: %w", err)
+	}
+	for entry := range strings.SplitSeq(out, "\x00") {
+		meta, rel, ok := strings.Cut(entry, "\t")
+		if !ok || !strings.HasPrefix(meta, "160000 ") || !r.populated(rel) {
+			continue
+		}
+		name := noteName(rel)
+		if err = r.setAside(rel, func(to string) string {
+			return "Submodule " + name + " was moved to " + to + " with any uncommitted work in it; git submodule update --init " + name + " checks it out again."
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// populated reports whether rel of the work tree is a directory, reached
+// through no symlink, that holds an entry.
+func (r *resetRun) populated(rel string) bool {
+	if !canonicalPath(rel) {
+		return false
+	}
+	entries, err := listDir(r.root, rel)
+	return err == nil && len(entries) > 0
+}
+
+// dropIndexMarks clears the assume-unchanged and skip-worktree marks of
+// the index, which hide a path's changes from git status and git diff.
+func (r *resetRun) dropIndexMarks(git ResetGit) error {
+	out, err := git(true, nil, "ls-files", "-v", "-z")
+	if err != nil {
+		return fmt.Errorf("list the marks of the index: %w", err)
+	}
+	var marked []string
+	for entry := range strings.SplitSeq(out, "\x00") {
+		tag, rel, ok := strings.Cut(entry, " ")
+		if ok && len(tag) == 1 && (unicode.IsLower(rune(tag[0])) || tag == "S") {
+			marked = append(marked, rel)
+		}
+	}
+	if len(marked) == 0 {
+		return nil
+	}
+	for _, rel := range marked {
+		r.remove("index mark on " + rel)
+	}
+	if err = r.writePlan(); err != nil {
+		return err
+	}
+	if _, err = git(true, []byte(strings.Join(marked, "\x00")+"\x00"), "update-index", "--no-assume-unchanged", "--no-skip-worktree", "-z", "--stdin"); err != nil {
+		return fmt.Errorf("clear the marks of the index: %w", err)
+	}
+	return nil
+}
+
+// dropReplaceRefs deletes the refs under refs/replace, loose or packed:
+// git reads a replaced object in place of the original.
+func (r *resetRun) dropReplaceRefs(git ResetGit) error {
+	out, err := git(true, nil, "for-each-ref", "--format=%(refname)", "refs/replace/")
+	if err != nil {
+		return fmt.Errorf("list the replace refs: %w", err)
+	}
+	refs := strings.Fields(out)
+	if len(refs) == 0 {
+		return nil
+	}
+	r.remove(refs...)
+	if err = r.writePlan(); err != nil {
+		return err
+	}
+	var input strings.Builder
+	for _, ref := range refs {
+		input.WriteString("delete " + ref + "\n")
+	}
+	if _, err = git(true, []byte(input.String()), "update-ref", "--stdin"); err != nil {
+		return fmt.Errorf("delete the replace refs: %w", err)
+	}
+	return nil
+}

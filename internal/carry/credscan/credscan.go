@@ -28,8 +28,8 @@ type Unreadable struct {
 
 func (e *Unreadable) Error() string { return fmt.Sprintf("%s: %s", e.Path, e.Why) }
 
-// MaxGitConfigs bounds the git configuration files, includes among them,
-// one scan reads.
+// MaxGitConfigs bounds the git configuration files that are there,
+// includes among them, one scan reads.
 const MaxGitConfigs = 32
 
 // MaxGitConfigSize is the largest git configuration file a scan reads; a
@@ -72,15 +72,13 @@ func CheckoutConfig(root *os.Root) (found, redirected []string, err error) {
 	}
 	start = append([]string{".git/config", ".git/config.worktree"}, start...)
 	seen := map[string]bool{}
+	read := 0
 	queue := slices.Clone(start)
 	for len(queue) > 0 {
 		rel := queue[0]
 		queue = queue[1:]
 		if seen[rel] {
 			continue
-		}
-		if len(seen) == MaxGitConfigs {
-			return nil, nil, &Unreadable{Path: rel, Why: "it is one git configuration include too many to read"}
 		}
 		seen[rel] = true
 		if err = plainPath(root, rel); err != nil {
@@ -89,6 +87,12 @@ func CheckoutConfig(root *os.Root) (found, redirected []string, err error) {
 		file, scanErr := scanGitConfig(root, rel, !slices.Contains(start, rel))
 		if scanErr != nil {
 			return nil, nil, scanErr
+		}
+		if !file.present {
+			continue
+		}
+		if read++; read > MaxGitConfigs {
+			return nil, nil, &Unreadable{Path: rel, Why: "it is one git configuration include too many to read"}
 		}
 		if file.secret {
 			found = append(found, rel)
@@ -149,7 +153,9 @@ func moduleConfigs(root *os.Root) ([]string, error) {
 }
 
 type gitConfigFile struct {
-	includes          []string
+	includes []string
+	// present is false for an optional file that is not there.
+	present           bool
 	secret, redirects bool
 }
 
@@ -182,7 +188,7 @@ func scanGitConfig(root *os.Root, rel string, included bool) (gitConfigFile, err
 	if err != nil {
 		return gitConfigFile{}, err
 	}
-	var file gitConfigFile
+	file := gitConfigFile{present: true}
 	section := ""
 	lines := bufio.NewScanner(strings.NewReader(string(data)))
 	lines.Buffer(nil, MaxGitConfigSize+1)

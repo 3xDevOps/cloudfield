@@ -79,11 +79,14 @@ type runMeta struct {
 	Cut  string `json:"cut,omitempty"`
 	// ResetAfter is the confined sandbox whose writes to the checkout's git
 	// settings a start that was not confined replaced (ResetCarriedGit).
-	// ResetSettings is the configuration a VM checkout's next boot puts in
-	// place, and ResetRemoved what a reset removed, until it is noted.
+	// ResetSettings and ResetExclude are what a VM checkout's next boot puts
+	// in place, and ResetRemoved and ResetNotes what a reset did, until it
+	// is noted.
 	ResetAfter    string   `json:"reset_after,omitempty"`
 	ResetSettings string   `json:"reset_settings,omitempty"`
+	ResetExclude  string   `json:"reset_exclude,omitempty"`
 	ResetRemoved  []string `json:"reset_removed,omitempty"`
+	ResetNotes    []string `json:"reset_notes,omitempty"`
 }
 
 func (e *Engine) runMetaPath(run domain.RunID) (string, error) {

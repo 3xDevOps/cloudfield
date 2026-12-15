@@ -294,7 +294,7 @@ func (e *Engine) reoriginKept(ctx context.Context, key domain.RunID, checkout, o
 			if freshErr != nil {
 				return freshErr
 			}
-			meta.ResetAfter, meta.ResetSettings = resetAfter, string(fresh)
+			meta.ResetAfter, meta.ResetSettings, meta.ResetExclude = resetAfter, string(fresh.Config), string(fresh.Exclude)
 		}
 		return e.writeRunMeta(key, meta)
 	}

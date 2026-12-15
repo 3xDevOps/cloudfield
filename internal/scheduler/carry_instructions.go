@@ -17,8 +17,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/pelletier/go-toml/v2"
-
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/portable"
@@ -37,8 +35,10 @@ const (
 	// carriedArgumentNote marks a copy whose start published the note that
 	// its developer_instructions exceed a command-line argument.
 	carriedArgumentNote = "argument-note"
-	// maxInstructionEntries bounds the directory entries one copy reads.
+	// maxInstructionEntries bounds the directory entries one copy keeps,
+	// and maxInstructionReads those it reads, kept or not.
 	maxInstructionEntries = 4096
+	maxInstructionReads   = 4 * maxInstructionEntries
 	// maxNamedLeftOut bounds the paths a timeline note names.
 	maxNamedLeftOut = 20
 	// maxArgBytes is Linux's limit on one command-line argument, its NUL
@@ -96,6 +96,8 @@ type instructionCopy struct {
 	left    []string
 	bytes   int
 	entries int
+	// listed counts every directory entry read, kept or not.
+	listed int
 	// developer is the Codex developer_instructions kept.
 	developer string
 }
@@ -131,11 +133,22 @@ func (c *instructionCopy) copySlot(home *os.Root, slot instructionSlot) error {
 	return c.walk(dir, slot, "", strings.Split(slot.pattern, "/"))
 }
 
+// full is why the copy reads no more directories, or "".
+func (c *instructionCopy) full() string {
+	switch {
+	case c.entries >= maxInstructionEntries:
+		return "not read: the copy reads at most " + strconv.Itoa(maxInstructionEntries) + " entries"
+	case c.listed >= maxInstructionReads:
+		return "not read: the copy reads at most " + strconv.Itoa(maxInstructionReads) + " entries in all"
+	}
+	return ""
+}
+
 // walk copies what rest matches in dir, the directory rel of slot.
 func (c *instructionCopy) walk(dir *os.Root, slot instructionSlot, rel string, rest []string) error {
 	at := path.Join(slot.root, rel)
-	if c.entries >= maxInstructionEntries {
-		c.leave(slot, path.Join(at, path.Join(rest...)), "not read: the copy reads at most "+strconv.Itoa(maxInstructionEntries)+" entries")
+	if why := c.full(); why != "" {
+		c.leave(slot, path.Join(at, path.Join(rest...)), why)
 		return nil
 	}
 	f, err := dir.Open(".")
@@ -145,7 +158,10 @@ func (c *instructionCopy) walk(dir *os.Root, slot instructionSlot, rel string, r
 	}
 	// A directory is read whole or not at all, so what the copy keeps does
 	// not depend on the order the directory lists its entries in.
-	room := maxInstructionEntries - c.entries
+	room, why := maxInstructionEntries-c.entries, "not read: the copy reads at most "+strconv.Itoa(maxInstructionEntries)+" entries"
+	if reads := maxInstructionReads - c.listed; reads < room {
+		room, why = reads, "not read: the copy reads at most "+strconv.Itoa(maxInstructionReads)+" entries in all"
+	}
 	var entries []fs.DirEntry
 	for len(entries) <= room {
 		batch, readErr := f.ReadDir(min(256, room+1-len(entries)))
@@ -160,9 +176,9 @@ func (c *instructionCopy) walk(dir *os.Root, slot instructionSlot, rel string, r
 		}
 	}
 	_ = f.Close()
+	c.listed += len(entries)
 	if len(entries) > room {
-		c.entries = maxInstructionEntries
-		c.leave(slot, at, "not read: the copy reads at most "+strconv.Itoa(maxInstructionEntries)+" entries")
+		c.leave(slot, at, why)
 		return nil
 	}
 	c.entries += len(entries)
@@ -306,8 +322,8 @@ func (c *instructionCopy) configured(home *os.Root, rel string) {
 // in the member home at homePath into a new snapshot under run's scratch
 // directory, in place of any earlier one, and mounts what its slots mount
 // read-only under the sandbox home. Codex's developer_instructions go into
-// the snapshot and into the session's own ~/.codex/config.toml, which each
-// start writes anew to hold nothing else. It returns what it left out, each as
+// the snapshot only, and the session's own ~/.codex/config.toml is removed
+// at each start. It returns what it left out, each as
 // "~/<path> (<reason>)". Only an error writing the snapshot fails it.
 func (s *Scheduler) carriedInstructionMounts(ctx context.Context, run domain.RunID, homePath, home string, profile harness.Profile) ([]runtime.Mount, []string, error) {
 	slots := instructionSlots(profile)
@@ -368,24 +384,18 @@ func (s *Scheduler) carriedInstructionMounts(ctx context.Context, run domain.Run
 		mounts = append(mounts, runtime.Mount{HostPath: filepath.Join(dir, filepath.FromSlash(rel)), ContainerPath: path.Join(home, rel), ReadOnly: true})
 	}
 	if profile.InstructionsConfig != "" {
-		if err = s.carriedConfigFile(run, profile.InstructionsConfig, c.developer); err != nil {
+		if err = s.removeCarriedConfig(run, profile.InstructionsConfig); err != nil {
 			return nil, nil, err
 		}
 	}
 	return mounts, c.left, nil
 }
 
-// carriedConfigFile regenerates the TOML file rel in run's carried upper
-// layer to hold only developer, or removes it when developer is empty.
-// Codex writes to its config.toml as it runs, by renaming a new file over
-// it, so the session gets its own writable file rather than a mount.
-func (s *Scheduler) carriedConfigFile(run domain.RunID, rel, developer string) error {
-	out, err := toml.Marshal(struct {
-		DeveloperInstructions string `toml:"developer_instructions"`
-	}{developer})
-	if err != nil {
-		return fmt.Errorf("scheduler: write the carried session's ~/%s: %w", rel, err)
-	}
+// removeCarriedConfig removes the file rel from run's carried upper layer,
+// so what the session saved there lasts until its next start, as it does
+// on a VM, whose upper layer is new at each start. The developer
+// instructions the start kept reach Codex only in its launch's setting.
+func (s *Scheduler) removeCarriedConfig(run domain.RunID, rel string) error {
 	upper, err := os.OpenRoot(filepath.Join(s.scratchRoot(), string(run), carriedUpperName, "upper"))
 	if err != nil {
 		return fmt.Errorf("scheduler: open the carried session's home layer: %w", err)
@@ -395,20 +405,17 @@ func (s *Scheduler) carriedConfigFile(run domain.RunID, rel, developer string) e
 	for _, part := range strings.Split(path.Dir(rel), "/") {
 		dir = path.Join(dir, part)
 		info, statErr := upper.Lstat(dir)
+		if errors.Is(statErr, fs.ErrNotExist) {
+			return nil
+		}
 		if statErr == nil && !info.IsDir() {
 			statErr = upper.Remove(dir)
 			if statErr == nil {
-				statErr = fs.ErrNotExist
-			}
-		}
-		if errors.Is(statErr, fs.ErrNotExist) {
-			if developer == "" {
 				return nil
 			}
-			statErr = upper.Mkdir(dir, 0o755)
 		}
 		if statErr != nil {
-			return fmt.Errorf("scheduler: create the carried session's ~/%s: %w", dir, statErr)
+			return fmt.Errorf("scheduler: remove the carried session's ~/%s: %w", dir, statErr)
 		}
 	}
 	parent, err := rootfs.OpenRoot(upper, path.Dir(rel))
@@ -418,20 +425,6 @@ func (s *Scheduler) carriedConfigFile(run domain.RunID, rel, developer string) e
 	defer func() { _ = parent.Close() }()
 	if err = parent.RemoveAll(path.Base(rel)); err != nil {
 		return fmt.Errorf("scheduler: remove the carried session's ~/%s: %w", rel, err)
-	}
-	if developer == "" {
-		return nil
-	}
-	f, err := parent.OpenFile(path.Base(rel), os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
-	if err != nil {
-		return fmt.Errorf("scheduler: write the carried session's ~/%s: %w", rel, err)
-	}
-	_, err = f.Write(out)
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return fmt.Errorf("scheduler: write the carried session's ~/%s: %w", rel, err)
 	}
 	return nil
 }

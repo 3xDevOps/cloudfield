@@ -185,3 +185,35 @@ func TestCheckoutConfigModulesUnreadable(t *testing.T) {
 		t.Errorf("CheckoutConfig with %d module directories = %v, want unreadable", maxModuleDirs, err)
 	}
 }
+
+// The bound counts configuration files that are there: sixteen initialized
+// submodules with no worktree configuration are read, and so are 32 files
+// in all; a 33rd is one too many.
+func TestCheckoutConfigCountsFilesThatAreThere(t *testing.T) {
+	modules := map[string]string{"config": "[core]\n\tbare = false\n"}
+	for i := range 16 {
+		dir := filepath.Join("modules", "m"+strconv.Itoa(i))
+		modules[filepath.Join(dir, "HEAD")] = "ref: refs/heads/main\n"
+		modules[filepath.Join(dir, "config")] = "[core]\n\tbare = false\n"
+	}
+	if _, _, err := CheckoutConfig(writeCheckout(t, modules)); err != nil {
+		t.Errorf("CheckoutConfig with 16 submodules = %v, want them read", err)
+	}
+	includes := func(n int) map[string]string {
+		files := map[string]string{}
+		last := "config"
+		for i := 1; i < n; i++ {
+			next := "inc" + strconv.Itoa(i)
+			files[last] = "[include]\n\tpath = " + next + "\n"
+			last = next
+		}
+		files[last] = "[core]\n\tbare = false\n"
+		return files
+	}
+	if _, _, err := CheckoutConfig(writeCheckout(t, includes(MaxGitConfigs))); err != nil {
+		t.Errorf("CheckoutConfig with %d files = %v, want them read", MaxGitConfigs, err)
+	}
+	if _, _, err := CheckoutConfig(writeCheckout(t, includes(MaxGitConfigs+1))); !errors.As(err, new(*Unreadable)) {
+		t.Errorf("CheckoutConfig with %d files = %v, want unreadable", MaxGitConfigs+1, err)
+	}
+}

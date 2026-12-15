@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -24,6 +25,9 @@ type Confinement struct {
 	Detail string
 	// Sandbox is filled once the runtime created the sandbox.
 	Sandbox runtime.ID
+	// StartedAt is when Sandbox's row was recorded; Confiner.Sandbox sets
+	// it.
+	StartedAt time.Time
 	// Forge is the forge set the proxy refuses.
 	Forge []string
 	// Branches is the one ref a push may update, per repository.
@@ -360,7 +364,7 @@ func (c *Confiner) Sandbox(ctx context.Context, id domain.RunID) (Confinement, b
 	if err != nil {
 		return Confinement{}, false, err
 	}
-	return Confinement{Confined: true, Sandbox: runtime.ID(row.Sandbox), Forge: ForgeHosts(wss), Branches: Branches(run)}, true, nil
+	return Confinement{Confined: true, Sandbox: runtime.ID(row.Sandbox), StartedAt: row.StartedAt, Forge: ForgeHosts(wss), Branches: Branches(run)}, true, nil
 }
 
 // Branches is the ref each of run's repositories may push.

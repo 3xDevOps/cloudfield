@@ -836,7 +836,7 @@ type fakeGit struct {
 	// resetAfter is the resetAfter the last reopen or re-origin was given,
 	// and resetRemoved what TakeCheckoutReset returns, by checkout.
 	resetAfter   string
-	resetRemoved map[domain.RunID][]string
+	resetRemoved map[domain.RunID]guest.Reset
 	// reorigins counts ReoriginRunCheckout calls.
 	reorigins int
 	// keptCheckouts is what KeptCheckoutOf reports per checkout; absent is not kept.
@@ -1052,12 +1052,12 @@ func (g *fakeGit) ReoriginRunCheckout(_ context.Context, run *domain.Run, origin
 	return nil
 }
 
-func (g *fakeGit) TakeCheckoutReset(key domain.RunID) ([]string, error) {
+func (g *fakeGit) TakeCheckoutReset(key domain.RunID) (guest.Reset, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	removed := g.resetRemoved[key]
+	reset := g.resetRemoved[key]
 	delete(g.resetRemoved, key)
-	return removed, nil
+	return reset, nil
 }
 
 func (g *fakeGit) KeptCheckoutOf(key domain.RunID) (gitengine.KeptRunCheckout, error) {

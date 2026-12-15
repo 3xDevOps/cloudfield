@@ -120,32 +120,38 @@ type Checkout struct {
 	UID, GID   int
 	Spare      bool
 	Head       string
-	// Settings is the git configuration the boot puts in place after a
-	// confined sandbox (gitengine.ResetCarriedGit), or "". A VM's record
-	// never keeps it.
+	// Settings and Exclude are the .git/config and .git/info/exclude the
+	// boot puts in place after a confined sandbox
+	// (gitengine.ResetCarriedGit), or "". A VM's record never keeps them.
 	Settings string `json:"-"`
+	Exclude  string `json:"-"`
+}
+
+// Reset is what the reset of a checkout's git directory removed, by key
+// or path, and the sentences it adds, such as where it moved something.
+type Reset struct {
+	Removed, Notes []string
 }
 
 // Setup sets up the checkouts, which must come before the session's first
 // process: each gets its run branch on its first boot and its diff watch.
-// It returns, by checkout key, what the boot removed from each checkout
-// given Settings; a checkout given Settings that the helper did not reset
-// is an error.
-func (g *Git) Setup(ctx context.Context, checkouts []Checkout) (map[string][]string, error) {
+// It returns, by checkout key, the reset of each checkout given Settings;
+// a checkout given Settings that the helper did not reset is an error.
+func (g *Git) Setup(ctx context.Context, checkouts []Checkout) (map[string]Reset, error) {
 	req := &guestpb.SetupRequest{}
 	for _, c := range checkouts {
 		req.Checkouts = append(req.Checkouts, &guestpb.Checkout{
 			Key: c.Key, Workspace: c.Workspace, Branch: c.Branch, Base: c.Base, BaseBranch: c.BaseBranch, Origin: c.Origin,
-			Uid: uint32(c.UID), Gid: uint32(c.GID), Spare: c.Spare, Head: c.Head, Settings: []byte(c.Settings),
+			Uid: uint32(c.UID), Gid: uint32(c.GID), Spare: c.Spare, Head: c.Head, Settings: []byte(c.Settings), Exclude: []byte(c.Exclude),
 		})
 	}
 	reply, err := retry(ctx, func() (*guestpb.SetupReply, error) { return g.api.Setup(ctx, req) })
 	if err != nil {
 		return nil, fmt.Errorf("guest: set up checkouts: %w", err)
 	}
-	resets := map[string][]string{}
+	resets := map[string]Reset{}
 	for _, r := range reply.GetResets() {
-		resets[r.GetKey()] = append([]string{}, r.GetRemoved()...)
+		resets[r.GetKey()] = Reset{Removed: append([]string{}, r.GetRemoved()...), Notes: append([]string{}, r.GetNotes()...)}
 	}
 	for _, c := range checkouts {
 		if _, ok := resets[c.Key]; c.Settings != "" && !ok {

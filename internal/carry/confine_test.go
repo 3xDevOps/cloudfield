@@ -537,3 +537,30 @@ func TestHeldStartNamesTheHomeFile(t *testing.T) {
 		t.Fatalf("start with a linked .bashrc = %v, want a refusal naming .bashrc", err)
 	}
 }
+
+// TestCarrySandboxTellsRebuildsApart holds that two confined starts of a
+// run in sandboxes of one runtime ID read back with their own start times.
+func TestCarrySandboxTellsRebuildsApart(t *testing.T) {
+	ctx := context.Background()
+	f, run := confineFixture(t)
+	var starts []time.Time
+	for range 2 {
+		c, err := f.conf.Confine(ctx, run, f.ws, carry.Facts{HasProxy: true})
+		if err != nil || !c.Confined {
+			t.Fatalf("marked start: %+v %v", c, err)
+		}
+		c.Sandbox = "vm-run"
+		if err = f.conf.Record(ctx, run.ID, c); err != nil {
+			t.Fatal(err)
+		}
+		got, ok, err := f.conf.Sandbox(ctx, run.ID)
+		if err != nil || !ok || got.Sandbox != "vm-run" || !got.StartedAt.Equal(f.now) {
+			t.Fatalf("Sandbox = %+v, %v, %v; want vm-run started at %v", got, ok, err, f.now)
+		}
+		starts = append(starts, got.StartedAt)
+		f.now = f.now.Add(time.Minute)
+	}
+	if starts[0].Equal(starts[1]) {
+		t.Errorf("two starts in one runtime ID read back at the same time %v", starts[0])
+	}
+}

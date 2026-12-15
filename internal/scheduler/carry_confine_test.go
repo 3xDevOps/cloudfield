@@ -61,6 +61,9 @@ func (f *fakeConfiner) Record(_ context.Context, run domain.RunID, c carry.Confi
 	if f.newest == nil {
 		f.newest = map[domain.RunID]carry.Confinement{}
 	}
+	if c.StartedAt.IsZero() {
+		c.StartedAt = time.Now()
+	}
 	f.newest[run] = c
 	f.recorded = append(f.recorded, c)
 	return nil

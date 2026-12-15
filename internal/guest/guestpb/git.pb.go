@@ -191,7 +191,9 @@ type Checkout struct {
 	// confined sandbox wrote to the checkout: the boot puts it in place of
 	// the checkout's own and removes what git would run or follow, as
 	// gitengine.ResetCarriedGit does.
-	Settings      []byte `protobuf:"bytes,11,opt,name=settings,proto3" json:"settings,omitempty"`
+	Settings []byte `protobuf:"bytes,11,opt,name=settings,proto3" json:"settings,omitempty"`
+	// exclude is the .git/info/exclude that goes with settings.
+	Exclude       []byte `protobuf:"bytes,12,opt,name=exclude,proto3" json:"exclude,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -303,6 +305,13 @@ func (x *Checkout) GetSettings() []byte {
 	return nil
 }
 
+func (x *Checkout) GetExclude() []byte {
+	if x != nil {
+		return x.Exclude
+	}
+	return nil
+}
+
 type SetupReply struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Resets        []*CheckoutReset       `protobuf:"bytes,1,rep,name=resets,proto3" json:"resets,omitempty"`
@@ -350,9 +359,11 @@ func (x *SetupReply) GetResets() []*CheckoutReset {
 // CheckoutReset names what the boot removed from the git settings of the
 // checkout key, for a checkout given settings: keys and paths, no value.
 type CheckoutReset struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
-	Removed       []string               `protobuf:"bytes,2,rep,name=removed,proto3" json:"removed,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Key     string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	Removed []string               `protobuf:"bytes,2,rep,name=removed,proto3" json:"removed,omitempty"`
+	// notes are sentences the reset adds, such as where it moved something.
+	Notes         []string `protobuf:"bytes,3,rep,name=notes,proto3" json:"notes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -397,6 +408,13 @@ func (x *CheckoutReset) GetKey() string {
 func (x *CheckoutReset) GetRemoved() []string {
 	if x != nil {
 		return x.Removed
+	}
+	return nil
+}
+
+func (x *CheckoutReset) GetNotes() []string {
+	if x != nil {
+		return x.Notes
 	}
 	return nil
 }
@@ -3077,7 +3095,7 @@ const file_git_proto_rawDesc = "" +
 	"GitFailure\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\"G\n" +
 	"\fSetupRequest\x127\n" +
-	"\tcheckouts\x18\x01 \x03(\v2\x19.aether.guest.v1.CheckoutR\tcheckouts\"\x89\x02\n" +
+	"\tcheckouts\x18\x01 \x03(\v2\x19.aether.guest.v1.CheckoutR\tcheckouts\"\xa3\x02\n" +
 	"\bCheckout\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x1c\n" +
 	"\tworkspace\x18\x02 \x01(\tR\tworkspace\x12\x16\n" +
@@ -3091,13 +3109,15 @@ const file_git_proto_rawDesc = "" +
 	"\x05spare\x18\t \x01(\bR\x05spare\x12\x12\n" +
 	"\x04head\x18\n" +
 	" \x01(\tR\x04head\x12\x1a\n" +
-	"\bsettings\x18\v \x01(\fR\bsettings\"D\n" +
+	"\bsettings\x18\v \x01(\fR\bsettings\x12\x18\n" +
+	"\aexclude\x18\f \x01(\fR\aexclude\"D\n" +
 	"\n" +
 	"SetupReply\x126\n" +
-	"\x06resets\x18\x01 \x03(\v2\x1e.aether.guest.v1.CheckoutResetR\x06resets\";\n" +
+	"\x06resets\x18\x01 \x03(\v2\x1e.aether.guest.v1.CheckoutResetR\x06resets\"Q\n" +
 	"\rCheckoutReset\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x18\n" +
-	"\aremoved\x18\x02 \x03(\tR\aremoved\"\x8e\x01\n" +
+	"\aremoved\x18\x02 \x03(\tR\aremoved\x12\x14\n" +
+	"\x05notes\x18\x03 \x03(\tR\x05notes\"\x8e\x01\n" +
 	"\bWatchAck\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x10\n" +
 	"\x03seq\x18\x02 \x01(\x04R\x03seq\x12\x14\n" +

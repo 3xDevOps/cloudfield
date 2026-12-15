@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -375,9 +376,10 @@ func TestInstructionCopyIsBounded(t *testing.T) {
 	}
 }
 
-// TestInstructionCopyReadsBoundedEntries holds that a copy reads at most
+// TestInstructionCopyReadsBoundedEntries holds that a copy keeps at most
 // maxInstructionEntries directory entries: a directory with more than the
-// entries left is left out whole with a note, and nothing after it is read.
+// entries left is left out whole with a note, and a later slot is still
+// copied.
 func TestInstructionCopyReadsBoundedEntries(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
@@ -391,19 +393,47 @@ func TestInstructionCopyReadsBoundedEntries(t *testing.T) {
 	writeHomeFile(t, h, ".claude/agents/late.md", "made-up late agent\n")
 	claude, _ := harness.Lookup("claude")
 	plan := carriedPlan(t, e, claude)
-	left := strings.Join(plan.LeftOut, "\n")
-	for _, want := range []string{
-		"~/.claude/rules (not read: the copy reads at most 4096 entries)",
-		"~/.claude/agents/*.md (not read: the copy reads at most 4096 entries)",
-	} {
-		if !strings.Contains(left, want) {
-			t.Errorf("left out %q, want %q", left, want)
-		}
+	if left := strings.Join(plan.LeftOut, "\n"); left != "~/.claude/rules (not read: the copy reads at most 4096 entries)" {
+		t.Errorf("left out %q, want ~/.claude/rules alone", left)
 	}
 	v := viewOf(t, plan)
 	for rel := range v.files {
-		if strings.HasPrefix(rel, ".claude/rules/") || strings.HasPrefix(rel, ".claude/agents/") {
+		if strings.HasPrefix(rel, ".claude/rules/") {
 			t.Errorf("the copy holds ~/%s of a directory it did not read whole", rel)
+		}
+	}
+	if _, ok := v.files[".claude/agents/late.md"]; !ok {
+		t.Error("a directory left out over the bound took the room of a later slot")
+	}
+}
+
+// TestInstructionCopyReadsBoundedEntriesInAll holds that directories left
+// out over the bound still count toward maxInstructionReads, past which a
+// copy reads no more.
+func TestInstructionCopyReadsBoundedEntriesInAll(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	h, err := e.cfg.Homes.Path(e.member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{"d0", "d1", "d2", "d3", "d4"} {
+		for i := range maxInstructionEntries + 1 {
+			writeHomeFile(t, h, fmt.Sprintf(".claude/skills/%s/x%04d.md", dir, i), "Use tabs.\n")
+		}
+	}
+	claude, _ := harness.Lookup("claude")
+	plan := carriedPlan(t, e, claude)
+	want := []string{
+		"~/.claude/skills/d0 (not read: the copy reads at most 4096 entries)",
+		"~/.claude/skills/d1 (not read: the copy reads at most 4096 entries)",
+		"~/.claude/skills/d2 (not read: the copy reads at most 4096 entries)",
+		"~/.claude/skills/d3 (not read: the copy reads at most 4096 entries)",
+		"~/.claude/skills/d4 (not read: the copy reads at most 16384 entries in all)",
+	}
+	for _, line := range want {
+		if !slices.Contains(plan.LeftOut, line) {
+			t.Errorf("left out %q, want %q among them", plan.LeftOut, line)
 		}
 	}
 }

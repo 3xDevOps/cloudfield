@@ -8,6 +8,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -267,7 +269,7 @@ func TestUnconfinedReopenAfterConfinedRestoresKeptOrigin(t *testing.T) {
 	}
 	e.git.mu.Lock()
 	confinedAfter := e.git.resetAfter
-	e.git.resetRemoved = map[domain.RunID][]string{run.ID: {"core.hookspath", ".git/hooks/pre-commit"}}
+	e.git.resetRemoved = map[domain.RunID]guest.Reset{run.ID: {Removed: []string{"core.hookspath", ".git/hooks/pre-commit"}}}
 	e.git.mu.Unlock()
 	if confinedAfter != "" {
 		t.Fatalf("the confined reopen asked for a reset after %q", confinedAfter)
@@ -279,7 +281,7 @@ func TestUnconfinedReopenAfterConfinedRestoresKeptOrigin(t *testing.T) {
 	e.git.mu.Lock()
 	resetAfter := e.git.resetAfter
 	e.git.mu.Unlock()
-	if records := confiner.records(); resetAfter == "" || resetAfter != string(records[len(records)-2].Sandbox) {
+	if confined := confiner.records()[len(confiner.records())-2]; resetAfter != string(confined.Sandbox)+"@"+strconv.FormatInt(confined.StartedAt.UnixNano(), 10) {
 		t.Errorf("the unconfined reopen asked for a reset after %q, want the confined sandbox", resetAfter)
 	}
 	reopen(false)
@@ -588,5 +590,71 @@ func TestCarriedCheckoutRedirectPassesAfterAConfinedSandbox(t *testing.T) {
 		if got, _, err := e.sched.viewReason(t.Context(), run, harness.Profile{}); got != tc.want || err != nil {
 			t.Errorf("%s: reason = %q, %v; want %q", tc.name, got, err, tc.want)
 		}
+	}
+}
+
+// TestResetAfterTellsRebuildsApart holds that two confined sandboxes of one
+// run with the same runtime ID, as a VM session's are, ask for two resets,
+// and a start after the same sandbox asks for the same one.
+func TestResetAfterTellsRebuildsApart(t *testing.T) {
+	t.Parallel()
+	confiner := &fakeConfiner{}
+	e := newTestEnv(t, func(cfg *Config) { cfg.Carry = confiner })
+	ctx := t.Context()
+	const run = domain.RunID("run-vm")
+	var keys []string
+	for i := range 2 {
+		start := time.Unix(1_700_000_000+int64(i), 0)
+		if err := confiner.Record(ctx, run, carry.Confinement{Confined: true, Sandbox: "vm-run", StartedAt: start}); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			key, err := e.sched.checkoutResetAfter(ctx, run)
+			if err != nil {
+				t.Fatal(err)
+			}
+			keys = append(keys, key)
+		}
+	}
+	if keys[0] == "" || keys[0] != keys[1] || keys[2] != keys[3] || keys[0] == keys[2] {
+		t.Errorf("reset keys %q; want one per sandbox, the same on a retry", keys)
+	}
+}
+
+// TestResetNoteKeepsTheLFSLineOutOfTheCap holds that the note on a reset
+// names at most maxNamedLeftOut keys and paths from the session's
+// checkouts, extras included, then at most maxNamedLeftOut of the reset's
+// sentences, and ends with the .lfsconfig sentence however many names
+// come before it.
+func TestResetNoteKeepsTheLFSLineOutOfTheCap(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	sub := e.subscribe(t)
+	run := &domain.Run{ID: "run-reset", WorkspaceID: e.ws.ID, Extras: []domain.RunRepo{{Key: "run-reset-lib"}}}
+	var names []string
+	for i := range 25 {
+		names = append(names, "key"+strconv.Itoa(i))
+	}
+	var moved []string
+	for i := range 22 {
+		moved = append(moved, fmt.Sprintf("tools/%d was moved to .git/cloudfield-set-aside-1/%d; mv .git/cloudfield-set-aside-1/%d tools/%d puts it back.", i, i+1, i+1, i))
+	}
+	e.git.mu.Lock()
+	e.git.resetRemoved = map[domain.RunID]guest.Reset{
+		run.ID:          {Removed: names[:20], Notes: []string{gitengine.LFSConfigChanged}},
+		"run-reset-lib": {Removed: names[20:], Notes: moved},
+	}
+	e.git.mu.Unlock()
+	e.sched.noteCheckoutReset(t.Context(), run)
+	note := waitTimelineEvent(t, sub, run.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message
+	want := "Removed from this session's git settings after its carried sandbox: " + strings.Join(names[:20], "; ") + "; and 5 more. " + strings.Join(moved[:20], " ") + " And 2 more. " + gitengine.LFSConfigChanged
+	if note != want {
+		t.Errorf("note\n%q\nwant\n%q", note, want)
+	}
+	e.sched.noteCheckoutReset(t.Context(), run)
+	const last = "the test's last note"
+	e.sched.publishTimeline(t.Context(), e.ws.ID, run.ID, "", events.TimelineNote, last)
+	if next := waitTimelineEvent(t, sub, run.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message; next != last {
+		t.Errorf("a second note on the same reset: %q", next)
 	}
 }

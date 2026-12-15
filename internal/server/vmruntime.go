@@ -35,8 +35,8 @@ func (c gitCheckouts) InstallVMCheckoutHead(ctx context.Context, key domain.RunI
 	return c.s.git.InstallVMCheckoutHead(ctx, key, g)
 }
 
-func (c gitCheckouts) CheckoutReset(key domain.RunID, removed []string) error {
-	return c.s.git.CheckoutReset(key, removed)
+func (c gitCheckouts) CheckoutReset(key domain.RunID, reset guest.Reset) error {
+	return c.s.git.CheckoutReset(key, reset)
 }
 
 // DefaultVMKernel is where the guest kernel a release ships is installed.

@@ -7,7 +7,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -18,14 +17,25 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/rootfs"
 )
 
-// carriedGitFiles are the paths under a checkout's .git, beside its config
-// and hooks, that make git run or follow something; ResetCarriedGit
-// removes them.
-var carriedGitFiles = []string{"commondir", "config.worktree", "info/attributes", "modules", "objects/info/alternates", "objects/info/http-alternates", "worktrees"}
-
 // maxResetConfig is the largest configuration ResetCarriedGit lists the
 // keys of; a larger one is named whole.
 const maxResetConfig = 4 << 20
+
+// ResetGit runs git with input on its standard input and returns its
+// standard output: in the checkout when inCheckout is true, and outside
+// any repository otherwise.
+type ResetGit func(inCheckout bool, input []byte, args ...string) (string, error)
+
+// FreshSettings are the .git/config and .git/info/exclude a new checkout
+// of a session gets.
+type FreshSettings struct {
+	Config, Exclude []byte
+}
+
+// LFSConfigChanged is the note ResetCarriedGit adds for a work-tree
+// .lfsconfig that is new or differs from the base commit's: git-lfs reads
+// it as settings.
+const LFSConfigChanged = ".lfsconfig in the work tree differs from the base commit."
 
 // VMCheckoutSettings are the git configuration steps the first boot of a
 // VM checkout applies to its prepared clone, in order.
@@ -41,36 +51,44 @@ func VMCheckoutSettings(id guest.Checkout) [][]string {
 	return steps
 }
 
-// freshSettings is the .git/config a new checkout of key's session gets
-// with origin: a clone of the workspace repository, as a checkout's clone
-// makes it, given checkoutSettings or, on a VM disk, VMCheckoutSettings.
-func (e *Engine) freshSettings(ctx context.Context, key domain.RunID, meta runMeta, origin string) ([]byte, error) {
+// freshSettings are the settings a new checkout of key's session gets with
+// origin: a clone of the workspace repository, as a checkout's clone makes
+// it, given checkoutSettings or, on a VM disk, VMCheckoutSettings.
+func (e *Engine) freshSettings(ctx context.Context, key domain.RunID, meta runMeta, origin string) (FreshSettings, error) {
 	repo, err := e.existingRepoPath(meta.Workspace)
 	if err != nil {
-		return nil, err
+		return FreshSettings{}, err
 	}
 	tmp, err := os.MkdirTemp(e.cfg.CheckoutsDir, "settings-*"+reopenStaging)
 	if err != nil {
-		return nil, fmt.Errorf("gitengine: make the git settings of session %s: %w", key, err)
+		return FreshSettings{}, fmt.Errorf("gitengine: make the git settings of session %s: %w", key, err)
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
 	dir := filepath.Join(tmp, "checkout")
 	if err = e.cloneRepo(ctx, meta.Workspace, dir, "--quiet", "--shared", "--no-checkout", repo, dir); err != nil {
-		return nil, err
+		return FreshSettings{}, err
 	}
 	steps := checkoutSettings(meta, origin)
 	if meta.VM {
 		steps = VMCheckoutSettings(guest.Checkout{Base: meta.Base, Branch: meta.Branch, Workspace: string(meta.Workspace), Origin: origin})
 	}
 	if err = e.applySettings(ctx, key, dir, origin, steps); err != nil {
-		return nil, err
+		return FreshSettings{}, err
 	}
-	return os.ReadFile(filepath.Join(dir, ".git", "config"))
+	var fresh FreshSettings
+	if fresh.Config, err = os.ReadFile(filepath.Join(dir, ".git", "config")); err != nil {
+		return FreshSettings{}, err
+	}
+	fresh.Exclude, err = os.ReadFile(filepath.Join(dir, ".git", "info", "exclude"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return FreshSettings{}, err
+	}
+	return fresh, nil
 }
 
-// resetKept replaces the git settings of key's checkout on the server's
-// disk with origin's (ResetCarriedGit), once for the confined sandbox
-// after, and records what it removed until TakeCheckoutReset reads it.
+// resetKept resets the git directory of key's checkout on the server's
+// disk to origin's settings (ResetCarriedGit), once for the confined
+// sandbox after, and records the reset until TakeCheckoutReset reads it.
 func (e *Engine) resetKept(ctx context.Context, key domain.RunID, checkout, origin, after string) error {
 	meta, err := e.readRunMeta(key)
 	if err != nil {
@@ -83,106 +101,157 @@ func (e *Engine) resetKept(ctx context.Context, key domain.RunID, checkout, orig
 	if err != nil {
 		return err
 	}
-	removed, err := ResetCarriedGit(checkout, meta.Base, fresh, func(args ...string) (string, error) { return e.git(ctx, "", args...) })
+	reset, err := ResetCarriedGit(checkout, meta.Base, fresh, func(inCheckout bool, input []byte, args ...string) (string, error) {
+		dir := ""
+		if inCheckout {
+			dir = checkout
+		}
+		return e.gitInput(ctx, dir, e.gitEnv(), input, args...)
+	})
 	if err != nil {
 		return fmt.Errorf("gitengine: reset the git settings of session %s: %w", key, err)
 	}
-	meta.ResetAfter, meta.ResetRemoved = after, removed
+	meta.ResetAfter, meta.ResetRemoved, meta.ResetNotes = after, reset.Removed, reset.Notes
 	return e.writeRunMeta(key, meta)
 }
 
-// CheckoutReset records that the boot of key's VM checkout put its
-// ResetSettings in place and removed removed.
-func (e *Engine) CheckoutReset(key domain.RunID, removed []string) error {
+// CheckoutReset records that the boot of key's VM checkout put its reset
+// settings in place, and what that reset did.
+func (e *Engine) CheckoutReset(key domain.RunID, reset guest.Reset) error {
 	meta, err := e.readRunMeta(key)
 	if err != nil {
 		return err
 	}
-	meta.ResetSettings, meta.ResetRemoved = "", removed
+	meta.ResetSettings, meta.ResetExclude = "", ""
+	meta.ResetRemoved, meta.ResetNotes = reset.Removed, reset.Notes
 	return e.writeRunMeta(key, meta)
 }
 
-// TakeCheckoutReset returns what the last reset of key's checkout removed
-// and forgets it, so it is noted once.
-func (e *Engine) TakeCheckoutReset(key domain.RunID) ([]string, error) {
+// TakeCheckoutReset returns what the last reset of key's checkout did and
+// forgets it, so it is noted once.
+func (e *Engine) TakeCheckoutReset(key domain.RunID) (guest.Reset, error) {
 	meta, err := e.readRunMeta(key)
 	if errors.Is(err, ErrRunMetadataNotFound) {
-		return nil, nil
+		return guest.Reset{}, nil
 	}
-	if err != nil || len(meta.ResetRemoved) == 0 {
-		return nil, err
+	if err != nil || len(meta.ResetRemoved) == 0 && len(meta.ResetNotes) == 0 {
+		return guest.Reset{}, err
 	}
-	removed := meta.ResetRemoved
-	meta.ResetRemoved = nil
-	return removed, e.writeRunMeta(key, meta)
+	reset := guest.Reset{Removed: meta.ResetRemoved, Notes: meta.ResetNotes}
+	meta.ResetRemoved, meta.ResetNotes = nil, nil
+	return reset, e.writeRunMeta(key, meta)
 }
 
-// ResetCarriedGit replaces the git configuration of the checkout at dir
-// with fresh, the configuration a new checkout gets, and removes the hooks
-// other than git's samples and carriedGitFiles: what a confined sandbox
-// may have written there that git would run or follow. It opens nothing
-// through a symlink and removes nothing outside .git; a symlink in the way
-// is removed in its place. The configuration is replaced whole, by a
-// rename. It returns, sorted, the keys whose values it replaced and the
-// paths it removed, never a value; git lists configuration keys. Last
-// comes LFSConfigChanged when the work tree's .lfsconfig is new or differs
-// from base's; the work tree is left as it is.
-func ResetCarriedGit(dir, base string, fresh []byte, git func(args ...string) (string, error)) ([]string, error) {
+// ResetCarriedGit gives the checkout at dir the git directory a new
+// checkout of its session gets, after a confined sandbox wrote to it, and
+// leaves no other git directory in its work tree:
+//
+//   - .git/config and .git/info/exclude become fresh's, each written whole
+//     by a rename;
+//   - the hooks other than git's samples, and resetGitPaths, the files git
+//     follows or resumes from, are removed;
+//   - each .git in the work tree is removed when it is a file and set aside
+//     when it is a directory, and so is a bare repository and the folder
+//     of each gitlink of the index;
+//   - the replace refs and the index's assume-unchanged and skip-worktree
+//     marks are dropped.
+//
+// What it sets aside goes to a new numbered folder under .git; nothing is
+// deleted from the work tree. It opens nothing through a symlink and
+// trusts no entry it finds where it writes. It first records its plan in
+// .git, so a reset that fails part way names, when retried, what the
+// first attempt removed; a plan it finds only adds names. The work tree's
+// .lfsconfig is left as it is and noted when new or changed from base's.
+// The reset names keys and paths, never a value.
+func ResetCarriedGit(dir, base string, fresh FreshSettings, git ResetGit) (guest.Reset, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return nil, err
+		return guest.Reset{}, err
 	}
 	defer func() { _ = root.Close() }()
 	gitRoot, err := rootfs.OpenRoot(root, ".git")
 	if err != nil {
-		return nil, err
+		return guest.Reset{}, err
 	}
 	defer func() { _ = gitRoot.Close() }()
-	owner, err := gitRoot.Stat(".")
+	info, err := gitRoot.Stat(".")
 	if err != nil {
-		return nil, err
+		return guest.Reset{}, err
 	}
-	st, _ := owner.Sys().(*syscall.Stat_t)
-	changed, err := changedKeys(gitRoot, fresh, git)
+	r := &resetRun{root: root, git: gitRoot}
+	r.owner, _ = info.Sys().(*syscall.Stat_t)
+	r.readPlan()
+
+	changed, err := changedKeys(gitRoot, fresh.Config, git)
 	if err != nil {
-		return nil, err
+		return guest.Reset{}, err
 	}
-	if err = replaceConfig(gitRoot, fresh, st); err != nil {
-		return nil, err
-	}
-	removed, err := removeHooks(gitRoot, st)
+	r.remove(changed...)
+	state, err := gitStatePaths(gitRoot)
 	if err != nil {
-		return nil, err
+		return guest.Reset{}, err
 	}
-	for _, rel := range carriedGitFiles {
-		gone, removeErr := removeUnder(gitRoot, rel)
-		if removeErr != nil {
-			return nil, removeErr
+	for _, rel := range state {
+		r.remove(".git/" + rel)
+	}
+	nested, err := nestedGitDirs(root)
+	if err != nil {
+		return guest.Reset{}, err
+	}
+	for _, n := range nested {
+		if !n.dir {
+			r.remove(n.path)
 		}
-		if gone != "" {
-			removed = append(removed, gone)
+	}
+	if err = r.writePlan(); err != nil {
+		return guest.Reset{}, err
+	}
+
+	for _, rel := range state {
+		if err = removeGitPath(gitRoot, rel, r.owner); err != nil {
+			return guest.Reset{}, fmt.Errorf("remove .git/%s: %w", rel, err)
 		}
 	}
-	for i, rel := range removed {
-		removed[i] = ".git/" + rel
+	for _, n := range nested {
+		if err = r.dropNested(n); err != nil {
+			return guest.Reset{}, err
+		}
 	}
-	slices.Sort(removed)
-	removed = append(changed, removed...)
-	if lfsConfigChanged(root, dir, base, git) {
-		removed = append(removed, LFSConfigChanged)
+	if err = replaceGitFile(gitRoot, "config", fresh.Config, r.owner); err != nil {
+		return guest.Reset{}, err
 	}
-	return removed, nil
+	if err = removeUnder(gitRoot, "info/exclude"); err != nil {
+		return guest.Reset{}, err
+	}
+	if err = mkdirOwned(gitRoot, "info", r.owner); err != nil {
+		return guest.Reset{}, err
+	}
+	if err = replaceGitFile(gitRoot, "info/exclude", fresh.Exclude, r.owner); err != nil {
+		return guest.Reset{}, err
+	}
+
+	// git now reads only fresh's settings in the checkout.
+	if err = r.setAsideGitlinks(git); err != nil {
+		return guest.Reset{}, err
+	}
+	if err = r.dropIndexMarks(git); err != nil {
+		return guest.Reset{}, err
+	}
+	if err = r.dropReplaceRefs(git); err != nil {
+		return guest.Reset{}, err
+	}
+	if lfsConfigChanged(root, base, git) {
+		r.note(LFSConfigChanged)
+	}
+	if err = gitRoot.Remove(resetPlanFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return guest.Reset{}, err
+	}
+	return guest.Reset{Removed: r.removed, Notes: r.notes}, nil
 }
 
-// LFSConfigChanged names, in what ResetCarriedGit returns, a work-tree
-// .lfsconfig that is new or differs from the base commit's: git-lfs reads
-// it as settings.
-const LFSConfigChanged = ".lfsconfig in the work tree differs from the base commit"
-
-// lfsConfigChanged reports whether the .lfsconfig in root, the work tree
-// of the checkout at dir, is new, is not a plain readable file, or differs
-// from base's.
-func lfsConfigChanged(root *os.Root, dir, base string, git func(args ...string) (string, error)) bool {
+// lfsConfigChanged reports whether the .lfsconfig in root, the work tree,
+// is new, is not a plain readable file, or differs from base's.
+func lfsConfigChanged(root *os.Root, base string, git ResetGit) bool {
 	var tree []byte
 	f, err := rootfs.Open(root, ".lfsconfig")
 	if err == nil {
@@ -193,14 +262,14 @@ func lfsConfigChanged(root *os.Root, dir, base string, git func(args ...string) 
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return true
 	}
-	committed, gitErr := git("-c", "safe.directory="+dir, "-C", dir, "cat-file", "blob", base+":.lfsconfig")
+	committed, gitErr := git(true, nil, "cat-file", "blob", base+":.lfsconfig")
 	inBase := gitErr == nil
 	return inTree != inBase || strings.TrimSpace(string(tree)) != strings.TrimSpace(committed)
 }
 
 // changedKeys are the keys of the configuration in gitRoot whose values
 // differ from fresh's, or ".git/config" alone when git cannot list it.
-func changedKeys(gitRoot *os.Root, fresh []byte, git func(args ...string) (string, error)) ([]string, error) {
+func changedKeys(gitRoot *os.Root, fresh []byte, git ResetGit) ([]string, error) {
 	after, err := configValues(fresh, git)
 	if err != nil {
 		return nil, fmt.Errorf("list the new git settings: %w", err)
@@ -237,8 +306,9 @@ func keyName(key string) string {
 
 // oldValues are the values of gitRoot's configuration, none for a missing
 // one; listed is false for one that is not a plain file, is larger than
-// maxResetConfig, or git cannot read.
-func oldValues(gitRoot *os.Root, git func(args ...string) (string, error)) (values map[string][]string, listed bool) {
+// maxResetConfig, or git cannot read. The configuration reaches git on its
+// standard input, so no copy of it leaves .git.
+func oldValues(gitRoot *os.Root, git ResetGit) (values map[string][]string, listed bool) {
 	f, err := rootfs.Open(gitRoot, "config")
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, true
@@ -256,24 +326,9 @@ func oldValues(gitRoot *os.Root, git func(args ...string) (string, error)) (valu
 }
 
 // configValues lists the values of each key of the configuration text,
-// read by git with no include followed, outside any repository.
-func configValues(text []byte, git func(args ...string) (string, error)) (map[string][]string, error) {
-	f, err := os.CreateTemp("", "cloudfield-settings-")
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = os.Remove(f.Name()) }()
-	_, err = f.Write(text)
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	if err == nil {
-		err = os.Chmod(f.Name(), 0o644)
-	}
-	if err != nil {
-		return nil, err
-	}
-	out, err := git("-C", "/", "config", "--file", f.Name(), "--no-includes", "--null", "--list")
+// read by git from its standard input with no include followed.
+func configValues(text []byte, git ResetGit) (map[string][]string, error) {
+	out, err := git(false, text, "config", "--file", "-", "--no-includes", "--null", "--list")
 	if err != nil {
 		return nil, err
 	}
@@ -288,18 +343,19 @@ func configValues(text []byte, git func(args ...string) (string, error)) (map[st
 	return values, nil
 }
 
-// replaceConfig writes fresh as gitRoot's config through a new file,
-// owned as gitRoot is, renamed over the old one.
-func replaceConfig(gitRoot *os.Root, fresh []byte, owner *syscall.Stat_t) error {
-	const next = "config.cloudfield-new"
-	if err := gitRoot.Remove(next); err != nil && !errors.Is(err, fs.ErrNotExist) {
+// replaceGitFile writes data as rel in gitRoot through a new file, owned
+// as gitRoot is, renamed over the old one; an entry already where the new
+// file goes is removed first.
+func replaceGitFile(gitRoot *os.Root, rel string, data []byte, owner *syscall.Stat_t) error {
+	next := rel + ".cloudfield-new"
+	if err := gitRoot.RemoveAll(next); err != nil {
 		return err
 	}
 	f, err := gitRoot.OpenFile(next, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o644)
 	if err != nil {
-		return err
+		return fmt.Errorf("write the new .git/%s: %w", rel, err)
 	}
-	_, err = f.Write(fresh)
+	_, err = f.Write(data)
 	if err == nil && owner != nil {
 		err = f.Chown(int(owner.Uid), int(owner.Gid))
 	}
@@ -310,87 +366,24 @@ func replaceConfig(gitRoot *os.Root, fresh []byte, owner *syscall.Stat_t) error 
 		err = closeErr
 	}
 	if err == nil {
-		err = gitRoot.Rename(next, "config")
+		err = gitRoot.Rename(next, rel)
 	}
 	if err != nil {
 		_ = gitRoot.Remove(next)
-		return fmt.Errorf("write the new git settings: %w", err)
+		return fmt.Errorf("write the new .git/%s: %w", rel, err)
 	}
 	return nil
 }
 
-// removeHooks removes each hook in gitRoot's hooks directory other than
-// git's samples, which git never runs, and puts a directory in place of a
-// hooks path that is not one. It returns the paths removed.
-func removeHooks(gitRoot *os.Root, owner *syscall.Stat_t) ([]string, error) {
-	info, err := gitRoot.Lstat("hooks")
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+// mkdirOwned makes the directory rel in gitRoot, owned as gitRoot is, when
+// it is not there.
+func mkdirOwned(gitRoot *os.Root, rel string, owner *syscall.Stat_t) error {
+	err := gitRoot.Mkdir(rel, 0o755)
+	if errors.Is(err, fs.ErrExist) {
+		return nil
 	}
-	if err != nil {
-		return nil, err
+	if err == nil && owner != nil {
+		err = gitRoot.Lchown(rel, int(owner.Uid), int(owner.Gid))
 	}
-	if !info.IsDir() {
-		if err = gitRoot.Remove("hooks"); err != nil {
-			return nil, err
-		}
-		if err = gitRoot.Mkdir("hooks", 0o755); err != nil {
-			return nil, err
-		}
-		if owner != nil {
-			if err = gitRoot.Lchown("hooks", int(owner.Uid), int(owner.Gid)); err != nil {
-				return nil, err
-			}
-		}
-		return []string{"hooks"}, nil
-	}
-	hooks, err := rootfs.OpenRoot(gitRoot, "hooks")
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = hooks.Close() }()
-	f, err := hooks.Open(".")
-	if err != nil {
-		return nil, err
-	}
-	entries, err := f.ReadDir(-1)
-	_ = f.Close()
-	if err != nil {
-		return nil, err
-	}
-	var removed []string
-	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), ".sample") && e.Type().IsRegular() {
-			continue
-		}
-		if err = hooks.RemoveAll(e.Name()); err != nil {
-			return nil, err
-		}
-		removed = append(removed, "hooks/"+e.Name())
-	}
-	return removed, nil
-}
-
-// removeUnder removes rel beneath gitRoot. A directory on the way that is
-// a symlink or another file is removed in its place, and nothing is
-// followed. It returns the path removed, or "" when there was none.
-func removeUnder(gitRoot *os.Root, rel string) (string, error) {
-	parts := strings.Split(rel, "/")
-	for i := range parts {
-		at := path.Join(parts[:i+1]...)
-		info, err := gitRoot.Lstat(at)
-		if errors.Is(err, fs.ErrNotExist) {
-			return "", nil
-		}
-		if err != nil {
-			return "", err
-		}
-		if i == len(parts)-1 {
-			return at, gitRoot.RemoveAll(at)
-		}
-		if !info.IsDir() {
-			return at, gitRoot.Remove(at)
-		}
-	}
-	return "", nil
+	return err
 }

@@ -2,6 +2,7 @@ package helper
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -285,11 +286,16 @@ func (s *gitService) setup(ctx context.Context, checkouts []*guestpb.Checkout) (
 			dir = filepath.Join(s.dir, id.Key)
 		}
 		if settings := c.GetSettings(); len(settings) > 0 {
-			removed, err := gitengine.ResetCarriedGit(dir, id.Base, settings, func(args ...string) (string, error) { return ownerGitOutput(ctx, dir, nil, args...) })
+			reset, err := gitengine.ResetCarriedGit(dir, id.Base, gitengine.FreshSettings{Config: settings, Exclude: c.GetExclude()}, func(inCheckout bool, input []byte, args ...string) (string, error) {
+				if !inCheckout {
+					args = append([]string{"-C", "/"}, args...)
+				}
+				return ownerGitOutput(ctx, dir, bytes.NewReader(input), args...)
+			})
 			if err != nil {
 				return nil, fmt.Errorf("checkout %s: reset the git settings: %w", id.Key, err)
 			}
-			resets = append(resets, &guestpb.CheckoutReset{Key: id.Key, Removed: removed})
+			resets = append(resets, &guestpb.CheckoutReset{Key: id.Key, Removed: reset.Removed, Notes: reset.Notes})
 		}
 		if err := prepareBranch(ctx, dir, id); err != nil {
 			return nil, fmt.Errorf("checkout %s: %w", id.Key, err)

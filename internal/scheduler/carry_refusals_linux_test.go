@@ -3,7 +3,9 @@ package scheduler
 import (
 	"cmp"
 	"crypto/sha256"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path"
@@ -11,8 +13,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/pelletier/go-toml/v2"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
@@ -245,10 +245,10 @@ func TestOmpBrokerRefusesACarriedSession(t *testing.T) {
 	}
 }
 
-// A carried Codex session gets the developer_instructions its start kept,
-// in its own ~/.codex/config.toml, written anew at each start over what the
-// session wrote there, and in a Standard launch's argument,
-// only when they pass the screen of an instruction file; an ordinary
+// A carried Codex session gets the developer_instructions its start kept
+// only in its launch's setting, never in its own ~/.codex/config.toml,
+// which each start removes, and only when they pass the screen of an
+// instruction file; an ordinary
 // session gets them all. A config that cannot be read leaves them out
 // with a note, never failing the start, and a later edit of the member
 // home does not reach the running session.
@@ -259,18 +259,18 @@ func TestCarriedCodexDeveloperInstructionsAreScreened(t *testing.T) {
 	for _, tc := range []struct {
 		name, config, value string
 		confined, acp       bool
-		// kept: in the launch's instructions; copied: in the carried
-		// home's config.toml; note: in the start's left-out list.
-		kept, copied bool
-		note         string
+		// kept: in the launch's instructions; note: in the start's
+		// left-out list.
+		kept bool
+		note string
 	}{
-		{name: "plain carried", value: "Prefer small diffs.", confined: true, kept: true, copied: true},
-		{name: "plain carried enhanced", value: "Prefer small diffs.", confined: true, acp: true, kept: true, copied: true},
+		{name: "plain carried", value: "Prefer small diffs.", confined: true, kept: true},
+		{name: "plain carried enhanced", value: "Prefer small diffs.", confined: true, acp: true, kept: true},
 		{name: "token carried", value: "Push with " + madeUpForgeToken() + ".", confined: true, note: "(secret detected at "},
 		{name: "token ordinary", value: "Push with " + madeUpForgeToken() + ".", kept: true},
 		{name: "array carried", config: "developer_instructions = [\"Prefer small diffs.\"]\n", confined: true, note: "(could not be read)"},
-		{name: "long carried", value: long, confined: true, copied: true, note: "(over the 128 KiB limit of a command-line argument)"},
-		{name: "long carried enhanced", value: long, confined: true, acp: true, kept: true, copied: true},
+		{name: "long carried", value: long, confined: true, note: "(over the 128 KiB limit of a command-line argument)"},
+		{name: "long carried enhanced", value: long, confined: true, acp: true, kept: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -296,16 +296,8 @@ func TestCarriedCodexDeveloperInstructionsAreScreened(t *testing.T) {
 					t.Fatal(planErr)
 				}
 				left = plan.LeftOut
-				got, ok := viewOf(t, plan).files[".codex/config.toml"]
-				if ok != tc.copied {
-					t.Fatalf("the carried home's ~/.codex/config.toml = %q, %v; want it %v", got, ok, tc.copied)
-				}
-				var keys map[string]any
-				if parseErr := toml.Unmarshal([]byte(got), &keys); ok && (parseErr != nil || len(keys) != 1 || keys["developer_instructions"] != tc.value) {
-					t.Errorf("the carried home's ~/.codex/config.toml = %q, %v; want only developer_instructions", got, parseErr)
-				}
-				if slices.ContainsFunc(plan.Mounts, func(m runtime.Mount) bool { return m.ContainerPath == path.Join(plan.Home, ".codex/config.toml") }) {
-					t.Error("the carried home's ~/.codex/config.toml is a mount Codex cannot rename a new file over")
+				if got, ok := viewOf(t, plan).files[".codex/config.toml"]; ok {
+					t.Errorf("the carried home's ~/.codex/config.toml = %q; want none", got)
 				}
 				writeHomeFile(t, h, ".codex/config.toml", "developer_instructions = \"Edited later.\"\n")
 			}
@@ -639,10 +631,10 @@ func TestCarriedGitIdentityIgnoresIncludes(t *testing.T) {
 	}
 }
 
-// A carried start writes the session's ~/.codex/config.toml into a real
-// directory of its own home layer: a ~/.codex the session left there as a
-// symlink is removed, never followed.
-func TestCarriedCodexConfigReplacesALinkedDirectory(t *testing.T) {
+// A carried start removes the session's ~/.codex/config.toml from its own
+// home layer: a ~/.codex the session left there as a symlink is removed,
+// never followed.
+func TestCarriedCodexConfigRemovesALinkedDirectory(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
 	h, err := e.cfg.Homes.Path(e.member.ID)
@@ -653,6 +645,7 @@ func TestCarriedCodexConfigReplacesALinkedDirectory(t *testing.T) {
 	run := &domain.Run{ID: "run-carried", WorkspaceID: e.ws.ID, MemberID: e.member.ID, Harness: "codex", Permission: domain.PermissionDefault}
 	upper := filepath.Join(e.sched.scratchRoot(), string(run.ID), carriedUpperName, "upper")
 	outside := t.TempDir()
+	writeHomeFile(t, outside, "config.toml", "model = \"made-up-model\"\n")
 	if err = os.MkdirAll(upper, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -664,15 +657,11 @@ func TestCarriedCodexConfigReplacesALinkedDirectory(t *testing.T) {
 	if _, err = e.sched.BuildEnvironmentPlan(t.Context(), run, e.ws, e.member, codex, EnvironmentPurposeRun); err != nil {
 		t.Fatal(err)
 	}
-	if entries, _ := os.ReadDir(outside); len(entries) > 0 {
-		t.Errorf("the start wrote %d entries through the linked ~/.codex", len(entries))
+	if _, err = os.ReadFile(filepath.Join(outside, "config.toml")); err != nil {
+		t.Errorf("the start removed config.toml through the linked ~/.codex: %v", err)
 	}
-	info, err := os.Lstat(filepath.Join(upper, ".codex"))
-	if err != nil || !info.IsDir() {
-		t.Fatalf("~/.codex in the home layer = %v, %v; want a directory", info, err)
-	}
-	if got, readErr := os.ReadFile(filepath.Join(upper, ".codex/config.toml")); readErr != nil || !strings.Contains(string(got), "Prefer small diffs.") {
-		t.Errorf("~/.codex/config.toml = %q, %v", got, readErr)
+	if _, err = os.Lstat(filepath.Join(upper, ".codex")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("~/.codex in the home layer: %v; want it removed", err)
 	}
 }
 

@@ -1,6 +1,9 @@
 package gitengine
 
 import (
+	"bytes"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,12 +29,36 @@ func configOf(t *testing.T, checkout string) map[string][]string {
 	return values
 }
 
-// listGit runs git as the reset does, its errors returned.
-func listGit(args ...string) (string, error) {
-	cmd := exec.Command("git", args...)
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
-	out, err := cmd.Output()
-	return string(out), err
+// resetGitIn runs git for a reset of the checkout at dir, its errors
+// returned.
+func resetGitIn(dir string) ResetGit {
+	return func(inCheckout bool, input []byte, args ...string) (string, error) {
+		cmd := exec.Command("git", append([]string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"}, args...)...)
+		cmd.Dir = "/"
+		if inCheckout {
+			cmd.Dir = dir
+		}
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
+		cmd.Stdin = bytes.NewReader(input)
+		out, err := cmd.Output()
+		return string(out), err
+	}
+}
+
+// freshOf is what a new repository gets from git init.
+func freshOf(t *testing.T) FreshSettings {
+	t.Helper()
+	dir := t.TempDir()
+	runCheckoutGit(t, dir, "init", "--quiet")
+	var fresh FreshSettings
+	var err error
+	if fresh.Config, err = os.ReadFile(filepath.Join(dir, ".git", "config")); err != nil {
+		t.Fatal(err)
+	}
+	if fresh.Exclude, err = os.ReadFile(filepath.Join(dir, ".git", "info", "exclude")); err != nil {
+		t.Fatal(err)
+	}
+	return fresh
 }
 
 func writeExec(t *testing.T, file, body string) {
@@ -90,6 +117,7 @@ func TestResetCarriedCheckoutRunsNothingItWrote(t *testing.T) {
 	writeExec(t, filepath.Join(gitDir, "config.worktree"), "[core]\n\tfsmonitor = "+filepath.Join(gitDir, "fsmonitor")+"\n")
 	writeExec(t, filepath.Join(gitDir, "objects", "info", "http-alternates"), "https://git.example.test/made-up/objects\n")
 	writeExec(t, filepath.Join(gitDir, "planted.inc"), "[core]\n\tfsmonitor = "+filepath.Join(gitDir, "fsmonitor")+"\n")
+	writeExec(t, filepath.Join(gitDir, "info", "exclude"), "work.txt\n")
 	if err = os.WriteFile(filepath.Join(checkout, ".lfsconfig"), []byte("[lfs]\n\turl = https://lfs.example.test/made-up\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -141,6 +169,19 @@ func TestResetCarriedCheckoutRunsNothingItWrote(t *testing.T) {
 	if got, want := configOf(t, checkout), configOf(t, fresh); !mapsEqual(got, want) {
 		t.Errorf("the reset checkout's settings are %v, want a new checkout's %v", got, want)
 	}
+	if _, statErr := os.Lstat(filepath.Join(fresh, ".git", "shallow")); statErr == nil {
+		t.Error("a new checkout is shallow")
+	}
+	wantExclude, err := os.ReadFile(filepath.Join(fresh, ".git", "info", "exclude"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(gitDir, "info", "exclude")); string(got) != string(wantExclude) {
+		t.Errorf(".git/info/exclude = %q, want a new checkout's %q", got, wantExclude)
+	}
+	if _, statErr := os.Lstat(filepath.Join(gitDir, "planted.inc")); statErr != nil {
+		t.Errorf("the reset removed .git/planted.inc, which nothing reads once the configuration is new: %v", statErr)
+	}
 	for _, rel := range []string{"hooks/pre-commit", "hooks/pre-push", "modules", "worktrees", "info/attributes", "config.worktree", "objects/info/http-alternates"} {
 		if _, statErr := os.Lstat(filepath.Join(gitDir, rel)); statErr == nil {
 			t.Errorf(".git/%s is still there", rel)
@@ -167,23 +208,30 @@ func TestResetCarriedCheckoutRunsNothingItWrote(t *testing.T) {
 		t.Errorf("the push reached the planted repository: %s", refs)
 	}
 
-	removed, err := e.TakeCheckoutReset("run-kept")
+	reset, err := e.TakeCheckoutReset("run-kept")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"core.fsmonitor", "credential.helper", "remote.origin.pushurl", ".git/hooks/pre-commit", ".git/modules", ".git/info/attributes", LFSConfigChanged} {
+	removed := reset.Removed
+	for _, want := range []string{"core.fsmonitor", "credential.helper", "remote.origin.pushurl", ".git/hooks/pre-commit", ".git/modules", ".git/info/attributes"} {
 		if !slices.Contains(removed, want) {
 			t.Errorf("the reset names %v, want %s among them", removed, want)
 		}
 	}
-	for _, name := range removed {
+	if slices.Contains(removed, ".git/planted.inc") {
+		t.Errorf("the reset names .git/planted.inc, which it left: %v", removed)
+	}
+	if !slices.Equal(reset.Notes, []string{LFSConfigChanged}) {
+		t.Errorf("the reset notes %q, want the .lfsconfig line alone", reset.Notes)
+	}
+	for _, name := range append(removed, reset.Notes...) {
 		for _, value := range []string{marks, gitDir, hooksPath, elsewhere, repo, "proxy.example", "lfs.example", "always", "matching"} {
 			if strings.Contains(name, value) {
 				t.Errorf("the reset names a value: %q", name)
 			}
 		}
 	}
-	if again, _ := e.TakeCheckoutReset("run-kept"); again != nil {
+	if again, _ := e.TakeCheckoutReset("run-kept"); again.Removed != nil || again.Notes != nil {
 		t.Errorf("the reset was given twice: %v", again)
 	}
 
@@ -230,11 +278,11 @@ func TestResetCarriedGitFollowsNoSymlink(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	fresh := []byte("[core]\n\trepositoryformatversion = 0\n\tbare = false\n")
-	removed, err := ResetCarriedGit(checkout, "", fresh, listGit)
+	reset, err := ResetCarriedGit(checkout, "", freshOf(t), resetGitIn(checkout))
 	if err != nil {
 		t.Fatal(err)
 	}
+	removed := reset.Removed
 	for _, name := range []string{"hooks", "modules", "info"} {
 		for _, file := range []string{"pre-commit", "attributes"} {
 			if _, statErr := os.Stat(filepath.Join(outside, name, file)); statErr != nil {
@@ -255,21 +303,29 @@ func TestResetCarriedGitFollowsNoSymlink(t *testing.T) {
 	}
 }
 
-// A reset that cannot write the new configuration fails with the error
-// and leaves the checkout's configuration as it was.
+// A reset that cannot write in .git fails with the error before it changes
+// anything.
 func TestResetCarriedGitLeavesTheConfigWholeOnError(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes through the read-only mode this test sets")
+	}
 	checkout := t.TempDir()
 	runCheckoutGit(t, checkout, "init", "--quiet")
-	before, err := os.ReadFile(filepath.Join(checkout, ".git", "config"))
+	runCheckoutGit(t, checkout, "config", "core.fsmonitor", "/made-up/monitor")
+	gitDir := filepath.Join(checkout, ".git")
+	before, err := os.ReadFile(filepath.Join(gitDir, "config"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeExec(t, filepath.Join(checkout, ".git", "config.cloudfield-new", "blocker"), "")
-	_, err = ResetCarriedGit(checkout, "", []byte("[core]\n\tbare = false\n"), listGit)
-	if err == nil || !strings.Contains(err.Error(), "directory not empty") {
-		t.Errorf("reset over a blocked new configuration = %v, want the error", err)
+	if err = os.Chmod(gitDir, 0o555); err != nil {
+		t.Fatal(err)
 	}
-	if after, _ := os.ReadFile(filepath.Join(checkout, ".git", "config")); string(after) != string(before) {
+	t.Cleanup(func() { _ = os.Chmod(gitDir, 0o755) })
+	_, err = ResetCarriedGit(checkout, "", freshOf(t), resetGitIn(checkout))
+	if !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("reset of a read-only .git = %v, want the permission error", err)
+	}
+	if after, _ := os.ReadFile(filepath.Join(gitDir, "config")); string(after) != string(before) {
 		t.Errorf("the configuration changed to %q", after)
 	}
 }

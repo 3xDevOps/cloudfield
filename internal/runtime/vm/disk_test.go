@@ -52,7 +52,7 @@ func (diskInCheckout) InstallVMCheckoutHead(context.Context, domain.RunID, *gues
 	return nil
 }
 
-func (diskInCheckout) CheckoutReset(domain.RunID, []string) error { return nil }
+func (diskInCheckout) CheckoutReset(domain.RunID, guest.Reset) error { return nil }
 
 // TestEveryDiskStatesItsFormatAndOnlyServerOverlaysBack launches a VM of
 // every kind and inspects each disk the engine hands Cloud Hypervisor: each

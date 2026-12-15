@@ -60,8 +60,8 @@ type GitEngine interface {
 	// reopen would.
 	ReoriginRunCheckout(ctx context.Context, run *domain.Run, origins map[domain.WorkspaceID]string, carried bool, resetAfter string) error
 	// TakeCheckoutReset returns, once, what the last reset of key's
-	// checkout after a confined sandbox removed from its git settings.
-	TakeCheckoutReset(key domain.RunID) ([]string, error)
+	// checkout after a confined sandbox did.
+	TakeCheckoutReset(key domain.RunID) (guest.Reset, error)
 	// KeptCheckoutOf reports a checkout a reopen would keep.
 	KeptCheckoutOf(key domain.RunID) (gitengine.KeptRunCheckout, error)
 	// CreateSpareCheckoutAt is CreateRunCheckoutAt for a spare session,

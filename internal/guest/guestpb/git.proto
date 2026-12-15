@@ -126,6 +126,8 @@ message Checkout {
   // the checkout's own and removes what git would run or follow, as
   // gitengine.ResetCarriedGit does.
   bytes settings = 11;
+  // exclude is the .git/info/exclude that goes with settings.
+  bytes exclude = 12;
 }
 
 message SetupReply {
@@ -137,6 +139,8 @@ message SetupReply {
 message CheckoutReset {
   string key = 1;
   repeated string removed = 2;
+  // notes are sentences the reset adds, such as where it moved something.
+  repeated string notes = 3;
 }
 
 message WatchAck {

@@ -1061,11 +1061,12 @@ session holds no GitHub login. Its home holds only:
   The session starts without it, and its timeline names up to 20 files
   left out and why. Codex's `developer_instructions` in
   `~/.codex/config.toml` pass the same limits and scanner, or are left
-  out the same way. Each start writes the session's own
-  `~/.codex/config.toml` anew to hold only them; what Codex saves there
-  lasts until the next start. A Standard Codex session also leaves them
-  out when they and its instructions do not fit one 128 KiB command-line
-  argument, and its timeline says so once per start.
+  out the same way. They reach Codex only in its launch's
+  `developer_instructions` setting; each start removes the session's own
+  `~/.codex/config.toml`, so what Codex saves there lasts until the next
+  start. A Standard Codex session also leaves them out when they and its
+  instructions do not fit one 128 KiB command-line argument, and its
+  timeline says so once per start.
 
 Nothing else of your home is in it. What the session writes in its home
 stays in the session, not in your home. A carried session has none of
@@ -1140,21 +1141,40 @@ session removes the push URLs and URL rewrites from all of them in each
 checkout it keeps, so those a carried session wrote do not count at its
 next start.
 
-The first start of a session as an ordinary session after a carried
-sandbox gives each checkout it keeps the `.git/config` a new checkout of
-the session gets, written whole by a rename, and removes the hooks other
-than git's `*.sample` files, `.git/config.worktree`,
-`.git/info/attributes`, `.git/modules`, `.git/worktrees`,
-`.git/commondir` and `.git/objects/info/alternates` and
-`http-alternates`. Nothing a carried session wrote there runs, or decides
-where git sends your credentials, in the ordinary session. A timeline note
-names the keys and paths removed, never their values; a key whose
-subsection is not a plain name, such as `url.<base>.insteadOf`, shows as
-`url.*.insteadof`. A failed reset fails the start with its error and
-leaves `.git/config` as it was. Settings git reads from tracked files,
-`.lfsconfig` and `.gitmodules`, stay in the work tree; the note says
-`.lfsconfig in the work tree differs from the base commit` when that file
-is new or changed, since git-lfs takes its server from it.
+A session starts as an ordinary session after a carried sandbox only
+after its owner allows it. That first ordinary start resets each
+checkout the session keeps before the agent runs:
+
+- `.git/config` and `.git/info/exclude` become the files a new checkout
+  of the session gets, each written whole by a rename, so either file is
+  the old one or the new one, never part of both.
+- It removes the hooks other than git's `*.sample` files,
+  `.git/config.worktree`, `.git/info/attributes`, `.git/info/grafts`,
+  `.git/modules`, `.git/worktrees`, `.git/commondir`,
+  `.git/objects/info/alternates` and `http-alternates`, `.git/shallow`,
+  `.git/branches`, `.git/remotes`, `.git/refs/replace`, the state of an
+  unfinished merge, rebase, cherry-pick, revert or bisect, and `rr-cache`.
+  A new checkout is never shallow.
+- It clears the assume-unchanged and skip-worktree marks in the index,
+  so `git status` shows every change to a tracked file.
+- A `.git` directory anywhere in the work tree, any other directory git
+  takes for a repository, such as a bare one, and a submodule's
+  directory with files in it, are moved under a new
+  `.git/cloudfield-set-aside-<n>/`, with any uncommitted work in them.
+  The note gives the command that puts each back:
+  `mv <to> <path>`, or `git submodule update --init <path>` for a
+  submodule. A `.git` file below the top of the work tree is removed.
+
+Nothing a carried session wrote there runs, or decides where git sends
+your credentials, in the ordinary session. A timeline note names the
+keys and paths removed, never their values; a key whose subsection is
+not a plain name, such as `url.<base>.insteadOf`, shows as
+`url.*.insteadof`. A failed reset fails the start with its error; the
+next start runs the reset again, and its note also names what the failed
+attempt removed. Settings git reads from tracked files, `.lfsconfig` and
+`.gitmodules`, stay in the work tree; the note says `.lfsconfig in the
+work tree differs from the base commit.` when that file is new or
+changed, since git-lfs takes its server from it.
 
 A session that ran as a carried session before, or whose parent session
 runs as one, never starts as an ordinary session. When it cannot run as a
