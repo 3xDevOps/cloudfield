@@ -340,6 +340,10 @@ func (x storeSetupTx) RuleOff(ctx context.Context, tx *sql.Tx, m domain.MemberID
 	return x.db.SetupRuleOff(ctx, tx, m, ruleID, w)
 }
 
+func (x storeSetupTx) RuleSeen(ctx context.Context, tx *sql.Tx, m domain.MemberID, ruleID string) (RuleSeen, error) {
+	return x.db.SetupRuleSeen(ctx, tx, m, ruleID)
+}
+
 // TestSetupTypedLineMatchesItsExactWords: a typed line saved again with
 // other case or spacing is a new rule, and the save turns the old one off;
 // only surrounding spaces are ignored.
