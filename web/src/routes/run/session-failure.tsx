@@ -41,17 +41,25 @@ type SessionFailure =
   | { kind: 'adapter'; title: string; detail?: string; seq?: number }
   | { kind: 'auth'; detail?: string; seq?: number; stopped: boolean }
 
-const callPath = /^(?:[a-z][\w-]*(?:[./][\w-]+)*: )+/
-
-/** What the agent said, as `acphost: session/prompt: {"code":-32000,"message":"Authentication required"}` carries it: the message alone. */
+/**
+ * What the agent said, without the calls the server wrapped it in:
+ * `open the agent conversation: acphost: session/new: {"code":-32000,"message":"Authentication required"}; <advice>`
+ * reads `Authentication required; <advice>`. Text with no JSON object stays as it is.
+ */
 function agentWords(detail: string): string {
-  const said = detail.replace(callPath, '')
-  try {
-    const { message } = JSON.parse(said) as { message?: unknown }
-    return typeof message === 'string' && message ? message : said
-  } catch {
-    return said
+  const start = detail.indexOf('{"')
+  if (start < 0) return detail
+  for (let end = detail.indexOf('}', start); end >= 0; end = detail.indexOf('}', end + 1)) {
+    let said: unknown
+    try {
+      said = JSON.parse(detail.slice(start, end + 1))
+    } catch {
+      continue
+    }
+    const message = (said as { message?: unknown } | null)?.message
+    return typeof message === 'string' && message ? message + detail.slice(end + 1) : detail
   }
+  return detail
 }
 
 function sessionFailure(session: AcpSession | undefined): SessionFailure | null {

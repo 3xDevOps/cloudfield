@@ -312,6 +312,17 @@ describe('a launched session whose agent failed to start', () => {
     expect(view.container.textContent).not.toMatch(/acphost|session\/prompt|-32000|[{}"]/)
   })
 
+  it('quotes the agent and keeps the advice after it for a conversation the agent refused to open', () => {
+    const advice = "; Ada's Claude Code login may be signed out. Sign in: cloudfield terminal, then claude's own sign-in."
+    renderCallout(failed('open the agent conversation: acphost: session/new: {"code":-32000,"message":"Authentication required"}' + advice))
+    expect(screen.getByText('Authentication required' + advice, { selector: 'pre' })).toBeDefined()
+  })
+
+  it('keeps a refusal with no JSON in it as the server wrote it', () => {
+    renderCallout(failed('open the agent conversation: not logged in'))
+    expect(screen.getByText('open the agent conversation: not logged in', { selector: 'pre' })).toBeDefined()
+  })
+
   it('keeps "send your message again" for a refused turn on an agent that is asleep', () => {
     useStore.setState({ acpSessions: {}, agentList: null, info: serverInfo })
     const store = useStore.getState()
