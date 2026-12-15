@@ -332,8 +332,9 @@ func TestAReportedOutcomeComesBeforeARefusal(t *testing.T) {
 	phone.expectNone(t, testQuiet)
 }
 
-// The sink hears of a refusal once: not again when it is foremost again
-// after an agent's request.
+// The sink hears of a refusal once: when it is foremost again after an
+// agent's request, the request's message is cleared and the refusal is not
+// shown again.
 func TestTheSinkHearsOfARefusalOnce(t *testing.T) {
 	h := newHarness(t)
 	if err := h.svc.Close(); err != nil {
@@ -352,11 +353,91 @@ func TestTheSinkHearsOfARefusalOnce(t *testing.T) {
 	heard.expect(t, fmt.Sprintf("%s needs %q, answered by %q", run.ID, "Permission requested", "p1"))
 	h.runs.set(run.ID)
 	h.publish(run, events.RunInputPayload{})
+	heard.cleared(t, run.ID)
+}
+
+// cleared expects the sink's next word of run to clear its need, and no
+// other need of it after.
+func (s *sink) cleared(t *testing.T, run domain.RunID) {
+	t.Helper()
 	select {
-	case got := <-heard.heard:
-		t.Fatalf("after the request the sink heard %q, want nothing", got)
+	case got := <-s.heard:
+		if got != string(run)+" needs nothing" {
+			t.Fatalf("sink heard %q, want the need cleared", got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the sink's need was not cleared")
+	}
+	select {
+	case got := <-s.heard:
+		t.Fatalf("after the clear the sink heard %q, want nothing", got)
 	case <-time.After(testQuiet):
 	}
+}
+
+// What was shown in place of a refusal its owner was told of goes when it
+// ends, as it would if the session needed nothing: the refusal is not
+// pushed or shown again.
+func TestAToldRefusalClearsWhatWasShownInItsPlace(t *testing.T) {
+	told := func(t *testing.T, task string) (*harness, *device, *sink, *domain.Run) {
+		t.Helper()
+		h := newHarness(t)
+		if err := h.svc.Close(); err != nil {
+			t.Fatal(err)
+		}
+		heard := &sink{heard: make(chan string, 64)}
+		h.sink = heard
+		h.start()
+		phone := h.subscribe(h.ada)
+		h.level(h.ada, protocol.NotifyAll)
+		run := h.run(h.ada, task, domain.LaunchACP)
+		h.refuse(run, run.ID, ceiling)
+		phone.expect(t, notification{Title: task, Body: clip("Diff not current: "+ceiling, maxBodyRunes), Run: string(run.ID)})
+		heard.expect(t, fmt.Sprintf("%s needs %q, answered by %q", run.ID, clip("Diff not current: "+ceiling, maxBodyRunes), ""))
+		h.clock.advance(time.Hour)
+		return h, phone, heard, run
+	}
+	t.Run("an answered request", func(t *testing.T) {
+		h, phone, heard, run := told(t, "Tidy the build")
+		h.runs.set(run.ID, domain.RunInputRequest{ID: "p1", SessionID: "s1", Kind: "permission"})
+		h.publish(run, events.RunInputPayload{PendingInputs: h.runs.PendingInputs(run.ID)})
+		phone.expect(t, notification{Title: "Tidy the build", Body: "Permission requested", Run: string(run.ID)})
+		heard.expect(t, fmt.Sprintf("%s needs %q, answered by %q", run.ID, "Permission requested", "p1"))
+		h.runs.set(run.ID)
+		h.publish(run, events.RunInputPayload{})
+		phone.expect(t, notification{Title: "Tidy the build", Body: clearedBody, Run: string(run.ID), Clear: true})
+		heard.cleared(t, run.ID)
+		phone.expectNone(t, testQuiet)
+	})
+	t.Run("a review accepted", func(t *testing.T) {
+		h, phone, heard, run := told(t, "Bump deps")
+		h.finish(run)
+		phone.expect(t, notification{Title: "Bump deps", Body: finishedBody, Run: string(run.ID)})
+		heard.expect(t, fmt.Sprintf("%s needs %q, answered by %q", run.ID, finishedBody, ""))
+		if _, _, err := h.db.SetRunReview(h.ctx, run.ID, domain.ReviewAccepted, domain.ReviewReady); err != nil {
+			t.Fatal(err)
+		}
+		h.publish(run, events.RunReviewPayload{Review: domain.ReviewAccepted})
+		phone.expect(t, notification{Title: "Bump deps", Body: clearedFinishedBody, Run: string(run.ID), Clear: true})
+		heard.cleared(t, run.ID)
+		phone.expectNone(t, testQuiet)
+	})
+	t.Run("a failure seen", func(t *testing.T) {
+		h, phone, heard, run := told(t, "Fix the docs")
+		if _, err := h.db.FinishRunReported(h.ctx, run.ID, domain.RunNeedsAttention, "agent reported failure", domain.ActivityFailed, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		h.publish(run, events.RunStatusPayload{To: domain.RunNeedsAttention, Activity: domain.ActivityFailed, OutcomeUnseen: true})
+		phone.expect(t, notification{Title: "Fix the docs", Body: "Agent reported failure, review the result", Run: string(run.ID)})
+		heard.expect(t, fmt.Sprintf("%s needs %q, answered by %q", run.ID, "Agent reported failure, review the result", ""))
+		if _, err := h.db.ClearRunOutcomeUnseen(h.ctx, run.ID, h.ada.ID); err != nil {
+			t.Fatal(err)
+		}
+		h.publish(run, events.RunOutcomeSeenPayload{})
+		phone.expect(t, notification{Title: "Fix the docs", Body: clearedBody, Run: string(run.ID), Clear: true})
+		heard.cleared(t, run.ID)
+		phone.expectNone(t, testQuiet)
+	})
 }
 
 // At most one refusal push an hour for a session, on every device.

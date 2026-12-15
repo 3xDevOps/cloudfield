@@ -384,6 +384,9 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 	// stamped is every need this watcher recorded told, as it set out to
 	// hand it on.
 	stamped := map[string]bool{}
+	// pushed and sunk are the need without a stamp that devices and the
+	// sink last took, empty once one with a stamp replaced it there.
+	var pushed, sunk string
 	for {
 		run, n, inputs, held, err := s.readInputs(ctx, id)
 		if err == nil {
@@ -417,6 +420,7 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 			}
 			clear(announced)
 			clear(stamped)
+			pushed, sunk = "", ""
 			// A device still to be told keeps its entry for the next try.
 			for device, member := range offered {
 				if member == "" {
@@ -455,6 +459,37 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 		if n != nil && !stamped[n.key] && (n.told || n.stamp == nil && !n.since.IsZero() && n.since.Before(s.startedAt())) {
 			announced[n.key] = true
 		}
+		// A told refusal is not shown again, so what was shown in its place
+		// goes as it would if the run needed nothing.
+		if n != nil && n.stamp != nil && announced[n.key] {
+			if ended := pushed; ended != "" {
+				stale := map[[2]string]domain.MemberID{}
+				for device, member := range offered {
+					if device[0] == ended {
+						stale[device] = member
+					}
+				}
+				if err = s.withdraw(ctx, run, id, stale, ""); err != nil {
+					slog.Warn("push: a device was not told a need ended; trying again later", "run", id, "in", retry, "error", err)
+					wake = time.After(retry)
+				} else {
+					pushed = ""
+				}
+				for device := range offered {
+					if _, left := stale[device]; device[0] == ended && !left {
+						delete(offered, device)
+					}
+				}
+			}
+			if sunk != "" {
+				if err = s.sinkClear(ctx, run, id, inputs, held); err != nil {
+					slog.Warn("push: the sink did not clear a need; trying again later", "run", id, "in", retry, "error", err)
+					wake = time.After(retry)
+				} else {
+					shown, sunk = "", ""
+				}
+			}
+		}
 		if n != nil && !announced[n.key] && !stamped[n.key] && n.quietUntil.After(s.now()) {
 			wake = time.After(n.quietUntil.Sub(s.now()))
 		} else if n != nil && (!announced[n.key] || shown != "" && shown != n.key && n.stamp == nil) {
@@ -474,12 +509,19 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 					continue
 				}
 			} else if !announced[n.key] && s.offer(ctx, run, n, offered) {
+				pushed = ""
+				if n.stamp == nil {
+					pushed = n.key
+				}
 				continue
 			} else if err = s.sink.Need(ctx, run, Need{Key: n.key, Body: n.body, Answer: n.answer, Member: n.member}); err != nil {
 				slog.Warn("push: the sink did not take a need; trying again later", "run", id, "in", retry, "error", err)
 				wake = time.After(retry)
 			} else {
-				announced[n.key], shown = true, n.key
+				announced[n.key], shown, sunk = true, n.key, ""
+				if n.stamp == nil {
+					sunk = n.key
+				}
 			}
 		}
 		select {
