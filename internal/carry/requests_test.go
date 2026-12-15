@@ -3,11 +3,13 @@ package carry_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
@@ -156,6 +158,44 @@ func TestRequestDecisions(t *testing.T) {
 		}
 	})
 
+	t.Run("merge of a pull request changed since it was shown asks again", func(t *testing.T) {
+		f := newFixture(t)
+		r := f.confined(t, f.owner.ID)
+		changed := &changedMerger{svc: f.svc, run: *r}
+		f.svc.SetMerger(changed)
+		id := raise(t, f, r, carry.RequestMerge)
+		got, err := f.svc.Decide(ctx, r.ID, id, true, person(f.owner))
+		if err != nil || got.State != carry.RequestWithdrawn {
+			t.Fatalf("merge: %+v %v", got, err)
+		}
+		if stored, err := f.svc.Get(ctx, id); err != nil || stored.State != carry.RequestWithdrawn {
+			t.Fatalf("stored: %+v %v", stored, err)
+		}
+		waiting, err := f.svc.Waiting(ctx, r.ID)
+		if err != nil || len(waiting) != 1 || waiting[0].ID == id || waiting[0].Head != "n2" {
+			t.Fatalf("waiting: %+v %v", waiting, err)
+		}
+		if _, ok := f.sessions.Shown()[waiting[0].ID]; !ok {
+			t.Fatal("the new request shows no Needs you item")
+		}
+		if _, ok := f.sessions.Shown()[id]; ok {
+			t.Fatal("the withdrawn request still shows")
+		}
+	})
+
+	t.Run("protected destination asks the person to publish", func(t *testing.T) {
+		f := newFixture(t)
+		r := f.confined(t, f.owner.ID)
+		id := raise(t, f, r, carry.RequestProtected)
+		if title := f.sessions.Shown()[id]; title != "Publish fix-login-form: GitHub protects it from "+string(r.ID)+"'s push" {
+			t.Fatalf("title %q", title)
+		}
+		got, err := f.svc.Decide(ctx, r.ID, id, true, person(f.owner))
+		if err != nil || got.State != carry.RequestDone {
+			t.Fatalf("publish myself: %+v %v", got, err)
+		}
+	})
+
 	t.Run("publish myself or not now", func(t *testing.T) {
 		f := newFixture(t)
 		r := f.confined(t, f.owner.ID)
@@ -282,4 +322,20 @@ func TestCarriedMailRule(t *testing.T) {
 	if sunk := f.sink.Refusals(); len(sunk) != 1 || sunk[0].Kind != carry.RefuseMail {
 		t.Fatalf("mail refusal not recorded: %+v", sunk)
 	}
+}
+
+// changedMerger merges nothing: like the merger of a pull request whose head
+// moved since the person was shown it, it raises a new request for the new
+// head and returns reason.ErrShownChanged.
+type changedMerger struct {
+	svc *carry.Service
+	run domain.Run
+}
+
+func (m *changedMerger) MergePR(ctx context.Context, r carry.Request) (string, error) {
+	r.Head = "n2"
+	if _, err := m.svc.RequestMerge(ctx, m.run, r.WorkspaceID, r); err != nil {
+		return "", err
+	}
+	return "", fmt.Errorf("merge #%d: %w", r.PRNumber, reason.ErrShownChanged)
 }

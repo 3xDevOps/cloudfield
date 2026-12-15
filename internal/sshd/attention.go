@@ -375,7 +375,7 @@ func carryOptions(kind carry.RequestKind) []protocol.AttentionOption {
 		allow = "Merge"
 	case carry.RequestGitHubLogin:
 		allow = "Connect GitHub"
-	case carry.RequestPublish:
+	case carry.RequestPublish, carry.RequestProtected:
 		allow = "Publish myself"
 	}
 	return []protocol.AttentionOption{
