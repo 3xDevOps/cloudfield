@@ -106,8 +106,9 @@ func HiddenHomePaths(homePath string, agentLogins []string) ([]string, error) {
 }
 
 // HomeReason is reason.HomeLinks when a path the confined view of the home
-// at homePath must hide is linked, as HiddenHomePaths finds; such a home
-// starts its sandbox unconfined. It is "" for a home that can be confined
+// at homePath must hide is linked, or a git configuration file includes one
+// outside the home or more than the view reads, as HiddenHomePaths finds;
+// such a home starts its sandbox unconfined. It is "" for a home that can be confined
 // or for no home, and an error when the home cannot be read.
 func HomeReason(homePath string, agentLogins []string) (reason.Reason, error) {
 	if homePath == "" {
@@ -121,7 +122,8 @@ func HomeReason(homePath string, agentLogins []string) (reason.Reason, error) {
 }
 
 // linkError is a path to hide that a symlink, a non-directory or a second
-// name stands in the way of.
+// name stands in the way of, or a git configuration include the view does
+// not read.
 type linkError string
 
 func (e linkError) Error() string { return string(e) }
@@ -211,11 +213,14 @@ func secretGitConfigs(home *os.Root) ([]string, error) {
 	var found []string
 	seen := map[string]bool{}
 	queue := slices.Clone(gitConfigs)
-	for len(queue) > 0 && len(seen) < 32 {
+	for len(queue) > 0 {
 		rel := queue[0]
 		queue = queue[1:]
 		if seen[rel] {
 			continue
+		}
+		if len(seen) == maxGitConfigs {
+			return nil, &HideError{Path: rel, Err: linkError("it is one git configuration include too many to read")}
 		}
 		seen[rel] = true
 		if err := plainPath(home, rel); err != nil {
@@ -225,7 +230,10 @@ func secretGitConfigs(home *os.Root) ([]string, error) {
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, &HideError{Path: rel, Err: err}
 		}
-		includes, secret := scanGitConfig(rel, data)
+		includes, secret, err := scanGitConfig(rel, data)
+		if err != nil {
+			return nil, &HideError{Path: rel, Err: err}
+		}
 		if secret {
 			found = append(found, rel)
 		}
@@ -236,9 +244,18 @@ func secretGitConfigs(home *os.Root) ([]string, error) {
 
 // scanGitConfig returns the files beneath the home that the configuration
 // at rel includes, and whether it holds a credential of its own.
-func scanGitConfig(rel string, data []byte) (includes []string, secret bool) {
+func scanGitConfig(rel string, data []byte) (includes []string, secret bool, err error) {
+	section := ""
 	for line := range strings.Lines(string(data)) {
-		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
+		line = strings.TrimSpace(line)
+		if userinfoPassword.MatchString(line) {
+			secret = true
+		}
+		if strings.HasPrefix(line, "[") {
+			section = strings.ToLower(strings.TrimLeft(line, "["))
+			continue
+		}
+		key, value, ok := strings.Cut(line, "=")
 		if !ok {
 			continue
 		}
@@ -246,17 +263,20 @@ func scanGitConfig(rel string, data []byte) (includes []string, secret bool) {
 		switch {
 		case key == "helper" && !slices.Contains(gitHelpers, value):
 			secret = true
-		case key == "path":
-			if inc, ok := includedPath(rel, value); ok {
-				includes = append(includes, inc)
+		case key == "path" && strings.HasPrefix(section, "include"):
+			inc, ok := includedPath(rel, value)
+			if !ok {
+				return nil, false, linkError(fmt.Sprintf("it includes %s, outside the home", value))
 			}
-		}
-		if userinfoPassword.MatchString(value) {
-			secret = true
+			includes = append(includes, inc)
 		}
 	}
-	return includes, secret || len(secretscan.Scan(rel, data)) > 0
+	return includes, secret || len(secretscan.Scan(rel, data)) > 0, nil
 }
+
+// maxGitConfigs bounds the git configuration files, includes among them,
+// a home's view reads.
+const maxGitConfigs = 32
 
 // gitHelpers are the credential helpers that keep no credential in the
 // configuration itself; an empty one resets the list.
