@@ -211,12 +211,16 @@ func screenError(method string, err error) *protocol.Error {
 }
 
 // screenReply is what leaves the socket of a call of accessTiers: its
-// result through the screen, or its error through the text rule, without
-// the error's data. returned reports whether that holds text the call
-// returned, which a reply the screen refused does not.
+// result or its error through the screen, without the error's data.
+// returned reports whether that holds text the call returned, which a
+// reply the screen refused does not.
 func screenReply(method string, shape secretscreen.Shape, params, result json.RawMessage, rpcErr *protocol.Error) (_ json.RawMessage, _ *protocol.Error, returned bool) {
 	if rpcErr != nil {
-		return nil, &protocol.Error{Code: rpcErr.Code, Message: secretscreen.Text(rpcErr.Message)}, true
+		msg, err := secretscreen.ErrorText(rpcErr.Message)
+		if err != nil {
+			return nil, screenError(method, err), false
+		}
+		return nil, &protocol.Error{Code: rpcErr.Code, Message: msg}, true
 	}
 	result, err := secretscreen.Reply(shape, params, result)
 	if err != nil {

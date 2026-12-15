@@ -117,6 +117,29 @@ func TestOnlyWhatTheScreenPassesIsStored(t *testing.T) {
 	}
 }
 
+// TestAnAccessErrorWithABeginLineIsRecordedAsRefused: an access method's
+// error holding a BEGIN line is recorded as the screen's refusal alone, in
+// its card, action record and the conversation's notice.
+func TestAnAccessErrorWithABeginLineIsRecordedAsRefused(t *testing.T) {
+	t.Cleanup(tools.AccessMethodForTest(testReview, true, secretscreen.Shape{Fields: []string{"state"}}))
+	t.Cleanup(tools.AccessMethodForTest(testRead, false, secretscreen.Shape{Fields: []string{"title"}}))
+	reply := fixedReply{err: &protocol.Error{Code: protocol.CodeInternal, Message: "Qp4before -----BEGIN TESTONLY KEY-----\nQp4body"}}
+	w := newCardWorld(t)
+	for _, method := range []string{testReview, testRead} {
+		row := w.settled(callOnCard(t, w, "card-"+method, method, reply))
+		if row.State != protocol.AssistantCardFailed || strings.Contains(row.Error+row.Result, "Qp4") || !strings.Contains(row.Error, "credential file: not read") {
+			t.Errorf("card %s = %s, error %q, result %s; want failed with the refusal alone", row.ID, row.State, row.Error, row.Result)
+		}
+	}
+	log, err := os.ReadFile(w.svc.logPath(w.member))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(log), "Qp4") {
+		t.Errorf("conversation log = %s, want no text of the error", log)
+	}
+}
+
 // testRefused is a confirmed method only accessTiers lists, whose Shape
 // lists no fields, for the tests.
 const testRefused = "test.refused"
