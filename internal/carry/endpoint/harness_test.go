@@ -216,6 +216,7 @@ type env struct {
 	carry    *fakeCarry
 	store    *fakeStore
 	creds    *fakeCredentials
+	repos    fakeRepos
 	bus      *fakeBus
 	srv      *httptest.Server
 	base     string
@@ -269,6 +270,7 @@ func newEnv(t *testing.T, opts envOptions) *env {
 	e.carry = &fakeCarry{confined: map[domain.RunID]bool{testRun: true}, allowed: map[string]bool{}}
 	e.creds = &fakeCredentials{token: forgetest.Token}
 	e.bus = &fakeBus{}
+	e.repos = fakeRepos{testWS: e.wsRepo}
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -280,7 +282,7 @@ func newEnv(t *testing.T, opts envOptions) *env {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(state) })
 	e.h, err = New(Config{
-		Carry: e.carry, Store: e.store, Repos: fakeRepos{testWS: e.wsRepo}, Credentials: e.creds, Bus: e.bus,
+		Carry: e.carry, Store: e.store, Repos: e.repos, Credentials: e.creds, Bus: e.bus,
 		StateDir: state, HookCommand: self,
 		Forge: Forge{GitURL: e.f.URL, APIURL: e.f.URL, CAFile: e.f.CAFile},
 	})

@@ -3,6 +3,8 @@ package endpoint
 import (
 	"context"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -387,5 +389,46 @@ func TestEndpointNoLoginRaisesLoginRequest(t *testing.T) {
 	e.carry.mu.Unlock()
 	if len(logins) != 1 || logins[0].Branch != testBranch || logins[0].WorkspaceID != testWS {
 		t.Fatalf("login requests %+v, want one for %s", logins, testBranch)
+	}
+}
+
+// TestEndpointExtraRepositoryOwnBranch holds that each repository of a
+// session takes only that repository's own branch.
+func TestEndpointExtraRepositoryOwnBranch(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, envOptions{})
+	const libWS domain.WorkspaceID = "ws-lib"
+	const libBranch = "cloudfield/lib-fix"
+	libBase := e.f.CreateRepo("acme/lib", forgetest.RepoOptions{})
+	libRepo := filepath.Join(t.TempDir(), "lib.git")
+	hostGit(t, e.f, "", "clone", "--quiet", "--bare", e.f.GitURL("acme/lib"), libRepo)
+	e.repos[libWS] = libRepo
+	e.store.mu.Lock()
+	e.store.wss[libWS] = domain.Workspace{ID: libWS, Name: "lib", Origin: "https://github.com/acme/lib.git"}
+	e.store.mu.Unlock()
+	run, _ := e.store.GetRun(t.Context(), testRun)
+	run.Extras = []domain.RunRepo{{WorkspaceID: libWS, Name: "lib", Branch: libBranch, BaseBranch: "main", BaseCommit: libBase}}
+	e.store.setRun(*run)
+
+	lib := filepath.Join(t.TempDir(), "lib")
+	e.git(t, "", "clone", "--quiet", e.srv.URL+"/"+string(libWS)+".git", lib)
+	if err := os.WriteFile(filepath.Join(lib, "lib.txt"), []byte("lib"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.git(t, lib, "add", "-A")
+	e.git(t, lib, "commit", "--quiet", "-m", "lib change")
+	head := e.git(t, lib, "rev-parse", "HEAD")
+	out, err := e.gitErr(lib, "push", "origin", "HEAD:"+testBranch)
+	if err == nil || !strings.Contains(out, msgRefOnly(libBranch, "refs/heads/"+testBranch)) {
+		t.Fatalf("push of the primary's branch to the extra repository = %v:\n%s", err, out)
+	}
+	if out, err = e.gitErr(lib, "push", "origin", "HEAD:"+libBranch); err != nil {
+		t.Fatalf("push of the extra repository's own branch: %v\n%s", err, out)
+	}
+	if got := e.f.Ref("acme/lib", "refs/heads/"+libBranch); got != head {
+		t.Fatalf("the forge's lib branch is %q, want %s", got, head)
+	}
+	if got := e.f.Ref(e.fullName, "refs/heads/"+libBranch); got != "" {
+		t.Fatalf("the primary repository took the lib branch at %s", got)
 	}
 }
