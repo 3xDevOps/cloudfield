@@ -22,6 +22,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/adapter"
 	"github.com/3xDevOps/cloudfield/internal/assistant"
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/connector"
 	"github.com/3xDevOps/cloudfield/internal/control"
@@ -245,6 +246,7 @@ type Server struct {
 	gitView   *gitengine.View
 	pty       *ptyhost.Host
 	sched     *scheduler.Scheduler
+	carry     *carry.Service
 	disk      *storageGauge
 	signing   *signing.Service
 	assistant *assistant.Service
@@ -580,6 +582,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	}); err != nil {
 		return nil, err
 	}
+	s.carry = s.newCarry()
 	s.disk = newStorageGauge(Deps{DataDir: cfg.DataDir, Spares: s.db.WithSpares(), Runs: s.sched, Runtime: s.rt})
 	authMu := &ctxlock.Mutex{}
 	if s.evidence, err = evidence.New(evidence.Config{
@@ -618,6 +621,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		Git:             lazyGit{s.git},
 		PTY:             s.pty,
 		Runs:            s.sched,
+		Carry:           s.carry,
 		Recovered:       s.sched.RecoveryReady(),
 		Control:         s.control,
 		Homes:           homes,
