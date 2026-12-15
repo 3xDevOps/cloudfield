@@ -19,14 +19,11 @@ type stalledChannel struct {
 	aborted chan struct{}
 	written bytes.Buffer
 	stall   bool
-	// entered is closed once a stalled Write has begun.
-	entered chan struct{}
 }
 
 func (c *stalledChannel) Read([]byte) (int, error) { return 0, io.EOF }
 func (c *stalledChannel) Write(p []byte) (int, error) {
 	if c.stall {
-		close(c.entered)
 		<-c.aborted
 		return 0, io.ErrClosedPipe
 	}
@@ -49,20 +46,13 @@ func refusedFrame(frameTimeout time.Duration) (*controlFrameReader, *stalledChan
 
 func TestControlBusyAnswerKeepsFrameDeadline(t *testing.T) {
 	t.Parallel()
-	input, ch := refusedFrame(time.Hour)
+	input, ch := refusedFrame(200 * time.Millisecond)
 	ch.stall = true
-	ch.entered = make(chan struct{})
 	input.ended = true
 	done := make(chan bool, 1)
 	go func() {
 		done <- refuseControlFrame(ch, bufio.NewReader(strings.NewReader("")), input, []byte(`{"jsonrpc":"2.0","id":9,`), errMemberFrameBusy)
 	}()
-	// Only once the answer is stuck in Write does the frame's hour pass.
-	<-ch.entered
-	input.mu.Lock()
-	input.started = input.started.Add(-2 * time.Hour)
-	input.mu.Unlock()
-	input.expire()
 	select {
 	case usable := <-done:
 		if usable {
