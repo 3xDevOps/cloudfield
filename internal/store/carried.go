@@ -30,6 +30,13 @@ const (
 // allowed from its current state.
 var ErrCarryTransition = errors.New("store: carried tree state change not allowed")
 
+// CarryAdoptError names the first session AdoptCarriedTrees cannot carry.
+type CarryAdoptError struct{ Run domain.RunID }
+
+func (e *CarryAdoptError) Error() string {
+	return fmt.Sprintf("session %s is not a live session of yours that nobody carries", e.Run)
+}
+
 // CarriedTree is a member's mark on a session tree, by its root. Version
 // counts its changes; GrantID and GrantVersion are the member's grant in
 // the workspace when the mark was set at launch.
@@ -183,7 +190,7 @@ func (d *DB) AdoptCarriedTrees(ctx context.Context, member domain.MemberID, root
 				AND NOT EXISTS (SELECT 1 FROM carried_trees WHERE member_id = ?2 AND root_run_id = ?1)`,
 				root, member).Scan(&ws)
 			if errors.Is(err, sql.ErrNoRows) {
-				return fmt.Errorf("%w: %s is not a live session of yours that is carried by nobody", ErrCarryTransition, root)
+				return &CarryAdoptError{Run: root}
 			}
 			if err != nil {
 				return fmt.Errorf("store: read session %s: %w", root, err)

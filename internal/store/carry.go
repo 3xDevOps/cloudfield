@@ -25,6 +25,8 @@ type CarryStore interface {
 	// NewestCarrySandbox returns run's newest sandbox, or ErrNotFound.
 	NewestCarrySandbox(ctx context.Context, run domain.RunID) (CarrySandbox, error)
 	MarkedCarryRuns(ctx context.Context) (map[domain.RunID]bool, error)
+	// CarriedTreeOf returns member's row of run's tree, or ErrNotFound.
+	CarriedTreeOf(ctx context.Context, member domain.MemberID, run domain.RunID) (*CarriedTree, error)
 
 	LiftCarry(ctx context.Context, l CarryLift) error
 	UndoCarryLift(ctx context.Context, member domain.MemberID, root domain.RunID, by domain.MemberID, device string, at time.Time) error
