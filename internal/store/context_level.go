@@ -201,7 +201,7 @@ func (d *DB) Drops(ctx context.Context, r contextlevel.Ref) ([]contextlevel.Drop
 }
 
 func (d *DB) TreeRuns(ctx context.Context, root domain.RunID) ([]contextlevel.TreeRun, error) {
-	rows, err := d.db.QueryContext(ctx, `SELECT id, member_id FROM runs
+	rows, err := d.db.QueryContext(ctx, `SELECT id, member_id FROM visible_runs
 		WHERE id = ?1 OR id IN (SELECT run_id FROM run_children WHERE root_run_id = ?1) ORDER BY created_at, id`, root)
 	if err != nil {
 		return nil, fmt.Errorf("store: session tree %s: %w", root, err)
