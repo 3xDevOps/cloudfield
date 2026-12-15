@@ -140,7 +140,7 @@ func TestShareSuggestionChecksDeviceAndVersion(t *testing.T) {
 		t.Fatal("expected the exact proposed quote")
 	}
 	for _, action := range []string{"dismiss", "share"} {
-		if _, err := peerResolveSuggestion(e.srv, ctx, e.u.ID, choice(action), resolve); err != nil || chosen != action {
+		if _, err = peerResolveSuggestion(e.srv, ctx, e.u.ID, choice(action), resolve); err != nil || chosen != action {
 			t.Errorf("choice %s: %v", action, err)
 		}
 	}
@@ -150,7 +150,7 @@ func TestShareSuggestionChecksDeviceAndVersion(t *testing.T) {
 
 	admin := ctxFor(connIdentity{member: e.a.ID, device: device(e.a.ID)})
 	for _, failure := range []error{errors.New("synthetic detail"), context.DeadlineExceeded, nil} {
-		out, err := peerSuggestions(e.srv, admin, e.a.ID, list, func(_ context.Context, d peer.Device, _ domain.WorkspaceID) ([]protocol.PeerSuggestion, error) {
+		out, err = peerSuggestions(e.srv, admin, e.a.ID, list, func(_ context.Context, d peer.Device, _ domain.WorkspaceID) ([]protocol.PeerSuggestion, error) {
 			if d.Member != e.a.ID {
 				t.Fatal("admin reads as self")
 			}

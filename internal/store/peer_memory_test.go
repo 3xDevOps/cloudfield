@@ -90,8 +90,8 @@ func TestWholeQuoteAndPreviewMatch(t *testing.T) {
 	if err != nil || preview == nil || *preview != want {
 		t.Fatalf("preview = %+v, %v, want %+v", preview, err, want)
 	}
-	if q, err := f.policy.PreviewMemory(ctx, f.bDevice, f.r.Workspace, large.ID, large.Version); q != nil || err != nil {
-		t.Fatalf("large preview = %+v, %v", q, err)
+	if q, readErr := f.policy.PreviewMemory(ctx, f.bDevice, f.r.Workspace, large.ID, large.Version); q != nil || readErr != nil {
+		t.Fatalf("large preview = %+v, %v", q, readErr)
 	}
 	f.count(t, "peer_request", 0)
 	f.count(t, "peer_read", 0)
@@ -203,9 +203,9 @@ func TestPeerSharedWorkspaceMatrix(t *testing.T) {
 				t.Fatal(err)
 			}
 			err = f.DB.inTx(ctx, func(tx *sql.Tx) error {
-				a, reads, err := f.policy.Lookup(ctx, tx, p, f.Now())
-				if len(reads) != 0 || len(a.Facts) != 0 || !errors.Is(err, peer.ErrUnavailable) {
-					t.Fatalf("lookup = %+v, %+v, %v, want unavailable before reads", a, reads, err)
+				a, reads, readErr := f.policy.Lookup(ctx, tx, p, f.Now())
+				if len(reads) != 0 || len(a.Facts) != 0 || !errors.Is(readErr, peer.ErrUnavailable) {
+					t.Fatalf("lookup = %+v, %+v, %v, want unavailable before reads", a, reads, readErr)
 				}
 				return nil
 			})

@@ -32,17 +32,17 @@ func (s PeerPolicyStore) AskShared(ctx context.Context, b peer.Binding, r peer.R
 		}
 	}()
 	db := PeerStore{DB: s.DB, Now: s.Now, Check: func(ctx context.Context, tx *sql.Tx, caller peer.Binding, p peer.Record, a, owner permissions.Actor, reads []peer.Read) error {
-		if err := authorize(ctx, tx, caller, p, a, owner, reads); err != nil {
-			if errors.Is(err, peer.ErrUnavailable) && (p.Binding != caller || p.State != "pending") {
+		if authErr := authorize(ctx, tx, caller, p, a, owner, reads); authErr != nil {
+			if errors.Is(authErr, peer.ErrUnavailable) && (p.Binding != caller || p.State != "pending") {
 				return refused
 			}
-			return err
+			return authErr
 		}
 		if p.State == "answered" || len(reads) > 0 && reads[len(reads)-1].Version != "" {
 			return s.Recheck(ctx, tx, p, reads, s.Now())
 		}
-		_, err := s.quoteReach(ctx, tx, p)
-		return err
+		_, reachErr := s.quoteReach(ctx, tx, p)
+		return reachErr
 	}}
 	rec, fresh, err := db.Reserve(ctx, b, r)
 	if err != nil || !fresh {

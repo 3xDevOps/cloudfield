@@ -58,10 +58,10 @@ func (s PeerPolicyStore) PreviewMemory(ctx context.Context, d peer.Device, ws do
 		if !workspace.Enabled || policy.Mode != "automatic" || pause != nil {
 			return nil
 		}
-		if err := s.ready(ctx, tx, d.Member, false); err != nil {
+		if err = s.ready(ctx, tx, d.Member, false); err != nil {
 			return err
 		}
-		if err := s.memoryReady(ctx, tx, d.Member); err != nil {
+		if err = s.memoryReady(ctx, tx, d.Member); err != nil {
 			return err
 		}
 		quotes, err := sharedQuotes(ctx, tx, d.Member, ws, s.Now(), " AND m.id=? AND m.version=?", id, expectedVersion)
@@ -169,7 +169,7 @@ func (s PeerPolicyStore) quoteReach(ctx context.Context, tx *sql.Tx, p peer.Reco
 		return nil, peer.ErrUnavailable
 	}
 	for _, member := range []domain.MemberID{p.Binding.Member, r.To} {
-		if err := s.memoryReady(ctx, tx, member); err != nil {
+		if err = s.memoryReady(ctx, tx, member); err != nil {
 			return nil, err
 		}
 	}

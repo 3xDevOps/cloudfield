@@ -67,7 +67,7 @@ func (s PeerPolicyStore) suggestionEntry(ctx context.Context, tx *sql.Tx, target
 	if err != nil {
 		return none, peer.Quote{}, err
 	}
-	if _, err := s.quoteReach(ctx, tx, p.Record); err != nil {
+	if _, err = s.quoteReach(ctx, tx, p.Record); err != nil {
 		return none, peer.Quote{}, err
 	}
 	r := p.Request
@@ -134,7 +134,7 @@ func (s PeerPolicyStore) Suggestions(ctx context.Context, d peer.Device, ws doma
 		if err != nil || policy.Mode != "automatic" {
 			return err
 		}
-		if err := s.ready(ctx, tx, d.Member, false); err != nil {
+		if err = s.ready(ctx, tx, d.Member, false); err != nil {
 			return err
 		}
 		targets, err := suggestionTargets(ctx, tx, d, ws, s.Now(), "", 0)
@@ -145,7 +145,7 @@ func (s PeerPolicyStore) Suggestions(ctx context.Context, d peer.Device, ws doma
 		for _, target := range targets {
 			e, q, err := s.suggestionEntry(ctx, tx, target)
 			if errors.Is(err, peer.ErrUnavailable) {
-				if _, err := tx.ExecContext(ctx, `UPDATE peer_request SET suggestion_id=NULL, suggestion_version=NULL,
+				if _, err = tx.ExecContext(ctx, `UPDATE peer_request SET suggestion_id=NULL, suggestion_version=NULL,
 					suggestion_disposition=NULL WHERE id=?`, target.request); err != nil {
 					return err
 				}

@@ -158,7 +158,7 @@ func TestTeamRestartClosesPendingLookups(t *testing.T) {
 	if err != nil || !fresh || got.State != "pending" {
 		t.Fatalf("reserve %+v, %v", got, err)
 	}
-	if err := s.Close(); err != nil {
+	if err = s.Close(); err != nil {
 		t.Fatal(err)
 	}
 	restarted := memoryServer(t, root, true)
