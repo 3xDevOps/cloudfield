@@ -323,6 +323,18 @@ func newEnv(t testing.TB, opts envOptions) *env {
 	return e
 }
 
+// noForgeWrite fails t when the forge received a push or an API call. The
+// forge logs a request only once its handler returned, so a fetch of the
+// setup can be logged at any time and is not counted.
+func (e *env) noForgeWrite(t testing.TB) {
+	t.Helper()
+	for _, r := range e.f.Requests() {
+		if strings.HasSuffix(r.Path, "/git-receive-pack") || r.Query == "service=git-receive-pack" || strings.HasPrefix(r.Path, "/repos/") {
+			t.Errorf("the forge received %s %s?%s", r.Method, r.Path, r.Query)
+		}
+	}
+}
+
 // hostGit runs git as the test itself, reaching the fake forge with its
 // login.
 func hostGit(t testing.TB, f *forgetest.Forge, dir string, args ...string) string {

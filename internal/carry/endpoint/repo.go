@@ -140,7 +140,7 @@ func (h *Handler) initRepo(ctx context.Context, path, objects string) error {
 		return fmt.Errorf("create the session repository: %w", err)
 	}
 	for _, kv := range [][2]string{
-		{"core.hooksPath", hooks},
+		{"core.hooksPath", filepath.Join(path, "cloudfield-hooks")},
 		{"receive.denyDeletes", "true"},
 		{"receive.denyNonFastForwards", "false"},
 		{"receive.advertisePushOptions", "true"},
