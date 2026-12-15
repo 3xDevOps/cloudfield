@@ -84,6 +84,9 @@ type Run struct {
 	// Liveness comes from the scheduler for a live or provisioning Enhanced
 	// run only.
 	Liveness *RunLiveness `json:"liveness,omitempty"`
+	// TurnStartedAt is when the turn the live run's agent is in started;
+	// absent while it is in none.
+	TurnStartedAt *string `json:"turn_started_at,omitempty"`
 	// RequestedAccountMemberID is the account the launcher asked for, set
 	// only when its usage was exhausted and the run launched on
 	// AccountMemberID instead.

@@ -578,6 +578,7 @@ func (s *Server) runSnapshot(run *domain.Run) protocol.Run {
 		if l, ok := s.cfg.Runs.Liveness(run.ID); ok {
 			out.Liveness = protocol.RunLivenessFromDomain(l)
 		}
+		out.TurnStartedAt = s.currentTurn(run.ID)
 		out.PendingInputs = s.cfg.Runs.PendingInputs(run.ID)
 		// Only a request this record lists counts, and none while the
 		// session is paused, which needs nobody. A Background run has no
@@ -629,6 +630,9 @@ func (s *Server) runKill(ctx context.Context, member domain.MemberID, params jso
 }
 
 func (s *Server) runRelease(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
+	if fromAssistant(ctx) {
+		return s.assistantRelease(ctx, member, params)
+	}
 	return s.runAct(ctx, member, params, s.cfg.Runs.Release)
 }
 

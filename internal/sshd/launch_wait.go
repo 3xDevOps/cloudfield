@@ -219,6 +219,9 @@ func (s *Server) launchWaitingCancel(ctx context.Context, member domain.MemberID
 		return nil, invalidParams("id is required")
 	}
 	in, perr := s.ownLaunchIntent(ctx, member, p.ID, protocol.MethodLaunchWaitingCancel)
+	if perr == nil {
+		perr = assistantLaunchCancel(ctx, member, in)
+	}
 	if perr != nil {
 		return nil, perr
 	}
