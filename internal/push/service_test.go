@@ -36,6 +36,8 @@ type fakeRuns struct {
 	afterInputs atomic.Pointer[func()]
 	// afterState runs once, at the next InputState, after it read.
 	afterState atomic.Pointer[func()]
+	// states counts the InputState calls.
+	states atomic.Int32
 }
 
 func (f *fakeRuns) PendingInputs(run domain.RunID) []domain.RunInputRequest {
@@ -52,6 +54,7 @@ func (f *fakeRuns) PendingInputs(run domain.RunID) []domain.RunInputRequest {
 }
 
 func (f *fakeRuns) InputState(run domain.RunID) ([]domain.RunInputRequest, bool) {
+	f.states.Add(1)
 	inputs, held := f.PendingInputs(run), f.paused.Load()
 	if hook := f.afterState.Swap(nil); hook != nil {
 		(*hook)()

@@ -146,3 +146,34 @@ func TestACarryRequestStaysTheOwnersWhenControlChanges(t *testing.T) {
 	phone.expectNone(t, testQuiet)
 	bobs.expectNone(t, testQuiet)
 }
+
+// A run with no carry request is read as it always was: one InputState
+// per read of the run, whether it needs something or nothing.
+func TestARunWithoutCarryRequestsReadsItsStateOncePerRead(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	heard := &sink{heard: make(chan string, 64)}
+	h.sink = heard
+	h.start()
+	run := h.run(h.ada, "Upgrade the linter", domain.LaunchACP)
+	h.runs.set(run.ID, domain.RunInputRequest{ID: "p1", SessionID: "s1", Kind: "permission"})
+	h.publish(run, events.RunInputPayload{})
+	heard.expect(t, fmt.Sprintf("%s needs %q, answered by %q", run.ID, "Permission requested", "p1"))
+	if got := h.runs.states.Load(); got != 1 {
+		t.Fatalf("%d reads of the run's state for one read of a run needing something, want 1", got)
+	}
+	h.runs.set(run.ID)
+	h.publish(run, events.RunInputPayload{})
+	select {
+	case got := <-heard.heard:
+		if got != string(run.ID)+" needs nothing" {
+			t.Fatalf("sink heard %q, want the need cleared", got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the sink was not cleared")
+	}
+	time.Sleep(testQuiet)
+	if got := h.runs.states.Load(); got != 2 {
+		t.Fatalf("%d reads of the run's state for two reads, want 2", got)
+	}
+}
