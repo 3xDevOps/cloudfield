@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -406,8 +407,8 @@ func TestConnectorCannotMergeCarriedRun(t *testing.T) {
 }
 
 // TestCarryMergeTapBindsShownTarget: a person's tap merges only what the
-// merge request showed; a pull request retargeted at the same head is not
-// merged.
+// merge request showed. When the pull request changed, nothing is merged
+// and a new request shows what it is now.
 func TestCarryMergeTapBindsShownTarget(t *testing.T) {
 	c := newCarryEnv(t, true)
 	c.openCarriedPR(t)
@@ -415,22 +416,42 @@ func TestCarryMergeTapBindsShownTarget(t *testing.T) {
 	if perr != nil || asked.Requested == "" {
 		t.Fatalf("merge request: %+v, %+v", asked, perr)
 	}
-	want := carry.Request{RunID: c.run.ID, WorkspaceID: c.ws.ID, Kind: carry.RequestMerge, Repository: "acme/app", PRNumber: 12, Head: carryHead, Base: "main",
+	shown := carry.Request{RunID: c.run.ID, WorkspaceID: c.ws.ID, Kind: carry.RequestMerge, Repository: "acme/app", PRNumber: 12, Head: carryHead, Base: "main",
 		Login: "octocat", MergeMethod: "merge"}
-	if c.carry.shown != want {
-		t.Fatalf("the request showed %+v, want %+v", c.carry.shown, want)
+	if c.carry.shown != shown {
+		t.Fatalf("the request showed %+v, want %+v", c.carry.shown, shown)
 	}
 
-	c.github.snap.BaseRef = "dev"
-	if _, err := c.srv.MergeCarriedPR(t.Context(), c.carry.shown); !errors.Is(err, forgewrite.ErrShownChanged) {
-		t.Fatalf("retargeted merge: %v", err)
+	moved := strings.Repeat("b", 40)
+	for _, tc := range []struct {
+		name   string
+		change func()
+		want   func(carry.Request) bool
+	}{
+		{"base", func() { c.github.snap.BaseRef = "dev" }, func(r carry.Request) bool { return r.Base == "dev" && r.Head == carryHead }},
+		{"head", func() { c.github.snap.HeadSHA = moved }, func(r carry.Request) bool { return r.Head == moved && r.Base == "main" }},
+		{"login", func() { c.github.account.Login = "someone" }, func(r carry.Request) bool { return r.Login == "someone" }},
+		{"at the write", func() { c.forge.err = fmt.Errorf("%w: head moved", forgewrite.ErrShownChanged) }, func(r carry.Request) bool { return r == shown }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c.github.snap.BaseRef, c.github.snap.HeadSHA, c.github.account.Login, c.forge.err = "main", carryHead, "octocat", nil
+			before := len(c.carry.requests)
+			tc.change()
+			_, err := c.srv.MergeCarriedPR(t.Context(), shown)
+			if !errors.Is(err, forgewrite.ErrShownChanged) || !strings.Contains(err.Error(), "request carry-merge-1 asks again") {
+				t.Fatalf("changed merge: %v", err)
+			}
+			if len(c.carry.requests) != before+1 || !tc.want(c.carry.shown) {
+				t.Fatalf("asked again %v showing %+v", c.carry.requests[before:], c.carry.shown)
+			}
+		})
 	}
-	if made := c.forge.made(); len(made) != 0 {
-		t.Fatalf("a retargeted pull request was merged: %v", made)
+	if made := c.forge.made(); len(made) != 1 {
+		t.Fatalf("merges sent while the pull request was changed: %v", made)
 	}
 
-	c.github.snap.BaseRef = "main"
-	line, err := c.srv.MergeCarriedPR(t.Context(), c.carry.shown)
+	c.github.snap.BaseRef, c.github.snap.HeadSHA, c.github.account.Login, c.forge.err = "main", carryHead, "octocat", nil
+	line, err := c.srv.MergeCarriedPR(t.Context(), shown)
 	if err != nil || line != "merged #12 into main" {
 		t.Fatalf("merge as shown: %q, %v", line, err)
 	}

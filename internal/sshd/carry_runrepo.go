@@ -122,7 +122,7 @@ func (s *Server) SessionPR(ctx context.Context, run domain.Run, method string, r
 			}
 			return result, nil
 		}
-		merged, err := s.carryMerge(ctx, run, repo, shown)
+		merged, err := s.carryMerge(ctx, protocol.MethodCarryPRMerge, run, repo, shown)
 		if err != nil {
 			return nil, s.carryForgeError(ctx, method, run, err)
 		}
@@ -162,13 +162,32 @@ func (s *Server) MergeCarriedPR(ctx context.Context, r carry.Request) (string, e
 		return "", err
 	}
 	if now.Repository != r.Repository || now.PRNumber != r.PRNumber || now.Head != r.Head || now.Base != r.Base || !strings.EqualFold(now.Login, r.Login) {
-		return "", fmt.Errorf("%w: #%d is now %s into %s by %s", forgewrite.ErrShownChanged, now.PRNumber, now.Head, now.Base, now.Login)
+		return "", s.carryShownAgain(ctx, *run, repo, now, fmt.Errorf("%w: #%d is now %s into %s by %s", forgewrite.ErrShownChanged, now.PRNumber, now.Head, now.Base, now.Login))
 	}
-	merged, err := s.carryMerge(ctx, *run, repo, r)
+	merged, err := s.carryMerge(ctx, protocol.MethodCarryPRMerge, *run, repo, r)
+	if errors.Is(err, forgewrite.ErrShownChanged) {
+		if now, err2 := s.carryShown(ctx, *run, repo, pr, r.MergeMethod); err2 == nil {
+			return "", s.carryShownAgain(ctx, *run, repo, now, err)
+		}
+	}
 	if err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("merged #%d into %s", merged.Number, merged.BaseBranch), nil
+}
+
+// carryShownAgain raises a merge request for what the pull request shows
+// now, in place of the one whose tap found changed, and returns changed
+// with the new request named.
+func (s *Server) carryShownAgain(ctx context.Context, run, repo domain.Run, now carry.Request, changed error) error {
+	if s.cfg.Services.Carry == nil {
+		return changed
+	}
+	id, err := s.cfg.Services.Carry.RequestMerge(ctx, run, repo.WorkspaceID, now)
+	if err != nil {
+		return fmt.Errorf("%w; asking again failed: %w", changed, err)
+	}
+	return fmt.Errorf("%w; request %s asks again", changed, id)
 }
 
 // carryPersonOnly refuses a merge on a carried run's behalf to a connector
@@ -233,8 +252,11 @@ func (s *Server) carryShown(ctx context.Context, run, repo domain.Run, pr *store
 }
 
 // carryMerge merges what m names, with the forge checking its head, base and
-// login again at the write.
-func (s *Server) carryMerge(ctx context.Context, run, repo domain.Run, m carry.Request) (forgewrite.PR, error) {
+// login again at the write. Only a person reaches the write.
+func (s *Server) carryMerge(ctx context.Context, method string, run, repo domain.Run, m carry.Request) (forgewrite.PR, error) {
+	if err := carryPersonOnly(ctx, method); err != nil {
+		return forgewrite.PR{}, err
+	}
 	t := forgewrite.Target{Repository: m.Repository, HeadBranch: repo.Branch, BaseBranch: m.Base, Member: run.HomeMember(), Run: run.ID, Login: m.Login}
 	merged, err := s.cfg.Services.ForgeWrite.MergePR(ctx, t, m.PRNumber, m.MergeMethod, m.Head)
 	if err != nil {
@@ -391,7 +413,7 @@ func (s *Server) carriedRunPRMerge(ctx context.Context, call runRepoCall, p prot
 	if err == nil {
 		shown.Head, shown.Base, shown.Login = cmp.Or(p.ExpectedHead, shown.Head), cmp.Or(p.ExpectedBase, shown.Base), cmp.Or(p.ExpectedLogin, shown.Login)
 		var merged forgewrite.PR
-		merged, err = s.carryMerge(ctx, call.run, call.repo, shown)
+		merged, err = s.carryMerge(ctx, protocol.MethodRunPRMerge, call.run, call.repo, shown)
 		result.PullRequest, result.Merged = carryPublicPR(pr.Repository, merged), err == nil && merged.State == "merged"
 	}
 	if err != nil {

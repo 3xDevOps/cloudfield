@@ -311,4 +311,35 @@ func TestForgeWriteErrorsCarryNoCredential(t *testing.T) {
 			}
 		})
 	}
+
+	echoed := " " + strings.Join(forms, " ")
+	t.Run("answer fields", func(t *testing.T) {
+		api := newFakeAPI(t)
+		pull := pullJSON(12, "acme:cloudfield/fix-it", "open", head)
+		pull["title"], pull["html_url"] = "Fix it"+echoed, "https://github.com/acme/app/pull/12"+echoed
+		api.open = []map[string]any{pull}
+		pr, err := api.service(fakeLogins{token: madeUpToken}).FindOpenPR(t.Context(), target())
+		if err != nil || pr == nil {
+			t.Fatalf("find: %+v, %v", pr, err)
+		}
+		for _, form := range forms {
+			if strings.Contains(pr.Title+pr.URL, form) {
+				t.Fatalf("answer carries the token as %q: %+v", form, pr)
+			}
+		}
+	})
+	t.Run("changed base in the error", func(t *testing.T) {
+		api := newFakeAPI(t)
+		api.pull = pullJSON(12, "acme:cloudfield/fix-it", "open", head)
+		api.pull["base"] = map[string]any{"ref": "dev" + echoed}
+		_, err := api.service(fakeLogins{token: madeUpToken}).MergePR(t.Context(), target(), 12, "squash", head)
+		if !errors.Is(err, ErrShownChanged) {
+			t.Fatalf("retargeted merge: %v", err)
+		}
+		for _, form := range forms {
+			if strings.Contains(err.Error(), form) {
+				t.Fatalf("error carries the token as %q: %v", form, err)
+			}
+		}
+	})
 }

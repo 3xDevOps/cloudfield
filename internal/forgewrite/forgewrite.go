@@ -89,7 +89,8 @@ type Service struct {
 type Option func(*Service)
 
 // WithAPI sends requests to base through transport instead of to
-// api.github.com, as a test against a fake forge does.
+// api.github.com. It is for tests against a fake forge; the server never
+// sets it.
 func WithAPI(base string, transport http.RoundTripper) Option {
 	return func(s *Service) { s.base, s.client.Transport = strings.TrimSuffix(base, "/"), transport }
 }
@@ -113,6 +114,11 @@ func (s *Service) CreatePR(ctx context.Context, t Target, title, body string, dr
 	if err != nil {
 		return PR{}, err
 	}
+	pr, err := s.create(ctx, token, t, title, body, draft)
+	return scrubPR(pr, token), scrub(err, token)
+}
+
+func (s *Service) create(ctx context.Context, token string, t Target, title, body string, draft bool) (PR, error) {
 	open, err := s.findOpen(ctx, token, t)
 	if err != nil {
 		return PR{}, err
@@ -144,7 +150,11 @@ func (s *Service) FindOpenPR(ctx context.Context, t Target) (*PR, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.findOpen(ctx, token, t)
+	pr, err := s.findOpen(ctx, token, t)
+	if pr != nil {
+		*pr = scrubPR(*pr, token)
+	}
+	return pr, scrub(err, token)
 }
 
 // MergePR merges pull request number only when it is open, from t's head
@@ -165,6 +175,11 @@ func (s *Service) MergePR(ctx context.Context, t Target, number int, method, exp
 	if err != nil {
 		return PR{}, err
 	}
+	pr, err := s.merge(ctx, token, t, number, method, expectedHead)
+	return scrubPR(pr, token), scrub(err, token)
+}
+
+func (s *Service) merge(ctx context.Context, token string, t Target, number int, method, expectedHead string) (PR, error) {
 	var record pullRecord
 	if err := s.call(ctx, token, http.MethodGet, repoPath(t)+"/pulls/"+strconv.Itoa(number), nil, http.StatusOK, &record); err != nil {
 		return PR{}, err
@@ -314,6 +329,34 @@ func redact(text, token string) string {
 		pairs = append(pairs, strings.TrimRight(form, "="), "[redacted]")
 	}
 	return strings.NewReplacer(pairs...).Replace(text)
+}
+
+// scrub is err with token removed from its text; errors.Is still sees
+// what it wraps.
+func scrub(err error, token string) error {
+	if err == nil {
+		return nil
+	}
+	if text := redact(err.Error(), token); text != err.Error() {
+		return &scrubbed{text: text, err: err}
+	}
+	return err
+}
+
+type scrubbed struct {
+	text string
+	err  error
+}
+
+func (e *scrubbed) Error() string { return e.text }
+
+func (e *scrubbed) Is(target error) bool { return errors.Is(e.err, target) }
+
+func scrubPR(pr PR, token string) PR {
+	for _, field := range []*string{&pr.URL, &pr.State, &pr.Title, &pr.HeadOID, &pr.HeadBranch, &pr.BaseBranch} {
+		*field = redact(*field, token)
+	}
+	return pr
 }
 
 type pullRecord struct {
