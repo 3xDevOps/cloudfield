@@ -201,15 +201,17 @@ func (d *DB) MarkAssistantOutsideRead(ctx context.Context, member domain.MemberI
 		return fmt.Errorf("store: mark assistant outside read: %w", err)
 	}
 	defer conn.Close() //nolint:errcheck // returns the connection to the pool
-	if _, err = conn.ExecContext(ctx, `PRAGMA synchronous = FULL`); err != nil {
-		return fmt.Errorf("store: mark assistant outside read: commit at synchronous FULL: %w", err)
-	}
+	// Registered first: the pragma takes effect when SQLite prepares it, so
+	// it can apply even when the call returns an error.
 	defer func() {
 		if _, resetErr := conn.ExecContext(context.WithoutCancel(ctx), `PRAGMA synchronous = NORMAL`); resetErr != nil {
 			// Never hand a connection that fsyncs every commit back to the pool.
 			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 		}
 	}()
+	if _, err = conn.ExecContext(ctx, `PRAGMA synchronous = FULL`); err != nil {
+		return fmt.Errorf("store: mark assistant outside read: commit at synchronous FULL: %w", err)
+	}
 	_, err = conn.ExecContext(ctx,
 		`INSERT INTO assistant_sessions (member_id, agent, harness_session_id, outside_read, updated_at)
 		 VALUES (?, '', '', 1, unixepoch())
