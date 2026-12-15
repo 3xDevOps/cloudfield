@@ -1276,7 +1276,16 @@ func (s *Service) receiptStatus(ctx context.Context, method string, to domain.Ru
 	// The mail is stored and starts nothing: the session is paused, its last
 	// start failed, its sandbox reached its disk limit, or its terminal's
 	// agent would not come back.
-	if sandbox := s.cfg.Waker.Sandbox(to); sandbox.ReleasedFor == protocol.ReleasedForDisk || sandbox.State == protocol.SandboxNone && !s.cfg.Waker.Wakeable(to) {
+	sandbox := s.cfg.Waker.Sandbox(to)
+	if sandbox.State == protocol.SandboxNone && sandbox.ReleasedFor != protocol.ReleasedForDisk {
+		if s.cfg.Waker.Wakeable(to) {
+			return string(recipient), nil
+		}
+		// The wake can start a turn between the two reads. A busy agent
+		// is unwakeable too, but its sandbox is already back.
+		sandbox = s.cfg.Waker.Sandbox(to)
+	}
+	if sandbox.ReleasedFor == protocol.ReleasedForDisk || sandbox.State == protocol.SandboxNone {
 		target, err := s.cfg.Store.GetRun(ctx, to)
 		if err != nil {
 			return "", internalError(method, err)
