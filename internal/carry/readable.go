@@ -447,8 +447,9 @@ func (v *Reads) Event(ctx context.Context, ev events.Event) events.Event {
 			ev.Payload = p
 		}
 	case events.AssistantNoticePayload:
-		if line := v.Line(ctx, p.RunID); line != "" {
-			p.Title, p.Body = v.Name(ctx, p.RunID), line
+		source := cmp.Or(p.SourceRunID, p.RunID)
+		if line := v.Line(ctx, source); line != "" {
+			p.Title, p.Body = v.Name(ctx, source), line
 			ev.Payload = p
 		}
 	case events.RunUsageLimitPayload:

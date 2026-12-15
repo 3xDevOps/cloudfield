@@ -121,6 +121,7 @@ func TestEveryCopyOfWhatACarriedSessionWroteReadsAsTheLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	line, name := fmt.Sprintf(carry.HiddenLine, "Ada"), fmt.Sprintf(carry.HiddenTitle, "Ada")
+	watching := f.run(t, f.other.ID)
 	for _, c := range []struct {
 		who    string
 		reads  *carry.Reads
@@ -159,6 +160,11 @@ func TestEveryCopyOfWhatACarriedSessionWroteReadsAsTheLine(t *testing.T) {
 		toast := ev.Payload.(events.AssistantNoticePayload)
 		want(toast.Title, `Session "ibex title": ibex reason`, name)
 		want(toast.Body, "ibex reason", line)
+		ev = c.reads.Event(ctx, events.Event{RunID: watching.ID, Payload: events.AssistantNoticePayload{MemberID: f.other.ID, RunID: watching.ID,
+			SourceRunID: root.ID, Kind: events.AssistantNoticeFinished, Title: "ibex pull request", Body: "ibex checks failed"}})
+		toast = ev.Payload.(events.AssistantNoticePayload)
+		want(toast.Title, "ibex pull request", name)
+		want(toast.Body, "ibex checks failed", line)
 		read := *root
 		c.reads.DomainRun(ctx, &read)
 		want(read.Title, root.Title, name)

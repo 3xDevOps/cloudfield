@@ -92,6 +92,7 @@ func TestARelayedNoticeOfACarriedSessionsPullRequestReadsAsTheLine(t *testing.T)
 		t.Fatalf("NewPRs: %v", err)
 	}
 	h.carried = carry.NewService(h.db, &carrytest.Marks{}, nil)
+	h.assistant = &conversation{}
 	h.restart()
 	h.settle()
 	build, integrate := h.run(h.ada, "Build"), h.run(h.ada, "Integrate")
@@ -104,6 +105,7 @@ func TestARelayedNoticeOfACarriedSessionsPullRequestReadsAsTheLine(t *testing.T)
 	}
 	res, err := h.svc.Create(h.ctx, h.ada.ID, protocol.WatchCreateParams{
 		Target: protocol.WatchTarget{Kind: protocol.WatchTargetPR, Repo: "acme/app", Number: 7, RunID: string(integrate.ID)}, Conditions: []string{protocol.WatchCI}, RelayTo: []string{string(integrate.ID)},
+		Source: protocol.WatchSourceAssistant,
 	})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
@@ -120,6 +122,10 @@ func TestARelayedNoticeOfACarriedSessionsPullRequestReadsAsTheLine(t *testing.T)
 	msgs := h.inbox.messages(integrate.ID)
 	if len(msgs) != 1 || msgs[0].source != build.ID || !strings.Contains(msgs[0].body, "Fix login") {
 		t.Fatalf("relayed = %+v, want the notice as written about %s", msgs, build.ID)
+	}
+	h.eventually("the Assistant's notice", func() bool { return len(h.assistant.(*conversation).written()) == 1 })
+	if n := h.assistant.(*conversation).written()[0]; n.RunID != integrate.ID || n.SourceRun != build.ID {
+		t.Fatalf("the Assistant's notice is about %s from %s, want %s from %s", n.RunID, n.SourceRun, integrate.ID, build.ID)
 	}
 	m := protocol.RunMessage{FromRunID: string(msgs[0].from), SourceRunID: string(msgs[0].source), Kind: "message", Body: msgs[0].body}
 	h.carried.Reads(carry.Viewer{Member: h.ada.ID, Run: integrate.ID}).WireMessage(h.ctx, &m)

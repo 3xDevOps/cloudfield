@@ -109,6 +109,9 @@ func (h *waitHarness) restart() {
 	if h.pr != nil {
 		svc.UsePRSource(h.pr)
 	}
+	if h.assistant != nil {
+		svc.UseAssistant(h.assistant)
+	}
 	svc.UseRunNotifier(h.inbox)
 	if err = svc.Start(h.ctx); err != nil {
 		h.t.Fatalf("Start: %v", err)
