@@ -1058,7 +1058,8 @@ func (d *DB) reportMemory(ctx context.Context, report *CoordReport) (*Memory, er
 		return nil, nil
 	}
 	// A carried session writes no team memory or knowledge, its reports'
-	// outcomes included (carry.RefuseMemory).
+	// outcomes included (carry.RefuseMemory); FinalizeCoordReport checks
+	// again in the transaction that writes the outcome.
 	if owner, err := d.WroteCarried(ctx, report.RunID); err != nil || owner != "" {
 		return nil, err
 	}

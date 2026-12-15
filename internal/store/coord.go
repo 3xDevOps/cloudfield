@@ -911,13 +911,20 @@ func (d *DB) FinalizeCoordReport(ctx context.Context, report *CoordReport) (bool
 	if report.ID == "" {
 		return false, errors.New("store: finalize coord report: id is required")
 	}
-	refs, err := marshalCollaborationJSON(report.EvidenceRefs, "[]")
-	if err != nil {
-		return false, fmt.Errorf("store: finalize coord report evidence refs: %w", err)
-	}
 	note, err := d.reportMemory(ctx, report)
 	if err != nil {
 		return false, fmt.Errorf("store: finalize coord report: %w", err)
+	}
+	return d.finalizeCoordReport(ctx, report, note)
+}
+
+// finalizeCoordReport is FinalizeCoordReport with the outcome note
+// prepared before its transaction, written only when report's run has no
+// carried writer in that transaction.
+func (d *DB) finalizeCoordReport(ctx context.Context, report *CoordReport, note *Memory) (bool, error) {
+	refs, err := marshalCollaborationJSON(report.EvidenceRefs, "[]")
+	if err != nil {
+		return false, fmt.Errorf("store: finalize coord report evidence refs: %w", err)
 	}
 	ts := time.Now().UTC()
 	finalizedAt, err := encodeTime(ts)
@@ -956,8 +963,14 @@ func (d *DB) FinalizeCoordReport(ctx context.Context, report *CoordReport) (bool
 		}
 		var outcome OutcomeNote
 		if note != nil {
-			if outcome, err = upsertReportOutcome(ctx, tx, note); err != nil {
-				return false, err
+			var owner domain.MemberID
+			if owner, err = d.wroteCarried(ctx, tx, report.RunID); err != nil {
+				return false, fmt.Errorf("store: finalize coord report: %w", err)
+			}
+			if owner == "" {
+				if outcome, err = upsertReportOutcome(ctx, tx, note); err != nil {
+					return false, err
+				}
 			}
 		}
 		if err := tx.Commit(); err != nil {
