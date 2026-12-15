@@ -27,6 +27,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/fallback"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -347,23 +348,19 @@ func init() {
 		"names no session: runs in the caller's own terminal (Runs.ExecTerminal takes the caller); sshd TestCarriedSandboxReachesNoOutsider": {
 			protocol.MethodTerminalExec,
 		},
-		"needs Steer and the use of the session's login (sshd developmentAuthority: checkSteer, then fallback.ResolveRunLogin), " +
-			"which the tree's owner shares with no outsider; sshd TestCarriedSandboxReachesNoOutsider": {
-			protocol.MethodDevArtifactDelete, protocol.MethodDevArtifactGet, protocol.MethodDevArtifactList, protocol.MethodDevArtifactRetain,
-			protocol.MethodDevBrowserAction, protocol.MethodDevBrowserClose, protocol.MethodDevBrowserConsole, protocol.MethodDevBrowserInspect,
-			protocol.MethodDevBrowserNavigate, protocol.MethodDevBrowserNetwork, protocol.MethodDevBrowserOpen, protocol.MethodDevBrowserPages,
-			protocol.MethodDevBrowserReset, protocol.MethodDevBrowserScreenshot, protocol.MethodDevBrowserSnapshot, protocol.MethodDevBrowserStatus,
-			protocol.MethodDevBrowserViewport, protocol.MethodDevBrowserWait, protocol.MethodDevControlAcquire, protocol.MethodDevControlRelease,
-			protocol.MethodDevControlStatus, protocol.MethodDevPortList, protocol.MethodDevTerminalInput, protocol.MethodDevTerminalList,
-			protocol.MethodDevTerminalOutput, protocol.MethodDevTerminalResize, protocol.MethodDevTerminalScreen,
-			protocol.MethodDevTerminalScreenshot, protocol.MethodDevTerminalStart, protocol.MethodDevTerminalStop, protocol.MethodDevTerminalWait,
-		},
 	} {
 		for _, m := range methods {
 			sweepSkips[m] = reason
-			if m == protocol.MethodTerminalExec || strings.HasPrefix(m, "dev.") {
+			if m == protocol.MethodTerminalExec {
 				sweepSkipUnits[m] = "TestCarriedSandboxReachesNoOutsider"
 			}
+		}
+	}
+	// Every dev.* call is judged on its run_id (sshd developmentAuthority)
+	// before the development service reads the rest of its params.
+	for _, m := range sshd.Methods() {
+		if strings.HasPrefix(m, "dev.") {
+			sweepParams[m] = protocol.DevRunParams{}
 		}
 	}
 }
@@ -618,9 +615,11 @@ func fillSweepStruct(v reflect.Value, values map[string]any) bool {
 // controls the session) the line is nowhere, and the canary is in every
 // read of sweepPersonReads where the owner reads it, in a search and in
 // the controller's push. As an agent (another member's Assistant, a
-// workspace admin's Assistant and another member's connector, and over
-// the tool socket another member's session and the owner's session
-// outside the tree) the canary is nowhere. Both hold while carried and
+// workspace admin's Assistant, another member's connector and the
+// Assistant of a member the owner shares her account with, and over the
+// tool socket another member's session and the owner's session outside
+// the tree) the canary is nowhere. No outsider reaches the sandbox with a
+// dev.* method. Both hold while carried and
 // after the owner takes the tree over. The owner and a session of the
 // tree still read it. The root also holds a wait, a note in its room and
 // its owner's watch, which the methods that act on them name.
@@ -671,7 +670,10 @@ func TestCarriedTextSweep(t *testing.T) {
 		keys[m.ID] = key
 		return m
 	}
-	cy, di := member("Cy", domain.RoleCollaborator), member("Di", domain.RoleCollaborator)
+	cy, di, eve := member("Cy", domain.RoleCollaborator), member("Di", domain.RoleCollaborator), member("Eve", domain.RoleCollaborator)
+	if _, err := srv.srv.db.ShareAccount(ctx, e.ada.id, eve.ID); err != nil {
+		t.Fatalf("Ada shares her account with Eve: %v", err)
+	}
 	if err := srv.srv.db.SetWorkspaceQuestions(ctx, e.ws.ID, true, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -778,6 +780,9 @@ func TestCarriedTextSweep(t *testing.T) {
 	rootRun, err := srv.srv.db.GetRun(ctx, domain.RunID(root.ID))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if err = fallback.ResolveRunLogin(ctx, srv.srv.db, eve.ID, rootRun, nil); err != nil {
+		t.Fatalf("Eve may not use the root's login: %v", err)
 	}
 	request, err := srv.srv.carry.RequestStart(ctx, *rootRun, reason.Machine)
 	if err != nil {
@@ -1065,6 +1070,7 @@ func TestCarriedTextSweep(t *testing.T) {
 		{"a workspace admin's Assistant", srv.srv.ssh.AssistantLocal(e.bo.id), e.bo.id, false, true},
 		{"another member's connector", srv.srv.ssh.ConnectorLocal(sshd.ConnectorGrant{Member: cy.ID}, "con-sweep", "ChatGPT",
 			[]string{sshd.ConnectorScopeRead, sshd.ConnectorScopeWrite, sshd.ConnectorScopeControl}), cy.ID, false, false},
+		{"the Assistant of a member the owner shares her account with", srv.srv.ssh.AssistantLocal(eve.ID), eve.ID, false, true},
 	}
 	var leaks []string
 	agentLeak := func(pass, who, where, text string) {
@@ -1107,6 +1113,9 @@ func TestCarriedTextSweep(t *testing.T) {
 					t.Fatalf("%s called by %s changed the planted sessions; list it in sweepWrites", method, r.name)
 				}
 				where := method + " on " + runs[i]
+				if strings.HasPrefix(method, "dev.") && !refused {
+					leaks = append(leaks, fmt.Sprintf("%s: %s reaches the sandbox with %s", pass, r.name, where))
+				}
 				if !r.person {
 					agentLeak(pass, r.name, where, text)
 					continue
