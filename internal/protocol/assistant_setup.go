@@ -7,7 +7,7 @@ const FeatureCarryAnswers = "assistant-carry-answers"
 // CarryAnswersNoRules is what the server says, at start and in
 // server.info, while assistant-carry-answers is set but checks no Ask me
 // first rules: assistant-memory is off and its store was never used.
-const CarryAnswersNoRules = "assistant-carry-answers is on but does not take effect: assistant-memory is off and no rule was ever saved on this server, so no Ask me first rule would be checked. Turn assistant-memory on to use it."
+const CarryAnswersNoRules = "assistant-carry-answers is on but does not take effect. assistant-memory is off and no rule or memory was ever saved on this server, so no Ask me first rule would be checked; turn assistant-memory on to use it."
 
 const (
 	// MethodAssistantSetupGet returns the setup form and what the panel
