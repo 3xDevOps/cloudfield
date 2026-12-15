@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
@@ -58,9 +59,11 @@ type Forge interface {
 }
 
 // CIChecker scans a confined start's workflow files and reads GitHub's
-// workflow default; repository is "" for an origin not on GitHub.
+// workflow default, and gives the mode a repository's GitHub Actions allow;
+// repository is "" for an origin not on GitHub.
 type CIChecker interface {
 	Check(ctx context.Context, repository string, ws domain.WorkspaceID, base, baseCommit string, member domain.MemberID) error
+	CIMode(ctx context.Context, repository string) (Mode, reason.Reason, error)
 }
 
 // Confiner decides and keeps the confinement of carried sessions'
@@ -96,8 +99,11 @@ func (c *Confiner) Confine(ctx context.Context, run *domain.Run, ws *domain.Work
 	if why != "" {
 		return Confinement{Reason: why}, nil
 	}
-	if err = c.checkCI(ctx, run, wss); err != nil {
+	if why, err = c.checkCI(ctx, run, wss); err != nil {
 		return Confinement{}, err
+	}
+	if why != "" {
+		return Confinement{Reason: why}, nil
 	}
 	return Confinement{Confined: true, Forge: ForgeHosts(wss), Branches: Branches(run)}, nil
 }
@@ -115,18 +121,29 @@ func (c *Confiner) Wanted(ctx context.Context, run *domain.Run) (bool, error) {
 	return c.svc.Confined(ctx, run.ParentRunID)
 }
 
-// checkCI runs the CI check of each of a confined start's repositories.
-func (c *Confiner) checkCI(ctx context.Context, run *domain.Run, wss []*domain.Workspace) error {
+// checkCI runs the CI check of each of a confined start's repositories and
+// returns why their GitHub Actions keep the run unconfined, or "". A check
+// that cannot run keeps it unconfined with reason.CIUnknown.
+func (c *Confiner) checkCI(ctx context.Context, run *domain.Run, wss []*domain.Workspace) (reason.Reason, error) {
 	if c.ci == nil {
-		return errors.New("carry: no CI check is set")
+		return "", errors.New("carry: no CI check is set")
 	}
 	for _, repo := range repos(run, wss) {
 		name := strings.ToLower(protocol.GitHubRemoteRepository(repo.ws.Origin))
 		if err := c.ci.Check(ctx, name, repo.ws.ID, repo.base, repo.commit, run.HomeMember()); err != nil {
-			return fmt.Errorf("check the GitHub Actions of %s: %w", repo.ws.ID, err)
+			slog.Warn("carry: check a repository's GitHub Actions", "run", run.ID, "workspace", repo.ws.ID, "error", err)
+			return reason.CIUnknown, nil
+		}
+		mode, why, err := c.ci.CIMode(ctx, name)
+		if err != nil {
+			slog.Warn("carry: read a repository's GitHub Actions mode", "run", run.ID, "workspace", repo.ws.ID, "error", err)
+			return reason.CIUnknown, nil
+		}
+		if mode == ModeFallback {
+			return why, nil
 		}
 	}
-	return nil
+	return "", nil
 }
 
 // Confinable returns why run cannot be confined, or "".

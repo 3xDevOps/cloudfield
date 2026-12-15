@@ -83,6 +83,10 @@ func (noCI) Check(context.Context, string, domain.WorkspaceID, string, string, d
 	return nil
 }
 
+func (noCI) CIMode(context.Context, string) (carry.Mode, reason.Reason, error) {
+	return carry.ModeConfined, "", nil
+}
+
 type noForge struct{}
 
 func (noForge) DefaultBranch(context.Context, domain.MemberID, string) (string, error) {

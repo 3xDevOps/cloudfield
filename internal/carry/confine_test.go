@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
@@ -45,10 +46,23 @@ type confineFix struct {
 	ci   *ciChecks
 }
 
-// ciChecks records the CI checks a confined start runs; err fails them.
+// ciChecks records the CI checks a confined start runs; err fails them,
+// and modes gives a repository's mode, confined when absent.
 type ciChecks struct {
 	err     error
+	modeErr error
+	modes   map[string]reason.Reason
 	checked []string
+}
+
+func (c *ciChecks) CIMode(_ context.Context, repository string) (carry.Mode, reason.Reason, error) {
+	if c.modeErr != nil {
+		return carry.ModeOff, "", c.modeErr
+	}
+	if why, ok := c.modes[repository]; ok {
+		return carry.ModeFallback, why, nil
+	}
+	return carry.ModeConfined, "", nil
 }
 
 func (c *ciChecks) Check(_ context.Context, repository string, ws domain.WorkspaceID, base, baseCommit string, _ domain.MemberID) error {
@@ -139,6 +153,18 @@ func TestConfinementGateWalk(t *testing.T) {
 		{"home_links", func(_ *confineFix, _ *domain.Run, facts *carry.Facts) {
 			facts.Home = func(context.Context) (reason.Reason, error) { return reason.HomeLinks, nil }
 		}, reason.HomeLinks},
+		{"ci_write", func(f *confineFix, _ *domain.Run, _ *carry.Facts) {
+			f.ci.modes = map[string]reason.Reason{"acme/app": reason.CIWrite}
+		}, reason.CIWrite},
+		{"ci_unparsed", func(f *confineFix, _ *domain.Run, _ *carry.Facts) {
+			f.ci.modes = map[string]reason.Reason{"acme/app": reason.CIUnparsed}
+		}, reason.CIUnparsed},
+		{"ci_unknown check failed", func(f *confineFix, _ *domain.Run, _ *carry.Facts) {
+			f.ci.err = errors.New("scan the workflows: object not found")
+		}, reason.CIUnknown},
+		{"ci_unknown mode unread", func(f *confineFix, _ *domain.Run, _ *carry.Facts) {
+			f.ci.modeErr = errors.New("database is locked")
+		}, reason.CIUnknown},
 	}
 	for _, tc := range reasons {
 		t.Run(tc.name, func(t *testing.T) {
@@ -152,7 +178,7 @@ func TestConfinementGateWalk(t *testing.T) {
 			if c.Confined || c.Reason != tc.want {
 				t.Fatalf("got %+v, want unconfined with reason %q", c, tc.want)
 			}
-			if len(f.ci.checked) != 0 {
+			if !strings.HasPrefix(string(tc.want), "ci_") && len(f.ci.checked) != 0 {
 				t.Fatalf("a start that falls back ran the CI check: %q", f.ci.checked)
 			}
 			c.Sandbox = "sbx-1"
@@ -207,14 +233,6 @@ func TestConfinementGateWalk(t *testing.T) {
 		f.marks.Err = errors.New("database is locked")
 		if _, err := f.conf.Confine(ctx, run, f.ws, start); !errors.Is(err, f.marks.Err) {
 			t.Fatalf("got %v, want the store's error", err)
-		}
-	})
-
-	t.Run("ci check fails", func(t *testing.T) {
-		f, run := confineFixture(t)
-		f.ci.err = errors.New("scan the workflows: object not found")
-		if _, err := f.conf.Confine(ctx, run, f.ws, start); !errors.Is(err, f.ci.err) {
-			t.Fatalf("got %v, want the CI check's error", err)
 		}
 	})
 
