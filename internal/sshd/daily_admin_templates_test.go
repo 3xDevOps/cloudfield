@@ -263,6 +263,18 @@ func TestTemplateCardsPinTheVersionAndScheduleTheyShow(t *testing.T) {
 	}
 }
 
+// TestDailyCardDigestsUse32HexDigits: the template version a template
+// card shows and compares is 32 hex digits.
+func TestDailyCardDigestsUse32HexDigits(t *testing.T) {
+	t.Parallel()
+	e, _ := templateCardEnv(t)
+	saveTemplate(t, e, protocol.TemplateSaveParams{Name: "nightly", Task: "upgrade deps", Harness: "claude"})
+	card := mustAdminCard(t, e, e.member.ID, protocol.MethodTemplateDelete, protocol.TemplateDeleteParams{WorkspaceID: string(e.ws.ID), Name: "nightly"})
+	if v := cardFact(card, "template_version"); len(v) != 32 || strings.Trim(v, "0123456789abcdef") != "" {
+		t.Fatalf("template_version = %q, want 32 hex digits", v)
+	}
+}
+
 func TestScheduleCardShowsRenderedTaskOrRefuses(t *testing.T) {
 	t.Parallel()
 	e, _ := templateCardEnv(t)

@@ -15,7 +15,7 @@ func init() {
 			Body:  &protocol.DailyBody{Kind: protocol.DailyBodyText, Label: "Question", Text: "What is left?\nList it."},
 			Facts: []protocol.DailyFact{{Name: "owner", Label: "Session owner", Value: "m2"}}, Confirm: "Ask"}}
 	body := &protocol.DailyBody{Kind: protocol.DailyBodyText, Label: "Message", Text: "Ship it after the review.\nNot before."}
-	facts := []protocol.DailyFact{{Name: "message_author", Label: "By", Value: "m1"}, {Name: "message_text", Label: "Message", Value: "d5afbbfeab0412e0"},
+	facts := []protocol.DailyFact{{Name: "message_author", Label: "By", Value: "m1"}, {Name: "message_text", Label: "Message", Value: "d5afbbfeab0412e0b4f4957355efecdd"},
 		{Name: "message_resolution", Label: "Resolved", Value: "no"}}
 	dailyCases[protocol.MethodRunRoomResolve] = dailyCase{params: protocol.RunRoomResolveParams{MessageID: "msg-1", Outcome: protocol.RoomResolutionDone}, caller: &roomCaller{msg: roomMessage("m1", "Ada")},
 		want: protocol.DailyCard{Title: "Mark message resolved: done", Target: run,

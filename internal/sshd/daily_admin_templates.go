@@ -196,7 +196,7 @@ func agentOf(harness, mode, model, effort string) string {
 func templateFacts(t *store.Template, sc *store.Schedule) []protocol.DailyFact {
 	version, budget, schedule := "none", "none", "none"
 	if t != nil {
-		version, budget = templates.Version(t), budgetOf(t.BudgetUSD)
+		version, budget = cardDigest(templates.Digest(t)), budgetOf(t.BudgetUSD)
 	}
 	if sc != nil {
 		schedule = fmt.Sprintf("%s as %s", sc.Cron, sc.MemberID)
@@ -253,7 +253,7 @@ func (s *Server) templateSaveCard(ctx context.Context, a *adminCard, p protocol.
 		card.Lines = append(card.Lines, protocol.DailyLine{Label: "Template", Value: "new"})
 	} else {
 		old = t
-		card.Lines = append(card.Lines, protocol.DailyLine{Label: "Template", Value: "replaces version " + templates.Version(t)})
+		card.Lines = append(card.Lines, protocol.DailyLine{Label: "Template", Value: "replaces version " + cardDigest(templates.Digest(t))})
 	}
 	field("Agent", agentOf(old.Harness, string(old.Mode), old.Model, old.Effort), agentOf(draft.Harness, string(draft.Mode), draft.Model, draft.Effort))
 	field("Parameter defaults", paramsOf(old.Params), paramsOf(draft.Params))
@@ -324,7 +324,7 @@ func (s *Server) scheduleSaveCard(ctx context.Context, a *adminCard, p protocol.
 		{Label: "Runs as", Value: fmt.Sprintf("you, on your %s login the server picks at each run", t.Harness)},
 		{Label: "Agent", Value: agentOf(t.Harness, string(t.Mode), t.Model, t.Effort)},
 		{Label: "Each run", Value: fmt.Sprintf("%s Who may change it: %s.", runsAsSaved, changers)},
-		{Label: "Template version now", Value: templates.Version(t)},
+		{Label: "Template version now", Value: cardDigest(templates.Digest(t))},
 	}, Body: &protocol.DailyBody{Kind: protocol.DailyBodyText, Label: "Task", Text: task}}
 	if sc != nil {
 		card.Lines = append(card.Lines, protocol.DailyLine{Label: "Replaces", Value: fmt.Sprintf("%s (set by %s)", sc.Cron, s.adminMemberName(ctx, a.member, sc.MemberID))})

@@ -3,6 +3,8 @@ package tools
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -134,4 +136,11 @@ func dailyShowable(c *protocol.AssistantConfirmation) bool {
 // changed, which a new card made now could run.
 func FactChanged(err *protocol.Error) bool {
 	return err != nil && string(err.Data) == string(factChanged)
+}
+
+// cardDigest is the SHA-256 of text as a card shows and compares it: 32
+// hex digits, under the secret screen's 48-character run.
+func cardDigest(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:16])
 }

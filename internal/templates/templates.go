@@ -75,13 +75,18 @@ var ErrChanged = errors.New("templates: template changed")
 // effort and parameter defaults. An empty effort is left out, so templates
 // saved before effort existed keep their versions.
 func Version(t *store.Template) string {
+	return Digest(t)[:16]
+}
+
+// Digest is the whole SHA-256, in hex, of what Version identifies.
+func Digest(t *store.Template) string {
 	b, _ := json.Marshal(struct {
 		Task, Harness, Mode, Model string
 		Params                     map[string]string
 		Effort                     string `json:",omitempty"`
 	}{t.Task, t.Harness, string(t.Mode), t.Model, t.Params, t.Effort})
 	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:8])
+	return hex.EncodeToString(sum[:])
 }
 
 // Launcher is the scheduler seam: the one entry point every run comes

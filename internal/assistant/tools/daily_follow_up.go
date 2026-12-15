@@ -3,8 +3,6 @@ package tools
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 
@@ -168,9 +166,8 @@ func (s *Server) roomFacts(ctx context.Context, params json.RawMessage) ([]proto
 		return nil, rpcErr
 	}
 	m := got.Message
-	text := sha256.Sum256([]byte(m.Body))
 	return []protocol.DailyFact{{Name: "message_author", Label: "By", Value: m.ActorID},
-		{Name: "message_text", Label: "Message", Value: hex.EncodeToString(text[:8])},
+		{Name: "message_text", Label: "Message", Value: cardDigest(m.Body)},
 		{Name: "message_resolution", Label: "Resolved", Value: cmp.Or(string(m.Resolution), "no")}}, nil
 }
 
