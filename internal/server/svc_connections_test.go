@@ -167,6 +167,45 @@ func TestConnectionProbeChecksAdmissionAndListsOneAccount(t *testing.T) {
 	}
 }
 
+type cleanupRuntime struct {
+	runtime.Runtime
+	owners []string
+}
+
+func (r *cleanupRuntime) SweepConnections(_ context.Context, owner string) error {
+	r.owners = append(r.owners, owner)
+	return nil
+}
+
+func TestConnectionsDisabledCleansPriorRuntimeOnly(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "connections"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	rt := &cleanupRuntime{}
+	ssh := &sshd.Config{}
+	for _, b := range serviceBuilders {
+		if b.name != "connections" {
+			continue
+		}
+		svc, err := b.build(Deps{DataDir: dir, Runtime: rt, SSH: ssh})
+		if err != nil || svc == nil {
+			t.Fatalf("expected cleanup, got %T, %v", svc, err)
+		}
+		if err := svc.Start(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if len(rt.owners) != 1 || rt.owners[0] == "" || ssh.Services.Connections != nil || ssh.ConnectionSignIn != nil {
+			t.Fatalf("expected one cleanup for the previous runtime, owners %v", rt.owners)
+		}
+		return
+	}
+	t.Fatal("expected a connections builder")
+}
+
 func TestConnectionsOptionDefaultsOff(t *testing.T) {
 	dir := t.TempDir()
 	ssh := &sshd.Config{}
