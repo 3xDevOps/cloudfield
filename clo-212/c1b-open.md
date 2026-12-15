@@ -22,7 +22,7 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Home view | `ed772b160` | 3 from the security pass, being fixed | rounds done; security pass done, its fixes next | 3-5 |
 | Carried sets and owner request | `019599923` | 0 known; 11 fixes still to be mutation-checked | rounds done; security pass running in two halves | 5-8 |
 
-Migrations on the release branch, by position: main v173 to v176, grant store v177,
+Migrations on the release branch, by position: main v173 to v176, grant store and setup behind main's (main now holds v177;
 setup v178. They move behind W1's when it merges.
 
 ## Open questions
@@ -31,15 +31,18 @@ setup v178. They move behind W1's when it merges.
 |---|---|---|---|
 | 35 | in chat | in chat | waits on the owner |
 | 39 | in chat | in chat | open |
-| 43 | May `assistant-carry-answers` take effect on a server where the rules gate is not live? | No: carry answers takes effect only where the rules gate is live, and the server says so when the option is set. Until ruled, the setup screen shows "Ask me first about" only while the gate is live. | open |
 | 45 | in chat | in chat | open |
 | 46 | in chat | in chat | open |
 | 49 | in chat | in chat | open |
+| 50 | in chat | in chat | open |
 | 48 | in chat | in chat | open |
-| 47 | May the security pass on the carried sets read the whole read rule again after the round 2 fixes, in place of a third round? | Yes: each real finding gets a test that fails without its fix, and the sweep plants each case. | open |
 | 44 | Where do a widening rule's classes live: a table beside the rule, or a field of the rule's predicate? | A table beside the rule, in this release's own migration; moved to the predicate before widenings ship if the rules' owner prefers it. | with the rules' owner |
 
+Ruled since the last list: 43 (the lead's pick), 47 (yes, on its conditions).
+
 ## Wording awaiting a ruling
+
+Lines not marked `[!]` are approved as listed (liaison, 2026-12-15); the marked ones are with the owner.
 
 `[!]` marks a line that states a price, a promise, a limit, what happens to a
 person's data or code, or a new feature name. Approved lines are not listed.
