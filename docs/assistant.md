@@ -485,10 +485,11 @@ those, may have whole lines or parts of lines replaced by `[secret]` or `*`.
 An error such a read returns is screened the same way before it reaches the
 assistant, a card or the conversation's record.
 
-After one of these reads returns text to the assistant, a result or an error,
-it asks before every action for the rest of that conversation: grants, approval
-rules and auto-approval pass nothing in it, and a pause, resume, watch or saved
-preference shows its card too. A read refused whole, such as
+After one of these reads returns text, a result or an error, the assistant asks
+before every action for the rest of the conversation the read started in, even
+when the call that made the read hung up before the reply was sent: grants,
+approval rules and auto-approval pass nothing in it, and a pause, resume, watch
+or saved preference shows its card too. A read refused whole, such as
 `credential file: not read`, returns none. A conversation that had a turn
 before the server last started counts as one that did. **New conversation**
 starts one that has not.

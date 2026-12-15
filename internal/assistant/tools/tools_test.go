@@ -349,7 +349,7 @@ func TestFollowIsToldOnlyOfSuccessfulLaunchesAndMessages(t *testing.T) {
 	}
 	call := func(method string, params any) *protocol.Error {
 		raw, _ := json.Marshal(params)
-		_, perr, _ := srv.dispatch(t.Context(), protocol.Request{Method: method, Params: raw})
+		_, perr := srv.dispatch(t.Context(), protocol.Request{Method: method, Params: raw})
 		return perr
 	}
 	launch := protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Task: "t"}
@@ -412,7 +412,7 @@ func TestResumeOfAnEndedSessionAsksTheMemberFirst(t *testing.T) {
 	}
 	resume := func(p protocol.RunResumeParams) *protocol.Error {
 		raw, _ := json.Marshal(p)
-		_, perr, _ := srv.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunResume, Params: raw})
+		_, perr := srv.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunResume, Params: raw})
 		return perr
 	}
 	resumed := func() bool { return slices.Contains(caller.called(), protocol.MethodRunResume) }
@@ -504,7 +504,7 @@ func TestPauseAndResumeAskFirstForAnotherMembersSessionOrNoSandbox(t *testing.T)
 				return errors.New("no")
 			}}
 			raw, _ := json.Marshal(protocol.RunIDParams{RunID: "run-1"})
-			_, perr, _ := srv.dispatch(t.Context(), protocol.Request{Method: tc.method, Params: raw})
+			_, perr := srv.dispatch(t.Context(), protocol.Request{Method: tc.method, Params: raw})
 			ran := slices.Contains(caller.called(), tc.method)
 			if tc.card == "" {
 				if perr != nil || len(cards) != 0 || !ran {
@@ -533,7 +533,7 @@ func TestPauseAndResumeOfASessionThatCannotBeReadAreRefused(t *testing.T) {
 				return nil
 			}}
 			raw, _ := json.Marshal(protocol.RunIDParams{RunID: "run-1"})
-			_, perr, _ := srv.dispatch(t.Context(), protocol.Request{Method: method, Params: raw})
+			_, perr := srv.dispatch(t.Context(), protocol.Request{Method: method, Params: raw})
 			if perr == nil || perr.Code != protocol.CodeNotFound || !strings.Contains(perr.Message, "run not found: run-1") || slices.Contains(caller.called(), method) {
 				t.Fatalf("%v, called %v; want the not-found error and no call", perr, caller.called())
 			}
@@ -547,7 +547,7 @@ func TestViewContextIsServedFromTheMembersOwnSnapshot(t *testing.T) {
 	s := &Server{Caller: fc, Member: "m1", View: func() protocol.AssistantViewContextResult {
 		return protocol.AssistantViewContextResult{ViewContext: view, Connected: true}
 	}}
-	raw, perr, _ := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodAssistantViewContext})
+	raw, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodAssistantViewContext})
 	var got protocol.AssistantViewContextResult
 	if perr != nil || json.Unmarshal(raw, &got) != nil || got.ViewContext.Route.RunID != "run-1" || !got.Connected {
 		t.Fatalf("assistant.view_context = %s, %v", raw, perr)
@@ -592,7 +592,7 @@ func TestADiscardWithNothingKeptRaisesNoCard(t *testing.T) {
 		cards++
 		return nil
 	}}
-	_, perr, _ := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunDiscard, Params: json.RawMessage(`{"run_id":"run-1"}`)})
+	_, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunDiscard, Params: json.RawMessage(`{"run_id":"run-1"}`)})
 	if perr == nil || perr.Code != protocol.CodeInvalidState || cards != 0 || slices.Contains(caller.called(), protocol.MethodRunDiscard) {
 		t.Fatalf("discard with nothing kept = %v after %d cards, calls %v; want refused before any card", perr, cards, caller.called())
 	}
@@ -607,7 +607,7 @@ func TestLaunchCardQuotesTheTaskFirstLine(t *testing.T) {
 	}}
 	raw, _ := json.Marshal(protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Mode: "acp", NoFallback: true,
 		Task: "Fix the \"login\" bug\n\nSteps:\n1. reproduce"})
-	if _, perr, _ := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunLaunch, Params: raw}); perr != nil {
+	if _, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunLaunch, Params: raw}); perr != nil {
 		t.Fatal(perr)
 	}
 	if want := `Launch claude (acp) in shop, no fallback: "Fix the "login" bug…"`; card != want {
@@ -629,7 +629,7 @@ func TestTemplateLaunchIsPinnedToItsCard(t *testing.T) {
 	}}
 	launch := func(method string, params any) *protocol.Error {
 		raw, _ := json.Marshal(params)
-		_, perr, _ := s.dispatch(t.Context(), protocol.Request{Method: method, Params: raw})
+		_, perr := s.dispatch(t.Context(), protocol.Request{Method: method, Params: raw})
 		return perr
 	}
 	if perr := launch(protocol.MethodTemplateLaunch, map[string]any{"workspace_id": "ws-1", "name": "triage", "params": map[string]string{"issue": "42"},
@@ -689,7 +689,7 @@ func TestTemplateLaunchRetryReplaysBeforeTheCard(t *testing.T) {
 	}, Follow: func(_ context.Context, run string) { followed = append(followed, run) }}
 	launch := func(p protocol.TemplateLaunchParams) (json.RawMessage, *protocol.Error) {
 		raw, _ := json.Marshal(p)
-		result, perr, _ := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodTemplateLaunch, Params: raw})
+		result, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodTemplateLaunch, Params: raw})
 		return result, perr
 	}
 	got, perr := launch(protocol.TemplateLaunchParams{WorkspaceID: "ws-1", Name: "triage", Params: map[string]string{"issue": "42"}, ExpectedVersion: "v0",

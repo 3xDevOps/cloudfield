@@ -9,7 +9,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -59,7 +58,7 @@ func TestEveryStringOfANewReadIsScreened(t *testing.T) {
 			t.Errorf("%s has no canned reply holding the token", method)
 			continue
 		}
-		out, perr, _ := s.dispatch(t.Context(), protocol.Request{Method: method, Params: json.RawMessage(`{}`)})
+		out, perr := s.dispatch(t.Context(), protocol.Request{Method: method, Params: json.RawMessage(`{}`)})
 		if perr != nil || strings.Contains(string(out), "ghp_") || !strings.Contains(string(out), "[secret]") {
 			t.Errorf("%s = %s, %v; want every token screened", method, out, perr)
 		}
@@ -153,8 +152,7 @@ func TestAReadsErrorIsScreenedAndMarks(t *testing.T) {
 	s := &Server{Caller: errorCaller{&protocol.Error{Code: protocol.CodeInternal, Message: "git: fatal: https://x:" + screenToken + "@h/r " + screenToken,
 		Data: json.RawMessage(`{"stderr":"` + screenToken + `"}`)}}, Member: "m1", Access: true, AdmitRead: allowReads}
 	marks := countMarks(s)
-	_, perr, received := s.dispatch(t.Context(), protocol.Request{Method: testRead, Params: json.RawMessage(`{}`)})
-	received()
+	_, perr := s.dispatch(t.Context(), protocol.Request{Method: testRead, Params: json.RawMessage(`{}`)})
 	if perr == nil || strings.Contains(perr.Message, "ghp_") || strings.Contains(string(perr.Data), "ghp_") {
 		t.Fatalf("error of a read = %+v, want it screened", perr)
 	}
@@ -173,8 +171,7 @@ func TestAReadTheScreenRefusesDoesNotMark(t *testing.T) {
 	t.Cleanup(func() { delete(cannedReplies, protocol.MethodFilesRead) })
 	s := &Server{Caller: &cannedCaller{}, Member: "m1", Access: true, AdmitRead: allowReads}
 	marks := countMarks(s)
-	_, perr, received := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodFilesRead, Params: json.RawMessage(`{"workspace_id":"ws-1","path":"big.log"}`)})
-	received()
+	_, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodFilesRead, Params: json.RawMessage(`{"workspace_id":"ws-1","path":"big.log"}`)})
 	if perr == nil || marks.Load() != 0 {
 		t.Fatalf("truncated read = %v with %d marks, want it refused and no mark", perr, marks.Load())
 	}
@@ -187,7 +184,7 @@ func TestAMethodWithNoFieldListReturnsNothing(t *testing.T) {
 	cannedReplies["test.bare"] = `{"content":"x","extra":"y"}`
 	t.Cleanup(func() { delete(cannedReplies, "test.bare") })
 	s := &Server{Caller: &cannedCaller{}, Member: "m1", Access: true, AdmitRead: allowReads}
-	if out, perr, _ := s.dispatch(t.Context(), protocol.Request{Method: "test.bare", Params: json.RawMessage(`{}`)}); perr == nil {
+	if out, perr := s.dispatch(t.Context(), protocol.Request{Method: "test.bare", Params: json.RawMessage(`{}`)}); perr == nil {
 		t.Fatalf("a method with no field list = %s, want it refused", out)
 	}
 }
@@ -202,10 +199,10 @@ func (c heldCaller) Call(context.Context, string, json.RawMessage) (json.RawMess
 	return json.RawMessage(`{"title":"outside text"}`), nil
 }
 
-// TestAReadWhoseCallerLeftDoesNotMark: a read whose caller hung up before
-// its reply was written gives the assistant nothing, so it does not mark
-// the conversation; one whose reply was written does.
-func TestAReadWhoseCallerLeftDoesNotMark(t *testing.T) {
+// TestAReadWhoseCallerLeftStillMarks: a read that returned text marks the
+// conversation even when its caller hung up first and the reply cannot be
+// written.
+func TestAReadWhoseCallerLeftStillMarks(t *testing.T) {
 	withTestRead(t)
 	held := heldCaller{entered: make(chan struct{}, 1), release: make(chan struct{})}
 	s := &Server{Caller: held, Member: "m1", Access: true}
@@ -237,22 +234,70 @@ func TestAReadWhoseCallerLeftDoesNotMark(t *testing.T) {
 	if _, err = conn.Write([]byte(`{"jsonrpc":"2.0","id":1,"method":"` + testRead + `","params":{}}` + "\n")); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case <-held.entered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the read did not reach the server")
-	}
+	<-held.entered
 	_ = conn.Close()
 	stop()
-	if n := marks.Load(); n != 0 {
-		t.Fatalf("marks after a read whose caller left = %d, want 0", n)
+	if n := marks.Load(); n != 1 {
+		t.Fatalf("marks after a read whose caller left = %d, want 1", n)
 	}
+}
 
-	sock := serveServer(t, &Server{Caller: &cannedCaller{}, Member: "m1", Access: true, AdmitRead: s.AdmitRead})
-	if err = coordtransport.Call(t.Context(), sock, testRead, struct{}{}, nil); err != nil {
+// markingConn sends on seen, as its first write is entered, the marks
+// made by then.
+type markingConn struct {
+	net.Conn
+	marks *atomic.Int32
+	seen  chan int32
+	once  sync.Once
+}
+
+func (c *markingConn) Write(b []byte) (int, error) {
+	c.once.Do(func() { c.seen <- c.marks.Load() })
+	return c.Conn.Write(b)
+}
+
+type markingListener struct {
+	net.Listener
+	marks *atomic.Int32
+	seen  chan int32
+}
+
+func (l markingListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return &markingConn{Conn: conn, marks: l.marks, seen: l.seen}, nil
+}
+
+// TestAReadMarksBeforeItsReplyIsWritten: the conversation is marked before
+// the first byte of a read's reply is written, so no caller holds the text
+// while the conversation is unmarked.
+func TestAReadMarksBeforeItsReplyIsWritten(t *testing.T) {
+	withTestRead(t)
+	s := &Server{Caller: &cannedCaller{}, Member: "m1", Access: true}
+	marks := countMarks(s)
+	ln, err := net.Listen("unix", filepath.Join(t.TempDir(), "a.sock"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if n := marks.Load(); n != 1 {
-		t.Fatalf("marks after a read whose reply was written = %d, want 1", n)
+	seen := make(chan int32, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if serveErr := s.Serve(ctx, markingListener{Listener: ln, marks: marks, seen: seen}); serveErr != nil {
+			t.Errorf("Serve: %v", serveErr)
+		}
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	if err = coordtransport.Call(t.Context(), ln.Addr().String(), testRead, struct{}{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if n := <-seen; n != 1 {
+		t.Fatalf("marks as the reply's write was entered = %d, want 1", n)
 	}
 }

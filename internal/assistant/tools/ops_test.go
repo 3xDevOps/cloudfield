@@ -157,7 +157,7 @@ func TestEveryConfirmedMethodHasItsOwnSummary(t *testing.T) {
 		}
 		raw, _ := json.Marshal(p)
 		got = protocol.AssistantConfirmation{}
-		if _, perr, _ := s.dispatch(t.Context(), protocol.Request{Method: method, Params: raw}); perr != nil {
+		if _, perr := s.dispatch(t.Context(), protocol.Request{Method: method, Params: raw}); perr != nil {
 			t.Errorf("%s: %v", method, perr)
 			continue
 		}
@@ -168,7 +168,7 @@ func TestEveryConfirmedMethodHasItsOwnSummary(t *testing.T) {
 	}
 
 	raw, _ := json.Marshal(protocol.RunInputRespondParams{RunID: "run-1", RequestID: "gone", OptionID: "once"})
-	if _, perr, _ := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunInputRespond, Params: raw}); perr == nil || perr.Code != protocol.CodeNotFound {
+	if _, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunInputRespond, Params: raw}); perr == nil || perr.Code != protocol.CodeNotFound {
 		t.Fatalf("answering a request that is not pending = %v, want not found before any card", perr)
 	}
 }
@@ -193,7 +193,7 @@ func TestWatchDeleteCardCountsAFullPageAsALowerBound(t *testing.T) {
 		return nil
 	}}
 	raw, _ := json.Marshal(protocol.WatchIDParams{WatchID: "w-1"})
-	if _, perr, _ := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodWatchDelete, Params: raw}); perr != nil {
+	if _, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodWatchDelete, Params: raw}); perr != nil {
 		t.Fatal(perr)
 	}
 	if want := `Delete your watch w-1 on session "Fix login" (finished) and at least 50 notices`; got.Summary != want {
@@ -212,28 +212,28 @@ func TestOnlyAutomaticFallbackToATeammateAlwaysAsks(t *testing.T) {
 		return nil
 	}}
 	raw, _ := json.Marshal(protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Task: "fix it", FallbackAccountMemberIDs: []string{"m2"}})
-	if _, perr, _ := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunLaunch, Params: raw}); perr != nil {
+	if _, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunLaunch, Params: raw}); perr != nil {
 		t.Fatal(perr)
 	}
 	if got.OtherMember || !strings.Contains(got.Summary, `falling back to Grace's account in order`) {
 		t.Fatalf("explicit fallback confirmation = %+v, want Grace named and the card the member's own", got)
 	}
 	raw, _ = json.Marshal(protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Task: "fix it", AccountMemberID: "m2", NoFallback: true})
-	if _, perr, _ := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunLaunch, Params: raw}); perr != nil {
+	if _, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunLaunch, Params: raw}); perr != nil {
 		t.Fatal(perr)
 	}
 	if got.OtherMember || !strings.Contains(got.Summary, `on Grace's account`) {
 		t.Fatalf("explicit account confirmation = %+v, want Grace named and the card the member's own", got)
 	}
 	raw, _ = json.Marshal(protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Task: "fix it"})
-	if _, perr, _ := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunLaunch, Params: raw}); perr != nil {
+	if _, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunLaunch, Params: raw}); perr != nil {
 		t.Fatal(perr)
 	}
 	if !got.OtherMember || got.OtherOwner != "Grace" || !strings.Contains(got.Summary, "may fall back to accounts shared with you") {
 		t.Fatalf("automatic fallback confirmation = %+v, want it marked as Grace's", got)
 	}
 	raw, _ = json.Marshal(protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Task: "fix it", NoFallback: true})
-	if _, perr, _ := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunLaunch, Params: raw}); perr != nil {
+	if _, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunLaunch, Params: raw}); perr != nil {
 		t.Fatal(perr)
 	}
 	if got.OtherMember {
@@ -250,7 +250,7 @@ func TestLaunchCardNamesChildRuns(t *testing.T) {
 		return nil
 	}}
 	raw, _ := json.Marshal(protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Task: "fix it", NoFallback: true, Children: "on", Permission: "root"})
-	if _, perr, _ := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunLaunch, Params: raw}); perr != nil {
+	if _, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunLaunch, Params: raw}); perr != nil {
 		t.Fatal(perr)
 	}
 	if want := `Launch claude (default mode) in shop, no fallback, subsessions on, permission root: "fix it"`; got.Summary != want {
@@ -283,7 +283,7 @@ func TestSavedChoicesThatCountAsChosen(t *testing.T) {
 	}}
 	launch := func(params string) {
 		t.Helper()
-		if _, perr, _ := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunLaunch, Params: json.RawMessage(params)}); perr != nil {
+		if _, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunLaunch, Params: json.RawMessage(params)}); perr != nil {
 			t.Fatal(perr)
 		}
 	}
@@ -322,7 +322,7 @@ func TestLaunchCardComparesTheLaunchWithSavedDefaults(t *testing.T) {
 	launch := func(params string) {
 		t.Helper()
 		got = protocol.AssistantConfirmation{}
-		if _, perr, _ := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunLaunch, Params: json.RawMessage(params)}); perr != nil {
+		if _, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunLaunch, Params: json.RawMessage(params)}); perr != nil {
 			t.Fatal(perr)
 		}
 		if sent := string(caller.params[protocol.MethodRunLaunch]); strings.Contains(sent, "saved_defaults") || strings.Contains(string(got.Params), "saved_defaults") {
