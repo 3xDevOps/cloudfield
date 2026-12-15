@@ -4023,6 +4023,63 @@ DROP TABLE carry_requests;
 ALTER TABLE carry_requests_v173 RENAME TO carry_requests;
 CREATE INDEX idx_carry_requests_run ON carry_requests(run_id, state);
 `,
+	// v174: the session trees a member carries, the needs whose push waits
+	// for what the Assistant may answer, and the proposals to carry more.
+	`
+CREATE TABLE carried_trees (
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	root_run_id TEXT NOT NULL,
+	workspace_id TEXT NOT NULL,
+	state TEXT NOT NULL CHECK (state IN ('carried', 'ask_first', 'taken_over')),
+	source TEXT NOT NULL CHECK (source IN ('launch', 'adopt', 'person', 'proposal')),
+	set_by TEXT NOT NULL,
+	set_device TEXT NOT NULL DEFAULT '',
+	set_at INTEGER NOT NULL,
+	grant_id TEXT,
+	grant_version INTEGER,
+	version INTEGER NOT NULL CHECK (version >= 1),
+	PRIMARY KEY (member_id, root_run_id),
+	CHECK ((grant_id IS NULL) = (grant_version IS NULL)),
+	CHECK (source = 'launch' OR set_device <> '')
+);
+CREATE INDEX idx_carried_trees_root ON carried_trees(root_run_id);
+CREATE TABLE carry_holds (
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	need_key TEXT NOT NULL,
+	run_id TEXT NOT NULL,
+	tree_root TEXT NOT NULL,
+	item_version INTEGER NOT NULL DEFAULT 0,
+	arose_at INTEGER NOT NULL,
+	claim_by INTEGER NOT NULL,
+	cap_at INTEGER NOT NULL,
+	until_at INTEGER NOT NULL,
+	state TEXT NOT NULL CHECK (state IN ('holding', 'released', 'closed')),
+	released_at INTEGER,
+	released_why TEXT NOT NULL DEFAULT '',
+	released_error TEXT NOT NULL DEFAULT '',
+	pushed_at INTEGER,
+	PRIMARY KEY (member_id, need_key),
+	CHECK ((state = 'released') = (released_at IS NOT NULL)),
+	CHECK (until_at <= cap_at AND claim_by <= cap_at)
+);
+CREATE INDEX idx_carry_holds_due ON carry_holds(until_at) WHERE state = 'holding';
+CREATE TABLE carry_proposals (
+	id TEXT PRIMARY KEY,
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	key TEXT NOT NULL,
+	effect TEXT NOT NULL CHECK (effect IN ('carry_tree', 'rule_off')),
+	effect_ref TEXT NOT NULL,
+	beside_key TEXT NOT NULL,
+	streak INTEGER NOT NULL CHECK (streak >= 5),
+	state TEXT NOT NULL CHECK (state IN ('shown', 'accepted', 'kept_asking', 'withdrawn')),
+	created_at INTEGER NOT NULL,
+	answered_at INTEGER,
+	answered_device TEXT NOT NULL DEFAULT '',
+	version INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX idx_carry_proposals_member ON carry_proposals(member_id, created_at);
+CREATE UNIQUE INDEX idx_carry_proposals_open ON carry_proposals(member_id, key) WHERE state = 'shown';
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

@@ -1,0 +1,299 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"sync/atomic"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+)
+
+// The states of a carried tree, where its mark came from, and the audit
+// method of each change.
+const (
+	CarriedCarried   = "carried"
+	CarriedAskFirst  = "ask_first"
+	CarriedTakenOver = "taken_over"
+
+	CarrySourceLaunch   = "launch"
+	CarrySourceAdopt    = "adopt"
+	CarrySourcePerson   = "person"
+	CarrySourceProposal = "proposal"
+
+	AuditCarrySet = "assistant.carry.set"
+)
+
+// ErrCarryTransition is a change of a carried tree's state that is not
+// allowed from its current state.
+var ErrCarryTransition = errors.New("store: carried tree state change not allowed")
+
+// CarriedTree is a member's mark on a session tree, by its root. Version
+// counts its changes; GrantID and GrantVersion are the member's grant in
+// the workspace when the mark was set at launch.
+type CarriedTree struct {
+	MemberID     domain.MemberID
+	RootRunID    domain.RunID
+	WorkspaceID  domain.WorkspaceID
+	State        string
+	Source       string
+	SetBy        string
+	SetDevice    string
+	SetAt        time.Time
+	GrantID      string
+	GrantVersion int
+	Version      int
+}
+
+// CarryLaunch decides, in the transaction that inserts root run r, whether
+// r is carried from its launch, and with which of the member's grants.
+type CarryLaunch func(ctx context.Context, tx *sql.Tx, r *domain.Run) (grantID string, grantVersion int, ok bool, err error)
+
+type launchMark struct{ f atomic.Pointer[CarryLaunch] }
+
+// SetCarryLaunch sets what marks a root run carried as it is inserted; nil
+// marks none.
+func (d *DB) SetCarryLaunch(f CarryLaunch) {
+	if f == nil {
+		d.launch.f.Store(nil)
+		return
+	}
+	d.launch.f.Store(&f)
+}
+
+// markCarriedAtLaunch marks r's tree carried when r is a root its own
+// member launched for themselves and the launch rule says so.
+func (d *DB) markCarriedAtLaunch(ctx context.Context, tx *sql.Tx, r *domain.Run) error {
+	f := d.launch.f.Load()
+	if f == nil || r.Spare || r.AdoptionNeeded || r.MemberID != r.HomeMemberID {
+		return nil
+	}
+	var child bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM run_children WHERE run_id = ?)`, r.ID).Scan(&child); err != nil {
+		return fmt.Errorf("store: read whether %s is a subsession: %w", r.ID, err)
+	}
+	if child {
+		return nil
+	}
+	grant, version, ok, err := (*f)(ctx, tx, r)
+	if err != nil || !ok {
+		return err
+	}
+	t := CarriedTree{MemberID: r.MemberID, RootRunID: r.ID, WorkspaceID: r.WorkspaceID, State: CarriedCarried,
+		Source: CarrySourceLaunch, SetBy: CarrySourceLaunch, SetAt: time.Now(), GrantID: grant, GrantVersion: version, Version: 1}
+	if err = insertCarriedTree(ctx, tx, &t); err != nil {
+		return err
+	}
+	return addAudit(ctx, tx, carryAudit(&t, ""))
+}
+
+// Marked reports whether run's tree is carried for run's own member:
+// its root's row is carried or asks first, whether lifted or not, run is
+// that member's own and was not handed to them.
+func (d *DB) Marked(ctx context.Context, run domain.RunID) (bool, error) {
+	var marked bool
+	err := d.db.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM carried_trees ct JOIN visible_runs r ON r.id = ?1
+		WHERE ct.root_run_id = COALESCE((SELECT root_run_id FROM run_children WHERE run_id = ?1 AND detached = 0), ?1)
+		AND ct.member_id = r.member_id AND COALESCE(NULLIF(r.home_member_id, ''), r.member_id) = r.member_id
+		AND r.adoption_needed = 0 AND ct.state IN ('carried', 'ask_first'))`, run).Scan(&marked)
+	if err != nil {
+		return false, fmt.Errorf("store: read the carried mark of %s: %w", run, err)
+	}
+	return marked, nil
+}
+
+// CarriedTreeOf returns the row of run's tree for member, or ErrNotFound.
+func (d *DB) CarriedTreeOf(ctx context.Context, member domain.MemberID, run domain.RunID) (*CarriedTree, error) {
+	return getCarriedTree(ctx, d.db, member, run)
+}
+
+// CarryWrite is a person's change of a carried tree: To is the new state,
+// Version the version they saw (0 for no row).
+type CarryWrite struct {
+	Member  domain.MemberID
+	Run     domain.RunID
+	To      string
+	Source  string
+	Device  string
+	Version int
+	At      time.Time
+}
+
+// SetCarriedTree applies w to the tree of w.Run and returns the row. It
+// returns the current row with ErrConflict when w.Version is not its
+// version, and ErrCarryTransition when the state cannot change to w.To.
+func (d *DB) SetCarriedTree(ctx context.Context, w CarryWrite) (*CarriedTree, error) {
+	var out *CarriedTree
+	err := d.inTx(ctx, func(tx *sql.Tx) error {
+		cur, err := getCarriedTree(ctx, tx, w.Member, w.Run)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return err
+		}
+		from, version := "", 0
+		if cur != nil {
+			from, version = cur.State, cur.Version
+		}
+		if version != w.Version {
+			out = cur
+			return ErrConflict
+		}
+		if !carryTransition(from, w.To) {
+			out = cur
+			return fmt.Errorf("%w: %s cannot change to %s", ErrCarryTransition, cmpState(from), w.To)
+		}
+		root, ws, err := carryRoot(ctx, tx, w.Run)
+		if err != nil {
+			return err
+		}
+		t := CarriedTree{MemberID: w.Member, RootRunID: root, WorkspaceID: ws, State: w.To, Source: w.Source,
+			SetBy: string(w.Member), SetDevice: w.Device, SetAt: w.At, Version: version + 1}
+		if cur == nil {
+			err = insertCarriedTree(ctx, tx, &t)
+		} else {
+			t.GrantID, t.GrantVersion = cur.GrantID, cur.GrantVersion
+			_, err = tx.ExecContext(ctx, `UPDATE carried_trees SET state = ?, source = ?, set_by = ?, set_device = ?, set_at = ?, version = ?
+				WHERE member_id = ? AND root_run_id = ? AND version = ?`,
+				t.State, t.Source, t.SetBy, t.SetDevice, t.SetAt.UnixNano(), t.Version, t.MemberID, t.RootRunID, version)
+		}
+		if err != nil {
+			return fmt.Errorf("store: set carried tree: %w", err)
+		}
+		out = &t
+		return addAudit(ctx, tx, carryAudit(&t, from))
+	})
+	return out, err
+}
+
+// AdoptCarriedTrees carries each of roots for member, from device: each
+// must be a live root of member's own with no row. The first that is not
+// is named in the error and nothing is written.
+func (d *DB) AdoptCarriedTrees(ctx context.Context, member domain.MemberID, roots []domain.RunID, device string, at time.Time) ([]CarriedTree, error) {
+	var out []CarriedTree
+	err := d.inTx(ctx, func(tx *sql.Tx) error {
+		out = out[:0]
+		for _, root := range roots {
+			var ws domain.WorkspaceID
+			err := tx.QueryRowContext(ctx, `SELECT r.workspace_id FROM visible_runs r
+				WHERE r.id = ?1 AND r.member_id = ?2 AND COALESCE(NULLIF(r.home_member_id, ''), r.member_id) = ?2
+				AND r.adoption_needed = 0 AND r.status IN ('queued', 'provisioning', 'running', 'needs-attention')
+				AND NOT EXISTS (SELECT 1 FROM run_children WHERE run_id = ?1)
+				AND NOT EXISTS (SELECT 1 FROM carried_trees WHERE member_id = ?2 AND root_run_id = ?1)`,
+				root, member).Scan(&ws)
+			if errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("%w: %s is not a live session of yours that is carried by nobody", ErrCarryTransition, root)
+			}
+			if err != nil {
+				return fmt.Errorf("store: read session %s: %w", root, err)
+			}
+			t := CarriedTree{MemberID: member, RootRunID: root, WorkspaceID: ws, State: CarriedCarried, Source: CarrySourceAdopt,
+				SetBy: string(member), SetDevice: device, SetAt: at, Version: 1}
+			if err = insertCarriedTree(ctx, tx, &t); err != nil {
+				return err
+			}
+			if err = addAudit(ctx, tx, carryAudit(&t, "")); err != nil {
+				return err
+			}
+			out = append(out, t)
+		}
+		return nil
+	})
+	return out, err
+}
+
+// UncarriedLiveRoots counts member's live root sessions of their own that
+// no row carries.
+func (d *DB) UncarriedLiveRoots(ctx context.Context, member domain.MemberID) (int, error) {
+	var n int
+	err := d.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM visible_runs r
+		WHERE r.member_id = ?1 AND COALESCE(NULLIF(r.home_member_id, ''), r.member_id) = ?1 AND r.adoption_needed = 0
+		AND r.status IN ('queued', 'provisioning', 'running', 'needs-attention')
+		AND NOT EXISTS (SELECT 1 FROM run_children WHERE run_id = r.id)
+		AND NOT EXISTS (SELECT 1 FROM carried_trees WHERE member_id = ?1 AND root_run_id = r.id)`, member).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("store: count uncarried sessions: %w", err)
+	}
+	return n, nil
+}
+
+// carryTransition reports whether a tree in state from (empty for no row)
+// may change to to.
+func carryTransition(from, to string) bool {
+	switch from {
+	case "":
+		return to == CarriedCarried
+	case CarriedCarried:
+		return to == CarriedAskFirst || to == CarriedTakenOver
+	case CarriedAskFirst:
+		return to == CarriedCarried || to == CarriedTakenOver
+	case CarriedTakenOver:
+		return to == CarriedCarried
+	}
+	return false
+}
+
+func cmpState(s string) string {
+	if s == "" {
+		return "not carried"
+	}
+	return s
+}
+
+// carryRoot is the root of run's tree and its workspace.
+func carryRoot(ctx context.Context, q queryRower, run domain.RunID) (domain.RunID, domain.WorkspaceID, error) {
+	var root domain.RunID
+	var ws domain.WorkspaceID
+	err := q.QueryRowContext(ctx, `SELECT id, workspace_id FROM visible_runs
+		WHERE id = COALESCE((SELECT root_run_id FROM run_children WHERE run_id = ?1 AND detached = 0), ?1)`, run).Scan(&root, &ws)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", ErrNotFound
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("store: read the session tree of %s: %w", run, err)
+	}
+	return root, ws, nil
+}
+
+func getCarriedTree(ctx context.Context, q queryRower, member domain.MemberID, run domain.RunID) (*CarriedTree, error) {
+	var t CarriedTree
+	var setAt int64
+	var grant sql.NullString
+	var grantVersion sql.NullInt64
+	err := q.QueryRowContext(ctx, `SELECT member_id, root_run_id, workspace_id, state, source, set_by, set_device, set_at,
+		grant_id, grant_version, version FROM carried_trees
+		WHERE member_id = ?1 AND root_run_id = COALESCE((SELECT root_run_id FROM run_children WHERE run_id = ?2 AND detached = 0), ?2)`,
+		member, run).Scan(&t.MemberID, &t.RootRunID, &t.WorkspaceID, &t.State, &t.Source, &t.SetBy, &t.SetDevice, &setAt,
+		&grant, &grantVersion, &t.Version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("store: read carried tree: %w", err)
+	}
+	t.SetAt, t.GrantID, t.GrantVersion = time.Unix(0, setAt), grant.String, int(grantVersion.Int64)
+	return &t, nil
+}
+
+func insertCarriedTree(ctx context.Context, tx *sql.Tx, t *CarriedTree) error {
+	var grant, grantVersion any
+	if t.GrantID != "" {
+		grant, grantVersion = t.GrantID, t.GrantVersion
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO carried_trees (member_id, root_run_id, workspace_id, state, source, set_by,
+		set_device, set_at, grant_id, grant_version, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		t.MemberID, t.RootRunID, t.WorkspaceID, t.State, t.Source, t.SetBy, t.SetDevice, t.SetAt.UnixNano(),
+		grant, grantVersion, t.Version); err != nil {
+		return fmt.Errorf("store: mark carried tree: %w", mapConstraint(err, ErrConflict))
+	}
+	return nil
+}
+
+// carryAudit is the audit entry of t's change from state from: the device
+// in Client and the change in Origin.
+func carryAudit(t *CarriedTree, from string) *AuditEntry {
+	return &AuditEntry{At: t.SetAt, Member: t.MemberID, Client: t.SetDevice, Method: AuditCarrySet,
+		WorkspaceID: string(t.WorkspaceID), Target: string(t.RootRunID), Origin: cmpState(from) + "->" + t.State,
+		Security: true, GrantID: t.GrantID, GrantVersion: t.GrantVersion}
+}

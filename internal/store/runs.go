@@ -160,6 +160,11 @@ func (d *DB) createRun(ctx context.Context, r *domain.Run, reserved bool, also f
 			return fmt.Errorf("store: create session: %w", err)
 		}
 	}
+	launched := *r
+	launched.ID = domain.RunID(id)
+	if err := d.markCarriedAtLaunch(ctx, tx, &launched); err != nil {
+		return fmt.Errorf("store: create session: %w", err)
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("store: create session: commit: %w", err)
 	}
