@@ -371,8 +371,8 @@ func (s *Service) Owner(ctx context.Context, run domain.RunID) (domain.MemberID,
 
 // Decide answers request id for by. Only the owner of the session tree,
 // whose GitHub login the request uses, may allow, and only they answer a
-// request to start the session at all; anyone the caller lets steer the
-// session may deny another request. A request of a closed session is
+// request to start the session at all, from their signed-in device; anyone
+// the caller lets steer the session may deny another request. A request of a closed session is
 // withdrawn.
 func (s *Service) Decide(ctx context.Context, runID domain.RunID, id string, allow bool, by Caller) (Request, error) {
 	const method = "run.input.respond"
@@ -412,6 +412,9 @@ func (s *Service) Decide(ctx context.Context, runID domain.RunID, id string, all
 			return Request{}, fmt.Errorf("carry: read member %s: %w", owner, nameErr)
 		}
 		return Request{}, refused(ErrNotOwner, "%s: permission denied: allowing this needs %s, whose GitHub login it uses", method, name)
+	}
+	if RequestKind(row.Kind) == RequestStart && by.Device == "" {
+		return Request{}, refused(ErrNotPerson, "%s: only you can answer a request to start a carried session, from the Cloudfield app or the cloudfield CLI on a signed-in device", method)
 	}
 	if allow && RequestKind(row.Kind) == RequestGitHubLogin {
 		return Request{}, refused(ErrConnectFirst, "%s: connect GitHub in Cloudfield; this request closes when the session's next push goes through", method)
