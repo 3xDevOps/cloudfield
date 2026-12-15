@@ -78,6 +78,10 @@ func (f *fakeRules) PresentRuleRequestsNaming(context.Context, domain.MemberID, 
 	return nil, nil
 }
 
+func (f *fakeRules) PresentRuleRequestsOfEntry(context.Context, domain.MemberID, string) ([]store.PresentRequest, error) {
+	return nil, nil
+}
+
 func (f *fakeRules) SavedPresentRule(context.Context, domain.MemberID, string) (store.PresentRequest, error) {
 	return store.PresentRequest{}, store.ErrNotFound
 }

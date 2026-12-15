@@ -13,6 +13,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/memstore"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/present"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -360,11 +361,19 @@ func memoryForget(ctx context.Context, c memoryCall, p protocol.AssistantMemoryF
 }
 
 // purge forgets the entry's lineage, tombstoning every id before the
-// commit and scrubbing the log after it.
+// commit and scrubbing the log after it; the chip of each saved rule
+// request naming a forgotten rule is replaced by a closed one.
 func (c memoryCall) purge(ctx context.Context, id string, version int, why string) (any, error) {
 	prefs := c.s.cfg.Services.Preferences
 	if prefs == nil {
 		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "preference service not configured"}
+	}
+	var chips []store.PresentRequest
+	if rules := c.s.cfg.Services.MemberRules; rules != nil {
+		var err error
+		if chips, err = rules.PresentRuleRequestsOfEntry(ctx, c.member, id); err != nil {
+			return nil, err
+		}
 	}
 	purged, err := c.s.cfg.Store.ForgetMemoryEntry(context.WithoutCancel(ctx), c.member, id, version, why, c.device, func(purged []memstore.PurgedEntry) error {
 		ids := make([]string, len(purged))
@@ -381,6 +390,13 @@ func (c memoryCall) purge(ctx context.Context, id string, version int, why strin
 		if err = rewrite(context.WithoutCancel(ctx), c.member); err != nil {
 			return nil, fmt.Errorf("sshd: rewrite the instruction files after a forget: %w", err)
 		}
+	}
+	screens := make([]protocol.Screen, 0, len(chips))
+	for _, r := range chips {
+		screens = append(screens, present.Replaced(r, protocol.PresentClosed, "", nil))
+	}
+	if err = c.s.recordScreens(context.WithoutCancel(ctx), c.member, screens); err != nil {
+		return nil, err
 	}
 	out := protocol.AssistantMemoryForgetResult{Forgotten: []string{}}
 	for _, e := range purged {

@@ -217,6 +217,41 @@ func ClosePresentRulesTx(ctx context.Context, tx *sql.Tx, member domain.MemberID
 	return out, nil
 }
 
+// PresentRuleRequestsOfEntry is every saved rule request of the member
+// naming a rule kept in entry id or its lineage: the requests a Forget of
+// that entry closes.
+func (d *DB) PresentRuleRequestsOfEntry(ctx context.Context, member domain.MemberID, id string) ([]PresentRequest, error) {
+	tx, err := d.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	lineage, err := memoryLineageTx(ctx, tx, member, id)
+	if err != nil {
+		return nil, err
+	}
+	var rules []string
+	for _, e := range lineage {
+		ids, rerr := ruleIDsOfEntryTx(ctx, tx, member, e.ID)
+		if rerr != nil {
+			return nil, rerr
+		}
+		rules = append(rules, ids...)
+	}
+	if err = tx.Rollback(); err != nil {
+		return nil, err
+	}
+	var out []PresentRequest
+	for _, rule := range rules {
+		reqs, qerr := d.PresentRuleRequestsNaming(ctx, member, rule)
+		if qerr != nil {
+			return nil, qerr
+		}
+		out = append(out, reqs...)
+	}
+	return out, nil
+}
+
 // SavedPresentRule is the member's rule request id once its rule is saved;
 // any other request, and one Forget closed, reads as missing.
 func (d *DB) SavedPresentRule(ctx context.Context, member domain.MemberID, id string) (PresentRequest, error) {
