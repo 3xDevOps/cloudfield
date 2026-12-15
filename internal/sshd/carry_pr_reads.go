@@ -64,3 +64,24 @@ func readPR(ctx context.Context, reads *carry.Reads, run *domain.Run, line strin
 	}
 	pr.HeadBranch = reads.Head(ctx, run, pr.HeadBranch)
 }
+
+// prLine is the line the caller of a pr.* read reads in place of what
+// pull request number of repository holds, its title, files and CI
+// output, when a session whose text it does not read recorded it; ""
+// when it reads them.
+func (s *Server) prLine(ctx context.Context, member domain.MemberID, repository string, number int) (string, *protocol.Error) {
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
+	if reads == nil {
+		return "", nil
+	}
+	runs, err := s.cfg.Store.PullRequestRuns(ctx, repository, number)
+	if err != nil {
+		return "", rpcError(err)
+	}
+	for _, run := range runs {
+		if line := reads.Line(ctx, run); line != "" {
+			return line, nil
+		}
+	}
+	return "", nil
+}

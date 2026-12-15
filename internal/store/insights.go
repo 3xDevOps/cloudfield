@@ -26,6 +26,9 @@ type InsightsStore interface {
 	// RunPullRequests lists the pull requests recorded for run, newest
 	// first.
 	RunPullRequests(ctx context.Context, run domain.RunID) ([]*RunPullRequest, error)
+	// PullRequestRuns lists the runs that recorded pull request number of
+	// repository, an owner/name in any case.
+	PullRequestRuns(ctx context.Context, repository string, number int) ([]domain.RunID, error)
 	// Insights aggregates q in one read snapshot.
 	Insights(ctx context.Context, q InsightsQuery) (*Insights, error)
 }
@@ -293,6 +296,14 @@ func (d *DB) RunPullRequests(ctx context.Context, run domain.RunID) ([]*RunPullR
 		return nil, fmt.Errorf("store: session pull requests: %w", err)
 	}
 	return prs, nil
+}
+
+func (d *DB) PullRequestRuns(ctx context.Context, repository string, number int) ([]domain.RunID, error) {
+	runs, err := d.runIDs(ctx, `SELECT run_id FROM run_pull_requests WHERE lower(repo) = lower(?) AND number = ?`, repository, number)
+	if err != nil {
+		return nil, fmt.Errorf("store: pull request sessions: %w", err)
+	}
+	return runs, nil
 }
 
 func encodePullRequestTimes(pr *RunPullRequest) (int64, *int64, error) {
