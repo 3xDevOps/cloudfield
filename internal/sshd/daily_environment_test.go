@@ -274,6 +274,28 @@ func TestDailyEnvironmentResetRechecksMember(t *testing.T) {
 	}
 }
 
+// TestEnvironmentCardShowsEachValueOnce: the stop and reset cards show
+// each value they pin once, as a fact and not again as a line, and are
+// refused when a value they show is shaped like a secret.
+func TestEnvironmentCardShowsEachValueOnce(t *testing.T) {
+	t.Parallel()
+	e, runs, _ := newEnvironmentEnv(t)
+	for _, action := range []string{protocol.DailyEnvironmentStop, protocol.DailyEnvironmentReset} {
+		card := mustEnvCard(t, e, protocol.DailyEnvironmentParams{Action: action})
+		for _, l := range card.Card.Lines {
+			if slices.ContainsFunc(card.Card.Facts, func(f protocol.DailyFact) bool { return f.Value == l.Value }) {
+				t.Errorf("%s card shows %q twice: line %+v, facts %+v", action, l.Value, card.Card.Lines, card.Card.Facts)
+			}
+		}
+	}
+	runs.mu.Lock()
+	runs.saved = "env:key=" + madeUpKey
+	runs.mu.Unlock()
+	if _, perr := envCard(t, e, e.member.ID, protocol.DailyEnvironmentParams{Action: protocol.DailyEnvironmentReset}); perr == nil || strings.Contains(perr.Message, madeUpKey) {
+		t.Fatalf("reset card of a secret-shaped image = %+v, want refused without it", perr)
+	}
+}
+
 // TestRecipeCardDraftsOnlyInARunningEnvironment: a recipe is drafted only
 // in an environment already running; otherwise the card is refused and
 // nothing is drafted.

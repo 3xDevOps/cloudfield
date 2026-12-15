@@ -213,7 +213,9 @@ func (s *Server) terminalCard(ctx context.Context, member domain.MemberID, c *en
 		}
 		tabs := cmp.Or(strings.Join(status.Tabs, ", "), "none")
 		c.card.Title, c.card.Confirm = "Stop your environment", "Stop"
-		c.card.Lines = []protocol.DailyLine{{Label: "Terminal tabs", Value: tabs}}
+		if secretscreen.Text(tabs) != tabs {
+			return cannotShow(environmentMethod)
+		}
 		c.card.Warning = "Stops the container and every terminal tab in it. Your home, saved image and unsaved changes stay."
 		c.card.Facts = []protocol.DailyFact{{Name: "running", Label: "Running", Value: running}, {Name: "tabs", Label: "Terminal tabs", Value: tabs}, container, generation}
 		return nil
@@ -223,7 +225,9 @@ func (s *Server) terminalCard(ctx context.Context, member domain.MemberID, c *en
 	}
 	saved := cmp.Or(status.SavedImage, "none")
 	c.card.Title, c.card.Confirm = "Reset your environment", "Reset"
-	c.card.Lines = []protocol.DailyLine{{Label: "Saved image", Value: saved}, {Label: "Running", Value: running}}
+	if secretscreen.Text(saved) != saved {
+		return cannotShow(environmentMethod)
+	}
 	c.card.Lost = "Deletes the sandbox, unsaved changes and your saved image."
 	c.card.Facts = []protocol.DailyFact{{Name: "saved_image", Label: "Saved image", Value: saved}, {Name: "running", Label: "Running", Value: running}, container, generation}
 	return nil
