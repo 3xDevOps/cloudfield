@@ -149,7 +149,7 @@ func TestConfinementGateWalk(t *testing.T) {
 			facts.DirLogin = func(context.Context) (bool, error) { return true, nil }
 		}, reason.AccountDirLogin},
 		{"home_links", func(_ *confineFix, _ *domain.Run, facts *carry.Facts) {
-			facts.Home = func(context.Context) (reason.Reason, error) { return reason.HomeLinks, nil }
+			facts.Home = func(context.Context) (reason.Reason, string, error) { return reason.HomeLinks, ".ssh", nil }
 		}, reason.HomeLinks},
 		{"ci_write", func(f *confineFix, _ *domain.Run, _ *carry.Facts) {
 			f.ci.modes = map[string]reason.Reason{"acme/app": reason.CIWrite}
@@ -365,6 +365,28 @@ func TestUnmarkedRestartAfterConfinedStaysConfined(t *testing.T) {
 	}
 	if row, err := f.db.NewestCarrySandbox(ctx, never.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("a run never marked has a row %+v (err %v)", row, err)
+	}
+}
+
+// TestHeldStartNamesTheHomeFile holds that a start refused for a reason
+// of the home carries the home file that gave it.
+func TestHeldStartNamesTheHomeFile(t *testing.T) {
+	ctx := context.Background()
+	f, run := confineFixture(t)
+	c, err := f.conf.Confine(ctx, run, f.ws, carry.Facts{HasProxy: true})
+	if err != nil || !c.Confined {
+		t.Fatalf("marked start: %+v %v", c, err)
+	}
+	c.Sandbox = "sbx-1"
+	if err = f.conf.Record(ctx, run.ID, c); err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.conf.Confine(ctx, run, f.ws, carry.Facts{HasProxy: true, Home: func(context.Context) (reason.Reason, string, error) {
+		return reason.HomeToken, ".bashrc", nil
+	}})
+	held, ok := errors.AsType[*carry.HeldError](err)
+	if !ok || held.Reason != reason.HomeToken || held.File != ".bashrc" || !strings.HasSuffix(err.Error(), "\nFile: ~/.bashrc") {
+		t.Fatalf("start with a token in .bashrc = %v, want a refusal naming .bashrc", err)
 	}
 }
 
