@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -145,8 +146,10 @@ func TestMemoryFileCountsEveryEntryLeftOut(t *testing.T) {
 	if m == nil {
 		t.Fatalf("no counted line:\n%s", index)
 	}
-	var more int
-	fmt.Sscan(m[1], &more)
+	more, err := strconv.Atoi(m[1])
+	if err != nil {
+		t.Fatal(err)
+	}
 	if listed+more != 150 || listed == 0 || f.Entries != 150 {
 		t.Fatalf("listed %d + counted %d, want 150", listed, more)
 	}

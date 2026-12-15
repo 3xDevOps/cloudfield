@@ -74,6 +74,8 @@ type Config struct {
 	Preferences *preference.Service
 	// Memory is -assistant-memory: the Assistant keeps memory and rules.
 	Memory bool
+	// MemoryIndex is what MEMORY.md is rendered from; nil writes no MEMORY.md.
+	MemoryIndex MemoryIndex
 	// ConnectorScopes names the connector scopes, any one of which lets a
 	// connector call method; none for a method no connector may call.
 	ConnectorScopes func(method string) []string
@@ -134,12 +136,18 @@ type Service struct {
 
 	watches Watches
 	grants  *grant.Decider
+	// memory writes MEMORY.md; nil when Config.MemoryIndex is.
+	memory *memoryFiles
 }
 
 func New(cfg Config) *Service {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Service{cfg: cfg, ctx: ctx, cancel: cancel, members: make(map[domain.MemberID]*member),
+	s := &Service{cfg: cfg, ctx: ctx, cancel: cancel, members: make(map[domain.MemberID]*member),
 		grants: &grant.Decider{Store: cfg.Store, Scopes: cfg.ConnectorScopes, QuestionScopes: cfg.QuestionScopes, Now: time.Now}}
+	if cfg.MemoryIndex != nil {
+		s.memory = &memoryFiles{index: cfg.MemoryIndex, dir: cfg.Dir, switchOn: cfg.Memory, now: time.Now}
+	}
+	return s
 }
 
 type member struct {
@@ -223,8 +231,10 @@ type session struct {
 	// adapter, modelUnchecked before the first; model is under m.op.
 	defaultModel string
 	model        string
-	cancel       context.CancelFunc
-	ended        chan struct{}
+	// memory is this session's view of MEMORY.md, nil when it has none.
+	memory *memoryContext
+	cancel context.CancelFunc
+	ended  chan struct{}
 
 	stopOnce sync.Once
 	stopErr  error
@@ -519,14 +529,9 @@ func (s *Service) open(ctx context.Context, m *member, agent string, row *store.
 	if err != nil {
 		return nil, fmt.Errorf("assistant: %w", err)
 	}
-	dir := scheduler.AssistantInstructionsDir(s.cfg.Dir, m.id)
-	if err = os.MkdirAll(dir, 0o755); err != nil {
-		return nil, fmt.Errorf("assistant: create the instructions directory: %w", err)
-	}
-	for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
-		if err = os.WriteFile(filepath.Join(dir, name), []byte(Instructions), 0o644); err != nil {
-			return nil, fmt.Errorf("assistant: write %s: %w", name, err)
-		}
+	memory, err := s.writeInstructions(ctx, m.id)
+	if err != nil {
+		return nil, err
 	}
 	sessCtx, cancel := context.WithCancel(s.ctx)
 	ln, err := s.listen(m.id)
@@ -545,7 +550,7 @@ func (s *Service) open(ctx context.Context, m *member, agent string, row *store.
 		cancel()
 		return nil, err
 	}
-	live.cancel = cancel
+	live.cancel, live.memory = cancel, memory
 	s.applyModel(ctx, m, live)
 	s.wg.Go(func() { s.watch(m, live) })
 	// The next turn's end starts its adapter in this container.
@@ -945,6 +950,14 @@ func (s *Service) send(ctx context.Context, m *member, conv context.Context, gen
 	if err != nil {
 		return false, err
 	}
+	memNotes, restoreMemory, err := s.memoryNotes(ctx, m.id, live)
+	if err != nil {
+		restore()
+		return false, err
+	}
+	notes = append(notes, memNotes...)
+	restorePreferences := restore
+	restore = func() { restorePreferences(); restoreMemory() }
 	// A caller that left before the agent answered took the prompt as
 	// dispatched; the agent may still refuse it.
 	settled := make(chan struct{})
