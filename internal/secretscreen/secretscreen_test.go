@@ -62,6 +62,107 @@ func TestCredentialFilesAreRefusedByNameAndPattern(t *testing.T) {
 	}
 }
 
+// TestCredentialFileFamiliesCoverTheirToolsFiles holds a file of more
+// tools in each family, and ordinary names next to them that stay
+// readable.
+func TestCredentialFileFamiliesCoverTheirToolsFiles(t *testing.T) {
+	for _, p := range []string{
+		"u/.authinfo", "u/.authinfo.gpg", "u/.config/hub", "u/.config/glab-cli/config.yml", "u/.fly/config.yml", "u/.config/rclone/rclone.conf",
+		"mnt/.smbcredentials", "u/.config/ngrok/ngrok.yml", "u/.passwd-s3fs", "u/.fetchmailrc", "u/.msmtprc",
+		"ci/id_ed25519_deploy", "backup/id_rsa.old", "id_ecdsa~", ".vagrant/machines/web/libvirt/private_key", "old/secring.gpg",
+		"export/my-private.asc", "a.jceks", "b.BKS", "c.pkcs12", "d.pk8", "e.kdb", "f.snk", "u/login.keychain-db", "net/wireguard/office.conf",
+		"u/.ivy2/.credentials", "u/.config/pypoetry/auth.toml", "android/key.properties",
+		"firebase/serviceAccountKey.json", "gcp/service-account-prod.json", "gcp/service_account.json",
+		"client_secret_1-a.apps.googleusercontent.com.json", "u/.databrickscfg", "u/.config/hcloud/cli.toml", "u/.config/scw/config.yaml",
+		"u/.cloudflared/0a1b.json", "u/.config/configstore/firebase-tools.json", "app/.supabase/access-token",
+		"infra/terraform.tfstate.12345.backup", "infra/plan.tfplan", "tfplan", "u/.pulumi/stacks/prod.json", "ansible/.vault_pass",
+		"ansible/vault_password.txt", "img/prod.pkrvars.hcl",
+		"u/.zhistory", "u/.histfile", "u/.local/state/zsh/history", "u/.local/state/bash/history", "u/python_history",
+		"ps/ConsoleHost_history.txt", "u/.bash_sessions/x.history", "u/.zsh_sessions/y.history", "u/.dbshell", "u/.psql_history-app",
+		"app/.env~", "app/#.env#", ".envrc.local", ".envrc.private", ".dev.vars.prod", "env.production", "env.development", ".envs/.prod/.django",
+		"k8s/secret.yaml", "secret.yml", "secret.json", ".secret", "secrets.properties", "secrets.ini", "secrets.xml", "secrets.txt",
+		"proj/local_settings.py", "proj/settings_local.py", "site/wp-config.php", "sftp-config.json", ".ftpconfig",
+		"x.accdb", "x.db3", "x.sqlitedb", "x.s3db", "x.sl3", "x.duckdb", "x.realm", "x.mdf", "x.ldf", "dump.rdb",
+		"chrome/Default/Login Data", "chrome/Default/Cookies", "chrome/Profile 1/Cookies", "chrome/Default/Web Data", "ff/logins.json",
+	} {
+		if !CredentialFile(p) {
+			t.Errorf("%s is not a credential file, want one", p)
+		}
+	}
+	for _, p := range []string{"ci/id_ed25519_deploy.pub", "keys/release.asc", "docs/wireguard/README.md", "src/cookies/index.ts", "secret.go",
+		"src/history.ts", "settings.py", "wp-config-sample.php", "service.json", "tfplan.go", "hub/main.go", "properties/key.go"} {
+		if CredentialFile(p) {
+			t.Errorf("%s is a credential file, want none", p)
+		}
+	}
+}
+
+// TestTheFilesRuleWalksEveryShapeOfAListing: a credential file is dropped
+// from a listing at any depth: a child of an entry, named whole or by its
+// parent, a key of a map of paths, the first item of a tuple, and under a
+// dotted List.
+func TestTheFilesRuleWalksEveryShapeOfAListing(t *testing.T) {
+	tree := Shape{Fields: []string{"tree"}, Files: Files{List: "tree.entries", Keys: []string{"path"}}}
+	for _, reply := range []string{
+		`{"tree":{"entries":[{"path":"app","children":[{"path":"app/.netrc","preview":"x"},{"path":"app/a.go"}]}]}}`,
+		`{"tree":{"entries":[{"path":"u","children":[{"path":".ssh","children":[{"path":"config"}]},{"path":"a.go"}]}]}}`,
+		`{"tree":{"entries":{".netrc":{"size":1},"a.go":{"size":2}}}}`,
+		`{"tree":{"entries":{"app":{"children":{".netrc":{}}},"a.go":{}}}}`,
+		`{"tree":{"entries":[[".ssh/id_rsa",1],["a.go",2]]}}`,
+		`{"tree":{"entries":[[{"path":".netrc"}],[{"path":"a.go"}]]}}`,
+	} {
+		out := screened(t, tree, reply)
+		if strings.Contains(out, "netrc") || strings.Contains(out, "id_rsa") || strings.Contains(out, "config") || !strings.Contains(out, "a.go") {
+			t.Errorf("Reply(%s) = %s, want no credential file and a.go", reply, out)
+		}
+	}
+}
+
+// TestARequestIsJudgedOnItsJoinedPath: a read naming a folder and a file
+// in two params is judged on both joined.
+func TestARequestIsJudgedOnItsJoinedPath(t *testing.T) {
+	type split struct {
+		Dir  string `json:"dir"`
+		Name string `json:"name"`
+	}
+	s := Shape{Params: split{}, Fields: []string{"content"}, Files: Files{Read: "name", Dir: "dir"}}
+	if _, err := Request(s, json.RawMessage(`{"dir":"u/.kube","name":"config"}`)); !errors.Is(err, ErrCredentialFile) {
+		t.Fatalf("a read of config in .kube = %v, want it refused", err)
+	}
+	if _, err := Request(s, json.RawMessage(`{"dir":"src","name":"config"}`)); err != nil {
+		t.Fatalf("a read of config in src = %v, want it run", err)
+	}
+}
+
+// TestCheckRefusesAFilesRuleThatNamesNothing: a Shape's Read and Dir must
+// name a string field of its params, its List a field it keeps, and each
+// of Keys a field it lists under List, or the rule filters nothing.
+func TestCheckRefusesAFilesRuleThatNamesNothing(t *testing.T) {
+	read := protocol.FilesReadParams{}
+	for _, s := range []Shape{
+		{Params: read, Fields: []string{"content"}, Files: Files{Read: "path"}},
+		{Fields: []string{"paths"}, Files: Files{List: "paths"}},
+		{Fields: []string{"tree"}, Files: Files{List: "tree.entries"}},
+		{Params: protocol.FilesTreeParams{}, Fields: []string{"entries[].name", "entries[].size"}, Files: Files{List: "entries", Keys: []string{"name"}, Dir: "path"}},
+	} {
+		if err := Check(s); err != nil {
+			t.Errorf("Check(%+v) = %v, want nil", s.Files, err)
+		}
+	}
+	for _, s := range []Shape{
+		{Params: read, Fields: []string{"content"}, Files: Files{Read: "pth"}},
+		{Fields: []string{"content"}, Files: Files{Read: "path"}},
+		{Params: read, Fields: []string{"paths"}, Files: Files{List: "paths", Dir: "folder"}},
+		{Fields: []string{"paths"}, Files: Files{List: "path"}},
+		{Fields: []string{"entries[].name"}, Files: Files{List: "entries", Keys: []string{"title"}}},
+		{Fields: []string{"entries"}, Files: Files{List: "entries", Keys: []string{"name"}}},
+	} {
+		if err := Check(s); err == nil {
+			t.Errorf("Check(%+v) = nil, want an error", s.Files)
+		}
+	}
+}
+
 var readShape = Shape{Params: protocol.FilesReadParams{}, Fields: []string{"content", "truncated", "binary", "size", "revision"}, Files: Files{Read: "path"}}
 
 func TestFileWithAPEMBlockIsRefusedWhole(t *testing.T) {

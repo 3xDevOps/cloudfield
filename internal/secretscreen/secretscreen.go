@@ -42,8 +42,9 @@ type Files struct {
 	// Read is the params field naming a file the reply holds whole, under
 	// content.
 	Read string
-	// List is the reply field listing paths, or entries whose Keys fields
-	// are paths; Dir is the params field those paths are relative to.
+	// List is the reply field, as a path like Fields', listing paths at
+	// any depth; see Files.listing. Dir is the params field those paths,
+	// and Read's, are relative to.
 	List, Dir string
 	Keys      []string
 }
@@ -64,7 +65,7 @@ func Request(s Shape, params json.RawMessage) (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
-	if s.Files.Read != "" && CredentialFile(stringField(params, s.Files.Read)) {
+	if s.Files.Read != "" && CredentialFile(path.Join(stringField(params, s.Files.Dir), stringField(params, s.Files.Read))) {
 		return nil, ErrCredentialFile
 	}
 	return params, nil
@@ -159,39 +160,11 @@ func (f Files) apply(params json.RawMessage, root map[string]any) error {
 	if truncated, _ := root["truncated"].(bool); f.Read != "" && truncated {
 		return ErrCredentialFile
 	}
-	if f.List == "" {
-		return nil
-	}
-	items, _ := root[f.List].([]any)
-	dir := stringField(params, f.Dir)
-	kept := make([]any, 0, len(items))
-	for _, item := range items {
-		if !f.credential(dir, item) {
-			kept = append(kept, item)
-		}
-	}
-	if items != nil {
-		root[f.List] = kept
+	if f.List != "" {
+		dir := stringField(params, f.Dir)
+		at(root, steps(f.List), func(v any) any { return f.listing(v, dir, dir) })
 	}
 	return nil
-}
-
-// credential reports whether a listed item, a path or an entry, names a
-// credential file in any of its path fields.
-func (f Files) credential(dir string, item any) bool {
-	paths := []any{item}
-	if entry, ok := item.(map[string]any); ok {
-		paths = paths[:0]
-		for _, key := range f.Keys {
-			paths = append(paths, entry[key])
-		}
-	}
-	for _, p := range paths {
-		if p, ok := p.(string); ok && CredentialFile(path.Join(dir, p)) {
-			return true
-		}
-	}
-	return false
 }
 
 func stringField(raw json.RawMessage, field string) string {
