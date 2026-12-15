@@ -29,6 +29,27 @@ const screenToken = "ghp_TESTONLYnotarealtoken0123456789abcd"
 // in every string value and key of its listed fields.
 var cannedReplies = map[string]string{
 	testRead: `{"title":"T ` + screenToken + `","items":[{"name":"` + screenToken + `.txt"}],"notes":{"` + screenToken + `":"x ` + screenToken + `"}}`,
+
+	protocol.MethodWorkspaceAccessList: `{"workspace_id":"` + screenToken + `","owner_member_id":"` + screenToken + `","grants":[{"member_id":"` + screenToken + `","granted_by":"` + screenToken + `","created_at":"` + screenToken + `"}]}`,
+	protocol.MethodGrantGet: `{"grant":{"id":"` + screenToken + `","capabilities":["` + screenToken + `"],"written_via":"` + screenToken + `"},` +
+		`"ceiling":{"workspace_id":"` + screenToken + `","written_by":"` + screenToken + `"},"pause":{"via":"` + screenToken + `"}}`,
+	protocol.MethodCeilingGet:     `{"ceiling":{"workspace_id":"` + screenToken + `","capabilities":["` + screenToken + `"],"written_by":"` + screenToken + `"}}`,
+	protocol.MethodNotifyPrefsGet: `{"level":"` + screenToken + `","digest":{"at":"` + screenToken + `","tz":"` + screenToken + `"},"quiet_hours":{"` + screenToken + `":"` + screenToken + `"},"destinations":{"` + screenToken + `":1}}`,
+	protocol.MethodSlackStatus: `{"bot":"` + screenToken + `","team":"` + screenToken + `","error":"` + screenToken + `",` +
+		`"link":{"user_id":"` + screenToken + `","team_id":"` + screenToken + `","linked_at":"` + screenToken + `"}}`,
+	protocol.MethodConnectorList: `{"connectors":[{"id":"` + screenToken + `","client_name":"` + screenToken + `","redirect_host":"` + screenToken + `","resource":"https://edge.example/mcp?t=` + screenToken + `",` +
+		`"scopes":["` + screenToken + `"],"created_at":"` + screenToken + `","last_used_at":"` + screenToken + `","notice":{"state":"` + screenToken + `","url":"` + screenToken + `"}}],` +
+		`"url":"https://edge.example/mcp/` + screenToken + `"}`,
+	protocol.MethodAgentLoginList: `{"agent":"` + screenToken + `","logins":[{"id":"` + screenToken + `","name":"` + screenToken + `","email":"` + screenToken + `","problem":"` + screenToken + `"}],` +
+		`"sign_in":{"login_id":"` + screenToken + `","name":"` + screenToken + `"},"added_refused":"` + screenToken + `"}`,
+	protocol.MethodMemberDeviceList: `{"devices":[{"id":"` + screenToken + `","member_id":"` + screenToken + `","provider":"` + screenToken + `","account":"` + screenToken + `","label":"` + screenToken + `",` +
+		`"status":"` + screenToken + `","created_at":"` + screenToken + `","last_seen_at":"` + screenToken + `","approved_by":"` + screenToken + `"}]}`,
+	protocol.MethodConfigRoots: `{"roots":[{"harness":"` + screenToken + `","display_name":"` + screenToken + `","path":"` + screenToken + `"}]}`,
+	protocol.MethodConfigTree:  `{"entries":[{"name":"` + screenToken + `.json","kind":"` + screenToken + `"}]}`,
+	protocol.MethodMemoryBrief: `{"text":"` + screenToken + `","context":{"pins":[{"id":"` + screenToken + `","title":"` + screenToken + `"}],"recent":["` + screenToken + `"]}}`,
+	protocol.MethodWorkspaceMirrorStatus: `{"source_url":"https://x:` + screenToken + `@github.com/acme/api.git","branch":"` + screenToken + `","auth":"` + screenToken + `","status":"` + screenToken + `",` +
+		`"observed_commit":"` + screenToken + `","accepted_commit":"` + screenToken + `","last_error":"` + screenToken + `","updated_at":"` + screenToken + `",` +
+		`"last_attempt_at":"` + screenToken + `","last_success_at":"` + screenToken + `","warning":"` + screenToken + `"}`,
 }
 
 // cannedCaller is fakeCaller, answering a method of cannedReplies with

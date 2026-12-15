@@ -16,13 +16,44 @@ import (
 // accessTiers are the methods the assistant reaches only while the
 // server's assistant-access option is on, by the bridge, the raw socket or
 // an approved card.
-var accessTiers = map[string]string{}
+var accessTiers = map[string]string{
+	protocol.MethodWorkspaceAccessList:   tierRead,
+	protocol.MethodGrantGet:              tierRead,
+	protocol.MethodCeilingGet:            tierRead,
+	protocol.MethodNotifyPrefsGet:        tierRead,
+	protocol.MethodSlackStatus:           tierRead,
+	protocol.MethodConnectorList:         tierRead,
+	protocol.MethodAgentLoginList:        tierRead,
+	protocol.MethodMemberDeviceList:      tierRead,
+	protocol.MethodConfigRoots:           tierRead,
+	protocol.MethodConfigTree:            tierRead,
+	protocol.MethodMemoryBrief:           tierRead,
+	protocol.MethodWorkspaceMirrorStatus: tierRead,
+}
 
 // fields is, per method of accessTiers, its params type and what
 // secretscreen.Reply keeps of its reply: the fields the assistant
 // receives, and where it names files. A method without an entry returns
 // nothing.
-var fields = map[string]secretscreen.Shape{}
+var fields = map[string]secretscreen.Shape{
+	protocol.MethodWorkspaceAccessList: {Params: protocol.WorkspaceAccessParams{}, Fields: []string{"workspace_id", "owner_member_id", "grants"}},
+	protocol.MethodGrantGet:            {Params: protocol.GrantWorkspaceParams{}, Fields: []string{"grant", "ceiling", "pause"}},
+	protocol.MethodCeilingGet:          {Params: protocol.GrantWorkspaceParams{}, Fields: []string{"ceiling"}},
+	protocol.MethodNotifyPrefsGet:      {Fields: []string{"push", "level", "digest", "quiet_hours", "destinations"}},
+	protocol.MethodSlackStatus:         {Fields: []string{"configured", "connected", "bot", "team", "error", "link"}},
+	protocol.MethodConnectorList: {Fields: []string{"connectors[].id", "connectors[].client_name", "connectors[].redirect_host", "connectors[].resource",
+		"connectors[].scopes", "connectors[].created_at", "connectors[].last_used_at", "connectors[].notice", "url", "sign_in"}},
+	protocol.MethodAgentLoginList: {Params: protocol.AgentLoginParams{}, Fields: []string{"agent", "logins", "sign_in", "share_new", "added_refused"}},
+	protocol.MethodMemberDeviceList: {Fields: []string{"devices[].id", "devices[].member_id", "devices[].provider", "devices[].account", "devices[].label",
+		"devices[].status", "devices[].created_at", "devices[].last_seen_at", "devices[].approved_by"}},
+	protocol.MethodConfigRoots: {Fields: []string{"roots[].harness", "roots[].display_name", "roots[].path"},
+		Files: secretscreen.Files{List: "roots", Keys: []string{"path"}}},
+	protocol.MethodConfigTree: {Params: protocol.ConfigTreeParams{}, Fields: []string{"entries"},
+		Files: secretscreen.Files{List: "entries", Keys: []string{"name"}, Dir: "path"}},
+	protocol.MethodMemoryBrief: {Params: protocol.MemoryBriefParams{}, Fields: []string{"text", "context"}},
+	protocol.MethodWorkspaceMirrorStatus: {Params: protocol.WorkspaceMirrorParams{}, Fields: []string{"enabled", "source_url", "branch", "auth", "status",
+		"observed_commit", "accepted_commit", "last_error", "updated_at", "last_attempt_at", "last_success_at", "warning"}},
+}
 
 // tier is method's tier and whether the socket serves it: tiers always,
 // accessTiers only with Access.

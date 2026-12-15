@@ -446,6 +446,16 @@ session content; start a new conversation in Cloudfield to ask from <connector>`
 and a connector prompt already queued fails with that error when its turn
 comes.
 
+**Your settings and accounts** (`aether_my_settings`): who reaches a
+workspace, if you administer it; your grant and the workspace's ceiling; your
+notification settings; your Slack link; your connectors; your agent logins;
+the devices you can see; the names and sizes of your agent config files; the
+brief a new session of yours gets; and a workspace's mirror state. It never
+reads a
+workspace's environment values or setup script, a config file's contents, or
+your home folder: `workspace.environment.get`, `config.read` and every
+`home.*` method answer `method not found`.
+
 ## Approve an action
 
 An action that asks waits for you. The panel shows a card, **Approve this
