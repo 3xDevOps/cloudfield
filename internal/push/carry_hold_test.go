@@ -61,6 +61,20 @@ func (f *fakeHolds) heard() ([]HeldNeed, []string) {
 	return append([]HeldNeed(nil), f.asked...), append([]string(nil), f.pushed...)
 }
 
+// pushedOnce waits until Pushed was called and checks it was called once,
+// for key. A device takes the push before the need counts as announced, so
+// Pushed comes after the device has it.
+func (f *fakeHolds) pushedOnce(t *testing.T, key string) {
+	t.Helper()
+	_, pushed := f.heard()
+	for deadline := time.Now().Add(10 * time.Second); len(pushed) == 0 && time.Now().Before(deadline); _, pushed = f.heard() {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(pushed) != 1 || pushed[0] != key {
+		t.Fatalf("Holds told pushed %v, want %s once", pushed, key)
+	}
+}
+
 // withHolds restarts h's service with holds.
 func (h *harness) withHolds(holds Holds) {
 	h.t.Helper()
@@ -107,6 +121,10 @@ func TestNilHoldsPushesEveryNeedAtOnce(t *testing.T) {
 				if waited := time.Since(start); waited > 5*time.Second {
 					t.Fatalf("need pushed after %v", waited)
 				}
+				if n.Run != string(run.ID) {
+					t.Fatalf("notification %+v is not of run %s", n, run.ID)
+				}
+				n.Run = ""
 				got[i] = append(got[i], n)
 			case <-time.After(10 * time.Second):
 				t.Fatal("no notification arrived")
@@ -140,14 +158,13 @@ func TestHeldNeedIsPushedAtItsUntil(t *testing.T) {
 	if at := phone.arrives(t, want); at.Before(until) {
 		t.Fatalf("held need pushed at %v, before its until %v", at, until)
 	}
-	asked, pushed := holds.heard()
+	holds.pushedOnce(t, key)
+	phone.expectNone(t, testQuiet)
+	asked, _ := holds.heard()
 	if len(asked) == 0 || asked[0].Key != key || asked[0].Question != q.ID || asked[0].Request != nil || !asked[0].Since.Equal(q.CreatedAt) {
 		t.Fatalf("Holds asked %+v", asked)
 	}
-	if len(pushed) != 1 || pushed[0] != key {
-		t.Fatalf("Holds told pushed %v, want %s once", pushed, key)
-	}
-	phone.expectNone(t, testQuiet)
+	holds.pushedOnce(t, key)
 }
 
 // askHeld asks a blocking question of run that holds holds until until,
@@ -190,7 +207,7 @@ func TestHoldReadErrorPushesAtOnce(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	holds := newFakeHolds()
-	holds.err = errors.New("carry_holds: database is locked")
+	holds.err = errors.New("fake holds: the hold cannot be read")
 	h.withHolds(holds)
 	phone := h.subscribe(h.ada)
 	run := h.run(h.ada, "Upgrade the linter", domain.LaunchACP)
@@ -227,7 +244,5 @@ func TestReleasedHoldIsPushedOnceAfterARestart(t *testing.T) {
 	phone.expect(t, notification{Title: "Ship the release notes", Body: "Asks you: " + q.Text, Run: string(run.ID)})
 	h.publish(run, events.RunQuestionPayload{QuestionID: q.ID, State: q.State})
 	phone.expectNone(t, testQuiet)
-	if _, pushed := holds.heard(); len(pushed) != 1 || pushed[0] != key {
-		t.Fatalf("Holds told pushed %v, want %s once", pushed, key)
-	}
+	holds.pushedOnce(t, key)
 }
