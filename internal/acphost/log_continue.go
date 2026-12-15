@@ -30,7 +30,7 @@ func ReplaceLogAfter(path string, seq int64) error {
 // CreateLogAfter creates an empty item log at path so its first item gets
 // seq+1. It fails with fs.ErrExist when path already holds a log.
 func CreateLogAfter(path string, seq int64) error {
-	return placeLogAfter(path, seq, os.Link)
+	return placeLogAfter(path, seq, publishNew)
 }
 
 func placeLogAfter(path string, seq int64, place func(staged, path string) error) error {
@@ -57,8 +57,8 @@ func placeLogAfter(path string, seq int64, place func(staged, path string) error
 	if err = errors.Join(err, f.Close()); err == nil {
 		err = place(tmp, path)
 	}
-	// After a link the staged name is a second name of the log; it goes
-	// before the log is used.
+	// A staged name left after a failure, or a second name after a link,
+	// goes before the log is used.
 	if rmErr := os.Remove(tmp); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
 		err = errors.Join(err, rmErr)
 	}

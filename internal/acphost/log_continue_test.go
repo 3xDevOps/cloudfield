@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io/fs"
 	"path/filepath"
+	"sync"
 	"testing"
 )
 
@@ -94,6 +95,41 @@ func TestCreateLogAfterNeverReplacesALog(t *testing.T) {
 	defer func() { _ = r.Close() }()
 	if r.LastSeq() != 8 {
 		t.Fatalf("last seq = %d, want the kept log's 8", r.LastSeq())
+	}
+	staged, err := filepath.Glob(path + LogTempPattern)
+	if err != nil || len(staged) != 0 {
+		t.Fatalf("staged names = %v, %v, want none", staged, err)
+	}
+}
+
+func TestOneOfTwoLogCreatorsWins(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "items.jsonl")
+	floors := []int64{5, 9}
+	errs := make([]error, len(floors))
+	var wg sync.WaitGroup
+	for i, floor := range floors {
+		wg.Go(func() { errs[i] = CreateLogAfter(path, floor) })
+	}
+	wg.Wait()
+	won := -1
+	for i, err := range errs {
+		switch {
+		case err == nil && won < 0:
+			won = i
+		case !errors.Is(err, fs.ErrExist):
+			t.Fatalf("creators returned %v, want one success and one fs.ErrExist", errs)
+		}
+	}
+	if won < 0 {
+		t.Fatalf("creators returned %v, want one success", errs)
+	}
+	l, err := OpenLogReadOnly(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	if l.LastSeq() != floors[won] {
+		t.Fatalf("log continues after %d, want the winner's %d", l.LastSeq(), floors[won])
 	}
 	staged, err := filepath.Glob(path + LogTempPattern)
 	if err != nil || len(staged) != 0 {
