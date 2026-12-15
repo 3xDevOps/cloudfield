@@ -342,6 +342,8 @@ func componentOwner(name string) (kind, key string) {
 		return "transcript", key
 	case "homes":
 		return "home", key
+	case "assistant":
+		return "assistant", key
 	case "home-caches":
 		return cachePoolOwner(rest)
 	case "evidence":
@@ -414,6 +416,42 @@ func MeasureCachePools(cacheRoot string) (map[string]uint64, error) {
 		return pools, errors.New(strings.Join(u.Warnings, "; "))
 	}
 	return pools, nil
+}
+
+// MeasureTree measures parent/name by its top-level entries: apparent
+// file sizes, what a VM database disk holds, a hard-linked file once.
+// Below each entry it reads no deeper than SessionDepth and no more than
+// SessionEntries entries; past either, uncounted is true and the sizes are
+// partial. A missing tree is empty.
+func MeasureTree(parent, name string) (sizes map[string]int64, uncounted bool, err error) {
+	root, err := os.OpenRoot(parent)
+	if errors.Is(err, fs.ErrNotExist) {
+		return map[string]int64{}, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = root.Close() }()
+	if _, err = root.Lstat(name); errors.Is(err, fs.ErrNotExist) {
+		return map[string]int64{}, false, nil
+	}
+	u := componentTreeOwners(root.FS(), newSeen(root), func(path string) (string, string) {
+		_, rest, _ := strings.Cut(path, "/")
+		part, _, _ := strings.Cut(rest, "/")
+		if part == vmDatabasesDir {
+			return "vm-db", part
+		}
+		return "tree", part
+	}, []string{name})
+	sizes = make(map[string]int64)
+	for _, e := range u.Entries {
+		sizes[e.Key] += int64(e.Bytes)
+		uncounted = uncounted || e.Uncounted
+	}
+	if len(u.Warnings) != 0 && !uncounted {
+		return sizes, false, errors.New(strings.Join(u.Warnings, "; "))
+	}
+	return sizes, uncounted, nil
 }
 
 func cachePoolOwner(name string) (string, string) {

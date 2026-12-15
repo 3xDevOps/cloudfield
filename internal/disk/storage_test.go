@@ -232,6 +232,14 @@ func TestEitherDatabaseNameCountsAsTheDatabase(t *testing.T) {
 	}
 }
 
+func TestComponentOwnerNamesTheAssistantDirectory(t *testing.T) {
+	for _, name := range []string{"assistant/mem-1", "assistant/mem-1/home/.claude/projects/a.jsonl", "assistant/mem-1/vm-databases/k/db.img"} {
+		if kind, key := componentOwner(name); kind != "assistant" || key != "mem-1" {
+			t.Errorf("%s belongs to %s %q, want assistant mem-1", name, kind, key)
+		}
+	}
+}
+
 // endlessStorage serves dir as a directory of empty files without end and
 // counts the entries it hands out; asked for all of them, it fails.
 type endlessStorage struct {
