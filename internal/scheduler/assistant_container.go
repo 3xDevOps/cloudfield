@@ -373,10 +373,7 @@ func (s *Scheduler) DiscardAssistantState(ctx context.Context, member domain.Mem
 	if err := s.removeAssistantContainer(ctx, member); err != nil {
 		return err
 	}
-	if err := s.sweepAssistantHome(ctx, AssistantHomeDir(s.cfg.AssistantDir, member), false); err != nil {
-		return err
-	}
-	return s.remeasureAssistantDisk(member)
+	return s.sweepAssistantHome(ctx, AssistantHomeDir(s.cfg.AssistantDir, member), false)
 }
 
 // RemoveAssistant destroys the member's assistant, ready and install

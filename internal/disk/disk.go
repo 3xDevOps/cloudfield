@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"slices"
 	"sort"
@@ -196,7 +197,7 @@ func componentTreeOwners(tree fs.FS, counted seen, owner func(string) (string, s
 					claimed, err = counted.claim(name, info)
 				}
 				if err == nil && claimed {
-					e.Bytes += n
+					e.Bytes = addCapped(e.Bytes, n)
 					switch kind {
 					case "repo":
 						u.RepoBytes += n
@@ -422,7 +423,8 @@ func MeasureCachePools(cacheRoot string) (map[string]uint64, error) {
 // file sizes, what a VM database disk holds, a hard-linked file once.
 // Below each entry it reads no deeper than SessionDepth and no more than
 // SessionEntries entries; past either, uncounted is true and the sizes are
-// partial. A missing tree is empty.
+// partial. A size past math.MaxInt64 counts as math.MaxInt64. A missing
+// tree is empty.
 func MeasureTree(parent, name string) (sizes map[string]int64, uncounted bool, err error) {
 	root, err := os.OpenRoot(parent)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -445,13 +447,28 @@ func MeasureTree(parent, name string) (sizes map[string]int64, uncounted bool, e
 	}, []string{name})
 	sizes = make(map[string]int64)
 	for _, e := range u.Entries {
-		sizes[e.Key] += int64(e.Bytes)
+		sizes[e.Key] = int64(min(addCapped(uint64(sizes[e.Key]), e.Bytes), math.MaxInt64))
 		uncounted = uncounted || e.Uncounted
 	}
-	if len(u.Warnings) != 0 && !uncounted {
-		return sizes, false, errors.New(strings.Join(u.Warnings, "; "))
+	var failed []string
+	for _, w := range u.Warnings {
+		if !strings.HasSuffix(w, errTooDeep.Error()) && !strings.HasSuffix(w, errTooMany.Error()) {
+			failed = append(failed, w)
+		}
+	}
+	if len(failed) != 0 {
+		return sizes, uncounted, errors.New(strings.Join(failed, "; "))
 	}
 	return sizes, uncounted, nil
+}
+
+// addCapped adds two sizes, holding at math.MaxUint64 where the sum would
+// wrap.
+func addCapped(a, b uint64) uint64 {
+	if a > math.MaxUint64-b {
+		return math.MaxUint64
+	}
+	return a + b
 }
 
 func cachePoolOwner(name string) (string, string) {

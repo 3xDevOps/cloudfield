@@ -173,6 +173,8 @@ func (h *backgroundHost) AssistantSignInRecorded(domain.MemberID) (bool, error) 
 
 func (h *backgroundHost) AssistantDisk(domain.MemberID) *protocol.AssistantDisk { return nil }
 
+func (h *backgroundHost) MeasureAssistantDisk(domain.MemberID) error { return nil }
+
 // backgroundCaller is the server behind the tool socket: it lists Claude Code as
 // the member's agent and records every other call.
 type backgroundCaller struct{ actionServer }

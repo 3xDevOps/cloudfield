@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -31,7 +32,8 @@ func TestAssistantTurnRefusedAtTheDirectoryLimit(t *testing.T) {
 	}
 	want := fmt.Sprintf("scheduler: your Assistant's files take %s, over their %s limit (conversation files %s, history %s, measured %s UTC). New turns start again below it: New conversation deletes the conversation files; Delete history deletes the history",
 		protocol.DiskSize(d.Bytes), protocol.DiskSize(assistantDiskLimit), protocol.DiskSize(d.Parts.Home), protocol.DiskSize(d.Parts.History), assistantDiskTime(d))
-	if err == nil || err.Error() != want {
+	var refusal *AssistantFilesError
+	if !errors.As(err, &refusal) || err.Error() != want {
 		t.Fatalf("a start at the limit = %v, want %q", err, want)
 	}
 	if err = e.sched.DiscardAssistantState(t.Context(), e.member.ID); err != nil {
@@ -121,14 +123,15 @@ func TestAssistantDirectoryMeasuredAtStartAndTurnEnd(t *testing.T) {
 	if err := e.startAssistant(t); err != nil {
 		t.Fatal(err)
 	}
-	if d := e.sched.AssistantDisk(e.member.ID); d == nil || d.Parts.History != 5<<20 {
-		t.Fatalf("measure at the turn's end %+v, want the history of 5 MiB", d)
+	turnEnd := e.sched.AssistantDisk(e.member.ID)
+	if turnEnd == nil || turnEnd.Parts.History != 5<<20 {
+		t.Fatalf("measure at the turn's end %+v, want the history of 5 MiB", turnEnd)
 	}
 	sparseFile(t, filepath.Join(dir, "one-offs", "w1.log"), 7<<20)
 	if err := e.sched.MeasureAssistantDisk(e.member.ID); err != nil {
 		t.Fatal(err)
 	}
-	if d := e.sched.AssistantDisk(e.member.ID); d == nil || d.Parts.History != 12<<20 {
-		t.Fatalf("measure at the one-off's end %+v, want the history of 12 MiB", d)
+	if d := e.sched.AssistantDisk(e.member.ID); d == nil || d.Parts.History != 5<<20 || d.TotalBytes-turnEnd.TotalBytes != 7<<20 {
+		t.Fatalf("measure at the one-off's end %+v, want its log of 7 MiB in the total", d)
 	}
 }

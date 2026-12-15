@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"math"
+	"math/bits"
 	"slices"
 	"sort"
 	"time"
@@ -327,10 +328,12 @@ func (s *Scheduler) reclaimRelease(ctx context.Context, level diskLevel, rank ma
 // starts. use is each member's sum of the disk guard's last measure of
 // the sandboxes of the sessions they launched, saved memory in and the
 // prepared checkout base left out, and of the last measure of their
-// Assistant's directory; a member with neither is absent. rank is, for a session with a measured sandbox, its member's use
-// when that is at least the average over use and -1, left alone, when it
-// is below. A session with no measured sandbox ranks 0, so with no measure
-// at all every one does.
+// Assistant's directory; a member with neither is absent. Sums hold at
+// math.MaxInt64. rank is, for a session with a measured sandbox, its
+// member's use when that is at least the average over use and -1, left
+// alone, when it is below, unless the member's Assistant directory held
+// too many files to measure in full. A session with no measured sandbox
+// ranks 0, so with no measure at all every one does.
 type diskShares struct {
 	use  map[domain.MemberID]int64
 	rank map[domain.RunID]int64
@@ -343,19 +346,22 @@ func (s *Scheduler) diskSharesLocked() diskShares {
 	for _, e := range s.runs {
 		if e.containerID != "" && !e.disk.at.IsZero() {
 			n := e.disk.parts.Total() - e.disk.parts.Base
-			shares.use[e.memberID] += n
-			total += n
+			shares.use[e.memberID] = addCapped(shares.use[e.memberID], n)
+			total = addCapped(total, n)
 		}
 	}
+	partial := map[domain.MemberID]bool{}
 	for member, d := range s.assistantDisks {
-		shares.use[member] += d.TotalBytes
-		total += d.TotalBytes
+		shares.use[member] = addCapped(shares.use[member], d.TotalBytes)
+		total = addCapped(total, d.TotalBytes)
+		partial[member] = d.Uncounted
 	}
 	for id, e := range s.runs {
 		if e.containerID != "" && !e.disk.at.IsZero() {
 			n := shares.use[e.memberID]
 			shares.rank[id] = n
-			if n*int64(len(shares.use)) < total {
+			hi, lo := bits.Mul64(uint64(n), uint64(len(shares.use)))
+			if hi == 0 && lo < uint64(total) && !partial[e.memberID] {
 				shares.rank[id] = -1
 			}
 		}

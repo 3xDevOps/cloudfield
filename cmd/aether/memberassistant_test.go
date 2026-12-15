@@ -36,6 +36,19 @@ func TestMemberAssistantShowsTheAssistantFiles(t *testing.T) {
 	}
 }
 
+func TestMemberAssistantShowsTheSettingWhenTheFilesCannotBeRead(t *testing.T) {
+	c := fakeControlMethods(t, map[string]*fakeReply{
+		protocol.MethodAssistantSettings: {result: protocol.AssistantSettings{AutoApprove: true}},
+		protocol.MethodAssistantStatus:   {err: &protocol.Error{Code: protocol.CodeInternal, Message: "read the queue: disk I/O error"}},
+	})
+	var out strings.Builder
+	err := assistantSettings(c, &out, protocol.AssistantSettingsParams{})
+	if !strings.HasPrefix(out.String(), "auto-approve  on: the actions below run without a card") || err == nil ||
+		!strings.Contains(err.Error(), "read the size of the Assistant's files") || !strings.Contains(err.Error(), "disk I/O error") {
+		t.Fatalf("output %q, error %v; want the setting shown and the failed read named", out.String(), err)
+	}
+}
+
 func TestAssistantRulesListsAndRevokes(t *testing.T) {
 	at := time.Date(2026, 11, 3, 14, 2, 0, 0, time.Local)
 	c := fakeControlMethods(t, map[string]*fakeReply{

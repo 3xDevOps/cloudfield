@@ -1,11 +1,19 @@
 package scheduler
 
 import (
+	"errors"
+	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/disk"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // newAssistantDiskEnv is a server with the assistant-sandbox option set to
@@ -53,10 +61,11 @@ func TestAssistantDirectoryPartsFollowTheLayout(t *testing.T) {
 		"items.jsonl":            2 << 10,
 		"history/3.jsonl":        4 << 10,
 		"one-offs/w1.log":        8 << 10,
-		"install/claude/x.js":    16 << 10,
-		"instructions/CLAUDE.md": 32 << 10,
-		"tools/x":                64 << 10,
-		"policy/claude-code/p":   128 << 10,
+		"items.jsonl.bak":        16 << 10,
+		"install/claude/x.js":    32 << 10,
+		"instructions/CLAUDE.md": 64 << 10,
+		"tools/x":                128 << 10,
+		"policy/claude-code/p":   256 << 10,
 	} {
 		path := filepath.Join(dir, rel)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -66,40 +75,111 @@ func TestAssistantDirectoryPartsFollowTheLayout(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	sparseFile(t, filepath.Join(dir, vmDatabasesDirName, "k", "db.img"), 1<<30)
 	if err := e.sched.MeasureAssistantDisk(e.member.ID); err != nil {
 		t.Fatal(err)
 	}
-	d := e.sched.AssistantDisk(e.member.ID)
+	before := *e.sched.AssistantDisk(e.member.ID)
 	cred, err := os.Stat(filepath.Join(dir, "home", ".claude", ".credentials.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := d.Parts
-	// The start's sign-in record and the server's own files are other too.
-	if p.Home != 1<<10+cred.Size() || p.History != 14<<10 || p.Install != 16<<10 || p.Other < 224<<10 {
-		t.Fatalf("parts %+v, want home %d, history %d, install %d, other at least %d", p, 1<<10+cred.Size(), 14<<10, 16<<10, 224<<10)
+	p := before.Parts
+	// One-off logs, a stray copy of the log, the sign-in record and the
+	// server's own files count only in the whole directory.
+	if p.Home != 1<<10+cred.Size() || p.History != 6<<10 || p.Install != 32<<10 || p.VMDatabases != 0 || p.Other < 472<<10 {
+		t.Fatalf("parts %+v, want home %d, history %d, install %d, no VM disk, other at least %d", p, 1<<10+cred.Size(), 6<<10, 32<<10, 472<<10)
 	}
-	if d.Parts.VMDatabases >= 1<<20 {
-		t.Fatalf("the VM database disk counts %d, want what it holds, not its 1 GiB size", d.Parts.VMDatabases)
+	if before.Bytes != p.Home+p.History || before.TotalBytes != p.Home+p.History+p.Install+p.VMDatabases+p.Other {
+		t.Fatalf("bytes %d total %d, want home and history, and every part", before.Bytes, before.TotalBytes)
 	}
-	if d.Bytes != p.Home+p.History || d.TotalBytes != p.Home+p.History+p.Install+p.VMDatabases+p.Other {
-		t.Fatalf("bytes %d total %d, want home and history, and every part", d.Bytes, d.TotalBytes)
+
+	image := filepath.Join(dir, vmDatabasesDirName, "k", "db.img")
+	sparseFile(t, image, 1<<30)
+	f, err := os.OpenFile(image, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.WriteAt(make([]byte, 64<<10), 1<<20); err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(image)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := info.Sys().(*syscall.Stat_t).Blocks * 512
+	if held == 0 || held >= 1<<30 {
+		t.Fatalf("the image holds %d bytes; want a written extent of a sparse disk", held)
+	}
+	if err = e.sched.MeasureAssistantDisk(e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	after := e.sched.AssistantDisk(e.member.ID)
+	if after.Parts.VMDatabases != held || after.TotalBytes-before.TotalBytes != held || after.Bytes != before.Bytes {
+		t.Fatalf("VM databases %d, total grew %d, bytes %d; want %d held by the disk in the total only", after.Parts.VMDatabases, after.TotalBytes-before.TotalBytes, after.Bytes, held)
 	}
 }
 
-func TestNewConversationMeasuresTheAssistantDirectory(t *testing.T) {
+// TestAssistantStartPassesWithOnlyOneOffLogsOverTheLimit: one-off logs,
+// which neither New conversation nor Delete history deletes, count only in
+// the whole directory.
+func TestAssistantStartPassesWithOnlyOneOffLogsOverTheLimit(t *testing.T) {
 	t.Parallel()
 	e, dir := newAssistantDiskEnv(t, true)
-	sparseFile(t, filepath.Join(dir, "home", ".claude", "projects", "-assistant", "s.jsonl"), 2<<30)
-	if err := e.sched.MeasureAssistantDisk(e.member.ID); err != nil {
+	sparseFile(t, filepath.Join(dir, "one-offs", "w1.log"), 3<<30)
+	lock := e.sched.assistantLock(e.member.ID)
+	lock.Lock()
+	err := e.sched.checkAssistantDisk(e.member.ID, "")
+	lock.Unlock()
+	if err != nil {
+		t.Fatalf("a start with 3 GiB of one-off logs: %v", err)
+	}
+	if d := e.sched.AssistantDisk(e.member.ID); d.TotalBytes < 3<<30 || d.Bytes >= 1<<20 {
+		t.Fatalf("measure %+v, want the logs in the total only", d)
+	}
+}
+
+// TestAssistantLimitRefusesAtExactlyTheLimit sizes the history so the
+// conversation files and history take exactly the limit, summed here
+// without the measure under test.
+func TestAssistantLimitRefusesAtExactlyTheLimit(t *testing.T) {
+	t.Parallel()
+	e, dir := newAssistantDiskEnv(t, true)
+	var home int64
+	err := filepath.WalkDir(filepath.Join(dir, "home"), func(_ string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil || !d.Type().IsRegular() {
+			return walkErr
+		}
+		info, err := d.Info()
+		home += info.Size()
+		return err
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.sched.DiscardAssistantState(t.Context(), e.member.ID); err != nil {
-		t.Fatal(err)
+	check := func() error {
+		lock := e.sched.assistantLock(e.member.ID)
+		lock.Lock()
+		defer lock.Unlock()
+		return e.sched.checkAssistantDisk(e.member.ID, "")
 	}
-	if d := e.sched.AssistantDisk(e.member.ID); d == nil || d.Parts.Home >= 1<<20 || d.TotalBytes >= 1<<30 {
-		t.Fatalf("measure after New conversation %+v, want the deleted conversation files gone from it", d)
+	log := filepath.Join(dir, "items.jsonl")
+	sparseFile(t, log, 2147483648-home)
+	var refusal *AssistantFilesError
+	if err = check(); !errors.As(err, &refusal) {
+		t.Fatalf("a start at exactly the limit = %v, want the limit's refusal", err)
+	}
+	if d := e.sched.AssistantDisk(e.member.ID); d.Bytes != 2147483648 || d.Parts.Home != home {
+		t.Fatalf("measure %+v, want %d bytes with a home of %d", d, int64(2147483648), home)
+	}
+	sparseFile(t, log, 2147483647-home)
+	if err = check(); err != nil {
+		t.Fatalf("a start one byte below the limit: %v", err)
 	}
 }
 
@@ -119,6 +199,58 @@ func TestAssistantDirectoryCountsInTheMembersDiskUse(t *testing.T) {
 	e.sched.mu.Unlock()
 	if mineUse := shares.use[e.member.ID]; mineUse < 11<<30 || shares.rank[mine] != mineUse || shares.rank[theirs] != -1 {
 		t.Fatalf("use %v rank %v; want the member with the large Assistant directory above the one with the larger sandbox", shares.use, shares.rank)
+	}
+}
+
+func TestDiskSharesHoldAtTheLargestSize(t *testing.T) {
+	t.Parallel()
+	e, _, b, measure := newMembersEnv(t)
+	mine, theirs := launchedBy(t, e, e.member.ID), launchedBy(t, e, b)
+	measure(mine, 1<<30)
+	measure(theirs, 1<<30)
+	e.sched.mu.Lock()
+	e.sched.assistantDisks = map[domain.MemberID]protocol.AssistantDisk{
+		e.member.ID: {TotalBytes: math.MaxInt64},
+		b:           {TotalBytes: 1},
+	}
+	shares := e.sched.diskSharesLocked()
+	e.sched.mu.Unlock()
+	if shares.use[e.member.ID] != math.MaxInt64 || shares.rank[mine] != math.MaxInt64 || shares.rank[theirs] != -1 {
+		t.Fatalf("use %v rank %v; want the largest use held at its maximum and ranked first", shares.use, shares.rank)
+	}
+}
+
+// TestAPartialAssistantMeasureKeepsItsMemberRanked: a walk past the caps
+// keeps the whole directory at least at its last measure, and its member
+// is never left alone as below the average, here 20.5 GiB.
+func TestAPartialAssistantMeasureKeepsItsMemberRanked(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	e, _, b, measure := newMembersEnv(t, func(c *Config) { c.AssistantDir, c.AssistantSandbox = dir, true })
+	mine, theirs := launchedBy(t, e, e.member.ID), launchedBy(t, e, b)
+	measure(mine, 1<<30)
+	measure(theirs, 30<<30)
+	member := filepath.Join(dir, string(e.member.ID))
+	sparseFile(t, filepath.Join(member, "install", "claude", "big"), 10<<30)
+	if err := e.sched.MeasureAssistantDisk(e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	deep := filepath.Join(member, "home", strings.Repeat("d/", disk.SessionDepth+2))
+	if err := os.MkdirAll(deep, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(member, "install", "claude", "big"), filepath.Join(deep, "big")); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.MeasureAssistantDisk(e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	d := e.sched.AssistantDisk(e.member.ID)
+	e.sched.mu.Lock()
+	shares := e.sched.diskSharesLocked()
+	e.sched.mu.Unlock()
+	if !d.Uncounted || d.TotalBytes < 10<<30 || shares.rank[mine] < 0 {
+		t.Fatalf("measure %+v, rank %v; want the partial measure kept at its last size and its member's session not left alone", d, shares.rank)
 	}
 }
 

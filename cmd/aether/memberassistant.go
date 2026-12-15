@@ -48,10 +48,6 @@ func assistantSettings(c *protocol.Client, w io.Writer, p protocol.AssistantSett
 	if err := c.Call(protocol.MethodAssistantSettings, p, &settings); err != nil {
 		return err
 	}
-	var status protocol.AssistantStatus
-	if err := c.Call(protocol.MethodAssistantStatus, nil, &status); err != nil {
-		return err
-	}
 	state := "off: each action below waits for your approval on a card"
 	if settings.AutoApprove {
 		state = "on: the actions below run without a card, noted in the transcript first"
@@ -60,19 +56,27 @@ func assistantSettings(c *protocol.Client, w io.Writer, p protocol.AssistantSett
 		"covers        launching sessions, messaging and stopping your own sessions, saving your environment\n" +
 		"always asks   messaging or stopping another member's session\n" +
 		"not covered   the assistant's own shell and file tools, which never ask\n"
-	if d := status.Disk; d != nil {
-		measured := d.MeasuredAt
-		if at, err := time.Parse(time.RFC3339, d.MeasuredAt); err == nil {
-			measured = at.Local().Format("2006-01-02 15:04")
-		}
-		if d.Uncounted {
-			out += fmt.Sprintf("files         too many files and folders to measure (measured %s); New conversation deletes the conversation files\n", measured)
-		} else {
-			out += fmt.Sprintf("files         %s of %s (conversation %s, history %s; measured %s)\n",
-				protocol.DiskSize(d.Bytes), protocol.DiskSize(d.LimitBytes), protocol.DiskSize(d.Parts.Home), protocol.DiskSize(d.Parts.History), measured)
-		}
+	if _, err := io.WriteString(w, out); err != nil {
+		return err
 	}
-	_, err := io.WriteString(w, out)
+	var status protocol.AssistantStatus
+	if err := c.Call(protocol.MethodAssistantStatus, nil, &status); err != nil {
+		return fmt.Errorf("read the size of the Assistant's files: %w", err)
+	}
+	d := status.Disk
+	if d == nil {
+		return nil
+	}
+	measured := d.MeasuredAt
+	if at, err := time.Parse(time.RFC3339, d.MeasuredAt); err == nil {
+		measured = at.Local().Format("2006-01-02 15:04")
+	}
+	line := fmt.Sprintf("files         %s of %s (conversation %s, history %s; measured %s)\n",
+		protocol.DiskSize(d.Bytes), protocol.DiskSize(d.LimitBytes), protocol.DiskSize(d.Parts.Home), protocol.DiskSize(d.Parts.History), measured)
+	if d.Uncounted {
+		line = fmt.Sprintf("files         too many files and folders to measure (measured %s); New conversation deletes the conversation files\n", measured)
+	}
+	_, err := io.WriteString(w, line)
 	return err
 }
 

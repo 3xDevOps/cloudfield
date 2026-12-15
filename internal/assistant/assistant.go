@@ -118,6 +118,7 @@ type Host interface {
 	AssistantAccount(ctx context.Context, member domain.MemberID, agent string) (protocol.AssistantAccount, error)
 	AssistantSignInRecorded(member domain.MemberID) (bool, error)
 	AssistantDisk(member domain.MemberID) *protocol.AssistantDisk
+	MeasureAssistantDisk(member domain.MemberID) error
 }
 
 type Service struct {
@@ -741,6 +742,8 @@ func (s *Service) watch(m *member, live *session) {
 	live.cancel()
 	if err := s.endExec(live, m.id); err != nil {
 		slog.Warn("assistant: the adapter may still run; the next start stops it", "member", m.id, "error", err)
+	} else if err = s.cfg.Host.MeasureAssistantDisk(m.id); err != nil {
+		slog.Warn("assistant: measure the Assistant's files after its adapter ended; the next start measures them", "member", m.id, "error", err)
 	}
 	m.mu.Lock()
 	ended := m.sess == live
@@ -894,6 +897,9 @@ func (s *Service) Reset(ctx context.Context, id domain.MemberID) (protocol.Assis
 	m.op.Unlock()
 	if err != nil {
 		return protocol.AssistantStatus{}, err
+	}
+	if err = s.cfg.Host.MeasureAssistantDisk(id); err != nil {
+		return protocol.AssistantStatus{}, fmt.Errorf("assistant: the new conversation started, but its files were not measured: %w", err)
 	}
 	return s.Status(ctx, id)
 }

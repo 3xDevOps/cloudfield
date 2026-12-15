@@ -600,7 +600,9 @@ until it is back above:
    session. The order between members does not apply to the
    stopped environments of step 2. A member using less than the average
    over the members with a measured sandbox or Assistant directory keeps
-   the saved memory of their measured sandboxes here, and those sandboxes below. A sandbox the
+   the saved memory of their measured sandboxes here, and those sandboxes
+   below, unless their Assistant's directory held too many files to
+   measure in full. A sandbox the
    guard has not measured yet may go, after the measured ones of the
    members at or above the average. With no measure, as when the runtime
    measures no sandbox, any member's may go, the longest asleep first. The
