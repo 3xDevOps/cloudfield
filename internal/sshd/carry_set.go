@@ -120,11 +120,11 @@ func (s *Server) assistantCarrySet(ctx context.Context, member domain.MemberID, 
 	case errors.Is(err, store.ErrConflict):
 		return nil, carryConflict(ctx, trees, member, run.ID, root)
 	case errors.Is(err, store.ErrCarryTransition):
-		from := "not carried"
+		from := ""
 		if row != nil {
 			from = row.State
 		}
-		return nil, invalidParams(from + " cannot change to " + p.State)
+		return nil, invalidParams(store.CarryStateWords(from) + " cannot change to " + store.CarryStateWords(p.State))
 	case err != nil:
 		return nil, rpcError(err)
 	}
@@ -142,11 +142,11 @@ func carryConflict(ctx context.Context, trees carriedTrees, member domain.Member
 	if err != nil {
 		return rpcError(err)
 	}
-	now := "not carried"
+	now := ""
 	if current != nil {
 		now = current.State
 	}
-	return &protocol.Error{Code: protocol.CodeConflict, Message: "changed on another device: it is now " + now, Data: data}
+	return &protocol.Error{Code: protocol.CodeConflict, Message: "changed on another device: it is now " + store.CarryStateWords(now), Data: data}
 }
 
 func (s *Server) assistantCarryAdopt(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {

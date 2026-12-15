@@ -220,13 +220,13 @@ func TestCarryWriteIsVersionedWithAudit(t *testing.T) {
 		{to: CarriedTakenOver},
 	}
 	var origins []string
-	from := "not carried"
+	from := ""
 	for i, step := range steps {
 		row := mustSetCarried(t, db, ada.ID, run.ID, step.to, i)
 		if row.Version != i+1 || row.State != step.to || row.SetDevice != "dev-1" || row.Source != CarrySourcePerson {
 			t.Fatalf("step %d row = %+v", i, row)
 		}
-		origins = append(origins, from+"->"+step.to)
+		origins = append(origins, CarryStateWords(from)+"->"+CarryStateWords(step.to))
 		from = step.to
 		for _, to := range step.refuse {
 			refused(to, i+1, from)

@@ -149,7 +149,7 @@ func (d *DB) SetCarriedTree(ctx context.Context, w CarryWrite) (*CarriedTree, er
 		}
 		if !carryTransition(from, w.To) {
 			out = cur
-			return fmt.Errorf("%w: %s cannot change to %s", ErrCarryTransition, cmpState(from), w.To)
+			return fmt.Errorf("%w: %s cannot change to %s", ErrCarryTransition, CarryStateWords(from), CarryStateWords(w.To))
 		}
 		root, ws, err := carryRoot(ctx, tx, w.Run)
 		if err != nil {
@@ -241,9 +241,15 @@ func carryTransition(from, to string) bool {
 	return false
 }
 
-func cmpState(s string) string {
-	if s == "" {
+// CarryStateWords says carried tree state s for a person; "" is no row.
+func CarryStateWords(s string) string {
+	switch s {
+	case "":
 		return "not carried"
+	case CarriedAskFirst:
+		return "ask me first on this one"
+	case CarriedTakenOver:
+		return "taken over"
 	}
 	return s
 }
@@ -301,6 +307,6 @@ func insertCarriedTree(ctx context.Context, tx *sql.Tx, t *CarriedTree) error {
 // in Client and the change in Origin.
 func carryAudit(t *CarriedTree, from string) *AuditEntry {
 	return &AuditEntry{At: t.SetAt, Member: t.MemberID, Client: t.SetDevice, Method: AuditCarrySet,
-		WorkspaceID: string(t.WorkspaceID), Target: string(t.RootRunID), Origin: cmpState(from) + "->" + t.State,
+		WorkspaceID: string(t.WorkspaceID), Target: string(t.RootRunID), Origin: CarryStateWords(from) + "->" + CarryStateWords(t.State),
 		Security: true, GrantID: t.GrantID, GrantVersion: t.GrantVersion}
 }
