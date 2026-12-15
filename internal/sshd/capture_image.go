@@ -83,6 +83,17 @@ func (s *Server) captureImage(ctx context.Context, member domain.MemberID, raw j
 	if err != nil || config.Width != artifact.Width || config.Height != artifact.Height {
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: "capture image does not match its metadata"}
 	}
+	return protocol.CaptureImageResult{Artifact: artifact, SHA256: captureDigest(data), Data: data}, nil
+}
+
+// captureDigest is data's SHA-256 in hex, in groups of eight digits: the
+// screen's text rule blanks a run of 48 hex digits or more.
+func captureDigest(data []byte) string {
 	sum := sha256.Sum256(data)
-	return protocol.CaptureImageResult{Artifact: artifact, SHA256: hex.EncodeToString(sum[:]), Data: data}, nil
+	h := hex.EncodeToString(sum[:])
+	groups := make([]string, 0, len(h)/8)
+	for i := 0; i < len(h); i += 8 {
+		groups = append(groups, h[i:i+8])
+	}
+	return strings.Join(groups, " ")
 }

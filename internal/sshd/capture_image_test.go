@@ -60,6 +60,17 @@ func paddedPNG(t *testing.T, data []byte, size int) []byte {
 	return out
 }
 
+// digestOf is data's SHA-256 in hex, in groups of eight digits.
+func digestOf(data []byte) string {
+	sum := sha256.Sum256(data)
+	h := hex.EncodeToString(sum[:])
+	var groups []string
+	for i := 0; i < len(h); i += 8 {
+		groups = append(groups, h[i:i+8])
+	}
+	return strings.Join(groups, " ")
+}
+
 // hookReader runs after once its reader has returned more than at bytes.
 type hookReader struct {
 	r     io.Reader
@@ -154,8 +165,7 @@ func TestCaptureImageMatchesItsMetadataOrIsRefused(t *testing.T) {
 	svc := installCapture(t, e, data, 40, 30)
 	params := protocol.CaptureImageParams{RunID: string(e.run.ID), ArtifactID: svc.artifact.ID}
 	got, err := captureImage(t, e, e.member.ID, params)
-	sum := sha256.Sum256(data)
-	if err != nil || !bytes.Equal(got.Data, data) || got.SHA256 != hex.EncodeToString(sum[:]) || got.Artifact.ID != svc.artifact.ID {
+	if err != nil || !bytes.Equal(got.Data, data) || got.SHA256 != digestOf(data) || got.Artifact.ID != svc.artifact.ID {
 		t.Fatalf("capture.image = %d bytes, sha %q, %v; want the PNG and its sha256", len(got.Data), got.SHA256, err)
 	}
 	for name, change := range map[string]func(){
@@ -269,8 +279,8 @@ func TestCaptureImageReplyFitsTheBridge(t *testing.T) {
 	var got protocol.CaptureImageResult
 	err := coordtransport.Call(t.Context(), assistantSocket(t, e, e.member.ID), protocol.MethodCaptureImage,
 		protocol.CaptureImageParams{RunID: string(e.run.ID), ArtifactID: svc.artifact.ID}, &got)
-	if err != nil || !bytes.Equal(got.Data, data) {
-		t.Fatalf("capture.image through the bridge = %d bytes, %v; want the %d-byte PNG", len(got.Data), err, len(data))
+	if want := digestOf(data); err != nil || !bytes.Equal(got.Data, data) || got.SHA256 != want {
+		t.Fatalf("capture.image through the bridge = %d bytes, sha256 %q, %v; want the %d-byte PNG and %q", len(got.Data), got.SHA256, err, len(data), want)
 	}
 }
 

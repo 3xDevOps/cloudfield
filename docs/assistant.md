@@ -694,12 +694,13 @@ page link), and one of them as a picture (`show`): a live one with your Steer
 on the session, a retained one from an evidence packet with View, both checked
 again while the picture is read. It takes no screenshot, opens no page and
 wakes no released sandbox. Only Claude Code passes a picture to its model; for
-another agent, `show` returns the capture's details, its SHA-256 and the
-session's dashboard link with `this agent cannot see pictures; ask the member
-to open it`. A picture over 3,670,016 bytes (3.5 MiB) or 8,000 pixels on a
-side returns the same details with `the picture is over 3670016 bytes or 8000
-pixels on a side; ask the member to open it`, and one in an expired packet its
-details and expiry. Pictures are not screened for secrets. The conversation's
+another agent, `show` returns the capture's details, its SHA-256 in groups of
+eight hex digits and the session's dashboard link with `this agent cannot see
+pictures; ask the member to open it`. A picture over 3,670,016 bytes (3.5 MiB)
+or 8,000 pixels on a side is not read: it returns the capture's details and the
+dashboard link, without a SHA-256, with `the picture is over 3670016 bytes or
+8000 pixels on a side; ask the member to open it`, and one in an expired packet
+its details and expiry. Pictures are not screened for secrets. The conversation's
 record keeps a picture's size, never its bytes.
 
 ## Approve an action

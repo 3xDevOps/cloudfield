@@ -15,6 +15,7 @@ import (
 
 var (
 	testPicture = bytes.Repeat([]byte("\x89PNG picture bytes "), 8)
+	testDigest  = "5d41402a bc4b2a76 b9719d91 1017c592 0a1b2c3d 4e5f6071 8293a4b5 c6d7e8f9"
 	testCapture = protocol.DevArtifact{ID: "0123456789abcdef0123456789abcdef", RunID: "run-1", Source: "browser", ContentType: "image/png",
 		Bytes: int64(len(testPicture)), Width: 4, Height: 3, URL: "https://app.example/settings", CapturedAt: "2026-12-15T10:00:00Z"}
 )
@@ -50,7 +51,7 @@ func showArgs() map[string]any {
 func TestPictureBytesAreOnlyInTheImageContent(t *testing.T) {
 	t.Setenv(coordtransport.AssistantImagesEnv, "1")
 	f := newFake(t)
-	f.answers[protocol.MethodCaptureImage] = returns(protocol.CaptureImageResult{Artifact: testCapture, SHA256: "abc123", Data: testPicture})
+	f.answers[protocol.MethodCaptureImage] = returns(protocol.CaptureImageResult{Artifact: testCapture, SHA256: testDigest, Data: testPicture})
 	text, pictures, res := callViewCapture(t, f, showArgs())
 	if res.IsError || len(pictures) != 1 || !bytes.Equal(pictures[0].Data, testPicture) || pictures[0].MIMEType != "image/png" {
 		t.Fatalf("show = %q with %d pictures; want the PNG as image content", text, len(pictures))
@@ -58,7 +59,7 @@ func TestPictureBytesAreOnlyInTheImageContent(t *testing.T) {
 	structured, _ := json.Marshal(res.StructuredContent)
 	encoded := base64.StdEncoding.EncodeToString(testPicture)
 	for _, s := range []string{text, string(structured)} {
-		if strings.Contains(s, encoded) || strings.Contains(s, `"data"`) || !strings.Contains(s, `"shown":true`) || !strings.Contains(s, "abc123") {
+		if strings.Contains(s, encoded) || strings.Contains(s, `"data"`) || !strings.Contains(s, `"shown":true`) || !strings.Contains(s, testDigest) {
 			t.Errorf("show's text or result = %s; want shown, the sha256 and no picture bytes", s)
 		}
 	}
@@ -76,12 +77,12 @@ func TestImageForAnAgentWithoutPicturesIsATextFallback(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newFake(t)
 			f.answers[protocol.MethodServerInfo] = returns(protocol.ServerInfoResult{DashboardURL: tc.dashboard})
-			f.answers[protocol.MethodCaptureImage] = returns(protocol.CaptureImageResult{Artifact: testCapture, SHA256: "abc123", Data: testPicture})
+			f.answers[protocol.MethodCaptureImage] = returns(protocol.CaptureImageResult{Artifact: testCapture, SHA256: testDigest, Data: testPicture})
 			text, pictures, res := callViewCapture(t, f, showArgs())
 			if res.IsError || len(pictures) != 0 || strings.Contains(text, base64.StdEncoding.EncodeToString(testPicture)) {
 				t.Fatalf("show = %q with %d pictures; want text only", text, len(pictures))
 			}
-			for _, want := range []string{`"shown":false`, "abc123", testCapture.ID, tc.open, "this agent cannot see pictures; ask the member to open it"} {
+			for _, want := range []string{`"shown":false`, testDigest, testCapture.ID, tc.open, "this agent cannot see pictures; ask the member to open it"} {
 				if !strings.Contains(text, want) {
 					t.Errorf("show = %s; want %q", text, want)
 				}

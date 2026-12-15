@@ -19,8 +19,8 @@ type CaptureImageParams struct {
 	EvidencePacketID string `json:"evidence_packet_id,omitempty"`
 }
 
-// CaptureImageResult holds Data, the PNG, and its SHA256, or a Refusal
-// saying why it does not.
+// CaptureImageResult holds Data, the PNG, and its SHA256 in hex, in
+// groups of eight digits, or a Refusal saying why it does not.
 type CaptureImageResult struct {
 	Artifact DevArtifact `json:"artifact"`
 	SHA256   string      `json:"sha256,omitempty"`
