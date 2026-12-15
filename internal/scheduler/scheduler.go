@@ -78,7 +78,7 @@ type EgressProxy interface {
 // Confiner decides at each sandbox start whether a carried session runs
 // confined, and keeps the decision once the sandbox exists.
 type Confiner interface {
-	Decide(ctx context.Context, run *domain.Run, ws *domain.Workspace, f carry.Facts) (carry.Confinement, error)
+	Confine(ctx context.Context, run *domain.Run, ws *domain.Workspace, f carry.Facts) (carry.Confinement, error)
 	Record(ctx context.Context, run domain.RunID, c carry.Confinement) error
 	Wanted(ctx context.Context, run *domain.Run) (bool, error)
 }

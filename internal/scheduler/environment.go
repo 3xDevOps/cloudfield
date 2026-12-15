@@ -70,9 +70,10 @@ type EnvironmentPlan struct {
 	SecretEnv []string
 	Egress    bool
 	Sudo      bool
-	// Carry is what this start decided for a carried session; the zero
-	// value for every other.
-	Carry carry.Confinement
+	// Confined is a carried session's sandbox that starts confined.
+	Confined bool
+	// confinement is what this start decided, kept once the sandbox exists.
+	confinement carry.Confinement
 	// Programs are the agent programs a session VM may load from disks of
 	// their own.
 	Programs []runtime.Program
@@ -198,7 +199,7 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 	env["PATH"] = localBin + ":" + pathValue
 	var conf carry.Confinement
 	if purpose == EnvironmentPurposeRun && run != nil && s.cfg.Carry != nil {
-		if conf, err = s.cfg.Carry.Decide(ctx, run, ws, carry.Facts{HasProxy: s.cfg.Egress != nil, DirLogin: func(ctx context.Context) (bool, error) {
+		if conf, err = s.cfg.Carry.Confine(ctx, run, ws, carry.Facts{HasProxy: s.cfg.Egress != nil, DirLogin: func(ctx context.Context) (bool, error) {
 			return s.sharedDirLogin(ctx, run, member, profile)
 		}}); err != nil {
 			return nil, fmt.Errorf("scheduler: decide the session's confinement: %w", err)
@@ -209,9 +210,9 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 		SetupScript: setupScript,
 		SecretEnv:   slices.DeleteFunc(slices.Sorted(maps.Keys(secrets)), ServerSets),
 		User:        user, Home: home,
-		Egress: purpose == EnvironmentPurposeRun && (ws.Environment.Egress.On || isolated || conf.Confined),
-		Carry:  conf,
-		Sudo:   purpose == EnvironmentPurposeTerminal || (run != nil && run.Permission == domain.PermissionRoot),
+		Egress:   purpose == EnvironmentPurposeRun && (ws.Environment.Egress.On || isolated || conf.Confined),
+		Confined: conf.Confined, confinement: conf,
+		Sudo: purpose == EnvironmentPurposeTerminal || (run != nil && run.Permission == domain.PermissionRoot),
 	}
 	var nestings map[string]string
 	if s.cfg.Homes != nil {

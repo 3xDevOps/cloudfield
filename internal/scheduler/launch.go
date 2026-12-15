@@ -881,8 +881,8 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	}
 	if s.cfg.Carry != nil {
 		// Before the agent starts: the proxy and the endpoint read this row.
-		plan.Carry.Sandbox = cid
-		if err = s.cfg.Carry.Record(ctx, run.ID, plan.Carry); err != nil {
+		plan.confinement.Sandbox = cid
+		if err = s.cfg.Carry.Record(ctx, run.ID, plan.confinement); err != nil {
 			return nil, s.failContainer(ctx, entry, cid, "record the session's confinement", err)
 		}
 	}

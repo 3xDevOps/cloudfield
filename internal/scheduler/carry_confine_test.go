@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -31,7 +32,7 @@ func (f *fakeConfiner) set(on bool, err error) {
 	f.on, f.err = on, err
 }
 
-func (f *fakeConfiner) Decide(context.Context, *domain.Run, *domain.Workspace, carry.Facts) (carry.Confinement, error) {
+func (f *fakeConfiner) Confine(context.Context, *domain.Run, *domain.Workspace, carry.Facts) (carry.Confinement, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.err != nil || !f.on {
@@ -73,6 +74,12 @@ func (noForge) DefaultBranch(context.Context, domain.MemberID, string) (string, 
 	return "", nil
 }
 
+func confinerOver(db *store.DB, marks marksOf) *carry.Service {
+	svc := carry.NewService(db, marks, nil)
+	svc.SetConfinement(db, noLFS{}, noForge{})
+	return svc
+}
+
 // carryPlanScheduler plans sessions with the real carry decision over a
 // store, marking the runs in marks.
 func carryPlanScheduler(t *testing.T, marks marksOf) (*Scheduler, *store.DB) {
@@ -88,7 +95,7 @@ func carryPlanScheduler(t *testing.T, marks marksOf) (*Scheduler, *store.DB) {
 	t.Cleanup(func() { _ = db.Close() })
 	return &Scheduler{cfg: Config{
 		StandardImage: "standard:latest", Homes: homes, Store: db, StateDir: t.TempDir(),
-		Egress: fakeEgress{}, Carry: carry.New(marks, db, noLFS{}, noForge{}),
+		Egress: fakeEgress{}, Carry: confinerOver(db, marks),
 	}}, db
 }
 
@@ -126,8 +133,8 @@ func TestHostMachineSessionIsNotConfined(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if plan.Egress || plan.Carry.Confined || plan.Carry.Reason != carry.ReasonMachine {
-		t.Fatalf("egress %v, confinement %+v; want no egress and reason %q", plan.Egress, plan.Carry, carry.ReasonMachine)
+	if plan.Egress || plan.Confined || plan.confinement.Reason != carry.ReasonMachine {
+		t.Fatalf("egress %v, confinement %+v; want no egress and reason %q", plan.Egress, plan.confinement, carry.ReasonMachine)
 	}
 }
 
@@ -137,7 +144,7 @@ func TestChildOfConfinedSessionIsConfined(t *testing.T) {
 	t.Parallel()
 	s, db := carryPlanScheduler(t, nil)
 	ws := &domain.Workspace{ID: "ws"}
-	if err := db.PutCarrySandbox(t.Context(), store.CarrySandbox{RunID: "run-parent", Sandbox: "sbx-1", Confined: true}); err != nil {
+	if err := db.RecordCarrySandbox(t.Context(), store.CarrySandbox{RunID: "run-parent", Sandbox: "sbx-1", Confined: true}); err != nil {
 		t.Fatal(err)
 	}
 	for _, owner := range []domain.MemberID{"member", "other-member"} {
@@ -146,8 +153,8 @@ func TestChildOfConfinedSessionIsConfined(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !plan.Egress || !plan.Carry.Confined {
-			t.Fatalf("child owned by %s: egress %v, confinement %+v; want confined behind the proxy", owner, plan.Egress, plan.Carry)
+		if !plan.Egress || !plan.Confined {
+			t.Fatalf("child owned by %s: egress %v, confinement %+v; want confined behind the proxy", owner, plan.Egress, plan.confinement)
 		}
 	}
 }
@@ -200,5 +207,54 @@ func TestConfinedStartClaimsNoSpare(t *testing.T) {
 	got := confiner.records()
 	if last := got[len(got)-1]; !last.Confined {
 		t.Fatalf("recorded %+v, want the confined launch's sandbox", last)
+	}
+}
+
+// TestCarryWarmColdReopenAndIdle holds that a sandbox's confinement is
+// decided at each sandbox the runtime creates and kept for that sandbox:
+// a wake that reuses the sandbox keeps it, a new sandbox decides again.
+func TestCarryWarmColdReopenAndIdle(t *testing.T) {
+	t.Parallel()
+	confiner := &fakeConfiner{}
+	confiner.set(true, nil)
+	e, _ := newACPEnv(t, func(cfg *Config) {
+		cfg.RunSleepAfter = time.Nanosecond
+		cfg.sleepAnyAgent = true
+		cfg.Egress = fakeEgress{"HTTPS_PROXY": "http://172.30.0.1:3128"}
+		cfg.Carry = confiner
+	})
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	cold := e.container(t, run.ID)
+	if got := confiner.records(); len(got) != 1 || !got[0].Confined || got[0].Sandbox != cold.id || !cold.spec.Egress {
+		t.Fatalf("cold start: recorded %+v, egress %v; want one confined decision for %s", got, cold.spec.Egress, cold.id)
+	}
+
+	e.sleepRun(t, run.ID)
+	confiner.set(false, nil)
+	if err := e.sched.WakeRun(t.Context(), run.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	woke := e.container(t, run.ID)
+	got := confiner.records()
+	switch {
+	case woke.id == cold.id && len(got) != 1:
+		t.Fatalf("a wake in the same sandbox recorded %+v; want the cold start's decision only", got)
+	case woke.id != cold.id && (len(got) != 2 || got[1].Sandbox != woke.id || got[1].Confined || woke.spec.Egress):
+		t.Fatalf("a wake in a new sandbox %s recorded %+v, egress %v; want its own decision", woke.id, got, woke.spec.Egress)
+	}
+
+	e.sleepRun(t, run.ID)
+	e.rt.mu.Lock()
+	delete(e.rt.containers, woke.id)
+	e.rt.mu.Unlock()
+	confiner.set(true, nil)
+	if err := e.sched.WakeRun(t.Context(), run.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	rebuilt := e.container(t, run.ID)
+	got = confiner.records()
+	if last := got[len(got)-1]; rebuilt.id == woke.id || last.Sandbox != rebuilt.id || !last.Confined || !rebuilt.spec.Egress {
+		t.Fatalf("a rebuilt sandbox %s: recorded %+v, egress %v; want it decided and confined again", rebuilt.id, got, rebuilt.spec.Egress)
 	}
 }

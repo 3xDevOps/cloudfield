@@ -1,13 +1,8 @@
-// Package carry holds what the server knows and decides about a carried
-// session: whether its sandbox is confined, its mode, and the requests it
-// raises to its person.
 package carry
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -38,11 +33,10 @@ type Facts struct {
 	DirLogin func(context.Context) (bool, error)
 }
 
-type Store interface {
+// Workspaces reads sessions and workspaces.
+type Workspaces interface {
 	GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error)
 	GetWorkspace(ctx context.Context, id domain.WorkspaceID) (*domain.Workspace, error)
-	PutCarrySandbox(ctx context.Context, row store.CarrySandbox) error
-	NewestCarrySandbox(ctx context.Context, run domain.RunID) (store.CarrySandbox, error)
 }
 
 // Repos reads a workspace repository on the server.
@@ -56,21 +50,21 @@ type Forge interface {
 	DefaultBranch(ctx context.Context, member domain.MemberID, origin string) (string, error)
 }
 
-type Service struct {
-	marks Marks
-	store Store
-	repos Repos
-	forge Forge
-	now   func() time.Time
+type confineDeps struct {
+	workspaces Workspaces
+	repos      Repos
+	forge      Forge
 }
 
-func New(marks Marks, st Store, repos Repos, forge Forge) *Service {
-	return &Service{marks: marks, store: st, repos: repos, forge: forge, now: time.Now}
+// SetConfinement sets what the confinement decision reads.
+func (s *Service) SetConfinement(wss Workspaces, repos Repos, forge Forge) {
+	s.confine = confineDeps{workspaces: wss, repos: repos, forge: forge}
 }
 
-// Decide runs once per sandbox start of run, whose workspace is ws. An
-// unmarked run gets the zero Confinement.
-func (s *Service) Decide(ctx context.Context, run *domain.Run, ws *domain.Workspace, f Facts) (Confinement, error) {
+// Confine decides, once per sandbox start of run, whose workspace is ws,
+// whether the sandbox runs confined. An unmarked run gets the zero
+// Confinement.
+func (s *Service) Confine(ctx context.Context, run *domain.Run, ws *domain.Workspace, f Facts) (Confinement, error) {
 	wanted, err := s.Wanted(ctx, run)
 	if err != nil || !wanted {
 		return Confinement{}, err
@@ -114,7 +108,7 @@ func (s *Service) Confinable(ctx context.Context, run *domain.Run, wss []*domain
 		if repo.commit == "" {
 			continue
 		}
-		lfs, err := s.repos.UsesLFS(ctx, repo.ws.ID, repo.commit)
+		lfs, err := s.confine.repos.UsesLFS(ctx, repo.ws.ID, repo.commit)
 		if err != nil {
 			return "", fmt.Errorf("read .gitattributes of %s: %w", repo.ws.ID, err)
 		}
@@ -131,7 +125,7 @@ func (s *Service) Confinable(ctx context.Context, run *domain.Run, wss []*domain
 		}
 		// The endpoint checks the forge's default branch again at each push,
 		// so an unread one does not stop the start.
-		if def, err := s.forge.DefaultBranch(ctx, run.HomeMember(), repo.ws.Origin); err == nil && def == repo.branch {
+		if def, err := s.confine.forge.DefaultBranch(ctx, run.HomeMember(), repo.ws.Origin); err == nil && def == repo.branch {
 			return ReasonDefaultBranch, nil
 		}
 	}
@@ -156,8 +150,8 @@ func (s *Service) Record(ctx context.Context, run domain.RunID, c Confinement) e
 	if c.Sandbox == "" {
 		return fmt.Errorf("record the confinement of %s: no sandbox", run)
 	}
-	return s.store.PutCarrySandbox(ctx, store.CarrySandbox{
-		RunID: string(run), Sandbox: string(c.Sandbox), Confined: c.Confined,
+	return s.store.RecordCarrySandbox(ctx, store.CarrySandbox{
+		RunID: run, Sandbox: string(c.Sandbox), Confined: c.Confined,
 		Reason: string(c.Reason), StartedAt: s.now(),
 	})
 }
@@ -170,7 +164,7 @@ func (s *Service) Sandbox(ctx context.Context, id domain.RunID) (Confinement, bo
 	if err != nil || !confined {
 		return Confinement{}, false, err
 	}
-	run, err := s.store.GetRun(ctx, id)
+	run, err := s.confine.workspaces.GetRun(ctx, id)
 	if err != nil {
 		return Confinement{}, false, fmt.Errorf("look up session %s: %w", id, err)
 	}
@@ -182,14 +176,11 @@ func (s *Service) Sandbox(ctx context.Context, id domain.RunID) (Confinement, bo
 }
 
 func (s *Service) confined(ctx context.Context, id domain.RunID) (bool, error) {
-	row, err := s.store.NewestCarrySandbox(ctx, id)
-	if errors.Is(err, store.ErrNotFound) {
-		return false, nil
-	}
+	row, ok, err := s.store.NewestCarrySandbox(ctx, id)
 	if err != nil {
 		return false, fmt.Errorf("read the newest sandbox of %s: %w", id, err)
 	}
-	return row.Confined, nil
+	return ok && row.Confined, nil
 }
 
 // Branches is the ref each of run's repositories may push.
@@ -213,7 +204,7 @@ func (s *Service) workspaces(ctx context.Context, run *domain.Run, ws *domain.Wo
 			wss = append(wss, ws)
 			continue
 		}
-		got, err := s.store.GetWorkspace(ctx, id)
+		got, err := s.confine.workspaces.GetWorkspace(ctx, id)
 		if err != nil {
 			return nil, fmt.Errorf("look up workspace %s: %w", id, err)
 		}
@@ -222,16 +213,16 @@ func (s *Service) workspaces(ctx context.Context, run *domain.Run, ws *domain.Wo
 	return wss, nil
 }
 
-type repo struct {
+type checkout struct {
 	ws                   *domain.Workspace
 	branch, base, commit string
 }
 
 // repos pairs run's checkouts with wss, as workspaces returns them.
-func repos(run *domain.Run, wss []*domain.Workspace) []repo {
-	out := []repo{{ws: wss[0], branch: run.Branch, base: run.BaseBranch, commit: run.BaseCommit}}
+func repos(run *domain.Run, wss []*domain.Workspace) []checkout {
+	out := []checkout{{ws: wss[0], branch: run.Branch, base: run.BaseBranch, commit: run.BaseCommit}}
 	for i, extra := range run.Extras {
-		out = append(out, repo{ws: wss[i+1], branch: extra.Branch, base: extra.BaseBranch, commit: extra.BaseCommit})
+		out = append(out, checkout{ws: wss[i+1], branch: extra.Branch, base: extra.BaseBranch, commit: extra.BaseCommit})
 	}
 	return out
 }
