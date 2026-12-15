@@ -580,11 +580,11 @@ describe('settings view', () => {
     const everything: GatewayCapabilities = { ...localCaps, local: [...(localCaps.local ?? []), 'link.reset'] }
 
     it('renders an anchor for every entry its category lists, and lists every anchored section', () => {
-      const assistantMemoryEntries = ['memory-enabled', 'memory-browser', 'memory-search']
+      const assistantMemoryEntries = ['memory-enabled', 'memory-browser', 'memory-search', 'rule-list', 'rule-add']
       for (const category of categories) {
         seed({ capabilities: everything })
         const view = render(<SettingsRoute params={{ section: category.id }} client={fakeApi()} />)
-        // These show only where the server announces the Assistant's memory; memory-browser.test.tsx holds their anchors.
+        // These show only where the server announces the Assistant's memory; memory-browser.test.tsx and rules.test.tsx hold their anchors.
         for (const entry of entries.filter((e) => e.category === category.id && !e.link && !assistantMemoryEntries.includes(e.id))) {
           expect(document.getElementById(entry.id), entry.id).not.toBeNull()
         }

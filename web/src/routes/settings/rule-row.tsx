@@ -15,10 +15,11 @@ import { errorSentence } from '@/lib/format'
 import type { MemberRule, MemberRuleScope, MemberRuleUntil, MemberRuleWaiting } from '@/lib/member-rule-types'
 import { runLabel } from '@/lib/status'
 import { cn } from '@/lib/utils'
+import { memoryDate, saidLine } from '@/routes/settings/memory-caption'
 import { type Scope, ScopePills } from '@/routes/settings/memory-row'
 import { useStore } from '@/store'
 
-export const day = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
+export const day = (iso: string) => memoryDate(iso, new Date(), false)
 
 const undoMs = 8000
 
@@ -35,16 +36,6 @@ export function countPart(rule: MemberRule): string {
   return rule.used_count === 0 ? 'not used' : times(rule.used_count, 'used')
 }
 
-function sourcePart(rule: MemberRule): string {
-  const on = day(rule.said_at)
-  switch (rule.source) {
-    case 'message': return `You said this on ${on} in the Assistant`
-    case 'settings': return `You wrote this on ${on} in Settings`
-    case 'setup': return `You answered this on ${on} on the setup screen`
-    case 'import': return `Imported on ${on}`
-  }
-}
-
 function untilPart(rule: MemberRule, title: (id: string) => string): string | undefined {
   if (rule.until_at) return `until ${day(rule.until_at)}`
   const [kind, session] = rule.until_event?.split(':') ?? []
@@ -56,7 +47,7 @@ function untilPart(rule: MemberRule, title: (id: string) => string): string | un
 export function ruleCaption(rule: MemberRule, title: (id: string) => string): string {
   if (rule.held) return [`Since ${day(rule.said_at)}`, rule.held_at && `words forgotten ${day(rule.held_at)}`, countPart(rule)].filter(Boolean).join(' · ')
   return [
-    sourcePart(rule),
+    saidLine(rule.source, day(rule.said_at)),
     rule.reason && `because ${rule.reason}${rule.reason_by === 'assistant' ? ' (the Assistant’s summary)' : ''}`,
     !rule.lapsed && untilPart(rule, title),
     countPart(rule),

@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { toast } from 'sonner'
 import { useAssistantAllowed } from '@/components/assistant/button'
 import { Shield } from '@/components/icons'
 import { Button } from '@/components/ui/button'
@@ -133,6 +134,12 @@ function RulesBody({ client }: { client: Api }) {
   }
   const openDetail = (id: string) => navigate('settings', { section: 'rules', entry: id })
   const closeDetail = () => navigate('settings', { section: 'rules' })
+  const forgotten = (path: string) => {
+    writes.current++
+    toast(`Forgot ${path}.`)
+    closeDetail()
+    setAttempt((n) => n + 1)
+  }
 
   const actions: RowActions = {
     client,
@@ -171,7 +178,7 @@ function RulesBody({ client }: { client: Api }) {
 
   const detailID = entry?.startsWith('rul-') ? entry.split('@')[0] : undefined
   const missing = detailID !== undefined && load.kind === 'ready' && !rules.some((rule) => rule.id === detailID)
-  if (phone && detailID && !missing) return <RuleDetail client={client} id={detailID} phone onClose={closeDetail} />
+  if (phone && detailID && !missing) return <RuleDetail client={client} id={detailID} phone onClose={closeDetail} onForgotten={forgotten} />
 
   const row = (rule: MemberRule) => (rule.held
     ? <HoldRow key={rule.id} rule={rule} actions={actions} />
@@ -189,7 +196,7 @@ function RulesBody({ client }: { client: Api }) {
   const empty = load.kind === 'ready' && groups.enforced.length + groups.judged.length + groups.lapsed.length + groups.off.length === 0
 
   return (
-    <div className="flex min-h-full min-w-0 flex-col gap-6">
+    <div id="rule-list" className="flex min-h-full min-w-0 flex-col gap-6">
       {!readOnly && <RuleBudget budget={budget} rules={rules} merging={merging} onMerge={() => setMerging(true)} />}
       {missing && <Callout tone="neutral">That rule does not exist. It may have been forgotten.</Callout>}
       {status && status.use_assistant === false && allowed && <Callout tone="neutral">The Assistant is off. Your rules are kept and wait. When you turn it on, it lists what resumes before anything passes.</Callout>}
@@ -273,7 +280,7 @@ function RulesBody({ client }: { client: Api }) {
         />
       )}
       {!readOnly && phone && !merging && <RuleAdd client={client} phone onAdded={put} />}
-      {!phone && detailID && !missing && <RuleDetail client={client} id={detailID} phone={false} onClose={closeDetail} />}
+      {!phone && detailID && !missing && <RuleDetail client={client} id={detailID} phone={false} onClose={closeDetail} onForgotten={forgotten} />}
     </div>
   )
 }

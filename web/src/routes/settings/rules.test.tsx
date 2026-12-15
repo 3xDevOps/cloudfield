@@ -2,6 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useStore } from '@/store'
 import { run } from '@/test/fixtures'
+import { memoryEntry } from '@/test/memory-fake'
 import { budget, rule, seedRules, showRules } from '@/test/member-rules'
 import { atViewport } from '@/test/viewport'
 
@@ -27,6 +28,8 @@ describe('Settings › Rules', () => {
     ])
     await screen.findByText('“Never merge into the release branch without me.”')
     expect(headings()).toEqual(['Add a rule', 'Enforced', 'Judged', 'Lapsed', 'Off', 'Always comes to you'])
+    expect(document.getElementById('rule-list')).not.toBeNull()
+    expect(document.getElementById('rule-add')).not.toBeNull()
     const enforced = screen.getByRole('region', { name: 'Enforced, 3 rules' })
     const rows = within(enforced).getAllByRole('listitem')
     expect(rows.map((row) => row.getAttribute('data-rule'))).toEqual(['rul-1', 'rul-old', 'rul-held'])
@@ -263,6 +266,38 @@ describe('Settings › Rules', () => {
     expect(await within(sheet).findByText('Version 2 · 14 Dec · Active')).toBeDefined()
     expect(within(sheet).getByText('Never merge release without me')).toBeDefined()
     expect(read).toHaveBeenCalledWith({ id: 'rul-1' })
+  })
+
+  it('History draws the change between two versions as the Memory page does', async () => {
+    const patch = 'diff --git a/rules/never-merge.md b/rules/never-merge.md\n--- a/rules/never-merge.md\n+++ b/rules/never-merge.md\n@@ -1 +1 @@\n-Never merge release without me\n+Never merge into the release branch without me.\n'
+    const chain = [rule({ id: 'rul-0', words: 'Never merge release without me', state: 'superseded', ended_reason: 'edit', created_at: '2026-12-10T10:00:00Z' }), rule()]
+    const read = vi.fn(async (params: { from?: string }) => ({ rule: rule(), chain, events: [], ...(params.from && { patch }) }))
+    useStore.setState({ route: { name: 'settings', params: { section: 'rules', entry: 'rul-1' } } })
+    showRules([rule()], { assistantMemoryRule: read })
+    const sheet = await screen.findByRole('dialog', { name: 'History' })
+    expect(await within(sheet).findByRole('heading', { name: 'Version 1 → 2' })).toBeDefined()
+    await waitFor(() => expect([...sheet.querySelectorAll('code')].map((c) => c.textContent)).toContain('+Never merge into the release branch without me.'))
+    expect(read).toHaveBeenCalledWith({ id: 'rul-1', from: 'rul-0', to: 'rul-1' })
+  })
+
+  it('Forget the words forgets the rule’s entry through the Memory page’s Forget dialog', async () => {
+    const entry = memoryEntry({ id: 'mem-9', path: 'rules/never-merge.md', kind: 'rule', rule_id: 'rul-1', version: 2 })
+    const list = vi.fn(async () => ({ entries: [memoryEntry({ id: 'mem-8', path: 'rules/other.md', kind: 'rule', rule_id: 'rul-7' }), entry] }))
+    const forget = vi.fn(async (params: { confirm: boolean }) => (params.confirm ? { forgotten: ['mem-9'] } : { preview: { entries: 2, versions: 2, search_rows: 1, earlier_wordings: 1, keeps_restriction: true } }))
+    const read = vi.fn(async () => ({ rule: rule(), chain: [rule()], events: [] }))
+    useStore.setState({ route: { name: 'settings', params: { section: 'rules', entry: 'rul-1' } } })
+    const client = showRules([rule()], { assistantMemoryRule: read, assistantMemoryList: list, assistantMemoryForget: forget })
+    const sheet = await screen.findByRole('dialog', { name: 'History' })
+    await userEvent.click(await within(sheet).findByRole('button', { name: 'Forget the words…' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Forget rules/never-merge.md?' })
+    expect(within(dialog).getByText('This cannot be undone. Forgotten entries are gone for good.')).toBeDefined()
+    await within(dialog).findByText(/The restriction: it shows on Rules as "Restriction kept" until you lift it\./)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Forget for good' }))
+    await waitFor(() => expect(forget).toHaveBeenLastCalledWith({ id: 'mem-9', expected_version: 2, confirm: true }))
+    expect(list).toHaveBeenCalledWith({ folder: 'rules', page: undefined })
+    expect(await screen.findByText('Forgot rules/never-merge.md.')).toBeDefined()
+    expect(useStore.getState().route.params.entry).toBeUndefined()
+    await waitFor(() => expect(client.assistantMemoryRules).toHaveBeenCalledTimes(2))
   })
 
   it('a migrated rule offers Keep versions, which cannot be switched back', async () => {

@@ -29,11 +29,16 @@ function session(e: MemoryEntry): string {
   return e.source_title ? `the session ${e.source_title}` : 'a session'
 }
 
-function start(e: MemoryEntry, on: string): string {
-  const source = sourceOf(e.source).kind
+/** Where the person said it, for an entry or a rule in their own words. */
+export function saidLine(source: string, on: string): string {
   if (source === 'setup') return `You answered this on ${on} on the setup screen`
   if (source === 'import') return `Imported on ${on}`
-  if (e.written_by === 'person') return source === 'settings' ? `You wrote this on ${on} in Settings` : `You said this on ${on} in the Assistant`
+  return source === 'settings' ? `You wrote this on ${on} in Settings` : `You said this on ${on} in the Assistant`
+}
+
+function start(e: MemoryEntry, on: string): string {
+  const source = sourceOf(e.source).kind
+  if (source === 'setup' || source === 'import' || e.written_by === 'person') return saidLine(source, on)
   if (e.written_by === 'server') {
     const from = source === 'card' ? 'from an approval card' : source === 'grant' ? 'from a grant' : "from your answer to a session's question"
     return `Recorded by the server on ${on} ${from}`
