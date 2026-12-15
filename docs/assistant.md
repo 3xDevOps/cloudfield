@@ -557,19 +557,19 @@ answer. It reads no one else's waiting launch: the tool socket refuses
 
 **Server state** (`aether_server_state`) reads, each as it answers you in the
 dashboard or CLI: the version and update state (`server.update_status`), disk
-(`server.disk`), capacity (`server.capacity`), load (`system.stats`), what
-held a session's VM back for CPU (`run.held`), hosts (`host.list`), the edge
+(`server.disk`), capacity (`server.capacity`), load (`system.stats`), what held
+a session's VM back for CPU (`run.held`), hosts (`host.list`), the edge
 (`server.edge`), Sysbox (`server.sysbox.status`, server admins only), a
 workspace's cost and budget (`cost.report`, `budget.get`) and audit history
-(`audit.list`, at most 50 rows). Load is the latest sample and the last
-hour's least, mean and greatest load, CPU, available memory and pressure, with
-the ten busiest containers you can see; it never returns the samples. The
-assistant never forces a release check: its socket answers
-`server.update_status: invalid params: json: unknown field "refresh"`.
-With the version come the newest release's commit and publication time from
-its signed manifest, and its notes: the body of its GitHub release, cut at
-16 KiB. The notes are not signed, so the assistant reads them as untrusted
-text.
+(`audit.list`, at most 50 rows through the tool, 200 by `limit` in a call
+straight to the tool socket). Load is the latest sample and the last hour's
+least, mean and greatest load, CPU, available memory and pressure, with the ten
+busiest containers you can see; it never returns the samples. The assistant
+never forces a release check: its socket answers `server.update_status: invalid
+params: json: unknown field "refresh"`. With the version come the newest
+release's commit and publication time from its signed manifest, and its notes:
+the body of its GitHub release, cut at 16 KiB. The notes are not signed, so the
+assistant reads them as untrusted text.
 
 **Your settings and accounts** (`aether_my_settings`): who reaches a
 workspace, if you administer it; your grant and the workspace's ceiling; your
