@@ -57,6 +57,7 @@ a ruling.
 4. `[!]` Reason words, `ask_first`: "this session is set to ask you first"
 5. `[!]` Reason words, `taken_over`: "you took this session over"
 97. `[!]` Refusal: "run.input.respond: only you can answer a request to start a carried session, from the Cloudfield app or the cloudfield CLI on a signed-in device"
+98. `[!]` Start request after an allowed start failed: "Start <session> as an ordinary session, with your GitHub login? It cannot start as a carried session: <reason>. The start you allowed before failed: <error>."
 
 ### Work strip
 
