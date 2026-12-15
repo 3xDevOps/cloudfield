@@ -101,7 +101,7 @@ func (c *fakeCarry) LoginWorked(_ context.Context, member domain.MemberID) error
 	return nil
 }
 
-func (c *fakeCarry) lastRefusal(t *testing.T) carry.Refusal {
+func (c *fakeCarry) lastRefusal(t testing.TB) carry.Refusal {
 	t.Helper()
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -240,7 +240,7 @@ type envOptions struct {
 	files map[string]string
 }
 
-func newEnv(t *testing.T, opts envOptions) *env {
+func newEnv(t testing.TB, opts envOptions) *env {
 	t.Helper()
 	e := &env{f: forgetest.New(t), fullName: "acme/app"}
 	e.base = e.f.CreateRepo(e.fullName, opts.repo)
@@ -325,7 +325,7 @@ func newEnv(t *testing.T, opts envOptions) *env {
 
 // hostGit runs git as the test itself, reaching the fake forge with its
 // login.
-func hostGit(t *testing.T, f *forgetest.Forge, dir string, args ...string) string {
+func hostGit(t testing.TB, f *forgetest.Forge, dir string, args ...string) string {
 	t.Helper()
 	argv := append([]string{"-c", "http.extraHeader=Authorization: " + forgetest.BasicAuth(forgetest.Token)}, args...)
 	if dir != "" {
@@ -343,7 +343,7 @@ func hostGit(t *testing.T, f *forgetest.Forge, dir string, args ...string) strin
 }
 
 // git runs git as the sandbox does: no login, only the endpoint.
-func (e *env) git(t *testing.T, dir string, args ...string) string {
+func (e *env) git(t testing.TB, dir string, args ...string) string {
 	t.Helper()
 	out, err := e.gitErr(dir, args...)
 	if err != nil {
@@ -363,7 +363,7 @@ func (e *env) gitErr(dir string, args ...string) (string, error) {
 }
 
 // commit writes file in the sandbox's checkout and commits it.
-func (e *env) commit(t *testing.T, file, content string) string {
+func (e *env) commit(t testing.TB, file, content string) string {
 	t.Helper()
 	path := filepath.Join(e.work, file)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -384,7 +384,7 @@ func (e *env) push(args ...string) (string, error) {
 
 // forwarded records head as the session's last forward of its branch, as
 // an earlier accepted push would have.
-func (e *env) forwarded(t *testing.T, head string) {
+func (e *env) forwarded(t testing.TB, head string) {
 	t.Helper()
 	if err := e.store.PutCarryForward(t.Context(), store.CarryForward{
 		RunID: testRun, WorkspaceID: testWS, Branch: testBranch, Repository: e.fullName, Head: head,
@@ -395,7 +395,7 @@ func (e *env) forwarded(t *testing.T, head string) {
 
 // forgeCommit commits files on the forge's branch as another person would,
 // creating the branch from main when it is absent, and returns the commit.
-func (e *env) forgeCommit(t *testing.T, branch string, files map[string]string) string {
+func (e *env) forgeCommit(t testing.TB, branch string, files map[string]string) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "other")
 	hostGit(t, e.f, "", "clone", "--quiet", e.f.GitURL(e.fullName), dir)
@@ -421,7 +421,7 @@ func (e *env) forgeCommit(t *testing.T, branch string, files map[string]string) 
 
 // mustRefuse pushes and wants it refused with want in git's output and kind
 // recorded, the forge's branch left as it was.
-func (e *env) mustRefuse(t *testing.T, kind carry.RefusalKind, want string, args ...string) {
+func (e *env) mustRefuse(t testing.TB, kind carry.RefusalKind, want string, args ...string) {
 	t.Helper()
 	before := e.f.Ref(e.fullName, "refs/heads/"+testBranch)
 	out, err := e.push(args...)
