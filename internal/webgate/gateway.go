@@ -176,6 +176,10 @@ func (g *Gateway) TLS(cfg *tls.Config) {
 	g.tls = true
 }
 
+// Handler makes every later Serve answer with h, a composer's handler
+// that wraps this gateway.
+func (g *Gateway) Handler(h http.Handler) { g.srv.Handler = h }
+
 func (g *Gateway) Serve(ln net.Listener) {
 	g.mu.Lock()
 	g.serving++

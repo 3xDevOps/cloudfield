@@ -1,5 +1,7 @@
 # Quickstart
 
+[Start here](../user-docs/README.md) to set up a server or join your team.
+
 Start a Codex session on your Linux server, review its change on your
 computer and open a GitHub pull request. A **session** is one agent working
 on one task in its own sandbox and Git branch.

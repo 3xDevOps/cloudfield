@@ -163,7 +163,7 @@ func TestAttentionListsDefaultedAndEndedQuestions(t *testing.T) {
 	e, svc := newQuestionEnv(t)
 	ctx := t.Context()
 	asked := askOwner(t, svc, e.run.ID, "k1", protocol.CoordQuestionChoice{})
-	if _, _, err := e.db.CloseQuestion(ctx, store.QuestionClose{ID: asked, To: protocol.QuestionDefaulted, Answer: "wait", At: time.Now()}); err != nil {
+	if _, _, err := e.db.CloseQuestion(ctx, store.QuestionClose{ID: asked, To: protocol.QuestionDefaulted, Kind: "default", Answer: "wait", At: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	list := attentionResult(t, e, e.member.ID)
@@ -183,7 +183,7 @@ func TestAttentionListsDefaultedAndEndedQuestions(t *testing.T) {
 	old := askOwner(t, svc, e.run.ID, "k3", protocol.CoordQuestionChoice{})
 	recent := askOwner(t, svc, e.run.ID, "k4", protocol.CoordQuestionChoice{})
 	for id, at := range map[string]time.Time{old: time.Now().Add(-48 * time.Hour), recent: time.Now()} {
-		if _, _, err := e.db.CloseQuestion(ctx, store.QuestionClose{ID: id, To: protocol.QuestionDefaulted, Answer: "wait", At: at}); err != nil {
+		if _, _, err := e.db.CloseQuestion(ctx, store.QuestionClose{ID: id, To: protocol.QuestionDefaulted, Kind: "default", Answer: "wait", At: at}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -261,7 +261,7 @@ func TestViewerListsNoQuestionsOfTheirSession(t *testing.T) {
 		t.Fatal("viewer's answer was taken")
 	}
 	// Nor is the question's text listed once it took its default.
-	if _, _, err := e.db.CloseQuestion(t.Context(), store.QuestionClose{ID: asked, To: protocol.QuestionDefaulted, Answer: "wait", At: time.Now()}); err != nil {
+	if _, _, err := e.db.CloseQuestion(t.Context(), store.QuestionClose{ID: asked, To: protocol.QuestionDefaulted, Kind: "default", Answer: "wait", At: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	if list := attentionResult(t, e, carol.ID); len(list.Defaulted) != 0 {

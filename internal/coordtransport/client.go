@@ -149,8 +149,10 @@ func (c *client) call(ctx context.Context, method string, params, result any) er
 	if err != nil {
 		return internalError(method, err)
 	}
-	if strings.HasPrefix(method, "dev.") && len(line)+1 > 64<<10 {
-		return &coordError{Code: protocol.CodeInvalidParams, Message: method + ": request exceeds 64 KiB"}
+	if len(line)+1 > protocol.CoordMaxRequestBytes {
+		return &coordError{Code: protocol.CodeInvalidParams, Message: fmt.Sprintf(
+			"%s: the request is %d bytes; the coordination socket takes at most %d bytes per request",
+			method, len(line)+1, protocol.CoordMaxRequestBytes)}
 	}
 	line = append(line, '\n')
 	safe := repeatable(method, req.Params)

@@ -46,7 +46,7 @@ func TestDelegateActionOncePerNeed(t *testing.T) {
 
 	reply := &RunMessage{WorkspaceID: ws.ID, FromRun: run.ID, Body: "answered", CorrelationID: q.ID, IdempotencyKey: "reply"}
 	stray := DelegateAction{Member: m.ID, NeedKey: "question:q-never-intended"}
-	if _, _, err = db.CloseQuestion(ctx, QuestionClose{ID: q.ID, To: "answered", Answer: "yes", AnsweredBy: m.ID, At: now, Reply: reply, Delegate: &stray}); err == nil {
+	if _, _, err = db.CloseQuestion(ctx, QuestionClose{ID: q.ID, To: "answered", Kind: "words", Answer: "yes", AnsweredBy: m.ID, At: now, Reply: reply, Delegate: &stray}); err == nil {
 		t.Fatal("an answer whose delegate action was never intended closed the question")
 	}
 	if got, qerr := db.QuestionByID(ctx, q.ID); qerr != nil || got.State != "open" {
@@ -56,7 +56,7 @@ func TestDelegateActionOncePerNeed(t *testing.T) {
 		t.Fatalf("mail after a rolled-back answer = %d, %v; want none", n, cerr)
 	}
 	var wrote *RunMessage
-	if _, wrote, err = db.CloseQuestion(ctx, QuestionClose{ID: q.ID, To: "answered", Answer: "yes", AnsweredBy: m.ID, At: now, Reply: reply, Delegate: &a}); err != nil || wrote == nil {
+	if _, wrote, err = db.CloseQuestion(ctx, QuestionClose{ID: q.ID, To: "answered", Kind: "words", Answer: "yes", AnsweredBy: m.ID, At: now, Reply: reply, Delegate: &a}); err != nil || wrote == nil {
 		t.Fatalf("answer = %+v, %v", wrote, err)
 	}
 	if got := delegateState(t, db, m.ID, a.NeedKey); got != DelegateDone {
