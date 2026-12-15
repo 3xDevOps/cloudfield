@@ -3,6 +3,8 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -226,4 +228,54 @@ func TestMustStayConfinedGateWalk(t *testing.T) {
 			t.Fatalf("%d containers after the refused move; want the session's own %s only", e.containerCount(), first.id)
 		}
 	})
+}
+
+// TestAccountMoveLeavesTheLiveHomeOverlayAlone holds that an account move
+// decides while the session's sandbox still runs on its home overlay
+// without changing that overlay: a link the session left there stays, and
+// gives the move its reason.
+func TestAccountMoveLeavesTheLiveHomeOverlayAlone(t *testing.T) {
+	t.Parallel()
+	e, _, _ := newFallbackEnv(t, func(cfg *Config) {
+		delete(cfg.Harnesses, "claude")
+		cfg.Egress = fakeEgress{}
+	})
+	confiner := carry.NewConfiner(carry.NewService(e.db, marksOf{}, nil), e.db, noLFS{}, noForge{}, &ciReason{})
+	e.sched.SetConfiner(confiner)
+	e.share(t)
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix it", "claude", domain.LaunchTUI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = e.sched.ReportAgentState(t.Context(), run.ID, agentstatus.Report{State: agentstatus.Working, SessionID: "sess-1"}); err != nil {
+		t.Fatal(err)
+	}
+	first := e.rt.byName(string(run.ID))
+	if err = confiner.Record(t.Context(), run.ID, carry.Confinement{Confined: true, Sandbox: first.id}); err != nil {
+		t.Fatal(err)
+	}
+	e.confine(run.ID, true)
+	upper := e.sched.homeUpper(run.ID)
+	if err = os.MkdirAll(upper, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(upper, ".bashrc")
+	if err = os.Symlink(filepath.Join(t.TempDir(), "elsewhere"), link); err != nil {
+		t.Fatal(err)
+	}
+	limit, _ := agentstatus.FromClaudeHook([]byte(`{"session_id":"sess-1","hook_event_name":"StopFailure","error":"rate_limit","last_assistant_message":"You've hit your session limit · resets 3pm (UTC)"}`))
+	if err = e.sched.ReportAgentState(t.Context(), run.ID, limit); err != nil {
+		t.Fatal(err)
+	}
+	want := "Usage limit reached on Ada's account. The session cannot continue on another account because it can only run as a carried session, and it cannot right now: " + reason.HomeLinks.Words() + "."
+	waitFor(t, "the refused move's reason", func() bool {
+		row, rowErr := e.db.GetRun(t.Context(), run.ID)
+		return rowErr == nil && row.Reason == want
+	})
+	if _, err = os.Lstat(link); err != nil {
+		t.Fatalf("the link in the live sandbox's home overlay: %v, want it left", err)
+	}
+	if c := e.rt.byName(string(run.ID)); c != first {
+		t.Fatalf("the session's sandbox after the refused move is %+v, want %s kept", c, first.id)
+	}
 }

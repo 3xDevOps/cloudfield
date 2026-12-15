@@ -1046,10 +1046,10 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 	}
 	next := *run
 	next.AccountMemberID, next.AccountLogin = to.Member, to.Login
-	// A start refused here leaves the session where it is, in its sandbox.
+	// A start refused here leaves the session where it is, in its sandbox,
+	// whose home overlay is mounted: the start decides again once it is gone.
 	wasConfined := s.sandboxConfined(run.ID)
-	conf, err := s.confine(ctx, &next, ws, home, true)
-	if err != nil {
+	if _, err = s.confine(ctx, &next, ws, home, false); err != nil {
 		s.mu.Lock()
 		entry.replacing, entry.accountSwap = false, nil
 		if werr := s.writeSidecar(entry.sidecar()); werr != nil {
@@ -1138,10 +1138,9 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 		}
 		next.MemberID = move.run.MemberID
 	}
-	if s.confiner() != nil {
-		s.mu.Lock()
-		entry.confined = conf
-		s.mu.Unlock()
+	if err = s.decideConfinement(ctx, entry, &next, ws, home); err != nil {
+		s.finishStandard(ctx, entry, move, err)
+		return failed(err)
 	}
 	carried := wasConfined
 	if !carried {
