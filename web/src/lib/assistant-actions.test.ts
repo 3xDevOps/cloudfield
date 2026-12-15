@@ -1,4 +1,5 @@
-import { actionSummary, aetherTool, assistantView, launchLine, readSummary, type AssistantAction } from '@/lib/assistant-actions'
+import { actionSummary, aetherTool, assistantView, isKnownAction, launchLine, readNoun, readSummary, target, toolMethod, type ActionNames, type AssistantAction } from '@/lib/assistant-actions'
+import { todaysToolRows } from '@/lib/assistant-tools/today.test-fixture'
 import type { AssistantActionRecord } from '@/lib/assistant-types'
 import type { SessionToolCall } from '@/lib/session-types'
 import { stateLine } from '@/components/assistant/action-card'
@@ -388,4 +389,22 @@ it('shows a call that stopped waiting, then ran on the server, as done', () => {
   const records = new Map([['ev:9', done]])
   const view = assistantView([block(stop), { kind: 'event', id: 'ev:9', at, text: 'Done: stop' }], [], { records, calls: new Map() })
   expect(view.actions.map((a) => [a.state, a.error])).toEqual([['done', undefined]])
+})
+
+it("keeps today's tool rows", () => {
+  const names: ActionNames = {
+    workspace: (id) => (id === 'ws1' ? 'Shop' : undefined),
+    agent: (name) => (name === 'claude' ? 'Claude Code' : undefined),
+    run: (id) => (id === 'r1' ? 'Fix login' : undefined),
+    sharer: () => undefined,
+  }
+  for (const row of todaysToolRows) {
+    const found = target(row.tool, row.input, row.result) ?? null
+    const summaries = Object.fromEntries((['done', 'running', 'approval', 'failed'] as const).map((state) => {
+      const action: AssistantAction = { id: 'a1', tool: row.tool, read: false, at, state, input: row.input, result: row.result, target: found ?? undefined }
+      return [state, actionSummary(action, names)]
+    }))
+    expect({ tool: row.tool, input: row.input, result: row.result, methods: toolMethod(row.tool, row.input), noun: readNoun(row.tool), known: isKnownAction(row.tool), target: found, summaries })
+      .toEqual({ ...row, noun: row.noun ?? [row.tool.replaceAll('_', ' '), row.tool.replaceAll('_', ' ')] })
+  }
 })

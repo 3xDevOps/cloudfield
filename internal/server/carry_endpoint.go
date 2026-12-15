@@ -43,7 +43,7 @@ func (s *Server) wireCarryEndpoint(cfg Config, services *sshd.Services) error {
 		return err
 	}
 	parts.Confiner = carry.NewConfiner(s.carry, s.db, s.git, s.carryGit, ci)
-	if err = parts.Confiner.Load(context.Background()); err != nil {
+	if err = parts.Load(context.Background()); err != nil {
 		return fmt.Errorf("server: %w", err)
 	}
 	for _, proxy := range s.egress {

@@ -79,6 +79,12 @@ func TestRaiseShowsAWaitingRequestAgain(t *testing.T) {
 	if _, ok := f.sessions.Shown()[id]; !ok {
 		t.Fatal("the waiting request raised again is not shown")
 	}
+	if _, err = f.svc.Raise(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if pushes := f.sessions.Pushes(); len(pushes) != 2 {
+		t.Fatalf("pushes %v, want one per time the item was not showing", pushes)
+	}
 }
 
 func TestALoginRequestComesBackWhenTheSessionNeedsTheLoginAgain(t *testing.T) {

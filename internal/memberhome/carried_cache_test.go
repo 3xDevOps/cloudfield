@@ -10,10 +10,10 @@ import (
 
 func TestListCachesReportsAnUnsafeMemberEntryAndListsTheRest(t *testing.T) {
 	manager := newCacheManager(t, nil)
-	if err := manager.TouchCache("good", CachePoolRuns); err != nil {
+	if _, err := manager.CachePath("good", CachePoolRuns); err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.TouchCache("good", disk.CarriedCachePrefix+"ws-1"); err != nil {
+	if _, err := manager.CachePath("good", disk.CarriedCachePrefix+"ws-1"); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(t.TempDir(), filepath.Join(manager.CacheRoot(), "bad")); err != nil {

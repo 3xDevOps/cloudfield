@@ -1,5 +1,7 @@
 # Quickstart
 
+[Start here](../user-docs/README.md) to set up a server or join your team.
+
 Start a Codex session on your Linux server, review its change on your
 computer and open a GitHub pull request. A **session** is one agent working
 on one task in its own sandbox and Git branch.
@@ -196,6 +198,9 @@ click **Retry fetch**, or **Source settings** to reconnect. **Settings → GitHu
 | Private Git URL | Same form with **Read-only deploy key**. Install the public key it shows at the Git host, then **Verify** and **Adopt candidate**. |
 | A clone on your computer | **From a local clone → Create from local clone**, then push the base branch. Needs the desktop app or `cloudfield gui` on that computer. Or [from the CLI](#from-the-cli). |
 
+**Developer nightly.** Linking a local clone adds the remote. Choose **Push now**
+or run the displayed Git command to put the branch on the server.
+
 [teams.md](teams.md) covers each source. A workspace can also run a setup script
 (such as `npm ci`) and set variables in new sessions: **Environment** on its
 **Repository** page, or `cloudfield workspace env`
@@ -228,11 +233,18 @@ Choose one setup method.
    your computer. **Enhanced** shows its messages, tool calls, file changes and
    approvals as dashboard controls. In both modes, the agent acts without
    asking by default. See [Enhanced sessions](enhanced-sessions.md).
-3. Click **Install Codex**. Once installed, click **Copy login command**.
-   Paste `codex login --device-auth` at the environment's shell prompt,
-   review it and press Enter.
-4. Open the printed URL in your browser and enter the one-time code.
-   Click **Check**. Look for **Installed** and **Login found**, then **Done**.
+3. Click **Install Codex**.
+
+   **Developer nightly** — Choose **ChatGPT device code → Start device
+   sign-in** for your ChatGPT plan. Follow the browser prompt and choose
+   **Done** in the dialog.
+
+   **v0.10.0** — Click **Copy login command**. Paste
+   `codex login --device-auth` at the environment's shell prompt, review it
+   and press Enter. Open the printed URL in your browser and enter the
+   one-time code. Click **Check**.
+4. **Both versions** — Look for **Installed** and **Login found**, then
+   **Done**.
 
 **CLI alternative.** Run each command on your computer. On v0.10.0 the
 first two commands attach to your environment's main terminal. Make sure

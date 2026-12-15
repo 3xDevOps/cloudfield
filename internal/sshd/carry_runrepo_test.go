@@ -33,6 +33,7 @@ type carryFake struct {
 	shown     carry.Request
 	withdrawn []string
 	waiting   []carry.Request
+	seq       int
 	// liftMu stands for the lock a lift and its undo take.
 	liftMu sync.Mutex
 }
@@ -89,7 +90,8 @@ func (f *carryFake) RequestMerge(_ context.Context, _ domain.Run, _ domain.Works
 		return "", f.askErr
 	}
 	f.requests, f.shown = append(f.requests, "merge"), shown
-	shown.ID = fmt.Sprintf("carry-merge-%d", len(f.waiting)+1)
+	f.seq++
+	shown.ID = fmt.Sprintf("carry-merge-%d", f.seq)
 	f.waiting = append(f.waiting, shown)
 	return shown.ID, nil
 }
@@ -518,36 +520,47 @@ func TestCarryMergeTapBindsShownTarget(t *testing.T) {
 	if c.carry.shown != shown {
 		t.Fatalf("the request showed %+v, want %+v", c.carry.shown, shown)
 	}
+	fresh := shown
+	asNow := func(edit func(*carry.Request)) carry.Request {
+		r := fresh
+		edit(&r)
+		return r
+	}
 	shown.ID, shown.State, shown.DecidedBy = "carry-merge-1", carry.RequestAllowed, c.member.ID
 
+	c.forge.made()
 	moved := strings.Repeat("b", 40)
 	for _, tc := range []struct {
 		name   string
 		change func()
-		want   func(carry.Request) bool
+		want   carry.Request
+		merges int
 	}{
-		{"base", func() { c.github.snap.BaseRef = "dev" }, func(r carry.Request) bool { return r.Base == "dev" && r.Head == carryHead }},
-		{"head", func() { c.github.snap.HeadSHA = moved }, func(r carry.Request) bool { return r.Head == moved && r.Base == "main" }},
-		{"login", func() { c.github.account.Login = "someone" }, func(r carry.Request) bool { return r.Login == "someone" }},
-		{"at the write", func() { c.forge.err = fmt.Errorf("%w: head moved", forgewrite.ErrShownChanged) }, func(r carry.Request) bool { return r == shown }},
+		{"base", func() { c.github.snap.BaseRef = "dev" }, asNow(func(r *carry.Request) { r.Base = "dev" }), 0},
+		{"head", func() { c.github.snap.HeadSHA = moved }, asNow(func(r *carry.Request) { r.Head = moved }), 0},
+		{"login", func() { c.github.account.Login = "someone" }, asNow(func(r *carry.Request) { r.Login = "someone" }), 0},
+		{"at the write", func() { c.forge.err = fmt.Errorf("%w: head moved", forgewrite.ErrShownChanged) }, asNow(func(*carry.Request) {}), 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c.github.snap.BaseRef, c.github.snap.HeadSHA, c.github.account.Login, c.forge.err = "main", carryHead, "octocat", nil
-			before := len(c.carry.requests)
+			before, next := len(c.carry.requests), c.carry.seq+1
 			tc.change()
 			_, err := c.srv.MergeCarriedPR(t.Context(), shown)
-			if !errors.Is(err, forgewrite.ErrShownChanged) || !strings.Contains(err.Error(), fmt.Sprintf("request carry-merge-%d asks again", len(c.carry.waiting))) {
+			if !errors.Is(err, forgewrite.ErrShownChanged) || !strings.Contains(err.Error(), fmt.Sprintf("request carry-merge-%d asks again", next)) {
 				t.Fatalf("changed merge: %v", err)
 			}
-			if len(c.carry.requests) != before+1 || !tc.want(c.carry.shown) {
-				t.Fatalf("asked again %v showing %+v", c.carry.requests[before:], c.carry.shown)
+			if len(c.carry.requests) != before+1 || c.carry.shown != tc.want {
+				t.Fatalf("asked again %v showing %+v, want %+v", c.carry.requests[before:], c.carry.shown, tc.want)
+			}
+			if made := c.forge.made(); len(made) != tc.merges {
+				t.Fatalf("merges sent: %v, want %d", made, tc.merges)
+			}
+			id := fmt.Sprintf("carry-merge-%d", next)
+			if waiting, _ := c.carry.Waiting(t.Context(), c.run.ID); len(waiting) != 1 || waiting[0].ID != id {
+				t.Fatalf("waiting = %+v; want only %s", waiting, id)
 			}
 		})
 	}
-	if made := c.forge.made(); len(made) != 1 {
-		t.Fatalf("merges sent while the pull request was changed: %v", made)
-	}
-
 	for _, tc := range []struct {
 		name, want string
 		change     func()

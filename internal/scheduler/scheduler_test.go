@@ -743,6 +743,13 @@ func TestAgentCrash(t *testing.T) {
 	e := newTestEnv(t, nil)
 	sub := e.subscribe(t)
 	run, c := e.launchFake(t, "risky refactor\nwith details")
+	// The end publishes the failure before removing a saved checkout.
+	hold := make(chan struct{})
+	release := sync.OnceFunc(func() { close(hold) })
+	defer release()
+	e.git.mu.Lock()
+	e.git.removeHook = func(domain.RunID) { <-hold }
+	e.git.mu.Unlock()
 	c.exitNow(3)
 
 	ev := waitStatusEvent(t, sub, run.ID, domain.RunFailed)
@@ -761,6 +768,11 @@ func TestAgentCrash(t *testing.T) {
 	}
 	if _, err := os.Stat(fresh.Worktree); err != nil {
 		t.Fatalf("checkout must be preserved after crash: %v", err)
+	}
+	release()
+	ended := endFinished(t, e, run.ID)
+	if _, err := os.Stat(fresh.Worktree); !os.IsNotExist(err) || ended.Worktree != "" {
+		t.Fatalf("after cleanup: stat %q = %v, stored path = %q, want saved checkout removed", fresh.Worktree, err, ended.Worktree)
 	}
 }
 

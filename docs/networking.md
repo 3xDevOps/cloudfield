@@ -333,8 +333,10 @@ sets it without questions.
 Requests are identified by the same tailnet lookup as SSH, on every request
 with no session or token. The rules of [Who is let in](#who-is-let-in) apply,
 and the same trust boundary: the lookup names the device owner, and tagged
-nodes are refused. `tailnet-sign-in false` and `web-port` exclude each other,
-because the dashboard identifies each request by its tailnet login. A server
+nodes are refused. The dashboard is for a person's own machines: a request
+from the server's own tailnet node is refused too. `tailnet-sign-in false` and
+`web-port` exclude each other, because the dashboard identifies each request
+by its tailnet login. A server
 with no tailscaled, including one reached through an edge, has no
 server-hosted dashboard. The
 [Android app](install.md#android-app) in Tailscale mode wraps this URL, so it
@@ -541,7 +543,10 @@ Once it serves, a request it cannot identify is refused with a JSON error:
 `403` `the tailnet login <login> is not a member of this server, ...` (a page a
 browser opens gets that as plain text, with who the dashboard is for), `403`
 `tagged tailnet node; the dashboard identifies members by their tailnet login
-and a tagged node has none` (a tagged node signs in with GitHub over SSH), or
+and a tagged node has none` (a tagged node signs in with GitHub over SSH),
+`403` `the server's own tailnet node; the tailnet dashboard is for a person's
+own machines: open it from another machine signed in to the tailnet as you`
+(a page a browser opens gets that as plain text too), or
 `503` `tailnet identity unavailable: <error>` (tailscaled is down, or the source
 is not on the tailnet).
 

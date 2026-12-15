@@ -711,6 +711,17 @@ func (s *gitService) Head(ctx context.Context, req *guestpb.HeadRequest) (*guest
 	return &guestpb.HeadReply{Commit: head}, nil
 }
 
+func (s *gitService) Observe(ctx context.Context, req *guestpb.ObserveRequest) (*guestpb.ObserveReply, error) {
+	if _, err := s.workspace(req.GetKey()); err != nil {
+		return nil, err
+	}
+	seen, err := s.engine.ObserveCheckout(ctx, domain.RunID(req.GetKey()))
+	if err != nil {
+		return nil, gitStatus(err)
+	}
+	return &guestpb.ObserveReply{Head: seen.Head, Clean: seen.Clean}, nil
+}
+
 func (s *gitService) Uncarried(ctx context.Context, req *guestpb.UncarriedRequest) (*guestpb.UncarriedReply, error) {
 	if _, err := s.workspace(req.GetKey()); err != nil {
 		return nil, err

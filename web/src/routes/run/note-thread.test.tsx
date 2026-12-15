@@ -88,13 +88,17 @@ describe('note thread', () => {
 
   it('retries the older page when Show older failed', async () => {
     seed([note(1)], false)
-    const loadOlder = vi.fn(async () => {
+    const first = Promise.withResolvers<void>()
+    const loadOlder = vi.fn<RunRoom['loadOlder']>().mockResolvedValue(undefined).mockImplementationOnce(() => {
       useStore.setState({ roomError: { [record.id]: 'run.room.list: 500 boom' } })
+      return first.promise
     })
     const refresh = vi.fn()
     render(thread({ loadOlder, refresh }))
     fireEvent.click(screen.getByRole('button', { name: 'Show older' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+    first.resolve()
+    await first.promise
     expect(loadOlder).toHaveBeenCalledTimes(2)
     expect(refresh).not.toHaveBeenCalled()
   })

@@ -28,7 +28,9 @@ func (c carrySessions) ShowRequest(ctx context.Context, run domain.RunID, id, ti
 	if c.runs.sudo == nil {
 		c.runs.sudo = map[domain.RunID][]domain.RunInputRequest{}
 	}
-	c.runs.sudo[run] = append(c.runs.sudo[run], domain.RunInputRequest{ID: id, SessionID: domain.CarrySessionID, Kind: "permission", Title: title, For: to})
+	if !slices.ContainsFunc(c.runs.sudo[run], func(in domain.RunInputRequest) bool { return in.ID == id }) {
+		c.runs.sudo[run] = append(c.runs.sudo[run], domain.RunInputRequest{ID: id, SessionID: domain.CarrySessionID, Kind: "permission", Title: title, For: to})
+	}
 	c.runs.mu.Unlock()
 	return c.Sessions.ShowRequest(ctx, run, id, title, to)
 }
@@ -244,7 +246,7 @@ func TestCarryRequestReachesAuthorizedResponder(t *testing.T) {
 }
 
 func TestCarryAttentionShowsBoundTarget(t *testing.T) {
-	c := newCarryEnv(t)
+	c := newLiftEnv(t)
 	run := c.run.ID
 	c.carried(t, run, true, "")
 	id, err := c.svc.RequestMerge(t.Context(), *c.run, c.ws.ID, carry.Request{PRNumber: 7, Repository: "acme/app",

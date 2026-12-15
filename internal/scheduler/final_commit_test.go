@@ -240,6 +240,8 @@ func TestAFailedFinalPublishIsRetriedAtTheRecordedHead(t *testing.T) {
 		t.Fatalf("CloseRun: %v", err)
 	}
 	e.waitStoreStatus(t, run.ID, domain.RunAbandoned)
+	// Keep the ref locked through checkout removal, which tries to publish again.
+	e.waitEnded(t, run.ID)
 	rows := e.refusals(t, run.ID)
 	head := runGit(t, run.Worktree, "rev-parse", "HEAD")
 	if len(rows) != 1 || rows[0].Outcome != domain.PublishFailed || rows[0].Head != head || !strings.Contains(rows[0].Failure, ".lock") {
