@@ -55,6 +55,8 @@ var (
 	ErrCredentialFile = errors.New("credential file: not read")
 	// ErrParams refuses params the method's handler does not decode.
 	ErrParams = errors.New("invalid params")
+	// errNotJSON quotes nothing of the reply, as a decoder's error can.
+	errNotJSON = errors.New("secretscreen: the reply is not JSON")
 )
 
 // Request is params as the method's handler decodes them, which the call
@@ -110,7 +112,10 @@ func Reply(s Shape, params, reply json.RawMessage) (json.RawMessage, error) {
 	dec.UseNumber()
 	var v any
 	if err := dec.Decode(&v); err != nil {
-		return nil, fmt.Errorf("secretscreen: decode the reply: %w", err)
+		return nil, errNotJSON
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, errNotJSON
 	}
 	if holdsBegin(v) {
 		return nil, ErrCredentialFile

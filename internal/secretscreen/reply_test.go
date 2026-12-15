@@ -135,6 +135,23 @@ func TestABeginLineAnywhereRefusesTheReply(t *testing.T) {
 	}
 }
 
+// TestAReplyThatDoesNotDecodeQuotesNothing: a reply the screen cannot
+// decode is refused with one fixed error, whatever the reply holds.
+func TestAReplyThatDoesNotDecodeQuotesNothing(t *testing.T) {
+	var first error
+	for _, reply := range []string{`{"a":Q}`, `{"a":"x"`, `Qq`, `{"a":"x"}}`, ``} {
+		_, err := Reply(Shape{Fields: []string{"a"}}, nil, json.RawMessage(reply))
+		if err == nil || strings.Contains(err.Error(), "Q") || strings.Contains(err.Error(), "x") {
+			t.Errorf("Reply(%s) = %v, want a fixed error quoting nothing", reply, err)
+		}
+		if first == nil {
+			first = err
+		} else if err != nil && err.Error() != first.Error() {
+			t.Errorf("Reply(%s) = %v, want the same error as %v", reply, err, first)
+		}
+	}
+}
+
 // TestLinesOfOneFieldAreJudgedTogether: adjacent strings of an array are
 // one text, a line each, so a value continued on later lines goes whole;
 // every item keeps its place.
