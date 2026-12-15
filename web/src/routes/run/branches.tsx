@@ -46,8 +46,8 @@ function RepoBranch({ run, group, openChecks }: { run: RunRecord; group: RepoPul
     <>
       <dl className="text-ui-sm">
         <Row label="Branch">
-          <Button variant="quiet" size="sm" hint="Copy branch name" aria-label={`Copy branch ${branch}`} className="max-w-full" onClick={(event) => void copyText(branch, event.currentTarget)}>
-            <span className="min-w-0 truncate font-code">{branch}</span>
+          <Button variant="quiet" size="sm" hint="Copy branch name" aria-label={`Copy branch ${branch}`} className="max-w-full items-start whitespace-normal text-left" onClick={(event) => void copyText(branch, event.currentTarget)}>
+            <span className="min-w-0 break-all font-code">{branch}</span>
             <Copy aria-hidden />
           </Button>
           {group.checkout && <span className="block truncate text-muted">now on <span className="font-code">{group.checkout}</span></span>}

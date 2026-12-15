@@ -71,14 +71,15 @@ function ComposerFrame({ docked, children }: { docked?: boolean; children: React
 const resumeRefusal = /^(Resume|Retry) failed: ([\s\S]+)$/
 
 /** The draft's refusal, kept until Dismiss or the next press; a refused resume gets the row a failed wake has. */
-export function DraftFailure({ runID, failure, onDismiss = () => saveComposerDraft(runID, { error: undefined }) }: { runID: string; failure: string | undefined; onDismiss?: () => void }) {
+/** `compact` keeps the reason at four lines on a phone too, as above a terminal. */
+export function DraftFailure({ runID, failure, compact = false, onDismiss = () => saveComposerDraft(runID, { error: undefined }) }: { runID: string; failure: string | undefined; compact?: boolean; onDismiss?: () => void }) {
   if (!failure) return null
   const [, verb, reason] = resumeRefusal.exec(failure) ?? []
   if (reason) {
     return (
       <div role="alert">
         <CalloutRow tone="failed" title={`${verb} failed`} inline={reason} actions={<Button size="sm" variant="secondary" onClick={onDismiss}>Dismiss</Button>}>
-          <p className="max-h-[4lh] overflow-y-auto break-words">{reason}</p>
+          <p className={cn('max-h-[4lh] overflow-y-auto break-words', !compact && 'max-sm:max-h-[12lh]')}>{reason}</p>
         </CalloutRow>
       </div>
     )

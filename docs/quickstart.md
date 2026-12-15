@@ -339,6 +339,14 @@ dashboard shows each repo on the session page, and the per-session Git, pull req
 and **Changes** methods take a `repo` (the repo's workspace ID) to pick one;
 without it they act on the primary repo.
 
+**Changes** compares each repo with its base at launch. Open **Files** beside
+**Changes** to start in the same repo. You can then switch repos independently.
+The tree leaves out linked worktrees.
+
+`cloudfield files cat <workspace|session-id> <path>` writes the exact bytes
+to standard output. Redirect binary files to a file. Above 64 MiB the command
+fails without writing a partial file.
+
 A launch is all or nothing. If any repo cannot be checked out, no session starts
 and the error names that repo:
 

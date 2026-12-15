@@ -42,6 +42,11 @@ cfd gui --json        # print one JSON line, then keep serving
 cfd gui --server prod # serve a named link profile (cfd link --name)
 ```
 
+Run `cloudfield unlink prod` to remove the named link `prod` from this
+computer. It prints `Removed saved link "prod" from this computer.`
+The default link, other names, clones and server membership stay in place.
+If the dashboard was using that name, restart it to use the default link.
+
 A dashboard on a named `--port` keeps nothing in the browser (no saved
 snapshot, New session draft or terminal history), because another program can
 listen on that port later. Without `--port`, the gateway reports
@@ -886,10 +891,12 @@ a branch name to `git check-ref-format`, starts with `-` or `refs/`, is longer
 than 200 bytes, is `main`, `master`, `HEAD`, the base branch or the mirrored
 base, or that an existing branch holds or nests with (`x` beside `x/y`) is
 `-32602`, such as
-`invalid branch name "fix/login": a branch of that name already exists`, and
+`cannot name the branch "fix/login": a branch of that name already exists. Choose another name.`,
+while a name that is not a branch name reads `invalid branch name "<name>": <why>`, and
 the launch starts nothing. A name holding any of
-``$ ` ; | & < > ( ) ' " ! # { }`` is refused the same way. Empty or blank
-lets the server name the branch.
+``$ ` ; | & < > ( ) ' " ! # { }`` is refused the same way. Each such refusal
+carries error data `{"reason":"invalid_branch_name","field":"branch"}`.
+Empty or blank lets the server name the branch.
 
 Servers before this release also sent `container_retained_until`,
 `cleanup_pending` and `cleanup_error`, and `run.retention` events, for the
@@ -1684,7 +1691,18 @@ item with `released_for` `disk` and the reason `Sandbox removed at its disk
 limit: <size> of <limit>`; only `run.resume` answers it. `kind` is one of
 `permission`, `question`, `queued-message`, `room-question`,
 `conversation`, `disconnected`,
-`blocked`, `needs-input`, `ready`, `failed` or `ended`. `conversation` is an
+`blocked`, `needs-input`, `ready`, `failed`, `ended` or `ask`. `ask` is an
+open question a session asked the caller, one item per question beside the
+session's own item, listed only in a workspace with the questions setting
+on. It carries `question: {id, text, source, options, pick, reason,
+default, deadline, urgency, in_person, state, ended, to_parent, answers}`.
+`answers` is true when `question.answer` takes an answer now: while the
+session is live, or after it ended when the answer goes to its live parent
+(`to_parent`); otherwise `question.dismiss` closes it. Questions that took
+their default while nobody answered are not in `items` but in the result's
+`defaulted` array, as `ask` items with `state` `defaulted`, from the last
+24 hours or since `defaulted_since`.
+`conversation` is an
 Enhanced session whose agent did not restore its conversation (reason
 `Conversation not restored: <the agent's error>`), listed to its owner and
 answered with `run.conversation`. `ready` is a finished session
@@ -2258,16 +2276,22 @@ arbitrary live-agent filesystem writers. `content` is text without NUL bytes.
 `files.upload` writes one file of any bytes, up to the same 64 MiB, to a
 session's checkout, the dashboard's **Upload files…**. It requires `run_id` and
 **Steer**, like a session-checkout `files.write`. Without `overwrite`, a path
-the checkout already has answers `-32003` `files.upload: file changed; reload
-before saving`. With `overwrite:true` an existing file is replaced, keeping its
-mode, at the revision the server read just before; a change between that read
-and the write answers the same `-32003`. A file over 64 MiB is not replaced
+the checkout already has answers `-32003` `files.upload: file already exists.
+Choose another name or set overwrite to true to replace it.` With
+`overwrite:true` the replacement keeps the file’s mode. A change during
+replacement answers `-32003` `files.upload: file changed during upload.
+Check the file and try again.` A file over 64 MiB is not replaced
 (`-32602`).
 
 `files.download` returns one file's bytes as base64, with the
 same **View** access and addressing as `files.read`: a session checkout with
-`run_id`, the workspace base branch without it. A file over 64 MiB answers
-`-32602` `files.download: <path> is <size> bytes, over the 64 MiB limit`.
+`run_id`, the workspace base branch without it. Both methods return `-32000`
+for a missing file in a session checkout. Other read failures in an existing
+checkout can return `-32004` `file could not be read. Try again; if it
+keeps failing, check the session is running.` A file over 64 MiB answers `-32602`
+`files.download: <path> is <size> bytes, over the 64 MiB limit.` followed by
+`For a live session, use cloudfield ssh <session-id> cat <path>.` or
+`Read the file from the base branch in your Git clone.`
 For a VM session whose VM is not running, such as one asleep, it reads the
 last snapshot the server recorded, as `files.read` does, and wakes nothing:
 a text file there has had the line-ending and `working-tree-encoding` rules
@@ -3064,9 +3088,10 @@ does, with the same files in the config directory:
   to the same server (same address or server id) is saved into that named
   profile, and a link to another server is added as a new named link, called
   `name`, else the server id or address (suffixed `-2`, `-3` when taken), and
-  becomes `gui_server`. No existing link changes. They move the clone's `aether`
-  remote from the previous git host to the new one, and report a remote
-  that could not be moved as `remote_error` without failing the call. `server_id` must be a server id, and the
+  becomes `gui_server`. No existing link changes. When a direct link gains its server ID,
+  the gateway moves its clones’ Git remotes to the new host. Linking a
+  different server leaves those remotes in place. If a remote update fails,
+  the link still succeeds and `remote_error` gives the reason. `server_id` must be a server id, and the
   server's SSH host key is checked against it before anything is sent.
   `edge.claim` checks the host key against the id in the code before it
   sends the code, inside SSH. `addr` is an SSH address tried before the

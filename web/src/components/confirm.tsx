@@ -13,6 +13,7 @@ import {
 import { Callout } from '@/components/ui/callout'
 import { message } from '@/lib/format'
 import { useReturnFocus } from '@/lib/hooks'
+import { focusRingShown } from '@/lib/utils'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 
 /**
@@ -92,7 +93,7 @@ export function Confirm({
         {error && <Callout tone="failed" role="alert">{error}</Callout>}
         <AlertDialogFooter>
           {secondary}
-          <AlertDialogCancel ref={cancel} disabled={busy && !late}>{late || !action ? 'Close' : 'Cancel'}</AlertDialogCancel>
+          <AlertDialogCancel ref={cancel} className={focusRingShown} disabled={busy && !late}>{late || !action ? 'Close' : 'Cancel'}</AlertDialogCancel>
           {action && (
             <AlertDialogAction
               disabled={busy}
