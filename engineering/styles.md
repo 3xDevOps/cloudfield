@@ -283,9 +283,7 @@ The other primitives with motion or a fixed size:
   such as Copied.
 - `RadioPills` is a single choice as a row of 28px pills with seam borders,
   one tab stop: arrows move and select, Home and End select the ends, and the
-  checked pill sits on a `SlidingIndicator` (`bg-hover-chrome`, seam ring)
-  and adds a 1px `ring-accent` outline and a 12px `Check` before its label, in
-  both themes, so the choice does not rest on a fill alone.
+  checked pill sits on a `SlidingIndicator` (`bg-hover-chrome`, seam ring).
   A pill may carry a muted count. Memory's filters and kinds and New
   session's Mode, Permission and Permission prompts use it. The
   composer's effort row is the exception: a choice there is a request to the
