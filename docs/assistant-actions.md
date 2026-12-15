@@ -27,6 +27,7 @@ Assistant reads back the file's new SHA-256 the same way.
 The Assistant does not:
 
 - change a workspace base; `run_id` is required.
+- change a session's extra repository; a call naming `repo` is refused.
 - upload or edit a binary file. Upload it in the Files tab.
 - make an edit whose diff is over 32 KiB or 600 lines, or that leaves the
   file over 1 MiB. Make it in the Files tab.

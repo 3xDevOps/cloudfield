@@ -165,6 +165,30 @@ func TestDailyCheckoutRequiresEnabledAssistantAndRunningCard(t *testing.T) {
 	}
 }
 
+// TestDailyCheckoutRefusesAnExtraRepository: the Assistant changes only a
+// session's own checkout, so a card or change naming repo is refused.
+func TestDailyCheckoutRefusesAnExtraRepository(t *testing.T) {
+	t.Parallel()
+	e, checkout := newCheckoutEnv(t)
+	p := protocol.DailyCheckoutParams{Action: protocol.DailyCheckoutRemove, RunID: string(e.run.ID), Repo: "other", Paths: []string{"b.txt"}}
+	want := checkoutMethod + ": The Assistant changes only the session's own checkout, not an extra repository."
+	if _, perr := checkoutCard(t, e, e.member.ID, p); perr == nil || perr.Code != protocol.CodeInvalidParams || perr.Message != want {
+		t.Errorf("card naming repo = %+v, want %q", perr, want)
+	}
+	pinned := mustCheckoutCard(t, e, protocol.DailyCheckoutParams{Action: protocol.DailyCheckoutRemove, RunID: string(e.run.ID), Paths: []string{"b.txt"}})
+	var params map[string]any
+	if err := json.Unmarshal(pinned.Params, &params); err != nil {
+		t.Fatal(err)
+	}
+	params["repo"] = "other"
+	if _, perr := checkoutUnderCard(t, e, repoParams(t, params), &pinned.Card); perr == nil || perr.Code != protocol.CodeInvalidParams || perr.Message != want {
+		t.Errorf("change naming repo = %+v, want %q", perr, want)
+	}
+	if _, err := os.Stat(filepath.Join(checkout, "b.txt")); err != nil {
+		t.Fatalf("b.txt: %v", err)
+	}
+}
+
 func TestDailyCheckoutUploadNotOffered(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, func(c *Config) { c.Services.Files, c.AssistantActions = &fakeFiles{}, true })

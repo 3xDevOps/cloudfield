@@ -160,6 +160,9 @@ func (s *Server) readCheckoutChange(ctx context.Context, member domain.MemberID,
 	if p.RunID == "" {
 		return checkoutChange{}, invalidParams(checkoutMethod + ": The Assistant edits a session's checkout, not a workspace base.")
 	}
+	if p.Repo != "" {
+		return checkoutChange{}, invalidParams(checkoutMethod + ": The Assistant changes only the session's own checkout, not an extra repository.")
+	}
 	for _, name := range append([]string{p.Path, p.To}, p.Paths...) {
 		if name == "" {
 			continue
