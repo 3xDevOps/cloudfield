@@ -392,18 +392,26 @@ func (d *DB) SignOutConnection(ctx context.Context, actor domain.MemberID, id, e
 	})
 }
 
-func requireConnectionList(ctx context.Context, tx *sql.Tx, actor domain.MemberID, m domain.ConnectionMember) error {
+func activeConnection(ctx context.Context, tx *sql.Tx, actor domain.MemberID, m domain.ConnectionMember) (domain.ConnectionMember, error) {
 	if m.MemberID != actor {
-		return connectionError("forbidden")
+		return domain.ConnectionMember{}, connectionError("forbidden")
 	}
 	current, err := connectionMember(ctx, tx, actor, m.ConnectionID, m.Generation)
 	if err != nil {
-		return err
+		return domain.ConnectionMember{}, err
 	}
 	if current.State != "active" || current.Epoch != m.Epoch {
-		return connectionError("signin_required")
+		return domain.ConnectionMember{}, connectionError("signin_required")
 	}
-	if current.ListRevision != m.ListRevision {
+	return current, nil
+}
+
+func requireConnectionList(ctx context.Context, tx *sql.Tx, actor domain.MemberID, m domain.ConnectionMember, publishing bool) error {
+	current, err := activeConnection(ctx, tx, actor, m)
+	if err != nil {
+		return err
+	}
+	if current.ListRevision != m.ListRevision || (!publishing && current.ListRevision > 0 && current.ListedAt.IsZero()) {
 		return connectionError("refresh_required")
 	}
 	return nil
@@ -411,7 +419,7 @@ func requireConnectionList(ctx context.Context, tx *sql.Tx, actor domain.MemberI
 
 func (d *DB) ConnectionNeedsSignIn(ctx context.Context, actor domain.MemberID, m domain.ConnectionMember) error {
 	return d.inTx(ctx, func(tx *sql.Tx) error {
-		if err := requireConnectionList(ctx, tx, actor, m); err != nil {
+		if _, err := activeConnection(ctx, tx, actor, m); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE connection_members SET state='needs_signin',listed_at=NULL WHERE connection_id=? AND member_id=?`, m.ConnectionID, actor); err != nil {
@@ -424,11 +432,23 @@ func (d *DB) ConnectionNeedsSignIn(ctx context.Context, actor domain.MemberID, m
 	})
 }
 
-// ReplaceConnectionTools publishes a complete fetch. Pass nil to invalidate
-// the list after a failed fetch. Each changed tool adopts the new list revision.
+// InvalidateConnectionTools stops use until the next complete fetch. Retain
+// the previous pins to compare revisions and bound consent across retries.
+func (d *DB) InvalidateConnectionTools(ctx context.Context, actor domain.MemberID, m domain.ConnectionMember) error {
+	return d.inTx(ctx, func(tx *sql.Tx) error {
+		if err := requireConnectionList(ctx, tx, actor, m, true); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE connection_members SET list_revision=list_revision+1,listed_at=NULL WHERE connection_id=? AND member_id=?`, m.ConnectionID, actor)
+		return err
+	})
+}
+
+// ReplaceConnectionTools publishes a complete fetch, including an empty list.
+// Each changed tool adopts the new list revision.
 func (d *DB) ReplaceConnectionTools(ctx context.Context, actor domain.MemberID, m domain.ConnectionMember, tools []domain.ConnectionTool) (domain.ConnectionMember, error) {
 	err := d.inTx(ctx, func(tx *sql.Tx) error {
-		if err := requireConnectionList(ctx, tx, actor, m); err != nil {
+		if err := requireConnectionList(ctx, tx, actor, m, true); err != nil {
 			return err
 		}
 		current, err := connectionTargets(ctx, tx, m)
@@ -500,7 +520,7 @@ func connectionTargets(ctx context.Context, tx *sql.Tx, m domain.ConnectionMembe
 func (d *DB) ListConnectionTools(ctx context.Context, actor domain.MemberID, m domain.ConnectionMember) ([]domain.ConnectionTarget, error) {
 	var out []domain.ConnectionTarget
 	err := d.inTx(ctx, func(tx *sql.Tx) error {
-		if err := requireConnectionList(ctx, tx, actor, m); err != nil {
+		if err := requireConnectionList(ctx, tx, actor, m, false); err != nil {
 			return err
 		}
 		var err error
@@ -511,7 +531,7 @@ func (d *DB) ListConnectionTools(ctx context.Context, actor domain.MemberID, m d
 }
 
 func matchConnectionTarget(ctx context.Context, tx *sql.Tx, actor domain.MemberID, m domain.ConnectionMember, want domain.ConnectionTarget) error {
-	if err := requireConnectionList(ctx, tx, actor, m); err != nil {
+	if err := requireConnectionList(ctx, tx, actor, m, false); err != nil {
 		return err
 	}
 	got, err := scanConnectionTarget(tx.QueryRowContext(ctx, connectionTargetSQL+` AND t.name=?`, m.ConnectionID, actor, want.Name))
@@ -629,7 +649,7 @@ func (d *DB) connectionRequests(ctx context.Context, actor domain.MemberID, admi
 		if err := connectionActor(ctx, tx, actor, admin); err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, connectionRequestSQL+` AND (? OR q.member_id=?) ORDER BY q.expires_at,q.id`, time.Now().UnixNano(), admin, actor)
+		rows, err := tx.QueryContext(ctx, connectionRequestSQL+` AND (CASE WHEN ? THEN m.listed_at IS NOT NULL ELSE q.member_id=? END) ORDER BY q.expires_at,q.id`, time.Now().UnixNano(), admin, actor)
 		if err != nil {
 			return err
 		}
@@ -664,7 +684,7 @@ func (d *DB) ReviewConnectionTool(ctx context.Context, actor domain.MemberID, m 
 				return err
 			}
 		} else {
-			r, err := scanConnectionRequest(tx.QueryRowContext(ctx, connectionRequestSQL+` AND q.id=?`, time.Now().UnixNano(), requestID))
+			r, err := scanConnectionRequest(tx.QueryRowContext(ctx, connectionRequestSQL+` AND m.listed_at IS NOT NULL AND q.id=?`, time.Now().UnixNano(), requestID))
 			if err != nil {
 				return err
 			}

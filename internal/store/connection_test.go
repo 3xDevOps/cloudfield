@@ -599,3 +599,74 @@ func TestConnectionMemberRemovalAndMergeDropAccess(t *testing.T) {
 		})
 	}
 }
+
+func TestConnectionNeedsSignInSurvivesConcurrentListPublish(t *testing.T) {
+	f := newConnectionFixture(t)
+	ctx := f.Context
+	m, tools := f.publish(t, f.signIn(t, f.user), firstTool)
+	f.share(t, m, tools[0])
+	current, _ := f.publish(t, m, firstTool)
+	connectionOK(t, f.ConnectionNeedsSignIn(ctx, f.user, m))
+	f.pending(t, 0)
+	state, err := f.GetConnectionMember(ctx, f.user, f.ID, f.Generation)
+	connectionOK(t, err)
+	if state.State != "needs_signin" || !state.ListedAt.IsZero() {
+		t.Fatal(state)
+	}
+	_, err = f.ListConnectionTools(ctx, f.user, current)
+	connectionReason(t, err, "signin_required")
+	entries, err := f.ListAudit(ctx, AuditQuery{Member: f.user, Security: true, Limit: 1})
+	connectionOK(t, err)
+	if len(entries) != 1 || entries[0].Method != "connection.needs_signin" {
+		t.Fatalf("audit %+v", entries)
+	}
+	next, err := f.SignInConnection(ctx, f.user, f.ID, f.Generation, m.Epoch, "renewed")
+	connectionOK(t, err)
+	connectionReason(t, f.ConnectionNeedsSignIn(ctx, f.user, current), "signin_required")
+	f.publish(t, next, firstTool)
+}
+
+func TestConnectionFailedRefreshPreservesUnchangedReviewRequest(t *testing.T) {
+	f := newConnectionFixture(t)
+	ctx := f.Context
+	m, tools := f.publish(t, f.signIn(t, f.user), firstTool, otherTool)
+	r := f.share(t, m, tools[0])
+	approved, err := f.ReviewConnectionTool(ctx, f.admin, domain.ConnectionMember{}, tools[0], r.ID, "read")
+	connectionOK(t, err)
+	r = f.share(t, m, approved)
+	connectionOK(t, f.InvalidateConnectionTools(ctx, f.user, m))
+	f.pending(t, 1)
+	visible, err := f.ListConnectionReviewRequests(ctx, f.admin)
+	connectionOK(t, err)
+	own, err := f.ListOwnConnectionReviewRequests(ctx, f.user)
+	connectionOK(t, err)
+	if len(visible) != 0 || len(own) != 1 || own[0].ID != r.ID {
+		t.Fatal(visible, own)
+	}
+	stopped, err := f.GetConnectionMember(ctx, f.user, f.ID, m.Generation)
+	connectionOK(t, err)
+	if !stopped.ListedAt.IsZero() || stopped.ListRevision <= m.ListRevision {
+		t.Fatal(stopped)
+	}
+	for _, snapshot := range []domain.ConnectionMember{m, stopped} {
+		connectionReason(t, f.CheckConnectionTarget(ctx, f.user, snapshot, approved), "refresh_required")
+		_, err = f.ListConnectionTools(ctx, f.user, snapshot)
+		connectionReason(t, err, "refresh_required")
+	}
+	_, err = f.ReviewConnectionTool(ctx, f.admin, domain.ConnectionMember{}, approved, r.ID, "write")
+	connectionReason(t, err, "request_changed")
+	retry, after := f.publish(t, stopped, firstTool, otherTool)
+	if after[0] != approved || after[1] != tools[1] {
+		t.Fatal(after)
+	}
+	connectionReason(t, f.InvalidateConnectionTools(ctx, f.user, stopped), "refresh_required")
+	connectionOK(t, f.CheckConnectionTarget(ctx, f.user, retry, approved))
+	requests, err := f.ListConnectionReviewRequests(ctx, f.admin)
+	connectionOK(t, err)
+	if len(requests) != 1 || requests[0].ID != r.ID || requests[0].ExpiresAt != r.ExpiresAt {
+		t.Fatal(requests)
+	}
+	empty, _ := f.publish(t, retry)
+	connectionReason(t, f.CheckConnectionTarget(ctx, f.user, empty, approved), "target_changed")
+	f.pending(t, 0)
+}
