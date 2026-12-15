@@ -11,6 +11,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/attribution"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	grants "github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/linear/api"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -415,7 +416,8 @@ type grantRevokerAt interface {
 
 // revokeGrant revokes member's grant in ws. From the Assistant it revokes
 // only the version its approved card showed, compared in the write: a
-// grant set again since is kept.
+// grant set again since is kept. The card is named in the grant's history
+// and its security audit entry.
 func (s *Server) revokeGrant(ctx context.Context, member domain.MemberID, ws domain.WorkspaceID, params json.RawMessage) (*store.Grant, error) {
 	if !fromAssistant(ctx) {
 		return s.cfg.Store.RevokeGrant(ctx, member, ws, grantWriter(ctx, member))
@@ -436,5 +438,7 @@ func (s *Server) revokeGrant(ctx context.Context, member domain.MemberID, ws dom
 	if !ok {
 		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: protocol.MethodGrantRevoke + ": this server cannot revoke a grant at a version"}
 	}
-	return at.RevokeGrantAt(ctx, member, ws, version, grantWriter(ctx, member))
+	w := grantWriter(ctx, member)
+	w.Card = grants.VoucherOf(ctx).Card
+	return at.RevokeGrantAt(ctx, member, ws, version, w)
 }

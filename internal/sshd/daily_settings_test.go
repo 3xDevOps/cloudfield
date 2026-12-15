@@ -185,6 +185,28 @@ func TestGrantRevokeCardPinsVersion(t *testing.T) {
 	}
 }
 
+// TestDailyGrantRevocationRecordsApprovingCardInSecurityAudit: a grant
+// revoked from a card names that card in the grant's history and on its
+// security audit entry.
+func TestDailyGrantRevocationRecordsApprovingCardInSecurityAudit(t *testing.T) {
+	t.Parallel()
+	e := workspaceCardEnv(t)
+	setGrant(t, e, "observe")
+	params := protocol.GrantWorkspaceParams{WorkspaceID: string(e.ws.ID)}
+	card := mustAdminCard(t, e, e.member.ID, protocol.MethodGrantRevoke, params)
+	if perr := runAdminCard(t, e, e.member.ID, protocol.MethodGrantRevoke, params, card); perr != nil {
+		t.Fatal(perr)
+	}
+	g, err := e.db.GetGrant(t.Context(), e.member.ID, e.ws.ID)
+	if err != nil || !g.Revoked || !strings.HasPrefix(g.FromCard, "card-") {
+		t.Fatalf("grant = %+v, %v; want revoked from the card", g, err)
+	}
+	entries, err := e.db.ListAudit(t.Context(), store.AuditQuery{Method: store.AuditGrantRevoke, Security: true, Limit: 1})
+	if err != nil || len(entries) != 1 || entries[0].CardID != g.FromCard || entries[0].Approval != store.ApprovalCard {
+		t.Fatalf("security audit = %+v, %v; want card %s", entries, err, g.FromCard)
+	}
+}
+
 func TestRuleRevokeCardShowsWholeRule(t *testing.T) {
 	t.Parallel()
 	e := workspaceCardEnv(t)
