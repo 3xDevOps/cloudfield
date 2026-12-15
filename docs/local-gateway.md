@@ -42,6 +42,11 @@ cfd gui --json        # print one JSON line, then keep serving
 cfd gui --server prod # serve a named link profile (cfd link --name)
 ```
 
+Run `cloudfield unlink prod` to remove the named link `prod` from this
+computer. It prints `Removed saved link "prod" from this computer.`
+The default link, other names, clones and server membership stay in place.
+If the dashboard was using that name, restart it to use the default link.
+
 A dashboard on a named `--port` keeps nothing in the browser (no saved
 snapshot, New session draft or terminal history), because another program can
 listen on that port later. Without `--port`, the gateway reports
@@ -3083,9 +3088,10 @@ does, with the same files in the config directory:
   to the same server (same address or server id) is saved into that named
   profile, and a link to another server is added as a new named link, called
   `name`, else the server id or address (suffixed `-2`, `-3` when taken), and
-  becomes `gui_server`. No existing link changes. They move the clone's `aether`
-  remote from the previous git host to the new one, and report a remote
-  that could not be moved as `remote_error` without failing the call. `server_id` must be a server id, and the
+  becomes `gui_server`. No existing link changes. When a direct link gains its server ID,
+  the gateway moves its clones’ Git remotes to the new host. Linking a
+  different server leaves those remotes in place. If a remote update fails,
+  the link still succeeds and `remote_error` gives the reason. `server_id` must be a server id, and the
   server's SSH host key is checked against it before anything is sent.
   `edge.claim` checks the host key against the id in the code before it
   sends the code, inside SSH. `addr` is an SSH address tried before the
