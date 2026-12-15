@@ -28,9 +28,12 @@ func TestEverySocketMethodSaysHowItReadsCarriedText(t *testing.T) {
 		}
 	}
 	h := newHarness(t, 1)
-	resp := h.svc.handleParsed(t.Context(), h.run(0), protocol.Request{Method: "coord.unlisted"}, protocol.Response{})
+	listed := socketMethods[protocol.MethodRunTerminal]
+	delete(socketMethods, protocol.MethodRunTerminal)
+	t.Cleanup(func() { socketMethods[protocol.MethodRunTerminal] = listed })
+	resp := h.svc.handleParsed(t.Context(), h.run(0), protocol.Request{Method: protocol.MethodRunTerminal}, protocol.Response{})
 	if resp.Error == nil || resp.Error.Code != protocol.CodeMethodNotFound {
-		t.Fatalf("a method socketMethods does not list = %+v, want method not found", resp.Error)
+		t.Fatalf("run.terminal, once socketMethods does not list it = %+v, want method not found", resp.Error)
 	}
 }
 
