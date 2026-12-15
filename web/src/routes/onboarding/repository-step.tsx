@@ -12,7 +12,7 @@ import type { Api } from '@/lib/api'
 import { message } from '@/lib/format'
 import { useDelayed } from '@/lib/hooks'
 import type { Workspace } from '@/lib/types'
-import { GitIdentityForm } from '@/routes/onboarding/git-identity'
+import { GitIdentityForm, type IdentityDraft } from '@/routes/onboarding/git-identity'
 import { Step } from '@/routes/onboarding/layout'
 import { useStore } from '@/store'
 import type { Capability } from '@/lib/capability'
@@ -44,6 +44,16 @@ export function RepositoryStep({
   const [checking, setChecking] = useState(false)
   const [choosing, setChoosing] = useState(workspace === null)
   const fetchVersion = useRef(0)
+  // The form moves with the clone choice, which remounts it. A typed draft belongs to one member: the step renders
+  // before hydration names the first one, so only a change from one known member to another drops it.
+  const identityDraft = useRef<IdentityDraft | null>(null)
+  const identityKey = useStore((s) => s.identityKey)
+  const draftOwner = useRef({ member: identityKey, generation: 0 })
+  if (identityKey !== null && identityKey !== draftOwner.current.member) {
+    const switched = draftOwner.current.member !== null
+    if (switched) identityDraft.current = null
+    draftOwner.current = { member: identityKey, generation: draftOwner.current.generation + (switched ? 1 : 0) }
+  }
 
   const refetch = useCallback(() => {
     const version = ++fetchVersion.current
@@ -80,12 +90,12 @@ export function RepositoryStep({
   }
 
   const identity = caps.hasMethod('member.git') && (
-    <section aria-labelledby="repository-git-identity" className="flex flex-col gap-2 border-b border-seam pb-4">
+    <section aria-labelledby="repository-git-identity" className="flex flex-col gap-2 self-stretch border-t border-seam pt-4">
       <div className="flex items-baseline gap-2">
         <h3 id="repository-git-identity" className="text-ui font-medium text-text">Git identity</h3>
         <span className="text-ui-sm text-muted">Optional</span>
       </div>
-      <GitIdentityForm client={client} caps={caps} />
+      <GitIdentityForm key={draftOwner.current.generation} client={client} caps={caps} draft={identityDraft} />
     </section>
   )
 
@@ -96,7 +106,6 @@ export function RepositoryStep({
         title="Choose a repository"
         lead="A workspace is one repository and base branch, and the sessions started from it."
       >
-        {identity}
         <div className="flex min-w-0 items-center gap-2 rounded-panel border border-seam px-3 py-2">
           <FolderGit2 aria-hidden className="size-4 shrink-0 text-muted" />
           <span className="min-w-0 truncate text-ui font-medium text-text">{workspace.name}</span>
@@ -115,7 +124,9 @@ export function RepositoryStep({
           initialLocal={local}
           onNext={onNext}
           onLocalChange={onLocalChange}
-        />
+        >
+          {identity}
+        </WorkspaceRepository>
       </Step>
     )
   }
@@ -139,7 +150,6 @@ export function RepositoryStep({
         </>
       )}
     >
-      {identity}
       {loading && <div className="h-16"><Skeleton className="size-full" /></div>}
       {error && (
         <Callout tone="failed" role="alert" actions={<Button size="sm" variant="secondary" onClick={() => void refetch()}>Retry workspace list</Button>}>
@@ -174,6 +184,7 @@ export function RepositoryStep({
         </Callout>
       )}
       <WorkspaceCreate client={client} onCreated={choose} onRefresh={() => void refetch()} />
+      {identity}
     </Step>
   )
 }

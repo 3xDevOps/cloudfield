@@ -1,5 +1,6 @@
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { AddAgent } from '@/components/agents/add-agent'
+import { loginAgent } from '@/components/agents/agent-logins'
 import { defaultMode } from '@/components/agents/agent-copy'
 import { AgentExtras } from '@/components/agents/agent-extras'
 import { AgentList } from '@/components/agents/agent-list'
@@ -19,6 +20,7 @@ import { useStore } from '@/store'
 import { rememberChoice } from '@/store/launch-defaults'
 import type { Capability } from '@/lib/capability'
 import { useCommandName, useIsAdmin } from '@/store/hooks'
+import { openSignIn, useCanSignIn, useSignInDialog } from '@/store/sign-in-dialog'
 
 const addAgentSubStep = '@custom'
 
@@ -51,6 +53,16 @@ export function AgentStep({
     setReturnFocusTo(name)
     onSetup(name)
   }
+  const canSignIn = useCanSignIn()
+  const dialogOpen = useSignInDialog((s) => s.target !== null)
+  const signingIn = useRef(false)
+  useEffect(() => {
+    if (dialogOpen) signingIn.current = true
+    else if (signingIn.current) {
+      signingIn.current = false
+      reload()
+    }
+  }, [dialogOpen, reload])
 
   if (setup) {
     return (
@@ -96,6 +108,8 @@ export function AgentStep({
                 agents={agents}
                 canInstall={canInstall}
                 onSetUp={(agent) => openSetup(agent.name)}
+                onSignIn={canSignIn ? (agent) => openSignIn({ agent: agent.name, mode: agent.login_problem ? 'again' : 'first' }) : undefined}
+                signInOnly={loginAgent}
                 returnFocusTo={returnFocusTo}
                 primary={installed ? undefined : (agents.find((agent) => agent.name === 'claude') ?? agents.find((agent) => agent.name === 'codex') ?? agents[0]).name}
                 onRun={(agent) => {
