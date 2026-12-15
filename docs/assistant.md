@@ -536,7 +536,7 @@ comes.
 path, from a session's checkout or a workspace's base branch, and a session's
 branch, head, upstream branch and changed files. A file reads in pages of
 24 KiB, a directory in pages of 200 entries, and the path list in pages of 500.
-Git status gives no remote URL and no command output. Searching file contents
+A binary file, such as UTF-16 text, returns its size and no content. Git status gives no remote URL and no command output. Searching file contents
 and diffs are not offered.
 
 **Evidence** (`aether_session_evidence`): a session's evidence packets, then one
