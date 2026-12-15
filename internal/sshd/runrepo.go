@@ -583,7 +583,7 @@ func (s *Server) runPRMerge(ctx context.Context, member domain.MemberID, raw jso
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	switch result, carried, carryErr := s.carriedRunPRMerge(ctx, call, p); {
+	switch result, carried, carryErr := s.carriedRunPRMerge(ctx, member, call, p); {
 	case carryErr != nil:
 		return nil, rpcError(carryErr)
 	case carried:

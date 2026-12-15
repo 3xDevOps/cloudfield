@@ -26,8 +26,15 @@ type carryFake struct {
 	confined  bool
 	forwarded string
 	lifted    bool
+	owner     domain.MemberID
 	requests  []string
 	shown     carry.Request
+}
+
+func (f *carryFake) Owner(context.Context, domain.RunID) (domain.MemberID, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.owner, nil
 }
 
 func (f *carryFake) Confined(context.Context, domain.RunID) (bool, error) {
@@ -137,6 +144,7 @@ func newCarryPREnv(t *testing.T, confined bool) carryPREnv {
 		}
 		return repoLocalExec(ctx, id, argv, dir)
 	})
+	c.carry.owner = c.member.ID
 	repoGit(t, fixture.dir, "checkout", "-q", "-b", "aether/run-x-do-things")
 	if err := c.store.SetWorkspaceOrigin(t.Context(), c.ws.ID, "https://github.com/acme/app.git"); err != nil {
 		t.Fatal(err)
@@ -403,6 +411,30 @@ func TestConnectorCannotMergeCarriedRun(t *testing.T) {
 				t.Fatalf("person's merge: %s, %+v, %v", value, perr, made)
 			}
 		})
+	}
+}
+
+// TestCarriedMergeOnlyForTreeOwner: a member who may push to and steer a
+// carried session but does not own its tree is refused run.pr.merge, and
+// nothing is written to the forge.
+func TestCarriedMergeOnlyForTreeOwner(t *testing.T) {
+	c := newCarryPREnv(t, true)
+	c.openCarriedPR(t)
+	params := repoParams(t, map[string]any{"run_id": string(c.run.ID)})
+	c.carry.owner = "mem-tree-owner"
+	value, perr := c.srv.dispatch(t.Context(), c.member.ID, protocol.MethodRunPRMerge, params)
+	if perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "who owns this carried session") {
+		t.Fatalf("a member who is not the owner merged: %s, %+v", value, perr)
+	}
+	if made := c.forge.made(); len(made) != 0 {
+		t.Fatalf("forge writes for a refused merge: %v", made)
+	}
+	c.carry.owner = c.member.ID
+	if _, perr = c.srv.dispatch(t.Context(), c.member.ID, protocol.MethodRunPRMerge, params); perr != nil {
+		t.Fatalf("the owner's merge: %+v", perr)
+	}
+	if made := c.forge.made(); !slices.Equal(made, []string{"merge squash " + carryHead}) {
+		t.Fatalf("the owner's merge wrote %v", made)
 	}
 }
 

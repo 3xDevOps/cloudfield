@@ -35,6 +35,9 @@ type CarryRuns interface {
 	// return its id.
 	RequestMerge(ctx context.Context, run domain.Run, ws domain.WorkspaceID, m carry.Request) (string, error)
 	RequestLogin(ctx context.Context, run domain.Run, cause error) (string, error)
+	// Owner is the member who owns the run's session tree and answers its
+	// requests.
+	Owner(ctx context.Context, run domain.RunID) (domain.MemberID, error)
 }
 
 // ForgeWriter is forgewrite.Service as the server calls it.
@@ -198,6 +201,23 @@ func carryPersonOnly(ctx context.Context, method string) error {
 		return &protocol.Error{Code: protocol.CodeDenied, Message: method + ": a person merges a carried session's pull request in Cloudfield, not a connector or the Assistant"}
 	}
 	return nil
+}
+
+// carryOwnerOnly refuses a merge of a carried run's pull request to any
+// member but the owner of its session tree.
+func (s *Server) carryOwnerOnly(ctx context.Context, method string, run domain.RunID, member domain.MemberID) error {
+	owner, err := s.cfg.Services.Carry.Owner(ctx, run)
+	if err != nil {
+		return err
+	}
+	if member == owner {
+		return nil
+	}
+	name := string(owner)
+	if m, memberErr := s.cfg.Store.GetMember(ctx, owner); memberErr == nil && m.DisplayName != "" {
+		name = m.DisplayName
+	}
+	return &protocol.Error{Code: protocol.CodeDenied, Message: method + ": permission denied: only " + name + ", who owns this carried session, merges its pull request"}
 }
 
 // carryTarget is the GitHub repository and branches a confined run's forge
@@ -397,11 +417,14 @@ func (s *Server) carriedRunPRRead(ctx context.Context, call runRepoCall, method,
 	return result, true, nil
 }
 
-func (s *Server) carriedRunPRMerge(ctx context.Context, call runRepoCall, p protocol.RunPRMergeParams) (protocol.RunPRMergeResult, bool, error) {
+func (s *Server) carriedRunPRMerge(ctx context.Context, member domain.MemberID, call runRepoCall, p protocol.RunPRMergeParams) (protocol.RunPRMergeResult, bool, error) {
 	if confined, err := s.confined(ctx, call.run.ID); err != nil || !confined {
 		return protocol.RunPRMergeResult{}, confined, err
 	}
 	if err := carryPersonOnly(ctx, protocol.MethodRunPRMerge); err != nil {
+		return protocol.RunPRMergeResult{}, true, err
+	}
+	if err := s.carryOwnerOnly(ctx, protocol.MethodRunPRMerge, call.run.ID, member); err != nil {
 		return protocol.RunPRMergeResult{}, true, err
 	}
 	result := protocol.RunPRMergeResult{Repo: p.Repo, AccountMemberID: string(call.account)}
