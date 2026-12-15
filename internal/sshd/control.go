@@ -136,11 +136,8 @@ func readControlLine(r *bufio.Reader) ([]byte, error) {
 // call. It reports whether the channel is still usable.
 func refuseControlFrame(ch ssh.Channel, r *bufio.Reader, input *controlFrameReader, prefix []byte, busy error) bool {
 	input.capped.left = -1
-	// Only the id outlives the part already read; the drain holds no more than the reader's buffer.
-	id := requestID(prefix)
 	// The probe byte admission dropped counts toward the line.
-	read := len(prefix) + 1
-	for !input.ended {
+	for read := len(prefix) + 1; !input.ended; {
 		chunk, err := r.ReadSlice('\n')
 		read += len(chunk)
 		if read > protocol.MaxLineBytes {
@@ -157,7 +154,7 @@ func refuseControlFrame(ch ssh.Channel, r *bufio.Reader, input *controlFrameRead
 	input.replying()
 	return writeJSONLine(ch, protocol.Response{
 		JSONRPC: "2.0",
-		ID:      id,
+		ID:      requestID(prefix),
 		Error:   &protocol.Error{Code: protocol.CodeUnavailable, Message: busy.Error()},
 	}) == nil
 }
