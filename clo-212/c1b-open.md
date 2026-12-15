@@ -1,0 +1,133 @@
+# C1b: status, open questions and wording awaiting a ruling
+
+Kept by the C1b lead. Release pull request: #2790 (draft), branch
+`cloudfield/c1b-answers`. Questions marked "in chat" are answered in chat only.
+
+## Status
+
+Hours are the lead's estimates for a part to be reviewed and on the release
+branch. They are not hours to #2790 being ready, which also waits on W1, W2
+and CLO-177, the whole-release pass, the security pass and the proof.
+
+| Part | Head | Findings open | Round | Hours |
+|---|---|---|---|---|
+| Class leaf | landed, in `7a6950725` | 0 | 2 done | 0 |
+| Carry scaffolding | landed, in `7a6950725` | 0 | 2 done | 0 |
+| Grant store | landed, in `7a6950725` | 0 | 2 done | 0 |
+| Setup | landed, in `7a6950725` | 0 | 2 and design done | 0 |
+| Main merge (M1) | landed, `7a6950725` | 0 | none: a merge | 0 |
+| Setup rules and production wiring | `61bce4251` (wiring), rule writer not pushed | 0 | not reviewed | 3-4 |
+| Widening writer, store side | not pushed | 0 | not reviewed | 3-4 |
+| Home view | `9a9982bb3` | 3 | round 2 on the kept-checkout range, then the security pass | 4-6 |
+| Carried sets and owner request | `54acf30f9`, rework not pushed | 5 | read rule: rework, then round 2, then the security pass | 9-12 |
+
+Migrations on the release branch, by position: main v173 to v175, grant store
+v176, setup v177. They move behind W1's when it merges.
+
+## Open questions
+
+| ASK | Question | Lead's pick | State |
+|---|---|---|---|
+| 35 | in chat | in chat | waits on the owner |
+| 39 | in chat | in chat | open |
+| 43 | May `assistant-carry-answers` take effect on a server where the rules gate is not live? | No: carry answers takes effect only where the rules gate is live, and the server says so when the option is set. Until ruled, the setup screen shows "Ask me first about" only while the gate is live. | open |
+| 44 | Where do a widening rule's classes live: a table beside the rule, or a field of the rule's predicate? | A table beside the rule, in this release's own migration; moved to the predicate before widenings ship if the rules' owner prefers it. | with the rules' owner |
+
+## Wording awaiting a ruling
+
+`[!]` marks a line that states a price, a promise, a limit, what happens to a
+person's data or code, or a new feature name. Approved lines are not listed.
+The C1a lines are in [c1a-wording.md](c1a-wording.md), all `[!]` ones awaiting
+a ruling.
+
+### Owner request
+
+1. `[!]` Guide: "When it cannot run as a carried session, its launch, wake or resume leaves it open with no sandbox and shows it on its owner's Needs you, where the owner may start it once as an ordinary session with their GitHub login (Start with my GitHub login) or keep it stopped (Keep it stopped). The request is pushed when it is raised and once more 30 minutes later."
+2. `[!]` Guide: "starts as an ordinary session only when its owner allows it."
+3. `[!]` Refusal to anyone but the owner: "answering this needs <owner>, whose GitHub login it uses"
+4. `[!]` Reason words, `ask_first`: "this session is set to ask you first"
+5. `[!]` Reason words, `taken_over`: "you took this session over"
+
+### Work strip
+
+6. `[!]` "Carried by your Assistant: answers routine questions and one-time permissions · cannot merge"
+7. `[!]` "Carried by your Assistant: answers only with this session's own default · cannot merge · <reason words>"
+8. `[!]` "Carried by your Assistant · may merge"
+9. `[!]` "Your Assistant asks you first on this one"
+10. `[!]` "You took this over. Your Assistant does nothing here."
+11. `[!]` "Not carried: started before you set up your Assistant"
+12. `[!]` Buttons: "Ask me first on this one", "Let it answer", "Take over", "Carry it again", "Carry this one", "Let this one merge"
+13. `[!]` Reason words for a tree carried after it started: "it was already running when you carried it"
+14. Refusal of adopt: "session <id> is not a live session of yours that nobody carries"
+
+### What agents read of a carried session
+
+15. `[!]` Without a name: "Only the owner and this session's own sessions' agents can read what a carried session writes."
+16. `[!]` Title an agent outside the tree reads, without a name: "Its owner's carried session"
+17. `[!]` Guide paragraph, as it will read after the approved changes:
+    "Every person on the team reads what a carried session writes, as with any session. An agent reads it only as its tree's: your Assistant, your connector, or a session of the tree. Any other agent reads this in its place: "Only <your name> and this session's own sessions' agents can read what a carried session writes." That covers another member's session, Assistant or connector. It covers the session's reports, status, the titles it sets, the tasks it gives subsessions, its questions, requests, mail and transcripts. It holds after the tree stops being carried. After a handoff the new owner reads that text in person; only the first owner's agents read it. An agent that uses your teammate's signed-in CLI on their own machine reads as that teammate. In the API the field holds the line and a `<field>_redacted` flag beside it is `true`. That agent's search skips the words, and its live streams are refused. A carried session writes no team memory note or knowledge item."
+
+### Home view and instructions
+
+18. `[!]` Detail line: "Account: <display name>"
+19. `[!]` `agent_forge_login` reason words: "its agent's login holds a GitHub, GitLab or Bitbucket token"
+20. `[!]` Broker refusal: "session <id> runs as a carried session, which holds no omp login"
+21. `[!]` Timeline note: "Left out of the copy of your instructions in this carried session's home: ~/<path> (<why>)", naming up to 20 paths and ending "; and N more."
+22. `[!]` Why, one of: "a symlink or a file of another kind, not followed"; "could not be read"; "not a regular file"; "it has a second name" (lead proposes "it is hard-linked under another name"); "its text runs a shell command when loaded"; "read in part: the copy reads at most 4096 entries"; "not read: the copy reads at most 4096 entries"
+23. `[!]` "developer_instructions in ~/.codex/config.toml (its file is larger than 1 MiB)"
+24. `[!]` "developer_instructions in ~/.codex/config.toml (over the 128 KiB limit of a command-line argument)"
+25. `[!]` Guide: "What another session of yours writes into your login files is visible to a carried session. The copy of your instructions is made as the session starts, so an edit reaches it at its next start."
+26. `[!]` Guide: "~/.gemini/settings.json holding only security.auth.selectedType from the account's settings, the owner's on a shared account;"
+
+### Setup and How I work
+
+27. `[!]` Section name: "How I work"
+28. `[!]` Opening: "I answer your sessions' routine questions and allow or deny a tool's one-time permission, then tell you what I did. I always bring you anything your users will see, anything that can't be undone, new spending, and work that is stuck. Teammates' work, sign-ins and access stay with you."
+29. `[!]` Level names: "Carry it end to end" (tag "Default"), "Keep work moving", "Answer the routine", "Ask me everything"
+30. `[!]` Carry it end to end: "Answer routine questions now. Keep work moving, open pull requests and close finished sessions as each is switched on here."
+31. `[!]` Keep work moving: "Answer routine questions now. Message, relaunch and open pull requests once that is switched on here."
+32. `[!]` Answer the routine: "Answer your sessions' questions when a listed option fits; allow or deny a tool's permission once."
+33. `[!]` Ask me everything: "Answer nothing myself. I prepare a pick for each question and bring it to you."
+34. `[!]` "When more is switched on here, I ask you once before I use it, the first time it would matter."
+35. `[!]` "Migrations, dependencies and CI are checked against each session's changed files. Anything else I judge from what I read, and I can miss it."
+36. `[!]` "Up to <n> answers a day for each session's work; past that, questions come to you."
+37. `[!]` "<n> sessions you started before now stay with you." with the button "Carry these too"
+38. `[!]` Examples: "A session asks which flag name to use → I answer it." and "A session asks to run a command once → I allow or deny it once.", each with "→ comes to you, with my pick."
+39. `[!]` "Until you choose, I work as <level>. Change this any time in Settings → Assistant → How I work."
+40. `[!]` "Using the defaults: <level>. I'll show these questions once more next time."
+41. `[!]` "<server error>. Nothing changed: I prepare a pick for each question and bring it to you." with "Try again"
+42. `[!]` Card: "New: I can answer your sessions' routine questions while you are away." and "Nothing changes until you save."
+43. `[!]` Cap reason: "Your team allows up to <L1> in <a> and <b> (set by <X>, <date>); up to <L2> in <c> (set by <Y>, <date>)." Names are cut at three with "and N more".
+44. `[!]` Cap reason, some workspaces: "Your team allows up to <L> in <web>; I work at that there."
+45. `[!]` Tag on a level above the limit: "Team limit: <level>"
+46. `[!]` Level row when capped everywhere: "Saved: <X> · Applies: <Y>, the most your team allows"
+47. `[!]` Workspace lines: "<workspace>: paused", "<workspace>: revoked", "<workspace>: not applied yet", "<workspace>: <level>, the most your team allows there"
+48. `[!]` Row label: "Ordinary sessions"
+49. `[!]` "Could not check whether sessions with <agent> start as carried sessions: <error>"
+50. `[!]` Conflict when only the level moved: "Your level changed to <level> since this opened. Check the answers and save again."
+51. `[!]` "The Assistant is off. What you save here applies once you turn it on."
+52. `[!]` Guide: "A level above your team's limit in every workspace stays a choice, tagged with the most any workspace allows. It is saved, and in each workspace the Assistant works at that workspace's limit."
+53. `[!]` Guide: "The setup questions and an **Ordinary sessions** row in Settings say which of your agents start sessions as ordinary sessions, with your GitHub login, rather than carried sessions, and why. They check your launch-default agent and then each agent you have a login for, five agents at most, and only the agent and its login; a reason that comes from a repository, such as Git LFS, shows when a session starts there."
+54. `[!]` Option help: "after a member's setup, let their assistant answer their own sessions' routine questions and allow or deny a tool's permission once"
+55. `[!]` `docs/install.md` row for `assistant-carry-answers`: "Let each member's Assistant answer their own sessions' routine questions and allow or deny a tool's permission once, after the member's setup. Off, every question comes to the person with the Assistant's pick, and the setup questions are not shown."
+
+### Levels, caps and Pause (methods and CLI)
+
+56. `[!]` "<method>: lifting a limit on Assistants needs the Cloudfield app or CLI on a signed-in device"
+57. `[!]` "give level or capabilities, not both"
+58. `[!]` "unknown level <x>; levels are ask_everything, answer_routine, keep_moving, carry"
+59. `[!]` "give workspace_id or server, not both"
+60. `[!]` "store: apply level: store: conflict: the level is at version <n>"
+61. `[!]` Usage: "cloudfield grant ceiling [--workspace <name>] [--set <capability>[,...] | --level <level>]", "cloudfield grant pause [--workspace <name> | --server]", and the same for resume
+62. `[!]` `--level`: "cap every Assistant in the workspace at a level: ask_everything, answer_routine, keep_moving or carry; workspace admins only"
+63. `[!]` `--workspace`: "every Assistant in this workspace; workspace admins only"; `--server`: "every Assistant on the server; super admins only"
+64. `[!]` "give --set or --level, not both"
+65. `[!]` Show: "level      carry (v3, setup 2026-12-20) effective answer_routine (capped)"
+66. `[!]` Show: "ceiling    v4 answer_routine (by <member id> 2026-12-20) answer.permissions, answer.questions, observe"
+67. `[!]` Show: "paused     workspace <id> since 2026-12-20 10:02 by <member id> via dashboard"
+68. `[!]` Pause: "paused workspace <id> since <time> by <member id> via cli: nothing is done alone until it is resumed"; resume: "resumed: the Assistants' grants apply again" or "not paused"
+
+### Held push
+
+69. `[!]` Held-push reasons: "this request is not one your Assistant answers" and "your Assistant cannot answer here yet"
+70. `[!]` A push for a question the Assistant may answer is held for 5 minutes, 15 at most.
