@@ -162,6 +162,9 @@ type Service struct {
 	// watched holds, for every run with a watcher, the signal that has it
 	// read the run again.
 	watched map[domain.RunID]chan struct{}
+	// refused holds the watched runs last read as a subsession refused at
+	// launch: only their finish-opened event has them read again.
+	refused map[domain.RunID]bool
 	// notices holds, for every admin with a workspace's budget notice
 	// to send, what hands its watcher the state to announce.
 	notices map[budgetKey]chan budgetDue
@@ -234,6 +237,7 @@ func New(cfg Config) (*Service, error) {
 		sources:   map[string]DigestSource{},
 		active:    map[domain.MemberID]time.Time{},
 		watched:   map[domain.RunID]chan struct{}{},
+		refused:   map[domain.RunID]bool{},
 		notices:   map[budgetKey]chan budgetDue{},
 		bursts:    map[domain.MemberID][]*burst{},
 
@@ -312,24 +316,19 @@ func (s *Service) consume(ctx context.Context, sub events.Subscription) {
 			case events.AssistantCardsPayload:
 				s.wg.Go(func() { s.cardsChanged(ctx, p.MemberID) })
 			case events.RunFinishOpenedPayload:
-				// Opening a run only ends a need, and a run with one is watched.
-				s.changed(ctx, e.RunID, false)
+				s.opened(e.RunID)
 			default:
-				s.changed(ctx, e.RunID, true)
+				s.changed(ctx, e.RunID)
 			}
 		}
 	}
 }
 
-// changed has the run read again, by its watcher or, when start is set, by
-// a new one.
-func (s *Service) changed(ctx context.Context, id domain.RunID, start bool) {
+// changed has the run read again, by its watcher or by a new one.
+func (s *Service) changed(ctx context.Context, id domain.RunID) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	signal, watching := s.watched[id]
-	if !watching && !start {
-		return
-	}
 	if !watching {
 		signal = make(chan struct{}, 1)
 		s.watched[id] = signal
@@ -361,6 +360,7 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 		run, n, inputs, held, err := s.readInputs(ctx, id)
 		if err == nil {
 			s.carrySeen(ctx, id, inputs)
+			s.markRefused(id, run, n)
 		}
 		var wake <-chan time.Time
 		switch {
@@ -511,10 +511,38 @@ func (s *Service) withdraw(ctx context.Context, run *domain.Run, id domain.RunID
 	return errors.Join(errs...)
 }
 
+func (s *Service) markRefused(id domain.RunID, run *domain.Run, n *need) {
+	refused := false
+	if run != nil && n != nil {
+		_, refused = refusedChild(run)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if refused {
+		s.refused[id] = true
+	} else {
+		delete(s.refused, id)
+	}
+}
+
 func (s *Service) startedAt() time.Time {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.started
+}
+
+// opened has a run read again when it was last read as a refused
+// subsession, whose need ends once it is opened.
+func (s *Service) opened(id domain.RunID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.refused[id] {
+		return
+	}
+	select {
+	case s.watched[id] <- struct{}{}:
+	default:
+	}
 }
 
 // unwatch ends a run's watcher unless an event is waiting for it.
@@ -525,6 +553,7 @@ func (s *Service) unwatch(id domain.RunID, signal chan struct{}) bool {
 		return false
 	}
 	delete(s.watched, id)
+	delete(s.refused, id)
 	return true
 }
 

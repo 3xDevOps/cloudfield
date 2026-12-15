@@ -1194,19 +1194,35 @@ func TestARefusedSubsessionIsClearedOnceOpenedOrArchived(t *testing.T) {
 	}
 }
 
-func TestOpeningARunWithNoNeedReadsNothing(t *testing.T) {
+// Opening an ordinary run, one push follows for its failure or one it does
+// not follow, asks the scheduler nothing and changes nothing a device shows.
+func TestOpeningAnOrdinaryRunReadsNothing(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	heard := &sink{heard: make(chan string, 64)}
-	h.sink = heard
-	_ = h.svc.Close()
-	h.start()
-	run := h.run(h.ada, "Port the schema", domain.LaunchACP)
-	h.publish(run, events.RunFinishOpenedPayload{})
-	select {
-	case got := <-heard.heard:
-		t.Fatalf("the run was read: %s", got)
-	case <-time.After(testQuiet):
+	h.level(h.ada, protocol.NotifyAll)
+	phone := h.subscribe(h.ada)
+	idle := h.run(h.ada, "Port the schema", domain.LaunchACP)
+	failed := h.run(h.ada, "Upgrade the linter", domain.LaunchACP)
+	if _, err := h.db.FinishRunReported(h.ctx, failed.ID, domain.RunNeedsAttention, "agent reported failure", domain.ActivityFailed, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.publish(failed, events.RunStatusPayload{To: domain.RunNeedsAttention, Activity: domain.ActivityFailed, OutcomeUnseen: true})
+	phone.expect(t, notification{Title: "Upgrade the linter", Body: "Agent reported failure, review the result", Run: string(failed.ID)})
+	phone.expectNone(t, testQuiet)
+	h.runs.mu.Lock()
+	before := len(h.runs.readers)
+	h.runs.mu.Unlock()
+	for _, run := range []*domain.Run{idle, failed} {
+		if _, err := h.db.ClearRunFinishUnopened(h.ctx, run.ID); err != nil {
+			t.Fatal(err)
+		}
+		h.publish(run, events.RunFinishOpenedPayload{})
+	}
+	phone.expectNone(t, testQuiet)
+	h.runs.mu.Lock()
+	defer h.runs.mu.Unlock()
+	if after := len(h.runs.readers); after != before {
+		t.Fatalf("opening asked the scheduler %d times: %v", after-before, h.runs.readers[before:])
 	}
 }
 
