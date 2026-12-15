@@ -1,12 +1,13 @@
 // Daily cards for the dashboard suite. The Assistant that raises them runs
 // in the member's environment container with a provider sign-in, which CI
-// does not have, so these specs answer assistant.status, assistant.confirm
-// and the Assistant's stream with the server's card and record shapes
-// (internal/protocol/daily_card.go), add a waiting card to attention.list as
-// internal/sshd/daily_attention.go lists it, and send the assistant.cards
-// event the server sends when a card waits or ends. The server, gateway,
-// workspace and every other call are the real ones. The server's cards are
-// covered by the daily_* tests in internal/sshd and internal/assistant.
+// does not have, so these specs answer assistant.status, assistant.confirm,
+// assistant.prompt and the Assistant's stream with the server's card and
+// record shapes (internal/protocol/daily_card.go), add a waiting card to
+// attention.list as internal/sshd/daily_attention.go lists it, and send the
+// assistant.cards event the server sends when a card waits or ends. The
+// server, gateway, workspace and every other call are the real ones. The
+// server's cards are covered by the daily_* tests in internal/sshd and
+// internal/assistant.
 
 import type { Locator, Page, WebSocketRoute } from '@playwright/test'
 import { type Aether, expect, type Member } from './fixtures'
@@ -106,6 +107,14 @@ export async function plantDaily(page: Page) {
   const cardsChanged = () => events?.send(JSON.stringify({ id: `evt-cards-${++calls}`, seq: 0, time: at(), workspace_id: '', run_id: '', actor_id: '', type: 'assistant.cards', payload: null }))
 
   await page.route('**/api/v1/assistant.status', (route) => route.fulfill({ json: status(waiting.size > 0 ? 'running' : 'idle') }))
+  const prompts: string[] = []
+  await page.route('**/api/v1/assistant.prompt', (route) => {
+    const { text } = route.request().postDataJSON() as { text: string }
+    prompts.push(text)
+    turn++
+    stream(frame('turn_start', {}), frame('message', { message: { role: 'user', message_id: `prompt-${prompts.length}`, text, complete: true } }))
+    return route.fulfill({ json: {} })
+  })
   await page.route('**/api/v1/assistant.confirm', (route) => {
     confirmed.push(route.request().postDataJSON() as (typeof confirmed)[number])
     return route.fulfill({ json: {} })
@@ -138,6 +147,8 @@ export async function plantDaily(page: Page) {
 
   return {
     confirmed,
+    /** The prompts the page sent, each streamed back as the member's message in a turn of its own. */
+    prompts,
     /** The card waits: its call runs in a new turn of the Assistant's, after `prompt` when given, and Needs you hears of it. */
     raise: (card: Card, prompt?: string) => {
       waiting.set(card.id, { card, created_at: at(), expires_at: at(600_000) })
@@ -146,8 +157,8 @@ export async function plantDaily(page: Page) {
       stream(frame('turn_start', {}), ...asked, call(card, 'in_progress'), { status: status('running') })
       cardsChanged()
     },
-    /** The card ends as the server records it: done, or a fact changed, or declined; the Assistant then says `reply` when given. */
-    end: (card: Card, outcome: 'succeeded' | 'failed' | 'declined', error?: string, reply?: string) => {
+    /** The card ends as the server records it: done, a fact changed, declined or expired; the Assistant then says `reply` when given. */
+    end: (card: Card, outcome: 'succeeded' | 'failed' | 'declined' | 'expired', error?: string, reply?: string) => {
       const was = waiting.get(card.id)
       waiting.delete(card.id)
       const record = {
@@ -155,7 +166,7 @@ export async function plantDaily(page: Page) {
         outcome, approval: 'card', confirmation_id: card.id, created_at: was?.created_at ?? at(), decided_at: at(), finished_at: at(),
         ...(error && { error, again: true }), daily: card.daily,
       }
-      const title = outcome === 'declined' ? `Declined: ${card.summary}` : outcome === 'failed' ? `Not run: ${card.summary}` : `Approved: ${card.summary}`
+      const title = { declined: 'Declined', failed: 'Not run', expired: 'Expired', succeeded: 'Approved' }[outcome] + `: ${card.summary}`
       stream(
         { status: status('running') },
         frame('notice', { notice: { severity: outcome === 'failed' ? 'error' : 'info', title, action: record } }),

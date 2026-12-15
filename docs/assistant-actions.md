@@ -20,6 +20,12 @@ values it was made on; a value a change already shows as where it starts
 is not repeated. Digests, versions and instance ids show dimmed: compare
 them, there is nothing to read.
 
+A card that expired, or that can no longer run because what it was made
+on changed, offers **Ask again**. One tap sends `Ask again: <title>` to
+the Assistant, which makes a new card from the current state. While a turn
+runs, the prompt waits in the queue, as a typed one does. What you typed in
+the message box stays there, unsent.
+
 ## Checkouts
 
 With `-assistant-actions` on, the Assistant changes a session's checkout

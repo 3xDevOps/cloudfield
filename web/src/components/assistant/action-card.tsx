@@ -1,6 +1,6 @@
 import { useContext, useEffect, useMemo, useState } from 'react'
 import { paramRows } from '@/components/assistant/cards'
-import { askAgainDraft, dailyEnd, DailyEndedCard } from '@/components/assistant/daily-card'
+import { askAgain, dailyEnd, DailyEndedCard } from '@/components/assistant/daily-card'
 import { PreferenceDetail, PreferenceUndo, UsedPreferences } from '@/components/assistant/preference-notice'
 import { hearBack } from '@/components/assistant/launch-summary'
 import { AssistantSheet } from '@/components/assistant/suggestion'
@@ -152,7 +152,7 @@ export function ActionCard({ action }: { action: AssistantAction }) {
         card={card}
         end={ended}
         onDismiss={() => setRow(assistantSessionID, `${action.id}:daily`, true)}
-        onAskAgain={ended.state === 'expired' || card.again ? () => askAgainDraft(card.daily.title) : undefined}
+        onAskAgain={ended.state === 'expired' || card.again ? () => askAgain(card.daily.title) : undefined}
       />
     )
   }

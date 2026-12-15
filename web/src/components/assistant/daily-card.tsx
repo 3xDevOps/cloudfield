@@ -1,5 +1,6 @@
 import { Fragment, type RefObject, useLayoutEffect, useRef, useState } from 'react'
 import { useOpenTarget } from '@/components/assistant/action-card'
+import { sendPrompt } from '@/components/assistant/composer'
 import { TriangleAlert } from '@/components/icons'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Button } from '@/components/ui/button'
@@ -268,12 +269,9 @@ export function dailyEnd(saved: AssistantActionRecord): DailyEnd | undefined {
   return undefined
 }
 
-/** Puts "Ask again" with the card's title in the Assistant's composer, which makes a new card from the current state. */
-export function askAgainDraft(title: string): void {
-  const ask = `Ask again: ${title}`
-  const typed = useStore.getState().assistantDraft.trimEnd()
-  useStore.getState().setAssistantDraft(typed ? `${typed}\n\n${ask}` : ask)
-  document.querySelector<HTMLTextAreaElement>('#assistant textarea')?.focus()
+/** Sends "Ask again" with the card's title to the Assistant, which makes a new card from the current state. */
+export function askAgain(title: string): Promise<boolean> {
+  return sendPrompt(`Ask again: ${title}`)
 }
 
 /**
@@ -284,9 +282,11 @@ export function DailyEndedCard({ card, end, onDismiss, onAskAgain }: {
   card: { method: string; daily: DailyCard; created_at: string; reason?: string }
   end: DailyEnd
   onDismiss: () => void
-  onAskAgain?: () => void
+  onAskAgain?: () => Promise<boolean> | void
 }) {
   const harness = useStore((s) => s.assistantStatus?.agent ?? '')
+  // Ask again sends once: it waits while the prompt is on its way and stays off once the server took it.
+  const [asking, setAsking] = useState<'idle' | 'busy' | 'sent'>('idle')
   const { daily } = card
   const past = end.state !== 'done'
   return (
@@ -325,7 +325,19 @@ export function DailyEndedCard({ card, end, onDismiss, onAskAgain }: {
           {past && (
             <RequestActions>
               <RequestAction label="Dismiss" className={dailyAction} onClick={onDismiss} />
-              {onAskAgain && <RequestAction label="Ask again" variant="primary" className={dailyAction} onClick={onAskAgain} />}
+              {onAskAgain && (
+                <RequestAction
+                  label="Ask again"
+                  variant="primary"
+                  className={dailyAction}
+                  disabled={asking !== 'idle'}
+                  onClick={() => {
+                    if (asking !== 'idle') return
+                    setAsking('busy')
+                    void Promise.resolve(onAskAgain()).then((sent) => setAsking(sent ? 'sent' : 'idle'))
+                  }}
+                />
+              )}
             </RequestActions>
           )}
         </RequestFooter>

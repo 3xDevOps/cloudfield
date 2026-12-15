@@ -137,3 +137,27 @@ test('a long conversation stays on its newest row as a card docks and is decline
   await expect(docked).toBeHidden()
   await expect(log.getByText('Kept the legacy export files.')).toBeInViewport()
 })
+
+test('Ask again on an expired card asks in one tap and leaves a typed draft alone', async ({ page, aether }) => {
+  const { alice } = await shop(aether)
+  const planted = await plantDaily(page)
+  await page.goto(`${alice.url}&assistant=1`)
+  await planted.connected()
+  planted.raise(editCard)
+  const assistant = page.locator('#assistant')
+  await expect(assistant.getByRole('group', { name: `Approve this action? ${editCard.summary}` })).toBeVisible()
+  planted.end(editCard, 'expired')
+
+  const ended = assistant.getByRole('group', { name: editCard.daily.title, exact: true })
+  await expect(ended).toContainText('Expired. No answer in 10 minutes.')
+  await expect(ended).toContainText('Nothing ran.')
+  const composer = assistant.getByRole('textbox', { name: 'Message the assistant' })
+  await composer.fill('my own words')
+  const ask = ended.getByRole('button', { name: 'Ask again' })
+  await ask.click()
+  const prompt = `Ask again: ${editCard.daily.title}`
+  await expect(assistant.getByRole('log', { name: 'Assistant conversation' }).getByText(prompt, { exact: true })).toBeVisible()
+  await expect(ask).toBeDisabled()
+  expect(planted.prompts).toEqual([prompt])
+  await expect(composer).toHaveValue('my own words')
+})

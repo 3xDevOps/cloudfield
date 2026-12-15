@@ -85,6 +85,29 @@ test('Decline ends a waiting daily card and runs nothing', async ({ page, aether
   await expect(sheet.getByText(/^Done · /)).toBeHidden()
 })
 
+test('Ask again on an expired card asks in one tap, its button in reach', async ({ page, aether }) => {
+  const { alice } = await shop(aether)
+  const planted = await plantDaily(page)
+  const card = wakeCard('run-nightly-export', 'Add a retry to the nightly export job')
+  await page.goto(alice.url)
+  await planted.eventsOpen()
+  planted.raise(card)
+
+  const { sheet, waiting } = await openFromNeedsYou(page, card)
+  planted.end(card, 'expired')
+  await expect(waiting).toBeHidden()
+  const ended = sheet.getByRole('group', { name: card.daily.title, exact: true })
+  await expect(ended).toContainText('Expired. No answer in 10 minutes.')
+  await expect(ended).toContainText('Nothing ran.')
+  const ask = ended.getByRole('button', { name: 'Ask again' })
+  await expect(ask).toBeInViewport({ ratio: 1 })
+  await ask.tap()
+  const prompt = `Ask again: ${card.daily.title}`
+  await expect(sheet.getByRole('log', { name: 'Assistant conversation' }).getByText(prompt, { exact: true })).toBeVisible()
+  await expect(ask).toBeDisabled()
+  expect(planted.prompts).toEqual([prompt])
+})
+
 test('allow warning visible with Confirm', async ({ page, aether }) => {
   const { alice, workspace } = await shop(aether)
   const planted = await plantDaily(page)

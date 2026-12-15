@@ -364,13 +364,20 @@ describe('a daily card in the transcript', () => {
     },
   }
 
-  it('draws the record of a card whose fact changed, with Ask again into the composer and Dismiss to its line', () => {
-    useStore.setState({ assistantDraft: '' })
+  it('draws the record of a card whose fact changed, with Ask again sending in one tap and Dismiss to its line', async () => {
+    useStore.setState({ assistantDraft: 'my own words' })
+    vi.mocked(api.assistantPrompt).mockClear().mockResolvedValue({})
     render(<ActionCard action={failed} />)
     expect(screen.getByText('Can no longer run.')).toBeTruthy()
     expect(screen.getByText(failed.daily!.error!)).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Ask again' }))
-    expect(useStore.getState().assistantDraft).toBe(`Ask again: ${pushCard.title}`)
+    const ask = screen.getByRole('button', { name: 'Ask again' })
+    fireEvent.click(ask)
+    fireEvent.click(ask)
+    await waitFor(() => expect((ask as HTMLButtonElement).disabled).toBe(true))
+    fireEvent.click(ask)
+    expect(api.assistantPrompt).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(api.assistantPrompt).mock.calls[0]![0]).toBe(`Ask again: ${pushCard.title}`)
+    expect(useStore.getState().assistantDraft).toBe('my own words')
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
     expect(screen.queryByText('Can no longer run.')).toBeNull()
     expect(screen.getByRole('button', { name: 'Details' })).toBeTruthy()
