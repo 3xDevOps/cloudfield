@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -576,6 +577,9 @@ func (s *Server) runSnapshot(ctx context.Context, member domain.MemberID, run *d
 	}
 	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
 	reads.WireRun(ctx, &out)
+	if s.cfg.CarryAnswersOn != nil && s.cfg.CarryAnswersOn(ctx) {
+		out.Carry = s.cfg.Carry.Reads(carry.Viewer{Member: member}).WireCarry(ctx, run)
+	}
 	out.AutoAllow, out.AutoAllowOff, out.AutoAllowLostBy = s.runAutoAllow(context.Background(), run)
 	if run.AccountLogin.Added() {
 		logins, err := s.cfg.Store.ListAgentLogins(context.Background(), run.AccountMember(), run.Harness)

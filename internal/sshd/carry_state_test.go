@@ -1,0 +1,68 @@
+package sshd
+
+import (
+	"context"
+	"encoding/json"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+func TestRunCarryIsReadByItsOwnerOnly(t *testing.T) {
+	var on atomic.Bool
+	on.Store(true)
+	e := newCarrySetEnv(t, func(context.Context) bool { return on.Load() })
+	e.srv.cfg.Carry = carry.NewService(e.db, e.db, nil)
+	ada := e.member.ID
+	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	get := func(member domain.MemberID, run domain.RunID) *protocol.RunCarryState {
+		t.Helper()
+		raw, perr := carryCall(t, e, t.Context(), member, protocol.MethodRunGet, protocol.RunIDParams{RunID: string(run)})
+		if perr != nil {
+			t.Fatalf("run.get %s as %s: %v", run, member, perr)
+		}
+		var out protocol.RunResult
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.Run.Carry
+	}
+
+	run := newCarryRun(t, e, ada)
+	if got, want := get(ada, run.ID), (protocol.RunCarryState{Mode: string(carry.ModeOff), PreSetup: true}); got == nil || *got != want {
+		t.Fatalf("an own live session no mark carries = %+v, want %+v", got, want)
+	}
+	if _, err := e.db.SetCarriedTree(t.Context(), store.CarryWrite{Member: ada, Run: run.ID, To: store.CarriedCarried,
+		Source: store.CarrySourcePerson, Device: "dev-laptop", At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	want := protocol.RunCarryState{Mode: string(carry.ModeFallback), Reason: reason.Running.Words(), Mark: store.CarriedCarried, Version: 1}
+	if got := get(ada, run.ID); got == nil || *got != want {
+		t.Fatalf("the owner's carried session = %+v, want %+v", got, want)
+	}
+	if got := get(bob.ID, run.ID); got != nil {
+		t.Fatalf("another member reads %+v, want no carry", got)
+	}
+
+	on.Store(false)
+	if got := get(ada, run.ID); got != nil {
+		t.Fatalf("with assistant-carry-answers off the owner reads %+v, want no carry", got)
+	}
+	on.Store(true)
+
+	received := newCarryRun(t, e, ada)
+	if err := e.db.TransferRun(t.Context(), received.ID, bob.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, member := range []domain.MemberID{ada, bob.ID} {
+		if got := get(member, received.ID); got != nil {
+			t.Fatalf("a received session read by %s = %+v, want no carry", member, got)
+		}
+	}
+}

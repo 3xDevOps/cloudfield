@@ -27,6 +27,22 @@ type CarryAdoptParams struct {
 	RunIDs []string `json:"run_ids"`
 }
 
+// RunCarryState is Run.Carry: a session's carried state as its owner reads
+// it. Mode is confined, fallback or off; Reason says why a carried
+// session's mode is fallback; LiftedAt is when its tree was let merge, while
+// that holds; Liftable says it may be. Mark and Version are as on RunCarry.
+// PreSetup marks a live root session of the owner's that no mark carries,
+// with Mark empty and Version 0.
+type RunCarryState struct {
+	Mode     string `json:"mode"`
+	Reason   string `json:"reason,omitempty"`
+	LiftedAt string `json:"lifted_at,omitempty"`
+	Liftable bool   `json:"liftable,omitempty"`
+	Mark     string `json:"mark,omitempty"`
+	Version  int    `json:"version"`
+	PreSetup bool   `json:"pre_setup,omitempty"`
+}
+
 // RunCarry is a session's tree mark: Mark is carried, ask_first,
 // taken_over, or empty with Version 0 for a tree with no mark.
 type RunCarry struct {

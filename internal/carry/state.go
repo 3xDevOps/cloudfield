@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -16,17 +18,23 @@ import (
 // Mode off with the error. An ask_first tree runs in its sandbox's mode
 // but is not carried for the Assistant.
 func (s *Service) StateOf(ctx context.Context, run *domain.Run) (State, error) {
+	st, _, err := s.stateOf(ctx, run)
+	return st, err
+}
+
+// stateOf is StateOf with the tree row it read, nil for none.
+func (s *Service) stateOf(ctx context.Context, run *domain.Run) (State, *store.CarriedTree, error) {
 	off := State{Mode: ModeOff, Code: reason.NotCarried}
 	if run.AdoptionNeeded || (run.HomeMemberID != "" && run.HomeMemberID != run.MemberID) {
-		return off, nil
+		return off, nil, nil
 	}
 	row, err := s.store.CarriedTreeOf(ctx, run.MemberID, run.ID)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return off, fmt.Errorf("carry: read the carried tree of %s: %w", run.ID, err)
+		return off, nil, fmt.Errorf("carry: read the carried tree of %s: %w", run.ID, err)
 	}
 	sandbox, why, liftable, lifted, err := s.modeOf(ctx, run.ID, true)
 	if err != nil {
-		return off, err
+		return off, nil, err
 	}
 	st := State{Mode: ModeOff, Sandbox: sandbox, Code: reason.NotCarried}
 	switch {
@@ -38,5 +46,44 @@ func (s *Service) StateOf(ctx context.Context, run *domain.Run) (State, error) {
 	case row.State == store.CarriedTakenOver:
 		st.Code = reason.TakenOver
 	}
-	return st, nil
+	return st, row, nil
+}
+
+// WireCarry is run's carried state as reader reads it. Only run's owner,
+// reading as a member, reads it, and only for a tree with a mark or a live
+// root of their own that no mark carries; otherwise, or on a failed read,
+// it is nil.
+func (v *Reads) WireCarry(ctx context.Context, run *domain.Run) *protocol.RunCarryState {
+	if v == nil || v.s == nil || v.reader.Run != "" || v.reader.Member != run.MemberID {
+		return nil
+	}
+	if run.AdoptionNeeded || (run.HomeMemberID != "" && run.HomeMemberID != run.MemberID) {
+		return nil
+	}
+	st, row, err := v.s.stateOf(ctx, run)
+	if err != nil {
+		return nil
+	}
+	out := &protocol.RunCarryState{Mode: string(st.Mode)}
+	if row == nil {
+		if run.ParentRunID != "" || run.Status.Terminal() {
+			return nil
+		}
+		out.PreSetup = true
+		return out
+	}
+	out.Mark, out.Version, out.Liftable = row.State, row.Version, st.Liftable
+	if st.Carried && st.Mode == ModeFallback {
+		out.Reason = st.Code.Words()
+	}
+	if st.Lifted {
+		lift, held, err := v.s.store.CarryLifted(ctx, row.MemberID, row.RootRunID)
+		if err != nil {
+			return nil
+		}
+		if held {
+			out.LiftedAt = lift.LiftedAt.UTC().Format(time.RFC3339Nano)
+		}
+	}
+	return out
 }
