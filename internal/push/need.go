@@ -256,7 +256,7 @@ func statusBody(run *domain.Run) string {
 		if rest, ok := strings.CutPrefix(run.Reason, needsInputPrefix); ok {
 			return rest
 		}
-		if strings.HasPrefix(run.Reason, usageLimitPrefix) || strings.HasPrefix(run.Reason, domain.CarriedOnlyReasonPrefix) {
+		if strings.HasPrefix(run.Reason, usageLimitPrefix) || domain.CarriedRefusal(run.Reason) {
 			return run.Reason
 		}
 		if run.Reason == interrupted {

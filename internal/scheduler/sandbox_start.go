@@ -294,7 +294,7 @@ func (s *Scheduler) buildLocked(ctx context.Context, entry *supervised) error {
 		refused = fmt.Errorf("%w: the session is paused; resume it to start its sandbox", ErrInvalidTransition)
 	case entry.releasedFor == protocol.ReleasedForDisk && ctx.Value(resuming{}) == nil:
 		refused = fmt.Errorf("%w: "+diskRemovedRefusal, ErrNoLiveEnvironment, entry.startErr)
-	case strings.HasPrefix(entry.startErr, domain.CarriedOnlyReasonPrefix) && ctx.Value(unattendedWake{}) != nil:
+	case domain.CarriedRefusal(entry.startErr) && ctx.Value(unattendedWake{}) != nil:
 		refused = errors.New("The session's sandbox did not start, and Cloudfield will not try again on its own. Resume the session to try again.") //nolint:staticcheck // ST1005: a person reads it as written
 	case entry.startErr != "" && ctx.Value(unattendedWake{}) != nil:
 		refused = fmt.Errorf("the session's sandbox did not start, and Cloudfield does not start it on its own again; resume the session to try again: %s", entry.startErr)
@@ -594,7 +594,7 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		slog.Warn("scheduler: persist the session's new sandbox", "run", run.ID, "error", werr)
 	}
 	// An Enhanced agent's restored conversation may report nothing new.
-	if strings.HasPrefix(entry.reason, domain.DiskLimitReasonPrefix) || strings.HasPrefix(entry.reason, domain.CarriedOnlyReasonPrefix) {
+	if strings.HasPrefix(entry.reason, domain.DiskLimitReasonPrefix) || domain.CarriedRefusal(entry.reason) {
 		if terr := s.transitionLocked(ctx, run.ID, run.WorkspaceID, entry.status, domain.RunNeedsAttention, "", ""); terr != nil {
 			slog.Warn("scheduler: take a session with a new sandbox off the reason it had none", "run", run.ID, "error", terr)
 		}

@@ -186,6 +186,79 @@ func TestMustStayConfinedGateWalk(t *testing.T) {
 		}
 	})
 
+	t.Run("child woken after its parent became carried", func(t *testing.T) {
+		t.Parallel()
+		ci := &ciReason{}
+		e, _ := newACPEnv(t, func(cfg *Config) {
+			cfg.RunSleepAfter = time.Nanosecond
+			cfg.sleepAnyAgent = true
+			cfg.Egress = fakeEgress{}
+		})
+		confiner := carry.NewConfiner(carry.NewService(e.db, marksOf{}, nil), e.db, noLFS{}, noForge{}, ci)
+		e.sched.SetConfiner(confiner)
+		parent := e.launchACP(t, "parent")
+		waitItems(t, e.sched, parent.ID, "the parent's turn", turnEnded("end_turn", 1))
+		reserved, _, err := e.db.ReserveChild(t.Context(), &domain.ChildReservation{
+			ParentRunID: parent.ID, RootRunID: parent.ID, TreeKey: string(parent.ID), WorkspaceID: e.ws.ID,
+			OwnerID: e.member.ID, AccountID: e.member.ID, Harness: "fake", Mode: domain.LaunchACP,
+			Purpose: "say pong", Task: "say pong", IdempotencyKey: "k", RequestHash: "h",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		child, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP,
+			domain.LaunchOptions{ReservedRunID: reserved.RunID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.opened(t, child.ID)
+		waitItems(t, e.sched, child.ID, "the child's turn", turnEnded("end_turn", 1))
+		if got := e.sched.confinementOf(child.ID); got.Confined {
+			t.Fatalf("child of an uncarried parent: confinement %+v, want unconfined", got)
+		}
+		if err = confiner.Record(t.Context(), parent.ID, carry.Confinement{Confined: true, Sandbox: e.container(t, parent.ID).id}); err != nil {
+			t.Fatal(err)
+		}
+		e.sleepRun(t, child.ID)
+		asleep := e.rt.byName(string(child.ID))
+		e.rt.mu.Lock()
+		delete(e.rt.containers, asleep.id)
+		e.rt.mu.Unlock()
+
+		ci.set(reason.CIWrite)
+		e.sched.mu.Lock()
+		entry := e.sched.runs[child.ID]
+		e.sched.mu.Unlock()
+		err = e.sched.wake(context.WithValue(t.Context(), resuming{}, true), entry)
+		if err == nil || !strings.HasSuffix(err.Error(), childText) {
+			t.Fatalf("wake = %v, want the refusal naming its parent and the reason", err)
+		}
+		if row, said := shown(t, e.db, child.ID); row.Status != domain.RunNeedsAttention || row.Activity != domain.ActivityNeedsYou || said != childText {
+			t.Fatalf("refused wake: status %s, activity %s, shown %q; want it needing you with the refusal", row.Status, row.Activity, said)
+		}
+		if c := e.rt.byName(string(child.ID)); c != nil {
+			t.Fatalf("the refused wake started the container %s", c.id)
+		}
+		checks := ci.count()
+		if err = e.sched.WakeRun(t.Context(), child.ID, ""); err == nil || err.Error() != "The session's sandbox did not start, and Cloudfield will not try again on its own. Resume the session to try again." {
+			t.Fatalf("an unattended wake after the refusal = %v, want the refusal again", err)
+		}
+		if n := ci.count(); n != checks {
+			t.Fatalf("an unattended wake after the refusal decided again (%d checks, want %d)", n, checks)
+		}
+
+		ci.set("")
+		if err = e.sched.wake(context.WithValue(t.Context(), resuming{}, true), entry); err != nil {
+			t.Fatal(err)
+		}
+		if got := e.sched.confinementOf(child.ID); !got.Confined || !e.container(t, child.ID).spec.Egress {
+			t.Fatalf("resumed with the reason gone: confinement %+v, want confined behind the proxy", got)
+		}
+		if row, said := shown(t, e.db, child.ID); said == childText || domain.CarriedRefusal(row.Reason) {
+			t.Fatalf("after the confined start: shown %q, reason %q; want the refusal gone", said, row.Reason)
+		}
+	})
+
 	t.Run("account move with a reason is refused and keeps the sandbox", func(t *testing.T) {
 		t.Parallel()
 		ci := &ciReason{}

@@ -200,6 +200,12 @@ const CarriedOnlyReasonPrefix = "This session ran as a carried session before an
 // carried session that cannot start as one.
 const CarriedParentReasonPrefix = "This session can only run as a carried session, as its parent does,"
 
+// CarriedRefusal reports whether reason is a refused start of a session
+// that can only run as a carried session, for its own or its parent's.
+func CarriedRefusal(reason string) bool {
+	return strings.HasPrefix(reason, CarriedOnlyReasonPrefix) || strings.HasPrefix(reason, CarriedParentReasonPrefix)
+}
+
 // Stall names the fact that makes a live run stalled: nothing but a person
 // moves it. Empty on a run that is not stalled.
 type Stall string

@@ -89,6 +89,8 @@ func TestAttentionListWordsTheNeedsYouRows(t *testing.T) {
 	blocked := newRun(e.member.ID, domain.LaunchTUI, domain.RunNeedsAttention, "blocked: no credentials", domain.ActivityNeedsYou)
 	carriedOnly := domain.CarriedOnlyReasonPrefix + " It cannot right now: a repository uses Git LFS. Fix that, or start a new session."
 	cannotCarry := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, carriedOnly, domain.ActivityNeedsYou)
+	carriedChild := domain.CarriedParentReasonPrefix + " and it cannot right now: a repository uses Git LFS. Fix that, or start a new session."
+	childCannotCarry := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, carriedChild, domain.ActivityNeedsYou)
 	paused := newRun(e.member.ID, domain.LaunchTUI, domain.RunNeedsAttention, "needs input: still there?", domain.ActivityNeedsYou)
 	e.runs.setPaused(paused.ID, true)
 	working := newRun(e.member.ID, domain.LaunchTUI, domain.RunRunning, "", domain.ActivityWorking)
@@ -133,24 +135,25 @@ func TestAttentionListWordsTheNeedsYouRows(t *testing.T) {
 
 	got := attentionItems(t, e, e.member.ID, protocol.AttentionListParams{})
 	want := map[domain.RunID][2]string{
-		permission.ID:   {protocol.AttentionKindPermission, "Permission requested"},
-		asks.ID:         {protocol.AttentionKindNeedsInput, "Agent asks: which database?"},
-		interrupted.ID:  {protocol.AttentionKindNeedsInput, "Turn interrupted · reply to continue"},
-		warned.ID:       {protocol.AttentionKindNeedsInput, "Stopped: the reply reached its token limit — Codex dismissed questions that could not be recorded for you to see: no space left on device · reply to continue"},
-		overDisk.ID:     {protocol.AttentionKindNeedsInput, "Sandbox removed at its disk limit: 32.1 GB of 32.0 GB"},
-		inBand.ID:       {protocol.AttentionKindNeedsInput, "Open the session to see its request"},
-		stranded.ID:     {protocol.AttentionKindNeedsInput, "Wait broken: pr:o/r#12:checks resolved, but the agent was not woken · reply to continue"},
-		late.ID:         {protocol.AttentionKindNeedsInput, "Stalled: mail from another session arrived at 2026-11-29 03:12 UTC and started no turn · reply to continue"},
-		unqueued.ID:     {protocol.AttentionKindNeedsInput, "Stalled: a pull request this session waits on can merge and is not queued: merge or queue it"},
-		behind.ID:       {protocol.AttentionKindNeedsInput, "Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it"},
-		disconnected.ID: {protocol.AttentionKindDisconnected, "Agent disconnected: eof"},
-		lost.ID:         {protocol.AttentionKindConversation, "Conversation not restored: open the agent conversation: restore conversation sess-1: Session not found"},
-		exited.ID:       {protocol.AttentionKindConversation, "Agent not running: the agent exited with code 0"},
-		blocked.ID:      {protocol.AttentionKindBlocked, "Blocked: no credentials"},
-		cannotCarry.ID:  {protocol.AttentionKindNeedsInput, carriedOnly},
-		failed.ID:       {protocol.AttentionKindFailed, "Agent reported failure; review the result. Session remains open for follow-up."},
-		finished.ID:     {protocol.AttentionKindReady, "Finished: review the result"},
-		childBlocked.ID: {protocol.AttentionKindBlocked, "Blocked: no credentials"},
+		permission.ID:       {protocol.AttentionKindPermission, "Permission requested"},
+		asks.ID:             {protocol.AttentionKindNeedsInput, "Agent asks: which database?"},
+		interrupted.ID:      {protocol.AttentionKindNeedsInput, "Turn interrupted · reply to continue"},
+		warned.ID:           {protocol.AttentionKindNeedsInput, "Stopped: the reply reached its token limit — Codex dismissed questions that could not be recorded for you to see: no space left on device · reply to continue"},
+		overDisk.ID:         {protocol.AttentionKindNeedsInput, "Sandbox removed at its disk limit: 32.1 GB of 32.0 GB"},
+		inBand.ID:           {protocol.AttentionKindNeedsInput, "Open the session to see its request"},
+		stranded.ID:         {protocol.AttentionKindNeedsInput, "Wait broken: pr:o/r#12:checks resolved, but the agent was not woken · reply to continue"},
+		late.ID:             {protocol.AttentionKindNeedsInput, "Stalled: mail from another session arrived at 2026-11-29 03:12 UTC and started no turn · reply to continue"},
+		unqueued.ID:         {protocol.AttentionKindNeedsInput, "Stalled: a pull request this session waits on can merge and is not queued: merge or queue it"},
+		behind.ID:           {protocol.AttentionKindNeedsInput, "Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it"},
+		disconnected.ID:     {protocol.AttentionKindDisconnected, "Agent disconnected: eof"},
+		lost.ID:             {protocol.AttentionKindConversation, "Conversation not restored: open the agent conversation: restore conversation sess-1: Session not found"},
+		exited.ID:           {protocol.AttentionKindConversation, "Agent not running: the agent exited with code 0"},
+		blocked.ID:          {protocol.AttentionKindBlocked, "Blocked: no credentials"},
+		cannotCarry.ID:      {protocol.AttentionKindNeedsInput, carriedOnly},
+		childCannotCarry.ID: {protocol.AttentionKindNeedsInput, carriedChild},
+		failed.ID:           {protocol.AttentionKindFailed, "Agent reported failure; review the result. Session remains open for follow-up."},
+		finished.ID:         {protocol.AttentionKindReady, "Finished: review the result"},
+		childBlocked.ID:     {protocol.AttentionKindBlocked, "Blocked: no credentials"},
 	}
 	for id, w := range want {
 		item, ok := got[id]

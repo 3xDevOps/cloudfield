@@ -58,6 +58,7 @@ func TestNeedOf(t *testing.T) {
 		{name: "failure seen", run: parked(domain.ActivityFailed, "agent failed")},
 		{name: "usage limit", run: parked(needsYou, "Usage limit reached on Ada's account; no fallback has usage left"), want: "Usage limit reached on Ada's account; no fallback has usage left"},
 		{name: "carried session cannot start", run: parked(needsYou, carriedOnly), want: carriedOnly},
+		{name: "carried subsession refused at wake", run: parked(needsYou, carriedChild), want: carriedChild},
 		{name: "carried subsession refused at launch", run: parked(domain.ActivityFailed, "provisioning: "+carriedChild, failedStatus), want: carriedChild},
 		{name: "other launch failure", run: parked(domain.ActivityFailed, "provisioning: create checkout: exit status 128", failedStatus, unseen), want: "Failed, review the result"},
 		{name: "paused", run: parked(needsYou, "blocked: need the staging API key"), paused: true},
