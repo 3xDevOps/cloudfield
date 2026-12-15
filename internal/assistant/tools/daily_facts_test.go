@@ -114,6 +114,32 @@ func TestRecheckNamesTheChangedFact(t *testing.T) {
 	}
 }
 
+// TestRecheckNamesAChangedDigestFactWithoutItsValues: a fact whose value
+// is a digest, alone or with a count, is named and its values are not.
+func TestRecheckNamesAChangedDigestFactWithoutItsValues(t *testing.T) {
+	for _, value := range []func(string) string{
+		func(text string) string { return cardDigest(text) },
+		func(text string) string { return "2 (" + cardDigest(text) + ")" },
+	} {
+		w := &factsWorld{head: value("DB_PASSWORD=\"one\"\n")}
+		restore := DailyMethodForTest(testDaily, secretscreen.Shape{}, w.read)
+		s := &Server{Caller: &fakeCaller{}, Member: "m1", Access: true, Actions: true}
+		c := protocol.AssistantConfirmation{Method: testDaily, Params: json.RawMessage(`{"run_id":"run-1"}`)}
+		if rpcErr := s.Summarize(t.Context(), &c); rpcErr != nil {
+			t.Fatal(rpcErr)
+		}
+		w.head = value("DB_PASSWORD=\"two\"\n")
+		rpcErr := s.Recheck(t.Context(), c)
+		if want := "Nothing was run: Head commit changed after the card was made."; rpcErr == nil || rpcErr.Message != want || !FactChanged(rpcErr) {
+			t.Errorf("Recheck of a changed digest fact = %v, want %q", rpcErr, want)
+		}
+		restore()
+	}
+	if got := FactChangedMessage("Template version", "v7", "v8"); got != "Nothing was run: Template version changed after the card was made. It was v7; it is now v8." {
+		t.Errorf("FactChangedMessage of plain values = %q", got)
+	}
+}
+
 // TestDailyCardIsBuiltOnlyFromParamsAndServerReads: the same params over
 // the same reads make the same card, whatever the assistant's reason, and
 // a card over a limit is refused, not cut.

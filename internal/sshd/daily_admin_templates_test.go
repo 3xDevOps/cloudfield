@@ -459,3 +459,16 @@ func TestDailyCardReadsAnswerOnlyTheAssistantWithActionsOn(t *testing.T) {
 		}
 	}
 }
+
+// TestFactsStillNamesAChangedDigestFactWithoutItsValues: the check a
+// daily call makes as it runs names a changed digest fact, never its
+// values.
+func TestFactsStillNamesAChangedDigestFactWithoutItsValues(t *testing.T) {
+	t.Parallel()
+	was := []protocol.DailyFact{{Name: "variables", Label: "The variables it changes (SHA-256)", Value: cardDigest(sha256Hex([]byte("one")))}}
+	now := []protocol.DailyFact{{Name: "variables", Label: "The variables it changes (SHA-256)", Value: cardDigest(sha256Hex([]byte("two")))}}
+	want := "Nothing was run: The variables it changes (SHA-256) changed after the card was made."
+	if perr := factsStill(was, now); perr == nil || perr.Code != protocol.CodeConflict || perr.Message != want {
+		t.Fatalf("factsStill = %+v, want %q", perr, want)
+	}
+}

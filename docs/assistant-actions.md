@@ -273,7 +273,8 @@ grant revoke and a Linear disconnect compare them again in the step that
 writes, so a grant or key replaced while the card waited is kept. If one
 changed, nothing runs and the card
 names it, for example `Nothing was run: Your grant changed after the card
-was made. It was version 1; it is now version 2.` A Linear key saved again
+was made. It was version 1; it is now version 2.` A fact shown as a
+digest, such as a SHA-256, is named without its old or new value. A Linear key saved again
 as the disconnect runs is kept, and the call fails with
 `linear_disconnect did not finish: Nothing was removed: your saved Linear
 key changed while it was being removed.`

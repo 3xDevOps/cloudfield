@@ -12,6 +12,7 @@ import (
 
 	"github.com/pmezard/go-difflib/difflib"
 
+	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	grants "github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
@@ -450,7 +451,7 @@ func factsStill(was, now []protocol.DailyFact) *protocol.Error {
 			if i >= 0 {
 				is = now[i].Value
 			}
-			return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("Nothing was run: %s changed after the card was made. It was %s; it is now %s.", f.Label, f.Value, is)}
+			return &protocol.Error{Code: protocol.CodeConflict, Message: tools.FactChangedMessage(f.Label, f.Value, is)}
 		}
 	}
 	return nil

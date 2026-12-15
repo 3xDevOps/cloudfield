@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -71,11 +72,7 @@ func (s *Server) Recheck(ctx context.Context, c protocol.AssistantConfirmation) 
 		return &protocol.Error{Code: rpcErr.Code, Message: fmt.Sprintf("Nothing was run: %s could not be read again: %s", cmp.Or(strings.Join(labels, ", "), "the card's facts"), rpcErr.Message)}
 	}
 	changed := func(label, old, current string) *protocol.Error {
-		msg := fmt.Sprintf("Nothing was run: %s changed after the card was made.", label)
-		if !secretscreen.Shaped(old) && !secretscreen.Shaped(current) {
-			msg += fmt.Sprintf(" It was %s; it is now %s.", old, current)
-		}
-		return &protocol.Error{Code: protocol.CodeConflict, Data: factChanged, Message: msg}
+		return &protocol.Error{Code: protocol.CodeConflict, Data: factChanged, Message: FactChangedMessage(label, old, current)}
 	}
 	for _, f := range was {
 		current := factValue(now, f.Name)
@@ -92,6 +89,23 @@ func (s *Server) Recheck(ctx context.Context, c protocol.AssistantConfirmation) 
 		}
 	}
 	return nil
+}
+
+// FactChangedMessage refuses a call whose fact label changed from old to
+// current. It names the fact and shows its values only when neither is a
+// digest nor shaped like a secret.
+func FactChangedMessage(label, old, current string) string {
+	msg := fmt.Sprintf("Nothing was run: %s changed after the card was made.", label)
+	if !hidden(old) && !hidden(current) {
+		msg += fmt.Sprintf(" It was %s; it is now %s.", old, current)
+	}
+	return msg
+}
+
+var digestRun = regexp.MustCompile(`[0-9a-fA-F]{32,}`)
+
+func hidden(value string) bool {
+	return digestRun.MatchString(value) || secretscreen.Shaped(value)
 }
 
 func factValue(facts []protocol.DailyFact, name string) *string {
