@@ -119,3 +119,79 @@ func TestCarriedRequestsAndAsksReadByKind(t *testing.T) {
 		}
 	}
 }
+
+// carriedAsk asks, on a carried session of c's member, a question in a
+// group with a picture, and replaces it, so it is at version 2.
+func carriedAsk(t *testing.T, c *liftEnv) (*domain.Run, string) {
+	t.Helper()
+	svc := questionService(t, c.testEnv)
+	ctx := t.Context()
+	run := &domain.Run{WorkspaceID: c.ws.ID, MemberID: c.member.ID, Task: "ship it", Harness: "codex", Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning}
+	if err := c.store.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.db.AdoptCarriedTrees(ctx, c.member.ID, []domain.RunID{run.ID}, "dev-test", time.Now()); err != nil {
+		t.Fatalf("carry the tree: %v", err)
+	}
+	packet := retainPictures(t, c.testEnv, run)
+	choice := func(artifact string) protocol.CoordQuestionChoice {
+		return protocol.CoordQuestionChoice{Default: "wait", Pick: "go", Reason: "quokkareason", Group: &protocol.QuestionGroup{ID: "g1", Name: "quokkagroup"},
+			Options: []protocol.CoordQuestionOption{{ID: "wait", Label: "quokkawait"}, {ID: "go", Label: "quokkago",
+				Pictures: []protocol.QuestionPicture{{PacketID: packet, ArtifactID: artifact, Viewport: protocol.PictureViewportDesktop,
+					Caption: "quokkacaption", Alt: "quokkaalt"}}}}}
+	}
+	asked, perr := svc.Ask(ctx, run.ID, protocol.CoordAskParams{To: protocol.CoordAskOwner, Body: "quokkaquestion", IdempotencyKey: "k1", CoordQuestionChoice: choice("ar1")})
+	if perr != nil {
+		t.Fatalf("ask: %v", perr)
+	}
+	replaced, perr := svc.Ask(ctx, run.ID, protocol.CoordAskParams{To: protocol.CoordAskOwner, Body: "quokkaquestion", IdempotencyKey: "k2",
+		Replaces: asked.QuestionID, CoordQuestionChoice: choice("ar2")})
+	if perr != nil || replaced.Version != 2 {
+		t.Fatalf("replace = %+v, %v", replaced, perr)
+	}
+	return run, asked.QuestionID
+}
+
+// TestCarriedAskGroupAndPicturesReadByKind: in attention.list, the owner
+// of a carried session reads its question's group name and its pictures'
+// captions and alt text, and the Assistant of a member who controls it
+// reads the line in their place.
+func TestCarriedAskGroupAndPicturesReadByKind(t *testing.T) {
+	c := newLiftEnv(t)
+	run, id := carriedAsk(t, c)
+	find := func(list protocol.AttentionListResult) *protocol.AttentionQuestion {
+		for _, it := range list.Items {
+			if it.Question != nil && it.Question.ID == id {
+				return it.Question
+			}
+		}
+		return nil
+	}
+	picture := func(q *protocol.AttentionQuestion) *protocol.QuestionPicture {
+		if q == nil || q.Group == nil || len(q.Options) != 2 || len(q.Options[1].Pictures) != 1 {
+			return nil
+		}
+		return &q.Options[1].Pictures[0]
+	}
+	owner := find(attentionResult(t, c.testEnv, c.member.ID))
+	if p := picture(owner); p == nil || owner.Group.Name != "quokkagroup" || p.Caption != "quokkacaption" || p.Alt != "quokkaalt" {
+		t.Errorf("the owner reads the ask %+v, want its group name, caption and alt text", owner)
+	}
+	di := carryOutsiders(t, c, run.ID)["a member who controls the session"]
+	raw, perr := c.srv.AssistantLocal(di).Call(t.Context(), protocol.MethodAttentionList, json.RawMessage(`{}`))
+	if perr != nil {
+		t.Fatalf("attention.list: %v", perr)
+	}
+	if strings.Contains(string(raw), "quokka") {
+		t.Errorf("the Assistant reads the carried session's text in attention.list: %s", raw)
+	}
+	var list protocol.AttentionListResult
+	if err := json.Unmarshal(raw, &list); err != nil {
+		t.Fatal(err)
+	}
+	line := fmt.Sprintf(carry.HiddenLine, "Ada")
+	q := find(list)
+	if p := picture(q); p == nil || q.Group.ID != "g1" || q.Group.Name != line || p.Caption != line || p.Alt != line || p.ArtifactID != "ar2" {
+		t.Errorf("the Assistant reads the ask %+v, want the line in its group name, caption and alt text", q)
+	}
+}

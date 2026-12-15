@@ -3,6 +3,7 @@ package sshd
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -23,7 +24,7 @@ var sessionReasonKinds = map[string]bool{
 // attentionReads puts in each item, in place of what a carried session
 // wrote that member's agent does not read, what it reads: its title as Reads
 // reads the run, and the line for a status reason the session wrote, the
-// question it asks with its options' labels and the label of a default it
+// question it asks (hideQuestion) and the label of a default it
 // took, and its agent's request: its title and its options' labels, with
 // no form or link. A request the server raised for it reads as the server
 // wrote it, a carried session's to its person as Name.
@@ -56,10 +57,7 @@ func (s *Server) attentionReads(ctx context.Context, member domain.MemberID, lis
 				it.Reason = line
 			}
 			if q := it.Question; q != nil {
-				q.Text, q.Reason = line, ""
-				for o := range q.Options {
-					q.Options[o].Label = line
-				}
+				hideQuestion(q, line)
 				if q.State == protocol.QuestionDefaulted {
 					it.Reason = wentAhead + line
 				}
@@ -77,4 +75,30 @@ func (s *Server) attentionReads(ctx context.Context, member domain.MemberID, lis
 		}
 	}
 	return nil
+}
+
+// hideQuestion puts line in place of what q's session wrote: its text, its
+// group's name and its options' labels, captions and alt text. The reason
+// for its pick goes.
+func hideQuestion(q *protocol.AttentionQuestion, line string) {
+	q.Text, q.Reason = line, ""
+	if q.Group != nil && q.Group.Name != "" {
+		q.Group = &protocol.QuestionGroup{ID: q.Group.ID, Name: line}
+	}
+	q.Options = hideOptions(q.Options, line)
+}
+
+// hideOptions is options with line in place of each label, caption and alt
+// text.
+func hideOptions(options []protocol.CoordQuestionOption, line string) []protocol.CoordQuestionOption {
+	options = slices.Clone(options)
+	for o := range options {
+		options[o].Label = line
+		pictures := slices.Clone(options[o].Pictures)
+		for p := range pictures {
+			pictures[p].Caption, pictures[p].Alt = line, line
+		}
+		options[o].Pictures = pictures
+	}
+	return options
 }
