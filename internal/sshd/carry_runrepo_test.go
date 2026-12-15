@@ -31,7 +31,6 @@ type carryFake struct {
 	lifted      bool
 	owner       domain.MemberID
 	askErr      error
-	withdrawErr error
 	requests    []string
 	shown       carry.Request
 	withdrawn   []string
@@ -79,9 +78,6 @@ func (f *carryFake) WhileLifted(ctx context.Context, run domain.RunID, fn func(c
 func (f *carryFake) WithdrawMerges(_ context.Context, _ domain.RunID, repository string, number int, keep, result string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.withdrawErr != nil {
-		return f.withdrawErr
-	}
 	f.withdrawn = append(f.withdrawn, fmt.Sprintf("%s#%d but %q: %s", repository, number, keep, result))
 	f.waiting = slices.DeleteFunc(f.waiting, func(r carry.Request) bool {
 		return r.Repository == repository && r.PRNumber == number && r.ID != keep
@@ -95,6 +91,10 @@ func (f *carryFake) RequestMerge(_ context.Context, _ domain.Run, _ domain.Works
 	if f.askErr != nil {
 		return "", f.askErr
 	}
+	f.withdrawn = append(f.withdrawn, fmt.Sprintf("%s#%d but %q: %s", shown.Repository, shown.PRNumber, "", carry.MergesReplaced))
+	f.waiting = slices.DeleteFunc(f.waiting, func(r carry.Request) bool {
+		return r.Kind == carry.RequestMerge && r.Repository == shown.Repository && r.PRNumber == shown.PRNumber
+	})
 	f.requests, f.shown = append(f.requests, "merge"), shown
 	f.seq++
 	shown.ID = fmt.Sprintf("carry-merge-%d", f.seq)

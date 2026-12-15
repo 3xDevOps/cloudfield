@@ -246,7 +246,9 @@ func sessionName(run *domain.Run) string { return cmp.Or(run.Title, string(run.I
 // of a second one, shown again only where it is not showing; a publish
 // request takes r's head, which its item does not show. A force push of
 // another pair of commits withdraws the waiting one as replaced and is a
-// new request, waiting since the first.
+// new request, waiting since the first. A merge request withdraws the
+// run's waiting merge requests for its pull request as replaced, in the
+// transaction that records it.
 func (s *Service) Raise(ctx context.Context, r Request) (string, error) {
 	run, err := s.sessions.Run(ctx, r.RunID)
 	if err != nil {
@@ -262,7 +264,15 @@ func (s *Service) Raise(ctx context.Context, r Request) (string, error) {
 	if r.Kind != RequestMerge {
 		waiting, err = s.store.WaitingCarryRequest(ctx, row)
 	}
+	var replaced error
 	switch {
+	case r.Kind == RequestMerge:
+		row.CreatedAt = s.now()
+		gone, rerr := s.store.ReplaceCarryMerges(ctx, &row, MergesReplaced, s.now())
+		if rerr != nil {
+			return "", fmt.Errorf("carry: raise %s: %w", r.Kind, rerr)
+		}
+		replaced = s.withdrawn(ctx, r.RunID, gone, MergesReplaced, r.PRNumber)
 	case err == nil && r.Kind == RequestForcePush && (r.Old != waiting.Old || r.New != waiting.New):
 		// An answer allows the pair its item showed: other commits are a
 		// new request, waiting since the first.
@@ -295,9 +305,9 @@ func (s *Service) Raise(ctx context.Context, r Request) (string, error) {
 		return row.ID, fmt.Errorf("carry: show request %s: %w", row.ID, err)
 	}
 	if err = s.sessions.ShowRequest(ctx, r.RunID, row.ID, RequestTitle(shown, sessionName(run)), owner, row.CreatedAt); err != nil {
-		return row.ID, fmt.Errorf("carry: show request %s: %w", row.ID, err)
+		return row.ID, errors.Join(fmt.Errorf("carry: show request %s: %w", row.ID, err), replaced)
 	}
-	return row.ID, nil
+	return row.ID, replaced
 }
 
 // RequestMerge raises a merge request for the pull request m names.
@@ -547,6 +557,12 @@ func (s *Service) WithdrawMerges(ctx context.Context, run domain.RunID, reposito
 	if err != nil {
 		return fmt.Errorf("carry: withdraw merge requests of %s#%d: %w", repository, number, err)
 	}
+	return s.withdrawn(ctx, run, gone, result, number)
+}
+
+// withdrawn hides the merge requests gone of pull request number and says
+// in run why they were withdrawn.
+func (s *Service) withdrawn(ctx context.Context, run domain.RunID, gone []store.CarryRequest, result string, number int) error {
 	why := "#%d is merged"
 	if result == MergesReplaced {
 		why = "a newer request for #%d replaces it"

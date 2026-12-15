@@ -51,10 +51,10 @@ func TestCarryAskLocksEndWithTheRun(t *testing.T) {
 	}
 }
 
-// TestCarryWithdrawFailureLeavesOneActionable: when the older merge
-// requests of a pull request cannot be withdrawn, no new one is raised, so
-// one request waits and the session gets the error.
-func TestCarryWithdrawFailureLeavesOneActionable(t *testing.T) {
+// TestCarryFailedAskLeavesOneActionable: when the new merge request of a
+// changed pull request cannot be raised, the older one still waits and the
+// session gets the error.
+func TestCarryFailedAskLeavesOneActionable(t *testing.T) {
 	c := newCarryPREnv(t, true)
 	c.openCarriedPR(t)
 	first, perr := c.session(t, protocol.MethodCarryPRMerge, protocol.CarryPRMergeParams{})
@@ -62,17 +62,17 @@ func TestCarryWithdrawFailureLeavesOneActionable(t *testing.T) {
 		t.Fatal(perr)
 	}
 	c.carry.raised()
-	c.carry.withdrawErr = errors.New("the store is read-only")
+	c.carry.askErr = errors.New("the store is read-only")
 	c.github.snap.BaseRef = "dev"
 	if got, perr := c.session(t, protocol.MethodCarryPRMerge, protocol.CarryPRMergeParams{}); perr == nil {
-		t.Fatalf("asked after the base changed with a failing withdrawal: %+v, want an error", got)
+		t.Fatalf("asked after the base changed with a failing ask: %+v, want an error", got)
 	}
 	waiting, err := c.carry.Waiting(t.Context(), c.run.ID)
 	if err != nil || len(waiting) != 1 || waiting[0].ID != first.Requested {
 		t.Fatalf("waiting = %+v, %v; want only %s", waiting, err, first.Requested)
 	}
 	if raised := c.carry.raised(); len(raised) != 0 {
-		t.Fatalf("raised %v after the failed withdrawal, want none", raised)
+		t.Fatalf("raised %v after the failed ask, want none", raised)
 	}
 
 	r := c.carry.shown
