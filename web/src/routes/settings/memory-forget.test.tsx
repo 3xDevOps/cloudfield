@@ -1,17 +1,19 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { MemoryForgetPreview } from '@/lib/memory-types'
 import { ForgetDialog } from '@/routes/settings/memory-forget'
 
-function open(preview: { versions: number; hold?: boolean; earlier_wordings?: number; shareable?: boolean }, verb: 'Forget' | 'Drop' = 'Forget') {
+function open(over: Partial<MemoryForgetPreview>, verb: 'Forget' | 'Drop' = 'Forget') {
+  const preview: MemoryForgetPreview = { entries: 1, versions: 1, search_rows: 1, ...over }
   const confirm = vi.fn(async () => undefined)
   const onClose = vi.fn()
   const onCancel = vi.fn()
-  render(<ForgetDialog target={{ path: 'procedures/release-checklist.md', verb, preview: async () => preview, confirm }} onClose={onClose} onCancel={onCancel} />)
+  render(<ForgetDialog target={{ path: 'procedures/release-checklist.md', verb, preview: async () => ({ preview }), confirm }} onClose={onClose} onCancel={onCancel} />)
   return { confirm, onClose, onCancel }
 }
 
 describe('ForgetDialog', () => {
   it('names every version and the kept restriction before forgetting', async () => {
-    const { confirm, onClose } = open({ versions: 3, hold: true, earlier_wordings: 2, shareable: true })
+    const { confirm, onClose } = open({ versions: 3, keeps_restriction: true, earlier_wordings: 2, shareable: true })
     const dialog = await screen.findByRole('alertdialog', { name: 'Forget procedures/release-checklist.md?' })
     await within(dialog).findByText(/^The entry and its 3 versions\./)
     expect(dialog.textContent).toContain('The entry and its 3 versions. Its search rows. Its lines in your log. The server keeps only its id and the time it was forgotten.')

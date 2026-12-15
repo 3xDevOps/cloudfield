@@ -4,7 +4,8 @@ import { FadeStrip } from '@/components/ui/fade-strip'
 import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { ListRow } from '@/components/ui/list-row'
 import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
-import type { MemoryFolderCount, MemoryListResult } from '@/lib/memory-types'
+import type { Api } from '@/lib/api'
+import type { MemoryEntry, MemoryFolder, MemoryListResult } from '@/lib/memory-types'
 
 export type Folder = {
   folder: string
@@ -37,25 +38,37 @@ const fixed: Fixed[] = [
 export const quarantinedKey = ':quarantined'
 export const reviewKey = ':review'
 
-function team(count: MemoryFolderCount): Folder {
-  const name = count.workspace_name ?? count.folder.slice('team/'.length, -1)
+function team(count: MemoryFolder): Folder {
+  const name = count.folder.slice('team/'.length)
   return {
-    folder: count.folder,
+    folder: `${count.folder}/`,
     label: `Team: ${name}`,
     Icon: Users,
     writer: `Your team's notes in ${name}. Edit them in Team memory`,
     note: `Your team's notes in ${name}. Read-only here; edit them in Team memory.`,
     edit: false,
     add: false,
-    count: count.count,
+    count: count.active,
   }
 }
 
-/** Every folder in its fixed order with its count, team folders last by name. */
+/** Every folder in its fixed order with its active count, team folders last by name. */
 export function memoryFolders(list: MemoryListResult | null): Folder[] {
-  const counts = new Map((list?.folders ?? []).map((f) => [f.folder, f]))
+  const counts = new Map((list?.folders ?? []).map((f) => [`${f.folder}/`, f]))
   const teams = (list?.folders ?? []).filter((f) => f.folder.startsWith('team/')).map(team).sort((a, b) => a.label.localeCompare(b.label))
-  return [...fixed.map((f) => ({ ...f, count: counts.get(f.folder)?.count ?? 0 })), ...teams]
+  return [...fixed.map((f) => ({ ...f, count: counts.get(f.folder)?.active ?? 0 })), ...teams]
+}
+
+/** A list's entries: a folder's without its quarantined ones, every folder's quarantined ones, or the Keep or remove list. */
+export async function listEntries(client: Api, key: string): Promise<MemoryEntry[]> {
+  if (key === quarantinedKey) {
+    const { folders = [] } = await client.assistantMemoryList()
+    const lists = await Promise.all(folders.filter((f) => f.quarantined > 0).map((f) => client.assistantMemoryList({ folder: f.folder, state: 'quarantined' })))
+    return lists.flatMap((l) => l.entries ?? []).sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+  }
+  if (key === reviewKey) return (await client.assistantMemoryList({ folder: key })).entries ?? []
+  const { entries = [] } = await client.assistantMemoryList({ folder: key.slice(0, -1) })
+  return entries.filter((e) => e.state !== 'quarantined')
 }
 
 /** The folder an address or path names: `procedures/` for `procedures/x.md@2`. */

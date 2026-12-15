@@ -12,7 +12,7 @@ import {
 import { Callout } from '@/components/ui/callout'
 import { stickyFooterClass } from '@/components/ui/dialog'
 import { errorSentence } from '@/lib/format'
-import type { MemoryForgetResult } from '@/lib/memory-types'
+import type { MemoryForgetPreview, MemoryForgetResult } from '@/lib/memory-types'
 import { cn } from '@/lib/utils'
 
 export type ForgetTarget = {
@@ -26,7 +26,7 @@ export type ForgetTarget = {
 
 /** Forget is a purge with no Undo: the dialog names what goes and what stays before it runs. Rules uses it for a rule's words. */
 export function ForgetDialog({ target, onClose, onCancel }: { target: ForgetTarget | null; onClose: () => void; onCancel: () => void }) {
-  const [preview, setPreview] = useState<MemoryForgetResult | null>(null)
+  const [preview, setPreview] = useState<MemoryForgetPreview | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -35,7 +35,7 @@ export function ForgetDialog({ target, onClose, onCancel }: { target: ForgetTarg
     setError(null)
     if (!target) return
     let live = true
-    target.preview().then((p) => live && setPreview(p), (err: unknown) => live && setError(errorSentence(err)))
+    target.preview().then((p) => live && setPreview(p.preview ?? null), (err: unknown) => live && setError(errorSentence(err)))
     return () => {
       live = false
     }
@@ -62,7 +62,7 @@ export function ForgetDialog({ target, onClose, onCancel }: { target: ForgetTarg
   ].filter(Boolean).join(' ')
   const stays = preview && [
     'Your current conversation keeps it until New conversation. The conversation where it was said keeps it until you delete that history. Sessions already started keep the text they were given. Copies a connected app or agent made. Server backups taken earlier; restoring one forgets it again.',
-    preview.hold ? 'The restriction: it shows on Rules as "Restriction kept" until you lift it.' : null,
+    preview.keeps_restriction ? 'The restriction: it shows on Rules as "Restriction kept" until you lift it.' : null,
   ].filter(Boolean).join(' ')
 
   return (

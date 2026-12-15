@@ -8,7 +8,7 @@ import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { SectionLabel } from '@/components/ui/section-label'
 import type { Api } from '@/lib/api'
 import { errorSentence } from '@/lib/format'
-import type { MemorySearchHit } from '@/lib/memory-types'
+import type { MemoryEntry } from '@/lib/memory-types'
 import { memoryDate, trustWords } from '@/routes/settings/memory-caption'
 
 const label = 'Search memory, the log and earlier conversations'
@@ -43,33 +43,25 @@ export function MemorySearchBox({ onQuery }: { onQuery: (query: string) => void 
   )
 }
 
-function Excerpt({ hit }: { hit: MemorySearchHit }) {
+/** The body around the first match, the query's words drawn brighter. */
+function Excerpt({ body, query }: { body: string; query: string }) {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+  const lower = body.toLowerCase()
+  const first = Math.min(...words.map((w) => lower.indexOf(w)).filter((at) => at >= 0), body.length)
+  const from = first > 60 ? body.lastIndexOf(' ', first - 40) + 1 : 0
+  const text = (from > 0 ? '…' : '') + body.slice(from, from + 240)
   const parts: ReactNode[] = []
-  let at = 0
-  for (const [start, end] of hit.matches ?? []) {
-    parts.push(hit.excerpt.slice(at, start), <span key={start} className="font-medium text-text">{hit.excerpt.slice(start, end)}</span>)
-    at = end
-  }
-  parts.push(hit.excerpt.slice(at))
+  if (words.length === 0) return <span className="line-clamp-2 text-ui-sm text-muted">{text}</span>
+  const pattern = new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi')
+  text.split(pattern).forEach((part, i) => parts.push(i % 2 ? <span key={i} className="font-medium text-text">{part}</span> : part))
   return <span className="line-clamp-2 text-ui-sm text-muted">{parts}</span>
 }
 
-const stateWords: Record<MemorySearchHit['state'], string> = { active: 'Active', superseded: 'Superseded', retired: 'Retired', quarantined: 'Quarantined', answered: 'Answered' }
+const stateWords: Record<MemoryEntry['state'], string> = { active: 'Active', superseded: 'Superseded', retired: 'Retired', quarantined: 'Quarantined' }
 
-function title(hit: MemorySearchHit): string {
-  if (hit.kind === 'conversation') return 'Earlier conversation'
-  if (hit.kind === 'question') return `Question from ${hit.session_title ?? 'a session'}`
-  return hit.path ?? ''
-}
-
-/** Server results, quarantined ones under Untrusted; an entry opens in the reader, a question on Needs you. */
-export function SearchResults({ client, query, onOpenEntry, onOpenQuestion }: {
-  client: Api
-  query: string
-  onOpenEntry: (hit: MemorySearchHit) => void
-  onOpenQuestion: (id: string) => void
-}) {
-  const [hits, setHits] = useState<MemorySearchHit[] | null>(null)
+/** Server results, quarantined ones under Untrusted; an entry opens in the reader. */
+export function SearchResults({ client, query, onOpen }: { client: Api; query: string; onOpen: (e: MemoryEntry) => void }) {
+  const [hits, setHits] = useState<MemoryEntry[] | null>(null)
   const [cursor, setCursor] = useState<string | undefined>()
   const [error, setError] = useState<string | null>(null)
   const statusID = useId()
@@ -81,8 +73,8 @@ export function SearchResults({ client, query, onOpenEntry, onOpenQuestion }: {
     client.assistantMemorySearch({ query, limit: pageSize }).then(
       (result) => {
         if (!live) return
-        setHits(result.hits)
-        setCursor(result.next_cursor)
+        setHits(result.entries)
+        setCursor(result.cursor)
       },
       (err: unknown) => live && setError(errorSentence(err)),
     )
@@ -94,32 +86,25 @@ export function SearchResults({ client, query, onOpenEntry, onOpenQuestion }: {
   const more = async () => {
     try {
       const result = await client.assistantMemorySearch({ query, limit: pageSize, cursor })
-      setHits((current) => [...(current ?? []), ...result.hits])
-      setCursor(result.next_cursor)
+      setHits((current) => [...(current ?? []), ...result.entries])
+      setCursor(result.cursor)
     } catch (err) {
       setError(errorSentence(err))
     }
   }
 
-  const row = (hit: MemorySearchHit) => {
-    const opens = hit.kind === 'entry' ? () => onOpenEntry(hit) : hit.kind === 'question' ? () => onOpenQuestion(hit.id) : undefined
-    const content = (
-      <>
-        <span className="flex min-w-0 items-baseline gap-2">
-          <span className={hit.kind === 'entry' ? 'min-w-0 flex-1 truncate font-code text-ui text-text' : 'min-w-0 flex-1 truncate text-ui text-text'}>{title(hit)}</span>
-          <span className="shrink-0 text-ui-sm text-muted tabular-nums">{memoryDate(hit.at)}</span>
-          {hit.share === 'shareable' && <Badge>Shareable</Badge>}
-          {hit.state === 'quarantined' && <Badge tone="needs-you">Quarantined</Badge>}
-        </span>
-        <Excerpt hit={hit} />
-        <span className="text-ui-sm text-muted">{`${stateWords[hit.state]} · ${trustWords[hit.trust]}`}</span>
-      </>
-    )
-    // A conversation row shows its excerpt only until the Assistant's kept history can be opened at a message.
-    return opens
-      ? <InsetListItem key={`${hit.kind}-${hit.id}`} onOpen={opens} className="flex-col items-stretch gap-0.5 py-2">{content}</InsetListItem>
-      : <InsetListItem key={`${hit.kind}-${hit.id}`} className="flex-col items-stretch gap-0.5 py-2">{content}</InsetListItem>
-  }
+  const row = (hit: MemoryEntry) => (
+    <InsetListItem key={hit.id} onOpen={() => onOpen(hit)} className="flex-col items-stretch gap-0.5 py-2">
+      <span className="flex min-w-0 items-baseline gap-2">
+        <span className="min-w-0 flex-1 truncate font-code text-ui text-text">{hit.path}</span>
+        <span className="shrink-0 text-ui-sm text-muted tabular-nums">{memoryDate(hit.updated_at)}</span>
+        {hit.share === 'shareable' && <Badge>Shareable</Badge>}
+        {hit.state === 'quarantined' && <Badge tone="needs-you">Quarantined</Badge>}
+      </span>
+      <Excerpt body={hit.body} query={query} />
+      <span className="text-ui-sm text-muted">{`${stateWords[hit.state]} · ${trustWords[hit.trust]}`}</span>
+    </InsetListItem>
+  )
 
   const trusted = hits?.filter((h) => h.state !== 'quarantined') ?? []
   const untrusted = hits?.filter((h) => h.state === 'quarantined') ?? []

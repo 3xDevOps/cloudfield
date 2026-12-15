@@ -15,7 +15,7 @@ import type { MemoryEntry, MemoryListResult } from '@/lib/memory-types'
 import { cn } from '@/lib/utils'
 import { EntryEditor, MemoryDocument } from '@/routes/settings/memory-document'
 import { EntryList, FolderHeader, nameOf } from '@/routes/settings/memory-entries'
-import { type Folder, FolderColumn, folderOf, FolderStrip, memoryFolders, PhoneFolderList, quarantinedKey, reviewKey } from '@/routes/settings/memory-folders'
+import { type Folder, FolderColumn, folderOf, FolderStrip, listEntries, memoryFolders, PhoneFolderList, quarantinedKey, reviewKey } from '@/routes/settings/memory-folders'
 import { ForgetDialog, type ForgetTarget } from '@/routes/settings/memory-forget'
 import { EntryHistory } from '@/routes/settings/memory-history'
 import { PortableSection } from '@/routes/settings/memory-portable'
@@ -118,8 +118,8 @@ export function MemoryBrowser({ client }: { client: Api }) {
   useEffect(() => {
     if (!listKey || listKey === 'rules/') return
     let live = true
-    client.assistantMemoryList({ folder: listKey }).then(
-      (result) => live && setListed({ key: listKey, entries: result.entries ?? [] }),
+    listEntries(client, listKey).then(
+      (entries) => live && setListed({ key: listKey, entries }),
       (err: unknown) => live && setListed({ key: listKey, error: errorSentence(err) }),
     )
     return () => {
@@ -248,8 +248,8 @@ export function MemoryBrowser({ client }: { client: Api }) {
   )
 
   const limits = overview.kind === 'ready' ? overview.value.limits : undefined
-  const atLimit = limits && (limits.entries >= limits.entries_max || limits.bytes >= limits.bytes_max)
-  const nearLimit = limits && !atLimit && (limits.entries >= limits.entries_max * 0.9 || limits.bytes >= limits.bytes_max * 0.9)
+  const atLimit = limits && (limits.active >= limits.active_limit || limits.bytes >= limits.bytes_limit)
+  const nearLimit = limits && !atLimit && (limits.active >= limits.active_limit * 0.9 || limits.bytes >= limits.bytes_limit * 0.9)
   const reviewLink = <Button variant="link" className="text-ui" onClick={() => go(reviewKey)}>Keep or remove</Button>
   const number = (n: number) => n.toLocaleString('en-US')
   const notices: ReactNode[] = [
@@ -258,8 +258,8 @@ export function MemoryBrowser({ client }: { client: Api }) {
     enabled === false && <Callout key="off" tone="neutral">Memory is off. Your Assistant does not read or write memory. Your rules still apply. You can still read, edit and forget everything here.</Callout>,
     assistantOn && status?.temporary && <Callout key="temporary" tone="neutral">Your current conversation is temporary: your Assistant does not read or write memory in it until New conversation. Rules still apply.</Callout>,
     assistantAllowed && status?.use_assistant === false && <Callout key="assistant-off" tone="neutral">The Assistant is off. Everything here stays readable, and Edit and Forget work.</Callout>,
-    atLimit && <Callout key="limit" tone="needs-you">{`${number(limits.entries_max)} of ${number(limits.entries_max)} entries. New entries are refused until you remove some. `}{reviewLink}</Callout>,
-    nearLimit && <Callout key="limit" tone="neutral">{`${number(limits.entries)} of ${number(limits.entries_max)} entries. At the limit your Assistant cannot write new ones. `}{reviewLink}</Callout>,
+    atLimit && <Callout key="limit" tone="needs-you">{`${number(limits.active_limit)} of ${number(limits.active_limit)} entries. New entries are refused until you remove some. `}{reviewLink}</Callout>,
+    nearLimit && <Callout key="limit" tone="neutral">{`${number(limits.active)} of ${number(limits.active_limit)} entries. At the limit your Assistant cannot write new ones. `}{reviewLink}</Callout>,
   ].filter(Boolean)
 
   if (overview.kind === 'failed') {
@@ -272,7 +272,7 @@ export function MemoryBrowser({ client }: { client: Api }) {
   }
 
   const total = folders.reduce((n, f) => n + (f.folder === 'log/' ? 0 : f.count), 0)
-  const quarantined = overview.kind === 'ready' ? overview.value.quarantined ?? 0 : 0
+  const quarantined = overview.kind === 'ready' ? overview.value.limits?.quarantined ?? 0 : 0
   const review = overview.kind === 'ready' ? overview.value.review ?? 0 : 0
   const firstUse = overview.kind === 'ready' && total === 0 && quarantined === 0
   const onRules = () => useStore.getState().navigate('settings', { section: 'rules' })
@@ -349,13 +349,13 @@ export function MemoryBrowser({ client }: { client: Api }) {
 
   const listPane = (() => {
     if (query) {
-      return <div className="p-3"><SearchResults client={client} query={query} onOpenEntry={(hit) => open({ id: hit.id, path: hit.path ?? '' })} onOpenQuestion={(id) => useStore.getState().navigate('needs-you', { question: id })} /></div>
+      return <div className="p-3"><SearchResults client={client} query={query} onOpen={(e) => open(e)} /></div>
     }
     if (!folder) return null
     const rows = listedHere?.entries
     if (listedHere?.error) return <Callout tone="failed" role="alert" className="m-3">{listedHere.error}</Callout>
     if (listKey === quarantinedKey) {
-      return rows ? <QuarantinedList entries={rows} count={limits?.quarantined ?? rows.length} max={limits?.quarantined_max ?? 50} selected={entry?.id} onOpen={(e) => open(e)} /> : <EntriesSkeleton />
+      return rows ? <QuarantinedList entries={rows} count={limits?.quarantined ?? rows.length} max={limits?.quarantined_limit ?? 50} selected={entry?.id} onOpen={(e) => open(e)} /> : <EntriesSkeleton />
     }
     if (listKey === reviewKey) {
       return rows
@@ -419,7 +419,7 @@ export function MemoryBrowser({ client }: { client: Api }) {
         {search}
         {notices}
         {query
-          ? <SearchResults client={client} query={query} onOpenEntry={(hit) => open({ id: hit.id, path: hit.path ?? '' })} onOpenQuestion={(id) => useStore.getState().navigate('needs-you', { question: id })} />
+          ? <SearchResults client={client} query={query} onOpen={(e) => open(e)} />
           : skeleton && overview.kind === 'loading' ? <FolderSkeleton /> : overview.kind === 'ready' && <div id="memory-browser"><PhoneFolderList {...folderProps} /></div>}
         {!query && firstUse && document}
         {portable && <PortableSection client={client} onImported={reload} />}

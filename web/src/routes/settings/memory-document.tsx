@@ -12,7 +12,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { errorSentence } from '@/lib/format'
 import type { MemoryEntry, MemoryShare } from '@/lib/memory-types'
 import { cn } from '@/lib/utils'
-import { memoryCaption, memoryDate } from '@/routes/settings/memory-caption'
+import { memoryCaption, memoryDate, sourceOf } from '@/routes/settings/memory-caption'
 import { entryBadges } from '@/routes/settings/memory-entries'
 import type { Folder } from '@/routes/settings/memory-folders'
 import { ShareControl } from '@/routes/settings/memory-share'
@@ -28,8 +28,8 @@ const bodyOverrides: Components = {
 
 /** Where Open the source goes, or nothing when the source has no page the member can open. */
 export function sourceRoute(e: MemoryEntry, assistantOn: boolean): Route | undefined {
-  const ref = e.source_ref ?? ''
-  switch (e.source_kind) {
+  const { kind, ref } = sourceOf(e.source)
+  switch (kind) {
     case 'question': return ref ? { name: 'needs-you', params: { question: ref } } : undefined
     case 'session': return ref ? { name: 'run', params: { runId: ref } } : undefined
     case 'grant': return { name: 'settings', params: { section: 'approval-rules' } }
@@ -97,9 +97,9 @@ function HeaderFields({ entry, workspace }: { entry: MemoryEntry; workspace: str
   const rows: [string, string | undefined][] = [
     ['id', entry.id], ['path', entry.path], ['kind', entry.kind], ['effect', entry.effect], ['scope', entry.workspace_id ? workspace : 'all'],
     ['share', entry.share], ['state', entry.state], ['written_by', entry.written_by],
-    ['source', entry.source_ref ? `${entry.source_kind}:${entry.source_ref}` : entry.source_kind], ['trust', entry.trust],
+    ['source', entry.source], ['trust', entry.trust],
     ['confirmed', String(entry.confirmed)], ['said_at', entry.said_at], ['reason', entry.reason],
-    ['until', entry.until_at?.slice(0, 10) ?? entry.until_event], ['supersedes', entry.supersedes], ['version', String(entry.version)],
+    ['until', entry.until], ['supersedes', entry.supersedes], ['version', String(entry.version)],
   ]
   return (
     <Collapsible>

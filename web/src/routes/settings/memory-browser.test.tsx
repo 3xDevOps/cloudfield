@@ -36,7 +36,7 @@ describe('Settings › Memory with the Assistant memory', () => {
   })
 
   it('lists every folder with its count in order', async () => {
-    show(memoryServer(sampleEntries(), { teams: [{ folder: 'team/shop/', count: 2, workspace_id: shop.id, workspace_name: 'shop' }] }))
+    show(memoryServer(sampleEntries(), { teams: [{ folder: 'team/shop', active: 2, quarantined: 0, retired: 0, superseded: 0 }] }))
     await waitFor(() => expect(folderNames()).toContain('Rules, 0 entries'))
     expect(folderNames()).toEqual([
       'Quarantined, 1 entry',
@@ -48,7 +48,7 @@ describe('Settings › Memory with the Assistant memory', () => {
       'Context, 2 entries',
       'Promises, 0 entries',
       'Private, 1 entry',
-      'Log, 2 entries, read-only',
+      'Log, 0 entries, read-only',
       'Team: shop, 2 entries, read-only',
     ])
   })
@@ -110,7 +110,7 @@ describe('Settings › Memory with the Assistant memory', () => {
     act(() => useStore.setState({ identityKey: 'member-b' }))
     view.rerender(<MemorySection client={second} />)
     expect(screen.queryByText('only-member-a')).toBeNull()
-    await act(async () => answer({ folders: [], quarantined: 0, review: 0 }))
+    await act(async () => answer({ folders: [], review: 0 }))
     expect(screen.queryByText('only-member-a')).toBeNull()
   })
 
@@ -133,10 +133,10 @@ describe('Settings › Memory with the Assistant memory', () => {
   })
 
   it('shows the entry limit at 900 and refuses wording at 1,000', async () => {
-    const near = show(memoryServer(sampleEntries(), { limits: { entries: 912 } }))
+    const near = show(memoryServer(sampleEntries(), { limits: { active: 912 } }))
     expect(await screen.findByText(/^912 of 1,000 entries\. At the limit your Assistant cannot write new ones\./)).toBeDefined()
     near.view.unmount()
-    show(memoryServer(sampleEntries(), { limits: { entries: 1000 } }))
+    show(memoryServer(sampleEntries(), { limits: { active: 1000 } }))
     expect(await screen.findByText(/^1,000 of 1,000 entries\. New entries are refused until you remove some\./)).toBeDefined()
   })
 
