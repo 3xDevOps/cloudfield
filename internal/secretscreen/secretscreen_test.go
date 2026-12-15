@@ -60,7 +60,7 @@ func TestTextRuleReplacesKnownShapes(t *testing.T) {
 		"DB_PASSWORD=hunter22":                                               "DB_PASSWORD=[secret]",
 		`"apiKey": "x"`:                                                      `"apiKey": [secret]`,
 		`"api_key": "abc"`:                                                   `"api_key": [secret]`,
-		"GITHUB_TOKEN: abc, next":                                            "GITHUB_TOKEN: [secret], next",
+		"GITHUB_TOKEN: abc, next":                                            "GITHUB_TOKEN: [secret]",
 		"client_credential=xyz":                                              "client_credential=[secret]",
 		"task-runner-abcdefghijklmnopqr and risk-level":                      "task-runner-abcdefghijklmnopqr and risk-level",
 		"the bearer token is missing":                                        "the bearer token is missing",
@@ -112,12 +112,6 @@ func TestListedPathsOfCredentialFilesAreDropped(t *testing.T) {
 	}
 }
 
-func TestAShapeWithNoFieldsKeepsNothing(t *testing.T) {
-	if out, err := Reply(Shape{}, nil, json.RawMessage(`{"content":"x","extra":"y"}`)); err == nil {
-		t.Fatalf("Reply with no field list = %s; want it refused", out)
-	}
-}
-
 // TestFileWithAnyBeginLineIsRefusedWhole: a BEGIN line of any label, such
 // as an OpenVPN static key's, refuses the file and is a secret in text.
 func TestFileWithAnyBeginLineIsRefusedWhole(t *testing.T) {
@@ -131,10 +125,34 @@ func TestFileWithAnyBeginLineIsRefusedWhole(t *testing.T) {
 	}
 }
 
+func TestTextRuleCoversEmbeddedTokensAndWholeValues(t *testing.T) {
+	for in, want := range map[string]string{
+		"archive_xoxb-TESTONLY-123.txt":                    "archive_[secret].txt",
+		"build_sk-TESTONLYabcdefghijklmnop.log":            "build_[secret].log",
+		"Authorization: Bearer abc123":                     "Authorization: Bearer [secret]",
+		"DB_PASSWORD=,abcd":                                "DB_PASSWORD=[secret]",
+		"DB_PASSWORD=abc;defXYZ":                           "DB_PASSWORD=[secret]",
+		`{"password":"ab\"cdXYZ"}`:                         `{"password":[secret]}`,
+		"password: two words XYZ\nnext":                    "password: [secret]\nnext",
+		"postgres://o'neil:sampleXYZ@db.example/app":       "postgres://db.example/app",
+		"https://a.test/a,https://user:sampleXYZ@b.test/c": "https://a.test/a,https://b.test/c",
+	} {
+		if got := Text(in); got != want {
+			t.Errorf("Text(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestEveryPathOfAListedEntryIsJudged(t *testing.T) {
 	status := Shape{Fields: []string{"changes"}, Files: Files{List: "changes", Keys: []string{"path", "original_path"}}}
 	out, err := Reply(status, nil, json.RawMessage(`{"changes":[{"path":"example","original_path":"deploy/.env.local"},{"path":"a.go"}]}`))
 	if err != nil || strings.Contains(string(out), ".env") || !strings.Contains(string(out), "a.go") {
 		t.Fatalf("status with a rename from .env.local = %s, %v; want the rename dropped", out, err)
+	}
+}
+
+func TestAShapeWithNoFieldsKeepsNothing(t *testing.T) {
+	if out, err := Reply(Shape{}, nil, json.RawMessage(`{"content":"x","extra":"y"}`)); err == nil {
+		t.Fatalf("Reply with no field list = %s; want it refused", out)
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
@@ -290,15 +291,20 @@ func screen(v any) any {
 const secret = "[secret]"
 
 var (
-	urlPattern = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"'<>]+`)
-	shapes     = []*regexp.Regexp{
+	scheme = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://`)
+	shapes = []*regexp.Regexp{
 		regexp.MustCompile(`(?s)` + beginLine + `.*?(?:-----END [^\n]*?-----|$)`),
 		regexp.MustCompile(`gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+`),
-		regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{16,}`),
-		regexp.MustCompile(`\bxox[abposr]-[A-Za-z0-9-]+`),
 	}
-	bearer = regexp.MustCompile(`(?i)\b(bearer[ \t]+)[A-Za-z0-9._~+/=-]{8,}`)
-	pair   = regexp.MustCompile(`(?i)([A-Za-z0-9_.-]*(?:token|secret|password|passwd|api_key|apikey|private_key|credential)[A-Za-z0-9_.-]*["']?[ \t]*[:=][ \t]*)("[^"\n]*"|'[^'\n]*'|[^\s,;]+)`)
+	// prefixed are token shapes that start a word, which _ ends too.
+	prefixed = regexp.MustCompile(`(^|[^A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{16,}|xox[abposr]-[A-Za-z0-9-]+)`)
+	// bearer takes a credential of eight characters or more, or one that is
+	// not a plain word, so "the bearer token is" stays prose.
+	bearer = regexp.MustCompile(`(?i)\b(bearer[ \t]+)(?:[A-Za-z0-9._~+/=-]{8,}|[A-Za-z0-9._~+/=-]*[0-9._~+/=-][A-Za-z0-9._~+/=-]*)`)
+	// pair takes a quoted value to its closing quote, past escaped quotes,
+	// and any other value to the end of the line.
+	pair = regexp.MustCompile(`(?im)([A-Za-z0-9_.-]*(?:token|secret|password|passwd|api_key|apikey|private_key|credential)[A-Za-z0-9_.-]*["']?[ \t]*[:=][ \t]*)` +
+		`("(?:[^"\\\n]|\\.)*(?:"|$)|'(?:[^'\n]|'')*(?:'|$)|[^\n]+)`)
 )
 
 // Text is s with every URL cut to its scheme, host and plain path
@@ -308,20 +314,46 @@ var (
 // pair whose name says it is a token, secret, password, API key, private
 // key or credential.
 func Text(s string) string {
-	s = urlPattern.ReplaceAllStringFunc(s, screenURL)
+	s = screenURLs(s)
 	for _, re := range shapes {
 		s = re.ReplaceAllString(s, secret)
 	}
+	s = prefixed.ReplaceAllString(s, "${1}"+secret)
 	s = bearer.ReplaceAllString(s, "${1}"+secret)
 	return pair.ReplaceAllString(s, "${1}"+secret)
 }
 
+// screenURLs passes each URL in s through screenURL. A URL runs from its
+// scheme to the next space, double quote, angle bracket or URL.
+func screenURLs(s string) string {
+	starts := scheme.FindAllStringIndex(s, -1)
+	if starts == nil {
+		return s
+	}
+	var b strings.Builder
+	last := 0
+	for i, m := range starts {
+		end := len(s)
+		if i+1 < len(starts) {
+			end = starts[i+1][0]
+		}
+		if j := strings.IndexFunc(s[m[0]:end], func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(`"<>`, r) }); j >= 0 {
+			end = m[0] + j
+		}
+		b.WriteString(s[last:m[0]])
+		b.WriteString(screenURL(s[m[0]:end]))
+		last = end
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
 // screenURL keeps raw's scheme, host and path, with each path segment
 // longer than 24 characters or holding a digit replaced by *; userinfo,
-// query and fragment are dropped. Punctuation that ends a sentence stays
-// outside the URL.
+// query and fragment are dropped, and a URL that does not parse is
+// [secret] whole. Punctuation that ends a sentence stays outside the URL.
 func screenURL(raw string) string {
-	trimmed := strings.TrimRight(raw, ".,;:!?)]}")
+	trimmed := strings.TrimRight(raw, ".,;:!?)]}'")
 	u, err := url.Parse(trimmed)
 	if err != nil || u.Host == "" {
 		return secret + raw[len(trimmed):]
