@@ -187,22 +187,22 @@ func TestAssistantSeqFloorOnlyRises(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
 	ada := mustCreateMember(t, db).ID
-	for _, seq := range []int64{40, 12, 41} {
-		if err := db.RaiseAssistantSeqFloor(ctx, ada, seq); err != nil {
+	for _, step := range []struct{ raise, want int64 }{{40, 40}, {12, 40}, {41, 41}} {
+		if err := db.RaiseAssistantSeqFloor(ctx, ada, step.raise); err != nil {
 			t.Fatal(err)
 		}
+		row, err := db.GetAssistantSession(ctx, ada)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row.LastSeq != step.want {
+			t.Fatalf("floor after raising to %d = %d, want %d", step.raise, row.LastSeq, step.want)
+		}
 	}
-	row, err := db.GetAssistantSession(ctx, ada)
-	if err != nil {
+	if _, err := db.ResetAssistantSession(ctx, ada); err != nil {
 		t.Fatal(err)
 	}
-	if row.LastSeq != 41 {
-		t.Fatalf("floor = %d, want 41", row.LastSeq)
-	}
-	if _, err = db.ResetAssistantSession(ctx, ada); err != nil {
-		t.Fatal(err)
-	}
-	if row, _ = db.GetAssistantSession(ctx, ada); row.LastSeq != 41 {
-		t.Fatalf("floor after a reset = %d, want 41", row.LastSeq)
+	if row, _ := db.GetAssistantSession(ctx, ada); row == nil || row.LastSeq != 41 {
+		t.Fatalf("session after a reset = %+v, want floor 41", row)
 	}
 }
