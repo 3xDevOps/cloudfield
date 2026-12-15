@@ -10,6 +10,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/class"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -82,7 +83,7 @@ func (a AnswerQuestions) Check(c Call, f CallFacts) Verdict {
 	if bad := decode(a, f, &own); bad != "" {
 		return refuse(reason.ReadError, bad)
 	}
-	if bad := bound(c, f.Common, own.ID); bad != "" {
+	if bad := bound(c, f.Common, own.ID, own.Run.ID, own.Question.Run); bad != "" {
 		return refuse(reason.ReadError, bad)
 	}
 	com := f.Common
@@ -100,7 +101,7 @@ func (a AnswerPermissions) Check(c Call, f CallFacts) Verdict {
 	if bad := decode(a, f, &own); bad != "" {
 		return refuse(reason.ReadError, bad)
 	}
-	if bad := bound(c, f.Common, own.Permission.RequestID); bad != "" {
+	if bad := bound(c, f.Common, own.Permission.RequestID, own.Permission.Run.ID); bad != "" {
 		return refuse(reason.ReadError, bad)
 	}
 	com := f.Common
@@ -111,8 +112,22 @@ func (a AnswerPermissions) Check(c Call, f CallFacts) Verdict {
 		listed = slices.Collect(maps.Keys(kinds))
 	}
 	an := class.AnswerFacts{Kind: class.AnswerPermission, Option: c.Option}
-	return judge(a.Capability(), a.Step(), com, answer(com, class.QuestionFacts{}, an, c, listed))
+	base := answer(com, class.QuestionFacts{}, an, c, listed)
+	return judge(a.Capability(), a.Step(), com, func() (reason.Reason, string) {
+		code, detail := base()
+		if code != "" && code != reason.BringClass {
+			return code, detail
+		}
+		if kind := kinds[c.Option]; !slices.Contains(onceKinds, kind) {
+			return reason.Floor, kind
+		}
+		return code, detail
+	})
 }
+
+// onceKinds are the only option kinds a permission reply is given alone
+// with, whatever the request's kind.
+var onceKinds = []string{class.OptionAllowOnce, class.OptionRejectOnce}
 
 // decode reads f's own facts into own, or says why they cannot be used:
 // facts of an older condition version, or no own section.
@@ -130,10 +145,15 @@ func decode(cond Condition, f CallFacts, own any) string {
 }
 
 // bound says why facts read for one call cannot decide c: another member,
-// session or item.
-func bound(c Call, com Common, item string) string {
+// session or item, or own facts of another session than runs names.
+func bound(c Call, com Common, item string, runs ...domain.RunID) string {
 	if c.Member != com.Member || c.Run != com.Run || c.Item != item || item == "" {
 		return fmt.Sprintf("facts of %s/%s/%s, call %s/%s/%s", com.Member, com.Run, item, c.Member, c.Run, c.Item)
+	}
+	for _, run := range runs {
+		if run != c.Run {
+			return fmt.Sprintf("facts of item %s in %s, call in %s", item, run, c.Run)
+		}
 	}
 	return ""
 }

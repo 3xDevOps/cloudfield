@@ -186,6 +186,15 @@ func TestPermissionPassesOnlyOnceOptions(t *testing.T) {
 			t.Fatalf("option %s (%s): %+v", option, kinds[option], v)
 		}
 	}
+	elicit := openRequest(map[string]string{"accept": "", "decline": ""})
+	elicit.Permission.Kind = class.RequestQuestion
+	g := withOwn(t, reply("accept"), passing(), elicit)
+	if v := (carry.AnswerPermissions{}).Check(reply("accept"), g); v.Code != reason.Floor {
+		t.Fatalf("an option of no once kind on a request of kind question: %+v", v)
+	}
+	if ok, code := could(t, store.CapAnswerPermissions, g, carry.Assume{}); ok {
+		t.Fatalf("could pass a request of kind question: %s", code)
+	}
 	f := permissionFacts(t, passing(), map[string]string{"y": "allow_once"})
 	if v := (carry.AnswerPermissions{}).Check(carry.Call{Member: "mem-a", Run: "run-1", Item: "req-1", Option: "y", Values: true}, f); v.Code != reason.FreeText {
 		t.Fatalf("form values: %+v", v)
@@ -380,6 +389,20 @@ func TestFactsDecideOnlyTheirOwnCall(t *testing.T) {
 		if v := (carry.AnswerQuestions{}).Check(c, f); v.Code != reason.ReadError || v.Reason == "" {
 			t.Fatalf("%s: %+v", name, v)
 		}
+	}
+	movedQuestion := openQuestion()
+	movedQuestion.Question.Run = "run-2"
+	movedRun := openQuestion()
+	movedRun.Run.ID = "run-2"
+	for name, own := range map[string]carry.QuestionOwn{"a question of another session": movedQuestion, "a session record of another session": movedRun} {
+		if v := (carry.AnswerQuestions{}).Check(ask("a"), withOwn(t, ask("a"), passing(), own)); v.Code != reason.ReadError {
+			t.Fatalf("%s: %+v", name, v)
+		}
+	}
+	movedRequest := openRequest(map[string]string{"y": "allow_once"})
+	movedRequest.Permission.Run.ID = "run-2"
+	if v := (carry.AnswerPermissions{}).Check(reply("y"), withOwn(t, reply("y"), passing(), movedRequest)); v.Code != reason.ReadError {
+		t.Fatalf("a request of another session: %+v", v)
 	}
 	closed := openQuestion()
 	closed.Open = false
