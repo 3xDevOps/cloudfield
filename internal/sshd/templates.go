@@ -2,6 +2,9 @@ package sshd
 
 import (
 	"context"
+	"time"
+
+	"github.com/robfig/cron/v3"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -16,6 +19,8 @@ type TemplateService interface {
 	// Save creates or replaces a template, validating its prompt,
 	// parameters, and mode, and stamping the stored identity into t.
 	Save(ctx context.Context, t *store.Template) error
+	// Check validates a template as Save does, saving nothing.
+	Check(ctx context.Context, t *store.Template) error
 	// Delete removes a template and its schedule.
 	Delete(ctx context.Context, workspace domain.WorkspaceID, name string) error
 	// Launch renders a template and launches it as member through the
@@ -32,4 +37,7 @@ type TemplateService interface {
 	// DeleteSchedule removes a template's cron rule; a non-empty owner
 	// removes only owner's.
 	DeleteSchedule(ctx context.Context, workspace domain.WorkspaceID, template string, owner domain.MemberID) error
+	// Rule parses a cron rule as SaveSchedule does and returns its next
+	// fire on the scheduler's clock.
+	Rule(spec string) (cron.Schedule, time.Time, error)
 }

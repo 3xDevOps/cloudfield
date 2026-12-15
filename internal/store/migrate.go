@@ -4211,6 +4211,12 @@ CREATE TABLE run_checkout_refusals (
 ALTER TABLE run_publish_refusals ADD COLUMN told_at INTEGER;
 UPDATE run_publish_refusals SET told_at = updated_at WHERE outcome = 'checkout-kept';
 `,
+	// v177: the assistant cards a push joined to a summary or queued for
+	// the digest are recorded too, with own 0: a restarted server neither
+	// tells of them again nor withdraws a notification they never had.
+	`
+ALTER TABLE push_cards ADD COLUMN own INTEGER NOT NULL DEFAULT 1 CHECK (own IN (0, 1));
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

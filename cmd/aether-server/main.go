@@ -358,6 +358,7 @@ type serveOptions struct {
 	edgeURL              *edgeURLValue
 	edgeReviewer         *bool
 	assistantAccess      *bool
+	assistantActions     *bool
 	conflictCoordination *bool
 	assistantMemory      *bool
 	agentUpdate          *bool
@@ -411,6 +412,8 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 			"with cloudfield member link --reviewer; changed only on this host")
 	o.assistantAccess = fs.Bool("assistant-access", false,
 		"let each member's assistant use the reads its guide lists under \"What it reads\" (docs/assistant.md)")
+	o.assistantActions = fs.Bool("assistant-actions", false,
+		"let each member's assistant offer the actions its guide lists under \"What it does on a card\" (docs/assistant.md); needs -assistant-access")
 	o.conflictCoordination = fs.Bool("conflict-coordination", true, "let overlapping sessions exchange coordination messages")
 	o.assistantMemory = fs.Bool("assistant-memory", false,
 		"let the Assistant keep memory and rules: memory tools, MEMORY.md, Settings → Memory's documents, Settings → Rules, rule and memory chips, and aether_present's rule kind (default off until release M1's proof)")
@@ -490,6 +493,9 @@ func serve(args []string) error {
 	if configErr != nil {
 		return configErr
 	}
+	if *o.assistantActions && !*o.assistantAccess {
+		return errors.New("-assistant-actions needs -assistant-access: turn both on, or neither")
+	}
 
 	var harnesses map[string]scheduler.HarnessSpec
 	if *o.agentDefinitions != "" {
@@ -551,7 +557,8 @@ func serve(args []string) error {
 		EdgeReviewer: *o.edgeReviewer,
 		ConfigPath:   *configPath,
 
-		AssistantAccess: *o.assistantAccess,
+		AssistantAccess:  *o.assistantAccess,
+		AssistantActions: *o.assistantActions,
 
 		CoordinationDisabled: !*o.conflictCoordination,
 

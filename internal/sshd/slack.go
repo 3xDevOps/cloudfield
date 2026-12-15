@@ -27,7 +27,16 @@ type SlackService interface {
 	// ends because of why, done from from; with devices non-nil, only to a
 	// link made from one of them. No such link is no error.
 	Farewell(ctx context.Context, member domain.MemberID, devices []domain.DeviceID, why, from string) error
+	// UnlinkShown removes member's link while shown accepts it as it is
+	// now, after posting that link its last message, why done from from.
+	// A link made since is kept and the error is ErrSlackLinkChanged; a
+	// last message that failed is in the result.
+	UnlinkShown(ctx context.Context, member domain.MemberID, shown func(protocol.SlackLink) bool, why, from string) (protocol.SlackUnlinkResult, error)
 }
+
+// ErrSlackLinkChanged refuses an unlink of a link that is no longer the
+// member's.
+var ErrSlackLinkChanged = errors.New("sshd: the Slack link changed")
 
 // endSlackLink sends the last message of member's Slack link before what
 // why names ends or replaces it; with devices non-nil, only a link made
@@ -88,26 +97,48 @@ func (s *Server) slackLink(ctx context.Context, member domain.MemberID, _ json.R
 	return out, nil
 }
 
-func (s *Server) slackUnlink(ctx context.Context, member domain.MemberID, _ json.RawMessage) (any, *protocol.Error) {
+func (s *Server) slackUnlink(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
 	const method = protocol.MethodSlackUnlink
 	svc, perr := s.slack(method)
 	if perr != nil {
 		return nil, perr
 	}
-	sendErr := s.endSlackLink(ctx, member, nil, "you unlinked it", s.callerText(ctx))
-	link, err := svc.Unlink(ctx, member)
-	if errors.Is(err, store.ErrNotFound) {
+	var out protocol.SlackUnlinkResult
+	var err error
+	if fromAssistant(ctx) {
+		out, err = s.slackUnlinkShown(ctx, svc, member, params)
+	} else {
+		sendErr := s.endSlackLink(ctx, member, nil, "you unlinked it", s.callerText(ctx))
+		out.Link, err = svc.Unlink(ctx, member)
+		if sendErr != nil {
+			out.LastMessageError = sendErr.Error()
+		}
+	}
+	var refused *protocol.Error
+	switch {
+	case errors.As(err, &refused):
+		return nil, refused
+	case errors.Is(err, ErrSlackLinkChanged):
+		return nil, denied(method + ": nothing was unlinked: your Slack link changed after the card was made.")
+	case errors.Is(err, store.ErrNotFound):
 		return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf(
 			"%s: you have no Slack account linked; cloudfield slack link links one", method)}
-	}
-	if err != nil {
+	case err != nil:
 		return nil, rpcError(err)
 	}
 	noteChange(ctx)
-	slog.Info("sshd: slack unlinked", "member", member, "slack_user", link.UserID)
-	out := protocol.SlackUnlinkResult{Link: link}
-	if sendErr != nil {
-		out.LastMessageError = sendErr.Error()
-	}
+	slog.Info("sshd: slack unlinked", "member", member, "slack_user", out.Link.UserID)
 	return out, nil
+}
+
+// slackUnlinkShown removes, for member's Assistant, only the link its
+// approved card showed, and sends that link its last message.
+func (s *Server) slackUnlinkShown(ctx context.Context, svc SlackService, member domain.MemberID, params json.RawMessage) (protocol.SlackUnlinkResult, error) {
+	shown, perr := s.approvedCard(ctx, member, protocol.MethodSlackUnlink, params)
+	if perr != nil {
+		return protocol.SlackUnlinkResult{}, perr
+	}
+	return svc.UnlinkShown(ctx, member, func(l protocol.SlackLink) bool {
+		return factsStill(shown.Facts, []protocol.DailyFact{slackLinkFact(l)}) == nil
+	}, "you unlinked it", s.callerText(ctx))
 }

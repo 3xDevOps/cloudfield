@@ -366,4 +366,7 @@ func TestAShapeWithNoFieldsKeepsNothing(t *testing.T) {
 	if out, err := Reply(Shape{}, nil, json.RawMessage(`{"content":"x","extra":"y"}`)); err == nil {
 		t.Fatalf("Reply with no field list = %s; want it refused", out)
 	}
+	if out, err := Reply(Shape{}, nil, json.RawMessage(`{}`)); err != nil || string(out) != `{}` {
+		t.Fatalf("Reply with no field list of an empty reply = %s, %v; want it empty", out, err)
+	}
 }

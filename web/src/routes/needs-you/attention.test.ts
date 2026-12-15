@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AttentionItem } from '@/lib/types'
-import { byAttention } from '@/routes/needs-you/attention'
+import { askingByWorkspace, byAttention } from '@/routes/needs-you/attention'
 import type { RunTree, SidebarGroup } from '@/store/selectors'
 
 const tree = (id: string) => ({ run: { id }, children: [] }) as unknown as RunTree
@@ -44,6 +44,15 @@ describe('byAttention', () => {
       ['needs-you', 1, ['queued']],
       ['working', 1, ['busy']],
     ])
+  })
+
+  it('counts sessions, not Assistant cards', () => {
+    const groups: SidebarGroup[] = [{ key: 'needs-you', label: 'Needs you', runs: [tree('a'), tree('b')], count: 2 }]
+    const card: AttentionItem = { ...item('', 'assistant_card'), workspace_id: '' }
+    const items = [item('a', 'question'), item('b', 'permission'), card]
+    expect(byAttention(groups, items, 0).map((group) => [group.key, group.count, group.runs.length])).toEqual([['needs-you', 2, 2]])
+    expect(byAttention([], [card], 0)).toEqual([])
+    expect(askingByWorkspace(items)).toEqual({ ws: 2 })
   })
 
   it('leaves the groups alone until the list loads', () => {

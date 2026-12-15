@@ -89,7 +89,7 @@ func (s *Scheduler) addedLoginMounts(run *domain.Run, launcher domain.MemberID, 
 			return nil, EnvironmentPays(run.AccountLogin, payer)
 		}
 		// Empty, not absent: an image's own ENV would fill an absent one.
-		for _, key := range append(slices.Clone(profile.EnvPassthrough), signInKeys(profile.Name, run.Mode)...) {
+		for _, key := range append(slices.Clone(profile.EnvPassthrough), SignInKeys(profile.Name, run.Mode)...) {
 			if _, set := env[key]; !set {
 				env[key] = ""
 			}
