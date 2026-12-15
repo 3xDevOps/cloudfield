@@ -146,12 +146,15 @@ team notes and knowledge items it deletes. Making the card fetches nothing.
 `access_revoke` is refused before the card while the member has a session
 or a schedule in the workspace, naming each.
 
-A workspace card names the workspace and each member by name and id, and
-lists the members with access to the workspace. It reads again when you
-approve it the values it shows: the switches, origin, variables and egress
-hosts, the mirror, the member's access and when it was granted, the members
-with access, your subsession settings, the workspace's sessions, notes and
-your role. A settings change, an environment change, an access removal and
+A workspace card names the workspace and each member by name and id. It
+pins the workspace's owner and the members granted access as a count and a
+digest of their ids, so a card made before someone gained or lost access
+does not run; a rename does not change it. Server admins reach every
+workspace and are not counted. A card reads again when you approve it the
+values it shows: the switches, origin, variables and egress hosts, the
+mirror, the member's access and when it was granted, the owner and members
+granted access, your subsession settings, the workspace's sessions, notes
+and your role. A settings change, an environment change, an access removal and
 a delete check them again in the same step that writes. If one changed,
 nothing runs and the card names it.
 
@@ -215,7 +218,10 @@ grant revoke and a Linear disconnect compare them again in the step that
 writes, so a grant or key replaced while the card waited is kept. If one
 changed, nothing runs and the card
 names it, for example `Nothing was run: Your grant changed after the card
-was made. It was version 1; it is now version 2.`
+was made. It was version 1; it is now version 2.` A Linear key saved again
+as the disconnect runs is kept, and the Assistant reports
+`linear_disconnect did not finish: Nothing was removed: your saved Linear
+key changed while it was being removed.`
 
 ## Sessions
 

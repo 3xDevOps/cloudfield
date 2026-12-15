@@ -110,14 +110,15 @@ func workspaceCard[P any](capability permissions.Capability, workspaceOf func(P)
 				return protocol.DailyCard{}, perr
 			}
 			card.Lines = append(card.Lines, protocol.DailyLine{Label: "Workspace", Value: fmt.Sprintf("%s (%s)", a.name, a.workspace)})
-			card.Facts = append(card.Facts, protocol.DailyFact{Name: "people", Label: "Members with access", Value: people})
+			card.Facts = append(card.Facts, protocol.DailyFact{Name: "people", Label: "Owner and members granted access", Value: people})
 			return card, nil
 		})
 	}
 }
 
-// workspacePeople names the workspace's owner and every member granted
-// access, each by name and id.
+// workspacePeople is the count of the workspace's owner and the members
+// granted access to it, with a digest of their sorted ids: it fits a card
+// at any team size and changes only when who has access does.
 func (s *Server) workspacePeople(ctx context.Context, a *adminCard) (string, *protocol.Error) {
 	ws, err := s.cfg.Store.GetWorkspace(ctx, a.workspace)
 	if err != nil {
@@ -135,11 +136,12 @@ func (s *Server) workspacePeople(ctx context.Context, a *adminCard) (string, *pr
 		ids = append(ids, ws.OwnerID)
 	}
 	slices.Sort(ids)
-	names := make([]string, 0, len(ids))
-	for _, id := range slices.Compact(ids) {
-		names = append(names, fmt.Sprintf("%s (%s)", s.adminMemberName(ctx, a.member, id), id))
+	ids = slices.Compact(ids)
+	var joined strings.Builder
+	for _, id := range ids {
+		joined.WriteString(string(id) + "\n")
 	}
-	return strings.Join(names, ", "), nil
+	return fmt.Sprintf("%d (%s)", len(ids), sha256Hex([]byte(joined.String()))[:12]), nil
 }
 
 func denied(message string) *protocol.Error {

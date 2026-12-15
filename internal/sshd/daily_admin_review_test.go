@@ -2,6 +2,8 @@ package sshd
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -291,9 +293,6 @@ func TestAdminCardsIdentifyTargetsAndAffectedMembers(t *testing.T) {
 	if got := cardLine(card, "Workspace"); !strings.Contains(got, string(e.ws.ID)) || !strings.Contains(got, e.ws.Name) {
 		t.Errorf("workspace line = %q, want its name and id", got)
 	}
-	if got := cardFact(card, "people"); !strings.Contains(got, "Bob ("+string(bob.ID)+")") {
-		t.Errorf("people fact = %q, want everyone with access by name and id", got)
-	}
 	revoke := mustAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceAccessRevoke, protocol.WorkspaceAccessRevokeParams{WorkspaceID: string(e.ws.ID), MemberID: string(bob.ID)})
 	if got := cardLine(revoke, "Member"); !strings.Contains(got, string(bob.ID)) {
 		t.Errorf("member line = %q, want Bob's id", got)
@@ -304,6 +303,77 @@ func TestAdminCardsIdentifyTargetsAndAffectedMembers(t *testing.T) {
 	}
 	if perr := runAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceSettings, settings, card); perr == nil {
 		t.Error("settings after a new member got access ran, want refused")
+	}
+}
+
+// linearSavedAgain is a Linear service whose key is saved again, or whose
+// store fails, in the step that deletes it.
+type linearSavedAgain struct {
+	*api.Service
+	err error
+}
+
+func (l linearSavedAgain) DisconnectKey(domain.MemberID, string) error { return l.err }
+
+// TestLinearDisconnectReportsAKeySavedAgain: a disconnect whose key was
+// saved again as it ran answers that nothing was removed, and a store
+// error is reported as itself.
+func TestLinearDisconnectReportsAKeySavedAgain(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		err       error
+		wantReply string
+		wantError string
+	}{
+		{api.ErrKeyChanged, `"error":"Nothing was removed: your saved Linear key changed while it was being removed."`, ""},
+		{errors.New("linear: delete key: disk full"), "", "disk full"},
+	} {
+		keys := api.NewKeys(t.TempDir())
+		e := newTestEnv(t, func(c2 *Config) {
+			c2.AssistantActions = true
+			c2.Services.Linear = linearSavedAgain{Service: &api.Service{Keys: keys}, err: c.err}
+		})
+		if err := keys.Put(e.member.ID, "key-1"); err != nil {
+			t.Fatal(err)
+		}
+		card := mustAdminCard(t, e, e.member.ID, protocol.MethodLinearDisconnect, struct{}{})
+		out, perr := runAdminCardReply(t, e, e.member.ID, protocol.MethodLinearDisconnect, struct{}{}, card)
+		if c.wantReply != "" && (perr != nil || !strings.Contains(string(out), c.wantReply)) {
+			t.Errorf("disconnect of a key saved again = %s, %+v; want %s", out, perr, c.wantReply)
+		}
+		if c.wantError != "" && (perr == nil || !strings.Contains(perr.Message, c.wantError) || strings.Contains(perr.Message, "changed")) {
+			t.Errorf("disconnect with a store error = %+v; want the error itself", perr)
+		}
+	}
+}
+
+// TestMembersWithAccessFactFitsAnyTeamAndSurvivesARename: the pinned
+// access fact is a count and a digest of member ids, so it fits a card at
+// any team size and a rename does not end a waiting card.
+func TestMembersWithAccessFactFitsAnyTeamAndSurvivesARename(t *testing.T) {
+	t.Parallel()
+	e := workspaceCardEnv(t)
+	var first *domain.Member
+	for i := range 200 {
+		_, m := addMember(t, e, fmt.Sprintf("Member with a long display name number %03d", i), domain.RoleCollaborator, false)
+		if err := e.db.GrantWorkspace(t.Context(), e.ws.ID, m.ID, ""); err != nil {
+			t.Fatal(err)
+		}
+		if first == nil {
+			first = m
+		}
+	}
+	settings := protocol.WorkspaceSettingsParams{WorkspaceID: string(e.ws.ID), Questions: new(false)}
+	card := mustAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceSettings, settings)
+	got := cardFact(card, "people")
+	if !strings.HasPrefix(got, "200 (") || len(got) > 40 {
+		t.Fatalf("access fact = %q, want the count and a short digest", got)
+	}
+	if err := e.db.UpdateMemberDisplayName(t.Context(), first.ID, "Renamed"); err != nil {
+		t.Fatal(err)
+	}
+	if perr := runAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceSettings, settings, card); perr != nil {
+		t.Fatalf("settings after a rename = %+v, want it run", perr)
 	}
 }
 

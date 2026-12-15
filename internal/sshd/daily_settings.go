@@ -274,26 +274,30 @@ func linearKeyFact(key string) protocol.DailyFact {
 
 // linearDisconnect deletes member's saved Linear key. From the Assistant
 // it deletes only the key its approved card showed, compared as it
-// deletes: a key saved again since is kept.
-func (s *Server) linearDisconnect(ctx context.Context, svc LinearService, member domain.MemberID, params json.RawMessage) error {
+// deletes: a key saved again since is kept, and the reply's error says
+// nothing was removed.
+func (s *Server) linearDisconnect(ctx context.Context, svc LinearService, member domain.MemberID, params json.RawMessage) (any, error) {
 	if !fromAssistant(ctx) {
-		return svc.Disconnect(member)
+		return struct{}{}, svc.Disconnect(member)
 	}
 	shown, perr := s.approvedCard(ctx, member, protocol.MethodLinearDisconnect, params)
 	if perr != nil {
-		return perr
+		return nil, perr
 	}
 	key, err := svc.Key(member)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if perr := factsStill(shown.Facts, []protocol.DailyFact{linearKeyFact(key)}); perr != nil {
-		return perr
+		return nil, perr
 	}
-	if err := svc.DisconnectKey(member, key); err != nil {
-		return &protocol.Error{Code: protocol.CodeConflict, Message: "Nothing was run: your saved Linear key changed while it was being removed."}
+	err = svc.DisconnectKey(member, key)
+	if errors.Is(err, api.ErrKeyChanged) {
+		return struct {
+			Error string `json:"error"`
+		}{"Nothing was removed: your saved Linear key changed while it was being removed."}, nil
 	}
-	return nil
+	return struct{}{}, err
 }
 
 func (s *Server) slackUnlinkCard(ctx context.Context, member domain.MemberID, _ struct{}) (protocol.DailyCard, *protocol.Error) {

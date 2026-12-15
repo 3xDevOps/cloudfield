@@ -15,6 +15,9 @@ import (
 // ErrNotConnected means the member has saved no key.
 var ErrNotConnected = errors.New("linear: no key saved")
 
+// ErrKeyChanged means another key was saved than the one to delete.
+var ErrKeyChanged = errors.New("linear: another key is saved")
+
 // ErrConnected means the member has saved a key already.
 var ErrConnected = errors.New("linear: a key is saved already")
 
@@ -116,14 +119,18 @@ func (k *Keys) Delete(member domain.MemberID) error {
 	return k.delete(member)
 }
 
-// DeleteIfUnchanged deletes member's key only while it is still key, and
-// returns ErrNotConnected when member has no key.
+// DeleteIfUnchanged deletes member's key only while it is still key. It
+// returns ErrNotConnected when member has no key and ErrKeyChanged when
+// another key is saved.
 func (k *Keys) DeleteIfUnchanged(member domain.MemberID, key string) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	saved, err := k.Get(member)
-	if err != nil || saved != key {
+	if err != nil {
 		return err
+	}
+	if saved != key {
+		return ErrKeyChanged
 	}
 	return k.delete(member)
 }

@@ -154,6 +154,13 @@ func TestScheduleCardAcceptsTheRulesTheSchedulerAccepts(t *testing.T) {
 // showed card.
 func runAdminCard(t *testing.T, e *testEnv, member domain.MemberID, method string, params any, card protocol.DailyCard) *protocol.Error {
 	t.Helper()
+	_, perr := runAdminCardReply(t, e, member, method, params, card)
+	return perr
+}
+
+// runAdminCardReply is runAdminCard with the call's reply.
+func runAdminCardReply(t *testing.T, e *testEnv, member domain.MemberID, method string, params any, card protocol.DailyCard) (json.RawMessage, *protocol.Error) {
+	t.Helper()
 	raw := repoParams(t, params)
 	shown, err := json.Marshal(protocol.AssistantConfirmation{Method: method, Params: raw, Daily: &card})
 	if err != nil {
@@ -165,8 +172,7 @@ func runAdminCard(t *testing.T, e *testEnv, member domain.MemberID, method strin
 		State: protocol.AssistantCardRunning, CreatedAt: now, ExpiresAt: now.Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
-	_, perr := e.srv.AssistantLocal(member).Call(grants.WithVoucher(t.Context(), grants.Voucher{Card: id}), method, raw)
-	return perr
+	return e.srv.AssistantLocal(member).Call(grants.WithVoucher(t.Context(), grants.Voucher{Card: id}), method, raw)
 }
 
 func mustAdminCard(t *testing.T, e *testEnv, member domain.MemberID, method string, params any) protocol.DailyCard {

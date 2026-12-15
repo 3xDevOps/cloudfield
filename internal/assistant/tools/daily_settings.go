@@ -12,7 +12,7 @@ func init() {
 		protocol.MethodMemberColor:            {Params: protocol.MemberColorParams{}, Fields: []string{"member.color"}},
 		protocol.MethodMemberGit:              {Params: protocol.MemberGitParams{}, Fields: []string{"member.id"}},
 		protocol.MethodAgentLoginRename:       {Params: protocol.AgentLoginRenameParams{}},
-		protocol.MethodLinearDisconnect:       {Params: struct{}{}},
+		protocol.MethodLinearDisconnect:       {Params: struct{}{}, Fields: []string{"error"}},
 		protocol.MethodSlackUnlink:            {Params: struct{}{}, Fields: []string{"link.user_id", "link.team_id"}},
 		protocol.MethodConnectorRevoke:        {Params: protocol.ConnectorRevokeParams{}, Fields: []string{"connector.id"}},
 		protocol.MethodMemberInvitationRevoke: {Params: protocol.MemberInvitationRevokeParams{}},
