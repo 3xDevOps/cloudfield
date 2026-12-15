@@ -1138,30 +1138,6 @@ Never sign the `cloudfield` CLI in inside a session or your environment terminal
 client key would sit in your home, where every session can read it and act as you,
 including approving the assistant's cards.
 
-### Assistant connection sign-in
-
-Connection requests go from the server directly to public HTTPS endpoints.
-The server checks the destination at each dial, verifies the certificate
-and refuses redirects. Each decoded reply can contain up to 1 MiB.
-A call has 30 seconds, including setup and refresh.
-
-For OAuth, the server binds the issuer, endpoints, client and requested
-scopes to the approved configuration. A change requires approval and a
-new sign-in. The server uses PKCE with S256. Finish sign-in within
-10 minutes.
-
-- With `cfd gui`, use a linked device. The return goes to
-  `http://127.0.0.1:<port>/connection/callback`. Local sign-in requires a
-  client that accepts any loopback port.
-- For a fixed callback, use the HTTPS dashboard. Its return path is
-  `/connection/callback` on the configured dashboard origin. Open the
-  browser on the same tailnet device and return to the Cloudfield tab
-  where you started sign-in. On a phone, reopen the app.
-
-The return page only records the result. The initiating device or dashboard
-tab finishes the exchange. The server checks membership and access again
-before saving the [sign-in](privacy.md#connection-sign-ins).
-
 ## Remote development and browser isolation
 
 A session can have development terminals, a shared app browser (a headless Chromium

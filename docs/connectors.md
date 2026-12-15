@@ -1,8 +1,5 @@
 # ChatGPT and Claude connectors
 
-To let your Cloudfield Assistant use another server’s tools, see
-[Tools for your Assistant](assistant-connections.md).
-
 A connector is a custom MCP connector in ChatGPT or Claude that points at your
 Cloudfield server. Once you add one, you can launch sessions, see what needs
 you, answer agents, and check pull requests from a chat in ChatGPT or Claude,

@@ -593,25 +593,6 @@ from before the assistant had its own container is in your home;
 [assistant.md](assistant.md#earlier-assistant-state-in-your-home) says how to
 delete it.
 
-### Connection sign-ins
-
-When you connect a service for the Assistant, Cloudfield saves your sign-in
-on the server for your use. The server stores OAuth client registrations
-and each member's tokens in separate `0600` files under
-`<data-dir>/connections/` (`0700`). A server administrator with file
-access can read them. They stay out of sessions, Assistant homes and
-`cfd export --logins`.
-
-The server sends a pasted token only to the configured service. It sends
-an OAuth client secret and refresh token only to the approved token
-endpoint. Your browser visits the authorization site. The browser return
-and unfinished sign-in stay in memory for up to ten minutes.
-
-**Sign out** removes your saved sign-in from Cloudfield. To revoke access
-at the service, open its settings. Changing or disabling a connection
-clears the sign-ins for that configuration. Removing a member or merging
-one into another clears the removed member's sign-ins.
-
 ## Team memory
 
 Team memory is a store of short notes per workspace, kept in
