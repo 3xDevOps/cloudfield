@@ -61,6 +61,9 @@ func (f *fakeConfiner) Record(_ context.Context, run domain.RunID, c carry.Confi
 	if f.newest == nil {
 		f.newest = map[domain.RunID]carry.Confinement{}
 	}
+	if c.StartedAt.IsZero() {
+		c.StartedAt = time.Now()
+	}
 	f.newest[run] = c
 	f.recorded = append(f.recorded, c)
 	return nil
@@ -387,14 +390,15 @@ func TestColdChildOfConfinedTakenOverParent(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, func(cfg *Config) {
 		cfg.Egress = fakeEgress{"HTTPS_PROXY": "http://172.30.0.1:3128"}
+		withCarriedFake(cfg)
 	})
 	confiner := confinerOver(e.db, marksOf{})
 	e.sched.SetConfiner(confiner)
-	parent, _ := e.launchFake(t, "parent")
+	parent := e.launchCarriedFake(t, "parent", domain.LaunchTUI)
 	if err := confiner.Record(t.Context(), parent.ID, carry.Confinement{Confined: true, Sandbox: "sbx-parent"}); err != nil {
 		t.Fatal(err)
 	}
-	child := launchChildRun(t, e, parent, "fake", domain.LaunchTUI)
+	child := launchChildRun(t, e, parent, carriedFake, domain.LaunchTUI)
 	c := e.rt.byName(string(child.ID))
 	if c == nil {
 		t.Fatalf("no container for the child %s", child.ID)

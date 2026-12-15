@@ -803,7 +803,7 @@ func TestSetupNamesAgentsThatAreNotCarried(t *testing.T) {
 		t.Fatal("digest changed with the ordinary agents")
 	}
 	if len(f.Ordinary) != 2 || f.Ordinary[0].Agent != "codex" || f.Ordinary[0].Reason != "home_links" ||
-		!strings.HasSuffix(f.Ordinary[0].Line, "with your GitHub login: a credential path in its home is a link.") ||
+		!strings.HasSuffix(f.Ordinary[0].Line, "with your GitHub login: a login file of its agent is a link.") ||
 		f.Ordinary[0].Detail != "File: ~/.codex/auth.json" ||
 		f.Ordinary[1].Agent != "opencode" || !strings.HasSuffix(f.Ordinary[1].Line, "start as carried sessions: read login: file too large") {
 		t.Fatalf("ordinary = %+v", f.Ordinary)

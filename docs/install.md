@@ -78,6 +78,9 @@ run: sudo ln -s aether /usr/local/bin/cloudfield && sudo ln -s aether /usr/local
 
 - Linux on amd64 or arm64 with systemd running and root access for setup.
   A headless server is fine. Windows and macOS run only clients.
+- `/proc` mounted, as systemd mounts it. The server opens directories in
+  checkouts and homes through `/proc/self/fd`; without it those opens fail
+  with `rootfs: retain directory "<name>": ...`.
 - **Developer nightly.** Check `uname -r` for Linux 5.14 or newer.
   Naming which session holds a lock on a home file (`home.locks`,
   [local-gateway.md](local-gateway.md)) needs Linux 5.14 or newer, whose

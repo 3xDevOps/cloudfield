@@ -9,11 +9,13 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 
+	"github.com/3xDevOps/cloudfield/internal/carry/credscan"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 )
@@ -61,8 +63,11 @@ type Reopened []ReopenedCheckout
 // branch there. origins names each workspace's origin remote, and
 // copyObjects is CreateRunCheckoutAt's. carried is true when the session's
 // sandbox is or ever was confined; only then does a kept checkout take its
-// origin from origins. A failure leaves nothing it made.
-func (e *Engine) ReopenRunCheckout(ctx context.Context, run *domain.Run, origins map[domain.WorkspaceID]string, copyObjects, carried bool) (Reopened, error) {
+// origin from origins. A resetAfter other than "" is the confined sandbox
+// whose writes to the git settings of each kept checkout this start, which
+// is not confined, replaces (ResetCarriedGit). A failure leaves nothing it
+// made.
+func (e *Engine) ReopenRunCheckout(ctx context.Context, run *domain.Run, origins map[domain.WorkspaceID]string, copyObjects, carried bool, resetAfter string) (Reopened, error) {
 	repos := append([]domain.RunRepo{{WorkspaceID: run.WorkspaceID, Branch: run.Branch, BaseBranch: run.BaseBranch, BaseCommit: run.BaseCommit, Key: run.ID}}, run.Extras...)
 	out := make(Reopened, len(repos))
 	errs := make([]error, len(repos))
@@ -74,7 +79,7 @@ func (e *Engine) ReopenRunCheckout(ctx context.Context, run *domain.Run, origins
 			last = run.LastCommit
 		}
 		wg.Go(func() {
-			out[i], errs[i] = e.reopenCheckout(ctx, r, last, origins[r.WorkspaceID], copyObjects, carried)
+			out[i], errs[i] = e.reopenCheckout(ctx, r, last, origins[r.WorkspaceID], copyObjects, carried, resetAfter)
 			if errs[i] != nil && i > 0 {
 				errs[i] = fmt.Errorf("repo %q (workspace %s): %w", r.Name, r.WorkspaceID, errs[i])
 			}
@@ -87,7 +92,7 @@ func (e *Engine) ReopenRunCheckout(ctx context.Context, run *domain.Run, origins
 	return out, nil
 }
 
-func (e *Engine) reopenCheckout(ctx context.Context, r domain.RunRepo, last, origin string, copyObjects, carried bool) (ReopenedCheckout, error) {
+func (e *Engine) reopenCheckout(ctx context.Context, r domain.RunRepo, last, origin string, copyObjects, carried bool, resetAfter string) (ReopenedCheckout, error) {
 	checkout, err := e.checkoutPath(r.Key)
 	if err != nil {
 		return ReopenedCheckout{}, err
@@ -97,7 +102,7 @@ func (e *Engine) reopenCheckout(ctx context.Context, r domain.RunRepo, last, ori
 		return ReopenedCheckout{}, err
 	}
 	if kept {
-		if err = e.reoriginKept(ctx, r.Key, checkout, origin, carried); err != nil {
+		if err = e.reoriginKept(ctx, r.Key, checkout, origin, carried, resetAfter); err != nil {
 			return ReopenedCheckout{}, err
 		}
 		return ReopenedCheckout{Key: r.Key, How: ReopenReused, Path: checkout}, nil
@@ -238,8 +243,8 @@ func (e *Engine) KeptCheckoutOf(key domain.RunID) (KeptRunCheckout, error) {
 
 // ReoriginRunCheckout gives each of run's checkouts still on disk the
 // origin origins names for its workspace, as a reopen gives a checkout it
-// keeps; carried is ReopenRunCheckout's.
-func (e *Engine) ReoriginRunCheckout(ctx context.Context, run *domain.Run, origins map[domain.WorkspaceID]string, carried bool) error {
+// keeps; carried and resetAfter are ReopenRunCheckout's.
+func (e *Engine) ReoriginRunCheckout(ctx context.Context, run *domain.Run, origins map[domain.WorkspaceID]string, carried bool, resetAfter string) error {
 	repos := append([]domain.RunRepo{{WorkspaceID: run.WorkspaceID, Key: run.ID}}, run.Extras...)
 	for _, r := range repos {
 		checkout, err := e.checkoutPath(r.Key)
@@ -251,7 +256,7 @@ func (e *Engine) ReoriginRunCheckout(ctx context.Context, run *domain.Run, origi
 			return err
 		}
 		if kept {
-			if err = e.reoriginKept(ctx, r.Key, checkout, origins[r.WorkspaceID], carried); err != nil {
+			if err = e.reoriginKept(ctx, r.Key, checkout, origins[r.WorkspaceID], carried, resetAfter); err != nil {
 				return err
 			}
 		}
@@ -265,22 +270,46 @@ func (e *Engine) ReoriginRunCheckout(ctx context.Context, run *domain.Run, origi
 // checkout keeps its origin. Of a
 // session not carried, only a checkout whose origin is the endpoint is
 // changed, and one whose git configuration names no endpoint runs no git.
+// A host checkout given the endpoint also loses its redirects
+// (DropRedirects), and one given resetAfter its git settings (resetKept).
 // A VM checkout's origin is its metadata's, which its VM applies at the
-// next boot, beside whether that boot is confined.
-func (e *Engine) reoriginKept(ctx context.Context, key domain.RunID, checkout, origin string, carried bool) error {
+// next boot, beside whether that boot is confined and the settings a
+// reset puts in place.
+func (e *Engine) reoriginKept(ctx context.Context, key domain.RunID, checkout, origin string, carried bool, resetAfter string) error {
 	if meta, err := e.readRunMeta(key); err == nil && meta.VM {
-		if !carried && !domain.CarriedOrigin(meta.Origin) {
+		reset := resetAfter != "" && meta.ResetAfter != resetAfter
+		if !carried && !domain.CarriedOrigin(meta.Origin) && !reset {
 			return nil
 		}
 		confined := domain.CarriedOrigin(origin)
 		if !confined && !domain.CarriedOrigin(meta.Origin) {
 			origin = meta.Origin
 		}
-		if meta.Origin == origin && meta.Confined == confined {
+		if meta.Origin == origin && meta.Confined == confined && !reset {
 			return nil
 		}
 		meta.Origin, meta.Confined = origin, confined
+		if reset {
+			fresh, freshErr := e.freshSettings(ctx, key, meta, origin)
+			if freshErr != nil {
+				return freshErr
+			}
+			meta.ResetAfter, meta.ResetSettings, meta.ResetExclude = resetAfter, string(fresh.Config), string(fresh.Exclude)
+			if _, err = e.resetToken(key, &meta, resetAfter); err != nil {
+				return err
+			}
+		}
 		return e.writeRunMeta(key, meta)
+	}
+	if resetAfter != "" {
+		if err := e.resetKept(ctx, key, checkout, origin, resetAfter); err != nil {
+			return err
+		}
+	}
+	if domain.CarriedOrigin(origin) {
+		if err := DropRedirects(checkout, func(args ...string) (string, error) { return e.git(ctx, checkout, args...) }); err != nil {
+			return fmt.Errorf("gitengine: reset the redirects of session %s: %w", key, err)
+		}
 	}
 	if !carried {
 		config, err := os.ReadFile(filepath.Join(checkout, ".git", "config"))
@@ -314,6 +343,39 @@ func (e *Engine) reoriginKept(ctx context.Context, key domain.RunID, checkout, o
 	}
 	if _, err = e.git(ctx, checkout, "remote", verb, "origin", origin); err != nil {
 		return fmt.Errorf("gitengine: point session %s at its origin: %s", key, strings.ReplaceAll(err.Error(), origin, "<origin>"))
+	}
+	return nil
+}
+
+// DropRedirects unsets each credscan.RedirectKeys key in every git
+// configuration file of the checkout at dir that credscan.CheckoutConfig
+// finds one in, running git in the checkout through git. A carried start
+// runs it, so a redirect a carried sandbox wrote is gone at the next one.
+func DropRedirects(dir string, git func(args ...string) (string, error)) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	_, redirected, err := credscan.CheckoutConfig(root)
+	_ = root.Close()
+	if err != nil {
+		return fmt.Errorf("read the checkout's git configuration: %w", err)
+	}
+	for _, file := range redirected {
+		out, listErr := git("config", "--file", file, "--name-only", "--get-regexp", credscan.RedirectKeys)
+		if exitErr, ok := errors.AsType[*exec.ExitError](listErr); ok && exitErr.ExitCode() == 1 {
+			continue
+		}
+		if listErr != nil {
+			return fmt.Errorf("list the redirects in %s: %w", file, listErr)
+		}
+		keys := strings.Split(strings.TrimSpace(out), "\n")
+		slices.Sort(keys)
+		for _, key := range slices.Compact(keys) {
+			if _, err = git("config", "--file", file, "--unset-all", key); err != nil {
+				return fmt.Errorf("unset %s in %s: %w", key, file, err)
+			}
+		}
 	}
 	return nil
 }

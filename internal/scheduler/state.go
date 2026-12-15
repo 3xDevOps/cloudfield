@@ -795,6 +795,7 @@ func (s *Scheduler) removeSidecar(run domain.RunID) {
 // The session's record, coordination directory and mail stay.
 func (s *Scheduler) removeSandboxFiles(run domain.RunID) {
 	s.removeScratch(string(run))
+	s.removeScratch(string(run) + carriedScratchSuffix)
 	s.removeAccountConfig(run)
 	if s.ompFront != nil {
 		s.ompFront.Close(string(run))

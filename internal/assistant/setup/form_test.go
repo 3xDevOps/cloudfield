@@ -195,7 +195,7 @@ func TestOrdinaryLine(t *testing.T) {
 	t.Parallel()
 	l := OrdinaryLine("claude", "Claude Code", reason.HomeLinks, "File: ~/.claude/.credentials.json", nil)
 	if l.Reason != "home_links" ||
-		l.Line != "Sessions with Claude Code start as ordinary sessions, with your GitHub login: a credential path in its home is a link." ||
+		l.Line != "Sessions with Claude Code start as ordinary sessions, with your GitHub login: a login file of its agent is a link." ||
 		l.Detail != "File: ~/.claude/.credentials.json" {
 		t.Fatalf("line = %+v", l)
 	}

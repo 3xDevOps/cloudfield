@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -179,6 +180,9 @@ func (s *Scheduler) startSandbox(ctx context.Context, entry *supervised, run *do
 	}
 	if p.Confined {
 		s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote, carry.EmptiedNote(p.Emptied))
+		if len(p.LeftOut) > 0 {
+			s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote, instructionsNote(p.LeftOut))
+		}
 	}
 	return s.startRunContainer(ctx, entry, run, home, argv, profile, p, unlockCaches, open)
 }
@@ -475,7 +479,11 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	if err != nil {
 		return err
 	}
-	if reopened, err = s.cfg.Git.ReopenRunCheckout(ctx, run, origins, run.Permission != domain.PermissionIsolated || serverUnprivileged, carried); err != nil {
+	resetAfter, err := s.checkoutResetAfter(ctx, run.ID)
+	if err != nil {
+		return err
+	}
+	if reopened, err = s.cfg.Git.ReopenRunCheckout(ctx, run, origins, run.Permission != domain.PermissionIsolated || serverUnprivileged, carried, resetAfter); err != nil {
 		return fmt.Errorf("check out the session's branch: %w", err)
 	}
 	s.mu.Lock()
@@ -839,6 +847,75 @@ func (s *Scheduler) checkoutCarried(ctx context.Context, run domain.RunID) (bool
 	return ever, nil
 }
 
+// checkoutResetAfter names the confined sandbox whose writes to run's kept
+// checkouts this start replaces (gitengine.ResetCarriedGit), by runtime ID
+// and start time: run's newest sandbox when it was confined and this start
+// is not, or "".
+func (s *Scheduler) checkoutResetAfter(ctx context.Context, run domain.RunID) (string, error) {
+	confiner := s.confiner()
+	if confiner == nil || s.sandboxConfined(run) {
+		return "", nil
+	}
+	newest, confined, err := confiner.Sandbox(ctx, run)
+	if err != nil {
+		return "", fmt.Errorf("scheduler: read how the session last started: %w", err)
+	}
+	if !confined {
+		return "", nil
+	}
+	// A VM session's sandboxes share one runtime ID, so the start time
+	// tells two of them apart.
+	return string(newest.Sandbox) + "@" + strconv.FormatInt(newest.StartedAt.UnixNano(), 10), nil
+}
+
+// noteCheckoutReset writes, once, a timeline note on what the reset of
+// each of run's checkouts after a confined sandbox did: the keys and paths
+// it removed, never a value, then its sentences, such as where it moved
+// something. Past maxNamedLeftOut of each, the rest are counted; the
+// .lfsconfig sentence is never one of them.
+func (s *Scheduler) noteCheckoutReset(ctx context.Context, run *domain.Run) {
+	keys := []domain.RunID{run.ID}
+	for _, extra := range run.Extras {
+		keys = append(keys, extra.Key)
+	}
+	var removed, notes []string
+	lfs := false
+	for _, key := range keys {
+		got, err := s.cfg.Git.TakeCheckoutReset(key)
+		if err != nil {
+			slog.Warn("scheduler: read what a reset of the git settings did", "run", run.ID, "checkout", key, "error", err)
+			continue
+		}
+		removed = append(removed, got.Removed...)
+		for _, n := range got.Notes {
+			if n == gitengine.LFSConfigChanged {
+				lfs = true
+			} else {
+				notes = append(notes, n)
+			}
+		}
+	}
+	var text []string
+	if len(removed) > 0 {
+		named, more := removed, ""
+		if len(removed) > maxNamedLeftOut {
+			named = removed[:maxNamedLeftOut]
+			more = "; and " + strconv.Itoa(len(removed)-maxNamedLeftOut) + " more"
+		}
+		text = append(text, "Removed from this session's git settings after its carried sandbox: "+strings.Join(named, "; ")+more+".")
+	}
+	if len(notes) > maxNamedLeftOut {
+		notes = append(notes[:maxNamedLeftOut:maxNamedLeftOut], "And "+strconv.Itoa(len(notes)-maxNamedLeftOut)+" more.")
+	}
+	text = append(text, notes...)
+	if lfs {
+		text = append(text, gitengine.LFSConfigChanged)
+	}
+	if len(text) > 0 {
+		s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote, strings.Join(text, " "))
+	}
+}
+
 func (s *Scheduler) checkoutOrigins(ctx context.Context, run *domain.Run, ws *domain.Workspace) (map[domain.WorkspaceID]string, error) {
 	confined := s.sandboxConfined(run.ID)
 	origins := map[domain.WorkspaceID]string{ws.ID: carry.Origin(ws, confined)}
@@ -852,26 +929,43 @@ func (s *Scheduler) checkoutOrigins(ctx context.Context, run *domain.Run, ws *do
 	return origins, nil
 }
 
-// viewReason is why run's sandbox cannot be given the confined view: its
-// member home at home, with what its earlier sandboxes left in the home
-// overlay (carry.HomeReason with reset, which also names the home file), or
-// a checkout it keeps (checkoutReason).
-func (s *Scheduler) viewReason(run *domain.Run, home string, logins []string, reset bool) (reason.Reason, string, error) {
-	why, file, err := carry.HomeReason(home, s.homeUpper(run.ID), logins, reset)
-	if why != "" || err != nil {
-		return why, file, err
+// viewReason is why run's sandbox cannot be given the carried home: the
+// account's settings it copies cannot be read (writeCarriedSetting), an
+// install cannot be linked (linkCarriedInstall), or a checkout it keeps
+// (checkoutReason).
+func (s *Scheduler) viewReason(ctx context.Context, run *domain.Run, profile harness.Profile) (reason.Reason, string, error) {
+	if why, detail, err := s.writeCarriedSetting(run, profile); why != "" || err != nil {
+		return why, detail, err
 	}
-	why, err = s.checkoutReason(run)
+	home, err := s.carriedInstallHome(run, profile)
+	if err != nil {
+		return reason.InstallLink, "Detail: " + err.Error(), nil
+	}
+	if home != "" {
+		if why, detail, linkErr := s.linkCarriedInstall(run.ID, home, profile); why != "" || linkErr != nil {
+			return why, detail, linkErr
+		}
+	}
+	why, err := s.checkoutReason(ctx, run)
 	return why, "", err
 }
 
 // checkoutReason is reason.CheckoutCredential when a checkout of run that
 // its next sandbox keeps holds a credential in its own git configuration,
 // sends a push or fetch elsewhere than its origin, or cannot be shown to do
-// neither. A checkout on a VM disk is read only by
-// its VM: one is taken to hold none only when its VM last started confined,
-// as the checkout records.
-func (s *Scheduler) checkoutReason(run *domain.Run) (reason.Reason, error) {
+// neither. A redirect is let through when run's newest sandbox was
+// confined, as a carried start drops it (gitengine.DropRedirects). A
+// checkout on a VM disk is read only by its VM: one is taken to hold none
+// only when its VM last started confined, as the checkout records.
+func (s *Scheduler) checkoutReason(ctx context.Context, run *domain.Run) (reason.Reason, error) {
+	wasConfined := false
+	if confiner := s.confiner(); confiner != nil {
+		_, confined, err := confiner.Sandbox(ctx, run.ID)
+		if err != nil {
+			return "", err
+		}
+		wasConfined = confined
+	}
 	keys := []domain.RunID{run.ID}
 	for _, extra := range run.Extras {
 		keys = append(keys, extra.Key)
@@ -890,26 +984,29 @@ func (s *Scheduler) checkoutReason(run *domain.Run) (reason.Reason, error) {
 			}
 			continue
 		}
-		held, err := checkoutUnconfinable(kept.Path)
+		held, redirects, err := checkoutUnconfinable(kept.Path)
 		if err != nil {
 			return "", fmt.Errorf("read the checkout of %s: %w", key, err)
 		}
-		if held {
+		if held || redirects && !wasConfined {
 			return reason.CheckoutCredential, nil
 		}
 	}
 	return "", nil
 }
 
-func checkoutUnconfinable(checkout string) (bool, error) {
+// checkoutUnconfinable reports whether the checkout's git configuration
+// holds a credential or cannot be read, and whether it redirects a push or
+// fetch.
+func checkoutUnconfinable(checkout string) (held, redirects bool, err error) {
 	root, err := os.OpenRoot(checkout)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	defer func() { _ = root.Close() }()
-	found, redirects, err := credscan.CheckoutConfig(root)
+	found, redirected, err := credscan.CheckoutConfig(root)
 	if _, unreadable := errors.AsType[*credscan.Unreadable](err); unreadable {
-		return true, nil
+		return true, false, nil
 	}
-	return len(found) > 0 || redirects, err
+	return len(found) > 0, len(redirected) > 0, err
 }

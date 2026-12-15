@@ -102,6 +102,10 @@ func (c hostCheckouts) InstallVMCheckoutHead(ctx context.Context, key domain.Run
 	return c.h.git.InstallVMCheckoutHead(ctx, key, g)
 }
 
+func (c hostCheckouts) CheckoutReset(key domain.RunID, reset guest.Reset) error {
+	return c.h.git.CheckoutReset(key, reset)
+}
+
 func hostGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=Test", "-c", "user.email=test@localhost"}, args...)...).CombinedOutput()

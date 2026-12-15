@@ -1028,33 +1028,74 @@ To revoke the connection:
 ## Carried sessions
 
 A carried session is one your Assistant may act on for you. A carried
-session holds no GitHub login:
+session holds no GitHub login. Its home holds only:
 
-- Its home is an overlay over your member home: changes it makes to home
-  files are not kept in your home. Only the agent's own login files are
-  written through, so a token refresh is kept; nothing else, such as omp's
-  plugins or another agent's login, is shared with your home. Its `/tmp` is
-  its own.
-- It never sees `~/.config/gh/hosts.yml`, `~/.git-credentials`,
-  `~/.config/git/credentials`, `~/.netrc`, `~/_netrc`, the Copilot CLI's
-  `~/.copilot/config.json` unless Copilot is its agent, the sockets of git's
-  credential cache, `~/.ssh`, `~/.gnupg`, `~/.config/cloudfield` and
-  `~/.config/aether` and everything in them, or a git configuration file
-  that names its own credential helper, sets an HTTP extra header, holds a
-  URL with a password, or holds a secret, or the file or socket git's own
-  `store` or `cache` helper is told to keep credentials in with `--file`
-  or `--socket`. Files an earlier start of
-  the session left in its overlay are read the same way. A Docker session
-  reads a placeholder at each of those paths, and a later start as an
-  ordinary session shows your files again; a session VM finds nothing there.
+- its agent's login files, written back to your home, so a token refresh
+  is kept. The exceptions are files that a later session's agent reads as
+  its environment, or that can name a command:
+  - Gemini's `~/.gemini/.env` is read-only, so a carried session cannot
+    change it.
+  - Pi's `~/.pi/agent/auth.json` is a copy made at each start, so a token
+    refresh in a carried Pi session does not reach your home, and you may
+    need to sign in to Pi again.
+  - opencode's `~/.local/share/opencode/auth.json` is a copy made at each
+    start, so a token refresh in a carried opencode session does not reach
+    your home, and you may need to sign in to opencode again.
+- a read-only copy of its agent's install: the agent's directories under
+  `~/.local`, its npm package and its ACP adapter's under
+  `~/.local/lib/node_modules`, and their launchers in `~/.local/bin`,
+  from your home, or on a shared account whose owner has the agent
+  installed and you do not, from theirs;
+- its own copy of its agent's account settings, holding only what the
+  agent needs to start signed in: for Claude Code,
+  `~/.claude/.claude.json` with its setup marked done, and for Gemini CLI,
+  `~/.gemini/settings.json` holding only `security.auth.selectedType`
+  from the account's settings, the owner's on a shared account;
+- `~/.gitconfig`, holding your git name and email and, once
+  `cloudfield github connect` made you a signing key, the settings that
+  sign commits with it;
+- a read-only copy of your instructions to its agent, made at each start:
+  for Claude Code and Codex the files `cfd export --agent-files` takes
+  ([privacy.md](privacy.md#portable-export)), for OpenCode
+  `~/.config/opencode/AGENTS.md`, for Gemini CLI `~/.gemini/GEMINI.md`,
+  and for Antigravity `~/.gemini/AGENTS.md`, `~/.gemini/GEMINI.md` and
+  `~/.gemini/config/rules/*.md`. Only `.md` text files up to 256 KiB
+  each and 4 MiB in all are copied, none executable, from at most 4,096
+  directory entries. A file is left out when it is a symlink or lies
+  under one, has a second name, is not a regular file or cannot be read,
+  holds a NUL byte or invalid UTF-8, runs a shell command as it loads
+  (`` !`command` `` or a `` ```! `` block), the secret scanner finds
+  something in it or its path, or its frontmatter declares `hooks`,
+  `mcpServers`, `permissionMode`, `allowed-tools` or `initialPrompt`.
+  The session starts without it, and its timeline names up to 20 files
+  left out and why. Codex's `developer_instructions` in
+  `~/.codex/config.toml` pass the same limits and scanner, or are left
+  out the same way. They reach Codex only in its launch's
+  `developer_instructions` setting; each start removes the session's own
+  `~/.codex/config.toml`, so what Codex saves there lasts until the next
+  start. A Standard Codex session also leaves them out when they and its
+  instructions do not fit one 128 KiB command-line argument, and its
+  timeline says so once per start.
+
+Nothing else of your home is in it. What the session writes in its home
+stays in the session, not in your home. A carried session has none of
+your shell startup files, agent settings, hooks or MCP servers, a skill's
+files other than its `.md` files, tools installed in your home, such as
+those under `~/.cargo` or `~/go`, or git settings beyond identity and
+signing.
+Its agent conversation is kept in the session's home, not in yours. What
+another session of yours writes into your login files is visible to a
+carried session. The copy of your instructions is made as the session
+starts, so an edit reaches it at its next start.
+
+- Its `/tmp` is its own.
 - `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`,
   `GH_HOST`, `GH_CONFIG_DIR`, `XDG_CONFIG_HOME`, `GIT_ASKPASS` and
   `SSH_ASKPASS` are empty, as is any workspace variable or secret whose
   value is a GitHub, GitLab or Bitbucket token. The session's timeline names
-  the ones it emptied. `GIT_CONFIG_GLOBAL` names `~/.gitconfig`, which holds
-  your git identity and signing settings, and `SSH_AUTH_SOCK` is
-  Cloudfield's commit signing agent, which holds only the key
-  `cloudfield github connect` registers on GitHub as a signing key.
+  the ones it emptied. `GIT_CONFIG_GLOBAL` names that `~/.gitconfig`, and
+  `SSH_AUTH_SOCK` is Cloudfield's commit signing agent, which holds only
+  the key `cloudfield github connect` registers on GitHub as a signing key.
 - git uses no credential helper, and each checkout's `origin` is
   `http://git.cloudfield.internal/<workspace>.git`.
 - Its tool cache is a pool of its own, shared only by your other carried
@@ -1069,42 +1110,85 @@ session, with your GitHub login, and gives the reason:
 | `no_proxy` | The server has no egress proxy. |
 | `lfs` | A repository uses Git LFS. |
 | `default_branch` | It works on the default branch. |
-| `account_dir_login` | It uses a shared login that is a directory. |
-| `home_links` | A credential path in its home is a link (below). |
-| `home_token` | A file in its home sets or holds a forge token (below). |
+| `account_dir_login` | Its agent's login is a directory, as omp's is or a Codex login added to an account is. |
+| `agent_forge_login` | Its agent's login holds a GitHub, GitLab or Bitbucket token, as the Copilot CLI's does. |
+| `agent_not_shipped` | Its agent is not one Cloudfield ships, or names other login files. |
+| `login_settings` | Its agent signs in through its settings file, as Claude Code does with an Anthropic Console sign-in or API key. |
+| `home_links` | A login file of its agent is a link (below). |
+| `install_link` | Its agent's install cannot be linked into its home (below). |
 | `checkout_credential` | A checkout holds its own credential (below). |
 | `ci_write` | GitHub Actions can write to the repository. |
 | `ci_unparsed` | The workflow files cannot be read. |
 | `ci_unknown` | GitHub did not say whether Actions can write. |
 
-It gives `home_links` when one of those paths is a symlink, lies under a
-symlink, or has a second hard link in your home, or a git configuration
-file includes one outside your home, one that is missing or whose path git
-cannot parse, more than 32 in all, or one larger than 4 MiB, or names a
-`store` or `cache` file other than a plain `~/` path. A symlink or second
-name the session itself left in its overlay at, or on the way to, one of
-these paths or a file read for tokens is removed from the overlay first
-and gives no reason, except at a move to another account, which decides
-while the session's sandbox still runs: there it is left and gives
-`home_links`. Your home is never changed.
+It gives `home_links` when one of its agent's login files in your home is
+a symlink, lies under a symlink, has a second name, or is neither a
+regular file nor a directory. A refusal for `home_links`,
+`account_dir_login`, `agent_forge_login` or `login_settings` names the
+file on a line of its own, `File: ~/<path>`, when there is one. A login
+file that cannot be read, or is larger than 1 MiB, gives `home_links`.
+A settings file that cannot be read or parsed gives `login_settings`.
+The refusal shows the error on its own line: `Detail: <error>`.
+
+It gives `install_link` when your home and the server's `scratch`
+directory are on different filesystems, or a symlink stands at or on the
+way to one of its agent's install directories. A refusal shows the error
+on a line of its own, `Detail: <error>`.
 
 It gives `checkout_credential` when a checkout it keeps holds a
-credential in its own `.git/config`, sets a push URL or a URL rewrite
-there, has an include that cannot be read as above, or is on a session VM
-disk that last ran as an ordinary session.
+credential in its own git configuration, sets a push URL or a URL rewrite
+there, tells git's own `store` or `cache` helper where to keep
+credentials, has a configuration file that is a symlink or has a second
+name, includes a file outside the checkout, one that is missing or whose
+path git cannot parse, more than 32 in all, or one larger than 4 MiB, has
+a symlink or more than 1,024 directories under `.git/modules`, or is on a
+session VM disk that last ran as an ordinary session. Its git
+configuration is `.git/config`, `.git/config.worktree`, the `config` and
+`config.worktree` of each submodule under `.git/modules`, and each file
+they include, with or without a condition. Each start of a carried
+session removes the push URLs and URL rewrites from all of them in each
+checkout it keeps, so those a carried session wrote do not count at its
+next start.
 
-It gives `home_token` when one of these files sets `GH_TOKEN`,
-`GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`, `GH_HOST`,
-`GH_CONFIG_DIR`, `XDG_CONFIG_HOME`, `GIT_CONFIG_GLOBAL`, `GIT_ASKPASS` or
-`SSH_ASKPASS`, or holds a GitHub, GitLab or Bitbucket token: `~/.bashrc`,
-`~/.bash_profile`, `~/.bash_login`, `~/.profile`, `~/.zshenv`,
-`~/.zprofile`, `~/.zshrc`, `~/.zlogin`, `~/.config/fish/config.fish`,
-`~/.npmrc`, `~/.docker/config.json`, `~/.claude.json`,
-`~/.claude/settings.json`, `~/.codex/config.toml`,
-`~/.config/opencode/opencode.json`, `~/.config/opencode/opencode.jsonc`,
-`~/.gemini/settings.json`, `~/.gemini/.env` or `~/.copilot/mcp-config.json`.
-None of these files is hidden, and tokens in any other file of your home
-are not looked for.
+A session starts as an ordinary session after a carried sandbox only
+after its owner allows it. That first ordinary start resets each
+checkout the session keeps before the agent runs:
+
+- `.git/config` and `.git/info/exclude` become the files a new checkout
+  of the session gets, each written whole by a rename, so either file is
+  the old one or the new one, never part of both.
+- It removes the hooks other than git's `*.sample` files,
+  `.git/config.worktree`, `.git/info/attributes`, `.git/info/grafts`,
+  `.git/worktrees`, `.git/commondir`,
+  `.git/objects/info/alternates` and `http-alternates`, `.git/shallow`,
+  `.git/branches`, `.git/remotes`, `.git/refs/replace`, the state of an
+  unfinished merge, rebase, cherry-pick, revert or bisect, and `rr-cache`.
+  A new checkout is never shallow.
+- It clears the assume-unchanged and skip-worktree marks in the index.
+- A `.git` directory anywhere in the work tree, any other directory git
+  takes for a repository, such as a bare one, a submodule's directory
+  with files in it and `.git/modules`, which holds the submodules'
+  commits, are moved under a new `.git/cloudfield-set-aside-<random>/`,
+  with any uncommitted work in them. The note gives, with each path in
+  single quotes, the command that puts each back: `mv <to> <path>`, or
+  `git submodule update --init <path>` for a submodule; a path with a
+  control character gets no command. What was set aside keeps the git
+  settings and hooks the carried session wrote; read them before you use
+  it. A `.git` file below the top of the work tree is removed.
+
+Nothing a carried session wrote there runs, or decides where git sends
+your credentials, in the ordinary session. A timeline note names the
+keys and paths removed, never their values; a key whose subsection is
+not a plain name, such as `url.<base>.insteadOf`, shows as
+`url.*.insteadof`. A failed reset fails the start with its error; the
+next start runs the reset again, and its note also names what the failed
+attempt removed and set aside. A work tree of more than 1,048,576 files and
+directories fails the reset and the start with an error saying so, and
+the session stays stopped: start a new session from its branch. Work
+that was not pushed stays in the stopped session's checkout. Settings git reads from tracked files, `.lfsconfig` and
+`.gitmodules`, stay in the work tree; the note says `.lfsconfig in the
+work tree differs from the base commit.` when that file is new or
+changed, since git-lfs takes its server from it.
 
 A session that ran as a carried session before, or whose parent session
 runs as one, starts as an ordinary session only when its owner allows it.

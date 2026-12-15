@@ -263,6 +263,7 @@ func (d Definition) Profile() Profile {
 		p.ConversationID = registered.ConversationID
 		p.VMCacheEnv = maps.Clone(registered.VMCacheEnv)
 		p.LoginBroker = registered.LoginBroker
+		p.ForgeLogin = registered.ForgeLogin
 		if p.ACPMode == "" {
 			p.ACPMode = registered.ACPMode
 		}
@@ -330,6 +331,9 @@ type Profile struct {
 	// CredentialPaths is the allowlist of paths an account share exposes from
 	// the owner's home. Resolve them with LoginPaths.
 	CredentialPaths []string
+	// ForgeLogin marks an agent whose login is a forge token, so a session
+	// that runs it holds a forge login.
+	ForgeLogin bool
 	// ProjectSettings are the checkout-relative files the agent reads as a
 	// project's own settings, which can choose how it signs in.
 	ProjectSettings []string
@@ -761,6 +765,7 @@ var profiles = map[string]Profile{
 		// the token in config.json. Copilot replaces it by rename, but it is
 		// not pinned: whether Copilot can write it as a mount is unverified.
 		CredentialPaths: []string{".copilot/config.json"},
+		ForgeLogin:      true,
 		ProjectSettings: []string{".github/copilot/settings.json", ".github/copilot/settings.local.json", ".claude/settings.json", ".claude/settings.local.json"},
 		// The session index ~/.copilot/session-store.db sits beside the
 		// login, and COPILOT_HOME moves both. The login is a GitHub OAuth

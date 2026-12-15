@@ -77,6 +77,20 @@ type runMeta struct {
 	// from, Base when empty. Both stay until the session first starts there.
 	Head string `json:"head,omitempty"`
 	Cut  string `json:"cut,omitempty"`
+	// ResetAfter is the confined sandbox whose writes to the checkout's git
+	// settings a start that was not confined replaced (ResetCarriedGit).
+	// ResetSettings and ResetExclude are what a VM checkout's next boot puts
+	// in place, and ResetRemoved and ResetNotes what a reset did, until it
+	// is noted.
+	ResetAfter    string   `json:"reset_after,omitempty"`
+	ResetSettings string   `json:"reset_settings,omitempty"`
+	ResetExclude  string   `json:"reset_exclude,omitempty"`
+	ResetRemoved  []string `json:"reset_removed,omitempty"`
+	ResetNotes    []string `json:"reset_notes,omitempty"`
+	// ResetToken is the token of the reset after ResetTokenFor, which its
+	// plan in the checkout must carry (FreshSettings).
+	ResetToken    string `json:"reset_token,omitempty"`
+	ResetTokenFor string `json:"reset_token_for,omitempty"`
 }
 
 func (e *Engine) runMetaPath(run domain.RunID) (string, error) {
@@ -240,27 +254,43 @@ func (e *Engine) checkOutAt(ctx context.Context, run domain.RunID, checkout, com
 	if _, err := e.git(ctx, checkout, "checkout", "-B", meta.Branch, commit); err != nil {
 		return err
 	}
-	// git flushes no loose object by default, so a sandbox that stops
-	// uncleanly can leave one cut short, which the server then refuses.
-	for key, val := range map[string]string{
-		cfgBase:            meta.Base,
-		cfgBranch:          meta.Branch,
-		cfgWorkspace:       string(meta.Workspace),
-		"core.fsync":       "objects,derived-metadata",
-		"core.fsyncMethod": "batch",
-	} {
-		if _, err := e.git(ctx, checkout, "config", key, val); err != nil {
-			return err
-		}
+	if err := e.applySettings(ctx, run, checkout, origin, checkoutSettings(meta, origin)); err != nil {
+		return err
+	}
+	return e.writeRunMeta(run, meta)
+}
+
+// checkoutSettings are the git configuration steps a checkout on the
+// server's disk gets after its clone, in order.
+func checkoutSettings(meta runMeta, origin string) [][]string {
+	steps := [][]string{
+		{"config", cfgBase, meta.Base},
+		{"config", cfgBranch, meta.Branch},
+		{"config", cfgWorkspace, string(meta.Workspace)},
+		// git flushes no loose object by default, so a sandbox that stops
+		// uncleanly can leave one cut short, which the server then refuses.
+		{"config", "core.fsync", "objects,derived-metadata"},
+		{"config", "core.fsyncMethod", "batch"},
 	}
 	if origin != "" {
-		if _, err := e.git(ctx, checkout, "remote", "set-url", "origin", origin); err != nil {
+		steps = append(steps, []string{"remote", "set-url", "origin", origin})
+	}
+	return steps
+}
+
+// applySettings runs steps, git arguments, in the checkout at dir of run.
+func (e *Engine) applySettings(ctx context.Context, run domain.RunID, dir, origin string, steps [][]string) error {
+	for _, step := range steps {
+		if _, err := e.git(ctx, dir, step...); err != nil {
+			if step[0] != "remote" {
+				return err
+			}
 			// git repeats the origin in its arguments and its own message, and it may hold a
 			// credential: this error becomes the session's failure reason, which every reader sees.
 			return fmt.Errorf("gitengine: point session %s at its workspace's origin: %s", run, strings.ReplaceAll(err.Error(), origin, "<origin>"))
 		}
 	}
-	return e.writeRunMeta(run, meta)
+	return nil
 }
 
 // uniqueRunBranch picks and reserves the run's branch name: the first of

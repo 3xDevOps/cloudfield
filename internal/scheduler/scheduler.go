@@ -281,6 +281,8 @@ type Scheduler struct {
 	// recoveredConfined holds, while recovery installs a run, the stored
 	// confinement of its newest sandbox.
 	recoveredConfined sync.Map // domain.RunID to carry.Confinement
+	// linkat, when set, links a carried install in place of linkat(2).
+	linkat linkFunc
 
 	// owners serializes a handoff's transfer of a run with the first
 	// delivery of its launch's context pack (holdForLaunch). launchHolds

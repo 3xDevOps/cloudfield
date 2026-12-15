@@ -146,10 +146,10 @@ func TestConfinementGateWalk(t *testing.T) {
 			f.conf = carry.NewConfiner(f.svc, f.db, lfsOf{}, defaultsOf{appOrigin: "cloudfield/fix-login"}, f.ci)
 		}, reason.DefaultBranch},
 		{"account_dir_login", func(_ *confineFix, _ *domain.Run, facts *carry.Facts) {
-			facts.DirLogin = func(context.Context) (bool, error) { return true, nil }
+			facts.Home = func(context.Context) (reason.Reason, string, error) { return reason.AccountDirLogin, "", nil }
 		}, reason.AccountDirLogin},
 		{"home_links", func(_ *confineFix, _ *domain.Run, facts *carry.Facts) {
-			facts.Home = func(context.Context) (reason.Reason, string, error) { return reason.HomeLinks, ".ssh", nil }
+			facts.Home = func(context.Context) (reason.Reason, string, error) { return reason.HomeLinks, "", nil }
 		}, reason.HomeLinks},
 		{"ci_write", func(f *confineFix, _ *domain.Run, _ *carry.Facts) {
 			f.ci.modes = map[string]reason.Reason{"acme/app": reason.CIWrite}
@@ -194,13 +194,23 @@ func TestConfinementGateWalk(t *testing.T) {
 		})
 	}
 
+	t.Run("home reason with its detail", func(t *testing.T) {
+		f, run := confineFixture(t)
+		c, err := f.conf.Confine(ctx, run, f.ws, carry.Facts{HasProxy: true, Home: func(context.Context) (reason.Reason, string, error) {
+			return reason.InstallLink, "Detail: made-up link error", nil
+		}})
+		if err != nil || c.Confined || c.Reason != reason.InstallLink || c.Detail != "Detail: made-up link error" {
+			t.Fatalf("got %+v, %v; want install_link with its detail", c, err)
+		}
+	})
+
 	t.Run("no mark", func(t *testing.T) {
 		f, run := confineFixture(t)
 		f.marks.Mark(run.ID, false)
 		dirAsked := false
-		c, err := f.conf.Confine(ctx, run, f.ws, carry.Facts{HasProxy: true, DirLogin: func(context.Context) (bool, error) {
+		c, err := f.conf.Confine(ctx, run, f.ws, carry.Facts{HasProxy: true, Home: func(context.Context) (reason.Reason, string, error) {
 			dirAsked = true
-			return false, nil
+			return "", "", nil
 		}})
 		if err != nil {
 			t.Fatal(err)
@@ -368,28 +378,6 @@ func TestUnmarkedRestartAfterConfinedStaysConfined(t *testing.T) {
 	}
 }
 
-// TestHeldStartNamesTheHomeFile holds that a start refused for a reason
-// of the home carries the home file that gave it.
-func TestHeldStartNamesTheHomeFile(t *testing.T) {
-	ctx := context.Background()
-	f, run := confineFixture(t)
-	c, err := f.conf.Confine(ctx, run, f.ws, carry.Facts{HasProxy: true})
-	if err != nil || !c.Confined {
-		t.Fatalf("marked start: %+v %v", c, err)
-	}
-	c.Sandbox = "sbx-1"
-	if err = f.conf.Record(ctx, run.ID, c); err != nil {
-		t.Fatal(err)
-	}
-	_, err = f.conf.Confine(ctx, run, f.ws, carry.Facts{HasProxy: true, Home: func(context.Context) (reason.Reason, string, error) {
-		return reason.HomeToken, ".bashrc", nil
-	}})
-	held, ok := errors.AsType[*carry.HeldError](err)
-	if !ok || held.Reason != reason.HomeToken || held.File != ".bashrc" || !strings.HasSuffix(err.Error(), "\nFile: ~/.bashrc") {
-		t.Fatalf("start with a token in .bashrc = %v, want a refusal naming .bashrc", err)
-	}
-}
-
 // newestReads counts the newest-sandbox reads a Confiner makes.
 type newestReads struct {
 	store.CarryStore
@@ -512,5 +500,67 @@ func TestDefaultBranchReadWithTreeOwnersLogin(t *testing.T) {
 	c, err := f.conf.Confine(ctx, child, f.ws, carry.Facts{HasProxy: true})
 	if err != nil || c.Confined || c.Reason != reason.DefaultBranch {
 		t.Fatalf("child start on the forge's default branch: %+v %v, want fallback for %s", c, err, reason.DefaultBranch)
+	}
+}
+
+func TestHeldErrorPutsTheDetailOnItsOwnLine(t *testing.T) {
+	for _, parent := range []bool{false, true} {
+		err := &carry.HeldError{Reason: reason.HomeLinks, Detail: "File: ~/.claude/.credentials.json", Parent: parent}
+		sentence, detail, ok := strings.Cut(err.Error(), "\n")
+		if !ok || detail != "File: ~/.claude/.credentials.json" || !strings.Contains(sentence, reason.HomeLinks.Words()) {
+			t.Errorf("parent %v: %q", parent, err.Error())
+		}
+		if got := (&carry.HeldError{Reason: reason.HomeLinks, Parent: parent}).Error(); strings.Contains(got, "\n") {
+			t.Errorf("parent %v, no detail: %q", parent, got)
+		}
+	}
+}
+
+// TestHeldStartNamesTheHomeFile holds that a start refused for a reason of
+// the home carries the line naming the home file that gave it.
+func TestHeldStartNamesTheHomeFile(t *testing.T) {
+	ctx := context.Background()
+	f, run := confineFixture(t)
+	c, err := f.conf.Confine(ctx, run, f.ws, carry.Facts{HasProxy: true})
+	if err != nil || !c.Confined {
+		t.Fatalf("marked start: %+v %v", c, err)
+	}
+	c.Sandbox = "sbx-1"
+	if err = f.conf.Record(ctx, run.ID, c); err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.conf.Confine(ctx, run, f.ws, carry.Facts{HasProxy: true, Home: func(context.Context) (reason.Reason, string, error) {
+		return reason.HomeLinks, "File: ~/.bashrc", nil
+	}})
+	held, ok := errors.AsType[*carry.HeldError](err)
+	if !ok || held.Reason != reason.HomeLinks || held.Detail != "File: ~/.bashrc" || !strings.HasSuffix(err.Error(), "\nFile: ~/.bashrc") {
+		t.Fatalf("start with a linked .bashrc = %v, want a refusal naming .bashrc", err)
+	}
+}
+
+// TestCarrySandboxTellsRebuildsApart holds that two confined starts of a
+// run in sandboxes of one runtime ID read back with their own start times.
+func TestCarrySandboxTellsRebuildsApart(t *testing.T) {
+	ctx := context.Background()
+	f, run := confineFixture(t)
+	var starts []time.Time
+	for range 2 {
+		c, err := f.conf.Confine(ctx, run, f.ws, carry.Facts{HasProxy: true})
+		if err != nil || !c.Confined {
+			t.Fatalf("marked start: %+v %v", c, err)
+		}
+		c.Sandbox = "vm-run"
+		if err = f.conf.Record(ctx, run.ID, c); err != nil {
+			t.Fatal(err)
+		}
+		got, ok, err := f.conf.Sandbox(ctx, run.ID)
+		if err != nil || !ok || got.Sandbox != "vm-run" || !got.StartedAt.Equal(f.now) {
+			t.Fatalf("Sandbox = %+v, %v, %v; want vm-run started at %v", got, ok, err, f.now)
+		}
+		starts = append(starts, got.StartedAt)
+		f.now = f.now.Add(time.Minute)
+	}
+	if starts[0].Equal(starts[1]) {
+		t.Errorf("two starts in one runtime ID read back at the same time %v", starts[0])
 	}
 }

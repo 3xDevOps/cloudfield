@@ -3,6 +3,9 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -70,6 +73,24 @@ func (c *ciReason) CheckMode(context.Context, string, domain.WorkspaceID, string
 	return carry.ModeConfined, "", nil
 }
 
+// carriedFake is the shipped agent the fake agent runs as where a test
+// carries it: only a shipped agent can be carried.
+const carriedFake = "pi"
+
+func withCarriedFake(cfg *Config) { cfg.Harnesses[carriedFake] = cfg.Harnesses["fake"] }
+
+func (e *testEnv) launchCarriedFake(t *testing.T, task string, mode domain.LaunchMode) *domain.Run {
+	t.Helper()
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, task, carriedFake, mode)
+	if err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	if mode == domain.LaunchACP {
+		e.opened(t, run.ID)
+	}
+	return run
+}
+
 // TestMustStayConfinedGateWalk walks the starts of the hold rule: a session
 // that started confined, or whose parent runs confined, starts confined or
 // not at all; any other session still starts in fallback.
@@ -94,10 +115,10 @@ func TestMustStayConfinedGateWalk(t *testing.T) {
 
 	t.Run("never confined with a reason starts in fallback", func(t *testing.T) {
 		t.Parallel()
-		e := newTestEnv(t, func(cfg *Config) { cfg.Egress = fakeEgress{} })
+		e := newTestEnv(t, func(cfg *Config) { cfg.Egress = fakeEgress{}; withCarriedFake(cfg) })
 		ci := &ciReason{why: reason.CIWrite}
 		e.sched.SetConfiner(carry.NewConfiner(carry.NewService(e.db, allMarked{}, nil), e.db, noLFS{}, noForge{}, ci))
-		run, _ := e.launchFake(t, "fix it")
+		run := e.launchCarriedFake(t, "fix it", domain.LaunchTUI)
 		if got := e.sched.confinementOf(run.ID); got.Confined || got.Reason != reason.CIWrite {
 			t.Fatalf("confinement %+v, want fallback for %s", got, reason.CIWrite)
 		}
@@ -108,24 +129,24 @@ func TestMustStayConfinedGateWalk(t *testing.T) {
 
 	t.Run("child of a confined parent with a reason is held at launch", func(t *testing.T) {
 		t.Parallel()
-		e := newTestEnv(t, func(cfg *Config) { cfg.Egress = fakeEgress{} })
+		e := newTestEnv(t, func(cfg *Config) { cfg.Egress = fakeEgress{}; withCarriedFake(cfg) })
 		ci := &ciReason{}
 		confiner := carry.NewConfiner(carry.NewService(e.db, marksOf{}, nil), e.db, noLFS{}, noForge{}, ci)
 		e.sched.SetConfiner(confiner)
-		parent, _ := e.launchFake(t, "parent")
+		parent := e.launchCarriedFake(t, "parent", domain.LaunchTUI)
 		if err := confiner.Record(t.Context(), parent.ID, carry.Confinement{Confined: true, Sandbox: "sbx-parent"}); err != nil {
 			t.Fatal(err)
 		}
 		ci.set(reason.CIWrite)
 		reserved, _, err := e.db.ReserveChild(t.Context(), &domain.ChildReservation{
 			ParentRunID: parent.ID, RootRunID: parent.ID, TreeKey: string(parent.ID), WorkspaceID: e.ws.ID,
-			OwnerID: e.member.ID, AccountID: e.member.ID, Harness: "fake", Mode: domain.LaunchTUI,
+			OwnerID: e.member.ID, AccountID: e.member.ID, Harness: carriedFake, Mode: domain.LaunchTUI,
 			Purpose: "say pong", Task: "say pong", IdempotencyKey: "k", RequestHash: "h",
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err = e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchTUI,
+		if _, err = e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", carriedFake, domain.LaunchTUI,
 			domain.LaunchOptions{ReservedRunID: reserved.RunID}); err != nil {
 			t.Fatalf("child launch = %v, want the session held open", err)
 		}
@@ -148,9 +169,10 @@ func TestMustStayConfinedGateWalk(t *testing.T) {
 			cfg.RunSleepAfter = time.Nanosecond
 			cfg.sleepAnyAgent = true
 			cfg.Egress = fakeEgress{}
+			withCarriedFake(cfg)
 		})
 		e.sched.SetConfiner(carry.NewConfiner(carry.NewService(e.db, marksOf{}, nil), e.db, noLFS{}, noForge{}, ci))
-		run := e.launchACP(t, "say pong")
+		run := e.launchCarriedFake(t, "say pong", domain.LaunchACP)
 		waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 		first := e.container(t, run.ID)
 		if err := e.sched.confiner().Record(t.Context(), run.ID, carry.Confinement{Confined: true, Sandbox: first.id}); err != nil {
@@ -232,20 +254,21 @@ func TestMustStayConfinedGateWalk(t *testing.T) {
 			cfg.RunSleepAfter = time.Nanosecond
 			cfg.sleepAnyAgent = true
 			cfg.Egress = fakeEgress{}
+			withCarriedFake(cfg)
 		})
 		confiner := carry.NewConfiner(carry.NewService(e.db, marksOf{}, nil), e.db, noLFS{}, noForge{}, ci)
 		e.sched.SetConfiner(confiner)
-		parent := e.launchACP(t, "parent")
+		parent := e.launchCarriedFake(t, "parent", domain.LaunchACP)
 		waitItems(t, e.sched, parent.ID, "the parent's turn", turnEnded("end_turn", 1))
 		reserved, _, err := e.db.ReserveChild(t.Context(), &domain.ChildReservation{
 			ParentRunID: parent.ID, RootRunID: parent.ID, TreeKey: string(parent.ID), WorkspaceID: e.ws.ID,
-			OwnerID: e.member.ID, AccountID: e.member.ID, Harness: "fake", Mode: domain.LaunchACP,
+			OwnerID: e.member.ID, AccountID: e.member.ID, Harness: carriedFake, Mode: domain.LaunchACP,
 			Purpose: "say pong", Task: "say pong", IdempotencyKey: "k", RequestHash: "h",
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		child, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP,
+		child, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", carriedFake, domain.LaunchACP,
 			domain.LaunchOptions{ReservedRunID: reserved.RunID})
 		if err != nil {
 			t.Fatal(err)
@@ -342,56 +365,6 @@ func TestMustStayConfinedGateWalk(t *testing.T) {
 	})
 }
 
-// TestAccountMoveLeavesTheLiveHomeOverlayAlone holds that an account move
-// decides while the session's sandbox still runs on its home overlay
-// without changing that overlay: a link the session left there stays, and
-// gives the move its reason.
-func TestAccountMoveLeavesTheLiveHomeOverlayAlone(t *testing.T) {
-	t.Parallel()
-	e, _, _ := newFallbackEnv(t, func(cfg *Config) {
-		delete(cfg.Harnesses, "claude")
-		cfg.Egress = fakeEgress{}
-	})
-	confiner := carry.NewConfiner(carry.NewService(e.db, marksOf{}, nil), e.db, noLFS{}, noForge{}, &ciReason{})
-	e.sched.SetConfiner(confiner)
-	e.share(t)
-	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix it", "claude", domain.LaunchTUI)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = e.sched.ReportAgentState(t.Context(), run.ID, agentstatus.Report{State: agentstatus.Working, SessionID: "sess-1"}); err != nil {
-		t.Fatal(err)
-	}
-	first := e.rt.byName(string(run.ID))
-	if err = confiner.Record(t.Context(), run.ID, carry.Confinement{Confined: true, Sandbox: first.id}); err != nil {
-		t.Fatal(err)
-	}
-	e.confine(run.ID, true)
-	upper := e.sched.homeUpper(run.ID)
-	if err = os.MkdirAll(upper, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	link := filepath.Join(upper, ".bashrc")
-	if err = os.Symlink(filepath.Join(t.TempDir(), "elsewhere"), link); err != nil {
-		t.Fatal(err)
-	}
-	limit, _ := agentstatus.FromClaudeHook([]byte(`{"session_id":"sess-1","hook_event_name":"StopFailure","error":"rate_limit","last_assistant_message":"You've hit your session limit · resets 3pm (UTC)"}`))
-	if err = e.sched.ReportAgentState(t.Context(), run.ID, limit); err != nil {
-		t.Fatal(err)
-	}
-	want := "Usage limit reached on Ada's account. The session cannot continue on another account because it can only run as a carried session, and it cannot right now: " + reason.HomeLinks.Words() + ".\nFile: ~/.bashrc"
-	waitFor(t, "the refused move's reason", func() bool {
-		row, rowErr := e.db.GetRun(t.Context(), run.ID)
-		return rowErr == nil && row.Reason == want
-	})
-	if _, err = os.Lstat(link); err != nil {
-		t.Fatalf("the link in the live sandbox's home overlay: %v, want it left", err)
-	}
-	if c := e.rt.byName(string(run.ID)); c != first {
-		t.Fatalf("the session's sandbox after the refused move is %+v, want %s kept", c, first.id)
-	}
-}
-
 // TestAccountMoveRefusedAfterOldSandboxGoneKeepsSession holds that an
 // account move refused after it removed the session's sandbox leaves the
 // session open with no sandbox, as a refused wake does, on the account the
@@ -447,58 +420,6 @@ func TestAccountMoveRefusedAfterOldSandboxGoneKeepsSession(t *testing.T) {
 	}
 	if row, err = e.db.GetRun(t.Context(), run.ID); err != nil || domain.CarriedRefusal(row.Reason) {
 		t.Fatalf("after the resume: reason %q, %v; want the refusal gone", row.Reason, err)
-	}
-}
-
-// TestHeldMessageDuringRefusedMoveWaitsForTheNextStart holds that a message
-// sent while an account move replaces the session's sandbox, and held for
-// it, still waits when the move is refused, and reaches the agent once a
-// resume starts the session.
-func TestHeldMessageDuringRefusedMoveWaitsForTheNextStart(t *testing.T) {
-	t.Parallel()
-	e, _, _ := newFallbackEnv(t, func(cfg *Config) {
-		enhancedClaude(cfg)
-		cfg.Egress = fakeEgress{}
-	})
-	ci := &ciReason{}
-	confiner := carry.NewConfiner(carry.NewService(e.db, marksOf{}, nil), e.db, noLFS{}, noForge{}, ci)
-	e.sched.SetConfiner(confiner)
-	e.share(t)
-	run := e.launchOnGrace(t)
-	if err := confiner.Record(t.Context(), run.ID, carry.Confinement{Confined: true, Sandbox: e.rt.byName(string(run.ID)).id}); err != nil {
-		t.Fatal(err)
-	}
-	e.confine(run.ID, true)
-	var d delivery
-	// The conversation's hold parks a prompt while the move holds the
-	// session; Inject refuses one with ErrMoving.
-	ci.during = func() {
-		e.sched.park(parkedPrompt{ctx: t.Context(), run: run, prompt: domain.AgentPrompt{Text: "carry on", MessageID: "m1"}, delivered: d.of("carry on")}, func() bool { return true })
-	}
-	ci.after(reason.CIUnparsed)
-	e.revoke(t)
-	waitFor(t, "the refused start's reason", func() bool {
-		row, rowErr := e.db.GetRun(t.Context(), run.ID)
-		return rowErr == nil && domain.CarriedRefusal(row.Reason)
-	})
-	time.Sleep(300 * time.Millisecond)
-	if sent, settled := d.got("carry on"); settled {
-		t.Fatalf("the refused move settled the held message: %v", sent)
-	}
-	if got := e.sched.Awaiting(run.ID, "m1"); got != store.CauseSandbox {
-		t.Fatalf("the message is held for %q after the refused move, want the sandbox", got)
-	}
-
-	ci.set("")
-	e.sched.mu.Lock()
-	entry := e.sched.runs[run.ID]
-	e.sched.mu.Unlock()
-	if err := e.sched.wake(context.WithValue(t.Context(), resuming{}, true), entry); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "the held message settled", func() bool { _, settled := d.got("carry on"); return settled })
-	if sent, _ := d.got("carry on"); sent != nil {
-		t.Fatalf("the held message was not delivered after the resume: %v", sent)
 	}
 }
 
@@ -607,9 +528,10 @@ func TestCarriedWakeRefusalKeepsTheAgentsQuestion(t *testing.T) {
 		cfg.RunSleepAfter = time.Nanosecond
 		cfg.sleepAnyAgent = true
 		cfg.Egress = fakeEgress{}
+		withCarriedFake(cfg)
 	})
 	e.sched.SetConfiner(carry.NewConfiner(carry.NewService(e.db, marksOf{}, nil), e.db, noLFS{}, noForge{}, ci))
-	run := e.launchACP(t, "say pong")
+	run := e.launchCarriedFake(t, "say pong", domain.LaunchACP)
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 	if err := e.sched.confiner().Record(t.Context(), run.ID, carry.Confinement{Confined: true, Sandbox: e.container(t, run.ID).id}); err != nil {
 		t.Fatal(err)
@@ -647,4 +569,134 @@ func TestCarriedWakeRefusalKeepsTheAgentsQuestion(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "the agent's question again", reasonIs(asked))
+}
+
+// TestHeldMessageDuringRefusedMoveWaitsForTheNextStart holds that a message
+// sent while an account move replaces the session's sandbox, and held for
+// it, still waits when the move is refused, and reaches the agent once a
+// resume starts the session.
+func TestHeldMessageDuringRefusedMoveWaitsForTheNextStart(t *testing.T) {
+	t.Parallel()
+	e, _, _ := newFallbackEnv(t, func(cfg *Config) {
+		enhancedClaude(cfg)
+		cfg.Egress = fakeEgress{}
+	})
+	ci := &ciReason{}
+	confiner := carry.NewConfiner(carry.NewService(e.db, marksOf{}, nil), e.db, noLFS{}, noForge{}, ci)
+	e.sched.SetConfiner(confiner)
+	e.share(t)
+	run := e.launchOnGrace(t)
+	if err := confiner.Record(t.Context(), run.ID, carry.Confinement{Confined: true, Sandbox: e.rt.byName(string(run.ID)).id}); err != nil {
+		t.Fatal(err)
+	}
+	e.confine(run.ID, true)
+	var d delivery
+	// The conversation's hold parks a prompt while the move holds the
+	// session; Inject refuses one with ErrMoving.
+	ci.during = func() {
+		e.sched.park(parkedPrompt{ctx: t.Context(), run: run, prompt: domain.AgentPrompt{Text: "carry on", MessageID: "m1"}, delivered: d.of("carry on")}, func() bool { return true })
+	}
+	ci.after(reason.CIUnparsed)
+	e.revoke(t)
+	waitFor(t, "the refused start's reason", func() bool {
+		row, rowErr := e.db.GetRun(t.Context(), run.ID)
+		return rowErr == nil && domain.CarriedRefusal(row.Reason)
+	})
+	time.Sleep(300 * time.Millisecond)
+	if sent, settled := d.got("carry on"); settled {
+		t.Fatalf("the refused move settled the held message: %v", sent)
+	}
+	if got := e.sched.Awaiting(run.ID, "m1"); got != store.CauseSandbox {
+		t.Fatalf("the message is held for %q after the refused move, want the sandbox", got)
+	}
+
+	ci.set("")
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run.ID]
+	e.sched.mu.Unlock()
+	if err := e.sched.wake(context.WithValue(t.Context(), resuming{}, true), entry); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the held message settled", func() bool { _, settled := d.got("carry on"); return settled })
+	if sent, _ := d.got("carry on"); sent != nil {
+		t.Fatalf("the held message was not delivered after the resume: %v", sent)
+	}
+}
+
+// homeTree is each path under dir with its mode, size, time and link
+// target, to show a home unchanged.
+func homeTree(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	tree := map[string]string{}
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		link, _ := os.Readlink(p)
+		tree[p] = fmt.Sprint(info.Mode(), info.Size(), info.ModTime().UnixNano(), link)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tree
+}
+
+// An account move of a carried session that cannot link its agent's
+// install is refused before the old sandbox is removed, says why with the
+// error on a line of its own, and writes nothing into the member's home or
+// the account owner's.
+func TestCarriedAccountMoveRefusedWritesNoHome(t *testing.T) {
+	t.Parallel()
+	e, _, _ := newFallbackEnv(t, func(cfg *Config) {
+		delete(cfg.Harnesses, "claude")
+		cfg.Egress = fakeEgress{}
+	})
+	confiner := carry.NewConfiner(carry.NewService(e.db, marksOf{}, nil), e.db, noLFS{}, noForge{}, &ciReason{})
+	e.sched.SetConfiner(confiner)
+	e.share(t)
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix it", "claude", domain.LaunchTUI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = e.sched.ReportAgentState(t.Context(), run.ID, agentstatus.Report{State: agentstatus.Working, SessionID: "sess-1"}); err != nil {
+		t.Fatal(err)
+	}
+	first := e.rt.byName(string(run.ID))
+	if err = confiner.Record(t.Context(), run.ID, carry.Confinement{Confined: true, Sandbox: first.id}); err != nil {
+		t.Fatal(err)
+	}
+	e.confine(run.ID, true)
+	install := filepath.Join(e.adaHome, ".local", "share", "claude")
+	if err = os.RemoveAll(install); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.MkdirAll(filepath.Dir(install), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Symlink(t.TempDir(), install); err != nil {
+		t.Fatal(err)
+	}
+	ada, grace := homeTree(t, e.adaHome), homeTree(t, e.ownerHome)
+	limit, _ := agentstatus.FromClaudeHook([]byte(`{"session_id":"sess-1","hook_event_name":"StopFailure","error":"rate_limit","last_assistant_message":"You've hit your session limit · resets 3pm (UTC)"}`))
+	if err = e.sched.ReportAgentState(t.Context(), run.ID, limit); err != nil {
+		t.Fatal(err)
+	}
+	tail := "it cannot right now: " + reason.InstallLink.Words() + ".\nDetail: the install cannot be linked: ~/.local/share/claude is a symlink"
+	waitFor(t, "the refused move's reason", func() bool {
+		row, rowErr := e.db.GetRun(t.Context(), run.ID)
+		return rowErr == nil && strings.HasPrefix(row.Reason, "Usage limit reached on Ada's account. The session cannot continue on another account") && strings.HasSuffix(row.Reason, tail)
+	})
+	if c := e.rt.byName(string(run.ID)); c != first {
+		t.Errorf("the session's sandbox after the refused move is %+v, want %s kept", c, first.id)
+	}
+	for name, before := range map[string]map[string]string{e.adaHome: ada, e.ownerHome: grace} {
+		if after := homeTree(t, name); !maps.Equal(before, after) {
+			t.Errorf("the refused move changed the home %s: before %v, after %v", name, before, after)
+		}
+	}
 }
