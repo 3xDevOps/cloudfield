@@ -77,7 +77,7 @@ export function DraftFailure({ runID, failure, onDismiss = () => saveComposerDra
     return (
       <div role="alert">
         <CalloutRow tone="failed" title={`${verb} failed`} inline={reason} actions={<Button size="sm" variant="secondary" onClick={onDismiss}>Dismiss</Button>}>
-          <p className="max-h-[4lh] overflow-y-auto break-words">{reason}</p>
+          <p className="max-h-[4lh] overflow-y-auto break-words max-sm:max-h-[12lh]">{reason}</p>
         </CalloutRow>
       </div>
     )
