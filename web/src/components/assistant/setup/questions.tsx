@@ -18,8 +18,7 @@ function Heading({ question, id }: { question: SetupQuestion; id: string }) {
 
 function LevelQuestion({ question, answers, onChange, disabled }: QuestionProps) {
   const id = useId()
-  // The top option carries the widest cap: every workspace that limits any level.
-  const cap = question.options.find((o) => o.cap)?.cap
+  const cap = question.options.find((o) => o.id === answers.level)?.cap
   return (
     <fieldset className="flex flex-col gap-2" aria-labelledby={id}>
       <Heading question={question} id={id} />

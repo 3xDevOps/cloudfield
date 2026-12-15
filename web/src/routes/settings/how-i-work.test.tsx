@@ -177,6 +177,25 @@ describe('How I work', () => {
     expect(levelApi.set).toHaveBeenCalledWith('carry', 3)
   })
 
+  it('opens the editor on the saved level when the team caps it everywhere, and saves nothing unchanged', async () => {
+    vi.mocked(setupApi.get).mockResolvedValue(form)
+    vi.mocked(levelApi.get).mockResolvedValue({ ...level, workspaces: level.workspaces.map((w) => ({ ...w, max: 'answer_routine' })) })
+    show(['assistant-carry-answers'])
+    await userEvent.click(await screen.findByRole('button', { name: 'Change' }))
+    expect(screen.getByRole('radio', { name: /^Carry it end to end/ }).getAttribute('aria-checked')).toBe('true')
+    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('says why the team lowers the level only when the saved level is above a limit', async () => {
+    const cap = { disabled: false, reason: 'Your team allows up to Answer the routine in web; I work at that there.', workspaces: ['web'], admins: ['Mara'] }
+    vi.mocked(setupApi.get).mockResolvedValue({ ...form, questions: [{ ...form.questions[0], options: [{ ...form.questions[0].options[0], cap }, form.questions[0].options[1]] }] })
+    vi.mocked(levelApi.get).mockResolvedValue({ ...level, level: { ...level.level!, level: 'ask_everything' } })
+    show(['assistant-carry-answers'])
+    expect(await screen.findByText('Ask me everything')).toBeDefined()
+    expect(screen.queryByText(cap.reason)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Ask an admin' })).toBeNull()
+  })
+
   it('reads the level again after the answers are saved, and the answers after the level is', async () => {
     vi.mocked(setupApi.get).mockResolvedValue(form)
     vi.mocked(setupApi.save).mockResolvedValue({ state: 'saved', record: { ...form.record!, version: 3, outcome: 'answered', level: 'ask_everything' } })

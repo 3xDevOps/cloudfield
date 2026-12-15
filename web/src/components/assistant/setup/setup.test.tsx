@@ -242,7 +242,7 @@ describe('the setup questions', () => {
     expect(await within(aside).findByText('Saved: Ask me everything. Ask me first about CI changes.')).toBeDefined()
   })
 
-  it('keep a capped option a choice, tagged with the limit, with the reason said once and who can change it', async () => {
+  it('keep a capped option a choice, tagged with the limit, and say why once it is chosen, with who can change it', async () => {
     const cap = { disabled: true, reason: 'Your team allows up to Answer the routine in web (set by Mara, 1 Dec 2026).', workspaces: ['web'],
       admins: ['Mara'], request: 'Please let Assistants work at Carry it end to end in web (workspace settings → Assistants).' }
     vi.mocked(setupApi.get).mockResolvedValue(form({
@@ -255,9 +255,10 @@ describe('the setup questions', () => {
     expect(carry.disabled).toBe(false)
     expect(carry.closest('div')?.textContent).toContain('Team limit: Answer the routine')
     expect(carry.closest('div')?.textContent).not.toContain('Default')
+    expect(within(region).queryByText(cap.reason)).toBeNull()
+    await userEvent.click(carry)
     expect(within(region).getAllByText(cap.reason).length).toBe(1)
     expect(within(region).getAllByRole('button', { name: 'Ask an admin' }).length).toBe(1)
-    await userEvent.click(carry)
     await userEvent.click(within(region).getByRole('button', { name: 'Carry my work' }))
     await waitFor(() => expect(vi.mocked(setupApi.save).mock.calls.find((c) => c[1] === 'answered')?.[2]).toEqual({ level: 'carry', chips: [] }))
   })

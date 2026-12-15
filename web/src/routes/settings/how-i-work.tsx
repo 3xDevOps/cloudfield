@@ -6,7 +6,7 @@ import { Callout } from '@/components/ui/callout'
 import { Dialog, DialogContent, DialogTitle, stickyFooterClass } from '@/components/ui/dialog'
 import { Radio, RadioGroup } from '@/components/ui/radio'
 import { above, levelApi, levelLabel, levels, type LevelChange, type LevelGetResult, type LevelWorkspace } from '@/lib/assistant-level'
-import { carryAnswersFeature, setupApi, type SetupCap, type SetupForm } from '@/lib/assistant-setup'
+import { carryAnswersFeature, setupApi, type SetupForm, type SetupOption } from '@/lib/assistant-setup'
 import { useIsMobile } from '@/lib/breakpoints'
 import { clockTime, errorSentence } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -62,14 +62,14 @@ function askFirstLine(form: SetupForm): string {
 
 /**
  * The level editor. It saves against the version it opened on, so a change made elsewhere meanwhile is refused rather
- * than overwritten. A level above the team's limit in every workspace stays a choice, tagged with the limit; it is
- * never preselected. On a phone it is a bottom sheet with Save pinned.
+ * than overwritten. A level above the team's limit in every workspace stays a choice, tagged with the limit. It opens on
+ * the saved level; with none saved, on the most the team allows. On a phone it is a bottom sheet with Save pinned.
  */
 function LevelEditor({ read, base, onSaved, onCancel }: { read: LevelGetResult; base: number; onSaved: () => void; onCancel: () => void }) {
   const level = read.level?.level ?? ''
   const capped = (id: string) => read.workspaces.length > 0 && read.workspaces.every((w) => above(id, w.max))
   const allowed = levels.find((l) => !capped(l.id))
-  const [choice, setChoice] = useState(() => (level && !capped(level) ? level : allowed?.id ?? ''))
+  const [choice, setChoice] = useState(() => level || allowed?.id || '')
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const phone = useIsMobile()
@@ -117,10 +117,11 @@ function LevelEditor({ read, base, onSaved, onCancel }: { read: LevelGetResult; 
  * The member's level, where a cap, a Pause or a revoked grant changes it, why the team's limit applies, and each change
  * with its words.
  */
-function LevelRows({ identity, generation, cap, onSaved }: {
+function LevelRows({ identity, generation, options, onSaved }: {
   identity: string | null
   generation: number
-  cap?: SetupCap
+  /** The setup's level options, whose caps say why a saved level is lowered. */
+  options: SetupOption[]
   onSaved: () => void
 }) {
   const [read, setRead] = useState<LevelGetResult | null>(null)
@@ -148,6 +149,7 @@ function LevelRows({ identity, generation, cap, onSaved }: {
   if (!read) return <SettingRow label="Level" help="Reading your level…" />
   const level = read.level?.level ?? ''
   const lines = read.workspaces.map((w) => workspaceLine(w, level)).filter((l): l is string => l !== null)
+  const cap = options.find((o) => o.id === level)?.cap
   return (
     <>
       <SettingRow
@@ -229,7 +231,7 @@ function HowIWork({ identity }: { identity: string | null }) {
         </div>
       )}
       <LevelRows identity={identity} generation={generation} onSaved={saved}
-        cap={form?.questions.find((q) => q.kind === 'level')?.options.find((o) => o.cap)?.cap} />
+        options={form?.questions.find((q) => q.kind === 'level')?.options ?? []} />
       {form && form.ordinary.length > 0 && !open && (
         <SettingRow label="Ordinary sessions"><OrdinaryLines lines={form.ordinary} /></SettingRow>
       )}

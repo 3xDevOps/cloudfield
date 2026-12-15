@@ -254,8 +254,9 @@ open with a card waiting, or from a notification, leaves it for the next. A
 member who used the Assistant before gets a card instead, **Review how I work**
 or **Keep current settings**, and nothing changes until they save. Only you save
 these answers, in the Cloudfield app on a signed-in device. A level above your
-team's limit stays a choice, tagged with that limit: it is saved, and the
-Assistant works at that limit wherever it applies.
+team's limit in every workspace stays a choice, tagged with the most any
+workspace allows. It is saved, and in each workspace the Assistant works at
+that workspace's limit.
 
 **Settings > Assistant > How I work** shows your level, each workspace where a
 cap, a Pause or a revoked grant changes it, what the Assistant asks you first
