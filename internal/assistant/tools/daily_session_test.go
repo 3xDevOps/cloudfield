@@ -220,3 +220,37 @@ func factOf(facts []protocol.DailyFact, name string) *string {
 	}
 	return nil
 }
+
+// TestDailyRepublishCardRows: the republish card lists each unpublished
+// branch with whether this try covers it, names a teammate owner, pins the
+// rows, and is refused for a live session or one with nothing to try.
+func TestDailyRepublishCardRows(t *testing.T) {
+	ended := sessionRun(`"member_id":"m2","status":"abandoned","publish_refusals":[` +
+		`{"branch":"fix-login","head":"0123abcd","outcome":"failed","retry":true},` +
+		`{"branch":"wip","head":"4567ef01","outcome":"checkout-kept","retry":false,"retry_reason":"it holds a stash"}]`)
+	card, _, facts, rpcErr := cardOf(t, ended, protocol.MethodRunRepublish, `{"run_id":"run-1"}`)
+	if rpcErr != nil || card.Title != "Publish branches again" || lineOf(card, "Owner") != "Owned by Grace." ||
+		lineOf(card, "Effect") != "Runs the hourly try now, for at most 5 minutes." || card.Body == nil || card.Body.Kind != protocol.DailyBodyTable {
+		t.Fatalf("republish card = %v, %+v", rpcErr, card)
+	}
+	if want := [][]string{{"Branch", "Head", "This try"}, {"fix-login", "0123abcd", "will be tried"}, {"wip", "4567ef01", "not tried: it holds a stash"}}; !slices.EqualFunc(card.Body.Rows, want, slices.Equal) {
+		t.Fatalf("republish rows = %v, want %v", card.Body.Rows, want)
+	}
+	if factOf(facts, "publish_refusals") == nil {
+		t.Fatalf("republish facts = %+v, want the rows pinned", facts)
+	}
+	for name, run := range map[string]string{
+		"a live session":        sessionRun(`"publish_refusals":[{"branch":"b","head":"h","outcome":"failed","retry":true}]`),
+		"nothing to try":        strings.Replace(ended, `"retry":true`, `"retry":false`, 1),
+		"no unpublished branch": sessionRun(`"status":"completed"`),
+	} {
+		if _, _, _, rpcErr := cardOf(t, run, protocol.MethodRunRepublish, `{"run_id":"run-1"}`); rpcErr == nil || rpcErr.Code != protocol.CodeInvalidState {
+			t.Errorf("republish card of %s = %v, want it refused", name, rpcErr)
+		}
+	}
+	before := factOf(facts, "publish_refusals")
+	again, _ := dailyFacts[protocol.MethodRunRepublish](&Server{Caller: &sessionCaller{run: strings.Replace(ended, "0123abcd", "89abcdef", 1)}, Member: "m1"}, t.Context(), json.RawMessage(`{"run_id":"run-1"}`))
+	if after := factOf(again, "publish_refusals"); after == nil || *after == *before {
+		t.Fatalf("republish facts after a new head = %+v, want them changed from %q", again, *before)
+	}
+}

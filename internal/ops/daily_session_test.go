@@ -42,6 +42,7 @@ func TestSessionControlActions(t *testing.T) {
 		{map[string]any{"action": "conversation", "run_id": "run-1", "conversation": "new"}, protocol.MethodRunConversation, `{"run_id":"run-1","action":"new"}`},
 		{map[string]any{"action": "subsessions", "run_id": "run-1", "subsessions": "default"}, protocol.MethodRunChildrenAllow, `{"run_id":"run-1","children":""}`},
 		{map[string]any{"action": "subsessions", "run_id": "run-1", "subsessions": "on"}, protocol.MethodRunChildrenAllow, `{"run_id":"run-1","children":"on"}`},
+		{map[string]any{"action": "republish", "run_id": "run-1"}, protocol.MethodRunRepublish, `{"run_id":"run-1"}`},
 	} {
 		f := newFake(t)
 		f.answers[tc.method] = returns(struct{}{})

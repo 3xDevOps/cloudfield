@@ -1,6 +1,7 @@
 package sshd
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -9,7 +10,9 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	grants "github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // fakeTurns holds, per fakeRuns, the turn each run is in.
@@ -133,5 +136,53 @@ func TestDailyInterruptStopsOnlyTheTurnItNames(t *testing.T) {
 	e.runs.setTurn(t, run.ID, turnA)
 	if perr := assistantCall(t, e, e.member.ID, protocol.MethodRunInterrupt, protocol.RunInterruptParams{RunID: string(run.ID), Turn: startedA}); perr != nil || e.runs.count(stopped) != 2 {
 		t.Fatalf("the Assistant's interrupt of the turn it names = %v", perr)
+	}
+}
+
+// TestDailyRepublishRunsOnlyFromItsCard: the Assistant publishes a
+// session's branches again only as the call of a running card a person
+// approved for that session; with no card, another card, or a card not
+// running, nothing is tried. A person's own call is unchanged.
+func TestDailyRepublishRunsOnlyFromItsCard(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	ctx := t.Context()
+	ended := createRunWithStatus(t, e, domain.RunAbandoned)
+	params := json.RawMessage(`{"run_id":"` + string(ended.ID) + `"}`)
+	assistant := e.srv.AssistantLocal(e.member.ID)
+	card := func(id, method, state, params string) context.Context {
+		now := time.Now()
+		if err := e.db.AddAssistantCard(ctx, &store.AssistantCard{ID: id, MemberID: e.member.ID, Method: method,
+			Params: params, Card: "{}", Origin: "{}", State: state, CreatedAt: now, ExpiresAt: now.Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+		return grants.WithVoucher(ctx, grants.Voucher{Card: id})
+	}
+	tried := func() int {
+		e.runs.mu.Lock()
+		defer e.runs.mu.Unlock()
+		return len(e.runs.republished)
+	}
+	want := "run.republish: the Assistant runs this only from a card you approve in the Cloudfield app"
+	for name, ctx := range map[string]context.Context{
+		"no card":         ctx,
+		"a running turn":  grants.WithVoucher(ctx, grants.Voucher{Turn: "entry-1"}),
+		"an unknown card": grants.WithVoucher(ctx, grants.Voucher{Card: "card-none"}),
+		"a pending card":  card("card-pending", protocol.MethodRunRepublish, protocol.AssistantCardPending, string(params)),
+		"another session": card("card-other", protocol.MethodRunRepublish, protocol.AssistantCardRunning, `{"run_id":"run-other"}`),
+		"another method":  card("card-discard", protocol.MethodRunDiscard, protocol.AssistantCardRunning, string(params)),
+	} {
+		if _, perr := assistant.Call(ctx, protocol.MethodRunRepublish, params); perr == nil || perr.Code != protocol.CodeDenied || perr.Message != want {
+			t.Fatalf("the Assistant's run.republish with %s = %v; want %q", name, perr, want)
+		}
+	}
+	if tried() != 0 {
+		t.Fatalf("refused calls tried %d publishes", tried())
+	}
+	if _, perr := assistant.Call(card("card-running", protocol.MethodRunRepublish, protocol.AssistantCardRunning, string(params)), protocol.MethodRunRepublish, params); perr != nil || tried() != 1 {
+		t.Fatalf("the Assistant's run.republish of its approved card = %v, %d tries", perr, tried())
+	}
+	if _, perr := e.srv.Local(e.member.ID).Call(ctx, protocol.MethodRunRepublish, params); perr != nil || tried() != 2 {
+		t.Fatalf("a person's run.republish = %v, %d tries", perr, tried())
 	}
 }

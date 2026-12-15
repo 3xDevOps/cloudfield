@@ -7,6 +7,7 @@ import "github.com/3xDevOps/cloudfield/internal/protocol"
 var sessionControlMethods = []string{
 	protocol.MethodRunInterrupt, protocol.MethodRunOptionSet, protocol.MethodRunWake, protocol.MethodRunRelease,
 	protocol.MethodRunWaitCancel, protocol.MethodLaunchWaitingCancel, protocol.MethodRunConversation, protocol.MethodRunChildrenAllow,
+	protocol.MethodRunRepublish,
 }
 
 func init() {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -29,6 +30,7 @@ var sessionActions = map[string]sessionAction{
 	protocol.MethodLaunchWaitingCancel: {secretscreen.Shape{Params: protocol.LaunchWaitingCancelParams{}, Fields: []string{"id", "state", "refusal"}}, launchCard, launchFacts},
 	protocol.MethodRunConversation:     {secretscreen.Shape{Params: protocol.RunConversationParams{}, Fields: []string{"opened"}}, conversationCard, sessionFacts(conversationFact)},
 	protocol.MethodRunChildrenAllow:    {secretscreen.Shape{Params: protocol.RunChildrenAllowParams{}, Fields: []string{"children"}}, subsessionsCard, sessionFacts(childrenFact)},
+	protocol.MethodRunRepublish:        {secretscreen.Shape{Params: protocol.RunIDParams{}, Fields: []string{"publish_refusals"}}, republishCard, sessionFacts(republishFact)},
 }
 
 func init() {
@@ -415,6 +417,51 @@ func launchFacts(s *Server, ctx context.Context, params json.RawMessage) ([]prot
 // waitingLaunchOpen reports a launch still waiting for room: between two
 // tries, or in one.
 func waitingLaunchOpen(state string) bool { return state == "waiting" || state == "starting" }
+
+func republishCard(s *Server, ctx context.Context, req protocol.Request, c *protocol.AssistantConfirmation) (protocol.DailyCard, *protocol.Error) {
+	run, card, rpcErr := s.sessionTarget(ctx, req.Method, runIDOf(req.Params), c)
+	if rpcErr != nil {
+		return card, rpcErr
+	}
+	if !domain.RunStatus(run.Status).Terminal() {
+		return card, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("%s: session %s is %s; its branches are published again once it has ended", req.Method, run.ID, run.Status)}
+	}
+	rows := [][]string{{"Branch", "Head", "This try"}}
+	var tried int
+	for _, r := range run.PublishRefusals {
+		try := "will be tried"
+		if r.Retry {
+			tried++
+		} else {
+			try = "not tried: " + cmp.Or(r.RetryReason, r.Outcome)
+		}
+		rows = append(rows, []string{r.Branch, r.Head, try})
+	}
+	if tried == 0 {
+		return card, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("%s: session %s has no branch this try would publish: %s", req.Method, run.ID, republishRows(run.PublishRefusals))}
+	}
+	card.Title = "Publish branches again"
+	card.Lines = append(card.Lines, protocol.DailyLine{Label: "Effect", Value: fmt.Sprintf("Runs the hourly try now, for at most %d minutes.", int(protocol.RunRepublishTimeout.Minutes()))})
+	card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyTable, Label: "Branches", Rows: rows}
+	return card, nil
+}
+
+// republishRows is a session's unpublished branches as its republish card
+// pins them.
+func republishRows(refusals []protocol.PublishRefusal) string {
+	if len(refusals) == 0 {
+		return "none"
+	}
+	rows := make([]string, len(refusals))
+	for i, r := range refusals {
+		rows[i] = fmt.Sprintf("%s at %s (%s, retry %v)", r.Branch, r.Head, r.Outcome, r.Retry)
+	}
+	return strings.Join(rows, "; ")
+}
+
+func republishFact(run protocol.Run, _ json.RawMessage) []protocol.DailyFact {
+	return []protocol.DailyFact{{Name: "publish_refusals", Label: "Unpublished branches", Value: republishRows(run.PublishRefusals)}}
+}
 
 func deref(s *string) string {
 	if s == nil {
