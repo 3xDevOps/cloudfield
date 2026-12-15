@@ -453,8 +453,9 @@ that is:
 - a database: `*.db`, `*.sqlite`, `*.sqlite3`, `*.mdb` and their side files
 - an agent's sign-in file, such as `credentials.json` or `oauth_creds.json`
 
-Reading one answers `credential file: not read`, and so does a file holding a
-`-----BEGIN` line or one the server returns cut short. Source and config files
+Reading one answers `credential file: not read`, and so does a file the server
+returns cut short, or any reply holding a `-----BEGIN` line in any of its
+fields, listed or not. Source and config files
 with ordinary names, such as `settings.go`, `config.yaml`,
 `gradle.properties` or `*.sql`, stay readable.
 
@@ -463,9 +464,8 @@ when its name, or the `name`, `key`, `variable` or `var` field beside it,
 has a word such as password, passwd, pwd, pass, passphrase, secret, token,
 key, auth, credential, cookie, session or private, or a joined form such as
 `apiKey`; a field a read marks as an environment has every value blanked and
-keeps its names. The lines of an array are judged together, so key material
-returned a line at a time reads `[secret]` from its `-----BEGIN` line to its
-`-----END` line, or to the last line when it has none.
+keeps its names. The lines of an array are judged together, so a value
+continued on later lines reads `[secret]` whole.
 
 Text such as `ghp_…`, `github_pat_…`, `sk-…`, `sk_live_…`, `xoxb-…`, `glpat-…`,
 `npm_…`, `AKIA…`, `AIza…`, a JWT, `Bearer …`, a PEM block, a run of 48 or more

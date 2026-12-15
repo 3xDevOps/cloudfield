@@ -2,6 +2,7 @@ package secretscreen
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -106,14 +107,35 @@ func TestAnEnvironmentFieldIsBlankedWhole(t *testing.T) {
 	}
 }
 
-// TestLinesOfOneFieldAreJudgedTogether:adjacent strings of an array are
-// one text, a line each, so key material split across them goes with its
-// BEGIN line and a value continued on later lines goes whole; every item
-// keeps its place.
+// TestABeginLineAnywhereRefusesTheReply: a key-material BEGIN line in any
+// string or key of a reply, at any depth and in any shape, listed or not,
+// refuses the whole reply.
+func TestABeginLineAnywhereRefusesTheReply(t *testing.T) {
+	const begin = "-----BEGIN TESTONLY PRIVATE KEY-----"
+	s := Shape{Fields: []string{"a"}}
+	for _, reply := range []string{
+		`{"a":"` + begin + `"}`,
+		`{"a":"head\r\n` + begin + `\r\nTESTONLYbody"}`,
+		`{"a":["x",null,"` + begin + `","TESTONLYbody"]}`,
+		`{"a":[{"n":1,"text":"` + begin + `"},{"n":2,"text":"TESTONLYbody"}]}`,
+		`{"a":{"1":"` + begin + `","2":"TESTONLYbody"}}`,
+		`{"a":{"header":"` + begin + `","body":"TESTONLYbody\nmore"}}`,
+		`{"a":[[{"deep":{"x":["` + begin + `"]}}]]}`,
+		`{"a":{"` + begin + `":1}}`,
+		`{"a":"x","b":"` + begin + `"}`,
+	} {
+		if out, err := Reply(s, nil, json.RawMessage(reply)); !errors.Is(err, ErrCredentialFile) || out != nil {
+			t.Errorf("Reply(%s) = %s, %v; want it refused whole", reply, out, err)
+		}
+	}
+}
+
+// TestLinesOfOneFieldAreJudgedTogether: adjacent strings of an array are
+// one text, a line each, so a value continued on later lines goes whole;
+// every item keeps its place.
 func TestLinesOfOneFieldAreJudgedTogether(t *testing.T) {
 	s := Shape{Fields: []string{"lines"}}
-	lines := []any{"before", "-----BEGIN OPENSSH PRIVATE KEY-----", "b3BlbnNzaBODYone", "b3BlbnNzaBODYtwo", "-----END OPENSSH PRIVATE KEY-----",
-		"after", "password: |", "  sampleXYZ", "  moreXYZ", "done", `PASSWORD="abc`, `defXYZ"`, "two\nTOKEN=x\\", "contXYZ", 7, "-----BEGIN RSA PRIVATE KEY-----", "MIIBODYthree", "tail"}
+	lines := []any{"before", "after", "password: |", "  sampleXYZ", "  moreXYZ", "done", `PASSWORD="abc`, `defXYZ"`, "two\nTOKEN=x\\", "contXYZ", 7, "tail"}
 	reply, _ := json.Marshal(map[string]any{"lines": lines})
 	var out struct{ Lines []any }
 	if err := json.Unmarshal([]byte(screened(t, s, string(reply))), &out); err != nil {
@@ -122,12 +144,12 @@ func TestLinesOfOneFieldAreJudgedTogether(t *testing.T) {
 	if len(out.Lines) != len(lines) {
 		t.Fatalf("lines = %q, want %d items", out.Lines, len(lines))
 	}
-	for i, want := range map[int]any{0: "before", 5: "after", 9: "done", 14: float64(7)} {
+	for i, want := range map[int]any{0: "before", 1: "after", 5: "done", 10: float64(7), 11: "tail"} {
 		if out.Lines[i] != want {
 			t.Errorf("line %d = %q, want %q", i, out.Lines[i], want)
 		}
 	}
-	if raw, _ := json.Marshal(out.Lines); strings.Contains(string(raw), "BODY") || strings.Contains(string(raw), "XYZ") {
-		t.Errorf("lines = %s, want no key body and no continued value", raw)
+	if raw, _ := json.Marshal(out.Lines); strings.Contains(string(raw), "XYZ") {
+		t.Errorf("lines = %s, want no continued value", raw)
 	}
 }
