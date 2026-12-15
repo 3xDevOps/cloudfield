@@ -20,7 +20,7 @@ test('a protected branch name is refused in the server\'s words and a free one i
   await dialog.getByLabel('Task').fill('fix the login redirect')
   await dialog.getByLabel('New branch name').fill('main')
   await dialog.getByRole('button', { name: 'Launch', exact: true }).click()
-  await expect(dialog.getByRole('alert').filter({ hasText: 'Launch failed' })).toContainText('invalid branch name "main": it is a protected branch name')
+  await expect(dialog.getByRole('alert').filter({ hasText: 'Launch failed' })).toContainText('cannot name the branch "main": it is a protected branch name. Choose another name.')
   await expect(dialog.getByLabel('Task')).toHaveValue('fix the login redirect')
 
   await dialog.getByLabel('New branch name').fill('fix/Login-redirect')
