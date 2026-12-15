@@ -7,7 +7,7 @@
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { test as base } from '@playwright/test'
+import { type BrowserContext, type Page, test as base } from '@playwright/test'
 
 import { GatewayClient } from './harness/client'
 import {
@@ -324,6 +324,21 @@ export const test = base.extend<{ aether: Aether; serverOptions: ServerOptions }
       }
     } else {
       await testInfo.attach('aether-server output', { body: server.output() })
+    }
+  },
+  // The page depends on `aether` so every open page's routes are dropped
+  // before the server stops: a handler still forwarding a request then cannot
+  // fail a test that has ended. A handler that throws while the test runs
+  // fails it as before.
+  page: async ({ page, browser, aether: _ }, use) => {
+    await use(page)
+    // A page or context the body left closing has no routes to drop.
+    const drop = (target: Page | BrowserContext) =>
+      target.unrouteAll({ behavior: 'ignoreErrors' }).catch((err: Error) => {
+        if (!err.message.includes('has been closed')) throw err
+      })
+    for (const context of browser.contexts()) {
+      await Promise.all([context, ...context.pages()].map(drop))
     }
   },
 })

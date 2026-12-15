@@ -16,11 +16,12 @@ import { prefersReducedMotion, useDelayed } from '@/lib/hooks'
 import { type Restore, restorePreference } from '@/lib/preferences'
 import type { Preference } from '@/lib/types'
 import { PortableSection } from '@/routes/settings/memory-portable'
+import { MemoryBrowser } from '@/routes/settings/memory-browser'
 import { forgetWarning, PreferenceRow, type Scope, ScopePills } from '@/routes/settings/memory-row'
 import { SettingRow, SettingsSection } from '@/routes/settings/layout'
 import { useStore } from '@/store'
 import { assistantSessionID } from '@/store/assistant'
-import { useCapability } from '@/store/hooks'
+import { useAssistantMemory, useCapability } from '@/store/hooks'
 
 export const preferencesLabel = 'Use my preferences in the assistant'
 
@@ -34,9 +35,11 @@ function dropEntry() {
   useStore.setState({ route: { name: 'settings', params: { section: 'memory' } } })
 }
 
-/** Settings › Memory: the member's private assistant preferences. Keyed by identity, so another member never inherits the list. */
+/** Settings › Memory: the Assistant's memory where the server announces it, else the member's private preferences. Keyed by identity, so another member never inherits the list. */
 export function MemorySection({ client }: { client: Api }) {
   const identity = useStore((s) => s.identityKey)
+  const memory = useAssistantMemory()
+  if (memory) return <MemoryBrowser key={identity} client={client} />
   return <MemoryBody key={identity} client={client} />
 }
 

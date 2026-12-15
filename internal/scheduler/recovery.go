@@ -75,7 +75,9 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 	if err := s.copyAgentCosts(ctx); err != nil {
 		return err
 	}
+	s.launchRows.Lock()
 	active, err := s.cfg.Store.ListActiveRuns(ctx)
+	s.launchRows.Unlock()
 	if err != nil {
 		return fmt.Errorf("scheduler: recovery: %w", err)
 	}
@@ -106,8 +108,9 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 			}
 			s.mu.Lock()
 			_, alreadySupervised := s.runs[r.ID]
+			launching := s.pending[r.ID] != nil
 			s.mu.Unlock()
-			if alreadySupervised {
+			if alreadySupervised || launching {
 				return
 			}
 			slog.Info("scheduler: recovery: session started", "run", r.ID)
@@ -670,7 +673,7 @@ func (s *Scheduler) interrupt(ctx context.Context, r *domain.Run) {
 	s.mu.Lock()
 	fresh, err := s.cfg.Store.GetRun(ctx, r.ID)
 	if err == nil {
-		if fresh.Status.Terminal() || s.runs[r.ID] != nil {
+		if fresh.Status.Terminal() || s.runs[r.ID] != nil || s.pending[r.ID] != nil {
 			s.mu.Unlock()
 			return
 		}

@@ -208,6 +208,16 @@ export function useSandboxServer(): boolean {
   return useStore((s) => !!s.info?.features?.includes(sandboxFeature))
 }
 
+/** Whether the server keeps the Assistant's memory and rules (release switch `-assistant-memory`). */
+export function useAssistantMemory(): boolean {
+  return useStore((s) => !!s.info?.features?.includes('assistant-memory'))
+}
+
+/** Whether rules saved while memory was on still apply after it was switched off: the Rules page stays, read-mostly. */
+export function useAssistantRules(): boolean {
+  return useStore((s) => !!s.info?.features?.includes('assistant-rules'))
+}
+
 /** Whether the server keeps added logins: it serves agent.login.* and honours login on run.launch. */
 export function useLoginsServer(): boolean {
   return useStore((s) => !!s.info?.features?.includes('logins'))

@@ -225,11 +225,22 @@ func (s *Server) tailnetMember(ctx context.Context, id WhoIsIdentity) (*domain.M
 // server-hosted dashboard, which cannot present a key; WebIdentity says
 // whether this server allows that.
 func (s *Server) TailnetMember(ctx context.Context, remoteAddr string) (*domain.Member, error) {
+	m, _, err := s.TailnetNode(ctx, remoteAddr)
+	return m, err
+}
+
+// TailnetNode is TailnetMember with the stable ID of the node the request
+// came from.
+func (s *Server) TailnetNode(ctx context.Context, remoteAddr string) (*domain.Member, string, error) {
 	id, err := s.tailnetIdentity(ctx, remoteAddr)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return s.tailnetMember(ctx, id)
+	m, err := s.tailnetMember(ctx, id)
+	if err != nil {
+		return nil, "", err
+	}
+	return m, id.NodeID, nil
 }
 
 // WebIdentity reports whether this server can identify a dashboard

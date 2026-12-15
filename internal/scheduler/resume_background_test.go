@@ -145,6 +145,7 @@ func TestResumeOfAnOpenBackgroundSessionKeepsItsMode(t *testing.T) {
 	if row, err := e.db.GetRun(t.Context(), run.ID); err != nil || row.Mode != domain.LaunchHeadless || row.Status.Terminal() {
 		t.Fatalf("row after the resume of an open Background session = %+v, %v; want it open and Background", row, err)
 	}
+	closeEnded(t, e.testEnv, run)
 }
 
 // A Claude Code Background session runs in print mode, whose agent names its

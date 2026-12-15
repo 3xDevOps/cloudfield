@@ -219,6 +219,9 @@ func (c *preferenceCaller) remember(ctx context.Context, raw json.RawMessage) (a
 	if err != nil {
 		return nil, err
 	}
+	if err = c.legacySave(ctx, p.Replaces); err != nil {
+		return nil, err
+	}
 	res, err := c.save(ctx, p.Text, ws, p.Replaces, msg.MessageID)
 	if err != nil {
 		return nil, err
@@ -269,6 +272,9 @@ func (c *preferenceCaller) check(ctx context.Context, raw json.RawMessage) (any,
 	}
 	msg, ws, err := c.resolve(&p)
 	if err != nil {
+		return nil, err
+	}
+	if err = c.legacySave(ctx, p.Replaces); err != nil {
 		return nil, err
 	}
 	if p.Text, err = preference.Clean(p.Text); err != nil {
@@ -351,6 +357,7 @@ func (c *preferenceCaller) forget(ctx context.Context, raw json.RawMessage) (any
 	if err == nil {
 		res, err = c.s.cfg.Preferences.Delete(ctx, c.m.id, protocol.PreferenceDeleteParams{ID: p.ID, ExpectedUpdatedAt: held.shown})
 	}
+	err = c.s.rewriteAfterForget(ctx, c.m.id, p.ID, err)
 	if nerr := c.note(held.conv, held.action, p.ID, err); nerr != nil {
 		if err == nil {
 			return nil, fmt.Errorf("preference %s was forgotten, but recording that in the transcript failed: %w", p.ID, nerr)
@@ -578,7 +585,7 @@ func (s *Service) preferenceNotes(ctx context.Context, member domain.MemberID) (
 	changes := s.cfg.Preferences.TakeChanges(ctx, member)
 	notes := changes
 	if why != "" {
-		notes = append(slices.Clip(notes), "memory is off for this message: "+why+"; do not use or mention any preference you read earlier in this conversation")
+		notes = append(slices.Clip(notes), s.offNote(why))
 	}
 	if len(notes) == 0 {
 		return nil, func() {}, nil

@@ -14,6 +14,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/assistant"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/memstore"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
@@ -47,6 +48,7 @@ type AssistantService interface {
 	GrantTurn(ctx context.Context, member domain.MemberID, grant, text string, since time.Time) (assistant.Entry, bool, error)
 	GrantCard(ctx context.Context, member domain.MemberID, grant, id string) (assistant.ConnectorCard, error)
 	ConnectorReply(ctx context.Context, member domain.MemberID, reply string) (string, error)
+	UndoMemoryWrite(ctx context.Context, member domain.MemberID, id string, version int, device domain.DeviceID) (protocol.AssistantMemoryEntry, error)
 }
 
 func init() {
@@ -304,6 +306,11 @@ func (s *Server) assistantSettings(ctx context.Context, member domain.MemberID, 
 	default:
 		return nil, invalidParams(fmt.Sprintf("suggestion %q: want %q or %q", p.Suggestion, protocol.AssistantSuggestionLater, protocol.AssistantSuggestionNever))
 	}
+	if p.MemoryHistory != nil {
+		if perr := s.checkMemoryHistory(ctx, *p.MemoryHistory); perr != nil {
+			return nil, perr
+		}
+	}
 	// SetSettings refuses a model before it stores anything, so it runs
 	// first: a refused request changes nothing.
 	var settings protocol.AssistantSettings
@@ -319,12 +326,33 @@ func (s *Server) assistantSettings(ctx context.Context, member domain.MemberID, 
 			return nil, assistantError(err)
 		}
 	}
-	if p.ShareView != nil || !set {
+	if p.MemoryHistory != nil {
+		if err = s.cfg.Store.SetMemoryHistory(ctx, member); err != nil {
+			return nil, rpcError(err)
+		}
+	}
+	if p.ShareView != nil || p.MemoryHistory != nil || !set {
 		if settings, err = svc.Settings(ctx, member); err != nil {
 			return nil, assistantError(err)
 		}
 	}
 	return settings, nil
+}
+
+// checkMemoryHistory refuses memory_history as the memory methods refuse
+// a change: from a connector, with the switch off, or set to false, which
+// cannot be undone.
+func (s *Server) checkMemoryHistory(ctx context.Context, on bool) *protocol.Error {
+	if id, ok := ctx.Value(connIdentityKey{}).(connIdentity); (ok && id.connector != "") || domain.ViaFrom(ctx) != "" {
+		return &protocol.Error{Code: protocol.CodeDenied, Message: memstore.ErrConnector.Error()}
+	}
+	if !s.cfg.AssistantMemory {
+		return switchedOff()
+	}
+	if !on {
+		return invalidParams("memory_history: versions once kept stay kept; send true or leave it out")
+	}
+	return nil
 }
 
 func (s *Server) assistantReset(ctx context.Context, member domain.MemberID, _ json.RawMessage) (any, *protocol.Error) {

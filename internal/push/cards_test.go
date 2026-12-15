@@ -87,6 +87,16 @@ func TestACardPushOffersActionsOnlyWhenItShowsTheWholeCard(t *testing.T) {
 	phone.expect(t, notification{Title: cardTitle, Body: strings.TrimSpace(strings.Repeat("word ", (maxBodyRunes-24)/5)) + "… Open to read the rest."})
 }
 
+func TestAPrivateReadCardPushSaysOnlyWhatWaitsAndWhy(t *testing.T) {
+	t.Parallel()
+	h, cards := newCardHarness(t)
+	phone := h.subscribe(h.ada)
+	body := "run.inject waits for you: this conversation read a private note"
+	cards.set(h.ada.ID, Card{ID: "c1", Summary: body, Private: true, SaysWhy: true, CreatedAt: h.clock.now()})
+	h.cardsChanged(h.ada)
+	phone.expect(t, notification{Title: cardTitle, Body: body})
+}
+
 func TestACardWaitsWhileItsMemberUsesADashboard(t *testing.T) {
 	t.Parallel()
 	h, cards := newCardHarness(t)

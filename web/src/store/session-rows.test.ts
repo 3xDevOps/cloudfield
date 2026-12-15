@@ -1,5 +1,5 @@
-import type { SessionItem } from '@/lib/session-types'
-import { appendItems, liveActivity, prependItems, rehome, rowsOfTurn, trimTurns, turnRows, type SessionRow, type Turn } from '@/store/session-rows'
+import type { SessionItem, SessionScreen } from '@/lib/session-types'
+import { appendItems, latestScreens, liveActivity, prependItems, rehome, rowsOfTurn, trimTurns, turnRows, type SessionRow, type Turn } from '@/store/session-rows'
 import { indexItems, noAgents } from '@/store/subagents'
 import { item, resetItems, say, tool } from '@/test/acp-stream'
 
@@ -433,5 +433,50 @@ describe('subagent rows', () => {
     const message = trimTurns(turns, 6)
     expect(message.floor).toBe(5)
     expect(message.turns.map((turn) => turn.items.map((it) => it.seq))).toEqual([[7], [5, 6]])
+  })
+})
+
+describe('screen items', () => {
+  const parked: SessionScreen = { request_id: 'prs-1', kind: 'rule', state: 'parked', workspace_id: 'ws-shop',
+    rule: { words: 'ask me about database migrations first', level: 'outside', payload_hash: 'hash-1' } }
+
+  it('makes a screen row of its own, outside the block of work', () => {
+    const rows = turnRows(turnOf([
+      item('turn_start', 1),
+      say(1, 'user', 'ask me about database migrations first'),
+      tool(1, 'p1', 'other', 'aether_present', 'completed'),
+      item('screen', 1, { screen: parked }),
+      say(1, 'assistant', 'I will ask you first.'),
+      item('turn_end', 1, { stop_reason: 'end_turn' }),
+    ]))
+    expect(rows.map((row) => row.kind)).toEqual(['user', 'steps', 'screen', 'assistant'])
+    expect(rows[2]).toMatchObject({ kind: 'screen', id: 'screen:prs-1', screen: parked })
+  })
+
+  it('makes nothing for an item kind this app does not know', () => {
+    const rows = turnRows(turnOf([
+      item('turn_start', 1),
+      say(1, 'user', 'hello'),
+      item('kiosk' as SessionItem['kind'], 1, { raw: { anything: true } }),
+      say(1, 'assistant', 'Hi.'),
+      item('turn_end', 1, { stop_reason: 'end_turn' }),
+    ]))
+    expect(rows.map((row) => row.kind)).toEqual(['user', 'assistant'])
+  })
+
+  it('draws a later item with the same request id in the first one\'s place, across turns', () => {
+    const first = turnOf([item('turn_start', 1), say(1, 'user', 'ask me first'), item('screen', 1, { screen: parked }), item('turn_end', 1, { stop_reason: 'end_turn' })])
+    const saved: SessionScreen = { ...parked, state: 'shown', rule_id: 'rul-1', rule: { words: parked.rule!.words, enforcement: 'judged' } }
+    const later = turnOf([item('screen', 0, { screen: saved })])
+    const rows = latestScreens([...rowsOfTurn(first), ...rowsOfTurn(later)])
+    const screens = rows.filter((row) => row.kind === 'screen')
+    expect(screens).toHaveLength(1)
+    expect(screens[0]).toMatchObject({ id: 'screen:prs-1', screen: saved })
+    expect(rows.indexOf(screens[0]!)).toBe(1)
+  })
+
+  it('leaves a parked rule request out of what the turn waits on', () => {
+    const turn = turnOf([item('turn_start', 1), say(1, 'user', 'ask me first'), item('screen', 1, { screen: parked })], false)
+    expect(liveActivity(turn)).toEqual({ label: 'Working', tone: 'working' })
   })
 })

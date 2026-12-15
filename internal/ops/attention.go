@@ -102,19 +102,20 @@ type attentionText struct {
 }
 
 var attentionLabels = map[string]string{
-	protocol.AttentionKindPermission:    "The agent asks permission",
-	protocol.AttentionKindQuestion:      "The agent asks a question",
-	protocol.AttentionKindQueuedMessage: "A message awaits your approval to deliver",
-	protocol.AttentionKindRoomQuestion:  "A teammate asked a question",
-	protocol.AttentionKindConversation:  "The session's agent has no conversation open, for the reason given, and messages wait: a person chooses Retry, Resume or Start a new conversation on its page",
-	protocol.AttentionKindDisconnected:  "Agent disconnected",
-	protocol.AttentionKindBlocked:       "The agent reports it is blocked",
-	protocol.AttentionKindNeedsInput:    "The agent needs your input",
-	protocol.AttentionKindReady:         "Finished: review the result. Not blocking; nothing waits on the user",
-	protocol.AttentionKindFailed:        "The agent reported failure",
-	protocol.AttentionKindEnded:         "The server ended the session before it finished; nobody has opened it since",
-	protocol.AttentionKindCheckoutKept:  "The server keeps the ended session's checkout for work its branch lacks: a person resumes the session or discards the checkout on its page",
-	protocol.AttentionKindAsk:           "The session asks its owner a question",
+	protocol.AttentionKindPermission:      "The agent asks permission",
+	protocol.AttentionKindQuestion:        "The agent asks a question",
+	protocol.AttentionKindQueuedMessage:   "A message awaits your approval to deliver",
+	protocol.AttentionKindRoomQuestion:    "A teammate asked a question",
+	protocol.AttentionKindConversation:    "The session's agent has no conversation open, for the reason given, and messages wait: a person chooses Retry, Resume or Start a new conversation on its page",
+	protocol.AttentionKindDisconnected:    "Agent disconnected",
+	protocol.AttentionKindBlocked:         "The agent reports it is blocked",
+	protocol.AttentionKindNeedsInput:      "The agent needs your input",
+	protocol.AttentionKindReady:           "Finished: review the result. Not blocking; nothing waits on the user",
+	protocol.AttentionKindFailed:          "The agent reported failure",
+	protocol.AttentionKindEnded:           "The server ended the session before it finished; nobody has opened it since",
+	protocol.AttentionKindCheckoutKept:    "The server keeps the ended session's checkout for work its branch lacks: a person resumes the session or discards the checkout on its page",
+	protocol.AttentionKindCheckoutRefused: "The server refused part of this session's checkout, so its diff is out of date. The reason says what to do in the session.",
+	protocol.AttentionKindAsk:             "The session asks its owner a question",
 }
 
 // stalledLabels replace the kind's label on a stalled session's row, by the
