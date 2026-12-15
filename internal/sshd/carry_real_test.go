@@ -328,3 +328,47 @@ func TestCarryReadWithoutActiveGitHubAccountAsksOwner(t *testing.T) {
 		}
 	})
 }
+
+// TestExtraRepoPRLoginRequestNamesExtraBranch: a login that cannot be used
+// on a read of an extra repository's pull request asks the owner to connect
+// GitHub for that repository and branch, one request per branch.
+func TestExtraRepoPRLoginRequestNamesExtraBranch(t *testing.T) {
+	e := newRealCarryEnv(t)
+	ctx := t.Context()
+	var extras []domain.RunRepo
+	for _, name := range []string{"lib", "tools"} {
+		ws := &domain.Workspace{Name: name, BaseBranch: "main"}
+		if err := e.db.CreateWorkspace(ctx, ws); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.db.SetWorkspaceOrigin(ctx, ws.ID, "https://github.com/acme/"+name+".git"); err != nil {
+			t.Fatal(err)
+		}
+		extras = append(extras, domain.RunRepo{WorkspaceID: ws.ID, Name: name, Path: "/repos/" + name, Branch: "aether/run-x-" + name, BaseBranch: "main"})
+	}
+	if err := e.db.SetRunRepos(ctx, e.run.ID, extras); err != nil {
+		t.Fatal(err)
+	}
+	for i, extra := range extras {
+		if err := e.db.RecordRunPullRequest(ctx, &store.RunPullRequest{RunID: e.run.ID, RepoWorkspace: extra.WorkspaceID, Repository: "acme/" + extra.Name,
+			Number: 20 + i, URL: "https://github.com/acme/" + extra.Name + "/pull/1", State: "open", ObservedAt: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.github.err = fmt.Errorf("github: no active github.com account in native gh credentials; connect GitHub: %w", githubservice.ErrLoginUnusable)
+	for _, extra := range extras {
+		if _, perr := e.session(t, protocol.MethodCarryPRView, protocol.CarryPRViewParams{Repo: string(extra.WorkspaceID)}); perr == nil ||
+			!strings.Contains(perr.Message, "asked to connect GitHub") {
+			t.Fatalf("view %s: %+v", extra.Name, perr)
+		}
+	}
+	logins := e.waiting(t, carry.RequestGitHubLogin)
+	if len(logins) != len(extras) {
+		t.Fatalf("login requests = %+v; want one per extra branch", logins)
+	}
+	for i, extra := range extras {
+		if logins[i].WorkspaceID != extra.WorkspaceID || logins[i].Ref != "refs/heads/"+extra.Branch {
+			t.Fatalf("login request %d = %+v; want %s on %s", i, logins[i], extra.Branch, extra.WorkspaceID)
+		}
+	}
+}

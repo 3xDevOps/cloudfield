@@ -133,6 +133,8 @@ type forgeFake struct {
 	created bool
 	err     error
 	onMerge func()
+	// answer, when set, is the pull request CreatePR returns with err.
+	answer  *forgewrite.PR
 	calls   []string
 	targets []forgewrite.Target
 }
@@ -141,6 +143,9 @@ func (f *forgeFake) CreatePR(_ context.Context, t forgewrite.Target, title, _ st
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls, f.targets = append(f.calls, "create "+title), append(f.targets, t)
+	if f.answer != nil {
+		return *f.answer, f.err
+	}
 	if f.err != nil {
 		return forgewrite.PR{}, f.err
 	}

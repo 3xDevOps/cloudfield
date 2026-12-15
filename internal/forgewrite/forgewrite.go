@@ -55,9 +55,14 @@ type Target struct {
 // or the login no longer is what the caller expected.
 var ErrShownChanged = reason.ErrShownChanged
 
-// ErrHeadNotPushed is a pull request refused because the branch on the forge,
-// or the pull request opened for it, is not at the target's head.
+// ErrHeadNotPushed is a pull request refused before any write because the
+// branch on the forge is not at the target's head.
 var ErrHeadNotPushed = errors.New("the branch on github.com is not at the pushed head")
+
+// ErrOtherHead is a pull request that exists, open before or opened by the
+// call, at a head other than the target's. CreatePR returns it with this
+// error.
+var ErrOtherHead = errors.New("the pull request is at another head than the pushed one")
 
 type PR struct {
 	Number                 int
@@ -152,7 +157,7 @@ func (s *Service) create(ctx context.Context, token string, t Target, title, bod
 	}
 	if open != nil {
 		if open.HeadOID != t.Head {
-			return PR{}, fmt.Errorf("#%d is at %s, not %s: %w", open.Number, open.HeadOID, t.Head, ErrHeadNotPushed)
+			return *open, fmt.Errorf("#%d is open at %s, not %s: %w", open.Number, open.HeadOID, t.Head, ErrOtherHead)
 		}
 		return *open, nil
 	}
@@ -175,7 +180,7 @@ func (s *Service) create(ctx context.Context, token string, t Target, title, bod
 	}
 	pr.Created = true
 	if pr.HeadOID != t.Head {
-		return pr, fmt.Errorf("github.com opened #%d at %s, not %s: %w", pr.Number, pr.HeadOID, t.Head, ErrHeadNotPushed)
+		return pr, fmt.Errorf("github.com opened #%d at %s, not %s: %w", pr.Number, pr.HeadOID, t.Head, ErrOtherHead)
 	}
 	return pr, nil
 }
