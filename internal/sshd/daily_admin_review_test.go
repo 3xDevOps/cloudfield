@@ -1,6 +1,7 @@
 package sshd
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -370,6 +371,63 @@ func TestAccessFactCoversEveryoneWhoReachesTheWorkspace(t *testing.T) {
 	revoke := mustAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceAccessRevoke, protocol.WorkspaceAccessRevokeParams{WorkspaceID: string(e.ws.ID), MemberID: string(carol.ID)})
 	if want := "Carol keeps access to proj as a super admin; this removes only their grant."; revoke.Warning != want {
 		t.Errorf("warning = %q, want %q", revoke.Warning, want)
+	}
+}
+
+// TestDeleteRefusesAccessGrantedAfterTheCard: a delete from a card runs
+// only while the members who reach the workspace are the ones the card
+// pinned.
+func TestDeleteRefusesAccessGrantedAfterTheCard(t *testing.T) {
+	t.Parallel()
+	e, w, _ := deleteEnv(t)
+	params := protocol.WorkspaceDeleteParams{WorkspaceID: string(w.ID)}
+	card := mustAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceDelete, params)
+	_, dan := addMember(t, e, "Dan", domain.RoleCollaborator, false)
+	if err := e.db.GrantWorkspace(t.Context(), w.ID, dan.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if perr := runAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceDelete, params, card); perr == nil || !strings.Contains(perr.Message, "Members who reach the workspace") {
+		t.Fatalf("delete after a new grant = %+v, want refused naming who reaches the workspace", perr)
+	}
+	if _, err := e.db.GetWorkspace(t.Context(), w.ID); err != nil {
+		t.Fatalf("workspace = %v, want it kept", err)
+	}
+}
+
+// TestOnlyTheAssistantsDeleteHoldsTheGrantLock: a person's own
+// workspace.delete runs while grants of access hold their lock; the
+// Assistant's waits for it.
+func TestOnlyTheAssistantsDeleteHoldsTheGrantLock(t *testing.T) {
+	t.Parallel()
+	e, w, _ := deleteEnv(t)
+	var deleted atomic.Int32
+	e.srv.cfg.DeleteWorkspace = func(context.Context, domain.WorkspaceID, domain.MemberID) error {
+		deleted.Add(1)
+		return nil
+	}
+	params := protocol.WorkspaceDeleteParams{WorkspaceID: string(w.ID)}
+	card := mustAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceDelete, params)
+	e.srv.registerMu.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			e.srv.registerMu.Unlock()
+		}
+	}()
+	if _, perr := e.srv.Local(e.member.ID).Call(t.Context(), protocol.MethodWorkspaceDelete, repoParams(t, params)); perr != nil || deleted.Load() != 1 {
+		t.Fatalf("a person's delete while grants hold their lock = %+v, deleted %d; want it run", perr, deleted.Load())
+	}
+	done := make(chan *protocol.Error, 1)
+	go func() { done <- runAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceDelete, params, card) }()
+	select {
+	case perr := <-done:
+		t.Fatalf("the Assistant's delete returned %+v while grants held their lock, want it to wait", perr)
+	case <-time.After(200 * time.Millisecond):
+	}
+	locked = false
+	e.srv.registerMu.Unlock()
+	if perr := <-done; perr != nil || deleted.Load() != 2 {
+		t.Fatalf("the Assistant's delete = %+v, deleted %d; want it run once the lock was free", perr, deleted.Load())
 	}
 }
 

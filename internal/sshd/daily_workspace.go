@@ -106,12 +106,12 @@ func workspaceCard[P any](capability permissions.Capability, workspaceOf func(P)
 			if perr != nil {
 				return protocol.DailyCard{}, perr
 			}
-			people, perr := s.workspacePeople(ctx, a)
+			people, perr := s.workspacePeople(ctx, a.workspace)
 			if perr != nil {
 				return protocol.DailyCard{}, perr
 			}
 			card.Lines = append(card.Lines, protocol.DailyLine{Label: "Workspace", Value: fmt.Sprintf("%s (%s)", a.name, a.workspace)})
-			card.Facts = append(card.Facts, protocol.DailyFact{Name: "people", Label: "Members who reach the workspace", Value: people})
+			card.Facts = append(card.Facts, people)
 			return card, nil
 		})
 	}
@@ -121,31 +121,32 @@ func workspaceCard[P any](capability permissions.Capability, workspaceOf func(P)
 // ownership, a grant or their server role, with a digest of each one's id
 // and role there: it fits a card at any team size and changes only when
 // who reaches the workspace, or as what, does.
-func (s *Server) workspacePeople(ctx context.Context, a *adminCard) (string, *protocol.Error) {
-	ws, err := s.cfg.Store.GetWorkspace(ctx, a.workspace)
+func (s *Server) workspacePeople(ctx context.Context, workspace domain.WorkspaceID) (protocol.DailyFact, *protocol.Error) {
+	ws, err := s.cfg.Store.GetWorkspace(ctx, workspace)
 	if err != nil {
-		return "", rpcError(err)
+		return protocol.DailyFact{}, rpcError(err)
 	}
-	grants, err := s.cfg.Store.ListWorkspaceGrants(ctx, a.workspace)
+	grants, err := s.cfg.Store.ListWorkspaceGrants(ctx, workspace)
 	if err != nil {
-		return "", rpcError(err)
+		return protocol.DailyFact{}, rpcError(err)
 	}
 	members, err := s.cfg.Store.ListMembers(ctx)
 	if err != nil {
-		return "", rpcError(err)
+		return protocol.DailyFact{}, rpcError(err)
 	}
 	var reach []string
 	for _, m := range members {
 		access := domain.WorkspaceAccess{
-			Owned:   map[domain.WorkspaceID]bool{a.workspace: ws.OwnerID == m.ID},
-			Granted: map[domain.WorkspaceID]bool{a.workspace: slices.ContainsFunc(grants, func(g *domain.WorkspaceGrant) bool { return g.MemberID == m.ID })},
+			Owned:   map[domain.WorkspaceID]bool{workspace: ws.OwnerID == m.ID},
+			Granted: map[domain.WorkspaceID]bool{workspace: slices.ContainsFunc(grants, func(g *domain.WorkspaceGrant) bool { return g.MemberID == m.ID })},
 		}
-		if role, ok := (permissions.Actor{ID: m.ID, Role: m.Role, Access: access}).RoleIn(a.workspace); ok {
+		if role, ok := (permissions.Actor{ID: m.ID, Role: m.Role, Access: access}).RoleIn(workspace); ok {
 			reach = append(reach, fmt.Sprintf("%s %s %t\n", m.ID, role, m.Pending))
 		}
 	}
 	slices.Sort(reach)
-	return fmt.Sprintf("%d (%s)", len(reach), cardDigest(sha256Hex([]byte(strings.Join(reach, ""))))), nil
+	return protocol.DailyFact{Name: "people", Label: "Members who reach the workspace",
+		Value: fmt.Sprintf("%d (%s)", len(reach), cardDigest(sha256Hex([]byte(strings.Join(reach, "")))))}, nil
 }
 
 func denied(message string) *protocol.Error {
@@ -423,8 +424,21 @@ func (s *Server) deleteFacts(ctx context.Context, workspace domain.WorkspaceID) 
 	}, nil
 }
 
+// assistantDeleteLock holds registerMu, which grants of access take,
+// through a workspace.delete of the Assistant, so who reaches the
+// workspace stays as its card pinned. Any other delete takes no lock here.
+func (s *Server) assistantDeleteLock(ctx context.Context) (unlock func()) {
+	if !fromAssistant(ctx) {
+		return func() {}
+	}
+	// Lock order: the workspace lock, then registerMu, then authorizationMu.
+	s.registerMu.Lock()
+	return s.registerMu.Unlock
+}
+
 // dailyDelete holds a workspace.delete call of the Assistant, under the
-// deletion's locks, to the sessions and team notes its card counted.
+// deletion's locks, to the sessions and team notes its card counted and
+// the members who reached the workspace.
 func (s *Server) dailyDelete(ctx context.Context, member domain.MemberID, params json.RawMessage, workspace domain.WorkspaceID) *protocol.Error {
 	if !fromAssistant(ctx) {
 		return nil
@@ -437,9 +451,16 @@ func (s *Server) dailyDelete(ctx context.Context, member domain.MemberID, params
 	if perr != nil {
 		return perr
 	}
-	was := slices.DeleteFunc(slices.Clone(shown.Facts), func(f protocol.DailyFact) bool { return f.Name != "sessions" && f.Name != "notes" })
+	people, perr := s.workspacePeople(ctx, workspace)
+	if perr != nil {
+		return perr
+	}
+	now = append(now, people)
+	was := slices.DeleteFunc(slices.Clone(shown.Facts), func(f protocol.DailyFact) bool {
+		return f.Name != "sessions" && f.Name != "notes" && f.Name != "people"
+	})
 	if len(was) != len(now) {
-		return denied(protocol.MethodWorkspaceDelete + ": the approved card counted no sessions or team notes")
+		return denied(protocol.MethodWorkspaceDelete + ": the approved card did not count the sessions, team notes and members who reach the workspace")
 	}
 	return factsStill(was, now)
 }

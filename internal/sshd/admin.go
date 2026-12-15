@@ -112,6 +112,7 @@ func (s *Server) workspaceDelete(ctx context.Context, member domain.MemberID, pa
 		return nil, &protocol.Error{Code: protocol.CodeConflict, Message: "workspace operations are in progress; retry deletion when they finish"}
 	}
 	defer lock.Unlock()
+	defer s.assistantDeleteLock(ctx)()
 	if !s.authorizationMu.TryLock() {
 		return nil, &protocol.Error{Code: protocol.CodeConflict, Message: "session admission is in progress; retry workspace deletion when it finishes"}
 	}
