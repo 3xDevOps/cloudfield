@@ -250,6 +250,8 @@ func DevelopmentErrorCode(err error) int {
 		return protocol.CodeInvalidParams
 	case errors.Is(err, ErrBrowserInspectUnsupported):
 		return protocol.CodeMethodNotFound
+	case errors.As(err, new(*NoLiveCapturesError)):
+		return protocol.CodeNotFound
 	case errors.As(err, &browserErr):
 		switch browserErr.Code {
 		case "invalid_request":

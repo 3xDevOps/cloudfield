@@ -3,6 +3,7 @@ package scheduler
 import (
 	"encoding/json"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -42,5 +43,23 @@ func TestCaptureReadWakesNoReleasedSandbox(t *testing.T) {
 	}
 	if row.Status != domain.RunNeedsAttention {
 		t.Fatalf("the session is %s after the reads; want it as the release left it", row.Status)
+	}
+}
+
+// TestCaptureListOfAnEndedSessionIsNotFound: listing the captures of a
+// session whose record is gone answers not found, naming no host path.
+func TestCaptureListOfAnEndedSessionIsNotFound(t *testing.T) {
+	t.Parallel()
+	e := newReportingEnv(t, func(cfg *Config) { cfg.Control = control.New(control.Config{}) })
+	run := e.idleSession(t)
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run.ID]
+	e.sched.mu.Unlock()
+	e.sched.dropRecord(t.Context(), entry)
+	member := control.Principal{Kind: control.PrincipalMember, MemberID: e.member.ID}
+	raw, _ := json.Marshal(protocol.DevArtifactListParams{DevRunParams: protocol.DevRunParams{RunID: string(run.ID)}})
+	_, err := e.sched.CallDevelopment(t.Context(), run.ID, member, protocol.MethodDevArtifactList, raw, func() error { return nil })
+	if err == nil || strings.Contains(err.Error(), "/") || DevelopmentErrorCode(err) != protocol.CodeNotFound {
+		t.Fatalf("dev.artifact.list of an ended session = %v (code %d); want not found without a path", err, DevelopmentErrorCode(err))
 	}
 }
