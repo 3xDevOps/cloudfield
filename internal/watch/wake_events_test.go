@@ -111,6 +111,13 @@ func TestRepeatedStallIsANewNeed(t *testing.T) {
 		one = h.event(h.ada.ID, domain.StallNeed(run.ID, domain.StallOwedWake, first))
 		return one != nil
 	})
+	if again := h.stalled(run, domain.StallOwedWake, "mail unread"); again == first {
+		t.Fatalf("a rewrite of the stall kept status sequence %d; want a new one", first)
+	}
+	h.settle()
+	if open, err := h.db.OpenMemberEvents(h.ctx, h.ada.ID); err != nil || len(open) != 1 || open[0].ID != one.ID {
+		t.Fatalf("open events after the stall was rewritten = %+v, %v; want only the first stall's", open, err)
+	}
 	h.runs.stall(run.ID, "")
 	h.status(run, domain.RunRunning, domain.ActivityWorking, "")
 	h.settle()

@@ -169,6 +169,11 @@ type Service struct {
 	// swept is when housekeep last swept for needs with no event; only
 	// housekeep reads or writes it.
 	swept time.Time
+
+	stallMu sync.Mutex
+	// stalls holds the stall each run was last read in and the status
+	// sequence it entered it at.
+	stalls map[domain.RunID]stallEntry
 }
 
 // New builds the service; call Start to begin.
@@ -188,7 +193,7 @@ func New(cfg Config) (*Service, error) {
 	return &Service{
 		store: cfg.Store, bus: cfg.Bus, runs: cfg.Runs, push: cfg.Push, head: cfg.Head, recovered: cfg.Recovered,
 		debounce: cfg.Debounce, tick: cfg.Tick, waitPoll: cfg.WaitPoll, now: cfg.Now, kick: make(chan struct{}, 1),
-		transcribing: map[domain.MemberID]bool{}, grants: cfg.Grants, events: cfg.Events,
+		transcribing: map[domain.MemberID]bool{}, grants: cfg.Grants, events: cfg.Events, stalls: map[domain.RunID]stallEntry{},
 	}, nil
 }
 

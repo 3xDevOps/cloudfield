@@ -273,6 +273,7 @@ func (s *Service) readRun(ctx context.Context, w *store.Watch, prev protocol.Wat
 	if err != nil {
 		return reading{}, fmt.Errorf("read session %s: %w", w.RunID, err)
 	}
+	s.stalled(run)
 	var needs []need
 	var held bool
 	if slices.Contains(w.Conditions, protocol.WatchNeedsYou) {

@@ -57,7 +57,7 @@ func (s *Service) eventOf(member domain.MemberID, r reading, n *store.WatchNotif
 	case !strings.HasPrefix(n.Key, "status:"):
 		return e, false
 	default:
-		if stall := s.runs.Stalled(run.ID, run.Activity); stall != "" {
+		if stall := s.stalled(run); stall != "" {
 			return s.stallEvent(member, run, stall), true
 		}
 		e.UsageLimit = s.runs.UsageLimited(run.ID)
@@ -65,8 +65,37 @@ func (s *Service) eventOf(member domain.MemberID, r reading, n *store.WatchNotif
 	return e, true
 }
 
+type stallEntry struct {
+	stall domain.Stall
+	seq   int64
+}
+
+// stalled is the stall run waits in as read, noted with the status
+// sequence it entered it at: a run read in the stall it was last read in
+// keeps that sequence, whatever was written since.
+func (s *Service) stalled(run *domain.Run) domain.Stall {
+	stall := s.runs.Stalled(run.ID, run.Activity)
+	s.stallMu.Lock()
+	defer s.stallMu.Unlock()
+	switch {
+	case stall == "":
+		delete(s.stalls, run.ID)
+	case s.stalls[run.ID].stall != stall:
+		s.stalls[run.ID] = stallEntry{stall: stall, seq: run.StatusSeq}
+	}
+	return stall
+}
+
+// stallEvent is member's event of run's stall, keyed by the status
+// sequence it entered the stall at.
 func (s *Service) stallEvent(member domain.MemberID, run *domain.Run, stall domain.Stall) memberevent.Event {
-	e := memberevent.Event{Member: member, Run: run, Kind: memberevent.KindStall, NeedKey: domain.StallNeed(run.ID, stall, run.StatusSeq),
+	seq := run.StatusSeq
+	s.stallMu.Lock()
+	if at, ok := s.stalls[run.ID]; ok && at.stall == stall {
+		seq = at.seq
+	}
+	s.stallMu.Unlock()
+	e := memberevent.Event{Member: member, Run: run, Kind: memberevent.KindStall, NeedKey: domain.StallNeed(run.ID, stall, seq),
 		UsageLimit: s.runs.UsageLimited(run.ID)}
 	e.Payload.Stall = stall
 	return e
@@ -79,7 +108,7 @@ func (s *Service) quietStall(run *domain.Run) domain.Stall {
 	if !run.Status.Live() || !run.NeedsAttention(false) || run.Review == domain.ReviewReady || push.AttentionBody(run) != "" {
 		return ""
 	}
-	return s.runs.Stalled(run.ID, run.Activity)
+	return s.stalled(run)
 }
 
 // recordQuietStall records the event of the stall r's run waits in with no
