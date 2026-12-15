@@ -24,7 +24,8 @@ func init() {
 // reaches that have the questions setting on, as attention.list lists the
 // open ones, of the sessions the caller reaches in every workspace. Next
 // follows the last question read, listed or not, so no page repeats or
-// skips one.
+// skips one. A caller's agent reads a carried session's title and what it
+// asked, in every version, as attentionReads reads them.
 func (s *Server) questionHistory(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	p, perr := decodeParams[protocol.QuestionHistoryParams](raw)
 	if perr != nil {
@@ -103,6 +104,7 @@ func (s *Server) questionHistory(ctx context.Context, member domain.MemberID, ra
 		return nil, rpcError(err)
 	}
 	expired := map[string]bool{}
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
 	for _, q := range page {
 		run := byID[q.RunID]
 		if run == nil || !reachesRun(actor, run) {
@@ -116,7 +118,13 @@ func (s *Server) questionHistory(ctx context.Context, member domain.MemberID, ra
 				return nil, rpcError(err)
 			}
 		}
-		ask := askItem(run, q, false, false)
+		read := *run
+		reads.DomainRun(ctx, &read)
+		ask := askItem(&read, q, false, false)
+		line := reads.Line(ctx, run.ID)
+		if line != "" {
+			hideQuestion(ask.Question, line)
+		}
 		item := protocol.QuestionHistoryItem{
 			RunID: ask.RunID, WorkspaceID: ask.WorkspaceID, Title: ask.Title, Harness: ask.Harness,
 			AskedAt: since(&q.CreatedAt), ClosedAt: since(q.ClosedAt), Question: *ask.Question,
@@ -136,10 +144,15 @@ func (s *Server) questionHistory(ctx context.Context, member domain.MemberID, ra
 			item.AnswerText = q.Answer
 		}
 		for _, v := range versions[q.ID] {
-			if v.Version < q.Version {
-				item.Earlier = append(item.Earlier, protocol.QuestionVersion{Version: v.Version, AskedAt: since(&v.CreatedAt),
-					Options: attentionOptions(v.Options), Pick: v.Pick, Reason: v.Reason})
+			if v.Version >= q.Version {
+				continue
 			}
+			earlier := protocol.QuestionVersion{Version: v.Version, AskedAt: since(&v.CreatedAt),
+				Options: attentionOptions(v.Options), Pick: v.Pick, Reason: v.Reason}
+			if line != "" {
+				earlier.Options, earlier.Reason = hideOptions(earlier.Options, line), ""
+			}
+			item.Earlier = append(item.Earlier, earlier)
 		}
 		result.Items = append(result.Items, item)
 	}
