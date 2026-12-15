@@ -515,3 +515,25 @@ func TestHeldErrorPutsTheDetailOnItsOwnLine(t *testing.T) {
 		}
 	}
 }
+
+// TestHeldStartNamesTheHomeFile holds that a start refused for a reason of
+// the home carries the line naming the home file that gave it.
+func TestHeldStartNamesTheHomeFile(t *testing.T) {
+	ctx := context.Background()
+	f, run := confineFixture(t)
+	c, err := f.conf.Confine(ctx, run, f.ws, carry.Facts{HasProxy: true})
+	if err != nil || !c.Confined {
+		t.Fatalf("marked start: %+v %v", c, err)
+	}
+	c.Sandbox = "sbx-1"
+	if err = f.conf.Record(ctx, run.ID, c); err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.conf.Confine(ctx, run, f.ws, carry.Facts{HasProxy: true, Home: func(context.Context) (reason.Reason, string, error) {
+		return reason.HomeLinks, "File: ~/.bashrc", nil
+	}})
+	held, ok := errors.AsType[*carry.HeldError](err)
+	if !ok || held.Reason != reason.HomeLinks || held.Detail != "File: ~/.bashrc" || !strings.HasSuffix(err.Error(), "\nFile: ~/.bashrc") {
+		t.Fatalf("start with a linked .bashrc = %v, want a refusal naming .bashrc", err)
+	}
+}

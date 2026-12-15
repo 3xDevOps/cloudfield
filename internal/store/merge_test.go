@@ -76,6 +76,7 @@ var memberRefs = map[string]bool{
 	"member_preferences.member_id":             true,
 	"assistant_settings.member_id":             false,
 	"assistant_rules.member_id":                false,
+	"assistant_setup.member_id":                false,
 	"assistant_rules.account_member_id":        false,
 	"assistant_cards.member_id":                false,
 	"assistant_queue.member_id":                false,
@@ -135,6 +136,9 @@ var memberRefs = map[string]bool{
 	"delegate_pauses.member_id":                false,
 	"delegate_actions.member_id":               false,
 	"delegate_pauses.paused_by":                false,
+	"assistant_levels.member_id":               false,
+	"assistant_level_changes.member_id":        false,
+	"delegate_scope_pauses.paused_by":          false,
 	"member_events.member_id":                  false,
 	"wake_batches.member_id":                   false,
 }
@@ -884,5 +888,66 @@ func TestMergeMovesLaunchReceiptsTheSurvivorDoesNotHold(t *testing.T) {
 	mustScan(t, db, &left, `SELECT COUNT(*) FROM run_launch_receipts WHERE member_id = ?`, absorbed.ID)
 	if left != 0 {
 		t.Errorf("the tombstone keeps %d launch receipts, want none", left)
+	}
+}
+
+// TestMergeKeepsTheSurvivorsLevel: after a merge the survivor's Assistant
+// level stays as it was, saved or not; the absorbed member's level is
+// removed, its changes stay as history, and a Pause it set stays set.
+func TestMergeKeepsTheSurvivorsLevel(t *testing.T) {
+	for _, survivorSaved := range []bool{true, false} {
+		db := openTestDB(t)
+		ctx := context.Background()
+		now := time.Now().UTC()
+		a := &domain.Member{DisplayName: "A", TailnetLogin: "a@", Color: "#3cb44b", Role: domain.RoleAdmin}
+		b := &domain.Member{DisplayName: "B", PublicKey: testKey(t, "b"), Color: "#ffe119", Role: domain.RoleCollaborator}
+		for _, m := range []*domain.Member{a, b} {
+			if err := db.CreateMember(ctx, m); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if survivorSaved {
+			if _, err := applyLevel(t, db, levelChange(a.ID, LevelCarry)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := applyLevel(t, db, levelChange(b.ID, LevelAskEverything)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.PauseScope(ctx, ServerScope, GrantWriter{By: b.ID, Via: "cli"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.CreateMergeCode(ctx, a.ID, "code", now, now.Add(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		plan, err := db.PlanMerge(ctx, "code", b.ID, "", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pm, err := db.ProposeMerge(ctx, MergeProposal{CodeHash: "code", Proposer: b.ID, Keep: a.ID, Digest: plan.Digest, Now: now, Expires: now.Add(time.Minute)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = db.AcceptMerge(ctx, MergeAccept{ProposalID: pm.ProposalID, Caller: a.ID, Digest: plan.Digest, Now: now}); err != nil {
+			t.Fatal(err)
+		}
+		l, err := db.MemberLevel(ctx, a.ID)
+		switch {
+		case err != nil:
+			t.Fatal(err)
+		case survivorSaved && (l == nil || l.Level != LevelCarry || l.Version != 1):
+			t.Fatalf("survivor's level after the merge = %+v; want carry v1", l)
+		case !survivorSaved && l != nil:
+			t.Fatalf("survivor with no level has %+v after the merge; want none", l)
+		}
+		if l, err = db.MemberLevel(ctx, b.ID); err != nil || l != nil {
+			t.Fatalf("absorbed member's level after the merge = %+v, %v; want none", l, err)
+		}
+		if rows, _, herr := db.LevelHistory(ctx, b.ID, "", 0); herr != nil || len(rows) != 1 || rows[0].To != LevelAskEverything {
+			t.Fatalf("absorbed member's level changes = %+v, %v; want the one kept", rows, herr)
+		}
+		if p, perr := db.GetScopePause(ctx, ServerScope); perr != nil || p == nil || p.PausedBy != b.ID {
+			t.Fatalf("server Pause after the merge = %+v, %v; want it kept, set by %s", p, perr, b.ID)
+		}
 	}
 }

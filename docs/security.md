@@ -1140,7 +1140,8 @@ sandbox and shows it on Needs you, and a move to another account leaves it
 on the account it is on. A move decides again once the old sandbox is
 gone; refused then, the session stays on the new account with no sandbox
 and shows on Needs you. The refusal says the reason in the words of the
-table. Fix that cause, or start a new session.
+table; for `home_links` or `home_token`, a second line names the file, such
+as `File: ~/.bashrc`. Fix that cause, or start a new session.
 
 A carried session cannot push a change to a file under `.github/workflows/`.
 One exception: the file may be brought in line with the same file on the

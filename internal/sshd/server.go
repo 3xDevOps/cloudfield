@@ -117,6 +117,12 @@ type Config struct {
 	// member who is no admin, and a connector authorized by signing in
 	// with it act as that member. False refuses both.
 	EdgeReviewer bool
+	// CarryAnswers is the assistant-carry-answers option: off, the setup
+	// methods are refused and server.info does not list the feature.
+	CarryAnswers bool
+	// Setup is what the setup methods read and write beside their own
+	// record; nil refuses them.
+	Setup SetupWiring
 	// Name is the server's host name, as its edge refusals name it.
 	Name string
 
@@ -172,9 +178,7 @@ type Server struct {
 	cfg            Config
 	// homeLockLookups holds each member's *ctxlock.Mutex for home.locks.
 	homeLockLookups sync.Map
-	// carryAsks holds a *ctxlock.Mutex per carried run and pull request for
-	// its merge requests.
-	carryAsks sync.Map
+	carryAsks       carryAskLocks
 	// revisions holds the checkout reads Needs you shares.
 	revisions revisionReads
 	// landedRefreshed holds, under landedMu, when a close check last

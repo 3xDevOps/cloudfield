@@ -53,6 +53,9 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 	if s.cfg.Logins != nil && s.cfg.LoginSignIns != nil {
 		features = append(features, protocol.FeatureCodexLogins, protocol.FeatureLogins, protocol.FeatureLoginsPerUseUnshared, protocol.FeatureLoginsShareChoice)
 	}
+	if s.cfg.CarryAnswers {
+		features = append(features, protocol.FeatureCarryAnswers)
+	}
 	floor := s.minClient()
 	return protocol.ServerInfoResult{
 		ServerVersion:         s.cfg.release,

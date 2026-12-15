@@ -31,6 +31,17 @@ type fakeStore struct {
 	reads    int
 	// engagedErr is DelegateEngaged's fault.
 	engagedErr error
+	// scopeErr is GetScopePause's fault.
+	scopeErr error
+}
+
+// GetScopePause returns the server's Pause the authority holds.
+func (f *fakeStore) GetScopePause(_ context.Context, scope string) (*store.ScopedPause, error) {
+	f.reads++
+	if f.scopeErr != nil || scope != store.ServerScope || f.authority == nil {
+		return nil, f.scopeErr
+	}
+	return f.authority.ServerPause, nil
 }
 
 func (f *fakeStore) DelegateEngaged(context.Context, domain.MemberID) (bool, error) {
@@ -215,8 +226,9 @@ func TestDecideComposition(t *testing.T) {
 
 // TestDecideWithoutGrantsIsTodaysCheck: with no grant and no Pause every
 // call gets what the connector scope check gave it before grants. A call a
-// rule or auto-approval could pass reads one thing, whether grants apply;
-// other calls but question.answer read nothing.
+// rule or auto-approval could pass, and one with no running turn, reads
+// whether grants apply and the Pauses where it acts; other calls but
+// question.answer read nothing.
 func TestDecideWithoutGrantsIsTodaysCheck(t *testing.T) {
 	t.Parallel()
 	methods := append(slices.Concat(restricted, []string{protocol.MethodMemoryAdd, "run.unknown"}), protocol.MethodQuestionAnswer)
@@ -234,20 +246,17 @@ func TestDecideWithoutGrantsIsTodaysCheck(t *testing.T) {
 				f := covered()
 				f.authority = &store.Authority{}
 				got, err := decider(f).Decide(t.Context(), Call{Origin: origin, Member: "m1", Method: method, Params: json.RawMessage(answer), Confirmed: confirmed})
-				want, reads := Rules, 0
-				if !origin.Running {
-					reads = 1
-				}
+				want, reads := Rules, !origin.Running
 				if origin.Connector && !slices.ContainsFunc(scopes(method), func(s string) bool { return slices.Contains(origin.Scopes, s) }) {
 					want = CardOnly
 				} else if confirmed && slices.Contains(RuleMethods, method) {
-					reads = 1
+					reads = true
 				}
 				if err != nil || got.Kind != want {
 					t.Fatalf("%s from %+v = %+v, %v; want kind %d", method, origin, got, err, want)
 				}
-				if method != protocol.MethodQuestionAnswer && f.reads != reads {
-					t.Fatalf("%s (confirmed %v) from %+v read the store %d times, want %d", method, confirmed, origin, f.reads, reads)
+				if method != protocol.MethodQuestionAnswer && (f.reads > 0) != reads {
+					t.Fatalf("%s (confirmed %v) from %+v read the store %d times, want reads %v", method, confirmed, origin, f.reads, reads)
 				}
 			}
 		}

@@ -3993,6 +3993,71 @@ CREATE TABLE carry_repo_ci (
 	stated_at INTEGER
 );
 `,
+	// v173: the level a member saved for their Assistant and every change
+	// to it (store/assistant_level.go), the level and rule that wrote a
+	// grant or ceiling version, and the Pauses of a workspace's or the
+	// server's Assistants (store/delegate_scope.go).
+	`
+CREATE TABLE assistant_levels (
+	member_id      TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+	level          TEXT NOT NULL CHECK (level IN ('ask_everything', 'answer_routine', 'keep_moving', 'carry')),
+	accepted_steps TEXT NOT NULL DEFAULT '[]',
+	version        INTEGER NOT NULL CHECK (version >= 1),
+	updated_at     INTEGER NOT NULL
+);
+CREATE TABLE assistant_level_changes (
+	member_id  TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	version    INTEGER NOT NULL,
+	from_level TEXT NOT NULL CHECK (from_level IN ('', 'ask_everything', 'answer_routine', 'keep_moving', 'carry')),
+	to_level   TEXT NOT NULL CHECK (to_level IN ('ask_everything', 'answer_routine', 'keep_moving', 'carry')),
+	words      TEXT NOT NULL CHECK (length(words) <= 500),
+	source_ref TEXT NOT NULL,
+	via        TEXT NOT NULL,
+	device     TEXT NOT NULL DEFAULT '',
+	at         INTEGER NOT NULL,
+	PRIMARY KEY (member_id, version)
+);
+ALTER TABLE delegate_grant_versions ADD COLUMN level TEXT NOT NULL DEFAULT ''
+	CHECK (level IN ('', 'ask_everything', 'answer_routine', 'keep_moving', 'carry'));
+ALTER TABLE delegate_grant_versions ADD COLUMN level_version INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE delegate_grant_versions ADD COLUMN rule_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE delegate_ceilings ADD COLUMN level TEXT NOT NULL DEFAULT ''
+	CHECK (level IN ('', 'ask_everything', 'answer_routine', 'keep_moving', 'carry'));
+CREATE TABLE delegate_scope_pauses (
+	scope        TEXT PRIMARY KEY,
+	workspace_id TEXT REFERENCES workspaces(id) ON DELETE CASCADE,
+	paused_at    INTEGER NOT NULL,
+	paused_by    TEXT NOT NULL,
+	via          TEXT NOT NULL,
+	device       TEXT NOT NULL DEFAULT '',
+	CHECK ((scope = 'server' AND workspace_id IS NULL) OR (workspace_id IS NOT NULL AND scope = 'workspace:' || workspace_id))
+);
+`,
+	// v174: each member's setup answers and how they were saved
+	// (store/assistant_setup.go).
+	`
+CREATE TABLE assistant_setup (
+	member_id TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+	version INTEGER NOT NULL CHECK (version >= 1),
+	form_version INTEGER NOT NULL CHECK (form_version >= 1),
+	path TEXT NOT NULL CHECK (path IN ('new', 'existing')),
+	outcome TEXT NOT NULL CHECK (outcome IN ('shown', 'defaults', 'answered', 'card_shown', 'kept')),
+	merge TEXT NOT NULL DEFAULT 'unasked' CHECK (merge IN ('unasked', 'ask', 'yes')),
+	chips TEXT NOT NULL DEFAULT '[]',
+	rule_ids TEXT NOT NULL DEFAULT '{}',
+	wording TEXT NOT NULL CHECK (length(wording) <= 8192),
+	wording_digest TEXT NOT NULL,
+	offers INTEGER NOT NULL DEFAULT 0,
+	via TEXT NOT NULL,
+	device TEXT NOT NULL DEFAULT '',
+	taken_at INTEGER,
+	shown_at INTEGER NOT NULL,
+	answered_at INTEGER,
+	changed_at INTEGER NOT NULL,
+	CHECK ((outcome IN ('card_shown', 'kept')) = (taken_at IS NULL)),
+	CHECK (outcome <> 'answered' OR answered_at IS NOT NULL)
+);
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

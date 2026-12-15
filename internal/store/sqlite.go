@@ -23,6 +23,9 @@ import (
 type DB struct {
 	db     *sql.DB
 	spares bool
+	// stepsOn is the Assistant's steps switched on that level writes use;
+	// nil is step 1 only.
+	stepsOn []int
 }
 
 var _ Store = (*DB)(nil)
@@ -30,7 +33,11 @@ var _ Store = (*DB)(nil)
 // WithSpares returns a handle on the same database whose run snapshot reads,
 // GetRun and the run lists, include spare runs. Only the scheduler, which
 // owns spares, takes this handle.
-func (d *DB) WithSpares() *DB { return &DB{db: d.db, spares: true} }
+func (d *DB) WithSpares() *DB {
+	c := *d
+	c.spares = true
+	return &c
+}
 
 // Open opens (creating if necessary) the SQLite database at path, enables
 // foreign keys and WAL, and applies any pending migrations. The file is

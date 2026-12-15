@@ -17,6 +17,7 @@ import { shortcutLabel, useKeybindings } from '@/lib/keybindings'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
 import { promptKey, settlePromptKey } from '@/store/assistant'
+import { dismissSetup } from '@/store/assistant-setup'
 import { assistantShareView, draftConflict, draftViewContext, flushViewSync, unsharedPart, viewContextKey } from '@/store/view-context'
 
 /** How long Stop waits on assistant.cancel before it gives the button back. */
@@ -70,6 +71,7 @@ export function AssistantComposer({ textarea, running, dock }: {
       return
     }
     const generation = state.assistantGeneration
+    dismissSetup()
     state.setAssistantSending(true)
     state.setAssistantError(null)
     try {

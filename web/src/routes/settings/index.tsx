@@ -7,6 +7,7 @@ import { PageBody } from '@/components/ui/page-body'
 import { ViewHeader } from '@/components/view-header'
 import { api, type Api, connectionRequest } from '@/lib/api'
 import type { AssistantSettings } from '@/lib/assistant-types'
+import { carryAnswersFeature } from '@/lib/assistant-setup'
 import { useIsMobile } from '@/lib/breakpoints'
 import { prefersReducedMotion } from '@/lib/hooks'
 import { useKeybindings } from '@/lib/keybindings'
@@ -19,6 +20,7 @@ import { ChildRunsSection } from '@/routes/settings/children'
 import { ConnectorsSection } from '@/routes/settings/connectors'
 import { GeneralSections } from '@/routes/settings/general'
 import { GitHubSection } from '@/routes/settings/github'
+import { HowIWorkSection } from '@/routes/settings/how-i-work'
 import { LaunchDefaultsSection } from '@/routes/settings/launch'
 import { LinearSection } from '@/routes/settings/linear'
 import { SettingsNav } from '@/routes/settings/nav'
@@ -104,6 +106,7 @@ const bodies: Record<CategoryID, (client: Api, access: ReturnType<typeof useConn
   memory: (client) => <MemorySection client={client} />,
   assistant: (client, access) => <>
     <AssistantSection key={access.identity} client={client} onSettings={access.update} />
+    <HowIWorkSection />
     {access.mode === 'removal' && <AssistantConnections client={client} request={connectionRequest} enabled={false} participating={false} removalOnly onEmpty={access.removed} />}
   </>,
   children: (client) => <ChildRunsSection client={client} />,
@@ -134,13 +137,14 @@ export function SettingsRoute({ params, client = api }: RouteProps & { client?: 
   const workspace = useStore((s) => s.activeWorkspace !== '')
   const autoUpdate = useStore((s) => s.serverUpdate?.auto_update !== undefined)
   const branchPrefix = useStore((s) => s.workspaces[s.activeWorkspace]?.branch_prefix !== undefined)
+  const carryAnswers = useStore((s) => !!s.info?.features?.includes(carryAnswersFeature))
   const navigate = useStore((s) => s.navigate)
   const hydrated = useStore((s) => s.hydrated)
   const onboarding = surfaces(cap).some((surface) => surface.name === 'onboarding')
   const target = params.section
   const access = useConnectionSettings(client, hydrated && assistant && member && cap.hasMethod('assistant.settings') && cap.hasMethod('connection.catalog'), target)
   const connections = access.mode
-  const shown = useMemo(() => visibleEntries({ cap, admin, superAdmin, assistant, onboarding, member, workspace, autoUpdate, branchPrefix, connections }), [cap, admin, superAdmin, assistant, onboarding, member, workspace, autoUpdate, branchPrefix, connections])
+  const shown = useMemo(() => visibleEntries({ cap, admin, superAdmin, assistant, onboarding, member, workspace, autoUpdate, branchPrefix, connections, carryAnswers }), [cap, admin, superAdmin, assistant, onboarding, member, workspace, autoUpdate, branchPrefix, connections, carryAnswers])
   const visible = visibleCategories(shown)
   const linked = target ? categoryOf(target, shown) : undefined
   const current = linked ?? (phone ? undefined : visible[0])

@@ -1,0 +1,343 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+)
+
+// fakeSetupTx stands in for the level and rule writers. Each write lands
+// in the caller's transaction as an audit entry, so a rollback shows.
+type fakeSetupTx struct {
+	levelErr, ruleErr error
+	levels            []SetupLevel
+	added             []SetupRule
+	off               []string
+	version           int
+}
+
+func (f *fakeSetupTx) ApplyLevel(ctx context.Context, tx *sql.Tx, m domain.MemberID, l SetupLevel, w GrantWriter) (int, error) {
+	if f.levelErr != nil {
+		return 0, f.levelErr
+	}
+	// As SetupTx.ApplyLevel requires: base 0 is a first save, refused once a
+	// level is saved.
+	if l.BaseVersion != f.version {
+		return 0, ErrConflict
+	}
+	f.levels = append(f.levels, l)
+	f.version++
+	return f.version, addAudit(ctx, tx, &AuditEntry{At: time.Now(), Member: m, Via: w.Via, Method: "fake.level", Target: l.Level})
+}
+
+func (f *fakeSetupTx) AddRule(ctx context.Context, tx *sql.Tx, m domain.MemberID, r SetupRule, w GrantWriter) (string, error) {
+	if f.ruleErr != nil {
+		return "", f.ruleErr
+	}
+	f.added = append(f.added, r)
+	return "rule-" + r.Key + "-" + r.Words, addAudit(ctx, tx, &AuditEntry{At: time.Now(), Member: m, Via: w.Via, Method: "fake.rule", Target: r.Key})
+}
+
+func (f *fakeSetupTx) RuleOff(_ context.Context, _ *sql.Tx, _ domain.MemberID, ruleID string, _ GrantWriter) error {
+	f.off = append(f.off, ruleID)
+	return nil
+}
+
+func setupSave(m domain.MemberID, base int, level *SetupLevel, rules ...SetupRule) SetupSave {
+	s := SetupSave{Member: m, BaseVersion: base, FormVersion: 1, Path: SetupPathNew, Outcome: "answered", Level: level,
+		Wording: []byte(`{"q2":"How much should I do without asking?"}`), Digest: "d1",
+		Writer: GrantWriter{By: m, Via: "dashboard", Device: "dev-1"}, At: time.Now()}
+	if rules != nil {
+		s.Rules = rules
+		for _, r := range rules {
+			s.Chips = append(s.Chips, r.Key)
+		}
+	}
+	return s
+}
+
+func auditMethods(t *testing.T, db *DB, m domain.MemberID) []string {
+	t.Helper()
+	entries, err := db.ListAudit(context.Background(), AuditQuery{Member: m, Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, e := range entries {
+		out = append(out, e.Method)
+	}
+	return out
+}
+
+// TestSetupSaveIsOneTransaction: a rule writer failing after the level was
+// written rolls back the level, the record and the audit entry together.
+func TestSetupSaveIsOneTransaction(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	m := mustCreateMember(t, db).ID
+	ctx := context.Background()
+	x := &fakeSetupTx{ruleErr: errors.New("rule store down")}
+	level := &SetupLevel{Level: "carry", Source: "setup", StepsOn: []int{1}, Accept: []int{1}}
+	_, err := db.SaveAssistantSetup(ctx, x, setupSave(m, 0, level, SetupRule{Key: "ci", Words: "Ask me first about CI changes"}))
+	if err == nil || !errors.Is(err, x.ruleErr) {
+		t.Fatalf("save with a failing rule writer = %v, want its error", err)
+	}
+	if len(x.levels) != 1 {
+		t.Fatalf("levels applied = %d, want the level written before the rule failed", len(x.levels))
+	}
+	if _, gerr := db.AssistantSetup(ctx, m); !errors.Is(gerr, ErrNotFound) {
+		t.Fatalf("record after a failed save = %v, want none", gerr)
+	}
+	if got := auditMethods(t, db, m); len(got) != 0 {
+		t.Fatalf("audit after a failed save = %v, want nothing", got)
+	}
+
+	x.ruleErr = nil
+	x.version = 0
+	r, err := db.SaveAssistantSetup(ctx, x, setupSave(m, 0, level, SetupRule{Key: "ci", Words: "Ask me first about CI changes"}))
+	if err != nil || r.Version != 1 || r.Outcome != "answered" || r.TakenAt == nil || r.AnsweredAt == nil {
+		t.Fatalf("save = %+v, %v", r, err)
+	}
+	if got := auditMethods(t, db, m); !slices.Contains(got, AuditSetupSave) || !slices.Contains(got, "fake.level") || !slices.Contains(got, "fake.rule") {
+		t.Fatalf("audit after a save = %v, want the setup entry beside the level and rule writes", got)
+	}
+}
+
+// TestSetupSecondDeviceGetsSavedAnswers: a save against a setup or level
+// version another device moved past writes nothing and is a conflict.
+func TestSetupSecondDeviceGetsSavedAnswers(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	m := mustCreateMember(t, db).ID
+	ctx := context.Background()
+	x := &fakeSetupTx{}
+	first, err := db.SaveAssistantSetup(ctx, x, setupSave(m, 0, &SetupLevel{Level: "routine"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, serr := db.SaveAssistantSetup(ctx, x, setupSave(m, 0, &SetupLevel{Level: "ask"})); !errors.Is(serr, ErrSetupConflict) {
+		t.Fatalf("second device on setup version 0 = %v, want ErrSetupConflict", serr)
+	}
+	x.version++ // the level changed from Settings since the form was read
+	if _, serr := db.SaveAssistantSetup(ctx, x, setupSave(m, first.Version, &SetupLevel{Level: "ask", BaseVersion: 1})); !errors.Is(serr, ErrSetupConflict) {
+		t.Fatalf("second device on level version 1 = %v, want ErrSetupConflict", serr)
+	}
+	if len(x.levels) != 1 || x.levels[0].Level != "routine" {
+		t.Fatalf("levels = %+v, want only the first device's", x.levels)
+	}
+	got, err := db.AssistantSetup(ctx, m)
+	if err != nil || got.Version != first.Version || !got.ChangedAt.Equal(first.ChangedAt) {
+		t.Fatalf("record after the conflicts = %+v, %v; want the first save", got, err)
+	}
+}
+
+// TestSetupUntickedChipTurnsRuleOff: a save without a chip it held before
+// turns that chip's rule off; a chip kept keeps its rule.
+func TestSetupUntickedChipTurnsRuleOff(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	m := mustCreateMember(t, db).ID
+	ctx := context.Background()
+	x := &fakeSetupTx{}
+	ci := SetupRule{Key: "ci", Words: "Ask me first about CI changes"}
+	mig := SetupRule{Key: "migrations", Words: "Ask me first about database migrations"}
+	r, err := db.SaveAssistantSetup(ctx, x, setupSave(m, 0, &SetupLevel{Level: "carry"}, ci, mig))
+	if err != nil || len(r.RuleIDs) != 2 {
+		t.Fatalf("first save = %+v, %v", r, err)
+	}
+	r, err = db.SaveAssistantSetup(ctx, x, setupSave(m, r.Version, &SetupLevel{Level: "carry", BaseVersion: 1}, ci))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(x.off, []string{"rule-migrations-" + mig.Words}) {
+		t.Fatalf("rules turned off = %v, want the migrations rule alone", x.off)
+	}
+	if len(r.RuleIDs) != 1 || r.RuleIDs["ci"] != "rule-ci-"+ci.Words || !slices.Equal(r.Chips, []string{"ci"}) {
+		t.Fatalf("record = %+v, want the CI rule alone", r)
+	}
+	r, err = db.SaveAssistantSetup(ctx, x, SetupSave{Member: m, BaseVersion: r.Version, FormVersion: 1, Path: SetupPathNew, Outcome: "answered",
+		Level: &SetupLevel{Level: "carry", BaseVersion: 2}, Rules: []SetupRule{}, Wording: []byte("{}"), Digest: "d", Writer: GrantWriter{By: m, Via: "cli"}, At: time.Now()})
+	if err != nil || len(r.RuleIDs) != 0 || len(r.Chips) != 0 || !slices.Contains(x.off, "rule-ci-"+ci.Words) {
+		t.Fatalf("save with no chip = %+v, %v, off %v; want every setup rule off", r, err, x.off)
+	}
+}
+
+// TestSetupExistingMember: approval choices, rules and grants made before
+// the setup questions mark a member as existing.
+func TestSetupExistingMember(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	m := mustCreateMember(t, db).ID
+	if existing, err := db.SetupExisting(ctx, m); err != nil || existing {
+		t.Fatalf("new member existing = %v, %v", existing, err)
+	}
+	settings, err := db.AssistantSettings(ctx, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.ApprovalChosen = true
+	if err := db.PutAssistantSettings(ctx, m, settings); err != nil {
+		t.Fatal(err)
+	}
+	if existing, err := db.SetupExisting(ctx, m); err != nil || !existing {
+		t.Fatalf("member with an approval choice existing = %v, %v", existing, err)
+	}
+}
+
+// TestSetupAnswersGrantNeedsALiveGrant: only a current grant version that
+// is neither revoked nor expired counts toward the existing member's
+// prefill.
+func TestSetupAnswersGrantNeedsALiveGrant(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	w, m := mustCreateWorkspace(t, db), mustCreateMember(t, db)
+	writer := GrantWriter{By: m.ID, Via: "dashboard", Device: "dev-1"}
+	now := time.Now()
+	expires := now.Add(time.Hour)
+	if _, err := db.SetGrant(ctx, GrantChange{Member: m.ID, Workspace: w.ID, Capabilities: []GrantCapability{CapAnswerQuestions},
+		ExpiresAt: &expires, Writer: writer}); err != nil {
+		t.Fatal(err)
+	}
+	if held, err := db.SetupAnswersGrant(ctx, m.ID, now); err != nil || !held {
+		t.Fatalf("live grant = %v, %v; want held", held, err)
+	}
+	if held, err := db.SetupAnswersGrant(ctx, m.ID, expires.Add(time.Second)); err != nil || held {
+		t.Fatalf("expired grant = %v, %v; want not held", held, err)
+	}
+	if _, err := db.RevokeGrant(ctx, m.ID, w.ID, writer); err != nil {
+		t.Fatal(err)
+	}
+	if held, err := db.SetupAnswersGrant(ctx, m.ID, now); err != nil || held {
+		t.Fatalf("revoked grant = %v, %v; want not held", held, err)
+	}
+}
+
+// TestSetupFirstLevelSaveAfterSettings: a form read before any level was
+// saved writes nothing once Settings saved one.
+func TestSetupFirstLevelSaveAfterSettings(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	m := mustCreateMember(t, db).ID
+	x := &fakeSetupTx{version: 1}
+	if _, err := db.SaveAssistantSetup(context.Background(), x, setupSave(m, 0, &SetupLevel{Level: "carry"})); !errors.Is(err, ErrSetupConflict) {
+		t.Fatalf("first-save level over a saved one = %v, want ErrSetupConflict", err)
+	}
+	if len(x.levels) != 0 {
+		t.Fatalf("levels = %+v, want none", x.levels)
+	}
+}
+
+// TestSetupAuditNamesEachDevice: every setup save's audit entry names the
+// device it came from, not only the last one.
+func TestSetupAuditNamesEachDevice(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	m := mustCreateMember(t, db).ID
+	ctx := context.Background()
+	x := &fakeSetupTx{}
+	first := setupSave(m, 0, &SetupLevel{Level: "routine"})
+	first.Writer.Device = "dev-laptop"
+	r, err := db.SaveAssistantSetup(ctx, x, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := setupSave(m, r.Version, &SetupLevel{Level: "ask", BaseVersion: 1})
+	second.Writer.Device = "dev-phone"
+	if _, err = db.SaveAssistantSetup(ctx, x, second); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := db.ListAudit(ctx, AuditQuery{Member: m, Method: AuditSetupSave, Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var targets []string
+	for _, e := range entries {
+		targets = append(targets, e.Target)
+	}
+	if len(targets) != 2 || !slices.ContainsFunc(targets, func(t string) bool { return strings.HasSuffix(t, "device dev-laptop") }) ||
+		!slices.ContainsFunc(targets, func(t string) bool { return strings.HasSuffix(t, "device dev-phone") }) {
+		t.Fatalf("setup audit targets = %q, want one entry per device", targets)
+	}
+}
+
+// TestSetupAgentsLaunchDefaultFirst: the agents the setup checks are the
+// launch default, then each agent with a login, once each, up to the limit.
+func TestSetupAgentsLaunchDefaultFirst(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	m := mustCreateMember(t, db).ID
+	if got, err := db.SetupAgents(ctx, m, 5); err != nil || len(got) != 0 {
+		t.Fatalf("agents with nothing saved = %v, %v; want none", got, err)
+	}
+	for i, agent := range []string{"opencode", "claude", "codex"} {
+		if _, err := db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: m, Agent: agent, ID: domain.LoginID(fmt.Sprintf("lgn-setup%05d", i)),
+			Name: "work", CreatedAt: time.Now()}, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.PutLaunchDefaults(ctx, m, LaunchDefaults{Agent: "codex", Source: "member"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.SetupAgents(ctx, m, 5)
+	if err != nil || !slices.Equal(got, []string{"codex", "claude", "opencode"}) {
+		t.Fatalf("agents = %v, %v; want the launch default first, then by name", got, err)
+	}
+	if got, err = db.SetupAgents(ctx, m, 2); err != nil || !slices.Equal(got, []string{"codex", "claude"}) {
+		t.Fatalf("agents up to 2 = %v, %v", got, err)
+	}
+}
+
+type levelStoreSetupTx struct {
+	fakeSetupTx
+	db *DB
+}
+
+func (x *levelStoreSetupTx) ApplyLevel(ctx context.Context, tx *sql.Tx, m domain.MemberID, l SetupLevel, w GrantWriter) (int, error) {
+	return x.db.ApplySetupLevel(ctx, tx, m, l, w)
+}
+
+// TestSetupLevelOnTheLevelStore: a setup save writes the member's level
+// through the level store; a first save is refused once Settings saved a
+// level, and a save from a stale level version is refused.
+func TestSetupLevelOnTheLevelStore(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	m := mustCreateMember(t, db).ID
+	ctx := context.Background()
+	x := &levelStoreSetupTx{db: db}
+	level := func(name string, base int) *SetupLevel {
+		return &SetupLevel{Level: name, BaseVersion: base, SourceRef: "setup:v1:q2", Words: "How much should I do without asking?", StepsOn: db.StepsOn()}
+	}
+	r, err := db.SaveAssistantSetup(ctx, x, setupSave(m, 0, level("carry", 0)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, gerr := db.MemberLevel(ctx, m); gerr != nil || got == nil || got.Level != "carry" || got.Version != 1 {
+		t.Fatalf("level = %+v, %v; want carry at version 1", got, gerr)
+	}
+	if _, err = db.SaveLevel(ctx, LevelChange{Member: m, Level: "ask_everything", StepsOn: db.StepsOn(), SourceRef: "settings", Writer: GrantWriter{By: m, Via: "dashboard"}, BaseVersion: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.SaveAssistantSetup(ctx, x, setupSave(m, r.Version, level("carry", 0))); !errors.Is(err, ErrSetupConflict) {
+		t.Fatalf("first-save level over a saved one = %v, want ErrSetupConflict", err)
+	}
+	if _, err = db.SaveAssistantSetup(ctx, x, setupSave(m, r.Version, level("carry", 1))); !errors.Is(err, ErrSetupConflict) {
+		t.Fatalf("level from a stale version = %v, want ErrSetupConflict", err)
+	}
+	if _, err = db.SaveAssistantSetup(ctx, x, setupSave(m, r.Version, level("answer_routine", 2))); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := db.MemberLevel(ctx, m); got.Level != "answer_routine" || got.Version != 3 {
+		t.Fatalf("level = %+v, want answer_routine at version 3", got)
+	}
+}

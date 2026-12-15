@@ -91,7 +91,7 @@ func (d *DB) wakeState(ctx context.Context, member domain.MemberID, id string) (
 		if ws == "" {
 			continue
 		}
-		a, aerr := readAuthority(ctx, tx, member, ws)
+		a, aerr := readAuthority(ctx, tx, member, ws, d.StepsOn())
 		switch {
 		case aerr == nil:
 			s.Authority[ws] = a
