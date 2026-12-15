@@ -11,7 +11,7 @@ import (
 // dailyToolBudget is what range 1 of the daily actions may add to the
 // assistant's tool list: names, descriptions and compact input schemas,
 // measured as TestConnectorToolList measures them.
-const dailyToolBudget = 4000
+const dailyToolBudget = 6500
 
 func assistantTools(t *testing.T, access, actions bool) []*mcp.Tool {
 	t.Helper()

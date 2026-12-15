@@ -25,14 +25,14 @@ var accessTiers = map[string]string{}
 var fields = map[string]secretscreen.Shape{}
 
 // tier is method's tier and whether the socket serves it: tiers always,
-// accessTiers only with Access, and those of dailyMethods only with Actions
-// as well.
+// accessTiers only with Access, and those of dailyMethods and dailyReads
+// only with Actions as well.
 func (s *Server) tier(method string) (string, bool) {
 	if tier, ok := tiers[method]; ok {
 		return tier, true
 	}
 	tier, ok := accessTiers[method]
-	return tier, ok && s.Access && (!dailyMethods[method] || s.Actions)
+	return tier, ok && s.Access && (!dailyMethods[method] && !dailyReads[method] || s.Actions)
 }
 
 // Reachable refuses a call the socket does not serve, as dispatch does,

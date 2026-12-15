@@ -53,7 +53,7 @@ func (c *cannedCaller) Call(ctx context.Context, method string, params json.RawM
 // returns none of it through dispatch.
 func TestEveryStringOfANewReadIsScreened(t *testing.T) {
 	withTestRead(t)
-	s := &Server{Caller: &cannedCaller{}, Member: "m1", Access: true, AdmitRead: allowReads}
+	s := &Server{Caller: &cannedCaller{}, Member: "m1", Access: true, Actions: true, AdmitRead: allowReads}
 	for method, tier := range accessTiers {
 		if tier != tierRead {
 			continue

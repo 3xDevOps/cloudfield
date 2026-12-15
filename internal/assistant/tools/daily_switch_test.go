@@ -58,8 +58,8 @@ func TestDailyMethodsAreConfirmed(t *testing.T) {
 		if daily && o.Tier != ops.TierNone && (!o.Daily || !o.Access) {
 			t.Errorf("%s calls a method behind assistant-actions but is listed while it is off", o.Name)
 		}
-		if o.Daily && slices.ContainsFunc(o.Methods, func(m string) bool { return !dailyMethods[m] }) {
-			t.Errorf("%s is Daily but calls a method outside dailyMethods: %v", o.Name, o.Methods)
+		if o.Daily && slices.ContainsFunc(o.Methods, func(m string) bool { return !dailyMethods[m] && !dailyReads[m] }) {
+			t.Errorf("%s is Daily but calls a method outside dailyMethods and dailyReads: %v", o.Name, o.Methods)
 		}
 	}
 }

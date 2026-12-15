@@ -243,3 +243,43 @@ nothing runs, for example
 `resolve_message` and `take_back_message` cards show the message whole, who
 wrote it and its session; if the message changed before **Approve**, nothing
 runs.
+
+## Team knowledge
+
+Your Assistant can read your workspace's rules and propose a new one on a
+card. A workspace admin still approves it in **Knowledge**
+([knowledge.md](knowledge.md)). The tool `aether_team_knowledge` works only in
+a workspace with Knowledge switched on; elsewhere it answers
+`daily.knowledge.read: knowledge is not switched on in <workspace>`, or
+`daily.knowledge.propose: ...` for a proposal.
+
+| Action | Takes | Calls | Card |
+|---|---|---|---|
+| `list` | `workspace_id`, optional `type` (`rule`, `knowledge`, `lesson` or `decision`); with `type` `rule`, optional `directive` `true` or `false` | `daily.knowledge.read` | None: it runs at once |
+| `search` | `workspace_id`, `words`, optional `type` | `daily.knowledge.read` | None |
+| `show` | `workspace_id`, `id` | `daily.knowledge.read` | None |
+| `propose` | `workspace_id`, `text`, optional `scope` (`workspace`, `repository`, `path`, `member` or `run`) and `scope_ref`; for a directive, `directive` `true` and `expires_at` within 24 hours | `daily.knowledge.propose` | **Propose rule** |
+
+`list` returns the newest 50 active items and `search` the best 10; `show`
+returns one item in any state with its versions. The text is a teammate's or
+an agent's, so it reaches the Assistant marked untrusted and counts as a read
+that returned text ([assistant.md](assistant.md#what-it-reads)): the
+Assistant asks before every action for the rest of that conversation.
+
+The **Propose a team rule** card names the workspace and shows the rule
+text whole, what it applies to, whether it is a rule or a directive, a
+directive's expiry, and who approves it: a workspace admin, or you as well
+for a rule on your own sessions or one of them. Before any card the server
+runs the checks `knowledge.propose` runs, in its order: your push access, the
+type, the text (at most 2048 bytes, no secret), the expiry and the scope. A
+refusal names the check, as `knowledge.propose`'s does, for example
+`daily.knowledge.propose: text is 2049 bytes; a rule holds at most 2048`. A proposal that names an existing rule is
+refused: `daily.knowledge.propose: propose a new rule; change rule <id> in
+Knowledge`.
+
+After **Approve** the proposal is saved as yours and waits in **Knowledge**
+like any member's proposal. The card pins Knowledge being on in the
+workspace and your role there; if either changed, nothing is saved, for
+example `Nothing was run: Knowledge in the workspace changed after the card
+was made. It was on; it is now off.` The Assistant never writes, approves,
+supersedes, withdraws or restores a rule.

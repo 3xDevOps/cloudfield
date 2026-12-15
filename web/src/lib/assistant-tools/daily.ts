@@ -28,6 +28,11 @@ const inWorkspace = (what: (p: Record<string, unknown>) => string) => (a: Assist
   return [what(params(a)), workspace && `in ${n.workspace(workspace) ?? workspace}`].filter(Boolean).join(' ')
 }
 
+const teamIn = (what: string) => (a: AssistantAction, n: ActionNames) => {
+  const workspace = text(a.input.workspace_id)
+  return [what, workspace && `in ${n.workspace(workspace) ?? workspace}`].filter(Boolean).join(' ')
+}
+
 const subsessions: Record<string, Verb> = {
   on: ['Allow', 'Allowed', 'Allowing'],
   off: ['Stop', 'Stopped', 'Stopping'],
@@ -72,5 +77,11 @@ export const daily: Record<string, ToolRow> = {
     schedule_save: ['schedule.save', ['Save', 'Saved', 'Saving'], inWorkspace((p) => `the schedule of template ${text(p.template) ?? ''}`.trimEnd())],
     schedule_delete: ['schedule.delete', ['Delete', 'Deleted', 'Deleting'], inWorkspace((p) => `the schedule of template ${text(p.template) ?? ''}`.trimEnd())],
     note_remove: ['memory.rm', ['Remove', 'Removed', 'Removing'], inWorkspace((p) => (text(p.run_id) ? 'the team notes of a session' : `team note ${text(p.id) ?? ''}`.trimEnd()))],
+  }),
+  aether_team_knowledge: actions({
+    list: ['daily.knowledge.read', ['List', 'Listed', 'Listing'], teamIn('team knowledge')],
+    search: ['daily.knowledge.read', ['Search', 'Searched', 'Searching'], teamIn('team knowledge')],
+    show: ['daily.knowledge.read', ['Read', 'Read', 'Reading'], teamIn('a team item')],
+    propose: ['daily.knowledge.propose', ['Propose', 'Proposed', 'Proposing'], teamIn('a team rule')],
   }),
 }

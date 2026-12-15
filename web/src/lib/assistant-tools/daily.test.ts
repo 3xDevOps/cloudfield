@@ -36,6 +36,12 @@ const designed: Record<string, Record<string, string>> = {
     schedule_delete: 'schedule.delete',
     note_remove: 'memory.rm',
   },
+  aether_team_knowledge: {
+    list: 'daily.knowledge.read',
+    search: 'daily.knowledge.read',
+    show: 'daily.knowledge.read',
+    propose: 'daily.knowledge.propose',
+  },
 }
 
 const names: ActionNames = {
@@ -60,8 +66,8 @@ describe('daily tool rows', () => {
       expect(toolMethod(tool, { action: 'unknown' })).toEqual([])
     }
     for (const [method, from] of tools) expect([method, [...from]]).toEqual([method, [...from].slice(0, 1)])
-    // Each method but the checkout's comes from one action; the checkout's one method takes its action as a param.
-    const actions = Object.values(designed).flatMap((table) => Object.values(table)).filter((method) => method !== 'daily.checkout.change')
+    // Each method but the checkout's and the knowledge read's comes from one action; those take their action as a param.
+    const actions = Object.values(designed).flatMap((table) => Object.values(table)).filter((method) => method !== 'daily.checkout.change' && method !== 'daily.knowledge.read')
     expect(new Set(actions).size).toBe(actions.length)
   })
 
@@ -79,6 +85,7 @@ describe('daily tool rows', () => {
     ['aether_checkout_change', { action: 'commit', run_id: 'r1', paths: ['a.go', 'b.go', 'c.go'] }, 'Committed 3 files in session Fix login'],
     ['aether_checkout_change', { action: 'remove', run_id: 'r1', paths: ['a.go', 'docs/b.md'] }, 'Removed a.go, docs/b.md in session Fix login'],
     ['aether_checkout_change', { action: 'rename',run_id: 'r1', path: 'a.go', to: 'b.go' }, 'Renamed a.go to b.go in session Fix login'],
+    ['aether_team_knowledge', { action: 'propose', workspace_id: 'ws1', text: 'Run the tests.' }, 'Proposed a team rule in Shop'],
     ['aether_workspace_admin', { action: 'schedule_save', params: { workspace_id: 'ws1', template: 'nightly-deps', cron: '0 3 * * 1-5' } }, 'Saved the schedule of template nightly-deps in Shop'],
   ])('says what %s did', (tool, input, done) => {
     const action: AssistantAction = { id: 'a1', tool, read: false, at: '2026-12-15T10:00:00Z', state: 'done', input, result: {} }
