@@ -114,7 +114,7 @@ var attentionLabels = map[string]string{
 	protocol.AttentionKindFailed:          "The agent reported failure",
 	protocol.AttentionKindEnded:           "The server ended the session before it finished; nobody has opened it since",
 	protocol.AttentionKindCheckoutKept:    "The server keeps the ended session's checkout for work its branch lacks: a person resumes the session or discards the checkout on its page",
-	protocol.AttentionKindCheckoutRefused: "The server refused an object of the session's checkout, so its diff is not current: the reason says what to do in the session",
+	protocol.AttentionKindCheckoutRefused: "The server refused part of this session's checkout, so its diff is out of date. The reason says what to do in the session.",
 	protocol.AttentionKindAsk:             "The session asks its owner a question",
 }
 

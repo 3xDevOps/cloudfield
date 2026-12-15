@@ -3083,14 +3083,14 @@ with git repack -a -d --max-pack-size=64m, or close the session and Discard
 its checkout` until it changes. When a refusal, such as that one or a
 cut-short object, stops an open session's diff, the session is in its
 owner's **Needs you** as `Diff not current: <error>`, since the refusal
-began, also while the session is asleep, and `attention.list` returns it
-as kind `checkout-refused`. While a failure its agent reported is unseen
+began, also while the session is asleep. `attention.list` returns it as
+kind `checkout-refused`. While a failure its agent reported is unseen
 by its owner, or a success it reported awaits review, the session is
-listed and pushed as that outcome instead; once the failure is seen or
+listed and pushed as that outcome instead. Once the failure is seen or
 the success reviewed, the refusal is listed and pushed. A question the
 session asks its owner is pushed first and listed beside it. Its owner
 gets one push for it, which the device shows at the time the refusal
-began, and at most one an hour for the session: a refusal that begins
+began, and at most one an hour for the session. A refusal that begins
 within an hour of the last push is pushed when the hour ends if it still
 stands. A push tells of every refusal of the session standing when it
 goes out. A refusal
