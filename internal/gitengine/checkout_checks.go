@@ -1,6 +1,7 @@
 package gitengine
 
 import (
+	"cmp"
 	"compress/zlib"
 	"context"
 	"crypto/sha1" //nolint:gosec // git names sha1 objects by their SHA-1.
@@ -47,6 +48,11 @@ const checkRate, packCheckTimeout = 25 << 10, 15 * time.Minute
 func checkLimit(size int64) time.Duration {
 	return min(checkFloor+time.Duration(size/checkRate)*time.Second, packCheckTimeout)
 }
+
+// A check past its limit is tried again once as long again has passed, with
+// twice the limit, up to checkCeiling, a variable for tests; one past the
+// ceiling is not tried again.
+var checkCeiling = 2 * time.Hour
 
 // withRunningLimit ends its context with the cause context.DeadlineExceeded
 // once limit has passed in 64 timers on end, so that a stop of every process
@@ -99,10 +105,17 @@ func holdsEngineLocks(ctx context.Context) bool {
 
 var errPacksUnchecked = errors.New("the checkout holds a pack not yet checked")
 
+// packResult is a pack's check; one that passed limit is checked again from
+// retry, unless retry is zero, and waits for that turn while waiting is set.
 type packResult struct {
-	names []string
-	err   error
+	names   []string
+	err     error
+	limit   time.Duration
+	retry   time.Time
+	waiting *retryWait
 }
+
+func (r packResult) due() bool { return !r.retry.IsZero() && !time.Now().Before(r.retry) }
 
 // objectCheck records a session's checked packs by copyKey and its running
 // check, if any, which closes done with err and ends at stop; turn holds its
@@ -133,13 +146,16 @@ func (e *Engine) objectCheckOf(run domain.RunID) *objectCheck {
 }
 
 // keep marks in copies.kept the reader's files of each pack in listed that
-// passed. Once every pack passed, the record keeps only those.
+// passed. Once every pack passed, the record keeps only those. A pack never
+// checked comes first: it takes the session's checks again out of their
+// queue, so it is checked at once; then a refusal; then a check due again.
 func (c *objectCheck) keep(src *os.Root, listed map[string]bool, dst string, copies *objectCopies) error {
 	copies.kept = make(map[string]bool)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := make(map[string]packResult)
-	unchecked := false
+	unchecked, fresh := false, false
+	var refused error
 	for base := range completePacks(listed) {
 		info, err := src.Lstat(base + ".pack")
 		if errors.Is(err, fs.ErrNotExist) {
@@ -152,11 +168,15 @@ func (c *objectCheck) keep(src *os.Root, listed map[string]bool, dst string, cop
 			return err
 		}
 		result, ok := c.checked[key]
-		if !ok {
-			unchecked = true
+		if !ok || result.due() {
+			unchecked, fresh = true, fresh || !ok
+			continue
+		} else if result.waiting != nil {
+			refused = cmp.Or(refused, fmt.Errorf("pack/%s: %w", base, result.waiting.err()))
 			continue
 		} else if result.err != nil {
-			return fmt.Errorf("pack/%s: %w", base, result.err)
+			refused = cmp.Or(refused, fmt.Errorf("pack/%s: %w", base, result.err))
+			continue
 		}
 		for _, name := range result.names {
 			if _, err = os.Lstat(filepath.Join(dst, name)); err != nil {
@@ -166,12 +186,21 @@ func (c *objectCheck) keep(src *os.Root, listed map[string]bool, dst string, cop
 		}
 		if !ok {
 			delete(c.checked, key)
-			unchecked = true
+			unchecked, fresh = true, true
 			continue
 		}
 		now[key] = result
 	}
-	if unchecked {
+	if fresh {
+		for _, result := range c.checked {
+			if result.waiting != nil {
+				result.waiting.leave()
+			}
+		}
+		return errPacksUnchecked
+	} else if refused != nil {
+		return refused
+	} else if unchecked {
 		return errPacksUnchecked
 	}
 	c.checked = now
@@ -275,7 +304,8 @@ func (e *Engine) untilChecked(ctx context.Context, run domain.RunID, read func()
 }
 
 // checkPacks records each pack that passed or was refused, a check past its
-// limit as a refusal; any other error fails only this check.
+// limit as a refusal until it is due again; any other error fails only this
+// check. First checks run before checks again.
 func (e *Engine) checkPacks(ctx context.Context, run domain.RunID, checkout string, c *objectCheck) error {
 	store, err := e.snapshotStorePath(run)
 	if err != nil {
@@ -300,9 +330,12 @@ func (e *Engine) checkPacks(ctx context.Context, run domain.RunID, checkout stri
 		return err
 	}
 	type pending struct {
-		in   *os.File
-		info fs.FileInfo
-		key  string
+		in    *os.File
+		info  fs.FileInfo
+		key   string
+		limit time.Duration
+		again bool
+		last  packResult
 	}
 	var todo []pending
 	for base := range completePacks(listed) {
@@ -323,23 +356,55 @@ func (e *Engine) checkPacks(ctx context.Context, run domain.RunID, checkout stri
 			return err
 		}
 		c.mu.Lock()
-		_, done := c.checked[p.key]
+		last, done := c.checked[p.key]
 		c.mu.Unlock()
+		p.limit = min(checkLimit(p.info.Size()), checkCeiling)
+		if last.due() {
+			done, p.limit, p.again, p.last = false, min(2*last.limit, checkCeiling), true, last
+		}
 		if !done && !slices.ContainsFunc(todo, func(q pending) bool { return q.key == p.key }) {
 			todo = append(todo, p)
 		}
 	}
+	slices.SortStableFunc(todo, func(a, b pending) int {
+		if a.again == b.again {
+			return 0
+		} else if a.again {
+			return 1
+		}
+		return -1
+	})
 	for _, p := range todo {
-		if err = e.checkTurns.take(ctx, c); err != nil {
+		if p.again {
+			err = e.takeRetryTurn(ctx, c, p.key, p.info.Size(), p.last)
+		} else {
+			err = e.checkTurns.take(ctx, c)
+		}
+		if errors.Is(err, errRetryLeft) {
+			return nil
+		} else if err != nil {
 			return err
 		}
-		limit := checkLimit(p.info.Size())
-		packCtx, cancel := withRunningLimit(ctx, limit)
+		packCtx, cancel := withRunningLimit(ctx, p.limit)
 		names, checkErr := e.checkPack(packCtx, run, p.in, p.info.Size(), checkout, repo, store)
 		cancel()
-		e.checkTurns.release(c)
+		if p.again {
+			<-c.turn
+			e.retryTurns.release()
+		} else {
+			e.checkTurns.release(c)
+		}
+		var retry time.Time
 		if checkErr != nil && errors.Is(context.Cause(packCtx), context.DeadlineExceeded) && ctx.Err() == nil {
-			checkErr = fmt.Errorf("gitengine: the check of the %d-byte pack passed its %s limit: %w", p.info.Size(), limit, checkErr)
+			passed := fmt.Sprintf("the check of the %d-byte pack passed its %s limit", p.info.Size(), p.limit)
+			if p.limit < checkCeiling {
+				retry = time.Now().Add(p.limit)
+				checkErr = fmt.Errorf("gitengine: %s; it is checked again from %s with a %s limit: %w",
+					passed, retry.UTC().Format(time.RFC3339), min(2*p.limit, checkCeiling), checkErr)
+			} else {
+				checkErr = fmt.Errorf("gitengine: %s, the longest a check gets: split it in the session with git repack -a -d --max-pack-size=64m, or close the session and Discard its checkout: %w",
+					passed, checkErr)
+			}
 			if !errors.Is(checkErr, ErrObjectsRefused) {
 				checkErr = fmt.Errorf("%w: %w", ErrObjectsRefused, checkErr)
 			}
@@ -351,7 +416,7 @@ func (e *Engine) checkPacks(ctx context.Context, run domain.RunID, checkout stri
 			return checkErr
 		}
 		c.mu.Lock()
-		c.checked[p.key] = packResult{names: names, err: checkErr}
+		c.checked[p.key] = packResult{names: names, err: checkErr, limit: p.limit, retry: retry}
 		c.mu.Unlock()
 	}
 	return nil
@@ -658,7 +723,10 @@ func checkLoose(ctx context.Context, in *os.File, dst string, copies *objectCopi
 	if err == nil {
 		_, err = io.Copy(io.Discard, raw)
 	}
-	if err = errors.Join(err, tmp.Close()); err != nil {
+	if err = errors.Join(err, tmp.Close()); errors.Is(err, io.ErrUnexpectedEOF) {
+		return fmt.Errorf("gitengine: %w: the checkout's object file %s is cut short and git writes no object over it: delete that file in the session (Resume it first if it has ended), then end the session again: %w",
+			ErrObjectsRefused, filepath.Join(".git", "objects", id[:2], id[2:]), err)
+	} else if err != nil {
 		return fmt.Errorf("gitengine: %w: read the checkout's object %s: %w", ErrObjectsRefused, id, err)
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != id {
@@ -671,6 +739,129 @@ func checkLoose(ctx context.Context, in *os.File, dst string, copies *objectCopi
 		copies.aside[id], copies.asideBytes = true, copies.asideBytes+info.Size()
 	}
 	return err
+}
+
+// forgetChecks drops key's record of its pack checks and stops its check,
+// running or waiting for a turn, with its place in the queue; a new
+// checkout at key starts without them.
+func (e *Engine) forgetChecks(key domain.RunID) {
+	e.mu.Lock()
+	c := e.objectChecks[key]
+	delete(e.objectChecks, key)
+	e.mu.Unlock()
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	stop := c.stop
+	c.mu.Unlock()
+	if stop != nil {
+		stop()
+	}
+}
+
+// retryTurns gives the one turn for a check past its first limit, apart
+// from checkTurns, in the order asked.
+type retryTurns struct {
+	mu      sync.Mutex
+	busy    bool
+	waiting []*retryWait
+}
+
+// retryWait is a pack's check again waiting for its turn: ready closes when
+// the turn comes, left when a new pack of the session needs a first check.
+type retryWait struct {
+	turns        *retryTurns
+	ready, left  chan struct{}
+	leaveOnce    sync.Once
+	size         int64
+	limit, after time.Duration
+}
+
+func (w *retryWait) leave() { w.leaveOnce.Do(func() { close(w.left) }) }
+
+// err is the pack's refusal while it waits, with its place in the queue as
+// it is now.
+func (w *retryWait) err() error {
+	w.turns.mu.Lock()
+	ahead := slices.Index(w.turns.waiting, w)
+	w.turns.mu.Unlock()
+	place := "next in line"
+	if ahead == 1 {
+		place = "behind 1 other check"
+	} else if ahead > 1 {
+		place = fmt.Sprintf("behind %d other checks", ahead)
+	}
+	return fmt.Errorf("%w: gitengine: The check of the %d-byte pack passed its %s limit. It is waiting its turn to be checked again with a %s limit: %s",
+		ErrObjectsRefused, w.size, w.limit, w.after, place)
+}
+
+// drop takes w out of the queue, and reports false when its turn came first.
+func (t *retryTurns) drop(w *retryWait) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	i := slices.Index(t.waiting, w)
+	if i >= 0 {
+		t.waiting = slices.Delete(t.waiting, i, i+1)
+	}
+	return i >= 0
+}
+
+func (t *retryTurns) release() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if len(t.waiting) == 0 {
+		t.busy = false
+		return
+	}
+	close(t.waiting[0].ready)
+	t.waiting = t.waiting[1:]
+}
+
+// errRetryLeft ends a check again's wait for a new pack's first check.
+var errRetryLeft = errors.New("the check again left its queue")
+
+// takeRetryTurn gives c's session the turn for a check past its first limit.
+// Until the turn comes, the pack's result is a check again waiting; ctx
+// ending or a new pack of the session takes it out of the queue.
+func (e *Engine) takeRetryTurn(ctx context.Context, c *objectCheck, key string, size int64, last packResult) error {
+	t := &e.retryTurns
+	t.mu.Lock()
+	if !t.busy {
+		t.busy = true
+		t.mu.Unlock()
+	} else {
+		w := &retryWait{turns: t, ready: make(chan struct{}), left: make(chan struct{}), size: size, limit: last.limit, after: min(2*last.limit, checkCeiling)}
+		t.waiting = append(t.waiting, w)
+		t.mu.Unlock()
+		c.mu.Lock()
+		c.checked[key] = packResult{err: last.err, limit: last.limit, waiting: w}
+		c.mu.Unlock()
+		var err error
+		select {
+		case <-w.ready:
+		case <-w.left:
+			err = errRetryLeft
+		case <-ctx.Done():
+			err = fmt.Errorf("gitengine: %w: %w", ErrObjectsChecking, ctx.Err())
+		}
+		if err != nil && !t.drop(w) {
+			t.release()
+		}
+		c.mu.Lock()
+		c.checked[key] = last
+		c.mu.Unlock()
+		if err != nil {
+			return err
+		}
+	}
+	select {
+	case c.turn <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		t.release()
+		return fmt.Errorf("gitengine: %w: %w", ErrObjectsChecking, ctx.Err())
+	}
 }
 
 type checkTurns struct {

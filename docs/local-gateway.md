@@ -1691,7 +1691,11 @@ item with `released_for` `disk` and the reason `Sandbox removed at its disk
 limit: <size> of <limit>`; only `run.resume` answers it. `kind` is one of
 `permission`, `question`, `queued-message`, `room-question`,
 `conversation`, `disconnected`,
-`blocked`, `needs-input`, `ready`, `failed`, `ended` or `ask`. `ask` is an
+`blocked`, `needs-input`, `ready`, `failed`, `ended`, `checkout-kept` or
+`ask`. `checkout-kept` is an ended, unarchived session
+of the caller's whose checkout the server keeps (reason `Checkout kept for
+branch <branch>: <reason>`), in place of its `ended` or `ready` item;
+`run.resume` takes the checkout up and `run.discard` deletes it. `ask` is an
 open question a session asked the caller, one item per question beside the
 session's own item, listed only in a workspace with the questions setting
 on. It carries `question: {id, text, source, options, pick, reason,

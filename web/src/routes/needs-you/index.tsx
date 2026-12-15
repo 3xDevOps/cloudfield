@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { toast } from 'sonner'
 import { DecisionButtons } from '@/components/decision-buttons'
@@ -18,6 +18,7 @@ import { SectionLabel } from '@/components/ui/section-label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { StatusDot, type Tone } from '@/components/ui/status-dot'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useMayDiscard } from '@/components/unpublished-branches'
 import { Textarea } from '@/components/ui/textarea'
 import { ViewHeader } from '@/components/view-header'
 import { type Always, api } from '@/lib/api'
@@ -27,7 +28,7 @@ import { useDelayed } from '@/lib/hooks'
 import { redirectRoute } from '@/lib/url-state'
 import { useCanResume } from '@/lib/resume'
 import { memberName } from '@/lib/member-name'
-import { needsYouConditions, openAction, plainNeedsInputAction, replyAnswers, replyRefused, stallInReason, type PrimaryAction } from '@/lib/needs-you'
+import { needsYouConditions, openAction, plainNeedsInputAction, replyAnswers, replyRefused, stallInReason, stallOf, type PrimaryAction } from '@/lib/needs-you'
 import { groupOf, presentRun } from '@/lib/status'
 import type { AttentionItem, RoomPostResult, RunInputRespondResult } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -44,7 +45,7 @@ import { History } from '@/routes/needs-you/history'
 import { MergeProposalCard } from '@/routes/board/merge-card'
 import { registerRoute } from '@/routes/registry'
 import { EdgeNoticeCard } from '@/routes/settings/remote-access-notice'
-import { useAgentAction } from '@/routes/run/agent-callout'
+import { useAgentAction, useMaySteer } from '@/routes/run/agent-callout'
 import { alwaysOffer, pageAnswerableKinds, toolRequest } from '@/routes/run/auto-allow'
 import { AlwaysAllowChoices, type AlwaysRead, readAfterAlways, useAutoAllowSupported } from '@/routes/run/auto-allow-status'
 import { choicePlan } from '@/routes/run/request-options'
@@ -302,7 +303,7 @@ function keepInView(element: HTMLElement | null) {
 }
 
 /** `refused`: the row's need turned to one a message does not answer; a typed draft stays in sight, unsendable. */
-function Reply({ item, onError, refused = false, onOpen }: { item: AttentionItem; onError: (error?: string) => void; refused?: boolean; onOpen?: () => void }) {
+function Reply({ item, onError, refused = false, onOpen, extra, note }: { item: AttentionItem; onError: (error?: string) => void; refused?: boolean; onOpen?: () => void; extra?: React.ReactNode; note?: React.ReactNode }) {
   const [open, setOpen] = useState(false)
   const [body, setBody] = useState('')
   const [sent, setSent] = useState<{ text: string; key: string } | null>(null)
@@ -342,7 +343,8 @@ function Reply({ item, onError, refused = false, onOpen }: { item: AttentionItem
   }
   if (!open) {
     return (
-      <RequestActions>
+      <RequestActions extras={refused && note}>
+        {refused && extra}
         {refused ? <RequestAction label="Open" onClick={onOpen} /> : <RequestAction label="Reply…" onClick={() => setOpen(true)} />}
       </RequestActions>
     )
@@ -444,6 +446,31 @@ function OpenOrResume({ run, label, onOpen }: { run: RunRecord; label: string; o
   )
 }
 
+/** The composer's Interrupt for a turn that messages wait behind, for whoever may steer the session while no other member controls it. */
+function InterruptTurn({ run, held, note, onError }: { run: RunRecord; held: boolean; note: string; onError: (error?: string) => void }) {
+  const maySteer = useMaySteer(run)
+  const [state, setState] = useState<'idle' | 'busy' | 'done'>('idle')
+  if (!maySteer) return null
+  const interrupt = async () => {
+    setState('busy')
+    onError(undefined)
+    try {
+      await api.runInterrupt(run.id)
+      setState('done')
+    } catch (err) {
+      onError(`Interrupt failed: ${message(err)}`)
+      setState('idle')
+    }
+  }
+  return <RequestAction label={state === 'busy' ? 'Interrupting…' : 'Interrupt'} variant="danger" aria-describedby={note} disabled={held || state !== 'idle'} onClick={() => void interrupt()} />
+}
+
+/** A kept checkout's Discard, which asks first in the same dialog as the session's own Discard. */
+function DiscardKept({ run }: { run: RunRecord }) {
+  const may = useMayDiscard(run)
+  return may ? <RequestAction label="Discard…" onClick={() => useStore.getState().openPaletteDialog('discard', run.id)} /> : null
+}
+
 function AttentionCard({ item }: { item: AttentionItem }) {
   const navigate = useStore((s) => s.navigate)
   const run = useStore((s) => s.runs[item.run_id])
@@ -463,9 +490,13 @@ function AttentionCard({ item }: { item: AttentionItem }) {
   const holder = !sudo && run?.controller_member_id && run.controller_member_id !== viewer ? run.controller_member_id : undefined
   const holderName = useStore((s) => (holder ? memberName(s, holder) : undefined))
   const answers = item.kind === 'permission' || item.kind === 'question'
+  // run.interrupt refuses while another member holds control, as run.input.respond does. It stops the turn running
+  // now, so it is offered only while the loaded session itself still shows the stall.
+  const interrupts = refused && rule === 'message-behind-turn' && run?.state === 'needs-you' && stallOf(run) === rule
   const Inline = holder && answers ? undefined : refused ? undefined : inline(item, action?.kind === 'reply')
   const opens = action && action.kind === 'open' ? action.label : 'Open'
   const detail = shownDetail(item, reason)
+  const noteID = useId()
   return (
     <li>
       <RequestCard
@@ -480,7 +511,10 @@ function AttentionCard({ item }: { item: AttentionItem }) {
         meta={item.since && <RelativeTime at={item.since} compact />}
         description={(
           <>
-            <span className="text-text">{reason}</span>
+            <span className="text-text">
+              {/* A browser breaks lines after hyphens: a git command a reason names stays on one line, so it reads and copies whole. */}
+              {reason.split(/(git [a-z-]+(?: -[^\s,]+)+)/).map((part, i) => (i % 2 ? <span key={i} className="whitespace-nowrap">{part}</span> : part))}
+            </span>
             {detail && (
               <Clamped className="mt-1.5 max-h-[5lh]"><CodeBlock className="whitespace-pre-wrap">{detail}</CodeBlock></Clamped>
             )}
@@ -489,13 +523,28 @@ function AttentionCard({ item }: { item: AttentionItem }) {
         footer={(
           <RequestFooter className="static">
             {holder && answers && <p className="text-ui-sm text-muted">{holderName} controls this session, so the request is theirs to answer.</p>}
-            {refused ? <InlineAnswer key={item.kind}>{(onError) => <Reply item={item} onError={onError} refused onOpen={openAction} />}</InlineAnswer>
+            {refused ? <InlineAnswer key={item.kind}>{(onError) => (
+              <Reply
+                item={item}
+                onError={onError}
+                refused
+                onOpen={openAction}
+                extra={interrupts && run && <InterruptTurn run={run} held={Boolean(holder)} note={noteID} onError={onError} />}
+                note={interrupts && (
+                  <div id={noteID} className="min-w-0 flex-1 text-ui-sm text-muted max-md:basis-full">
+                    <p>Interrupting the turn also stops the subagents it started.</p>
+                    {holder && <p>{holderName} controls this session, so its turn is theirs to interrupt.</p>}
+                  </div>
+                )}
+              />
+            )}</InlineAnswer>
               : Inline ? <InlineAnswer key={ask}>{(onError) => <Inline item={item} onError={onError} />}</InlineAnswer> : (
               <RequestActions>
                 {run && item.kind === 'conversation'
                   ? <ConversationAction run={run} label={action?.label ?? 'Open'} onOpen={openAction} />
                   : run ? <OpenOrResume run={run} label={opens} onOpen={openAction} />
                     : <RequestAction label={opens} onClick={openAction} />}
+                {run && item.kind === 'checkout-kept' && <DiscardKept run={run} />}
               </RequestActions>
             )}
           </RequestFooter>

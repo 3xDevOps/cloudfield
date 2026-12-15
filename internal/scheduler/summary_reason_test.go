@@ -59,7 +59,7 @@ func TestASummaryIsTheReasonOnlyInItsOwnState(t *testing.T) {
 		{summary: blockedReasonPrefix + "the deploy key"},
 		{summary: usageLimitReason + "the team account", answered: true},
 		{summary: "You've hit your limit · resets 5pm"},
-		{summary: waitBrokenReasonPrefix + "the merge queue" + domain.InterruptOrWait, answered: true},
+		{summary: domain.BehindTurnReasonPrefix + "the merge queue" + domain.InterruptOrWait, answered: true},
 		{summary: acpStoppedReason + "max_tokens"},
 	} {
 		t.Run(tc.summary, func(t *testing.T) {

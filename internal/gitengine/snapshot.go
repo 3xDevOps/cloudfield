@@ -819,6 +819,7 @@ func (e *Engine) removeRunHistory(ctx context.Context, run domain.RunID) error {
 		return err
 	}
 	e.stopDiffWatch(run, false)
+	e.forgetChecks(run)
 	// Unpinning rewrites packed-refs, which an evidence prune's gc locks.
 	e.repoMaintenanceMu.Lock()
 	defer e.repoMaintenanceMu.Unlock()

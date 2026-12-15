@@ -100,7 +100,7 @@ func Priority(f Facts) int {
 // reasonPrefixes are the reason prefixes of a session that needs a person.
 var reasonPrefixes = []string{
 	domain.NeedsInputReasonPrefix, domain.BlockedReasonPrefix, domain.UsageLimitReasonPrefix,
-	domain.StoppedShortReasonPrefix, domain.WaitBrokenReasonPrefix, domain.InterruptedReason,
+	domain.StoppedShortReasonPrefix, domain.WaitBrokenReasonPrefix, domain.BehindTurnReasonPrefix, domain.InterruptedReason,
 }
 
 // ReasonPrefix is the prefix of reasonPrefixes reason starts with, "" for

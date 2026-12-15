@@ -123,7 +123,8 @@ func disconnectedReason(reason string) bool {
 func humanReason(reason string) bool {
 	return strings.HasPrefix(reason, needsInputReasonPrefix) || strings.HasPrefix(reason, blockedReasonPrefix) ||
 		strings.HasPrefix(reason, usageLimitReason) || reason == acpInterruptedReason || strings.HasPrefix(reason, acpStoppedReason) ||
-		strings.HasPrefix(reason, domain.DiskLimitReasonPrefix)
+		strings.HasPrefix(reason, domain.DiskLimitReasonPrefix) || strings.HasPrefix(reason, domain.GuestStoppedReasonPrefix) ||
+		strings.HasPrefix(reason, domain.SandboxNotStartedReasonPrefix)
 }
 
 // failedReason reports a turn the agent could not finish, or its reported
@@ -239,7 +240,9 @@ func (s *Scheduler) activityLocked(ctx context.Context, run domain.RunID, entry 
 	}
 	f.turn = to == domain.RunRunning && !f.waitingAgents && !f.waitingCI && !f.waitingTools
 	inferred, workers := false, false
-	if parked && entry != nil && !stalled && !f.disconnected && !f.human && !f.failed && !f.finished &&
+	// A session whose agent is not running is shown as that, ahead of a
+	// wait inferred from its subsessions.
+	if parked && entry != nil && !stalled && !strings.HasPrefix(written, agentNotRunningReason) && !f.disconnected && !f.human && !f.failed && !f.finished &&
 		!f.waitingAgents && !f.waitingCI && !f.waitingTools {
 		waiting, err := s.childWait(ctx, run, entry.turnStartedAt)
 		if err != nil {
@@ -354,7 +357,7 @@ func (s *Scheduler) activityLocked(ctx context.Context, run domain.RunID, entry 
 	// behind it is a fact, and with it the run needs a member. What chose
 	// the state is still the stall, which a late start notice is told by.
 	if entry != nil && parked && stalled && entry.behindTurn != "" && d.activity == domain.ActivityWaiting && !entry.paused {
-		d.activity, d.reason = domain.ActivityNeedsYou, publicRunStatusReason(waitBrokenReasonPrefix+entry.behindTurn)
+		d.activity, d.reason = domain.ActivityNeedsYou, publicRunStatusReason(entry.behindTurn)
 		d.stalled, d.under = domain.StallMessageBehindTurn, reason
 	}
 	if entry != nil {

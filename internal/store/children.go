@@ -97,10 +97,19 @@ const childBusy = `(rc.state = 'launching' OR (rc.state = 'started' AND NOT ` + 
 	SELECT 1 FROM visible_runs r WHERE r.id = rc.run_id AND (r.status IN ('queued', 'provisioning')
 		OR (r.status IN ('running', 'needs-attention') AND r.activity IN ('', 'working', 'waiting-ci', 'waiting-tools', 'disconnected'))))))`
 
-// childUnfinished holds for a reservation its parent still waits on.
-const childUnfinished = `(rc.state IN ('queued', 'launching') OR (rc.state = 'started' AND NOT ` + childReported + ` AND EXISTS (
+// childUnfinished holds for a reservation its parent still waits on. A
+// child whose agent is not running, whose sandbox did not start, or whose
+// VM was stopped reports nothing until it is started again.
+var childUnfinished = `(rc.state IN ('queued', 'launching') OR (rc.state = 'started' AND NOT ` + childReported + ` AND EXISTS (
 	SELECT 1 FROM visible_runs r WHERE r.id = rc.run_id AND r.status IN ('queued', 'provisioning', 'running', 'needs-attention')
-		AND r.activity NOT IN ('finished', 'failed', 'answered'))))`
+		AND r.activity NOT IN ('finished', 'failed', 'answered') AND NOT ` + parkedOn(domain.AgentNotRunningReasonPrefix) + `
+		AND NOT ` + parkedOn(domain.SandboxNotStartedReasonPrefix) + ` AND NOT ` + parkedOn(domain.GuestStoppedReasonPrefix) + `)))`
+
+// parkedOn is domain.Run.ParkedOn for the run row r.
+func parkedOn(prefix string) string {
+	return fmt.Sprintf(`(r.status = 'needs-attention' AND r.activity NOT IN ('waiting-agents', 'waiting-ci', 'waiting-tools', 'answered') AND substr(r.reason, 1, %d) = '%s')`,
+		len(prefix), prefix)
+}
 
 func scanChild(row interface{ Scan(...any) error }) (*domain.ChildReservation, error) {
 	var (

@@ -550,6 +550,10 @@ type supervised struct {
 	// waitsFailingSince is when reads of the run's wait conditions started
 	// failing, zero after one succeeds. A restart forgets it.
 	waitsFailingSince time.Time
+	// guestFailingSince is when the sleep's probe of the run's VM began to
+	// fail to start in its guest, zero after any other answer. A restart
+	// forgets it.
+	guestFailingSince time.Time
 	startedAt         time.Time
 	quietFrom         time.Time // a resume or restart; the stall clock starts no earlier
 	stallTurnAt       time.Time // when the Enhanced turn the last stall parked started
@@ -756,8 +760,8 @@ type supervised struct {
 	// reason that need replaced.
 	parkedSince time.Time
 	owedWake    string
-	// behindTurn names what has waited behind the run's quiet turn, as
-	// refreshActivities last read it.
+	// behindTurn is the reason naming what has waited behind the run's
+	// quiet turn, as refreshActivities last read it.
 	behindTurn string
 	// midTurn says the parked run's turn is still in progress (turnShown),
 	// as the last transition's raw reason had it.
@@ -999,17 +1003,19 @@ func (s *Scheduler) waitPending(ctx context.Context, run domain.RunID) error {
 }
 
 // startSupervision installs exactly one wait owner for a run already in
-// s.runs; two recovery paths may race to adopt the same sidecar.
+// s.runs that has a sandbox; two recovery paths may race to adopt the same
+// sidecar.
 func (s *Scheduler) startSupervision(entry *supervised) {
 	s.mu.Lock()
-	if s.runs[entry.runID] != entry || entry.waitStarted {
+	if s.runs[entry.runID] != entry || entry.waitStarted || entry.containerID == "" {
 		s.mu.Unlock()
 		return
 	}
 	entry.waitStarted = true
+	cid, gen := entry.containerID, entry.sleepGen
 	s.wg.Add(1)
 	s.mu.Unlock()
-	go s.superviseWait(entry)
+	go s.superviseWait(entry, cid, gen)
 }
 
 func (s *Scheduler) closeDone(entry *supervised) {
