@@ -320,7 +320,7 @@ func TestAssistantPushRefusesTheWorkspaceBaseFromASubsession(t *testing.T) {
 	if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
 		t.Fatal(err)
 	}
-	dest := t.TempDir()
+	dest := pushDest(t)
 	repoGit(t, dest, "init", "--bare", "-b", "main")
 	repoGit(t, checkout, "remote", "add", "dest", dest)
 	repoGit(t, checkout, "push", "-q", "dest", "HEAD:refs/heads/main")
@@ -465,7 +465,7 @@ func TestDailyCommitHeadMovedRefused(t *testing.T) {
 func TestDailyPushRangeChangedRefused(t *testing.T) {
 	t.Parallel()
 	e, checkout := newCheckoutEnv(t)
-	dest := t.TempDir()
+	dest := pushDest(t)
 	repoGit(t, dest, "init", "--bare", "-b", "main")
 	repoGit(t, checkout, "remote", "add", "dest", dest)
 	repoGit(t, checkout, "push", "-q", "dest", "HEAD:refs/heads/main", "HEAD:refs/heads/feature")
@@ -506,4 +506,15 @@ func TestRetitledSessionKeepsItsCheckoutCard(t *testing.T) {
 	if !reflect.DeepEqual(before, after) {
 		t.Fatalf("card after a retitle = %+v, want %+v but for the label", after.Card.Lines, before.Card.Lines)
 	}
+}
+
+// pushDest is a bare repository at a path short enough for a card to show.
+func pushDest(t *testing.T) string {
+	t.Helper()
+	dest, err := os.MkdirTemp("", "dest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dest) })
+	return dest
 }
