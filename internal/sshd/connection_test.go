@@ -620,12 +620,59 @@ func TestConnectionRefreshRetainsPersonalReviewOnTransientFailure(t *testing.T) 
 		}
 		got, err := e.db.GetConnectionMember(ctx, reader.ID, c.ID, c.Generation)
 		requests, listErr := e.db.ListOwnConnectionReviewRequests(ctx, reader.ID)
-		if err != nil || got != before || listErr != nil || len(requests) != 1 {
+		if err != nil || got.State != "active" || got.Epoch != before.Epoch || listErr != nil || len(requests) != 1 {
 			t.Fatalf("expected same epoch and request, got %+v, %v, %v", got, err, listErr)
 		}
 	}
 	e.srv.cfg.Services.Connections.List = list
 	if _, perr := connectionRPC(t, e, ctx, reader.ID, "connection.refresh", p); perr != nil {
 		t.Fatal(perr)
+	}
+}
+
+func TestConnectionReviewFollowsResourceAccess(t *testing.T) {
+	for _, tc := range []struct {
+		name, operation  string
+		resource, status int
+		state            string
+	}{
+		{"sign-in required", "request", 401, 401, "needs_signin"},
+		{"permission required", "request", 403, 403, "active"},
+		{"refresh pending", "refresh", 401, 503, "active"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, _, c, tool := connectionFixture(t)
+			_, reader := addMember(t, e, "reader", domain.RoleCollaborator, false)
+			ctx, p := connectionReader(t, e, reader.ID, c, tool)
+			p["consent"] = true
+			if _, err := connectionRPC(t, e, ctx, reader.ID, "connection.review.request", p); err != nil {
+				t.Fatal(err)
+			}
+			e.srv.cfg.Services.Connections.List = func(context.Context, domain.ConnectionMember, func(context.Context) error) ([]connection.Tool, error) {
+				return nil, &connection.Error{Stage: "list", StatusCode: tc.resource, Cause: &connection.AuthError{Operation: tc.operation, StatusCode: tc.status}}
+			}
+			if _, err := connectionRPC(t, e, ctx, reader.ID, "connection.refresh", p); err == nil {
+				t.Fatal("expected refusal")
+			}
+			got, err := e.db.GetConnectionMember(ctx, reader.ID, c.ID, c.Generation)
+			if err != nil || got.State != tc.state || !got.ListedAt.IsZero() {
+				t.Fatalf("expected %s and an unlisted catalog, got %+v %v", tc.state, got, err)
+			}
+			if open, err := e.db.ListConnectionReviewRequests(ctx, e.member.ID); err != nil || len(open) != 0 {
+				t.Fatalf("expected no available decisions, got %d, %v", len(open), err)
+			}
+			if tc.state != "active" {
+				return
+			}
+			raw, perr := connectionRPC(t, e, ctx, reader.ID, "connection.catalog", map[string]string{"id": c.ID})
+			var out protocol.ConnectionCatalogResult
+			if perr != nil || json.Unmarshal(raw, &out) != nil || len(out.Tools) != 1 || out.Tools[0].RequestID == "" {
+				t.Fatalf("expected personal withdrawal, got %s %v", raw, perr)
+			}
+			p["request_id"] = out.Tools[0].RequestID
+			if _, err := connectionRPC(t, e, ctx, reader.ID, "connection.review.withdraw", p); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

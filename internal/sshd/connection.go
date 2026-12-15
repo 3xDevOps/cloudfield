@@ -561,11 +561,15 @@ func (a *settingsCall) invalidate(m domain.ConnectionMember, cause error) error 
 	var err error
 	var auth *connection.AuthError
 	var remote *connection.Error
-	// A refresh can return a retryable failure inside the original 401.
-	if errors.As(cause, &auth) && !auth.NeedsSignIn || errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded) {
+	if errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded) {
 		return cause
 	}
-	if auth != nil || (errors.As(cause, &remote) && remote.StatusCode == 401) {
+	signIn := errors.As(cause, &remote) && remote.StatusCode == 401
+	if errors.As(cause, &auth) {
+		// A refresh failure can wrap the resource's original challenge.
+		signIn = auth.NeedsSignIn || auth.Operation == "request" && auth.StatusCode == 401
+	}
+	if signIn {
 		err = a.DB.ConnectionNeedsSignIn(ctx, a.actor, m)
 		cause = settingsError(protocol.CodeInvalidState, "Sign in again.", "sign_in")
 	} else {
