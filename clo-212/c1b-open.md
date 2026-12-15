@@ -18,7 +18,7 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Main merge (M1) | landed, `7a6950725` | 0 | none: a merge | 0 |
 | Setup rules, store side | landed, in `3aa89ce9b` | 1 low, fixed with the setup follow-ups | 2 done | 0 |
 | Widening writer, store side | landed, `3aa89ce9b` | 0 | 2 done | 0 |
-| Setup: production wiring and rules half | `fb92ab20c` | 0 | not reviewed; waits on the rule writer | 2-3 after it |
+| Setup: production wiring and rules half | `284ee7aa8` | 0 known | round 1 running with two readers | 3-5 |
 | Home view | `b1c2d23c4` | 0 known | round 2 of the reset fixes running, then the security pass | 3-5 |
 | Carried sets and owner request | `548949165` | 17 from round 2 being fixed; 4 fixed | round 2 done; fixes, then the security pass | 8-12 |
 
@@ -152,6 +152,8 @@ a ruling.
 75. `[!]` Refusal: "assistant.setup.save: this server does not check Ask me first rules, so none can be saved"
 76. `[!]` Guide, end of the setup sentence: "and, where it checks your rules, what it always asks you first"
 77. Buttons: "All rules", "Cancel"
+85. Setup chip for a kept restriction: "Restriction kept · Review or lift in Rules" (the last five words are the link)
+86. Guide: "A topic whose rule you forgot but kept as a restriction stays ticked, with `Restriction kept · Review or lift in Rules`; lift it there."
 
 ### Held push
 
