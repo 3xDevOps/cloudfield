@@ -18,6 +18,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/push"
 	"github.com/3xDevOps/cloudfield/internal/runrepo"
 	"github.com/3xDevOps/cloudfield/internal/secretscreen"
 )
@@ -168,7 +169,7 @@ func (s *Server) readCheckoutChange(ctx context.Context, member domain.MemberID,
 	if err != nil {
 		return checkoutChange{}, rpcError(err)
 	}
-	label := []rune(cmp.Or(run.Title, string(run.ID)))
+	label := []rune(secretscreen.Text(push.RunTitle(run)))
 	if len(label) > 120 {
 		label = append(label[:119], '…')
 	}

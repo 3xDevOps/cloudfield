@@ -6,7 +6,8 @@ With `-assistant-actions` on, the Assistant changes a session's checkout
 through the tool `aether_checkout_change`. A session's checkout is the git
 working tree the session's agent works in. Every call is a card you approve;
 nothing runs before you tap the card's action button, such as **Commit**.
-The card names the session by its title and whose it is.
+The card names the session by its title, or the first line of its task
+while it has no title, and says whose it is.
 
 | Action | Takes | The card shows | Button |
 |---|---|---|---|

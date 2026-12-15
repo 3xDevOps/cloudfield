@@ -513,6 +513,28 @@ func TestRetitledSessionKeepsItsCheckoutCard(t *testing.T) {
 	}
 }
 
+// TestCheckoutCardNamesTheSessionByItsTitle: a checkout card names the
+// session by its title, or the first line of its task while it has none,
+// with secret-shaped text screened, and says whose session it is.
+func TestCheckoutCardNamesTheSessionByItsTitle(t *testing.T) {
+	t.Parallel()
+	e, _ := newCheckoutEnv(t)
+	p := protocol.DailyCheckoutParams{Action: protocol.DailyCheckoutWrite, RunID: string(e.run.ID), Path: "a.txt", Edits: []protocol.DailyEdit{{Old: "one", New: "1"}}}
+	for _, tc := range []struct{ title, task, want string }{
+		{"", "Fix the login redirect\nthen the tests", "Fix the login redirect"},
+		{"Rotate " + madeUpKey, "x", "Rotate [secret]"},
+	} {
+		e.run.Title, e.run.Task = tc.title, tc.task
+		if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
+			t.Fatal(err)
+		}
+		card := mustCheckoutCard(t, e, p)
+		if card.Card.Target.Label != tc.want || card.Card.Target.ID != string(e.run.ID) || card.Card.Lines[0] != (protocol.DailyLine{Label: "Session", Value: "yours"}) {
+			t.Errorf("card of title %q task %q = %+v, %+v; want label %q", tc.title, tc.task, card.Card.Target, card.Card.Lines, tc.want)
+		}
+	}
+}
+
 // pushDest is a bare repository at a path short enough for a card to show.
 func pushDest(t *testing.T) string {
 	t.Helper()
