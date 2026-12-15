@@ -14,7 +14,7 @@ while it has no title, and says whose it is.
 | `write` | `path`, and `edits` (each `old` text found exactly once) for an existing file or `content` for a new one | The whole unified diff the server made; `An empty file.` for a new empty file | **Save edit** or **Create file** |
 | `rename` | `path`, `to` | Both paths | **Rename** |
 | `remove` | `paths`, at most 200 files | Each file's path and size | **Remove file** or **Remove N files** |
-| `commit` | `paths` (at most 50), `message` (at most 1000 characters) | The message whole, each file and its change, the branch and head | **Commit** |
+| `commit` | `paths` (at most 50), `message` (at most 1000 characters); a staged rename needs both its paths | The message whole, each file and its change, the branch and head | **Commit** |
 | `push` | `remote`, `repository`, `head_branch` | The head and every commit the push adds, at most 50 | **Push** |
 
 The card pins what it shows: the SHA-256 of every file it lists, the branch

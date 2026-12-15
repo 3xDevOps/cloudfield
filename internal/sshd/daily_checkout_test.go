@@ -574,7 +574,47 @@ func TestDailyCommitHeadMovedRefused(t *testing.T) {
 	}
 }
 
-// TestDailyPushRangeChangedRefused: a push runs only while it adds the
+// TestDailyCommitShowsAndPinsBothSidesOfRename: a commit card selects a
+// staged rename only with both its paths; it shows and pins both, and
+// runs only while both are as pinned.
+func TestDailyCommitShowsAndPinsBothSidesOfRename(t *testing.T) {
+	t.Parallel()
+	e, checkout := newCheckoutEnv(t)
+	run := string(e.run.ID)
+	repoGit(t, checkout, "mv", "a.txt", "c.txt")
+	want := checkoutMethod + ": a.txt and c.txt are the two sides of a rename; a commit selects both"
+	for _, paths := range [][]string{{"c.txt"}, {"a.txt"}} {
+		if _, perr := checkoutCard(t, e, e.member.ID, protocol.DailyCheckoutParams{Action: protocol.DailyCheckoutCommit, RunID: run, Paths: paths, Message: "Rename"}); perr == nil || perr.Code != protocol.CodeInvalidParams || perr.Message != want {
+			t.Errorf("commit of %v = %+v, want %q", paths, perr, want)
+		}
+	}
+	p := protocol.DailyCheckoutParams{Action: protocol.DailyCheckoutCommit, RunID: run, Paths: []string{"c.txt", "a.txt"}, Message: "Rename"}
+	card := mustCheckoutCard(t, e, p)
+	rows := [][]string{{"Path", "Change", "Size"}, {"c.txt", "renamed from a.txt", "14 bytes"}, {"a.txt", "renamed to c.txt", "-"}}
+	if card.Card.Body == nil || !reflect.DeepEqual(card.Card.Body.Rows, rows) {
+		t.Fatalf("commit card body = %+v, want rows %v", card.Card.Body, rows)
+	}
+	head := repoGit(t, checkout, "rev-parse", "HEAD")
+	writeFile(t, checkout, "a.txt", "new\n")
+	if _, perr := runCheckoutCard(t, e, card); perr == nil || perr.Code != protocol.CodeConflict || !strings.Contains(perr.Message, "a.txt changed") {
+		t.Fatalf("commit after a.txt came back = %+v, want refused", perr)
+	}
+	if got := repoGit(t, checkout, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("head moved to %s", got)
+	}
+	if err := os.Remove(filepath.Join(checkout, "a.txt")); err != nil {
+		t.Fatal(err)
+	}
+	out, perr := runCheckoutCard(t, e, card)
+	if perr != nil || out.Commit == nil || !out.Commit.Committed {
+		t.Fatalf("commit = %+v, %+v", out, perr)
+	}
+	if got := repoGit(t, checkout, "ls-tree", "--name-only", "HEAD"); got != "b.txt\nc.txt" {
+		t.Fatalf("committed tree = %q", got)
+	}
+}
+
+// TestDailyPushRangeChangedRefused:a push runs only while it adds the
 // commits its card listed, so a destination branch that moved refuses it.
 func TestDailyPushRangeChangedRefused(t *testing.T) {
 	t.Parallel()

@@ -259,8 +259,8 @@ func (s *Service) Commit(ctx context.Context, run Execution, req CommitRequest) 
 		}
 		var found *Change
 		for i := range state.Changes {
-			if state.Changes[i].Path == p {
-				found = &state.Changes[i]
+			if change := &state.Changes[i]; change.Path == p || change.Renamed() && change.OriginalPath == p {
+				found = change
 				break
 			}
 		}
@@ -269,9 +269,13 @@ func (s *Service) Commit(ctx context.Context, run Execution, req CommitRequest) 
 		}
 		selected[p] = true
 		paths = append(paths, p)
-		if found.OriginalPath != "" && (found.Index == "R" || found.Worktree == "R") && !selected[found.OriginalPath] {
-			selected[found.OriginalPath] = true
-			paths = append(paths, found.OriginalPath)
+		if found.Renamed() {
+			for _, side := range []string{found.Path, found.OriginalPath} {
+				if !selected[side] {
+					selected[side] = true
+					paths = append(paths, side)
+				}
+			}
 		}
 	}
 	if err = validatePaths(paths, true); err != nil {

@@ -377,9 +377,20 @@ func (s *Server) commitCard(ctx context.Context, member domain.MemberID, c *chec
 	var pinned []protocol.DailyPinnedFile
 	rows := [][]string{{"Path", "Change", "Size"}}
 	for _, name := range p.Paths {
-		i := slices.IndexFunc(state.Changes, func(ch protocol.RunGitChange) bool { return ch.Path == name })
+		i := slices.IndexFunc(state.Changes, func(ch protocol.RunGitChange) bool { return ch.Path == name || ch.Renamed() && ch.OriginalPath == name })
 		if i < 0 {
 			return invalidParams(fmt.Sprintf("%s: %s has no change to commit", checkoutMethod, name))
+		}
+		ch := state.Changes[i]
+		kind := changeKind(ch)
+		if ch.Renamed() {
+			if !slices.Contains(p.Paths, ch.Path) || !slices.Contains(p.Paths, ch.OriginalPath) {
+				return invalidParams(fmt.Sprintf("%s: %s and %s are the two sides of a rename; a commit selects both", checkoutMethod, ch.OriginalPath, ch.Path))
+			}
+			kind = "renamed from " + ch.OriginalPath
+			if name == ch.OriginalPath {
+				kind = "renamed to " + ch.Path
+			}
 		}
 		content, exists, rerr := read(name)
 		if rerr != nil {
@@ -390,8 +401,10 @@ func (s *Server) commitCard(ctx context.Context, member domain.MemberID, c *chec
 		size := fmt.Sprintf("%d bytes", len(content))
 		if !exists {
 			size = "-"
+		} else if ch.Renamed() && name == ch.OriginalPath {
+			kind += ", then written again"
 		}
-		rows = append(rows, []string{name, changeKind(state.Changes[i]), size})
+		rows = append(rows, []string{name, kind, size})
 	}
 	if perr = filesHold(was, pinned...); perr != nil {
 		return perr
