@@ -3,6 +3,11 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -616,5 +621,83 @@ func TestHeldMessageDuringRefusedMoveWaitsForTheNextStart(t *testing.T) {
 	waitFor(t, "the held message settled", func() bool { _, settled := d.got("carry on"); return settled })
 	if sent, _ := d.got("carry on"); sent != nil {
 		t.Fatalf("the held message was not delivered after the resume: %v", sent)
+	}
+}
+
+// homeTree is each path under dir with its mode, size, time and link
+// target, to show a home unchanged.
+func homeTree(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	tree := map[string]string{}
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		link, _ := os.Readlink(p)
+		tree[p] = fmt.Sprint(info.Mode(), info.Size(), info.ModTime().UnixNano(), link)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tree
+}
+
+// An account move of a carried session that cannot link its agent's
+// install is refused before the old sandbox is removed, says why with the
+// error on a line of its own, and writes nothing into the member's home or
+// the account owner's.
+func TestCarriedAccountMoveRefusedWritesNoHome(t *testing.T) {
+	t.Parallel()
+	e, _, _ := newFallbackEnv(t, func(cfg *Config) {
+		delete(cfg.Harnesses, "claude")
+		cfg.Egress = fakeEgress{}
+	})
+	confiner := carry.NewConfiner(carry.NewService(e.db, marksOf{}, nil), e.db, noLFS{}, noForge{}, &ciReason{})
+	e.sched.SetConfiner(confiner)
+	e.share(t)
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix it", "claude", domain.LaunchTUI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = e.sched.ReportAgentState(t.Context(), run.ID, agentstatus.Report{State: agentstatus.Working, SessionID: "sess-1"}); err != nil {
+		t.Fatal(err)
+	}
+	first := e.rt.byName(string(run.ID))
+	if err = confiner.Record(t.Context(), run.ID, carry.Confinement{Confined: true, Sandbox: first.id}); err != nil {
+		t.Fatal(err)
+	}
+	e.confine(run.ID, true)
+	install := filepath.Join(e.adaHome, ".local", "share", "claude")
+	if err = os.RemoveAll(install); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.MkdirAll(filepath.Dir(install), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Symlink(t.TempDir(), install); err != nil {
+		t.Fatal(err)
+	}
+	ada, grace := homeTree(t, e.adaHome), homeTree(t, e.ownerHome)
+	limit, _ := agentstatus.FromClaudeHook([]byte(`{"session_id":"sess-1","hook_event_name":"StopFailure","error":"rate_limit","last_assistant_message":"You've hit your session limit · resets 3pm (UTC)"}`))
+	if err = e.sched.ReportAgentState(t.Context(), run.ID, limit); err != nil {
+		t.Fatal(err)
+	}
+	tail := "it cannot right now: " + reason.InstallLink.Words() + ".\nDetail: the install cannot be linked: ~/.local/share/claude is a symlink"
+	waitFor(t, "the refused move's reason", func() bool {
+		row, rowErr := e.db.GetRun(t.Context(), run.ID)
+		return rowErr == nil && strings.HasPrefix(row.Reason, "Usage limit reached on Ada's account. The session cannot continue on another account") && strings.HasSuffix(row.Reason, tail)
+	})
+	if c := e.rt.byName(string(run.ID)); c != first {
+		t.Errorf("the session's sandbox after the refused move is %+v, want %s kept", c, first.id)
+	}
+	for name, before := range map[string]map[string]string{e.adaHome: ada, e.ownerHome: grace} {
+		if after := homeTree(t, name); !maps.Equal(before, after) {
+			t.Errorf("the refused move changed the home %s: before %v, after %v", name, before, after)
+		}
 	}
 }

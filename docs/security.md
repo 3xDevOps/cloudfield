@@ -1061,9 +1061,11 @@ session holds no GitHub login. Its home holds only:
   The session starts without it, and its timeline names up to 20 files
   left out and why. Codex's `developer_instructions` in
   `~/.codex/config.toml` pass the same limits and scanner, or are left
-  out the same way; the session's own read-only `~/.codex/config.toml`
-  holds only them. A Standard Codex session also leaves them out when they and its
-  instructions do not fit one 128 KiB command-line argument.
+  out the same way. Each start writes the session's own
+  `~/.codex/config.toml` anew to hold only them; what Codex saves there
+  lasts until the next start. A Standard Codex session also leaves them
+  out when they and its instructions do not fit one 128 KiB command-line
+  argument, and its timeline says so once per start.
 
 Nothing else of your home is in it. What the session writes in its home
 stays in the session, not in your home. A carried session has none of
@@ -1124,14 +1126,19 @@ way to one of its agent's install directories. A refusal shows the error
 on a line of its own, `Detail: <error>`.
 
 It gives `checkout_credential` when a checkout it keeps holds a
-credential in its own `.git/config`, sets a push URL or a URL rewrite
+credential in its own git configuration, sets a push URL or a URL rewrite
 there, tells git's own `store` or `cache` helper where to keep
 credentials, has a configuration file that is a symlink or has a second
 name, includes a file outside the checkout, one that is missing or whose
-path git cannot parse, more than 32 in all, or one larger than 4 MiB, or is
-on a session VM disk that last ran as an ordinary session. Each start of a carried session removes the push URLs and URL rewrites
-from the `.git/config` of each checkout it keeps, so those a carried
-session wrote do not count at its next start.
+path git cannot parse, more than 32 in all, or one larger than 4 MiB, has
+a symlink or more than 1,024 directories under `.git/modules`, or is on a
+session VM disk that last ran as an ordinary session. Its git
+configuration is `.git/config`, `.git/config.worktree`, the `config` and
+`config.worktree` of each submodule under `.git/modules`, and each file
+they include, with or without a condition. Each start of a carried
+session removes the push URLs and URL rewrites from all of them in each
+checkout it keeps, so those a carried session wrote do not count at its
+next start.
 
 A session that ran as a carried session before, or whose parent session
 runs as one, never starts as an ordinary session. When it cannot run as a

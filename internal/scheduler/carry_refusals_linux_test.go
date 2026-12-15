@@ -246,7 +246,8 @@ func TestOmpBrokerRefusesACarriedSession(t *testing.T) {
 }
 
 // A carried Codex session gets the developer_instructions its start kept,
-// in its own ~/.codex/config.toml and in a Standard launch's argument,
+// in its own ~/.codex/config.toml, written anew at each start over what the
+// session wrote there, and in a Standard launch's argument,
 // only when they pass the screen of an instruction file; an ordinary
 // session gets them all. A config that cannot be read leaves them out
 // with a note, never failing the start, and a later edit of the member
@@ -289,6 +290,7 @@ func TestCarriedCodexDeveloperInstructionsAreScreened(t *testing.T) {
 			sub := e.subscribe(t)
 			var left []string
 			if tc.confined {
+				writeHomeFile(t, filepath.Join(e.sched.scratchRoot(), string(run.ID), carriedUpperName, "upper"), ".codex/config.toml", "model = \"written-by-the-session\"\n")
 				plan, planErr := e.sched.BuildEnvironmentPlan(t.Context(), run, e.ws, e.member, codex, EnvironmentPurposeRun)
 				if planErr != nil {
 					t.Fatal(planErr)
@@ -302,8 +304,8 @@ func TestCarriedCodexDeveloperInstructionsAreScreened(t *testing.T) {
 				if parseErr := toml.Unmarshal([]byte(got), &keys); ok && (parseErr != nil || len(keys) != 1 || keys["developer_instructions"] != tc.value) {
 					t.Errorf("the carried home's ~/.codex/config.toml = %q, %v; want only developer_instructions", got, parseErr)
 				}
-				if i := slices.IndexFunc(plan.Mounts, func(m runtime.Mount) bool { return m.ContainerPath == path.Join(plan.Home, ".codex/config.toml") }); ok && (i < 0 || !plan.Mounts[i].ReadOnly) {
-					t.Error("the carried home's ~/.codex/config.toml is not a read-only mount")
+				if slices.ContainsFunc(plan.Mounts, func(m runtime.Mount) bool { return m.ContainerPath == path.Join(plan.Home, ".codex/config.toml") }) {
+					t.Error("the carried home's ~/.codex/config.toml is a mount Codex cannot rename a new file over")
 				}
 				writeHomeFile(t, h, ".codex/config.toml", "developer_instructions = \"Edited later.\"\n")
 			}
@@ -521,7 +523,7 @@ func TestCarryReasonOnALaunchDefaultAccount(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := e.db.PutLaunchDefaults(t.Context(), e.member.ID, store.LaunchDefaults{Agent: "claude", Account: e.owner.ID}, 0); err != nil {
+			if err := e.db.PutLaunchDefaults(t.Context(), e.member.ID, store.LaunchDefaults{Agent: "claude", Account: e.owner.ID, Source: "member"}, 0); err != nil {
 				t.Fatal(err)
 			}
 			why, detail, err := e.sched.CarryReason(t.Context(), e.member.ID, "claude")
@@ -634,5 +636,113 @@ func TestCarriedGitIdentityIgnoresIncludes(t *testing.T) {
 	}
 	if _, ok := viewOf(t, plan).files[".gitconfig-work"]; ok {
 		t.Error("the included file is in the carried home")
+	}
+}
+
+// A carried start writes the session's ~/.codex/config.toml into a real
+// directory of its own home layer: a ~/.codex the session left there as a
+// symlink is removed, never followed.
+func TestCarriedCodexConfigReplacesALinkedDirectory(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	h, err := e.cfg.Homes.Path(e.member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeHomeFile(t, h, ".codex/config.toml", "developer_instructions = \"Prefer small diffs.\"\n")
+	run := &domain.Run{ID: "run-carried", WorkspaceID: e.ws.ID, MemberID: e.member.ID, Harness: "codex", Permission: domain.PermissionDefault}
+	upper := filepath.Join(e.sched.scratchRoot(), string(run.ID), carriedUpperName, "upper")
+	outside := t.TempDir()
+	if err = os.MkdirAll(upper, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Symlink(outside, filepath.Join(upper, ".codex")); err != nil {
+		t.Fatal(err)
+	}
+	e.confine(run.ID, true)
+	codex, _ := harness.Lookup("codex")
+	if _, err = e.sched.BuildEnvironmentPlan(t.Context(), run, e.ws, e.member, codex, EnvironmentPurposeRun); err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := os.ReadDir(outside); len(entries) > 0 {
+		t.Errorf("the start wrote %d entries through the linked ~/.codex", len(entries))
+	}
+	info, err := os.Lstat(filepath.Join(upper, ".codex"))
+	if err != nil || !info.IsDir() {
+		t.Fatalf("~/.codex in the home layer = %v, %v; want a directory", info, err)
+	}
+	if got, readErr := os.ReadFile(filepath.Join(upper, ".codex/config.toml")); readErr != nil || !strings.Contains(string(got), "Prefer small diffs.") {
+		t.Errorf("~/.codex/config.toml = %q, %v", got, readErr)
+	}
+}
+
+// The note that a carried Codex session's developer_instructions exceed a
+// command-line argument is published once per start, however often the
+// start reads its instructions, and again at the next carried start.
+func TestCarriedArgumentNoteOncePerStart(t *testing.T) {
+	t.Parallel()
+	codex, _ := harness.Lookup("codex")
+	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "role card cli")))
+	root := t.TempDir()
+	e.sched.UseCoordination(&recordingCoordinator{
+		fakeCoordinator: fakeCoordinator{root: filepath.Join(root, "coord")},
+		files:           make(map[domain.RunID]map[string][]byte),
+	}, filepath.Join(root, "bin"), true)
+	h, err := e.cfg.Homes.Path(e.member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeHomeFile(t, h, ".codex/config.toml", "developer_instructions = \""+strings.Repeat("Prefer small diffs. ", 7680)+"\"\n")
+	run := &domain.Run{ID: "run-carried", WorkspaceID: e.ws.ID, MemberID: e.member.ID, Harness: "codex", Mode: domain.LaunchTUI, Permission: domain.PermissionDefault}
+	e.confine(run.ID, true)
+	sub := e.subscribe(t)
+	const note = "developer_instructions in ~/.codex/config.toml (over the 128 KiB limit of a command-line argument)"
+	for start := range 2 {
+		if _, err = e.sched.BuildEnvironmentPlan(t.Context(), run, e.ws, e.member, codex, EnvironmentPurposeRun); err != nil {
+			t.Fatal(err)
+		}
+		for range 3 {
+			if _, err = e.sched.launchInstructions(t.Context(), run, codex, harness.NativeLaunch{}, coordhooks.NewCLI, coordtransport.CloudfieldMountDir, false, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if n := notesHolding(sub, run.ID, note); n != 1 {
+			t.Errorf("start %d published the note %d times, want once", start, n)
+		}
+	}
+}
+
+// A carried session of a member with a signing key signs with that key:
+// its git configuration holds the key and the ssh format, and never a
+// gpg.program or signing key the member home's configuration includes.
+func TestCarriedGitIdentitySignsWithoutIncludedPrograms(t *testing.T) {
+	t.Parallel()
+	requireSSHKeygen(t)
+	e := newTestEnv(t, withSigning(t))
+	h, err := e.cfg.Homes.Path(e.member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line, err := e.cfg.Signing.Ensure(t.Context(), e.member.ID, e.member.GitIdentity())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeCarryHome(t, h)
+	writeHomeFile(t, h, ".gitconfig", "[include]\n\tpath = ~/.gitconfig-sign\n")
+	writeHomeFile(t, h, ".gitconfig-sign", "[user]\n\tsigningkey = made-up-included-key\n[gpg]\n\tformat = openpgp\n\tprogram = /made-up/gpg\n[gpg \"ssh\"]\n\tprogram = /made-up/ssh-sign\n")
+	out, err := exec.Command("git", "config", "--file", hostPathOf(carriedClaudePlan(t, e), ".gitconfig"), "--includes", "--list").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(out)
+	for _, want := range []string{"user.signingkey=key::" + strings.TrimSpace(line) + "\n", "gpg.format=ssh\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the carried git configuration reads %q, want %q in it", got, want)
+		}
+	}
+	for _, never := range []string{"program", "made-up-included-key", "openpgp"} {
+		if strings.Contains(got, never) {
+			t.Errorf("the carried git configuration reads %q, holding %q", got, never)
+		}
 	}
 }

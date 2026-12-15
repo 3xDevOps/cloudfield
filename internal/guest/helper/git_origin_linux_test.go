@@ -63,20 +63,27 @@ func TestVMEmptyOriginAcrossConfinementChanges(t *testing.T) {
 }
 
 // A boot at the carried endpoint drops the push URLs and URL rewrites in
-// the checkout's own git configuration; any other boot keeps them.
+// the checkout's own git configuration and the files it includes; any
+// other boot keeps them.
 func TestConfinedBootDropsRedirects(t *testing.T) {
 	p := newGitPair(t, nil)
 	const endpoint = "http://git.cloudfield.internal/ws1.git"
 	redirect := func() {
 		runGit(t, p.checkout, "config", "remote.origin.pushurl", "https://git.example.test/made-up/elsewhere.git")
-		runGit(t, p.checkout, "config", "url.https://git.example.test/.insteadOf", "http://git.cloudfield.internal/")
-	}
-	redirects := func() string {
-		data, err := os.ReadFile(filepath.Join(p.checkout, ".git", "config"))
-		if err != nil {
+		runGit(t, p.checkout, "config", "include.path", "more")
+		if err := os.WriteFile(filepath.Join(p.checkout, ".git", "more"), []byte("[url \"https://git.example.test/\"]\n\tinsteadOf = http://git.cloudfield.internal/\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		lower := strings.ToLower(string(data))
+	}
+	redirects := func() string {
+		var lower string
+		for _, rel := range []string{"config", "more"} {
+			data, err := os.ReadFile(filepath.Join(p.checkout, ".git", rel))
+			if err != nil {
+				t.Fatal(err)
+			}
+			lower += strings.ToLower(string(data))
+		}
 		return fmt.Sprint(strings.Contains(lower, "pushurl"), strings.Contains(lower, "insteadof"))
 	}
 	p.boot(t, endpoint)

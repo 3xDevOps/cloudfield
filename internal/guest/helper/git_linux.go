@@ -309,7 +309,7 @@ func (s *gitService) setup(ctx context.Context, checkouts []*guestpb.Checkout) e
 // endpoint also drops the checkout's redirects (gitengine.DropRedirects).
 func reorigin(ctx context.Context, dir, origin string) error {
 	if domain.CarriedOrigin(origin) {
-		if err := gitengine.DropRedirects(func(args ...string) (string, error) { return ownerGitOutput(ctx, dir, nil, args...) }); err != nil {
+		if err := gitengine.DropRedirects(dir, func(args ...string) (string, error) { return ownerGitOutput(ctx, dir, nil, args...) }); err != nil {
 			return fmt.Errorf("reset redirects: %w", err)
 		}
 	}

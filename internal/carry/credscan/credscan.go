@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"regexp"
@@ -35,17 +36,41 @@ const MaxGitConfigs = 32
 // larger one is Unreadable.
 const MaxGitConfigSize = 4 << 20
 
-// CheckoutConfig lists, of a checkout's .git/config in root and the files
-// in root it includes, the ones that hold a credential: a credential helper
-// other than one of git's own, an HTTP extra header, a URL with a password,
-// or anything the secret scanner finds. redirects is whether those files
-// send a push or fetch elsewhere than the remote's URL: a remote's push URL,
-// or a URL rewrite. Each file is read whole. An include outside root, past
-// MaxGitConfigs, or larger than MaxGitConfigSize, one of git's own helpers
-// told to keep credentials in a file or socket, and a configuration path
-// plainPath refuses, is an *Unreadable error.
-func CheckoutConfig(root *os.Root) (found []string, redirects bool, err error) {
-	start := []string{".git/config"}
+// redirectKeys are the keys, by section, that send a push or fetch
+// elsewhere than a remote's URL: a remote's push URL and the URL rewrites.
+var redirectKeys = map[string][]string{"remote": {"pushurl"}, "url": {"insteadof", "pushinsteadof"}}
+
+// RedirectKeys matches the full names of redirectKeys, as git config
+// --name-only --get-regexp prints them.
+var RedirectKeys = func() string {
+	var alts []string
+	for _, section := range slices.Sorted(maps.Keys(redirectKeys)) {
+		alts = append(alts, section+`\..+\.(`+strings.Join(redirectKeys[section], "|")+`)`)
+	}
+	return "^(" + strings.Join(alts, "|") + ")$"
+}()
+
+// maxModuleDirs bounds the directories under .git/modules one scan visits.
+const maxModuleDirs = 1024
+
+// CheckoutConfig lists, of the git configuration files of a checkout in
+// root, the ones that hold a credential: a credential helper other than one
+// of git's own, an HTTP extra header, a URL with a password, or anything
+// the secret scanner finds; and in redirected the ones holding a
+// redirectKeys key. The files are .git/config, .git/config.worktree, the
+// config and config.worktree of each submodule's git directory under
+// .git/modules, and every file they include, with or without a condition.
+// Each file is read whole. An include outside root, past MaxGitConfigs, or
+// larger than MaxGitConfigSize, one of git's own helpers told to keep
+// credentials in a file or socket, a configuration path plainPath refuses,
+// and a .git/modules past maxModuleDirs or holding a symlink, is an
+// *Unreadable error.
+func CheckoutConfig(root *os.Root) (found, redirected []string, err error) {
+	start, err := moduleConfigs(root)
+	if err != nil {
+		return nil, nil, err
+	}
+	start = append([]string{".git/config", ".git/config.worktree"}, start...)
 	seen := map[string]bool{}
 	queue := slices.Clone(start)
 	for len(queue) > 0 {
@@ -55,23 +80,72 @@ func CheckoutConfig(root *os.Root) (found []string, redirects bool, err error) {
 			continue
 		}
 		if len(seen) == MaxGitConfigs {
-			return nil, false, &Unreadable{Path: rel, Why: "it is one git configuration include too many to read"}
+			return nil, nil, &Unreadable{Path: rel, Why: "it is one git configuration include too many to read"}
 		}
 		seen[rel] = true
 		if err = plainPath(root, rel); err != nil {
-			return nil, false, err
+			return nil, nil, err
 		}
 		file, scanErr := scanGitConfig(root, rel, !slices.Contains(start, rel))
 		if scanErr != nil {
-			return nil, false, scanErr
+			return nil, nil, scanErr
 		}
 		if file.secret {
 			found = append(found, rel)
 		}
-		redirects = redirects || file.redirects
+		if file.redirects {
+			redirected = append(redirected, rel)
+		}
 		queue = append(queue, file.includes...)
 	}
-	return found, redirects, nil
+	return found, redirected, nil
+}
+
+// moduleConfigs lists the config and config.worktree of each git directory
+// under .git/modules: a directory holding HEAD, whose modules directory
+// holds those of its own submodules. A module's name may hold slashes, so
+// any other directory is walked on.
+func moduleConfigs(root *os.Root) ([]string, error) {
+	var out []string
+	queue := []string{".git/modules"}
+	for visited := 0; len(queue) > 0; visited++ {
+		dir := queue[0]
+		queue = queue[1:]
+		if visited == maxModuleDirs {
+			return nil, &Unreadable{Path: dir, Why: "it is one submodule directory too many to read"}
+		}
+		if err := plainPath(root, dir+"/HEAD"); err != nil {
+			return nil, err
+		}
+		if _, err := root.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		if _, err := root.Lstat(dir + "/HEAD"); err == nil {
+			out = append(out, dir+"/config", dir+"/config.worktree")
+			queue = append(queue, dir+"/modules")
+			continue
+		}
+		f, err := root.Open(dir)
+		if err != nil {
+			return nil, err
+		}
+		entries, err := f.ReadDir(maxModuleDirs + 1)
+		_ = f.Close()
+		if err != nil && !errors.Is(err, io.EOF) {
+			return nil, err
+		}
+		for _, e := range entries {
+			switch {
+			case e.Type()&fs.ModeSymlink != 0:
+				return nil, &Unreadable{Path: dir + "/" + e.Name(), Why: "it is a symlink"}
+			case e.IsDir():
+				queue = append(queue, dir+"/"+e.Name())
+			}
+		}
+	}
+	return out, nil
 }
 
 type gitConfigFile struct {
@@ -139,8 +213,7 @@ func scanGitConfig(root *os.Root, rel string, included bool) (gitConfigFile, err
 			}
 		case key == "extraheader":
 			file.secret = true
-		case key == "pushurl" && strings.HasPrefix(section, "remote"),
-			(key == "insteadof" || key == "pushinsteadof") && strings.HasPrefix(section, "url"):
+		case slices.Contains(redirectKeys[sectionName(section)], key):
 			file.redirects = true
 		case key == "path" && strings.HasPrefix(section, "include"):
 			if !parsed {
@@ -158,6 +231,15 @@ func scanGitConfig(root *os.Root, rel string, included bool) (gitConfigFile, err
 	}
 	file.secret = file.secret || len(secretscan.Scan(rel, data)) > 0
 	return file, nil
+}
+
+// sectionName is the name of section, a header as scanGitConfig lowercases
+// it, without its subsection: "remote" of `remote "origin"` and of the
+// older remote.origin.
+func sectionName(section string) string {
+	name, _, _ := strings.Cut(section, " ")
+	name, _, _ = strings.Cut(name, ".")
+	return strings.TrimSpace(name)
 }
 
 // gitValue reads a configuration value as git does: blanks outside quotes

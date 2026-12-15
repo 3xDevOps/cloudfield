@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -375,7 +376,8 @@ func TestInstructionCopyIsBounded(t *testing.T) {
 }
 
 // TestInstructionCopyReadsBoundedEntries holds that a copy reads at most
-// maxInstructionEntries directory entries and notes what it did not read.
+// maxInstructionEntries directory entries: a directory with more than the
+// entries left is left out whole with a note, and nothing after it is read.
 func TestInstructionCopyReadsBoundedEntries(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
@@ -383,15 +385,15 @@ func TestInstructionCopyReadsBoundedEntries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := range maxInstructionEntries {
-		writeHomeFile(t, h, fmt.Sprintf(".claude/rules/r%04d.md", i), "")
+	for i := range maxInstructionEntries + 1 {
+		writeHomeFile(t, h, fmt.Sprintf(".claude/rules/r%04d.md", i), "Use tabs.\n")
 	}
 	writeHomeFile(t, h, ".claude/agents/late.md", "made-up late agent\n")
 	claude, _ := harness.Lookup("claude")
 	plan := carriedPlan(t, e, claude)
 	left := strings.Join(plan.LeftOut, "\n")
 	for _, want := range []string{
-		"~/.claude/rules (read in part: the copy reads at most 4096 entries)",
+		"~/.claude/rules (not read: the copy reads at most 4096 entries)",
 		"~/.claude/agents/*.md (not read: the copy reads at most 4096 entries)",
 	} {
 		if !strings.Contains(left, want) {
@@ -399,17 +401,39 @@ func TestInstructionCopyReadsBoundedEntries(t *testing.T) {
 		}
 	}
 	v := viewOf(t, plan)
-	if at := v.shows("made-up late agent"); len(at) > 0 {
-		t.Errorf("the copy read past its limit: %v", at)
-	}
-	rules := 0
 	for rel := range v.files {
-		if strings.HasPrefix(rel, ".claude/rules/") {
-			rules++
+		if strings.HasPrefix(rel, ".claude/rules/") || strings.HasPrefix(rel, ".claude/agents/") {
+			t.Errorf("the copy holds ~/%s of a directory it did not read whole", rel)
 		}
 	}
-	if rules == 0 || rules >= maxInstructionEntries {
-		t.Errorf("the copy holds %d rules, want some and fewer than %d", rules, maxInstructionEntries)
+}
+
+// TestInstructionCopyKeepsADirectoryThatFillsTheBudget holds that a
+// directory with exactly the entries left is read whole, with no note, and
+// one with a single entry more is left out whole.
+func TestInstructionCopyKeepsADirectoryThatFillsTheBudget(t *testing.T) {
+	t.Parallel()
+	for _, files := range []int{3, 4} {
+		t.Run(strconv.Itoa(files), func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			for i := range files {
+				writeHomeFile(t, dir, fmt.Sprintf("rules/r%d.md", i), "Use tabs.\n")
+			}
+			root, err := os.OpenRoot(filepath.Join(dir, "rules"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = root.Close() }()
+			c := &instructionCopy{ctx: t.Context(), agent: "claude", files: map[string][]byte{}, mounts: map[string]bool{}, entries: maxInstructionEntries - 3}
+			if err = c.walk(root, instructionSlot{root: "rules", pattern: "*.md"}, "", []string{"*.md"}); err != nil {
+				t.Fatal(err)
+			}
+			kept, noted := len(c.files), len(c.left)
+			if files == 3 && (kept != 3 || noted != 0) || files == 4 && (kept != 0 || noted != 1) {
+				t.Errorf("%d files: kept %d, left out %v", files, kept, c.left)
+			}
+		})
 	}
 }
 
@@ -449,7 +473,16 @@ func TestInstructionCommandSyntaxIsLeftOutForEveryAgent(t *testing.T) {
 	if len(rows) != len(instructionTargets) {
 		t.Fatalf("rows for %d agents, want one for each of %d", len(rows), len(instructionTargets))
 	}
-	forms := map[string]string{"inline": "Status: !`git status`\n", "block": "```!\ngit status\n```\n", "plain": "Run git status first.\n"}
+	forms := map[string]string{
+		"inline":              "Status: !`git status`\n",
+		"inline mid-word":     "Status:!`git status`\n",
+		"block":               "```!\ngit status\n```\n",
+		"four-backtick block": "````!\ngit status\n````\n",
+		"quoted block":        "> ```!\n> git status\n> ```\n",
+		"listed block":        "- ```!\n  git status\n  ```\n",
+		"mid-line block":      "See ```!\ngit status\n```\n",
+		"plain":               "Run git status first.\n",
+	}
 	for agent, file := range rows {
 		for form, text := range forms {
 			t.Run(agent+" "+form, func(t *testing.T) {

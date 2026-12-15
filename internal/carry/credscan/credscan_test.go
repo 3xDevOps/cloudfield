@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -16,7 +17,11 @@ func writeCheckout(t *testing.T, files map[string]string) *os.Root {
 		t.Fatal(err)
 	}
 	for rel, content := range files {
-		if err := os.WriteFile(filepath.Join(dir, ".git", rel), []byte(content), 0o600); err != nil {
+		file := filepath.Join(dir, ".git", rel)
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -127,23 +132,56 @@ func TestCheckoutConfigIncludeWithTrailingComment(t *testing.T) {
 	}
 }
 
+// CheckoutConfig names each file a redirect is in: .git/config, a file it
+// includes with or without a condition, .git/config.worktree, and the
+// config and config.worktree of a submodule's git directory, its name
+// holding a slash or nested in another's.
 func TestCheckoutConfigRedirects(t *testing.T) {
+	const push = "[remote \"origin\"]\n\tpushurl = https://example.invalid/other.git\n"
 	for name, tc := range map[string]struct {
-		config    string
-		redirects bool
+		files map[string]string
+		want  []string
 	}{
-		"plain":                  {config: "[remote \"origin\"]\n\turl = https://example.invalid/made-up.git\n"},
-		"push URL":               {config: "[remote \"origin\"]\n\tpushUrl = https://example.invalid/other.git\n", redirects: true},
-		"URL rewrite":            {config: "[url \"https://example.invalid/\"]\n\tinsteadOf = http://git.cloudfield.internal/\n", redirects: true},
-		"push URL rewrite":       {config: "[url \"https://example.invalid/\"]\n\tpushInsteadOf = http://git.cloudfield.internal/\n", redirects: true},
-		"push URL in an include": {config: "[include]\n\tpath = more\n", redirects: true},
+		"plain":               {files: map[string]string{"config": "[remote \"origin\"]\n\turl = https://example.invalid/made-up.git\n"}},
+		"remote group":        {files: map[string]string{"config": "[remotes]\n\tpushurl = origin\n"}},
+		"push URL":            {files: map[string]string{"config": "[remote \"origin\"]\n\tpushUrl = https://example.invalid/other.git\n"}, want: []string{".git/config"}},
+		"older section":       {files: map[string]string{"config": "[remote.origin]\n\tpushurl = https://example.invalid/other.git\n"}, want: []string{".git/config"}},
+		"URL rewrite":         {files: map[string]string{"config": "[url \"https://example.invalid/\"]\n\tinsteadOf = http://git.cloudfield.internal/\n"}, want: []string{".git/config"}},
+		"push URL rewrite":    {files: map[string]string{"config": "[url \"https://example.invalid/\"]\n\tpushInsteadOf = http://git.cloudfield.internal/\n"}, want: []string{".git/config"}},
+		"include":             {files: map[string]string{"config": "[include]\n\tpath = more\n", "more": push}, want: []string{".git/more"}},
+		"conditional include": {files: map[string]string{"config": "[includeIf \"onbranch:main\"]\n\tpath = more\n", "more": push}, want: []string{".git/more"}},
+		"worktree config":     {files: map[string]string{"config": "[extensions]\n\tworktreeConfig = true\n", "config.worktree": push}, want: []string{".git/config.worktree"}},
+		"submodule":           {files: map[string]string{"modules/lib/a/HEAD": "ref: refs/heads/main\n", "modules/lib/a/config": push}, want: []string{".git/modules/lib/a/config"}},
+		"submodule worktree":  {files: map[string]string{"modules/a/HEAD": "ref: refs/heads/main\n", "modules/a/config.worktree": push}, want: []string{".git/modules/a/config.worktree"}},
+		"nested submodule": {files: map[string]string{
+			"modules/a/HEAD": "ref: refs/heads/main\n", "modules/a/modules/b/HEAD": "ref: refs/heads/main\n",
+			"modules/a/modules/b/config": "[include]\n\tpath = more\n", "modules/a/modules/b/more": push,
+		}, want: []string{".git/modules/a/modules/b/more"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			root := writeCheckout(t, map[string]string{"config": tc.config, "more": "[remote \"origin\"]\n\tpushurl = https://example.invalid/other.git\n"})
-			found, redirects, err := CheckoutConfig(root)
-			if err != nil || len(found) != 0 || redirects != tc.redirects {
-				t.Errorf("CheckoutConfig = %v, %v, %v; want no credential and redirects %v", found, redirects, err, tc.redirects)
+			found, redirected, err := CheckoutConfig(writeCheckout(t, tc.files))
+			if err != nil || len(found) != 0 || !slices.Equal(redirected, tc.want) {
+				t.Errorf("CheckoutConfig = %v, %v, %v; want no credential and redirects in %v", found, redirected, err, tc.want)
 			}
 		})
+	}
+}
+
+// A symlink under .git/modules, or more submodule directories than a scan
+// visits, cannot be shown to hold no credential.
+func TestCheckoutConfigModulesUnreadable(t *testing.T) {
+	root := writeCheckout(t, map[string]string{"modules/a/HEAD": "ref: refs/heads/main\n"})
+	if err := root.Symlink("/", ".git/modules/b"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := CheckoutConfig(root); !errors.As(err, new(*Unreadable)) {
+		t.Errorf("CheckoutConfig with a linked module = %v, want unreadable", err)
+	}
+	many := map[string]string{}
+	for i := range maxModuleDirs {
+		many[filepath.Join("modules", "group", strconv.Itoa(i), "x")] = ""
+	}
+	if _, _, err := CheckoutConfig(writeCheckout(t, many)); !errors.As(err, new(*Unreadable)) {
+		t.Errorf("CheckoutConfig with %d module directories = %v, want unreadable", maxModuleDirs, err)
 	}
 }

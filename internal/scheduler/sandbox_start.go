@@ -901,9 +901,9 @@ func checkoutUnconfinable(checkout string) (held, redirects bool, err error) {
 		return false, false, err
 	}
 	defer func() { _ = root.Close() }()
-	found, redirects, err := credscan.CheckoutConfig(root)
+	found, redirected, err := credscan.CheckoutConfig(root)
 	if _, unreadable := errors.AsType[*credscan.Unreadable](err); unreadable {
 		return true, false, nil
 	}
-	return len(found) > 0, redirects, err
+	return len(found) > 0, len(redirected) > 0, err
 }

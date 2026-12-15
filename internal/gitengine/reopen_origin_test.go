@@ -248,7 +248,8 @@ func TestKeptHostCheckoutRestoresEndpointAfterNoOrigin(t *testing.T) {
 }
 
 // A carried reopen of a kept checkout drops the push URLs and URL rewrites
-// in its own git configuration; a reopen that is not carried keeps them.
+// in its own git configuration; a reopen given the workspace's own origin
+// keeps them, of a session carried before or not.
 func TestKeptCheckoutRedirectsResetAfterConfinedSandbox(t *testing.T) {
 	e := newUnitEngine(t)
 	ctx := t.Context()
@@ -284,11 +285,14 @@ func TestKeptCheckoutRedirectsResetAfterConfinedSandbox(t *testing.T) {
 		return strings.Join(found, ",")
 	}
 	redirect()
-	if err = e.ReoriginRunCheckout(ctx, &run, map[domain.WorkspaceID]string{"ws1": endpoint}, false); err != nil {
-		t.Fatal(err)
-	}
-	if got := redirects(); got != "pushurl,insteadof" {
-		t.Fatalf("a reopen that is not carried left %q, want both kept", got)
+	const own = "https://git.example.test/acme/ws1.git"
+	for _, carried := range []bool{false, true} {
+		if err = e.ReoriginRunCheckout(ctx, &run, map[domain.WorkspaceID]string{"ws1": own}, carried); err != nil {
+			t.Fatal(err)
+		}
+		if got := redirects(); got != "pushurl,insteadof" {
+			t.Fatalf("a reopen given the workspace's own origin, of a session carried before %v, left %q, want both kept", carried, got)
+		}
 	}
 	for name, reopen := range map[string]func() error{
 		"reopen": func() error {
@@ -309,5 +313,63 @@ func TestKeptCheckoutRedirectsResetAfterConfinedSandbox(t *testing.T) {
 		if origin := runCheckoutGit(t, checkout, "remote", "get-url", "origin"); origin != endpoint {
 			t.Errorf("%s: origin = %s, want the endpoint", name, origin)
 		}
+	}
+}
+
+// A carried reopen drops the redirects in every git configuration file of
+// a kept checkout: a file .git/config includes, with or without a
+// condition, .git/config.worktree, and a submodule's config. A locked
+// configuration fails the reopen with git's own error.
+func TestCarriedReopenDropsRedirectsInEveryConfigFile(t *testing.T) {
+	e := newUnitEngine(t)
+	ctx := t.Context()
+	repo, err := e.InitWorkspaceRepo(ctx, "ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedBareMain(t, e, "ws1")
+	fork := runCheckoutGit(t, repo, "rev-parse", "refs/heads/main")
+	const endpoint = "http://git.cloudfield.internal/ws1.git"
+	checkout, branch, err := e.CreateRunCheckoutAt(ctx, "ws1", "run-kept", fork, "main", domain.DefaultBranchPrefix, "a task", endpoint, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := domain.Run{ID: "run-kept", WorkspaceID: "ws1", Branch: branch, BaseBranch: "main", BaseCommit: fork}
+	const push = "[remote \"origin\"]\n\tpushurl = https://git.example.test/acme/elsewhere.git\n[url \"https://git.example.test/\"]\n\tinsteadOf = http://git.cloudfield.internal/\n"
+	files := []string{"more", "conditional", "config.worktree", "modules/lib/a/config"}
+	write := func(rel, content string) {
+		file := filepath.Join(checkout, ".git", rel)
+		if mkErr := os.MkdirAll(filepath.Dir(file), 0o755); mkErr != nil {
+			t.Fatal(mkErr)
+		}
+		if writeErr := os.WriteFile(file, []byte(content), 0o644); writeErr != nil {
+			t.Fatal(writeErr)
+		}
+	}
+	runCheckoutGit(t, checkout, "config", "include.path", "more")
+	runCheckoutGit(t, checkout, "config", "includeIf.onbranch:"+branch+".path", "conditional")
+	runCheckoutGit(t, checkout, "config", "extensions.worktreeConfig", "true")
+	write("modules/lib/a/HEAD", "ref: refs/heads/main\n")
+	for _, rel := range files {
+		write(rel, push)
+	}
+	if err = e.ReoriginRunCheckout(ctx, &run, map[domain.WorkspaceID]string{"ws1": endpoint}, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range files {
+		data, readErr := os.ReadFile(filepath.Join(checkout, ".git", rel))
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if lower := strings.ToLower(string(data)); strings.Contains(lower, "pushurl") || strings.Contains(lower, "insteadof") {
+			t.Errorf(".git/%s still redirects: %q", rel, data)
+		}
+	}
+
+	runCheckoutGit(t, checkout, "config", "remote.origin.pushurl", "https://git.example.test/acme/elsewhere.git")
+	write("config.lock", "")
+	err = e.ReoriginRunCheckout(ctx, &run, map[domain.WorkspaceID]string{"ws1": endpoint}, true)
+	if err == nil || !strings.Contains(err.Error(), "could not lock config file") || !strings.Contains(err.Error(), "remote.origin.pushurl in .git/config") {
+		t.Errorf("reopen with a locked configuration = %v, want git's lock error naming the key and file", err)
 	}
 }

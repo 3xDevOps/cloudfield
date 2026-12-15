@@ -34,6 +34,9 @@ const (
 	// carriedDeveloperFile is the file of a copy holding the Codex
 	// developer_instructions it kept; no slot mounts it.
 	carriedDeveloperFile = "developer_instructions"
+	// carriedArgumentNote marks a copy whose start published the note that
+	// its developer_instructions exceed a command-line argument.
+	carriedArgumentNote = "argument-note"
 	// maxInstructionEntries bounds the directory entries one copy reads.
 	maxInstructionEntries = 4096
 	// maxNamedLeftOut bounds the paths a timeline note names.
@@ -140,11 +143,13 @@ func (c *instructionCopy) walk(dir *os.Root, slot instructionSlot, rel string, r
 		c.leave(slot, at, "could not be read")
 		return nil
 	}
+	// A directory is read whole or not at all, so what the copy keeps does
+	// not depend on the order the directory lists its entries in.
+	room := maxInstructionEntries - c.entries
 	var entries []fs.DirEntry
-	for c.entries < maxInstructionEntries {
-		batch, readErr := f.ReadDir(min(256, maxInstructionEntries-c.entries))
+	for len(entries) <= room {
+		batch, readErr := f.ReadDir(min(256, room+1-len(entries)))
 		entries = append(entries, batch...)
-		c.entries += len(batch)
 		if errors.Is(readErr, io.EOF) {
 			break
 		}
@@ -155,9 +160,12 @@ func (c *instructionCopy) walk(dir *os.Root, slot instructionSlot, rel string, r
 		}
 	}
 	_ = f.Close()
-	if c.entries >= maxInstructionEntries {
-		c.leave(slot, at, "read in part: the copy reads at most "+strconv.Itoa(maxInstructionEntries)+" entries")
+	if len(entries) > room {
+		c.entries = maxInstructionEntries
+		c.leave(slot, at, "not read: the copy reads at most "+strconv.Itoa(maxInstructionEntries)+" entries")
+		return nil
 	}
+	c.entries += len(entries)
 	slices.SortFunc(entries, func(a, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
 	last := len(rest) == 1
 	for _, e := range entries {
@@ -253,17 +261,10 @@ func hasSecondName(info fs.FileInfo) bool {
 
 // runsCommands reports whether text holds a shell command Claude Code runs
 // as it loads a skill or command: !`command` inline, or a block opened
-// with ```!.
+// with ```!. Either is matched anywhere in the text, so no prefix, longer
+// fence or position hides one.
 func runsCommands(text string) bool {
-	if strings.Contains(text, "!`") {
-		return true
-	}
-	for line := range strings.Lines(text) {
-		if strings.HasPrefix(strings.TrimLeft(line, " \t"), "```!") {
-			return true
-		}
-	}
-	return false
+	return strings.Contains(text, "!`") || strings.Contains(text, "```!")
 }
 
 // configured reads the developer_instructions of the TOML file rel of
@@ -305,8 +306,8 @@ func (c *instructionCopy) configured(home *os.Root, rel string) {
 // in the member home at homePath into a new snapshot under run's scratch
 // directory, in place of any earlier one, and mounts what its slots mount
 // read-only under the sandbox home. Codex's developer_instructions go into
-// the snapshot and into the session's own read-only ~/.codex/config.toml,
-// which holds nothing else. It returns what it left out, each as
+// the snapshot and into the session's own ~/.codex/config.toml, which each
+// start writes anew to hold nothing else. It returns what it left out, each as
 // "~/<path> (<reason>)". Only an error writing the snapshot fails it.
 func (s *Scheduler) carriedInstructionMounts(ctx context.Context, run domain.RunID, homePath, home string, profile harness.Profile) ([]runtime.Mount, []string, error) {
 	slots := instructionSlots(profile)
@@ -367,52 +368,77 @@ func (s *Scheduler) carriedInstructionMounts(ctx context.Context, run domain.Run
 		mounts = append(mounts, runtime.Mount{HostPath: filepath.Join(dir, filepath.FromSlash(rel)), ContainerPath: path.Join(home, rel), ReadOnly: true})
 	}
 	if profile.InstructionsConfig != "" {
-		config, configErr := s.carriedConfigMount(run, home, profile.InstructionsConfig, c.developer)
-		if configErr != nil {
-			return nil, nil, configErr
+		if err = s.carriedConfigFile(run, profile.InstructionsConfig, c.developer); err != nil {
+			return nil, nil, err
 		}
-		mounts = append(mounts, config...)
 	}
 	return mounts, c.left, nil
 }
 
-// carriedConfigMount writes the session's own TOML file rel, generated to
-// hold only developer, and mounts it read-only at rel; none, and no file,
-// when developer is empty.
-func (s *Scheduler) carriedConfigMount(run domain.RunID, home, rel, developer string) ([]runtime.Mount, error) {
-	dir := filepath.Join(s.scratchRoot(), string(run), carriedSettingsDirName)
-	name := path.Base(rel)
-	if developer == "" {
-		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("scheduler: remove the carried session's ~/%s: %w", rel, err)
-		}
-		return nil, nil
-	}
+// carriedConfigFile regenerates the TOML file rel in run's carried upper
+// layer to hold only developer, or removes it when developer is empty.
+// Codex writes to its config.toml as it runs, by renaming a new file over
+// it, so the session gets its own writable file rather than a mount.
+func (s *Scheduler) carriedConfigFile(run domain.RunID, rel, developer string) error {
 	out, err := toml.Marshal(struct {
 		DeveloperInstructions string `toml:"developer_instructions"`
 	}{developer})
 	if err != nil {
-		return nil, fmt.Errorf("scheduler: write the carried session's ~/%s: %w", rel, err)
+		return fmt.Errorf("scheduler: write the carried session's ~/%s: %w", rel, err)
 	}
-	if err = os.MkdirAll(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("scheduler: create the carried session's settings directory: %w", err)
+	upper, err := os.OpenRoot(filepath.Join(s.scratchRoot(), string(run), carriedUpperName, "upper"))
+	if err != nil {
+		return fmt.Errorf("scheduler: open the carried session's home layer: %w", err)
 	}
-	file := filepath.Join(dir, name)
-	if err = os.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("scheduler: replace the carried session's ~/%s: %w", rel, err)
+	defer func() { _ = upper.Close() }()
+	dir := "."
+	for _, part := range strings.Split(path.Dir(rel), "/") {
+		dir = path.Join(dir, part)
+		info, statErr := upper.Lstat(dir)
+		if statErr == nil && !info.IsDir() {
+			statErr = upper.Remove(dir)
+			if statErr == nil {
+				statErr = fs.ErrNotExist
+			}
+		}
+		if errors.Is(statErr, fs.ErrNotExist) {
+			if developer == "" {
+				return nil
+			}
+			statErr = upper.Mkdir(dir, 0o755)
+		}
+		if statErr != nil {
+			return fmt.Errorf("scheduler: create the carried session's ~/%s: %w", dir, statErr)
+		}
 	}
-	if err = writeFileIn(dir, name, out); err != nil {
-		return nil, fmt.Errorf("scheduler: write the carried session's ~/%s: %w", rel, err)
+	parent, err := rootfs.OpenRoot(upper, path.Dir(rel))
+	if err != nil {
+		return fmt.Errorf("scheduler: open the carried session's ~/%s: %w", path.Dir(rel), err)
 	}
-	if err = os.Chmod(file, 0o444); err != nil {
-		return nil, fmt.Errorf("scheduler: write the carried session's ~/%s: %w", rel, err)
+	defer func() { _ = parent.Close() }()
+	if err = parent.RemoveAll(path.Base(rel)); err != nil {
+		return fmt.Errorf("scheduler: remove the carried session's ~/%s: %w", rel, err)
 	}
-	return []runtime.Mount{{HostPath: file, ContainerPath: path.Join(home, rel), ReadOnly: true}}, nil
+	if developer == "" {
+		return nil
+	}
+	f, err := parent.OpenFile(path.Base(rel), os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return fmt.Errorf("scheduler: write the carried session's ~/%s: %w", rel, err)
+	}
+	_, err = f.Write(out)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return fmt.Errorf("scheduler: write the carried session's ~/%s: %w", rel, err)
+	}
+	return nil
 }
 
-// carriedDeveloperInstructions are the Codex developer_instructions the
-// copy of run's latest carried start kept, or "".
-func (s *Scheduler) carriedDeveloperInstructions(run domain.RunID) (string, error) {
+// carriedCopy is the directory of the copy run's latest carried start
+// made, or "".
+func (s *Scheduler) carriedCopy(run domain.RunID) (string, error) {
 	runDir := filepath.Join(s.scratchRoot(), string(run))
 	entries, err := os.ReadDir(runDir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -422,19 +448,46 @@ func (s *Scheduler) carriedDeveloperInstructions(run domain.RunID) (string, erro
 		return "", fmt.Errorf("read the session's scratch directory: %w", err)
 	}
 	for _, e := range entries {
-		if !strings.HasPrefix(e.Name(), carriedInstructionsPrefix) {
-			continue
+		if strings.HasPrefix(e.Name(), carriedInstructionsPrefix) {
+			return filepath.Join(runDir, e.Name()), nil
 		}
-		data, readErr := os.ReadFile(filepath.Join(runDir, e.Name(), carriedDeveloperFile))
-		if errors.Is(readErr, fs.ErrNotExist) {
-			return "", nil
-		}
-		if readErr != nil {
-			return "", fmt.Errorf("read the carried session's developer_instructions: %w", readErr)
-		}
-		return string(data), nil
 	}
 	return "", nil
+}
+
+// carriedDeveloperInstructions are the Codex developer_instructions the
+// copy of run's latest carried start kept, or "".
+func (s *Scheduler) carriedDeveloperInstructions(run domain.RunID) (string, error) {
+	dir, err := s.carriedCopy(run)
+	if err != nil || dir == "" {
+		return "", err
+	}
+	data, err := os.ReadFile(filepath.Join(dir, carriedDeveloperFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read the carried session's developer_instructions: %w", err)
+	}
+	return string(data), nil
+}
+
+// firstCarriedNote reports whether the note name is not yet written for
+// the copy of run's latest carried start, and marks it written: a note
+// published once per start.
+func (s *Scheduler) firstCarriedNote(run domain.RunID, name string) (bool, error) {
+	dir, err := s.carriedCopy(run)
+	if err != nil || dir == "" {
+		return false, err
+	}
+	f, err := os.OpenFile(filepath.Join(dir, name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("mark a note of the carried session: %w", err)
+	}
+	return true, f.Close()
 }
 
 // carriedTextReason is why instruction text outside the allow list's

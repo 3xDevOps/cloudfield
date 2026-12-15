@@ -462,7 +462,20 @@ func TestCarryReopenWithLocalGitAuthorization(t *testing.T) {
 		}
 		return dir
 	}
+	add := func(dir string, files ...string) string {
+		for i := 0; i < len(files); i += 2 {
+			file := filepath.Join(dir, ".git", files[i])
+			if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(file, []byte(files[i+1]), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dir
+	}
 	plain := "[core]\n\tbare = false\n[remote \"origin\"]\n\turl = https://github.com/example/project.git\n"
+	push := "[remote \"origin\"]\n\tpushurl = https://github.com/example/project.git\n"
 	for _, tc := range []struct {
 		name string
 		kept gitengine.KeptRunCheckout
@@ -475,6 +488,10 @@ func TestCarryReopenWithLocalGitAuthorization(t *testing.T) {
 		{"credential helper", gitengine.KeptRunCheckout{Kept: true, Path: checkout(plain + "[credential]\n\thelper = !made-up-helper\n")}, reason.CheckoutCredential},
 		{"push URL", gitengine.KeptRunCheckout{Kept: true, Path: checkout(plain + "[remote \"origin\"]\n\tpushurl = https://github.com/example/project.git\n")}, reason.CheckoutCredential},
 		{"URL rewrite", gitengine.KeptRunCheckout{Kept: true, Path: checkout(plain + "[url \"https://github.com/\"]\n\tpushInsteadOf = http://git.cloudfield.internal/\n")}, reason.CheckoutCredential},
+		{"push URL in the worktree configuration", gitengine.KeptRunCheckout{Kept: true, Path: add(checkout(plain+"[extensions]\n\tworktreeConfig = true\n"), "config.worktree", push)}, reason.CheckoutCredential},
+		{"push URL in a conditional include", gitengine.KeptRunCheckout{Kept: true, Path: add(checkout(plain+"[includeIf \"onbranch:main\"]\n\tpath = more\n"), "more", push)}, reason.CheckoutCredential},
+		{"push URL in a submodule", gitengine.KeptRunCheckout{Kept: true, Path: add(checkout(plain), "modules/a/HEAD", "ref: refs/heads/main\n", "modules/a/config", push)}, reason.CheckoutCredential},
+		{"credential helper in a submodule", gitengine.KeptRunCheckout{Kept: true, Path: add(checkout(plain), "modules/a/HEAD", "ref: refs/heads/main\n", "modules/a/config", "[credential]\n\thelper = !made-up-helper\n")}, reason.CheckoutCredential},
 		{"include outside the repository", gitengine.KeptRunCheckout{Kept: true, Path: checkout(plain + "[include]\n\tpath = ~/made-up\n")}, reason.CheckoutCredential},
 		{"VM disk last started confined", gitengine.KeptRunCheckout{Kept: true, VM: true, Confined: true}, ""},
 		{"VM disk last started unconfined", gitengine.KeptRunCheckout{Kept: true, VM: true}, reason.CheckoutCredential},

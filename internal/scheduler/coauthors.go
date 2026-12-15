@@ -152,7 +152,8 @@ func (s *Scheduler) launchInstructions(ctx context.Context, run *domain.Run, pro
 
 // carriedLaunchInstructions are launchInstructions for a carried run: the
 // developer_instructions its start kept (carriedDeveloperInstructions),
-// left out when a Standard launch's argument could not hold them.
+// left out when a Standard launch's argument could not hold them, with a
+// note once per start.
 func (s *Scheduler) carriedLaunchInstructions(ctx context.Context, run *domain.Run, profile harness.Profile, dir, text string) (string, error) {
 	kept, err := s.carriedDeveloperInstructions(run.ID)
 	if err != nil || kept == "" {
@@ -160,8 +161,14 @@ func (s *Scheduler) carriedLaunchInstructions(ctx context.Context, run *domain.R
 	}
 	joined := kept + "\n\n" + text
 	if !run.ACP && slices.ContainsFunc(profile.InstructionLaunchArgs(dir, joined), func(arg string) bool { return len(arg) >= maxArgBytes }) {
-		s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote,
-			instructionsNote([]string{"developer_instructions in ~/" + profile.InstructionsConfig + " (over the 128 KiB limit of a command-line argument)"}))
+		first, noteErr := s.firstCarriedNote(run.ID, carriedArgumentNote)
+		if noteErr != nil {
+			return "", noteErr
+		}
+		if first {
+			s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote,
+				instructionsNote([]string{"developer_instructions in ~/" + profile.InstructionsConfig + " (over the 128 KiB limit of a command-line argument)"}))
+		}
 		return text, nil
 	}
 	return joined, nil

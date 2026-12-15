@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/3xDevOps/cloudfield/internal/carry/credscan"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 )
@@ -266,8 +267,9 @@ func (e *Engine) ReoriginRunCheckout(ctx context.Context, run *domain.Run, origi
 // checkout keeps its origin. Of a
 // session not carried, only a checkout whose origin is the endpoint is
 // changed, and one whose git configuration names no endpoint runs no git.
-// A VM checkout's origin is its metadata's, which its VM applies at the
-// next boot, beside whether that boot is confined.
+// A host checkout given the endpoint also loses its redirects
+// (DropRedirects). A VM checkout's origin is its metadata's, which its VM
+// applies at the next boot, beside whether that boot is confined.
 func (e *Engine) reoriginKept(ctx context.Context, key domain.RunID, checkout, origin string, carried bool) error {
 	if meta, err := e.readRunMeta(key); err == nil && meta.VM {
 		if !carried && !domain.CarriedOrigin(meta.Origin) {
@@ -283,8 +285,8 @@ func (e *Engine) reoriginKept(ctx context.Context, key domain.RunID, checkout, o
 		meta.Origin, meta.Confined = origin, confined
 		return e.writeRunMeta(key, meta)
 	}
-	if carried {
-		if err := DropRedirects(func(args ...string) (string, error) { return e.git(ctx, checkout, args...) }); err != nil {
+	if domain.CarriedOrigin(origin) {
+		if err := DropRedirects(checkout, func(args ...string) (string, error) { return e.git(ctx, checkout, args...) }); err != nil {
 			return fmt.Errorf("gitengine: reset the redirects of session %s: %w", key, err)
 		}
 	}
@@ -324,27 +326,34 @@ func (e *Engine) reoriginKept(ctx context.Context, key domain.RunID, checkout, o
 	return nil
 }
 
-// redirectKeys matches the keys of a checkout's own git configuration that
-// send a push or fetch elsewhere than its remote's URL, the ones
-// credscan.CheckoutConfig reports as redirects.
-const redirectKeys = `^(remote\..+\.pushurl|url\..+\.(insteadof|pushinsteadof))$`
-
-// DropRedirects unsets each redirectKeys key in a checkout's .git/config,
-// running git in the checkout through git. A carried start runs it, so a
-// redirect a carried sandbox wrote is gone at the next one.
-func DropRedirects(git func(args ...string) (string, error)) error {
-	out, err := git("config", "--local", "--name-only", "--get-regexp", redirectKeys)
-	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && exitErr.ExitCode() == 1 {
-		return nil
-	}
+// DropRedirects unsets each credscan.RedirectKeys key in every git
+// configuration file of the checkout at dir that credscan.CheckoutConfig
+// finds one in, running git in the checkout through git. A carried start
+// runs it, so a redirect a carried sandbox wrote is gone at the next one.
+func DropRedirects(dir string, git func(args ...string) (string, error)) error {
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
-	keys := strings.Split(strings.TrimSpace(out), "\n")
-	slices.Sort(keys)
-	for _, key := range slices.Compact(keys) {
-		if _, err = git("config", "--local", "--unset-all", key); err != nil {
-			return err
+	_, redirected, err := credscan.CheckoutConfig(root)
+	_ = root.Close()
+	if err != nil {
+		return fmt.Errorf("read the checkout's git configuration: %w", err)
+	}
+	for _, file := range redirected {
+		out, listErr := git("config", "--file", file, "--name-only", "--get-regexp", credscan.RedirectKeys)
+		if exitErr, ok := errors.AsType[*exec.ExitError](listErr); ok && exitErr.ExitCode() == 1 {
+			continue
+		}
+		if listErr != nil {
+			return fmt.Errorf("list the redirects in %s: %w", file, listErr)
+		}
+		keys := strings.Split(strings.TrimSpace(out), "\n")
+		slices.Sort(keys)
+		for _, key := range slices.Compact(keys) {
+			if _, err = git("config", "--file", file, "--unset-all", key); err != nil {
+				return fmt.Errorf("unset %s in %s: %w", key, file, err)
+			}
 		}
 	}
 	return nil
