@@ -105,6 +105,21 @@ var cannedReplies = map[string]string{
 		`"team":{"key":"` + screenToken + `"},"assignee":{"name":"` + screenToken + `"},"updated_at":"` + screenToken + `"}]}`,
 	protocol.MethodLinearIssue: `{"identifier":"` + screenToken + `","title":"` + screenToken + `","url":"https://linear.app/` + screenToken + `","state":{"name":"` + screenToken + `"},` +
 		`"team":{"name":"` + screenToken + `"},"assignee":{"name":"` + screenToken + `"},"updated_at":"` + screenToken + `"}`,
+
+	protocol.MethodDevTerminalList: `{"terminals":[` + cannedTerminal + `]}`,
+	protocol.MethodDevTerminalOutput: `{"terminal":` + cannedTerminal + `,"start":` + cannedCursor + `,"next":` + cannedCursor + `,"position":` + cannedCursor +
+		`,"text":"` + screenToken + `"}`,
+	protocol.MethodDevTerminalScreen: `{"terminal":` + cannedTerminal + `,"position":` + cannedCursor + `,"text":"` + screenToken +
+		`","unsupported_graphics":["` + screenToken + `"],"protocol_error":"` + screenToken + `"}`,
+	protocol.MethodDevTerminalWait:  `{"terminal":` + cannedTerminal + `,"position":` + cannedCursor + `,"protocol_error":"` + screenToken + `"}`,
+	protocol.MethodDevBrowserStatus: `{"reason":"` + screenToken + `","state":"` + screenToken + `","session_id":"` + screenToken + `","selected_page_id":"` + screenToken + `"}`,
+	protocol.MethodDevBrowserPages: `{"pages":[{"session_id":"` + screenToken + `","page_id":"` + screenToken + `","url":"https://x.test/?t=` + screenToken +
+		`","title":"` + screenToken + `"}],"selected_page_id":"` + screenToken + `"}`,
+	protocol.MethodDevBrowserConsole: `{"entries":[{"time":"` + screenToken + `","level":"` + screenToken + `","text":"` + screenToken + `","url":"` + screenToken + `"}]}`,
+	protocol.MethodDevBrowserNetwork: `{"entries":[{"time":"` + screenToken + `","url":"` + screenToken + `","method":"` + screenToken + `","failure":"` + screenToken + `"}]}`,
+	protocol.MethodDevControlStatus: `{"surface":{"kind":"` + screenToken + `","id":"` + screenToken + `","incarnation":"` + screenToken + `"},"controller":{"kind":"` + screenToken +
+		`","member_id":"` + screenToken + `","run_id":"` + screenToken + `","acquired_at":"` + screenToken + `","expires_at":"` + screenToken + `"}}`,
+	protocol.MethodDevPortList: `{"ports":[{"address":"` + screenToken + `","process":"` + screenToken + `"}]}`,
 }
 
 // cannedParams are the params a method of cannedReplies is called with
@@ -112,6 +127,12 @@ var cannedReplies = map[string]string{
 var cannedParams = map[string]string{
 	protocol.MethodFilesRead: `{"workspace_id":"ws-1","path":"a.txt"}`,
 }
+
+const (
+	cannedTerminal = `{"terminal_id":"` + screenToken + `","incarnation":"` + screenToken + `","name":"` + screenToken + `","started_by":"` + screenToken +
+		`","process":{"state":"` + screenToken + `","reason":"` + screenToken + `"}}`
+	cannedCursor = `{"epoch":"` + screenToken + `"}`
+)
 
 // cannedCaller is fakeCaller, answering a method of cannedReplies with
 // its reply.

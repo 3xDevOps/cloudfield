@@ -14,8 +14,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/secretscreen"
 )
 
-// testRead is a read only accessTiers lists, for the tests: no read method
-// is behind the option yet.
+// testRead is a read only accessTiers lists, for the tests.
 const testRead = "test.read"
 
 var testReadShape = secretscreen.Shape{Fields: []string{"title", "items[].name", "notes"}}
