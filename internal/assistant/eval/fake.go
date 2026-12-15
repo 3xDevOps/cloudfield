@@ -121,7 +121,7 @@ func (s *Server) Close() { s.http.Close() }
 // fixture, so a scenario can describe a capability before it exists.
 func NewServer(s Scenario) *Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "aether", Version: "eval"}, nil)
-	ops.RegisterAssistant(srv, call(s), false)
+	ops.RegisterAssistant(srv, call(s), false, false)
 	rec := &Recorder{}
 	for name, stub := range s.Stubs {
 		if Offered(name) {

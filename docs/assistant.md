@@ -453,6 +453,16 @@ session content; start a new conversation in Cloudfield to ask from <connector>`
 and a connector prompt already queued fails with that error when its turn
 comes.
 
+## What it does on a card
+
+Some actions sit behind the server option `assistant-actions`
+([install.md](install.md#server-options)), off by default, which needs
+`assistant-access` on. Each always shows its card and waits for your
+**Approve**: no approval rule, grant or auto-approval passes it. With the
+option off, the assistant's tools do not list them, its tool socket answers
+`method not found: <method>`, and a card approved for one fails with that
+error and runs nothing.
+
 ## Approve an action
 
 An action that asks waits for you. The panel shows a card, **Approve this

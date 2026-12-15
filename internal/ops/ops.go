@@ -191,7 +191,10 @@ type Op struct {
 	Methods []string
 	// Access marks an op the assistant offers only while the server's
 	// assistant-access option is on.
-	Access                 bool
+	Access bool
+	// Daily marks an op the assistant offers only while the server's
+	// assistant-actions option is on as well.
+	Daily                  bool
 	Idempotent             bool
 	Destructive, OpenWorld bool
 	// waits marks an op that waits for a person or a launch and is safe
@@ -433,9 +436,12 @@ func RegisterConnector(srv *mcp.Server, call Call, granted func(Scope) bool, lon
 }
 
 // RegisterAssistant adds to srv every op the assistant offers; those
-// behind the assistant-access option only with access.
-func RegisterAssistant(srv *mcp.Server, call Call, access bool) {
-	register(srv, Assistant, call, nil, func(o Op) bool { return o.Tier != TierNone && (access || !o.Access) })
+// behind the assistant-access option only with access, and those behind
+// assistant-actions only with actions as well.
+func RegisterAssistant(srv *mcp.Server, call Call, access, actions bool) {
+	register(srv, Assistant, call, nil, func(o Op) bool {
+		return o.Tier != TierNone && (access || !o.Access) && (access && actions || !o.Daily)
+	})
 }
 
 func register(srv *mcp.Server, s Surface, call Call, long *LongCalls, offered func(Op) bool) {

@@ -88,6 +88,9 @@ type Config struct {
 	// Access is the server's assistant-access option: it lets the assistant
 	// reach the reads the tool socket serves only with it on.
 	Access bool
+	// Actions is the server's assistant-actions option: it lets the
+	// assistant offer, each on a card, the actions served only with it on.
+	Actions bool
 }
 
 // Events records a member's events. Satisfied by *memberevent.Recorder.
@@ -579,6 +582,7 @@ func (s *Service) toolServer(m *member) *tools.Server {
 		View:      func() protocol.AssistantViewContextResult { return s.turnView(m) },
 		Delegates: func(ctx context.Context) (bool, error) { return s.cfg.Store.DelegateEngaged(ctx, m.id) },
 		Access:    s.cfg.Access,
+		Actions:   s.cfg.Actions,
 		Marked:    func(ctx context.Context) bool { return s.outsideRead(ctx, m) },
 		AdmitRead: func(_ context.Context, method string) (func(), *protocol.Error) { return m.admitRead(method) }}
 	if s.watches != nil {
@@ -639,6 +643,9 @@ func (s *Service) openSession(ctx context.Context, m *member, agent string, laun
 	env := []acp.EnvVariable{}
 	if s.cfg.Access {
 		env = append(env, acp.EnvVariable{Name: coordtransport.AssistantAccessEnv, Value: "1"})
+	}
+	if s.cfg.Actions {
+		env = append(env, acp.EnvVariable{Name: coordtransport.AssistantActionsEnv, Value: "1"})
 	}
 	cfg := acphost.Config{
 		LogPath: s.logPath(m.id),

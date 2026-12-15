@@ -80,6 +80,8 @@ type cardWorld struct {
 	stop   func()
 	// access is the server's assistant-access option.
 	access bool
+	// actions is the server's assistant-actions option.
+	actions bool
 	// faults and host, set before a restart, replace the store's reads and
 	// the host of the next service.
 	faults *faultyStore
@@ -155,7 +157,7 @@ func (w *cardWorld) start() {
 		host = &fakeHost{}
 	}
 	w.svc = New(Config{Dir: filepath.Join(w.dir, "assistant"), Store: st, Host: host,
-		Caller: func(domain.MemberID) tools.Caller { return w.caller }, Access: w.access})
+		Caller: func(domain.MemberID) tools.Caller { return w.caller }, Access: w.access, Actions: w.actions})
 	if err := w.svc.Resume(w.t.Context()); err != nil {
 		w.t.Fatal(err)
 	}

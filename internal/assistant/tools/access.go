@@ -25,13 +25,14 @@ var accessTiers = map[string]string{}
 var fields = map[string]secretscreen.Shape{}
 
 // tier is method's tier and whether the socket serves it: tiers always,
-// accessTiers only with Access.
+// accessTiers only with Access, and those of dailyMethods only with Actions
+// as well.
 func (s *Server) tier(method string) (string, bool) {
 	if tier, ok := tiers[method]; ok {
 		return tier, true
 	}
 	tier, ok := accessTiers[method]
-	return tier, ok && s.Access
+	return tier, ok && s.Access && (!dailyMethods[method] || s.Actions)
 }
 
 // Reachable refuses a method the socket does not serve, as dispatch does,
@@ -46,8 +47,10 @@ func (s *Server) Reachable(method string) *protocol.Error {
 
 func (s *Server) allowedMethods() []string {
 	names := slices.Collect(maps.Keys(tiers))
-	if s.Access {
-		names = slices.AppendSeq(names, maps.Keys(accessTiers))
+	for method := range accessTiers {
+		if _, ok := s.tier(method); ok {
+			names = append(names, method)
+		}
 	}
 	slices.Sort(names)
 	return names

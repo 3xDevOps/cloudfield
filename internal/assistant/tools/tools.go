@@ -138,6 +138,9 @@ type Server struct {
 	// Access is the server's assistant-access option: with it off, the
 	// methods of accessTiers are not served.
 	Access bool
+	// Actions is the server's assistant-actions option: with it off, the
+	// methods of dailyMethods are not served.
+	Actions bool
 	// Marked reports whether the conversation read outside text: a read of
 	// accessTiers passed in it. Then every call that changes state shows
 	// its card. Nil marks none.
