@@ -29,6 +29,23 @@ const screenToken = "ghp_TESTONLYnotarealtoken0123456789abcd"
 // in every string value and key of its listed fields.
 var cannedReplies = map[string]string{
 	testRead: `{"title":"T ` + screenToken + `","items":[{"name":"` + screenToken + `.txt"}],"notes":{"` + screenToken + `":"x ` + screenToken + `"}}`,
+
+	protocol.MethodFilesTree: `{"entries":[{"name":"` + screenToken + `.txt","kind":"` + screenToken + `","size":1}]}`,
+	protocol.MethodFilesRead: `{"content":"x ` + screenToken + `","revision":"` + screenToken + `","size":1}`,
+	protocol.MethodFilesFind: `{"paths":["` + screenToken + `/a.go"],"truncated":false}`,
+	protocol.MethodRunGitStatus: `{"branch":"` + screenToken + `","head":"` + screenToken + `","changes":[{"path":"` + screenToken + `","original_path":"` + screenToken +
+		`","index":"` + screenToken + `","worktree":"` + screenToken + `"}],"upstream":{"remote":"` + screenToken + `","branch":"` + screenToken + `"},"error":"` + screenToken + `"}`,
+	protocol.MethodRunEvidenceGet: `{"packet":{"id":"` + screenToken + `","run_id":"` + screenToken + `","trigger":"` + screenToken + `","objective":"` + screenToken +
+		`","captured_at":"` + screenToken + `","expires_at":"` + screenToken + `","availability":"` + screenToken + `","expired_at":"` + screenToken +
+		`","changed_files":[{"path":"` + screenToken + `","status":"` + screenToken + `"}],"sources":[{"name":"` + screenToken + `","reason":"` + screenToken +
+		`"}],"captures":[{"id":"` + screenToken + `","source":"` + screenToken + `","captured_at":"` + screenToken + `","content_type":"` + screenToken +
+		`"}],"verification_notes":"` + screenToken + `","unresolved_facts":["` + screenToken + `"],"next_action":"` + screenToken + `"}}`,
+}
+
+// cannedParams are the params a method of cannedReplies is called with
+// when the screen refuses {}.
+var cannedParams = map[string]string{
+	protocol.MethodFilesRead: `{"workspace_id":"ws-1","path":"a.txt"}`,
 }
 
 // cannedCaller is fakeCaller, answering a method of cannedReplies with
@@ -55,7 +72,11 @@ func TestEveryStringOfANewReadIsScreened(t *testing.T) {
 			t.Errorf("%s has no canned reply holding the token", method)
 			continue
 		}
-		out, perr := s.dispatch(t.Context(), protocol.Request{Method: method, Params: json.RawMessage(`{}`)})
+		params, ok := cannedParams[method]
+		if !ok {
+			params = `{}`
+		}
+		out, perr := s.dispatch(t.Context(), protocol.Request{Method: method, Params: json.RawMessage(params)})
 		if perr != nil || strings.Contains(string(out), "ghp_") || !strings.Contains(string(out), "[secret]") {
 			t.Errorf("%s = %s, %v; want every token screened", method, out, perr)
 		}
@@ -66,14 +87,9 @@ func TestEveryStringOfANewReadIsScreened(t *testing.T) {
 // screen: files.read of .env is refused before it reaches the server, and
 // run.git.status returns no remote URL and no credential file.
 func TestRawSocketCallIsScreened(t *testing.T) {
-	t.Cleanup(AccessMethodForTest(protocol.MethodFilesRead, false, secretscreen.Shape{Params: protocol.FilesReadParams{},
-		Fields: []string{"content", "truncated", "binary", "size", "revision"}, Files: secretscreen.Files{Read: "path"}}))
-	t.Cleanup(AccessMethodForTest(protocol.MethodRunGitStatus, false, secretscreen.Shape{Params: protocol.RunIDParams{},
-		Fields: []string{"branch", "head", "detached", "unborn", "changes", "truncated", "upstream"}, Files: secretscreen.Files{List: "changes", Keys: []string{"path", "original_path"}}}))
 	remote := "https://x-access-token:" + screenToken + "@github.com/acme/api.git"
-	cannedReplies[protocol.MethodRunGitStatus] = `{"branch":"main","head":"abc","changes":[{"path":".env","status":"M"},{"path":"a.go","status":"M"}],` +
-		`"remotes":[{"name":"origin","url":"` + remote + `"}],"output":{"stdout":"` + remote + `"},"upstream":{"remote":"origin","branch":"main"}}`
-	t.Cleanup(func() { delete(cannedReplies, protocol.MethodRunGitStatus) })
+	withCanned(t, protocol.MethodRunGitStatus, `{"branch":"main","head":"abc","changes":[{"path":".env","status":"M"},{"path":"a.go","status":"M"}],`+
+		`"remotes":[{"name":"origin","url":"`+remote+`"}],"output":{"stdout":"`+remote+`"},"upstream":{"remote":"origin","branch":"main"}}`)
 	fc := &cannedCaller{}
 	sock := serveServer(t, &Server{Caller: fc, Member: "m1", Access: true, RefuseAccess: allowReads})
 	err := coordtransport.Call(t.Context(), sock, protocol.MethodFilesRead, protocol.FilesReadParams{WorkspaceID: "ws-1", RunID: "run-1", Path: ".env"}, nil)
@@ -99,12 +115,7 @@ func TestRawSocketCallIsScreened(t *testing.T) {
 // judges that one: files.read of .env named by PATH is refused before it
 // reaches the server, and files.tree of .ssh named by Path drops config.
 func TestScreenJudgesTheParamsTheHandlerDecodes(t *testing.T) {
-	t.Cleanup(AccessMethodForTest(protocol.MethodFilesRead, false, secretscreen.Shape{Params: protocol.FilesReadParams{},
-		Fields: []string{"content"}, Files: secretscreen.Files{Read: "path"}}))
-	t.Cleanup(AccessMethodForTest(protocol.MethodFilesTree, false, secretscreen.Shape{Params: protocol.FilesTreeParams{},
-		Fields: []string{"entries"}, Files: secretscreen.Files{List: "entries", Keys: []string{"name"}, Dir: "path"}}))
-	cannedReplies[protocol.MethodFilesTree] = `{"entries":[{"name":"config"},{"name":"id_ed25519.pub"}]}`
-	t.Cleanup(func() { delete(cannedReplies, protocol.MethodFilesTree) })
+	withCanned(t, protocol.MethodFilesTree, `{"entries":[{"name":"config"},{"name":"id_ed25519.pub"}]}`)
 	fc := &cannedCaller{}
 	sock := serveServer(t, &Server{Caller: fc, Member: "m1", Access: true, RefuseAccess: allowReads})
 	read := json.RawMessage(`{"workspace_id":"ws-1","run_id":"run-1","path":"README.md","PATH":".env"}`)
@@ -162,10 +173,7 @@ func TestAReadsErrorIsScreenedAndMarks(t *testing.T) {
 // refuses whole gives the assistant no text the read returned, so it does
 // not mark the conversation.
 func TestAReadTheScreenRefusesDoesNotMark(t *testing.T) {
-	t.Cleanup(AccessMethodForTest(protocol.MethodFilesRead, false, secretscreen.Shape{Params: protocol.FilesReadParams{},
-		Fields: []string{"content", "truncated"}, Files: secretscreen.Files{Read: "path"}}))
-	cannedReplies[protocol.MethodFilesRead] = `{"content":"plain","truncated":true}`
-	t.Cleanup(func() { delete(cannedReplies, protocol.MethodFilesRead) })
+	withCanned(t, protocol.MethodFilesRead, `{"content":"plain","truncated":true}`)
 	s := &Server{Caller: &cannedCaller{}, Member: "m1", Access: true, RefuseAccess: allowReads}
 	marks := countMarks(s)
 	_, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodFilesRead, Params: json.RawMessage(`{"workspace_id":"ws-1","path":"big.log"}`)})

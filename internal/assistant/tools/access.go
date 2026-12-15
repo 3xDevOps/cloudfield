@@ -16,13 +16,37 @@ import (
 // accessTiers are the methods the assistant reaches only while the
 // server's assistant-access option is on, by the bridge, the raw socket or
 // an approved card.
-var accessTiers = map[string]string{}
+var accessTiers = map[string]string{
+	protocol.MethodFilesTree:      tierRead,
+	protocol.MethodFilesRead:      tierRead,
+	protocol.MethodFilesFind:      tierRead,
+	protocol.MethodRunGitStatus:   tierRead,
+	protocol.MethodRunEvidenceGet: tierRead,
+}
 
 // fields is, per method of accessTiers, its params type and what
 // secretscreen.Reply keeps of its reply: the fields the assistant
 // receives, and where it names files. A method without an entry returns
 // nothing.
-var fields = map[string]secretscreen.Shape{}
+var fields = map[string]secretscreen.Shape{
+	protocol.MethodFilesTree: {Params: protocol.FilesTreeParams{}, Fields: []string{"entries[].name", "entries[].kind", "entries[].size"},
+		Files: secretscreen.Files{List: "entries", Keys: []string{"name"}, Dir: "path"}},
+	protocol.MethodFilesRead: {Params: protocol.FilesReadParams{}, Fields: []string{"content", "truncated", "binary", "size", "revision"},
+		Files: secretscreen.Files{Read: "path"}},
+	protocol.MethodFilesFind: {Params: protocol.FilesFindParams{}, Fields: []string{"paths", "truncated"},
+		Files: secretscreen.Files{List: "paths"}},
+	protocol.MethodRunGitStatus: {Params: protocol.RunGitStatusParams{}, Fields: []string{"branch", "head", "detached", "unborn",
+		"changes[].path", "changes[].original_path", "changes[].index", "changes[].worktree", "changes[].untracked", "changes[].conflicted",
+		"truncated", "upstream.remote", "upstream.branch", "error"},
+		Files: secretscreen.Files{List: "changes", Keys: []string{"path", "original_path"}}},
+	protocol.MethodRunEvidenceGet: {Params: protocol.RunEvidenceGetParams{}, Fields: []string{"packet.id", "packet.run_id", "packet.trigger",
+		"packet.objective", "packet.captured_at", "packet.expires_at", "packet.availability", "packet.expired_at",
+		"packet.changed_files[].path", "packet.changed_files[].status", "packet.changed_files[].additions", "packet.changed_files[].deletions",
+		"packet.sources[].name", "packet.sources[].available", "packet.sources[].truncated", "packet.sources[].reason",
+		"packet.captures[].id", "packet.captures[].source", "packet.captures[].captured_at", "packet.captures[].content_type",
+		"packet.captures[].bytes", "packet.captures[].width", "packet.captures[].height", "packet.captures[].truncated",
+		"packet.verification_notes", "packet.unresolved_facts", "packet.next_action"}},
+}
 
 // tier is method's tier and whether the socket serves it: tiers always,
 // accessTiers only with Access.
