@@ -1019,7 +1019,7 @@ func (w *diffWatch) snapshot() {
 				payload.SnapshotError = "Snapshot history unavailable: visible input exceeds 128 MiB or free disk headroom."
 			}
 			if w.e.cfg.Relay != nil {
-				payload.NotCurrent = &events.DiffNotCurrent{Error: treeErr.Error(), Refused: Refused(treeErr)}
+				payload.NotCurrent = &events.DiffNotCurrent{Error: reportedText(treeErr), Refused: Refused(treeErr)}
 			}
 			if err := publish(payload); err != nil {
 				w.warnSnapshot(err)
@@ -1072,7 +1072,7 @@ func (w *diffWatch) publishNotCurrent(cause error) {
 	}
 	refused, reason := Refused(cause), cause.Error()
 	if refused {
-		reason = refusalText(cause)
+		reason = ReasonText(cause)
 	}
 	readBack := !w.noted && w.notCurrent != nil && w.notCurrent.Error == reason
 	state := w.notCurrent

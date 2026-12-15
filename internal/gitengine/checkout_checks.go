@@ -496,7 +496,7 @@ func (e *Engine) checkPack(ctx context.Context, run domain.RunID, in *os.File, s
 	if out, runErr := cmd.CombinedOutput(); runErr != nil {
 		return nil, fmt.Errorf("gitengine: %w: index-pack of the checkout's pack: %w. git said: %s", ErrObjectsRefused, runErr, sessionText(string(out)))
 	}
-	if err = e.fsckAlone(ctx, run, quarantine, "its pack"); err != nil {
+	if err = e.fsckAlone(ctx, run, quarantine); err != nil {
 		return nil, err
 	}
 	entries, err := os.ReadDir(filepath.Join(quarantine, "objects", "pack"))
@@ -537,7 +537,7 @@ func (e *Engine) quarantineGit(ctx context.Context, quarantine string, args ...s
 
 // fsckAlone checks quarantine's objects without checkoutFsck, or the ids git
 // does not know, then with the workspace's fetch.fsck severities.
-func (e *Engine) fsckAlone(ctx context.Context, run domain.RunID, quarantine, what string) error {
+func (e *Engine) fsckAlone(ctx context.Context, run domain.RunID, quarantine string) error {
 	// A session VM's guest holds no workspace repository, so not its
 	// fetch.fsck severities, which the server applies when it takes the
 	// guest's objects: the guest refuses only what git cannot index.
@@ -575,7 +575,7 @@ func (e *Engine) fsckAlone(ctx context.Context, run domain.RunID, quarantine, wh
 		} else if fsckErr != nil {
 			// git's notices are of the quarantine's own HEAD and refs.
 			said := slices.DeleteFunc(strings.Split(string(out), "\n"), func(line string) bool { return strings.HasPrefix(line, "notice: ") })
-			return fmt.Errorf("gitengine: %w: git fsck failed on %s (%w). git said: %s", ErrObjectsRefused, what, fsckErr, sessionText(strings.Join(said, "\n")))
+			return fmt.Errorf("gitengine: %w: git fsck failed. git said: %s", ErrObjectsRefused, sessionText(strings.Join(said, "\n")))
 		}
 		return nil
 	}
@@ -635,7 +635,7 @@ func (e *Engine) checkAside(ctx context.Context, run domain.RunID, dst string, c
 		}
 		delete(copies.aside, got)
 	}
-	if err = e.fsckAlone(ctx, run, quarantine, "its loose objects"); err != nil {
+	if err = e.fsckAlone(ctx, run, quarantine); err != nil {
 		return err
 	}
 	for _, id := range ids {

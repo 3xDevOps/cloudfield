@@ -498,7 +498,7 @@ reported to its parent" in a muted check, and `cfd sessions` as
 | `failed`, result seen | No | No. |
 | `interrupted`, or `failed` with no report from its agent, not opened since | Yes, as Ended, for 7 days, the owner only | No. |
 | Ended, unarchived, with a [kept checkout](#a-kept-checkout) | Yes, as Checkout kept, in place of Ended or Finished: review, the owner only | Once each time a repository's checkout is first kept: `Checkout kept for branch <branch>: Resume the session to work in it, or Discard it`, or with more than one kept, `Checkouts kept in <n> repositories for branch <branch>: Resume the session to work in them, or Discard them` (`branches <a>, <b>` when they differ). |
-| Live, its diff not current because the server refused an object of its checkout, with no unseen reported failure or success awaiting review | Yes, as Diff not current, the owner only, asleep too | Once per refusal, at most once an hour for the session: `Diff not current: <error>`, or `Diff not current: open the session's Changes tab to see what to do.` when that is over 240 characters. Not while a check runs, or while a check past its limit waits to run again. |
+| Live, its diff not current because the server refused an object of its checkout, with no unseen reported failure or success awaiting review | Yes, as Diff not current, the owner only, asleep too | Once per refusal, at most once an hour for the session: `Diff not current: <error>`; over 240 characters, `Diff not current: Reported by the session: <the VM's error>` when a session VM reported it and that fits, else `Diff not current: open the session's Changes tab to see what to do.` Not while a check runs, or while a check past its limit waits to run again. |
 | Review ready, live or `completed` | No: Finished: review | Once per success, quietly: `Finished: review the result`, at normal urgency, never in the desktop badge. |
 | Review marked **Review later**, **Not yet** or complete | No | No. |
 | A broken wait (`wait-fault`), including a [stalled](#stalled) session | Yes | Once: `Wait broken, send a message to continue: <condition> ...`; for `ready-not-queued`, `Stalled: a pull request this session waits on can merge and is not queued: merge or queue it`. |
@@ -3103,7 +3103,10 @@ exits 3 for it, also for a session whose reported failure its owner has
 seen; `cfd sessions --needs-you`, which lists by the session's activity,
 leaves it out, as it does a kept checkout. A session in a VM
 is listed the same way when its VM reports the refusal; the VM's own error
-follows as `Reported by the session: <error>`. A pause of a session's VM, whose clock
+follows as `Reported by the session: <error>`, from the refusal's own
+words, such as `file .git/objects/<xx>/<rest> is cut short ...`. When the
+two are over 240 characters, the push carries `Diff not current: Reported
+by the session: <error>` alone if that fits. A pause of a session's VM, whose clock
 goes on, takes at most a 64th of the limit. A pack's check is not bound by a
 read's deadline and runs once; for 5 seconds from its start reads wait for
 it, then they fail with `the session's objects are being checked; try again
@@ -3115,7 +3118,10 @@ stops, waits for none. Evidence capture and checkout removal,
 which hold every session's operations, check nothing themselves and fail at
 once with that error on an object not yet checked. Cleanup that meets a
 refused object, or one not yet checked, keeps the checkout as for
-unpublished commits, with the refusal or that error as its reason.
+unpublished commits, with the refusal or that error as its reason; when
+the check for work a commit cannot carry meets it first, the reason is
+`Cloudfield could not check this checkout for work a commit cannot carry:`
+followed by the refusal.
 Each copy, and each pack indexed, needs its size plus 128 MiB free on that disk beyond other writes in progress. Otherwise that session's snapshots, diffs and
 publishes fail with `snapshot input exceeds storage limit: the disk of
 <folder> has <n> bytes free`; free space on that disk and the next one

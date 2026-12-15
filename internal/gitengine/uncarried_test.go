@@ -182,6 +182,15 @@ func TestACheckoutIsDeletedOnlyWhenRuleFivePasses(t *testing.T) {
 			kept: `linked worktree "wt" has uncommitted files`,
 		},
 		{
+			name: "a linked worktree named like the server's prefix",
+			work: func(t *testing.T, checkout, _ string) context.Context {
+				runCheckoutGit(t, checkout, "worktree", "add", "-q", "--detach", "gitengine: draft")
+				write(t, filepath.Join(checkout, "gitengine: draft"), "draft.txt", "not committed\n")
+				return t.Context()
+			},
+			kept: `linked worktree "gitengine: draft" has uncommitted files`,
+		},
+		{
 			name: "a rebase in progress",
 			work: func(t *testing.T, checkout, _ string) context.Context {
 				branch := runCheckoutGit(t, checkout, "rev-parse", "--abbrev-ref", "HEAD")
@@ -358,7 +367,8 @@ func TestACheckoutIsDeletedOnlyWhenRuleFivePasses(t *testing.T) {
 				t.Fatalf("removal = %v with the checkout's stat %v; want it kept, naming %q", err, statErr, tc.kept)
 			}
 			if f := FinalFailures(err); len(f) != 1 || f[0].Outcome != domain.PublishCheckoutKept || f[0].Branch != branch ||
-				f[0].Failure == "" || strings.Contains(f[0].Failure, "gitengine:") || strings.Contains(f[0].Failure, "keep the checkout of session") {
+				f[0].Failure == "" || strings.HasPrefix(f[0].Failure, "gitengine: ") || strings.Contains(f[0].Failure, ": gitengine: ") ||
+				strings.Contains(f[0].Failure, "keep the checkout of session") || tc.kept != ErrCheckoutKept.Error() && !strings.Contains(f[0].Failure, tc.kept) {
 				t.Fatalf("kept checkouts = %+v, want run1's on %s, with why in a person's words", f, branch)
 			}
 			if err = e.DiscardRunCheckout(t.Context(), "run1"); err != nil {

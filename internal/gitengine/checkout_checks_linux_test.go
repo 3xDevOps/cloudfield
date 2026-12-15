@@ -20,7 +20,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -835,7 +834,7 @@ func TestALooseObjectIsCheckedForItsFormat(t *testing.T) {
 			e, checkout := checkedCheckout(t)
 			id := plantLoose(t, checkout, c.body(runCheckoutGit(t, checkout, "rev-parse", "HEAD:file.txt")))
 			_, err := checkedGit(t, e, checkout, "cat-file", "-t", id)
-			if err == nil || !strings.Contains(err.Error(), "loose object") || !strings.Contains(err.Error(), c.want) {
+			if !errors.Is(err, ErrObjectsRefused) || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("cat-file -t %s = %v, want the check's %q", id, err, c.want)
 			}
 			store, storeErr := e.snapshotStorePath(readerRun)
@@ -1241,13 +1240,50 @@ func TestARefusedCheckoutIsKeptAtRemoval(t *testing.T) {
 const pushBodyRunes = 240
 
 // TestEachRefusalFitsAPush has the server refuse a cut-short loose object,
-// a loose tree and a packed tree git fsck refuses, and a pack whose check
-// passes the ceiling. Each reason starts with the refusal's own sentence
-// and, with a SHA-256 object id, the largest pack size and the real ceiling
-// in place of the test's, a push carries it whole.
+// loose and packed objects git fsck refuses, among them the longest
+// single error of the checks it makes by default (missingCommitter), and a
+// pack whose check passes the ceiling. Each reason starts with the
+// refusal's own sentence and, with a SHA-256 object id, the largest pack
+// size and the real ceiling in place of the test's, a push carries it
+// whole; for the cut-short object and the ceiling, so it does the words a
+// session VM's guest reports for it beside the server's own sentence.
 func TestEachRefusalFitsAPush(t *testing.T) {
 	ceiling := checkCeiling.String()
+	fsck := func(packed bool, body func(t *testing.T, checkout string) string) func(t *testing.T) error {
+		return func(t *testing.T) error {
+			e, checkout := checkedCheckout(t)
+			bad := body(t, checkout)
+			if packed {
+				packLoose(t, checkout, bad)
+			}
+			_, err := checkedGit(t, e, checkout, "cat-file", "-t", bad)
+			return err
+		}
+	}
+	tree := func(names ...string) func(t *testing.T, checkout string) string {
+		return func(t *testing.T, checkout string) string {
+			blob, err := hex.DecodeString(runCheckoutGit(t, checkout, "rev-parse", "HEAD:file.txt"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var entries string
+			for _, name := range names {
+				entries += "100644 " + name + "\x00" + string(blob)
+			}
+			return rawObject(t, checkout, "tree", entries)
+		}
+	}
+	noCommitter := func(t *testing.T, checkout string) string {
+		return rawObject(t, checkout, "commit", "tree "+runCheckoutGit(t, checkout, "rev-parse", "HEAD^{tree}")+"\nauthor Test <test@example.com> 1700000000 +0000\n\nno committer\n")
+	}
+	vmReported := map[string]bool{"a cut-short loose object": true, "a check past the ceiling": true}
 	refusals := map[string]func(t *testing.T) error{
+		"a loose unsorted tree":                fsck(false, tree("b.txt", "a.txt")),
+		"a packed unsorted tree":               fsck(true, tree("b.txt", "a.txt")),
+		"a loose tree with a duplicate entry":  fsck(false, tree("a.txt", "a.txt")),
+		"a packed tree with a duplicate entry": fsck(true, tree("a.txt", "a.txt")),
+		"a loose commit with no committer":     fsck(false, noCommitter),
+		"a packed commit with no committer":    fsck(true, noCommitter),
 		"a cut-short loose object": func(t *testing.T) error {
 			e, checkout := checkedCheckout(t)
 			putFile(t, filepath.Join(checkout, "cut.txt"), "a blob whose object file is cut short\n")
@@ -1285,19 +1321,27 @@ func TestEachRefusalFitsAPush(t *testing.T) {
 		},
 	}
 	ids, sizes := regexp.MustCompile(`[0-9a-f]{38,40}`), regexp.MustCompile(`\d+-byte`)
+	worst := func(text string) string {
+		text = ids.ReplaceAllStringFunc(text, func(id string) string { return strings.Repeat("f", len(id)+24) })
+		text = sizes.ReplaceAllString(text, strconv.FormatInt(math.MaxInt64, 10)+"-byte")
+		return strings.Replace(text, " 2s ", " "+ceiling+" ", 1)
+	}
 	for name, refuse := range refusals {
 		t.Run(name, func(t *testing.T) {
 			err := refuse(t)
 			if !Refused(err) {
 				t.Fatalf("read = %v, want a refusal", err)
 			}
-			reason := refusalText(err)
-			worst := ids.ReplaceAllStringFunc(reason, func(id string) string { return strings.Repeat("f", len(id)+24) })
-			worst = sizes.ReplaceAllString(worst, strconv.FormatInt(math.MaxInt64, 10)+"-byte")
-			worst = strings.Replace(worst, " 2s ", " "+ceiling+" ", 1)
-			if body := push.RefusedReason(worst, ""); !strings.HasPrefix(reason, ErrObjectsRefused.Error()+": ") || utf8.RuneCountInString(body) > pushBodyRunes {
-				t.Fatalf("the push of %q is %d characters: %q; want the refusal's own sentence in at most %d",
-					reason, utf8.RuneCountInString(body), body, pushBodyRunes)
+			reason := ReasonText(err)
+			if body := push.RefusedBody(worst(reason), ""); !strings.HasPrefix(reason, ErrObjectsRefused.Error()+": ") || body != push.RefusedReason(worst(reason), "") {
+				t.Fatalf("the reason %q is pushed as %q; want the refusal's own sentence, whole in at most %d characters", reason, body, pushBodyRunes)
+			}
+			if !vmReported[name] {
+				return
+			}
+			reported := sessionText(reportedText(err))
+			if body := push.RefusedBody(vmSnapshotFailed, worst(reported)); strings.Contains(reported, "gitengine:") || !strings.HasSuffix(body, worst(reported)) {
+				t.Fatalf("a VM's report %q is pushed as %q; want it whole, with no prefix of the server's", reported, body)
 			}
 		})
 	}

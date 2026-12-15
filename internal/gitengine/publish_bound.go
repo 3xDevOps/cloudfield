@@ -805,7 +805,7 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 		return nil
 	}
 	f := &FinalFailure{Err: err}
-	f.Key, f.Branch, f.Outcome, f.Failure = run, meta.Branch, domain.PublishCheckoutKept, refusalText(why)
+	f.Key, f.Branch, f.Outcome, f.Failure = run, meta.Branch, domain.PublishCheckoutKept, ReasonText(why)
 	return f
 }
 

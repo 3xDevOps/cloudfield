@@ -129,7 +129,7 @@ func (s *Scheduler) removeCheckoutByRule(ctx context.Context, r *domain.Run, evi
 			return errors.Join(err, fmt.Errorf("scheduler: read session %s's unpublished branches: %w", r.ID, listErr))
 		}
 		kept := slices.DeleteFunc(held, func(h domain.PublishRefusal) bool { return h.Outcome != domain.PublishCheckoutKept || h.Key == r.ID })
-		failure := boundedError(fmt.Sprintf("%s: %v", keptCheckFailed, checkErr))
+		failure := boundedError(keptCheckFailed + ": " + gitengine.ReasonText(checkErr))
 		s.recordKeptCheckouts(ctx, r, append(kept, domain.PublishRefusal{Key: r.ID, Outcome: domain.PublishCheckoutKept, Failure: failure}))
 		return err
 	}

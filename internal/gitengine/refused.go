@@ -43,31 +43,60 @@ func (e *Engine) noteRefusal(key domain.RunID, state *events.DiffNotCurrent, sin
 	return e.cfg.Refusals.SetCheckoutRefused(ctx, run, key, since, state.Error, state.Reported)
 }
 
-// refusalText is err, a refusal or why a checkout is kept, as a person
-// reads it: from the outermost error that begins with ErrObjectsRefused,
-// without the server's steps before it, or err's whole text when none
-// begins so; either without the package's prefixes.
-func refusalText(err error) string {
+// ReasonText is err, a refusal or why a checkout is kept or could not be
+// checked, as a person reads it: from the outermost error that begins with
+// ErrObjectsRefused, without the server's steps before it, or err's whole
+// text when none begins so; either without the package's prefix of each
+// error in it.
+func ReasonText(err error) string {
 	for e := err; e != nil; {
-		if text := strings.TrimPrefix(e.Error(), "gitengine: "); strings.HasPrefix(text, ErrObjectsRefused.Error()) {
-			return strings.ReplaceAll(text, "gitengine: ", "")
+		if strings.HasPrefix(strings.TrimPrefix(e.Error(), "gitengine: "), ErrObjectsRefused.Error()) {
+			return unprefixed(e)
 		}
-		switch u := e.(type) {
-		case interface{ Unwrap() error }:
-			e = u.Unwrap()
-		case interface{ Unwrap() []error }:
-			e = nil
-			for _, inner := range u.Unwrap() {
-				if errors.Is(inner, ErrObjectsRefused) {
-					e = inner
-					break
-				}
+		var next error
+		for _, inner := range wrapped(e) {
+			if errors.Is(inner, ErrObjectsRefused) {
+				next = inner
+				break
 			}
-		default:
-			e = nil
+		}
+		e = next
+	}
+	return unprefixed(err)
+}
+
+// reportedText is err, a failed snapshot, as a session VM's guest reports
+// it: ReasonText without ErrObjectsRefused's words, which the refusal's
+// mark carries, so the server's sentence and the guest's fit a push.
+func reportedText(err error) string {
+	return strings.TrimPrefix(ReasonText(err), ErrObjectsRefused.Error()+": ")
+}
+
+// unprefixed is err's text without the package's prefix where its own text
+// and that of each error it wraps begin; text quoted in them stays whole.
+func unprefixed(err error) string {
+	text, done := err.Error(), ""
+	for _, inner := range wrapped(err) {
+		if inner == nil {
+			continue
+		}
+		if at := strings.Index(text, inner.Error()); at >= 0 {
+			done += text[:at] + unprefixed(inner)
+			text = text[at+len(inner.Error()):]
 		}
 	}
-	return strings.ReplaceAll(err.Error(), "gitengine: ", "")
+	return strings.TrimPrefix(done+text, "gitengine: ")
+}
+
+// wrapped are the errors err wraps.
+func wrapped(err error) []error {
+	switch u := err.(type) {
+	case interface{ Unwrap() error }:
+		return []error{u.Unwrap()}
+	case interface{ Unwrap() []error }:
+		return u.Unwrap()
+	}
+	return nil
 }
 
 // forgetNotCurrent removes checkout key's not-current state file and its

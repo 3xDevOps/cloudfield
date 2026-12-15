@@ -137,7 +137,7 @@ func TestARefusedCheckoutIsToldOnce(t *testing.T) {
 
 	h.current(run, run.ID)
 	h.clock.advance(refusedEvery)
-	h.refuse(run, run.ID, "git fsck failed on its pack (exit status 4). git said: "+strings.Repeat("error in tree "+strings.Repeat("ab", 20)+": hasDotgit: contains '.git' ", 3))
+	h.refuse(run, run.ID, "git fsck failed. git said: "+strings.Repeat("error in tree "+strings.Repeat("ab", 20)+": hasDotgit: contains '.git' ", 3))
 	phone.expect(t, notification{Title: "Tidy the build", Body: refusedTooLong, Run: string(run.ID)})
 }
 
