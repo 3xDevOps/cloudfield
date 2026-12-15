@@ -11,14 +11,14 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 
 | Part | Head | Findings open | Round | Hours |
 |---|---|---|---|---|
-| Class leaf | landed, in `156f6564e` | 0 | 2 done | 0 |
-| Carry scaffolding | landed, in `156f6564e` | 0 | 2 done | 0 |
-| Grant store | landed, in `156f6564e` | 0 | 2 done | 0 |
-| Setup | landed, in `156f6564e` | 0 | 2 and design done | 0 |
+| Class leaf | landed, in `c69c8a72c` | 0 | 2 done | 0 |
+| Carry scaffolding | landed, in `c69c8a72c` | 0 | 2 done | 0 |
+| Grant store | landed, in `c69c8a72c` | 0 | 2 done | 0 |
+| Setup | landed, in `c69c8a72c` | 0 | 2 and design done | 0 |
 | Main merge (M1) | landed, `6d2c26053` | 0 | none: a merge | 0 |
-| Setup rules, store side | landed, in `156f6564e` | 1 low, fixed with the setup follow-ups | 2 done | 0 |
-| Widening writer, store side | landed, in `156f6564e` | 0 | 2 done | 0 |
-| Setup: production wiring and rules half | landed, `156f6564e` | 0 | 2 done | 0 |
+| Setup rules, store side | landed, in `c69c8a72c` | 1 low, fixed with the setup follow-ups | 2 done | 0 |
+| Widening writer, store side | landed, in `c69c8a72c` | 0 | 2 done | 0 |
+| Setup: production wiring and rules half | landed, `c69c8a72c` | 0 | 2 done | 0 |
 | Home view | `e81c43b4c` | 0 known | rounds, security pass and its fixes done; waits for the main merge, then its landing run | 1-2 |
 | Carried sets and owner request | `019599923`, fixes not pushed | 5 from the security pass being fixed; mutation checks done, none survived | security pass done; its fixes, then landing | 3-5 |
 
@@ -171,8 +171,8 @@ a ruling.
 90. `[!]` Refusal: "assistant.setup.save: the Assistant's memory is not switched on on this server"
 91. `[!]` Guide: "A save that keeps your level leaves your workspace grants as they are."
 92. Guide: one new paragraph in docs/assistant.md on `cloudfield/c1b-setup` on how the answers follow Settings > Rules (on, off, kept, edited, conflict, memory off); it replaces line 86.
-94. `[!]` Server log and server.info: "assistant-carry-answers is on but does not take effect: this server checks no Ask me first rules because assistant-memory has never been on. Turn assistant-memory on once to use it."
-95. `[!]` Install guide, end of the assistant-carry-answers row: "It takes effect only on a server that checks Ask me first rules: where `assistant-memory` has never been on, it works as off, and the server log at start and `server.info` (`carry_answers_note`) say so. Turn `assistant-memory` on once to use it."
+94. `[!]` Server log and server.info: "assistant-carry-answers is on but does not take effect. assistant-memory is off and no rule or memory was ever saved on this server, so no Ask me first rule would be checked; turn assistant-memory on to use it."
+95. `[!]` Install guide, end of the assistant-carry-answers row: "It takes effect only on a server that checks Ask me first rules, where `assistant-memory` is on or was used before: a rule or memory was saved. With `assistant-memory` off and nothing ever saved, it works as off, and the server log at start and `server.info` (`carry_answers_note`) say so."
 96. `[!]` Guide, replacing line 76: "...how much the Assistant does without asking and what it always asks you first, checked against your rules. The option takes effect only on a server that checks rules." Line 75 (the refusal) is removed with its code.
 
 ### Held push
