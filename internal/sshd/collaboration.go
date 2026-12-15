@@ -593,13 +593,16 @@ func (s *Server) runEvidenceTranscript(ctx context.Context, member domain.Member
 	if err != nil {
 		return nil, collaborationRPCError(err)
 	}
-	data, truncated, err := ev.ReadTranscript(ctx, domain.WorkspaceID(p.WorkspaceID), p.PacketID, p.MaxBytes)
-	if err != nil {
-		return nil, collaborationRPCError(err)
-	}
 	packets := []protocol.EvidencePacket{packet}
 	if err = s.wirePackets(ctx, member, packets); err != nil {
 		return nil, rpcError(err)
+	}
+	if line := s.cfg.Carry.Reads(carry.Viewer{Member: member}).Transcript(ctx, domain.RunID(packet.RunID)); line != "" {
+		return protocol.RunEvidenceTranscriptResult{Packet: packets[0], DataBase64: base64.StdEncoding.EncodeToString([]byte(line))}, nil
+	}
+	data, truncated, err := ev.ReadTranscript(ctx, domain.WorkspaceID(p.WorkspaceID), p.PacketID, p.MaxBytes)
+	if err != nil {
+		return nil, collaborationRPCError(err)
 	}
 	return protocol.RunEvidenceTranscriptResult{Packet: packets[0], DataBase64: base64.StdEncoding.EncodeToString(data), Truncated: truncated}, nil
 }

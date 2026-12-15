@@ -107,7 +107,7 @@ func (s *Server) runACPSetOption(ctx context.Context, member domain.MemberID, ra
 	})
 }
 
-func (s *Server) runACPHistory(ctx context.Context, _ domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+func (s *Server) runACPHistory(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	p, perr := decodeParams[protocol.RunACPHistoryParams](raw)
 	if perr != nil {
 		return nil, perr
@@ -118,6 +118,9 @@ func (s *Server) runACPHistory(ctx context.Context, _ domain.MemberID, raw json.
 	run, err := s.cfg.Store.GetRun(ctx, domain.RunID(p.RunID))
 	if err != nil {
 		return nil, rpcError(err)
+	}
+	if perr = s.transcriptRefusal(ctx, member, run.ID); perr != nil {
+		return nil, perr
 	}
 	page, err := s.cfg.Runs.ACPHistory(run.ID, p.BeforeSeq, p.Limit)
 	if err != nil {
@@ -139,7 +142,7 @@ func (s *Server) runACPHistory(ctx context.Context, _ domain.MemberID, raw json.
 	return protocol.RunACPHistoryResult{Frames: frames, OldestSeq: page.OldestSeq, TruncatedBefore: page.TruncatedBefore}, nil
 }
 
-func (s *Server) runACPItem(ctx context.Context, _ domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+func (s *Server) runACPItem(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	p, perr := decodeParams[protocol.RunACPItemParams](raw)
 	if perr != nil {
 		return nil, perr
@@ -147,6 +150,9 @@ func (s *Server) runACPItem(ctx context.Context, _ domain.MemberID, raw json.Raw
 	run, err := s.cfg.Store.GetRun(ctx, domain.RunID(p.RunID))
 	if err != nil {
 		return nil, rpcError(err)
+	}
+	if perr = s.transcriptRefusal(ctx, member, run.ID); perr != nil {
+		return nil, perr
 	}
 	it, err := s.cfg.Runs.ACPItem(run.ID, p.Seq)
 	if err != nil {

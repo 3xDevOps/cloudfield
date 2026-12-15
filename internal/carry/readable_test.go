@@ -120,6 +120,14 @@ func TestEveryCopyOfWhatACarriedSessionWroteReadsAsTheLine(t *testing.T) {
 		ev := c.reads.Event(ctx, events.Event{RunID: root.ID, Payload: events.RunInputPayload{PendingInputs: []domain.RunInputRequest{
 			{ID: "carry-1", SessionID: domain.CarrySessionID, Title: "Start ibex title?"}}}})
 		want(ev.Payload.(events.RunInputPayload).PendingInputs[0].Title, "Start ibex title?", name)
+		detail := "ibex detail"
+		if c.hidden && carry.TranscriptsGated {
+			detail = line
+		}
+		ev = c.reads.Event(ctx, events.Event{RunID: root.ID, Payload: events.AgentEventPayload{Kind: events.AgentToolCall, Detail: "ibex detail"}})
+		if got := ev.Payload.(events.AgentEventPayload).Detail; got != detail {
+			t.Errorf("%s reads the activity detail %q, want %q", c.who, got, detail)
+		}
 		read := f.svc.ReadRun(ctx, map[bool]domain.MemberID{true: f.other.ID, false: f.owner.ID}[c.hidden], root)
 		want(read.Title, root.Title, name)
 	}

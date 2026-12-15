@@ -20,6 +20,11 @@ const HiddenLine = "Only %s and this session's own sessions can read what a carr
 // set, with the name of its tree's owner.
 const HiddenTitle = "%s's carried session"
 
+// TranscriptsGated puts a carried session's transcripts behind the same
+// gate as the rest of what it writes: its agent's activity details, its
+// ACP and terminal history, its evidence transcripts and its conversation.
+const TranscriptsGated = true
+
 // hiddenOwner names the owner in HiddenLine and HiddenTitle when the
 // owner's name cannot be read.
 const hiddenOwner = "its owner"
@@ -142,6 +147,15 @@ func (v *Reads) Text(ctx context.Context, run domain.RunID, text string) (string
 		return line, true
 	}
 	return text, false
+}
+
+// Transcript is the line reader reads in place of run's transcript, "" when
+// it reads the transcript (TranscriptsGated).
+func (v *Reads) Transcript(ctx context.Context, run domain.RunID) string {
+	if !TranscriptsGated {
+		return ""
+	}
+	return v.Line(ctx, run)
 }
 
 // Reason is run's status reason as reader reads it: a reason the session
@@ -281,7 +295,8 @@ func (v *Reads) DomainRun(ctx context.Context, r *domain.Run) {
 }
 
 // Event is ev as reader reads it: a report or a status reason a carried
-// session wrote becomes the line, marked as such.
+// session wrote becomes the line, marked as such, and an activity detail
+// its agent wrote the line (Transcript).
 func (v *Reads) Event(ctx context.Context, ev events.Event) events.Event {
 	switch p := ev.Payload.(type) {
 	case events.TimelinePayload:
@@ -305,6 +320,14 @@ func (v *Reads) Event(ctx context.Context, ev events.Event) events.Event {
 	case events.RunInputPayload:
 		p.PendingInputs = v.Inputs(ctx, ev.RunID, p.PendingInputs)
 		ev.Payload = p
+	case events.AgentEventPayload:
+		if p.Detail == "" {
+			return ev
+		}
+		if line := v.Transcript(ctx, ev.RunID); line != "" {
+			p.Detail = line
+			ev.Payload = p
+		}
 	}
 	return ev
 }
