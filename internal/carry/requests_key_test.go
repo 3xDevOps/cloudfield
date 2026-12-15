@@ -9,27 +9,20 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
-func TestOneWaitingMergeRequestPerPullRequest(t *testing.T) {
+func TestEveryMergeRequestIsRaised(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
 	r := f.confined(t, f.owner.ID)
-	merge := func(repository string, number int) string {
+	merge := func(head string) string {
 		t.Helper()
-		id, err := f.svc.RequestMerge(ctx, *r, f.ws.ID, carry.Request{PRNumber: number, Repository: repository, Base: "main"})
+		id, err := f.svc.RequestMerge(ctx, *r, f.ws.ID, carry.Request{PRNumber: 7, Repository: "acme/app", Head: head, Base: "main"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return id
 	}
-	first := merge("acme/app", 7)
-	if again := merge("acme/app", 7); again != first {
-		t.Fatalf("a second merge request of #7: %s, want %s", again, first)
-	}
-	if other := merge("acme/app", 8); other == first {
-		t.Fatal("#8 reused #7's request")
-	}
-	if other := merge("acme/lib", 7); other == first {
-		t.Fatal("acme/lib#7 reused acme/app#7's request")
+	if first, moved := merge("a1"), merge("b2"); first == moved {
+		t.Fatal("a merge request for a moved head reused the first")
 	}
 }
 

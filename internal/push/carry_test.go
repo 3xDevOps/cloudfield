@@ -130,3 +130,19 @@ func TestASinkShowsTheOldestCarryRequestOfARun(t *testing.T) {
 		t.Fatal("the sink was not cleared when the last carry request closed")
 	}
 }
+
+// A carry request is the tree owner's whoever controls the session: a
+// control change pushes it to nobody else and not again.
+func TestACarryRequestStaysTheOwnersWhenControlChanges(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone, bobs := h.subscribe(h.ada), h.subscribe(h.bob)
+	run := h.run(h.ada, "Fix the login form", domain.LaunchACP)
+	merge := carryInput("carry-merge", "Merge acme/app#7 into main", h.ada.ID)
+	h.runs.set(run.ID, merge)
+	h.publish(run, events.RunInputPayload{PendingInputs: []domain.RunInputRequest{merge}})
+	phone.expect(t, notification{Title: "Fix the login form", Body: merge.Title, Run: string(run.ID)})
+	h.take(run, h.bob)
+	phone.expectNone(t, testQuiet)
+	bobs.expectNone(t, testQuiet)
+}

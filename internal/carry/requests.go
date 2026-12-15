@@ -210,9 +210,9 @@ func branchOf(ref string) string { return strings.TrimPrefix(ref, "refs/heads/")
 func sessionName(run *domain.Run) string { return cmp.Or(run.Title, string(run.ID)) }
 
 // Raise records r as waiting and shows it to the owner of the run's
-// session tree, who may allow it. A waiting request of the same run,
-// workspace, kind, ref, repository and pull request number is returned and
-// shown again instead of a second one; a publish request takes r's head.
+// session tree, who may allow it. Except for a merge, a waiting request of
+// the same run, workspace, kind and ref is returned and shown again instead
+// of a second one; a publish request takes r's head.
 func (s *Service) Raise(ctx context.Context, r Request) (string, error) {
 	run, err := s.sessions.Run(ctx, r.RunID)
 	if err != nil {
@@ -224,7 +224,10 @@ func (s *Service) Raise(ctx context.Context, r Request) (string, error) {
 	}
 	r.WorkspaceID = cmp.Or(r.WorkspaceID, run.WorkspaceID)
 	row := rowOf(r)
-	waiting, err := s.store.WaitingCarryRequest(ctx, row)
+	waiting, err := (*store.CarryRequest)(nil), store.ErrNotFound
+	if r.Kind != RequestMerge {
+		waiting, err = s.store.WaitingCarryRequest(ctx, row)
+	}
 	switch {
 	case err == nil:
 		if r.Kind == RequestPublish && r.New != "" && waiting.New != r.New {
