@@ -18,7 +18,7 @@ import (
 func sessionRun(over string) string {
 	base := `"id":"run-1","title":"Fix login","member_id":"m1","account_member_id":"m1","status":"running","mode":"acp","acp":true,"controller_member_id":"",` +
 		`"turn_started_at":"2026-12-01T10:00:00Z","model":"opus","effort":"high","conversation_error":"agent did not restore it",` +
-		`"asleep_since":"2026-12-01T09:00:00Z","sandbox":{"state":"awake"},"wait_conditions":[{"id":"w-1","spec":"pr:acme/shop#7 merged","state":"pending"}]`
+		`"asleep_since":"2026-12-01T09:00:00Z","sandbox":{"state":"awake","instance":"0123456789abcdef0123456789abcdef"},"wait_conditions":[{"id":"w-1","spec":"pr:acme/shop#7 merged","state":"pending"}]`
 	if over == "" {
 		return "{" + base + "}"
 	}
@@ -166,6 +166,26 @@ func TestDailyCardRefusedWhenTheHandlerAlwaysRefuses(t *testing.T) {
 	want := "launch.waiting.cancel: you have no waiting launch run-9; the Assistant cancels only your own waiting launches"
 	if _, rpcErr := launchCard(s, t.Context(), protocol.Request{Method: c.Method, Params: c.Params}, &c); rpcErr == nil || rpcErr.Message != want {
 		t.Fatalf("cancel of another member's launch = %v, want %q", rpcErr, want)
+	}
+}
+
+// TestDailyReleaseCannotFreeAReplacementSandbox: a release card pins the
+// sandbox it shows, in its facts and in the call it runs, and a session
+// with no sandbox it can name gets no card.
+func TestDailyReleaseCannotFreeAReplacementSandbox(t *testing.T) {
+	_, c, facts, rpcErr := cardOf(t, sessionRun(""), protocol.MethodRunRelease, `{"run_id":"run-1"}`)
+	const instance = "0123456789abcdef0123456789abcdef"
+	if rpcErr != nil || string(c.Params) != `{"run_id":"run-1","sandbox":"`+instance+`"}` || factOf(facts, "sandbox_instance") == nil || *factOf(facts, "sandbox_instance") != instance {
+		t.Fatalf("release card = %v, params %s, facts %+v; want the sandbox pinned", rpcErr, c.Params, facts)
+	}
+	replaced := strings.Replace(sessionRun(""), instance, "fedcba9876543210fedcba9876543210", 1)
+	again, _ := dailyFacts[protocol.MethodRunRelease](&Server{Caller: &sessionCaller{run: replaced}, Member: "m1"}, t.Context(), c.Params)
+	if after := factOf(again, "sandbox_instance"); after == nil || *after == instance {
+		t.Fatalf("release facts on a replaced sandbox = %+v, want them changed", again)
+	}
+	starting := strings.Replace(sessionRun(""), `,"instance":"`+instance+`"`, "", 1)
+	if _, _, _, rpcErr = cardOf(t, starting, protocol.MethodRunRelease, `{"run_id":"run-1"}`); rpcErr == nil || rpcErr.Code != protocol.CodeInvalidState {
+		t.Fatalf("release card of a sandbox with no instance = %v, want it refused", rpcErr)
 	}
 }
 
@@ -418,7 +438,8 @@ func init() {
 			Lines: []protocol.DailyLine{{Label: "Asleep since", Value: "2026-12-01T09:00:00Z"}}, Facts: sleep}},
 		protocol.MethodRunRelease: {id, run(""), protocol.DailyCard{Title: "Free the sandbox", Confirm: "Free the sandbox", Lost: "Its running processes and terminals stop.", Target: target,
 			Lines: []protocol.DailyLine{{Label: "Freed", Value: "the sandbox, its running processes and terminals"},
-				{Label: "Kept", Value: "the session, its checkout, branch and conversation"}, {Label: "Then", Value: "Resume starts a new sandbox."}}, Facts: sleep}},
+				{Label: "Kept", Value: "the session, its checkout, branch and conversation"}, {Label: "Then", Value: "Resume starts a new sandbox."}},
+			Facts: append(slices.Clone(sleep), protocol.DailyFact{Name: "sandbox_instance", Label: "Sandbox instance", Value: "0123456789abcdef0123456789abcdef"})}},
 		protocol.MethodRunWaitCancel: {map[string]string{"run_id": "run-1", "wait_id": "w-1"}, run(""), protocol.DailyCard{Title: "Cancel a wait", Confirm: "Cancel the wait", Target: target,
 			Lines: []protocol.DailyLine{{Label: "Waits for", Value: "pr:acme/shop#7 merged"}, {Label: "Effect", Value: "The session's wait returns cancelled."}},
 			Facts: facts(protocol.DailyFact{Name: "wait", Label: "Wait", Value: "pending"})}},

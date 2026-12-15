@@ -124,7 +124,7 @@ func newSessionWorld(t *testing.T) *sessionWorld {
 func (w *sessionWorld) run(over string) string {
 	base := `"id":"run-1","title":"Fix login","member_id":"` + string(w.member) + `","status":"running","mode":"acp","acp":true,` +
 		`"turn_started_at":"2026-12-01T10:00:00Z","model":"opus","effort":"high","conversation_error":"agent did not restore it",` +
-		`"asleep_since":"2026-12-01T09:00:00Z","sandbox":{"state":"awake"},"wait_conditions":[{"id":"w-1","spec":"pr:acme/shop#7 merged","state":"pending"}],` +
+		`"asleep_since":"2026-12-01T09:00:00Z","sandbox":{"state":"awake","instance":"0123456789abcdef0123456789abcdef"},"wait_conditions":[{"id":"w-1","spec":"pr:acme/shop#7 merged","state":"pending"}],` +
 		`"publish_refusals":[{"branch":"fix-login","head":"0123abcd","outcome":"publish-failed","retry":true}]`
 	if over != "" {
 		base += "," + over

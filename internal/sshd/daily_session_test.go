@@ -12,6 +12,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	grants "github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -92,8 +93,8 @@ func TestDailyLaunchCancelOwnOnly(t *testing.T) {
 func TestDailyReleaseRefusedWhileOtherControls(t *testing.T) {
 	e, run := newACPEnv(t)
 	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
-	released := fmt.Sprintf("release:%s:%s", run.ID, e.member.ID)
-	release := protocol.RunIDParams{RunID: string(run.ID)}
+	released := fmt.Sprintf("release:%s:%s:sandbox-1", run.ID, e.member.ID)
+	release := protocol.RunReleaseParams{RunID: string(run.ID), Sandbox: "sandbox-1"}
 	if perr := assistantCall(t, e, e.member.ID, protocol.MethodRunRelease, release); perr != nil || e.runs.count(released) != 1 {
 		t.Fatalf("the Assistant's release with nobody in control = %v, %d releases", perr, e.runs.count(released))
 	}
@@ -109,8 +110,23 @@ func TestDailyReleaseRefusedWhileOtherControls(t *testing.T) {
 	if e.runs.count(released) != 1 {
 		t.Fatal("the refused release reached the scheduler")
 	}
-	if _, perr := callJSON(t, e, e.member.ID, protocol.MethodRunRelease, release); perr != nil || e.runs.count(released) != 2 {
-		t.Fatalf("a person's release while Bob controls the session = %v, %d releases; want it run as before", perr, e.runs.count(released))
+	if _, perr := callJSON(t, e, e.member.ID, protocol.MethodRunRelease, protocol.RunIDParams{RunID: string(run.ID)}); perr != nil || e.runs.count(fmt.Sprintf("release:%s:%s", run.ID, e.member.ID)) != 1 {
+		t.Fatalf("a person's release while Bob controls the session = %v; want it run as before", perr)
+	}
+}
+
+// TestDailyReleaseNamesItsSandbox: the Assistant's release names the
+// sandbox its card showed, and the scheduler frees only that one.
+func TestDailyReleaseNamesItsSandbox(t *testing.T) {
+	e, run := newACPEnv(t)
+	want := "run.release: sandbox is required from the Assistant: it frees only the sandbox its card showed"
+	if perr := assistantCall(t, e, e.member.ID, protocol.MethodRunRelease, protocol.RunIDParams{RunID: string(run.ID)}); perr == nil || perr.Code != protocol.CodeInvalidParams || perr.Message != want {
+		t.Fatalf("the Assistant's release naming no sandbox = %v, want %q", perr, want)
+	}
+	e.runs.setErr(scheduler.ErrSandboxChanged)
+	want = fmt.Sprintf("run.release: session %s has another sandbox than the card showed; nothing was freed", run.ID)
+	if perr := assistantCall(t, e, e.member.ID, protocol.MethodRunRelease, protocol.RunReleaseParams{RunID: string(run.ID), Sandbox: "sandbox-1"}); perr == nil || perr.Code != protocol.CodeConflict || perr.Message != want {
+		t.Fatalf("the Assistant's release of a replaced sandbox = %v, want %q", perr, want)
 	}
 }
 

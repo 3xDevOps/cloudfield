@@ -10,6 +10,14 @@ type RunInterruptParams struct {
 	Turn  string `json:"turn,omitempty"`
 }
 
+// RunReleaseParams is run.release's params. Sandbox, which the Assistant
+// always sends, is the instance of the sandbox its card showed: nothing is
+// freed once the session has another.
+type RunReleaseParams struct {
+	RunID   string `json:"run_id"`
+	Sandbox string `json:"sandbox,omitempty"`
+}
+
 // RunRepublishParams is run.republish's params. Branches, which the
 // Assistant always sends, are the unpublished branches its card showed:
 // the try is refused when they read otherwise when it starts.

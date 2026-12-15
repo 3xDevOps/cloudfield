@@ -314,6 +314,11 @@ When the call runs, the server also refuses:
 - `launch.waiting.cancel` of another member's launch:
   `launch.waiting.cancel: the Assistant cancels only your own waiting launches`.
 - `run.release` while another member holds the session's control.
+- `run.release` from the Assistant once the session has another sandbox
+  than the card showed, compared under the release's own lock:
+  `run.release: session <id> has another sandbox than the card showed; nothing was freed`.
+  `run.get` names each sandbox in `sandbox.instance`, which the card
+  shows as **Sandbox instance**.
 - `run.republish` from the Assistant unless it is the call of a card you
   approved for that session:
   `run.republish: the Assistant runs this only from a card you approve in the Cloudfield app`.

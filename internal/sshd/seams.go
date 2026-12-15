@@ -137,6 +137,9 @@ type RunController interface {
 	// whose share was just removed, to another account, or stopping them.
 	RevokeAccount(owner, grantee domain.MemberID)
 	Release(ctx context.Context, run domain.RunID, actor domain.MemberID) error
+	// ReleaseSandbox is Release of sandbox, the instance run.get reported,
+	// refused once the session has another.
+	ReleaseSandbox(ctx context.Context, run domain.RunID, actor domain.MemberID, sandbox string) error
 	DeleteRun(ctx context.Context, run domain.RunID, actor domain.MemberID) error
 	Pause(ctx context.Context, run domain.RunID, actor domain.MemberID) error
 	Resume(ctx context.Context, run domain.RunID, actor domain.MemberID) error

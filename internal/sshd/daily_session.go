@@ -3,10 +3,12 @@ package sshd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 )
 
 // currentTurn is run.get's turn_started_at for run.
@@ -49,19 +51,31 @@ func assistantLaunchCancel(ctx context.Context, member domain.MemberID, in *doma
 	return &protocol.Error{Code: protocol.CodeDenied, Message: protocol.MethodLaunchWaitingCancel + ": the Assistant cancels only your own waiting launches"}
 }
 
-// assistantRelease releases the session params names for the Assistant,
+// assistantRelease releases the sandbox params names for the Assistant,
 // which holds no control: it is refused while another member holds the
-// session's control, as run.interrupt is. The release itself waits outside
-// control admission, which a sandbox slow to save must not hold.
+// session's control, as run.interrupt is, and frees nothing once the
+// session has another sandbox than its card showed. The release itself
+// waits outside control admission, which a sandbox slow to save must not
+// hold.
 func (s *Server) assistantRelease(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
-	id, perr := runIDParams(params)
-	if perr != nil {
+	p, perr := decodeParams[protocol.RunReleaseParams](params)
+	switch {
+	case perr != nil:
 		return nil, perr
+	case p.RunID == "":
+		return nil, invalidParams("run_id is required")
+	case p.Sandbox == "":
+		return nil, invalidParams(protocol.MethodRunRelease + ": sandbox is required from the Assistant: it frees only the sandbox its card showed")
 	}
+	id := domain.RunID(p.RunID)
 	if perr = s.admitWithoutLease(ctx, member, id, protocol.MethodRunRelease, "its sandbox is theirs to release", func() error { return nil }); perr != nil {
 		return nil, perr
 	}
-	if err := s.cfg.Runs.Release(ctx, id, member); err != nil {
+	err := s.cfg.Runs.ReleaseSandbox(ctx, id, member, p.Sandbox)
+	if errors.Is(err, scheduler.ErrSandboxChanged) {
+		return nil, &protocol.Error{Code: protocol.CodeConflict, Message: protocol.MethodRunRelease + ": session " + p.RunID + " has another sandbox than the card showed; nothing was freed"}
+	}
+	if err != nil {
 		return nil, rpcError(err)
 	}
 	return struct{}{}, nil

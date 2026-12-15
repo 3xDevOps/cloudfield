@@ -25,7 +25,7 @@ var sessionActions = map[string]sessionAction{
 	protocol.MethodRunInterrupt:        {secretscreen.Shape{Params: protocol.RunInterruptParams{}}, interruptCard, sessionFacts(turnFact)},
 	protocol.MethodRunOptionSet:        {secretscreen.Shape{Params: protocol.RunOptionSetParams{}, Fields: []string{"model", "effort"}}, modelCard, sessionFacts(modelFacts)},
 	protocol.MethodRunWake:             {secretscreen.Shape{Params: protocol.RunIDParams{}}, wakeCard, sessionFacts(sleepFacts)},
-	protocol.MethodRunRelease:          {secretscreen.Shape{Params: protocol.RunIDParams{}}, releaseCard, sessionFacts(sleepFacts)},
+	protocol.MethodRunRelease:          {secretscreen.Shape{Params: protocol.RunReleaseParams{}}, releaseCard, sessionFacts(releaseFacts)},
 	protocol.MethodRunWaitCancel:       {secretscreen.Shape{Params: protocol.RunWaitCancelParams{}, Fields: []string{"wait.id", "wait.state", "wait.outcome"}}, waitCard, sessionFacts(waitFact)},
 	protocol.MethodLaunchWaitingCancel: {secretscreen.Shape{Params: protocol.LaunchWaitingCancelParams{}, Fields: []string{"id", "state", "refusal"}}, launchCard, launchFacts},
 	protocol.MethodRunConversation:     {secretscreen.Shape{Params: protocol.RunConversationParams{}, Fields: []string{"opened"}}, conversationCard, sessionFacts(conversationFact)},
@@ -203,9 +203,10 @@ func releaseCard(s *Server, ctx context.Context, req protocol.Request, c *protoc
 	if rpcErr != nil {
 		return card, rpcErr
 	}
-	if run.Sandbox != nil && run.Sandbox.State == protocol.SandboxNone {
+	if run.Sandbox == nil || run.Sandbox.State == protocol.SandboxNone || run.Sandbox.Instance == "" {
 		return card, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("%s: session %s has no sandbox to free", req.Method, run.ID)}
 	}
+	c.Params, _ = json.Marshal(protocol.RunReleaseParams{RunID: run.ID, Sandbox: run.Sandbox.Instance})
 	card.Title, card.Confirm = "Free the sandbox", "Free the sandbox"
 	card.Lost = "Its running processes and terminals stop."
 	card.Lines = append(card.Lines,
@@ -422,6 +423,16 @@ func sleepFacts(run protocol.Run, _ json.RawMessage) []protocol.DailyFact {
 		asleep.Label, asleep.Value = "Asleep since", at
 	}
 	return []protocol.DailyFact{{Name: "status", Label: "Status", Value: run.Status}, asleep, {Name: "sandbox", Label: "Sandbox", Value: sandbox}}
+}
+
+// releaseFacts are sleepFacts and the sandbox's instance, which the
+// release compares again under its own lock.
+func releaseFacts(run protocol.Run, params json.RawMessage) []protocol.DailyFact {
+	instance := "none"
+	if run.Sandbox != nil {
+		instance = cmp.Or(run.Sandbox.Instance, instance)
+	}
+	return append(sleepFacts(run, params), protocol.DailyFact{Name: "sandbox_instance", Label: "Sandbox instance", Value: instance})
 }
 
 func waitFact(run protocol.Run, params json.RawMessage) []protocol.DailyFact {
