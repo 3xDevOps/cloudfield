@@ -20,7 +20,7 @@ type CarryMail interface {
 
 // refuseCarriedMail applies CarryMail to a send, an ask or a reply of run.
 func (s *Service) refuseCarriedMail(ctx context.Context, run domain.RunID, req protocol.Request) *protocol.Error {
-	if s.cfg.Carry == nil {
+	if s.cfg.CarryMail == nil {
 		return nil
 	}
 	var to domain.RunID
@@ -53,7 +53,7 @@ func (s *Service) refuseCarriedMail(ctx context.Context, run domain.RunID, req p
 	default:
 		return nil
 	}
-	refused, err := s.cfg.Carry.RefuseMail(ctx, run, to, req.Method)
+	refused, err := s.cfg.CarryMail.RefuseMail(ctx, run, to, req.Method)
 	if err != nil {
 		return &protocol.Error{Code: protocol.CodeInternal, Message: err.Error()}
 	}

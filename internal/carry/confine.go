@@ -69,15 +69,15 @@ type CIChecker interface {
 // Confiner decides and keeps the confinement of carried sessions'
 // sandboxes, over svc's store and marks.
 type Confiner struct {
-	svc        *Service
-	workspaces Workspaces
-	repos      Repos
-	forge      Forge
-	ci         CIChecker
+	svc   *Service
+	wss   Workspaces
+	repos Repos
+	forge Forge
+	ci    CIChecker
 }
 
 func NewConfiner(svc *Service, wss Workspaces, repos Repos, forge Forge, ci CIChecker) *Confiner {
-	return &Confiner{svc: svc, workspaces: wss, repos: repos, forge: forge, ci: ci}
+	return &Confiner{svc: svc, wss: wss, repos: repos, forge: forge, ci: ci}
 }
 
 // Confine decides, once per sandbox start of run, whose workspace is ws,
@@ -223,7 +223,7 @@ func (c *Confiner) Sandbox(ctx context.Context, id domain.RunID) (Confinement, b
 	if !row.Confined {
 		return Confinement{}, false, nil
 	}
-	run, err := c.workspaces.GetRun(ctx, id)
+	run, err := c.wss.GetRun(ctx, id)
 	if err != nil {
 		return Confinement{}, false, fmt.Errorf("look up session %s: %w", id, err)
 	}
@@ -255,7 +255,7 @@ func (c *Confiner) workspaces(ctx context.Context, run *domain.Run, ws *domain.W
 			wss = append(wss, ws)
 			continue
 		}
-		got, err := c.workspaces.GetWorkspace(ctx, id)
+		got, err := c.wss.GetWorkspace(ctx, id)
 		if err != nil {
 			return nil, fmt.Errorf("look up workspace %s: %w", id, err)
 		}

@@ -29,7 +29,7 @@ func (f *fakeCarryMail) RefuseMail(_ context.Context, run, to domain.RunID, meth
 
 func TestCarriedMailGateWalk(t *testing.T) {
 	carried := &fakeCarryMail{confined: map[domain.RunID]bool{}}
-	h := newHarness(t, 3, withQuestions(func(domain.RunID) bool { return true }), func(c *Config) { c.Carry = carried })
+	h := newHarness(t, 3, withQuestions(func(domain.RunID) bool { return true }), func(c *Config) { c.CarryMail = carried })
 	h.questionsOn(true)
 	ctx := t.Context()
 	h.start()

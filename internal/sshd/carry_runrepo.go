@@ -68,7 +68,7 @@ func (s *Server) SessionPR(ctx context.Context, run domain.Run, method string, r
 		}
 		repo, target, err := s.carryTarget(ctx, run, p.Repo, p.Base)
 		if err != nil {
-			return nil, carryError(method, err)
+			return nil, carryMethodError(method, err)
 		}
 		pr, err := s.carryCreate(ctx, method, run, repo, target, p.Title, p.Body, p.Draft)
 		if err != nil {
@@ -86,7 +86,7 @@ func (s *Server) SessionPR(ctx context.Context, run domain.Run, method string, r
 		}
 		pr, _, snap, err := s.carrySnapshot(ctx, method, run, repo)
 		if err != nil {
-			return nil, carryError(method, err)
+			return nil, carryMethodError(method, err)
 		}
 		result := protocol.CarryPRResult{Repo: p.Repo, Repository: pr.Repository, Number: pr.Number, URL: cmp.Or(snap.URL, pr.URL), State: snap.State, HeadOID: snap.HeadSHA}
 		if p.Checks {
@@ -109,16 +109,16 @@ func (s *Server) SessionPR(ctx context.Context, run domain.Run, method string, r
 		result := protocol.CarryPRResult{Repo: p.Repo, Repository: pr.Repository, Number: pr.Number, URL: pr.URL, State: pr.State}
 		lifted, err := s.cfg.Services.Carry.Lifted(ctx, run.ID)
 		if err != nil {
-			return nil, carryError(method, err)
+			return nil, carryMethodError(method, err)
 		}
 		shown, err := s.carryShown(ctx, run, repo, pr, p.Method)
 		if err != nil {
-			return nil, carryError(method, err)
+			return nil, carryMethodError(method, err)
 		}
 		if !lifted {
 			result.Requested, err = s.cfg.Services.Carry.RequestMerge(ctx, run, repo.WorkspaceID, shown)
 			if err != nil {
-				return nil, carryError(method, err)
+				return nil, carryMethodError(method, err)
 			}
 			return result, nil
 		}
@@ -333,7 +333,7 @@ func carryRepoOwner(run, repo domain.Run) domain.WorkspaceID {
 func (s *Server) carryForgeError(ctx context.Context, method string, run domain.Run, err error) error {
 	var login *forgewrite.LoginError
 	if !errors.As(err, &login) {
-		return carryError(method, err)
+		return carryMethodError(method, err)
 	}
 	name := string(run.HomeMember())
 	if member, memberErr := s.cfg.Store.GetMember(ctx, run.HomeMember()); memberErr == nil && member.DisplayName != "" {
@@ -346,7 +346,7 @@ func (s *Server) carryForgeError(ctx context.Context, method string, run domain.
 	return &protocol.Error{Code: protocol.CodeDenied, Message: message}
 }
 
-func carryError(method string, err error) error {
+func carryMethodError(method string, err error) error {
 	var perr *protocol.Error
 	if errors.As(err, &perr) {
 		return err
@@ -387,7 +387,7 @@ func (s *Server) carriedRunPRRead(ctx context.Context, call runRepoCall, method,
 		Checks: []protocol.RunPRCheck{}, Comments: []protocol.RunPRComment{}, Reviews: []protocol.RunPRReview{}, ReviewComments: []protocol.RunPRReviewComment{}, CommentsUnavailable: true}
 	pr, account, snap, err := s.carrySnapshot(ctx, method, call.run, call.repo)
 	if err != nil {
-		result.Error = carryError(method, err).Error()
+		result.Error = carryMethodError(method, err).Error()
 		return result, true, nil
 	}
 	result.Identity = account.Login

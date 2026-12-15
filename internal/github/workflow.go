@@ -13,7 +13,7 @@ import (
 // GitHub does not tell this login (403 or 404, which needs admin access).
 // Any other failure is returned with "unknown".
 func (s *Service) WorkflowPermission(ctx context.Context, member domain.MemberID, fullName string) (string, error) {
-	if !validFullName(fullName) {
+	if !ValidFullName(fullName) {
 		return "unknown", errors.New("github: repository must be an owner/name on github.com")
 	}
 	token, _, err := s.Credentials(ctx, member)
