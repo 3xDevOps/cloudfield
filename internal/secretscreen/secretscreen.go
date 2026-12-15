@@ -348,9 +348,9 @@ func screenItems(items []any) []any {
 var nameKeys = []string{"name", "key", "variable", "var"}
 
 // screenMap screens m's keys and values, but blanks each value a secret's
-// name holds: by its own key, or by a name field beside it whose value is
-// a secret's name. A name field beside a value field is a name whatever
-// its own key says.
+// name holds, other than a number, true, false or null: by its own key, or
+// by a name field beside it whose value is a secret's name. A name field
+// beside a value field is a name whatever its own key says.
 func screenMap(m map[string]any) map[string]any {
 	var names []string
 	named, valued := false, false
@@ -365,7 +365,8 @@ func screenMap(m map[string]any) map[string]any {
 	out := make(map[string]any, len(m))
 	for key, value := range m {
 		isName := slices.Contains(names, key)
-		if named && !isName || secretName(key) && (!isName || !valued) {
+		_, number := value.(json.Number)
+		if !number && (named && !isName || secretName(key) && (!isName || !valued)) {
 			out[Text(key)] = blank(value)
 		} else {
 			out[Text(key)] = screen(value)

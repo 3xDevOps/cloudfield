@@ -77,13 +77,13 @@ func TestNoValueUnderASecretNameLeaves(t *testing.T) {
 	const v = "sampleXYZ"
 	s := Shape{Fields: []string{"env", "vars", "nested", "plain"}}
 	reply := `{"env":{"DB_PASSWORD":"` + v + `","STRIPE_KEY":"` + v + `","smtpPass":"` + v + `","MYSQL_PWD":"` + v + `",` +
-		`"apiKey":482913,"Session":"` + v + `","AUTH":"` + v + `","passphrase":"` + v + `","PATH":"/usr/bin"},` +
+		`"apiKey":"` + v + `","Session":"` + v + `","AUTH":"` + v + `","passphrase":"` + v + `","PATH":"/usr/bin"},` +
 		`"vars":[{"name":"DB_PASSWORD","value":"` + v + `"},{"Key":"SESSION_SECRET","Value":"` + v + `"},` +
 		`{"variable":"authToken","default":"` + v + `"},{"name":"PATH","value":"/usr/bin"},{"key":"HOME","value":"/home/u"}],` +
 		`"nested":{"a":{"b":[{"credentials":{"user":"u","x":"` + v + `"}}],"Cookie":"` + v + `","tls.key":"` + v + `"}},` +
 		`"plain":{"author":"Ada","keyboard":"us","monkey":"m","title":"Fix token refresh","name":"Fix token refresh","id":"run-1","private":true}}`
 	got := screened(t, s, reply)
-	if strings.Contains(got, "sampleXYZ") || strings.Contains(got, "482913") {
+	if strings.Contains(got, "sampleXYZ") {
 		t.Errorf("Reply = %s, want no value under a secret name", got)
 	}
 	for _, kept := range []string{`"PATH":"/usr/bin"`, `"DB_PASSWORD"`, `"SESSION_SECRET"`, `"authToken"`, `"value":"/usr/bin"`, `"value":"/home/u"`,
@@ -91,6 +91,20 @@ func TestNoValueUnderASecretNameLeaves(t *testing.T) {
 		if !strings.Contains(got, kept) {
 			t.Errorf("Reply = %s, want %s kept", got, kept)
 		}
+	}
+}
+
+// TestTheNameRuleKeepsNumbersAndLiterals: a number, true, false or null
+// under a secret's name, or beside a name field naming one, stays; a string,
+// object or array there is blanked.
+func TestTheNameRuleKeepsNumbersAndLiterals(t *testing.T) {
+	s := Shape{Fields: []string{"usage", "entries"}}
+	got := screened(t, s, `{"usage":{"input_tokens":1200,"output_tokens":3.5,"session_cap":-2,"auth":false,"token":null,"key":"sampleXYZ","tokens":[1]},`+
+		`"entries":[{"name":"auth","kind":"dir","size":4096}]}`)
+	want := `{"entries":[{"kind":"[secret]","name":"auth","size":4096}],` +
+		`"usage":{"auth":false,"input_tokens":1200,"key":"[secret]","output_tokens":3.5,"session_cap":-2,"token":null,"tokens":"[secret]"}}`
+	if got != want {
+		t.Fatalf("Reply = %s, want %s", got, want)
 	}
 }
 

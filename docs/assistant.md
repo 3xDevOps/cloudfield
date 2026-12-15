@@ -484,7 +484,8 @@ such as a file tree, leaves out every credential file at any depth. Source
 and config files with ordinary names, such as `settings.go`, `config.yaml`,
 `gradle.properties`, `settings.py` or `*.sql`, stay readable.
 
-Each read returns only the fields it lists. A field's value reads `[secret]`
+Each read returns only the fields it lists. A field's value, unless it is a
+number, `true`, `false` or `null`, reads `[secret]`
 when its name, or the `name`, `key`, `variable` or `var` field beside it,
 has a word such as password, passwd, pwd, pass, passphrase, secret, token,
 key, auth, credential, cookie, session or private, or a joined form such as
