@@ -181,3 +181,28 @@ func TestApprovalChosenMigrationKeepsEarlierChoices(t *testing.T) {
 		}
 	}
 }
+
+func TestAssistantSeqFloorOnlyRises(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	ada := mustCreateMember(t, db).ID
+	for _, seq := range []int64{40, 12, 41} {
+		if err := db.RaiseAssistantSeqFloor(ctx, ada, seq); err != nil {
+			t.Fatal(err)
+		}
+	}
+	row, err := db.GetAssistantSession(ctx, ada)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.LastSeq != 41 {
+		t.Fatalf("floor = %d, want 41", row.LastSeq)
+	}
+	if _, err = db.ResetAssistantSession(ctx, ada); err != nil {
+		t.Fatal(err)
+	}
+	if row, _ = db.GetAssistantSession(ctx, ada); row.LastSeq != 41 {
+		t.Fatalf("floor after a reset = %d, want 41", row.LastSeq)
+	}
+}

@@ -161,6 +161,18 @@ func (m *memStore) ResetAssistantSession(_ context.Context, id domain.MemberID) 
 	return row.Generation, nil
 }
 
+func (m *memStore) RaiseAssistantSeqFloor(_ context.Context, id domain.MemberID, seq int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	row := m.rows[id]
+	if row == nil {
+		row = &store.AssistantSession{MemberID: id}
+		m.rows[id] = row
+	}
+	row.LastSeq = max(row.LastSeq, seq)
+	return nil
+}
+
 func (m *memStore) SetAssistantTemporary(_ context.Context, id domain.MemberID, temporary bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

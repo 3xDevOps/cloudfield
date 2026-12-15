@@ -30,6 +30,8 @@ type AssistantSession struct {
 	// Temporary keeps the conversation from reading or saving preferences
 	// until a reset.
 	Temporary bool
+	// LastSeq is the floor no new item log of the member starts below.
+	LastSeq   int64
 	UpdatedAt time.Time
 }
 
@@ -72,6 +74,9 @@ type AssistantSettings struct {
 type AssistantStore interface {
 	AssistantCardStore
 	AssistantQueueStore
+	// RaiseAssistantSeqFloor raises the member's floor to seq, never lowers
+	// it.
+	RaiseAssistantSeqFloor(ctx context.Context, member domain.MemberID, seq int64) error
 	// GetAssistantSession returns ErrNotFound when the member has none.
 	GetAssistantSession(ctx context.Context, member domain.MemberID) (*AssistantSession, error)
 	// PutAssistantSession stores everything but the generation.
@@ -106,10 +111,10 @@ func (d *DB) GetAssistantSession(ctx context.Context, member domain.MemberID) (*
 	var session AssistantSession
 	var updatedAt int64
 	err := d.db.QueryRowContext(ctx,
-		`SELECT member_id, agent, harness_session_id, exec_identity, default_model, generation, temporary, updated_at
+		`SELECT member_id, agent, harness_session_id, exec_identity, default_model, generation, temporary, last_seq, updated_at
 		 FROM assistant_sessions WHERE member_id = ?`, member).
 		Scan(&session.MemberID, &session.Agent, &session.HarnessSessionID, &session.ExecIdentity, &session.DefaultModel, &session.Generation, &session.Temporary,
-			&updatedAt)
+			&session.LastSeq, &updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -282,6 +287,17 @@ func (d *DB) PutAssistantSettings(ctx context.Context, member domain.MemberID, s
 		settings.RuleStreakKey, settings.RuleStreak, settings.ApprovalChosen, settings.Model, settings.ModelAgent, settings.Off)
 	if err != nil {
 		return fmt.Errorf("store: put assistant settings: %w", mapConstraint(err, ErrNotFound))
+	}
+	return nil
+}
+
+func (d *DB) RaiseAssistantSeqFloor(ctx context.Context, member domain.MemberID, seq int64) error {
+	_, err := d.db.ExecContext(ctx,
+		`INSERT INTO assistant_sessions (member_id, agent, harness_session_id, last_seq, updated_at)
+		 VALUES (?, '', '', ?, unixepoch())
+		 ON CONFLICT(member_id) DO UPDATE SET last_seq = max(last_seq, excluded.last_seq), updated_at = excluded.updated_at`, member, seq)
+	if err != nil {
+		return fmt.Errorf("store: raise the assistant seq floor: %w", mapConstraint(err, ErrNotFound))
 	}
 	return nil
 }
