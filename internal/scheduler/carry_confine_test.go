@@ -174,7 +174,7 @@ func TestChildOfConfinedSessionIsConfined(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, owner := range []domain.MemberID{"member", "other-member"} {
-		child := &domain.Run{ID: domain.RunID("run-child-" + string(owner)), WorkspaceID: ws.ID, MemberID: owner, ParentRunID: "run-parent", Branch: "cloudfield/child", BaseBranch: "main"}
+		child := &domain.Run{ID: domain.RunID("run-child-" + string(owner)), WorkspaceID: ws.ID, MemberID: owner, ParentRunID: "run-parent", Branch: "cloudfield/child", BaseBranch: "main", Harness: "claude"}
 		plan, conf := startPlan(t, s, child, ws, &domain.Member{ID: owner})
 		if !plan.Egress || !plan.Confined {
 			t.Fatalf("child owned by %s: egress %v, confinement %+v; want confined behind the proxy", owner, plan.Egress, conf)

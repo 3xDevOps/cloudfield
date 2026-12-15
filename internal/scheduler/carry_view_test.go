@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/carry"
@@ -102,9 +103,20 @@ func TestConfinedStartEmptiesForgeTokens(t *testing.T) {
 	}
 }
 
+// confinableEnv is releaseEnv with the egress proxy a confined start runs
+// behind.
+func confinableEnv(t *testing.T) *testEnv {
+	t.Helper()
+	return newReportingEnv(t, func(cfg *Config) {
+		cfg.RunReleaseAfter = time.Hour
+		cfg.captureAnswer = 50 * time.Millisecond
+		cfg.Egress = fakeEgress{"HTTPS_PROXY": "http://172.30.0.1:3128"}
+	})
+}
+
 func TestConfinedCheckoutOriginIsTheEndpoint(t *testing.T) {
 	t.Parallel()
-	e := releaseEnv(t)
+	e := confinableEnv(t)
 	ctx := t.Context()
 	e.ws.Origin = "https://github.com/example/project.git"
 	if err := e.db.UpdateWorkspace(ctx, e.ws); err != nil {
@@ -166,7 +178,7 @@ func TestConfinedCheckoutOriginIsTheEndpoint(t *testing.T) {
 
 func TestUnconfinedStartAfterConfinedRestoresOrigin(t *testing.T) {
 	t.Parallel()
-	e := releaseEnv(t)
+	e := confinableEnv(t)
 	ctx := t.Context()
 	e.ws.Origin = "https://github.com/example/project.git"
 	if err := e.db.UpdateWorkspace(ctx, e.ws); err != nil {
