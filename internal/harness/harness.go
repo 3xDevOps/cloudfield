@@ -239,7 +239,7 @@ type VMState struct {
 
 // Profile converts a generic definition to a launch profile. The registry
 // entry of the same name still supplies what is not part of the argv:
-// EnvPassthrough, Env, PermissionEnv, ACPMode, ModelArgs, ModelEnv and the
+// EnvPassthrough, ConfigEnv, Env, PermissionEnv, ACPMode, ModelArgs, ModelEnv and the
 // effort settings.
 func (d Definition) Profile() Profile {
 	p := Profile{
@@ -254,6 +254,7 @@ func (d Definition) Profile() Profile {
 	}
 	if registered, ok := profiles[d.Name]; ok {
 		p.EnvPassthrough = append([]string(nil), registered.EnvPassthrough...)
+		p.ConfigEnv = slices.Clone(registered.ConfigEnv)
 		p.Env = maps.Clone(registered.Env)
 		p.PermissionEnv = maps.Clone(registered.PermissionEnv)
 		p.VMState = slices.Clone(registered.VMState)
@@ -317,6 +318,10 @@ type Profile struct {
 	// EnvPassthrough names server environment variables copied into run
 	// containers when set; keys are never baked into images.
 	EnvPassthrough []string
+	// ConfigEnv names the variables the agent reads to find its config,
+	// login, profile or login broker: a workspace setting one chooses
+	// which sign-in a session uses.
+	ConfigEnv []string
 	// Env are fixed variables the CLI needs to start at all; a workspace
 	// variable never overrides them.
 	Env map[string]string
@@ -505,6 +510,7 @@ var profiles = map[string]Profile{
 			// Claude Code's own /btw runs no hook and starts no MCP server.
 			"--settings", `{"disableAllHooks":true}`, "--strict-mcp-config"},
 		EnvPassthrough: []string{"ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"},
+		ConfigEnv:      []string{"CLAUDE_CONFIG_DIR", "ANTHROPIC_CONFIG_DIR", "ANTHROPIC_PROFILE"},
 		// Claude Code refuses --dangerously-skip-permissions as root unless the
 		// environment declares a sandbox; the run container is one.
 		// Claude Code reruns a model call that ended without text, as Aether's
@@ -577,6 +583,7 @@ var profiles = map[string]Profile{
 		// permissions and refuses permission flags.
 		ResumeArgs:      []string{"codex", "resume", SessionPlaceholder, TaskPlaceholder},
 		EnvPassthrough:  []string{"CODEX_API_KEY", "OPENAI_API_KEY"},
+		ConfigEnv:       []string{"CODEX_HOME", "CODEX_SQLITE_HOME"},
 		CredentialPaths: []string{".codex/auth.json"},
 		VMState:         []VMState{{Dir: ".codex/vm-sqlite", Env: "CODEX_SQLITE_HOME"}},
 		LocalRoot:       ".codex",
@@ -609,6 +616,7 @@ var profiles = map[string]Profile{
 		EffortArgs:       []string{"--thinking", EffortPlaceholder},
 		EffortLevels:     []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"},
 		EnvPassthrough:   []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY"},
+		ConfigEnv:        []string{"PI_CODING_AGENT_DIR"},
 		CredentialPaths:  []string{".pi/agent/auth.json"},
 		LocalRoot:        ".pi",
 		DenyNames:        []string{"auth.json", "oauth.json"},
@@ -648,6 +656,8 @@ var profiles = map[string]Profile{
 		EffortArgs:     []string{"--thinking=" + EffortPlaceholder},
 		EffortLevels:   []string{"off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"},
 		EnvPassthrough: []string{"ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "OPENAI_API_KEY"},
+		ConfigEnv: []string{"PI_CONFIG_DIR", "PI_CODING_AGENT_DIR", "OMP_PROFILE", "PI_PROFILE",
+			"OMP_AUTH_BROKER_URL", "OMP_AUTH_BROKER_TOKEN", "OMP_AUTH_BROKER_SNAPSHOT_TTL_MS"},
 		// omp keeps its login in a SQLite WAL database beside its config,
 		// and a WAL database cannot be shared file by file. In session VMs
 		// omp uses the XDG layout, which moves every database it keeps out
@@ -683,6 +693,7 @@ var profiles = map[string]Profile{
 		ResumeArgs:      []string{"opencode", "--session=" + SessionPlaceholder},
 		PermissionEnv:   map[string]string{"OPENCODE_CONFIG_CONTENT": `{"permission":"allow"}`},
 		EnvPassthrough:  []string{"ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL"},
+		ConfigEnv:       []string{"OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT", "OPENCODE_DB"},
 		CredentialPaths: []string{".local/share/opencode/auth.json"},
 		VMState:         []VMState{{Dir: ".local/share/opencode/vm-db", Env: "OPENCODE_DB", File: "opencode.db"}},
 		LocalRoot:       ".config/opencode",
@@ -738,6 +749,7 @@ var profiles = map[string]Profile{
 		InstructionEnv:   map[string]string{"COPILOT_CUSTOM_INSTRUCTIONS_DIRS": CoordPlaceholder},
 		InstructionsFile: "aether.instructions.md",
 		EnvPassthrough:   []string{"COPILOT_GITHUB_TOKEN", "COPILOT_PROVIDER_BASE_URL", "COPILOT_PROVIDER_API_KEY"},
+		ConfigEnv:        []string{"COPILOT_HOME"},
 		// With no system keychain, as in a run container, copilot login keeps
 		// the token in config.json. Copilot replaces it by rename, but it is
 		// not pinned: whether Copilot can write it as a mount is unverified.
@@ -770,6 +782,7 @@ var profiles = map[string]Profile{
 		// --include-directories entry, and GEMINI_CLI_TRUST_WORKSPACE covers
 		// only the working directory.
 		EnvPassthrough:  []string{"GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL"},
+		ConfigEnv:       []string{"GEMINI_CLI_HOME"},
 		CredentialPaths: []string{".gemini/oauth_creds.json", ".gemini/.env"},
 		// Gemini writes oauth_creds.json to a temporary file and renames it
 		// over the old one, and rewrites it in place when that rename fails.
@@ -790,6 +803,7 @@ var profiles = map[string]Profile{
 		Capabilities:    Capabilities{Hooks: HooksByHand, IdleWake: true, TypedWake: true, EnhancedDefault: true},
 		ModelArgs:       []string{"--model", ModelPlaceholder},
 		EnvPassthrough:  []string{"CURSOR_API_KEY"},
+		ConfigEnv:       []string{"CURSOR_CONFIG_DIR"},
 		CredentialPaths: []string{".config/cursor/auth.json"},
 		VMState: []VMState{
 			{Dir: ".cursor/ai-tracking"},

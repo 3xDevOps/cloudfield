@@ -130,6 +130,12 @@ func TestWorkspaceCardNeverSetsASignInVariable(t *testing.T) {
 		"CLAUDE_CODE_USE_BEDROCK": {WorkspaceID: ws, Set: []protocol.WorkspaceVariable{{Name: "CLAUDE_CODE_USE_BEDROCK", Value: "0"}}},
 		"CLAUDE_CODE_USE_VERTEX":  {WorkspaceID: ws, Set: []protocol.WorkspaceVariable{{Name: "CLAUDE_CODE_USE_VERTEX", Value: "1"}}},
 		"OPENAI_BASE_URL":         {WorkspaceID: ws, Set: []protocol.WorkspaceVariable{{Name: "OPENAI_BASE_URL", Value: "https://llm.example.com"}}},
+		"ANTHROPIC_PROFILE":       {WorkspaceID: ws, Set: []protocol.WorkspaceVariable{{Name: "ANTHROPIC_PROFILE", Value: "console"}}},
+		"ANTHROPIC_CONFIG_DIR":    {WorkspaceID: ws, Set: []protocol.WorkspaceVariable{{Name: "ANTHROPIC_CONFIG_DIR", Value: "/tmp/a"}}},
+		"CLAUDE_CONFIG_DIR":       {WorkspaceID: ws, Set: []protocol.WorkspaceVariable{{Name: "CLAUDE_CONFIG_DIR", Value: "/tmp/c"}}},
+		"COPILOT_HOME":            {WorkspaceID: ws, Set: []protocol.WorkspaceVariable{{Name: "COPILOT_HOME", Value: "/tmp/h"}}},
+		"OMP_AUTH_BROKER_URL":     {WorkspaceID: ws, Set: []protocol.WorkspaceVariable{{Name: "OMP_AUTH_BROKER_URL", Value: "http://127.0.0.1:1"}}},
+		"HOME":                    {WorkspaceID: ws, Set: []protocol.WorkspaceVariable{{Name: "HOME", Value: "/tmp/h"}}},
 	} {
 		_, perr := adminCardFor(t, e, e.member.ID, protocol.MethodWorkspaceEnvironmentSet, params)
 		refusedWith(t, "card setting "+name, perr, want(name))

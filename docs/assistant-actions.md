@@ -116,8 +116,12 @@ The Assistant does not change these; it refuses each before any card:
   it yourself."
 - A variable that chooses or makes the sign-in a session uses and bills,
   set, changed or removed, also in a workspace it adds: the Bedrock, Vertex
-  and other `CLAUDE_CODE_USE_` switches and each agent's API key, auth token
-  and base URL variables. "NAME: only you change which sign-in your sessions
+  and other `CLAUDE_CODE_USE_` switches, each agent's API key, auth token
+  and base URL variables, and the variables that move where an agent finds
+  its config, login or profile, such as `HOME`, the `XDG_` directories,
+  `CLAUDE_CONFIG_DIR`, `ANTHROPIC_CONFIG_DIR`, `ANTHROPIC_PROFILE`,
+  `CODEX_HOME`, `COPILOT_HOME`, `GEMINI_CLI_HOME`, `OPENCODE_CONFIG_DIR` and
+  `OMP_PROFILE`. "NAME: only you change which sign-in your sessions
   use and bill, in the workspace's environment settings."
 - A GitHub or deploy-key source for an import or a mirror: "auth deploy-key:
   a GitHub or deploy-key source is set up only by you, by hand; the
