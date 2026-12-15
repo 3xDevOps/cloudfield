@@ -3,6 +3,7 @@ package assistant
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -232,5 +233,45 @@ func TestEndedConversationTakesNoWritesWhenItsNextLogFails(t *testing.T) {
 	}
 	if _, statErr := os.Stat(logPath); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatalf("item log after the ended conversation's action: %v, want none written", statErr)
+	}
+}
+
+// twoAgents is agentLister with Codex ready beside Claude Code.
+type twoAgents struct{ agentLister }
+
+func (a twoAgents) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
+	if method == protocol.MethodAgentList {
+		return json.RawMessage(`{"agents":[{"name":"claude","display_name":"Claude Code"},{"name":"codex","display_name":"Codex"}]}`), nil
+	}
+	return a.agentLister.Call(ctx, method, params)
+}
+
+func TestStartingAnotherAgentTellsHooksAndContinuesSeqs(t *testing.T) {
+	w := newIdleWorld(t)
+	w.caller = twoAgents{}
+	w.start()
+	var reasons []ContextReplaceReason
+	w.svc.OnBeforeContextReplaced(func(_ context.Context, _ domain.MemberID, reason ContextReplaceReason) error {
+		reasons = append(reasons, reason)
+		return nil
+	})
+	l, err := acphost.OpenLogReadOnly(w.svc.logPath(w.member))
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := l.LastSeq()
+	if last == 0 {
+		t.Fatal("the first conversation wrote no item")
+	}
+	_ = l.Close()
+	if live, startErr := w.svc.ensure(t.Context(), w.member, "codex"); startErr != nil || live == nil {
+		t.Fatalf("start codex = %v, %v", live, startErr)
+	}
+	if !slices.Equal(reasons, []ContextReplaceReason{ReplaceAgentSwitch}) {
+		t.Fatalf("hook reasons = %v, want one agent switch", reasons)
+	}
+	row, err := w.db.GetAssistantSession(t.Context(), w.member)
+	if err != nil || row.Agent != "codex" || row.LastSeq != last {
+		t.Fatalf("session after the switch = %+v, %v, want codex with floor %d", row, err, last)
 	}
 }

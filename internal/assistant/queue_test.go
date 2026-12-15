@@ -40,6 +40,9 @@ type queueWorld struct {
 	crash func()
 	// wrap, when set before boot, stands between the service and db.
 	wrap func(Store) Store
+	// caller, when set before boot, answers the service's calls in place
+	// of agentLister.
+	caller tools.Caller
 }
 
 func newQueueWorld(t *testing.T) *queueWorld {
@@ -89,8 +92,12 @@ func (w *queueWorld) boot() {
 	if w.wrap != nil {
 		st = w.wrap(st)
 	}
+	var caller tools.Caller = agentLister{}
+	if w.caller != nil {
+		caller = w.caller
+	}
 	svc := New(Config{Dir: w.dir, Store: st, Host: w.host,
-		Caller: func(domain.MemberID) tools.Caller { return agentLister{} }})
+		Caller: func(domain.MemberID) tools.Caller { return caller }})
 	w.svc = svc
 	w.crash = func() {
 		svc.mu.Lock()
