@@ -2280,7 +2280,10 @@ that failed with its error.
 **Empty board.** With no sessions in scope the board names the first unmet
 requirement, with one sentence and one button:
 
-1. no workspace: **Add your repository** (onboarding, Repository step);
+1. no workspace: **Add your repository** (onboarding, Repository step); a
+   collaborator on a server with workspace access, whose live list is empty,
+   gets **Ask for workspace access** with **Check workspace access** (the
+   same step) and, with no agent installed, **Set up an agent** (Agents);
 2. `files.tree` answers `CodeUnavailable` (no repository yet): **Push your
    base branch**, with the server's error (onboarding, Repository step); any
    other failure shows as an error instead. The check repeats when the window
@@ -9821,7 +9824,10 @@ and server setting.". **Workspaces** is a checklist of the workspaces the
 inviter administers with **Select all**.
 An admin who is not a super admin may invite only a viewer or a collaborator
 and must tick a workspace, which the line under the label says; a super
-admin may tick none ("Leave all unchecked to choose later."), and a super
+admin may tick none ("Leave all unchecked to choose later."; for a
+collaborator with none ticked, "No workspaces selected. They can join, but
+they need access to a workspace to start a session. You can grant access
+later."), and a super
 admin invitee takes none. A refusal shows above **Create invite** under
 **Couldn't create the invite**, with the server's text unchanged. The
 answer turns
@@ -10380,7 +10386,9 @@ Categories:
   code** calls `connector.code` and shows its code with `useCountdown`. A
   `url` other than `universal_url` adds how to link a GitHub account. Without
   a `url`, `server.edge` only says whether the server has an edge or is
-  connected to it. While a code or watch lives, `connector.list` is polled
+  connected to it. When `server.edge` answers with no edge URL, the section
+  shows only that explanation and the Edge guide link in a neutral callout,
+  without the tabs, steps, **Get a code** or the **No connectors yet** row. While a code or watch lives, `connector.list` is polled
   every 3 s, and once more when it ends; a
   connector of the tab's app at the URL shown, absent at mint time, or for a
   sign-in absent from the list shown before **Watch for the connection**,
@@ -10408,8 +10416,8 @@ Categories:
   a server without `connector.list` (`-32601`) gets the update command and
   hides the steps, the no-edge and not-connected errors link `docs/edge.md`,
   anything else links the connector troubleshooting. The palette's **Connect
-  ChatGPT or Claude** and the first session step's optional **Finish setup and
-  connect ChatGPT or Claude**, both shown only where the gateway serves
+  ChatGPT or Claude** and the first session step's optional **Open connector
+  settings for ChatGPT or Claude**, both shown only where the gateway serves
   `connector.list`, navigate with `{section: "connectors"}`.
 - **GitHub**, in **Connections** for admins when the GitHub OAuth methods
   are available: a **Connection** row holding the same `GitHubConnection` used in
@@ -10900,8 +10908,8 @@ says to sign in with the GitHub account the invitation names, a claim link
 that claiming makes you its admin. The button runs the gateway's GitHub
 sign-in (`src/routes/onboarding/edge-link.tsx`), which keeps the device
 token: it opens the sign-in page, then the line says `Enter this code in
-your browser.` over the code in `text-stat`, one primary button, **Copy
-code and open sign-in page**, `Waiting for you to confirm the code` while
+your browser.` over the code in `text-stat`, a primary **Copy code** and a
+secondary **Open sign-in page**, `Waiting for you to confirm the code` while
 it polls `edge.status` every 2s, and a quiet **Cancel** back to the button,
 which calls `edge.login.cancel` so the gateway stops polling and the code
 signs nothing in.
@@ -10914,7 +10922,7 @@ sign-in the edge revoked is titled `Signed out.`. While no server is linked, the
 terminal moves it on to the wizard.
 
 When the state changes because of a control the person used, focus moves to
-the new state's primary control: **Copy code and open sign-in page** after
+the new state's primary control: **Copy code** after
 **Sign in with GitHub**, and the sign-in button after **Cancel** or a
 sign-out. `Waiting for you to confirm the code` is a status region that stays
 mounted through every state, so screen readers announce it.
@@ -11070,7 +11078,10 @@ gateway; manual remote import and local-clone creation remain alternatives.
 After explicit GitHub revision acceptance, onboarding continues to Agent.
 A member who cannot add one and finds
 none gets **Ask an admin to add a workspace** and **Continue to Agent**,
-because Agent setup does not depend on a workspace. Once a workspace is chosen
+because Agent setup does not depend on a workspace. A collaborator on a
+server with workspace access gets **Ask for workspace access** instead, with
+**Check again** beside **Continue to Agent**, which reads the list again and
+is disabled while it does; a failed read shows its error and retry only. Once a workspace is chosen
 the step shows it as one row with **Change**, then the **Local clone** section
 and one **Advanced** disclosure holding the server-fetched source status, the
 checkout origin and the mode-specific source authorization details. The source status stays mounted while
@@ -11181,7 +11192,9 @@ Versions before 15 could stop on Connect, which became the sign-in screen
 ahead of the wizard, so a walk saved there, or on Link or Git identity,
 resumes at Repository. Anything it cannot place starts over. Repository without a workspace opens on
 the workspace list; Agent never needs one; First session without one says so and
-offers **Choose a repository**.
+offers **Choose a repository**, or, for a collaborator with an empty live list
+on a server with workspace access, asks for access and offers **Check
+workspace access**.
 
 Hydration reads `link.status` first for a local gateway. A linked machine with
 no in-progress workspace is marked onboarded on initial hydration. An

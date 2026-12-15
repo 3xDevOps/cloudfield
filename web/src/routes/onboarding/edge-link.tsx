@@ -256,16 +256,14 @@ function SignInBody({ signIn: { phase, error, revoked, starting, signIn }, prima
           <span ref={code} className="rounded-panel border border-seam bg-chrome px-4 py-1.5 font-code text-stat text-text select-all">
             {phase.login.user_code}
           </span>
-          <Button
-            ref={primary}
-            className="h-9 w-full"
-            onClick={() => {
-              void copyText(phase.login.user_code, code.current)
-              window.open(phase.login.verification_uri, '_blank', 'noopener,noreferrer')
-            }}
-          >
-            Copy code and open sign-in page
-          </Button>
+          <div className="flex w-full flex-col gap-2 sm:flex-row">
+            <Button ref={primary} className="h-9 sm:flex-1" onClick={() => void copyText(phase.login.user_code, code.current)}>
+              Copy code
+            </Button>
+            <Button variant="secondary" className="h-9 sm:flex-1" onClick={() => window.open(phase.login.verification_uri, '_blank', 'noopener,noreferrer')}>
+              Open sign-in page
+            </Button>
+          </div>
         </>
       ) : phase.name === 'signed-out' ? (
         <Button ref={primary} className="h-9 w-full" disabled={starting} onClick={() => void signIn()}>
