@@ -82,7 +82,11 @@ func (d *acpDriver) startRebuilt(ctx context.Context, entry *supervised, reopene
 	d.s.mu.Unlock()
 	// A held session whose agent never started opens on its task as a
 	// launch's does, with no new-sandbox notice: there was no sandbox before.
-	if heldNeverStarted(run) {
+	first, err := d.s.heldNeverStarted(ctx, run)
+	if err != nil {
+		return err
+	}
+	if first {
 		d.connect(ctx, entry, openRestore)
 		return nil
 	}

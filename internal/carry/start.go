@@ -41,6 +41,16 @@ func (s *Service) TakeStart(ctx context.Context, run domain.RunID) (bool, error)
 	return id != "", nil
 }
 
+// HeldBefore reports whether run's owner was ever asked to start it, in
+// whatever state the request is now: run was held for its owner.
+func (s *Service) HeldBefore(ctx context.Context, run domain.RunID) (bool, error) {
+	asked, err := s.store.CarryStartRequested(ctx, run)
+	if err != nil {
+		return false, fmt.Errorf("carry: read whether %s was held: %w", run, err)
+	}
+	return asked, nil
+}
+
 // WithdrawStarts withdraws run's start requests, waiting or allowed and
 // not taken: a start request belongs to the held start it was raised for,
 // which a start of run that goes ahead ends.

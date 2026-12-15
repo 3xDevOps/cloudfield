@@ -336,17 +336,42 @@ func TestStartAllowedDuringAHeldBuildStarts(t *testing.T) {
 
 // TestHeldLaunchResumedOrdinarilyStartsOnItsTask holds that a resume of a
 // session held at launch, once what held it is gone, starts it carried on
-// its task, as its launch would have.
+// its task, as its launch would have, also after a start the owner allowed
+// failed for another reason.
 func TestHeldLaunchResumedOrdinarilyStartsOnItsTask(t *testing.T) {
 	t.Parallel()
-	h := heldChild(t)
-	h.ci.set("")
-	if err := h.e.sched.Resume(t.Context(), h.child, h.e.member.ID); err != nil {
-		t.Fatal(err)
-	}
-	startsOnItsTask(t, h.e, h.child)
-	if got := h.e.sched.confinementOf(h.child); !got.Confined {
-		t.Fatalf("confinement %+v, want a carried session", got)
+	for name, allowedFailed := range map[string]bool{"held": false, "after an allowed start failed": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := heldChild(t)
+			e, ctx := h.e, t.Context()
+			if allowedFailed {
+				if err := e.db.DecideCarryRequest(ctx, h.request.ID, string(carry.RequestAllowed), e.member.ID, "", time.Now()); err != nil {
+					t.Fatal(err)
+				}
+				e.rt.mu.Lock()
+				e.rt.createErr = errors.New("no such image")
+				e.rt.mu.Unlock()
+				if err := e.sched.StartAgain(ctx, h.child); err != nil {
+					t.Fatal(err)
+				}
+				waitFor(t, "the allowed start's failure", func() bool {
+					row, err := e.db.GetRun(ctx, h.child)
+					return err == nil && strings.Contains(row.Reason, "no such image") && !domain.CarriedRefusal(row.Reason)
+				})
+				e.rt.mu.Lock()
+				e.rt.createErr = nil
+				e.rt.mu.Unlock()
+			}
+			h.ci.set("")
+			if err := e.sched.Resume(ctx, h.child, e.member.ID); err != nil {
+				t.Fatal(err)
+			}
+			startsOnItsTask(t, e, h.child)
+			if got := e.sched.confinementOf(h.child); !got.Confined {
+				t.Fatalf("confinement %+v, want a carried session", got)
+			}
+		})
 	}
 }
 
@@ -481,6 +506,9 @@ func TestNeverStartedOrdinarySessionResumesAsBefore(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
 	ctx := t.Context()
+	svc := carry.NewService(e.db, marksOf{}, nil)
+	svc.SetSessions(e.sched.CarrySessions())
+	e.sched.SetCarryStarts(svc)
 	e.rt.mu.Lock()
 	e.rt.createErr = errors.New("no such image")
 	e.rt.mu.Unlock()
