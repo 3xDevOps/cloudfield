@@ -781,6 +781,9 @@ type LaunchWaiting struct {
 type LaunchWaitingListParams struct {
 	// ID returns that one launch, of any state and age.
 	ID string `json:"id,omitempty"`
+	// WholeTask, with ID, returns that launch's whole task as it was
+	// sent, only to the member who launched it.
+	WholeTask bool `json:"whole_task,omitempty"`
 }
 
 type LaunchWaitingListResult struct {

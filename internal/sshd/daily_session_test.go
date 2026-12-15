@@ -87,6 +87,33 @@ func TestDailyLaunchCancelOwnOnly(t *testing.T) {
 	}
 }
 
+// TestDailyCancelLaunchShowsWholeTask: a waiting launch's whole task, as
+// its request keeps it, is listed only to the member who made it.
+func TestDailyCancelLaunchShowsWholeTask(t *testing.T) {
+	scoped := newScopedTestEnv(t, nil)
+	scoped.runs.admitInto = scoped.store
+	scoped.setRoom(false)
+	e := waitEnv{scoped, t}
+	_, admin := addMember(t, e.testEnv, "Root", domain.RoleSuperAdmin, false)
+	task := "triage the flaky test\n" + strings.Repeat("step ", 100)
+	w, perr := e.launch(e.member.ID, protocol.RunLaunchParams{Task: task, Wait: true})
+	if perr != nil || w.Waiting == nil {
+		t.Fatalf("launch = %+v, %v", w, perr)
+	}
+	whole := protocol.LaunchWaitingListParams{ID: w.Waiting.ID, WholeTask: true}
+	raw, perr := callJSON(t, e.testEnv, e.member.ID, protocol.MethodLaunchWaitingList, whole)
+	var got protocol.LaunchWaitingListResult
+	if perr != nil || json.Unmarshal(raw, &got) != nil || len(got.Waiting) != 1 || got.Waiting[0].Task != task {
+		t.Fatalf("the whole task for its member = %s, %v; want %q", raw, perr, task)
+	}
+	if _, perr = callJSON(t, e.testEnv, admin.ID, protocol.MethodLaunchWaitingList, whole); perr == nil || perr.Code != protocol.CodeNotFound {
+		t.Fatalf("the whole task for a super admin = %v, want not found", perr)
+	}
+	if _, perr = callJSON(t, e.testEnv, e.member.ID, protocol.MethodLaunchWaitingList, protocol.LaunchWaitingListParams{WholeTask: true}); perr == nil || perr.Code != protocol.CodeInvalidParams {
+		t.Fatalf("the whole task of no launch = %v, want invalid params", perr)
+	}
+}
+
 // TestDailyReleaseRefusedWhileOtherControls: the Assistant, which holds no
 // control, frees a sandbox only while no other member holds the session's
 // control; a person's release is unchanged.

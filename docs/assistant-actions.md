@@ -295,6 +295,8 @@ The server refuses, before any card:
   ACP.
 - `cancel_launch` of a launch that is not one of your own waiting
   launches.
+- `cancel_launch` of a launch whose task is over a card's body (32 KiB or
+  1000 lines), naming the limit.
 - `set_model` with a model or effort over 120 characters:
   `run.option.set: model is <n> characters; the limit is 120`.
 - `subsessions` other than `off` on another member's session, `on` on

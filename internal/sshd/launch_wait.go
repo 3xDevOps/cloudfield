@@ -173,12 +173,21 @@ func (s *Server) launchWaitingList(ctx context.Context, member domain.MemberID, 
 		return nil, perr
 	}
 	result := protocol.LaunchWaitingListResult{Waiting: []protocol.LaunchWaiting{}}
+	if p.WholeTask && p.ID == "" {
+		return nil, invalidParams(protocol.MethodLaunchWaitingList + ": whole_task needs id")
+	}
 	if p.ID != "" {
 		in, perr := s.ownLaunchIntent(ctx, member, p.ID, protocol.MethodLaunchWaitingList)
 		if perr != nil {
 			return nil, perr
 		}
-		result.Waiting = append(result.Waiting, *wireWaiting(in))
+		w := wireWaiting(in)
+		if p.WholeTask {
+			if w.Task, perr = s.wholeTask(ctx, in, member); perr != nil {
+				return nil, perr
+			}
+		}
+		result.Waiting = append(result.Waiting, *w)
 		return result, nil
 	}
 	list, err := s.cfg.Store.LaunchIntents(ctx, member, time.Now().Add(-launchWaitLimit))
@@ -192,6 +201,24 @@ func (s *Server) launchWaitingList(ctx context.Context, member domain.MemberID, 
 		}
 	}
 	return result, nil
+}
+
+// wholeTask is the task of waiting launch in as its request keeps it,
+// for member, who must have made it.
+func (s *Server) wholeTask(ctx context.Context, in *domain.LaunchIntent, member domain.MemberID) (string, *protocol.Error) {
+	const method = protocol.MethodLaunchWaitingList
+	if in.MemberID != member {
+		return "", &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf("%s: no waiting launch %s", method, in.ID)}
+	}
+	kept, err := s.cfg.Store.LaunchIntentRequest(ctx, in.ID)
+	if err != nil {
+		return "", rpcError(err)
+	}
+	var p protocol.RunLaunchParams
+	if len(kept.Params) == 0 || json.Unmarshal(kept.Params, &p) != nil {
+		return "", &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("%s: launch %s keeps no request; only a launch that waits does", method, in.ID)}
+	}
+	return p.Task, nil
 }
 
 // ownLaunchIntent returns the waiting launch id of member, or of anyone for

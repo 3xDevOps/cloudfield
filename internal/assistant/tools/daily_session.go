@@ -261,6 +261,14 @@ func launchCard(s *Server, ctx context.Context, req protocol.Request, _ *protoco
 	if rpcErr != nil {
 		return protocol.DailyCard{}, rpcErr
 	}
+	var whole protocol.LaunchWaitingListResult
+	if rpcErr = s.call(ctx, protocol.MethodLaunchWaitingList, protocol.LaunchWaitingListParams{ID: in.ID, WholeTask: true}, &whole); rpcErr != nil {
+		return protocol.DailyCard{}, rpcErr
+	}
+	if len(whole.Waiting) != 1 {
+		return protocol.DailyCard{}, &protocol.Error{Code: protocol.CodeInternal, Message: fmt.Sprintf("%s: launch %s's task could not be read whole", req.Method, in.ID)}
+	}
+	in.Task = whole.Waiting[0].Task
 	return protocol.DailyCard{
 		Title:   "Cancel a waiting launch",
 		Confirm: "Cancel the launch",

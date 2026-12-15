@@ -169,6 +169,36 @@ func TestDailyCardRefusedWhenTheHandlerAlwaysRefuses(t *testing.T) {
 	}
 }
 
+// wholeTaskLaunch answers a whole_task lookup with a task longer than the
+// list keeps.
+type wholeTaskLaunch struct{ launchListCaller }
+
+const wholeLaunchTask = "triage the flaky test\nthen fix it\n" + "and then the step the list leaves out"
+
+func (c *wholeTaskLaunch) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
+	if p, _ := protocol.DecodeParams[protocol.LaunchWaitingListParams](params); method == protocol.MethodLaunchWaitingList && p.WholeTask {
+		task, _ := json.Marshal(wholeLaunchTask)
+		return json.RawMessage(`{"waiting":[{"id":"` + p.ID + `","task":` + string(task) + `,"state":"waiting"}]}`), nil
+	}
+	return c.launchListCaller.Call(ctx, method, params)
+}
+
+// TestDailyCancelLaunchShowsWholeTask: a cancel-launch card shows the
+// launch's whole task as the server keeps it, and a task no card holds is
+// refused.
+func TestDailyCancelLaunchShowsWholeTask(t *testing.T) {
+	s := &Server{Caller: &wholeTaskLaunch{launchListCaller{sessionCaller{run: sessionRun("")}}}, Member: "m1"}
+	c := protocol.AssistantConfirmation{Method: protocol.MethodLaunchWaitingCancel, Params: json.RawMessage(`{"id":"run-9"}`)}
+	card, rpcErr := launchCard(s, t.Context(), protocol.Request{Method: c.Method, Params: c.Params}, &c)
+	if rpcErr != nil || card.Body == nil || card.Body.Text != wholeLaunchTask {
+		t.Fatalf("cancel-launch card = %v, %+v; want the whole task", rpcErr, card.Body)
+	}
+	card.Body.Text = strings.Repeat("x", protocol.DailyBodyMaxBytes+1)
+	if rpcErr = protocol.ValidateDailyCard(c.Method, &card); rpcErr == nil {
+		t.Fatal("a task over a card's body is not refused")
+	}
+}
+
 // TestDailyReleaseCannotFreeAReplacementSandbox: a release card pins the
 // sandbox it shows, in its facts and in the call it runs, and a session
 // with no sandbox it can name gets no card.
