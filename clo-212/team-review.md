@@ -37,3 +37,11 @@ Each number identifies one decision. Braces mark values supplied by the server.
 | Copy 25 | How should a synthesized answer be attributed? | {member}’s Assistant summarized these sources. Only {member} can agree to a request. | Data, promise |
 | Copy 26 | How should we display cost? | Reported cost {amount} / Cost unavailable | Price |
 | Copy 27 | What should workspace admins see? | Member · Level · Merge · Workspace limits · Lookups · Responder · Workspace admins can see your work settings here and activity counts. On a small team, counts may suggest who asked. They can’t open exchanges through this page. | Data |
+| Copy 28 | Which server option should describe lookups? | `-assistant-team` · let Assistants ask about work the asker can see and notes teammates shared in the workspace (off by default, requires -assistant-memory and active Assistant context checks) | Name, data, promise |
+| Copy 29 | Which option should describe model use? | `-assistant-team-responder` · let members use their model account to answer teammates' lookups (off by default, requires -assistant-team and the Assistant sandbox) | Name, price, promise |
+| Copy 30 | What should startup say about prerequisites? | `server: -assistant-team requires -assistant-memory` · `server: -assistant-team requires active Assistant context checks` · `server: -assistant-team-responder requires -assistant-team` · `server: -assistant-team-responder requires the Assistant sandbox` | Limit |
+| Copy 31 | What should the Memory page say when Team is on? | **Assistant memory** · Teammates’ Assistants can receive notes you share. Server operators can read the server database. | Data |
+| Copy 32 | What should the owner see while checking a preview? | Checking for up to 5 seconds… · Unavailable | Limit |
+| Copy 33 | Which source details belong below the quote in Copy 11? | {written_by} · {id}@{version} | Data |
+| Copy 34 | How should the server describe a rule’s scope? | rules stay personal | Data, promise |
+| Copy 35 | What should the server request for a preview? | expected workspace_id, id and a positive expected_version | Error |
