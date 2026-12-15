@@ -43,8 +43,8 @@ func TestCarryTablesConstraints(t *testing.T) {
 	})
 
 	t.Run("newest sandbox", func(t *testing.T) {
-		if _, ok, err := db.NewestCarrySandbox(ctx, run.ID); err != nil || ok {
-			t.Fatalf("no sandbox: ok %v err %v", ok, err)
+		if _, err := db.NewestCarrySandbox(ctx, run.ID); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("no sandbox: %v", err)
 		}
 		for i, s := range []CarrySandbox{
 			{RunID: run.ID, Sandbox: "c1", Confined: false, Reason: "running", StartedAt: at},
@@ -57,9 +57,15 @@ func TestCarryTablesConstraints(t *testing.T) {
 		if err := db.RecordCarrySandbox(ctx, CarrySandbox{RunID: run.ID, Sandbox: "c2", StartedAt: at}); !errors.Is(err, ErrConflict) {
 			t.Fatalf("same sandbox twice: %v", err)
 		}
-		s, ok, err := db.NewestCarrySandbox(ctx, run.ID)
-		if err != nil || !ok || s.Sandbox != "c2" || !s.Confined {
-			t.Fatalf("newest: %+v ok %v err %v", s, ok, err)
+		s, err := db.NewestCarrySandbox(ctx, run.ID)
+		if err != nil || s.Sandbox != "c2" || !s.Confined {
+			t.Fatalf("newest: %+v err %v", s, err)
+		}
+		if confined, ok, err := db.LastConfined(ctx, run.ID); err != nil || !ok || !confined {
+			t.Fatalf("last confined: %v %v %v", confined, ok, err)
+		}
+		if _, ok, err := db.LastConfined(ctx, otherRun.ID); err != nil || ok {
+			t.Fatalf("last confined with no sandbox: %v %v", ok, err)
 		}
 	})
 
@@ -97,16 +103,42 @@ func TestCarryTablesConstraints(t *testing.T) {
 
 	t.Run("forward upsert", func(t *testing.T) {
 		f := CarryForward{RunID: run.ID, WorkspaceID: ws.ID, Branch: "b", Repository: "acme/app", Head: "aaa", ForwardedAt: at}
-		if err := db.RecordCarryForward(ctx, f); err != nil {
+		if err := db.PutCarryForward(ctx, f); err != nil {
 			t.Fatal(err)
 		}
 		f.Head = "bbb"
-		if err := db.RecordCarryForward(ctx, f); err != nil {
+		if err := db.PutCarryForward(ctx, f); err != nil {
 			t.Fatal(err)
 		}
-		got, ok, err := db.GetCarryForward(ctx, run.ID, ws.ID, "b")
-		if err != nil || !ok || got.Head != "bbb" {
-			t.Fatalf("forward: %+v ok %v err %v", got, ok, err)
+		got, err := db.GetCarryForward(ctx, run.ID, ws.ID, "b")
+		if err != nil || got.Head != "bbb" {
+			t.Fatalf("forward: %+v err %v", got, err)
+		}
+		if _, err := db.GetCarryForward(ctx, run.ID, ws.ID, "other"); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("missing forward: %v", err)
+		}
+	})
+
+	t.Run("merge facts and publish", func(t *testing.T) {
+		merge := CarryRequest{RunID: otherRun.ID, WorkspaceID: ws.ID, Kind: "merge", PRNumber: 12, Repository: "acme/app",
+			Head: "abc123", Base: "main", Login: "ada-gh", MergeMethod: "squash", CreatedAt: at}
+		publish := CarryRequest{RunID: otherRun.ID, WorkspaceID: ws.ID, Kind: "publish", Ref: "refs/heads/b", CreatedAt: at}
+		for _, r := range []*CarryRequest{&merge, &publish} {
+			if err := db.CreateCarryRequest(ctx, r); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := db.GetCarryRequest(ctx, merge.ID)
+		if err != nil || got.Repository != "acme/app" || got.Head != "abc123" || got.Base != "main" ||
+			got.Login != "ada-gh" || got.MergeMethod != "squash" || got.PRNumber != 12 {
+			t.Fatalf("merge facts: %+v %v", got, err)
+		}
+		waiting, err := db.WaitingCarryRequestsOf(ctx, otherRun.ID)
+		if err != nil || len(waiting) != 2 {
+			t.Fatalf("waiting: %+v %v", waiting, err)
+		}
+		if _, err := db.WithdrawCarryRequests(ctx, otherRun.ID, at); err != nil {
+			t.Fatal(err)
 		}
 	})
 

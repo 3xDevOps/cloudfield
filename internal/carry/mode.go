@@ -2,6 +2,7 @@ package carry
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -54,13 +55,14 @@ func (s *Service) modeOf(ctx context.Context, run domain.RunID, carried bool) (m
 	if !carried {
 		return ModeOff, "", false, false, nil
 	}
-	sb, ok, err := s.store.NewestCarrySandbox(ctx, run)
-	if err != nil {
+	sb, err := s.store.NewestCarrySandbox(ctx, run)
+	none := errors.Is(err, store.ErrNotFound)
+	if err != nil && !none {
 		return ModeOff, "", false, false, fmt.Errorf("carry: mode of %s: %w", run, err)
 	}
 	mode = ModeConfined
 	switch {
-	case !ok || (!sb.Confined && sb.Reason == ""):
+	case none || (!sb.Confined && sb.Reason == ""):
 		mode, reason = ModeFallback, ReasonRunning
 	case !sb.Confined:
 		mode, reason = ModeFallback, Reason(sb.Reason)
@@ -73,18 +75,44 @@ func (s *Service) modeOf(ctx context.Context, run domain.RunID, carried bool) (m
 			mode, reason = ModeFallback, why
 		}
 	}
-	lifted, err = s.lifted(ctx, run)
+	lifted, err = s.Lifted(ctx, run)
 	if err != nil {
 		return ModeOff, "", false, false, fmt.Errorf("carry: mode of %s: %w", run, err)
 	}
 	return mode, reason, mode == ModeConfined && !lifted, lifted, nil
 }
 
-func (s *Service) lifted(ctx context.Context, run domain.RunID) (bool, error) {
+// Lifted reports whether the owner of run's session tree lets it merge.
+func (s *Service) Lifted(ctx context.Context, run domain.RunID) (bool, error) {
 	root, owner, err := s.store.CarryTreeOwner(ctx, run)
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("carry: read the session tree of %s: %w", run, err)
 	}
 	_, lifted, err := s.store.CarryLifted(ctx, owner, root)
-	return lifted, err
+	if err != nil {
+		return false, fmt.Errorf("carry: read the lift of %s: %w", root, err)
+	}
+	return lifted, nil
+}
+
+// Confined reports whether run's newest sandbox started confined.
+func (s *Service) Confined(ctx context.Context, run domain.RunID) (bool, error) {
+	confined, _, err := s.store.LastConfined(ctx, run)
+	if err != nil {
+		return false, fmt.Errorf("carry: read the sandbox of %s: %w", run, err)
+	}
+	return confined, nil
+}
+
+// Forwarded returns the head last forwarded for run's branch in ws; "" when
+// none was.
+func (s *Service) Forwarded(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, branch string) (string, error) {
+	f, err := s.store.GetCarryForward(ctx, run, ws, branch)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("carry: read the forward of %s: %w", branch, err)
+	}
+	return f.Head, nil
 }

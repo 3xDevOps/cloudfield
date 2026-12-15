@@ -125,9 +125,9 @@ func TestRunningSessionMarkedStaysUnconfinedUntilNextStart(t *testing.T) {
 	if err != nil || mode != carry.ModeFallback || reason != carry.ReasonRunning || liftable {
 		t.Fatalf("marked while running: %s %s liftable %v err %v", mode, reason, liftable, err)
 	}
-	sb, ok, err := f.db.NewestCarrySandbox(ctx, r.ID)
-	if err != nil || !ok || sb.Sandbox != "sb-before" || sb.Confined {
-		t.Fatalf("the running sandbox the proxy reads changed: %+v ok %v err %v", sb, ok, err)
+	sb, err := f.db.NewestCarrySandbox(ctx, r.ID)
+	if err != nil || sb.Sandbox != "sb-before" || sb.Confined {
+		t.Fatalf("the running sandbox the proxy reads changed: %+v err %v", sb, err)
 	}
 	if err := f.svc.Lift(ctx, r.ID, person(f.owner)); !errors.Is(err, carry.ErrNotConfined) {
 		t.Fatalf("lift of a running unconfined session: %v", err)
@@ -144,14 +144,14 @@ func TestLiftNeverChangesASandbox(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
 	r := f.confined(t, f.owner.ID)
-	before, _, err := f.db.NewestCarrySandbox(ctx, r.ID)
+	before, err := f.db.NewestCarrySandbox(ctx, r.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	same := func(step string) {
 		t.Helper()
-		after, ok, err := f.db.NewestCarrySandbox(ctx, r.ID)
-		if err != nil || !ok || after != before {
+		after, err := f.db.NewestCarrySandbox(ctx, r.ID)
+		if err != nil || after != before {
 			t.Fatalf("%s changed the sandbox: %+v, was %+v (err %v)", step, after, before, err)
 		}
 		if mode, _, _, _, err := f.svc.ModeOf(ctx, r.ID, true); err != nil || mode != carry.ModeConfined {
@@ -169,4 +169,33 @@ func TestLiftNeverChangesASandbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	same("undo")
+}
+
+func TestLiftSurvivesRebuildWithoutOpeningSandbox(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	r := f.confined(t, f.owner.ID)
+	if err := f.svc.Lift(ctx, r.ID, person(f.owner)); err != nil {
+		t.Fatal(err)
+	}
+	f.start(t, r.ID, "sb-rebuilt", true, "")
+	mode, _, liftable, lifted, err := f.svc.ModeOf(ctx, r.ID, true)
+	if err != nil || mode != carry.ModeConfined || !lifted || liftable {
+		t.Fatalf("rebuilt while lifted: %s lifted %v liftable %v err %v", mode, lifted, liftable, err)
+	}
+
+	f.start(t, r.ID, "sb-unconfinable", false, carry.ReasonNoProxy)
+	mode, _, _, lifted, err = f.svc.ModeOf(ctx, r.ID, true)
+	if err != nil || mode != carry.ModeFallback || !lifted {
+		t.Fatalf("fallback while lifted: %s lifted %v err %v", mode, lifted, err)
+	}
+	if err := f.svc.Undo(ctx, r.ID, person(f.owner)); err != nil {
+		t.Fatalf("undo in fallback: %v", err)
+	}
+	if _, _, _, lifted, _ = f.svc.ModeOf(ctx, r.ID, true); lifted {
+		t.Fatal("undo in fallback left the tree lifted")
+	}
+	if err := f.svc.Undo(ctx, r.ID, person(f.owner)); !errors.Is(err, carry.ErrNotLifted) {
+		t.Fatalf("undo of a tree not lifted: %v", err)
+	}
 }
