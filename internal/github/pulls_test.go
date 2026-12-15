@@ -148,6 +148,17 @@ func TestPRReadMakesNoHome(t *testing.T) {
 	}
 }
 
+// TestEnterpriseOnlySignInIsNoLogin: a sign-in with no github.com account
+// reads as no login, keeping what it lacks in the error.
+func TestEnterpriseOnlySignInIsNoLogin(t *testing.T) {
+	f := detailsGitHub(t, 3)
+	s, _ := newTestService(t, "ghe.example.com:\n  user: octocat\n  oauth_token: gho_test_only_enterprise\n", f.serve)
+	_, _, err := s.MemberPullDetails(t.Context(), "member-1", "acme/app", 7, 0, pass)
+	if !errors.Is(err, ErrNoLogin) || !strings.Contains(err.Error(), "no active github.com account in native gh credentials") || len(f.requests) != 0 {
+		t.Fatalf("read with only an enterprise sign-in = %v, requests %q; want no login before GitHub", err, f.requests)
+	}
+}
+
 // TestAccountSwitchChangesReadAs: a read after the member switched their
 // GitHub account reads as the new one, with its token.
 func TestAccountSwitchChangesReadAs(t *testing.T) {

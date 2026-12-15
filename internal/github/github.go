@@ -308,7 +308,7 @@ func parseCredential(data []byte) (string, string, error) {
 	}
 	active, ok := hosts["github.com"]
 	if !ok || !ValidLogin(active.User) {
-		return "", "", errors.New("github: no active github.com account in native gh credentials; connect GitHub")
+		return "", "", fmt.Errorf("%w: no active github.com account in native gh credentials; run cloudfield github connect", ErrNoLogin)
 	}
 	// gh keeps the active token at the host root. Some multi-account stores
 	// keep it only under users; never choose an arbitrary saved account.
