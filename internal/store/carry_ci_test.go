@@ -8,6 +8,7 @@ import (
 
 // TestCarryRepoCIKeepsScanReadAndStatementApart: each of the scan, the read
 // and the statement updates only its own fields of a repository's row.
+// A failed read keeps the read before it and records its time and error.
 func TestCarryRepoCIKeepsScanReadAndStatementApart(t *testing.T) {
 	ctx := t.Context()
 	db := openTestDB(t)
@@ -47,7 +48,7 @@ func TestCarryRepoCIKeepsScanReadAndStatementApart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want = CarryRepoCI{Repository: "acme/app", Default: "unknown", Unparsed: true, BaseCommit: "def456", ReadBy: "mem-1", ReadAt: at.Add(2 * time.Minute),
+	want = CarryRepoCI{Repository: "acme/app", Default: "read", Unparsed: true, BaseCommit: "def456", ReadBy: "mem-1", ReadAt: at.Add(2 * time.Minute),
 		Error: "github.com did not answer", StatedBy: "mem-admin", StatedAt: at.Add(3 * time.Minute)}
 	if *ci != want {
 		t.Fatalf("row = %+v, want %+v", *ci, want)

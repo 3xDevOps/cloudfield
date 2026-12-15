@@ -206,6 +206,10 @@ func (s *Service) merge(ctx context.Context, token string, t Target, number int,
 	}
 	payload := map[string]any{"sha": expectedHead, "merge_method": method}
 	if err := s.call(ctx, token, http.MethodPut, repoPath(t)+"/pulls/"+strconv.Itoa(number)+"/merge", payload, http.StatusOK, &merged); err != nil {
+		var forge *Error
+		if errors.As(err, &forge) && forge.Status == http.StatusConflict {
+			return PR{}, fmt.Errorf("#%d changed before the merge: %w: %w", number, err, ErrShownChanged)
+		}
 		return PR{}, err
 	}
 	if !merged.Merged {
@@ -224,6 +228,7 @@ func (s *Service) token(ctx context.Context, t Target) (string, error) {
 	}
 	token, account, err := s.logins.Credentials(ctx, t.Member)
 	if err != nil {
+		err = scrub(err, token)
 		var limited *github.RateLimitError
 		if errors.Is(err, github.ErrUnreachable) || errors.As(err, &limited) || ctx.Err() != nil {
 			return "", err

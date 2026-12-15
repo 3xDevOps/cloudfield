@@ -12,6 +12,7 @@ import (
 )
 
 func TestPRCommandsParse(t *testing.T) {
+	head := strings.Repeat("1", 40)
 	bodyFile := filepath.Join(t.TempDir(), "body.md")
 	if err := os.WriteFile(bodyFile, []byte("From a file"), 0o600); err != nil {
 		t.Fatal(err)
@@ -22,12 +23,12 @@ func TestPRCommandsParse(t *testing.T) {
 		method string
 		params any
 	}{
-		{[]string{"pr", "create", "--title", "Fix it", "--body", "Text"}, "", protocol.MethodCarryPRCreate,
-			protocol.CarryPRCreateParams{Title: "Fix it", Body: "Text"}},
-		{[]string{"pr", "create", "--title", "Fix it", "--body-file", bodyFile, "--base", "release", "--draft", "--repo", "ws-extra"}, "", protocol.MethodCarryPRCreate,
-			protocol.CarryPRCreateParams{Repo: "ws-extra", Title: "Fix it", Body: "From a file", Base: "release", Draft: true}},
-		{[]string{"pr", "create", "--title", "Fix it", "--body-file", "-"}, "From stdin", protocol.MethodCarryPRCreate,
-			protocol.CarryPRCreateParams{Title: "Fix it", Body: "From stdin"}},
+		{[]string{"pr", "create", "--head", "1111111111111111111111111111111111111111", "--title", "Fix it", "--body", "Text"}, "", protocol.MethodCarryPRCreate,
+			protocol.CarryPRCreateParams{Head: head, Title: "Fix it", Body: "Text"}},
+		{[]string{"pr", "create", "--head", "1111111111111111111111111111111111111111", "--title", "Fix it", "--body-file", bodyFile, "--base", "release", "--draft", "--repo", "ws-extra"}, "", protocol.MethodCarryPRCreate,
+			protocol.CarryPRCreateParams{Repo: "ws-extra", Head: head, Title: "Fix it", Body: "From a file", Base: "release", Draft: true}},
+		{[]string{"pr", "create", "--head", "1111111111111111111111111111111111111111", "--title", "Fix it", "--body-file", "-"}, "From stdin", protocol.MethodCarryPRCreate,
+			protocol.CarryPRCreateParams{Head: head, Title: "Fix it", Body: "From stdin"}},
 		{[]string{"pr", "view"}, "", protocol.MethodCarryPRView, protocol.CarryPRViewParams{}},
 		{[]string{"pr", "view", "--checks", "--repo", "ws-extra"}, "", protocol.MethodCarryPRView, protocol.CarryPRViewParams{Repo: "ws-extra", Checks: true}},
 		{[]string{"pr", "merge"}, "", protocol.MethodCarryPRMerge, protocol.CarryPRMergeParams{}},
@@ -89,7 +90,7 @@ func TestPRCommandOutsideCarriedSession(t *testing.T) {
 	s := newCLISocket(t, func(protocol.Request) protocol.Response {
 		return protocol.Response{Error: &protocol.Error{Code: protocol.CodeDenied, Message: denial}}
 	})
-	code, out := runCLI(t, s.path, []string{"pr", "create", "--title", "Fix it", "--body", "Text"}, "")
+	code, out := runCLI(t, s.path, []string{"pr", "create", "--head", strings.Repeat("1", 40), "--title", "Fix it", "--body", "Text"}, "")
 	if code != ExitDenied {
 		t.Fatalf("exit %d, want denied: %s", code, out)
 	}
