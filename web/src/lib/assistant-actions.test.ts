@@ -317,12 +317,24 @@ describe('the lifecycle, pull request and memory tools', () => {
     ['aether_watch', { run_id: 'r1' }, 'watch.create', 'Watch session r1', 'Started watching session r1'],
     ['aether_watch', { watch_id: 'w-1', paused: true }, 'watch.update', 'Pause watch w-1', 'Paused watch w-1'],
     ['aether_unwatch', { watch_id: 'w-1' }, 'watch.delete', 'Delete watch w-1', 'Deleted watch w-1'],
+    ['aether_mark_reviewed', { run_id: 'r1', action: 'complete' }, 'run.review', 'Mark "r1" complete', 'Marked "r1" complete'],
+    ['aether_mark_reviewed', { run_id: 'r1', action: 'later' }, 'run.review', 'Put off review of "r1"', 'Put off review of "r1"'],
+    ['aether_mark_reviewed', { run_id: 'r1', action: 'not-yet' }, 'run.review', 'Mark "r1" not finished', 'Marked "r1" not finished'],
   ])('%s %j waits on %s and reads "%s", then "%s"', (tool, input, method, pending, done) => {
     const call = (status: 'running' | 'done') => block({ id: '1:t0', name: tool, status, input })
     const [waiting] = assistantView([call('running')], [confirm(method)]).actions
     expect([waiting!.state, actionSummary({ ...waiting!, state: 'failed' }, names)]).toEqual(['approval', pending])
     const [finished] = assistantView([call('done')], []).actions
     expect(actionSummary(finished!, names)).toBe(done)
+  })
+
+  it.each([
+    ['complete', 'Marking "r1" complete'],
+    ['later', 'Putting off review of "r1"'],
+    ['not-yet', 'Marking "r1" not finished'],
+  ])('reads a mark-reviewed call for %s that waits as "%s"', (action, waiting) => {
+    const [card] = assistantView([block({ id: '1:t0', name: 'aether_mark_reviewed', status: 'running', input: { run_id: 'r1', action } })], [confirm('run.review')]).actions
+    expect(actionSummary(card!, names)).toBe(waiting)
   })
 
   it("shows a watch that cannot check its target as failed, with the server's error", () => {
@@ -357,6 +369,26 @@ describe('the lifecycle, pull request and memory tools', () => {
       { id: '1:t0', name: 'aether_pr_create', input: { run_id: 'r1' }, result: { pull_request: { number: 7, url: 'https://github.com/acme/api/pull/7' }, url: '?run=r1' } },
     )], [])
     expect(view.actions.map((a) => [a.target?.kind, a.target?.id])).toEqual([['pr', 'https://github.com/acme/api/pull/7']])
+  })
+})
+
+describe('the reads behind assistant-access', () => {
+  it.each([
+    ['aether_session_files', { run_id: 'r1', action: 'read', path: 'src/app.ts' }, ['session file', 'session files']],
+    ['aether_session_evidence', { run_id: 'r1', action: 'list' }, ['evidence packet', 'evidence packets']],
+    ['aether_session_screens', { run_id: 'r1', action: 'screen' }, ['session screen', 'session screens']],
+    ['aether_server_state', { action: 'disk' }, ['server status', 'server statuses']],
+    ['aether_server_state', { action: 'log' }, ['server log', 'server logs']],
+    ['aether_pull_request', { action: 'details', repository: 'acme/shop', number: 42 }, ['pull request', 'pull requests']],
+    ['aether_team_state', { action: 'roster' }, ['team state read', 'team state reads']],
+    ['aether_my_settings', { action: 'notifications' }, ['setting', 'settings']],
+    ['aether_linear', { action: 'issue', id: 'ENG-12' }, ['Linear record', 'Linear records']],
+    ['aether_read_request', { attention_id: 'a1' }, ['pending request', 'pending requests']],
+    ['aether_view_capture', { run_id: 'r1', action: 'show', artifact_id: 'c1' }, ['session capture', 'session captures']],
+  ])('counts %s as a read', (tool, input, noun) => {
+    const view = assistantView([block({ id: '1:t0', name: `mcp__aether__${tool}`, input, result: {} }, { id: '1:t1', name: tool, input, result: {} })], [])
+    expect([view.actions, readNoun(tool, input), readSummary([...view.groups.values()].flat().flatMap((g) => (g.kind === 'reads' ? g.actions : [])))])
+      .toEqual([[], noun, `Read 2 ${noun[1]}`])
   })
 })
 

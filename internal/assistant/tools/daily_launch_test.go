@@ -37,7 +37,7 @@ func dailyLaunchCard(t *testing.T, actions bool, p protocol.RunLaunchParams) (*p
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, perr, _ := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunLaunch, Params: raw})
+	_, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunLaunch, Params: raw})
 	return card, perr, fc
 }
 

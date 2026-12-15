@@ -30,13 +30,17 @@ func TestConnectorMethodScopesNameRegisteredMethods(t *testing.T) {
 // A connector granted an op's scope, and read, can make every call the op
 // declares: the server admits each method under read or under that scope.
 // Write and control are separate boxes, so a control op cannot lean on
-// write.
+// write. An assistant read no connector may call is declared only by an
+// op that calls it on the assistant's surface alone.
 func TestOpsMethodsFitTheirConnectorScope(t *testing.T) {
 	for _, o := range ops.Ops {
 		if o.Scope == "" {
 			continue
 		}
 		for _, method := range o.Methods {
+			if assistantReads[method] && o.Access {
+				continue
+			}
 			scopes, ok := connectorMethodScopes[method]
 			if !ok {
 				t.Errorf("%s calls %s, which the server refuses to every connector", o.Name, method)

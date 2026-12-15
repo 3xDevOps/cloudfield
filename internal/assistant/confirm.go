@@ -145,10 +145,11 @@ func (s *Service) approver(m *member) func(context.Context, protocol.AssistantCo
 		if err == nil && !claimed {
 			err = fmt.Errorf("card %s is no longer approved", c.ID)
 		}
-		// A pause or resume card reads the session's owner and sandbox, and
-		// a daily card its facts, which can change while it waits. A daily
-		// card is checked as it was stored, the card the person approved.
-		if err == nil && (c.Method == protocol.MethodRunPause || c.Method == protocol.MethodRunResume || tools.Rechecks(c.Method)) {
+		// A pause, resume or review card reads the session's owner, sandbox
+		// or reported success, and a daily card its facts, which can change
+		// while it waits. A daily card is checked as it was stored, the card
+		// the person approved.
+		if err == nil && (rereads(c.Method) || tools.Rechecks(c.Method)) {
 			approved, rpcErr := c, (*protocol.Error)(nil)
 			if tools.Rechecks(c.Method) {
 				stored, readErr := s.Card(context.WithoutCancel(ctx), m.id, c.ID)
@@ -542,7 +543,7 @@ func (c actionCaller) Call(ctx context.Context, method string, params json.RawMe
 		a.Summary = tools.ReversibleSummary(method, params, a.Target.RunID, owner)
 		if rpcErr != nil {
 			rpcErr = &protocol.Error{Code: rpcErr.Code, Message: "look up the owner of session " + a.Target.RunID + ": " + rpcErr.Message}
-			c.record(conv, method, a, nil, rpcErr)
+			c.record(conv, method, a, params, nil, rpcErr)
 			return nil, rpcErr
 		}
 	}
@@ -550,12 +551,14 @@ func (c actionCaller) Call(ctx context.Context, method string, params json.RawMe
 		ctx = grant.WithPass(ctx, *held.pass)
 	}
 	result, rpcErr := c.Caller.Call(ctx, method, params)
-	c.record(conv, method, a, result, rpcErr)
+	c.record(conv, method, a, params, result, rpcErr)
 	return result, rpcErr
 }
 
-// record notes the outcome of a's call in conv.
-func (c actionCaller) record(conv context.Context, method string, a protocol.AssistantAction, result json.RawMessage, rpcErr *protocol.Error) {
+// record notes the outcome of a's call in conv, from what the screen passes
+// of it alone.
+func (c actionCaller) record(conv context.Context, method string, a protocol.AssistantAction, params, result json.RawMessage, rpcErr *protocol.Error) {
+	result, rpcErr = tools.ScreenedReply(method, params, result, rpcErr)
 	a.FinishedAt = time.Now().UTC()
 	body := ""
 	if rpcErr != nil {

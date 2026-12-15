@@ -40,10 +40,13 @@ type checkState struct {
 	LatestChannel string    `json:"latest_channel,omitempty"`
 	LatestBuild   int       `json:"latest_build,omitempty"`
 	LatestHotfix  int       `json:"latest_hotfix,omitempty"`
-	NotesURL      string    `json:"notes_url,omitempty"`
-	Error         string    `json:"error,omitempty"`
-	Failures      int       `json:"failures,omitempty"`
-	NextAt        time.Time `json:"next_at,omitzero"`
+	// LatestCommit and LatestPublished are the verified manifest's.
+	LatestCommit    string    `json:"latest_commit,omitempty"`
+	LatestPublished time.Time `json:"latest_published,omitzero"`
+	NotesURL        string    `json:"notes_url,omitempty"`
+	Error           string    `json:"error,omitempty"`
+	Failures        int       `json:"failures,omitempty"`
+	NextAt          time.Time `json:"next_at,omitzero"`
 	// Pointers are the channel pointers' high-water marks.
 	Pointers selfupdate.Marks `json:"pointers,omitempty"`
 	// Channel is the release channel the latest fields were found on.
@@ -56,6 +59,7 @@ type checkState struct {
 // theirs must not keep.
 func (st *checkState) forget() {
 	st.LatestVersion, st.LatestChannel, st.LatestBuild, st.LatestHotfix, st.NotesURL = "", "", 0, 0, ""
+	st.LatestCommit, st.LatestPublished = "", time.Time{}
 }
 
 // latest is the newest release the check found, in release order.
@@ -291,6 +295,7 @@ func (s *Service) checkLocked(ctx context.Context) checkState {
 	case err == nil:
 		st.LatestVersion, st.NotesURL, st.Error, st.Failures = m.Version, m.NotesURL, "", 0
 		st.LatestChannel, st.LatestBuild, st.LatestHotfix = m.Channel, m.Build, m.Hotfix
+		st.LatestCommit, st.LatestPublished = m.Commit, m.PublishedAt
 		st.NextAt = now.Add(jitter(checkInterval))
 	case errors.Is(err, selfupdate.ErrNoRelease):
 		// The newest release has not published its signed manifest yet:

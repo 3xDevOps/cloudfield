@@ -22,6 +22,19 @@ func (s *Service) refuseConnectorAsk(ctx context.Context, m *member, origin Orig
 	return fmt.Errorf("%w; start a new conversation in Cloudfield to ask from %s", ErrConversationRead, origin.Client)
 }
 
+// admitRead is m.admitRead with the conversation's mark stored first, so
+// it outlasts a restart that turns assistant-access off.
+func (s *Service) admitRead(ctx context.Context, m *member, method string) (func(), *protocol.Error) {
+	passed, perr := m.admitRead(method)
+	if perr != nil {
+		return nil, perr
+	}
+	if err := s.cfg.Store.MarkAssistantOutsideRead(ctx, m.id); err != nil {
+		return nil, &protocol.Error{Code: protocol.CodeInternal, Message: method + ": " + err.Error()}
+	}
+	return passed, nil
+}
+
 // admitRead admits a call of a read behind assistant-access, or refuses
 // it unless the turn running is one the member started, and no adapter a
 // connector's prompt went to may still run: that adapter, and any shell
@@ -51,11 +64,9 @@ func (m *member) admitRead(method string) (passed func(), _ *protocol.Error) {
 // call in it passes without a card. It does once a read behind the
 // assistant-access option passed in it, and a conversation that had a turn
 // before this server process started counts as one that did: the mark is
-// kept in memory. With the option off, no conversation is marked.
+// kept in memory. With the option off, only a conversation whose stored
+// mark says it called such a read is marked.
 func (s *Service) outsideRead(ctx context.Context, m *member) bool {
-	if !s.cfg.Access {
-		return false
-	}
 	m.mu.Lock()
 	conv, fresh, read := m.conv, m.fresh, m.read
 	m.mu.Unlock()
@@ -70,7 +81,7 @@ func (s *Service) outsideRead(ctx context.Context, m *member) bool {
 		slog.Warn("assistant: no conversation record, so it counts as having read outside text", "member", m.id, "error", err)
 		return true
 	}
-	if row.HarnessSessionID != "" {
+	if (s.cfg.Access && row.HarnessSessionID != "") || (!s.cfg.Access && row.OutsideRead) {
 		return true
 	}
 	m.mu.Lock()

@@ -143,34 +143,30 @@ func TestAssistantCannotReachClosedKnowledgeMethods(t *testing.T) {
 		if inTiers || inAccess {
 			t.Errorf("%s is in tiers %v or accessTiers %v", method, inTiers, inAccess)
 		}
-		if _, perr, _ := s.dispatch(t.Context(), protocol.Request{Method: method, Params: json.RawMessage(`{}`)}); perr == nil || perr.Code != protocol.CodeMethodNotFound {
+		if _, perr := s.dispatch(t.Context(), protocol.Request{Method: method, Params: json.RawMessage(`{}`)}); perr == nil || perr.Code != protocol.CodeMethodNotFound {
 			t.Errorf("%s = %v, want method not found", method, perr)
 		}
 	}
 }
 
 // TestKnowledgeReadLowersToTeam: a knowledge read is served only with both
-// options on; its reply passes the screen and, once written, marks the
-// conversation as one that read outside text.
+// options on; its reply passes the screen and, before it is written, marks
+// the conversation as one that read outside text.
 func TestKnowledgeReadLowersToTeam(t *testing.T) {
 	method := protocol.MethodDailyKnowledgeRead
 	params := json.RawMessage(`{"action":"list","workspace_id":"ws-1"}`)
 	marked := false
 	admit := func(context.Context, string) (func(), *protocol.Error) { return func() { marked = true }, nil }
 	off := &Server{Caller: &knowledgeCaller{}, Member: "m1", Access: true, AdmitRead: admit}
-	if _, perr, _ := off.dispatch(t.Context(), protocol.Request{Method: method, Params: params}); perr == nil || perr.Code != protocol.CodeMethodNotFound {
+	if _, perr := off.dispatch(t.Context(), protocol.Request{Method: method, Params: params}); perr == nil || perr.Code != protocol.CodeMethodNotFound {
 		t.Fatalf("read with assistant-actions off = %v, want method not found", perr)
 	}
 	on := &Server{Caller: &knowledgeCaller{}, Member: "m1", Access: true, Actions: true, AdmitRead: admit}
-	out, perr, received := on.dispatch(t.Context(), protocol.Request{Method: method, Params: params})
+	out, perr := on.dispatch(t.Context(), protocol.Request{Method: method, Params: params})
 	if perr != nil || strings.Contains(string(out), "ghp_") || !strings.Contains(string(out), "run the tests [secret]") {
 		t.Fatalf("read = %s, %v; want the item with its token screened", out, perr)
 	}
-	if marked {
-		t.Fatal("the conversation was marked before the reply was written")
-	}
-	received()
 	if !marked {
-		t.Fatal("a written knowledge read left the conversation unmarked")
+		t.Fatal("a returned knowledge read left the conversation unmarked")
 	}
 }

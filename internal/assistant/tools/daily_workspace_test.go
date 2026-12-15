@@ -63,7 +63,7 @@ func adminDispatch(t *testing.T, method, params string) (*protocol.Error, *proto
 		card = &c
 		return nil
 	}}
-	_, perr, _ := s.dispatch(t.Context(), protocol.Request{Method: method, Params: json.RawMessage(params)})
+	_, perr := s.dispatch(t.Context(), protocol.Request{Method: method, Params: json.RawMessage(params)})
 	return perr, card, caller.called()
 }
 
@@ -119,7 +119,7 @@ func TestSecretNameNotOverwrittenFromAssistant(t *testing.T) {
 		`{"workspace_id":"ws-1","set":[{"name":"API_TOKEN","value":"plain"}]}`,
 		`{"workspace_id":"ws-1","unset":["API_TOKEN"]}`,
 	} {
-		_, perr, _ := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodWorkspaceEnvironmentSet, Params: json.RawMessage(p)})
+		_, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodWorkspaceEnvironmentSet, Params: json.RawMessage(p)})
 		if perr == nil || !strings.Contains(perr.Message, want) || slices.Contains(caller.called(), protocol.MethodWorkspaceEnvironmentSet) {
 			t.Fatalf("%s = %v, calls %v; want the server's refusal and no write", p, perr, caller.called())
 		}

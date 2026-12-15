@@ -75,9 +75,9 @@ function isRead(tool: string): boolean {
   return tool in readTools || /^aether_(?:list|get)_/.test(tool)
 }
 
-export function readNoun(tool: string): [string, string] {
+export function readNoun(tool: string, input: Record<string, unknown> = {}): [string, string] {
   const known = readTools[tool]
-  if (known) return known
+  if (known) return typeof known === 'function' ? known(input) : known
   const words = tool.replace(/^aether_(?:list|get)_/, '').replace(/_/g, ' ')
   return [words, words]
 }
@@ -85,7 +85,7 @@ export function readNoun(tool: string): [string, string] {
 export function readSummary(actions: AssistantAction[]): string {
   const counts = new Map<string, { noun: [string, string]; n: number }>()
   for (const action of actions) {
-    const noun = readNoun(action.tool)
+    const noun = readNoun(action.tool, action.input)
     const entry = counts.get(noun[0]) ?? { noun, n: 0 }
     entry.n++
     counts.set(noun[0], entry)

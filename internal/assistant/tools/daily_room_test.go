@@ -50,7 +50,7 @@ func dailyRoomCard(t *testing.T, caller Caller, method string, params any) (*Ser
 		return nil
 	}}
 	raw, _ := json.Marshal(params)
-	_, perr, _ := s.dispatch(t.Context(), protocol.Request{Method: method, Params: raw})
+	_, perr := s.dispatch(t.Context(), protocol.Request{Method: method, Params: raw})
 	return s, card, perr
 }
 

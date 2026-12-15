@@ -18,11 +18,10 @@ import (
 )
 
 // newAccessQueueWorld is a queueWorld whose server has assistant-access on
-// and whose tool socket serves testRead and the card method testReview.
+// and whose tool socket serves testRead and run.review.
 func newAccessQueueWorld(t *testing.T) *queueWorld {
 	t.Helper()
 	t.Cleanup(tools.AccessMethodForTest(testRead, false, secretscreen.Shape{Fields: []string{"title"}}))
-	t.Cleanup(tools.AccessMethodForTest(testReview, true, secretscreen.Shape{Fields: []string{"state"}}))
 	w := newIdleWorld(t)
 	w.access = true
 	w.start()
@@ -88,13 +87,13 @@ func TestConnectorTurnCannotCallAccessReads(t *testing.T) {
 	wantRefused(t, w.call(testRead), testRead+" is not available to connector turns")
 }
 
-// TestConnectorTurnRaisesNoMarkReviewedCard: a card method behind
-// assistant-access, which run.review is, is refused in a connector turn
-// before any card.
+// TestConnectorTurnRaisesNoMarkReviewedCard: run.review, a card method
+// behind assistant-access, is refused in a connector turn before any
+// card.
 func TestConnectorTurnRaisesNoMarkReviewedCard(t *testing.T) {
 	w := newAccessQueueWorld(t)
 	w.running("k0", chatGPT())
-	wantRefused(t, w.call(testReview), testReview+" is not available to connector turns")
+	wantRefused(t, w.call(protocol.MethodRunReview), protocol.MethodRunReview+" is not available to connector turns")
 	if cards, err := w.svc.openCards(t.Context(), w.member); err != nil || len(cards) != 0 {
 		t.Fatalf("cards = %+v, %v; want none", cards, err)
 	}
@@ -125,6 +124,35 @@ func TestConnectorPromptIsRefusedOnAMarkedConversation(t *testing.T) {
 		t.Fatalf("connector prompt on a marked conversation = %v", err)
 	}
 	if _, err = w.svc.Reset(t.Context(), w.member); err != nil {
+		t.Fatal(err)
+	}
+	e, err := w.svc.Prompt(t.Context(), w.member, "run echo hi", "k2", nil, chatGPT())
+	if err != nil {
+		t.Fatalf("connector prompt in a new conversation = %v", err)
+	}
+	w.until(e.ID, protocol.AssistantQueueDone)
+}
+
+// TestConnectorStaysRefusedWithAccessTurnedOff: a conversation that read
+// outside text keeps refusing a connector's prompt after the server
+// restarts with assistant-access off; a new one lets it.
+func TestConnectorStaysRefusedWithAccessTurnedOff(t *testing.T) {
+	w := newAccessQueueWorld(t)
+	member := w.running("k0", Door(protocol.AssistantDoorPhone))
+	if err := w.call(testRead); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.svc.Cancel(t.Context(), w.member); err != nil {
+		t.Fatal(err)
+	}
+	w.until(member.ID, protocol.AssistantQueueFailed)
+	w.crash()
+	w.access = false
+	w.start()
+	if _, err := w.svc.Prompt(t.Context(), w.member, "run echo hi", "k1", nil, chatGPT()); !errors.Is(err, ErrConversationRead) {
+		t.Fatalf("connector prompt on a marked conversation with access off = %v, want refused", err)
+	}
+	if _, err := w.svc.Reset(t.Context(), w.member); err != nil {
 		t.Fatal(err)
 	}
 	e, err := w.svc.Prompt(t.Context(), w.member, "run echo hi", "k2", nil, chatGPT())

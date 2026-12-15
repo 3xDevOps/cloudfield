@@ -19,6 +19,9 @@ func refusedLaunch(t *testing.T, err error, why string) {
 	if !errors.As(err, &perr) || perr.Code != protocol.CodeInvalidParams || !strings.Contains(perr.Message, why) {
 		t.Fatalf("launch = %v, want invalid params saying %q", err, why)
 	}
+	if got, want := string(perr.Data), `{"reason":"invalid_branch_name","field":"branch"}`; got != want {
+		t.Fatalf("launch refusal data = %s, want %s", got, want)
+	}
 }
 
 // waitBranchSettled waits until the server has made run's branch name

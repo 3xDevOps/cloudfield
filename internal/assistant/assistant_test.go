@@ -155,10 +155,22 @@ func (m *memStore) ResetAssistantSession(_ context.Context, id domain.MemberID) 
 		row = &store.AssistantSession{MemberID: id}
 		m.rows[id] = row
 	}
-	row.Agent, row.HarnessSessionID, row.DefaultModel, row.Temporary = "", "", "", false
+	row.Agent, row.HarnessSessionID, row.DefaultModel, row.Temporary, row.OutsideRead = "", "", "", false, false
 	row.Generation++
 	m.keys = map[string]bool{}
 	return row.Generation, nil
+}
+
+func (m *memStore) MarkAssistantOutsideRead(_ context.Context, id domain.MemberID) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	row := m.rows[id]
+	if row == nil {
+		row = &store.AssistantSession{MemberID: id}
+		m.rows[id] = row
+	}
+	row.OutsideRead = true
+	return nil
 }
 
 func (m *memStore) SetAssistantTemporary(_ context.Context, id domain.MemberID, temporary bool) error {

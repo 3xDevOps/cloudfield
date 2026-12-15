@@ -82,6 +82,10 @@ const (
 	// server's assistant-actions option is on, so it lists the actions
 	// behind it.
 	AssistantActionsEnv = "CLOUDFIELD_ASSISTANT_ACTIONS"
+	// AssistantImagesEnv is "1" in the assistant's bridge, beside
+	// AssistantAccessEnv, for an agent that passes a tool's image content
+	// to its model, so a capture is shown as a picture, not as text.
+	AssistantImagesEnv = "CLOUDFIELD_ASSISTANT_IMAGES"
 	// HarnessEnv names the run's harness in its container.
 	HarnessEnv = "AETHER_HARNESS"
 	// SubsessionEnv is "1" in the container of a run another run started.

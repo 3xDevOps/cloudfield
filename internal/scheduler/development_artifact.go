@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -23,6 +24,16 @@ import (
 const maxDevelopmentCaptures = 64
 const maxDevelopmentCaptureBytes int64 = 128 << 20
 
+// NoLiveCapturesError answers for a session whose record is gone, and
+// with it its live captures.
+type NoLiveCapturesError struct{ Run domain.RunID }
+
+func (e *NoLiveCapturesError) Error() string {
+	return "captures not found: session " + string(e.Run) + " has no live captures"
+}
+
+func (e *NoLiveCapturesError) Is(target error) bool { return target == fs.ErrNotExist }
+
 // Captures are the only browser-derived data under the existing read-only run
 // mount. Browser journals, profiles and private sockets never live here.
 func (s *Scheduler) captureDir(id domain.RunID) (string, error) {
@@ -35,6 +46,9 @@ func (s *Scheduler) captureDir(id domain.RunID) (string, error) {
 	s.mu.Unlock()
 	if dir == "" {
 		sc, err := s.readSidecar(id)
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", &NoLiveCapturesError{Run: id}
+		}
 		if err != nil {
 			return "", err
 		}

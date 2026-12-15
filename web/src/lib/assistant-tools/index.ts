@@ -1,9 +1,11 @@
 import { core } from './core'
+import { reads } from './reads'
 import { daily } from './daily'
 import type { ToolRow } from './row'
 
 export const toolRows: Record<string, ToolRow> = {
   ...core,
+  ...reads,
   ...daily,
 }
 

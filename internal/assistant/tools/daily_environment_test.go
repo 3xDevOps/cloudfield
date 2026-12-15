@@ -131,7 +131,7 @@ func TestRecipeDraftTimeIsTheServers(t *testing.T) {
 			card = &c
 			return nil
 		}}
-		_, perr, _ := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodDailyEnvironment, Params: json.RawMessage(params)})
+		_, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodDailyEnvironment, Params: json.RawMessage(params)})
 		if perr == nil || card != nil || len(caller.calls) > 0 {
 			t.Errorf("%s = %v, card %+v, calls %v; want it refused before any card", params, perr, card, caller.calls)
 		}

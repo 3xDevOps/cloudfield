@@ -64,7 +64,7 @@ func answerCardAdmitted(t *testing.T, actions, grants bool, admit func(context.C
 			return nil
 		}}
 	raw, _ := json.Marshal(p)
-	_, perr, _ := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodQuestionAnswer, Params: raw})
+	_, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodQuestionAnswer, Params: raw})
 	return card, perr
 }
 
@@ -230,7 +230,7 @@ func TestAssistantCannotDismissAPersonOnlyQuestion(t *testing.T) {
 		return nil
 	}}
 	raw, _ := json.Marshal(protocol.QuestionDismissParams{QuestionID: "q-1"})
-	_, perr, _ := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodQuestionDismiss, Params: raw})
+	_, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodQuestionDismiss, Params: raw})
 	want := "question.dismiss: question q-1 is for a person, so the Assistant cannot dismiss it, even on a card; open it in Needs you: /?page=needs-you&id=q-1"
 	if perr == nil || perr.Code != protocol.CodeDenied || perr.Message != want || card != nil {
 		t.Fatalf("dismiss of a person-only question = %v, card %+v; want %q", perr, card, want)

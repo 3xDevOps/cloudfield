@@ -80,7 +80,7 @@ func dispatchCard(t *testing.T, run, method, params string) ([]protocol.Assistan
 		cards = append(cards, c)
 		return errors.New("declined")
 	}}
-	_, rpcErr, _ := s.dispatch(t.Context(), protocol.Request{Method: method, Params: json.RawMessage(params)})
+	_, rpcErr := s.dispatch(t.Context(), protocol.Request{Method: method, Params: json.RawMessage(params)})
 	return cards, caller.called(), rpcErr
 }
 
@@ -407,7 +407,7 @@ func TestDailySessionOffNotServed(t *testing.T) {
 	for _, method := range methods {
 		caller := &launchListCaller{sessionCaller{run: sessionRun("")}}
 		s := &Server{Caller: caller, Member: "m1", Access: true, AdmitRead: allowReads, Confirm: func(context.Context, protocol.AssistantConfirmation) error { return nil }}
-		_, rpcErr, _ := s.dispatch(t.Context(), protocol.Request{Method: method, Params: json.RawMessage(`{"run_id":"run-1"}`)})
+		_, rpcErr := s.dispatch(t.Context(), protocol.Request{Method: method, Params: json.RawMessage(`{"run_id":"run-1"}`)})
 		if rpcErr == nil || rpcErr.Code != protocol.CodeMethodNotFound || len(caller.called()) != 0 || s.Reachable(method, nil) == nil {
 			t.Errorf("%s with assistant-actions off = %v, called %v; want method not found", method, rpcErr, caller.called())
 		}

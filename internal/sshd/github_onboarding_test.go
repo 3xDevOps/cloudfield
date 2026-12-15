@@ -34,6 +34,11 @@ type githubRepositoryFixture struct {
 	// betweenPages runs between MemberPullRequestSnapshot's two pages.
 	betweenPages func()
 	lookups      []string
+	// details is what MemberPullDetails reads.
+	details githubservice.PullDetails
+	// checkLog and queue are what MemberCheckLog and MemberMergeQueue read.
+	checkLog githubservice.CheckLog
+	queue    githubservice.PullQueue
 }
 
 func newGitHubRepositoryFixture() *githubRepositoryFixture {

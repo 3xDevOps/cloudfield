@@ -175,6 +175,9 @@ type calls struct {
 	read, act Call
 	surface   Surface
 	long      *LongCalls
+	// access is the server's assistant-access option, on the assistant's
+	// surface.
+	access bool
 	// actions is the server's assistant-actions option, with
 	// assistant-access, on the assistant's surface.
 	actions bool
@@ -287,6 +290,10 @@ func opOf[In any](name, title string, scope Scope, idempotent bool, next, does s
 					m["write"] = writeDone
 				}
 			}
+			var picture []mcp.Content
+			if p, ok := out.(pictured); ok {
+				out, picture = p.result, []mcp.Content{&mcp.ImageContent{Data: p.png, MIMEType: "image/png"}}
+			}
 			b, err := json.Marshal(out)
 			if err != nil {
 				return failed(fmt.Errorf("encode result: %w", err)), nil, nil
@@ -295,7 +302,7 @@ func opOf[In any](name, title string, scope Scope, idempotent bool, next, does s
 			if summary != "" {
 				text = summary + "\n" + text
 			}
-			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, out, nil
+			return &mcp.CallToolResult{Content: append([]mcp.Content{&mcp.TextContent{Text: text}}, picture...)}, out, nil
 		})
 	}
 	return Op{Name: name, Title: title, Scope: scope, Idempotent: idempotent, Does: does, add: add}
@@ -438,25 +445,33 @@ var Ops = slices.Concat(
 	askOps,
 	assistantOps,
 	preferenceOps,
+	filesOps,
+	teamOps,
+	serverStateOps,
+	settingsOps,
+	linearOps,
+	screensOps,
+	pullRequestOps,
+	captureOps,
 )
 
 // RegisterConnector adds to srv the ops a ChatGPT or Claude connector
 // serves whose scope is granted, so tools/list shows none the connector
 // cannot call. long, when set, bounds the calls that run long.
 func RegisterConnector(srv *mcp.Server, call Call, granted func(Scope) bool, long *LongCalls) {
-	register(srv, Connector, call, long, false, func(o Op) bool { return o.Scope != "" && granted(o.Scope) })
+	register(srv, Connector, call, long, false, false, func(o Op) bool { return o.Scope != "" && granted(o.Scope) })
 }
 
 // RegisterAssistant adds to srv every op the assistant offers; those
 // behind the assistant-access option only with access, and those behind
 // assistant-actions only with actions as well.
 func RegisterAssistant(srv *mcp.Server, call Call, access, actions bool) {
-	register(srv, Assistant, call, nil, access && actions, func(o Op) bool {
+	register(srv, Assistant, call, nil, access, access && actions, func(o Op) bool {
 		return o.Tier != TierNone && (access || !o.Access) && (access && actions || !o.Daily)
 	})
 }
 
-func register(srv *mcp.Server, s Surface, call Call, long *LongCalls, actions bool, offered func(Op) bool) {
+func register(srv *mcp.Server, s Surface, call Call, long *LongCalls, access, actions bool, offered func(Op) bool) {
 	for _, o := range Ops {
 		if !offered(o) {
 			continue
@@ -475,7 +490,7 @@ func register(srv *mcp.Server, s Surface, call Call, long *LongCalls, actions bo
 		annotations := &mcp.ToolAnnotations{ReadOnlyHint: o.ReadOnly(), DestructiveHint: new(o.Destructive),
 			IdempotentHint: o.Idempotent, OpenWorldHint: new(o.OpenWorld)}
 		o.add(srv, &mcp.Tool{Name: o.Name, Title: o.Title, Description: o.description(s), Annotations: annotations},
-			calls{read: declared(ScopeRead), act: declared(o.Scope), surface: s, long: long, actions: actions}, o)
+			calls{read: declared(ScopeRead), act: declared(o.Scope), surface: s, long: long, access: access, actions: actions}, o)
 	}
 }
 

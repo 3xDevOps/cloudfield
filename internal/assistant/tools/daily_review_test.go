@@ -58,7 +58,7 @@ func reviewCard(t *testing.T, caller *reviewCaller) (*Server, protocol.Assistant
 		return nil
 	}}
 	raw, _ := json.Marshal(protocol.RunReviewParams{RunID: "run-1", Action: protocol.RunReviewComplete})
-	if _, perr, _ := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunReview, Params: raw}); perr != nil || card == nil {
+	if _, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunReview, Params: raw}); perr != nil || card == nil {
 		t.Fatalf("review card = %v, %+v", perr, card)
 	}
 	return s, *card

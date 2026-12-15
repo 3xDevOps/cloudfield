@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -65,10 +64,20 @@ func New(homes *memberhome.Manager) *Service {
 // Credentials is server-only: callers must never persist or expose its token.
 // Each call verifies the active native account, rather than trusting a cached login.
 func (s *Service) Credentials(ctx context.Context, member domain.MemberID) (string, Account, error) {
+	return s.credentials(ctx, member, s.homes.ReadCredential)
+}
+
+// existingCredentials is Credentials that makes no home for a member who
+// has none.
+func (s *Service) existingCredentials(ctx context.Context, member domain.MemberID) (string, Account, error) {
+	return s.credentials(ctx, member, s.homes.ReadExistingCredential)
+}
+
+func (s *Service) credentials(ctx context.Context, member domain.MemberID, read func(domain.MemberID, string, int64) ([]byte, error)) (string, Account, error) {
 	if s.homes == nil {
 		return "", Account{}, errors.New("github: member homes unavailable")
 	}
-	data, err := s.homes.ReadCredential(member, credentialPath, credentialLimit)
+	data, err := read(member, credentialPath, credentialLimit)
 	if err != nil {
 		// Native file errors can contain attacker-controlled symlink destinations.
 		return "", Account{}, errors.New("github: cannot read native gh credentials safely")
@@ -299,7 +308,7 @@ func parseCredential(data []byte) (string, string, error) {
 	}
 	active, ok := hosts["github.com"]
 	if !ok || !ValidLogin(active.User) {
-		return "", "", errors.New("github: no active github.com account in native gh credentials; connect GitHub")
+		return "", "", fmt.Errorf("%w: no active github.com account in native gh credentials; run cloudfield github connect", ErrNoLogin)
 	}
 	// gh keeps the active token at the host root. Some multi-account stores
 	// keep it only under users; never choose an arbitrary saved account.
@@ -334,30 +343,16 @@ func (s *Service) fetch(ctx context.Context, token, path, etag string, dst any) 
 func (s *Service) request(ctx context.Context, token, method, path string, payload []byte, etag string, dst any) (header http.Header, notModified bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, method, "https://api.github.com"+path, bytes.NewReader(payload))
-	if err != nil || req.URL.Scheme != "https" || req.URL.Host != "api.github.com" || req.URL.User != nil {
-		return nil, false, errors.New("github: invalid API request")
+	req, err := apiRequest(ctx, token, method, path, payload)
+	if err != nil {
+		return nil, false, err
 	}
-	if payload != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	req.Header.Set("User-Agent", "Aether")
 	if etag != "" {
 		req.Header.Set("If-None-Match", etag)
 	}
 	response, err := s.client.Do(req)
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, false, fmt.Errorf("github: API request: %w", ctx.Err())
-		}
-		var timeout net.Error
-		if errors.As(err, &timeout) && timeout.Timeout() {
-			return nil, false, unreachableError("github: API request timed out")
-		}
-		return nil, false, unreachableError("github: API request failed")
+		return nil, false, transportError(ctx, err)
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode == http.StatusNotModified && etag != "" {
@@ -377,6 +372,22 @@ func (s *Service) request(ctx context.Context, token, method, path string, paylo
 		return nil, false, errors.New("github: invalid API response")
 	}
 	return response.Header, false, nil
+}
+
+// apiRequest is a request for path on GitHub's API host with token.
+func apiRequest(ctx context.Context, token, method, path string, payload []byte) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, method, "https://api.github.com"+path, bytes.NewReader(payload))
+	if err != nil || req.URL.Scheme != "https" || req.URL.Host != "api.github.com" || req.URL.User != nil {
+		return nil, errors.New("github: invalid API request")
+	}
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	req.Header.Set("User-Agent", "Aether")
+	return req, nil
 }
 
 type repositoryResponse struct {

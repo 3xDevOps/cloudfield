@@ -24,7 +24,7 @@ func TestMarkedConversationSkipsTheLaunchReplay(t *testing.T) {
 			return nil
 		}, Follow: func(_ context.Context, run string) { followed = append(followed, run) }}
 	raw, _ := json.Marshal(protocol.TemplateLaunchParams{WorkspaceID: "ws-1", Name: "triage", Params: map[string]string{"issue": "42"}, IdempotencyKey: "k-done"})
-	if _, perr, _ := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodTemplateLaunch, Params: raw}); perr != nil {
+	if _, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodTemplateLaunch, Params: raw}); perr != nil {
 		t.Fatal(perr)
 	}
 	if !carded || len(atCard) != 0 || !slices.Equal(caller.launches, []string{"k-done replay=false"}) {

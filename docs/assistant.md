@@ -417,34 +417,117 @@ role, checked on every call. With the option off, the assistant's tools do not
 list them, its tool socket answers `method not found: <method>`, and a card
 approved for one fails with that error and runs nothing.
 
-Before a read reaches your model provider, Cloudfield removes credential files
-and text shaped like known tokens, keys and passwords; a secret printed in
-another form, in a terminal, a log or a page, and anything in a picture, is not
-removed. A credential file is one whose path, at any depth, has a part named
-`.env`, `.env.*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `.netrc`,
-`.git-credentials`, `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`, an agent's
-sign-in file such as `credentials.json` or `oauth_creds.json`, `hosts.yml` in a
-`gh` folder, or anything in a `.ssh` folder but `*.pub`; reading one answers
-`credential file: not read`, and so does a file holding a `-----BEGIN` line
-or one the server returns cut short.
-Text such as `ghp_…`, `github_pat_…`, `sk-…`, `xoxb-…`, `Bearer …`, a PEM block,
-the value of an `Authorization:` header or the value of `DB_PASSWORD=…` reads
-`[secret]`; an unquoted value, or a quoted one whose closing quote is missing,
-is blanked to the end of its line. A link keeps its host and path; its user
-name, password, query and fragment are dropped, a path part longer than 24
-characters or holding anything but letters, `.`, `-`, `_` and `~` reads `*`,
-and a link whose host is not a plain name or address reads `[secret]` whole.
-The screen blanks too much rather than let a secret through, so terminal and
-log text the assistant reads may have whole lines or parts of lines replaced
-by `[secret]` or `*`. Each read returns only the fields it lists.
+Cloudfield removes common secret shapes from text the Assistant reads through
+the new reads, refuses the credential files it lists below, and returns no
+environment variables. A secret in an unlisted file or an unusual form can
+still pass.
 
-After one of these reads returns text to the assistant, a result or an error,
-it asks before every action for the rest of that conversation: grants, approval
-rules and auto-approval pass nothing in it, and a pause, resume, watch or saved
-preference shows its card too. A read refused whole, such as
+A credential file is one whose path, at any depth and in any case, has a part
+that is:
+
+- a login file: `.netrc`, `_netrc`, `.authinfo`, `.authinfo.gpg`,
+  `.git-credentials`, `hosts.yml` in a `gh` folder, hub's `.config/hub`,
+  `glab-cli/config.yml`, `.fly/config.yml`, `.htpasswd`, `.vault-token`,
+  `.pgpass`, `.my.cnf`, `.mylogin.cnf`, `.s3cfg`, `.boto`, `.passwd-s3fs`,
+  `.dockercfg`, `.docker/config.json`, 1Password's `op/config`,
+  `rclone.conf`, `.smbcredentials`, `ngrok.yml`, `.fetchmailrc`, `.msmtprc`
+- a private key or key store: anything in `.ssh` or `.gnupg` and any name
+  starting `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519` or `id_xmss`, but a
+  `*.pub` public key,
+  `private_key`, `secring.*`, `*private*.asc`, `*.key`, `*.pem`, `*.p8`,
+  `*.pk8`, `*.p12`, `*.pkcs12`, `*.pfx`, `*.jks`, `*.jceks`, `*.bks`,
+  `*.keystore`, `*.keychain`, `*.keychain-db`, `*.snk`, `*.ppk`, `*.kdbx`,
+  `*.kdb`, age's `keys.txt`, `*.ovpn`, `wg0.conf` and the like, `*.conf` in a
+  `wireguard` folder
+- a package manager's credentials: `.npmrc`, `.yarnrc`, `.yarnrc.yml`,
+  `.pypirc`, `pip.conf`, `pip.ini`, `pypoetry/auth.toml`, `.m2/settings.xml`,
+  `settings-security.xml`, `.gradle/gradle.properties`, `key.properties`,
+  NuGet's user `NuGet.Config`, `credentials.toml`, `.credentials`,
+  `.bundle/config`, `.gem/credentials`
+- a cloud CLI's credentials: anything in `.kube`, `.aws`, `.azure`, `gcloud`,
+  `.oci` or `.cloudflared`, `kubeconfig`, `*.kubeconfig`,
+  `application_default_credentials.json`, `serviceAccountKey.json`,
+  `service-account*.json`, `service_account*.json`, `client_secret*.json`,
+  `.wrangler/config`, `doctl/config.yaml`, `.databrickscfg`,
+  `hcloud/cli.toml`, `scw/config.yaml`, `configstore/firebase-tools.json`,
+  `.supabase/access-token`
+- infrastructure state, plans or variables: `*.tfstate` and its backups
+  (`*.tfstate.*`), `tfplan`, `*.tfplan`, `*.tfvars`, `*.tfvars.json`,
+  `*.pkrvars.hcl`, `.terraformrc`, `terraform.rc`, `credentials.tfrc.json`,
+  anything in `.pulumi`, Ansible's `.vault_pass*` and `vault_pass*`
+- a shell or REPL history: `.bash_history` and every other `.*_history`, with
+  any `-` suffix, `python_history`, `fish_history`,
+  `ConsoleHost_history.txt`, `.history`, `.zhistory`, `.histfile`, `history`
+  in a `zsh` or `bash` folder, anything in `.bash_sessions` or
+  `.zsh_sessions`, `.dbshell`
+- a dotenv file: `.env`, `.env.*`, `.env-*`, `.env_*`, `.env~`, `#.env#`,
+  `*.env`, `.envrc`, `.envrc.*`, anything in `.envs`, `.flaskenv`,
+  `.dev.vars`, `.dev.vars.*`, `env.local`, `env.production`,
+  `env.development`
+- an app's secrets: `secrets.yml`, `secrets.yaml`, `secrets.json`,
+  `secret.yml`, `secret.yaml`, `secret.json`, `secrets.toml`, `secrets.properties`, `secrets.ini`, `secrets.xml`,
+  `secrets.txt`, `.secrets`, `.secret`, `local.settings.json`,
+  `local_settings.py`, `settings_local.py`, `wp-config.php`,
+  `dataSources.local.xml`, `.vscode/sftp.json`, `sftp-config.json`,
+  `.ftpconfig`
+- a database: `*.db`, `*.db3`, `*.sqlite`, `*.sqlite3`, `*.sqlitedb`,
+  `*.s3db`, `*.sl3`, `*.duckdb`, `*.realm`, `*.mdb`, `*.accdb`, `*.mdf`,
+  `*.ldf` and their side files, Redis's `dump.rdb`, a browser's
+  `Login Data`, `Web Data`, `Cookies` in a `Default` or `Profile …` folder,
+  and Firefox's `logins.json`
+- an agent's sign-in file, such as `credentials.json` or `oauth_creds.json`
+
+Reading one answers `credential file: not read`, and so does a file the server
+returns cut short, or any reply holding a `-----BEGIN` line in any of its
+fields, listed or not; a line starting `-----BEGIN ` counts without its
+closing dashes. A listing,
+such as a file tree, leaves out every credential file at any depth. Source
+and config files with ordinary names, such as `settings.go`, `config.yaml`,
+`gradle.properties`, `settings.py` or `*.sql`, stay readable.
+
+Each read returns only the fields it lists. A field's value, unless it is a
+number, `true`, `false` or `null`, reads `[secret]`
+when its name, or the `name`, `key`, `variable` or `var` field beside it,
+has a word such as password, passwd, pwd, pass, passphrase, secret, token,
+key, auth, credential, cookie, session or private, or a joined form such as
+`apiKey`, but for a few listed fields that hold no secret: a file entry's
+`kind`, a session list's ids and sizes, a mirror's `auth` mode, and a
+Linear `url_key` or team `key`; a field a read marks as an environment
+reads `[secret]` whole, names and values, whatever it holds, `true`,
+`false` and `null` too. The lines of an array are judged together, so a value
+continued on later lines reads `[secret]` whole.
+
+Text such as `ghp_…`, `github_pat_…`, `sk-…`, `sk_live_…`, `xoxb-…`, `glpat-…`,
+`npm_…`, `AKIA…`, `AIza…`, a JWT, `Bearer …`, a PEM block, a run of 48 or more
+base64 or hex characters, the value of an `Authorization:` header, the
+password in `-u user:…` or `user:…@host`, and the value of `--password …`,
+`<password>…</password>`, `DB_PASSWORD=…` or `X-Api-Key: …`, or of any flag,
+element or `NAME=` or `NAME:` whose name has one of the words above, reads
+`[secret]`. A 40-character git commit hash stays; a 64-character SHA-256
+digest does not. A quoted value is blanked to its closing quote, on a later line
+too, or to the end of its line when the quote is missing; an unquoted value to
+the end of its line, a YAML block value (`password: |`) with its indented
+lines, and a line ending in `\` with the line after it. A link keeps its host
+and path; its user name, password, query and fragment are dropped, a path part
+longer than 24 characters or holding anything but letters, `.`, `-`, `_` and
+`~` reads `*`, and a link whose host is not a plain name or address reads
+`[secret]` whole. The screen blanks too much rather than let a secret through,
+so terminal and log text the assistant reads through the new reads, and only
+those, may have whole lines or parts of lines replaced by `[secret]` or `*`.
+An error such a read returns is screened the same way before it reaches the
+assistant, a card or the conversation's record, and one holding a
+`-----BEGIN` line, in its message or in data that never leaves the server,
+reads `credential file: not read` instead.
+
+After one of these reads returns text, a result or an error, the assistant asks
+before every action for the rest of the conversation the read started in, even
+when the call that made the read hung up before the reply was sent: grants,
+approval rules and auto-approval pass nothing in it, and a pause, resume, watch
+or saved preference shows its card too. A read refused whole, such as
 `credential file: not read`, returns none. A conversation that had a turn
-before the server last started counts as one that did. **New conversation**
-starts one that has not.
+before the server last started counts as one that did. After a restart with
+the option off, a conversation that called one of these reads, whatever it
+returned, still counts. **New conversation** starts one that has not.
 
 Only a turn you started reads: a turn a connector such as ChatGPT started gets
 `<method> is not available to connector turns`. A connector cannot ask in a
@@ -452,6 +535,173 @@ conversation that read: `assistant.ask` answers `this conversation has read
 session content; start a new conversation in Cloudfield to ask from <connector>`,
 and a connector prompt already queued fails with that error when its turn
 comes.
+
+**Files** (`aether_session_files`): a directory's entries, a file, or every
+path, from a session's checkout or a workspace's base branch, and a session's
+branch, head, upstream branch and changed files. A file reads in pages of
+24 KiB, a directory in pages of 200 entries, and the path list in pages of 500;
+the path list stops at 50,000 paths or 8 MiB of names and then sets
+`truncated`. A binary file, such as UTF-16 text, returns its size and no
+content. Git status reads a running session's checkout with `git` under
+`GIT_OPTIONAL_LOCKS=0`, so it writes nothing there, runs no `gh`, and gives no
+remote URL and no command output: a failed command answers `run.git.status: git
+exited <code>`. Searching file contents and diffs are not offered.
+
+**Evidence** (`aether_session_evidence`): a session's evidence packets, then one
+packet's changed files, sources, capture details, expiry, objective,
+verification notes and open facts; not its patch or transcript. Its changed
+files leave out credential files.
+
+Session rows, from the assistant and from connectors, carry `owner_id`,
+`controller_id` and `launched_by_id`; with the option on, the assistant's rows
+also name those members. The tool `aether_team_state` reads who is online and
+which sessions they watch (`roster`), the closed questions of your sessions and
+how each was answered (`questions`), a session's side questions (`side`), who
+controls a session and who watches it (`room`), your own launches waiting for
+room (`waiting`), and a workspace's schedules (`schedules`), at most 30 rows an
+answer. It reads no one else's waiting launch: the tool socket refuses
+`launch.waiting.list` with any params, as
+`launch.waiting.list: invalid params: this method takes no params`.
+
+**Server state** (`aether_server_state`) reads, each as it answers you in the
+dashboard or CLI: the version and update state (`server.update_status`), disk
+(`server.disk`), capacity (`server.capacity`), load (`system.stats`), what held
+a session's VM back for CPU (`run.held`), hosts (`host.list`), the edge
+(`server.edge`), Sysbox (`server.sysbox.status`, server admins only), a
+workspace's cost and budget (`cost.report`, `budget.get`) and audit history
+(`audit.list`, at most 50 rows through the tool, 200 by `limit` in a call
+straight to the tool socket). Load is the latest sample and the last hour's
+least, mean and greatest load, CPU, available memory and pressure, with the ten
+busiest containers you can see; it never returns the samples. The assistant
+never forces a release check: its socket answers `server.update_status: invalid
+params: json: unknown field "refresh"`. With the version come the newest
+release's commit and publication time from its signed manifest, and its notes:
+the body of its GitHub release, cut at 16 KiB. The notes are not signed, so the
+assistant reads them as untrusted text.
+
+**Your settings and accounts** (`aether_my_settings`): who reaches a
+workspace, if you administer it; your grant and the workspace's ceiling; your
+notification settings; your Slack link; your connectors; your agent logins;
+the devices you can see; the brief a new session of yours gets; and a
+workspace's mirror state. It never reads a workspace's environment values or
+setup script, your agent config files or your home folder:
+`workspace.environment.get` and every `config.*` and `home.*` method answer
+`method not found`.
+
+**Linear** (`aether_linear`): with the personal API key you saved in
+**Settings → Connections → Linear** ([linear.md](linear.md)), your connection,
+your teams, up to 50 open issues assigned to you with each one's title, link,
+state, team, assignee and last update, and one issue by identifier with its
+title, link and state. It never reads an issue's description. The key stays
+on the server, and a Linear key in any reply reads `[secret]`. Without a key,
+the read answers `Linear is not connected: save a personal API key in Settings
+→ Connections → Linear`. Only you save or remove the key.
+
+**Terminals and browser.** In a session you may steer, the assistant reads the
+dev terminals and the preview browser as text: the terminals, their recent
+output and what their screen shows; the browser's state, its open pages and
+each page's console and network requests; who controls a terminal or the
+browser; and the ports the session listens on. The tool
+`aether_session_screens` reads terminal output 600 bytes at a time and cuts
+each text at 600 characters, a terminal or process name at 80; a screen keeps
+its last 600 characters, ending on the cursor's row, where the newest output
+is, or on a full-screen program's last row. A call straight to the tool socket gets what the server returns, screened:
+up to 8 KiB of output (`max_bytes`), one page of a screen of up to 256 cells,
+and up to 100 console or network entries. It never gets terminal bytes, screen
+cells or colours: the tool socket refuses `dev.terminal.output` with `format`
+and `dev.terminal.wait` with `contains`, answering `invalid params: json:
+unknown field "format"` or `"contains"`. A read starts no released sandbox and
+no browser and takes no control; nothing the assistant can call types, clicks,
+navigates, snapshots a page or takes a screenshot.
+
+**Pull requests** (`aether_pull_request`, method `pr.details`): a pull
+request's state, head commit, additions, deletions, changed files and the
+check runs on its head, with their ids; with `files`, its changed files, 100 a
+page, without credential files. The assistant reads the title, cut at 600
+characters, and each check name, check app and file path, cut at 200, as
+untrusted text. Name a session (`run_id`) for the latest pull
+request it recorded, which needs what `run.pr.feedback` on that session needs:
+you see the session, and its agent login is yours or shared with you. Or name
+a `repository` and `number` in the GitHub origin of a workspace you can see;
+any other repository answers `not found: only a workspace's own repository`.
+Every read uses your own GitHub sign-in, read again on each call, so signing
+out or switching accounts applies to the next read; `read_as` names the
+account, and `account` says `session` when you launched the session, `you`
+otherwise. Each read costs one extra GitHub API request to verify the
+sign-in, and a read with `files` one more to check that the pull request did
+not move while it was read; if it did, the read fails with `github: pull
+request <owner/name>#<number> changed while it was read; read it again`. Without one it fails with the real error and `connect GitHub in
+Settings → GitHub or with cloudfield github connect`
+([Connect GitHub](environment-home.md#connect-github)).
+
+The same tool reads, for the same pull request and with the same rules, a
+check's log (method `pr.check_log`) and the merge queue (method `pr.queue`).
+`check_log` takes a `check_run_id` from the details' checks and refuses a
+check run not on the pull request's head with `not found: check run <id> is
+not on <repo>#<n>'s head`. It
+returns the check's title, its summary up to 4,096 characters, up to 50
+annotations with each message up to 300 characters, and for a GitHub Actions
+job the whole lines in the last `tail_bytes` of its log: 16 KiB unless you ask
+for up to 64 KiB. A key block whose BEGIN line falls before them is left out up
+to its END line; when they hold no such END line, `no_log` says
+`log not read: the log's tail starts inside a key block` and no log text is
+returned. It reads at most the first 8 MiB of a log; `log_cut` says the
+log was longer and the tail ends at the last whole line before there. A check
+from another app has no log: `no_log` says `log not on GitHub Actions` and
+`details_url` links to it, cut as any link is. When GitHub finds
+no job log for an Actions check, as for a check run an action creates or a log
+past its retention, `no_log` says `log not read: ` and GitHub's answer, such as
+`github: API request: HTTP 410 Gone`. The log is fetched
+again on every call. GitHub masks the secrets a workflow registers; a secret a
+job prints some other way is screened only when the text rule knows its shape.
+`queue` returns whether the pull request is queued, whether GitHub says it can
+merge, its last removal from the queue and why, and up to 50 entries of its
+base branch's queue with each one's position, number, state and time queued.
+A GitHub rate limit fails with the time to retry after.
+
+**Server log** (`aether_server_state`, action `log`, a super admin only): the
+newest lines this server process logged since it started, oldest first, at
+most 500 a call; the server keeps the newest 20,000 lines or 4 MiB in memory,
+and older lines stay in the journal. Each line is redacted as it is written: a text value is kept
+only under the keys `run`, `member`, `workspace`, `vm`, `container`, `host`,
+`device`, `method`, `tier`, `outcome`, `action`, `card`, `state`, `status`,
+`agent` and `error`, and reads `[redacted]` under any other; numbers,
+true/false values, durations and times are kept. In the message and each kept
+value an absolute path reads `<path>`, an IP address `<address>`, the text rule
+above applies, and the value is cut to 300 characters. An `error` can still
+quote command output in a form the text rule does not know. Anyone else gets
+`server.log.tail: permission denied: this requires the super_admin role`.
+Every call that reaches the method, by anyone and refused or not, is in the
+audit log. A call refused before it, by the assistant's tool socket, for a
+pending member or for a client that must upgrade, has no entry.
+
+With the option on, the assistant reads a permission request too long to show
+at once in parts (`aether_read_request`, method `attention.request`), with the
+text rule applied to the whole request first; you still decide such a request
+in the dashboard. It can also mark a session's reported success reviewed
+(`aether_mark_reviewed`, `run.review`), always on a card that names the session,
+whose it is when it is not yours, what the review does, and when the success
+it reviews was reported: `complete` closes the session. The card is built
+again when you approve it, and nothing runs when its owner or reported success
+changed meanwhile. No grant, approval rule or auto-approval passes that card, and a
+connector's turn cannot raise it. The server completes only a session whose
+reported success awaits review when it acts, so a card approved before the
+session was relaunched closes nothing:
+`run.review complete: session <id> has no reported success awaiting review; the Assistant marks only a reported success reviewed`.
+**Captures** (`aether_view_capture`): the screenshots a session's terminals
+and browser already took (`list`, up to 100 a page, each with its size, and a
+browser capture with its page's address), and one of them as a picture (`show`): a live one with your Steer
+on the session, a retained one from an evidence packet with View, both checked
+again while the picture is read. It takes no screenshot, opens no page and
+wakes no released sandbox. Only Claude Code passes a picture to its model; for
+another agent, `show` returns the capture's details, its SHA-256 in groups of
+eight hex digits and the session's dashboard link with `this agent cannot see
+pictures; ask the member to open it`. A picture over 3,670,016 bytes (3.5 MiB)
+or 8,000 pixels on a side is not read: it returns the capture's details and the
+dashboard link, without a SHA-256, with `the picture is over 3670016 bytes or
+8000 pixels on a side; ask the member to open it`, and one in an expired packet
+its details and expiry. Pictures are not screened for secrets. The conversation's
+record keeps a picture's size, never its bytes.
 
 ## What it does on a card
 

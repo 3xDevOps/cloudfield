@@ -48,15 +48,14 @@ func (c *rulesCaller) Call(ctx context.Context, method string, params json.RawMe
 func TestRulesReadNamesEachRuleOnly(t *testing.T) {
 	req := protocol.Request{Method: protocol.MethodAssistantRules, Params: json.RawMessage(`{}`)}
 	off := &Server{Caller: &rulesCaller{}, Member: "m1", Access: true, AdmitRead: allowReads}
-	if _, perr, _ := off.dispatch(t.Context(), req); perr == nil || perr.Code != protocol.CodeMethodNotFound {
+	if _, perr := off.dispatch(t.Context(), req); perr == nil || perr.Code != protocol.CodeMethodNotFound {
 		t.Fatalf("rules with assistant-actions off = %v, want method not found", perr)
 	}
 	on := &Server{Caller: &rulesCaller{}, Member: "m1", Access: true, Actions: true, AdmitRead: allowReads}
-	out, perr, received := on.dispatch(t.Context(), req)
+	out, perr := on.dispatch(t.Context(), req)
 	if perr != nil {
 		t.Fatal(perr)
 	}
-	received()
 	if !strings.Contains(string(out), `"id":"rule-1"`) || !strings.Contains(string(out), "Always stop sessions in proj") ||
 		strings.Contains(string(out), "Stop Fix login") || strings.Contains(string(out), "uses") || strings.Contains(string(out), "created_at") {
 		t.Fatalf("rules = %s, want each rule's id and wording only", out)

@@ -131,6 +131,10 @@ export function queuedHeading(count: number): string {
   return `${count} queued, ${count === 1 ? 'runs' : 'run'} after this turn`
 }
 
+// The methods an approval rule or auto-approval may pass, as grant.RuleMethods
+// lists them (internal/grant/decide.go); no setting passes any other card.
+const skippable = new Set(['run.launch', 'run.inject', 'run.kill', 'env.save'])
+
 /** `fill` stretches a waiting daily card to the height it is given, its buttons at the bottom. */
 export function ConfirmationCard({ confirmation, fill }: { confirmation: AssistantConfirmation; fill?: boolean }) {
   const { busy, error, run } = useAction()
@@ -213,7 +217,7 @@ export function ConfirmationCard({ confirmation, fill }: { confirmation: Assista
                 ? `${confirmation.other_owner}'s account pays for this launch, so this asks even with auto-approval on.`
                 : `${confirmation.other_owner} owns this session, so this asks even with auto-approval on.`}
             </p>
-          ) : !autoApprove && !rule && !daily && (
+          ) : !autoApprove && !rule && !daily && skippable.has(confirmation.method) && (
             <p className="text-ui-xs"><AssistantSettingsLink>Skip these cards…</AssistantSettingsLink></p>
           )}
         </RequestFooter>

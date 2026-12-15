@@ -3901,7 +3901,13 @@ CREATE TABLE connection_review_requests (
 );
 CREATE INDEX connection_requests_expiry ON connection_review_requests(expires_at);
 `,
-	// v170: the assistant cards a push joined to a summary or queued for
+	// v171: the member's assistant conversation called a read behind
+	// assistant-access, which keeps a connector from asking in it whether
+	// the option is on or not (store/assistant.go); a reset clears it.
+	`
+ALTER TABLE assistant_sessions ADD COLUMN outside_read INTEGER NOT NULL DEFAULT 0;
+`,
+	// v172: the assistant cards a push joined to a summary or queued for
 	// the digest are recorded too, with own 0: a restarted server neither
 	// tells of them again nor withdraws a notification they never had.
 	`

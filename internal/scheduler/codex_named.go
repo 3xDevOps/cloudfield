@@ -34,7 +34,7 @@ func (s *Scheduler) codexReplaceReady(ctx context.Context, member domain.MemberI
 		return err
 	}
 	if identity.Kind != kind {
-		return fmt.Errorf("%w: replace a named Codex login with the same sign-in method", store.ErrConflict)
+		return &loginError{store.ErrConflict, "replace a named Codex login with the same sign-in method"}
 	}
 	account := domain.Account{Member: member, Login: id}
 	if _, err = s.cfg.Logins.CodexConfig(account); err != nil {
@@ -45,7 +45,7 @@ func (s *Scheduler) codexReplaceReady(ctx context.Context, member domain.MemberI
 		return err
 	}
 	if len(used) != 0 {
-		return fmt.Errorf("%w: Codex login %s is in use by a session. End those sessions before replacing it. To list active session IDs, run cloudfield agent logins codex --json", store.ErrConflict, id)
+		return &loginError{store.ErrConflict, fmt.Sprintf("Codex login %s is in use by a session. End those sessions before replacing it. To list active session IDs, run cloudfield agent logins codex --json", id)}
 	}
 	return nil
 }
@@ -144,8 +144,19 @@ func (s *Scheduler) settleCodex(ctx context.Context, sign *loginSignIn, identity
 }
 
 func codexLoginNameTaken(name string) error {
-	return fmt.Errorf("%w: you already have a Codex login named %q. Choose another name or use --replace with the same sign-in method", store.ErrConflict, name)
+	return &loginError{store.ErrConflict, fmt.Sprintf("you already have a Codex login named %q. Choose another name or use --replace with the same sign-in method", name)}
 }
+
+// loginError is a store error kind worded for the person, without the
+// store's words.
+type loginError struct {
+	kind error
+	text string
+}
+
+func (e *loginError) Error() string { return e.text }
+
+func (e *loginError) Is(target error) bool { return target == e.kind }
 
 // codexLoginKeys are the variables that would sign Codex in apart from
 // its named login.
@@ -237,7 +248,7 @@ func (s *Scheduler) codexAvailable(ctx context.Context, account domain.Account, 
 	}
 	delete(used, except)
 	if len(used) > 0 {
-		return fmt.Errorf("%w: named ChatGPT login %s is in use. Concurrent sessions could refresh it twice. Use a different login for a separate session", store.ErrConflict, account.Login)
+		return &loginError{store.ErrConflict, fmt.Sprintf("named ChatGPT login %s is in use. Concurrent sessions could refresh it twice. Use a different login for a separate session", account.Login)}
 	}
 	return nil
 }

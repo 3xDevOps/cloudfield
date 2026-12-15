@@ -233,6 +233,10 @@ type Config struct {
 	// control channel. Only cmd/aether-server sets it; an embedded server
 	// never runs host installers.
 	SysboxInstaller bool
+
+	// Log keeps the newest records of this process's log for
+	// server.log.tail; nil answers that no log is kept.
+	Log sshd.LogReader
 }
 
 const DefaultContainerRuntime = runtime.RuntimeAuto
@@ -665,6 +669,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	})
 	sshCfg.Services.Assistant = s.assistant
 	sshCfg.Services.Disk = s.disk
+	sshCfg.Services.Log = cfg.Log
 	sshCfg.Services.Preferences = preferences
 	sshCfg.EdgeReviewer = cfg.EdgeReviewer
 	sshCfg.AssistantActions = cfg.AssistantActions
