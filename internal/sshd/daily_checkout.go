@@ -80,6 +80,12 @@ func (s *Server) dailyCheckoutCard(ctx context.Context, member domain.MemberID, 
 // still holds: each file's SHA-256, the branch head and the commits a push
 // adds.
 func (s *Server) dailyCheckoutChange(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	if !fromAssistant(ctx) || !s.cfg.AssistantActions {
+		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: checkoutMethod + ": only the Assistant calls this, from a card you approve, while the server's assistant-actions option is on"}
+	}
+	if perr := s.cardCall(ctx, member, checkoutMethod, raw); perr != nil {
+		return nil, perr
+	}
 	p, perr := decodeCheckout(raw)
 	if perr != nil {
 		return nil, perr

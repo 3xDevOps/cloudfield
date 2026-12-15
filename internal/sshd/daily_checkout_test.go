@@ -9,9 +9,11 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	grants "github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runrepo"
 	"github.com/3xDevOps/cloudfield/internal/secretscreen"
@@ -76,16 +78,27 @@ func mustCheckoutCard(t *testing.T, e *testEnv, p protocol.DailyCheckoutParams) 
 	return card
 }
 
+// runCheckoutCard runs card's params as e's member's Assistant under a
+// running card of those params.
 func runCheckoutCard(t *testing.T, e *testEnv, card protocol.DailyCheckoutCardResult) (protocol.DailyCheckoutResult, *protocol.Error) {
 	t.Helper()
 	var out protocol.DailyCheckoutResult
-	raw, perr := e.srv.dispatch(t.Context(), e.member.ID, protocol.MethodDailyCheckoutChange, card.Params)
+	raw, perr := checkoutUnderCard(t, e, card.Params, &card.Card)
 	if perr == nil {
 		if err := json.Unmarshal(raw, &out); err != nil {
 			t.Fatal(err)
 		}
 	}
 	return out, perr
+}
+
+// checkoutUnderCard calls daily.checkout.change with params as e's
+// member's Assistant under a running card of those params showing shown.
+func checkoutUnderCard(t *testing.T, e *testEnv, params json.RawMessage, shown *protocol.DailyCard) (json.RawMessage, *protocol.Error) {
+	t.Helper()
+	id := fmt.Sprintf("card-%d", time.Now().UnixNano())
+	runningCard(t, e, id, protocol.MethodDailyCheckoutChange, params, shown)
+	return e.srv.AssistantLocal(e.member.ID).Call(grants.WithVoucher(t.Context(), grants.Voucher{Card: id}), protocol.MethodDailyCheckoutChange, params)
 }
 
 func writeFile(t *testing.T, dir, name, text string) {
@@ -101,8 +114,8 @@ func TestDailyCheckoutRefusesWorkspaceBase(t *testing.T) {
 	content := "x"
 	calls := map[string]func(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error){
 		protocol.MethodDailyCheckoutCard: e.srv.AssistantLocal(e.member.ID).Call,
-		protocol.MethodDailyCheckoutChange: func(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
-			return e.srv.dispatch(ctx, e.member.ID, method, params)
+		protocol.MethodDailyCheckoutChange: func(_ context.Context, _ string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
+			return checkoutUnderCard(t, e, params, &protocol.DailyCard{})
 		},
 	}
 	for method, call := range calls {
@@ -115,6 +128,40 @@ func TestDailyCheckoutRefusesWorkspaceBase(t *testing.T) {
 		if perr == nil || perr.Code != protocol.CodeInvalidParams || !strings.Contains(perr.Message, "workspace_id") {
 			t.Errorf("%s naming workspace_id = %+v, want refused", method, perr)
 		}
+	}
+}
+
+// TestDailyCheckoutRequiresEnabledAssistantAndRunningCard: a checkout
+// change runs only for the member's Assistant, under a card a person
+// approved for its params, while assistant-actions is on.
+func TestDailyCheckoutRequiresEnabledAssistantAndRunningCard(t *testing.T) {
+	t.Parallel()
+	e, checkout := newCheckoutEnv(t)
+	card := mustCheckoutCard(t, e, protocol.DailyCheckoutParams{Action: protocol.DailyCheckoutWrite, RunID: string(e.run.ID), Path: "a.txt",
+		Edits: []protocol.DailyEdit{{Old: "one", New: "1"}}})
+	if _, perr := e.srv.dispatch(t.Context(), e.member.ID, protocol.MethodDailyCheckoutChange, card.Params); perr == nil || perr.Code != protocol.CodeDenied {
+		t.Errorf("change from the member's own client = %+v, want refused", perr)
+	}
+	connector := e.srv.ConnectorLocal(ConnectorGrant{Member: e.member.ID}, "con-test", "ChatGPT", []string{ConnectorScopeRead, ConnectorScopeWrite, ConnectorScopeControl})
+	if _, perr := connector.Call(t.Context(), protocol.MethodDailyCheckoutChange, card.Params); perr == nil {
+		t.Error("change from a connector passed")
+	}
+	if _, perr := e.srv.AssistantLocal(e.member.ID).Call(t.Context(), protocol.MethodDailyCheckoutChange, card.Params); perr == nil || perr.Code != protocol.CodeDenied {
+		t.Errorf("change from the Assistant without a card = %+v, want refused", perr)
+	}
+	e.srv.cfg.AssistantActions = false
+	if _, perr := checkoutUnderCard(t, e, card.Params, &card.Card); perr == nil {
+		t.Error("change under a running card with assistant-actions off passed")
+	}
+	if got, _ := os.ReadFile(filepath.Join(checkout, "a.txt")); string(got) != "one\ntwo\nthree\n" {
+		t.Fatalf("a.txt = %q, want unchanged", got)
+	}
+	e.srv.cfg.AssistantActions = true
+	if _, perr := runCheckoutCard(t, e, card); perr != nil {
+		t.Fatalf("approved edit = %+v", perr)
+	}
+	if got, _ := os.ReadFile(filepath.Join(checkout, "a.txt")); string(got) != "1\ntwo\nthree\n" {
+		t.Fatalf("a.txt = %q, want the approved edit", got)
 	}
 }
 
