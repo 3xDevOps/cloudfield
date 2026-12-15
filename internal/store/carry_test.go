@@ -118,7 +118,7 @@ func TestCarryTablesConstraints(t *testing.T) {
 			Head: "abc123", Base: "main", Login: "ada-gh", MergeMethod: "squash", CreatedAt: at}
 		publish := CarryRequest{RunID: otherRun.ID, WorkspaceID: ws.ID, Kind: "publish", Ref: "refs/heads/b", CreatedAt: at}
 		for _, r := range []*CarryRequest{&merge, &publish} {
-			if err = db.CreateCarryRequest(ctx, r); err != nil {
+			if err := db.CreateCarryRequest(ctx, r); err != nil {
 				t.Fatal(err)
 			}
 		}
