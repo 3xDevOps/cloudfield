@@ -126,7 +126,18 @@ type ScreenRule struct {
 	Enforcement string `json:"enforcement,omitempty"`
 	Level       string `json:"level,omitempty"`
 	PayloadHash string `json:"payload_hash,omitempty"`
+	// ParkedBy is why a parked request waits for Save rule: ParkedByLevel
+	// (Level says what the conversation read), ParkedByTemporary or
+	// ParkedByMemoryOff.
+	ParkedBy string `json:"parked_by,omitempty"`
 }
+
+// Why a rule request is parked.
+const (
+	ParkedByLevel     = "level"
+	ParkedByTemporary = "temporary"
+	ParkedByMemoryOff = "memory_off"
+)
 
 // ScreenMemory is one memory write or retire by the Assistant. Undo names
 // EntryID and Version, never the path alone.

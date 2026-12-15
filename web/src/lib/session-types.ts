@@ -193,6 +193,8 @@ export interface SessionScreenRule {
   enforcement?: string
   level?: string
   payload_hash?: string
+  /** Why a parked request waits: 'level' (see level), 'temporary' or 'memory_off'. */
+  parked_by?: string
 }
 
 export interface SessionScreenMemory {

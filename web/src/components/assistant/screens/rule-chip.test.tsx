@@ -22,9 +22,9 @@ const shown = (over: Partial<SessionScreen> = {}): SessionScreen => ({
   rule: { words, sentence, enforcement: 'enforced' }, ...over,
 })
 
-const parked = (request = 'prs-1', level = 'team'): SessionScreen => ({
+const parked = (request = 'prs-1', level = 'team', parkedBy = 'level'): SessionScreen => ({
   request_id: request, kind: 'rule', state: 'parked', workspace_id: 'ws-shop',
-  rule: { words, sentence, enforcement: 'enforced', level, payload_hash: 'hash-1' },
+  rule: { words, sentence, enforcement: 'enforced', level, payload_hash: 'hash-1', parked_by: parkedBy },
 })
 
 const rule = (over: Partial<MemberRule> = {}): MemberRule => ({
@@ -90,6 +90,15 @@ describe('rule chip', () => {
     expect(screen.getByText(`Not saved yet: this conversation has read text from ${from}.`)).toBeTruthy()
     expect(screen.getByText(words)).toBeTruthy()
     expect(screen.getByText('**/migrations/**')).toBeTruthy()
+  })
+
+  it.each([
+    ['temporary', 'Not saved yet: this is a temporary conversation.'],
+    ['memory_off', 'Not saved yet: memory is off.'],
+  ])('a rule parked because of %s says so, never what the conversation read', (parkedBy, line) => {
+    render(<RuleChip screen={parked('prs-1', 'person', parkedBy)} />)
+    expect(screen.getByText(line)).toBeTruthy()
+    expect(screen.queryByText(/has read text from/)).toBeNull()
   })
 
   it('Save rule sends the request id and the payload hash the chip showed', async () => {

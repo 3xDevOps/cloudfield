@@ -8,6 +8,15 @@ import type { SessionScreen } from '@/lib/session-types'
 
 const readFrom: Record<string, string> = { own: 'your sessions', team: 'a teammate', outside: 'outside your team' }
 
+/** Why a parked request waits, as the server said it. */
+function parkedLine(screen: SessionScreen): string {
+  switch (screen.rule?.parked_by) {
+    case 'temporary': return 'Not saved yet: this is a temporary conversation.'
+    case 'memory_off': return 'Not saved yet: memory is off.'
+  }
+  return `Not saved yet: this conversation has read text from ${readFrom[screen.rule?.level ?? ''] ?? readFrom.outside}.`
+}
+
 /** Dismiss is the person's own and kept only in this page: the request stays parked on the server. */
 const dismissed = new Set<string>()
 
@@ -45,7 +54,7 @@ export function RuleChip({ screen }: { screen: SessionScreen }) {
     const sentence = screen.rule?.enforcement === 'enforced' ? screen.rule.sentence : undefined
     return (
       <Chip state="parked">
-        <p className="text-muted">Not saved yet: this conversation has read text from {readFrom[screen.rule?.level ?? ''] ?? readFrom.outside}.</p>
+        <p className="text-muted">{parkedLine(screen)}</p>
         {quote}
         {sentence && <p className="text-ui-sm break-words text-muted"><Sentence text={sentence} /></p>}
         {failure}
