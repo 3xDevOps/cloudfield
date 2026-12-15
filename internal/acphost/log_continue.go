@@ -16,34 +16,53 @@ type logContinues struct {
 }
 
 // CreateLogAfter creates the item log at path, which must not exist, so its
-// first item gets seq+1.
+// first item gets seq+1. The log appears at path only with its
+// continuation record written and synced.
 func CreateLogAfter(path string, seq int64) (*Log, error) {
 	if seq < 0 {
 		return nil, fmt.Errorf("acphost: create item log after seq %d: negative", seq)
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("acphost: create item log directory: %w", err)
 	}
 	line, err := json.Marshal(logRecord{Continues: &logContinues{Seq: seq}})
 	if err != nil {
 		return nil, fmt.Errorf("acphost: encode the continuation record: %w", err)
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	f, err := os.CreateTemp(dir, filepath.Base(path)+".*.tmp")
 	if err != nil {
 		return nil, fmt.Errorf("acphost: create item log: %w", err)
 	}
+	defer func() { _ = os.Remove(f.Name()) }()
 	_, err = f.Write(append(line, '\n'))
 	if err == nil {
 		err = f.Sync()
 	}
 	if err = errors.Join(err, f.Close()); err != nil {
-		return nil, errors.Join(fmt.Errorf("acphost: write the continuation record: %w", err), os.Remove(path))
+		return nil, fmt.Errorf("acphost: write the continuation record: %w", err)
+	}
+	if err = os.Link(f.Name(), path); err != nil {
+		return nil, fmt.Errorf("acphost: create item log: %w", err)
+	}
+	if err = SyncDir(dir); err != nil {
+		return nil, fmt.Errorf("acphost: create item log: %w", err)
 	}
 	return OpenLog(path)
 }
 
+// SyncDir syncs directory dir, so a file created or renamed in it stays.
+func SyncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	return errors.Join(d.Sync(), d.Close())
+}
+
 // Closed is the item as a closed conversation keeps it: a tool call keeps
-// its name, title, status and locations, and no result body.
+// its name, title, status and locations, and a workflow it started its
+// phases and each agent's label and state; no prompt, result or log.
 func (it Item) Closed() Item {
 	if it.Raw != nil {
 		it.Raw, it.Truncated = nil, true
@@ -54,6 +73,9 @@ func (it Item) Closed() Item {
 	tc := *it.ToolCall
 	if tc.Output != "" || tc.Content != nil || tc.Diffs != nil || tc.RawInput != nil || tc.RawOutput != nil {
 		it.Truncated = true
+	}
+	if tc.Task != nil && tc.Task.Workflow != nil {
+		tc.Task, it.Truncated = tc.Task.brief(), true
 	}
 	tc.Output, tc.Content, tc.Diffs, tc.RawInput, tc.RawOutput = "", nil, nil, nil, nil
 	it.ToolCall = &tc

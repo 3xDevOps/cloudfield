@@ -3,6 +3,7 @@ package acphost
 import (
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -81,6 +82,25 @@ func TestClosedItemKeepsNoToolResultBody(t *testing.T) {
 	}
 	if it.ToolCall.Output != "secret output" || it.Raw == nil {
 		t.Fatal("Closed changed the item it copied")
+	}
+	wf := Item{Kind: KindToolCall, ToolCall: &ToolCall{ID: "t2", Title: "workflow", Status: "completed", Task: &ToolTask{ID: "task-1",
+		Type: "local_workflow", Status: "completed", Workflow: &Workflow{Name: "review", Logs: []string{"secret log"}, Agents: []WorkflowAgent{
+			{Index: 1, Label: "reader", State: "done", Prompt: "secret prompt", Result: "secret result"},
+			{Index: 2, Label: "checker", State: "failed", Error: "secret error"},
+		}}}}}
+	closedWF := wf.Closed()
+	b, err := json.Marshal(closedWF)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "secret") || !closedWF.Truncated {
+		t.Fatalf("closed workflow keeps a body: %s", b)
+	}
+	if w := closedWF.ToolCall.Task.Workflow; w.Name != "review" || len(w.Agents) != 2 || w.Agents[0].Label != "reader" || w.Agents[1].State != "failed" {
+		t.Fatalf("closed workflow lost its agents: %+v", w)
+	}
+	if wf.ToolCall.Task.Workflow.Agents[0].Prompt != "secret prompt" {
+		t.Fatal("Closed changed the workflow it copied")
 	}
 	msg := Item{Kind: KindMessage, Message: &Message{Role: "user", Text: "hi"}}
 	if got := msg.Closed(); got.Truncated || got.Message.Text != "hi" {

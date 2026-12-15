@@ -362,7 +362,7 @@ func (s *Service) keep(id domain.MemberID, generation int64) (int64, error) {
 	if err = os.Rename(tmp, dst); err != nil {
 		return 0, errors.Join(err, removeFile(tmp))
 	}
-	if err = syncDir(dir); err != nil {
+	if err = acphost.SyncDir(dir); err != nil {
 		return 0, err
 	}
 	info, err := os.Stat(dst)
@@ -370,14 +370,6 @@ func (s *Service) keep(id domain.MemberID, generation int64) (int64, error) {
 		return 0, err
 	}
 	return info.Size(), removeFile(s.logPath(id))
-}
-
-func syncDir(dir string) error {
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	return errors.Join(d.Sync(), d.Close())
 }
 
 // logItems reads the log at path oldest first; a missing log has none.
@@ -422,8 +414,14 @@ func (s *Service) openItemLog(ctx context.Context, id domain.MemberID) (*acphost
 
 // ensureItemLog creates a missing item log after the highest of the stored
 // floor and every history file's last seq, so its items never reuse one.
+// An empty log, which holds neither a continuation record nor an item,
+// counts as missing.
 func (s *Service) ensureItemLog(ctx context.Context, id domain.MemberID) error {
-	if _, err := os.Stat(s.logPath(id)); !errors.Is(err, os.ErrNotExist) {
+	info, err := os.Stat(s.logPath(id))
+	if err == nil && info.Size() > 0 {
+		return nil
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	row, err := s.stored(ctx, id)
@@ -444,6 +442,9 @@ func (s *Service) ensureItemLog(ctx context.Context, id domain.MemberID) error {
 	}
 	if floor == 0 {
 		return nil
+	}
+	if err = removeFile(s.logPath(id)); err != nil {
+		return fmt.Errorf("assistant: remove an empty item log: %w", err)
 	}
 	return s.continueLog(id, floor, nil)
 }

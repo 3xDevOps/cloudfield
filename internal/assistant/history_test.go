@@ -563,7 +563,11 @@ func TestClosedConversationKeepsNoToolResultBody(t *testing.T) {
 	w := newHistoryWorld(t, true)
 	w.add(acphost.Item{Kind: acphost.KindToolCall, Raw: json.RawMessage(`{"secret":1}`), ToolCall: &acphost.ToolCall{ID: "t1", Title: "Read run-1",
 		Status: "completed", Output: "secret output", Content: []acphost.Content{{Type: "text", Text: "secret content"}},
-		RawInput: json.RawMessage(`{"secret":2}`), RawOutput: json.RawMessage(`{"secret":3}`)}})
+		RawInput: json.RawMessage(`{"secret":2}`), RawOutput: json.RawMessage(`{"secret":3}`)}},
+		acphost.Item{Kind: acphost.KindToolCall, ToolCall: &acphost.ToolCall{ID: "t2", Title: "Run a workflow", Status: "completed",
+			Task: &acphost.ToolTask{ID: "task-1", Type: "local_workflow", Status: "completed", Workflow: &acphost.Workflow{Name: "review",
+				Logs: []string{"secret log"}, Agents: []acphost.WorkflowAgent{{Index: 1, Label: "reader", State: "done",
+					Prompt: "secret prompt", Result: "secret result", Error: "secret error"}}}}}})
 	w.newConversation()
 	raw, err := os.ReadFile(w.svc.segmentPath(w.member, 0))
 	if err != nil {
@@ -617,6 +621,76 @@ func TestSeqFloorStoredBeforeLogRemoved(t *testing.T) {
 			}
 			w.noteLog()
 		})
+	}
+}
+
+func TestEmptyItemLogStartsAboveTheFloor(t *testing.T) {
+	for _, mode := range []string{"kept", "history off"} {
+		t.Run(mode, func(t *testing.T) {
+			w := newHistoryWorld(t, mode == "kept")
+			w.say("one", "two")
+			w.newConversation()
+			// A stop between creating the log and writing its first record
+			// leaves it empty: none of its seqs were ever used.
+			kept := w.seqs[:0]
+			for _, seq := range w.seqs {
+				if seq <= 2 {
+					kept = append(kept, seq)
+				}
+			}
+			w.seqs = kept
+			if err := os.WriteFile(w.svc.logPath(w.member), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			w.start()
+			w.say("after")
+		})
+	}
+}
+
+func TestHistoryOffResetClosesTheOpenConversation(t *testing.T) {
+	w := newHistoryWorld(t, true)
+	w.say("a")
+	w.newConversation()
+	w.wake = false
+	w.start()
+	w.say("b")
+	w.newConversation()
+	w.wake = true
+	w.start()
+	w.say("c")
+	w.newConversation()
+	row, err := w.svc.stored(t.Context(), w.member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var open []int64
+	for _, r := range w.rows() {
+		if r.State == "open" {
+			open = append(open, r.Generation)
+		}
+	}
+	if !slices.Equal(open, []int64{row.Generation}) {
+		t.Fatalf("open conversations = %v, want only the current generation %d", open, row.Generation)
+	}
+	listed, _, err := w.svc.Conversations(t.Context(), w.member, 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[int64]bool{}
+	for _, c := range listed {
+		if seen[c.Generation] {
+			t.Fatalf("conversation %d listed twice: %+v", c.Generation, listed)
+		}
+		seen[c.Generation] = true
+	}
+	if _, _, err = w.svc.DeleteHistory(t.Context(), w.member); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range w.rows() {
+		if r.State != "removed" && r.Generation != row.Generation {
+			t.Fatalf("row left after Delete history: %+v", r)
+		}
 	}
 }
 

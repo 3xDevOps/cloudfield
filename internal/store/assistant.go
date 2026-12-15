@@ -83,8 +83,9 @@ type AssistantStore interface {
 	// still in generation and still records identity.
 	ClearAssistantExec(ctx context.Context, member domain.MemberID, generation int64, identity string) error
 	// ResetAssistantSession starts the member's next conversation: it clears
-	// the agent, harness session, temporary flag and prompt keys, and returns
-	// the new generation.
+	// the agent, harness session, temporary flag and prompt keys, drops the
+	// row of a conversation still open, whose items are not kept, and
+	// returns the new generation.
 	ResetAssistantSession(ctx context.Context, member domain.MemberID) (int64, error)
 	// HasAssistantPromptKey reports whether key was accepted in generation.
 	HasAssistantPromptKey(ctx context.Context, member domain.MemberID, generation int64, key string) (bool, error)
@@ -159,6 +160,9 @@ func (d *DB) ResetAssistantSession(ctx context.Context, member domain.MemberID) 
 	generation, err := resetAssistantSession(ctx, tx, member)
 	if err != nil {
 		return 0, fmt.Errorf("store: reset assistant session: %w", err)
+	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM assistant_conversations WHERE member_id = ? AND state = 'open'`, member); err != nil {
+		return 0, fmt.Errorf("store: reset assistant session: close the open conversation: %w", err)
 	}
 	if err = tx.Commit(); err != nil {
 		return 0, fmt.Errorf("store: reset assistant session: %w", err)
