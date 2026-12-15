@@ -1130,7 +1130,7 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 	if wasConfined || s.sandboxConfined(run.ID) {
 		var origins map[domain.WorkspaceID]string
 		if origins, err = s.checkoutOrigins(ctx, &next, ws); err == nil {
-			err = s.cfg.Git.ReoriginRunCheckout(ctx, &next, origins)
+			err = s.cfg.Git.ReoriginRunCheckout(ctx, &next, origins, true)
 		}
 		if err != nil {
 			s.finishStandard(ctx, entry, move, err)

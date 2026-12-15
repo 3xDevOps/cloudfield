@@ -464,7 +464,7 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	if err != nil {
 		return err
 	}
-	if reopened, err = s.cfg.Git.ReopenRunCheckout(ctx, run, origins, run.Permission != domain.PermissionIsolated || serverUnprivileged); err != nil {
+	if reopened, err = s.cfg.Git.ReopenRunCheckout(ctx, run, origins, run.Permission != domain.PermissionIsolated || serverUnprivileged, s.sandboxConfined(run.ID)); err != nil {
 		return fmt.Errorf("check out the session's branch: %w", err)
 	}
 	s.mu.Lock()
