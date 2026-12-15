@@ -1040,13 +1040,26 @@ session holds no GitHub login. Its home holds only:
   `~/.claude/.claude.json` with its setup marked done;
 - `~/.gitconfig`, holding your git name and email and, once
   `cloudfield github connect` made you a signing key, the settings that
-  sign commits with it.
+  sign commits with it;
+- a read-only copy of your instructions to its agent, made at each start:
+  for Claude Code and Codex the files `cfd export --agent-files` takes
+  ([privacy.md](privacy.md#portable-export)), for OpenCode
+  `~/.config/opencode/AGENTS.md`, for Gemini CLI `~/.gemini/GEMINI.md`,
+  and for Antigravity `~/.gemini/AGENTS.md`, `~/.gemini/GEMINI.md` and
+  `~/.gemini/config/rules/*.md`. Only `.md` text files up to 256 KiB
+  each and 4 MiB in all are copied, none executable. A file is left out
+  when it is a symlink, holds a NUL byte or invalid UTF-8, the secret
+  scanner finds something in it or its path, or its frontmatter declares
+  `hooks`, `mcpServers`, `permissionMode`, `allowed-tools` or
+  `initialPrompt`; the session's timeline names each file left out and
+  why.
 
 Nothing else of your home is in it. What the session writes in its home
 stays in the session, not in your home. A carried session has none of
-your shell startup files, agent settings, `CLAUDE.md` or `AGENTS.md`,
-skills, hooks or MCP servers, tools installed in your home, such as those
-under `~/.cargo` or `~/go`, or git settings beyond identity and signing.
+your shell startup files, agent settings, hooks or MCP servers, a skill's
+files other than its `.md` files, tools installed in your home, such as
+those under `~/.cargo` or `~/go`, or git settings beyond identity and
+signing.
 Its agent conversation is kept in the session's home, not in yours. What
 another session of yours writes into the paths above is visible to a
 carried session.

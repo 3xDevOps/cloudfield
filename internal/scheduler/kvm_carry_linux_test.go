@@ -15,9 +15,9 @@ import (
 
 // TestKVMCarriedHomeMountedAsDockerMountsIt mounts a carried home as Docker
 // does, an overlay over its empty lower layer with each listed path bound
-// over it, and reads it: it holds only the listed paths, and a socket
-// another session holds open in the member home cannot be reached through
-// it.
+// over it, and reads it: it holds only the listed paths, its copy of the
+// member's instructions cannot be written, and a socket another session
+// holds open in the member home cannot be reached through it.
 func TestKVMCarriedHomeMountedAsDockerMountsIt(t *testing.T) {
 	e := newTestEnv(t, nil)
 	h, err := e.cfg.Homes.Path(e.member.ID)
@@ -51,6 +51,8 @@ func TestKVMCarriedHomeMountedAsDockerMountsIt(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = l.Close() })
 	}
+	writeHomeFile(t, h, ".claude/CLAUDE.md", "Be brief.\n")
+	writeHomeFile(t, h, ".claude/rules/tabs.md", "Use tabs.\n")
 	plan := carriedClaudePlan(t, e, "run-carried")
 
 	merged := filepath.Join(t.TempDir(), "merged")
@@ -103,6 +105,14 @@ func TestKVMCarriedHomeMountedAsDockerMountsIt(t *testing.T) {
 	}
 	if v.files[agentLogin] != agentLoginContent {
 		t.Errorf("agent login = %q", v.files[agentLogin])
+	}
+	for rel, content := range map[string]string{".claude/CLAUDE.md": "Be brief.\n", ".claude/rules/tabs.md": "Use tabs.\n"} {
+		if v.files[rel] != content {
+			t.Errorf("~/%s = %q, want %q", rel, v.files[rel], content)
+		}
+		if err := os.WriteFile(filepath.Join(merged, rel), []byte("changed\n"), 0o644); err == nil {
+			t.Errorf("~/%s of the mounted home is writable", rel)
+		}
 	}
 	for _, rel := range socketPlaces {
 		if c, err := net.Dial("unix", at(filepath.Join(merged, path.Dir(rel)), path.Base(rel))); err == nil {

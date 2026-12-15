@@ -77,6 +77,8 @@ type EnvironmentPlan struct {
 	// in its view; Emptied names the variables set empty.
 	Confined bool
 	Emptied  []string
+	// LeftOut names the instruction files a carried home's copy left out.
+	LeftOut []string
 	// Programs are the agent programs a session VM may load from disks of
 	// their own.
 	Programs []runtime.Program
@@ -256,6 +258,12 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 				return nil, carriedErr
 			}
 			plan.Mounts = append(plan.Mounts, carried...)
+			instructions, leftOut, instructionsErr := s.carriedInstructionMounts(run.ID, homePath, home, profile)
+			if instructionsErr != nil {
+				return nil, instructionsErr
+			}
+			plan.Mounts = append(plan.Mounts, instructions...)
+			plan.LeftOut = leftOut
 		}
 		var install []runtime.Mount
 		if (isolated || view.Overlay) && !run.AccountLogin.Added() && (run.AccountMemberID == "" || run.AccountMemberID == member.ID) {

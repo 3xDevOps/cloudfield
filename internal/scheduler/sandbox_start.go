@@ -179,6 +179,9 @@ func (s *Scheduler) startSandbox(ctx context.Context, entry *supervised, run *do
 	}
 	if p.Confined {
 		s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote, carry.EmptiedNote(p.Emptied))
+		if len(p.LeftOut) > 0 {
+			s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote, instructionsNote(p.LeftOut))
+		}
 	}
 	return s.startRunContainer(ctx, entry, run, home, argv, profile, p, unlockCaches, open)
 }
