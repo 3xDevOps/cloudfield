@@ -451,6 +451,58 @@ func TestAccountMoveRefusedAfterOldSandboxGoneKeepsSession(t *testing.T) {
 	}
 }
 
+// TestHeldMessageDuringRefusedMoveWaitsForTheNextStart holds that a message
+// sent while an account move replaces the session's sandbox, and held for
+// it, still waits when the move is refused, and reaches the agent once a
+// resume starts the session.
+func TestHeldMessageDuringRefusedMoveWaitsForTheNextStart(t *testing.T) {
+	t.Parallel()
+	e, _, _ := newFallbackEnv(t, func(cfg *Config) {
+		enhancedClaude(cfg)
+		cfg.Egress = fakeEgress{}
+	})
+	ci := &ciReason{}
+	confiner := carry.NewConfiner(carry.NewService(e.db, marksOf{}, nil), e.db, noLFS{}, noForge{}, ci)
+	e.sched.SetConfiner(confiner)
+	e.share(t)
+	run := e.launchOnGrace(t)
+	if err := confiner.Record(t.Context(), run.ID, carry.Confinement{Confined: true, Sandbox: e.rt.byName(string(run.ID)).id}); err != nil {
+		t.Fatal(err)
+	}
+	e.confine(run.ID, true)
+	var d delivery
+	// The conversation's hold parks a prompt while the move holds the
+	// session; Inject refuses one with ErrMoving.
+	ci.during = func() {
+		e.sched.park(parkedPrompt{ctx: t.Context(), run: run, prompt: domain.AgentPrompt{Text: "carry on", MessageID: "m1"}, delivered: d.of("carry on")}, func() bool { return true })
+	}
+	ci.after(reason.CIUnparsed)
+	e.revoke(t)
+	waitFor(t, "the refused start's reason", func() bool {
+		row, rowErr := e.db.GetRun(t.Context(), run.ID)
+		return rowErr == nil && domain.CarriedRefusal(row.Reason)
+	})
+	time.Sleep(300 * time.Millisecond)
+	if sent, settled := d.got("carry on"); settled {
+		t.Fatalf("the refused move settled the held message: %v", sent)
+	}
+	if got := e.sched.Awaiting(run.ID, "m1"); got != store.CauseSandbox {
+		t.Fatalf("the message is held for %q after the refused move, want the sandbox", got)
+	}
+
+	ci.set("")
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run.ID]
+	e.sched.mu.Unlock()
+	if err := e.sched.wake(context.WithValue(t.Context(), resuming{}, true), entry); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the held message settled", func() bool { _, settled := d.got("carry on"); return settled })
+	if sent, _ := d.got("carry on"); sent != nil {
+		t.Fatalf("the held message was not delivered after the resume: %v", sent)
+	}
+}
+
 // TestAccountMoveRefusedAfterKillEndsSession holds that a kill that came
 // while an account move replaced the session's sandbox ends the session when
 // the move is then refused, as it ends after any other failed move.

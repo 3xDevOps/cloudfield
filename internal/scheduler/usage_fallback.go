@@ -634,8 +634,10 @@ func (s *Scheduler) moveRefused(ctx context.Context, entry *supervised, run *dom
 	entry.usageLimit = ""
 	s.mu.Unlock()
 	s.publishAccount(ctx, run.ID, from)
-	s.unpark(run.ID)
 	_ = s.startFailed(ctx, entry, err)
+	// Unpark only after startFailed, so a prompt parked during the move
+	// waits for the next start.
+	s.unpark(run.ID)
 	return true
 }
 
