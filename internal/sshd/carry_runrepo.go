@@ -122,7 +122,7 @@ func (s *Server) SessionPR(ctx context.Context, run domain.Run, method string, r
 			return nil, err
 		}
 		result := protocol.CarryPRResult{Repo: p.Repo, Repository: pr.Repository, Number: pr.Number, URL: pr.URL, State: pr.State}
-		shown, err := s.carryShown(ctx, run, repo, pr, p.Method)
+		shown, _, err := s.carryShown(ctx, run, repo, pr, p.Method)
 		if err != nil {
 			return nil, s.carryForgeError(ctx, method, run, err)
 		}
@@ -194,16 +194,20 @@ func (s *Server) MergeCarriedPR(ctx context.Context, r carry.Request) (string, e
 	if err != nil {
 		return "", err
 	}
-	now, err := s.carryShown(ctx, *run, repo, pr, r.MergeMethod)
+	now, merged, err := s.carryShown(ctx, *run, repo, pr, r.MergeMethod)
 	if err != nil {
 		return "", s.carryForgeError(ctx, method, *run, err)
+	}
+	if merged {
+		s.carryMerged(ctx, *run, pr, r.ID)
+		return "", fmt.Errorf("%w: #%d", reason.ErrAlreadyMerged, r.PRNumber)
 	}
 	if now.Repository != r.Repository || now.PRNumber != r.PRNumber || now.Head != r.Head || now.Base != r.Base || !strings.EqualFold(now.Login, r.Login) {
 		return "", s.carryShownAgain(ctx, *run, repo, now, fmt.Sprintf("#%d is now %s into %s by %s", now.PRNumber, now.Head, now.Base, now.Login))
 	}
-	merged, err := s.carryMerge(ctx, *run, repo, r)
+	done, err := s.carryMerge(ctx, *run, repo, r)
 	if errors.Is(err, forgewrite.ErrShownChanged) {
-		now, readErr := s.carryShown(ctx, *run, repo, pr, r.MergeMethod)
+		now, _, readErr := s.carryShown(ctx, *run, repo, pr, r.MergeMethod)
 		if readErr != nil {
 			return "", fmt.Errorf("%s; reading #%d again failed: %v", err.Error(), r.PRNumber, readErr)
 		}
@@ -213,7 +217,7 @@ func (s *Server) MergeCarriedPR(ctx context.Context, r carry.Request) (string, e
 		return "", err
 	}
 	s.carryMerged(ctx, *run, pr, r.ID)
-	return fmt.Sprintf("merged #%d into %s", merged.Number, merged.BaseBranch), nil
+	return fmt.Sprintf("merged #%d into %s", done.Number, done.BaseBranch), nil
 }
 
 // carryShownAgain raises a merge request for what the pull request shows
@@ -344,19 +348,19 @@ func (s *Server) carryCreate(ctx context.Context, method string, run, repo domai
 
 // carryShown is the merge request for pr as it stands now: its head and base
 // as GitHub reports them to the login of the owner of the session tree, that
-// login, and method.
-func (s *Server) carryShown(ctx context.Context, run, repo domain.Run, pr *store.RunPullRequest, method string) (carry.Request, error) {
+// login, and method; merged reports whether GitHub has merged it already.
+func (s *Server) carryShown(ctx context.Context, run, repo domain.Run, pr *store.RunPullRequest, method string) (shown carry.Request, merged bool, err error) {
 	owner, err := s.cfg.Services.Carry.Owner(ctx, run.ID)
 	if err != nil {
-		return carry.Request{}, err
+		return carry.Request{}, false, err
 	}
 	account, snap, err := s.cfg.Services.GitHub.MemberPullRequestSnapshot(ctx, owner, pr.Repository, pr.Number, func(context.Context) error { return nil })
 	var reviewsErr *githubservice.ReviewsError
 	if err != nil && !errors.As(err, &reviewsErr) {
-		return carry.Request{}, err
+		return carry.Request{}, false, err
 	}
 	return carry.Request{RunID: run.ID, WorkspaceID: repo.WorkspaceID, Kind: carry.RequestMerge, Repository: pr.Repository, PRNumber: pr.Number,
-		Head: snap.HeadSHA, Base: snap.BaseRef, Login: account.Login, MergeMethod: cmp.Or(method, "squash")}, nil
+		Head: snap.HeadSHA, Base: snap.BaseRef, Login: account.Login, MergeMethod: cmp.Or(method, "squash")}, snap.MergedAt != nil || snap.State == "merged", nil
 }
 
 // carryMerge merges what m names with the login of the owner of the session
@@ -540,7 +544,7 @@ func (s *Server) carriedRunPRMerge(ctx context.Context, member domain.MemberID, 
 	pr, err := s.carryRecorded(ctx, method, call.run, call.repo, p.Repository, p.Number)
 	var shown carry.Request
 	if err == nil {
-		shown, err = s.carryShown(ctx, call.run, call.repo, pr, p.Method)
+		shown, _, err = s.carryShown(ctx, call.run, call.repo, pr, p.Method)
 	}
 	if err == nil {
 		shown.Head, shown.Base, shown.Login = p.ExpectedHead, cmp.Or(p.ExpectedBase, shown.Base), cmp.Or(p.ExpectedLogin, shown.Login)

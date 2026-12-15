@@ -30,3 +30,7 @@ const (
 // ErrTargetGone is the merge error when the workspace's GitHub repository
 // is no longer the one the request named; nothing new waits.
 var ErrTargetGone = errors.New("the pull request's repository is no longer this workspace's")
+
+// ErrAlreadyMerged is the merge error when GitHub merged the pull request
+// before the person's tap; the request ends and nothing waits.
+var ErrAlreadyMerged = errors.New("the pull request is merged already")

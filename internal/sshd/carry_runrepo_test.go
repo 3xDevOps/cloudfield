@@ -684,6 +684,27 @@ func TestCarryMergeConflictReasks(t *testing.T) {
 	}
 }
 
+// TestCarryTapOnMergedPullRequestEndsTheRequest: a tap on a merge request
+// whose pull request GitHub already merged writes nothing to the forge,
+// asks nothing new, and ends the other waiting requests for it.
+func TestCarryTapOnMergedPullRequestEndsTheRequest(t *testing.T) {
+	c := newCarryPREnv(t, true)
+	c.openCarriedPR(t)
+	r := c.allowed(t)
+	c.github.snap.State, c.github.snap.HeadSHA = "merged", strings.Repeat("c", 40)
+	before := len(c.carry.requests)
+	_, err := c.srv.MergeCarriedPR(t.Context(), r)
+	if !errors.Is(err, reason.ErrAlreadyMerged) || errors.Is(err, forgewrite.ErrShownChanged) {
+		t.Fatalf("tap on a merged pull request: %v", err)
+	}
+	if made := c.forge.made(); len(made) != 0 || len(c.carry.requests) != before {
+		t.Fatalf("merged %v or asked again %v", made, c.carry.requests[before:])
+	}
+	if !slices.Equal(c.carry.withdrawn, []string{`acme/app#12 but "carry-merge-1"`}) {
+		t.Fatalf("withdrawn = %v", c.carry.withdrawn)
+	}
+}
+
 // TestCarryOriginChangeInvalidatesForwardAndTap: a tap after the workspace
 // origin moved to another repository merges nothing and asks nothing new.
 func TestCarryOriginChangeInvalidatesForwardAndTap(t *testing.T) {
