@@ -142,6 +142,8 @@ var assistantReads = map[string]bool{
 	protocol.MethodDevBrowserNetwork: true,
 	protocol.MethodDevControlStatus:  true,
 	protocol.MethodDevPortList:       true,
+
+	protocol.MethodPRDetails: true,
 }
 
 type auditNoteKey struct{}

@@ -120,6 +120,10 @@ var cannedReplies = map[string]string{
 	protocol.MethodDevControlStatus: `{"surface":{"kind":"` + screenToken + `","id":"` + screenToken + `","incarnation":"` + screenToken + `"},"controller":{"kind":"` + screenToken +
 		`","member_id":"` + screenToken + `","run_id":"` + screenToken + `","acquired_at":"` + screenToken + `","expires_at":"` + screenToken + `"}}`,
 	protocol.MethodDevPortList: `{"ports":[{"address":"` + screenToken + `","process":"` + screenToken + `"}]}`,
+
+	protocol.MethodPRDetails: `{"repository":"acme/` + screenToken + `","state":"open ` + screenToken + `","title":"T ` + screenToken + `","head":"` + screenToken + `",` +
+		`"checks":[{"id":11,"name":"test ` + screenToken + `","status":"` + screenToken + `","conclusion":"` + screenToken + `","app":"` + screenToken + `"}],` +
+		`"files":[{"path":"src/` + screenToken + `.go","status":"` + screenToken + `"}],"read_as":"` + screenToken + `","account":"` + screenToken + `"}`,
 }
 
 // cannedParams are the params a method of cannedReplies is called with
