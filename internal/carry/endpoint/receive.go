@@ -292,10 +292,18 @@ func (c *push1) toForge(ctx context.Context, fullName string, cmd command) ([]st
 		return nil, refuse(carry.RefuseForgeUnreachable, msgUnreachable(err)), nil
 	}
 	// The forge's tip the forward is leased on: the server's own last
-	// forward, or what the forge has now of a branch named at launch.
+	// forward while the session repository holds it, or else what the forge
+	// has now, as for a branch named at launch or one whose last forward
+	// no repository held when the session repository was rebuilt.
 	expected := refs.branch
 	if forwarded {
-		expected = fwd.Head
+		held, herr := h.refTip(ctx, c.repo, fwd.Head)
+		if herr != nil {
+			return nil, nil, herr
+		}
+		if held != "" {
+			expected = fwd.Head
+		}
 	}
 	if v, derr := c.descends(ctx, expected, cmd); v != nil || derr != nil {
 		return nil, v, derr
