@@ -57,6 +57,11 @@ type MemberEvent struct {
 	HandledAt *time.Time
 	// BatchID is the wake batch the event joined, "" for none.
 	BatchID string
+	// TreeRoot is the root of the session tree of RunID, and Level the
+	// context level its text brings; both "" for an event recorded with
+	// wakes off.
+	TreeRoot domain.RunID
+	Level    string
 }
 
 // MemberEventStore keeps member events.
@@ -80,7 +85,7 @@ type MemberEventStore interface {
 
 var _ MemberEventStore = (*DB)(nil)
 
-const memberEventCols = `id, member_id, need_key, kind, priority, run_id, payload, state, attempts, created_at, handled_at, COALESCE(batch_id, '')`
+const memberEventCols = `id, member_id, need_key, kind, priority, run_id, payload, state, attempts, created_at, handled_at, COALESCE(batch_id, ''), tree_root, level`
 
 func (d *DB) RecordMemberEvent(ctx context.Context, e *MemberEvent) (bool, error) {
 	id, ts, err := prepareCreate("mev", e.CreatedAt)
@@ -101,10 +106,10 @@ func (d *DB) RecordMemberEvent(ctx context.Context, e *MemberEvent) (bool, error
 	}
 	created := false
 	err = d.inTx(ctx, func(tx *sql.Tx) error {
-		res, txErr := tx.ExecContext(ctx, `INSERT INTO member_events (id, member_id, need_key, kind, priority, run_id, payload, state, attempts, created_at, handled_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+		res, txErr := tx.ExecContext(ctx, `INSERT INTO member_events (id, member_id, need_key, kind, priority, run_id, payload, state, attempts, created_at, handled_at, tree_root, level)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
 			ON CONFLICT (member_id, need_key) DO NOTHING`,
-			id, e.MemberID, e.NeedKey, e.Kind, e.Priority, e.RunID, string(payload), e.State, createdAt, handledAt)
+			id, e.MemberID, e.NeedKey, e.Kind, e.Priority, e.RunID, string(payload), e.State, createdAt, handledAt, e.TreeRoot, e.Level)
 		if txErr != nil {
 			return mapConstraint(txErr, ErrNotFound)
 		}
@@ -168,7 +173,7 @@ func scanMemberEvent(row interface{ Scan(...any) error }) (*MemberEvent, error) 
 	var createdAt int64
 	var handledAt *int64
 	if err := row.Scan(&e.ID, &e.MemberID, &e.NeedKey, &e.Kind, &e.Priority, &e.RunID, &payload, &e.State, &e.Attempts,
-		&createdAt, &handledAt, &e.BatchID); err != nil {
+		&createdAt, &handledAt, &e.BatchID, &e.TreeRoot, &e.Level); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal([]byte(payload), &e.Payload); err != nil {
@@ -178,15 +183,15 @@ func scanMemberEvent(row interface{ Scan(...any) error }) (*MemberEvent, error) 
 	return &e, nil
 }
 
-// dropTransferredEvents settles the earlier owner's open and inbox events
-// for a run that now belongs to to: the run is no longer theirs, so nothing
-// of theirs may wake on it.
+// dropTransferredEvents settles the earlier owner's open, inbox and woken
+// events for a run that now belongs to to, and takes them out of their wake
+// batches: the run is no longer theirs, so nothing of theirs may wake on it.
 func dropTransferredEvents(ctx context.Context, tx *sql.Tx, run domain.RunID, to domain.MemberID, at time.Time) error {
 	when, err := encodeTime(at)
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE member_events SET state = ?, handled_at = ? WHERE run_id = ? AND member_id <> ? AND state IN (?, ?)`,
-		MemberEventDropped, when, run, to, MemberEventOpen, MemberEventInbox)
+	_, err = tx.ExecContext(ctx, `UPDATE member_events SET state = ?, handled_at = ?, batch_id = NULL WHERE run_id = ? AND member_id <> ? AND state IN (?, ?, ?)`,
+		MemberEventDropped, when, run, to, MemberEventOpen, MemberEventInbox, MemberEventWoken)
 	return err
 }

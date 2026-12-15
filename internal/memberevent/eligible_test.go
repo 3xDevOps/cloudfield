@@ -1,0 +1,309 @@
+package memberevent
+
+import (
+	"context"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+)
+
+type wakeFixture struct {
+	t      *testing.T
+	ctx    context.Context
+	db     *store.DB
+	rec    *Recorder
+	ws     *domain.Workspace
+	member domain.MemberID
+	run    *domain.Run
+	now    time.Time
+	held   bool
+	levels map[string]string
+}
+
+// newWakeFixture is a member who has sent their Assistant a prompt, with
+// no grant and no Pause, and a session of theirs, recorded with wakes on.
+func newWakeFixture(t *testing.T) *wakeFixture {
+	t.Helper()
+	f := &wakeFixture{t: t, ctx: context.Background(), now: time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC),
+		levels: map[string]string{KindQuestion: "own", KindInput: "own", KindStall: "server", KindReport: "own"}}
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	f.db = db
+	f.ws = &domain.Workspace{Name: "proj"}
+	if err = db.CreateWorkspace(f.ctx, f.ws); err != nil {
+		t.Fatal(err)
+	}
+	m := &domain.Member{DisplayName: "ada", TailnetLogin: "ada@example.com", Color: "#e6194b", Role: domain.RoleCollaborator}
+	if err = db.CreateMember(f.ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	f.member = m.ID
+	if err = db.MarkAssistantFirstPrompt(f.ctx, m.ID, f.now); err != nil {
+		t.Fatal(err)
+	}
+	f.run = &domain.Run{WorkspaceID: f.ws.ID, MemberID: m.ID, Task: "fix the auth bug", Harness: "claude", Mode: domain.LaunchACP, Status: domain.RunRunning}
+	if err = db.CreateRun(f.ctx, f.run); err != nil {
+		t.Fatal(err)
+	}
+	f.rec = &Recorder{Store: db, Now: func() time.Time { return f.now }, Wake: true,
+		Level: func(_ context.Context, _ domain.MemberID, kind string, _ *domain.Run) (string, error) {
+			return f.levels[kind], nil
+		},
+		Held: func(context.Context, domain.MemberID) (bool, error) { return f.held, nil }}
+	return f
+}
+
+func (f *wakeFixture) record(e Event) {
+	f.t.Helper()
+	if e.Member == "" {
+		e.Member = f.member
+	}
+	if e.Run == nil && e.RunID == "" {
+		e.RunID = f.run.ID
+	}
+	if err := f.rec.Record(f.ctx, e); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *wakeFixture) question(id string, p store.MemberEventPayload) {
+	f.t.Helper()
+	f.record(Event{NeedKey: domain.QuestionNeed(id), Kind: KindQuestion, Payload: p})
+}
+
+// event is the member's recorded event for need, nil for none.
+func (f *wakeFixture) event(need string) *store.MemberEvent {
+	f.t.Helper()
+	e := &store.MemberEvent{MemberID: f.member, NeedKey: need, Kind: "probe", State: store.MemberEventDropped, CreatedAt: f.now}
+	created, err := f.db.RecordMemberEvent(f.ctx, e)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if created {
+		return nil
+	}
+	return e
+}
+
+func TestEveryOwnSessionOfAnAssistantMemberIsRecorded(t *testing.T) {
+	t.Parallel()
+	f := newWakeFixture(t)
+	f.question("q1", store.MemberEventPayload{Urgency: "blocking"})
+	e := f.event(domain.QuestionNeed("q1"))
+	if e == nil || e.State != store.MemberEventOpen || e.Payload.Route != "waits for a wake turn to prepare a pick" {
+		t.Fatalf("event = %+v; want an open event for a member with no grant and no Pause", e)
+	}
+}
+
+func TestWakeEligibilityIgnoresGrantCoverage(t *testing.T) {
+	t.Parallel()
+	for _, grant := range []bool{false, true} {
+		f := newWakeFixture(t)
+		if grant {
+			if _, err := f.db.SetGrant(f.ctx, store.GrantChange{Member: f.member, Workspace: f.ws.ID,
+				Capabilities: []store.GrantCapability{store.CapActMessage}, Writer: store.GrantWriter{By: f.member, Via: "cli"}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f.question("q1", store.MemberEventPayload{Urgency: "blocking"})
+		e := f.event(domain.QuestionNeed("q1"))
+		if e == nil || e.State != store.MemberEventOpen || e.Payload.GrantID != "" {
+			t.Fatalf("grant %v: event = %+v; want open, with no grant recorded as covering it", grant, e)
+		}
+	}
+}
+
+func TestIneligibleMemberEventsGoToInbox(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name  string
+		setup func(f *wakeFixture)
+		want  string
+	}{
+		{"off", func(f *wakeFixture) {
+			if err := f.db.PutAssistantSettings(f.ctx, f.member, store.AssistantSettings{Off: true}); err != nil {
+				t.Fatal(err)
+			}
+			// Off leaves the member out of AssistantWakeMembers; a grant keeps
+			// them recorded.
+			if _, err := f.db.SetGrant(f.ctx, store.GrantChange{Member: f.member, Workspace: f.ws.ID, Capabilities: []store.GrantCapability{store.CapActMessage}, Writer: store.GrantWriter{By: f.member, Via: "cli"}}); err != nil {
+				t.Fatal(err)
+			}
+		}, "the Assistant is off: Settings → Assistant → Use the Assistant"},
+		{"held", func(f *wakeFixture) { f.held = true },
+			"held since you turned the Assistant off: review what resumes in Settings → Assistant, then choose Resume these"},
+		{"never used", func(f *wakeFixture) {
+			other := &domain.Member{DisplayName: "bob", TailnetLogin: "bob@example.com", Color: "#3cb44b", Role: domain.RoleCollaborator}
+			if err := f.db.CreateMember(f.ctx, other); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.db.SetGrant(f.ctx, store.GrantChange{Member: other.ID, Workspace: f.ws.ID, Capabilities: []store.GrantCapability{store.CapActMessage}, Writer: store.GrantWriter{By: other.ID, Via: "cli"}}); err != nil {
+				t.Fatal(err)
+			}
+			run := &domain.Run{WorkspaceID: f.ws.ID, MemberID: other.ID, Task: "rotate keys", Harness: "claude", Mode: domain.LaunchACP, Status: domain.RunRunning}
+			if err := f.db.CreateRun(f.ctx, run); err != nil {
+				t.Fatal(err)
+			}
+			f.member, f.run = other.ID, run
+		}, "the member has not used the Assistant"},
+		{"wake hold", func(f *wakeFixture) {
+			if err := f.db.HoldWakes(f.ctx, store.WakeHold{Member: f.member, Reason: store.WakeHoldSignedOut, Agent: "claude",
+				Error: "not signed in", Since: f.now}); err != nil {
+				t.Fatal(err)
+			}
+		}, "your Assistant is signed out of claude: it prepares nothing until you sign it in again"},
+		{"paused", func(f *wakeFixture) {
+			if _, err := f.db.PauseDelegates(f.ctx, f.member, store.GrantWriter{By: f.member, Via: "cli"}); err != nil {
+				t.Fatal(err)
+			}
+		}, "paused at "},
+		{"revoked", func(f *wakeFixture) {
+			w := store.GrantWriter{By: f.member, Via: "cli"}
+			if _, err := f.db.SetGrant(f.ctx, store.GrantChange{Member: f.member, Workspace: f.ws.ID, Capabilities: []store.GrantCapability{store.CapActMessage}, Writer: w}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.db.RevokeGrant(f.ctx, f.member, f.ws.ID, w); err != nil {
+				t.Fatal(err)
+			}
+		}, "the grant in workspace proj is revoked"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			f := newWakeFixture(t)
+			c.setup(f)
+			f.question("q1", store.MemberEventPayload{Urgency: "blocking"})
+			e := f.event(domain.QuestionNeed("q1"))
+			if e == nil || e.State != store.MemberEventInbox || !strings.HasPrefix(e.Payload.Route, c.want) {
+				t.Fatalf("event = %+v; want it in the inbox, routed %q", e, c.want)
+			}
+		})
+	}
+	f := newWakeFixture(t)
+	f.rec.Wake = false
+	if el, err := f.rec.Eligible(f.ctx, f.member, f.ws.ID); err != nil || el.Wake || el.Reason != "wakes are off on this server" {
+		t.Fatalf("switch off: Eligible = %+v, %v; want no wake, with the reason", el, err)
+	}
+}
+
+func TestEventCarriesTreeRootAndLevel(t *testing.T) {
+	t.Parallel()
+	f := newWakeFixture(t)
+	f.levels[KindQuestion] = "team"
+	child := *f.run
+	child.ID, child.RootRunID = "run-child", f.run.ID
+	f.record(Event{NeedKey: domain.QuestionNeed("q1"), Kind: KindQuestion, Run: &child})
+	f.record(Event{NeedKey: domain.InputNeed(f.run.ID, "p1"), Kind: KindInput})
+	if e := f.event(domain.QuestionNeed("q1")); e == nil || e.TreeRoot != f.run.ID || e.Level != "team" {
+		t.Fatalf("subsession's event = %+v; want its tree root %s and level team", e, f.run.ID)
+	}
+	if e := f.event(domain.InputNeed(f.run.ID, "p1")); e == nil || e.TreeRoot != f.run.ID || e.Level != "own" {
+		t.Fatalf("root session's event = %+v; want its own id as tree root and level own", e)
+	}
+}
+
+func TestUnknownEventKindIsOutside(t *testing.T) {
+	t.Parallel()
+	f := newWakeFixture(t)
+	f.record(Event{NeedKey: "detector:x", Kind: "detector"})
+	if e := f.event("detector:x"); e == nil || e.Level != "outside" {
+		t.Fatalf("event of a kind with no level = %+v; want outside", e)
+	}
+	f.rec.Level = nil
+	f.question("q1", store.MemberEventPayload{Urgency: "blocking"})
+	if e := f.event(domain.QuestionNeed("q1")); e == nil || e.Level != "outside" {
+		t.Fatalf("event with no level reader = %+v; want outside", e)
+	}
+}
+
+func TestPersonOnlyQuestionIsWoken(t *testing.T) {
+	t.Parallel()
+	f := newWakeFixture(t)
+	f.question("q1", store.MemberEventPayload{Urgency: "blocking", InPerson: true})
+	if e := f.event(domain.QuestionNeed("q1")); e == nil || e.State != store.MemberEventOpen {
+		t.Fatalf("question for a person = %+v; want open, so a wake records a pick for it", e)
+	}
+}
+
+func TestSwitchOffRecordsAsBeforeWake(t *testing.T) {
+	t.Parallel()
+	f := newWakeFixture(t)
+	f.rec.Wake = false
+	f.question("q0", store.MemberEventPayload{Urgency: "blocking"})
+	if e := f.event(domain.QuestionNeed("q0")); e != nil {
+		t.Fatalf("event of a member with no grant, switch off = %+v; want none", e)
+	}
+	if _, err := f.db.SetGrant(f.ctx, store.GrantChange{Member: f.member, Workspace: f.ws.ID,
+		Capabilities: []store.GrantCapability{store.CapAnswerQuestions}, Writer: store.GrantWriter{By: f.member, Via: "cli"}}); err != nil {
+		t.Fatal(err)
+	}
+	f.question("q1", store.MemberEventPayload{Urgency: "blocking"})
+	f.question("q2", store.MemberEventPayload{Urgency: "blocking", InPerson: true})
+	f.record(Event{NeedKey: domain.InputNeed(f.run.ID, "p1"), Kind: KindInput})
+	for need, want := range map[string]Route{
+		domain.QuestionNeed("q1"):        {store.MemberEventOpen, "inside a grant and needs judgement"},
+		domain.QuestionNeed("q2"):        {store.MemberEventInbox, "for a person"},
+		domain.InputNeed(f.run.ID, "p1"): {store.MemberEventInbox, "outside any grant"},
+	} {
+		e := f.event(need)
+		if e == nil || e.State != want.State || e.Payload.Route != want.Reason || e.TreeRoot != "" || e.Level != "" {
+			t.Fatalf("%s = %+v; want %+v with no tree root or level", need, e, want)
+		}
+	}
+}
+
+func TestSettlingAWokenEventHandlesIt(t *testing.T) {
+	t.Parallel()
+	f := newWakeFixture(t)
+	need := domain.QuestionNeed("q1")
+	f.question("q1", store.MemberEventPayload{Urgency: "blocking"})
+	if moved, err := f.db.MoveMemberEvent(f.ctx, f.member, need, store.MemberEventOpen, store.MemberEventWoken, f.now); err != nil || !moved {
+		t.Fatalf("move to woken = %v, %v", moved, err)
+	}
+	f.question("q1", store.MemberEventPayload{Settled: "answered"})
+	if e := f.event(need); e == nil || e.State != store.MemberEventHandled {
+		t.Fatalf("settled woken event = %+v; want handled", e)
+	}
+}
+
+func TestSettingsAloneDoNotEnrolWakes(t *testing.T) {
+	t.Parallel()
+	f := newWakeFixture(t)
+	other := &domain.Member{DisplayName: "bob", TailnetLogin: "bob@example.com", Color: "#3cb44b", Role: domain.RoleCollaborator}
+	if err := f.db.CreateMember(f.ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.SetAssistantTemporary(f.ctx, other.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	run := &domain.Run{WorkspaceID: f.ws.ID, MemberID: other.ID, Task: "rotate keys", Harness: "claude", Mode: domain.LaunchACP, Status: domain.RunRunning}
+	if err := f.db.CreateRun(f.ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	f.member = other.ID
+	f.record(Event{NeedKey: domain.QuestionNeed("q1"), Kind: KindQuestion, RunID: run.ID})
+	if e := f.event(domain.QuestionNeed("q1")); e != nil {
+		t.Fatalf("event of a member who only set temporary mode = %+v; want none", e)
+	}
+	if err := f.db.MarkAssistantFirstPrompt(f.ctx, other.ID, f.now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.ResetAssistantSession(f.ctx, other.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.record(Event{NeedKey: domain.QuestionNeed("q2"), Kind: KindQuestion, RunID: run.ID})
+	if e := f.event(domain.QuestionNeed("q2")); e == nil || e.State != store.MemberEventOpen {
+		t.Fatalf("event after a sent prompt and New conversation = %+v; want open", e)
+	}
+	members, err := f.db.AssistantWakeMembers(f.ctx)
+	if err != nil || len(members) != 2 {
+		t.Fatalf("AssistantWakeMembers = %v, %v; want both members", members, err)
+	}
+}

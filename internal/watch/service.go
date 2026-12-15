@@ -68,7 +68,6 @@ type Store interface {
 	ReleaseWatch(ctx context.Context, id string, expires time.Time) (bool, error)
 	ExtendHeldWatch(ctx context.Context, id string, expires time.Time) error
 	HeldWatches(ctx context.Context) ([]*store.Watch, error)
-	DelegateEngagedMembers(ctx context.Context) ([]domain.MemberID, error)
 	ListLiveRunsOwnedBy(ctx context.Context, member domain.MemberID) ([]*domain.Run, error)
 	MemberOpenQuestions(ctx context.Context, member domain.MemberID) ([]*store.Question, error)
 	AssistantSettings(ctx context.Context, member domain.MemberID) (store.AssistantSettings, error)

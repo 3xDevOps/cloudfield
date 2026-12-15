@@ -3647,6 +3647,24 @@ CREATE TABLE assistant_wake_notices (
 	PRIMARY KEY (member_id, topic)
 );
 `,
+	// v167: each member event's session tree and the context level its
+	// text brings ('' for one recorded with wakes off); when a member first
+	// sent their Assistant a prompt, which enrols them for wakes; and why a
+	// member's wakes are held (store/assistant_wake.go).
+	`
+ALTER TABLE member_events ADD COLUMN tree_root TEXT NOT NULL DEFAULT '';
+ALTER TABLE member_events ADD COLUMN level TEXT NOT NULL DEFAULT ''
+	CHECK (level IN ('', 'person', 'server', 'own', 'team', 'outside'));
+ALTER TABLE assistant_sessions ADD COLUMN first_prompt_at INTEGER;
+CREATE TABLE assistant_wake_holds (
+	member_id TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+	reason TEXT NOT NULL CHECK (reason IN ('signed_out', 'unsupported', 'usage_limit')),
+	agent TEXT NOT NULL,
+	error TEXT NOT NULL,
+	since INTEGER NOT NULL,
+	until INTEGER
+);
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

@@ -25,7 +25,8 @@ func ReportNeed(run RunID, seq int64) string {
 // CardFailedNeed is the need of Assistant card id whose call failed.
 func CardFailedNeed(id string) string { return "card:" + id + ":failed" }
 
-// StallNeed is the need of run stalled by stall.
-func StallNeed(run RunID, stall Stall) string {
-	return "stall:" + string(run) + ":" + string(stall)
+// StallNeed is the need of run stalled by stall, entered at status
+// sequence seq: entering the same stall again is another need.
+func StallNeed(run RunID, stall Stall, seq int64) string {
+	return "stall:" + string(run) + ":" + string(stall) + ":" + strconv.FormatInt(seq, 10)
 }

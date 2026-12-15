@@ -11,12 +11,13 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// Events records a member's events, closes their wake batches and reads
-// their grants. Satisfied by *memberevent.Recorder.
+// Events records a member's events, closes their wake batches and says
+// whose sessions are followed for them. Satisfied by *memberevent.Recorder.
 type Events interface {
 	Record(ctx context.Context, e memberevent.Event) error
 	CloseBatches(ctx context.Context) error
-	Observes(ctx context.Context, member domain.MemberID, ws domain.WorkspaceID) (bool, error)
+	Members(ctx context.Context) ([]domain.MemberID, error)
+	Follows(ctx context.Context, member domain.MemberID, ws domain.WorkspaceID) (bool, error)
 }
 
 // recordEvents records an event for each notice of notes that a watch
@@ -56,7 +57,7 @@ func (s *Service) eventOf(member domain.MemberID, r reading, n *store.WatchNotif
 	default:
 		e.UsageLimit = s.runs.UsageLimited(run.ID)
 		if stall := s.runs.Stalled(run.ID, run.Activity); stall != "" {
-			e.Kind, e.NeedKey, e.Payload.Stall = memberevent.KindStall, domain.StallNeed(run.ID, stall), stall
+			e.Kind, e.NeedKey, e.Payload.Stall = memberevent.KindStall, domain.StallNeed(run.ID, stall, run.StatusSeq), stall
 		}
 	}
 	return e, true

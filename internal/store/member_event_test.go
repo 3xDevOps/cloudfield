@@ -147,3 +147,30 @@ func TestMemberEventsDropWhenTheSessionChangesHands(t *testing.T) {
 		t.Fatalf("Ada's dropped events = %d, %v; want both", dropped, err)
 	}
 }
+
+func TestHandoffDropsWokenEvents(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	w := mustCreateWorkspace(t, db)
+	ada, bob := mustCreateMember(t, db), mustCreateMember(t, db)
+	run := mustCreateRun(t, db, w.ID, ada.ID, domain.RunRunning)
+	e := &MemberEvent{MemberID: ada.ID, RunID: run.ID, TreeRoot: run.ID, Level: "own", NeedKey: "question:q-1", Kind: "question", State: MemberEventOpen}
+	if _, err := db.RecordMemberEvent(ctx, e); err != nil {
+		t.Fatal(err)
+	}
+	if e.BatchID == "" || e.TreeRoot != run.ID || e.Level != "own" {
+		t.Fatalf("recorded event = %+v; want it in a batch with its tree root and level", e)
+	}
+	if moved, err := db.MoveMemberEvent(ctx, ada.ID, e.NeedKey, MemberEventOpen, MemberEventWoken, time.Now()); err != nil || !moved {
+		t.Fatalf("move to woken = %v, %v", moved, err)
+	}
+	if err := db.TransferRun(ctx, run.ID, bob.ID); err != nil {
+		t.Fatal(err)
+	}
+	var state, batch string
+	if err := db.db.QueryRowContext(ctx, `SELECT state, COALESCE(batch_id, '') FROM member_events WHERE id = ?`, e.ID).Scan(&state, &batch); err != nil ||
+		state != MemberEventDropped || batch != "" {
+		t.Fatalf("woken event after the handoff = %s in batch %q, %v; want dropped and out of its batch", state, batch, err)
+	}
+}
