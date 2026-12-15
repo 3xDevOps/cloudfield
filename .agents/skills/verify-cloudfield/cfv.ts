@@ -53,6 +53,7 @@ interface Meta {
   commit: string
   launch_nonce: string
   second_member: boolean
+  scripted_assistant: boolean
 }
 
 interface Gateway { pid: number; addr: string; url: string; token: string }
@@ -408,7 +409,9 @@ function confined<T>(what: () => T): T {
 }
 
 async function launch(flags: string[]): Promise<void> {
-  if (flags.some((f) => f !== '--second-member')) fail(`launch takes only --second-member; got ${flags.join(' ')}`)
+  if (flags.some((f) => f !== '--second-member' && f !== '--scripted-assistant')) {
+    fail(`launch takes only --second-member and --scripted-assistant; got ${flags.join(' ')}`)
+  }
   const bins = binaries()
   const head = execFileSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
   for (const binary of [bins.cli, bins.server]) {
@@ -474,6 +477,7 @@ async function launch(flags: string[]): Promise<void> {
     commit: head,
     launch_nonce: randomBytes(16).toString('hex'),
     second_member: flags.includes('--second-member'),
+    scripted_assistant: flags.includes('--scripted-assistant'),
   }
   writeFileSync(path.join(run, 'meta.json'), JSON.stringify(meta, null, 2) + '\n', { mode: 0o600 })
   console.log(`run       ${run}`)
@@ -551,6 +555,7 @@ async function launch(flags: string[]): Promise<void> {
       console.log(`gateway   ${state.bob.gateway.addr} (pid ${state.bob.gateway.pid}), ${state.bob.member.name}'s; its tokened URL stays in ${stateFile}`)
     }
     console.log(`agent     mock (the acpmock agent, Enhanced mode)`)
+    if (meta.scripted_assistant) console.log('assistant claude is the scripted acp-mock --assistant (AETHER_FAKE_ASSISTANT)')
     console.log(`next: ${helper} doctor ${run}`)
   } catch (err) {
     await abort(`launch failed: ${(err as Error).message}`)
@@ -671,7 +676,7 @@ async function stack(run: string | undefined): Promise<void> {
   process.on('SIGINT', stop)
 
   try {
-    server = await startServer(run)
+    server = await startServer(run, meta.scripted_assistant ? { env: { AETHER_FAKE_ASSISTANT: '1' } } : {})
     const started = server
     flush = setInterval(() => saveServerLog(started.output()), 2000)
     gateway = await startGateway(run, 'alice')
@@ -687,6 +692,13 @@ async function stack(run: string | undefined): Promise<void> {
       await member.api.rpc('agent.register', {
         definition: { name: 'mock', executable: 'acp-mock', tui_args: ['acp-mock'], headless_args: ['acp-mock'], acp_args: ['acp-mock'] },
       })
+      if (!meta.scripted_assistant) return
+      // The assistant container mounts <data>/assistant/<member>/install at /opt/aether-assistant with
+      // /opt/aether-assistant/claude/node_modules/.bin on PATH (internal/scheduler/assistant_container.go).
+      const assistantBin = path.join(server!.dataDir, 'assistant', memberId, 'install', 'claude', 'node_modules', '.bin')
+      mkdirSync(assistantBin, { recursive: true })
+      copyFileSync(path.join(run, 'bin', 'acp-mock'), path.join(assistantBin, 'acp-mock'))
+      chmodSync(path.join(assistantBin, 'acp-mock'), 0o755)
     }
     await installMock(alice, id)
     const { workspaces } = await alice.api.rpc<{ workspaces: { id: string; name: string }[] }>('workspace.list')
@@ -1205,5 +1217,5 @@ switch (command) {
   case 'stand-in': standIn(args[0], args[1]); break
   case 'cleanup': await cleanup(args[0]); break
   default:
-    fail('usage: control-cloudfield launch [--second-member] | doctor <run> | drive <run> <script> [--viewport desktop|phone] [--label name] | cli <run> [--as alice|bob] [--pty|--send <text>] -- cloudfield <args> | copy-file <from-run> <file-name> <to-run> | stand-in <run> claude | cleanup <run>')
+    fail('usage: control-cloudfield launch [--second-member] [--scripted-assistant] | doctor <run> | drive <run> <script> [--viewport desktop|phone] [--label name] | cli <run> [--as alice|bob] [--pty|--send <text>] -- cloudfield <args> | copy-file <from-run> <file-name> <to-run> | stand-in <run> claude | cleanup <run>')
 }

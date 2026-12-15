@@ -140,6 +140,9 @@ type Config struct {
 	// EdgeReviewer lets a connector authorized by the edge's reviewer
 	// account act as the member an admin bound it to.
 	EdgeReviewer bool
+	// AssistantAccess lets each member's assistant reach the reads behind
+	// the assistant-access option (docs/assistant.md#what-it-reads).
+	AssistantAccess bool
 	// ConfigPath is the options file the server read at start; server.edge
 	// reads its edge-url again to tell a move waiting for a restart.
 	ConfigPath string
@@ -226,6 +229,10 @@ type Config struct {
 	// control channel. Only cmd/aether-server sets it; an embedded server
 	// never runs host installers.
 	SysboxInstaller bool
+
+	// Log keeps the newest records of this process's log for
+	// server.log.tail; nil answers that no log is kept.
+	Log sshd.LogReader
 }
 
 const DefaultContainerRuntime = runtime.RuntimeAuto
@@ -653,9 +660,11 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		ConnectorGrant: func(ctx context.Context, member domain.MemberID, id string) ([]string, error) {
 			return s.ssh.ConnectorGrantScopes(ctx, member, id)
 		},
+		Access: cfg.AssistantAccess,
 	})
 	sshCfg.Services.Assistant = s.assistant
 	sshCfg.Services.Disk = s.disk
+	sshCfg.Services.Log = cfg.Log
 	sshCfg.Services.Preferences = preferences
 	sshCfg.EdgeReviewer = cfg.EdgeReviewer
 	sshCfg.ConfigPath = cfg.ConfigPath

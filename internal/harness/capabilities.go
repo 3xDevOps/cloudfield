@@ -54,6 +54,9 @@ type Capabilities struct {
 	// again on its next use, the agent restoring its conversation. Set only
 	// once a test shows the conversation surviving a container restart.
 	Sleep bool
+	// Pictures: the agent passes an MCP tool's image content to its model,
+	// so the assistant shows it a capture as a picture.
+	Pictures bool
 }
 
 type Hooks int

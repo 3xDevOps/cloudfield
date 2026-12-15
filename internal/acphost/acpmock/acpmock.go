@@ -211,6 +211,10 @@ type Fixture struct {
 	// OnInitialize, when set, runs as the agent answers initialize, as
 	// late as a booting adapter would.
 	OnInitialize func() `json:"-"`
+	// Assistant plays the scripted assistant: it starts the stdio MCP
+	// servers each session/new, session/resume and session/load names, and
+	// runs a prompt's call and raw lines (see assistant.go).
+	Assistant bool `json:"-"`
 }
 
 func Load(name string) (Fixture, error) {
@@ -253,6 +257,9 @@ type Agent struct {
 	// on the wire.
 	turn       context.Context
 	cancelTurn context.CancelFunc
+	// bridges and socket serve the scripted assistant (Fixture.Assistant).
+	bridges []bridge
+	socket  string
 }
 
 func New(fix Fixture) *Agent {
@@ -280,6 +287,7 @@ func (a *Agent) Serve(r io.Reader, w io.Writer) {
 	close(open)
 	close(a.ready)
 	<-a.conn.Done()
+	a.closeBridges()
 	_ = in.Close()
 }
 
@@ -384,6 +392,9 @@ func (a *Agent) handle(ctx context.Context, method string, params json.RawMessag
 			return nil, acp.NewAuthRequired(nil)
 		}
 		time.Sleep(a.fix.SessionNewDelay)
+		if rerr := a.assistantSession(ctx, params); rerr != nil {
+			return nil, rerr
+		}
 		a.mu.Lock()
 		a.session, a.cwd, a.frames = a.fix.SessionID(), p.Cwd, frames
 		a.mu.Unlock()
@@ -394,6 +405,9 @@ func (a *Agent) handle(ctx context.Context, method string, params json.RawMessag
 	case acp.AgentMethodSessionResume, acp.AgentMethodSessionLoad:
 		if a.fix.LoseSessions != nil && a.fix.LoseSessions.Load() {
 			return nil, acp.NewInternalError(map[string]any{"details": "Session not found"})
+		}
+		if rerr := a.assistantSession(ctx, params); rerr != nil {
+			return nil, rerr
 		}
 		a.mu.Lock()
 		a.session, a.cwd, a.frames = p.SessionID, p.Cwd, frames
@@ -611,12 +625,22 @@ func (a *Agent) setTimers(ctx context.Context) *acp.RequestError {
 
 func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError) {
 	a.mu.Lock()
-	cancelled := a.turn.Done()
+	turn := a.turn
 	cancelTurn := a.cancelTurn
 	a.mu.Unlock()
+	cancelled := turn.Done()
 	defer cancelTurn()
 	if a.fix.RefusePrompts || (a.fix.RefuseNext != nil && a.fix.RefuseNext.Add(-1) >= 0) {
 		return nil, acp.NewAuthRequired(nil)
+	}
+	if a.fix.Assistant {
+		if out, ran := a.script(ctx, turn, text); ran {
+			a.text(ctx, out)
+			if turn.Err() != nil {
+				return map[string]any{"stopReason": "cancelled"}, nil
+			}
+			return map[string]any{"stopReason": "end_turn"}, nil
+		}
 	}
 	if a.fix.FailPromptsAfter > 0 {
 		select {

@@ -9,6 +9,9 @@ const (
 	// MethodAttentionList lists what needs the caller: the dashboard's Needs
 	// you rows. It needs View.
 	MethodAttentionList = "attention.list"
+	// MethodAttentionRequest reads one request attention.list lists for
+	// the caller, its text whole. It needs View.
+	MethodAttentionRequest = "attention.request"
 	// MethodRunInputRespond answers an enhanced run's pending permission
 	// request or question without a control lease. It needs Steer, and is
 	// refused while another member holds the run's control.
@@ -71,6 +74,22 @@ type AttentionListResult struct {
 	// workspace read has the questions setting on: a caller that showed
 	// this result has seen every default up to it.
 	ReadAt string `json:"read_at,omitempty"`
+}
+
+// AttentionRequestParams name a session and the id of its request.
+type AttentionRequestParams struct {
+	RunID    string `json:"run_id"`
+	AnswerID string `json:"answer_id"`
+}
+
+// AttentionRequestResult is the request's item kind, its text and how
+// many options answer it.
+type AttentionRequestResult struct {
+	RunID    string `json:"run_id"`
+	AnswerID string `json:"answer_id"`
+	Kind     string `json:"kind"`
+	Title    string `json:"title"`
+	Options  int    `json:"options"`
 }
 
 // AttentionDefaultedFor is how far back Defaulted reaches without

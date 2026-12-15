@@ -424,6 +424,8 @@ func assistantError(err error) *protocol.Error {
 		return &protocol.Error{Code: protocol.CodeInvalidState, Message: err.Error()}
 	case errors.Is(err, assistant.ErrNotRunning), errors.Is(err, assistant.ErrNoAgent), errors.Is(err, assistant.ErrClosed), errors.Is(err, assistant.ErrRemoving):
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: err.Error()}
+	case errors.Is(err, assistant.ErrConversationRead):
+		return &protocol.Error{Code: protocol.CodeDenied, Message: err.Error()}
 	}
 	return acpError(err)
 }

@@ -99,6 +99,8 @@ var auditedMethods = map[string]bool{
 	protocol.MethodQuestionAnswer:          true,
 	protocol.MethodQuestionDismiss:         true,
 	protocol.MethodQuestionPicturesRequest: true,
+
+	protocol.MethodServerLogTail: true,
 }
 
 // questionAuditMethods are the audited methods whose entry names a
@@ -112,6 +114,64 @@ var assistantReads = map[string]bool{
 	protocol.MethodTerminalStatus: true,
 	protocol.MethodGrantGet:       true,
 	protocol.MethodCeilingGet:     true,
+
+	protocol.MethodFilesTree:             true,
+	protocol.MethodFilesRead:             true,
+	protocol.MethodFilesFind:             true,
+	protocol.MethodRunGitStatus:          true,
+	protocol.MethodRunEvidenceGet:        true,
+	protocol.MethodPresenceRoster:        true,
+	protocol.MethodQuestionHistory:       true,
+	protocol.MethodRunSideList:           true,
+	protocol.MethodRunRoomStatus:         true,
+	protocol.MethodScheduleList:          true,
+	protocol.MethodServerUpdateStatus:    true,
+	protocol.MethodServerDisk:            true,
+	protocol.MethodServerCapacity:        true,
+	protocol.MethodSystemStats:           true,
+	protocol.MethodRunHeld:               true,
+	protocol.MethodHostList:              true,
+	protocol.MethodServerEdge:            true,
+	protocol.MethodServerSysboxStatus:    true,
+	protocol.MethodCostReport:            true,
+	protocol.MethodBudgetGet:             true,
+	protocol.MethodAuditList:             true,
+	protocol.MethodWorkspaceAccessList:   true,
+	protocol.MethodNotifyPrefsGet:        true,
+	protocol.MethodSlackStatus:           true,
+	protocol.MethodConnectorList:         true,
+	protocol.MethodAgentLoginList:        true,
+	protocol.MethodMemberDeviceList:      true,
+	protocol.MethodMemoryBrief:           true,
+	protocol.MethodWorkspaceMirrorStatus: true,
+
+	protocol.MethodLinearStatus: true,
+	protocol.MethodLinearTeams:  true,
+	protocol.MethodLinearIssues: true,
+	protocol.MethodLinearIssue:  true,
+
+	protocol.MethodDevTerminalList:   true,
+	protocol.MethodDevTerminalOutput: true,
+	protocol.MethodDevTerminalScreen: true,
+	protocol.MethodDevTerminalWait:   true,
+	protocol.MethodDevBrowserStatus:  true,
+	protocol.MethodDevBrowserPages:   true,
+	protocol.MethodDevBrowserConsole: true,
+	protocol.MethodDevBrowserNetwork: true,
+	protocol.MethodDevControlStatus:  true,
+	protocol.MethodDevPortList:       true,
+
+	protocol.MethodPRDetails: true,
+
+	protocol.MethodAttentionRequest: true,
+
+	protocol.MethodServerLogTail: true,
+
+	protocol.MethodPRCheckLog: true,
+	protocol.MethodPRQueue:    true,
+
+	protocol.MethodDevArtifactList: true,
+	protocol.MethodCaptureImage:    true,
 }
 
 type auditNoteKey struct{}

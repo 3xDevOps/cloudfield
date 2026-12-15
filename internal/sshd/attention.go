@@ -19,6 +19,7 @@ import (
 
 func init() {
 	registerGuarded(protocol.MethodAttentionList, permissions.View, nil, (*Server).attentionList)
+	registerGuarded(protocol.MethodAttentionRequest, permissions.View, nil, (*Server).attentionRequest)
 }
 
 // attentionRun is what the dashboard's Needs you rows read about one run
@@ -175,6 +176,28 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 		result.ReadAt = readAt.UTC().Format(time.RFC3339Nano)
 	}
 	return result, nil
+}
+
+// attentionRequest is the request answer_id of session run_id as
+// attention.list lists it for the caller.
+func (s *Server) attentionRequest(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	p, perr := decodeParams[protocol.AttentionRequestParams](raw)
+	if perr != nil {
+		return nil, perr
+	}
+	if p.RunID == "" || p.AnswerID == "" {
+		return nil, invalidParams("run_id and answer_id are required")
+	}
+	listed, perr := s.attentionList(ctx, member, nil)
+	if perr != nil {
+		return nil, perr
+	}
+	for _, it := range listed.(protocol.AttentionListResult).Items {
+		if it.RunID == p.RunID && it.Request != nil && it.Request.ID == p.AnswerID {
+			return protocol.AttentionRequestResult{RunID: it.RunID, AnswerID: it.Request.ID, Kind: it.Kind, Title: it.Request.Title, Options: len(it.Request.Options)}, nil
+		}
+	}
+	return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: "session " + p.RunID + " has no request " + p.AnswerID + " pending for you; it may be answered already"}
 }
 
 // endedShownFor bounds how long a session the server ended stays listed

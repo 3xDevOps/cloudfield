@@ -159,46 +159,70 @@ func (s *Server) serveDevelopmentArtifact(ctx context.Context, member domain.Mem
 	stopSource := context.AfterFunc(ctx, closeSource)
 	defer stopSource()
 	interrupt := func() { finish(1) }
-	if artifact.RunID != req.RunID || artifact.ID != req.ArtifactID || artifact.Bytes < 0 {
-		closeSource()
-		refuseDevelopmentStream(ch, &protocol.Error{Code: protocol.CodeDenied, Message: "capture identity mismatch"})
-		return
-	}
-	if err := authorize(ctx); err != nil {
+	if err = admitDevelopmentArtifact(ctx, req, artifact, authorize); err != nil {
 		closeSource()
 		refuseDevelopmentStream(ch, err)
 		return
 	}
-	if err := developmentStreamWrite(interrupt, func() error { return writeJSONLine(ch, protocol.DevStreamResponse{OK: true, Artifact: &artifact}) }); err != nil {
+	if err = developmentStreamWrite(interrupt, func() error { return writeJSONLine(ch, protocol.DevStreamResponse{OK: true, Artifact: &artifact}) }); err != nil {
 		return
 	}
+	var wrote error
+	err = readDevelopmentArtifact(ctx, artifact.Bytes, source, authorize, func(b []byte) error {
+		wrote = developmentStreamWrite(interrupt, func() error { _, werr := ch.Write(b); return werr })
+		return wrote
+	})
+	var revoked artifactRevoked
+	switch {
+	case wrote != nil:
+	case errors.As(err, &revoked):
+		finish(attachExitForError(revoked.err))
+	case err != nil:
+		finish(1)
+	default:
+		finish(0)
+	}
+}
+
+// admitDevelopmentArtifact refuses artifact unless it is the capture req
+// names and authorize, from openDevelopmentArtifact, still passes.
+func admitDevelopmentArtifact(ctx context.Context, req protocol.DevArtifactDownloadRequest, artifact protocol.DevArtifact, authorize func(context.Context) error) error {
+	if artifact.RunID != req.RunID || artifact.ID != req.ArtifactID || artifact.Bytes < 0 {
+		return &protocol.Error{Code: protocol.CodeDenied, Message: "capture identity mismatch"}
+	}
+	return authorize(ctx)
+}
+
+// artifactRevoked is the authority a read of an artifact lost between two
+// of its chunks.
+type artifactRevoked struct{ err error }
+
+func (e artifactRevoked) Error() string { return e.err.Error() }
+func (e artifactRevoked) Unwrap() error { return e.err }
+
+var errArtifactShort = errors.New("capture image is shorter than its metadata")
+
+// readDevelopmentArtifact passes size bytes of source to write chunk by
+// chunk, running authorize before and after each read.
+func readDevelopmentArtifact(ctx context.Context, size int64, source io.Reader, authorize func(context.Context) error, write func([]byte) error) error {
 	buf := make([]byte, 32<<10)
-	remaining := artifact.Bytes
-	for remaining > 0 {
+	for remaining := size; remaining > 0; {
 		if err := authorize(ctx); err != nil {
-			finish(attachExitForError(err))
-			return
+			return artifactRevoked{err}
 		}
-		limit := min(int64(len(buf)), remaining)
-		n, err := io.ReadFull(source, buf[:limit])
-		if err != nil && !errors.Is(err, io.EOF) {
-			finish(1)
-			return
-		}
-		if n == 0 {
-			finish(1)
-			return
+		n, err := io.ReadFull(source, buf[:min(int64(len(buf)), remaining)])
+		if err != nil && !errors.Is(err, io.EOF) || n == 0 {
+			return errArtifactShort
 		}
 		if err := authorize(ctx); err != nil {
-			finish(attachExitForError(err))
-			return
+			return artifactRevoked{err}
 		}
-		if err := developmentStreamWrite(interrupt, func() error { _, err := ch.Write(buf[:n]); return err }); err != nil {
-			return
+		if err := write(buf[:n]); err != nil {
+			return err
 		}
 		remaining -= int64(n)
 	}
-	finish(0)
+	return nil
 }
 
 func (s *Server) openDevelopmentArtifact(ctx context.Context, member domain.MemberID, req protocol.DevArtifactDownloadRequest) (protocol.DevArtifact, io.ReadCloser, func(context.Context) error, error) {

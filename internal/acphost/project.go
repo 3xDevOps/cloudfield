@@ -528,7 +528,7 @@ func (p *projector) tool(id string, patch toolPatch) {
 	relabelled := (sub == nil) != (c.Subagent == nil) || sub != nil && *sub != *c.Subagent
 	if patch.rawOutput != nil {
 		var cut bool
-		c.RawOutput, cut = capRaw(patch.rawOutput, maxRawBytes)
+		c.RawOutput, cut = capRaw(withoutPictures(patch.rawOutput, false), maxRawBytes)
 		st.truncated = st.truncated || cut
 	}
 	for _, key := range []string{"terminal_output", "terminal_output_delta"} {
@@ -777,4 +777,41 @@ func toolTarget(c *ToolCall) string {
 		return c.Locations[0].Path
 	}
 	return c.Title
+}
+
+// withoutPictures is v, a tool call's rawOutput, with each picture's bytes
+// replaced by their decoded count: the data of an image block, at any depth
+// and in the shapes adapters send it, and every data:image/ URL.
+func withoutPictures(v any, image bool) any {
+	switch v := v.(type) {
+	case map[string]any:
+		kind, _ := v["type"].(string)
+		image = image || strings.HasSuffix(kind, "image")
+		out := make(map[string]any, len(v))
+		for key, value := range v {
+			if s, ok := value.(string); ok && image && key == "data" {
+				out[key] = decodedBytes(s)
+				continue
+			}
+			out[key] = withoutPictures(value, image)
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = withoutPictures(item, image)
+		}
+		return out
+	case string:
+		if strings.HasPrefix(v, "data:image/") {
+			_, encoded, _ := strings.Cut(v, ",")
+			return decodedBytes(encoded)
+		}
+	}
+	return v
+}
+
+// decodedBytes is how many bytes s, in base64, encodes.
+func decodedBytes(s string) int {
+	return len(strings.TrimRight(s, "=")) * 3 / 4
 }
