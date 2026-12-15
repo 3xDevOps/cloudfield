@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -15,8 +16,9 @@ import (
 
 var (
 	// ErrNoGrantInScope refuses a widening where the member holds no live
-	// grant: a widening lifts a class within a grant, never adds one.
-	ErrNoGrantInScope = errors.New("store: no live grant in the rule's scope")
+	// grant with its capability: a widening lifts a class within a grant,
+	// never adds one.
+	ErrNoGrantInScope = errors.New("store: no live grant with the rule's capability in its scope")
 	// ErrFloorClass refuses a widening of a class that stays with the
 	// person.
 	ErrFloorClass = errors.New("store: that stays with you")
@@ -30,9 +32,21 @@ type widenRow struct {
 	grantVersion int
 }
 
+// WideningProposal is the body of a parked widening request: the rule Turn
+// on saves, as the person read it.
+type WideningProposal struct {
+	Words      string          `json:"words"`
+	Direction  string          `json:"direction"`
+	Predicate  json.RawMessage `json:"predicate"`
+	Classes    []string        `json:"classes"`
+	Workspace  string          `json:"workspace,omitempty"`
+	UntilAt    *time.Time      `json:"until_at,omitempty"`
+	UntilEvent string          `json:"until_event,omitempty"`
+}
+
 // WideningWrite is a person's Turn on of their parked rule request
 // RequestID, still under PayloadHash: Rule, enforced on a capability, lifts
-// the bring classes Classes.
+// the bring classes Classes, and must be the request's proposal.
 type WideningWrite struct {
 	Rule        RuleWrite
 	Classes     []string
@@ -41,45 +55,36 @@ type WideningWrite struct {
 }
 
 // AddWideningTx saves w in the caller's transaction: the next version of
-// each live grant in the rule's scope names it, the rule names the first
-// of them, and the request is marked shown. As for any RuleWrite, the
-// caller validated the predicate with the rules package.
+// each live grant in the rule's scope that holds its capability names it,
+// the rule names the first of them, and the request is marked shown. A
+// grant version's rule is the record of an approval; what a widening lifts
+// is read from the active rule. As for any RuleWrite, the caller validated
+// the predicate with the rules package.
 func (d *DB) AddWideningTx(ctx context.Context, tx *sql.Tx, w WideningWrite, gw GrantWriter) (*MemberRule, []Grant, error) {
 	rw := w.Rule
 	classes, err := widenableClasses(w.Classes)
 	if err != nil {
 		return nil, nil, err
 	}
-	if rw.Predicate == nil {
-		return nil, nil, errors.New("store: a widening needs a predicate")
-	}
-	var p struct {
-		Capability string `json:"capability"`
-	}
-	if err = json.Unmarshal(rw.Predicate, &p); err != nil {
-		return nil, nil, fmt.Errorf("store: widening predicate: %w", err)
-	}
-	if p.Capability == "" {
-		return nil, nil, errors.New("store: a widening names the capability it lifts")
-	}
-	if rw.Supersedes != "" || len(rw.Merges) > 0 {
-		return nil, nil, errors.New("store: a widening neither edits nor merges rules")
-	}
-	if _, err = ParkedPresentRuleTx(ctx, tx, rw.Member, w.RequestID, w.PayloadHash); err != nil {
+	capability, err := widenCapability(rw.Predicate)
+	if err != nil {
 		return nil, nil, err
+	}
+	if rw.Supersedes != "" || len(rw.Merges) > 0 || rw.WorkID != "" {
+		return nil, nil, errors.New("store: a widening neither edits nor merges rules, and covers a workspace or every one")
+	}
+	req, err := ParkedPresentRuleTx(ctx, tx, rw.Member, w.RequestID, w.PayloadHash)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err = matchProposal(req.Body, rw, classes); err != nil {
+		return nil, nil, fmt.Errorf("%w: request %s: %w", ErrConflict, w.RequestID, err)
 	}
 	id, err := newID("rul")
 	if err != nil {
 		return nil, nil, err
 	}
-	live, err := liveGrantsTx(ctx, tx, rw.Member, rw.Workspace, time.Now())
-	if err != nil {
-		return nil, nil, err
-	}
-	if len(live) == 0 {
-		return nil, nil, ErrNoGrantInScope
-	}
-	written, err := nameGrantsTx(ctx, tx, live, id, gw)
+	written, err := nameLiveGrantsTx(ctx, tx, rw.Member, rw.Workspace, capability, id, gw, time.Now())
 	if err != nil {
 		return nil, nil, err
 	}
@@ -107,6 +112,38 @@ func (d *DB) AddWideningTx(ctx context.Context, tx *sql.Tx, w WideningWrite, gw 
 	return r, written, nil
 }
 
+// matchProposal reports how rw and classes differ from the proposal body
+// holds, if they do.
+func matchProposal(body string, rw RuleWrite, classes []string) error {
+	var p WideningProposal
+	dec := json.NewDecoder(bytes.NewReader([]byte(body)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&p); err != nil {
+		return fmt.Errorf("its body is not a widening: %w", err)
+	}
+	var want, got bytes.Buffer
+	if json.Compact(&want, p.Predicate) != nil || json.Compact(&got, rw.Predicate) != nil || want.String() != got.String() {
+		return errors.New("the predicate differs")
+	}
+	shown, err := widenableClasses(p.Classes)
+	if err != nil {
+		return err
+	}
+	switch {
+	case p.Direction != "widen":
+		return errors.New("it is not a widening")
+	case p.Words != rw.Words:
+		return errors.New("the words differ")
+	case !slices.Equal(shown, classes):
+		return errors.New("the classes differ")
+	case p.Workspace != string(rw.Workspace):
+		return errors.New("the scope differs")
+	case (p.UntilAt == nil) != (rw.UntilAt == nil) || (p.UntilAt != nil && !p.UntilAt.Equal(*rw.UntilAt)) || p.UntilEvent != rw.UntilEvent:
+		return errors.New("the end differs")
+	}
+	return nil
+}
+
 // widenableClasses is names sorted, once each, when every one is a class a
 // person may lift.
 func widenableClasses(names []string) ([]string, error) {
@@ -131,24 +168,32 @@ func widenableClasses(names []string) ([]string, error) {
 	return slices.Compact(out), nil
 }
 
-// liveGrantsTx is member's grants in workspace, or in every workspace when
-// it is empty, that are neither revoked nor expired at now.
-func liveGrantsTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, workspace domain.WorkspaceID, now time.Time) ([]*Grant, error) {
-	return grantsWhere(ctx, tx, member, `g.member_id = ? AND g.delegate_kind = ? AND (? = '' OR g.workspace_id = ?)`,
-		func(g *Grant) bool { return !g.Revoked && (g.ExpiresAt == nil || g.ExpiresAt.After(now)) },
+// widenCapability is the grant capability a widening's predicate names.
+func widenCapability(predicate json.RawMessage) (GrantCapability, error) {
+	if predicate == nil {
+		return "", errors.New("store: a widening needs a predicate")
+	}
+	var p struct {
+		Capability GrantCapability `json:"capability"`
+	}
+	if err := json.Unmarshal(predicate, &p); err != nil {
+		return "", fmt.Errorf("store: widening predicate: %w", err)
+	}
+	if p.Capability == CapObserve || !slices.Contains(GrantCapabilities, p.Capability) {
+		return "", fmt.Errorf("store: a widening names the capability it lifts, not %q", p.Capability)
+	}
+	return p.Capability, nil
+}
+
+// nameLiveGrantsTx writes the next version of each of member's grants in
+// workspace, or in every workspace when it is empty, that is neither
+// revoked nor expired and holds capability, with the same capabilities,
+// expiry and level, naming rule. None is ErrNoGrantInScope.
+func nameLiveGrantsTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, workspace domain.WorkspaceID,
+	capability GrantCapability, rule string, gw GrantWriter, now time.Time) ([]Grant, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT workspace_id FROM delegate_grants
+		WHERE member_id = ? AND delegate_kind = ? AND (? = '' OR workspace_id = ?) ORDER BY workspace_id`,
 		member, DelegateAssistant, workspace, workspace)
-}
-
-// grantsNamingTx is member's grants whose current version names rule.
-func grantsNamingTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, rule string) ([]*Grant, error) {
-	return grantsWhere(ctx, tx, member, `g.member_id = ? AND g.delegate_kind = ? AND v.rule_id = ?`,
-		func(*Grant) bool { return true }, member, DelegateAssistant, rule)
-}
-
-func grantsWhere(ctx context.Context, tx *sql.Tx, member domain.MemberID, where string, keep func(*Grant) bool, args ...any) ([]*Grant, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT g.workspace_id FROM delegate_grants g
-		JOIN delegate_grant_versions v ON v.grant_id = g.id AND v.version = g.version
-		WHERE `+where+` ORDER BY g.workspace_id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -159,66 +204,107 @@ func grantsWhere(ctx context.Context, tx *sql.Tx, member domain.MemberID, where 
 	if err != nil {
 		return nil, err
 	}
-	var out []*Grant
+	var out []Grant
 	for _, ws := range workspaces {
 		g, err := getGrant(ctx, tx, member, *ws)
 		if err != nil {
 			return nil, err
 		}
-		if keep(g) {
-			out = append(out, g)
+		if g.Revoked || (g.ExpiresAt != nil && !g.ExpiresAt.After(now)) || !slices.Contains(g.Capabilities, capability) {
+			continue
 		}
-	}
-	return out, nil
-}
-
-// nameGrantsTx writes the next version of each grant with the same
-// capabilities, expiry and level, naming rule ("" names none).
-func nameGrantsTx(ctx context.Context, tx *sql.Tx, gs []*Grant, rule string, gw GrantWriter) ([]Grant, error) {
-	out := make([]Grant, 0, len(gs))
-	for _, g := range gs {
 		base := g.Version
-		next, err := writeGrantTx(ctx, tx, g.Member, g.Workspace, &base, g.Capabilities, g.ExpiresAt, false,
+		next, err := writeGrantTx(ctx, tx, member, g.Workspace, &base, g.Capabilities, g.ExpiresAt, false,
 			grantLevel{level: g.Level, version: g.LevelVersion, rule: rule}, gw)
 		if err != nil {
 			return nil, fmt.Errorf("store: grant in %s: %w", g.Workspace, err)
 		}
 		out = append(out, *next)
 	}
+	if len(out) == 0 {
+		return nil, ErrNoGrantInScope
+	}
 	return out, nil
 }
 
-// turnWideningTx writes the grant versions of widening r turning off or
-// back on, and its security audit entry.
+// approveWideningTx is a widening becoming active again: the live grants
+// holding its capability get a version naming it, as at Turn on.
+func approveWideningTx(ctx context.Context, tx *sql.Tx, r *MemberRule, by RuleActor, now time.Time) error {
+	capability, err := widenCapability(r.Predicate)
+	if err != nil {
+		return err
+	}
+	written, err := nameLiveGrantsTx(ctx, tx, r.Member, r.Workspace, capability, r.ID,
+		GrantWriter{By: r.Member, Via: by.Via, Device: by.Device}, now)
+	if err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE member_rules SET grant_id = ?, grant_version = ? WHERE member_id = ? AND id = ?`,
+		written[0].ID, written[0].Version, r.Member, r.ID); err != nil {
+		return fmt.Errorf("store: widening %s grant: %w", r.ID, err)
+	}
+	return addAudit(ctx, tx, &AuditEntry{At: now, Member: r.Member, Via: by.Via, Method: AuditRuleOn,
+		WorkspaceID: string(r.Workspace), Target: r.ID, Security: true})
+}
+
+// turnWideningTx is widening r turning off or back on: on is an approval,
+// off its security audit entry.
 func turnWideningTx(ctx context.Context, tx *sql.Tx, r *MemberRule, on bool, by RuleActor, now time.Time) error {
-	gw := GrantWriter{By: r.Member, Via: by.Via, Device: by.Device}
-	method := AuditRuleOff
 	if on {
-		method = AuditRuleOn
-		live, err := liveGrantsTx(ctx, tx, r.Member, r.Workspace, now)
+		return approveWideningTx(ctx, tx, r, by, now)
+	}
+	return addAudit(ctx, tx, &AuditEntry{At: now, Member: r.Member, Via: by.Via, Method: AuditRuleOff,
+		WorkspaceID: string(r.Workspace), Target: r.ID, Security: true})
+}
+
+// keepWorkspaceWideningsTx runs before workspace ws is deleted, whose grant
+// versions go with it: a widening naming one of them names instead the
+// oldest version elsewhere that names it, and one with none left ends with
+// its entry, as a widening cannot be kept without a grant.
+func (d *DB) keepWorkspaceWideningsTx(ctx context.Context, tx *sql.Tx, ws domain.WorkspaceID) error {
+	rules, err := queryMemberRules(ctx, tx, `SELECT `+memberRuleColumns+` FROM member_rules
+		WHERE direction = 'widen' AND grant_id IN (SELECT id FROM delegate_grants WHERE workspace_id = ?)`, ws)
+	if err != nil {
+		return err
+	}
+	for _, r := range rules {
+		var grantID string
+		var version int
+		err = tx.QueryRowContext(ctx, `SELECT v.grant_id, v.version FROM delegate_grant_versions v
+			JOIN delegate_grants g ON g.id = v.grant_id
+			WHERE v.rule_id = ? AND g.member_id = ? AND g.workspace_id <> ? ORDER BY v.created_at, v.grant_id, v.version LIMIT 1`,
+			r.ID, r.Member, ws).Scan(&grantID, &version)
+		switch {
+		case err == nil:
+			_, err = tx.ExecContext(ctx, `UPDATE member_rules SET grant_id = ?, grant_version = ? WHERE id = ?`, grantID, version, r.ID)
+		case errors.Is(err, sql.ErrNoRows):
+			if r.EntryID != "" {
+				if err = d.entries().setRuleEntryStateTx(ctx, tx, r.Member, r.EntryID, entryStateFor("retired")); err != nil {
+					return fmt.Errorf("store: widening %s entry: %w", r.ID, err)
+				}
+			}
+			_, err = tx.ExecContext(ctx, `DELETE FROM member_rules WHERE id = ?`, r.ID)
+		}
 		if err != nil {
-			return err
+			return fmt.Errorf("store: widening %s: %w", r.ID, err)
 		}
-		if len(live) == 0 {
-			return ErrNoGrantInScope
-		}
-		written, err := nameGrantsTx(ctx, tx, live, r.ID, gw)
-		if err != nil {
-			return err
-		}
-		if _, err = tx.ExecContext(ctx, `UPDATE member_rules SET grant_id = ?, grant_version = ? WHERE member_id = ? AND id = ?`,
-			written[0].ID, written[0].Version, r.Member, r.ID); err != nil {
-			return fmt.Errorf("store: widening %s grant: %w", r.ID, err)
-		}
-	} else {
-		naming, err := grantsNamingTx(ctx, tx, r.Member, r.ID)
-		if err != nil {
-			return err
-		}
-		if _, err = nameGrantsTx(ctx, tx, naming, "", gw); err != nil {
+	}
+	return nil
+}
+
+// offAbsorbedWideningsTx turns off member's active widenings before a merge
+// moves them: the grants they name stay with member, so the survivor turns
+// each back on under its own grants.
+func (d *DB) offAbsorbedWideningsTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, now time.Time) error {
+	rules, err := queryMemberRules(ctx, tx, `SELECT `+memberRuleColumns+` FROM member_rules
+		WHERE member_id = ? AND direction = 'widen' AND state = 'active'`, member)
+	if err != nil {
+		return err
+	}
+	for i := range rules {
+		if err = d.turnRuleTx(ctx, tx, &rules[i], "off", RuleActor{}, now); err != nil {
 			return err
 		}
 	}
-	return addAudit(ctx, tx, &AuditEntry{At: now, Member: r.Member, Via: by.Via, Method: method,
-		WorkspaceID: string(r.Workspace), Target: r.ID, Security: true})
+	return nil
 }

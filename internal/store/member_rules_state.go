@@ -199,6 +199,11 @@ func (d *DB) KeepLapsedRule(ctx context.Context, member domain.MemberID, id stri
 		if err = addRuleEvent(ctx, tx, r, "edited", now, by); err != nil {
 			return err
 		}
+		if r.Direction == "widen" {
+			if err = approveWideningTx(ctx, tx, r, by, now); err != nil {
+				return err
+			}
+		}
 		return addAudit(ctx, tx, &AuditEntry{At: now, Member: member, Via: by.Via, Method: AuditRuleEdit,
 			WorkspaceID: string(r.Workspace), Target: r.ID, Security: true})
 	})

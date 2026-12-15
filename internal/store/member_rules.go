@@ -327,6 +327,9 @@ func (d *DB) addMemberRuleTx(ctx context.Context, tx *sql.Tx, w RuleWrite) (*Mem
 		if old, err = getMemberRule(ctx, tx, w.Member, w.Supersedes); err != nil {
 			return nil, err
 		}
+		if old.Direction != "narrow" {
+			return nil, fmt.Errorf("%w: rule %s lets your Assistant do more; turn it off and say the new rule instead", ErrConflict, old.ID)
+		}
 		if old.State != "active" || old.Held {
 			return nil, fmt.Errorf("%w: rule %s is not an active rule with words", ErrConflict, old.ID)
 		}
