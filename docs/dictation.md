@@ -21,7 +21,8 @@ session's message box and in the assistant's, and in the corner of the **New
 session** task box. Tap it, speak, and tap it again; or hold it while you speak
 and let go. The browser asks for the microphone on the first press. While it
 records, the button turns red and shows a level meter and the elapsed time.
-Escape discards the recording, and recording stops by itself at 2 minutes.
+Escape, or the **Cancel dictation** button (×) beside it, discards the
+recording, and recording stops by itself at 2 minutes.
 Words appear about once a second while you speak; the words since your last
 pause may still change until the next one, and the rest arrive within about a
 second of stopping.

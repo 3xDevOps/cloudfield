@@ -210,6 +210,19 @@ describe('DictationButton', () => {
     expect(screen.getByRole('button', { name: 'Dictate', pressed: false })).toBeTruthy()
     expect(api.dictationTranscribe).not.toHaveBeenCalled()
   })
+
+  it('drops the recording from a tap on Cancel dictation beside the button', async () => {
+    const box = mount()
+    expect(screen.queryByRole('button', { name: 'Cancel dictation' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate', pressed: false }))
+    await screen.findByRole('button', { name: 'Dictate', pressed: true })
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel dictation' }))
+    expect(track.stop).toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Dictate', pressed: false })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Cancel dictation' })).toBeNull()
+    expect(api.dictationTranscribe).not.toHaveBeenCalled()
+    expect(box.value).toBe('fix the bug')
+  })
 })
 
 describe('DictationButton with live text', () => {
