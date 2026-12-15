@@ -5,6 +5,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,10 +15,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/coord"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -36,7 +40,7 @@ type sweepIDs struct {
 	Query       string `json:"query"`
 }
 
-// sweepParams is the params type of every method the sweep calls, filled by
+// sweepParams are the params of every method the sweep calls, filled by
 // fillSweepParams. A method of the registry with no row here or in
 // sweepSkips fails the sweep.
 var sweepParams = map[string]any{
@@ -207,6 +211,8 @@ var sweepParams = map[string]any{
 	protocol.MethodQuestionHistory:          protocol.QuestionHistoryParams{},
 	protocol.MethodQuestionPicturesRequest:  protocol.QuestionPicturesRequestParams{},
 	protocol.MethodRunACPCancel:             protocol.RunACPCancelParams{},
+	protocol.MethodRunACPHistory:            protocol.RunACPHistoryParams{},
+	protocol.MethodRunACPItem:               protocol.RunACPItemParams{Seq: 1},
 	protocol.MethodRunACPSetOption:          protocol.RunACPSetOptionParams{},
 	protocol.MethodRunArchive:               protocol.RunArchiveParams{},
 	protocol.MethodRunAutoAllowSet:          protocol.RunAutoAllowSetParams{},
@@ -214,6 +220,7 @@ var sweepParams = map[string]any{
 	protocol.MethodRunChildrenAllow:         protocol.RunChildrenAllowParams{},
 	protocol.MethodRunClose:                 protocol.RunCloseParams{},
 	protocol.MethodRunCloseCheck:            protocol.RunCloseCheckParams{},
+	protocol.MethodRunConversation:          protocol.RunConversationParams{Action: protocol.RunConversationRetry},
 	protocol.MethodRunEvidenceGet:           protocol.RunEvidenceGetParams{},
 	protocol.MethodRunEvidenceList:          protocol.RunEvidenceListParams{},
 	protocol.MethodRunEvidencePatch:         protocol.RunEvidencePatchParams{},
@@ -281,6 +288,7 @@ var sweepParams = map[string]any{
 	protocol.MethodTemplateList:             protocol.TemplateListParams{},
 	protocol.MethodTemplateSave:             protocol.TemplateSaveParams{},
 	protocol.MethodTerminalFile:             protocol.TerminalFileParams{},
+	protocol.MethodTerminalHistory:          protocol.RunIDParams{},
 	protocol.MethodTerminalImage:            protocol.TerminalImageParams{},
 	protocol.MethodTerminalStatus:           sweepIDs{},
 	protocol.MethodTerminalStop:             sweepIDs{},
@@ -333,8 +341,7 @@ func init() {
 			protocol.MethodAccountRevoke, protocol.MethodConnectorRevoke, protocol.MethodMemberIdentityRemove,
 		},
 		"changes the push routing the sweep's push row reads": {protocol.MethodNotifyPrefsSet},
-		"reads or drives the session's transcript, terminal or sandbox tools, outside this rule": {
-			protocol.MethodTerminalHistory, protocol.MethodRunACPHistory, protocol.MethodRunACPItem, protocol.MethodRunConversation,
+		"reads or drives the session's terminal or sandbox tools, outside this rule": {
 			protocol.MethodTerminalExec,
 			protocol.MethodDevArtifactDelete, protocol.MethodDevArtifactGet, protocol.MethodDevArtifactList, protocol.MethodDevArtifactRetain,
 			protocol.MethodDevBrowserAction, protocol.MethodDevBrowserClose, protocol.MethodDevBrowserConsole, protocol.MethodDevBrowserInspect,
@@ -350,12 +357,19 @@ func init() {
 			sweepSkips[m] = reason
 		}
 	}
+	if !carry.TranscriptsGated {
+		for _, m := range []string{protocol.MethodTerminalHistory, protocol.MethodRunACPHistory, protocol.MethodRunACPItem,
+			protocol.MethodRunConversation, protocol.MethodRunEvidenceTranscript} {
+			sweepSkips[m] = "carry.TranscriptsGated is false: a carried session's transcripts read as they are"
+		}
+	}
 }
 
 // fillSweepParams is proto with each field whose JSON name values holds
 // set to it, through embedded structs, and whether it names a session.
 func fillSweepParams(proto any, values map[string]any) (any, bool) {
 	v := reflect.New(reflect.TypeOf(proto)).Elem()
+	v.Set(reflect.ValueOf(proto))
 	named := fillSweepStruct(v, values)
 	return v.Interface(), named
 }
@@ -397,7 +411,10 @@ func fillSweepStruct(v reflect.Value, values map[string]any) bool {
 // word in everything a carried session writes, and every copy of it: its
 // agent's title, the task and purpose it gives a subsession, that
 // subsession's report and its evidence packet, a question to its owner, a
-// subsession's notice and provisional report, and its request to start. It
+// subsession's notice and provisional report, and its request to start;
+// and, while carry.TranscriptsGated, in its transcripts: its agent's
+// activity detail, its ACP history, its terminal output and the evidence
+// transcript that copies it. It
 // then calls every method of the control channel's registry as a member
 // who is not the tree's owner, a workspace admin who is not, and a member
 // who controls the session, reads the event stream with its history as each,
@@ -426,9 +443,19 @@ func TestCarriedSessionTextReachesNoOutsiderThroughAnyMethod(t *testing.T) {
 		provisional = "quokkaprovisional last words"
 		question    = "quokkaquestion: which way?"
 	)
-	for _, task := range []string{rootTask, otherTask, childTask, child2Task} {
+	// Every outsider reads a carried session's transcripts unless they are
+	// gated, so the canary starts them only then.
+	transcript := "wombat"
+	if carry.TranscriptsGated {
+		transcript = sweepCanary
+	}
+	for _, task := range []string{rootTask, otherTask, child2Task} {
 		e.e2e(t).script(task, func(*e2eContainer) { <-release })
 	}
+	e.e2e(t).script(childTask, func(c *e2eContainer) {
+		c.output(transcript + "terminal output\r\n")
+		<-release
+	})
 
 	member := func(name string, role domain.Role) *domain.Member {
 		t.Helper()
@@ -486,6 +513,18 @@ func TestCarriedSessionTextReachesNoOutsiderThroughAnyMethod(t *testing.T) {
 	}
 	childSocket := waitCoordSocket(t, e.coordDir(child.RunID))
 	child2Socket := waitCoordSocket(t, e.coordDir(child2.RunID))
+	// The report's evidence packet copies the terminal output it finds.
+	for deadline := time.Now().Add(time.Minute); ; {
+		var page protocol.TerminalHistoryResult
+		err := ada.Call(protocol.MethodTerminalHistory, protocol.TerminalHistoryParams{RunID: child.RunID}, &page)
+		if err == nil && slices.ContainsFunc(page.Lines, func(l protocol.TerminalHistoryLine) bool { return strings.Contains(l.Text, transcript+"terminal") }) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the subsession's terminal output never reached its history: %v %+v", err, page)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
 	var reported protocol.CoordReportResult
 	call(childSocket, protocol.MethodCoordReport, protocol.CoordReportParams{Outcome: protocol.CoordOutcomeSuccess, Summary: summary, Body: body,
 		IdempotencyKey: "sweep-success"}, &reported)
@@ -517,6 +556,21 @@ func TestCarriedSessionTextReachesNoOutsiderThroughAnyMethod(t *testing.T) {
 	if err != nil {
 		t.Fatalf("raise a request to start: %v", err)
 	}
+	if _, err = srv.srv.Bus().Publish(ctx, events.Event{WorkspaceID: e.ws.ID, RunID: domain.RunID(root.ID),
+		Payload: events.AgentEventPayload{Kind: events.AgentToolCall, Tool: "Bash", ToolUseID: "sweep-tool", Detail: transcript + "detail ls"}}); err != nil {
+		t.Fatalf("publish the root's agent activity: %v", err)
+	}
+	items, err := acphost.OpenLog(srv.srv.pty.ItemLogPath(domain.RunID(root.ID)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = items.Append(&acphost.Item{Kind: acphost.KindMessage, Message: &acphost.Message{Role: "agent", MessageID: "sweep-message",
+		Text: transcript + "acp reply", Complete: true}}); err != nil {
+		t.Fatalf("record the root's ACP history: %v", err)
+	}
+	if err = items.Close(); err != nil {
+		t.Fatal(err)
+	}
 
 	// A method every call of which is refused for its params was never
 	// reached: its row in sweepParams needs fixing.
@@ -531,6 +585,15 @@ func TestCarriedSessionTextReachesNoOutsiderThroughAnyMethod(t *testing.T) {
 		defer callCancel()
 		res, perr := srv.srv.ssh.Local(m).Call(callCtx, method, raw)
 		out := string(res)
+		// An evidence transcript comes base64-encoded; the sweep reads it.
+		var transcribed protocol.RunEvidenceTranscriptResult
+		if json.Unmarshal(res, &transcribed) == nil && transcribed.DataBase64 != "" {
+			data, derr := base64.StdEncoding.DecodeString(transcribed.DataBase64)
+			if derr != nil {
+				t.Fatalf("%s: %v", method, derr)
+			}
+			out += "\n" + string(data)
+		}
 		if perr != nil {
 			out += "\n" + perr.Message + "\n" + string(perr.Data)
 		}
@@ -583,6 +646,16 @@ func TestCarriedSessionTextReachesNoOutsiderThroughAnyMethod(t *testing.T) {
 	if !strings.Contains(owner["run.children"], "quokkapurpose") || !strings.Contains(owner["coord.messages.list"], "quokkanotice") {
 		t.Errorf("the owner does not read the purpose in run.children or the notice in coord.messages.list")
 	}
+	for where, read := range map[string][2]string{
+		"the event stream": {owner["the event stream"], "detail"},
+		"terminal.history": {local(e.ada.id, protocol.MethodTerminalHistory, protocol.RunIDParams{RunID: child.RunID}), "terminal"},
+		"run.acp.history":  {local(e.ada.id, protocol.MethodRunACPHistory, protocol.RunACPHistoryParams{RunID: root.ID}), "acp"},
+		"run.acp.item":     {local(e.ada.id, protocol.MethodRunACPItem, protocol.RunACPItemParams{RunID: root.ID, Seq: 1}), "acp"},
+	} {
+		if !strings.Contains(read[0], transcript+read[1]) {
+			t.Errorf("the owner does not read %q in %s: %s", transcript+read[1], where, read[0])
+		}
+	}
 	for q, run := range map[string]string{branchWord: child.RunID, "quokkatask": child.RunID, "quokkatitle": root.ID} {
 		var found protocol.RunListResult
 		if err := ada.Call(protocol.MethodRunList, protocol.RunListParams{WorkspaceID: string(e.ws.ID), Query: q, Any: true}, &found); err != nil {
@@ -626,6 +699,10 @@ func TestCarriedSessionTextReachesNoOutsiderThroughAnyMethod(t *testing.T) {
 	var packets protocol.EvidencePacketListResult
 	if json.Unmarshal([]byte(owner["run.evidence.list"]), &packets) == nil && len(packets.Packets) > 0 {
 		packet = packets.Packets[0].ID
+	}
+	if read := local(e.ada.id, protocol.MethodRunEvidenceTranscript, protocol.RunEvidenceTranscriptParams{WorkspaceID: string(e.ws.ID),
+		PacketID: packet}); !strings.Contains(read, transcript+"terminal") {
+		t.Errorf("the owner does not read the transcript in run.evidence.transcript: %s", read)
 	}
 	outsiders := []struct {
 		name string
