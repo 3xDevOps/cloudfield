@@ -300,33 +300,37 @@ func TestCarryMergeRetryAfterMergeDoesNotAsk(t *testing.T) {
 	})
 }
 
-// TestCarryReadWithoutActiveGitHubAccountAsksOwner: an owner whose gh login
-// has no active github.com account is asked to connect GitHub, by a read
-// and by a tap's merge alike.
+// TestCarryReadWithoutActiveGitHubAccountAsksOwner: an owner with no usable
+// gh login, missing or unusable alike, is asked to connect GitHub, by a read
+// and by a tap's merge.
 func TestCarryReadWithoutActiveGitHubAccountAsksOwner(t *testing.T) {
-	unusable := fmt.Errorf("github: no active github.com account in native gh credentials; connect GitHub: %w", githubservice.ErrLoginUnusable)
-	t.Run("read", func(t *testing.T) {
-		e := newRealCarryEnv(t)
-		e.github.err = unusable
-		_, perr := e.session(t, protocol.MethodCarryPRView, protocol.CarryPRViewParams{})
-		if perr == nil || !strings.Contains(perr.Message, "asked to connect GitHub") {
-			t.Fatalf("view: %+v", perr)
-		}
-		if logins := e.waiting(t, carry.RequestGitHubLogin); len(logins) != 1 {
-			t.Fatalf("login requests = %+v", logins)
-		}
-	})
-	t.Run("tap", func(t *testing.T) {
-		e := newRealCarryEnv(t)
-		id := e.ask(t)
-		e.forge.err = &forgewrite.LoginError{Err: unusable}
-		if _, err := e.tap(t, id); err != nil {
-			t.Fatalf("tap: %v", err)
-		}
-		if logins := e.waiting(t, carry.RequestGitHubLogin); len(logins) != 1 {
-			t.Fatalf("login requests = %+v", logins)
-		}
-	})
+	for name, login := range map[string]error{
+		"no active account": fmt.Errorf("%w: no active github.com account in native gh credentials; run cloudfield github connect", githubservice.ErrNoLogin),
+		"no token":          fmt.Errorf("github: native gh credentials have no token; connect GitHub: %w", githubservice.ErrLoginUnusable),
+	} {
+		t.Run(name+", read", func(t *testing.T) {
+			e := newRealCarryEnv(t)
+			e.github.err = login
+			_, perr := e.session(t, protocol.MethodCarryPRView, protocol.CarryPRViewParams{})
+			if perr == nil || !strings.Contains(perr.Message, "asked to connect GitHub") {
+				t.Fatalf("view: %+v", perr)
+			}
+			if logins := e.waiting(t, carry.RequestGitHubLogin); len(logins) != 1 {
+				t.Fatalf("login requests = %+v", logins)
+			}
+		})
+		t.Run(name+", tap", func(t *testing.T) {
+			e := newRealCarryEnv(t)
+			id := e.ask(t)
+			e.forge.err = &forgewrite.LoginError{Err: login}
+			if _, err := e.tap(t, id); err != nil {
+				t.Fatalf("tap: %v", err)
+			}
+			if logins := e.waiting(t, carry.RequestGitHubLogin); len(logins) != 1 {
+				t.Fatalf("login requests = %+v", logins)
+			}
+		})
+	}
 }
 
 // TestExtraRepoPRLoginRequestNamesExtraBranch: a login that cannot be used
