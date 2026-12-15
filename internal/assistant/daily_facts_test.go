@@ -121,8 +121,13 @@ func TestApprovedDailyCardRefusesWhenAFactChangedWhileWaiting(t *testing.T) {
 	if w.ran(testDaily) {
 		t.Fatalf("%s ran", testDaily)
 	}
-	if got := w.settled(c.ID); got.State != protocol.AssistantCardFailed || got.Error != headChanged {
+	got := w.settled(c.ID)
+	if got.State != protocol.AssistantCardFailed || got.Error != headChanged {
 		t.Fatalf("card = %s %q, want failed: %q", got.State, got.Error, headChanged)
+	}
+	var a protocol.AssistantAction
+	if err := json.Unmarshal([]byte(got.Result), &a); err != nil || !a.Again || a.Daily == nil || a.Daily.Facts[0].Value != "abc123" {
+		t.Fatalf("the card's outcome = %s (%v), want again with the card it was made on", got.Result, err)
 	}
 }
 
@@ -150,6 +155,10 @@ func TestRecheckReadErrorRunsNothing(t *testing.T) {
 	want := "Nothing was run: Head commit could not be read again: session run-1 not found"
 	if err := wait(t, done); err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("approved call with the read failing = %v, want %q", err, want)
+	}
+	var a protocol.AssistantAction
+	if err := json.Unmarshal([]byte(w.settled(c.ID).Result), &a); err != nil || a.Again {
+		t.Fatalf("the outcome of a card whose facts could not be read = %+v (%v), want not again", a, err)
 	}
 	if w.ran(testDaily) {
 		t.Fatalf("%s ran", testDaily)

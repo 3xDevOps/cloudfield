@@ -1,6 +1,8 @@
 package protocol
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"reflect"
 	"strings"
@@ -116,5 +118,40 @@ func TestDailyCardRefusesControlCharacters(t *testing.T) {
 	c.Body = &DailyBody{Kind: DailyBodyText, Label: "Text", Text: "tab\tand\nnewline"}
 	if rpcErr = ValidateDailyCard("daily.x", c); rpcErr != nil {
 		t.Fatalf("tab and newline = %v, want them kept", rpcErr)
+	}
+}
+
+func TestDailyCardButtonsAndWarningsAreOneShortLine(t *testing.T) {
+	c := validDailyCard()
+	c.Confirm, c.Keep, c.Lost, c.Warning = "Remove 3 files", "Keep them", "Uncommitted changes in these files are lost.", "Always allow: the session runs every tool request without asking."
+	if rpcErr := ValidateDailyCard("daily.x", c); rpcErr != nil {
+		t.Fatal(rpcErr)
+	}
+	c.Confirm = strings.Repeat("x", DailyLabelMaxRunes+1)
+	if rpcErr := ValidateDailyCard("daily.x", c); rpcErr == nil || !strings.Contains(rpcErr.Message, "confirm is 41 characters") {
+		t.Fatalf("long confirm = %v", rpcErr)
+	}
+	c.Confirm, c.Warning = "Remove", "one\ntwo"
+	if rpcErr := ValidateDailyCard("daily.x", c); rpcErr == nil || !strings.Contains(rpcErr.Message, "warning holds a line break at byte 3") {
+		t.Fatalf("two-line warning = %v", rpcErr)
+	}
+}
+
+// TestDailyDigestIsOfTheCardAsSent: the digest is SHA-256 over the card's
+// JSON as the server sends it, and changes with any field.
+func TestDailyDigestIsOfTheCardAsSent(t *testing.T) {
+	c := validDailyCard()
+	raw, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(raw)
+	if got := DailyDigest(c); got != hex.EncodeToString(sum[:]) {
+		t.Fatalf("digest = %s, want %x", got, sum)
+	}
+	before := DailyDigest(c)
+	c.Facts[0].Value = "abc124"
+	if DailyDigest(c) == before {
+		t.Fatal("the digest did not change with a fact")
 	}
 }

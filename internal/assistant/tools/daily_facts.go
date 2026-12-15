@@ -67,7 +67,7 @@ func (s *Server) Recheck(ctx context.Context, c protocol.AssistantConfirmation) 
 		return &protocol.Error{Code: rpcErr.Code, Message: fmt.Sprintf("Nothing was run: %s could not be read again: %s", cmp.Or(strings.Join(labels, ", "), "the card's facts"), rpcErr.Message)}
 	}
 	changed := func(label, old, current string) *protocol.Error {
-		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
+		return &protocol.Error{Code: protocol.CodeConflict, Data: factChanged, Message: fmt.Sprintf(
 			"Nothing was run: %s changed after the card was made. It was %s; it is now %s.", label, old, current)}
 	}
 	for _, f := range was {
@@ -94,4 +94,12 @@ func factValue(facts []protocol.DailyFact, name string) *string {
 		}
 	}
 	return nil
+}
+
+var factChanged = json.RawMessage(`{"reason":"fact_changed"}`)
+
+// FactChanged reports whether err is Recheck's refusal of a card whose fact
+// changed, which a new card made now could run.
+func FactChanged(err *protocol.Error) bool {
+	return err != nil && string(err.Data) == string(factChanged)
 }

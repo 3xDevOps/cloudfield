@@ -327,6 +327,9 @@ func cardOf(row store.AssistantCard) (Card, error) {
 	out.DecidedAt = row.DecidedAt
 	out.Origin.Door = cmp.Or(out.Origin.Door, protocol.AssistantDoorDashboard)
 	out.AssistantConfirmation.Origin = out.Origin.AssistantOrigin
+	if out.Daily != nil {
+		out.DailyDigest = protocol.DailyDigest(out.Daily)
+	}
 	return out, nil
 }
 
@@ -666,6 +669,7 @@ func (s *Service) runParked(m *member, id string, ready <-chan struct{}) {
 	}
 	if rpcErr != nil {
 		a.Outcome, a.Approval, a.Error, a.FinishedAt = protocol.AssistantActionFailed, "", rpcErr.Message, time.Now().UTC()
+		a.Again = tools.FactChanged(rpcErr)
 		if nerr := s.noteOutcome(conv, m, a, rpcErr.Message); nerr != nil {
 			slog.Warn("assistant: record the approved card's failure", "member", m.id, "card", id, "error", nerr)
 		}

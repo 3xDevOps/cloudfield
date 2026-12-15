@@ -161,6 +161,7 @@ func (s *Service) approver(m *member) func(context.Context, protocol.AssistantCo
 			}
 			if rpcErr != nil {
 				a.Outcome, a.Error, a.FinishedAt = protocol.AssistantActionFailed, rpcErr.Message, time.Now().UTC()
+				a.Again = tools.FactChanged(rpcErr)
 				if nerr := s.noteOutcome(conv, m, a, rpcErr.Message); nerr != nil {
 					slog.Warn("assistant: record the approved card's failure", "member", m.id, "card", c.ID, "error", nerr)
 				}
@@ -376,7 +377,7 @@ func (s *Service) setSettings(ctx context.Context, id domain.MemberID, p protoco
 }
 
 func newAction(c protocol.AssistantConfirmation) protocol.AssistantAction {
-	a := protocol.AssistantAction{ID: rand.Text(), Method: c.Method, Summary: c.Summary, OtherOwner: c.OtherOwner, CreatedAt: c.CreatedAt.UTC()}
+	a := protocol.AssistantAction{ID: rand.Text(), Method: c.Method, Summary: c.Summary, OtherOwner: c.OtherOwner, CreatedAt: c.CreatedAt.UTC(), Daily: c.Daily}
 	// The socket validated the params, and every action method names its
 	// target with these fields; env.save has none, and watch.create nests
 	// its target.

@@ -1,6 +1,9 @@
 package protocol
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"unicode"
@@ -19,6 +22,24 @@ type DailyCard struct {
 	// Facts are what the card was made on; the server reads them again
 	// before the call runs and runs nothing when one changed.
 	Facts []DailyFact `json:"facts"`
+	// Confirm and Keep are the words of the approve and decline buttons;
+	// empty Keep reads Decline. Lost, set only for an action that cannot be
+	// undone, says what is lost. Warning is one line shown beside the
+	// buttons.
+	Confirm string `json:"confirm,omitempty"`
+	Keep    string `json:"keep,omitempty"`
+	Lost    string `json:"lost,omitempty"`
+	Warning string `json:"warning,omitempty"`
+}
+
+// DailyDigest is the SHA-256, in hex, of c as the server encodes it into
+// every card it stores and sends. The dashboard returns the digest of the
+// card it drew when it approves it.
+func DailyDigest(c *DailyCard) string {
+	// A DailyCard holds only strings, which always encode.
+	raw, _ := json.Marshal(c)
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
 }
 
 // DailyTarget is what the action acts on.
@@ -44,7 +65,9 @@ type DailyLine struct {
 }
 
 // DailyBody is the one long input a card shows: Text for a text, diff or
-// command body, Rows for a table, whose first row is its header.
+// command body, Rows for a table, whose first row is its header. A card
+// with a second input, such as a commit's message beside its files, shows
+// it as a line, which keeps its line breaks.
 type DailyBody struct {
 	Kind  string     `json:"kind"`
 	Label string     `json:"label"`
@@ -96,17 +119,29 @@ func ValidateDailyCard(method string, c *DailyCard) *Error {
 		}
 		return nil
 	}
-	if rpcErr := short("title", c.Title, DailyTitleMaxRunes); rpcErr != nil {
-		return rpcErr
+	oneLine := func(field, text string, maxRunes int) *Error {
+		if at := strings.IndexByte(text, '\n'); at >= 0 {
+			return refuse("%s holds a line break at byte %d; it is one line.", field, at)
+		}
+		return short(field, text, maxRunes)
 	}
-	if rpcErr := short("target label", c.Target.Label, DailyTitleMaxRunes); rpcErr != nil {
-		return rpcErr
+	for _, f := range []struct {
+		field, text string
+		maxRunes    int
+	}{
+		{"title", c.Title, DailyTitleMaxRunes}, {"target label", c.Target.Label, DailyTitleMaxRunes},
+		{"confirm", c.Confirm, DailyLabelMaxRunes}, {"keep", c.Keep, DailyLabelMaxRunes},
+		{"lost", c.Lost, DailyLineMaxRunes}, {"warning", c.Warning, DailyLineMaxRunes},
+	} {
+		if rpcErr := oneLine(f.field, f.text, f.maxRunes); rpcErr != nil {
+			return rpcErr
+		}
 	}
 	if len(c.Lines) > DailyMaxLines {
 		return refuse("the card has %d lines; a card shows at most %d lines.", len(c.Lines), DailyMaxLines)
 	}
 	for _, l := range c.Lines {
-		if rpcErr := short(fmt.Sprintf("line label %q", l.Label), l.Label, DailyLabelMaxRunes); rpcErr != nil {
+		if rpcErr := oneLine(fmt.Sprintf("line label %q", l.Label), l.Label, DailyLabelMaxRunes); rpcErr != nil {
 			return rpcErr
 		}
 		if rpcErr := short(fmt.Sprintf("line %q", l.Label), l.Value, DailyLineMaxRunes); rpcErr != nil {
@@ -114,7 +149,7 @@ func ValidateDailyCard(method string, c *DailyCard) *Error {
 		}
 	}
 	for _, f := range c.Facts {
-		if rpcErr := short(fmt.Sprintf("fact label %q", f.Label), f.Label, DailyLabelMaxRunes); rpcErr != nil {
+		if rpcErr := oneLine(fmt.Sprintf("fact label %q", f.Label), f.Label, DailyLabelMaxRunes); rpcErr != nil {
 			return rpcErr
 		}
 		if rpcErr := short(fmt.Sprintf("fact %q", f.Label), f.Value, DailyLineMaxRunes); rpcErr != nil {
@@ -125,7 +160,7 @@ func ValidateDailyCard(method string, c *DailyCard) *Error {
 		return nil
 	}
 	b := c.Body
-	if rpcErr := short("body label", b.Label, DailyLabelMaxRunes); rpcErr != nil {
+	if rpcErr := oneLine("body label", b.Label, DailyLabelMaxRunes); rpcErr != nil {
 		return rpcErr
 	}
 	size := len(b.Text)
