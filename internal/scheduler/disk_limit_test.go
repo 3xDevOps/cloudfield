@@ -67,7 +67,7 @@ type noticeCoordinator struct {
 	notices map[domain.RunID][]string
 }
 
-func (c *noticeCoordinator) NotifyRun(_ context.Context, from, to domain.RunID, body, _, _ string) (bool, error) {
+func (c *noticeCoordinator) NotifyRun(_ context.Context, from, to, _ domain.RunID, body, _, _ string) (bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if from == to {

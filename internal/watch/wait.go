@@ -35,7 +35,7 @@ const (
 // written; written is false for a run that ended. Satisfied by
 // *coord.Service.
 type RunNotifier interface {
-	NotifyRun(ctx context.Context, from, to domain.RunID, body, correlation, key string) (written bool, err error)
+	NotifyRun(ctx context.Context, from, to, source domain.RunID, body, correlation, key string) (written bool, err error)
 }
 
 // UseRunNotifier delivers the wakes of runs' waits. Call it before Start.
@@ -587,7 +587,7 @@ func (s *Service) deliverWait(ctx context.Context, w *store.RunWait, now time.Ti
 		link = notes[0].Link
 	}
 	key := "wait:" + w.ID + ":" + w.Outcome
-	written, err := s.notifier.NotifyRun(ctx, w.OwnerRunID, w.OwnerRunID, waitBody(w, link), w.ID, key)
+	written, err := s.notifier.NotifyRun(ctx, w.OwnerRunID, w.OwnerRunID, "", waitBody(w, link), w.ID, key)
 	if err != nil && ctx.Err() != nil {
 		return ctx.Err()
 	}

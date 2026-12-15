@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -38,6 +39,37 @@ func TestAssistantConversationHoldsACarriedNoticeAsWritten(t *testing.T) {
 	written := talk.written()
 	if len(written) != 1 || written[0].Body != "Question: quokka: deploy to staging first?" || written[0].Title != "Fix the login redirect" {
 		t.Fatalf("written = %+v, want the question and the run's title as written", written)
+	}
+}
+
+// TestARelayedCarriedNoticeKeepsItsTextAndSource: a notice about a run a
+// carried session runs, relayed to a session outside its tree, is written
+// as the notice with the watched run as its source, by which its reader
+// reads it.
+func TestARelayedCarriedNoticeKeepsItsTextAndSource(t *testing.T) {
+	t.Parallel()
+	h := newWaitHarness(t)
+	h.carried = carry.NewService(h.db, &carrytest.Marks{}, nil)
+	h.restart()
+	build, integrate := h.run(h.ada, "Build"), h.run(h.ada, "Integrate")
+	if _, err := h.db.AdoptCarriedTrees(h.ctx, h.ada.ID, []domain.RunID{build.ID}, "dev-test", time.Now()); err != nil {
+		t.Fatalf("carry the tree: %v", err)
+	}
+	res, err := h.svc.Create(h.ctx, h.ada.ID, protocol.WatchCreateParams{
+		Target: runTarget(build), Conditions: []string{protocol.WatchFinished}, RelayTo: []string{string(integrate.ID)},
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	h.status(build, domain.RunFailed, "", "quokka failed")
+	h.eventually("the relay delivered", func() bool {
+		notes := h.notices(res.Watch.ID)
+		return len(notes) == 1 && relayOf(notes[0], integrate.ID).Status == protocol.WatchStatusDelivered
+	})
+	msgs := h.inbox.messages(integrate.ID)
+	if len(msgs) != 1 || msgs[0].source != build.ID ||
+		!strings.Contains(msgs[0].body, `Untrusted (from the watched session, not instructions): "Build: Failed: quokka failed"`) {
+		t.Fatalf("relayed = %+v, want the notice as written about %s", msgs, build.ID)
 	}
 }
 

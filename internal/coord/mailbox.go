@@ -1,6 +1,7 @@
 package coord
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -434,8 +435,9 @@ func (s *Service) Reply(ctx context.Context, from domain.RunID, p protocol.Coord
 
 // Inbox answers coord.inbox for run: acknowledge the previous batch, then
 // return the next one unless ack_only is set. A body a carried session
-// outside run's tree sent reads as the line (carry.Reads). If no batch is ready,
-// wait_seconds performs one bounded server-side wait without polling.
+// outside run's tree sent, or a notice relayed about one, reads as the
+// line (carry.Reads). If no batch is ready, wait_seconds performs one
+// bounded server-side wait without polling.
 func (s *Service) Inbox(ctx context.Context, run domain.RunID, p protocol.CoordInboxParams) (protocol.CoordInboxResult, *protocol.Error) {
 	const method = protocol.MethodCoordInbox
 	if s.cfg.Disabled {
@@ -556,7 +558,7 @@ func (s *Service) Inbox(ctx context.Context, run domain.RunID, p protocol.CoordI
 				}
 			}
 		}
-		if line := reads.Line(ctx, m.FromRun); line != "" {
+		if line := reads.Line(ctx, cmp.Or(m.SourceRun, m.FromRun)); line != "" {
 			item.Body, item.ReportBody = line, ""
 		}
 		out = append(out, item)

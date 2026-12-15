@@ -633,7 +633,7 @@ func insertQuestionMail(ctx context.Context, tx *sql.Tx, m *RunMessage, kind Run
 		return err
 	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO run_messages (`+runMessageCols+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, NULL, NULL, NULL)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, NULL, NULL, NULL, NULL)
 		ON CONFLICT (from_run, idempotency_key) WHERE idempotency_key <> '' DO NOTHING`,
 		id, m.WorkspaceID, m.FromRun, m.ToRun, m.Body, kind, m.CorrelationID, m.IdempotencyKey, createdAt)
 	if err != nil {

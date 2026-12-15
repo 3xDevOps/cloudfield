@@ -23,8 +23,8 @@ import (
 )
 
 type notifyCall struct {
-	from, to        domain.RunID
-	body, corr, key string
+	from, to, source domain.RunID
+	body, corr, key  string
 }
 
 // fakeInbox is coord.Service.NotifyRun on the real mailbox: a retry of a
@@ -37,7 +37,7 @@ type fakeInbox struct {
 	fail  atomic.Bool
 }
 
-func (f *fakeInbox) NotifyRun(ctx context.Context, from, to domain.RunID, body, corr, key string) (bool, error) {
+func (f *fakeInbox) NotifyRun(ctx context.Context, from, to, source domain.RunID, body, corr, key string) (bool, error) {
 	if f.fail.Load() {
 		return false, errors.New("inbox unavailable")
 	}
@@ -50,10 +50,10 @@ func (f *fakeInbox) NotifyRun(ctx context.Context, from, to domain.RunID, body, 
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	c := notifyCall{from: from, to: to, body: body, corr: corr, key: key}
+	c := notifyCall{from: from, to: to, source: source, body: body, corr: corr, key: key}
 	f.calls = append(f.calls, c)
 	created, err := f.db.AppendRunMessageCreated(ctx, &store.RunMessage{
-		WorkspaceID: target.WorkspaceID, FromRun: from, ToRun: to, Kind: store.RunMessageKindMessage,
+		WorkspaceID: target.WorkspaceID, FromRun: from, ToRun: to, SourceRun: source, Kind: store.RunMessageKindMessage,
 		Body: body, CorrelationID: corr, IdempotencyKey: key,
 	}, protocol.CoordMaxUnread)
 	if err != nil {
@@ -101,7 +101,7 @@ func (h *waitHarness) restart() {
 	svc, err := New(Config{
 		Store: h.bg, Bus: h.bus, Runs: h.runs, Push: h.push, Head: h.log.LastSeq,
 		Debounce: 50 * time.Millisecond, Tick: 50 * time.Millisecond, Now: h.clock.now, Recovered: h.recovered,
-		Grants: &grant.Decider{Store: h.db, Now: h.clock.now},
+		Grants: &grant.Decider{Store: h.db, Now: h.clock.now}, Carried: h.carried,
 	})
 	if err != nil {
 		h.t.Fatalf("New: %v", err)

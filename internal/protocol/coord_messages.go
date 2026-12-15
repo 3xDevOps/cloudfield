@@ -52,10 +52,12 @@ type CoordMessagesListParams struct {
 }
 
 type RunMessage struct {
-	ID            string  `json:"id"`
-	WorkspaceID   string  `json:"workspace_id"`
-	FromRunID     string  `json:"from_run_id"`
-	ToRunID       string  `json:"to_run_id"`
+	ID          string `json:"id"`
+	WorkspaceID string `json:"workspace_id"`
+	FromRunID   string `json:"from_run_id"`
+	ToRunID     string `json:"to_run_id"`
+	// SourceRunID is the run a relayed notice is about.
+	SourceRunID   string  `json:"source_run_id,omitempty"`
 	Kind          string  `json:"kind"`
 	CorrelationID string  `json:"correlation_id,omitempty"`
 	Body          string  `json:"body"`
@@ -85,7 +87,7 @@ func CoordMessagesPageFromStore(page *store.RunMessagePage) CoordMessagesListRes
 	for _, m := range page.Items {
 		row := RunMessage{
 			ID: m.ID, WorkspaceID: string(m.WorkspaceID),
-			FromRunID: string(m.FromRun), ToRunID: string(m.ToRun), Kind: string(m.Kind),
+			FromRunID: string(m.FromRun), ToRunID: string(m.ToRun), SourceRunID: string(m.SourceRun), Kind: string(m.Kind),
 			CorrelationID: m.CorrelationID, Body: m.Body,
 			CreatedAt:   m.CreatedAt.UTC().Format(time.RFC3339Nano),
 			DeliveredAt: nanoTimePtr(m.DeliveredAt), AckedAt: nanoTimePtr(m.AckedAt),

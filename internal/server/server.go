@@ -460,7 +460,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			if !ok {
 				return errors.New("server: this server has no session inboxes")
 			}
-			_, notifyErr := inbox.NotifyRun(ctx, run, run, body, "", key)
+			_, notifyErr := inbox.NotifyRun(ctx, run, run, "", body, "", key)
 			return notifyErr
 		},
 	}); err != nil {

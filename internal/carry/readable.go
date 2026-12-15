@@ -290,9 +290,10 @@ func (v *Reads) WireReport(ctx context.Context, r *protocol.StoredReport) {
 }
 
 // WireMessage is WireRun on a message: what its sending session wrote, a
-// report it forwards or any other mail, notice or provisional report.
+// report it forwards or any other mail, notice or provisional report. A
+// relayed notice is what its source run wrote.
 func (v *Reads) WireMessage(ctx context.Context, m *protocol.RunMessage) {
-	from := domain.RunID(m.FromRunID)
+	from := domain.RunID(cmp.Or(m.SourceRunID, m.FromRunID))
 	if m.Kind != protocol.CoordMessageKindReport {
 		m.Body, m.SummaryRedacted = v.Text(ctx, from, m.Body)
 		return

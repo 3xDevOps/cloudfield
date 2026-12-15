@@ -89,10 +89,13 @@ func (o CoordOutcome) Valid() bool {
 // its recipient's container was released: it is history, never delivered,
 // and does not count toward the inbox cap.
 type RunMessage struct {
-	ID             string
-	WorkspaceID    domain.WorkspaceID
-	FromRun        domain.RunID
-	ToRun          domain.RunID
+	ID          string
+	WorkspaceID domain.WorkspaceID
+	FromRun     domain.RunID
+	ToRun       domain.RunID
+	// SourceRun is the run a relayed notice is about, "" for any other
+	// message: an agent reads Body only if it reads what SourceRun writes.
+	SourceRun      domain.RunID
 	Body           string
 	Kind           RunMessageKind
 	CorrelationID  string
@@ -241,7 +244,7 @@ type CoordTerminalReportStore interface {
 
 var _ CoordTerminalReportStore = (*DB)(nil)
 
-const runMessageCols = `id, workspace_id, from_run, to_run, body, kind, correlation_id, idempotency_key, delivery_token, created_at, delivered_at, acked_at, retired_at`
+const runMessageCols = `id, workspace_id, from_run, to_run, body, kind, correlation_id, idempotency_key, delivery_token, created_at, delivered_at, acked_at, retired_at, source_run`
 
 const unreadMessage = `acked_at IS NULL AND retired_at IS NULL`
 
@@ -314,11 +317,11 @@ func (d *DB) AppendRunMessageCreated(ctx context.Context, m *RunMessage, maxUnac
 
 	res, err := tx.ExecContext(ctx,
 		`INSERT INTO run_messages (`+runMessageCols+`)
-		 SELECT ?, ?, ?, ?, ?, ?, ?, ?, '', ?, NULL, NULL, NULL
+		 SELECT ?, ?, ?, ?, ?, ?, ?, ?, '', ?, NULL, NULL, NULL, NULLIF(?, '')
 		 WHERE (SELECT COUNT(*) FROM run_messages WHERE to_run = ? AND `+unreadMessage+`) < ?
 		 ON CONFLICT (from_run, idempotency_key) WHERE idempotency_key <> '' DO NOTHING`,
 		id, m.WorkspaceID, m.FromRun, m.ToRun, m.Body, m.Kind, correlation,
-		m.IdempotencyKey, createdAt, m.ToRun, maxUnacked,
+		m.IdempotencyKey, createdAt, m.SourceRun, m.ToRun, maxUnacked,
 	)
 	if err != nil {
 		return false, fmt.Errorf("store: append session message: %w", mapConstraint(err, ErrNotFound))
@@ -365,6 +368,7 @@ func coordMessageEquivalent(prior, incoming *RunMessage) bool {
 		prior.WorkspaceID != incoming.WorkspaceID ||
 		prior.ToRun != incoming.ToRun ||
 		prior.Kind != incoming.Kind ||
+		prior.SourceRun != incoming.SourceRun ||
 		prior.Body != incoming.Body {
 		return false
 	}
@@ -691,12 +695,14 @@ func scanRunMessage(row interface{ Scan(...any) error }) (*RunMessage, error) {
 		deliveredAt *int64
 		ackedAt     *int64
 		retiredAt   *int64
+		sourceRun   sql.NullString
 	)
 	if err := row.Scan(&m.ID, &m.WorkspaceID, &m.FromRun, &m.ToRun, &m.Body,
 		&m.Kind, &m.CorrelationID, &m.IdempotencyKey, &m.DeliveryToken,
-		&createdAt, &deliveredAt, &ackedAt, &retiredAt); err != nil {
+		&createdAt, &deliveredAt, &ackedAt, &retiredAt, &sourceRun); err != nil {
 		return nil, err
 	}
+	m.SourceRun = domain.RunID(sourceRun.String)
 	m.CreatedAt = decodeTime(createdAt)
 	m.DeliveredAt = decodeTimePtr(deliveredAt)
 	m.AckedAt = decodeTimePtr(ackedAt)

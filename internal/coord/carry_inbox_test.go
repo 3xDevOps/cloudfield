@@ -8,6 +8,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/carry/carrytest"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // TestCarriedMailReadsAsTheLineOutsideItsTree: mail a carried session
@@ -38,6 +39,51 @@ func TestCarriedMailReadsAsTheLineOutsideItsTree(t *testing.T) {
 	for _, m := range got.Messages {
 		if m.Body != want[m.FromRunID] {
 			t.Errorf("mail from %s reads %q, want %q", m.FromRunID, m.Body, want[m.FromRunID])
+		}
+	}
+}
+
+// TestARelayedNoticeReadsByItsSourceRun: a notice relayed about a carried
+// session reads as the line in the inbox of a session outside its tree and
+// as written in the session's own; a reply to it never reaches that
+// session.
+func TestARelayedNoticeReadsByItsSourceRun(t *testing.T) {
+	h := newHarness(t, 2)
+	ctx := t.Context()
+	carried, outside := h.run(0), h.run(1)
+	h.svc.cfg.CarriedReads = carry.NewService(h.db, &carrytest.Marks{}, nil)
+	if _, err := h.db.AdoptCarriedTrees(ctx, h.runs[0].MemberID, []domain.RunID{carried}, "dev-test", time.Now()); err != nil {
+		t.Fatalf("carry the tree: %v", err)
+	}
+	h.start()
+	const notice = "Cloudfield: watch relays a notice: quokka finished"
+	for _, to := range []domain.RunID{outside, carried} {
+		if _, err := h.svc.NotifyRun(ctx, to, to, carried, notice, "wat-relay", "relay:"+string(to)); err != nil {
+			t.Fatalf("relay to %s: %v", to, err)
+		}
+	}
+	for run, want := range map[domain.RunID]string{outside: carry.HiddenLineNoName, carried: notice} {
+		got, err := h.svc.Inbox(ctx, run, protocol.CoordInboxParams{})
+		if err != nil {
+			t.Fatalf("inbox of %s: %v", run, err)
+		}
+		if len(got.Messages) != 1 || got.Messages[0].Body != want {
+			t.Fatalf("inbox of %s = %+v, want one notice reading %q", run, got.Messages, want)
+		}
+		if run != outside {
+			continue
+		}
+		if _, rerr := h.svc.Reply(ctx, outside, protocol.CoordReplyParams{QuestionID: got.Messages[0].ID, Body: "quokka reply", IdempotencyKey: "relay-reply"}); rerr == nil {
+			t.Fatal("a reply to a relayed notice was accepted")
+		}
+	}
+	page, err := h.db.ListRunMessages(ctx, store.RunMessageFilter{WorkspaceID: h.workspace, RunID: carried})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range page.Items {
+		if m.FromRun != carried {
+			t.Errorf("session %s wrote %q to the relayed session", m.FromRun, m.Body)
 		}
 	}
 }
