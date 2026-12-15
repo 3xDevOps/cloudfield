@@ -386,13 +386,17 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 	// hand it on.
 	stamped := map[string]bool{}
 	// settled is whether devices and the sink show nothing of the run but
-	// its stamped need: one handed on last replaced what they showed.
+	// its stamped need: no other need was read since it was stamped or
+	// what showed in its place was cleared.
 	settled := false
 	for {
 		run, n, inputs, held, err := s.readInputs(ctx, id)
 		if err == nil {
 			s.carrySeen(ctx, id, inputs)
 			s.markRefused(id, run, n)
+		}
+		if n != nil && n.stamp == nil {
+			settled = false
 		}
 		// A need the store keeps was told when it says so; any other one
 		// entered before this server started was told by the one before.
@@ -493,13 +497,12 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 					continue
 				}
 			} else if !announced[n.key] && s.offer(ctx, run, n, offered) {
-				settled = n.stamp != nil
 				continue
 			} else if err = s.sink.Need(ctx, run, Need{Key: n.key, Body: n.body, Answer: n.answer, Member: n.member}); err != nil {
 				slog.Warn("push: the sink did not take a need; trying again later", "run", id, "in", retry, "error", err)
 				wake = time.After(retry)
 			} else {
-				announced[n.key], shown, settled = true, n.key, n.stamp != nil
+				announced[n.key], shown = true, n.key
 			}
 		}
 		select {

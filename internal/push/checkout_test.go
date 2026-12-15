@@ -507,6 +507,42 @@ func TestARequestOvertakingARefusalsPushIsCleared(t *testing.T) {
 	}
 }
 
+// A request joined into a summary over a told refusal leaves it when
+// answered though the sink refused the request.
+func TestAToldRefusalLetsARequestTheSinkRefusedLeaveItsSummary(t *testing.T) {
+	h := newHarness(t)
+	if err := h.svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	heard := &sink{heard: make(chan string, 64)}
+	h.sink = heard
+	h.start()
+	phone := h.subscribe(h.ada)
+	run, other := h.run(h.ada, "Tidy the build", domain.LaunchACP), h.run(h.ada, "Fix login test", domain.LaunchACP)
+	h.refuse(run, run.ID, ceiling)
+	phone.expect(t, notification{Title: "Tidy the build", Body: clip("Diff not current: "+ceiling, maxBodyRunes), Run: string(run.ID)})
+	heard.expect(t, fmt.Sprintf("%s needs %q, answered by %q", run.ID, clip("Diff not current: "+ceiling, maxBodyRunes), ""))
+	h.clock.advance(time.Hour)
+
+	h.status(other, domain.RunNeedsAttention, domain.ActivityNeedsYou, "needs input: run the migration?")
+	phone.expect(t, notification{Title: "Fix login test", Body: "run the migration?", Run: string(other.ID)})
+	heard.expect(t, fmt.Sprintf("%s needs %q, answered by %q", other.ID, "run the migration?", ""))
+	h.clock.advance(time.Minute)
+	heard.fail.Store(1)
+	h.runs.set(run.ID, domain.RunInputRequest{ID: "p1", SessionID: "s1", Kind: "permission"})
+	h.publish(run, events.RunInputPayload{PendingInputs: h.runs.PendingInputs(run.ID)})
+	phone.expect(t, notification{Title: "2 things need you", Body: "Fix login test: run the migration?\nTidy the build: Permission requested", Quiet: true})
+	heard.expect(t, fmt.Sprintf("%s needs %q, answered by %q", run.ID, "Permission requested", "p1"))
+	h.runs.set(run.ID)
+	h.publish(run, events.RunInputPayload{})
+	phone.expect(t, notification{Title: "1 thing needs you", Body: "Fix login test: run the migration?", Quiet: true})
+
+	h.status(other, domain.RunRunning, domain.ActivityWorking, "")
+	phone.expect(t, notification{Title: "Fix login test", Body: clearedBody, Run: string(other.ID), Clear: true})
+	phone.expect(t, notification{Body: clearedBody, Clear: true})
+	phone.expectNone(t, testQuiet)
+}
+
 // A request shown over a told refusal before a restart is cleared from the
 // sink when it is answered after it, as it is when nothing else stands.
 func TestAToldRefusalLetsTheSinkClearAfterARestart(t *testing.T) {
