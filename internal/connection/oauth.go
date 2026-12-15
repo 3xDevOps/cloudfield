@@ -701,6 +701,10 @@ func (s *SignIns) activate(ctx context.Context, a *attempt, r credential, check 
 		if errors.As(err, &auth) {
 			return empty, auth
 		}
+		var local *StdioError
+		if errors.As(err, &local) {
+			return empty, local
+		}
 		var report *Error
 		if errors.As(err, &report) {
 			return empty, &AuthError{Operation: "list", StatusCode: report.StatusCode}

@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -95,6 +96,31 @@ func wantStdioError(t *testing.T, err error, code string) StdioError {
 		t.Fatalf("want %s action, got %v", code, err)
 	}
 	return *e
+}
+
+func TestConnectionSignInReportsImageApproval(t *testing.T) {
+	f := &stdioFake{startErr: errors.New("unexpected start")}
+	images, file := stdioFixture(t, f)
+	db := fakeStore("none")
+	c := db.configs["one"]
+	c.Transport, c.Endpoint, c.RunnerRef = "stdio", "", stdioID
+	db.configs[c.ID] = c
+	s, err := OpenSignIns(t.Context(), t.TempDir(), db, func(ctx context.Context, member domain.MemberID, c domain.Connection, check func(context.Context) error, _ mcp.Transport) ([]Tool, error) {
+		op, cleanup := images.Run(ctx, member, c.RunnerRef, check, func(context.Context, mcp.Transport) error { return nil })
+		return nil, errors.Join(op, cleanup)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.Handle(t.Context(), Person{Member: "member", Device: "laptop"}, protocol.MethodConnectionSignInStart, protocol.ConnectionSignInParams{ConnectionID: c.ID, Generation: c.Generation}, stdioAllowed)
+	report := wantStdioError(t, err, "stdio_approval")
+	if report.Error() != "The server operator must approve this image." || f.starts.Load() != 0 {
+		t.Fatal(report.Error(), f.starts.Load())
+	}
 }
 
 func TestConnectionImageRequiresOperatorAndSuperAdmin(t *testing.T) {

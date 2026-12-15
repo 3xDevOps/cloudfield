@@ -175,6 +175,10 @@ func init() {
 				note.connectionID = result.AuditTarget
 			}
 			if err != nil {
+				var local *connection.StdioError
+				if errors.As(err, &local) {
+					return nil, settingsFailure(local)
+				}
 				msg, action := "Connection sign-in failed.", "View details"
 				var auth *connection.AuthError
 				if errors.As(err, &auth) {
