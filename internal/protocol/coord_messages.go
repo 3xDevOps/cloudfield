@@ -33,6 +33,10 @@ type StoredReport struct {
 	NextAction string `json:"next_action,omitempty"`
 	Body       string `json:"body,omitempty"`
 	CreatedAt  string `json:"created_at"`
+	// SummaryRedacted marks a report of a carried session the caller does not
+	// read: Summary is then the line that says who does, and NextAction and
+	// Body are left out.
+	SummaryRedacted bool `json:"summary_redacted,omitempty"`
 }
 
 // CoordMessagesListParams.RunID matches either side of a message.
@@ -65,6 +69,10 @@ type RunMessage struct {
 	// summary, and ReportBody that body where the request asked for it.
 	ReportBodyBytes int    `json:"report_body_bytes,omitempty"`
 	ReportBody      string `json:"report_body,omitempty"`
+	// SummaryRedacted marks a report of a carried session the caller does not
+	// read: Summary and Body are then the line that says who does, and the
+	// report's other text is left out.
+	SummaryRedacted bool `json:"summary_redacted,omitempty"`
 }
 
 type CoordMessagesListResult struct {

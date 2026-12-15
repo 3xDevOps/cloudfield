@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -524,6 +525,7 @@ func (s *Server) runGet(ctx context.Context, member domain.MemberID, params json
 		return nil, rpcError(err)
 	}
 	snap := []protocol.Run{s.runSnapshot(run)}
+	s.cfg.Carry.Reads(carry.Reader{Member: member}).WireRun(ctx, &snap[0])
 	if err := s.fillWaitConditions(ctx, member, []*domain.Run{run}, snap); err != nil {
 		return nil, rpcError(err)
 	}

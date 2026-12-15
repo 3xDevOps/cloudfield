@@ -133,6 +133,9 @@ type RunStatusPayload struct {
 	To   domain.RunStatus `json:"to"`
 	// Reason is an optional human-readable cause, e.g. "agent exited 1".
 	Reason string `json:"reason,omitempty"`
+	// ReasonRedacted marks a Reason a carried session wrote that the reader
+	// does not read: Reason is then the line that says who does.
+	ReasonRedacted bool `json:"reason_redacted,omitempty"`
 	// Warning is what an Enhanced session could not record for a member to
 	// see, shown beside Reason; only the scheduler sets it.
 	Warning string `json:"warning,omitempty"`
@@ -527,6 +530,10 @@ type TimelinePayload struct {
 	Summary      string   `json:"summary,omitempty"`
 	NextAction   string   `json:"next_action,omitempty"`
 	EvidenceRefs []string `json:"evidence_refs,omitempty"`
+	// SummaryRedacted marks a report of a carried session the reader does
+	// not read: Summary is then the line that says who does, and the
+	// report's other text is left out. The live stream drops such an entry.
+	SummaryRedacted bool `json:"summary_redacted,omitempty"`
 }
 
 func (TimelinePayload) EventType() Type { return TypeTimeline }

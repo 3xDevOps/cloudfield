@@ -241,7 +241,7 @@ func changeOf(ev events.Event) (protocol.Change, bool) {
 			c.Status.Wait = string(v.Wait.Kind)
 		}
 		if v.Reason != "" {
-			c.Untrusted = &protocol.ChangeUntrusted{Reason: clipUntrusted(v.Reason)}
+			c.Untrusted = &protocol.ChangeUntrusted{Reason: clipUntrusted(v.Reason), ReasonRedacted: v.ReasonRedacted}
 		}
 	case events.RunInputPayload:
 		c.Kind = protocol.ChangeKindStatus
@@ -252,7 +252,7 @@ func changeOf(ev events.Event) (protocol.Change, bool) {
 			c.Kind = protocol.ChangeKindReports
 			c.Report = &protocol.ChangeReport{Outcome: v.Outcome, WaitingFor: v.WaitingFor}
 			if v.ReportID != "" || v.Summary != "" {
-				c.Untrusted = &protocol.ChangeUntrusted{ReportID: clipUntrusted(v.ReportID), Summary: clipUntrusted(v.Summary)}
+				c.Untrusted = &protocol.ChangeUntrusted{ReportID: clipUntrusted(v.ReportID), Summary: clipUntrusted(v.Summary), SummaryRedacted: v.SummaryRedacted}
 			}
 		case events.TimelineHandoff:
 			c.Kind = protocol.ChangeKindLifecycle

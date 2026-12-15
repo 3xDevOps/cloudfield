@@ -890,9 +890,11 @@ type MemoryPin struct {
 
 // MemoryBriefRun is a run that finished since the query's Since. Outcome
 // is its standing success or failure report, empty without one. Task is
-// the first line of its task.
+// the first line of its task. Parent is the session that started it,
+// empty for a root.
 type MemoryBriefRun struct {
 	ID         domain.RunID
+	Parent     domain.RunID
 	MemberName string
 	Harness    string
 	Status     domain.RunStatus
@@ -938,7 +940,7 @@ func (d *DB) ReadMemoryBrief(ctx context.Context, q MemoryBriefQuery) (*MemoryBr
 	if err != nil {
 		return nil, err
 	}
-	rows, err = tx.QueryContext(ctx, `SELECT r.id, COALESCE(member.display_name, ''), r.harness, r.status,
+	rows, err = tx.QueryContext(ctx, `SELECT r.id, COALESCE((SELECT parent_run_id FROM run_children WHERE run_id = r.id), ''), COALESCE(member.display_name, ''), r.harness, r.status,
 			COALESCE((SELECT outcome FROM coord_reports WHERE run_id = r.id AND state = 'finalized'
 				AND outcome IN ('success', 'failure') AND superseded_at IS NULL ORDER BY created_at DESC LIMIT 1), ''),
 			r.branch, COALESCE(pr.number, 0), COALESCE(pr.state, ''), r.finished_at,
@@ -955,7 +957,7 @@ func (d *DB) ReadMemoryBrief(ctx context.Context, q MemoryBriefQuery) (*MemoryBr
 	brief.Runs, err = collect(rows, func(row interface{ Scan(...any) error }) (*MemoryBriefRun, error) {
 		var r MemoryBriefRun
 		var finished int64
-		if scanErr := row.Scan(&r.ID, &r.MemberName, &r.Harness, &r.Status, &r.Outcome, &r.Branch,
+		if scanErr := row.Scan(&r.ID, &r.Parent, &r.MemberName, &r.Harness, &r.Status, &r.Outcome, &r.Branch,
 			&r.PRNumber, &r.PRState, &finished, &r.Task); scanErr != nil {
 			return nil, scanErr
 		}
@@ -1054,6 +1056,11 @@ func (d *DB) reportMemory(ctx context.Context, report *CoordReport) (*Memory, er
 	// not push to the workspace.
 	if ownerPending || ownerRole == domain.RoleViewer || ownerRole == "" {
 		return nil, nil
+	}
+	// A carried session writes no team memory or knowledge, its reports'
+	// outcomes included (carry.RefuseMemory).
+	if carried, err := d.carriedWriter(ctx, report.RunID); err != nil || carried {
+		return nil, err
 	}
 	body := report.Summary
 	if report.NextAction != "" {

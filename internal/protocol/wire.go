@@ -66,6 +66,12 @@ type Run struct {
 	ACP    bool   `json:"acp,omitempty"`
 	Status string `json:"status"`
 	Reason string `json:"reason,omitempty"`
+	// ReasonRedacted marks a Reason the session wrote in a carried tree the
+	// reader is outside of: Reason is then the line that says who reads it.
+	// TaskRedacted marks Task and ChildPurpose the same way, as its parent
+	// session wrote them.
+	ReasonRedacted bool `json:"reason_redacted,omitempty"`
+	TaskRedacted   bool `json:"task_redacted,omitempty"`
 	// Activity is the live run's state on the wire; see domain.RunActivity.
 	Activity  string `json:"state,omitempty"`
 	StatusSeq int64  `json:"status_seq"`

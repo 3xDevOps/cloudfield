@@ -18,6 +18,8 @@ type CarryStore interface {
 	// CarryTreeOwner returns the root of run's session tree and the member
 	// whose home the root uses: whose GitHub login forwards and merges.
 	CarryTreeOwner(ctx context.Context, run domain.RunID) (root domain.RunID, owner domain.MemberID, err error)
+	// Marked reports whether run's tree is carried for run's own member.
+	Marked(ctx context.Context, run domain.RunID) (bool, error)
 	// CarryTree returns root and the attached runs of its tree.
 	CarryTree(ctx context.Context, root domain.RunID) ([]domain.RunID, error)
 

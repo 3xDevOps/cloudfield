@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -75,12 +76,14 @@ func (s *Server) runList(ctx context.Context, member domain.MemberID, params jso
 	listed := make([]*domain.Run, 0, len(runs))
 	// A finished session that is still current is also on its page.
 	seen := make(map[domain.RunID]struct{}, len(runs))
+	reads := s.cfg.Carry.Reads(carry.Reader{Member: member})
 	for _, r := range runs {
 		if _, dup := seen[r.ID]; dup || !reachesRun(actor, r) {
 			continue
 		}
 		seen[r.ID] = struct{}{}
 		row := s.runSnapshot(r)
+		reads.WireRun(ctx, &row)
 		if len(row.Task) > protocol.RunListTaskBytes {
 			row.TaskBytes = len(row.Task)
 			row.Task = strings.ToValidUTF8(row.Task[:protocol.RunListTaskBytes], "")

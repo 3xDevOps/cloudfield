@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -41,11 +42,16 @@ type StatePackStore interface {
 }
 
 // BuildStatePack builds the state pack of member's closed wake batch id as
-// of now.
-func BuildStatePack(ctx context.Context, st StatePackStore, member domain.MemberID, id string, now time.Time) (*StatePack, error) {
+// of now; what a carried session wrote reads as carried.Reads shows it
+// to member.
+func BuildStatePack(ctx context.Context, st StatePackStore, carried *carry.Service, member domain.MemberID, id string, now time.Time) (*StatePack, error) {
 	s, err := st.WakeState(ctx, member, id)
 	if err != nil {
 		return nil, fmt.Errorf("build the state pack: %w", err)
+	}
+	reads := carried.Reads(carry.Reader{Member: member})
+	for _, r := range s.Runs {
+		reads.DomainRun(ctx, r)
 	}
 	return statePack(s, now), nil
 }

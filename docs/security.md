@@ -1127,6 +1127,16 @@ tree merge its own pull requests with your GitHub login;
 you again. A carried session's requests show on Needs you, where its two
 buttons answer them.
 
+What a carried session reports reaches only you and the sessions of its
+tree: its `cloudfield-internal report` summaries, the status it reports,
+and the task and purpose it gives a subsession. Every other member, a
+workspace admin included, and every session outside the tree reads this
+line in their place: "Only <your name> and this session's own sessions can
+read what a carried session reports." In the API the field holds that line
+and a `<field>_redacted` flag beside it is `true`. A task a person typed
+and a status the server wrote stay readable. Its reports write no team
+memory note or knowledge item.
+
 ## Workspace secrets
 
 A workspace variable marked secret ([environments.md](environments.md#secrets))

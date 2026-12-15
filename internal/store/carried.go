@@ -112,6 +112,20 @@ func (d *DB) Marked(ctx context.Context, run domain.RunID) (bool, error) {
 	return marked, nil
 }
 
+// carriedWriter reports whether run writes as a carried session: its tree
+// is carried (Marked), or its newest sandbox started confined.
+func (d *DB) carriedWriter(ctx context.Context, run domain.RunID) (bool, error) {
+	marked, err := d.Marked(ctx, run)
+	if err != nil || marked {
+		return marked, err
+	}
+	sb, err := d.NewestCarrySandbox(ctx, run)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	return sb.Confined, err
+}
+
 // CarriedTreeOf returns the row of run's tree for member, or ErrNotFound.
 func (d *DB) CarriedTreeOf(ctx context.Context, member domain.MemberID, run domain.RunID) (*CarriedTree, error) {
 	return getCarriedTree(ctx, d.db, member, run)

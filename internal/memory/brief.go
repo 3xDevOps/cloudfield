@@ -9,6 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -51,9 +52,10 @@ func (s *Service) buildBrief(ctx context.Context, workspace domain.WorkspaceID, 
 		return "", fail(method, err)
 	}
 	var runs []string
+	hidden := s.hideTasks(ctx, carry.Reader{Member: reader, Run: self}, in.Runs)
 	for _, r := range in.Runs {
 		if r.ID != self && len(runs) < protocol.MemoryBriefMaxRuns {
-			runs = append(runs, runLine(r, now))
+			runs = append(runs, runLine(r, hidden[r.ID], now))
 		}
 	}
 	if len(in.Pinned) == 0 && len(runs) == 0 && in.Notes == 0 {
@@ -129,9 +131,22 @@ func (b brief) String() string {
 	return out.String()
 }
 
+// hideTasks puts in place of each run's task its parent session wrote
+// that reader does not read the line that says who does, and reports
+// which.
+func (s *Service) hideTasks(ctx context.Context, reader carry.Reader, runs []*store.MemoryBriefRun) map[domain.RunID]bool {
+	reads := s.carried.Reads(reader)
+	hidden := make(map[domain.RunID]bool, len(runs))
+	for _, r := range runs {
+		r.Task, hidden[r.ID] = reads.Task(ctx, r.Parent, r.Task)
+	}
+	return hidden
+}
+
 // runLine says who ran what and how it ended, from server-owned fields
-// and the first line of the task a member typed.
-func runLine(r *store.MemoryBriefRun, now time.Time) string {
+// and the first line of the task a member typed; a hidden task is the
+// whole line in its place.
+func runLine(r *store.MemoryBriefRun, hidden bool, now time.Time) string {
 	outcome := string(r.Outcome)
 	if outcome == "" {
 		outcome = string(r.Status)
@@ -147,6 +162,9 @@ func runLine(r *store.MemoryBriefRun, now time.Time) string {
 		}
 	}
 	line += ", " + age(now.Sub(r.FinishedAt))
+	if hidden {
+		return line + ": " + strconv.Quote(r.Task)
+	}
 	if task := inline(r.Task, protocol.MemoryBriefTaskBytes); task != "" {
 		line += ": " + strconv.Quote(task)
 	}
