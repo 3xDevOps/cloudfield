@@ -16,13 +16,18 @@ import (
 // accessTiers are the methods the assistant reaches only while the
 // server's assistant-access option is on, by the bridge, the raw socket or
 // an approved card.
-var accessTiers = map[string]string{}
+var accessTiers = map[string]string{
+	protocol.MethodServerLogTail: tierRead,
+}
 
 // fields is, per method of accessTiers, its params type and what
 // secretscreen.Reply keeps of its reply: the fields the assistant
 // receives, and where it names files. A method without an entry returns
 // nothing.
-var fields = map[string]secretscreen.Shape{}
+var fields = map[string]secretscreen.Shape{
+	protocol.MethodServerLogTail: {Params: protocol.ServerLogTailParams{},
+		Fields: []string{"lines[].t", "lines[].level", "lines[].msg", "lines[].attrs", "started_at", "dropped_before"}},
+}
 
 // tier is method's tier and whether the socket serves it: tiers always,
 // accessTiers only with Access.

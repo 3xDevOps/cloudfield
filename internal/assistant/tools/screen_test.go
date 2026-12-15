@@ -29,6 +29,8 @@ const screenToken = "ghp_TESTONLYnotarealtoken0123456789abcd"
 // in every string value and key of its listed fields.
 var cannedReplies = map[string]string{
 	testRead: `{"title":"T ` + screenToken + `","items":[{"name":"` + screenToken + `.txt"}],"notes":{"` + screenToken + `":"x ` + screenToken + `"}}`,
+
+	protocol.MethodServerLogTail: `{"lines":[{"t":"` + screenToken + `","level":"` + screenToken + `","msg":"m ` + screenToken + `","attrs":{"` + screenToken + `":"e ` + screenToken + `"}}],"started_at":"` + screenToken + `","dropped_before":0}`,
 }
 
 // cannedCaller is fakeCaller, answering a method of cannedReplies with

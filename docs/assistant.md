@@ -446,6 +446,20 @@ session content; start a new conversation in Cloudfield to ask from <connector>`
 and a connector prompt already queued fails with that error when its turn
 comes.
 
+**Server log** (`aether_server_log`, a super admin only): the newest lines this
+server process logged since it started, oldest first, at most 500 a call; the
+server keeps the newest 20,000 lines or 4 MiB in memory, and older lines stay
+in the journal. Each line is redacted as it is written: a text value is kept
+only under the keys `run`, `member`, `workspace`, `vm`, `container`, `host`,
+`device`, `method`, `tier`, `outcome`, `action`, `card`, `state`, `status`,
+`agent` and `error`, and reads `[redacted]` under any other; numbers,
+true/false values, durations and times are kept. In the message and each kept
+value an absolute path reads `<path>`, an IP address `<address>`, the text rule
+above applies, and the value is cut to 300 characters. An `error` can still
+quote command output in a form the text rule does not know. Anyone else gets
+`server.log.tail: permission denied: this requires the super_admin role`, and
+every call, by anyone, is in the audit log.
+
 ## Approve an action
 
 An action that asks waits for you. The panel shows a card, **Approve this
