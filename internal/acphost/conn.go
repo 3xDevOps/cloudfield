@@ -167,6 +167,8 @@ type Conn struct {
 	childSessions bool
 	// childUpdates asks opencode acp for childUpdateMethod.
 	childUpdates bool
+	// questionRefusal answers Codex's request_user_input when set.
+	questionRefusal string
 	// sessionMeta is the _meta of session/new, session/resume and
 	// session/load.
 	sessionMeta map[string]any
@@ -879,6 +881,13 @@ func (c *Conn) elicitation(ctx context.Context, params json.RawMessage, rpcID st
 		}
 		return map[string]any{"action": "cancel"}, nil
 	}
+	if p.Mode == "form" && c.questionRefusal != "" && userInputQuestion(params) {
+		content := map[string]any{}
+		for name := range schemaProperties(p.RequestedSchema) {
+			content[name] = c.questionRefusal
+		}
+		return map[string]any{"action": "accept", "content": content}, nil
+	}
 	req := Request{Title: p.Message, ToolCallID: p.ToolCallID, Options: elicitationOptions, RPCID: rpcID}
 	switch p.Mode {
 	case "form":
@@ -909,6 +918,29 @@ func asyncQuestion(params json.RawMessage) bool {
 	}
 	var delivery string
 	return json.Unmarshal(field(field(field(params, "_meta"), "codex"), "delivery"), &delivery) == nil && delivery == "async"
+}
+
+// userInputQuestion reports whether an elicitation is codex-acp's form for
+// Codex's request_user_input, which carries _meta.codex.autoResolutionMs.
+func userInputQuestion(params json.RawMessage) bool {
+	var p struct {
+		Meta struct {
+			Codex map[string]json.RawMessage `json:"codex"`
+		} `json:"_meta"`
+	}
+	if json.Unmarshal(params, &p) != nil {
+		return false
+	}
+	_, ok := p.Meta.Codex["autoResolutionMs"]
+	return ok
+}
+
+func schemaProperties(schema json.RawMessage) map[string]json.RawMessage {
+	var s struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	_ = json.Unmarshal(schema, &s)
+	return s.Properties
 }
 
 // questionTitles quotes the titles of the questions in codex-acp's form,

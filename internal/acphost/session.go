@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -102,6 +103,13 @@ type Config struct {
 	// Code's background task frames, and takes agent output that arrives
 	// with no prompt open for a turn the agent runs on its own.
 	ClaudeCode bool
+	// ClaudeOptions are sent as _meta.claudeCode.options when the session
+	// is created or restored, for Claude's adapter to start Claude Code
+	// with.
+	ClaudeOptions map[string]any
+	// QuestionRefusal, when set, answers each of Codex's request_user_input
+	// questions with this text instead of asking a person.
+	QuestionRefusal string
 	// ChildUpdates marks opencode acp: the session asks it for its child
 	// sessions' updates, holds the run while a child runs, and takes agent
 	// output that arrives with no prompt open while it waits on one for a
@@ -459,6 +467,7 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 	// tool calls whose results background task tracking reads.
 	s.conn.childSessions = !cfg.ClaudeCode && !cfg.HiddenSubagents
 	s.conn.childUpdates = cfg.ChildUpdates
+	s.conn.questionRefusal = cfg.QuestionRefusal
 	s.setSessionMeta()
 	open := s.open
 	if adopt != nil {
@@ -512,16 +521,28 @@ func (s *Session) open(ctx context.Context) error {
 // setSessionMeta sets the _meta the conversation is created or restored with.
 func (s *Session) setSessionMeta() {
 	s.conn.sessionMeta = nil
-	if s.cfg.SystemPrompt != "" || s.cfg.ClaudeCode {
+	if s.cfg.SystemPrompt != "" || s.cfg.ClaudeCode || s.cfg.ClaudeOptions != nil {
 		s.conn.sessionMeta = map[string]any{}
 	}
 	if s.cfg.SystemPrompt != "" {
 		s.conn.sessionMeta["systemPrompt"] = map[string]any{"append": s.cfg.SystemPrompt}
 	}
+	claude := map[string]any{}
+	options := maps.Clone(s.cfg.ClaudeOptions)
 	if s.cfg.ClaudeCode {
 		// Claude's adapter forwards a subagent's text and thinking only when
 		// asked; they arrive stamped with the subagent's parent link.
-		s.conn.sessionMeta["claudeCode"] = map[string]any{"emitRawSDKMessages": claudeFrames, "options": map[string]any{"forwardSubagentText": true}}
+		claude["emitRawSDKMessages"] = claudeFrames
+		if options == nil {
+			options = map[string]any{}
+		}
+		options["forwardSubagentText"] = true
+	}
+	if options != nil {
+		claude["options"] = options
+	}
+	if len(claude) > 0 {
+		s.conn.sessionMeta["claudeCode"] = claude
 	}
 }
 
