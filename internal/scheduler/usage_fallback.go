@@ -1035,6 +1035,29 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 		return usageFailed, failure(err)
 	}
 
+	ws, err := s.cfg.Store.GetWorkspace(ctx, run.WorkspaceID)
+	if err != nil {
+		return failed(err)
+	}
+	home, err := s.cfg.Store.GetMember(ctx, run.HomeMember())
+	if err != nil {
+		return failed(err)
+	}
+	next := *run
+	next.AccountMemberID, next.AccountLogin = to.Member, to.Login
+	// A start refused here leaves the session where it is, in its sandbox.
+	wasConfined := s.sandboxConfined(run.ID)
+	conf, err := s.confine(ctx, &next, ws, home)
+	if err != nil {
+		s.mu.Lock()
+		entry.replacing, entry.accountSwap = false, nil
+		if werr := s.writeSidecar(entry.sidecar()); werr != nil {
+			slog.Warn("scheduler: persist the refused account move", "run", run.ID, "error", werr)
+		}
+		s.mu.Unlock()
+		return usageNoFallback, m.cannotContinue(fromName, err.Error())
+	}
+
 	// The container's name and creation key are the run's, and its login is
 	// mounted at creation, so the old container goes before the new exists.
 	if stopErr := s.entryDriver(entry).Stop(ctx, run.ID); stopErr != nil {
@@ -1082,16 +1105,6 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 		s.acp.switchNotice(run.ID, "info", "Continued on "+toName+"'s account", description)
 	}
 
-	ws, err := s.cfg.Store.GetWorkspace(ctx, run.WorkspaceID)
-	if err != nil {
-		return failed(err)
-	}
-	home, err := s.cfg.Store.GetMember(ctx, run.HomeMember())
-	if err != nil {
-		return failed(err)
-	}
-	next := *run
-	next.AccountMemberID, next.AccountLogin = to.Member, to.Login
 	profile, _, err := s.launchProfile(ctx, home.ID, to.Member, run.Harness)
 	if err != nil {
 		return failed(err)
@@ -1121,10 +1134,10 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 		}
 		next.MemberID = move.run.MemberID
 	}
-	wasConfined := s.sandboxConfined(run.ID)
-	if err = s.decideConfinement(ctx, entry, &next, ws, home); err != nil {
-		s.finishStandard(ctx, entry, move, err)
-		return failed(err)
+	if s.confiner() != nil {
+		s.mu.Lock()
+		entry.confined = conf
+		s.mu.Unlock()
 	}
 	carried := wasConfined
 	if !carried {

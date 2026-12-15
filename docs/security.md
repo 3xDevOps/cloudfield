@@ -1067,6 +1067,14 @@ own `.git/config`, sets a push URL or a URL rewrite there, has an include
 that cannot be read as above, or is on a session VM disk that last ran
 unconfined.
 
+A session that started confined before, or whose parent session's newest
+sandbox is confined, never starts unconfined. Where it cannot start
+confined, its launch is refused, a wake or resume leaves it with no
+sandbox, and a move to another account leaves it on its own. The refusal
+names the reason: `machine`, `no_proxy`, `lfs`, `default_branch`,
+`account_dir_login`, `home_links`, `checkout_credential`, `ci_write`,
+`ci_unparsed` or `ci_unknown`. Fix that cause, or start a new session.
+
 A confined session's push that adds, changes or deletes a file under
 `.github/workflows/` is refused, except where the file then matches the
 same path on the base branch as the server last read it from GitHub (from

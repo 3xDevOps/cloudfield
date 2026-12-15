@@ -75,8 +75,9 @@ type Confiner struct {
 	forge Forge
 	ci    CIChecker
 
-	// marked holds every run with a marked sandbox row, read from the store
-	// once and kept by Record, so a run never marked costs no store read.
+	// marked holds every run with a marked sandbox row, and whether one of
+	// its rows is confined, read from the store once and kept by Record, so
+	// a run never marked costs no store read.
 	mu     sync.Mutex
 	marked map[domain.RunID]bool
 }
@@ -101,32 +102,35 @@ func (c *Confiner) Confine(ctx context.Context, run *domain.Run, ws *domain.Work
 	if err != nil {
 		return Confinement{}, err
 	}
-	if why != "" {
-		return Confinement{Reason: why}, nil
+	if why == "" {
+		if why, err = c.checkCI(ctx, run, wss); err != nil {
+			return Confinement{}, err
+		}
 	}
-	if why, err = c.checkCI(ctx, run, wss); err != nil {
-		return Confinement{}, err
-	}
 	if why != "" {
+		by, err := c.held(ctx, run)
+		if err != nil {
+			return Confinement{}, err
+		}
+		if by != notHeld {
+			return Confinement{}, &HeldError{Reason: why, Parent: by == heldByParent}
+		}
 		return Confinement{Reason: why}, nil
 	}
 	return Confinement{Confined: true, Forge: ForgeHosts(wss), Branches: Branches(run)}, nil
 }
 
-// Wanted is whether run's next sandbox is to be confined: its tree is
-// marked, or the session that created it runs confined.
+// Wanted is whether run's next sandbox is to be confined: it must start
+// confined, or its tree is marked.
 func (c *Confiner) Wanted(ctx context.Context, run *domain.Run) (bool, error) {
+	if by, err := c.held(ctx, run); err != nil || by != notHeld {
+		return by != notHeld, err
+	}
 	marked, err := c.svc.marks.Marked(ctx, run.ID)
 	if err != nil {
 		return false, fmt.Errorf("read the carried mark of %s: %w", run.ID, err)
 	}
-	if marked || run.ParentRunID == "" {
-		return marked, nil
-	}
-	if ever, err := c.everMarked(ctx, run.ParentRunID); err != nil || !ever {
-		return false, err
-	}
-	return c.svc.Confined(ctx, run.ParentRunID)
+	return marked, nil
 }
 
 // checkCI runs the CI check of each of a confined start's repositories and
@@ -239,7 +243,7 @@ func (c *Confiner) Record(ctx context.Context, run domain.RunID, d Confinement) 
 	if d.marked() {
 		c.mu.Lock()
 		if c.marked != nil {
-			c.marked[run] = true
+			c.marked[run] = c.marked[run] || d.Confined
 		}
 		c.mu.Unlock()
 	}
@@ -262,19 +266,68 @@ func (c *Confiner) EverMarked(ctx context.Context, run domain.RunID) (bool, erro
 
 // everMarked reports whether run has a marked sandbox row.
 func (c *Confiner) everMarked(ctx context.Context, run domain.RunID) (bool, error) {
+	ever, _, err := c.markedRun(ctx, run)
+	return ever, err
+}
+
+// markedRun reports whether run has a marked sandbox row, and whether one
+// of its rows is confined.
+func (c *Confiner) markedRun(ctx context.Context, run domain.RunID) (marked, confined bool, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.marked == nil {
 		runs, err := c.svc.store.MarkedCarryRuns(ctx)
 		if err != nil {
-			return false, fmt.Errorf("read the carried sessions: %w", err)
+			return false, false, fmt.Errorf("read the carried sessions: %w", err)
 		}
-		c.marked = make(map[domain.RunID]bool, len(runs))
-		for _, r := range runs {
-			c.marked[r] = true
-		}
+		c.marked = runs
 	}
-	return c.marked[run], nil
+	confined, marked = c.marked[run]
+	return marked, confined, nil
+}
+
+type heldBy int
+
+const (
+	notHeld heldBy = iota
+	heldBySelf
+	heldByParent
+)
+
+// held reports why run must start confined, if it must: it started
+// confined before, or the newest sandbox of the session that created it is
+// confined.
+func (c *Confiner) held(ctx context.Context, run *domain.Run) (heldBy, error) {
+	if _, confined, err := c.markedRun(ctx, run.ID); err != nil || confined {
+		return heldBySelf, err
+	}
+	if run.ParentRunID == "" {
+		return notHeld, nil
+	}
+	if ever, err := c.everMarked(ctx, run.ParentRunID); err != nil || !ever {
+		return notHeld, err
+	}
+	if confined, err := c.svc.Confined(ctx, run.ParentRunID); err != nil || confined {
+		return heldByParent, err
+	}
+	return notHeld, nil
+}
+
+// HeldError is Confine's refusal of a start of a run that must start
+// confined and cannot.
+type HeldError struct {
+	Reason reason.Reason
+	// Parent is set when the run must because the session that created it
+	// runs confined.
+	Parent bool
+}
+
+func (e *HeldError) Error() string {
+	why := "it ran confined before"
+	if e.Parent {
+		why = "its parent session runs confined"
+	}
+	return fmt.Sprintf("the session runs only confined, as %s, and cannot now: %s (%s). Fix that, or start a new session", why, e.Reason.Words(), e.Reason)
 }
 
 // Sandbox returns the confinement of run's newest sandbox; ok is false for

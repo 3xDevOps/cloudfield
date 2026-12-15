@@ -727,9 +727,26 @@ func (s *Scheduler) sharedDirLogin(ctx context.Context, run *domain.Run, member 
 // starts confined, and keeps the decision on entry for the plan and the
 // record.
 func (s *Scheduler) decideConfinement(ctx context.Context, entry *supervised, run *domain.Run, ws *domain.Workspace, member *domain.Member) error {
+	if s.confiner() == nil {
+		return nil
+	}
+	conf, err := s.confine(ctx, run, ws, member)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	entry.confined = conf
+	s.mu.Unlock()
+	return nil
+}
+
+// confine decides whether a sandbox start of run, whose home is member,
+// starts confined. A run that must start confined and cannot gets a
+// *carry.HeldError.
+func (s *Scheduler) confine(ctx context.Context, run *domain.Run, ws *domain.Workspace, member *domain.Member) (carry.Confinement, error) {
 	confiner := s.confiner()
 	if confiner == nil {
-		return nil
+		return carry.Confinement{}, nil
 	}
 	profile := sync.OnceValues(func() (harness.Profile, error) {
 		p, _, err := s.launchProfile(ctx, member.ID, run.AccountMember(), run.Harness)
@@ -763,13 +780,13 @@ func (s *Scheduler) decideConfinement(ctx context.Context, entry *supervised, ru
 			return s.viewReason(run, home, logins)
 		},
 	})
-	if err != nil {
-		return fmt.Errorf("scheduler: decide the session's confinement: %w", err)
+	if _, held := errors.AsType[*carry.HeldError](err); held {
+		return carry.Confinement{}, err
 	}
-	s.mu.Lock()
-	entry.confined = conf
-	s.mu.Unlock()
-	return nil
+	if err != nil {
+		return carry.Confinement{}, fmt.Errorf("scheduler: decide the session's confinement: %w", err)
+	}
+	return conf, nil
 }
 
 // SetConfiner sets the confinement decision of carried sessions' sandboxes.
