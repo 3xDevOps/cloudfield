@@ -296,3 +296,48 @@ func TestSetupAgentsLaunchDefaultFirst(t *testing.T) {
 		t.Fatalf("agents up to 2 = %v, %v", got, err)
 	}
 }
+
+type levelStoreSetupTx struct {
+	fakeSetupTx
+	db *DB
+}
+
+func (x *levelStoreSetupTx) ApplyLevel(ctx context.Context, tx *sql.Tx, m domain.MemberID, l SetupLevel, w GrantWriter) (int, error) {
+	return x.db.ApplySetupLevel(ctx, tx, m, l, w)
+}
+
+// TestSetupLevelOnTheLevelStore: a setup save writes the member's level
+// through the level store; a first save is refused once Settings saved a
+// level, and a save from a stale level version is refused.
+func TestSetupLevelOnTheLevelStore(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	m := mustCreateMember(t, db).ID
+	ctx := context.Background()
+	x := &levelStoreSetupTx{db: db}
+	level := func(name string, base int) *SetupLevel {
+		return &SetupLevel{Level: name, BaseVersion: base, SourceRef: "setup:v1:q2", Words: "How much should I do without asking?", StepsOn: db.StepsOn()}
+	}
+	r, err := db.SaveAssistantSetup(ctx, x, setupSave(m, 0, level("carry", 0)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, gerr := db.MemberLevel(ctx, m); gerr != nil || got == nil || got.Level != "carry" || got.Version != 1 {
+		t.Fatalf("level = %+v, %v; want carry at version 1", got, gerr)
+	}
+	if _, err = db.SaveLevel(ctx, LevelChange{Member: m, Level: "ask_everything", StepsOn: db.StepsOn(), SourceRef: "settings", Writer: GrantWriter{By: m, Via: "dashboard"}, BaseVersion: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.SaveAssistantSetup(ctx, x, setupSave(m, r.Version, level("carry", 0))); !errors.Is(err, ErrSetupConflict) {
+		t.Fatalf("first-save level over a saved one = %v, want ErrSetupConflict", err)
+	}
+	if _, err = db.SaveAssistantSetup(ctx, x, setupSave(m, r.Version, level("carry", 1))); !errors.Is(err, ErrSetupConflict) {
+		t.Fatalf("level from a stale version = %v, want ErrSetupConflict", err)
+	}
+	if _, err = db.SaveAssistantSetup(ctx, x, setupSave(m, r.Version, level("answer_routine", 2))); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := db.MemberLevel(ctx, m); got.Level != "answer_routine" || got.Version != 3 {
+		t.Fatalf("level = %+v, want answer_routine at version 3", got)
+	}
+}

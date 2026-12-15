@@ -62,6 +62,13 @@ type SetupTx interface {
 	RuleOff(ctx context.Context, tx *sql.Tx, m domain.MemberID, ruleID string, w GrantWriter) error
 }
 
+// ApplySetupLevel is SetupTx's ApplyLevel on the level store: base 0 is a
+// first save, refused once a level is saved.
+func (d *DB) ApplySetupLevel(ctx context.Context, tx *sql.Tx, m domain.MemberID, l SetupLevel, w GrantWriter) (int, error) {
+	return d.ApplyLevelTx(ctx, tx, LevelChange{Member: m, Level: Level(l.Level), StepsOn: l.StepsOn, Accept: l.Accept,
+		Words: l.Words, SourceRef: l.SourceRef, Writer: w, BaseVersion: l.BaseVersion, FirstSave: l.BaseVersion == 0})
+}
+
 // SetupSave is one save of a member's setup. Level is nil when the save
 // writes no level; Rules, when not nil, replace the setup's rules: a rule
 // the save no longer names is turned off.
