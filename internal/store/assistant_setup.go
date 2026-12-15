@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -364,7 +365,7 @@ func replaceSetupRules(ctx context.Context, tx *sql.Tx, x SetupTx, s SetupSave, 
 			if err != nil {
 				return nil, fmt.Errorf("read rule %s: %w", key, err)
 			}
-			drop = prior.Words != r.Words
+			drop = strings.TrimSpace(prior.Words) != strings.TrimSpace(r.Words)
 		}
 		if drop {
 			if err := x.RuleOff(ctx, tx, s.Member, before[key], s.Writer); err != nil {
