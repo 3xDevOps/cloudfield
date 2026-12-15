@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -92,7 +93,10 @@ func (s *Service) watchCarry(ctx context.Context, run domain.RunID, id string, s
 				wake = time.After(retry)
 			} else if wait := at.Sub(s.now()); wait > 0 {
 				wake = time.After(wait)
-			} else if results, sendErr := s.Deliver(ctx, in.For, Message{Title: RunTitle(r), Body: in.Title, Run: run, Topic: id, Urgent: true}); sendErr != nil {
+			} else if answer, answerErr := s.carryAnswer(ctx, run, id); answerErr != nil {
+				slog.Warn("push: read a carry request; trying again later", "run", run, "request", id, "in", retry, "error", answerErr)
+				wake = time.After(retry)
+			} else if results, sendErr := s.Deliver(ctx, in.For, Message{Title: RunTitle(r), Body: in.Title, Run: run, Topic: id, Urgent: true, Answer: answer}); sendErr != nil {
 				slog.Warn("push: list subscriptions for a carry request; trying again later", "member", in.For, "error", sendErr)
 				wake = time.After(retry)
 			} else {
@@ -109,6 +113,20 @@ func (s *Service) watchCarry(ctx context.Context, run domain.RunID, id string, s
 		case <-wake:
 		}
 	}
+}
+
+// carryAnswer is the answers a device offers for carry request id of run;
+// nil for every kind but a request to start the session.
+func (s *Service) carryAnswer(ctx context.Context, run domain.RunID, id string) (*Answer, error) {
+	r, err := s.store.GetCarryRequest(ctx, id)
+	if errors.Is(err, store.ErrNotFound) || err == nil && carry.RequestKind(r.Kind) != carry.RequestStart {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	allow, deny := carry.Answers(carry.RequestStart)
+	return &Answer{Run: string(run), Request: id, Allow: allow, Deny: deny}, nil
 }
 
 // readCarry is run and its carry request id while it waits on a member who

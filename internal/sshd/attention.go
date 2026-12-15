@@ -419,22 +419,9 @@ func carryItems(r *attentionRun, viewer attentionViewer) []protocol.AttentionIte
 	return out
 }
 
-// carryOptions are the answers to a carried session's request of kind:
-// allow, which only the member it is for may give, and not now.
+// carryOptions are the answers to a carried session's request of kind.
 func carryOptions(kind carry.RequestKind) []protocol.AttentionOption {
-	allow, deny := "Allow", "Not now"
-	switch kind {
-	case carry.RequestForcePush:
-		allow, deny = "Force push", "Keep history"
-	case carry.RequestMerge:
-		allow = "Merge"
-	case carry.RequestGitHubLogin:
-		allow = "Connect GitHub"
-	case carry.RequestPublish, carry.RequestProtected:
-		allow = "Publish myself"
-	case carry.RequestStart:
-		allow, deny = "Start with my GitHub login", "Keep it stopped"
-	}
+	allow, deny := carry.Answers(kind)
 	return []protocol.AttentionOption{
 		{ID: domain.SudoAllow, Label: allow, Kind: "allow_once"},
 		{ID: domain.SudoDeny, Label: deny, Kind: "reject_once"},

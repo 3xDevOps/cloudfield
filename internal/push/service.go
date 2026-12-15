@@ -57,6 +57,7 @@ type Store interface {
 	ListMembers(ctx context.Context) ([]*domain.Member, error)
 	RunQuestions(ctx context.Context, runs []domain.RunID, defaultedSince time.Time) ([]*store.Question, error)
 	WithdrawnQuestions(ctx context.Context, run domain.RunID, since time.Time) (int, error)
+	GetCarryRequest(ctx context.Context, id string) (*store.CarryRequest, error)
 	store.PushStore
 }
 
@@ -193,6 +194,18 @@ type notification struct {
 	// Card is the assistant card a notification asks to decide, which the
 	// device approves or declines with its own sign-in.
 	Card string `json:"card,omitempty"`
+	// Answer is the carry request a notification answers from the device,
+	// with that device's own sign-in.
+	Answer *Answer `json:"answer,omitempty"`
+}
+
+// Answer is a carry request of Run and the labels of its two answers,
+// allow-once and deny-once.
+type Answer struct {
+	Run     string `json:"run"`
+	Request string `json:"request"`
+	Allow   string `json:"allow"`
+	Deny    string `json:"deny"`
 }
 
 // clearedBody is what a device shows in place of a need that ended, and

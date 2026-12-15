@@ -60,21 +60,37 @@ async function display(message) {
     // phone; Decline is decided from here with this device's own sign-in.
     // Safari shows no actions, so a tap opens the card.
     ...(message.card ? { actions: [{ action: 'review', title: 'Review…' }, { action: 'decline', title: 'Decline' }] } : {}),
-    data: { run: message.run, workspace: message.workspace, notice: message.notice, url: message.url, card: message.card },
+    // A request to start a carried session: its allow opens the session,
+    // as Review opens a card; its deny is answered from here with this
+    // device's own sign-in.
+    ...(message.answer ? { actions: [{ action: 'open', title: `${message.answer.allow}…` }, { action: 'deny-once', title: message.answer.deny }] } : {}),
+    data: { run: message.run, workspace: message.workspace, notice: message.notice, url: message.url, card: message.card, answer: message.answer },
   })
 }
 
-// decline declines card through assistant.confirm, and puts the outcome,
-// or the server's own error, in place of the notification.
-async function decline(notification, card) {
-  let body = `Declined here: ${notification.body}`
+// decline declines card through assistant.confirm.
+function decline(notification, card) {
+  return decide(notification, 'Assistant card', 'assistant.confirm', { confirmation_id: card, approve: false },
+    `Declined here: ${notification.body}`, (data) => data?.card === card)
+}
+
+// deny answers a carried session's request with deny-once through
+// run.input.respond.
+function deny(notification, answer) {
+  return decide(notification, notification.title, 'run.input.respond', { run_id: answer.run, request_id: answer.request, option_id: 'deny-once' },
+    `${answer.deny}: ${notification.body}`, (data) => data?.answer?.request === answer.request)
+}
+
+// decide calls method with this device's sign-in, and puts body, or the
+// server's own error, in place of the notification under title.
+async function decide(notification, title, method, params, body, same) {
   let failed = false
   try {
-    const res = await fetch('/api/v1/assistant.confirm', {
+    const res = await fetch(`/api/v1/${method}`, {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ confirmation_id: card, approve: false }),
+      body: JSON.stringify(params),
     })
     if (!res.ok) {
       const refusal = await res.json().catch(() => null)
@@ -85,11 +101,11 @@ async function decline(notification, card) {
     body = `Not decided: ${err instanceof Error ? err.message : String(err)}`
     failed = true
   }
-  // A summary of newer pushes may have taken the card's notification while
-  // the request ran; the outcome then shows apart from it, never over it.
+  // A summary of newer pushes may have taken the notification while the
+  // request ran; the outcome then shows apart from it, never over it.
   const [current] = await self.registration.getNotifications({ tag: notification.tag })
-  const tag = current && current.data?.card !== card ? `${notification.tag}:decided` : notification.tag
-  await self.registration.showNotification('Assistant card', {
+  const tag = current && !same(current.data) ? `${notification.tag}:decided` : notification.tag
+  await self.registration.showNotification(title, {
     body,
     tag,
     silent: true,
@@ -102,9 +118,13 @@ async function decline(notification, card) {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
-  const { run, workspace, url, card } = event.notification.data ?? {}
+  const { run, workspace, url, card, answer } = event.notification.data ?? {}
   if (card && event.action === 'decline') {
     event.waitUntil(decline(event.notification, card))
+    return
+  }
+  if (answer && event.action === 'deny-once') {
+    event.waitUntil(deny(event.notification, answer))
     return
   }
   event.waitUntil(

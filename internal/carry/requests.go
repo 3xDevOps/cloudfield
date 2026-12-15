@@ -189,6 +189,25 @@ func refused(kind error, format string, args ...any) error {
 	return &RefusedError{Message: fmt.Sprintf(format, args...), Kind: kind}
 }
 
+// Answers are the labels of the two answers to a request of kind: allow,
+// which only the owner of the session's tree may give, and not now.
+func Answers(kind RequestKind) (allow, deny string) {
+	allow, deny = "Allow", "Not now"
+	switch kind {
+	case RequestForcePush:
+		allow, deny = "Force push", "Keep history"
+	case RequestMerge:
+		allow = "Merge"
+	case RequestGitHubLogin:
+		allow = "Connect GitHub"
+	case RequestPublish, RequestProtected:
+		allow = "Publish myself"
+	case RequestStart:
+		allow, deny = "Start with my GitHub login", "Keep it stopped"
+	}
+	return allow, deny
+}
+
 // RequestTitle is the Needs you title of r, raised by session (its title or
 // id).
 func RequestTitle(r Request, session string) string {
