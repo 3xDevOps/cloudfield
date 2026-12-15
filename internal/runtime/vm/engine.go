@@ -299,7 +299,7 @@ func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts
 	}
 	runtime.Step(ctx, "image")
 	index := offline
-	if !opts.Offline {
+	if !opts.Offline && !spec.Offline {
 		if index, err = e.allocateNet(); err != nil {
 			return "", err
 		}
