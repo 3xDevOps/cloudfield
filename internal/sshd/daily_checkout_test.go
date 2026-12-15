@@ -533,6 +533,38 @@ func TestDailyCheckoutRemovesTwoHundredFiles(t *testing.T) {
 	}
 }
 
+// goneBeforeRemove is a files engine under which name is deleted by hand
+// just before the card removes it.
+type goneBeforeRemove struct {
+	*gitengine.Engine
+	checkout, name string
+}
+
+func (g goneBeforeRemove) FilesRemovePinned(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, name, sum string) error {
+	if name == g.name {
+		if err := os.Remove(filepath.Join(g.checkout, name)); err != nil {
+			return err
+		}
+	}
+	return g.Engine.FilesRemovePinned(ctx, workspace, run, name, sum)
+}
+
+// TestRemoveCardStoppedMidwayNamesTheFilesItRemoved: a removal of several
+// files that stops at one says how many files it removed before it, and
+// which.
+func TestRemoveCardStoppedMidwayNamesTheFilesItRemoved(t *testing.T) {
+	t.Parallel()
+	e, checkout := newCheckoutEnv(t)
+	writeFile(t, checkout, "c.txt", "three\n")
+	card := mustCheckoutCard(t, e, protocol.DailyCheckoutParams{Action: protocol.DailyCheckoutRemove, RunID: string(e.run.ID), Paths: []string{"a.txt", "b.txt", "c.txt"}})
+	e.srv.cfg.Services.Files = goneBeforeRemove{Engine: e.srv.cfg.Services.Files.(*gitengine.Engine), checkout: checkout, name: "c.txt"}
+	_, perr := runCheckoutCard(t, e, card)
+	want := "Stopped at c.txt: " + protocol.MethodDailyCheckoutChange + ": the file or folder does not exist. Files removed before it (2): a.txt, b.txt."
+	if perr == nil || perr.Code != protocol.CodeNotFound || perr.Message != want {
+		t.Fatalf("remove stopped at c.txt = %+v, want %q", perr, want)
+	}
+}
+
 func TestDailyCheckoutCreatesAnEmptyFile(t *testing.T) {
 	t.Parallel()
 	e, checkout := newCheckoutEnv(t)

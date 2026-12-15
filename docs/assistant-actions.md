@@ -32,8 +32,10 @@ shows a SHA-256 by its first 32 hex digits, and after a `write` the
 Assistant reads back the file's new SHA-256 the same way. The server checks each file
 again as it renames or removes it, and a commit's staged content against
 the pins as it commits: a rename or removal takes only a regular file, never
-a folder or a symlink. A removal of several files that meets a changed one
-stops there and says how many it removed.
+a folder or a symlink. A removal of several files that stops at one, for
+any reason, says how many files it removed before it and which, for example
+`Stopped at c.txt: it changed after this card was made. Files removed
+before it (2): a.txt, b.txt.`
 
 The Assistant does not:
 

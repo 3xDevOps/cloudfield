@@ -139,12 +139,22 @@ func (s *Server) dailyCheckoutChange(ctx context.Context, member domain.MemberID
 		perr = s.changeFiles(ctx, member, checkoutMethod, p.Repo, ws, p.RunID, p.Paths, func(fc fileChange) *protocol.Error {
 			for i, f := range c.p.Pin.Files {
 				err := files.FilesRemovePinned(ctx, fc.workspace, fc.checkout, f.Path, f.SHA256)
-				if i > 0 && errors.Is(err, gitengine.ErrRevisionConflict) {
-					return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("Stopped at %s: it changed after this card was made. The %d files listed before it were removed.", f.Path, i)}
+				if err == nil {
+					continue
 				}
-				if err != nil {
-					return pinnedChangeError(p.RunID, f.Path, err)
+				stop := pinnedChangeError(p.RunID, f.Path, err)
+				if i == 0 {
+					return stop
 				}
+				reason := stop.Message
+				if errors.Is(err, gitengine.ErrRevisionConflict) {
+					reason = "it changed after this card was made"
+				}
+				removed := make([]string, i)
+				for j, done := range c.p.Pin.Files[:i] {
+					removed[j] = done.Path
+				}
+				return &protocol.Error{Code: stop.Code, Message: fmt.Sprintf("Stopped at %s: %s. Files removed before it (%d): %s.", f.Path, strings.TrimSuffix(reason, "."), i, strings.Join(removed, ", "))}
 			}
 			return nil
 		})
