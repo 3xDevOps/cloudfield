@@ -75,7 +75,6 @@ func Open(path string) (*DB, error) {
 	}
 	d := &DB{db: db, memory: &memorySettings{}}
 	d.RegisterMemoryPurgeHook(holdRulesForPurgeTx)
-	d.RegisterMemoryPurgeHook(closeParkedPresentRulesTx)
 	d.RegisterMemoryHoldCheck(rulesKeepRestrictionTx)
 	return d, nil
 }

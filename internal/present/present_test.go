@@ -11,6 +11,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/memberrule"
+	"github.com/3xDevOps/cloudfield/internal/memstore"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
@@ -502,5 +503,48 @@ func TestPresentShownKeepsNoWords(t *testing.T) {
 	}
 	if s := f.screens[0]; s.RuleID != "rul-1" || s.Rule.PayloadHash != "" {
 		t.Fatalf("screen %+v %+v", s, s.Rule)
+	}
+}
+
+// A request a Dismiss or Forget cleared while its rule was being decided
+// is not settled: the call fails, the row stays cleared and no chip is
+// shown. The key, here the words themselves, is cleared too.
+func TestRuleRequestClearedWhileDecidedIsNotSettled(t *testing.T) {
+	for _, clear := range []string{"dismiss", "forget"} {
+		t.Run(clear, func(t *testing.T) {
+			f := newFixture(t)
+			ctx := context.Background()
+			const words = "ask me about database migrations first"
+			f.saver.during = func(requestID string) {
+				switch clear {
+				case "dismiss":
+					if _, err := f.db.DismissPresentRule(ctx, f.a, requestID); err != nil {
+						t.Fatal(err)
+					}
+				case "forget":
+					e, err := f.db.PutMemoryEntry(ctx, f.a, memstore.Write{Kind: memstore.KindLesson, Slug: "checkout", Body: "the checkout has its own tests",
+						WrittenBy: memstore.ByPerson, SourceKind: memstore.SourceSettings, Trust: memstore.LevelPerson})
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, _, err = f.db.ForgetMemoryEntry(ctx, f.a, e.ID, e.Version, memstore.PurgeForget, "dev-a",
+						func([]memstore.PurgedEntry) error { return nil }); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if _, perr := f.svc.Present(ctx, f.call(f.a), f.params(words, words)); perr == nil {
+				t.Fatal("a request cleared while it was decided was settled")
+			}
+			if len(f.screens) != 0 {
+				t.Fatalf("screens = %+v; want none", f.screens)
+			}
+			id := f.saver.calls[0].requestID
+			row, err := f.db.PresentRequest(ctx, f.a, id)
+			if err != nil || row.Reason != "" || row.Body != "{}" || row.PayloadHash != "" || strings.Contains(row.Key, words) ||
+				(row.State != protocol.PresentDismissed && row.State != protocol.PresentClosed) {
+				t.Fatalf("request = %+v, %v; want it cleared", row, err)
+			}
+		})
 	}
 }

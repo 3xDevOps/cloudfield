@@ -35,7 +35,6 @@ type MemberRuleService interface {
 	PresentRuleRequestsNaming(ctx context.Context, member domain.MemberID, ruleID string) ([]store.PresentRequest, error)
 	SavedPresentRule(ctx context.Context, member domain.MemberID, id string) (store.PresentRequest, error)
 	DismissPresentRule(ctx context.Context, member domain.MemberID, id string) (store.PresentRequest, error)
-	PresentRuleRequestsOfEntry(ctx context.Context, member domain.MemberID, id string) ([]store.PresentRequest, error)
 	SetMemberRuleState(ctx context.Context, member domain.MemberID, id string, expected time.Time, state string, by store.RuleActor, now time.Time) (*store.MemberRule, error)
 	UndoMemberRule(ctx context.Context, member domain.MemberID, id string, by store.RuleActor, now time.Time) (*store.MemberRule, *store.MemberRule, error)
 	LiftRuleHold(ctx context.Context, member domain.MemberID, id string, by store.RuleActor) (*store.MemberRule, error)

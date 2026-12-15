@@ -89,18 +89,24 @@ func (s *Server) rulesAddRequest(svc MemberRuleService, ctx context.Context, mem
 }
 
 // rulesDismiss dismisses the member's rule request still waiting for Save
-// rule, on the person's Dismiss: its words and reason are cleared and its
-// chip is replaced by one that holds neither.
+// rule, on the person's Dismiss: its words and reason are cleared, the
+// database's log is scrubbed, and its chip is replaced by one that holds
+// neither. It runs to the end even if the caller leaves; a repeat Dismiss
+// replaces the chip again.
 func (s *Server) rulesDismiss(svc MemberRuleService, ctx context.Context, member domain.MemberID, p protocol.RulesDismissParams) (any, error) {
 	if _, ok := s.PersonPresent(ctx); !ok {
 		return nil, errNoDevice
 	}
+	ctx = context.WithoutCancel(ctx)
 	req, err := svc.DismissPresentRule(ctx, member, p.RequestID)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: "request " + p.RequestID + " not found"}
 	}
 	if err != nil {
 		return nil, err
+	}
+	if prefs := s.cfg.Services.Preferences; prefs != nil {
+		prefs.Scrub()
 	}
 	if err = s.recordScreens(ctx, member, []protocol.Screen{present.Replaced(req, protocol.PresentDismissed, "", nil)}); err != nil {
 		return nil, err
