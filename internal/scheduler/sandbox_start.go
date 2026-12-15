@@ -294,6 +294,8 @@ func (s *Scheduler) buildLocked(ctx context.Context, entry *supervised) error {
 		refused = fmt.Errorf("%w: the session is paused; resume it to start its sandbox", ErrInvalidTransition)
 	case entry.releasedFor == protocol.ReleasedForDisk && ctx.Value(resuming{}) == nil:
 		refused = fmt.Errorf("%w: "+diskRemovedRefusal, ErrNoLiveEnvironment, entry.startErr)
+	case strings.HasPrefix(entry.startErr, domain.CarriedOnlyReasonPrefix) && ctx.Value(unattendedWake{}) != nil:
+		refused = errors.New("The session's sandbox did not start, and Cloudfield will not try again on its own. Resume the session to try again.") //nolint:staticcheck // ST1005: a person reads it as written
 	case entry.startErr != "" && ctx.Value(unattendedWake{}) != nil:
 		refused = fmt.Errorf("the session's sandbox did not start, and Cloudfield does not start it on its own again; resume the session to try again: %s", entry.startErr)
 	case entry.startErr != "" && ctx.Value(resuming{}) == nil:
@@ -592,9 +594,9 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		slog.Warn("scheduler: persist the session's new sandbox", "run", run.ID, "error", werr)
 	}
 	// An Enhanced agent's restored conversation may report nothing new.
-	if strings.HasPrefix(entry.reason, domain.DiskLimitReasonPrefix) {
+	if strings.HasPrefix(entry.reason, domain.DiskLimitReasonPrefix) || strings.HasPrefix(entry.reason, domain.CarriedOnlyReasonPrefix) {
 		if terr := s.transitionLocked(ctx, run.ID, run.WorkspaceID, entry.status, domain.RunNeedsAttention, "", ""); terr != nil {
-			slog.Warn("scheduler: take a session with a new sandbox off its disk limit", "run", run.ID, "error", terr)
+			slog.Warn("scheduler: take a session with a new sandbox off the reason it had none", "run", run.ID, "error", terr)
 		}
 	}
 	s.mu.Unlock()
@@ -668,6 +670,15 @@ func (s *Scheduler) startFailed(ctx context.Context, entry *supervised, err erro
 		return errStartStopped
 	}
 	s.sandboxGone(entry, err)
+	if _, held := errors.AsType[*carry.HeldError](err); held {
+		s.mu.Lock()
+		if s.runs[entry.runID] == entry {
+			if terr := s.transitionLocked(context.WithoutCancel(ctx), entry.runID, entry.workspaceID, entry.status, domain.RunNeedsAttention, err.Error(), ""); terr != nil {
+				slog.Warn("scheduler: show that a carried session cannot start", "run", entry.runID, "error", terr)
+			}
+		}
+		s.mu.Unlock()
+	}
 	return err
 }
 

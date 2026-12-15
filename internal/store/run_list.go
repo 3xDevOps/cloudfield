@@ -233,11 +233,12 @@ const liveRun = `r.status NOT IN (` + terminalStatuses + `)`
 // first three terms are idx_runs_ended_unopened's WHERE, word for word. A
 // failure the agent reported is that report's to tell. A subsession
 // attached to a parent still open is the parent's to deal with: the parent
-// was told when it ended.
+// was told when it ended. One its carried parent kept from starting is the
+// person's: only they can fix the cause.
 const endedUnopened = `r.finish_unopened = 1 AND r.status IN ('failed', 'interrupted') AND (r.status = 'interrupted' OR r.outcome_unseen = 0)
-		AND r.archived_at IS NULL AND NOT EXISTS (
+		AND r.archived_at IS NULL AND (r.reason LIKE 'provisioning: ` + domain.CarriedParentReasonPrefix + `%' OR NOT EXISTS (
 		SELECT 1 FROM run_children c JOIN visible_runs p ON p.id = c.parent_run_id
-		WHERE c.run_id = r.id AND c.detached = 0 AND p.status NOT IN (` + terminalStatuses + `))`
+		WHERE c.run_id = r.id AND c.detached = 0 AND p.status NOT IN (` + terminalStatuses + `)))`
 
 // Whether the run under alias r, and the one under p, sits in the Archived
 // list: a finished run someone archived.

@@ -13,6 +13,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/adapter"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -1055,6 +1056,9 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 			slog.Warn("scheduler: persist the refused account move", "run", run.ID, "error", werr)
 		}
 		s.mu.Unlock()
+		if held, ok := errors.AsType[*carry.HeldError](err); ok {
+			return usageNoFallback, m.cannotCarry(fromName, held.Reason)
+		}
 		return usageNoFallback, m.cannotContinue(fromName, err.Error())
 	}
 

@@ -323,11 +323,14 @@ type HeldError struct {
 }
 
 func (e *HeldError) Error() string {
-	why := "it ran confined before"
-	if e.Parent {
-		why = "its parent session runs confined"
+	if !e.Parent {
+		return domain.CarriedOnlyReasonPrefix + " It cannot right now: " + e.Reason.Words() + ". Fix that, or start a new session."
 	}
-	return fmt.Sprintf("the session runs only confined, as %s, and cannot now: %s (%s). Fix that, or start a new session", why, e.Reason.Words(), e.Reason)
+	fix := "Fix that, or start a new session."
+	if e.Reason == reason.CIWrite {
+		fix = "Fix that in the repository's settings, or start a new session."
+	}
+	return domain.CarriedParentReasonPrefix + " and it cannot right now: " + e.Reason.Words() + ". " + fix
 }
 
 // Sandbox returns the confinement of run's newest sandbox; ok is false for

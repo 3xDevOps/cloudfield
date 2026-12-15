@@ -87,6 +87,8 @@ func TestAttentionListWordsTheNeedsYouRows(t *testing.T) {
 	e.runs.conversationErrs[exited.ID] = "the agent exited with code 0"
 	e.runs.mu.Unlock()
 	blocked := newRun(e.member.ID, domain.LaunchTUI, domain.RunNeedsAttention, "blocked: no credentials", domain.ActivityNeedsYou)
+	carriedOnly := domain.CarriedOnlyReasonPrefix + " It cannot right now: a repository uses Git LFS. Fix that, or start a new session."
+	cannotCarry := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, carriedOnly, domain.ActivityNeedsYou)
 	paused := newRun(e.member.ID, domain.LaunchTUI, domain.RunNeedsAttention, "needs input: still there?", domain.ActivityNeedsYou)
 	e.runs.setPaused(paused.ID, true)
 	working := newRun(e.member.ID, domain.LaunchTUI, domain.RunRunning, "", domain.ActivityWorking)
@@ -145,6 +147,7 @@ func TestAttentionListWordsTheNeedsYouRows(t *testing.T) {
 		lost.ID:         {protocol.AttentionKindConversation, "Conversation not restored: open the agent conversation: restore conversation sess-1: Session not found"},
 		exited.ID:       {protocol.AttentionKindConversation, "Agent not running: the agent exited with code 0"},
 		blocked.ID:      {protocol.AttentionKindBlocked, "Blocked: no credentials"},
+		cannotCarry.ID:  {protocol.AttentionKindNeedsInput, carriedOnly},
 		failed.ID:       {protocol.AttentionKindFailed, "Agent reported failure; review the result. Session remains open for follow-up."},
 		finished.ID:     {protocol.AttentionKindReady, "Finished: review the result"},
 		childBlocked.ID: {protocol.AttentionKindBlocked, "Blocked: no credentials"},

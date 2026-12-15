@@ -192,6 +192,14 @@ const (
 // removed at its disk limit: only a person starts a new one.
 const DiskLimitReasonPrefix = "disk limit: "
 
+// CarriedOnlyReasonPrefix starts the reason of a session that ran as a
+// carried session and cannot start as one now: only a person starts it.
+const CarriedOnlyReasonPrefix = "This session ran as a carried session before and can only run that way."
+
+// CarriedParentReasonPrefix starts the start error of a subsession of a
+// carried session that cannot start as one.
+const CarriedParentReasonPrefix = "This session can only run as a carried session, as its parent does,"
+
 // Stall names the fact that makes a live run stalled: nothing but a person
 // moves it. Empty on a run that is not stalled.
 type Stall string

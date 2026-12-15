@@ -2,6 +2,8 @@ package scheduler
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -11,6 +13,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/push"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // ciReason keeps every start out of confinement for why while it is set.
@@ -47,7 +51,21 @@ func (c *ciReason) CheckMode(context.Context, string, domain.WorkspaceID, string
 // not at all; any other session still starts in fallback.
 func TestMustStayConfinedGateWalk(t *testing.T) {
 	t.Parallel()
-	const held = "the session runs only confined"
+	const (
+		ciWords   = "GitHub Actions can write to the repository"
+		childText = "This session can only run as a carried session, as its parent does, and it cannot right now: " + ciWords + ". Fix that in the repository's settings, or start a new session."
+		wakeText  = "This session ran as a carried session before and can only run that way. It cannot right now: " + ciWords + ". Fix that, or start a new session."
+		moveText  = "Usage limit reached on Ada's account. The session cannot continue on another account because it can only run as a carried session, and it cannot right now: " + ciWords + "."
+	)
+	// shown is what Needs you and a push say of run; "" is nothing.
+	shown := func(t *testing.T, db *store.DB, run domain.RunID) (*domain.Run, string) {
+		t.Helper()
+		row, err := db.GetRun(t.Context(), run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row, push.AttentionBody(row)
+	}
 
 	t.Run("never confined with a reason starts in fallback", func(t *testing.T) {
 		t.Parallel()
@@ -57,6 +75,9 @@ func TestMustStayConfinedGateWalk(t *testing.T) {
 		run, _ := e.launchFake(t, "fix it")
 		if got := e.sched.confinementOf(run.ID); got.Confined || got.Reason != reason.CIWrite {
 			t.Fatalf("confinement %+v, want fallback for %s", got, reason.CIWrite)
+		}
+		if row, said := shown(t, e.db, run.ID); said != "" || strings.Contains(row.Reason, "carried") {
+			t.Fatalf("the fallback start shows %q (reason %q), want nothing", said, row.Reason)
 		}
 	})
 
@@ -81,8 +102,15 @@ func TestMustStayConfinedGateWalk(t *testing.T) {
 		}
 		_, err = e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchTUI,
 			domain.LaunchOptions{ReservedRunID: reserved.RunID})
-		if err == nil || !strings.Contains(err.Error(), held+", as its parent session runs confined") || !strings.Contains(err.Error(), "(ci_write)") {
+		if err == nil || !strings.HasSuffix(err.Error(), "provisioning: "+childText) {
 			t.Fatalf("child launch = %v, want the refusal naming its parent and the reason", err)
+		}
+		if row, said := shown(t, e.db, reserved.RunID); row.Status != domain.RunFailed || !row.FinishUnopened || said != childText {
+			t.Fatalf("refused child: status %s, unopened %v, shown %q (activity %q reason %q); want failed, unopened, and the refusal", row.Status, row.FinishUnopened, said, row.Activity, row.Reason)
+		}
+		ended, err := e.db.ListEndedUnopened(t.Context(), store.RunFilter{Workspace: e.ws.ID, Member: e.member.ID}, time.Now().Add(-time.Hour))
+		if err != nil || !slices.ContainsFunc(ended, func(r *domain.Run) bool { return r.ID == reserved.RunID }) {
+			t.Fatalf("ended sessions for the person %v, %v; want the refused child while its parent is open", ended, err)
 		}
 		if c := e.rt.byName(string(reserved.RunID)); c != nil {
 			t.Fatalf("the refused child has the container %s", c.id)
@@ -109,16 +137,35 @@ func TestMustStayConfinedGateWalk(t *testing.T) {
 		e.rt.mu.Lock()
 		delete(e.rt.containers, first.id)
 		e.rt.mu.Unlock()
+		_, before := shown(t, e.db, run.ID)
+		e.rt.mu.Lock()
+		e.rt.createErr = errors.New("fakeRuntime: no space left on device")
+		e.rt.mu.Unlock()
+		if err := e.sched.WakeRun(t.Context(), run.ID, e.member.ID); err == nil {
+			t.Fatal("a wake whose sandbox cannot be created succeeded")
+		}
+		if row, said := shown(t, e.db, run.ID); said != before || strings.HasPrefix(row.Reason, domain.CarriedOnlyReasonPrefix) {
+			t.Fatalf("another start error shows %q (reason %q), want %q as before", said, row.Reason, before)
+		}
+		e.rt.mu.Lock()
+		e.rt.createErr = nil
+		e.rt.mu.Unlock()
 		ci.set(reason.CIWrite)
-		err := e.sched.WakeRun(t.Context(), run.ID, e.member.ID)
-		if err == nil || !strings.Contains(err.Error(), held+", as it ran confined before") || !strings.Contains(err.Error(), "(ci_write)") {
+		e.sched.mu.Lock()
+		entry := e.sched.runs[run.ID]
+		e.sched.mu.Unlock()
+		err := e.sched.wake(context.WithValue(t.Context(), resuming{}, true), entry)
+		if err == nil || !strings.HasSuffix(err.Error(), wakeText) {
 			t.Fatalf("wake = %v, want the refusal naming the reason", err)
+		}
+		if row, said := shown(t, e.db, run.ID); row.Status != domain.RunNeedsAttention || row.Activity != domain.ActivityNeedsYou || said != wakeText {
+			t.Fatalf("refused wake: status %s, activity %s, shown %q; want it needing you with the refusal", row.Status, row.Activity, said)
 		}
 		if c := e.rt.byName(string(run.ID)); c != nil {
 			t.Fatalf("the refused wake started the container %s", c.id)
 		}
 		checks := ci.count()
-		if err = e.sched.WakeRun(t.Context(), run.ID, ""); err == nil || !strings.Contains(err.Error(), held) {
+		if err = e.sched.WakeRun(t.Context(), run.ID, ""); err == nil || err.Error() != "The session's sandbox did not start, and Cloudfield will not try again on its own. Resume the session to try again." {
 			t.Fatalf("an unattended wake after the refusal = %v, want the refusal again", err)
 		}
 		if n := ci.count(); n != checks {
@@ -126,14 +173,14 @@ func TestMustStayConfinedGateWalk(t *testing.T) {
 		}
 
 		ci.set("")
-		e.sched.mu.Lock()
-		entry := e.sched.runs[run.ID]
-		e.sched.mu.Unlock()
 		if err = e.sched.wake(context.WithValue(t.Context(), resuming{}, true), entry); err != nil {
 			t.Fatal(err)
 		}
 		if got := e.sched.confinementOf(run.ID); !got.Confined || !e.container(t, run.ID).spec.Egress {
 			t.Fatalf("resumed with the reason gone: confinement %+v, want confined behind the proxy", got)
+		}
+		if row, said := shown(t, e.db, run.ID); said == wakeText || strings.HasPrefix(row.Reason, domain.CarriedOnlyReasonPrefix) {
+			t.Fatalf("after the confined start: shown %q, reason %q; want the refusal gone", said, row.Reason)
 		}
 	})
 
@@ -166,8 +213,11 @@ func TestMustStayConfinedGateWalk(t *testing.T) {
 		}
 		waitFor(t, "the refused move's reason", func() bool {
 			row, rowErr := e.db.GetRun(t.Context(), run.ID)
-			return rowErr == nil && strings.Contains(row.Reason, "cannot continue on another account: "+held) && strings.Contains(row.Reason, "(ci_write). Fix that, or start a new session")
+			return rowErr == nil && row.Reason == moveText
 		})
+		if _, said := shown(t, e.db, run.ID); said != moveText {
+			t.Fatalf("the refused move shows %q, want %q", said, moveText)
+		}
 		row, err := e.db.GetRun(t.Context(), run.ID)
 		if err != nil || row.AccountMemberID != e.member.ID || row.Status.Terminal() {
 			t.Fatalf("run %+v, %v; want it live on Ada's account", row, err)

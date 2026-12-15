@@ -240,6 +240,9 @@ func AttentionBody(run *domain.Run) string {
 // Waiting and working never do; a reported success is finishedOf's.
 func statusBody(run *domain.Run) string {
 	if !run.NeedsAttention(false) {
+		if rest, ok := strings.CutPrefix(run.Reason, "provisioning: "); ok && strings.HasPrefix(rest, domain.CarriedParentReasonPrefix) && run.Status == domain.RunFailed {
+			return rest
+		}
 		if run.OutcomeHeld() || !run.OutcomeUnseen || run.Status != domain.RunFailed {
 			return ""
 		}
@@ -253,7 +256,7 @@ func statusBody(run *domain.Run) string {
 		if rest, ok := strings.CutPrefix(run.Reason, needsInputPrefix); ok {
 			return rest
 		}
-		if strings.HasPrefix(run.Reason, usageLimitPrefix) {
+		if strings.HasPrefix(run.Reason, usageLimitPrefix) || strings.HasPrefix(run.Reason, domain.CarriedOnlyReasonPrefix) {
 			return run.Reason
 		}
 		if run.Reason == interrupted {

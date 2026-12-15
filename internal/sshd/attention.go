@@ -194,13 +194,16 @@ func (s *Server) endedItem(ctx context.Context, run *domain.Run) (protocol.Atten
 	// own repository holds. An open pull request of another repository says
 	// nothing of this branch.
 	reason := lead + " before it finished · open it to see where it stopped"
+	if held, ok := carriedParentRefusal(run.Reason); ok {
+		reason = held
+	}
 	item := func() (protocol.AttentionItem, error) {
 		return protocol.AttentionItem{
 			Kind: protocol.AttentionKindEnded, RunID: string(run.ID), WorkspaceID: string(run.WorkspaceID),
 			Title: push.RunTitle(run), Harness: run.Harness, Since: since(run.StatusChangedAt), Reason: reason,
 		}, nil
 	}
-	if run.LastCommit == "" || run.LastCommit == run.BaseCommit {
+	if _, held := carriedParentRefusal(run.Reason); held || run.LastCommit == "" || run.LastCommit == run.BaseCommit {
 		return item()
 	}
 	prs, err := s.cfg.Store.RunPullRequests(ctx, run.ID)
@@ -603,7 +606,7 @@ var attentionRows = []attentionRow{
 				item.Reason = "Wait broken: " + strings.TrimPrefix(reason, waitBrokenPrefix) + warning + " · reply to continue"
 			case strings.HasPrefix(reason, domain.DiskLimitReasonPrefix):
 				item.Reason, item.ReleasedFor = plainReason(reason)+warning, protocol.ReleasedForDisk
-			case strings.HasPrefix(reason, needsInputPrefix), strings.HasPrefix(reason, usageLimitPrefix):
+			case strings.HasPrefix(reason, needsInputPrefix), strings.HasPrefix(reason, usageLimitPrefix), strings.HasPrefix(reason, domain.CarriedOnlyReasonPrefix):
 				item.Reason = plainReason(reason) + warning
 			default:
 				item.Reason = "Open the session to see its request"
