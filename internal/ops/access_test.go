@@ -40,10 +40,12 @@ func TestAccessOpsAreListedOnlyWithAccess(t *testing.T) {
 }
 
 // TestNewOpsHaveNoConnectorScope: no connector reaches an op behind
-// assistant-access.
+// assistant-access, but for the two connectors already had, which keep
+// their scopes.
 func TestNewOpsHaveNoConnectorScope(t *testing.T) {
+	kept := []string{"aether_read_request", "aether_mark_reviewed"}
 	for _, o := range Ops {
-		if o.Access && o.Scope != "" {
+		if o.Access && o.Scope != "" && !slices.Contains(kept, o.Name) {
 			t.Errorf("%s is behind assistant-access and has connector scope %q", o.Name, o.Scope)
 		}
 	}

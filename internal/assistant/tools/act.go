@@ -52,6 +52,7 @@ var actSummaries = map[string]summarizer{
 	protocol.MethodAssistantRemember: (*Server).summarizeRemember,
 	protocol.MethodWatchDelete:       (*Server).summarizeWatchDelete,
 	protocol.MethodLaunchDefaultsSet: (*Server).summarizeLaunchDefaults,
+	protocol.MethodRunReview:         (*Server).summarizeReview,
 }
 
 type runParams interface {

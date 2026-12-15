@@ -1,0 +1,34 @@
+package tools
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+)
+
+var reviewDoes = map[string]string{
+	protocol.RunReviewComplete: "complete, which closes it",
+	protocol.RunReviewLater:    "later, which puts its review off",
+	protocol.RunReviewNotYet:   "not yet, which says its work is not finished",
+}
+
+// summarizeReview is the card of run.review: the session and what the
+// review does to it.
+func (s *Server) summarizeReview(ctx context.Context, req protocol.Request, c *protocol.AssistantConfirmation) *protocol.Error {
+	p, err := protocol.DecodeParams[protocol.RunReviewParams](req.Params)
+	if err != nil || p.RunID == "" {
+		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: req.Method + ": run_id is required"}
+	}
+	does, ok := reviewDoes[p.Action]
+	if !ok {
+		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: fmt.Sprintf("%s: action must be %q, %q or %q, got %q", req.Method,
+			protocol.RunReviewComplete, protocol.RunReviewLater, protocol.RunReviewNotYet, p.Action)}
+	}
+	run, rpcErr := s.ownedRun(ctx, p.RunID, c)
+	if rpcErr != nil {
+		return rpcErr
+	}
+	c.Summary = fmt.Sprintf("Mark session %s (%q)%s reviewed: %s", p.RunID, runLabel(run), commaAfter(ownedBy(c)), does)
+	return nil
+}

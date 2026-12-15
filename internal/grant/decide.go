@@ -97,6 +97,7 @@ var restricted = []string{
 	protocol.MethodTemplateLaunch, protocol.MethodEnvSave, protocol.MethodLaunchDefaultsSet, protocol.MethodRunProtect,
 	protocol.MethodRunHandoff, protocol.MethodRunAdopt, protocol.MethodMemoryPin, protocol.MethodMemoryUnpin,
 	protocol.MethodAssistantRemember, protocol.MethodAssistantForget, protocol.MethodRunDiscard,
+	protocol.MethodRunReview,
 }
 
 // ungranted are the methods that change state but no capability names.

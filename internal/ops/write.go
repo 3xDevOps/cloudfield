@@ -132,6 +132,7 @@ var writeOps = []Op{
 	opOf("aether_mark_reviewed", "Mark session reviewed", ScopeWrite, true, nextRuns,
 		"Use this when the user has checked a session's reported success: complete accepts it and closes the session, later puts it off, not-yet says the work is not finished."+closeRule, markReviewed).
 		enum("action", protocol.RunReviewComplete, protocol.RunReviewLater, protocol.RunReviewNotYet).hints(true, false).
+		offer(TierConfirmed).behindAccess().
 		calling(protocol.MethodRunGet, protocol.MethodServerInfo, protocol.MethodRunCloseCheck, protocol.MethodRunReview),
 }
 
@@ -1106,7 +1107,8 @@ func decideApproval(ctx context.Context, c calls, in decideInput) (string, any, 
 	allow := in.Decision == "allow"
 	switch {
 	case it.Kind == protocol.AttentionKindPermission && it.Request != nil && len(it.Request.Options) > 0:
-		// The assistant has no aether_read_request to read a long one with.
+		// The assistant may read a long one with aether_read_request, but
+		// only the member decides it.
 		if c.surface == Assistant && len([]rune(it.Request.Title)) > maxText {
 			return "", nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
 				"session %s's request is longer than the assistant shows; decide it in the Cloudfield dashboard%s", in.RunID, at(l.run(in.RunID)))}

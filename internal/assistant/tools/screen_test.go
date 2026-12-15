@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"strings"
@@ -29,6 +30,14 @@ const screenToken = "ghp_TESTONLYnotarealtoken0123456789abcd"
 // in every string value and key of its listed fields.
 var cannedReplies = map[string]string{
 	testRead: `{"title":"T ` + screenToken + `","items":[{"name":"` + screenToken + `.txt"}],"notes":{"` + screenToken + `":"x ` + screenToken + `"}}`,
+
+	protocol.MethodRunReview: `{"run":{"id":"` + screenToken + `","status":"` + screenToken + `","review":"` + screenToken + `"}}`,
+}
+
+// cannedParams are the params a method of accessTiers needs to reach its
+// call; {} for one not listed.
+var cannedParams = map[string]string{
+	protocol.MethodRunReview: `{"run_id":"run-1","action":"complete"}`,
 }
 
 // cannedCaller is fakeCaller, answering a method of cannedReplies with
@@ -48,14 +57,15 @@ func (c *cannedCaller) Call(ctx context.Context, method string, params json.RawM
 // returns none of it through dispatch.
 func TestEveryStringOfANewReadIsScreened(t *testing.T) {
 	withTestRead(t)
-	s := &Server{Caller: &cannedCaller{}, Member: "m1", Access: true, RefuseAccess: allowReads}
+	s := &Server{Caller: &cannedCaller{}, Member: "m1", Access: true, RefuseAccess: allowReads,
+		Confirm: func(context.Context, protocol.AssistantConfirmation) error { return nil }}
 	for method := range accessTiers {
 		reply, ok := cannedReplies[method]
 		if !ok || !strings.Contains(reply, screenToken) {
 			t.Errorf("%s has no canned reply holding the token", method)
 			continue
 		}
-		out, perr := s.dispatch(t.Context(), protocol.Request{Method: method, Params: json.RawMessage(`{}`)})
+		out, perr := s.dispatch(t.Context(), protocol.Request{Method: method, Params: json.RawMessage(cmp.Or(cannedParams[method], `{}`))})
 		if perr != nil || strings.Contains(string(out), "ghp_") || !strings.Contains(string(out), "[secret]") {
 			t.Errorf("%s = %s, %v; want every token screened", method, out, perr)
 		}
