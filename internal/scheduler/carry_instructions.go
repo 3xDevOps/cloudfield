@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -16,16 +17,31 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/pelletier/go-toml/v2"
+
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/portable"
+	"github.com/3xDevOps/cloudfield/internal/rootfs"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // A carried home holds a read-only copy of the member's instructions to
 // its agent, made at each start: only text files on the allow list, each
 // passing the export's screen, none executable.
-const carriedInstructionsPrefix = "instructions-"
+const (
+	carriedInstructionsPrefix = "instructions-"
+	// carriedDeveloperFile is the file of a copy holding the Codex
+	// developer_instructions it kept; no slot mounts it.
+	carriedDeveloperFile = "developer_instructions"
+	// maxInstructionEntries bounds the directory entries one copy reads.
+	maxInstructionEntries = 4096
+	// maxNamedLeftOut bounds the paths a timeline note names.
+	maxNamedLeftOut = 20
+	// maxArgBytes is Linux's limit on one command-line argument, its NUL
+	// included (MAX_ARG_STRLEN).
+	maxArgBytes = 32 * 4096
+)
 
 // instructionSlot is a pattern, as portable.Slot's, of instruction files
 // under the home-relative directory root.
@@ -65,16 +81,20 @@ func instructionSlots(profile harness.Profile) []instructionSlot {
 	return append(slots, moreInstructionSlots[profile.Name]...)
 }
 
-// instructionCopy reads the files of a snapshot from the member home.
+// instructionCopy reads the files of a snapshot from the member home,
+// every directory and file opened pinned beneath it.
 type instructionCopy struct {
-	home  *os.Root
+	ctx   context.Context
 	agent string
 	// files holds each file kept, by home-relative path, and mounts the
 	// path its slot mounts.
-	files  map[string][]byte
-	mounts map[string]bool
-	left   []string
-	bytes  int
+	files   map[string][]byte
+	mounts  map[string]bool
+	left    []string
+	bytes   int
+	entries int
+	// developer is the Codex developer_instructions kept.
+	developer string
 }
 
 // leave names full, a home-relative path of slot, as left out for why;
@@ -87,65 +107,122 @@ func (c *instructionCopy) leave(slot instructionSlot, full, why string) {
 	c.left = append(c.left, label+" ("+why+")")
 }
 
-func (c *instructionCopy) walk(slot instructionSlot, rel string, rest []string) error {
-	dir := path.Join(slot.root, rel)
-	info, err := c.home.Lstat(dir)
+// openWhy is the note for a path of the member home that cannot be opened.
+func openWhy(err error) string {
+	if errors.Is(err, rootfs.ErrWrongType) {
+		return "a symlink or a file of another kind, not followed"
+	}
+	return "could not be read"
+}
+
+func (c *instructionCopy) copySlot(home *os.Root, slot instructionSlot) error {
+	dir, err := rootfs.OpenRoot(home, slot.root)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return nil
 	case err != nil:
-		return err
-	case info.Mode()&fs.ModeSymlink != 0:
-		c.leave(slot, dir, "symlink, not followed")
-		return nil
-	case !info.IsDir():
+		c.leave(slot, slot.root, openWhy(err))
 		return nil
 	}
-	f, err := c.home.Open(dir)
+	defer func() { _ = dir.Close() }()
+	return c.walk(dir, slot, "", strings.Split(slot.pattern, "/"))
+}
+
+// walk copies what rest matches in dir, the directory rel of slot.
+func (c *instructionCopy) walk(dir *os.Root, slot instructionSlot, rel string, rest []string) error {
+	at := path.Join(slot.root, rel)
+	if c.entries >= maxInstructionEntries {
+		c.leave(slot, path.Join(at, path.Join(rest...)), "not read: the copy reads at most "+strconv.Itoa(maxInstructionEntries)+" entries")
+		return nil
+	}
+	f, err := dir.Open(".")
 	if err != nil {
-		return err
+		c.leave(slot, at, "could not be read")
+		return nil
 	}
-	entries, err := f.ReadDir(-1)
+	var entries []fs.DirEntry
+	for c.entries < maxInstructionEntries {
+		batch, readErr := f.ReadDir(min(256, maxInstructionEntries-c.entries))
+		entries = append(entries, batch...)
+		c.entries += len(batch)
+		if errors.Is(readErr, io.EOF) {
+			break
+		}
+		if readErr != nil {
+			_ = f.Close()
+			c.leave(slot, at, "could not be read")
+			return nil
+		}
+	}
 	_ = f.Close()
-	if err != nil {
-		return err
+	if c.entries >= maxInstructionEntries {
+		c.leave(slot, at, "read in part: the copy reads at most "+strconv.Itoa(maxInstructionEntries)+" entries")
 	}
 	slices.SortFunc(entries, func(a, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
 	last := len(rest) == 1
 	for _, e := range entries {
+		if err := c.ctx.Err(); err != nil {
+			return err
+		}
 		name := path.Join(rel, e.Name())
 		switch {
 		case !portable.MatchName(rest[0], e.Name()):
 		case e.Type()&fs.ModeSymlink != 0:
 			c.leave(slot, path.Join(slot.root, name), "symlink, not followed")
 		case e.IsDir() && !last:
-			if err := c.walk(slot, name, rest[1:]); err != nil {
+			sub, openErr := rootfs.OpenRoot(dir, e.Name())
+			if openErr != nil {
+				if !errors.Is(openErr, fs.ErrNotExist) {
+					c.leave(slot, path.Join(slot.root, name), openWhy(openErr))
+				}
+				continue
+			}
+			err := c.walk(sub, slot, name, rest[1:])
+			_ = sub.Close()
+			if err != nil {
 				return err
 			}
-		case e.Type().IsRegular() && last:
-			c.read(slot, name)
+		case !last || e.IsDir():
+		case e.Type().IsRegular():
+			c.read(dir, slot, e.Name(), name)
+		default:
+			c.leave(slot, path.Join(slot.root, name), "not a regular file")
 		}
 	}
 	return nil
 }
 
-// read keeps the file at rel under slot's root unless it is over a limit,
-// cannot be read or fails the export's screen.
-func (c *instructionCopy) read(slot instructionSlot, rel string) {
+// read keeps the file leaf of dir, rel under slot's root, unless it is
+// over a limit, cannot be read, has a second name or fails the export's
+// screen.
+func (c *instructionCopy) read(dir *os.Root, slot instructionSlot, leaf, rel string) {
 	full := path.Join(slot.root, rel)
-	f, err := c.home.OpenFile(full, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := rootfs.Open(dir, leaf)
 	if err != nil {
-		c.leave(slot, full, "could not be read")
+		if !errors.Is(err, fs.ErrNotExist) {
+			c.leave(slot, full, openWhy(err))
+		}
 		return
 	}
 	defer func() { _ = f.Close() }()
-	if info, statErr := f.Stat(); statErr != nil || !info.Mode().IsRegular() {
-		c.leave(slot, full, "could not be read")
+	info, err := f.Stat()
+	var why string
+	switch {
+	case err != nil:
+		why = "could not be read"
+	case hasSecondName(info):
+		why = "it has a second name"
+	case info.Size() > portable.MaxAgentFileBytes:
+		why = "over the 256 KiB limit"
+	case c.bytes+int(info.Size()) > portable.MaxBytes:
+		why = "over the 4 MiB limit of the copy"
+	}
+	if why != "" {
+		c.leave(slot, full, why)
 		return
 	}
 	content, err := io.ReadAll(io.LimitReader(f, portable.MaxAgentFileBytes+1))
 	a := portable.NewAgentFile(c.agent, rel, content)
-	var why string
 	switch {
 	case err != nil:
 		why = "could not be read"
@@ -155,6 +232,8 @@ func (c *instructionCopy) read(slot instructionSlot, rel string) {
 		why = "over the 4 MiB limit of the copy"
 	case portable.Binary(content):
 		why = "binary file"
+	case runsCommands(string(content)):
+		why = "its text runs a shell command when loaded"
 	default:
 		why = cmp.Or(a.Secret(), a.Frontmatter())
 	}
@@ -167,26 +246,86 @@ func (c *instructionCopy) read(slot instructionSlot, rel string) {
 	c.bytes += len(content)
 }
 
+func hasSecondName(info fs.FileInfo) bool {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && st.Nlink > 1
+}
+
+// runsCommands reports whether text holds a shell command Claude Code runs
+// as it loads a skill or command: !`command` inline, or a block opened
+// with ```!.
+func runsCommands(text string) bool {
+	if strings.Contains(text, "!`") {
+		return true
+	}
+	for line := range strings.Lines(text) {
+		if strings.HasPrefix(strings.TrimLeft(line, " \t"), "```!") {
+			return true
+		}
+	}
+	return false
+}
+
+// configured reads the developer_instructions of the TOML file rel of
+// home, as a carried session holds them: none when the file cannot be
+// read or parsed, or the value fails the screen, each named in the note.
+func (c *instructionCopy) configured(home *os.Root, rel string) {
+	label := "developer_instructions in ~/" + rel
+	f, err := rootfs.Open(home, rel)
+	if errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	if err != nil {
+		c.left = append(c.left, label+" ("+openWhy(err)+")")
+		return
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, maxSettingsBytes+1))
+	var value string
+	if err == nil && len(data) <= maxSettingsBytes {
+		value, err = harness.ConfiguredInstructions(data)
+	}
+	why := ""
+	switch {
+	case err != nil:
+		why = "could not be read"
+	case len(data) > maxSettingsBytes:
+		why = "its file is larger than 1 MiB"
+	default:
+		why = carriedTextReason(value)
+	}
+	if why != "" {
+		c.left = append(c.left, label+" ("+why+")")
+		return
+	}
+	c.developer = value
+}
+
 // carriedInstructionMounts copies the instruction files of profile's agent
 // in the member home at homePath into a new snapshot under run's scratch
 // directory, in place of any earlier one, and mounts what its slots mount
-// read-only under the sandbox home. It returns what it left out, each as
-// "~/<path> (<reason>)".
-func (s *Scheduler) carriedInstructionMounts(run domain.RunID, homePath, home string, profile harness.Profile) ([]runtime.Mount, []string, error) {
+// read-only under the sandbox home. Codex's developer_instructions go into
+// the snapshot and into the session's own read-only ~/.codex/config.toml,
+// which holds nothing else. It returns what it left out, each as
+// "~/<path> (<reason>)". Only an error writing the snapshot fails it.
+func (s *Scheduler) carriedInstructionMounts(ctx context.Context, run domain.RunID, homePath, home string, profile harness.Profile) ([]runtime.Mount, []string, error) {
 	slots := instructionSlots(profile)
-	if len(slots) == 0 || homePath == "" {
+	if len(slots) == 0 && profile.InstructionsConfig == "" || homePath == "" {
 		return nil, nil, nil
 	}
+	c := &instructionCopy{ctx: ctx, agent: profile.Name, files: map[string][]byte{}, mounts: map[string]bool{}}
 	root, err := os.OpenRoot(homePath)
 	if err != nil {
 		return nil, nil, fmt.Errorf("scheduler: open the member home: %w", err)
 	}
 	defer func() { _ = root.Close() }()
-	c := &instructionCopy{home: root, agent: profile.Name, files: map[string][]byte{}, mounts: map[string]bool{}}
 	for _, slot := range slots {
-		if err = c.walk(slot, "", strings.Split(slot.pattern, "/")); err != nil {
+		if err = c.copySlot(root, slot); err != nil {
 			return nil, nil, fmt.Errorf("scheduler: read the member's instructions: %w", err)
 		}
+	}
+	if profile.InstructionsConfig != "" {
+		c.configured(root, profile.InstructionsConfig)
 	}
 	runDir := filepath.Join(s.scratchRoot(), string(run))
 	if err = os.MkdirAll(runDir, 0o755); err != nil {
@@ -204,7 +343,14 @@ func (s *Scheduler) carriedInstructionMounts(run domain.RunID, homePath, home st
 		}
 	}
 	dir := filepath.Join(runDir, carriedInstructionsPrefix+strconv.FormatInt(time.Now().UnixNano(), 10))
-	for full, content := range c.files {
+	files := maps.Clone(c.files)
+	if c.developer != "" {
+		files[carriedDeveloperFile] = []byte(c.developer)
+	}
+	if err = os.MkdirAll(dir, 0o755); err != nil {
+		return nil, nil, fmt.Errorf("scheduler: copy the member's instructions: %w", err)
+	}
+	for full, content := range files {
 		host := filepath.Join(dir, filepath.FromSlash(full))
 		if err = os.MkdirAll(filepath.Dir(host), 0o755); err != nil {
 			return nil, nil, fmt.Errorf("scheduler: copy the member's instructions: %w", err)
@@ -220,7 +366,75 @@ func (s *Scheduler) carriedInstructionMounts(run domain.RunID, homePath, home st
 	for _, rel := range slices.Sorted(maps.Keys(c.mounts)) {
 		mounts = append(mounts, runtime.Mount{HostPath: filepath.Join(dir, filepath.FromSlash(rel)), ContainerPath: path.Join(home, rel), ReadOnly: true})
 	}
+	if profile.InstructionsConfig != "" {
+		config, configErr := s.carriedConfigMount(run, home, profile.InstructionsConfig, c.developer)
+		if configErr != nil {
+			return nil, nil, configErr
+		}
+		mounts = append(mounts, config...)
+	}
 	return mounts, c.left, nil
+}
+
+// carriedConfigMount writes the session's own TOML file rel, generated to
+// hold only developer, and mounts it read-only at rel; none, and no file,
+// when developer is empty.
+func (s *Scheduler) carriedConfigMount(run domain.RunID, home, rel, developer string) ([]runtime.Mount, error) {
+	dir := filepath.Join(s.scratchRoot(), string(run), carriedSettingsDirName)
+	name := path.Base(rel)
+	if developer == "" {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("scheduler: remove the carried session's ~/%s: %w", rel, err)
+		}
+		return nil, nil
+	}
+	out, err := toml.Marshal(struct {
+		DeveloperInstructions string `toml:"developer_instructions"`
+	}{developer})
+	if err != nil {
+		return nil, fmt.Errorf("scheduler: write the carried session's ~/%s: %w", rel, err)
+	}
+	if err = os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("scheduler: create the carried session's settings directory: %w", err)
+	}
+	file := filepath.Join(dir, name)
+	if err = os.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("scheduler: replace the carried session's ~/%s: %w", rel, err)
+	}
+	if err = writeFileIn(dir, name, out); err != nil {
+		return nil, fmt.Errorf("scheduler: write the carried session's ~/%s: %w", rel, err)
+	}
+	if err = os.Chmod(file, 0o444); err != nil {
+		return nil, fmt.Errorf("scheduler: write the carried session's ~/%s: %w", rel, err)
+	}
+	return []runtime.Mount{{HostPath: file, ContainerPath: path.Join(home, rel), ReadOnly: true}}, nil
+}
+
+// carriedDeveloperInstructions are the Codex developer_instructions the
+// copy of run's latest carried start kept, or "".
+func (s *Scheduler) carriedDeveloperInstructions(run domain.RunID) (string, error) {
+	runDir := filepath.Join(s.scratchRoot(), string(run))
+	entries, err := os.ReadDir(runDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read the session's scratch directory: %w", err)
+	}
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), carriedInstructionsPrefix) {
+			continue
+		}
+		data, readErr := os.ReadFile(filepath.Join(runDir, e.Name(), carriedDeveloperFile))
+		if errors.Is(readErr, fs.ErrNotExist) {
+			return "", nil
+		}
+		if readErr != nil {
+			return "", fmt.Errorf("read the carried session's developer_instructions: %w", readErr)
+		}
+		return string(data), nil
+	}
+	return "", nil
 }
 
 // carriedTextReason is why instruction text outside the allow list's
@@ -237,7 +451,13 @@ func carriedTextReason(text string) string {
 }
 
 // instructionsNote is the timeline note a carried start writes when it
-// left instruction files out of the session's home.
+// left instruction files out of the session's home; it names at most
+// maxNamedLeftOut of them.
 func instructionsNote(left []string) string {
-	return "Left out of the copy of your instructions in this carried session's home: " + strings.Join(left, "; ") + "."
+	named, more := left, ""
+	if len(left) > maxNamedLeftOut {
+		named = left[:maxNamedLeftOut]
+		more = "; and " + strconv.Itoa(len(left)-maxNamedLeftOut) + " more"
+	}
+	return "Left out of the copy of your instructions in this carried session's home: " + strings.Join(named, "; ") + more + "."
 }

@@ -1,13 +1,15 @@
 package scheduler
 
 import (
+	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -39,8 +41,14 @@ func instructionMounts(plan *EnvironmentPlan) []string {
 	return hosts
 }
 
-func exampleOf(pattern string) string {
-	return strings.NewReplacer("*.md", "made-up.md", "*", "made-up").Replace(pattern)
+// instructionTargets are, by agent, a file a carried home holds for each
+// of its instruction slots.
+var instructionTargets = map[string][]string{
+	"claude":      {".claude/CLAUDE.md", ".claude/rules/made-up.md", ".claude/commands/made-up.md", ".claude/agents/made-up.md", ".claude/skills/made-up/SKILL.md"},
+	"codex":       {".codex/AGENTS.md", ".codex/AGENTS.override.md"},
+	"opencode":    {".config/opencode/AGENTS.md"},
+	"gemini":      {".gemini/GEMINI.md"},
+	"antigravity": {".gemini/AGENTS.md", ".gemini/GEMINI.md", ".gemini/config/rules/made-up.md"},
 }
 
 // TestCarriedHomeHoldsInstructionsAsText holds, for each agent with
@@ -49,9 +57,14 @@ func exampleOf(pattern string) string {
 func TestCarriedHomeHoldsInstructionsAsText(t *testing.T) {
 	t.Parallel()
 	for _, p := range harness.Profiles() {
-		slots := instructionSlots(p)
-		if len(slots) == 0 {
-			continue
+		if (len(instructionSlots(p)) > 0) != (instructionTargets[p.Name] != nil) {
+			t.Errorf("%s: instruction slots %v, want files %v", p.Name, instructionSlots(p), instructionTargets[p.Name])
+		}
+	}
+	for name, targets := range instructionTargets {
+		p, ok := harness.Lookup(name)
+		if !ok {
+			t.Fatalf("no profile %s", name)
 		}
 		t.Run(p.Name, func(t *testing.T) {
 			t.Parallel()
@@ -61,8 +74,7 @@ func TestCarriedHomeHoldsInstructionsAsText(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := map[string]string{}
-			for _, s := range slots {
-				rel := path.Join(s.root, exampleOf(s.pattern))
+			for _, rel := range targets {
 				want[rel] = "Made-up instruction for " + rel + ".\n"
 				writeHomeFile(t, h, rel, want[rel])
 				if err = os.Chmod(filepath.Join(h, rel), 0o755); err != nil {
@@ -128,6 +140,13 @@ func TestInstructionFileWithACredentialIsLeftOutAndNamed(t *testing.T) {
 	}
 	if _, ok := v.files[".claude/rules/"+token+".md"]; ok {
 		t.Error("the carried home holds the file whose name is a token")
+	}
+	if _, ok := v.files[".claude/rules/leaky.md"]; ok {
+		t.Error("the carried home holds leaky.md")
+	}
+	writeHomeFile(t, h, ".claude/rules/clean.md", "Edited later.\n")
+	if got := viewOf(t, plan).files[".claude/rules/clean.md"]; got != "Use tabs.\n" {
+		t.Errorf("after an edit of the member home the copy reads %q", got)
 	}
 	note := instructionsNote(plan.LeftOut)
 	if !strings.Contains(note, "~/.claude/rules/leaky.md (secret detected at ") || !strings.Contains(note, "~/.claude/rules/*.md (") {
@@ -200,6 +219,255 @@ func TestNothingExecutableComesWithInstructions(t *testing.T) {
 	for _, named := range []string{"~/.claude/skills/hooked/SKILL.md (its frontmatter declares hooks", "~/.claude/commands/tools.md (its frontmatter declares allowed-tools", "~/.claude/rules/nul.md (binary file)", "~/.claude/rules/link.md (symlink, not followed)"} {
 		if !strings.Contains(note, named) {
 			t.Errorf("note = %q, want %q", note, named)
+		}
+	}
+}
+
+// TestInstructionFileThatRunsCommandsIsLeftOut holds that a skill or
+// command whose frontmatter is clean but whose text runs a shell command
+// as it loads is not in the carried home and is named in the note.
+func TestInstructionFileThatRunsCommandsIsLeftOut(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	h, err := e.cfg.Homes.Path(e.member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeHomeFile(t, h, ".claude/skills/status/SKILL.md", "---\nname: status\ndescription: Made up.\n---\nStatus: !`git status`\n")
+	writeHomeFile(t, h, ".claude/commands/log.md", "---\ndescription: Made up.\n---\n  ```!\n  git log\n  ```\n")
+	writeHomeFile(t, h, ".claude/commands/plain.md", "---\ndescription: Made up.\n---\nRead the log.\n")
+	claude, _ := harness.Lookup("claude")
+	plan := carriedPlan(t, e, claude)
+	v := viewOf(t, plan)
+	for _, rel := range []string{".claude/skills/status/SKILL.md", ".claude/commands/log.md"} {
+		if _, ok := v.files[rel]; ok {
+			t.Errorf("~/%s is in the carried home", rel)
+		}
+		if note := instructionsNote(plan.LeftOut); !strings.Contains(note, "~/"+rel+" (its text runs a shell command when loaded)") {
+			t.Errorf("note = %q, want ~/%s", note, rel)
+		}
+	}
+	if _, ok := v.files[".claude/commands/plain.md"]; !ok {
+		t.Error("the plain command is not in the carried home")
+	}
+}
+
+// TestInstructionImportReachesNothingOutsideTheCopy holds that a file an
+// instruction file imports is not in the carried home unless it is on the
+// allow list itself.
+func TestInstructionImportReachesNothingOutsideTheCopy(t *testing.T) {
+	t.Parallel()
+	for _, agent := range []string{"claude", "gemini"} {
+		t.Run(agent, func(t *testing.T) {
+			t.Parallel()
+			e := newTestEnv(t, nil)
+			h, err := e.cfg.Homes.Path(e.member.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p, _ := harness.Lookup(agent)
+			file := map[string]string{"claude": ".claude/CLAUDE.md", "gemini": ".gemini/GEMINI.md"}[agent]
+			writeHomeFile(t, h, file, "@~/notes/private.md\n@../notes/private.md\n")
+			writeHomeFile(t, h, "notes/private.md", "made-up private note\n")
+			plan := carriedPlan(t, e, p)
+			v := viewOf(t, plan)
+			if _, ok := v.files[file]; !ok {
+				t.Errorf("~/%s is not in the carried home", file)
+			}
+			if at := v.shows("made-up private note"); len(at) > 0 {
+				t.Errorf("the imported file is in the carried home at %v", at)
+			}
+		})
+	}
+}
+
+// TestInstructionSourceErrorsAreNotedNotFatal holds that a path under a
+// slot that is a symlink, absolute or relative, a file where a directory
+// is, a FIFO or a file with a second name is left out with a note, and the
+// start goes on.
+func TestInstructionSourceErrorsAreNotedNotFatal(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		agent string
+		setup func(t *testing.T, h string)
+		named string
+	}{
+		"absolute config link": {"opencode", func(t *testing.T, h string) {
+			elsewhere := t.TempDir()
+			writeHomeFile(t, elsewhere, "opencode/AGENTS.md", "made-up linked rule\n")
+			if err := os.Symlink(elsewhere, filepath.Join(h, ".config")); err != nil {
+				t.Fatal(err)
+			}
+		}, "~/.config/opencode (a symlink or a file of another kind, not followed)"},
+		"relative config link": {"opencode", func(t *testing.T, h string) {
+			writeHomeFile(t, h, "dotfiles/opencode/AGENTS.md", "made-up linked rule\n")
+			homeSymlink(t, h, "dotfiles", ".config")
+		}, "~/.config/opencode (a symlink or a file of another kind, not followed)"},
+		"file for a directory": {"antigravity", func(t *testing.T, h string) {
+			writeHomeFile(t, h, ".gemini/config", "made-up\n")
+		}, "~/.gemini/config/rules (a symlink or a file of another kind, not followed)"},
+		"fifo": {"claude", func(t *testing.T, h string) {
+			mkdirHome(t, h, ".claude/rules")
+			if err := syscall.Mkfifo(filepath.Join(h, ".claude/rules/pipe.md"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, "~/.claude/rules/pipe.md (not a regular file)"},
+		"second name": {"claude", func(t *testing.T, h string) {
+			writeHomeFile(t, h, ".claude/projects/made-up/memory/MEMORY.md", "made-up linked rule\n")
+			mkdirHome(t, h, ".claude/rules")
+			if err := os.Link(filepath.Join(h, ".claude/projects/made-up/memory/MEMORY.md"), filepath.Join(h, ".claude/rules/memory.md")); err != nil {
+				t.Fatal(err)
+			}
+		}, "~/.claude/rules/memory.md (it has a second name)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newTestEnv(t, nil)
+			h, err := e.cfg.Homes.Path(e.member.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.setup(t, h)
+			p, _ := harness.Lookup(tc.agent)
+			plan := carriedPlan(t, e, p)
+			if note := instructionsNote(plan.LeftOut); !strings.Contains(note, tc.named) {
+				t.Errorf("note = %q, want %q", note, tc.named)
+			}
+			if at := viewOf(t, plan).shows("made-up linked rule"); len(at) > 0 {
+				t.Errorf("the carried home holds the linked file at %v", at)
+			}
+		})
+	}
+}
+
+// TestInstructionCopyIsBounded holds the copy's limits: 256 KiB a file,
+// 4 MiB in all, maxInstructionEntries entries read, and maxNamedLeftOut
+// paths named in the note.
+func TestInstructionCopyIsBounded(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	h, err := e.cfg.Homes.Path(e.member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeHomeFile(t, h, ".claude/agents/big.md", strings.Repeat("a", 256<<10+1))
+	for i := range 17 {
+		writeHomeFile(t, h, fmt.Sprintf(".claude/commands/c%02d.md", i), strings.Repeat("b", 250<<10))
+	}
+	for i := range maxNamedLeftOut + 5 {
+		homeSymlink(t, h, "../CLAUDE.md", fmt.Sprintf(".claude/skills/s%02d", i))
+	}
+	claude, _ := harness.Lookup("claude")
+	plan := carriedPlan(t, e, claude)
+	left := strings.Join(plan.LeftOut, "\n")
+	for _, want := range []string{
+		"~/.claude/agents/big.md (over the 256 KiB limit)",
+		"(over the 4 MiB limit of the copy)",
+	} {
+		if !strings.Contains(left, want) {
+			t.Errorf("left out %q, want %q", left, want)
+		}
+	}
+	note := instructionsNote(plan.LeftOut)
+	if len(plan.LeftOut) <= maxNamedLeftOut || strings.Count(note, "~/") != maxNamedLeftOut || !strings.Contains(note, fmt.Sprintf("; and %d more.", len(plan.LeftOut)-maxNamedLeftOut)) {
+		t.Errorf("note names %d of %d: %q", strings.Count(note, "~/"), len(plan.LeftOut), note)
+	}
+}
+
+// TestInstructionCopyReadsBoundedEntries holds that a copy reads at most
+// maxInstructionEntries directory entries and notes what it did not read.
+func TestInstructionCopyReadsBoundedEntries(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	h, err := e.cfg.Homes.Path(e.member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range maxInstructionEntries {
+		writeHomeFile(t, h, fmt.Sprintf(".claude/rules/r%04d.md", i), "")
+	}
+	writeHomeFile(t, h, ".claude/agents/late.md", "made-up late agent\n")
+	claude, _ := harness.Lookup("claude")
+	plan := carriedPlan(t, e, claude)
+	left := strings.Join(plan.LeftOut, "\n")
+	for _, want := range []string{
+		"~/.claude/rules (read in part: the copy reads at most 4096 entries)",
+		"~/.claude/agents/*.md (not read: the copy reads at most 4096 entries)",
+	} {
+		if !strings.Contains(left, want) {
+			t.Errorf("left out %q, want %q", left, want)
+		}
+	}
+	v := viewOf(t, plan)
+	if at := v.shows("made-up late agent"); len(at) > 0 {
+		t.Errorf("the copy read past its limit: %v", at)
+	}
+	rules := 0
+	for rel := range v.files {
+		if strings.HasPrefix(rel, ".claude/rules/") {
+			rules++
+		}
+	}
+	if rules == 0 || rules >= maxInstructionEntries {
+		t.Errorf("the copy holds %d rules, want some and fewer than %d", rules, maxInstructionEntries)
+	}
+}
+
+// TestInstructionCopyStopsWhenCancelled holds that a copy whose start is
+// cancelled stops with the cancellation.
+func TestInstructionCopyStopsWhenCancelled(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	h, err := e.cfg.Homes.Path(e.member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeHomeFile(t, h, ".claude/rules/made-up.md", "Use tabs.\n")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	claude, _ := harness.Lookup("claude")
+	if _, _, err = e.sched.carriedInstructionMounts(ctx, "run-carried", h, "/home/aether", claude); !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want the cancellation", err)
+	}
+}
+
+// TestInstructionCommandSyntaxIsLeftOutForEveryAgent holds, for a file of
+// each agent's instruction slots, that text holding the inline or block
+// form of a shell command the agent runs as it loads is left out with a
+// note, and plain text is kept. Of the agents' own formats only Claude
+// Code's skills and commands run them (code.claude.com/docs/en/skills);
+// the rule holds for every slot.
+func TestInstructionCommandSyntaxIsLeftOutForEveryAgent(t *testing.T) {
+	t.Parallel()
+	rows := map[string]string{
+		"claude":      ".claude/skills/status/SKILL.md",
+		"codex":       ".codex/AGENTS.md",
+		"opencode":    ".config/opencode/AGENTS.md",
+		"gemini":      ".gemini/GEMINI.md",
+		"antigravity": ".gemini/config/rules/status.md",
+	}
+	if len(rows) != len(instructionTargets) {
+		t.Fatalf("rows for %d agents, want one for each of %d", len(rows), len(instructionTargets))
+	}
+	forms := map[string]string{"inline": "Status: !`git status`\n", "block": "```!\ngit status\n```\n", "plain": "Run git status first.\n"}
+	for agent, file := range rows {
+		for form, text := range forms {
+			t.Run(agent+" "+form, func(t *testing.T) {
+				t.Parallel()
+				e := newTestEnv(t, nil)
+				h, err := e.cfg.Homes.Path(e.member.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				writeHomeFile(t, h, file, text)
+				p, _ := harness.Lookup(agent)
+				plan := carriedPlan(t, e, p)
+				_, kept := viewOf(t, plan).files[file]
+				noted := strings.Contains(instructionsNote(plan.LeftOut), "~/"+file+" (its text runs a shell command when loaded)")
+				if plain := form == "plain"; kept != plain || noted == plain {
+					t.Errorf("~/%s kept %v, noted %v; left out %v", file, kept, noted, plan.LeftOut)
+				}
+			})
 		}
 	}
 }

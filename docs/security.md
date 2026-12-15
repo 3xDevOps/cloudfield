@@ -1051,13 +1051,19 @@ session holds no GitHub login. Its home holds only:
   `~/.config/opencode/AGENTS.md`, for Gemini CLI `~/.gemini/GEMINI.md`,
   and for Antigravity `~/.gemini/AGENTS.md`, `~/.gemini/GEMINI.md` and
   `~/.gemini/config/rules/*.md`. Only `.md` text files up to 256 KiB
-  each and 4 MiB in all are copied, none executable. A file is left out
-  when it is a symlink, holds a NUL byte or invalid UTF-8, the secret
-  scanner finds something in it or its path, or its frontmatter declares
-  `hooks`, `mcpServers`, `permissionMode`, `allowed-tools` or
-  `initialPrompt`; the session's timeline names each file left out and
-  why. Codex's `developer_instructions` in `~/.codex/config.toml` pass
-  the same limits and scanner, or are left out the same way.
+  each and 4 MiB in all are copied, none executable, from at most 4,096
+  directory entries. A file is left out when it is a symlink or lies
+  under one, has a second name, is not a regular file or cannot be read,
+  holds a NUL byte or invalid UTF-8, runs a shell command as it loads
+  (`` !`command` `` or a `` ```! `` block), the secret scanner finds
+  something in it or its path, or its frontmatter declares `hooks`,
+  `mcpServers`, `permissionMode`, `allowed-tools` or `initialPrompt`.
+  The session starts without it, and its timeline names up to 20 files
+  left out and why. Codex's `developer_instructions` in
+  `~/.codex/config.toml` pass the same limits and scanner, or are left
+  out the same way; the session's own read-only `~/.codex/config.toml`
+  holds only them. A Standard Codex session also leaves them out when they and its
+  instructions do not fit one 128 KiB command-line argument.
 
 Nothing else of your home is in it. What the session writes in its home
 stays in the session, not in your home. A carried session has none of
@@ -1066,8 +1072,9 @@ files other than its `.md` files, tools installed in your home, such as
 those under `~/.cargo` or `~/go`, or git settings beyond identity and
 signing.
 Its agent conversation is kept in the session's home, not in yours. What
-another session of yours writes into the paths above is visible to a
-carried session.
+another session of yours writes into your login files is visible to a
+carried session. The copy of your instructions is made as the session
+starts, so an edit reaches it at its next start.
 
 - Its `/tmp` is its own.
 - `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`,

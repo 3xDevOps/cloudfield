@@ -264,7 +264,7 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 				return nil, carriedErr
 			}
 			plan.Mounts = append(plan.Mounts, carried...)
-			instructions, leftOut, instructionsErr := s.carriedInstructionMounts(run.ID, homePath, home, profile)
+			instructions, leftOut, instructionsErr := s.carriedInstructionMounts(ctx, run.ID, homePath, home, profile)
 			if instructionsErr != nil {
 				return nil, instructionsErr
 			}

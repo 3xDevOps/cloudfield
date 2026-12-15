@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"fmt"
 	"os"
@@ -10,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/pelletier/go-toml/v2"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
@@ -241,39 +244,88 @@ func TestOmpBrokerRefusesACarriedSession(t *testing.T) {
 	}
 }
 
-// A carried Codex session gets developer_instructions only when they pass
-// the screen of an instruction file; an ordinary session gets them all.
+// A carried Codex session gets the developer_instructions its start kept,
+// in its own ~/.codex/config.toml and in a Standard launch's argument,
+// only when they pass the screen of an instruction file; an ordinary
+// session gets them all. A config that cannot be read leaves them out
+// with a note, never failing the start, and a later edit of the member
+// home does not reach the running session.
 func TestCarriedCodexDeveloperInstructionsAreScreened(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "role card cli")))
-	root := t.TempDir()
-	e.sched.UseCoordination(&recordingCoordinator{
-		fakeCoordinator: fakeCoordinator{root: filepath.Join(root, "coord")},
-		files:           make(map[domain.RunID]map[string][]byte),
-	}, filepath.Join(root, "bin"), true)
-	h, err := e.cfg.Homes.Path(e.member.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
 	codex, _ := harness.Lookup("codex")
+	long := strings.Repeat("Prefer small diffs. ", 7680)
 	for _, tc := range []struct {
-		name, value    string
-		confined, kept bool
+		name, config, value string
+		confined, acp       bool
+		// kept: in the launch's instructions; copied: in the carried
+		// home's config.toml; note: in the start's left-out list.
+		kept, copied bool
+		note         string
 	}{
-		{"plain, carried", "Prefer small diffs.", true, true},
-		{"token, carried", "Push with " + madeUpForgeToken() + ".", true, false},
-		{"token, ordinary", "Push with " + madeUpForgeToken() + ".", false, true},
+		{name: "plain carried", value: "Prefer small diffs.", confined: true, kept: true, copied: true},
+		{name: "plain carried enhanced", value: "Prefer small diffs.", confined: true, acp: true, kept: true, copied: true},
+		{name: "token carried", value: "Push with " + madeUpForgeToken() + ".", confined: true, note: "(secret detected at "},
+		{name: "token ordinary", value: "Push with " + madeUpForgeToken() + ".", kept: true},
+		{name: "array carried", config: "developer_instructions = [\"Prefer small diffs.\"]\n", confined: true, note: "(could not be read)"},
+		{name: "long carried", value: long, confined: true, copied: true, note: "(over the 128 KiB limit of a command-line argument)"},
+		{name: "long carried enhanced", value: long, confined: true, acp: true, kept: true, copied: true},
 	} {
-		writeHomeFile(t, h, ".codex/config.toml", "developer_instructions = \""+tc.value+"\"\n")
-		run := &domain.Run{ID: domain.RunID("run-" + strings.ReplaceAll(tc.name, ", ", "-")), WorkspaceID: e.ws.ID, MemberID: e.member.ID, Harness: "codex", Mode: domain.LaunchTUI}
-		e.confine(run.ID, tc.confined)
-		text, err := e.sched.launchInstructions(t.Context(), run, codex, harness.NativeLaunch{}, coordhooks.NewCLI, coordtransport.CloudfieldMountDir, false, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if text == "" || strings.Contains(text, tc.value) != tc.kept {
-			t.Errorf("%s: instructions %q, want the member's kept %v", tc.name, text, tc.kept)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := newTestEnv(t, withServerBinary(fakeServerBinary(t, "role card cli")))
+			root := t.TempDir()
+			e.sched.UseCoordination(&recordingCoordinator{
+				fakeCoordinator: fakeCoordinator{root: filepath.Join(root, "coord")},
+				files:           make(map[domain.RunID]map[string][]byte),
+			}, filepath.Join(root, "bin"), true)
+			h, err := e.cfg.Homes.Path(e.member.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeHomeFile(t, h, ".codex/config.toml", cmp.Or(tc.config, "developer_instructions = \""+tc.value+"\"\nmodel = \"made-up-model\"\n[mcp_servers.made-up]\ncommand = \"made-up\"\n"))
+			run := &domain.Run{ID: "run-carried", WorkspaceID: e.ws.ID, MemberID: e.member.ID, Harness: "codex", Mode: domain.LaunchTUI, ACP: tc.acp, Permission: domain.PermissionDefault}
+			e.confine(run.ID, tc.confined)
+			sub := e.subscribe(t)
+			var left []string
+			if tc.confined {
+				plan, planErr := e.sched.BuildEnvironmentPlan(t.Context(), run, e.ws, e.member, codex, EnvironmentPurposeRun)
+				if planErr != nil {
+					t.Fatal(planErr)
+				}
+				left = plan.LeftOut
+				got, ok := viewOf(t, plan).files[".codex/config.toml"]
+				if ok != tc.copied {
+					t.Fatalf("the carried home's ~/.codex/config.toml = %q, %v; want it %v", got, ok, tc.copied)
+				}
+				var keys map[string]any
+				if parseErr := toml.Unmarshal([]byte(got), &keys); ok && (parseErr != nil || len(keys) != 1 || keys["developer_instructions"] != tc.value) {
+					t.Errorf("the carried home's ~/.codex/config.toml = %q, %v; want only developer_instructions", got, parseErr)
+				}
+				if i := slices.IndexFunc(plan.Mounts, func(m runtime.Mount) bool { return m.ContainerPath == path.Join(plan.Home, ".codex/config.toml") }); ok && (i < 0 || !plan.Mounts[i].ReadOnly) {
+					t.Error("the carried home's ~/.codex/config.toml is not a read-only mount")
+				}
+				writeHomeFile(t, h, ".codex/config.toml", "developer_instructions = \"Edited later.\"\n")
+			}
+			text, err := e.sched.launchInstructions(t.Context(), run, codex, harness.NativeLaunch{}, coordhooks.NewCLI, coordtransport.CloudfieldMountDir, false, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			held := tc.value != "" && strings.Contains(text, tc.value)
+			if text == "" || held != tc.kept || strings.Contains(text, "Edited later.") {
+				t.Errorf("instructions hold the member's %v and the later edit %v; want %v and false", held, strings.Contains(text, "Edited later."), tc.kept)
+			}
+			for _, a := range codex.InstructionLaunchArgs(coordtransport.CloudfieldMountDir, text) {
+				if !tc.acp && len(a) >= maxArgBytes {
+					t.Errorf("an argument of %d bytes", len(a))
+				}
+			}
+			if tc.note != "" {
+				named := strings.Contains(instructionsNote(left), "developer_instructions in ~/.codex/config.toml "+tc.note)
+				if !named && notesHolding(sub, run.ID, "developer_instructions in ~/.codex/config.toml "+tc.note) == 0 {
+					t.Errorf("no note names developer_instructions %s; left out %v", tc.note, left)
+				}
+			}
+		})
 	}
 }
 
