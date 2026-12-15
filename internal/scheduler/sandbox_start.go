@@ -547,7 +547,7 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 			return nil, shareErr
 		}
 		s.mu.Lock()
-		entry.egress = plan.Egress
+		entry.egress = plan.OwnEgress
 		s.mu.Unlock()
 		return plan, nil
 	})

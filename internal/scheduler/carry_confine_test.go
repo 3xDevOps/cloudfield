@@ -12,7 +12,9 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
+	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -26,6 +28,7 @@ type fakeConfiner struct {
 	err      error
 	decided  int
 	recorded []carry.Confinement
+	newest   map[domain.RunID]carry.Confinement
 }
 
 func (f *fakeConfiner) set(on bool, err error) {
@@ -44,9 +47,19 @@ func (f *fakeConfiner) Confine(context.Context, *domain.Run, *domain.Workspace, 
 	return carry.Confinement{Confined: true, Forge: []string{"github.com", "*.github.com"}}, nil
 }
 
-func (f *fakeConfiner) Record(_ context.Context, _ domain.RunID, c carry.Confinement) error {
+// Record keeps decisions as carry.Confiner does: an unmarked decision only
+// over the run's marked newest one.
+func (f *fakeConfiner) Record(_ context.Context, run domain.RunID, c carry.Confinement) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	marked := func(c carry.Confinement) bool { return c.Confined || c.Reason != "" }
+	if newest, ok := f.newest[run]; !marked(c) && (!ok || !marked(newest)) {
+		return nil
+	}
+	if f.newest == nil {
+		f.newest = map[domain.RunID]carry.Confinement{}
+	}
+	f.newest[run] = c
 	f.recorded = append(f.recorded, c)
 	return nil
 }
@@ -193,8 +206,8 @@ func TestConfinedStartForcesEgress(t *testing.T) {
 	if _, open := e.launchFake(t, "open"); open.spec.Egress {
 		t.Fatal("a session with no mark and egress control off went behind the proxy")
 	}
-	if got := confiner.records(); len(got) != 1 || got[0].Confined || got[0].Reason != "" {
-		t.Fatalf("recorded %+v, want one zero decision", got)
+	if got := confiner.records(); len(got) != 0 {
+		t.Fatalf("recorded %+v for a session never marked, want nothing", got)
 	}
 	if n := confiner.decisions(); n != 1 {
 		t.Fatalf("one start decided %d times, want once", n)
@@ -282,5 +295,59 @@ func TestCarryWarmColdReopenAndIdle(t *testing.T) {
 	got = confiner.records()
 	if last := got[len(got)-1]; rebuilt.id == woke.id || last.Sandbox != rebuilt.id || !last.Confined || !rebuilt.spec.Egress {
 		t.Fatalf("a rebuilt sandbox %s: recorded %+v, egress %v; want it decided and confined again", rebuilt.id, got, rebuilt.spec.Egress)
+	}
+}
+
+// TestAccountMoveAfterConfinedStartKeepsWorkspaceEgress holds that a
+// sandbox an account move starts unconfined has the workspace's own egress
+// control, not the confinement of the sandbox it replaces.
+func TestAccountMoveAfterConfinedStartKeepsWorkspaceEgress(t *testing.T) {
+	t.Parallel()
+	confiner := &fakeConfiner{}
+	confiner.set(true, nil)
+	e, _, notes := newFallbackEnv(t, func(cfg *Config) {
+		delete(cfg.Harnesses, "claude")
+		cfg.Egress = fakeEgress{"HTTPS_PROXY": "http://172.30.0.1:3128"}
+		cfg.Carry = confiner
+	})
+	e.share(t)
+	ctx := t.Context()
+	startScheduler(t, e.sched)
+	run, err := e.sched.Launch(ctx, e.ws.ID, e.member.ID, e.member.ID, "fix it", "claude", domain.LaunchHeadless)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.waitStoreStatus(t, run.ID, domain.RunRunning)
+	<-e.sched.RecoveryReady()
+	if spec := e.rt.byName(string(run.ID)).spec; !spec.Egress {
+		t.Fatal("the confined start is not behind the proxy")
+	}
+	confiner.set(false, nil)
+	if _, err = e.bus.Publish(ctx, events.Event{WorkspaceID: e.ws.ID, RunID: run.ID, Payload: events.RunUsageLimitPayload{
+		Message: "You've hit your session limit · resets 3pm (UTC)", SessionID: "sess-1",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the usage limit recorded", func() bool {
+		sc, scErr := e.sched.readSidecar(run.ID)
+		return scErr == nil && sc.UsageLimit != ""
+	})
+	if err = e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	e.rt.byName(string(run.ID)).exitNow(1)
+	cfg := e.cfg
+	cfg.PTY = newFakePTY()
+	cfg.PTY.(*fakePTY).logDir = e.pty.logDir
+	sched, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sched.Close() })
+	sched.UseUsageFallback(UsageFallback{Usage: claudeUsage{e.owner.ID: 10}, AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
+	startScheduler(t, sched)
+
+	if spec := e.assertMovedToOwner(t, run.ID, notes); spec.Egress {
+		t.Fatal("the unconfined replacement went behind the proxy with the workspace's egress control off")
 	}
 }

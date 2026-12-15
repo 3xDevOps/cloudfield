@@ -613,7 +613,7 @@ func (s *Scheduler) provisionSteps(ctx context.Context, entry *supervised, run *
 		// its own co-author.
 		s.mu.Lock()
 		entry.gitAuthorEmail = actor.GitIdentity().Email
-		entry.egress = p.Egress
+		entry.egress = p.OwnEgress
 		s.mu.Unlock()
 		if billed, perUse = s.billedPerUse(ctx, run.HomeMember(), run.Account(), run.Harness); perUse && run.ACP {
 			s.acp.switchNotice(run.ID, "info", "Billed per use", billed)

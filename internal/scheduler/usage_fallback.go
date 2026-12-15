@@ -1139,7 +1139,8 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 			return nil, planErr
 		}
 		s.mu.Lock()
-		plan.Egress = entry.egress || plan.Confined
+		plan.OwnEgress = entry.egress
+		plan.Egress = plan.OwnEgress || plan.Confined
 		s.mu.Unlock()
 		return plan, nil
 	})
