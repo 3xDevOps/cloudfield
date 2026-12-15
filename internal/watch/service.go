@@ -120,8 +120,10 @@ type Config struct {
 	// housekeeping close wake batches, follow the runs grants cover and
 	// sweep for needs with no event; nil does none of it.
 	Events Events
-	// Carried hides from the Assistant and the sessions a watch relays to
-	// what a carried session outside their tree wrote; nil hides nothing.
+	// Carried hides from the sessions a watch relays to what a carried
+	// session outside their tree wrote; nil hides nothing. The Assistant's
+	// conversation and toast, which its member reads, hold the notice as
+	// written.
 	Carried *carry.Service
 
 	// Recovered closes once the scheduler has reconciled the runs a restart

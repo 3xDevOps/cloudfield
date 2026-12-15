@@ -154,6 +154,11 @@ func TestEveryCopyOfWhatACarriedSessionWroteReadsAsTheLine(t *testing.T) {
 		want(ev.Payload.(events.RunInputPayload).PendingInputs[0].Title, "Start ibex title?", name)
 		ev = c.reads.Event(ctx, events.Event{RunID: root.ID, Payload: events.AgentEventPayload{Kind: events.AgentToolCall, Detail: "ibex detail"}})
 		want(ev.Payload.(events.AgentEventPayload).Detail, "ibex detail", line)
+		ev = c.reads.Event(ctx, events.Event{RunID: root.ID, Payload: events.AssistantNoticePayload{MemberID: f.other.ID, RunID: root.ID,
+			Kind: events.AssistantNoticeFinished, Title: `Session "ibex title": ibex reason`, Body: "ibex reason"}})
+		toast := ev.Payload.(events.AssistantNoticePayload)
+		want(toast.Title, `Session "ibex title": ibex reason`, name)
+		want(toast.Body, "ibex reason", line)
 		read := *root
 		c.reads.DomainRun(ctx, &read)
 		want(read.Title, root.Title, name)

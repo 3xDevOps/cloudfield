@@ -296,10 +296,9 @@ func (s *Service) transcribe(ctx context.Context, n *store.WatchNotification) er
 	if st.Off {
 		err = errAssistantOff
 	} else if err = s.allowed(ctx, w); err == nil {
-		title, body := s.carriedNotice(ctx, carry.Viewer{Member: n.MemberID}, w, w.TargetTitle, n.Body)
 		err = s.assistant.Transcribe(ctx, n.MemberID, AssistantNotice{
 			WatchID: w.ID, WorkspaceID: w.WorkspaceID, TargetKind: w.TargetKind, RunID: w.RunID,
-			Condition: n.Condition, Key: n.Key, Title: title, Body: body, Link: n.Link, WatchLink: WatchLink(w.ID),
+			Condition: n.Condition, Key: n.Key, Title: w.TargetTitle, Body: n.Body, Link: n.Link, WatchLink: WatchLink(w.ID),
 		})
 	} else if !errors.Is(err, errRevoked) {
 		return err

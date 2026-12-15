@@ -7,9 +7,39 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/carry/carrytest"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
+
+// TestAssistantConversationHoldsACarriedNoticeAsWritten: a notice about a
+// run a carried session runs, written into the conversation of a member
+// outside its tree, which that member reads, holds the run's title and
+// the notice as written.
+func TestAssistantConversationHoldsACarriedNoticeAsWritten(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.carried = carry.NewService(h.db, &carrytest.Marks{}, nil)
+	h.assistant = &conversation{}
+	_ = h.svc.Close()
+	h.start()
+	talk := h.assistant.(*conversation)
+	run := h.run(h.ada, "Fix the login redirect")
+	if _, err := h.db.AdoptCarriedTrees(h.ctx, h.ada.ID, []domain.RunID{run.ID}, "dev-test", time.Now()); err != nil {
+		t.Fatalf("carry the tree: %v", err)
+	}
+	w := h.follow(h.bob, run)
+	h.runs.ask(run.ID, "q1", "quokka: deploy to staging first?")
+	h.publish(run.ID, events.RunInputPayload{PendingInputs: h.runs.PendingInputs(run.ID)})
+	h.eventually("the assistant delivery", func() bool {
+		n := h.notices(w.ID)
+		return len(n) == 1 && deliveryOf(n[0], protocol.WatchChannelAssistant).Status == protocol.WatchStatusDelivered
+	})
+	written := talk.written()
+	if len(written) != 1 || written[0].Body != "Question: quokka: deploy to staging first?" || written[0].Title != "Fix the login redirect" {
+		t.Fatalf("written = %+v, want the question and the run's title as written", written)
+	}
+}
 
 // TestCarriedNoticeReadsAsTheLineToAnOutsideAgent: a notice about a run a
 // carried session runs reaches another member's Assistant and a session

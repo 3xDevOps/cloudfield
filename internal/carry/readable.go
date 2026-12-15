@@ -364,7 +364,8 @@ func (v *Reads) DomainRun(ctx context.Context, r *domain.Run) {
 
 // Event is ev as reader reads it: a report or a status reason a carried
 // session wrote becomes the line, marked as such, and so does an activity
-// detail its agent wrote.
+// detail its agent wrote. An Assistant notice about such a session reads
+// as its carried title and the line.
 func (v *Reads) Event(ctx context.Context, ev events.Event) events.Event {
 	switch p := ev.Payload.(type) {
 	case events.TimelinePayload:
@@ -394,6 +395,11 @@ func (v *Reads) Event(ctx context.Context, ev events.Event) events.Event {
 		}
 		if line := v.Line(ctx, ev.RunID); line != "" {
 			p.Detail = line
+			ev.Payload = p
+		}
+	case events.AssistantNoticePayload:
+		if line := v.Line(ctx, p.RunID); line != "" {
+			p.Title, p.Body = v.Name(ctx, p.RunID), line
 			ev.Payload = p
 		}
 	}
