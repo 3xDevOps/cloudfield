@@ -96,6 +96,7 @@ func (f *Forge) SetProtected(fullName, branch string, protected bool) {
 	rp := f.repos[fullName]
 	if rp == nil {
 		f.tb.Fatalf("forgetest: no repository %s", fullName)
+		return
 	}
 	rp.opts.Protected = slices.DeleteFunc(rp.opts.Protected, func(b string) bool { return b == branch })
 	if protected {

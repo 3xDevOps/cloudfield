@@ -443,8 +443,7 @@ func TestFakeForgeServesTheAPIAndGitOnTheirOwnHosts(t *testing.T) {
 func TestFakeForgeRecordsARequestWhenItArrives(t *testing.T) {
 	f := forgetest.New(t)
 	f.CreateRepo("acme/app", forgetest.RepoOptions{})
-	body, never := io.Pipe()
-	defer func() { _ = never.Close() }()
+	body, writer := io.Pipe()
 	ctx, cancel := context.WithCancel(context.Background())
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.github.com/repos/acme/app/pulls", body)
 	if err != nil {
@@ -465,6 +464,7 @@ func TestFakeForgeRecordsARequestWhenItArrives(t *testing.T) {
 	}
 	requests := f.Requests()
 	cancel()
+	_ = writer.CloseWithError(context.Canceled)
 	<-done
 	if len(requests) != 1 || requests[0].Path != "/repos/acme/app/pulls" || requests[0].Status != 0 {
 		t.Fatalf("requests while the body is still arriving = %+v, want the request with no status yet", requests)
