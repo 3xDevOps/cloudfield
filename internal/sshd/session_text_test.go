@@ -47,6 +47,8 @@ var readsSessionText = map[string]string{
 	protocol.MethodRunGitLog:             "runRepoAuthority with checkout: transcriptRefusal",
 	protocol.MethodRunGitCommit:          "runRepoAuthority with checkout: transcriptRefusal",
 	protocol.MethodRunGitPush:            "runRepoAuthority with checkout: transcriptRefusal",
+	protocol.MethodDailyCheckoutCard:     "readCheckoutChange: transcriptRefusal",
+	protocol.MethodDailyCheckoutChange:   "readCheckoutChange: transcriptRefusal",
 	protocol.MethodFilesTree:             "readRepo: transcriptRefusal",
 	protocol.MethodFilesRead:             "readRepo: transcriptRefusal",
 	protocol.MethodFilesDownload:         "readRepo: transcriptRefusal",
@@ -195,6 +197,15 @@ func init() {
 			protocol.MethodRunRoomList, protocol.MethodRunRoomPost, protocol.MethodRunRoomStatus, protocol.MethodRunRoomDecide,
 			protocol.MethodRunRoomResolve, protocol.MethodRunRoomTakeBack,
 		},
+		"one room message, which people, their Assistants, connectors and the server write; no session writes one": {
+			protocol.MethodDailyRoomMessage,
+		},
+		"the caller's own environment card and change: its home's recipe and agents, which only the caller's own sessions write": {
+			protocol.MethodDailyEnvironment, protocol.MethodDailyEnvironmentCard,
+		},
+		"a template, schedule or team note card: templates and schedules name no session's text, and a carried session cannot write team memory": {
+			protocol.MethodDailyAdminCard,
+		},
 		"writes what the caller gave into a session's checkout and answers with its revision or nothing": {
 			protocol.MethodFilesWrite, protocol.MethodFilesUpload, protocol.MethodFilesRename, protocol.MethodFilesRemove,
 		},
@@ -203,7 +214,8 @@ func init() {
 			protocol.MethodMemorySearch, protocol.MethodMemoryShow, protocol.MethodKnowledgeList, protocol.MethodKnowledgeSearch,
 			protocol.MethodKnowledgeShow, protocol.MethodKnowledgeWrite, protocol.MethodKnowledgePropose,
 			protocol.MethodKnowledgeActivate, protocol.MethodKnowledgeSupersede, protocol.MethodKnowledgeInvalidate,
-			protocol.MethodKnowledgeRestore,
+			protocol.MethodKnowledgeRestore, protocol.MethodDailyKnowledgeRead, protocol.MethodDailyKnowledgeCard,
+			protocol.MethodDailyKnowledgePropose,
 		},
 	} {
 		for _, m := range methods {

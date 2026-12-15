@@ -52,6 +52,7 @@ func TestCarriedCheckoutRefusesOutsideAgents(t *testing.T) {
 		t.Fatalf("create packet: %v", err)
 	}
 	c.srv.cfg.Services.RunRepo = fixture
+	c.srv.cfg.AssistantActions = true
 	c.srv.cfg.Services.Files = &fakeFiles{read: gitengine.FileRead{Content: []byte("quokka file")}}
 	c.srv.cfg.Services.Patch = &fakePatcher{patch: gitengine.Patch{Text: "quokka patch"}}
 	c.srv.cfg.Services.Evidence = &handlerEvidenceService{packet: protocol.EvidencePacketFromStore(stored), patch: gitengine.Patch{Text: "quokka evidence"}}
@@ -78,6 +79,8 @@ func TestCarriedCheckoutRefusesOutsideAgents(t *testing.T) {
 		protocol.MethodRunPatch:         protocol.RunPatchParams{RunID: id},
 		protocol.MethodRunEvidencePatch: protocol.RunEvidencePatchParams{WorkspaceID: ws, PacketID: stored.ID},
 		protocol.MethodRunOverlaps:      protocol.RunOverlapsParams{RunID: id, PeerRunID: id},
+		protocol.MethodDailyCheckoutCard: protocol.DailyCheckoutParams{Action: protocol.DailyCheckoutWrite, RunID: id, Path: "README.md",
+			Edits: []protocol.DailyEdit{{Old: "quokka", New: "wombat"}}},
 	}
 	writes := map[string]any{
 		protocol.MethodRunGitCommit: protocol.RunGitCommitParams{RunID: id, Expected: expected, Paths: []string{"selected"}, Message: "a commit"},

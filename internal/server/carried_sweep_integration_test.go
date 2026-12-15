@@ -367,6 +367,11 @@ func init() {
 		"pauses or resumes the Assistants of one workspace or of the server; it names no session and answers with the pause": {
 			protocol.MethodDelegateScopePause, protocol.MethodDelegateScopeResume,
 		},
+		"serves only the Assistant while the server's assistant-actions option is on, which the sweep's server leaves off": {
+			protocol.MethodDailyAdminCard, protocol.MethodDailyCheckoutCard, protocol.MethodDailyCheckoutChange,
+			protocol.MethodDailyEnvironment, protocol.MethodDailyEnvironmentCard, protocol.MethodDailyKnowledgeCard,
+			protocol.MethodDailyKnowledgePropose, protocol.MethodDailyKnowledgeRead, protocol.MethodDailyRoomMessage,
+		},
 		"names no session: runs in the caller's own terminal (Runs.ExecTerminal takes the caller); sshd TestCarriedSandboxReachesNoOutsider": {
 			protocol.MethodTerminalExec,
 		},
@@ -478,13 +483,22 @@ var sweepSkipResults = map[string]any{
 	protocol.MethodAssistantSetupSave:            protocol.SetupSaveResult{},
 	protocol.MethodDelegateScopePause:            protocol.DelegateScopePauseResult{},
 	protocol.MethodDelegateScopeResume:           protocol.DelegateResumeResult{},
+	protocol.MethodDailyAdminCard:                protocol.DailyCard{},
+	protocol.MethodDailyCheckoutChange:           protocol.DailyCheckoutResult{},
+	protocol.MethodDailyEnvironment:              protocol.DailyEnvironmentResult{},
+	protocol.MethodDailyEnvironmentCard:          protocol.DailyEnvironmentCardResult{},
+	protocol.MethodDailyKnowledgeCard:            protocol.DailyKnowledgeCardResult{},
+	protocol.MethodDailyKnowledgePropose:         protocol.KnowledgeItemResult{},
+	protocol.MethodDailyKnowledgeRead:            protocol.DailyKnowledgeReadResult{},
+	protocol.MethodDailyRoomMessage:              protocol.DailyRoomMessageResult{},
 }
 
 // sweepSkipUnits name the sshd test that calls each other method in
 // sweepSkips as every outsider.
 var sweepSkipUnits = map[string]string{
-	protocol.MethodRunPRCreate: "TestCarriedRepoResultsReachNoOutsider",
-	protocol.MethodRunPRMerge:  "TestCarriedRepoResultsReachNoOutsider",
+	protocol.MethodRunPRCreate:       "TestCarriedRepoResultsReachNoOutsider",
+	protocol.MethodRunPRMerge:        "TestCarriedRepoResultsReachNoOutsider",
+	protocol.MethodDailyCheckoutCard: "TestCarriedCheckoutRefusesOutsideAgents",
 }
 
 // sweepPersonReads are the methods whose answer about a session is the

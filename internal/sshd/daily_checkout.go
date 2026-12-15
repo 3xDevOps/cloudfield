@@ -209,6 +209,9 @@ func (s *Server) readCheckoutChange(ctx context.Context, member domain.MemberID,
 	if err != nil {
 		return checkoutChange{}, rpcError(err)
 	}
+	if perr := s.transcriptRefusal(ctx, member, run.ID); perr != nil {
+		return checkoutChange{}, perr
+	}
 	label := []rune(secretscreen.Text(push.RunTitle(run)))
 	if len(label) > 120 {
 		label = append(label[:119], '…')
