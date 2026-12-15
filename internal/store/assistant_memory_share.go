@@ -103,6 +103,17 @@ func (d *DB) SharedMemoryEntries(ctx context.Context, owner domain.MemberID, ws 
 		return nil, fmt.Errorf("store: shared memory: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // read-only
+	limit := q.Limit
+	if limit <= 0 || limit > memoryPageSize {
+		limit = memoryPageSize
+	}
+	return sharedMemoryEntriesTx(ctx, tx, owner, ws, memstore.Audience{Kind: memstore.AudienceKindTeammate}, limit, "")
+}
+
+func sharedMemoryEntriesTx(ctx context.Context, tx *sql.Tx, owner domain.MemberID, ws domain.WorkspaceID, audience memstore.Audience, limit int, filter string, args ...any) ([]memstore.Entry, error) {
+	if audience.Kind != memstore.AudienceKindTeammate {
+		return nil, memstore.ErrNoAudience
+	}
 	ok, err := memberReachesTx(ctx, tx, owner, ws)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && !ok) {
 		return nil, nil
@@ -110,14 +121,11 @@ func (d *DB) SharedMemoryEntries(ctx context.Context, owner domain.MemberID, ws 
 	if err != nil {
 		return nil, fmt.Errorf("store: shared memory: %w", err)
 	}
-	limit := q.Limit
-	if limit <= 0 || limit > memoryPageSize {
-		limit = memoryPageSize
-	}
+	args = append([]any{owner, ws}, args...)
 	rows, err := tx.QueryContext(ctx, `SELECT `+memoryColumns+` FROM assistant_memory m
 		WHERE m.member_id = ? AND m.workspace_id = ? AND m.share = 'shareable' AND m.state = 'active'
-		AND m.touched_private = 0 AND m.person_only = 0 AND m.kind <> 'private'
-		ORDER BY m.updated_at DESC, m.id LIMIT ?`, owner, ws, limit)
+		AND m.touched_private = 0 AND m.person_only = 0 AND m.kind <> 'private' `+filter+`
+		ORDER BY m.updated_at DESC, m.id LIMIT ?`, append(args, limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("store: shared memory: %w", err)
 	}
