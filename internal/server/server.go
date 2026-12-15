@@ -677,6 +677,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	sshCfg.Services.Preferences = preferences
 	sshCfg.EdgeReviewer = cfg.EdgeReviewer
 	sshCfg.CarryAnswers = cfg.AssistantCarryAnswers
+	sshCfg.Setup = sshd.StoreSetup{DB: s.db}
 	sshCfg.ConfigPath = cfg.ConfigPath
 	sshCfg.Services.Usage = cfg.Usage
 	if sshCfg.Services.Usage == nil {

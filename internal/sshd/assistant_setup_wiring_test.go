@@ -1,0 +1,118 @@
+package sshd
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/assistant/setup"
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+// storeSetupEnv is a setup env whose methods read and write the real
+// store through StoreSetup.
+func storeSetupEnv(t *testing.T, carry func(context.Context, domain.MemberID, string) (reason.Reason, string, error)) (*setupEnv, StoreSetup) {
+	t.Helper()
+	se := newSetupEnv(t, true)
+	w := StoreSetup{DB: se.e.db, Carry: carry}
+	se.e.srv.cfg.Setup = w
+	return se, w
+}
+
+// TestStoreSetupReadsLevelAndCaps: the wiring reads the member's saved
+// level, and each workspace whose ceiling allows less than the top level
+// with who set it and the admins who may change it.
+func TestStoreSetupReadsLevelAndCaps(t *testing.T) {
+	t.Parallel()
+	se, w := storeSetupEnv(t, nil)
+	ctx := context.Background()
+	m := se.e.member.ID
+	if level, version, err := w.MemberLevel(ctx, m); err != nil || level != "" || version != 0 {
+		t.Fatalf("level before any save = %q, %d, %v; want none", level, version, err)
+	}
+	web := &domain.Workspace{Name: "web", BaseBranch: "main", OwnerID: m}
+	if err := se.e.db.CreateWorkspace(ctx, web); err != nil {
+		t.Fatal(err)
+	}
+	_, admin := addMember(t, se.e, "mara", domain.RoleSuperAdmin, false)
+	addMember(t, se.e, "jon", domain.RoleAdmin, false)
+	n, caps, err := w.SetupCaps(ctx, m)
+	if err != nil || len(caps) != 0 || n == 0 {
+		t.Fatalf("caps before a ceiling = %d, %+v, %v; want workspaces and no caps", n, caps, err)
+	}
+	if _, err = se.e.db.SetCeilingLevel(ctx, web.ID, store.LevelAnswerRoutine, 0, store.GrantWriter{By: admin.ID, Via: "dashboard"}); err != nil {
+		t.Fatal(err)
+	}
+	n2, caps, err := w.SetupCaps(ctx, m)
+	if err != nil || n2 != n || len(caps) != 1 {
+		t.Fatalf("caps = %d, %+v, %v; want one of %d workspaces", n2, caps, err, n)
+	}
+	c := caps[0]
+	if c.Workspace != "web" || c.Level != setup.LevelRoutine || c.By != admin.DisplayName || c.At.IsZero() {
+		t.Fatalf("cap = %+v", c)
+	}
+	if !slices.Contains(c.Admins, admin.DisplayName) || !slices.Contains(c.Admins, se.e.member.DisplayName) || slices.Contains(c.Admins, "jon") {
+		t.Fatalf("admins = %v, want the owner and the super admin, not jon, an admin without this workspace", c.Admins)
+	}
+	if _, err = se.e.db.SaveLevel(ctx, store.LevelChange{Member: m, Level: store.LevelKeepMoving, StepsOn: se.e.db.StepsOn(), SourceRef: "settings",
+		Writer: store.GrantWriter{By: m, Via: "dashboard"}}); err != nil {
+		t.Fatal(err)
+	}
+	if level, version, err := w.MemberLevel(ctx, m); err != nil || level != setup.LevelMoving || version != 1 {
+		t.Fatalf("level = %q, %d, %v; want keep_moving at 1", level, version, err)
+	}
+}
+
+// TestStoreSetupSavesTheLevel: a setup save through the wiring writes the
+// member's level in the level store.
+func TestStoreSetupSavesTheLevel(t *testing.T) {
+	t.Parallel()
+	se, w := storeSetupEnv(t, nil)
+	m := se.e.member.ID
+	f := se.get(t, m)
+	res, perr := se.save(se.device(m), m, saveParams(f, 0, "answered", &protocol.SetupAnswers{Level: setup.LevelRoutine, Chips: []string{}}))
+	if perr != nil || res.State != protocol.SetupStateSaved {
+		t.Fatalf("save = %+v, %v; want saved", res, perr)
+	}
+	if level, version, err := w.MemberLevel(context.Background(), m); err != nil || level != setup.LevelRoutine || version != 1 {
+		t.Fatalf("level = %q, %d, %v; want answer_routine at 1", level, version, err)
+	}
+}
+
+// TestStoreSetupWithoutCarryListsNoAgents: until the scheduler answers
+// CarryReason, no agent is listed as starting ordinary sessions; with it,
+// its answer is listed.
+func TestStoreSetupWithoutCarryListsNoAgents(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		carry func(context.Context, domain.MemberID, string) (reason.Reason, string, error)
+		want  int
+	}{
+		{name: "no scheduler", want: 0},
+		{name: "scheduler", carry: func(context.Context, domain.MemberID, string) (reason.Reason, string, error) {
+			return reason.HomeLinks, "", nil
+		}, want: 1},
+		{name: "failing scheduler", carry: func(context.Context, domain.MemberID, string) (reason.Reason, string, error) {
+			return "", "", errors.New("read login: file too large")
+		}, want: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			se, _ := storeSetupEnv(t, tc.carry)
+			m := se.e.member.ID
+			if _, err := se.e.db.AddAgentLogin(context.Background(), domain.AgentLogin{MemberID: m, Agent: "codex", ID: "lgn-setupw0001",
+				Name: "work", CreatedAt: time.Now()}, ""); err != nil {
+				t.Fatal(err)
+			}
+			if f := se.get(t, m); len(f.Ordinary) != tc.want {
+				t.Fatalf("ordinary = %+v, want %d lines", f.Ordinary, tc.want)
+			}
+		})
+	}
+}
