@@ -68,6 +68,8 @@ var accessTiers = map[string]string{
 
 	protocol.MethodPRDetails: tierRead,
 
+	protocol.MethodAttentionRequest: tierRead,
+
 	protocol.MethodServerLogTail: tierRead,
 
 	protocol.MethodRunReview: tierConfirmed,
@@ -185,6 +187,8 @@ var fields = map[string]secretscreen.Shape{
 		Fields: []string{"repository", "number", "state", "title", "head", "additions", "deletions", "changed_files",
 			"checks", "checks_total", "files[].path", "files[].status", "files[].additions", "files[].deletions", "next_files_page", "read_as", "account"},
 		Files: secretscreen.Files{List: "files", Keys: []string{"path"}}},
+
+	protocol.MethodAttentionRequest: {Params: protocol.AttentionRequestParams{}, Fields: []string{"run_id", "answer_id", "kind", "title", "options"}},
 
 	protocol.MethodServerLogTail: {Params: protocol.ServerLogTailParams{},
 		Fields: []string{"lines[].t", "lines[].level", "lines[].msg", "lines[].attrs", "started_at", "dropped_before"}},

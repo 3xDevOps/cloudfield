@@ -135,16 +135,25 @@ func TestMarkReviewedCardScreensItsText(t *testing.T) {
 }
 
 // TestReadRequestIsARead: aether_read_request is a read behind
-// assistant-access whose methods are all reads, and keeps its connector
-// scope.
+// assistant-access that keeps its connector scope; the assistant reads a
+// request with attention.request, a read of accessTiers, and a connector
+// with attention.list.
 func TestReadRequestIsARead(t *testing.T) {
 	o := assistantOp(t, "aether_read_request")
 	if o.Tier != ops.TierRead || !o.Access || o.Scope != ops.ScopeRead {
 		t.Fatalf("aether_read_request tier %v, access %v, scope %q; want read, behind assistant-access, connector scope read unchanged", o.Tier, o.Access, o.Scope)
 	}
-	for _, m := range o.Methods {
-		if tier, ok := (&Server{}).tier(m); !ok || tier != tierRead {
-			t.Errorf("aether_read_request calls %s (tier %q, served with access off %v), want a read served whatever the option", m, tier, ok)
-		}
+	if !slices.Equal(o.Methods, []string{protocol.MethodAttentionList, protocol.MethodAttentionRequest}) {
+		t.Fatalf("aether_read_request calls %v", o.Methods)
+	}
+	if tier := accessTiers[protocol.MethodAttentionRequest]; tier != tierRead {
+		t.Fatalf("accessTiers[%s] = %q, want %q", protocol.MethodAttentionRequest, tier, tierRead)
+	}
+	s := &Server{Caller: &cannedCaller{}, Member: "m1", Access: true, AdmitRead: func(_ context.Context, method string) (func(), *protocol.Error) {
+		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: method + " is not available to connector turns"}
+	}}
+	params := json.RawMessage(`{"run_id":"run-1","answer_id":"req-1"}`)
+	if _, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodAttentionRequest, Params: params}); perr == nil || perr.Code != protocol.CodeDenied {
+		t.Fatalf("attention.request in a connector turn = %v, want denied", perr)
 	}
 }

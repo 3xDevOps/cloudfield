@@ -3,9 +3,12 @@ package ops
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // TestAccessOpsAreListedOnlyWithAccess: an op behind assistant-access is
@@ -36,6 +39,41 @@ func TestAccessOpsAreListedOnlyWithAccess(t *testing.T) {
 		if listed != access {
 			t.Fatalf("with access %v, %s listed = %v", access, read.Name, listed)
 		}
+	}
+}
+
+// TestAssistantReadsARequestByAttentionRequest: the assistant's
+// aether_read_request reads attention.request, an access read, and never
+// attention.list; it reads every part, and the last sends the member to
+// the dashboard, where they decide it.
+func TestAssistantReadsARequestByAttentionRequest(t *testing.T) {
+	long := strings.Repeat("printf 'é'\n", 700)
+	f := newFake(t)
+	f.answers[protocol.MethodAttentionRequest] = returns(protocol.AttentionRequestResult{RunID: "run-8", AnswerID: "req-8",
+		Kind: protocol.AttentionKindPermission, Title: long, Options: 1})
+	cs := assistantSessionWith(t, f.call, true)
+	var read, digest, text string
+	for part := 0; part < 5; part++ {
+		args := map[string]any{"run_id": "run-8", "answer_id": "req-8"}
+		if digest != "" {
+			args["after"] = digest
+		}
+		var out map[string]any
+		text, out = run(t, cs, "aether_read_request", args)
+		read += out["untrusted"].(map[string]any)["text"].(string)
+		digest = out["digest"].(string)
+		if out["last"] == true {
+			break
+		}
+	}
+	if read != long {
+		t.Fatalf("read %d bytes of a %d byte request", len(read), len(long))
+	}
+	if want := "The end of session run-8's request. Show the user all of it; they decide it in the Cloudfield dashboard."; text != want {
+		t.Fatalf("last part = %q, want %q", text, want)
+	}
+	if listed := called(f, protocol.MethodAttentionList); len(listed) > 0 || len(called(f, protocol.MethodAttentionRequest)) != 2 {
+		t.Fatalf("calls %+v, want two attention.request reads and no attention.list", f.calls)
 	}
 }
 

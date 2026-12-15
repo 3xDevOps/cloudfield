@@ -1065,8 +1065,10 @@ type readRequestInput struct {
 }
 
 // readRequest returns a pending permission request's text a part at a time.
+// The assistant reads it with attention.request, which its tool socket
+// screens; a connector from attention.list.
 func readRequest(ctx context.Context, c calls, in readRequestInput) (string, any, error) {
-	it, err := pendingItem(ctx, c.read, in.RunID, in.AnswerID)
+	it, err := requestItem(ctx, c, in)
 	if err != nil {
 		return "", nil, err
 	}
@@ -1091,10 +1093,27 @@ func readRequest(ctx context.Context, c calls, in readRequestInput) (string, any
 	if len(text) <= maxText {
 		return fmt.Sprintf("All of session %s's request. aether_decide_approval takes its text as action.", in.RunID), out, nil
 	}
+	if to == len(text) && c.surface == Assistant {
+		return fmt.Sprintf("The end of session %s's request. Show the user all of it; they decide it in the Cloudfield dashboard.", in.RunID), out, nil
+	}
 	if to == len(text) {
 		return fmt.Sprintf("The end of session %s's request. Show the user all of it; aether_decide_approval takes this digest.", in.RunID), out, nil
 	}
 	return fmt.Sprintf("Part of session %s's request, %d of %d characters so far. Call again with after set to this digest.", in.RunID, to, len(text)), out, nil
+}
+
+// requestItem is the pending item readRequest reads, as much of it as
+// readRequest needs.
+func requestItem(ctx context.Context, c calls, in readRequestInput) (protocol.AttentionItem, error) {
+	if c.surface != Assistant {
+		return pendingItem(ctx, c.read, in.RunID, in.AnswerID)
+	}
+	var res protocol.AttentionRequestResult
+	if err := c.read(ctx, protocol.MethodAttentionRequest, protocol.AttentionRequestParams{RunID: in.RunID, AnswerID: in.AnswerID}, &res); err != nil {
+		return protocol.AttentionItem{}, err
+	}
+	return protocol.AttentionItem{RunID: res.RunID, Kind: res.Kind,
+		Request: &protocol.AttentionRequest{ID: res.AnswerID, Title: res.Title, Options: make([]protocol.AttentionOption, res.Options)}}, nil
 }
 
 func at(url string) string {

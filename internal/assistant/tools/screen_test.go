@@ -125,6 +125,8 @@ var cannedReplies = map[string]string{
 		`"checks":[{"id":11,"name":"test ` + screenToken + `","status":"` + screenToken + `","conclusion":"` + screenToken + `","app":"` + screenToken + `"}],` +
 		`"files":[{"path":"src/` + screenToken + `.go","status":"` + screenToken + `"}],"read_as":"` + screenToken + `","account":"` + screenToken + `"}`,
 
+	protocol.MethodAttentionRequest: `{"run_id":"` + screenToken + `","answer_id":"` + screenToken + `","kind":"` + screenToken + `","title":"Run ` + screenToken + `","options":1}`,
+
 	protocol.MethodServerLogTail: `{"lines":[{"t":"` + screenToken + `","level":"` + screenToken + `","msg":"m ` + screenToken + `","attrs":{"` + screenToken + `":"e ` + screenToken + `"}}],"started_at":"` + screenToken + `","dropped_before":0}`,
 
 	protocol.MethodRunReview: `{"run":{"id":"` + screenToken + `","status":"` + screenToken + `","review":"` + screenToken + `"}}`,

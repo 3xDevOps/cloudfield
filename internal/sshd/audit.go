@@ -152,6 +152,8 @@ var assistantReads = map[string]bool{
 
 	protocol.MethodPRDetails: true,
 
+	protocol.MethodAttentionRequest: true,
+
 	protocol.MethodServerLogTail: true,
 
 	protocol.MethodPRCheckLog: true,

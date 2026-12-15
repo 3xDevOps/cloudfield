@@ -664,8 +664,9 @@ audit log. A call refused before it, by the assistant's tool socket, for a
 pending member or for a client that must upgrade, has no entry.
 
 With the option on, the assistant reads a permission request too long to show
-at once in parts (`aether_read_request`); you still decide such a request in
-the dashboard. It can also mark a session's reported success reviewed
+at once in parts (`aether_read_request`, method `attention.request`), with the
+text rule applied to the whole request first; you still decide such a request
+in the dashboard. It can also mark a session's reported success reviewed
 (`aether_mark_reviewed`, `run.review`), always on a card that names the session,
 whose it is when it is not yours, what the review does, and when the success
 it reviews was reported: `complete` closes the session. The card is built
