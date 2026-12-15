@@ -4,6 +4,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -341,8 +342,11 @@ func init() {
 			protocol.MethodAccountRevoke, protocol.MethodConnectorRevoke, protocol.MethodMemberIdentityRemove,
 		},
 		"changes the push routing the sweep's push row reads": {protocol.MethodNotifyPrefsSet},
-		"reads or drives the session's terminal or sandbox tools, outside this rule": {
+		"names no session: runs in the caller's own terminal (Runs.ExecTerminal takes the caller); sshd TestCarriedSandboxReachesNoOutsider": {
 			protocol.MethodTerminalExec,
+		},
+		"needs Steer and the use of the session's login (sshd developmentAuthority: checkSteer, then fallback.ResolveRunLogin), " +
+			"which the tree's owner shares with no outsider; sshd TestCarriedSandboxReachesNoOutsider": {
 			protocol.MethodDevArtifactDelete, protocol.MethodDevArtifactGet, protocol.MethodDevArtifactList, protocol.MethodDevArtifactRetain,
 			protocol.MethodDevBrowserAction, protocol.MethodDevBrowserClose, protocol.MethodDevBrowserConsole, protocol.MethodDevBrowserInspect,
 			protocol.MethodDevBrowserNavigate, protocol.MethodDevBrowserNetwork, protocol.MethodDevBrowserOpen, protocol.MethodDevBrowserPages,
@@ -355,12 +359,141 @@ func init() {
 	} {
 		for _, m := range methods {
 			sweepSkips[m] = reason
+			if m == protocol.MethodTerminalExec || strings.HasPrefix(m, "dev.") {
+				sweepSkipUnits[m] = "TestCarriedSandboxReachesNoOutsider"
+			}
 		}
 	}
-	if !carry.TranscriptsGated {
-		for _, m := range []string{protocol.MethodTerminalHistory, protocol.MethodRunACPHistory, protocol.MethodRunACPItem,
-			protocol.MethodRunEvidenceTranscript} {
-			sweepSkips[m] = "carry.TranscriptsGated is false: a carried session's transcripts read as they are"
+}
+
+// sweepTranscripts are the methods that read a session's transcripts: while
+// carry.TranscriptsGated is false a carried session's transcripts read as
+// they are, so the sweep does not call them.
+var sweepTranscripts = []string{protocol.MethodTerminalHistory, protocol.MethodRunACPHistory, protocol.MethodRunACPItem,
+	protocol.MethodRunEvidenceTranscript}
+
+// sweepSkipResults are the result types of the methods in sweepSkips that
+// the sshd tests in sweepSkipUnits do not call as an outsider.
+var sweepSkipResults = map[string]any{
+	protocol.MethodRunConversation:          protocol.RunConversationResult{},
+	protocol.MethodRunDelete:                struct{}{},
+	protocol.MethodRunDiscard:               struct{}{},
+	protocol.MethodWorkspaceDelete:          protocol.WorkspaceDeleteResult{},
+	protocol.MethodMemberRemove:             struct{}{},
+	protocol.MethodMemberMergeStart:         protocol.MemberMergeStartResult{},
+	protocol.MethodMemberMergeAccept:        protocol.MemberMergeAcceptResult{},
+	protocol.MethodMemberMergePropose:       protocol.MemberMergeProposal{},
+	protocol.MethodServerOwnerTransfer:      protocol.ServerOwnerTransferResult{},
+	protocol.MethodRunHandoff:               struct{}{},
+	protocol.MethodRunAdopt:                 struct{}{},
+	protocol.MethodServerUpdate:             protocol.ServerUpdateResult{},
+	protocol.MethodServerSysboxInstall:      protocol.SysboxStatus{},
+	protocol.MethodServerAutoUpdateSet:      protocol.ServerAutoUpdateSetResult{},
+	protocol.MethodServerReleaseChannelSet:  protocol.ServerReleaseChannelSetResult{},
+	protocol.MethodConfigWrite:              protocol.ConfigFileReadResult{},
+	protocol.MethodConfigImport:             protocol.ConfigImportResult{},
+	protocol.MethodAgentInstall:             protocol.AgentInstallResult{},
+	protocol.MethodGitHubConnect:            protocol.GitHubConnectResult{},
+	protocol.MethodGitHubOAuthStart:         protocol.GitHubOAuthResult{},
+	protocol.MethodGitHubProbe:              protocol.GitHubProbeResult{},
+	protocol.MethodGitHubRepositoriesList:   protocol.GitHubRepositoryListResult{},
+	protocol.MethodLinearConnect:            protocol.LinearStatusResult{},
+	protocol.MethodLinearIssues:             protocol.LinearIssuesResult{},
+	protocol.MethodLinearIssue:              protocol.LinearIssue{},
+	protocol.MethodLinearTeams:              protocol.LinearTeamsResult{},
+	protocol.MethodSlackLink:                protocol.SlackLinkResult{},
+	protocol.MethodPushSubscribe:            struct{}{},
+	protocol.MethodPushTest:                 struct{}{},
+	protocol.MethodWorkspaceMirrorRefresh:   protocol.WorkspaceMirrorResult{},
+	protocol.MethodWorkspaceMirrorWarm:      struct{}{},
+	protocol.MethodWorkspaceMirrorAdopt:     protocol.WorkspaceMirrorResult{},
+	protocol.MethodWorkspaceMirrorConfigure: protocol.WorkspaceMirrorResult{},
+	protocol.MethodWorkspaceImport:          protocol.WorkspaceImportResult{},
+	protocol.MethodWorkspaceAdd:             protocol.WorkspaceAddResult{},
+	protocol.MethodProfilePush:              protocol.ProfilePushResult{},
+	protocol.MethodConnectionSignInStart:    protocol.ConnectionSignInResult{},
+	protocol.MethodConnectionSignInFinish:   protocol.ConnectionSignInResult{},
+	protocol.MethodConnectionSignInToken:    protocol.ConnectionSignInResult{},
+	protocol.MethodConnectionSignInCancel:   protocol.ConnectionSignInResult{},
+	protocol.MethodConnectionSignOut:        protocol.ConnectionSignInResult{},
+	protocol.MethodWorkspaceAccessRevoke:    protocol.WorkspaceAccessResult{},
+	protocol.MethodGrantRevoke:              protocol.GrantResult{},
+	protocol.MethodMemberDeviceRevoke:       protocol.MemberDeviceResult{},
+	protocol.MethodAccountRevoke:            struct{}{},
+	protocol.MethodConnectorRevoke:          protocol.ConnectorRevokeResult{},
+	protocol.MethodMemberIdentityRemove:     protocol.MemberIdentityRemoveResult{},
+	protocol.MethodNotifyPrefsSet:           protocol.NotifyPrefs{},
+}
+
+// sweepSkipUnits name the sshd test that calls each other method in
+// sweepSkips as every outsider.
+var sweepSkipUnits = map[string]string{
+	protocol.MethodRunGitPush:  "TestCarriedRepoResultsReachNoOutsider",
+	protocol.MethodRunPRCreate: "TestCarriedRepoResultsReachNoOutsider",
+	protocol.MethodRunPRMerge:  "TestCarriedRepoResultsReachNoOutsider",
+}
+
+// sessionTypes are the types that carry what a session wrote; Reads
+// gates each where a method answers with it.
+var sessionTypes = []reflect.Type{
+	reflect.TypeFor[protocol.Run](), reflect.TypeFor[protocol.Child](), reflect.TypeFor[protocol.ChildReport](),
+	reflect.TypeFor[protocol.StoredReport](), reflect.TypeFor[protocol.RunMessage](), reflect.TypeFor[protocol.EvidencePacket](),
+	reflect.TypeFor[protocol.AttentionItem](), reflect.TypeFor[protocol.AttentionQuestion](), reflect.TypeFor[protocol.AttentionRequest](),
+	reflect.TypeFor[protocol.QuestionHistoryItem](), reflect.TypeFor[protocol.RunReportGetResult](), reflect.TypeFor[protocol.Change](),
+	reflect.TypeFor[protocol.CoordStatusResult](), reflect.TypeFor[protocol.InsightsRecentRun](), reflect.TypeFor[protocol.LiveSession](),
+	reflect.TypeFor[protocol.RunPullRequest](), reflect.TypeFor[protocol.RecordedPullRequest](), reflect.TypeFor[protocol.DevBrowserPage](),
+	reflect.TypeFor[events.Event](), reflect.TypeFor[domain.Run](), reflect.TypeFor[domain.RunInputRequest](),
+}
+
+// sessionTypeIn is the first of sessionTypes that t holds, through its
+// fields, elements and pointers, "" when it holds none.
+func sessionTypeIn(t reflect.Type, seen map[reflect.Type]bool) string {
+	if seen[t] {
+		return ""
+	}
+	seen[t] = true
+	if slices.Contains(sessionTypes, t) {
+		return t.String()
+	}
+	switch t.Kind() {
+	case reflect.Pointer, reflect.Slice, reflect.Array:
+		return sessionTypeIn(t.Elem(), seen)
+	case reflect.Map:
+		return cmp.Or(sessionTypeIn(t.Key(), seen), sessionTypeIn(t.Elem(), seen))
+	case reflect.Struct:
+		for i := range t.NumField() {
+			if found := sessionTypeIn(t.Field(i).Type, seen); found != "" {
+				return found
+			}
+		}
+	}
+	return ""
+}
+
+// TestSweepSkipsAnswerWithNoSessionText: every method the carried sweep
+// does not call answers with a type that holds nothing a session wrote, or
+// an sshd test calls it as each outsider.
+func TestSweepSkipsAnswerWithNoSessionText(t *testing.T) {
+	for m := range sweepSkips {
+		result, typed := sweepSkipResults[m]
+		_, unit := sweepSkipUnits[m]
+		switch {
+		case typed == unit:
+			t.Errorf("%s needs exactly one row: in sweepSkipResults or in sweepSkipUnits", m)
+		case typed:
+			if found := sessionTypeIn(reflect.TypeOf(result), map[reflect.Type]bool{}); found != "" {
+				t.Errorf("%s answers with %T, which holds %s: call it in the sweep", m, result, found)
+			}
+		}
+	}
+	for m := range sweepSkipResults {
+		if _, ok := sweepSkips[m]; !ok {
+			t.Errorf("sweepSkipResults names %s, which sweepSkips does not", m)
+		}
+	}
+	for m := range sweepSkipUnits {
+		if _, ok := sweepSkips[m]; !ok {
+			t.Errorf("sweepSkipUnits names %s, which sweepSkips does not", m)
 		}
 	}
 }
@@ -410,18 +543,31 @@ func fillSweepStruct(v reflect.Value, values map[string]any) bool {
 // TestCarriedSessionTextReachesNoOutsiderThroughAnyMethod plants one canary
 // word in everything a carried session writes, and every copy of it: its
 // agent's title, the task and purpose it gives a subsession, that
-// subsession's report and its evidence packet, a question to its owner, a
-// subsession's notice and provisional report, and its request to start;
-// and, while carry.TranscriptsGated, in its transcripts: its agent's
-// activity detail, its ACP history, its terminal output and the evidence
-// transcript that copies it. It
+// subsession's report and its evidence packet, a question to its owner with
+// its options' labels, a question that took its default, a subsession's
+// notice and provisional report, and its request to start; and, while
+// carry.TranscriptsGated, in its transcripts: its agent's activity detail,
+// its ACP history, its terminal output and the evidence transcript that
+// copies it. It
 // then calls every method of the control channel's registry as a member
 // who is not the tree's owner, a workspace admin who is not, and a member
 // who controls the session, reads the event stream with its history as each,
 // and reads the push the controller is sent: the canary is nowhere, while
 // carried and after the owner takes the tree over. The owner and a session
-// of the tree still read it.
+// of the tree still read it. It runs with carry.TranscriptsGated set each
+// way; while false, the sweep does not call sweepTranscripts.
 func TestCarriedSessionTextReachesNoOutsiderThroughAnyMethod(t *testing.T) {
+	for _, gated := range []bool{true, false} {
+		t.Run(fmt.Sprintf("transcripts gated %v", gated), func(t *testing.T) {
+			was := carry.TranscriptsGated
+			carry.TranscriptsGated = gated
+			t.Cleanup(func() { carry.TranscriptsGated = was })
+			sweepCarriedSession(t)
+		})
+	}
+}
+
+func sweepCarriedSession(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
 	t.Setenv("AETHER_FAKE_AGENT", "fake-agent {task}")
@@ -545,9 +691,21 @@ func TestCarriedSessionTextReachesNoOutsiderThroughAnyMethod(t *testing.T) {
 	var asked protocol.CoordAskResult
 	call(rootSocket, protocol.MethodCoordAsk, protocol.CoordAskParams{To: protocol.CoordAskOwner, Body: question, IdempotencyKey: "sweep-ask",
 		CoordQuestionChoice: protocol.CoordQuestionChoice{
-			Options: []protocol.CoordQuestionOption{{ID: "wait", Label: "Wait"}, {ID: "go", Label: "Go"}},
+			Options: []protocol.CoordQuestionOption{{ID: "wait", Label: "quokkawait"}, {ID: "go", Label: "quokkago"}},
 			Default: "wait", DeadlineMinutes: protocol.CoordMaxQuestionDeadline, Urgency: protocol.QuestionUrgencyFYI,
 		}}, &asked)
+	// A question that took its default: its controller reads that it went
+	// ahead on its default, its owner the default's label.
+	var defaulted protocol.CoordAskResult
+	call(rootSocket, protocol.MethodCoordAsk, protocol.CoordAskParams{To: protocol.CoordAskOwner, Body: "which release?", IdempotencyKey: "sweep-defaulted",
+		CoordQuestionChoice: protocol.CoordQuestionChoice{
+			Options: []protocol.CoordQuestionOption{{ID: "later", Label: "quokkalater"}, {ID: "now", Label: "quokkanow"}},
+			Default: "later", DeadlineMinutes: protocol.CoordMaxQuestionDeadline, Urgency: protocol.QuestionUrgencyFYI,
+		}}, &defaulted)
+	if _, _, err := srv.srv.db.CloseQuestion(ctx, store.QuestionClose{ID: defaulted.QuestionID, To: protocol.QuestionDefaulted, Answer: "later",
+		Kind: protocol.AnswerKindDefault, OptionID: "later", At: time.Now()}); err != nil {
+		t.Fatalf("take the question's default: %v", err)
+	}
 	rootRun, err := srv.srv.db.GetRun(ctx, domain.RunID(root.ID))
 	if err != nil {
 		t.Fatal(err)
@@ -646,6 +804,21 @@ func TestCarriedSessionTextReachesNoOutsiderThroughAnyMethod(t *testing.T) {
 	if !strings.Contains(owner["run.children"], "quokkapurpose") || !strings.Contains(owner["coord.messages.list"], "quokkanotice") {
 		t.Errorf("the owner does not read the purpose in run.children or the notice in coord.messages.list")
 	}
+	if history := local(e.ada.id, protocol.MethodQuestionHistory, protocol.QuestionHistoryParams{WorkspaceID: string(e.ws.ID)}); !strings.Contains(history, "quokkalater") {
+		t.Errorf("the owner does not read the default's label in question.history: %s", history)
+	}
+	var controlled protocol.AttentionListResult
+	if err := json.Unmarshal([]byte(local(di.ID, protocol.MethodAttentionList, protocol.AttentionListParams{})), &controlled); err != nil {
+		t.Fatalf("the controller's attention.list: %v", err)
+	}
+	if !slices.ContainsFunc(controlled.Defaulted, func(it protocol.AttentionItem) bool {
+		return it.Question != nil && it.Question.ID == defaulted.QuestionID && strings.HasPrefix(it.Reason, "Went ahead on its default: ")
+	}) {
+		t.Errorf("the controller does not read that the question went ahead on its default: %+v", controlled.Defaulted)
+	}
+	if !slices.ContainsFunc(controlled.Items, func(it protocol.AttentionItem) bool { return it.Question != nil && it.Question.ID == asked.QuestionID }) {
+		t.Errorf("the controller does not list the question the sweep reads its labels in: %+v", controlled.Items)
+	}
 	for where, read := range map[string][2]string{
 		"the event stream": {owner["the event stream"], "detail"},
 		"terminal.history": {local(e.ada.id, protocol.MethodTerminalHistory, protocol.RunIDParams{RunID: child.RunID}), "terminal"},
@@ -729,7 +902,7 @@ func TestCarriedSessionTextReachesNoOutsiderThroughAnyMethod(t *testing.T) {
 		for _, o := range outsiders {
 			leaked(pass, o.name, "the event stream", drain(o.id))
 			for _, method := range registry {
-				if _, skip := sweepSkips[method]; skip {
+				if _, skip := sweepSkips[method]; skip || !carry.TranscriptsGated && slices.Contains(sweepTranscripts, method) {
 					continue
 				}
 				proto, ok := sweepParams[method]
