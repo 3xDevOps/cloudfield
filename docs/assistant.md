@@ -446,6 +446,18 @@ session content; start a new conversation in Cloudfield to ask from <connector>`
 and a connector prompt already queued fails with that error when its turn
 comes.
 
+**Terminals and browser.** In a session you may steer, the assistant reads the
+dev terminals and the preview browser as text: the terminals, their recent
+output and what their screen shows; the browser's state, its open pages and
+each page's console and network requests; who controls a terminal or the
+browser; and the ports the session listens on. Each text is cut at 600
+characters. It never gets terminal bytes, screen cells or colours: the tool
+socket refuses `dev.terminal.output` with `format` and `dev.terminal.wait` with
+`contains`, answering `invalid params: json: unknown field "format"` or
+`"contains"`. A read starts no released sandbox and no browser and takes no
+control; nothing the assistant can call types, clicks, navigates, snapshots a
+page or takes a screenshot.
+
 ## Approve an action
 
 An action that asks waits for you. The panel shows a card, **Approve this

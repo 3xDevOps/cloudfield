@@ -29,7 +29,28 @@ const screenToken = "ghp_TESTONLYnotarealtoken0123456789abcd"
 // in every string value and key of its listed fields.
 var cannedReplies = map[string]string{
 	testRead: `{"title":"T ` + screenToken + `","items":[{"name":"` + screenToken + `.txt"}],"notes":{"` + screenToken + `":"x ` + screenToken + `"}}`,
+
+	protocol.MethodDevTerminalList: `{"terminals":[` + cannedTerminal + `]}`,
+	protocol.MethodDevTerminalOutput: `{"terminal":` + cannedTerminal + `,"start":` + cannedCursor + `,"next":` + cannedCursor + `,"position":` + cannedCursor +
+		`,"text":"` + screenToken + `"}`,
+	protocol.MethodDevTerminalScreen: `{"terminal":` + cannedTerminal + `,"position":` + cannedCursor + `,"text":"` + screenToken +
+		`","unsupported_graphics":["` + screenToken + `"],"protocol_error":"` + screenToken + `"}`,
+	protocol.MethodDevTerminalWait:  `{"terminal":` + cannedTerminal + `,"position":` + cannedCursor + `,"protocol_error":"` + screenToken + `"}`,
+	protocol.MethodDevBrowserStatus: `{"reason":"` + screenToken + `","state":"` + screenToken + `","session_id":"` + screenToken + `","selected_page_id":"` + screenToken + `"}`,
+	protocol.MethodDevBrowserPages: `{"pages":[{"session_id":"` + screenToken + `","page_id":"` + screenToken + `","url":"https://x.test/?t=` + screenToken +
+		`","title":"` + screenToken + `"}],"selected_page_id":"` + screenToken + `"}`,
+	protocol.MethodDevBrowserConsole: `{"entries":[{"time":"` + screenToken + `","level":"` + screenToken + `","text":"` + screenToken + `","url":"` + screenToken + `"}]}`,
+	protocol.MethodDevBrowserNetwork: `{"entries":[{"time":"` + screenToken + `","url":"` + screenToken + `","method":"` + screenToken + `","failure":"` + screenToken + `"}]}`,
+	protocol.MethodDevControlStatus: `{"surface":{"kind":"` + screenToken + `","id":"` + screenToken + `","incarnation":"` + screenToken + `"},"controller":{"kind":"` + screenToken +
+		`","member_id":"` + screenToken + `","run_id":"` + screenToken + `","acquired_at":"` + screenToken + `","expires_at":"` + screenToken + `"}}`,
+	protocol.MethodDevPortList: `{"ports":[{"address":"` + screenToken + `","process":"` + screenToken + `"}]}`,
 }
+
+const (
+	cannedTerminal = `{"terminal_id":"` + screenToken + `","incarnation":"` + screenToken + `","name":"` + screenToken + `","started_by":"` + screenToken +
+		`","process":{"state":"` + screenToken + `","reason":"` + screenToken + `"}}`
+	cannedCursor = `{"epoch":"` + screenToken + `"}`
+)
 
 // cannedCaller is fakeCaller, answering a method of cannedReplies with
 // its reply.
