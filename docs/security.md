@@ -1132,18 +1132,21 @@ tree merge its own pull requests with your GitHub login;
 you again. A carried session's requests show on Needs you, where its two
 buttons answer them.
 
-Every person reads what a carried session writes. An agent reads it only
-as its tree's: your Assistant or connector, or a session of the tree. Any
-other agent, such as another member's session, Assistant or connector,
-reads in its place: "Only <your name> and this session's own sessions'
-agents can read what a carried session writes." This covers its reports,
-status, the titles it sets, the tasks it gives subsessions, its questions,
-requests, mail and transcripts, and holds after the tree stops being
-carried. After a handoff the new owner reads that text in person, but
-only the first owner's agents read it. In the API the field holds that
-line and a `<field>_redacted` flag beside it is `true`; that agent's
-search skips the words, and its live streams are refused. A carried
-session writes no team memory note or knowledge item.
+Every person on the team reads what a carried session writes, as with
+any session. An agent reads it only if it is your Assistant, your
+connector or a session of the tree. Any other agent, such as another
+member's session, Assistant or connector, reads this line instead: "Only
+<your name> and this session's own sessions' agents can read what a
+carried session writes." A title the session set reads as "<your
+name>'s carried session". The rule covers its reports, status, titles,
+subsession tasks, questions, requests, mail and transcripts. It holds
+after the tree stops being carried. After a handoff, the new owner reads
+the text in person, but only the first owner's agents read it. An agent
+that uses your teammate's signed-in CLI on their own machine reads as
+that teammate. In the API, the field holds the line and a
+`<field>_redacted` flag beside it is `true`. That agent's search skips
+the words, and its live streams are refused. A carried session writes no
+team memory note or knowledge item.
 
 ## Workspace secrets
 
