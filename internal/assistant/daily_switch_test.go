@@ -42,11 +42,11 @@ func (w *cardWorld) leaveDailyCard(method, state string) store.AssistantCard {
 	return daily
 }
 
-func (w *cardWorld) ran(method string) bool {
+func (w *cardWorld) ranDaily() bool {
 	w.caller.mu.Lock()
 	defer w.caller.mu.Unlock()
 	for call := range w.caller.runs {
-		if strings.HasPrefix(call, method+" ") {
+		if strings.HasPrefix(call, testDaily+" ") {
 			return true
 		}
 	}
@@ -68,7 +68,7 @@ func TestApprovedDailyCardFailsWhileActionsAreOff(t *testing.T) {
 	if got.State != protocol.AssistantCardFailed || !strings.Contains(got.Error, "method not found: "+testDaily) {
 		t.Fatalf("approved %s card after a restart with actions off = %s %q, want failed: method not found", testDaily, got.State, got.Error)
 	}
-	if w.ran(testDaily) {
+	if w.ranDaily() {
 		t.Fatalf("%s ran", testDaily)
 	}
 }

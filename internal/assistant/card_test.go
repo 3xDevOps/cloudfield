@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -30,6 +31,8 @@ type countingCaller struct {
 	mu    sync.Mutex
 	runs  map[string]int
 	owner string
+	// title, when set, is run-1's title.
+	title string
 	// entered and release, when set, hold each read of testRead: it sends
 	// on entered, then waits for release to close, or for the call's end,
 	// which stopping the socket brings.
@@ -43,7 +46,7 @@ func (c *countingCaller) Call(ctx context.Context, method string, params json.Ra
 		c.runs = map[string]int{}
 	}
 	c.runs[method+" "+string(params)]++
-	owner, entered, release := c.owner, c.entered, c.release
+	owner, title, entered, release := c.owner, cmp.Or(c.title, "Fix login"), c.entered, c.release
 	c.mu.Unlock()
 	if method == testRead && entered != nil {
 		select {
@@ -56,7 +59,7 @@ func (c *countingCaller) Call(ctx context.Context, method string, params json.Ra
 		}
 	}
 	if method == protocol.MethodRunGet && owner != "" {
-		return json.RawMessage(`{"run":{"id":"run-1","member_id":"` + owner + `","workspace_id":"ws-1","title":"Fix login"}}`), nil
+		return json.RawMessage(`{"run":{"id":"run-1","member_id":"` + owner + `","workspace_id":"ws-1","title":"` + title + `"}}`), nil
 	}
 	return c.actionServer.Call(ctx, method, params)
 }

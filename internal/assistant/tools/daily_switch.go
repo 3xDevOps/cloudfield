@@ -57,7 +57,8 @@ func DailyAdditionForTest(method, field string, shape secretscreen.Shape) (resto
 
 // DailyMethodForTest adds method to accessTiers as a confirmed method
 // behind assistant-actions, with its shape, until restore. With facts, its
-// card shows its params as one line and is made on what facts reads.
+// card acts on session run-1, shows its params as one line and is made on
+// what facts reads.
 func DailyMethodForTest(method string, shape secretscreen.Shape, facts func(context.Context) ([]protocol.DailyFact, error)) (restore func()) {
 	undo := AccessMethodForTest(method, true, shape)
 	dailyMethods[method] = true
@@ -70,7 +71,11 @@ func DailyMethodForTest(method string, shape secretscreen.Shape, facts func(cont
 			return read, nil
 		}
 		actSummaries[method] = func(s *Server, ctx context.Context, req protocol.Request, c *protocol.AssistantConfirmation) *protocol.Error {
-			return s.dailyCard(ctx, req, c, protocol.DailyCard{Title: "Run the test action", Target: protocol.DailyTarget{Kind: protocol.DailyTargetRun, ID: "run-1", Label: "Fix login"},
+			run, rpcErr := s.ownedRun(ctx, "run-1", c)
+			if rpcErr != nil {
+				return rpcErr
+			}
+			return s.dailyCard(ctx, req, c, protocol.DailyCard{Title: "Run the test action", Target: protocol.DailyTarget{Kind: protocol.DailyTargetRun, ID: "run-1", Label: runLabel(run)},
 				Lines: []protocol.DailyLine{{Label: "Params", Value: string(req.Params)}}})
 		}
 	}

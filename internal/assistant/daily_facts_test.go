@@ -103,7 +103,7 @@ func TestDailyCardRunsWhenNoFactChanged(t *testing.T) {
 	if err := wait(t, done); err != nil {
 		t.Fatalf("approved call = %v", err)
 	}
-	if !w.ran(testDaily) {
+	if !w.ranDaily() {
 		t.Fatalf("%s did not run", testDaily)
 	}
 	if got := w.settled(c.ID); got.State != protocol.AssistantCardSucceeded {
@@ -119,7 +119,7 @@ func TestApprovedDailyCardRefusesWhenAFactChangedWhileWaiting(t *testing.T) {
 	if err := wait(t, done); err == nil || !strings.Contains(err.Error(), headChanged) {
 		t.Fatalf("approved call after the head moved = %v, want %q", err, headChanged)
 	}
-	if w.ran(testDaily) {
+	if w.ranDaily() {
 		t.Fatalf("%s ran", testDaily)
 	}
 	got := w.settled(c.ID)
@@ -143,7 +143,7 @@ func TestParkedDailyCardRefusesWhenAFactChanged(t *testing.T) {
 	if got := w.settled(c.ID); got.State != protocol.AssistantCardFailed || got.Error != headChanged {
 		t.Fatalf("parked card = %s %q, want failed: %q", got.State, got.Error, headChanged)
 	}
-	if w.ran(testDaily) {
+	if w.ranDaily() {
 		t.Fatalf("%s ran", testDaily)
 	}
 }
@@ -161,7 +161,7 @@ func TestRecheckReadErrorRunsNothing(t *testing.T) {
 	if err := json.Unmarshal([]byte(w.settled(c.ID).Result), &a); err != nil || a.Again {
 		t.Fatalf("the outcome of a card whose facts could not be read = %+v (%v), want not again", a, err)
 	}
-	if w.ran(testDaily) {
+	if w.ranDaily() {
 		t.Fatalf("%s ran", testDaily)
 	}
 }
@@ -243,7 +243,7 @@ func TestRecheckReadsTheFactsOfTheApprovedCard(t *testing.T) {
 	if err := wait(t, done); err == nil || !strings.Contains(err.Error(), headChanged) {
 		t.Fatalf("approved call = %v, want %q", err, headChanged)
 	}
-	if w.ran(testDaily) {
+	if w.ranDaily() {
 		t.Fatalf("%s ran", testDaily)
 	}
 }
@@ -278,5 +278,37 @@ func TestWaitingCardIsInNeedsYouAtOnceWithADashboardOpen(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("raising the card announced nothing")
+	}
+}
+
+func (w *cardWorld) retitle(title string) {
+	w.caller.mu.Lock()
+	defer w.caller.mu.Unlock()
+	w.caller.title = title
+}
+
+// TestRetitledSessionKeepsItsDailyCard: a daily card pins its session by
+// id, so a new title of the session alone, on the waiting or the parked
+// path, never refuses its run.
+func TestRetitledSessionKeepsItsDailyCard(t *testing.T) {
+	w, _ := dailyWorld(t)
+	c, done := w.callDaily(t.Context())
+	if c.Daily.Target.Label != "Fix login" {
+		t.Fatalf("card target = %+v, want the session's title", c.Daily.Target)
+	}
+	w.retitle("Fix the login redirect")
+	w.approve(c.ID)
+	if err := wait(t, done); err != nil {
+		t.Fatalf("approved call after the session was retitled = %v", err)
+	}
+	w.retitle("")
+	ctx, hangUp := context.WithCancel(t.Context())
+	parked, doneParked := w.callDaily(ctx)
+	hangUp()
+	_ = wait(t, doneParked)
+	w.retitle("Fix the login redirect")
+	w.approve(parked.ID)
+	if got := w.settled(parked.ID); got.State != protocol.AssistantCardSucceeded {
+		t.Fatalf("parked card after the session was retitled = %s %q, want succeeded", got.State, got.Error)
 	}
 }

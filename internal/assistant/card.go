@@ -681,8 +681,8 @@ func (s *Service) runParked(m *member, id string, ready <-chan struct{}) {
 
 // unchanged refuses the call of approved card c when the card would read
 // differently now, or when a fact its daily card was made on changed. A
-// pause or resume card may differ in the session's title alone, which its
-// agent rewrites while it works.
+// pause, resume or daily card may differ in the session's title alone,
+// which its agent rewrites while it works.
 func unchanged(ctx context.Context, srv *tools.Server, c protocol.AssistantConfirmation) *protocol.Error {
 	if rpcErr := srv.Recheck(ctx, c); rpcErr != nil {
 		return rpcErr
@@ -691,7 +691,10 @@ func unchanged(ctx context.Context, srv *tools.Server, c protocol.AssistantConfi
 	if rpcErr := srv.Resummarize(ctx, &fresh); rpcErr != nil {
 		return rpcErr
 	}
-	same := fresh.Summary == c.Summary && reflect.DeepEqual(fresh.Daily, c.Daily)
+	same := fresh.Summary == c.Summary
+	if c.Daily != nil || fresh.Daily != nil {
+		same = protocol.SameDailyCard(fresh.Daily, c.Daily)
+	}
 	if !same && (c.Method == protocol.MethodRunPause || c.Method == protocol.MethodRunResume) {
 		p, _ := protocol.DecodeParams[protocol.RunIDParams](c.Params)
 		same = untitled(fresh.Summary, p.RunID) == untitled(c.Summary, p.RunID)

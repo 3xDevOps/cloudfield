@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -32,6 +33,17 @@ type DailyCard struct {
 	Warning string `json:"warning,omitempty"`
 }
 
+// SameDailyCard reports whether a and b are one card but for their
+// targets' labels.
+func SameDailyCard(a, b *DailyCard) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	x, y := *a, *b
+	x.Target.Label, y.Target.Label = "", ""
+	return reflect.DeepEqual(x, y)
+}
+
 // DailyDigest is the SHA-256, in hex, of c as the server encodes it into
 // every card it stores and sends. The dashboard returns the digest of the
 // card it drew when it approves it.
@@ -42,7 +54,10 @@ func DailyDigest(c *DailyCard) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// DailyTarget is what the action acts on.
+// DailyTarget is what the action acts on, pinned by Kind and ID. Label,
+// such as a session's title, is for display only: the check before the run
+// leaves it out, so a new title alone never refuses the run. A card names
+// its target's title in Label and nowhere else.
 type DailyTarget struct {
 	Kind  string `json:"kind"`
 	ID    string `json:"id"`
