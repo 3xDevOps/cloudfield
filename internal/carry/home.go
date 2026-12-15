@@ -89,9 +89,14 @@ func HomeView(homePath, upper string, env map[string]string, confined bool, agen
 // earlier starts of the sandbox left, or "" for none: the paths are found
 // in the view the overlay shows, with a placeholder an earlier start left
 // read as the home's own file, and a hidden directory in the overlay hidden
-// too.
+// too. Links the session left in upper are removed first, as openHome
+// does with reset.
 func HiddenHomePaths(homePath, upper string, agentLogins []string) ([]string, error) {
-	h, err := openHome(homePath, upper)
+	return hiddenHomePaths(homePath, upper, agentLogins, true)
+}
+
+func hiddenHomePaths(homePath, upper string, agentLogins []string, reset bool) ([]string, error) {
+	h, err := openHome(homePath, upper, reset)
 	if err != nil {
 		return nil, err
 	}
@@ -139,14 +144,15 @@ func HiddenHomePaths(homePath, upper string, agentLogins []string) ([]string, er
 // reason.HomeToken when one of tokenFiles sets one of tokenVariables or
 // holds a forge token; such a home starts its sandbox
 // unconfined. It is "" for a home that can be confined or for no home, and
-// an error when the home cannot be read.
-func HomeReason(homePath, upper string, agentLogins []string) (reason.Reason, error) {
+// an error when the home cannot be read. reset is as openHome takes it:
+// false while a sandbox has the overlay mounted.
+func HomeReason(homePath, upper string, agentLogins []string, reset bool) (reason.Reason, error) {
 	if homePath == "" {
 		return "", nil
 	}
-	_, err := HiddenHomePaths(homePath, upper, agentLogins)
+	_, err := hiddenHomePaths(homePath, upper, agentLogins, reset)
 	if err == nil {
-		err = scanTokenFiles(homePath, upper)
+		err = scanTokenFiles(homePath, upper, reset)
 	}
 	if _, linked := errors.AsType[*credscan.Unreadable](err); linked {
 		return reason.HomeLinks, nil
@@ -184,8 +190,8 @@ var tokenAssignment = regexp.MustCompile(`\b(?:` + strings.Join(tokenVariables, 
 // the overlay over the home shows, sets one of tokenVariables or holds
 // a forge token, and a *credscan.Unreadable when one cannot be read whole
 // without following a symlink.
-func scanTokenFiles(homePath, upper string) error {
-	h, err := openHome(homePath, upper)
+func scanTokenFiles(homePath, upper string, reset bool) error {
+	h, err := openHome(homePath, upper, reset)
 	if err != nil {
 		return err
 	}
@@ -225,8 +231,9 @@ func (h home) close() {
 
 // openHome opens the home at homePath with the overlay layer upper, "" or
 // absent for none; a placeholder an earlier start left reads as the
-// home's own file.
-func openHome(homePath, upper string) (home, error) {
+// home's own file. With reset, resetOverlayLinks runs on upper first; a
+// caller passes it only when no sandbox has the overlay mounted.
+func openHome(homePath, upper string, reset bool) (home, error) {
 	lower, err := os.OpenRoot(homePath)
 	if err != nil {
 		return home{}, fmt.Errorf("open the home: %w", err)
@@ -248,9 +255,11 @@ func openHome(homePath, upper string) (home, error) {
 		h.close()
 		return home{}, err
 	}
-	if err = resetOverlayLinks(top); err != nil {
-		h.close()
-		return home{}, err
+	if reset {
+		if err = resetOverlayLinks(top); err != nil {
+			h.close()
+			return home{}, err
+		}
 	}
 	h.tree = credscan.Layers{Upper: top, Lower: lower, Lowered: h.left}
 	return h, nil

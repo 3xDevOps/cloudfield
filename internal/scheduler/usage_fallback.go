@@ -1048,7 +1048,7 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 	next.AccountMemberID, next.AccountLogin = to.Member, to.Login
 	// A start refused here leaves the session where it is, in its sandbox.
 	wasConfined := s.sandboxConfined(run.ID)
-	conf, err := s.confine(ctx, &next, ws, home)
+	conf, err := s.confine(ctx, &next, ws, home, true)
 	if err != nil {
 		s.mu.Lock()
 		entry.replacing, entry.accountSwap = false, nil
