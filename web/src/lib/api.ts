@@ -253,6 +253,7 @@ import type {
   WorkspaceImportResult,
 } from '@/lib/run-repository-types'
 import type { AssistantAccount, AssistantRule, AssistantSettings, AssistantSettingsParams, AssistantStartParams, AssistantStatus, ViewContext } from '@/lib/assistant-types'
+import type { MemberRule, MemberRuleAddParams, MemberRuleEditParams, MemberRuleRead, MemberRuleReadParams, MemberRuleUndoResult } from '@/lib/member-rule-types'
 import type { KnowledgeItemResult, KnowledgeListResult, KnowledgeShowResult, KnowledgeState, KnowledgeSupersedeParams, KnowledgeWriteParams } from '@/lib/knowledge-types'
 import type { SessionHistory, SessionItem, SessionLease } from '@/lib/session-types'
 
@@ -832,6 +833,12 @@ export const api = {
     call<{ rule?: AssistantRule }>('assistant.confirm', { confirmation_id: confirmationID, approve: true, always: true }),
   assistantRules: () => call<{ rules: AssistantRule[] }>('assistant.rules', {}).then((r) => r.rules),
   assistantRuleRevoke: (id: string) => call<unknown>('assistant.rules.revoke', { id }),
+
+  assistantMemoryRule: (params: MemberRuleReadParams) => call<MemberRuleRead>('assistant.memory.rules.read', params),
+  assistantMemoryRuleAdd: (params: MemberRuleAddParams) => call<MemberRule>('assistant.memory.rules.add', params),
+  assistantMemoryRuleEdit: (params: MemberRuleEditParams) => call<MemberRule>('assistant.memory.rules.edit', params),
+  assistantMemoryRuleUndo: (id: string) => call<MemberRuleUndoResult>('assistant.memory.rules.undo', { id }),
+
   assistantItem: (seq: number) => call<{ item: SessionItem }>('assistant.item', { seq }).then((r) => r.item),
   assistantReset: () => call<AssistantStatus>('assistant.reset', {}),
   assistantSettings: (params: AssistantSettingsParams = {}) => call<AssistantSettings>('assistant.settings', params),
