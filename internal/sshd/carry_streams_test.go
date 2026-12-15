@@ -71,9 +71,6 @@ type carriedStreamEnv struct {
 // who holds the control lease of both sessions.
 func newCarriedStreamEnv(t *testing.T) *carriedStreamEnv {
 	t.Helper()
-	if !carry.TranscriptsGated {
-		t.Skip("carry.TranscriptsGated is false: a carried session's transcripts read as they are")
-	}
 	c := &carriedStreamEnv{liftEnv: newLiftEnv(t), line: fmt.Sprintf(carry.HiddenLine, "Ada")}
 	c.pty = &outputPTY{fakePTY: c.testEnv.pty, out: make(chan []byte)}
 	c.srv.cfg.PTY = c.pty
@@ -115,76 +112,107 @@ func (c *carriedStreamEnv) attach(t *testing.T, member domain.MemberID, framed b
 	return term, ack, err
 }
 
-func TestCarriedAttachReachesOnlyItsOwner(t *testing.T) {
-	c := newCarriedStreamEnv(t)
-	c.testEnv.pty.replay = []byte("before the mark")
-	c.carry(t, c.run.ID)
-	for _, o := range c.outsiders {
-		if _, ack, err := c.attach(t, o.id, false); err == nil || ack.Code != protocol.CodeDenied || ack.Error != c.line {
-			t.Errorf("%s attaches: %+v, %v", o.name, ack, err)
-		}
-	}
-	term, ack, err := c.attach(t, c.member.ID, false)
-	if err != nil || ack.Replay != len("before the mark") {
-		t.Fatalf("the owner attaches: %+v, %v", ack, err)
-	}
-	replay := make([]byte, ack.Replay)
-	if _, err = io.ReadFull(term, replay); err != nil || string(replay) != "before the mark" {
-		t.Fatalf("the owner's replay %q: %v", replay, err)
+// eachGate runs f with carry.TranscriptsGated true, then false.
+func eachGate(t *testing.T, f func(t *testing.T, gated bool)) {
+	for _, gated := range []bool{true, false} {
+		t.Run(fmt.Sprintf("gated=%v", gated), func(t *testing.T) {
+			was := carry.TranscriptsGated
+			carry.TranscriptsGated = gated
+			t.Cleanup(func() { carry.TranscriptsGated = was })
+			f(t, gated)
+		})
 	}
 }
 
+func TestCarriedAttachReachesOnlyItsOwner(t *testing.T) {
+	eachGate(t, func(t *testing.T, gated bool) {
+		c := newCarriedStreamEnv(t)
+		c.testEnv.pty.replay = []byte("before the mark")
+		c.carry(t, c.run.ID)
+		reads := func(who string, member domain.MemberID) {
+			term, ack, err := c.attach(t, member, false)
+			if err != nil || ack.Replay != len("before the mark") {
+				t.Fatalf("%s attaches: %+v, %v", who, ack, err)
+			}
+			replay := make([]byte, ack.Replay)
+			if _, err = io.ReadFull(term, replay); err != nil || string(replay) != "before the mark" {
+				t.Fatalf("%s's replay %q: %v", who, replay, err)
+			}
+		}
+		for _, o := range c.outsiders {
+			if !gated {
+				reads(o.name, o.id)
+				continue
+			}
+			if _, ack, err := c.attach(t, o.id, false); err == nil || ack.Code != protocol.CodeDenied || ack.Error != c.line {
+				t.Errorf("%s attaches: %+v, %v", o.name, ack, err)
+			}
+		}
+		reads("the owner", c.member.ID)
+	})
+}
+
 func TestCarriedAttachClosesOnAnOutsider(t *testing.T) {
-	for _, framed := range []bool{false, true} {
-		t.Run(fmt.Sprintf("framed=%v", framed), func(t *testing.T) {
-			c := newCarriedStreamEnv(t)
-			term, _, err := c.attach(t, c.outsiders[0].id, framed)
-			if err != nil {
-				t.Fatal(err)
-			}
-			c.pty.out <- []byte("before the mark")
-			tr := &protocol.TerminalReader{Reader: term}
-			read := func(p []byte) (int, error) {
-				if !framed {
-					return term.Read(p)
+	eachGate(t, func(t *testing.T, gated bool) {
+		for _, framed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("framed=%v", framed), func(t *testing.T) {
+				c := newCarriedStreamEnv(t)
+				term, _, err := c.attach(t, c.outsiders[0].id, framed)
+				if err != nil {
+					t.Fatal(err)
 				}
-				n, _, err := tr.Read(p)
-				return n, err
-			}
-			got := make([]byte, len("before the mark"))
-			if _, err = io.ReadFull(readerFunc(read), got); err != nil || string(got) != "before the mark" {
-				t.Fatalf("output before the mark %q: %v", got, err)
-			}
-			c.carry(t, c.run.ID)
-			c.pty.out <- []byte("after the mark")
-			var rest []byte
-			buf := make([]byte, 256)
-			var exit *protocol.RemoteExitError
-			for {
-				n, rerr := read(buf)
-				rest = append(rest, buf[:n]...)
-				if framed && tr.Control != nil {
-					if tr.Control.Code != protocol.CodeDenied || tr.Control.Error != c.line {
-						t.Fatalf("control record %+v", tr.Control)
+				tr := &protocol.TerminalReader{Reader: term}
+				read := func(p []byte) (int, error) {
+					if !framed {
+						return term.Read(p)
 					}
-					rest = append(rest, tr.Control.Error...)
+					n, _, err := tr.Read(p)
+					return n, err
 				}
-				if rerr != nil {
-					if !errors.As(rerr, &exit) || exit.Status != 1 {
-						t.Fatalf("stream end: %v", rerr)
+				output := func(text string) {
+					t.Helper()
+					c.pty.out <- []byte(text)
+					got := make([]byte, len(text))
+					if _, err := io.ReadFull(readerFunc(read), got); err != nil || string(got) != text {
+						t.Fatalf("output %q: %v", got, err)
 					}
-					break
 				}
-			}
-			want := c.line + "\r\n"
-			if framed {
-				want = c.line
-			}
-			if string(rest) != want {
-				t.Fatalf("after the mark the outsider reads %q, want %q", rest, want)
-			}
-		})
-	}
+				output("before the mark")
+				c.carry(t, c.run.ID)
+				if !gated {
+					output("after the mark")
+					return
+				}
+				c.pty.out <- []byte("after the mark")
+				var rest []byte
+				buf := make([]byte, 256)
+				var exit *protocol.RemoteExitError
+				for {
+					n, rerr := read(buf)
+					rest = append(rest, buf[:n]...)
+					if framed && tr.Control != nil {
+						if tr.Control.Code != protocol.CodeDenied || tr.Control.Error != c.line {
+							t.Fatalf("control record %+v", tr.Control)
+						}
+						rest = append(rest, tr.Control.Error...)
+					}
+					if rerr != nil {
+						if !errors.As(rerr, &exit) || exit.Status != 1 {
+							t.Fatalf("stream end: %v", rerr)
+						}
+						break
+					}
+				}
+				want := c.line + "\r\n"
+				if framed {
+					want = c.line
+				}
+				if string(rest) != want {
+					t.Fatalf("after the mark the outsider reads %q, want %q", rest, want)
+				}
+			})
+		}
+	})
 }
 
 type readerFunc func([]byte) (int, error)
@@ -192,51 +220,68 @@ type readerFunc func([]byte) (int, error)
 func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 
 func TestCarriedACPStreamReachesOnlyItsOwner(t *testing.T) {
-	c := newCarriedStreamEnv(t)
-	c.runs.acpStream = scheduler.ACPStream{Replay: []acphost.Item{{Seq: 1, Kind: acphost.KindTurnStart}}, Items: make(chan acphost.Item)}
-	c.carry(t, c.acpRun.ID)
-	for _, o := range c.outsiders {
-		_, ack, err := c.srv.Local(o.id).ACP(t.Context(), protocol.ACPStreamRequest{RunID: string(c.acpRun.ID)})
-		if err == nil || ack.Code != protocol.CodeDenied || ack.Error != c.line {
-			t.Errorf("%s opens the stream: %+v, %v", o.name, ack, err)
+	eachGate(t, func(t *testing.T, gated bool) {
+		c := newCarriedStreamEnv(t)
+		c.runs.acpStream = scheduler.ACPStream{Replay: []acphost.Item{{Seq: 1, Kind: acphost.KindTurnStart}}, Items: make(chan acphost.Item)}
+		c.carry(t, c.acpRun.ID)
+		reads := func(who string, member domain.MemberID) {
+			stream, ack, err := c.srv.Local(member).ACP(t.Context(), protocol.ACPStreamRequest{RunID: string(c.acpRun.ID)})
+			if err != nil || ack.Replay != 1 {
+				t.Fatalf("%s opens the stream: %+v, %v", who, ack, err)
+			}
+			defer func() { _ = stream.Close() }()
+			if f := readFrames(t, bufio.NewReader(stream), 1)[0]; f.Seq != 1 {
+				t.Fatalf("%s's replay %+v", who, f)
+			}
 		}
-	}
-	stream, ack, err := c.srv.Local(c.member.ID).ACP(t.Context(), protocol.ACPStreamRequest{RunID: string(c.acpRun.ID)})
-	if err != nil || ack.Replay != 1 {
-		t.Fatalf("the owner opens the stream: %+v, %v", ack, err)
-	}
-	defer func() { _ = stream.Close() }()
-	if f := readFrames(t, bufio.NewReader(stream), 1)[0]; f.Seq != 1 {
-		t.Fatalf("the owner's replay %+v", f)
-	}
+		for _, o := range c.outsiders {
+			if !gated {
+				reads(o.name, o.id)
+				continue
+			}
+			_, ack, err := c.srv.Local(o.id).ACP(t.Context(), protocol.ACPStreamRequest{RunID: string(c.acpRun.ID)})
+			if err == nil || ack.Code != protocol.CodeDenied || ack.Error != c.line {
+				t.Errorf("%s opens the stream: %+v, %v", o.name, ack, err)
+			}
+		}
+		reads("the owner", c.member.ID)
+	})
 }
 
 func TestCarriedACPStreamClosesOnAnOutsider(t *testing.T) {
-	c := newCarriedStreamEnv(t)
-	live := make(chan acphost.Item)
-	c.runs.acpStream = scheduler.ACPStream{Items: live}
-	stream, _, err := c.srv.Local(c.outsiders[0].id).ACP(t.Context(), protocol.ACPStreamRequest{RunID: string(c.acpRun.ID)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = stream.Close() }()
-	r := bufio.NewReader(stream)
-	live <- acphost.Item{Seq: 1, Kind: acphost.KindTurnStart}
-	if f := readFrames(t, r, 1)[0]; f.Seq != 1 {
-		t.Fatalf("frame before the mark %+v", f)
-	}
-	c.carry(t, c.acpRun.ID)
-	live <- acphost.Item{Seq: 2, Kind: acphost.KindTurnEnd, StopReason: "after the mark"}
-	line, err := protocol.ReadLine(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var ctl protocol.DashAttachControl
-	if err = json.Unmarshal(line, &ctl); err != nil || ctl.Code != protocol.CodeDenied || ctl.Error != c.line || strings.Contains(string(line), "after the mark") {
-		t.Fatalf("after the mark the outsider reads %s (%v)", line, err)
-	}
-	var exit *protocol.RemoteExitError
-	if _, err = r.ReadByte(); !errors.As(err, &exit) || exit.Status != 1 {
-		t.Fatalf("stream end: %v", err)
-	}
+	eachGate(t, func(t *testing.T, gated bool) {
+		c := newCarriedStreamEnv(t)
+		live := make(chan acphost.Item)
+		c.runs.acpStream = scheduler.ACPStream{Items: live}
+		stream, _, err := c.srv.Local(c.outsiders[0].id).ACP(t.Context(), protocol.ACPStreamRequest{RunID: string(c.acpRun.ID)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = stream.Close() }()
+		r := bufio.NewReader(stream)
+		live <- acphost.Item{Seq: 1, Kind: acphost.KindTurnStart}
+		if f := readFrames(t, r, 1)[0]; f.Seq != 1 {
+			t.Fatalf("frame before the mark %+v", f)
+		}
+		c.carry(t, c.acpRun.ID)
+		live <- acphost.Item{Seq: 2, Kind: acphost.KindTurnEnd, StopReason: "after the mark"}
+		if !gated {
+			if f := readFrames(t, r, 1)[0]; f.Seq != 2 || !strings.Contains(string(f.Item), "after the mark") {
+				t.Fatalf("frame after the mark %+v", f)
+			}
+			return
+		}
+		line, err := protocol.ReadLine(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ctl protocol.DashAttachControl
+		if err = json.Unmarshal(line, &ctl); err != nil || ctl.Code != protocol.CodeDenied || ctl.Error != c.line || strings.Contains(string(line), "after the mark") {
+			t.Fatalf("after the mark the outsider reads %s (%v)", line, err)
+		}
+		var exit *protocol.RemoteExitError
+		if _, err = r.ReadByte(); !errors.As(err, &exit) || exit.Status != 1 {
+			t.Fatalf("stream end: %v", err)
+		}
+	})
 }
