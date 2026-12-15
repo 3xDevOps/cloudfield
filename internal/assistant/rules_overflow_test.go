@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -110,6 +111,28 @@ func TestGateOrderPinned(t *testing.T) {
 	if card == nil || card.AskedBy == nil || card.AskedBy.RuleID != "rul-msg" || st.applied["rul-msg"] != 1 {
 		t.Fatalf("with no private-read gate: card = %+v, applied %v; want the narrowing before auto-approval", card, st.applied)
 	}
+
+	t.Run("authority first", func(t *testing.T) {
+		svc.cfg.Memory = true
+		unattended := svc.member("m1")
+		unattended.mu.Lock()
+		unattended.running = ""
+		unattended.mu.Unlock()
+		defer inTurn(unattended)
+		c := inject()
+		c.OtherMember = true
+		err := svc.approver(unattended)(t.Context(), c)
+		var pe *protocol.Error
+		if !errors.As(err, &pe) || pe.Code != protocol.CodeDenied || !strings.HasPrefix(pe.Message, protocol.MethodRunInject+" was not run: ") {
+			t.Fatalf("a call authority refuses = %v; want the refusal, not a card", err)
+		}
+		if n := pendingCount(t, svc, unattended); n != 0 || st.applied["rul-msg"] != 1 {
+			t.Fatalf("a refusal raised %d cards, applied %v", n, st.applied)
+		}
+	})
+	t.Run("level before private-read", func(t *testing.T) {
+		t.Skip("the context-level gate is release W's (W-17); its row joins this test when W merges")
+	})
 }
 
 // The rules the overflow hold holds are exactly the rules MEMORY.md left
