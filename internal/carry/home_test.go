@@ -230,3 +230,26 @@ func TestHomeViewGateWalk(t *testing.T) {
 		}
 	})
 }
+
+// The Cloudfield client's own login directories are hidden whole, and one
+// reached through a symlink keeps the sandbox unconfined.
+func TestHomeViewHidesTheCloudfieldClientLogin(t *testing.T) {
+	home := writeHome(t, map[string]string{
+		".config/cloudfield/device-key": "made-up key\n",
+		".config/aether/config.json":    "{}\n",
+	})
+	hidden, err := HiddenHomePaths(home, "", nil)
+	if err != nil || !slices.Contains(hidden, ".config/cloudfield") || !slices.Contains(hidden, ".config/aether") {
+		t.Fatalf("hidden = %v, %v; want both client directories", hidden, err)
+	}
+	linked := writeHome(t, map[string]string{"elsewhere/device-key": "made-up key\n"})
+	if err := os.MkdirAll(filepath.Join(linked, ".config"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../elsewhere", filepath.Join(linked, ".config", "cloudfield")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := HomeReason(linked, "", nil); err != nil || got != reason.HomeLinks {
+		t.Errorf("HomeReason = %q, %v; want %q", got, err, reason.HomeLinks)
+	}
+}

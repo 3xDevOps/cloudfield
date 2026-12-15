@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/3xDevOps/cloudfield/internal/carry/credscan"
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
@@ -35,6 +36,10 @@ var alwaysHidden = []string{
 	".git-credential-cache/socket", ".cache/git/credential/socket",
 	".netrc", "_netrc", ".copilot/config.json",
 }
+
+// hiddenDirs are directories a confined sandbox never sees, whole: SSH
+// keys and the Cloudfield client's own login.
+var hiddenDirs = []string{".ssh", ".config/cloudfield", ".config/aether"}
 
 // gitConfigs are the git configuration files of a home; each may include
 // more.
@@ -74,7 +79,7 @@ func HomeView(homePath, upper string, env map[string]string, confined bool, agen
 }
 
 // HiddenHomePaths lists the paths of the member home at homePath that a
-// confined sandbox never sees: alwaysHidden but agentLogins, .ssh whole,
+// confined sandbox never sees: alwaysHidden but agentLogins, hiddenDirs,
 // and each git configuration file credscan.GitConfigs finds a credential
 // in. A path is never followed through a symlink: a symlink on the way to
 // one, one that is a symlink or has another name, or a git configuration
@@ -82,7 +87,8 @@ func HomeView(homePath, upper string, env map[string]string, confined bool, agen
 // *credscan.Unreadable. upper is the upper layer of the home's overlay that
 // earlier starts of the sandbox left, or "" for none: the paths are found
 // in the view the overlay shows, with a placeholder an earlier start left
-// read as the home's own file, and .ssh in the overlay hidden too.
+// read as the home's own file, and a hidden directory in the overlay hidden
+// too.
 func HiddenHomePaths(homePath, upper string, agentLogins []string) ([]string, error) {
 	lower, err := os.OpenRoot(homePath)
 	if err != nil {
@@ -90,7 +96,7 @@ func HiddenHomePaths(homePath, upper string, agentLogins []string) ([]string, er
 	}
 	defer func() { _ = lower.Close() }()
 	var home credscan.Tree = lower
-	var overlaySSH bool
+	inOverlay := map[string]bool{}
 	if upper != "" {
 		top, openErr := os.OpenRoot(upper)
 		switch {
@@ -101,10 +107,12 @@ func HiddenHomePaths(homePath, upper string, agentLogins []string) ([]string, er
 				return nil, leftErr
 			}
 			home = credscan.Layers{Upper: top, Lower: lower, Lowered: left}
-			if _, sshErr := top.Lstat(".ssh"); sshErr == nil {
-				overlaySSH = !slices.Contains(left, ".ssh")
-			} else if !errors.Is(sshErr, fs.ErrNotExist) {
-				return nil, fmt.Errorf("read .ssh in the home overlay: %w", sshErr)
+			for _, rel := range hiddenDirs {
+				if _, dirErr := top.Lstat(rel); dirErr == nil {
+					inOverlay[rel] = !slices.Contains(left, rel)
+				} else if !errors.Is(dirErr, fs.ErrNotExist) && !errors.Is(dirErr, syscall.ENOTDIR) {
+					return nil, fmt.Errorf("read %s in the home overlay: %w", rel, dirErr)
+				}
 			}
 		case !errors.Is(openErr, fs.ErrNotExist):
 			return nil, fmt.Errorf("open the home overlay: %w", openErr)
@@ -116,12 +124,15 @@ func HiddenHomePaths(homePath, upper string, agentLogins []string) ([]string, er
 			return nil, &HideError{Path: rel, Err: err}
 		}
 	}
-	ssh, err := sshDir(lower)
-	if err != nil {
-		return nil, &HideError{Path: ".ssh", Err: err}
-	}
-	if ssh == nil && overlaySSH {
-		ssh = []string{".ssh"}
+	var dirs []string
+	for _, rel := range hiddenDirs {
+		held, dirErr := hiddenDir(lower, rel)
+		if dirErr != nil {
+			return nil, &HideError{Path: rel, Err: dirErr}
+		}
+		if held || inOverlay[rel] {
+			dirs = append(dirs, rel)
+		}
 	}
 	configs, err := credscan.GitConfigs(home, gitConfigs, true)
 	if err != nil {
@@ -131,7 +142,7 @@ func HiddenHomePaths(homePath, upper string, agentLogins []string) ([]string, er
 		}
 		return nil, &HideError{Path: rel, Err: err}
 	}
-	return append(append(hidden, ssh...), configs...), nil
+	return append(append(hidden, dirs...), configs...), nil
 }
 
 // HomeReason is reason.HomeLinks when HiddenHomePaths finds a path of the
@@ -161,20 +172,24 @@ func (e *HideError) Error() string {
 
 func (e *HideError) Unwrap() error { return e.Err }
 
-// sshDir is .ssh, hidden whole, when the home holds it. A file in it
-// with a second name elsewhere would stay in view there.
-func sshDir(home *os.Root) ([]string, error) {
-	info, err := home.Lstat(".ssh")
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+// hiddenDir reports whether the home holds rel, a directory hidden whole.
+// A file in it with a second name elsewhere would stay in view there.
+func hiddenDir(home *os.Root, rel string) (bool, error) {
+	parts := strings.Split(rel, "/")
+	for i := range parts {
+		p := strings.Join(parts[:i+1], "/")
+		info, err := home.Lstat(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if !info.IsDir() {
+			return false, &credscan.Unreadable{Path: rel, Why: p + " is not a plain directory"}
+		}
 	}
-	if err != nil {
-		return nil, err
-	}
-	if !info.IsDir() {
-		return nil, &credscan.Unreadable{Path: ".ssh", Why: "it is not a plain directory"}
-	}
-	err = fs.WalkDir(home.FS(), ".ssh", func(rel string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(home.FS(), rel, func(name string, d fs.DirEntry, err error) error {
 		if err != nil || !d.Type().IsRegular() {
 			return err
 		}
@@ -183,14 +198,11 @@ func sshDir(home *os.Root) ([]string, error) {
 			return err
 		}
 		if credscan.OtherNames(info) {
-			return &credscan.Unreadable{Path: rel, Why: "it has another name in the home"}
+			return &credscan.Unreadable{Path: name, Why: "it has another name in the home"}
 		}
 		return nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	return []string{".ssh"}, nil
+	return err == nil, err
 }
 
 // ClearForgeTokens sets empty, in env, the ForgeTokenVariables and every
