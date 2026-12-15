@@ -138,6 +138,12 @@ var cannedReplies = map[string]string{
 	protocol.MethodPRQueue: `{"repository":"acme/` + screenToken + `","head":"` + screenToken + `","removal":{"at":"` + screenToken + `","reason":"` + screenToken + `"},` +
 		`"entries":[{"position":1,"number":7,"state":"` + screenToken + `","enqueued_at":"` + screenToken + `","title":"Fix ` + screenToken + `"}],` +
 		`"read_as":"` + screenToken + `","account":"` + screenToken + `"}`,
+
+	protocol.MethodDevArtifactList: `{"artifacts":[{"id":"` + screenToken + `","source":"` + screenToken + `","terminal_id":"` + screenToken + `","page_id":"` + screenToken + `",` +
+		`"url":"https://app.example/` + screenToken + `","captured_at":"` + screenToken + `","content_type":"` + screenToken + `","bytes":1}],"next":"` + screenToken + `","truncated":true}`,
+	protocol.MethodCaptureImage: `{"artifact":{"id":"` + screenToken + `","source":"` + screenToken + `","terminal_id":"` + screenToken + `","page_id":"` + screenToken + `",` +
+		`"url":"https://app.example/` + screenToken + `","captured_at":"` + screenToken + `","content_type":"` + screenToken + `","bytes":1},` +
+		`"sha256":"` + screenToken + `","refusal":"` + screenToken + `","data":"` + capturePNG + `"}`,
 }
 
 // cannedParams are the params a method of cannedReplies is called with

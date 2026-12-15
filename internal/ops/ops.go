@@ -281,6 +281,10 @@ func opOf[In any](name, title string, scope Scope, idempotent bool, next, does s
 					m["write"] = writeDone
 				}
 			}
+			var picture []mcp.Content
+			if p, ok := out.(pictured); ok {
+				out, picture = p.result, []mcp.Content{&mcp.ImageContent{Data: p.png, MIMEType: "image/png"}}
+			}
 			b, err := json.Marshal(out)
 			if err != nil {
 				return failed(fmt.Errorf("encode result: %w", err)), nil, nil
@@ -289,7 +293,7 @@ func opOf[In any](name, title string, scope Scope, idempotent bool, next, does s
 			if summary != "" {
 				text = summary + "\n" + text
 			}
-			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, out, nil
+			return &mcp.CallToolResult{Content: append([]mcp.Content{&mcp.TextContent{Text: text}}, picture...)}, out, nil
 		})
 	}
 	return Op{Name: name, Title: title, Scope: scope, Idempotent: idempotent, Does: does, add: add}
@@ -433,6 +437,7 @@ var Ops = slices.Concat(
 	linearOps,
 	screensOps,
 	pullRequestOps,
+	captureOps,
 )
 
 // RegisterConnector adds to srv the ops a ChatGPT or Claude connector

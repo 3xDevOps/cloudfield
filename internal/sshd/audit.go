@@ -169,6 +169,9 @@ var assistantReads = map[string]bool{
 
 	protocol.MethodPRCheckLog: true,
 	protocol.MethodPRQueue:    true,
+
+	protocol.MethodDevArtifactList: true,
+	protocol.MethodCaptureImage:    true,
 }
 
 type auditNoteKey struct{}
