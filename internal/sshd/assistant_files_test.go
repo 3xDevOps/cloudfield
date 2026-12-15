@@ -19,8 +19,9 @@ import (
 
 // assistantFilesSocket serves the member's assistant tool socket, with
 // assistant-access on, in front of this server and a session checkout
-// holding files; it returns the socket and the params naming the checkout.
-func assistantFilesSocket(t *testing.T, files map[string]string) (string, protocol.FilesTreeParams) {
+// holding files; it returns the socket, the params naming the checkout and
+// the checkout's path.
+func assistantFilesSocket(t *testing.T, files map[string]string) (string, protocol.FilesTreeParams, string) {
 	t.Helper()
 	root := t.TempDir()
 	engine, err := gitengine.New(gitengine.Config{ReposDir: filepath.Join(root, "repos"), CheckoutsDir: filepath.Join(root, "checkouts")})
@@ -66,7 +67,7 @@ func assistantFilesSocket(t *testing.T, files map[string]string) (string, protoc
 			t.Errorf("Serve: %v", err)
 		}
 	})
-	return sock, protocol.FilesTreeParams{WorkspaceID: string(e.ws.ID), RunID: string(e.run.ID)}
+	return sock, protocol.FilesTreeParams{WorkspaceID: string(e.ws.ID), RunID: string(e.run.ID)}, checkout
 }
 
 const testPrivateKey = "-----BEGIN OPENSSH PRIVATE KEY-----\nAAAAtestonly\n-----END OPENSSH PRIVATE KEY-----\n"
@@ -81,7 +82,7 @@ func TestReadingACredentialFileIsRefusedOnTheSocket(t *testing.T) {
 		files[name] = "TOKEN=x\n"
 	}
 	files["notes.txt"] = "keep this\n" + testPrivateKey
-	sock, at := assistantFilesSocket(t, files)
+	sock, at, _ := assistantFilesSocket(t, files)
 	for _, name := range refused {
 		err := coordtransport.Call(t.Context(), sock, protocol.MethodFilesRead, protocol.FilesReadParams{WorkspaceID: at.WorkspaceID, RunID: at.RunID, Path: name}, nil)
 		if err == nil || !strings.Contains(err.Error(), "credential file: not read") {
@@ -97,7 +98,7 @@ func TestReadingACredentialFileIsRefusedOnTheSocket(t *testing.T) {
 // TestTreeAndFindLeaveOutCredentialFilesAtAnyDepth: files.tree and
 // files.find on the socket list no credential file, at the root or below.
 func TestTreeAndFindLeaveOutCredentialFilesAtAnyDepth(t *testing.T) {
-	sock, at := assistantFilesSocket(t, map[string]string{
+	sock, at, _ := assistantFilesSocket(t, map[string]string{
 		"README.md": "x", ".env": "x", "build/.netrc": "x", "build/out.txt": "x", "x/.ssh/id_ed25519": "x", "x/.ssh/id_ed25519.pub": "x",
 		"certs/server.key": "x", "y/.config/gh/hosts.yml": "x", "y/.config/gh/config.yml": "x",
 	})
@@ -134,12 +135,52 @@ func TestTreeAndFindLeaveOutCredentialFilesAtAnyDepth(t *testing.T) {
 	}
 }
 
+// TestALinkToACredentialFileIsNotRead: in a checkout where notes.md links
+// to .env and keys links to a credential folder, neither is read, listed
+// as a file or found on the assistant's socket.
+func TestALinkToACredentialFileIsNotRead(t *testing.T) {
+	sock, at, checkout := assistantFilesSocket(t, map[string]string{"README.md": "x", ".env": "TOKEN=x\n", "home/.ssh/known_hosts": "TOKEN=x\n"})
+	for link, target := range map[string]string{"notes.md": ".env", "keys": filepath.Join("home", ".ssh")} {
+		if err := os.Symlink(target, filepath.Join(checkout, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"notes.md", "keys/known_hosts"} {
+		var read protocol.FilesReadResult
+		err := coordtransport.Call(t.Context(), sock, protocol.MethodFilesRead, protocol.FilesReadParams{WorkspaceID: at.WorkspaceID, RunID: at.RunID, Path: name}, &read)
+		if err == nil || strings.Contains(read.Content, "TOKEN") {
+			t.Errorf("files.read %s = %+v, %v; want it refused", name, read, err)
+		}
+	}
+	for _, dir := range []string{"", "keys"} {
+		at.Path = dir
+		var tree protocol.FilesTreeResult
+		if err := coordtransport.Call(t.Context(), sock, protocol.MethodFilesTree, at, &tree); err != nil {
+			t.Fatalf("files.tree %q: %v", dir, err)
+		}
+		for _, entry := range tree.Entries {
+			if entry.Name == "notes.md" || entry.Name == "known_hosts" || entry.Name == "keys" {
+				t.Errorf("files.tree %q lists %+v", dir, entry)
+			}
+		}
+	}
+	var find protocol.FilesFindResult
+	if err := coordtransport.Call(t.Context(), sock, protocol.MethodFilesFind, protocol.FilesFindParams{WorkspaceID: at.WorkspaceID, RunID: at.RunID}, &find); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range find.Paths {
+		if p == "notes.md" || strings.HasPrefix(p, "keys") {
+			t.Errorf("files.find lists %s", p)
+		}
+	}
+}
+
 // TestAPathOutsideTheCheckoutIsRefusedByTheServer: an absolute path is
 // refused, and a relative path that leaves the checkout passes the
 // socket's screen and is refused by the server's handler, which reads
 // nothing.
 func TestAPathOutsideTheCheckoutIsRefusedByTheServer(t *testing.T) {
-	sock, at := assistantFilesSocket(t, map[string]string{"README.md": "x"})
+	sock, at, _ := assistantFilesSocket(t, map[string]string{"README.md": "x"})
 	if err := coordtransport.Call(t.Context(), sock, protocol.MethodFilesRead, protocol.FilesReadParams{WorkspaceID: at.WorkspaceID, RunID: at.RunID, Path: "/etc/hostname"}, nil); err == nil {
 		t.Error("files.read /etc/hostname = nil, want it refused")
 	}
