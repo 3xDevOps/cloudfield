@@ -153,6 +153,28 @@ func TestTeamNoteDeletePurgesStoredQuotes(t *testing.T) {
 	}
 }
 
+func TestTeamShareRequiresSelectedVersion(t *testing.T) {
+	f := newPeerMemory(t)
+	enableTeamForTest(t, f.DB)
+	ctx := t.Context()
+	w := personWrite(memstore.KindContext, f.r.Topic, "Short queue")
+	w.WorkspaceID = f.r.Workspace
+	e := mustPut(t, f.DB, f.r.To, w)
+	_, next, err := f.DB.EditMemoryEntry(ctx, f.r.To, e.ID, e.Version, memstore.Edit{Body: ptr("Long queue")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range []int{-1, 0, e.Version} {
+		if _, shareErr := f.DB.SetMemoryShare(ctx, f.r.To, e.ID, memstore.ShareShareable, version, string(f.bDevice.ID)); !errors.Is(shareErr, ErrConflict) {
+			t.Fatalf("version %d = %v", version, shareErr)
+		}
+	}
+	f.count(t, "assistant_memory_versions WHERE change='share'", 0)
+	if _, err = f.DB.SetMemoryShare(ctx, f.r.To, e.ID, memstore.ShareShareable, next.Version, string(f.bDevice.ID)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestChangedBodyNeedsNewShare(t *testing.T) {
 	for _, change := range []string{"edit", "put", "workspace", "restore"} {
 		t.Run(change, func(t *testing.T) {
