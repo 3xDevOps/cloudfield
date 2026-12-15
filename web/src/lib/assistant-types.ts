@@ -1,5 +1,6 @@
 // Wire types of assistant.* and /ws/assistant (internal/protocol/assistant.go).
 
+import type { DailyCard } from '@/lib/daily-card'
 import type { SessionFrame } from '@/lib/session-types'
 import type { WatchTarget } from '@/lib/types'
 
@@ -51,6 +52,8 @@ export interface AssistantConfirmation {
   origin?: AssistantOrigin
   /** The card saves, forgets or sends a saved preference: notifications show only what kind of action it is. */
   private?: boolean
+  /** A daily action's card: drawn in place of the param rows. */
+  daily?: DailyCard
 }
 
 /** One prompt of the member's queue; its id names the turn it runs. */
