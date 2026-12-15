@@ -1,0 +1,47 @@
+package push
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+)
+
+func TestAssistantWakePushOpensItsURL(t *testing.T) {
+	h := newHarness(t)
+	phone := newBrowser(t)
+	got := make(chan message, 1)
+	service := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		plain, err := phone.open(body)
+		var m message
+		if err == nil {
+			err = json.Unmarshal(plain, &m)
+		}
+		if err != nil {
+			t.Errorf("message %q: %v", plain, err)
+		}
+		got <- m
+		w.WriteHeader(http.StatusCreated)
+	}))
+	t.Cleanup(service.Close)
+	if err := h.svc.Subscribe(h.ctx, h.ada.ID, service.URL+"/send/device", phone.p256dh(), phone.authKey()); err != nil {
+		t.Fatalf("Subscribe: %v", err)
+	}
+	h.svc.Active(h.ada.ID)
+
+	frees := time.Date(2026, 12, 15, 9, 12, 0, 0, time.UTC)
+	if err := h.svc.AssistantWake(h.ctx, h.ada.ID, WakeBudgetReached(100, frees)); err != nil {
+		t.Fatalf("AssistantWake: %v", err)
+	}
+	m := <-got
+	want := "Your Assistant prepared 100 times in 24 hours. Until 09:12 UTC your sessions' questions come to you without its pick."
+	if m.Title != "Assistant: wake budget reached" || m.Body != want || m.URL != AssistantLink || m.Tag != "assistant:budget:wake:over" || !m.Notice {
+		t.Fatalf("push = %+v; want the limit push opening %s, tagged by its topic, as a notice, while the dashboard is open", m, AssistantLink)
+	}
+	if w := WakeBudgetWarning(80, 100); w.Topic != TopicWakeBudgetWarn || w.Body != "Your Assistant prepared 80 of 100 times in 24 hours." {
+		t.Fatalf("warning = %+v", w)
+	}
+}

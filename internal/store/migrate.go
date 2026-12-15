@@ -3626,6 +3626,27 @@ ALTER TABLE workspaces ADD COLUMN branch_prefix TEXT;
 	`
 ALTER TABLE runs ADD COLUMN last_used_at INTEGER;
 `,
+	// v166: what a member's Assistant did without a card, one row per
+	// counted thing so a repeat counts once (store/assistant_budget.go),
+	// and the notices a member was sent about it, at most one per topic a
+	// day.
+	`
+CREATE TABLE assistant_budget_charges (
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	kind TEXT NOT NULL,
+	ref TEXT NOT NULL,
+	tree_root TEXT NOT NULL DEFAULT '',
+	at INTEGER NOT NULL,
+	PRIMARY KEY (member_id, kind, ref)
+);
+CREATE INDEX idx_assistant_budget_charges_window ON assistant_budget_charges(member_id, kind, at);
+CREATE TABLE assistant_wake_notices (
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	topic TEXT NOT NULL,
+	sent_at INTEGER NOT NULL,
+	PRIMARY KEY (member_id, topic)
+);
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
