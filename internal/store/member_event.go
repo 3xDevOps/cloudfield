@@ -77,8 +77,9 @@ type MemberEventStore interface {
 	// MoveMemberEvent moves the member's event for needKey from state from
 	// to state to and reports whether it was in from.
 	MoveMemberEvent(ctx context.Context, member domain.MemberID, needKey, from, to string, at time.Time) (bool, error)
-	// SettleMemberEvent moves the member's open, inbox or woken event for
-	// needKey to handled, out of its batch, and reports whether it moved.
+	// SettleMemberEvent moves the member's open, inbox, woken or over-budget
+	// event for needKey to handled, out of its batch, and reports whether it
+	// moved.
 	SettleMemberEvent(ctx context.Context, member domain.MemberID, needKey string, at time.Time) (bool, error)
 	// OpenMemberEvents lists the member's open events, oldest first.
 	OpenMemberEvents(ctx context.Context, member domain.MemberID) ([]*MemberEvent, error)
@@ -179,8 +180,8 @@ func (d *DB) SettleMemberEvent(ctx context.Context, member domain.MemberID, need
 		return false, fmt.Errorf("store: settle member event: %w", err)
 	}
 	res, err := d.db.ExecContext(ctx, `UPDATE member_events SET state = ?, handled_at = ?, batch_id = NULL
-		WHERE member_id = ? AND need_key = ? AND state IN (?, ?, ?)`,
-		MemberEventHandled, when, member, needKey, MemberEventOpen, MemberEventInbox, MemberEventWoken)
+		WHERE member_id = ? AND need_key = ? AND state IN (?, ?, ?, ?)`,
+		MemberEventHandled, when, member, needKey, MemberEventOpen, MemberEventInbox, MemberEventWoken, MemberEventOverBudget)
 	if err != nil {
 		return false, fmt.Errorf("store: settle member event %s for %s: %w", needKey, member, err)
 	}

@@ -337,3 +337,45 @@ func TestANeedOfASessionHandedOffWhileRecordingIsNotTheFormerOwners(t *testing.T
 		t.Fatalf("former owner's batches = %+v, %v; want none", batches, err)
 	}
 }
+
+// A closed question settles its event, out of any batch, whether the
+// member still uses the Assistant, the level of a new event can be read,
+// or the event went over budget.
+func TestAClosedQuestionSettlesItsEventWhateverItsRouting(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		after func(f *wakeFixture, need string)
+	}{
+		{"assistant off", func(f *wakeFixture, _ string) {
+			if err := f.db.PutAssistantSettings(f.ctx, f.member, store.AssistantSettings{Off: true}); err != nil {
+				f.t.Fatal(err)
+			}
+		}},
+		{"level unreadable", func(f *wakeFixture, _ string) {
+			f.rec.Level = func(context.Context, domain.MemberID, string, *domain.Run) (string, error) {
+				return "", errors.New("level read failed")
+			}
+		}},
+		{"over budget", func(f *wakeFixture, need string) {
+			if moved, err := f.db.MoveMemberEvent(f.ctx, f.member, need, store.MemberEventOpen, store.MemberEventOverBudget, f.now); err != nil || !moved {
+				f.t.Fatalf("move over budget = %v, %v", moved, err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newWakeFixture(t)
+			f.question("q1", store.MemberEventPayload{Urgency: "blocking"})
+			need := domain.QuestionNeed("q1")
+			if e := f.event(need); e == nil || e.State != store.MemberEventOpen || e.BatchID == "" {
+				t.Fatalf("event = %+v; want open in a batch", e)
+			}
+			tc.after(f, need)
+			f.question("q1", store.MemberEventPayload{Settled: "answered"})
+			if e := f.event(need); e == nil || e.State != store.MemberEventHandled || e.BatchID != "" {
+				t.Fatalf("event once answered = %+v; want handled, out of any batch", e)
+			}
+		})
+	}
+}

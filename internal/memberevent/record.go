@@ -71,10 +71,17 @@ func New(st Store) *Recorder { return &Recorder{Store: st, Now: time.Now} }
 // Record routes e and records it once per need, for a member who uses
 // grants, or with Wake on the Assistant; for anyone else it does nothing.
 // A need recorded before stays as it was routed, unless e settles it: then
-// an open, inbox or woken event becomes handled. A needs-input report in a workspace with questions on records
-// nothing: coord files its question with the report, and that question's
-// event is the need's one.
+// an open, inbox, woken or over-budget event becomes handled, out of its
+// batch, whoever the member is now. A needs-input report in a workspace
+// with questions on records nothing: coord files its question with the
+// report, and that question's event is the need's one.
 func (r *Recorder) Record(ctx context.Context, e Event) error {
+	if e.Payload.Settled != "" {
+		moved, err := r.Store.SettleMemberEvent(ctx, e.Member, e.NeedKey, r.Now())
+		if err != nil || moved {
+			return err
+		}
+	}
 	engaged, err := r.Store.DelegateEngaged(ctx, e.Member)
 	if err != nil {
 		return fmt.Errorf("record event %s: %w", e.NeedKey, err)
