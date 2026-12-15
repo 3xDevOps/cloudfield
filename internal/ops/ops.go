@@ -187,6 +187,9 @@ type Op struct {
 	// connector does.
 	Scope Scope
 	Tier  Tier
+	// Switch names the server option the Assistant offers the op under;
+	// empty offers it always.
+	Switch string
 	// Methods are every RPC method the op may call; a call to another fails.
 	Methods                []string
 	Idempotent             bool
@@ -402,7 +405,8 @@ func (o Op) description(s Surface) string {
 }
 
 // Ops is the registry: every op either surface serves.
-var Ops = slices.Concat(readOps, launchOps, changesOps, writeOps, controlOps, actOps, prOps, memoryOps, watchOps, askOps, assistantOps, preferenceOps)
+var Ops = slices.Concat(readOps, launchOps, changesOps, writeOps, controlOps, actOps, prOps, memoryOps, watchOps, askOps, assistantOps, preferenceOps,
+	myMemoryOps)
 
 // RegisterConnector adds to srv the ops a ChatGPT or Claude connector
 // serves whose scope is granted, so tools/list shows none the connector
@@ -411,9 +415,10 @@ func RegisterConnector(srv *mcp.Server, call Call, granted func(Scope) bool, lon
 	register(srv, Connector, call, long, func(o Op) bool { return o.Scope != "" && granted(o.Scope) })
 }
 
-// RegisterAssistant adds to srv every op the assistant offers.
-func RegisterAssistant(srv *mcp.Server, call Call) {
-	register(srv, Assistant, call, nil, func(o Op) bool { return o.Tier != TierNone })
+// RegisterAssistant adds to srv every op the assistant offers whose
+// switch, if it has one, on reports on.
+func RegisterAssistant(srv *mcp.Server, call Call, on func(sw string) bool) {
+	register(srv, Assistant, call, nil, func(o Op) bool { return o.Tier != TierNone && (o.Switch == "" || on(o.Switch)) })
 }
 
 func register(srv *mcp.Server, s Surface, call Call, long *LongCalls, offered func(Op) bool) {

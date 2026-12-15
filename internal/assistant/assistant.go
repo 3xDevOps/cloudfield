@@ -76,6 +76,9 @@ type Config struct {
 	Memory bool
 	// MemoryIndex is what MEMORY.md is rendered from; nil writes no MEMORY.md.
 	MemoryIndex MemoryIndex
+	// MemoryStore keeps the members' memory entries; the memory tools need
+	// it and Memory.
+	MemoryStore MemoryStore
 	// ConnectorScopes names the connector scopes, any one of which lets a
 	// connector call method; none for a method no connector may call.
 	ConnectorScopes func(method string) []string
@@ -175,6 +178,8 @@ type member struct {
 	// settings orders changes to the member's settings with the calls they
 	// decide.
 	settings sync.Mutex
+	// mem is the memory tools' state of the conversation running.
+	mem memoryState
 	// share orders turning view sharing off with the views it drops: a
 	// prompt holds it read-locked through its send.
 	share sync.RWMutex
@@ -567,7 +572,7 @@ func (s *Service) open(ctx context.Context, m *member, agent string, row *store.
 // toolServer is the member's tool socket server, which also runs the calls
 // of cards approved after their call stopped waiting.
 func (s *Service) toolServer(m *member) *tools.Server {
-	srv := &tools.Server{Caller: grantGate{Caller: s.preferenceCaller(m, actionCaller{Caller: s.cfg.Caller(m.id), s: s, m: m}), s: s, m: m}, Confirm: s.approver(m), Member: string(m.id),
+	srv := &tools.Server{Caller: grantGate{Caller: s.memoryCaller(m, s.preferenceCaller(m, actionCaller{Caller: s.cfg.Caller(m.id), s: s, m: m})), s: s, m: m}, Confirm: s.approver(m), Member: string(m.id),
 		View:      func() protocol.AssistantViewContextResult { return s.turnView(m) },
 		Delegates: func(ctx context.Context) (bool, error) { return s.cfg.Store.DelegateEngaged(ctx, m.id) }}
 	if s.watches != nil {
@@ -618,11 +623,15 @@ func (s *Service) openSession(ctx context.Context, m *member, agent string, laun
 	// The callback runs before Start returns; it learns its session then.
 	var own atomic.Pointer[acphost.Session]
 	profile, _ := harness.Lookup(agent)
+	mcpArgs := []string{"mcp", "--assistant"}
+	if s.cfg.Memory {
+		mcpArgs = append(mcpArgs, "--memory")
+	}
 	cfg := acphost.Config{
 		LogPath: s.logPath(m.id),
 		Cwd:     scheduler.AssistantCwd,
 		MCPServers: []acp.McpServer{{Stdio: &acp.McpServerStdio{
-			Name: "aether", Command: coordtransport.BinaryPath, Args: []string{"mcp", "--assistant"}, Env: []acp.EnvVariable{},
+			Name: "aether", Command: coordtransport.BinaryPath, Args: mcpArgs, Env: []acp.EnvVariable{},
 		}}},
 		SessionID:       resume,
 		ReplaceLost:     true,

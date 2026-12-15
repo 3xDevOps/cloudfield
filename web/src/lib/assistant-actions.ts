@@ -64,6 +64,8 @@ const toolMethods: Record<string, string | string[] | ((input: Record<string, un
   aether_discard_checkout: 'run.discard',
   aether_remember: 'assistant.remember',
   aether_forget: 'assistant.forget',
+  aether_my_memory_write: 'assistant.my_memory.write',
+  aether_my_memory_retire: 'assistant.my_memory.retire',
   aether_memory_add: 'memory.add',
   aether_memory_pin: (input) => (input.pin === false ? 'memory.unpin' : 'memory.pin'),
   aether_watch: (input) => (text(input.watch_id) ? 'watch.update' : 'watch.create'),
