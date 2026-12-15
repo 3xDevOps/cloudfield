@@ -97,7 +97,7 @@ export const core: Record<string, ToolRow> = {
     },
   },
   aether_close_session: { phrase: runVerb(['Close', 'Closed', 'Closing']) },
-  aether_mark_reviewed: { phrase: runVerb(['Mark', 'Marked', 'Marking'], ' reviewed') },
+  aether_mark_reviewed: { methods: 'run.review', phrase: runVerb(['Mark', 'Marked', 'Marking'], ' reviewed') },
   aether_my_preferences: { phrase: { verb: ['Read', 'Read', 'Reading'], object: () => 'your preferences' }, target: () => null },
 
   aether_list_sessions: { read: ['session list', 'session lists'] },

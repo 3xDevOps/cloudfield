@@ -1,8 +1,10 @@
 import { core } from './core'
+import { reads } from './reads'
 import type { ToolRow } from './row'
 
 export const toolRows: Record<string, ToolRow> = {
   ...core,
+  ...reads,
 }
 
 function column<K extends keyof ToolRow>(key: K): Record<string, NonNullable<ToolRow[K]>> {
