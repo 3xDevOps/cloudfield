@@ -12,12 +12,11 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// A carry request is a "permission" input request with RequestSessionID,
-// an ID starting with RequestPrefix, and the options domain.SudoAllow and
-// domain.SudoDeny.
+// A carry request is shown as the input request domain.CarrySessionID
+// describes.
 const (
-	RequestSessionID = "cloudfield-carry"
-	RequestPrefix    = "carry-"
+	RequestSessionID = domain.CarrySessionID
+	RequestPrefix    = domain.CarryRequestPrefix
 	RefusalPrefix    = "crf-"
 )
 
@@ -31,6 +30,7 @@ const (
 	RequestForcePush   RequestKind = "force_push"
 	RequestMerge       RequestKind = "merge"
 	RequestGitHubLogin RequestKind = "github_login"
+	RequestPublish     RequestKind = "publish"
 )
 
 // RequestState is where a request stands.
@@ -45,7 +45,10 @@ const (
 	RequestFailed    RequestState = "failed"
 )
 
-// Request is one row of carry_requests.
+// Request is one row of carry_requests. A merge request names the pull
+// request it was raised for: Repository, PRNumber, Head, Base, the Login
+// that merges and the MergeMethod. Rewritten is the number of commits a
+// force push rewrites, shown in its title and not stored.
 type Request struct {
 	ID            string
 	RunID         domain.RunID
@@ -55,6 +58,12 @@ type Request struct {
 	Old           string
 	New           string
 	PRNumber      int
+	Repository    string
+	Head          string
+	Base          string
+	Login         string
+	MergeMethod   string
+	Rewritten     int
 	State         RequestState
 	CreatedAt     time.Time
 	DecidedAt     time.Time
@@ -110,8 +119,9 @@ type Sessions interface {
 	Run(ctx context.Context, run domain.RunID) (*domain.Run, error)
 	// Name is how a member is named to others.
 	Name(ctx context.Context, member domain.MemberID) (string, error)
-	// ShowRequest makes request id a Needs you item of run, pushed at once.
-	ShowRequest(ctx context.Context, run domain.RunID, id, title string) error
+	// ShowRequest makes request id a Needs you item of run for member to,
+	// pushed to them at once.
+	ShowRequest(ctx context.Context, run domain.RunID, id, title string, to domain.MemberID) error
 	// HideRequest closes the item ShowRequest made.
 	HideRequest(ctx context.Context, run domain.RunID, id string) error
 	// Message sends text to the session from Cloudfield; key makes a retry
@@ -121,10 +131,10 @@ type Sessions interface {
 	Note(ctx context.Context, run domain.RunID, by domain.MemberID, text string) error
 }
 
-// Merger merges a session's pull request with its home member's login and
-// returns the forge's result line.
+// Merger merges the pull request an allowed merge request names, with the
+// login of the session tree's owner, and returns the forge's result line.
 type Merger interface {
-	MergePR(ctx context.Context, run domain.RunID, pr int) (string, error)
+	MergePR(ctx context.Context, r Request) (string, error)
 }
 
 // SetSessions sets how the service reaches sessions.
@@ -158,76 +168,120 @@ func refused(kind error, format string, args ...any) error {
 	return &RefusedError{Message: fmt.Sprintf(format, args...), Kind: kind}
 }
 
-// RequestTitle is the Needs you title of a request of session (its title
-// or id). rewritten is the number of commits a force push rewrites; base
-// the branch a pull request merges into.
-func RequestTitle(r Request, session string, rewritten int, base string) string {
+// RequestTitle is the Needs you title of r, raised by session (its title or
+// id).
+func RequestTitle(r Request, session string) string {
+	branch := branchOf(r.Ref)
 	switch r.Kind {
 	case RequestForcePush:
-		return fmt.Sprintf("Force-push %s to GitHub (%d commits rewritten)", branchOf(r.Ref), rewritten)
+		if r.Rewritten > 0 {
+			return fmt.Sprintf("Force-push %s to GitHub (%d commits rewritten)", branch, r.Rewritten)
+		}
+		return fmt.Sprintf("Force-push %s to GitHub (history rewritten)", branch)
 	case RequestMerge:
-		return fmt.Sprintf("Merge #%d into %s", r.PRNumber, base)
+		return fmt.Sprintf("Merge #%d into %s", r.PRNumber, r.Base)
+	case RequestPublish:
+		return fmt.Sprintf("Publish %s: %s kept it here", branch, session)
 	}
-	return fmt.Sprintf("Connect GitHub so %s can push %s", session, branchOf(r.Ref))
+	return fmt.Sprintf("Connect GitHub so %s can push %s", session, branch)
 }
 
 func branchOf(ref string) string { return strings.TrimPrefix(ref, "refs/heads/") }
 
 func sessionName(run *domain.Run) string { return cmp.Or(run.Title, string(run.ID)) }
 
-func homeOf(run *domain.Run) domain.MemberID { return cmp.Or(run.HomeMemberID, run.MemberID) }
-
-// Raise records r as waiting and shows it to the run's person with title.
-// A waiting request of the same run, kind and ref is returned instead of a
-// second one.
-func (s *Service) Raise(ctx context.Context, r Request, title string) (Request, error) {
+// Raise records r as waiting and shows it to the owner of the run's
+// session tree, who may allow it. A waiting request of the same run, kind
+// and ref is returned instead of a second one, except for a merge.
+func (s *Service) Raise(ctx context.Context, r Request) (string, error) {
 	if r.Kind != RequestMerge {
 		row, err := s.store.WaitingCarryRequest(ctx, r.RunID, string(r.Kind), r.Ref)
 		if err == nil {
-			return requestOf(row), nil
+			return row.ID, nil
 		}
 		if !errors.Is(err, store.ErrNotFound) {
-			return Request{}, fmt.Errorf("carry: raise %s: %w", r.Kind, err)
+			return "", fmt.Errorf("carry: raise %s: %w", r.Kind, err)
 		}
 	}
+	run, err := s.sessions.Run(ctx, r.RunID)
+	if err != nil {
+		return "", fmt.Errorf("carry: raise %s: read session %s: %w", r.Kind, r.RunID, err)
+	}
+	_, owner, err := s.store.CarryTreeOwner(ctx, r.RunID)
+	if err != nil {
+		return "", fmt.Errorf("carry: raise %s: %w", r.Kind, err)
+	}
 	row := rowOf(r)
+	row.WorkspaceID = cmp.Or(row.WorkspaceID, run.WorkspaceID)
 	row.CreatedAt = s.now()
 	if err := s.store.CreateCarryRequest(ctx, &row); err != nil {
-		return Request{}, fmt.Errorf("carry: raise %s: %w", r.Kind, err)
+		return "", fmt.Errorf("carry: raise %s: %w", r.Kind, err)
 	}
-	if err := s.sessions.ShowRequest(ctx, r.RunID, row.ID, title); err != nil {
-		return requestOf(&row), fmt.Errorf("carry: show request %s: %w", row.ID, err)
+	if err := s.sessions.ShowRequest(ctx, r.RunID, row.ID, RequestTitle(r, sessionName(run)), owner); err != nil {
+		return row.ID, fmt.Errorf("carry: show request %s: %w", row.ID, err)
 	}
-	return requestOf(&row), nil
+	return row.ID, nil
 }
 
-// Decide answers request id for by. Only the run's home member, whose
-// GitHub login the request uses, may allow; anyone the caller lets steer
-// the session may deny. A request of a closed session is withdrawn.
-func (s *Service) Decide(ctx context.Context, id string, allow bool, by Caller) (Request, error) {
+// RequestMerge raises a merge request for the pull request m names.
+func (s *Service) RequestMerge(ctx context.Context, run domain.Run, ws domain.WorkspaceID, m Request) (string, error) {
+	m.RunID, m.WorkspaceID, m.Kind = run.ID, ws, RequestMerge
+	return s.Raise(ctx, m)
+}
+
+// RequestLogin raises a request to connect GitHub for run's branch; cause
+// is the error that showed the login is missing.
+func (s *Service) RequestLogin(ctx context.Context, run domain.Run, cause error) (string, error) {
+	r := Request{RunID: run.ID, WorkspaceID: run.WorkspaceID, Kind: RequestGitHubLogin, Ref: "refs/heads/" + run.Branch}
+	if cause != nil {
+		r.Result = cause.Error()
+	}
+	return s.Raise(ctx, r)
+}
+
+// Owner returns the member who may allow run's requests and lift its
+// tree: the owner of its session tree.
+func (s *Service) Owner(ctx context.Context, run domain.RunID) (domain.MemberID, error) {
+	_, owner, err := s.store.CarryTreeOwner(ctx, run)
+	if err != nil {
+		return "", fmt.Errorf("carry: read the session tree of %s: %w", run, err)
+	}
+	return owner, nil
+}
+
+// Decide answers request id for by. Only the owner of the session tree,
+// whose GitHub login the request uses, may allow; anyone the caller lets
+// steer the session may deny. A request of a closed session is withdrawn.
+func (s *Service) Decide(ctx context.Context, runID domain.RunID, id string, allow bool, by Caller) (Request, error) {
 	const method = "run.input.respond"
 	if !by.Person {
 		return Request{}, refused(ErrNotPerson, "%s: a person answers this in Cloudfield, not a connector or the Assistant", method)
 	}
 	row, err := s.store.GetCarryRequest(ctx, id)
+	if err == nil && row.RunID != runID {
+		err = store.ErrNotFound
+	}
 	if err != nil {
-		return Request{}, fmt.Errorf("carry: read request %s: %w", id, err)
+		return Request{}, fmt.Errorf("carry: read request %s of session %s: %w", id, runID, err)
 	}
 	run, err := s.sessions.Run(ctx, row.RunID)
 	if err != nil {
 		return Request{}, fmt.Errorf("carry: read session %s: %w", row.RunID, err)
 	}
 	if run.Status.Terminal() {
-		if err := s.withdrawClosed(ctx, run.ID); err != nil {
+		if err := s.WithdrawClosed(ctx, run.ID); err != nil {
 			return Request{}, err
 		}
 		return Request{}, refused(ErrClosed, "session %s is closed, so its request was withdrawn", run.ID)
 	}
-	home := homeOf(run)
-	if allow && by.Member != home {
-		name, err := s.sessions.Name(ctx, home)
+	owner, err := s.Owner(ctx, run.ID)
+	if err != nil {
+		return Request{}, err
+	}
+	if allow && by.Member != owner {
+		name, err := s.sessions.Name(ctx, owner)
 		if err != nil {
-			return Request{}, fmt.Errorf("carry: read member %s: %w", home, err)
+			return Request{}, fmt.Errorf("carry: read member %s: %w", owner, err)
 		}
 		return Request{}, refused(ErrNotOwner, "%s: permission denied: allowing this needs %s, whose GitHub login it uses", method, name)
 	}
@@ -259,15 +313,16 @@ func (s *Service) decided(ctx context.Context, run *domain.Run, r Request, by do
 		return r, fmt.Errorf("carry: read member %s: %w", by, err)
 	}
 	branch := branchOf(r.Ref)
+	allowed := r.State == RequestAllowed
 	var message, note string
 	switch {
-	case r.Kind == RequestForcePush && r.State == RequestAllowed:
+	case r.Kind == RequestForcePush && allowed:
 		message = fmt.Sprintf("%s allowed the force push of %s; push again with git push --force-with-lease origin HEAD:%s within the hour.", name, branch, branch)
 		note = fmt.Sprintf("%s allowed the force push of %s (%s..%s).", name, branch, r.Old, r.New)
 	case r.Kind == RequestForcePush:
 		message = fmt.Sprintf("%s kept the history of %s; add commits on top instead.", name, branch)
 		note = message
-	case r.Kind == RequestMerge && r.State == RequestAllowed:
+	case r.Kind == RequestMerge && allowed:
 		r, message = s.mergeAllowed(ctx, r)
 		note = fmt.Sprintf("%s merged #%d for this session.", name, r.PRNumber)
 		if r.State == RequestFailed {
@@ -275,6 +330,16 @@ func (s *Service) decided(ctx context.Context, run *domain.Run, r Request, by do
 		}
 	case r.Kind == RequestMerge:
 		message = fmt.Sprintf("%s did not merge #%d; leave it for them to merge.", name, r.PRNumber)
+		note = message
+	case r.Kind == RequestPublish && allowed:
+		r.State, r.Result = RequestDone, "publishes it themselves"
+		if err := s.store.FinishCarryRequest(ctx, r.ID, string(RequestAllowed), string(r.State), r.Result); err != nil {
+			return r, fmt.Errorf("carry: finish request %s: %w", r.ID, err)
+		}
+		message = fmt.Sprintf("%s will publish %s themselves.", name, branch)
+		note = message
+	case r.Kind == RequestPublish:
+		message = fmt.Sprintf("%s is not publishing %s now; it stays in Cloudfield.", name, branch)
 		note = message
 	default:
 		message = fmt.Sprintf("%s did not connect GitHub now; your push waits until they do.", name)
@@ -288,7 +353,7 @@ func (s *Service) decided(ctx context.Context, run *domain.Run, r Request, by do
 func (s *Service) mergeAllowed(ctx context.Context, r Request) (Request, string) {
 	if s.merger == nil {
 		r.State, r.Result = RequestFailed, "this server cannot merge for a carried session"
-	} else if result, err := s.merger.MergePR(ctx, r.RunID, r.PRNumber); err != nil {
+	} else if result, err := s.merger.MergePR(ctx, r); err != nil {
 		r.State, r.Result = RequestFailed, err.Error()
 	} else {
 		r.State, r.Result = RequestDone, result
@@ -302,35 +367,9 @@ func (s *Service) mergeAllowed(ctx context.Context, r Request) (Request, string)
 	return r, fmt.Sprintf("#%d merged: %s", r.PRNumber, r.Result)
 }
 
-// Merge merges pr for run at once while run's tree is lifted, and raises
-// a merge request otherwise. base names the branch it merges into.
-func (s *Service) Merge(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, pr int, base string) (merged string, requested Request, err error) {
-	lifted, err := s.lifted(ctx, run)
-	if err != nil {
-		return "", Request{}, fmt.Errorf("carry: merge #%d: %w", pr, err)
-	}
-	if lifted {
-		if s.merger == nil {
-			return "", Request{}, errors.New("carry: this server cannot merge for a carried session")
-		}
-		result, err := s.merger.MergePR(ctx, run, pr)
-		if err != nil {
-			return "", Request{}, fmt.Errorf("carry: merge #%d: %w", pr, err)
-		}
-		return result, Request{}, nil
-	}
-	r, err := s.sessions.Run(ctx, run)
-	if err != nil {
-		return "", Request{}, fmt.Errorf("carry: read session %s: %w", run, err)
-	}
-	req := Request{RunID: run, WorkspaceID: ws, Kind: RequestMerge, PRNumber: pr}
-	req, err = s.Raise(ctx, req, RequestTitle(req, sessionName(r), 0, base))
-	return "", req, err
-}
-
-// ConsumeRewrite reports whether a force push of ref from old to new was
+// ForcePushAllowed reports whether a force push of ref from old to new was
 // allowed within the hour, and uses that allowance up.
-func (s *Service) ConsumeRewrite(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, ref, old, new string) (bool, error) {
+func (s *Service) ForcePushAllowed(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, ref, old, new string) (bool, error) {
 	id, err := s.store.ConsumeCarryRewrite(ctx, run, ws, ref, old, new, s.now().Add(-rewriteWindow))
 	if err != nil {
 		return false, fmt.Errorf("carry: read allowed force pushes: %w", err)
@@ -354,8 +393,8 @@ func (s *Service) Accepted(ctx context.Context, run domain.RunID, ws domain.Work
 	return errors.Join(errs...)
 }
 
-// LoginWorked closes the GitHub login requests of the sessions whose home is
-// member's, after a forward or forge call with member's login succeeded.
+// LoginWorked closes the GitHub login requests of the session trees member
+// owns, after a forward or forge call with member's login succeeded.
 func (s *Service) LoginWorked(ctx context.Context, member domain.MemberID) error {
 	closed, err := s.store.CloseCarryLoginRequests(ctx, member, s.now())
 	if err != nil {
@@ -370,7 +409,8 @@ func (s *Service) LoginWorked(ctx context.Context, member domain.MemberID) error
 	return errors.Join(errs...)
 }
 
-func (s *Service) withdrawClosed(ctx context.Context, run domain.RunID) error {
+// WithdrawClosed withdraws the requests of run, which ended.
+func (s *Service) WithdrawClosed(ctx context.Context, run domain.RunID) error {
 	gone, err := s.store.WithdrawCarryRequests(ctx, run, s.now())
 	if err != nil {
 		return fmt.Errorf("carry: withdraw requests of %s: %w", run, err)
@@ -378,6 +418,57 @@ func (s *Service) withdrawClosed(ctx context.Context, run domain.RunID) error {
 	var errs []error
 	for _, r := range gone {
 		errs = append(errs, s.sessions.HideRequest(ctx, run, r.ID))
+	}
+	return errors.Join(errs...)
+}
+
+// Get reads request id.
+func (s *Service) Get(ctx context.Context, id string) (Request, error) {
+	row, err := s.store.GetCarryRequest(ctx, id)
+	if err != nil {
+		return Request{}, fmt.Errorf("carry: read request %s: %w", id, err)
+	}
+	return requestOf(row), nil
+}
+
+// Waiting returns the waiting requests of run, or of every run when run is
+// empty, oldest first.
+func (s *Service) Waiting(ctx context.Context, run domain.RunID) ([]Request, error) {
+	rows, err := s.store.WaitingCarryRequestsOf(ctx, run)
+	if err != nil {
+		return nil, fmt.Errorf("carry: read waiting requests: %w", err)
+	}
+	out := make([]Request, len(rows))
+	for i := range rows {
+		out[i] = requestOf(&rows[i])
+	}
+	return out, nil
+}
+
+// ShowWaiting shows every waiting request again, as the server does when it
+// starts; a request of a session that ended is withdrawn.
+func (s *Service) ShowWaiting(ctx context.Context) error {
+	waiting, err := s.Waiting(ctx, "")
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, r := range waiting {
+		run, err := s.sessions.Run(ctx, r.RunID)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("carry: read session %s: %w", r.RunID, err))
+			continue
+		}
+		if run.Status.Terminal() {
+			errs = append(errs, s.WithdrawClosed(ctx, run.ID))
+			continue
+		}
+		owner, err := s.Owner(ctx, run.ID)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		errs = append(errs, s.sessions.ShowRequest(ctx, run.ID, r.ID, RequestTitle(r, sessionName(run)), owner))
 	}
 	return errors.Join(errs...)
 }
@@ -410,7 +501,8 @@ func (s *Service) Refuse(ctx context.Context, r Refusal) (Refusal, error) {
 func rowOf(r Request) store.CarryRequest {
 	return store.CarryRequest{
 		ID: r.ID, RunID: r.RunID, WorkspaceID: r.WorkspaceID, Kind: string(r.Kind), Ref: r.Ref, Old: r.Old, New: r.New,
-		PRNumber: r.PRNumber, State: string(r.State), CreatedAt: r.CreatedAt, DecidedAt: r.DecidedAt,
+		PRNumber: r.PRNumber, Repository: r.Repository, Head: r.Head, Base: r.Base, Login: r.Login, MergeMethod: r.MergeMethod,
+		State: string(r.State), CreatedAt: r.CreatedAt, DecidedAt: r.DecidedAt,
 		DecidedBy: r.DecidedBy, DecidedDevice: string(r.DecidedDevice), Result: r.Result,
 	}
 }
@@ -418,7 +510,8 @@ func rowOf(r Request) store.CarryRequest {
 func requestOf(r *store.CarryRequest) Request {
 	return Request{
 		ID: r.ID, RunID: r.RunID, WorkspaceID: r.WorkspaceID, Kind: RequestKind(r.Kind), Ref: r.Ref, Old: r.Old, New: r.New,
-		PRNumber: r.PRNumber, State: RequestState(r.State), CreatedAt: r.CreatedAt, DecidedAt: r.DecidedAt,
+		PRNumber: r.PRNumber, Repository: r.Repository, Head: r.Head, Base: r.Base, Login: r.Login, MergeMethod: r.MergeMethod,
+		State: RequestState(r.State), CreatedAt: r.CreatedAt, DecidedAt: r.DecidedAt,
 		DecidedBy: r.DecidedBy, DecidedDevice: domain.DeviceID(r.DecidedDevice), Result: r.Result,
 	}
 }

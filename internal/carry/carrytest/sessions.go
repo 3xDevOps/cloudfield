@@ -16,6 +16,12 @@ type Sent struct {
 	Key  string
 }
 
+// Push is one Needs you item shown, pushed to To.
+type Push struct {
+	ID string
+	To domain.MemberID
+}
+
 // Noted is one timeline note.
 type Noted struct {
 	Run  domain.RunID
@@ -31,7 +37,7 @@ type Sessions struct {
 
 	mu       sync.Mutex
 	shown    map[string]string
-	pushes   []string
+	pushes   []Push
 	hidden   []string
 	messages []Sent
 	notes    []Noted
@@ -53,14 +59,14 @@ func (s *Sessions) Name(_ context.Context, member domain.MemberID) (string, erro
 	return string(member), nil
 }
 
-func (s *Sessions) ShowRequest(_ context.Context, _ domain.RunID, id, title string) error {
+func (s *Sessions) ShowRequest(_ context.Context, _ domain.RunID, id, title string, to domain.MemberID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.shown == nil {
 		s.shown = map[string]string{}
 	}
 	s.shown[id] = title
-	s.pushes = append(s.pushes, id)
+	s.pushes = append(s.pushes, Push{ID: id, To: to})
 	return nil
 }
 
@@ -97,11 +103,11 @@ func (s *Sessions) Shown() map[string]string {
 	return out
 }
 
-// Pushes returns the request ids shown, one per push, in order.
-func (s *Sessions) Pushes() []string {
+// Pushes returns the items shown, one per push, in order.
+func (s *Sessions) Pushes() []Push {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return append([]string(nil), s.pushes...)
+	return append([]Push(nil), s.pushes...)
 }
 
 // Messages returns the messages sent so far.
@@ -130,10 +136,10 @@ type Merger struct {
 
 var _ carry.Merger = (*Merger)(nil)
 
-func (m *Merger) MergePR(_ context.Context, _ domain.RunID, pr int) (string, error) {
+func (m *Merger) MergePR(_ context.Context, r carry.Request) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.merged = append(m.merged, pr)
+	m.merged = append(m.merged, r.PRNumber)
 	return m.Result, m.Err
 }
 

@@ -468,6 +468,12 @@ type Scheduler struct {
 	usageFallback *UsageFallback
 	// sudoWait is sudoTimeout outside tests.
 	sudoWait time.Duration
+	// carry are the requests carried sessions raised to a person, by run,
+	// oldest first; guarded by mu.
+	carry map[domain.RunID][]carryInput
+	// carryLogin closes the GitHub login requests of a member who connected
+	// GitHub; nil when no session is carried.
+	carryLogin func(context.Context, domain.MemberID) error
 }
 
 // credentialUserReservation stops ownership changes to the member home and

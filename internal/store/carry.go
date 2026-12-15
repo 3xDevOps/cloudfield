@@ -21,14 +21,19 @@ type CarryStore interface {
 	CarryTree(ctx context.Context, root domain.RunID) ([]domain.RunID, error)
 
 	RecordCarrySandbox(ctx context.Context, s CarrySandbox) error
-	NewestCarrySandbox(ctx context.Context, run domain.RunID) (CarrySandbox, bool, error)
+	// NewestCarrySandbox returns run's newest sandbox, or ErrNotFound.
+	NewestCarrySandbox(ctx context.Context, run domain.RunID) (CarrySandbox, error)
+	// LastConfined reports whether run's newest sandbox started confined;
+	// ok is false when run has none.
+	LastConfined(ctx context.Context, run domain.RunID) (confined, ok bool, err error)
 
 	LiftCarry(ctx context.Context, l CarryLift) error
 	UndoCarryLift(ctx context.Context, member domain.MemberID, root domain.RunID, by domain.MemberID, device string, at time.Time) error
 	CarryLifted(ctx context.Context, member domain.MemberID, root domain.RunID) (CarryLift, bool, error)
 
-	RecordCarryForward(ctx context.Context, f CarryForward) error
-	GetCarryForward(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, branch string) (CarryForward, bool, error)
+	PutCarryForward(ctx context.Context, f CarryForward) error
+	// GetCarryForward returns the forward of run's branch, or ErrNotFound.
+	GetCarryForward(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, branch string) (CarryForward, error)
 
 	InsertCarryRefusal(ctx context.Context, r *CarryRefusal) error
 
@@ -41,6 +46,9 @@ type CarryStore interface {
 	StaleCarryForcePushes(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, ref string, at time.Time) ([]CarryRequest, error)
 	WithdrawCarryRequests(ctx context.Context, run domain.RunID, at time.Time) ([]CarryRequest, error)
 	CloseCarryLoginRequests(ctx context.Context, member domain.MemberID, at time.Time) ([]CarryRequest, error)
+	// WaitingCarryRequestsOf returns the waiting requests of run, oldest
+	// first; every run's when run is empty.
+	WaitingCarryRequestsOf(ctx context.Context, run domain.RunID) ([]CarryRequest, error)
 }
 
 var _ CarryStore = (*DB)(nil)
@@ -104,6 +112,11 @@ type CarryRequest struct {
 	Old           string
 	New           string
 	PRNumber      int
+	Repository    string
+	Head          string
+	Base          string
+	Login         string
+	MergeMethod   string
 	State         string
 	CreatedAt     time.Time
 	DecidedAt     time.Time
@@ -159,7 +172,7 @@ func (d *DB) RecordCarrySandbox(ctx context.Context, s CarrySandbox) error {
 	return nil
 }
 
-func (d *DB) NewestCarrySandbox(ctx context.Context, run domain.RunID) (CarrySandbox, bool, error) {
+func (d *DB) NewestCarrySandbox(ctx context.Context, run domain.RunID) (CarrySandbox, error) {
 	s := CarrySandbox{RunID: run}
 	var started int64
 	err := d.db.QueryRowContext(ctx,
@@ -167,13 +180,24 @@ func (d *DB) NewestCarrySandbox(ctx context.Context, run domain.RunID) (CarrySan
 		WHERE run_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1`, run).
 		Scan(&s.Sandbox, &s.Confined, &s.Reason, &started)
 	if errors.Is(err, sql.ErrNoRows) {
-		return CarrySandbox{}, false, nil
+		return CarrySandbox{}, ErrNotFound
 	}
 	if err != nil {
-		return CarrySandbox{}, false, fmt.Errorf("store: read carry sandbox: %w", err)
+		return CarrySandbox{}, fmt.Errorf("store: read carry sandbox: %w", err)
 	}
 	s.StartedAt = time.Unix(0, started)
-	return s, true, nil
+	return s, nil
+}
+
+func (d *DB) LastConfined(ctx context.Context, run domain.RunID) (bool, bool, error) {
+	s, err := d.NewestCarrySandbox(ctx, run)
+	if errors.Is(err, ErrNotFound) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	return s.Confined, true, nil
 }
 
 const newestLiftQuery = `SELECT lifted_at, lifted_by, lifted_device, undone_at, undone_by, undone_device
@@ -251,7 +275,7 @@ func (d *DB) CarryLifted(ctx context.Context, member domain.MemberID, root domai
 	return l, l.UndoneAt.IsZero(), nil
 }
 
-func (d *DB) RecordCarryForward(ctx context.Context, f CarryForward) error {
+func (d *DB) PutCarryForward(ctx context.Context, f CarryForward) error {
 	_, err := d.db.ExecContext(ctx,
 		`INSERT INTO carry_forwards (run_id, workspace_id, branch, repository, head, forwarded_at) VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT (run_id, workspace_id, branch) DO UPDATE SET
@@ -263,20 +287,20 @@ func (d *DB) RecordCarryForward(ctx context.Context, f CarryForward) error {
 	return nil
 }
 
-func (d *DB) GetCarryForward(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, branch string) (CarryForward, bool, error) {
+func (d *DB) GetCarryForward(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, branch string) (CarryForward, error) {
 	f := CarryForward{RunID: run, WorkspaceID: ws, Branch: branch}
 	var at int64
 	err := d.db.QueryRowContext(ctx,
 		`SELECT repository, head, forwarded_at FROM carry_forwards WHERE run_id = ? AND workspace_id = ? AND branch = ?`,
 		run, ws, branch).Scan(&f.Repository, &f.Head, &at)
 	if errors.Is(err, sql.ErrNoRows) {
-		return CarryForward{}, false, nil
+		return CarryForward{}, ErrNotFound
 	}
 	if err != nil {
-		return CarryForward{}, false, fmt.Errorf("store: read carry forward: %w", err)
+		return CarryForward{}, fmt.Errorf("store: read carry forward: %w", err)
 	}
 	f.ForwardedAt = time.Unix(0, at)
-	return f, true, nil
+	return f, nil
 }
 
 // InsertCarryRefusal writes r and sets its ID.
@@ -295,7 +319,8 @@ func (d *DB) InsertCarryRefusal(ctx context.Context, r *CarryRefusal) error {
 	return nil
 }
 
-const carryRequestColumns = `id, run_id, workspace_id, kind, ref, old, new, pr_number, state,
+const carryRequestColumns = `id, run_id, workspace_id, kind, ref, old, new, pr_number,
+	repository, head, base, login, merge_method, state,
 	created_at, decided_at, decided_by, decided_device, result`
 
 func scanCarryRequest(row interface{ Scan(...any) error }) (*CarryRequest, error) {
@@ -303,7 +328,8 @@ func scanCarryRequest(row interface{ Scan(...any) error }) (*CarryRequest, error
 	var created int64
 	var decided sql.NullInt64
 	var by, device sql.NullString
-	if err := row.Scan(&r.ID, &r.RunID, &r.WorkspaceID, &r.Kind, &r.Ref, &r.Old, &r.New, &r.PRNumber, &r.State,
+	if err := row.Scan(&r.ID, &r.RunID, &r.WorkspaceID, &r.Kind, &r.Ref, &r.Old, &r.New, &r.PRNumber,
+		&r.Repository, &r.Head, &r.Base, &r.Login, &r.MergeMethod, &r.State,
 		&created, &decided, &by, &device, &r.Result); err != nil {
 		return nil, err
 	}
@@ -343,9 +369,11 @@ func (d *DB) CreateCarryRequest(ctx context.Context, r *CarryRequest) error {
 		return err
 	}
 	if _, err = d.db.ExecContext(ctx,
-		`INSERT INTO carry_requests (id, run_id, workspace_id, kind, ref, old, new, pr_number, state, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?)`,
-		id, r.RunID, r.WorkspaceID, r.Kind, r.Ref, r.Old, r.New, r.PRNumber, r.CreatedAt.UnixNano()); err != nil {
+		`INSERT INTO carry_requests (id, run_id, workspace_id, kind, ref, old, new, pr_number,
+			repository, head, base, login, merge_method, state, created_at, result)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?)`,
+		id, r.RunID, r.WorkspaceID, r.Kind, r.Ref, r.Old, r.New, r.PRNumber,
+		r.Repository, r.Head, r.Base, r.Login, r.MergeMethod, r.CreatedAt.UnixNano(), r.Result); err != nil {
 		return fmt.Errorf("store: create carry request: %w", err)
 	}
 	r.ID, r.State = id, "waiting"
@@ -458,11 +486,20 @@ func (d *DB) WithdrawCarryRequests(ctx context.Context, run domain.RunID, at tim
 }
 
 // CloseCarryLoginRequests marks done the waiting GitHub login requests of
-// the runs whose home is member's and returns them.
+// the runs whose tree's owner is member and returns them.
 func (d *DB) CloseCarryLoginRequests(ctx context.Context, member domain.MemberID, at time.Time) ([]CarryRequest, error) {
 	return d.queryCarryRequests(ctx, "close carry login requests",
 		`UPDATE carry_requests SET state = 'done', result = 'connected', decided_at = ?
 		WHERE kind = 'github_login' AND state = 'waiting' AND run_id IN (
-			SELECT id FROM runs WHERE COALESCE(NULLIF(home_member_id, ''), member_id) = ?)
+			SELECT r.id FROM runs r
+			LEFT JOIN run_children c ON c.run_id = r.id AND c.detached = 0
+			JOIN runs root ON root.id = COALESCE(c.root_run_id, r.id)
+			WHERE COALESCE(NULLIF(root.home_member_id, ''), root.member_id) = ?)
 		RETURNING `+carryRequestColumns, at.UnixNano(), member)
+}
+
+func (d *DB) WaitingCarryRequestsOf(ctx context.Context, run domain.RunID) ([]CarryRequest, error) {
+	return d.queryCarryRequests(ctx, "read waiting carry requests",
+		`SELECT `+carryRequestColumns+` FROM carry_requests
+		WHERE state = 'waiting' AND (?1 = '' OR run_id = ?1) ORDER BY created_at, id`, run)
 }

@@ -45,7 +45,8 @@ func (s *Service) Lift(ctx context.Context, run domain.RunID, by Caller) error {
 		"%s let this session merge; cloudfield-internal pr merge now merges.", "lift")
 }
 
-// Undo ends the lift of run's tree: its merges are requests again.
+// Undo ends the lift of run's tree, in any mode: its merges are requests
+// again.
 func (s *Service) Undo(ctx context.Context, run domain.RunID, by Caller) error {
 	root, owner, err := s.liftCheck(ctx, MethodLiftUndo, run, by)
 	if err != nil {
@@ -53,13 +54,6 @@ func (s *Service) Undo(ctx context.Context, run domain.RunID, by Caller) error {
 	}
 	err = s.store.UndoCarryLift(ctx, owner, root, by.Member, string(by.Device), s.now())
 	if errors.Is(err, store.ErrNotFound) {
-		mode, _, _, _, merr := s.mode(ctx, run)
-		if merr != nil {
-			return fmt.Errorf("%s: %w", MethodLiftUndo, merr)
-		}
-		if mode != ModeConfined {
-			return refused(ErrNotConfined, "%s: session %s is not a confined carried session", MethodLiftUndo, run)
-		}
 		return refused(ErrNotLifted, "%s: session %s is not allowed to merge", MethodLiftUndo, run)
 	}
 	if err != nil {
