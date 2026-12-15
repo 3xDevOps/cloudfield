@@ -4,7 +4,6 @@ import (
 	"context"
 	"net"
 	"path/filepath"
-	"slices"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
@@ -45,10 +44,10 @@ func configEnv(t *testing.T) *testEnv {
 	})
 }
 
-// TestEnvironmentAndConfigReadAreNotReachable: with assistant-access on,
-// the raw tool socket lists the member's agent config files by name, but
-// reads neither a config file's contents nor a workspace's environment.
-func TestEnvironmentAndConfigReadAreNotReachable(t *testing.T) {
+// TestEnvironmentAndConfigAreNotReachable: with assistant-access on, the
+// raw tool socket neither lists nor reads the member's agent config files,
+// nor reads a workspace's environment.
+func TestEnvironmentAndConfigAreNotReachable(t *testing.T) {
 	t.Parallel()
 	e := configEnv(t)
 	if _, err := e.srv.cfg.Homes.ConfigWrite(context.Background(), e.member.ID, "claude", ".claude", "settings.json",
@@ -56,12 +55,9 @@ func TestEnvironmentAndConfigReadAreNotReachable(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := memberReadSocket(t, e, e.member.ID)
-	var tree protocol.ConfigTreeResult
-	if err := c.Call(protocol.MethodConfigTree, protocol.ConfigTreeParams{Harness: "claude"}, &tree); err != nil ||
-		!slices.ContainsFunc(tree.Entries, func(en protocol.ConfigTreeEntry) bool { return en.Name == "settings.json" }) {
-		t.Fatalf("config.tree = %+v, %v; want settings.json listed", tree, err)
-	}
 	for method, params := range map[string]any{
+		protocol.MethodConfigRoots:             struct{}{},
+		protocol.MethodConfigTree:              protocol.ConfigTreeParams{Harness: "claude"},
 		protocol.MethodConfigRead:              protocol.ConfigReadParams{Harness: "claude", Path: "settings.json"},
 		protocol.MethodWorkspaceEnvironmentGet: protocol.WorkspaceEnvironmentGetParams{WorkspaceID: string(e.ws.ID)},
 	} {
@@ -72,16 +68,11 @@ func TestEnvironmentAndConfigReadAreNotReachable(t *testing.T) {
 }
 
 // TestHomeMethodsAreNotReachable: with assistant-access on, no home.*
-// method is served on the assistant's tool socket, while the member's
-// config roots are.
+// method is served on the assistant's tool socket.
 func TestHomeMethodsAreNotReachable(t *testing.T) {
 	t.Parallel()
 	e := configEnv(t)
 	c := memberReadSocket(t, e, e.member.ID)
-	var roots protocol.ConfigRootsResult
-	if err := c.Call(protocol.MethodConfigRoots, nil, &roots); err != nil || len(roots.Roots) == 0 {
-		t.Fatalf("config.roots = %+v, %v; want the member's roots", roots, err)
-	}
 	for _, method := range []string{protocol.MethodHomeTree, protocol.MethodHomeRead, protocol.MethodHomeWrite, protocol.MethodHomeMkdir,
 		protocol.MethodHomeRename, protocol.MethodHomeRemove, protocol.MethodHomeUpload, protocol.MethodHomeDownload, protocol.MethodHomeLocks} {
 		if err := c.Call(method, struct{}{}, nil); rpcCode(err) != protocol.CodeMethodNotFound {

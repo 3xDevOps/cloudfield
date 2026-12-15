@@ -16,16 +16,14 @@ func TestMySettingsReadsEachActionsMethod(t *testing.T) {
 	f.answers[protocol.MethodGrantGet] = returns(protocol.GrantGetResult{})
 	f.answers[protocol.MethodMemberDeviceList] = returns(protocol.MemberDeviceListResult{})
 	f.answers[protocol.MethodAgentLoginList] = returns(protocol.AgentLoginListResult{})
-	f.answers[protocol.MethodConfigTree] = returns(protocol.ConfigTreeResult{})
 	cs := accessSession(t, f.call)
 	for action, want := range map[string]struct{ method, params string }{
-		"grant":        {protocol.MethodGrantGet, `{"workspace_id":"ws-1"}`},
-		"devices":      {protocol.MethodMemberDeviceList, `null`},
-		"logins":       {protocol.MethodAgentLoginList, `{"agent":"claude"}`},
-		"config_files": {protocol.MethodConfigTree, `{"harness":"claude","path":"agents"}`},
-		"brief":        {protocol.MethodMemoryBrief, `{"workspace_id":"ws-1"}`},
+		"grant":   {protocol.MethodGrantGet, `{"workspace_id":"ws-1"}`},
+		"devices": {protocol.MethodMemberDeviceList, `null`},
+		"logins":  {protocol.MethodAgentLoginList, `{"agent":"claude"}`},
+		"brief":   {protocol.MethodMemoryBrief, `{"workspace_id":"ws-1"}`},
 	} {
-		_, out := run(t, cs, "aether_my_settings", map[string]any{"action": action, "workspace_id": "ws-1", "agent": "claude", "harness": "claude", "path": "agents"})
+		_, out := run(t, cs, "aether_my_settings", map[string]any{"action": action, "workspace_id": "ws-1", "agent": "claude"})
 		if got := called(f, want.method); len(got) != 1 || got[0].params != want.params {
 			t.Errorf("%s called %s with %+v, want %s", action, want.method, got, want.params)
 		}

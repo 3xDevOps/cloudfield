@@ -84,8 +84,6 @@ var cannedReplies = map[string]string{
 		`"sign_in":{"login_id":"` + screenToken + `","name":"` + screenToken + `"},"added_refused":"` + screenToken + `"}`,
 	protocol.MethodMemberDeviceList: `{"devices":[{"id":"` + screenToken + `","member_id":"` + screenToken + `","provider":"` + screenToken + `","account":"` + screenToken + `","label":"` + screenToken + `",` +
 		`"status":"` + screenToken + `","created_at":"` + screenToken + `","last_seen_at":"` + screenToken + `","approved_by":"` + screenToken + `"}]}`,
-	protocol.MethodConfigRoots: `{"roots":[{"harness":"` + screenToken + `","display_name":"` + screenToken + `","path":"` + screenToken + `"}]}`,
-	protocol.MethodConfigTree:  `{"entries":[{"name":"` + screenToken + `.json","kind":"` + screenToken + `"}]}`,
 	protocol.MethodMemoryBrief: `{"text":"` + screenToken + `","context":{"pins":[{"id":"` + screenToken + `","title":"` + screenToken + `"}],"recent":["` + screenToken + `"]}}`,
 	protocol.MethodWorkspaceMirrorStatus: `{"source_url":"https://x:` + screenToken + `@github.com/acme/api.git","branch":"` + screenToken + `","auth":"` + screenToken + `","status":"` + screenToken + `",` +
 		`"observed_commit":"` + screenToken + `","accepted_commit":"` + screenToken + `","last_error":"` + screenToken + `","updated_at":"` + screenToken + `",` +

@@ -124,8 +124,6 @@ var assistantReads = map[string]bool{
 	protocol.MethodConnectorList:         true,
 	protocol.MethodAgentLoginList:        true,
 	protocol.MethodMemberDeviceList:      true,
-	protocol.MethodConfigRoots:           true,
-	protocol.MethodConfigTree:            true,
 	protocol.MethodMemoryBrief:           true,
 	protocol.MethodWorkspaceMirrorStatus: true,
 }
