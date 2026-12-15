@@ -208,6 +208,24 @@ func (s *Service) startWaits(ctx context.Context, inputs []domain.RunInputReques
 	return false, nil
 }
 
+// keptStopped reports whether the owner of run answered the request to
+// start its held start, raised since its status last changed, by keeping
+// it stopped.
+func (s *Service) keptStopped(ctx context.Context, run *domain.Run) (bool, error) {
+	var since time.Time
+	if run.StatusChangedAt != nil {
+		since = *run.StatusChangedAt
+	}
+	r, err := s.store.NewestCarryStart(ctx, run.ID, since)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return r.State == string(carry.RequestDenied), nil
+}
+
 // readCarry is run and its carry request id while it waits on a member who
 // still reaches run; nil when it no longer does.
 func (s *Service) readCarry(ctx context.Context, run domain.RunID, id string) (*domain.Run, *domain.RunInputRequest, error) {

@@ -291,3 +291,35 @@ func TestAHeldLaunchWithNoStartRequestIsPushedAsItsStatus(t *testing.T) {
 	h.svc.Recheck(run.ID)
 	phone.expectNone(t, testQuiet)
 }
+
+// A held start whose owner kept it stopped is not pushed as its status,
+// and the session still needs them.
+func TestAHeldStartKeptStoppedIsNotPushedAsItsStatus(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	run := h.run(h.ada, "Fix the login form", domain.LaunchACP)
+	h.status(run, domain.RunNeedsAttention, domain.ActivityNeedsYou, domain.SandboxNotStartedReasonPrefix+carriedOnlyLFS)
+	id, title := h.heldStart(run)
+	phone.startPushed(t, id, title)
+
+	if err := h.db.DecideCarryRequest(h.ctx, id, string(carry.RequestDenied), h.ada.ID, "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	h.runs.set(run.ID)
+	h.svc.Recheck(run.ID)
+	select {
+	case got := <-phone.received:
+		if !got.Clear {
+			t.Fatalf("push = %+v, want the request cleared", got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the answered request was not cleared")
+	}
+	h.clock.advance(startAskSettle)
+	h.svc.Recheck(run.ID)
+	phone.expectNone(t, testQuiet)
+	if row, err := h.db.GetRun(h.ctx, run.ID); err != nil || row.Activity != domain.ActivityNeedsYou {
+		t.Fatalf("the session is %+v, %v; want it needing you", row, err)
+	}
+}

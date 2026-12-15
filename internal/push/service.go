@@ -58,6 +58,7 @@ type Store interface {
 	RunQuestions(ctx context.Context, runs []domain.RunID, defaultedSince time.Time) ([]*store.Question, error)
 	WithdrawnQuestions(ctx context.Context, run domain.RunID, since time.Time) (int, error)
 	GetCarryRequest(ctx context.Context, id string) (*store.CarryRequest, error)
+	NewestCarryStart(ctx context.Context, run domain.RunID, since time.Time) (*store.CarryRequest, error)
 	SetCarryRequestPushes(ctx context.Context, id string, pushes int, first time.Time) error
 	store.PushStore
 }
@@ -756,13 +757,17 @@ func (s *Service) readInputs(ctx context.Context, id domain.RunID) (*domain.Run,
 	}
 	// A session refused a start it can only make carried is announced by
 	// the request to start it, which is raised after the refusal is
-	// written: its status waits startAskSettle for that request.
+	// written: its status waits startAskSettle for that request, and is
+	// not pushed once its owner kept the held start stopped.
 	if len(needs) == 1 && strings.HasPrefix(needs[0].key, "status:") && domain.CarriedRefusal(run.Reason) {
-		waits, werr := s.startWaits(ctx, inputs)
+		quiet, werr := s.startWaits(ctx, inputs)
+		if werr == nil && !quiet {
+			quiet, werr = s.keptStopped(ctx, run)
+		}
 		if werr != nil {
 			return nil, nil, nil, false, werr
 		}
-		if waits {
+		if quiet {
 			needs = nil
 		} else if run.StatusChangedAt != nil {
 			needs[0].due = run.StatusChangedAt.Add(startAskSettle)
