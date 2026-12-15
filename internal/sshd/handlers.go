@@ -55,6 +55,9 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 	}
 	if s.cfg.AssistantMemory {
 		features = append(features, protocol.FeatureAssistantMemory)
+		if s.cfg.PeerPreview != nil {
+			features = append(features, protocol.FeatureAssistantTeam)
+		}
 		if (s.cfg.PeerPreview != nil || s.peerSuggestionsEnabled()) && !m.Pending && s.peerDevice(ctx, member) {
 			if s.cfg.PeerPreview != nil {
 				features = append(features, protocol.FeatureAssistantMemoryPeerPreview)

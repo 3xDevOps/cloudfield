@@ -83,9 +83,11 @@ export function MemoryBrowser({ client }: { client: Api }) {
   const assistantOn = assistantAllowed && status?.use_assistant !== false
   const workspaces = useStore((s) => s.workspaces)
   const cap = useCapability()
-  const team = useStore((s) => s.info?.features?.includes('assistant-memory-peer-preview') === true)
+  const features = useStore((s) => s.info?.features)
+  const team = features?.includes('assistant-team') === true
   const live = useStore((s) => s.hydrated && s.identityKey !== null && s.staleSince === null)
-  const preview = team && live && cap.hasMethod(peerPreviewMethod) && status?.preferences_enabled !== false && !status?.temporary
+  const preview = features?.includes('assistant-memory-peer-preview') === true && live && cap.hasMethod(peerPreviewMethod) &&
+    status?.preferences_enabled !== false && !status?.temporary
   const lookups = team || cap.hasMethod('lookup.ask')
   const portable = cap.hasMethod('member.export')
   const entryParam = useStore((s) => (s.route.name === 'settings' ? s.route.params.entry : undefined))

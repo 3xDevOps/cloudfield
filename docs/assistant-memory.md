@@ -37,11 +37,14 @@ pages stop, and **Settings → Memory** shows your preferences as before.
 
 ## Settings → Memory
 
-The header reads **Assistant memory · only you can read it.** The switch
-**Use my memory in the Assistant** replaces **Use my preferences in the
-assistant**: off, the Assistant neither reads nor writes memory, and your
-rules still apply. A [temporary conversation](assistant.md#preferences)
-works the same until **New conversation**.
+With Team lookups off, the header reads **Assistant memory · only you can
+read it.** With lookups on, the header reads **Assistant memory** and
+explains which notes teammates’ Assistants can receive.
+
+The **Use my memory in the Assistant** switch replaces **Use my preferences
+in the assistant**. When it’s off, the Assistant neither reads nor writes
+memory, and your rules still apply. A [temporary
+conversation](assistant.md#preferences) works the same until **New conversation**.
 
 Entries sit in folders:
 
@@ -72,9 +75,9 @@ not used`. Its buttons:
 - **Who can read it**: **Private** (only for entries in Private), **Mine**
   (you and your Assistant) or **Shareable** (a teammate's Assistant asking
   about your work in that workspace). With [Team lookups](install.md#server-options)
-  off, teammates’ Assistants receive no entries. With lookups on, sharing
-  applies to the version you chose. Editing or restoring the entry returns
-  it to **Mine**. Share the new version separately.
+  off, teammates’ Assistants receive no entries. With lookups on, share
+  a specific version from a signed-in device. Editing or restoring the
+  entry returns it to **Mine**. Share the new version separately.
 - With lookups on, select **Preview as teammate** from a signed-in device
   to check the whole quote for this workspace and version. The quote
   includes the text, source, writer, date and version. A whole quote must

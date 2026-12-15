@@ -25,15 +25,15 @@ func peerPreview(service func(*Server) PeerPreviewFunc) methodHandler {
 		if id.connector != "" || id.connectorClient != "" || domain.ViaFrom(ctx) != "" {
 			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: memstore.ErrConnector.Error()}
 		}
-		if _, ok := s.PersonPresent(ctx); !ok || id.device == "" || id.member != member {
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		if !s.peerDevice(ctx, member) {
 			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: memstore.ErrNoDevice.Error()}
 		}
 		p, ok := protocol.DecodePeerPreview(raw)
 		if !ok {
 			return nil, invalidParams("expected workspace_id, id and a positive expected_version")
 		}
-		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
 		ws := domain.WorkspaceID(p.WorkspaceID)
 		actor, err := resolveActor(ctx, s.cfg.Store, member)
 		if err != nil {

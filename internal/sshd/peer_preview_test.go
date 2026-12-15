@@ -15,10 +15,19 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
+func previewDevice(t *testing.T, e *testEnv, member domain.MemberID) domain.DeviceID {
+	t.Helper()
+	devices, err := e.db.ListDevices(t.Context(), member)
+	if err != nil || len(devices) != 1 || devices[0].Status != domain.DeviceApproved {
+		t.Fatalf("expected one approved device: %v", err)
+	}
+	return devices[0].ID
+}
+
 func TestPeerPreviewRequiresOwnersDeviceAndWorkspace(t *testing.T) {
 	w := newScopedWorld(t, func(c *Config) { c.AssistantMemory = true })
-	_, m := w.granted(t, "Member A", domain.RoleCollaborator, w.ws.ID)
-	device := connIdentity{member: m.ID, device: "dev-a"}
+	signer, m := w.granted(t, "Member A", domain.RoleCollaborator, w.ws.ID)
+	device := connIdentity{member: m.ID, device: previewDevice(t, w.testEnv, m.ID), direct: true}
 	ctx := context.WithValue(t.Context(), connIdentityKey{}, device)
 	raw := json.RawMessage(fmt.Sprintf(`{"workspace_id":%q,"id":"mem-a","expected_version":2}`, w.ws.ID))
 	quote := protocol.PeerPreviewQuote{ID: "mem-a", Version: 2, Body: "Two lines\nnext line", SourceKind: "settings", WrittenBy: "person", UpdatedAt: time.Now().UTC()}
@@ -40,6 +49,7 @@ func TestPeerPreviewRequiresOwnersDeviceAndWorkspace(t *testing.T) {
 		"local":            t.Context(),
 		"node":             context.WithValue(t.Context(), tailnetNodeKey{}, "node-a"),
 		"other member":     context.WithValue(ctx, connIdentityKey{}, connIdentity{member: w.member.ID, device: device.device}),
+		"device owner":     context.WithValue(ctx, connIdentityKey{}, connIdentity{member: m.ID, device: previewDevice(t, w.testEnv, w.member.ID)}),
 		"connector client": context.WithValue(ctx, connIdentityKey{}, connIdentity{member: m.ID, device: device.device, connectorClient: "app"}),
 		"connector":        context.WithValue(ctx, connIdentityKey{}, connIdentity{member: m.ID, device: device.device, connector: "con-a"}),
 		"via":              domain.WithVia(ctx, "app"),
@@ -57,7 +67,7 @@ func TestPeerPreviewRequiresOwnersDeviceAndWorkspace(t *testing.T) {
 		t.Fatalf("outside workspace = %+v, %v", out, err)
 	}
 	_, viewer := w.granted(t, "Member B", domain.RoleViewer, w.ws.ID)
-	viewCtx := context.WithValue(ctx, connIdentityKey{}, connIdentity{member: viewer.ID, device: "dev-b"})
+	viewCtx := context.WithValue(ctx, connIdentityKey{}, connIdentity{member: viewer.ID, device: previewDevice(t, w.testEnv, viewer.ID)})
 	if out, err := h(w.srv, viewCtx, viewer.ID, raw); err != nil || out != (protocol.PeerPreviewResult{}) {
 		t.Fatalf("viewer = %+v, %v", out, err)
 	}
@@ -85,15 +95,29 @@ func TestPeerPreviewRequiresOwnersDeviceAndWorkspace(t *testing.T) {
 	if out, err := h(w.srv, ctx, m.ID, raw); out != nil || err == nil || err.Code != protocol.CodeUnavailable || err.Message != "Unavailable" {
 		t.Fatalf("read error = %+v, %v", out, err)
 	}
+
+	before := calls
+	dev := expireLease(t, w.testEnv, signer)
+	if out, err := h(w.srv, ctx, m.ID, raw); out != nil || err == nil || err.Code != protocol.CodeDenied || calls != before {
+		t.Fatalf("direct lease required: %+v, %v, calls = %d", out, err, calls)
+	}
+	if err := w.db.RevokeDevice(ctx, dev.ID, domain.DeviceApproved); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := h(w.srv, withDevice(m.ID, dev), m.ID, raw); out != nil || err == nil || err.Code != protocol.CodeDenied || calls != before {
+		t.Fatalf("approved device required: %+v, %v, calls = %d", out, err, calls)
+	}
 }
 
 func TestPeerPreviewOffMatchesAbsentMethod(t *testing.T) {
 	for _, memory := range []bool{false, true} {
 		e := newAssistantMemoryEnv(t, memory)
-		ctx := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: e.member.ID, device: "dev-a"})
+		dev := previewDevice(t, e, e.member.ID)
+		ctx := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: e.member.ID, device: dev})
 		var info protocol.ServerInfoResult
-		call := memoryCaller(t, e, e.member.ID, "dev-a")
-		if err := call(protocol.MethodServerInfo, nil, &info); err != nil || slices.Contains(info.Features, protocol.FeatureAssistantMemoryPeerPreview) || slices.Contains(info.Features, protocol.FeatureAssistantMemory) != memory {
+		call := memoryCaller(t, e, e.member.ID, dev)
+		if err := call(protocol.MethodServerInfo, nil, &info); err != nil || slices.Contains(info.Features, protocol.FeatureAssistantTeam) ||
+			slices.Contains(info.Features, protocol.FeatureAssistantMemoryPeerPreview) || slices.Contains(info.Features, protocol.FeatureAssistantMemory) != memory {
 			t.Fatalf("memory %v: features = %v, %v", memory, info.Features, err)
 		}
 		var preview PeerPreviewFunc
@@ -114,27 +138,41 @@ func TestPeerPreviewOffMatchesAbsentMethod(t *testing.T) {
 
 func TestPeerPreviewDiscoveryAndDispatch(t *testing.T) {
 	e := newAssistantMemoryEnv(t, true)
-	devices, err := e.db.ListDevices(t.Context(), e.member.ID)
-	if err != nil || len(devices) == 0 {
-		t.Fatalf("devices: %v", err)
-	}
-	dev := devices[0].ID
+	dev := previewDevice(t, e, e.member.ID)
 	e.srv.cfg.PeerPreview = func(_ context.Context, d peer.Device, ws domain.WorkspaceID, id string, v int) (*protocol.PeerPreviewQuote, error) {
 		if d.Member != e.member.ID || d.ID != dev || ws != e.ws.ID || id != "mem-a" || v != 3 {
 			t.Fatal("wrong preview scope")
 		}
 		return &protocol.PeerPreviewQuote{ID: id, Version: v, Body: "Queue"}, nil
 	}
+	tailnet := e.srv.TailnetLocal(e.member.ID, "node-a")
+	raw, perr := tailnet.Call(t.Context(), protocol.MethodServerInfo, nil)
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	var tailnetInfo protocol.ServerInfoResult
+	if err := json.Unmarshal(raw, &tailnetInfo); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(tailnetInfo.Features, protocol.FeatureAssistantTeam) || slices.Contains(tailnetInfo.Features, protocol.FeatureAssistantMemoryPeerPreview) {
+		t.Fatalf("tailnet features %v", tailnetInfo.Features)
+	}
+	p := protocol.PeerPreviewParams{WorkspaceID: string(e.ws.ID), ID: "mem-a", ExpectedVersion: 3}
 	for _, device := range []domain.DeviceID{"", "dev-other", dev} {
 		var info protocol.ServerInfoResult
 		call := memoryCaller(t, e, e.member.ID, device)
-		if perr := call(protocol.MethodServerInfo, nil, &info); perr != nil || slices.Contains(info.Features, protocol.FeatureAssistantMemoryPeerPreview) != (device == dev) {
+		if perr := call(protocol.MethodServerInfo, nil, &info); perr != nil || !slices.Contains(info.Features, protocol.FeatureAssistantTeam) ||
+			slices.Contains(info.Features, protocol.FeatureAssistantMemoryPeerPreview) != (device == dev) {
 			t.Fatalf("device %q: features %v, %v", device, info.Features, perr)
 		}
-	}
-	var result protocol.PeerPreviewResult
-	p := protocol.PeerPreviewParams{WorkspaceID: string(e.ws.ID), ID: "mem-a", ExpectedVersion: 3}
-	if perr := memoryCaller(t, e, e.member.ID, dev)(protocol.MethodAssistantMemoryPeerPreview, p, &result); perr != nil || result.Quote == nil || result.Quote.Body != "Queue" {
-		t.Fatalf("preview %+v, %v", result, perr)
+		var result protocol.PeerPreviewResult
+		perr := call(protocol.MethodAssistantMemoryPeerPreview, p, &result)
+		if device != dev {
+			if perr == nil || perr.Code != protocol.CodeDenied || result.Quote != nil {
+				t.Fatalf("signed-in device required: %+v, %v", result, perr)
+			}
+		} else if perr != nil || result.Quote == nil || result.Quote.Body != "Queue" {
+			t.Fatalf("preview %+v, %v", result, perr)
+		}
 	}
 }

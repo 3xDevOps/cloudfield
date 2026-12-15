@@ -9,6 +9,7 @@ import (
 
 const (
 	MethodAssistantMemoryPeerPreview  = "assistant.memory.peer_preview"
+	FeatureAssistantTeam              = "assistant-team"
 	FeatureAssistantMemoryPeerPreview = "assistant-memory-peer-preview"
 )
 

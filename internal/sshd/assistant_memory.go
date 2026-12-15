@@ -410,6 +410,9 @@ func memoryShare(ctx context.Context, c memoryCall, p protocol.AssistantMemorySh
 	if err := sameMember(c.member, p.ExpectedMemberID); err != nil {
 		return nil, err
 	}
+	if c.s.cfg.PeerPreview != nil && p.Share == string(memstore.ShareShareable) && !c.s.peerDevice(ctx, c.member) {
+		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: memstore.ErrNoDevice.Error()}
+	}
 	e, err := c.s.cfg.Store.SetMemoryShare(ctx, c.member, p.ID, memstore.Share(p.Share), p.ExpectedVersion, c.device)
 	if err != nil {
 		return nil, err
