@@ -415,11 +415,12 @@ role, checked on every call. With the option off, the assistant's tools do not
 list them, its tool socket answers `method not found: <method>`, and a card
 approved for one fails with that error and runs nothing.
 
-Before a read reaches your model provider, Cloudfield removes credential files
-and text shaped like known tokens, keys and passwords; a secret printed in
-another form, in a terminal, a log or a page, and anything in a picture, is not
-removed. A credential file is one whose path, at any depth and in any case,
-has a part that is:
+Cloudfield removes common secret shapes from text the Assistant reads through
+the new reads, and never passes credential files or environment values. A
+secret printed in an unusual form can still pass.
+
+A credential file is one whose path, at any depth and in any case, has a part
+that is:
 
 - a login file: `.netrc`, `_netrc`, `.git-credentials`, `hosts.yml` in a `gh`
   folder, `.htpasswd`, `.vault-token`, `.pgpass`, `.my.cnf`, `.mylogin.cnf`,
@@ -454,16 +455,30 @@ Reading one answers `credential file: not read`, and so does a file holding a
 `-----BEGIN` line or one the server returns cut short. Source and config files
 with ordinary names, such as `settings.go`, `config.yaml`,
 `gradle.properties` or `*.sql`, stay readable.
+
+Each read returns only the fields it lists. A field's value reads `[secret]`
+when its name, or the `name`, `key`, `variable` or `var` field beside it,
+has a word such as password, passwd, pwd, pass, passphrase, secret, token,
+key, auth, credential, cookie, session or private, or a joined form such as
+`apiKey`; a field a read marks as an environment has every value blanked and
+keeps its names. The lines of an array are judged together, so key material
+returned a line at a time reads `[secret]` from its `-----BEGIN` line to its
+`-----END` line, or to the last line when it has none.
+
 Text such as `ghp_…`, `github_pat_…`, `sk-…`, `xoxb-…`, `Bearer …`, a PEM block,
 the value of an `Authorization:` header or the value of `DB_PASSWORD=…` reads
-`[secret]`; an unquoted value, or a quoted one whose closing quote is missing,
-is blanked to the end of its line. A link keeps its host and path; its user
-name, password, query and fragment are dropped, a path part longer than 24
-characters or holding anything but letters, `.`, `-`, `_` and `~` reads `*`,
-and a link whose host is not a plain name or address reads `[secret]` whole.
-The screen blanks too much rather than let a secret through, so terminal and
-log text the assistant reads may have whole lines or parts of lines replaced
-by `[secret]` or `*`. Each read returns only the fields it lists.
+`[secret]`. A quoted value is blanked to its closing quote, on a later line
+too, or to the end of its line when the quote is missing; an unquoted value to
+the end of its line, a YAML block value (`password: |`) with its indented
+lines, and a line ending in `\` with the line after it. A link keeps its host
+and path; its user name, password, query and fragment are dropped, a path part
+longer than 24 characters or holding anything but letters, `.`, `-`, `_` and
+`~` reads `*`, and a link whose host is not a plain name or address reads
+`[secret]` whole. The screen blanks too much rather than let a secret through,
+so terminal and log text the assistant reads through the new reads, and only
+those, may have whole lines or parts of lines replaced by `[secret]` or `*`.
+An error such a read returns is screened the same way before it reaches the
+assistant, a card or the conversation's record.
 
 After one of these reads returns text to the assistant, a result or an error,
 it asks before every action for the rest of that conversation: grants, approval

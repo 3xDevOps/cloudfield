@@ -15,6 +15,7 @@ import (
 	"path"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -31,6 +32,10 @@ type Shape struct {
 	// a shape with none keeps nothing.
 	Fields []string
 	Files  Files
+	// Environment are fields, as paths like Fields', that hold an
+	// environment: every value below one reads [secret], and the names of
+	// its maps stay.
+	Environment []string
 }
 
 // Files says where a call names files of a checkout, for the files rule.
@@ -94,7 +99,8 @@ func decoded(typ any, raw json.RawMessage) (json.RawMessage, error) {
 }
 
 // Reply is reply as the assistant may receive it: the files rule, then
-// only s's fields, then the text rule on every string and key.
+// only s's fields, with its environment fields blanked, then the text rule
+// on every string and key, and every value a secret's name holds blanked.
 func Reply(s Shape, params, reply json.RawMessage) (json.RawMessage, error) {
 	if len(s.Fields) == 0 {
 		return nil, errors.New("secretscreen: the method lists no fields")
@@ -113,6 +119,9 @@ func Reply(s Shape, params, reply json.RawMessage) (json.RawMessage, error) {
 		return nil, err
 	}
 	kept, _ := keep(root, tree(s.Fields))
+	for _, p := range s.Environment {
+		kept = blankBelow(kept, steps(p))
+	}
 	out, err := json.Marshal(screen(kept))
 	if err != nil {
 		return nil, fmt.Errorf("secretscreen: encode the reply: %w", err)
@@ -238,23 +247,170 @@ func keep(v any, n node) (any, bool) {
 	return nil, false
 }
 
+// blankBelow is v with every value at the path of steps blanked by
+// blankAll.
+func blankBelow(v any, steps []string) any {
+	if len(steps) == 0 {
+		return blankAll(v)
+	}
+	switch v := v.(type) {
+	case map[string]any:
+		if child, ok := v[steps[0]]; ok {
+			v[steps[0]] = blankBelow(child, steps[1:])
+		}
+	case []any:
+		if steps[0] == "[]" {
+			for i := range v {
+				v[i] = blankBelow(v[i], steps[1:])
+			}
+		}
+	}
+	return v
+}
+
+// blankAll is v with every value in it blanked, keeping its maps' keys.
+func blankAll(v any) any {
+	switch v := v.(type) {
+	case map[string]any:
+		for key, value := range v {
+			v[key] = blankAll(value)
+		}
+		return v
+	case []any:
+		for i := range v {
+			v[i] = blankAll(v[i])
+		}
+		return v
+	}
+	return blank(v)
+}
+
+// blank is v as [secret], but for true, false and null, which hold none.
+func blank(v any) any {
+	switch v.(type) {
+	case bool, nil:
+		return v
+	}
+	return secret
+}
+
 func screen(v any) any {
 	switch v := v.(type) {
 	case string:
 		return Text(v)
 	case []any:
-		for i := range v {
-			v[i] = screen(v[i])
-		}
-		return v
+		return screenItems(v)
 	case map[string]any:
-		out := make(map[string]any, len(v))
-		for key, value := range v {
-			out[Text(key)] = screen(value)
-		}
-		return out
+		return screenMap(v)
 	}
 	return v
+}
+
+// screenItems screens each run of adjacent strings of items as one text, a
+// line each, so a secret split across them is judged whole, then splits it
+// back into as many items.
+func screenItems(items []any) []any {
+	for i := 0; i < len(items); {
+		var run []string
+		for j := i; j < len(items); j++ {
+			s, ok := items[j].(string)
+			if !ok {
+				break
+			}
+			run = append(run, s)
+		}
+		if len(run) == 0 {
+			items[i] = screen(items[i])
+			i++
+			continue
+		}
+		lines := strings.Split(text(strings.Join(run, "\n"), true), "\n")
+		for _, s := range run {
+			n := strings.Count(s, "\n") + 1
+			items[i] = strings.Join(lines[:n], "\n")
+			lines = lines[n:]
+			i++
+		}
+	}
+	return items
+}
+
+// nameKeys are the fields of an object that can name its other values, as
+// in {"name": "DB_PASSWORD", "value": "..."}.
+var nameKeys = []string{"name", "key", "variable", "var"}
+
+// screenMap screens m's keys and values, but blanks each value a secret's
+// name holds: by its own key, or by a name field beside it whose value is
+// a secret's name. A name field beside a value field is a name whatever
+// its own key says.
+func screenMap(m map[string]any) map[string]any {
+	var names []string
+	named, valued := false, false
+	for key, value := range m {
+		lower := strings.ToLower(key)
+		valued = valued || lower == "value"
+		if s, ok := value.(string); ok && slices.Contains(nameKeys, lower) {
+			names = append(names, key)
+			named = named || secretName(s)
+		}
+	}
+	out := make(map[string]any, len(m))
+	for key, value := range m {
+		isName := slices.Contains(names, key)
+		if named && !isName || secretName(key) && (!isName || !valued) {
+			out[Text(key)] = blank(value)
+		} else {
+			out[Text(key)] = screen(value)
+		}
+	}
+	return out
+}
+
+// secretWords are the words that make a name a secret's, alone or joined
+// into one word.
+var secretWords = []string{"password", "passwd", "pwd", "pass", "passphrase", "passcode", "secret", "token", "key", "auth",
+	"authorization", "credential", "cookie", "session", "private", "apikey", "accesskey", "secretkey", "privatekey", "authkey",
+	"authtoken", "accesstoken", "refreshtoken", "sessionid", "sessiontoken", "sessionkey", "clientsecret"}
+
+var identifier = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+
+// secretName reports whether name is an identifier with a word of
+// secretWords, in any case or in the plural.
+func secretName(name string) bool {
+	if !identifier.MatchString(name) {
+		return false
+	}
+	for _, word := range words(name) {
+		word = strings.ToLower(word)
+		if slices.Contains(secretWords, word) || slices.Contains(secretWords, strings.TrimSuffix(word, "s")) {
+			return true
+		}
+	}
+	return false
+}
+
+// words splits name at anything but a letter or a digit, and before each
+// upper-case letter that starts a word: "dbAPIKey_v2" is db, API, Key, v2.
+func words(name string) []string {
+	var out []string
+	runes := []rune(name)
+	start := 0
+	for i, r := range runes {
+		switch {
+		case !unicode.IsLetter(r) && !unicode.IsDigit(r):
+			if i > start {
+				out = append(out, string(runes[start:i]))
+			}
+			start = i + 1
+		case i > start && unicode.IsUpper(r) && (!unicode.IsUpper(runes[i-1]) || i+1 < len(runes) && unicode.IsLower(runes[i+1])):
+			out = append(out, string(runes[start:i]))
+			start = i
+		}
+	}
+	if start < len(runes) {
+		out = append(out, string(runes[start:]))
+	}
+	return out
 }
 
 const secret = "[secret]"
@@ -273,11 +429,14 @@ var (
 	// bearer takes a credential of eight characters or more, or one that is
 	// not a plain word, so "the bearer token is" stays prose.
 	bearer = regexp.MustCompile(`(?i)\b(bearer[ \t]+)(?:[A-Za-z0-9._~+/=-]{8,}|[A-Za-z0-9._~+/=-]*[0-9._~+/=-][A-Za-z0-9._~+/=-]*)`)
-	// pair takes a quoted value to its closing quote, past quotes escaped
-	// by a backslash or doubled, or to the end of the line when it has
-	// none, and any other value to the end of the line.
+	// pair takes a quoted value to its closing quote, on a later line too,
+	// past quotes escaped by a backslash or doubled, or to the end of the
+	// line when it has none; a YAML block value with its indented lines;
+	// and any other value to the end of the line, and of each line after
+	// one that ends in a backslash.
 	pair = regexp.MustCompile(`(?im)([A-Za-z0-9_.-]*(?:token|secret|password|passwd|api_key|apikey|private_key|credential)[A-Za-z0-9_.-]*["']?[ \t]*[:=][ \t]*)` +
-		`("(?:[^"\\\n]|\\.|"")*(?:"|$)|'(?:[^'\\\n]|\\.|'')*(?:'|$)|[^\n]+)`)
+		`(?:"(?:[^"\\]|\\.|"")*"|"(?:[^"\\\n]|\\.|"")*$|'(?:[^'\\]|\\.|'')*'|'(?:[^'\\\n]|\\.|'')*$|` +
+		`[|>][-+0-9]*[ \t]*(?:\n[ \t]+[^\n]*)+|(?:[^\n]*\\\n)*[^\n]+)`)
 )
 
 // Text is s with every URL cut to its scheme, host and plain path
@@ -287,14 +446,41 @@ var (
 // value of a NAME=value or NAME: value pair whose name says it is a token,
 // secret, password, API key, private key or credential.
 func Text(s string) string {
+	return text(s, false)
+}
+
+// text is Text, keeping the line breaks of what it replaces when lines is
+// set, so lines joined into s split into as many lines again.
+func text(s string, lines bool) string {
 	s = screenURLs(s)
 	for _, re := range shapes {
-		s = re.ReplaceAllString(s, secret)
+		s = redact(re, s, lines)
 	}
-	s = prefixed.ReplaceAllString(s, "${1}"+secret)
-	s = authorization.ReplaceAllString(s, "${1}"+secret)
-	s = bearer.ReplaceAllString(s, "${1}"+secret)
-	return pair.ReplaceAllString(s, "${1}"+secret)
+	for _, re := range []*regexp.Regexp{prefixed, authorization, bearer, pair} {
+		s = redact(re, s, lines)
+	}
+	return s
+}
+
+// redact replaces each match of re in s, after its first group when it
+// has one, by [secret].
+func redact(re *regexp.Regexp, s string, lines bool) string {
+	var b strings.Builder
+	last := 0
+	for _, m := range re.FindAllStringSubmatchIndex(s, -1) {
+		from := m[0]
+		if len(m) > 2 {
+			from = m[3]
+		}
+		b.WriteString(s[last:from])
+		b.WriteString(secret)
+		if lines {
+			b.WriteString(strings.Repeat("\n", strings.Count(s[from:m[1]], "\n")))
+		}
+		last = m[1]
+	}
+	b.WriteString(s[last:])
+	return b.String()
 }
 
 // screenURLs passes each URL in s through screenURL. A URL runs from its

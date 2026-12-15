@@ -1,0 +1,95 @@
+package secretscreen
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func screened(t *testing.T, s Shape, reply string) string {
+	t.Helper()
+	out, err := Reply(s, nil, json.RawMessage(reply))
+	if err != nil {
+		t.Fatalf("Reply(%s) = %v", reply, err)
+	}
+	return string(out)
+}
+
+// TestOnlyListedFieldsLeaveAtEveryDepth: a field leaves only by its full
+// path, so one named like a listed field at another depth stays behind, and
+// a listed parent keeps its objects and arrays whole.
+func TestOnlyListedFieldsLeaveAtEveryDepth(t *testing.T) {
+	s := Shape{Fields: []string{"title", "items[].name", "upstream", "a.b"}}
+	reply := `{"title":"T","name":"top",` +
+		`"items":[{"name":"n1","title":"x","meta":{"name":"x"}},"x",[{"name":"x"}],{"other":"x"}],` +
+		`"upstream":{"remote":{"name":"origin","urls":["https://h.example/r"]},"tags":[["v1"],{"n":1}]},` +
+		`"a":"x","other":{"title":"x","items":[{"name":"x"}]}}`
+	want := `{"items":[{"name":"n1"},{}],"title":"T","upstream":{"remote":{"name":"origin","urls":["https://h.example/r"]},"tags":[["v1"],{"n":1}]}}`
+	if got := screened(t, s, reply); got != want {
+		t.Fatalf("Reply = %s, want %s", got, want)
+	}
+}
+
+// TestNoValueUnderASecretNameLeaves: a value whose key, or whose sibling
+// name field, names a secret is blanked in maps, name/value arrays and
+// nested objects; other values, and names that only contain such a word,
+// stay.
+func TestNoValueUnderASecretNameLeaves(t *testing.T) {
+	const v = "sampleXYZ"
+	s := Shape{Fields: []string{"env", "vars", "nested", "plain"}}
+	reply := `{"env":{"DB_PASSWORD":"` + v + `","STRIPE_KEY":"` + v + `","smtpPass":"` + v + `","MYSQL_PWD":"` + v + `",` +
+		`"apiKey":482913,"Session":"` + v + `","AUTH":"` + v + `","passphrase":"` + v + `","PATH":"/usr/bin"},` +
+		`"vars":[{"name":"DB_PASSWORD","value":"` + v + `"},{"Key":"SESSION_SECRET","Value":"` + v + `"},` +
+		`{"variable":"authToken","default":"` + v + `"},{"name":"PATH","value":"/usr/bin"},{"key":"HOME","value":"/home/u"}],` +
+		`"nested":{"a":{"b":[{"credentials":{"user":"u","x":"` + v + `"}}],"Cookie":"` + v + `","tls.key":"` + v + `"}},` +
+		`"plain":{"author":"Ada","keyboard":"us","monkey":"m","title":"Fix token refresh","name":"Fix token refresh","id":"run-1","private":true}}`
+	got := screened(t, s, reply)
+	if strings.Contains(got, "sampleXYZ") || strings.Contains(got, "482913") {
+		t.Errorf("Reply = %s, want no value under a secret name", got)
+	}
+	for _, kept := range []string{`"PATH":"/usr/bin"`, `"DB_PASSWORD"`, `"SESSION_SECRET"`, `"authToken"`, `"value":"/usr/bin"`, `"value":"/home/u"`,
+		`"author":"Ada"`, `"keyboard":"us"`, `"monkey":"m"`, `"id":"run-1"`, `"title":"Fix token refresh"`, `"private":true`} {
+		if !strings.Contains(got, kept) {
+			t.Errorf("Reply = %s, want %s kept", got, kept)
+		}
+	}
+}
+
+// TestAnEnvironmentFieldIsBlankedWhole: every value in a field the shape
+// marks as an environment is blanked, whatever its name; its names stay.
+func TestAnEnvironmentFieldIsBlankedWhole(t *testing.T) {
+	s := Shape{Fields: []string{"launch", "containers", "title"}, Environment: []string{"launch.env", "containers[].env"}}
+	got := screened(t, s, `{"title":"T","launch":{"cmd":"run","env":{"HOME":"/home/u","N":3,"DEBUG":true,"deep":{"A":"v1"}}},`+
+		`"containers":[{"name":"web","env":["LANG=C","v2"]},{"name":"db","env":[{"name":"MODE","value":"v3"}]}]}`)
+	want := `{"containers":[{"env":["[secret]","[secret]"],"name":"web"},{"env":[{"name":"[secret]","value":"[secret]"}],"name":"db"}],` +
+		`"launch":{"cmd":"run","env":{"DEBUG":true,"HOME":"[secret]","N":"[secret]","deep":{"A":"[secret]"}}},"title":"T"}`
+	if got != want {
+		t.Fatalf("Reply = %s, want %s", got, want)
+	}
+}
+
+// TestLinesOfOneFieldAreJudgedTogether:adjacent strings of an array are
+// one text, a line each, so key material split across them goes with its
+// BEGIN line and a value continued on later lines goes whole; every item
+// keeps its place.
+func TestLinesOfOneFieldAreJudgedTogether(t *testing.T) {
+	s := Shape{Fields: []string{"lines"}}
+	lines := []any{"before", "-----BEGIN OPENSSH PRIVATE KEY-----", "b3BlbnNzaBODYone", "b3BlbnNzaBODYtwo", "-----END OPENSSH PRIVATE KEY-----",
+		"after", "password: |", "  sampleXYZ", "  moreXYZ", "done", `PASSWORD="abc`, `defXYZ"`, "two\nTOKEN=x\\", "contXYZ", 7, "-----BEGIN RSA PRIVATE KEY-----", "MIIBODYthree", "tail"}
+	reply, _ := json.Marshal(map[string]any{"lines": lines})
+	var out struct{ Lines []any }
+	if err := json.Unmarshal([]byte(screened(t, s, string(reply))), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Lines) != len(lines) {
+		t.Fatalf("lines = %q, want %d items", out.Lines, len(lines))
+	}
+	for i, want := range map[int]any{0: "before", 5: "after", 9: "done", 14: float64(7)} {
+		if out.Lines[i] != want {
+			t.Errorf("line %d = %q, want %q", i, out.Lines[i], want)
+		}
+	}
+	if raw, _ := json.Marshal(out.Lines); strings.Contains(string(raw), "BODY") || strings.Contains(string(raw), "XYZ") {
+		t.Errorf("lines = %s, want no key body and no continued value", raw)
+	}
+}
