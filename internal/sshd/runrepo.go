@@ -98,7 +98,45 @@ func (s *Server) runRepoAuthority(ctx context.Context, member domain.MemberID, r
 		return call, repoErr
 	}
 	account := run.AccountMember()
-	authorize := func(ctx context.Context, mutate bool) error {
+	authorize := s.runRepoAuthorize(member, run, repo, repoID)
+	if authorityErr := authorize(ctx, mutation); authorityErr != nil {
+		return call, authorityErr
+	}
+	if mutation {
+		s.cfg.Runs.NoteUse(run.ID)
+	}
+	execution, executionErr := s.cfg.Services.RunRepo.Execution(ctx, *run)
+	if executionErr != nil {
+		call.run, call.repo, call.account, call.home, call.authorize = *run, repo, account, run.HomeMember(), authorize
+		return call, executionErr
+	}
+	if repo.WorkspaceID != run.WorkspaceID {
+		extra, _ := run.ExtraRepo(repo.WorkspaceID)
+		execution.WorkDir = extra.Path
+	}
+	liveAuthorize := execution.Authorize
+	if liveAuthorize == nil {
+		return call, errors.New("session repository execution has no live authorization fence")
+	}
+	execution.Authorize = func(ctx context.Context, mutate bool) error {
+		if liveAuthorityErr := authorize(ctx, mutate); liveAuthorityErr != nil {
+			return liveAuthorityErr
+		}
+		return liveAuthorize(ctx, mutate)
+	}
+	owner, ownerErr := s.cfg.Store.GetMember(ctx, account)
+	if ownerErr != nil {
+		return call, ownerErr
+	}
+	return runRepoCall{run: *run, repo: repo, native: s.cfg.Services.RunRepo.Native(), execution: execution, account: account, accountName: owner.DisplayName}, nil
+}
+
+// runRepoAuthorize checks member's access to run and its repository repo,
+// named repoID, the session account still the one run has now, and the
+// share of its harness login; with mutate, Push and Steer too.
+func (s *Server) runRepoAuthorize(member domain.MemberID, run *domain.Run, repo domain.Run, repoID string) func(context.Context, bool) error {
+	account := run.AccountMember()
+	return func(ctx context.Context, mutate bool) error {
 		return s.lockAuthorization(func() error {
 			if memberErr := s.checkMember(ctx, member); memberErr != nil {
 				return memberErr
@@ -142,36 +180,6 @@ func (s *Server) runRepoAuthority(ctx context.Context, member domain.MemberID, r
 			return fallback.ResolveRunLogin(ctx, s.cfg.Store, member, current, nil)
 		})
 	}
-	if authorityErr := authorize(ctx, mutation); authorityErr != nil {
-		return call, authorityErr
-	}
-	if mutation {
-		s.cfg.Runs.NoteUse(run.ID)
-	}
-	execution, executionErr := s.cfg.Services.RunRepo.Execution(ctx, *run)
-	if executionErr != nil {
-		call.run, call.repo, call.account, call.home, call.authorize = *run, repo, account, run.HomeMember(), authorize
-		return call, executionErr
-	}
-	if repo.WorkspaceID != run.WorkspaceID {
-		extra, _ := run.ExtraRepo(repo.WorkspaceID)
-		execution.WorkDir = extra.Path
-	}
-	liveAuthorize := execution.Authorize
-	if liveAuthorize == nil {
-		return call, errors.New("session repository execution has no live authorization fence")
-	}
-	execution.Authorize = func(ctx context.Context, mutate bool) error {
-		if liveAuthorityErr := authorize(ctx, mutate); liveAuthorityErr != nil {
-			return liveAuthorityErr
-		}
-		return liveAuthorize(ctx, mutate)
-	}
-	owner, ownerErr := s.cfg.Store.GetMember(ctx, account)
-	if ownerErr != nil {
-		return call, ownerErr
-	}
-	return runRepoCall{run: *run, repo: repo, native: s.cfg.Services.RunRepo.Native(), execution: execution, account: account, accountName: owner.DisplayName}, nil
 }
 
 func repoView(run *domain.Run, repoID string) (domain.Run, error) {

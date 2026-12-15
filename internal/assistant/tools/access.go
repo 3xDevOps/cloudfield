@@ -54,6 +54,8 @@ var accessTiers = map[string]string{
 	protocol.MethodLinearTeams:  tierRead,
 	protocol.MethodLinearIssues: tierRead,
 	protocol.MethodLinearIssue:  tierRead,
+
+	protocol.MethodPRDetails: tierRead,
 }
 
 // fields is, per method of accessTiers, its params type and what
@@ -141,6 +143,11 @@ var fields = map[string]secretscreen.Shape{
 	protocol.MethodLinearIssues: {Params: protocol.LinearIssuesParams{}, Fields: []string{"issues"}},
 	protocol.MethodLinearIssue: {Params: protocol.LinearIssueParams{}, Fields: []string{"identifier", "title", "url", "state", "team", "assignee",
 		"updated_at"}},
+
+	protocol.MethodPRDetails: {Params: protocol.PRDetailsParams{},
+		Fields: []string{"repository", "number", "state", "title", "head", "additions", "deletions", "changed_files",
+			"checks", "checks_total", "files", "next_files_page", "read_as", "account"},
+		Files: secretscreen.Files{List: "files", Keys: []string{"path"}}},
 }
 
 // updateStatusRead is server.update_status's params without refresh,
