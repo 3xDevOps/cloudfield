@@ -137,7 +137,7 @@ func TestRequestDecisions(t *testing.T) {
 		f := newFixture(t)
 		r := f.confined(t, f.owner.ID)
 		id := raise(t, f, r, carry.RequestMerge)
-		if title := f.sessions.Shown()[id]; title != "Merge #7 into main" {
+		if title := f.sessions.Shown()[id]; title != "Merge acme/app#7 at n1 into main (squash, as ada-gh)" {
 			t.Fatalf("title %q", title)
 		}
 		got, err := f.svc.Decide(ctx, r.ID, id, true, person(f.owner))

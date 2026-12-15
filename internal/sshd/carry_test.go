@@ -161,7 +161,14 @@ func TestCarryRequestReachesAuthorizedResponder(t *testing.T) {
 	if _, _, err := c.srv.cfg.Control.Acquire(string(run), string(bob.ID), "bob-tab", false); err != nil {
 		t.Fatal(err)
 	}
-	for _, kind := range []carry.RequestKind{carry.RequestMerge, carry.RequestForcePush, carry.RequestGitHubLogin, carry.RequestPublish} {
+	labels := map[carry.RequestKind][2]string{
+		carry.RequestMerge:       {"Merge", "Not now"},
+		carry.RequestForcePush:   {"Force push", "Keep history"},
+		carry.RequestGitHubLogin: {"Connect GitHub", "Not now"},
+		carry.RequestPublish:     {"Publish myself", "Not now"},
+		carry.RequestProtected:   {"Publish myself", "Not now"},
+	}
+	for _, kind := range []carry.RequestKind{carry.RequestMerge, carry.RequestForcePush, carry.RequestGitHubLogin, carry.RequestPublish, carry.RequestProtected} {
 		t.Run(string(kind), func(t *testing.T) {
 			id, err := c.svc.Raise(t.Context(), carry.Request{RunID: run, WorkspaceID: c.ws.ID, Kind: kind,
 				Ref: "refs/heads/" + c.run.Branch, Old: "o1", New: "n1", PRNumber: 3, Base: "main"})
@@ -176,6 +183,9 @@ func TestCarryRequestReachesAuthorizedResponder(t *testing.T) {
 			if !ok || item.Request == nil || item.Request.ID != id || len(item.Request.Options) != 2 ||
 				item.Request.Options[0].ID != domain.SudoAllow || item.Request.Options[1].ID != domain.SudoDeny {
 				t.Fatalf("owner's Needs you item = %+v (shown %v)", item, ok)
+			}
+			if got := [2]string{item.Request.Options[0].Label, item.Request.Options[1].Label}; got != labels[kind] {
+				t.Fatalf("options %v, want %v", got, labels[kind])
 			}
 			if bobItem, ok := attentionItems(t, c.testEnv, bob.ID, protocol.AttentionListParams{})[run]; ok && bobItem.Request != nil && bobItem.Request.ID == id {
 				t.Fatalf("the controller got the request to allow: %+v", bobItem)
@@ -231,4 +241,22 @@ func TestCarryRequestReachesAuthorizedResponder(t *testing.T) {
 			t.Fatalf("items %v, want one each for %v", shown, ids)
 		}
 	})
+}
+
+func TestCarryAttentionShowsBoundTarget(t *testing.T) {
+	c := newCarryEnv(t)
+	run := c.run.ID
+	c.carried(t, run, true, "")
+	id, err := c.svc.RequestMerge(t.Context(), *c.run, c.ws.ID, carry.Request{PRNumber: 7, Repository: "acme/app",
+		Head: "0123456789abcdef", Base: "main", Login: "ada-gh", MergeMethod: "squash"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, ok := attentionItems(t, c.testEnv, c.member.ID, protocol.AttentionListParams{})[run]
+	if !ok || item.Request == nil || item.Request.ID != id {
+		t.Fatalf("owner's Needs you item = %+v (shown %v)", item, ok)
+	}
+	if want := "Merge acme/app#7 at 0123456 into main (squash, as ada-gh)"; item.Request.Title != want {
+		t.Fatalf("title %q, want %q", item.Request.Title, want)
+	}
 }

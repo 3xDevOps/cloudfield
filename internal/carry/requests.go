@@ -181,7 +181,22 @@ func RequestTitle(r Request, session string) string {
 		}
 		return fmt.Sprintf("Force-push %s to GitHub (history rewritten)", branch)
 	case RequestMerge:
-		return fmt.Sprintf("Merge #%d into %s", r.PRNumber, r.Base)
+		title := fmt.Sprintf("Merge %s#%d", r.Repository, r.PRNumber)
+		if r.Head != "" {
+			title += " at " + r.Head[:min(len(r.Head), 7)]
+		}
+		title += " into " + r.Base
+		var how []string
+		if r.MergeMethod != "" {
+			how = append(how, r.MergeMethod)
+		}
+		if r.Login != "" {
+			how = append(how, "as "+r.Login)
+		}
+		if len(how) > 0 {
+			title += " (" + strings.Join(how, ", ") + ")"
+		}
+		return title
 	case RequestPublish:
 		return fmt.Sprintf("Publish %s: %s kept it here", branch, session)
 	case RequestProtected:
