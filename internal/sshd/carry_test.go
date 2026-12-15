@@ -244,7 +244,7 @@ func TestCarryRequestReachesAuthorizedResponder(t *testing.T) {
 }
 
 func TestCarryAttentionShowsBoundTarget(t *testing.T) {
-	c := newCarryEnv(t)
+	c := newLiftEnv(t)
 	run := c.run.ID
 	c.carried(t, run, true, "")
 	id, err := c.svc.RequestMerge(t.Context(), *c.run, c.ws.ID, carry.Request{PRNumber: 7, Repository: "acme/app",
