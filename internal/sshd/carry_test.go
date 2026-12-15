@@ -74,6 +74,16 @@ func (c *liftEnv) carried(t *testing.T, run domain.RunID, confined bool, code re
 	}
 }
 
+// held stops run as a launch held for its owner stops it: needs attention,
+// with the reason of a start refused as a carried session.
+func (c *liftEnv) held(t *testing.T, run domain.RunID) {
+	t.Helper()
+	refusal := domain.SandboxNotStartedReasonPrefix + (&carry.HeldError{Reason: reason.Machine}).Error()
+	if _, err := c.db.UpdateRunStatus(t.Context(), run, domain.RunNeedsAttention, refusal, "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (c *liftEnv) lifted(t *testing.T, run domain.RunID) bool {
 	t.Helper()
 	lifted, err := c.svc.Lifted(t.Context(), run)
@@ -193,6 +203,9 @@ func TestCarryRequestReachesAuthorizedResponder(t *testing.T) {
 	}
 	for _, kind := range []carry.RequestKind{carry.RequestMerge, carry.RequestForcePush, carry.RequestGitHubLogin, carry.RequestPublish, carry.RequestProtected, carry.RequestStart} {
 		t.Run(string(kind), func(t *testing.T) {
+			if kind == carry.RequestStart {
+				c.held(t, run)
+			}
 			id, err := c.svc.Raise(t.Context(), carry.Request{RunID: run, WorkspaceID: c.ws.ID, Kind: kind,
 				Ref: "refs/heads/" + c.run.Branch, Old: "o1", New: "n1", PRNumber: 3, Base: "main"})
 			if err != nil {
@@ -290,6 +303,7 @@ func TestOnlyTheOwnerAnswersAStartRequest(t *testing.T) {
 	if _, _, err := c.srv.cfg.Control.Acquire(string(run), string(bob.ID), "bob-tab", false); err != nil {
 		t.Fatal(err)
 	}
+	c.held(t, run)
 	ctxOf := func(id connIdentity) func(domain.MemberID) context.Context {
 		return func(member domain.MemberID) context.Context {
 			id.member = member
