@@ -8,12 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"slices"
 	"sync"
 	"sync/atomic"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	wirejson "github.com/segmentio/encoding/json"
 
 	"github.com/3xDevOps/cloudfield/internal/version"
 )
@@ -72,6 +74,9 @@ func (op *operation) failure(stage string, err error) error {
 	}
 	var rpc *jsonrpc.Error
 	if errors.As(err, &rpc) {
+		if rpc.Code == mcp.CodeURLElicitationRequired {
+			e.Cause = ErrInputRequired
+		}
 		e.Outside = rpc.Message[:min(len(rpc.Message), 1024)]
 	}
 	return e
@@ -93,22 +98,22 @@ func Open(ctx context.Context, transport mcp.Transport) (*Session, error) {
 		Capabilities:   &mcp.ClientCapabilities{},
 		MultiRoundTrip: &mcp.MultiRoundTripOptions{Disabled: true},
 	})
+	op := new(operation)
+	w := &wire{transport: transport}
 	client.AddSendingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 		var stop error
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 			if stop != nil {
 				return nil, stop
 			}
-			if p, ok := req.GetParams().(*mcp.InitializedParams); ok {
-				p.Meta = mcp.Meta{mcp.MetaKeyProtocolVersion: req.GetSession().(*mcp.ClientSession).InitializeResult().ProtocolVersion}
+			if _, ok := req.GetParams().(*mcp.InitializedParams); ok {
+				version := req.GetSession().(*mcp.ClientSession).InitializeResult().ProtocolVersion
+				w.legacy.Store(&version)
 			}
 			res, err := next(ctx, method, req)
 			// Only protocol negotiation may continue from discovery to initialize.
-			if method == "server/discover" && err != nil {
-				var rpc *jsonrpc.Error
-				if !errors.As(err, &rpc) {
-					stop = err
-				}
+			if method == "server/discover" && err != nil && !discoveryFallback(int(op.status.Load()), err) {
+				stop = err
 			}
 			if page, ok := res.(*mcp.ListToolsResult); ok && slices.Contains(page.Tools, nil) {
 				return nil, ErrInvalidList
@@ -116,8 +121,6 @@ func Open(ctx context.Context, transport mcp.Transport) (*Session, error) {
 			return res, err
 		}
 	})
-	op := new(operation)
-	w := &wire{transport: transport}
 	cs, err := client.Connect(context.WithValue(ctx, operationKey{}, op), w, nil)
 	if err != nil {
 		if w.Connection != nil {
@@ -152,7 +155,7 @@ func (s *Session) List(ctx context.Context) ([]Tool, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, op.failure("list", err)
 		}
-		page, err := s.client.ListTools(context.WithValue(ctx, operationKey{}, op), &mcp.ListToolsParams{Cursor: cursor, Meta: s.meta()})
+		page, err := s.client.ListTools(context.WithValue(ctx, operationKey{}, op), &mcp.ListToolsParams{Cursor: cursor})
 		if err != nil {
 			return nil, op.failure("list", err)
 		}
@@ -207,7 +210,7 @@ func (s *Session) Call(ctx context.Context, name string, arguments json.RawMessa
 	if err := ctx.Err(); err != nil {
 		return stop(err)
 	}
-	res, err := s.client.CallTool(context.WithValue(ctx, operationKey{}, op), &mcp.CallToolParams{Name: name, Arguments: arguments, Meta: s.meta()})
+	res, err := s.client.CallTool(context.WithValue(ctx, operationKey{}, op), &mcp.CallToolParams{Name: name, Arguments: arguments})
 	if err != nil {
 		return stop(err)
 	}
@@ -230,9 +233,25 @@ func (s *Session) Call(ctx context.Context, name string, arguments json.RawMessa
 	return out, nil
 }
 
-// The SDK also uses request metadata for the negotiated protocol header.
-func (s *Session) meta() mcp.Meta {
-	return mcp.Meta{mcp.MetaKeyProtocolVersion: s.client.InitializeResult().ProtocolVersion}
+func discoveryFallback(status int, err error) bool {
+	legacy := status == http.StatusBadRequest || status == http.StatusMethodNotAllowed
+	if !legacy && status != 0 && (status < 200 || status >= 300) {
+		return false
+	}
+	if errors.Is(err, ErrLimit) || errors.Is(err, ErrInputRequired) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	var rpc *jsonrpc.Error
+	if !errors.As(err, &rpc) {
+		return legacy
+	}
+	switch rpc.Code {
+	case jsonrpc.CodeMethodNotFound, jsonrpc.CodeInvalidRequest, jsonrpc.CodeInvalidParams, mcp.CodeUnsupportedProtocolVersion:
+		return true
+	case -32005: // The SDK wraps plain HTTP discovery errors in ErrRejected.
+		return legacy
+	}
+	return false
 }
 
 // Retain exact schema numbers, annotations and structured output before SDK
@@ -248,12 +267,30 @@ type reply struct {
 type wire struct {
 	mcp.Connection
 	transport mcp.Transport
+	httpBase  http.RoundTripper
+	legacy    atomic.Pointer[string]
 	pending   atomic.Pointer[jsonrpc.Request]
 	reply     atomic.Pointer[reply]
 }
 
 func (w *wire) Connect(ctx context.Context) (mcp.Connection, error) {
-	conn, err := w.transport.Connect(ctx)
+	transport := w.transport
+	if stream, ok := transport.(*mcp.StreamableClientTransport); ok {
+		t := *stream
+		client := http.DefaultClient
+		if t.HTTPClient != nil {
+			client = t.HTTPClient
+		}
+		c := *client
+		w.httpBase = c.Transport
+		if w.httpBase == nil {
+			w.httpBase = http.DefaultTransport
+		}
+		c.Transport = w
+		t.HTTPClient = &c
+		transport = &t
+	}
+	conn, err := transport.Connect(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -261,8 +298,36 @@ func (w *wire) Connect(ctx context.Context) (mcp.Connection, error) {
 	return w, nil
 }
 
+// Legacy sessions carry the negotiated version in the HTTP header alone.
+// Keep it local to this session, including the final DELETE.
+func (w *wire) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Method != http.MethodPost {
+		req = req.WithContext(context.WithValue(req.Context(), operationKey{}, nil))
+	}
+	if version := w.legacy.Load(); version != nil {
+		req = req.Clone(req.Context())
+		req.Header.Set("Mcp-Protocol-Version", *version)
+	}
+	res, err := w.httpBase.RoundTrip(req)
+	if err == nil && req.Method == http.MethodPost {
+		RecordStatus(req.Context(), res.StatusCode)
+	}
+	return res, err
+}
+
 func (w *wire) Write(ctx context.Context, msg jsonrpc.Message) error {
-	if r, ok := msg.(*jsonrpc.Request); ok && r.IsCall() {
+	if r, ok := msg.(*jsonrpc.Request); ok {
+		// A canceled operation ends its single-use session. Keep every
+		// network write within that operation's lifetime.
+		if r.Method == "notifications/cancelled" {
+			return nil
+		}
+		if !r.IsCall() {
+			return w.Connection.Write(ctx, msg)
+		}
+		if op, ok := ctx.Value(operationKey{}).(*operation); ok {
+			op.status.Store(0)
+		}
 		w.reply.Store(nil)
 		w.pending.Store(r)
 		if r.Method == "tools/call" {
@@ -277,7 +342,7 @@ func (w *wire) Read(ctx context.Context) (jsonrpc.Message, error) {
 	if err != nil {
 		return nil, err
 	}
-	if req, ok := msg.(*jsonrpc.Request); ok && req.IsCall() {
+	if req, ok := msg.(*jsonrpc.Request); ok && req.IsCall() && req.Method != "ping" {
 		return nil, ErrInputRequired
 	}
 	r, ok := msg.(*jsonrpc.Response)
@@ -292,8 +357,9 @@ func (w *wire) Read(ctx context.Context) (jsonrpc.Message, error) {
 		return msg, nil
 	}
 	var data reply
+	rest, err := wirejson.Parse(r.Result, &data, wirejson.DontMatchCaseInsensitiveStructFields)
 	switch {
-	case json.Unmarshal(r.Result, &data) != nil:
+	case err != nil || len(rest) != 0:
 		r.Error = ErrTransport
 	case data.ResultType == "input_required" || data.InputRequests != nil:
 		r.Error = ErrInputRequired

@@ -334,7 +334,7 @@ func TestConnectionWriteSendsOnce(t *testing.T) {
 	}
 }
 
-func TestConnectionOAuthAccount(t *testing.T) {
+func TestConnectionOAuthAccountsStaySeparate(t *testing.T) {
 	auth := connectiontest.NewOAuth()
 	tr := connectiontest.NewTracker()
 	tr.Account = auth.Authorize
@@ -370,51 +370,60 @@ func TestConnectionOAuthAccount(t *testing.T) {
 	verifier := strings.Repeat("v", 43)
 	hash := sha256.Sum256([]byte(verifier))
 	q := url.Values{"response_type": {"code"}, "resource": {resource.URL}, "client_id": {registration.ID}, "redirect_uri": {redirect}, "state": {"state"}, "code_challenge_method": {"S256"}, "code_challenge": {base64.RawURLEncoding.EncodeToString(hash[:])}}
-	resp, err = client.Get(srv.URL + "/authorize?" + q.Encode())
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	location, err := resp.Location()
-	if err != nil || location.Query().Get("state") != "state" {
-		t.Fatal("expected callback")
-	}
-	form := url.Values{"grant_type": {"authorization_code"}, "code": {location.Query().Get("code")}, "client_id": {registration.ID}, "redirect_uri": {redirect}, "resource": {resource.URL}, "code_verifier": {"other"}}
-	exchange := func(status int) (string, string) {
+	signIn := func(account string) string {
 		t.Helper()
-		resp, err := client.PostForm(srv.URL+"/token", form)
+		q.Set("login_hint", account)
+		resp, err := client.Get(srv.URL + "/authorize?" + q.Encode())
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer resp.Body.Close()
-		if resp.StatusCode != status {
-			t.Fatal(resp.Status)
+		resp.Body.Close()
+		location, err := resp.Location()
+		if err != nil || location.Query().Get("state") != "state" {
+			t.Fatal("expected callback")
 		}
-		var pair struct {
-			Access  string `json:"access_token"`
-			Refresh string `json:"refresh_token"`
+		form := url.Values{"grant_type": {"authorization_code"}, "code": {location.Query().Get("code")}, "client_id": {registration.ID}, "redirect_uri": {redirect}, "resource": {resource.URL}, "code_verifier": {"other"}}
+		exchange := func(status int) (string, string) {
+			t.Helper()
+			resp, err := client.PostForm(srv.URL+"/token", form)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != status {
+				t.Fatal(resp.Status)
+			}
+			var pair struct {
+				Access  string `json:"access_token"`
+				Refresh string `json:"refresh_token"`
+			}
+			if err := json.NewDecoder(resp.Body).Decode(&pair); err != nil {
+				t.Fatal(err)
+			}
+			return pair.Access, pair.Refresh
 		}
-		if err := json.NewDecoder(resp.Body).Decode(&pair); err != nil {
-			t.Fatal(err)
+		exchange(400)
+		form.Set("code_verifier", verifier)
+		form.Set("resource", srv.URL)
+		exchange(400)
+		form.Set("resource", resource.URL)
+		_, refresh := exchange(200)
+		exchange(400)
+		form = url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "client_id": {registration.ID}, "resource": {resource.URL}}
+		access, next := exchange(200)
+		exchange(400)
+		if next == "" || refresh == next || auth.Count(account, "refresh_token") != 1 || auth.Count(account, "authorization_code") != 1 {
+			t.Fatal("expected one exchange and one rotation")
 		}
-		return pair.Access, pair.Refresh
+		return access
 	}
-	exchange(400)
-	form.Set("code_verifier", verifier)
-	form.Set("resource", srv.URL)
-	exchange(400)
-	form.Set("resource", resource.URL)
-	_, refresh := exchange(200)
-	exchange(400)
-	form = url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "client_id": {registration.ID}, "resource": {resource.URL}}
-	access, next := exchange(200)
-	exchange(400)
-	if next == "" || refresh == next || auth.Count("blue", "refresh_token") != 1 || auth.Count("blue", "authorization_code") != 1 {
-		t.Fatal("expected one exchange and one rotation")
-	}
-	list(t, open(t, resource, access))
-	if tr.Count("blue", "tools/list") != 1 {
-		t.Fatal("expected blue account")
+	blue, green := signIn("blue"), signIn("green")
+	for account, access := range map[string]string{"blue": blue, "green": green} {
+		tr.SetTools(account, []mcp.Tool{tool(account)})
+		tools := list(t, open(t, resource, access))
+		if len(tools) != 1 || tools[0].Name != account || tr.Count(account, "tools/list") != 1 {
+			t.Fatalf("expected the %s account's catalog", account)
+		}
 	}
 }
 
@@ -478,5 +487,86 @@ func TestConnectionCallKeepsOutsideTextAndStructuredData(t *testing.T) {
 	result, err := s.Call(t.Context(), "comment", json.RawMessage("{}"))
 	if err != nil || result.Outcome != "tool_error" || strings.Join(result.Text, " ") != "<i>outside</i> detail" || string(result.Structured) != `{"n":9007199254740993}` {
 		t.Fatalf("result = %+v, %v", result, err)
+	}
+}
+
+func TestConnectionCancellationKeepsCallStatus(t *testing.T) {
+	for _, status := range []int{0, http.StatusOK} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			tr := connectiontest.NewTracker()
+			received := make(chan struct{})
+			cancelNotice := make(chan struct{}, 1)
+			release := make(chan struct{})
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				var req struct{ Method string }
+				if err := json.Unmarshal(body, &req); err != nil {
+					t.Error(err)
+					return
+				}
+				switch req.Method {
+				case "tools/call":
+					if status != 0 {
+						w.Header().Set("Content-Type", "text/event-stream")
+						w.WriteHeader(status)
+						w.(http.Flusher).Flush()
+					} else {
+						close(received)
+					}
+					<-release
+				case "notifications/cancelled":
+					cancelNotice <- struct{}{}
+					<-release
+					w.WriteHeader(http.StatusAccepted)
+				default:
+					r.Body = io.NopCloser(bytes.NewReader(body))
+					tr.ServeHTTP(w, r)
+				}
+			}))
+			defer srv.Close()
+			defer close(release)
+			client := srv.Client()
+			base := client.Transport
+			client.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+				res, err := base.RoundTrip(r)
+				if err == nil && res.Header.Get("Content-Type") == "text/event-stream" {
+					connection.RecordStatus(r.Context(), res.StatusCode)
+					close(received)
+				}
+				return res, err
+			})
+			s := open(t, srv, "a")
+			list(t, s)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				_, err := s.Call(ctx, "create_issue", json.RawMessage("{}"))
+				done <- err
+			}()
+			select {
+			case <-received:
+				cancel()
+			case err := <-done:
+				t.Fatalf("expected pending call, got %v", err)
+			case <-time.After(5 * time.Second):
+				t.Fatal("expected request")
+			}
+			select {
+			case <-cancelNotice:
+				t.Fatal("expected the operation deadline to end network activity")
+			case err := <-done:
+				var e *connection.Error
+				if !errors.As(err, &e) || !errors.Is(err, context.Canceled) || !e.Dispatched || e.StatusCode != status {
+					t.Fatalf("expected canceled call with HTTP status %d, got %v", status, err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("expected immediate cancellation")
+			}
+		})
 	}
 }

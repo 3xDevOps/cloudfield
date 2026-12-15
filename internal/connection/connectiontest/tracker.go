@@ -43,30 +43,49 @@ type Tracker struct {
 	Delay, CacheTTL                                     time.Duration
 
 	mu    sync.Mutex
-	tools map[string][]mcp.Tool
+	tools map[string][]trackerTool
+}
+
+type trackerTool struct {
+	name string
+	json.RawMessage
+}
+
+func newTracker(tools []mcp.Tool) *Tracker {
+	tr := &Tracker{tools: make(map[string][]trackerTool)}
+	tr.SetTools("", tools)
+	return tr
 }
 
 func NewTracker() *Tracker {
-	return &Tracker{tools: map[string][]mcp.Tool{"": {
+	return newTracker([]mcp.Tool{
 		{Name: "search_issues", Description: "Search issues", InputSchema: json.RawMessage(`{"type":"object","properties":{"query":{"type":"string"}}}`), Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
 		{Name: "create_issue", Description: "Create an issue", InputSchema: json.RawMessage(`{"type":"object","properties":{"title":{"type":"string"}}}`)},
 		{Name: "comment", Description: "Add a comment", InputSchema: json.RawMessage(`{"type":"object","properties":{"issue":{"type":"string"},"body":{"type":"string"}}}`)},
 		{Name: "set_status", Description: "Set issue status", InputSchema: json.RawMessage(`{"type":"object","properties":{"issue":{"type":"string"},"status":{"type":"string"}}}`)},
-	}}}
+	})
 }
 
 func NewCatalog() *Tracker {
-	return &Tracker{tools: map[string][]mcp.Tool{"": {
+	return newTracker([]mcp.Tool{
 		{Name: "list_books", Description: "List books", InputSchema: json.RawMessage(`{"type":"object"}`)},
 		{Name: "reserve_book", Description: "Reserve a book", InputSchema: json.RawMessage(`{"type":"object","properties":{"isbn":{"type":"string"}}}`)},
-	}}}
+	})
 }
 
 // The empty account selects the default catalog.
 func (tr *Tracker) SetTools(account string, tools []mcp.Tool) {
+	snapshot := make([]trackerTool, len(tools))
+	for i, tool := range tools {
+		data, err := json.Marshal(tool)
+		if err != nil {
+			panic(fmt.Errorf("encode tracker tool %q: %w", tool.Name, err))
+		}
+		snapshot[i] = trackerTool{tool.Name, data}
+	}
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
-	tr.tools[account] = append([]mcp.Tool{}, tools...)
+	tr.tools[account] = snapshot
 }
 
 func (tr *Tracker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -136,7 +155,7 @@ func (tr *Tracker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "tools/call":
 		tr.record(account, req.Method)
 		name := req.Params.Name
-		if !slices.ContainsFunc(tools, func(t mcp.Tool) bool { return t.Name == name }) {
+		if !slices.ContainsFunc(tools, func(t trackerTool) bool { return t.name == name }) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}

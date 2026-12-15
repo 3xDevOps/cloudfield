@@ -82,7 +82,11 @@ func (a *OAuth) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = enc.Encode(map[string]any{"client_id": id, "redirect_uris": client.Redirects, "token_endpoint_auth_method": "none"})
 	case "GET /authorize":
 		q := r.URL.Query()
-		g := grant{a.Account, q.Get("client_id"), q.Get("redirect_uri"), q.Get("code_challenge"), q.Get("resource")}
+		account := q.Get("login_hint")
+		if account == "" {
+			account = a.Account
+		}
+		g := grant{account, q.Get("client_id"), q.Get("redirect_uri"), q.Get("code_challenge"), q.Get("resource")}
 		callback, err := url.Parse(g.redirect)
 		if err != nil || !callback.IsAbs() || !slices.Contains(a.clients[g.client], g.redirect) ||
 			q.Get("response_type") != "code" || q.Get("code_challenge_method") != "S256" || g.challenge == "" ||
