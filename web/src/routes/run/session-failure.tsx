@@ -41,25 +41,38 @@ type SessionFailure =
   | { kind: 'adapter'; title: string; detail?: string; seq?: number }
   | { kind: 'auth'; detail?: string; seq?: number; stopped: boolean }
 
+// internal/acphost/conn.go prefixes an agent's refusal of an ACP call with this, then its JSON.
+const refusedCall = /acphost: session\/[\w/]+: (?=\{)/g
+
 /**
- * What the agent said, without the calls the server wrapped it in:
+ * The text with each refusal the agent gave an ACP call read as its message:
  * `open the agent conversation: acphost: session/new: {"code":-32000,"message":"Authentication required"}; <advice>`
- * reads `Authentication required; <advice>`. Text with no JSON object stays as it is.
+ * reads `open the agent conversation: Authentication required; <advice>`. Everything else, and all from
+ * `; stderr:` on, stays as the server wrote it.
  */
 function agentWords(detail: string): string {
-  const start = detail.indexOf('{"')
-  if (start < 0) return detail
-  for (let end = detail.indexOf('}', start); end >= 0; end = detail.indexOf('}', end + 1)) {
-    let said: unknown
-    try {
-      said = JSON.parse(detail.slice(start, end + 1))
-    } catch {
-      continue
+  const stderr = detail.indexOf('; stderr:')
+  const head = stderr < 0 ? detail : detail.slice(0, stderr)
+  let words = ''
+  let from = 0
+  for (const marker of head.matchAll(refusedCall)) {
+    if (marker.index < from) continue
+    const start = marker.index + marker[0].length
+    for (let end = head.indexOf('}', start); end >= 0; end = head.indexOf('}', end + 1)) {
+      let message: unknown
+      try {
+        message = (JSON.parse(head.slice(start, end + 1)) as { message?: unknown }).message
+      } catch {
+        continue
+      }
+      if (typeof message === 'string' && message) {
+        words += head.slice(from, marker.index) + message
+        from = end + 1
+      }
+      break
     }
-    const message = (said as { message?: unknown } | null)?.message
-    return typeof message === 'string' && message ? message + detail.slice(end + 1) : detail
   }
-  return detail
+  return words + detail.slice(from)
 }
 
 function sessionFailure(session: AcpSession | undefined): SessionFailure | null {
