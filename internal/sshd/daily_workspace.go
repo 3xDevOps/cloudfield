@@ -58,6 +58,7 @@ const (
 	deleteHidden       = "%s in a workspace you cannot see, and a delete card lists every session it deletes. Delete %s from its page in the dashboard."
 	deleteLost         = "This deletes the workspace, its %d sessions, the work Cloudfield kept for them, its files, history and server repository. It cannot be undone. Members, their environments and the external repository stay."
 	accessLost         = "%s loses access to %s. Their sessions there must be ended first."
+	accessKept         = "%s keeps access to %s as a super admin; this removes only their grant."
 	secretShown        = "%s: the card would show text shaped like a secret, so the Assistant cannot make this change. Make it yourself."
 	credentialRefused  = "%s may hold a credential, which no card shows; only you change it, by hand."
 )
@@ -110,15 +111,16 @@ func workspaceCard[P any](capability permissions.Capability, workspaceOf func(P)
 				return protocol.DailyCard{}, perr
 			}
 			card.Lines = append(card.Lines, protocol.DailyLine{Label: "Workspace", Value: fmt.Sprintf("%s (%s)", a.name, a.workspace)})
-			card.Facts = append(card.Facts, protocol.DailyFact{Name: "people", Label: "Owner and members granted access", Value: people})
+			card.Facts = append(card.Facts, protocol.DailyFact{Name: "people", Label: "Members who reach the workspace", Value: people})
 			return card, nil
 		})
 	}
 }
 
-// workspacePeople is the count of the workspace's owner and the members
-// granted access to it, with a digest of their sorted ids: it fits a card
-// at any team size and changes only when who has access does.
+// workspacePeople is the count of the members who reach the workspace, by
+// ownership, a grant or their server role, with a digest of each one's id
+// and role there: it fits a card at any team size and changes only when
+// who reaches the workspace, or as what, does.
 func (s *Server) workspacePeople(ctx context.Context, a *adminCard) (string, *protocol.Error) {
 	ws, err := s.cfg.Store.GetWorkspace(ctx, a.workspace)
 	if err != nil {
@@ -128,20 +130,22 @@ func (s *Server) workspacePeople(ctx context.Context, a *adminCard) (string, *pr
 	if err != nil {
 		return "", rpcError(err)
 	}
-	var ids []domain.MemberID
-	for _, g := range grants {
-		ids = append(ids, g.MemberID)
+	members, err := s.cfg.Store.ListMembers(ctx)
+	if err != nil {
+		return "", rpcError(err)
 	}
-	if ws.OwnerID != "" {
-		ids = append(ids, ws.OwnerID)
+	var reach []string
+	for _, m := range members {
+		access := domain.WorkspaceAccess{
+			Owned:   map[domain.WorkspaceID]bool{a.workspace: ws.OwnerID == m.ID},
+			Granted: map[domain.WorkspaceID]bool{a.workspace: slices.ContainsFunc(grants, func(g *domain.WorkspaceGrant) bool { return g.MemberID == m.ID })},
+		}
+		if role, ok := (permissions.Actor{ID: m.ID, Role: m.Role, Access: access}).RoleIn(a.workspace); ok {
+			reach = append(reach, fmt.Sprintf("%s %s %t\n", m.ID, role, m.Pending))
+		}
 	}
-	slices.Sort(ids)
-	ids = slices.Compact(ids)
-	var joined strings.Builder
-	for _, id := range ids {
-		joined.WriteString(string(id) + "\n")
-	}
-	return fmt.Sprintf("%d (%s)", len(ids), sha256Hex([]byte(joined.String()))[:12]), nil
+	slices.Sort(reach)
+	return fmt.Sprintf("%d (%s)", len(reach), sha256Hex([]byte(strings.Join(reach, "")))[:12]), nil
 }
 
 func denied(message string) *protocol.Error {
@@ -605,7 +609,11 @@ func (s *Server) accessRevokeCard(ctx context.Context, a *adminCard, p protocol.
 	if len(uses) > 0 {
 		return protocol.DailyCard{}, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("%s still has %s in %s; they must be ended first.", person, strings.Join(uses, ", "), a.name)}
 	}
-	return protocol.DailyCard{Title: fmt.Sprintf("Remove %s from %s", person, a.name), Confirm: "Remove " + person, Keep: "Keep it", Warning: fmt.Sprintf(accessLost, person, a.name),
+	warning := fmt.Sprintf(accessLost, person, a.name)
+	if m.Role == domain.RoleSuperAdmin {
+		warning = fmt.Sprintf(accessKept, person, a.name)
+	}
+	return protocol.DailyCard{Title: fmt.Sprintf("Remove %s from %s", person, a.name), Confirm: "Remove " + person, Keep: "Keep it", Warning: warning,
 		Lines: []protocol.DailyLine{{Label: "Member", Value: fmt.Sprintf("%s (%s), %s", person, id, m.Role)}},
 		Facts: []protocol.DailyFact{{Name: "access", Label: "Their access", Value: "granted " + granted}, {Name: "member_role", Label: "Their role", Value: string(m.Role)}}}, nil
 }

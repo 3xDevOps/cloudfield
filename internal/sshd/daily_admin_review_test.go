@@ -347,6 +347,32 @@ func TestLinearDisconnectReportsAKeySavedAgain(t *testing.T) {
 	}
 }
 
+// TestAccessFactCoversEveryoneWhoReachesTheWorkspace: a promotion that
+// lets a member reach the workspace ends a waiting card, and a revoke card
+// for a member who keeps access by their role says so.
+func TestAccessFactCoversEveryoneWhoReachesTheWorkspace(t *testing.T) {
+	t.Parallel()
+	e := workspaceCardEnv(t)
+	_, carol := addMember(t, e, "Carol", domain.RoleCollaborator, false)
+	settings := protocol.WorkspaceSettingsParams{WorkspaceID: string(e.ws.ID), Questions: new(false)}
+	card := mustAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceSettings, settings)
+	carol.Role = domain.RoleSuperAdmin
+	if err := e.db.UpdateMember(t.Context(), carol); err != nil {
+		t.Fatal(err)
+	}
+	if perr := runAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceSettings, settings, card); perr == nil {
+		t.Error("settings after a promotion to super admin ran, want refused")
+	}
+	if err := e.db.GrantWorkspace(t.Context(), e.ws.ID, carol.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	asSuperAdmin(t, e)
+	revoke := mustAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceAccessRevoke, protocol.WorkspaceAccessRevokeParams{WorkspaceID: string(e.ws.ID), MemberID: string(carol.ID)})
+	if want := "Carol keeps access to proj as a super admin; this removes only their grant."; revoke.Warning != want {
+		t.Errorf("warning = %q, want %q", revoke.Warning, want)
+	}
+}
+
 // TestMembersWithAccessFactFitsAnyTeamAndSurvivesARename: the pinned
 // access fact is a count and a digest of member ids, so it fits a card at
 // any team size and a rename does not end a waiting card.

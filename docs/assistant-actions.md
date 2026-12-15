@@ -148,16 +148,18 @@ a schedule still uses is refused with the server's error, and it counts the
 team notes and knowledge items it deletes. Making the card fetches nothing.
 
 `access_revoke` is refused before the card while the member has a session
-or a schedule in the workspace, naming each.
+or a schedule in the workspace, naming each. For a super admin, who reaches
+every workspace, the card says "NAME keeps access to WORKSPACE as a super
+admin; this removes only their grant."
 
 A workspace card names the workspace and each member by name and id. It
-pins the workspace's owner and the members granted access as a count and a
-digest of their ids, so a card made before someone gained or lost access
-does not run; a rename does not change it. Server admins reach every
-workspace and are not counted. A card reads again when you approve it the
-values it shows: the switches, origin, variables and egress hosts, the
-mirror, the member's access and when it was granted, the owner and members
-granted access, your subsession settings, the workspace's sessions, notes
+pins the members who reach the workspace, by ownership, a grant or their
+server role, as a count and a digest of each one's id and role there, so a
+card made before someone gained or lost access, or changed role, does not
+run; a rename does not change it. A card reads again when you approve it
+the values it shows: the switches, origin, variables and egress hosts, the
+mirror, the member's access and when it was granted, the members who reach
+the workspace, your subsession settings, the workspace's sessions, notes
 and your role. A settings change, an environment change, an access removal and
 a delete check them again in the same step that writes. If one changed,
 nothing runs and the card names it.
