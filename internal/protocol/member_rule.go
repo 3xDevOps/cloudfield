@@ -78,29 +78,43 @@ const (
 
 // MemberRule is one of the member's rules as the Rules page shows it. A
 // held rule has no words: it is a restriction kept after its words were
-// forgotten.
+// forgotten, shown by its sentence.
 type MemberRule struct {
-	ID            string                `json:"id"`
-	Words         string                `json:"words,omitempty"`
-	Sentence      string                `json:"sentence,omitempty"`
-	Enforcement   string                `json:"enforcement"`
-	Predicate     *MemberRulePredicate  `json:"predicate,omitempty"`
-	Scope         MemberRuleScope       `json:"scope"`
-	UntilAt       *time.Time            `json:"until_at,omitempty"`
-	UntilEvent    *MemberRuleUntilEvent `json:"until_event,omitempty"`
-	SaidAt        time.Time             `json:"said_at"`
-	Reason        string                `json:"reason,omitempty"`
-	ReasonBy      string                `json:"reason_by,omitempty"`
-	Source        string                `json:"source"`
-	State         string                `json:"state"`
-	EndedReason   string                `json:"ended_reason,omitempty"`
-	Held          bool                  `json:"held,omitempty"`
-	Lapsed        bool                  `json:"lapsed,omitempty"`
-	Supersedes    string                `json:"supersedes,omitempty"`
-	AppliedCount  int                   `json:"applied_count"`
-	LastAppliedAt *time.Time            `json:"last_applied_at,omitempty"`
-	CreatedAt     time.Time             `json:"created_at"`
-	ChangedAt     time.Time             `json:"changed_at"`
+	ID          string `json:"id"`
+	Words       string `json:"words"`
+	Held        bool   `json:"held"`
+	Direction   string `json:"direction"`
+	Enforcement string `json:"enforcement"`
+	// Sentence is the server's statement of an enforced rule or a hold,
+	// written from its predicate.
+	Sentence      string `json:"sentence,omitempty"`
+	WorkspaceID   string `json:"workspace_id,omitempty"`
+	WorkspaceName string `json:"workspace_name,omitempty"`
+	// WorkID is a root session: the rule covers that session tree only.
+	WorkID   string     `json:"work_id,omitempty"`
+	WorkName string     `json:"work_name,omitempty"`
+	UntilAt  *time.Time `json:"until_at,omitempty"`
+	// UntilEvent is session_ended:<id> or session_merged:<id>.
+	UntilEvent    string     `json:"until_event,omitempty"`
+	SaidAt        time.Time  `json:"said_at"`
+	Source        string     `json:"source"`
+	Reason        string     `json:"reason,omitempty"`
+	ReasonBy      string     `json:"reason_by,omitempty"`
+	AppliedCount  int        `json:"applied_count"`
+	LastAppliedAt *time.Time `json:"last_applied_at,omitempty"`
+	State         string     `json:"state"`
+	EndedReason   string     `json:"ended_reason"`
+	// Lapsed is a rule retired because its end passed.
+	Lapsed     bool       `json:"lapsed"`
+	ReviewedAt *time.Time `json:"reviewed_at,omitempty"`
+	// HeldAt is when a held rule's words were forgotten.
+	HeldAt         *time.Time `json:"held_at,omitempty"`
+	FromPreference bool       `json:"from_preference"`
+	KeepsHistory   bool       `json:"keeps_history"`
+	// Versions counts the rule's supersede chain, itself included.
+	Versions  int       `json:"versions"`
+	CreatedAt time.Time `json:"created_at"`
+	ChangedAt time.Time `json:"changed_at"`
 }
 
 type MemberRuleEvent struct {
@@ -135,8 +149,8 @@ type MemberRuleIDParams struct {
 
 type RulesReadResult struct {
 	Rule MemberRule `json:"rule"`
-	// Chain is every rule this one replaced by Edit and every rule that
-	// replaced it, oldest first.
+	// Chain is the rule's supersede chain both ways, oldest first, the rule
+	// itself included.
 	Chain  []MemberRule      `json:"chain"`
 	Events []MemberRuleEvent `json:"events"`
 }
@@ -170,6 +184,10 @@ type RulesSetStateParams struct {
 	ID                string    `json:"id"`
 	ExpectedChangedAt time.Time `json:"expected_changed_at"`
 	State             string    `json:"state"`
+}
+
+type MemberRuleResult struct {
+	Rule MemberRule `json:"rule"`
 }
 
 type RulesUndoResult struct {

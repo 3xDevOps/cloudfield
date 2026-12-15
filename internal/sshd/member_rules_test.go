@@ -20,6 +20,8 @@ type fakeRules struct {
 	calls  []string
 	writes []store.RuleWrite
 	actors []store.RuleActor
+	// rows, when set, are the member's rules List and Get answer from.
+	rows []store.MemberRule
 }
 
 func (f *fakeRules) record(call string, by store.RuleActor) *store.MemberRule {
@@ -33,11 +35,21 @@ func (f *fakeRules) record(call string, by store.RuleActor) *store.MemberRule {
 func (f *fakeRules) MemoryOn() bool { return f.on }
 
 func (f *fakeRules) ListMemberRules(context.Context, domain.MemberID, store.RuleList) ([]store.MemberRule, error) {
-	return []store.MemberRule{*f.record("list", store.RuleActor{})}, nil
+	r := f.record("list", store.RuleActor{})
+	if f.rows != nil {
+		return f.rows, nil
+	}
+	return []store.MemberRule{*r}, nil
 }
 
-func (f *fakeRules) GetMemberRule(context.Context, domain.MemberID, string) (*store.MemberRule, error) {
-	return f.record("get", store.RuleActor{}), nil
+func (f *fakeRules) GetMemberRule(_ context.Context, _ domain.MemberID, id string) (*store.MemberRule, error) {
+	r := f.record("get", store.RuleActor{})
+	for i := range f.rows {
+		if f.rows[i].ID == id {
+			return &f.rows[i], nil
+		}
+	}
+	return r, nil
 }
 
 func (f *fakeRules) MemberRuleEvents(context.Context, domain.MemberID, string) ([]store.RuleEvent, error) {
@@ -141,7 +153,7 @@ func TestDeviceLessCannotAuthorize(t *testing.T) {
 	calls, actors := rules.calls, rules.actors
 	rules.mu.Unlock()
 	for i, call := range calls {
-		if call != "get" && actors[i].Device != "dev-phone" {
+		if call != "get" && call != "list" && actors[i].Device != "dev-phone" {
 			t.Errorf("%s recorded device %q", call, actors[i].Device)
 		}
 	}
@@ -180,5 +192,58 @@ func TestRulesAddTypedIsJudgedNarrowing(t *testing.T) {
 		if _, perr := e.srv.dispatch(onDevice(e, "dev-phone"), e.member.ID, method, json.RawMessage(ruleMethodParams[method])); perr != nil {
 			t.Errorf("%s with the switch off = %v", method, perr)
 		}
+	}
+}
+
+func TestRuleWireNamesItsPlaceAndChain(t *testing.T) {
+	t.Parallel()
+	e, rules := newRulesEnv(t)
+	run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "t", Title: "Fix the cart", Harness: "codex", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+	if err := e.store.CreateRun(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	until := time.Date(2026, 12, 19, 0, 0, 0, 0, time.UTC)
+	rules.rows = []store.MemberRule{
+		{ID: "rul-old", Words: "ask before merging", Direction: "narrow", Enforcement: "enforced", State: "superseded",
+			Workspace: e.ws.ID, WorkID: run.ID, Predicate: json.RawMessage(`{"capability":"merge.when"}`), CreatedAt: at, ChangedAt: at},
+		{ID: "rul-new", Words: "ask before merging to main", Direction: "narrow", Enforcement: "enforced", State: "active",
+			Workspace: e.ws.ID, WorkID: run.ID, UntilAt: &until, Supersedes: "rul-old",
+			Predicate: json.RawMessage(`{"capability":"merge.when","branch":"main"}`), CreatedAt: at, ChangedAt: at},
+		{ID: "rul-held", Held: true, Direction: "narrow", Enforcement: "enforced", State: "active",
+			Predicate: json.RawMessage(`{"capability":"merge.when"}`), CreatedAt: at, ChangedAt: at},
+	}
+	raw, perr := e.srv.dispatch(onDevice(e, "dev-phone"), e.member.ID, protocol.MethodMemberRulesRead, json.RawMessage(`{"id":"rul-new"}`))
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	b, _ := json.Marshal(raw)
+	var got protocol.RulesReadResult
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	r := got.Rule
+	if r.WorkspaceName != e.ws.Name || r.WorkName != "Fix the cart" || r.Versions != 2 || r.HeldAt != nil {
+		t.Errorf("rule = %+v, want its workspace and session named and two versions", r)
+	}
+	want := "I ask you first before I merge pull requests on Fix the cart and its subsessions on branch main (the session's branch or the one it merges into), until Fri 18 Dec."
+	if r.Sentence != want {
+		t.Errorf("sentence = %q, want %q", r.Sentence, want)
+	}
+	if len(got.Chain) != 2 || got.Chain[0].ID != "rul-old" || got.Chain[1].ID != "rul-new" {
+		t.Errorf("chain = %+v, want rul-old then rul-new", got.Chain)
+	}
+
+	raw, perr = e.srv.dispatch(onDevice(e, "dev-phone"), e.member.ID, protocol.MethodMemberRulesLiftHold, json.RawMessage(`{"id":"rul-held"}`))
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	b, _ = json.Marshal(raw)
+	var held protocol.MemberRuleResult
+	if err := json.Unmarshal(b, &held); err != nil {
+		t.Fatal(err)
+	}
+	if held.Rule.ID != "rul-1" {
+		t.Errorf("lift_hold answered %+v, want the rule the store returned under rule", held.Rule)
 	}
 }

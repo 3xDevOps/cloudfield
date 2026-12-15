@@ -44,7 +44,7 @@ func TestPersonPresentAdmitsAnotherUntaggedNode(t *testing.T) {
 	}
 	rules.mu.Lock()
 	defer rules.mu.Unlock()
-	if len(rules.actors) != 1 || rules.actors[0].Device != "nLaptop" {
+	if len(rules.actors) == 0 || rules.calls[0] != "lift_hold" || rules.actors[0].Device != "nLaptop" {
 		t.Fatalf("recorded = %+v, want the laptop's node as the device", rules.actors)
 	}
 }

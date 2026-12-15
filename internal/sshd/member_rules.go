@@ -121,11 +121,14 @@ func (s *Server) rulesList(svc MemberRuleService, ctx context.Context, member do
 	if err != nil {
 		return nil, err
 	}
-	names := s.ruleNames(ctx)
+	v, err := s.ruleView(ctx, svc, member)
+	if err != nil {
+		return nil, err
+	}
 	out := protocol.RulesListResult{Rules: make([]protocol.MemberRule, 0, len(rows)),
 		Budget: protocol.RulesBudget{Bytes: bytes, Limit: store.RulesBudget, LeftIDs: []string{}}}
 	for i := range rows {
-		out.Rules = append(out.Rules, wireRule(&rows[i], names))
+		out.Rules = append(out.Rules, v.wire(&rows[i]))
 	}
 	for _, r := range left {
 		out.Budget.LeftIDs = append(out.Budget.LeftIDs, r.ID)
@@ -142,14 +145,13 @@ func (s *Server) rulesRead(svc MemberRuleService, ctx context.Context, member do
 	if err != nil {
 		return nil, err
 	}
-	all, err := svc.ListMemberRules(ctx, member, store.RuleList{View: "all"})
+	v, err := s.ruleView(ctx, svc, member)
 	if err != nil {
 		return nil, err
 	}
-	names := s.ruleNames(ctx)
-	out := protocol.RulesReadResult{Rule: wireRule(r, names), Chain: []protocol.MemberRule{}, Events: make([]protocol.MemberRuleEvent, 0, len(evs))}
-	for _, c := range ruleChain(r, all) {
-		out.Chain = append(out.Chain, wireRule(&c, names))
+	out := protocol.RulesReadResult{Rule: v.wire(r), Chain: []protocol.MemberRule{}, Events: make([]protocol.MemberRuleEvent, 0, len(evs))}
+	for _, c := range ruleChain(r, v.all) {
+		out.Chain = append(out.Chain, v.wire(&c))
 	}
 	for _, e := range evs {
 		out.Events = append(out.Events, protocol.MemberRuleEvent{Kind: e.Kind, At: e.At, Via: e.Via, Device: e.Device})
@@ -157,8 +159,8 @@ func (s *Server) rulesRead(svc MemberRuleService, ctx context.Context, member do
 	return out, nil
 }
 
-// ruleChain is every rule r replaced by Edit, and every rule that replaced
-// it, oldest first, r left out.
+// ruleChain is every rule r replaced by Edit, r itself, and every rule
+// that replaced it, oldest first.
 func ruleChain(r *store.MemberRule, all []store.MemberRule) []store.MemberRule {
 	byID := map[string]store.MemberRule{}
 	next := map[string]string{}
@@ -168,14 +170,14 @@ func ruleChain(r *store.MemberRule, all []store.MemberRule) []store.MemberRule {
 			next[x.Supersedes] = x.ID
 		}
 	}
-	var before []store.MemberRule
+	chain := []store.MemberRule{*r}
 	for id := r.Supersedes; id != ""; id = byID[id].Supersedes {
-		before = append([]store.MemberRule{byID[id]}, before...)
+		chain = append([]store.MemberRule{byID[id]}, chain...)
 	}
 	for id := next[r.ID]; id != ""; id = next[id] {
-		before = append(before, byID[id])
+		chain = append(chain, byID[id])
 	}
-	return before
+	return chain
 }
 
 func (s *Server) rulesAdd(svc MemberRuleService, ctx context.Context, member domain.MemberID, p protocol.RulesAddParams) (any, error) {
@@ -194,7 +196,7 @@ func (s *Server) rulesAdd(svc MemberRuleService, ctx context.Context, member dom
 	if err != nil {
 		return nil, err
 	}
-	return wireRule(r, s.ruleNames(ctx)), nil
+	return s.ruleResult(ctx, svc, member, r)
 }
 
 // typedRule checks a rule a person typed: always a judged narrowing.
@@ -303,7 +305,7 @@ func (s *Server) rulesEdit(svc MemberRuleService, ctx context.Context, member do
 	if err != nil {
 		return nil, err
 	}
-	return wireRule(r, s.ruleNames(ctx)), nil
+	return s.ruleResult(ctx, svc, member, r)
 }
 
 func (s *Server) rulesSetState(svc MemberRuleService, ctx context.Context, member domain.MemberID, p protocol.RulesSetStateParams) (any, error) {
@@ -323,7 +325,7 @@ func (s *Server) rulesSetState(svc MemberRuleService, ctx context.Context, membe
 	if err != nil {
 		return nil, err
 	}
-	return wireRule(r, s.ruleNames(ctx)), nil
+	return s.ruleResult(ctx, svc, member, r)
 }
 
 func (s *Server) rulesUndo(svc MemberRuleService, ctx context.Context, member domain.MemberID, p protocol.MemberRuleIDParams) (any, error) {
@@ -337,10 +339,13 @@ func (s *Server) rulesUndo(svc MemberRuleService, ctx context.Context, member do
 	if err != nil {
 		return nil, err
 	}
-	names := s.ruleNames(ctx)
-	out := protocol.RulesUndoResult{Rule: wireRule(r, names)}
+	v, err := s.ruleView(ctx, svc, member)
+	if err != nil {
+		return nil, err
+	}
+	out := protocol.RulesUndoResult{Rule: v.wire(r)}
 	if restored != nil {
-		wr := wireRule(restored, names)
+		wr := v.wire(restored)
 		out.Restored = &wr
 	}
 	return out, nil
@@ -354,7 +359,7 @@ func (s *Server) rulesLiftHold(svc MemberRuleService, ctx context.Context, membe
 	if err != nil {
 		return nil, err
 	}
-	return wireRule(r, s.ruleNames(ctx)), nil
+	return s.ruleResult(ctx, svc, member, r)
 }
 
 func (s *Server) rulesRemove(svc MemberRuleService, ctx context.Context, member domain.MemberID, p protocol.MemberRuleIDParams) (any, error) {
@@ -368,36 +373,79 @@ func (s *Server) rulesRemove(svc MemberRuleService, ctx context.Context, member 
 	if err != nil {
 		return nil, err
 	}
-	return wireRule(r, s.ruleNames(ctx)), nil
+	return s.ruleResult(ctx, svc, member, r)
 }
 
-// ruleNames names the workspaces a rule's sentence shows; a workspace that
-// cannot be read shows its id.
-func (s *Server) ruleNames(ctx context.Context) memberrule.Names {
-	names := memberrule.Names{Workspaces: map[string]string{}}
+// ruleView is what a rule's row shows besides the rule: the names of its
+// workspaces and session trees, and every rule of the member, for the
+// length of its supersede chain.
+type ruleView struct {
+	names memberrule.Names
+	all   []store.MemberRule
+}
+
+// ruleView reads the member's rules and the names their rows show; a name
+// that cannot be read is left empty.
+func (s *Server) ruleView(ctx context.Context, svc MemberRuleService, member domain.MemberID) (ruleView, error) {
+	all, err := svc.ListMemberRules(ctx, member, store.RuleList{View: "all"})
+	if err != nil {
+		return ruleView{}, err
+	}
+	v := ruleView{all: all, names: memberrule.Names{Workspaces: map[string]string{}, Sessions: map[string]string{}}}
 	if ws, err := s.cfg.Store.ListWorkspaces(ctx); err == nil {
 		for _, w := range ws {
-			names.Workspaces[string(w.ID)] = w.Name
+			v.names.Workspaces[string(w.ID)] = w.Name
 		}
 	}
-	return names
+	for _, r := range all {
+		sessions := []string{string(r.WorkID)}
+		if _, id, ok := strings.Cut(r.UntilEvent, ":"); ok {
+			sessions = append(sessions, id)
+		}
+		for _, id := range sessions {
+			if _, seen := v.names.Sessions[id]; id == "" || seen {
+				continue
+			}
+			v.names.Sessions[id] = ""
+			if run, err := s.cfg.Store.GetRun(ctx, domain.RunID(id)); err == nil && run.MemberID == member {
+				v.names.Sessions[id] = run.Title
+			}
+		}
+	}
+	return v, nil
 }
 
-func wireRule(r *store.MemberRule, names memberrule.Names) protocol.MemberRule {
-	out := protocol.MemberRule{ID: r.ID, Words: r.Words, Enforcement: r.Enforcement,
-		Scope:   protocol.MemberRuleScope{Workspace: string(r.Workspace), SessionTree: string(r.WorkID)},
-		UntilAt: r.UntilAt, SaidAt: r.SaidAt, Reason: r.Reason, ReasonBy: r.ReasonBy, Source: r.Source, State: r.State,
-		EndedReason: r.EndedReason, Held: r.Held, Lapsed: r.State == "retired" && r.EndedReason == "lapsed", Supersedes: r.Supersedes,
-		AppliedCount: r.AppliedCount, LastAppliedAt: r.LastAppliedAt, CreatedAt: r.CreatedAt, ChangedAt: r.ChangedAt}
-	if kind, session, ok := strings.Cut(r.UntilEvent, ":"); ok {
-		out.UntilEvent = &protocol.MemberRuleUntilEvent{Kind: kind, Session: session}
+func (v ruleView) wire(r *store.MemberRule) protocol.MemberRule {
+	out := protocol.MemberRule{ID: r.ID, Words: r.Words, Held: r.Held, Direction: r.Direction, Enforcement: r.Enforcement,
+		WorkspaceID: string(r.Workspace), WorkID: string(r.WorkID), UntilAt: r.UntilAt, UntilEvent: r.UntilEvent,
+		SaidAt: r.SaidAt, Source: r.Source, Reason: r.Reason, ReasonBy: r.ReasonBy, AppliedCount: r.AppliedCount,
+		LastAppliedAt: r.LastAppliedAt, State: r.State, EndedReason: r.EndedReason,
+		Lapsed: r.State == "retired" && r.EndedReason == "lapsed", ReviewedAt: r.ReviewedAt, FromPreference: r.FromPreference,
+		KeepsHistory: r.KeepsHistory, Versions: len(ruleChain(r, v.all)), CreatedAt: r.CreatedAt, ChangedAt: r.ChangedAt}
+	if r.Workspace != "" {
+		out.WorkspaceName = v.names.Workspaces[string(r.Workspace)]
+	}
+	if r.WorkID != "" {
+		out.WorkName = v.names.Sessions[string(r.WorkID)]
+	}
+	if r.Held {
+		at := r.ChangedAt
+		out.HeldAt = &at
 	}
 	if r.Predicate != nil {
 		if p, err := memberrule.ParsePredicate(r.Predicate); err == nil {
-			out.Predicate = &p
 			out.Sentence = memberrule.Sentence(&p, memberrule.Scope{Workspace: string(r.Workspace), WorkID: string(r.WorkID),
-				UntilAt: r.UntilAt, UntilEvent: r.UntilEvent}, names)
+				UntilAt: r.UntilAt, UntilEvent: r.UntilEvent}, v.names)
 		}
 	}
 	return out
+}
+
+// ruleResult is the answer of a method that changed one rule.
+func (s *Server) ruleResult(ctx context.Context, svc MemberRuleService, member domain.MemberID, r *store.MemberRule) (any, error) {
+	v, err := s.ruleView(ctx, svc, member)
+	if err != nil {
+		return nil, err
+	}
+	return protocol.MemberRuleResult{Rule: v.wire(r)}, nil
 }
