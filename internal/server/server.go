@@ -695,7 +695,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if err = s.wireCarry(&sshCfg); err != nil {
 		return nil, err
 	}
-	if err = s.wireCarryEndpoint(cfg, sshCfg.Services.GitHub); err != nil {
+	if err = s.wireCarryEndpoint(cfg, &sshCfg.Services); err != nil {
 		return nil, err
 	}
 	rooms := sshCfg.Services.Rooms

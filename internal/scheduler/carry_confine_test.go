@@ -77,6 +77,12 @@ type noLFS struct{}
 
 func (noLFS) UsesLFS(context.Context, domain.WorkspaceID, string) (bool, error) { return false, nil }
 
+type noCI struct{}
+
+func (noCI) Check(context.Context, string, domain.WorkspaceID, string, string, domain.MemberID) error {
+	return nil
+}
+
 type noForge struct{}
 
 func (noForge) DefaultBranch(context.Context, domain.MemberID, string) (string, error) {
@@ -84,7 +90,7 @@ func (noForge) DefaultBranch(context.Context, domain.MemberID, string) (string, 
 }
 
 func confinerOver(db *store.DB, marks marksOf) *carry.Confiner {
-	return carry.NewConfiner(carry.NewService(db, marks, nil), db, noLFS{}, noForge{})
+	return carry.NewConfiner(carry.NewService(db, marks, nil), db, noLFS{}, noForge{}, noCI{})
 }
 
 // carryPlanScheduler plans sessions with the real carry decision over a

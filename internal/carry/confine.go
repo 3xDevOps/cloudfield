@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -55,6 +57,12 @@ type Forge interface {
 	DefaultBranch(ctx context.Context, member domain.MemberID, origin string) (string, error)
 }
 
+// CIChecker scans a confined start's workflow files and reads GitHub's
+// workflow default; repository is "" for an origin not on GitHub.
+type CIChecker interface {
+	Check(ctx context.Context, repository string, ws domain.WorkspaceID, base, baseCommit string, member domain.MemberID) error
+}
+
 // Confiner decides and keeps the confinement of carried sessions'
 // sandboxes, over svc's store and marks.
 type Confiner struct {
@@ -62,10 +70,11 @@ type Confiner struct {
 	workspaces Workspaces
 	repos      Repos
 	forge      Forge
+	ci         CIChecker
 }
 
-func NewConfiner(svc *Service, wss Workspaces, repos Repos, forge Forge) *Confiner {
-	return &Confiner{svc: svc, workspaces: wss, repos: repos, forge: forge}
+func NewConfiner(svc *Service, wss Workspaces, repos Repos, forge Forge, ci CIChecker) *Confiner {
+	return &Confiner{svc: svc, workspaces: wss, repos: repos, forge: forge, ci: ci}
 }
 
 // Confine decides, once per sandbox start of run, whose workspace is ws,
@@ -87,6 +96,9 @@ func (c *Confiner) Confine(ctx context.Context, run *domain.Run, ws *domain.Work
 	if why != "" {
 		return Confinement{Reason: why}, nil
 	}
+	if err = c.checkCI(ctx, run, wss); err != nil {
+		return Confinement{}, err
+	}
 	return Confinement{Confined: true, Forge: ForgeHosts(wss), Branches: Branches(run)}, nil
 }
 
@@ -101,6 +113,20 @@ func (c *Confiner) Wanted(ctx context.Context, run *domain.Run) (bool, error) {
 		return marked, nil
 	}
 	return c.svc.Confined(ctx, run.ParentRunID)
+}
+
+// checkCI runs the CI check of each of a confined start's repositories.
+func (c *Confiner) checkCI(ctx context.Context, run *domain.Run, wss []*domain.Workspace) error {
+	if c.ci == nil {
+		return errors.New("carry: no CI check is set")
+	}
+	for _, repo := range repos(run, wss) {
+		name := strings.ToLower(protocol.GitHubRemoteRepository(repo.ws.Origin))
+		if err := c.ci.Check(ctx, name, repo.ws.ID, repo.base, repo.commit, run.HomeMember()); err != nil {
+			return fmt.Errorf("check the GitHub Actions of %s: %w", repo.ws.ID, err)
+		}
+	}
+	return nil
 }
 
 // Confinable returns why run cannot be confined, or "".
