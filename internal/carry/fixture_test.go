@@ -39,7 +39,7 @@ func newFixture(t *testing.T) *fixture {
 		db: db, marks: &carrytest.Marks{}, sink: &carrytest.Sink{},
 		merger: &carrytest.Merger{Result: "merged"}, now: time.Unix(1_800_000_000, 0),
 	}
-	f.ws = &domain.Workspace{Name: "app"}
+	f.ws = &domain.Workspace{Name: "app", Origin: "https://github.com/acme/app"}
 	if err := db.CreateWorkspace(ctx, f.ws); err != nil {
 		t.Fatal(err)
 	}

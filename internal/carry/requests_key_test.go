@@ -169,3 +169,32 @@ func TestAmendedRewriteRequiresFreshDecisionID(t *testing.T) {
 		t.Fatalf("the newest item waits since %s, want the first request's %s", got, since.CreatedAt)
 	}
 }
+
+func TestKeptRewriteTitleNamesCloudfield(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	notes := &domain.Workspace{Name: "notes"}
+	if err := f.db.CreateWorkspace(ctx, notes); err != nil {
+		t.Fatal(err)
+	}
+	r := f.confined(t, f.owner.ID)
+	id, err := f.svc.Raise(ctx, carry.Request{RunID: r.ID, WorkspaceID: notes.ID, Kind: carry.RequestForcePush,
+		Ref: "refs/heads/fix-login-form", Repository: "notes", Old: "o1", New: "n1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "Force-push fix-login-form to notes in Cloudfield (o1..n1, history rewritten)"
+	if title := f.sessions.Shown()[id]; title != want {
+		t.Fatalf("title %q, want %q", title, want)
+	}
+	// After a restart the item is shown again from the stored request.
+	if err = f.sessions.HideRequest(ctx, r.ID, id); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.svc.ShowWaiting(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if title := f.sessions.Shown()[id]; title != want {
+		t.Fatalf("title after a restart %q, want %q", title, want)
+	}
+}

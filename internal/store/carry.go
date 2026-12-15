@@ -14,6 +14,7 @@ import (
 // confinement, the lifts of a tree's merge floor, forwarded branches,
 // refusals and the requests a carried session raises to its person.
 type CarryStore interface {
+	GetWorkspace(ctx context.Context, id domain.WorkspaceID) (*domain.Workspace, error)
 	// CarryTreeOwner returns the root of run's session tree and the member
 	// whose home the root uses: whose GitHub login forwards and merges.
 	CarryTreeOwner(ctx context.Context, run domain.RunID) (root domain.RunID, owner domain.MemberID, err error)

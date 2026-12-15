@@ -66,6 +66,7 @@ type Request struct {
 	Login         string
 	MergeMethod   string
 	Rewritten     int
+	Kept          bool // a force push to a branch Cloudfield keeps, in a workspace with no GitHub origin
 	State         RequestState
 	CreatedAt     time.Time
 	DecidedAt     time.Time
@@ -180,7 +181,13 @@ func RequestTitle(r Request, session string) string {
 	switch r.Kind {
 	case RequestForcePush:
 		to := "GitHub"
-		if r.Repository != "" {
+		switch {
+		case r.Kept:
+			to = "Cloudfield"
+			if r.Repository != "" {
+				to = r.Repository + " in Cloudfield"
+			}
+		case r.Repository != "":
 			to = r.Repository + " on GitHub"
 		}
 		pair := short(r.Old) + ".." + short(r.New)
@@ -211,6 +218,20 @@ func RequestTitle(r Request, session string) string {
 		return fmt.Sprintf("Publish %s: GitHub protects it from %s's push", branch, session)
 	}
 	return fmt.Sprintf("Connect GitHub so %s can push %s", session, branch)
+}
+
+// kept reports whether force push r goes to a branch Cloudfield keeps,
+// read from its workspace's origin.
+func (s *Service) kept(ctx context.Context, r Request) (bool, error) {
+	if r.Kind != RequestForcePush {
+		return false, nil
+	}
+	ws, err := s.store.GetWorkspace(ctx, r.WorkspaceID)
+	if err != nil {
+		return false, fmt.Errorf("carry: read workspace %s: %w", r.WorkspaceID, err)
+	}
+	_, github := GitHubRepository(ws.Origin)
+	return !github, nil
 }
 
 func short(commit string) string { return commit[:min(len(commit), 7)] }
@@ -270,6 +291,9 @@ func (s *Service) Raise(ctx context.Context, r Request) (string, error) {
 	}
 	shown := requestOf(&row)
 	shown.Rewritten = r.Rewritten
+	if shown.Kept, err = s.kept(ctx, shown); err != nil {
+		return row.ID, fmt.Errorf("carry: show request %s: %w", row.ID, err)
+	}
 	if err = s.sessions.ShowRequest(ctx, r.RunID, row.ID, RequestTitle(shown, sessionName(run)), owner, row.CreatedAt); err != nil {
 		return row.ID, fmt.Errorf("carry: show request %s: %w", row.ID, err)
 	}
@@ -592,6 +616,10 @@ func (s *Service) ShowWaiting(ctx context.Context) error {
 		}
 		owner, err := s.Owner(ctx, run.ID)
 		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if r.Kept, err = s.kept(ctx, r); err != nil {
 			errs = append(errs, err)
 			continue
 		}
