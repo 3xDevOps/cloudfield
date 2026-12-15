@@ -19,7 +19,7 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Setup rules, store side | landed, in `2fc3f7960` | 1 low, fixed with the setup follow-ups | 2 done | 0 |
 | Widening writer, store side | landed, in `2fc3f7960` | 0 | 2 done | 0 |
 | Setup: production wiring and rules half | `bf8df6de2` | 0 known | round 2 running | 2-3 |
-| Home view | `ed772b160` | 3 from the security pass, being fixed | rounds done; security pass done, its fixes next | 3-5 |
+| Home view | `189e07781` | 1 from the lead's read of the security fixes | security fixes pushed; one correction, then landing | 2-3 |
 | Carried sets and owner request | `019599923` | 5 from the security pass; 11 fixes to be mutation-checked | rounds and security pass done; its fixes next | 4-6 |
 
 Migrations on the release branch move behind main's at each merge of main. Main now holds
