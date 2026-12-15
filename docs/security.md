@@ -1067,6 +1067,12 @@ own `.git/config`, sets a push URL or a URL rewrite there, has an include
 that cannot be read as above, or is on a session VM disk that last ran
 unconfined.
 
+A confined session's push that adds, changes or deletes a file under
+`.github/workflows/` is refused, except where the file then matches the
+same path on the base branch as the server last read it from GitHub (from
+its own copy, for a branch kept in Cloudfield), so a branch can take the
+base branch's workflow changes.
+
 ## Workspace secrets
 
 A workspace variable marked secret ([environments.md](environments.md#secrets))
