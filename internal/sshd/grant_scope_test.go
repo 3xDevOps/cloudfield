@@ -1,0 +1,211 @@
+package sshd
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+// TestOnlyAdminsSetCapAndPause: a workspace's admin caps and pauses its
+// Assistants and a super admin pauses the server's, never a collaborator,
+// the Assistant or a connector; raising a cap and resuming need a
+// signed-in device.
+func TestOnlyAdminsSetCapAndPause(t *testing.T) {
+	t.Parallel()
+	e := newScopedTestEnv(t, nil)
+	ws := string(e.run.WorkspaceID)
+	as := func(ctx context.Context, member domain.MemberID, method string, params any, out any) *protocol.Error {
+		t.Helper()
+		raw, err := json.Marshal(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, perr := e.srv.dispatch(ctx, member, method, raw)
+		if perr == nil && out != nil {
+			if err = json.Unmarshal(res, out); err != nil {
+				t.Fatalf("%s: %v: %s", method, err, res)
+			}
+		}
+		return perr
+	}
+	admin := e.member.ID
+	device := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: admin, device: "dev-laptop"})
+	noDevice := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: admin})
+	lift := "lifting a limit on Assistants needs the Cloudfield app or CLI on a signed-in device"
+
+	var ceiling protocol.CeilingResult
+	if perr := as(noDevice, admin, protocol.MethodCeilingSet, protocol.CeilingSetParams{WorkspaceID: ws, Level: "ask_everything"}, &ceiling); perr != nil ||
+		ceiling.Ceiling.Level != "ask_everything" || ceiling.Ceiling.Version != 1 || len(ceiling.Ceiling.Capabilities) != 0 {
+		t.Fatalf("cap lowered without a device = %+v, %v", ceiling, perr)
+	}
+	raise := protocol.CeilingSetParams{WorkspaceID: ws, Level: "carry", BaseVersion: 1}
+	if perr := as(noDevice, admin, protocol.MethodCeilingSet, raise, nil); perr == nil || !strings.Contains(perr.Message, lift) {
+		t.Fatalf("cap raised without a device = %v", perr)
+	}
+	if perr := as(noDevice, admin, protocol.MethodCeilingSet, protocol.CeilingSetParams{WorkspaceID: ws, Capabilities: []string{"observe"},
+		BaseVersion: 1}, nil); perr == nil || !strings.Contains(perr.Message, lift) {
+		t.Fatalf("ceiling raised by capabilities without a device = %v", perr)
+	}
+	if perr := as(device, admin, protocol.MethodCeilingSet, raise, &ceiling); perr != nil || ceiling.Ceiling.Level != "carry" || ceiling.Ceiling.Version != 2 {
+		t.Fatalf("cap raised from a device = %+v, %v", ceiling, perr)
+	}
+	for _, bad := range []protocol.CeilingSetParams{
+		{WorkspaceID: ws, Level: "carry", Capabilities: []string{"observe"}, BaseVersion: 2},
+		{WorkspaceID: ws, BaseVersion: 2},
+		{WorkspaceID: ws, Level: "most", BaseVersion: 2},
+	} {
+		if perr := as(device, admin, protocol.MethodCeilingSet, bad, nil); perr == nil || perr.Code != protocol.CodeInvalidParams {
+			t.Errorf("ceiling.set %+v = %v, want invalid params", bad, perr)
+		}
+	}
+
+	wsScope := protocol.DelegateScopeParams{WorkspaceID: ws}
+	serverScope := protocol.DelegateScopeParams{Server: true}
+	var paused protocol.DelegateScopePauseResult
+	if perr := as(noDevice, admin, protocol.MethodDelegateScopePause, wsScope, &paused); perr != nil || paused.Pause.WorkspaceID != ws ||
+		paused.Pause.PausedBy != string(admin) {
+		t.Fatalf("workspace pause = %+v, %v", paused, perr)
+	}
+	if perr := as(noDevice, admin, protocol.MethodCeilingGet, protocol.GrantWorkspaceParams{WorkspaceID: ws}, &ceiling); perr != nil ||
+		ceiling.Pause == nil || ceiling.Pause.WorkspaceID != ws {
+		t.Fatalf("ceiling.get while paused = %+v, %v", ceiling, perr)
+	}
+	if perr := as(noDevice, admin, protocol.MethodDelegateScopeResume, wsScope, nil); perr == nil || !strings.Contains(perr.Message, lift) {
+		t.Fatalf("resume without a device = %v", perr)
+	}
+	var resumed protocol.DelegateResumeResult
+	if perr := as(device, admin, protocol.MethodDelegateScopeResume, wsScope, &resumed); perr != nil || !resumed.Resumed {
+		t.Fatalf("resume from a device = %+v, %v", resumed, perr)
+	}
+	if perr := as(noDevice, admin, protocol.MethodDelegateScopePause, serverScope, &paused); perr != nil || !paused.Pause.Server {
+		t.Fatalf("server pause by a super admin = %+v, %v", paused, perr)
+	}
+	if perr := as(noDevice, admin, protocol.MethodDelegateScopePause, protocol.DelegateScopeParams{WorkspaceID: ws, Server: true}, nil); perr == nil ||
+		perr.Code != protocol.CodeInvalidParams {
+		t.Fatalf("pause naming both = %v", perr)
+	}
+
+	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	if err := e.db.GrantWorkspace(t.Context(), e.run.WorkspaceID, bob.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	asBob := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: bob.ID, device: "dev-bob"})
+	for method, params := range map[string]any{
+		protocol.MethodCeilingSet:          protocol.CeilingSetParams{WorkspaceID: ws, Level: "ask_everything", BaseVersion: 2},
+		protocol.MethodDelegateScopePause:  wsScope,
+		protocol.MethodDelegateScopeResume: serverScope,
+	} {
+		if perr := as(asBob, bob.ID, method, params, nil); perr == nil || perr.Code != protocol.CodeDenied {
+			t.Errorf("%s by a collaborator = %v, want denied", method, perr)
+		}
+	}
+	if perr := as(asBob, bob.ID, protocol.MethodDelegateScopePause, serverScope, nil); perr == nil || perr.Code != protocol.CodeDenied {
+		t.Errorf("server pause by a collaborator = %v, want denied", perr)
+	}
+
+	assistant := e.srv.AssistantLocal(admin)
+	connector := e.srv.ConnectorLocal(ConnectorGrant{Member: admin}, "con-test", "ChatGPT",
+		[]string{ConnectorScopeRead, ConnectorScopeWrite, ConnectorScopeControl})
+	writes := map[string]string{
+		protocol.MethodCeilingSet:          `{"workspace_id":"` + ws + `","level":"carry","base_version":2}`,
+		protocol.MethodDelegateScopePause:  `{"workspace_id":"` + ws + `"}`,
+		protocol.MethodDelegateScopeResume: `{"server":true}`,
+		protocol.MethodAssistantLevelSet:   `{"level":"carry"}`,
+	}
+	for method, params := range writes {
+		if _, perr := assistant.Call(t.Context(), method, json.RawMessage(params)); perr == nil || perr.Code != protocol.CodeDenied {
+			t.Errorf("%s from the Assistant = %v, want denied", method, perr)
+		}
+		if _, perr := connector.Call(t.Context(), method, json.RawMessage(params)); perr == nil || perr.Code != protocol.CodeDenied {
+			t.Errorf("%s from a connector = %v, want denied", method, perr)
+		}
+		if _, listed := connectorMethodScopes[method]; listed {
+			t.Errorf("connectors may call %s", method)
+		}
+	}
+	if p, err := e.db.GetScopePause(t.Context(), store.ServerScope); err != nil || p == nil {
+		t.Fatalf("server pause after the refused resumes = %+v, %v", p, err)
+	}
+}
+
+// TestAssistantLevelSetAndGet: a member saves a level from Settings, and
+// the level read names it per workspace with the cap and the Pauses.
+func TestAssistantLevelSetAndGet(t *testing.T) {
+	t.Parallel()
+	e := newScopedTestEnv(t, nil)
+	ws := string(e.run.WorkspaceID)
+	member := e.member.ID
+	ctx := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: member, device: "dev-laptop"})
+	call := func(method string, params, out any) *protocol.Error {
+		t.Helper()
+		raw, err := json.Marshal(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, perr := e.srv.dispatch(ctx, member, method, raw)
+		if perr == nil && out != nil {
+			if err = json.Unmarshal(res, out); err != nil {
+				t.Fatalf("%s: %v: %s", method, err, res)
+			}
+		}
+		return perr
+	}
+	var got protocol.AssistantLevelGetResult
+	if perr := call(protocol.MethodAssistantLevelGet, struct{}{}, &got); perr != nil || got.Level != nil || len(got.Changes) != 0 {
+		t.Fatalf("level before any = %+v, %v", got, perr)
+	}
+
+	var set protocol.AssistantLevelSetResult
+	if perr := call(protocol.MethodAssistantLevelSet, protocol.AssistantLevelSetParams{Level: "carry"}, &set); perr != nil ||
+		set.Level.Level != "carry" || set.Level.Version != 1 {
+		t.Fatalf("level set = %+v, %v", set, perr)
+	}
+	if perr := call(protocol.MethodAssistantLevelSet, protocol.AssistantLevelSetParams{Level: "keep_moving", BaseVersion: 0}, &set); perr != nil ||
+		set.Level.Version != 2 {
+		t.Fatalf("level set with no base = %+v, %v", set, perr)
+	}
+	if perr := call(protocol.MethodAssistantLevelSet, protocol.AssistantLevelSetParams{Level: "carry", BaseVersion: 1}, nil); perr == nil ||
+		perr.Code != protocol.CodeConflict {
+		t.Fatalf("level set from a stale base = %v, want a conflict", perr)
+	}
+	if perr := call(protocol.MethodAssistantLevelSet, protocol.AssistantLevelSetParams{Level: "most", BaseVersion: 2}, nil); perr == nil ||
+		perr.Code != protocol.CodeInvalidParams {
+		t.Fatalf("unknown level = %v", perr)
+	}
+	if perr := call(protocol.MethodCeilingSet, protocol.CeilingSetParams{WorkspaceID: ws, Level: "answer_routine"}, nil); perr != nil {
+		t.Fatal(perr)
+	}
+	if perr := call(protocol.MethodDelegateScopePause, protocol.DelegateScopeParams{Server: true}, nil); perr != nil {
+		t.Fatal(perr)
+	}
+
+	if perr := call(protocol.MethodAssistantLevelGet, protocol.AssistantLevelGetParams{Limit: 1}, &got); perr != nil {
+		t.Fatal(perr)
+	}
+	if got.Level == nil || got.Level.Level != "keep_moving" || got.ServerPause == nil || len(got.Changes) != 1 ||
+		got.Changes[0].Words != "Keep work moving" || got.Changes[0].SourceRef != "settings" || got.Before != "2" {
+		t.Fatalf("level read = %+v", got)
+	}
+	var row *protocol.AssistantLevelWorkspace
+	for i := range got.Workspaces {
+		if got.Workspaces[i].WorkspaceID == ws {
+			row = &got.Workspaces[i]
+		}
+	}
+	if row == nil || row.Max != "answer_routine" || row.Effective != "paused" || row.Pending {
+		t.Fatalf("workspace row = %+v", row)
+	}
+	var grant protocol.GrantGetResult
+	if perr := call(protocol.MethodGrantGet, protocol.GrantWorkspaceParams{WorkspaceID: ws}, &grant); perr != nil || grant.Grant == nil ||
+		grant.Grant.Level != "keep_moving" || grant.Grant.LevelVersion != 2 {
+		t.Fatalf("grant.get after the level = %+v, %v", grant, perr)
+	}
+	if _, perr := e.srv.AssistantLocal(member).Call(t.Context(), protocol.MethodAssistantLevelGet, nil); perr != nil {
+		t.Fatalf("level read from the Assistant: %v", perr)
+	}
+}

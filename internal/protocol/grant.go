@@ -29,16 +29,21 @@ type GrantSetParams struct {
 	BaseVersion  int        `json:"base_version"`
 }
 
-// CeilingSetParams writes a workspace's ceiling. BaseVersion is the
-// ceiling's version the caller read, 0 for the default.
+// CeilingSetParams writes a workspace's ceiling from Level's preset or
+// from Capabilities, exactly one of them; an empty list of capabilities
+// is a ceiling of nothing. BaseVersion is the ceiling's
+// version the caller read, 0 for the default.
 type CeilingSetParams struct {
 	WorkspaceID  string   `json:"workspace_id"`
+	Level        string   `json:"level,omitempty"`
 	Capabilities []string `json:"capabilities"`
 	BaseVersion  int      `json:"base_version"`
 }
 
 // Grant is the current version of what a member lets their Assistant do in
-// one workspace. A revoked grant has no capabilities.
+// one workspace. A revoked grant has no capabilities. Level is the level
+// that wrote it, at LevelVersion, and empty for one set by capabilities;
+// RuleID is the rule that wrote it, if any.
 type Grant struct {
 	ID           string     `json:"id"`
 	WorkspaceID  string     `json:"workspace_id"`
@@ -46,16 +51,21 @@ type Grant struct {
 	Capabilities []string   `json:"capabilities"`
 	ExpiresAt    *time.Time `json:"expires_at,omitempty"`
 	Revoked      bool       `json:"revoked,omitempty"`
+	Level        string     `json:"level,omitempty"`
+	LevelVersion int        `json:"level_version,omitempty"`
+	RuleID       string     `json:"rule_id,omitempty"`
 	WrittenVia   string     `json:"written_via"`
 	UpdatedAt    time.Time  `json:"updated_at"`
 }
 
 // GrantCeiling is the most any grant in a workspace reaches. Version 0 is
-// the default no admin has changed.
+// the default no admin has changed. Level is the level it was set from,
+// empty for one set by capabilities.
 type GrantCeiling struct {
 	WorkspaceID  string    `json:"workspace_id"`
 	Version      int       `json:"version"`
 	Capabilities []string  `json:"capabilities"`
+	Level        string    `json:"level,omitempty"`
 	WrittenBy    string    `json:"written_by,omitempty"`
 	UpdatedAt    time.Time `json:"updated_at,omitzero"`
 }
@@ -78,8 +88,11 @@ type GrantResult struct {
 	Grant Grant `json:"grant"`
 }
 
+// CeilingResult is a workspace's ceiling and the Pause of its Assistants,
+// nil when not paused.
 type CeilingResult struct {
-	Ceiling GrantCeiling `json:"ceiling"`
+	Ceiling GrantCeiling        `json:"ceiling"`
+	Pause   *DelegateScopePause `json:"pause,omitempty"`
 }
 
 type DelegatePauseResult struct {

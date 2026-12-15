@@ -190,7 +190,16 @@ func (s *Server) ceilingGet(ctx context.Context, member domain.MemberID, raw jso
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	return protocol.CeilingResult{Ceiling: ceilingWire(c)}, nil
+	res := protocol.CeilingResult{Ceiling: ceilingWire(c)}
+	pause, err := s.cfg.Store.GetScopePause(ctx, store.WorkspaceScope(ws))
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	if pause != nil {
+		wire := scopePauseWire(pause)
+		res.Pause = &wire
+	}
+	return res, nil
 }
 
 func (s *Server) ceilingSet(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
@@ -205,11 +214,36 @@ func (s *Server) ceilingSet(ctx context.Context, member domain.MemberID, raw jso
 	if perr != nil {
 		return nil, perr
 	}
+	if (p.Level != "") == (p.Capabilities != nil) {
+		return nil, invalidParams("give level or capabilities, not both")
+	}
+	level := store.Level(p.Level)
+	if p.Level != "" && level.Rank() < 0 {
+		return nil, invalidParams("unknown level " + p.Level + "; levels are " + joinLevels())
+	}
 	caps, perr := grantCapabilities(p.Capabilities)
 	if perr != nil {
 		return nil, perr
 	}
-	c, err := s.cfg.Store.SetCeiling(ctx, ws, caps, p.BaseVersion, grantWriter(ctx, member))
+	cur, err := s.cfg.Store.GetCeiling(ctx, ws)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	if p.Level != "" {
+		caps = store.Preset(level, s.cfg.Store.StepsOn())
+	}
+	if slices.ContainsFunc(caps, func(c store.GrantCapability) bool { return !slices.Contains(cur.Capabilities, c) }) {
+		if perr := liftNeedsDevice(ctx, protocol.MethodCeilingSet); perr != nil {
+			return nil, perr
+		}
+	}
+	w := grantWriter(ctx, member)
+	var c *store.Ceiling
+	if p.Level != "" {
+		c, err = s.cfg.Store.SetCeilingLevel(ctx, ws, level, p.BaseVersion, w)
+	} else {
+		c, err = s.cfg.Store.SetCeiling(ctx, ws, caps, p.BaseVersion, w)
+	}
 	if err != nil {
 		return nil, rpcError(err)
 	}
@@ -246,12 +280,13 @@ func capabilityNames(caps []store.GrantCapability) []string {
 
 func grantWire(g *store.Grant) protocol.Grant {
 	return protocol.Grant{ID: g.ID, WorkspaceID: string(g.Workspace), Version: g.Version, Capabilities: capabilityNames(g.Capabilities),
-		ExpiresAt: g.ExpiresAt, Revoked: g.Revoked, WrittenVia: g.WrittenVia, UpdatedAt: g.UpdatedAt}
+		ExpiresAt: g.ExpiresAt, Revoked: g.Revoked, Level: string(g.Level), LevelVersion: g.LevelVersion, RuleID: g.RuleID,
+		WrittenVia: g.WrittenVia, UpdatedAt: g.UpdatedAt}
 }
 
 func ceilingWire(c *store.Ceiling) protocol.GrantCeiling {
 	return protocol.GrantCeiling{WorkspaceID: string(c.Workspace), Version: c.Version, Capabilities: capabilityNames(c.Capabilities),
-		WrittenBy: string(c.WrittenBy), UpdatedAt: c.UpdatedAt}
+		Level: string(c.Level), WrittenBy: string(c.WrittenBy), UpdatedAt: c.UpdatedAt}
 }
 
 func pauseWire(p *store.Pause) protocol.DelegatePause {

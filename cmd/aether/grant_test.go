@@ -76,3 +76,65 @@ func TestGrantCommands(t *testing.T) {
 		t.Fatalf("grant resume = %q, %v", out, err)
 	}
 }
+
+// grant show prints the level and the workspace's Pause; ceiling --level
+// caps at a level; pause and resume take a workspace or the server.
+func TestGrantLevelAndScopeCommands(t *testing.T) {
+	at := time.Date(2026, 12, 20, 10, 2, 0, 0, time.Local)
+	list := &fakeReply{result: protocol.WorkspaceListResult{Workspaces: []protocol.Workspace{{ID: "ws-1", Name: "shop"}}}}
+	current := protocol.Grant{ID: "grant-1", WorkspaceID: "ws-1", Version: 3, Capabilities: []string{"observe"}, Level: "carry", LevelVersion: 3}
+	capped := protocol.GrantCeiling{WorkspaceID: "ws-1", Version: 4, Level: "answer_routine", WrittenBy: "mem-ada", UpdatedAt: at,
+		Capabilities: []string{"answer.permissions", "answer.questions", "observe"}}
+	pause := protocol.DelegateScopePause{WorkspaceID: "ws-1", PausedAt: at, PausedBy: "mem-ada", Via: "dashboard"}
+	ceilingSet := &fakeReply{result: protocol.CeilingResult{Ceiling: capped}}
+	scopePause := &fakeReply{result: protocol.DelegateScopePauseResult{Pause: pause}}
+	scopeResume := &fakeReply{result: protocol.DelegateResumeResult{Resumed: true}}
+	fakeLinkedServer(t, map[string]*fakeReply{
+		protocol.MethodWorkspaceList: list,
+		protocol.MethodGrantGet:      {result: protocol.GrantGetResult{Grant: &current, Ceiling: capped}},
+		protocol.MethodAssistantLevelGet: {result: protocol.AssistantLevelGetResult{
+			Level:      &protocol.AssistantLevel{Level: "carry", Version: 3},
+			Workspaces: []protocol.AssistantLevelWorkspace{{WorkspaceID: "ws-1", Effective: "answer_routine"}},
+			Changes:    []protocol.AssistantLevelChange{{Version: 3, SourceRef: "setup:v1:q2", At: at}}}},
+		protocol.MethodCeilingGet:          {result: protocol.CeilingResult{Ceiling: capped, Pause: &pause}},
+		protocol.MethodCeilingSet:          ceilingSet,
+		protocol.MethodDelegateScopePause:  scopePause,
+		protocol.MethodDelegateScopeResume: scopeResume,
+	})
+
+	out, err := captureStdout(t, func() error { return runGrant([]string{"show"}) })
+	for _, want := range []string{
+		"level      carry (v3, setup 2026-12-20) effective answer_routine (capped)\n",
+		"ceiling    v4 answer_routine (by mem-ada 2026-12-20) answer.permissions, answer.questions, observe\n",
+		"paused     workspace ws-1 since 2026-12-20 10:02 by mem-ada via dashboard\n",
+	} {
+		if err != nil || !strings.Contains(out, want) {
+			t.Fatalf("grant show = %q, %v; want %q", out, err, want)
+		}
+	}
+
+	if _, err = captureStdout(t, func() error { return runGrant([]string{"ceiling", "--workspace", "shop", "--level", "answer_routine"}) }); err != nil {
+		t.Fatal(err)
+	}
+	var ceiling protocol.CeilingSetParams
+	if json.Unmarshal(ceilingSet.params(), &ceiling) != nil || ceiling.Level != "answer_routine" || ceiling.Capabilities != nil || ceiling.BaseVersion != 4 {
+		t.Fatalf("ceiling.set params = %s", ceilingSet.params())
+	}
+	if err = runGrant([]string{"ceiling", "--level", "carry", "--set", "observe"}); err == nil {
+		t.Fatal("grant ceiling took --set and --level")
+	}
+
+	out, err = captureStdout(t, func() error { return runGrant([]string{"pause", "--workspace", "shop"}) })
+	var scope protocol.DelegateScopeParams
+	if err != nil || !strings.HasPrefix(out, "paused workspace ws-1 since ") || json.Unmarshal(scopePause.params(), &scope) != nil ||
+		scope.WorkspaceID != "ws-1" || scope.Server {
+		t.Fatalf("grant pause --workspace = %q, %v, sent %s", out, err, scopePause.params())
+	}
+	out, err = captureStdout(t, func() error { return runGrant([]string{"resume", "--server"}) })
+	if err != nil || out != "resumed: the Assistants' grants apply again\n" || json.Unmarshal(scopeResume.params(), &scope) != nil || !scope.Server {
+		t.Fatalf("grant resume --server = %q, %v, sent %s", out, err, scopeResume.params())
+	}
+	if err = runGrant([]string{"pause", "--workspace", "shop", "--server"}); err == nil {
+		t.Fatal("grant pause took --workspace and --server")
+	}
+}
