@@ -41,6 +41,19 @@ func (f *Forge) PullRequests(fullName string) []PullRequest {
 	return out
 }
 
+// SetDraft marks fullName's pull request number as a draft or ready, as a
+// person does on GitHub.
+func (f *Forge) SetDraft(fullName string, number int, draft bool) {
+	f.tb.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	rp := f.repos[fullName]
+	if rp == nil || number < 1 || number > len(rp.pulls) {
+		f.tb.Fatalf("forgetest: %s has no pull request %d", fullName, number)
+	}
+	rp.pulls[number-1].Draft = draft
+}
+
 var reviewMutations = []string{"addPullRequestReview", "submitPullRequestReview", "dismissPullRequestReview", "updatePullRequestReview", "deletePullRequestReview"}
 
 // isReviewCall reports a request that writes a review: any non-GET under
@@ -238,6 +251,10 @@ func (f *Forge) mergePull(w http.ResponseWriter, r *http.Request, rp *repo, pr *
 	defer f.mu.Unlock()
 	if pr.Merged {
 		writeMessage(w, http.StatusMethodNotAllowed, "Pull Request is not mergeable")
+		return
+	}
+	if pr.Draft {
+		writeMessage(w, http.StatusMethodNotAllowed, "Pull Request is still a draft")
 		return
 	}
 	head := f.ref(rp, "refs/heads/"+pr.Head)

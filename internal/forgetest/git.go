@@ -122,7 +122,7 @@ func (f *Forge) serveGit(w http.ResponseWriter, r *http.Request, fullName string
 	case authorized(r.Header.Get("Authorization")):
 		// git http-backend serves receive-pack only to an authenticated user.
 		env = append(env, "REMOTE_USER="+Login)
-	case push || rp.opts.Private:
+	case push || rp.opts.Private || r.Header.Get("Authorization") != "":
 		w.Header().Set("WWW-Authenticate", `Basic realm="GitHub"`)
 		http.Error(w, "Invalid username or token.", http.StatusUnauthorized)
 		return

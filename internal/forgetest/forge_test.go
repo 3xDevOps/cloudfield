@@ -2,6 +2,7 @@ package forgetest_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/forgetest"
 )
@@ -197,6 +199,11 @@ func TestFakeForgeServesPullRequestCalls(t *testing.T) {
 		call(t, f, forgetest.Token, http.MethodGet, path, nil, http.StatusOK, &body)
 	}
 
+	draft := call(t, f, forgetest.Token, http.MethodPut, "/repos/acme/app/pulls/1/merge", map[string]any{"sha": head, "merge_method": "squash"}, http.StatusMethodNotAllowed, nil)
+	if !strings.Contains(draft, "Pull Request is still a draft") || f.Ref("acme/app", "refs/heads/main") != base {
+		t.Fatalf("merging a draft = %s, main = %s", draft, f.Ref("acme/app", "refs/heads/main"))
+	}
+	f.SetDraft("acme/app", 1, false)
 	call(t, f, forgetest.Token, http.MethodPut, "/repos/acme/app/pulls/1/merge", map[string]any{"sha": base, "merge_method": "squash"}, http.StatusConflict, nil)
 	if got := f.Ref("acme/app", "refs/heads/main"); got != base {
 		t.Fatalf("a merge with a stale head moved main to %s", got)
@@ -376,6 +383,96 @@ func TestFakeForgeExpectOnlyFailsOnAnUnexpectedRequest(t *testing.T) {
 	f.ExpectOnly(all, forgetest.Route(http.MethodGet, "/user"), forgetest.Route(http.MethodGet, "/repos/acme/app"))
 	if errs := all.errors(); len(errs) != 0 {
 		t.Fatalf("ExpectOnly with both allowed = %q", errs)
+	}
+}
+
+func TestFakeForgeRefusesAWrongTokenOnAPublicFetch(t *testing.T) {
+	f := forgetest.New(t)
+	f.CreateRepo("acme/open", forgetest.RepoOptions{})
+	for _, header := range []string{"", forgetest.BasicAuth("forgetest-wrong-token")} {
+		req, err := http.NewRequest(http.MethodGet, f.GitURL("acme/open")+"/info/refs?service=git-upload-pack", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := http.StatusOK
+		if header != "" {
+			req.Header.Set("Authorization", header)
+			want = http.StatusUnauthorized
+		}
+		resp, err := f.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("public fetch with Authorization %q = %d, want %d", header, resp.StatusCode, want)
+		}
+	}
+}
+
+func TestFakeForgeServesTheAPIAndGitOnTheirOwnHosts(t *testing.T) {
+	f := forgetest.New(t)
+	f.CreateRepo("acme/app", forgetest.RepoOptions{})
+	for _, c := range []struct {
+		url    string
+		status int
+	}{
+		{"https://github.com/user", http.StatusNotFound},
+		{"https://api.github.com/acme/app.git/info/refs?service=git-upload-pack", http.StatusNotFound},
+		{"https://api.github.com/user", http.StatusOK},
+		{"https://github.com/acme/app.git/info/refs?service=git-upload-pack", http.StatusOK},
+		{f.URL + "/user", http.StatusOK},
+		{f.GitURL("acme/app") + "/info/refs?service=git-upload-pack", http.StatusOK},
+	} {
+		req, err := http.NewRequest(http.MethodGet, c.url, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+forgetest.Token)
+		resp, err := f.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != c.status {
+			t.Errorf("GET %s = %d, want %d", c.url, resp.StatusCode, c.status)
+		}
+	}
+}
+
+func TestFakeForgeRecordsARequestWhenItArrives(t *testing.T) {
+	f := forgetest.New(t)
+	f.CreateRepo("acme/app", forgetest.RepoOptions{})
+	body, never := io.Pipe()
+	defer func() { _ = never.Close() }()
+	ctx, cancel := context.WithCancel(context.Background())
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.github.com/repos/acme/app/pulls", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+forgetest.Token)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		resp, err := f.Client().Do(req)
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(f.Requests()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	requests := f.Requests()
+	cancel()
+	<-done
+	if len(requests) != 1 || requests[0].Path != "/repos/acme/app/pulls" || requests[0].Status != 0 {
+		t.Fatalf("requests while the body is still arriving = %+v, want the request with no status yet", requests)
+	}
+	tb := &recordingTB{TB: t}
+	f.ExpectOnly(tb)
+	if errs := tb.errors(); len(errs) != 1 || !strings.Contains(errs[0], "POST /repos/acme/app/pulls") {
+		t.Fatalf("ExpectOnly after the client went away = %q", errs)
 	}
 }
 

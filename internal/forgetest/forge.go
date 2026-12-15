@@ -1,6 +1,11 @@
 // Package forgetest is a fake GitHub for tests: git over smart HTTP from
 // bare repositories, the REST calls Cloudfield makes, and a record of every
 // request and connection it received. It listens on 127.0.0.1 only.
+//
+// api.github.com serves only the API and github.com only git; f.URL serves
+// both. A git child pointed at the forge with GitConfig matches
+// http.<url>.* keys after the insteadOf rewrite, so a child that sets
+// http.https://github.com/.extraHeader must be given f.URL directly.
 package forgetest
 
 import (
@@ -67,7 +72,7 @@ type Forge struct {
 	pool    *x509.CertPool
 
 	mu       sync.Mutex
-	requests []Request
+	requests []*Request
 	conns    int
 	repos    map[string]*repo
 	failures map[string]int
@@ -209,11 +214,16 @@ func (f *Forge) GitURL(fullName string) string {
 	return f.URL + "/" + fullName + ".git"
 }
 
-// Requests returns every request received, in order of completion.
+// Requests returns every request received, in order of arrival. Status is
+// 0 while the forge is still answering it.
 func (f *Forge) Requests() []Request {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]Request(nil), f.requests...)
+	out := make([]Request, 0, len(f.requests))
+	for _, r := range f.requests {
+		out = append(out, *r)
+	}
+	return out
 }
 
 // ResetRequests forgets the requests received so far.
@@ -261,23 +271,34 @@ func WriteHostsYAML(tb testing.TB, home string) {
 func (f *Forge) record(listener string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rec := &statusWriter{ResponseWriter: w, status: http.StatusOK}
-		review := isReviewCall(r)
+		entry := &Request{
+			Listener: listener, Method: r.Method, Host: r.Host, Path: r.URL.Path, Query: r.URL.RawQuery,
+			Authorization: r.Header.Get("Authorization"), Review: isReviewCall(r),
+		}
+		f.mu.Lock()
+		f.requests = append(f.requests, entry)
+		f.mu.Unlock()
 		next.ServeHTTP(rec, r)
 		f.mu.Lock()
-		f.requests = append(f.requests, Request{
-			Listener: listener, Method: r.Method, Host: r.Host, Path: r.URL.Path, Query: r.URL.RawQuery,
-			Authorization: r.Header.Get("Authorization"), Status: rec.status, Review: review,
-		})
+		entry.Status = rec.status
 		f.mu.Unlock()
 	})
 }
 
 func (f *Forge) serveForge(w http.ResponseWriter, r *http.Request) {
-	if owner, name, _, ok := gitPath(r.URL.Path); ok {
-		f.serveGit(w, r, owner+"/"+name)
-		return
+	host, _, err := net.SplitHostPort(r.Host)
+	if err != nil {
+		host = r.Host
 	}
-	f.serveAPI(w, r)
+	owner, name, _, git := gitPath(r.URL.Path)
+	switch {
+	case git && host != "api.github.com":
+		f.serveGit(w, r, owner+"/"+name)
+	case !git && host != "github.com":
+		f.serveAPI(w, r)
+	default:
+		writeMessage(w, http.StatusNotFound, "Not Found")
+	}
 }
 
 func serveContent(w http.ResponseWriter, r *http.Request) {
