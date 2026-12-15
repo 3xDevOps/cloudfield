@@ -502,6 +502,46 @@ func TestFakeForgeServesBranchRules(t *testing.T) {
 	call(t, f, forgetest.Token, http.MethodGet, "/repos/acme/none/rules/branches/main", nil, http.StatusNotFound, nil)
 }
 
+func TestFakeForgeServesBranchesAndTheirProtection(t *testing.T) {
+	f := forgetest.New(t)
+	f.CreateRepo("acme/app", forgetest.RepoOptions{})
+	type branch struct {
+		Name      string `json:"name"`
+		Protected bool   `json:"protected"`
+	}
+	var got branch
+	call(t, f, forgetest.Token, http.MethodGet, "/repos/acme/app/branches/main", nil, http.StatusOK, &got)
+	if got != (branch{Name: "main"}) {
+		t.Fatalf("main = %+v, want unprotected", got)
+	}
+	f.SetProtected("acme/app", "main", true)
+	call(t, f, forgetest.Token, http.MethodGet, "/repos/acme/app/branches/main", nil, http.StatusOK, &got)
+	if got != (branch{Name: "main", Protected: true}) {
+		t.Fatalf("main after SetProtected = %+v", got)
+	}
+	var rules []json.RawMessage
+	call(t, f, forgetest.Token, http.MethodGet, "/repos/acme/app/rules/branches/main", nil, http.StatusOK, &rules)
+	if len(rules) == 0 {
+		t.Fatal("a branch set protected has no rules")
+	}
+	work := t.TempDir()
+	auth := "http.extraHeader=Authorization: " + forgetest.BasicAuth(forgetest.Token)
+	clone := filepath.Join(work, "clone")
+	git(t, f, work, "-c", auth, "clone", "-q", f.GitURL("acme/app"), clone)
+	git(t, f, clone, "commit", "-q", "--allow-empty", "-m", "more")
+	if out, err := gitErr(f, clone, "-c", auth, "push", "origin", "HEAD:refs/heads/main"); err == nil {
+		t.Fatalf("push to a branch set protected succeeded: %s", out)
+	}
+	f.SetProtected("acme/app", "main", false)
+	call(t, f, forgetest.Token, http.MethodGet, "/repos/acme/app/branches/main", nil, http.StatusOK, &got)
+	if got.Protected {
+		t.Fatal("main still protected after SetProtected false")
+	}
+	git(t, f, clone, "-c", auth, "push", "-q", "origin", "HEAD:refs/heads/main")
+	call(t, f, forgetest.Token, http.MethodGet, "/repos/acme/app/branches/none", nil, http.StatusNotFound, nil)
+	call(t, f, "", http.MethodGet, "/repos/acme/app/branches/main", nil, http.StatusUnauthorized, nil)
+}
+
 func TestWriteHostsYAMLHoldsTheMadeUpLogin(t *testing.T) {
 	home := t.TempDir()
 	forgetest.WriteHostsYAML(t, home)

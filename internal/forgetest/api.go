@@ -122,6 +122,10 @@ func (f *Forge) serveRepo(w http.ResponseWriter, r *http.Request, rp *repo, rest
 		f.serveBranchRules(w, rp, strings.Join(rest[2:], "/"))
 		return
 	}
+	if len(rest) >= 2 && rest[0] == "branches" && r.Method == http.MethodGet {
+		f.serveBranch(w, rp, strings.Join(rest[1:], "/"))
+		return
+	}
 	if len(rest) == 3 && rest[0] == "commits" {
 		route = r.Method + " commits/{sha}/" + rest[2]
 	}
@@ -167,11 +171,27 @@ func (f *Forge) serveRepo(w http.ResponseWriter, r *http.Request, rp *repo, rest
 	}
 }
 
+// serveBranch answers a branch's name and whether it is protected, or 404
+// when it does not exist.
+func (f *Forge) serveBranch(w http.ResponseWriter, rp *repo, branch string) {
+	if f.ref(rp, "refs/heads/"+branch) == "" {
+		writeMessage(w, http.StatusNotFound, "Branch not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"name": branch, "protected": f.protected(rp, branch)})
+}
+
+func (f *Forge) protected(rp *repo, branch string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Contains(rp.opts.Protected, branch)
+}
+
 // serveBranchRules answers GitHub's rules for a branch: an update rule and a
 // pull request rule for a Protected branch, none for any other.
 func (f *Forge) serveBranchRules(w http.ResponseWriter, rp *repo, branch string) {
 	rules := []map[string]any{}
-	if slices.Contains(rp.opts.Protected, branch) {
+	if f.protected(rp, branch) {
 		source := map[string]any{"ruleset_source_type": "Repository", "ruleset_source": rp.fullName, "ruleset_id": 1}
 		update, pull := maps.Clone(source), maps.Clone(source)
 		update["type"] = "update"

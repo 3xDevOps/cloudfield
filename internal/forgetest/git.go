@@ -10,7 +10,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"testing"
 )
 
 // RepoOptions shape a fake repository. DefaultBranch is "main" when empty.
@@ -65,13 +67,8 @@ func (f *Forge) CreateRepo(fullName string, opts RepoOptions) string {
 	}
 	dir := filepath.Join(f.root, owner, name+".git")
 	f.mustGit(f.root, "", "init", "-q", "--bare", "-b", opts.DefaultBranch, dir)
-	var protected strings.Builder
-	for _, branch := range opts.Protected {
-		protected.WriteString("refs/heads/" + branch + "\n")
-	}
-	if err := os.WriteFile(filepath.Join(dir, "forgetest-protected"), []byte(protected.String()), 0o600); err != nil {
-		f.tb.Fatalf("forgetest: %v", err)
-	}
+	opts.Protected = slices.Clone(opts.Protected)
+	writeProtected(f.tb, dir, opts.Protected)
 	if err := os.WriteFile(filepath.Join(dir, "hooks", "pre-receive"), []byte(preReceive), 0o700); err != nil {
 		f.tb.Fatalf("forgetest: %v", err)
 	}
@@ -87,6 +84,35 @@ func (f *Forge) CreateRepo(fullName string, opts RepoOptions) string {
 	}
 	f.repos[fullName] = &repo{id: len(f.repos) + 1, fullName: fullName, dir: dir, opts: opts}
 	return commit
+}
+
+// SetProtected protects branch of fullName, or lifts its protection: a
+// push that updates a protected branch is refused, and the API reports it
+// protected and with rules.
+func (f *Forge) SetProtected(fullName, branch string, protected bool) {
+	f.tb.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	rp := f.repos[fullName]
+	if rp == nil {
+		f.tb.Fatalf("forgetest: no repository %s", fullName)
+	}
+	rp.opts.Protected = slices.DeleteFunc(rp.opts.Protected, func(b string) bool { return b == branch })
+	if protected {
+		rp.opts.Protected = append(rp.opts.Protected, branch)
+	}
+	writeProtected(f.tb, rp.dir, rp.opts.Protected)
+}
+
+func writeProtected(tb testing.TB, dir string, branches []string) {
+	tb.Helper()
+	var protected strings.Builder
+	for _, branch := range branches {
+		protected.WriteString("refs/heads/" + branch + "\n")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "forgetest-protected"), []byte(protected.String()), 0o600); err != nil {
+		tb.Fatalf("forgetest: %v", err)
+	}
 }
 
 // Ref is the object ref names in fullName, or "" when it does not exist.
