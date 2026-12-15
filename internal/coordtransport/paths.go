@@ -78,6 +78,10 @@ const (
 	// server's assistant-access option is on, so it lists the reads behind
 	// it.
 	AssistantAccessEnv = "CLOUDFIELD_ASSISTANT_ACCESS"
+	// AssistantActionsEnv is "1" in the assistant's bridge while the
+	// server's assistant-actions option is on, so it lists the actions
+	// behind it.
+	AssistantActionsEnv = "CLOUDFIELD_ASSISTANT_ACTIONS"
 	// HarnessEnv names the run's harness in its container.
 	HarnessEnv = "AETHER_HARNESS"
 	// SubsessionEnv is "1" in the container of a run another run started.
