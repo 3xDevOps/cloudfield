@@ -381,6 +381,12 @@ func (s *Service) Decide(ctx context.Context, runID domain.RunID, id string, all
 		}
 		return Request{}, refused(ErrClosed, "session %s is closed, so its request was withdrawn", run.ID)
 	}
+	if RequestKind(row.Kind) == RequestStart && !domain.CarriedRefusal(run.Reason) {
+		if err = s.WithdrawStarts(ctx, run.ID); err != nil {
+			return Request{}, err
+		}
+		return Request{}, refused(ErrNotWaiting, "%s: request %s no longer waits", method, id)
+	}
 	owner, err := s.Owner(ctx, run.ID)
 	if err != nil {
 		return Request{}, err

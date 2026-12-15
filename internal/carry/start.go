@@ -41,6 +41,21 @@ func (s *Service) TakeStart(ctx context.Context, run domain.RunID) (bool, error)
 	return id != "", nil
 }
 
+// WithdrawStarts withdraws run's start requests, waiting or allowed and
+// not taken: a start request belongs to the held start it was raised for,
+// which a start of run that goes ahead ends.
+func (s *Service) WithdrawStarts(ctx context.Context, run domain.RunID) error {
+	gone, err := s.store.WithdrawCarryStarts(ctx, run, s.now())
+	if err != nil {
+		return fmt.Errorf("carry: withdraw the start requests of %s: %w", run, err)
+	}
+	var errs []error
+	for _, r := range gone {
+		errs = append(errs, s.sessions.HideRequest(ctx, run, r.ID))
+	}
+	return errors.Join(errs...)
+}
+
 // startAllowed tells the session and the timeline that by allowed r, then
 // starts the session.
 func (s *Service) startAllowed(ctx context.Context, run *domain.Run, r Request, name string, by domain.MemberID) error {

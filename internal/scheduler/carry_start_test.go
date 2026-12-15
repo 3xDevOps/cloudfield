@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -254,4 +255,64 @@ func TestHeldLaunchResumedOrdinarilyStartsOnItsTask(t *testing.T) {
 	if got := h.e.sched.confinementOf(h.child); !got.Confined {
 		t.Fatalf("confinement %+v, want a carried session", got)
 	}
+}
+
+// TestCarriedStartWithdrawsHeldStartRequestAndAllowance holds that a start
+// request belongs to the held start it was raised for: a start that goes
+// ahead carried withdraws it, waiting or allowed, and an answer to one is
+// taken only while its session is held.
+func TestCarriedStartWithdrawsHeldStartRequestAndAllowance(t *testing.T) {
+	t.Parallel()
+	owner := func(e *testEnv) carry.Caller { return carry.Caller{Member: e.member.ID, Person: true} }
+	for name, allow := range map[string]bool{"waiting": false, "allowed": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := heldChild(t)
+			e, ctx := h.e, t.Context()
+			if allow {
+				if err := e.db.DecideCarryRequest(ctx, h.request.ID, string(carry.RequestAllowed), e.member.ID, "", time.Now()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			h.ci.set("")
+			if err := e.sched.Resume(ctx, h.child, e.member.ID); err != nil {
+				t.Fatal(err)
+			}
+			if got := e.sched.confinementOf(h.child); !got.Confined {
+				t.Fatalf("confinement %+v, want a carried session", got)
+			}
+			row, err := e.db.GetCarryRequest(ctx, h.request.ID)
+			if err != nil || row.State != string(carry.RequestWithdrawn) {
+				t.Fatalf("the request after the carried start: %+v, %v; want it withdrawn", row, err)
+			}
+			for in := range e.sched.InputOpened(h.child) {
+				if in.ID == h.request.ID {
+					t.Fatalf("the session still shows the request %s", h.request.ID)
+				}
+			}
+			if ok, err := h.svc.TakeStart(ctx, h.child); err != nil || ok {
+				t.Fatalf("TakeStart after the carried start = %v, %v; want no allowed start left", ok, err)
+			}
+		})
+	}
+
+	t.Run("answered while not held", func(t *testing.T) {
+		t.Parallel()
+		e := newTestEnv(t, nil)
+		ctx := t.Context()
+		svc := carry.NewService(e.db, marksOf{}, nil)
+		svc.SetSessions(e.sched.CarrySessions())
+		svc.SetStarter(e.sched)
+		run, _ := e.launchFake(t, "fix it")
+		id, err := svc.RequestStart(ctx, *run, reason.CIWrite)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = svc.Decide(ctx, run.ID, id, true, owner(e)); !errors.Is(err, carry.ErrNotWaiting) {
+			t.Fatalf("allowing the request of a running session = %v, want it no longer waiting", err)
+		}
+		if row, err := e.db.GetCarryRequest(ctx, id); err != nil || row.State != string(carry.RequestWithdrawn) {
+			t.Fatalf("the request: %+v, %v; want it withdrawn", row, err)
+		}
+	})
 }

@@ -25,6 +25,11 @@ func TestUnconfinedStartWaitsForTheOwner(t *testing.T) {
 		t.Helper()
 		f := newFixture(t)
 		r := f.confined(t, f.owner.ID)
+		// The session is held, as a start of it that cannot be carried leaves it.
+		held := domain.SandboxNotStartedReasonPrefix + (&carry.HeldError{Reason: reason.LFS}).Error()
+		if _, err := f.db.UpdateRunStatus(ctx, r.ID, domain.RunNeedsAttention, held, domain.ActivityNeedsYou, nil, nil); err != nil {
+			t.Fatal(err)
+		}
 		st := &starts{}
 		f.svc.SetStarter(st)
 		id, err := f.svc.RequestStart(ctx, *r, reason.LFS)

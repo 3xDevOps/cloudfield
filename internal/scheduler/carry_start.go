@@ -27,12 +27,23 @@ func (s *Scheduler) carryStarts() CarryStarts {
 // decideStart is decideConfinement for a launch or a sandbox start. A run
 // held to a carried start that cannot be one starts as an ordinary session
 // when its owner allowed one start; otherwise its owner is asked to, and
-// the *carry.HeldError stays the start's error.
+// the *carry.HeldError stays the start's error. A start that goes ahead
+// carried, or allowed, withdraws the start requests of the held start it
+// ends.
 func (s *Scheduler) decideStart(ctx context.Context, entry *supervised, run *domain.Run, ws *domain.Workspace, member *domain.Member) error {
 	err := s.decideConfinement(ctx, entry, run, ws, member)
-	held, ok := errors.AsType[*carry.HeldError](err)
 	starts := s.carryStarts()
-	if !ok || starts == nil {
+	if starts == nil {
+		return err
+	}
+	held, ok := errors.AsType[*carry.HeldError](err)
+	if !ok {
+		s.mu.Lock()
+		carried := entry.confined.Confined
+		s.mu.Unlock()
+		if err == nil && carried {
+			s.withdrawStarts(ctx, starts, run.ID)
+		}
 		return err
 	}
 	allowed, takeErr := starts.TakeStart(ctx, run.ID)
@@ -43,6 +54,7 @@ func (s *Scheduler) decideStart(ctx context.Context, entry *supervised, run *dom
 		s.mu.Lock()
 		entry.confined = carry.Confinement{Reason: held.Reason}
 		s.mu.Unlock()
+		s.withdrawStarts(ctx, starts, run.ID)
 		return nil
 	}
 	// The refusal stays the start's error whether or not the request could
@@ -51,6 +63,14 @@ func (s *Scheduler) decideStart(ctx context.Context, entry *supervised, run *dom
 		slog.Warn("scheduler: ask the owner to start a held session", "run", run.ID, "error", raiseErr)
 	}
 	return err
+}
+
+// withdrawStarts withdraws run's start requests for a start that goes
+// ahead; the start goes ahead whether or not they could be withdrawn.
+func (s *Scheduler) withdrawStarts(ctx context.Context, starts CarryStarts, run domain.RunID) {
+	if err := starts.WithdrawStarts(ctx, run); err != nil {
+		slog.Warn("scheduler: withdraw the start requests of a session that started", "run", run, "error", err)
+	}
 }
 
 // holdLaunch leaves a launched run whose start was held open with no

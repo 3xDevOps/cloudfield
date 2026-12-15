@@ -58,6 +58,9 @@ type CarryStore interface {
 	// ConsumeCarryStart marks done run's oldest start request allowed at or
 	// after notBefore and returns its id, or "" when there is none.
 	ConsumeCarryStart(ctx context.Context, run domain.RunID, notBefore time.Time) (string, error)
+	// WithdrawCarryStarts withdraws run's waiting and allowed start
+	// requests and returns them.
+	WithdrawCarryStarts(ctx context.Context, run domain.RunID, at time.Time) ([]CarryRequest, error)
 	StaleCarryForcePushes(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, ref string, at time.Time) ([]CarryRequest, error)
 	WithdrawCarryRequests(ctx context.Context, run domain.RunID, at time.Time) ([]CarryRequest, error)
 	// WithdrawCarryMerges withdraws run's waiting merge requests for pull
@@ -572,6 +575,13 @@ func (d *DB) WithdrawCarryRequests(ctx context.Context, run domain.RunID, at tim
 	return d.queryCarryRequests(ctx, "withdraw carry requests",
 		`UPDATE carry_requests SET state = 'withdrawn', result = 'closed', decided_at = COALESCE(decided_at, ?)
 		WHERE run_id = ? AND state IN ('waiting', 'allowed')
+		RETURNING `+carryRequestColumns, at.UnixNano(), run)
+}
+
+func (d *DB) WithdrawCarryStarts(ctx context.Context, run domain.RunID, at time.Time) ([]CarryRequest, error) {
+	return d.queryCarryRequests(ctx, "withdraw carry start requests",
+		`UPDATE carry_requests SET state = 'withdrawn', decided_at = COALESCE(decided_at, ?)
+		WHERE run_id = ? AND kind = 'unconfined_start' AND state IN ('waiting', 'allowed')
 		RETURNING `+carryRequestColumns, at.UnixNano(), run)
 }
 
