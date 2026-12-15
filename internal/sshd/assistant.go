@@ -47,7 +47,6 @@ type AssistantService interface {
 	GrantTurn(ctx context.Context, member domain.MemberID, grant, text string, since time.Time) (assistant.Entry, bool, error)
 	GrantCard(ctx context.Context, member domain.MemberID, grant, id string) (assistant.ConnectorCard, error)
 	ConnectorReply(ctx context.Context, member domain.MemberID, reply string) (string, error)
-	RecheckCards(ctx context.Context, member domain.MemberID) error
 }
 
 func init() {

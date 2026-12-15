@@ -114,9 +114,6 @@ func TestActionsSwitchChangesNothingForAMemberWithTheAssistantOff(t *testing.T) 
 			t.Fatalf("%s passed with the Assistant off", testDaily)
 		}
 		var out offSeen
-		if err = w.svc.RecheckCards(t.Context(), w.member); err != nil {
-			t.Fatal(err)
-		}
 		if out.status, err = w.svc.Status(t.Context(), w.member); err != nil {
 			t.Fatal(err)
 		}

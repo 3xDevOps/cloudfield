@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/assistant"
+	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -65,53 +67,40 @@ func TestDailyCardIsANeedsYouItemOfItsMemberOnly(t *testing.T) {
 	}
 }
 
-// factMoved is an assistant whose recheck finds the fact of every waiting
-// card changed and fails the card.
-type factMoved struct {
-	AssistantService
-	db *store.DB
-}
+// noHost is an assistant host for a service that starts no session.
+type noHost struct{ assistant.Host }
 
-func (f *factMoved) RecheckCards(ctx context.Context, member domain.MemberID) error {
-	rows, err := f.db.AssistantCards(ctx, member, protocol.AssistantCardPending)
-	if err != nil {
-		return err
-	}
-	for _, row := range rows {
-		if _, err = f.db.MoveAssistantCard(ctx, member, row.ID, []string{protocol.AssistantCardPending},
-			store.AssistantCardMove{State: protocol.AssistantCardFailed, Error: "Head commit changed"}); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// TestCardWhoseFactChangedLeavesNeedsYouAtOnce: Needs you rechecks the
-// member's waiting cards before it lists them, so a card whose fact
-// changed is not listed, though nobody opened it.
-func TestCardWhoseFactChangedLeavesNeedsYouAtOnce(t *testing.T) {
+// TestNeedsYouReadRunsNothingInTheMembersEnvironment: a person's Needs
+// you read with a waiting recipe card lists the card as stored and makes
+// no call into the member's environment; the card's facts are read again
+// only when it is approved.
+func TestNeedsYouReadRunsNothingInTheMembersEnvironment(t *testing.T) {
 	t.Parallel()
-	svc := &factMoved{}
-	e := newTestEnv(t, func(c *Config) { c.Services.Assistant = svc })
-	svc.db = e.db
-	db := e.db
-	ctx := context.Background()
-	now := time.Now().UTC()
-	raw, err := json.Marshal(protocol.AssistantConfirmation{ID: "card-daily", Method: "test.daily",
-		Daily: &protocol.DailyCard{Title: "Commit in session run-1", Target: protocol.DailyTarget{Kind: protocol.DailyTargetRun, ID: "run-1", Label: "Fix login"}}})
+	e, _, _ := newEnvironmentEnv(t)
+	svc := assistant.New(assistant.Config{Dir: t.TempDir(), Store: e.db, Host: noHost{}, Access: true, Actions: true,
+		Caller: func(m domain.MemberID) tools.Caller { return e.srv.AssistantLocal(m) }})
+	t.Cleanup(func() { _ = svc.Close() })
+	e.srv.cfg.Services.Assistant = svc
+	card := mustEnvCard(t, e, protocol.DailyEnvironmentParams{Action: protocol.DailyEnvironmentDraftRecipe})
+	raw, err := json.Marshal(protocol.AssistantConfirmation{ID: "card-recipe", Method: protocol.MethodDailyEnvironment, Params: card.Params, Daily: &card.Card})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = db.AddAssistantCard(ctx, &store.AssistantCard{ID: "card-daily", MemberID: e.member.ID, Method: "test.daily", Params: "{}",
-		Card: string(raw), Origin: "{}", State: protocol.AssistantCardPending, CreatedAt: now, ExpiresAt: now.Add(10 * time.Minute)}); err != nil {
+	now := time.Now().UTC()
+	if err = e.db.AddAssistantCard(t.Context(), &store.AssistantCard{ID: "card-recipe", MemberID: e.member.ID, Method: protocol.MethodDailyEnvironment,
+		Params: string(card.Params), Card: string(raw), Origin: "{}", State: protocol.AssistantCardPending, CreatedAt: now, ExpiresAt: now.Add(10 * time.Minute)}); err != nil {
 		t.Fatal(err)
 	}
-	if items := cardItems(t, e, e.member.ID, `{}`); len(items) != 0 {
-		t.Fatalf("Needs you lists %+v, want the card whose fact changed gone", items)
+	drafts := len(runsRecorded(e, "env-draft:"))
+	if items := cardItems(t, e, e.member.ID, `{}`); len(items) != 1 || items[0].Card.ID != "card-recipe" {
+		t.Fatalf("Needs you lists %+v, want the recipe card", items)
+	}
+	if got := runsRecorded(e, "env-draft:"); len(got) != drafts {
+		t.Fatalf("a Needs you read drafted in the environment: %v", got[drafts:])
 	}
 }
 
-// TestDailyAnswerCardLeavesOneNeedsYouRow: a waiting card that answers a
+// TestDailyAnswerCardLeavesOneNeedsYouRow:a waiting card that answers a
 // question listed in Needs you adds no row beside the question's own.
 func TestDailyAnswerCardLeavesOneNeedsYouRow(t *testing.T) {
 	t.Parallel()
