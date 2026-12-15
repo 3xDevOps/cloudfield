@@ -519,6 +519,14 @@ func (s *Scheduler) provision(ctx context.Context, run *domain.Run, ws *domain.W
 	}
 	s.mu.Unlock()
 	if err != nil {
+		// Recovery leaves a launch's row to the launch, so a row still queued
+		// here has nobody else to end it.
+		readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		r, getErr := s.cfg.Store.GetRun(readCtx, run.ID)
+		cancel()
+		if getErr == nil && r.Status == domain.RunQueued {
+			s.failProvisioning(run, actor.ID, err)
+		}
 		return err
 	}
 	run.Status = domain.RunProvisioning

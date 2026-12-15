@@ -778,3 +778,49 @@ func launchDuringRecovery(t *testing.T, at func(*domain.LaunchOptions, func())) 
 		t.Fatalf("container of the session launched during startup recovery = %v, want running", c)
 	}
 }
+
+// A launch recovery left to its own start, whose caller goes away before
+// the session starts provisioning, ends the session it wrote as any failed
+// launch does: no session is left queued with nobody to start it.
+func TestLaunchCancelledDuringStartupRecoveryEndsItsSession(t *testing.T) {
+	t.Parallel()
+	for name, at := range map[string]func(*domain.LaunchOptions, func()){
+		"from its row":  func(o *domain.LaunchOptions, f func()) { o.Created = func(domain.RunID) { f() } },
+		"once admitted": func(o *domain.LaunchOptions, f func()) { o.Admitted = f },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newTestEnv(t, nil)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var id domain.RunID
+			var opts domain.LaunchOptions
+			at(&opts, func() {
+				startScheduler(t, e.sched)
+				select {
+				case <-e.sched.RecoveryReady():
+				case <-time.After(waitTimeout):
+					t.Error("startup recovery did not finish")
+				}
+				cancel()
+			})
+			created := opts.Created
+			opts.Created = func(run domain.RunID) {
+				id = run
+				if created != nil {
+					created(run)
+				}
+			}
+			if _, err := e.sched.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.member.ID, "fix tests", "fake", domain.LaunchTUI, opts); err == nil {
+				t.Fatal("a launch whose caller went away started")
+			}
+			got, err := e.db.GetRun(t.Context(), id)
+			if err != nil {
+				t.Fatalf("GetRun: %v", err)
+			}
+			if got.Status != domain.RunFailed || !strings.HasPrefix(got.Reason, "provisioning: ") {
+				t.Fatalf("session of a launch whose caller went away is %s (%q); want %s with the launch's error", got.Status, got.Reason, domain.RunFailed)
+			}
+		})
+	}
+}
