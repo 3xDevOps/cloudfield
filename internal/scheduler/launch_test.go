@@ -717,20 +717,34 @@ func TestHandoffAndProtectionDuringProvisioningSurvive(t *testing.T) {
 
 // A session a person launches while the server's startup recovery runs is
 // theirs, not one the last server left: it starts and keeps running, and is
-// never shown as ended on the way.
+// never shown as ended on the way, whether recovery lists its row as soon as
+// the row is written or once the launch is admitted.
 func TestLaunchDuringStartupRecoveryKeepsRunning(t *testing.T) {
 	t.Parallel()
+	t.Run("from its row", func(t *testing.T) {
+		t.Parallel()
+		launchDuringRecovery(t, func(o *domain.LaunchOptions, recover func()) { o.Created = func(domain.RunID) { recover() } })
+	})
+	t.Run("once admitted", func(t *testing.T) {
+		t.Parallel()
+		launchDuringRecovery(t, func(o *domain.LaunchOptions, recover func()) { o.Admitted = recover })
+	})
+}
+
+func launchDuringRecovery(t *testing.T, at func(*domain.LaunchOptions, func())) {
+	t.Helper()
 	e := newTestEnv(t, nil)
 	sub := e.subscribe(t)
-	run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix tests", "fake", domain.LaunchTUI,
-		domain.LaunchOptions{Admitted: func() {
-			startScheduler(t, e.sched)
-			select {
-			case <-e.sched.RecoveryReady():
-			case <-time.After(waitTimeout):
-				t.Error("startup recovery did not finish")
-			}
-		}})
+	var opts domain.LaunchOptions
+	at(&opts, func() {
+		startScheduler(t, e.sched)
+		select {
+		case <-e.sched.RecoveryReady():
+		case <-time.After(waitTimeout):
+			t.Error("startup recovery did not finish")
+		}
+	})
+	run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix tests", "fake", domain.LaunchTUI, opts)
 	if err != nil {
 		t.Fatalf("launch during startup recovery: %v", err)
 	}
