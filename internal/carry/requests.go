@@ -122,10 +122,10 @@ type Sessions interface {
 	Run(ctx context.Context, run domain.RunID) (*domain.Run, error)
 	// Name is how a member is named to others.
 	Name(ctx context.Context, member domain.MemberID) (string, error)
-	// ShowRequest makes request id a Needs you item of run for member to,
-	// pushed to them at once. Showing an item already showing changes
-	// nothing and pushes nothing.
-	ShowRequest(ctx context.Context, run domain.RunID, id, title string, to domain.MemberID) error
+	// ShowRequest makes request id, waiting since since, a Needs you item
+	// of run for member to, pushed to them at once. Showing an item already
+	// showing changes nothing and pushes nothing.
+	ShowRequest(ctx context.Context, run domain.RunID, id, title string, to domain.MemberID, since time.Time) error
 	// HideRequest closes the item ShowRequest made.
 	HideRequest(ctx context.Context, run domain.RunID, id string) error
 	// Message sends text to the session from Cloudfield; key makes a retry
@@ -269,7 +269,7 @@ func (s *Service) Raise(ctx context.Context, r Request) (string, error) {
 	}
 	shown := requestOf(&row)
 	shown.Rewritten = r.Rewritten
-	if err = s.sessions.ShowRequest(ctx, r.RunID, row.ID, RequestTitle(shown, sessionName(run)), owner); err != nil {
+	if err = s.sessions.ShowRequest(ctx, r.RunID, row.ID, RequestTitle(shown, sessionName(run)), owner, row.CreatedAt); err != nil {
 		return row.ID, fmt.Errorf("carry: show request %s: %w", row.ID, err)
 	}
 	return row.ID, nil
@@ -588,7 +588,7 @@ func (s *Service) ShowWaiting(ctx context.Context) error {
 			errs = append(errs, err)
 			continue
 		}
-		errs = append(errs, s.sessions.ShowRequest(ctx, run.ID, r.ID, RequestTitle(r, sessionName(run)), owner))
+		errs = append(errs, s.sessions.ShowRequest(ctx, run.ID, r.ID, RequestTitle(r, sessionName(run)), owner, r.CreatedAt))
 	}
 	return errors.Join(errs...)
 }

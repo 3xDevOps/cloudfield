@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -62,7 +63,7 @@ func (s *Sessions) Name(_ context.Context, member domain.MemberID) (string, erro
 	return string(member), nil
 }
 
-func (s *Sessions) ShowRequest(_ context.Context, _ domain.RunID, id, title string, to domain.MemberID) error {
+func (s *Sessions) ShowRequest(_ context.Context, _ domain.RunID, id, title string, to domain.MemberID, _ time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.shown[id]; ok {

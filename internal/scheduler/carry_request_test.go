@@ -251,7 +251,11 @@ func TestCarryRequestsAreShownAgainAfterARestart(t *testing.T) {
 	ctx := t.Context()
 	run, _ := c.launchFake(t, "fix the login form")
 	waiting := c.raise(t, run, carry.RequestMerge)
-	if err := c.sched.Close(); err != nil {
+	raised, err := c.svc.Get(ctx, waiting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = c.sched.Close(); err != nil {
 		t.Fatal(err)
 	}
 	sub := c.subscribe(t)
@@ -274,6 +278,11 @@ func TestCarryRequestsAreShownAgainAfterARestart(t *testing.T) {
 	for _, id := range []string{waiting, early} {
 		if !slices.ContainsFunc(inputs, func(in domain.RunInputRequest) bool { return in.ID == id && in.For == c.member.ID }) {
 			t.Fatalf("request %s not shown after the restart: %+v", id, inputs)
+		}
+	}
+	for in, at := range s2.InputOpened(run.ID) {
+		if in.ID == waiting && !at.Equal(raised.CreatedAt) {
+			t.Fatalf("request %s waits since %s after the restart, want %s, when it was raised", waiting, at, raised.CreatedAt)
 		}
 	}
 	s2.publishTimeline(ctx, c.ws.ID, run.ID, "", events.TimelineNote, "the test's last note")

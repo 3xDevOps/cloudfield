@@ -23,7 +23,7 @@ type carrySessions struct {
 	runs *fakeRuns
 }
 
-func (c carrySessions) ShowRequest(ctx context.Context, run domain.RunID, id, title string, to domain.MemberID) error {
+func (c carrySessions) ShowRequest(ctx context.Context, run domain.RunID, id, title string, to domain.MemberID, since time.Time) error {
 	c.runs.mu.Lock()
 	if c.runs.sudo == nil {
 		c.runs.sudo = map[domain.RunID][]domain.RunInputRequest{}
@@ -32,7 +32,7 @@ func (c carrySessions) ShowRequest(ctx context.Context, run domain.RunID, id, ti
 		c.runs.sudo[run] = append(c.runs.sudo[run], domain.RunInputRequest{ID: id, SessionID: domain.CarrySessionID, Kind: "permission", Title: title, For: to})
 	}
 	c.runs.mu.Unlock()
-	return c.Sessions.ShowRequest(ctx, run, id, title, to)
+	return c.Sessions.ShowRequest(ctx, run, id, title, to, since)
 }
 
 func (c carrySessions) HideRequest(ctx context.Context, run domain.RunID, id string) error {
