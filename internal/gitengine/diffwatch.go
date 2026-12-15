@@ -1070,9 +1070,13 @@ func (w *diffWatch) publishNotCurrent(cause error) {
 	if w.e.cfg.Relay != nil {
 		return
 	}
-	refused, readBack := Refused(cause), !w.noted && w.notCurrent != nil && w.notCurrent.Error == cause.Error()
+	refused, reason := Refused(cause), cause.Error()
+	if refused {
+		reason = refusalText(cause)
+	}
+	readBack := !w.noted && w.notCurrent != nil && w.notCurrent.Error == reason
 	state := w.notCurrent
-	same := state != nil && state.Error == cause.Error() && state.Refused == refused
+	same := state != nil && state.Error == reason && state.Refused == refused
 	switch {
 	case same && w.noted:
 		return
@@ -1085,7 +1089,10 @@ func (w *diffWatch) publishNotCurrent(cause error) {
 			return
 		}
 	default:
-		state = &events.DiffNotCurrent{Since: time.Now().UTC(), Error: cause.Error(), Refused: refused}
+		if refused {
+			slog.Warn("gitengine: a refusal stopped the diff", "run", string(w.run), "error", cause)
+		}
+		state = &events.DiffNotCurrent{Since: time.Now().UTC(), Error: reason, Refused: refused}
 		refusedAt := state.Since
 		if w.notCurrent != nil && !w.notCurrent.Since.IsZero() {
 			state.Since = w.notCurrent.Since

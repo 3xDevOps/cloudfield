@@ -414,8 +414,8 @@ func (e *Engine) checkPacks(ctx context.Context, run domain.RunID, checkout stri
 				checkErr = checkAgain{fmt.Errorf("gitengine: %s; it is checked again from %s with a %s limit: %w",
 					passed, retry.UTC().Format(time.RFC3339), min(2*p.limit, checkCeiling), checkErr)}
 			} else {
-				checkErr = fmt.Errorf("gitengine: %s, the longest a check gets: split it in the session with git repack -a -d --max-pack-size=64m, or close the session and Discard its checkout: %w",
-					passed, checkErr)
+				checkErr = fmt.Errorf("gitengine: %w: %s, the longest a check gets: split it in the session with git repack -a -d --max-pack-size=64m, or close the session and Discard its checkout: %w",
+					ErrObjectsRefused, passed, checkErr)
 			}
 			if !errors.Is(checkErr, ErrObjectsRefused) {
 				checkErr = fmt.Errorf("%w: %w", ErrObjectsRefused, checkErr)

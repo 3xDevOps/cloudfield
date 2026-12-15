@@ -121,8 +121,8 @@ func TestAWatchRecordsARefusalBeforeItPublishesIt(t *testing.T) {
 	start := time.Now()
 	w.publishNotCurrent(ceiling)
 	got := refusals.take()
-	if len(got) != 2 || got[0].published || got[0].run != "run-1" || got[0].key != "run-1-r2" || got[0].since.Before(start) || got[0].reason != ceiling.Error() ||
-		!got[1].published || got[1].reason != ceiling.Error() {
+	if len(got) != 2 || got[0].published || got[0].run != "run-1" || got[0].key != "run-1-r2" || got[0].since.Before(start) || got[0].reason != refusalText(ceiling) ||
+		!got[1].published || got[1].reason != refusalText(ceiling) {
 		t.Fatalf("a refusal after a check recorded %+v; want run-1's refusal of run-1-r2 since %s or later, then it published", got, start)
 	}
 	w.publishNotCurrent(ceiling)
@@ -130,12 +130,12 @@ func TestAWatchRecordsARefusalBeforeItPublishesIt(t *testing.T) {
 		t.Fatalf("the same refusal again recorded %+v", got)
 	}
 	w.publishNotCurrent(cut)
-	if got = refusals.take(); len(got) != 2 || got[0].published || got[0].reason != cut.Error() || !got[1].published {
+	if got = refusals.take(); len(got) != 2 || got[0].published || got[0].reason != refusalText(cut) || !got[1].published {
 		t.Fatalf("another refusal recorded %+v; want it recorded, then published", got)
 	}
 
 	past := time.Now().UTC().Add(-time.Hour)
-	read := &diffWatch{e: e, run: "run-1", checkout: w.checkout, notCurrent: &events.DiffNotCurrent{Since: past, Error: ceiling.Error()}}
+	read := &diffWatch{e: e, run: "run-1", checkout: w.checkout, notCurrent: &events.DiffNotCurrent{Since: past, Error: refusalText(ceiling)}}
 	read.publishNotCurrent(ceiling)
 	if got = refusals.take(); len(got) != 2 || got[0].published || !got[0].since.Equal(past) || !got[1].published {
 		t.Fatalf("a refusal read back without its mark recorded %+v; want it refused since %s, then published", got, past)
@@ -158,7 +158,7 @@ func TestARefusalRecordedLateIsPublishedAgain(t *testing.T) {
 		t.Fatalf("a refusal whose record failed gave %+v; want it published", got)
 	}
 	w.publishNotCurrent(cut)
-	if got := refusals.take(); len(got) != 2 || got[0].published || got[0].reason != cut.Error() || !got[1].published {
+	if got := refusals.take(); len(got) != 2 || got[0].published || got[0].reason != refusalText(cut) || !got[1].published {
 		t.Fatalf("the same refusal at the next snapshot gave %+v; want it recorded, then published", got)
 	}
 	w.publishNotCurrent(cut)

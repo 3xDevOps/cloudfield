@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -40,6 +41,32 @@ func (e *Engine) noteRefusal(key domain.RunID, state *events.DiffNotCurrent, sin
 		run = parent
 	}
 	return e.cfg.Refusals.SetCheckoutRefused(ctx, run, key, since, state.Error, state.Reported)
+}
+
+// refusalText is refusal err as a person reads it: from the outermost error
+// that begins with ErrObjectsRefused, without the server's steps before it
+// or the package's prefixes; err's whole text when none begins so.
+func refusalText(err error) string {
+	for e := err; e != nil; {
+		if text := strings.TrimPrefix(e.Error(), "gitengine: "); strings.HasPrefix(text, ErrObjectsRefused.Error()) {
+			return strings.ReplaceAll(text, "gitengine: ", "")
+		}
+		switch u := e.(type) {
+		case interface{ Unwrap() error }:
+			e = u.Unwrap()
+		case interface{ Unwrap() []error }:
+			e = nil
+			for _, inner := range u.Unwrap() {
+				if errors.Is(inner, ErrObjectsRefused) {
+					e = inner
+					break
+				}
+			}
+		default:
+			e = nil
+		}
+	}
+	return err.Error()
 }
 
 // forgetNotCurrent removes checkout key's not-current state file and its
