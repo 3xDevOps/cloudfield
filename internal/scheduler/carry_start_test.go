@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/children"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/push"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -163,4 +165,48 @@ func TestUnconfinedStartAllowedAtLaunchGetsItsTask(t *testing.T) {
 		row, err := e.db.GetRun(ctx, child)
 		return err == nil && row.StartedAt != nil
 	})
+}
+
+// An ordinary launch, with no confinement decision or with nothing marked,
+// starts as it always did: it is never held for its owner.
+func TestAnOrdinaryLaunchIsNeverHeld(t *testing.T) {
+	t.Parallel()
+	for name, wire := range map[string]func(*testEnv) *carry.Service{
+		"no confinement decision": func(*testEnv) *carry.Service { return nil },
+		"nothing marked": func(e *testEnv) *carry.Service {
+			svc := carry.NewService(e.db, marksOf{}, nil)
+			svc.SetSessions(e.sched.CarrySessions())
+			e.sched.SetConfiner(carry.NewConfiner(svc, e.db, noLFS{}, noForge{}, &ciReason{why: reason.CIWrite}))
+			e.sched.SetCarryStarts(svc)
+			return svc
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newTestEnv(t, func(cfg *Config) { cfg.Egress = fakeEgress{} })
+			svc := wire(e)
+			sub := e.subscribe(t)
+			run, _ := e.launchFake(t, "fix it")
+			row, err := e.db.GetRun(t.Context(), run.ID)
+			if err != nil || row.Status != domain.RunRunning || row.StartedAt == nil {
+				t.Fatalf("the launch is %+v, %v; want it running and started", row, err)
+			}
+			trail := e.statusTrail(t, sub, run.ID, func(trail []events.RunStatusPayload) bool {
+				return slices.ContainsFunc(trail, func(p events.RunStatusPayload) bool {
+					return p.From == domain.RunProvisioning && p.To == domain.RunRunning
+				})
+			})
+			for _, p := range trail {
+				if p.From == domain.RunProvisioning && p.To == domain.RunNeedsAttention {
+					t.Fatalf("the launch went from provisioning to needing attention: %+v", p)
+				}
+			}
+			if svc == nil {
+				return
+			}
+			if waiting, err := svc.Waiting(t.Context(), run.ID); err != nil || len(waiting) != 0 {
+				t.Fatalf("waiting requests %+v, %v; want none", waiting, err)
+			}
+		})
+	}
 }
