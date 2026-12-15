@@ -494,7 +494,10 @@ func (e *Engine) checkPack(ctx context.Context, run domain.RunID, in *os.File, s
 	cmd := e.quarantineGit(ctx, quarantine, "index-pack", "--stdin", "--max-input-size="+strconv.FormatInt(size, 10))
 	cmd.Stdin = contextReader{ctx, io.NewSectionReader(in, 0, size)}
 	if out, runErr := cmd.CombinedOutput(); runErr != nil {
-		return nil, fmt.Errorf("gitengine: %w: index-pack of the checkout's pack: %w. git said: %s", ErrObjectsRefused, runErr, sessionText(string(out)))
+		if words := sessionText(string(out)); words != "" {
+			return nil, fmt.Errorf("gitengine: %w: index-pack of the checkout's pack: %w. git said: %s", ErrObjectsRefused, runErr, words)
+		}
+		return nil, fmt.Errorf("gitengine: %w: index-pack of the checkout's pack: %w", ErrObjectsRefused, runErr)
 	}
 	if err = e.fsckAlone(ctx, run, quarantine); err != nil {
 		return nil, err

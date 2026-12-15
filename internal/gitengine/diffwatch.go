@@ -1071,7 +1071,7 @@ func (w *diffWatch) publishNotCurrent(cause error) {
 		return
 	}
 	refused, reason := Refused(cause), cause.Error()
-	if refused {
+	if errors.Is(cause, ErrObjectsRefused) {
 		reason = ReasonText(cause)
 	}
 	readBack := !w.noted && w.notCurrent != nil && w.notCurrent.Error == reason

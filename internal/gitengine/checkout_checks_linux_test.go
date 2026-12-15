@@ -1416,6 +1416,13 @@ func TestACheckPastItsLimitIsCheckedAgain(t *testing.T) {
 		if got := reportedText(err); !strings.HasPrefix(got, "the check of the ") || !strings.Contains(got, "; it is checked again from ") {
 			t.Fatalf("a check that runs again reads %q, want it to say so first", got)
 		}
+		noted := &notedRefusals{}
+		w := &diffWatch{e: &Engine{cfg: Config{Refusals: noted, Bus: noted}}, run: "run-1", checkout: filepath.Join(t.TempDir(), "checkout")}
+		w.publishNotCurrent(err)
+		if got := noted.take(); len(got) != 1 || !got[0].published || !strings.HasPrefix(got[0].reason, "the check of the ") ||
+			strings.Contains(got[0].reason, "gitengine:") || strings.Contains(got[0].reason, "git said:") {
+			t.Fatalf("the server's watch gave %+v; want only published, the check's own sentence, with no empty git words", got)
+		}
 	}
 	if n := count(); n != 1 {
 		t.Fatalf("index-pack ran %d times before the retry was due, want once", n)
@@ -1611,10 +1618,10 @@ func TestAWaitingCheckAgainSaysItsPlaceAsItIs(t *testing.T) {
 		t.Fatalf("the second in the queue says %q", got)
 	}
 	second.mu.Lock()
-	reported := reportedText(second.checked["pack"].waiting.err())
+	waiting := second.checked["pack"].waiting.err()
 	second.mu.Unlock()
-	if !strings.HasPrefix(reported, "The check of the 2048-byte pack") || strings.Contains(reported, "gitengine:") {
-		t.Fatalf("the second in the queue reads %q, want the check's own sentence", reported)
+	if reported := reportedText(waiting); !strings.HasPrefix(reported, "The check of the 2048-byte pack") || strings.Contains(waiting.Error(), ": gitengine: ") {
+		t.Fatalf("the second in the queue is %q and reads %q, want the check's own sentence", waiting, reported)
 	}
 	e.retryTurns.release()
 	for i := 0; waitingText(first, "pack") != ""; i++ {

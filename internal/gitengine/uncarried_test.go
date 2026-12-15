@@ -3,6 +3,7 @@ package gitengine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -378,6 +379,20 @@ func TestACheckoutIsDeletedOnlyWhenRuleFivePasses(t *testing.T) {
 				t.Fatalf("the discarded checkout is still there: %v", statErr)
 			}
 		})
+	}
+}
+
+// A check that could not run keeps the checkout for the check's failure as
+// a person reads it, without the server's steps before it.
+func TestACheckThatDidNotRunKeepsItsFailureReadable(t *testing.T) {
+	e := &Engine{cfg: Config{CheckoutsDir: t.TempDir()}}
+	cut := fmt.Errorf("gitengine: %w: file .git/objects/3d/aa is cut short", ErrObjectsRefused)
+	if err := e.recordUncarried("run1", nil, fmt.Errorf("gitengine: checkout reader of session run1: gitengine: read checkout objects/3d: %w", cut)); err != nil {
+		t.Fatal(err)
+	}
+	want := "it holds work a commit cannot carry: the check for work a commit cannot carry did not run: the server refused an object of the checkout: file .git/objects/3d/aa is cut short"
+	if got := ReasonText(e.keptMarks("run1")); got != want {
+		t.Fatalf("the checkout is kept for %q, want %q", got, want)
 	}
 }
 
