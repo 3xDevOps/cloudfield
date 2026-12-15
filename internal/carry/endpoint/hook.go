@@ -153,8 +153,8 @@ func (h *Handler) serveHook(ctx context.Context, conn net.Conn) {
 	res := hookResult{Lines: []string{msgNotCurrent}}
 	if err := json.NewDecoder(conn).Decode(&req); err == nil {
 		if p := h.takePush(req.Nonce); p != nil {
-			ctx, cancel := context.WithTimeout(ctx, hookTimeout)
-			res = h.check(ctx, p, req)
+			pctx, cancel := context.WithTimeout(ctx, hookTimeout)
+			res = h.check(pctx, p, req)
 			cancel()
 		}
 	}

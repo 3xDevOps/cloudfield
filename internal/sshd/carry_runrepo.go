@@ -294,11 +294,11 @@ func (s *Server) carrySnapshot(ctx context.Context, method string, run, repo dom
 		return nil, githubservice.Account{}, githubservice.Snapshot{}, err
 	}
 	account, snap, err := s.cfg.Services.GitHub.MemberPullRequestSnapshot(ctx, run.HomeMember(), pr.Repository, pr.Number, func(ctx context.Context) error {
-		confined, err := s.confined(ctx, run.ID)
-		if err == nil && !confined {
-			err = errors.New("the session is no longer carried")
+		confined, cerr := s.confined(ctx, run.ID)
+		if cerr == nil && !confined {
+			cerr = errors.New("the session is no longer carried")
 		}
-		return err
+		return cerr
 	})
 	var reviewsErr *githubservice.ReviewsError
 	if err != nil && !errors.As(err, &reviewsErr) {

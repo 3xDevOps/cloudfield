@@ -186,7 +186,6 @@ func (d *DB) NewestCarrySandbox(ctx context.Context, run domain.RunID) (CarrySan
 	return s, nil
 }
 
-
 const newestLiftQuery = `SELECT lifted_at, lifted_by, lifted_device, undone_at, undone_by, undone_device
 	FROM carry_lifts WHERE member_id = ? AND root_run_id = ? ORDER BY lifted_at DESC LIMIT 1`
 

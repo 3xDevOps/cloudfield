@@ -98,11 +98,11 @@ func (h *Handler) ensureRepo(ctx context.Context, run *domain.Run, ws domain.Wor
 			return "", err
 		}
 		if branch != "" {
-			fwd, err := h.cfg.Store.GetCarryForward(ctx, run.ID, ws, branch)
-			if err != nil && !errors.Is(err, store.ErrNotFound) {
-				return "", fmt.Errorf("read the last forward of %s: %w", branch, err)
+			fwd, ferr := h.cfg.Store.GetCarryForward(ctx, run.ID, ws, branch)
+			if ferr != nil && !errors.Is(ferr, store.ErrNotFound) {
+				return "", fmt.Errorf("read the last forward of %s: %w", branch, ferr)
 			}
-			if err == nil {
+			if ferr == nil {
 				if _, err = h.git(ctx, path, nil, "update-ref", "refs/heads/"+branch, fwd.Head); err != nil {
 					return "", err
 				}

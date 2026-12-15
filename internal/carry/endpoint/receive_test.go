@@ -264,6 +264,24 @@ func TestFirstPushAndStaleOldRef(t *testing.T) {
 	})
 }
 
+func TestEndpointAllowedForcePushReachesForge(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, envOptions{})
+	e.forwarded(t, e.base)
+	e.git(t, e.work, "checkout", "--quiet", "--orphan", "unrelated")
+	orphan := e.commit(t, "b.txt", "b")
+	e.carry.allow("refs/heads/"+testBranch, e.base, orphan)
+	if out, err := e.push("--force", "origin", "HEAD:"+testBranch); err != nil {
+		t.Fatalf("allowed force push: %v\n%s", err, out)
+	}
+	if got := e.f.Ref(e.fullName, "refs/heads/"+testBranch); got != orphan {
+		t.Fatalf("the forge's branch is %q, want %s", got, orphan)
+	}
+	if raised := e.carry.raised(); len(raised) != 0 {
+		t.Fatalf("raised %+v, want no request for an allowed force push", raised)
+	}
+}
+
 func TestEndpointForeignBranchAllowedForLaunchNamedBranch(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, envOptions{launch: true})

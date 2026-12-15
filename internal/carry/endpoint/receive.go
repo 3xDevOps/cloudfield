@@ -256,9 +256,9 @@ func (c *push1) toForge(ctx context.Context, fullName string, cmd command, rewri
 		expected = fwd.Head
 	}
 	if cmd.Old == zeroID && expected != "" && !rewrite {
-		ff, err := c.ancestor(ctx, expected, cmd.New)
-		if err != nil {
-			return nil, nil, err
+		ff, aerr := c.ancestor(ctx, expected, cmd.New)
+		if aerr != nil {
+			return nil, nil, aerr
 		}
 		if !ff {
 			return nil, c.askRewrite(ctx, "refs/heads/"+c.branch, command{Old: expected, New: cmd.New, Ref: cmd.Ref}), nil
