@@ -1,0 +1,79 @@
+package coord
+
+import (
+	"context"
+	"sync"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+)
+
+// fakeCarryMail refuses mail from a confined session to one that is not,
+// and records each target it was asked about.
+type fakeCarryMail struct {
+	mu       sync.Mutex
+	confined map[domain.RunID]bool
+	asked    []domain.RunID
+}
+
+func (f *fakeCarryMail) RefuseMail(_ context.Context, run, to domain.RunID, method string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asked = append(f.asked, to)
+	if to == "" || !f.confined[run] || f.confined[to] {
+		return "", nil
+	}
+	return method + ": a carried session messages only carried sessions; ask the person with cloudfield-internal ask", nil
+}
+
+func TestCarriedMailGateWalk(t *testing.T) {
+	carried := &fakeCarryMail{confined: map[domain.RunID]bool{}}
+	h := newHarness(t, 3, withQuestions(func(domain.RunID) bool { return true }), func(c *Config) { c.Carry = carried })
+	h.questionsOn(true)
+	ctx := t.Context()
+	h.start()
+	plain, confined, peer := h.run(0), h.run(1), h.run(2)
+	carried.confined[confined], carried.confined[peer] = true, true
+	for _, r := range []domain.RunID{plain, confined, peer} {
+		if _, err := h.svc.Provision(ctx, r, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	asked, perr := h.svc.Ask(ctx, plain, protocol.CoordAskParams{ToRunID: string(confined), Body: "is the fix pushed?", IdempotencyKey: "ask-plain"})
+	if perr != nil {
+		t.Fatalf("ask from an uncarried session: %v", perr)
+	}
+	refusal := func(method string) string {
+		return method + ": a carried session messages only carried sessions; ask the person with cloudfield-internal ask"
+	}
+	client := h.dial(t, confined)
+
+	err := client.Call(protocol.MethodCoordSend, sendParams(plain, "done"), nil)
+	wantRPCError(t, err, protocol.CodeDenied, refusal(protocol.MethodCoordSend))
+	err = client.Call(protocol.MethodCoordAsk, protocol.CoordAskParams{ToRunID: string(plain), Body: "which branch?", IdempotencyKey: "ask-out"}, nil)
+	wantRPCError(t, err, protocol.CodeDenied, refusal(protocol.MethodCoordAsk))
+	err = client.Call(protocol.MethodCoordReply, protocol.CoordReplyParams{QuestionID: asked.QuestionID, Body: "yes", IdempotencyKey: "reply-out"}, nil)
+	wantRPCError(t, err, protocol.CodeDenied, refusal(protocol.MethodCoordReply))
+
+	if err := client.Call(protocol.MethodCoordSend, sendParams(peer, "done"), nil); err != nil {
+		t.Fatalf("send to a confined session: %v", err)
+	}
+	if err := client.Call(protocol.MethodCoordAsk, askOwnerParams("ask-owner", "Merge #12 now?"), nil); err != nil {
+		t.Fatalf("ask the person: %v", err)
+	}
+	if err := h.dial(t, plain).Call(protocol.MethodCoordSend, sendParams(confined, "status?"), nil); err != nil {
+		t.Fatalf("send from an uncarried session: %v", err)
+	}
+	carried.mu.Lock()
+	defer carried.mu.Unlock()
+	want := []domain.RunID{plain, plain, plain, peer, "", confined}
+	if len(carried.asked) != len(want) {
+		t.Fatalf("targets checked = %v, want %v", carried.asked, want)
+	}
+	for i := range want {
+		if carried.asked[i] != want[i] {
+			t.Fatalf("targets checked = %v, want %v", carried.asked, want)
+		}
+	}
+}

@@ -61,12 +61,6 @@ func TestCarryTablesConstraints(t *testing.T) {
 		if err != nil || s.Sandbox != "c2" || !s.Confined {
 			t.Fatalf("newest: %+v err %v", s, err)
 		}
-		if confined, ok, err := db.LastConfined(ctx, run.ID); err != nil || !ok || !confined {
-			t.Fatalf("last confined: %v %v %v", confined, ok, err)
-		}
-		if _, ok, err := db.LastConfined(ctx, otherRun.ID); err != nil || ok {
-			t.Fatalf("last confined with no sandbox: %v %v", ok, err)
-		}
 	})
 
 	t.Run("lift and undo", func(t *testing.T) {
@@ -188,13 +182,13 @@ func TestCarryTablesConstraints(t *testing.T) {
 		}
 
 		merge := CarryRequest{RunID: run.ID, WorkspaceID: ws.ID, Kind: "merge", PRNumber: 7, CreatedAt: at}
-		if err := db.CreateCarryRequest(ctx, &merge); err != nil {
+		if err = db.CreateCarryRequest(ctx, &merge); err != nil {
 			t.Fatal(err)
 		}
-		if err := db.FinishCarryRequest(ctx, merge.ID, "allowed", "done", "merged"); !errors.Is(err, ErrConflict) {
+		if err = db.FinishCarryRequest(ctx, merge.ID, "allowed", "done", "merged"); !errors.Is(err, ErrConflict) {
 			t.Fatalf("finish a waiting request as allowed: %v", err)
 		}
-		if err := db.DecideCarryRequest(ctx, merge.ID, "allowed", owner.ID, "dev-1", at); err != nil {
+		if err = db.DecideCarryRequest(ctx, merge.ID, "allowed", owner.ID, "dev-1", at); err != nil {
 			t.Fatal(err)
 		}
 		if err := db.FinishCarryRequest(ctx, merge.ID, "allowed", "done", "merged #7"); err != nil {

@@ -6,16 +6,17 @@ import (
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 type ciFake struct {
-	reason   carry.Reason
+	reason   reason.Reason
 	fallback bool
 	err      error
 }
 
-func (c ciFake) Fallback(context.Context, domain.RunID) (carry.Reason, bool, error) {
+func (c ciFake) Fallback(context.Context, domain.RunID) (reason.Reason, bool, error) {
 	return c.reason, c.fallback, c.err
 }
 
@@ -23,16 +24,16 @@ func TestCarryModeGateWalk(t *testing.T) {
 	ctx := context.Background()
 	type want struct {
 		mode             carry.Mode
-		reason           carry.Reason
+		reason           reason.Reason
 		liftable, lifted bool
 	}
 	check := func(t *testing.T, f *fixture, run domain.RunID, carried bool, w want) {
 		t.Helper()
-		mode, reason, liftable, lifted, err := f.svc.ModeOf(ctx, run, carried)
+		mode, why, liftable, lifted, err := f.svc.ModeOf(ctx, run, carried)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := (want{mode, reason, liftable, lifted}); got != w {
+		if got := (want{mode, why, liftable, lifted}); got != w {
 			t.Fatalf("mode = %+v, want %+v", got, w)
 		}
 	}
@@ -53,14 +54,14 @@ func TestCarryModeGateWalk(t *testing.T) {
 		r := f.confined(t, f.owner.ID)
 		check(t, f, r.ID, true, want{mode: carry.ModeConfined, liftable: true})
 	})
-	for _, reason := range []carry.Reason{carry.ReasonMachine, carry.ReasonNoProxy, carry.ReasonLFS,
-		carry.ReasonDefaultBranch, carry.ReasonAccountDirLogin} {
-		t.Run("fallback "+string(reason), func(t *testing.T) {
+	for _, code := range []reason.Reason{reason.Machine, reason.NoProxy, reason.LFS,
+		reason.DefaultBranch, reason.AccountDirLogin, reason.HomeLinks} {
+		t.Run("fallback "+string(code), func(t *testing.T) {
 			f := newFixture(t)
 			r := f.run(t, f.owner.ID)
 			f.marks.Mark(r.ID, true)
-			f.start(t, r.ID, "sb-1", false, reason)
-			check(t, f, r.ID, true, want{mode: carry.ModeFallback, reason: reason})
+			f.start(t, r.ID, "sb-1", false, code)
+			check(t, f, r.ID, true, want{mode: carry.ModeFallback, reason: code})
 		})
 	}
 	t.Run("fallback by the repository's workflow permission", func(t *testing.T) {
@@ -74,13 +75,13 @@ func TestCarryModeGateWalk(t *testing.T) {
 	t.Run("running with no sandbox", func(t *testing.T) {
 		f := newFixture(t)
 		r := f.run(t, f.owner.ID)
-		check(t, f, r.ID, true, want{mode: carry.ModeFallback, reason: carry.ReasonRunning})
+		check(t, f, r.ID, true, want{mode: carry.ModeFallback, reason: reason.Running})
 	})
 	t.Run("running in a sandbox from before the mark", func(t *testing.T) {
 		f := newFixture(t)
 		r := f.run(t, f.owner.ID)
 		f.start(t, r.ID, "sb-1", false, "")
-		check(t, f, r.ID, true, want{mode: carry.ModeFallback, reason: carry.ReasonRunning})
+		check(t, f, r.ID, true, want{mode: carry.ModeFallback, reason: reason.Running})
 	})
 	t.Run("lifted and undone", func(t *testing.T) {
 		f := newFixture(t)
@@ -121,22 +122,22 @@ func TestRunningSessionMarkedStaysUnconfinedUntilNextStart(t *testing.T) {
 	f.start(t, r.ID, "sb-before", false, "")
 
 	f.marks.Mark(r.ID, true)
-	mode, reason, liftable, _, err := f.svc.ModeOf(ctx, r.ID, true)
-	if err != nil || mode != carry.ModeFallback || reason != carry.ReasonRunning || liftable {
-		t.Fatalf("marked while running: %s %s liftable %v err %v", mode, reason, liftable, err)
+	mode, why, liftable, _, err := f.svc.ModeOf(ctx, r.ID, true)
+	if err != nil || mode != carry.ModeFallback || why != reason.Running || liftable {
+		t.Fatalf("marked while running: %s %s liftable %v err %v", mode, why, liftable, err)
 	}
 	sb, err := f.db.NewestCarrySandbox(ctx, r.ID)
 	if err != nil || sb.Sandbox != "sb-before" || sb.Confined {
 		t.Fatalf("the running sandbox the proxy reads changed: %+v err %v", sb, err)
 	}
-	if err := f.svc.Lift(ctx, r.ID, person(f.owner)); !errors.Is(err, carry.ErrNotConfined) {
+	if err = f.svc.Lift(ctx, r.ID, person(f.owner)); !errors.Is(err, carry.ErrNotConfined) {
 		t.Fatalf("lift of a running unconfined session: %v", err)
 	}
 
 	f.start(t, r.ID, "sb-after-wake", true, "")
-	mode, reason, liftable, _, err = f.svc.ModeOf(ctx, r.ID, true)
-	if err != nil || mode != carry.ModeConfined || reason != "" || !liftable {
-		t.Fatalf("after the next start: %s %q liftable %v err %v", mode, reason, liftable, err)
+	mode, why, liftable, _, err = f.svc.ModeOf(ctx, r.ID, true)
+	if err != nil || mode != carry.ModeConfined || why != "" || !liftable {
+		t.Fatalf("after the next start: %s %q liftable %v err %v", mode, why, liftable, err)
 	}
 }
 
@@ -184,7 +185,7 @@ func TestLiftSurvivesRebuildWithoutOpeningSandbox(t *testing.T) {
 		t.Fatalf("rebuilt while lifted: %s lifted %v liftable %v err %v", mode, lifted, liftable, err)
 	}
 
-	f.start(t, r.ID, "sb-unconfinable", false, carry.ReasonNoProxy)
+	f.start(t, r.ID, "sb-unconfinable", false, reason.NoProxy)
 	mode, _, _, lifted, err = f.svc.ModeOf(ctx, r.ID, true)
 	if err != nil || mode != carry.ModeFallback || !lifted {
 		t.Fatalf("fallback while lifted: %s lifted %v err %v", mode, lifted, err)

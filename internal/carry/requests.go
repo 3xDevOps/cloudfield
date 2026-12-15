@@ -8,16 +8,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// A carry request is a "permission" input request with RequestSessionID,
-// an ID starting with RequestPrefix, and the options domain.SudoAllow and
-// domain.SudoDeny.
+// A carry request is shown as the input request domain.CarrySessionID
+// describes.
 const (
-	RequestSessionID = "cloudfield-carry"
-	RequestPrefix    = "carry-"
+	RequestSessionID = domain.CarrySessionID
+	RequestPrefix    = domain.CarryRequestPrefix
 	RefusalPrefix    = "crf-"
 )
 
@@ -32,6 +32,7 @@ const (
 	RequestMerge       RequestKind = "merge"
 	RequestGitHubLogin RequestKind = "github_login"
 	RequestPublish     RequestKind = "publish"
+	RequestProtected   RequestKind = "protected"
 )
 
 // RequestState is where a request stands.
@@ -183,6 +184,8 @@ func RequestTitle(r Request, session string) string {
 		return fmt.Sprintf("Merge #%d into %s", r.PRNumber, r.Base)
 	case RequestPublish:
 		return fmt.Sprintf("Publish %s: %s kept it here", branch, session)
+	case RequestProtected:
+		return fmt.Sprintf("Publish %s: GitHub protects it from %s's push", branch, session)
 	}
 	return fmt.Sprintf("Connect GitHub so %s can push %s", session, branch)
 }
@@ -253,21 +256,24 @@ func (s *Service) Owner(ctx context.Context, run domain.RunID) (domain.MemberID,
 // Decide answers request id for by. Only the owner of the session tree,
 // whose GitHub login the request uses, may allow; anyone the caller lets
 // steer the session may deny. A request of a closed session is withdrawn.
-func (s *Service) Decide(ctx context.Context, id string, allow bool, by Caller) (Request, error) {
+func (s *Service) Decide(ctx context.Context, runID domain.RunID, id string, allow bool, by Caller) (Request, error) {
 	const method = "run.input.respond"
 	if !by.Person {
 		return Request{}, refused(ErrNotPerson, "%s: a person answers this in Cloudfield, not a connector or the Assistant", method)
 	}
 	row, err := s.store.GetCarryRequest(ctx, id)
+	if err == nil && row.RunID != runID {
+		err = store.ErrNotFound
+	}
 	if err != nil {
-		return Request{}, fmt.Errorf("carry: read request %s: %w", id, err)
+		return Request{}, fmt.Errorf("carry: read request %s of session %s: %w", id, runID, err)
 	}
 	run, err := s.sessions.Run(ctx, row.RunID)
 	if err != nil {
 		return Request{}, fmt.Errorf("carry: read session %s: %w", row.RunID, err)
 	}
 	if run.Status.Terminal() {
-		if err := s.WithdrawClosed(ctx, run.ID); err != nil {
+		if err = s.WithdrawClosed(ctx, run.ID); err != nil {
 			return Request{}, err
 		}
 		return Request{}, refused(ErrClosed, "session %s is closed, so its request was withdrawn", run.ID)
@@ -323,20 +329,23 @@ func (s *Service) decided(ctx context.Context, run *domain.Run, r Request, by do
 	case r.Kind == RequestMerge && allowed:
 		r, message = s.mergeAllowed(ctx, r)
 		note = fmt.Sprintf("%s merged #%d for this session.", name, r.PRNumber)
-		if r.State == RequestFailed {
+		switch r.State {
+		case RequestFailed:
 			note = fmt.Sprintf("%s allowed merging #%d; the merge failed: %s", name, r.PRNumber, r.Result)
+		case RequestWithdrawn:
+			note = fmt.Sprintf("%s allowed merging #%d; it changed after it was shown, so it waits for a new answer.", name, r.PRNumber)
 		}
 	case r.Kind == RequestMerge:
 		message = fmt.Sprintf("%s did not merge #%d; leave it for them to merge.", name, r.PRNumber)
 		note = message
-	case r.Kind == RequestPublish && allowed:
+	case (r.Kind == RequestPublish || r.Kind == RequestProtected) && allowed:
 		r.State, r.Result = RequestDone, "publishes it themselves"
 		if err := s.store.FinishCarryRequest(ctx, r.ID, string(RequestAllowed), string(r.State), r.Result); err != nil {
 			return r, fmt.Errorf("carry: finish request %s: %w", r.ID, err)
 		}
 		message = fmt.Sprintf("%s will publish %s themselves.", name, branch)
 		note = message
-	case r.Kind == RequestPublish:
+	case r.Kind == RequestPublish || r.Kind == RequestProtected:
 		message = fmt.Sprintf("%s is not publishing %s now; it stays in Cloudfield.", name, branch)
 		note = message
 	default:
@@ -351,7 +360,9 @@ func (s *Service) decided(ctx context.Context, run *domain.Run, r Request, by do
 func (s *Service) mergeAllowed(ctx context.Context, r Request) (Request, string) {
 	if s.merger == nil {
 		r.State, r.Result = RequestFailed, "this server cannot merge for a carried session"
-	} else if result, err := s.merger.MergePR(ctx, r); err != nil {
+	} else if result, err := s.merger.MergePR(ctx, r); errors.Is(err, reason.ErrShownChanged) {
+		r.State, r.Result = RequestWithdrawn, err.Error()
+	} else if err != nil {
 		r.State, r.Result = RequestFailed, err.Error()
 	} else {
 		r.State, r.Result = RequestDone, result
@@ -359,8 +370,11 @@ func (s *Service) mergeAllowed(ctx context.Context, r Request) (Request, string)
 	if err := s.store.FinishCarryRequest(ctx, r.ID, string(RequestAllowed), string(r.State), r.Result); err != nil {
 		r.Result += "; " + err.Error()
 	}
-	if r.State == RequestFailed {
+	switch r.State {
+	case RequestFailed:
 		return r, fmt.Sprintf("Merging #%d failed: %s", r.PRNumber, r.Result)
+	case RequestWithdrawn:
+		return r, fmt.Sprintf("#%d changed after it was shown, so it was not merged; it waits for a new answer.", r.PRNumber)
 	}
 	return r, fmt.Sprintf("#%d merged: %s", r.PRNumber, r.Result)
 }
@@ -420,6 +434,15 @@ func (s *Service) WithdrawClosed(ctx context.Context, run domain.RunID) error {
 	return errors.Join(errs...)
 }
 
+// Get reads request id.
+func (s *Service) Get(ctx context.Context, id string) (Request, error) {
+	row, err := s.store.GetCarryRequest(ctx, id)
+	if err != nil {
+		return Request{}, fmt.Errorf("carry: read request %s: %w", id, err)
+	}
+	return requestOf(row), nil
+}
+
 // Waiting returns the waiting requests of run, or of every run when run is
 // empty, oldest first.
 func (s *Service) Waiting(ctx context.Context, run domain.RunID) ([]Request, error) {
@@ -432,6 +455,34 @@ func (s *Service) Waiting(ctx context.Context, run domain.RunID) ([]Request, err
 		out[i] = requestOf(&rows[i])
 	}
 	return out, nil
+}
+
+// ShowWaiting shows every waiting request again, as the server does when it
+// starts; a request of a session that ended is withdrawn.
+func (s *Service) ShowWaiting(ctx context.Context) error {
+	waiting, err := s.Waiting(ctx, "")
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, r := range waiting {
+		run, err := s.sessions.Run(ctx, r.RunID)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("carry: read session %s: %w", r.RunID, err))
+			continue
+		}
+		if run.Status.Terminal() {
+			errs = append(errs, s.WithdrawClosed(ctx, run.ID))
+			continue
+		}
+		owner, err := s.Owner(ctx, run.ID)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		errs = append(errs, s.sessions.ShowRequest(ctx, run.ID, r.ID, RequestTitle(r, sessionName(run)), owner))
+	}
+	return errors.Join(errs...)
 }
 
 // Refuse records r and hands it to the refusal sink.

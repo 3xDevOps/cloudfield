@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -22,7 +23,7 @@ const (
 // CIFallback reports whether a confined run's repository keeps it in
 // fallback mode, and why.
 type CIFallback interface {
-	Fallback(ctx context.Context, run domain.RunID) (Reason, bool, error)
+	Fallback(ctx context.Context, run domain.RunID) (reason.Reason, bool, error)
 }
 
 // Service holds the carry facts of sessions: their sandboxes' confinement,
@@ -49,9 +50,9 @@ func (s *Service) SetCI(ci CIFallback) { s.ci = ci }
 // modeOf gives the mode of run, whose mark the caller has read: carried is
 // false for no mark or a tree taken over. Confinement is what run's newest
 // sandbox started with; a sandbox that started before the mark, or no
-// sandbox yet, is fallback with ReasonRunning. An error leaves the caller
+// sandbox yet, is fallback with reason.Running. An error leaves the caller
 // to treat the run as off.
-func (s *Service) modeOf(ctx context.Context, run domain.RunID, carried bool) (mode Mode, reason Reason, liftable, lifted bool, err error) {
+func (s *Service) modeOf(ctx context.Context, run domain.RunID, carried bool) (mode Mode, why reason.Reason, liftable, lifted bool, err error) {
 	if !carried {
 		return ModeOff, "", false, false, nil
 	}
@@ -63,23 +64,23 @@ func (s *Service) modeOf(ctx context.Context, run domain.RunID, carried bool) (m
 	mode = ModeConfined
 	switch {
 	case none || (!sb.Confined && sb.Reason == ""):
-		mode, reason = ModeFallback, ReasonRunning
+		mode, why = ModeFallback, reason.Running
 	case !sb.Confined:
-		mode, reason = ModeFallback, Reason(sb.Reason)
+		mode, why = ModeFallback, reason.Reason(sb.Reason)
 	case s.ci != nil:
-		why, fallback, err := s.ci.Fallback(ctx, run)
-		if err != nil {
-			return ModeOff, "", false, false, fmt.Errorf("carry: mode of %s: %w", run, err)
+		ciWhy, fallback, ciErr := s.ci.Fallback(ctx, run)
+		if ciErr != nil {
+			return ModeOff, "", false, false, fmt.Errorf("carry: mode of %s: %w", run, ciErr)
 		}
 		if fallback {
-			mode, reason = ModeFallback, why
+			mode, why = ModeFallback, ciWhy
 		}
 	}
 	lifted, err = s.Lifted(ctx, run)
 	if err != nil {
 		return ModeOff, "", false, false, fmt.Errorf("carry: mode of %s: %w", run, err)
 	}
-	return mode, reason, mode == ModeConfined && !lifted, lifted, nil
+	return mode, why, mode == ModeConfined && !lifted, lifted, nil
 }
 
 // Lifted reports whether the owner of run's session tree lets it merge.
@@ -97,11 +98,14 @@ func (s *Service) Lifted(ctx context.Context, run domain.RunID) (bool, error) {
 
 // Confined reports whether run's newest sandbox started confined.
 func (s *Service) Confined(ctx context.Context, run domain.RunID) (bool, error) {
-	confined, _, err := s.store.LastConfined(ctx, run)
+	sb, err := s.store.NewestCarrySandbox(ctx, run)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
 	if err != nil {
 		return false, fmt.Errorf("carry: read the sandbox of %s: %w", run, err)
 	}
-	return confined, nil
+	return sb.Confined, nil
 }
 
 // Forwarded returns the head last forwarded for run's branch in ws; "" when

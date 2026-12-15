@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -41,8 +42,10 @@ type attentionRun struct {
 	opened     map[domain.RunInputRequest]time.Time
 	asked      *domain.RunInputRequest
 	controller domain.MemberID
-	inputs     []domain.RunInputRequest
-	pending    []acphost.Request
+	// carryKind is the kind of the carried session's first request.
+	carryKind carry.RequestKind
+	inputs    []domain.RunInputRequest
+	pending   []acphost.Request
 	// open are the run's open room questions and queued steer requests,
 	// oldest first, read only when a room row can hold.
 	open []*store.RoomMessage
@@ -246,6 +249,13 @@ func (s *Server) attentionRun(ctx context.Context, run *domain.Run) (*attentionR
 		r.warning = s.cfg.Runs.Warning(run.ID, run.Activity)
 		r.conversationErr = s.cfg.Runs.Sleep(run.ID).ConversationError
 		r.opened = s.cfg.Runs.InputOpened(run.ID)
+		if in := r.carryInput(); in != nil && s.cfg.Carry != nil {
+			req, err := s.cfg.Carry.Get(ctx, in.ID)
+			if err != nil {
+				return nil, err
+			}
+			r.carryKind = req.Kind
+		}
 		if run.ACP && len(r.inputs) > 0 {
 			r.pending = s.cfg.Runs.ACPPending(run.ID)
 		}
@@ -337,11 +347,41 @@ func (r *attentionRun) live() bool {
 // in this list by id.
 func (r *attentionRun) firstInput(kinds ...string) *domain.RunInputRequest {
 	for i := range r.inputs {
-		if r.inputs[i].SessionID != domain.SudoSessionID && slices.Contains(kinds, r.inputs[i].Kind) {
+		if r.inputs[i].SessionID != domain.SudoSessionID && r.inputs[i].SessionID != domain.CarrySessionID &&
+			slices.Contains(kinds, r.inputs[i].Kind) {
 			return &r.inputs[i]
 		}
 	}
 	return nil
+}
+
+func (r *attentionRun) carryInput() *domain.RunInputRequest {
+	for i := range r.inputs {
+		if r.inputs[i].SessionID == domain.CarrySessionID {
+			return &r.inputs[i]
+		}
+	}
+	return nil
+}
+
+// carryOptions are the answers to a carried session's request of kind:
+// allow, which only the member it is for may give, and not now.
+func carryOptions(kind carry.RequestKind) []protocol.AttentionOption {
+	allow, deny := "Allow", "Not now"
+	switch kind {
+	case carry.RequestForcePush:
+		allow, deny = "Force push", "Keep history"
+	case carry.RequestMerge:
+		allow = "Merge"
+	case carry.RequestGitHubLogin:
+		allow = "Connect GitHub"
+	case carry.RequestPublish, carry.RequestProtected:
+		allow = "Publish myself"
+	}
+	return []protocol.AttentionOption{
+		{ID: domain.SudoAllow, Label: allow, Kind: "allow_once"},
+		{ID: domain.SudoDeny, Label: deny, Kind: "reject_once"},
+	}
 }
 
 func (r *attentionRun) sudoInput() *domain.RunInputRequest {
@@ -389,6 +429,10 @@ func since(t *time.Time) string {
 func (r *attentionRun) request(input *domain.RunInputRequest) *protocol.AttentionRequest {
 	r.asked = input
 	out := &protocol.AttentionRequest{ID: input.ID, Kind: input.Kind}
+	if input.SessionID == domain.CarrySessionID {
+		out.Title, out.Options = input.Title, carryOptions(r.carryKind)
+		return out
+	}
 	if input.SessionID == domain.SudoSessionID {
 		out.Title = input.Title
 		out.Options = []protocol.AttentionOption{
@@ -410,6 +454,16 @@ func (r *attentionRun) request(input *domain.RunInputRequest) *protocol.Attentio
 }
 
 var attentionRows = []attentionRow{
+	{
+		kind:       protocol.AttentionKindPermission,
+		background: true,
+		holds:      func(r *attentionRun) bool { return r.carryInput() != nil },
+		resolvers:  func(r *attentionRun) []domain.MemberID { return []domain.MemberID{r.carryInput().For} },
+		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
+			item.Reason = "Permission requested"
+			item.Request = r.request(r.carryInput())
+		},
+	},
 	{
 		kind:       protocol.AttentionKindPermission,
 		background: true,

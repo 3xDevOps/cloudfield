@@ -204,6 +204,9 @@ type Config struct {
 	// Sudo runs a Default run's sudo commands (the scheduler); nil leaves
 	// run.sudo unavailable.
 	Sudo SudoRunner
+	// Carry refuses a confined carried session's mail to a session that is
+	// not; nil refuses none.
+	Carry CarryMail
 	// Evidence captures and durably retains the run state before coord.report
 	// accepts an outcome. It is required for coord.report.
 	Evidence EvidenceCapture

@@ -213,6 +213,12 @@ func (s *Scheduler) runGitHubOAuth(member domain.MemberID, a *githubOAuthAttempt
 	defer a.cancel()
 	conn, err := s.authorizeGitHubOAuth(member, a)
 	stopErr := s.stopGitHubOAuthExec(a)
+	connected := false
+	defer func() {
+		if connected {
+			s.carryLoginWorked(member)
+		}
+	}()
 	s.githubOAuthMu.Lock()
 	defer s.githubOAuthMu.Unlock()
 	switch {
@@ -233,6 +239,7 @@ func (s *Scheduler) runGitHubOAuth(member domain.MemberID, a *githubOAuthAttempt
 		}
 	default:
 		a.result = githubOAuthConnected(a.result, conn)
+		connected = true
 	}
 	a.result.UserCode, a.result.VerificationURL = "", ""
 	a.finished = true
