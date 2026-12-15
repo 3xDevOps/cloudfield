@@ -263,9 +263,19 @@ func (s *Service) Commit(ctx context.Context, run Execution, req CommitRequest) 
 		}
 		var found *Change
 		for i := range state.Changes {
-			if change := &state.Changes[i]; change.Path == p || change.Renamed() && change.OriginalPath == p {
-				found = change
+			if state.Changes[i].Path == p {
+				found = &state.Changes[i]
 				break
+			}
+		}
+		// A card's commit names both sides of a rename; it may name the old
+		// side first.
+		for i := range state.Changes {
+			if found != nil || req.Blobs == nil {
+				break
+			}
+			if change := &state.Changes[i]; change.Renamed() && change.OriginalPath == p {
+				found = change
 			}
 		}
 		if found == nil {

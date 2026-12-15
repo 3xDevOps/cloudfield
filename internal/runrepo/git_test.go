@@ -133,6 +133,24 @@ func TestCommitRenameIncludesDeletionAndRejectsDirectories(t *testing.T) {
 	}
 }
 
+// TestCommitOfAPathAlsoNewAtARenamesOldSideTakesOnlyIt: a person's commit
+// selecting a new file at a renamed file's old path commits only that file.
+func TestCommitOfAPathAlsoNewAtARenamesOldSideTakesOnlyIt(t *testing.T) {
+	s, run, expected := newRepo(t)
+	gitCmd(t, run.WorkDir, "mv", "selected", "moved")
+	writeFile(t, run.WorkDir, "selected", "new file\n")
+	result, err := s.Commit(context.Background(), run, CommitRequest{Expected: expected, Paths: []string{"selected"}, Message: "new file"})
+	if err != nil || !result.Committed {
+		t.Fatalf("commit = %+v, %v", result, err)
+	}
+	if got := gitCmd(t, run.WorkDir, "ls-tree", "--name-only", result.Head); got != "selected\nunrelated" {
+		t.Fatalf("committed tree: %q", got)
+	}
+	if got := gitCmd(t, run.WorkDir, "show", result.Head+":selected"); got != "new file" {
+		t.Fatalf("committed selected: %q", got)
+	}
+}
+
 // TestCommitRunsOnlyOnTheBlobsItWasGiven: a commit given blobs commits
 // only while each selected path stages as a regular file with its blob, or
 // is absent where its blob is empty.
