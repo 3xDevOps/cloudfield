@@ -22,6 +22,13 @@ describe('ScreenStep', () => {
     expect(screen.queryByRole('button', { name: 'Save rule' })).toBeNull()
   })
 
+  it('draws a memory screen as the memory chip', () => {
+    render(<ScreenStep screen={{ kind: 'memory', state: 'active', workspace_id: '',
+      memory: { entry_id: 'mem-k3x9a2', path: 'lessons/merge-habits.md', version: 1, state: 'active' } }} />)
+    expect(screen.getByText('lessons/merge-habits.md')).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Undo/ })).toBeTruthy()
+  })
+
   it('makes nothing for a screen kind it does not draw yet', () => {
     const { container } = render(<ScreenStep screen={{ kind: 'order', state: 'shown', workspace_id: 'ws-shop' }} />)
     expect(container.innerHTML).toBe('')

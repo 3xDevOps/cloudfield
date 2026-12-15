@@ -85,7 +85,8 @@ type memoryCaller struct {
 }
 
 func (s *Service) memoryCaller(m *member, next tools.Caller) *memoryCaller {
-	return &memoryCaller{Caller: next, s: s, m: m, level: unknownContext{}, chip: s.recordMemoryChip, now: time.Now,
+	return &memoryCaller{Caller: next, s: s, m: m, level: unknownContext{}, now: time.Now,
+		chip: func(conv context.Context, c memoryChip) error { return s.recordMemoryChip(conv, m, c) },
 		prompt: func() (acphost.UserMessage, bool) {
 			live := m.live()
 			if live == nil {
@@ -632,5 +633,12 @@ func excerpt(text, query string) string {
 func isRuneStart(b byte) bool { return b&0xC0 != 0x80 }
 
 // recordMemoryChip writes the memory chip of a stored write into conv, the
-// conversation the call came in.
-func (s *Service) recordMemoryChip(context.Context, memoryChip) error { return nil }
+// conversation the call came in, unless a reset discarded it.
+func (s *Service) recordMemoryChip(conv context.Context, m *member, c memoryChip) error {
+	if m.conversation() != conv {
+		return nil
+	}
+	_, err := s.recordScreen(conv, m, protocol.Screen{Kind: protocol.ScreenMemoryKind, State: string(c.State),
+		Memory: &protocol.ScreenMemory{EntryID: c.EntryID, Path: c.Path, Version: c.Version, State: string(c.State)}})
+	return err
+}

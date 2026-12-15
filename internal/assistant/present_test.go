@@ -36,6 +36,28 @@ func TestScreenMemoryItem(t *testing.T) {
 	}
 }
 
+func TestMemoryChipRecordsScreenItem(t *testing.T) {
+	t.Parallel()
+	svc, _ := newNoticeService(t)
+	m := svc.member("m1")
+	if err := svc.recordMemoryChip(m.conversation(), m, memoryChip{EntryID: "mem-1", Path: "lessons/merge-habits.md", Version: 1, State: "active"}); err != nil {
+		t.Fatal(err)
+	}
+	log, err := acphost.OpenLogReadOnly(svc.logPath("m1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = log.Close() }()
+	items, err := log.ReadAfter(0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].Screen == nil || items[0].Screen.Kind != protocol.ScreenMemoryKind || items[0].Screen.Memory == nil ||
+		items[0].Screen.Memory.Path != "lessons/merge-habits.md" {
+		t.Fatalf("log = %+v, want one memory screen item", items)
+	}
+}
+
 func TestRuleChipReplacedByLaterItem(t *testing.T) {
 	t.Parallel()
 	svc, _ := newNoticeService(t)
