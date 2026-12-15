@@ -42,9 +42,6 @@ type CarryStore interface {
 	// workspace, kind, ref, repository and pull request number, or
 	// ErrNotFound.
 	WaitingCarryRequest(ctx context.Context, r CarryRequest) (*CarryRequest, error)
-	// SetCarryRequestCommits sets the old and new commits a waiting
-	// request names.
-	SetCarryRequestCommits(ctx context.Context, id, old, head string) error
 	// ReplaceCarryRequest withdraws waiting request old as replaced and
 	// creates r in its place in one transaction.
 	ReplaceCarryRequest(ctx context.Context, old string, r *CarryRequest, at time.Time) error
@@ -452,15 +449,6 @@ func (d *DB) WaitingCarryRequest(ctx context.Context, key CarryRequest) (*CarryR
 		return nil, fmt.Errorf("store: read carry request: %w", err)
 	}
 	return r, nil
-}
-
-func (d *DB) SetCarryRequestCommits(ctx context.Context, id, old, head string) error {
-	err := notFoundOnZeroRows(d.db.ExecContext(ctx,
-		`UPDATE carry_requests SET old = ?, new = ? WHERE id = ? AND state = 'waiting'`, old, head, id))
-	if err != nil {
-		return fmt.Errorf("store: set carry request commits: %w", err)
-	}
-	return nil
 }
 
 // DecideCarryRequest moves a waiting request to state. It returns

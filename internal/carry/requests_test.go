@@ -268,6 +268,14 @@ func TestRequestDecisions(t *testing.T) {
 	})
 }
 
+func TestWithinWordsTheWindow(t *testing.T) {
+	for d, want := range map[time.Duration]string{time.Hour: "within the hour", 30 * time.Minute: "within 30 minutes"} {
+		if got := carry.Within(d); got != want {
+			t.Errorf("Within(%v) = %q, want %q", d, got, want)
+		}
+	}
+}
+
 func TestMergeWhileLiftedMergesAndAfterUndoRequests(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)

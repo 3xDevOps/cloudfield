@@ -47,7 +47,7 @@ func (s *Service) Lift(ctx context.Context, run domain.RunID, by Caller) error {
 		return fmt.Errorf("%s: %w", MethodLift, err)
 	}
 	return s.tellTree(ctx, run, root, by.Member, "%s let this session tree merge with their GitHub login.",
-		"%s let this session tree merge with their GitHub login; cloudfield-internal pr merge now merges.", "lift")
+		"%s let this session tree merge with their GitHub login; "+mergeCommand+" now merges.", "lift")
 }
 
 // Undo ends the lift of run's tree, in any mode: its merges are requests
@@ -68,7 +68,7 @@ func (s *Service) Undo(ctx context.Context, run domain.RunID, by Caller) error {
 		return fmt.Errorf("%s: %w", MethodLiftUndo, err)
 	}
 	return s.tellTree(ctx, run, root, by.Member, "%s stopped letting this session tree merge.",
-		"%s stopped letting this session tree merge; cloudfield-internal pr merge asks again.", "undo")
+		"%s stopped letting this session tree merge; "+mergeCommand+" asks again.", "undo")
 }
 
 // WhileLifted runs fn while run is confined and its tree lifted, and

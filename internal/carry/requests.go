@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
+	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -23,6 +24,17 @@ const (
 
 // rewriteWindow is how long an allowed force push may be pushed.
 const rewriteWindow = time.Hour
+
+// mergeCommand is the command a carried session merges with.
+const mergeCommand = coordhooks.NewCLI + " pr merge"
+
+// within words d as a deadline from now: "within the hour".
+func within(d time.Duration) string {
+	if d == time.Hour {
+		return "within the hour"
+	}
+	return fmt.Sprintf("within %d minutes", d/time.Minute)
+}
 
 // RequestKind is what a carried session asks its person to decide.
 type RequestKind string
@@ -263,9 +275,9 @@ func (s *Service) Raise(ctx context.Context, r Request) (string, error) {
 		waiting, err = s.store.WaitingCarryRequest(ctx, row)
 	}
 	switch {
-	case err == nil && r.Kind == RequestForcePush && (r.Old != waiting.Old || r.New != waiting.New):
-		// An answer allows the pair its item showed: other commits are a
-		// new request, waiting since the first.
+	case err == nil && (r.Kind == RequestForcePush && r.Old != waiting.Old || r.New != "" && r.New != waiting.New):
+		// An answer allows the commits its item showed: other commits are
+		// a new request, waiting since the first.
 		row.CreatedAt = waiting.CreatedAt
 		if err = s.store.ReplaceCarryRequest(ctx, waiting.ID, &row, s.now()); err != nil {
 			return "", fmt.Errorf("carry: raise %s: %w", r.Kind, err)
@@ -274,12 +286,6 @@ func (s *Service) Raise(ctx context.Context, r Request) (string, error) {
 			return "", fmt.Errorf("carry: raise %s: %w", r.Kind, err)
 		}
 	case err == nil:
-		if r.New != "" && r.New != waiting.New {
-			if err = s.store.SetCarryRequestCommits(ctx, waiting.ID, waiting.Old, r.New); err != nil {
-				return "", fmt.Errorf("carry: raise %s: %w", r.Kind, err)
-			}
-			waiting.New = r.New
-		}
 		row = *waiting
 	case errors.Is(err, store.ErrNotFound):
 		row.CreatedAt = s.now()
@@ -400,7 +406,7 @@ func (s *Service) decided(ctx context.Context, run *domain.Run, r Request, by do
 	var message, note string
 	switch {
 	case r.Kind == RequestForcePush && allowed:
-		message = fmt.Sprintf("%s allowed the force push of %s; push again with git push --force-with-lease origin HEAD:%s within the hour.", name, branch, branch)
+		message = fmt.Sprintf("%s allowed the force push of %s; push again with git push --force-with-lease origin HEAD:%s %s.", name, branch, branch, within(rewriteWindow))
 		note = fmt.Sprintf("%s allowed the force push of %s (%s..%s).", name, branch, r.Old, r.New)
 	case r.Kind == RequestForcePush:
 		message = fmt.Sprintf("%s kept the history of %s; add commits on top instead.", name, branch)
