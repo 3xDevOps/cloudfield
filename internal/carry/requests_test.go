@@ -333,6 +333,12 @@ func TestCarriedMailRule(t *testing.T) {
 	if sunk := f.sink.Refusals(); len(sunk) != 1 || sunk[0].Kind != carry.RefuseMail {
 		t.Fatalf("mail refusal not recorded: %+v", sunk)
 	}
+	// A takeover clears the mark; the sandbox that started confined still
+	// runs, so its mail stays within confined sessions.
+	f.marks.Mark(confined.ID, false)
+	if refused, err := f.svc.RefuseMail(ctx, confined.ID, plain.ID, method); err != nil || refused == "" {
+		t.Fatalf("after a takeover: refused %q err %v", refused, err)
+	}
 }
 
 // changedMerger merges nothing: like the merger of a pull request whose head
