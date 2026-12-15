@@ -35,8 +35,9 @@ type prRead struct {
 
 // prTarget resolves t for member. A session's pull request is its latest
 // recorded one for the named repository's workspace, with run.pr.feedback's
-// authority; one named by number must be in the origin of a workspace
-// member reaches with View.
+// authority, and a session member does not reach reads as a missing one
+// before its repo is looked at; one named by number must be in the origin
+// of a workspace member reaches with View.
 func (s *Server) prTarget(ctx context.Context, member domain.MemberID, t protocol.PRTarget) (prRead, *protocol.Error) {
 	if s.cfg.Services.GitHub == nil {
 		return prRead{}, &protocol.Error{Code: protocol.CodeUnavailable, Message: "GitHub reads are not available"}
@@ -55,7 +56,7 @@ func (s *Server) prTarget(ctx context.Context, member domain.MemberID, t protoco
 	if t.Repository != "" || t.Number != 0 {
 		return prRead{}, invalidParams("give run_id, or repository and number")
 	}
-	run, err := s.cfg.Store.GetRun(ctx, domain.RunID(t.RunID))
+	run, err := s.reachableRun(ctx, member, domain.RunID(t.RunID))
 	if err != nil {
 		return prRead{}, rpcError(err)
 	}

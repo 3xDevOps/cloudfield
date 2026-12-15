@@ -239,6 +239,23 @@ func TestSessionPRReadsOnlyARecordedPROfThatWorkspace(t *testing.T) {
 	}
 }
 
+// TestSessionPRAnswersAHiddenSessionAsAMissingOne: a session the caller
+// does not reach answers as one that does not exist, whatever repo names.
+func TestSessionPRAnswersAHiddenSessionAsAMissingOne(t *testing.T) {
+	w := newPRWorld(t)
+	hidden := &domain.Run{WorkspaceID: w.wsB.ID, MemberID: w.b.ID, Task: "hidden", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "hidden"}
+	if err := w.db.CreateRun(t.Context(), hidden); err != nil {
+		t.Fatal(err)
+	}
+	for _, repo := range []string{"", string(w.wsA.ID), "ws-other"} {
+		_, missing := w.details(t, w.u.ID, protocol.PRDetailsParams{PRTarget: protocol.PRTarget{RunID: "run-missing", Repo: repo}})
+		_, perr := w.details(t, w.u.ID, protocol.PRDetailsParams{PRTarget: protocol.PRTarget{RunID: string(hidden.ID), Repo: repo}})
+		if missing == nil || perr == nil || perr.Code != missing.Code || perr.Message != missing.Message {
+			t.Fatalf("repo %q: hidden session = %+v, missing session = %+v; want the same answer", repo, perr, missing)
+		}
+	}
+}
+
 // TestRevokedViewStopsAPagedFilesRead: a caller who loses the workspace
 // while a files read runs is stopped before the next request.
 func TestRevokedViewStopsAPagedFilesRead(t *testing.T) {
