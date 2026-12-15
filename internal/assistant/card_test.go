@@ -89,13 +89,16 @@ type cardWorld struct {
 // faultyStore fails the next failCards lists of cards, every read of the
 // settings while failSettings is set, every read of the conversation's
 // record while failSession is set, and every write of its outside-read
-// mark while failMark is set.
+// mark while failMark is set. When markHeld is set, a write of the mark
+// sends on it, then waits for markRelease to close before it commits.
 type faultyStore struct {
 	Store
 	failCards    atomic.Int32
 	failSettings atomic.Bool
 	failSession  atomic.Bool
 	failMark     atomic.Bool
+	markHeld     chan struct{}
+	markRelease  chan struct{}
 }
 
 func (f *faultyStore) GetAssistantSession(ctx context.Context, member domain.MemberID) (*store.AssistantSession, error) {
@@ -108,6 +111,10 @@ func (f *faultyStore) GetAssistantSession(ctx context.Context, member domain.Mem
 func (f *faultyStore) MarkAssistantOutsideRead(ctx context.Context, member domain.MemberID) error {
 	if f.failMark.Load() {
 		return errors.New("database is busy")
+	}
+	if f.markHeld != nil {
+		f.markHeld <- struct{}{}
+		<-f.markRelease
 	}
 	return f.Store.MarkAssistantOutsideRead(ctx, member)
 }

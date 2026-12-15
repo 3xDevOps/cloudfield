@@ -206,6 +206,41 @@ func TestReadIsRefusedWhenItsMarkIsNotStored(t *testing.T) {
 	}
 }
 
+// TestAReadWaitsForItsMarkToBeStored: a read runs, and so has a reply,
+// only once its mark's write has returned.
+func TestAReadWaitsForItsMarkToBeStored(t *testing.T) {
+	w := newAccessWorld(t)
+	w.faults = &faultyStore{markHeld: make(chan struct{}), markRelease: make(chan struct{})}
+	w.restart()
+	done := make(chan error, 1)
+	var reply json.RawMessage
+	go func() { done <- coordtransport.Call(t.Context(), w.sock, testRead, struct{}{}, &reply) }()
+	select {
+	case <-w.faults.markHeld:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the read did not write its mark")
+	}
+	time.Sleep(50 * time.Millisecond)
+	select {
+	case err := <-done:
+		t.Fatalf("%s returned %s, %v while its mark was not stored", testRead, reply, err)
+	default:
+	}
+	if n := w.caller.count(testRead); n != 0 {
+		t.Fatalf("%s ran %d times while its mark was not stored", testRead, n)
+	}
+	close(w.faults.markRelease)
+	if err := wait(t, done); err != nil {
+		t.Fatal(err)
+	}
+	if n := w.caller.count(testRead); n != 1 {
+		t.Fatalf("%s ran %d times after its mark was stored, want 1", testRead, n)
+	}
+	if row, err := w.db.GetAssistantSession(t.Context(), w.member); err != nil || !row.OutsideRead {
+		t.Fatalf("session after the read = %+v, %v; want marked", row, err)
+	}
+}
+
 // TestUnreadableMarkCountsAsMarked: when the conversation's record cannot
 // be read, the conversation counts as one that read: a call shows its card
 // and a connector cannot ask.
