@@ -35,6 +35,7 @@ Every label and sentence a person reads that releases M1 and M2 add. Settled alr
 | W-27 | M-08 | M1 | Editor | Name · *n* of 8 KiB · Entries are at most 8 KiB. |
 | W-28 | M-08 | M1 | History | Version *n* → *m* · Version *n* · you · your Assistant · the server · Changes · Whole text · Versions are kept for a year. |
 | W-29 | M-08 | M1 | Forget title | Forget *path*? |
+| W-301 | M-08 | M1 | Forget confirmation, directly under the title | This cannot be undone. Forgotten entries are gone for good. |
 | W-30 | M-08 | M1 | Forget, what goes | What goes · The entry and its *n* versions. Its search rows. Its lines in your log. The server keeps only its id and the time it was forgotten. |
 | W-31 | M-08 | M1 | Forget extra lines | What stays, for a rule's words: The restriction: it shows on Rules as "Restriction kept" until you lift it. · What goes, for a shareable entry: Teammates' Assistants can no longer read it. |
 | W-32 | M-08 | M1 | Forget, what stays | What stays · Your current conversation keeps it until New conversation. The conversation where it was said keeps it until you delete that history. Sessions already started keep the text they were given. Copies a connected app or agent made. Server backups taken earlier; restoring one forgets it again. |
@@ -99,7 +100,7 @@ Every label and sentence a person reads that releases M1 and M2 add. Settled alr
 | W-82 | M-09 | M1 | Lapsed | It no longer applies. · Keep… · Remove · Keep |
 | W-83 | M-09 | M1 | Hold | Restriction kept · Review or lift · Since *date* · words forgotten *date* · Review · Lift… |
 | W-84 | M-07 | M1 | Rules page, held row | Restriction kept · Review or lift |
-| W-85 | M-09 | M1 | Lift dialog | Lift this restriction? · Your Assistant will no longer *server sentence, lower case* because of it. Your other rules and the default still apply. · Lift · Cancel |
+| W-85 | M-09 | M1 | Lift dialog | Lift this restriction? · Your Assistant will no longer “*server sentence, unchanged*” because of it. Your other rules and the default still apply. · Lift · Cancel |
 | W-86 | M-09 | M1 | Floor line | Questions with pictures, anything on a teammate's session, sign-ins and keys, and anything that changes what your Assistant may do. |
 | W-87 | M-09 | M1 | Link on Rules | Approval rules from Always approve on a card are in Settings → Assistant. · Open |
 | W-89 | M-09 | M1 | Link on Approval rules | Rules in your own words are on the Rules page. · Open |
@@ -145,11 +146,11 @@ Every label and sentence a person reads that releases M1 and M2 add. Settled alr
 | W-129 | M-07 | M1 | Rule sentence parts, place | in <workspace> · in every workspace · on <session> and its subsessions |
 | W-130 | M-07 | M1 | Rule sentence parts, facts | that touch <workspace> · on branch <pattern> (the session's branch or the one it merges into) · whose changes touch <globs> |
 | W-131 | M-07 | M1 | Rule sentence parts, end | until <date> · until <session> ends · until <session>'s work is merged |
-| W-132 | M-07 | M1 | Approval card line | Asked because of your rule: "<words>" |
+| W-132 | M-07 | M1 | Approval card line | Asked because of your rule: "<words>" (a card whose rule row is gone shows no line; a held rule's card shows W-133, with no words) |
 | W-133 | M-07 | M1 | Approval card line, held | Asked because of a restriction you kept |
 | W-134 | M-07 | M1 | Approval card line, overflow | Asked because your rule "<words>" did not fit in what I load. Review your rules on the Rules page in Settings. |
 | W-135 | M-07 | M1 | Approval card line, read error | Asked because your rules could not be read: <error> |
-| W-136 | M-05 | M1 | Approval card reason | "This conversation has read a private note, so I ask before I send anything. **Start fresh**" |
+| W-136 | M-05 | M1 | Approval card reason | "This conversation has read a private note, so I ask before I send anything. **Start fresh**" (**Start fresh** runs the Assistant panel's New conversation, with its confirmation; a pending card ends with the conversation) |
 | W-137 | M-04 | M1 | Memory chip, saved | "Saved to memory: `<path>`" · button **Undo** |
 | W-138 | M-04 | M1 | Memory chip, updated | "Updated in memory: `<path>`, version `<n>`" · **Undo** |
 | W-139 | M-04 | M1 | Memory chip, retired | "Retired from memory: `<path>`" · **Undo** |
@@ -280,6 +281,7 @@ Read by the model, shown to a person only when quoted.
 | W-245 | M-14a | M1 | Refusal while the memory switch is off (tool, memory methods) | `<method>`: the Assistant's memory is not switched on on this server |
 | W-246 | M-14b, M-11 | M2 | Refusal while the screens switch is off, kind other than rule | `assistant.present`: kind <kind> is not switched on on this server |
 | W-247 | M-11a | M1 | Refusal, rule widening | The rules package's sentence for a widening request |
+| W-302 | M-07, M-11a | M1 | Refusal, a rule request's field (names the field and the kind of failure, never the value sent) | `<field>: <kind of failure>`, for example `predicate.path_glob: glob 2 is absolute: globs are relative to the repository` · `predicate.capability: is not one of answer.questions, answer.permissions, act.message, act.launch, act.steer, act.close, act.pr_create, merge.when` · `until.at: has passed` · `scope.session_tree: needs scope.workspace` |
 | W-248 | M-11a | M1 | Refusal, key reused | present: key K was used for another request; use a new key for a new request |
 | W-249 | M-11a | M1 | Refusal, hour limit | present: at most 20 requests an hour; 20 were sent since 10:05; put questions in one order instead |
 | W-250 | M-11b | M2 | Refusal, order too long | present: an order lists at most 8 questions; this one lists 9 |

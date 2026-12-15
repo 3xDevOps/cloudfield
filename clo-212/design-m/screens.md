@@ -324,7 +324,8 @@ back in `PresentResult.Rule`:
 - `parked`: M-07's check 7 parked it (a context below `server`, memory off,
   a temporary chat); the request is stored `parked` with its validated body,
   and its `screen` item carries that body's words, sentence, scope and end
-  (`ScreenRule`, 3.6), so the person reads what **Save rule** saves.
+  (`ScreenRule`, 3.6), so the person reads what **Save rule** saves; its
+  sentence names a workspace by the same name the saved rule uses.
   **Save rule** sends `assistant.memory.rules.add {request_id,
   payload_hash}` (M-07); the server saves the stored body only while its
   `payload_hash` equals the one sent, and in the same transaction replaces
@@ -338,7 +339,11 @@ back in `PresentResult.Rule`:
   key gets `CodeConflict`.
 - `refused`: a widening (M-07's sentence), a failed quote check or field;
   `present` stores that refusal under the key. From a wake turn there is no
-  person's message, so M-07 refuses; `present` stores that refusal.
+  person's message, so M-07 refuses; `present` stores that refusal. A field
+  refusal reads `<field>: <kind of failure>` (W-302) and never repeats the
+  value sent. The request's `reason` and `body` are stored only when the
+  request is accepted (`shown` or `parked`); a refused row keeps its
+  refusal and `payload_hash`.
 
 **A parked request blocks nothing.** Until the person taps **Save rule**
 the request is only a chip: no session call, card or grant decision waits
@@ -431,9 +436,13 @@ turn), the same path as `note`
     makes nothing.
   - `rule-chip.tsx` (about 150 lines with its test): the rule chip,
     with M-07's wording; **Undo** calls `assistant.memory.rules.undo`; a
-    parked chip shows `screen.rule`'s words and sentence, and **Save rule**
+    parked chip shows `screen.rule`'s words and sentence, a parked judged
+    chip shows W-119's words "I apply this myself and can miss it" beside
+    its **Judged** badge, a saved judged chip offers W-120 (**Enforce
+    this**) when the server found a nearest enforced rule for the saved
+    request, and **Save rule**
     calls `assistant.memory.rules.add {request_id, payload_hash}`; **Dismiss**
-    is client only: the parked request stays `parked`
+    is client only in M1: the parked request stays `parked`
     until the conversation is replaced.
   - M-11b adds `recommend-line.tsx`, `order-list.tsx` and `open-button.tsx`;
     M-12 adds `decide-card.tsx`.
@@ -590,7 +599,8 @@ Other needs:
    re-checking a refused key.
 
 Decided, not open: `-assistant-screens` takes effect only while
-`-assistant-memory` is on; the rule chip's **Dismiss** is client only.
+`-assistant-memory` is on; the rule chip's **Dismiss** is client only in M1;
+in M2 it reaches the server (M2 part list in design-m.md).
 
 #### 9. Wording
 

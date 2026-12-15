@@ -50,7 +50,7 @@ branch, each with its own proof and its own switch.
 
 | Release | A person can | Parts | Lines | Switch (default off) |
 |---|---|---|---|---|
-| **M1 Memory and rules** | Read and correct what the Assistant remembers, as documents with dates and sources. Say "ask me about X" and see it saved as a rule that the server enforces where it can type it | M-02 to M-10, M-11a, M-13a, M-14a | about 22,200 | `-assistant-memory` |
+| **M1 Memory and rules** | Read and correct what the Assistant remembers, as documents with dates and sources. Say "ask me about X" and see it saved as a rule that the server enforces where it can type it | M-02 to M-09, M-11a, M-13a, M-14a | about 21,300 | `-assistant-memory` |
 | **M2 Screens** | Find the Assistant's recommendation beside a question, in the order it suggests, and answer the Assistant's own proposals as decisions on desktop and phone, with the Assistant on or off | M-11b, M-12, M-13b, M-14b | about 7,100 | `-assistant-screens` |
 | Follow-up | Nothing new | M-15 | about 340 | none |
 
@@ -86,9 +86,8 @@ reviewer.
 | M-03 | `MEMORY.md` is at most 16 KiB, holds only what the person or the server wrote, cuts nothing silently, and never cuts a rule without telling the person | 830 | 500 | normal | tools |
 | M-08 | Settings → Memory shows every entry as a document with its source, and Edit, History, Forget and the share control work with the Assistant off | 3,490 | 1,800 | normal | pages |
 | M-09 | Settings → Rules lists every rule with its words, scope, enforced or judged, and Off, Edit, History; it works with the Assistant off | 2,160 | 1,100 | normal | pages |
-| M-10 | Search covers entries, kept conversation history and past questions, filtered by member, scope and state before ranking | 900 | 300 | normal | tools |
 | M-13a | The proof "remember" and the memory evals | 700 | part of 400 | normal | tools |
-| **M1** | | **22,190** | | | |
+| **M1** | | **21,290** | | | |
 
 ### M2 Screens
 
@@ -100,6 +99,14 @@ reviewer.
 | M-13b | The proof "decide" and its evals | 150 | part of 400 | normal | tools |
 | **M2** | | **7,080** | | | |
 
+In M2, **Dismiss** on a waiting rule chip reaches the server and clears the request's words and reason, and Forget covers a rule request that was never saved: `TestDismissedRuleRequestKeepsNoWords`.
+
+### Later release
+
+| Part | Rule it adds | Lines | Plan said | Risk | Section |
+|---|---|---|---|---|---|
+| M-10 | Search covers kept conversation history and past questions, filtered by member, scope and state before ranking. M1's search covers entries | 900 | 300 | normal | tools |
+
 ### Follow-up
 
 | Part | Rule it adds | Lines | When |
@@ -109,7 +116,7 @@ reviewer.
 ### Why the sizes are above the plan
 
 The plan priced M at 13,300 lines. The parts above come to about 29,200 for
-M1 and M2 together, with nothing counted twice. Where the difference is:
+M1, M2 and M-10 together, with nothing counted twice. Where the difference is:
 
 - The plan priced the store without the methods the pages call, the sync with
   today's preferences, or the tests that hold one member's entries apart from
@@ -302,12 +309,12 @@ Four builders can work at once after the first step.
 | 2 | M-02 methods and the preference sync | M-07 table, predicate, writer | M-11a envelope and `screen` item | M-08 against the protocol types and a fake server |
 | 3 | M-06 | M-07 gate and page methods; M-11a's rule saver and chip | M-04 tools, chip, Undo | M-09 |
 | 4 | M-05 | | M-03 | end-to-end specs |
-| after W merges | | swap the stubs for W-17 and W-12 | M-10; the flush hook; swap the stubs | |
+| after W merges | | swap the stubs for W-17 and W-12 | the flush hook; swap the stubs | |
 | last | | | M-13a proof | pictures |
 
 Built before W merges ("M's own files"): M-14a, M-02, M-06, M-05, M-07,
 M-11a, M-04 without the flush hook, M-03 without the wake hook, M-08, M-09.
-Waiting for W: M-10, the stub swaps, the flush and wake hooks, M-13a.
+Waiting for W: the stub swaps, the flush and wake hooks, M-13a.
 
 Each part is reviewed on its commit range; M-02, M-04, M-05, M-06, M-07,
 M-11a and M-14a get a second reviewer from another model family. Then one
@@ -407,7 +414,7 @@ that did not declare the kinds shows the update row.
 | 15 | M-13a | Who runs the token measurement, which needs a real agent sign-in | The person who switches M1 on | Left out of the proof |
 | 16 | M-08 | History's diff | Made by the server with the diff library it already uses | Made in the browser |
 | 17 | M-11a | A refused request and its key | The refusal is stored for the key | Re-checked on retry |
-| 18 | M-11a | **Dismiss** on a waiting rule chip | Client only | A server state |
+| 18 | M-11a | **Dismiss** on a waiting rule chip | Client only in M1; in M2 a server state that clears the request's words and reason | A server state in M1 |
 | 19 | M-11b | A `recommend` on an item whose pick is hidden for W-13's sample | The pick shows and the item leaves the sample | `recommend` is refused |
 | 20 | M-12 | **Dismiss** on a proposal | Allowed; it is an event for the next wake | Only an option closes it |
 | 21 | M-12 | An answer in words to a proposal | Refused | Recorded for the next wake |

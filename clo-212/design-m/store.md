@@ -892,7 +892,9 @@ adapter.
   as a private card's push does today (`Card.Private`, `internal/push/cards.go:30-33`).
 - **One tap.** The push opens the card itself (`CardLink` with the card id,
   `internal/push/cards.go:25-27`, `:60`), where **Approve** and **Deny** are
-  one tap each; **Start fresh** sits beside them.
+  one tap each; **Start fresh** sits beside them. **Start fresh** runs the
+  Assistant panel's New conversation action, with its confirmation; a
+  pending card ends with the conversation.
 - **Only the member decides it.** The private-read card follows M-07's
   connector rule for both M gates (rules section, M-07 "The gate",
   connector turns): it is decided only by the member in a Cloudfield client,

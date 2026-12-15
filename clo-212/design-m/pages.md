@@ -379,6 +379,8 @@ look. No restore button in M; Edit is the way back.
 **Forget.** `AlertDialog`, initial focus on **Cancel**.
 
 - Title: "Forget procedures/release-checklist.md?"
+- Directly under the title: "This cannot be undone. Forgotten entries are gone
+  for good." (W-301)
 - Body in two labelled parts (`h4`, `text-ui font-medium`):
   - **What goes**: "The entry and its 3 versions. Its search rows. Its lines
     in your log. The server keeps only its id and the time it was forgotten."
@@ -729,9 +731,9 @@ Your own words that change what your Assistant asks you about.
 ┌ Add a rule ────────────────────────────────────────────────────────────┐
 │ [ Ask me before … in your words                                      ] │
 │ Applies to (All my workspaces | shop)  Until [none ▾]  Why (optional) │
-│ [Add]  Enforced: the server checks it every time.                     │
-│        Judged: your Assistant applies it and can miss one. Typed here, │
-│        it is judged.                  [Ask for an enforced rule]       │
+│ [Add]  Judged: your Assistant applies it and can miss one. Typed here, │
+│        it is judged.                                                   │
+│ [Ask for an enforced rule]  Enforced: the server checks it every time. │
 └────────────────────────────────────────────────────────────────────────┘
 ENFORCED · 3
 │ "Never merge into the release branch without me."        (●) On       │
@@ -843,8 +845,10 @@ signed-in device; it is stored as a **judged narrowing**, because no model types
 a predicate here and a judged rule can only make the Assistant ask more.
 Beside **Add**, two short lines state both guarantees: "Enforced: the server
 checks it every time." and "Judged: your Assistant applies it and can miss one.
-Typed here, it is judged." Next to them, **Ask for an enforced rule** (`link`
-button) opens the Assistant with the typed words in its composer, prefixed
+Typed here, it is judged." **Add** is paired with the judged line, the kind a
+typed rule is saved as, and **Ask for an enforced rule** (`link` button) with
+the enforced line; on a phone each pair stacks, line first. It opens the
+Assistant with the typed words in its composer, prefixed
 "Make this an enforced rule: ", so the conversation can type a predicate (the
 panel's way to prefill the composer is the panel's; not verified). It is hidden
 with the Assistant off. Nothing typed here widens: the help under the field
@@ -1053,6 +1057,7 @@ from the made-up example content only.
 | Editor | Name · *n* of 8 KiB · Entries are at most 8 KiB. |
 | History | Version *n* → *m* · Version *n* · you · your Assistant · the server · Changes · Whole text · Versions are kept for a year. |
 | Forget title | Forget *path*? |
+| Forget confirmation | This cannot be undone. Forgotten entries are gone for good. |
 | Forget, what goes | What goes · The entry and its *n* versions. Its search rows. Its lines in your log. The server keeps only its id and the time it was forgotten. · Teammates' Assistants can no longer read it. |
 | Forget, what stays | What stays · Your current conversation keeps it until New conversation. The conversation where it was said keeps it until you delete that history. Sessions already started keep the text they were given. Copies a connected app or agent made. Server backups taken earlier; restoring one forgets it again. · The restriction: it shows on Rules as "Restriction kept" until you lift it. |
 | Forget buttons and status | Forget for good · Cancel · Forgot *path*. |
@@ -1086,7 +1091,7 @@ from the made-up example content only.
 | Lapsed | It no longer applies. · Keep… · Remove · Keep |
 | Hold | Restriction kept · Review or lift · Since *date* · words forgotten *date* · Review · Lift… |
 | Rule or hold row, calls held now | Waiting on you: *n* · oldest *1 h 20 min* · Card on *session title* · *session title* |
-| Lift dialog | Lift this restriction? · Your Assistant will no longer *server sentence, lower case* because of it. Your other rules and the default still apply. · Lift · Cancel |
+| Lift dialog | Lift this restriction? · Your Assistant will no longer “*server sentence, unchanged*” because of it. Your other rules and the default still apply. · Lift · Cancel |
 | Floor line | Questions with pictures, anything on a teammate's session, sign-ins and keys, and anything that changes what your Assistant may do. |
 | Link on Rules | Approval rules from Always approve on a card are in Settings → Assistant. · Open |
 | Link on Approval rules | Rules in your own words are on the Rules page. · Open |

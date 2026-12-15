@@ -31,7 +31,7 @@ Decisions this section takes that the plan left open, each with its reason:
 | T4 | A write needs no version argument: the server remembers, per context, the version each path was read at | Keeps the tool small and still refuses a write over a version the context did not read |
 | T10 | `aether_my_memory_write` takes the plan's `kind`; it must match the folder (`lessons/` is `lesson`, and so on), else R-10 | The plan's signature; M's tool-list allocation is 3,000 bytes for M1 and M2 together, which fits it |
 | T5 | Undo after a create retires the entry; it does not purge | Forget is the one purge, after a confirmation that names what goes (D.6) |
-| T6 | A context at *team* or *outside* may not change or retire an entry that is not quarantined; it can only add new quarantined entries | Only the person, or a context at *own* or above, changes a kept entry; a new quarantined entry costs nothing until the person keeps it |
+| T6 | A context at *team*, *outside* or unknown may not change an entry that is not quarantined and may not retire any entry, including one the same context wrote (R-27); it can only add new quarantined entries, and the member retires on the Memory page | Only the person, or a context at *own* or above, changes a kept entry; a new quarantined entry costs nothing until the person keeps it |
 | T7 | When rules overflow the file, enforced rules are left out before judged ones | Code enforces every enforced rule whether or not its text is loaded (D.3); a judged rule works only if the model reads it |
 | T8 | M1's switch is the server option `-assistant-memory`, default off, and the server lists feature `assistant-memory` in `server.info` while it is on; M2's is `-assistant-screens`, feature `assistant-screens` | Same form as other server features read from the options file (`cmd/aether-server/main.go:407`), and the dashboard already gates on `server.info` features (`internal/sshd/handlers.go:49`, `internal/protocol/wire.go:492`) |
 | T9 | Index separator is ` · `, not the plan's dash: `procedures/release.md · Release steps (2026-12-14)` | Same separator as the Settings captions (D.8); a slug may contain `-` |
@@ -294,7 +294,7 @@ The order of checks for `assistant.my_memory.write` (one function, `memoryCaller
 
 Then M-02's `PutMemoryEntry(ctx, member, MemoryWrite{Path, Kind, Body, Reason, WrittenBy: "assistant", Source: "message:<id>" | "wake:<id>", Trust, State, Share: private for private/ else mine, Scope, Context, ExpectedVersion})`, one transaction with the version row; a lost version race answers R-21. Scope: the single workspace W-17 reports this context read, else `all` (D.2); with the stub, `all`. `touched_private` is set by `PutMemoryEntry` from M-05's mark (`PrivateRead`). Then the chip (below).
 
-`assistant.my_memory.retire` runs checks 1, 2, 3 (R-4..R-9 with "retire" wording where it differs), path format, `reason` required (R-24) and scanned, 6, 7 (the context must have read the current version), then: missing path R-25, already retired R-26, a *team*/*outside*/unknown context R-27. It stores a new version with `state retired` (M-02's `RetireMemoryEntry(ctx, member, id, "assistant", reason)`).
+`assistant.my_memory.retire` runs checks 1, 2, 3 (R-4..R-9 with "retire" wording where it differs), path format, `reason` required (R-24) and scanned, 6, 7 (the context must have read the current version), then: missing path R-25, already retired R-26, a *team*/*outside*/unknown context R-27, for every entry, including one this context wrote (the member retires it on the Memory page). It stores a new version with `state retired` (M-02's `RetireMemoryEntry(ctx, member, id, "assistant", reason)`).
 
 `assistant.my_memory.read` runs 1, 2, the path or `<folder>/<id>` form, `private/` only in the member's own conversation (R-9), `log/` and `team/` refused with pointers (R-28, R-29); a missing path or another member's path both answer R-25 with the same text. It counts a use (M-02's `TouchMemoryEntries(ctx, member, ids, now)`), records the read version, marks the context through M-05's `MarkPrivateRead` when the entry is private or `touched_private`, and returns `level` = the entry's `trust`.
 
@@ -437,7 +437,7 @@ Search refusals are in M-10.
 - Flush refusal of any other tool: "`<method>`: only the memory tools run while the conversation is saved before it ends"
 - Flush failure notice: "Saving what I learned before the new conversation failed: `<error>`"
 
-### M-10 Search of earlier conversations and past questions (M1)
+### M-10 Search of earlier conversations and past questions (later release; M1 searches entries)
 
 **1. Rule the part adds.** `aether_my_memory_search` searches, for the calling
 member only, their entries, their kept conversation history and their past
