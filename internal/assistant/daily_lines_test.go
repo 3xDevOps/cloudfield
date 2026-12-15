@@ -162,3 +162,25 @@ func TestChangedFactFailsTheCardAndSaysWhich(t *testing.T) {
 		t.Fatalf("%s ran", testDaily)
 	}
 }
+
+// TestChangedFactEndsTheCardWhenTheReadEnds: a recheck that found a fact
+// changed fails the card and writes its line even when the read that
+// asked for it ends right after the facts were read.
+func TestChangedFactEndsTheCardWhenTheReadEnds(t *testing.T) {
+	w, head := dailyWorld(t)
+	card, done := w.callDaily(t.Context())
+	ctx, leave := context.WithCancel(t.Context())
+	head.mu.Lock()
+	head.head, head.onRead = "def456", leave
+	head.mu.Unlock()
+	_ = w.svc.RecheckCards(ctx, w.member)
+	if got := w.settled(card.ID); got.State != protocol.AssistantCardFailed || got.Error != headChanged {
+		t.Fatalf("card = %s %q, want failed: %q", got.State, got.Error, headChanged)
+	}
+	if line := w.endLine(card.ID); line.Description != headChanged {
+		t.Fatalf("line = %q, want %q", line.Description, headChanged)
+	}
+	if err := wait(t, done); err == nil || !strings.Contains(err.Error(), headChanged) {
+		t.Fatalf("waiting call = %v, want %q", err, headChanged)
+	}
+}

@@ -25,6 +25,8 @@ type headFact struct {
 	mu   sync.Mutex
 	head string
 	err  error
+	// onRead, when set, runs at each read.
+	onRead func()
 }
 
 func (h *headFact) set(head string, err error) {
@@ -36,6 +38,9 @@ func (h *headFact) set(head string, err error) {
 func (h *headFact) read(context.Context) ([]protocol.DailyFact, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.onRead != nil {
+		h.onRead()
+	}
 	if h.err != nil {
 		return nil, h.err
 	}
