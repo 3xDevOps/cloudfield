@@ -107,7 +107,7 @@ func (s *Server) dailyCheckoutChange(ctx context.Context, member domain.MemberID
 		if werr != nil {
 			return nil, werr
 		}
-		return protocol.DailyCheckoutResult{Revision: written.Revision}, nil
+		return protocol.DailyCheckoutResult{Revision: cardDigest(written.Revision)}, nil
 	case protocol.DailyCheckoutRename:
 		perr = s.changeFiles(ctx, member, checkoutMethod, p.Repo, ws, p.RunID, []string{p.Path, p.To}, func(fc fileChange) *protocol.Error {
 			if err := fc.files.FilesRename(ctx, fc.workspace, fc.checkout, p.Path, p.To); err != nil {

@@ -14,6 +14,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runrepo"
+	"github.com/3xDevOps/cloudfield/internal/secretscreen"
 )
 
 const madeUpKey = "sk-made-up-000000000000000000000000"
@@ -532,6 +533,23 @@ func TestCheckoutCardNamesTheSessionByItsTitle(t *testing.T) {
 		if card.Card.Target.Label != tc.want || card.Card.Target.ID != string(e.run.ID) || card.Card.Lines[0] != (protocol.DailyLine{Label: "Session", Value: "yours"}) {
 			t.Errorf("card of title %q task %q = %+v, %+v; want label %q", tc.title, tc.task, card.Card.Target, card.Card.Lines, tc.want)
 		}
+	}
+}
+
+// TestCheckoutWriteReadsBackItsRevisionAsACardDigest: a write reads back
+// the file's new SHA-256 by its first 32 hex digits, which the text screen
+// keeps whole.
+func TestCheckoutWriteReadsBackItsRevisionAsACardDigest(t *testing.T) {
+	t.Parallel()
+	e, _ := newCheckoutEnv(t)
+	card := mustCheckoutCard(t, e, protocol.DailyCheckoutParams{Action: protocol.DailyCheckoutWrite, RunID: string(e.run.ID), Path: "a.txt",
+		Edits: []protocol.DailyEdit{{Old: "one", New: "1"}}})
+	out, perr := runCheckoutCard(t, e, card)
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	if want := cardDigest(sha256Hex([]byte("1\ntwo\nthree\n"))); out.Revision != want || secretscreen.Text(out.Revision) != want {
+		t.Fatalf("revision = %q, want %q", out.Revision, want)
 	}
 }
 

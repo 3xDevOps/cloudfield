@@ -21,7 +21,8 @@ The card pins what it shows: the SHA-256 of every file it lists, the branch
 head of a commit or push, and the commits a push adds. If any of them
 changes before the card runs, nothing runs and the card says which changed,
 for example `Not run: a.txt changed after this card was made.` A card
-shows a SHA-256 by its first 32 hex digits.
+shows a SHA-256 by its first 32 hex digits, and after a `write` the
+Assistant reads back the file's new SHA-256 the same way.
 
 The Assistant does not:
 
