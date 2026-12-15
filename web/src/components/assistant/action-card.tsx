@@ -141,6 +141,7 @@ export function ActionCard({ action }: { action: AssistantAction }) {
   const details = useStore((s) => s.expandedRows[assistantSessionID]?.[action.id] ?? false)
   const setRow = useStore((s) => s.setSessionRow)
   const dismissed = useStore((s) => s.expandedRows[assistantSessionID]?.[`${action.id}:daily`] ?? false)
+  const asked = useStore((s) => s.askedAgain.includes(action.id))
   const summary = actionSummary(action, names)
   const tone = background ? 'working' : actionTone[action.state]
   const state = stateLine(action, background)
@@ -152,7 +153,8 @@ export function ActionCard({ action }: { action: AssistantAction }) {
         card={card}
         end={ended}
         onDismiss={() => setRow(assistantSessionID, `${action.id}:daily`, true)}
-        onAskAgain={ended.state === 'expired' || card.again ? () => askAgain(card.daily.title) : undefined}
+        onAskAgain={ended.state === 'expired' || card.again ? () => askAgain(action.id, card.daily.title) : undefined}
+        asked={asked}
       />
     )
   }

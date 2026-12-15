@@ -24,7 +24,9 @@ A card that expired, or that can no longer run because what it was made
 on changed, offers **Ask again**. One tap sends `Ask again: <title>` to
 the Assistant, which makes a new card from the current state. While a turn
 runs, the prompt waits in the queue, as a typed one does. What you typed in
-the message box stays there, unsent.
+the message box stays there, unsent. Once the Assistant has the prompt, the
+button stays off on that card, also after you reload the page in the same
+browser. If the prompt could not be sent, the button stays on.
 
 ## Checkouts
 

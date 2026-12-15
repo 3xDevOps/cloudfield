@@ -148,6 +148,7 @@ const persistedUi = (s: RootState) => ({
   savedTiles: s.savedTiles,
   dismissedUpdates: s.dismissedUpdates,
   sysboxNudgeDismissed: s.sysboxNudgeDismissed,
+  askedAgain: s.askedAgain,
   onboarded: s.onboarded,
   onboardingStep: s.onboardingStep,
   onboardingFurthest: s.onboardingFurthest,

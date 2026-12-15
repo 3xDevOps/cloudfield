@@ -138,7 +138,7 @@ test('a long conversation stays on its newest row as a card docks and is decline
   await expect(log.getByText('Kept the legacy export files.')).toBeInViewport()
 })
 
-test('Ask again on an expired card asks in one tap and leaves a typed draft alone', async ({ page, aether }) => {
+test('Ask again on an expired card asks in one tap, leaves a typed draft alone and stays off after a reload', async ({ page, aether }) => {
   const { alice } = await shop(aether)
   const planted = await plantDaily(page)
   await page.goto(`${alice.url}&assistant=1`)
@@ -160,4 +160,10 @@ test('Ask again on an expired card asks in one tap and leaves a typed draft alon
   await expect(ask).toBeDisabled()
   expect(planted.prompts).toEqual([prompt])
   await expect(composer).toHaveValue('my own words')
+
+  await page.reload()
+  await expect(ended).toContainText('Expired. No answer in 10 minutes.')
+  await expect(ended.getByRole('button', { name: 'Dismiss' })).toBeEnabled()
+  await expect(ask).toBeDisabled()
+  expect(planted.prompts).toEqual([prompt])
 })

@@ -383,6 +383,28 @@ describe('a daily card in the transcript', () => {
     expect(screen.getByRole('button', { name: 'Details' })).toBeTruthy()
   })
 
+  it('keeps Ask again off once its prompt was sent, also when the page opens anew, and on after a failed send', async () => {
+    useStore.setState({ askedAgain: [], expandedRows: {} })
+    vi.mocked(api.assistantPrompt).mockClear().mockRejectedValueOnce(new Error('offline'))
+    const first = render(<ActionCard action={failed} />)
+    const ask = () => screen.getByRole('button', { name: 'Ask again' }) as HTMLButtonElement
+    fireEvent.click(ask())
+    await waitFor(() => expect(api.assistantPrompt).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(ask().disabled).toBe(false))
+    first.unmount()
+    render(<ActionCard action={failed} />)
+    expect(ask().disabled).toBe(false)
+
+    vi.mocked(api.assistantPrompt).mockResolvedValueOnce({})
+    fireEvent.click(ask())
+    await waitFor(() => expect(ask().disabled).toBe(true))
+    const stored = JSON.parse(localStorage.getItem('aether.ui') ?? '{}') as { state?: { askedAgain?: string[] } }
+    expect(stored.state?.askedAgain).toEqual([failed.id])
+    cleanup()
+    render(<ActionCard action={failed} />)
+    expect(ask().disabled).toBe(true)
+  })
+
   it('offers no Ask again when no fact changed', () => {
     render(<ActionCard action={{ ...failed, id: 'a2', daily: { ...failed.daily!, again: false, error: 'run.release: the sandbox is busy' } }} />)
     expect(screen.getByText('run.release: the sandbox is busy')).toBeTruthy()

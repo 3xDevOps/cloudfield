@@ -269,20 +269,27 @@ export function dailyEnd(saved: AssistantActionRecord): DailyEnd | undefined {
   return undefined
 }
 
-/** Sends "Ask again" with the card's title to the Assistant, which makes a new card from the current state. */
-export function askAgain(title: string): Promise<boolean> {
-  return sendPrompt(`Ask again: ${title}`)
+/**
+ * Sends "Ask again" with the card's title to the Assistant, which makes a new card from the current state, and
+ * records the action once the server took it.
+ */
+export async function askAgain(actionID: string, title: string): Promise<boolean> {
+  const sent = await sendPrompt(`Ask again: ${title}`)
+  if (sent) useStore.getState().noteAskedAgain(actionID)
+  return sent
 }
 
 /**
  * A daily card that no longer waits: done, where and when, with its lines as they were before it ran; or it can
  * no longer run or expired, with its input and facts as of when the card was made. Ask again shows only with `onAskAgain`.
  */
-export function DailyEndedCard({ card, end, onDismiss, onAskAgain }: {
+export function DailyEndedCard({ card, end, onDismiss, onAskAgain, asked = false }: {
   card: { method: string; daily: DailyCard; created_at: string; reason?: string }
   end: DailyEnd
   onDismiss: () => void
   onAskAgain?: () => Promise<boolean> | void
+  /** Its Ask again prompt was sent before, maybe before the page opened. */
+  asked?: boolean
 }) {
   const harness = useStore((s) => s.assistantStatus?.agent ?? '')
   // Ask again sends once: it waits while the prompt is on its way and stays off once the server took it.
@@ -330,9 +337,9 @@ export function DailyEndedCard({ card, end, onDismiss, onAskAgain }: {
                   label="Ask again"
                   variant="primary"
                   className={dailyAction}
-                  disabled={asking !== 'idle'}
+                  disabled={asked || asking !== 'idle'}
                   onClick={() => {
-                    if (asking !== 'idle') return
+                    if (asked || asking !== 'idle') return
                     setAsking('busy')
                     void Promise.resolve(onAskAgain()).then((sent) => setAsking(sent ? 'sent' : 'idle'))
                   }}
