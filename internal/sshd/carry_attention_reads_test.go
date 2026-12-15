@@ -199,7 +199,8 @@ func TestCarriedAskGroupAndPicturesReadByKind(t *testing.T) {
 // TestCarriedSudoRequestReadsByKind: a carried session's sudo request,
 // which lists for every workspace admin, holds the agent's command in its
 // title: an admin reads it in attention.list, and an admin's Assistant
-// reads the line in its place, with the server's options.
+// reads the line in its place, with the server's options, and is refused
+// an answer to it with the line.
 func TestCarriedSudoRequestReadsByKind(t *testing.T) {
 	c := newLiftEnv(t)
 	run := c.run.ID
@@ -239,5 +240,10 @@ func TestCarriedSudoRequestReadsByKind(t *testing.T) {
 	got := request("Ann's Assistant", list)
 	if line := fmt.Sprintf(carry.HiddenLine, "Ada"); got.Title != line || len(got.Options) != 2 || got.Options[0].Label != "Allow once" {
 		t.Errorf("Ann's Assistant reads the sudo request %+v, want the line as its title with the server's options", got)
+	}
+	respond, _ := json.Marshal(protocol.RunInputRespondParams{RunID: string(run), RequestID: id, OptionID: got.Options[0].ID})
+	if _, perr := c.srv.AssistantLocal(ann.ID).Call(t.Context(), protocol.MethodRunInputRespond, respond); perr == nil ||
+		perr.Code != protocol.CodeDenied || perr.Message != fmt.Sprintf(carry.HiddenLine, "Ada") {
+		t.Errorf("Ann's Assistant answers the carried sudo request = %v, want CodeDenied with the line", perr)
 	}
 }

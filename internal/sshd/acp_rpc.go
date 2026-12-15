@@ -39,6 +39,9 @@ func (s *Server) runInputAnswer(ctx context.Context, member domain.MemberID, raw
 	if perr != nil {
 		return nil, perr
 	}
+	if perr = s.transcriptRefusal(ctx, member, run); perr != nil {
+		return nil, perr
+	}
 	// Outside control admission, which a sleep's surface revocation waits for.
 	if err := s.cfg.Runs.SettleSleep(ctx, run); err != nil {
 		return nil, rpcError(err)
