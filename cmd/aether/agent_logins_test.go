@@ -32,7 +32,7 @@ func TestPrintLoginsInPriorityOrder(t *testing.T) {
 		},
 		{
 			AgentLogin: protocol.AgentLogin{ID: "default", Name: "default", Kind: "subscription", Plan: "pro", Email: "ada@home.example.test", Automatic: true, Shared: false, Position: 0},
-			UsageError: "rpc error -32010: account.usage: usage service not configured",
+			UsageError: "account.usage: usage service not configured",
 			Sessions:   []string{},
 		},
 		{
@@ -48,7 +48,7 @@ func TestPrintLoginsInPriorityOrder(t *testing.T) {
 2  default  subscription  pro   ada@home.example.test  -             not read        on         off     -        0
 3  console  console       -     ada@org.example.test   org-test2     unavailable     off        on      per use  -
 usage of login work: usage endpoint answered 429; showing the last read
-usage of login default: rpc error -32010: account.usage: usage service not configured
+usage of login default: account.usage: usage service not configured
 usage of login console: no usage for a Console login
 `
 	if out.String() != want {
@@ -500,7 +500,7 @@ func TestFollowSignInWaitsForASignInThatIsEnding(t *testing.T) {
 	if err := followSignIn(&out, &errOut, c, "claude", "lgn-test1", ending, noRedial(t)); err != nil {
 		t.Fatalf("followSignIn = %v; want it to wait for the result", err)
 	}
-	if got, want := errOut.String(), "cli: terminal: ptyhost: terminal ended\nwaiting for the sign-in of login lgn-test1 to end; Ctrl-C stops waiting and leaves it running\n"; got != want {
+	if got, want := errOut.String(), "ptyhost: terminal ended\nwaiting for the sign-in of login lgn-test1 to end; Ctrl-C stops waiting and leaves it running\n"; got != want {
 		t.Errorf("stderr = %q, want %q", got, want)
 	}
 	if out.String() != named(addedWork) || opened.Load() != 1 {
@@ -850,7 +850,7 @@ func TestReadLoginsListsLoginsWhoseSessionsCouldNotBeRead(t *testing.T) {
 	if err != nil {
 		t.Fatalf("readLogins = %v; want the logins without their sessions", err)
 	}
-	if got, want := errOut.String(), "your sessions on each login could not be read: rpc error -32603: run.list: database is locked\n"; got != want {
+	if got, want := errOut.String(), "your sessions on each login could not be read: run.list: database is locked\n"; got != want {
 		t.Errorf("stderr = %q, want %q", got, want)
 	}
 	var out bytes.Buffer
@@ -863,6 +863,19 @@ func TestReadLoginsListsLoginsWhoseSessionsCouldNotBeRead(t *testing.T) {
 `
 	if out.String() != want {
 		t.Errorf("printLogins =\n%s\nwant\n%s", out.String(), want)
+	}
+}
+
+func TestReadLoginsKeepsTheServersWordsForAnUnreadUsage(t *testing.T) {
+	c := fakeControlMethods(t, map[string]*fakeReply{
+		protocol.MethodAgentLoginList: {result: protocol.AgentLoginListResult{Agent: "claude", Logins: []protocol.AgentLogin{{ID: "default", Name: "default"}}}},
+		protocol.MethodServerInfo:     {result: protocol.ServerInfoResult{Member: protocol.Member{ID: "m-ada"}}},
+		protocol.MethodRunList:        {result: protocol.RunListResult{}},
+		protocol.MethodAccountUsage:   {err: &protocol.Error{Code: protocol.CodeUnavailable, Message: "account.usage: usage service not configured"}},
+	})
+	logins, err := readLogins(c, "claude", io.Discard)
+	if err != nil || len(logins) != 1 || logins[0].UsageError != "account.usage: usage service not configured" {
+		t.Fatalf("readLogins = %+v, %v; want the usage refusal without its code", logins, err)
 	}
 }
 

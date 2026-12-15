@@ -202,9 +202,9 @@ func runInOwnTab(out io.Writer, tab, step, command, typed, ends, again string) e
 	cols, rows := termSize()
 	stream, ack, err := conn.TerminalStream(protocol.TerminalRequest{Tab: tab, Cols: cols, Rows: rows})
 	if err != nil && ack.Error == tabLimitRefusal {
-		return fmt.Errorf(named("%w\nthe %s runs in a terminal tab of its own, never in one already open. "+
+		return &reworded{err: err, text: fmt.Sprintf(named("%s\nthe %s runs in a terminal tab of its own, never in one already open. "+
 			"Close a tab other than main that you no longer need: cloudfield terminal status lists them; in cloudfield terminal --tab <name>, quit the program it runs, and if you are still in that tab, type exit at its shell prompt. Exiting main stops every tab. "+
-			"Then run %s again"), err, step, again)
+			"Then run %s again"), ack.Error, step, again)}
 	}
 	if err != nil {
 		return err

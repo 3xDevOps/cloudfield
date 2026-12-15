@@ -149,7 +149,7 @@ func TestHelpNamesTheCommandThatRunsIt(t *testing.T) {
 				"## Add another laptop\n\nInstall the CLI there (step 1), then:\n\n```sh\ncloudfield login --json\ncloudfield servers\n",
 				"run\n`" + tc.name + " workspace mirror adopt --workspace",
 				"the command fails; run\n`" + tc.name + " resume <session-id>` to wake it first.",
-				"\n" + tc.name + ": cli: terminal: terminal: at most 6 tabs\nthe sign-in runs",
+				"\n" + tc.name + ": terminal: at most 6 tabs\nthe sign-in runs",
 				"no longer need: " + tc.name + " terminal status lists them; in " + tc.name + " terminal --tab <name>, quit",
 				"Then run " + tc.name + " agent login claude again\n",
 				"return to it with: " + tc.name + " agent login claude --attach lgn-…\n",
