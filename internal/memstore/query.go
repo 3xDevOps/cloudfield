@@ -86,6 +86,16 @@ type Write struct {
 	Device           string
 }
 
+// Retire retires an entry at ExpectedVersion with Reason by By.
+// FromConversation is a retire the member's conversation made: in a
+// conversation that read a private note its reason marks the entry
+// touched_private.
+type Retire struct {
+	By, Reason       string
+	ExpectedVersion  int
+	FromConversation bool
+}
+
 // Edit changes an entry's body, reason, until or scope; nil leaves one as
 // it is.
 type Edit struct {
@@ -178,6 +188,10 @@ type Search struct {
 	State    State
 	Scope    domain.WorkspaceID
 	Audience Audience
+	// ReachOnly keeps entries for every workspace and those scoped to one
+	// of Reached, the workspaces the member reaches now.
+	ReachOnly bool
+	Reached   []domain.WorkspaceID
 	// Offset skips that many of the ranked results, for the next page.
 	Offset int
 	Limit  int

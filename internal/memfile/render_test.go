@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -279,6 +280,19 @@ func TestMemoryFileDropsEntriesOfALeftWorkspace(t *testing.T) {
 	f := Render(in)
 	if !strings.Contains(f.Text, "Shop context") || strings.Contains(f.Text, "Billing") || f.Entries != 1 {
 		t.Fatalf("file:\n%s", f.Text)
+	}
+}
+
+func TestMemoryFileLoadsRulesOfReachedWorkspacesOnly(t *testing.T) {
+	in := sample()
+	in.Rules = []Rule{
+		{ID: "rul-a", Words: "ask before shop deploys", Workspace: "ws-shop", SaidAt: day0(1)},
+		{ID: "rul-b", Words: "ask before billing deploys", Workspace: "ws-billing", SaidAt: day0(1)},
+	}
+	f := Render(in)
+	if !strings.Contains(f.Text, "shop deploys") || strings.Contains(f.Text, "billing deploys") ||
+		!slices.Equal(f.Loaded, []string{"rul-a"}) || len(f.Unloaded) != 0 {
+		t.Fatalf("loaded %v unloaded %v file:\n%s", f.Loaded, f.Unloaded, f.Text)
 	}
 }
 

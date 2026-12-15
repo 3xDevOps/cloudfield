@@ -89,6 +89,9 @@ type AssistantStore interface {
 	// PrivateRead reports whether the member's current conversation read a
 	// private or private-touched memory entry.
 	PrivateRead(ctx context.Context, member domain.MemberID) (bool, error)
+	// MemoryRead reports whether the member's current conversation's
+	// memory tools returned an entry.
+	MemoryRead(ctx context.Context, member domain.MemberID) (bool, error)
 	// HasAssistantPromptKey reports whether key was accepted in generation.
 	HasAssistantPromptKey(ctx context.Context, member domain.MemberID, generation int64, key string) (bool, error)
 	// AddAssistantPromptKey records key, keeping the newest MaxAssistantPromptKeys.

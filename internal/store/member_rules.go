@@ -51,8 +51,9 @@ type RuleEntryWrite struct {
 // RuleMirror is a change to a rule that came from a preference, mirrored
 // to member_preferences while the memory switch is on.
 type RuleMirror struct {
-	Words   *string
-	Enabled *bool
+	Words     *string
+	Workspace *domain.WorkspaceID
+	Enabled   *bool
 }
 
 // ruleEntries writes a rule's rules/ entry in the rule's transaction. The
@@ -310,8 +311,10 @@ func (d *DB) addMemberRuleTx(ctx context.Context, tx *sql.Tx, w RuleWrite) (*Mem
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM member_rules WHERE member_id = ? AND state = 'active'`, w.Member).Scan(&active); err != nil {
 		return nil, err
 	}
-	if same, err := identicalRule(ctx, tx, w, predicate); err != nil || same != nil {
-		return same, err
+	if w.Supersedes == "" {
+		if same, err := identicalRule(ctx, tx, w, predicate); err != nil || same != nil {
+			return same, err
+		}
 	}
 	var old *MemberRule
 	if w.Supersedes != "" {
@@ -369,7 +372,7 @@ func (d *DB) addMemberRuleTx(ctx context.Context, tx *sql.Tx, w RuleWrite) (*Mem
 	if old != nil {
 		fromPreference, keepsHistory = old.FromPreference, old.KeepsHistory
 		if old.FromPreference {
-			if err = d.entries().mirrorPreferenceTx(ctx, tx, w.Member, old.EntryID, RuleMirror{Words: &w.Words}); err != nil {
+			if err = d.entries().mirrorPreferenceTx(ctx, tx, w.Member, old.EntryID, RuleMirror{Words: &w.Words, Workspace: &w.Workspace}); err != nil {
 				return nil, fmt.Errorf("store: rule %s preference: %w", old.ID, err)
 			}
 		}
@@ -395,6 +398,34 @@ func (d *DB) addMemberRuleTx(ctx context.Context, tx *sql.Tx, w RuleWrite) (*Mem
 	return r, nil
 }
 
+// importPreferenceRuleTx writes preference p's judged narrow rule rul-X,
+// naming its entry entryID, off for a disabled preference. It skips the
+// rule limit and the identical-rule check: every preference is its own
+// rule.
+func importPreferenceRuleTx(ctx context.Context, tx *sql.Tx, p Preference, entryID string, history bool) error {
+	source, err := preferenceSourceKind(p.Source)
+	if err != nil {
+		return err
+	}
+	id := "rul-" + strings.TrimPrefix(p.ID, "pref-")
+	w := RuleWrite{Member: p.MemberID, Words: p.Text, Source: source, SourceRef: p.SourceRef, SaidAt: p.CreatedAt,
+		Workspace: domain.WorkspaceID(p.WorkspaceID)}
+	now := time.Now().UTC()
+	if err = insertMemberRule(ctx, tx, id, entryID, w, "judged", nil, true, history, now); err != nil {
+		return err
+	}
+	if !p.Enabled {
+		if _, err = tx.ExecContext(ctx, `UPDATE member_rules SET state = 'off', ended_reason = 'off' WHERE member_id = ? AND id = ?`,
+			p.MemberID, id); err != nil {
+			return fmt.Errorf("store: sync preference rule: %w", err)
+		}
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE assistant_memory SET rule_id = ? WHERE member_id = ? AND id = ?`, id, p.MemberID, entryID); err != nil {
+		return fmt.Errorf("store: sync preference rule: %w", mapConstraint(err, ErrConflict))
+	}
+	return nil
+}
+
 func insertMemberRule(ctx context.Context, tx *sql.Tx, id, entryID string, w RuleWrite, enforcement string, predicate *string, fromPreference, keepsHistory bool, now time.Time) error {
 	saidAt, err := encodeTime(w.SaidAt)
 	if err != nil {
@@ -410,10 +441,11 @@ func insertMemberRule(ctx context.Context, tx *sql.Tx, id, entryID string, w Rul
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO member_rules (id, member_id, workspace_id, work_id, entry_id, words, source, source_ref,
 		said_at, reason, reason_by, until_at, until_event, direction, enforcement, predicate, state, supersedes, from_preference,
-		keeps_history, confirmed_via, confirmed_device, created_at, changed_at)
-		VALUES (?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), 'narrow', ?, ?, 'active', NULLIF(?, ''), ?, ?, ?, ?, ?, ?)`,
+		keeps_history, confirmed_via, confirmed_device, created_at, changed_at, left_out)
+		VALUES (?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), 'narrow', ?, ?, 'active', NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?)`,
 		id, w.Member, w.Workspace, w.WorkID, entryID, w.Words, w.Source, w.SourceRef, saidAt, w.Reason, w.ReasonBy, untilAt,
-		w.UntilEvent, enforcement, predicate, w.Supersedes, fromPreference, keepsHistory, w.Actor.Via, w.Actor.Device, at, at)
+		w.UntilEvent, enforcement, predicate, w.Supersedes, fromPreference, keepsHistory, w.Actor.Via, w.Actor.Device, at, at,
+		enforcement == "judged" && !fromPreference)
 	if err != nil {
 		return fmt.Errorf("store: save rule: %w", mapConstraint(err, ErrNotFound))
 	}
@@ -445,11 +477,11 @@ var slugUnsafe = regexp.MustCompile(`[^a-z0-9]+`)
 
 const maxRuleSlug = 48
 
-// ruleSlug names a rule's entry from its first words; a slug another rule
-// of member's holds takes a -2 (or later) suffix.
+// ruleSlug names a rule's entry from its first words; a slug one of
+// member's rules/ entries holds takes a -2 (or later) suffix.
 func ruleSlug(ctx context.Context, tx *sql.Tx, member domain.MemberID, words string) (string, error) {
 	base := slugOf(words)
-	rows, err := tx.QueryContext(ctx, `SELECT words FROM member_rules WHERE member_id = ? AND words <> ''`, member)
+	rows, err := tx.QueryContext(ctx, `SELECT slug FROM assistant_memory WHERE member_id = ? AND kind = 'rule'`, member)
 	if err != nil {
 		return "", err
 	}
@@ -460,7 +492,7 @@ func ruleSlug(ctx context.Context, tx *sql.Tx, member domain.MemberID, words str
 			_ = rows.Close()
 			return "", err
 		}
-		taken[slugOf(other)] = true
+		taken[other] = true
 	}
 	if err := rows.Close(); err != nil {
 		return "", err
@@ -522,7 +554,9 @@ func (d *DB) setRuleState(ctx context.Context, tx *sql.Tx, r *MemberRule, state,
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE member_rules SET state = ?, ended_reason = ?, changed_at = ? WHERE member_id = ? AND id = ?`,
+	if _, err := tx.ExecContext(ctx, `UPDATE member_rules SET state = ?, ended_reason = ?, changed_at = ?,
+		left_out = CASE WHEN ?1 = 'active' THEN enforcement = 'judged' AND from_preference = 0 ELSE left_out END
+		WHERE member_id = ? AND id = ?`,
 		state, reason, at, r.Member, r.ID); err != nil {
 		return fmt.Errorf("store: change rule %s: %w", r.ID, err)
 	}

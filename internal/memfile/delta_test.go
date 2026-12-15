@@ -61,6 +61,14 @@ func TestMemoryDeltaAtMost2KiBWithCountedRest(t *testing.T) {
 	}
 }
 
+func TestMemoryDeltaCarriesRulesOfReachedWorkspacesOnly(t *testing.T) {
+	d := RenderDelta([]Change{{What: ChangeRuleAdded, At: day0(14), Rule: Rule{ID: "rul-b",
+		Words: "ask before billing deploys", Workspace: "ws-billing", SaidAt: day0(14)}}}, ModeOn, []domain.WorkspaceID{"ws-shop"})
+	if d.Text != "" || len(d.Shown) != 0 {
+		t.Fatalf("delta %q shown %v; want nothing", d.Text, d.Shown)
+	}
+}
+
 func TestMemoryDeltaUsesOnlyPersonAndServerText(t *testing.T) {
 	d := RenderDelta(sampleChanges(), ModeOn, []domain.WorkspaceID{"ws-shop"})
 	for _, s := range []string{"Deploy steps", "deploy.md", "Flaky", "flaky.md", "Doctor", "mem-pv", "Teammate", "mem-q"} {

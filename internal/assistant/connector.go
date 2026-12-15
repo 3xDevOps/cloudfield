@@ -33,12 +33,14 @@ const (
 
 	preferenceWithheld = "[preference withheld]"
 	memoryWithheld     = "[memory withheld]"
-	memoryReadReply    = "This conversation has read your memory, so the reply is shown only in Cloudfield."
+	// MemoryReadReply is what a connector gets for a reply or a card of a
+	// conversation that read the member's memory.
+	MemoryReadReply = "This conversation has read your memory, so the reply is shown only in Cloudfield."
 )
 
 // ConnectorCard is a card as a connector is shown it: Text is its FullText,
-// which the connector must echo to decide it. AetherOnly is set when the card is too long or shows a saved
-// preference; Text is empty then.
+// which the connector must echo to decide it. AetherOnly is set when the card is too long, shows a saved
+// preference, or is hidden from connectors; Text is empty then.
 type ConnectorCard struct {
 	Card
 	Text       string
@@ -89,14 +91,15 @@ func (s *Service) grantRaised(ctx context.Context, member domain.MemberID, grant
 }
 
 func (s *Service) connectorCard(ctx context.Context, member domain.MemberID, c Card) (ConnectorCard, error) {
-	if c.PrivateRead != "" {
+	if c.PrivateRead != "" || c.ConnectorHidden {
 		return ConnectorCard{Card: c, AetherOnly: true}, nil
 	}
 	text := c.FullText()
-	shows, err := s.showsPreference(ctx, member, c.shownValues())
+	prefs, err := s.savedPreferences(ctx, member)
 	if err != nil {
 		return ConnectorCard{}, err
 	}
+	shows := showsAny(prefs, c.shownValues())
 	// The full text's lines are its fields; a summary that holds a line
 	// break could show a field the call does not send.
 	hidden := oneLine(c.Summary) != c.Summary ||
@@ -157,20 +160,15 @@ func (c Card) shownValues() string {
 	return strings.Join(values, "\n")
 }
 
-// showsPreference reports whether text holds one of the member's saved
-// preferences word for word.
-func (s *Service) showsPreference(ctx context.Context, member domain.MemberID, text string) (bool, error) {
-	prefs, err := s.savedPreferences(ctx, member)
-	if err != nil {
-		return false, err
-	}
+// showsAny reports whether text holds one of runs word for word.
+func showsAny(runs [][]preference.Word, text string) bool {
 	words := preference.Words(clean(text))
-	for _, p := range prefs {
+	for _, p := range runs {
 		if preference.Index(words, p) >= 0 {
-			return true, nil
+			return true
 		}
 	}
-	return false, nil
+	return false
 }
 
 func (s *Service) savedPreferences(ctx context.Context, member domain.MemberID) ([][]preference.Word, error) {
@@ -193,23 +191,23 @@ func (s *Service) savedPreferences(ctx context.Context, member domain.MemberID) 
 
 // ConnectorReply is a connector turn's reply as the connector gets it: each
 // run of words matching a saved preference replaced, then cut to
-// maxConnectorReply bytes with a note of where. With memory switched on, a
-// conversation whose memory tools returned an entry gives only
-// memoryReadReply, and each run of a rule's words or a title the index
-// lists is replaced too.
+// maxConnectorReply bytes with a note of where. A conversation whose
+// memory tools returned an entry gives only MemoryReadReply, and each run
+// of a rule's words or a title the index lists is replaced too, also after
+// memory is switched off again.
 func (s *Service) ConnectorReply(ctx context.Context, member domain.MemberID, reply string) (string, error) {
 	prefs, err := s.savedPreferences(ctx, member)
 	if err != nil {
 		return "", err
 	}
 	runs := []withheldRuns{{prefs, preferenceWithheld}}
-	if ms := s.cfg.MemoryStore; ms != nil {
-		read, rerr := ms.MemoryRead(ctx, member)
+	if !s.cfg.MemoryNeverOn {
+		read, rerr := s.cfg.Store.MemoryRead(ctx, member)
 		if rerr != nil {
 			return "", fmt.Errorf("assistant: read the memory mark: %w", rerr)
 		}
 		if read {
-			return memoryReadReply, nil
+			return MemoryReadReply, nil
 		}
 		memory, merr := s.memoryWords(ctx, member)
 		if merr != nil {

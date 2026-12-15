@@ -71,8 +71,8 @@ func TestNarrowingOverflowHold(t *testing.T) {
 		card.AskedBy.Words != left.Words {
 		t.Fatalf("card = %+v; want the left-out rule in the call's workspace, named by its words", card)
 	}
-	if st.applied["rul-left"] != 1 {
-		t.Fatalf("applied = %v", st.applied)
+	if n := st.applied["rul-left"]; n != 0 {
+		t.Fatalf("applied = %d; want a judged rule never counted", n)
 	}
 }
 
@@ -106,14 +106,15 @@ func TestGateOrderPinned(t *testing.T) {
 	if card == nil || card.PrivateRead == "" || card.AskedBy != nil || st.applied["rul-msg"] != 0 {
 		t.Fatalf("card = %+v, applied %v; want the private-read card first, the narrowing neither asking nor counted", card, st.applied)
 	}
-	svc.cfg.Memory = false
-	card, _ = confirmCall(t, svc, m, inject())
+	unmarked := New(Config{Dir: t.TempDir(), Store: st, Host: &fakeHost{}, Rules: st, Snapshots: &fakeSnapshots{}, Memory: true,
+		Caller: func(domain.MemberID) tools.Caller { return &actionServer{} }})
+	t.Cleanup(func() { _ = unmarked.Close() })
+	card, _ = confirmCall(t, unmarked, inTurn(unmarked.member("m1")), inject())
 	if card == nil || card.AskedBy == nil || card.AskedBy.RuleID != "rul-msg" || st.applied["rul-msg"] != 1 {
-		t.Fatalf("with no private-read gate: card = %+v, applied %v; want the narrowing before auto-approval", card, st.applied)
+		t.Fatalf("with no private-read mark: card = %+v, applied %v; want the narrowing before auto-approval", card, st.applied)
 	}
 
 	t.Run("authority first", func(t *testing.T) {
-		svc.cfg.Memory = true
 		unattended := svc.member("m1")
 		unattended.mu.Lock()
 		unattended.running = ""
@@ -170,5 +171,31 @@ func TestOverflowHoldIsWhatMemoryLeftOut(t *testing.T) {
 	slices.Sort(left)
 	if len(left) == 0 || len(left) == 90 || !slices.Equal(heldIDs, left) {
 		t.Fatalf("held %v, left out of MEMORY.md %v; want the same, some but not all", heldIDs, left)
+	}
+}
+
+// A judged rule the person turned Off holds nothing: it is not in force,
+// so MEMORY.md leaving it out is not an overflow.
+func TestOverflowHoldSkipsARuleTurnedOff(t *testing.T) {
+	f := newStoreMemFixture(t)
+	ctx := t.Context()
+	f.svc.cfg.Rules = f.db
+	member := f.a.m.id
+	r, err := f.db.AddMemberRule(ctx, store.RuleWrite{Member: member, Words: "ask me before touching the billing ledger", Source: "settings",
+		SaidAt: time.Now(), Actor: store.RuleActor{Via: "dashboard"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.db.SetMemberRuleState(ctx, member, r.ID, r.ChangedAt, "off", store.RuleActor{Via: "dashboard"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	conv, err := f.files(t).open(ctx, member, false, "open")
+	if err != nil {
+		t.Fatal(err)
+	}
+	withContext(t, f.svc, f.a.m, conv)
+	held, err := f.svc.overflowRules(ctx, f.a.m)
+	if err != nil || len(held) != 0 {
+		t.Fatalf("overflow = %+v, %v; want none for a rule turned off", held, err)
 	}
 }

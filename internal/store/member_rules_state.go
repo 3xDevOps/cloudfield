@@ -110,7 +110,7 @@ func (d *DB) UndoMemberRule(ctx context.Context, member domain.MemberID, id stri
 			return err
 		}
 		if old.FromPreference {
-			if err = d.entries().mirrorPreferenceTx(ctx, tx, member, old.EntryID, RuleMirror{Words: &old.Words}); err != nil {
+			if err = d.entries().mirrorPreferenceTx(ctx, tx, member, old.EntryID, RuleMirror{Words: &old.Words, Workspace: &old.Workspace}); err != nil {
 				return fmt.Errorf("store: rule %s preference: %w", old.ID, err)
 			}
 		}
@@ -134,6 +134,62 @@ func (d *DB) LiftRuleHold(ctx context.Context, member domain.MemberID, id string
 			return err
 		}
 		return addRuleEvent(ctx, tx, r, "lifted", now, by)
+	})
+}
+
+// KeepLapsedRule is Keep on a lapsed rule: the rule applies again as it
+// was, enforced or judged, until the new end (nil and "" for none).
+func (d *DB) KeepLapsedRule(ctx context.Context, member domain.MemberID, id string, expected time.Time, untilAt *time.Time, untilEvent string, by RuleActor, now time.Time) (*MemberRule, error) {
+	return d.ruleTx(ctx, member, id, func(tx *sql.Tx, r *MemberRule) error {
+		switch {
+		case r.State != "retired" || r.EndedReason != "lapsed":
+			return fmt.Errorf("%w: rule %s has not lapsed", ErrConflict, r.ID)
+		case !r.ChangedAt.Equal(expected):
+			return fmt.Errorf("%w: rule %s changed since it was read", ErrConflict, r.ID)
+		case untilAt != nil && !untilAt.After(now):
+			return ErrRuleEnded{At: *untilAt}
+		case untilEvent != "" && untilEvent == r.UntilEvent:
+			return fmt.Errorf("%w: rule %s lapsed at %s; keep it with a new end or none", ErrConflict, r.ID, r.UntilEvent)
+		}
+		var active int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM member_rules WHERE member_id = ? AND state = 'active'`, member).Scan(&active); err != nil {
+			return err
+		}
+		if active >= maxActiveRules {
+			return ErrRuleLimit
+		}
+		until, err := encodeTimePtr(untilAt)
+		if err != nil {
+			return err
+		}
+		at, err := encodeTime(now)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE member_rules SET state = 'active', ended_reason = '', until_at = ?,
+			left_out = enforcement = 'judged' AND from_preference = 0,
+			until_event = NULLIF(?, ''), reviewed_at = NULL, changed_at = ? WHERE member_id = ? AND id = ?`,
+			until, untilEvent, at, member, r.ID); err != nil {
+			return fmt.Errorf("store: keep rule %s: %w", r.ID, err)
+		}
+		if r.EntryID != "" {
+			ew := RuleEntryWrite{Body: r.Words, Workspace: r.Workspace, SourceKind: r.Source, SourceRef: r.SourceRef, SaidAt: r.SaidAt,
+				Reason: r.Reason, ReasonBy: r.ReasonBy, UntilAt: untilAt, UntilEvent: untilEvent}
+			if _, err = d.entries().putRuleEntryTx(ctx, tx, member, r.ID, ew); err != nil {
+				return fmt.Errorf("store: rule %s entry: %w", r.ID, err)
+			}
+			if err = d.entries().setRuleEntryStateTx(ctx, tx, member, r.EntryID, "active"); err != nil {
+				return fmt.Errorf("store: rule %s entry: %w", r.ID, err)
+			}
+		}
+		if err = d.mirrorEnabled(ctx, tx, r, true); err != nil {
+			return err
+		}
+		if err = addRuleEvent(ctx, tx, r, "edited", now, by); err != nil {
+			return err
+		}
+		return addAudit(ctx, tx, &AuditEntry{At: now, Member: member, Via: by.Via, Method: AuditRuleEdit,
+			WorkspaceID: string(r.Workspace), Target: r.ID, Security: true})
 	})
 }
 
@@ -314,7 +370,7 @@ func (d *DB) lapseDue(ctx context.Context, tx *sql.Tx, member domain.MemberID, n
 // SetUnloadedRules records which of member's active rules the latest
 // MEMORY.md left out.
 func (d *DB) SetUnloadedRules(ctx context.Context, member domain.MemberID, ids []string) error {
-	list, err := json.Marshal(ids)
+	list, err := json.Marshal(append([]string{}, ids...))
 	if err != nil {
 		return err
 	}

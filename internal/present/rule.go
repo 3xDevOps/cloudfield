@@ -10,21 +10,21 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// rule has r, already holding its key, decided by the rule saver, then
-// stores the outcome and shows its chip. A saver error frees the key, so a
-// retry decides afresh.
-func (s *Service) rule(ctx context.Context, c Call, r store.PresentRequest) (protocol.PresentResult, *protocol.Error) {
+// rule has r, already holding its key, decided by the rule saver from raw,
+// then stores the outcome and shows its chip. A saver error frees the key,
+// so a retry decides afresh.
+func (s *Service) rule(ctx context.Context, c Call, r store.PresentRequest, raw json.RawMessage) (protocol.PresentResult, *protocol.Error) {
 	var body struct {
 		Words   string          `json:"words"`
 		Nearest json.RawMessage `json:"nearest,omitempty"`
 	}
-	if err := json.Unmarshal([]byte(r.Body), &body); err != nil {
+	if err := json.Unmarshal(raw, &body); err != nil {
 		return protocol.PresentResult{}, s.drop(ctx, r, internal(err))
 	}
 	if s.Rules == nil {
 		return protocol.PresentResult{}, s.drop(ctx, r, refuse(protocol.CodeUnavailable, "`%s`: kind rule is not switched on on this server", method))
 	}
-	got, err := s.Rules.SaveRuleRequest(ctx, c.Member, c.Prompt, c.HavePrompt, c.Origin, r.ID, json.RawMessage(r.Body))
+	got, err := s.Rules.SaveRuleRequest(ctx, c.Member, c.Prompt, c.HavePrompt, c.Origin, r.ID, raw)
 	if err != nil {
 		return protocol.PresentResult{}, s.drop(ctx, r, internal(err))
 	}
@@ -41,6 +41,7 @@ func (s *Service) rule(ctx context.Context, c Call, r store.PresentRequest) (pro
 		}
 		r.State, r.Body, screen.RuleID = protocol.PresentShown, string(saved), got.RuleID
 	case protocol.PresentParked:
+		r.Body = string(raw)
 		screen.Rule.Level, screen.Rule.PayloadHash, screen.Rule.ParkedBy = r.ContextLevel, r.PayloadHash, got.Reason
 		got.Reason = ""
 	case protocol.PresentRefused:

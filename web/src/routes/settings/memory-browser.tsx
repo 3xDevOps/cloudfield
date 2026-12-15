@@ -10,6 +10,7 @@ import { Switch } from '@/components/ui/switch'
 import { type Api, ApiError } from '@/lib/api'
 import { useIsMobile } from '@/lib/breakpoints'
 import { errorSentence } from '@/lib/format'
+import { redirectRoute } from '@/lib/url-state'
 import { useDelayed, useMediaQuery } from '@/lib/hooks'
 import type { MemoryEntry, MemoryListResult, MemoryVersion } from '@/lib/memory-types'
 import { cn } from '@/lib/utils'
@@ -27,12 +28,13 @@ import { useCapability } from '@/store/hooks'
 
 export const memorySwitchLabel = 'Use my memory in the Assistant'
 
-/** What `entry` in the address names: a list (folder, `:quarantined`, `:review`), or an entry's path, with `@` for its History and `@n` for one version. */
-export type Address = { list?: string; path?: string; history?: boolean; version?: number }
+/** What `entry` in the address names: a list (folder, `:quarantined`, `:review`), an entry's path, with `@` for its History and `@n` for one version, or an entry's id, such as a saved preference's from an older link. */
+export type Address = { list?: string; path?: string; history?: boolean; version?: number; id?: string }
 
 export function parseAddress(entry: string | undefined): Address {
   if (!entry) return {}
   if (entry.startsWith(':') || entry.endsWith('/')) return { list: entry }
+  if (!entry.includes('/')) return { id: entry }
   const at = entry.lastIndexOf('@')
   if (at < 0) return { list: folderOf(entry), path: entry }
   const path = entry.slice(0, at)
@@ -66,7 +68,7 @@ async function withEnd(client: Api, e: MemoryEntry): Promise<MemoryEntry> {
   if (e.state === 'retired') {
     const { versions } = await client.assistantMemoryHistory({ id: e.id })
     const last = versions.reduce<MemoryVersion | undefined>((a, v) => (!a || v.version > a.version ? v : a), undefined)
-    return { ...e, retired_why: last?.change === 'expire' ? 'expired' : 'removed' }
+    return { ...e, retired_why: last?.change === 'expire' ? 'expired' : last?.changed_by === 'person' ? 'removed' : undefined }
   }
   return e
 }
@@ -144,6 +146,20 @@ export function MemoryBrowser({ client }: { client: Api }) {
       live = false
     }
   }, [client, listKey, tick])
+
+  const [linkError, setLinkError] = useState<{ error: string; missing: boolean } | null>(null)
+  useEffect(() => {
+    setLinkError(null)
+    if (!address.id) return
+    let live = true
+    client.assistantMemoryRead({ id: address.id }).then(
+      ({ entry: e }) => live && redirectRoute(useStore, { name: 'settings', params: e.rule_id ? { section: 'rules', entry: e.rule_id } : { section: 'memory', entry: e.path } }),
+      (err: unknown) => live && setLinkError({ error: errorSentence(err), missing: err instanceof ApiError && err.status === 404 }),
+    )
+    return () => {
+      live = false
+    }
+  }, [client, address.id])
 
   const byID = opened && opened.path === path ? opened.id : undefined
   useEffect(() => {
@@ -247,10 +263,19 @@ export function MemoryBrowser({ client }: { client: Api }) {
 
   const header = (
     <div className={cn('flex min-w-0 gap-x-3', phone ? 'flex-col' : 'min-h-11 items-center justify-between')}>
-      <p className="flex min-w-0 items-center gap-1 text-ui-sm text-muted">
-        Assistant memory · only you can read it.
-        <Button variant="ghost" size="icon-sm" label="Teammates and admins cannot read it. Server operators can read the server database." className="text-muted"><CircleHelp /></Button>
-      </p>
+      {phone
+        ? (
+          <div className="flex min-w-0 flex-col gap-0.5 text-ui-sm text-muted">
+            <p>Assistant memory · only you can read it.</p>
+            <p>Teammates and admins cannot read it. Server operators can read the server database.</p>
+          </div>
+        )
+        : (
+          <p className="flex min-w-0 items-center gap-1 text-ui-sm text-muted">
+            Assistant memory · only you can read it.
+            <Button variant="ghost" size="icon-sm" label="Teammates and admins cannot read it. Server operators can read the server database." className="text-muted"><CircleHelp /></Button>
+          </p>
+        )}
       {assistantAllowed && (
         <label id="memory-enabled" className={cn('flex min-h-11 shrink-0 cursor-pointer items-center gap-2 rounded-control px-2 text-ui text-text hover:bg-hover', phone && '-mx-2 justify-between')}>
           {memorySwitchLabel}
@@ -272,7 +297,8 @@ export function MemoryBrowser({ client }: { client: Api }) {
   const number = (n: number) => n.toLocaleString('en-US')
   const notices: ReactNode[] = [
     switchError && <Callout key="switch" tone="failed" role="alert">{switchError}</Callout>,
-    missing && <Callout key="missing" tone="neutral">That entry does not exist. It may have been forgotten.</Callout>,
+    (missing || linkError?.missing) && <Callout key="missing" tone="neutral">That entry does not exist. It may have been forgotten.</Callout>,
+    linkError && !linkError.missing && <Callout key="link" tone="failed" role="alert">{linkError.error}</Callout>,
     enabled === false && <Callout key="off" tone="neutral">Memory is off. Your Assistant does not read or write memory. Your rules still apply. You can still read, edit and forget everything here.</Callout>,
     assistantOn && status?.temporary && <Callout key="temporary" tone="neutral">Your current conversation is temporary: your Assistant does not read or write memory in it until New conversation. Rules still apply.</Callout>,
     assistantAllowed && status?.use_assistant === false && <Callout key="assistant-off" tone="neutral">The Assistant is off. Everything here stays readable, and Edit and Forget work.</Callout>,

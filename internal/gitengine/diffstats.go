@@ -61,24 +61,32 @@ func (e *Engine) diffStats(ctx context.Context, run domain.RunID, checkout, base
 		return nil, false, fmt.Errorf("gitengine: open checkout for diff stats: %w", err)
 	}
 	defer func() { _ = checkoutRoot.Close() }()
+	untrackedFiles, cut := statUntracked(ctx, checkoutRoot, untracked)
+	files, truncated = append(files, untrackedFiles...), truncated || cut
+	slices.SortFunc(files, func(a, b events.FileDiffStat) int {
+		return strings.Compare(a.Path, b.Path)
+	})
+	return files, truncated, nil
+}
+
+// statUntracked lists each NUL-separated untracked path at its line count,
+// reading at most MaxSnapshotInputBytes. A path it cannot count is listed
+// at zero and makes the set truncated: a reader of the paths, such as a
+// rule on changed files, needs every one.
+func statUntracked(ctx context.Context, root *os.Root, untracked string) (files []events.FileDiffStat, truncated bool) {
 	budget := int64(MaxSnapshotInputBytes)
 	for path := range strings.SplitSeq(untracked, "\x00") {
 		if path == "" {
 			continue
 		}
-		lines, read, err := countLines(ctx, checkoutRoot, path, budget)
-		if errors.Is(err, errCountBudget) {
-			truncated = true
-		} else if err != nil {
-			continue
+		lines, read, err := countLines(ctx, root, path, budget)
+		if err != nil {
+			lines, read, truncated = 0, 0, true
 		}
 		budget -= read
 		files = append(files, events.FileDiffStat{Path: path, Additions: lines, Status: "added"})
 	}
-	slices.SortFunc(files, func(a, b events.FileDiffStat) int {
-		return strings.Compare(a.Path, b.Path)
-	})
-	return files, truncated, nil
+	return files, truncated
 }
 
 // parseDiffRawNumstat turns `git diff --raw --numstat --no-renames -z` output

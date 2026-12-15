@@ -44,7 +44,7 @@ function sentence({ path, version, state }: MemoryChipFacts) {
   return <>Saved to memory: {name}</>
 }
 
-/** The chip under a memory write: what was saved, with Undo, and Review for an entry kept apart. */
+/** The chip under a memory write: what was saved, with Undo, and Review for an entry kept apart. A rule's words change only on Rules, so they get no Undo. */
 export function MemoryChip({ memory }: { memory: MemoryChipFacts }) {
   const member = useStore((s) => s.info?.member?.id)
   const navigate = useStore((s) => s.navigate)
@@ -61,7 +61,7 @@ export function MemoryChip({ memory }: { memory: MemoryChipFacts }) {
             Review
           </Button>
         )}
-        {state.kind === 'undone' ? (
+        {memory.path.startsWith('rules/') ? null : state.kind === 'undone' ? (
           <span role="status" className="text-ui-sm text-muted">
             Undone
           </span>

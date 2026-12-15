@@ -34,6 +34,8 @@ func (s *Service) PendingCards(ctx context.Context, member domain.MemberID) ([]p
 		switch {
 		case c.PrivateRead != "":
 			card.Summary, card.Private, card.SaysWhy = privateReadSummary(c.Method), true, true
+		case c.AskedBy != nil:
+			card.Summary, card.Private, card.SaysWhy = ruleSummary(c.Method), true, true
 		case s.privateCard(ctx, member, c.AssistantConfirmation):
 			card.Summary, card.Private = privateSummary(c.Method), true
 		}
@@ -55,6 +57,12 @@ func privateReadSummary(method string) string {
 	return method + " waits for you: this conversation read a private note"
 }
 
+// ruleSummary is what a notification and the Needs you item show for a
+// card one of the member's rules raised.
+func ruleSummary(method string) string {
+	return method + " waits for you because of one of your rules"
+}
+
 func privateSummary(method string) string {
 	if summary, ok := privateSummaries[method]; ok {
 		return summary
@@ -71,6 +79,9 @@ func (s *Service) CardState(ctx context.Context, member domain.MemberID, id stri
 	}
 	if c.PrivateRead != "" {
 		return c.State, privateReadSummary(c.Method), nil
+	}
+	if c.AskedBy != nil {
+		return c.State, ruleSummary(c.Method), nil
 	}
 	if s.privateCard(ctx, member, c.AssistantConfirmation) {
 		return c.State, privateSummary(c.Method), nil

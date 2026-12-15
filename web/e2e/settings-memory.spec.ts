@@ -61,22 +61,24 @@ test('Forget removes the entry, its versions and its search hits', async ({ page
   expect(errors).toEqual([])
 })
 
-test("member-b opening member-a's entry link sees the same notice as a missing entry", async ({ browser, aether }) => {
+test("member-b opening member-a's entry by path or by id sees the same notice as a missing entry", async ({ browser, aether }) => {
   const a = await memberA(aether)
   const b = await aether.member('member-b')
   await join(a, b, aether.server, 'member-b')
-  await remember(a, checklist, checklistBody)
+  const made = await remember(a, checklist, checklistBody)
 
   const page = await (await browser.newContext({ colorScheme: 'dark', viewport: { width: 1440, height: 900 } })).newPage()
   const notice = 'That entry does not exist. It may have been forgotten.'
   const notices = page.locator('[data-slot=page-body]').getByText(/does not exist|not found|forgotten/)
-  for (const path of [checklist, 'procedures/no-such-entry.md']) {
-    const memory = await MemorySettings.open(page, b.url, path)
+  for (const link of [checklist, made.id, 'procedures/no-such-entry.md']) {
+    const memory = await MemorySettings.open(page, b.url, link)
     await expect(page.getByText(notice)).toBeVisible()
     await expect(notices).toHaveText([notice])
-    await expect(memory.document.heading(path)).toHaveCount(0)
+    await expect(memory.document.heading(checklist)).toHaveCount(0)
   }
   await expect(page.getByText('Release checklist for shop')).toHaveCount(0)
+  await expect(b.api.rpc('assistant.memory.read', { id: made.id })).rejects.toThrow(/not found/)
+  await expect(b.api.rpc('assistant.memory.history', { id: made.id })).rejects.toThrow(/not found/)
   await page.close()
 })
 
@@ -102,10 +104,10 @@ test("member-b's folders, counts and search hold none of member-a's entries", as
   await page.close()
 })
 
-// The entry is written through assistant.memory.edit, the call a stated
-// preference ends in; a conversation with a running Assistant is the
-// Assistant suites' part.
-test('a stated preference shows as a dated entry with its source and an edit on the page makes version 2', async ({ page, aether }) => {
+// The entry is written through the page's assistant.memory.edit; a stated
+// preference from a conversation with a running Assistant is the Assistant
+// suites' part.
+test('an entry written in Settings shows its date and source, and an edit on the page makes version 2', async ({ page, aether }) => {
   const a = await memberA(aether)
   const made = await remember(a, 'context/output-format.md', 'Prefer table output.')
   await page.setViewportSize({ width: 1440, height: 900 })

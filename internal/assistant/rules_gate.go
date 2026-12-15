@@ -11,6 +11,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/memberrule"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -24,6 +25,7 @@ type RuleGate interface {
 	CountRuleApplied(ctx context.Context, member domain.MemberID, id string, at time.Time) error
 	GetMemberRule(ctx context.Context, member domain.MemberID, id string) (*store.MemberRule, error)
 	GetWorkspace(ctx context.Context, id domain.WorkspaceID) (*domain.Workspace, error)
+	GetWatch(ctx context.Context, id string) (*store.Watch, error)
 }
 
 // RunSnapshots reads a session's changed paths from every checkout at
@@ -41,7 +43,7 @@ type narrowed struct {
 // from the store on every call. A rule or fact that cannot be read covers
 // the call, with the error.
 func (s *Service) narrowing(ctx context.Context, m *member, c *protocol.AssistantConfirmation) *narrowed {
-	if s.cfg.Rules == nil {
+	if s.cfg.Rules == nil || s.cfg.MemoryNeverOn {
 		return nil
 	}
 	now := time.Now().UTC()
@@ -62,7 +64,13 @@ func (s *Service) narrowing(ctx context.Context, m *member, c *protocol.Assistan
 		facts, err = memberrule.FactsFor(c.Method, true, c.Params, in)
 	}
 	if errors.Is(err, memberrule.ErrNotGated) {
-		return nil
+		if !slices.Contains(grant.RuleMethods, c.Method) {
+			return nil
+		}
+		// A call an approval rule can pass with no capability of its own
+		// (env.save) names no session or workspace: only a rule with no
+		// predicate over every workspace covers it.
+		facts, err = memberrule.Facts{NoSession: true}, nil
 	}
 	if err != nil {
 		return &narrowed{protocol.AssistantAskedBy{Error: err.Error()}}
@@ -127,7 +135,7 @@ func (s *Service) overflowRules(ctx context.Context, m *member) ([]store.MemberR
 	}
 	var out []store.MemberRule
 	for _, r := range active {
-		if r.Enforcement == protocol.MemberRuleJudged && !r.FromPreference && !r.Held && !live.memory.Loaded(r.ID) {
+		if r.State == "active" && r.Enforcement == protocol.MemberRuleJudged && !r.FromPreference && !r.Held && !live.memory.Loaded(r.ID) {
 			out = append(out, r)
 		}
 	}
@@ -174,6 +182,10 @@ func (s *Service) ruleInput(ctx context.Context, c *protocol.AssistantConfirmati
 		RunID       string `json:"run_id"`
 		QuestionID  string `json:"question_id"`
 		WorkspaceID string `json:"workspace_id"`
+		WatchID     string `json:"watch_id"`
+		Target      struct {
+			RunID string `json:"run_id"`
+		} `json:"target"`
 	}
 	if len(c.Params) > 0 {
 		if err := json.Unmarshal(c.Params, &p); err != nil {
@@ -193,6 +205,14 @@ func (s *Service) ruleInput(ctx context.Context, c *protocol.AssistantConfirmati
 			return memberrule.Input{}, fmt.Errorf("read question %s: %w", p.QuestionID, err)
 		}
 		p.RunID = string(q.RunID)
+	case protocol.MethodWatchCreate:
+		p.RunID = p.Target.RunID
+	case protocol.MethodWatchUpdate:
+		w, err := s.cfg.Rules.GetWatch(ctx, p.WatchID)
+		if err != nil {
+			return memberrule.Input{}, fmt.Errorf("read watch %s: %w", p.WatchID, err)
+		}
+		p.RunID = string(w.RunID)
 	}
 	if _, ok := memberrule.GatedCapability(c.Method); !ok {
 		return memberrule.Input{}, memberrule.ErrNotGated
@@ -227,7 +247,7 @@ func (s *Service) freshPaths(ctx context.Context, run *domain.Run) memberrule.Pa
 // countNarrowed records that n's rule held a call; a count that fails is
 // logged by the caller and decides nothing.
 func (s *Service) countNarrowed(ctx context.Context, m *member, n *narrowed) error {
-	if n == nil || n.RuleID == "" || n.Error != "" && !n.PathRead {
+	if n == nil || n.RuleID == "" || n.Overflow || n.Error != "" && !n.PathRead {
 		return nil
 	}
 	return s.cfg.Rules.CountRuleApplied(ctx, m.id, n.RuleID, time.Now().UTC())

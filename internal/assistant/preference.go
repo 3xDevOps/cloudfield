@@ -279,6 +279,11 @@ func (c *preferenceCaller) forget(ctx context.Context, raw json.RawMessage) (any
 	if err == nil {
 		res, err = c.s.cfg.Preferences.Delete(ctx, c.m.id, protocol.PreferenceDeleteParams{ID: p.ID, ExpectedUpdatedAt: held.shown})
 	}
+	if err == nil {
+		if rerr := c.s.RewriteMemoryFiles(context.WithoutCancel(ctx), c.m.id); rerr != nil {
+			err = fmt.Errorf("preference %s was forgotten, but rewriting the instruction files failed: %w", p.ID, rerr)
+		}
+	}
 	if nerr := c.note(held.conv, held.action, p.ID, err); nerr != nil {
 		if err == nil {
 			return nil, fmt.Errorf("preference %s was forgotten, but recording that in the transcript failed: %w", p.ID, nerr)

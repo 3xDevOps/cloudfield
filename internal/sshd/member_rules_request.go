@@ -26,8 +26,8 @@ func (s *Server) rulesAddRequest(svc MemberRuleService, ctx context.Context, mem
 	if err != nil {
 		return nil, err
 	}
-	var body protocol.PresentRuleBody
-	if err = json.Unmarshal([]byte(req.Body), &body); err != nil {
+	body, err := memberrule.ParseRuleBody(json.RawMessage(req.Body))
+	if err != nil {
 		return nil, fmt.Errorf("rule request %s: %w", req.ID, err)
 	}
 	if err = memberrule.CheckDirection(body.Direction); err != nil {
@@ -48,6 +48,9 @@ func (s *Server) rulesAddRequest(svc MemberRuleService, ctx context.Context, mem
 	if body.Predicate != nil {
 		if err = memberrule.Validate(*body.Predicate); err != nil {
 			return nil, err
+		}
+		if s.preferenceWorkspace(ctx, member, body.Predicate.Repo) != nil {
+			return nil, &memberrule.FieldError{Field: "predicate.repo", Reason: body.Predicate.Repo + " not found"}
 		}
 		if w.Predicate, err = json.Marshal(body.Predicate); err != nil {
 			return nil, err

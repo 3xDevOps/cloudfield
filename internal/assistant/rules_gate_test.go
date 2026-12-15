@@ -89,6 +89,13 @@ func (r *ruleStore) GetWorkspace(_ context.Context, id domain.WorkspaceID) (*dom
 	return &domain.Workspace{ID: id, BaseBranch: "main"}, nil
 }
 
+func (r *ruleStore) GetWatch(_ context.Context, id string) (*store.Watch, error) {
+	if id != "wat-1" {
+		return nil, store.ErrNotFound
+	}
+	return &store.Watch{ID: "wat-1", MemberID: "m1", WorkspaceID: "ws-shop", TargetKind: protocol.WatchTargetRun, RunID: "run-1"}, nil
+}
+
 type fakeSnapshots struct {
 	mu    sync.Mutex
 	files []string
@@ -161,6 +168,49 @@ func TestNarrowingBeatsApprovalRuleAndAutoApproval(t *testing.T) {
 	st.rules = nil
 	if card, err := confirmCall(t, svc, m, inject()); card != nil || err != nil {
 		t.Fatalf("without the rule: card %+v, err %v; want auto-approval", card, err)
+	}
+}
+
+// The push and the Needs you item for a card a rule raised say that one
+// of the member's rules made it wait, and carry no call text.
+func TestNarrowingCardPushSaysARuleMadeItWait(t *testing.T) {
+	svc, m, st, _ := newNarrowingService(t, narrowRule("rul-msg", `{"capability":"act.message"}`))
+	autoApproves(st)
+	done := make(chan error, 1)
+	go func() { done <- svc.approver(m)(t.Context(), inject()) }()
+	card := pendingCards(t, svc, m)[0]
+	want := protocol.MethodRunInject + " waits for you because of one of your rules"
+	pending, err := svc.PendingCards(t.Context(), m.id)
+	if err != nil || len(pending) != 1 || pending[0].Summary != want || !pending[0].Private || !pending[0].SaysWhy {
+		t.Fatalf("pushed cards = %+v, %v; want %q", pending, err, want)
+	}
+	if _, summary, serr := svc.CardState(t.Context(), m.id, card.ID); serr != nil || summary != want {
+		t.Fatalf("card state summary = %q, %v; want %q", summary, serr, want)
+	}
+	if err = svc.Confirm(t.Context(), m.id, card.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	_ = wait(t, done)
+}
+
+// A restriction that holds every call in its scope holds env.save, which an
+// approval rule or auto-approval may pass, when it covers every workspace;
+// a typed predicate never matches it.
+func TestHoldCoversEnvSave(t *testing.T) {
+	held := narrowRule("rul-held", `{}`)
+	held.Held, held.Words = true, ""
+	svc, m, st, _ := newNarrowingService(t, held, narrowRule("rul-msg", `{"capability":"act.message"}`))
+	autoApproves(st)
+	save := protocol.AssistantConfirmation{Method: protocol.MethodEnvSave, Summary: "Save the environment"}
+	card, _ := confirmCall(t, svc, m, save)
+	if card == nil || card.AskedBy == nil || card.AskedBy.RuleID != "rul-held" {
+		t.Fatalf("env.save under a held restriction = %+v; want a card asked by rul-held", card)
+	}
+	st.mu.Lock()
+	st.rules = st.rules[1:]
+	st.mu.Unlock()
+	if card, err := confirmCall(t, svc, m, save); card != nil || err != nil {
+		t.Fatalf("env.save under a typed rule = %+v, %v; want auto-approval", card, err)
 	}
 }
 
@@ -285,5 +335,21 @@ func TestNarrowingWhileSwitchOff(t *testing.T) {
 		json.RawMessage(`{"v":1,"kind":"rule","key":"k-1","rule":{"words":"ask me before you message a session","scope":{}}}`))
 	if perr == nil || perr.Message != "`assistant.present`: screen requests are not switched on on this server" {
 		t.Fatalf("a rule request while off = %+v; want the off refusal", perr)
+	}
+}
+
+// A relaying watch is matched on the session it watches: named in the
+// create's target, or read from the stored watch on an update.
+func TestNarrowingReadsTheWatchedSession(t *testing.T) {
+	svc, m, _, _ := newNarrowingService(t, narrowRule("rul-msg", `{"capability":"act.message","repo":"ws-shop"}`))
+	for _, c := range []protocol.AssistantConfirmation{
+		{Method: protocol.MethodWatchCreate, Summary: "Watch run-1",
+			Params: json.RawMessage(`{"target":{"kind":"run","run_id":"run-1"},"relay_to":["run-1"]}`)},
+		{Method: protocol.MethodWatchUpdate, Summary: "Relay wat-1", Params: json.RawMessage(`{"watch_id":"wat-1","relay_to":["run-1"]}`)},
+	} {
+		card, _ := confirmCall(t, svc, m, c)
+		if card == nil || card.AskedBy == nil || card.AskedBy.RuleID != "rul-msg" || card.AskedBy.Error != "" {
+			t.Fatalf("%s card = %+v; want one asked by rul-msg with no error", c.Method, card)
+		}
 	}
 }

@@ -67,6 +67,12 @@ func (memoryRuleEntries) mirrorPreferenceTx(ctx context.Context, tx *sql.Tx, mem
 			return fmt.Errorf("store: mirror preference: %w", err)
 		}
 	}
+	if change.Workspace != nil {
+		if _, err = tx.ExecContext(ctx, `UPDATE member_preferences SET workspace_id = NULLIF(?, ''), updated_at = max(updated_at + 1, ?)
+			WHERE member_id = ? AND id = ?`, string(*change.Workspace), now, member, origin); err != nil {
+			return fmt.Errorf("store: mirror preference: %w", err)
+		}
+	}
 	if change.Enabled != nil {
 		if _, err = tx.ExecContext(ctx, `UPDATE member_preferences SET enabled = ?, updated_at = max(updated_at + 1, ?)
 			WHERE member_id = ? AND id = ?`, *change.Enabled, now, member, origin); err != nil {

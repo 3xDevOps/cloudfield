@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -23,15 +25,16 @@ type MemoryStore interface {
 	GetMemoryEntry(ctx context.Context, member domain.MemberID, id string, a memstore.Audience) (memstore.Entry, error)
 	GetMemoryEntryByPath(ctx context.Context, member domain.MemberID, kind memstore.Kind, slug string, a memstore.Audience) (memstore.Entry, error)
 	PutMemoryEntry(ctx context.Context, member domain.MemberID, w memstore.Write) (memstore.Entry, error)
-	RetireMemoryEntry(ctx context.Context, member domain.MemberID, id, by, reason string) (memstore.Entry, error)
+	RetireMemoryEntry(ctx context.Context, member domain.MemberID, id string, r memstore.Retire) (memstore.Entry, error)
 	MemoryFolderCounts(ctx context.Context, member domain.MemberID) (memstore.Counts, error)
 	SearchAssistantMemory(ctx context.Context, member domain.MemberID, q memstore.Search) ([]memstore.Entry, error)
 	TouchMemoryEntries(ctx context.Context, member domain.MemberID, ids []string, at time.Time) error
-	AssistantWritesSince(ctx context.Context, member domain.MemberID, since time.Time) (int, error)
+	AssistantWritesSince(ctx context.Context, member domain.MemberID, since time.Time) ([]time.Time, error)
 	UndoMemoryWrite(ctx context.Context, member domain.MemberID, id string, version int, device string) (memstore.Entry, error)
 	MarkPrivateRead(ctx context.Context, member domain.MemberID) error
 	MarkMemoryRead(ctx context.Context, member domain.MemberID) error
 	MemoryRead(ctx context.Context, member domain.MemberID) (bool, error)
+	MemberWorkspaces(ctx context.Context, member domain.MemberID) (domain.WorkspaceAccess, error)
 }
 
 const (
@@ -265,12 +268,12 @@ func (c *memoryCaller) rate(ctx context.Context, st *memoryState, t memoryTurn) 
 		return refusePerTurn
 	}
 	now := c.now()
-	n, err := c.s.cfg.MemoryStore.AssistantWritesSince(ctx, c.m.id, now.Add(-24*time.Hour))
+	written, err := c.s.cfg.MemoryStore.AssistantWritesSince(ctx, c.m.id, now.Add(-24*time.Hour))
 	if err != nil {
 		return err
 	}
-	if n >= memstore.MaxAssistantPerDay {
-		return refusePerDay(now.Add(24 * time.Hour))
+	if n := len(written); n >= memstore.MaxAssistantPerDay {
+		return refusePerDay(written[n-memstore.MaxAssistantPerDay].Add(24 * time.Hour))
 	}
 	return nil
 }
@@ -331,17 +334,6 @@ func (c *memoryCaller) write(ctx context.Context, raw json.RawMessage) (any, err
 	if n := len(p.Reason); n > memstore.MaxReason {
 		return nil, refuseReasonSize(n)
 	}
-	ms := c.s.cfg.MemoryStore
-	counts, err := ms.MemoryFolderCounts(ctx, c.m.id)
-	if err != nil {
-		return nil, err
-	}
-	if counts.Active >= memstore.MaxActiveEntries {
-		return nil, refuseActive
-	}
-	if n := counts.ActiveBytes + len(p.Body); n > memstore.MaxActiveBytes {
-		return nil, refuseBytes(n)
-	}
 	if err = secretIn(p.Path, p.Body, p.Reason); err != nil {
 		return nil, err
 	}
@@ -360,6 +352,12 @@ func (c *memoryCaller) write(ctx context.Context, raw json.RawMessage) (any, err
 		level = protocol.ContextLevelOutside
 	}
 	state := memstore.StateOnWrite(level)
+	ms := c.s.cfg.MemoryStore
+	counts, err := ms.MemoryFolderCounts(ctx, c.m.id)
+	if err != nil {
+		return nil, err
+	}
+	wasActive := exists && cur.State == memstore.StateActive
 	switch {
 	case exists && cur.State == memstore.StateQuarantined:
 		state = memstore.StateQuarantined
@@ -367,6 +365,17 @@ func (c *memoryCaller) write(ctx context.Context, raw json.RawMessage) (any, err
 		return nil, refuseLowChange(p.Path)
 	case state == memstore.StateQuarantined && counts.Quarantined >= memstore.MaxQuarantined:
 		return nil, refuseQuarCap
+	case state == memstore.StateActive && !wasActive && counts.Active >= memstore.MaxActiveEntries:
+		return nil, refuseActive
+	}
+	if state == memstore.StateActive {
+		n := counts.ActiveBytes + len(p.Body)
+		if wasActive {
+			n -= len(cur.Body)
+		}
+		if n > memstore.MaxActiveBytes {
+			return nil, refuseBytes(n)
+		}
 	}
 	ws, err := c.scope(ctx)
 	if err != nil {
@@ -374,7 +383,7 @@ func (c *memoryCaller) write(ctx context.Context, raw json.RawMessage) (any, err
 	}
 	w := memstore.Write{Kind: k, Slug: slug, Body: p.Body, Reason: p.Reason, ReasonBy: memstore.ByAssistant,
 		WrittenBy: memstore.ByAssistant, ChangedBy: memstore.ByAssistant, SourceKind: t.sourceKind, SourceRef: t.sourceRef,
-		Trust: level, State: state, WorkspaceID: ws, ExpectedVersion: cur.Version}
+		Trust: level, State: state, WorkspaceID: ws, ExpectedVersion: cur.Version, FromConversation: !t.wake}
 	if p.Reason == "" {
 		w.ReasonBy = ""
 	}
@@ -410,6 +419,21 @@ func (c *memoryCaller) scope(ctx context.Context) (domain.WorkspaceID, error) {
 		return read[0], nil
 	}
 	return "", nil
+}
+
+// reached is the workspaces the member owns or was granted now.
+func (c *memoryCaller) reached(ctx context.Context) ([]domain.WorkspaceID, error) {
+	access, err := c.s.cfg.MemoryStore.MemberWorkspaces(ctx, c.m.id)
+	if err != nil {
+		return nil, fmt.Errorf("read your workspaces: %w", err)
+	}
+	out := slices.Collect(maps.Keys(access.Owned))
+	for id := range access.Granted {
+		if !access.Owned[id] {
+			out = append(out, id)
+		}
+	}
+	return out, nil
 }
 
 func (c *memoryCaller) retire(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -460,10 +484,15 @@ func (c *memoryCaller) retire(ctx context.Context, raw json.RawMessage) (any, er
 	if memstore.StateOnWrite(level) == memstore.StateQuarantined && cur.State != memstore.StateQuarantined {
 		return nil, refuseLowRetire(p.Path)
 	}
-	e, err := c.s.cfg.MemoryStore.RetireMemoryEntry(ctx, c.m.id, cur.ID, memstore.ByAssistant, p.Reason)
+	e, err := c.s.cfg.MemoryStore.RetireMemoryEntry(ctx, c.m.id, cur.ID, memstore.Retire{By: memstore.ByAssistant, Reason: p.Reason,
+		ExpectedVersion: cur.Version, FromConversation: !t.wake})
 	var stale *memstore.StaleError
 	if errors.As(err, &stale) {
-		return nil, refuseRetired(p.Path)
+		now, _, _ := c.current(ctx, st, t, k, slug, p.Path)
+		if now.State == memstore.StateRetired || now.Version == 0 {
+			return nil, refuseRetired(p.Path)
+		}
+		return nil, refuseChanged(p.Path, cur.Version, now.Version)
 	}
 	if err != nil {
 		return nil, err
@@ -526,6 +555,15 @@ func (c *memoryCaller) read(ctx context.Context, raw json.RawMessage) (any, erro
 	if err != nil {
 		return nil, err
 	}
+	if e.WorkspaceID != "" {
+		reached, rerr := c.reached(ctx)
+		if rerr != nil {
+			return nil, rerr
+		}
+		if !slices.Contains(reached, e.WorkspaceID) {
+			return nil, refuseMissing(p.Path)
+		}
+	}
 	if e.Kind == memstore.KindPrivate || e.TouchedPrivate {
 		if err = c.s.cfg.MemoryStore.MarkPrivateRead(ctx, c.m.id); err != nil {
 			return nil, err
@@ -568,9 +606,16 @@ func (c *memoryCaller) search(ctx context.Context, raw json.RawMessage) (any, er
 	if err != nil {
 		return nil, err
 	}
+	reached, err := c.reached(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if p.Scope != "" && !slices.Contains(reached, domain.WorkspaceID(p.Scope)) {
+		return nil, memInvalid("scope `%s` is not a workspace you belong to", p.Scope)
+	}
 	ms := c.s.cfg.MemoryStore
 	hits, err := ms.SearchAssistantMemory(ctx, c.m.id, memstore.Search{Query: p.Query, Kind: memstore.Kind(p.Kind),
-		Scope: domain.WorkspaceID(p.Scope), Audience: a})
+		Scope: domain.WorkspaceID(p.Scope), Audience: a, ReachOnly: true, Reached: reached})
 	if err != nil {
 		return nil, err
 	}

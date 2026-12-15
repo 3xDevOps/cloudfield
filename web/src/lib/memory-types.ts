@@ -43,7 +43,7 @@ export interface MemoryEntry {
   last_used_at?: string
   created_at: string
   updated_at: string
-  // The page fills these from the successor's read and the newest version.
+  // The page fills these from the successor's read and the newest version; a retire by the Assistant or the server leaves retired_why unset.
   superseded_by_path?: string
   retired_why?: 'expired' | 'removed'
 }

@@ -71,7 +71,7 @@ func TestMemoryIsolationAcrossMembers(t *testing.T) {
 		if _, err := db.KeepQuarantined(ctx, a, id, 1, "dev-a"); !isNotFound(err) {
 			t.Errorf("a keeps b's %s: %v", id, err)
 		}
-		if _, err := db.RetireMemoryEntry(ctx, a, id, memstore.ByAssistant, "old"); !isNotFound(err) {
+		if _, err := db.RetireMemoryEntry(ctx, a, id, memstore.Retire{By: memstore.ByAssistant, Reason: "old"}); !isNotFound(err) {
 			t.Errorf("a retires b's %s: %v", id, err)
 		}
 		if _, err := db.ReviewMemoryEntry(ctx, a, id, "retire", 1, "dev-a"); !isNotFound(err) {
@@ -99,8 +99,8 @@ func TestMemoryIsolationAcrossMembers(t *testing.T) {
 	if c, err := db.MemoryFolderCounts(ctx, a); err != nil || c.All != 0 || c.Active != 0 || c.ActiveBytes != 0 {
 		t.Errorf("a's counts = %+v, %v", c, err)
 	}
-	if n, err := db.AssistantWritesSince(ctx, a, time.Time{}); err != nil || n != 0 {
-		t.Errorf("a's assistant writes = %d, %v", n, err)
+	if w, err := db.AssistantWritesSince(ctx, a, time.Time{}); err != nil || len(w) != 0 {
+		t.Errorf("a's assistant writes = %v, %v", w, err)
 	}
 	if ch, err := db.MemoryChangesSince(ctx, a, time.Time{}); err != nil || len(ch) != 0 {
 		t.Errorf("a's changes = %+v, %v", ch, err)
@@ -498,5 +498,25 @@ func TestMemoryDeleteMemberPurgesAll(t *testing.T) {
 		if err := db.db.QueryRow(q).Scan(&n); err != nil || n != 0 {
 			t.Fatalf("%s = %d, %v", q, n, err)
 		}
+	}
+}
+
+// The Assistant's writes in the window are listed oldest first, so R-19
+// can name when the oldest counted one leaves it; a person's do not count.
+func TestAssistantWritesSinceListsOldestFirst(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	a, _ := memoryMembers(t, db)
+	for _, slug := range []string{"first", "second"} {
+		mustPut(t, db, a, memstore.Write{Kind: memstore.KindLesson, Slug: slug, Body: "x", WrittenBy: memstore.ByAssistant,
+			ChangedBy: memstore.ByAssistant, SourceKind: memstore.SourceMessage, Trust: memstore.LevelOwn})
+		time.Sleep(2 * time.Millisecond)
+	}
+	mustPut(t, db, a, memstore.Write{Kind: memstore.KindLesson, Slug: "by-person", Body: "x", WrittenBy: memstore.ByPerson,
+		ChangedBy: memstore.ByPerson, SourceKind: memstore.SourceSettings, Trust: memstore.LevelPerson})
+	w, err := db.AssistantWritesSince(ctx, a, time.Now().Add(-time.Hour))
+	if err != nil || len(w) != 2 || !w[0].Before(w[1]) {
+		t.Fatalf("writes = %v, %v; want two, oldest first", w, err)
 	}
 }

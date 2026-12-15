@@ -102,6 +102,10 @@ func (f *fakeRules) RemoveLapsedRule(_ context.Context, _ domain.MemberID, _ str
 	return f.record("remove", by), nil
 }
 
+func (f *fakeRules) KeepLapsedRule(_ context.Context, _ domain.MemberID, _ string, _ time.Time, _ *time.Time, _ string, by store.RuleActor, _ time.Time) (*store.MemberRule, error) {
+	return f.record("keep", by), nil
+}
+
 func (f *fakeRules) RulesForMemory(context.Context, domain.MemberID, time.Time) ([]memfile.Rule, []string, error) {
 	return nil, nil, nil
 }

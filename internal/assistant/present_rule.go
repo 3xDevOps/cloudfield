@@ -36,18 +36,18 @@ func (s *Service) SaveRuleRequest(ctx context.Context, member domain.MemberID, p
 	if origin.Door == protocol.AssistantDoorConnector || !havePrompt {
 		return refused(notPersonsTurn), nil
 	}
-	var body protocol.PresentRuleBody
-	if err := json.Unmarshal(raw, &body); err != nil {
-		return refused("body: " + err.Error()), nil
+	body, err := memberrule.ParseRuleBody(raw)
+	if err != nil {
+		return refused(err.Error()), nil
 	}
-	if _, err := quoted(prompt.Text, body.Words); err != nil {
+	if _, err = quoted(prompt.Text, body.Words); err != nil {
 		return refused(errText(err)), nil
 	}
 	reason := ""
 	if body.Reason != nil {
 		reason = body.Reason.Summary
 		if body.Reason.Quote != "" {
-			if _, err := quoted(prompt.Text, body.Reason.Quote); err != nil {
+			if _, err = quoted(prompt.Text, body.Reason.Quote); err != nil {
 				return refused("reason.quote: " + errText(err)), nil
 			}
 			reason = body.Reason.Quote
@@ -56,7 +56,7 @@ func (s *Service) SaveRuleRequest(ctx context.Context, member domain.MemberID, p
 	if hits := secretscan.Scan("", []byte(body.Words+"\n"+reason)); len(hits) > 0 {
 		return refused(fmt.Sprintf("rule refused: it looks like a secret (gitleaks rule %s); rules never hold credentials", hits[0].Kind)), nil
 	}
-	if err := memberrule.CheckDirection(body.Direction); err != nil {
+	if err = memberrule.CheckDirection(body.Direction); err != nil {
 		return refused(err.Error()), nil
 	}
 	m := s.member(member)

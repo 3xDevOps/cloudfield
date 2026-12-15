@@ -46,8 +46,8 @@ type memoryCall struct {
 }
 
 // memoryMethod registers a memory method that refuses a connector and a
-// connector client, a call with no signed-in device, and every call while
-// -assistant-memory is off.
+// connector client, a call with no person present (the person the rules
+// methods take), and every call while -assistant-memory is off.
 func memoryMethod[P any](name string, call func(context.Context, memoryCall, P) (any, error)) {
 	registerGuarded(name, permissions.View, nil, func(s *Server, ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 		if id, ok := ctx.Value(connIdentityKey{}).(connIdentity); (ok && id.connector != "") || domain.ViaFrom(ctx) != "" {
@@ -58,15 +58,15 @@ func memoryMethod[P any](name string, call func(context.Context, memoryCall, P) 
 		if !s.cfg.AssistantMemory && name != protocol.MethodAssistantMemoryForget {
 			return nil, switchedOff()
 		}
-		device := connDevice(ctx)
-		if device == "" {
+		device, ok := s.PersonPresent(ctx)
+		if !ok {
 			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: memstore.ErrNoDevice.Error()}
 		}
 		p, perr := decodeParams[P](raw)
 		if perr != nil {
 			return nil, perr
 		}
-		out, err := call(ctx, memoryCall{s: s, member: member, device: string(device)}, p)
+		out, err := call(ctx, memoryCall{s: s, member: member, device: device}, p)
 		if err != nil {
 			return nil, memoryError(err)
 		}

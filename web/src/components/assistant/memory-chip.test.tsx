@@ -55,6 +55,11 @@ describe('the memory chip', () => {
     await waitFor(() => expect(screen.getByRole('alert').textContent).toBe(refusal))
   })
 
+  it('offers no Undo on a rule’s words', () => {
+    render(<MemoryChip memory={chip({ path: 'rules/ask-before-migrations.md' })} />)
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
+  })
+
   it('Review opens the entries waiting in Settings → Memory', () => {
     render(<MemoryChip memory={chip({ state: 'quarantined' })} />)
     fireEvent.click(screen.getByRole('button', { name: 'Review' }))

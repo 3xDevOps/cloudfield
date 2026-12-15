@@ -57,15 +57,20 @@ type savedCall struct {
 	body       string
 }
 
-// fakeSaver answers every rule request with result, recording each call.
+// fakeSaver answers every rule request with result, recording each call;
+// during, when set, runs inside each call.
 type fakeSaver struct {
 	result protocol.PresentRuleResult
 	calls  []savedCall
+	during func(requestID string)
 }
 
 func (f *fakeSaver) SaveRuleRequest(_ context.Context, member domain.MemberID, prompt acphost.UserMessage, havePrompt bool,
 	_ protocol.AssistantOrigin, requestID string, body json.RawMessage) (protocol.PresentRuleResult, error) {
 	f.calls = append(f.calls, savedCall{member, prompt, havePrompt, requestID, string(body)})
+	if f.during != nil {
+		f.during(requestID)
+	}
 	return f.result, nil
 }
 
@@ -248,6 +253,52 @@ func TestPresentRefusalIsFinalForItsKey(t *testing.T) {
 	later, perr := f.svc.Present(context.Background(), f.call(f.a), f.params("late", "ask me about database migrations first"))
 	if perr != nil || later != limited {
 		t.Fatalf("after the limit cleared = %+v, %+v; want %+v", later, perr, limited)
+	}
+}
+
+// A refused rule request keeps its refusal and payload hash, never its
+// body, and holds no body while it is decided.
+func TestRuleRequestRefusedKeepsNoBody(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	var held []string
+	f.saver.during = func(id string) {
+		row, err := f.db.PresentRequest(ctx, f.a, id)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		held = append(held, row.Body)
+	}
+	f.saver.result = protocol.PresentRuleResult{State: protocol.PresentRefused,
+		Reason: "rule refused: it looks like a secret (gitleaks rule generic-api-key); rules never hold credentials"}
+	res, perr := f.svc.Present(ctx, f.call(f.a), f.params("k1", "ask me about database migrations first"))
+	if perr != nil || res.State != protocol.PresentRefused {
+		t.Fatalf("got %+v, %+v", res, perr)
+	}
+	row, err := f.db.PresentRequest(ctx, f.a, res.RequestID)
+	if err != nil || row.Body != "" || row.Refusal != res.Reason || row.PayloadHash == "" {
+		t.Fatalf("stored %+v, %v; want the refusal and the hash, no body", row, err)
+	}
+	if len(held) != 1 || held[0] != "" {
+		t.Fatalf("bodies held while deciding = %q, want one empty", held)
+	}
+	if again, aperr := f.svc.Present(ctx, f.call(f.a), f.params("k1", "ask me about database migrations first")); aperr != nil || again.Reason != res.Reason {
+		t.Fatalf("replay = %+v, %+v; want the refusal", again, aperr)
+	}
+
+	f.saver.result, f.saver.during = protocol.PresentRuleResult{State: protocol.PresentParked}, nil
+	for i := range protocol.PresentMaxPerHour {
+		if _, nperr := f.svc.Present(ctx, f.call(f.a), f.params("n"+string(rune('a'+i)), "ask me about database migrations first")); nperr != nil {
+			t.Fatal(nperr)
+		}
+	}
+	limited, perr := f.svc.Present(ctx, f.call(f.a), f.params("late", "ask me about database migrations first"))
+	if perr != nil || limited.Limit != protocol.PresentLimitPerHour {
+		t.Fatalf("got %+v, %+v", limited, perr)
+	}
+	if row, err = f.db.PresentRequest(ctx, f.a, limited.RequestID); err != nil || row.Body != "" || row.PayloadHash == "" {
+		t.Fatalf("stored over the limit %+v, %v; want the hash, no body", row, err)
 	}
 }
 

@@ -12,12 +12,15 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/memstore"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// memStore's conversation never read a private note.
+// memStore's conversation never read a private note or its memory.
 func (*memStore) PrivateRead(context.Context, domain.MemberID) (bool, error) { return false, nil }
+
+func (*memStore) MemoryRead(context.Context, domain.MemberID) (bool, error) { return false, nil }
 
 // privateMark is whether the member's conversation read a private note,
 // or the error reading it.
@@ -255,5 +258,93 @@ func TestPrivateReadNoWaitWithoutItem(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// After the switch is turned off, a conversation that read a private note
+// while it was on still gets a card, hidden from connectors, for a call
+// auto-approval would pass.
+func TestPrivateReadGateHoldsAfterSwitchOff(t *testing.T) {
+	f := newStoreMemFixture(t)
+	ctx := t.Context()
+	a := f.a.m.id
+	if _, err := f.db.PutMemoryEntry(ctx, a, memstore.Write{Kind: memstore.KindPrivate, Slug: "review-talk",
+		Body: "# Review talk\nthe thetaword appointment is on friday", WrittenBy: memstore.ByPerson,
+		SourceKind: memstore.SourceSettings, Trust: memstore.LevelPerson}); err != nil {
+		t.Fatal(err)
+	}
+	if _, perr := f.a.read("private/review-talk.md"); perr != nil {
+		t.Fatal(perr)
+	}
+	if err := f.db.PutAssistantSettings(ctx, a, store.AssistantSettings{AutoApprove: true}); err != nil {
+		t.Fatal(err)
+	}
+	off := New(Config{Dir: t.TempDir(), Store: f.db, Host: &fakeHost{}, MemoryIndex: StoreMemory{DB: f.db}, Rules: f.db,
+		Caller: func(domain.MemberID) tools.Caller { return f.next }})
+	t.Cleanup(func() { _ = off.Close() })
+	card, err := decideCall(t, off, inTurn(off.member(a)), messageRun())
+	if card == nil || card.PrivateRead != privateReadReason || !card.ConnectorHidden || err == nil {
+		t.Fatalf("switch off after on: card %+v, err %v; want a private-read card hidden from connectors", card, err)
+	}
+}
+
+// A connector turn's card from a conversation that read the member's
+// memory, or one showing a rule's words, is decided only in Cloudfield,
+// also once the conversation's mark is gone; any other card is shown.
+func TestConnectorCardHiddenAfterMemoryReadOrRuleWords(t *testing.T) {
+	f := newStoreMemFixture(t)
+	ctx := t.Context()
+	a, b := f.a.m.id, f.b.m.id
+	if _, err := f.db.PutMemoryEntry(ctx, a, memstore.Write{Kind: memstore.KindProcedure, Slug: "release",
+		Body: "# Release steps\ntag, wait for CI, promote", WrittenBy: memstore.ByPerson,
+		SourceKind: memstore.SourceSettings, Trust: memstore.LevelPerson}); err != nil {
+		t.Fatal(err)
+	}
+	if _, perr := f.a.read("procedures/release.md"); perr != nil {
+		t.Fatal(perr)
+	}
+	if _, err := f.db.AddMemberRule(ctx, store.RuleWrite{Member: b, Words: "keep every summary under five lines", Source: "settings",
+		SaidAt: time.Now(), Actor: store.RuleActor{Via: "dashboard"}}); err != nil {
+		t.Fatal(err)
+	}
+	svc := New(Config{Dir: t.TempDir(), Store: f.db, Host: &fakeHost{}, Memory: true, MemoryStore: StoreMemory{DB: f.db}, Rules: f.db,
+		Caller: func(domain.MemberID) tools.Caller { return f.next }})
+	t.Cleanup(func() { _ = svc.Close() })
+	card := func(member domain.MemberID, message string) ConnectorCard {
+		t.Helper()
+		m := inTurn(svc.member(member))
+		m.mu.Lock()
+		m.origin = ConnectorOrigin("ChatGPT", "con-1", "grant-1", []string{"write"})
+		m.mu.Unlock()
+		params, _ := json.Marshal(map[string]string{"run_id": "run-1", "message": message})
+		_ = svc.approver(m)(ctx, protocol.AssistantConfirmation{Method: protocol.MethodRunInject, Summary: "Message run-1", Params: params})
+		var raised protocol.AssistantConfirmation
+		for _, c := range pendingCards(t, svc, m) {
+			if strings.Contains(string(c.Params), message) {
+				raised = c
+			}
+		}
+		// The member's next conversation session holds no mark.
+		if err := f.db.PutAssistantSession(ctx, &store.AssistantSession{MemberID: member, Agent: "claude", HarnessSessionID: "sess-next-" + string(member)}); err != nil {
+			t.Fatal(err)
+		}
+		c, err := svc.Card(ctx, member, raised.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := svc.connectorCard(ctx, member, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := card(a, "tag, wait for CI, promote"); !got.AetherOnly || got.Text != "" {
+		t.Fatalf("card after a memory read = %+v; want it decided only in Cloudfield", got)
+	}
+	if got := card(b, "I will keep every summary under five lines"); !got.AetherOnly || got.Text != "" {
+		t.Fatalf("card showing a rule's words = %+v; want it decided only in Cloudfield", got)
+	}
+	if got := card(b, "the build is green"); got.AetherOnly || got.Text == "" {
+		t.Fatalf("card with nothing remembered = %+v; want its text shown", got)
 	}
 }

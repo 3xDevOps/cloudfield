@@ -51,6 +51,16 @@ describe('Quarantined and Keep or remove', () => {
     await waitFor(() => expect(server.entries().find((e) => e.id === 'mem-quar')?.state).toBe('active'))
   })
 
+  it("Keep that the server refuses shows the server's error and keeps the entry open", async () => {
+    const server = show(':quarantined')
+    fireEvent.click(await screen.findByRole('button', { name: /context\/payment-api-upgrade\.md/ }))
+    const reader = await screen.findByRole('article', { name: 'context/payment-api-upgrade.md' })
+    server.entries().find((e) => e.id === 'mem-quar')!.version = 2
+    fireEvent.click(within(reader).getByRole('button', { name: 'Keep' }))
+    expect((await within(reader).findByRole('alert')).textContent).toBe('entry mem-quar changed since you saw it, so nothing was changed; reload it')
+    expect(screen.getByRole('article', { name: 'context/payment-api-upgrade.md' })).toBeDefined()
+  })
+
   it('lists each entry to review with its reason, Keep and Remove', async () => {
     const server = show(':review')
     const list = await screen.findByRole('list', { name: 'Keep or remove' })
@@ -69,5 +79,17 @@ describe('Quarantined and Keep or remove', () => {
     const listed = await listEntries(fakeApi({ ...server.api }), reviewKey, Date.parse('2026-12-14T10:00:00Z'))
     expect(listed.map((e) => [e.id, unusedDays(e, Date.parse('2026-12-14T10:00:00Z'))])).toEqual([['mem-never', 135], ['mem-old', 74]])
     expect(server.api.assistantMemoryList).toHaveBeenCalledWith({ folder: 'context', state: 'active', page: undefined })
+  })
+
+  it('never offers a rule or a decision to keep or remove', async () => {
+    const old = { created_at: '2026-08-01T10:00:00Z' }
+    const server = memoryServer([
+      memoryEntry({ path: 'rules/ask-before-migrations.md', id: 'mem-rule', rule_id: 'rul-1', ...old }),
+      memoryEntry({ path: 'decisions/checkout-cookie-name.md', id: 'mem-dec', written_by: 'server', trust: 'server', ...old }),
+      memoryEntry({ path: 'context/rule-shaped.md', id: 'mem-ctx-rule', kind: 'rule', ...old }),
+      memoryEntry({ path: 'procedures/never.md', id: 'mem-never', ...old }),
+    ])
+    const listed = await listEntries(fakeApi({ ...server.api }), reviewKey, Date.parse('2026-12-14T10:00:00Z'))
+    expect(listed.map((e) => e.id)).toEqual(['mem-never'])
   })
 })

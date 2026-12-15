@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
 	"sort"
@@ -85,7 +86,7 @@ const memoryReviewAge = 60 * 24 * time.Hour
 func (d *DB) MemoryFolderCounts(ctx context.Context, member domain.MemberID) (memstore.Counts, error) {
 	var c memstore.Counts
 	rows, err := d.db.QueryContext(ctx, `SELECT kind, state, count(*), COALESCE(sum(length(CAST(body AS BLOB))), 0),
-		COALESCE(sum(state = 'active' AND COALESCE(last_used_at, created_at) < ?), 0)
+		COALESCE(sum(state = 'active' AND kind NOT IN ('rule', 'decision') AND COALESCE(last_used_at, created_at) < ?), 0)
 		FROM assistant_memory WHERE member_id = ? GROUP BY kind, state`,
 		time.Now().Add(-memoryReviewAge).UnixMilli(), member)
 	if err != nil {
@@ -147,6 +148,13 @@ func (d *DB) SearchAssistantMemory(ctx context.Context, member domain.MemberID, 
 		phrases[i] = ftsPhrase(w)
 	}
 	where, args := memoryFilters(filter, q.Kind, q.State, q.Scope)
+	if q.ReachOnly {
+		reached, jerr := json.Marshal(append([]domain.WorkspaceID{}, q.Reached...))
+		if jerr != nil {
+			return nil, jerr
+		}
+		where, args = where+` AND (m.workspace_id IS NULL OR m.workspace_id IN (SELECT value FROM json_each(?)))`, append(args, string(reached))
+	}
 	rows, err := d.db.QueryContext(ctx, `SELECT `+memoryColumns+` FROM assistant_memory_fts f
 		JOIN assistant_memory m ON m.rowid = f.rowid
 		WHERE assistant_memory_fts MATCH ? AND m.member_id = ? AND `+where+`

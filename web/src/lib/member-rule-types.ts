@@ -28,6 +28,8 @@ export interface MemberRule {
   sentence?: string
   workspace_id?: string
   workspace_name?: string
+  /** Scoped to a workspace the member no longer reaches; `workspace_name` is then absent. */
+  unreached?: boolean
   /** A root session: the rule covers that session tree only. */
   work_id?: string
   work_name?: string
@@ -53,8 +55,14 @@ export interface MemberRule {
   keeps_history: boolean
   /** Rows in its supersede chain, itself included. */
   versions: number
+  /** The rules/ entry holding its words, which Forget of the words names; none on a held rule. */
+  entry_id?: string
+  entry_version?: number
+  entry_path?: string
   created_at: string
   changed_at: string
+  /** Approval rules (`assistant.rules` ids) this enforced narrowing asks before, though they would pass the call. */
+  overrides?: string[]
 }
 
 export interface MemberRuleBudget {

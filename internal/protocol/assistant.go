@@ -130,6 +130,11 @@ type AssistantConfirmation struct {
 	// call had read a private note. Such a card is decided only in a
 	// Cloudfield client, and its notification never shows the call's text.
 	PrivateRead string `json:"private_read,omitempty"`
+	// ConnectorHidden means that when the card was raised its conversation
+	// had read the member's memory or a private note, or the card showed a
+	// rule's words or a title the memory index lists. A connector is not
+	// shown its text and cannot decide it.
+	ConnectorHidden bool `json:"connector_hidden,omitempty"`
 }
 
 // States of an assistant approval card. Approved is the decision; running

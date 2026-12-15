@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { ApiError } from '@/lib/api'
 import type { AssistantStatus } from '@/lib/assistant-types'
 import { SettingsRoute } from '@/routes/settings'
 import { memorySwitchLabel, parseAddress } from '@/routes/settings/memory-browser'
@@ -6,6 +7,7 @@ import { MemorySection } from '@/routes/settings/memory'
 import { useStore } from '@/store'
 import { alice, fakeApi, serverInfo, workspace } from '@/test/fixtures'
 import { memoryEntry, memoryServer, sampleEntries, shop } from '@/test/memory-fake'
+import { atViewport } from '@/test/viewport'
 
 function seed(entry?: string) {
   useStore.setState({
@@ -120,6 +122,43 @@ describe('Settings › Memory with the Assistant memory', () => {
     expect(await screen.findByRole('heading', { name: 'Nothing remembered yet' })).toBeDefined()
   })
 
+  it('a saved preference, kept as a rule, is remembered and not first use', async () => {
+    show(memoryServer([memoryEntry({ path: 'rules/preference-abc.md', id: 'pref-abc', rule_id: 'rul-abc', body: 'Prefer table output' })]))
+    await waitFor(() => expect(folderNames()).toContain('Rules, 1 entry'))
+    expect(screen.queryByRole('heading', { name: 'Nothing remembered yet' })).toBeNull()
+  })
+
+  it("a preference's link opens the rule it is kept as, in place of the link", async () => {
+    seed('pref-abc')
+    show(memoryServer([memoryEntry({ path: 'rules/preference-abc.md', id: 'pref-abc', rule_id: 'rul-abc', body: 'Prefer table output' })]))
+    await waitFor(() => expect(useStore.getState().route.params).toEqual({ section: 'rules', entry: 'rul-abc' }))
+    expect(new URL(window.location.href).searchParams.get('entry')).toBe('rul-abc')
+  })
+
+  it("an entry's id in the link opens the entry by its path", async () => {
+    seed('mem-rel')
+    show()
+    await waitFor(() => expect(useStore.getState().route.params).toEqual({ section: 'memory', entry: 'procedures/release-checklist.md' }))
+  })
+
+  it("a forgotten preference's link names it missing", async () => {
+    seed('pref-gone')
+    show()
+    expect(await screen.findByText('That entry does not exist. It may have been forgotten.')).toBeDefined()
+  })
+
+  it("a link the server refuses shows the server's error", async () => {
+    seed('pref-abc')
+    show(memoryServer(), { assistantMemoryRead: vi.fn(async () => { throw new ApiError(400, 'path pref-abc: write folder/slug.md') }) })
+    expect(await screen.findByText('path pref-abc: write folder/slug.md')).toBeDefined()
+  })
+
+  it('on a phone the privacy line says who else can read memory as text', async () => {
+    atViewport(390, { pointer: 'coarse' })
+    show()
+    expect(await screen.findByText('Teammates and admins cannot read it. Server operators can read the server database.')).toBeDefined()
+  })
+
   it('names a missing entry the same as a forgotten one', async () => {
     seed('procedures/gone.md')
     show()
@@ -174,5 +213,6 @@ describe('Settings › Memory with the Assistant memory', () => {
     expect(parseAddress(':quarantined')).toEqual({ list: ':quarantined' })
     expect(parseAddress('procedures/release-checklist.md@2')).toEqual({ list: 'procedures/', path: 'procedures/release-checklist.md', history: true, version: 2 })
     expect(parseAddress('procedures/release-checklist.md@')).toEqual({ list: 'procedures/', path: 'procedures/release-checklist.md', history: true })
+    expect(parseAddress('pref-abc')).toEqual({ id: 'pref-abc' })
   })
 })

@@ -132,6 +132,50 @@ func TestMemoryMethodsRefuseConnectorAndNoDevice(t *testing.T) {
 	}
 }
 
+// The memory methods take the same person as the rules methods: the
+// member's own untagged tailnet node counts; an unmarked in-process call
+// does not.
+func TestMemoryMethodsTakeThePersonTheRulesMethodsTake(t *testing.T) {
+	t.Parallel()
+	who := &fakeWhoIs{}
+	e := newTestEnv(t, func(c *Config) {
+		db, ok := testDBOK(c.Store)
+		if !ok {
+			t.Fatalf("store is %T, want *store.DB", c.Store)
+		}
+		c.AssistantMemory, c.WhoIs = true, who
+		db.SetAssistantMemory(true)
+		c.Services.Preferences = preference.New(db, filepath.Join(t.TempDir(), "preference-tombstones"))
+	})
+	m := addTailnetMember(t, e, "tina@example.com", domain.RoleCollaborator)
+	who.set(WhoIsIdentity{Login: "tina@example.com", NodeID: "nLaptop"}, nil)
+	member, node, err := e.srv.TailnetNode(context.Background(), "100.64.0.7:41000")
+	if err != nil || member.ID != m.ID {
+		t.Fatalf("tailnet node = %+v, %v", member, err)
+	}
+	dash := e.srv.TailnetLocal(m.ID, node)
+	raw, perr := dash.Call(t.Context(), protocol.MethodAssistantMemoryEdit, json.RawMessage(`{"path":"lessons/flaky-ci.md","body":"retry the release job once"}`))
+	if perr != nil {
+		t.Fatalf("add from the tailnet dashboard = %v", perr)
+	}
+	var added protocol.AssistantMemoryEntryResult
+	if err = json.Unmarshal(raw, &added); err != nil {
+		t.Fatal(err)
+	}
+	if _, perr = dash.Call(t.Context(), protocol.MethodAssistantMemoryList, json.RawMessage(`{"folder":"lessons"}`)); perr != nil {
+		t.Fatalf("list from the tailnet dashboard = %v", perr)
+	}
+	forget := fmt.Sprintf(`{"id":%q,"expected_version":%d,"confirm":true}`, added.Entry.ID, added.Entry.Version)
+	if _, perr = dash.Call(t.Context(), protocol.MethodAssistantMemoryForget, json.RawMessage(forget)); perr != nil {
+		t.Fatalf("forget from the tailnet dashboard = %v", perr)
+	}
+	for name, l := range map[string]*Local{"Local": e.srv.Local(m.ID), "AssistantLocal": e.srv.AssistantLocal(m.ID)} {
+		if _, perr = l.Call(t.Context(), protocol.MethodAssistantMemoryList, json.RawMessage(`{}`)); perr == nil || perr.Code != protocol.CodeDenied {
+			t.Errorf("%s = %v, want denied", name, perr)
+		}
+	}
+}
+
 func TestMemoryMethodsSwitchOff(t *testing.T) {
 	t.Parallel()
 	e := newAssistantMemoryEnv(t, false)

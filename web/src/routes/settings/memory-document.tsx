@@ -123,6 +123,9 @@ export function PathHeading({ entry, heading }: { entry: MemoryEntry; heading: R
   )
 }
 
+/** Above the app's phone tab bar, which stays reachable, or above the safe area where the tab bar is hidden. */
+const aboveTabBar = { bottom: 'var(--phone-tabs-height, env(safe-area-inset-bottom))' }
+
 export type DocumentActions = {
   onEdit: (body: string) => Promise<void>
   onShare: (share: Exclude<MemoryShare, 'private'>) => Promise<void>
@@ -161,8 +164,17 @@ export function MemoryDocument({ entry, folder, phone, assistantOn, workspace, l
   const canEdit = folder.edit && current
   const hasHistory = entry.version > 1
   const canForget = !readOnly
+  const [keepError, setKeepError] = useState<{ id: string; error: string } | null>(null)
 
   if (quarantined) {
+    const keep = async () => {
+      setKeepError(null)
+      try {
+        await actions.onKeep()
+      } catch (err) {
+        setKeepError({ id: entry.id, error: errorSentence(err) })
+      }
+    }
     return (
       <article aria-label={entry.path} className="flex min-w-0 flex-col gap-4">
         <div className="flex flex-col gap-1">
@@ -178,9 +190,10 @@ export function MemoryDocument({ entry, folder, phone, assistantOn, workspace, l
         <CodeBlock className="whitespace-pre-wrap [overflow-wrap:anywhere]">{entry.body}</CodeBlock>
         <p className="text-ui-sm text-muted">Not used and not shared until you keep it. No work waits on it.</p>
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" variant="secondary" className={cn(phone && 'h-11 flex-1')} onClick={() => void actions.onKeep()}>Keep</Button>
+          <Button size="sm" variant="secondary" className={cn(phone && 'h-11 flex-1')} onClick={() => void keep()}>Keep</Button>
           <Button size="sm" variant="ghost" className={cn(phone && 'h-11 flex-1')} onClick={actions.onDrop}>Drop</Button>
         </div>
+        {keepError?.id === entry.id && <Callout tone="failed" role="alert">{keepError.error}</Callout>}
       </article>
     )
   }
@@ -199,7 +212,9 @@ export function MemoryDocument({ entry, folder, phone, assistantOn, workspace, l
         <Callout tone="neutral">
           {entry.retired_why === 'removed'
             ? `Retired on ${memoryDate(entry.updated_at, new Date(), false)}: you removed it.`
-            : `Retired on ${memoryDate(entry.updated_at, new Date(), false)}: its end date passed. Your Assistant no longer loads it.`}
+            : entry.retired_why === 'expired'
+              ? `Retired on ${memoryDate(entry.updated_at, new Date(), false)}: its end date passed. Your Assistant no longer loads it.`
+              : `Retired on ${memoryDate(entry.updated_at, new Date(), false)}. Your Assistant no longer loads it.`}
         </Callout>
       )}
       <div className="flex flex-col gap-1">
@@ -237,13 +252,13 @@ export function MemoryDocument({ entry, folder, phone, assistantOn, workspace, l
               <Button variant="link" className="text-ui-sm" onClick={actions.onShowNew}>Show the new version</Button>
             </p>
           )}
-          <ShareControl key={`${entry.id}@${entry.version}`} entry={entry} workspace={workspace} lookups={lookups} readOnly={readOnly || !current} onShare={actions.onShare} />
+          <ShareControl key={`${entry.id}@${entry.version}`} entry={entry} workspace={workspace} lookups={lookups} readOnly={readOnly || !current || entry.kind === 'rule'} onShare={actions.onShare} />
           <div className="border-t border-seam pt-4">
             <Markdown text={entry.body} overrides={bodyOverrides} />
           </div>
           <HeaderFields entry={entry} workspace={workspace} />
           {phone && (canEdit || hasHistory || canForget) && (
-            <div role="toolbar" aria-label="Entry actions" className="fixed inset-x-0 bottom-0 z-10 flex border-t border-seam bg-chrome px-2 pb-[env(safe-area-inset-bottom)]">
+            <div role="toolbar" aria-label="Entry actions" className="fixed inset-x-0 z-10 flex border-t border-seam bg-chrome px-2" style={aboveTabBar}>
               {canEdit && <Button ref={editButton} variant="ghost" className={barButton} onClick={() => setEditing(true)}><Pencil />Edit</Button>}
               {hasHistory && <Button variant="ghost" className={barButton} aria-label={historyLabel} onClick={actions.onHistory} data-history><History />History</Button>}
               {canForget && <Button variant="ghost" className={barButton} aria-label={forgetLabel} onClick={actions.onForget} data-forget><Trash2 />Forget</Button>}

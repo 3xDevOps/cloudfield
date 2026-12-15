@@ -80,6 +80,10 @@ type Config struct {
 	// MemoryStore keeps the members' memory entries; the memory tools need
 	// it and Memory.
 	MemoryStore MemoryStore
+	// MemoryNeverOn means -assistant-memory was never on: no entry, rule or
+	// conversation mark exists, so connector replies and confirmed calls
+	// read none.
+	MemoryNeverOn bool
 	// ConnectorScopes names the connector scopes, any one of which lets a
 	// connector call method; none for a method no connector may call.
 	ConnectorScopes func(method string) []string

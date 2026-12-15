@@ -27,11 +27,11 @@ type AssistantMemoryStore interface {
 	TouchMemoryEntries(ctx context.Context, member domain.MemberID, ids []string, at time.Time) error
 	SetMemoryShare(ctx context.Context, member domain.MemberID, id string, share memstore.Share, expectVersion int, device string) (memstore.Entry, error)
 	KeepQuarantined(ctx context.Context, member domain.MemberID, id string, expectVersion int, device string) (memstore.Entry, error)
-	RetireMemoryEntry(ctx context.Context, member domain.MemberID, id, by, reason string) (memstore.Entry, error)
+	RetireMemoryEntry(ctx context.Context, member domain.MemberID, id string, r memstore.Retire) (memstore.Entry, error)
 	ReviewMemoryEntry(ctx context.Context, member domain.MemberID, id, action string, expectVersion int, device string) (memstore.Entry, error)
 	UndoMemoryWrite(ctx context.Context, member domain.MemberID, id string, version int, device string) (memstore.Entry, error)
 	SharedMemoryEntries(ctx context.Context, owner domain.MemberID, ws domain.WorkspaceID, q memstore.SharedQuery) ([]memstore.Entry, error)
-	AssistantWritesSince(ctx context.Context, member domain.MemberID, since time.Time) (int, error)
+	AssistantWritesSince(ctx context.Context, member domain.MemberID, since time.Time) ([]time.Time, error)
 	MemoryChangesSince(ctx context.Context, member domain.MemberID, t time.Time) ([]memstore.Change, error)
 	SetMemoryHistory(ctx context.Context, member domain.MemberID) error
 	MemoryForgetPreview(ctx context.Context, member domain.MemberID, id string, expectVersion int) (memstore.ForgetPreview, error)
@@ -449,8 +449,11 @@ func (d *DB) EditMemoryEntry(ctx context.Context, member domain.MemberID, id str
 	}, memstore.ByPerson, ed.Device)
 }
 
-func (d *DB) RetireMemoryEntry(ctx context.Context, member domain.MemberID, id, by, reason string) (memstore.Entry, error) {
-	_, cur, err := d.changeMemoryEntry(ctx, member, id, -1, func(_ *sql.Tx, e memstore.Entry) (memstore.Entry, string, error) {
+func (d *DB) RetireMemoryEntry(ctx context.Context, member domain.MemberID, id string, r memstore.Retire) (memstore.Entry, error) {
+	_, cur, err := d.changeMemoryEntry(ctx, member, id, r.ExpectedVersion, func(tx *sql.Tx, e memstore.Entry) (memstore.Entry, string, error) {
+		if err := ruleOrDecision(e.Kind); err != nil {
+			return e, "", err
+		}
 		if e.State == memstore.StateRetired {
 			return e, "", entryStale(id)
 		}
@@ -458,17 +461,26 @@ func (d *DB) RetireMemoryEntry(ctx context.Context, member domain.MemberID, id, 
 		if e.Share == memstore.ShareShareable {
 			e.Share = memstore.ShareMine
 		}
-		if reason != "" {
-			e.Reason, e.ReasonBy = reason, by
+		if r.Reason != "" {
+			e.Reason, e.ReasonBy = r.Reason, r.By
+			touched, err := touchedPrivateTx(ctx, tx, member, memstore.Write{FromConversation: r.FromConversation})
+			if err != nil {
+				return e, "", err
+			}
+			e.TouchedPrivate = e.TouchedPrivate || touched
 		}
 		return e, memstore.ChangeRetire, nil
-	}, by, "")
+	}, r.By, "")
 	return cur, err
 }
 
 // ReviewMemoryEntry is Keep or remove on the Memory page: keep marks the
-// active entry used now; retire retires it. Neither purges.
+// active entry used now; retire retires it. Neither purges. Rules and
+// decisions are never offered: a rule changes on the Rules page only.
 func (d *DB) ReviewMemoryEntry(ctx context.Context, member domain.MemberID, id, action string, expectVersion int, device string) (memstore.Entry, error) {
+	if err := notRuleOrDecision(ctx, d.db, member, id); err != nil {
+		return memstore.Entry{}, err
+	}
 	switch action {
 	case "keep":
 		tx, err := d.db.BeginTx(ctx, nil)
@@ -509,6 +521,32 @@ func (d *DB) ReviewMemoryEntry(ctx context.Context, member domain.MemberID, id, 
 		return cur, err
 	}
 	return memstore.Entry{}, memstore.ErrReviewAction
+}
+
+// notRuleOrDecision refuses a generic entry change to the member's rule or
+// decision id.
+func notRuleOrDecision(ctx context.Context, q queryRower, member domain.MemberID, id string) error {
+	var kind string
+	err := q.QueryRowContext(ctx, `SELECT kind FROM assistant_memory WHERE member_id = ? AND id = ?`, member, id).Scan(&kind)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return entryNotFound(id)
+	case err != nil:
+		return fmt.Errorf("store: read memory entry kind: %w", err)
+	}
+	return ruleOrDecision(memstore.Kind(kind))
+}
+
+// ruleOrDecision refuses a generic entry change to a rule, which changes
+// with its rule only, or to a decision, which the server writes.
+func ruleOrDecision(k memstore.Kind) error {
+	switch k {
+	case memstore.KindRule:
+		return memstore.ErrEditRule
+	case memstore.KindDecision:
+		return memstore.ErrEditDecision
+	}
+	return nil
 }
 
 // KeepQuarantined makes the person's quarantined entry active. An active
@@ -561,14 +599,27 @@ func (d *DB) TouchMemoryEntries(ctx context.Context, member domain.MemberID, ids
 	return nil
 }
 
-func (d *DB) AssistantWritesSince(ctx context.Context, member domain.MemberID, since time.Time) (int, error) {
-	var n int
-	if err := d.db.QueryRowContext(ctx, `SELECT count(*) FROM assistant_memory_versions v
+func (d *DB) AssistantWritesSince(ctx context.Context, member domain.MemberID, since time.Time) ([]time.Time, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT v.created_at FROM assistant_memory_versions v
 		JOIN assistant_memory m ON m.id = v.entry_id
-		WHERE m.member_id = ? AND v.changed_by = 'assistant' AND v.created_at >= ?`, member, since.UnixMilli()).Scan(&n); err != nil {
-		return 0, fmt.Errorf("store: assistant memory writes: %w", err)
+		WHERE m.member_id = ? AND v.changed_by = 'assistant' AND v.created_at >= ?
+		ORDER BY v.created_at`, member, since.UnixMilli())
+	if err != nil {
+		return nil, fmt.Errorf("store: assistant memory writes: %w", err)
 	}
-	return n, nil
+	defer rows.Close() //nolint:errcheck // read-only iteration
+	var out []time.Time
+	for rows.Next() {
+		var ms int64
+		if err = rows.Scan(&ms); err != nil {
+			return nil, fmt.Errorf("store: assistant memory writes: %w", err)
+		}
+		out = append(out, time.UnixMilli(ms).UTC())
+	}
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: assistant memory writes: %w", err)
+	}
+	return out, nil
 }
 
 // SetMemoryHistory opts the member into versions of entries from before

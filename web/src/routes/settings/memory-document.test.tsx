@@ -3,6 +3,7 @@ import { MemorySection } from '@/routes/settings/memory'
 import { useStore } from '@/store'
 import { fakeApi, serverInfo } from '@/test/fixtures'
 import { memoryEntry, memoryServer, sampleEntries, shop } from '@/test/memory-fake'
+import { atViewport } from '@/test/viewport'
 
 function show(entry: string, server = memoryServer()) {
   useStore.setState({
@@ -98,5 +99,29 @@ describe('MemoryDocument', () => {
     show('context/gone.md', server)
     expect(await screen.findByText('Retired on 30 Nov: you removed it.')).toBeDefined()
     expect(server.api.assistantMemoryHistory).toHaveBeenCalledWith({ id: 'mem-gone' })
+  })
+
+  it("on a phone the entry's action bar sits above the app's tab bar", async () => {
+    atViewport(390, { pointer: 'coarse' })
+    show('procedures/release-checklist.md')
+    const bar = await screen.findByRole('toolbar', { name: 'Entry actions' })
+    expect(bar.style.bottom).toBe('var(--phone-tabs-height, env(safe-area-inset-bottom))')
+  })
+
+  it('says you removed a retired entry only when you retired it', async () => {
+    const server = memoryServer([memoryEntry({ path: 'context/gone.md', id: 'mem-gone', state: 'retired', updated_at: '2026-11-30T10:00:00Z' })])
+    server.api.assistantMemoryHistory.mockResolvedValue({ id: 'mem-gone', path: 'context/gone.md', versions: [
+      { version: 2, change: 'retire', body: 'A note.', state: 'retired', share: 'mine', written_by: 'assistant', source: 'message:msg-1', trust: 'person', changed_by: 'assistant', created_at: '2026-11-30T10:00:00Z' },
+    ] })
+    show('context/gone.md', server)
+    expect(await screen.findByText('Retired on 30 Nov. Your Assistant no longer loads it.')).toBeDefined()
+    expect(screen.queryByText(/you removed it/)).toBeNull()
+  })
+
+  it("offers no share choice on a rule's words", async () => {
+    show('rules/ask-before-migrations.md', memoryServer([memoryEntry({ path: 'rules/ask-before-migrations.md', id: 'mem-rule', rule_id: 'rul-1', workspace_id: shop.id })]))
+    expect(await screen.findByRole('heading', { name: 'rules/ask-before-migrations.md' })).toBeDefined()
+    expect(screen.queryByRole('radiogroup', { name: 'Who can read it' })).toBeNull()
+    expect(screen.getByText('Who can read it')).toBeDefined()
   })
 })

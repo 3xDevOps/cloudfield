@@ -317,7 +317,8 @@ func (d *DB) PreferenceTimes(ctx context.Context, ids []string) (map[string]time
 	}
 	rows, err := d.db.QueryContext(ctx,
 		`SELECT id, updated_at FROM member_preferences WHERE id IN (?`+strings.Repeat(", ?", len(ids)-1)+`)
-		 UNION ALL SELECT id, updated_at FROM assistant_memory WHERE id IN (?`+strings.Repeat(", ?", len(ids)-1)+`)`, append(args, args...)...)
+		 UNION ALL SELECT id, updated_at FROM assistant_memory WHERE id IN (?`+strings.Repeat(", ?", len(ids)-1)+`)
+		   AND id NOT IN (SELECT id FROM member_preferences)`, append(args, args...)...)
 	if err != nil {
 		return nil, fmt.Errorf("store: preference times: %w", err)
 	}
@@ -328,9 +329,7 @@ func (d *DB) PreferenceTimes(ctx context.Context, ids []string) (map[string]time
 		if err = rows.Scan(&id, &ms); err != nil {
 			return nil, fmt.Errorf("store: preference times: %w", err)
 		}
-		if t := time.UnixMilli(ms).UTC(); t.After(out[id]) {
-			out[id] = t
-		}
+		out[id] = time.UnixMilli(ms).UTC()
 	}
 	if err = rows.Err(); err != nil {
 		return nil, fmt.Errorf("store: preference times: %w", err)
@@ -378,16 +377,22 @@ func (d *DB) ApplyPreferenceTombstones(ctx context.Context, deleted []string, re
 			break
 		}
 	}
+	// A preference a replayed edit removes takes its memory copy with it.
+	gone := append([]string{}, deleted...)
 	for id, at := range replaced {
 		if err != nil {
 			break
 		}
+		before := removed
 		err = exec(`DELETE FROM member_preferences WHERE id = ? AND updated_at <= ?`, id, at.UnixMilli())
+		if removed > before {
+			gone = append(gone, id)
+		}
 	}
 	if err != nil {
 		return 0, fmt.Errorf("store: apply preference tombstones: %w", err)
 	}
-	n, err := d.replayMemoryTombstonesTx(ctx, tx, deleted, replaced)
+	n, err := d.replayMemoryTombstonesTx(ctx, tx, gone, replaced)
 	if err != nil {
 		return 0, err
 	}

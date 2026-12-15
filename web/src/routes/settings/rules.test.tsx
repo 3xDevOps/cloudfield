@@ -1,8 +1,8 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { ApiError } from '@/lib/api'
 import { useStore } from '@/store'
-import { run } from '@/test/fixtures'
-import { memoryEntry } from '@/test/memory-fake'
+import { run, workspace } from '@/test/fixtures'
 import { budget, rule, seedRules, showRules } from '@/test/member-rules'
 import { atViewport } from '@/test/viewport'
 
@@ -51,6 +51,14 @@ describe('Settings › Rules', () => {
     expect(within(row).getByRole('button', { name: 'Remove' })).toBeDefined()
     expect(within(row).queryByRole('switch')).toBeNull()
     expect(within(row).getByText(/applied 2 times$/).textContent).not.toContain('until')
+  })
+
+  it('a rule scoped to a workspace the member no longer reaches shows its id, no name, and says it is not loaded', async () => {
+    showRules([rule({ workspace_name: undefined, unreached: true })])
+    const row = (await screen.findByText('“Never merge into the release branch without me.”')).closest('li')!
+    expect(within(row).getByText(workspace.id)).toBeDefined()
+    expect(within(row).queryByText('shop')).toBeNull()
+    expect(within(row).getByText(/Scoped to a workspace you no longer reach; not loaded$/)).toBeDefined()
   })
 
   it('a row shows the words, caption and enforced sentence', async () => {
@@ -115,16 +123,16 @@ describe('Settings › Rules', () => {
     expect(screen.queryByText('“Never merge into release without me.”')).toBeNull()
   })
 
-  it('a lapsed rule is kept with a new end, or removed from the page', async () => {
+  it('Keep on a lapsed rule sends only its id, version time and new end, and the rule comes back active', async () => {
     const lapsed = rule({ id: 'rul-l', words: 'lapsed rule', until_at: '2026-12-12T00:00:00Z', state: 'retired', ended_reason: 'lapsed', lapsed: true })
-    const edit = vi.fn(async () => ({ rule: rule({ id: 'rul-k', words: 'lapsed rule', until_at: '2026-12-23T00:00:00Z' }) }))
+    const edit = vi.fn(async () => ({ rule: rule({ id: 'rul-l', words: 'lapsed rule', until_at: '2026-12-23T00:00:00Z' }) }))
     const remove = vi.fn(async () => ({ rule: { ...lapsed, reviewed_at: '2026-12-15T10:00:00Z' } }))
     const client = showRules([lapsed, rule({ id: 'rul-l2', words: 'second lapsed', state: 'retired', ended_reason: 'lapsed', lapsed: true, said_at: '2026-12-01T10:00:00Z' })], { assistantMemoryRuleEdit: edit, assistantMemoryRuleRemove: remove })
-    vi.mocked(client.assistantMemoryRules).mockResolvedValue({ rules: [rule({ id: 'rul-k', words: 'lapsed rule', until_at: '2026-12-23T00:00:00Z' })], budget })
+    vi.mocked(client.assistantMemoryRules).mockResolvedValue({ rules: [rule({ id: 'rul-l', words: 'lapsed rule', until_at: '2026-12-23T00:00:00Z' })], budget })
     const row = (await screen.findByText('“lapsed rule”')).closest('li')!
     await userEvent.click(within(row).getByRole('button', { name: 'Keep…' }))
     await userEvent.click(within(row).getByRole('button', { name: 'Keep' }))
-    expect(edit).toHaveBeenCalledWith(expect.objectContaining({ id: 'rul-l', expected_changed_at: lapsed.changed_at, until: { at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) } }))
+    expect(edit).toHaveBeenCalledWith({ id: 'rul-l', expected_changed_at: lapsed.changed_at, until: { at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) } })
     expect(await screen.findByRole('region', { name: 'Enforced, 1 rules' })).toBeDefined()
   })
 
@@ -271,24 +279,54 @@ describe('Settings › Rules', () => {
     expect(read).toHaveBeenCalledWith({ id: 'rul-1' })
   })
 
-  it('Forget the words forgets the rule’s entry through the Memory page’s Forget dialog', async () => {
-    const entry = memoryEntry({ id: 'mem-9', path: 'rules/never-merge.md', kind: 'rule', rule_id: 'rul-1', version: 2 })
-    const list = vi.fn(async () => ({ entries: [memoryEntry({ id: 'mem-8', path: 'rules/other.md', kind: 'rule', rule_id: 'rul-7' }), entry] }))
+  it('Forget the words forgets the rule’s own entry by its id and version, with no memory list', async () => {
+    const words = rule({ entry_id: 'mem-9', entry_version: 2, entry_path: 'rules/never-merge.md' })
+    const list = vi.fn(async () => ({ entries: [] }))
     const forget = vi.fn(async (params: { confirm: boolean }) => (params.confirm ? { forgotten: ['mem-9'] } : { preview: { entries: 2, versions: 2, search_rows: 1, earlier_wordings: 1, keeps_restriction: true } }))
-    const read = vi.fn(async () => ({ rule: rule(), chain: [rule()], events: [] }))
+    const read = vi.fn(async () => ({ rule: words, chain: [words], events: [] }))
     useStore.setState({ route: { name: 'settings', params: { section: 'rules', entry: 'rul-1' } } })
-    const client = showRules([rule()], { assistantMemoryRule: read, assistantMemoryList: list, assistantMemoryForget: forget })
+    const client = showRules([words], { assistantMemoryRule: read, assistantMemoryList: list, assistantMemoryForget: forget })
     const sheet = await screen.findByRole('dialog', { name: 'History' })
     await userEvent.click(await within(sheet).findByRole('button', { name: 'Forget the words…' }))
     const dialog = await screen.findByRole('alertdialog', { name: 'Forget rules/never-merge.md?' })
     expect(within(dialog).getByText('This cannot be undone. Forgotten entries are gone for good.')).toBeDefined()
     await within(dialog).findByText(/The restriction: it shows on Rules as "Restriction kept" until you lift it\./)
+    expect(forget).toHaveBeenCalledWith({ id: 'mem-9', expected_version: 2, confirm: false })
     await userEvent.click(within(dialog).getByRole('button', { name: 'Forget for good' }))
     await waitFor(() => expect(forget).toHaveBeenLastCalledWith({ id: 'mem-9', expected_version: 2, confirm: true }))
-    expect(list).toHaveBeenCalledWith({ folder: 'rules', page: undefined })
+    expect(list).not.toHaveBeenCalled()
     expect(await screen.findByText('Forgot rules/never-merge.md.')).toBeDefined()
     expect(useStore.getState().route.params.entry).toBeUndefined()
     await waitFor(() => expect(client.assistantMemoryRules).toHaveBeenCalledTimes(2))
+  })
+
+  it("a rule's History shows the server's error when the read is refused, and missing only for not found", async () => {
+    useStore.setState({ route: { name: 'settings', params: { section: 'rules', entry: 'rul-1' } } })
+    showRules([rule()], { assistantMemoryRule: vi.fn(async () => { throw new ApiError(503, 'rules are not available on this server') }) })
+    const sheet = await screen.findByRole('dialog', { name: 'History' })
+    expect((await within(sheet).findByRole('alert')).textContent).toBe('rules are not available on this server')
+    expect(within(sheet).queryByText('That rule does not exist. It may have been forgotten.')).toBeNull()
+  })
+
+  it('an enforced rule names each approval rule it asks before', async () => {
+    const approval = { id: 'ar-1', method: 'run.launch', wording: 'Launch sessions in shop', summary: 'Launch', created_at: '2026-12-01T10:00:00Z', uses: 3 }
+    showRules([rule({ overrides: ['ar-1'] })], { assistantRules: vi.fn(async () => [approval]) })
+    expect(await screen.findByText('Asks even where your approval rule "Launch sessions in shop" would pass')).toBeDefined()
+  })
+
+  it('Forget the words works on the read-mostly page, where memory lists are refused', async () => {
+    seedRules(['assistant-rules'])
+    const words = rule({ entry_id: 'mem-9', entry_version: 1, entry_path: 'rules/never-merge.md' })
+    const list = vi.fn(async () => { throw new Error("the Assistant's memory is not switched on on this server") })
+    const forget = vi.fn(async (params: { confirm: boolean }) => (params.confirm ? { forgotten: ['mem-9'] } : { preview: { entries: 1, versions: 1, search_rows: 1 } }))
+    useStore.setState({ route: { name: 'settings', params: { section: 'rules', entry: 'rul-1' } } })
+    showRules([words], { assistantMemoryRule: vi.fn(async () => ({ rule: words, chain: [words], events: [] })), assistantMemoryList: list, assistantMemoryForget: forget })
+    const sheet = await screen.findByRole('dialog', { name: 'History' })
+    await userEvent.click(await within(sheet).findByRole('button', { name: 'Forget the words…' }))
+    const dialog = await screen.findByRole('alertdialog')
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Forget for good' }))
+    await waitFor(() => expect(forget).toHaveBeenLastCalledWith({ id: 'mem-9', expected_version: 1, confirm: true }))
+    expect(list).not.toHaveBeenCalled()
   })
 
   it('a migrated rule offers Keep versions, which cannot be switched back', async () => {

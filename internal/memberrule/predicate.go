@@ -114,6 +114,36 @@ func ParsePredicate(raw json.RawMessage) (protocol.MemberRulePredicate, error) {
 	return p, Validate(p)
 }
 
+// ParseRuleBody decodes a rule request's body, refusing any field the
+// schema does not name, with predicate and nearest decoded as
+// ParsePredicate does and the field named under them.
+func ParseRuleBody(raw json.RawMessage) (protocol.PresentRuleBody, error) {
+	var body protocol.PresentRuleBody
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
+		return body, fieldErr("body", "must be a JSON object")
+	}
+	for _, name := range []string{"predicate", "nearest"} {
+		v, ok := fields[name]
+		if !ok || string(v) == "null" {
+			continue
+		}
+		if _, err := ParsePredicate(v); err != nil {
+			var fe *FieldError
+			if errors.As(err, &fe) && fe.Field != "predicate" {
+				return body, &FieldError{Field: name + "." + fe.Field, Reason: fe.Reason}
+			}
+			return body, &FieldError{Field: name, Reason: strings.TrimPrefix(err.Error(), "predicate: ")}
+		}
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil {
+		return body, fieldErr("body", "%v", err)
+	}
+	return body, nil
+}
+
 // Validate checks a decoded predicate against the schema.
 func Validate(p protocol.MemberRulePredicate) error {
 	if p.Capability != "" && !slices.Contains(Capabilities, p.Capability) {

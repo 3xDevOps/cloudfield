@@ -676,6 +676,13 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	// as if M1 were not there.
 	memory := assistant.StoreMemory{DB: s.db}
 	assistantCfg.MemoryIndex = memory
+	if !cfg.AssistantMemory {
+		used, uerr := s.db.AssistantMemoryUsed(ctx)
+		if uerr != nil {
+			return nil, fmt.Errorf("server: %w", uerr)
+		}
+		assistantCfg.MemoryNeverOn = !used
+	}
 	sshCfg.Services.MemberRules = s.db
 	if cfg.AssistantMemory {
 		assistantCfg.MemoryStore = memory

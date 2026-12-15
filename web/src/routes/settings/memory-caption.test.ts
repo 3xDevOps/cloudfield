@@ -34,6 +34,11 @@ describe('memoryCaption', () => {
       .toBe('Your Assistant wrote this on 4 Dec after reading text from your team (the session Map the repository) · not used')
   })
 
+  it('says an entry scoped to a workspace the member no longer reaches is not loaded', () => {
+    expect(memoryCaption(memoryEntry({ said_at: said, path: 'context/a.md', workspace_id: 'ws-gone', unreached: true }), now))
+      .toBe('You said this on 4 Dec in the Assistant · not used · Scoped to a workspace you no longer reach; not loaded')
+  })
+
   it('dates today with the time and another year with the year', () => {
     expect(memoryDate('2026-12-14T09:41:00', now)).toBe('today 09:41')
     expect(memoryDate('2025-12-14T09:41:00Z', now)).toBe('14 Dec 2025')

@@ -103,6 +103,21 @@ func TestPresentRuleJudgedNearest(t *testing.T) {
 	}
 }
 
+func TestPresentRuleRefusesFieldsTheSchemaDoesNotName(t *testing.T) {
+	f := newStoreMemFixture(t)
+	for body, field := range map[string]string{
+		`{"words":"ask me before you merge anything into main","predicate":{"capability":"act.message","paths":["db/**"]},"scope":{}}`: "predicate.paths",
+		`{"words":"ask me before you merge anything into main","predicate":{"capability":"act.message","class":"x"},"scope":{}}`:       "predicate.class",
+		`{"words":"ask me before you merge anything into main","nearest":{"capability":"merge.when","repos":"x"},"scope":{}}`:          "nearest.repos",
+		`{"words":"ask me before you merge anything into main","scope":{},"ends":{"at":"2026-12-20T00:00:00Z"}}`:                       "body",
+	} {
+		got := f.a.saveRule(t, appPrompt, true, body)
+		if got.State != protocol.PresentRefused || !strings.HasPrefix(got.Reason, field) {
+			t.Errorf("%s = %+v; want refused naming %s", body, got, field)
+		}
+	}
+}
+
 func TestPresentRuleThreePerMessage(t *testing.T) {
 	f := newStoreMemFixture(t)
 	msg := acphost.UserMessage{Turn: 7, MessageID: "msg-7", Text: ruleMessage}

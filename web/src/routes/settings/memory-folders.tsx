@@ -47,6 +47,8 @@ export function memoryFolders(list: MemoryListResult | null): Folder[] {
 const dayMs = 24 * 60 * 60 * 1000
 /** As the server counts Keep or remove: active entries neither used nor kept for 60 days. */
 const reviewDays = 60
+/** A rule's words leave on Rules and a decision is read-only, so neither is offered to keep or remove. */
+const kept = new Set<MemoryEntry['kind']>(['rule', 'decision'])
 
 /** Whole days since the entry was last used or kept, else since it was written. */
 export const unusedDays = (e: MemoryEntry, now = Date.now()) => Math.floor((now - Date.parse(e.last_used_at ?? e.created_at)) / dayMs)
@@ -72,7 +74,7 @@ export async function listEntries(client: Api, key: string, now = Date.now()): P
       .map((f) => listAll(client, { folder: f.folder, state: quarantined ? 'quarantined' : 'active' })))
     const all = lists.flat().sort((a, b) => b.updated_at.localeCompare(a.updated_at))
     if (quarantined) return all
-    return all.filter((e) => unusedDays(e, now) >= reviewDays)
+    return all.filter((e) => !kept.has(e.kind) && unusedDays(e, now) >= reviewDays)
   }
   const entries = await listAll(client, { folder: key.slice(0, -1) })
   return entries.filter((e) => e.state !== 'quarantined')

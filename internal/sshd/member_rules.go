@@ -12,6 +12,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/memberrule"
 	"github.com/3xDevOps/cloudfield/internal/memfile"
+	"github.com/3xDevOps/cloudfield/internal/memstore"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -38,6 +39,7 @@ type MemberRuleService interface {
 	UndoMemberRule(ctx context.Context, member domain.MemberID, id string, by store.RuleActor, now time.Time) (*store.MemberRule, *store.MemberRule, error)
 	LiftRuleHold(ctx context.Context, member domain.MemberID, id string, by store.RuleActor) (*store.MemberRule, error)
 	RemoveLapsedRule(ctx context.Context, member domain.MemberID, id string, by store.RuleActor, now time.Time) (*store.MemberRule, error)
+	KeepLapsedRule(ctx context.Context, member domain.MemberID, id string, expected time.Time, untilAt *time.Time, untilEvent string, by store.RuleActor, now time.Time) (*store.MemberRule, error)
 	RulesForMemory(ctx context.Context, member domain.MemberID, now time.Time) (rules []memfile.Rule, left []string, err error)
 }
 
@@ -201,6 +203,11 @@ func (s *Server) rulesAdd(svc MemberRuleService, ctx context.Context, member dom
 	if !svc.AssistantMemoryOn() {
 		return nil, errMemoryOff
 	}
+	if len(p.Merges) > 0 {
+		if _, ok := s.PersonPresent(ctx); !ok {
+			return nil, errNoDevice
+		}
+	}
 	if p.RequestID != "" {
 		return s.rulesAddRequest(svc, ctx, member, p)
 	}
@@ -276,6 +283,9 @@ func (s *Server) rulesEdit(svc MemberRuleService, ctx context.Context, member do
 	if err != nil {
 		return nil, err
 	}
+	if old.State == "retired" && old.EndedReason == "lapsed" {
+		return s.rulesKeep(svc, ctx, member, old, p)
+	}
 	var nearest json.RawMessage
 	if p.NearestOf != "" {
 		if p.Judged {
@@ -328,6 +338,36 @@ func (s *Server) rulesEdit(svc MemberRuleService, ctx context.Context, member do
 	}
 	w.Supersedes, w.BaseChangedAt = old.ID, p.ExpectedChangedAt
 	r, err := svc.AddMemberRule(ctx, w)
+	if err != nil {
+		return nil, err
+	}
+	return s.ruleResult(ctx, svc, member, r)
+}
+
+// rulesKeep is Edit of a lapsed rule, Keep: it applies again as it was,
+// until the new end. Its scope is checked again.
+func (s *Server) rulesKeep(svc MemberRuleService, ctx context.Context, member domain.MemberID, old *store.MemberRule, p protocol.RulesEditParams) (any, error) {
+	if p.Words != nil || p.Reason != nil || p.Scope != nil || p.NearestOf != "" || p.Judged {
+		return nil, &memberrule.FieldError{Field: "id", Reason: old.ID + " has lapsed: keep it with a new end first, then edit it"}
+	}
+	var w store.RuleWrite
+	if err := s.ruleScope(ctx, member, &protocol.MemberRuleScope{Workspace: string(old.Workspace), SessionTree: string(old.WorkID)}, &w); err != nil {
+		return nil, err
+	}
+	untilAt, untilEvent := old.UntilAt, old.UntilEvent
+	if p.Until != nil {
+		var until *protocol.MemberRuleUntil
+		if string(p.Until) != "null" {
+			if err := json.Unmarshal(p.Until, &until); err != nil {
+				return nil, &memberrule.FieldError{Field: "until", Reason: err.Error()}
+			}
+		}
+		var err error
+		if untilAt, untilEvent, err = memberrule.ParseUntil(until, time.Now().UTC()); err != nil {
+			return nil, err
+		}
+	}
+	r, err := svc.KeepLapsedRule(ctx, member, old.ID, p.ExpectedChangedAt, untilAt, untilEvent, s.actorOf(ctx), time.Now().UTC())
 	if err != nil {
 		return nil, err
 	}
@@ -453,6 +493,9 @@ type ruleView struct {
 	all       []store.MemberRule
 	approvals []store.AssistantRule
 	waiting   map[string]*protocol.MemberRuleWaiting
+	// entries is each rules/ entry's current version and path.
+	entries map[string]memstore.Entry
+	actor   permissions.Actor
 }
 
 // ruleView reads the member's rules and the names their rows show; a name
@@ -463,9 +506,14 @@ func (s *Server) ruleView(ctx context.Context, svc MemberRuleService, member dom
 		return ruleView{}, err
 	}
 	v := ruleView{all: all, names: memberrule.Names{Workspaces: map[string]string{}, Sessions: map[string]string{}}}
-	if ws, err := s.cfg.Store.ListWorkspaces(ctx); err == nil {
+	if v.actor, err = resolveActor(ctx, s.cfg.Store, member); err != nil {
+		return ruleView{}, err
+	}
+	if ws, werr := s.cfg.Store.ListWorkspaces(ctx); werr == nil {
 		for _, w := range ws {
-			v.names.Workspaces[string(w.ID)] = w.Name
+			if v.actor.Reaches(w.ID) {
+				v.names.Workspaces[string(w.ID)] = w.Name
+			}
 		}
 	}
 	for _, r := range all {
@@ -478,7 +526,7 @@ func (s *Server) ruleView(ctx context.Context, svc MemberRuleService, member dom
 				continue
 			}
 			v.names.Sessions[id] = ""
-			if run, err := s.cfg.Store.GetRun(ctx, domain.RunID(id)); err == nil && run.MemberID == member {
+			if run, rerr := s.cfg.Store.GetRun(ctx, domain.RunID(id)); rerr == nil && run.MemberID == member {
 				v.names.Sessions[id] = run.Title
 			}
 		}
@@ -489,7 +537,30 @@ func (s *Server) ruleView(ctx context.Context, svc MemberRuleService, member dom
 	if v.waiting, err = s.ruleWaiting(ctx, member); err != nil {
 		return ruleView{}, err
 	}
+	if v.entries, err = s.ruleEntryVersions(ctx, member); err != nil {
+		return ruleView{}, err
+	}
 	return v, nil
+}
+
+// ruleEntryVersions is the current version and path of each of member's rules/
+// entries, in every state.
+func (s *Server) ruleEntryVersions(ctx context.Context, member domain.MemberID) (map[string]memstore.Entry, error) {
+	out := map[string]memstore.Entry{}
+	q := memstore.List{Kind: memstore.KindRule, Audience: memstore.AudiencePage}
+	for {
+		entries, page, err := s.cfg.Store.ListMemoryEntries(ctx, member, q)
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range entries {
+			out[e.ID] = e
+		}
+		if page.Next == "" {
+			return out, nil
+		}
+		q.Cursor = page.Next
+	}
 }
 
 // ruleWaiting is, per rule id, the member's pending cards that rule asked
@@ -564,6 +635,7 @@ func (v ruleView) wire(r *store.MemberRule) protocol.MemberRule {
 		KeepsHistory: r.KeepsHistory, Versions: len(ruleChain(r, v.all)), CreatedAt: r.CreatedAt, ChangedAt: r.ChangedAt}
 	if r.Workspace != "" {
 		out.WorkspaceName = v.names.Workspaces[string(r.Workspace)]
+		out.Unreached = !v.actor.Reaches(r.Workspace)
 	}
 	if r.WorkID != "" {
 		out.WorkName = v.names.Sessions[string(r.WorkID)]
@@ -573,6 +645,9 @@ func (v ruleView) wire(r *store.MemberRule) protocol.MemberRule {
 		out.HeldAt = &at
 	}
 	out.Overrides, out.Waiting = v.overrides(r), v.waiting[r.ID]
+	if e, ok := v.entries[r.EntryID]; ok {
+		out.EntryID, out.EntryVersion, out.EntryPath = r.EntryID, e.Version, e.Path()
+	}
 	if r.Predicate != nil {
 		if p, err := memberrule.ParsePredicate(r.Predicate); err == nil {
 			out.Sentence = memberrule.Sentence(&p, memberrule.Scope{Workspace: string(r.Workspace), WorkID: string(r.WorkID),

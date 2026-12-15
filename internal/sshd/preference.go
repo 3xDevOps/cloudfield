@@ -3,6 +3,7 @@ package sshd
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
@@ -46,14 +47,29 @@ func init() {
 		if err := s.preferenceWorkspace(ctx, m, p.WorkspaceID); err != nil {
 			return nil, err
 		}
-		return svc.Update(ctx, m, p, protocol.PreferenceSourceSettings, "")
+		res, err := svc.Update(ctx, m, p, protocol.PreferenceSourceSettings, "")
+		return res, s.preferenceChanged(ctx, m, err)
 	}))
-	registerGuarded(protocol.MethodPreferenceDelete, permissions.View, nil, preferenceMethod(func(_ *Server, svc PreferenceService, ctx context.Context, m domain.MemberID, p protocol.PreferenceDeleteParams) (any, error) {
+	registerGuarded(protocol.MethodPreferenceDelete, permissions.View, nil, preferenceMethod(func(s *Server, svc PreferenceService, ctx context.Context, m domain.MemberID, p protocol.PreferenceDeleteParams) (any, error) {
 		if err := sameMember(m, p.ExpectedMemberID); err != nil {
 			return nil, err
 		}
-		return svc.Delete(ctx, m, p)
+		res, err := svc.Delete(ctx, m, p)
+		return res, s.preferenceChanged(ctx, m, err)
 	}))
+}
+
+// preferenceChanged rewrites the member's instruction files after a
+// preference write, so words edited or deleted leave them before the call
+// returns; err is the write's.
+func (s *Server) preferenceChanged(ctx context.Context, m domain.MemberID, err error) error {
+	if err != nil || s.cfg.RewriteMemoryFiles == nil {
+		return err
+	}
+	if err = s.cfg.RewriteMemoryFiles(context.WithoutCancel(ctx), m); err != nil {
+		return fmt.Errorf("sshd: the preference changed, but rewriting the instruction files failed: %w", err)
+	}
+	return nil
 }
 
 // sameMember refuses a write the client meant for another member, such as

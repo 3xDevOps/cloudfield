@@ -1,12 +1,10 @@
 // Settings → Rules against a real gateway and a server with
 // `--assistant-memory`: rules a person types are saved, edited, switched,
 // lapse, are removed and forgotten by the server's own
-// assistant.memory.rules.* and assistant.memory.forget. Only what a live
-// Assistant makes (an enforced rule, a kept restriction, a card a rule
-// raised) is added by agent-rules.ts.
+// assistant.memory.rules.* and assistant.memory.forget. What only a live
+// Assistant makes is checked in settings-rules-scripted-answers.spec.ts.
 
 import type { MemberRule } from '../src/lib/member-rule-types'
-import { agentCards, agentRules, enforcedRule, heldRule } from './agent-rules'
 import { expect, type Member, test } from './fixtures'
 import { join, signInAdmin } from './harness/setup'
 import { assistantMemoryServer } from './pages/memory-settings'
@@ -23,25 +21,6 @@ async function typed(member: Member, words: string, over: Record<string, unknown
 async function rulesOf(member: Member): Promise<MemberRule[]> {
   return (await member.api.rpc<{ rules: MemberRule[] }>('assistant.memory.rules.list', { view: 'all' })).rules
 }
-
-test('a rule said in the Assistant shows with its words, until date and Enforced (acceptance 2)', async ({ page, aether }) => {
-  const member = await aether.member('member-a')
-  await signInAdmin(member, aether.server)
-  const said = enforcedRule()
-  await agentRules(page, [said])
-  await page.goto(member.url)
-  const rules = new RulesSettings(page)
-  await rules.open()
-
-  const row = rules.rule(said.words)
-  await expect(rules.group('Enforced')).toContainText(said.words)
-  await expect(row.getByText('Enforced', { exact: true })).toBeVisible()
-  const last = new Date(Date.parse(said.until_at!) - 1).toISOString().slice(0, 10)
-  await expect(row).toContainText(`until ${new Date(`${last}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`)
-  await expect(row).toContainText('because we are mid-freeze')
-  await expect(row).toContainText('Enforced as: Asks you before anything in shop that changes files under db/migrations/.')
-  await expect(rules.toggle(said.words)).toHaveAttribute('aria-checked', 'true')
-})
 
 test('after its end the rule is listed as lapsed and Remove takes it off (acceptance 25)', async ({ page, aether }) => {
   const member = await aether.member('member-a')
@@ -74,39 +53,14 @@ test("forgetting a rule's words from its History removes the rule and its words"
 
   await rules.rule(said.words).getByRole('button', { name: /^History/ }).click()
   await rules.detail.getByRole('button', { name: 'Forget the words…' }).click()
-  const confirm = page.getByRole('alertdialog', { name: /^Forget rules\/.+\.md\?$/ })
+  const confirm = page.getByRole('alertdialog', { name: `Forget ${said.entry_path}?` })
   await expect(confirm).toContainText('This cannot be undone. Forgotten entries are gone for good.')
   await confirm.getByRole('button', { name: 'Forget for good' }).click()
-  await expect(page.getByText(/^Forgot rules\/.+\.md\.$/)).toBeVisible()
+  await expect(page.getByText(`Forgot ${said.entry_path}.`)).toBeVisible()
   await expect(rules.rule(said.words)).toHaveCount(0)
   expect(JSON.stringify(await rulesOf(member))).not.toContain(said.words)
   const { entries } = await member.api.rpc<{ entries: unknown[] }>('assistant.memory.search', { query: 'close a session' })
   expect(entries).toEqual([])
-})
-
-test("an enforced rule's kept restriction is reviewed and lifted only after Lift", async ({ page, aether }) => {
-  const member = await aether.member('member-a')
-  await signInAdmin(member, aether.server)
-  const sentence = 'Asks you before closing any session in shop.'
-  const agent = await agentRules(page, [heldRule(sentence)])
-  await page.goto(member.url)
-  const rules = new RulesSettings(page)
-  await rules.open()
-
-  const hold = rules.hold(sentence)
-  await expect(hold).toBeVisible()
-  await expect(hold.getByRole('button', { name: `Review restriction: ${sentence}` })).toBeVisible()
-  await hold.getByRole('button', { name: `Lift restriction: ${sentence}` }).click()
-  const confirm = page.getByRole('alertdialog', { name: 'Lift this restriction?' })
-  await expect(confirm).toContainText('Your Assistant will no longer ask you before closing any session in shop because of it. Your other rules and the default still apply.')
-  await confirm.getByRole('button', { name: 'Cancel' }).click()
-  expect(agent.sent.some((s) => s.method === 'assistant.memory.rules.lift_hold')).toBe(false)
-  await expect(hold).toBeVisible()
-
-  await hold.getByRole('button', { name: /^Lift restriction/ }).click()
-  await confirm.getByRole('button', { name: 'Lift', exact: true }).click()
-  await expect.poll(() => agent.sent.filter((s) => s.method === 'assistant.memory.rules.lift_hold').map((s) => s.params)).toEqual([{ id: 'rul-agent-hold' }])
-  await expect(hold).toHaveCount(0)
 })
 
 test('a rule typed on the page with the Assistant off is saved judged and listed', async ({ page, aether }) => {
@@ -191,28 +145,4 @@ test('keyboard alone switches a rule off, edits it and opens its history; the sw
   await expect(rules.detail).toContainText('Version 1')
   await page.keyboard.press('Escape')
   await expect(rules.detail).toBeHidden()
-})
-
-test("a rule's card is linked from its row and the line leaves once it is approved", async ({ page, aether }) => {
-  const member = await aether.member('member-a')
-  await signInAdmin(member, aether.server)
-  const said = await typed(member, 'never close a session without me')
-  const since = new Date(Date.now() - 80 * 60_000).toISOString()
-  const card = { id: 'conf-rule', method: 'run.close', summary: 'Close session run-scripted', params: { run_id: 'run-scripted' }, created_at: since, expires_at: new Date(Date.now() + 600_000).toISOString(), asked_by: { rule_id: said.id } }
-  const status = await agentCards(page, [card])
-  await page.route('**/api/v1/assistant.confirm', (route) => {
-    status.set([])
-    return route.fulfill({ json: {} })
-  })
-  await page.goto(member.url)
-  const rules = new RulesSettings(page)
-  await rules.open()
-
-  const row = rules.rule(said.words)
-  await expect(row).toContainText('Waiting on you: 1 · oldest 1 h 20 min')
-  await row.getByRole('button', { name: 'Card on run-scripted' }).click()
-  const assistant = page.getByRole('complementary', { name: 'Assistant' })
-  const pending = assistant.getByRole('group', { name: /^Approve this action\?/ })
-  await pending.getByRole('button', { name: 'Approve', exact: true }).click()
-  await expect(row).not.toContainText('Waiting on you')
 })

@@ -101,7 +101,7 @@ func deltaLine(c Change, mode Mode, workspaces []domain.WorkspaceID) string {
 	case ChangeForgotten:
 		return "- forgotten: one entry; its words are gone\n"
 	case ChangeRuleAdded, ChangeRuleOff:
-		if mode == ModeSwitchOff && c.Rule.FromPreference {
+		if mode == ModeSwitchOff && c.Rule.FromPreference || !reaches(c.Rule, workspaces) {
 			return ""
 		}
 		if c.What == ChangeRuleOff {

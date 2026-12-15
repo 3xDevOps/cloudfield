@@ -90,6 +90,9 @@ type MemberRule struct {
 	Sentence      string `json:"sentence,omitempty"`
 	WorkspaceID   string `json:"workspace_id,omitempty"`
 	WorkspaceName string `json:"workspace_name,omitempty"`
+	// Unreached is set when the rule is scoped to a workspace the member
+	// no longer reaches; its name is then left out.
+	Unreached bool `json:"unreached,omitempty"`
 	// WorkID is a root session: the rule covers that session tree only.
 	WorkID   string     `json:"work_id,omitempty"`
 	WorkName string     `json:"work_name,omitempty"`
@@ -112,9 +115,14 @@ type MemberRule struct {
 	FromPreference bool       `json:"from_preference"`
 	KeepsHistory   bool       `json:"keeps_history"`
 	// Versions counts the rule's supersede chain, itself included.
-	Versions  int       `json:"versions"`
-	CreatedAt time.Time `json:"created_at"`
-	ChangedAt time.Time `json:"changed_at"`
+	Versions int `json:"versions"`
+	// EntryID, EntryVersion and EntryPath name the rule's rules/ entry,
+	// which Forget of the rule's words takes; a held rule has none.
+	EntryID      string    `json:"entry_id,omitempty"`
+	EntryVersion int       `json:"entry_version,omitempty"`
+	EntryPath    string    `json:"entry_path,omitempty"`
+	CreatedAt    time.Time `json:"created_at"`
+	ChangedAt    time.Time `json:"changed_at"`
 	// Overrides are the ids of the approval rules this enforced narrowing
 	// asks before, though they would pass the call.
 	Overrides []string `json:"overrides,omitempty"`

@@ -116,10 +116,9 @@ const (
 func Render(in Input) File {
 	head := "# Memory\n\nBuilt " + stamp(in.BuiltAt) + " by the server from your member's records. Read-only: change it with the aether_my_memory_* tools; rules change only in Settings → Rules.\n\n"
 	authority := renderAuthority(in.Authority) + "\n"
-	rules := in.Rules
-	if in.Mode == ModeSwitchOff {
-		rules = slices.DeleteFunc(slices.Clone(rules), func(r Rule) bool { return r.FromPreference })
-	}
+	rules := slices.DeleteFunc(slices.Clone(in.Rules), func(r Rule) bool {
+		return !reaches(r, in.Workspaces) || in.Mode == ModeSwitchOff && r.FromPreference
+	})
 	loaded, left := FitRules(rules, MaxBytes-len(head)-len(authority)-indexReserve)
 	f := File{Loaded: ids(loaded), Unloaded: ids(left)}
 	text := head + rulesPart(loaded, len(left)) + "\n" + authority
@@ -374,6 +373,12 @@ func indexed(in Input) []memstore.Entry {
 // and private/, scoped to no workspace or to one the member belongs to.
 func Listed(e memstore.Entry, workspaces []domain.WorkspaceID) bool {
 	return e.State == memstore.StateActive && indexKind(e, workspaces)
+}
+
+// reaches holds for a rule on every workspace or on one the member
+// belongs to now; the enforced gate keeps applying either way.
+func reaches(r Rule, workspaces []domain.WorkspaceID) bool {
+	return r.Workspace == "" || slices.Contains(workspaces, r.Workspace)
 }
 
 func indexKind(e memstore.Entry, workspaces []domain.WorkspaceID) bool {

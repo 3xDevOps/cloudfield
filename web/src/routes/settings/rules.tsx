@@ -11,6 +11,7 @@ import { SectionLabel } from '@/components/ui/section-label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import type { Api } from '@/lib/api'
+import type { AssistantRule } from '@/lib/assistant-types'
 import { useIsMobile } from '@/lib/breakpoints'
 import { errorSentence } from '@/lib/format'
 import { useDelayed } from '@/lib/hooks'
@@ -119,6 +120,17 @@ function RulesBody({ client }: { client: Api }) {
     }
   }, [client, migrated, readOnly])
 
+  const overlaps = rules.some((rule) => rule.overrides?.length)
+  const [approvalRules, setApprovalRules] = useState<AssistantRule[]>([])
+  useEffect(() => {
+    if (!overlaps) return
+    let live = true
+    client.assistantRules().then((list) => live && setApprovalRules(list), () => {})
+    return () => {
+      live = false
+    }
+  }, [client, overlaps])
+
   useEffect(() => {
     const id = focusSwitch.current
     if (!id) return
@@ -158,6 +170,7 @@ function RulesBody({ client }: { client: Api }) {
       setAttempt((n) => n + 1)
     },
     onOpen: openDetail,
+    approvalWording: (id) => approvalRules.find((r) => r.id === id)?.wording ?? id,
     onLeft: (id) => {
       const row = document.getElementById(`rule-${id}`)
       const next = (row?.nextElementSibling ?? row?.previousElementSibling) as HTMLElement | null

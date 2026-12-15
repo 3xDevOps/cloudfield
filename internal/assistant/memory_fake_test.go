@@ -31,6 +31,7 @@ type fakeMemory struct {
 	// extra adds to a member's counts, for the limits.
 	extra       map[domain.MemberID]memstore.Counts
 	day         map[domain.MemberID]int
+	dayAt       time.Time
 	touched     []string
 	marks       []string
 	memoryMarks []string
@@ -117,7 +118,8 @@ func (f *fakeMemory) PutMemoryEntry(_ context.Context, member domain.MemberID, w
 	return *cur, nil
 }
 
-func (f *fakeMemory) RetireMemoryEntry(_ context.Context, member domain.MemberID, id, _, reason string) (memstore.Entry, error) {
+func (f *fakeMemory) RetireMemoryEntry(_ context.Context, member domain.MemberID, id string, r memstore.Retire) (memstore.Entry, error) {
+	reason := r.Reason
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	e, ok := f.entries[id]
@@ -167,6 +169,18 @@ func (f *fakeMemory) SearchAssistantMemory(_ context.Context, member domain.Memb
 	return out, nil
 }
 
+func (f *fakeMemory) MemberWorkspaces(_ context.Context, member domain.MemberID) (domain.WorkspaceAccess, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	access := domain.WorkspaceAccess{Owned: map[domain.WorkspaceID]bool{}, Granted: map[domain.WorkspaceID]bool{}}
+	for _, e := range f.entries {
+		if e.Member == member && e.WorkspaceID != "" {
+			access.Owned[e.WorkspaceID] = true
+		}
+	}
+	return access, nil
+}
+
 func (f *fakeMemory) TouchMemoryEntries(_ context.Context, _ domain.MemberID, ids []string, _ time.Time) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -174,10 +188,18 @@ func (f *fakeMemory) TouchMemoryEntries(_ context.Context, _ domain.MemberID, id
 	return nil
 }
 
-func (f *fakeMemory) AssistantWritesSince(_ context.Context, member domain.MemberID, _ time.Time) (int, error) {
+// AssistantWritesSince counts day's writes at dayAt, then the fake's own.
+func (f *fakeMemory) AssistantWritesSince(_ context.Context, member domain.MemberID, _ time.Time) ([]time.Time, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.written[member] + f.day[member], nil
+	out := make([]time.Time, 0, f.day[member]+f.written[member])
+	for range f.day[member] {
+		out = append(out, f.dayAt)
+	}
+	for range f.written[member] {
+		out = append(out, time.Now())
+	}
+	return out, nil
 }
 
 func (f *fakeMemory) UndoMemoryWrite(_ context.Context, member domain.MemberID, id string, version int, _ string) (memstore.Entry, error) {

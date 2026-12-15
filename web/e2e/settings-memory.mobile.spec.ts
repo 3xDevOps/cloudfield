@@ -60,7 +60,7 @@ test('Back from a document returns to the list where it was', async ({ page, aet
   await expect(row).toBeInViewport()
 })
 
-test("the document's actions sit in a bottom bar without horizontal overflow at 360, 390 and 430", async ({ page, aether }) => {
+test("the document's actions sit in a bar above the tab bar without horizontal overflow at 360, 390 and 430", async ({ page, aether }) => {
   const a = await memberA(aether)
   for (const width of [360, 390, 430]) {
     await page.setViewportSize({ width, height: 844 })
@@ -70,7 +70,11 @@ test("the document's actions sit in a bottom bar without horizontal overflow at 
     await expect(bar).toBeVisible()
     const box = await bar.boundingBox()
     if (!box) throw new Error('the action bar did not render')
-    expect(Math.round(box.y + box.height)).toBe(844)
+    const tabs = page.getByRole('navigation', { name: 'Main navigation' })
+    await expect(tabs).toBeVisible()
+    const tabBar = await tabs.boundingBox()
+    if (!tabBar) throw new Error('the tab bar did not render')
+    expect(Math.round(box.y + box.height)).toBe(Math.round(tabBar.y))
     expect(Math.round(box.width)).toBe(width)
     for (const button of [memory.actions.edit, memory.actions.forget(checklist)]) {
       const target = await button.boundingBox()

@@ -42,6 +42,7 @@ export function ruleCaption(rule: MemberRule, title: (id: string) => string): st
     !rule.lapsed && untilPart(rule, title),
     countPart(rule),
     rule.state === 'off' && `off since ${day(rule.changed_at)}`,
+    rule.unreached && 'Scoped to a workspace you no longer reach; not loaded',
   ].filter(Boolean).join(' · ')
 }
 
@@ -135,7 +136,7 @@ function Badges({ rule, workspaceName }: { rule: MemberRule; workspaceName?: str
       {rule.lapsed
         ? <Badge>Ended {rule.until_at ? endDay(rule.until_at) : day(rule.changed_at)}</Badge>
         : <Badge tone={rule.enforcement === 'enforced' ? 'done' : 'neutral'}>{rule.enforcement === 'enforced' ? 'Enforced' : 'Judged'}</Badge>}
-      <Badge>{rule.workspace_id ? rule.workspace_name ?? workspaceName ?? rule.workspace_id : 'All my workspaces'}</Badge>
+      <Badge>{rule.workspace_id ? rule.workspace_name ?? (rule.unreached ? undefined : workspaceName) ?? rule.workspace_id : 'All my workspaces'}</Badge>
       {rule.work_id && <Badge>Only {rule.work_name ?? rule.work_id}</Badge>}
     </span>
   )
@@ -154,6 +155,8 @@ export type RowActions = {
   onOpen: (id: string) => void
   /** After Remove or Lift: the next row's first control, else the group heading. */
   onLeft: (id: string) => void
+  /** An approval rule's wording by id, once read; else its id. */
+  approvalWording: (id: string) => string
 }
 
 function useWrite() {
@@ -316,6 +319,7 @@ export function RuleRow({ rule, actions, workspaceName, selectable, selected, on
             <Badges rule={rule} workspaceName={workspaceName} />
             <p id={captionID} className="text-ui-sm text-muted">{ruleCaption(rule, title)}</p>
             {rule.enforcement === 'enforced' && rule.sentence && !lapsed && <p className="text-ui-sm text-text">Enforced as: {rule.sentence}</p>}
+            {!lapsed && rule.overrides?.map((id) => <p key={id} className="text-ui-sm text-muted">{`Asks even where your approval rule "${actions.approvalWording(id)}" would pass`}</p>)}
             <WaitingLine rule={rule.id} />
             {lapsed
               ? mode === 'keep'

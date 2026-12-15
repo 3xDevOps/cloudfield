@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/memstore"
@@ -183,8 +184,25 @@ func (d *DB) syncPreferenceTx(ctx context.Context, tx *sql.Tx, member domain.Mem
 	if change == "" {
 		return nil
 	}
-	_, err = writeMemoryVersionTx(ctx, tx, cur, next, change, memstore.ByPerson, "")
-	return err
+	if _, err = writeMemoryVersionTx(ctx, tx, cur, next, change, memstore.ByPerson, ""); err != nil {
+		return err
+	}
+	ruleState, reason := "active", ""
+	if next.State != memstore.StateActive {
+		ruleState, reason = "off", "off"
+	}
+	at, err := encodeTime(time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE member_rules SET words = ?, workspace_id = NULLIF(?, ''), changed_at = ?,
+		state = CASE WHEN state IN ('active', 'off') THEN ? ELSE state END,
+		ended_reason = CASE WHEN state IN ('active', 'off') THEN ? ELSE ended_reason END
+		WHERE member_id = ? AND entry_id = ? AND held = 0`,
+		next.Body, string(next.WorkspaceID), at, ruleState, reason, member, cur.ID); err != nil {
+		return fmt.Errorf("store: sync preference rule: %w", err)
+	}
+	return nil
 }
 
 func createPreferenceEntryTx(ctx context.Context, tx *sql.Tx, p Preference) error {
@@ -209,5 +227,5 @@ func createPreferenceEntryTx(ctx context.Context, tx *sql.Tx, p Preference) erro
 		p.ID, !history, p.MemberID, e.ID); err != nil {
 		return fmt.Errorf("store: sync preference: %w", err)
 	}
-	return nil
+	return importPreferenceRuleTx(ctx, tx, p, e.ID, history)
 }

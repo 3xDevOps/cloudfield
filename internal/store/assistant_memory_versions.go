@@ -64,6 +64,9 @@ func (d *DB) UndoMemoryWrite(ctx context.Context, member domain.MemberID, id str
 		return &memoryError{err: &memstore.UndoError{Path: e.Path()}, is: ErrConflict}
 	}
 	old, cur, err := d.changeMemoryEntry(ctx, member, id, version, func(tx *sql.Tx, e memstore.Entry) (memstore.Entry, string, error) {
+		if err := ruleOrDecision(e.Kind); err != nil {
+			return e, "", err
+		}
 		var at int64
 		if qerr := tx.QueryRowContext(ctx, `SELECT created_at FROM assistant_memory_versions WHERE entry_id = ? AND version = ?`,
 			id, version).Scan(&at); qerr != nil && !errors.Is(qerr, sql.ErrNoRows) {
@@ -98,6 +101,7 @@ func (d *DB) UndoMemoryWrite(ctx context.Context, member domain.MemberID, id str
 		if err != nil {
 			return e, "", fmt.Errorf("store: undo memory write: %w", err)
 		}
+		shared := e.Share == memstore.ShareShareable
 		e.Body, e.Reason, e.ReasonBy, e.WrittenBy = prev.Body, prev.Reason, prev.ReasonBy, prev.WrittenBy
 		e.SourceKind, e.SourceRef, e.Trust = prev.SourceKind, prev.SourceRef, memstore.Level(trust)
 		e.Confirmed = memstore.Confirmed(prev.WrittenBy)
@@ -111,7 +115,8 @@ func (d *DB) UndoMemoryWrite(ctx context.Context, member domain.MemberID, id str
 			}
 			e.UntilEvent = &ev
 		}
-		if e.TouchedPrivate && e.Share == memstore.ShareShareable {
+		// Only the person's Share makes an entry shareable; Undo never does.
+		if e.Share == memstore.ShareShareable && (e.TouchedPrivate || !shared) {
 			e.Share = memstore.ShareMine
 		}
 		if e.State == memstore.StateSuperseded {
@@ -214,7 +219,12 @@ func setRuleEntryStateTx(ctx context.Context, tx *sql.Tx, member domain.MemberID
 	if err != nil {
 		return fmt.Errorf("store: set rule entry state: %w", err)
 	}
-	if cur.State == state {
+	// A passed end reads as retired; the stored state is what counts.
+	var stored string
+	if err = tx.QueryRowContext(ctx, `SELECT state FROM assistant_memory WHERE member_id = ? AND id = ?`, member, entryID).Scan(&stored); err != nil {
+		return fmt.Errorf("store: set rule entry state: %w", err)
+	}
+	if memstore.State(stored) == state {
 		return nil
 	}
 	change := map[memstore.State]string{
@@ -225,6 +235,9 @@ func setRuleEntryStateTx(ctx context.Context, tx *sql.Tx, member domain.MemberID
 	}
 	next := cur
 	next.State = state
+	if state != memstore.StateActive && next.Share == memstore.ShareShareable {
+		next.Share = memstore.ShareMine
+	}
 	_, err = writeMemoryVersionTx(ctx, tx, cur, next, change, memstore.ByPerson, "")
 	return err
 }

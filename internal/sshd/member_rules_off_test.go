@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/memstore"
 	"github.com/3xDevOps/cloudfield/internal/preference"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -59,11 +58,19 @@ func TestRulesMethodsWorkWithAssistantOff(t *testing.T) {
 		res.Rule.State != "off" {
 		t.Fatalf("Off = %+v, %v", res.Rule, perr)
 	}
-	entry, err := db.GetMemoryEntry(t.Context(), a.ID, enforced.EntryID, memstore.AudiencePage)
-	if err != nil {
-		t.Fatal(err)
+	var listed protocol.MemberRule
+	for _, r := range list.Rules {
+		if r.ID == enforced.ID {
+			listed = r
+		}
 	}
-	if perr := asA(protocol.MethodAssistantMemoryForget, protocol.AssistantMemoryForgetParams{ID: entry.ID, ExpectedVersion: entry.Version, Confirm: true}, nil); perr != nil {
+	if listed.EntryID != enforced.EntryID || listed.EntryVersion == 0 || !strings.HasPrefix(listed.EntryPath, "rules/") {
+		t.Fatalf("listed rule names entry %q version %d; want %q and its version", listed.EntryID, listed.EntryVersion, enforced.EntryID)
+	}
+	if perr := asA(protocol.MethodAssistantMemoryForget, protocol.AssistantMemoryForgetParams{ID: listed.EntryID, ExpectedVersion: listed.EntryVersion}, nil); perr != nil {
+		t.Fatalf("Forget preview of a rule's words = %v", perr)
+	}
+	if perr := asA(protocol.MethodAssistantMemoryForget, protocol.AssistantMemoryForgetParams{ID: listed.EntryID, ExpectedVersion: listed.EntryVersion, Confirm: true}, nil); perr != nil {
 		t.Fatalf("Forget of a rule's words = %v", perr)
 	}
 	held, err := db.GetMemberRule(t.Context(), a.ID, enforced.ID)
