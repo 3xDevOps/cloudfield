@@ -464,15 +464,17 @@ auto-approval passes it.
 | `reset` | nothing | Your saved image, and `Deletes the sandbox, unsaved changes and your saved image.` | **Reset** |
 | `draft_recipe` | nothing | The drafted `~/.aether/environment.sh` whole, as a diff against the recipe it replaces | **Save recipe** |
 | `agent_install` | `agent`, `enhanced` | The install command whole, and where it runs | **Install** |
-| `agent_remove` | `agent` | The `~/.local/bin` links it removes, or the definition it deletes | **Remove** |
+| `agent_remove` | `agent`, a shipped one | The `~/.local/bin` links it removes | **Remove** |
 
 `draft_recipe` drafts only in an environment that is already running, and
 never starts one:
 `daily.environment: your environment is not running. Start it first, then ask again: drafting a recipe runs commands in it.`
+The recipe's `# Drafted by Cloudfield on` line holds the minute the server
+first made the card; the Assistant cannot set it.
 
 The card pins what it shows: your member id, the environment's container,
-the SHA-256 of the drafted recipe and of the recipe it replaces, whether
-the agent is installed, and the definition it deletes. If one changed
+the SHA-256 of the drafted recipe and of the recipe it replaces, and
+whether the agent is installed. If one changed
 before you approve, nothing runs, for example
 `Not run: the drafted recipe changed after this card was made.`
 A `stop` or `reset` card acts only on the container it was made for, never
@@ -482,8 +484,8 @@ that does not finish answers
 `daily.environment: the install did not finish. Run it in the environment terminal to see its output.`
 
 Only you change an agent's config files, config snapshots and definitions,
-in the dashboard or with `cloudfield profile` and `cloudfield agent`. Asked
-to, the Assistant answers
+in the dashboard or with `cloudfield profile` and `cloudfield agent`.
+Asked to, including to remove an agent you define, the Assistant answers
 `daily.environment: only you change an agent's config files, config snapshots and definitions, even on a card. Change them in the dashboard or with cloudfield profile and cloudfield agent.`
 
 The Assistant does not:

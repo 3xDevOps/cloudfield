@@ -38,6 +38,9 @@ func TestTerminalOfActsOnlyOnItsContainer(t *testing.T) {
 	if _, getErr := e.rt.get(runtime.ID(second.ContainerID)); getErr != nil {
 		t.Fatalf("replacement after refused calls = %v, want it kept", getErr)
 	}
+	if status, err = e.sched.TerminalStatus(t.Context(), e.member.ID); err != nil || !status.Running || status.Container != second.ContainerID {
+		t.Fatalf("status after refused calls = %+v, %v; want %s still running", status, err, second.ContainerID)
+	}
 	if err = e.sched.StopTerminalOf(t.Context(), e.member.ID, second.ContainerID); err != nil {
 		t.Fatalf("stop of the current container = %v", err)
 	}

@@ -115,3 +115,25 @@ func TestDailyEnvironmentReplyHoldsNoInstallOutput(t *testing.T) {
 		t.Fatalf("reply = %s", out)
 	}
 }
+
+// TestRecipeDraftTimeIsTheServers: the time a recipe is drafted as of, and
+// the pin, are the server's: the Assistant's socket refuses either key, in
+// any case and with any value, before any card is asked for.
+func TestRecipeDraftTimeIsTheServers(t *testing.T) {
+	for _, params := range []string{
+		`{"action":"draft_recipe","drafted_at":"2019-01-01T00:00:00Z"}`,
+		`{"action":"draft_recipe","Drafted_At":null}`,
+		`{"action":"draft_recipe","pin":"made-up"}`,
+	} {
+		caller := &environmentCards{card: installCard, pinned: json.RawMessage(installPinned)}
+		var card *protocol.AssistantConfirmation
+		s := &Server{Caller: caller, Member: "m1", Access: true, Actions: true, AdmitRead: allowReads, Confirm: func(_ context.Context, c protocol.AssistantConfirmation) error {
+			card = &c
+			return nil
+		}}
+		_, perr, _ := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodDailyEnvironment, Params: json.RawMessage(params)})
+		if perr == nil || card != nil || len(caller.calls) > 0 {
+			t.Errorf("%s = %v, card %+v, calls %v; want it refused before any card", params, perr, card, caller.calls)
+		}
+	}
+}

@@ -11,7 +11,7 @@ import (
 func init() {
 	const method = protocol.MethodDailyEnvironment
 	accessTiers[method] = tierConfirmed
-	fields[method] = secretscreen.Shape{Params: protocol.DailyEnvironmentParams{}, Fields: []string{
+	fields[method] = secretscreen.Shape{Params: assistantEnvironmentChange{}, Fields: []string{
 		"revision", "installed", "enhanced_installed", "error", "removed"}}
 	dailyMethods[method] = true
 	actSummaries[method] = summarizeEnvironment
@@ -19,6 +19,14 @@ func init() {
 		card, rpcErr := s.environmentCard(ctx, params)
 		return card.Card.Facts, rpcErr
 	}
+}
+
+// assistantEnvironmentChange is protocol.DailyEnvironmentParams without
+// the draft time and pin, which the server sets.
+type assistantEnvironmentChange struct {
+	Action   string `json:"action"`
+	Agent    string `json:"agent,omitempty"`
+	Enhanced bool   `json:"enhanced,omitempty"`
 }
 
 // summarizeEnvironment writes the card the server makes of a change to

@@ -53,10 +53,14 @@ func decodeEnvironment(raw json.RawMessage) (protocol.DailyEnvironmentParams, *p
 		Action string `json:"action"`
 	}
 	if json.Unmarshal(raw, &action) == nil && slices.Contains(personOnlyEnvironment, action.Action) {
-		return protocol.DailyEnvironmentParams{}, &protocol.Error{Code: protocol.CodeDenied, Message: environmentMethod +
-			": only you change an agent's config files, config snapshots and definitions, even on a card. Change them in the dashboard or with cloudfield profile and cloudfield agent."}
+		return protocol.DailyEnvironmentParams{}, personOnly()
 	}
 	return decodeLaunchParams[protocol.DailyEnvironmentParams](raw)
+}
+
+func personOnly() *protocol.Error {
+	return &protocol.Error{Code: protocol.CodeDenied, Message: environmentMethod +
+		": only you change an agent's config files, config snapshots and definitions, even on a card. Change them in the dashboard or with cloudfield profile and cloudfield agent."}
 }
 
 func (s *Server) dailyEnvironmentCard(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
@@ -74,7 +78,11 @@ func (s *Server) dailyEnvironmentCard(ctx context.Context, member domain.MemberI
 	case p.Action != protocol.DailyEnvironmentDraftRecipe:
 		p.DraftedAt = time.Time{}
 	case p.DraftedAt.IsZero():
-		p.DraftedAt = time.Now().UTC().Truncate(time.Minute)
+		now := time.Now
+		if s.draftNow != nil {
+			now = s.draftNow
+		}
+		p.DraftedAt = now().UTC().Truncate(time.Minute)
 	}
 	c, perr := s.readEnvironmentChange(ctx, member, p)
 	if perr != nil {

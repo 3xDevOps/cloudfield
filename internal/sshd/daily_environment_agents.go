@@ -11,7 +11,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
-	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // Wording an agent card shows.
@@ -55,70 +54,38 @@ func (s *Server) agentRemoveCard(ctx context.Context, member domain.MemberID, c 
 	if p.Agent == "" {
 		return invalidParams(environmentMethod + ": agent is required")
 	}
+	prof, shipped := harness.Lookup(p.Agent)
+	if !shipped || p.Agent == "custom" {
+		return personOnly()
+	}
 	if s.cfg.Homes == nil {
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: "persistent homes are not enabled"}
 	}
-	c.what = "agent " + p.Agent
-	c.card.Title, c.card.Confirm = titled("Remove", p.Agent, "an agent"), "Remove"
-	if prof, shipped := harness.Lookup(p.Agent); shipped && p.Agent != "custom" {
-		bins := []string{".local/bin/" + prof.TUIArgs[0]}
-		if len(prof.ACPArgs) > 0 && prof.ACPArgs[0] != prof.TUIArgs[0] {
-			bins = append(bins, ".local/bin/"+prof.ACPArgs[0])
-		}
-		if perr := s.signInPaths(ctx, member, bins...); perr != nil {
-			return perr
-		}
-		installed, acp, err := s.agentInstalled(member, member, prof.TUIArgs[0], prof)
-		if err != nil {
-			return rpcError(err)
-		}
-		if !installed && !acp {
-			return invalidParams(fmt.Sprintf("agent %q is not installed in your environment: ~/.local/bin/%s does not exist", p.Agent, prof.TUIArgs[0]))
-		}
-		links := make([]string, len(bins))
-		for i, b := range bins {
-			links[i] = "~/" + b
-		}
-		c.card.Target.Label = prof.Label()
-		c.card.Lines = []protocol.DailyLine{{Label: "Removes", Value: strings.Join(links, ", ")}}
-		c.card.Warning = "Its config and sign-in stay."
-		c.card.Facts = []protocol.DailyFact{{Name: "installed", Label: "Installed", Value: yesNo(installed)}, {Name: "enhanced_installed", Label: "Enhanced installed", Value: yesNo(acp)}}
-		return nil
+	bins := []string{".local/bin/" + prof.TUIArgs[0]}
+	if len(prof.ACPArgs) > 0 && prof.ACPArgs[0] != prof.TUIArgs[0] {
+		bins = append(bins, ".local/bin/"+prof.ACPArgs[0])
 	}
-	row, err := s.cfg.Store.GetHarnessDefinition(ctx, member, p.Agent)
-	if errors.Is(err, store.ErrNotFound) {
-		return invalidParams(fmt.Sprintf("you have no agent %q; cloudfield agent list shows yours", p.Agent))
+	if perr := s.signInPaths(ctx, member, bins...); perr != nil {
+		return perr
 	}
+	installed, acp, err := s.agentInstalled(member, member, prof.TUIArgs[0], prof)
 	if err != nil {
 		return rpcError(err)
 	}
-	var def harness.Definition
-	if err = json.Unmarshal(row.Definition, &def); err != nil {
-		return rpcError(fmt.Errorf("decode agent %q: %w", p.Agent, err))
+	if !installed && !acp {
+		return invalidParams(fmt.Sprintf("agent %q is not installed in your environment: ~/.local/bin/%s does not exist", p.Agent, prof.TUIArgs[0]))
 	}
-	c.card.Target.Label = p.Agent
-	c.card.Lost = "Deletes your definition of " + p.Agent + "."
-	c.card.Body = definitionTable(&def)
-	c.card.Facts = []protocol.DailyFact{{Name: "definition", Label: "Definition", Value: sha256Hex(row.Definition)}}
+	links := make([]string, len(bins))
+	for i, b := range bins {
+		links[i] = "~/" + b
+	}
+	c.what = "agent " + p.Agent
+	c.card.Title, c.card.Confirm = titled("Remove", p.Agent, "an agent"), "Remove"
+	c.card.Target.Label = prof.Label()
+	c.card.Lines = []protocol.DailyLine{{Label: "Removes", Value: strings.Join(links, ", ")}}
+	c.card.Warning = "Its config and sign-in stay."
+	c.card.Facts = []protocol.DailyFact{{Name: "installed", Label: "Installed", Value: yesNo(installed)}, {Name: "enhanced_installed", Label: "Enhanced installed", Value: yesNo(acp)}}
 	return nil
-}
-
-// definitionTable shows every field of def whole.
-func definitionTable(def *harness.Definition) *protocol.DailyBody {
-	list := func(v []string) string {
-		if len(v) == 0 {
-			return ""
-		}
-		raw, _ := json.Marshal(v)
-		return string(raw)
-	}
-	names := []string{"name", "executable", "tui_args", "headless_args", "acp_args", "acp_mode", "profile_root", "credential_paths", "deny_names"}
-	values := []string{def.Name, def.Executable, list(def.TUIArgs), list(def.HeadlessArgs), list(def.ACPArgs), def.ACPMode, def.ProfileRoot, list(def.CredentialPaths), list(def.DenyNames)}
-	rows := [][]string{{"Field", "Value"}}
-	for i, name := range names {
-		rows = append(rows, []string{name, values[i]})
-	}
-	return &protocol.DailyBody{Kind: protocol.DailyBodyTable, Label: "Definition", Rows: rows}
 }
 
 func (s *Server) runAgentChange(ctx context.Context, member domain.MemberID, c environmentChange) (any, *protocol.Error) {

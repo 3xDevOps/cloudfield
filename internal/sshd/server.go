@@ -290,6 +290,7 @@ type Server struct {
 	controlAttaches map[string]map[string]controlAttach
 	controlAttachID atomic.Uint64
 	takeovers       takeoverCoordinator
+	draftNow        func() time.Time
 	acpViewersMu    sync.Mutex
 	acpViewers      map[domain.RunID]int
 

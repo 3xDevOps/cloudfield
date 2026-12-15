@@ -21,22 +21,12 @@ import (
 const (
 	claudeConfigPath       = ".claude.json"
 	claudeLegacyConfigPath = ".claude/.config.json"
+	claudeSettingsPath     = ".claude/settings.json"
 	anthropicProfileDir    = ".config/anthropic"
 	maxProfileBytes        = 1 << 20
 	// A profile is a file name; NAME_MAX is 255 with the ".json" suffix.
 	maxProfileName = 250
 )
-
-// ClaudeSettingsPath is the home's Claude Code settings file, which can
-// sign Claude Code in ahead of any login file.
-const ClaudeSettingsPath = ".claude/settings.json"
-
-// ClaudeSettingsFile is what Claude Code reads from ClaudeSettingsPath to
-// sign in: an apiKeyHelper command and the variables of its env block.
-type ClaudeSettingsFile struct {
-	APIKeyHelper string         `json:"apiKeyHelper"`
-	Env          map[string]any `json:"env"`
-}
 
 // OwnerLogin is a login an agent keeps outside its login file. It signs in
 // the owner's own sessions, which mount the whole home. An account share
@@ -102,7 +92,7 @@ func (m *Manager) ClaudeSettings(member domain.MemberID) (ClaudeSettings, error)
 	defer func() { _ = home.Close() }()
 	// Stat first: opening a device node a session planted there would act
 	// on the host's device.
-	before, err := home.Stat(ClaudeSettingsPath)
+	before, err := home.Stat(claudeSettingsPath)
 	if errors.Is(err, fs.ErrNotExist) {
 		return ClaudeSettings{}, nil
 	}
@@ -110,14 +100,14 @@ func (m *Manager) ClaudeSettings(member domain.MemberID) (ClaudeSettings, error)
 		err = errors.New("it is not a regular file")
 	}
 	if err != nil {
-		return ClaudeSettings{}, fmt.Errorf("memberhome: %s of %q: %w", ClaudeSettingsPath, member, err)
+		return ClaudeSettings{}, fmt.Errorf("memberhome: %s of %q: %w", claudeSettingsPath, member, err)
 	}
-	f, err := home.OpenFile(ClaudeSettingsPath, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	f, err := home.OpenFile(claudeSettingsPath, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, fs.ErrNotExist) {
 		return ClaudeSettings{}, nil
 	}
 	if err != nil {
-		return ClaudeSettings{}, fmt.Errorf("memberhome: %s of %q: %w", ClaudeSettingsPath, member, err)
+		return ClaudeSettings{}, fmt.Errorf("memberhome: %s of %q: %w", claudeSettingsPath, member, err)
 	}
 	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
@@ -135,11 +125,14 @@ func (m *Manager) ClaudeSettings(member domain.MemberID) (ClaudeSettings, error)
 		data, err = io.ReadAll(io.LimitReader(f, maxProfileBytes))
 	}
 	if err != nil {
-		return ClaudeSettings{}, fmt.Errorf("memberhome: %s of %q: %w", ClaudeSettingsPath, member, err)
+		return ClaudeSettings{}, fmt.Errorf("memberhome: %s of %q: %w", claudeSettingsPath, member, err)
 	}
-	var settings ClaudeSettingsFile
+	var settings struct {
+		APIKeyHelper string         `json:"apiKeyHelper"`
+		Env          map[string]any `json:"env"`
+	}
 	if len(data) > 0 && json.Unmarshal(data, &settings) != nil {
-		return ClaudeSettings{}, fmt.Errorf("memberhome: %s of %q: %w", ClaudeSettingsPath, member, notJSON(ClaudeSettingsPath))
+		return ClaudeSettings{}, fmt.Errorf("memberhome: %s of %q: %w", claudeSettingsPath, member, notJSON(claudeSettingsPath))
 	}
 	out := ClaudeSettings{APIKeyHelper: strings.TrimSpace(settings.APIKeyHelper) != "", Env: make(map[string]string, len(settings.Env))}
 	for key, value := range settings.Env {

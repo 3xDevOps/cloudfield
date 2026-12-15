@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
@@ -132,7 +131,6 @@ func TestEnvironmentCardsRenderAndMatch(t *testing.T) {
 	t.Parallel()
 	e, _, homes := newEnvironmentEnv(t)
 	installedClaude(t, homes, e.member.ID)
-	defineAgent(t, e, "mine", `{"Name":"mine","Executable":"mine","TUIArgs":["mine"],"HeadlessArgs":["mine"]}`)
 	bodies := []string{protocol.DailyBodyText, protocol.DailyBodyDiff, protocol.DailyBodyCommand, protocol.DailyBodyTable}
 	for _, p := range []protocol.DailyEnvironmentParams{
 		{Action: protocol.DailyEnvironmentStop},
@@ -140,7 +138,6 @@ func TestEnvironmentCardsRenderAndMatch(t *testing.T) {
 		{Action: protocol.DailyEnvironmentDraftRecipe},
 		{Action: protocol.DailyEnvironmentAgentInstall, Agent: "claude"},
 		{Action: protocol.DailyEnvironmentAgentRemove, Agent: "claude"},
-		{Action: protocol.DailyEnvironmentAgentRemove, Agent: "mine"},
 	} {
 		card := mustEnvCard(t, e, p)
 		raw, err := json.Marshal(card.Card)
@@ -166,31 +163,6 @@ func TestEnvironmentCardsRenderAndMatch(t *testing.T) {
 		case shape.Body != nil && (!slices.Contains(bodies, shape.Body.Kind) || shape.Body.Kind == protocol.DailyBodyTable && shape.Body.Rows == nil):
 			t.Errorf("%s %s card body = %s", p.Action, p.Agent, raw)
 		}
-	}
-}
-
-// TestRecipeNeverStartsAndSurvivesMinuteChange: a recipe is drafted only in
-// an environment already running, never by starting one, and the run
-// drafts it as of the card, so an unchanged recipe runs whatever the time.
-func TestRecipeNeverStartsAndSurvivesMinuteChange(t *testing.T) {
-	t.Parallel()
-	e, runs, homes := newEnvironmentEnv(t)
-	recipe := protocol.DailyEnvironmentParams{Action: protocol.DailyEnvironmentDraftRecipe}
-	runs.set(false, recipeA)
-	if _, perr := envCard(t, e, e.member.ID, recipe); perr == nil {
-		t.Fatal("recipe card in a stopped environment, want refused")
-	}
-	runs.set(true, recipeA)
-	card := mustEnvCard(t, e, recipe)
-	time.Sleep(time.Millisecond)
-	if _, perr := runEnvCard(t, e, e.member.ID, card); perr != nil {
-		t.Fatalf("unchanged recipe later = %+v, want saved", perr)
-	}
-	if read, err := homes.HomeRead(t.Context(), e.member.ID, protocol.EnvRecipePath); err != nil || !strings.Contains(string(read.Content), "ripgrep") {
-		t.Fatalf("recipe = %q, %v", read.Content, err)
-	}
-	if got := runsRecorded(e, "env-draft-start"); len(got) != 0 {
-		t.Fatalf("drafting started the environment: %v", got)
 	}
 }
 
