@@ -157,6 +157,9 @@ func sessionEvidence(ctx context.Context, c calls, in sessionEvidenceInput) (str
 		if err := c.read(ctx, protocol.MethodRunEvidenceGet, protocol.RunEvidenceGetParams{WorkspaceID: ws, PacketID: in.PacketID}, &res); err != nil {
 			return "", nil, err
 		}
+		if res.Packet.RunID != in.RunID {
+			return "", nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: in.PacketID + " is not a packet of session " + in.RunID + "; call list for its packets"}
+		}
 		return "", evidencePacket(res.Packet), nil
 	}
 	return "", nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: "action must be list or get"}

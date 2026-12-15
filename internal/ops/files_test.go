@@ -100,3 +100,16 @@ func TestEvidenceNeedsNoWorkspaceFromTheCaller(t *testing.T) {
 		t.Fatalf("get = %v, want its notes under untrusted", got)
 	}
 }
+
+// TestEvidenceGetReadsOnlyTheSessionsPacket: get refuses a packet the
+// server answers for another session than run_id.
+func TestEvidenceGetReadsOnlyTheSessionsPacket(t *testing.T) {
+	f := newFake(t)
+	f.answers[protocol.MethodRunEvidenceGet] = returns(protocol.RunEvidenceGetResult{Packet: protocol.EvidencePacket{ID: "pkt-2", RunID: "run-2",
+		Objective: "other work", Availability: protocol.EvidenceAvailable}})
+	cs := accessSession(t, f.call)
+	text, out, failed := try(t, cs, "aether_session_evidence", map[string]any{"action": "get", "run_id": "run-1", "packet_id": "pkt-2"})
+	if !failed || strings.Contains(text, "other work") || !strings.Contains(text, "not a packet of session run-1") {
+		t.Fatalf("get = %s, %v, failed %v; want it refused", text, out, failed)
+	}
+}
