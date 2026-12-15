@@ -427,7 +427,7 @@ var (
 		// Token shapes start a word, which _ ends too.
 		{re: regexp.MustCompile(`(^|[^A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{16,}|xox[abposre]-[A-Za-z0-9-]+|xapp-[A-Za-z0-9-]{10,}|` +
 			`(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9]{16,}|(?:glpat|glrt|pypi)-[A-Za-z0-9_-]{16,}|` +
-			`(?:npm|hf|shpat|shpss|dop_v1)_[A-Za-z0-9]{16,}|hv[sb]\.[A-Za-z0-9_-]{16,}|AGE-SECRET-KEY-1[A-Z0-9]{16,}|` +
+			`(?:npm|hf|shpat|shpss|dop_v1)_[A-Za-z0-9]{16,}|lin_api_[A-Za-z0-9]{16,}|hv[sb]\.[A-Za-z0-9_-]{16,}|AGE-SECRET-KEY-1[A-Z0-9]{16,}|` +
 			`(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{35}|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,})`)},
 		// An authentication header's whole value, after its scheme word,
 		// whatever its length or shape.

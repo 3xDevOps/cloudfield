@@ -93,6 +93,7 @@ func TestTextRuleReplacesKnownShapes(t *testing.T) {
 		{"github_pat_TESTONLY_abc123", "[secret]"},
 		{"key sk-TESTONLYabcdefghijklmnop", "key [secret]"},
 		{"slack xoxb-TESTONLY-123", "slack [secret]"},
+		{"linear: no issue for lin_api_TESTONLY0123456789abcdef", "linear: no issue for [secret]"},
 		{"archive_xoxb-TESTONLY-123.txt", "archive_[secret].txt"},
 		{"build_sk-TESTONLYabcdefghijklmnop.log", "build_[secret].log"},
 		{"a\n-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\nb", "a\n[secret]\nb"},
