@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
@@ -110,6 +111,16 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 				return
 			}
 			slog.Info("scheduler: recovery: session started", "run", r.ID)
+			if c := s.confiner(); c != nil {
+				conf, confined, confErr := c.Sandbox(ctx, r.ID)
+				if confErr != nil {
+					slog.Warn("scheduler: recovery: read the session's confinement", "run", r.ID, "error", confErr)
+				}
+				if confined {
+					s.recoveredConfined.Store(r.ID, conf)
+					defer s.recoveredConfined.Delete(r.ID)
+				}
+			}
 			start := time.Now()
 			if sc, err := s.readSidecar(r.ID); err == nil && sc.AsleepSince == nil && !s.sleepFrozen(ctx, r, sc) {
 				defer s.needGuest(runtime.ID(sc.ContainerID))()
@@ -1210,6 +1221,17 @@ func containerHome(env []string) string {
 	return ""
 }
 
+// recoveredConfinement is the stored confinement recovery read for run
+// when it is that of sandbox, the one the record names.
+func (s *Scheduler) recoveredConfinement(run domain.RunID, sandbox string) carry.Confinement {
+	if v, ok := s.recoveredConfined.Load(run); ok {
+		if c := v.(carry.Confinement); sandbox != "" && string(c.Sandbox) == sandbox {
+			return c
+		}
+	}
+	return carry.Confinement{}
+}
+
 func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 	started := time.Now().UTC()
 	if r.StartedAt != nil {
@@ -1341,6 +1363,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		loginMember:    domain.MemberID(sc.LoginMember),
 		loginID:        sc.LoginID,
 		account:        r.Account(),
+		confined:       s.recoveredConfinement(r.ID, sc.ContainerID),
 		verifiedLogins: sc.VerifiedLogins,
 		restricted:     sc.Restricted,
 		// Reattaching makes a full-screen agent repaint; without the saved

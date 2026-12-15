@@ -408,6 +408,33 @@ func TestConfinedVMWakeKeepsTheCarriedCachePool(t *testing.T) {
 	}
 }
 
+// A server restart rebuilds a confined session's asleep sandbox from the
+// stored confinement, so its wake and cache use keep the carried pool.
+func TestConfinedVMWakeAfterRestartKeepsCarriedPool(t *testing.T) {
+	t.Parallel()
+	confiner := &fakeConfiner{}
+	confiner.set(true, nil)
+	e, _ := newACPEnv(t, func(cfg *Config) {
+		cfg.RunSleepAfter = time.Nanosecond
+		cfg.sleepAnyAgent = true
+		cfg.Egress = fakeEgress{"HTTPS_PROXY": "http://172.30.0.1:3128"}
+		cfg.Carry = confiner
+	})
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, run.ID)
+	if !e.sched.sandboxConfined(run.ID) {
+		t.Fatal("the session did not start confined")
+	}
+	s2 := e.restartACP(t)
+	if !s2.sandboxConfined(run.ID) {
+		t.Fatal("the restart rebuilt the session's sandbox unconfined")
+	}
+	if got, want := s2.runCachePool(run.ID, e.ws.ID), memberhome.CarriedCachePool(e.ws.ID); got != want {
+		t.Errorf("cache pool after the restart = %s, want %s", got, want)
+	}
+}
+
 // A kept checkout whose own git configuration holds a credential, or a kept
 // VM disk whose VM last started unconfined, gives its next confined start
 // the reason checkout_credential.

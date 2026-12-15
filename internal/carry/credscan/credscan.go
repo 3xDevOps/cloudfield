@@ -38,10 +38,20 @@ type Tree interface {
 
 // Layers is the tree an overlay shows: a path in Upper, else the one in
 // Lower. A whiteout in Upper, or a non-directory in Upper on the way to the
-// path, leaves the path absent.
-type Layers struct{ Upper, Lower *os.Root }
+// path, leaves the path absent. A path in Lowered, and anything under it,
+// is read in Lower.
+type Layers struct {
+	Upper, Lower *os.Root
+	Lowered      []string
+}
 
 func (l Layers) layer(name string) (*os.Root, error) {
+	clean := path.Clean(name)
+	for _, low := range l.Lowered {
+		if clean == low || strings.HasPrefix(clean, low+"/") {
+			return l.Lower, nil
+		}
+	}
 	info, err := l.Upper.Lstat(name)
 	switch {
 	case err == nil && info.Mode()&fs.ModeCharDevice != 0, errors.Is(err, syscall.ENOTDIR):

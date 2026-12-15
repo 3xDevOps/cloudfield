@@ -6,12 +6,14 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/carry/credscan"
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/secretscan"
 )
 
@@ -79,7 +81,8 @@ func HomeView(homePath, upper string, env map[string]string, confined bool, agen
 // include that is not read fails with a *HideError wrapping a
 // *credscan.Unreadable. upper is the upper layer of the home's overlay that
 // earlier starts of the sandbox left, or "" for none: the paths are found
-// in the view the overlay shows.
+// in the view the overlay shows, with a placeholder an earlier start left
+// read as the home's own file, and .ssh in the overlay hidden too.
 func HiddenHomePaths(homePath, upper string, agentLogins []string) ([]string, error) {
 	lower, err := os.OpenRoot(homePath)
 	if err != nil {
@@ -87,12 +90,22 @@ func HiddenHomePaths(homePath, upper string, agentLogins []string) ([]string, er
 	}
 	defer func() { _ = lower.Close() }()
 	var home credscan.Tree = lower
+	var overlaySSH bool
 	if upper != "" {
 		top, openErr := os.OpenRoot(upper)
 		switch {
 		case openErr == nil:
 			defer func() { _ = top.Close() }()
-			home = credscan.Layers{Upper: top, Lower: lower}
+			left, leftErr := runtime.HiddenLeftovers(filepath.Dir(upper))
+			if leftErr != nil {
+				return nil, leftErr
+			}
+			home = credscan.Layers{Upper: top, Lower: lower, Lowered: left}
+			if _, sshErr := top.Lstat(".ssh"); sshErr == nil {
+				overlaySSH = !slices.Contains(left, ".ssh")
+			} else if !errors.Is(sshErr, fs.ErrNotExist) {
+				return nil, fmt.Errorf("read .ssh in the home overlay: %w", sshErr)
+			}
 		case !errors.Is(openErr, fs.ErrNotExist):
 			return nil, fmt.Errorf("open the home overlay: %w", openErr)
 		}
@@ -106,6 +119,9 @@ func HiddenHomePaths(homePath, upper string, agentLogins []string) ([]string, er
 	ssh, err := sshDir(lower)
 	if err != nil {
 		return nil, &HideError{Path: ".ssh", Err: err}
+	}
+	if ssh == nil && overlaySSH {
+		ssh = []string{".ssh"}
 	}
 	configs, err := credscan.GitConfigs(home, gitConfigs, true)
 	if err != nil {

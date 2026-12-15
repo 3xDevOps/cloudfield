@@ -92,25 +92,63 @@ func WriteHidden(m Mount) error {
 // paths the overlay's last start hid.
 const hiddenRecord = "hidden"
 
+// HiddenLeftovers lists the paths the last start of the overlay at overlay
+// hid whose upper layer still holds what that start left: the placeholder,
+// or the whiteout left where the session removed it. Under each, the
+// overlay's own file is the lower one.
+func HiddenLeftovers(overlay string) ([]string, error) {
+	before, err := os.ReadFile(filepath.Join(overlay, hiddenRecord))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("runtime: read the hidden paths of %s: %w", overlay, err)
+	}
+	upper, err := os.OpenRoot(filepath.Join(overlay, "upper"))
+	if err != nil {
+		return nil, fmt.Errorf("runtime: open the upper layer of %s: %w", overlay, err)
+	}
+	defer func() { _ = upper.Close() }()
+	var left []string
+	for _, h := range strings.Split(string(before), "\n") {
+		if h == "" || !filepath.IsLocal(h) {
+			continue
+		}
+		ok, err := leftover(upper, h)
+		if err != nil {
+			return nil, fmt.Errorf("runtime: read %s in the upper layer of %s: %w", h, overlay, err)
+		}
+		if ok {
+			left = append(left, h)
+		}
+	}
+	return left, nil
+}
+
 // unhide removes from upper the placeholder at rel, or the whiteout the
 // session left by removing it; anything else the session put there stays.
 func unhide(upper *os.Root, rel string) error {
+	ok, err := leftover(upper, rel)
+	if err != nil || !ok {
+		return err
+	}
+	return upper.Remove(rel)
+}
+
+func leftover(upper *os.Root, rel string) (bool, error) {
 	info, err := upper.Lstat(rel)
 	switch {
 	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
-		return nil
+		return false, nil
 	case err != nil:
-		return err
+		return false, err
 	case info.Mode()&fs.ModeCharDevice != 0:
+		return true, nil
 	case info.Mode().IsRegular() && info.Size() == int64(len(HiddenPlaceholder)):
 		data, err := upper.ReadFile(rel)
-		if err != nil || string(data) != HiddenPlaceholder {
-			return err
-		}
-	default:
-		return nil
+		return err == nil && string(data) == HiddenPlaceholder, err
 	}
-	return upper.Remove(rel)
+	return false, nil
 }
 
 func hideIn(upper, lower *os.Root, rel string) error {

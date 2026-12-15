@@ -77,6 +77,13 @@ func (f *fakeConfiner) EverMarked(_ context.Context, run domain.RunID) (bool, er
 	return ok, nil
 }
 
+func (f *fakeConfiner) Sandbox(_ context.Context, run domain.RunID) (carry.Confinement, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c := f.newest[run]
+	return c, c.Confined, nil
+}
+
 func (f *fakeConfiner) records() []carry.Confinement {
 	f.mu.Lock()
 	defer f.mu.Unlock()
