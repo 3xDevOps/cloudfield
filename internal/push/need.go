@@ -57,6 +57,8 @@ type need struct {
 	// digest sends it in the member's digest even when their level pushes
 	// a need at once.
 	digest bool
+	// quiet marks it announced without a push or the sink.
+	quiet bool
 	// url is the dashboard path a click opens, empty for the run.
 	url string
 }
@@ -238,8 +240,8 @@ func AttentionBody(run *domain.Run) string {
 // (domain.Run.NeedsAttention) or failed with a result nobody has seen.
 // Waiting and working never do; a reported success is finishedOf's.
 func statusBody(run *domain.Run) string {
-	if rest, ok := strings.CutPrefix(run.Reason, domain.AgentNotRunningReasonPrefix); ok && run.Status.Live() {
-		return "Agent not running: " + rest
+	if run.ParkedOn(domain.AgentNotRunningReasonPrefix) {
+		return "Agent not running: " + strings.TrimPrefix(run.Reason, domain.AgentNotRunningReasonPrefix)
 	}
 	if !run.NeedsAttention(false) {
 		if run.OutcomeHeld() || !run.OutcomeUnseen || run.Status != domain.RunFailed {
@@ -249,6 +251,9 @@ func statusBody(run *domain.Run) string {
 	}
 	if strings.HasPrefix(run.Reason, domain.GuestStoppedReasonPrefix) {
 		return run.Reason
+	}
+	if rest, ok := strings.CutPrefix(run.Reason, domain.SandboxNotStartedReasonPrefix); ok {
+		return "Sandbox did not start: " + rest
 	}
 	switch run.Activity {
 	case domain.ActivityNeedsYou:

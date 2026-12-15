@@ -599,7 +599,7 @@ func (s *Server) runSnapshot(run *domain.Run) protocol.Run {
 	}
 	if git, ok := s.cfg.Git.(ObjectsRefusals); ok && run.Status.Live() {
 		if _, state, refused := git.ObjectsRefused(run.ID); refused {
-			out.CheckoutRefused = &protocol.RunCheckoutRefused{Since: state.Since.UTC().Format(time.RFC3339Nano), Error: state.Error, Reported: state.Reported}
+			out.CheckoutRefused = &protocol.RunCheckoutRefused{Since: state.RefusedAt().UTC().Format(time.RFC3339Nano), Error: state.Error, Reported: state.Reported}
 		}
 	}
 	if s.cfg.Control != nil {

@@ -186,6 +186,14 @@ func (a RunActivity) ShowsSummary() bool {
 	return false
 }
 
+// ParkedOn reports whether r is parked on the stop whose reason Cloudfield
+// wrote starting with prefix: a stop is read from the run's status and
+// activity, never from words alone, since an agent's summary is the reason
+// of a run in an activity that shows it.
+func (r *Run) ParkedOn(prefix string) bool {
+	return r.Status == RunNeedsAttention && !r.Activity.ShowsSummary() && strings.HasPrefix(r.Reason, prefix)
+}
+
 // These start the reasons of a needs-you run an error stopped: an Enhanced
 // turn interrupted or ended early, a usage limit Aether does not resume
 // from, or a wait whose wake was never delivered.

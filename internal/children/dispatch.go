@@ -479,9 +479,11 @@ func (s *Service) noticeIdle(ctx context.Context) error {
 // an error with nothing it reported saying so: its agent is not running or
 // its sandbox did not start, a turn failed or was cut short, a Standard
 // agent's usage limit Aether did not act on included, its wait's wake was
-// never delivered, or its sandbox was removed at its disk limit.
+// never delivered, its sandbox was removed at its disk limit, or its VM was
+// stopped. A reason is read only in an activity that does not show the
+// agent's own summary (domain.Run.ParkedOn).
 func stopped(activity domain.RunActivity, reason string) bool {
-	if strings.HasPrefix(reason, domain.AgentNotRunningReasonPrefix) || strings.HasPrefix(reason, domain.SandboxNotStartedReasonPrefix) {
+	if !activity.ShowsSummary() && (strings.HasPrefix(reason, domain.AgentNotRunningReasonPrefix) || strings.HasPrefix(reason, domain.SandboxNotStartedReasonPrefix)) {
 		return true
 	}
 	switch activity {
@@ -530,14 +532,20 @@ func (s *Service) noticeStopped(ctx context.Context) error {
 				"\nIt continues when the pull request merges: merge or queue it, or have the subsession do it: " + cli + " send --to " + id + " --body <text>." +
 				"\nTo go on without it: " + cli + " subsession cancel --run-id " + id
 		}
-		if strings.HasPrefix(c.Run.Reason, domain.AgentNotRunningReasonPrefix) {
+		if c.Run.ParkedOn(domain.AgentNotRunningReasonPrefix) {
 			return fmt.Sprintf("Subsession %s (%s) stopped: its agent is not running, so it will not report, and messages to it wait unread.", id, c.Child.Purpose) +
 				"\nIts owner " + s.ownerName(ctx, c.Run) + ", or another member who may steer it, can start the agent again with Resume or Start a new conversation on its page, or cloudfield resume " + id + "." +
 				"\nTo go on without it: " + cli + " subsession cancel --run-id " + id
 		}
-		if strings.HasPrefix(c.Run.Reason, domain.SandboxNotStartedReasonPrefix) {
+		if c.Run.ParkedOn(domain.SandboxNotStartedReasonPrefix) {
 			return fmt.Sprintf("Subsession %s (%s) stopped: its sandbox did not start, and Cloudfield does not start it on its own again, so it will not report, and messages to it wait unread.", id, c.Child.Purpose) +
 				"\nIts owner " + s.ownerName(ctx, c.Run) + ", or another member who may steer it, can try again with Resume on its page, or cloudfield resume " + id + "." +
+				"\nTo go on without it: " + cli + " subsession cancel --run-id " + id
+		}
+		if c.Run.ParkedOn(domain.GuestStoppedReasonPrefix) {
+			return fmt.Sprintf("Subsession %s (%s) stopped: Cloudfield stopped its VM, which could not start a program, and kept its disks, so it will not report until it starts again.", id, c.Child.Purpose) +
+				"\nA message to it starts it again from its disk: " + cli + " send --to " + id + " --body <text>." +
+				"\nIts owner " + s.ownerName(ctx, c.Run) + ", or another member who may steer it, can also start it with Resume on its page, or cloudfield resume " + id + "." +
 				"\nTo go on without it: " + cli + " subsession cancel --run-id " + id
 		}
 		if strings.HasPrefix(c.Run.Reason, domain.DiskLimitReasonPrefix) {

@@ -200,6 +200,16 @@ describe('Needs you cards', () => {
     expect(card.getByRole('button', { name: 'Open' })).toBeDefined()
   })
 
+  it('offers Interrupt only while the loaded session itself still shows the stall', async () => {
+    const reason = 'Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress. Interrupt the turn, or wait for it.'
+    const cards = await showNeedsYou([{ ...base, kind: 'needs-input', run_id: 'run_q', title: 'wait for CI', stalled: 'message-behind-turn', reason }])
+    act(() => useStore.getState().upsertRun(run({ id: 'run_q', task: 'wait for CI', mode: 'acp', acp: true, status: 'running', state: 'working' })))
+    const card = within(cards.getByLabelText('wait for CI'))
+    await waitFor(() => expect(card.getByRole('button', { name: 'Open' })).toBeDefined())
+    expect(card.queryByRole('button', { name: 'Interrupt' })).toBeNull()
+    expect(card.queryByText('Interrupting the turn also stops the subagents it started.')).toBeNull()
+  })
+
   it('shows an interrupt that failed in the server\'s words', async () => {
     const interrupt = vi.spyOn(api, 'runInterrupt').mockRejectedValue(new Error('run.interrupt: the turn is theirs to interrupt'))
     onTestFinished(() => interrupt.mockRestore())

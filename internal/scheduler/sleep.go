@@ -991,9 +991,16 @@ echo $(( busy * 100 * cpus / (busy + idle + 1) ))`
 // half a core, a build or a test run, even a single-threaded one, above.
 const guestBusyPercent = 50
 
-// guestBusy reports whether the VM cid still works on something, such as a
-// build or a test run the agent or a terminal left running without output.
-func (s *Scheduler) guestBusy(ctx context.Context, cid runtime.ID) (bool, error) {
+// guestBusy reports whether entry's VM cid still works on something, such
+// as a build or a test run the agent or a terminal left running without
+// output, and records the answer (noteGuestProbe).
+func (s *Scheduler) guestBusy(ctx context.Context, entry *supervised, cid runtime.ID) (bool, error) {
+	busy, err := s.readGuestCPU(ctx, cid)
+	s.noteGuestProbe(entry, err)
+	return busy, err
+}
+
+func (s *Scheduler) readGuestCPU(ctx context.Context, cid runtime.ID) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	code, stdout, stderr, err := s.cfg.Runtime.Exec(ctx, cid, []string{"/bin/sh", "-c", guestCPUScript}, "")
@@ -1066,12 +1073,14 @@ func (s *Scheduler) sleepLive(ctx context.Context, entry *supervised) error {
 	// Work that still runs keeps the session awake: in a container a command
 	// in a terminal's foreground, which the stop would end, and in a VM, whose
 	// save keeps every process, anything that uses the CPU.
-	probe := s.foregroundJob
+	var busy bool
+	var probeErr error
 	if saving {
-		probe = s.guestBusy
+		busy, probeErr = s.guestBusy(ctx, entry, cid)
+	} else {
+		busy, probeErr = s.foregroundJob(ctx, cid)
 	}
-	busy, probeErr := probe(ctx, cid)
-	failingSince, unusable := s.guestUnusable(entry, probeErr)
+	failingSince, unusable := s.guestUnusable(entry)
 	if !unusable && (agentClosed || probeErr != nil || busy) {
 		s.endSleep(entry, false)
 		if probeErr != nil {

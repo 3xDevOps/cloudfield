@@ -248,20 +248,12 @@ func (s *Scheduler) behindTurn(ctx context.Context, run domain.RunID, standing b
 	}
 	plural := st.Queued > 1
 	if mail != nil {
-		unread := 1
-		if counter, ok := s.cfg.Store.(interface {
-			CountUnackedRunMessages(context.Context, domain.RunID) (int, error)
-		}); ok {
-			if unread, err = counter.CountUnackedRunMessages(ctx, run); err != nil {
-				return "", err
-			}
-		}
 		from := mailSender(run, mail)
-		if unread > 1 {
-			from = fmt.Sprintf("%d unread mail items (the oldest: %s)", unread, from)
+		if mail.Unread > 1 {
+			from = fmt.Sprintf("%d unread mail items (the oldest: %s)", mail.Unread, from)
 		}
 		parts = append(parts, from)
-		plural = plural || st.Queued > 0 || unread > 1
+		plural = plural || st.Queued > 0 || mail.Unread > 1
 	}
 	verb := " has"
 	if plural {

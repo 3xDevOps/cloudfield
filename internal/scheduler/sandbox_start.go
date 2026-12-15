@@ -658,14 +658,20 @@ func (s *Scheduler) startFailed(ctx context.Context, entry *supervised, err erro
 		return errStartStopped
 	}
 	s.sandboxGone(entry, err)
+	s.showNotStarted(ctx, entry)
+	return err
+}
+
+// showNotStarted gives entry's open session, left with no sandbox and a
+// start error, the reason that says its sandbox did not start.
+func (s *Scheduler) showNotStarted(ctx context.Context, entry *supervised) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.runs[entry.runID] == entry && entry.status.Live() && entry.startErr != "" {
-		if terr := s.transitionLocked(context.WithoutCancel(ctx), entry.runID, entry.workspaceID, entry.status, domain.RunNeedsAttention, domain.SandboxNotStartedReasonPrefix+entry.startErr, ""); terr != nil {
-			slog.Warn("scheduler: show that a session's sandbox did not start", "run", entry.runID, "error", terr)
+		if err := s.transitionLocked(context.WithoutCancel(ctx), entry.runID, entry.workspaceID, entry.status, domain.RunNeedsAttention, domain.SandboxNotStartedReasonPrefix+entry.startErr, ""); err != nil {
+			slog.Warn("scheduler: show that a session's sandbox did not start", "run", entry.runID, "error", err)
 		}
 	}
-	s.mu.Unlock()
-	return err
 }
 
 // endUnremoved ends, as failed, a session whose build left a sandbox the
@@ -753,6 +759,7 @@ func (s *Scheduler) recoverNoSandbox(ctx context.Context, r *domain.Run, sc *sid
 	s.mu.Unlock()
 	if built {
 		s.sandboxGone(entry, errors.New("the server restarted while the sandbox was starting"))
+		s.showNotStarted(ctx, entry)
 	}
 	return true
 }

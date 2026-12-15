@@ -1237,6 +1237,126 @@ func TestACheckPastTheCeilingIsNotTriedAgain(t *testing.T) {
 	}
 }
 
+// TestACheckAgainTakesItsTurnApartFromFirstChecks has, on a server with one
+// check turn, one session's check again hold the turn for checks again: a
+// third session's first check takes the check turn at once, and a second
+// session's check again waits for its turn with the limit it had, its pack
+// still checked again later, then takes it with twice that limit.
+func TestACheckAgainTakesItsTurnApartFromFirstChecks(t *testing.T) {
+	savedFloor, savedCeiling, savedTurns := checkFloor, checkCeiling, maxObjectChecks
+	checkFloor, checkCeiling, maxObjectChecks = 3*time.Second, time.Hour, 1
+	t.Cleanup(func() { checkFloor, checkCeiling, maxObjectChecks = savedFloor, savedCeiling, savedTurns })
+	e, first := checkedCheckout(t)
+	held, waits, fresh := readerRun, domain.RunID("run-waits"), domain.RunID("run-fresh")
+	checkouts := map[domain.RunID]string{held: first}
+	for _, run := range []domain.RunID{waits, fresh} {
+		checkout, _, err := e.CreateRunCheckout(t.Context(), readerWS, run, "main", "write", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkouts[run] = checkout
+	}
+	for run, checkout := range checkouts {
+		if err := e.writeSnapshotTreeOnce(t, run, checkout); err != nil {
+			t.Fatal(err)
+		}
+		newPack(t, checkout, 1<<10)
+	}
+	dir := t.TempDir()
+	hold := func(run domain.RunID) string { return filepath.Join(dir, string(run)) }
+	useGitWrapper(t, e, filepath.Join(dir, "git"), fmt.Sprintf(
+		`case "$*" in *index-pack*--max-input-size*) for r in %[2]s %[3]s; do case "$*" in *"$r"*) echo >> %[1]s/$r.runs; while [ -e %[1]s/$r ]; do sleep 0.1; done;; esac; done;; esac`,
+		q(dir), held, waits))
+	runs := func(run domain.RunID) int {
+		data, err := os.ReadFile(hold(run) + ".runs")
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			t.Fatal(err)
+		}
+		return bytes.Count(data, []byte("\n"))
+	}
+	refresh := func(run domain.RunID) error {
+		locks := e.storeLocksOf(run)
+		locks.alternates.Lock()
+		defer locks.alternates.Unlock()
+		_, err := e.checkoutReader(t.Context(), run, checkouts[run])
+		return err
+	}
+	refreshUntil := func(run domain.RunID, done func(error) bool) error {
+		var err error
+		for range 200 {
+			if err = refresh(run); done(err) {
+				return err
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		return err
+	}
+	settled := func(err error) bool { return !errors.Is(err, ErrObjectsChecking) }
+	for _, run := range []domain.RunID{held, waits} {
+		putFile(t, hold(run), "")
+		if err := refreshUntil(run, settled); !errors.Is(err, ErrObjectsRefused) || Refused(err) {
+			t.Fatalf("refresh of %s with a check past its limit = %v, want a refusal checked again later", run, err)
+		}
+	}
+	time.Sleep(checkFloor)
+	heldDone := make(chan error, 1)
+	go func() { heldDone <- refreshUntil(held, settled) }()
+	for i := 0; runs(held) < 2; i++ {
+		if i == 500 {
+			t.Fatal("the first session's check again never started")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := refresh(fresh); err != nil {
+		t.Fatalf("a first check while a check again runs = %v, want the pack taken at once", err)
+	}
+	c := e.objectCheckOf(waits)
+	asked, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := e.awaitPackCheck(asked, waits, checkouts[waits], c); !errors.Is(err, ErrObjectsChecking) {
+		t.Fatalf("asking for the second session's check = %v, want %v", err, ErrObjectsChecking)
+	}
+	var waiting packResult
+	var key string
+	for i := 0; key == ""; i++ {
+		if i == 500 {
+			t.Fatal("the second session's check again never waited for its turn")
+		}
+		c.mu.Lock()
+		for k, r := range c.checked {
+			if r.err != nil && r.retry.IsZero() {
+				waiting, key = r, k
+			}
+		}
+		c.mu.Unlock()
+		time.Sleep(10 * time.Millisecond)
+	}
+	const want = "passed its 3s limit; it waits its turn to be checked again with a 6s limit, next in line"
+	if waiting.limit != checkFloor || !strings.Contains(waiting.err.Error(), want) || Refused(waiting.err) || runs(waits) != 1 {
+		t.Fatalf("a check again waiting for its turn has limit %s, error %v, and ran %d times; want %s, %q checked again later, once",
+			waiting.limit, waiting.err, runs(waits), checkFloor, want)
+	}
+	if err := refresh(waits); !strings.Contains(fmt.Sprint(err), want) {
+		t.Fatalf("refresh while the check again waits = %v, want %q", err, want)
+	}
+	for _, run := range []domain.RunID{held, waits} {
+		if err := os.Remove(hold(run)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := <-heldDone; err != nil {
+		t.Fatalf("refresh of the session holding the turn = %v", err)
+	}
+	if err := refreshUntil(waits, func(err error) bool { return err == nil }); err != nil {
+		t.Fatalf("refresh of the session that waited = %v, want its pack taken", err)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if r := c.checked[key]; r.err != nil || r.limit != 2*checkFloor {
+		t.Fatalf("the waiting session's check again = %v with a %s limit, want taken with %s", r.err, r.limit, 2*checkFloor)
+	}
+}
+
 // TestACheckStoppedPastItsLimitGoesOn stops this process, as a paused VM
 // stops its git service, for longer than the limit of a check under way: the
 // time it was stopped is not the check's, so the pack passes.

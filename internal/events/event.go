@@ -435,6 +435,17 @@ type DiffNotCurrent struct {
 	// stopped, which a person acts on (gitengine.Refused); a VM's guest
 	// sets it on what it sends.
 	Refused bool `json:"refused,omitempty"`
+	// RefusedSince is when Refused became true, kept while it stays true.
+	RefusedSince time.Time `json:"refused_since,omitzero"`
+}
+
+// RefusedAt is when the refusal began: RefusedSince, or Since for a state
+// recorded without it.
+func (d DiffNotCurrent) RefusedAt() time.Time {
+	if d.RefusedSince.IsZero() {
+		return d.Since
+	}
+	return d.RefusedSince
 }
 
 // DiffLeftOut is a file a snapshot left out and its size in bytes.

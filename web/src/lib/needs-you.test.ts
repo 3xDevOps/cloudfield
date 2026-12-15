@@ -553,6 +553,11 @@ describe('needs you conditions', () => {
     expect(shown).toMatchObject({ state: 'needs-you', reason: 'Open the session to see its request' })
     expect(shown.needsYou?.action(parked)).toEqual({ kind: 'open', label: 'Open' })
   })
+
+  it("words a session whose sandbox did not start with the runtime's error", () => {
+    const parked = record({ status: 'needs-attention', state: 'needs-you', reason: 'sandbox did not start: fake runtime: no room to start' })
+    expect(presentRun(parked, stateContext())).toMatchObject({ state: 'needs-you', reason: 'Sandbox did not start: fake runtime: no room to start' })
+  })
 })
 
 describe('viewer scoping', () => {

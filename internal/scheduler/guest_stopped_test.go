@@ -115,3 +115,35 @@ func (e *testEnv) guestStopped(t *testing.T, sub events.Subscription, sr *saveRu
 		}
 	}
 }
+
+// Any probe of the guest that starts a program, the memory guard's too,
+// starts the count of failures over: the VM is stopped only when every
+// probe failed for guestUnusableAfter.
+func TestAnAnswerFromTheGuestStartsItsFailuresOver(t *testing.T) {
+	t.Parallel()
+	e, _, _ := newSaveEnv(t, true)
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	e.guestFindsNoShell()
+	e.waitIdle(t, run.ID)
+	e.stayAwake(t, run.ID, "its guest had only begun to fail to start programs")
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run.ID]
+	entry.guestFailingSince = time.Now().UTC().Add(-guestUnusableAfter)
+	e.sched.mu.Unlock()
+
+	e.rt.mu.Lock()
+	e.rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
+		if slices.Contains(argv, guestCPUScript) {
+			return 0, "97\n", nil
+		}
+		return 0, "", nil
+	}
+	e.rt.mu.Unlock()
+	if e.sched.saveCandidate(t.Context(), memoryCandidate{e: entry, cid: e.cid(t, run.ID), idle: true}, false) {
+		t.Fatal("the memory guard saved a guest that works")
+	}
+
+	e.guestFindsNoShell()
+	e.stayAwake(t, run.ID, "its guest had answered since its failures began")
+}

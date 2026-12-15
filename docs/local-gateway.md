@@ -2731,10 +2731,12 @@ quotes it, and the server log quotes it with `%q`; nothing on the server
 acts on it. `not_current.refused` is true when a refusal of the session's
 objects stopped the diff, such as a check past its 2-hour ceiling or a
 cut-short loose object, and never while a check runs or waits to run again;
-a VM's snapshot sets it the same way. While it is true for any of an open
+a VM's snapshot sets it the same way. `not_current.refused_since` is the
+server's time it became true, kept while it stays true. While it is true for any of an open
 session's repositories, the session's snapshot carries `checkout_refused`
-with the same `since`, `error` and `reported`, and its owner's Needs you
-lists it as kind `checkout-refused`
+with the same `error` and `reported` and `since` set to `refused_since`
+(`since` for a state recorded without it), and its owner's Needs you
+lists it as kind `checkout-refused` since that time
 ([failure-handling.md](failure-handling.md#what-stays-after-a-session-ends)). An older VM that sends no error has its `snapshot_error` shown
 there instead. Memory notes, session context and file overlaps read the
 newest `run.diff` without `not_current`, so a VM session keeps its last

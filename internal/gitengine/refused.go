@@ -1,9 +1,24 @@
 package gitengine
 
 import (
+	"cmp"
+	"time"
+
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 )
+
+// refusedSince sets a refused state's RefusedSince: last's while last was
+// a refusal too, else now.
+func refusedSince(state, last *events.DiffNotCurrent) {
+	if !state.Refused {
+		return
+	}
+	state.RefusedSince = time.Now().UTC()
+	if last != nil && last.Refused {
+		state.RefusedSince = cmp.Or(last.RefusedSince, last.Since)
+	}
+}
 
 // noteRefused records state, the not-current state of checkout key's diff,
 // while it marks a refusal (DiffNotCurrent.Refused), and forgets it

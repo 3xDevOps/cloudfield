@@ -177,6 +177,9 @@ type Service struct {
 	// device took, when to try again and how often it was tried.
 	digestRetry    map[domain.MemberID]time.Time
 	digestAttempts map[domain.MemberID]int
+	// refusedTold holds, under mu, the refused checkout last told of each
+	// session's repository (refusedQuiet).
+	refusedTold map[string]refusedTold
 }
 
 type notification struct {
@@ -246,6 +249,7 @@ func New(cfg Config) (*Service, error) {
 
 		digestRetry:    map[domain.MemberID]time.Time{},
 		digestAttempts: map[domain.MemberID]int{},
+		refusedTold:    map[string]refusedTold{},
 	}, nil
 }
 
@@ -435,7 +439,7 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 				continue
 			}
 		}
-		if n != nil && !n.since.IsZero() && n.since.Before(s.startedAt()) {
+		if n != nil && (n.quiet || !n.since.IsZero() && n.since.Before(s.startedAt())) {
 			announced[n.key] = true
 		}
 		if n != nil && (!announced[n.key] || shown != "" && shown != n.key) {

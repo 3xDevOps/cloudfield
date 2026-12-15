@@ -28,7 +28,7 @@ import { useDelayed } from '@/lib/hooks'
 import { redirectRoute } from '@/lib/url-state'
 import { useCanResume } from '@/lib/resume'
 import { memberName } from '@/lib/member-name'
-import { needsYouConditions, openAction, plainNeedsInputAction, replyAnswers, replyRefused, stallInReason, type PrimaryAction } from '@/lib/needs-you'
+import { needsYouConditions, openAction, plainNeedsInputAction, replyAnswers, replyRefused, stallInReason, stallOf, type PrimaryAction } from '@/lib/needs-you'
 import { groupOf, presentRun } from '@/lib/status'
 import type { AttentionItem, RoomPostResult, RunInputRespondResult } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -489,8 +489,9 @@ function AttentionCard({ item }: { item: AttentionItem }) {
   const holder = !sudo && run?.controller_member_id && run.controller_member_id !== viewer ? run.controller_member_id : undefined
   const holderName = useStore((s) => (holder ? memberName(s, holder) : undefined))
   const answers = item.kind === 'permission' || item.kind === 'question'
-  // run.interrupt refuses while another member holds control, as run.input.respond does.
-  const interrupts = refused && rule === 'message-behind-turn'
+  // run.interrupt refuses while another member holds control, as run.input.respond does. It stops the turn running
+  // now, so it is offered only while the loaded session itself still shows the stall.
+  const interrupts = refused && rule === 'message-behind-turn' && run?.state === 'needs-you' && stallOf(run) === rule
   const Inline = holder && answers ? undefined : refused ? undefined : inline(item, action?.kind === 'reply')
   const opens = action && action.kind === 'open' ? action.label : 'Open'
   const detail = shownDetail(item, reason)

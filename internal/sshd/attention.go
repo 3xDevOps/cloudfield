@@ -560,7 +560,8 @@ var attentionRows = []attentionRow{
 				item.Reason = "Wait broken: " + strings.TrimPrefix(reason, waitBrokenPrefix) + warning + " · reply to continue"
 			case strings.HasPrefix(reason, domain.DiskLimitReasonPrefix):
 				item.Reason, item.ReleasedFor = plainReason(reason)+warning, protocol.ReleasedForDisk
-			case strings.HasPrefix(reason, needsInputPrefix), strings.HasPrefix(reason, usageLimitPrefix), strings.HasPrefix(reason, domain.GuestStoppedReasonPrefix):
+			case strings.HasPrefix(reason, needsInputPrefix), strings.HasPrefix(reason, usageLimitPrefix), strings.HasPrefix(reason, domain.GuestStoppedReasonPrefix),
+				strings.HasPrefix(reason, domain.SandboxNotStartedReasonPrefix):
 				item.Reason = plainReason(reason) + warning
 			default:
 				item.Reason = "Open the session to see its request"
@@ -573,7 +574,8 @@ var attentionRows = []attentionRow{
 		holds:      func(r *attentionRun) bool { return r.refused != nil },
 		resolvers:  owner,
 		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
-			item.Reason, item.Since = push.RefusedReason(*r.refused), since(&r.refused.Since)
+			at := r.refused.RefusedAt()
+			item.Reason, item.Since = push.RefusedReason(*r.refused), since(&at)
 		},
 	},
 	{

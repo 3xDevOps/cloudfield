@@ -314,7 +314,6 @@ func (e *Engine) stopDiffWatch(run domain.RunID, final bool) {
 	if w != nil {
 		w.stop(final)
 	}
-	e.noteRefused(run, nil)
 }
 
 // lastFileChange reports the wall-clock time of the last file-change event
@@ -1053,13 +1052,14 @@ func (w *diffWatch) awaitsCheck(err error) bool {
 }
 
 // publishNotCurrent publishes that the diff stopped being current when a
-// snapshot first fails, and again when the error changes. In a VM the guest
+// snapshot first fails, and again when the error or its refusal mark
+// changes. In a VM the guest
 // publishes none: the server records the state itself (vmWatch.notCurrent).
 func (w *diffWatch) publishNotCurrent(cause error) {
 	if w.e.cfg.Relay != nil {
 		return
 	}
-	if w.notCurrent != nil && w.notCurrent.Error == cause.Error() {
+	if w.notCurrent != nil && w.notCurrent.Error == cause.Error() && w.notCurrent.Refused == Refused(cause) {
 		w.e.noteRefused(w.run, w.notCurrent)
 		return
 	}
@@ -1067,6 +1067,7 @@ func (w *diffWatch) publishNotCurrent(cause error) {
 	if w.notCurrent != nil && !w.notCurrent.Since.IsZero() {
 		state.Since = w.notCurrent.Since
 	}
+	refusedSince(state, w.notCurrent)
 	w.e.noteRefused(w.run, state)
 	// The failed snapshot may have spent its own deadline.
 	ctx, cancel := context.WithTimeout(context.Background(), snapshotTimeout)

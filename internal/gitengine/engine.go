@@ -21,8 +21,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/gitview"
@@ -154,9 +156,13 @@ type Engine struct {
 	// observing counts, under mu, each run's checkout reads still running.
 	observing map[domain.RunID]int
 	// objectChecks holds, under mu, each run's record of its checkout's
-	// checked packs; checkTurns runs their checks in turn.
+	// checked packs; checkTurns runs their checks in turn, and retryTurn,
+	// apart from them, one check past its first limit at a time, for which
+	// retryWaiting wait.
 	objectChecks map[domain.RunID]*objectCheck
 	checkTurns   checkTurns
+	retryTurn    ctxlock.Mutex
+	retryWaiting atomic.Int64
 	// objectsRefused holds, under mu, the not-current state of each watched
 	// checkout whose diff a refusal (Refused) stopped.
 	objectsRefused map[domain.RunID]events.DiffNotCurrent

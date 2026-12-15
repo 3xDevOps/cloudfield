@@ -43,6 +43,11 @@ func TestNeedOf(t *testing.T) {
 		{name: "waiting", run: parked(waiting, "turn ended without a report")},
 		{name: "legacy idle", run: parked(domain.ActivityIdle, "agent idle")},
 		{name: "agent not running", run: parked(waiting, "agent not running: the agent exited with code 1"), want: "Agent not running: the agent exited with code 1"},
+		{name: "a summary that reads like a stopped agent", run: parked(domain.ActivityWaitingCI, "agent not running: retrying on CI", enhanced)},
+		{name: "a summary that reads like a stall", run: parked(domain.ActivityAnswered, "Stalled: the merge queue. Interrupt the turn, or wait for it.", enhanced)},
+		{name: "a summary that reads like a stopped VM", run: parked(domain.ActivityWaitingAgents, "VM stopped: waiting on the rebuild", enhanced)},
+		{name: "a summary that reads like a failed start", run: parked(domain.ActivityWaitingTools, "sandbox did not start: retrying", enhanced)},
+		{name: "sandbox did not start", run: parked(needsYou, "sandbox did not start: fake runtime: no room to start"), want: "Sandbox did not start: fake runtime: no room to start"},
 		{name: "enhanced turn ended", run: parked(waiting, "turn ended without a report", enhanced)},
 		{name: "stalled", run: parked(waiting, "stalled: no output for 10m0s", enhanced)},
 		{name: "stale wait", run: parked(waiting, "no update for 30m", enhanced)},
@@ -167,6 +172,30 @@ func TestRunTitle(t *testing.T) {
 	} {
 		if got := RunTitle(&tc.run); got != tc.want {
 			t.Errorf("%s: runTitle = %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+// A session that stopped and waits for its owner to start it again needs
+// them at once; only an ended session's unseen failure is a failed result.
+func TestAStoppedSessionIsANeedAndAnEndedFailureIsFailed(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		run  *domain.Run
+		want string
+	}{
+		{&domain.Run{Mode: domain.LaunchTUI, Status: domain.RunNeedsAttention, Activity: domain.ActivityWaiting, Reason: "agent not running: the agent exited with code 1"}, KindNeed},
+		{&domain.Run{Mode: domain.LaunchTUI, Status: domain.RunNeedsAttention, Activity: domain.ActivityNeedsYou, Reason: "sandbox did not start: fake runtime: no room to start"}, KindNeed},
+		{&domain.Run{Mode: domain.LaunchACP, ACP: true, Status: domain.RunNeedsAttention, Activity: domain.ActivityNeedsYou, Reason: "VM stopped: its disk is full"}, KindNeed},
+		{&domain.Run{Mode: domain.LaunchTUI, Status: domain.RunFailed, OutcomeUnseen: true}, KindFailed},
+	} {
+		n := needOf(tc.run, nil, false)
+		if n == nil {
+			t.Fatalf("%q: no need", tc.run.Reason)
+		}
+		n.key = "member-1|" + n.key
+		if got := needKind(tc.run, n); got != tc.want {
+			t.Errorf("%s %q: kind %q, want %q", tc.run.Status, tc.run.Reason, got, tc.want)
 		}
 	}
 }

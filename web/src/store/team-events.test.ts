@@ -149,6 +149,22 @@ describe('team state from events', () => {
     }
   })
 
+  it('re-reads a session whose diff another refusal stopped', async () => {
+    const store = createRootStore()
+    store.setState({ workspaces: { [workspace.id]: workspace }, members: { [alice.id]: alice } })
+    const since = '2026-08-14T10:00:00Z'
+    store.getState().setRuns([run({ checkout_refused: { since, error: 'the object file a is cut short', refused: true } })])
+    const fixed = run({ checkout_refused: { since, error: 'the object file b is cut short', refused: true } })
+    const runGet = vi.fn(async () => fixed)
+    const refusal = (seq: number, error: string) => event(seq, 'run.diff', { files: [], not_current: { since, error, refused: true } })
+
+    await applyEvent(store, refusal(1, 'the object file a is cut short'), fakeApi({ runGet }))
+    expect(runGet).not.toHaveBeenCalled()
+    await applyEvent(store, refusal(2, 'the object file b is cut short'), fakeApi({ runGet }))
+    expect(runGet).toHaveBeenCalledWith('run_1')
+    expect(store.getState().runs.run_1.checkout_refused?.error).toBe('the object file b is cut short')
+  })
+
   it('re-reads the roster on a presence event', async () => {
     const store = seeded()
     const presenceRoster = vi.fn(async () => [{ member_id: alice.id, state: 'online' as const, last_seen: '2026-08-14T11:00:00Z' }])

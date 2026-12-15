@@ -267,6 +267,9 @@ func TestTheIntentIsOnDiskBeforeTheRowIsClaimed(t *testing.T) {
 		if err != nil || row.Status != domain.RunNeedsAttention || row.SandboxReleasedAt == nil || sandbox.State != protocol.SandboxNone || !strings.Contains(sandbox.Error, "restarted") || sandbox.EndedBefore != string(domain.RunMerged) {
 			t.Fatalf("after the restart: row %+v, %v, sandbox %+v; want the session open with no sandbox and a start error", row, err, sandbox)
 		}
+		if row.Reason != domain.SandboxNotStartedReasonPrefix+sandbox.Error || row.Activity != domain.ActivityNeedsYou {
+			t.Fatalf("after the restart: %s %q; want needs-you, its reason saying the sandbox did not start because of the restart", row.Activity, row.Reason)
+		}
 		if _, statErr := os.Stat(e.git.checkoutPath(ended.ID)); e.rt.byName(string(ended.ID)) != nil || !os.IsNotExist(statErr) {
 			t.Fatalf("after the restart: sandbox %v, checkout %v; want what the build made removed", e.rt.byName(string(ended.ID)), statErr)
 		}
@@ -311,9 +314,9 @@ func TestAFailedStartLeavesTheSessionOpenWithNoSandbox(t *testing.T) {
 		t.Fatalf("sandbox after the failed start = %+v; want none, with the runtime's error", sandbox)
 	}
 	row, err := e.db.GetRun(ctx, ended.ID)
-	if err != nil || row.Status != domain.RunNeedsAttention || row.SandboxReleasedAt == nil ||
+	if err != nil || row.Status != domain.RunNeedsAttention || row.Activity != domain.ActivityNeedsYou || row.SandboxReleasedAt == nil ||
 		!strings.HasPrefix(row.Reason, domain.SandboxNotStartedReasonPrefix) || !strings.Contains(row.Reason, failure) {
-		t.Fatalf("row after the failed start = %+v, %v; want it open, holding no sandbox, its reason saying the sandbox did not start", row, err)
+		t.Fatalf("row after the failed start = %+v, %v; want it needing its owner, holding no sandbox, its reason saying the sandbox did not start", row, err)
 	}
 	// The end removed the session's checkout, so the build made it new, and
 	// the failed build removed what it made.

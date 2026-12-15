@@ -3,6 +3,7 @@ package gitengine
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -31,7 +32,7 @@ func TestOnlyARefusalAPersonActsOnIsRefused(t *testing.T) {
 
 // A diff a refusal stopped is recorded for its session, with when the diff
 // stopped being current, until a state that is no refusal, a current diff or
-// the watch's stop.
+// the checkout's removal; it lasts across the watch's stop.
 func TestADiffARefusalStoppedIsRecorded(t *testing.T) {
 	e := &Engine{registry: map[domain.RunID]runInfo{"extra-key": {workspace: "ws-extra", extra: "run-1"}}}
 	since := time.Date(2026, 12, 15, 3, 0, 0, 0, time.UTC)
@@ -51,9 +52,43 @@ func TestADiffARefusalStoppedIsRecorded(t *testing.T) {
 		t.Fatal("a diff current again is still recorded as refused")
 	}
 	e.noteRefused("run-1", &events.DiffNotCurrent{Since: since, Error: "refused", Refused: true})
-	e.stopDiffWatch("run-1", false)
-	if _, _, ok := e.ObjectsRefused("run-1"); ok {
-		t.Fatal("a stopped watch's refusal is still recorded")
+	e.stopDiffWatch("run-1", true)
+	if _, _, ok := e.ObjectsRefused("run-1"); !ok {
+		t.Fatal("a stopped watch's refusal is no longer recorded")
+	}
+}
+
+// A refusal keeps the time it became one, apart from when the diff stopped
+// being current: a diff not current while a check runs, read back by a
+// restarted watch, then refused, has its refusal begin then; another
+// refusal after it keeps that time; and a state read back with the same
+// error and no refusal mark is marked as the error now reads.
+func TestARefusalKeepsWhenItBecameOne(t *testing.T) {
+	e := &Engine{}
+	w := &diffWatch{e: e, run: "run-1", checkout: filepath.Join(t.TempDir(), "checkout")}
+	past := time.Now().UTC().Add(-time.Hour)
+	checking := fmt.Errorf("gitengine: %w", ErrObjectsChecking)
+	ceiling := fmt.Errorf("gitengine: %w: the check passed its 2h0m0s limit, the longest a check gets", ErrObjectsRefused)
+	cut := fmt.Errorf("gitengine: %w: the checkout's object file is cut short", ErrObjectsRefused)
+
+	w.notCurrent = &events.DiffNotCurrent{Since: past, Error: checking.Error()}
+	start := time.Now()
+	w.publishNotCurrent(ceiling)
+	_, got, ok := e.ObjectsRefused("run-1")
+	if !ok || !got.Since.Equal(past) || got.RefusedSince.Before(start) {
+		t.Fatalf("a refusal after a check = %+v, %v; want since %s and refused since %s or later", got, ok, past, start)
+	}
+	became := got.RefusedSince
+	w.publishNotCurrent(cut)
+	if _, got, ok = e.ObjectsRefused("run-1"); !ok || got.Error != cut.Error() || !got.RefusedSince.Equal(became) {
+		t.Fatalf("another refusal after it = %+v, %v; want refused since %s", got, ok, became)
+	}
+
+	e.noteRefused("run-1", nil)
+	w.notCurrent = &events.DiffNotCurrent{Since: past, Error: ceiling.Error()}
+	w.publishNotCurrent(ceiling)
+	if _, got, ok = e.ObjectsRefused("run-1"); !ok || !got.Refused || !w.notCurrent.Refused {
+		t.Fatalf("a state read back without its refusal mark = %+v, %v; want it marked refused", got, ok)
 	}
 }
 

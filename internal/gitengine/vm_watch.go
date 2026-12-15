@@ -354,6 +354,7 @@ func (w *vmWatch) markNotCurrent(shown, detail, reported string, refused bool) e
 			state.Since = w.notCurrent.Since
 		}
 	}
+	refusedSince(state, w.notCurrent)
 	slog.Warn("gitengine: diff of a session VM is not current", "run", string(w.run), "error", shown, "detail", fmt.Sprintf("%q", detail), "reported", fmt.Sprintf("%q", reported))
 	w.notCurrent, w.kept = state, false
 	// Written before it is published, so a restart keeps the first failure

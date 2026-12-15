@@ -1360,8 +1360,13 @@ its parent is told once that only its owner, or another member who may steer
 it, can start the agent again, and no longer waits on it. So is one whose
 sandbox did not start: Cloudfield does not start it on its own again, and its
 parent is told once that its owner, or another member who may steer it, can
-resume it. Both notices name the owner by display name, or by member id
-when the server has no name for them. A subsession that reported success stays open until its
+resume it. So is one whose VM Cloudfield stopped because it could not start
+a program: its parent is told once that a message to it, or its owner or
+another member who may steer it with Resume, starts it again from its disk,
+and no longer waits on it until it starts again. These notices name the
+owner by display name, or by member id when the server has no name for
+them. Each of these stops is recognised by the subsession's state, never by
+words in its reason, so a summary its agent reports never reads as one. A subsession that reported success stays open until its
 parent or a person ends it; after 48 hours without use its sandbox is
 released like any session's, and its parent's mail starts a new one
 ([Idle release](failure-handling.md#idle-release)). A

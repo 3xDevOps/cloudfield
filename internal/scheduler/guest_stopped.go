@@ -38,21 +38,26 @@ func (s *Scheduler) sleepFacts(run domain.RunID, enhanced, saving bool, f idleFa
 	return session, false
 }
 
-// guestUnusable records the answer of the sleep's probe of entry's VM and
-// reports since when every probe failed to start in its guest, once that has
-// lasted guestUnusableAfter.
-func (s *Scheduler) guestUnusable(entry *supervised, probeErr error) (time.Time, bool) {
+// noteGuestProbe records the answer of a probe of entry's VM: any answer but
+// a failed start in its guest starts the count of failures over.
+func (s *Scheduler) noteGuestProbe(entry *supervised, probeErr error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !errors.Is(probeErr, errGuestCannotStart) {
+	switch {
+	case !errors.Is(probeErr, errGuestCannotStart):
 		entry.guestFailingSince = time.Time{}
-		return time.Time{}, false
+	case entry.guestFailingSince.IsZero():
+		entry.guestFailingSince = time.Now().UTC()
 	}
-	now := time.Now().UTC()
-	if entry.guestFailingSince.IsZero() {
-		entry.guestFailingSince = now
-	}
-	return entry.guestFailingSince, now.Sub(entry.guestFailingSince) >= guestUnusableAfter
+}
+
+// guestUnusable reports since when every probe of entry's VM failed to start
+// in its guest, once that has lasted guestUnusableAfter.
+func (s *Scheduler) guestUnusable(entry *supervised) (time.Time, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	since := entry.guestFailingSince
+	return since, !since.IsZero() && time.Since(since) >= guestUnusableAfter
 }
 
 // stopUnusable stops entry's VM, whose guest has started no program since
