@@ -118,7 +118,7 @@ func TestCarryTablesConstraints(t *testing.T) {
 			Head: "abc123", Base: "main", Login: "ada-gh", MergeMethod: "squash", CreatedAt: at}
 		publish := CarryRequest{RunID: otherRun.ID, WorkspaceID: ws.ID, Kind: "publish", Ref: "refs/heads/b", CreatedAt: at}
 		for _, r := range []*CarryRequest{&merge, &publish} {
-			if err := db.CreateCarryRequest(ctx, r); err != nil {
+			if err = db.CreateCarryRequest(ctx, r); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -191,7 +191,7 @@ func TestCarryTablesConstraints(t *testing.T) {
 		if err = db.DecideCarryRequest(ctx, merge.ID, "allowed", owner.ID, "dev-1", at); err != nil {
 			t.Fatal(err)
 		}
-		if err := db.FinishCarryRequest(ctx, merge.ID, "allowed", "done", "merged #7"); err != nil {
+		if err = db.FinishCarryRequest(ctx, merge.ID, "allowed", "done", "merged #7"); err != nil {
 			t.Fatal(err)
 		}
 		if got, _ := db.GetCarryRequest(ctx, merge.ID); got.State != "done" || got.Result != "merged #7" || got.PRNumber != 7 {
@@ -201,7 +201,7 @@ func TestCarryTablesConstraints(t *testing.T) {
 		login := CarryRequest{RunID: run.ID, WorkspaceID: ws.ID, Kind: "github_login", CreatedAt: at}
 		otherLogin := CarryRequest{RunID: otherRun.ID, WorkspaceID: ws.ID, Kind: "github_login", CreatedAt: at}
 		for _, r := range []*CarryRequest{&login, &otherLogin} {
-			if err := db.CreateCarryRequest(ctx, r); err != nil {
+			if err = db.CreateCarryRequest(ctx, r); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -211,7 +211,7 @@ func TestCarryTablesConstraints(t *testing.T) {
 		}
 
 		late := CarryRequest{RunID: run.ID, WorkspaceID: ws.ID, Kind: "merge", PRNumber: 8, CreatedAt: at}
-		if err := db.CreateCarryRequest(ctx, &late); err != nil {
+		if err = db.CreateCarryRequest(ctx, &late); err != nil {
 			t.Fatal(err)
 		}
 		withdrawn, err := db.WithdrawCarryRequests(ctx, run.ID, at)
