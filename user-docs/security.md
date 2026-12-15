@@ -10,8 +10,10 @@ A viewer can read work in the workspaces they can access. A collaborator
 can also start tasks. By default, collaborators can steer one another’s
 sessions. That includes sending instructions and responding to requests.
 
-A session uses the sign-ins of the person who launched it. Keep that in
-mind when you give someone permission to steer your work.
+The session uses the GitHub account of the person who launched it.
+If they choose a [shared agent account](../docs/security.md#account-sharing),
+the agent uses that account’s login and quota. Check both accounts
+before you let someone steer your work.
 
 [Compare roles](../docs/teams.md#roles) before you
 [invite a teammate](teams.md).

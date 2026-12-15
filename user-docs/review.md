@@ -19,14 +19,16 @@ You need a GitHub connection on the server and permission to push a
 branch to the destination repository.
 
 1. In **Changes**, click **Publish…**. Check the branch and GitHub account.
-   Stop if the destination is missing or points to the wrong repository.
-   [Check where changes go](projects.md#check-where-edits-will-go) before continuing.
 2. If there are uncommitted edits, select only the files you reviewed.
    Click **Review selected paths**. Read the diff, enter a **Commit message**
    and click **Commit selected**, then **Continue to push**.
-3. Check the destination, **PR title** and **PR description**.
+3. Check the repository and branch. If they’re wrong, open
+   **Change destination** and choose the right **Push remote**.
+   If it’s missing, add the remote with Git in the session terminal,
+   then click **Refresh status**. Check the destination again.
+4. Check the **PR title** and **PR description**.
    Click **Push and open pull request**.
-4. Look for **Pushed: yes** and a pull request link. Open it on GitHub.
+5. Look for **Pushed: yes** and a pull request link. Open it on GitHub.
    Compare the branch and files with your review.
 
 ## Finish or walk away

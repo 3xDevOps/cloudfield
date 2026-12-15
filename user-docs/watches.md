@@ -8,8 +8,8 @@ The server keeps checking even after you close the dashboard.
 1. Open a running session. In **More**, choose **Watch…**.
 2. Keep **Needs you** selected to hear when the agent asks a question,
    requests permission or gets stuck.
-3. Select **Finished** too if you want to know when it stops or
-   reports that the task is done.
+3. **Finished** is also selected. Clear it if you only want to hear
+   when the agent needs you.
 4. Click **Watch**. Check where the confirmation says notices will go.
 
 A notice brings you back to the work. You still decide whether to
@@ -26,7 +26,9 @@ independently of your watches.
 Open **Settings** → **Notifications** → **Slack**. Click **Link Slack**.
 Send the one-time code in a private message to the Slack bot named on
 the page. Return to the dashboard and click **Check again**.
-
-When the bot sends you a question, reply in that message’s thread.
-Check the bot’s reply to see whether the message reached your session.
 If the code expires, click **New code** and send that one instead.
+
+When the bot asks a question, use the answer buttons. If there are
+none, follow the bot’s instructions to answer in the dashboard or
+the session terminal. Use thread replies only when the bot offers to
+send a separate message to the session.

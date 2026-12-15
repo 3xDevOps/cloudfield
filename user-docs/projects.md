@@ -5,8 +5,8 @@ your team runs there. You need an admin role to create one.
 
 ## Choose the source
 
-Open **Settings** → **GitHub** → **Add repository**. If you’re setting up
-Cloudfield for the first time, click **Add GitHub repository** instead.
+Open **Settings** → **Connections**. Under **GitHub**, click
+**Add repository**. During first setup, click **Add GitHub repository**.
 
 If prompted, click **Connect GitHub**, then **Copy code and open GitHub**.
 Enter the code and authorize GitHub CLI. This connection lets the server
