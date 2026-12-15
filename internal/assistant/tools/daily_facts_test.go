@@ -140,6 +140,26 @@ func TestRecheckNamesAChangedDigestFactWithoutItsValues(t *testing.T) {
 	}
 }
 
+// TestDailyCardRefusesATokenInAURLPath: a URL whose path carries a
+// token-shaped segment is refused on a card; an issue or pull request link
+// is shown.
+func TestDailyCardRefusesATokenInAURLPath(t *testing.T) {
+	w := &factsWorld{head: "abc123"}
+	t.Cleanup(DailyMethodForTest(testDaily, secretscreen.Shape{}, w.read))
+	s := &Server{Caller: &fakeCaller{}, Member: "m1", Access: true, Actions: true}
+	for note, refused := range map[string]bool{
+		"https://api.telegram.org/bot123456789:" + strings.Repeat("aB3", 12) + "/sendMessage": true,
+		"https://linear.app/acme/issue/ENG-123/fix-the-login-bug":                             false,
+		"https://github.com/3xDevOps/cloudfield/pull/2750":                                    false,
+	} {
+		c := protocol.AssistantConfirmation{Method: testDaily, Params: json.RawMessage(`{"note":"` + note + `"}`)}
+		rpcErr := s.Summarize(t.Context(), &c)
+		if refused && !reflect.DeepEqual(rpcErr, cardCannotShow(testDaily)) || !refused && rpcErr != nil {
+			t.Errorf("card showing %s = %v, want refused %v", note, rpcErr, refused)
+		}
+	}
+}
+
 // TestDailyCardIsBuiltOnlyFromParamsAndServerReads: the same params over
 // the same reads make the same card, whatever the assistant's reason, and
 // a card over a limit is refused, not cut.

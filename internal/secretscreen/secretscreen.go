@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"image/png"
 	"io"
+	"iter"
 	"net/url"
 	"path"
 	"reflect"
@@ -566,14 +567,34 @@ func Text(s string) string {
 }
 
 // Shaped reports whether s holds text of a secret shape Text replaces.
-// Unlike Text it leaves a URL's path alone, so only a secret in a URL
-// counts.
+// Of a URL's path it counts only a segment shaped like a token, so an
+// ordinary link passes.
 func Shaped(s string) bool {
 	t := s
 	for _, r := range rules {
 		t = r.redact(t, false)
 	}
-	return pairs(t, false) != s
+	if pairs(t, false) != s {
+		return true
+	}
+	for from, to := range urlSpans(s) {
+		if u, err := url.Parse(s[from:to]); err == nil && slices.ContainsFunc(strings.Split(u.EscapedPath(), "/"), tokenSegment) {
+			return true
+		}
+	}
+	return false
+}
+
+// tokenRun is a run of base64url characters long enough to be a token.
+var tokenRun = regexp.MustCompile(`[A-Za-z0-9_-]{24,}`)
+
+// tokenSegment reports whether a URL path segment holds a run of 24 or
+// more base64url characters with a digit and an upper- and a lower-case
+// letter, as Text's encoded rule judges a part between slashes.
+func tokenSegment(seg string) bool {
+	return slices.ContainsFunc(tokenRun.FindAllString(seg, -1), func(run string) bool {
+		return strings.ContainsAny(run, "0123456789") && strings.IndexFunc(run, unicode.IsUpper) >= 0 && strings.IndexFunc(run, unicode.IsLower) >= 0
+	})
 }
 
 // text is Text, keeping the line breaks of what it replaces when lines is
@@ -646,23 +667,35 @@ func blanked(s string, lines bool) string {
 // scheme to the next space, double quote or angle bracket, so one URL
 // holds any other scheme that follows it.
 func screenURLs(s string) string {
-	starts := scheme.FindAllStringIndex(s, -1)
 	var b strings.Builder
 	last := 0
-	for _, m := range starts {
-		if m[0] < last {
-			continue
-		}
-		end := len(s)
-		if j := strings.IndexFunc(s[m[0]:], func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(`"<>`, r) }); j >= 0 {
-			end = m[0] + j
-		}
-		b.WriteString(s[last:m[0]])
-		b.WriteString(screenURL(s[m[0]:end]))
-		last = end
+	for from, to := range urlSpans(s) {
+		b.WriteString(s[last:from])
+		b.WriteString(screenURL(s[from:to]))
+		last = to
 	}
 	b.WriteString(s[last:])
 	return b.String()
+}
+
+// urlSpans yields the start and end of each URL in s, as screenURLs cuts
+// them.
+func urlSpans(s string) iter.Seq2[int, int] {
+	return func(yield func(int, int) bool) {
+		last := 0
+		for _, m := range scheme.FindAllStringIndex(s, -1) {
+			if m[0] < last {
+				continue
+			}
+			last = len(s)
+			if j := strings.IndexFunc(s[m[0]:], func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(`"<>`, r) }); j >= 0 {
+				last = m[0] + j
+			}
+			if !yield(m[0], last) {
+				return
+			}
+		}
+	}
 }
 
 // screenURL rebuilds raw from its scheme, host and path alone, with each

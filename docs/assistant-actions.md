@@ -3,7 +3,10 @@
 No card on this page shows text shaped like a secret, whether in what it
 does, the facts it was made on or the Assistant's reason: such a card is
 refused with "METHOD: the card would show text shaped like a secret, so
-the Assistant cannot make this change. Make it yourself." Its notification
+the Assistant cannot make this change. Make it yourself." A URL counts
+when a segment of its path holds a run of 24 or more letters, digits, `_`
+or `-` with a digit and an upper- and a lower-case letter, as a bot token
+does; an issue or pull request link passes. Its notification
 names only what the card acts on, such as "An action on a session. Open to
 review.", never the card's text.
 
