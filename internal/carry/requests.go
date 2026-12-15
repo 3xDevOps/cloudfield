@@ -181,7 +181,22 @@ func RequestTitle(r Request, session string) string {
 		}
 		return fmt.Sprintf("Force-push %s to GitHub (history rewritten)", branch)
 	case RequestMerge:
-		return fmt.Sprintf("Merge #%d into %s", r.PRNumber, r.Base)
+		title := fmt.Sprintf("Merge %s#%d", r.Repository, r.PRNumber)
+		if r.Head != "" {
+			title += " at " + r.Head[:min(len(r.Head), 7)]
+		}
+		title += " into " + r.Base
+		var how []string
+		if r.MergeMethod != "" {
+			how = append(how, r.MergeMethod)
+		}
+		if r.Login != "" {
+			how = append(how, "as "+r.Login)
+		}
+		if len(how) > 0 {
+			title += " (" + strings.Join(how, ", ") + ")"
+		}
+		return title
 	case RequestPublish:
 		return fmt.Sprintf("Publish %s: %s kept it here", branch, session)
 	case RequestProtected:
@@ -195,18 +210,10 @@ func branchOf(ref string) string { return strings.TrimPrefix(ref, "refs/heads/")
 func sessionName(run *domain.Run) string { return cmp.Or(run.Title, string(run.ID)) }
 
 // Raise records r as waiting and shows it to the owner of the run's
-// session tree, who may allow it. A waiting request of the same run, kind
-// and ref is returned instead of a second one, except for a merge.
+// session tree, who may allow it. Except for a merge, a waiting request of
+// the same run, workspace, kind and ref is returned and shown again instead
+// of a second one; a publish request takes r's head.
 func (s *Service) Raise(ctx context.Context, r Request) (string, error) {
-	if r.Kind != RequestMerge {
-		row, err := s.store.WaitingCarryRequest(ctx, r.RunID, string(r.Kind), r.Ref)
-		if err == nil {
-			return row.ID, nil
-		}
-		if !errors.Is(err, store.ErrNotFound) {
-			return "", fmt.Errorf("carry: raise %s: %w", r.Kind, err)
-		}
-	}
 	run, err := s.sessions.Run(ctx, r.RunID)
 	if err != nil {
 		return "", fmt.Errorf("carry: raise %s: read session %s: %w", r.Kind, r.RunID, err)
@@ -215,13 +222,32 @@ func (s *Service) Raise(ctx context.Context, r Request) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("carry: raise %s: %w", r.Kind, err)
 	}
+	r.WorkspaceID = cmp.Or(r.WorkspaceID, run.WorkspaceID)
 	row := rowOf(r)
-	row.WorkspaceID = cmp.Or(row.WorkspaceID, run.WorkspaceID)
-	row.CreatedAt = s.now()
-	if err := s.store.CreateCarryRequest(ctx, &row); err != nil {
+	waiting, err := (*store.CarryRequest)(nil), store.ErrNotFound
+	if r.Kind != RequestMerge {
+		waiting, err = s.store.WaitingCarryRequest(ctx, row)
+	}
+	switch {
+	case err == nil:
+		if r.Kind == RequestPublish && r.New != "" && waiting.New != r.New {
+			if err = s.store.SetCarryRequestHead(ctx, waiting.ID, r.New); err != nil {
+				return "", fmt.Errorf("carry: raise %s: %w", r.Kind, err)
+			}
+			waiting.New = r.New
+		}
+		row = *waiting
+	case errors.Is(err, store.ErrNotFound):
+		row.CreatedAt = s.now()
+		if err = s.store.CreateCarryRequest(ctx, &row); err != nil {
+			return "", fmt.Errorf("carry: raise %s: %w", r.Kind, err)
+		}
+	default:
 		return "", fmt.Errorf("carry: raise %s: %w", r.Kind, err)
 	}
-	if err := s.sessions.ShowRequest(ctx, r.RunID, row.ID, RequestTitle(r, sessionName(run)), owner); err != nil {
+	shown := requestOf(&row)
+	shown.Rewritten = r.Rewritten
+	if err = s.sessions.ShowRequest(ctx, r.RunID, row.ID, RequestTitle(shown, sessionName(run)), owner); err != nil {
 		return row.ID, fmt.Errorf("carry: show request %s: %w", row.ID, err)
 	}
 	return row.ID, nil
@@ -302,11 +328,14 @@ func (s *Service) Decide(ctx context.Context, runID domain.RunID, id string, all
 		}
 		return Request{}, fmt.Errorf("carry: decide request %s: %w", id, err)
 	}
-	if err := s.sessions.HideRequest(ctx, run.ID, id); err != nil {
-		return Request{}, fmt.Errorf("carry: close request %s: %w", id, err)
-	}
 	row.State, row.DecidedBy, row.DecidedDevice = string(state), by.Member, string(by.Device)
-	return s.decided(ctx, run, requestOf(row), by.Member)
+	// The decision is carried out before its item goes, so an item that
+	// fails to go never leaves an allowed request undone.
+	decided, err := s.decided(ctx, run, requestOf(row), by.Member)
+	if hideErr := s.sessions.HideRequest(ctx, run.ID, id); hideErr != nil {
+		err = errors.Join(err, fmt.Errorf("carry: close request %s: %w", id, hideErr))
+	}
+	return decided, err
 }
 
 // decided tells the session and the timeline what by decided on r, and
@@ -450,16 +479,30 @@ func (s *Service) LoginWorked(ctx context.Context, member domain.MemberID) error
 	return errors.Join(errs...)
 }
 
+// Why merge requests are withdrawn by WithdrawMerges.
+const (
+	MergesMerged   = "merged"
+	MergesReplaced = "replaced"
+)
+
 // WithdrawMerges withdraws run's waiting merge requests for pull request
-// number in repository, all but keep: the pull request was merged.
-func (s *Service) WithdrawMerges(ctx context.Context, run domain.RunID, repository string, number int, keep string) error {
-	gone, err := s.store.WithdrawCarryMerges(ctx, run, repository, number, keep, s.now())
+// number in repository, all but keep, because of result: MergesMerged when
+// the pull request was merged, MergesReplaced when a newer request stands.
+// The session is told of each.
+func (s *Service) WithdrawMerges(ctx context.Context, run domain.RunID, repository string, number int, keep, result string) error {
+	gone, err := s.store.WithdrawCarryMerges(ctx, run, repository, number, keep, result, s.now())
 	if err != nil {
 		return fmt.Errorf("carry: withdraw merge requests of %s#%d: %w", repository, number, err)
 	}
+	why := "#%d is merged"
+	if result == MergesReplaced {
+		why = "a newer request for #%d replaces it"
+	}
 	var errs []error
 	for _, r := range gone {
-		errs = append(errs, s.sessions.HideRequest(ctx, run, r.ID))
+		errs = append(errs,
+			s.sessions.HideRequest(ctx, run, r.ID),
+			s.sessions.Message(ctx, run, fmt.Sprintf("Merge request %s is withdrawn: "+why+".", r.ID, number), r.ID+":"+result))
 	}
 	return errors.Join(errs...)
 }

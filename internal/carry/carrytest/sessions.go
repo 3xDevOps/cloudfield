@@ -34,6 +34,8 @@ type Noted struct {
 type Sessions struct {
 	Read  func(ctx context.Context, run domain.RunID) (*domain.Run, error)
 	Names map[domain.MemberID]string
+	// HideErr, when set, is what HideRequest returns, hiding nothing.
+	HideErr error
 
 	mu       sync.Mutex
 	shown    map[string]string
@@ -73,6 +75,9 @@ func (s *Sessions) ShowRequest(_ context.Context, _ domain.RunID, id, title stri
 func (s *Sessions) HideRequest(_ context.Context, _ domain.RunID, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.HideErr != nil {
+		return s.HideErr
+	}
 	delete(s.shown, id)
 	s.hidden = append(s.hidden, id)
 	return nil

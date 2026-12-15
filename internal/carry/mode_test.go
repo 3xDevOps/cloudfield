@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
@@ -179,13 +180,21 @@ func TestLiftSurvivesRebuildWithoutOpeningSandbox(t *testing.T) {
 	if err := f.svc.Lift(ctx, r.ID, person(f.owner)); err != nil {
 		t.Fatal(err)
 	}
-	f.start(t, r.ID, "sb-rebuilt", true, "")
+	// The rebuilt sandbox's start is recorded as the scheduler records it.
+	f.now = f.now.Add(time.Minute)
+	confiner := carry.NewConfiner(f.svc, nil, nil, nil, nil)
+	if err := confiner.Record(ctx, r.ID, carry.Confinement{Confined: true, Sandbox: "sb-rebuilt"}); err != nil {
+		t.Fatal(err)
+	}
 	mode, _, liftable, lifted, err := f.svc.ModeOf(ctx, r.ID, true)
 	if err != nil || mode != carry.ModeConfined || !lifted || liftable {
 		t.Fatalf("rebuilt while lifted: %s lifted %v liftable %v err %v", mode, lifted, liftable, err)
 	}
 
-	f.start(t, r.ID, "sb-unconfinable", false, reason.NoProxy)
+	f.now = f.now.Add(time.Minute)
+	if err = confiner.Record(ctx, r.ID, carry.Confinement{Reason: reason.NoProxy, Sandbox: "sb-unconfinable"}); err != nil {
+		t.Fatal(err)
+	}
 	mode, _, _, lifted, err = f.svc.ModeOf(ctx, r.ID, true)
 	if err != nil || mode != carry.ModeFallback || !lifted {
 		t.Fatalf("fallback while lifted: %s lifted %v err %v", mode, lifted, err)

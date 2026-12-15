@@ -36,7 +36,12 @@ type CarryStore interface {
 
 	CreateCarryRequest(ctx context.Context, r *CarryRequest) error
 	GetCarryRequest(ctx context.Context, id string) (*CarryRequest, error)
-	WaitingCarryRequest(ctx context.Context, run domain.RunID, kind, ref string) (*CarryRequest, error)
+	// WaitingCarryRequest returns the waiting request with r's run,
+	// workspace, kind, ref, repository and pull request number, or
+	// ErrNotFound.
+	WaitingCarryRequest(ctx context.Context, r CarryRequest) (*CarryRequest, error)
+	// SetCarryRequestHead sets the head a waiting request names.
+	SetCarryRequestHead(ctx context.Context, id, head string) error
 	DecideCarryRequest(ctx context.Context, id, state string, by domain.MemberID, device string, at time.Time) error
 	FinishCarryRequest(ctx context.Context, id, from, to, result string) error
 	AllowedCarryRewrite(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, ref, old, new string, notBefore time.Time) (string, error)
@@ -45,7 +50,7 @@ type CarryStore interface {
 	WithdrawCarryRequests(ctx context.Context, run domain.RunID, at time.Time) ([]CarryRequest, error)
 	// WithdrawCarryMerges withdraws run's waiting merge requests for pull
 	// request number in repository, all but keep, and returns them.
-	WithdrawCarryMerges(ctx context.Context, run domain.RunID, repository string, number int, keep string, at time.Time) ([]CarryRequest, error)
+	WithdrawCarryMerges(ctx context.Context, run domain.RunID, repository string, number int, keep, result string, at time.Time) ([]CarryRequest, error)
 	CloseCarryLoginRequests(ctx context.Context, member domain.MemberID, at time.Time) ([]CarryRequest, error)
 	// WaitingCarryRequestsOf returns the waiting requests of run, oldest
 	// first; every run's when run is empty.
@@ -384,11 +389,12 @@ func (d *DB) GetCarryRequest(ctx context.Context, id string) (*CarryRequest, err
 
 // WaitingCarryRequest returns run's waiting request of kind for ref, or
 // ErrNotFound.
-func (d *DB) WaitingCarryRequest(ctx context.Context, run domain.RunID, kind, ref string) (*CarryRequest, error) {
+func (d *DB) WaitingCarryRequest(ctx context.Context, key CarryRequest) (*CarryRequest, error) {
 	r, err := scanCarryRequest(d.db.QueryRowContext(ctx,
 		`SELECT `+carryRequestColumns+` FROM carry_requests
-		WHERE run_id = ? AND state = 'waiting' AND kind = ? AND ref = ? ORDER BY created_at DESC LIMIT 1`,
-		run, kind, ref))
+		WHERE run_id = ? AND workspace_id = ? AND state = 'waiting' AND kind = ? AND ref = ? AND repository = ? AND pr_number = ?
+		ORDER BY created_at DESC LIMIT 1`,
+		key.RunID, key.WorkspaceID, key.Kind, key.Ref, key.Repository, key.PRNumber))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -396,6 +402,15 @@ func (d *DB) WaitingCarryRequest(ctx context.Context, run domain.RunID, kind, re
 		return nil, fmt.Errorf("store: read carry request: %w", err)
 	}
 	return r, nil
+}
+
+func (d *DB) SetCarryRequestHead(ctx context.Context, id, head string) error {
+	err := notFoundOnZeroRows(d.db.ExecContext(ctx,
+		`UPDATE carry_requests SET new = ? WHERE id = ? AND state = 'waiting'`, head, id))
+	if err != nil {
+		return fmt.Errorf("store: set carry request head: %w", err)
+	}
+	return nil
 }
 
 // DecideCarryRequest moves a waiting request to state. It returns
@@ -486,11 +501,11 @@ func (d *DB) WithdrawCarryRequests(ctx context.Context, run domain.RunID, at tim
 		RETURNING `+carryRequestColumns, at.UnixNano(), run)
 }
 
-func (d *DB) WithdrawCarryMerges(ctx context.Context, run domain.RunID, repository string, number int, keep string, at time.Time) ([]CarryRequest, error) {
+func (d *DB) WithdrawCarryMerges(ctx context.Context, run domain.RunID, repository string, number int, keep, result string, at time.Time) ([]CarryRequest, error) {
 	return d.queryCarryRequests(ctx, "withdraw carry merge requests",
-		`UPDATE carry_requests SET state = 'withdrawn', result = 'merged', decided_at = ?
+		`UPDATE carry_requests SET state = 'withdrawn', result = ?, decided_at = ?
 		WHERE run_id = ? AND kind = 'merge' AND state = 'waiting' AND repository = ? AND pr_number = ? AND id != ?
-		RETURNING `+carryRequestColumns, at.UnixNano(), run, repository, number, keep)
+		RETURNING `+carryRequestColumns, result, at.UnixNano(), run, repository, number, keep)
 }
 
 // CloseCarryLoginRequests marks done the waiting GitHub login requests of

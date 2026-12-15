@@ -79,7 +79,7 @@ func TestWithdrawMergesLeavesTheKeptAndOtherPullRequests(t *testing.T) {
 		return id
 	}
 	keep, gone, other := raise(7), raise(7), raise(8)
-	if err := f.svc.WithdrawMerges(ctx, r.ID, "acme/app", 7, keep); err != nil {
+	if err := f.svc.WithdrawMerges(ctx, r.ID, "acme/app", 7, keep, carry.MergesMerged); err != nil {
 		t.Fatal(err)
 	}
 	shown := f.sessions.Shown()
@@ -91,6 +91,37 @@ func TestWithdrawMergesLeavesTheKeptAndOtherPullRequests(t *testing.T) {
 		if _, ok := shown[id]; ok != (want == carry.RequestWaiting) {
 			t.Fatalf("request %s shown %v in state %s", id, ok, want)
 		}
+	}
+}
+
+func TestWithdrawMergesRecordsAndSaysTheResult(t *testing.T) {
+	for result, why := range map[string]string{
+		carry.MergesMerged:   "#7 is merged.",
+		carry.MergesReplaced: "a newer request for #7 replaces it.",
+	} {
+		t.Run(result, func(t *testing.T) {
+			ctx := context.Background()
+			f := newFixture(t)
+			r := f.confined(t, f.owner.ID)
+			gone, err := f.svc.RequestMerge(ctx, *r, f.ws.ID, carry.Request{PRNumber: 7, Repository: "acme/app", Base: "main"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := f.svc.WithdrawMerges(ctx, r.ID, "acme/app", 7, "", result); err != nil {
+				t.Fatal(err)
+			}
+			got, err := f.svc.Get(ctx, gone)
+			if err != nil || got.State != carry.RequestWithdrawn || got.Result != result {
+				t.Fatalf("request: %+v %v, want withdrawn with result %s", got, err, result)
+			}
+			want := fmt.Sprintf("Merge request %s is withdrawn: %s", gone, why)
+			for _, m := range f.sessions.Messages() {
+				if m.Run == r.ID && m.Text == want {
+					return
+				}
+			}
+			t.Fatalf("messages %+v, want %q", f.sessions.Messages(), want)
+		})
 	}
 }
 
@@ -125,5 +156,26 @@ func TestMergeOfAMergedOrGonePullRequestIsWithdrawn(t *testing.T) {
 				t.Fatalf("messages %+v, want %q", msgs, tc.message)
 			}
 		})
+	}
+}
+
+func TestAnAllowedMergeIsCarriedOutWhenItsItemFailsToClose(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	r := f.confined(t, f.owner.ID)
+	id, err := f.svc.RequestMerge(ctx, *r, f.ws.ID, carry.Request{PRNumber: 7, Repository: "acme/app", Base: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.sessions.HideErr = errors.New("the scheduler is closing")
+	got, err := f.svc.Decide(ctx, r.ID, id, true, person(f.owner))
+	if err == nil || got.State != carry.RequestDone {
+		t.Fatalf("decide: %+v %v, want done and the close error", got, err)
+	}
+	if merged := f.merger.Merged(); len(merged) != 1 || merged[0] != 7 {
+		t.Fatalf("merged %v", merged)
+	}
+	if stored, getErr := f.svc.Get(ctx, id); getErr != nil || stored.State != carry.RequestDone {
+		t.Fatalf("stored: %+v %v", stored, getErr)
 	}
 }

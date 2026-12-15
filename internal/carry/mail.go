@@ -7,19 +7,20 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
-// RefuseMail refuses mail by method from run to the session to when run is
-// confined and to is not, and returns the line run reads; "" lets it pass.
+// RefuseMail refuses mail by method from run to the session to when run's
+// sandbox started confined, a takeover since included, and to is not
+// confined, and returns the line run reads; "" lets it pass.
 // An empty to is the person, whom a confined session may always ask. The
 // refusal is recorded.
 func (s *Service) RefuseMail(ctx context.Context, run, to domain.RunID, method string) (string, error) {
 	if to == "" || to == run {
 		return "", nil
 	}
-	from, _, err := s.mode(ctx, run)
+	confined, err := s.Confined(ctx, run)
 	if err != nil {
-		return "", fmt.Errorf("%s: read the carry mode of %s: %w", method, run, err)
+		return "", fmt.Errorf("%s: %w", method, err)
 	}
-	if from != ModeConfined {
+	if !confined {
 		return "", nil
 	}
 	target, _, err := s.mode(ctx, to)

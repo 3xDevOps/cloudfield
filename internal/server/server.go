@@ -1094,6 +1094,7 @@ func (s *Server) Run(ctx context.Context) error {
 			slog.Warn("server: compact stored overlap events; the next start resumes", "error", err)
 		}
 	}()
+	wg.Go(func() { s.showCarryRequests(runCtx) })
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
