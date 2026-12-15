@@ -198,7 +198,8 @@ func TestConnectorTurnsShellCannotReadAfterTheTurnEnds(t *testing.T) {
 	m := w.svc.member(w.member)
 	turn := w.running("k0", chatGPT())
 	adapter := w.host.started()[w.from]
-	adapter.stopErr = errors.New("stop refused")
+	refused := errors.New("stop refused")
+	adapter.stopErr.Store(&refused)
 	asMember := func() {
 		m.mu.Lock()
 		m.running, m.origin = "entry-member", Door(protocol.AssistantDoorPhone)

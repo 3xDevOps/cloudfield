@@ -255,8 +255,10 @@ type mockExec struct {
 	// written once, before gone, so they read it without h.mu.
 	goneErr error
 	gone    atomic.Bool
-	// stopErr, when set, is what Stop returns, leaving the adapter running.
-	stopErr error
+	// stopErr, when set, is what Stop returns, and the adapter keeps
+	// running whatever its connection did. The test sets it while the
+	// service reads it.
+	stopErr atomic.Pointer[error]
 }
 
 func (e *mockExec) Identity() runtime.ExecIdentity           { return e.identity }
@@ -271,6 +273,9 @@ func (e *mockExec) Detach() error                            { return nil }
 func (e *mockExec) Status(context.Context) (runtime.ExecState, error) {
 	if e.gone.Load() {
 		return runtime.ExecState{}, e.goneErr
+	}
+	if e.stopErr.Load() != nil {
+		return runtime.ExecState{Running: true}, nil
 	}
 	select {
 	case <-e.done:
@@ -302,8 +307,8 @@ func (e *mockExec) Stop(ctx context.Context, _ time.Duration) (runtime.ExitStatu
 	if e.gone.Load() {
 		return runtime.ExitStatus{}, e.goneErr
 	}
-	if e.stopErr != nil {
-		return runtime.ExitStatus{}, e.stopErr
+	if err := e.stopErr.Load(); err != nil {
+		return runtime.ExitStatus{}, *err
 	}
 	_ = e.agentOut.Close()
 	_ = e.agentIn.Close()

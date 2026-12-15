@@ -342,7 +342,9 @@ func TestStoppingAnAdapterShowsEveryErrorButAGoneExec(t *testing.T) {
 		t.Fatalf("stop an exec gone with its container = %v, want nil", err)
 	}
 	daemon := errors.New("Cannot connect to the Docker daemon")
-	if err := stopExec(&mockExec{done: make(chan struct{}), stopErr: daemon}); !errors.Is(err, daemon) {
+	unreachable := &mockExec{done: make(chan struct{})}
+	unreachable.stopErr.Store(&daemon)
+	if err := stopExec(unreachable); !errors.Is(err, daemon) {
 		t.Fatalf("stop an exec the daemon cannot reach = %v, want %v", err, daemon)
 	}
 }
