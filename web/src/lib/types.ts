@@ -108,6 +108,7 @@ export type AttentionKind =
   | 'failed'
   | 'ended'
   | 'ask'
+  | 'assistant_card'
 
 /**
  * A question a session asked its owner (an `ask` item), answered with `question.answer` by option id or in words.
@@ -168,6 +169,8 @@ export interface AttentionItem {
   request?: AttentionRequest
   message?: { id: string; body: string; from?: string }
   question?: AttentionQuestion
+  /** On an `assistant_card` item: the waiting card, whose title is `title` and whose target is `reason`. */
+  card?: { id: string; expires_at: string }
 }
 
 export interface RunInputRespondResult {

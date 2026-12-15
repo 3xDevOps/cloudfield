@@ -35,6 +35,7 @@ import { runRoute } from '@/routes/run/views'
 import { ProposalsReadError } from '@/routes/members/sign-ins'
 import { asking, finished, freshAttention, refreshAttention, useAccountNeeds, useAttention, useAttentionFeed, useAttentionSupported, useEdgeNeed, useLastLooked, useMarkLooked, wentAhead } from '@/routes/needs-you/attention'
 import { AnswerRefusals, AskCard } from '@/routes/needs-you/ask-card'
+import { AssistantCardRow } from '@/routes/needs-you/assistant-card-row'
 import { History } from '@/routes/needs-you/history'
 import { MergeProposalCard } from '@/routes/board/merge-card'
 import { registerRoute } from '@/routes/registry'
@@ -649,7 +650,9 @@ function NeedsYou() {
       <AnswerRefusals listed={[...asks, ...went].flatMap((item) => (item.question ? [item.question.id] : []))} />
       {asks.length > 0 && (
         <ul aria-label="Needs you" className="flex flex-col gap-3">
-          {asks.map((item) => (item.question ? <AskCard key={item.question.id} item={item} focused={item.question.id === focus} /> : <AttentionCard key={item.run_id} item={item} />))}
+          {asks.map((item) => (item.question ? <AskCard key={item.question.id} item={item} focused={item.question.id === focus} />
+            : item.kind === 'assistant_card' && item.card ? <AssistantCardRow key={item.card.id} item={item} card={item.card} />
+              : <AttentionCard key={item.run_id} item={item} />))}
         </ul>
       )}
       {went.length > 0 && (
