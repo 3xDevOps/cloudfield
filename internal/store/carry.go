@@ -23,8 +23,6 @@ type CarryStore interface {
 	RecordCarrySandbox(ctx context.Context, s CarrySandbox) error
 	// NewestCarrySandbox returns run's newest sandbox, or ErrNotFound.
 	NewestCarrySandbox(ctx context.Context, run domain.RunID) (CarrySandbox, error)
-	// EverConfined reports whether any sandbox of run started confined.
-	EverConfined(ctx context.Context, run domain.RunID) (bool, error)
 
 	LiftCarry(ctx context.Context, l CarryLift) error
 	UndoCarryLift(ctx context.Context, member domain.MemberID, root domain.RunID, by domain.MemberID, device string, at time.Time) error
@@ -188,15 +186,6 @@ func (d *DB) NewestCarrySandbox(ctx context.Context, run domain.RunID) (CarrySan
 	return s, nil
 }
 
-func (d *DB) EverConfined(ctx context.Context, run domain.RunID) (bool, error) {
-	var ever bool
-	err := d.db.QueryRowContext(ctx,
-		`SELECT EXISTS (SELECT 1 FROM carry_sandboxes WHERE run_id = ? AND confined = 1)`, run).Scan(&ever)
-	if err != nil {
-		return false, fmt.Errorf("store: read carry sandboxes of %s: %w", run, err)
-	}
-	return ever, nil
-}
 
 const newestLiftQuery = `SELECT lifted_at, lifted_by, lifted_device, undone_at, undone_by, undone_device
 	FROM carry_lifts WHERE member_id = ? AND root_run_id = ? ORDER BY lifted_at DESC LIMIT 1`

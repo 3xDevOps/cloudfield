@@ -108,22 +108,6 @@ func (s *Service) Confined(ctx context.Context, run domain.RunID) (bool, error) 
 	return sb.Confined, nil
 }
 
-// Sandboxes reads which of a run's sandboxes started confined.
-type Sandboxes interface {
-	EverConfined(ctx context.Context, run domain.RunID) (bool, error)
-}
-
-var _ Sandboxes = (*Service)(nil)
-
-// EverConfined reports whether any sandbox of run started confined.
-func (s *Service) EverConfined(ctx context.Context, run domain.RunID) (bool, error) {
-	ever, err := s.store.EverConfined(ctx, run)
-	if err != nil {
-		return false, fmt.Errorf("carry: read the sandboxes of %s: %w", run, err)
-	}
-	return ever, nil
-}
-
 // Forwarded returns the head last forwarded for run's branch in ws; "" when
 // none was.
 func (s *Service) Forwarded(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, branch string) (string, error) {

@@ -61,18 +61,6 @@ func TestCarryTablesConstraints(t *testing.T) {
 		if err != nil || s.Sandbox != "c2" || !s.Confined {
 			t.Fatalf("newest: %+v err %v", s, err)
 		}
-		if err = db.RecordCarrySandbox(ctx, CarrySandbox{RunID: run.ID, Sandbox: "c3", Reason: "machine", StartedAt: at.Add(2 * time.Minute)}); err != nil {
-			t.Fatal(err)
-		}
-		if ever, err := db.EverConfined(ctx, run.ID); err != nil || !ever {
-			t.Fatalf("ever confined after a confined then an unconfined start: %v %v", ever, err)
-		}
-		if err = db.RecordCarrySandbox(ctx, CarrySandbox{RunID: otherRun.ID, Sandbox: "o1", Reason: "running", StartedAt: at}); err != nil {
-			t.Fatal(err)
-		}
-		if ever, err := db.EverConfined(ctx, otherRun.ID); err != nil || ever {
-			t.Fatalf("ever confined with only unconfined starts: %v %v", ever, err)
-		}
 	})
 
 	t.Run("lift and undo", func(t *testing.T) {
