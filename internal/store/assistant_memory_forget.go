@@ -216,7 +216,8 @@ func (d *DB) MemoryForgetPreview(ctx context.Context, member domain.MemberID, id
 }
 
 // ExpireMemory retires every active entry whose until date has passed or
-// whose until event has happened: its session ended, or merged.
+// whose until event has happened: its session ended, or merged. A rule's
+// entry lapses with its rule, through lapseDue, in the same transaction.
 func (d *DB) ExpireMemory(ctx context.Context, now time.Time) (int, error) {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -243,7 +244,20 @@ func (d *DB) ExpireMemory(ctx context.Context, now time.Time) (int, error) {
 	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
 		return 0, fmt.Errorf("store: expire memory: %w", err)
 	}
+	lapsed := map[domain.MemberID]bool{}
 	for _, e := range due {
+		if e.RuleID == "" || lapsed[e.Member] {
+			continue
+		}
+		lapsed[e.Member] = true
+		if err = d.lapseDue(ctx, tx, e.Member, now); err != nil {
+			return 0, fmt.Errorf("store: expire memory: %w", err)
+		}
+	}
+	for _, e := range due {
+		if e.RuleID != "" {
+			continue
+		}
 		next := e
 		next.State = memstore.StateRetired
 		if next.Share == memstore.ShareShareable {
