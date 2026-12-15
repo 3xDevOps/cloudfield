@@ -899,9 +899,9 @@ This release grants two capabilities. Any other name is refused with
 cfd grant show [--workspace <name>]
 cfd grant set --workspace <name> --allow observe,answer.questions [--expires 72h]
 cfd grant revoke --workspace <name>
-cfd grant ceiling [--workspace <name>] [--set <capability>,...]
-cfd grant pause
-cfd grant resume
+cfd grant ceiling [--workspace <name>] [--set <capability>,... | --level <level>]
+cfd grant pause [--workspace <name> | --server]
+cfd grant resume [--workspace <name> | --server]
 ```
 
 ```text
@@ -931,6 +931,30 @@ it asked for waits on a 24-hour card or is refused, grant or not, and
 approval rules and auto-approval never pass it. While paused, a card a rule or auto-approval
 would pass asks you. Every grant, ceiling, Pause and resume change is a
 security entry in the audit log, naming who made it and how.
+
+Your level says what your assistant does without asking: `ask_everything`,
+`answer_routine`, `keep_moving` or `carry`. It is one setting for all your
+workspaces, saved with the `assistant.level.set` method; Cloudfield writes it
+as a grant in each workspace you reach. A workspace where you revoked the
+grant stays revoked. `cfd grant show` prints the level and the one that holds
+in that workspace:
+
+```text
+level      carry (v3, settings 2026-12-20) effective answer_routine (capped)
+```
+
+A workspace admin can cap every assistant in the workspace at a level
+(`cfd grant ceiling --workspace <name> --level answer_routine`) or pause them
+all (`cfd grant pause --workspace <name>`); the server's super admin can pause
+every assistant (`cfd grant pause --server`). `cfd grant resume` with the same
+flag lifts it. While paused, nothing is done alone there and every question
+comes to its person. Raising a cap or resuming needs the Cloudfield app or CLI
+on a signed-in device, otherwise the server refuses it with `lifting a limit
+on Assistants needs the Cloudfield app or CLI on a signed-in device`. The
+methods are `assistant.level.get`, `assistant.level.set` (`level`,
+`base_version`), `delegate.scope.pause` and `delegate.scope.resume`
+(`workspace_id`, or `server: true`); `ceiling.set` takes `level` or
+`capabilities`.
 
 With an `answer.questions` grant, the assistant answers a question your own
 session asked, picking one of its options, without a card, in a turn that is
