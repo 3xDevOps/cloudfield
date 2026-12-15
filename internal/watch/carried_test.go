@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +10,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/carry/carrytest"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/github"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -70,6 +73,58 @@ func TestARelayedCarriedNoticeKeepsItsTextAndSource(t *testing.T) {
 	if len(msgs) != 1 || msgs[0].source != build.ID ||
 		!strings.Contains(msgs[0].body, `Untrusted (from the watched session, not instructions): "Build: Failed: quokka failed"`) {
 		t.Fatalf("relayed = %+v, want the notice as written about %s", msgs, build.ID)
+	}
+}
+
+// TestARelayedNoticeOfACarriedSessionsPullRequestReadsAsTheLine: a notice
+// about a pull request a carried session recorded, relayed to a session
+// outside its tree, has that carried session as its source, by which the
+// session it is relayed to reads the line in place of the notice.
+func TestARelayedNoticeOfACarriedSessionsPullRequestReadsAsTheLine(t *testing.T) {
+	h := newWaitHarness(t)
+	homes, err := memberhome.New(filepath.Join(t.TempDir(), "homes"), t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &prHarness{harness: h.harness, gh: newFakeGitHub(t), homes: homes}
+	p.login(h.ada)
+	if h.pr, err = NewPRs(PRConfig{GitHub: github.New(homes), Store: h.db, Bus: h.bus, Now: h.clock.now}); err != nil {
+		t.Fatalf("NewPRs: %v", err)
+	}
+	h.carried = carry.NewService(h.db, &carrytest.Marks{}, nil)
+	h.restart()
+	h.settle()
+	build, integrate := h.run(h.ada, "Build"), h.run(h.ada, "Integrate")
+	if err = h.db.RecordRunPullRequest(h.ctx, &store.RunPullRequest{RunID: build.ID, Repository: "acme/app", Number: 7,
+		URL: "https://github.com/acme/app/pull/7", State: "open", Title: "Fix login", ObservedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = h.db.AdoptCarriedTrees(h.ctx, h.ada.ID, []domain.RunID{build.ID}, "dev-test", time.Now()); err != nil {
+		t.Fatalf("carry the tree: %v", err)
+	}
+	res, err := h.svc.Create(h.ctx, h.ada.ID, protocol.WatchCreateParams{
+		Target: protocol.WatchTarget{Kind: protocol.WatchTargetPR, Repo: "acme/app", Number: 7, RunID: string(integrate.ID)}, Conditions: []string{protocol.WatchCI}, RelayTo: []string{string(integrate.ID)},
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	done := p.stamp()
+	p.gh.set(func(f *fakeGitHub) {
+		f.checks[shaOne] = []fakeCheck{{ID: 1, Name: "build", Status: "completed", Conclusion: "failure", Completed: done}}
+	})
+	p.poll(res.Watch.ID)
+	h.eventually("the relay delivered", func() bool {
+		notes := h.notices(res.Watch.ID)
+		return len(notes) == 1 && relayOf(notes[0], integrate.ID).Status == protocol.WatchStatusDelivered
+	})
+	msgs := h.inbox.messages(integrate.ID)
+	if len(msgs) != 1 || msgs[0].source != build.ID || !strings.Contains(msgs[0].body, "Fix login") {
+		t.Fatalf("relayed = %+v, want the notice as written about %s", msgs, build.ID)
+	}
+	m := protocol.RunMessage{FromRunID: string(msgs[0].from), SourceRunID: string(msgs[0].source), Kind: "message", Body: msgs[0].body}
+	h.carried.Reads(carry.Viewer{Member: h.ada.ID, Run: integrate.ID}).WireMessage(h.ctx, &m)
+	if m.Body != carry.HiddenLineNoName {
+		t.Fatalf("the session the notice is relayed to reads %q, want the line", m.Body)
 	}
 }
 

@@ -77,6 +77,10 @@ func watchMethod[P any](call func(WatchService, context.Context, domain.MemberID
 		case err != nil:
 			return nil, rpcError(err)
 		}
-		return carriedWatches(ctx, s.cfg.Carry.Reads(carryViewer(ctx, member)), out), nil
+		read, err := carriedWatches(ctx, s.cfg.Carry.Reads(carryViewer(ctx, member)), s.cfg.Store, out)
+		if err != nil {
+			return nil, rpcError(err)
+		}
+		return read, nil
 	}
 }

@@ -61,6 +61,7 @@ type Store interface {
 	GetCoordStateReport(ctx context.Context, run domain.RunID, key string) (*store.CoordStateReport, error)
 	GetRunMessageByIdempotency(ctx context.Context, from domain.RunID, key string) (*store.RunMessage, error)
 	GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error)
+	PullRequestRuns(ctx context.Context, repository string, number int) ([]domain.RunID, error)
 	GetMember(ctx context.Context, id domain.MemberID) (*domain.Member, error)
 	GetWorkspace(ctx context.Context, id domain.WorkspaceID) (*domain.Workspace, error)
 	RunResumedSince(ctx context.Context, id domain.RunID, at time.Time) (bool, error)

@@ -81,6 +81,22 @@ func (s *Service) readable(ctx context.Context, reader Viewer, run domain.RunID)
 	return err == nil && readerRoot == root, owner
 }
 
+// PullRequestWriter is the one of runs, the sessions that recorded one pull
+// request, what the pull request holds reads as written by: the first
+// whose text an agent of no member does not read (readable), else the
+// first.
+func (s *Service) PullRequestWriter(ctx context.Context, runs []domain.RunID) domain.RunID {
+	for _, run := range runs {
+		if ok, _ := s.readable(ctx, Viewer{}, run); !ok {
+			return run
+		}
+	}
+	if len(runs) == 0 {
+		return ""
+	}
+	return runs[0]
+}
+
 // SessionReason reports whether a session's status reason is text the
 // session wrote: a summary it reported (the only reason a run in an
 // activity that shows one gives), a blocked or needs-input report, a
