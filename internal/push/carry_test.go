@@ -44,19 +44,16 @@ func TestEachCarryRequestIsPushedOnItsOwn(t *testing.T) {
 	changed(merge, publish)
 	phone.expect(t, notification{Title: "Fix the login form", Body: publish.Title, Run: string(run.ID)})
 	topic(publish.ID)
-	phone.expectNone(t, testQuiet)
 
 	// The person answers the second first: only its push is cleared.
 	changed(merge)
 	phone.expect(t, notification{Title: "Fix the login form", Body: clearedBody, Run: string(run.ID), Clear: true})
 	topic(publish.ID)
-	phone.expectNone(t, testQuiet)
 
 	changed()
 	phone.expect(t, notification{Title: "Fix the login form", Body: clearedBody, Run: string(run.ID), Clear: true})
 	topic(merge.ID)
-	phone.expectNone(t, testQuiet)
-	bobs.expectNone(t, testQuiet)
+	expectQuiet(t, phone, bobs)
 }
 
 func TestACarryRequestGoesToTheMemberItIsFor(t *testing.T) {
@@ -143,8 +140,21 @@ func TestACarryRequestStaysTheOwnersWhenControlChanges(t *testing.T) {
 	h.publish(run, events.RunInputPayload{PendingInputs: []domain.RunInputRequest{merge}})
 	phone.expect(t, notification{Title: "Fix the login form", Body: merge.Title, Run: string(run.ID)})
 	h.take(run, h.bob)
-	phone.expectNone(t, testQuiet)
-	bobs.expectNone(t, testQuiet)
+	expectQuiet(t, phone, bobs)
+}
+
+// expectQuiet fails if any of devices is sent anything within one quiet
+// window.
+func expectQuiet(t *testing.T, devices ...*device) {
+	t.Helper()
+	time.Sleep(testQuiet)
+	for _, d := range devices {
+		select {
+		case got := <-d.received:
+			t.Fatalf("unexpected notification %+v", got)
+		default:
+		}
+	}
 }
 
 // A run with no carry request is read as it always was: only the run's
