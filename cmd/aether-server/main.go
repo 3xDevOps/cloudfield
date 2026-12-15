@@ -355,6 +355,7 @@ type serveOptions struct {
 	edgeURL              *edgeURLValue
 	edgeReviewer         *bool
 	conflictCoordination *bool
+	assistantMemory      *bool
 	agentUpdate          *bool
 	gitView              *bool
 	stallThreshold       *time.Duration
@@ -405,6 +406,8 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 		"let a connector authorized by the edge's reviewer account, for an app directory's review, act as the member an admin binds it to "+
 			"with cloudfield member link --reviewer; changed only on this host")
 	o.conflictCoordination = fs.Bool("conflict-coordination", true, "let overlapping sessions exchange coordination messages")
+	o.assistantMemory = fs.Bool("assistant-memory", false,
+		"let the Assistant keep memory and rules: memory tools, MEMORY.md, Settings → Memory's documents, Settings → Rules, rule and memory chips, and aether_present's rule kind (default off until release M1's proof)")
 	o.agentUpdate = fs.Bool("agent-update", true, "update a shipped agent installed in the member home before launching it")
 	o.gitView = fs.Bool("git-view", true, "run the git that stages or reads a session checkout in a view of that checkout alone")
 	o.stallThreshold = fs.Duration("stall-threshold", 0,
@@ -542,6 +545,8 @@ func serve(args []string) error {
 		ConfigPath:   *configPath,
 
 		CoordinationDisabled: !*o.conflictCoordination,
+
+		AssistantMemory: *o.assistantMemory,
 
 		HarnessUpdateDisabled: !*o.agentUpdate,
 

@@ -145,6 +145,9 @@ type Config struct {
 	// The zero value keeps coordination enabled, which is the shipped
 	// default.
 	CoordinationDisabled bool
+	// AssistantMemory is -assistant-memory: the Assistant keeps memory and
+	// rules. Off, the server behaves as before release M1.
+	AssistantMemory bool
 	// HarnessUpdateDisabled stops pre-launch harness updates. The zero
 	// value keeps them on, which is the shipped default.
 	HarnessUpdateDisabled bool
@@ -636,6 +639,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		DeleteWorkspace: workspaces.Delete,
 
 		StagingGitUnconfined: !cfg.GitView,
+		AssistantMemory:      cfg.AssistantMemory,
 	}
 	s.assistant = assistant.New(assistant.Config{
 		Dir:             filepath.Join(cfg.DataDir, "assistant"),
@@ -645,6 +649,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		Caller:          func(member domain.MemberID) tools.Caller { return s.ssh.AssistantLocal(member) },
 		Bus:             s.bus,
 		Preferences:     preferences,
+		Memory:          cfg.AssistantMemory,
 		ConnectorScopes: sshd.ConnectorScopes,
 		QuestionScopes:  sshd.QuestionAnswerScopes,
 		Events:          memberevent.New(s.db),

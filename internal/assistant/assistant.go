@@ -72,6 +72,8 @@ type Config struct {
 	// Preferences are the members' private preferences the assistant reads
 	// and saves.
 	Preferences *preference.Service
+	// Memory is -assistant-memory: the Assistant keeps memory and rules.
+	Memory bool
 	// ConnectorScopes names the connector scopes, any one of which lets a
 	// connector call method; none for a method no connector may call.
 	ConnectorScopes func(method string) []string

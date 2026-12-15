@@ -100,6 +100,9 @@ type Config struct {
 	TailnetAddr string
 	// StagingGitUnconfined is reported by server.info: git-view is off.
 	StagingGitUnconfined bool
+	// AssistantMemory is -assistant-memory, announced as
+	// protocol.FeatureAssistantMemory.
+	AssistantMemory bool
 
 	// MergedDir receives the home of each member a merge absorbs, in
 	// <MergedDir>/<merge id>/home (<data>/merged). Empty leaves homes in
