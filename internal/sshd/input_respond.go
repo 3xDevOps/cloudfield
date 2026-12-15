@@ -65,15 +65,14 @@ func (s *Server) runInputRespond(ctx context.Context, member domain.MemberID, ra
 			// Someone else's answer won, so this caller's always did not
 			// go with an answer they gave.
 			status = protocol.RunInputRespondAlreadyAnswered
+			s.revealAnswered(ctx, run, p.RequestID)
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		if err := s.applyAlways(ctx, member, run, always); err != nil {
-			return err
-		}
-		return s.revealRequest(ctx, member, run, p.RequestID, p.OptionID, always != nil)
+		s.revealRequest(ctx, member, run, p.RequestID, p.OptionID, always != nil)
+		return s.applyAlways(ctx, member, run, always)
 	})
 	if perr != nil {
 		return nil, perr

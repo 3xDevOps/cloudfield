@@ -3935,13 +3935,20 @@ CREATE TABLE assistant_wake_notices (
 `,
 	// v174: each member event's session tree and the context level its
 	// text brings ('' for one recorded with wakes off); when a member first
-	// sent their Assistant a prompt, which enrols them for wakes; and why a
+	// sent their Assistant a prompt, which enrols them for wakes, set now
+	// for a member with a sent prompt or a card already; and why a
 	// member's wakes are held (store/assistant_wake.go).
 	`
 ALTER TABLE member_events ADD COLUMN tree_root TEXT NOT NULL DEFAULT '';
 ALTER TABLE member_events ADD COLUMN level TEXT NOT NULL DEFAULT ''
 	CHECK (level IN ('', 'person', 'server', 'own', 'team', 'outside'));
 ALTER TABLE assistant_sessions ADD COLUMN first_prompt_at INTEGER;
+INSERT INTO assistant_sessions (member_id, agent, harness_session_id, first_prompt_at, updated_at)
+	SELECT m.id, '', '', unixepoch() * 1000000000, unixepoch() FROM members m
+	WHERE EXISTS (SELECT 1 FROM assistant_prompt_keys k WHERE k.member_id = m.id)
+		OR EXISTS (SELECT 1 FROM assistant_queue q WHERE q.member_id = m.id AND q.sent = 1)
+		OR EXISTS (SELECT 1 FROM assistant_cards c WHERE c.member_id = m.id)
+	ON CONFLICT (member_id) DO UPDATE SET first_prompt_at = excluded.first_prompt_at;
 CREATE TABLE assistant_wake_holds (
 	member_id TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
 	reason TEXT NOT NULL CHECK (reason IN ('signed_out', 'unsupported', 'usage_limit')),

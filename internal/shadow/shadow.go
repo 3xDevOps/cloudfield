@@ -41,8 +41,13 @@ const (
 // FactsVersion is the schema of the facts a call records.
 const FactsVersion = 1
 
-// ActorPerson is the close actor whose answer is compared with the pick.
-const ActorPerson = "person"
+// The close actors. Only ActorPerson's answer is compared with the pick;
+// "" is another member's.
+const (
+	ActorPerson    = "person"
+	ActorAssistant = "assistant"
+	ActorConnector = "connector"
+)
 
 // QuestionItem, PermissionItem and CallItem are the item keys of a
 // question, a permission request and a parked call's card.

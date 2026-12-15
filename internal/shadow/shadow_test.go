@@ -978,6 +978,28 @@ func TestRequestIsRecordedOnlyWhileNoOtherMemberControlsItsSession(t *testing.T)
 	e.noRecord(t, "no admission")
 }
 
+// wakeGoing gives the member a claimed wake turn, which keeps a permission
+// close for a pick recorded after it.
+func (e *env) wakeGoing(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	if err := e.db.GrantWorkspace(ctx, e.ws, e.member, ""); err != nil {
+		t.Fatal(err)
+	}
+	ev := &store.MemberEvent{MemberID: e.member, NeedKey: "input:" + string(e.run.ID) + ":going", Kind: "input", State: store.MemberEventOpen,
+		RunID: e.run.ID, TreeRoot: e.run.ID, Level: "own", Priority: store.BlockingPriority, CreatedAt: time.Now(),
+		Payload: store.MemberEventPayload{WorkspaceID: e.ws}}
+	if _, err := e.db.RecordMemberEvent(ctx, ev); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.CloseWakeBatches(ctx, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.ClaimWake(ctx, ev.BatchID, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (e *env) restart(t *testing.T) {
 	t.Helper()
 	if err := e.db.Close(); err != nil {
@@ -1012,6 +1034,7 @@ func TestCloseBeforeTheFirstRecordRevealsThePick(t *testing.T) {
 	at := time.Unix(1_800_000_000, 0).UTC()
 	e := newEnv(t)
 	e.rec.Rand = draws(true, true, false, false)
+	e.wakeGoing(t)
 	key := shadow.PermissionItem(e.run.ID, "req-1")
 	e.reach.checked = func() {
 		if err := e.db.RevealPick(ctx, e.member, key, shadow.Close{As: "answered", Answer: "allow_once", Actor: shadow.ActorPerson, Version: 1, At: at}); err != nil {

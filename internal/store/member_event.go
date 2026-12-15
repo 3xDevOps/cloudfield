@@ -300,8 +300,9 @@ func dropTransferredEvents(ctx context.Context, tx *sql.Tx, run domain.RunID, to
 }
 
 // SettleGoneRunNeeds moves member's open, inbox, woken or over-budget
-// events of run's requests and stalls whose need is not in current to
-// handled, out of their batches: a reading of the run found them gone.
+// events of run's requests and stalls whose need is not in current, and of
+// its reports a later standing superseded, to handled, out of their
+// batches: a reading of the run found them gone.
 func (d *DB) SettleGoneRunNeeds(ctx context.Context, member domain.MemberID, run domain.RunID, current []string, at time.Time) error {
 	when, err := encodeTime(at)
 	if err != nil {
@@ -314,10 +315,10 @@ func (d *DB) SettleGoneRunNeeds(ctx context.Context, member domain.MemberID, run
 	if err != nil {
 		return fmt.Errorf("store: settle gone needs of %s: %w", run, err)
 	}
-	if _, err = d.db.ExecContext(ctx, `UPDATE member_events SET state = ?, handled_at = ?, batch_id = NULL
+	if _, err = d.db.ExecContext(ctx, `UPDATE member_events AS e SET state = ?, handled_at = ?, batch_id = NULL
 		WHERE member_id = ? AND run_id = ?4 AND state IN (?, ?, ?, ?)
-			AND substr(need_key, 1, length(?4) + 7) IN ('input:' || ?4 || ':', 'stall:' || ?4 || ':')
-			AND need_key NOT IN (SELECT value FROM json_each(?))`,
+			AND (substr(need_key, 1, length(?4) + 7) IN ('input:' || ?4 || ':', 'stall:' || ?4 || ':')
+				AND need_key NOT IN (SELECT value FROM json_each(?)) OR `+reportSuperseded+`)`,
 		MemberEventHandled, when, member, run, MemberEventOpen, MemberEventInbox, MemberEventWoken, MemberEventOverBudget, string(keep)); err != nil {
 		return fmt.Errorf("store: settle gone needs of %s: %w", run, err)
 	}

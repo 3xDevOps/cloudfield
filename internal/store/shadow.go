@@ -393,8 +393,9 @@ func (d *DB) WakeItems(ctx context.Context, member domain.MemberID, wake string,
 }
 
 // RevealPick closes the member's pick of key as c, in its own transaction.
-// A permission request's close is also logged for the member, so a pick
-// recorded after it is revealed with it.
+// A permission request's close is also logged for the member while a pick
+// of it is open or one of their wake turns is going, so a pick recorded
+// after it is revealed with it.
 func (d *DB) RevealPick(ctx context.Context, member domain.MemberID, key string, c shadow.Close) error {
 	if err := d.inTx(ctx, func(tx *sql.Tx) error { return revealPick(ctx, tx, member, key, c) }); err != nil {
 		return fmt.Errorf("store: reveal pick %s for %s: %w", key, member, err)
@@ -413,13 +414,6 @@ func revealPick(ctx context.Context, tx *sql.Tx, member domain.MemberID, key str
 	if err != nil {
 		return err
 	}
-	if strings.HasPrefix(key, "permission:") {
-		if _, err = tx.ExecContext(ctx, `INSERT INTO shadow_item_closes (member_id, item_key, closed_as, answer, answer_actor, answer_voucher,
-			answer_version, closed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
-			member, key, c.As, c.Answer, c.Actor, c.Voucher, c.Version, at); err != nil {
-			return err
-		}
-	}
 	var (
 		pick    string
 		version int
@@ -427,11 +421,22 @@ func revealPick(ctx context.Context, tx *sql.Tx, member domain.MemberID, key str
 	)
 	err = tx.QueryRowContext(ctx, `SELECT pick, item_version, seen FROM assistant_picks
 		WHERE member_id = ? AND item_key = ? AND revealed_at IS NULL`, member, key).Scan(&pick, &version, &seen)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
+	picked := err == nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
+	}
+	if strings.HasPrefix(key, "permission:") {
+		// Kept only while a pick of the request is open or a wake turn of
+		// the member could still record one.
+		if _, err = tx.ExecContext(ctx, `INSERT INTO shadow_item_closes (member_id, item_key, closed_as, answer, answer_actor, answer_voucher,
+			answer_version, closed_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?
+			WHERE ? OR EXISTS (SELECT 1 FROM assistant_wakes WHERE member_id = ? AND state IN (?, ?, ?)) ON CONFLICT DO NOTHING`,
+			member, key, c.As, c.Answer, c.Actor, c.Voucher, c.Version, at, picked, member, WakeClaimed, WakeStarting, WakeRunning); err != nil {
+			return err
+		}
+	}
+	if !picked {
+		return nil
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE assistant_picks SET revealed_at = ?, closed_as = ?, answer = ?, answer_actor = ?, answer_voucher = ?,
 		answer_version = ?, agreement = ?, updated_at = ? WHERE member_id = ? AND item_key = ? AND revealed_at IS NULL`,
@@ -441,9 +446,11 @@ func revealPick(ctx context.Context, tx *sql.Tx, member domain.MemberID, key str
 
 // revealQuestions reveals the open picks of the closed questions where
 // picks, in the transaction that closed them. Only the owner's own option
-// or words answer is the person's.
-func revealQuestions(ctx context.Context, tx *sql.Tx, where string, args ...any) error {
-	rows, err := tx.QueryContext(ctx, `SELECT q.id, q.owner_member_id, q.state, q.answer, q.answer_kind, q.answered_by, q.answer_version, q.closed_at
+// or words answer from their own client is the person's; assistant says
+// the Assistant gave it, and one through a connector is the connector's.
+func revealQuestions(ctx context.Context, tx *sql.Tx, assistant bool, where string, args ...any) error {
+	rows, err := tx.QueryContext(ctx, `SELECT q.id, q.owner_member_id, q.state, q.answer, q.answer_kind, q.answered_by, q.answered_through,
+		q.answer_version, q.closed_at
 		FROM questions q JOIN assistant_picks p ON p.member_id = q.owner_member_id AND p.item_key = 'question:' || q.id AND p.revealed_at IS NULL
 		WHERE q.state <> 'open' AND `+where, args...)
 	if err != nil {
@@ -456,19 +463,24 @@ func revealQuestions(ctx context.Context, tx *sql.Tx, where string, args ...any)
 	}
 	out, err := collect(rows, func(row interface{ Scan(...any) error }) (*closed, error) {
 		var (
-			q        closed
-			id, kind string
-			by       domain.MemberID
-			at       *int64
+			q                 closed
+			id, kind, through string
+			by                domain.MemberID
+			at                *int64
 		)
-		if scanErr := row.Scan(&id, &q.member, &q.c.As, &q.c.Answer, &kind, &by, &q.c.Version, &at); scanErr != nil {
+		if scanErr := row.Scan(&id, &q.member, &q.c.As, &q.c.Answer, &kind, &by, &through, &q.c.Version, &at); scanErr != nil {
 			return nil, scanErr
 		}
 		q.key, q.c.At = shadow.QuestionItem(id), time.Now().UTC()
 		if at != nil {
 			q.c.At = decodeTime(*at)
 		}
-		if by == q.member && (kind == "option" || kind == "words") {
+		switch {
+		case assistant:
+			q.c.Actor = shadow.ActorAssistant
+		case through != "":
+			q.c.Actor = shadow.ActorConnector
+		case by == q.member && (kind == "option" || kind == "words"):
 			q.c.Actor = shadow.ActorPerson
 		}
 		return &q, nil

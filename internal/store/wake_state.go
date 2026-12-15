@@ -78,16 +78,22 @@ var wokenValid = `(` + wokenOwned + ` AND ` + eventBound + `)`
 const questionClosed = `(substr(e.need_key, 1, 9) = 'question:'
 	AND NOT EXISTS (SELECT 1 FROM questions q WHERE q.id = substr(e.need_key, 10) AND q.state = 'open'))`
 
+// reportSuperseded is whether event e is of a session's report whose
+// standing changed after e was recorded.
+const reportSuperseded = `(substr(e.need_key, 1, 7) = 'report:'
+	AND EXISTS (SELECT 1 FROM visible_runs sr WHERE sr.id = e.run_id AND sr.status_changed_at > e.created_at))`
+
 // settleStaleWoken moves batch's woken events that no longer need the
-// member out of it: a closed question's to handled, one of a session the
-// member no longer owns or reaches, or that names another's, to dropped.
+// member out of it: a closed question's or a superseded report's to
+// handled, one of a session the member no longer owns or reaches, or that
+// names another's, to dropped.
 func settleStaleWoken(ctx context.Context, tx *sql.Tx, batch string, at time.Time) error {
 	when, err := encodeTime(at)
 	if err != nil {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE member_events AS e SET state = ?, handled_at = ?, batch_id = NULL
-		WHERE batch_id = ? AND state = ? AND `+questionClosed, MemberEventHandled, when, batch, MemberEventWoken); err != nil {
+		WHERE batch_id = ? AND state = ? AND (`+questionClosed+` OR `+reportSuperseded+`)`, MemberEventHandled, when, batch, MemberEventWoken); err != nil {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE member_events AS e SET state = ?, handled_at = ?, batch_id = NULL
@@ -143,7 +149,7 @@ func readWakeState(ctx context.Context, tx *sql.Tx, runs string, member domain.M
 		}
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT `+memberEventCols+` FROM member_events e WHERE member_id = ? AND batch_id = ? AND state = ?
-			AND `+wokenValid+` AND NOT `+questionClosed+`
+			AND `+wokenValid+` AND NOT `+questionClosed+` AND NOT `+reportSuperseded+`
 		ORDER BY created_at, id`,
 		member, id, MemberEventWoken)
 	if err != nil {

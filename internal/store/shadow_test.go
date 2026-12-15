@@ -178,10 +178,61 @@ func TestStandingAnswerAndOverruleCloseAsThemselves(t *testing.T) {
 	}
 }
 
+// claimWake gives run's member a claimed wake turn.
+func claimWake(t *testing.T, db *DB, run *domain.Run) {
+	t.Helper()
+	ctx := context.Background()
+	if err := db.GrantWorkspace(ctx, run.WorkspaceID, run.MemberID, ""); err != nil {
+		t.Fatal(err)
+	}
+	e := &MemberEvent{MemberID: run.MemberID, NeedKey: "input:" + string(run.ID) + ":claim", Kind: "input", State: MemberEventOpen,
+		RunID: run.ID, TreeRoot: run.ID, Level: "own", Priority: BlockingPriority, CreatedAt: wakeT0, Payload: MemberEventPayload{WorkspaceID: run.WorkspaceID}}
+	if _, err := db.RecordMemberEvent(ctx, e); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CloseWakeBatches(ctx, wakeT0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ClaimWake(ctx, e.BatchID, wakeT0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPermissionCloseIsKeptOnlyWhileAPickCanFollow(t *testing.T) {
+	t.Parallel()
+	f := newPickFixture(t)
+	ctx := context.Background()
+	logged := func() int {
+		t.Helper()
+		var n int
+		if err := f.db.db.QueryRowContext(ctx, `SELECT count(*) FROM shadow_item_closes WHERE member_id = ?`, f.m.ID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	answer := shadow.Close{As: "answered", Answer: "allow_once", Actor: shadow.ActorPerson, At: time.Unix(1_800_000_000, 0).UTC()}
+	if err := f.db.RevealPick(ctx, f.m.ID, shadow.PermissionItem(f.run.ID, "req-quiet"), answer); err != nil {
+		t.Fatal(err)
+	}
+	if n := logged(); n != 0 {
+		t.Fatalf("an answer with no pick and no wake turn going logged %d closes; want none", n)
+	}
+	claimWake(t, f.db, f.run)
+	late := shadow.PermissionItem(f.run.ID, "req-late")
+	if err := f.db.RevealPick(ctx, f.m.ID, late, answer); err != nil {
+		t.Fatal(err)
+	}
+	f.record(t, late, "allow_once", 0, true)
+	if got := f.column(t, "closed_as", late); got != "answered" {
+		t.Fatalf("a pick recorded after the answer, while the wake turn was going, closed as %q; want answered", got)
+	}
+}
+
 func TestPermissionCloseGoesWithItsMember(t *testing.T) {
 	t.Parallel()
 	f := newPickFixture(t)
 	ctx := context.Background()
+	claimWake(t, f.db, f.run)
 	for _, col := range []string{"shadow_item_closes.member_id", "shadow_item_closes.answer_voucher", "assistant_picks.answer_voucher"} {
 		if _, ok := memberRefs[col]; !ok {
 			t.Fatalf("%s is not classified for a member merge", col)
@@ -198,6 +249,7 @@ func TestPermissionCloseGoesWithItsMember(t *testing.T) {
 		t.Fatal(err)
 	}
 	other := mustCreateMember(t, f.db)
+	claimWake(t, f.db, mustCreateRun(t, f.db, f.run.WorkspaceID, other.ID, domain.RunRunning))
 	if err := f.db.RevealPick(ctx, other.ID, shadow.PermissionItem(f.run.ID, "req-unpicked"), always); err != nil {
 		t.Fatal(err)
 	}
