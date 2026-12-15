@@ -1144,13 +1144,6 @@ match words they cannot read. A task or title a person typed and a status
 the server wrote stay readable. Its reports write no team
 memory note or knowledge item.
 
-Its transcripts reach only you and the sessions of its tree as well. For
-everyone else, an agent activity's `detail` in the event stream and
-`workspace.timeline` holds the line, with no flag beside it;
-`run.evidence.transcript` returns the line as its data; and
-`terminal.history`, `run.acp.history` and `run.acp.item` are refused with
-the line as the error message.
-
 ## Workspace secrets
 
 A workspace variable marked secret ([environments.md](environments.md#secrets))

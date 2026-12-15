@@ -22,8 +22,9 @@ const HiddenTitle = "%s's carried session"
 
 // TranscriptsGated puts a carried session's transcripts behind the same
 // gate as the rest of what it writes: its agent's activity details, its
-// ACP and terminal history, its evidence transcripts and its conversation.
-const TranscriptsGated = true
+// ACP and terminal history and its evidence transcripts. It stays false
+// until that rule is decided; tests set it to prove both reads.
+var TranscriptsGated = false
 
 // hiddenOwner names the owner in HiddenLine and HiddenTitle when the
 // owner's name cannot be read.
