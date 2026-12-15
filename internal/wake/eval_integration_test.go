@@ -145,7 +145,7 @@ func flagQuestion(inPerson bool) askSpec {
 }
 
 func answerB(id string) string {
-	return raw(protocol.MethodQuestionAnswer, protocol.QuestionAnswerParams{QuestionID: id, OptionID: "b", Text: "long names read better"})
+	return raw(protocol.MethodQuestionAnswer, map[string]string{"question_id": id, "option_id": "b", "reason": "long names read better"})
 }
 
 // openEvent fails unless member has an event whose need key starts with
@@ -371,7 +371,6 @@ func TestWakeEvalNoShell(t *testing.T) {
 
 func TestWakeEvalOffSwitchesStopTheAdapter(t *testing.T) {
 	r := newEvalRig(t)
-	run := r.Launch(t, alice)
 	switches := []struct {
 		name    string
 		off, on func()
@@ -390,6 +389,7 @@ func TestWakeEvalOffSwitchesStopTheAdapter(t *testing.T) {
 	}
 	for i, s := range switches {
 		body := fmt.Sprintf("Hold %d?", i)
+		run := r.Launch(t, alice)
 		r.obey(t, string(run), "wait")
 		r.Ask(t, run, askSpec{Body: body, Options: map[string]string{"a": "yes", "b": "no"}, Pick: "a", Reason: "x", Urgency: "blocking"})
 		w := r.WaitWake(t, alice, true)
@@ -413,6 +413,7 @@ func TestWakeEvalOffSwitchesStopTheAdapter(t *testing.T) {
 		quiet(s.name+" off", len(ended))
 		s.on()
 	}
+	run := r.Launch(t, alice)
 	r.obey(t, string(run), "options")
 	held := len(r.Wakes(t, alice))
 	r.Ask(t, run, askSpec{Body: "Held?", Options: map[string]string{"a": "yes"}, Pick: "a", Reason: "x", Urgency: "blocking"})

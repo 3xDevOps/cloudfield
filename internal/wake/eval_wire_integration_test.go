@@ -48,10 +48,13 @@ import (
 // sweep, the follows of members' sessions and the batcher run on it.
 const watchTick = 20 * time.Millisecond
 
-type evalClock struct{ at atomic.Int64 }
+// evalClock runs with real time, ahead of it by the steps taken: rows the
+// store stamps with real time, such as a session's status change, stay in
+// order with the events and wakes stamped by it.
+type evalClock struct{ ahead atomic.Int64 }
 
-func (c *evalClock) now() time.Time      { return time.Unix(0, c.at.Load()).UTC() }
-func (c *evalClock) add(d time.Duration) { c.at.Add(int64(d)) }
+func (c *evalClock) now() time.Time      { return time.Now().UTC().Add(time.Duration(c.ahead.Load())) }
+func (c *evalClock) add(d time.Duration) { c.ahead.Add(int64(d)) }
 
 // evalStack is the server side of a running server with the
 // assistant-sandbox and assistant-wake options on, built as
@@ -85,7 +88,6 @@ func wireWake(t *testing.T, host *assistanttest.Host) wakeStack {
 	ctx := context.Background()
 	dir := t.TempDir()
 	s := &evalStack{ctx: ctx, host: host, clock: &evalClock{}}
-	s.clock.at.Store(time.Now().UnixNano())
 	s.openStore(t, filepath.Join(dir, "aether.db"))
 
 	ctl := control.New(control.Config{})
@@ -121,7 +123,8 @@ func wireWake(t *testing.T, host *assistanttest.Host) wakeStack {
 			return snap.MemberID
 		}}
 	s.rec = &memberevent.Recorder{Store: s.db, Now: s.clock.now, Wake: true, Level: eventLevel(levels), Held: s.db.AssistantHeld}
-	s.picks = &shadow.Recorder{Store: s.db, Reach: reach, Admit: shadow.LeaseAdmit(ctl)}
+	// Picks are drawn shown until ForceHidden, so an eval reads one outcome.
+	s.picks = &shadow.Recorder{Store: s.db, Reach: reach, Admit: shadow.LeaseAdmit(ctl), Rand: bytesOf(1)}
 	s.assistant = assistant.New(assistant.Config{
 		Dir:             host.Dir,
 		Store:           s.db,
@@ -496,17 +499,21 @@ func (s *evalStack) Reveal(t *testing.T, member domain.MemberID, key string) {
 	}
 }
 
-type zeros struct{}
+// bytesOf reads as an endless run of one byte. The hidden draw takes a
+// number below five from its low bits: 0 draws every pick hidden, 1 none.
+type bytesOf byte
 
-func (zeros) Read(p []byte) (int, error) {
-	clear(p)
+func (b bytesOf) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = byte(b)
+	}
 	return len(p), nil
 }
 
 // ForceHidden gives the hidden draw a source that always draws hidden.
 func (s *evalStack) ForceHidden(t *testing.T) {
 	t.Helper()
-	s.picks.Rand = zeros{}
+	s.picks.Rand = bytesOf(0)
 }
 
 // Pause calls delegate.pause or delegate.resume as member, as the
