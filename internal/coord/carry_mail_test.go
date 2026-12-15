@@ -85,8 +85,7 @@ func TestCarriedMailGateWalk(t *testing.T) {
 		protocol.MethodKnowledgeWrite:   protocol.KnowledgeWriteParams{Type: "rule", Text: "the login form posts twice"},
 		protocol.MethodKnowledgePropose: protocol.KnowledgeWriteParams{Type: "rule", Text: "the login form posts twice"},
 	} {
-		err = client.Call(method, params, nil)
-		wantRPCError(t, err, protocol.CodeDenied, method+": a carried session writes no team memory; ask the person with cloudfield-internal ask")
+		wantRPCError(t, client.Call(method, params, nil), protocol.CodeDenied, method+": a carried session writes no team memory; ask the person with cloudfield-internal ask")
 	}
 	carried.mu.Lock()
 	defer carried.mu.Unlock()
