@@ -395,8 +395,10 @@ func (v *Reads) DomainRun(ctx context.Context, r *domain.Run) {
 
 // Event is ev as reader reads it: a report or a status reason a carried
 // session wrote becomes the line, marked as such, and so does an activity
-// detail its agent wrote. An Assistant notice about such a session reads
-// as its carried title and the line.
+// detail its agent wrote, its agent's usage-limit message and its diff's
+// text (diffRead). An Assistant notice about such a session reads as its
+// carried title and the line. Its branch reads as Branch reads it, and
+// its paths in an overlap or a sync conflict are left out.
 func (v *Reads) Event(ctx context.Context, ev events.Event) events.Event {
 	switch p := ev.Payload.(type) {
 	case events.TimelinePayload:
@@ -433,6 +435,65 @@ func (v *Reads) Event(ctx context.Context, ev events.Event) events.Event {
 			p.Title, p.Body = v.Name(ctx, p.RunID), line
 			ev.Payload = p
 		}
+	case events.RunUsageLimitPayload:
+		p.Message, _ = v.Text(ctx, ev.RunID, p.Message)
+		ev.Payload = p
+	case events.GitBranchPayload:
+		p.Branch = v.sessionBranch(ctx, ev.RunID, p.Branch)
+		ev.Payload = p
+	case events.GitBranchRenamedPayload:
+		// Only a name no person typed is renamed.
+		p.From, _ = v.Branch(ctx, ev.RunID, p.From, "")
+		p.To = v.sessionBranch(ctx, ev.RunID, p.To)
+		ev.Payload = p
+	case events.RunDiffPayload:
+		if line := v.Line(ctx, ev.RunID); line != "" {
+			ev.Payload = diffRead(p, line)
+		}
+	case events.OverlapPayload:
+		ev.Payload = p.ScopedTo(func(peer domain.RunID) bool { return v.Line(ctx, ev.RunID) == "" && v.Line(ctx, peer) == "" })
+	case events.SyncConflictPayload:
+		if v.Line(ctx, cmp.Or(p.RunID, ev.RunID)) != "" {
+			p.Files = []string{}
+			ev.Payload = p
+		}
 	}
 	return ev
+}
+
+// sessionBranch is branch, a name of run's branch, as Branch reads it by
+// the source of run's branch; read as hidden when run cannot be read.
+func (v *Reads) sessionBranch(ctx context.Context, run domain.RunID, branch string) string {
+	if branch == "" || v.Line(ctx, run) == "" {
+		return branch
+	}
+	var source domain.BranchSource
+	if v.s.sessions != nil {
+		if r, err := v.s.sessions.Run(ctx, run); err == nil {
+			source = r.BranchSource
+		}
+	}
+	branch, _ = v.Branch(ctx, run, branch, source)
+	return branch
+}
+
+// diffRead is a diff snapshot with its paths, its head commit's subject
+// and its errors read as line. Files stays an empty list, which the
+// dashboard reads as a snapshot with no changed file.
+func diffRead(p events.RunDiffPayload, line string) events.RunDiffPayload {
+	p.Files, p.LeftOut = []events.FileDiffStat{}, nil
+	if p.HeadSubject != "" {
+		p.HeadSubject = line
+	}
+	if p.NotCurrent != nil {
+		c := *p.NotCurrent
+		if c.Error != "" {
+			c.Error = line
+		}
+		if c.Reported != "" {
+			c.Reported = line
+		}
+		p.NotCurrent = &c
+	}
+	return p
 }
