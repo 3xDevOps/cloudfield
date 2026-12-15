@@ -30,3 +30,31 @@ The Assistant does not:
 - push to the workspace's base branch or to the destination repository's
   default branch, read from the destination when the card is made and again
   when it runs. Open a pull request instead.
+
+## Templates and schedules
+
+The tool `aether_workspace_admin` takes an `action` and `params`, the fields
+of the method the action calls:
+
+| Action | Method | Who may ask |
+|---|---|---|
+| `template_save` | `template.save` | A workspace admin |
+| `template_delete` | `template.delete` | A workspace admin |
+| `schedule_save` | `schedule.save` | A member who may launch; replacing another member's schedule needs a workspace admin |
+| `schedule_delete` | `schedule.delete` | The schedule's creator or a workspace admin |
+| `note_remove` | `memory.rm` with `id` | A member who may push; one team note at a time |
+
+A field the method does not take refuses the call before any card.
+
+A schedule card shows when the schedule runs and its next run, the
+template's whole task, its agent, the workspace, and who may change the
+template. A schedule starts a session on its own at each time, with no
+further card, as you, and each run uses the template as it is saved at that
+run. Your role is read again at every run.
+
+The template save and delete cards list the template's schedule and the
+member it runs as. Deleting a template deletes its schedule with it.
+
+A card reads its facts again when you approve it: the template's version,
+its schedule, your role in the workspace and a removed note's text. If one
+changed, nothing runs and the card names it.
