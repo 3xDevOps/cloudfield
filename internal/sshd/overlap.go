@@ -37,12 +37,12 @@ func (s *Server) runOverlaps(ctx context.Context, member domain.MemberID, params
 		if ok, seen := reached[id]; seen {
 			return ok, nil
 		}
-		run, err := s.cfg.Store.GetRun(ctx, id)
+		run, gerr := s.cfg.Store.GetRun(ctx, id)
 		switch {
-		case errors.Is(err, store.ErrNotFound):
+		case errors.Is(gerr, store.ErrNotFound):
 			reached[id] = false
-		case err != nil:
-			return false, err
+		case gerr != nil:
+			return false, gerr
 		default:
 			reached[id] = reachesRun(actor, run)
 		}
@@ -52,14 +52,14 @@ func (s *Server) runOverlaps(ctx context.Context, member domain.MemberID, params
 	// the pair names it, and otherwise left out as one it does not reach.
 	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
 	shown := func(id domain.RunID) (bool, error) {
-		ok, err := reaches(id)
-		return ok && reads.Line(ctx, id) == "", err
+		ok, rerr := reaches(id)
+		return ok && reads.Line(ctx, id) == "", rerr
 	}
 	if pair {
 		for _, id := range []domain.RunID{domain.RunID(p.RunID), domain.RunID(p.PeerRunID)} {
-			ok, err := reaches(id)
-			if err != nil {
-				return nil, rpcError(err)
+			ok, rerr := reaches(id)
+			if rerr != nil {
+				return nil, rpcError(rerr)
 			}
 			if line := reads.Line(ctx, id); ok && line != "" {
 				return nil, &protocol.Error{Code: protocol.CodeDenied, Message: line}

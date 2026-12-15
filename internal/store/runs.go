@@ -131,11 +131,11 @@ func (d *DB) createRun(ctx context.Context, r *domain.Run, reserved bool, also f
 	}
 	defer func() { _ = tx.Rollback() }()
 	if !r.Spare && !r.Status.Terminal() {
-		if err := liveSessionLimit(ctx, tx, r.MemberID); err != nil {
+		if err = liveSessionLimit(ctx, tx, r.MemberID); err != nil {
 			return fmt.Errorf("store: create session: %w", err)
 		}
 	}
-	if _, err := tx.ExecContext(ctx,
+	if _, err = tx.ExecContext(ctx,
 		`INSERT INTO runs (id, workspace_id, member_id, account_member_id, home_member_id, task, harness, mode, status,
 		                   reason, branch, branch_source, worktree, protected, created_at, started_at,
 		                   finished_at, profile_snapshot_id, title, last_commit, last_commit_at,
@@ -152,18 +152,18 @@ func (d *DB) createRun(ctx context.Context, r *domain.Run, reserved bool, also f
 		return fmt.Errorf("store: create session: %w", mapConstraint(err, ErrNotFound))
 	}
 	// Readers judge a run by every workspace it touches, so its extras must exist as soon as it does.
-	if err := upsertRunRepos(ctx, tx, domain.RunID(id), r.Extras); err != nil {
+	if err = upsertRunRepos(ctx, tx, domain.RunID(id), r.Extras); err != nil {
 		return fmt.Errorf("store: create session: %w", err)
 	}
 	if also != nil {
-		if err := also(tx); err != nil {
+		if err = also(tx); err != nil {
 			return fmt.Errorf("store: create session: %w", err)
 		}
 	}
 	launched := *r
 	launched.ID = domain.RunID(id)
 	adds := d.scope.begin()
-	if err := d.markCarriedAtLaunch(ctx, tx, adds, &launched); err != nil {
+	if err = d.markCarriedAtLaunch(ctx, tx, adds, &launched); err != nil {
 		adds.end(false)
 		return fmt.Errorf("store: create session: %w", err)
 	}
