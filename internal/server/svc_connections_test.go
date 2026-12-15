@@ -15,6 +15,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/3xDevOps/cloudfield/internal/connection"
 	"github.com/3xDevOps/cloudfield/internal/connection/connectiontest"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -179,14 +180,39 @@ func (r *cleanupRuntime) SweepConnections(_ context.Context, owner string) error
 
 func TestConnectionsDisabledCleansPriorRuntimeOnly(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.Mkdir(filepath.Join(dir, "connections"), 0700); err != nil {
+	db, err := storetest.Open(filepath.Join(dir, "state.db"))
+	if err != nil {
 		t.Fatal(err)
 	}
+	defer func() { _ = db.Close() }()
+	live, err := connection.OpenSignIns(t.Context(), dir, db, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = live.Close() }()
 	rt := &cleanupRuntime{}
 	ssh := &sshd.Config{}
 	for _, b := range serviceBuilders {
 		if b.name != "connections" {
 			continue
+		}
+		busy, err := b.build(Deps{DataDir: dir, Runtime: rt, SSH: ssh})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if busy != nil {
+			if err := busy.Start(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if err := busy.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if len(rt.owners) != 0 {
+			t.Fatal("cleanup requires exclusive directory ownership")
+		}
+		if err := live.Close(); err != nil {
+			t.Fatal(err)
 		}
 		svc, err := b.build(Deps{DataDir: dir, Runtime: rt, SSH: ssh})
 		if err != nil || svc == nil {

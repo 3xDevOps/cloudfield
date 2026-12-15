@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/connection"
@@ -23,8 +24,9 @@ func init() {
 		}
 		if !d.Config.AssistantConnections {
 			// Only a previously enabled server can have owned containers.
-			if info, err := os.Lstat(filepath.Join(d.DataDir, "connections")); err == nil && info.IsDir() {
-				return connectionCleanup{connection.NewStdio(d.Runtime, d.DataDir)}, nil
+			dir := filepath.Join(d.DataDir, "connections")
+			if info, err := os.Lstat(dir); err == nil && info.IsDir() {
+				return connectionCleanup{Stdio: connection.NewStdio(d.Runtime, d.DataDir), dir: dir}, nil
 			}
 			return nil, nil
 		}
@@ -83,12 +85,26 @@ func (s *connectionRuntime) Start(ctx context.Context) error {
 			deadline = s.expireReviews(run)
 		}
 	}()
-	return connectionCleanup{s.images}.Start(ctx)
+	return connectionCleanup{Stdio: s.images}.Start(ctx)
 }
 
-type connectionCleanup struct{ *connection.Stdio }
+type connectionCleanup struct {
+	*connection.Stdio
+	dir string
+}
 
 func (s connectionCleanup) Start(ctx context.Context) error {
+	// The active service already holds this lock through OpenSignIns.
+	if s.dir != "" {
+		dir, err := os.OpenFile(s.dir, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+		if err != nil {
+			return nil
+		}
+		defer func() { _ = dir.Close() }()
+		if syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+			return nil
+		}
+	}
 	if err := s.Sweep(ctx); err != nil {
 		slog.Error("connections: clean up local images", "error", err)
 	}
@@ -120,11 +136,11 @@ func (s *connectionRuntime) Close() error {
 		cancel()
 		<-done
 	}
-	var err error
+	err := s.images.Close()
 	if s.signIns != nil {
-		err = s.signIns.Close()
+		err = errors.Join(err, s.signIns.Close())
 	}
-	return errors.Join(err, s.images.Close())
+	return err
 }
 
 func (s *connectionRuntime) list(ctx context.Context, m domain.ConnectionMember, check func(context.Context) error) ([]connection.Tool, error) {
