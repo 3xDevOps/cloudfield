@@ -324,3 +324,59 @@ func TestSetupNeverChangesARuleSavedAnotherWay(t *testing.T) {
 		t.Fatalf("setup wrote %d audit rows for the member's own rule", n)
 	}
 }
+
+// storeSetupTx is SetupTx on the level and rules stores.
+type storeSetupTx struct{ db *DB }
+
+func (x storeSetupTx) ApplyLevel(ctx context.Context, tx *sql.Tx, m domain.MemberID, l SetupLevel, w GrantWriter) (int, error) {
+	return x.db.ApplySetupLevel(ctx, tx, m, l, w)
+}
+
+func (x storeSetupTx) AddRule(ctx context.Context, tx *sql.Tx, m domain.MemberID, r SetupRule, w GrantWriter) (string, error) {
+	return x.db.AddSetupRule(ctx, tx, m, r, w)
+}
+
+func (x storeSetupTx) RuleOff(ctx context.Context, tx *sql.Tx, m domain.MemberID, ruleID string, w GrantWriter) error {
+	return x.db.SetupRuleOff(ctx, tx, m, ruleID, w)
+}
+
+// TestSetupTypedLineMatchesItsExactWords: a typed line saved again with
+// other case or spacing is a new rule, and the save turns the old one off;
+// only surrounding spaces are ignored.
+func TestSetupTypedLineMatchesItsExactWords(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	m := mustCreateMember(t, db).ID
+	typed := func(words string) SetupRule {
+		return SetupRule{Key: "typed", Words: words, SourceRef: "setup:v1:q3:typed"}
+	}
+	r1, err := db.SaveAssistantSetup(ctx, storeSetupTx{db}, setupSave(m, 0, nil, typed("Ask before editing src/Foo")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := r1.RuleIDs["typed"]
+	r2, err := db.SaveAssistantSetup(ctx, storeSetupTx{db}, setupSave(m, r1.Version, nil, typed("  Ask before editing src/Foo ")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r2.RuleIDs["typed"] != old {
+		t.Fatalf("the same words with surrounding spaces = %s, want %s", r2.RuleIDs["typed"], old)
+	}
+	for _, words := range []string{"Ask before editing src/foo", "Ask before  editing src/foo"} {
+		prev := r2.RuleIDs["typed"]
+		if r2, err = db.SaveAssistantSetup(ctx, storeSetupTx{db}, setupSave(m, r2.Version, nil, typed(words))); err != nil {
+			t.Fatal(err)
+		}
+		id := r2.RuleIDs["typed"]
+		if id == prev {
+			t.Fatalf("%q kept the rule %s", words, prev)
+		}
+		if r, _ := db.GetMemberRule(ctx, m, id); r.State != "active" || r.Words != words {
+			t.Fatalf("new rule = %+v, want %q active", r, words)
+		}
+		if r, _ := db.GetMemberRule(ctx, m, prev); r.State != "off" {
+			t.Fatalf("the old line's rule is %s, want off", r.State)
+		}
+	}
+}
