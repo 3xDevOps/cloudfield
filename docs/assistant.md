@@ -514,7 +514,8 @@ so terminal and log text the assistant reads through the new reads, and only
 those, may have whole lines or parts of lines replaced by `[secret]` or `*`.
 An error such a read returns is screened the same way before it reaches the
 assistant, a card or the conversation's record, and one holding a
-`-----BEGIN` line reads `credential file: not read` instead.
+`-----BEGIN` line, in its message or in data that never leaves the server,
+reads `credential file: not read` instead.
 
 After one of these reads returns text, a result or an error, the assistant asks
 before every action for the rest of the conversation the read started in, even

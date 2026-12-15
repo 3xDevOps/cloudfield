@@ -302,7 +302,7 @@ func screenError(method string, err error) *protocol.Error {
 // reply the screen refused does not.
 func screenReply(method string, shape secretscreen.Shape, params, result json.RawMessage, rpcErr *protocol.Error) (_ json.RawMessage, _ *protocol.Error, returned bool) {
 	if rpcErr != nil {
-		msg, err := secretscreen.ErrorText(rpcErr.Message)
+		msg, err := secretscreen.ErrorText(rpcErr.Message, rpcErr.Data)
 		if err != nil {
 			return nil, screenError(method, err), false
 		}

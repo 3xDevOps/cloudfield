@@ -282,6 +282,25 @@ func TestAReadsErrorWithABeginLineIsRefusedWhole(t *testing.T) {
 	}
 }
 
+// TestAReadsErrorDataWithABeginLineIsRefusedWhole: an error whose data
+// holds a BEGIN line anywhere is refused whole, though data never leaves.
+func TestAReadsErrorDataWithABeginLineIsRefusedWhole(t *testing.T) {
+	withTestRead(t)
+	for _, data := range []string{
+		`{"stderr":"Qp4before\n-----BEGIN TESTONLY KEY-----\nQp4body"}`,
+		`{"x":{"-----BEGIN TESTONLY KEY-----":1},"x":0}`,
+		`["Qp4", ["-----BEGIN TESTONLY KEY-----"]]`,
+	} {
+		s := &Server{Caller: errorCaller{&protocol.Error{Code: protocol.CodeInternal, Message: "Qp4 git failed", Data: json.RawMessage(data)}},
+			Member: "m1", Access: true, AdmitRead: allowReads}
+		_, perr := s.dispatch(t.Context(), protocol.Request{Method: testRead, Params: json.RawMessage(`{}`)})
+		if perr == nil || perr.Code != protocol.CodeDenied || strings.Contains(perr.Message, "Qp4") || perr.Data != nil ||
+			!strings.Contains(perr.Message, "credential file: not read") {
+			t.Errorf("error with data %s = %+v, want it refused whole", data, perr)
+		}
+	}
+}
+
 // TestAReadTheScreenRefusesDoesNotMark: a read whose reply the screen
 // refuses whole gives the assistant no text the read returned, so it does
 // not mark the conversation.

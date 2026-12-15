@@ -110,9 +110,6 @@ func decoded(typ any, raw json.RawMessage) (json.RawMessage, error) {
 // on every string and key, and every value a secret's name holds blanked
 // but Plain's.
 func Reply(s Shape, params, reply json.RawMessage) (json.RawMessage, error) {
-	if len(s.Fields) == 0 {
-		return nil, errors.New("secretscreen: the method lists no fields")
-	}
 	dec := json.NewDecoder(bytes.NewReader(reply))
 	dec.UseNumber()
 	var v any
@@ -126,6 +123,9 @@ func Reply(s Shape, params, reply json.RawMessage) (json.RawMessage, error) {
 		return nil, err
 	} else if begin {
 		return nil, ErrCredentialFile
+	}
+	if len(s.Fields) == 0 {
+		return nil, errors.New("secretscreen: the method lists no fields")
 	}
 	root, _ := v.(map[string]any)
 	if root == nil {
@@ -145,11 +145,19 @@ func Reply(s Shape, params, reply json.RawMessage) (json.RawMessage, error) {
 	return out, nil
 }
 
-// ErrorText is msg, an error a read returned, as the assistant may receive
-// it: refused whole when it holds a BEGIN line, else through the text rule.
-func ErrorText(msg string) (string, error) {
+// ErrorText is msg, an error a read returned with data, as the assistant
+// may receive it: refused whole when msg or data holds a BEGIN line, else
+// msg through the text rule.
+func ErrorText(msg string, data json.RawMessage) (string, error) {
 	if pemBegin.MatchString(msg) {
 		return "", ErrCredentialFile
+	}
+	if len(bytes.TrimSpace(data)) > 0 {
+		if begin, err := holdsBegin(data); err != nil {
+			return "", err
+		} else if begin {
+			return "", ErrCredentialFile
+		}
 	}
 	return Text(msg), nil
 }
