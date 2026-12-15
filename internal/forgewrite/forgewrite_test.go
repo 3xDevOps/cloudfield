@@ -288,28 +288,35 @@ func TestForgeErrorsRedactToken(t *testing.T) {
 }
 
 // TestCreatePROpensOnlyAtTheLiveTip: a pull request opens only while the
-// branch on the forge is at the target's head, and only a pull request at
-// that head is returned.
+// branch on the forge is at the target's head. A pull request that exists
+// at another head is returned with ErrOtherHead, never as at the head.
 func TestCreatePROpensOnlyAtTheLiveTip(t *testing.T) {
 	other := "4444444444444444444444444444444444444444"
 	for _, tc := range []struct {
 		name  string
 		setup func(*fakeAPI)
+		want  error
 		posts int
 	}{
-		{"branch at another commit", func(f *fakeAPI) { f.tip = other }, 0},
-		{"branch not on the forge", func(f *fakeAPI) { f.fail["GET /repos/acme/app/git/ref/heads/cloudfield/fix-it"] = http.StatusNotFound }, 0},
+		{"branch at another commit", func(f *fakeAPI) { f.tip = other }, ErrHeadNotPushed, 0},
+		{"branch not on the forge", func(f *fakeAPI) { f.fail["GET /repos/acme/app/git/ref/heads/cloudfield/fix-it"] = http.StatusNotFound }, ErrHeadNotPushed, 0},
 		{"open pull request at another commit", func(f *fakeAPI) {
 			f.open = []map[string]any{pullJSON("acme:cloudfield/fix-it", "open", other)}
-		}, 0},
-		{"opened at another commit", func(f *fakeAPI) { f.made = other }, 1},
+		}, ErrOtherHead, 0},
+		{"opened at another commit", func(f *fakeAPI) { f.made = other }, ErrOtherHead, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			api := newFakeAPI(t)
 			tc.setup(api)
-			_, err := api.service(fakeLogins{token: madeUpToken}).CreatePR(t.Context(), target(), "Fix it", "Body", false)
-			if !errors.Is(err, ErrHeadNotPushed) {
-				t.Fatalf("err = %v; want a head that is not pushed", err)
+			pr, err := api.service(fakeLogins{token: madeUpToken}).CreatePR(t.Context(), target(), "Fix it", "Body", false)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("err = %v; want %v", err, tc.want)
+			}
+			if tc.want == ErrHeadNotPushed && pr.Number != 0 {
+				t.Fatalf("a refusal returned a pull request: %+v", pr)
+			}
+			if tc.want == ErrOtherHead && (pr.Number != 12 || pr.HeadOID != other || pr.Created != (tc.posts == 1)) {
+				t.Fatalf("pr = %+v; want #12 at %s", pr, other)
 			}
 			posts := 0
 			for _, r := range api.requests() {

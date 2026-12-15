@@ -424,6 +424,10 @@ func (s *Server) carryCreate(ctx context.Context, method string, run, repo domai
 	}
 	t.Head = head
 	pr, err := s.cfg.Services.ForgeWrite.CreatePR(ctx, t, title, body, draft)
+	if errors.Is(err, forgewrite.ErrOtherHead) && pr.Number > 0 {
+		s.recordCarryPR(ctx, run, repo, t.Repository, pr, pr.Created)
+		return pr, err
+	}
 	if err != nil {
 		return pr, err
 	}
@@ -568,6 +572,10 @@ func carryMethodError(method string, err error) error {
 	if errors.As(err, &perr) {
 		return err
 	}
+	if errors.Is(err, forgewrite.ErrOtherHead) {
+		return &protocol.Error{Code: protocol.CodeInvalidState, Message: method + ": " + err.Error() +
+			"; the pull request exists at that head, not the one you pushed, so its head is not verified; push again, then check it with pr view"}
+	}
 	if errors.Is(err, forgewrite.ErrHeadNotPushed) {
 		return &protocol.Error{Code: protocol.CodeInvalidState, Message: method + ": " + err.Error() + "; push first"}
 	}
@@ -593,7 +601,10 @@ func (s *Server) carriedRunPRCreate(ctx context.Context, call runRepoCall, p pro
 		result.PullRequest, result.Created = carryPublicPR(target.Repository, pr), pr.Created
 	}
 	if err != nil {
-		result.PullRequest = nil
+		result.Created = false
+		if !errors.Is(err, forgewrite.ErrOtherHead) {
+			result.PullRequest = nil
+		}
 		result.Error = s.carryForgeError(ctx, protocol.MethodRunPRCreate, call.repo, err).Error()
 	}
 	return result, true, nil
