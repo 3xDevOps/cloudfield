@@ -11,8 +11,9 @@ import (
 
 // carriedWatches is out, a watch method's answer, as reads reads it: a
 // watch of a run a carried session outside the reader's tree runs reads
-// that session's title as carry.Reads.Title reads it, and the line in
-// place of what its last check read and its notices' bodies.
+// that session's title and its notices' titles as carry.Reads.Title reads
+// them, and the line in place of what its last check read and its notices'
+// bodies.
 func carriedWatches(ctx context.Context, reads *carry.Reads, out any) any {
 	if reads == nil {
 		return out
@@ -57,9 +58,7 @@ func carriedWatch(ctx context.Context, reads *carry.Reads, w *protocol.Watch, no
 		w.Observed.Need = line
 	}
 	note := func(n *protocol.WatchNotification) {
-		if from != "" {
-			n.Title = strings.ReplaceAll(n.Title, from, title)
-		}
+		n.Title, _ = reads.Title(ctx, run, n.Title)
 		if n.Body != "" {
 			n.Body = line
 		}
