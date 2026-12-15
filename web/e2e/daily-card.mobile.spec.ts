@@ -124,9 +124,9 @@ test('allow warning visible with Confirm', async ({ page, aether }) => {
   expect(await warning.evaluate((line) => getComputedStyle(line).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)')
   // The title names the workspace, so the line under it does not repeat it.
   await expect(waiting.getByText(workspace.name, { exact: true })).toHaveCount(0)
-  const launch = bar.getByRole('button', { name: 'Launch without asking', exact: true })
+  const launch = bar.getByRole('button', { name: 'Launch with Always allow', exact: true })
   await expect(launch).toBeInViewport()
-  await inReach(page, waiting, 'Launch without asking')
+  await inReach(page, waiting, 'Launch with Always allow')
   // The longer label keeps one line, whole, and neither button runs into the other.
   const primary = (await launch.boundingBox())!
   const decline = (await bar.getByRole('button', { name: 'Decline', exact: true }).boundingBox())!
