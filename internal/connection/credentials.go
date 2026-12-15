@@ -421,7 +421,13 @@ func (s *SignIns) current(ctx context.Context, m domain.ConnectionMember) (domai
 		return c, nil, errBinding
 	}
 	got, err := s.store.GetConnectionMember(ctx, m.MemberID, c.ID, c.Generation)
-	if err != nil || got.Epoch != m.Epoch || got.State != "active" {
+	if err != nil {
+		if ctx.Err() != nil {
+			return c, nil, ctx.Err()
+		}
+		return c, nil, errStorage
+	}
+	if got.Epoch != m.Epoch || got.State != "active" {
 		return c, nil, &AuthError{Operation: "authentication", NeedsSignIn: true}
 	}
 	k := owner{m.MemberID, c.ID}

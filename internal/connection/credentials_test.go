@@ -207,3 +207,28 @@ func TestConnectionSecretLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+type cancelMemberLookup struct {
+	*testStore
+	cancel context.CancelFunc
+}
+
+func (s cancelMemberLookup) GetConnectionMember(ctx context.Context, _ domain.MemberID, _ string, _ int64) (domain.ConnectionMember, error) {
+	s.cancel()
+	<-ctx.Done()
+	return domain.ConnectionMember{}, ctx.Err()
+}
+
+func TestConnectionCanceledMemberLookupKeepsGrant(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s, err := OpenSignIns(ctx, t.TempDir(), cancelMemberLookup{fakeStore("none"), cancel}, testProbe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	_, _, err = s.Operation(ctx, domain.ConnectionMember{ConnectionID: "one", Generation: 1, MemberID: "reader", Epoch: "first"})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected canceled operation, got %v", err)
+	}
+}

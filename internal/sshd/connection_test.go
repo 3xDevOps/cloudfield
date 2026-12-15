@@ -594,3 +594,38 @@ func TestConnectionChangesRecordTheCallingSurface(t *testing.T) {
 		}
 	}
 }
+
+func TestConnectionRefreshRetainsPersonalReviewOnTransientFailure(t *testing.T) {
+	e, _, c, tool := connectionFixture(t)
+	_, reader := addMember(t, e, "reader", domain.RoleCollaborator, false)
+	ctx, p := connectionReader(t, e, reader.ID, c, tool)
+	p["consent"] = true
+	if _, err := connectionRPC(t, e, ctx, reader.ID, "connection.review.request", p); err != nil {
+		t.Fatal(err)
+	}
+	before, err := e.db.GetConnectionMember(ctx, reader.ID, c.ID, c.Generation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := e.srv.cfg.Services.Connections.List
+	for _, failure := range []error{
+		&connection.Error{Stage: "list", StatusCode: 401, Cause: &connection.AuthError{Operation: "refresh", StatusCode: 503, Code: "temporarily_unavailable"}},
+		context.Canceled, context.DeadlineExceeded,
+	} {
+		e.srv.cfg.Services.Connections.List = func(context.Context, domain.ConnectionMember, func(context.Context) error) ([]connection.Tool, error) {
+			return nil, failure
+		}
+		if _, perr := connectionRPC(t, e, ctx, reader.ID, "connection.refresh", p); perr == nil || strings.Contains(string(perr.Data), "sign_in") {
+			t.Fatalf("expected refresh retry, got %v", perr)
+		}
+		got, err := e.db.GetConnectionMember(ctx, reader.ID, c.ID, c.Generation)
+		requests, listErr := e.db.ListOwnConnectionReviewRequests(ctx, reader.ID)
+		if err != nil || got != before || listErr != nil || len(requests) != 1 {
+			t.Fatalf("expected same epoch and request, got %+v, %v, %v", got, err, listErr)
+		}
+	}
+	e.srv.cfg.Services.Connections.List = list
+	if _, perr := connectionRPC(t, e, ctx, reader.ID, "connection.refresh", p); perr != nil {
+		t.Fatal(perr)
+	}
+}
