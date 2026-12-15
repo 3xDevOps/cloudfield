@@ -792,7 +792,7 @@ func (w *retryWait) err() error {
 	} else if ahead > 1 {
 		place = fmt.Sprintf("behind %d other checks", ahead)
 	}
-	return fmt.Errorf("%w: gitengine: the check of the %d-byte pack passed its %s limit; it waits its turn to be checked again with a %s limit, %s",
+	return fmt.Errorf("%w: gitengine: The check of the %d-byte pack passed its %s limit. It is waiting its turn to be checked again with a %s limit: %s",
 		ErrObjectsRefused, w.size, w.limit, w.after, place)
 }
 

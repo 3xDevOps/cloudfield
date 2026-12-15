@@ -3069,9 +3069,9 @@ its <limit> limit; it is checked again from <time> with a <twice the
 limit> limit` until it changes or that time comes: the next read then
 checks it with twice the limit, up to 2 hours. Checks again run one at a
 time on the server, in the order asked, apart from first checks and their
-turns; while one waits, the pack is refused with `the check of the
-<n>-byte pack passed its <limit> limit; it waits its turn to be checked
-again with a <twice the limit> limit, next in line`, or `behind <k> other
+turns; while one waits, the pack is refused with `The check of the
+<n>-byte pack passed its <limit> limit. It is waiting its turn to be checked
+again with a <twice the limit> limit: next in line`, or `behind <k> other
 checks` in place of `next in line`, and its limit starts when its turn
 comes. A check past 2 hours is not
 tried again, and refuses the pack with `the check of the <n>-byte pack

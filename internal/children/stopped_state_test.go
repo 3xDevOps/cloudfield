@@ -48,7 +48,7 @@ func TestParentIsToldOnceWhenASubsessionsVMWasStopped(t *testing.T) {
 	if len(told) != 1 {
 		t.Fatalf("notices = %q, want one", told)
 	}
-	for _, want := range []string{"review", "Cloudfield stopped its VM", "send --to " + child.RunID, "cloudfield resume " + child.RunID, "Its owner Ada, ", reason} {
+	for _, want := range []string{"review", "Cloudfield stopped the VM", "send --to " + child.RunID, "cloudfield resume " + child.RunID, "Its owner Ada, ", reason} {
 		if !strings.Contains(told[0], want) {
 			t.Fatalf("notice %q lacks %q", told[0], want)
 		}
@@ -113,7 +113,7 @@ func TestAStopOfANewKindIsToldOnceMore(t *testing.T) {
 	set(domain.GuestStoppedReasonPrefix+"Cloudfield could not start a program in it since 2026-12-15 09:00 UTC.", domain.ActivityNeedsYou)
 	set(disconnected, domain.ActivityDisconnected)
 	told := h.noticesFrom(child.RunID)
-	if len(told) != 2 || !strings.Contains(told[0], "Retry Enhanced") || !strings.Contains(told[1], "Cloudfield stopped its VM") {
+	if len(told) != 2 || !strings.Contains(told[0], "Retry Enhanced") || !strings.Contains(told[1], "Cloudfield stopped the VM") {
 		t.Fatalf("notices = %q, want the disconnect, then the stopped VM, once each", told)
 	}
 }

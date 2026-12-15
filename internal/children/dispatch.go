@@ -581,7 +581,7 @@ func (s *Service) noticeStopped(ctx context.Context) error {
 			return fmt.Sprintf("Subsession %s (%s) stopped: its sandbox did not start, and Cloudfield does not start it on its own again, so it will not report, and messages to it wait unread.", id, c.Child.Purpose) +
 				"\nIts owner " + s.ownerName(ctx, c.Run) + ", or another member who may steer it, can try again with Resume on its page, or cloudfield resume " + id + "." + cancel
 		case stopVMStopped:
-			return fmt.Sprintf("Subsession %s (%s) stopped: Cloudfield stopped its VM, which could not start a program, and kept its disks, so it will not report until it starts again.", id, c.Child.Purpose) +
+			return fmt.Sprintf("Subsession %s (%s) stopped: its VM could not start a program, so Cloudfield stopped the VM and kept its disks. It will not report until it starts again.", id, c.Child.Purpose) +
 				"\nA message to it starts it again from its disk: " + cli + " send --to " + id + " --body <text>." +
 				"\nIts owner " + s.ownerName(ctx, c.Run) + ", or another member who may steer it, can also start it with Resume on its page, or cloudfield resume " + id + "." + cancel
 		case stopDiskLimit:

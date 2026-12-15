@@ -1331,7 +1331,7 @@ func TestACheckAgainTakesItsTurnApartFromFirstChecks(t *testing.T) {
 		c.mu.Unlock()
 		time.Sleep(10 * time.Millisecond)
 	}
-	const want = "passed its 3s limit; it waits its turn to be checked again with a 6s limit, next in line"
+	const want = "passed its 3s limit. It is waiting its turn to be checked again with a 6s limit: next in line"
 	if waitErr := waiting.waiting.err(); waiting.limit != checkFloor || !strings.Contains(waitErr.Error(), want) || !errors.Is(waitErr, ErrObjectsRefused) || runs(waits) != 1 {
 		t.Fatalf("a check again waiting for its turn has limit %s, error %v, and ran %d times; want %s, %q checked again later, once",
 			waiting.limit, waitErr, runs(waits), checkFloor, want)
@@ -1397,7 +1397,7 @@ func TestAWaitingCheckAgainSaysItsPlaceAsItIs(t *testing.T) {
 	first, second := newCheck(), newCheck()
 	queueRetry(t, e, t.Context(), first, "pack")
 	queueRetry(t, e, t.Context(), second, "pack")
-	if got := waitingText(second, "pack"); !strings.HasSuffix(got, "with a 4s limit, behind 1 other check") {
+	if got := waitingText(second, "pack"); !strings.HasSuffix(got, "with a 4s limit: behind 1 other check") {
 		t.Fatalf("the second in the queue says %q", got)
 	}
 	e.retryTurns.release()
@@ -1407,7 +1407,7 @@ func TestAWaitingCheckAgainSaysItsPlaceAsItIs(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	if got := waitingText(second, "pack"); !strings.HasSuffix(got, "with a 4s limit, next in line") {
+	if got := waitingText(second, "pack"); !strings.HasSuffix(got, "with a 4s limit: next in line") {
 		t.Fatalf("once the first had its turn, the second says %q", got)
 	}
 }
