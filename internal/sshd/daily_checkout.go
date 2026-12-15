@@ -479,7 +479,7 @@ func (s *Server) checkoutReader(ctx context.Context, member domain.MemberID, c *
 		case err != nil:
 			return nil, false, invalidParams(fmt.Sprintf("%s: %s is not a file the Assistant can change", checkoutMethod, name))
 		case read.Truncated:
-			return nil, false, invalidParams(fmt.Sprintf("%s: %s is over 64 MiB", checkoutMethod, name))
+			return nil, false, cannotShow(checkoutMethod)
 		}
 		return read.Content, true, nil
 	}, nil

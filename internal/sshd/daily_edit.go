@@ -15,7 +15,7 @@ import (
 func cannotShow(method string) *protocol.Error {
 	return &protocol.Error{Code: protocol.CodeDenied, Message: method + ": the Assistant cannot show or make this change. " +
 		"Each edit's old text must be found exactly once in a text file with LF line endings, and the change must alter the file, keep it within 1 MiB, " +
-		"fit a card of 32 KiB or 600 lines, change no sign-in setting and show nothing shaped like a secret. Make this change yourself."}
+		"fit a card of 32 KiB or 600 lines, change no sign-in setting and show no control character and nothing shaped like a secret. Make this change yourself."}
 }
 
 // editedText applies content, for a new file, or edits, each old text
@@ -60,7 +60,8 @@ func editedText(method, name, old string, exists bool, content *string, edits []
 	}
 	switch {
 	case diff == "" && !exists:
-	case diff == "", len(diff) > protocol.DailyEditMaxDiffBytes, strings.Count(diff, "\n") > protocol.DailyEditMaxDiffLines, secretscreen.Text(diff) != diff:
+	case diff == "", len(diff) > protocol.DailyEditMaxDiffBytes, strings.Count(diff, "\n") > protocol.DailyEditMaxDiffLines, secretscreen.Text(diff) != diff,
+		protocol.ValidateDailyCard(method, &protocol.DailyCard{Body: &protocol.DailyBody{Kind: protocol.DailyBodyDiff, Text: diff}}) != nil:
 		return "", "", cannotShow(method)
 	}
 	return next, diff, nil

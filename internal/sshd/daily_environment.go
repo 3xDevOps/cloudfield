@@ -246,9 +246,6 @@ func (s *Server) recipeCard(ctx context.Context, member domain.MemberID, c *envi
 	if perr != nil {
 		return perr
 	}
-	if exists && old == draft {
-		return invalidParams(environmentMethod + ": your recipe already holds this draft")
-	}
 	content := draft
 	_, diff, perr := editedText(environmentMethod, protocol.EnvRecipePath, old, exists, &content, nil)
 	if perr != nil {

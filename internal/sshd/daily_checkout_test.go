@@ -154,6 +154,8 @@ func TestCheckoutEditRefusalsAreFixedSentences(t *testing.T) {
 	writeFile(t, checkout, "twice.txt", "same\nsame\n")
 	writeFile(t, checkout, "crlf.txt", "one\r\ntwo\r\n")
 	writeFile(t, checkout, "keys.txt", "name = docs\nkey = "+madeUpKey+"\n")
+	writeFile(t, checkout, "esc.txt", "plain\n\x1b[31mred\n")
+	writeFile(t, checkout, "huge.txt", strings.Repeat("h", gitengine.MaxFileBytes+1))
 	wide := strings.Repeat("w", 40<<10)
 	long := strings.Repeat("line\n", protocol.DailyEditMaxDiffLines+1)
 	crlf := "a\r\nb\r\n"
@@ -176,6 +178,9 @@ func TestCheckoutEditRefusalsAreFixedSentences(t *testing.T) {
 		{"secret beside the edit", edit("keys.txt", "docs", "guides")},
 		{"right prefix of a key", edit("keys.txt", "key = sk-made-up-00", "kay = sk-made-up-00")},
 		{"wrong prefix of a key", edit("keys.txt", "key = sk-made-up-01", "kay = sk-made-up-01")},
+		{"control character beside the edit", edit("esc.txt", "plain", "flat")},
+		{"CR LF text replaced", edit("crlf.txt", "one\r\ntwo\r\n", "one\ntwo\n")},
+		{"file over 64 MiB", edit("huge.txt", "h", "g")},
 	}
 	var first *protocol.Error
 	for _, r := range reasons {

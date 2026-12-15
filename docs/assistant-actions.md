@@ -38,7 +38,7 @@ The Assistant does not:
 
 An edit the Assistant cannot show on a card or make gets one answer,
 whatever the reason, so the answer tells nothing of what the file holds:
-`daily.checkout.change: the Assistant cannot show or make this change. Each edit's old text must be found exactly once in a text file with LF line endings, and the change must alter the file, keep it within 1 MiB, fit a card of 32 KiB or 600 lines, change no sign-in setting and show nothing shaped like a secret. Make this change yourself.`
+`daily.checkout.change: the Assistant cannot show or make this change. Each edit's old text must be found exactly once in a text file with LF line endings, and the change must alter the file, keep it within 1 MiB, fit a card of 32 KiB or 600 lines, change no sign-in setting and show no control character and nothing shaped like a secret. Make this change yourself.`
 
 ## Templates and schedules
 
@@ -509,4 +509,4 @@ The Assistant does not:
 
 A recipe the Assistant cannot show on a card or save gets one answer,
 whatever the reason, so the answer tells nothing of what the file holds:
-`daily.environment: the Assistant cannot show or make this change. Each edit's old text must be found exactly once in a text file with LF line endings, and the change must alter the file, keep it within 1 MiB, fit a card of 32 KiB or 600 lines, change no sign-in setting and show nothing shaped like a secret. Make this change yourself.`
+`daily.environment: the Assistant cannot show or make this change. Each edit's old text must be found exactly once in a text file with LF line endings, and the change must alter the file, keep it within 1 MiB, fit a card of 32 KiB or 600 lines, change no sign-in setting and show no control character and nothing shaped like a secret. Make this change yourself.`

@@ -94,3 +94,31 @@ func TestAssistantNeverDeletesAnAgentDefinition(t *testing.T) {
 		t.Fatalf("mine after refused removals: %v", err)
 	}
 }
+
+// TestRecipeRefusalsAreFixedSentences: a drafted recipe the Assistant
+// cannot show or save gets one answer, whatever about the recipe is the
+// reason.
+func TestRecipeRefusalsAreFixedSentences(t *testing.T) {
+	t.Parallel()
+	e, runs, homes := newEnvironmentEnv(t)
+	e.srv.draftNow = (&testClock{now: time.Date(2031, 3, 4, 10, 0, 30, 0, time.UTC)}).Now
+	const drafted = "# drafted 2031-03-04T10:00:00Z\n"
+	reasons := []struct{ name, old, draft string }{
+		{"secret in the draft", "#!/bin/sh\n", recipeA + "export KEY=" + madeUpKey + "\n"},
+		{"draft the recipe holds", recipeA + drafted, recipeA},
+		{"control character in the draft", "#!/bin/sh\n", recipeA + "echo \x1b[31mred\n"},
+		{"CR LF recipe replaced", "#!/bin/sh\r\nset -e\r\n", recipeA},
+	}
+	var first *protocol.Error
+	for _, r := range reasons {
+		homeFile(t, homes, e.member.ID, protocol.EnvRecipePath, r.old)
+		runs.set(true, r.draft)
+		_, perr := envCard(t, e, e.member.ID, protocol.DailyEnvironmentParams{Action: protocol.DailyEnvironmentDraftRecipe})
+		if first == nil {
+			first = perr
+		}
+		if perr == nil || first == nil || perr.Code != first.Code || perr.Message != first.Message || strings.Contains(perr.Message, madeUpKey) {
+			t.Errorf("%s = %+v; %s = %+v; want the same code and sentence", r.name, perr, reasons[0].name, first)
+		}
+	}
+}
