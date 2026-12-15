@@ -199,7 +199,7 @@ var fields = map[string]secretscreen.Shape{
 	protocol.MethodRunReview: {Params: protocol.RunReviewParams{}, Fields: []string{"run.id", "run.status", "run.review"}},
 
 	protocol.MethodPRCheckLog: {Params: protocol.PRCheckLogParams{},
-		Fields: []string{"repository", "number", "check_run_id", "name", "status", "conclusion", "app", "details_url", "title", "summary",
+		Fields: []string{"repository", "number", "check_run_id", "check_name", "status", "conclusion", "app", "details_url", "title", "summary",
 			"annotations[].path", "annotations[].start_line", "annotations[].message", "log_tail", "log_cut", "no_log", "read_as", "account"},
 		Files: secretscreen.Files{List: "annotations", Keys: []string{"path"}}},
 	protocol.MethodPRQueue: {Params: protocol.PRTarget{},

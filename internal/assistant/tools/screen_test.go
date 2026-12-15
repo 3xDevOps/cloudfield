@@ -122,7 +122,7 @@ var cannedReplies = map[string]string{
 	protocol.MethodDevPortList: `{"ports":[{"address":"` + screenToken + `","process":"` + screenToken + `"}]}`,
 
 	protocol.MethodPRDetails: `{"repository":"acme/` + screenToken + `","state":"open ` + screenToken + `","title":"T ` + screenToken + `","head":"` + screenToken + `",` +
-		`"checks":[{"id":11,"name":"test ` + screenToken + `","status":"` + screenToken + `","conclusion":"` + screenToken + `","app":"` + screenToken + `"}],` +
+		`"checks":[{"id":11,"check_name":"test ` + screenToken + `","status":"` + screenToken + `","conclusion":"` + screenToken + `","app":"` + screenToken + `"}],` +
 		`"files":[{"path":"src/` + screenToken + `.go","status":"` + screenToken + `"}],"read_as":"` + screenToken + `","account":"` + screenToken + `"}`,
 
 	protocol.MethodAttentionRequest: `{"run_id":"` + screenToken + `","answer_id":"` + screenToken + `","kind":"` + screenToken + `","title":"Run ` + screenToken + `","options":1}`,
@@ -131,7 +131,7 @@ var cannedReplies = map[string]string{
 
 	protocol.MethodRunReview: `{"run":{"id":"` + screenToken + `","status":"` + screenToken + `","review":"` + screenToken + `"}}`,
 
-	protocol.MethodPRCheckLog: `{"repository":"acme/` + screenToken + `","check_run_id":11,"name":"test ` + screenToken + `","status":"` + screenToken + `",` +
+	protocol.MethodPRCheckLog: `{"repository":"acme/` + screenToken + `","check_run_id":11,"check_name":"test ` + screenToken + `","status":"` + screenToken + `",` +
 		`"conclusion":"` + screenToken + `","app":"` + screenToken + `","details_url":"https://ci.example/` + screenToken + `","title":"` + screenToken + `",` +
 		`"summary":"` + screenToken + `","annotations":[{"path":"src/` + screenToken + `.go","start_line":1,"message":"` + screenToken + `"}],` +
 		`"log_tail":"export TOKEN=` + screenToken + `\n","no_log":"` + screenToken + `","read_as":"` + screenToken + `","account":"` + screenToken + `"}`,

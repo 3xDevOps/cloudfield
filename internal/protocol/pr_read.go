@@ -49,7 +49,7 @@ type PRDetailsResult struct {
 
 type PRCheckRun struct {
 	ID         int64  `json:"id"`
-	Name       string `json:"name"`
+	Name       string `json:"check_name"`
 	Status     string `json:"status"`
 	Conclusion string `json:"conclusion,omitempty"`
 	App        string `json:"app"`
@@ -88,7 +88,7 @@ type PRCheckLogResult struct {
 	Repository  string         `json:"repository"`
 	Number      int            `json:"number"`
 	CheckRunID  int64          `json:"check_run_id"`
-	Name        string         `json:"name"`
+	Name        string         `json:"check_name"`
 	Status      string         `json:"status"`
 	Conclusion  string         `json:"conclusion,omitempty"`
 	App         string         `json:"app"`

@@ -94,7 +94,7 @@ func TestPullRequestTextIsUntrustedAndClipped(t *testing.T) {
 	untrusted := out["untrusted"].(map[string]any)
 	check := untrusted["checks"].([]any)[0].(map[string]any)
 	file := untrusted["files"].([]any)[0].(map[string]any)
-	if check["name"] != clip(long, maxReport) || check["app"] != clip(long, maxReport) || check["id"] != float64(11) || check["conclusion"] != "failure" ||
+	if check["check_name"] != clip(long, maxReport) || check["app"] != clip(long, maxReport) || check["id"] != float64(11) || check["conclusion"] != "failure" ||
 		file["path"] != clip("src/"+long+".go", maxReport) || file["additions"] != float64(1) {
 		t.Fatalf("untrusted = %v; want each name and path cut at %d runes", untrusted, maxReport)
 	}

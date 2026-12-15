@@ -29,6 +29,45 @@ func TestPRDetailsDropsCredentialFiles(t *testing.T) {
 	}
 }
 
+// TestACheckNamedWithASecretWordKeepsItsResult: a check whose name holds a
+// secret word reads as the other checks do, in pr.details and
+// pr.check_log.
+func TestACheckNamedWithASecretWordKeepsItsResult(t *testing.T) {
+	details, err := json.Marshal(protocol.PRDetailsResult{Repository: "acme/app", Number: 7, ReadAs: "octocat", Account: "you",
+		Checks: []protocol.PRCheckRun{{ID: 11, Name: "auth-tests", Status: "completed", Conclusion: "failure", App: "GitHub Actions"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkLog, err := json.Marshal(protocol.PRCheckLogResult{Repository: "acme/app", Number: 7, CheckRunID: 11, Name: "session-tests",
+		Status: "completed", Conclusion: "failure", App: "GitHub Actions", Annotations: []protocol.PRAnnotation{{Path: "src/main.go", StartLine: 3, Message: "boom"}},
+		LogTail: "FAIL TestLogin\n", ReadAs: "octocat", Account: "you"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for method, reply := range map[string][]byte{protocol.MethodPRDetails: details, protocol.MethodPRCheckLog: checkLog} {
+		saved := cannedReplies[method]
+		cannedReplies[method] = string(reply)
+		t.Cleanup(func() { cannedReplies[method] = saved })
+	}
+	s := &Server{Caller: &cannedCaller{}, Member: "m1", Access: true, AdmitRead: allowReads}
+	out, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodPRDetails, Params: json.RawMessage(`{"repository":"acme/app","number":7}`)})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	var d protocol.PRDetailsResult
+	if err := json.Unmarshal(out, &d); err != nil || len(d.Checks) != 1 || d.Checks[0].Name != "auth-tests" || d.Checks[0].Conclusion != "failure" {
+		t.Fatalf("pr.details = %s, %v; want the check's name and conclusion", out, err)
+	}
+	out, perr = s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodPRCheckLog, Params: json.RawMessage(`{"repository":"acme/app","number":7,"check_run_id":11}`)})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	var l protocol.PRCheckLogResult
+	if err := json.Unmarshal(out, &l); err != nil || l.Name != "session-tests" || l.LogTail != "FAIL TestLogin\n" || len(l.Annotations) != 1 || l.ReadAs != "octocat" {
+		t.Fatalf("pr.check_log = %s, %v; want the check's name, log and annotation", out, err)
+	}
+}
+
 // TestCheckLogTailIsScreened: a token printed in a check's log tail, or in
 // its summary or an annotation, reads [secret], and a credential file's
 // annotation is dropped.
