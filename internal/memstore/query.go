@@ -41,7 +41,8 @@ var (
 	AudienceStanding = Audience{Kind: AudienceKindStanding}
 )
 
-// AudienceConversation is the member's own conversation session.
+// AudienceConversation is the member's own conversation session; it reads
+// a quarantined entry by id or path, never in a list or search.
 func AudienceConversation(session string) Audience {
 	return Audience{Kind: AudienceKindConversation, Session: session}
 }
@@ -186,11 +187,12 @@ type SharedQuery struct {
 
 // Change is one change since a time, for MEMORY.md's delta block.
 type Change struct {
-	EntryID string
-	Kind    Kind
-	Slug    string
-	Change  string
-	At      time.Time
+	// Change is a version's change kind, or a purge's Why.
+	Change string
+	At     time.Time
+	// Entry is the entry as that version left it, header and body; a purge
+	// leaves only its ID and Kind.
+	Entry Entry
 }
 
 // PurgedEntry is what a purge leaves: never the text or the slug.

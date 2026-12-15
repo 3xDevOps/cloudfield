@@ -148,13 +148,23 @@ func audienceFilter(a memstore.Audience) (string, error) {
 	return "", memstore.ErrNoAudience
 }
 
+// lookupFilter is audienceFilter for a read of one entry by id or path:
+// the conversation reads its quarantined entries one at a time, so the
+// Assistant can update its own, and never finds them in a list or search.
+func lookupFilter(a memstore.Audience) (string, error) {
+	if a.Kind == memstore.AudienceKindConversation {
+		return "1", nil
+	}
+	return audienceFilter(a)
+}
+
 func getMemoryEntry(ctx context.Context, q queryRower, member domain.MemberID, where string, args ...any) (memstore.Entry, error) {
 	return scanMemoryEntry(q.QueryRowContext(ctx,
 		`SELECT `+memoryColumns+` FROM assistant_memory m WHERE m.member_id = ? AND `+where, append([]any{member}, args...)...))
 }
 
 func (d *DB) GetMemoryEntry(ctx context.Context, member domain.MemberID, id string, a memstore.Audience) (memstore.Entry, error) {
-	filter, err := audienceFilter(a)
+	filter, err := lookupFilter(a)
 	if err != nil {
 		return memstore.Entry{}, err
 	}
@@ -169,9 +179,9 @@ func (d *DB) GetMemoryEntry(ctx context.Context, member domain.MemberID, id stri
 }
 
 // GetMemoryEntryByPath returns the active entry at the path, or for the
-// page the quarantined one when no entry there is active.
+// page and the conversation the quarantined one when none there is active.
 func (d *DB) GetMemoryEntryByPath(ctx context.Context, member domain.MemberID, kind memstore.Kind, slug string, a memstore.Audience) (memstore.Entry, error) {
-	filter, err := audienceFilter(a)
+	filter, err := lookupFilter(a)
 	if err != nil {
 		return memstore.Entry{}, err
 	}

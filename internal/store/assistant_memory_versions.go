@@ -109,10 +109,18 @@ func (d *DB) UndoMemoryWrite(ctx context.Context, member domain.MemberID, id str
 	return cur, err
 }
 
+// MemoryChangesSince is every version and purge of the member's entries
+// strictly after t, oldest first. A version carries the entry as it left
+// it: that version's author, body, state and scope.
 func (d *DB) MemoryChangesSince(ctx context.Context, member domain.MemberID, t time.Time) ([]memstore.Change, error) {
-	rows, err := d.db.QueryContext(ctx, `SELECT m.id, m.kind, m.slug, v.change, v.created_at
+	rows, err := d.db.QueryContext(ctx, `SELECT m.id, m.kind, m.slug, v.version, v.change, v.body, v.state, v.written_by,
+			v.trust, v.touched_private, COALESCE(v.workspace_id, ''), v.created_at
 		FROM assistant_memory_versions v JOIN assistant_memory m ON m.id = v.entry_id
-		WHERE m.member_id = ? AND v.created_at > ? ORDER BY v.created_at, m.id, v.version`, member, t.UnixMilli())
+		WHERE m.member_id = ?1 AND v.created_at > ?2
+		UNION ALL
+		SELECT entry_id, kind, '', 0, why, '', '', '', '', 0, '', purged_at
+		FROM assistant_memory_purges WHERE member_id = ?1 AND purged_at > ?2
+		ORDER BY 12, 1, 4`, member, t.UnixMilli())
 	if err != nil {
 		return nil, fmt.Errorf("store: memory changes: %w", err)
 	}
@@ -120,14 +128,18 @@ func (d *DB) MemoryChangesSince(ctx context.Context, member domain.MemberID, t t
 	var out []memstore.Change
 	for rows.Next() {
 		var (
-			c    memstore.Change
-			kind string
-			at   int64
+			c                      memstore.Change
+			kind, state, trust, ws string
+			at                     int64
 		)
-		if err = rows.Scan(&c.EntryID, &kind, &c.Slug, &c.Change, &at); err != nil {
+		e := &c.Entry
+		if err = rows.Scan(&e.ID, &kind, &e.Slug, &e.Version, &c.Change, &e.Body, &state, &e.WrittenBy,
+			&trust, &e.TouchedPrivate, &ws, &at); err != nil {
 			return nil, fmt.Errorf("store: memory changes: %w", err)
 		}
-		c.Kind, c.At = memstore.Kind(kind), msTime(at)
+		e.Member, e.Kind, e.State, e.Trust, e.WorkspaceID = member, memstore.Kind(kind), memstore.State(state), memstore.Level(trust), domain.WorkspaceID(ws)
+		c.At = msTime(at)
+		e.UpdatedAt = c.At
 		out = append(out, c)
 	}
 	return out, rows.Err()

@@ -284,15 +284,25 @@ type memberCtx struct {
 
 func newMemFixture(t *testing.T) *memFixture {
 	t.Helper()
+	fake := newFakeMemory()
+	f := newMemFixtureWith(t, func(*store.DB) MemoryStore { return fake })
+	f.store = fake
+	return f
+}
+
+// newMemFixtureWith builds the fixture on the memory store ms makes from
+// the fixture's database.
+func newMemFixtureWith(t *testing.T, ms func(*store.DB) MemoryStore) *memFixture {
+	t.Helper()
 	dir := t.TempDir()
 	db, err := storetest.Open(filepath.Join(dir, "aether.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	f := &memFixture{t: t, db: db, store: newFakeMemory(), next: &passed{}}
+	f := &memFixture{t: t, db: db, next: &passed{}}
 	prefs := preference.New(db, filepath.Join(dir, "preference-tombstones"))
-	f.svc = New(Config{Dir: filepath.Join(dir, "assistant"), Store: db, Host: &fakeHost{}, Preferences: prefs, Memory: true, MemoryStore: f.store,
+	f.svc = New(Config{Dir: filepath.Join(dir, "assistant"), Store: db, Host: &fakeHost{}, Preferences: prefs, Memory: true, MemoryStore: ms(db),
 		Caller: func(domain.MemberID) tools.Caller { return f.next }})
 	t.Cleanup(func() { _ = f.svc.Close() })
 	f.a, f.b = f.member("member-a"), f.member("member-b")
