@@ -161,13 +161,20 @@ func attentionRowOf(it protocol.AttentionItem, l links, s Surface) attentionRow 
 	}
 	row.AnswerWith = answerWith(it)
 	switch q := it.Question; {
-	case q == nil || !pinned(q):
-	case s != Assistant:
+	case q == nil:
+	case s == Assistant && (strings.HasPrefix(row.AnswerWith, personAnswers) || pinned(q) && strings.HasPrefix(row.AnswerWith, "aether_answer")):
+		row.AnswerWith = personAnswers + "; the Assistant may not answer it"
+	case s != Assistant && pinned(q):
 		row.Version, row.Pictures = q.Version, pictures(q)
-	case strings.HasPrefix(row.AnswerWith, "aether_answer"):
-		row.AnswerWith = "a person in Needs you in the Cloudfield dashboard or cloudfield answer; the Assistant may not answer it"
 	}
 	return row
+}
+
+const personAnswers = "a person in Needs you in the Cloudfield dashboard or cloudfield answer"
+
+// personOnly reports whether only a person answers q.
+func personOnly(q *protocol.AttentionQuestion) bool {
+	return q.InPerson || q.Group != nil || pictures(q) > 0
 }
 
 // pinned reports whether an answer to q must name the version answered.
@@ -210,10 +217,8 @@ func answerWith(it protocol.AttentionItem) string {
 			return dashboard
 		case q.Ended && !q.ToParent:
 			return "Follow up or Dismiss in Needs you in the Cloudfield dashboard: the session ended and nothing reads an answer"
-		case q.InPerson:
-			return "a person in the Cloudfield dashboard or cloudfield answer; a connector may not answer it"
-		case pictures(q) > 0:
-			return "aether_answer with version and option_id or answer, once the user saw its pictures in Needs you in the Cloudfield dashboard"
+		case personOnly(q):
+			return personAnswers + "; a connector may not answer it"
 		case pinned(q):
 			return "aether_answer with version and option_id or answer"
 		}

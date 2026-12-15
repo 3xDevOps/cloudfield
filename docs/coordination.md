@@ -1947,7 +1947,8 @@ pictures, so only a person answers it, on their own signed-in device;
 <connector> cannot answer it. Answer it under Needs you in the Cloudfield
 dashboard, or with `cloudfield answer` ``, with `is part of a group` or
 `is marked for a person` in place of `has pictures`, and `the Assistant`
-for the Assistant. The refused question stays open with nothing recorded.
+for the Assistant. The refused question stays open and the answer is not
+recorded.
 A connector needs `write` for a needs-input question and `control` for
 any other `blocking` one. The Assistant answers no question past
 version 1, and any other once, without a card under an `answer.questions` grant
@@ -2128,11 +2129,16 @@ session is live, however long ago. Connectors answer with `aether_answer`:
 `answer_id` is the question id, with `option_id` or `answer`, and
 `version` where its item lists one; the scopes above apply. `aether_get_session` keeps the session's own most urgent need
 under `needs_you` and lists its questions apart under `questions`, each with
-the `answer_with` that answers it. The Assistant's
-`aether_answer` refuses a session's question before calling the server.
-The Assistant's list shows no `version` or `pictures`, and the
-`answer_with` of a question with pictures, a group or a version past 1
-names a person. The Assistant's tool socket refuses, before any card or grant decision, a
+the `answer_with` that answers it, a person for a question with pictures,
+a group or `in_person`. For a connector and the Assistant alike,
+`aether_answer` refuses such a question before calling the server:
+``question <id> has pictures, a group or the in-person mark, so only a
+person answers it: under Needs you in the Cloudfield dashboard, or with
+`cloudfield answer` ``. It sends any other to `question.answer`,
+where the server judges it as above. A connector's answer that names no
+`version` is an answer to version 1. The Assistant's list shows no
+`version` or `pictures`, and the `answer_with` of a question past
+version 1 names a person too. The Assistant's tool socket refuses, before any card or grant decision, a
 `question.answer` that names a `version`, even 0, or answers a question
 with pictures, a group or a version past 1: `question <id> has pictures, a
 group or a later version, so the Assistant cannot answer it; answer it
