@@ -91,13 +91,13 @@ func assertControlInfo(t *testing.T, pipe *subsystemPipe, member domain.MemberID
 	}
 }
 
-// assertControlBusy reads the busy refusal of the request with id that
+// assertControlBusy reads the busy refusal of a request with id 1 that
 // found no expanded slot.
-func assertControlBusy(t *testing.T, pipe *subsystemPipe, id, message string) {
+func assertControlBusy(t *testing.T, pipe *subsystemPipe, message string) {
 	t.Helper()
 	resp := readControlResponse(t, pipe)
-	if string(resp.ID) != id || resp.Error == nil || resp.Error.Code != protocol.CodeUnavailable || resp.Error.Message != message {
-		t.Fatalf("refused frame answered %s %+v, want id %s and %d %q", resp.ID, resp.Error, id, protocol.CodeUnavailable, message)
+	if string(resp.ID) != "1" || resp.Error == nil || resp.Error.Code != protocol.CodeUnavailable || resp.Error.Message != message {
+		t.Fatalf("refused frame answered %s %+v, want id 1 and %d %q", resp.ID, resp.Error, protocol.CodeUnavailable, message)
 	}
 }
 
@@ -125,14 +125,14 @@ func TestControlExpandedFrameAdmission(t *testing.T) {
 	// The per-member bound covers separate authenticated connections too.
 	secondAlice := openSubsystem(t, e.dial(t), protocol.SubsystemControl, nil)
 	writeControlBytes(t, secondAlice, expandedInfoPrefix()+`"}}`+"\n")
-	assertControlBusy(t, secondAlice, "1", "server is busy: you already have a large request in progress; try again")
+	assertControlBusy(t, secondAlice, "server is busy: you already have a large request in progress; try again")
 
 	second := openSubsystem(t, bobClient, protocol.SubsystemControl, nil)
 	writeControlBytes(t, second, expandedInfoPrefix())
 	waitControlFrames(t, e.srv, e.member.ID, bob.ID)
 	third := openSubsystem(t, carolClient, protocol.SubsystemControl, nil)
 	writeControlBytes(t, third, expandedInfoPrefix()+`"}}`+"\n")
-	assertControlBusy(t, third, "1", "server is busy: 2 large requests are in progress; try again")
+	assertControlBusy(t, third, "server is busy: 2 large requests are in progress; try again")
 	// A refused frame leaves its channel open for the member's next call.
 	assertControlInfo(t, secondAlice, e.member.ID)
 	assertControlInfo(t, third, carol.ID)
@@ -168,11 +168,11 @@ func TestControlRefusedFrameEndingAtAdmission(t *testing.T) {
 	writeControlBytes(t, held, expandedInfoPrefix())
 	waitControlFrames(t, e.srv, e.member.ID)
 
-	head := `{"jsonrpc":"2.0","id":4207,"method":"server.info","params":{"pad":"`
+	head := `{"jsonrpc":"2.0","id":1,"method":"server.info","params":{"pad":"`
 	line := head + strings.Repeat("a", maxPendingLineBytes-len(head)-len(`"}}`)) + `"}}`
 	refused := openSubsystem(t, e.dial(t), protocol.SubsystemControl, nil)
 	writeControlBytes(t, refused, line+"\n")
-	assertControlBusy(t, refused, "4207", "server is busy: you already have a large request in progress; try again")
+	assertControlBusy(t, refused, "server is busy: you already have a large request in progress; try again")
 	assertControlInfo(t, refused, e.member.ID)
 }
 
@@ -340,7 +340,7 @@ func TestControlExpandedAdmissionSpansDispatch(t *testing.T) {
 	}
 	refused := openSubsystem(t, e.dial(t), protocol.SubsystemControl, nil)
 	writeControlBytes(t, refused, expandedInfoPrefix()+`"}}`+"\n")
-	assertControlBusy(t, refused, "1", "server is busy: you already have a large request in progress; try again")
+	assertControlBusy(t, refused, "server is busy: you already have a large request in progress; try again")
 	assertControlInfo(t, openSubsystem(t, e.dial(t), protocol.SubsystemControl, nil), e.member.ID)
 	release.Do(func() { close(br.release) })
 	if resp := readControlResponse(t, pipe); resp.Error != nil {
@@ -400,7 +400,7 @@ func TestControlExpandedAdmissionSpansBlockedResponse(t *testing.T) {
 	time.Sleep(450 * time.Millisecond)
 	refused := openSubsystem(t, client, protocol.SubsystemControl, nil)
 	writeControlBytes(t, refused, expandedInfoPrefix()+`"}}`+"\n")
-	assertControlBusy(t, refused, "1", "server is busy: you already have a large request in progress; try again")
+	assertControlBusy(t, refused, "server is busy: you already have a large request in progress; try again")
 	assertControlInfo(t, openSubsystem(t, client, protocol.SubsystemControl, nil), e.member.ID)
 	resp := readControlResponse(t, io.MultiReader(strings.NewReader(string(first[:])), pipe))
 	var result protocol.RunResult
