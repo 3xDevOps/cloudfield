@@ -96,7 +96,12 @@ func TestRangeOfAStoreNamingItsCheckoutReadsThroughTheReader(t *testing.T) {
 				t.Fatal(err)
 			}
 			putFile(t, filepath.Join(store, "objects", "info", "alternates"), filepath.Join(checkout, ".git", "objects")+"\n")
-			opens := watchOpens(t, plant.plant(t, e, checkout, "", h))
+			// Watch the files themselves so another process listing the
+			// temporary directory cannot be mistaken for a file read.
+			if watched := plant.plant(t, e, checkout, "", h); watched != h.dir {
+				t.Fatalf("the plant names %s, want the host files in %s", watched, h.dir)
+			}
+			textOpens, packOpens := watchOpens(t, h.text), watchOpens(t, h.pack)
 			ctx, cancel := context.WithTimeout(t.Context(), readerDeadline)
 			defer cancel()
 			start := time.Now()
@@ -104,7 +109,7 @@ func TestRangeOfAStoreNamingItsCheckoutReadsThroughTheReader(t *testing.T) {
 			if took := time.Since(start); err != nil || took >= readerDeadline || !strings.Contains(patch.Text, "+two") {
 				t.Fatalf("range after %s = %q, %v; want the second edit", took.Round(time.Millisecond), patch.Text, err)
 			}
-			if got := opens(); len(got) > 0 {
+			if got := append(textOpens(), packOpens()...); len(got) > 0 {
 				t.Fatalf("the range opened %s", strings.Join(got, ", "))
 			}
 		})
