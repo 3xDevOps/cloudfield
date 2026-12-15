@@ -62,17 +62,38 @@ func TestLogRedactsPathsAddressesAndTokens(t *testing.T) {
 	}
 }
 
+// TestLogRedactsAPathWithSpaces: an absolute path whose directories hold
+// spaces reads <path> as a whole.
+func TestLogRedactsAPathWithSpaces(t *testing.T) {
+	r := New()
+	logger(r).Error("save failed", "error", errors.New("open /srv/team share/acme api/notes.txt: no such file or directory"))
+	if kept := newest(t, r)["attrs"].(map[string]any)["error"]; kept != "open <path>: no such file or directory" {
+		t.Errorf("error = %q", kept)
+	}
+}
+
 // TestLogRedactsEveryKeyNotOnTheAllowList: a string under a key not on the
 // allow-list is [redacted], whether logged with the record, before it or
-// in a group; numbers, booleans and durations are kept.
+// in a group; numbers, booleans and durations are kept. The setup script
+// record carries the keys the runtime logs it with.
 func TestLogRedactsEveryKeyNotOnTheAllowList(t *testing.T) {
 	r := New()
 	script := "#!/bin/sh\nexport PASSWORD=hunter2\n./setup"
-	logger(r).With("output", "hunter2").WithGroup("g").Warn("runtime: setup script exited nonzero",
-		"script", script, "path", "/srv/x", "client_ip", "192.0.2.7", "run", "run-1",
-		"exit", 3, "ok", true, "took", 2*time.Second, slog.Any("detail", errors.New("hunter2")))
+	logger(r).With("output", "hunter2").Warn("runtime: setup script exited nonzero",
+		"container", "c1", "working_dir", "/srv/x", "script", script, "exit_code", 3)
 	attrs := newest(t, r)["attrs"].(map[string]any)
-	for _, key := range []string{"output", "g.script", "g.path", "g.client_ip", "g.run", "g.detail"} {
+	for _, key := range []string{"output", "working_dir", "script"} {
+		if attrs[key] != redacted {
+			t.Errorf("%s = %v, want %s", key, attrs[key], redacted)
+		}
+	}
+	if attrs["container"] != "c1" || attrs["exit_code"] != float64(3) {
+		t.Errorf("container, exit_code = %v, %v", attrs["container"], attrs["exit_code"])
+	}
+	logger(r).WithGroup("g").Warn("grouped", "path", "/srv/x", "client_ip", "192.0.2.7", "run", "run-1",
+		"exit", 3, "ok", true, "took", 2*time.Second, slog.Any("detail", errors.New("hunter2")))
+	attrs = newest(t, r)["attrs"].(map[string]any)
+	for _, key := range []string{"g.path", "g.client_ip", "g.run", "g.detail"} {
 		if attrs[key] != redacted {
 			t.Errorf("%s = %v, want %s", key, attrs[key], redacted)
 		}
@@ -93,6 +114,7 @@ func TestLogRingNeverHoldsAnUnredactedValue(t *testing.T) {
 		l.Info("value under "+key, key, "password=hunter2 /etc/shadow 10.0.0.5 "+token+" "+long)
 		l.Info("error under "+key, slog.Any(key, errors.New("password=hunter2 /etc/shadow 10.0.0.5 "+token)))
 	}
+	l.Info(long, "run", long)
 	l.Info("message holds password=hunter2 /etc/shadow 10.0.0.5 " + token)
 	r.mu.Lock()
 	stored, err := json.Marshal(r.lines)
@@ -147,6 +169,9 @@ func TestLogTailNarrowsAndKeepsTheNewest(t *testing.T) {
 	}
 	if got := msgs(Query{Limit: 1, Level: slog.LevelDebug, Grep: "a"}); strings.Join(got, " ") != "four" {
 		t.Errorf("newest with a = %v", got)
+	}
+	if got := msgs(Query{Limit: 10, Level: slog.LevelDebug, Grep: "b"}); strings.Join(got, " ") != "two" {
+		t.Errorf("with b = %v", got)
 	}
 	if got := msgs(Query{Limit: 10, Level: slog.LevelDebug, Since: time.Now().Add(time.Hour)}); len(got) != 0 {
 		t.Errorf("since an hour ahead = %v", got)

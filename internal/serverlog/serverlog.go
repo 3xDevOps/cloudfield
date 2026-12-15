@@ -224,11 +224,12 @@ func put(attrs map[string]any, prefix string, a slog.Attr) {
 }
 
 // path is an absolute path that starts a value or follows a space, quote,
-// equals sign, bracket or comma; a URL's slashes follow a colon and do not
-// match. address is a run that may be an IP address, with a port; ipv4
+// equals sign, bracket or comma, with each next space-separated word that
+// holds a slash, so a directory name with spaces stays inside it; a URL's
+// slashes follow a colon and do not match. address is a run that may be an IP address, with a port; ipv4
 // catches an IPv4 address inside a longer such run.
 var (
-	path    = regexp.MustCompile(`(^|[\s"'=(\[,])/[^\s"',)\]:]*`)
+	path    = regexp.MustCompile(`(^|[\s"'=(\[,])/[^\s"',)\]:]*(\s+[^\s"',)\]:/]*/[^\s"',)\]:]*)*`)
 	address = regexp.MustCompile(`[0-9A-Fa-f]*[:.][0-9A-Fa-f:.]*[0-9A-Fa-f]`)
 	ipv4    = regexp.MustCompile(`\b\d{1,3}(\.\d{1,3}){3}\b`)
 )

@@ -627,8 +627,10 @@ true/false values, durations and times are kept. In the message and each kept
 value an absolute path reads `<path>`, an IP address `<address>`, the text rule
 above applies, and the value is cut to 300 characters. An `error` can still
 quote command output in a form the text rule does not know. Anyone else gets
-`server.log.tail: permission denied: this requires the super_admin role`, and
-every call, by anyone, is in the audit log.
+`server.log.tail: permission denied: this requires the super_admin role`.
+Every call that reaches the method, by anyone and refused or not, is in the
+audit log. A call refused before it, by the assistant's tool socket, for a
+pending member or for a client that must upgrade, has no entry.
 
 With the option on, the assistant reads a permission request too long to show
 at once in parts (`aether_read_request`); you still decide such a request in
