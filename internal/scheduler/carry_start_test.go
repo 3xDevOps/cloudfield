@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/push"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -61,7 +63,7 @@ func heldChildAsking(t *testing.T, starts func(*testEnv, *carry.Service) CarrySt
 // launchHeldChild is heldChildAsking with no request asserted.
 func launchHeldChild(t *testing.T, starts func(*testEnv, *carry.Service) CarryStarts) heldStart {
 	t.Helper()
-	e := newTestEnv(t, func(cfg *Config) { cfg.Egress = fakeEgress{} })
+	e := newTestEnv(t, func(cfg *Config) { cfg.Egress = fakeEgress{}; withCarriedFake(cfg) })
 	ctx := t.Context()
 	ci := &ciReason{}
 	svc := carry.NewService(e.db, marksOf{}, nil)
@@ -77,13 +79,13 @@ func launchHeldChild(t *testing.T, starts func(*testEnv, *carry.Service) CarrySt
 	ci.set(reason.CIWrite)
 	reserved, _, err := e.db.ReserveChild(ctx, &domain.ChildReservation{
 		ParentRunID: parent.ID, RootRunID: parent.ID, TreeKey: string(parent.ID), WorkspaceID: e.ws.ID,
-		OwnerID: e.member.ID, AccountID: e.member.ID, Harness: "fake", Mode: domain.LaunchTUI,
+		OwnerID: e.member.ID, AccountID: e.member.ID, Harness: carriedFake, Mode: domain.LaunchTUI,
 		Purpose: "say pong", Task: "say pong", IdempotencyKey: "k", RequestHash: "h",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = e.sched.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchTUI, domain.LaunchOptions{
+	if _, err = e.sched.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.member.ID, "say pong", carriedFake, domain.LaunchTUI, domain.LaunchOptions{
 		ReservedRunID: reserved.RunID,
 		Created: func(run domain.RunID) {
 			if stateErr := e.db.SetChildState(ctx, run, domain.ChildStarted, "", domain.ChildQueued, domain.ChildLaunching); stateErr != nil {
@@ -392,6 +394,44 @@ func TestStartAllowedDuringAHeldBuildStarts(t *testing.T) {
 	}
 	if waiting, err := h.svc.Waiting(ctx, h.child); err != nil || len(waiting) != 0 {
 		t.Fatalf("waiting requests %+v, %v; want none once the session started", waiting, err)
+	}
+}
+
+// TestAllowedStartAfterACarriedSandboxResetsTheCheckout holds that the
+// ordinary start an owner allowed after a carried sandbox asks the
+// checkout step to reset after that sandbox, and notes the reset once.
+func TestAllowedStartAfterACarriedSandboxResetsTheCheckout(t *testing.T) {
+	t.Parallel()
+	h := heldChild(t)
+	e, ctx := h.e, t.Context()
+	if err := h.confiner.Record(ctx, h.child, carry.Confinement{Confined: true, Sandbox: "sbx-child"}); err != nil {
+		t.Fatal(err)
+	}
+	ran, _, err := h.confiner.Sandbox(ctx, h.child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "sbx-child@" + strconv.FormatInt(ran.StartedAt.UnixNano(), 10)
+	e.git.mu.Lock()
+	e.git.resetRemoved = map[domain.RunID]guest.Reset{h.child: {Removed: []string{"core.fsmonitor"}}}
+	e.git.mu.Unlock()
+	sub := e.subscribe(t)
+	if err = e.db.DecideCarryRequest(ctx, h.request.ID, string(carry.RequestAllowed), e.member.ID, "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.sched.StartAgain(ctx, h.child); err != nil {
+		t.Fatal(err)
+	}
+	startsOnItsTask(t, e, h.child)
+	e.git.mu.Lock()
+	got := e.git.resetAfter
+	e.git.mu.Unlock()
+	if got != want {
+		t.Errorf("the allowed start reset after %q, want %q", got, want)
+	}
+	const note = "Removed from this session's git settings after its carried sandbox: core.fsmonitor."
+	if n := notesHolding(sub, h.child, note); n != 1 {
+		t.Errorf("the reset note went out %d times, want once", n)
 	}
 }
 
