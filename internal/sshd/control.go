@@ -136,7 +136,8 @@ func readControlLine(r *bufio.Reader) ([]byte, error) {
 // call. It reports whether the channel is still usable.
 func refuseControlFrame(ch ssh.Channel, r *bufio.Reader, input *controlFrameReader, prefix []byte, busy error) bool {
 	input.capped.left = -1
-	for read := len(prefix); !input.ended; {
+	// The probe byte admission dropped counts toward the line.
+	for read := len(prefix) + 1; !input.ended; {
 		chunk, err := r.ReadSlice('\n')
 		read += len(chunk)
 		if read > protocol.MaxLineBytes {
@@ -150,7 +151,7 @@ func refuseControlFrame(ch ssh.Channel, r *bufio.Reader, input *controlFrameRead
 		}
 	}
 	input.ended = false
-	input.readDone()
+	input.replying()
 	return writeJSONLine(ch, protocol.Response{
 		JSONRPC: "2.0",
 		ID:      requestID(prefix),
@@ -174,8 +175,13 @@ func requestID(prefix []byte) json.RawMessage {
 		if dec.Decode(&value) != nil {
 			return nil
 		}
+		// A number cut by the prefix's end decodes as a shorter one: only a
+		// value with a byte after it inside the prefix is whole.
 		if key == "id" {
-			return value
+			if dec.InputOffset() < int64(len(prefix)) {
+				return value
+			}
+			return nil
 		}
 	}
 	return nil
@@ -293,6 +299,14 @@ func (r *controlFrameReader) readDone() {
 			r.timer.Stop()
 		}
 	}
+	r.mu.Unlock()
+}
+
+// replying ends a refused frame's read but keeps its absolute deadline, as
+// an expanded frame's, over the busy answer a peer can block.
+func (r *controlFrameReader) replying() {
+	r.mu.Lock()
+	r.reading = false
 	r.mu.Unlock()
 }
 
