@@ -191,7 +191,7 @@ func (s *Server) runEnvironmentChange(ctx context.Context, member domain.MemberI
 		if err != nil {
 			return nil, configError(err)
 		}
-		return protocol.DailyEnvironmentResult{Revision: shortSHA(sha256Hex(c.content))}, nil
+		return protocol.DailyEnvironmentResult{Revision: cardDigest(sha256Hex(c.content))}, nil
 	case protocol.DailyEnvironmentAgentInstall, protocol.DailyEnvironmentAgentRemove:
 		return s.runAgentChange(ctx, member, c)
 	}
@@ -262,8 +262,8 @@ func (s *Server) recipeCard(ctx context.Context, member domain.MemberID, c *envi
 	c.card.Lines = []protocol.DailyLine{{Label: "File", Value: "~/" + protocol.EnvRecipePath}}
 	c.card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyDiff, Label: "Recipe", Text: diff}
 	c.card.Facts = []protocol.DailyFact{
-		{Name: "recipe_sha256", Label: "SHA-256 of the drafted recipe", Value: shortSHA(sha256Hex([]byte(draft)))},
-		{Name: "file_sha256", Label: "SHA-256 of ~/" + protocol.EnvRecipePath, Value: cmp.Or(shortSHA(c.revision), "no file")},
+		{Name: "recipe_sha256", Label: "SHA-256 of the drafted recipe", Value: cardDigest(sha256Hex([]byte(draft)))},
+		{Name: "file_sha256", Label: "SHA-256 of ~/" + protocol.EnvRecipePath, Value: cmp.Or(cardDigest(c.revision), "no file")},
 	}
 	return nil
 }

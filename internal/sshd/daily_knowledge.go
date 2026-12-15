@@ -230,7 +230,7 @@ func (s *Server) proposalFacts(ctx context.Context, member domain.MemberID, svc 
 	slices.Sort(rows)
 	sum := sha256.Sum256([]byte(strings.Join(rows, "\n")))
 	return append(facts, protocol.DailyFact{Name: "scope_rules", Label: "Rules in this scope",
-		Value: fmt.Sprintf("%d (SHA-256 %s)", len(rules), shortSHA(hex.EncodeToString(sum[:])))}), nil
+		Value: fmt.Sprintf("%d (SHA-256 %s)", len(rules), cardDigest(hex.EncodeToString(sum[:])))}), nil
 }
 
 // ruleScope is what a proposal's card says the rule applies to and who
