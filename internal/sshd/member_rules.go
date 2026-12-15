@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,6 +32,7 @@ type MemberRuleService interface {
 	ParkedPresentRule(ctx context.Context, member domain.MemberID, id, hash string) (store.PresentRequest, error)
 	AddMemberRuleFromRequest(ctx context.Context, w store.RuleWrite, id, hash string, nearest json.RawMessage) (*store.MemberRule, store.PresentRequest, error)
 	PresentRuleRequestsNaming(ctx context.Context, member domain.MemberID, ruleID string) ([]store.PresentRequest, error)
+	SavedPresentRule(ctx context.Context, member domain.MemberID, id string) (store.PresentRequest, error)
 	SetMemberRuleState(ctx context.Context, member domain.MemberID, id string, expected time.Time, state string, by store.RuleActor, now time.Time) (*store.MemberRule, error)
 	UndoMemberRule(ctx context.Context, member domain.MemberID, id string, by store.RuleActor, now time.Time) (*store.MemberRule, *store.MemberRule, error)
 	LiftRuleHold(ctx context.Context, member domain.MemberID, id string, by store.RuleActor) (*store.MemberRule, error)
@@ -273,8 +275,14 @@ func (s *Server) rulesEdit(svc MemberRuleService, ctx context.Context, member do
 	if err != nil {
 		return nil, err
 	}
+	var nearest json.RawMessage
 	if p.NearestOf != "" {
-		return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: "request " + p.NearestOf + " not found"}
+		if p.Judged {
+			return nil, &memberrule.FieldError{Field: "nearest_of", Reason: "send nearest_of or judged, not both"}
+		}
+		if nearest, err = s.nearestOf(ctx, svc, member, old, p.NearestOf); err != nil {
+			return nil, err
+		}
 	}
 	words, reason := old.Words, old.Reason
 	if p.Words != nil {
@@ -311,7 +319,10 @@ func (s *Server) rulesEdit(svc MemberRuleService, ctx context.Context, member do
 	if p.Reason == nil {
 		w.ReasonBy = old.ReasonBy
 	}
-	if !p.Judged {
+	switch {
+	case nearest != nil:
+		w.Predicate = nearest
+	case !p.Judged:
 		w.Predicate = old.Predicate
 	}
 	w.Supersedes, w.BaseChangedAt = old.ID, p.ExpectedChangedAt
@@ -320,6 +331,45 @@ func (s *Server) rulesEdit(svc MemberRuleService, ctx context.Context, member do
 		return nil, err
 	}
 	return s.ruleResult(ctx, svc, member, r)
+}
+
+// nearestOf is the validated nearest predicate the member's saved rule
+// request id offered for old or a version of it; a predicate reaches a rule
+// only this way, never typed.
+func (s *Server) nearestOf(ctx context.Context, svc MemberRuleService, member domain.MemberID, old *store.MemberRule, id string) (json.RawMessage, error) {
+	notFound := &protocol.Error{Code: protocol.CodeNotFound, Message: "request " + id + " not found"}
+	req, err := svc.SavedPresentRule(ctx, member, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, notFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	var body struct {
+		RuleID  string          `json:"rule_id"`
+		Nearest json.RawMessage `json:"nearest"`
+	}
+	if err = json.Unmarshal([]byte(req.Body), &body); err != nil {
+		return nil, fmt.Errorf("rule request %s: %w", req.ID, err)
+	}
+	if len(body.Nearest) == 0 || string(body.Nearest) == "null" {
+		return nil, &memberrule.FieldError{Field: "nearest_of", Reason: "request " + id + " offered no predicate"}
+	}
+	v, err := s.ruleView(ctx, svc, member)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.ContainsFunc(ruleChain(old, v.all), func(x store.MemberRule) bool { return x.ID == body.RuleID }) {
+		return nil, notFound
+	}
+	pred, err := memberrule.ParsePredicate(body.Nearest)
+	if err != nil {
+		return nil, err
+	}
+	if err = memberrule.Validate(pred); err != nil {
+		return nil, err
+	}
+	return json.Marshal(pred)
 }
 
 func (s *Server) rulesSetState(svc MemberRuleService, ctx context.Context, member domain.MemberID, p protocol.RulesSetStateParams) (any, error) {

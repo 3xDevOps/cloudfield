@@ -78,6 +78,10 @@ func (f *fakeRules) PresentRuleRequestsNaming(context.Context, domain.MemberID, 
 	return nil, nil
 }
 
+func (f *fakeRules) SavedPresentRule(context.Context, domain.MemberID, string) (store.PresentRequest, error) {
+	return store.PresentRequest{}, store.ErrNotFound
+}
+
 func (f *fakeRules) SetMemberRuleState(_ context.Context, _ domain.MemberID, _ string, _ time.Time, state string, by store.RuleActor, _ time.Time) (*store.MemberRule, error) {
 	return f.record("set_state "+state, by), nil
 }

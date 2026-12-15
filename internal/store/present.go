@@ -217,6 +217,12 @@ func ClosePresentRulesTx(ctx context.Context, tx *sql.Tx, member domain.MemberID
 	return out, nil
 }
 
+// SavedPresentRule is the member's rule request id once its rule is saved;
+// any other request, and one Forget closed, reads as missing.
+func (d *DB) SavedPresentRule(ctx context.Context, member domain.MemberID, id string) (PresentRequest, error) {
+	return d.presentRequest(ctx, "saved rule request", "member_id = ? AND id = ? AND kind = 'rule' AND state = 'shown'", member, id)
+}
+
 // ParkedPresentRule is ParkedPresentRuleTx outside a write.
 func (d *DB) ParkedPresentRule(ctx context.Context, member domain.MemberID, id, hash string) (PresentRequest, error) {
 	tx, err := d.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
