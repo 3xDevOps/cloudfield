@@ -503,7 +503,11 @@ func (s *Service) preferenceNotes(ctx context.Context, member domain.MemberID) (
 	changes := s.cfg.Preferences.TakeChanges(ctx, member)
 	notes := changes
 	if why != "" {
-		notes = append(slices.Clip(notes), "memory is off for this message: "+why+"; do not use or mention any preference you read earlier in this conversation")
+		note := "memory is off for this message: " + why + "; do not use or mention any preference you read earlier in this conversation"
+		if s.cfg.Memory {
+			note = memoryOffNote(why)
+		}
+		notes = append(slices.Clip(notes), note)
 	}
 	if len(notes) == 0 {
 		return nil, func() {}, nil
