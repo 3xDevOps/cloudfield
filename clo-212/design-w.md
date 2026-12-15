@@ -81,8 +81,8 @@ switched off, with its own whole-release pass and security pass.
 | W-19 | The Assistant's directory is sized and counted | 680 | | +30 / | 600 | high | |
 | | | **16,097** | **9,425** | +1,627 / +585 | 15,450 | | |
 
-W-05's W1 figure assumes decision D-1 of section 5 is answered as picked
-(1,535 otherwise). The requirements column is what section 6's
+W-05's W1 figure includes dropping tool result bodies at close (D-1 of
+section 5). The requirements column is what section 6's
 requirements add to each part's own size estimate; the part sections keep
 their own estimates and list the additions under "Requirements added before
 the build".
@@ -266,11 +266,11 @@ with C-14; retention of history at 90 days or 100 MiB (to measure); a
 temporary conversation is deleted when it ends; items follow the
 notification level; wakes for Claude Code first.
 
-Open, with the lead's pick:
+Open, with the lead's pick; a pick marked Decided is settled:
 
 | # | Part | Question | Pick | Why |
 |---|---|---|---|---|
-| D-1 | W-05 | Does a closed conversation keep tool result bodies, or only each call's method and target? | Method and target only | A closed conversation keeps what was said and done; it also bounds the history's size |
+| D-1 | W-05 | Does a closed conversation keep tool result bodies, or only each call's method and target? | Decided (D-W05-1): method and target only; tool result bodies are dropped at close | A closed conversation keeps what was said and done; it also bounds the history's size |
 | D-2 | all | Two release pull requests, W1 and W2, cut as in section 1 | Yes | Size, and W1 unblocks M and C1 |
 | D-3 | W-18 | A separate `assistant-sandbox` option, switched on before wakes | Yes | The sandbox rules have their own per-agent proof and no dependence on W2 |
 | D-4 | W-01 | Every conversation turn has only Cloudfield's tools: none of the agent's own shell, file or web tools | Yes | Every read is then a server method with a context level; Release 1's reads are server methods |
@@ -278,7 +278,7 @@ Open, with the lead's pick:
 | D-6 | W-02, W-13 | A wake's answer is recorded as a pick, never a card | Yes | One need, one row |
 | D-7 | W-02 | A person's prompt waits behind a running wake (at most 10 minutes, with Stop) instead of cancelling it | Wait | Cancelling on every prompt would starve wakes for a busy person |
 | D-8 | W-07 | The hold is active from W1's merge, outside both options | Yes | It only turns a pass into a card |
-| D-9 | W-07 | With the Assistant off, its button and phone tab stay and open the home | Yes | Plan A, row W; it changes what the guide says today, so the wording is the owner's |
+| D-9 | W-07 | With the Assistant off, its button and phone tab stay and open the home | Yes | Plan A, row W; it changes what the guide says today, so the wording is the owner's; shown to the owner with the W2 screens |
 | D-10 | W-03 | A reply from a Slack button is recorded as `connector`, not `person` | Connector | It arrives through the connector path and is held to the connector floor |
 | D-11 | W-03 | An Always allow reply is recorded as `person` with the voucher `always:<member>` | Person | The person's standing choice answered; inference excludes these |
 | D-12 | W-03 | Answers stored before W-03 keep a blank actor | Blank | No guess is recorded as fact |
@@ -288,13 +288,23 @@ Open, with the lead's pick:
 | D-16 | W-17 | A conversation open when the option is switched on counts as `outside` until New conversation | Keep | Plan C.4; the panel line offers Start fresh |
 | D-17 | W-17 | A fifth audience, `member`, for text only the member and their Assistant read | Add | A card's own reason would otherwise need a card |
 | D-18 | W-05 | Delete history includes the current conversation | Yes | One meaning, one button |
-| D-19 | W-08 | A tap on an Assistant watch notice opens its conversation item over the session | The item | The notice is a conversation item; its card has Open session |
+| D-19 | W-08 | A tap on an Assistant watch notice opens its conversation item over the session | The item | The notice is a conversation item; its card has Open session; shown to the owner with the W2 screens |
 | D-20 | W-11 | Standing block: 2,048 bytes for later prompts, 3,840 for W's sections on a context's first prompt (to measure) | These | Plan D.3 sets 2 KiB |
 | D-21 | W-11 | The brief's "since" is shared across a person's devices | Shared | One person, one "since" |
 | D-22 | W-04 | Budget limits are constants in W; a member's own values arrive with C-13 | Constants | No setting nobody can change |
 | D-23 | W-09 | "Uses the Assistant" means a prompt of the member's has been sent to it once and they have not turned it off | This | A member who never sent it a prompt gets no wakes and pays nothing |
 | D-24 | W-10 | One wake per session tree and context level | Keep | Plan C.4; the proof reports wakes per member per day |
 | D-25 | W-19 | The limit is 2 GiB (to measure) on the home and history; installs count in the member's share only; it follows `assistant-sandbox` | These | The member can shrink only the home and history |
+| D-26 | W-03, W-14 | Are connector answers changed by W? | Decided: unchanged; W-03 is built against the CLO-177 branch's answer checks | Connector answers keep their current checks |
+| D-27 | W-11, W-17 | Do the standing block and wake pack carry session titles? | Decided: no session titles | — |
+| D-28 | W-13 | Which picks are drawn hidden? | Decided: only question and permission picks; a proposed call is never hidden | — |
+| D-29 | W-17 | How does a forge user map to a member? | Decided: only through that member's own sign-in | The identity a session reports is shown, never used to raise an author's level (R-17-6) |
+| D-30 | W-10 | Which grant revoke cancels a member's running wake? | Decided: a revoke in any workspace | W-10 rule 5 |
+| D-31 | W-04 | Are answers and launches that pass without a card counted? | Decided: counted in W; the limit checks arrive with C1 and C2 | The counts exist before any limit reads them |
+| D-32 | W-12 | Where is a refused wake call kept? | Decided: on the wake's own list, not in the shadow record | — |
+| D-33 | W-17 | What does changing either server option do to open conversations? | Decided: every open conversation counts as `outside` until New conversation | As D-16 |
+| D-34 | W-16 | Where are the abilities the wake evals need added? | Decided: to the shared scripted Assistant, not to a W-own agent | One scripted Assistant for every suite |
+| D-35 | W-10 | What does a push for a failed start carry? | Decided: a fixed sentence; the error is shown in the app | The push leaves Cloudfield; the app shows the error as is |
 
 ## 6. Review record
 
@@ -353,15 +363,15 @@ Every new label, sentence, error and push text of release W, by part. Text in ba
 | W-05 | Divider | {n} earlier conversations were removed to stay under 100 MB |
 | W-05 | Divider | History deleted on {date} |
 | W-05 | New conversation confirmation, title | Start a new conversation? |
-| W-05 | New conversation confirmation, text | The assistant starts fresh. This conversation stays in your history above a divider. What the assistant already did stays done. |
+| W-05 | New conversation confirmation, text | Your Assistant starts fresh. This conversation stays in your history above a divider. What your Assistant already did stays done. |
 | W-05 | New conversation confirmation, button | Start new conversation |
-| W-05 | New conversation confirmation in a temporary conversation, text | The assistant starts fresh. This temporary conversation is deleted. What the assistant already did stays done. |
+| W-05 | New conversation confirmation in a temporary conversation, text | Your Assistant starts fresh. This temporary conversation is deleted. What your Assistant already did stays done. |
 | W-05 | Sheet title | Earlier conversations |
 | W-05 | Sheet row | {date} · {agent} · {n} messages |
 | W-05 | Sheet footer | {n} conversations · {size} · kept 90 days |
 | W-05 | Sheet button | Delete history |
-| W-05 | Delete confirmation, title | Delete your assistant history? |
-| W-05 | Delete confirmation, text | This deletes every conversation on this server, this one included: {n} conversations, {size}. It stops a turn that runs. The agent's vendor keeps what it already received under its own terms. What the assistant did stays in Activity. |
+| W-05 | Delete confirmation, title | Delete your Assistant history? |
+| W-05 | Delete confirmation, text | This deletes every conversation on this server, this one included: {n} conversations, {size}. It stops a turn that runs. The agent's vendor keeps what it already received under its own terms. What your Assistant did stays in Activity. |
 | W-05 | Delete confirmation, button | Delete history |
 | W-06 | Card state | Waits for you |
 | W-06 | Card state | Answered by {name} |
@@ -389,7 +399,7 @@ Every new label, sentence, error and push text of release W, by part. Text in ba
 | W-06 | Stored item title (server sentence) | A pull request's checks finished |
 | W-06 | Stored item title (server sentence) | Session details |
 | W-06 | Stored item title (server sentence) | Pull request details |
-| W-06 | Stored item title (server sentence) | The assistant prepared a pick |
+| W-06 | Stored item title (server sentence) | Your Assistant prepared a pick |
 | W-07 | Home heading | The Assistant is off |
 | W-07 | Home line | Decisions and running sessions stay here. Nothing runs for the Assistant until you turn it on. |
 | W-07 | Home button | Turn on |
@@ -414,7 +424,7 @@ Every new label, sentence, error and push text of release W, by part. Text in ba
 | W-08 | Screen-reader label on the outlined item | From your notification: {card's line} |
 | W-09 | Activity route (eligibility reason) | wakes are off on this server |
 | W-09 | Activity route (eligibility reason) | the Assistant is off: Settings → Assistant → Use the Assistant |
-| W-09 | Activity route (eligibility reason) | held since you turned the Assistant off: review what resumes in the Assistant |
+| W-09 | Activity route (eligibility reason) | held since you turned the Assistant off: review what resumes in Settings → Assistant, then choose Resume these |
 | W-09 | Activity route (eligibility reason) | the member has not used the Assistant |
 | W-09 | Activity route (eligibility reason) | paused at <time> from <via> |
 | W-09 | Activity route (eligibility reason) | the grant in workspace <ws> is revoked |
@@ -486,18 +496,19 @@ Every new label, sentence, error and push text of release W, by part. Text in ba
 | W-15 | Filter | How it ran |
 | W-15 | Filter | From |
 | W-15 | Filter | Outcome |
-| W-15 | Filter option, How it ran | any |
-| W-15 | Filter option, How it ran | card |
-| W-15 | Filter option, How it ran | rule |
-| W-15 | Filter option, How it ran | auto-approval |
-| W-15 | Filter option, How it ran | grant |
-| W-15 | Filter option, From | any |
-| W-15 | Filter option, From | your conversation |
-| W-15 | Filter option, From | a connector |
-| W-15 | Filter option, From | a wake |
-| W-15 | Filter option, Outcome | any |
-| W-15 | Filter option, Outcome | ok |
-| W-15 | Filter option, Outcome | error |
+| W-15 | Filter option, How it ran | Any |
+| W-15 | Filter option, How it ran | Card |
+| W-15 | Filter option, How it ran | Rule |
+| W-15 | Filter option, How it ran | Auto-approval |
+| W-15 | Filter option, How it ran | Grant |
+| W-15 | Filter option, How it ran | Turn |
+| W-15 | Filter option, From | Any |
+| W-15 | Filter option, From | Your conversation |
+| W-15 | Filter option, From | A connector |
+| W-15 | Filter option, From | A wake |
+| W-15 | Filter option, Outcome | Any |
+| W-15 | Filter option, Outcome | OK |
+| W-15 | Filter option, Outcome | Error |
 | W-15 | Filter button | Clear |
 | W-15 | Empty | Your Assistant has not changed anything yet. |
 | W-17 | Panel line | This conversation has read text from outside your team, so I ask before I send anything. |
@@ -517,7 +528,7 @@ Every new label, sentence, error and push text of release W, by part. Text in ba
 | W-04 | Assistant: 80% of its wake budget | Your Assistant prepared 80 of 100 times in 24 hours. |
 | W-10 | Assistant signed out | It cannot prepare picks until you sign it in again. |
 | W-10 | Assistant usage limit | Your Assistant's account hit its usage limit. It tries again at 10:15; your sessions' questions come to you meanwhile. |
-| W-10 | Assistant could not start | `<error as is>` |
+| W-10 | Assistant could not start | Open Cloudfield to see why. (the error, as is, is on the Needs you row) |
 
 ### Errors and refusals (shown as returned)
 | Part | Text |
@@ -562,7 +573,7 @@ Every new label, sentence, error and push text of release W, by part. Text in ba
 | W-14 | `limit must be between 0 and 100; 0 means 50` |
 | W-14 | `state %q: want waiting or answered` |
 | W-15 | `via must be assistant` |
-| W-15 | `approval must be grant, rule, auto or card` |
+| W-15 | `approval must be grant, rule, auto, card or turn` |
 | W-17 | `<method>: the result was not returned: recording what this conversation has read failed: <error>` |
 | W-17 | `assistant.ask: this conversation has read <a teammate's words \| text from outside your team \| your sessions>; start a new conversation in Cloudfield to ask from <connector>` |
 | W-18 | `cloudfield-server: assistant-wake needs assistant-sandbox: wake turns run only in the Assistant's sandbox; set assistant-sandbox=true or assistant-wake=false` (alternative) |
@@ -1459,7 +1470,7 @@ The level comes from g3's `contextlevel.EventLevel`; W-09 stores
 
 Eligibility reasons, in order: `wakes are off on this server`; `the Assistant
 is off: Settings → Assistant → Use the Assistant`; `held since you turned the
-Assistant off: review what resumes in the Assistant` (W-07's text); `the
+Assistant off: review what resumes in Settings → Assistant, then choose Resume these` (W-07's verb and button); `the
 member has not used the Assistant`; the wake hold's text (W-10); `paused at
 <time> from <via>`; `the grant in workspace <ws> is revoked`.
 
@@ -1578,6 +1589,8 @@ off or paused; a grant decides only what it may do alone."
 10. Workspace Pause by an admin and a live server Pause by the operator join
     the eligibility list and the cancel list with C-14; in W the operator's
     off is the `assistant-wake` option.
+11. A push for a failed start carries a fixed sentence; the error text is
+    shown in the app.
 
 **Today**
 
@@ -1840,7 +1853,7 @@ it did (g1).
 | No one-off for the agent (Codex in W) | `*NoOneOffError` | `skipped`, refund | `inbox` | hold `unsupported` until the agent changes; status line, no push |
 | Signed out | `Host.AssistantSignedIn(member, agent)` false for the stored agent at claim, or `*AgentNotReadyError` | `skipped` or `failed`, refund | `inbox` | hold `signed_out` until a sign-in is recorded; one push per 24 h |
 | Off | `ErrOff` | `skipped`, refund | `inbox` | nothing |
-| Capacity, container, directory limit (W-19) or adapter start error | any other `RunOneOff` error | `failed`, refund | `open`, `not_before` +5, +10, +20 min; after 3 attempts `inbox` | Needs you row with the error; one push per 24 h (`fault:start`) |
+| Capacity, container, directory limit (W-19) or adapter start error | any other `RunOneOff` error | `failed`, refund | `open`, `not_before` +5, +10, +20 min; after 3 attempts `inbox` | Needs you row with the error; one push per 24 h (`fault:start`) with the fixed body `Open Cloudfield to see why.` |
 | Usage limit | `Ended: usage_limit` | `failed`, charged | `inbox` | hold `usage_limit` for 60 minutes; one push per 24 h |
 | Deadline | `Ended: deadline` | `failed` (`the wake turn ran past 10 minutes and was stopped`) | unhandled `open`, backoff | Needs you row |
 | Started, then failed | `Ended: failed` | `failed`, charged | unhandled `open`, backoff | Needs you row with the error |
@@ -1914,6 +1927,9 @@ same facts; in W no push is held.
   `TestSignedOutHoldLiftsOnlyOnTheAgentsSignIn`.
 - `internal/store`: `TestWakePackHoldsOnlyTheMembersWokenEvents`.
 - `internal/memberevent`: `TestReleaseAtIsFiveMinutesOrHalfTheTimeToDeadline`.
+- `internal/push`: `TestStartFailurePushCarriesNoErrorText`: the push body
+  for a failed start is `Open Cloudfield to see why.`; the Needs you row
+  holds the error.
 - `internal/server` (end to end, R1-b's scripted Assistant, Claude Code):
   `TestWakeRunsForAClosedBatchAndSurvivesRestart` (acceptance step 6:
   restart mid-wake, no event lost, no second prompt, no second card, no
@@ -1975,7 +1991,7 @@ and W-07's home, W2), and `NoteWakeCall` that W-12's door gate calls.
 - Needs you item: `Your Assistant stopped preparing <session title> after 3 steps needed you: run.inject parked, run.inject parked, run.kill refused (<reason>).` with **Open**.
 - Push `Assistant signed out`: `It cannot prepare picks until you sign it in again.`
 - Push `Assistant usage limit`: `Your Assistant's account hit its usage limit. It tries again at 10:15; your sessions' questions come to you meanwhile.`
-- Push `Assistant could not start`: `<error as is>`.
+- Push `Assistant could not start`: `Open Cloudfield to see why.` The error, as is, is on the Needs you row.
 - Status line: `Wake turns are not available for <agent> yet.` (the `NoOneOffError` text is g1's).
 - End reasons: `the server restarted during this wake; it was not sent again`; `the wake turn ran past 10 minutes and was stopped`; `the wake turn prepared nothing for it`; `stopped after 3 steps in a row needed you`; `stopped after 10 steps needed you`; `you paused your Assistant`; `you revoked the grant in workspace <ws>`; `you turned the Assistant off`; `you stopped this wake`; `too old to prepare: closed at <time>`; `nothing left to prepare`.
 
@@ -3735,7 +3751,7 @@ it already draws (`reset` for the divider, `notice` for an item).
 4. **Delete history** deletes every conversation, the current one included, and the stored prompt text and replies of the queue, after a confirmation that names the count and size. It leaves a record with counts and dates only.
 5. Closed conversations older than 90 days, or past 100 MiB of closed conversations for the member, are removed oldest first, whole (both numbers to measure in the W proof); each removal shows as a counted divider ("3 earlier conversations were removed after 90 days"). The current conversation is never cut by retention.
 6. A temporary conversation is deleted when it ends (New conversation or an agent switch); its divider row says so and holds no text from it.
-7. A closed conversation keeps its messages, cards, marks (W-06), dividers, and its tool calls with their method, title, status and targets. Whether it also keeps tool result bodies (output, content and raw results) is decision D-W05-1.
+7. A closed conversation keeps its messages, cards, marks (W-06), dividers, and its tool calls with their method, title, status and targets. It keeps no tool result bodies (output, content and raw results): they are dropped when the conversation closes.
 8. Every item a client reads carries the context level of the context it came from (W-17's record, read at read time).
 
 **Today**
@@ -3807,9 +3823,7 @@ Continuation record (first line of a log that follows earlier history):
 log", which the Assistant service routes to segments. Only the Assistant
 service creates such logs.
 
-What a closed segment holds (rule 7, D-W05-1):
-- **Keep** (one answer): the segment is the renamed `items.jsonl`, as written.
-- **Drop bodies** (the other answer): at rotation the segment is written by copying each item with `ToolCall` output, content and raw fields and `Item.Raw` cleared and `Truncated` set, then the live file is removed. Rotation step 2 below becomes "copy, sync, remove" instead of "rename"; nothing else changes. A cut tool call draws as it does today after `shrink`.
+What a closed segment holds (rule 7): at rotation the segment is written by copying each item with `ToolCall` output, content and raw fields and `Item.Raw` cleared and `Truncated` set, then the live file is removed (rotation step 2 below). A cut tool call draws as it does today after `shrink`.
 
 Table (provisional migration):
 
@@ -3944,7 +3958,7 @@ type HistoryRemoved func(ctx context.Context, member domain.MemberID, generation
 **Server checks** (rotation in `resetLocked`, under `m.op` and `m.reset`, after the session stops and before the generation bumps)
 
 1. Read the last seq and byte size of `items.jsonl` (read-only open) and store that seq as `assistant_sessions.last_seq`. Failure: `assistant: keep the conversation: read items.jsonl: <err>` or `assistant: keep the conversation: store the last seq: <err>`; nothing is moved and the reset stops there.
-2. A temporary conversation: remove `items.jsonl` and go to 3 with `removed_by = 'temporary'`. Otherwise rename (or, under "drop bodies", copy without bodies) `items.jsonl` to `history/<generation>.jsonl` and sync the directory. Failure: `assistant: keep the conversation: move it to history: <err>`.
+2. A temporary conversation: remove `items.jsonl` and go to 3 with `removed_by = 'temporary'`. Otherwise copy `items.jsonl` without tool result bodies to `history/<generation>.jsonl`, sync it and the directory, and remove `items.jsonl`. Failure: `assistant: keep the conversation: move it to history: <err>`.
 3. One transaction: close the conversation row (`last_seq`, `bytes`, `ended_at`, `end_reason`, and `state = 'removed'` for a temporary one), delete a temporary conversation's card rows that are not running, bump the generation, delete prompt keys (`ResetAssistantSession`), insert the next conversation row. Failure: `assistant: keep the conversation: record it: <err>`.
 4. `CreateLogAfter(items.jsonl, last_seq)` and append the `reset` item with its `AssistantConversationMark`.
 5. Retention runs after the reset, outside the member's lock; a failure is logged and shown in Settings → Assistant (W2) as the real error, and is tried again at the next reset.
@@ -3970,7 +3984,8 @@ With W's switch off, New conversation removes the live log as today, but the nex
 - `internal/assistant` `TestDeleteHistoryRemovesEveryConversation`: files, queue rows and decided card rows are gone; rows keep counts only.
 - `internal/assistant` `TestHistoryRetentionRemovesOldestWholeAndCounts`.
 - `internal/assistant` `TestTemporaryConversationDeletedAtItsEnd`.
-- `internal/assistant` `TestClosedConversationKeepsCallsAndTargets`: a closed segment's tool calls keep method, title, status and targets; under "drop bodies" also `TestClosedConversationKeepsNoToolResultBody`.
+- `internal/assistant` `TestClosedConversationKeepsCallsAndTargets`: a closed segment's tool calls keep method, title, status and targets.
+- `internal/assistant` `TestClosedConversationKeepsNoToolResultBody`: a closed segment holds no tool call output, content or raw field and no `Item.Raw`.
 - `internal/assistant` `TestHistoryOffStartsAfterLastSeq`.
 - `internal/assistant` `TestSeqFloorStoredBeforeLogRemoved`.
 - `internal/assistant` `TestTemporaryConversationCardsDeletedAtItsEnd`.
@@ -3984,7 +3999,7 @@ With W's switch off, New conversation removes the live log as today, but the nex
 
 The e2e specs run the server with R1-b's scripted Assistant (`AETHER_FAKE_ASSISTANT`, `acp-mock --assistant`) so rotation happens on the real server; whether the dashboard suite's harness passes that variable is **not verified**; if it cannot, the specs play frames as `web/e2e/assistant-script.ts` does and the Go tests above hold the server rules.
 
-**Size**: about 1,900 lines with D-W05-1 "keep", 2,050 with "drop bodies" (the copy at rotation and its test). W1 about 1,440 (Go 700, Go tests 650, divider row and its unit test 90), plus 150 under "drop bodies"; W2 about 460 (sheet and panel 240, specs 140, docs 80). Plan: 850. The plan carried the first plan's figure for "keep the log and page it"; this adds the segments and seq floor (one growing file is indexed from its first byte on each read-only open), retention, temporary deletion, crash recovery and Delete history across four stores.
+**Size**: about 2,050 lines. W1 about 1,590 (Go 700, Go tests 650, divider row and its unit test 90, the copy without bodies at rotation and its test 150); W2 about 460 (sheet and panel 240, specs 140, docs 80). Plan: 850. The plan carried the first plan's figure for "keep the log and page it"; this adds the segments and seq floor (one growing file is indexed from its first byte on each read-only open), retention, temporary deletion, crash recovery and Delete history across four stores.
 
 **Order**: needs nothing in W. Needed by W-06 (item seqs), W-08 (links to seqs), M-10 (`HistoryReader`), M's flush turn (`OnBeforeContextReplaced`), W-19 (layout). Reads W-17's store for levels (both in W1; without W-17's rows every frame reads `outside`). Server part can start before the seams (acphost, new files, a new table; `assistant.go` is W's). One builder owns `internal/acphost/*` and `internal/assistant/history.go`; the W2 web builder owns `history-sheet.tsx` and the panel edit.
 
@@ -3992,16 +4007,16 @@ The e2e specs run the server with R1-b's scripted Assistant (`AETHER_FAKE_ASSIST
 
 **Decisions for the liaison**
 
-1. **D-W05-1**: does a closed conversation keep tool result bodies? Either answer is the small change above. Pick: drop bodies at close; a closed conversation keeps what was said and done, not what was read.
+1. **D-W05-1** (decided): a closed conversation keeps no tool result bodies; they are dropped at close. A closed conversation keeps what was said and done, not what was read.
 2. Delete history includes the current conversation. Pick: yes; one meaning, one button.
 
 **Wording to confirm**
 
 - Header button: **Earlier conversations**.
 - Divider: "New conversation · {date, time}"; "Switched to {agent} · {date, time}"; "Temporary conversation · deleted when it ended"; "{n} earlier conversations were removed after 90 days"; "{n} earlier conversations were removed to stay under 100 MB"; "History deleted on {date}".
-- New conversation confirmation: title "Start a new conversation?", text "The assistant starts fresh. This conversation stays in your history above a divider. What the assistant already did stays done.", button **Start new conversation**. In a temporary conversation: "The assistant starts fresh. This temporary conversation is deleted. What the assistant already did stays done."
+- New conversation confirmation: title "Start a new conversation?", text "Your Assistant starts fresh. This conversation stays in your history above a divider. What your Assistant already did stays done.", button **Start new conversation**. In a temporary conversation: "Your Assistant starts fresh. This temporary conversation is deleted. What your Assistant already did stays done."
 - Sheet title "Earlier conversations"; row "{date} · {agent} · {n} messages"; footer "{n} conversations · {size} · kept 90 days"; button **Delete history**.
-- Delete confirmation: title "Delete your assistant history?", text "This deletes every conversation on this server, this one included: {n} conversations, {size}. It stops a turn that runs. The agent's vendor keeps what it already received under its own terms. What the assistant did stays in Activity.", button **Delete history**.
+- Delete confirmation: title "Delete your Assistant history?", text "This deletes every conversation on this server, this one included: {n} conversations, {size}. It stops a turn that runs. The agent's vendor keeps what it already received under its own terms. What your Assistant did stays in Activity.", button **Delete history**.
 - Errors: as in Server checks.
 
 **Docs** (W2): `docs/assistant.md` "Conversations" is rewritten (H.3 names W): history is kept across New conversation and agent switches, paged, kept 90 days or 100 MB, temporary conversations deleted at their end, what a closed conversation keeps, Delete history. `docs/privacy.md` "The assistant": `history/`, `one-offs/`, and what Delete history removes and keeps.
@@ -4178,7 +4193,7 @@ Reading (`assistant.subjects`, served to the member's own clients; on the tool s
 
 Tool result cards: after `Caller.Call` succeeds for a method in `result_cards.go`, its single subject is written with `Source: tool`, `Event: result`, `Key: "tool:" + turn id + ":" + n` (n counts the turn's single-subject reads from 1); a read outside a running turn, and the fifth and later in one turn, write nothing (the reads line lists every read). The map holds methods whose result names one session or one pull request (for example `run.get`; R1's pull request reads by name, list **not verified** until R1 merges).
 
-**Server sentences** (the stored `Title`, from `Event` alone): "A session needs your input", "A session asks you a question", "A session asks for a permission", "A session needs you", "A session finished: review the result", "A session failed", "A pull request merged", "A pull request's checks finished", "Session details", "Pull request details", "The assistant prepared a pick".
+**Server sentences** (the stored `Title`, from `Event` alone): "A session needs your input", "A session asks you a question", "A session asks for a permission", "A session needs you", "A session finished: review the result", "A session failed", "A pull request merged", "A pull request's checks finished", "Session details", "Pull request details", "Your Assistant prepared a pick".
 
 **Named tests**
 
@@ -4506,11 +4521,11 @@ refused with `assistant.brief.seen: at is after the server's time`.
 
 | Part | W1 | W2 | Total (plan) | Risk | Needs | Earliest start |
 |---|---|---|---|---|---|---|
-| W-05 | 1,440 (1,590 if D-W05-1 drops bodies) | 460 | 1,900 / 2,050 (850) | high | W-17 store (W1) for levels; S5 for W2 | wave 1 day 1 (server) |
+| W-05 | 1,590 | 460 | 2,050 (850) | high | W-17 store (W1) for levels; S5 for W2 | wave 1 day 1 (server) |
 | W-06 | 0 | 2,100 | 2,100 (1,300) | normal in the plan; stored data and an access check, so two reviewers advised | W-05, W-13 core, W-03 | W2, after CLO-177 for question versions |
 | W-08 | 0 | 600 | 600 (250) | normal | W-06, W-05 | W2, after W-06's writer |
 | W-11 | 800 | 250 | 1,050 (700) | normal | S4, W-04, W-17; S5 for W2 | after S4 |
-| **Group** | **2,240 (2,390)** | **3,410** | **5,650 / 5,800 (3,100)** | | | |
+| **Group** | **2,390** | **3,410** | **5,800 (3,100)** | | | |
 
 The requirements added before the build add 155 lines in W1 and 95 in W2 to these sizes (section 1 has the totals).
 
@@ -5015,7 +5030,7 @@ writer and brief (W-06, W-11), CLO-177 merged. `assistant.handled`, the CLI
 and `handled.tsx` are new files and start once W1's `shadow.List` exists.
 Three builders: server and CLI (`internal/`, `cmd/`); web (`web/src/`);
 specs and seed tool (`web/e2e/`, `internal/store/storetest/seedshadow`).
-Needed by W-16's proof, C-07 (Overrule on a Handled row), C-11, D-09
+Needed by W-16's proof, C-07 (Overrule on a Handled for you row), C-11, D-09
 (**Why?** on a row).
 
 **Interfaces**: offers `protocol.AssistantPick` (built only from
@@ -5066,7 +5081,7 @@ pointing to it.
    entries made by their Assistant, newest first, in pages, with the
    Assistant on or off.
 2. Each row shows what let the call run (`grant` with grant id and version,
-   `rule` with rule id, `auto`, `card` with card id; written by W-03) and
+   `rule` with rule id, `auto`, `card` with card id, `turn` with the entry id of the conversation turn that made the call; written by W-03) and
    where it came from (`person` turn, `connector:<id>`, `wake:<batch>`).
 3. A member sees only their own Assistant's entries in this view, whatever
    their role.
@@ -5114,7 +5129,7 @@ RuleID       string `json:"rule_id,omitempty"`   // W-03's column
 CardID       string `json:"card_id,omitempty"`
 // AuditListParams gains
 Via      string `json:"via,omitempty"`      // "assistant" only; other values refused
-Approval string `json:"approval,omitempty"` // grant | rule | auto | card
+Approval string `json:"approval,omitempty"` // grant | rule | auto | card | turn
 ```
 
 ```sql
@@ -5125,13 +5140,14 @@ Row fields drawn: time; action (the method's label from the dashboard's
 action list, `web/src/lib/assistant-actions.ts`, S1-derived); target as a
 link (session, question, pull request); workspace; how it ran; where it came
 from; the need (a link to the item); outcome (`ok`, or `error <code>`).
-Filters: workspace, **How it ran** (any, card, rule, auto-approval, grant),
-**From** (any, your conversation, a connector, a wake), **Outcome** (any, ok,
-error). Paging: `next_before` with **Load more**.
+Filters: workspace, **How it ran** (Any, Card, Rule, Auto-approval, Grant,
+Turn: a call made inside your own live conversation turn; sent as the wire
+values `card`, `rule`, `auto`, `grant`, `turn`), **From** (Any, Your
+conversation, A connector, A wake), **Outcome** (Any, OK, Error). Paging: `next_before` with **Load more**.
 
 **Server checks** (`auditList`, in addition to today's):
 1. `via` other than `assistant` → `via must be assistant`.
-2. `approval` outside the CHECK list → `approval must be grant, rule, auto or card`.
+2. `approval` outside the CHECK list → `approval must be grant, rule, auto, card or turn`.
 3. `via=assistant` forces `Mine` (the caller's own entries).
 
 **Named tests** (all W2)
@@ -5169,7 +5185,7 @@ Activity, writes only.)
 - From: "Your conversation" · "<client> connector" · "A wake at <time>"
 - Filters: **How it ran**, **From**, **Outcome**; options above; **Clear**
 - Empty: "Your Assistant has not changed anything yet."
-- Errors: "via must be assistant"; "approval must be grant, rule, auto or card"
+- Errors: "via must be assistant"; "approval must be grant, rule, auto, card or turn"
 - CLI: `--assistant` help "only your Assistant's entries"; column `APPROVAL`
 
 **Docs** (W2): `docs/assistant.md` "See what it did": one paragraph on
@@ -5341,7 +5357,8 @@ Evidence: each step's `NN-name.png` at desktop, 360 and 430, `cli-transcript.txt
 
 No real vendor account is used, so no price is measured. The proof states:
 - wake turns per member over the proof, and per active day as W-10's batch
-  rules give them on a replay of one recorded day of `member_events` (a read, no model);
+  rules give them when the proof's seeded `member_events` are run through those
+  rules (no model; no live server's data is read);
 - bytes sent to the agent per wake and tool calls per wake, from the
   one-off logs (not verified that the log holds the whole
   prompt; if it does not, W-10 records the prompt's size);
