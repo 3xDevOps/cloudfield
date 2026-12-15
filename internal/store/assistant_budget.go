@@ -18,6 +18,10 @@ const (
 	BudgetLaunch BudgetKind = "launch"
 )
 
+func (k BudgetKind) known() bool {
+	return k == BudgetWake || k == BudgetAnswer || k == BudgetLaunch
+}
+
 // BudgetWindow is how long a charge counts toward its limit.
 const BudgetWindow = 24 * time.Hour
 
@@ -91,6 +95,9 @@ func chargeBudget(ctx context.Context, tx *sql.Tx, c BudgetCharge, limit int) (b
 	if limit < 1 {
 		return false, 0, fmt.Errorf("store: budget limit must be at least 1, not %d", limit)
 	}
+	if !c.Kind.known() {
+		return false, 0, fmt.Errorf("store: charge budget of %s: unknown kind %q", c.Member, c.Kind)
+	}
 	at, err := encodeTime(c.At)
 	if err != nil {
 		return false, 0, fmt.Errorf("store: charge %s budget: %w", c.Kind, err)
@@ -161,6 +168,8 @@ func (d *DB) BudgetUse(ctx context.Context, member domain.MemberID, at time.Time
 			use.Launches += n
 		case BudgetAnswer:
 			use.Answers[root] += n
+		default:
+			return use, fmt.Errorf("store: budget use of %s: unknown kind %q", member, kind)
 		}
 	}
 	if err = rows.Err(); err != nil {

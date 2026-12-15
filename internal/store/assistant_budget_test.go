@@ -178,3 +178,25 @@ func TestBudgetNoticeSentOncePerDay(t *testing.T) {
 		t.Fatalf("unknown member = %v; want ErrNotFound", err)
 	}
 }
+
+// A charge of a kind the budget does not count is refused, even at a full
+// limit, and a stored one fails the read instead of vanishing from it.
+func TestBudgetRefusesAnUnknownKind(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	m := mustCreateMember(t, db)
+	if charged, _, err := db.ChargeBudget(ctx, BudgetCharge{Member: m.ID, Kind: BudgetWake, Ref: "wkb-1", At: budgetT0}, 1); err != nil || !charged {
+		t.Fatalf("wake charge = %v, %v", charged, err)
+	}
+	if charged, _, err := db.ChargeBudget(ctx, BudgetCharge{Member: m.ID, Kind: "nap", Ref: "wkb-2", At: budgetT0}, 1); err == nil || charged {
+		t.Fatalf("unknown kind at a full limit = %v, %v; want refused with an error", charged, err)
+	}
+	if _, err := db.db.ExecContext(ctx, `INSERT INTO assistant_budget_charges (member_id, kind, ref, at) VALUES (?, 'nap', 'wkb-3', ?)`,
+		m.ID, budgetT0.UnixNano()); err != nil {
+		t.Fatal(err)
+	}
+	if use, err := db.BudgetUse(ctx, m.ID, budgetT0); err == nil {
+		t.Fatalf("use with an unknown charge = %+v; want an error", use)
+	}
+}
