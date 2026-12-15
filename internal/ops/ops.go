@@ -423,6 +423,7 @@ var Ops = slices.Concat(
 	askOps,
 	assistantOps,
 	preferenceOps,
+	pullRequestOps,
 )
 
 // RegisterConnector adds to srv the ops a ChatGPT or Claude connector

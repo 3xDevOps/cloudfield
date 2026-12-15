@@ -96,6 +96,8 @@ var assistantReads = map[string]bool{
 	protocol.MethodTerminalStatus: true,
 	protocol.MethodGrantGet:       true,
 	protocol.MethodCeilingGet:     true,
+
+	protocol.MethodPRDetails: true,
 }
 
 type auditNoteKey struct{}

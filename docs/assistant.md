@@ -446,6 +446,22 @@ session content; start a new conversation in Cloudfield to ask from <connector>`
 and a connector prompt already queued fails with that error when its turn
 comes.
 
+**Pull requests** (`aether_pull_request`, method `pr.details`): a pull
+request's state, head commit, additions, deletions, changed files and the
+check runs on its head, with their ids; with `files`, its changed files, 100 a
+page, without credential files. Name a session (`run_id`) for the latest pull
+request it recorded, which needs what `run.pr.feedback` on that session needs:
+you see the session, and its agent login is yours or shared with you. Or name
+a `repository` and `number` in the GitHub origin of a workspace you can see;
+any other repository answers `not found: only a workspace's own repository`.
+Every read uses your own GitHub sign-in, read again on each call, so signing
+out or switching accounts applies to the next read; `read_as` names the
+account, and `account` says `session` when you launched the session, `you`
+otherwise. Each read costs one extra GitHub API request to verify the
+sign-in. Without one it fails with the real error and `connect GitHub in
+Settings → GitHub or with cloudfield github connect`
+([Connect GitHub](environment-home.md#connect-github)).
+
 ## Approve an action
 
 An action that asks waits for you. The panel shows a card, **Approve this
