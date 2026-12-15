@@ -33,6 +33,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/mirror"
 	"github.com/3xDevOps/cloudfield/internal/ompbroker"
 	"github.com/3xDevOps/cloudfield/internal/profile"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/secretstore"
 	"github.com/3xDevOps/cloudfield/internal/signing"
@@ -401,6 +402,10 @@ type Scheduler struct {
 	// assistant container. Guarded by mu; an entry changes only under the
 	// member's assistantLock.
 	assistantNetworks map[domain.MemberID]io.Closer
+	// assistantDisks holds the last measure of each member's Assistant
+	// directory. Guarded by mu; an entry changes only under the member's
+	// assistantLock.
+	assistantDisks map[domain.MemberID]protocol.AssistantDisk
 	// unstartableImages maps a saved environment image that failed to start
 	// a session container to the cause. Guarded by mu.
 	unstartableImages map[string]string
