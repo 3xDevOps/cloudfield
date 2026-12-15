@@ -114,7 +114,12 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 			if c := s.confiner(); c != nil {
 				conf, confined, confErr := c.Sandbox(ctx, r.ID)
 				if confErr != nil {
+					// A run ever marked stays confined until a start decides again.
 					slog.Warn("scheduler: recovery: read the session's confinement", "run", r.ID, "error", confErr)
+					if confined, confErr = c.EverMarked(ctx, r.ID); confErr != nil {
+						slog.Warn("scheduler: recovery: read whether the session was carried", "run", r.ID, "error", confErr)
+					}
+					conf = carry.Confinement{Confined: confined}
 				}
 				if confined {
 					s.recoveredConfined.Store(r.ID, conf)
@@ -1222,10 +1227,11 @@ func containerHome(env []string) string {
 }
 
 // recoveredConfinement is the stored confinement recovery read for run
-// when it is that of sandbox, the one the record names.
+// when it is that of sandbox, the one the record names, or when it names
+// no sandbox, as for a run taken as confined because it was ever marked.
 func (s *Scheduler) recoveredConfinement(run domain.RunID, sandbox string) carry.Confinement {
 	if v, ok := s.recoveredConfined.Load(run); ok {
-		if c := v.(carry.Confinement); sandbox != "" && string(c.Sandbox) == sandbox {
+		if c := v.(carry.Confinement); c.Sandbox == "" || sandbox != "" && string(c.Sandbox) == sandbox {
 			return c
 		}
 	}
