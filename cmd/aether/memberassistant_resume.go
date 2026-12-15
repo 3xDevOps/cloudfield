@@ -15,7 +15,7 @@ import (
 const memberAssistantResumeUsage = "usage: cloudfield member assistant resume [--digest <digest>]"
 
 // memberAssistantResume implements `aether member assistant resume`:
-// without --digest it lists what the hold kept since the caller turned the
+// without --digest it lists what the hold keeps since the caller turned the
 // Assistant off; with the digest that list printed, it resumes them.
 func memberAssistantResume(args []string) error {
 	fs := newFlagSet("member assistant resume")
@@ -29,7 +29,24 @@ func memberAssistantResume(args []string) error {
 	return withControl(func(c *protocol.Client) error { return assistantResume(c, os.Stdout, *digest) })
 }
 
+// assistantResume prints what the hold keeps, read from assistant.status,
+// or with digest resumes it through assistant.resume.
 func assistantResume(c *protocol.Client, w io.Writer, digest string) error {
+	if digest == "" {
+		var st protocol.AssistantStatus
+		if err := c.Call(protocol.MethodAssistantStatus, nil, &st); err != nil {
+			return err
+		}
+		switch {
+		case st.Resume != nil:
+			return printResume(w, *st.Resume)
+		case !st.UseAssistant:
+			_, err := fmt.Fprintln(w, "the assistant is off: turn on Settings → Assistant → Use the Assistant, then resume what it kept")
+			return err
+		}
+		_, err := fmt.Fprintln(w, "nothing is held")
+		return err
+	}
 	var res protocol.AssistantResumeResult
 	err := c.Call(protocol.MethodAssistantResume, protocol.AssistantResumeParams{Digest: digest}, &res)
 	var rpcErr *protocol.Error
@@ -45,14 +62,11 @@ func assistantResume(c *protocol.Client, w io.Writer, digest string) error {
 	if err != nil {
 		return err
 	}
-	switch {
-	case res.Resumed:
-		_, err = fmt.Fprintln(w, "resumed: your rules, grants and auto-approval apply again")
-	case res.Resume == nil:
-		_, err = fmt.Fprintln(w, "nothing is held")
-	default:
-		err = printResume(w, *res.Resume)
+	line := "nothing is held"
+	if res.Resumed {
+		line = "resumed: your rules, grants and auto-approval apply again"
 	}
+	_, err = fmt.Fprintln(w, line)
 	return err
 }
 
