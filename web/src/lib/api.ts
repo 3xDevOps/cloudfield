@@ -253,7 +253,8 @@ import type {
   WorkspaceImportResult,
 } from '@/lib/run-repository-types'
 import type { AssistantAccount, AssistantRule, AssistantSettings, AssistantSettingsParams, AssistantStartParams, AssistantStatus, ViewContext } from '@/lib/assistant-types'
-import type { KnowledgeItemResult, KnowledgeListResult, KnowledgeShowResult, KnowledgeState, KnowledgeSupersedeParams, KnowledgeWriteParams } from '@/lib/knowledge-types'
+import { memoryMethods } from '@/lib/api-memory'
+import type { KnowledgeItemResult,KnowledgeListResult, KnowledgeShowResult, KnowledgeState, KnowledgeSupersedeParams, KnowledgeWriteParams } from '@/lib/knowledge-types'
 import type { SessionHistory, SessionItem, SessionLease } from '@/lib/session-types'
 
 const API_BASE = '/api/v1'
@@ -1229,6 +1230,7 @@ export const api = {
   preferenceAdd: (params: PreferenceAddParams) => call<PreferenceResult>('preference.add', params),
   preferenceUpdate: (params: PreferenceUpdateParams) => call<PreferenceResult>('preference.update', params),
   preferenceDelete: (id: string, expect: PreferenceExpect = {}) => call<PreferenceDeleteResult>('preference.delete', { id, ...expect }),
+  ...memoryMethods(call),
   memberExport: (params: MemberExportParams) => call<MemberExportResult>('member.export', params),
   memberImport: (params: MemberImportParams) => call<MemberImportResult>('member.import', params),
   memberSignInsExport: (params: MemberSignInsExportParams) => call<MemberSignInsExportResult>('member.signins.export', params),

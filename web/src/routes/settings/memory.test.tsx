@@ -48,6 +48,14 @@ describe('memory in settings', () => {
     seed()
   })
 
+  it("keeps today's preferences page while the assistant-memory feature is not announced", async () => {
+    const client = show([pref()])
+    expect(await screen.findByText('Prefer table output')).toBeDefined()
+    expect(screen.getByText('Add a preference')).toBeDefined()
+    expect(screen.queryByText('Assistant memory · only you can read it.')).toBeNull()
+    expect(client.assistantMemoryList).not.toHaveBeenCalled()
+  })
+
   it('is a Settings category only where the server has preferences', async () => {
     useStore.setState({ capabilities: { gateway: 'remote', methods: ['preference.list'], ws: [] } })
     const client = fakeApi({ preferenceList: vi.fn(async () => ({ preferences: [pref()], enabled: true })) })
