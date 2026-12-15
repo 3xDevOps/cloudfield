@@ -9,12 +9,16 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runrepo"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // assistantFilesSocket serves the member's assistant tool socket, with
@@ -51,12 +55,19 @@ func assistantFilesSocket(t *testing.T, files map[string]string) (string, protoc
 			t.Fatal(err)
 		}
 	}
+	return assistantSocket(t, e, e.member.ID), protocol.FilesTreeParams{WorkspaceID: string(e.ws.ID), RunID: string(e.run.ID)}, checkout
+}
+
+// assistantSocket serves member's assistant tool socket, with
+// assistant-access on, in front of e's server.
+func assistantSocket(t *testing.T, e *testEnv, member domain.MemberID) string {
+	t.Helper()
 	sock := filepath.Join(t.TempDir(), "a.sock")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := &tools.Server{Caller: e.srv.AssistantLocal(e.member.ID), Member: string(e.member.ID), Access: true,
+	srv := &tools.Server{Caller: e.srv.AssistantLocal(member), Member: string(member), Access: true,
 		AdmitRead: func(context.Context, string) (func(), *protocol.Error) { return func() {}, nil }}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
@@ -67,7 +78,7 @@ func assistantFilesSocket(t *testing.T, files map[string]string) (string, protoc
 			t.Errorf("Serve: %v", err)
 		}
 	})
-	return sock, protocol.FilesTreeParams{WorkspaceID: string(e.ws.ID), RunID: string(e.run.ID)}, checkout
+	return sock
 }
 
 const testPrivateKey = "-----BEGIN OPENSSH PRIVATE KEY-----\nAAAAtestonly\n-----END OPENSSH PRIVATE KEY-----\n"
@@ -199,5 +210,46 @@ func TestAPathOutsideTheCheckoutIsRefusedByTheServer(t *testing.T) {
 	var raw json.RawMessage
 	if err := coordtransport.Call(t.Context(), sock, protocol.MethodFilesRead, protocol.FilesReadParams{WorkspaceID: at.WorkspaceID, RunID: at.RunID, Path: "README.md"}, &raw); err != nil {
 		t.Fatalf("files.read README.md = %v", err)
+	}
+}
+
+// statusSession is a session whose checkout answers git through exec,
+// with the commands it was asked to run.
+func statusSession(t *testing.T, exec runrepo.ExecFunc) (*testEnv, func() []string) {
+	t.Helper()
+	fixture, _ := newNativeRepoFixture(t)
+	var mu sync.Mutex
+	var commands []string
+	fixture.native = runrepo.New(func(ctx context.Context, id runtime.ID, argv []string, dir string) (int, string, string, error) {
+		mu.Lock()
+		commands = append(commands, strings.Join(argv, " "))
+		mu.Unlock()
+		if slices.Contains(argv, "gh") {
+			return 1, "", "", nil
+		}
+		return exec(ctx, id, argv, dir)
+	})
+	e := newTestEnv(t, func(c *Config) { c.Services.RunRepo = fixture })
+	return e, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(commands)
+	}
+}
+
+// TestAssistantGitStatusRunsOnlyGit: run.git.status on the assistant's
+// socket answers from git in the session's checkout and runs no gh
+// command.
+func TestAssistantGitStatusRunsOnlyGit(t *testing.T) {
+	e, commands := statusSession(t, repoLocalExec)
+	sock := assistantSocket(t, e, e.member.ID)
+	var status protocol.RunGitStatusResult
+	if err := coordtransport.Call(t.Context(), sock, protocol.MethodRunGitStatus, protocol.RunGitStatusParams{RunID: string(e.run.ID)}, &status); err != nil || status.Branch != "main" {
+		t.Fatalf("run.git.status = %+v, %v; want branch main", status, err)
+	}
+	for _, c := range commands() {
+		if !strings.Contains(c, " git ") || strings.Contains(c, " gh ") {
+			t.Errorf("run.git.status ran %q, want git only", c)
+		}
 	}
 }

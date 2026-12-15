@@ -243,6 +243,11 @@ func (s *Server) runGitStatus(ctx context.Context, member domain.MemberID, raw j
 		result.Error = repoError(err)
 		return result, nil
 	}
+	// The assistant's status reads the checkout only: the GitHub login
+	// lookup goes over the network, and the assistant receives no identity.
+	if fromAssistant(ctx) {
+		return result, nil
+	}
 	result.Identity, err = call.native.Identity(ctx, call.execution)
 	if err != nil {
 		// A missing GitHub login does not hide otherwise useful local Git
