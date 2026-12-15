@@ -324,6 +324,7 @@ func TestConfinedRunGitPushGoesToTheEndpoint(t *testing.T) {
 		return result, perr
 	}
 	endpoint := "http://git.cloudfield.internal/" + string(c.ws.ID) + ".git"
+	repoGit(t, c.dir, "remote", "add", "origin", endpoint)
 	if _, perr := push("https://github.com/acme/app.git"); perr == nil || perr.Code != protocol.CodeDenied || perr.Message != "run.git.push: a carried session pushes only to "+endpoint {
 		t.Fatalf("push to GitHub: %+v", perr)
 	}
