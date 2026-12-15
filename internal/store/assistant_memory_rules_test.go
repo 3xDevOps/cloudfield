@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/memstore"
 )
@@ -72,5 +73,45 @@ func TestRuleEntriesFollowTheirRules(t *testing.T) {
 	}
 	if n := count(t, db, `SELECT COUNT(*) FROM member_rules WHERE member_id = ? AND words LIKE '%migrations%'`, m.ID); n != 0 {
 		t.Fatalf("%d rules still hold the forgotten words", n)
+	}
+}
+
+func TestOverflowHeldAcrossForget(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	m := mustCreateMember(t, db)
+	left, err := db.AddMemberRule(ctx, judged(m.ID, "ask me before touching the billing code"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := db.AddMemberRule(ctx, judged(m.ID, "ask me before merging anything"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.SetUnloadedRules(ctx, m.ID, []string{left.ID}); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []*MemberRule{left, loaded} {
+		e, gerr := db.GetMemoryEntry(ctx, m.ID, r.EntryID, memstore.AudiencePage)
+		if gerr != nil {
+			t.Fatal(gerr)
+		}
+		if _, err = db.ForgetMemoryEntry(ctx, m.ID, e.ID, e.Version, memstore.PurgeForget, "dev-phone",
+			func([]memstore.PurgedEntry) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	held, err := db.GetMemberRule(ctx, m.ID, left.ID)
+	if err != nil || held.State != "active" || !held.Held || held.Enforcement != "enforced" || string(held.Predicate) != "{}" || held.Words != "" {
+		t.Fatalf("the left-out rule after Forget = %+v, %v; want a held restriction with predicate {}", held, err)
+	}
+	gone, err := db.GetMemberRule(ctx, m.ID, loaded.ID)
+	if err != nil || gone.State != "retired" || gone.EndedReason != "forgotten" {
+		t.Fatalf("the loaded judged rule after Forget = %+v, %v; want it ended", gone, err)
+	}
+	gate, err := db.EnforcedNarrowings(ctx, m.ID, time.Now())
+	if err != nil || len(gate) != 1 || gate[0].ID != left.ID {
+		t.Fatalf("gate rules = %+v, %v; want the held restriction until Lift", gate, err)
 	}
 }

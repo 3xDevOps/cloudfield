@@ -48,6 +48,18 @@ func (r *ruleStore) EnforcedNarrowings(_ context.Context, member domain.MemberID
 	}
 	var out []store.MemberRule
 	for _, x := range r.rules {
+		if x.Member == member && x.Enforcement == protocol.MemberRuleEnforced {
+			out = append(out, x)
+		}
+	}
+	return out, nil
+}
+
+func (r *ruleStore) ListMemberRules(_ context.Context, member domain.MemberID, _ store.RuleList) ([]store.MemberRule, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []store.MemberRule
+	for _, x := range r.rules {
 		if x.Member == member {
 			out = append(out, x)
 		}

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -218,9 +219,10 @@ func (d *DB) RulesForMemory(ctx context.Context, member domain.MemberID, now tim
 }
 
 // HoldRuleForForgetTx runs in the transaction that forgets member's entry
-// entryID. An active enforced narrowing keeps its restriction with no
-// words until the member lifts it; any other rule is retired with its
-// words cleared. Run again, it does the same.
+// entryID. An active enforced narrowing, or a judged one the latest
+// MEMORY.md left out (which held every call in its scope), keeps its
+// restriction with no words until the member lifts it; any other rule is
+// retired with its words cleared. Run again, it does the same.
 func HoldRuleForForgetTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, entryID string) error {
 	r, err := scanMemberRule(tx.QueryRowContext(ctx, `SELECT `+memberRuleColumns+` FROM member_rules WHERE member_id = ? AND entry_id = ?`, member, entryID))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -234,8 +236,14 @@ func HoldRuleForForgetTx(ctx context.Context, tx *sql.Tx, member domain.MemberID
 	if err != nil {
 		return err
 	}
-	if r.State == "active" && r.Enforcement == "enforced" && r.Direction == "narrow" {
-		if _, err := tx.ExecContext(ctx, `UPDATE member_rules SET held = 1, words = '', reason = '', entry_id = NULL, changed_at = ?
+	var leftOut bool
+	if err := tx.QueryRowContext(ctx, `SELECT left_out FROM member_rules WHERE member_id = ? AND id = ?`, member, r.ID).Scan(&leftOut); err != nil {
+		return fmt.Errorf("store: keep rule %s: %w", r.ID, err)
+	}
+	overflow := r.Enforcement == "judged" && leftOut && !r.FromPreference
+	if r.State == "active" && r.Direction == "narrow" && (r.Enforcement == "enforced" || overflow) {
+		if _, err := tx.ExecContext(ctx, `UPDATE member_rules SET held = 1, words = '', reason = '', entry_id = NULL, changed_at = ?,
+			enforcement = 'enforced', predicate = COALESCE(predicate, '{}')
 			WHERE member_id = ? AND id = ?`, at, member, r.ID); err != nil {
 			return fmt.Errorf("store: keep rule %s: %w", r.ID, err)
 		}
@@ -285,6 +293,20 @@ func (d *DB) lapseDue(ctx context.Context, tx *sql.Tx, member domain.MemberID, n
 		if err := addRuleEvent(ctx, tx, &due[i], "lapsed", now, RuleActor{}); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// SetUnloadedRules records which of member's active rules the latest
+// MEMORY.md left out.
+func (d *DB) SetUnloadedRules(ctx context.Context, member domain.MemberID, ids []string) error {
+	list, err := json.Marshal(ids)
+	if err != nil {
+		return err
+	}
+	if _, err = d.db.ExecContext(ctx, `UPDATE member_rules SET left_out = id IN (SELECT value FROM json_each(?))
+		WHERE member_id = ? AND state = 'active'`, string(list), member); err != nil {
+		return fmt.Errorf("store: record rules left out: %w", err)
 	}
 	return nil
 }

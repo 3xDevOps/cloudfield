@@ -92,12 +92,13 @@ func holdRulesForPurgeTx(ctx context.Context, tx *sql.Tx, member domain.MemberID
 }
 
 // rulesKeepRestrictionTx is whether forgetting the rules ruleIDs keeps a
-// restriction: one of them is an active enforced narrowing.
+// restriction, as HoldRuleForForgetTx decides.
 func rulesKeepRestrictionTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, ruleIDs []string) (bool, error) {
 	for _, id := range ruleIDs {
 		var n int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM member_rules WHERE member_id = ? AND id = ?
-			AND state = 'active' AND enforcement = 'enforced' AND direction = 'narrow'`, member, id).Scan(&n); err != nil {
+			AND state = 'active' AND direction = 'narrow'
+			AND (enforcement = 'enforced' OR (left_out = 1 AND from_preference = 0))`, member, id).Scan(&n); err != nil {
 			return false, fmt.Errorf("store: rule hold check: %w", err)
 		}
 		if n > 0 {

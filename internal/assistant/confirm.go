@@ -74,7 +74,7 @@ func (s *Service) approver(m *member) func(context.Context, protocol.AssistantCo
 		// The narrowing gate runs after the grant decision and before any
 		// gate that passes a call; a refusal stays a refusal.
 		var asked *narrowed
-		if d.Kind != grant.Refuse {
+		if d.Kind != grant.Refuse && c.PrivateRead == "" {
 			asked = s.narrowing(ctx, m, &c)
 		}
 		if asked != nil {

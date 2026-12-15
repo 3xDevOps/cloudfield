@@ -3757,6 +3757,7 @@ CREATE TABLE member_rules (
 	state            TEXT NOT NULL CHECK (state IN ('active', 'superseded', 'retired', 'off')),
 	ended_reason     TEXT NOT NULL DEFAULT '' CHECK (ended_reason IN ('', 'edit', 'off', 'undo', 'lapsed', 'lifted', 'forgotten')),
 	held             INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1)),
+	left_out         INTEGER NOT NULL DEFAULT 0 CHECK (left_out IN (0, 1)),
 	supersedes       TEXT REFERENCES member_rules(id),
 	from_preference  INTEGER NOT NULL DEFAULT 0 CHECK (from_preference IN (0, 1)),
 	keeps_history    INTEGER NOT NULL DEFAULT 1 CHECK (keeps_history IN (0, 1)),

@@ -20,6 +20,7 @@ import (
 // narrowings, the workspaces a launch names, and where it counts a match.
 type RuleGate interface {
 	EnforcedNarrowings(ctx context.Context, member domain.MemberID, now time.Time) ([]store.MemberRule, error)
+	ListMemberRules(ctx context.Context, member domain.MemberID, q store.RuleList) ([]store.MemberRule, error)
 	CountRuleApplied(ctx context.Context, member domain.MemberID, id string, at time.Time) error
 	GetMemberRule(ctx context.Context, member domain.MemberID, id string) (*store.MemberRule, error)
 	GetWorkspace(ctx context.Context, id domain.WorkspaceID) (*domain.Workspace, error)
@@ -48,7 +49,11 @@ func (s *Service) narrowing(ctx context.Context, m *member, c *protocol.Assistan
 	if err != nil {
 		return &narrowed{protocol.AssistantAskedBy{Error: err.Error()}}
 	}
-	if len(rules) == 0 {
+	over, err := s.overflowRules(ctx, m)
+	if err != nil {
+		return &narrowed{protocol.AssistantAskedBy{Error: err.Error()}}
+	}
+	if len(rules)+len(over) == 0 {
 		return nil
 	}
 	in, err := s.ruleInput(ctx, c)
@@ -70,6 +75,9 @@ func (s *Service) narrowing(ctx context.Context, m *member, c *protocol.Assistan
 		}
 		cands = append(cands, gateRule{row: r, rule: memberrule.Rule{Workspace: string(r.Workspace), WorkID: string(r.WorkID), Predicate: p}})
 	}
+	for _, r := range over {
+		cands = append(cands, gateRule{row: r, rule: memberrule.Rule{Workspace: string(r.Workspace), WorkID: string(r.WorkID)}, overflow: true})
+	}
 	if slices.ContainsFunc(cands, func(g gateRule) bool { return g.coversBarPaths(facts) }) {
 		in.Paths = s.freshPaths(ctx, in.Run)
 		if facts, err = memberrule.FactsFor(c.Method, true, c.Params, in); err != nil {
@@ -89,7 +97,7 @@ func (s *Service) narrowing(ctx context.Context, m *member, c *protocol.Assistan
 		return cmp.Or(cmp.Compare(a.breadth(), b.breadth()), cmp.Compare(b.facts(), a.facts()), b.row.CreatedAt.Compare(a.row.CreatedAt))
 	})
 	g := hit[0]
-	n := &narrowed{protocol.AssistantAskedBy{RuleID: g.row.ID}}
+	n := &narrowed{protocol.AssistantAskedBy{RuleID: g.row.ID, Overflow: g.overflow}}
 	if len(g.rule.Predicate.PathGlob) > 0 && in.Paths.Err != nil {
 		n.Error, n.PathRead = in.Paths.Err.Error(), true
 	}
@@ -99,6 +107,31 @@ func (s *Service) narrowing(ctx context.Context, m *member, c *protocol.Assistan
 type gateRule struct {
 	row  store.MemberRule
 	rule memberrule.Rule
+	// overflow is a judged rule the live context has not loaded: it holds
+	// every call in its scope.
+	overflow bool
+}
+
+// overflowRules are the member's active judged rules, not from a
+// preference, that the live session's loaded set does not hold: what its
+// MEMORY.md carried and its change blocks showed since. A session with no
+// MEMORY.md holds none.
+func (s *Service) overflowRules(ctx context.Context, m *member) ([]store.MemberRule, error) {
+	live := m.live()
+	if live == nil || live.memory == nil {
+		return nil, nil
+	}
+	active, err := s.cfg.Rules.ListMemberRules(ctx, m.id, store.RuleList{View: "active"})
+	if err != nil {
+		return nil, err
+	}
+	var out []store.MemberRule
+	for _, r := range active {
+		if r.Enforcement == protocol.MemberRuleJudged && !r.FromPreference && !r.Held && !live.memory.Loaded(r.ID) {
+			out = append(out, r)
+		}
+	}
+	return out, nil
 }
 
 // coversBarPaths reports whether g is a path rule that covers the call as
