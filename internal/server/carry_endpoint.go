@@ -17,10 +17,10 @@ type carryParts struct {
 	*carry.Confiner
 }
 
-// wireCarryGit builds the git endpoint a confined sandbox fetches and pushes
+// wireCarryEndpoint builds the git endpoint a confined sandbox fetches and pushes
 // through, gives it to the egress proxies, and gives the confinement
 // decision to the scheduler.
-func (s *Server) wireCarryGit(cfg Config, ghs sshd.GitHubService) error {
+func (s *Server) wireCarryEndpoint(cfg Config, ghs sshd.GitHubService) error {
 	gh, ok := ghs.(*github.Service)
 	if !ok {
 		return fmt.Errorf("server: the carry endpoint needs the GitHub service, not %T", ghs)
