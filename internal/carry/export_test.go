@@ -15,3 +15,5 @@ func (s *Service) ModeOf(ctx context.Context, run domain.RunID, carried bool) (M
 func (s *Service) SetNow(now func() time.Time) { s.now = now }
 
 var Within = within
+
+func (in *Inference) SetNow(now func() time.Time) { in.now = now }
