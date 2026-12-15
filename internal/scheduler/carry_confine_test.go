@@ -252,7 +252,7 @@ func TestConfinedStartForcesEgress(t *testing.T) {
 
 	confiner.set(true, errors.New("database is locked"))
 	_, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "unreadable", "fake", domain.LaunchTUI)
-	if err == nil || !strings.Contains(err.Error(), "scheduler: decide the session's confinement: database is locked") {
+	if err == nil || !strings.Contains(err.Error(), "scheduler: decide whether the session runs as a carried session: database is locked") {
 		t.Fatalf("Launch with the mark unreadable = %v, want the store's error", err)
 	}
 }

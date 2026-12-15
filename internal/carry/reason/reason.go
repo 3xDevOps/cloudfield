@@ -25,7 +25,7 @@ const (
 	HomeToken Reason = "home_token"
 )
 
-// A repository whose GitHub Actions can write (C-01f).
+// A repository whose GitHub Actions can write.
 const (
 	CIWrite    Reason = "ci_write"
 	CIUnparsed Reason = "ci_unparsed"

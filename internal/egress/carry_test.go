@@ -279,7 +279,7 @@ func TestCarriedConfinementUnreadableFailsClosed(t *testing.T) {
 	cp := newCarriedProxy(t, carry.Confinement{}, false)
 	cp.carry.set(carry.Confinement{}, false, errors.New("database is locked"))
 	resp, body, _, _ := cp.connect(t, "allowed.test:"+cp.port)
-	if resp.StatusCode != http.StatusBadGateway || !strings.Contains(body, "cloudfield: read the session's confinement: database is locked") {
+	if resp.StatusCode != http.StatusBadGateway || !strings.Contains(body, "cloudfield: read whether the session is carried: database is locked") {
 		t.Fatalf("CONNECT allowed.test = %s %q, want 502 with the error", resp.Status, body)
 	}
 	plain, err := cp.client().Get("http://allowed.test:" + cp.port + "/x")

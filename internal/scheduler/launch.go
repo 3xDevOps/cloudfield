@@ -786,7 +786,7 @@ func (s *Scheduler) confine(ctx context.Context, run *domain.Run, ws *domain.Wor
 		return carry.Confinement{}, err
 	}
 	if err != nil {
-		return carry.Confinement{}, fmt.Errorf("scheduler: decide the session's confinement: %w", err)
+		return carry.Confinement{}, fmt.Errorf("scheduler: decide whether the session runs as a carried session: %w", err)
 	}
 	return conf, nil
 }
@@ -987,7 +987,7 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		conf := entry.confined
 		s.mu.Unlock()
 		if err = confiner.Record(ctx, run.ID, conf); err != nil {
-			return nil, s.failContainer(ctx, entry, cid, "record the session's confinement", err)
+			return nil, s.failContainer(ctx, entry, cid, "record how the session started", err)
 		}
 	}
 	timing, _ := ctx.Value(buildKey{}).(*sandboxBuild)

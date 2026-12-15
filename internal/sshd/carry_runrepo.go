@@ -586,9 +586,6 @@ func carryMethodError(method string, err error) error {
 	return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": " + err.Error()}
 }
 
-// The member methods below answer for a confined run on the server; each
-// returns handled false for a run that is not confined.
-
 func (s *Server) carriedRunPRCreate(ctx context.Context, call runRepoCall, p protocol.RunPRCreateParams) (protocol.RunPRCreateResult, bool, error) {
 	if confined, err := s.confined(ctx, call.run.ID); err != nil || !confined {
 		return protocol.RunPRCreateResult{}, confined, err

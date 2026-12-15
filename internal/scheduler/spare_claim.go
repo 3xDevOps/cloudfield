@@ -31,7 +31,7 @@ func (s *Scheduler) claimFor(ctx context.Context, launch *domain.Run, reserved, 
 		child.ParentRunID = parent
 		wanted, err := confiner.Wanted(ctx, &child)
 		if err != nil {
-			return nil, kind, fmt.Errorf("scheduler: decide the session's confinement: %w", err)
+			return nil, kind, fmt.Errorf("scheduler: decide whether the session runs as a carried session: %w", err)
 		}
 		spareable = !wanted
 	}

@@ -232,7 +232,7 @@ func (c *Confiner) Record(ctx context.Context, run domain.RunID, d Confinement) 
 		}
 	}
 	if d.Sandbox == "" {
-		return fmt.Errorf("record the confinement of %s: no sandbox", run)
+		return fmt.Errorf("record how %s started: no sandbox", run)
 	}
 	if err := c.svc.store.RecordCarrySandbox(ctx, store.CarrySandbox{
 		RunID: run, Sandbox: string(d.Sandbox), Confined: d.Confined,

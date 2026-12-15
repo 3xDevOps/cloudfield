@@ -172,7 +172,7 @@ func (f *readerFake) WorkflowPermission(context.Context, domain.MemberID, string
 
 const cleanWorkflow = "on: [push, pull_request]\npermissions:\n  contents: read\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps: [{run: make test}]\n"
 
-// TestRepoFallbackGateWalk walks every row of C-01f's table, the triggers
+// TestRepoFallbackGateWalk walks every repository check, the triggers
 // that count, the read's failures, the cache age and a repository with no
 // GitHub origin.
 func TestRepoFallbackGateWalk(t *testing.T) {

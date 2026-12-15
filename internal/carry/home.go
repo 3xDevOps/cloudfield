@@ -311,7 +311,7 @@ func (e *HideError) Error() string {
 func (e *HideError) Unwrap() error { return e.Err }
 
 // hiddenDir reports whether the home holds rel, a directory hidden whole.
-// A file in it with a second name elsewhere would stay in view there.
+// A file in a hidden directory is hidden under every name it has.
 func hiddenDir(root *os.Root, rel string) (bool, error) {
 	parts := strings.Split(rel, "/")
 	for i := range parts {

@@ -141,7 +141,7 @@ func (h *Handler) ServeGit(w http.ResponseWriter, r *http.Request, run *domain.R
 	ctx := r.Context()
 	_, confined, err := h.cfg.Carry.Sandbox(ctx, run.ID)
 	if err != nil {
-		http.Error(w, "cloudfield: read the session's confinement: "+err.Error(), http.StatusBadGateway)
+		http.Error(w, "cloudfield: read whether the session is carried: "+err.Error(), http.StatusBadGateway)
 		return
 	}
 	if !confined {

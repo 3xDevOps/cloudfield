@@ -261,7 +261,7 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	conf, confined, err := p.confinement(ctx, run.ID)
 	if err != nil {
-		refuse(w, r, http.StatusBadGateway, "cloudfield: read the session's confinement: "+err.Error())
+		refuse(w, r, http.StatusBadGateway, "cloudfield: read whether the session is carried: "+err.Error())
 		return
 	}
 	if c := p.carried(); c != nil && host == ReservedGitHost {
