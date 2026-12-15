@@ -6,9 +6,6 @@ import (
 
 func init() {
 	run := protocol.DailyTarget{Kind: protocol.DailyTargetRun, ID: "run-1", Label: "Fix login"}
-	dailyCases[protocol.MethodRunReview] = dailyCase{params: protocol.RunReviewParams{RunID: "run-1", Action: protocol.RunReviewLater}, caller: &fakeCaller{},
-		want: protocol.DailyCard{Title: "Mark Fix login reviewed: later", Target: run, Lines: []protocol.DailyLine{{Label: "Review", Value: "later"}},
-			Facts: []protocol.DailyFact{{Name: "owner", Label: "Session owner", Value: "m2"}, {Name: "review", Label: "Review state", Value: ""}}, Confirm: "Mark reviewed"}}
 	dailyCases[protocol.MethodQuestionDismiss] = dailyCase{params: protocol.QuestionDismissParams{QuestionID: "q-1"}, caller: &askCaller{question: openQuestion()},
 		want: protocol.DailyCard{Title: "Dismiss Fix login's question", Target: protocol.DailyTarget{Kind: protocol.DailyTargetQuestion, ID: "q-1", Label: "Fix login"},
 			Lines: []protocol.DailyLine{{Label: "Question", Value: "Merge #12 now?"}}, Facts: []protocol.DailyFact{{Name: "question_state", Label: "Question", Value: protocol.QuestionOpen}},

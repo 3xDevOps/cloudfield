@@ -388,18 +388,13 @@ card you approve, and no approval rule, grant or auto-approval passes it.
 
 | Action | Takes | Calls | Button |
 |---|---|---|---|
-| `mark_reviewed` | `run_id`, `outcome` `complete`, `later` or `not-yet` | `run.review` | **Mark reviewed** |
 | `dismiss_question` | `question_id` of a question open in Needs you, not one for a person | `question.dismiss` | **Dismiss question** |
 | `side_ask` | `run_id`, `question` | `run.side.ask`, answered by the session's own agent | **Ask** |
 | `resolve_message` | `message_id`, `outcome` `done` or `deleted` | `run.room.resolve` | **Mark resolved** |
 | `take_back_message` | `message_id` of a message you posted | `run.room.take_back` | **Take back** |
 
-`mark_reviewed` with `complete` closes only a session whose reported
-success awaits review; any other is refused:
-`run.review complete: session <id> has no reported success awaiting review`.
-The card pins the session's owner and its close warnings; if the session
-was handed to another member or a warning changed before **Approve**,
-nothing runs, for example
+The `side_ask` card pins the session's owner; if the session was handed to
+another member before **Approve**, nothing runs, for example
 `Nothing was run: Session owner changed after the card was made. It was <member id>; it is now <member id>.`
 `run.side.ask` from the Assistant refuses `use_assistant`. The
 `resolve_message` and `take_back_message` cards show the message whole, who

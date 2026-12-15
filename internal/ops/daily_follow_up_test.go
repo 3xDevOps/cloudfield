@@ -20,7 +20,6 @@ func TestFollowUpActions(t *testing.T) {
 		method string
 		params string
 	}{
-		{map[string]any{"action": "mark_reviewed", "run_id": "run-1", "outcome": "complete"}, protocol.MethodRunReview, `{"run_id":"run-1","action":"complete"}`},
 		{map[string]any{"action": "dismiss_question", "question_id": "q-1"}, protocol.MethodQuestionDismiss, `{"question_id":"q-1"}`},
 		{map[string]any{"action": "side_ask", "run_id": "run-1", "question": "what is left?"}, protocol.MethodRunSideAsk,
 			`{"run_id":"run-1","question":"what is left?","idempotency_key":"assistant-side-<key>"}`},

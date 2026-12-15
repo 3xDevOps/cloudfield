@@ -144,36 +144,3 @@ func TestDailySideAskRefusesUseAssistantFromAssistant(t *testing.T) {
 		t.Fatalf("side question with use_assistant from the Assistant = %v; want %q", perr, want)
 	}
 }
-
-// TestAssistantMarksReviewedOnlyASessionAwaitingReview: run.review
-// complete from the Assistant closes only a session whose reported
-// success awaits review.
-func TestAssistantMarksReviewedOnlyASessionAwaitingReview(t *testing.T) {
-	t.Parallel()
-	e := newDailyEnv(t, true)
-	e.runs.reviewFrom = e.store
-	ready := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "reported", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
-	if err := e.store.CreateRun(t.Context(), ready); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := e.store.SetRunReview(t.Context(), ready.ID, domain.ReviewReady, ""); err != nil {
-		t.Fatal(err)
-	}
-	assistant := e.srv.AssistantLocal(e.member.ID)
-	review := func(id domain.RunID) json.RawMessage {
-		raw, _ := json.Marshal(protocol.RunReviewParams{RunID: string(id), Action: protocol.RunReviewComplete})
-		return raw
-	}
-	live := review(e.run.ID)
-	_, perr := assistant.Call(dailyCardCtx(t, e, "card-live", protocol.AssistantCardRunning, protocol.MethodRunReview, live), protocol.MethodRunReview, live)
-	if perr == nil || perr.Code != protocol.CodeInvalidState || !strings.Contains(perr.Message, "has no reported success awaiting review") {
-		t.Fatalf("Assistant completing a live session = %v; want it refused", perr)
-	}
-	reported := review(ready.ID)
-	if _, perr = assistant.Call(dailyCardCtx(t, e, "card-ready", protocol.AssistantCardRunning, protocol.MethodRunReview, reported), protocol.MethodRunReview, reported); perr != nil {
-		t.Fatalf("Assistant completing a reported success: %v", perr)
-	}
-	if _, perr = e.srv.Local(e.member.ID).Call(t.Context(), protocol.MethodRunReview, live); perr != nil {
-		t.Fatalf("a person completing a live session: %v", perr)
-	}
-}
