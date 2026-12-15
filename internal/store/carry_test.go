@@ -54,12 +54,21 @@ func TestCarryTablesConstraints(t *testing.T) {
 				t.Fatalf("sandbox %d: %v", i, err)
 			}
 		}
-		if err := db.RecordCarrySandbox(ctx, CarrySandbox{RunID: run.ID, Sandbox: "c2", StartedAt: at}); !errors.Is(err, ErrConflict) {
-			t.Fatalf("same sandbox twice: %v", err)
-		}
 		s, err := db.NewestCarrySandbox(ctx, run.ID)
 		if err != nil || s.Sandbox != "c2" || !s.Confined {
 			t.Fatalf("newest: %+v err %v", s, err)
+		}
+		// A second start of the run in the same sandbox is a start of its own.
+		if err = db.RecordCarrySandbox(ctx, CarrySandbox{RunID: run.ID, Sandbox: "c2", Reason: "machine", StartedAt: at.Add(2 * time.Minute)}); err != nil {
+			t.Fatalf("same sandbox again: %v", err)
+		}
+		s, err = db.NewestCarrySandbox(ctx, run.ID)
+		if err != nil || s.Sandbox != "c2" || s.Confined || s.Reason != "machine" {
+			t.Fatalf("newest after a second start in c2: %+v err %v", s, err)
+		}
+		var starts int
+		if err = db.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM carry_sandboxes WHERE run_id = ?`, run.ID).Scan(&starts); err != nil || starts != 3 {
+			t.Fatalf("starts kept: %d %v", starts, err)
 		}
 	})
 
