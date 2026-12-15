@@ -273,8 +273,16 @@ func followSignIn(out, errOut io.Writer, c *protocol.Client, agent, id string, o
 		case err == nil:
 			err = describeTerminalEnd(copyRaw(stream, 0))
 		case ack.Code == protocol.CodeNotFound:
-			return err
+			return errors.New(ack.Error)
+		case ack.Code == protocol.CodeUnavailable && ack.Error == terminalEndedRefusal:
+			err = errors.New("the sign-in's terminal ended")
+		case ack.Code == protocol.CodeUnavailable:
+			err = errors.New(ack.Error)
 		case ack.Code != 0 && ack.Code != protocol.CodeUnavailable:
+			if ack.Code != protocol.CodeUpgradeRequired {
+				// The server's words alone, without the CLI's own prefix.
+				err = errors.New(ack.Error)
+			}
 			starting := ack.Code == protocol.CodeConflict
 			wait := signInRetryPause
 			if starting && !deadline.IsZero() {
@@ -306,6 +314,10 @@ func followSignIn(out, errOut io.Writer, c *protocol.Client, agent, id string, o
 		return settle(ended(nil))
 	}
 }
+
+// terminalEndedRefusal is the server's ptyhost.ErrSessionEnded, whose code
+// it shares with other refusals, so only its text tells it apart.
+const terminalEndedRefusal = "ptyhost: terminal ended"
 
 func stillStarting(agent, id string) error {
 	return fmt.Errorf("the sign-in of login %s is still starting after %v; open its terminal again with:\n  %s", id, signInRetryLimit, attachCommand(cli.SelfCommand(), agent, id))
@@ -455,7 +467,7 @@ func readLogins(c *protocol.Client, agent string, errOut io.Writer) ([]loginUsag
 		sessionsErr = c.Call(protocol.MethodRunList, protocol.RunListParams{MemberID: info.Member.ID, ActiveOnly: true}, &runs)
 	}
 	if sessionsErr != nil {
-		_, _ = fmt.Fprintf(errOut, "your sessions on each login could not be read: %v\n", sessionsErr)
+		_, _ = fmt.Fprintf(errOut, "your sessions on each login could not be read: %v\n", serverWords(sessionsErr))
 	}
 	usage := make([]loginUsage, len(logins))
 	for i, l := range logins {
@@ -471,7 +483,7 @@ func readLogins(c *protocol.Client, agent string, errOut io.Writer) ([]loginUsag
 		}
 		var read protocol.AccountUsageResult
 		if err := c.Call(protocol.MethodAccountUsage, protocol.AccountUsageParams{Login: l.ID}, &read); err != nil {
-			usage[i].UsageError = err.Error()
+			usage[i].UsageError = serverWords(err).Error()
 			continue
 		}
 		for _, p := range read.Providers {

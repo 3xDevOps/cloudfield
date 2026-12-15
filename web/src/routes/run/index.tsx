@@ -198,7 +198,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   const named = useStore((s) => (focused ? s.route.params.view : undefined))
   const repo = useStore((s) => (focused ? activeTab(tileList(s.tiles.root).find((each) => each.id === s.tiles.focused)!)?.repo : params.repo))
   const panelParams = useMemo(
-    () => Object.fromEntries(panelOrder.map((item) => [item, item === named ? { ...params, view: item } : { runId: run.id, view: item, ...(item === 'changes' && repo && { repo }) }])),
+    () => Object.fromEntries(panelOrder.map((item) => [item, item === named ? { ...params, view: item } : { runId: run.id, view: item, ...((item === 'changes' || item === 'files') && repo && { repo }) }])),
     [params, named, run.id, repo],
   )
   const setShownRunView = useStore((s) => s.setShownRunView)
@@ -604,7 +604,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
               <RunParamsContext value={panelParams[item]!}>
                 {item === 'terminal' && <TerminalView run={run} agent={agent} shells={shells} onCaptures={openCaptures} />}
                 {item === 'changes' && <ChangesView runID={run.id} agent={agent} agentName={agentName} />}
-                {item === 'files' && <RunFiles run={run} shown />}
+                {item === 'files' && <RunFiles run={run} shown={open.includes('files')} />}
                 {item === 'browser' && <BrowserView runID={run.id} agent={agent} agentName={agentName} onCaptures={openCaptures} />}
               </RunParamsContext>
             )}

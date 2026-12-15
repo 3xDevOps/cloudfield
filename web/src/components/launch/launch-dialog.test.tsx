@@ -819,7 +819,7 @@ describe('new run', () => {
     expect(vi.mocked(api.runLaunch).mock.calls[0]![0]).not.toHaveProperty('branch')
     useStore.setState({ paletteDialog: 'launch' })
     cleanup()
-    const refusal = 'invalid branch name "main": it is a protected branch name'
+    const refusal = 'cannot name the branch "main": it is a protected branch name. Choose another name.'
     vi.mocked(api.runLaunch).mockRejectedValueOnce(new Error(refusal))
     await open()
     await userEvent.type(screen.getByLabelText('Task'), 'fix the login redirect')
@@ -828,6 +828,25 @@ describe('new run', () => {
     await waitFor(() => expect(api.runLaunch).toHaveBeenLastCalledWith(expect.objectContaining({ branch: 'main' })))
     expect((await screen.findByRole('alert')).textContent).toContain(refusal)
     await waitFor(() => expect(useStore.getState().launchDraft?.branch).toBe(' main '))
+  })
+
+  it('marks the branch name field when the refusal data names it, and clears the mark once the field is edited', async () => {
+    const refusal = 'cannot name the branch "main": it is a protected branch name. Choose another name.'
+    vi.mocked(api.runLaunch)
+      .mockRejectedValueOnce(Object.assign(new Error(refusal), { code: -32602 }))
+      .mockRejectedValueOnce(Object.assign(new Error(refusal), { code: -32602, data: { reason: 'invalid_branch_name', field: 'branch' } }))
+    await open()
+    const field = screen.getByLabelText('New branch name')
+    await userEvent.type(screen.getByLabelText('Task'), 'fix the login redirect')
+    await userEvent.type(field, 'main')
+    await userEvent.click(launchButton())
+    expect((await screen.findByRole('alert')).textContent).toContain(refusal)
+    expect(field.getAttribute('aria-invalid')).toBeNull()
+    await userEvent.click(launchButton())
+    await waitFor(() => expect(field.getAttribute('aria-invalid')).toBe('true'))
+    expect(screen.getByRole('alert').textContent).toContain(refusal)
+    await userEvent.type(field, '-2')
+    expect(field.getAttribute('aria-invalid')).toBeNull()
   })
 
   it('tells a member which typed limits are above the server limit, and still launches with them', async () => {
@@ -1201,7 +1220,7 @@ describe('new run', () => {
     atViewport(320, { pointer: 'coarse', height: 568 })
     const model = 'custom/' + 'long-id-'.repeat(14)
     const branch = 'invalid branch '.repeat(10)
-    const refusal = `invalid branch name "${branch.trim()}"`
+    const refusal = `cannot name the branch "${branch.trim()}": it is not a valid branch name. Choose another name.`
     vi.mocked(api.runLaunch).mockRejectedValueOnce(new Error(refusal))
     useStore.setState({ launchDraft: draft({ model }) })
     await open()

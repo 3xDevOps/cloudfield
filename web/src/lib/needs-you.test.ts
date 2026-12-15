@@ -378,6 +378,17 @@ describe('needs you conditions', () => {
     expect(presentRun({ ...parked, reason: 'agent exited 1' }, stateContext()).reason).toBe('Agent exited with code 1')
   })
 
+  it('sends a disconnected Enhanced session to Chat, which has Retry Enhanced, and a Standard one to its terminal', () => {
+    const enhanced = record({ mode: 'acp', acp: true, status: 'needs-attention', state: 'disconnected', reason: "enhanced session ended: the agent's ACP server exited with code 137" })
+    const condition = needsYou(enhanced, stateContext())!
+    expect(condition.id).toBe('disconnected')
+    expect(condition.action(enhanced)).toEqual({ kind: 'open', label: 'Open chat' })
+    expect(condition.target(enhanced)).toBe('chat')
+    const standard = record({ status: 'needs-attention', state: 'disconnected', reason: 'agent exited 1' })
+    expect(condition.action(standard)).toEqual({ kind: 'open', label: 'Open terminal' })
+    expect(condition.target(standard)).toBe('terminal')
+  })
+
   it.each(['agent idle', 'turn cancelled', 'turn interrupted', 'turn ended: refusal', 'needs input: Which database?'])(
     'does not need anyone while an Enhanced session is running after %s',
     (reason) => {

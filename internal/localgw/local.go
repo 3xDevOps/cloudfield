@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"slices"
@@ -68,8 +69,15 @@ var needsHost = []string{
 	"sync.start", "sync.status", "sync.stop",
 }
 
-func localVerbsFor(packaged bool) []string {
+func localVerbsFor(packaged, connections bool) []string {
 	return slices.Sorted(func(yield func(string) bool) {
+		if connections {
+			for verb := range signInHandlers {
+				if !yield(verb) {
+					return
+				}
+			}
+		}
 		for verb := range localHandlers {
 			if packaged && slices.Contains(needsHost, verb) {
 				continue
@@ -96,10 +104,13 @@ type localState struct {
 	cfg       cli.Config
 	// raw is the config file cfg was last read from, nil after the gateway
 	// changed cfg itself, so the next reload compares the file afresh.
-	raw     []byte
-	sync    *localops.SyncManager
-	forward *localops.ForwardManager
-	edge    edgeLogin
+	raw          []byte
+	sync         *localops.SyncManager
+	forward      *localops.ForwardManager
+	edge         edgeLogin
+	pickups      map[string]*pickup
+	listener     net.Listener
+	callbackPort int
 	// notices asks edges for their retiring notices.
 	notices *http.Client
 }
@@ -118,6 +129,9 @@ func newLocalState(cfg Config) *localState {
 // cacheConfig sets the in-memory link after the gateway changed it, so the
 // next reload compares the file afresh. Callers hold s.mu.
 func (s *localState) cacheConfig(cfg cli.Config) {
+	if linkKey(s.cfg) != linkKey(cfg) || s.cfg.KnownHosts != cfg.KnownHosts {
+		s.endPickups()
+	}
 	s.cfg = cfg
 	s.raw = nil
 }
@@ -199,6 +213,10 @@ func (g *Gateway) handleLocal(w http.ResponseWriter, r *http.Request) {
 	}
 	verb := r.PathValue("verb")
 	handler, ok := localHandlers[verb]
+	if !ok && g.cfg.Connections {
+		handler, ok = signInHandlers[verb]
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	if !ok || !slices.Contains(g.verbs, verb) {
 		webgate.WriteError(w, http.StatusNotFound, &protocol.Error{
 			Code:    protocol.CodeMethodNotFound,

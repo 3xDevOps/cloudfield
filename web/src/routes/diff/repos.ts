@@ -20,7 +20,7 @@ export function useRepoRuns<R extends Run>(run: R): { repo: RunRepo; run: Scoped
             ...run,
             repo: repo.workspace_id,
             branch: repo.branch,
-            base_branch: workspaces[repo.workspace_id]?.base_branch ?? '',
+            base_branch: repo.base_branch || workspaces[repo.workspace_id]?.base_branch || '',
             base_commit: undefined,
           },
     }))
