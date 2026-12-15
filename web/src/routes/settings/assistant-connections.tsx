@@ -1,0 +1,274 @@
+import { useEffect, useRef, useState } from 'react'
+import { Button } from '@/components/ui/button'
+import { Callout } from '@/components/ui/callout'
+import type { Api } from '@/lib/api'
+import {
+  type Catalog, type Connection, type ConnectionPage, type ConnectionRequest, type Tool,
+  ConnectionError, connectionMessage, openConnections,
+} from '@/lib/connection'
+import { insecurePage, useGatewayBinding } from '@/lib/gateway-binding'
+import { field } from '@/lib/utils'
+import { useStore } from '@/store'
+import { ConnectionEditor } from './connection-editor'
+import { ConnectionSignIn } from './connection-signin'
+import { SettingRow, SettingsSection, TryAgain } from './layout'
+
+export interface ConnectionTarget {
+  connection_id: string
+  request_id?: string
+  tool?: string
+  pin?: string
+  action: 'sign_in' | 'review' | 'open' | 'alternative'
+  settled: boolean
+}
+
+type Props = {
+  client: Api
+  request: ConnectionRequest
+  enabled: boolean
+  participating: boolean
+  removalOnly?: boolean
+  target?: ConnectionTarget
+}
+
+export function AssistantConnections(props: Props) {
+  const viewer = useStore((s) => s.identityKey)
+  const gateway = useStore((s) => s.capabilities?.gateway)
+  if (!viewer || !gateway || (!props.removalOnly && (!props.enabled || !props.participating))) return null
+  if (insecurePage()) return <Callout tone="failed">Open Connections in the app or over HTTPS.</Callout>
+  return <BoundConnections key={JSON.stringify([viewer, gateway, props.removalOnly, props.target])} {...props} viewer={viewer} />
+}
+
+function BoundConnections({ viewer, client, request, removalOnly = false, target }: Props & { viewer: string }) {
+  const { ready, error, params: { gateway_link } } = useGatewayBinding(client)
+  const [page, setPage] = useState<ConnectionPage>()
+  const [retry, setRetry] = useState(0)
+  useEffect(() => {
+    if (!ready) return
+    const opened = openConnections(request, { gateway_link }, () => useStore.getState().identityKey === viewer)
+    setPage(opened)
+    return opened.close
+  }, [ready, request, viewer, gateway_link, retry])
+  if (error) return <Callout role="alert" tone="failed">{error}</Callout>
+  if (!page) return null
+  return <Connections key={retry} page={page} removalOnly={removalOnly} target={target} reopen={() => { setPage(undefined); setRetry(retry + 1) }} />
+}
+
+function Connections({ page, removalOnly, target, reopen }: {
+  page: ConnectionPage; removalOnly: boolean; target?: ConnectionTarget; reopen: () => void
+}) {
+  const [catalog, setCatalog] = useState<Catalog>()
+  const [error, setError] = useState('')
+  const [adding, setAdding] = useState(false)
+  const [revision, setRevision] = useState(0)
+  const [alternatives, setAlternatives] = useState<string>()
+  const list = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    let live = true
+    async function read() {
+      let cursor: string | undefined
+      const rows: Connection[] = []
+      do {
+        const result = await page.catalog({ cursor, removal_only: removalOnly })
+        if (!live) return
+        rows.push(...(result.connections ?? []))
+        cursor = result.next_cursor
+        if (!cursor) setCatalog({ ...result, connections: rows })
+      } while (cursor)
+    }
+    void read().catch((err) => { if (live) setError(connectionMessage(err)) })
+    return () => { live = false }
+  }, [page, revision, removalOnly])
+  const refresh = () => { setAdding(false); setRevision((n) => n + 1) }
+  const rows = catalog?.connections.filter((row) => !removalOnly || row.epoch)
+  if (removalOnly && !error && !rows?.length) return null
+  return (
+    <SettingsSection id={removalOnly ? 'saved-connection-signins' : 'assistant-connections'} title={removalOnly ? 'Saved sign-ins' : 'Tools for your Assistant'}>
+      {error ? <Callout role="alert" tone="failed" actions={<TryAgain onClick={reopen} />}>{error}</Callout> :
+        !catalog ? <SettingRow label="Loading…" /> : <>
+          {!removalOnly && <SettingRow
+            label="Your connections"
+            help="Your Assistant uses your sign-in to send requests to this server."
+            control={catalog.admin && !adding && <Button variant="secondary" size="sm" onClick={() => setAdding(true)}>Add connection</Button>}
+          >
+            {adding && catalog.admin && <ConnectionEditor page={page} images={catalog.images ?? []} imageError={catalog.image_error} done={refresh} cancel={() => setAdding(false)} />}
+            {!rows?.length && <p className="text-ui-sm text-muted">A super admin can add a connection for this server.</p>}
+            {target && !rows?.some((row) => row.id === target.connection_id) && <Callout tone="neutral">This connection is unavailable.</Callout>}
+            {alternatives && <div ref={list} className="flex flex-wrap gap-2">
+              {!rows?.some((row) => !row.disabled && row.id !== alternatives) && <p>No other connection is enabled.</p>}
+              {rows?.filter((row) => !row.disabled && row.id !== alternatives).map((row) =>
+                <Button key={row.id} size="sm" variant="secondary" onClick={() => document.getElementById('connection-' + row.id)?.scrollIntoView({ block: 'start' })}>{row.label} · Open connection</Button>)}
+            </div>}
+          </SettingRow>}
+          {rows?.map((row) => <ConnectionRow key={JSON.stringify([row.id, row.generation, row.epoch, catalog.admin])} page={page}
+            row={row} admin={!removalOnly && catalog.admin} images={catalog.images ?? []} imageError={catalog.image_error} removalOnly={removalOnly}
+            target={!removalOnly && target?.connection_id === row.id ? target : undefined}
+            refresh={refresh} revision={revision} choose={() => {
+              setAlternatives(row.id)
+              requestAnimationFrame(() => list.current?.scrollIntoView?.({ block: 'center' }))
+            }} />)}
+        </>}
+    </SettingsSection>
+  )
+}
+
+function ConnectionRow({ page, row, admin, images, imageError, removalOnly, target, refresh, revision, choose }: {
+  page: ConnectionPage; row: Connection; admin: boolean; images: string[]; imageError?: string; removalOnly: boolean; target?: ConnectionTarget
+  refresh: () => void; revision: number; choose: () => void
+}) {
+  const [expanded, setExpanded] = useState(target?.action === 'review')
+  const [tools, setTools] = useState<Tool[]>()
+  const [edit, setEdit] = useState<'edit' | 'enable'>()
+  const [disable, setDisable] = useState(false)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [resolved, setResolved] = useState(target?.settled)
+  const id = 'connection-' + row.id
+  const available = !removalOnly && !row.disabled
+  const detail = available && (row.signed_in || (admin && row.requests > 0))
+  useEffect(() => {
+    if (target) document.getElementById(id)?.scrollIntoView?.({ block: 'start' })
+  }, [id, target, resolved])
+  useEffect(() => {
+    if (!expanded || !detail) return
+    let live = true
+    setTools(undefined)
+    async function read() {
+      let cursor: string | undefined
+      const all: Tool[] = []
+      do {
+        const result = await page.call<{ tools?: Tool[]; next_cursor?: string }>('catalog', { id: row.id, cursor })
+        if (!live) return
+        all.push(...(result.tools ?? []))
+        cursor = result.next_cursor
+      } while (cursor)
+      setTools(all)
+    }
+    void read().catch((err) => {
+      if (!live) return
+      setError(connectionMessage(err))
+      if (err instanceof ConnectionError && err.action === 'sign_in') {
+        setExpanded(false)
+        refresh()
+      }
+    })
+    return () => { live = false }
+  }, [expanded, detail, page, row.id, row.list_revision, revision])
+
+  async function change(verb: 'refresh' | 'update') {
+    setError('')
+    setBusy(true)
+    try {
+      await page.call(verb, { id: row.id, generation: row.generation, ...(verb === 'update' ? { disabled: !row.disabled } : { epoch: row.epoch }) })
+      setDisable(false)
+      setExpanded(verb === 'refresh')
+      refresh()
+    } catch (err) {
+      setError(connectionMessage(err))
+      setDisable(false)
+      refresh()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <SettingRow id={id} label={<span className="[overflow-wrap:anywhere]">{row.label}{!removalOnly && <> · {row.disabled ? 'Disabled' : row.signed_in ? 'Signed in' : 'Signed out'}</>}</span>}
+      help={!removalOnly && <span className="[overflow-wrap:anywhere]">{row.endpoint ?? row.image_id}</span>}>
+      <div className="flex min-w-0 flex-wrap items-center gap-2 [overflow-wrap:anywhere]">
+        {(row.epoch || available) && <ConnectionSignIn page={page} row={row} removalOnly={removalOnly} done={refresh} />}
+        {detail && <Button variant="secondary" size="sm" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {admin ? 'Review tools' : 'Tools'}</Button>}
+        {available && row.signed_in && <Button variant="secondary" size="sm" disabled={busy} onClick={() => change('refresh')}>Refresh tools</Button>}
+        {admin && <>
+          <Button variant="ghost" size="sm" onClick={() => setEdit(edit ? undefined : 'edit')}>Edit</Button>
+          <Button variant="ghost" size="sm" disabled={busy} onClick={() => row.disabled ? row.has_client_secret ? setEdit('enable') : change('update') : setDisable(true)}>{row.disabled ? 'Enable' : 'Disable'}</Button>
+        </>}
+        {target && (resolved || (target.action === 'sign_in' && row.signed_in)) &&
+          <Button size="sm" onClick={() => useStore.getState().setAssistantOpen(true)}>Try again</Button>}
+        {target?.action === 'alternative' && <p className="text-ui-sm">No super admin is available to review this tool.</p>}
+        {target && (target.action === 'alternative' || row.disabled) && <Button variant="secondary" size="sm" onClick={choose}>Choose another connection</Button>}
+      </div>
+      {disable && <Callout tone="neutral" actions={<>
+        <Button size="sm" variant="danger" disabled={busy} onClick={() => change('update')}>Disable connection</Button>
+        <Button size="sm" variant="ghost" onClick={() => setDisable(false)}>Cancel</Button>
+      </>}>Disable {row.label} for everyone? Members will need to sign in again and tools will need review.</Callout>}
+      {edit && <ConnectionEditor page={page} row={row} images={images} imageError={imageError} enable={edit === 'enable'} cancel={() => setEdit(undefined)} done={() => { setEdit(undefined); refresh() }} />}
+      {detail && <p className="text-ui-sm text-muted">{row.reviewed} reviewed · {row.awaiting_review} awaiting review{admin && row.requests > 0 && ` · ${row.requests} shared`}</p>}
+      {error && <Callout role="alert" tone="failed" actions={<Button variant="secondary" size="sm" onClick={() => { setError(''); refresh() }}>Review changes</Button>}>{error}</Callout>}
+      {expanded && detail && !error && (tools === undefined ? <p>Loading…</p> : tools.length === 0 ? <p>Refresh tools to check this connection.</p> :
+        tools.map((tool) => <ToolDecision key={JSON.stringify([tool.pin, tool.tool_revision, tool.review_revision, tool.request_id])} tool={tool} admin={admin}
+          focused={Boolean(target && (target.request_id ? target.request_id === tool.request_id : target.tool === tool.name && (!target.pin || target.pin === tool.pin)))}
+          page={page} row={row} choose={choose} refresh={refresh} conflict={setError} resolved={() => setResolved(true)} />))}
+    </SettingRow>
+  )
+}
+
+function ToolDecision({ tool, admin, page, row, focused, choose, refresh, conflict, resolved }: {
+  tool: Tool; admin: boolean; page: ConnectionPage; row: Connection; focused: boolean
+  choose: () => void; refresh: () => void; conflict: (message: string) => void; resolved: () => void
+}) {
+  const [classification, setClassification] = useState<string>(tool.class)
+  const [consent, setConsent] = useState(false)
+  const [error, setError] = useState('')
+  const [alternative, setAlternative] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const decision = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (focused) decision.current?.scrollIntoView?.({ block: 'center' })
+  }, [focused])
+
+  async function save(verb: 'review' | 'review.request' | 'review.withdraw') {
+    setBusy(true)
+    setError('')
+    try {
+      await page.call(verb, {
+        id: row.id, generation: row.generation, name: tool.name, pin: tool.pin,
+        tool_revision: tool.tool_revision, review_revision: tool.review_revision,
+        request_id: tool.request_id, ...(!tool.shared && { epoch: row.epoch }),
+        ...(verb === 'review' && { class: classification }), ...(verb === 'review.request' && { consent: true }),
+      })
+      if (verb === 'review' && focused) resolved()
+      refresh()
+    } catch (err) {
+      setConsent(false)
+      if (err instanceof ConnectionError && err.action === 'review_changes') {
+        conflict(err.message)
+        refresh()
+        return
+      }
+      setAlternative(err instanceof ConnectionError && err.action === 'alternative')
+      setError(connectionMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <article className="flex min-w-0 flex-col gap-2 border-t border-seam pt-3 text-ui-sm [overflow-wrap:anywhere]">
+      <h4 className="font-medium text-text">{tool.name} · {tool.reviewed ? tool.class === 'read' ? 'Read' : 'Write' : 'Awaiting review'}</h4>
+      {tool.title && <p>{tool.title}</p>}
+      {tool.description && <p className="whitespace-pre-wrap">{tool.description}</p>}
+      <pre className="max-h-64 overflow-y-auto whitespace-pre-wrap rounded-control bg-raised p-2">{JSON.stringify({
+        input_schema: tool.input_schema, output_schema: tool.output_schema, annotations: tool.annotations, pin: tool.pin,
+      }, null, 2)}</pre>
+      {!tool.reviewed && <p>The Assistant can use this tool only after a super admin reviews it.</p>}
+      {tool.expires_at && <p>Shared until {new Date(tool.expires_at).toLocaleString()}.</p>}
+      <div ref={decision} className="flex flex-wrap items-end gap-2">
+        {admin ? <>
+          <label>Classification<select className={field} value={classification} onChange={(e) => setClassification(e.target.value)}>
+            <option value="write">Write</option><option value="read">Read</option>
+          </select></label>
+          <Button size="sm" variant="secondary" disabled={busy} onClick={() => save('review')}>Save review</Button>
+        </> : tool.request_id ?
+          <Button size="sm" variant="secondary" disabled={busy} onClick={() => save('review.withdraw')}>Withdraw request</Button> :
+          !tool.reviewed && (consent ? <>
+            <p>Share this tool definition with your server’s super admins for review? Sharing ends within 24 hours.</p>
+            <Button size="sm" disabled={busy} onClick={() => save('review.request')}>Share definition</Button>
+            <Button size="sm" variant="ghost" onClick={() => setConsent(false)}>Cancel</Button>
+          </> : <Button size="sm" variant="secondary" onClick={() => setConsent(true)}>Request review</Button>)}
+      </div>
+      {error && <Callout role="alert" tone="failed" actions={alternative && <Button variant="secondary" size="sm" onClick={choose}>Choose another connection</Button>}>{error}</Callout>}
+    </article>
+  )
+}

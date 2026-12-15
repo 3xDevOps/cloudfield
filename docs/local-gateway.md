@@ -1657,6 +1657,36 @@ answers and `assistant_side_questions` for answers requiring consent. A
 connector is refused both methods
 (`-32001`), and the gateway does not replay `run.side.ask`.
 
+### Tools for your Assistant
+
+[Assistant connections](assistant-connections.md) use the authenticated
+member. `assistant.settings` reports `connections_enabled` for participation
+and `connections_removable` for sign-out. Only an explicit `true` enables
+either surface. On `cfd gui` pass the opened `link.status` value
+`link_key` as `gateway_link`. The HTTPS dashboard keeps the initial
+catalog's `tab` in page memory and includes it on subsequent requests.
+A stale decision returns `-32002` with `data.action` set to
+`review_changes`. Show `data.detail`, reload and ask for a fresh decision.
+
+| Method | Request and result |
+| --- | --- |
+| `connection.catalog` | Optional `cursor` and `id`. Returns the caller's `connections` or one connection's `tools`, and `next_cursor` while more remain. Super admins also get configuration, approved images and shared definitions. With `removal_only: true` the list covers only the caller's saved sign-ins. |
+| `connection.preview` | Super admin. Send `endpoint` and `oauth_mode` (`dynamic` or `registered`). Returns issuer, endpoints, scopes, callback and the approval `digest`. |
+| `connection.add`, `connection.update` | Super admin. Send `label`, `transport` and `auth_kind`. Use `http` with an HTTPS `endpoint` and `oauth`, `bearer` or `none`, or `stdio` with `image_id` and `none`. OAuth includes `oauth_mode` and the exact preview's `digest`. Registered clients also supply `client_id` and optional `client_secret` and `auth_method`. An update adds `id` and `generation`. To toggle, send those two fields with `disabled`. |
+| `connection.signin.start`, `connection.signin.token` | Send `connection_id`, `generation` and the caller's current `epoch` if present. Send a bearer as `token` to the second method. The first connects without credentials or starts OAuth, returning `authorization_url`, `state`, `handle` and `expires_at`. |
+| `connection.signin.finish`, `connection.signin.cancel`, `connection.signout` | Same personal identifiers. Finish and cancel take the original `handle`. Finish carries any local callback and can return `pending`. Read the catalog after completion. |
+| `connection.refresh` | Send `id`, `generation` and `epoch` to refresh the caller's list. |
+| `connection.review.request`, `connection.review.withdraw` | Add `name`, `pin`, `tool_revision` and `review_revision` to the refresh fields. Request requires explicit `consent: true`. Withdraw includes `request_id`. |
+| `connection.review` | Super admin. Same definition coordinates and `class` (`read` or `write`). Use the reviewer's own `epoch` or a shared `request_id`. |
+
+For local OAuth, call `/local/v1/connection.signin.listen` with
+`gateway_link`. Pass its `port` to start. Arm
+`/local/v1/connection.signin.collect` with the listener's `handle`,
+`gateway_link` and the returned `state` before opening the authorization
+URL. Collect the callback with that listener handle and link. Cancel the
+listener with `cancel: true`. The HTTPS gateway instead receives the
+callback at `/connection/callback`.
+
 ### Methods for an external assistant
 
 These serve a client with no dashboard and no stream, such as the

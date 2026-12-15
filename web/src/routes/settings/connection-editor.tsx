@@ -1,0 +1,128 @@
+import { useEffect, useRef, useState } from 'react'
+import { Button } from '@/components/ui/button'
+import { Callout } from '@/components/ui/callout'
+import { Input } from '@/components/ui/input'
+import { type Connection, type ConnectionPage, type Destination, connectionMessage, ConnectionError } from '@/lib/connection'
+import { field } from '@/lib/utils'
+
+export function DestinationSummary({ destination: d }: { destination: Destination }) {
+  return (
+    <dl className="grid min-w-0 gap-x-3 gap-y-1 text-ui-sm [overflow-wrap:anywhere] sm:grid-cols-[auto_minmax(0,1fr)] [&_dt]:text-muted">
+      <dt>Server</dt><dd>{d.endpoint}</dd>
+      <dt>Issuer</dt><dd>{d.issuer}</dd>
+      <dt>Authorization</dt><dd>{d.authorization_endpoint}</dd>
+      <dt>Token endpoint</dt><dd>{d.token_endpoint}</dd>
+      {d.registration_endpoint && <><dt>Registration</dt><dd>{d.registration_endpoint}</dd></>}
+      <dt>Callback</dt><dd>{d.callback}{d.callback?.startsWith('http://127.0.0.1/') && ' (allow any loopback port)'}</dd>
+      <dt>Permissions requested</dt><dd>{d.scopes?.join(' ') || 'None'}</dd>
+    </dl>
+  )
+}
+
+export function ConnectionEditor({ page, row, images, imageError, done, cancel, enable }: {
+  page: ConnectionPage; row?: Connection; images: string[]; imageError?: string; enable?: boolean; done: () => void; cancel: () => void
+}) {
+  const [label, setLabel] = useState(row?.label ?? '')
+  const [endpoint, setEndpoint] = useState(row?.endpoint ?? '')
+  const [image, setImage] = useState(row?.image_id ?? '')
+  const [method, setMethod] = useState(row?.transport === 'stdio' ? 'stdio' : row?.oauth_mode || row?.auth_kind || 'dynamic')
+  const [preview, setPreview] = useState<Destination>()
+  const [clientID, setClientID] = useState(row?.client_id ?? '')
+  const [authMethod, setAuthMethod] = useState(row?.auth_method === 'client_secret_post' ? 'client_secret_post' : 'client_secret_basic')
+  const [confirm, setConfirm] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [changed, setChanged] = useState(false)
+  const secret = useRef<HTMLInputElement>(null)
+  const oauth = method === 'dynamic' || method === 'registered'
+  const stdio = method === 'stdio'
+  const review = oauth && !preview
+  const invalidate = () => {
+    setPreview(undefined)
+    setConfirm(false)
+    if (secret.current) secret.current.value = ''
+  }
+  useEffect(() => {
+    window.addEventListener('pagehide', invalidate)
+    return () => window.removeEventListener('pagehide', invalidate)
+  }, [])
+
+  async function save() {
+    setBusy(true)
+    setError('')
+    try {
+      if (review) {
+        setPreview(await page.call<Destination>('preview', { endpoint, oauth_mode: method }))
+        return
+      }
+      if (row && !confirm) {
+        setConfirm(true)
+        return
+      }
+      const value = secret.current?.value
+      if (secret.current) secret.current.value = ''
+      await page.call(row ? 'update' : 'add', {
+        id: row?.id, generation: row?.generation, label: label.trim(), transport: stdio ? 'stdio' : 'http',
+        ...(enable && { disabled: false }),
+        ...(stdio ? { image_id: image, auth_kind: 'none' } : { endpoint, auth_kind: oauth ? 'oauth' : method }),
+        ...(oauth && { oauth_mode: method, digest: preview?.digest }),
+        ...(method === 'registered' && { client_id: clientID.trim(), client_secret: value, auth_method: value ? authMethod : 'none' }),
+      })
+      done()
+    } catch (err) {
+      invalidate()
+      setChanged(err instanceof ConnectionError && err.action === 'review_changes')
+      setError(connectionMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="flex min-w-0 flex-col gap-3 rounded-control bg-raised p-3 text-ui">
+      <fieldset disabled={busy || changed} onChangeCapture={invalidate} className="grid min-w-0 gap-3 [&_label]:grid [&_label]:min-w-0 [&_label]:gap-1">
+        <label>Name<Input value={label} onChange={(e) => setLabel(e.target.value)} /></label>
+        <label>Sign-in method
+          <select className={field} value={method} onChange={(e) => setMethod(e.target.value)}>
+            <option value="dynamic">OAuth</option>
+            <option value="registered">Registered client</option>
+            <option value="bearer">Bearer token</option>
+            <option value="none">No sign-in</option>
+            <option value="stdio">Local image</option>
+          </select>
+        </label>
+        {stdio ? <>
+          {imageError && <Callout role="alert" tone="failed">{imageError}</Callout>}
+          <label>Image ID
+            <select className={field} value={image} onChange={(e) => setImage(e.target.value)}>
+              <option value="">Choose an approved image</option>
+              {images.map((id) => <option key={id}>{id}</option>)}
+            </select>
+          </label>
+          {image && <code className="break-all">{image}</code>}
+          <p className="text-ui-sm text-muted">Each operation starts a fresh container with a read-only filesystem, no network and no saved sign-ins.</p>
+        </> : <label>Server URL<Input value={endpoint} type="url" onChange={(e) => setEndpoint(e.target.value)} /></label>}
+      </fieldset>
+      {preview && <DestinationSummary destination={preview} />}
+      {method === 'registered' && preview && <>
+        <label>Client ID<Input disabled={busy || confirm} value={clientID} onChange={(e) => setClientID(e.target.value)} /></label>
+        <label>Client secret<Input disabled={busy || confirm} ref={secret} type="password" autoComplete="off" /></label>
+        <label>Send client secret
+          <select className={field} value={authMethod} disabled={busy || confirm} onChange={(e) => setAuthMethod(e.target.value)}>
+            <option value="client_secret_basic">HTTP Basic</option>
+            <option value="client_secret_post">Request body</option>
+          </select>
+        </label>
+        {row?.has_client_secret && <p>Enter the client secret again to save this configuration.</p>}
+      </>}
+      {confirm && <Callout tone="neutral">Saving this configuration clears members’ sign-ins and tool reviews.</Callout>}
+      {error && <Callout role="alert" tone="failed">{error}</Callout>}
+      <div className="flex flex-wrap gap-2">
+        {changed ? <Button size="sm" onClick={done}>Review changes</Button> :
+          <Button size="sm" disabled={busy || !label.trim() || (stdio ? !images.includes(image) : !endpoint.trim()) || (method === 'registered' && !review && !clientID.trim())} onClick={save}>
+            {review ? 'Review destination' : row && !confirm ? 'Review changes' : enable ? 'Save and enable' : 'Save'}
+          </Button>}
+        <Button size="sm" variant="ghost" onClick={cancel}>Cancel</Button>
+      </div>
+    </div>
+  )
+}
