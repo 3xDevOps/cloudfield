@@ -206,7 +206,7 @@ func TestHomeViewGateWalk(t *testing.T) {
 			home := t.TempDir()
 			setup(t, home)
 			logins := []string{".claude/.credentials"}
-			if got, err := HomeReason(home, "", logins, true); got != reason.HomeLinks || err != nil {
+			if got, _, err := HomeReason(home, "", logins, true); got != reason.HomeLinks || err != nil {
 				t.Errorf("reason = %q, %v; want %q", got, err, reason.HomeLinks)
 			}
 			// A link made after the decision fails the confined start.
@@ -224,7 +224,7 @@ func TestHomeViewGateWalk(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, h := range []string{"", home} {
-			if got, err := HomeReason(h, "", nil, true); got != "" || err != nil {
+			if got, _, err := HomeReason(h, "", nil, true); got != "" || err != nil {
 				t.Errorf("home %q: reason = %q, %v; want none", h, got, err)
 			}
 		}
@@ -250,7 +250,7 @@ func TestHomeViewHidesTheCloudfieldClientLogin(t *testing.T) {
 	if err := os.Symlink("../elsewhere", filepath.Join(linked, ".config", "cloudfield")); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := HomeReason(linked, "", nil, true); err != nil || got != reason.HomeLinks {
+	if got, _, err := HomeReason(linked, "", nil, true); err != nil || got != reason.HomeLinks {
 		t.Errorf("HomeReason = %q, %v; want %q", got, err, reason.HomeLinks)
 	}
 }
@@ -284,7 +284,7 @@ func TestHomeReasonForATokenInAKnownFile(t *testing.T) {
 					}
 				}
 			}
-			got, err := HomeReason(home, upper, nil, true)
+			got, _, err := HomeReason(home, upper, nil, true)
 			if err != nil || got != tc.want {
 				t.Fatalf("HomeReason = %q, %v; want %q", got, err, tc.want)
 			}
@@ -298,8 +298,33 @@ func TestHomeReasonForATokenInAKnownFile(t *testing.T) {
 		if err := os.Symlink("elsewhere", filepath.Join(home, ".bashrc")); err != nil {
 			t.Fatal(err)
 		}
-		if got, err := HomeReason(home, "", nil, true); err != nil || got != reason.HomeLinks {
+		if got, _, err := HomeReason(home, "", nil, true); err != nil || got != reason.HomeLinks {
 			t.Errorf("HomeReason = %q, %v; want %q", got, err, reason.HomeLinks)
 		}
 	})
+}
+
+// A refusal for a home names the home file that gave its reason, on a line
+// of its own after the sentence.
+func TestHomeRefusalNamesTheFile(t *testing.T) {
+	tokened := writeHome(t, map[string]string{".bashrc": "export PATH=/usr/bin\nexport GH_TOKEN=" + madeUpGitHubToken() + "\n"})
+	why, file, err := HomeReason(tokened, "", nil, true)
+	if err != nil || why != reason.HomeToken || file != ".bashrc" {
+		t.Fatalf("HomeReason = %q, %q, %v; want %q in .bashrc", why, file, err, reason.HomeToken)
+	}
+	linked := writeHome(t, map[string]string{"elsewhere/credentials": "made-up\n"})
+	if err = os.Symlink("elsewhere/credentials", filepath.Join(linked, ".git-credentials")); err != nil {
+		t.Fatal(err)
+	}
+	if why, file, err = HomeReason(linked, "", nil, true); err != nil || why != reason.HomeLinks || file != ".git-credentials" {
+		t.Fatalf("HomeReason = %q, %q, %v; want %q at .git-credentials", why, file, err, reason.HomeLinks)
+	}
+
+	sentence := domain.CarriedOnlyReasonPrefix + " It cannot right now: " + reason.HomeToken.Words() + ". Fix that, or start a new session."
+	if got := (&HeldError{Reason: reason.HomeToken, File: ".bashrc"}).Error(); got != sentence+"\nFile: ~/.bashrc" {
+		t.Errorf("refusal = %q, want the sentence, then the file on its own line", got)
+	}
+	if got := (&HeldError{Reason: reason.CIWrite}).Error(); strings.Contains(got, "\n") {
+		t.Errorf("refusal with no file = %q, want one line", got)
+	}
 }

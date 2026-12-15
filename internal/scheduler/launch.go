@@ -763,21 +763,21 @@ func (s *Scheduler) confine(ctx context.Context, run *domain.Run, ws *domain.Wor
 			}
 			return s.sharedDirLogin(ctx, run, member, p)
 		},
-		Home: func(context.Context) (reason.Reason, error) {
+		Home: func(context.Context) (reason.Reason, string, error) {
 			if s.cfg.Homes == nil {
 				return s.viewReason(run, "", nil, reset)
 			}
 			p, err := profile()
 			if err != nil {
-				return "", err
+				return "", "", err
 			}
 			home, err := s.cfg.Homes.Path(run.HomeMember())
 			if err != nil {
-				return "", err
+				return "", "", err
 			}
 			logins, err := p.LoginPaths()
 			if err != nil {
-				return "", err
+				return "", "", err
 			}
 			return s.viewReason(run, home, logins, reset)
 		},
