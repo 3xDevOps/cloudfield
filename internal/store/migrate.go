@@ -3993,6 +3993,29 @@ CREATE TABLE carry_repo_ci (
 	stated_at INTEGER
 );
 `,
+	`
+CREATE TABLE assistant_setup (
+	member_id TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+	version INTEGER NOT NULL CHECK (version >= 1),
+	form_version INTEGER NOT NULL CHECK (form_version >= 1),
+	path TEXT NOT NULL CHECK (path IN ('new', 'existing')),
+	outcome TEXT NOT NULL CHECK (outcome IN ('shown', 'defaults', 'answered', 'card_shown', 'kept')),
+	merge TEXT NOT NULL DEFAULT 'unasked' CHECK (merge IN ('unasked', 'ask', 'yes')),
+	chips TEXT NOT NULL DEFAULT '[]',
+	rule_ids TEXT NOT NULL DEFAULT '{}',
+	wording TEXT NOT NULL CHECK (length(wording) <= 8192),
+	wording_digest TEXT NOT NULL,
+	offers INTEGER NOT NULL DEFAULT 0,
+	via TEXT NOT NULL,
+	device TEXT NOT NULL DEFAULT '',
+	taken_at INTEGER,
+	shown_at INTEGER NOT NULL,
+	answered_at INTEGER,
+	changed_at INTEGER NOT NULL,
+	CHECK ((outcome IN ('card_shown', 'kept')) = (taken_at IS NULL)),
+	CHECK (outcome <> 'answered' OR answered_at IS NOT NULL)
+);
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

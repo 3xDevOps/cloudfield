@@ -358,6 +358,7 @@ type serveOptions struct {
 	edgeURL              *edgeURLValue
 	edgeReviewer         *bool
 	assistantAccess      *bool
+	assistantCarry       *bool
 	conflictCoordination *bool
 	agentUpdate          *bool
 	gitView              *bool
@@ -410,6 +411,8 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 			"with cloudfield member link --reviewer; changed only on this host")
 	o.assistantAccess = fs.Bool("assistant-access", false,
 		"let each member's assistant use the reads its guide lists under \"What it reads\" (docs/assistant.md)")
+	o.assistantCarry = fs.Bool("assistant-carry-answers", false,
+		"after a member's setup, let their assistant answer their own sessions' routine questions and allow or deny a tool's permission once")
 	o.conflictCoordination = fs.Bool("conflict-coordination", true, "let overlapping sessions exchange coordination messages")
 	o.agentUpdate = fs.Bool("agent-update", true, "update a shipped agent installed in the member home before launching it")
 	o.gitView = fs.Bool("git-view", true, "run the git that stages or reads a session checkout in a view of that checkout alone")
@@ -548,7 +551,8 @@ func serve(args []string) error {
 		EdgeReviewer: *o.edgeReviewer,
 		ConfigPath:   *configPath,
 
-		AssistantAccess: *o.assistantAccess,
+		AssistantAccess:       *o.assistantAccess,
+		AssistantCarryAnswers: *o.assistantCarry,
 
 		CoordinationDisabled: !*o.conflictCoordination,
 

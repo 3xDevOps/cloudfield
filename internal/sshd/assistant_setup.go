@@ -1,0 +1,309 @@
+package sshd
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/assistant/setup"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+func init() {
+	registerMethod(protocol.MethodAssistantSetupGet, (*Server).assistantSetupGet)
+	registerMethod(protocol.MethodAssistantSetupSave, (*Server).assistantSetupSave)
+}
+
+// SetupWiring is what the setup methods read and write beside their own
+// record: the member's level, the rules of the third question, and the
+// workspace caps.
+type SetupWiring interface {
+	store.SetupTx
+	// MemberLevel is the member's level and its version; "" and 0 when
+	// they have none.
+	MemberLevel(ctx context.Context, m domain.MemberID) (string, int, error)
+	// RuleWords are the words of one of the member's rules.
+	RuleWords(ctx context.Context, m domain.MemberID, ruleID string) (string, error)
+	// SetupCaps counts the workspaces the member works in and lists those
+	// whose team caps the Assistant below the top level.
+	SetupCaps(ctx context.Context, m domain.MemberID) (int, []setup.WorkspaceCap, error)
+	// AnswersPerDay is the daily answer limit for each session's work, 0
+	// when none applies.
+	AnswersPerDay(ctx context.Context, m domain.MemberID) (int, error)
+}
+
+// setupState is what both setup methods read before they act.
+type setupState struct {
+	st       store.SetupStore
+	wiring   SetupWiring
+	record   *store.SetupRecord
+	existing bool
+	level    string
+	levelVer int
+	status   *protocol.AssistantStatus
+	form     protocol.SetupForm
+}
+
+func (s *Server) setupStepsOn() []int {
+	if s.cfg.CarryAnswers {
+		return []int{1}
+	}
+	return []int{}
+}
+
+func setupOff(method string) *protocol.Error {
+	return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": the setup questions are off on this server (assistant-carry-answers)"}
+}
+
+// setupDevice refuses a save from anything but a person's own signed-in
+// device: what it widens is theirs alone to widen.
+func setupDevice(ctx context.Context, method string) *protocol.Error {
+	if perr := memberOnly(ctx, method); perr != nil {
+		return perr
+	}
+	id, ok := ctx.Value(connIdentityKey{}).(connIdentity)
+	if !ok || id.device == "" || id.edgeSignIn || id.connectorClient != "" {
+		return &protocol.Error{Code: protocol.CodeDenied, Message: method + ": changing what the Assistant may do without asking needs the Cloudfield app or CLI on a signed-in device"}
+	}
+	return nil
+}
+
+func (s *Server) readSetup(ctx context.Context, member domain.MemberID, method string) (*setupState, *protocol.Error) {
+	if !s.cfg.CarryAnswers {
+		return nil, setupOff(method)
+	}
+	if perr := memberOnly(ctx, method); perr != nil {
+		return nil, perr
+	}
+	st, ok := s.cfg.Store.(store.SetupStore)
+	if !ok || s.cfg.Setup == nil {
+		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": this server has no setup store"}
+	}
+	out := &setupState{st: st, wiring: s.cfg.Setup}
+	var err error
+	out.record, err = st.AssistantSetup(ctx, member)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		out.record = nil
+		if out.existing, err = st.SetupExisting(ctx, member); err != nil {
+			return nil, rpcError(err)
+		}
+	case err != nil:
+		return nil, rpcError(err)
+	default:
+		out.existing = out.record.Path == store.SetupPathExisting
+	}
+	if out.level, out.levelVer, err = out.wiring.MemberLevel(ctx, member); err != nil {
+		return nil, rpcError(fmt.Errorf("%s: read level: %w", method, err))
+	}
+	if svc := s.cfg.Services.Assistant; svc != nil {
+		status, serr := svc.Status(ctx, member)
+		if serr != nil {
+			return nil, assistantError(serr)
+		}
+		out.status = &status
+	}
+	workspaces, caps, err := out.wiring.SetupCaps(ctx, member)
+	if err != nil {
+		return nil, rpcError(fmt.Errorf("%s: read caps: %w", method, err))
+	}
+	perDay, err := out.wiring.AnswersPerDay(ctx, member)
+	if err != nil {
+		return nil, rpcError(fmt.Errorf("%s: read limits: %w", method, err))
+	}
+	out.form = setup.Build(setup.Facts{Steps: s.setupStepsOn(), Workspaces: workspaces, Caps: caps, AnswersPerDay: perDay})
+	out.form.LevelVersion = out.levelVer
+	out.form.AssistantOff = out.status != nil && !out.status.UseAssistant
+	out.form.Offer = out.offer()
+	if out.form.Prefill, err = out.prefill(ctx, member); err != nil {
+		return nil, rpcError(fmt.Errorf("%s: %w", method, err))
+	}
+	if out.record != nil {
+		r := setupRecord(out.record, out.level)
+		out.form.Record = &r
+	}
+	return out, nil
+}
+
+// offer is what the panel offers: the form once to a member new to the
+// Assistant and once more after defaults, the card once to one who used
+// it before, and nothing while it is not signed in or failed.
+func (x *setupState) offer() string {
+	if x.status == nil || x.status.State == protocol.AssistantStateSetup || x.status.State == protocol.AssistantStateFailed {
+		return protocol.SetupOfferNone
+	}
+	switch {
+	case x.record == nil && x.existing:
+		return protocol.SetupOfferCard
+	case x.record == nil:
+		return protocol.SetupOfferForm
+	case (x.record.Outcome == protocol.SetupShown || x.record.Outcome == protocol.SetupDefaults) && x.record.Offers < 2:
+		return protocol.SetupOfferForm
+	}
+	return protocol.SetupOfferNone
+}
+
+func (x *setupState) prefill(ctx context.Context, member domain.MemberID) (protocol.SetupAnswers, error) {
+	a := protocol.SetupAnswers{Level: x.level, Chips: []string{}}
+	if x.record != nil {
+		a.Chips = append(a.Chips, x.record.Chips...)
+		if id := x.record.RuleIDs[setup.TypedKey]; id != "" {
+			words, err := x.wiring.RuleWords(ctx, member, id)
+			if err != nil {
+				return a, fmt.Errorf("read typed rule: %w", err)
+			}
+			a.Typed = words
+		}
+	}
+	if a.Level != "" {
+		return a, nil
+	}
+	a.Level = setup.DefaultLevel
+	if !x.existing {
+		return a, nil
+	}
+	grant, err := x.st.SetupAnswersGrant(ctx, member)
+	switch {
+	case err != nil:
+		return a, err
+	case x.status != nil && x.status.AutoApprove:
+		a.Level = setup.LevelMoving
+	case grant:
+		a.Level = setup.LevelRoutine
+	default:
+		a.Level = setup.LevelAsk
+	}
+	return a, nil
+}
+
+func setupRecord(r *store.SetupRecord, level string) protocol.SetupRecord {
+	out := protocol.SetupRecord{Version: r.Version, FormVersion: r.FormVersion, Path: r.Path, Outcome: r.Outcome, Level: level,
+		Chips: r.Chips, Offers: r.Offers, Via: r.Via, Device: r.Device,
+		ShownAt: r.ShownAt.UTC().Format(time.RFC3339), ChangedAt: r.ChangedAt.UTC().Format(time.RFC3339)}
+	if r.AnsweredAt != nil {
+		out.AnsweredAt = r.AnsweredAt.UTC().Format(time.RFC3339)
+	}
+	return out
+}
+
+func (s *Server) assistantSetupGet(ctx context.Context, member domain.MemberID, _ json.RawMessage) (any, *protocol.Error) {
+	x, perr := s.readSetup(ctx, member, protocol.MethodAssistantSetupGet)
+	if perr != nil {
+		return nil, perr
+	}
+	return x.form, nil
+}
+
+// setupOutcomeFits reports whether outcome may follow the member's record
+// on their path.
+func setupOutcomeFits(outcome, path string, r *store.SetupRecord) bool {
+	switch outcome {
+	case protocol.SetupAnswered:
+		return true
+	case protocol.SetupShown, protocol.SetupDefaults:
+		return path == store.SetupPathNew && (r == nil && outcome == protocol.SetupShown ||
+			r != nil && (r.Outcome == protocol.SetupShown || r.Outcome == protocol.SetupDefaults))
+	case protocol.SetupCardShown:
+		return path == store.SetupPathExisting && r == nil
+	case protocol.SetupKept:
+		return path == store.SetupPathExisting && (r == nil || r.Outcome == protocol.SetupCardShown || r.Outcome == protocol.SetupKept)
+	}
+	return false
+}
+
+func (s *Server) assistantSetupSave(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	const method = protocol.MethodAssistantSetupSave
+	if !s.cfg.CarryAnswers {
+		return nil, setupOff(method)
+	}
+	if perr := setupDevice(ctx, method); perr != nil {
+		return nil, perr
+	}
+	p, perr := decodeLaunchParams[protocol.SetupSaveParams](raw)
+	if perr != nil {
+		return nil, perr
+	}
+	if p.FormVersion != setup.FormVersion {
+		return nil, invalidParams(fmt.Sprintf("%s: form version %d is not offered; reload the setup questions", method, p.FormVersion))
+	}
+	x, perr := s.readSetup(ctx, member, method)
+	if perr != nil {
+		return nil, perr
+	}
+	path := store.SetupPathNew
+	if x.existing {
+		path = store.SetupPathExisting
+	}
+	if !setupOutcomeFits(p.Outcome, path, x.record) {
+		return nil, invalidParams(fmt.Sprintf("%s: %s does not apply to this member's setup", method, p.Outcome))
+	}
+	save := store.SetupSave{Member: member, BaseVersion: p.BaseVersion, FormVersion: setup.FormVersion, Path: path, Outcome: p.Outcome,
+		Wording: setup.Wording(x.form), Digest: x.form.Digest, Writer: grantWriter(ctx, member), At: time.Now()}
+	switch p.Outcome {
+	case protocol.SetupAnswered:
+		if p.Answers == nil {
+			return nil, invalidParams(method + ": answers are required to save the setup")
+		}
+		rules, err := setup.Rules(*p.Answers)
+		if err != nil {
+			return nil, invalidParams(method + ": " + err.Error())
+		}
+		if setup.Disabled(x.form, p.Answers.Level) {
+			return nil, &protocol.Error{Code: protocol.CodeDenied,
+				Message: fmt.Sprintf("%s: your team allows at most %s in every workspace you work in", method, setup.LevelNames[allowedLevel(x.form)])}
+		}
+		l := setup.Level(p.Answers.Level, p.LevelVersion, x.form.Steps, "setup", fmt.Sprintf("setup:v%d:q2", setup.FormVersion))
+		save.Level, save.Rules = &l, rules
+		for _, r := range rules {
+			save.Chips = append(save.Chips, r.Key)
+		}
+	case protocol.SetupShown:
+		if x.record == nil {
+			l := setup.Level(setup.DefaultLevel, p.LevelVersion, x.form.Steps, "setup_defaults", fmt.Sprintf("setup:v%d:q2", setup.FormVersion))
+			if setup.Disabled(x.form, setup.DefaultLevel) {
+				l.Level = allowedLevel(x.form)
+			}
+			save.Level = &l
+		}
+	}
+	if p.Digest != x.form.Digest {
+		return protocol.SetupSaveResult{State: protocol.SetupStateFormChanged, Record: recordOrEmpty(x), Form: &x.form}, nil
+	}
+	saved, err := x.st.SaveAssistantSetup(ctx, x.wiring, save)
+	if errors.Is(err, store.ErrSetupConflict) {
+		again, perr := s.readSetup(ctx, member, method)
+		if perr != nil {
+			return nil, perr
+		}
+		return protocol.SetupSaveResult{State: protocol.SetupStateConflict, Record: recordOrEmpty(again), Form: &again.form}, nil
+	}
+	if err != nil {
+		return nil, rpcError(fmt.Errorf("%s: %w", method, err))
+	}
+	level := x.level
+	if save.Level != nil {
+		level = save.Level.Level
+	}
+	return protocol.SetupSaveResult{State: protocol.SetupStateSaved, Record: setupRecord(saved, level)}, nil
+}
+
+func recordOrEmpty(x *setupState) protocol.SetupRecord {
+	if x.form.Record != nil {
+		return *x.form.Record
+	}
+	return protocol.SetupRecord{Chips: []string{}}
+}
+
+// allowedLevel is the highest level the form leaves enabled.
+func allowedLevel(f protocol.SetupForm) string {
+	for _, l := range []string{setup.LevelCarry, setup.LevelMoving, setup.LevelRoutine} {
+		if !setup.Disabled(f, l) {
+			return l
+		}
+	}
+	return setup.LevelAsk
+}

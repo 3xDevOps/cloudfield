@@ -244,6 +244,16 @@ warning shown under the button. Either answer is stored with your settings;
 a member who already set auto-approval, from Settings or the CLI, or answered
 the suggestion to turn it on, is not asked.
 
+On a server with the option `assistant-carry-answers` on
+([install.md](install.md#server-options)), the panel shows **How I work** in
+place of that question, the first time you open it after sign-in: how much the
+Assistant does without asking, and what it always asks you first. Closing it or
+**Use defaults for now** keeps **Carry it end to end**; it shows once more on
+your next visit. A member who used the Assistant before gets a card instead,
+**Review how I work** or **Keep current settings**, and nothing changes until
+they save. Only you save these answers, from the Cloudfield app or the
+`cloudfield` CLI on a signed-in device.
+
 ### Same account as your sessions
 
 Once the first start has recorded the assistant's account, the panel's empty

@@ -117,6 +117,12 @@ type Config struct {
 	// member who is no admin, and a connector authorized by signing in
 	// with it act as that member. False refuses both.
 	EdgeReviewer bool
+	// CarryAnswers is the assistant-carry-answers option: off, the setup
+	// methods are refused and server.info does not list the feature.
+	CarryAnswers bool
+	// Setup is what the setup methods read and write beside their own
+	// record; nil refuses them.
+	Setup SetupWiring
 	// Name is the server's host name, as its edge refusals name it.
 	Name string
 
