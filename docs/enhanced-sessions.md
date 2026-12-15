@@ -489,7 +489,8 @@ and the button sends. The button changes with the turn:
 
 `Enter` never interrupts. `Mod+Shift+Enter` always queues, except a `/btw`
 message. `/` lists the agent's commands, led by `/btw` where the agent answers
-side questions, and `@` completes a path in the session's checkout. The menus under the box
+side questions, and `@` completes a path in the session's checkout. Pick a
+suggestion to insert it at the cursor and keep typing after it. The menus under the box
 set the agent's mode, and its model and effort together (**Fable 5.2 / High**). The footer shows context window use, such
 as **43%**, and turns the needs-you colour from 90%; click it for the breakdown, and for
 **Compact** when the agent has a `/compact` command.

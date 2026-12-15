@@ -1,5 +1,7 @@
 # Cloudfield documentation
 
+[Start here](../user-docs/README.md) to set up a server or join your team.
+
 Cloudfield is a multiplayer development environment where fast-moving teams
 of engineers and their coding agents work together. You can watch and steer
 sessions. Agents can message each other when their tasks overlap.
