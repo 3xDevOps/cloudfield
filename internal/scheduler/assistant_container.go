@@ -392,6 +392,9 @@ func (s *Scheduler) RemoveAssistant(ctx context.Context, member domain.MemberID)
 	if err := s.cfg.RemoveAll(ctx, filepath.Join(s.cfg.AssistantDir, string(member))); err != nil {
 		return fmt.Errorf("scheduler: remove the member's assistant files: %w", err)
 	}
+	s.mu.Lock()
+	delete(s.assistantDisks, member)
+	s.mu.Unlock()
 	return nil
 }
 

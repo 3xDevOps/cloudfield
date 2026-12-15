@@ -161,6 +161,9 @@ func (s *Scheduler) freshAssistantContainer(ctx context.Context, member domain.M
 	case len(running) > 0:
 		return "", fmt.Errorf("scheduler: a sign-in for the assistant is running (%s); finish it first", running[0])
 	}
+	if err := s.checkAssistantDisk(member, signIn); err != nil {
+		return "", err
+	}
 	claim := &memoryClaim{bytes: startupMemoryBytes, op: opStart}
 	release, err := s.tryReserveCapacity(ctx, claim)
 	if err != nil {
