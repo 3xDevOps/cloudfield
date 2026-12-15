@@ -2258,15 +2258,17 @@ arbitrary live-agent filesystem writers. `content` is text without NUL bytes.
 `files.upload` writes one file of any bytes, up to the same 64 MiB, to a
 session's checkout, the dashboard's **Upload files…**. It requires `run_id` and
 **Steer**, like a session-checkout `files.write`. Without `overwrite`, a path
-the checkout already has answers `-32003` `files.upload: file changed; reload
-before saving`. With `overwrite:true` an existing file is replaced, keeping its
-mode, at the revision the server read just before; a change between that read
-and the write answers the same `-32003`. A file over 64 MiB is not replaced
+the checkout already has answers `-32003` `files.upload: file already exists.
+Choose another name or set overwrite to true to replace it.` With
+`overwrite:true` the replacement keeps the file’s mode. A change during
+replacement answers `-32003` `files.upload: file changed during upload.
+Check the file and try again.` A file over 64 MiB is not replaced
 (`-32602`).
 
 `files.download` returns one file's bytes as base64, with the
 same **View** access and addressing as `files.read`: a session checkout with
-`run_id`, the workspace base branch without it. A file over 64 MiB answers
+`run_id`, the workspace base branch without it. Both methods return `-32000`
+for a missing file in a session checkout. A file over 64 MiB answers
 `-32602` `files.download: <path> is <size> bytes, over the 64 MiB limit`.
 For a VM session whose VM is not running, such as one asleep, it reads the
 last snapshot the server recorded, as `files.read` does, and wakes nothing:

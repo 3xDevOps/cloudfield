@@ -147,6 +147,16 @@ func TestFileChangesRefuseWhoCannotSteerTheSession(t *testing.T) {
 	}
 }
 
+func TestFilesUploadConflictDuringReplace(t *testing.T) {
+	reader := &fakeFiles{writeErr: gitengine.ErrRevisionConflict}
+	e := newTestEnv(t, func(c *Config) { c.Services.Files = reader })
+	upload := protocol.FilesUploadParams{WorkspaceID: string(e.ws.ID), RunID: string(e.run.ID), Path: "notes.txt", Overwrite: true}
+	pe := wireErrOf(t, controlClient(t, e).Call(protocol.MethodFilesUpload, upload, nil))
+	if pe.Code != protocol.CodeConflict || pe.Message != "files.upload: file changed during upload. Check the file and try again." {
+		t.Fatalf("replace conflict = %+v", pe)
+	}
+}
+
 func TestFileOperationsInARunCheckout(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -185,7 +195,7 @@ func TestFileOperationsInARunCheckout(t *testing.T) {
 		t.Fatalf("download = %q (%d bytes), %v; want %q", download.Content, download.Size, err, payload)
 	}
 
-	if pe := wireErrOf(t, c.Call(protocol.MethodFilesUpload, upload, nil)); pe.Code != protocol.CodeConflict {
+	if pe := wireErrOf(t, c.Call(protocol.MethodFilesUpload, upload, nil)); pe.Code != protocol.CodeConflict || pe.Message != "files.upload: file already exists. Choose another name or set overwrite to true to replace it." {
 		t.Errorf("upload over an existing file = %+v, want conflict", pe)
 	}
 	replaced := []byte{0, 1, 2, 0xff, 'n', 'e', 'w'}
@@ -223,6 +233,11 @@ func TestFileOperationsInARunCheckout(t *testing.T) {
 	if _, statErr := os.Lstat(filepath.Join(checkout, "img")); !os.IsNotExist(statErr) {
 		t.Fatalf("removed folder: %v", statErr)
 	}
+	for _, method := range []string{protocol.MethodFilesRead, protocol.MethodFilesDownload} {
+		if pe := wireErrOf(t, c.Call(method, read, nil)); pe.Code != protocol.CodeNotFound || pe.Message != method+": file not found. Check the path and try again." {
+			t.Errorf("missing file = %+v, want file not found", pe)
+		}
+	}
 	if pe := wireErrOf(t, c.Call(protocol.MethodFilesRemove, remove, nil)); pe.Code != protocol.CodeNotFound || pe.Message != "files.remove: the file or folder does not exist" {
 		t.Errorf("remove a missing path = %+v, want not found", pe)
 	}
@@ -238,6 +253,9 @@ func TestFileOperationsInARunCheckout(t *testing.T) {
 	}
 	if err = os.RemoveAll(checkout); err != nil {
 		t.Fatal(err)
+	}
+	if pe := wireErrOf(t, c.Call(protocol.MethodFilesRead, read, nil)); pe.Code != protocol.CodeUnavailable || !strings.Contains(pe.Message, "checkout was removed") {
+		t.Errorf("read after removal = %+v, want checkout was removed", pe)
 	}
 	rename.From, rename.To = "a.txt", "b.txt"
 	if pe := wireErrOf(t, c.Call(protocol.MethodFilesRename, rename, nil)); pe.Code != protocol.CodeUnavailable || pe.Message != "files.rename: this session's checkout was removed; pull the branch to edit its files" {

@@ -517,3 +517,21 @@ func TestRunTreeListsIgnoredFilesButNotIgnoredFolders(t *testing.T) {
 		t.Fatalf("run tree = %v, want the ignored .env listed and node_modules left out", names)
 	}
 }
+
+func TestFilesTreeWithLinkedWorktree(t *testing.T) {
+	e := newSearchCheckout(t, map[string]string{"lib/deep/sub/code.txt": "tracked\n"}, nil)
+	checkout, err := e.existingCheckoutPath("run1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitFileTest(t, checkout, "worktree", "add", "-q", "--detach", "wt")
+	gitFileTest(t, checkout, "worktree", "add", "-q", "--detach", "lib/deep/sub/nested")
+	entries, err := e.FilesTree(t.Context(), "ws1", "run1", "", "lib/deep/sub")
+	if err != nil || len(entries) != 1 || entries[0].Name != "code.txt" {
+		t.Fatalf("deep listing = %v, %v; want code.txt", entries, err)
+	}
+	entries, err = e.FilesTree(t.Context(), "ws1", "run1", "", "wt/lib")
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("inside linked worktree = %v, %v; want no entries", entries, err)
+	}
+}

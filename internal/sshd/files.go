@@ -357,6 +357,13 @@ func (s *Server) writeRepoFile(ctx context.Context, member domain.MemberID, meth
 			}
 		}
 		if result, err = c.files.FilesWrite(ctx, c.workspace, c.checkout, c.ref, p.Path, content, p.Revision, m.GitIdentity(), signingKey); err != nil {
+			if method == protocol.MethodFilesUpload && errors.Is(err, gitengine.ErrRevisionConflict) {
+				message := "file already exists. Choose another name or set overwrite to true to replace it."
+				if overwrite {
+					message = "file changed during upload. Check the file and try again."
+				}
+				return &protocol.Error{Code: protocol.CodeConflict, Message: method + ": " + message}
+			}
 			return filesWriteError(method, p.RunID, err)
 		}
 		return nil
@@ -482,6 +489,12 @@ func filesReadError(method, run string, err error) *protocol.Error {
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": " + guest.ErrGuestSearchOutdated.Error()}
 	}
 	gone := errors.Is(err, gitengine.ErrCheckoutNotFound) || errors.Is(err, gitengine.ErrRunMetadataNotFound)
+	if run != "" && !gone && (method == protocol.MethodFilesRead || method == protocol.MethodFilesDownload) {
+		if errors.Is(err, fs.ErrNotExist) {
+			return &protocol.Error{Code: protocol.CodeNotFound, Message: method + ": file not found. Check the path and try again."}
+		}
+		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": file could not be read"}
+	}
 	if (method == protocol.MethodFilesFind || method == protocol.MethodFilesSearch) &&
 		(run != "" && !gone || run == "" && !errors.Is(err, gitengine.ErrRepoNotFound)) {
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": " + err.Error()}

@@ -6,7 +6,6 @@ import (
 	"os"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/cli"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -73,18 +72,12 @@ func filesCat(target, path string) error {
 		if err != nil {
 			return err
 		}
-		var result protocol.FilesReadResult
-		if err := c.Call(protocol.MethodFilesRead, params, &result); err != nil {
+		var result protocol.FilesDownloadResult
+		if err := c.Call(protocol.MethodFilesDownload, params, &result); err != nil {
 			return err
 		}
-		_, _ = fmt.Fprint(os.Stdout, result.Content)
-		if result.Binary {
-			_, _ = fmt.Fprintln(os.Stderr, cli.SelfCommand()+": binary file")
-		}
-		if result.Truncated {
-			_, _ = fmt.Fprintln(os.Stderr, cli.SelfCommand()+": truncated at 512 KiB")
-		}
-		return nil
+		_, err = os.Stdout.Write(result.Content)
+		return err
 	})
 }
 
