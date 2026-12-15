@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
@@ -205,7 +204,7 @@ func ResetCarriedGit(dir, base string, fresh FreshSettings, git ResetGit) (guest
 		return guest.Reset{}, err
 	}
 	r := &resetRun{root: root, git: gitRoot, token: fresh.Token}
-	r.owner, _ = info.Sys().(*syscall.Stat_t)
+	r.owner = ownerOf(info)
 	r.readPlan()
 
 	changed, err := changedKeys(gitRoot, fresh.Config, git)
@@ -384,18 +383,18 @@ func configValues(text []byte, git ResetGit) (map[string][]string, error) {
 // replaceGitFile writes data as rel in gitRoot through a new file, owned
 // as gitRoot is, renamed over the old one; an entry already where the new
 // file goes is removed first.
-func replaceGitFile(gitRoot *os.Root, rel string, data []byte, owner *syscall.Stat_t) error {
+func replaceGitFile(gitRoot *os.Root, rel string, data []byte, owner *fileOwner) error {
 	next := rel + ".cloudfield-new"
 	if err := gitRoot.RemoveAll(next); err != nil {
 		return err
 	}
-	f, err := gitRoot.OpenFile(next, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o644)
+	f, err := gitRoot.OpenFile(next, os.O_WRONLY|os.O_CREATE|os.O_EXCL|openNoFollow, 0o644)
 	if err != nil {
 		return fmt.Errorf("write the new .git/%s: %w", rel, err)
 	}
 	_, err = f.Write(data)
 	if err == nil && owner != nil {
-		err = f.Chown(int(owner.Uid), int(owner.Gid))
+		err = f.Chown(owner.uid, owner.gid)
 	}
 	if err == nil {
 		err = f.Sync()
@@ -415,13 +414,13 @@ func replaceGitFile(gitRoot *os.Root, rel string, data []byte, owner *syscall.St
 
 // mkdirOwned makes the directory rel in gitRoot, owned as gitRoot is, when
 // it is not there.
-func mkdirOwned(gitRoot *os.Root, rel string, owner *syscall.Stat_t) error {
+func mkdirOwned(gitRoot *os.Root, rel string, owner *fileOwner) error {
 	err := gitRoot.Mkdir(rel, 0o755)
 	if errors.Is(err, fs.ErrExist) {
 		return nil
 	}
 	if err == nil && owner != nil {
-		err = gitRoot.Lchown(rel, int(owner.Uid), int(owner.Gid))
+		err = gitRoot.Lchown(rel, owner.uid, owner.gid)
 	}
 	return err
 }

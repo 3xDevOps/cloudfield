@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"unicode"
 	"unicode/utf8"
 
@@ -128,11 +127,14 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
+// fileOwner is the user and group that own a file.
+type fileOwner struct{ uid, gid int }
+
 // resetRun is one ResetCarriedGit: the checkout's roots, the owner of its
 // .git, and what it removed, set aside and notes so far.
 type resetRun struct {
 	root, git *os.Root
-	owner     *syscall.Stat_t
+	owner     *fileOwner
 	// token is the one a plan must carry to count.
 	token   string
 	removed []string
@@ -362,7 +364,7 @@ func removeUnder(gitRoot *os.Root, rel string) error {
 
 // removeGitPath removes rel, one of gitStatePaths, and puts an empty
 // hooks directory in place of a hooks path that was not one.
-func removeGitPath(gitRoot *os.Root, rel string, owner *syscall.Stat_t) error {
+func removeGitPath(gitRoot *os.Root, rel string, owner *fileOwner) error {
 	if hook, ok := strings.CutPrefix(rel, "hooks/"); ok {
 		hooks, err := rootfs.OpenRoot(gitRoot, "hooks")
 		if err != nil {
@@ -471,7 +473,7 @@ func (r *resetRun) setAside(kind, rel string) error {
 			return fmt.Errorf("set aside %s: %w", rel, err)
 		}
 		if r.owner != nil {
-			if err := r.git.Lchown(name, int(r.owner.Uid), int(r.owner.Gid)); err != nil {
+			if err := r.git.Lchown(name, r.owner.uid, r.owner.gid); err != nil {
 				return fmt.Errorf("set aside %s: %w", rel, err)
 			}
 		}

@@ -177,7 +177,7 @@ func TestResetCarriedGitRemovesResumableState(t *testing.T) {
 	writeExec(t, filepath.Join(gitDir, "rr-cache", "x", "postimage"), "planted\n")
 	writeExec(t, filepath.Join(gitDir, "remotes", "planted"), "URL: /made-up/elsewhere\n")
 	writeExec(t, filepath.Join(gitDir, "branches", "planted"), "/made-up/elsewhere\n")
-	runCheckoutGit(t, checkout, "replace", head, runCheckoutGit(t, checkout, "commit-tree", "-m", "planted", head+"^{tree}"))
+	runCheckoutGit(t, checkout, "replace", head, runCheckoutGit(t, checkout, "-c", "user.name=Made Up", "-c", "user.email=made-up@example.invalid", "commit-tree", "-m", "planted", head+"^{tree}"))
 	runCheckoutGit(t, checkout, "update-index", "--assume-unchanged", "README")
 	writeExec(t, filepath.Join(gitDir, "info", "grafts"), head+"\n")
 
