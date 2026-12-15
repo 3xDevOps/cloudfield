@@ -72,7 +72,7 @@ func (s *Service) Brief(ctx context.Context, id domain.MemberID, now time.Time) 
 	}
 	b := protocol.AssistantBrief{V: protocol.AssistantBriefVersion, Since: since, Finished: finished, Waiting: waiting, AtLimit: len(limited),
 		Lists: map[string]protocol.AssistantRoute{
-			protocol.AssistantBriefFinished: {Page: "activity"},
+			protocol.AssistantBriefFinished: {Page: "timeline"},
 			protocol.AssistantBriefWaiting:  {Page: "needs-you"},
 			protocol.AssistantBriefAtLimit:  {Page: "sessions"},
 		}}
@@ -87,10 +87,10 @@ func (s *Service) Brief(ctx context.Context, id domain.MemberID, now time.Time) 
 		}
 	}
 	if len(limited) == 1 && b.AtLimit == 1 {
-		b.Lists[protocol.AssistantBriefAtLimit] = protocol.AssistantRoute{Run: string(limited[0])}
+		b.Lists[protocol.AssistantBriefAtLimit] = protocol.AssistantRoute{Page: "run", Run: string(limited[0])}
 	}
 	if b.Handled > 0 {
-		b.Lists[protocol.AssistantBriefHandled] = protocol.AssistantRoute{Page: "activity", Tab: protocol.AssistantBriefHandled}
+		b.Lists[protocol.AssistantBriefHandled] = protocol.AssistantRoute{Page: "timeline", Tab: protocol.AssistantBriefHandled}
 	}
 	return b, nil
 }

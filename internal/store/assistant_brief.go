@@ -19,9 +19,9 @@ type AssistantBriefStore interface {
 	AssistantBriefSeen(ctx context.Context, member domain.MemberID) (time.Time, error)
 	// SetAssistantBriefSeen keeps the later of the stored time and at.
 	SetAssistantBriefSeen(ctx context.Context, member domain.MemberID, at time.Time) error
-	// AssistantBriefRuns counts the member's own sessions that finished at
-	// or after since, and lists their live sessions stopped at a usage
-	// limit.
+	// AssistantBriefRuns counts the member's own sessions that completed
+	// or merged at or after since, and lists their live sessions stopped
+	// at a usage limit.
 	AssistantBriefRuns(ctx context.Context, member domain.MemberID, since time.Time) (int, []domain.RunID, error)
 }
 
@@ -53,22 +53,21 @@ func (d *DB) AssistantBriefRuns(ctx context.Context, member domain.MemberID, sin
 	if err != nil {
 		return 0, nil, fmt.Errorf("store: count the brief's sessions: %w", err)
 	}
-	var terminal, live []any
+	var live []any
 	for _, s := range domain.AllRunStatuses {
-		if s.Terminal() {
-			terminal = append(terminal, string(s))
-		} else {
+		if !s.Terminal() {
 			live = append(live, string(s))
 		}
 	}
 	var finished int
 	if err = d.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM runs WHERE member_id = ? AND finished_at >= ? AND status IN (?`+strings.Repeat(", ?", len(terminal)-1)+`)`,
-		append([]any{member, from}, terminal...)...).Scan(&finished); err != nil {
+		`SELECT COUNT(*) FROM runs WHERE member_id = ? AND spare = 0 AND finished_at >= ? AND status IN (?, ?)`,
+		member, from, domain.RunCompleted, domain.RunMerged).Scan(&finished); err != nil {
 		return 0, nil, fmt.Errorf("store: count the finished sessions: %w", err)
 	}
 	rows, err := d.db.QueryContext(ctx,
-		`SELECT id FROM runs WHERE member_id = ? AND substr(reason, 1, ?) = ? AND status IN (?`+strings.Repeat(", ?", len(live)-1)+`) ORDER BY created_at`,
+		`SELECT id FROM runs WHERE member_id = ? AND spare = 0 AND archived_at IS NULL AND substr(reason, 1, ?) = ?
+		   AND status IN (?`+strings.Repeat(", ?", len(live)-1)+`) ORDER BY created_at`,
 		append([]any{member, len(domain.UsageLimitReasonPrefix), domain.UsageLimitReasonPrefix}, live...)...)
 	if err != nil {
 		return 0, nil, fmt.Errorf("store: list the sessions at a usage limit: %w", err)
