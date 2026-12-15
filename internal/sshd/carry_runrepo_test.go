@@ -26,14 +26,16 @@ type carryFake struct {
 	mu        sync.Mutex
 	confined  bool
 	forwarded string
-	lifted    bool
-	owner     domain.MemberID
-	askErr    error
-	requests  []string
-	shown     carry.Request
-	withdrawn []string
-	waiting   []carry.Request
-	seq       int
+	// forwardedTo is the repository forwarded was pushed to.
+	forwardedTo string
+	lifted      bool
+	owner       domain.MemberID
+	askErr      error
+	requests    []string
+	shown       carry.Request
+	withdrawn   []string
+	waiting     []carry.Request
+	seq         int
 	// liftMu stands for the lock a lift and its undo take.
 	liftMu sync.Mutex
 }
@@ -50,10 +52,10 @@ func (f *carryFake) Confined(context.Context, domain.RunID) (bool, error) {
 	return f.confined, nil
 }
 
-func (f *carryFake) Forwarded(context.Context, domain.RunID, domain.WorkspaceID, string) (string, error) {
+func (f *carryFake) Forwarded(context.Context, domain.RunID, domain.WorkspaceID, string) (string, string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.forwarded, nil
+	return f.forwarded, f.forwardedTo, nil
 }
 
 func (f *carryFake) Lifted(context.Context, domain.RunID) (bool, error) {
@@ -181,7 +183,7 @@ type carryPREnv struct {
 func newCarryPREnv(t *testing.T, confined bool) carryPREnv {
 	t.Helper()
 	fixture, _ := newNativeRepoFixture(t)
-	c := carryPREnv{carry: &carryFake{confined: confined}, forge: &forgeFake{created: true}, github: newGitHubRepositoryFixture(), execs: &[]string{}, dir: fixture.dir}
+	c := carryPREnv{carry: &carryFake{confined: confined, forwardedTo: "acme/app"}, forge: &forgeFake{created: true}, github: newGitHubRepositoryFixture(), execs: &[]string{}, dir: fixture.dir}
 	c.github.snap = githubservice.Snapshot{Repo: "acme/app", Number: 12, State: "open", URL: "https://github.com/acme/app/pull/12", HeadSHA: carryHead,
 		HeadRef: "aether/run-x-do-things", BaseRef: "main"}
 	c.testEnv = newTestEnv(t, func(cfg *Config) {
@@ -718,7 +720,11 @@ func TestCarryCreateRequiresCurrentForward(t *testing.T) {
 	if made := c.forge.made(); len(made) != 0 {
 		t.Fatalf("created on an earlier forward: %v", made)
 	}
-	c.carry.forwarded = carryHead
+	c.carry.forwarded, c.carry.forwardedTo = carryHead, "fork/app"
+	if _, perr = c.session(t, protocol.MethodCarryPRCreate, protocol.CarryPRCreateParams{Head: carryHead, Title: "Fix it", Body: "Text"}); perr == nil || !strings.Contains(perr.Message, "push first") {
+		t.Fatalf("a forward to another repository: %+v", perr)
+	}
+	c.carry.forwardedTo = "acme/app"
 	if opened, perr := c.session(t, protocol.MethodCarryPRCreate, protocol.CarryPRCreateParams{Head: carryHead, Title: "Fix it", Body: "Text"}); perr != nil || opened.Number != 12 {
 		t.Fatalf("the current forward: %+v, %+v", opened, perr)
 	}

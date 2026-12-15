@@ -30,7 +30,7 @@ type CarryRuns interface {
 	Confined(ctx context.Context, run domain.RunID) (bool, error)
 	// Forwarded is the head last forwarded to GitHub for branch, empty when
 	// none was.
-	Forwarded(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, branch string) (string, error)
+	Forwarded(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, branch string) (head, repository string, err error)
 	// Lifted reports whether the run's tree may merge without asking.
 	Lifted(ctx context.Context, run domain.RunID) (bool, error)
 	// RequestMerge and RequestLogin raise a request to the run's person and
@@ -365,11 +365,11 @@ func (s *Server) carryCreate(ctx context.Context, method string, run, repo domai
 		len(body) > protocol.MaxRunPRBodyBytes || strings.ContainsRune(body, 0) {
 		return forgewrite.PR{}, &protocol.Error{Code: protocol.CodeInvalidParams, Message: method + ": the title must be one line of at most 512 bytes and the body at most 32 KiB"}
 	}
-	forwarded, err := s.cfg.Services.Carry.Forwarded(ctx, run.ID, repo.WorkspaceID, t.HeadBranch)
+	forwarded, forwardedTo, err := s.cfg.Services.Carry.Forwarded(ctx, run.ID, repo.WorkspaceID, t.HeadBranch)
 	if err != nil {
 		return forgewrite.PR{}, err
 	}
-	if forwarded == "" || forwarded != head {
+	if forwarded == "" || forwarded != head || !strings.EqualFold(forwardedTo, t.Repository) {
 		return forgewrite.PR{}, &protocol.Error{Code: protocol.CodeInvalidState, Message: method + ": push first: git push origin HEAD:" + t.HeadBranch}
 	}
 	pr, err := s.cfg.Services.ForgeWrite.CreatePR(ctx, t, title, body, draft)

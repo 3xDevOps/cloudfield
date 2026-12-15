@@ -5,34 +5,49 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// carryChanged has each carry request of run read again by its watcher, or
-// by a new one for a request with none: every request a carried session
-// raises is pushed on its own, under its own topic, so a second never
-// replaces the first on a device.
-func (s *Service) carryChanged(ctx context.Context, run domain.RunID) {
-	inputs, _ := s.runs.InputState(run)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.carryWatched == nil {
-		s.carryWatched = map[domain.RunID]map[string]chan struct{}{}
+// carryWatch holds the watcher of each carry request, by run, and the
+// signal that has it read the request again. count is how many there are,
+// so a run with no carry request and none watched takes no lock.
+type carryWatch struct {
+	mu      sync.Mutex
+	watched map[domain.RunID]map[string]chan struct{}
+	count   atomic.Int64
+}
+
+// carrySeen has each carry request of run read again by its watcher, or
+// by a new one for a request in inputs with none: every request a carried
+// session raises is pushed on its own, under its own topic, so a second
+// never replaces the first on a device. inputs is what the run's own watch
+// just read.
+func (s *Service) carrySeen(ctx context.Context, run domain.RunID, inputs []domain.RunInputRequest) {
+	if s.carry.count.Load() == 0 && !slices.ContainsFunc(inputs, isCarry) {
+		return
 	}
-	watching := s.carryWatched[run]
+	s.carry.mu.Lock()
+	defer s.carry.mu.Unlock()
+	if s.carry.watched == nil {
+		s.carry.watched = map[domain.RunID]map[string]chan struct{}{}
+	}
+	watching := s.carry.watched[run]
 	for _, in := range inputs {
-		if in.SessionID != domain.CarrySessionID || watching[in.ID] != nil {
+		if !isCarry(in) || watching[in.ID] != nil {
 			continue
 		}
 		if watching == nil {
 			watching = map[string]chan struct{}{}
-			s.carryWatched[run] = watching
+			s.carry.watched[run] = watching
 		}
 		signal := make(chan struct{}, 1)
 		watching[in.ID] = signal
+		s.carry.count.Add(1)
 		id := in.ID
 		s.wg.Go(func() { s.watchCarry(ctx, run, id, signal) })
 	}
@@ -43,6 +58,8 @@ func (s *Service) carryChanged(ctx context.Context, run domain.RunID) {
 		}
 	}
 }
+
+func isCarry(in domain.RunInputRequest) bool { return in.SessionID == domain.CarrySessionID }
 
 // watchCarry pushes carry request id of run to the member it waits on once
 // they are away from the dashboard and outside quiet hours, and clears it
@@ -136,42 +153,42 @@ func (s *Service) carryDue(ctx context.Context, member domain.MemberID) (time.Ti
 }
 
 func (s *Service) unwatchCarry(run domain.RunID, id string, signal chan struct{}) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.carry.mu.Lock()
+	defer s.carry.mu.Unlock()
 	if len(signal) > 0 {
 		return false
 	}
-	delete(s.carryWatched[run], id)
-	if len(s.carryWatched[run]) == 0 {
-		delete(s.carryWatched, run)
+	delete(s.carry.watched[run], id)
+	if len(s.carry.watched[run]) == 0 {
+		delete(s.carry.watched, run)
 	}
+	s.carry.count.Add(-1)
 	return true
 }
 
 // withoutCarry is inputs without a carried session's requests, which are
 // needs of their own (watchCarry).
 func withoutCarry(inputs []domain.RunInputRequest) []domain.RunInputRequest {
-	return slices.DeleteFunc(slices.Clone(inputs), func(in domain.RunInputRequest) bool { return in.SessionID == domain.CarrySessionID })
+	if !slices.ContainsFunc(inputs, isCarry) {
+		return inputs
+	}
+	return slices.DeleteFunc(slices.Clone(inputs), isCarry)
 }
 
 // sinkClear is the sink's update for run, read needing nothing of its
-// own. The sink keeps one message per run, so it shows the oldest carry
-// request that waits, and is cleared when none does.
-func (s *Service) sinkClear(ctx context.Context, run *domain.Run, id domain.RunID) error {
-	if c := s.sinkCarry(run); c != nil {
+// own with inputs and held. The sink keeps one message per run, so it
+// shows the oldest carry request that waits, and is cleared when none does.
+func (s *Service) sinkClear(ctx context.Context, run *domain.Run, id domain.RunID, inputs []domain.RunInputRequest, held bool) error {
+	if c := sinkCarry(run, inputs, held); c != nil {
 		return s.sink.Need(ctx, run, *c)
 	}
 	return s.sink.Clear(ctx, id)
 }
 
 // sinkCarry is the sink's need for run while it needs nothing of its own:
-// its oldest carry request that waits, nil when none does.
-func (s *Service) sinkCarry(run *domain.Run) *Need {
-	if run == nil {
-		return nil
-	}
-	inputs, held := s.runs.InputState(run.ID)
-	if held || run.Status.Terminal() {
+// its oldest carry request in inputs that waits, nil when none does.
+func sinkCarry(run *domain.Run, inputs []domain.RunInputRequest, held bool) *Need {
+	if run == nil || held || run.Status.Terminal() {
 		return nil
 	}
 	for i := range inputs {

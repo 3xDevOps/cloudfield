@@ -221,8 +221,9 @@ func sessionName(run *domain.Run) string { return cmp.Or(run.Title, string(run.I
 // Raise records r as waiting and shows it to the owner of the run's
 // session tree, who may allow it. Except for a merge, a waiting request of
 // the same run, workspace, kind and ref is returned and shown again instead
-// of a second one. A publish request takes r's head; a force-push request
-// takes r's commits, and its item shows them.
+// of a second one, shown again only where it is not showing; a publish
+// request takes r's head, and a force push r's pair of commits, shown
+// again when either changed.
 func (s *Service) Raise(ctx context.Context, r Request) (string, error) {
 	run, err := s.sessions.Run(ctx, r.RunID)
 	if err != nil {
@@ -240,17 +241,22 @@ func (s *Service) Raise(ctx context.Context, r Request) (string, error) {
 	}
 	switch {
 	case err == nil:
-		old := waiting.Old
+		old, head := waiting.Old, cmp.Or(r.New, waiting.New)
 		if r.Kind == RequestForcePush {
 			old = r.Old
 		}
-		moved := r.Kind == RequestPublish && r.New != "" && waiting.New != r.New ||
-			r.Kind == RequestForcePush && (waiting.Old != r.Old || waiting.New != r.New)
-		if moved {
-			if err = s.store.SetCarryRequestPair(ctx, waiting.ID, old, r.New); err != nil {
+		if old != waiting.Old || head != waiting.New {
+			if err = s.store.SetCarryRequestCommits(ctx, waiting.ID, old, head); err != nil {
 				return "", fmt.Errorf("carry: raise %s: %w", r.Kind, err)
 			}
-			waiting.Old, waiting.New = old, r.New
+			waiting.Old, waiting.New = old, head
+			// The person allows the pair the item names: a rewrite's item
+			// is shown again with the new one.
+			if r.Kind == RequestForcePush {
+				if err = s.sessions.HideRequest(ctx, r.RunID, waiting.ID); err != nil {
+					return "", fmt.Errorf("carry: raise %s: %w", r.Kind, err)
+				}
+			}
 		}
 		row = *waiting
 	case errors.Is(err, store.ErrNotFound):

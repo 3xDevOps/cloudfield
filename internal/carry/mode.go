@@ -112,15 +112,15 @@ func (s *Service) Confined(ctx context.Context, run domain.RunID) (bool, error) 
 	return sb.Confined, nil
 }
 
-// Forwarded returns the head last forwarded for run's branch in ws; "" when
-// none was.
-func (s *Service) Forwarded(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, branch string) (string, error) {
+// Forwarded returns the head last forwarded for run's branch in ws and the
+// repository it went to, empty for a branch kept here; "" when none was.
+func (s *Service) Forwarded(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, branch string) (head, repository string, err error) {
 	f, err := s.store.GetCarryForward(ctx, run, ws, branch)
 	if errors.Is(err, store.ErrNotFound) {
-		return "", nil
+		return "", "", nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("carry: read the forward of %s: %w", branch, err)
+		return "", "", fmt.Errorf("carry: read the forward of %s: %w", branch, err)
 	}
-	return f.Head, nil
+	return f.Head, f.Repository, nil
 }
