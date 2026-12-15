@@ -123,6 +123,37 @@ func TestAnInPersonQuestionIsLeftToAPerson(t *testing.T) {
 	}
 }
 
+// TestAPersonOnlyQuestionIsRefusedWithAssistantAccess: with the
+// assistant-access option on, in a conversation that read outside text, an
+// answer to a question with pictures, a group, a later version or the
+// in-person mark is still refused before any card or call, with grants or
+// without; a card written again for one is refused too.
+func TestAPersonOnlyQuestionIsRefusedWithAssistantAccess(t *testing.T) {
+	caller := &attentionCaller{}
+	var cards int
+	s := &Server{Caller: caller, Member: "m1", Access: true, Marked: func(context.Context) bool { return true },
+		Confirm: func(context.Context, protocol.AssistantConfirmation) error {
+			cards++
+			return nil
+		}}
+	for _, engaged := range []bool{false, true} {
+		s.Delegates = func(context.Context) (bool, error) { return engaged, nil }
+		for _, id := range []string{"q-pictures", "q-group", "q-v2", "q-person"} {
+			req := protocol.Request{Method: protocol.MethodQuestionAnswer, Params: json.RawMessage(`{"question_id":"` + id + `","option_id":"a"}`)}
+			if _, perr := s.dispatch(t.Context(), req); perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "so the Assistant cannot answer it") {
+				t.Fatalf("answer to %s with assistant-access, grants %v = %v, want it refused", id, engaged, perr)
+			}
+			c := protocol.AssistantConfirmation{Method: req.Method, Params: req.Params}
+			if perr := s.Resummarize(t.Context(), &c); perr == nil || perr.Code != protocol.CodeDenied {
+				t.Fatalf("card of an answer to %s written again with assistant-access, grants %v = %v, want it refused", id, engaged, perr)
+			}
+		}
+	}
+	if cards != 0 || slices.Contains(caller.calls, protocol.MethodQuestionAnswer) {
+		t.Fatalf("refused answers raised %d cards and called %v", cards, caller.calls)
+	}
+}
+
 // TestAWatchTheServerWouldRefuseIsRefusedBeforeACard: a relaying
 // watch.create from the Assistant naming another source or a server key is
 // refused before any card or call.
