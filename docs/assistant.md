@@ -167,8 +167,8 @@ Settings → Assistant → Use the Assistant to use it`.
 Turning it off removes its sandboxes first (the one it runs in, the ready
 one and an agent install's), which ends a sign-in or install in progress,
 then stops the assistant's adapter, ending a turn that runs, and withdraws
-the approval cards that wait for a decision, so no notification announces
-them; its home, with the conversation, stays. A step that fails does not
+every approval card that has not started, whether it waits for a decision
+or was approved, so none runs and no notification announces one; its home, with the conversation, stays. A step that fails does not
 skip the others, and the server finishes the cleanup for every member who
 has it off when it starts again. Prompts still queued fail
 with the same error. Nothing is deleted: the conversation, sign-in, model,
@@ -491,7 +491,8 @@ the card itself approves.
 The card's chip names a turn that did not come from the dashboard, such as
 **via ChatGPT** for a turn a connector started with
 [`aether_ask_assistant`](connectors.md#ask-your-assistant). That connector can
-also decide the card with `aether_decide_assistant_card`, by echoing its text. An approved card reads **Approved, running…** until its
+decline the card with `aether_decide_assistant_card`, by echoing its text;
+only you approve it, in the Cloudfield app. An approved card reads **Approved, running…** until its
 outcome is in the conversation.
 
 Every action is recorded in the transcript. The approval is written before the
