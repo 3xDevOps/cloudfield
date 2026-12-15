@@ -27,10 +27,12 @@ type checkoutEdit struct {
 }
 
 func init() {
-	Ops = append(Ops, opOf("aether_checkout_change", "Change a session's checkout", "", false, nextRuns,
+	op := opOf("aether_checkout_change", "Change a session's checkout", "", false, nextRuns,
 		"Use this when the member asks to edit (each old found once), create, rename or remove a text file in a session's checkout, commit, or push.", checkoutChange).
 		enum("action", protocol.DailyCheckoutWrite, protocol.DailyCheckoutRename, protocol.DailyCheckoutRemove, protocol.DailyCheckoutCommit, protocol.DailyCheckoutPush).
-		hints(true, true).offer(TierConfirmed).behindAccess().calling(protocol.MethodDailyCheckoutChange))
+		hints(true, true).offer(TierConfirmed).behindAccess().calling(protocol.MethodDailyCheckoutChange)
+	op.Daily = true
+	Ops = append(Ops, op)
 }
 
 func checkoutChange(ctx context.Context, c calls, in checkoutChangeInput) (string, any, error) {

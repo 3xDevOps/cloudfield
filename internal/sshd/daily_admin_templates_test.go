@@ -56,16 +56,18 @@ func TestScheduleCardSaysEachRunUsesTheTemplateAsSaved(t *testing.T) {
 	}
 	admin := e.member.DisplayName
 	for label, want := range map[string]string{
-		"Runs on its own": "This schedule starts a session on its own at each time below. You will not be asked again.",
-		"When":            "0 4 * * *; next ",
-		"Runs as":         "you, on your claude login",
-		"Agent":           "claude · headless · model default · effort default",
-		"Each run":        "Each run uses the template as it is saved at that run. Who may change it: " + admin + ".",
-		"Replaces":        "0 3 * * 1-5 (set by you)",
+		"When":     "0 4 * * *; next ",
+		"Runs as":  "you, on your claude login",
+		"Agent":    "claude · headless · model default · effort default",
+		"Each run": "Each run uses the template as it is saved at that run. Who may change it: " + admin + ".",
+		"Replaces": "0 3 * * 1-5 (set by you)",
 	} {
 		if got := cardLine(card, label); !strings.HasPrefix(got, want) {
 			t.Errorf("line %s = %q, want %q", label, got, want)
 		}
+	}
+	if card.Warning != "This schedule starts a session on its own at each time below. You will not be asked again." || card.Confirm != "Save schedule" {
+		t.Errorf("warning %q, confirm %q", card.Warning, card.Confirm)
 	}
 	if card.Body == nil || card.Body.Text != "upgrade deps" || card.Target.Label != e.ws.Name {
 		t.Errorf("card = %+v, want the whole task in %s", card, e.ws.Name)
@@ -90,7 +92,7 @@ func TestTemplateCardsListTheSchedulesOnTheTemplate(t *testing.T) {
 	if perr != nil {
 		t.Fatal(perr)
 	}
-	if cardLine(del, "Schedules") != "0 3 * * 1-5, runs as Bob" || !strings.Contains(cardLine(del, "Deleted with it"), "deletes its schedule with it") {
+	if cardLine(del, "Schedules") != "0 3 * * 1-5, runs as Bob" || !strings.Contains(del.Lost, "deletes its schedule with it") {
 		t.Errorf("delete card = %+v, want Bob's schedule and that it is deleted with the template", del.Lines)
 	}
 }

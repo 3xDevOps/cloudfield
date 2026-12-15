@@ -258,9 +258,9 @@ func (s *Server) writeCard(ctx context.Context, member domain.MemberID, c *check
 	}
 	c.content = []byte(next)
 	c.p.Pin.Files, c.p.Pin.After = []protocol.DailyPinnedFile{pinned}, sha256Hex([]byte(next))
-	c.card.Title = titled("Edit", p.Path, "a file")
+	c.card.Title, c.card.Confirm = titled("Edit", p.Path, "a file"), "Save edit"
 	if !exists {
-		c.card.Title = titled("Create", p.Path, "a file")
+		c.card.Title, c.card.Confirm = titled("Create", p.Path, "a file"), "Create file"
 	}
 	c.card.Lines = append(c.card.Lines, protocol.DailyLine{Label: "File", Value: p.Path})
 	c.card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyDiff, Label: "Diff", Text: diff}
@@ -296,7 +296,7 @@ func (s *Server) renameCard(ctx context.Context, member domain.MemberID, c *chec
 		return perr
 	}
 	c.p.Pin.Files = pinned
-	c.card.Title = titled("Rename", p.Path, "a file")
+	c.card.Title, c.card.Confirm = titled("Rename", p.Path, "a file"), "Rename"
 	c.card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyText, Label: "Rename", Text: p.Path + " → " + p.To}
 	c.card.Facts = fileFacts(pinned)
 	return nil
@@ -335,10 +335,11 @@ func (s *Server) removeCard(ctx context.Context, member domain.MemberID, c *chec
 		return perr
 	}
 	c.p.Pin.Files = pinned
-	c.card.Title = fmt.Sprintf("Remove %d files", len(pinned))
+	c.card.Title, c.card.Confirm = fmt.Sprintf("Remove %d files", len(pinned)), fmt.Sprintf("Remove %d files", len(pinned))
 	if len(pinned) == 1 {
-		c.card.Title = titled("Remove", pinned[0].Path, "a file")
+		c.card.Title, c.card.Confirm = titled("Remove", pinned[0].Path, "a file"), "Remove file"
 	}
+	c.card.Lost = "The files are deleted from the session's checkout, with any change not committed."
 	c.card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyTable, Label: "Files removed", Rows: rows}
 	c.card.Facts = fileFacts(pinned)
 	return nil
@@ -351,8 +352,8 @@ func (s *Server) commitCard(ctx context.Context, member domain.MemberID, c *chec
 		return invalidParams(fmt.Sprintf("%s: a commit names between 1 and %d paths", checkoutMethod, protocol.DailyCommitMaxPaths))
 	case strings.TrimSpace(p.Message) == "":
 		return invalidParams(checkoutMethod + ": a commit needs a message")
-	case len(p.Message) > protocol.DailyCommitMaxMessageBytes:
-		return invalidParams(fmt.Sprintf("The commit message is %d bytes; a card shows at most 4096.", len(p.Message)))
+	case utf8.RuneCountInString(p.Message) > protocol.DailyLineMaxRunes:
+		return invalidParams(fmt.Sprintf("The commit message is %d characters; a card shows at most %d.", utf8.RuneCountInString(p.Message), protocol.DailyLineMaxRunes))
 	case strings.IndexByte(p.Message, 0) >= 0:
 		return invalidParams(checkoutMethod + ": the commit message holds a NUL byte")
 	}
@@ -365,7 +366,7 @@ func (s *Server) commitCard(ctx context.Context, member domain.MemberID, c *chec
 		return perr
 	}
 	var pinned []protocol.DailyPinnedFile
-	listed := []string{p.Message, "", "Files:"}
+	rows := [][]string{{"Path", "Change", "Size"}}
 	for _, name := range p.Paths {
 		i := slices.IndexFunc(state.Changes, func(ch protocol.RunGitChange) bool { return ch.Path == name })
 		if i < 0 {
@@ -377,19 +378,19 @@ func (s *Server) commitCard(ctx context.Context, member domain.MemberID, c *chec
 		}
 		f := pinFile(name, content, exists)
 		pinned = append(pinned, f)
-		line := fmt.Sprintf("%s  %s  (%d bytes)", changeKind(state.Changes[i]), name, len(content))
+		size := fmt.Sprintf("%d bytes", len(content))
 		if !exists {
-			line = "deleted  " + name
+			size = "-"
 		}
-		listed = append(listed, line)
+		rows = append(rows, []string{name, changeKind(state.Changes[i]), size})
 	}
 	if perr = filesHold(was, pinned...); perr != nil {
 		return perr
 	}
 	c.p.Pin.Files = pinned
-	c.card.Title = titled("Commit to", state.Branch, "a branch")
-	c.card.Lines = append(c.card.Lines, protocol.DailyLine{Label: "Head", Value: shortSHA(state.Head)})
-	c.card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyText, Label: "Message and files", Text: strings.Join(listed, "\n")}
+	c.card.Title, c.card.Confirm = titled("Commit to", state.Branch, "a branch"), "Commit"
+	c.card.Lines = append(c.card.Lines, protocol.DailyLine{Label: "Head", Value: shortSHA(state.Head)}, protocol.DailyLine{Label: "Message", Value: p.Message})
+	c.card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyTable, Label: "Files committed", Rows: rows}
 	c.card.Facts = append(headFacts(*c.p.Pin.Expected), fileFacts(pinned)...)
 	return nil
 }
@@ -431,7 +432,7 @@ func (s *Server) pushCard(ctx context.Context, member domain.MemberID, c *checko
 		shorts[i] = commit.Short
 		rows = append(rows, []string{commit.Short, commit.Subject, commit.Author})
 	}
-	c.card.Title = titled("Push", state.Branch, "a branch")
+	c.card.Title, c.card.Confirm = titled("Push", state.Branch, "a branch"), "Push"
 	c.card.Lines = append(c.card.Lines,
 		protocol.DailyLine{Label: "Head", Value: shortSHA(state.Head)},
 		protocol.DailyLine{Label: "To", Value: fmt.Sprintf("%s (%s), branch %s", p.Target.Remote, p.Target.Repository, p.Target.HeadBranch)})

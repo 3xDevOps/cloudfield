@@ -28,7 +28,6 @@ const (
 	DailyEditMaxFileBytes       = 1 << 20
 	DailyRemoveMaxFiles         = 200
 	DailyCommitMaxPaths         = 50
-	DailyCommitMaxMessageBytes  = 4 << 10
 	DailyPushMaxCommits         = 50
 	DailyCheckoutMaxParamsBytes = 64 << 10
 )

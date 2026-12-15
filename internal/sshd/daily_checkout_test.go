@@ -207,7 +207,7 @@ func TestCheckoutCardsRunOnlyOnTheContentTheyPinned(t *testing.T) {
 
 	head := repoGit(t, checkout, "rev-parse", "HEAD")
 	commit := mustCheckoutCard(t, e, protocol.DailyCheckoutParams{Action: protocol.DailyCheckoutCommit, RunID: run, Paths: []string{"b.txt"}, Message: "Turn debug on"})
-	if commit.Card.Body == nil || !strings.Contains(commit.Card.Body.Text, "Turn debug on") || !strings.Contains(commit.Card.Body.Text, "modified  b.txt") {
+	if commit.Card.Body == nil || len(commit.Card.Body.Rows) != 2 || commit.Card.Body.Rows[1][0] != "b.txt" || commit.Card.Body.Rows[1][1] != "modified" || cardLine(commit.Card, "Message") != "Turn debug on" {
 		t.Fatalf("commit card = %+v, want the message and its file", commit.Card)
 	}
 	writeFile(t, checkout, "b.txt", "debug=2\n")

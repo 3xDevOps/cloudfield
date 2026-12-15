@@ -12,8 +12,8 @@ nothing runs before you tap **Approve**.
 | `write` | `path`, and `edits` (each `old` text found exactly once) for an existing file or `content` for a new one | The whole unified diff the server made |
 | `rename` | `path`, `to` | Both paths |
 | `remove` | `paths`, at most 200 files | Each file's path, size and SHA-256 |
-| `commit` | `paths` (at most 50), `message` (at most 4096 bytes) | The message whole, each file and its change, the branch and head |
-| `push` | `target`: `remote`, `repository`, `head_branch` | The head and every commit the push adds, at most 50 |
+| `commit` | `paths` (at most 50), `message` (at most 1000 characters) | The message whole, each file and its change, the branch and head |
+| `push` | `remote`, `repository`, `head_branch` | The head and every commit the push adds, at most 50 |
 
 The card pins what it shows: the SHA-256 of every file it lists, the branch
 head of a commit or push, and the commits a push adds. If any of them

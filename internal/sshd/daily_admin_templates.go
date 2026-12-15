@@ -183,7 +183,7 @@ func (s *Server) templateSaveCard(ctx context.Context, a *adminCard, p protocol.
 		return protocol.DailyCard{}, invalidParams("name, task and harness are required")
 	}
 	t, sc := a.template(p.Name), a.schedule(p.Name)
-	card := protocol.DailyCard{Title: "Save template " + p.Name}
+	card := protocol.DailyCard{Title: "Save template " + p.Name, Confirm: "Save template"}
 	old := ""
 	if t == nil {
 		card.Lines = append(card.Lines, protocol.DailyLine{Label: "Template", Value: "new"})
@@ -226,8 +226,7 @@ func (s *Server) templateDeleteCard(ctx context.Context, a *adminCard, p protoco
 	card := protocol.DailyCard{Title: "Delete template " + p.Name, Lines: []protocol.DailyLine{
 		{Label: "Agent", Value: agentOf(t.Harness, string(t.Mode), t.Model, t.Effort)},
 		s.scheduleLine(ctx, a, sc),
-		{Label: "Deleted with it", Value: deletedWithIt},
-	}, Body: &protocol.DailyBody{Kind: protocol.DailyBodyText, Label: "Task", Text: t.Task}}
+	}, Confirm: "Delete template", Lost: deletedWithIt, Body: &protocol.DailyBody{Kind: protocol.DailyBodyText, Label: "Task", Text: t.Task}}
 	card.Facts = templateFacts(t, sc)
 	return card, nil
 }
@@ -255,8 +254,7 @@ func (s *Server) scheduleSaveCard(ctx context.Context, a *adminCard, p protocol.
 	if perr != nil {
 		return protocol.DailyCard{}, perr
 	}
-	card := protocol.DailyCard{Title: "Run a template on a schedule", Lines: []protocol.DailyLine{
-		{Label: "Runs on its own", Value: launchesAlone},
+	card := protocol.DailyCard{Title: "Run a template on a schedule", Confirm: "Save schedule", Warning: launchesAlone, Lines: []protocol.DailyLine{
 		{Label: "When", Value: fmt.Sprintf("%s; next %s", p.Cron, next.UTC().Format("2006-01-02 15:04 UTC"))},
 		{Label: "Template", Value: p.Template},
 		{Label: "Runs as", Value: fmt.Sprintf("you, on your %s login the server picks at each run", t.Harness)},
@@ -279,7 +277,7 @@ func (s *Server) scheduleDeleteCard(ctx context.Context, a *adminCard, p protoco
 	if perr := s.mayChangeSchedule(ctx, a, sc); perr != nil {
 		return protocol.DailyCard{}, perr
 	}
-	card := protocol.DailyCard{Title: "Stop schedule for " + p.Template, Lines: []protocol.DailyLine{
+	card := protocol.DailyCard{Title: "Stop schedule for " + p.Template, Confirm: "Stop schedule", Lines: []protocol.DailyLine{
 		{Label: "When", Value: sc.Cron},
 		{Label: "Runs as", Value: s.adminMemberName(ctx, a.member, sc.MemberID)},
 		{Label: "Template", Value: p.Template + " stays"},
@@ -319,8 +317,7 @@ func (s *Server) noteRemoveCard(ctx context.Context, a *adminCard, p protocol.Me
 	}
 	n := shown.Item
 	text := n.Title + "\n\n" + n.Body
-	return protocol.DailyCard{Title: "Remove 1 team note", Lines: []protocol.DailyLine{
-		{Label: "Deleted for everyone", Value: fmt.Sprintf(noteDeletedForAll, a.name)},
+	return protocol.DailyCard{Title: "Remove 1 team note", Confirm: "Remove note", Lost: fmt.Sprintf(noteDeletedForAll, a.name), Lines: []protocol.DailyLine{
 		{Label: "Note", Value: fmt.Sprintf("%s, %s, by %s", n.ID, n.Kind, cmp.Or(n.AuthorName, n.AuthorID))},
 	}, Body: &protocol.DailyBody{Kind: protocol.DailyBodyText, Label: "Note", Text: text},
 		Facts: []protocol.DailyFact{{Name: "note", Label: "Note text (SHA-256)", Value: sha256Hex([]byte(text))}}}, nil

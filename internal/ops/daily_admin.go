@@ -23,11 +23,13 @@ var adminActions = map[string]string{
 }
 
 func init() {
-	Ops = append(Ops, opOf("aether_workspace_admin", "Administer a workspace", "", false, nextWorkspaces,
+	op := opOf("aether_workspace_admin", "Administer a workspace", "", false, nextWorkspaces,
 		"Use this when the member asks to save or delete a template or schedule, or remove a team note. A schedule then launches with no card.", workspaceAdmin).
 		enum("action", "template_save", "template_delete", "schedule_save", "schedule_delete", "note_remove").
 		hints(true, false).offer(TierConfirmed).behindAccess().
-		calling(protocol.MethodTemplateSave, protocol.MethodTemplateDelete, protocol.MethodScheduleSave, protocol.MethodScheduleDelete, protocol.MethodMemoryRm))
+		calling(protocol.MethodTemplateSave, protocol.MethodTemplateDelete, protocol.MethodScheduleSave, protocol.MethodScheduleDelete, protocol.MethodMemoryRm)
+	op.Daily = true
+	Ops = append(Ops, op)
 }
 
 func workspaceAdmin(ctx context.Context, c calls, in workspaceAdminInput) (string, any, error) {
