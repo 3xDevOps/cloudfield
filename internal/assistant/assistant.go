@@ -394,6 +394,15 @@ func (s *Service) Status(ctx context.Context, id domain.MemberID) (protocol.Assi
 	if status.History, err = s.historyInfo(ctx, id); err != nil {
 		return protocol.AssistantStatus{}, err
 	}
+	if settings.UseAssistant {
+		list, held, rerr := s.ResumeList(ctx, id)
+		if rerr != nil {
+			return protocol.AssistantStatus{}, rerr
+		}
+		if held {
+			status.Resume = &list
+		}
+	}
 	switch {
 	case live != nil:
 		status.Agent = live.agent

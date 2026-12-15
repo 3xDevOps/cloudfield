@@ -244,6 +244,9 @@ type AssistantStatus struct {
 	UseAssistant bool `json:"use_assistant"`
 	// History says whether this server keeps conversation history.
 	History *AssistantHistoryInfo `json:"history,omitempty"`
+	// Resume is what the hold keeps from passing, set while it stands and
+	// the Assistant is on.
+	Resume *AssistantResume `json:"resume,omitempty"`
 }
 
 // Answers to the suggestion to turn auto-approval on.
