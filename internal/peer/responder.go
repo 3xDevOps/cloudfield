@@ -7,7 +7,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -73,8 +72,7 @@ type ResponderRelease func(context.Context, ResponderRun, []Read, *ResponderRepl
 type ResponderCall func(method string, params []byte) (json.RawMessage, error)
 
 type responder struct {
-	mu        sync.Mutex
-	authorize func(*ResponderReply) bool
+	authorize func(context.Context, *ResponderReply) bool
 	results   map[string]*responderResult
 	receipts  map[string]Citation
 }
@@ -148,22 +146,29 @@ func OpenResponder(ctx context.Context, enabled bool, in ResponderInput, release
 		}
 		s.results[method].data = raw
 	}
-	s.authorize = func(reply *ResponderReply) bool {
-		check, cancel := context.WithDeadline(ctx, deadline)
-		defer cancel()
+	s.authorize = func(check context.Context, reply *ResponderReply) bool {
 		return check.Err() == nil && release(check, run, slices.Clone(reads), reply) == nil && check.Err() == nil
 	}
-	if !s.authorize(nil) {
+	check, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	if !s.authorize(check, nil) {
 		return nil, nil, ErrUnavailable
 	}
-	return prompt, s.call, nil
+	slot := make(chan struct{}, 1)
+	return prompt, func(method string, params []byte) (json.RawMessage, error) {
+		callCtx, stop := context.WithDeadline(ctx, deadline)
+		defer stop()
+		select {
+		case slot <- struct{}{}:
+			defer func() { <-slot }()
+			return s.call(callCtx, method, params)
+		case <-callCtx.Done():
+			return nil, ErrUnavailable
+		}
+	}, nil
 }
 
-func (s *responder) call(method string, params []byte) (json.RawMessage, error) {
-	if !s.mu.TryLock() {
-		return nil, ErrUnavailable
-	}
-	defer s.mu.Unlock()
+func (s *responder) call(ctx context.Context, method string, params []byte) (json.RawMessage, error) {
 	if s.results == nil || len(params) > 4096 || !utf8.Valid(params) {
 		return nil, ErrUnavailable
 	}
@@ -173,7 +178,7 @@ func (s *responder) call(method string, params []byte) (json.RawMessage, error) 
 			return nil, ErrUnavailable
 		}
 		s.results = nil
-		if !s.authorize(reply) {
+		if !s.authorize(ctx, reply) {
 			return nil, ErrUnavailable
 		}
 		return nil, nil
@@ -182,7 +187,7 @@ func (s *responder) call(method string, params []byte) (json.RawMessage, error) 
 	if result == nil || !object(params, nil) {
 		return nil, ErrUnavailable
 	}
-	if !s.authorize(nil) {
+	if !s.authorize(ctx, nil) {
 		s.results = nil
 		return nil, ErrUnavailable
 	}

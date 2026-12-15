@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -252,6 +253,73 @@ func TestResponderRevocationAtEachRelease(t *testing.T) {
 		if s.reply != nil {
 			t.Fatal("expected no reply")
 		}
+	}
+}
+
+func TestResponderSerializesDistinctReads(t *testing.T) {
+	for _, outcome := range []string{"both", "cancel", "expiry"} {
+		t.Run(outcome, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				var s responderRecorder
+				resume := make(chan struct{})
+				_, call, err := OpenResponder(ctx, true, responderFixture(), func(ctx context.Context, run ResponderRun, reads []Read, reply *ResponderReply) error {
+					if len(s.runs) == 1 {
+						<-resume
+					}
+					return s.release(ctx, run, reads, reply)
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				var shared, work json.RawMessage
+				var first, second error
+				go func() { shared, first = call("peer.shared", []byte("{}")) }()
+				synctest.Wait()
+				done := make(chan struct{})
+				go func() {
+					work, second = call("peer.work", []byte("{}"))
+					close(done)
+				}()
+				synctest.Wait()
+				select {
+				case <-done:
+					t.Error("work should wait for the shared read")
+				default:
+				}
+				switch outcome {
+				case "cancel":
+					cancel()
+				case "expiry":
+					time.Sleep(time.Minute)
+				}
+				if outcome != "both" {
+					synctest.Wait()
+					select {
+					case <-done:
+					default:
+						t.Error("read should end with the execution")
+					}
+				}
+				close(resume)
+				synctest.Wait()
+				if outcome != "both" {
+					if first != ErrUnavailable || second != ErrUnavailable || shared != nil || work != nil || len(s.runs) != 2 {
+						t.Fatalf("ended reads = %s %v, %s %v, releases %d", shared, first, work, second, len(s.runs))
+					}
+					return
+				}
+				var a, b []responderFact
+				if first != nil || second != nil || json.Unmarshal(shared, &a) != nil || json.Unmarshal(work, &b) != nil || len(a) != 1 || len(b) != 1 {
+					t.Fatalf("reads = %s %v, %s %v", shared, first, work, second)
+				}
+				params := fmt.Appendf(nil, `{"kind":"answer","receipts":[%q,%q]}`, a[0].Receipt, b[0].Receipt)
+				if _, err := call("peer.reply", params); err != nil || s.reply == nil || len(s.reply.Cites) != 2 || len(s.runs) != 4 {
+					t.Fatalf("reply = %+v, %v, releases %d", s.reply, err, len(s.runs))
+				}
+			})
+		})
 	}
 }
 
