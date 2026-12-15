@@ -34,6 +34,10 @@ export function RunFiles({ run, shown, client = api }: { run: Run; shown: boolea
 
   const repos = useRepoRuns(run)
   const [repoID, setRepoID] = useState(params.file ? '' : params.repo ?? '')
+  // Closed panels stay mounted. Only borrow the Changes selection on open.
+  useEffect(() => {
+    if (shown && !params.file) setRepoID(params.repo ?? '')
+  }, [shown])
   const chosen = repos.find((entry) => entry.repo.workspace_id === repoID && !entry.repo.primary)?.repo
   const repoPatch = useRepoPatch(run.id, chosen?.workspace_id ?? '', Boolean(chosen))
   const repoTouched = useMemo(() => new Set(repoPatch.files.map((file) => file.path)), [repoPatch.files])

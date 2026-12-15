@@ -573,7 +573,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
               <RunParamsContext value={panelParams[item]!}>
                 {item === 'terminal' && <TerminalView run={run} agent={agent} shells={shells} onCaptures={openCaptures} />}
                 {item === 'changes' && <ChangesView runID={run.id} agent={agent} agentName={agentName} />}
-                {item === 'files' && <RunFiles run={run} shown />}
+                {item === 'files' && <RunFiles run={run} shown={open.includes('files')} />}
                 {item === 'browser' && <BrowserView runID={run.id} agent={agent} agentName={agentName} onCaptures={openCaptures} />}
               </RunParamsContext>
             )}
