@@ -76,6 +76,9 @@ func (f *carryFake) WithdrawMerges(_ context.Context, _ domain.RunID, repository
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.withdrawn = append(f.withdrawn, fmt.Sprintf("%s#%d but %q", repository, number, keep))
+	f.waiting = slices.DeleteFunc(f.waiting, func(r carry.Request) bool {
+		return r.Repository == repository && r.PRNumber == number && r.ID != keep
+	})
 	return nil
 }
 
@@ -102,6 +105,15 @@ func (f *carryFake) RequestLogin(context.Context, domain.Run, error) (string, er
 	defer f.mu.Unlock()
 	f.requests = append(f.requests, "github_login")
 	return "carry-login-1", nil
+}
+
+func (f *carryFake) lastWithdrawn() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.withdrawn) == 0 {
+		return ""
+	}
+	return f.withdrawn[len(f.withdrawn)-1]
 }
 
 func (f *carryFake) raised() []string {
@@ -286,7 +298,7 @@ func TestCarryPRMethodsGateWalk(t *testing.T) {
 	if made := c.forge.made(); !slices.Equal(made, []string{"merge rebase " + carryHead}) {
 		t.Fatalf("lifted merge = %v", made)
 	}
-	if !slices.Equal(c.carry.withdrawn, []string{`acme/app#12 but ""`}) {
+	if c.carry.lastWithdrawn() != `acme/app#12 but ""` {
 		t.Fatalf("after the lifted merge, withdrawn = %v", c.carry.withdrawn)
 	}
 	c.carry.lifted = false
@@ -568,7 +580,7 @@ func TestCarryMergeTapBindsShownTarget(t *testing.T) {
 	if err != nil || line != "merged #12 into main" {
 		t.Fatalf("merge as shown: %q, %v", line, err)
 	}
-	if !slices.Equal(c.carry.withdrawn, []string{`acme/app#12 but "carry-merge-1"`}) {
+	if c.carry.lastWithdrawn() != `acme/app#12 but "carry-merge-1"` {
 		t.Fatalf("after the tap's merge, withdrawn = %v", c.carry.withdrawn)
 	}
 	target := c.forge.targets[len(c.forge.targets)-1]
@@ -622,7 +634,8 @@ func TestCarryDirectMergeRequiresOwnerAndShownHead(t *testing.T) {
 
 // TestCarryMergeAskedTwiceReusesTheRequest: a session that asks again to
 // merge the same pull request gets the request that already waits; once the
-// pull request shows another base, it gets a new one.
+// pull request shows another base, it gets a new one and the older one is
+// withdrawn.
 func TestCarryMergeAskedTwiceReusesTheRequest(t *testing.T) {
 	c := newCarryPREnv(t, true)
 	c.openCarriedPR(t)
@@ -644,6 +657,10 @@ func TestCarryMergeAskedTwiceReusesTheRequest(t *testing.T) {
 	}
 	if raised := c.carry.raised(); !slices.Equal(raised, []string{"merge"}) {
 		t.Fatalf("raised %v; want one new merge request", raised)
+	}
+	waiting, err := c.carry.Waiting(t.Context(), c.run.ID)
+	if err != nil || len(waiting) != 1 || waiting[0].ID != third.Requested || waiting[0].Base != "dev" {
+		t.Fatalf("waiting = %+v, %v; want only %s with base dev", waiting, err, third.Requested)
 	}
 }
 
@@ -736,7 +753,7 @@ func TestCarryTapOnMergedPullRequestEndsTheRequest(t *testing.T) {
 	if made := c.forge.made(); len(made) != 0 || len(c.carry.requests) != before {
 		t.Fatalf("merged %v or asked again %v", made, c.carry.requests[before:])
 	}
-	if !slices.Equal(c.carry.withdrawn, []string{`acme/app#12 but "carry-merge-1"`}) {
+	if c.carry.lastWithdrawn() != `acme/app#12 but "carry-merge-1"` {
 		t.Fatalf("withdrawn = %v", c.carry.withdrawn)
 	}
 }

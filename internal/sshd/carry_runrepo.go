@@ -235,7 +235,21 @@ func (s *Server) carryAskMerge(ctx context.Context, run, repo domain.Run, shown 
 			return r.ID, nil
 		}
 	}
-	return s.cfg.Services.Carry.RequestMerge(ctx, run, repo.WorkspaceID, shown)
+	return s.carryRaiseMerge(ctx, run, repo, shown)
+}
+
+// carryRaiseMerge raises a merge request for shown and withdraws every other
+// waiting merge request for the same pull request, so one waits per pull
+// request.
+func (s *Server) carryRaiseMerge(ctx context.Context, run, repo domain.Run, shown carry.Request) (string, error) {
+	id, err := s.cfg.Services.Carry.RequestMerge(ctx, run, repo.WorkspaceID, shown)
+	if err != nil {
+		return "", err
+	}
+	if err := s.cfg.Services.Carry.WithdrawMerges(ctx, run.ID, shown.Repository, shown.PRNumber, id); err != nil {
+		slog.Warn("sshd: withdraw the older merge requests of a pull request", "run", run.ID, "pull_request", shown.PRNumber, "error", err)
+	}
+	return id, nil
 }
 
 // carryShownAgain raises a merge request for what the pull request shows
@@ -243,7 +257,7 @@ func (s *Server) carryAskMerge(ctx context.Context, run, repo domain.Run, shown 
 // request is raised does the error match forgewrite.ErrShownChanged, which
 // withdraws the old one; otherwise it is a plain error.
 func (s *Server) carryShownAgain(ctx context.Context, run, repo domain.Run, now carry.Request, changed string) error {
-	id, err := s.cfg.Services.Carry.RequestMerge(ctx, run, repo.WorkspaceID, now)
+	id, err := s.carryRaiseMerge(ctx, run, repo, now)
 	if err != nil {
 		return fmt.Errorf("%s; asking again failed: %v", changed, err)
 	}
