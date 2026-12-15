@@ -407,8 +407,14 @@ func TestWakeThatCouldNotStartIsNotCounted(t *testing.T) {
 		h.runner.run = func(context.Context, Spec) (Result, error) { return Result{}, err }
 		h.question()
 		h.tick()
-		if err := h.db.ReleaseWakeHold(h.ctx, h.member); err != nil {
+		hold, err := h.db.WakeHold(h.ctx, h.member)
+		if err != nil {
 			t.Fatal(err)
+		}
+		if hold != nil {
+			if err = h.db.ReleaseWakeHold(h.ctx, hold); err != nil {
+				t.Fatal(err)
+			}
 		}
 		h.advance(time.Hour)
 	}

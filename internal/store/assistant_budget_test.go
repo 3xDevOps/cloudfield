@@ -48,12 +48,6 @@ func TestBudgetRefusesChargePastLimitInWindow(t *testing.T) {
 	if _, _, err := db.ChargeBudget(ctx, BudgetCharge{Member: m.ID, Kind: BudgetWake, Ref: "x", At: budgetT0}, 0); err == nil || err.Error() != "store: budget limit must be at least 1, not 0" {
 		t.Fatalf("zero limit = %v; want the limit refused", err)
 	}
-	if err := db.RefundBudget(ctx, m.ID, BudgetWake, "wkb-0"); err != nil {
-		t.Fatal(err)
-	}
-	if charged, used, err := db.ChargeBudget(ctx, BudgetCharge{Member: m.ID, Kind: BudgetWake, Ref: "wkb-101", At: budgetT0.Add(2 * time.Hour)}, 100); err != nil || !charged || used != 100 {
-		t.Fatalf("charge after a refund = %v, %d, %v; want charged, 100 used", charged, used, err)
-	}
 }
 
 func TestBudgetWindowFreesAfter24Hours(t *testing.T) {

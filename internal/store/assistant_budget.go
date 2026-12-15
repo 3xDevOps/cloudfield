@@ -56,8 +56,6 @@ type AssistantBudgetStore interface {
 	// the charges counted after it; a charge already recorded for c.Ref
 	// reports charged and records nothing.
 	ChargeBudget(ctx context.Context, c BudgetCharge, limit int) (charged bool, used int, err error)
-	// RefundBudget removes the charge of ref: a wake whose prompt was never sent.
-	RefundBudget(ctx context.Context, member domain.MemberID, kind BudgetKind, ref string) error
 	BudgetUse(ctx context.Context, member domain.MemberID, at time.Time) (BudgetUse, error)
 	// NoteOnce reports true and records topic when the member was not told
 	// of topic in the BudgetWindow before at.
@@ -125,13 +123,6 @@ func chargeBudget(ctx context.Context, tx *sql.Tx, c BudgetCharge, limit int) (b
 		return false, 0, fmt.Errorf("store: count %s budget of %s: %w", c.Kind, c.Member, err)
 	}
 	return charged, used, nil
-}
-
-func (d *DB) RefundBudget(ctx context.Context, member domain.MemberID, kind BudgetKind, ref string) error {
-	if err := refundBudget(ctx, d.db, member, kind, ref); err != nil {
-		return fmt.Errorf("store: refund %s %s of %s: %w", kind, ref, member, err)
-	}
-	return nil
 }
 
 func refundBudget(ctx context.Context, ex execer, member domain.MemberID, kind BudgetKind, ref string) error {

@@ -58,6 +58,9 @@ func (b *WakeBatch) closes() time.Time {
 		window = BlockingBatchWindow
 	}
 	at := b.OpenedAt.Add(window)
+	if b.NotBefore != nil && b.NotBefore.Before(at) {
+		at = *b.NotBefore
+	}
 	if b.Deadline != nil {
 		if lead := b.Deadline.Add(-BatchDeadlineLead); lead.Before(at) {
 			at = lead

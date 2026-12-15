@@ -84,12 +84,12 @@ func (c *Consumer) wake(ctx context.Context, cand candidate) error {
 		return c.failed(bg, member, batch, err)
 	}
 	spec := Spec{Batch: batch, Member: member, TreeRoot: cand.tree, Level: cand.level, Prompt: prompt, Methods: Methods, Deadline: Deadline,
-		Started: func(identity string) error { return c.cfg.Store.RecordWakeExec(bg, batch, identity) },
+		Started: func(identity string) error { return c.cfg.Store.RecordWakeExec(bg, batch, start.Attempt, identity) },
 		Sent: func() error {
 			if cause := context.Cause(ctx); cause != nil {
 				return cause
 			}
-			if serr := c.cfg.Store.MarkWakeSent(bg, batch, c.cfg.Now(), len(prompt)); serr != nil {
+			if serr := c.cfg.Store.MarkWakeSent(bg, batch, start.Attempt, c.cfg.Now(), len(prompt)); serr != nil {
 				return serr
 			}
 			c.mu.Lock()
@@ -105,7 +105,7 @@ func (c *Consumer) wake(ctx context.Context, cand candidate) error {
 	}
 	res, err := c.cfg.Runner.RunOneOff(ctx, member, spec)
 	if err != nil {
-		return c.notStarted(bg, ctx, member, batch, err)
+		return c.notStarted(bg, ctx, member, batch, start.Attempt, err)
 	}
 	return c.ended(bg, ctx, member, batch, state, res)
 }
@@ -236,7 +236,7 @@ func (c *Consumer) retry(ctx context.Context, member domain.MemberID, batch stri
 
 // notStarted ends batch's wake whose one-off returned err without a
 // result.
-func (c *Consumer) notStarted(bg, ctx context.Context, member domain.MemberID, batch string, err error) error {
+func (c *Consumer) notStarted(bg, ctx context.Context, member domain.MemberID, batch string, attempt int, err error) error {
 	var unsupported *UnsupportedError
 	var signedOut *SignedOutError
 	switch {
@@ -246,7 +246,7 @@ func (c *Consumer) notStarted(bg, ctx context.Context, member domain.MemberID, b
 		c.mu.Lock()
 		c.busy[member] = c.cfg.Now()
 		c.mu.Unlock()
-		return ignoreConflict(c.cfg.Store.RequeueWake(bg, batch))
+		return ignoreConflict(c.cfg.Store.RequeueWake(bg, batch, attempt))
 	case errors.As(err, &unsupported):
 		h := store.WakeHold{Member: member, Reason: store.WakeHoldUnsupported, Agent: unsupported.Agent, Error: err.Error(), Since: c.cfg.Now()}
 		if herr := c.hold(bg, h, push.AssistantWakePush{}); herr != nil {
@@ -326,7 +326,7 @@ func (c *Consumer) liftHolds(ctx context.Context) error {
 			}
 		}
 		if lift {
-			if err = c.cfg.Store.ReleaseWakeHold(ctx, h.Member); err != nil {
+			if err = c.cfg.Store.ReleaseWakeHold(ctx, h); err != nil {
 				return fmt.Errorf("wake: lift holds: %w", err)
 			}
 		}

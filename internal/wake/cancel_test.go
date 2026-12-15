@@ -301,7 +301,7 @@ func TestRestartInEachWakeStateLosesNothingAndRepeatsNothing(t *testing.T) {
 			t.Parallel()
 			h := newHarness(t)
 			need := h.question()
-			batch := h.leaveIn(c.state, c.exec)
+			batch := h.leaveIn(c.state, c.exec, need)
 			h.c = h.consumer()
 			if err := h.c.Recover(h.ctx); err != nil {
 				t.Fatal(err)
@@ -347,7 +347,7 @@ func chargedWakes(wakes []*store.Wake) []*store.Wake {
 
 // leaveIn puts the member's batch in state as a server that stopped there
 // would leave it, and returns the batch, "" while it has no wake.
-func (h *harness) leaveIn(state, exec string) string {
+func (h *harness) leaveIn(state, exec, need string) string {
 	h.t.Helper()
 	if state == "batch open" {
 		return ""
@@ -371,12 +371,12 @@ func (h *harness) leaveIn(state, exec string) string {
 			if exec == "" {
 				return nil
 			}
-			return h.db.RecordWakeExec(h.ctx, batch, exec)
+			return h.db.RecordWakeExec(h.ctx, batch, 1, exec)
 		},
-		func() error { return h.db.MarkWakeSent(h.ctx, batch, h.clock(), 10) },
+		func() error { return h.db.MarkWakeSent(h.ctx, batch, 1, h.clock(), 10) },
 		func() error {
 			_, err := h.db.EndWake(h.ctx, batch, h.clock(), store.WakeEnd{State: store.WakeDone, Ended: EndedDone, Unhandled: store.MemberEventInbox,
-				Handled: []string{domain.QuestionNeed("q-1")}})
+				Handled: []string{need}})
 			return err
 		},
 	}
@@ -393,7 +393,7 @@ func TestRestartStopsAStartingWakeWithNoExecIdentity(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	need := h.question()
-	batch := h.leaveIn(store.WakeStarting, "")
+	batch := h.leaveIn(store.WakeStarting, "", need)
 	h.c = h.consumer()
 	if err := h.c.Recover(h.ctx); err != nil {
 		t.Fatal(err)

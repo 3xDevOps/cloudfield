@@ -64,8 +64,11 @@ type Wake struct {
 	// InRow and Stopped count the parked or refused calls in a row and in
 	// all; ToolCalls counts every call.
 	InRow, Stopped, ToolCalls, PromptBytes int
-	Tried                                  []WakeTry
-	Cards                                  []string
+	// Attempt counts the starts of the wake; a busy Assistant sends it back
+	// to claimed for another.
+	Attempt int
+	Tried   []WakeTry
+	Cards   []string
 	// TreeRoot and Level are its batch's; Due is when the batch closed,
 	// or its not_before when later.
 	TreeRoot domain.RunID
@@ -73,10 +76,12 @@ type Wake struct {
 	Due      time.Time
 }
 
-// WakeStart is what StartWake did: Started, with Used wakes counted in the
-// window, or the State the wake ended in instead.
+// WakeStart is what StartWake did: Started, as try Attempt of the wake,
+// with Used wakes counted in the window, or the State the wake ended in
+// instead.
 type WakeStart struct {
 	Started bool
+	Attempt int
 	Used    int
 	State   string
 }
@@ -171,16 +176,22 @@ func (d *DB) WakeHolds(ctx context.Context) ([]*WakeHold, error) {
 	return out, nil
 }
 
-// ReleaseWakeHold removes member's hold.
-func (d *DB) ReleaseWakeHold(ctx context.Context, member domain.MemberID) error {
-	if _, err := d.db.ExecContext(ctx, `DELETE FROM assistant_wake_holds WHERE member_id = ?`, member); err != nil {
-		return fmt.Errorf("store: release wake hold of %s: %w", member, err)
+// ReleaseWakeHold removes h, read before, unless another hold of its
+// member replaced it since.
+func (d *DB) ReleaseWakeHold(ctx context.Context, h *WakeHold) error {
+	since, err := encodeTime(h.Since)
+	if err != nil {
+		return fmt.Errorf("store: release wake hold of %s: %w", h.Member, err)
+	}
+	if _, err = d.db.ExecContext(ctx, `DELETE FROM assistant_wake_holds WHERE member_id = ? AND reason = ? AND agent = ? AND since = ?`,
+		h.Member, h.Reason, h.Agent, since); err != nil {
+		return fmt.Errorf("store: release wake hold of %s: %w", h.Member, err)
 	}
 	return nil
 }
 
 const wakeCols = `batch_id, member_id, state, agent, exec_identity, claimed_at, started_at, sent_at, ended_at, ended, end_reason, error,
-	reply, in_row, stopped_calls, tool_calls, prompt_bytes, tried, cards, seen_at,
+	reply, in_row, stopped_calls, tool_calls, prompt_bytes, tried, cards, seen_at, attempt,
 	(SELECT tree_root FROM wake_batches b WHERE b.id = batch_id), (SELECT level FROM wake_batches b WHERE b.id = batch_id),
 	(SELECT MAX(COALESCE(closed_at, 0), COALESCE(not_before, 0)) FROM wake_batches b WHERE b.id = batch_id)`
 
@@ -191,7 +202,7 @@ func scanWake(row interface{ Scan(...any) error }) (*Wake, error) {
 	var tried, cards string
 	var due int64
 	if err := row.Scan(&w.BatchID, &w.Member, &w.State, &w.Agent, &w.ExecIdentity, &claimed, &started, &sent, &ended, &w.Ended,
-		&w.EndReason, &w.Error, &w.Reply, &w.InRow, &w.Stopped, &w.ToolCalls, &w.PromptBytes, &tried, &cards, &seen,
+		&w.EndReason, &w.Error, &w.Reply, &w.InRow, &w.Stopped, &w.ToolCalls, &w.PromptBytes, &tried, &cards, &seen, &w.Attempt,
 		&w.TreeRoot, &w.Level, &due); err != nil {
 		return nil, err
 	}
@@ -215,7 +226,7 @@ func (d *DB) DueWakeBatches(ctx context.Context, now time.Time, limit int) ([]*W
 		return nil, fmt.Errorf("store: due wake batches: %w", err)
 	}
 	rows, err := d.db.QueryContext(ctx, `SELECT `+wakeBatchCols+` FROM wake_batches b
-		WHERE state = ? AND (not_before IS NULL OR not_before <= ?)
+		WHERE state = ? AND tree_root != '' AND (not_before IS NULL OR not_before <= ?)
 			AND NOT EXISTS (SELECT 1 FROM assistant_wakes w WHERE w.batch_id = b.id)
 		ORDER BY blocking DESC, deadline IS NULL, deadline, closed_at, id LIMIT ?`, WakeBatchClosed, at, limit)
 	if err != nil {
@@ -330,6 +341,17 @@ func (d *DB) StartWake(ctx context.Context, batch string, at time.Time, limit in
 		if state != WakeClaimed {
 			return ErrConflict
 		}
+		var live bool
+		if terr := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM assistant_wakes WHERE member_id = ? AND state IN (?, ?))`,
+			member, WakeStarting, WakeRunning).Scan(&live); terr != nil {
+			return terr
+		}
+		if live {
+			return ErrConflict
+		}
+		if terr := settleStaleWoken(ctx, tx, batch, at); terr != nil {
+			return terr
+		}
 		var left int
 		if terr := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM member_events WHERE batch_id = ? AND state = ?`, batch, MemberEventWoken).Scan(&left); terr != nil {
 			return terr
@@ -355,7 +377,8 @@ func (d *DB) StartWake(ctx context.Context, batch string, at time.Time, limit in
 				MemberEventOverBudget, when, batch, MemberEventWoken)
 			return terr
 		}
-		if _, terr = tx.ExecContext(ctx, `UPDATE assistant_wakes SET state = ?, started_at = ? WHERE batch_id = ?`, WakeStarting, when, batch); terr != nil {
+		if terr = tx.QueryRowContext(ctx, `UPDATE assistant_wakes SET state = ?, started_at = ?, attempt = attempt + 1 WHERE batch_id = ? RETURNING attempt`,
+			WakeStarting, when, batch).Scan(&out.Attempt); terr != nil {
 			return mapConstraint(terr, ErrNotFound)
 		}
 		out.Started, out.State = true, WakeStarting
@@ -367,13 +390,14 @@ func (d *DB) StartWake(ctx context.Context, batch string, at time.Time, limit in
 	return out, nil
 }
 
-// RequeueWake moves batch's wake from starting back to claimed and refunds
-// its charge: its one-off found the Assistant busy and sent nothing.
-func (d *DB) RequeueWake(ctx context.Context, batch string) error {
+// RequeueWake moves try attempt of batch's wake from starting back to
+// claimed and refunds its charge: its one-off found the Assistant busy and
+// sent nothing. ErrConflict when the wake is not in that try.
+func (d *DB) RequeueWake(ctx context.Context, batch string, attempt int) error {
 	err := d.inTx(ctx, func(tx *sql.Tx) error {
 		var member domain.MemberID
 		err := tx.QueryRowContext(ctx, `UPDATE assistant_wakes SET state = ?, started_at = NULL, exec_identity = ''
-			WHERE batch_id = ? AND state = ? AND sent_at IS NULL RETURNING member_id`, WakeClaimed, batch, WakeStarting).Scan(&member)
+			WHERE batch_id = ? AND state = ? AND attempt = ? AND sent_at IS NULL RETURNING member_id`, WakeClaimed, batch, WakeStarting, attempt).Scan(&member)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrConflict
 		}
@@ -405,23 +429,24 @@ func (d *DB) moveWake(ctx context.Context, what, batch, update string, args ...a
 	return nil
 }
 
-// RecordWakeExec stores the exec identity of batch's starting wake.
-func (d *DB) RecordWakeExec(ctx context.Context, batch, identity string) error {
+// RecordWakeExec stores the exec identity of try attempt of batch's
+// starting wake.
+func (d *DB) RecordWakeExec(ctx context.Context, batch string, attempt int, identity string) error {
 	return d.moveWake(ctx, "record the exec of wake", batch,
-		`UPDATE assistant_wakes SET exec_identity = ? WHERE batch_id = ? AND state = ?`, identity, batch, WakeStarting)
+		`UPDATE assistant_wakes SET exec_identity = ? WHERE batch_id = ? AND state = ? AND attempt = ?`, identity, batch, WakeStarting, attempt)
 }
 
-// MarkWakeSent moves batch's wake from starting to running: its prompt of
-// promptBytes was sent at at. ErrConflict when it is not starting, as
-// after a cancel, so the one-off stops.
-func (d *DB) MarkWakeSent(ctx context.Context, batch string, at time.Time, promptBytes int) error {
+// MarkWakeSent moves try attempt of batch's wake from starting to running:
+// its prompt of promptBytes was sent at at. ErrConflict when it is not
+// starting in that try, as after a cancel, so the one-off stops.
+func (d *DB) MarkWakeSent(ctx context.Context, batch string, attempt int, at time.Time, promptBytes int) error {
 	when, err := encodeTime(at)
 	if err != nil {
 		return fmt.Errorf("store: mark wake %s sent: %w", batch, err)
 	}
 	return d.moveWake(ctx, "mark sent wake", batch,
-		`UPDATE assistant_wakes SET state = ?, sent_at = ?, prompt_bytes = ? WHERE batch_id = ? AND state = ?`,
-		WakeRunning, when, promptBytes, batch, WakeStarting)
+		`UPDATE assistant_wakes SET state = ?, sent_at = ?, prompt_bytes = ? WHERE batch_id = ? AND state = ? AND attempt = ?`,
+		WakeRunning, when, promptBytes, batch, WakeStarting, attempt)
 }
 
 // NoteWakeCall counts a call of batch's running wake and reports the
@@ -561,20 +586,95 @@ func (d *DB) SeeWake(ctx context.Context, member domain.MemberID, batch string, 
 }
 
 // PruneWakes deletes the wakes that ended before before, with their
-// batches; their events stay, out of any batch, so a need is still
+// batches, and the handled or dropped events settled before then. Events
+// that went to the member stay, out of any batch, so a need still open is
 // recorded once.
 func (d *DB) PruneWakes(ctx context.Context, before time.Time) (int64, error) {
 	at, err := encodeTime(before)
 	if err != nil {
 		return 0, fmt.Errorf("store: prune wakes: %w", err)
 	}
-	res, err := d.db.ExecContext(ctx, `DELETE FROM wake_batches WHERE id IN (SELECT batch_id FROM assistant_wakes WHERE ended_at < ?)`, at)
-	if err != nil {
-		return 0, fmt.Errorf("store: prune wakes: %w", err)
-	}
-	n, err := res.RowsAffected()
+	var n int64
+	err = d.inTx(ctx, func(tx *sql.Tx) error {
+		res, terr := tx.ExecContext(ctx, `DELETE FROM wake_batches WHERE id IN (SELECT batch_id FROM assistant_wakes WHERE ended_at < ?)`, at)
+		if terr != nil {
+			return terr
+		}
+		if n, terr = res.RowsAffected(); terr != nil {
+			return terr
+		}
+		_, terr = tx.ExecContext(ctx, `DELETE FROM member_events WHERE state IN (?, ?) AND handled_at < ? AND batch_id IS NULL`,
+			MemberEventHandled, MemberEventDropped, at)
+		return terr
+	})
 	if err != nil {
 		return 0, fmt.Errorf("store: prune wakes: %w", err)
 	}
 	return n, nil
+}
+
+// PlaceUnplacedEvents moves each open event recorded with no session tree,
+// as while wakes were off, into the batch of its session's tree at level
+// outside, keeping its batch's retry time; an event whose session is gone
+// goes to the inbox. Batches left with no event are deleted.
+func (d *DB) PlaceUnplacedEvents(ctx context.Context, at time.Time) error {
+	when, err := encodeTime(at)
+	if err != nil {
+		return fmt.Errorf("store: place events: %w", err)
+	}
+	err = d.inTx(ctx, func(tx *sql.Tx) error {
+		rows, terr := tx.QueryContext(ctx, `SELECT `+memberEventCols+` FROM member_events WHERE state = ? AND tree_root = '' ORDER BY created_at, id`,
+			MemberEventOpen)
+		if terr != nil {
+			return terr
+		}
+		events, terr := collect(rows, scanMemberEvent)
+		if terr != nil {
+			return terr
+		}
+		for _, ev := range events {
+			var notBefore *int64
+			if ev.BatchID != "" {
+				if terr = tx.QueryRowContext(ctx, `SELECT not_before FROM wake_batches WHERE id = ?`, ev.BatchID).Scan(&notBefore); terr != nil {
+					return terr
+				}
+			}
+			var root domain.RunID
+			terr = tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT root_run_id FROM run_children c WHERE c.run_id = r.id), r.id) FROM runs r WHERE r.id = ?`,
+				ev.RunID).Scan(&root)
+			if errors.Is(terr, sql.ErrNoRows) || root == "" {
+				if _, terr = tx.ExecContext(ctx, `UPDATE member_events SET state = ?, handled_at = ?, batch_id = NULL WHERE id = ?`,
+					MemberEventInbox, when, ev.ID); terr != nil {
+					return terr
+				}
+				continue
+			}
+			if terr != nil {
+				return terr
+			}
+			ev.TreeRoot = root
+			if ev.Level == "" {
+				ev.Level = "outside"
+			}
+			if _, terr = tx.ExecContext(ctx, `UPDATE member_events SET tree_root = ?, level = ?, batch_id = NULL WHERE id = ?`,
+				ev.TreeRoot, ev.Level, ev.ID); terr != nil {
+				return terr
+			}
+			if terr = joinWakeBatch(ctx, tx, ev, at, decodeTimePtr(notBefore)); terr != nil {
+				return terr
+			}
+		}
+		if _, terr = tx.ExecContext(ctx, `UPDATE member_events SET batch_id = NULL WHERE state = ?
+				AND batch_id IN (SELECT id FROM wake_batches WHERE tree_root = '')`, MemberEventDigest); terr != nil {
+			return terr
+		}
+		_, terr = tx.ExecContext(ctx, `DELETE FROM wake_batches WHERE tree_root = ''
+			AND NOT EXISTS (SELECT 1 FROM member_events e WHERE e.batch_id = wake_batches.id)
+			AND NOT EXISTS (SELECT 1 FROM assistant_wakes w WHERE w.batch_id = wake_batches.id)`)
+		return terr
+	})
+	if err != nil {
+		return fmt.Errorf("store: place events: %w", err)
+	}
+	return nil
 }

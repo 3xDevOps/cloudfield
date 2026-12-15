@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -68,12 +69,17 @@ type MemberEvent struct {
 type MemberEventStore interface {
 	// RecordMemberEvent stores e and reports true, or, when the member
 	// already has an event for e's need, sets e to it and reports false.
+	// An open event of a session the member does not own now, adopted, is
+	// not stored: it reports false and leaves e as it was.
 	// A new open event joins the member's open wake batch, opening one if
 	// there is none; a new digest event joins an open one only.
 	RecordMemberEvent(ctx context.Context, e *MemberEvent) (bool, error)
 	// MoveMemberEvent moves the member's event for needKey from state from
 	// to state to and reports whether it was in from.
 	MoveMemberEvent(ctx context.Context, member domain.MemberID, needKey, from, to string, at time.Time) (bool, error)
+	// SettleMemberEvent moves the member's open, inbox or woken event for
+	// needKey to handled, out of its batch, and reports whether it moved.
+	SettleMemberEvent(ctx context.Context, member domain.MemberID, needKey string, at time.Time) (bool, error)
 	// OpenMemberEvents lists the member's open events, oldest first.
 	OpenMemberEvents(ctx context.Context, member domain.MemberID) ([]*MemberEvent, error)
 	// CloseWakeBatches closes every open wake batch whose close time is
@@ -106,6 +112,16 @@ func (d *DB) RecordMemberEvent(ctx context.Context, e *MemberEvent) (bool, error
 	}
 	created := false
 	err = d.inTx(ctx, func(tx *sql.Tx) error {
+		if e.State == MemberEventOpen && e.RunID != "" {
+			var owned bool
+			if txErr := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM runs WHERE id = ? AND member_id = ? AND NOT adoption_needed)`,
+				e.RunID, e.MemberID).Scan(&owned); txErr != nil {
+				return txErr
+			}
+			if !owned {
+				return errNotOwned
+			}
+		}
 		res, txErr := tx.ExecContext(ctx, `INSERT INTO member_events (id, member_id, need_key, kind, priority, run_id, payload, state, attempts, created_at, handled_at, tree_root, level)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
 			ON CONFLICT (member_id, need_key) DO NOTHING`,
@@ -131,11 +147,16 @@ func (d *DB) RecordMemberEvent(ctx context.Context, e *MemberEvent) (bool, error
 		*e = *got
 		return nil
 	})
+	if errors.Is(err, errNotOwned) {
+		return false, nil
+	}
 	if err != nil {
 		return false, fmt.Errorf("store: record member event %s for %s: %w", e.NeedKey, e.MemberID, err)
 	}
 	return created, nil
 }
+
+var errNotOwned = errors.New("store: the member does not own the session")
 
 func (d *DB) MoveMemberEvent(ctx context.Context, member domain.MemberID, needKey, from, to string, at time.Time) (bool, error) {
 	when, err := encodeTime(at)
@@ -150,6 +171,24 @@ func (d *DB) MoveMemberEvent(ctx context.Context, member domain.MemberID, needKe
 	n, err := res.RowsAffected()
 	if err != nil {
 		return false, fmt.Errorf("store: move member event %s for %s to %s: %w", needKey, member, to, err)
+	}
+	return n == 1, nil
+}
+
+func (d *DB) SettleMemberEvent(ctx context.Context, member domain.MemberID, needKey string, at time.Time) (bool, error) {
+	when, err := encodeTime(at)
+	if err != nil {
+		return false, fmt.Errorf("store: settle member event: %w", err)
+	}
+	res, err := d.db.ExecContext(ctx, `UPDATE member_events SET state = ?, handled_at = ?, batch_id = NULL
+		WHERE member_id = ? AND need_key = ? AND state IN (?, ?, ?)`,
+		MemberEventHandled, when, member, needKey, MemberEventOpen, MemberEventInbox, MemberEventWoken)
+	if err != nil {
+		return false, fmt.Errorf("store: settle member event %s for %s: %w", needKey, member, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("store: settle member event %s for %s: %w", needKey, member, err)
 	}
 	return n == 1, nil
 }

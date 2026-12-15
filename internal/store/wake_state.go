@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
@@ -39,6 +40,41 @@ func (d *DB) WakeState(ctx context.Context, member domain.MemberID, id string) (
 	return s, nil
 }
 
+// reaches is whether event e's member may see workspace ws, as
+// permissions.Actor.Reaches decides it.
+func reaches(ws string) string {
+	return `(EXISTS (SELECT 1 FROM members m WHERE m.id = e.member_id AND (m.role = '` + string(domain.RoleSuperAdmin) + `'
+			OR m.role = '` + string(domain.RoleAdmin) + `' AND EXISTS (SELECT 1 FROM workspaces w WHERE w.id = ` + ws + ` AND w.owner_member_id = m.id)))
+		OR EXISTS (SELECT 1 FROM workspace_grants g WHERE g.workspace_id = ` + ws + ` AND g.member_id = e.member_id))`
+}
+
+// wokenOwned is whether event e is of no session, or of a session its
+// member owns now, adopted, in workspaces they all reach.
+var wokenOwned = `(e.run_id = '' OR EXISTS (SELECT 1 FROM runs r WHERE r.id = e.run_id AND r.member_id = e.member_id AND NOT r.adoption_needed
+	AND ` + reaches("r.workspace_id") + `
+	AND NOT EXISTS (SELECT 1 FROM run_repos rr WHERE rr.run_id = r.id AND NOT ` + reaches("rr.workspace_id") + `)))`
+
+// questionClosed is whether event e is of a question no longer open.
+const questionClosed = `(substr(e.need_key, 1, 9) = 'question:'
+	AND NOT EXISTS (SELECT 1 FROM questions q WHERE q.id = substr(e.need_key, 10) AND q.state = 'open'))`
+
+// settleStaleWoken moves batch's woken events that no longer need the
+// member out of it: a closed question's to handled, one of a session the
+// member no longer owns or reaches to dropped.
+func settleStaleWoken(ctx context.Context, tx *sql.Tx, batch string, at time.Time) error {
+	when, err := encodeTime(at)
+	if err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE member_events AS e SET state = ?, handled_at = ?, batch_id = NULL
+		WHERE batch_id = ? AND state = ? AND `+questionClosed, MemberEventHandled, when, batch, MemberEventWoken); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE member_events AS e SET state = ?, handled_at = ?, batch_id = NULL
+		WHERE batch_id = ? AND state = ? AND NOT `+wokenOwned, MemberEventDropped, when, batch, MemberEventWoken)
+	return err
+}
+
 func (d *DB) wakeState(ctx context.Context, member domain.MemberID, id string) (*WakeState, error) {
 	tx, err := d.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -52,8 +88,8 @@ func (d *DB) wakeState(ctx context.Context, member domain.MemberID, id string) (
 	if b.State != WakeBatchClosed {
 		return nil, ErrWakeBatchOpen
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT `+memberEventCols+` FROM member_events e WHERE member_id = ?1 AND batch_id = ?2 AND state = ?3
-			AND (run_id = '' OR EXISTS (SELECT 1 FROM runs r WHERE r.id = e.run_id AND r.member_id = ?1 AND NOT r.adoption_needed))
+	rows, err := tx.QueryContext(ctx, `SELECT `+memberEventCols+` FROM member_events e WHERE member_id = ? AND batch_id = ? AND state = ?
+			AND `+wokenOwned+` AND NOT `+questionClosed+`
 		ORDER BY created_at, id`,
 		member, id, MemberEventWoken)
 	if err != nil {

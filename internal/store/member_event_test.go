@@ -123,7 +123,6 @@ func TestMemberEventsDropWhenTheSessionChangesHands(t *testing.T) {
 	for _, e := range []*MemberEvent{
 		{MemberID: ada.ID, RunID: byHandoff.ID, NeedKey: "question:q-1", Kind: "question", State: MemberEventOpen},
 		{MemberID: ada.ID, RunID: byTransfer.ID, NeedKey: "question:q-2", Kind: "question", State: MemberEventInbox},
-		{MemberID: bob.ID, RunID: byTransfer.ID, NeedKey: "question:q-3", Kind: "question", State: MemberEventOpen},
 	} {
 		if _, err := db.RecordMemberEvent(ctx, e); err != nil {
 			t.Fatal(err)
@@ -134,6 +133,13 @@ func TestMemberEventsDropWhenTheSessionChangesHands(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := db.TransferRun(ctx, byTransfer.ID, bob.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AdoptRun(ctx, byTransfer.ID, bob.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.RecordMemberEvent(ctx, &MemberEvent{MemberID: bob.ID, RunID: byTransfer.ID, NeedKey: "question:q-3", Kind: "question",
+		State: MemberEventOpen}); err != nil {
 		t.Fatal(err)
 	}
 	for member, want := range map[domain.MemberID]int{ada.ID: 0, bob.ID: 1} {

@@ -52,6 +52,9 @@ func newPackFixture(t *testing.T) *packFixture {
 		t.Fatal(err)
 	}
 	f.member = m.ID
+	if err = db.GrantWorkspace(ctx, ws.ID, m.ID, ""); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = db.SetGrant(ctx, store.GrantChange{Member: m.ID, Workspace: ws.ID,
 		Capabilities: []store.GrantCapability{store.CapAnswerQuestions}, Writer: store.GrantWriter{By: m.ID, Via: "cli"}}); err != nil {
 		t.Fatal(err)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -26,16 +27,19 @@ func newWakeStoreFixture(t *testing.T) *wakeFixture {
 	t.Helper()
 	db := openTestDB(t)
 	f := &wakeFixture{t: t, ctx: context.Background(), db: db, ws: mustCreateWorkspace(t, db), member: mustCreateMember(t, db)}
+	if err := db.GrantWorkspace(f.ctx, f.ws.ID, f.member.ID, ""); err != nil {
+		t.Fatal(err)
+	}
 	f.run = mustCreateRun(t, db, f.ws.ID, f.member.ID, domain.RunRunning)
 	return f
 }
 
-// event records an open question event of f's member on run, in tree and
-// at level, at wakeT0 plus n seconds, and returns it.
+// event records an open event of f's member on run, in tree and at level,
+// at wakeT0 plus n seconds, and returns it.
 func (f *wakeFixture) event(run *domain.Run, tree domain.RunID, level string) *MemberEvent {
 	f.t.Helper()
 	f.n++
-	e := &MemberEvent{MemberID: run.MemberID, NeedKey: fmt.Sprintf("question:q-%d", f.n), Kind: "question", State: MemberEventOpen,
+	e := &MemberEvent{MemberID: run.MemberID, NeedKey: fmt.Sprintf("input:%s:%d", run.ID, f.n), Kind: "input", State: MemberEventOpen,
 		RunID: run.ID, TreeRoot: tree, Level: level, Priority: BlockingPriority, CreatedAt: wakeT0.Add(time.Duration(f.n) * time.Second),
 		Payload: MemberEventPayload{WorkspaceID: run.WorkspaceID}}
 	if _, err := f.db.RecordMemberEvent(f.ctx, e); err != nil {
@@ -218,16 +222,16 @@ func TestWakeTransitionsAreConditional(t *testing.T) {
 	f.closed()
 	batch := f.started(e)
 	at := wakeT0.Add(time.Hour)
-	if err := f.db.RecordWakeExec(f.ctx, batch, "exec-1"); err != nil {
+	if err := f.db.RecordWakeExec(f.ctx, batch, 1, "exec-1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.db.MarkWakeSent(f.ctx, batch, at, 512); err != nil {
+	if err := f.db.MarkWakeSent(f.ctx, batch, 1, at, 512); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.db.MarkWakeSent(f.ctx, batch, at, 512); !errors.Is(err, ErrConflict) {
+	if err := f.db.MarkWakeSent(f.ctx, batch, 1, at, 512); !errors.Is(err, ErrConflict) {
 		t.Fatalf("second MarkWakeSent = %v; want ErrConflict", err)
 	}
-	if err := f.db.RequeueWake(f.ctx, batch); !errors.Is(err, ErrConflict) {
+	if err := f.db.RequeueWake(f.ctx, batch, 1); !errors.Is(err, ErrConflict) {
 		t.Fatalf("requeue of a sent wake = %v; want ErrConflict", err)
 	}
 	end := WakeEnd{State: WakeDone, Ended: "done", Reply: "picked", Handled: []string{e.NeedKey}, Unhandled: MemberEventInbox, Refund: true}
@@ -247,7 +251,7 @@ func TestWakeTransitionsAreConditional(t *testing.T) {
 	if state, _, _ := f.state(e); state != MemberEventWoken {
 		t.Fatalf("handled event = %s; want woken", state)
 	}
-	if err := f.db.RecordWakeExec(f.ctx, batch, "exec-2"); !errors.Is(err, ErrConflict) {
+	if err := f.db.RecordWakeExec(f.ctx, batch, 1, "exec-2"); !errors.Is(err, ErrConflict) {
 		t.Fatalf("exec on an ended wake = %v; want ErrConflict", err)
 	}
 	if _, _, err := f.db.NoteWakeCall(f.ctx, batch, WakeTry{Method: "run.inject", Outcome: WakeCallParked}, ""); !errors.Is(err, ErrConflict) {
@@ -261,7 +265,7 @@ func TestWakeNotesCallsAndStreaks(t *testing.T) {
 	e := f.event(f.run, f.run.ID, "own")
 	f.closed()
 	batch := f.started(e)
-	if err := f.db.MarkWakeSent(f.ctx, batch, wakeT0.Add(time.Hour), 1); err != nil {
+	if err := f.db.MarkWakeSent(f.ctx, batch, 1, wakeT0.Add(time.Hour), 1); err != nil {
 		t.Fatal(err)
 	}
 	for i, c := range []struct {
@@ -289,8 +293,22 @@ func TestWakePackHoldsOnlyTheMembersWokenEvents(t *testing.T) {
 	t.Parallel()
 	f := newWakeStoreFixture(t)
 	bob := mustCreateTeammate(t, f.db)
+	grant := func(ws domain.WorkspaceID) {
+		if _, err := f.db.SetGrant(f.ctx, GrantChange{Member: f.member.ID, Workspace: ws, Capabilities: []GrantCapability{CapActMessage},
+			Writer: GrantWriter{By: f.member.ID, Via: "cli"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	grant(f.ws.ID)
+	foreignWS, adoptWS := f.workspace("foreign"), f.workspace("adopt")
+	grant(foreignWS.ID)
+	grant(adoptWS.ID)
 	child := mustCreateRun(t, f.db, f.ws.ID, f.member.ID, domain.RunRunning)
+	foreign := mustCreateRun(t, f.db, foreignWS.ID, f.member.ID, domain.RunRunning)
+	adopt := mustCreateRun(t, f.db, adoptWS.ID, f.member.ID, domain.RunRunning)
 	handed := f.event(child, f.run.ID, "own")
+	stale := f.event(foreign, f.run.ID, "own")
+	unadopted := f.event(adopt, f.run.ID, "own")
 	settled := f.event(f.run, f.run.ID, "own")
 	kept := f.event(f.run, f.run.ID, "own")
 	f.closed()
@@ -300,6 +318,19 @@ func TestWakePackHoldsOnlyTheMembersWokenEvents(t *testing.T) {
 	if err := f.db.TransferRun(f.ctx, child.ID, bob.ID); err != nil {
 		t.Fatal(err)
 	}
+	// Rows left woken while their session changed hands or awaits
+	// adoption, as no handoff of this store would leave them.
+	if _, err := f.db.db.ExecContext(f.ctx, `UPDATE runs SET member_id = ? WHERE id = ?`, bob.ID, foreign.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.db.ExecContext(f.ctx, `UPDATE runs SET adoption_needed = 1 WHERE id = ?`, adopt.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range []*MemberEvent{stale, unadopted} {
+		if state, _, _ := f.state(e); state != MemberEventWoken {
+			t.Fatalf("event %s = %s; want left woken", e.NeedKey, state)
+		}
+	}
 	if moved, err := f.db.MoveMemberEvent(f.ctx, f.member.ID, settled.NeedKey, MemberEventWoken, MemberEventHandled, wakeT0.Add(time.Hour)); err != nil || !moved {
 		t.Fatalf("settle = %v, %v", moved, err)
 	}
@@ -307,14 +338,17 @@ func TestWakePackHoldsOnlyTheMembersWokenEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(s.Events) != 1 || s.Events[0].ID != kept.ID || s.Events[0].ID == handed.ID {
-		t.Fatalf("pack events = %+v; want only the woken event of a session the member owns", s.Events)
+	if len(s.Events) != 1 || s.Events[0].ID != kept.ID || s.Events[0].ID == handed.ID || !slices.Equal(s.Batch.NeedKeys, []string{kept.NeedKey}) {
+		t.Fatalf("pack events = %+v, keys %v; want only the woken event of a session the member owns", s.Events, s.Batch.NeedKeys)
 	}
-	if _, ok := s.Runs[child.ID]; ok || len(s.Runs) != 1 {
-		t.Fatalf("pack sessions = %v; want the handed-off session left out", s.Runs)
+	if len(s.Runs) != 1 || s.Runs[f.run.ID] == nil {
+		t.Fatalf("pack sessions = %v; want only %s", s.Runs, f.run.ID)
 	}
-	if _, ok := s.Authority[f.ws.ID]; len(s.Authority) > 1 || ok && s.Authority[f.ws.ID] == nil {
-		t.Fatalf("pack authority = %v", s.Authority)
+	if len(s.Authority) != 1 || s.Authority[f.ws.ID] == nil {
+		t.Fatalf("pack authority = %v; want only %s", s.Authority, f.ws.ID)
+	}
+	if len(s.Questions) != 0 {
+		t.Fatalf("pack questions = %v; want none", s.Questions)
 	}
 }
 
@@ -329,7 +363,7 @@ func TestWakeHoldsAreKeptPerMember(t *testing.T) {
 	if err != nil || h == nil || h.Reason != WakeHoldUsageLimit || h.Until == nil || !h.Until.Equal(until) || h.Error != "rate limited" {
 		t.Fatalf("hold = %+v, %v", h, err)
 	}
-	if err = f.db.ReleaseWakeHold(f.ctx, f.member.ID); err != nil {
+	if err = f.db.ReleaseWakeHold(f.ctx, h); err != nil {
 		t.Fatal(err)
 	}
 	if h, err = f.db.WakeHold(f.ctx, f.member.ID); err != nil || h != nil {

@@ -231,6 +231,9 @@ func newHarness(t *testing.T) *harness {
 		t.Fatal(err)
 	}
 	h.member = m.ID
+	if err = db.GrantWorkspace(h.ctx, h.ws.ID, m.ID, ""); err != nil {
+		t.Fatal(err)
+	}
 	if err = db.MarkAssistantFirstPrompt(h.ctx, m.ID, t0); err != nil {
 		t.Fatal(err)
 	}
@@ -310,8 +313,14 @@ func (h *harness) question() string {
 	h.t.Helper()
 	h.mu.Lock()
 	h.n++
-	need := domain.QuestionNeed(fmt.Sprintf("q-%d", h.n))
+	n := h.n
 	h.mu.Unlock()
+	q := &store.Question{RunID: h.run.ID, Source: store.QuestionFromAsk, IdempotencyKey: fmt.Sprintf("k-%d", n), Text: fmt.Sprintf("keep token %d?", n),
+		Urgency: "blocking", CreatedAt: h.clock()}
+	if _, err := h.db.CreateQuestion(h.ctx, q, 0); err != nil {
+		h.t.Fatal(err)
+	}
+	need := domain.QuestionNeed(q.ID)
 	if err := h.rec.Record(h.ctx, memberevent.Event{Member: h.member, NeedKey: need, Kind: memberevent.KindQuestion, RunID: h.run.ID,
 		Payload: store.MemberEventPayload{Urgency: "blocking"}}); err != nil {
 		h.t.Fatal(err)

@@ -2,6 +2,7 @@ package memberevent
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -197,9 +198,12 @@ func TestEventCarriesTreeRootAndLevel(t *testing.T) {
 	t.Parallel()
 	f := newWakeFixture(t)
 	f.levels[KindQuestion] = "team"
-	child := *f.run
-	child.ID, child.RootRunID = "run-child", f.run.ID
-	f.record(Event{NeedKey: domain.QuestionNeed("q1"), Kind: KindQuestion, Run: &child})
+	child := &domain.Run{WorkspaceID: f.ws.ID, MemberID: f.member, Task: "write the tests", Harness: "claude", Mode: domain.LaunchACP, Status: domain.RunRunning}
+	if err := f.db.CreateRun(f.ctx, child); err != nil {
+		t.Fatal(err)
+	}
+	child.RootRunID = f.run.ID
+	f.record(Event{NeedKey: domain.QuestionNeed("q1"), Kind: KindQuestion, Run: child})
 	f.record(Event{NeedKey: domain.InputNeed(f.run.ID, "p1"), Kind: KindInput})
 	if e := f.event(domain.QuestionNeed("q1")); e == nil || e.TreeRoot != f.run.ID || e.Level != "team" {
 		t.Fatalf("subsession's event = %+v; want its tree root %s and level team", e, f.run.ID)
@@ -309,5 +313,27 @@ func TestSettingsAloneDoNotEnrolWakes(t *testing.T) {
 	members, err := f.db.AssistantWakeMembers(f.ctx)
 	if err != nil || len(members) != 2 {
 		t.Fatalf("AssistantWakeMembers = %v, %v; want both members", members, err)
+	}
+}
+
+func TestANeedOfASessionHandedOffWhileRecordingIsNotTheFormerOwners(t *testing.T) {
+	t.Parallel()
+	f := newWakeFixture(t)
+	bob := &domain.Member{DisplayName: "bob", TailnetLogin: "bob@example.com", Color: "#3cb44b", Role: domain.RoleCollaborator}
+	if err := f.db.CreateMember(f.ctx, bob); err != nil {
+		t.Fatal(err)
+	}
+	f.rec.Level = func(_ context.Context, _ domain.MemberID, kind string, _ *domain.Run) (string, error) {
+		if err := f.db.TransferRun(f.ctx, f.run.ID, bob.ID); err != nil {
+			return "", err
+		}
+		return "own", nil
+	}
+	f.question("q-1", store.MemberEventPayload{Urgency: "blocking"})
+	if _, err := f.db.GetMemberEvent(f.ctx, f.member, domain.QuestionNeed("q-1")); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("former owner's event = %v; want none", err)
+	}
+	if batches, err := f.db.WakeBatches(f.ctx, f.member); err != nil || len(batches) != 0 {
+		t.Fatalf("former owner's batches = %+v, %v; want none", batches, err)
 	}
 }

@@ -29,7 +29,7 @@ const (
 	// TickEvery is how often the consumer looks for batches to wake.
 	TickEvery = 15 * time.Second
 	// Keep is how long ended wakes are kept.
-	Keep = 7 * 24 * time.Hour
+	Keep = 30 * 24 * time.Hour
 	// maxInRow and maxStopped end a wake whose calls needed the member.
 	maxInRow   = 3
 	maxStopped = 10
@@ -134,9 +134,10 @@ type Store interface {
 	LiveWakes(ctx context.Context) ([]*store.Wake, error)
 	MemberWakes(ctx context.Context, member domain.MemberID, since time.Time) ([]*store.Wake, error)
 	StartWake(ctx context.Context, batch string, at time.Time, limit int) (store.WakeStart, error)
-	RequeueWake(ctx context.Context, batch string) error
-	RecordWakeExec(ctx context.Context, batch, identity string) error
-	MarkWakeSent(ctx context.Context, batch string, at time.Time, promptBytes int) error
+	RequeueWake(ctx context.Context, batch string, attempt int) error
+	RecordWakeExec(ctx context.Context, batch string, attempt int, identity string) error
+	MarkWakeSent(ctx context.Context, batch string, attempt int, at time.Time, promptBytes int) error
+	PlaceUnplacedEvents(ctx context.Context, at time.Time) error
 	NoteWakeCall(ctx context.Context, batch string, t store.WakeTry, card string) (int, int, error)
 	EndWake(ctx context.Context, batch string, at time.Time, e store.WakeEnd) (bool, error)
 	PruneWakes(ctx context.Context, before time.Time) (int64, error)
@@ -144,7 +145,7 @@ type Store interface {
 	HoldWakes(ctx context.Context, h store.WakeHold) error
 	WakeHold(ctx context.Context, member domain.MemberID) (*store.WakeHold, error)
 	WakeHolds(ctx context.Context) ([]*store.WakeHold, error)
-	ReleaseWakeHold(ctx context.Context, member domain.MemberID) error
+	ReleaseWakeHold(ctx context.Context, h *store.WakeHold) error
 	BudgetUse(ctx context.Context, member domain.MemberID, at time.Time) (store.BudgetUse, error)
 	NoteOnce(ctx context.Context, member domain.MemberID, topic string, at time.Time) (bool, error)
 	PruneBudgetCharges(ctx context.Context, before time.Time) (int64, error)
@@ -275,6 +276,9 @@ type candidate struct {
 // Tick lifts the holds whose condition ended, then starts a wake for each
 // claimed wake and due batch of a member with none in progress.
 func (c *Consumer) Tick(ctx context.Context) error {
+	if err := c.cfg.Store.PlaceUnplacedEvents(ctx, c.cfg.Now()); err != nil {
+		return fmt.Errorf("wake: tick: %w", err)
+	}
 	if err := c.liftHolds(ctx); err != nil {
 		return err
 	}

@@ -145,13 +145,8 @@ func (r *Recorder) Record(ctx context.Context, e Event) error {
 	if err != nil || created || route.State != store.MemberEventHandled {
 		return err
 	}
-	for _, from := range []string{store.MemberEventOpen, store.MemberEventInbox, store.MemberEventWoken} {
-		moved, merr := r.Store.MoveMemberEvent(ctx, e.Member, e.NeedKey, from, store.MemberEventHandled, now)
-		if merr != nil || moved {
-			return merr
-		}
-	}
-	return nil
+	_, err = r.Store.SettleMemberEvent(ctx, e.Member, e.NeedKey, now)
+	return err
 }
 
 // place is the tree root of run and the context level an event of kind on
