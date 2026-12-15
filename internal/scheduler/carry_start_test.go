@@ -472,3 +472,36 @@ func TestMoveRefusedAfterRemovalAsksOwner(t *testing.T) {
 		t.Fatalf("confinement %+v, want an ordinary session for %s", got, reason.CIWrite)
 	}
 }
+
+// TestNeverStartedOrdinarySessionResumesAsBefore holds that only a session
+// held for its owner starts its agent on its task at a later start: an
+// ordinary launch that failed before its agent started reopens as any
+// ended session does.
+func TestNeverStartedOrdinarySessionResumesAsBefore(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	ctx := t.Context()
+	e.rt.mu.Lock()
+	e.rt.createErr = errors.New("no such image")
+	e.rt.mu.Unlock()
+	var launched domain.RunID
+	if _, err := e.sched.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchTUI, domain.LaunchOptions{
+		Created: func(run domain.RunID) { launched = run },
+	}); err == nil {
+		t.Fatal("the launch succeeded despite the runtime failure")
+	}
+	row := e.waitStoreStatus(t, launched, domain.RunFailed)
+	if row.StartedAt != nil {
+		t.Fatalf("the failed launch is recorded started at %v", row.StartedAt)
+	}
+	e.rt.mu.Lock()
+	e.rt.createErr = nil
+	e.rt.mu.Unlock()
+	if _, err := e.sched.Relaunch(ctx, launched, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the reopened session's sandbox", func() bool { return e.rt.byName(string(launched)) != nil })
+	if command := strings.Join(e.rt.byName(string(launched)).spec.Command, " "); strings.Contains(command, "say pong") {
+		t.Fatalf("the reopened session runs %q, want it reopened without its task", command)
+	}
+}

@@ -498,9 +498,7 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	if err != nil {
 		return err
 	}
-	// A session whose agent never started, such as a launch held for its
-	// owner, starts it on its task as its launch would have.
-	first := run.StartedAt == nil
+	first := heldNeverStarted(run)
 	if !first && !resumable(run) {
 		return fmt.Errorf("%w: a background session of %s has no conversation to take up again", ErrInvalidTransition, run.Harness)
 	}
@@ -673,6 +671,13 @@ func (s *Scheduler) supersedeReport(ctx context.Context, run domain.RunID) {
 			slog.Warn("scheduler: supersede the resumed session's last report", "run", run, "error", err)
 		}
 	}
+}
+
+// heldNeverStarted reports whether run is a session held for its owner
+// whose agent never started: its next start, whichever it is, starts the
+// agent on its task as its launch would have.
+func heldNeverStarted(run *domain.Run) bool {
+	return run.StartedAt == nil && domain.CarriedRefusal(run.Reason)
 }
 
 // resumable reports whether a new sandbox can take up run's conversation:
