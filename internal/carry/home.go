@@ -88,18 +88,18 @@ func HiddenHomePaths(homePath, upper string, agentLogins []string) ([]string, er
 	defer func() { _ = lower.Close() }()
 	var home credscan.Tree = lower
 	if upper != "" {
-		top, err := os.OpenRoot(upper)
+		top, openErr := os.OpenRoot(upper)
 		switch {
-		case err == nil:
+		case openErr == nil:
 			defer func() { _ = top.Close() }()
 			home = credscan.Layers{Upper: top, Lower: lower}
-		case !errors.Is(err, fs.ErrNotExist):
-			return nil, fmt.Errorf("open the home overlay: %w", err)
+		case !errors.Is(openErr, fs.ErrNotExist):
+			return nil, fmt.Errorf("open the home overlay: %w", openErr)
 		}
 	}
 	hidden := slices.DeleteFunc(slices.Clone(alwaysHidden), func(rel string) bool { return slices.Contains(agentLogins, rel) })
 	for _, rel := range hidden {
-		if err := credscan.PlainPath(home, rel); err != nil {
+		if err = credscan.PlainPath(home, rel); err != nil {
 			return nil, &HideError{Path: rel, Err: err}
 		}
 	}

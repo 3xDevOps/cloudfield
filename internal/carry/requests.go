@@ -312,9 +312,9 @@ func (s *Service) Decide(ctx context.Context, runID domain.RunID, id string, all
 		return Request{}, err
 	}
 	if allow && by.Member != owner {
-		name, err := s.sessions.Name(ctx, owner)
-		if err != nil {
-			return Request{}, fmt.Errorf("carry: read member %s: %w", owner, err)
+		name, nameErr := s.sessions.Name(ctx, owner)
+		if nameErr != nil {
+			return Request{}, fmt.Errorf("carry: read member %s: %w", owner, nameErr)
 		}
 		return Request{}, refused(ErrNotOwner, "%s: permission denied: allowing this needs %s, whose GitHub login it uses", method, name)
 	}
@@ -325,7 +325,7 @@ func (s *Service) Decide(ctx context.Context, runID domain.RunID, id string, all
 	if allow {
 		state = RequestAllowed
 	}
-	if err := s.store.DecideCarryRequest(ctx, id, string(state), by.Member, string(by.Device), s.now()); err != nil {
+	if err = s.store.DecideCarryRequest(ctx, id, string(state), by.Member, string(by.Device), s.now()); err != nil {
 		if errors.Is(err, store.ErrConflict) {
 			return Request{}, refused(ErrNotWaiting, "%s: request %s no longer waits", method, id)
 		}

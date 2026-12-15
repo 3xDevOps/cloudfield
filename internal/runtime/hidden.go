@@ -61,14 +61,14 @@ func WriteHidden(m Mount) error {
 	}
 	defer func() { _ = upper.Close() }()
 	for _, h := range shown {
-		if err := unhide(upper, h); err != nil {
+		if err = unhide(upper, h); err != nil {
 			return fmt.Errorf("runtime: show %s again: %w", h, err)
 		}
 	}
 	if len(now) > 0 {
-		lower, err := os.OpenRoot(m.HostPath)
-		if err != nil {
-			return fmt.Errorf("runtime: hide paths of %s: %w", m.ContainerPath, err)
+		lower, openErr := os.OpenRoot(m.HostPath)
+		if openErr != nil {
+			return fmt.Errorf("runtime: hide paths of %s: %w", m.ContainerPath, openErr)
 		}
 		defer func() { _ = lower.Close() }()
 		for _, h := range now {
@@ -123,7 +123,7 @@ func hideIn(upper, lower *os.Root, rel string) error {
 		case err == nil && info.IsDir():
 			continue
 		case err == nil:
-			if err := upper.Remove(dir); err != nil {
+			if err = upper.Remove(dir); err != nil {
 				return err
 			}
 		case !errors.Is(err, fs.ErrNotExist):

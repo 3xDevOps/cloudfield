@@ -176,7 +176,7 @@ func (d *Docker) Create(ctx context.Context, spec Spec) (ID, error) {
 		return "", err
 	}
 	for _, m := range spec.Mounts {
-		if err := WriteHidden(m); err != nil {
+		if err = WriteHidden(m); err != nil {
 			return "", err
 		}
 	}

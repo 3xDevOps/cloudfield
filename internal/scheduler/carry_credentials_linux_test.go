@@ -331,10 +331,10 @@ func TestConfinedNestedKeyAndOversizeConfig(t *testing.T) {
 		"notes.txt":        "kept\n",
 	}
 	for rel, content := range files {
-		if err := os.MkdirAll(filepath.Dir(filepath.Join(h, rel)), 0o755); err != nil {
+		if err = os.MkdirAll(filepath.Dir(filepath.Join(h, rel)), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(h, rel), []byte(content), 0o600); err != nil {
+		if err = os.WriteFile(filepath.Join(h, rel), []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}

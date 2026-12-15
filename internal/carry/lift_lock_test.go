@@ -107,7 +107,7 @@ func TestWithdrawMergesRecordsAndSaysTheResult(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := f.svc.WithdrawMerges(ctx, r.ID, "acme/app", 7, "", result); err != nil {
+			if err = f.svc.WithdrawMerges(ctx, r.ID, "acme/app", 7, "", result); err != nil {
 				t.Fatal(err)
 			}
 			got, err := f.svc.Get(ctx, gone)
