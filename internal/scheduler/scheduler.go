@@ -574,6 +574,10 @@ type supervised struct {
 	// waitsFailingSince is when reads of the run's wait conditions started
 	// failing, zero after one succeeds. A restart forgets it.
 	waitsFailingSince time.Time
+	// guestFailingSince is when the sleep's probe of the run's VM began to
+	// fail to start in its guest, zero after any other answer. A restart
+	// forgets it.
+	guestFailingSince time.Time
 	startedAt         time.Time
 	quietFrom         time.Time // a resume or restart; the stall clock starts no earlier
 	stallTurnAt       time.Time // when the Enhanced turn the last stall parked started
@@ -780,8 +784,8 @@ type supervised struct {
 	// reason that need replaced.
 	parkedSince time.Time
 	owedWake    string
-	// behindTurn names what has waited behind the run's quiet turn, as
-	// refreshActivities last read it.
+	// behindTurn is the reason naming what has waited behind the run's
+	// quiet turn, as refreshActivities last read it.
 	behindTurn string
 	// midTurn says the parked run's turn is still in progress (turnShown),
 	// as the last transition's raw reason had it.

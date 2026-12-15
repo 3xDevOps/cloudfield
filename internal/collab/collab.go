@@ -28,7 +28,7 @@ const (
 	SteeringDelay = 45 * time.Second
 	// QueuedBehindTurnAfter is how long a steer waits behind its agent's
 	// running turn before the session's history says so, and whether its
-	// sender can deliver it now. The scheduler's behindTurnAfter, 30
+	// sender can deliver it now. The scheduler's behindTurnAfter, also 10
 	// minutes, is when a quiet turn holding a message needs a member.
 	QueuedBehindTurnAfter = 10 * time.Minute
 	// DefaultBodyLimit bounds one room message body in bytes.

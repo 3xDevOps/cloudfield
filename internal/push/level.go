@@ -128,15 +128,16 @@ func ParseClock(hhmm string) (int, bool) {
 }
 
 // needKind is the kind of a session's notification to its owner: a
-// success to review is done, a failure nobody has seen failed, and the
-// rest, a subsession refused at launch among them, need them.
+// success to review is done, an ended session's failure nobody has seen
+// failed, and the rest, a subsession refused at launch among them, need
+// them.
 func needKind(run *domain.Run, n *need) string {
 	_, key, _ := strings.Cut(n.key, "|")
 	_, refused := refusedChild(run)
 	switch {
 	case strings.HasPrefix(key, "finished:"):
 		return KindDone
-	case strings.HasPrefix(key, "status:") && !run.NeedsAttention(false) && !refused:
+	case strings.HasPrefix(key, "status:") && run.Status == domain.RunFailed && !refused:
 		return KindFailed
 	}
 	return KindNeed

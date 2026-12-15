@@ -109,6 +109,7 @@ export type AttentionKind =
   | 'ready'
   | 'failed'
   | 'ended'
+  | 'checkout-kept'
   | 'ask'
 
 /**

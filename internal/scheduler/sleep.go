@@ -408,6 +408,7 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 		switch {
 		case err == nil:
 			entry.wakeTries, entry.wakeFailures, entry.wakeRetryAt = 0, 0, time.Time{}
+			s.clearGuestStoppedLocked(ctx, entry)
 		case how.started && s.superCtx.Err() == nil:
 			entry.wakeFailures++
 			entry.wakeRetryAt = time.Now().UTC().Add(wakeRetryDelay(entry.wakeFailures))
@@ -833,7 +834,7 @@ func heldAwakeLocked(e *supervised) string {
 func (s *Scheduler) sessionFacts(run domain.RunID, enhanced, saving bool, f idleFacts) idleFacts {
 	if enhanced {
 		if sess := s.acp.session(run); sess == nil {
-			f.busy = "the agent session is not open"
+			f.busy = agentNotOpen
 		} else {
 			st := sess.State()
 			switch {
@@ -909,7 +910,8 @@ func (s *Scheduler) sleepIdle(ctx context.Context) {
 		s.mu.Lock()
 		facts := s.liveFactsLocked(c.e)
 		s.mu.Unlock()
-		if last, ok := idleSince(s.sessionFacts(c.e.runID, c.enhanced, c.saving, facts)); !ok || now.Sub(last) < c.after {
+		session, _ := s.sleepFacts(c.e.runID, c.enhanced, c.saving, facts)
+		if last, ok := idleSince(session); !ok || now.Sub(last) < c.after {
 			continue
 		}
 		s.goSleep(c.e, s.sleepLive)
@@ -989,14 +991,26 @@ echo $(( busy * 100 * cpus / (busy + idle + 1) ))`
 // half a core, a build or a test run, even a single-threaded one, above.
 const guestBusyPercent = 50
 
-// guestBusy reports whether the VM cid still works on something, such as a
-// build or a test run the agent or a terminal left running without output.
-func (s *Scheduler) guestBusy(ctx context.Context, cid runtime.ID) (bool, error) {
+// guestBusy reports whether entry's VM cid still works on something, such
+// as a build or a test run the agent or a terminal left running without
+// output, and records the answer (noteGuestProbe).
+func (s *Scheduler) guestBusy(ctx context.Context, entry *supervised, cid runtime.ID) (bool, error) {
+	busy, err := s.readGuestCPU(ctx, cid)
+	s.noteGuestProbe(entry, err)
+	return busy, err
+}
+
+func (s *Scheduler) readGuestCPU(ctx context.Context, cid runtime.ID) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	code, stdout, stderr, err := s.cfg.Runtime.Exec(ctx, cid, []string{"/bin/sh", "-c", guestCPUScript}, "")
 	if err == nil && code != 0 {
 		err = fmt.Errorf("exit %d: %s", code, strings.TrimSpace(stderr))
+		// The guest's helper answers 127 for a program it could not find,
+		// and 126 for any other failed start, one too slow among them.
+		if code == 127 {
+			err = fmt.Errorf("%w: %w", errGuestCannotStart, err)
+		}
 	}
 	if err != nil {
 		return false, fmt.Errorf("read the session's CPU use: %w", err)
@@ -1051,21 +1065,26 @@ func (s *Scheduler) sleepLive(ctx context.Context, entry *supervised) error {
 	}
 	// Activity since the sweep read the run, an autonomous turn included,
 	// keeps it awake.
-	if last, ok := idleSince(s.sessionFacts(run, enhanced, saving, facts)); !ok || time.Since(last) < after {
+	session, agentClosed := s.sleepFacts(run, enhanced, saving, facts)
+	if last, ok := idleSince(session); !ok || time.Since(last) < after {
 		s.endSleep(entry, false)
 		return errStayAwake
 	}
 	// Work that still runs keeps the session awake: in a container a command
 	// in a terminal's foreground, which the stop would end, and in a VM, whose
 	// save keeps every process, anything that uses the CPU.
-	probe := s.foregroundJob
+	var busy bool
+	var probeErr error
 	if saving {
-		probe = s.guestBusy
+		busy, probeErr = s.guestBusy(ctx, entry, cid)
+	} else {
+		busy, probeErr = s.foregroundJob(ctx, cid)
 	}
-	if busy, err := probe(ctx, cid); err != nil || busy {
+	failingSince, unusable := s.guestUnusable(entry)
+	if !unusable && (agentClosed || probeErr != nil || busy) {
 		s.endSleep(entry, false)
-		if err != nil {
-			slog.Warn("scheduler: keep a session awake whose work could not be read", "run", run, "error", err)
+		if probeErr != nil {
+			slog.Warn("scheduler: keep a session awake whose work could not be read", "run", run, "error", probeErr)
 		}
 		return errStayAwake
 	}
@@ -1079,6 +1098,10 @@ func (s *Scheduler) sleepLive(ctx context.Context, entry *supervised) error {
 	if err := s.markAsleep(entry, since); err != nil {
 		s.endSleep(entry, false)
 		return err
+	}
+	if unusable {
+		defer s.endSleep(entry, true)
+		return s.stopUnusable(ctx, entry, failingSince, probeErr)
 	}
 	if vms, ok := s.cfg.Runtime.(runtime.HaltRuntime); ok && saving && s.cfg.VMUnloadAfter > 0 {
 		return s.haltLive(ctx, entry, vms)
