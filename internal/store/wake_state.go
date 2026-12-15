@@ -16,9 +16,10 @@ import (
 var ErrWakeBatchOpen = errors.New("store: the wake batch is still open")
 
 // WakeState is what a wake of a closed batch starts from: the batch, its
-// events oldest first, the questions and sessions they name, and the
-// member's authority in each workspace they touch. A question or session
-// deleted since is absent from its map.
+// woken events of sessions the member owns now, oldest first, the
+// questions and sessions they name, and the member's authority in each
+// workspace they touch. A question or session deleted since is absent from
+// its map.
 type WakeState struct {
 	Batch     *WakeBatch
 	Events    []*MemberEvent
@@ -51,8 +52,10 @@ func (d *DB) wakeState(ctx context.Context, member domain.MemberID, id string) (
 	if b.State != WakeBatchClosed {
 		return nil, ErrWakeBatchOpen
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT `+memberEventCols+` FROM member_events WHERE member_id = ? AND batch_id = ? ORDER BY created_at, id`,
-		member, id)
+	rows, err := tx.QueryContext(ctx, `SELECT `+memberEventCols+` FROM member_events e WHERE member_id = ?1 AND batch_id = ?2 AND state = ?3
+			AND (run_id = '' OR EXISTS (SELECT 1 FROM runs r WHERE r.id = e.run_id AND r.member_id = ?1 AND NOT r.adoption_needed))
+		ORDER BY created_at, id`,
+		member, id, MemberEventWoken)
 	if err != nil {
 		return nil, err
 	}

@@ -3665,6 +3665,46 @@ CREATE TABLE assistant_wake_holds (
 	until INTEGER
 );
 `,
+	// v168: a member's wake batches are kept per session tree and context
+	// level, and a batch of events returned for a retry waits for
+	// not_before. assistant_wakes is the one record of each wake turn,
+	// keyed by its batch (store/assistant_wake.go): sent_at is set once its
+	// prompt was sent, and only then may it be running, done or stopped.
+	`
+DROP INDEX idx_wake_batches_open;
+ALTER TABLE wake_batches ADD COLUMN tree_root TEXT NOT NULL DEFAULT '';
+ALTER TABLE wake_batches ADD COLUMN level TEXT NOT NULL DEFAULT ''
+	CHECK (level IN ('', 'person', 'server', 'own', 'team', 'outside'));
+ALTER TABLE wake_batches ADD COLUMN not_before INTEGER;
+CREATE UNIQUE INDEX idx_wake_batches_open ON wake_batches(member_id, tree_root, level) WHERE state = 'open';
+CREATE INDEX idx_wake_batches_closed ON wake_batches(closed_at) WHERE state = 'closed';
+CREATE TABLE assistant_wakes (
+	batch_id TEXT PRIMARY KEY REFERENCES wake_batches(id) ON DELETE CASCADE,
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	state TEXT NOT NULL CHECK (state IN ('claimed', 'starting', 'running', 'done', 'failed',
+		'cancelled', 'interrupted', 'over_budget', 'stopped', 'skipped')),
+	agent TEXT NOT NULL DEFAULT '',
+	exec_identity TEXT NOT NULL DEFAULT '',
+	claimed_at INTEGER NOT NULL,
+	started_at INTEGER,
+	sent_at INTEGER,
+	ended_at INTEGER,
+	ended TEXT NOT NULL DEFAULT '',
+	end_reason TEXT NOT NULL DEFAULT '',
+	error TEXT NOT NULL DEFAULT '',
+	reply TEXT NOT NULL DEFAULT '',
+	in_row INTEGER NOT NULL DEFAULT 0,
+	stopped_calls INTEGER NOT NULL DEFAULT 0,
+	tool_calls INTEGER NOT NULL DEFAULT 0,
+	prompt_bytes INTEGER NOT NULL DEFAULT 0,
+	tried TEXT NOT NULL DEFAULT '[]',
+	cards TEXT NOT NULL DEFAULT '[]',
+	seen_at INTEGER,
+	CHECK ((state IN ('running', 'done', 'stopped')) = (sent_at IS NOT NULL) OR state IN ('cancelled', 'interrupted', 'failed'))
+);
+CREATE INDEX idx_assistant_wakes_member ON assistant_wakes(member_id, claimed_at);
+CREATE UNIQUE INDEX idx_assistant_wakes_live ON assistant_wakes(member_id) WHERE state IN ('starting', 'running');
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

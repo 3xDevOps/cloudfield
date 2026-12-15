@@ -99,6 +99,9 @@ func newPackFixture(t *testing.T) *packFixture {
 	if _, err = db.CloseWakeBatches(ctx, f.now.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
+	if _, err = db.ClaimWake(ctx, f.batch, f.now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
 	return f
 }
 
@@ -169,8 +172,8 @@ func TestStatePackFacts(t *testing.T) {
 	p := f.build(t)
 	facts := strings.Join(p.Facts, "\n")
 	for _, want := range []*regexp.Regexp{
-		regexp.MustCompile(`(?m)^- event mev-\S+ need=question:q-\S+ kind=question state=open priority=2 session=` + string(f.run.ID) + ` .*urgency=blocking .*grant=grant-`),
-		regexp.MustCompile(`(?m)^- event mev-\S+ need=stall:` + string(f.run.ID) + `:owed-wake:1 kind=stall state=open .*stall=owed-wake`),
+		regexp.MustCompile(`(?m)^- event mev-\S+ need=question:q-\S+ kind=question state=woken priority=2 session=` + string(f.run.ID) + ` .*urgency=blocking .*grant=grant-`),
+		regexp.MustCompile(`(?m)^- event mev-\S+ need=stall:` + string(f.run.ID) + `:owed-wake:1 kind=stall state=woken .*stall=owed-wake`),
 		regexp.MustCompile(`(?m)^- question q-\S+ .*state=open source=ask urgency=blocking in_person=no deadline=none options=2 `),
 		regexp.MustCompile(`(?m)^- question q-\S+ .*in_person=yes .*options=0 .*\(in person: a person answers it, never a delegate\)$`),
 		regexp.MustCompile(`(?m)^- session ` + string(f.run.ID) + ` workspace=\S+ owner=` + string(f.member) + ` own=yes status=running$`),

@@ -124,7 +124,7 @@ func (d *DB) RecordMemberEvent(ctx context.Context, e *MemberEvent) (bool, error
 			return txErr
 		}
 		if created {
-			if txErr = joinWakeBatch(ctx, tx, got); txErr != nil {
+			if txErr = joinWakeBatch(ctx, tx, got, got.CreatedAt, nil); txErr != nil {
 				return txErr
 			}
 		}
