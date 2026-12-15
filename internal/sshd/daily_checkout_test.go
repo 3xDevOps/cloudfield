@@ -1,9 +1,12 @@
 package sshd
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -24,7 +27,7 @@ func newCheckoutEnv(t *testing.T) (*testEnv, string) {
 	}
 	t.Cleanup(func() { _ = engine.Close() })
 	fixture := &nativeRepoFixture{native: runrepo.New(repoLocalExec)}
-	e := newTestEnv(t, func(c *Config) { c.Services.Files, c.Services.RunRepo = engine, fixture })
+	e := newTestEnv(t, func(c *Config) { c.Services.Files, c.Services.RunRepo, c.AssistantActions = engine, fixture, true })
 	repo, err := engine.InitWorkspaceRepo(t.Context(), e.ws.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -52,7 +55,7 @@ func newCheckoutEnv(t *testing.T) (*testEnv, string) {
 func checkoutCard(t *testing.T, e *testEnv, member domain.MemberID, p protocol.DailyCheckoutParams) (protocol.DailyCheckoutCardResult, *protocol.Error) {
 	t.Helper()
 	var card protocol.DailyCheckoutCardResult
-	raw, perr := e.srv.dispatch(t.Context(), member, protocol.MethodDailyCheckoutCard, repoParams(t, p))
+	raw, perr := e.srv.AssistantLocal(member).Call(t.Context(), protocol.MethodDailyCheckoutCard, repoParams(t, p))
 	if perr == nil {
 		if err := json.Unmarshal(raw, &card); err != nil {
 			t.Fatal(err)
@@ -91,15 +94,21 @@ func writeFile(t *testing.T, dir, name, text string) {
 
 func TestDailyCheckoutRefusesWorkspaceBase(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(c *Config) { c.Services.Files = &fakeFiles{} })
+	e := newTestEnv(t, func(c *Config) { c.Services.Files, c.AssistantActions = &fakeFiles{}, true })
 	content := "x"
-	for _, method := range []string{protocol.MethodDailyCheckoutCard, protocol.MethodDailyCheckoutChange} {
-		_, perr := e.srv.dispatch(t.Context(), e.member.ID, method, repoParams(t, protocol.DailyCheckoutParams{Action: protocol.DailyCheckoutWrite, Path: "a.txt", Content: &content,
+	calls := map[string]func(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error){
+		protocol.MethodDailyCheckoutCard: e.srv.AssistantLocal(e.member.ID).Call,
+		protocol.MethodDailyCheckoutChange: func(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
+			return e.srv.dispatch(ctx, e.member.ID, method, params)
+		},
+	}
+	for method, call := range calls {
+		_, perr := call(t.Context(), method, repoParams(t, protocol.DailyCheckoutParams{Action: protocol.DailyCheckoutWrite, Path: "a.txt", Content: &content,
 			Pin: &protocol.DailyCheckoutPin{}}))
 		if perr == nil || perr.Code != protocol.CodeInvalidParams || !strings.Contains(perr.Message, "The Assistant edits a session's checkout, not a workspace base.") {
 			t.Errorf("%s without run_id = %+v, want refused", method, perr)
 		}
-		_, perr = e.srv.dispatch(t.Context(), e.member.ID, method, repoParams(t, map[string]any{"action": "write", "workspace_id": string(e.ws.ID), "path": "a.txt", "content": content}))
+		_, perr = call(t.Context(), method, repoParams(t, map[string]any{"action": "write", "workspace_id": string(e.ws.ID), "path": "a.txt", "content": content}))
 		if perr == nil || perr.Code != protocol.CodeInvalidParams || !strings.Contains(perr.Message, "workspace_id") {
 			t.Errorf("%s naming workspace_id = %+v, want refused", method, perr)
 		}
@@ -108,7 +117,7 @@ func TestDailyCheckoutRefusesWorkspaceBase(t *testing.T) {
 
 func TestDailyCheckoutUploadNotOffered(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(c *Config) { c.Services.Files = &fakeFiles{} })
+	e := newTestEnv(t, func(c *Config) { c.Services.Files, c.AssistantActions = &fakeFiles{}, true })
 	_, perr := checkoutCard(t, e, e.member.ID, protocol.DailyCheckoutParams{Action: "upload", RunID: string(e.run.ID), Path: "logo.png"})
 	if perr == nil || perr.Code != protocol.CodeInvalidParams || !strings.Contains(perr.Message, "upload a file yourself") {
 		t.Fatalf("upload = %+v, want refused", perr)
@@ -117,7 +126,7 @@ func TestDailyCheckoutUploadNotOffered(t *testing.T) {
 
 func TestDailyCheckoutSecretPathRefused(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(c *Config) { c.Services.Files = &fakeFiles{} })
+	e := newTestEnv(t, func(c *Config) { c.Services.Files, c.AssistantActions = &fakeFiles{}, true })
 	content := "x"
 	for _, p := range []protocol.DailyCheckoutParams{
 		{Action: protocol.DailyCheckoutWrite, Path: ".env", Content: &content},
@@ -253,10 +262,17 @@ func TestDailyCheckoutRechecksPermissionAtConfirm(t *testing.T) {
 	}
 }
 
-func TestAssistantPushRefusesBaseAndDefaultBranches(t *testing.T) {
+// TestAssistantPushRefusesTheWorkspaceBaseFromASubsession: the push card
+// refuses the workspace's base branch and the destination's default
+// branch, whatever branch the session started from.
+func TestAssistantPushRefusesTheWorkspaceBaseFromASubsession(t *testing.T) {
 	t.Parallel()
 	e, checkout := newCheckoutEnv(t)
-	e.run.BaseBranch = "develop"
+	e.ws.BaseBranch = "develop"
+	if err := e.store.UpdateWorkspace(t.Context(), e.ws); err != nil {
+		t.Fatal(err)
+	}
+	e.run.BaseBranch = "cloudfield/x"
 	if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
 		t.Fatal(err)
 	}
@@ -285,6 +301,17 @@ func TestAssistantPushRefusesBaseAndDefaultBranches(t *testing.T) {
 	}
 	repoGit(t, dest, "symbolic-ref", "HEAD", "refs/heads/main")
 	repoGit(t, dest, "branch", "-D", "feature")
+	e.ws.BaseBranch = "feature"
+	if err := e.store.UpdateWorkspace(t.Context(), e.ws); err != nil {
+		t.Fatal(err)
+	}
+	if _, perr := runCheckoutCard(t, e, card); perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "does not push to feature") {
+		t.Fatalf("push once feature is the workspace's base = %+v, want refused", perr)
+	}
+	e.ws.BaseBranch = "develop"
+	if err := e.store.UpdateWorkspace(t.Context(), e.ws); err != nil {
+		t.Fatal(err)
+	}
 	repoGit(t, checkout, "commit", "-q", "--allow-empty", "-m", "More work")
 	if _, perr := runCheckoutCard(t, e, card); perr == nil || perr.Code != protocol.CodeConflict || !strings.Contains(perr.Message, "the branch head moved") {
 		t.Fatalf("push after the head moved = %+v, want refused", perr)
@@ -296,5 +323,159 @@ func TestAssistantPushRefusesBaseAndDefaultBranches(t *testing.T) {
 	}
 	if got := repoGit(t, dest, "rev-parse", "refs/heads/feature"); got != repoGit(t, checkout, "rev-parse", "HEAD") {
 		t.Fatalf("feature at the destination = %s", got)
+	}
+}
+
+func TestDailyCheckoutRemovesTwoHundredFiles(t *testing.T) {
+	t.Parallel()
+	e, checkout := newCheckoutEnv(t)
+	var paths []string
+	for i := range protocol.DailyRemoveMaxFiles {
+		name := fmt.Sprintf("gen/f%03d.txt", i)
+		paths = append(paths, name)
+	}
+	if err := os.MkdirAll(filepath.Join(checkout, "gen"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range paths {
+		writeFile(t, checkout, name, name+"\n")
+	}
+	card := mustCheckoutCard(t, e, protocol.DailyCheckoutParams{Action: protocol.DailyCheckoutRemove, RunID: string(e.run.ID), Paths: paths})
+	if card.Card.Body == nil || strings.Count(card.Card.Body.Text, "\n")+1 != 200 || !strings.Contains(card.Card.Body.Text, "gen/f199.txt") {
+		t.Fatalf("remove card body is a %s of %d rows, want a line for each of the 200 files", card.Card.Body.Kind, len(card.Card.Body.Rows))
+	}
+	if err := protocol.ValidateDailyCard(protocol.MethodDailyCheckoutChange, &card.Card); err != nil {
+		t.Fatalf("card refused: %v", err)
+	}
+	if _, perr := runCheckoutCard(t, e, card); perr != nil {
+		t.Fatal(perr)
+	}
+	if left, _ := os.ReadDir(filepath.Join(checkout, "gen")); len(left) != 0 {
+		t.Fatalf("%d files left", len(left))
+	}
+}
+
+func TestDailyCheckoutCreatesAnEmptyFile(t *testing.T) {
+	t.Parallel()
+	e, checkout := newCheckoutEnv(t)
+	empty := ""
+	card := mustCheckoutCard(t, e, protocol.DailyCheckoutParams{Action: protocol.DailyCheckoutWrite, RunID: string(e.run.ID), Path: "pkg/__init__.py", Content: &empty})
+	if card.Card.Confirm != "Create file" || card.Card.Body == nil || card.Card.Body.Text != "An empty file." {
+		t.Fatalf("card = %+v, want an empty file created", card.Card)
+	}
+	if _, perr := runCheckoutCard(t, e, card); perr != nil {
+		t.Fatal(perr)
+	}
+	if info, err := os.Stat(filepath.Join(checkout, "pkg/__init__.py")); err != nil || info.Size() != 0 {
+		t.Fatalf("pkg/__init__.py = %v, %v", info, err)
+	}
+}
+
+func TestDailyCheckoutNamesWindowsLineEndings(t *testing.T) {
+	t.Parallel()
+	e, checkout := newCheckoutEnv(t)
+	writeFile(t, checkout, "crlf.txt", "one\r\ntwo\r\n")
+	crlf := "a\r\nb\r\n"
+	for _, p := range []protocol.DailyCheckoutParams{
+		{Path: "crlf.txt", Edits: []protocol.DailyEdit{{Old: "two", New: "2"}}},
+		{Path: "new.txt", Content: &crlf},
+	} {
+		p.Action, p.RunID = protocol.DailyCheckoutWrite, string(e.run.ID)
+		if _, perr := checkoutCard(t, e, e.member.ID, p); perr == nil || perr.Code != protocol.CodeInvalidParams || !strings.Contains(perr.Message, p.Path+" would have Windows line endings") {
+			t.Errorf("%s = %+v, want refused naming the line endings", p.Path, perr)
+		}
+	}
+}
+
+func TestDailyRenameRunsOnlyWhileFromAndToAreAsPinned(t *testing.T) {
+	t.Parallel()
+	e, checkout := newCheckoutEnv(t)
+	card := mustCheckoutCard(t, e, protocol.DailyCheckoutParams{Action: protocol.DailyCheckoutRename, RunID: string(e.run.ID), Path: "a.txt", To: "c.txt"})
+	if card.Card.Confirm != "Rename" || card.Card.Body == nil || card.Card.Body.Text != "a.txt → c.txt" {
+		t.Fatalf("rename card = %+v", card.Card)
+	}
+	writeFile(t, checkout, "c.txt", "other\n")
+	if _, perr := runCheckoutCard(t, e, card); perr == nil || perr.Code != protocol.CodeConflict {
+		t.Fatalf("rename once c.txt exists = %+v, want refused", perr)
+	}
+	if err := os.Remove(filepath.Join(checkout, "c.txt")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, checkout, "a.txt", "one\ntwo\nthree\nfour\n")
+	if _, perr := runCheckoutCard(t, e, card); perr == nil || perr.Code != protocol.CodeConflict || !strings.Contains(perr.Message, "a.txt changed") {
+		t.Fatalf("rename after a.txt changed = %+v, want refused", perr)
+	}
+	writeFile(t, checkout, "a.txt", "one\ntwo\nthree\n")
+	if _, perr := runCheckoutCard(t, e, card); perr != nil {
+		t.Fatal(perr)
+	}
+	if got, _ := os.ReadFile(filepath.Join(checkout, "c.txt")); string(got) != "one\ntwo\nthree\n" {
+		t.Fatalf("c.txt = %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(checkout, "a.txt")); !os.IsNotExist(err) {
+		t.Fatalf("a.txt after the rename: %v", err)
+	}
+}
+
+func TestDailyCommitHeadMovedRefused(t *testing.T) {
+	t.Parallel()
+	e, checkout := newCheckoutEnv(t)
+	writeFile(t, checkout, "b.txt", "debug=1\n")
+	card := mustCheckoutCard(t, e, protocol.DailyCheckoutParams{Action: protocol.DailyCheckoutCommit, RunID: string(e.run.ID), Paths: []string{"b.txt"}, Message: "Turn debug on"})
+	repoGit(t, checkout, "commit", "-q", "--allow-empty", "-m", "Other work")
+	head := repoGit(t, checkout, "rev-parse", "HEAD")
+	if _, perr := runCheckoutCard(t, e, card); perr == nil || perr.Code != protocol.CodeConflict || !strings.Contains(perr.Message, "the branch head moved") {
+		t.Fatalf("commit after the head moved = %+v, want refused", perr)
+	}
+	if got := repoGit(t, checkout, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("head = %s, want %s", got, head)
+	}
+}
+
+// TestDailyPushRangeChangedRefused: a push runs only while it adds the
+// commits its card listed, so a destination branch that moved refuses it.
+func TestDailyPushRangeChangedRefused(t *testing.T) {
+	t.Parallel()
+	e, checkout := newCheckoutEnv(t)
+	dest := t.TempDir()
+	repoGit(t, dest, "init", "--bare", "-b", "main")
+	repoGit(t, checkout, "remote", "add", "dest", dest)
+	repoGit(t, checkout, "push", "-q", "dest", "HEAD:refs/heads/main", "HEAD:refs/heads/feature")
+	repoGit(t, checkout, "commit", "-q", "--allow-empty", "-m", "First")
+	first := repoGit(t, checkout, "rev-parse", "HEAD")
+	repoGit(t, checkout, "commit", "-q", "--allow-empty", "-m", "Second")
+	card := mustCheckoutCard(t, e, protocol.DailyCheckoutParams{Action: protocol.DailyCheckoutPush, RunID: string(e.run.ID),
+		Target: &protocol.RunGitPushTarget{Remote: "dest", Repository: dest, HeadBranch: "feature"}})
+	if card.Card.Body == nil || len(card.Card.Body.Rows) != 3 {
+		t.Fatalf("push card = %+v, want two commits", card.Card.Body)
+	}
+	repoGit(t, checkout, "push", "-q", "dest", first+":refs/heads/feature")
+	if _, perr := runCheckoutCard(t, e, card); perr == nil || perr.Code != protocol.CodeConflict || !strings.Contains(perr.Message, "the commits to push changed") {
+		t.Fatalf("push after the destination moved = %+v, want refused", perr)
+	}
+	if got := repoGit(t, dest, "rev-parse", "refs/heads/feature"); got != first {
+		t.Fatalf("feature at the destination = %s, want %s", got, first)
+	}
+}
+
+// TestRetitledSessionKeepsItsCheckoutCard: a checkout card names its
+// session by id and shows the title only as the target's label, so a new
+// title changes nothing else on the card.
+func TestRetitledSessionKeepsItsCheckoutCard(t *testing.T) {
+	t.Parallel()
+	e, _ := newCheckoutEnv(t)
+	p := protocol.DailyCheckoutParams{Action: protocol.DailyCheckoutWrite, RunID: string(e.run.ID), Path: "a.txt", Edits: []protocol.DailyEdit{{Old: "one", New: "1"}}}
+	before := mustCheckoutCard(t, e, p)
+	e.run.Title = "A title the agent chose later"
+	if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
+		t.Fatal(err)
+	}
+	after := mustCheckoutCard(t, e, p)
+	if after.Card.Target.Label != e.run.Title || after.Card.Target.ID != string(e.run.ID) {
+		t.Fatalf("target = %+v, want the session's id and new title", after.Card.Target)
+	}
+	after.Card.Target.Label = before.Card.Target.Label
+	if !reflect.DeepEqual(before, after) {
+		t.Fatalf("card after a retitle = %+v, want %+v but for the label", after.Card.Lines, before.Card.Lines)
 	}
 }

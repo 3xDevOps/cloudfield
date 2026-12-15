@@ -48,7 +48,19 @@ func decodeCheckout(raw json.RawMessage) (protocol.DailyCheckoutParams, *protoco
 	return decodeLaunchParams[protocol.DailyCheckoutParams](raw)
 }
 
+// assistantCardRead refuses a card read to all but the member's Assistant,
+// and to it while the server's assistant-actions option is off.
+func (s *Server) assistantCardRead(ctx context.Context, method string) *protocol.Error {
+	if fromAssistant(ctx) && s.cfg.AssistantActions {
+		return nil
+	}
+	return &protocol.Error{Code: protocol.CodeDenied, Message: method + ": only the Assistant reads this card, while the server's assistant-actions option is on"}
+}
+
 func (s *Server) dailyCheckoutCard(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	if perr := s.assistantCardRead(ctx, protocol.MethodDailyCheckoutCard); perr != nil {
+		return nil, perr
+	}
 	p, perr := decodeCheckout(raw)
 	if perr != nil {
 		return nil, perr
@@ -92,9 +104,9 @@ func (s *Server) dailyCheckoutChange(ctx context.Context, member domain.MemberID
 	switch p.Action {
 	case protocol.DailyCheckoutWrite:
 		write := protocol.FilesWriteParams{Repo: p.Repo, WorkspaceID: ws, RunID: p.RunID, Path: p.Path, Revision: c.p.Pin.Files[0].SHA256}
-		written, perr := s.writeRepoFile(ctx, member, checkoutMethod, write, c.content, false)
-		if perr != nil {
-			return nil, perr
+		written, werr := s.writeRepoFile(ctx, member, checkoutMethod, write, c.content, false)
+		if werr != nil {
+			return nil, werr
 		}
 		return protocol.DailyCheckoutResult{Revision: written.Revision}, nil
 	case protocol.DailyCheckoutRename:
@@ -115,17 +127,17 @@ func (s *Server) dailyCheckoutChange(ctx context.Context, member domain.MemberID
 		})
 	case protocol.DailyCheckoutCommit:
 		params, _ := json.Marshal(protocol.RunGitCommitParams{Repo: p.Repo, RunID: p.RunID, Expected: *c.p.Pin.Expected, Paths: p.Paths, Message: p.Message})
-		result, perr := s.runGitCommit(ctx, member, params)
-		if perr != nil {
-			return nil, perr
+		result, gerr := s.runGitCommit(ctx, member, params)
+		if gerr != nil {
+			return nil, gerr
 		}
 		commit := result.(protocol.RunGitCommitResult)
 		return protocol.DailyCheckoutResult{Commit: &commit}, nil
 	case protocol.DailyCheckoutPush:
 		params, _ := json.Marshal(protocol.RunGitPushParams{Repo: p.Repo, RunID: p.RunID, Expected: *c.p.Pin.Expected, Target: *p.Target})
-		result, perr := s.runGitPush(ctx, member, params)
-		if perr != nil {
-			return nil, perr
+		result, gerr := s.runGitPush(ctx, member, params)
+		if gerr != nil {
+			return nil, gerr
 		}
 		push := result.(protocol.RunGitPushResult)
 		return protocol.DailyCheckoutResult{Push: &push}, nil
@@ -173,7 +185,7 @@ func (s *Server) readCheckoutChange(ctx context.Context, member domain.MemberID,
 	p.Pin = &protocol.DailyCheckoutPin{}
 	c := checkoutChange{p: p, run: run, card: protocol.DailyCard{
 		Target: protocol.DailyTarget{Kind: protocol.DailyTargetRun, ID: p.RunID, Label: string(label)},
-		Lines:  []protocol.DailyLine{{Label: "Session", Value: fmt.Sprintf("%s (%s)", string(label), owner)}},
+		Lines:  []protocol.DailyLine{{Label: "Session", Value: owner}},
 	}}
 	var perr *protocol.Error
 	switch p.Action {
@@ -237,6 +249,9 @@ func (s *Server) writeCard(ctx context.Context, member domain.MemberID, c *check
 	if !textFile([]byte(next)) {
 		return invalidParams("The Assistant writes text files only; upload this file yourself.")
 	}
+	if strings.Contains(next, "\r") {
+		return invalidParams(fmt.Sprintf("%s would have Windows line endings (CR LF); the Assistant edits files with LF line endings only. Make this edit in the Files tab.", p.Path))
+	}
 	if len(next) > protocol.DailyEditMaxFileBytes {
 		return invalidParams(fmt.Sprintf("The file would be %.1f MiB; the Assistant edits files up to 1 MiB.", float64(len(next))/(1<<20)))
 	}
@@ -249,6 +264,7 @@ func (s *Server) writeCard(ctx context.Context, member domain.MemberID, c *check
 		return &protocol.Error{Code: protocol.CodeInternal, Message: checkoutMethod + ": diff " + p.Path + ": " + err.Error()}
 	}
 	switch lines := strings.Count(diff, "\n"); {
+	case diff == "" && !exists:
 	case diff == "":
 		return invalidParams(fmt.Sprintf("%s: the edits leave %s as it is", checkoutMethod, p.Path))
 	case len(diff) > protocol.DailyEditMaxDiffBytes:
@@ -264,6 +280,9 @@ func (s *Server) writeCard(ctx context.Context, member domain.MemberID, c *check
 	}
 	c.card.Lines = append(c.card.Lines, protocol.DailyLine{Label: "File", Value: p.Path})
 	c.card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyDiff, Label: "Diff", Text: diff}
+	if diff == "" {
+		c.card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyText, Label: "Content", Text: "An empty file."}
+	}
 	c.card.Facts = fileFacts(c.p.Pin.Files)
 	return nil
 }
@@ -314,22 +333,22 @@ func (s *Server) removeCard(ctx context.Context, member domain.MemberID, c *chec
 	if perr != nil {
 		return perr
 	}
-	rows := [][]string{{"Path", "Size", "SHA-256"}}
+	var listed []string
 	var pinned []protocol.DailyPinnedFile
 	for _, name := range p.Paths {
 		if slices.ContainsFunc(pinned, func(f protocol.DailyPinnedFile) bool { return f.Path == name }) {
 			return invalidParams(fmt.Sprintf("%s: %s is listed twice", checkoutMethod, name))
 		}
-		content, exists, perr := read(name)
-		if perr != nil {
-			return perr
+		content, exists, rerr := read(name)
+		if rerr != nil {
+			return rerr
 		}
 		if !exists {
 			return &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf("%s: %s does not exist", checkoutMethod, name)}
 		}
 		f := pinFile(name, content, true)
 		pinned = append(pinned, f)
-		rows = append(rows, []string{name, fmt.Sprintf("%d bytes", len(content)), f.SHA256})
+		listed = append(listed, fmt.Sprintf("%s, %d bytes", name, len(content)))
 	}
 	if perr = filesHold(was, pinned...); perr != nil {
 		return perr
@@ -340,7 +359,11 @@ func (s *Server) removeCard(ctx context.Context, member domain.MemberID, c *chec
 		c.card.Title, c.card.Confirm = titled("Remove", pinned[0].Path, "a file"), "Remove file"
 	}
 	c.card.Lost = "The files are deleted from the session's checkout, with any change not committed."
-	c.card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyTable, Label: "Files removed", Rows: rows}
+	list := strings.Join(listed, "\n")
+	if len(list) > protocol.DailyEditMaxDiffBytes {
+		return invalidParams(fmt.Sprintf("The list of files is %d KiB; a card shows at most 32 KiB. Remove fewer files at once.", (len(list)+1023)/1024))
+	}
+	c.card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyText, Label: "Files removed", Text: list}
 	c.card.Facts = fileFacts(pinned)
 	return nil
 }
@@ -372,9 +395,9 @@ func (s *Server) commitCard(ctx context.Context, member domain.MemberID, c *chec
 		if i < 0 {
 			return invalidParams(fmt.Sprintf("%s: %s has no change to commit", checkoutMethod, name))
 		}
-		content, exists, perr := read(name)
-		if perr != nil {
-			return perr
+		content, exists, rerr := read(name)
+		if rerr != nil {
+			return rerr
 		}
 		f := pinFile(name, content, exists)
 		pinned = append(pinned, f)
@@ -407,8 +430,14 @@ func (s *Server) pushCard(ctx context.Context, member domain.MemberID, c *checko
 	if err != nil {
 		return rpcError(err)
 	}
-	if p.Target.HeadBranch == call.repo.BaseBranch {
-		return refuse(call.repo.BaseBranch)
+	ws, err := s.cfg.Store.GetWorkspace(ctx, call.repo.WorkspaceID)
+	if err != nil {
+		return rpcError(err)
+	}
+	for _, base := range []string{cmp.Or(ws.BaseBranch, domain.DefaultBaseBranch), call.repo.BaseBranch} {
+		if p.Target.HeadBranch == base {
+			return refuse(base)
+		}
 	}
 	state, perr := s.checkoutHead(ctx, member, c, was)
 	if perr != nil {

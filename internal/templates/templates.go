@@ -204,6 +204,17 @@ func (s *Service) List(ctx context.Context, workspace domain.WorkspaceID) ([]*st
 // parameters, and mode. An empty mode becomes headless: templates exist
 // for unattended work.
 func (s *Service) Save(ctx context.Context, t *store.Template) error {
+	if err := s.Check(ctx, t); err != nil {
+		return err
+	}
+	if err := s.store.SaveTemplate(ctx, t); err != nil {
+		return fmt.Errorf("templates: save %s: %w", t.Name, err)
+	}
+	return nil
+}
+
+// Check validates t as Save does, changing nothing but an empty mode.
+func (s *Service) Check(ctx context.Context, t *store.Template) error {
 	if t.Name == "" || t.Task == "" || t.Harness == "" {
 		return fmt.Errorf("%w: name, task, and agent are required", ErrInvalidDefinition)
 	}
@@ -236,9 +247,6 @@ func (s *Service) Save(ctx context.Context, t *store.Template) error {
 		}
 	}
 	if _, err := s.store.GetWorkspace(ctx, t.WorkspaceID); err != nil {
-		return fmt.Errorf("templates: save %s: %w", t.Name, err)
-	}
-	if err := s.store.SaveTemplate(ctx, t); err != nil {
 		return fmt.Errorf("templates: save %s: %w", t.Name, err)
 	}
 	return nil

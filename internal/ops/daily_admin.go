@@ -9,8 +9,8 @@ import (
 )
 
 type workspaceAdminInput struct {
-	Action string          `json:"action"`
-	Params json.RawMessage `json:"params" jsonschema:"the method's fields (aether_docs assistant-actions)"`
+	Action string         `json:"action"`
+	Params map[string]any `json:"params" jsonschema:"the method's fields (aether_docs assistant-actions)"`
 }
 
 // adminActions are the methods aether_workspace_admin calls, by action.

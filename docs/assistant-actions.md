@@ -5,15 +5,16 @@
 With `-assistant-actions` on, the Assistant changes a session's checkout
 through the tool `aether_checkout_change`. A session's checkout is the git
 working tree the session's agent works in. Every call is a card you approve;
-nothing runs before you tap **Approve**.
+nothing runs before you tap the card's action button, such as **Commit**.
+The card names the session by its title and whose it is.
 
-| Action | Takes | The card shows |
-|---|---|---|
-| `write` | `path`, and `edits` (each `old` text found exactly once) for an existing file or `content` for a new one | The whole unified diff the server made |
-| `rename` | `path`, `to` | Both paths |
-| `remove` | `paths`, at most 200 files | Each file's path, size and SHA-256 |
-| `commit` | `paths` (at most 50), `message` (at most 1000 characters) | The message whole, each file and its change, the branch and head |
-| `push` | `remote`, `repository`, `head_branch` | The head and every commit the push adds, at most 50 |
+| Action | Takes | The card shows | Button |
+|---|---|---|---|
+| `write` | `path`, and `edits` (each `old` text found exactly once) for an existing file or `content` for a new one | The whole unified diff the server made; `An empty file.` for a new empty file | **Save edit** or **Create file** |
+| `rename` | `path`, `to` | Both paths | **Rename** |
+| `remove` | `paths`, at most 200 files | Each file's path and size | **Remove file** or **Remove N files** |
+| `commit` | `paths` (at most 50), `message` (at most 1000 characters) | The message whole, each file and its change, the branch and head | **Commit** |
+| `push` | `remote`, `repository`, `head_branch` | The head and every commit the push adds, at most 50 | **Push** |
 
 The card pins what it shows: the SHA-256 of every file it lists, the branch
 head of a commit or push, and the commits a push adds. If any of them
@@ -26,6 +27,7 @@ The Assistant does not:
 - upload or edit a binary file. Upload it in the Files tab.
 - make an edit whose diff is over 32 KiB or 600 lines, or that leaves the
   file over 1 MiB. Make it in the Files tab.
+- write a file with Windows line endings (CR LF). Edit it in the Files tab.
 - change a credential file, such as `.env`, `*.key` or anything under `.ssh`.
 - push to the workspace's base branch or to the destination repository's
   default branch, read from the destination when the card is made and again
@@ -36,28 +38,37 @@ The Assistant does not:
 The tool `aether_workspace_admin` takes an `action` and `params`, the fields
 of the method the action calls:
 
-| Action | Method | Who may ask |
-|---|---|---|
-| `template_save` | `template.save` | A workspace admin |
-| `template_delete` | `template.delete` | A workspace admin |
-| `schedule_save` | `schedule.save` | A member who may launch; replacing another member's schedule needs a workspace admin |
-| `schedule_delete` | `schedule.delete` | The schedule's creator or a workspace admin |
-| `note_remove` | `memory.rm` with `id` | A member who may push; one team note at a time |
+| Action | Method | Who may ask | Button |
+|---|---|---|---|
+| `template_save` | `template.save` | A workspace admin | **Save template** |
+| `template_delete` | `template.delete` | A workspace admin | **Delete template** |
+| `schedule_save` | `schedule.save` | A member who may launch; replacing another member's schedule needs a workspace admin | **Save schedule** |
+| `schedule_delete` | `schedule.delete` | The schedule's creator or a workspace admin | **Stop schedule** |
+| `note_remove` | `memory.rm` with `id` | A member who may push; another member's own note needs a workspace admin | **Remove note** |
 
-A field the method does not take refuses the call before any card.
+A field the method does not take, and a call the method would refuse, such
+as an invalid mode or cron rule, are refused before any card.
+`note_remove` removes one note by `id`; to remove every note a session
+wrote, run `cloudfield memory rm --run <session>`.
 
-A schedule card shows when the schedule runs and its next run, the
-template's whole task, its agent, the workspace, and who may change the
-template. A schedule starts a session on its own at each time, with no
-further card, as you, and each run uses the template as it is saved at that
-run. Your role is read again at every run.
+A schedule card shows when the schedule runs and its next run in UTC, the
+task as each run sends it with the template's parameter defaults filled in,
+its agent, the workspace, and who may change the template. An `@every`
+schedule's first run is one interval after it is saved. A template with a
+parameter that has no default cannot be scheduled. A schedule starts a
+session on its own at each time, with no further card, as you, and each run
+uses the template as it is saved at that run. Your role is read again at
+every run.
 
-The template save and delete cards list the template's schedule and the
+The template save card shows each stored field it changes, before and
+after: the agent, the parameter defaults, the budget hint and the task's
+diff. The save and delete cards list the template's schedule and the
 member it runs as. Deleting a template deletes its schedule with it.
 
-A card reads its facts again when you approve it: the template's version,
-its schedule, your role in the workspace and a removed note's text. If one
-changed, nothing runs and the card names it.
+A card reads its facts again when you approve it: the template's version
+and budget hint, its schedule, your role in the workspace and a removed
+note's text. A template save or delete checks them again in the same step
+that writes. If one changed, nothing runs and the card names it.
 
 ## Sessions
 

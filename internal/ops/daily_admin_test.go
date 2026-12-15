@@ -1,20 +1,32 @@
 package ops
 
-import (
-	"encoding/json"
-	"testing"
-)
+import "testing"
 
+// TestWorkspaceAdminActionsCallTheirMethod: each action of the registered
+// aether_workspace_admin tool takes its params as an object and calls its
+// method with them, and only it.
 func TestWorkspaceAdminActionsCallTheirMethod(t *testing.T) {
-	params := json.RawMessage(`{"workspace_id":"ws-1","name":"nightly"}`)
-	for action, method := range adminActions {
+	for _, tc := range []struct {
+		args   map[string]any
+		method string
+		params string
+	}{
+		{map[string]any{"action": "template_save", "params": map[string]any{"workspace_id": "ws-1", "name": "nightly", "task": "run the tests"}},
+			"template.save", `{"name":"nightly","task":"run the tests","workspace_id":"ws-1"}`},
+		{map[string]any{"action": "template_delete", "params": map[string]any{"workspace_id": "ws-1", "name": "nightly"}},
+			"template.delete", `{"name":"nightly","workspace_id":"ws-1"}`},
+		{map[string]any{"action": "schedule_save", "params": map[string]any{"workspace_id": "ws-1", "template": "nightly", "cron": "0 3 * * 1-5"}},
+			"schedule.save", `{"cron":"0 3 * * 1-5","template":"nightly","workspace_id":"ws-1"}`},
+		{map[string]any{"action": "schedule_delete", "params": map[string]any{"workspace_id": "ws-1", "template": "nightly"}},
+			"schedule.delete", `{"template":"nightly","workspace_id":"ws-1"}`},
+		{map[string]any{"action": "note_remove", "params": map[string]any{"workspace_id": "ws-1", "id": "note-1"}},
+			"memory.rm", `{"id":"note-1","workspace_id":"ws-1"}`},
+	} {
 		f := newFake(t)
-		f.answers[method] = returns(map[string]any{})
-		if _, _, err := workspaceAdmin(t.Context(), calls{read: f.call, act: f.call}, workspaceAdminInput{Action: action, Params: params}); err != nil {
-			t.Fatalf("%s: %v", action, err)
-		}
-		if len(f.calls) != 1 || f.calls[0].method != method || f.calls[0].params != string(params) {
-			t.Errorf("%s calls = %+v, want %s with its params", action, f.calls, method)
+		f.answers[tc.method] = returns(struct{}{})
+		run(t, sessionControlTools(t, f), "aether_workspace_admin", tc.args)
+		if len(f.calls) != 1 || f.calls[0].method != tc.method || f.calls[0].params != tc.params {
+			t.Errorf("%v called %+v, want only %s %s", tc.args, f.calls, tc.method, tc.params)
 		}
 	}
 }

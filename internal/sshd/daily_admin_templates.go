@@ -4,15 +4,16 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/pmezard/go-difflib/difflib"
-	"github.com/robfig/cron/v3"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	grants "github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -44,10 +45,22 @@ type adminCard struct {
 }
 
 func (s *Server) dailyAdminCard(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	if perr := s.assistantCardRead(ctx, protocol.MethodDailyAdminCard); perr != nil {
+		return nil, perr
+	}
 	p, perr := decodeLaunchParams[protocol.DailyAdminCardParams](raw)
 	if perr != nil {
 		return nil, perr
 	}
+	card, perr := s.adminCardNow(ctx, member, p)
+	if perr != nil {
+		return nil, perr
+	}
+	return card, nil
+}
+
+// adminCardNow writes the card of call as member reads it now.
+func (s *Server) adminCardNow(ctx context.Context, member domain.MemberID, p protocol.DailyAdminCardParams) (protocol.DailyCard, *protocol.Error) {
 	switch p.Method {
 	case protocol.MethodTemplateSave:
 		return adminCardOf(s, ctx, member, p, permissions.WorkspaceAdmin, func(p protocol.TemplateSaveParams) string { return p.WorkspaceID }, s.templateSaveCard)
@@ -60,50 +73,50 @@ func (s *Server) dailyAdminCard(ctx context.Context, member domain.MemberID, raw
 	case protocol.MethodMemoryRm:
 		return adminCardOf(s, ctx, member, p, permissions.Push, func(p protocol.MemoryRmParams) string { return p.WorkspaceID }, s.noteRemoveCard)
 	}
-	return nil, invalidParams(fmt.Sprintf("%s: no card for %q", protocol.MethodDailyAdminCard, p.Method))
+	return protocol.DailyCard{}, invalidParams(fmt.Sprintf("%s: no card for %q", protocol.MethodDailyAdminCard, p.Method))
 }
 
 // adminCardOf decodes the call's params as its handler does, refusing an
 // unknown field, checks the member holds capability in its workspace and
 // writes its card, with the member's role among its facts.
 func adminCardOf[P any](s *Server, ctx context.Context, member domain.MemberID, call protocol.DailyAdminCardParams, capability permissions.Capability,
-	workspaceOf func(P) string, write func(context.Context, *adminCard, P) (protocol.DailyCard, *protocol.Error)) (any, *protocol.Error) {
+	workspaceOf func(P) string, write func(context.Context, *adminCard, P) (protocol.DailyCard, *protocol.Error)) (protocol.DailyCard, *protocol.Error) {
 	p, perr := decodeLaunchParams[P](call.Params)
 	if perr != nil {
-		return nil, perr
+		return protocol.DailyCard{}, perr
 	}
 	workspace, perr := s.templateWorkspace(ctx, workspaceOf(p))
 	if perr != nil {
-		return nil, perr
+		return protocol.DailyCard{}, perr
 	}
 	if perr = s.requireIn(ctx, member, capability, workspace, call.Method); perr != nil {
-		return nil, perr
+		return protocol.DailyCard{}, perr
 	}
 	actor, err := resolveActor(ctx, s.cfg.Store, member)
 	if err != nil {
-		return nil, rpcError(err)
+		return protocol.DailyCard{}, rpcError(err)
 	}
 	ws, err := s.cfg.Store.GetWorkspace(ctx, workspace)
 	if err != nil {
-		return nil, rpcError(err)
+		return protocol.DailyCard{}, rpcError(err)
 	}
 	role, _ := actor.RoleIn(workspace)
 	a := &adminCard{member: member, workspace: workspace, name: ws.Name, role: string(role)}
 	if call.Method != protocol.MethodMemoryRm {
-		svc, perr := s.templates()
-		if perr != nil {
-			return nil, perr
+		svc, terr := s.templates()
+		if terr != nil {
+			return protocol.DailyCard{}, terr
 		}
 		if a.templates, err = svc.List(ctx, workspace); err != nil {
-			return nil, rpcError(err)
+			return protocol.DailyCard{}, rpcError(err)
 		}
 		if a.schedules, err = svc.Schedules(ctx, workspace); err != nil {
-			return nil, rpcError(err)
+			return protocol.DailyCard{}, rpcError(err)
 		}
 	}
 	card, perr := write(ctx, a, p)
 	if perr != nil {
-		return nil, perr
+		return protocol.DailyCard{}, perr
 	}
 	card.Target = protocol.DailyTarget{Kind: protocol.DailyTargetWorkspace, ID: string(workspace), Label: a.name}
 	card.Facts = append(card.Facts, protocol.DailyFact{Name: "role", Label: "Your role in the workspace", Value: a.role})
@@ -168,45 +181,75 @@ func agentOf(harness, mode, model, effort string) string {
 }
 
 func templateFacts(t *store.Template, sc *store.Schedule) []protocol.DailyFact {
-	version, schedule := "none", "none"
+	version, budget, schedule := "none", "none", "none"
 	if t != nil {
-		version = templates.Version(t)
+		version, budget = templates.Version(t), budgetOf(t.BudgetUSD)
 	}
 	if sc != nil {
 		schedule = fmt.Sprintf("%s as %s", sc.Cron, sc.MemberID)
 	}
-	return []protocol.DailyFact{{Name: "template_version", Label: "Template version", Value: version}, {Name: "schedule", Label: "Schedule", Value: schedule}}
+	return []protocol.DailyFact{{Name: "template_version", Label: "Template version", Value: version}, {Name: "template_budget", Label: "Template budget hint", Value: budget},
+		{Name: "schedule", Label: "Schedule", Value: schedule}}
+}
+
+func budgetOf(usd float64) string {
+	if usd <= 0 {
+		return "none"
+	}
+	return fmt.Sprintf("$%.2f a run", usd)
+}
+
+func paramsOf(params map[string]string) string {
+	if len(params) == 0 {
+		return "none"
+	}
+	pairs := make([]string, 0, len(params))
+	for _, k := range slices.Sorted(maps.Keys(params)) {
+		pairs = append(pairs, k+"="+params[k])
+	}
+	return strings.Join(pairs, ", ")
 }
 
 func (s *Server) templateSaveCard(ctx context.Context, a *adminCard, p protocol.TemplateSaveParams) (protocol.DailyCard, *protocol.Error) {
-	if p.Name == "" || p.Task == "" || p.Harness == "" {
-		return protocol.DailyCard{}, invalidParams("name, task and harness are required")
+	svc, perr := s.templates()
+	if perr != nil {
+		return protocol.DailyCard{}, perr
+	}
+	draft := &store.Template{WorkspaceID: a.workspace, Name: p.Name, Task: p.Task, Harness: p.Harness, Mode: domain.LaunchMode(p.Mode), Model: p.Model, Effort: p.Effort,
+		Params: p.Params, BudgetUSD: p.BudgetUSD}
+	if p.Model != "" || p.Effort != "" {
+		if err := s.cfg.Runs.ValidateLaunch(ctx, a.member, a.member, draft.Harness, cmp.Or(draft.Mode, domain.LaunchHeadless), draft.Model, draft.Effort); err != nil {
+			return protocol.DailyCard{}, invalidParams(err.Error())
+		}
+	}
+	if err := svc.Check(ctx, draft); err != nil {
+		return protocol.DailyCard{}, templateError(err)
 	}
 	t, sc := a.template(p.Name), a.schedule(p.Name)
 	card := protocol.DailyCard{Title: "Save template " + p.Name, Confirm: "Save template"}
-	old := ""
+	field := func(label, before, after string) {
+		switch {
+		case t != nil && before != after:
+			card.Lines = append(card.Lines, protocol.DailyLine{Label: label, Value: before + " → " + after})
+		case after != "none":
+			card.Lines = append(card.Lines, protocol.DailyLine{Label: label, Value: after})
+		}
+	}
+	old := &store.Template{}
 	if t == nil {
 		card.Lines = append(card.Lines, protocol.DailyLine{Label: "Template", Value: "new"})
 	} else {
-		old = t.Task
+		old = t
 		card.Lines = append(card.Lines, protocol.DailyLine{Label: "Template", Value: "replaces version " + templates.Version(t)})
-		if before := agentOf(t.Harness, string(t.Mode), t.Model, t.Effort); before != agentOf(p.Harness, p.Mode, p.Model, p.Effort) {
-			card.Lines = append(card.Lines, protocol.DailyLine{Label: "Agent before", Value: before})
-		}
 	}
-	card.Lines = append(card.Lines, protocol.DailyLine{Label: "Agent", Value: agentOf(p.Harness, p.Mode, p.Model, p.Effort)})
-	if len(p.Params) > 0 {
-		params, _ := json.Marshal(p.Params)
-		card.Lines = append(card.Lines, protocol.DailyLine{Label: "Parameter defaults", Value: string(params)})
-	}
-	if p.BudgetUSD > 0 {
-		card.Lines = append(card.Lines, protocol.DailyLine{Label: "Budget hint", Value: fmt.Sprintf("$%.2f a run", p.BudgetUSD)})
-	}
+	field("Agent", agentOf(old.Harness, string(old.Mode), old.Model, old.Effort), agentOf(draft.Harness, string(draft.Mode), draft.Model, draft.Effort))
+	field("Parameter defaults", paramsOf(old.Params), paramsOf(draft.Params))
+	field("Budget hint", budgetOf(old.BudgetUSD), budgetOf(draft.BudgetUSD))
 	card.Lines = append(card.Lines, s.scheduleLine(ctx, a, sc))
 	if sc != nil {
 		card.Lines = append(card.Lines, protocol.DailyLine{Label: "Next runs", Value: runsAsSaved + " The schedule above runs the task as saved here."})
 	}
-	diff, err := difflib.GetUnifiedDiffString(difflib.UnifiedDiff{A: diffLines(old), B: diffLines(p.Task), FromFile: "task", ToFile: "task", Context: 3})
+	diff, err := difflib.GetUnifiedDiffString(difflib.UnifiedDiff{A: diffLines(old.Task), B: diffLines(p.Task), FromFile: "task", ToFile: "task", Context: 3})
 	if err != nil {
 		return card, &protocol.Error{Code: protocol.CodeInternal, Message: "diff the task: " + err.Error()}
 	}
@@ -242,26 +285,34 @@ func (s *Server) scheduleSaveCard(ctx context.Context, a *adminCard, p protocol.
 	if perr := s.mayChangeSchedule(ctx, a, sc); perr != nil {
 		return protocol.DailyCard{}, perr
 	}
-	rule, err := cron.ParseStandard(p.Cron)
-	if err != nil {
-		return protocol.DailyCard{}, invalidParams(fmt.Sprintf("cron %q: %s", p.Cron, err))
+	svc, perr := s.templates()
+	if perr != nil {
+		return protocol.DailyCard{}, perr
 	}
-	next := rule.Next(time.Now())
-	if next.IsZero() {
-		return protocol.DailyCard{}, invalidParams(fmt.Sprintf("cron %q never occurs", p.Cron))
+	_, next, err := svc.Rule(p.Cron)
+	if err != nil {
+		return protocol.DailyCard{}, templateError(err)
+	}
+	task, err := templates.Unattended(t)
+	if err != nil {
+		return protocol.DailyCard{}, templateError(err)
+	}
+	when := fmt.Sprintf("%s; next %s", p.Cron, next.UTC().Format("2006-01-02 15:04 UTC"))
+	if interval, ok := strings.CutPrefix(p.Cron, "@every "); ok {
+		when = fmt.Sprintf("%s; first run %s after it is saved", p.Cron, interval)
 	}
 	changers, perr := s.changers(ctx, a)
 	if perr != nil {
 		return protocol.DailyCard{}, perr
 	}
 	card := protocol.DailyCard{Title: "Run a template on a schedule", Confirm: "Save schedule", Warning: launchesAlone, Lines: []protocol.DailyLine{
-		{Label: "When", Value: fmt.Sprintf("%s; next %s", p.Cron, next.UTC().Format("2006-01-02 15:04 UTC"))},
+		{Label: "When", Value: when},
 		{Label: "Template", Value: p.Template},
 		{Label: "Runs as", Value: fmt.Sprintf("you, on your %s login the server picks at each run", t.Harness)},
 		{Label: "Agent", Value: agentOf(t.Harness, string(t.Mode), t.Model, t.Effort)},
 		{Label: "Each run", Value: fmt.Sprintf("%s Who may change it: %s.", runsAsSaved, changers)},
 		{Label: "Template version now", Value: templates.Version(t)},
-	}, Body: &protocol.DailyBody{Kind: protocol.DailyBodyText, Label: "Task", Text: t.Task}}
+	}, Body: &protocol.DailyBody{Kind: protocol.DailyBodyText, Label: "Task", Text: task}}
 	if sc != nil {
 		card.Lines = append(card.Lines, protocol.DailyLine{Label: "Replaces", Value: fmt.Sprintf("%s (set by %s)", sc.Cron, s.adminMemberName(ctx, a.member, sc.MemberID))})
 	}
@@ -315,10 +366,64 @@ func (s *Server) noteRemoveCard(ctx context.Context, a *adminCard, p protocol.Me
 	if err != nil {
 		return protocol.DailyCard{}, rpcError(err)
 	}
+	if err = svc.MayRemove(ctx, a.member, a.workspace, p.ID); err != nil {
+		return protocol.DailyCard{}, rpcError(err)
+	}
 	n := shown.Item
 	text := n.Title + "\n\n" + n.Body
 	return protocol.DailyCard{Title: "Remove 1 team note", Confirm: "Remove note", Lost: fmt.Sprintf(noteDeletedForAll, a.name), Lines: []protocol.DailyLine{
 		{Label: "Note", Value: fmt.Sprintf("%s, %s, by %s", n.ID, n.Kind, cmp.Or(n.AuthorName, n.AuthorID))},
 	}, Body: &protocol.DailyBody{Kind: protocol.DailyBodyText, Label: "Note", Text: text},
 		Facts: []protocol.DailyFact{{Name: "note", Label: "Note text (SHA-256)", Value: sha256Hex([]byte(text))}}}, nil
+}
+
+// asShown runs write under the authorization lock schedule.save holds. For
+// member's Assistant it first reads the card again and runs write only
+// while every fact the approved card showed still holds.
+func (s *Server) asShown(ctx context.Context, member domain.MemberID, method string, params json.RawMessage, write func() *protocol.Error) *protocol.Error {
+	s.authorizationMu.Lock()
+	defer s.authorizationMu.Unlock()
+	if fromAssistant(ctx) {
+		if perr := s.factsHold(ctx, member, method, params); perr != nil {
+			return perr
+		}
+	}
+	return write()
+}
+
+func (s *Server) factsHold(ctx context.Context, member domain.MemberID, method string, params json.RawMessage) *protocol.Error {
+	refuse := &protocol.Error{Code: protocol.CodeDenied, Message: method + ": the Assistant runs this only from a card you approve in the Cloudfield app"}
+	v := grants.VoucherOf(ctx)
+	if v.Card == "" {
+		return refuse
+	}
+	row, err := s.cfg.Store.AssistantCard(ctx, member, v.Card)
+	if errors.Is(err, store.ErrNotFound) {
+		return refuse
+	}
+	if err != nil {
+		return &protocol.Error{Code: protocol.CodeInternal, Message: method + ": read the approved card " + v.Card + ": " + err.Error()}
+	}
+	var shown protocol.AssistantConfirmation
+	if err = json.Unmarshal([]byte(row.Card), &shown); err != nil {
+		return &protocol.Error{Code: protocol.CodeInternal, Message: method + ": decode the approved card " + v.Card + ": " + err.Error()}
+	}
+	if row.State != protocol.AssistantCardRunning || row.Method != method || row.Params != string(params) || shown.Daily == nil {
+		return refuse
+	}
+	now, perr := s.adminCardNow(ctx, member, protocol.DailyAdminCardParams{Method: method, Params: params})
+	if perr != nil {
+		return perr
+	}
+	for _, was := range shown.Daily.Facts {
+		i := slices.IndexFunc(now.Facts, func(f protocol.DailyFact) bool { return f.Name == was.Name })
+		if i < 0 || now.Facts[i].Value != was.Value {
+			is := "gone"
+			if i >= 0 {
+				is = now.Facts[i].Value
+			}
+			return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("Nothing was run: %s changed after the card was made. It was %s; it is now %s.", was.Label, was.Value, is)}
+		}
+	}
+	return nil
 }
