@@ -16,6 +16,15 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
+func TestConnectionCatalogBindsSummaryAndDetailToLink(t *testing.T) {
+	b, calls, _ := backendWithLostFirstResponse(t)
+	for _, params := range []string{`{"gateway_link":"other"}`, `{"gateway_link":"other","id":"books"}`} {
+		if _, perr := b.Call(t.Context(), "connection.catalog", json.RawMessage(params)); perr == nil || calls.Load() != 0 {
+			t.Fatalf("expected linked catalog only, calls %d, error %v", calls.Load(), perr)
+		}
+	}
+}
+
 func TestConnectionSignInSingleSend(t *testing.T) {
 	for _, method := range []string{
 		"connection.signin.start", "connection.signin.token", "connection.signin.finish",

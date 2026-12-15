@@ -461,7 +461,7 @@ func linkKey(cfg cli.Config) string {
 // gateway_link names the link of the connection it would go out on: a relink
 // after the dialog opened could otherwise send it to another server.
 func checkBinding(method string, params json.RawMessage, cfg cli.Config) *protocol.Error {
-	if strings.HasPrefix(method, "connection.") && method != "connection.catalog" {
+	if strings.HasPrefix(method, "connection.") {
 		var p struct {
 			GatewayLink string `json:"gateway_link"`
 		}
