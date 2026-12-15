@@ -453,6 +453,16 @@ The Assistant does not:
   agent's sign-in, or a place in the list above. The card is checked again
   when it runs:
   `profile_root overlaps where Claude Code keeps its config or sign-in. Choose another folder.`
+- change a setting that decides how an agent signs in or who pays for it:
+  in `~/.claude/settings.json`, `apiKeyHelper` or a sign-in variable under
+  `env`, such as `CLAUDE_CODE_USE_BEDROCK`, `ANTHROPIC_API_KEY` or
+  `ANTHROPIC_BASE_URL`; in `~/.codex/config.toml`, keys such as
+  `forced_login_method`, `model_provider` or `openai_base_url`. Other
+  settings in those files stay open to `config_write`, `profile_push` and
+  `profile_rollback`.
 - show a card holding text shaped like a secret, such as a token beside the
-  line it edits:
-  `daily.environment: the card would show text shaped like a secret, which a card never shows. Make this change yourself.`
+  line it edits.
+
+An edit or file the Assistant cannot show on a card or make gets one answer,
+whatever the reason, so the answer tells nothing of what the file holds:
+`daily.environment: the Assistant cannot show or make this change. Each edit's old text must be found exactly once in a text file with LF line endings, and the change must alter the file, keep it within 1 MiB, fit a card of 32 KiB or 600 lines, change no sign-in setting and show nothing shaped like a secret. Make this change yourself.`

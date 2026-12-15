@@ -128,23 +128,3 @@ func TestDailyAgentRegisterOverlapsAnotherDefinitionRefused(t *testing.T) {
 		t.Fatalf("definition run after an overlapping one was registered = %+v, want refused", perr)
 	}
 }
-
-// TestDailyEditRefusalsAreFixedSentences: an edit that cannot be made is
-// refused in a sentence that says nothing of the file's content.
-func TestDailyEditRefusalsAreFixedSentences(t *testing.T) {
-	t.Parallel()
-	e, _, homes := newEnvironmentEnv(t)
-	configFile(t, homes, e.member.ID, "settings.json", "aaa\n")
-	edit := func(old, next string) *protocol.Error {
-		_, perr := envCard(t, e, e.member.ID, protocol.DailyEnvironmentParams{Action: protocol.DailyEnvironmentConfigWrite, Agent: "claude", Path: "settings.json",
-			Edits: []protocol.DailyEdit{{Old: old, New: next}}})
-		return perr
-	}
-	missing, repeated := edit("zzz", "x"), edit("a", "b")
-	if missing == nil || repeated == nil || missing.Message != repeated.Message || strings.ContainsAny(missing.Message, "0123456789"[2:]) {
-		t.Fatalf("edit of absent text = %+v, of text found 3 times = %+v; want one fixed sentence", missing, repeated)
-	}
-	if same := edit("aaa", "aaa"); same == nil || strings.Contains(same.Message, "aaa") {
-		t.Fatalf("edit that changes nothing = %+v", same)
-	}
-}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -80,8 +81,16 @@ func CheckCodexSetup(base string) error {
 	return nil
 }
 
+// CodexConfigPath is the home's Codex config file.
+const CodexConfigPath = ".codex/config.toml"
+
+// CodexSignInKeys are the top-level keys of CodexConfigPath that decide how
+// Codex signs in, where it keeps that sign-in, or where it keeps its state.
+var CodexSignInKeys = []string{"cli_auth_credentials_store", "model_provider", "model_providers", "openai_base_url", "chatgpt_base_url", "forced_login_method",
+	"forced_chatgpt_workspace_id", "profile", "profiles", "sqlite_home", "auth", "auth_mode", "experimental_bearer_token"}
+
 func codexConfig(dir *os.Root) ([]byte, error) {
-	data, err := readRegularFile(dir, ".codex/config.toml", maxIdentityConfigBytes)
+	data, err := readRegularFile(dir, CodexConfigPath, maxIdentityConfigBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -90,12 +99,12 @@ func codexConfig(dir *os.Root) ([]byte, error) {
 		return nil, errors.New("invalid config.toml in the Codex login")
 	}
 	for key, v := range config {
-		switch key {
-		case "cli_auth_credentials_store":
+		switch {
+		case key == "cli_auth_credentials_store":
 			if v != "file" {
 				return nil, errors.New("a named Codex login requires cli_auth_credentials_store = \"file\"")
 			}
-		case "model_provider", "model_providers", "openai_base_url", "chatgpt_base_url", "forced_login_method", "forced_chatgpt_workspace_id", "profile", "profiles", "sqlite_home", "auth", "auth_mode", "experimental_bearer_token":
+		case slices.Contains(CodexSignInKeys, key):
 			return nil, fmt.Errorf("%s in config.toml conflicts with a named Codex login", key)
 		}
 	}

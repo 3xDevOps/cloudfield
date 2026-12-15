@@ -175,7 +175,7 @@ func screenedCard(card *protocol.DailyCard) *protocol.Error {
 	}
 	for _, text := range texts {
 		if secretscreen.Text(text) != text {
-			return &protocol.Error{Code: protocol.CodeDenied, Message: environmentMethod + ": the card would show text shaped like a secret, which a card never shows. Make this change yourself."}
+			return cannotShow()
 		}
 	}
 	return nil
@@ -270,6 +270,9 @@ func (s *Server) recipeCard(ctx context.Context, member domain.MemberID, c *envi
 	if perr != nil {
 		return perr
 	}
+	if exists && old == draft {
+		return invalidParams(environmentMethod + ": your recipe already holds this draft")
+	}
 	content := draft
 	_, diff, perr := editedFile(protocol.EnvRecipePath, old, exists, &content, nil)
 	if perr != nil {
@@ -299,7 +302,7 @@ func homeText(ctx context.Context, homes *memberhome.Manager, member domain.Memb
 	case err != nil:
 		return "", false, configError(err)
 	case read.Binary || read.Truncated:
-		return "", false, invalidParams(fmt.Sprintf("~/%s is not a text file the Assistant can change; change it yourself", rel))
+		return "", false, cannotShow()
 	}
 	return string(read.Content), true, nil
 }
@@ -415,7 +418,7 @@ func (s *Server) configText(ctx context.Context, member domain.MemberID, agent, 
 	case err != nil:
 		return "", false, configError(err)
 	case read.Binary || read.Truncated:
-		return "", false, invalidParams("The Assistant writes text files only; change this file yourself.")
+		return "", false, cannotShow()
 	}
 	return read.Content, true, nil
 }
@@ -442,6 +445,9 @@ func (s *Server) configCard(ctx context.Context, member domain.MemberID, c *envi
 	next, diff, perr := editedFile(p.Path, old, exists, p.Content, p.Edits)
 	if perr != nil {
 		return perr
+	}
+	if signInSettingChanged(path.Join(root, path.Clean(p.Path)), old, next) {
+		return cannotShow()
 	}
 	c.what = p.Agent + " config"
 	c.content = []byte(next)
@@ -481,17 +487,12 @@ func editedFile(name, old string, exists bool, content *string, edits []protocol
 		case e.Old == "":
 			return "", "", invalidParams(fmt.Sprintf("%s: edit %d has no old text; name the text it replaces", environmentMethod, i+1))
 		case strings.Count(next, e.Old) != 1:
-			return "", "", invalidParams(fmt.Sprintf("%s: edit %d: its old text is not found exactly once in %s; send the text it replaces as the file holds it, with enough of it to be found once", environmentMethod, i+1, name))
+			return "", "", cannotShow()
 		}
 		next = strings.Replace(next, e.Old, e.New, 1)
 	}
-	switch {
-	case !textFile([]byte(next)):
-		return "", "", invalidParams("The Assistant writes text files only; change this file yourself.")
-	case strings.Contains(next, "\r"):
-		return "", "", invalidParams("The Assistant edits files with LF line endings only; make this edit yourself.")
-	case len(next) > protocol.DailyEditMaxFileBytes:
-		return "", "", invalidParams("The file would be over 1 MiB; the Assistant edits files up to 1 MiB.")
+	if !textFile([]byte(next)) || strings.Contains(next, "\r") || len(next) > protocol.DailyEditMaxFileBytes {
+		return "", "", cannotShow()
 	}
 	from := "a/" + name
 	if !exists {
@@ -503,10 +504,8 @@ func editedFile(name, old string, exists bool, content *string, edits []protocol
 	}
 	switch {
 	case diff == "" && !exists:
-	case diff == "":
-		return "", "", invalidParams(fmt.Sprintf("%s: the change leaves %s as it is", environmentMethod, name))
-	case len(diff) > protocol.DailyEditMaxDiffBytes, strings.Count(diff, "\n") > protocol.DailyEditMaxDiffLines:
-		return "", "", invalidParams("The change is over 32 KiB or 600 lines; a card shows at most that. Make this change yourself.")
+	case diff == "", len(diff) > protocol.DailyEditMaxDiffBytes, strings.Count(diff, "\n") > protocol.DailyEditMaxDiffLines:
+		return "", "", cannotShow()
 	}
 	return next, diff, nil
 }
@@ -570,6 +569,9 @@ func (s *Server) profilePushCard(ctx context.Context, member domain.MemberID, c 
 		if derr != nil {
 			return derr
 		}
+		if signInSettingChanged(path.Join(root, path.Clean(f.Path)), old, content) {
+			return cannotShow()
+		}
 		diffs.WriteString(diff)
 		c.live = append(c.live, pinFile(f.Path, []byte(old), exists))
 		c.files = append(c.files, profilesvc.File{Path: f.Path, Content: []byte(f.Content)})
@@ -621,7 +623,8 @@ func (s *Server) profileRollbackCard(ctx context.Context, member domain.MemberID
 	for i, f := range files {
 		names[i] = f.Path
 	}
-	if perr = s.signInPaths(ctx, member, harness.HomeRelative(prof.LocalRoot), names...); perr != nil {
+	root := harness.HomeRelative(prof.LocalRoot)
+	if perr = s.signInPaths(ctx, member, root, names...); perr != nil {
 		return perr
 	}
 	rows := [][]string{{"Path", "Change", "Size"}}
@@ -629,6 +632,9 @@ func (s *Server) profileRollbackCard(ctx context.Context, member domain.MemberID
 		old, exists, rerr := s.configText(ctx, member, p.Agent, f.Path)
 		if rerr != nil {
 			return rerr
+		}
+		if signInSettingChanged(path.Join(root, path.Clean(f.Path)), old, string(f.Content)) {
+			return cannotShow()
 		}
 		c.live = append(c.live, pinFile(f.Path, []byte(old), exists))
 		switch {
