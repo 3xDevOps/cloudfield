@@ -68,6 +68,15 @@ describe('service worker', () => {
     })
   })
 
+  it('shows a need the server keeps at the time it began', async () => {
+    const { self, dispatch } = worker()
+    const since = Date.parse('2026-12-15T10:05:00Z')
+    await dispatch('push', {
+      data: { json: () => ({ title: 'Tidy the build', body: 'Diff not current: the object file is cut short', run: 'run-7k2m9q4xbd', since }) },
+    })
+    expect(self.registration.showNotification).toHaveBeenCalledWith('Tidy the build', expect.objectContaining({ tag: 'run-7k2m9q4xbd', timestamp: since }))
+  })
+
   it('replaces a notification without alerting again with the summary of a burst', async () => {
     const { self, dispatch } = worker()
     await dispatch('push', {

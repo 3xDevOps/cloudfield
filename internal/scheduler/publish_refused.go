@@ -106,7 +106,11 @@ func (s *Scheduler) storePublishRefusalsLocked(ctx context.Context, run domain.R
 	})
 	if published {
 		for _, row := range held {
-			s.dropPublishRefusalLocked(ctx, workspace, row, publishedNote)
+			// A publish leaves a kept checkout on the server: its row goes
+			// with the checkout (removeCheckoutByRule).
+			if row.Outcome != domain.PublishCheckoutKept {
+				s.dropPublishRefusalLocked(ctx, workspace, row, publishedNote)
+			}
 		}
 		return
 	}

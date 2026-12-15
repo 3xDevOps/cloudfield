@@ -99,3 +99,32 @@ func TestAttentionListsARefusedCheckout(t *testing.T) {
 		t.Fatalf("session record's checkout_refused once current = %+v", got)
 	}
 }
+
+// An outcome the agent reported comes before a refused checkout: a failure
+// while unseen and a success while it awaits review are listed as
+// themselves, and beside a seen failure nothing is.
+func TestAReportedOutcomeComesBeforeARefusedCheckout(t *testing.T) {
+	e := newTestEnv(t, nil)
+	ctx := t.Context()
+	if err := e.db.SetCheckoutRefused(ctx, e.run.ID, e.run.ID, time.Now().UTC(), "the checkout's object file is cut short", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.FinishRunReported(ctx, e.run.ID, domain.RunNeedsAttention, "agent reported failure", domain.ActivityFailed, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if it := attentionItems(t, e, e.member.ID, protocol.AttentionListParams{})[e.run.ID]; it.Kind != protocol.AttentionKindFailed {
+		t.Fatalf("a refused checkout beside an unseen failure is listed as %+v, want the failure", it)
+	}
+	if _, err := e.db.ClearRunOutcomeUnseen(ctx, e.run.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if it, ok := attentionItems(t, e, e.member.ID, protocol.AttentionListParams{})[e.run.ID]; ok {
+		t.Fatalf("a refused checkout beside a seen failure is listed as %+v, want nothing", it)
+	}
+	if _, err := e.db.FinishRunReported(ctx, e.run.ID, domain.RunNeedsAttention, "agent reported success", domain.ActivityFinished, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if it := attentionItems(t, e, e.member.ID, protocol.AttentionListParams{})[e.run.ID]; it.Kind != protocol.AttentionKindReady {
+		t.Fatalf("a refused checkout beside a success awaiting review is listed as %+v, want the success", it)
+	}
+}

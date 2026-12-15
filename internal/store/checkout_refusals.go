@@ -90,8 +90,8 @@ func (d *DB) CheckoutRefusal(ctx context.Context, run domain.RunID) (r CheckoutR
 }
 
 // TellCheckoutRefusal records that run's owner is told, and pushed, at at
-// of the refusal of checkout key that began at since, while it stands
-// untold.
+// of every refusal of run standing untold, while the refusal of checkout
+// key that began at since, the one the push shows, stands.
 func (d *DB) TellCheckoutRefusal(ctx context.Context, run, key domain.RunID, since, at time.Time) error {
 	from, err := encodeTime(since)
 	if err != nil {
@@ -102,8 +102,9 @@ func (d *DB) TellCheckoutRefusal(ctx context.Context, run, key domain.RunID, sin
 		return fmt.Errorf("store: tell checkout refusal: %w", err)
 	}
 	if _, err = d.db.ExecContext(ctx,
-		`UPDATE run_checkout_refusals SET told_at = ?, pushed_at = ? WHERE run_id = ? AND repo_key = ? AND since = ? AND told_at IS NULL`,
-		now, now, run, key, from,
+		`UPDATE run_checkout_refusals SET told_at = ?1, pushed_at = ?1 WHERE run_id = ?2 AND since IS NOT NULL AND told_at IS NULL
+		   AND EXISTS (SELECT 1 FROM run_checkout_refusals WHERE run_id = ?2 AND repo_key = ?3 AND since = ?4)`,
+		now, run, key, from,
 	); err != nil {
 		return fmt.Errorf("store: tell checkout refusal: %w", err)
 	}

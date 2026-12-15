@@ -703,7 +703,10 @@ export async function applyEvent(
       const refused = p.not_current?.refused ? p.not_current : undefined
       const moved =
         Boolean(refused) !== Boolean(held?.checkout_refused) ||
-        (refused && (refused.error !== held?.checkout_refused?.error || (refused.reported ?? '') !== (held?.checkout_refused?.reported ?? '')))
+        (refused &&
+          (refused.since !== held?.checkout_refused?.since ||
+            refused.error !== held?.checkout_refused?.error ||
+            (refused.reported ?? '') !== (held?.checkout_refused?.reported ?? '')))
       if (held && moved && !(await readRun(store, client, ev.run_id, signal, { gone: true, held: true }))) return false
       break
     }

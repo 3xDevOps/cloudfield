@@ -1,11 +1,13 @@
 package push
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 const ceiling = "the check of the 2048-byte pack passed its 2h0m0s limit, the longest a check gets: split it in the session with git repack -a -d --max-pack-size=64m, or close the session and Discard its checkout"
@@ -107,7 +109,7 @@ func TestEachKeptRepositoryIsTold(t *testing.T) {
 
 // An open session's diff that a refusal stopped is told once, with the
 // refusal's way out, and not again as its error changes, after a restart
-// or after the session's sleep; a diff not current while a check runs or
+// or after a pause; a diff not current while a check runs or
 // waits to run again is not told. One too long for a push says where the
 // whole reason is, not a cut one.
 func TestARefusedCheckoutIsToldOnce(t *testing.T) {
@@ -141,7 +143,7 @@ func TestARefusedCheckoutIsToldOnce(t *testing.T) {
 // A session's refusals are pushed at most once an hour, across flips
 // between refused and current, its repositories and a restart: one that
 // begins within the hour of the last push is pushed when the hour ends if
-// it still stands, and one that ended by then is not.
+// it still stands, with no other event, and one that ended by then is not.
 func TestARefusedCheckoutIsPushedAtMostHourly(t *testing.T) {
 	h := newHarness(t)
 	phone := h.subscribe(h.ada)
@@ -149,6 +151,10 @@ func TestARefusedCheckoutIsPushedAtMostHourly(t *testing.T) {
 	want := notification{Title: "Tidy the build", Body: clip("Diff not current: "+ceiling, maxBodyRunes), Run: string(run.ID)}
 	cleared := notification{Title: "Tidy the build", Body: clearedBody, Run: string(run.ID), Clear: true}
 
+	// The first push goes out just under an hour ago, so the hour ends
+	// within seconds of the clock's return to now.
+	quiet := refusedEvery - 8*time.Second
+	h.clock.advance(-quiet)
 	h.refuse(run, run.ID, ceiling)
 	phone.expect(t, want)
 	h.current(run, run.ID)
@@ -170,8 +176,9 @@ func TestARefusedCheckoutIsPushedAtMostHourly(t *testing.T) {
 	h.refuse(run, run.ID, ceiling)
 	phone.expectNone(t, testQuiet)
 
-	h.clock.advance(refusedEvery)
-	h.publish(run, events.RunDiffPayload{NotCurrent: &events.DiffNotCurrent{Since: h.clock.now().UTC(), Error: ceiling, Refused: true}})
+	h.clock.advance(quiet - 3*time.Minute)
+	h.restart()
+	phone.expectNone(t, testQuiet)
 	phone.expect(t, want)
 }
 
@@ -223,16 +230,147 @@ func TestARefusalIsRecordedToldBeforeItIsSent(t *testing.T) {
 	}
 }
 
-// The push of a refusal is since the time the store keeps, as its Needs you
-// item is.
+// The push of a refusal carries the time the store keeps, as its Needs you
+// item does, for the device to show.
 func TestARefusalIsPushedSinceItsStoredTime(t *testing.T) {
 	h := newHarness(t)
+	phone := h.subscribe(h.ada)
 	run := h.run(h.ada, "Tidy the build", domain.LaunchACP)
 	since := time.Date(2026, 12, 15, 3, 0, 0, 0, time.UTC)
 	if err := h.db.SetCheckoutRefused(h.ctx, run.ID, run.ID, since, ceiling, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, n, _, err := h.svc.read(h.ctx, run.ID); err != nil || n == nil || !n.since.Equal(since) {
-		t.Fatalf("the refusal's need = %+v, %v; want it since %s", n, err, since)
+	h.publish(run, events.RunDiffPayload{NotCurrent: &events.DiffNotCurrent{Since: since, Error: ceiling, Refused: true}})
+	phone.expect(t, notification{Title: "Tidy the build", Body: clip("Diff not current: "+ceiling, maxBodyRunes), Run: string(run.ID)})
+	if got := phone.since.Load(); got != since.UnixMilli() {
+		t.Fatalf("the push carries since %d, want %d (%s)", got, since.UnixMilli(), since)
 	}
+}
+
+// A push for a session's refusal tells every refusal of it standing then,
+// so one that began earlier in the hour is not pushed after it.
+func TestAPushTellsEveryRefusalStandingThen(t *testing.T) {
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	run := h.run(h.ada, "Tidy the build", domain.LaunchACP)
+	want := notification{Title: "Tidy the build", Body: clip("Diff not current: "+ceiling, maxBodyRunes), Run: string(run.ID)}
+
+	h.refuse(run, run.ID, ceiling)
+	phone.expect(t, want)
+	h.current(run, run.ID)
+	phone.expect(t, notification{Title: "Tidy the build", Body: clearedBody, Run: string(run.ID), Clear: true})
+	h.clock.advance(10 * time.Minute)
+	h.refuse(run, run.ID+"-a", ceiling)
+	h.clock.advance(10 * time.Minute)
+	h.refuse(run, run.ID+"-b", ceiling)
+	phone.expectNone(t, testQuiet)
+	h.clock.advance(refusedEvery)
+	h.refuse(run, run.ID+"-b", ceiling)
+	phone.expect(t, want)
+	if untold, err := h.db.UntoldCheckouts(h.ctx); err != nil || len(untold) != 0 {
+		t.Fatalf("after the push the sessions with an untold refusal are %v, %v; want none", untold, err)
+	}
+
+	h.current(run, run.ID+"-b")
+	h.clock.advance(refusedEvery)
+	h.refuse(run, run.ID+"-a", ceiling)
+	phone.expectNone(t, testQuiet)
+}
+
+// A session's reported outcome comes before a refusal of its checkout, as
+// in Needs you: a success awaiting review is pushed as itself, and a
+// failure its owner saw leaves no refusal to push.
+func TestAReportedOutcomeComesBeforeARefusal(t *testing.T) {
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	h.level(h.ada, protocol.NotifyAll)
+	run := h.run(h.ada, "Tidy the build", domain.LaunchACP)
+	h.finish(run)
+	phone.expect(t, notification{Title: "Tidy the build", Body: finishedBody, Run: string(run.ID)})
+	h.refuse(run, run.ID, ceiling)
+	phone.expectNone(t, testQuiet)
+
+	h.clock.advance(time.Hour)
+	failed := h.run(h.ada, "Bump deps", domain.LaunchACP)
+	if _, err := h.db.FinishRunReported(h.ctx, failed.ID, domain.RunNeedsAttention, "agent reported failure", domain.ActivityFailed, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.publish(failed, events.RunStatusPayload{To: domain.RunNeedsAttention, Activity: domain.ActivityFailed, OutcomeUnseen: true})
+	phone.expect(t, notification{Title: "Bump deps", Body: "Agent reported failure, review the result", Run: string(failed.ID)})
+	h.refuse(failed, failed.ID, ceiling)
+	phone.expectNone(t, testQuiet)
+	if _, err := h.db.ClearRunOutcomeUnseen(h.ctx, failed.ID, h.ada.ID); err != nil {
+		t.Fatal(err)
+	}
+	h.publish(failed, events.RunOutcomeSeenPayload{})
+	phone.expect(t, notification{Title: "Bump deps", Body: clearedBody, Run: string(failed.ID), Clear: true})
+	phone.expectNone(t, testQuiet)
+}
+
+// The sink hears of a refusal once: not again when it is foremost again
+// after an agent's request.
+func TestTheSinkHearsOfARefusalOnce(t *testing.T) {
+	h := newHarness(t)
+	if err := h.svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	heard := &sink{heard: make(chan string, 64)}
+	h.sink = heard
+	h.start()
+	run := h.run(h.ada, "Tidy the build", domain.LaunchACP)
+	refusal := fmt.Sprintf("%s needs %q, answered by %q", run.ID, clip("Diff not current: "+ceiling, maxBodyRunes), "")
+
+	h.refuse(run, run.ID, ceiling)
+	heard.expect(t, refusal)
+	h.runs.set(run.ID, domain.RunInputRequest{ID: "p1", SessionID: "s1", Kind: "permission"})
+	h.publish(run, events.RunInputPayload{PendingInputs: h.runs.PendingInputs(run.ID)})
+	heard.expect(t, fmt.Sprintf("%s needs %q, answered by %q", run.ID, "Permission requested", "p1"))
+	h.runs.set(run.ID)
+	h.publish(run, events.RunInputPayload{})
+	select {
+	case got := <-heard.heard:
+		t.Fatalf("after the request the sink heard %q, want nothing", got)
+	case <-time.After(testQuiet):
+	}
+}
+
+// At most one refusal push an hour for a session, on every device.
+func TestNoDeviceGetsASecondRefusalPushWithinTheHour(t *testing.T) {
+	h := newHarness(t)
+	first, second := h.subscribe(h.ada), h.subscribe(h.ada)
+	first.slow.Store(true)
+	second.slow.Store(true)
+	run := h.run(h.ada, "Tidy the build", domain.LaunchACP)
+	want := notification{Title: "Tidy the build", Body: clip("Diff not current: "+ceiling, maxBodyRunes), Run: string(run.ID)}
+
+	// The first push goes out just under an hour ago, so the hour ends
+	// within seconds.
+	h.clock.advance(-(refusedEvery - 2*time.Second))
+	h.refuse(run, run.ID, ceiling)
+	held, other := first, second
+	select {
+	case got := <-first.received:
+		if got != want {
+			t.Fatalf("notification = %+v, want %+v", got, want)
+		}
+	case got := <-second.received:
+		if got != want {
+			t.Fatalf("notification = %+v, want %+v", got, want)
+		}
+		held, other = second, first
+	case <-time.After(10 * time.Second):
+		t.Fatal("no notification arrived")
+	}
+	other.slow.Store(false)
+	h.refuse(run, run.ID+"-extra", ceiling)
+	h.clock.advance(refusedEvery - 2*time.Second)
+	held.slow.Store(false)
+	close(held.release)
+
+	// The newer refusal goes to both devices when the hour ends.
+	held.expect(t, want)
+	other.expect(t, want)
+	h.current(run, run.ID+"-extra")
+	held.expectNone(t, testQuiet)
+	other.expectNone(t, testQuiet)
 }

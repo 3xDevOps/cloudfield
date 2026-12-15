@@ -381,7 +381,7 @@ export const needsYouConditions: NeedsYouCondition[] = [
     id: 'checkout-refused',
     target: 'changes',
     background: true,
-    holds: (run) => run.checkout_refused !== undefined,
+    holds: (run) => run.checkout_refused !== undefined && run.state !== 'finished' && run.state !== 'failed',
     resolvers: (run) => [run.member_id],
     reason: (run) => {
       const refused = run.checkout_refused!

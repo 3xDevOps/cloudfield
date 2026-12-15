@@ -3911,7 +3911,9 @@ ALTER TABLE assistant_sessions ADD COLUMN outside_read INTEGER NOT NULL DEFAULT 
 	// one of a session's repositories, kept while the checkout is, and
 	// when its owner was told of it and last pushed; since is NULL while
 	// the diff is current. A kept checkout's row says when its owner was
-	// told (store/checkout_refusals.go). Times are nanoseconds.
+	// told (store/checkout_refusals.go); one kept before this version is
+	// told already, so only checkouts kept after the upgrade are pushed.
+	// Times are nanoseconds.
 	`
 CREATE TABLE run_checkout_refusals (
 	run_id    TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
@@ -3924,6 +3926,7 @@ CREATE TABLE run_checkout_refusals (
 	PRIMARY KEY (run_id, repo_key)
 );
 ALTER TABLE run_publish_refusals ADD COLUMN told_at INTEGER;
+UPDATE run_publish_refusals SET told_at = updated_at WHERE outcome = 'checkout-kept';
 `,
 }
 

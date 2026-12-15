@@ -24,15 +24,19 @@ const refusedTooLong = "Diff not current: open the session's Changes tab to see 
 // checkouts the server keeps for an ended session, or the refusal of its
 // objects that stops an open one's diff. The store keeps whether each was
 // told, so each is told once across restarts. An agent's request, a
-// question and an open session's status come first.
+// question and an open session's status come first, and so does an
+// outcome its agent reported, as in Needs you.
 func (s *Service) checkoutNeed(ctx context.Context, run *domain.Run, n *need, held bool) (*need, error) {
-	if held || n != nil && !strings.HasPrefix(n.key, "finished:") && (!run.Status.Terminal() || !strings.HasPrefix(n.key, "status:")) {
+	if held {
 		return n, nil
 	}
 	if run.Status.Terminal() {
+		if n != nil && !strings.HasPrefix(n.key, "finished:") && !strings.HasPrefix(n.key, "status:") {
+			return n, nil
+		}
 		return s.keptOf(ctx, run, n)
 	}
-	if !run.Status.Live() {
+	if n != nil || !run.Status.Live() || run.Activity == domain.ActivityFinished || run.Activity == domain.ActivityFailed {
 		return n, nil
 	}
 	refused, ok, err := s.store.CheckoutRefusal(ctx, run.ID)

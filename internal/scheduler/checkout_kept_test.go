@@ -4,8 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -86,6 +88,31 @@ func TestACheckoutKeptForItsUnpublishedCommitsIsOneRowUntilItIsRemoved(t *testin
 	}
 	if after, err := e.db.GetRun(t.Context(), row.ID); err != nil || after.Worktree != "" {
 		t.Fatalf("session after its checkout went = %+v, %v; want no checkout recorded", after, err)
+	}
+}
+
+// A kept checkout whose owner was told stays told through the hourly pass:
+// a publish of the session's other repository, whose final commit it
+// retries, does not make the checkout kept anew.
+func TestAKeptCheckoutStaysToldThroughTheHourlyPass(t *testing.T) {
+	t.Parallel()
+	e, row, _ := endedKeeping(t, keptError)
+	ctx := t.Context()
+	e.sched.sweepKept(t, ctx)
+	if err := e.db.TellKeptCheckouts(ctx, row.ID, []domain.RunID{row.ID}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.SetPublishRefusal(ctx, domain.PublishRefusal{Run: row.ID, Key: row.ID + "-x", Workspace: row.WorkspaceID, Branch: row.Branch,
+		Outcome: domain.PublishCommitFailed, Failure: "cannot lock ref", UpdatedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.sweepKept(t, ctx)
+	rows, err := e.db.ListPublishRefusals(ctx, row.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i := slices.IndexFunc(rows, func(r domain.PublishRefusal) bool { return r.Outcome == domain.PublishCheckoutKept }); i < 0 || !rows[i].Told {
+		t.Fatalf("rows after the hourly pass = %+v; want the kept checkout still told", rows)
 	}
 }
 

@@ -57,8 +57,14 @@ describe("an open session's diff a refusal stopped", () => {
     ['no refusal stopped it', { checkout_refused: undefined }],
     ["it is someone else's", { member_id: bob.id }],
     ['it ended', { status: 'interrupted', state: '' }],
+    ['its agent reported success', { status: 'needs-attention', state: 'finished', review: 'ready' }],
+    ['its agent reported a failure its owner saw', { status: 'needs-attention', state: 'failed', outcome_unseen: false }],
   ] satisfies [string, Partial<Run>][])('is not listed when %s', (_, over) => {
     expect(needsYou(refused(over), stateContext())?.id).not.toBe('checkout-refused')
+  })
+
+  it('comes after a failure its owner has not seen', () => {
+    expect(needsYou(refused({ status: 'needs-attention', state: 'failed', outcome_unseen: true }), stateContext())?.id).toBe('failed')
   })
 })
 

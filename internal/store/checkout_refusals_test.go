@@ -135,9 +135,9 @@ func TestAKeptCheckoutIsToldOnceInTheStore(t *testing.T) {
 	}
 }
 
-// A database from before the told state lists the checkouts it keeps as
-// untold, so each is told once.
-func TestKeptCheckoutsFromBeforeAreUntold(t *testing.T) {
+// A checkout kept before the told state existed is told already, so only a
+// checkout kept after the upgrade is pushed.
+func TestCheckoutsKeptBeforeTheUpgradeAreToldAlready(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "aether.db")
 	raw := openLegacy(t, path, 171)
@@ -160,7 +160,10 @@ func TestKeptCheckoutsFromBeforeAreUntold(t *testing.T) {
 		t.Fatalf("Open (migration from v171): %v", err)
 	}
 	defer func() { _ = db.Close() }()
-	if untold, err := db.UntoldCheckouts(t.Context()); err != nil || !slices.Equal(untold, []domain.RunID{"r1"}) {
-		t.Fatalf("UntoldCheckouts after the migration = %v, %v", untold, err)
+	if untold, err := db.UntoldCheckouts(t.Context()); err != nil || len(untold) != 0 {
+		t.Fatalf("UntoldCheckouts after the migration = %v, %v; want none", untold, err)
+	}
+	if rows, err := db.ListPublishRefusals(t.Context(), "r1"); err != nil || len(rows) != 1 || !rows[0].Told {
+		t.Fatalf("the kept checkout after the migration = %+v, %v; want it told", rows, err)
 	}
 }

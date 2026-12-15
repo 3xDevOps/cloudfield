@@ -594,8 +594,11 @@ var attentionRows = []attentionRow{
 	{
 		kind:       protocol.AttentionKindCheckoutRefused,
 		background: true,
-		holds:      func(r *attentionRun) bool { return r.refused != nil },
-		resolvers:  owner,
+		// An outcome the agent reported comes first, seen or not, as in push.
+		holds: func(r *attentionRun) bool {
+			return r.refused != nil && r.run.Activity != domain.ActivityFinished && r.run.Activity != domain.ActivityFailed
+		},
+		resolvers: owner,
 		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
 			item.Reason, item.Since = push.RefusedReason(r.refused.Error, r.refused.Reported), since(&r.refused.Since)
 		},

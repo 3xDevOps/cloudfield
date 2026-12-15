@@ -446,7 +446,7 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 		}
 		if n != nil && !announced[n.key] && !stamped[n.key] && n.quietUntil.After(s.now()) {
 			wake = time.After(n.quietUntil.Sub(s.now()))
-		} else if n != nil && (!announced[n.key] || shown != "" && shown != n.key) {
+		} else if n != nil && (!announced[n.key] || shown != "" && shown != n.key && n.stamp == nil) {
 			if wait := s.freeAt(n.member).Sub(s.now()); wait > 0 {
 				wake = time.After(wait)
 			} else if !announced[n.key] && n.stamp != nil && !stamped[n.key] {
@@ -456,6 +456,9 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 					slog.Warn("push: record a need told; trying again later", "run", id, "in", retry, "error", err)
 					wake = time.After(retry)
 				} else {
+					// At most one refusal push an hour for a session,
+					// on every device.
+					clear(stamped)
 					stamped[n.key] = true
 					continue
 				}
@@ -572,7 +575,11 @@ func (s *Service) offer(ctx context.Context, run *domain.Run, n *need, offered m
 	if !started && s.routed(ctx, run, n) {
 		return false
 	}
-	payload, err := json.Marshal(message{notification: notification{Title: RunTitle(run), Body: n.body, Run: string(run.ID)}, URL: n.url})
+	m := message{notification: notification{Title: RunTitle(run), Body: n.body, Run: string(run.ID)}, URL: n.url}
+	if n.stamp != nil {
+		m.Since = n.since.UnixMilli()
+	}
+	payload, err := json.Marshal(m)
 	if err != nil {
 		slog.Warn("push: encode notification", "run", run.ID, "error", err)
 		return false

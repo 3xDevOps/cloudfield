@@ -1698,7 +1698,8 @@ branch <branch>: <reason>`), in place of its `ended` or `ready` item;
 `run.resume` takes the checkout up and `run.discard` deletes it.
 `checkout-refused` is an open session of the caller's whose diff a refused
 object of its checkout stopped (reason `Diff not current: <error>`), since
-the refusal began. `ask` is an
+the refusal began, unless the session stands on a failure or success its
+agent reported. `ask` is an
 open question a session asked the caller, one item per question beside the
 session's own item, listed only in a workspace with the questions setting
 on. It carries `question: {id, text, source, options, pick, reason,
