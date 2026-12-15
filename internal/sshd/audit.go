@@ -53,6 +53,17 @@ const (
 
 // auditedMethods are audited whoever calls them.
 var auditedMethods = map[string]bool{
+	protocol.MethodConnectionAdd:            true,
+	protocol.MethodConnectionUpdate:         true,
+	protocol.MethodConnectionReview:         true,
+	protocol.MethodConnectionReviewRequest:  true,
+	protocol.MethodConnectionReviewWithdraw: true,
+	"connection.signin.start":               true,
+	"connection.signin.token":               true,
+	"connection.signin.finish":              true,
+	"connection.signin.cancel":              true,
+	"connection.signout":                    true,
+
 	protocol.MethodConnectorRevoke:      true,
 	protocol.MethodAccountShare:         true,
 	protocol.MethodAccountRevoke:        true,
@@ -175,6 +186,7 @@ type auditNote struct {
 	// never read the API key request, even to identify a replacement.
 	loginID       domain.LoginID
 	loginReplaced bool
+	connectionID  string
 }
 
 // noteChange marks the call behind ctx as having changed a connector, an
@@ -216,6 +228,25 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 	scopes, listed := connectorMethodScopes[method]
 	write := (!listed || !slices.Equal(scopes, scopeRead)) && !assistantReads[method]
 	note, _ := ctx.Value(auditNoteKey{}).(*auditNote)
+	connectionMethod := strings.HasPrefix(method, "connection.")
+	if connectionMethod {
+		if perr == nil {
+			switch method {
+			case protocol.MethodConnectionAdd, protocol.MethodConnectionUpdate, protocol.MethodConnectionReview, protocol.MethodConnectionReviewRequest, protocol.MethodConnectionReviewWithdraw:
+				// The store records the authority change in its transaction.
+				return
+			case "connection.signin.start", "connection.signin.finish", "connection.signin.token", "connection.signout":
+				var outcome struct {
+					Status  string `json:"status"`
+					Changed bool   `json:"changed"`
+				}
+				if json.Unmarshal(result, &outcome) == nil && (outcome.Status == "active" || outcome.Changed) {
+					return
+				}
+			}
+		}
+		params, result = nil, nil
+	}
 	if !auditedMethods[method] && (note == nil || !note.always) && (!write || via == ViaDashboard || via == ViaCLI) {
 		return
 	}
@@ -255,6 +286,9 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		return
 	}
 	target := cmp.Or(res.Run.ID, res.Item.ID, ids.RunID, ids.ID, ids.LoginID)
+	if connectionMethod && note != nil {
+		target = note.connectionID
+	}
 	workspace := cmp.Or(res.Run.WorkspaceID, res.Item.WorkspaceID)
 	if note != nil && workspace == "" {
 		workspace = string(note.workspace)
