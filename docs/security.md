@@ -1065,7 +1065,9 @@ one of those paths is a symlink, lies under a symlink, or has a second hard
 link in your home, or a git configuration file includes one outside your
 home, one that is missing or whose path git cannot parse, more than 32 in
 all, or one larger than 4 MiB, or names a `store` or `cache` file other
-than a plain `~/` path. It starts unconfined with the reason
+than a plain `~/` path. A symlink or second name the session itself left in its overlay at, or
+on the way to, one of these paths or a file read for tokens is removed
+from the overlay first and gives no reason; your home is never changed. It starts unconfined with the reason
 `checkout_credential` when a checkout it keeps holds a credential in its
 own `.git/config`, sets a push URL or a URL rewrite there, has an include
 that cannot be read as above, or is on a session VM disk that last ran

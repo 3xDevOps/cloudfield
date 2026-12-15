@@ -244,8 +244,45 @@ func openHome(homePath, upper string) (home, error) {
 		h.close()
 		return home{}, err
 	}
+	if err = resetOverlayLinks(top); err != nil {
+		h.close()
+		return home{}, err
+	}
 	h.tree = credscan.Layers{Upper: top, Lower: lower, Lowered: h.left}
 	return h, nil
+}
+
+// resetOverlayLinks removes from the overlay's upper layer each symlink at,
+// or on the way to, a path a confined start hides or reads, and a second
+// name at one of those paths. The session wrote them; only a link goes, and
+// the home itself is never changed.
+func resetOverlayLinks(upper *os.Root) error {
+	paths := slices.Concat(alwaysHidden, hiddenDirs, gitConfigs, tokenFiles)
+	for _, rel := range paths {
+		parts := strings.Split(rel, "/")
+		for i := range parts {
+			p := strings.Join(parts[:i+1], "/")
+			info, err := upper.Lstat(p)
+			if errors.Is(err, fs.ErrNotExist) {
+				break
+			}
+			if err != nil {
+				return fmt.Errorf("read %s in the home overlay: %w", p, err)
+			}
+			last := i == len(parts)-1
+			link := info.Mode()&fs.ModeSymlink != 0 || last && info.Mode().IsRegular() && credscan.OtherNames(info)
+			if link {
+				if err = upper.Remove(p); err != nil {
+					return fmt.Errorf("remove %s from the home overlay: %w", p, err)
+				}
+				break
+			}
+			if !info.IsDir() {
+				break
+			}
+		}
+	}
+	return nil
 }
 
 // HideError is a hidden path the start could not hide.
