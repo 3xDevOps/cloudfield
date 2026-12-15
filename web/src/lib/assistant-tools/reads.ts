@@ -1,0 +1,13 @@
+import type { ToolRow } from './row'
+
+export const reads: Record<string, ToolRow> = {
+  aether_session_files: { read: ['session file', 'session files'] },
+  aether_session_evidence: { read: ['evidence packet', 'evidence packets'] },
+  aether_session_screens: { read: ['session screen', 'session screens'] },
+  aether_server_state: { read: ['server status', 'server statuses'] },
+  aether_pull_request: { read: ['pull request', 'pull requests'] },
+  aether_team_state: { read: ['team status', 'team statuses'] },
+  aether_my_settings: { read: ['setting', 'settings'] },
+  aether_linear: { read: ['Linear record', 'Linear records'] },
+  aether_read_request: { read: ['long request', 'long requests'] },
+}
