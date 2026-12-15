@@ -48,6 +48,7 @@ test('a card raised while the dashboard is open joins Needs you at once, and its
   await needsYou.click()
   const row = page.getByRole('list', { name: 'Needs you' }).getByRole('group', { name: card.daily.title })
   await expect(row).toContainText(card.daily.target.label)
+  await expect(row).toContainText('The Assistant asks for your approval')
   await expect(row.getByRole('button')).toHaveText(['Open card'])
   expect(loads).toBe(1)
 
@@ -56,6 +57,8 @@ test('a card raised while the dashboard is open joins Needs you at once, and its
   const shown = assistant.getByRole('group', { name: `Approve this action? ${card.summary}` })
   await expect(shown).toBeVisible()
   await expect(assistant.getByLabel(`From your notification: ${card.summary}. Approve or decline below.`)).toBeFocused()
+  // One ring, on the card's own edge.
+  expect(await assistant.getByLabel(`From your notification: ${card.summary}. Approve or decline below.`).evaluate((ring) => getComputedStyle(ring).outlineOffset)).toBe('-2px')
   await expect(shown.getByRole('region', { name: /Commits pushed/ })).toContainText('Skip the login page as a redirect target')
   expect(loads).toBe(1)
 })

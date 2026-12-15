@@ -6,7 +6,7 @@ import { RequestAction, RequestActions, RequestFooter } from '@/components/ui/re
 import type { AttentionItem } from '@/lib/types'
 import { useStore } from '@/store'
 
-/** An Assistant card that waits for the viewer: its title, target and expiry, and Open card. It is approved beside its whole input, never here. */
+/** An Assistant card that waits for the viewer: who asks, its title, target and expiry, and Open card. It is approved beside its whole input, never here. */
 export function AssistantCardRow({ item, card }: { item: AttentionItem; card: NonNullable<AttentionItem['card']> }) {
   const open = () => {
     useStore.getState().setAssistantCard(card.id)
@@ -18,6 +18,7 @@ export function AssistantCardRow({ item, card }: { item: AttentionItem; card: No
         aria-label={item.title}
         avatar={<IconTile aria-hidden><Sparkles className="size-4" /></IconTile>}
         title={item.title}
+        source="The Assistant asks for your approval"
         meta={<>expires <RelativeTime at={card.expires_at} /></>}
         description={<span className="text-text">{item.reason}</span>}
         footer={(
