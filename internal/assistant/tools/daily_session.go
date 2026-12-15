@@ -338,25 +338,35 @@ func subsessionsCard(s *Server, ctx context.Context, req protocol.Request, c *pr
 	if rpcErr != nil {
 		return card, rpcErr
 	}
-	if p.Children == domain.ChildrenOn && c.OtherMember {
-		return card, &protocol.Error{Code: protocol.CodeDenied, Message: req.Method + ": only the session's owner can allow its subsessions, since they spend the owner's accounts"}
+	denied := func(msg string) (protocol.DailyCard, *protocol.Error) {
+		return card, &protocol.Error{Code: protocol.CodeDenied, Message: req.Method + ": " + msg}
 	}
-	setting := func(v string) string { return cmp.Or(v, "the owner's setting") }
-	card.Lines = append(card.Lines,
-		protocol.DailyLine{Label: "Now", Value: setting(run.Children)},
-		protocol.DailyLine{Label: "After", Value: setting(p.Children)})
-	switch p.Children {
-	case domain.ChildrenOn:
-		card.Title, card.Confirm = "Turn subsessions on", "Turn on"
-		card.Lines = append(card.Lines, protocol.DailyLine{Label: "Spend", Value: "Subsessions it starts spend your accounts."})
-	case domain.ChildrenOff:
-		card.Title, card.Confirm = "Turn subsessions off", "Turn off"
-	default:
-		card.Title, card.Confirm = "Follow your subsession setting", "Follow the setting"
-		if c.OtherMember {
-			card.Title = "Follow the owner's subsession setting"
+	switch {
+	case c.OtherMember && p.Children != domain.ChildrenOff:
+		return denied(protocol.ChildrenOthersOffOnly)
+	case p.Children == domain.ChildrenOn:
+		return denied(protocol.ChildrenOnByHand)
+	}
+	now := cmp.Or(run.Children, "the owner's setting")
+	if !c.OtherMember {
+		var mine protocol.ChildSettings
+		if rpcErr = s.call(ctx, protocol.MethodChildSettings, protocol.ChildSettingsParams{}, &mine); rpcErr != nil {
+			return card, rpcErr
+		}
+		if p.Children == "" && mine.Enabled {
+			return denied(protocol.ChildrenDefaultOnByHand)
+		}
+		if run.Children == "" {
+			now = map[bool]string{true: "on, as your setting is", false: "off, as your setting is"}[mine.Enabled]
 		}
 	}
+	after := domain.ChildrenOff
+	card.Title, card.Confirm = "Turn subsessions off", "Turn off"
+	if p.Children == "" {
+		after = "off, as your setting is"
+		card.Title, card.Confirm = "Follow your subsession setting", "Follow the setting"
+	}
+	card.Lines = append(card.Lines, protocol.DailyLine{Label: "Now", Value: now}, protocol.DailyLine{Label: "After", Value: after})
 	return card, nil
 }
 

@@ -169,24 +169,47 @@ func TestDailyCardRefusedWhenTheHandlerAlwaysRefuses(t *testing.T) {
 	}
 }
 
-// TestDailySubsessionsOnOwnerOnly: only a session's owner turns its
-// subsessions on, since they spend the owner's accounts; turning them off
-// or to the owner's setting on a teammate's session makes a card naming
-// the owner.
-func TestDailySubsessionsOnOwnerOnly(t *testing.T) {
+// childrenOn answers child.settings with the member's subsession
+// setting on.
+type childrenOn struct{ launchListCaller }
+
+func (c *childrenOn) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
+	if method == protocol.MethodChildSettings {
+		_, _ = c.fakeCaller.Call(ctx, method, params)
+		return json.RawMessage(`{"enabled":true}`), nil
+	}
+	return c.launchListCaller.Call(ctx, method, params)
+}
+
+// TestDailyAdminCannotReenableAnotherOwnersSubsessions: on another
+// member's session the Assistant only turns subsessions off; on the
+// member's own it never turns them on, nor follows a setting that is on;
+// the card shows the setting before and after.
+func TestDailyAdminCannotReenableAnotherOwnersSubsessions(t *testing.T) {
 	teammate := sessionRun(`"member_id":"m2","children":"off"`)
-	cards, called, rpcErr := dispatchCard(t, teammate, protocol.MethodRunChildrenAllow, `{"run_id":"run-1","children":"on"}`)
-	want := "run.children.allow: only the session's owner can allow its subsessions, since they spend the owner's accounts"
-	if rpcErr == nil || rpcErr.Code != protocol.CodeDenied || rpcErr.Message != want || len(cards) != 0 || slices.Contains(called, protocol.MethodRunChildrenAllow) {
-		t.Fatalf("subsessions on for Grace's session = %v, %d cards; want %q and no card", rpcErr, len(cards), want)
+	for _, tc := range []struct{ run, children, want string }{
+		{teammate, "on", protocol.ChildrenOthersOffOnly},
+		{teammate, "", protocol.ChildrenOthersOffOnly},
+		{sessionRun(""), "on", protocol.ChildrenOnByHand},
+	} {
+		cards, called, rpcErr := dispatchCard(t, tc.run, protocol.MethodRunChildrenAllow, `{"run_id":"run-1","children":"`+tc.children+`"}`)
+		if want := "run.children.allow: " + tc.want; rpcErr == nil || rpcErr.Code != protocol.CodeDenied || rpcErr.Message != want || len(cards) != 0 || slices.Contains(called, protocol.MethodRunChildrenAllow) {
+			t.Errorf("children %q = %v, %d cards; want %q and no card", tc.children, rpcErr, len(cards), want)
+		}
 	}
-	card, _, _, rpcErr := cardOf(t, teammate, protocol.MethodRunChildrenAllow, `{"run_id":"run-1","children":""}`)
-	if rpcErr != nil || card.Title != "Follow the owner's subsession setting" || lineOf(card, "Owned by") != "Grace" || lineOf(card, "Now") != "off" {
-		t.Fatalf("Grace's session back to her setting = %v, %+v", rpcErr, card)
+	card, _, _, rpcErr := cardOf(t, teammate, protocol.MethodRunChildrenAllow, `{"run_id":"run-1","children":"off"}`)
+	if rpcErr != nil || card.Title != "Turn subsessions off" || lineOf(card, "Owned by") != "Grace" || lineOf(card, "Now") != "off" || lineOf(card, "After") != "off" {
+		t.Errorf("Grace's session off = %v, %+v", rpcErr, card)
 	}
-	card, _, _, rpcErr = cardOf(t, sessionRun(""), protocol.MethodRunChildrenAllow, `{"run_id":"run-1","children":"on"}`)
-	if rpcErr != nil || card.Title != "Turn subsessions on" || lineOf(card, "Spend") != "Subsessions it starts spend your accounts." {
-		t.Fatalf("subsessions on for the member's own session = %v, %+v", rpcErr, card)
+	card, _, _, rpcErr = cardOf(t, sessionRun(`"children":"on"`), protocol.MethodRunChildrenAllow, `{"run_id":"run-1","children":""}`)
+	if rpcErr != nil || card.Title != "Follow your subsession setting" || lineOf(card, "Now") != "on" || lineOf(card, "After") != "off, as your setting is" {
+		t.Errorf("own session back to a setting that is off = %v, %+v", rpcErr, card)
+	}
+	s := &Server{Caller: &childrenOn{launchListCaller{sessionCaller{run: sessionRun(`"children":"off"`)}}}, Member: "m1"}
+	c := protocol.AssistantConfirmation{Method: protocol.MethodRunChildrenAllow, Params: json.RawMessage(`{"run_id":"run-1","children":""}`)}
+	if _, rpcErr = sessionActions[c.Method].card(s, t.Context(), protocol.Request{Method: c.Method, Params: c.Params}, &c); rpcErr == nil ||
+		rpcErr.Message != "run.children.allow: "+protocol.ChildrenDefaultOnByHand {
+		t.Errorf("own session back to a setting that is on = %v, want refused", rpcErr)
 	}
 }
 
@@ -408,7 +431,7 @@ func init() {
 			Lines: []protocol.DailyLine{{Label: "Error", Value: "agent did not restore it"}, {Label: "Effect", Value: "Restores the conversation the session recorded."}},
 			Facts: facts(protocol.DailyFact{Name: "conversation_error", Label: "Conversation", Value: "agent did not restore it"})}},
 		protocol.MethodRunChildrenAllow: {map[string]string{"run_id": "run-1", "children": "off"}, run(""), protocol.DailyCard{Title: "Turn subsessions off", Confirm: "Turn off", Target: target,
-			Lines: []protocol.DailyLine{{Label: "Now", Value: "the owner's setting"}, {Label: "After", Value: "off"}},
+			Lines: []protocol.DailyLine{{Label: "Now", Value: "off, as your setting is"}, {Label: "After", Value: "off"}},
 			Facts: facts(protocol.DailyFact{Name: "children", Label: "Subsessions", Value: "the owner's setting"})}},
 		protocol.MethodRunRepublish: {id, run(ended), protocol.DailyCard{Title: "Publish branches again", Confirm: "Publish again", Target: target,
 			Lines: []protocol.DailyLine{{Label: "Effect", Value: "Runs the hourly try now, for at most 5 minutes."}, {Label: "Commits", Value: republishNoCommit}},

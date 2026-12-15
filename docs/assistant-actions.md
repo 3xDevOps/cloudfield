@@ -276,7 +276,7 @@ session's control its **Controlled by** line names them.
 | `cancel_wait` | Cancel a wait | `run.wait.cancel` | The wait the card shows returns cancelled to the session. |
 | `cancel_launch` | Cancel a waiting launch | `launch.waiting.cancel` | One of your launches that waits for room is cancelled. The card shows its task whole. |
 | `conversation` | Retry the conversation, or Start a new conversation | `run.conversation` | A session whose conversation is not open restores it, or starts a new one from a brief of the old one. |
-| `subsessions` | Turn subsessions on, off, or Follow your subsession setting | `run.children.allow` | The session's own subsession setting changes. Subsessions spend the owner's accounts. |
+| `subsessions` | Turn subsessions off, or Follow your subsession setting | `run.children.allow` | The session's subsessions turn off, or your own session follows your subsession setting while that is off. The card shows the setting before and after. Turning subsessions on, which spends the owner's accounts, is yours to do by hand. |
 | `republish` | Publish branches again | `run.republish` | An ended session's unpublished branches are tried again now, for at most 5 minutes, as the server's hourly try does ([teams.md](teams.md#push-and-publish-bounds)). The card lists each branch and whether this try covers it. It commits nothing: only the heads it lists are published. |
 
 Each card pins what it was made on: the session's owner, the member in
@@ -297,8 +297,11 @@ The server refuses, before any card:
   launches.
 - `set_model` with a model or effort over 120 characters:
   `run.option.set: model is <n> characters; the limit is 120`.
-- `subsessions` `on` on another member's session: only its owner turns
-  them on.
+- `subsessions` other than `off` on another member's session, `on` on
+  your own, and following your subsession setting while it is on, each
+  with its reason, such as
+  `run.children.allow: only you turn a session's subsessions on, from its More menu (Allow subsessions); the Assistant turns them off`.
+  The server refuses each again when the call runs.
 - `republish` of a session whose final commit failed: that try commits
   first, so use **Publish again** in the dashboard or
   `cloudfield republish <session-id>`.
