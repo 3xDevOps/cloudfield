@@ -37,6 +37,31 @@ func TestRestartDoesNotPushExpiredDailyCards(t *testing.T) {
 	}
 }
 
+// TestDailyCardPushShowsOnlyItsKind: a waiting daily card's notification
+// says only that an action on its target's kind waits, none of the card's
+// own text, and opens the card.
+func TestDailyCardPushShowsOnlyItsKind(t *testing.T) {
+	w, _ := dailyWorld(t)
+	now := time.Now().UTC()
+	raw, err := json.Marshal(protocol.AssistantConfirmation{ID: "card-1", Method: testDaily, Summary: "Answer Fix login's question · use hunter2", Reason: "hunter2",
+		Daily: &protocol.DailyCard{Title: "Answer Fix login's question", Target: protocol.DailyTarget{Kind: protocol.DailyTargetQuestion, ID: "q-1", Label: "Fix login"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = w.db.AddAssistantCard(t.Context(), &store.AssistantCard{ID: "card-1", MemberID: w.member, Method: testDaily, Params: dailyParams,
+		Card: string(raw), Origin: "{}", State: protocol.AssistantCardPending, CreatedAt: now, ExpiresAt: now.Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	const want = "An action on a question"
+	cards, err := w.svc.PendingCards(t.Context(), w.member)
+	if err != nil || len(cards) != 1 || cards[0].Summary != want || !cards[0].Private {
+		t.Fatalf("cards to push = %+v, %v; want one private card reading %q", cards, err, want)
+	}
+	if _, summary, stateErr := w.svc.CardState(t.Context(), w.member, "card-1"); stateErr != nil || summary != want {
+		t.Fatalf("card state summary = %q, %v; want %q", summary, stateErr, want)
+	}
+}
+
 // TestACardThatExpiredWhileTheServerWasDownIsWithdrawnAsExpired: with
 // assistant-actions off, a card whose expiry passed while the server was
 // down reads as expired to the push that ends its notice, before the

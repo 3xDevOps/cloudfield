@@ -93,7 +93,7 @@ func TestDailyLaunchCardRefusesLongBranch(t *testing.T) {
 			t.Fatalf("launch with branch %q = %v, card %v; want %q", branch, perr, card, want)
 		}
 	}
-	if card, perr, _ := dailyLaunchCard(t, true, protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Task: "t", Branch: strings.Repeat("b", 200)}); perr != nil || card == nil {
+	if card, perr, _ := dailyLaunchCard(t, true, protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Task: "t", Branch: strings.Repeat("x", 200)}); perr != nil || card == nil {
 		t.Fatalf("launch with a 200-byte branch = %v, card %v", perr, card)
 	}
 }

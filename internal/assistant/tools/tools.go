@@ -572,6 +572,9 @@ func (s *Server) summarizeWith(ctx context.Context, c *protocol.AssistantConfirm
 	if c.Reason != "" {
 		c.Summary += fmt.Sprintf(". The assistant's reason: %q", c.Reason)
 	}
+	if c.Daily != nil && !dailyShowable(c) {
+		return cardCannotShow(c.Method)
+	}
 	return nil
 }
 

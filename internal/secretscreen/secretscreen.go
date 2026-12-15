@@ -565,6 +565,17 @@ func Text(s string) string {
 	return text(s, false)
 }
 
+// Shaped reports whether s holds text of a secret shape Text replaces.
+// Unlike Text it leaves a URL's path alone, so only a secret in a URL
+// counts.
+func Shaped(s string) bool {
+	t := s
+	for _, r := range rules {
+		t = r.redact(t, false)
+	}
+	return pairs(t, false) != s
+}
+
 // text is Text, keeping the line breaks of what it replaces when lines is
 // set, so lines joined into s split into as many lines again.
 func text(s string, lines bool) string {

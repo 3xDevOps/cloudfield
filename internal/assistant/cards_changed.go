@@ -36,7 +36,10 @@ func (s *Service) PendingCards(ctx context.Context, member domain.MemberID) ([]p
 			return nil, err
 		}
 		card := push.Card{ID: c.ID, Summary: c.Summary, CreatedAt: c.CreatedAt}
-		if s.privateCard(ctx, member, c.AssistantConfirmation) {
+		switch {
+		case c.Daily != nil:
+			card.Summary, card.Private = dailySummary(c.Daily), true
+		case s.privateCard(ctx, member, c.AssistantConfirmation):
 			card.Summary, card.Private = privateSummary(c.Method), true
 		}
 		out = append(out, card)
@@ -78,6 +81,21 @@ func privateSummary(method string) string {
 	return "An action that uses a saved preference"
 }
 
+// dailyKinds name what a daily card's target is, as its notification says.
+var dailyKinds = map[string]string{
+	protocol.DailyTargetRun: "a session", protocol.DailyTargetWorkspace: "a workspace", protocol.DailyTargetQuestion: "a question",
+	protocol.DailyTargetEnvironment: "an environment", protocol.DailyTargetTerminal: "a terminal", protocol.DailyTargetMemory: "a saved memory", protocol.DailyTargetServer: "the server", protocol.DailyTargetMember: "a member",
+}
+
+// dailySummary is what a notification shows for daily card d: fixed words
+// and the kind of its target, none of the card's own text.
+func dailySummary(d *protocol.DailyCard) string {
+	if kind, ok := dailyKinds[d.Target.Kind]; ok {
+		return "An action on " + kind
+	}
+	return "An action"
+}
+
 // CardState is the state of the member's card id and its summary as a
 // push may show it. A waiting card past its expiry is expired, whether or
 // not the server recorded that yet.
@@ -89,7 +107,10 @@ func (s *Service) CardState(ctx context.Context, member domain.MemberID, id stri
 	if c.State == protocol.AssistantCardPending && !c.ExpiresAt.After(time.Now()) {
 		c.State = protocol.AssistantCardExpired
 	}
-	if s.privateCard(ctx, member, c.AssistantConfirmation) {
+	switch {
+	case c.Daily != nil:
+		return c.State, dailySummary(c.Daily), nil
+	case s.privateCard(ctx, member, c.AssistantConfirmation):
 		return c.State, privateSummary(c.Method), nil
 	}
 	return c.State, c.Summary, nil

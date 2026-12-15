@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/secretscreen"
 )
 
 // factReader reads the facts the card of a call with params is made on, the
@@ -42,7 +44,7 @@ func (s *Server) dailyCard(ctx context.Context, req protocol.Request, c *protoco
 	}
 	c.Daily, c.Summary = &card, card.Title
 	if card.Target.Label != "" {
-		c.Summary += ": " + card.Target.Label
+		c.Summary += " · " + card.Target.Label
 	}
 	return nil
 }
@@ -67,8 +69,11 @@ func (s *Server) Recheck(ctx context.Context, c protocol.AssistantConfirmation) 
 		return &protocol.Error{Code: rpcErr.Code, Message: fmt.Sprintf("Nothing was run: %s could not be read again: %s", cmp.Or(strings.Join(labels, ", "), "the card's facts"), rpcErr.Message)}
 	}
 	changed := func(label, old, current string) *protocol.Error {
-		return &protocol.Error{Code: protocol.CodeConflict, Data: factChanged, Message: fmt.Sprintf(
-			"Nothing was run: %s changed after the card was made. It was %s; it is now %s.", label, old, current)}
+		msg := fmt.Sprintf("Nothing was run: %s changed after the card was made.", label)
+		if !secretscreen.Shaped(old) && !secretscreen.Shaped(current) {
+			msg += fmt.Sprintf(" It was %s; it is now %s.", old, current)
+		}
+		return &protocol.Error{Code: protocol.CodeConflict, Data: factChanged, Message: msg}
 	}
 	for _, f := range was {
 		current := factValue(now, f.Name)
@@ -97,6 +102,33 @@ func factValue(facts []protocol.DailyFact, name string) *string {
 }
 
 var factChanged = json.RawMessage(`{"reason":"fact_changed"}`)
+
+// cardCannotShow is method's one answer to a daily card holding text
+// shaped like a secret, whichever text it is.
+func cardCannotShow(method string) *protocol.Error {
+	return &protocol.Error{Code: protocol.CodeDenied, Message: method +
+		": the card would show text shaped like a secret, so the Assistant cannot make this change. Make it yourself."}
+}
+
+// dailyShowable reports whether nothing c's daily card, summary, reason,
+// task or owner shows is shaped like a secret.
+func dailyShowable(c *protocol.AssistantConfirmation) bool {
+	d := c.Daily
+	texts := []string{c.Summary, c.Reason, c.Task, c.OtherOwner, d.Title, d.Target.ID, d.Target.Label, d.Confirm, d.Keep, d.Lost, d.Warning}
+	for _, l := range d.Lines {
+		texts = append(texts, l.Label, l.Value)
+	}
+	for _, f := range d.Facts {
+		texts = append(texts, f.Label, f.Value)
+	}
+	if d.Body != nil {
+		texts = append(texts, d.Body.Label, d.Body.Text)
+		for _, row := range d.Body.Rows {
+			texts = append(texts, row...)
+		}
+	}
+	return !slices.ContainsFunc(texts, secretscreen.Shaped)
+}
 
 // FactChanged reports whether err is Recheck's refusal of a card whose fact
 // changed, which a new card made now could run.

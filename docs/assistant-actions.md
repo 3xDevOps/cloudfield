@@ -1,5 +1,12 @@
 # What the Assistant does on a card
 
+No card on this page shows text shaped like a secret, whether in what it
+does, the facts it was made on or the Assistant's reason: such a card is
+refused with "METHOD: the card would show text shaped like a secret, so
+the Assistant cannot make this change. Make it yourself." Its notification
+names only what the card acts on, such as "An action on a session. Open to
+review.", never the card's text.
+
 ## Checkouts
 
 With `-assistant-actions` on, the Assistant changes a session's checkout
