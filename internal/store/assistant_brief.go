@@ -17,12 +17,14 @@ type AssistantBriefStore interface {
 	// AssistantBriefSeen is when the member last saw the brief; zero when
 	// never.
 	AssistantBriefSeen(ctx context.Context, member domain.MemberID) (time.Time, error)
-	// SetAssistantBriefSeen keeps the later of the stored time and at.
+	// SetAssistantBriefSeen keeps the later of the stored time and at; a
+	// time before 1970 keeps the brief as never seen.
 	SetAssistantBriefSeen(ctx context.Context, member domain.MemberID, at time.Time) error
 	// AssistantBriefRuns counts the member's own sessions that completed
 	// or merged at or after since, and lists their live sessions stopped
-	// at a usage limit.
-	AssistantBriefRuns(ctx context.Context, member domain.MemberID, since time.Time) (int, []domain.RunID, error)
+	// at a usage limit; both only of sessions whose every workspace is in
+	// reach.
+	AssistantBriefRuns(ctx context.Context, member domain.MemberID, since time.Time, reach []domain.WorkspaceID) (int, []domain.RunID, error)
 }
 
 func (d *DB) AssistantBriefSeen(ctx context.Context, member domain.MemberID) (time.Time, error) {
@@ -39,7 +41,7 @@ func (d *DB) AssistantBriefSeen(ctx context.Context, member domain.MemberID) (ti
 
 func (d *DB) SetAssistantBriefSeen(ctx context.Context, member domain.MemberID, at time.Time) error {
 	_, err := d.db.ExecContext(ctx,
-		`INSERT INTO assistant_settings (member_id, brief_seen_at, updated_at) VALUES (?, ?, unixepoch())
+		`INSERT INTO assistant_settings (member_id, brief_seen_at, updated_at) VALUES (?, max(?, 0), unixepoch())
 		 ON CONFLICT(member_id) DO UPDATE SET brief_seen_at = max(brief_seen_at, excluded.brief_seen_at), updated_at = excluded.updated_at`,
 		member, at.Unix())
 	if err != nil {
@@ -48,8 +50,12 @@ func (d *DB) SetAssistantBriefSeen(ctx context.Context, member domain.MemberID, 
 	return nil
 }
 
-func (d *DB) AssistantBriefRuns(ctx context.Context, member domain.MemberID, since time.Time) (int, []domain.RunID, error) {
+func (d *DB) AssistantBriefRuns(ctx context.Context, member domain.MemberID, since time.Time, reach []domain.WorkspaceID) (int, []domain.RunID, error) {
 	from, err := encodeTime(since)
+	if err != nil {
+		return 0, nil, fmt.Errorf("store: count the brief's sessions: %w", err)
+	}
+	reached, err := reachArgs(reach)
 	if err != nil {
 		return 0, nil, fmt.Errorf("store: count the brief's sessions: %w", err)
 	}
@@ -61,14 +67,14 @@ func (d *DB) AssistantBriefRuns(ctx context.Context, member domain.MemberID, sin
 	}
 	var finished int
 	if err = d.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM runs WHERE member_id = ? AND spare = 0 AND finished_at >= ? AND status IN (?, ?)`,
-		member, from, domain.RunCompleted, domain.RunMerged).Scan(&finished); err != nil {
+		`SELECT COUNT(*) FROM runs r WHERE r.member_id = ? AND r.spare = 0 AND r.finished_at >= ? AND r.status IN (?, ?) AND `+runReached,
+		append([]any{member, from, domain.RunCompleted, domain.RunMerged}, reached...)...).Scan(&finished); err != nil {
 		return 0, nil, fmt.Errorf("store: count the finished sessions: %w", err)
 	}
 	rows, err := d.db.QueryContext(ctx,
-		`SELECT id FROM runs WHERE member_id = ? AND spare = 0 AND archived_at IS NULL AND substr(reason, 1, ?) = ?
-		   AND status IN (?`+strings.Repeat(", ?", len(live)-1)+`) ORDER BY created_at`,
-		append([]any{member, len(domain.UsageLimitReasonPrefix), domain.UsageLimitReasonPrefix}, live...)...)
+		`SELECT r.id FROM runs r WHERE r.member_id = ? AND r.spare = 0 AND r.archived_at IS NULL AND substr(r.reason, 1, ?) = ?
+		   AND r.status IN (?`+strings.Repeat(", ?", len(live)-1)+`) AND `+runReached+` ORDER BY r.created_at`,
+		append(append([]any{member, len(domain.UsageLimitReasonPrefix), domain.UsageLimitReasonPrefix}, live...), reached...)...)
 	if err != nil {
 		return 0, nil, fmt.Errorf("store: list the sessions at a usage limit: %w", err)
 	}

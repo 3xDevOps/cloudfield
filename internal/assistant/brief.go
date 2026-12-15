@@ -62,7 +62,11 @@ func (s *Service) Brief(ctx context.Context, id domain.MemberID, now time.Time) 
 	if since.IsZero() {
 		since = now.Add(-briefWindow)
 	}
-	finished, limited, err := s.cfg.Store.AssistantBriefRuns(ctx, id, since)
+	reach, err := s.reach(ctx, s.member(id))
+	if err != nil {
+		return protocol.AssistantBrief{}, err
+	}
+	finished, limited, err := s.cfg.Store.AssistantBriefRuns(ctx, id, since, reach)
 	if err != nil {
 		return protocol.AssistantBrief{}, fmt.Errorf("assistant: %w", err)
 	}
@@ -110,8 +114,12 @@ func (s *Service) waiting(ctx context.Context, id domain.MemberID) (int, error) 
 }
 
 // BriefSeen records that the member saw the brief at at; an earlier at
-// than the stored one changes nothing.
+// than the stored one changes nothing. Like Brief, it needs the wake
+// option.
 func (s *Service) BriefSeen(ctx context.Context, id domain.MemberID, at, now time.Time) error {
+	if !s.cfg.Wake {
+		return ErrBriefOff
+	}
 	if at.After(now) {
 		return ErrBriefSeenAhead
 	}

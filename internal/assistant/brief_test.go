@@ -15,14 +15,27 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
-// needsYou answers attention.list with n items.
-type needsYou struct{ n int }
+// needsYou answers attention.list with n items and workspace.list with
+// reach.
+type needsYou struct {
+	n     int
+	reach []domain.WorkspaceID
+}
 
 func (c needsYou) Call(_ context.Context, method string, _ json.RawMessage) (json.RawMessage, *protocol.Error) {
-	if method != protocol.MethodAttentionList {
+	var res any
+	switch method {
+	case protocol.MethodAttentionList:
+		res = protocol.AttentionListResult{Items: make([]protocol.AttentionItem, c.n)}
+	case protocol.MethodWorkspaceList:
+		list := protocol.WorkspaceListResult{Workspaces: []protocol.Workspace{}}
+		for _, id := range c.reach {
+			list.Workspaces = append(list.Workspaces, protocol.Workspace{ID: string(id)})
+		}
+		res = list
+	default:
 		return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: "needsYou: no " + method}
 	}
-	res := protocol.AttentionListResult{Items: make([]protocol.AttentionItem, c.n)}
 	b, _ := json.Marshal(res)
 	return b, nil
 }
@@ -55,7 +68,7 @@ func newBriefWorld(t *testing.T, wake bool) *briefWorld {
 	}
 	w := &briefWorld{db: db, member: ada.ID, ws: ws.ID, now: time.Now().UTC().Truncate(time.Second), runs: map[string]domain.RunID{}}
 	w.svc = New(Config{Dir: filepath.Join(dir, "assistant"), Store: db, Host: &fakeHost{}, Wake: wake,
-		Caller: func(domain.MemberID) tools.Caller { return needsYou{n: 2} }})
+		Caller: func(domain.MemberID) tools.Caller { return needsYou{n: 2, reach: []domain.WorkspaceID{ws.ID}} }})
 	t.Cleanup(func() { _ = w.svc.Close() })
 	return w
 }
@@ -64,7 +77,12 @@ func newBriefWorld(t *testing.T, wake bool) *briefWorld {
 // finished when that is set.
 func (w *briefWorld) run(t *testing.T, name string, status domain.RunStatus, reason string, finished time.Time) {
 	t.Helper()
-	r := &domain.Run{WorkspaceID: w.ws, MemberID: w.member, Task: name, Harness: "claude", Mode: domain.LaunchACP, Status: status, Reason: reason, Title: "title " + name}
+	w.runIn(t, name, w.member, w.ws, status, reason, finished)
+}
+
+func (w *briefWorld) runIn(t *testing.T, name string, member domain.MemberID, ws domain.WorkspaceID, status domain.RunStatus, reason string, finished time.Time) {
+	t.Helper()
+	r := &domain.Run{WorkspaceID: ws, MemberID: member, Task: name, Harness: "claude", Mode: domain.LaunchACP, Status: status, Reason: reason, Title: "title " + name}
 	if !finished.IsZero() {
 		r.FinishedAt = &finished
 	}
@@ -112,6 +130,65 @@ func TestBriefWorksWithAssistantOff(t *testing.T) {
 	off := newBriefWorld(t, false)
 	if _, err := off.svc.Brief(t.Context(), off.member, off.now); err == nil || err.Error() != "assistant: the brief is off on this server" {
 		t.Fatalf("brief with the option off = %v", err)
+	}
+	if err := off.svc.BriefSeen(t.Context(), off.member, off.now.Add(-time.Minute), off.now); !errors.Is(err, ErrBriefOff) {
+		t.Fatalf("seen with the option off = %v; want ErrBriefOff", err)
+	}
+	if seen, err := off.db.AssistantBriefSeen(t.Context(), off.member); err != nil || !seen.IsZero() {
+		t.Fatalf("stored seen after a refused seen = %v, %v; want never", seen, err)
+	}
+}
+
+func TestBriefSeenBefore1970KeepsTheDefaultWindow(t *testing.T) {
+	early := time.Date(1500, 1, 1, 0, 0, 0, 0, time.UTC)
+	fresh := newBriefWorld(t, true)
+	stored := newBriefWorld(t, true)
+	if err := stored.db.PutAssistantSettings(t.Context(), stored.member, store.AssistantSettings{ShareView: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []*briefWorld{fresh, stored} {
+		if err := w.svc.BriefSeen(t.Context(), w.member, early, w.now); err != nil {
+			t.Fatal(err)
+		}
+		if seen, err := w.db.AssistantBriefSeen(t.Context(), w.member); err != nil || !seen.IsZero() {
+			t.Fatalf("stored seen = %v, %v; want never", seen, err)
+		}
+		if b, err := w.svc.Brief(t.Context(), w.member, w.now); err != nil || !b.Since.Equal(w.now.Add(-briefWindow)) {
+			t.Fatalf("brief since = %v, %v; want the default window", b.Since, err)
+		}
+	}
+}
+
+func TestBriefCountsOnlySessionsInReach(t *testing.T) {
+	w := newBriefWorld(t, true)
+	ctx := t.Context()
+	gone := &domain.Workspace{Name: "gone"}
+	if err := w.db.CreateWorkspace(ctx, gone); err != nil {
+		t.Fatal(err)
+	}
+	bo := &domain.Member{DisplayName: "Bo", TailnetLogin: "bo@example.com", Color: "#4363d8", Role: domain.RoleCollaborator}
+	if err := w.db.CreateMember(ctx, bo); err != nil {
+		t.Fatal(err)
+	}
+	done := w.now.Add(-time.Hour)
+	limit := domain.UsageLimitReasonPrefix + "claude"
+	w.run(t, "reached", domain.RunCompleted, "", done)
+	w.runIn(t, "primary gone", w.member, gone.ID, domain.RunCompleted, "", done)
+	w.runIn(t, "limited gone", w.member, gone.ID, domain.RunNeedsAttention, limit, time.Time{})
+	w.run(t, "extra gone", domain.RunCompleted, "", done)
+	w.run(t, "limited extra gone", domain.RunNeedsAttention, limit, time.Time{})
+	for _, name := range []string{"extra gone", "limited extra gone"} {
+		if err := w.db.SetRunRepos(ctx, w.runs[name], []domain.RunRepo{{WorkspaceID: gone.ID, Name: "lib", Path: "/lib", BaseBranch: "main", BaseCommit: "c0"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.runIn(t, "bo's", bo.ID, w.ws, domain.RunCompleted, "", done)
+	b, err := w.svc.Brief(ctx, w.member, w.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Finished != 1 || b.AtLimit != 0 {
+		t.Fatalf("brief = %+v; want 1 finished and none at a limit, of the sessions in reach", b)
 	}
 }
 
@@ -184,6 +261,6 @@ func (*memStore) AssistantBriefSeen(context.Context, domain.MemberID) (time.Time
 
 func (*memStore) SetAssistantBriefSeen(context.Context, domain.MemberID, time.Time) error { return nil }
 
-func (*memStore) AssistantBriefRuns(context.Context, domain.MemberID, time.Time) (int, []domain.RunID, error) {
+func (*memStore) AssistantBriefRuns(context.Context, domain.MemberID, time.Time, []domain.WorkspaceID) (int, []domain.RunID, error) {
 	return 0, nil, nil
 }
