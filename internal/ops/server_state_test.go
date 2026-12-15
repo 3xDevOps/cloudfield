@@ -53,3 +53,19 @@ func TestNotesAreClippedAndUntrusted(t *testing.T) {
 		t.Fatalf("version = %s, want the notes' text only under untrusted", jsonOf(t, out))
 	}
 }
+
+// TestLogLinesAreUntrusted: the log action passes its narrowing to
+// server.log.tail and returns the lines only under untrusted.
+func TestLogLinesAreUntrusted(t *testing.T) {
+	f := newFake(t)
+	f.answers[protocol.MethodServerLogTail] = returns(protocol.ServerLogTailResult{DroppedBefore: 3,
+		Lines: []protocol.ServerLogLine{{Level: "ERROR", Msg: injection}}})
+	text, out := run(t, accessSession(t, f.call), "aether_server_state", map[string]any{"action": "log", "limit": 20, "level": "warn", "grep": "launch"})
+	if calls := called(f, protocol.MethodServerLogTail); len(calls) != 1 || calls[0].params != `{"limit":20,"level":"warn","grep":"launch"}` {
+		t.Fatalf("server.log.tail calls = %+v, want one with the narrowing", calls)
+	}
+	if strings.Contains(trusted(t, out), injection) || !strings.Contains(jsonOf(t, out["untrusted"]), injection) ||
+		!strings.Contains(text, "1 log lines") || !strings.Contains(text, "dropped 3") {
+		t.Fatalf("log = %s, %s; want the lines only under untrusted", text, jsonOf(t, out))
+	}
+}

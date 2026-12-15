@@ -616,10 +616,10 @@ sign-in. Without one it fails with the real error and `connect GitHub in
 Settings → GitHub or with cloudfield github connect`
 ([Connect GitHub](environment-home.md#connect-github)).
 
-**Server log** (`aether_server_log`, a super admin only): the newest lines this
-server process logged since it started, oldest first, at most 500 a call; the
-server keeps the newest 20,000 lines or 4 MiB in memory, and older lines stay
-in the journal. Each line is redacted as it is written: a text value is kept
+**Server log** (`aether_server_state`, action `log`, a super admin only): the
+newest lines this server process logged since it started, oldest first, at
+most 500 a call; the server keeps the newest 20,000 lines or 4 MiB in memory,
+and older lines stay in the journal. Each line is redacted as it is written: a text value is kept
 only under the keys `run`, `member`, `workspace`, `vm`, `container`, `host`,
 `device`, `method`, `tier`, `outcome`, `action`, `card`, `state`, `status`,
 `agent` and `error`, and reads `[redacted]` under any other; numbers,

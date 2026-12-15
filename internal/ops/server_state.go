@@ -3,7 +3,9 @@ package ops
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
@@ -12,7 +14,10 @@ type serverStateInput struct {
 	Action      string `json:"action"`
 	RunID       string `json:"run_id,omitempty" jsonschema:"for held"`
 	WorkspaceID string `json:"workspace_id,omitempty" jsonschema:"for cost and budget"`
-	Limit       int    `json:"limit,omitempty" jsonschema:"audit rows; default and most 50"`
+	Limit       int    `json:"limit,omitempty" jsonschema:"audit rows, default and most 50; log lines, 1 to 500, default 200"`
+	Level       string `json:"level,omitempty" jsonschema:"for log: lowest level; default info"`
+	Grep        string `json:"grep,omitempty" jsonschema:"for log: only lines holding this text, at most 200 bytes"`
+	SinceMS     int64  `json:"since_ms,omitempty" jsonschema:"for log: only lines at or after this Unix time in milliseconds"`
 }
 
 const (
@@ -21,7 +26,7 @@ const (
 )
 
 // serverStateMethods is the method each action of aether_server_state
-// reads, but for load, which summarizes system.stats, and version.
+// reads, but for load, which summarizes system.stats, version and log.
 var serverStateMethods = map[string]string{
 	"disk":     protocol.MethodServerDisk,
 	"capacity": protocol.MethodServerCapacity,
@@ -37,12 +42,13 @@ var serverStateMethods = map[string]string{
 var serverStateOps = []Op{
 	opOf("aether_server_state", "Read server state", "", true, "",
 		"Use this when the user asks whether the server is full, slow or current: version, disk, capacity, load, held (a session's CPU wait, run_id), "+
-			"hosts, edge, sysbox, cost or budget (workspace_id), or audit (their history)."+untrustedRule, serverState).
-		enum("action", "version", "disk", "capacity", "load", "held", "hosts", "edge", "sysbox", "cost", "budget", "audit").
+			"hosts, edge, sysbox, cost or budget (workspace_id), audit (their history), or log (the server's own log, super admins only)."+untrustedRule, serverState).
+		enum("action", "version", "disk", "capacity", "load", "held", "hosts", "edge", "sysbox", "cost", "budget", "audit", "log").
+		enum("level", "debug", "info", "warn", "error").
 		offer(TierRead).behindAccess().
 		calling(protocol.MethodServerUpdateStatus, protocol.MethodServerDisk, protocol.MethodServerCapacity, protocol.MethodSystemStats,
 			protocol.MethodRunHeld, protocol.MethodHostList, protocol.MethodServerEdge, protocol.MethodServerSysboxStatus,
-			protocol.MethodCostReport, protocol.MethodBudgetGet, protocol.MethodAuditList),
+			protocol.MethodCostReport, protocol.MethodBudgetGet, protocol.MethodAuditList, protocol.MethodServerLogTail),
 }
 
 func serverState(ctx context.Context, c calls, in serverStateInput) (string, any, error) {
@@ -55,6 +61,9 @@ func serverState(ctx context.Context, c calls, in serverStateInput) (string, any
 	}
 	if in.Action == "version" {
 		return versionState(ctx, c)
+	}
+	if in.Action == "log" {
+		return serverLog(ctx, c, protocol.ServerLogTailParams{Limit: in.Limit, Level: in.Level, Grep: in.Grep, SinceMS: in.SinceMS})
 	}
 	var params any
 	switch in.Action {
@@ -170,4 +179,19 @@ func summarizeLoad(stats protocol.SystemStatsResult) map[string]any {
 		out["untrusted"] = map[string]any{"container_titles": titles}
 	}
 	return out
+}
+
+// serverLog is server.log.tail, whose lines quote agents, GitHub and
+// command output, so they go under untrusted.
+func serverLog(ctx context.Context, c calls, params protocol.ServerLogTailParams) (string, any, error) {
+	var res protocol.ServerLogTailResult
+	if err := c.read(ctx, protocol.MethodServerLogTail, params, &res); err != nil {
+		return "", nil, err
+	}
+	summary := fmt.Sprintf("%d log lines; the server kept lines from %s", len(res.Lines), res.StartedAt.UTC().Format(time.RFC3339))
+	if res.DroppedBefore > 0 {
+		summary += fmt.Sprintf(" and has dropped %d older ones", res.DroppedBefore)
+	}
+	return summary, map[string]any{"log": map[string]any{"started_at": res.StartedAt, "dropped_before": res.DroppedBefore},
+		"untrusted": map[string]any{"log_lines": res.Lines}}, nil
 }
