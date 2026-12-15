@@ -15,7 +15,7 @@ import { asking, useAttention } from '@/routes/needs-you/attention'
 import { useStore } from '@/store'
 import { assistantWaiting } from '@/store/assistant'
 import { applyEvent, hydrate } from '@/store/sync'
-import { fakeApi, workspace } from '@/test/fixtures'
+import { alice, fakeApi, serverInfo, workspace } from '@/test/fixtures'
 import { atViewport } from '@/test/viewport'
 
 vi.mock('@/components/xterm-host', async (importOriginal) => {
@@ -123,6 +123,19 @@ describe('daily card', () => {
     expect(within(now).getByText('Questions')).toBeTruthy()
     expect(screen.getAllByText('Knowledge')).toHaveLength(1)
     expect(screen.getByRole('button', { name: 'Turn Knowledge on' })).toBeTruthy()
+  })
+
+  it('names the member themself as you and dims what fingerprints the card', () => {
+    useStore.setState({ info: { ...serverInfo, member: alice } })
+    render(<ConfirmationCard confirmation={card({
+      body: undefined,
+      lines: [],
+      facts: [{ name: 'member', label: 'Member', value: alice.id }, { name: 'container', label: 'Container', value: digest.slice(0, 32) }, { name: 'tabs', label: 'Terminal tabs', value: '2' }],
+    })} />)
+    expect(screen.queryByText(alice.id)).toBeNull()
+    expect(screen.getByText('you')).toBeTruthy()
+    expect(screen.getByText(digest.slice(0, 32)).className).toContain('text-muted')
+    expect(screen.getByText('2').className).not.toContain('text-muted')
   })
 
   it('long input is whole and sized', () => {

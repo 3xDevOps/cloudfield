@@ -17,7 +17,8 @@ id.
 
 A waiting card shows what the action changes first and, under **Now**, the
 values it was made on; a value a change already shows as where it starts
-is not repeated.
+is not repeated. Digests, versions and instance ids show dimmed: compare
+them, there is nothing to read.
 
 ## Checkouts
 
@@ -557,7 +558,7 @@ never starts one:
 The recipe's `# Drafted by Cloudfield on` line holds the minute the server
 first made the card; the Assistant cannot set it.
 
-The card pins what it shows: your member id, the environment's container
+The card pins what it shows: your member id, shown as `you`, the environment's container
 and version, the SHA-256 of the drafted recipe and of the recipe it
 replaces, and whether the agent is installed. If one changed before you
 approve, nothing runs, for example

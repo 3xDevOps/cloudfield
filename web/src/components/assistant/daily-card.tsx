@@ -118,7 +118,10 @@ function Input({ body }: { body: DailyBody }) {
   )
 }
 
-type Row = { label: string; value: string; fact: boolean }
+type Row = { label: string; value: string; fact: boolean; dim?: boolean }
+
+/** Facts that fingerprint what the card was made on, a digest, version or instance, which a person compares rather than reads. */
+const fingerprints = new Set(['file_sha256', 'files_sha256', 'recipe_sha256', 'linear', 'egress_hosts', 'note', 'variables', 'container', 'generation', 'sandbox_instance'])
 
 function Rows({ rows, label }: { rows: Row[]; label?: string }) {
   if (rows.length === 0) return null
@@ -129,7 +132,7 @@ function Rows({ rows, label }: { rows: Row[]; label?: string }) {
           // Below 480 px a label sits over its value, so neither runs under the other.
           <div key={index} className="flex min-w-0 flex-col @min-[30rem]:flex-row @min-[30rem]:gap-3">
             <dt className="shrink-0 text-muted [overflow-wrap:anywhere] @min-[30rem]:w-36">{row.label}</dt>
-            <dd className={cn('min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]', row.fact && 'font-code')}>{row.value}</dd>
+            <dd className={cn('min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]', row.fact && 'font-code', row.dim && 'text-muted')}>{row.value}</dd>
           </div>
         ))}
       </dl>
@@ -160,7 +163,10 @@ const shownBy = (fact: { label: string; value: string }, lines: { label: string;
 export function DailyCardBody({ daily, reason, before, waiting }: { daily: DailyCard; reason?: string; before?: boolean; waiting?: boolean }) {
   const said = (label: string) => (before ? pastLabels[label] ?? label : label)
   const lines = daily.lines.map((row) => ({ ...row, label: said(row.label), fact: false }))
-  const facts = daily.facts.filter((fact) => !shownBy(fact, daily.lines)).map((row) => ({ ...row, fact: true }))
+  const me = useStore((s) => s.info?.member.id)
+  // A fact pins the member's id; the person reads their own as "you".
+  const facts = daily.facts.filter((fact) => !shownBy(fact, daily.lines))
+    .map((row) => ({ ...row, value: row.name === 'member' && row.value === me ? 'you' : row.value, fact: true, dim: fingerprints.has(row.name) }))
   return (
     <>
       {daily.body && <Input body={{ ...daily.body, label: said(daily.body.label) }} />}
