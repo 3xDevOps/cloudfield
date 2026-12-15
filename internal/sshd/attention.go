@@ -176,11 +176,11 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 	if revErr != nil {
 		return nil, rpcError(revErr)
 	}
-	if err = s.withHolds(ctx, member, items); err != nil {
-		return nil, rpcError(err)
+	if holdErr := s.withHolds(ctx, member, items); holdErr != nil {
+		return nil, rpcError(holdErr)
 	}
-	if err = s.attentionReads(ctx, member, items, defaulted); err != nil {
-		return nil, rpcError(err)
+	if readErr := s.attentionReads(ctx, member, items, defaulted); readErr != nil {
+		return nil, rpcError(readErr)
 	}
 	result := protocol.AttentionListResult{Items: items, Defaulted: defaulted}
 	if asked {
