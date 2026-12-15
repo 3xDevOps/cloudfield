@@ -145,8 +145,10 @@ func TestEveryCopyOfWhatACarriedSessionWroteReadsAsTheLine(t *testing.T) {
 		want(packet.Objective, "a task a person typed", "a task a person typed")
 		want(packet.NextAction, "ibex next", line)
 		want(packet.UnresolvedFacts[0], "ibex fact", line)
-		inputs := c.reads.Inputs(ctx, root.ID, []domain.RunInputRequest{{ID: "carry-1", SessionID: domain.CarrySessionID, Title: "Start ibex title?"}})
+		inputs := c.reads.Inputs(ctx, root.ID, []domain.RunInputRequest{{ID: "carry-1", SessionID: domain.CarrySessionID, Title: "Start ibex title?"},
+			{ID: "sudo-1", SessionID: domain.SudoSessionID, Kind: "permission", Title: "Run as 'root' in /work: ibexcmd"}})
 		want(inputs[0].Title, "Start ibex title?", name)
+		want(inputs[1].Title, "Run as 'root' in /work: ibexcmd", line)
 		ev := c.reads.Event(ctx, events.Event{RunID: root.ID, Payload: events.RunInputPayload{PendingInputs: []domain.RunInputRequest{
 			{ID: "carry-1", SessionID: domain.CarrySessionID, Title: "Start ibex title?"}}}})
 		want(ev.Payload.(events.RunInputPayload).PendingInputs[0].Title, "Start ibex title?", name)

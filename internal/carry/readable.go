@@ -286,20 +286,26 @@ func (v *Reads) WirePacket(ctx context.Context, p *protocol.EvidencePacket, pare
 }
 
 // Inputs is run's pending inputs as reader reads them: a carried session's
-// request, whose title names the session, reads as Name.
+// request, whose title names the session, reads as Name, and a titled
+// request of its own, such as a sudo command, reads as Line.
 func (v *Reads) Inputs(ctx context.Context, run domain.RunID, inputs []domain.RunInputRequest) []domain.RunInputRequest {
-	name := ""
+	name, line := "", ""
 	for i, in := range inputs {
-		if in.SessionID != domain.CarrySessionID || in.Title == "" {
+		if in.Title == "" {
 			continue
 		}
-		if name == "" {
-			if name = v.Name(ctx, run); name == "" {
+		if line == "" {
+			if line = v.Line(ctx, run); line == "" {
 				return inputs
 			}
+			name = v.Name(ctx, run)
 			inputs = slices.Clone(inputs)
 		}
-		inputs[i].Title = name
+		if in.SessionID == domain.CarrySessionID {
+			inputs[i].Title = name
+		} else {
+			inputs[i].Title = line
+		}
 	}
 	return inputs
 }
