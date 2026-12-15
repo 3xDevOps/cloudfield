@@ -315,6 +315,9 @@ func (s *Server) runGitPush(ctx context.Context, member domain.MemberID, raw jso
 		return nil, err
 	}
 	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, true)
+	if err == nil {
+		err = s.carriedPushTarget(ctx, call, p.Target)
+	}
 	if err != nil {
 		return nil, rpcError(err)
 	}
@@ -350,6 +353,12 @@ func (s *Server) runPRStatus(ctx context.Context, member domain.MemberID, raw js
 	if err != nil {
 		return nil, rpcError(err)
 	}
+	switch read, carried, carryErr := s.carriedRunPRRead(ctx, call, protocol.MethodRunPRStatus, p.Repo); {
+	case carryErr != nil:
+		return nil, rpcError(carryErr)
+	case carried:
+		return protocol.RunPRStatusResult{Repo: read.Repo, Identity: read.Identity, AccountMemberID: read.AccountMemberID, PullRequest: read.PullRequest, Error: read.Error}, nil
+	}
 	var status runrepo.PRResult
 	perr, err := s.prDefaults(ctx, call, &p.Expected, &p.Target)
 	if perr != nil {
@@ -379,6 +388,12 @@ func (s *Server) runPRCreate(ctx context.Context, member domain.MemberID, raw js
 	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, true)
 	if err != nil {
 		return nil, rpcError(err)
+	}
+	switch result, carried, carryErr := s.carriedRunPRCreate(ctx, call, p); {
+	case carryErr != nil:
+		return nil, rpcError(carryErr)
+	case carried:
+		return result, nil
 	}
 	created, err := call.native.CreatePR(ctx, call.execution, runrepo.PRCreateRequest{Expected: p.Expected, Target: runrepo.PRTarget(p.Target), Title: p.Title, Body: p.Body, Draft: p.Draft, ExpectedLogin: p.ExpectedLogin})
 	if created.PullRequest != nil {
@@ -543,6 +558,12 @@ func (s *Server) runPRFeedback(ctx context.Context, member domain.MemberID, raw 
 	if err != nil {
 		return nil, rpcError(err)
 	}
+	switch read, carried, carryErr := s.carriedRunPRRead(ctx, call, protocol.MethodRunPRFeedback, p.Repo); {
+	case carryErr != nil:
+		return nil, rpcError(carryErr)
+	case carried:
+		return read, nil
+	}
 	perr, err := s.prDefaults(ctx, call, &p.Expected, &p.Target)
 	if perr != nil {
 		return nil, perr
@@ -586,6 +607,12 @@ func (s *Server) runPRMerge(ctx context.Context, member domain.MemberID, raw jso
 	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, true)
 	if err != nil {
 		return nil, rpcError(err)
+	}
+	switch result, carried, carryErr := s.carriedRunPRMerge(ctx, member, call, p); {
+	case carryErr != nil:
+		return nil, rpcError(carryErr)
+	case carried:
+		return result, nil
 	}
 	if p.Repository == "" {
 		prs, listErr := s.cfg.Store.RunPullRequests(ctx, call.run.ID)

@@ -15,6 +15,8 @@ type RunInputRequest struct {
 	SessionID string `json:"session_id"`
 	Kind      string `json:"kind"`
 	Title     string `json:"title,omitempty"`
+	// For is the member a carried session's request waits on.
+	For MemberID `json:"for,omitempty"`
 }
 
 // A Default run's sudo command waiting for a person is a "permission"
@@ -25,6 +27,14 @@ const (
 	SudoRequestPrefix = "sudo-"
 	SudoAllow         = "allow-once"
 	SudoDeny          = "deny-once"
+)
+
+// A carried session's request to its person is a "permission" request with
+// CarrySessionID, an ID starting with CarryRequestPrefix, the options
+// SudoAllow and SudoDeny, and For naming who may allow it.
+const (
+	CarrySessionID     = "cloudfield-carry"
+	CarryRequestPrefix = "carry-"
 )
 
 // RunInputUpdate changes only input state, never execution state. Clear closes
@@ -87,6 +97,9 @@ func validateRunInputRequest(request RunInputRequest) error {
 	}
 	if request.SessionID == SudoSessionID || request.Title != "" {
 		return fmt.Errorf("input request session_id %q and title belong to Cloudfield's sudo requests", SudoSessionID)
+	}
+	if request.SessionID == CarrySessionID || request.For != "" {
+		return fmt.Errorf("input request session_id %q and for belong to Cloudfield's carry requests", CarrySessionID)
 	}
 	switch request.Kind {
 	case "question", "permission", "form", "extension_ui":

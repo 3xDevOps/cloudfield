@@ -29,7 +29,8 @@ func init() {
 			"cloudfield session --template <name> [--param <name=value>]... [--workspace <name>]\n" +
 			"cloudfield session switch <session-id> --mode standard|enhanced\n" +
 			"cloudfield session set <session-id> [--model <model>] [--effort <level>] [--permission-prompts allow|ask|follow]\n" +
-			"cloudfield session conversation <session-id> retry|new",
+			"cloudfield session conversation <session-id> retry|new\n" +
+			"cloudfield session lift [--undo] <session-id>   (every session of its tree)",
 		example: "cloudfield session \"fix the flaky login test\" --agent claude\n" +
 			"cloudfield session \"review this dependency upgrade\" --agent claude --permission isolated\n" +
 			"cloudfield session - --agent codex --idempotency-key fix-login-1 < task.md\n" +
@@ -39,13 +40,17 @@ func init() {
 			"cloudfield session \"fix the flaky login test\" --agent claude --permission-prompts allow\n" +
 			"cloudfield session set run-d6ay38tj8j --permission-prompts ask\n" +
 			"cloudfield session \"fix the login redirect\" --agent claude --branch fix/login-redirect\n" +
-			"cloudfield session conversation run-d6ay38tj8j retry",
+			"cloudfield session conversation run-d6ay38tj8j retry\n" +
+			"cloudfield session lift run-d6ay38tj8j",
 		flags: true,
 		run:   runRun,
 	})
 }
 
 func runRun(args []string) error {
+	if len(args) > 1 && args[0] == "lift" && (args[1] == "--undo" || !strings.HasPrefix(args[1], "-")) {
+		return runLift(args[1:])
+	}
 	if len(args) > 1 && !strings.HasPrefix(args[1], "-") {
 		switch args[0] {
 		case "switch":
