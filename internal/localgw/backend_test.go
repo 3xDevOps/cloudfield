@@ -244,6 +244,10 @@ func TestSSHBackendTransportFailureRetryPolicy(t *testing.T) {
 		{name: "run_option_set_no_replay", method: protocol.MethodRunOptionSet, wantCalls: 1, wantError: true},
 		{name: "workspace_add_no_replay", method: protocol.MethodWorkspaceAdd, wantCalls: 1, wantError: true},
 		{name: "server_auto_update_set_no_replay", method: protocol.MethodServerAutoUpdateSet, wantCalls: 1, wantError: true},
+		{name: "assistant_level_set_no_replay", method: protocol.MethodAssistantLevelSet, wantCalls: 1, wantError: true},
+		{name: "ceiling_set_no_replay", method: protocol.MethodCeilingSet, wantCalls: 1, wantError: true},
+		{name: "scope_pause_no_replay", method: protocol.MethodDelegateScopePause, wantCalls: 1, wantError: true},
+		{name: "scope_resume_no_replay", method: protocol.MethodDelegateScopeResume, wantCalls: 1, wantError: true},
 		{name: "server_info_reconnects", method: protocol.MethodServerInfo, wantCalls: 2},
 		{name: "run_list_reconnects", method: protocol.MethodRunList, wantCalls: 2},
 	} {

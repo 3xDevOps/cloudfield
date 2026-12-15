@@ -22,6 +22,8 @@ func (*memStore) DelegateEngaged(context.Context, domain.MemberID) (bool, error)
 
 func (*memStore) GetPause(context.Context, domain.MemberID) (*store.Pause, error) { return nil, nil }
 
+func (*memStore) GetScopePause(context.Context, string) (*store.ScopedPause, error) { return nil, nil }
+
 func (*memStore) GetRun(context.Context, domain.RunID) (*domain.Run, error) {
 	return nil, store.ErrNotFound
 }

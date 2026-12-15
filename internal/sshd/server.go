@@ -178,9 +178,7 @@ type Server struct {
 	cfg            Config
 	// homeLockLookups holds each member's *ctxlock.Mutex for home.locks.
 	homeLockLookups sync.Map
-	// carryAsks holds a *ctxlock.Mutex per carried run and pull request for
-	// its merge requests.
-	carryAsks sync.Map
+	carryAsks       carryAskLocks
 	// revisions holds the checkout reads Needs you shares.
 	revisions revisionReads
 	// landedRefreshed holds, under landedMu, when a close check last
