@@ -152,8 +152,26 @@ type gitConfigFile struct {
 	secret, redirects bool
 }
 
-func scanGitConfig(root Tree, rel string, tildeIsRoot, included bool) (gitConfigFile, error) {
+// ReadWhole reads rel in root, up to MaxGitConfigSize; a larger file is
+// Unreadable, and a missing one an fs.ErrNotExist error.
+func ReadWhole(root Tree, rel string) ([]byte, error) {
 	f, err := root.Open(rel)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, MaxGitConfigSize+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > MaxGitConfigSize {
+		return nil, &Unreadable{Path: rel, Why: "it is too large to read whole"}
+	}
+	return data, nil
+}
+
+func scanGitConfig(root Tree, rel string, tildeIsRoot, included bool) (gitConfigFile, error) {
+	data, err := ReadWhole(root, rel)
 	if errors.Is(err, fs.ErrNotExist) {
 		if included {
 			return gitConfigFile{}, &Unreadable{Path: rel, Why: "it is included and not there"}
@@ -162,14 +180,6 @@ func scanGitConfig(root Tree, rel string, tildeIsRoot, included bool) (gitConfig
 	}
 	if err != nil {
 		return gitConfigFile{}, err
-	}
-	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(io.LimitReader(f, MaxGitConfigSize+1))
-	if err != nil {
-		return gitConfigFile{}, err
-	}
-	if len(data) > MaxGitConfigSize {
-		return gitConfigFile{}, &Unreadable{Path: rel, Why: "it is too large to read whole"}
 	}
 	var file gitConfigFile
 	section := ""

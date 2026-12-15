@@ -20,6 +20,9 @@ const (
 	HomeLinks       Reason = "home_links"
 	// A kept checkout whose own git configuration holds a credential.
 	CheckoutCredential Reason = "checkout_credential"
+	// A home file Cloudfield reads for tokens sets a forge token variable or
+	// holds a forge token.
+	HomeToken Reason = "home_token"
 )
 
 // A repository whose GitHub Actions can write (C-01f).

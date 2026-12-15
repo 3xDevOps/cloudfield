@@ -1043,9 +1043,7 @@ starts confined, it holds no GitHub login:
   credential helper, sets an HTTP extra header,
   holds a URL with a password, or holds a secret, or the file or socket
   git's own `store` or `cache` helper is told to keep credentials in with
-  `--file` or `--socket`. Tokens you keep in any other file of your home,
-  such as a shell startup file, `~/.npmrc`, `~/.docker/config.json` or an
-  agent's MCP server settings, are not hidden. Files an earlier start of
+  `--file` or `--socket`. Files an earlier start of
   the session left in its overlay are read the same way. A Docker session
   reads a placeholder at each of those paths, and a later unconfined start
   shows your files again; a session VM finds nothing there.
@@ -1072,6 +1070,19 @@ than a plain `~/` path. It starts unconfined with the reason
 own `.git/config`, sets a push URL or a URL rewrite there, has an include
 that cannot be read as above, or is on a session VM disk that last ran
 unconfined.
+
+A session starts unconfined with the reason `home_token` when one of these
+files sets `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`,
+`GITHUB_ENTERPRISE_TOKEN`, `GH_HOST`, `GH_CONFIG_DIR`, `XDG_CONFIG_HOME`,
+`GIT_CONFIG_GLOBAL`, `GIT_ASKPASS`, `SSH_ASKPASS` or `SSH_AUTH_SOCK`, or
+holds a GitHub, GitLab or Bitbucket token: `~/.bashrc`, `~/.bash_profile`, `~/.bash_login`,
+`~/.profile`, `~/.zshenv`, `~/.zprofile`, `~/.zshrc`, `~/.zlogin`,
+`~/.config/fish/config.fish`, `~/.npmrc`, `~/.docker/config.json`,
+`~/.claude.json`, `~/.claude/settings.json`, `~/.codex/config.toml`,
+`~/.config/opencode/opencode.json`, `~/.config/opencode/opencode.jsonc`,
+`~/.gemini/settings.json`, `~/.gemini/.env` or `~/.copilot/mcp-config.json`.
+None of these files is hidden, and tokens in any other file of your home
+are not looked for.
 
 ## Workspace secrets
 
