@@ -36,3 +36,25 @@ func (s *Server) cardCall(ctx context.Context, member domain.MemberID, method st
 	}
 	return nil
 }
+
+// dailyCardOf is the card a call of member's Assistant runs from when a
+// person approved it as a daily card: running for exactly method and
+// params, with a daily payload. A person's own call, and a call from any
+// other card, has none.
+func (s *Server) dailyCardOf(ctx context.Context, member domain.MemberID, method string, params json.RawMessage) string {
+	v := grants.VoucherOf(ctx)
+	if !fromAssistant(ctx) || v.Card == "" {
+		return ""
+	}
+	row, err := s.cfg.Store.AssistantCard(ctx, member, v.Card)
+	if err != nil || row.State != protocol.AssistantCardRunning || row.Method != method || row.Params != string(params) {
+		return ""
+	}
+	var shown struct {
+		Daily *protocol.DailyCard `json:"daily"`
+	}
+	if json.Unmarshal([]byte(row.Card), &shown) != nil || shown.Daily == nil {
+		return ""
+	}
+	return row.ID
+}
