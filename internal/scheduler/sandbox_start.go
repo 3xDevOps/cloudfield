@@ -460,7 +460,7 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	if err != nil {
 		return err
 	}
-	if err = s.decideConfinement(ctx, entry, run, ws, home); err != nil {
+	if err = s.decideStart(ctx, entry, run, ws, home); err != nil {
 		return err
 	}
 	origins, err := s.checkoutOrigins(ctx, run, ws)

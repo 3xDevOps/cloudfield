@@ -22,6 +22,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
@@ -87,6 +88,14 @@ type Confiner interface {
 	Sandbox(ctx context.Context, run domain.RunID) (c carry.Confinement, ok bool, err error)
 }
 
+// CarryStarts is the carry service's side of a start held to a carried
+// session: TakeStart uses up a start the owner allowed, RequestStart asks
+// them for one.
+type CarryStarts interface {
+	RequestStart(ctx context.Context, run domain.Run, why reason.Reason) (string, error)
+	TakeStart(ctx context.Context, run domain.RunID) (bool, error)
+}
+
 type Config struct {
 	Store   store.Store
 	Runtime runtime.Runtime
@@ -131,6 +140,9 @@ type Config struct {
 	Egress EgressProxy
 	// Carry confines carried sessions; nil confines none.
 	Carry Confiner
+	// CarryStarts asks the owner of a session held to a carried start that
+	// cannot be one to let it start as an ordinary session; nil asks nobody.
+	CarryStarts CarryStarts
 	// DefaultStandardImage is this build's image; a server update moves the
 	// standard image only when StandardImage still equals it.
 	DefaultStandardImage string

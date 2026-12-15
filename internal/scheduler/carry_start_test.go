@@ -1,0 +1,140 @@
+package scheduler
+
+import (
+	"context"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
+	"github.com/3xDevOps/cloudfield/internal/children"
+	"github.com/3xDevOps/cloudfield/internal/ctxlock"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/push"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+// heldChild launches a subsession of a carried parent while GitHub Actions
+// can write to the repository, with the carry service asking the owner,
+// and returns the parent, the subsession and the request it raised.
+func heldChild(t *testing.T) (*testEnv, domain.RunID, domain.RunID, carry.Request) {
+	t.Helper()
+	e := newTestEnv(t, func(cfg *Config) { cfg.Egress = fakeEgress{} })
+	ctx := t.Context()
+	ci := &ciReason{}
+	svc := carry.NewService(e.db, marksOf{}, nil)
+	svc.SetSessions(e.sched.CarrySessions())
+	svc.SetStarter(e.sched)
+	confiner := carry.NewConfiner(svc, e.db, noLFS{}, noForge{}, ci)
+	e.sched.SetConfiner(confiner)
+	e.sched.SetCarryStarts(svc)
+	parent, _ := e.launchFake(t, "parent")
+	if err := confiner.Record(ctx, parent.ID, carry.Confinement{Confined: true, Sandbox: "sbx-parent"}); err != nil {
+		t.Fatal(err)
+	}
+	ci.set(reason.CIWrite)
+	reserved, _, err := e.db.ReserveChild(ctx, &domain.ChildReservation{
+		ParentRunID: parent.ID, RootRunID: parent.ID, TreeKey: string(parent.ID), WorkspaceID: e.ws.ID,
+		OwnerID: e.member.ID, AccountID: e.member.ID, Harness: "fake", Mode: domain.LaunchTUI,
+		Purpose: "say pong", Task: "say pong", IdempotencyKey: "k", RequestHash: "h",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.sched.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchTUI, domain.LaunchOptions{
+		ReservedRunID: reserved.RunID,
+		Created: func(run domain.RunID) {
+			if stateErr := e.db.SetChildState(ctx, run, domain.ChildStarted, "", domain.ChildQueued, domain.ChildLaunching); stateErr != nil {
+				t.Error(stateErr)
+			}
+		},
+	}); err != nil {
+		t.Fatalf("child launch = %v, want the session held open", err)
+	}
+	waiting, err := svc.Waiting(ctx, reserved.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(waiting) != 1 || waiting[0].Kind != carry.RequestStart || waiting[0].Result != string(reason.CIWrite) {
+		t.Fatalf("waiting requests %+v, want one to start the session", waiting)
+	}
+	return e, parent.ID, reserved.RunID, waiting[0]
+}
+
+func TestUnconfinedStartShowsItsWait(t *testing.T) {
+	t.Parallel()
+	e, _, child, request := heldChild(t)
+	shows := func(s *Scheduler) {
+		t.Helper()
+		for in, since := range s.InputOpened(child) {
+			if in.ID == request.ID {
+				if in.SessionID != domain.CarrySessionID || in.For != e.member.ID || !since.Equal(request.CreatedAt) {
+					t.Fatalf("the request shows as %+v waiting since %s, want it for the owner since %s", in, since, request.CreatedAt)
+				}
+				return
+			}
+		}
+		t.Fatalf("the session shows %v, want the request %s", s.InputOpened(child), request.ID)
+	}
+	shows(e.sched)
+
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	next := e.newScheduler(t, e.rt, newFakePTY())
+	if err := next.recoverRuns(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	svc := carry.NewService(e.db, marksOf{}, nil)
+	svc.SetSessions(next.CarrySessions())
+	if err := svc.ShowWaiting(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	shows(next)
+	if row, err := e.db.GetRun(t.Context(), child); err != nil || row.Status != domain.RunNeedsAttention || row.Activity != domain.ActivityNeedsYou {
+		t.Fatalf("after the restart the session is %+v, %v; want it needing you", row, err)
+	}
+}
+
+type noChildGit struct{}
+
+func (noChildGit) PublishRunBranch(context.Context, domain.RunID) (string, error) { return "", nil }
+func (noChildGit) PublishKeptBranch(context.Context, domain.RunID) error          { return nil }
+func (noChildGit) FetchRunBranch(context.Context, domain.WorkspaceID, string, domain.RunID, string) (string, error) {
+	return "", nil
+}
+
+func TestUnconfinedStartShowsOnTheRowAndTheParent(t *testing.T) {
+	t.Parallel()
+	e, parent, child, request := heldChild(t)
+	ctx := t.Context()
+	row, err := e.db.GetRun(ctx, child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusal := (&carry.HeldError{Reason: reason.CIWrite, Parent: true}).Error()
+	if said := push.AttentionBody(row); row.Status != domain.RunNeedsAttention || row.Activity != domain.ActivityNeedsYou || said != "Sandbox did not start: "+refusal {
+		t.Fatalf("the session's row: status %s, activity %s, shown %q; want it needing you with the refusal", row.Status, row.Activity, said)
+	}
+	inputs, held := e.sched.InputState(child)
+	if held || len(inputs) != 1 || inputs[0].ID != request.ID {
+		t.Fatalf("the session's requests %+v (held %v), want the request %s", inputs, held, request.ID)
+	}
+
+	kids, err := children.New(children.Config{
+		Store: e.db, Runs: e.sched, Git: noChildGit{}, AuthorizationMu: &ctxlock.Mutex{},
+		Authorize: func(context.Context, store.Store, domain.MemberID, string, []domain.WorkspaceID) (domain.MemberID, error) {
+			return e.member.ID, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed, err := kids.Children(ctx, parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed.Children) != 1 || listed.Children[0].RunID != string(child) || listed.Children[0].State != protocol.ChildNeedsYou {
+		t.Fatalf("the parent's subsessions %+v, want %s needing you", listed.Children, child)
+	}
+}

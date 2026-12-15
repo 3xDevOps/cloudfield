@@ -41,8 +41,9 @@ func legalTransition(from, to domain.RunStatus) bool {
 		// running run whose reason changes.
 		return from == domain.RunProvisioning || from == domain.RunNeedsAttention || from == domain.RunRunning
 	case domain.RunNeedsAttention:
-		// A live run stalls while the agent still has a container.
-		return from == domain.RunRunning || from == domain.RunNeedsAttention
+		// A live run stalls while the agent still has a container; a launch
+		// held to a carried start waits for its owner with none.
+		return from == domain.RunProvisioning || from == domain.RunRunning || from == domain.RunNeedsAttention
 	case domain.RunCompleted:
 		return from == domain.RunRunning || from == domain.RunNeedsAttention
 	case domain.RunFailed:

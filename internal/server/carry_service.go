@@ -10,12 +10,15 @@ import (
 
 // newCarry builds the carry service: the store, no marked run until the
 // carry marks exist, and no refusal sink beyond the carry_refusals rows.
-// Its requests show through the scheduler, and a GitHub connection closes
-// the member's login requests.
+// Its requests show through the scheduler, a GitHub connection closes the
+// member's login requests, and a held start asks its owner through it and
+// starts again through the scheduler.
 func (s *Server) newCarry() *carry.Service {
 	svc := carry.NewService(s.db, carry.NoMarks{}, nil)
 	svc.SetSessions(s.sched.CarrySessions())
+	svc.SetStarter(s.sched)
 	s.sched.SetCarryLoginWorked(svc.LoginWorked)
+	s.sched.SetCarryStarts(svc)
 	return svc
 }
 
