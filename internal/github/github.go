@@ -64,10 +64,20 @@ func New(homes *memberhome.Manager) *Service {
 // Credentials is server-only: callers must never persist or expose its token.
 // Each call verifies the active native account, rather than trusting a cached login.
 func (s *Service) Credentials(ctx context.Context, member domain.MemberID) (string, Account, error) {
+	return s.credentials(ctx, member, s.homes.ReadCredential)
+}
+
+// existingCredentials is Credentials that makes no home for a member who
+// has none.
+func (s *Service) existingCredentials(ctx context.Context, member domain.MemberID) (string, Account, error) {
+	return s.credentials(ctx, member, s.homes.ReadExistingCredential)
+}
+
+func (s *Service) credentials(ctx context.Context, member domain.MemberID, read func(domain.MemberID, string, int64) ([]byte, error)) (string, Account, error) {
 	if s.homes == nil {
 		return "", Account{}, errors.New("github: member homes unavailable")
 	}
-	data, err := s.homes.ReadCredential(member, credentialPath, credentialLimit)
+	data, err := read(member, credentialPath, credentialLimit)
 	if err != nil {
 		// Native file errors can contain attacker-controlled symlink destinations.
 		return "", Account{}, errors.New("github: cannot read native gh credentials safely")

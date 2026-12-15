@@ -134,6 +134,20 @@ func TestSignOutStopsTheNextPRRead(t *testing.T) {
 	}
 }
 
+// TestPRReadMakesNoHome: a member with no home reads no sign-in, and the
+// read leaves them without one.
+func TestPRReadMakesNoHome(t *testing.T) {
+	f := detailsGitHub(t, 3)
+	s, first := newTestService(t, "", f.serve)
+	home := filepath.Join(filepath.Dir(first), "member-2")
+	if _, _, err := s.MemberPullDetails(t.Context(), "member-2", "acme/app", 7, 0, pass); !errors.Is(err, ErrNoLogin) {
+		t.Fatalf("read without a home = %v, want no login", err)
+	}
+	if _, err := os.Stat(home); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("home after the read: %v, want none", err)
+	}
+}
+
 // TestAccountSwitchChangesReadAs: a read after the member switched their
 // GitHub account reads as the new one, with its token.
 func TestAccountSwitchChangesReadAs(t *testing.T) {

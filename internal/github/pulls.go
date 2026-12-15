@@ -51,7 +51,7 @@ func (s *Service) MemberPullDetails(ctx context.Context, member domain.MemberID,
 	if err := check(ctx); err != nil {
 		return Account{}, PullDetails{}, err
 	}
-	token, account, err := s.Credentials(ctx, member)
+	token, account, err := s.existingCredentials(ctx, member)
 	if err != nil {
 		return Account{}, PullDetails{}, err
 	}
