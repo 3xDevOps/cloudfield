@@ -2,10 +2,12 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -118,9 +120,16 @@ func newHeldWalk(t *testing.T, facts carrytest.HoldFacts) *heldWalk {
 // start runs a new push service on the store, as a server start does.
 func (w *heldWalk) start() {
 	w.t.Helper()
-	w.holder = &carry.Holder{Store: w.db, Wakes: w.facts, Events: w.facts, Passes: w.facts, Now: w.clock.now}
+	w.startWith(&carry.Holder{Store: w.db, Wakes: w.facts, Events: w.facts, Passes: w.facts, Now: w.clock.now})
+}
+
+// startWith runs a new push service on the store with holder, wired as the
+// server wires it.
+func (w *heldWalk) startWith(holder *carry.Holder) {
+	w.t.Helper()
+	w.holder = holder
 	svc, err := push.New(push.Config{Store: w.db, Bus: w.bus, Runs: noInputs{}, Budgets: w.costs,
-		KeyPath: filepath.Join(w.t.TempDir(), "vapid_key.pem"), Now: w.clock.now, Holds: carryHolds{w.holder}})
+		KeyPath: filepath.Join(w.t.TempDir(), "vapid_key.pem"), Now: w.clock.now, Holds: pushHolds(holder)})
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -199,6 +208,56 @@ func (w *heldWalk) released(why carry.Release) {
 		if time.Now().After(deadline) {
 			w.t.Fatal("the push of a released hold was not recorded")
 		}
+	}
+}
+
+// brokenHolds is a carry.HoldStore that fails every call and counts them.
+type brokenHolds struct{ calls atomic.Int64 }
+
+func (b *brokenHolds) fail() error {
+	b.calls.Add(1)
+	return errors.New("the hold store is unavailable")
+}
+
+func (b *brokenHolds) QuestionByID(context.Context, string) (*store.Question, error) {
+	return nil, b.fail()
+}
+func (b *brokenHolds) InsertCarryHold(context.Context, *store.CarryHold) error { return b.fail() }
+func (b *brokenHolds) GetCarryHold(context.Context, domain.MemberID, string) (*store.CarryHold, error) {
+	return nil, b.fail()
+}
+func (b *brokenHolds) HoldCarryToCap(context.Context, domain.MemberID, string) (bool, error) {
+	return false, b.fail()
+}
+func (b *brokenHolds) ReleaseCarryHolds(context.Context, store.CarryHoldRelease) ([]*store.CarryHold, error) {
+	return nil, b.fail()
+}
+func (b *brokenHolds) MarkCarryHoldPushed(context.Context, domain.MemberID, string, time.Time) error {
+	return b.fail()
+}
+func (b *brokenHolds) CarryHoldOwed(context.Context, domain.MemberID, string) (bool, error) {
+	return false, b.fail()
+}
+func (b *brokenHolds) DueCarryHolds(context.Context, time.Time, int) ([]*store.CarryHold, error) {
+	return nil, b.fail()
+}
+
+// With the Assistant's reads unwired, as on a server with
+// assistant-carry-answers off, the push path neither reads nor writes a
+// hold, and a need announced before a restart is not announced again.
+func TestPushWithCarryOffReadsNoHolds(t *testing.T) {
+	w := newHeldWalk(t, carrytest.HoldFacts{})
+	w.ask()
+	w.pushed()
+	if err := w.svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	broken := &brokenHolds{}
+	w.startWith(&carry.Holder{Store: broken, Now: w.clock.now})
+	w.publish()
+	w.notPushed()
+	if n := broken.calls.Load(); n != 0 {
+		t.Fatalf("the hold store was called %d times", n)
 	}
 }
 

@@ -101,6 +101,10 @@ type Holder struct {
 	Now     func() time.Time
 }
 
+// Wired reports whether h reads the wake status, event routes and grant a
+// hold needs; one that does not holds nothing.
+func (h *Holder) Wired() bool { return h.Wakes != nil && h.Events != nil && h.Passes != nil }
+
 func (h *Holder) now() time.Time {
 	if h.Now == nil {
 		return time.Now()
@@ -135,7 +139,7 @@ func (h *Holder) Decide(ctx context.Context, member domain.MemberID, run *domain
 		return HoldDecision{Code: CodeCarryRequest}, nil
 	case need.Request != nil && need.Request.Kind != "permission", need.Request == nil && need.Question == "":
 		return HoldDecision{Code: CodeNeedKind}, nil
-	case h.Wakes == nil || h.Events == nil || h.Passes == nil:
+	case !h.Wired():
 		return HoldDecision{Code: CodeUnwired}, nil
 	}
 	if need.Question != "" {

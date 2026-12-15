@@ -29,7 +29,7 @@ func init() {
 		}
 		holder := &carry.Holder{Store: holds}
 		cfg := push.Config{
-			Holds:     carryHolds{holder},
+			Holds:     pushHolds(holder),
 			Store:     st,
 			Bus:       d.Bus,
 			Runs:      d.Runs,
