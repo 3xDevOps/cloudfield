@@ -46,9 +46,9 @@ func (d *DB) ListMemoryEntries(ctx context.Context, member domain.MemberID, q me
 	defer rows.Close() //nolint:errcheck // read-only iteration
 	var out []memstore.Entry
 	for rows.Next() {
-		e, err := scanMemoryEntry(rows)
-		if err != nil {
-			return nil, page, fmt.Errorf("store: list memory: %w", err)
+		e, serr := scanMemoryEntry(rows)
+		if serr != nil {
+			return nil, page, fmt.Errorf("store: list memory: %w", serr)
 		}
 		out = append(out, e)
 	}
@@ -155,9 +155,9 @@ func (d *DB) SearchAssistantMemory(ctx context.Context, member domain.MemberID, 
 	defer rows.Close() //nolint:errcheck // read-only iteration
 	var cands []memstore.Entry
 	for rows.Next() {
-		e, err := scanMemoryEntry(rows)
-		if err != nil {
-			return nil, fmt.Errorf("store: search memory: %w", err)
+		e, serr := scanMemoryEntry(rows)
+		if serr != nil {
+			return nil, fmt.Errorf("store: search memory: %w", serr)
 		}
 		cands = append(cands, e)
 	}

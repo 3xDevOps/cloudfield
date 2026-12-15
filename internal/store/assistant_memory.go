@@ -332,9 +332,9 @@ func writeMemoryVersionTx(ctx context.Context, tx *sql.Tx, old, next memstore.En
 	if err != nil {
 		return memstore.Entry{}, fmt.Errorf("store: write memory version: %w", mapConstraint(err, ErrConflict))
 	}
-	if n, err := res.RowsAffected(); err != nil || n != 1 {
-		if err != nil {
-			return memstore.Entry{}, fmt.Errorf("store: write memory version: %w", err)
+	if n, rerr := res.RowsAffected(); rerr != nil || n != 1 {
+		if rerr != nil {
+			return memstore.Entry{}, fmt.Errorf("store: write memory version: %w", rerr)
 		}
 		return memstore.Entry{}, entryStale(old.ID)
 	}

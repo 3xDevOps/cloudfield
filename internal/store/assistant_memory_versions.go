@@ -153,12 +153,12 @@ func putRuleEntryTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, rul
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		w.ExpectedVersion = 0
-		e, err := putMemoryEntryTx(ctx, tx, member, "", w)
-		if err != nil {
-			return e, err
+		e, perr := putMemoryEntryTx(ctx, tx, member, "", w)
+		if perr != nil {
+			return e, perr
 		}
-		if _, err = tx.ExecContext(ctx, `UPDATE assistant_memory SET rule_id = ? WHERE member_id = ? AND id = ?`, ruleID, member, e.ID); err != nil {
-			return e, fmt.Errorf("store: put rule entry: %w", mapConstraint(err, ErrConflict))
+		if _, perr = tx.ExecContext(ctx, `UPDATE assistant_memory SET rule_id = ? WHERE member_id = ? AND id = ?`, ruleID, member, e.ID); perr != nil {
+			return e, fmt.Errorf("store: put rule entry: %w", mapConstraint(perr, ErrConflict))
 		}
 		e.RuleID = ruleID
 		return e, nil

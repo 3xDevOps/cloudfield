@@ -286,9 +286,9 @@ func memoryEdit(ctx context.Context, c memoryCall, p protocol.AssistantMemoryEdi
 		if p.Path == "" || p.ExpectedVersion != 0 {
 			return nil, invalidMemoryParams("id and expected_version are required; only a new entry takes a path, with expected_version 0")
 		}
-		kind, slug, err := memstore.ParsePath(p.Path)
-		if err != nil {
-			return nil, err
+		kind, slug, perr := memstore.ParsePath(p.Path)
+		if perr != nil {
+			return nil, perr
 		}
 		if !pageAddKinds[kind] {
 			return nil, memstore.ErrPageAddFolder
@@ -299,9 +299,9 @@ func memoryEdit(ctx context.Context, c memoryCall, p protocol.AssistantMemoryEdi
 		if reason != "" {
 			w.ReasonBy = memstore.ByPerson
 		}
-		e, err := c.s.cfg.Store.PutMemoryEntry(ctx, c.member, w)
-		if err != nil {
-			return nil, err
+		e, werr := c.s.cfg.Store.PutMemoryEntry(ctx, c.member, w)
+		if werr != nil {
+			return nil, werr
 		}
 		return memoryEntryResult(ctx, c, e)
 	}
@@ -424,11 +424,15 @@ func memorySearch(ctx context.Context, c memoryCall, p protocol.AssistantMemoryS
 }
 
 func memoryUndo(ctx context.Context, c memoryCall, p protocol.AssistantMemoryUndoParams) (any, error) {
-	e, err := c.s.cfg.Store.UndoMemoryWrite(ctx, c.member, p.ID, p.Version, c.device)
+	svc := c.s.cfg.Services.Assistant
+	if svc == nil {
+		return nil, errAssistantUnavailable
+	}
+	e, err := svc.UndoMemoryWrite(ctx, c.member, p.ID, p.Version, domain.DeviceID(c.device))
 	if err != nil {
 		return nil, err
 	}
-	return memoryEntryResult(ctx, c, e)
+	return protocol.AssistantMemoryEntryResult{Entry: e}, nil
 }
 
 func memoryReview(ctx context.Context, c memoryCall, p protocol.AssistantMemoryReviewParams) (any, error) {

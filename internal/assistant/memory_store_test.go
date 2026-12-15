@@ -104,8 +104,8 @@ func TestMemoryDeltaNamesStoredChanges(t *testing.T) {
 	if !strings.Contains(delta, "- added procedures/"+w.ID+" (") || strings.Contains(delta, "Release steps") {
 		t.Fatalf("delta after an Assistant write:\n%s", delta)
 	}
-	if again, _, err := files.delta(ctx, conv, f.a.m.id, false); err != nil || again != "" {
-		t.Fatalf("a change was told twice: %q, %v", again, err)
+	if again, _, derr := files.delta(ctx, conv, f.a.m.id, false); derr != nil || again != "" {
+		t.Fatalf("a change was told twice: %q, %v", again, derr)
 	}
 	if _, err = files.open(ctx, f.a.m.id, false, "open"); err != nil {
 		t.Fatal(err)

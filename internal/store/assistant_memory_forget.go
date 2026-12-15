@@ -210,10 +210,10 @@ func (d *DB) ExpireMemory(ctx context.Context, now time.Time) (int, error) {
 	}
 	var due []memstore.Entry
 	for rows.Next() {
-		e, err := scanMemoryEntry(rows)
-		if err != nil {
+		e, serr := scanMemoryEntry(rows)
+		if serr != nil {
 			_ = rows.Close()
-			return 0, fmt.Errorf("store: expire memory: %w", err)
+			return 0, fmt.Errorf("store: expire memory: %w", serr)
 		}
 		e.State = memstore.StateActive
 		due = append(due, e)
