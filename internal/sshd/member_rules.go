@@ -23,6 +23,9 @@ type MemberRuleService interface {
 	GetMemberRule(ctx context.Context, member domain.MemberID, id string) (*store.MemberRule, error)
 	MemberRuleEvents(ctx context.Context, member domain.MemberID, id string) ([]store.RuleEvent, error)
 	AddMemberRule(ctx context.Context, w store.RuleWrite) (*store.MemberRule, error)
+	ParkedPresentRule(ctx context.Context, member domain.MemberID, id, hash string) (store.PresentRequest, error)
+	AddMemberRuleFromRequest(ctx context.Context, w store.RuleWrite, id, hash string, nearest json.RawMessage) (*store.MemberRule, store.PresentRequest, error)
+	PresentRuleRequestsNaming(ctx context.Context, member domain.MemberID, ruleID string) ([]store.PresentRequest, error)
 	SetMemberRuleState(ctx context.Context, member domain.MemberID, id string, expected time.Time, state string, by store.RuleActor, now time.Time) (*store.MemberRule, error)
 	UndoMemberRule(ctx context.Context, member domain.MemberID, id string, by store.RuleActor, now time.Time) (*store.MemberRule, *store.MemberRule, error)
 	LiftRuleHold(ctx context.Context, member domain.MemberID, id string, by store.RuleActor) (*store.MemberRule, error)
@@ -185,7 +188,7 @@ func (s *Server) rulesAdd(svc MemberRuleService, ctx context.Context, member dom
 		return nil, errMemoryOff
 	}
 	if p.RequestID != "" {
-		return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: "request " + p.RequestID + " not found"}
+		return s.rulesAddRequest(svc, ctx, member, p)
 	}
 	w, err := s.typedRule(ctx, member, p.Words, p.Reason, p.Scope, p.Until)
 	if err != nil {
@@ -341,6 +344,9 @@ func (s *Server) rulesUndo(svc MemberRuleService, ctx context.Context, member do
 	}
 	v, err := s.ruleView(ctx, svc, member)
 	if err != nil {
+		return nil, err
+	}
+	if err = s.replaceRuleChips(ctx, svc, member, r.ID, protocol.PresentWithdrawn); err != nil {
 		return nil, err
 	}
 	out := protocol.RulesUndoResult{Rule: v.wire(r)}

@@ -41,7 +41,8 @@ func (s *Service) rule(ctx context.Context, c Call, r store.PresentRequest) (pro
 		}
 		r.State, r.Body, screen.RuleID = protocol.PresentShown, string(saved), got.RuleID
 	case protocol.PresentParked:
-		screen.Rule.Level, screen.Rule.PayloadHash = r.ContextLevel, r.PayloadHash
+		screen.Rule.Level, screen.Rule.PayloadHash, screen.Rule.ParkedBy = r.ContextLevel, r.PayloadHash, got.Reason
+		got.Reason = ""
 	case protocol.PresentRefused:
 		if got.Reason == "" {
 			got.Reason = "present: the rule was refused"

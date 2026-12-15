@@ -189,6 +189,8 @@ type member struct {
 	settings sync.Mutex
 	// mem is the memory tools' state of the conversation running.
 	mem memoryState
+	// rules counts the rule requests of the message running, under settings.
+	rules ruleTurn
 	// share orders turning view sharing off with the views it drops: a
 	// prompt holds it read-locked through its send.
 	share sync.RWMutex

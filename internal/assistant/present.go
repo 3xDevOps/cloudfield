@@ -33,7 +33,7 @@ func (c presentCaller) Call(ctx context.Context, method string, params json.RawM
 	}
 	origin, _ := c.m.turn()
 	msg, ok := c.prompt()
-	svc := present.Service{Store: c.s.cfg.Store, Memory: c.s.cfg.Memory,
+	svc := present.Service{Store: c.s.cfg.Store, Memory: c.s.cfg.Memory, Rules: c.s,
 		Record: func(ctx context.Context, _ domain.MemberID, sc protocol.Screen) (int64, error) {
 			return c.s.recordScreen(ctx, c.m, sc)
 		}}

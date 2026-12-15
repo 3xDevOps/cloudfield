@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -214,4 +215,44 @@ func ClosePresentRulesTx(ctx context.Context, tx *sql.Tx, member domain.MemberID
 		return nil, fmt.Errorf("store: close present rule requests: %w", err)
 	}
 	return out, nil
+}
+
+// ParkedPresentRule is ParkedPresentRuleTx outside a write.
+func (d *DB) ParkedPresentRule(ctx context.Context, member domain.MemberID, id, hash string) (PresentRequest, error) {
+	tx, err := d.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return PresentRequest{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	return ParkedPresentRuleTx(ctx, tx, member, id, hash)
+}
+
+// AddMemberRuleFromRequest saves w from the member's rule request id, still
+// parked under hash, and marks the request shown naming the rule and the
+// nearest predicate it offered, in one transaction.
+func (d *DB) AddMemberRuleFromRequest(ctx context.Context, w RuleWrite, id, hash string, nearest json.RawMessage) (*MemberRule, PresentRequest, error) {
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, PresentRequest{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	req, err := ParkedPresentRuleTx(ctx, tx, w.Member, id, hash)
+	if err != nil {
+		return nil, PresentRequest{}, err
+	}
+	r, err := d.addMemberRuleTx(ctx, tx, w)
+	if err != nil {
+		return nil, PresentRequest{}, err
+	}
+	body, err := json.Marshal(struct {
+		RuleID  string          `json:"rule_id"`
+		Nearest json.RawMessage `json:"nearest,omitempty"`
+	}{r.ID, nearest})
+	if err != nil {
+		return nil, PresentRequest{}, err
+	}
+	if err = SavePresentRuleTx(ctx, tx, w.Member, id, string(body)); err != nil {
+		return nil, PresentRequest{}, err
+	}
+	return r, req, tx.Commit()
 }

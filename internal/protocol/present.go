@@ -86,7 +86,8 @@ type PresentRuleReason struct {
 }
 
 // PresentRuleResult is what the rule saver decided. State is shown (saved),
-// parked (waits for the person's Save rule) or refused (Reason says why).
+// parked (waits for the person's Save rule; from the saver, Reason is its
+// ParkedBy value) or refused (Reason says why).
 type PresentRuleResult struct {
 	State       string `json:"state"`
 	RuleID      string `json:"rule_id,omitempty"`

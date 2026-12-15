@@ -115,3 +115,30 @@ func TestOverflowHeldAcrossForget(t *testing.T) {
 		t.Fatalf("gate rules = %+v, %v; want the held restriction until Lift", gate, err)
 	}
 }
+
+func TestForgetScrubsRuleRequests(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	m, ws := mustCreateMember(t, db), mustCreateWorkspace(t, db)
+	req := addParkedRule(t, db, m.ID, ws.ID, "k1")
+	r, _, err := db.AddMemberRuleFromRequest(ctx, judged(m.ID, "ask me about database migrations first"), req.ID, req.PayloadHash, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if named, nerr := db.PresentRuleRequestsNaming(ctx, m.ID, r.ID); nerr != nil || len(named) != 1 {
+		t.Fatalf("requests naming the saved rule = %v, %v", named, nerr)
+	}
+	e, err := db.GetMemoryEntry(ctx, m.ID, r.EntryID, memstore.AudiencePage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.ForgetMemoryEntry(ctx, m.ID, e.ID, e.Version, memstore.PurgeForget, "dev-phone",
+		func([]memstore.PurgedEntry) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.PresentRequestByKey(ctx, m.ID, "k1")
+	if err != nil || got.State != "closed" || got.Body != "{}" || got.Reason != "" || got.PayloadHash != "" {
+		t.Fatalf("the request after Forget = %+v, %v; want it closed with no words", got, err)
+	}
+}

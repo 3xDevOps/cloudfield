@@ -84,11 +84,36 @@ func holdRulesForPurgeTx(ctx context.Context, tx *sql.Tx, member domain.MemberID
 		if p.Kind != memstore.KindRule {
 			continue
 		}
-		if err := HoldRuleForForgetTx(ctx, tx, member, p.EntryID); err != nil {
+		ids, err := ruleIDsOfEntryTx(ctx, tx, member, p.EntryID)
+		if err != nil {
+			return err
+		}
+		if err = HoldRuleForForgetTx(ctx, tx, member, p.EntryID); err != nil {
+			return err
+		}
+		if _, err = ClosePresentRulesTx(ctx, tx, member, ids, time.Now()); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// ruleIDsOfEntryTx is every rule of the member kept in entry, edits included.
+func ruleIDsOfEntryTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, entry string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM member_rules WHERE member_id = ? AND entry_id = ?`, member, entry)
+	if err != nil {
+		return nil, fmt.Errorf("store: rules of entry %s: %w", entry, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("store: rules of entry %s: %w", entry, err)
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 // rulesKeepRestrictionTx is whether forgetting the rules ruleIDs keeps a

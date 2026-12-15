@@ -677,6 +677,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	s.assistant = assistant.New(assistantCfg)
 	sshCfg.Services.Assistant = s.assistant
 	sshCfg.RewriteMemoryFiles = s.assistant.RewriteMemoryFiles
+	sshCfg.RecordScreens = s.assistant.RecordScreens
 	sshCfg.Services.Disk = s.disk
 	sshCfg.Services.Preferences = preferences
 	sshCfg.EdgeReviewer = cfg.EdgeReviewer

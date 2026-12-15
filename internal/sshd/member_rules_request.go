@@ -1,0 +1,100 @@
+package sshd
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"fmt"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/memberrule"
+	"github.com/3xDevOps/cloudfield/internal/present"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+)
+
+// rulesAddRequest saves the rule of the member's parked rule request on the
+// person's Save rule: the stored body is checked again and saved with its
+// predicate, and the request's chip is replaced by the saved rule.
+func (s *Server) rulesAddRequest(svc MemberRuleService, ctx context.Context, member domain.MemberID, p protocol.RulesAddParams) (any, error) {
+	if _, ok := s.PersonPresent(ctx); !ok {
+		return nil, errNoDevice
+	}
+	if p.Words != "" || p.Reason != "" || p.Scope != nil || p.Until != nil {
+		return nil, &memberrule.FieldError{Field: "request_id", Reason: "saves the request as the person read it: leave out words, reason, scope and until"}
+	}
+	req, err := svc.ParkedPresentRule(ctx, member, p.RequestID, p.PayloadHash)
+	if err != nil {
+		return nil, err
+	}
+	var body protocol.PresentRuleBody
+	if err = json.Unmarshal([]byte(req.Body), &body); err != nil {
+		return nil, fmt.Errorf("rule request %s: %w", req.ID, err)
+	}
+	if err = memberrule.CheckDirection(body.Direction); err != nil {
+		return nil, err
+	}
+	reason := ""
+	if body.Reason != nil {
+		reason = cmp.Or(body.Reason.Quote, body.Reason.Summary)
+	}
+	w, err := s.typedRule(ctx, member, body.Words, reason, &body.Scope, body.Until)
+	if err != nil {
+		return nil, err
+	}
+	w.Source, w.SourceRef, w.Merges = "message", req.ID, p.Merges
+	if body.Reason != nil && body.Reason.Summary != "" {
+		w.ReasonBy = "assistant"
+	}
+	if body.Predicate != nil {
+		if err = memberrule.Validate(*body.Predicate); err != nil {
+			return nil, err
+		}
+		if w.Predicate, err = json.Marshal(body.Predicate); err != nil {
+			return nil, err
+		}
+	}
+	var nearest json.RawMessage
+	if body.Nearest != nil {
+		if nearest, err = json.Marshal(body.Nearest); err != nil {
+			return nil, err
+		}
+	}
+	r, req, err := svc.AddMemberRuleFromRequest(ctx, w, req.ID, p.PayloadHash, nearest)
+	if err != nil {
+		return nil, err
+	}
+	v, err := s.ruleView(ctx, svc, member)
+	if err != nil {
+		return nil, err
+	}
+	wr := v.wire(r)
+	if err = s.recordScreens(ctx, member, []protocol.Screen{present.Replaced(req, protocol.PresentShown, r.ID,
+		&protocol.ScreenRule{Words: wr.Words, Sentence: wr.Sentence, Enforcement: wr.Enforcement})}); err != nil {
+		return nil, err
+	}
+	return protocol.MemberRuleResult{Rule: wr}, nil
+}
+
+// replaceRuleChips replaces the chip of every saved request naming rule
+// with one in state.
+func (s *Server) replaceRuleChips(ctx context.Context, svc MemberRuleService, member domain.MemberID, rule, state string) error {
+	reqs, err := svc.PresentRuleRequestsNaming(ctx, member, rule)
+	if err != nil {
+		return err
+	}
+	screens := make([]protocol.Screen, 0, len(reqs))
+	for _, req := range reqs {
+		screens = append(screens, present.Replaced(req, state, rule, nil))
+	}
+	return s.recordScreens(ctx, member, screens)
+}
+
+func (s *Server) recordScreens(ctx context.Context, member domain.MemberID, screens []protocol.Screen) error {
+	if len(screens) == 0 || s.cfg.RecordScreens == nil {
+		return nil
+	}
+	if err := s.cfg.RecordScreens(ctx, member, screens); err != nil {
+		return fmt.Errorf("the rule changed, but its chip in the conversation was not updated: %w", err)
+	}
+	return nil
+}
