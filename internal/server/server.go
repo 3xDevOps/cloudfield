@@ -679,7 +679,10 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		AssistantMemory:      cfg.AssistantMemory,
 	}
 	if cfg.AssistantTeam {
-		sshCfg.PeerPreview = teamPreview(store.PeerPolicyStore{DB: s.db, Now: time.Now, SignedIn: teamSignIn(s.sched.AssistantLoginFound)})
+		policy := store.PeerPolicyStore{DB: s.db, Now: time.Now, SignedIn: teamSignIn(s.sched.AssistantLoginFound)}
+		sshCfg.PeerPreview = teamPreview(policy)
+		sshCfg.PeerSuggestions = teamSuggestions(policy)
+		sshCfg.PeerResolveSuggestion = policy.ResolveSuggestion
 	}
 	assistantCfg := assistant.Config{
 		Dir:             filepath.Join(cfg.DataDir, "assistant"),

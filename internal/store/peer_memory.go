@@ -116,29 +116,39 @@ func sharedQuotes(ctx context.Context, tx *sql.Tx, owner domain.MemberID, ws dom
 	}
 	var out []peer.Quote
 	for _, e := range entries {
-		if memstore.NeverShareable(e) != nil {
-			continue
+		q, ok, err := peerEntryQuote(ctx, tx, e)
+		if err != nil {
+			return nil, err
 		}
-		if end := e.UntilEvent; end != nil {
-			var status domain.RunStatus
-			err := tx.QueryRowContext(ctx, `SELECT status FROM visible_runs WHERE id=? AND workspace_id=? AND member_id=?`, end.RunID, ws, owner).Scan(&status)
-			if errors.Is(err, sql.ErrNoRows) {
-				continue
-			}
-			if err != nil {
-				return nil, fmt.Errorf("store: check memory end event: %w", err)
-			}
-			if !status.Valid() || status == domain.RunMerged || end.Kind == memstore.UntilSessionEnded && status.Terminal() {
-				continue
-			}
+		if ok {
+			out = append(out, q)
 		}
-		trust := memstore.LevelTeam
-		if e.Trust == memstore.LevelOutside {
-			trust = e.Trust
-		}
-		out = append(out, peer.Quote{ID: e.ID, Version: strconv.Itoa(e.Version), Body: e.Body, SourceKind: e.SourceKind, WrittenBy: e.WrittenBy, UpdatedAt: e.UpdatedAt, Trust: string(trust)})
 	}
 	return out, nil
+}
+
+func peerEntryQuote(ctx context.Context, tx *sql.Tx, e memstore.Entry) (peer.Quote, bool, error) {
+	if memstore.NeverShareable(e) != nil {
+		return peer.Quote{}, false, nil
+	}
+	if end := e.UntilEvent; end != nil {
+		var status domain.RunStatus
+		err := tx.QueryRowContext(ctx, `SELECT status FROM visible_runs WHERE id=? AND workspace_id=? AND member_id=?`, end.RunID, e.WorkspaceID, e.Member).Scan(&status)
+		if errors.Is(err, sql.ErrNoRows) {
+			return peer.Quote{}, false, nil
+		}
+		if err != nil {
+			return peer.Quote{}, false, fmt.Errorf("store: check memory end event: %w", err)
+		}
+		if !status.Valid() || status == domain.RunMerged || end.Kind == memstore.UntilSessionEnded && status.Terminal() {
+			return peer.Quote{}, false, nil
+		}
+	}
+	trust := memstore.LevelTeam
+	if e.Trust == memstore.LevelOutside {
+		trust = e.Trust
+	}
+	return peer.Quote{ID: e.ID, Version: strconv.Itoa(e.Version), Body: e.Body, SourceKind: e.SourceKind, WrittenBy: e.WrittenBy, UpdatedAt: e.UpdatedAt, Trust: string(trust)}, true, nil
 }
 
 func (s PeerPolicyStore) quoteReach(ctx context.Context, tx *sql.Tx, p peer.Record) ([]any, error) {
@@ -208,6 +218,8 @@ func (s PeerPolicyStore) quoteReach(ctx context.Context, tx *sql.Tx, p peer.Reco
 	}
 	return reach, nil
 }
+
+var errEmptySearch = fmt.Errorf("store: no shared quote: %w", peer.ErrUnavailable)
 
 // Lookup reads an admitted reservation in Snapshot. Pass its observations
 // to Finish even when the search returned no quotes.
@@ -361,7 +373,7 @@ func (s PeerPolicyStore) quotes(ctx context.Context, tx *sql.Tx, p peer.Record, 
 		return peer.Answer{}, reads, err
 	}
 	if len(facts.Quotes) == 0 {
-		return peer.Answer{}, reads, peer.ErrUnavailable
+		return peer.Answer{}, reads, errEmptySearch
 	}
 	return answer, reads, nil
 }

@@ -4226,6 +4226,34 @@ BEGIN
 	);
 END;
 `,
+	// v177: only the owner's device matches a completed empty search.
+	`
+ALTER TABLE peer_request ADD COLUMN suggestion_id TEXT;
+ALTER TABLE peer_request ADD COLUMN suggestion_version INTEGER CHECK (suggestion_version > 0);
+ALTER TABLE peer_request ADD COLUMN suggestion_disposition TEXT CHECK (
+	(suggestion_disposition IS NULL OR suggestion_disposition = 'empty')
+		AND suggestion_id IS NULL AND suggestion_version IS NULL
+	OR suggestion_disposition IS NOT NULL AND suggestion_disposition IN ('offered','dismissed')
+		AND suggestion_id IS NOT NULL AND suggestion_version IS NOT NULL
+);
+CREATE INDEX peer_suggestion_entry ON peer_request(suggestion_id, suggestion_version) WHERE suggestion_id IS NOT NULL;
+CREATE TRIGGER peer_suggestion_changed AFTER UPDATE OF version, share, state, workspace_id, member_id, slug ON assistant_memory
+BEGIN
+	UPDATE peer_request SET suggestion_id=NULL, suggestion_version=NULL, suggestion_disposition=NULL
+		WHERE suggestion_id=OLD.id;
+END;
+CREATE TRIGGER peer_suggestion_removed AFTER DELETE ON assistant_memory
+BEGIN
+	UPDATE peer_request SET suggestion_id=NULL, suggestion_version=NULL, suggestion_disposition=NULL
+		WHERE suggestion_id=OLD.id;
+END;
+CREATE TRIGGER peer_suggestion_stopped AFTER UPDATE OF revoked, delivery_stopped ON peer_request
+WHEN (NEW.revoked OR NEW.delivery_stopped) AND NEW.suggestion_disposition IS NOT NULL
+BEGIN
+	UPDATE peer_request SET suggestion_id=NULL, suggestion_version=NULL, suggestion_disposition=NULL
+		WHERE id=NEW.id;
+END;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

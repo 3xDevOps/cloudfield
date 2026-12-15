@@ -55,7 +55,12 @@ func (d *DB) ReachedWorkspaces(ctx context.Context, member domain.MemberID) ([]d
 // shareable. Shareable is refused for an entry NeverShareable names and
 // for a workspace the owner does not reach now.
 func (d *DB) SetMemoryShare(ctx context.Context, member domain.MemberID, id string, share memstore.Share, expectVersion int, device string) (memstore.Entry, error) {
-	_, cur, err := d.changeMemoryEntry(ctx, member, id, expectVersion, func(tx *sql.Tx, e memstore.Entry) (memstore.Entry, string, error) {
+	_, cur, err := d.changeMemoryEntry(ctx, member, id, expectVersion, d.memoryShareChange(ctx, member, share, device), memstore.ByPerson, device)
+	return cur, err
+}
+
+func (d *DB) memoryShareChange(ctx context.Context, member domain.MemberID, share memstore.Share, device string) func(*sql.Tx, memstore.Entry) (memstore.Entry, string, error) {
+	return func(tx *sql.Tx, e memstore.Entry) (memstore.Entry, string, error) {
 		switch share {
 		case memstore.ShareMine:
 			if e.Kind == memstore.KindPrivate {
@@ -91,8 +96,7 @@ func (d *DB) SetMemoryShare(ctx context.Context, member domain.MemberID, id stri
 			return e, memstore.ChangeShare, nil
 		}
 		return e, "", &memstore.ShareRefusal{Reason: "share must be mine or shareable"}
-	}, memstore.ByPerson, device)
-	return cur, err
+	}
 }
 
 // SharedMemoryEntries returns owner's active, shareable entries scoped to

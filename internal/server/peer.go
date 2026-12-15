@@ -52,6 +52,29 @@ func teamPreview(policy store.PeerPolicyStore) sshd.PeerPreviewFunc {
 		if q.ID != id || q.Version != strconv.Itoa(version) {
 			return nil, peer.ErrUnavailable
 		}
-		return &protocol.PeerPreviewQuote{ID: q.ID, Version: version, Body: q.Body, SourceKind: q.SourceKind, WrittenBy: q.WrittenBy, UpdatedAt: q.UpdatedAt}, nil
+		quote := teamQuote(*q, version)
+		return &quote, nil
+	}
+}
+
+func teamQuote(q peer.Quote, version int) protocol.PeerPreviewQuote {
+	return protocol.PeerPreviewQuote{ID: q.ID, Version: version, Body: q.Body, SourceKind: q.SourceKind, WrittenBy: q.WrittenBy, UpdatedAt: q.UpdatedAt}
+}
+
+func teamSuggestions(policy store.PeerPolicyStore) sshd.PeerSuggestionsFunc {
+	return func(ctx context.Context, d peer.Device, ws domain.WorkspaceID) ([]protocol.PeerSuggestion, error) {
+		items, err := policy.Suggestions(ctx, d, ws)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]protocol.PeerSuggestion, 0, len(items))
+		for _, item := range items {
+			v, err := strconv.Atoi(item.Quote.Version)
+			if err != nil || v < 1 || strconv.Itoa(v) != item.Quote.Version {
+				return nil, peer.ErrUnavailable
+			}
+			out = append(out, protocol.PeerSuggestion{Workspace: item.Workspace, Topic: item.Topic, Quote: teamQuote(item.Quote, v)})
+		}
+		return out, nil
 	}
 }

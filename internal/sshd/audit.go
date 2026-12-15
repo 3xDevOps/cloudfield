@@ -228,6 +228,11 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 			return
 		}
 	}
+	switch method {
+	case protocol.MethodAssistantMemoryPeerSuggestions, protocol.MethodAssistantMemoryPeerResolveSuggestion:
+		// Share choices are recorded with the memory version.
+		params, result = nil, nil
+	}
 	via, connector, client := auditVia(ctx)
 	scopes, listed := connectorMethodScopes[method]
 	write := (!listed || !slices.Equal(scopes, scopeRead)) && !assistantReads[method]

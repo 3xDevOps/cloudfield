@@ -362,6 +362,10 @@ func savePeerAnswer(ctx context.Context, tx *sql.Tx, p peer.Record, reads []peer
 // Finish publishes a server answer. A nil answer records a completed lookup
 // with no result. Only the initiating turn can finish the reservation.
 func (s PeerStore) Finish(ctx context.Context, b peer.Binding, id string, reads []peer.Read, answer *peer.Answer) error {
+	return s.finish(ctx, b, id, reads, answer, false)
+}
+
+func (s PeerStore) finish(ctx context.Context, b peer.Binding, id string, reads []peer.Read, answer *peer.Answer, emptySearch bool) error {
 	if s.Check == nil {
 		return peer.ErrInvalid
 	}
@@ -409,6 +413,10 @@ func (s PeerStore) Finish(ctx context.Context, b peer.Binding, id string, reads 
 			now = s.Now().UTC()
 			if policyErr != nil || !now.Before(*p.ExpiresAt) {
 				answer = nil
+			} else if emptySearch && answer == nil && s.DB.memory.team.Load() {
+				if err = markPeerEmpty(ctx, tx, p.Record); err != nil {
+					return err
+				}
 			}
 		}
 		if err = savePeerAnswer(ctx, tx, p.Record, reads, answer, now); err != nil {

@@ -81,6 +81,10 @@ not used`. Its buttons:
   fit in a 4 KiB answer. Rules stay personal.
 - Unsharing or forgetting an entry removes saved answers that used it,
   including reused answers. Words already delivered cannot be recalled.
+- **Review share suggestions** lets you check a proposed quote for a
+  future lookup. Only you see it. **Share it** shares that version in
+  the named workspace. **Not this one** dismisses the suggestion for
+  that version. Neither choice sends a reply to the earlier request.
 - **Forget** is below.
 
 **New entry** in Procedures, Context or Private asks for a name of `a-z`,

@@ -804,6 +804,11 @@ teammate's Assistant can receive a whole quote from a version you marked
 **Preview as teammate** shows the quote. Unsharing or forgetting an entry
 removes saved answers that used it. This cannot recall text already delivered.
 
+After a lookup finds no quote, you can check for a matching **Mine**
+entry on your signed-in device. Only your device receives a proposed
+quote. The server records the entry ID, version and choice with the
+request. Sharing applies to future requests.
+
 Only you change entries and rules, in the Cloudfield app or CLI on a
 signed-in device. Any other caller gets
 `memory is changed only by you in the Cloudfield app or CLI on a signed-in device`

@@ -33,7 +33,7 @@ func (s PeerPolicyStore) AskShared(ctx context.Context, b peer.Binding, r peer.R
 	}()
 	db := PeerStore{DB: s.DB, Now: s.Now, Check: func(ctx context.Context, tx *sql.Tx, caller peer.Binding, p peer.Record, a, owner permissions.Actor, reads []peer.Read) error {
 		if err := authorize(ctx, tx, caller, p, a, owner, reads); err != nil {
-			if errors.Is(err, peer.ErrUnavailable) {
+			if errors.Is(err, peer.ErrUnavailable) && (p.Binding != caller || p.State != "pending") {
 				return refused
 			}
 			return err
@@ -64,7 +64,7 @@ func (s PeerPolicyStore) AskShared(ctx context.Context, b peer.Binding, r peer.R
 	} else if !errors.Is(err, peer.ErrUnavailable) {
 		return PeerReceipt{}, err
 	}
-	if err = db.Finish(ctx, b, rec.ID, reads, publish); err != nil {
+	if err = db.finish(ctx, b, rec.ID, reads, publish, errors.Is(err, errEmptySearch)); err != nil {
 		return PeerReceipt{}, err
 	}
 	return db.Result(ctx, b, rec.ID)

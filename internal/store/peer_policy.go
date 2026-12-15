@@ -319,7 +319,8 @@ func (s PeerPolicyStore) SetMute(ctx context.Context, d peer.Device, ws domain.W
 // separately erases evidence from the participants' history.
 func (s PeerPolicyStore) stopDelivery(ctx context.Context, tx *sql.Tx, scope string, args ...any) error {
 	if _, err := tx.ExecContext(ctx, `UPDATE peer_request SET delivery_stopped=1
-		WHERE state IN ('answered','person_answered') AND delivery_stopped=0 AND `+scope, args...); err != nil {
+		WHERE (state IN ('answered','person_answered') OR (state='unavailable' AND suggestion_disposition IS NOT NULL))
+		AND delivery_stopped=0 AND `+scope, args...); err != nil {
 		return err
 	}
 	at := s.Now()

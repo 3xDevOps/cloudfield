@@ -1,6 +1,8 @@
 package server
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -11,6 +13,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/memstore"
 	"github.com/3xDevOps/cloudfield/internal/peer"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -134,5 +137,35 @@ func TestPeerPreviewUsesSignedInOwnerAndSharedVersion(t *testing.T) {
 	signed = false
 	if q, err := preview(ctx, device, ws.ID, entry.ID, entry.Version); q != nil || !errors.Is(err, peer.ErrUnavailable) {
 		t.Fatalf("signed out = %+v, %v", q, err)
+	}
+}
+
+func TestTeamRestartClosesPendingLookups(t *testing.T) {
+	s, root, owner, ws := newWorkspaceDeletionServer(t)
+	ctx := t.Context()
+	to := memoryMember(t, s, "Blair")
+	if err := s.db.GrantWorkspace(ctx, ws.ID, to, owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Keep the request clock fixed so a slow restart cannot expire it in Result.
+	now := time.Now().UTC()
+	db := store.PeerStore{DB: s.db, Now: func() time.Time { return now }, Check: func(_ context.Context, _ *sql.Tx, _ peer.Binding, _ peer.Record, _, _ permissions.Actor, _ []peer.Read) error {
+		return nil
+	}}
+	b := peer.Binding{Member: owner.ID, Turn: "turn-a"}
+	r := peer.Request{Workspace: ws.ID, To: to, Kind: "preference", Topic: "queue", Key: "ask-1"}
+	got, fresh, err := db.Reserve(ctx, b, r)
+	if err != nil || !fresh || got.State != "pending" {
+		t.Fatalf("reserve %+v, %v", got, err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restarted := memoryServer(t, root, true)
+	t.Cleanup(func() { _ = restarted.Close() })
+	db.DB = restarted.db
+	receipt, err := db.Result(ctx, b, got.ID)
+	if err != nil || receipt.State != "unavailable" || receipt.ExpiresAt != nil || receipt.Answer != nil {
+		t.Fatalf("restart %+v, %v", receipt, err)
 	}
 }
