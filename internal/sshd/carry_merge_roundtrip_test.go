@@ -16,11 +16,17 @@ type mergerFunc func(context.Context, carry.Request) (string, error)
 
 func (f mergerFunc) MergePR(ctx context.Context, r carry.Request) (string, error) { return f(ctx, r) }
 
-// TestCarryMergeRequestRoundTrip: the merge request a carried session raises
-// stores the repository, number, head, base, login and method it showed. A
-// tap after the pull request changed merges nothing, withdraws that request
-// and pushes a new one that shows the change.
-func TestCarryMergeRequestRoundTrip(t *testing.T) {
+// realCarryEnv is carryPREnv with the real carry service on the test store
+// in place of the fake: the run is marked carried, its sandbox started
+// confined, and it has pull request #12 in acme/app on record.
+type realCarryEnv struct {
+	carryPREnv
+	svc      *carry.Service
+	sessions *carrytest.Sessions
+}
+
+func newRealCarryEnv(t *testing.T) realCarryEnv {
+	t.Helper()
 	c := newCarryPREnv(t, true)
 	ctx := t.Context()
 	marks := &carrytest.Marks{}
@@ -37,12 +43,50 @@ func TestCarryMergeRequestRoundTrip(t *testing.T) {
 		State: "open", HeadBranch: "aether/run-x-do-things", BaseBranch: "main", ObservedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
+	return realCarryEnv{carryPREnv: c, svc: svc, sessions: sessions}
+}
 
-	asked, perr := c.session(t, protocol.MethodCarryPRMerge, protocol.CarryPRMergeParams{Method: "merge"})
+// ask has the session ask to merge #12 and returns the request's id.
+func (e realCarryEnv) ask(t *testing.T) string {
+	t.Helper()
+	asked, perr := e.session(t, protocol.MethodCarryPRMerge, protocol.CarryPRMergeParams{Method: "merge"})
 	if perr != nil || asked.Requested == "" {
 		t.Fatalf("merge request: %+v, %+v", asked, perr)
 	}
-	stored, err := svc.Get(ctx, asked.Requested)
+	return asked.Requested
+}
+
+// tap is the owner allowing request id from their own connection.
+func (e realCarryEnv) tap(t *testing.T, id string) (carry.Request, error) {
+	t.Helper()
+	return e.svc.Decide(e.person(t), e.run.ID, id, true, carry.Caller{Member: e.member.ID, Device: "dev-laptop", Person: true})
+}
+
+// waiting is the run's waiting requests of kind.
+func (e realCarryEnv) waiting(t *testing.T, kind carry.RequestKind) []carry.Request {
+	t.Helper()
+	all, err := e.svc.Waiting(t.Context(), e.run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []carry.Request
+	for _, r := range all {
+		if r.Kind == kind {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// TestCarryMergeRequestRoundTrip: the merge request a carried session raises
+// stores the repository, number, head, base, login and method it showed. A
+// tap after the pull request changed merges nothing, withdraws that request
+// and pushes a new one that shows the change.
+func TestCarryMergeRequestRoundTrip(t *testing.T) {
+	e := newRealCarryEnv(t)
+	ctx := t.Context()
+	id := e.ask(t)
+	stored, err := e.svc.Get(ctx, id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,31 +97,30 @@ func TestCarryMergeRequestRoundTrip(t *testing.T) {
 	if got := shown(stored); got != want {
 		t.Fatalf("stored %+v, want %+v", got, want)
 	}
-	if pushes := sessions.Pushes(); len(pushes) != 1 || pushes[0].ID != asked.Requested || pushes[0].To != c.member.ID {
+	if pushes := e.sessions.Pushes(); len(pushes) != 1 || pushes[0].ID != id || pushes[0].To != e.member.ID {
 		t.Fatalf("pushes = %+v", pushes)
 	}
 
-	c.github.snap.BaseRef = "dev"
-	person := context.WithValue(ctx, connIdentityKey{}, connIdentity{member: c.member.ID, device: "dev-laptop"})
-	if _, err = svc.Decide(person, c.run.ID, asked.Requested, true, carry.Caller{Member: c.member.ID, Device: "dev-laptop", Person: true}); err != nil {
+	e.github.snap.BaseRef = "dev"
+	if _, err = e.tap(t, id); err != nil {
 		t.Fatalf("tap: %v", err)
 	}
-	if made := c.forge.made(); len(made) != 0 {
+	if made := e.forge.made(); len(made) != 0 {
 		t.Fatalf("a changed pull request was merged: %v", made)
 	}
-	old, err := svc.Get(ctx, asked.Requested)
+	old, err := e.svc.Get(ctx, id)
 	if err != nil || old.State != carry.RequestWithdrawn {
 		t.Fatalf("the tapped request is %+v, %v; want withdrawn", old, err)
 	}
-	waiting, err := svc.Waiting(ctx, c.run.ID)
-	if err != nil || len(waiting) != 1 || waiting[0].ID == asked.Requested {
-		t.Fatalf("waiting = %+v, %v", waiting, err)
+	waiting := e.waiting(t, carry.RequestMerge)
+	if len(waiting) != 1 || waiting[0].ID == id {
+		t.Fatalf("waiting = %+v", waiting)
 	}
 	want.Base = "dev"
 	if got := shown(waiting[0]); got != want {
 		t.Fatalf("the new request shows %+v, want %+v", got, want)
 	}
-	if pushes := sessions.Pushes(); len(pushes) != 2 || pushes[1].ID != waiting[0].ID || pushes[1].To != c.member.ID {
+	if pushes := e.sessions.Pushes(); len(pushes) != 2 || pushes[1].ID != waiting[0].ID || pushes[1].To != e.member.ID {
 		t.Fatalf("pushes = %+v; want the new request pushed", pushes)
 	}
 }

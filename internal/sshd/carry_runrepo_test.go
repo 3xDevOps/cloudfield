@@ -26,14 +26,16 @@ type carryFake struct {
 	mu        sync.Mutex
 	confined  bool
 	forwarded string
-	lifted    bool
-	owner     domain.MemberID
-	askErr    error
-	requests  []string
-	shown     carry.Request
-	withdrawn []string
-	waiting   []carry.Request
-	seq       int
+	// forwardedTo is the GitHub repository the head was forwarded to.
+	forwardedTo string
+	lifted      bool
+	owner       domain.MemberID
+	askErr      error
+	requests    []string
+	shown       carry.Request
+	withdrawn   []string
+	waiting     []carry.Request
+	seq         int
 	// liftMu stands for the lock a lift and its undo take.
 	liftMu sync.Mutex
 }
@@ -50,10 +52,10 @@ func (f *carryFake) Confined(context.Context, domain.RunID) (bool, error) {
 	return f.confined, nil
 }
 
-func (f *carryFake) Forwarded(context.Context, domain.RunID, domain.WorkspaceID, string) (string, error) {
+func (f *carryFake) Forwarded(context.Context, domain.RunID, domain.WorkspaceID, string) (string, string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.forwarded, nil
+	return f.forwarded, f.forwardedTo, nil
 }
 
 func (f *carryFake) Lifted(context.Context, domain.RunID) (bool, error) {
@@ -181,7 +183,7 @@ type carryPREnv struct {
 func newCarryPREnv(t *testing.T, confined bool) carryPREnv {
 	t.Helper()
 	fixture, _ := newNativeRepoFixture(t)
-	c := carryPREnv{carry: &carryFake{confined: confined}, forge: &forgeFake{created: true}, github: newGitHubRepositoryFixture(), execs: &[]string{}, dir: fixture.dir}
+	c := carryPREnv{carry: &carryFake{confined: confined, forwardedTo: "acme/app"}, forge: &forgeFake{created: true}, github: newGitHubRepositoryFixture(), execs: &[]string{}, dir: fixture.dir}
 	c.github.snap = githubservice.Snapshot{Repo: "acme/app", Number: 12, State: "open", URL: "https://github.com/acme/app/pull/12", HeadSHA: carryHead,
 		HeadRef: "aether/run-x-do-things", BaseRef: "main"}
 	c.testEnv = newTestEnv(t, func(cfg *Config) {
@@ -255,7 +257,7 @@ func TestCarryPRMethodsGateWalk(t *testing.T) {
 		t.Fatalf("opened = %+v, %+v", opened, perr)
 	}
 	target := c.forge.targets[len(c.forge.targets)-1]
-	if target != (forgewrite.Target{Repository: "acme/app", HeadBranch: "aether/run-x-do-things", BaseBranch: "main", Member: c.run.HomeMember(), Run: c.run.ID}) {
+	if target != (forgewrite.Target{Repository: "acme/app", HeadBranch: "aether/run-x-do-things", BaseBranch: "main", Head: carryHead, Member: c.run.HomeMember(), Run: c.run.ID}) {
 		t.Fatalf("create target = %+v", target)
 	}
 	recorded, err := c.store.RunPullRequests(t.Context(), c.run.ID)
