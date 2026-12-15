@@ -14,7 +14,7 @@ import (
 
 // knowledgeCaller is the server of a member's Assistant: it writes
 // knowledge cards with the text it is sent, pinned to scope workspace, and
-// reads the workspace with knowledge as switch and the member as role.
+// reads their facts with knowledge as switch and the member as role.
 type knowledgeCaller struct {
 	fakeCaller
 	mu   sync.Mutex
@@ -36,12 +36,16 @@ func (c *knowledgeCaller) Call(ctx context.Context, method string, params json.R
 	defer c.mu.Unlock()
 	switch method {
 	case protocol.MethodDailyKnowledgeCard:
-		p, _ := protocol.DecodeParams[protocol.KnowledgeWriteParams](params)
-		p.Text, p.Scope = strings.TrimSpace(p.Text), "workspace"
-		raw, _ := json.Marshal(protocol.DailyKnowledgeCardResult{Params: p, Card: knowledgeCard(p.Text)})
-		return raw, nil
-	case protocol.MethodWorkspaceGet:
-		raw, _ := json.Marshal(protocol.WorkspaceGetResult{Workspace: protocol.Workspace{ID: "ws-1", Name: "shop", Knowledge: c.on, Role: c.role}})
+		p, _ := protocol.DecodeParams[protocol.DailyKnowledgeCardParams](params)
+		if p.Facts {
+			on := map[bool]string{true: "on", false: "off"}[c.on]
+			raw, _ := json.Marshal(protocol.DailyKnowledgeCardResult{Params: p.Proposal, Card: protocol.DailyCard{Facts: []protocol.DailyFact{
+				{Name: "knowledge_switch", Label: "Knowledge in the workspace", Value: on}, {Name: "role", Label: "Your role in the workspace", Value: c.role}}}})
+			return raw, nil
+		}
+		w := p.Proposal
+		w.Text, w.Scope = strings.TrimSpace(w.Text), "workspace"
+		raw, _ := json.Marshal(protocol.DailyKnowledgeCardResult{Params: w, Card: knowledgeCard(w.Text)})
 		return raw, nil
 	case protocol.MethodDailyKnowledgeRead:
 		return json.RawMessage(`{"items":[{"id":"k-1","type":"rule","title":"","body":"run the tests ` + screenToken + `","state":"active","version":1,"workspace_id":"ws-1","scope":"workspace","source":"member","created_at":"x","updated_at":"y"}]}`), nil

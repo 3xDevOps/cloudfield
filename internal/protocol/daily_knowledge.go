@@ -40,6 +40,13 @@ type DailyKnowledgeReadResult struct {
 	Versions []KnowledgeVersion `json:"versions,omitempty"`
 }
 
+// DailyKnowledgeCardParams asks for the card of Proposal or, with Facts,
+// only the facts its card pins, read as they are now whatever they are.
+type DailyKnowledgeCardParams struct {
+	Proposal KnowledgeWriteParams `json:"proposal"`
+	Facts    bool                 `json:"facts,omitempty"`
+}
+
 // DailyKnowledgeCardResult is a proposal's card and the params pinned to
 // it: the text as it is saved and the scope filled in.
 type DailyKnowledgeCardResult struct {

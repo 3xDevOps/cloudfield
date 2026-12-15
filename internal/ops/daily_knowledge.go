@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"time"
@@ -53,7 +54,7 @@ type knowledgeItem struct {
 
 func teamKnowledge(ctx context.Context, c calls, in teamKnowledgeInput) (string, any, error) {
 	if in.Action == "propose" {
-		p := protocol.KnowledgeWriteParams{WorkspaceID: in.WorkspaceID, Type: "rule", Text: in.Text, Scope: in.Scope, ScopeRef: in.ScopeRef,
+		p := protocol.KnowledgeWriteParams{WorkspaceID: in.WorkspaceID, ID: in.ID, Type: cmp.Or(in.Type, "rule"), Text: in.Text, Scope: in.Scope, ScopeRef: in.ScopeRef,
 			Directive: in.Directive != nil && *in.Directive, ExpiresAt: in.ExpiresAt}
 		var out protocol.KnowledgeItemResult
 		if err := c.act(ctx, protocol.MethodDailyKnowledgePropose, p, &out); err != nil {

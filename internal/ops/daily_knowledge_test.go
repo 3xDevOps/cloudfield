@@ -41,6 +41,28 @@ func TestTeamKnowledgeActionsCallTheirMethod(t *testing.T) {
 	}
 }
 
+// TestTeamKnowledgeToolRefusesRevisionsAndNonRules: propose forwards the id
+// and type it is given, so the server refuses a revision and a non-rule;
+// the type is rule only when none is given.
+func TestTeamKnowledgeToolRefusesRevisionsAndNonRules(t *testing.T) {
+	for _, tc := range []struct {
+		args   map[string]any
+		params string
+	}{
+		{map[string]any{"action": "propose", "workspace_id": "ws-1", "id": "k-1", "text": "Run all the tests."},
+			`{"workspace_id":"ws-1","id":"k-1","type":"rule","text":"Run all the tests."}`},
+		{map[string]any{"action": "propose", "workspace_id": "ws-1", "type": "lesson", "text": "Flaky on Fridays."},
+			`{"workspace_id":"ws-1","type":"lesson","text":"Flaky on Fridays."}`},
+	} {
+		f := newFake(t)
+		f.answers[protocol.MethodDailyKnowledgePropose] = returns(protocol.KnowledgeItemResult{})
+		run(t, sessionControlTools(t, f), "aether_team_knowledge", tc.args)
+		if len(f.calls) != 1 || f.calls[0].params != tc.params {
+			t.Errorf("%v called %+v, want %s", tc.args, f.calls, tc.params)
+		}
+	}
+}
+
 func TestTeamKnowledgeToolBytes(t *testing.T) {
 	n := dailyToolBytes(t, "aether_team_knowledge")
 	t.Logf("aether_team_knowledge: %d bytes", n)

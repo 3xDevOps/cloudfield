@@ -62,14 +62,26 @@ func dailyMethodsAudited(t *testing.T) []string {
 // card approval.
 func TestEveryDailyCardCallIsAuditedWithItsCard(t *testing.T) {
 	t.Parallel()
-	e := newDailyEnv(t, true)
+	e := portableEnv(t, func(c *Config) { c.AssistantActions = true })
+	if err := e.db.SetWorkspaceKnowledge(t.Context(), e.ws.ID, true); err != nil {
+		t.Fatal(err)
+	}
 	daily := &protocol.DailyCard{Title: "Act on Fix login", Target: protocol.DailyTarget{Kind: protocol.DailyTargetRun, ID: string(e.run.ID), Label: "Fix login"}}
 	params := json.RawMessage(fmt.Sprintf(`{"run_id":%q}`, e.run.ID))
+	succeeds := map[string]json.RawMessage{
+		protocol.MethodDailyKnowledgePropose: json.RawMessage(fmt.Sprintf(`{"workspace_id":%q,"type":"rule","text":"Run the tests."}`, e.ws.ID)),
+	}
 	for i, method := range dailyMethodsAudited(t) {
 		id := fmt.Sprintf("card-%d", i)
-		runningCard(t, e, id, method, params, daily)
+		p, ok := succeeds[method]
+		if !ok {
+			p = params
+		}
+		runningCard(t, e, id, method, p, daily)
 		ctx := grants.WithVoucher(context.Background(), grants.Voucher{Card: id})
-		_, _ = e.srv.AssistantLocal(e.member.ID).Call(ctx, method, params)
+		if _, perr := e.srv.AssistantLocal(e.member.ID).Call(ctx, method, p); ok && perr != nil {
+			t.Errorf("%s from its card = %v", method, perr)
+		}
 		rows := auditRows(t, e, method, ViaAssistant)
 		if len(rows) == 0 || rows[0].Approval != store.ApprovalCard || rows[0].CardID != id {
 			t.Errorf("audit of %s from card %s = %+v, want approval card naming it", method, id, rows)

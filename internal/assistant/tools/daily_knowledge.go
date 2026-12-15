@@ -28,8 +28,8 @@ func init() {
 // summarizeKnowledgePropose writes the card the server makes of a rule
 // proposal and pins the call to what the card shows.
 func summarizeKnowledgePropose(s *Server, ctx context.Context, req protocol.Request, c *protocol.AssistantConfirmation) *protocol.Error {
-	var card protocol.DailyKnowledgeCardResult
-	if rpcErr := s.call(ctx, protocol.MethodDailyKnowledgeCard, req.Params, &card); rpcErr != nil {
+	card, rpcErr := s.knowledgeCard(ctx, req.Params, false)
+	if rpcErr != nil {
 		return rpcErr
 	}
 	params, err := json.Marshal(card.Params)
@@ -40,21 +40,17 @@ func summarizeKnowledgePropose(s *Server, ctx context.Context, req protocol.Requ
 	return s.dailyCard(ctx, protocol.Request{Method: req.Method, Params: params}, c, card.Card)
 }
 
-// knowledgeFacts are the workspace's knowledge switch and the member's
-// role in it.
+// knowledgeFacts are the facts the server reads for a proposal's card.
 func knowledgeFacts(s *Server, ctx context.Context, params json.RawMessage) ([]protocol.DailyFact, *protocol.Error) {
+	card, rpcErr := s.knowledgeCard(ctx, params, true)
+	return card.Card.Facts, rpcErr
+}
+
+func (s *Server) knowledgeCard(ctx context.Context, params json.RawMessage, facts bool) (protocol.DailyKnowledgeCardResult, *protocol.Error) {
+	var card protocol.DailyKnowledgeCardResult
 	p, err := protocol.DecodeParams[protocol.KnowledgeWriteParams](params)
 	if err != nil {
-		return nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: protocol.MethodDailyKnowledgePropose + ": " + err.Error()}
+		return card, &protocol.Error{Code: protocol.CodeInvalidParams, Message: protocol.MethodDailyKnowledgePropose + ": " + err.Error()}
 	}
-	var got protocol.WorkspaceGetResult
-	if rpcErr := s.call(ctx, protocol.MethodWorkspaceGet, protocol.WorkspaceGetParams{WorkspaceID: p.WorkspaceID}, &got); rpcErr != nil {
-		return nil, rpcErr
-	}
-	on := "off"
-	if got.Workspace.Knowledge {
-		on = "on"
-	}
-	return []protocol.DailyFact{{Name: "knowledge_switch", Label: "Knowledge in the workspace", Value: on},
-		{Name: "role", Label: "Your role in the workspace", Value: got.Workspace.Role}}, nil
+	return card, s.call(ctx, protocol.MethodDailyKnowledgeCard, protocol.DailyKnowledgeCardParams{Proposal: p, Facts: facts}, &card)
 }

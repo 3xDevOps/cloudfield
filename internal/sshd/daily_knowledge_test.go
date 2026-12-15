@@ -3,10 +3,12 @@ package sshd
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	grants "github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -45,7 +47,7 @@ func assistantKnowledge(t *testing.T, e *testEnv, member domain.MemberID, card, 
 // card-1; it returns the params pinned to it.
 func proposalCard(t *testing.T, e *testEnv, member domain.MemberID, p protocol.KnowledgeWriteParams) (protocol.DailyKnowledgeCardResult, json.RawMessage) {
 	t.Helper()
-	raw, perr := assistantKnowledge(t, e, member, "", protocol.MethodDailyKnowledgeCard, p)
+	raw, perr := assistantKnowledge(t, e, member, "", protocol.MethodDailyKnowledgeCard, protocol.DailyKnowledgeCardParams{Proposal: p})
 	if perr != nil {
 		t.Fatal(perr)
 	}
@@ -54,9 +56,10 @@ func proposalCard(t *testing.T, e *testEnv, member domain.MemberID, p protocol.K
 		t.Fatal(err)
 	}
 	pinned := repoParams(t, card.Params)
+	shown := repoParams(t, protocol.AssistantConfirmation{ID: "card-1", Method: protocol.MethodDailyKnowledgePropose, Params: pinned, Daily: &card.Card})
 	now := time.Now()
 	if err := e.db.AddAssistantCard(t.Context(), &store.AssistantCard{ID: "card-1", MemberID: member, Method: protocol.MethodDailyKnowledgePropose,
-		Params: string(pinned), Card: "{}", Origin: "{}", State: protocol.AssistantCardRunning, CreatedAt: now, ExpiresAt: now.Add(time.Hour)}); err != nil {
+		Params: string(pinned), Card: string(shown), Origin: "{}", State: protocol.AssistantCardRunning, CreatedAt: now, ExpiresAt: now.Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 	return card, pinned
@@ -85,7 +88,7 @@ func TestDailyKnowledgeOnlyOnTheAssistantSocket(t *testing.T) {
 	p := ruleText("Run the tests.")
 	p.WorkspaceID = string(e.ws.ID)
 	read := protocol.DailyKnowledgeReadParams{Action: protocol.DailyKnowledgeList, WorkspaceID: string(e.ws.ID)}
-	params := map[string]any{protocol.MethodDailyKnowledgeRead: read, protocol.MethodDailyKnowledgeCard: p, protocol.MethodDailyKnowledgePropose: p}
+	params := map[string]any{protocol.MethodDailyKnowledgeRead: read, protocol.MethodDailyKnowledgeCard: protocol.DailyKnowledgeCardParams{Proposal: p}, protocol.MethodDailyKnowledgePropose: p}
 	connector := e.srv.ConnectorLocal(ConnectorGrant{Member: bob.ID}, "con-test", "ChatGPT", []string{ConnectorScopeRead, ConnectorScopeWrite, ConnectorScopeControl})
 	for method, param := range params {
 		if _, perr := callJSON(t, e, bob.ID, method, param); perr == nil || perr.Code != protocol.CodeMethodNotFound {
@@ -123,7 +126,7 @@ func TestDailyKnowledgeRefusesWhenTheSwitchIsOff(t *testing.T) {
 		params       any
 	}{
 		{protocol.MethodDailyKnowledgeRead, protocol.MethodDailyKnowledgeRead, protocol.DailyKnowledgeReadParams{Action: protocol.DailyKnowledgeList, WorkspaceID: string(e.ws.ID)}},
-		{protocol.MethodDailyKnowledgeCard, protocol.MethodDailyKnowledgePropose, p},
+		{protocol.MethodDailyKnowledgeCard, protocol.MethodDailyKnowledgePropose, protocol.DailyKnowledgeCardParams{Proposal: p}},
 	} {
 		want := tc.name + ": knowledge is not switched on in " + e.ws.Name
 		if _, perr := assistantKnowledge(t, e, bob.ID, "", tc.method, tc.params); perr == nil || perr.Message != want {
@@ -156,8 +159,8 @@ func TestDailyKnowledgeProposeRefusesARevision(t *testing.T) {
 	p := ruleText("Run the tests.")
 	p.WorkspaceID, p.ID, p.ExpectedVersion = string(e.ws.ID), "k-1", 1
 	want := protocol.MethodDailyKnowledgePropose + ": propose a new rule; change rule k-1 in Knowledge"
-	for _, method := range []string{protocol.MethodDailyKnowledgeCard, protocol.MethodDailyKnowledgePropose} {
-		if _, perr := assistantKnowledge(t, e, bob.ID, "card-1", method, p); perr == nil || perr.Message != want {
+	for method, params := range map[string]any{protocol.MethodDailyKnowledgeCard: protocol.DailyKnowledgeCardParams{Proposal: p}, protocol.MethodDailyKnowledgePropose: p} {
+		if _, perr := assistantKnowledge(t, e, bob.ID, "card-1", method, params); perr == nil || perr.Message != want {
 			t.Errorf("%s of a revision = %v, want %q", method, perr, want)
 		}
 	}
@@ -180,10 +183,11 @@ func TestProposeRefusesAfterARoleChange(t *testing.T) {
 	}
 }
 
-// TestDailyKnowledgeProposalWaitsAsTheMembers: an approved proposal is
-// saved as the member's, waiting for a person, and audited as the
-// Assistant's; without its running card nothing is saved.
-func TestDailyKnowledgeProposalWaitsAsTheMembers(t *testing.T) {
+// TestKnowledgeProposalAuditNamesTheCard: an approved proposal is saved
+// as the member's, waiting for a person, and audited as the Assistant's
+// with the card a person approved; without its running card nothing is
+// saved.
+func TestKnowledgeProposalAuditNamesTheCard(t *testing.T) {
 	t.Parallel()
 	e, bob := knowledgeEnv(t)
 	p := ruleText("  Run the dashboard tests after a component change.\n")
@@ -218,7 +222,8 @@ func TestDailyKnowledgeProposalWaitsAsTheMembers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) == 0 || entries[0].Via != ViaAssistant || entries[0].Target != out.Item.ID || entries[0].WorkspaceID != string(e.ws.ID) {
+	if len(entries) == 0 || entries[0].Via != ViaAssistant || entries[0].Target != out.Item.ID || entries[0].WorkspaceID != string(e.ws.ID) ||
+		entries[0].Approval != store.ApprovalCard || entries[0].CardID != "card-1" {
 		t.Errorf("audit = %+v, want the Assistant's proposal of %s", entries, out.Item.ID)
 	}
 }
@@ -229,7 +234,7 @@ func TestDailyKnowledgeCardRefusesTextOverTheLimit(t *testing.T) {
 	p := ruleText(strings.Repeat("x", store.KnowledgeMaxRuleBodyBytes+1))
 	p.WorkspaceID = string(e.ws.ID)
 	want := "text is 2049 bytes; a rule holds at most 2048"
-	if _, perr := assistantKnowledge(t, e, bob.ID, "", protocol.MethodDailyKnowledgeCard, p); perr == nil || !strings.Contains(perr.Message, want) {
+	if _, perr := assistantKnowledge(t, e, bob.ID, "", protocol.MethodDailyKnowledgeCard, protocol.DailyKnowledgeCardParams{Proposal: p}); perr == nil || !strings.Contains(perr.Message, want) {
 		t.Fatalf("card of an over-long rule = %v, want %q", perr, want)
 	}
 }
@@ -275,5 +280,168 @@ func TestTeamKnowledgeListFiltersDirectivesAmongRules(t *testing.T) {
 	}
 	if _, perr := list("", &yes); perr == nil || perr.Code != protocol.CodeInvalidParams {
 		t.Errorf("directive without type rule = %v, want invalid params", perr)
+	}
+}
+
+// knowledgeTools is member's tool socket over e's server.
+func knowledgeTools(e *testEnv, member domain.MemberID) *tools.Server {
+	return &tools.Server{Caller: e.srv.AssistantLocal(member), Member: string(member), Access: true, Actions: true}
+}
+
+// summarized is the card member's tool socket makes of a proposal of p.
+func summarized(t *testing.T, s *tools.Server, p protocol.KnowledgeWriteParams) protocol.AssistantConfirmation {
+	t.Helper()
+	c := protocol.AssistantConfirmation{Method: protocol.MethodDailyKnowledgePropose, Params: repoParams(t, p)}
+	if perr := s.Summarize(t.Context(), &c); perr != nil {
+		t.Fatal(perr)
+	}
+	if perr := s.Recheck(t.Context(), c); perr != nil {
+		t.Fatalf("recheck with nothing changed = %v", perr)
+	}
+	return c
+}
+
+func writeRule(t *testing.T, e *testEnv, p protocol.KnowledgeWriteParams) protocol.KnowledgeItem {
+	t.Helper()
+	p.WorkspaceID = string(e.ws.ID)
+	raw, perr := callJSON(t, e, e.member.ID, protocol.MethodKnowledgeWrite, p)
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	var out protocol.KnowledgeItemResult
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out.Item
+}
+
+func TestKnowledgeCardTreatsHiddenMembersAsMissing(t *testing.T) {
+	t.Parallel()
+	e, bob := knowledgeEnv(t)
+	_, carol := addMember(t, e, "Carol", domain.RoleCollaborator, false)
+	for _, ref := range []domain.MemberID{carol.ID, "m-missing"} {
+		p := ruleText("Run the tests.")
+		p.WorkspaceID, p.Scope, p.ScopeRef = string(e.ws.ID), "member", string(ref)
+		_, perr := assistantKnowledge(t, e, bob.ID, "", protocol.MethodDailyKnowledgeCard, protocol.DailyKnowledgeCardParams{Proposal: p})
+		want := protocol.MethodDailyKnowledgePropose + ": no member " + string(ref)
+		if perr == nil || perr.Code != protocol.CodeNotFound || perr.Message != want {
+			t.Errorf("card for the sessions of %s = %v, want %q", ref, perr, want)
+		}
+	}
+}
+
+func TestKnowledgeCardNamesTheOwnerAndRefusesAfterHandoff(t *testing.T) {
+	t.Parallel()
+	e, bob := knowledgeEnv(t)
+	_, carol := addMember(t, e, "Carol", domain.RoleCollaborator, false)
+	if err := e.db.GrantWorkspace(t.Context(), e.ws.ID, carol.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	ada, carolName := "Ada ("+string(e.member.ID)+")", "Carol ("+string(carol.ID)+")"
+	member := ruleText("Run the tests.")
+	member.WorkspaceID, member.Scope, member.ScopeRef = string(e.ws.ID), "member", string(carol.ID)
+	card, _ := proposalCard(t, e, bob.ID, member)
+	for label, want := range map[string]string{"Applies to": "The sessions of " + carolName, "Who approves": carolName + " or a workspace admin, in Knowledge"} {
+		if got := cardLine(card.Card, label); got != want {
+			t.Errorf("member scope line %s = %q, want %q", label, got, want)
+		}
+	}
+	p := ruleText("Run the tests.")
+	p.WorkspaceID, p.Scope, p.ScopeRef = string(e.ws.ID), "run", string(e.run.ID)
+	s := knowledgeTools(e, bob.ID)
+	c := summarized(t, s, p)
+	for label, want := range map[string]string{"Applies to": "Session " + string(e.run.ID) + ", owned by " + ada, "Who approves": ada + " or a workspace admin, in Knowledge"} {
+		if got := cardLine(*c.Daily, label); got != want {
+			t.Errorf("session scope line %s = %q, want %q", label, got, want)
+		}
+	}
+	if err := e.db.TransferRun(t.Context(), e.run.ID, carol.ID); err != nil {
+		t.Fatal(err)
+	}
+	want := "Nothing was run: Session owner changed after the card was made. It was " + string(e.member.ID) + "; it is now " + string(carol.ID) + "."
+	if perr := s.Recheck(t.Context(), c); perr == nil || perr.Message != want {
+		t.Fatalf("recheck after a handoff = %v, want %q", perr, want)
+	}
+}
+
+func TestKnowledgeProposalRefusesAfterKnowledgeRevisionChanges(t *testing.T) {
+	t.Parallel()
+	e, bob := knowledgeEnv(t)
+	old := writeRule(t, e, ruleText("Run the unit tests."))
+	p := ruleText("Run the dashboard tests.")
+	p.WorkspaceID = string(e.ws.ID)
+	s := knowledgeTools(e, bob.ID)
+	c := summarized(t, s, p)
+	writeRule(t, e, protocol.KnowledgeWriteParams{ID: old.ID, ExpectedVersion: old.Version, Type: "rule", Text: "Run the unit tests twice."})
+	if perr := s.Recheck(t.Context(), c); perr == nil || !strings.HasPrefix(perr.Message, "Nothing was run: Rules in this scope changed after the card was made.") {
+		t.Fatalf("recheck after a rule in the scope changed = %v, want refused", perr)
+	}
+}
+
+func TestKnowledgeCardRefusesEqualRulesBeforeApproval(t *testing.T) {
+	t.Parallel()
+	e, bob := knowledgeEnv(t)
+	active := writeRule(t, e, ruleText("Run the unit tests."))
+	pending := ruleText("Run the dashboard tests.")
+	pending.WorkspaceID = string(e.ws.ID)
+	if _, perr := callJSON(t, e, bob.ID, protocol.MethodKnowledgePropose, pending); perr != nil {
+		t.Fatal(perr)
+	}
+	for text, want := range map[string]string{"Run the unit tests.": "an equal rule is already active in this scope: " + active.ID, "Run the dashboard tests.": "an equal rule is already proposed in this scope"} {
+		p := ruleText(text)
+		p.WorkspaceID = string(e.ws.ID)
+		if _, perr := assistantKnowledge(t, e, bob.ID, "", protocol.MethodDailyKnowledgeCard, protocol.DailyKnowledgeCardParams{Proposal: p}); perr == nil || !strings.Contains(perr.Message, want) {
+			t.Errorf("card of %q = %v, want %q", text, perr, want)
+		}
+	}
+}
+
+func TestKnowledgeCardShowsExactDirectiveExpiry(t *testing.T) {
+	t.Parallel()
+	e, bob := knowledgeEnv(t)
+	expires := time.Now().Add(time.Hour).Truncate(time.Second).Add(123456789 * time.Nanosecond)
+	p := ruleText("Freeze merges today.")
+	p.WorkspaceID, p.Directive, p.ExpiresAt = string(e.ws.ID), true, &expires
+	card, _ := proposalCard(t, e, bob.ID, p)
+	if got, want := cardLine(card.Card, "Expires"), expires.UTC().Format(time.RFC3339Nano); got != want {
+		t.Errorf("expires line = %q, want %q", got, want)
+	}
+}
+
+// TestTeamKnowledgeListFiltersDirectivesBeforeLimit: a directive older
+// than a full list of other rules is listed, and a person's own list of
+// the same rules is unchanged.
+func TestTeamKnowledgeListFiltersDirectivesBeforeLimit(t *testing.T) {
+	t.Parallel()
+	e, bob := knowledgeEnv(t)
+	expires := time.Now().Add(time.Hour)
+	writeRule(t, e, protocol.KnowledgeWriteParams{Type: "rule", Text: "Freeze merges today.", Directive: true, ExpiresAt: &expires})
+	for i := range dailyKnowledgeRows + 1 {
+		writeRule(t, e, ruleText(fmt.Sprintf("Rule number %d.", i)))
+	}
+	yes := true
+	raw, perr := assistantKnowledge(t, e, bob.ID, "", protocol.MethodDailyKnowledgeRead,
+		protocol.DailyKnowledgeReadParams{Action: protocol.DailyKnowledgeList, WorkspaceID: string(e.ws.ID), Type: "rule", Directive: &yes})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	var out protocol.DailyKnowledgeReadResult
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Items) != 1 || out.Items[0].Body != "Freeze merges today." {
+		t.Errorf("directives = %+v, want the one directive", out.Items)
+	}
+	list := protocol.KnowledgeListParams{WorkspaceID: string(e.ws.ID), Type: "rule", Limit: 100}
+	raw, perr = callJSON(t, e, bob.ID, protocol.MethodKnowledgeList, list)
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	var got protocol.KnowledgeListResult
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Items) != dailyKnowledgeRows+2 {
+		t.Errorf("person's list has %d rules, want every one of %d", len(got.Items), dailyKnowledgeRows+2)
 	}
 }

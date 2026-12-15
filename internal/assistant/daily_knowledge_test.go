@@ -18,8 +18,8 @@ import (
 )
 
 // knowledgeServer is the server a member's Assistant calls: it writes a
-// proposal's card with the text trimmed, reads the workspace with its
-// knowledge switch, and records each proposal with the card it ran from.
+// proposal's card with the text trimmed, reads its facts with the
+// workspace's knowledge switch, and records each proposal with the card it ran from.
 type knowledgeServer struct {
 	mu       sync.Mutex
 	off      bool
@@ -31,14 +31,18 @@ func (f *knowledgeServer) Call(ctx context.Context, method string, params json.R
 	defer f.mu.Unlock()
 	switch method {
 	case protocol.MethodDailyKnowledgeCard:
-		p, _ := protocol.DecodeParams[protocol.KnowledgeWriteParams](params)
+		c, _ := protocol.DecodeParams[protocol.DailyKnowledgeCardParams](params)
+		if c.Facts {
+			on := map[bool]string{true: "off", false: "on"}[f.off]
+			raw, _ := json.Marshal(protocol.DailyKnowledgeCardResult{Params: c.Proposal, Card: protocol.DailyCard{
+				Facts: []protocol.DailyFact{{Name: "knowledge_switch", Label: "Knowledge in the workspace", Value: on}}}})
+			return raw, nil
+		}
+		p := c.Proposal
 		p.Text, p.Scope = strings.TrimSpace(p.Text), "workspace"
 		raw, _ := json.Marshal(protocol.DailyKnowledgeCardResult{Params: p, Card: protocol.DailyCard{Title: "Propose a team rule",
 			Target: protocol.DailyTarget{Kind: protocol.DailyTargetWorkspace, ID: "ws-1", Label: "shop"},
 			Body:   &protocol.DailyBody{Kind: protocol.DailyBodyText, Label: "Rule text", Text: p.Text}, Confirm: "Propose rule"}})
-		return raw, nil
-	case protocol.MethodWorkspaceGet:
-		raw, _ := json.Marshal(protocol.WorkspaceGetResult{Workspace: protocol.Workspace{ID: "ws-1", Name: "shop", Knowledge: !f.off, Role: "collaborator"}})
 		return raw, nil
 	case protocol.MethodDailyKnowledgePropose:
 		f.proposed = append(f.proposed, sessionRan{method, string(params), grant.VoucherOf(ctx).Card})
@@ -102,10 +106,10 @@ func newKnowledgeWorld(t *testing.T, server *knowledgeServer) *sessionWorld {
 	return w
 }
 
-// TestKnowledgeProposalAuditNamesTheCard: a proposal runs nothing while its
-// card waits, runs once with the params the card pinned when it is
-// approved, and its record names the card it was approved on.
-func TestKnowledgeProposalAuditNamesTheCard(t *testing.T) {
+// TestKnowledgeProposalRunsOnceFromItsCard: a proposal runs nothing while
+// its card waits, and runs once, with the params the card pinned and the
+// card it was approved on, when it is approved.
+func TestKnowledgeProposalRunsOnceFromItsCard(t *testing.T) {
 	server := &knowledgeServer{}
 	w := newKnowledgeWorld(t, server)
 	c, done := w.call(protocol.MethodDailyKnowledgePropose, `{"workspace_id":"ws-1","type":"rule","text":"  Run the tests.\n"}`)
