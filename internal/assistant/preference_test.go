@@ -303,7 +303,7 @@ func TestSaveFinishingAfterAResetStaysInItsConversation(t *testing.T) {
 	}()
 	time.Sleep(100 * time.Millisecond)
 	f.m.op.Lock()
-	err := f.svc.resetLocked(t.Context(), f.m)
+	err := f.svc.resetLocked(t.Context(), f.m, ReplaceNewConversation)
 	f.m.op.Unlock()
 	f.m.settings.Unlock()
 	if err != nil {
@@ -541,7 +541,7 @@ func TestTemporaryIsSetInSettingsAndEndsWithANewConversation(t *testing.T) {
 		t.Fatalf("SetSettings = %+v, %v", got, err)
 	}
 	f.m.op.Lock()
-	err = f.svc.resetLocked(t.Context(), f.m)
+	err = f.svc.resetLocked(t.Context(), f.m, ReplaceNewConversation)
 	f.m.op.Unlock()
 	if err != nil {
 		t.Fatal(err)
@@ -833,7 +833,7 @@ func TestResetCompletesWhileAPromptWaitsForNotes(t *testing.T) {
 	go func() {
 		m.op.Lock()
 		defer m.op.Unlock()
-		reset <- s.resetLocked(t.Context(), m)
+		reset <- s.resetLocked(t.Context(), m, ReplaceNewConversation)
 	}()
 	if err := wait(t, reset); err != nil {
 		t.Fatalf("reset while a prompt waited on notes = %v", err)
@@ -856,7 +856,7 @@ func TestPromptThatWaitedThroughAResetIsRefused(t *testing.T) {
 	go func() { waiting <- promptErr(s.Prompt(t.Context(), m.id, "show my sessions", "k4", nil, Door(""))) }()
 	time.Sleep(50 * time.Millisecond)
 	m.op.Lock()
-	err := s.resetLocked(t.Context(), m)
+	err := s.resetLocked(t.Context(), m, ReplaceNewConversation)
 	m.op.Unlock()
 	if err != nil {
 		t.Fatal(err)

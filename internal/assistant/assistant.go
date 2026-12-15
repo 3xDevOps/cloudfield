@@ -128,6 +128,7 @@ type Service struct {
 	ctx          context.Context
 	cancel       context.CancelFunc
 	wg           sync.WaitGroup
+	replaced     replaceHooks
 
 	mu      sync.Mutex
 	members map[domain.MemberID]*member
@@ -489,7 +490,7 @@ func (s *Service) ensureLocked(ctx context.Context, m *member, requested string)
 		return nil, ErrNoAgent
 	}
 	if requested != "" && row.Agent != "" && row.Agent != agent {
-		if err = s.resetLocked(ctx, m); err != nil {
+		if err = s.resetLocked(ctx, m, ReplaceAgentSwitch); err != nil {
 			return nil, err
 		}
 		if row, err = s.stored(ctx, id); err != nil {
@@ -794,9 +795,12 @@ func resolve(agents []protocol.AssistantAgent, requested, stored string) (string
 	return choose(agents, requested, stored)
 }
 
-// resetLocked discards the conversation and starts the next generation. The
-// caller holds m.op.
-func (s *Service) resetLocked(ctx context.Context, m *member) error {
+// resetLocked discards the conversation and starts the next generation,
+// whose items continue the seqs of the one before. The caller holds m.op.
+func (s *Service) resetLocked(ctx context.Context, m *member, reason ContextReplaceReason) error {
+	// The hooks run while the turn still holds its origin, so a connector
+	// turn reads no view context during them.
+	s.contextReplaced(ctx, m.id, reason)
 	m.reset.Lock()
 	defer m.reset.Unlock()
 	if err := s.dropQueue(ctx, m); err != nil {
@@ -818,12 +822,27 @@ func (s *Service) resetLocked(ctx context.Context, m *member) error {
 	if err = s.cfg.Host.DiscardAssistantState(ctx, m.id); err != nil {
 		return fmt.Errorf("assistant: %w", err)
 	}
-	if _, err := s.cfg.Store.ResetAssistantSession(ctx, m.id); err != nil {
+	floor, err := s.seqFloor(m.id, row.LastSeq)
+	if err != nil {
+		return err
+	}
+	if err = s.cfg.Store.RaiseAssistantSeqFloor(ctx, m.id, floor); err != nil {
 		return fmt.Errorf("assistant: %w", err)
 	}
-	if err := os.Remove(s.logPath(m.id)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("assistant: remove the item log: %w", err)
+	if _, err = s.cfg.Store.ResetAssistantSession(ctx, m.id); err != nil {
+		return fmt.Errorf("assistant: %w", err)
 	}
+	s.retireConversation(m)
+	if err = acphost.ReplaceLogAfter(s.logPath(m.id), floor); err != nil {
+		return fmt.Errorf("assistant: start the next item log: %w", err)
+	}
+	return nil
+}
+
+// retireConversation discards the member's in-memory conversation once the
+// store has ended it, so nothing of it is written into the next. The
+// caller holds m.op.
+func (s *Service) retireConversation(m *member) {
 	m.mu.Lock()
 	m.endConv()
 	m.conv, m.endConv = context.WithCancel(context.Background())
@@ -833,7 +852,6 @@ func (s *Service) resetLocked(ctx context.Context, m *member) error {
 	m.signalLocked()
 	m.mu.Unlock()
 	m.modelNoted = ""
-	return nil
 }
 
 // Fence stops the member's session and refuses new ones until Unfence or
@@ -886,7 +904,7 @@ func (s *Service) Reset(ctx context.Context, id domain.MemberID) (protocol.Assis
 	m := s.member(id)
 	defer m.blockSideQuestions(ErrNotRunning)()
 	m.op.Lock()
-	err := s.resetLocked(ctx, m)
+	err := s.resetLocked(ctx, m, ReplaceNewConversation)
 	m.op.Unlock()
 	if err != nil {
 		return protocol.AssistantStatus{}, err

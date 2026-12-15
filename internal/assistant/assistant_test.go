@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -295,13 +294,22 @@ func TestResetStartsANewGeneration(t *testing.T) {
 	log(3)
 	viewer := Epoch(0, 0)
 	m.op.Lock()
-	err := s.resetLocked(t.Context(), m)
+	err := s.resetLocked(t.Context(), m, ReplaceNewConversation)
 	m.op.Unlock()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, statErr := os.Stat(s.logPath("m1")); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("log after reset: %v", statErr)
+	if l, openErr := acphost.OpenLogReadOnly(s.logPath("m1")); openErr != nil || l.LastSeq() != 3 {
+		t.Fatalf("log after reset: %v, want one that continues after seq 3", openErr)
+	} else {
+		page, histErr := l.History(0x7fffffffffffffff, 10)
+		_ = l.Close()
+		if histErr != nil || len(page.Items) != 0 {
+			t.Fatalf("items after reset: %+v %v, want none", page.Items, histErr)
+		}
+	}
+	if row, _ := db.GetAssistantSession(t.Context(), "m1"); row == nil || row.LastSeq != 3 {
+		t.Fatalf("stored floor after reset = %+v, want 3", row)
 	}
 	if !slices.Equal(host.discarded, []domain.MemberID{"m1"}) {
 		t.Fatalf("agent state discarded for %v, want m1", host.discarded)
@@ -319,7 +327,10 @@ func TestResetStartsANewGeneration(t *testing.T) {
 	if len(stale.Replay) != 5 || stale.Epoch/EpochStride != 2 || stale.Epoch == viewer {
 		t.Fatalf("viewer of the old conversation got %d items at epoch %d, want everything at a new epoch", len(stale.Replay), stale.Epoch)
 	}
-	current, err := s.Subscribe(t.Context(), "m1", 3, stale.Epoch)
+	if stale.Replay[0].Seq != 4 {
+		t.Fatalf("the new conversation starts at seq %d, want 4 after the old one's", stale.Replay[0].Seq)
+	}
+	current, err := s.Subscribe(t.Context(), "m1", 6, stale.Epoch)
 	if err != nil {
 		t.Fatal(err)
 	}
