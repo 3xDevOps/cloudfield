@@ -69,6 +69,8 @@ var accessTiers = map[string]string{
 	protocol.MethodPRDetails: tierRead,
 
 	protocol.MethodServerLogTail: tierRead,
+
+	protocol.MethodRunReview: tierConfirmed,
 }
 
 // fields is, per method of accessTiers, its params type and what
@@ -182,6 +184,8 @@ var fields = map[string]secretscreen.Shape{
 
 	protocol.MethodServerLogTail: {Params: protocol.ServerLogTailParams{},
 		Fields: []string{"lines[].t", "lines[].level", "lines[].msg", "lines[].attrs", "started_at", "dropped_before"}},
+
+	protocol.MethodRunReview: {Params: protocol.RunReviewParams{}, Fields: []string{"run.id", "run.status", "run.review"}},
 }
 
 // plainFields are the only fields of fields the name rule leaves alone,

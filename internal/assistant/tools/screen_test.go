@@ -126,12 +126,15 @@ var cannedReplies = map[string]string{
 		`"files":[{"path":"src/` + screenToken + `.go","status":"` + screenToken + `"}],"read_as":"` + screenToken + `","account":"` + screenToken + `"}`,
 
 	protocol.MethodServerLogTail: `{"lines":[{"t":"` + screenToken + `","level":"` + screenToken + `","msg":"m ` + screenToken + `","attrs":{"` + screenToken + `":"e ` + screenToken + `"}}],"started_at":"` + screenToken + `","dropped_before":0}`,
+
+	protocol.MethodRunReview: `{"run":{"id":"` + screenToken + `","status":"` + screenToken + `","review":"` + screenToken + `"}}`,
 }
 
 // cannedParams are the params a method of cannedReplies is called with
 // when the screen refuses {}.
 var cannedParams = map[string]string{
 	protocol.MethodFilesRead: `{"workspace_id":"ws-1","path":"a.txt"}`,
+	protocol.MethodRunReview: `{"run_id":"run-1","action":"complete"}`,
 }
 
 const (
@@ -157,7 +160,8 @@ func (c *cannedCaller) Call(ctx context.Context, method string, params json.RawM
 // returns none of it through dispatch.
 func TestEveryStringOfANewReadIsScreened(t *testing.T) {
 	withTestRead(t)
-	s := &Server{Caller: &cannedCaller{}, Member: "m1", Access: true, AdmitRead: allowReads}
+	s := &Server{Caller: &cannedCaller{}, Member: "m1", Access: true, AdmitRead: allowReads,
+		Confirm: func(context.Context, protocol.AssistantConfirmation) error { return nil }}
 	for method := range accessTiers {
 		reply, ok := cannedReplies[method]
 		if !ok || !strings.Contains(reply, screenToken) {

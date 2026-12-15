@@ -630,6 +630,17 @@ quote command output in a form the text rule does not know. Anyone else gets
 `server.log.tail: permission denied: this requires the super_admin role`, and
 every call, by anyone, is in the audit log.
 
+With the option on, the assistant reads a permission request too long to show
+at once in parts (`aether_read_request`); you still decide such a request in
+the dashboard. It can also mark a session's reported success reviewed
+(`aether_mark_reviewed`, `run.review`), always on a card that names the session,
+whose it is when it is not yours, and what the review does: `complete` closes
+the session. No grant, approval rule or auto-approval passes that card, and a
+connector's turn cannot raise it. The server completes only a session whose
+reported success awaits review when it acts, so a card approved before the
+session was relaunched closes nothing:
+`run.review complete: session <id> has no reported success awaiting review; the Assistant marks only a reported success reviewed`.
+
 ## Approve an action
 
 An action that asks waits for you. The panel shows a card, **Approve this
