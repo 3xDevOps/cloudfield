@@ -361,6 +361,7 @@ type serveOptions struct {
 	assistantActions     *bool
 	conflictCoordination *bool
 	assistantMemory      *bool
+	assistantScreens     *bool
 	agentUpdate          *bool
 	gitView              *bool
 	stallThreshold       *time.Duration
@@ -417,6 +418,8 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.conflictCoordination = fs.Bool("conflict-coordination", true, "let overlapping sessions exchange coordination messages")
 	o.assistantMemory = fs.Bool("assistant-memory", false,
 		"let the Assistant keep memory and rules: memory tools, MEMORY.md, Settings → Memory's documents, Settings → Rules, rule and memory chips, and aether_present's rule kind (default off until release M1's proof)")
+	o.assistantScreens = fs.Bool("assistant-screens", false,
+		"let the Assistant raise screens: aether_present's recommend, order, open and decide kinds, decisions without a session (default off until release M2's proof)")
 	o.agentUpdate = fs.Bool("agent-update", true, "update a shipped agent installed in the member home before launching it")
 	o.gitView = fs.Bool("git-view", true, "run the git that stages or reads a session checkout in a view of that checkout alone")
 	o.stallThreshold = fs.Duration("stall-threshold", 0,
@@ -562,7 +565,8 @@ func serve(args []string) error {
 
 		CoordinationDisabled: !*o.conflictCoordination,
 
-		AssistantMemory: *o.assistantMemory,
+		AssistantMemory:  *o.assistantMemory,
+		AssistantScreens: *o.assistantScreens,
 
 		HarnessUpdateDisabled: !*o.agentUpdate,
 

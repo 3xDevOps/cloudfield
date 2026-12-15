@@ -55,6 +55,9 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 	}
 	if s.cfg.AssistantMemory {
 		features = append(features, protocol.FeatureAssistantMemory)
+		if s.cfg.AssistantScreens {
+			features = append(features, protocol.FeatureAssistantScreens)
+		}
 	} else if rules := s.cfg.Services.MemberRules; rules != nil {
 		has, err := rules.HasMemberRules(ctx, member)
 		if err != nil {
