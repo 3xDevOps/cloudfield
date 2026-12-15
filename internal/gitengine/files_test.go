@@ -372,7 +372,7 @@ func TestFileDiffTakesThePathLiterally(t *testing.T) {
 	gitFileTest(t, source, "init", "-q", "-b", "main")
 	gitFileTest(t, source, "config", "user.name", "Files Test")
 	gitFileTest(t, source, "config", "user.email", "files@example.test")
-	if err := os.WriteFile(filepath.Join(source, "README.md"), []byte("seed\n"), 0o644); err != nil {
+	if err = os.WriteFile(filepath.Join(source, "README.md"), []byte("seed\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	gitFileTest(t, source, "add", "-A")
@@ -383,7 +383,7 @@ func TestFileDiffTakesThePathLiterally(t *testing.T) {
 		t.Fatalf("CreateRunCheckout: %v", err)
 	}
 	for name, body := range map[string]string{"big file1.bin": "plain one\n", "big file[1].bin": "bracket two\n"} {
-		if err := os.WriteFile(filepath.Join(checkout, name), []byte(body), 0o644); err != nil {
+		if err = os.WriteFile(filepath.Join(checkout, name), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
