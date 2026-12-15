@@ -31,8 +31,11 @@ async function inReach(page: Page, waiting: Locator, primary: string) {
   const button = (await bar.getByRole('button', { name: primary, exact: true }).boundingBox())!
   expect(button.height).toBeGreaterThanOrEqual(44)
   expect(button.y + button.height).toBeLessThanOrEqual(viewport.height)
+  // In thumb reach: the bottom third of the phone.
+  expect(button.y + button.height).toBeGreaterThanOrEqual(viewport.height * 2 / 3)
   const last = waiting.locator('dl > div').last()
-  await last.scrollIntoViewIfNeeded()
+  // Scrolled to its end, the card's last line sits above the bar, not under it.
+  await waiting.evaluate((card) => card.closest('.overflow-y-auto')?.scrollTo(0, 1e6))
   const line = (await last.boundingBox())!
   const top = (await bar.boundingBox())!.y
   expect(line.y + line.height).toBeLessThanOrEqual(top)
@@ -56,6 +59,8 @@ test('a waiting daily card opens full height from Needs you, and Approve runs it
   planted.end(card, 'succeeded')
   const done = sheet.getByRole('group', { name: 'Wake session', exact: true })
   await expect(done).toContainText(/Done · \S/)
+  await expect(done.getByRole('region', { name: 'Before it ran' })).toContainText('No sandbox: a new one starts on your account.')
+  await expect(done.getByRole('button', { name: 'Open session' })).toBeVisible()
   await expect(waiting).toBeHidden()
   await expect(page.getByRole('button', { name: /^Needs you, 1/ })).toBeHidden()
 })
@@ -87,7 +92,12 @@ test('allow warning visible with Confirm', async ({ page, aether }) => {
 
   const { waiting } = await openFromNeedsYou(page, card)
   const bar = waiting.locator('[data-slot="request-footer"]')
-  await expect(bar.getByText('This session will run tools without asking you.')).toBeInViewport()
+  const warning = bar.locator('[data-slot="daily-warning"]').filter({ hasText: 'This session will run tools without asking you.' })
+  await expect(warning).toBeInViewport()
+  // A tinted band, not text in the button's colour alone.
+  expect(await warning.evaluate((line) => getComputedStyle(line).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)')
+  // The title names the workspace, so the line under it does not repeat it.
+  await expect(waiting.getByText(workspace.name, { exact: true })).toHaveCount(0)
   await expect(bar.getByRole('button', { name: 'Launch', exact: true })).toBeInViewport()
   await inReach(page, waiting, 'Launch')
 })
@@ -101,5 +111,33 @@ test('a checkout card keeps its target label on a line and its diff on the first
 
   const { waiting } = await openFromNeedsYou(page, editCard)
   await headerHolds(waiting, editCard.daily)
-  await expect(waiting.locator('[data-slot="request-footer"]').getByRole('button', { name: 'Save edit' })).toBeInViewport()
+  await inReach(page, waiting, 'Save edit')
+  // The expiry sits under the title, which keeps the card's full width.
+  const title = (await waiting.getByText(editCard.daily.title, { exact: true }).boundingBox())!
+  expect(title.height).toBeLessThanOrEqual(30)
+  expect((await waiting.getByText(/^expires /).boundingBox())!.y).toBeGreaterThanOrEqual(title.y + title.height - 1)
+  // Diff lines wrap inside the card.
+  await expect.poll(() => waiting.locator('[data-slot="daily-input"]').evaluate((box) => box.scrollWidth <= box.clientWidth)).toBe(true)
+  // A fact's label sits over its value.
+  const fact = waiting.locator('dl > div').filter({ hasText: 'SHA-256 of' })
+  const label = (await fact.locator('dt').boundingBox())!
+  expect((await fact.locator('dd').boundingBox())!.y).toBeGreaterThanOrEqual(label.y + label.height - 1)
+})
+
+test('below-fold size shown', async ({ page, aether }) => {
+  const { alice } = await shop(aether)
+  const planted = await plantDaily(page)
+  const text = ['@@ -1,0 +1,60 @@', ...Array.from({ length: 60 }, (_, i) => `+export const retryDelay${i + 1} = ${(i + 1) * 250}`)].join('\n')
+  const card = { ...editCard, id: 'card-long-edit', daily: { ...editCard.daily, body: { kind: 'diff' as const, label: 'Diff', text } } }
+  await page.goto(alice.url)
+  await planted.eventsOpen()
+  planted.raise(card)
+
+  const { waiting } = await openFromNeedsYou(page, card)
+  const bar = waiting.locator('[data-slot="request-footer"]')
+  await expect(bar.getByText(/^\d+ more changed lines below\. Read them before you tap Save edit\.$/)).toBeVisible()
+  await expect(waiting.getByText('Scrolls inside the card. Nothing is cut.')).toBeVisible()
+  await waiting.locator('[data-slot="daily-input"] code').last().scrollIntoViewIfNeeded()
+  await waiting.locator('dl').last().scrollIntoViewIfNeeded()
+  await expect(bar.getByText(/more changed line/)).toBeHidden()
 })

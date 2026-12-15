@@ -85,7 +85,7 @@ function useAnnouncement(agentName: string): string {
 }
 
 /** A card a tapped notification named: brought into view, outlined and focused once. */
-function NotifiedCard({ confirmation }: { confirmation: AssistantConfirmation }) {
+function NotifiedCard({ confirmation, fill }: { confirmation: AssistantConfirmation; fill?: boolean }) {
   const notified = useStore((s) => s.assistantCard === confirmation.id)
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -102,10 +102,11 @@ function NotifiedCard({ confirmation }: { confirmation: AssistantConfirmation })
       ref={ref}
       tabIndex={notified ? -1 : undefined}
       aria-label={notified ? `From your notification: ${confirmation.summary}. Approve or decline below.` : undefined}
-      className={cn('rounded-panel', notified && 'outline-2 outline-offset-2 outline-accent')}
+      // The ring is drawn on the card's own edge, inside it, so a scrolling parent never clips it.
+      className={cn('rounded-panel', fill && 'flex flex-1 flex-col', notified && 'outline-2 -outline-offset-2 outline-accent')}
       onBlur={(event) => notified && !event.currentTarget.contains(event.relatedTarget) && useStore.getState().setAssistantCard(null)}
     >
-      <ConfirmationCard confirmation={confirmation} />
+      <ConfirmationCard confirmation={confirmation} fill={fill} />
     </div>
   )
 }
@@ -213,7 +214,7 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
       )}
       {fullCard ? (
         <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 pt-3">
-          {confirmations.map((confirmation) => <NotifiedCard key={confirmation.id} confirmation={confirmation} />)}
+          {confirmations.map((confirmation) => <NotifiedCard key={confirmation.id} confirmation={confirmation} fill={confirmations.length === 1} />)}
         </div>
       ) : !session ? (
         <p role="status" className="p-4 text-ui-sm text-muted">Connecting…</p>
