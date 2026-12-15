@@ -317,23 +317,21 @@ func readLoginFile(login runtime.Mount) ([]byte, error) {
 }
 
 // removeCarriedInstalls removes the installs a carried start of run
-// linked, in its carried directory or, from before that directory, in its
-// scratch directory, so a sandbox that is not confined never has a hard
-// link to an install.
+// linked in its carried directory, so a sandbox that is not confined never
+// has a hard link to an install.
 func (s *Scheduler) removeCarriedInstalls(run domain.RunID) error {
-	for _, dir := range []string{s.carriedDir(run), filepath.Join(s.scratchRoot(), string(run))} {
-		entries, err := os.ReadDir(dir)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return fmt.Errorf("scheduler: read the session's scratch directory: %w", err)
-		}
-		for _, e := range entries {
-			if strings.HasPrefix(e.Name(), carriedInstallPrefix) {
-				if err = os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
-					return fmt.Errorf("scheduler: remove a link of the agent's install: %w", err)
-				}
+	dir := s.carriedDir(run)
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("scheduler: read the session's carried directory: %w", err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), carriedInstallPrefix) {
+			if err = os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+				return fmt.Errorf("scheduler: remove a link of the agent's install: %w", err)
 			}
 		}
 	}

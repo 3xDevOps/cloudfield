@@ -435,11 +435,11 @@ func TestCarriedSharedAccountLinksTheOwnersInstall(t *testing.T) {
 
 // A start that is not confined, after a carried start of the same run
 // linked the account owner's install, binds nothing the carried start
-// made, at any permission: the links are gone, also any left in the run's
-// scratch directory by an earlier layout, and what a carried start makes,
-// its home and cache layers included, sits beside the run's scratch
-// directory. An ordinary start's /tmp and layers are where they always
-// were.
+// made, at any permission: the links are gone, entries in its own /tmp
+// named like them stay, and what a carried start makes, its home and cache
+// layers included, sits beside the run's scratch directory. An ordinary
+// start's /tmp and layers are where they always were, and a run that was
+// never carried gets no carried directory.
 func TestOrdinaryStartAfterACarriedOneReachesNoLinkedInstall(t *testing.T) {
 	t.Parallel()
 	for _, permission := range []domain.Permission{domain.PermissionDefault, domain.PermissionRoot, domain.PermissionIsolated} {
@@ -450,6 +450,13 @@ func TestOrdinaryStartAfterACarriedOneReachesNoLinkedInstall(t *testing.T) {
 		}
 		claude, _ := harness.Lookup("claude")
 		run := &domain.Run{ID: "run-carried", MemberID: e.member.ID, AccountMemberID: e.owner.ID, Harness: "claude", Permission: permission}
+		e.confine(run.ID, false)
+		if _, err := e.sched.BuildEnvironmentPlan(t.Context(), run, e.ws, e.member, claude, EnvironmentPurposeRun); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Lstat(e.sched.carriedDir(run.ID)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s: an ordinary start made the carried directory: %v", permission, err)
+		}
 		e.confine(run.ID, true)
 		carriedPlan, err := e.sched.BuildEnvironmentPlan(t.Context(), run, e.ws, e.member, claude, EnvironmentPurposeRun)
 		if err != nil {
@@ -468,21 +475,28 @@ func TestOrdinaryStartAfterACarriedOneReachesNoLinkedInstall(t *testing.T) {
 				}
 			}
 		}
-		earlier := filepath.Join(runDir, carriedInstallPrefix+"1")
-		writeHomeFile(t, earlier, ".local/bin/claude", "made-up claude\n")
+		wantTmp := runDir
+		if permission == domain.PermissionIsolated {
+			wantTmp = filepath.Join(runDir, "tmp")
+		}
+		ownFile := filepath.Join(wantTmp, carriedInstallPrefix+"x")
+		ownDir := filepath.Join(wantTmp, carriedInstallPrefix+"y")
+		writeHomeFile(t, ownDir, "kept", "a person's file\n")
+		if err = os.WriteFile(ownFile, []byte("a person's file\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		e.confine(run.ID, false)
 		plan, err := e.sched.BuildEnvironmentPlan(t.Context(), run, e.ws, e.member, claude, EnvironmentPurposeRun)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, dir := range []string{carried, runDir} {
-			if left, _ := filepath.Glob(filepath.Join(dir, carriedInstallPrefix+"*")); len(left) > 0 {
-				t.Errorf("%s: the ordinary start left %v", permission, left)
-			}
+		if left, _ := filepath.Glob(filepath.Join(carried, carriedInstallPrefix+"*")); len(left) > 0 {
+			t.Errorf("%s: the ordinary start left %v", permission, left)
 		}
-		wantTmp := runDir
-		if permission == domain.PermissionIsolated {
-			wantTmp = filepath.Join(runDir, "tmp")
+		for _, own := range []string{ownFile, filepath.Join(ownDir, "kept")} {
+			if _, err = os.Stat(own); err != nil {
+				t.Errorf("%s: the ordinary start removed %s from its /tmp: %v", permission, own, err)
+			}
 		}
 		for _, m := range plan.Mounts {
 			if m.ContainerPath == "/tmp" && m.HostPath != wantTmp {
@@ -492,7 +506,7 @@ func TestOrdinaryStartAfterACarriedOneReachesNoLinkedInstall(t *testing.T) {
 				t.Errorf("%s: the cache's writable layer is %s, want %s", permission, m.Overlay, filepath.Join(runDir, "cache"))
 			}
 			for _, at := range []string{m.HostPath, m.Overlay} {
-				if under(at, carried) || under(at, linked[0]) || under(at, earlier) {
+				if under(at, carried) || under(at, linked[0]) {
 					t.Errorf("%s: the mount at %s binds %s, which holds what a carried start made", permission, m.ContainerPath, at)
 				}
 			}
