@@ -37,9 +37,12 @@ type Service struct {
 	sessions Sessions
 	merger   Merger
 	now      func() time.Time
-	// liftMu orders a lift, its undo and a merge made while lifted, so no
-	// merge runs after an undo returned.
+	// trees holds, by tree root, what orders a lift, its undo and the
+	// merges made while lifted: a merge holds its tree's lock shared, a
+	// lift or undo alone, so no merge starts once an undo waits and none
+	// runs after it returned. liftMu guards trees.
 	liftMu sync.Mutex
+	trees  map[domain.RunID]*sync.RWMutex
 }
 
 // NewService returns a Service reading marks from marks. A nil sink records
