@@ -16,12 +16,13 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
-// resumeCaller answers the reads the resume list makes: the accounts
-// shared with the member and each workspace's name.
+// resumeCaller answers the read the resume list makes: the accounts
+// shared with the member.
 type resumeCaller struct {
 	mu     sync.Mutex
 	shared bool
-	names  map[string]string
+	// down fails the read, as a server that cannot list accounts does.
+	down bool
 }
 
 func (c *resumeCaller) share(on bool) {
@@ -30,20 +31,18 @@ func (c *resumeCaller) share(on bool) {
 	c.shared = on
 }
 
-func (c *resumeCaller) Call(_ context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
+func (c *resumeCaller) Call(_ context.Context, method string, _ json.RawMessage) (json.RawMessage, *protocol.Error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	switch method {
 	case protocol.MethodAccountList:
+		if c.down {
+			return nil, &protocol.Error{Code: protocol.CodeInternal, Message: "accounts are unreadable"}
+		}
 		if c.shared {
 			return json.RawMessage(`{"accounts":[{"id":"m2","display_name":"Dana"}]}`), nil
 		}
 		return json.RawMessage(`{"accounts":[]}`), nil
-	case protocol.MethodWorkspaceGet:
-		var p protocol.WorkspaceGetParams
-		_ = json.Unmarshal(params, &p)
-		b, _ := json.Marshal(protocol.WorkspaceGetResult{Workspace: protocol.Workspace{ID: p.WorkspaceID, Name: c.names[p.WorkspaceID]}})
-		return b, nil
 	}
 	return nil, &protocol.Error{Code: protocol.CodeMethodNotFound, Message: method}
 }
@@ -74,7 +73,7 @@ func newResumeWorld(t *testing.T) *resumeWorld {
 		t.Fatal(err)
 	}
 	w := &resumeWorld{t: t, db: db, member: ada.ID, ws: ws.ID,
-		caller: &resumeCaller{shared: true, names: map[string]string{string(ws.ID): "api"}}}
+		caller: &resumeCaller{shared: true}}
 	w.svc = New(Config{Dir: filepath.Join(dir, "assistant"), Store: db, Host: &fakeHost{},
 		Caller: func(domain.MemberID) tools.Caller { return w.caller }})
 	t.Cleanup(func() { _ = w.svc.Close() })
@@ -253,6 +252,23 @@ func TestResumeListHoldsInactiveRules(t *testing.T) {
 	}
 	if ok, err := w.resume(list.Digest); err != nil || !ok {
 		t.Fatalf("resume covering the inactive rule = %v, %v", ok, err)
+	}
+}
+
+// A rule whose check fails is listed with the error as its reason, and
+// the list, which status carries, still shows.
+func TestResumeListShowsARuleItCouldNotCheck(t *testing.T) {
+	w := newResumeWorld(t)
+	r := w.rule("m2")
+	w.offAndOn()
+	w.caller.mu.Lock()
+	w.caller.down = true
+	w.caller.mu.Unlock()
+	list := w.list()
+	if len(list.Items) != 1 || list.Items[0].ID != r.ID ||
+		!strings.HasPrefix(list.Items[0].Inactive, "could not check whether it applies now: ") ||
+		!strings.Contains(list.Items[0].Inactive, "accounts are unreadable") {
+		t.Fatalf("resume list = %+v; want the rule with the read's error", list.Items)
 	}
 }
 

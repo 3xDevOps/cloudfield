@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
@@ -74,6 +75,15 @@ func TestAssistantHoldListsRulesGrantsAndAutoApproval(t *testing.T) {
 	if _, err = db.SetGrant(ctx, GrantChange{Member: m.ID, Workspace: w2.ID, Capabilities: []GrantCapability{CapObserve}, Writer: phone}); err != nil {
 		t.Fatal(err)
 	}
+	expired := time.Now().Add(-time.Hour)
+	w3 := &domain.Workspace{Name: "expired"}
+	if err = db.CreateWorkspace(ctx, w3); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.SetGrant(ctx, GrantChange{Member: m.ID, Workspace: w3.ID, Capabilities: []GrantCapability{CapAnswerQuestions},
+		ExpiresAt: &expired, Writer: phone}); err != nil {
+		t.Fatal(err)
+	}
 	st, err := db.AssistantSettings(ctx, m.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -92,8 +102,9 @@ func TestAssistantHoldListsRulesGrantsAndAutoApproval(t *testing.T) {
 	if !h.AutoApprove || !h.Paused || len(h.Rules) != 1 || h.Rules[0].ID != rule.ID {
 		t.Fatalf("hold = %+v; want auto-approval, the Pause and the rule", h)
 	}
-	if len(h.Grants) != 1 || h.Grants[0].Grant.ID != g.ID || h.Grants[0].Grant.Version != 1 || h.Grants[0].CeilingVersion != 0 {
-		t.Fatalf("held grants = %+v; want only the grant holding answer.questions at v1", h.Grants)
+	if len(h.Grants) != 1 || h.Grants[0].Grant.ID != g.ID || h.Grants[0].Grant.Version != 1 || h.Grants[0].CeilingVersion != 0 ||
+		h.Grants[0].WorkspaceName != w.Name {
+		t.Fatalf("held grants = %+v; want only the unexpired grant holding answer.questions at v1, in %s", h.Grants, w.Name)
 	}
 	if h.Digest() == (AssistantHold{Generation: h.Generation}).Digest() {
 		t.Fatal("the digest of a hold with items equals the digest of an empty one")

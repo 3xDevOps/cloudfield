@@ -29,16 +29,18 @@ type AssistantHold struct {
 	Generation  int
 	AutoApprove bool
 	Rules       []AssistantRule
-	// Grants are the member's grants that hold a capability beyond
-	// observe.
+	// Grants are the member's grants, neither revoked nor expired, that
+	// hold a capability beyond observe.
 	Grants []HeldGrant
 	// Paused means the member's own Pause stops their grants.
 	Paused bool
 }
 
-// HeldGrant is a grant and the version of its workspace's ceiling.
+// HeldGrant is a grant, its workspace's name and the version of its
+// workspace's ceiling.
 type HeldGrant struct {
 	Grant          *Grant
+	WorkspaceName  string
 	CeilingVersion int
 }
 
@@ -89,7 +91,7 @@ func (d *DB) AssistantHold(ctx context.Context, member domain.MemberID) (Assista
 		return AssistantHold{}, fmt.Errorf("store: begin read assistant hold: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // read-only
-	h, err := readAssistantHold(ctx, tx, member)
+	h, err := readAssistantHold(ctx, tx, member, time.Now())
 	if err != nil {
 		return AssistantHold{}, fmt.Errorf("store: read assistant hold: %w", err)
 	}
@@ -111,7 +113,7 @@ func (d *DB) ResumeAssistantHold(ctx context.Context, member domain.MemberID, di
 		return AssistantHold{}, false, fmt.Errorf("store: begin resume assistant hold: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
-	h, err := readAssistantHold(ctx, tx, member)
+	h, err := readAssistantHold(ctx, tx, member, time.Now())
 	if err != nil {
 		return AssistantHold{}, false, fmt.Errorf("store: resume assistant hold: %w", err)
 	}
@@ -124,8 +126,7 @@ func (d *DB) ResumeAssistantHold(ctx context.Context, member domain.MemberID, di
 	if _, err = tx.ExecContext(ctx, `UPDATE assistant_settings SET held_since = NULL WHERE member_id = ?`, member); err != nil {
 		return AssistantHold{}, false, fmt.Errorf("store: resume assistant hold: %w", err)
 	}
-	e := grantAudit(w, AuditAssistantResume, "", string(member), "", h.Generation)
-	if err = addAudit(ctx, tx, e); err != nil {
+	if err = addAudit(ctx, tx, grantAudit(w, AuditAssistantResume, "", string(member), "", 0)); err != nil {
 		return AssistantHold{}, false, fmt.Errorf("store: resume assistant hold: %w", err)
 	}
 	if err = tx.Commit(); err != nil {
@@ -134,7 +135,7 @@ func (d *DB) ResumeAssistantHold(ctx context.Context, member domain.MemberID, di
 	return h, true, nil
 }
 
-func readAssistantHold(ctx context.Context, q querier, member domain.MemberID) (AssistantHold, error) {
+func readAssistantHold(ctx context.Context, q querier, member domain.MemberID, now time.Time) (AssistantHold, error) {
 	var h AssistantHold
 	var since sql.NullInt64
 	err := q.QueryRowContext(ctx, `SELECT held_since, hold_generation, auto_approve FROM assistant_settings WHERE member_id = ?`, member).
@@ -151,7 +152,7 @@ func readAssistantHold(ctx context.Context, q querier, member domain.MemberID) (
 	if h.Rules, err = heldRules(ctx, q, member); err != nil {
 		return AssistantHold{}, err
 	}
-	if h.Grants, err = heldGrants(ctx, q, member); err != nil {
+	if h.Grants, err = heldGrants(ctx, q, member, now); err != nil {
 		return AssistantHold{}, err
 	}
 	pause, err := getPause(ctx, q, member)
@@ -176,40 +177,46 @@ func heldRules(ctx context.Context, q querier, member domain.MemberID) ([]Assist
 	return out, rows.Err()
 }
 
-func heldGrants(ctx context.Context, q querier, member domain.MemberID) ([]HeldGrant, error) {
+func heldGrants(ctx context.Context, q querier, member domain.MemberID, now time.Time) ([]HeldGrant, error) {
 	workspaces, err := grantWorkspaces(ctx, q, member)
 	if err != nil {
 		return nil, err
 	}
 	var out []HeldGrant
 	for _, ws := range workspaces {
-		g, err := getGrant(ctx, q, member, ws)
+		g, err := getGrant(ctx, q, member, ws.id)
 		if err != nil {
 			return nil, err
 		}
-		if g.Revoked || !slices.ContainsFunc(g.Capabilities, func(c GrantCapability) bool { return c != CapObserve }) {
+		if g.Revoked || g.ExpiresAt != nil && !g.ExpiresAt.After(now) ||
+			!slices.ContainsFunc(g.Capabilities, func(c GrantCapability) bool { return c != CapObserve }) {
 			continue
 		}
-		c, err := getCeiling(ctx, q, ws)
+		c, err := getCeiling(ctx, q, ws.id)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, HeldGrant{Grant: g, CeilingVersion: c.Version})
+		out = append(out, HeldGrant{Grant: g, WorkspaceName: ws.name, CeilingVersion: c.Version})
 	}
 	return out, nil
 }
 
-func grantWorkspaces(ctx context.Context, q querier, member domain.MemberID) ([]domain.WorkspaceID, error) {
-	rows, err := q.QueryContext(ctx, `SELECT workspace_id FROM delegate_grants WHERE member_id = ? AND delegate_kind = ? ORDER BY workspace_id`,
-		member, DelegateAssistant)
+type grantWorkspace struct {
+	id   domain.WorkspaceID
+	name string
+}
+
+func grantWorkspaces(ctx context.Context, q querier, member domain.MemberID) ([]grantWorkspace, error) {
+	rows, err := q.QueryContext(ctx, `SELECT g.workspace_id, w.name FROM delegate_grants g JOIN workspaces w ON w.id = g.workspace_id
+		WHERE g.member_id = ? AND g.delegate_kind = ? ORDER BY w.name, g.workspace_id`, member, DelegateAssistant)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	var out []domain.WorkspaceID
+	var out []grantWorkspace
 	for rows.Next() {
-		var ws domain.WorkspaceID
-		if err := rows.Scan(&ws); err != nil {
+		var ws grantWorkspace
+		if err := rows.Scan(&ws.id, &ws.name); err != nil {
 			return nil, err
 		}
 		out = append(out, ws)
