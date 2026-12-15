@@ -26,6 +26,46 @@ var ErrQuestionCap = errors.New("store: too many open questions")
 // session used for another question.
 var ErrQuestionKeyConflict = errors.New("store: question idempotency key was used for another question")
 
+// QuestionKeyCap is the most new idempotency keys a repeated ask may match
+// to one question, and QuestionVersionCap the most versions a question may
+// have. A report's match past QuestionKeyCap takes the place of the
+// question's oldest key; no other key or version row is removed before its
+// session's.
+const (
+	QuestionKeyCap     = 16
+	QuestionVersionCap = 16
+)
+
+// ErrQuestionKeysFull refuses an ask under a new idempotency key that
+// matches an open question already matched under QuestionKeyCap keys.
+var ErrQuestionKeysFull = errors.New("store: the question already matched as many idempotency keys as it may")
+
+// QuestionKeysFullError is ErrQuestionKeysFull for the question ID.
+type QuestionKeysFullError struct{ ID string }
+
+func (e *QuestionKeysFullError) Error() string {
+	return ErrQuestionKeysFull.Error() + ": question " + e.ID
+}
+
+func (e *QuestionKeysFullError) Unwrap() error { return ErrQuestionKeysFull }
+
+// ErrQuestionVersionsFull refuses a replacement of a question that has
+// QuestionVersionCap versions.
+var ErrQuestionVersionsFull = errors.New("store: the question has as many versions as it may")
+
+// QuestionVersionsFullError is ErrQuestionVersionsFull for the question ID,
+// which NoDefault says has no default.
+type QuestionVersionsFullError struct {
+	ID        string
+	NoDefault bool
+}
+
+func (e *QuestionVersionsFullError) Error() string {
+	return ErrQuestionVersionsFull.Error() + ": question " + e.ID
+}
+
+func (e *QuestionVersionsFullError) Unwrap() error { return ErrQuestionVersionsFull }
+
 // ErrQuestionClosed is a state change that lost: the question is no
 // longer in the state it changes from.
 var ErrQuestionClosed = errors.New("store: question already closed")
@@ -44,12 +84,19 @@ var ErrQuestionNoReader = errors.New("store: no session reads an answer to the q
 // the questions setting off.
 var ErrQuestionsOff = errors.New("store: the workspace's questions setting is off")
 
+// ErrQuestionVersionRequired refuses an answer that names no version to
+// a question with pictures or past version 1.
+var ErrQuestionVersionRequired = errors.New("store: the answer must name the question version it answers")
+
 // QuestionAnswer is a person's answer to a question: an option's id, or
-// words in Text.
+// words in Text. Version is the version answered, 0 for version 1 of a
+// question without pictures; Key the answer's idempotency key.
 type QuestionAnswer struct {
 	ID       string
 	OptionID string
 	Text     string
+	Version  int
+	Key      string
 	By       domain.MemberID
 	ByName   string
 	// Through names the connector and client that answered, "" for the
@@ -60,40 +107,100 @@ type QuestionAnswer struct {
 	// Delegate is the delegate's intended call this answer is, which turns
 	// done in the answer's transaction; nil for an answer a person gave.
 	Delegate *DelegateAction
+	// Checkout is the asking session's HEAD as the answerer's list showed
+	// it and the server read it when an option with pictures was chosen,
+	// "" when there is none; CheckoutDirty is whether the checkout had
+	// changes against it and CheckoutObservedAt when that read started. The answer records them
+	// only when CheckoutObservedAt is at most AnswerCheckoutMaxAge before
+	// the answer.
+	Checkout           string
+	CheckoutDirty      bool
+	CheckoutObservedAt time.Time
+	// PictureRevisions are, once each, the revisions of the chosen
+	// option's verified pictures that had not expired when the answer was
+	// judged; the answer is marked out of date by them and Checkout.
+	PictureRevisions []string
 }
+
+// AnswerCheckoutMaxAge is the oldest checkout reading an answer records.
+const AnswerCheckoutMaxAge = 60 * time.Second
 
 // QuestionOption is one answer a question offers.
 type QuestionOption struct {
-	ID    string `json:"id"`
-	Label string `json:"label"`
+	ID       string            `json:"id"`
+	Label    string            `json:"label"`
+	Pictures []QuestionPicture `json:"pictures,omitempty"`
+}
+
+// QuestionPicture is one retained capture an option shows
+// (protocol.QuestionPicture).
+type QuestionPicture struct {
+	PacketID   string `json:"packet_id"`
+	ArtifactID string `json:"artifact_id"`
+	Viewport   string `json:"viewport"`
+	Caption    string `json:"caption"`
+	Alt        string `json:"alt"`
+	Digest     string `json:"digest,omitempty"`
+	Revision   string `json:"revision,omitempty"`
+	Verified   bool   `json:"verified,omitempty"`
+	Width      int    `json:"width,omitempty"`
+	Height     int    `json:"height,omitempty"`
+	Expired    bool   `json:"expired,omitempty"`
 }
 
 // Question is a question a session asked its owner. OwnerMemberID follows
 // the run through a handoff. State is a protocol.Question* value.
 type Question struct {
-	ID              string
-	RunID           domain.RunID
-	WorkspaceID     domain.WorkspaceID
-	OwnerMemberID   domain.MemberID
-	Source          string
-	IdempotencyKey  string
-	Text            string
-	Options         []QuestionOption
-	Pick            string
-	Reason          string
-	Default         string
-	Deadline        *time.Time
+	ID             string
+	RunID          domain.RunID
+	WorkspaceID    domain.WorkspaceID
+	OwnerMemberID  domain.MemberID
+	Source         string
+	IdempotencyKey string
+	Text           string
+	Options        []QuestionOption
+	Pick           string
+	Reason         string
+	Default        string
+	Deadline       *time.Time
+	// DeadlineMinutes is the deadline's duration as asked. To ReplaceQuestion
+	// it is the one the replacement names, 0 for none.
+	DeadlineMinutes int
 	Urgency         string
 	InPerson        bool
 	State           string
-	Answer          string
-	AnsweredBy      domain.MemberID
-	AnsweredThrough string
+	// Version counts the question's versions: a replacement of its
+	// pictures adds one.
+	Version   int
+	GroupID   string
+	GroupName string
+	// Answer is the option id or words an answer chose, as rows from
+	// before AnswerKind keep it. AnswerKind is option, words or default,
+	// and AnswerVersion the version answered.
+	Answer        string
+	AnswerKind    string
+	AnswerOption  string
+	AnswerWords   string
+	AnswerVersion int
+	AnswerKey     string
+	// PicturesRequested is the newest request for new pictures, for the
+	// version it names; nil when none was made.
+	PicturesRequested *PicturesRequest
+	AnsweredBy        domain.MemberID
+	AnsweredThrough   string
 	// AnsweredDevice is the device the answer or dismissal came from, ""
 	// when not known.
 	AnsweredDevice domain.DeviceID
-	CreatedAt      time.Time
-	ClosedAt       *time.Time
+	// AnswerCheckout, AnswerCheckoutDirty and AnswerCheckoutObservedAt are
+	// the answer's QuestionAnswer.Checkout, CheckoutDirty and
+	// CheckoutObservedAt; AnswerOutOfDate is true when a verified picture of
+	// the chosen option showed another checkout.
+	AnswerCheckout           string
+	AnswerCheckoutDirty      bool
+	AnswerCheckoutObservedAt *time.Time
+	AnswerOutOfDate          bool
+	CreatedAt                time.Time
+	ClosedAt                 *time.Time
 }
 
 // Label is option id's label, or "" for an answer in words.
@@ -109,7 +216,10 @@ func (q *Question) Label(id string) string {
 // QuestionStore keeps questions.
 type QuestionStore interface {
 	CreateQuestion(ctx context.Context, q *Question, maxOpen int) (bool, error)
+	ReplaceQuestion(ctx context.Context, id string, q *Question) (bool, error)
 	QuestionByID(ctx context.Context, id string) (*Question, error)
+	QuestionForReader(ctx context.Context, id string, reader domain.RunID) (*Question, error)
+	QuestionVersions(ctx context.Context, ids []string) (map[string][]QuestionVersion, error)
 	CloseQuestion(ctx context.Context, c QuestionClose) (*Question, *RunMessage, error)
 	ReopenQuestion(ctx context.Context, id string, by domain.MemberID, at time.Time) (string, error)
 	DismissQuestion(ctx context.Context, id string, by domain.MemberID, device domain.DeviceID, at time.Time) (*Question, error)
@@ -121,40 +231,57 @@ type QuestionStore interface {
 	ClosedQuestionsOwnedBy(ctx context.Context, member domain.MemberID, workspaces []domain.WorkspaceID, before *QuestionCursor, limit int) ([]*Question, error)
 	SupersedeNeedsInputQuestions(ctx context.Context, run domain.RunID, keep string) ([]*Question, error)
 	SupersedeNeedsInputPostedBy(ctx context.Context, run domain.RunID, posted time.Time) ([]*Question, error)
+	RequestQuestionPictures(ctx context.Context, id string, r PicturesRequest, mail *RunMessage) (bool, *RunMessage, *Question, error)
 }
 
 var _ QuestionStore = (*DB)(nil)
 
 const questionCols = `id, run_id, workspace_id, owner_member_id, source, idempotency_key, text, options, asker_pick, asker_reason,
-	default_option, deadline, urgency, in_person, state, answer, answered_by, answered_through, answered_device, created_at, closed_at`
+	default_option, deadline, urgency, in_person, state, answer, answered_by, answered_through, answered_device, created_at, closed_at,
+	version, group_id, group_name, answer_kind, answer_option, answer_words, answer_version, answer_key, deadline_minutes,
+	pictures_requested_version, pictures_requested_at, pictures_requested_by, pictures_requested_by_name, pictures_requested_key,
+	answer_checkout, answer_checkout_dirty, answer_out_of_date, answer_checkout_observed_at`
 
 const liveRunStatus = `status NOT IN (` + terminalStatuses + `)`
 
 func scanQuestion(row interface{ Scan(...any) error }) (*Question, error) {
 	var (
-		q                   Question
-		options             string
-		deadline, closedAt  *int64
-		createdAt, inPerson int64
+		q                             Question
+		options                       string
+		deadline, closedAt, requestAt *int64
+		observedAt                    *int64
+		createdAt, inPerson           int64
+		dirty, outOfDate              int64
+		request                       PicturesRequest
 	)
 	if err := row.Scan(&q.ID, &q.RunID, &q.WorkspaceID, &q.OwnerMemberID, &q.Source, &q.IdempotencyKey, &q.Text, &options,
 		&q.Pick, &q.Reason, &q.Default, &deadline, &q.Urgency, &inPerson, &q.State, &q.Answer, &q.AnsweredBy,
-		&q.AnsweredThrough, &q.AnsweredDevice, &createdAt, &closedAt); err != nil {
+		&q.AnsweredThrough, &q.AnsweredDevice, &createdAt, &closedAt, &q.Version, &q.GroupID, &q.GroupName,
+		&q.AnswerKind, &q.AnswerOption, &q.AnswerWords, &q.AnswerVersion, &q.AnswerKey, &q.DeadlineMinutes,
+		&request.Version, &requestAt, &request.By, &request.ByName, &request.Key,
+		&q.AnswerCheckout, &dirty, &outOfDate, &observedAt); err != nil {
 		return nil, err
+	}
+	if request.Version > 0 && requestAt != nil {
+		request.At = decodeTime(*requestAt)
+		q.PicturesRequested = &request
 	}
 	if err := json.Unmarshal([]byte(options), &q.Options); err != nil {
 		return nil, fmt.Errorf("question %s options: %w", q.ID, err)
 	}
 	q.Deadline, q.ClosedAt = decodeTimePtr(deadline), decodeTimePtr(closedAt)
 	q.CreatedAt, q.InPerson = decodeTime(createdAt), inPerson != 0
+	q.AnswerCheckoutDirty, q.AnswerOutOfDate = dirty != 0, outOfDate != 0
+	q.AnswerCheckoutObservedAt = decodeTimePtr(observedAt)
 	return &q, nil
 }
 
-// CreateQuestion stores q as open for its run's current owner and reports
-// whether it is new. A retry under q's idempotency key returns the question
-// filed under it, or ErrQuestionKeyConflict unless text, source, urgency and
-// in_person match; an open question of the run alike in all four is
-// returned instead too, so neither returns one with weaker admission.
+// CreateQuestion stores q as version 1 of an open question for its run's
+// current owner and reports whether it is new. A retry under an
+// idempotency key the run used returns the question filed under it, or
+// ErrQuestionKeyConflict unless it asks what that key asked (askedAlike)
+// with no weaker in_person; an open question of the run that q asks alike
+// is returned instead too, so neither returns one with weaker admission.
 // With maxOpen above zero it fails ErrQuestionCap when the open questions
 // of the run's lead and the lead's live subsessions reach maxOpen; those
 // of runs that ended count against no one.
@@ -186,13 +313,16 @@ func (d *DB) CreateQuestion(ctx context.Context, q *Question, maxOpen int) (bool
 	}
 	created := false
 	err = d.inTx(ctx, func(tx *sql.Tx) error {
-		prior, txErr := scanQuestion(tx.QueryRowContext(ctx,
-			`SELECT `+questionCols+` FROM questions WHERE run_id = ? AND idempotency_key = ?`, q.RunID, q.IdempotencyKey))
+		prior, asked, _, txErr := questionByKey(ctx, tx, q.RunID, q.IdempotencyKey)
 		if txErr == nil {
 			// A needs-input question may have been filed in person because
 			// of another open in-person question; a retry may not know that.
 			weaker := prior.InPerson != q.InPerson && (q.Source != QuestionFromNeedsInput || !prior.InPerson)
-			if prior.Text != q.Text || prior.Source != q.Source || weaker || prior.Urgency != q.Urgency {
+			alike := askedAlike(asked, q) && asked.DeadlineMinutes == q.DeadlineMinutes
+			if plainAsk(asked) && plainAsk(q) {
+				alike = asked.Text == q.Text && asked.Urgency == q.Urgency
+			}
+			if weaker || prior.Source != q.Source || !alike {
 				return fmt.Errorf("%w: %q", ErrQuestionKeyConflict, q.IdempotencyKey)
 			}
 			*q = *prior
@@ -209,15 +339,44 @@ func (d *DB) CreateQuestion(ctx context.Context, q *Question, maxOpen int) (bool
 				return txErr
 			}
 		}
-		prior, txErr = scanQuestion(tx.QueryRowContext(ctx,
-			`SELECT `+questionCols+` FROM questions WHERE run_id = ? AND state = 'open' AND source = ? AND text = ? AND in_person = ? AND urgency = ? LIMIT 1`,
-			q.RunID, q.Source, q.Text, boolToInt(q.InPerson), q.Urgency))
-		if txErr == nil {
-			*q = *prior
-			return nil
-		}
-		if !errors.Is(txErr, sql.ErrNoRows) {
+		rows, txErr := tx.QueryContext(ctx,
+			`SELECT `+questionCols+` FROM questions WHERE run_id = ? AND state = 'open' AND source = ? AND text = ? AND in_person = ? AND urgency = ?`,
+			q.RunID, q.Source, q.Text, boolToInt(q.InPerson), q.Urgency)
+		if txErr != nil {
 			return txErr
+		}
+		alike, txErr := scanQuestions(rows)
+		if txErr != nil {
+			return txErr
+		}
+		for _, open := range alike {
+			if plainAsk(open) && plainAsk(q) {
+				*q = *open
+				return nil
+			}
+			if askedAlike(open, q) && open.DeadlineMinutes == q.DeadlineMinutes {
+				var keys int
+				if txErr = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM question_keys WHERE question_id = ?`, open.ID).Scan(&keys); txErr != nil {
+					return txErr
+				}
+				switch {
+				case keys >= QuestionKeyCap && q.Source == QuestionFromReport:
+					// A report's retry must still find its question, so the
+					// latest reports keep their keys.
+					if _, txErr = tx.ExecContext(ctx, `DELETE FROM question_keys WHERE rowid = (SELECT MIN(rowid) FROM question_keys WHERE question_id = ?)`,
+						open.ID); txErr != nil {
+						return txErr
+					}
+				case keys >= QuestionKeyCap:
+					return &QuestionKeysFullError{ID: open.ID}
+				}
+				if _, txErr = tx.ExecContext(ctx, `INSERT INTO question_keys (run_id, idempotency_key, question_id, version) VALUES (?, ?, ?, ?)`,
+					q.RunID, q.IdempotencyKey, open.ID, open.Version); txErr != nil {
+					return txErr
+				}
+				*q = *open
+				return nil
+			}
 		}
 		if txErr = tx.QueryRowContext(ctx, `SELECT workspace_id, member_id FROM visible_runs WHERE id = ?`, q.RunID).
 			Scan(&q.WorkspaceID, &q.OwnerMemberID); txErr != nil {
@@ -238,14 +397,18 @@ func (d *DB) CreateQuestion(ctx context.Context, q *Question, maxOpen int) (bool
 				return ErrQuestionCap
 			}
 		}
-		_, txErr = tx.ExecContext(ctx, `INSERT INTO questions (`+questionCols+`)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', '', '', '', '', ?, NULL)`,
+		_, txErr = tx.ExecContext(ctx, `INSERT INTO questions (id, run_id, workspace_id, owner_member_id, source, idempotency_key, text, options,
+			asker_pick, asker_reason, default_option, deadline, urgency, in_person, state, group_id, group_name, created_at, deadline_minutes)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?)`,
 			id, q.RunID, q.WorkspaceID, q.OwnerMemberID, q.Source, q.IdempotencyKey, q.Text, string(options),
-			q.Pick, q.Reason, q.Default, deadline, q.Urgency, boolToInt(q.InPerson), createdAt)
+			q.Pick, q.Reason, q.Default, deadline, q.Urgency, boolToInt(q.InPerson), q.GroupID, q.GroupName, createdAt, q.DeadlineMinutes)
 		if txErr != nil {
 			return mapConstraint(txErr, ErrNotFound)
 		}
-		q.ID, q.CreatedAt, q.State = id, ts, "open"
+		q.ID, q.CreatedAt, q.State, q.Version = id, ts, "open", 1
+		if txErr = insertQuestionVersion(ctx, tx, q, string(options), createdAt); txErr != nil {
+			return txErr
+		}
 		created = true
 		return nil
 	})
@@ -279,10 +442,19 @@ func (d *DB) QuestionByID(ctx context.Context, id string) (*Question, error) {
 // that parent's attached subsession. CloseQuestion sets the recipient.
 // Delegate, when set, is the delegate's intended call the change is, which
 // turns done in the same transaction.
+//
+// Kind is the answer's kind: option with OptionID, words with Words, or
+// default, which names no member. Version, when not zero, is the version
+// the answer chose from; Key the answer's idempotency key.
 type QuestionClose struct {
 	ID              string
 	To              string
 	Answer          string
+	Kind            string
+	OptionID        string
+	Words           string
+	Version         int
+	Key             string
 	AnsweredBy      domain.MemberID
 	AnsweredThrough string
 	AnsweredDevice  domain.DeviceID
@@ -290,18 +462,47 @@ type QuestionClose struct {
 	Reply           *RunMessage
 	ParentReply     *RunMessage
 	Delegate        *DelegateAction
+	Checkout        string
+	CheckoutDirty   bool
+	// CheckoutObservedAt is when the server saw Checkout; zero with none.
+	CheckoutObservedAt time.Time
+	OutOfDate          bool
 }
 
 const questionRunLive = `EXISTS (SELECT 1 FROM visible_runs WHERE id = questions.run_id AND ` + liveRunStatus + `)`
 
 const questionsOn = `workspace_id IN (SELECT id FROM workspaces WHERE questions = 1)`
 
+// ErrQuestionChanged refuses an answer to a version the question no
+// longer has.
+var ErrQuestionChanged = errors.New("store: the question changed since that version")
+
+// ErrAnswerReplayed is a retry of the answer the question already
+// records under the same idempotency key.
+var ErrAnswerReplayed = errors.New("store: the answer was already recorded under this idempotency key")
+
+// ErrAnswerKeyConflict refuses an answer whose idempotency key recorded
+// another answer.
+var ErrAnswerKeyConflict = errors.New("store: the answer idempotency key recorded another answer")
+
 // CloseQuestion applies c and returns the question as it stands after it,
 // and the reply it wrote, if any. Only one change from a state wins; a
 // losing one returns the question as the winner left it and
 // ErrQuestionClosed, or ErrQuestionsOff while its workspace has the
-// questions setting off.
+// questions setting off. It fails ErrQuestionChanged when the question is
+// in the state c changes from at another version than c.Version, and for
+// c's key ErrAnswerReplayed when the question records c already, or
+// ErrAnswerKeyConflict when it records another answer under it.
 func (d *DB) CloseQuestion(ctx context.Context, c QuestionClose) (*Question, *RunMessage, error) {
+	personal := c.AnsweredBy != "" || c.AnsweredThrough != "" || c.AnsweredDevice != ""
+	switch {
+	case c.Kind == "default" && (personal || c.To != "defaulted"):
+		return nil, nil, fmt.Errorf("store: close question %s: a default names no person", c.ID)
+	case (c.Kind == "option" || c.Kind == "words") && (c.AnsweredBy == "" || c.To == "defaulted"):
+		return nil, nil, fmt.Errorf("store: close question %s: a person's answer names the person", c.ID)
+	case c.Kind != "default" && c.Kind != "option" && c.Kind != "words":
+		return nil, nil, fmt.Errorf("store: close question %s: unknown answer kind %q", c.ID, c.Kind)
+	}
 	var from string
 	switch c.To {
 	case "answered":
@@ -317,14 +518,24 @@ func (d *DB) CloseQuestion(ctx context.Context, c QuestionClose) (*Question, *Ru
 	if err != nil {
 		return nil, nil, fmt.Errorf("store: close question %s: %w", c.ID, err)
 	}
+	var observedAt *int64
+	if c.Checkout != "" {
+		if observedAt, err = encodeTimePtr(&c.CheckoutObservedAt); err != nil {
+			return nil, nil, fmt.Errorf("store: close question %s: %w", c.ID, err)
+		}
+	}
 	var (
 		q     *Question
 		wrote *RunMessage
 		lost  error
 	)
 	err = d.inTx(ctx, func(tx *sql.Tx) error {
-		res, txErr := tx.ExecContext(ctx, `UPDATE questions SET state = ?, answer = ?, answered_by = ?, answered_through = ?, answered_device = ?, closed_at = ?
-			WHERE id = ? AND `+questionsOn+` AND state = `+from, c.To, c.Answer, c.AnsweredBy, c.AnsweredThrough, c.AnsweredDevice, at, c.ID)
+		res, txErr := tx.ExecContext(ctx, `UPDATE questions SET state = ?, answer = ?, answered_by = ?, answered_through = ?, answered_device = ?, closed_at = ?,
+			answer_kind = ?, answer_option = ?, answer_words = ?, answer_version = version, answer_key = ?,
+			answer_checkout = ?, answer_checkout_dirty = ?, answer_out_of_date = ?, answer_checkout_observed_at = ?
+			WHERE id = ? AND (? = 0 OR version = ?) AND `+questionsOn+` AND state = `+from,
+			c.To, c.Answer, c.AnsweredBy, c.AnsweredThrough, c.AnsweredDevice, at, c.Kind, c.OptionID, c.Words, c.Key,
+			c.Checkout, c.CheckoutDirty, c.OutOfDate, observedAt, c.ID, c.Version, c.Version)
 		if txErr != nil {
 			return txErr
 		}
@@ -340,6 +551,15 @@ func (d *DB) CloseQuestion(ctx context.Context, c QuestionClose) (*Question, *Ru
 			if on, onErr := workspaceQuestionsOn(ctx, tx, q.WorkspaceID); onErr != nil || !on {
 				lost = ErrQuestionsOff
 				return onErr
+			}
+			switch {
+			case c.Key != "" && q.AnswerKey == c.Key && q.AnswerKind == c.Kind && q.AnswerOption == c.OptionID && q.AnswerWords == c.Words &&
+				q.AnsweredBy == c.AnsweredBy && (c.Version == 0 || q.AnswerVersion == c.Version):
+				lost = ErrAnswerReplayed
+			case c.Key != "" && q.AnswerKey == c.Key:
+				lost = ErrAnswerKeyConflict
+			case c.Version != 0 && q.Version != c.Version && (q.State == "open" || q.State == "defaulted" && c.To == "answered_late"):
+				lost = ErrQuestionChanged
 			}
 			return nil
 		}
@@ -392,40 +612,45 @@ func questionReply(ctx context.Context, tx *sql.Tx, run domain.RunID, reply, par
 			return nil, err
 		}
 	}
-	wrote, err := insertQuestionReply(ctx, tx, m)
-	if err != nil || !wrote {
+	if err := insertQuestionMail(ctx, tx, m, RunMessageKindReply); err != nil {
 		return nil, err
 	}
 	return m, nil
 }
 
-// insertQuestionReply writes a question's reply mail. It skips the unread
-// cap: a question writes at most two replies, and the cap would refuse an
-// answer that already won.
-func insertQuestionReply(ctx context.Context, tx *sql.Tx, m *RunMessage) (bool, error) {
+// insertQuestionMail writes mail of kind a question's change writes. It
+// skips the unread cap: a question writes at most two replies and one
+// request for pictures per version, and the cap would refuse a change that
+// already won. Mail whose key is taken fails the change, so no change is
+// recorded without its mail.
+func insertQuestionMail(ctx context.Context, tx *sql.Tx, m *RunMessage, kind RunMessageKind) error {
 	id, ts, err := prepareCreate("msg", m.CreatedAt)
 	if err != nil {
-		return false, err
+		return err
 	}
 	createdAt, err := encodeTime(ts)
 	if err != nil {
-		return false, err
+		return err
 	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO run_messages (`+runMessageCols+`)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, NULL, NULL, NULL)
 		ON CONFLICT (from_run, idempotency_key) WHERE idempotency_key <> '' DO NOTHING`,
-		id, m.WorkspaceID, m.FromRun, m.ToRun, m.Body, RunMessageKindReply, m.CorrelationID, m.IdempotencyKey, createdAt)
+		id, m.WorkspaceID, m.FromRun, m.ToRun, m.Body, kind, m.CorrelationID, m.IdempotencyKey, createdAt)
 	if err != nil {
-		return false, fmt.Errorf("reply mail: %w", err)
+		return fmt.Errorf("question mail: %w", err)
 	}
-	if n, err := res.RowsAffected(); err != nil || n == 0 {
-		return false, err
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return fmt.Errorf("question mail: key %q of session %s is taken", m.IdempotencyKey, m.FromRun)
 	}
 	if err := enqueueCoordAudit(ctx, tx, CoordAuditMessage, `m.id = ?`, id); err != nil {
-		return false, err
+		return err
 	}
-	m.ID, m.CreatedAt, m.Kind = id, ts, RunMessageKindReply
-	return true, nil
+	m.ID, m.CreatedAt, m.Kind = id, ts, kind
+	return nil
 }
 
 // ReopenQuestion undoes by's answer whose delivery failed, against what
@@ -445,7 +670,9 @@ func (d *DB) ReopenQuestion(ctx context.Context, id string, by domain.MemberID, 
 	err = d.db.QueryRowContext(ctx, `UPDATE questions SET
 		state = CASE WHEN `+newer+` THEN 'superseded' WHEN `+archived+` THEN 'dismissed' ELSE 'open' END,
 		closed_at = CASE WHEN `+newer+` OR `+archived+` THEN ?1 ELSE NULL END,
-		answer = '', answered_by = '', answered_through = '', answered_device = ''
+		answer = '', answered_by = '', answered_through = '', answered_device = '',
+		answer_kind = '', answer_option = '', answer_words = '', answer_version = 0, answer_key = '',
+		answer_checkout = '', answer_checkout_dirty = 0, answer_out_of_date = 0, answer_checkout_observed_at = NULL
 		WHERE id = ?2 AND state = 'answered' AND answered_by = ?3 RETURNING state`, ts, id, by).Scan(&state)
 	if errors.Is(err, sql.ErrNoRows) {
 		var q *Question

@@ -80,6 +80,17 @@ func (s *Server) workspaceAsks(ctx context.Context, ws *domain.Workspace, actor 
 			a.answers[run.ID] = s.answersFor(actor, ws, run)
 		}
 	}
+	expired := map[string]bool{}
+	for _, qs := range a.byRun {
+		for _, q := range qs {
+			if !slices.ContainsFunc(q.Options, func(o store.QuestionOption) bool { return len(o.Pictures) > 0 }) {
+				continue
+			}
+			if err = s.markExpiredPictures(ctx, q, q.Options, expired); err != nil {
+				return nil, err
+			}
+		}
+	}
 	return a, nil
 }
 
@@ -87,7 +98,13 @@ func (s *Server) workspaceAsks(ctx context.Context, ws *domain.Workspace, actor 
 // question.answer admits it (admitRecipient): the member in control of run
 // while one is, else its owner, with Steer on it.
 func (s *Server) answersFor(actor permissions.Actor, ws *domain.Workspace, run *domain.Run) bool {
-	return cmp.Or(s.controllerOf(run.ID), run.MemberID) == actor.ID &&
+	return recipientIs(actor, ws, run, s.controllerOf(run.ID))
+}
+
+// recipientIs reports whether actor answers run's questions while
+// controller, "" for none, controls it.
+func recipientIs(actor permissions.Actor, ws *domain.Workspace, run *domain.Run, controller domain.MemberID) bool {
+	return cmp.Or(controller, run.MemberID) == actor.ID &&
 		permissions.Check(permissions.Steer, actor, runTargetOf(run, ws)) == nil
 }
 
@@ -157,13 +174,17 @@ func askItem(run *domain.Run, q *store.Question, toParent, answers bool) protoco
 		Kind: protocol.AttentionKindAsk, RunID: string(run.ID), WorkspaceID: string(run.WorkspaceID),
 		Title: push.RunTitle(run), Harness: run.Harness, Since: since(&q.CreatedAt), Reason: askReason(run, q),
 		Question: &protocol.AttentionQuestion{
-			ID: q.ID, Text: q.Text, Source: q.Source, Pick: q.Pick, Reason: q.Reason, Default: q.Default,
+			ID: q.ID, Version: q.Version, Text: q.Text, Source: q.Source, Pick: q.Pick, Reason: q.Reason, Default: q.Default,
 			Urgency: q.Urgency, InPerson: q.InPerson, State: q.State, Ended: run.Status.Terminal(), ToParent: toParent, Answers: answers,
 			Deadline: since(q.Deadline),
 		},
 	}
-	for _, o := range q.Options {
-		item.Question.Options = append(item.Question.Options, protocol.AttentionOption{ID: o.ID, Label: o.Label})
+	if q.GroupID != "" {
+		item.Question.Group = &protocol.QuestionGroup{ID: q.GroupID, Name: q.GroupName}
+	}
+	item.Question.Options = attentionOptions(q.Options)
+	if p := q.PicturesRequested; p != nil && p.Version == q.Version {
+		item.Question.PicturesRequested = &protocol.QuestionPicturesRequested{At: p.At.UTC().Format(time.RFC3339), ByName: p.ByName}
 	}
 	if q.State == protocol.QuestionDefaulted {
 		item.Since = since(q.ClosedAt)
@@ -183,4 +204,12 @@ func askReason(run *domain.Run, q *store.Question) string {
 		return "Asks you, and works on with its default meanwhile"
 	}
 	return "Asks you"
+}
+
+func attentionOptions(options []store.QuestionOption) []protocol.CoordQuestionOption {
+	var out []protocol.CoordQuestionOption
+	for _, o := range options {
+		out = append(out, protocol.CoordQuestionOption{ID: o.ID, Label: o.Label, Pictures: o.Pictures})
+	}
+	return out
 }

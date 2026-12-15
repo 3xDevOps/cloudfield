@@ -277,6 +277,17 @@ func (g *Git) Head(ctx context.Context, key string) (string, error) {
 	return truncate(reply.GetCommit()), nil
 }
 
+// Observe reads the checkout now: the commit HEAD names, and whether its
+// files are exactly that commit's. A guest older than the call answers
+// ErrGuestObserveOutdated.
+func (g *Git) Observe(ctx context.Context, key string) (head string, clean bool, err error) {
+	reply, err := g.api.Observe(ctx, &guestpb.ObserveRequest{Key: key})
+	if err != nil {
+		return "", false, newerCallErr("observe", key, err, ErrGuestObserveOutdated)
+	}
+	return truncate(reply.GetHead()), reply.GetClean(), nil
+}
+
 // Patch is a rendered diff of a checkout, untrusted as everything the VM
 // sends.
 type Patch struct {
@@ -601,6 +612,9 @@ func (g *Git) Uncarried(ctx context.Context, key string) ([]UncarriedWork, error
 
 // ErrGuestCheckOutdated reports a VM whose guest predates Uncarried.
 var ErrGuestCheckOutdated = errors.New("this session's VM runs a guest older than the Cloudfield server, which cannot look for work a commit cannot carry, such as a stash or another branch")
+
+// ErrGuestObserveOutdated reports a VM whose guest predates Observe.
+var ErrGuestObserveOutdated = errors.New("this session's VM runs a guest older than the Cloudfield server, which cannot read the checkout's state")
 
 // ErrGuestPathsOutdated reports a VM whose guest predates RenamePath and
 // RemovePath.
