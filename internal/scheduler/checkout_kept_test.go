@@ -4,8 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -86,6 +89,100 @@ func TestACheckoutKeptForItsUnpublishedCommitsIsOneRowUntilItIsRemoved(t *testin
 	}
 	if after, err := e.db.GetRun(t.Context(), row.ID); err != nil || after.Worktree != "" {
 		t.Fatalf("session after its checkout went = %+v, %v; want no checkout recorded", after, err)
+	}
+}
+
+// A kept checkout whose owner was told stays told through the hourly pass:
+// a publish of the session's other repository, whose final commit it
+// retries, leaves the kept checkout's row to the removal that follows, so
+// no reader finds it gone in between.
+func TestAKeptCheckoutStaysToldThroughTheHourlyPass(t *testing.T) {
+	t.Parallel()
+	e, row, _ := endedKeeping(t, keptError)
+	ctx := t.Context()
+	e.sched.sweepKept(t, ctx)
+	if err := e.db.TellKeptCheckouts(ctx, row.ID, []domain.RunID{row.ID}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.SetPublishRefusal(ctx, domain.PublishRefusal{Run: row.ID, Key: row.ID + "-x", Workspace: row.WorkspaceID, Branch: row.Branch,
+		Outcome: domain.PublishCommitFailed, Failure: "cannot lock ref", UpdatedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	var gone atomic.Bool
+	e.git.mu.Lock()
+	e.git.removeHook = func(domain.RunID) {
+		if _, ok := keptRow(t, e, row.ID); !ok {
+			gone.Store(true)
+		}
+	}
+	e.git.mu.Unlock()
+	e.sched.sweepKept(t, ctx)
+	if gone.Load() {
+		t.Fatal("the kept checkout's row was gone when the pass came to remove the checkout")
+	}
+	rows, err := e.db.ListPublishRefusals(ctx, row.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i := slices.IndexFunc(rows, func(r domain.PublishRefusal) bool { return r.Outcome == domain.PublishCheckoutKept }); i < 0 || !rows[i].Told {
+		t.Fatalf("rows after the hourly pass = %+v; want the kept checkout still told", rows)
+	}
+}
+
+// keptRow is run's checkout-kept row, if any.
+func keptRow(t *testing.T, e *testEnv, run domain.RunID) (domain.PublishRefusal, bool) {
+	t.Helper()
+	rows, err := e.db.ListPublishRefusals(t.Context(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(rows, func(r domain.PublishRefusal) bool { return r.Outcome == domain.PublishCheckoutKept })
+	if i < 0 {
+		return domain.PublishRefusal{}, false
+	}
+	return rows[i], true
+}
+
+// A session resumed from a kept checkout and kept again at its next end is
+// a new keeping, untold, so its owner is told again.
+func TestAKeptCheckoutKeptAgainAfterAResumeIsUntold(t *testing.T) {
+	t.Parallel()
+	e, row, _ := endedKeeping(t, keptError)
+	ctx := t.Context()
+	e.sched.sweepKept(t, ctx)
+	if err := e.db.TellKeptCheckouts(ctx, row.ID, []domain.RunID{row.ID}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.sched.ResumeSession(ctx, row.ID, e.member.ID, ResumeOptions{}); err != nil {
+		t.Fatalf("ResumeSession: %v", err)
+	}
+	waitAwake(t, e.sched, row.ID)
+	closeEnded(t, e, row)
+	if kept, ok := keptRow(t, e, row.ID); !ok || kept.Told {
+		t.Fatalf("the checkout kept again at the next end = %+v, %v; want it kept and untold", kept, ok)
+	}
+}
+
+// A person's Publish again that publishes drops the kept checkout's row at
+// once, with the published note, as the session's end does.
+func TestAPersonsPublishDropsTheKeptCheckoutsRow(t *testing.T) {
+	t.Parallel()
+	e, row, _ := endedKeeping(t, keptError)
+	ctx := t.Context()
+	e.sched.sweepKept(t, ctx)
+	if err := e.db.SetPublishRefusal(ctx, domain.PublishRefusal{Run: row.ID, Key: row.ID + "-x", Workspace: row.WorkspaceID, Branch: row.Branch,
+		Outcome: domain.PublishCommitFailed, Failure: "cannot lock ref", UpdatedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	sub := e.subscribe(t)
+	if _, err := e.sched.RetryPublish(ctx, row); err != nil {
+		t.Fatalf("RetryPublish: %v", err)
+	}
+	if kept, ok := keptRow(t, e, row.ID); ok {
+		t.Fatalf("after a person's publish the kept checkout's row = %+v; want it dropped", kept)
+	}
+	if note := timelineNote(t, sub, row.ID, "Cloudfield published branch"); !strings.Contains(note, row.Branch) {
+		t.Fatalf("the publish noted %q, want it to name branch %s", note, row.Branch)
 	}
 }
 
