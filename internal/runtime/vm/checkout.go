@@ -27,6 +27,9 @@ type CheckoutDisks interface {
 	// InstallVMCheckoutHead brings g the objects of the Head the checkout
 	// key's first boot puts its branch at, before Setup.
 	InstallVMCheckoutHead(ctx context.Context, key domain.RunID, g *guest.Git) error
+	// CheckoutReset records that the boot put the checkout key's Settings
+	// in place and removed removed.
+	CheckoutReset(key domain.RunID, removed []string) error
 }
 
 // checkoutDisk is a worktree mount whose checkout lives on its own disk.
@@ -97,10 +100,13 @@ func (e *engine) checkoutIdentities(rec *record) ([]guest.Checkout, error) {
 		if err != nil {
 			return nil, fmt.Errorf("vm runtime: checkout at %s: %w", c.Target, err)
 		}
+		settings := now.Settings
+		now.Settings = ""
 		if ok && now != c.Checkout {
 			rec.CheckoutDisks[i].Checkout, moved = now, true
 		}
 		out[i] = rec.CheckoutDisks[i].Checkout
+		out[i].Settings = settings
 	}
 	if moved {
 		return out, e.store(rec)

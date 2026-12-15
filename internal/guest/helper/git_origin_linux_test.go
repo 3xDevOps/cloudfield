@@ -12,7 +12,7 @@ import (
 
 func (p *gitPair) boot(t *testing.T, origin string) {
 	t.Helper()
-	if err := p.git.setup(testContext(t), []*guestpb.Checkout{{
+	if _, err := p.git.setup(testContext(t), []*guestpb.Checkout{{
 		Key: string(testRun), Workspace: string(testWorkspace), Branch: p.branch, Base: p.base, BaseBranch: "main",
 		Origin: origin, Uid: uint32(os.Getuid()), Gid: uint32(os.Getgid()),
 	}}); err != nil {

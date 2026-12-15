@@ -1175,8 +1175,12 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 	}
 	if err == nil {
 		var origins map[domain.WorkspaceID]string
+		var resetAfter string
 		if origins, err = s.checkoutOrigins(ctx, &next, ws); err == nil {
-			err = s.cfg.Git.ReoriginRunCheckout(ctx, &next, origins, carried)
+			resetAfter, err = s.checkoutResetAfter(ctx, run.ID)
+		}
+		if err == nil {
+			err = s.cfg.Git.ReoriginRunCheckout(ctx, &next, origins, carried, resetAfter)
 		}
 	}
 	if err != nil {

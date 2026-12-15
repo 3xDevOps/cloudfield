@@ -75,7 +75,7 @@ func commitOn(t *testing.T, repo, from, branch, file string) string {
 
 func (s endedSession) reopen(t *testing.T) ReopenedCheckout {
 	t.Helper()
-	got, err := s.e.ReopenRunCheckout(t.Context(), &s.run, map[domain.WorkspaceID]string{"ws1": "https://git.example.test/acme/app.git"}, false, false)
+	got, err := s.e.ReopenRunCheckout(t.Context(), &s.run, map[domain.WorkspaceID]string{"ws1": "https://git.example.test/acme/app.git"}, false, false, "")
 	if err != nil {
 		t.Fatalf("ReopenRunCheckout: %v", err)
 	}
@@ -262,7 +262,7 @@ func TestReopenTakesEveryRepositoryOrNone(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.run.Extras = []domain.RunRepo{{WorkspaceID: "ws1", Name: "extra", Branch: "bad..branch", BaseBranch: "main", BaseCommit: s.fork, Key: key}}
-	if _, err = s.e.ReopenRunCheckout(ctx, &s.run, nil, false, false); err == nil || !strings.Contains(err.Error(), `repo "extra"`) {
+	if _, err = s.e.ReopenRunCheckout(ctx, &s.run, nil, false, false, ""); err == nil || !strings.Contains(err.Error(), `repo "extra"`) {
 		t.Fatalf("ReopenRunCheckout with a bad extra branch = %v", err)
 	}
 	main, err := s.e.checkoutPath(s.run.ID)
@@ -273,7 +273,7 @@ func TestReopenTakesEveryRepositoryOrNone(t *testing.T) {
 		t.Errorf("a failed reopen left the main repository's new checkout: %v", err)
 	}
 	s.run.Extras[0].Branch = branch
-	got, err := s.e.ReopenRunCheckout(ctx, &s.run, nil, false, false)
+	got, err := s.e.ReopenRunCheckout(ctx, &s.run, nil, false, false, "")
 	if err != nil || len(got) != 2 || got[0].At != s.commit || got[1] != (ReopenedCheckout{Key: key, How: ReopenAtTip, Path: extra, At: s.fork}) {
 		t.Fatalf("ReopenRunCheckout = %+v, %v; want both repositories at their tips", got, err)
 	}
@@ -302,7 +302,7 @@ func TestReopenReusesACheckoutStillOnDisk(t *testing.T) {
 	}
 	commitOn(t, repo, fork, branch, "pushed.txt")
 	run := domain.Run{ID: "run-kept", WorkspaceID: "ws1", Branch: branch, BaseBranch: "main", BaseCommit: fork}
-	got, err := e.ReopenRunCheckout(ctx, &run, nil, false, false)
+	got, err := e.ReopenRunCheckout(ctx, &run, nil, false, false, "")
 	if err != nil || len(got) != 1 || got[0].How != ReopenReused {
 		t.Fatalf("ReopenRunCheckout = %+v, %v; want the checkout reused", got, err)
 	}

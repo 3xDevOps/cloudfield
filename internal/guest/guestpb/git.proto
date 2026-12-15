@@ -121,9 +121,23 @@ message Checkout {
   // place of the commit the disk was cut at, as for a session reopened on a
   // new disk. Install brings its objects first; base stays the fork point.
   string head = 10;
+  // settings, when set, is the git configuration a session gets after a
+  // confined sandbox wrote to the checkout: the boot puts it in place of
+  // the checkout's own and removes what git would run or follow, as
+  // gitengine.ResetCarriedGit does.
+  bytes settings = 11;
 }
 
-message SetupReply {}
+message SetupReply {
+  repeated CheckoutReset resets = 1;
+}
+
+// CheckoutReset names what the boot removed from the git settings of the
+// checkout key, for a checkout given settings: keys and paths, no value.
+message CheckoutReset {
+  string key = 1;
+  repeated string removed = 2;
+}
 
 message WatchAck {
   // key names the checkout on the first acknowledgement only.

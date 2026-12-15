@@ -120,22 +120,39 @@ type Checkout struct {
 	UID, GID   int
 	Spare      bool
 	Head       string
+	// Settings is the git configuration the boot puts in place after a
+	// confined sandbox (gitengine.ResetCarriedGit), or "". A VM's record
+	// never keeps it.
+	Settings string `json:"-"`
 }
 
 // Setup sets up the checkouts, which must come before the session's first
 // process: each gets its run branch on its first boot and its diff watch.
-func (g *Git) Setup(ctx context.Context, checkouts []Checkout) error {
+// It returns, by checkout key, what the boot removed from each checkout
+// given Settings; a checkout given Settings that the helper did not reset
+// is an error.
+func (g *Git) Setup(ctx context.Context, checkouts []Checkout) (map[string][]string, error) {
 	req := &guestpb.SetupRequest{}
 	for _, c := range checkouts {
 		req.Checkouts = append(req.Checkouts, &guestpb.Checkout{
 			Key: c.Key, Workspace: c.Workspace, Branch: c.Branch, Base: c.Base, BaseBranch: c.BaseBranch, Origin: c.Origin,
-			Uid: uint32(c.UID), Gid: uint32(c.GID), Spare: c.Spare, Head: c.Head,
+			Uid: uint32(c.UID), Gid: uint32(c.GID), Spare: c.Spare, Head: c.Head, Settings: []byte(c.Settings),
 		})
 	}
-	if _, err := retry(ctx, func() (*guestpb.SetupReply, error) { return g.api.Setup(ctx, req) }); err != nil {
-		return fmt.Errorf("guest: set up checkouts: %w", err)
+	reply, err := retry(ctx, func() (*guestpb.SetupReply, error) { return g.api.Setup(ctx, req) })
+	if err != nil {
+		return nil, fmt.Errorf("guest: set up checkouts: %w", err)
 	}
-	return nil
+	resets := map[string][]string{}
+	for _, r := range reply.GetResets() {
+		resets[r.GetKey()] = append([]string{}, r.GetRemoved()...)
+	}
+	for _, c := range checkouts {
+		if _, ok := resets[c.Key]; c.Settings != "" && !ok {
+			return nil, fmt.Errorf("guest: set up checkouts: the VM's helper did not reset the git settings of checkout %s", c.Key)
+		}
+	}
+	return resets, nil
 }
 
 // WatchEvent is one event of a checkout's diff watch. Exactly one of Diff,

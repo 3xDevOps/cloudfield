@@ -54,11 +54,14 @@ type GitEngine interface {
 	// ReopenRunCheckout gives a session made before its checkouts again:
 	// each one still there as it is, or else a new one at its branch tip.
 	// DropReopenedCheckout removes the ones it made new.
-	ReopenRunCheckout(ctx context.Context, run *domain.Run, origins map[domain.WorkspaceID]string, copyObjects, carried bool) (gitengine.Reopened, error)
+	ReopenRunCheckout(ctx context.Context, run *domain.Run, origins map[domain.WorkspaceID]string, copyObjects, carried bool, resetAfter string) (gitengine.Reopened, error)
 	DropReopenedCheckout(ctx context.Context, reopened gitengine.Reopened) error
 	// ReoriginRunCheckout gives run's checkouts still on disk the origins a
 	// reopen would.
-	ReoriginRunCheckout(ctx context.Context, run *domain.Run, origins map[domain.WorkspaceID]string, carried bool) error
+	ReoriginRunCheckout(ctx context.Context, run *domain.Run, origins map[domain.WorkspaceID]string, carried bool, resetAfter string) error
+	// TakeCheckoutReset returns, once, what the last reset of key's
+	// checkout after a confined sandbox removed from its git settings.
+	TakeCheckoutReset(key domain.RunID) ([]string, error)
 	// KeptCheckoutOf reports a checkout a reopen would keep.
 	KeptCheckoutOf(key domain.RunID) (gitengine.KeptRunCheckout, error)
 	// CreateSpareCheckoutAt is CreateRunCheckoutAt for a spare session,

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -474,7 +475,11 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	if err != nil {
 		return err
 	}
-	if reopened, err = s.cfg.Git.ReopenRunCheckout(ctx, run, origins, run.Permission != domain.PermissionIsolated || serverUnprivileged, carried); err != nil {
+	resetAfter, err := s.checkoutResetAfter(ctx, run.ID)
+	if err != nil {
+		return err
+	}
+	if reopened, err = s.cfg.Git.ReopenRunCheckout(ctx, run, origins, run.Permission != domain.PermissionIsolated || serverUnprivileged, carried, resetAfter); err != nil {
 		return fmt.Errorf("check out the session's branch: %w", err)
 	}
 	s.mu.Lock()
@@ -811,6 +816,53 @@ func (s *Scheduler) checkoutCarried(ctx context.Context, run domain.RunID) (bool
 		return false, fmt.Errorf("scheduler: read whether the session was carried: %w", err)
 	}
 	return ever, nil
+}
+
+// checkoutResetAfter is the confined sandbox whose writes to run's kept
+// checkouts this start replaces (gitengine.ResetCarriedGit): run's newest
+// sandbox when it was confined and this start is not, or "".
+func (s *Scheduler) checkoutResetAfter(ctx context.Context, run domain.RunID) (string, error) {
+	confiner := s.confiner()
+	if confiner == nil || s.sandboxConfined(run) {
+		return "", nil
+	}
+	newest, confined, err := confiner.Sandbox(ctx, run)
+	if err != nil {
+		return "", fmt.Errorf("scheduler: read how the session last started: %w", err)
+	}
+	if !confined {
+		return "", nil
+	}
+	return string(newest.Sandbox), nil
+}
+
+// noteCheckoutReset writes, once, a timeline note naming what the reset of
+// each of run's checkouts after a confined sandbox removed from its git
+// settings: keys and paths, never a value.
+func (s *Scheduler) noteCheckoutReset(ctx context.Context, run *domain.Run) {
+	keys := []domain.RunID{run.ID}
+	for _, extra := range run.Extras {
+		keys = append(keys, extra.Key)
+	}
+	var removed []string
+	for _, key := range keys {
+		got, err := s.cfg.Git.TakeCheckoutReset(key)
+		if err != nil {
+			slog.Warn("scheduler: read the git settings a reset removed", "run", run.ID, "checkout", key, "error", err)
+			continue
+		}
+		removed = append(removed, got...)
+	}
+	if len(removed) == 0 {
+		return
+	}
+	named, more := removed, ""
+	if len(removed) > maxNamedLeftOut {
+		named = removed[:maxNamedLeftOut]
+		more = "; and " + strconv.Itoa(len(removed)-maxNamedLeftOut) + " more"
+	}
+	s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote,
+		"Removed from this session's git settings after its carried sandbox: "+strings.Join(named, "; ")+more+".")
 }
 
 func (s *Scheduler) checkoutOrigins(ctx context.Context, run *domain.Run, ws *domain.Workspace) (map[domain.WorkspaceID]string, error) {

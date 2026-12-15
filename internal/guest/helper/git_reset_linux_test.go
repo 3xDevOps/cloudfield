@@ -1,0 +1,102 @@
+package helper
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/guest"
+)
+
+// The first boot that is not confined after a confined sandbox gives a
+// kept VM checkout the git settings its first boot gave it, removes the
+// hooks the sandbox planted, and tells the server what it removed, once.
+func TestABootAfterAConfinedSandboxResetsTheCheckoutsGitSettings(t *testing.T) {
+	p := newGitPair(t, nil)
+	ctx := testContext(t)
+	const endpoint = "http://git.cloudfield.internal/ws1.git"
+	first := runGit(t, p.checkout, "config", "--local", "--list")
+	client, err := guest.DialGit(p.socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	run := domain.Run{ID: testRun, WorkspaceID: testWorkspace, Branch: p.branch, BaseBranch: "main", BaseCommit: p.base}
+	boot := func() map[string][]string {
+		t.Helper()
+		id, ok, idErr := p.host.VMCheckout(testRun, os.Getuid(), os.Getgid())
+		if idErr != nil || !ok {
+			t.Fatalf("VMCheckout = %v, %v", ok, idErr)
+		}
+		resets, setupErr := client.Setup(ctx, []guest.Checkout{id})
+		if setupErr != nil {
+			t.Fatal(setupErr)
+		}
+		return resets
+	}
+
+	// The server keeps the checkout's disk while the session has one.
+	disk := filepath.Join(filepath.Dir(filepath.Dir(p.repo)), "checkouts", string(testRun), "disk.qcow2")
+	if err = os.MkdirAll(filepath.Dir(disk), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(disk, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err = p.host.ReoriginRunCheckout(ctx, &run, map[domain.WorkspaceID]string{testWorkspace: endpoint}, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	if resets := boot(); len(resets) != 0 {
+		t.Fatalf("the confined boot reset %v", resets)
+	}
+	marks := t.TempDir()
+	hook := filepath.Join(p.checkout, ".git", "hooks", "pre-commit")
+	if err = os.WriteFile(hook, []byte("#!/bin/sh\ntouch "+filepath.Join(marks, "hook")+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, p.checkout, "config", "core.hooksPath", filepath.Join(p.checkout, ".git", "hooks"))
+	runGit(t, p.checkout, "config", "credential.helper", "!"+hook)
+
+	if err = p.host.ReoriginRunCheckout(ctx, &run, nil, false, "sandbox-1"); err != nil {
+		t.Fatal(err)
+	}
+	resets := boot()
+	if got := runGit(t, p.checkout, "config", "--local", "--list"); got != first {
+		t.Errorf("the reset checkout's settings are\n%s\nwant its first boot's\n%s", got, first)
+	}
+	if _, statErr := os.Lstat(hook); statErr == nil {
+		t.Error("the planted hook is still there")
+	}
+	runGit(t, p.checkout, "commit", "--quiet", "--allow-empty", "-m", "work")
+	if ran, _ := os.ReadDir(marks); len(ran) > 0 {
+		t.Error("git ran the planted hook")
+	}
+	removed := resets[string(testRun)]
+	for _, want := range []string{"core.hookspath", "credential.helper", ".git/hooks/pre-commit"} {
+		if !slices.Contains(removed, want) {
+			t.Errorf("the boot removed %v, want %s among them", removed, want)
+		}
+	}
+	if slices.Contains(removed, gitengine.LFSConfigChanged) {
+		t.Errorf("the boot names an .lfsconfig neither the work tree nor the base commit has: %v", removed)
+	}
+	if err = p.host.CheckoutReset(testRun, removed); err != nil {
+		t.Fatal(err)
+	}
+	if got, takeErr := p.host.TakeCheckoutReset(testRun); takeErr != nil || !slices.Equal(got, removed) {
+		t.Errorf("TakeCheckoutReset = %v, %v; want %v", got, takeErr, removed)
+	}
+	if got, _ := p.host.TakeCheckoutReset(testRun); got != nil {
+		t.Errorf("the reset was given twice: %v", got)
+	}
+
+	if err = p.host.ReoriginRunCheckout(ctx, &run, nil, false, "sandbox-1"); err != nil {
+		t.Fatal(err)
+	}
+	if id, _, idErr := p.host.VMCheckout(testRun, os.Getuid(), os.Getgid()); idErr != nil || len(id.Settings) != 0 {
+		t.Errorf("a second start after the same sandbox gives settings %q, %v", id.Settings, idErr)
+	}
+}

@@ -1140,6 +1140,22 @@ session removes the push URLs and URL rewrites from all of them in each
 checkout it keeps, so those a carried session wrote do not count at its
 next start.
 
+The first start of a session as an ordinary session after a carried
+sandbox gives each checkout it keeps the `.git/config` a new checkout of
+the session gets, written whole by a rename, and removes the hooks other
+than git's `*.sample` files, `.git/config.worktree`,
+`.git/info/attributes`, `.git/modules`, `.git/worktrees`,
+`.git/commondir` and `.git/objects/info/alternates` and
+`http-alternates`. Nothing a carried session wrote there runs, or decides
+where git sends your credentials, in the ordinary session. A timeline note
+names the keys and paths removed, never their values; a key whose
+subsection is not a plain name, such as `url.<base>.insteadOf`, shows as
+`url.*.insteadof`. A failed reset fails the start with its error and
+leaves `.git/config` as it was. Settings git reads from tracked files,
+`.lfsconfig` and `.gitmodules`, stay in the work tree; the note says
+`.lfsconfig in the work tree differs from the base commit` when that file
+is new or changed, since git-lfs takes its server from it.
+
 A session that ran as a carried session before, or whose parent session
 runs as one, never starts as an ordinary session. When it cannot run as a
 carried session, its launch is refused, a wake or resume leaves it with no

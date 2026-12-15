@@ -265,8 +265,38 @@ func TestUnconfinedReopenAfterConfinedRestoresKeptOrigin(t *testing.T) {
 	if origin, carried := reopen(true); !carried || origin != carry.Origin(e.ws, true) {
 		t.Fatalf("confined reopen: origin %q, carried %v; want the endpoint and carried", origin, carried)
 	}
+	e.git.mu.Lock()
+	confinedAfter := e.git.resetAfter
+	e.git.resetRemoved = map[domain.RunID][]string{run.ID: {"core.hookspath", ".git/hooks/pre-commit"}}
+	e.git.mu.Unlock()
+	if confinedAfter != "" {
+		t.Fatalf("the confined reopen asked for a reset after %q", confinedAfter)
+	}
+	sub := e.subscribe(t)
 	if origin, carried := reopen(false); !carried || origin != e.ws.Origin {
 		t.Fatalf("unconfined reopen after a confined one: origin %q, carried %v; want %q and carried", origin, carried, e.ws.Origin)
+	}
+	e.git.mu.Lock()
+	resetAfter := e.git.resetAfter
+	e.git.mu.Unlock()
+	if records := confiner.records(); resetAfter == "" || resetAfter != string(records[len(records)-2].Sandbox) {
+		t.Errorf("the unconfined reopen asked for a reset after %q, want the confined sandbox", resetAfter)
+	}
+	reopen(false)
+	const last = "the test's last note"
+	e.sched.publishTimeline(ctx, e.ws.ID, run.ID, "", events.TimelineNote, last)
+	var notes []string
+	for {
+		msg := waitTimelineEvent(t, sub, run.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message
+		if msg == last {
+			break
+		}
+		if strings.HasPrefix(msg, "Removed from this session's git settings") {
+			notes = append(notes, msg)
+		}
+	}
+	if want := []string{"Removed from this session's git settings after its carried sandbox: core.hookspath; .git/hooks/pre-commit."}; !slices.Equal(notes, want) {
+		t.Errorf("notes = %q, want %q", notes, want)
 	}
 }
 
