@@ -47,14 +47,14 @@ func TestRequestDecisions(t *testing.T) {
 		f := newFixture(t)
 		r := f.confined(t, f.owner.ID)
 		id := raise(t, f, r, carry.RequestForcePush)
-		if _, err := f.svc.Decide(ctx, id, true, person(f.other)); !errors.Is(err, carry.ErrNotOwner) ||
+		if _, err := f.svc.Decide(ctx, r.ID, id, true, person(f.other)); !errors.Is(err, carry.ErrNotOwner) ||
 			err.Error() != "run.input.respond: permission denied: allowing this needs Ada, whose GitHub login it uses" {
 			t.Fatalf("another member allowed: %v", err)
 		}
-		if _, err := f.svc.Decide(ctx, id, true, carry.Caller{Member: f.owner.ID}); !errors.Is(err, carry.ErrNotPerson) {
+		if _, err := f.svc.Decide(ctx, r.ID, id, true, carry.Caller{Member: f.owner.ID}); !errors.Is(err, carry.ErrNotPerson) {
 			t.Fatalf("a connector or the Assistant allowed: %v", err)
 		}
-		if _, err := f.svc.Decide(ctx, id, true, person(f.owner)); err != nil {
+		if _, err := f.svc.Decide(ctx, r.ID, id, true, person(f.owner)); err != nil {
 			t.Fatal(err)
 		}
 		if _, ok := f.sessions.Shown()[id]; ok {
@@ -77,7 +77,7 @@ func TestRequestDecisions(t *testing.T) {
 			t.Fatal("one allowance passed twice")
 		}
 		late := raise(t, f, r, carry.RequestForcePush)
-		if _, err := f.svc.Decide(ctx, late, true, person(f.owner)); err != nil {
+		if _, err := f.svc.Decide(ctx, r.ID, late, true, person(f.owner)); err != nil {
 			t.Fatal(err)
 		}
 		f.now = f.now.Add(time.Hour + time.Second)
@@ -90,14 +90,14 @@ func TestRequestDecisions(t *testing.T) {
 		f := newFixture(t)
 		r := f.confined(t, f.owner.ID)
 		id := raise(t, f, r, carry.RequestForcePush)
-		got, err := f.svc.Decide(ctx, id, false, person(f.other))
+		got, err := f.svc.Decide(ctx, r.ID, id, false, person(f.other))
 		if err != nil || got.State != carry.RequestDenied {
 			t.Fatalf("deny: %+v %v", got, err)
 		}
 		if msgs := f.sessions.Messages(); len(msgs) != 1 || msgs[0].Text != "Bob kept the history of fix-login-form; add commits on top instead." {
 			t.Fatalf("messages %+v", msgs)
 		}
-		if _, err := f.svc.Decide(ctx, id, true, person(f.owner)); !errors.Is(err, carry.ErrNotWaiting) {
+		if _, err := f.svc.Decide(ctx, r.ID, id, true, person(f.owner)); !errors.Is(err, carry.ErrNotWaiting) {
 			t.Fatalf("second decision: %v", err)
 		}
 	})
@@ -115,7 +115,7 @@ func TestRequestDecisions(t *testing.T) {
 		if msgs := f.sessions.Messages(); len(msgs) != 1 {
 			t.Fatalf("stale messages %+v", msgs)
 		}
-		if _, err := f.svc.Decide(ctx, id, true, person(f.owner)); !errors.Is(err, carry.ErrNotWaiting) {
+		if _, err := f.svc.Decide(ctx, r.ID, id, true, person(f.owner)); !errors.Is(err, carry.ErrNotWaiting) {
 			t.Fatalf("decided a stale request: %v", err)
 		}
 	})
@@ -127,7 +127,7 @@ func TestRequestDecisions(t *testing.T) {
 		if title := f.sessions.Shown()[id]; title != "Merge #7 into main" {
 			t.Fatalf("title %q", title)
 		}
-		got, err := f.svc.Decide(ctx, id, true, person(f.owner))
+		got, err := f.svc.Decide(ctx, r.ID, id, true, person(f.owner))
 		if err != nil || got.State != carry.RequestDone || got.Result != "merged" {
 			t.Fatalf("merge: %+v %v", got, err)
 		}
@@ -147,7 +147,7 @@ func TestRequestDecisions(t *testing.T) {
 		f.merger.Err = errors.New("GitHub refused: required checks failing")
 		r := f.confined(t, f.owner.ID)
 		id := raise(t, f, r, carry.RequestMerge)
-		got, err := f.svc.Decide(ctx, id, true, person(f.owner))
+		got, err := f.svc.Decide(ctx, r.ID, id, true, person(f.owner))
 		if err != nil || got.State != carry.RequestFailed {
 			t.Fatalf("merge: %+v %v", got, err)
 		}
@@ -163,12 +163,12 @@ func TestRequestDecisions(t *testing.T) {
 		if again := raise(t, f, r, carry.RequestPublish); again != id {
 			t.Fatal("a second publish request for the same branch")
 		}
-		got, err := f.svc.Decide(ctx, id, true, person(f.owner))
+		got, err := f.svc.Decide(ctx, r.ID, id, true, person(f.owner))
 		if err != nil || got.State != carry.RequestDone {
 			t.Fatalf("publish: %+v %v", got, err)
 		}
 		next := raise(t, f, r, carry.RequestPublish)
-		if got, err := f.svc.Decide(ctx, next, false, person(f.owner)); err != nil || got.State != carry.RequestDenied {
+		if got, err := f.svc.Decide(ctx, r.ID, next, false, person(f.owner)); err != nil || got.State != carry.RequestDenied {
 			t.Fatalf("not now: %+v %v", got, err)
 		}
 	})
@@ -183,7 +183,7 @@ func TestRequestDecisions(t *testing.T) {
 		if title := f.sessions.Shown()[id]; title != "Connect GitHub so "+string(r.ID)+" can push fix-login-form" {
 			t.Fatalf("title %q", title)
 		}
-		if _, err := f.svc.Decide(ctx, id, true, person(f.owner)); !errors.Is(err, carry.ErrConnectFirst) {
+		if _, err := f.svc.Decide(ctx, r.ID, id, true, person(f.owner)); !errors.Is(err, carry.ErrConnectFirst) {
 			t.Fatalf("allow a login request: %v", err)
 		}
 		if err := f.svc.LoginWorked(ctx, f.other.ID); err != nil || len(f.sessions.Messages()) != 0 {
@@ -207,7 +207,7 @@ func TestRequestDecisions(t *testing.T) {
 		if _, err := f.db.UpdateRunStatus(ctx, r.ID, domain.RunCompleted, "closed", "", nil, nil); err != nil {
 			t.Fatal(err)
 		}
-		_, err := f.svc.Decide(ctx, id, true, person(f.owner))
+		_, err := f.svc.Decide(ctx, r.ID, id, true, person(f.owner))
 		if !errors.Is(err, carry.ErrClosed) || err.Error() != "session "+string(r.ID)+" is closed, so its request was withdrawn" {
 			t.Fatalf("decide after close: %v", err)
 		}
@@ -265,18 +265,19 @@ func TestCarriedMailRule(t *testing.T) {
 	peer := f.confined(t, f.owner.ID)
 	plain := f.run(t, f.owner.ID)
 	const method = "coord.send"
-	if err := f.svc.RefuseMail(ctx, confined.ID, peer.ID, method); err != nil {
-		t.Fatalf("to a confined session: %v", err)
+	for name, c := range map[string]struct{ from, to domain.RunID }{
+		"to a confined session":  {confined.ID, peer.ID},
+		"to the person":          {confined.ID, ""},
+		"from an uncarried one":  {plain.ID, confined.ID},
+		"between uncarried ones": {plain.ID, plain.ID},
+	} {
+		if refused, err := f.svc.RefuseMail(ctx, c.from, c.to, method); err != nil || refused != "" {
+			t.Fatalf("%s: refused %q err %v", name, refused, err)
+		}
 	}
-	if err := f.svc.RefuseMail(ctx, confined.ID, "", method); err != nil {
-		t.Fatalf("to the person: %v", err)
-	}
-	if err := f.svc.RefuseMail(ctx, plain.ID, confined.ID, method); err != nil {
-		t.Fatalf("from an uncarried session: %v", err)
-	}
-	err := f.svc.RefuseMail(ctx, confined.ID, plain.ID, method)
-	if err == nil || err.Error() != "coord.send: a carried session messages only carried sessions; ask the person with cloudfield-internal ask" {
-		t.Fatalf("to an uncarried session: %v", err)
+	refused, err := f.svc.RefuseMail(ctx, confined.ID, plain.ID, method)
+	if err != nil || refused != "coord.send: a carried session messages only carried sessions; ask the person with cloudfield-internal ask" {
+		t.Fatalf("to an uncarried session: %q %v", refused, err)
 	}
 	if sunk := f.sink.Refusals(); len(sunk) != 1 || sunk[0].Kind != carry.RefuseMail {
 		t.Fatalf("mail refusal not recorded: %+v", sunk)

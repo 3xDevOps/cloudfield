@@ -12,12 +12,11 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// A carry request is a "permission" input request with RequestSessionID,
-// an ID starting with RequestPrefix, and the options domain.SudoAllow and
-// domain.SudoDeny.
+// A carry request is shown as the input request domain.CarrySessionID
+// describes.
 const (
-	RequestSessionID = "cloudfield-carry"
-	RequestPrefix    = "carry-"
+	RequestSessionID = domain.CarrySessionID
+	RequestPrefix    = domain.CarryRequestPrefix
 	RefusalPrefix    = "crf-"
 )
 
@@ -253,14 +252,17 @@ func (s *Service) Owner(ctx context.Context, run domain.RunID) (domain.MemberID,
 // Decide answers request id for by. Only the owner of the session tree,
 // whose GitHub login the request uses, may allow; anyone the caller lets
 // steer the session may deny. A request of a closed session is withdrawn.
-func (s *Service) Decide(ctx context.Context, id string, allow bool, by Caller) (Request, error) {
+func (s *Service) Decide(ctx context.Context, runID domain.RunID, id string, allow bool, by Caller) (Request, error) {
 	const method = "run.input.respond"
 	if !by.Person {
 		return Request{}, refused(ErrNotPerson, "%s: a person answers this in Cloudfield, not a connector or the Assistant", method)
 	}
 	row, err := s.store.GetCarryRequest(ctx, id)
+	if err == nil && row.RunID != runID {
+		err = store.ErrNotFound
+	}
 	if err != nil {
-		return Request{}, fmt.Errorf("carry: read request %s: %w", id, err)
+		return Request{}, fmt.Errorf("carry: read request %s of session %s: %w", id, runID, err)
 	}
 	run, err := s.sessions.Run(ctx, row.RunID)
 	if err != nil {
@@ -420,6 +422,15 @@ func (s *Service) WithdrawClosed(ctx context.Context, run domain.RunID) error {
 	return errors.Join(errs...)
 }
 
+// Get reads request id.
+func (s *Service) Get(ctx context.Context, id string) (Request, error) {
+	row, err := s.store.GetCarryRequest(ctx, id)
+	if err != nil {
+		return Request{}, fmt.Errorf("carry: read request %s: %w", id, err)
+	}
+	return requestOf(row), nil
+}
+
 // Waiting returns the waiting requests of run, or of every run when run is
 // empty, oldest first.
 func (s *Service) Waiting(ctx context.Context, run domain.RunID) ([]Request, error) {
@@ -432,6 +443,34 @@ func (s *Service) Waiting(ctx context.Context, run domain.RunID) ([]Request, err
 		out[i] = requestOf(&rows[i])
 	}
 	return out, nil
+}
+
+// ShowWaiting shows every waiting request again, as the server does when it
+// starts; a request of a session that ended is withdrawn.
+func (s *Service) ShowWaiting(ctx context.Context) error {
+	waiting, err := s.Waiting(ctx, "")
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, r := range waiting {
+		run, err := s.sessions.Run(ctx, r.RunID)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("carry: read session %s: %w", r.RunID, err))
+			continue
+		}
+		if run.Status.Terminal() {
+			errs = append(errs, s.WithdrawClosed(ctx, run.ID))
+			continue
+		}
+		owner, err := s.Owner(ctx, run.ID)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		errs = append(errs, s.sessions.ShowRequest(ctx, run.ID, r.ID, RequestTitle(r, sessionName(run)), owner))
+	}
+	return errors.Join(errs...)
 }
 
 // Refuse records r and hands it to the refusal sink.

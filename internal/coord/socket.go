@@ -553,6 +553,9 @@ func (s *Service) handleParsed(ctx context.Context, run domain.RunID, req protoc
 		if resp.Error = s.refuseIsolated(ctx, run, req.Method); resp.Error != nil {
 			return resp
 		}
+		if resp.Error = s.refuseCarriedMail(ctx, run, req); resp.Error != nil {
+			return resp
+		}
 	}
 	switch req.Method {
 	case protocol.MethodCoordStatus:
