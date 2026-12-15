@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -36,10 +39,14 @@ func (doorFacts) InputRequest(context.Context, domain.RunID, string) (*grant.Inp
 	return nil, store.ErrNotFound
 }
 
-// batchEvents is WakeReads whose wake batch wkb-1 holds one need of run-1.
+// batchEvents is WakeReads whose claimed wake batch wkb-1 holds one need
+// of run-1.
 type batchEvents struct{ WakeReads }
 
-func (batchEvents) OpenMemberEvents(context.Context, domain.MemberID) ([]*store.MemberEvent, error) {
+func (batchEvents) WokenMemberEvents(_ context.Context, _ domain.MemberID, batch string) ([]*store.MemberEvent, error) {
+	if batch != "wkb-1" {
+		return nil, nil
+	}
 	return []*store.MemberEvent{{NeedKey: domain.QuestionNeed("q-1"), RunID: "run-1", BatchID: "wkb-1"}}, nil
 }
 
@@ -224,5 +231,48 @@ func TestAOneOffsCallCarriesItsOriginToTheGrant(t *testing.T) {
 	cards := pendingNow(t, svc, m)
 	if len(cards) != 1 || cards[0].Origin.Door != protocol.AssistantDoorConnector || cards[0].Origin.ConnectorID != "con-1" {
 		t.Fatalf("cards %+v, want one carrying the one-off's connector origin", cards)
+	}
+}
+
+// askingServer is actionServer whose Needs you holds question q-1 of
+// run-1.
+type askingServer struct{ *actionServer }
+
+func (a askingServer) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
+	if method == protocol.MethodAttentionList {
+		return json.RawMessage(`{"items":[{"kind":"ask","run_id":"run-1","workspace_id":"ws-1","question":{"id":"q-1","text":"Merge #12 now?",
+			"source":"ask","options":[{"id":"wait","label":"Wait"},{"id":"merge","label":"Merge now"}],"state":"open"}}]}`), nil
+	}
+	return a.actionServer.Call(ctx, method, params)
+}
+
+// A pick sent with a reason over the tool socket of a turn the Assistant
+// started on its own is recorded with that reason, and nothing reaches the
+// session.
+func TestAPickIsRecordedWithTheReasonItWasSentWith(t *testing.T) {
+	svc, m, log, server, ctx := newWakeGateService(t)
+	sock := filepath.Join(t.TempDir(), "w.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &tools.Server{Caller: askingServer{server}, Confirm: svc.approver(m), Member: string(m.id), Wake: true}
+	serveCtx, cancel := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(serveCtx, ln) }()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	err = coordtransport.Call(t.Context(), sock, protocol.MethodQuestionAnswer,
+		map[string]string{"question_id": "q-1", "option_id": "merge", "reason": "the tests pass"}, nil)
+	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf(recordedText, "question q-1")) {
+		t.Fatalf("a pick with a reason = %v, want it recorded", err)
+	}
+	if len(log.calls) != 1 || log.calls[0].Pick != "merge" || log.calls[0].Reason != "the tests pass" || strings.Contains(string(log.calls[0].Params), "reason") {
+		t.Fatalf("recorded calls = %+v; want the pick merge with its reason, off its params", log.calls)
+	}
+	if server.ran(protocol.MethodQuestionAnswer) {
+		t.Fatal("the pick reached the session")
 	}
 }

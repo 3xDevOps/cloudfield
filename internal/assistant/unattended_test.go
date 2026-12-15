@@ -29,7 +29,7 @@ func (engagedStore) GetRun(_ context.Context, id domain.RunID) (*domain.Run, err
 func newUnattendedService(t *testing.T) (*Service, *member, *memStore) {
 	t.Helper()
 	st := newMemStore()
-	svc := New(Config{Dir: t.TempDir(), Store: engagedStore{st}, Caller: func(domain.MemberID) tools.Caller { return &actionServer{} }})
+	svc := New(Config{Dir: t.TempDir(), Store: engagedStore{st}, Wake: true, Caller: func(domain.MemberID) tools.Caller { return &actionServer{} }})
 	t.Cleanup(func() { _ = svc.Close() })
 	return svc, svc.member("m1"), st
 }

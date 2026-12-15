@@ -49,39 +49,51 @@ func (w *queueWorld) eventually(what string, cond func() bool) {
 
 func isPrompt(p []byte) bool { return bytes.Contains(p, []byte(`"`+acp.AgentMethodSessionPrompt+`"`)) }
 
-func TestSentFollowsThePromptsWrite(t *testing.T) {
-	t.Run("held past the grace", func(t *testing.T) {
+func TestSentDecidesBeforeThePromptIsWritten(t *testing.T) {
+	t.Run("refused", func(t *testing.T) {
 		w := wakeWorld(t)
-		release := make(chan struct{})
-		var released atomic.Bool
+		var prompts atomic.Int32
 		w.host.set(func() {
 			w.host.write = func(p []byte) error {
 				if isPrompt(p) {
-					<-release
-					released.Store(true)
+					prompts.Add(1)
 				}
 				return nil
 			}
 		})
-		var early atomic.Bool
+		refused := errors.New("the Assistant is paused")
+		spec := wakeSpec("hello")
+		spec.Sent = func() error { return refused }
+		o := w.outcome(w.runAsync(t.Context(), spec))
+		if !errors.Is(o.err, refused) {
+			t.Fatalf("RunOneOff with Sent refused = %+v, %v; want Sent's error", o.res, o.err)
+		}
+		if prompts.Load() != 0 {
+			t.Fatalf("%d prompts written after Sent refused, want none", prompts.Load())
+		}
+	})
+	t.Run("before the write", func(t *testing.T) {
+		w := wakeWorld(t)
 		var sent atomic.Int32
+		var late atomic.Bool
+		w.host.set(func() {
+			w.host.write = func(p []byte) error {
+				if isPrompt(p) && sent.Load() == 0 {
+					late.Store(true)
+				}
+				return nil
+			}
+		})
 		spec := wakeSpec("hello")
 		spec.Sent = func() error {
-			early.Store(!released.Load())
 			sent.Add(1)
 			return nil
 		}
-		done := w.runAsync(t.Context(), spec)
-		time.Sleep(2500 * time.Millisecond)
-		close(release)
-		if o := w.outcome(done); o.err != nil || o.res.Ended != OneOffDone {
+		if o := w.outcome(w.runAsync(t.Context(), spec)); o.err != nil || o.res.Ended != OneOffDone {
 			t.Fatalf("RunOneOff = %+v, %v; want done", o.res, o.err)
 		}
-		if early.Load() {
-			t.Fatal("Sent ran before the prompt was written")
-		}
-		if sent.Load() != 1 {
-			t.Fatalf("Sent ran %d times for a written prompt, want once", sent.Load())
+		if late.Load() || sent.Load() != 1 {
+			t.Fatalf("Sent ran %d times, after the write %v; want once, before it", sent.Load(), late.Load())
 		}
 	})
 	t.Run("failed write", func(t *testing.T) {
@@ -104,40 +116,8 @@ func TestSentFollowsThePromptsWrite(t *testing.T) {
 		if o.err != nil || o.res.Ended != OneOffFailed || o.res.Error == "" {
 			t.Fatalf("RunOneOff with an unwritten prompt = %+v, %v; want failed with why", o.res, o.err)
 		}
-		if sent.Load() != 0 {
-			t.Fatal("Sent ran for a prompt never written")
-		}
-	})
-	t.Run("not yet accepted", func(t *testing.T) {
-		w := wakeWorld(t)
-		wrote := make(chan struct{})
-		var once sync.Once
-		w.host.set(func() {
-			w.host.write = func(p []byte) error {
-				if isPrompt(p) {
-					once.Do(func() { close(wrote) })
-				}
-				return nil
-			}
-		})
-		sent := make(chan struct{}, 1)
-		spec := wakeSpec(acpmock.PromptWait)
-		spec.Sent = func() error {
-			sent <- struct{}{}
-			return nil
-		}
-		done := w.runAsync(t.Context(), spec)
-		<-wrote
-		select {
-		case <-sent:
-		case <-time.After(time.Second):
-			t.Fatal("Sent waited for the agent to accept the prompt")
-		}
-		if err := w.svc.Cancel(t.Context(), w.member); err != nil {
-			t.Fatal(err)
-		}
-		if o := w.outcome(done); o.err != nil || o.res.Ended != OneOffCancelled {
-			t.Fatalf("RunOneOff = %+v, %v; want cancelled", o.res, o.err)
+		if sent.Load() != 1 {
+			t.Fatalf("Sent ran %d times before a write that failed, want once", sent.Load())
 		}
 	})
 	t.Run("adapter gone before acceptance", func(t *testing.T) {
@@ -198,6 +178,15 @@ func TestTheTurnEndStopDoesNotWaitForSent(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := wakeWorld(t)
+			var prompts atomic.Int32
+			w.host.set(func() {
+				w.host.write = func(p []byte) error {
+					if isPrompt(p) && bytes.Contains(p, []byte(`"`+acpmock.PromptWait+`"`)) {
+						prompts.Add(1)
+					}
+					return nil
+				}
+			})
 			entered, release := make(chan struct{}), make(chan struct{})
 			spec := wakeSpec(acpmock.PromptWait)
 			spec.Sent = func() error {
@@ -233,6 +222,9 @@ func TestTheTurnEndStopDoesNotWaitForSent(t *testing.T) {
 			close(release)
 			if o := w.outcome(done); o.err != nil || o.res.Ended != tc.want {
 				t.Fatalf("RunOneOff = %+v, %v; want %s", o.res, o.err, tc.want)
+			}
+			if prompts.Load() != 0 {
+				t.Fatalf("%d prompts written by a one-off that ended while Sent decided, want none", prompts.Load())
 			}
 		})
 	}

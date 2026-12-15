@@ -3,11 +3,13 @@ package push
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -115,5 +117,35 @@ func TestAssistantWakeLogsNoProviderText(t *testing.T) {
 	if !strings.Contains(logged.String(), "push: notification not delivered") || !strings.Contains(logged.String(), " devices=1 ") ||
 		!strings.Contains(logged.String(), " invalid_subscriptions=1") {
 		t.Fatalf("log = %q; want the failed delivery logged with one refusal and one invalid subscription", logged.String())
+	}
+}
+
+// A notice no device took only for now, with no sink, is ErrBusy and
+// carries no provider text; sent again, it arrives once.
+func TestAssistantWakeOnABusyDeviceIsSentAgain(t *testing.T) {
+	h := newHarness(t)
+	phone := newBrowser(t)
+	var tries, taken atomic.Int32
+	service := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if tries.Add(1) == 1 {
+			http.Error(w, "busy at /send/marker-path-9c1", http.StatusServiceUnavailable)
+			return
+		}
+		taken.Add(1)
+		w.WriteHeader(http.StatusCreated)
+	}))
+	t.Cleanup(service.Close)
+	if err := h.svc.Subscribe(h.ctx, h.ada.ID, service.URL+"/send/marker-path-9c1", phone.p256dh(), phone.authKey()); err != nil {
+		t.Fatalf("Subscribe: %v", err)
+	}
+	err := h.svc.AssistantWake(h.ctx, h.ada.ID, WakeSignedOut())
+	if !errors.Is(err, ErrBusy) || strings.Contains(err.Error(), "marker-path-9c1") {
+		t.Fatalf("AssistantWake on a busy device = %v; want ErrBusy with no provider text", err)
+	}
+	if err = h.svc.AssistantWake(h.ctx, h.ada.ID, WakeSignedOut()); err != nil {
+		t.Fatalf("AssistantWake again: %v", err)
+	}
+	if n := taken.Load(); n != 1 {
+		t.Fatalf("the device took the notice %d times; want once", n)
 	}
 }

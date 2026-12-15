@@ -781,3 +781,55 @@ func TestPruneKeepsAnUnseenStoppedWake(t *testing.T) {
 		t.Fatalf("seen stopped wake after the prune = %v; want deleted", err)
 	}
 }
+
+// A report's need is the session's standing when it was recorded: once the
+// session moved on, its event starts no turn and a reading of the session
+// retires it.
+func TestSupersededReportStartsNoTurn(t *testing.T) {
+	t.Parallel()
+	f := newWakeStoreFixture(t)
+	report := func(run *domain.Run) *MemberEvent {
+		t.Helper()
+		stamp, err := f.db.UpdateRunStatus(f.ctx, run.ID, domain.RunNeedsAttention, "needs-input: which database?", "", nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := &MemberEvent{MemberID: f.member.ID, NeedKey: domain.ReportNeed(run.ID, stamp.StatusSeq), Kind: "report", State: MemberEventOpen,
+			RunID: run.ID, TreeRoot: run.ID, Level: "own", Priority: BlockingPriority, CreatedAt: time.Now().UTC(),
+			Payload: MemberEventPayload{WorkspaceID: f.ws.ID}}
+		if _, err = f.db.RecordMemberEvent(f.ctx, e); err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	later := time.Now().Add(time.Hour)
+	e := report(f.run)
+	if _, err := f.db.CloseWakeBatches(f.ctx, later); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.ClaimWake(f.ctx, e.BatchID, later); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.UpdateRunStatus(f.ctx, f.run.ID, domain.RunCompleted, "", "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	start, err := f.db.StartWake(f.ctx, e.BatchID, later, 100)
+	if err != nil || start.Started || start.State != WakeSkipped {
+		t.Fatalf("start after the session finished = %+v, %v; want skipped, nothing sent", start, err)
+	}
+	if state, batch, _ := f.state(e); state != MemberEventHandled || batch != "" {
+		t.Fatalf("superseded report's event = %s in %q; want handled, out of the batch", state, batch)
+	}
+
+	other := mustCreateRun(t, f.db, f.ws.ID, f.member.ID, domain.RunRunning)
+	open := report(other)
+	if _, err = f.db.UpdateRunStatus(f.ctx, other.ID, domain.RunRunning, "", "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.db.SettleGoneRunNeeds(f.ctx, f.member.ID, other.ID, nil, later); err != nil {
+		t.Fatal(err)
+	}
+	if state, _, _ := f.state(open); state != MemberEventHandled {
+		t.Fatalf("a report the session moved past = %s after a reading; want handled", state)
+	}
+}

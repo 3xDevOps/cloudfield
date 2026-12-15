@@ -165,3 +165,16 @@ func (c *Consumer) held(ctx context.Context, member domain.MemberID, now time.Ti
 	}
 	return out, nil
 }
+
+// AtLimit counts member's Assistant budgets used up now: 1 while the daily
+// limit of turns it starts on its own is reached, else 0.
+func (c *Consumer) AtLimit(ctx context.Context, member domain.MemberID, _ time.Time) (int, error) {
+	use, err := c.cfg.Store.BudgetUse(ctx, member, c.cfg.Now())
+	if err != nil {
+		return 0, fmt.Errorf("wake: budget of %s: %w", member, err)
+	}
+	if use.Wakes >= c.cfg.Limits.Wakes {
+		return 1, nil
+	}
+	return 0, nil
+}

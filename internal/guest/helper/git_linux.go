@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -284,6 +285,9 @@ func (s *gitService) setup(ctx context.Context, checkouts []*guestpb.Checkout) e
 		if err := prepareBranch(ctx, dir, id); err != nil {
 			return fmt.Errorf("checkout %s: %w", id.Key, err)
 		}
+		if err := reorigin(ctx, dir, id.Origin); err != nil {
+			return fmt.Errorf("checkout %s: %w", id.Key, err)
+		}
 		if err := s.engine.AdoptCheckout(id); err != nil {
 			return err
 		}
@@ -293,6 +297,47 @@ func (s *gitService) setup(ctx context.Context, checkouts []*guestpb.Checkout) e
 		s.mu.Lock()
 		s.workspaces[id.Key] = domain.WorkspaceID(id.Workspace)
 		s.mu.Unlock()
+	}
+	return nil
+}
+
+// reorigin points a booted checkout's origin at origin when one of the two
+// is the carried endpoint and they differ, on every boot, adding it when
+// the checkout has none, and removes an origin at the endpoint when origin
+// is empty: a kept disk carries the origin of the sandbox before. Any
+// other origin stays what the session made it.
+func reorigin(ctx context.Context, dir, origin string) error {
+	current, err := ownerGitOutput(ctx, dir, nil, "remote", "get-url", "origin")
+	if err != nil {
+		remotes, listErr := ownerGitOutput(ctx, dir, nil, "remote")
+		if listErr != nil {
+			return fmt.Errorf("list remotes: %w", listErr)
+		}
+		if slices.Contains(strings.Fields(remotes), "origin") {
+			return fmt.Errorf("read origin: %w", err)
+		}
+		current = ""
+	}
+	current = strings.TrimSpace(current)
+	if current == origin || !domain.CarriedOrigin(origin) && !domain.CarriedOrigin(current) {
+		return nil
+	}
+	if origin == "" {
+		if _, err = ownerGitOutput(ctx, dir, nil, "remote", "remove", "origin"); err != nil {
+			return fmt.Errorf("remove origin: %w", err)
+		}
+		return nil
+	}
+	verb := "set-url"
+	if current == "" {
+		verb = "add"
+	}
+	if _, err = ownerGitOutput(ctx, dir, nil, "remote", verb, "origin", origin); err != nil {
+		msg := strings.ReplaceAll(err.Error(), origin, "<origin>")
+		if current != "" {
+			msg = strings.ReplaceAll(msg, current, "<origin>")
+		}
+		return fmt.Errorf("set origin: %s", msg)
 	}
 	return nil
 }

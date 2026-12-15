@@ -89,6 +89,9 @@ type Config struct {
 	// assistant-wake options.
 	Sandbox bool
 	Wake    bool
+	// BriefCounts adds to the brief's counts by name: handled, prepared
+	// or at_limit.
+	BriefCounts map[string][]BriefCount
 	// Access is the server's assistant-access option: it lets the assistant
 	// reach the reads the tool socket serves only with it on.
 	Access bool
@@ -170,7 +173,7 @@ type Service struct {
 func New(cfg Config) *Service {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Service{cfg: cfg, ctx: ctx, cancel: cancel, members: make(map[domain.MemberID]*member),
-		grants: &grant.Decider{Store: cfg.Store, Scopes: cfg.ConnectorScopes, QuestionScopes: cfg.QuestionScopes, Now: time.Now}}
+		grants: &grant.Decider{Store: cfg.Store, Scopes: cfg.ConnectorScopes, QuestionScopes: cfg.QuestionScopes, Now: time.Now, Holds: cfg.Wake}}
 	s.doors = &grant.Doors{Decider: s.grants, Facts: wakeFacts{s}, WakeOn: cfg.Wake}
 	return s
 }
@@ -1140,6 +1143,9 @@ func (s *Service) send(ctx context.Context, m *member, conv context.Context, gen
 		return false, err
 	}
 	if err = s.connectorPrompt(ctx, m.id, row.Generation, origin); err != nil {
+		return false, err
+	}
+	if err = s.viewPrompt(ctx, m.id, row.Generation, view); err != nil {
 		return false, err
 	}
 	m.mu.Lock()

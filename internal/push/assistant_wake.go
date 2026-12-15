@@ -77,26 +77,37 @@ func WakeStartFailed() AssistantWakePush {
 	return AssistantWakePush{Topic: TopicWakeStartFailed, Title: "Assistant could not start", Body: "Open Cloudfield to see why.", URL: AssistantLink}
 }
 
+// ErrBusy is a notice no device took, at least one of them only for now,
+// with no sink to take it: it can be sent again.
+var ErrBusy = errors.New("push: no device took the notice now; it is sent again later")
+
 // AssistantWake sends p to member's devices at once, as a notice, then
 // through the sink, as Inform does: the caller has already limited it to
 // once a day. A device that refused it is logged by count only: a push
-// service's answer can name the subscription.
+// service's answer can name the subscription. With no sink, a notice no
+// device took, one of them only for now, is ErrBusy.
 func (s *Service) AssistantWake(ctx context.Context, member domain.MemberID, p AssistantWakePush) error {
 	results, err := s.Deliver(ctx, member, Message{Title: p.Title, Body: p.Body, URL: p.URL, Topic: "assistant:" + p.Topic, Notice: true})
 	if err != nil {
 		return err
 	}
-	failed, invalid := 0, 0
+	failed, invalid, later := 0, 0, 0
 	for _, r := range results {
 		switch {
 		case errors.Is(r.Err, ErrInvalid):
 			invalid++
 		case r.Err != nil:
 			failed++
+			if errors.As(r.Err, new(busy)) {
+				later++
+			}
 		}
 	}
 	if failed+invalid > 0 {
 		slog.Warn("push: notification not delivered", "member", member, "topic", p.Topic, "devices", failed, "invalid_subscriptions", invalid)
+	}
+	if _, none := s.sink.(noSink); none && later > 0 && failed+invalid == len(results) {
+		return ErrBusy
 	}
 	if err = s.sink.Notice(ctx, member, Notice{Title: p.Title, Body: p.Body}); err != nil {
 		return fmt.Errorf("push: tell %s of %s: %w", member, p.Topic, err)

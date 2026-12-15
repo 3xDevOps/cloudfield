@@ -345,6 +345,9 @@ func (s *Server) serveCall(ctx context.Context, req protocol.Request) (json.RawM
 	if rpcErr := refusedAnswerVersion(req); rpcErr != nil {
 		return nil, rpcErr
 	}
+	if rpcErr := refusedOptionWithWords(req); rpcErr != nil {
+		return nil, rpcErr
+	}
 	if rpcErr := refusedWatch(req); rpcErr != nil {
 		return nil, rpcErr
 	}
@@ -455,7 +458,7 @@ func (s *Server) personAnswersQuestion(ctx context.Context, req protocol.Request
 	}
 	for _, it := range append(res.Items, res.Defaulted...) {
 		if q := it.Question; it.Kind == protocol.AttentionKindAsk && q != nil && q.ID == p.QuestionID {
-			return personAnswers(req.Method, q)
+			return personAnswers(req.Method, q, false)
 		}
 	}
 	return nil
@@ -482,6 +485,18 @@ func refusedAnswerVersion(req protocol.Request) *protocol.Error {
 	}
 	return &protocol.Error{Code: protocol.CodeInvalidParams, Message: req.Method + ": the Assistant answers no question with pictures or a later version, so it names no version; " +
 		"answer that question yourself in Needs you or with `cloudfield answer`"}
+}
+
+// refusedOptionWithWords refuses, before any card or door, a
+// question.answer naming both an option and words, as the server does.
+func refusedOptionWithWords(req protocol.Request) *protocol.Error {
+	if req.Method != protocol.MethodQuestionAnswer {
+		return nil
+	}
+	if p, err := protocol.DecodeParams[protocol.QuestionAnswerParams](req.Params); err == nil && p.OptionID != "" && p.Text != "" {
+		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: "one of option_id and text is required"}
+	}
+	return nil
 }
 
 // refusedWatch refuses, before any card is made, a watch.create the server
@@ -547,7 +562,7 @@ func (s *Server) relayed(ctx context.Context, req protocol.Request) ([]string, *
 }
 
 func (s *Server) run(ctx context.Context, req protocol.Request, tier, note string) (json.RawMessage, *protocol.Error) {
-	params, reason, err := statedReason(req.Method, req.Params)
+	params, reason, err := statedReason(req.Method, req.Params, s.Wake)
 	if err == nil {
 		params, err = Prepare(s.Member, req.Method, params)
 	}
@@ -791,7 +806,7 @@ func (s *Server) summarizeAnswer(ctx context.Context, req protocol.Request, c *p
 		if it.Kind != protocol.AttentionKindAsk || q == nil || q.ID != p.QuestionID {
 			continue
 		}
-		if rpcErr := personAnswers(req.Method, q); rpcErr != nil {
+		if rpcErr := personAnswers(req.Method, q, s.Wake); rpcErr != nil {
 			return rpcErr
 		}
 		run, rpcErr := s.ownedRun(ctx, it.RunID, c)
@@ -815,9 +830,10 @@ func (s *Server) summarizeAnswer(ctx context.Context, req protocol.Request, c *p
 }
 
 // personAnswers refuses q, a question only a person answers, before any
-// card or grant suggestion.
-func personAnswers(method string, q *protocol.AttentionQuestion) *protocol.Error {
-	if q.Version > 1 || q.Group != nil || q.InPerson || (protocol.CoordQuestionChoice{Options: q.Options}).HasPictures() {
+// card or grant suggestion. In a turn the Assistant started on its own the
+// in-person mark refuses nothing: its door only records a pick.
+func personAnswers(method string, q *protocol.AttentionQuestion, wake bool) *protocol.Error {
+	if q.Version > 1 || q.Group != nil || q.InPerson && !wake || (protocol.CoordQuestionChoice{Options: q.Options}).HasPictures() {
 		return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf("%s: question %s has pictures, a group, a later version or the in-person mark, "+
 			"so the Assistant cannot answer it; answer it yourself under Needs you or with `cloudfield answer`", method, q.ID)}
 	}
@@ -1062,10 +1078,16 @@ const maxReason = 200
 
 // statedReason takes the assistant's one-line reason for a launch off its
 // params: it is for the member's card, and the server refuses params it
-// does not know. Its reasons are cut to fit a card. A saved_defaults
-// field is taken off unread: the card reads the saved defaults itself.
-func statedReason(method string, params json.RawMessage) (json.RawMessage, string, error) {
-	if !slices.Contains([]string{protocol.MethodRunLaunch, protocol.MethodTemplateLaunch}, method) || len(params) == 0 || string(params) == "null" {
+// does not know. In a turn the Assistant started on its own, wake, an
+// answer's reason is taken off the same way, as its pick's reason. Its
+// reasons are cut to fit a card. A saved_defaults field is taken off
+// unread: the card reads the saved defaults itself.
+func statedReason(method string, params json.RawMessage, wake bool) (json.RawMessage, string, error) {
+	methods := []string{protocol.MethodRunLaunch, protocol.MethodTemplateLaunch}
+	if wake {
+		methods = append(methods, protocol.MethodQuestionAnswer, protocol.MethodRunInputRespond)
+	}
+	if !slices.Contains(methods, method) || len(params) == 0 || string(params) == "null" {
 		return params, "", nil
 	}
 	var fields map[string]json.RawMessage

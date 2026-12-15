@@ -72,12 +72,12 @@ func (s *Service) eventOf(member domain.MemberID, r reading, n *store.WatchNotif
 
 type stallEntry struct {
 	stall domain.Stall
-	seq   int64
+	key   string
 }
 
-// stalled is the stall run waits in as read, noted with the status
-// sequence it entered it at: a run read in the stall it was last read in
-// keeps that sequence, whatever was written since.
+// stalled is the stall run waits in as read, noted with the need key of
+// the status sequence it entered it at: a run read in the stall it was
+// last read in keeps that key, whatever was written since.
 func (s *Service) stalled(run *domain.Run) domain.Stall {
 	stall := s.runs.Stalled(run.ID, run.Activity)
 	s.stallMu.Lock()
@@ -86,21 +86,44 @@ func (s *Service) stalled(run *domain.Run) domain.Stall {
 	case stall == "":
 		delete(s.stalls, run.ID)
 	case s.stalls[run.ID].stall != stall:
-		s.stalls[run.ID] = stallEntry{stall: stall, seq: run.StatusSeq}
+		s.stalls[run.ID] = stallEntry{stall: stall, key: domain.StallNeed(run.ID, stall, run.StatusSeq)}
 	}
 	return stall
+}
+
+// seedStall notes run's stall, on its first reading since the service
+// started, with the key of the open event of that stall, so a restart
+// keeps the need key of a stall that goes on.
+func (s *Service) seedStall(ctx context.Context, run *domain.Run) error {
+	s.stallMu.Lock()
+	_, noted := s.stalls[run.ID]
+	s.stallMu.Unlock()
+	stall := s.runs.Stalled(run.ID, run.Activity)
+	if noted || stall == "" {
+		return nil
+	}
+	key, err := s.store.OpenStallKey(ctx, run.ID, stall)
+	if err != nil || key == "" {
+		return err
+	}
+	s.stallMu.Lock()
+	if _, noted = s.stalls[run.ID]; !noted {
+		s.stalls[run.ID] = stallEntry{stall: stall, key: key}
+	}
+	s.stallMu.Unlock()
+	return nil
 }
 
 // stallEvent is member's event of run's stall, keyed by the status
 // sequence it entered the stall at.
 func (s *Service) stallEvent(member domain.MemberID, run *domain.Run, stall domain.Stall) memberevent.Event {
-	seq := run.StatusSeq
+	key := domain.StallNeed(run.ID, stall, run.StatusSeq)
 	s.stallMu.Lock()
 	if at, ok := s.stalls[run.ID]; ok && at.stall == stall {
-		seq = at.seq
+		key = at.key
 	}
 	s.stallMu.Unlock()
-	e := memberevent.Event{Member: member, Run: run, Kind: memberevent.KindStall, NeedKey: domain.StallNeed(run.ID, stall, seq),
+	e := memberevent.Event{Member: member, Run: run, Kind: memberevent.KindStall, NeedKey: key,
 		UsageLimit: s.runs.UsageLimited(run.ID)}
 	e.Payload.Stall = stall
 	return e

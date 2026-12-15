@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sync"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -23,30 +22,6 @@ var (
 
 // BriefCount counts one of a brief's numbers for a member since a time.
 type BriefCount func(ctx context.Context, member domain.MemberID, since time.Time) (int, error)
-
-type briefRegistry struct {
-	mu     sync.Mutex
-	counts map[string][]BriefCount
-}
-
-func (r *briefRegistry) of(name string) []BriefCount {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return append([]BriefCount(nil), r.counts[name]...)
-}
-
-var briefCounts briefRegistry
-
-// RegisterBriefCount adds f to the brief's count name: handled, prepared
-// or at_limit.
-func RegisterBriefCount(name string, f BriefCount) {
-	briefCounts.mu.Lock()
-	defer briefCounts.mu.Unlock()
-	if briefCounts.counts == nil {
-		briefCounts.counts = map[string][]BriefCount{}
-	}
-	briefCounts.counts[name] = append(briefCounts.counts[name], f)
-}
 
 // Brief counts, from the server's records, what changed for the member
 // since they last saw the brief and what waits for them now. It works with
@@ -78,7 +53,7 @@ func (s *Service) Brief(ctx context.Context, id domain.MemberID, now time.Time) 
 		}}
 	for name, into := range map[string]*int{protocol.AssistantBriefHandled: &b.Handled, protocol.AssistantBriefPrepared: &b.Prepared,
 		protocol.AssistantBriefAtLimit: &b.AtLimit} {
-		for _, f := range briefCounts.of(name) {
+		for _, f := range s.cfg.BriefCounts[name] {
 			n, cerr := f(ctx, id, since)
 			if cerr != nil {
 				return protocol.AssistantBrief{}, fmt.Errorf("assistant: count %s for the brief: %w", name, cerr)

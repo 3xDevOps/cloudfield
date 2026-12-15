@@ -64,6 +64,12 @@ func (s *Scheduler) ensureOverlay(run domain.RunID, layer string) (string, error
 	return dir, nil
 }
 
+// homeUpper is the upper layer of run's home overlay, which ensureOverlay
+// makes and the run's earlier sandboxes may have written.
+func (s *Scheduler) homeUpper(run domain.RunID) string {
+	return filepath.Join(s.scratchRoot(), string(run), "home", "upper")
+}
+
 func (s *Scheduler) removeScratch(name string) {
 	if err := s.cfg.RemoveAll(context.Background(), filepath.Join(s.scratchRoot(), name)); err != nil {
 		slog.Warn("scheduler: remove scratch directory", "name", name, "error", err)

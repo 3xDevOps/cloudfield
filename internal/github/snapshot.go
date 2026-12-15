@@ -174,7 +174,7 @@ func (s *Service) pullRequestSnapshot(ctx context.Context, token, repo string, n
 		}
 		return s.fetch(ctx, token, path, etag, dst)
 	}
-	if !validFullName(repo) || number <= 0 {
+	if !ValidFullName(repo) || number <= 0 {
 		return Snapshot{}, errors.New("github: pull request must be an owner/name on github.com and a positive number")
 	}
 	if prev != nil && (prev.Repo != repo || prev.Number != number) {

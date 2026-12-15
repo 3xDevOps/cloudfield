@@ -1025,6 +1025,108 @@ To revoke the connection:
 
 `cfd env reset` does none of this; it leaves the home alone.
 
+## Carried sessions
+
+A carried session is one your Assistant may act on for you. A carried
+session holds no GitHub login:
+
+- Its home is an overlay over your member home: changes it makes to home
+  files are not kept in your home. Only the agent's own login files are
+  written through, so a token refresh is kept; nothing else, such as omp's
+  plugins or another agent's login, is shared with your home. Its `/tmp` is
+  its own.
+- It never sees `~/.config/gh/hosts.yml`, `~/.git-credentials`,
+  `~/.config/git/credentials`, `~/.netrc`, `~/_netrc`, the Copilot CLI's
+  `~/.copilot/config.json` unless Copilot is its agent, the sockets of git's
+  credential cache, `~/.ssh`, `~/.gnupg`, `~/.config/cloudfield` and
+  `~/.config/aether` and everything in them, or a git configuration file
+  that names its own credential helper, sets an HTTP extra header, holds a
+  URL with a password, or holds a secret, or the file or socket git's own
+  `store` or `cache` helper is told to keep credentials in with `--file`
+  or `--socket`. Files an earlier start of
+  the session left in its overlay are read the same way. A Docker session
+  reads a placeholder at each of those paths, and a later start as an
+  ordinary session shows your files again; a session VM finds nothing there.
+- `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`,
+  `GH_HOST`, `GH_CONFIG_DIR`, `XDG_CONFIG_HOME`, `GIT_ASKPASS` and
+  `SSH_ASKPASS` are empty, as is any workspace variable or secret whose
+  value is a GitHub, GitLab or Bitbucket token. The session's timeline names
+  the ones it emptied. `GIT_CONFIG_GLOBAL` names `~/.gitconfig`, which holds
+  your git identity and signing settings, and `SSH_AUTH_SOCK` is
+  Cloudfield's commit signing agent, which holds only the key
+  `cloudfield github connect` registers on GitHub as a signing key.
+- git uses no credential helper, and each checkout's `origin` is
+  `http://git.cloudfield.internal/<workspace>.git`.
+- Its tool cache is a pool of its own, shared only by your other carried
+  sessions in the same workspace.
+
+When a session cannot run as a carried session, it starts as an ordinary
+session, with your GitHub login, and gives the reason:
+
+| Reason | When |
+| --- | --- |
+| `machine` | Its VM is on another machine. |
+| `no_proxy` | The server has no egress proxy. |
+| `lfs` | A repository uses Git LFS. |
+| `default_branch` | It works on the default branch. |
+| `account_dir_login` | It uses a shared login that is a directory. |
+| `home_links` | A credential path in its home is a link (below). |
+| `home_token` | A file in its home sets or holds a forge token (below). |
+| `checkout_credential` | A checkout holds its own credential (below). |
+| `ci_write` | GitHub Actions can write to the repository. |
+| `ci_unparsed` | The workflow files cannot be read. |
+| `ci_unknown` | GitHub did not say whether Actions can write. |
+
+It gives `home_links` when one of those paths is a symlink, lies under a
+symlink, or has a second hard link in your home, or a git configuration
+file includes one outside your home, one that is missing or whose path git
+cannot parse, more than 32 in all, or one larger than 4 MiB, or names a
+`store` or `cache` file other than a plain `~/` path. A symlink or second
+name the session itself left in its overlay at, or on the way to, one of
+these paths or a file read for tokens is removed from the overlay first
+and gives no reason, except at a move to another account, which decides
+while the session's sandbox still runs: there it is left and gives
+`home_links`. Your home is never changed.
+
+It gives `checkout_credential` when a checkout it keeps holds a
+credential in its own `.git/config`, sets a push URL or a URL rewrite
+there, has an include that cannot be read as above, or is on a session VM
+disk that last ran as an ordinary session.
+
+It gives `home_token` when one of these files sets `GH_TOKEN`,
+`GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`, `GH_HOST`,
+`GH_CONFIG_DIR`, `XDG_CONFIG_HOME`, `GIT_CONFIG_GLOBAL`, `GIT_ASKPASS` or
+`SSH_ASKPASS`, or holds a GitHub, GitLab or Bitbucket token: `~/.bashrc`,
+`~/.bash_profile`, `~/.bash_login`, `~/.profile`, `~/.zshenv`,
+`~/.zprofile`, `~/.zshrc`, `~/.zlogin`, `~/.config/fish/config.fish`,
+`~/.npmrc`, `~/.docker/config.json`, `~/.claude.json`,
+`~/.claude/settings.json`, `~/.codex/config.toml`,
+`~/.config/opencode/opencode.json`, `~/.config/opencode/opencode.jsonc`,
+`~/.gemini/settings.json`, `~/.gemini/.env` or `~/.copilot/mcp-config.json`.
+None of these files is hidden, and tokens in any other file of your home
+are not looked for.
+
+A session that ran as a carried session before, or whose parent session
+runs as one, never starts as an ordinary session. When it cannot run as a
+carried session, its launch is refused, a wake or resume leaves it with no
+sandbox and shows it on Needs you, and a move to another account leaves it
+on the account it is on. A move decides again once the old sandbox is
+gone; refused then, the session stays on the new account with no sandbox
+and shows on Needs you. The refusal says the reason in the words of the
+table. Fix that cause, or start a new session.
+
+A carried session cannot push a change to a file under `.github/workflows/`.
+One exception: the file may be brought in line with the same file on the
+base branch, so a branch can take the base branch's workflow changes. The
+base branch is compared as the server last read it from GitHub, or from
+Cloudfield's own copy for a branch kept in Cloudfield.
+
+`cloudfield session lift <session-id>` lets every session of that session's
+tree merge its own pull requests with your GitHub login;
+`cloudfield session lift --undo <session-id>` makes their merges requests to
+you again. A carried session's requests show on Needs you, where its two
+buttons answer them.
+
 ## Workspace secrets
 
 A workspace variable marked secret ([environments.md](environments.md#secrets))

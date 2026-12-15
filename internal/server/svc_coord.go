@@ -71,6 +71,8 @@ func init() {
 			Until:             lazyWaits{ssh: d.SSH},
 			Controlled:        controlled(d.Control),
 			Children:          childAuthority,
+			Carry:             lazyCarryPR{server: d.SSHServer},
+			CarryMail:         carryMail(d.SSH.Carry),
 			WakeAdmission:     newCoordWakeAdmission(d),
 			Waker:             d.Runs,
 			ReminderAdmission: newCoordReminderAdmission(d),

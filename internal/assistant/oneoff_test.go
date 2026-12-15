@@ -685,8 +685,8 @@ func TestOneOffCallbacksBracketTheExecAndThePrompt(t *testing.T) {
 		defer mu.Unlock()
 		started, prompt, sent := slices.Index(order, "started"), slices.Index(order, acp.AgentMethodSessionPrompt), slices.Index(order, "sent")
 		initialize := slices.Index(order[max(started, 0):], acp.AgentMethodInitialize)
-		if started < 0 || initialize < 0 || prompt < started || sent < prompt {
-			t.Fatalf("order = %v, want started before the adapter's first request and sent after its prompt", order)
+		if started < 0 || initialize < 0 || sent < started || prompt < sent {
+			t.Fatalf("order = %v, want started before the adapter's first request and sent before its prompt", order)
 		}
 	})
 	t.Run("started fails", func(t *testing.T) {

@@ -56,6 +56,15 @@ type Services struct {
 	GitHub GitHubService
 	// GitHubOAuth manages browser authorization for the caller's native gh account.
 	GitHubOAuth GitHubOAuthController
+	// Carry is the carry facts and requests of confined sessions; nil
+	// confines none.
+	Carry CarryRuns
+	// ForgeWrite opens and merges a confined session's pull request with its
+	// home member's login.
+	ForgeWrite ForgeWriter
+	// CarryCI keeps a workspace admin's statement of whether GitHub Actions
+	// in a repository may write.
+	CarryCI CarryCIStatement
 	// Assistant hosts each member's built-in assistant.
 	Assistant   AssistantService
 	Connections *ConnectionService

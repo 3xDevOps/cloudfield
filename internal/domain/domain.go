@@ -137,10 +137,18 @@ const (
 // merge and is not queued: what unsticks it is not a message to the agent.
 const MergeOrQueueIt = ": merge or queue it"
 
-// InterruptOrWait ends the reason of a run with a message behind a turn that
-// shows no progress: what unsticks it is not a message, which would wait
-// behind the same turn.
-const InterruptOrWait = ": interrupt the turn, or wait for it"
+// BehindTurnReasonPrefix starts, and InterruptOrWait ends, the reason of a
+// run with a message behind a turn that shows no progress: what unsticks it
+// is not a message, which would wait behind the same turn.
+const (
+	BehindTurnReasonPrefix = "Stalled: "
+	InterruptOrWait        = ". Interrupt the turn, or wait for it."
+)
+
+// LegacyInterruptOrWait ended that reason, after WaitBrokenReasonPrefix, in
+// earlier releases; a run stalled across an upgrade keeps it until the stall
+// ends.
+const LegacyInterruptOrWait = ": interrupt the turn, or wait for it"
 
 // WaitNoticeLead starts the mail that tells a run its wait resolved.
 const WaitNoticeLead = "Cloudfield: your wait "
@@ -178,6 +186,14 @@ func (a RunActivity) ShowsSummary() bool {
 	return false
 }
 
+// ParkedOn reports whether r is parked on the stop whose reason Cloudfield
+// wrote starting with prefix: a stop is read from the run's status and
+// activity, never from words alone, since an agent's summary is the reason
+// of a run in an activity that shows it.
+func (r *Run) ParkedOn(prefix string) bool {
+	return r.Status == RunNeedsAttention && !r.Activity.ShowsSummary() && strings.HasPrefix(r.Reason, prefix)
+}
+
 // These start the reasons of a needs-you run an error stopped: an Enhanced
 // turn interrupted or ended early, a usage limit Aether does not resume
 // from, or a wait whose wake was never delivered.
@@ -191,6 +207,34 @@ const (
 // DiskLimitReasonPrefix starts the reason of a session whose sandbox was
 // removed at its disk limit: only a person starts a new one.
 const DiskLimitReasonPrefix = "disk limit: "
+
+// AgentNotRunningReasonPrefix starts the reason of a Standard session whose
+// terminal runs no agent: mail does not start one, only a person does.
+const AgentNotRunningReasonPrefix = "agent not running: "
+
+// SandboxNotStartedReasonPrefix starts the reason of a session whose sandbox
+// did not start: nothing starts one again until a person resumes it.
+const SandboxNotStartedReasonPrefix = "sandbox did not start: "
+
+// GuestStoppedReasonPrefix starts the reason of a session whose VM was
+// stopped, its disks kept, because it could no longer start a program.
+const GuestStoppedReasonPrefix = "VM stopped: "
+
+// CarriedOnlyReasonPrefix starts the reason of a session that ran as a
+// carried session and cannot start as one now: only a person starts it.
+const CarriedOnlyReasonPrefix = "This session ran as a carried session before and can only run that way."
+
+// CarriedParentReasonPrefix starts the start error of a subsession of a
+// carried session that cannot start as one.
+const CarriedParentReasonPrefix = "This session can only run as a carried session, as its parent does,"
+
+// CarriedRefusal reports whether reason is a refused start of a session
+// that can only run as a carried session, for its own or its parent's, as
+// the start error or after SandboxNotStartedReasonPrefix.
+func CarriedRefusal(reason string) bool {
+	reason = strings.TrimPrefix(reason, SandboxNotStartedReasonPrefix)
+	return strings.HasPrefix(reason, CarriedOnlyReasonPrefix) || strings.HasPrefix(reason, CarriedParentReasonPrefix)
+}
 
 // Stall names the fact that makes a live run stalled: nothing but a person
 // moves it. Empty on a run that is not stalled.
@@ -1239,6 +1283,17 @@ type RunRepo struct {
 }
 
 const PrimaryRepoPath = "/workspace"
+
+// CarriedGitHost is the reserved host a confined sandbox reaches its git
+// endpoint at; a checkout's origin there is
+// http://git.cloudfield.internal/<workspace>.git.
+const CarriedGitHost = "git.cloudfield.internal"
+
+// CarriedOrigin reports whether origin is a checkout origin at
+// CarriedGitHost.
+func CarriedOrigin(origin string) bool {
+	return strings.HasPrefix(origin, "http://"+CarriedGitHost+"/")
+}
 
 const ExtraReposRoot = "/repos"
 

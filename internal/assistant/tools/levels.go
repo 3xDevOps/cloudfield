@@ -73,7 +73,7 @@ var sources = map[string]source{
 	protocol.MethodAssistantViewContext: viewContext,
 	protocol.MethodMemorySearch:         memoryNotes,
 	protocol.MethodAttentionList:        attention,
-	protocol.MethodInsightsGet:          serverText,
+	protocol.MethodInsightsGet:          sessions,
 	protocol.MethodCoordMessagesList:    sessions,
 	protocol.MethodRunRoomList:          room,
 	protocol.MethodRunGitLog:            sessions,
@@ -111,8 +111,8 @@ var sources = map[string]source{
 	protocol.MethodRunProtect:        serverText,
 	protocol.MethodRunArchive:        serverText,
 	protocol.MethodRunHandoff:        serverText,
-	protocol.MethodMemoryPin:         serverText,
-	protocol.MethodMemoryUnpin:       serverText,
+	protocol.MethodMemoryPin:         memoryNotes,
+	protocol.MethodMemoryUnpin:       memoryNotes,
 	protocol.MethodAssistantRemember: serverText,
 	protocol.MethodAssistantForget:   serverText,
 	protocol.MethodLaunchDefaultsSet: serverText,
@@ -343,22 +343,27 @@ func watches(params, result json.RawMessage) Source {
 	return src
 }
 
-// viewContext is the member's view: an open file by its session, a home
-// file or a check by the outside, and ids as the server's.
+// viewContext is the member's view, as ViewSource holds it.
 func viewContext(params, result json.RawMessage) Source {
 	var r protocol.AssistantViewContextResult
 	if json.Unmarshal(result, &r) != nil || r.ViewContext == nil {
 		return Source{}
 	}
+	return ViewSource(r.ViewContext)
+}
+
+// ViewSource is what view holds: an open file by its session, a home file
+// or a check by the outside, and ids as the server's.
+func ViewSource(v *protocol.AssistantViewContext) Source {
 	var src Source
-	if f := r.ViewContext.OpenFile; f != nil {
+	if f := v.OpenFile; f != nil {
 		if f.Kind == "workspace" && f.RunID != "" {
 			src.Runs = append(src.Runs, domain.RunID(f.RunID))
 		} else {
 			src.Fixed = contextlevel.Outside
 		}
 	}
-	for _, a := range r.ViewContext.Attachments {
+	for _, a := range v.Attachments {
 		if a.Check != "" || a.Failure != "" {
 			src.Fixed = contextlevel.Outside
 		}

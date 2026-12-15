@@ -63,6 +63,13 @@ func (s *Service) ownStatus(ctx context.Context, run domain.RunID) (protocol.Coo
 	if rpcErr == nil && s.cfg.Held != nil {
 		status.VMHeldBack = s.cfg.Held.Held(run).Lines
 	}
+	if rpcErr == nil && s.cfg.CarryMail != nil {
+		carried, err := s.cfg.CarryMail.Confined(ctx, run)
+		if err != nil {
+			return protocol.CoordStatusResult{}, internalError(protocol.MethodCoordStatus, err)
+		}
+		status.Carried = carried
+	}
 	return status, rpcErr
 }
 

@@ -1,6 +1,6 @@
 import { isAdminRole } from '@/lib/permissions'
 import { memberName as storeMemberName } from '@/lib/member-name'
-import { diskLimitPrefix, needsInputPrefix, plainReason } from '@/lib/reasons'
+import { diskLimitPrefix, guestStoppedPrefix, needsInputPrefix, plainReason, sandboxNotStartedPrefix } from '@/lib/reasons'
 import { isSudo } from '@/lib/run-requests'
 import type {
   EdgeNotice,
@@ -56,6 +56,7 @@ export type NeedsYouID =
   | 'blocked'
   | 'needs-input'
   | 'failed'
+  | 'checkout-kept'
   | 'ended'
 
 export interface PrimaryAction {
@@ -193,11 +194,14 @@ const revokedPrefixes = ['account share revoked: ', 'login share revoked: ']
 const asks = (run: RunRecord) => run.reason?.startsWith(needsInputPrefix) === true
 const leftAccount = (run: RunRecord) => run.reason?.startsWith(usageLimitPrefix) === true || revokedPrefixes.some((prefix) => run.reason?.startsWith(prefix))
 const diskLimited = (run: RunRecord) => run.reason?.startsWith(diskLimitPrefix) === true
+const guestStopped = (run: RunRecord) => run.reason?.startsWith(guestStoppedPrefix) === true
+const sandboxNotStarted = (run: RunRecord) => run.reason?.startsWith(sandboxNotStartedPrefix) === true
 // Mirrors acpInterruptedReason and acpStoppedReason in internal/scheduler/acp_turn.go.
 const turnCutShort = (run: RunRecord) => run.reason === 'turn interrupted' || run.reason?.startsWith('turn ended: ') === true
 // Mirrors waitBrokenReasonPrefix in internal/scheduler/wait.go.
 const waitBrokenPrefix = 'wait broken: '
 const waitBroken = (run: RunRecord) => run.reason?.startsWith(waitBrokenPrefix) === true
+const behindTurn = (run: RunRecord) => run.reason !== undefined && stallInReason(run.reason) === 'message-behind-turn'
 // Mirrors endedShownFor in internal/sshd/attention.go.
 const endedShownForMs = 7 * 24 * 60 * 60 * 1000
 // Only a parent the store holds says it ended: the server reads the parent, so a guess could list one the server does not.
@@ -205,8 +209,8 @@ const parentEnded = (run: RunRecord, ctx: StateContext) => {
   const parent = ctx.runs[run.parent_run_id!]
   return parent !== undefined && isTerminal(parent.status)
 }
-// Mirrors domain.InterruptOrWait and stallReadyNotQueued: these reasons end with what to do.
-const stallSuffixes: [string, string][] = [[': interrupt the turn, or wait for it', 'message-behind-turn'], [': merge or queue it', 'ready-not-queued']]
+// Mirrors domain.InterruptOrWait, domain.LegacyInterruptOrWait and stallReadyNotQueued: these reasons end with what to do.
+const stallSuffixes: [string, string][] = [['. Interrupt the turn, or wait for it.', 'message-behind-turn'], [': interrupt the turn, or wait for it', 'message-behind-turn'], [': merge or queue it', 'ready-not-queued']]
 
 /** The stalled rule a broken wait's reason names by what to do; attention.list words it "Stalled: " or "Wait broken: ". */
 export function stallInReason(reason: string): string | undefined {
@@ -217,7 +221,7 @@ export function stallInReason(reason: string): string | undefined {
 
 /** Whether a message answers a stalled rule (failure-handling.md#stalled): behind a turn with no progress it queues too, and an unknown rule may be another such. */
 export const replyAnswers = (stalled: string) => stalled === 'owed-wake' || stalled === 'ready-not-queued'
-const stallOf = (run: RunRecord) => run.stalled || (run.reason ? stallInReason(run.reason) : undefined)
+export const stallOf = (run: RunRecord) => run.stalled || (run.reason ? stallInReason(run.reason) : undefined)
 
 /** The run waits in Needs you on a stalled rule a message does not answer. */
 export function replyRefused(run: RunRecord): boolean {
@@ -227,8 +231,11 @@ export function replyRefused(run: RunRecord): boolean {
 
 /** A needs-input run's action as it is without a stall. */
 export function plainNeedsInputAction(run: RunRecord): PrimaryAction {
-  return (asks(run) || turnCutShort(run) || waitBroken(run)) && run.mode !== 'headless' ? { kind: 'reply', label: 'Reply' } : openAction
+  return (asks(run) || turnCutShort(run) || waitBroken(run) || behindTurn(run) || guestStopped(run)) && run.mode !== 'headless' ? { kind: 'reply', label: 'Reply' } : openAction
 }
+
+/** The branch whose checkout the server keeps for the session, which Resume takes up and Discard deletes. */
+const keptCheckout = (run: Pick<Run, 'publish_refusals'>) => run.publish_refusals?.find((refusal) => refusal.outcome === 'checkout-kept' && refusal.kept)
 
 // A request can open in a running turn, which moves no status.
 const requestOpened = (run: RunRecord) => run.needs_you_since
@@ -357,9 +364,9 @@ export const needsYouConditions: NeedsYouCondition[] = [
       if (turnCutShort(run)) return `${plainReason(run.reason!)} · reply to continue`
       const stalled = stallOf(run)
       // Only owed-wake's reason leaves out what to do, and a Background session takes no reply.
-      if (stalled) return `Stalled: ${waitBroken(run) ? run.reason!.slice(waitBrokenPrefix.length) : run.reason ?? ''}${stalled === 'owed-wake' && run.mode !== 'headless' ? ' · reply to continue' : ''}`
+      if (stalled) return `Stalled: ${(run.reason ?? '').replace(/^(wait broken|Stalled): /, '')}${stalled === 'owed-wake' && run.mode !== 'headless' ? ' · reply to continue' : ''}`
       if (waitBroken(run)) return `Wait broken: ${run.reason!.slice(waitBrokenPrefix.length)} · reply to continue`
-      return asks(run) || leftAccount(run) || diskLimited(run) ? plainReason(run.reason!) : 'Open the session to see its request'
+      return asks(run) || leftAccount(run) || diskLimited(run) || guestStopped(run) || sandboxNotStarted(run) ? plainReason(run.reason!) : 'Open the session to see its request'
     },
     // A Background run takes no input.
     action: (run) => {
@@ -380,6 +387,21 @@ export const needsYouConditions: NeedsYouCondition[] = [
       run.reason && run.reason !== 'agent reported failure'
         ? plainReason(run.reason)
         : 'Agent reported failure; review the result. Session remains open for follow-up.',
+  }),
+  // Mirrors keptItems in internal/sshd/attention_checkout.go: it stands in for the session's ended or finished row.
+  condition({
+    id: 'checkout-kept',
+    target: 'run',
+    background: true,
+    always: true,
+    holds: (run) => isTerminal(run.status) && !run.archived_at && keptCheckout(run) !== undefined,
+    resolvers: (run) => [run.member_id],
+    reason: (run) => {
+      const kept = keptCheckout(run)!
+      return `Checkout kept for branch ${kept.branch}${kept.error ? `: ${kept.error}` : ''}`
+    },
+    since: (run) => run.stateChangedAt,
+    action: () => openAction,
   }),
   // Mirrors endedItem in internal/sshd/attention.go, which alone can tell
   // unmerged work on the branch apart.

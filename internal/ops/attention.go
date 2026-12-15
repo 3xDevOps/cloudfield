@@ -113,6 +113,7 @@ var attentionLabels = map[string]string{
 	protocol.AttentionKindReady:         "Finished: review the result. Not blocking; nothing waits on the user",
 	protocol.AttentionKindFailed:        "The agent reported failure",
 	protocol.AttentionKindEnded:         "The server ended the session before it finished; nobody has opened it since",
+	protocol.AttentionKindCheckoutKept:  "The server keeps the ended session's checkout for work its branch lacks: a person resumes the session or discards the checkout on its page",
 	protocol.AttentionKindAsk:           "The session asks its owner a question",
 }
 

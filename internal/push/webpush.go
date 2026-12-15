@@ -64,6 +64,12 @@ type unsure struct{ error }
 
 func (u unsure) Unwrap() error { return u.error }
 
+// busy wraps a push service's refusal to take a message now: too many
+// requests, or a failure of its own. The message was not taken.
+type busy struct{ error }
+
+func (b busy) Unwrap() error { return b.error }
+
 // errGone means the push service no longer has the subscription.
 var errGone = errors.New("the push service no longer has this subscription")
 
@@ -272,7 +278,11 @@ func (k *vapidKey) send(ctx context.Context, client *http.Client, to *target, pa
 		return errGone
 	}
 	detail, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-	return fmt.Errorf("%s answered %s: %s", to.endpoint.Host, resp.Status, strings.TrimSpace(string(detail)))
+	err = fmt.Errorf("%s answered %s: %s", to.endpoint.Host, resp.Status, strings.TrimSpace(string(detail)))
+	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+		return busy{err}
+	}
+	return err
 }
 
 // newClient returns the client messages are sent with. A subscription's

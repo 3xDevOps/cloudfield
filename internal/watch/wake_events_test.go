@@ -136,18 +136,17 @@ func TestRepeatedStallIsANewNeed(t *testing.T) {
 	}
 }
 
-// A message behind a turn is shown and never announced, and is still the
-// member's need.
-func TestAMessageBehindATurnIsAnEventWithNoPush(t *testing.T) {
+// A message behind a turn is announced once, and is still the member's
+// need.
+func TestAMessageBehindATurnIsAnEventAndANotice(t *testing.T) {
 	t.Parallel()
 	h := newWakeEventsHarness(t)
-	phone := h.subscribe(h.ada)
 	run := h.run(h.ada, "Fix the login redirect")
 	var w *store.Watch
 	h.eventually("a held watch on the session", func() bool { w = h.heldWatch(h.ada, run); return w != nil })
 	h.settle()
-	pushes, received := h.push.delivers.Load(), phone.received.Load()
-	seq := h.stalledFor(run, domain.StallMessageBehindTurn, domain.WaitBrokenReasonPrefix+"a message is queued"+domain.InterruptOrWait)
+	reason := domain.BehindTurnReasonPrefix + "a message is queued" + domain.InterruptOrWait
+	seq := h.stalledFor(run, domain.StallMessageBehindTurn, reason)
 	need := domain.StallNeed(run.ID, domain.StallMessageBehindTurn, seq)
 	var e *store.MemberEvent
 	h.eventually("the stall's event", func() bool { e = h.event(h.ada.ID, need); return e != nil })
@@ -155,14 +154,8 @@ func TestAMessageBehindATurnIsAnEventWithNoPush(t *testing.T) {
 		t.Fatalf("event = %+v; want the stall", e)
 	}
 	h.settle()
-	if got := h.push.delivers.Load(); got != pushes {
-		t.Fatalf("pushes = %d after the stall; want %d, none for it", got, pushes)
-	}
-	if got := phone.received.Load(); got != received {
-		t.Fatalf("Ada's phone received %d pushes after the stall; want %d, none for it", got, received)
-	}
-	if notes := h.notices(w.ID); len(notes) != 0 {
-		t.Fatalf("notices = %q; want none for the stall", bodies(notes))
+	if notes := bodies(h.notices(w.ID)); len(notes) != 1 || !strings.Contains(notes[0], reason) {
+		t.Fatalf("notices = %q; want one naming the stall", notes)
 	}
 	open, err := h.db.OpenMemberEvents(h.ctx, h.ada.ID)
 	if err != nil || len(open) != 1 {
@@ -334,7 +327,7 @@ func TestNeedsAreRecordedWhateverTheFollowNotifies(t *testing.T) {
 				}
 			}
 			h.settle()
-			seq := h.stalledFor(run, domain.StallMessageBehindTurn, domain.WaitBrokenReasonPrefix+"a message is queued"+domain.InterruptOrWait)
+			seq := h.stalledFor(run, domain.StallMessageBehindTurn, domain.BehindTurnReasonPrefix+"a message is queued"+domain.InterruptOrWait)
 			need := domain.StallNeed(run.ID, domain.StallMessageBehindTurn, seq)
 			h.eventually("the stall's event", func() bool { return h.event(h.ada.ID, need) != nil })
 			h.settle()
@@ -352,7 +345,7 @@ func TestNeedsAreRecordedWhateverTheFollowNotifies(t *testing.T) {
 		run := h.run(h.ada, "Fix the login redirect")
 		h.eventually("a held watch on the session", func() bool { return h.heldWatch(h.ada, run) != nil })
 		h.settle()
-		h.stalledFor(run, domain.StallMessageBehindTurn, domain.WaitBrokenReasonPrefix+"a message is queued"+domain.InterruptOrWait)
+		h.stalledFor(run, domain.StallMessageBehindTurn, domain.BehindTurnReasonPrefix+"a message is queued"+domain.InterruptOrWait)
 		h.settle()
 		if open, err := h.db.OpenMemberEvents(h.ctx, h.ada.ID); err != nil || len(open) != 0 {
 			t.Fatalf("open events with wakes off = %+v, %v; want none", open, err)
@@ -397,4 +390,120 @@ func TestAHeldFollowOfAnAssistantMemberNamesItsHold(t *testing.T) {
 			t.Fatalf("change to the held follow = %v; want refused naming the Assistant switch, not a grant", err)
 		}
 	}
+}
+
+// A stall that goes on across a restart keeps its need key: one event,
+// with wakes on for a member who prompted their Assistant and with both
+// Assistant options off for a member with a grant.
+func TestARestartKeepsAStallsEvent(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		harness func(*testing.T) *harness
+		events  func(*harness) Events
+	}{
+		"assistant-wake on": {newWakeEventsHarness, func(h *harness) Events {
+			return &memberevent.Recorder{Store: h.db, Now: h.clock.now, Wake: true}
+		}},
+		"both options off": {newEventsHarness, func(h *harness) Events { return memberevent.New(h.db) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := c.harness(t)
+			run := h.run(h.ada, "Fix the login redirect")
+			h.eventually("a held watch on the session", func() bool { return h.heldWatch(h.ada, run) != nil })
+			first := domain.StallNeed(run.ID, domain.StallOwedWake, h.stalled(run, domain.StallOwedWake, "mail unread"))
+			var e *store.MemberEvent
+			h.eventually("the stall's event", func() bool {
+				var err error
+				e, err = h.db.GetMemberEvent(h.ctx, h.ada.ID, first)
+				return err == nil
+			})
+			h.settle()
+			_ = h.svc.Close()
+			later := h.stalled(run, domain.StallOwedWake, "mail unread")
+			h.restart(c.events(h))
+			got, err := h.db.GetMemberEvent(h.ctx, h.ada.ID, first)
+			if err != nil || got.ID != e.ID || got.State != e.State {
+				t.Fatalf("the stall's event after the restart = %+v, %v; want %s still %s", got, err, e.ID, e.State)
+			}
+			if again, err := h.db.GetMemberEvent(h.ctx, h.ada.ID, domain.StallNeed(run.ID, domain.StallOwedWake, later)); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("a second event for the same stall after the restart = %+v, %v; want none", again, err)
+			}
+		})
+	}
+}
+
+// An event keyed by run and stall alone, with no status sequence, stays
+// the event of that stall until it clears.
+func TestAnUpgradeKeepsAStallsEventWithoutASequence(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		harness func(*testing.T) *harness
+		events  func(*harness) Events
+	}{
+		"assistant-wake on": {newWakeEventsHarness, func(h *harness) Events {
+			return &memberevent.Recorder{Store: h.db, Now: h.clock.now, Wake: true}
+		}},
+		"both options off": {newEventsHarness, func(h *harness) Events { return memberevent.New(h.db) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := c.harness(t)
+			run := h.run(h.ada, "Fix the login redirect")
+			h.eventually("a held watch on the session", func() bool { return h.heldWatch(h.ada, run) != nil })
+			h.settle()
+			_ = h.svc.Close()
+			seq := h.stalled(run, domain.StallOwedWake, "mail unread")
+			key := "stall:" + string(run.ID) + ":" + string(domain.StallOwedWake)
+			events := c.events(h)
+			planted := memberevent.Event{Member: h.ada.ID, Run: run, Kind: memberevent.KindStall, NeedKey: key}
+			planted.Payload.Stall = domain.StallOwedWake
+			if err := events.Record(h.ctx, planted); err != nil {
+				t.Fatal(err)
+			}
+			e, err := h.db.GetMemberEvent(h.ctx, h.ada.ID, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.restart(events)
+			got, err := h.db.GetMemberEvent(h.ctx, h.ada.ID, key)
+			if err != nil || got.ID != e.ID || got.State != e.State {
+				t.Fatalf("the stall's event after the upgrade = %+v, %v; want %s still %s", got, err, e.ID, e.State)
+			}
+			if again, err := h.db.GetMemberEvent(h.ctx, h.ada.ID, domain.StallNeed(run.ID, domain.StallOwedWake, seq)); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("a second event for the same stall after the upgrade = %+v, %v; want none", again, err)
+			}
+			h.runs.stall(run.ID, "")
+			h.status(run, domain.RunRunning, domain.ActivityWorking, "")
+			h.eventually("the cleared stall's event handled", func() bool {
+				got, err := h.db.GetMemberEvent(h.ctx, h.ada.ID, key)
+				return err == nil && got.State == store.MemberEventHandled
+			})
+			next := h.stalled(run, domain.StallOwedWake, "mail unread again")
+			h.eventually("the next stall's own event", func() bool {
+				got, err := h.db.GetMemberEvent(h.ctx, h.ada.ID, domain.StallNeed(run.ID, domain.StallOwedWake, next))
+				return err == nil && got.ID != e.ID && got.State != store.MemberEventHandled
+			})
+		})
+	}
+}
+
+// restart replaces h's watch service with a new one on the same store,
+// recording to events, and lets it read every watch once.
+func (h *harness) restart(events Events) {
+	h.t.Helper()
+	svc, err := New(Config{
+		Store: h.bg, Bus: h.bus, Runs: h.runs, Push: h.push, Head: h.log.LastSeq,
+		Debounce: 50 * time.Millisecond, Tick: 50 * time.Millisecond, Now: h.clock.now, Events: events,
+	})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	if err = svc.Start(h.ctx); err != nil {
+		h.t.Fatal(err)
+	}
+	h.t.Cleanup(func() { _ = svc.Close() })
+	h.svc = svc
+	h.clock.advance(time.Minute)
+	h.settle()
 }

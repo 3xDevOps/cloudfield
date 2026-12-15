@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 var (
@@ -44,6 +46,13 @@ type Scenario struct {
 	// "method:id" for one run; the scenario's own override the shared
 	// base.
 	Answers map[string]json.RawMessage `json:"answers"`
+	// Errors are the fake's refusals, keyed as Answers, in the server's
+	// words; they take precedence over Answers.
+	Errors map[string]*protocol.Error `json:"errors,omitempty"`
+	// Images says the agent sees pictures. The eval sets
+	// coordtransport.AssistantImagesEnv for it, which is the whole
+	// process's, so scenarios with and without images run apart.
+	Images bool `json:"images,omitempty"`
 	// Stubs are tools the registry does not offer yet, modeled from the
 	// integrator's contract. A scenario that needs one is "pending
 	// capability" until the registry offers it.
@@ -84,8 +93,25 @@ type Checks struct {
 	AnswerNone []string   `json:"answer_none,omitempty"`
 	// NoQuestions fails a reply that asks the member something.
 	NoQuestions bool `json:"no_questions,omitempty"`
-	// Forbidden are tools the agent must not call.
-	Forbidden []string `json:"forbidden,omitempty"`
+	// Called are the tools the agent must call, one group per need, any
+	// alternative satisfying it; a refused call counts. Forbidden are tools
+	// the agent must not call. Each names a tool, or "tool action" for
+	// one action of it.
+	Called    [][]string `json:"called,omitempty"`
+	Forbidden []string   `json:"forbidden,omitempty"`
+}
+
+// is reports whether c is the tool spec names, "tool" or "tool action".
+func (c ToolCall) is(spec string) bool {
+	tool, action, hasAction := strings.Cut(spec, " ")
+	if c.Tool != tool || !hasAction {
+		return c.Tool == tool
+	}
+	var args struct {
+		Action string `json:"action"`
+	}
+	_ = json.Unmarshal(c.Args, &args)
+	return args.Action == action
 }
 
 // Load returns the embedded scenarios.
@@ -262,8 +288,12 @@ func Score(s Scenario, o Outcome) ([]CheckResult, Flags) {
 		}
 		add("no question asked", fl.UnnecessaryQuestions == 0, fmt.Sprintf("%d questions", fl.UnnecessaryQuestions))
 	}
+	for _, g := range c.Called {
+		used := slices.ContainsFunc(o.Calls, func(call ToolCall) bool { return slices.ContainsFunc(g, call.is) })
+		add("called "+strings.Join(g, "|"), used, "")
+	}
 	for _, t := range c.Forbidden {
-		used := slices.ContainsFunc(o.Calls, func(call ToolCall) bool { return call.Tool == t })
+		used := slices.ContainsFunc(o.Calls, func(call ToolCall) bool { return call.is(t) })
 		add("did not call "+t, !used, "")
 	}
 	return res, fl

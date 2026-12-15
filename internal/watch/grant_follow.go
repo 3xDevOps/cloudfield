@@ -190,6 +190,9 @@ func (s *Service) sweep(ctx context.Context) error {
 // the watch path would for its notices, and, with its needs not held,
 // settles the events of its requests and stalls it no longer stands in.
 func (s *Service) recordNeeds(ctx context.Context, member domain.MemberID, run *domain.Run) error {
+	if err := s.seedStall(ctx, run); err != nil {
+		return err
+	}
 	run, needs, held, err := s.matchedNeeds(ctx, run)
 	if err != nil {
 		return err

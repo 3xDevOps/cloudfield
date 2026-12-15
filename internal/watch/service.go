@@ -72,6 +72,7 @@ type Store interface {
 	MemberOpenQuestions(ctx context.Context, member domain.MemberID) ([]*store.Question, error)
 	AssistantSettings(ctx context.Context, member domain.MemberID) (store.AssistantSettings, error)
 	SettleGoneRunNeeds(ctx context.Context, member domain.MemberID, run domain.RunID, current []string, at time.Time) error
+	OpenStallKey(ctx context.Context, run domain.RunID, stall domain.Stall) (string, error)
 }
 
 // Runs is what the scheduler knows about a live run that its row does not.

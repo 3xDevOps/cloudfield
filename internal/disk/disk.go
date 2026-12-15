@@ -474,10 +474,34 @@ func addCapped(a, b uint64) uint64 {
 func cachePoolOwner(name string) (string, string) {
 	member, poolPath, _ := strings.Cut(name, "/")
 	pool, _, _ := strings.Cut(poolPath, "/")
-	if member != "" && (pool == "runs" || pool == "terminal") {
+	if member != "" && CachePoolName(pool) {
 		return "cache", member + "/" + pool
 	}
 	return "other", ""
+}
+
+// CarriedCachePrefix starts the name of a pool that only a member's confined
+// sessions in one workspace mount: the prefix and the workspace ID.
+const CarriedCachePrefix = "carried-"
+
+// CachePoolName reports whether pool names a member's cache pool: runs,
+// terminal, or CarriedCachePrefix and a workspace ID.
+func CachePoolName(pool string) bool {
+	if pool == "runs" || pool == "terminal" {
+		return true
+	}
+	ws, ok := strings.CutPrefix(pool, CarriedCachePrefix)
+	if !ok || ws == "" || len(ws) > 128 || ws[0] == '.' || ws[0] == '-' || strings.Contains(ws, "..") {
+		return false
+	}
+	for _, c := range []byte(ws) {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '-', c == '_', c == '.':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func measurementError(err error) string {

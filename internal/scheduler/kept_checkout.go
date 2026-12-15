@@ -20,6 +20,9 @@ import (
 // errKeptBusy is why a session's kept checkout is left alone for now.
 var errKeptBusy = errors.New("it has a sandbox, or one is starting or ending")
 
+// keptCheckFailed starts the reason a checkout is kept whose check failed.
+const keptCheckFailed = "Cloudfield could not check this checkout for work a commit cannot carry"
+
 // sandboxNoneLocked reports a record whose session has no sandbox, and none
 // starting or ending. The caller holds Scheduler.mu.
 func (e *supervised) sandboxNoneLocked() bool {
@@ -119,8 +122,16 @@ func (s *Scheduler) removeCheckoutByRule(ctx context.Context, r *domain.Run, evi
 			return fmt.Errorf("scheduler: session %s's checkout is kept: open session %s works in it", r.ID, a.ID)
 		}
 	}
-	if err = s.checkUncarried(ctx, r.ID); err != nil {
-		return fmt.Errorf("scheduler: check session %s's checkout for work a commit cannot carry: %w", r.ID, err)
+	if checkErr := s.checkUncarried(ctx, r.ID); checkErr != nil {
+		err = fmt.Errorf("scheduler: check session %s's checkout for work a commit cannot carry: %w", r.ID, checkErr)
+		held, listErr := s.cfg.Store.ListPublishRefusals(ctx, r.ID)
+		if listErr != nil {
+			return errors.Join(err, fmt.Errorf("scheduler: read session %s's unpublished branches: %w", r.ID, listErr))
+		}
+		kept := slices.DeleteFunc(held, func(h domain.PublishRefusal) bool { return h.Outcome != domain.PublishCheckoutKept || h.Key == r.ID })
+		failure := boundedError(fmt.Errorf("%s: %w", keptCheckFailed, checkErr))
+		s.recordKeptCheckouts(ctx, r, append(kept, domain.PublishRefusal{Key: r.ID, Outcome: domain.PublishCheckoutKept, Failure: failure}))
+		return err
 	}
 	remove := func(cleanupCtx context.Context) error {
 		cleanupCtx, cancel := context.WithTimeout(cleanupCtx, checkoutCleanupTimeout)

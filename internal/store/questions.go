@@ -563,7 +563,7 @@ func (d *DB) CloseQuestion(ctx context.Context, c QuestionClose) (*Question, *Ru
 			}
 			return nil
 		}
-		if txErr = revealQuestions(ctx, tx, `q.id = ?`, c.ID); txErr != nil {
+		if txErr = revealQuestions(ctx, tx, c.Delegate != nil, `q.id = ?`, c.ID); txErr != nil {
 			return txErr
 		}
 		if wrote, txErr = questionReply(ctx, tx, q.RunID, c.Reply, c.ParentReply); txErr != nil {
@@ -726,7 +726,7 @@ func (d *DB) DismissQuestion(ctx context.Context, id string, by domain.MemberID,
 			return mapNoRows(txErr)
 		}
 		if n > 0 {
-			return revealQuestions(ctx, tx, `q.id = ?`, id)
+			return revealQuestions(ctx, tx, false, `q.id = ?`, id)
 		}
 		on, txErr := workspaceQuestionsOn(ctx, tx, q.WorkspaceID)
 		switch {
@@ -775,7 +775,7 @@ func (d *DB) WithdrawQuestion(ctx context.Context, id string, run domain.RunID, 
 			return mapNoRows(txErr)
 		}
 		if n > 0 {
-			return revealQuestions(ctx, tx, `q.id = ?`, id)
+			return revealQuestions(ctx, tx, false, `q.id = ?`, id)
 		}
 		on, txErr := workspaceQuestionsOn(ctx, tx, q.WorkspaceID)
 		switch {
@@ -1005,7 +1005,7 @@ func (d *DB) supersedeNeedsInput(ctx context.Context, run domain.RunID, cond str
 		if closed, txErr = scanQuestions(rows); txErr != nil {
 			return txErr
 		}
-		return revealQuestions(ctx, tx, `q.run_id = ? AND q.state = 'superseded' AND q.closed_at = ?`, run, at)
+		return revealQuestions(ctx, tx, false, `q.run_id = ? AND q.state = 'superseded' AND q.closed_at = ?`, run, at)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("store: supersede needs-input questions of %s: %w", run, err)

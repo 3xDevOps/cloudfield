@@ -208,7 +208,7 @@ A name the proxy cannot resolve within 10 seconds gets `502` and
 
 The TLS check runs after the `200`, so the agent sees only a closed
 connection, and the reason goes to the server log:
-`cloudfield: egress to <host> denied: the TLS connection named "<name>"` or
+`cloudfield: egress to <host> denied: the TLS connection named <name>` or
 `cloudfield: egress to <host> denied: the TLS connection hid its name (Encrypted ClientHello)`.
 
 The server logs a member's first refusal of each host, whatever its
@@ -273,10 +273,16 @@ again starts nothing until your next message.
 
 ### What waits when you turn it on again
 
-Turning it off also holds your [approval rules](#approval-rules),
+With the server option `assistant-wake` on ([While you are away](#while-you-are-away)),
+turning it off also holds your [approval rules](#approval-rules),
 [grants](#grants-and-pause) and [auto-approval](#auto-approval): until you
 resume them, none of them passes a call, and a call one of them would have
-passed shows you a card instead. Turning it on again lifts the hold at once
+passed shows you a card instead. With the option off, turning the
+assistant off and on changes none of them, and `cfd member assistant resume`
+prints `nothing is held`. Once a server turns the option on, a hold written
+while it was off applies, to a member who turned the assistant off or had it
+off when the server was upgraded, until they resume: their cards name it and
+the list below shows it. Turning it on again lifts the hold at once
 only when you keep no rule, no grant, revoked or not, and auto-approval is
 off. Otherwise list what waits, then resume that list:
 
@@ -1158,15 +1164,18 @@ With the server option `assistant-wake` on
 ([install.md](install.md#server-options)), the assistant looks at your
 sessions' needs on its own. Once you have sent it one message, each time
 one of your sessions asks a question, waits on a permission request,
-stalls or reports that it needs you, or a card you approved fails, it
-starts a turn of its own: a **one-off session**, separate from your
-conversation, that runs for Claude Code only, for at most 10 minutes, and
-at most 100 times in any 24 hours.
+stalls or reports that it needs you, it starts a turn of its own: a
+**one-off session**, separate from your conversation, that runs for Claude
+Code only, for at most 10 minutes, and at most 100 times in any 24 hours.
+A card you approved that fails starts no turn: your conversation records
+it as `Failed` with the error ([Approve an action](#approve-an-action)).
 
 A one-off session reads what the need is about, and it never acts:
 
-- An answer to a question or a permission request is recorded as its
-  pick. You answer as before; the session gets only your answer.
+- An answer to a question or a permission request it was started for is
+  recorded as its pick, with the one-line reason it gives; an answer to
+  any other is refused. You answer as before; the session gets only your
+  answer.
 - Any other action on that session, such as a message to it, shows you
   a card, even where an [approval rule](#approval-rules), a
   [grant](#grants-and-pause) or [auto-approval](#auto-approval) would

@@ -10,3 +10,5 @@ import (
 func fileInode(fs.FileInfo) (uint64, error) {
 	return 0, errors.New("reading an inode needs a unix host")
 }
+
+func fileOwner(fs.FileInfo) (uid, gid int, ok bool) { return 0, 0, false }

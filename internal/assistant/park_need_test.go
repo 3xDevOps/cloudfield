@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -17,39 +18,53 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
-// A call parked from a turn whose batch holds two needs of the session it
-// names is refused with no card, and each need stays open with the person.
-func TestARefusedParkLeavesEveryNeedWithThePerson(t *testing.T) {
+// parkFixture is a real store whose member Pat has one session asking the
+// given questions, batched, claimed and started as one wake, and a
+// service bound to that wake.
+type parkFixture struct {
+	db     *store.DB
+	ws     *domain.Workspace
+	m      *domain.Member
+	run    *domain.Run
+	asked  []*store.Question
+	before []*store.MemberEvent
+	svc    *Service
+	log    *pickLog
+	server *actionServer
+	ctx    context.Context
+}
+
+func newParkFixture(t *testing.T, texts ...string) *parkFixture {
+	t.Helper()
 	ctx := t.Context()
 	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	ws := &domain.Workspace{Name: "proj", BaseBranch: domain.DefaultBaseBranch}
-	if err = db.CreateWorkspace(ctx, ws); err != nil {
+	f := &parkFixture{db: db, ws: &domain.Workspace{Name: "proj", BaseBranch: domain.DefaultBaseBranch},
+		m: &domain.Member{DisplayName: "Pat", TailnetLogin: "pat@example.test", Role: domain.RoleCollaborator}}
+	if err = db.CreateWorkspace(ctx, f.ws); err != nil {
 		t.Fatal(err)
 	}
-	m := &domain.Member{DisplayName: "Pat", TailnetLogin: "pat@example.test", Role: domain.RoleCollaborator}
-	if err = db.CreateMember(ctx, m); err != nil {
+	if err = db.CreateMember(ctx, f.m); err != nil {
 		t.Fatal(err)
 	}
-	if err = db.GrantWorkspace(ctx, ws.ID, m.ID, ""); err != nil {
+	if err = db.GrantWorkspace(ctx, f.ws.ID, f.m.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	if err = db.MarkAssistantFirstPrompt(ctx, m.ID, now); err != nil {
+	if err = db.MarkAssistantFirstPrompt(ctx, f.m.ID, now); err != nil {
 		t.Fatal(err)
 	}
-	run := &domain.Run{WorkspaceID: ws.ID, MemberID: m.ID, Task: "Pat's session", Harness: "claude", Mode: domain.LaunchACP, ACP: true,
+	f.run = &domain.Run{WorkspaceID: f.ws.ID, MemberID: f.m.ID, Task: "Pat's session", Harness: "claude", Mode: domain.LaunchACP, ACP: true,
 		Status: domain.RunRunning}
-	if err = db.CreateRun(ctx, run); err != nil {
+	if err = db.CreateRun(ctx, f.run); err != nil {
 		t.Fatal(err)
 	}
 	rec := &memberevent.Recorder{Store: db, Now: func() time.Time { return now }, Wake: true}
-	var asked []*store.Question
-	for _, text := range []string{"Merge #12 now?", "Delete the old branch?"} {
-		q := &store.Question{RunID: run.ID, Source: store.QuestionFromAsk, IdempotencyKey: "k-" + text, Text: text,
+	for _, text := range texts {
+		q := &store.Question{RunID: f.run.ID, Source: store.QuestionFromAsk, IdempotencyKey: "k-" + text, Text: text,
 			Options: []store.QuestionOption{{ID: "wait", Label: "Wait"}, {ID: "merge", Label: "Merge"}}, Default: "wait",
 			Urgency: protocol.QuestionUrgencyBlocking}
 		if _, err = db.CreateQuestion(ctx, q, 0); err != nil {
@@ -58,70 +73,108 @@ func TestARefusedParkLeavesEveryNeedWithThePerson(t *testing.T) {
 		if err = rec.Record(ctx, memberevent.QuestionEvent(q)); err != nil {
 			t.Fatal(err)
 		}
-		asked = append(asked, q)
+		f.asked = append(f.asked, q)
 	}
 	now = now.Add(store.BlockingBatchWindow + time.Second)
 	if err = rec.CloseBatches(ctx); err != nil {
 		t.Fatal(err)
 	}
-	before, err := db.OpenMemberEvents(ctx, m.ID)
-	if err != nil {
+	batches, err := db.WakeBatches(ctx, f.m.ID)
+	if err != nil || len(batches) != 1 {
+		t.Fatalf("wake batches = %+v, %v; want one", batches, err)
+	}
+	batch := batches[0].ID
+	if _, err = db.ClaimWake(ctx, batch, now); err != nil {
 		t.Fatal(err)
 	}
-	if len(before) != 2 || before[0].BatchID == "" || before[0].BatchID != before[1].BatchID {
-		t.Fatalf("member events = %+v, want both needs in one batch", before)
+	if started, err := db.StartWake(ctx, batch, now, 100); err != nil || started.State != store.WakeStarting {
+		t.Fatalf("start wake = %+v, %v; want it starting", started, err)
 	}
-	batch := before[0].BatchID
+	f.before = f.events(t)
 
-	log, server := &pickLog{}, &actionServer{}
-	svc := New(Config{Dir: t.TempDir(), Store: db, Wake: true,
-		Caller: func(domain.MemberID) tools.Caller { return server }, WakeReads: db, Picks: log,
+	f.log, f.server = &pickLog{}, &actionServer{}
+	f.svc = New(Config{Dir: t.TempDir(), Store: db, Wake: true,
+		Caller: func(domain.MemberID) tools.Caller { return f.server }, WakeReads: db, Picks: f.log,
 		NoteWakeCall: func(_ context.Context, _ string, tr store.WakeTry, card string) (bool, error) {
-			log.mu.Lock()
-			defer log.mu.Unlock()
-			log.tries, log.cards = append(log.tries, tr), append(log.cards, card)
+			f.log.mu.Lock()
+			defer f.log.mu.Unlock()
+			f.log.tries, f.log.cards = append(f.log.tries, tr), append(f.log.cards, card)
 			return false, nil
 		}})
-	svc.doors.Facts = doorFacts{}
-	t.Cleanup(func() { _ = svc.Close() })
-	callCtx := context.WithValue(ctx, oneOffKey{}, oneOffBinding{Kind: OneOffWake, Ref: batch, Origin: WakeOrigin(batch)})
-	svcMember := svc.member(m.ID)
-	kill := protocol.AssistantConfirmation{Method: protocol.MethodRunKill, Summary: "Stop session " + string(run.ID),
-		Params: json.RawMessage(`{"run_id":"` + string(run.ID) + `"}`)}
-	err = svc.approver(svcMember)(callCtx, kill)
+	f.svc.doors.Facts = doorFacts{}
+	t.Cleanup(func() { _ = f.svc.Close() })
+	f.ctx = context.WithValue(ctx, oneOffKey{}, oneOffBinding{Kind: OneOffWake, Ref: batch, Origin: WakeOrigin(batch)})
+	return f
+}
+
+func (f *parkFixture) events(t *testing.T) []*store.MemberEvent {
+	t.Helper()
+	var out []*store.MemberEvent
+	for _, q := range f.asked {
+		e, err := f.db.GetMemberEvent(t.Context(), f.m.ID, domain.QuestionNeed(q.ID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+func (f *parkFixture) kill() protocol.AssistantConfirmation {
+	return protocol.AssistantConfirmation{Method: protocol.MethodRunKill, Summary: "Stop session " + string(f.run.ID),
+		Params: json.RawMessage(`{"run_id":"` + string(f.run.ID) + `"}`)}
+}
+
+// A call parked from a started turn whose batch holds the one need of the
+// session it names raises its card, recorded with that need.
+func TestAStartedTurnParksOnItsOneNeed(t *testing.T) {
+	f := newParkFixture(t, "Merge #12 now?")
+	m := f.svc.member(f.m.ID)
+	err := f.svc.approver(m)(f.ctx, f.kill())
+	cards := pendingNow(t, f.svc, m)
+	var pe *protocol.Error
+	if !errors.As(err, &pe) || len(cards) != 1 || pe.Message != fmt.Sprintf(parkedText, cards[0].ID) {
+		t.Fatalf("park on the one need of the session = %v with cards %+v, want it parked", err, cards)
+	}
+	if len(f.log.calls) != 1 || f.log.calls[0].Need != domain.QuestionNeed(f.asked[0].ID) {
+		t.Fatalf("recorded picks %+v, want the park with need %s", f.log.calls, domain.QuestionNeed(f.asked[0].ID))
+	}
+}
+
+// A call parked from a started turn whose batch holds two needs of the
+// session it names is refused with no card, and each need stays with the
+// person.
+func TestARefusedParkLeavesEveryNeedWithThePerson(t *testing.T) {
+	f := newParkFixture(t, "Merge #12 now?", "Delete the old branch?")
+	m := f.svc.member(f.m.ID)
+	err := f.svc.approver(m)(f.ctx, f.kill())
 	var pe *protocol.Error
 	if !errors.As(err, &pe) || pe.Code != protocol.CodeDenied ||
 		pe.Message != "run.kill was not run: a turn your Assistant started on its own raises a card only for the one need of a session it prepares for" {
 		t.Fatalf("park with two needs of the session = %v, want it refused at the door", err)
 	}
-	if cards := pendingNow(t, svc, svcMember); len(cards) != 0 {
+	if cards := pendingNow(t, f.svc, m); len(cards) != 0 {
 		t.Fatalf("cards %+v, want none", cards)
 	}
-	if len(log.calls) != 0 || len(log.tries) != 1 || log.tries[0].Outcome != store.WakeCallRefused || log.cards[0] != "" {
-		t.Fatalf("recorded picks %+v, counted calls %+v with cards %v; want one refusal and no card", log.calls, log.tries, log.cards)
+	if len(f.log.calls) != 0 || len(f.log.tries) != 1 || f.log.tries[0].Outcome != store.WakeCallRefused || f.log.cards[0] != "" {
+		t.Fatalf("recorded picks %+v, counted calls %+v with cards %v; want one refusal and no card", f.log.calls, f.log.tries, f.log.cards)
 	}
-	after, err := db.OpenMemberEvents(ctx, m.ID)
+	after := f.events(t)
+	open, err := f.db.OpenQuestionsOwnedBy(t.Context(), f.ws.ID, f.m.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	open, err := db.OpenQuestionsOwnedBy(ctx, ws.ID, m.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, q := range asked {
-		need := domain.QuestionNeed(q.ID)
-		i := slices.IndexFunc(after, func(e *store.MemberEvent) bool { return e.NeedKey == need })
-		if i < 0 || after[i].State != before[slices.IndexFunc(before, func(e *store.MemberEvent) bool { return e.NeedKey == need })].State ||
-			after[i].HandledAt != nil {
-			t.Fatalf("need %s after the refusal: %+v, want it open as before %+v", need, after, before)
+	for i, q := range f.asked {
+		if after[i].State != f.before[i].State || after[i].HandledAt != nil {
+			t.Fatalf("need of %s after the refusal: %+v, want it as before %+v", q.ID, after[i], f.before[i])
 		}
 		if !slices.ContainsFunc(open, func(o *store.Question) bool { return o.ID == q.ID }) {
 			t.Fatalf("question %s is not open among the person's questions: %+v", q.ID, open)
 		}
 	}
-	server.mu.Lock()
-	defer server.mu.Unlock()
-	if len(server.calls) != 0 {
-		t.Fatalf("server calls %v, want none", server.calls)
+	f.server.mu.Lock()
+	defer f.server.mu.Unlock()
+	if len(f.server.calls) != 0 {
+		t.Fatalf("server calls %v, want none", f.server.calls)
 	}
 }

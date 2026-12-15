@@ -553,6 +553,9 @@ func (s *Service) handleParsed(ctx context.Context, run domain.RunID, req protoc
 		if resp.Error = s.refuseIsolated(ctx, run, req.Method); resp.Error != nil {
 			return resp
 		}
+		if resp.Error = s.refuseCarriedMail(ctx, run, req); resp.Error != nil {
+			return resp
+		}
 	}
 	switch req.Method {
 	case protocol.MethodCoordStatus:
@@ -641,6 +644,8 @@ func (s *Service) handleParsed(ctx context.Context, run domain.RunID, req protoc
 			result, rpcErr = s.handleDevelopment(ctx, run, req.Method, req.Params)
 		} else if isChildMethod(req.Method) {
 			result, rpcErr = s.handleChild(ctx, run, req.Method, req.Params)
+		} else if isCarryMethod(req.Method) {
+			result, rpcErr = s.handleCarry(ctx, run, req.Method, req.Params)
 		} else {
 			resp.Error = &protocol.Error{Code: protocol.CodeMethodNotFound, Message: "method not found: " + req.Method}
 			return resp
