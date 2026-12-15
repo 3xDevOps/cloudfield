@@ -32,7 +32,7 @@ func TestFloorTable(t *testing.T) {
 		{"later version", only(Plain, Reason{Code: reason.LaterVersion}), refusePerson, refusePerson, refusePerson, refusePerson},
 		{"asked before classes", only(Plain, Reason{Code: reason.Backfill}), refusePerson, refusePerson, refusePerson, refusePerson},
 		{"carried session's request", only(Authority, Reason{Code: reason.CarryRequest}), refusePerson, refusePerson, refusePerson, refusePerson},
-		{"lasting", only(Authority, Reason{Code: reason.LastingPermission}), refusePerson, refusePerson, pass, pass},
+		{"lasting", only(Authority, Reason{Code: reason.LastingPermission}), refusePerson, refusePerson, refusePerson, refusePerson},
 		{"elevated", only(Authority, Reason{Code: reason.ElevatedPermission}), refusePerson, refusePerson, pass, pass},
 		{"link", only(Plain, Reason{Code: reason.LinkRequest}), refusePerson, refusePerson, pass, pass},
 		{"form", only(Plain, Reason{Code: reason.FormRequest}), refusePerson, refusePerson, pass, pass},

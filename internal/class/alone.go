@@ -1,6 +1,10 @@
 package class
 
-import "github.com/3xDevOps/cloudfield/internal/carry/reason"
+import (
+	"fmt"
+
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
+)
 
 // Answer kinds.
 const (
@@ -19,6 +23,8 @@ type AnswerFacts struct {
 // decide the rest. When it may not, the reason says why.
 func Alone(v Verdict, c CarryFacts, q QuestionFacts, a AnswerFacts) (bool, Reason) {
 	switch {
+	case a.Kind != AnswerQuestion && a.Kind != AnswerPermission:
+		return false, Reason{Code: reason.FactsUnreadable, Detail: fmt.Sprintf("answer kind %q", a.Kind)}
 	case v.Kind() != Carried:
 		return false, v.First()
 	case !c.Carried:
@@ -29,8 +35,19 @@ func Alone(v Verdict, c CarryFacts, q QuestionFacts, a AnswerFacts) (bool, Reaso
 	return true, Reason{}
 }
 
-// Answerable reports whether any answer to the item could be given alone.
-func Answerable(v Verdict, c CarryFacts, q QuestionFacts, kind string) bool {
-	ok, _ := Alone(v, c, q, AnswerFacts{Kind: kind, Option: q.Default})
-	return ok
+// Offer is one option an item offers, with the verdict of answering with it.
+type Offer struct {
+	Option  string
+	Verdict Verdict
+}
+
+// Answerable reports whether any option the item offers could be given
+// alone.
+func Answerable(c CarryFacts, q QuestionFacts, kind string, offered []Offer) bool {
+	for _, o := range offered {
+		if ok, _ := Alone(o.Verdict, c, q, AnswerFacts{Kind: kind, Option: o.Option}); ok {
+			return true
+		}
+	}
+	return false
 }

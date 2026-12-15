@@ -40,6 +40,19 @@ func TestEveryClassReasonHasWords(t *testing.T) {
 	if w, ok := ClassWords(Pictures, "ignored"); !ok || w != "it shows pictures" {
 		t.Fatalf("ClassWords(pictures) = %q, %v", w, ok)
 	}
+	for code, want := range map[string]string{
+		"protected":     "closing it would close a protected session",
+		"pull_request":  "closing it would leave its pull request unmerged",
+		"unmerged_work": "closing it would leave its work unmerged",
+		"messages":      "closing it would leave recent messages to it unread",
+		"awaited":       "closing it would stop a session other sessions wait for",
+		"subsessions":   "closing it would close its subsessions too",
+		"new_code":      "closing it would affect new_code",
+	} {
+		if w, _ := ClassWords(CloseWarning, code); w != want {
+			t.Errorf("close warning %s = %q, want %q", code, w, want)
+		}
+	}
 	if _, ok := ClassWords(Machine, ""); ok {
 		t.Fatal("a confinement reason has class words")
 	}

@@ -38,11 +38,21 @@ var classWords = map[Reason]string{
 	ToolDelete:         "it deletes files",
 	CarryRequest:       "the carried session asks you to decide it",
 
-	CloseWarning:   "closing it would leave something behind: %s",
+	CloseWarning:   "closing it would %s",
 	BudgetExceeded: "the workspace is over its budget",
 
 	NotCarried:      "it is not a carried session",
 	FallbackDefault: "here your Assistant only takes the session's own default",
+}
+
+// closeWords finish "closing it would" for each close-check warning code.
+var closeWords = map[string]string{
+	"protected":     "close a protected session",
+	"pull_request":  "leave its pull request unmerged",
+	"unmerged_work": "leave its work unmerged",
+	"messages":      "leave recent messages to it unread",
+	"awaited":       "stop a session other sessions wait for",
+	"subsessions":   "close its subsessions too",
 }
 
 // ClassWords says why an item is in its class, ok false for a code that is
@@ -51,6 +61,13 @@ func ClassWords(r Reason, detail string) (words string, ok bool) {
 	w, ok := classWords[r]
 	if !ok {
 		return "", false
+	}
+	if r == CloseWarning {
+		if words, known := closeWords[detail]; known {
+			detail = words
+		} else {
+			detail = "affect " + detail
+		}
 	}
 	if strings.Contains(w, "%s") {
 		return fmt.Sprintf(w, detail), true

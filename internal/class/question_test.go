@@ -167,7 +167,7 @@ func TestFallbackPassesOnlyTheNamedDefaultOnPlain(t *testing.T) {
 	if ok, why := Alone(v, fallback, plain, AnswerFacts{Kind: AnswerQuestion, Option: "a"}); !ok {
 		t.Fatalf("the named default was refused: %v", why)
 	}
-	if !Answerable(v, fallback, plain, AnswerQuestion) {
+	if !Answerable(fallback, plain, AnswerQuestion, []Offer{{"a", v}, {"b", v}}) {
 		t.Fatal("a plain question with a default is not answerable in the fallback")
 	}
 	if ok, why := Alone(v, fallback, plain, AnswerFacts{Kind: AnswerQuestion, Option: "b"}); ok || why.Code != reason.FallbackDefault {
@@ -175,7 +175,7 @@ func TestFallbackPassesOnlyTheNamedDefaultOnPlain(t *testing.T) {
 	}
 	noDefault := plain
 	noDefault.Default = ""
-	if ok, _ := Alone(v, fallback, noDefault, AnswerFacts{Kind: AnswerQuestion}); ok || Answerable(v, fallback, noDefault, AnswerQuestion) {
+	if ok, _ := Alone(v, fallback, noDefault, AnswerFacts{Kind: AnswerQuestion}); ok || Answerable(fallback, noDefault, AnswerQuestion, []Offer{{"a", v}, {"b", v}}) {
 		t.Fatal("a question with no default passed in the fallback")
 	}
 	spend := plain
@@ -204,12 +204,43 @@ func TestFallbackPassesNoPermission(t *testing.T) {
 			t.Fatalf("%s on a confined session was refused", opt)
 		}
 	}
-	v := PermissionClass(p, me, "y", Reading{})
-	if Answerable(v, CarryFacts{Carried: true}, QuestionFacts{}, AnswerPermission) {
+	offers := func(p PermissionFacts, opts ...string) []Offer {
+		var out []Offer
+		for _, o := range opts {
+			out = append(out, Offer{o, PermissionClass(p, me, o, Reading{})})
+		}
+		return out
+	}
+	confined := CarryFacts{Carried: true, Confined: true}
+	if Answerable(CarryFacts{Carried: true}, QuestionFacts{}, AnswerPermission, offers(p, "y", "n")) {
 		t.Fatal("a permission is answerable in the fallback")
 	}
-	if !Answerable(v, CarryFacts{Carried: true, Confined: true}, QuestionFacts{}, AnswerPermission) {
+	if !Answerable(confined, QuestionFacts{}, AnswerPermission, offers(p, "y", "n")) {
 		t.Fatal("a plain permission is not answerable on a confined session")
+	}
+	lasting := p
+	lasting.OptionKinds = map[string]string{"Y": "allow_always", "N": "reject_always"}
+	if Answerable(confined, QuestionFacts{}, AnswerPermission, offers(lasting, "Y", "N")) {
+		t.Fatal("a request offering only lasting options is answerable")
+	}
+	del := p
+	del.ToolKind = "delete"
+	if !Answerable(confined, QuestionFacts{}, AnswerPermission, offers(del, "y", "n")) {
+		t.Fatal("a delete with reject once offered is not answerable")
+	}
+	if Answerable(confined, QuestionFacts{}, AnswerPermission, offers(del, "y")) {
+		t.Fatal("a delete offering only allow is answerable")
+	}
+	for _, kind := range []string{"", "answer"} {
+		if ok, why := Alone(Verdict{}, confined, QuestionFacts{}, AnswerFacts{Kind: kind}); ok || why.Code != reason.FactsUnreadable {
+			t.Fatalf("answer kind %q: %v, %v", kind, ok, why)
+		}
+		if Answerable(confined, QuestionFacts{}, kind, []Offer{{"y", Verdict{}}}) {
+			t.Fatalf("answer kind %q is answerable", kind)
+		}
+	}
+	if Answerable(confined, QuestionFacts{}, AnswerQuestion, nil) {
+		t.Fatal("an item with no options is answerable")
 	}
 }
 

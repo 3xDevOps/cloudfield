@@ -36,7 +36,7 @@ func TestInitialClassTable(t *testing.T) {
 		"run.close":           {"plain", false, true},
 		"run.archive":         {"plain", false, true},
 		"run.pr.create":       {"plain", false, true},
-		"run.pr.merge":        {"irreversible", false, false},
+		"run.pr.merge":        {"irreversible", false, true},
 		"watch.create":        {"plain", false, true},
 		"watch.update":        {"plain", false, true},
 		"watch.delete":        {"plain", false, false},
@@ -66,7 +66,7 @@ func TestInitialClassTable(t *testing.T) {
 			t.Errorf("%s = %v restricted %v classified %v, want %+v", method, row.Class, row.Restricted, row.Classify != nil, w)
 		}
 		if row.Restricted {
-			if v := ClassOf(context.Background(), &Reader{}, me, method, json.RawMessage(`{}`)); v.Kind() != class.KindFloor {
+			if v := ClassOf(context.Background(), &Reader{}, me, method, json.RawMessage(`{}`), class.Reading{}); v.Kind() != class.KindFloor {
 				t.Errorf("restricted %s is %v, not on the floor", method, v.Kind())
 			}
 		}
@@ -74,11 +74,11 @@ func TestInitialClassTable(t *testing.T) {
 }
 
 func TestClassOfUnknownMethodIsAuthority(t *testing.T) {
-	v := ClassOf(context.Background(), &Reader{}, me, "run.teleport", json.RawMessage(`{}`))
+	v := ClassOf(context.Background(), &Reader{}, me, "run.teleport", json.RawMessage(`{}`), class.Reading{})
 	if v.Max() != class.Authority || v.Kind() != class.KindFloor || v.First() != (class.Reason{Code: reason.NoRow, Detail: "run.teleport"}) {
 		t.Fatalf("unknown method = %+v", v)
 	}
-	unset := class.OfMethod(context.Background(), &Reader{}, me, "run.blank", &class.Row{}, nil)
+	unset := class.OfMethod(context.Background(), &Reader{}, me, "run.blank", &class.Row{}, nil, class.Reading{})
 	if unset.Max() != class.Authority || unset.Kind() != class.KindFloor {
 		t.Fatalf("a row with no class = %+v", unset)
 	}
@@ -89,15 +89,18 @@ func fixture() *Reader {
 	others := class.RunFacts{ID: "run-other", Workspace: "ws-ok", Owner: teammate}
 	held := class.RunFacts{ID: "run-held", Workspace: "ws-ok", Owner: me, Controller: teammate}
 	over := class.RunFacts{ID: "run-over", Workspace: "ws-over", Owner: me}
+	odd := class.RunFacts{ID: "run-odd", Workspace: "ws-odd", Owner: me}
 	warned := class.RunFacts{ID: "run-warned", Workspace: "ws-ok", Owner: me}
 	edit := map[string]string{"y": "allow_once", "Y": "allow_always"}
 	return &Reader{
-		Runs: map[domain.RunID]class.RunFacts{"run-own": own, "run-other": others, "run-held": held, "run-over": over, "run-warned": warned},
+		Runs: map[domain.RunID]class.RunFacts{"run-own": own, "run-other": others, "run-held": held, "run-over": over, "run-warned": warned, "run-odd": odd},
 		Questions: map[string]Question{
 			"q-plain":  {Facts: class.QuestionFacts{Run: "run-own", Version: 1, HasOptions: true}},
 			"q-spend":  {Facts: class.QuestionFacts{Run: "run-own", Version: 1, HasOptions: true}, Verdict: class.Of(class.Spend, class.Reason{Code: reason.TouchesSpend})},
 			"q-held":   {Facts: class.QuestionFacts{Run: "run-held", Version: 1, HasOptions: true}},
 			"q-others": {Facts: class.QuestionFacts{Run: "run-other", Version: 1, HasOptions: true}},
+			"q-in-person-gone": {Facts: class.QuestionFacts{Run: "run-gone", Version: 1, HasOptions: true, InPerson: true},
+				Verdict: class.OfQuestion(class.QuestionFacts{Version: 1, HasOptions: true, InPerson: true})},
 		},
 		Permissions: map[string]class.PermissionFacts{
 			"req-edit":   {Run: own, RequestID: "req-edit", Kind: class.RequestPermission, ToolKind: "edit", OptionKinds: edit},
@@ -105,7 +108,8 @@ func fixture() *Reader {
 			"req-others": {Run: others, RequestID: "req-others", Kind: class.RequestPermission, ToolKind: "edit", OptionKinds: edit},
 		},
 		Warnings:   map[domain.RunID][]string{"run-warned": {"unmerged_work", "pull_request"}},
-		Budgets:    map[domain.WorkspaceID]string{"ws-over": class.BudgetExceeded, "ws-ok": "warn"},
+		Budgets:    map[domain.WorkspaceID]string{"ws-over": class.BudgetExceeded, "ws-ok": class.BudgetWarn, "ws-ok2": class.BudgetOK, "ws-odd": "frozen"},
+		Relays:     map[string][]domain.RunID{"w-1": {"run-own"}, "w-2": {"run-other"}},
 		RoomAskers: map[string]domain.MemberID{"corr-bo": teammate, "corr-me": me},
 	}
 }
@@ -160,13 +164,29 @@ func TestClassifiersOnlyRaise(t *testing.T) {
 		{"watch.create", `{"relay_to":["run-own","run-other"]}`, class.Teammate, false, []reason.Reason{reason.TeammateSession}},
 		{"watch.update", `{"watch_id":"w-1","relay_to":["run-held"]}`, class.Teammate, false, []reason.Reason{reason.TeammateControl}},
 		{"watch.update", `{"watch_id":"w-1"}`, class.Plain, false, nil},
+		{"watch.update", `{"watch_id":"w-2"}`, class.Teammate, false, []reason.Reason{reason.TeammateSession}},
+		{"watch.update", `{"watch_id":"w-2","paused":false}`, class.Teammate, false, []reason.Reason{reason.TeammateSession}},
+		{"watch.update", `{"watch_id":"w-2","label":"ci"}`, class.Teammate, false, []reason.Reason{reason.TeammateSession}},
+		{"watch.update", `{"watch_id":"w-2","relay_to":[]}`, class.Plain, false, nil},
+		{"watch.update", `{"watch_id":"w-2","paused":true}`, class.Plain, false, nil},
+		{"watch.update", `{"watch_id":"w-gone"}`, class.Authority, false, []reason.Reason{reason.FactsUnreadable}},
+		{"run.launch", `{"workspace_id":"ws-ok","extra_workspace_ids":["ws-ok2","ws-over"]}`, class.Spend, false, []reason.Reason{reason.BudgetExceeded}},
+		{"run.launch", `{"workspace_id":"ws-odd"}`, class.Authority, false, []reason.Reason{reason.FactsUnreadable}},
+		{"run.launch", `{"workspace_id":"ws-ok","extra_workspace_ids":["ws-unknown"]}`, class.Authority, false, []reason.Reason{reason.FactsUnreadable}},
+		{"run.launch", `{"workspace_id":"ws-ok","permission_prompts":"allow"}`, class.Authority, true, []reason.Reason{reason.LastingPermission}},
+		{"run.launch", `{"workspace_id":"ws-ok","permission_prompts":"ask"}`, class.Plain, false, nil},
+		{"run.relaunch", `{"run_id":"run-odd"}`, class.Authority, false, []reason.Reason{reason.FactsUnreadable}},
+		{"run.resume", `{"run_id":"run-odd"}`, class.Authority, false, []reason.Reason{reason.FactsUnreadable}},
+		{"run.pr.merge", `{"run_id":"run-own"}`, class.Irreversible, false, []reason.Reason{m}},
+		{"run.pr.merge", `{"run_id":"run-held"}`, class.Teammate, false, []reason.Reason{m, reason.TeammateControl}},
+		{"run.pr.merge", `{"run_id":"run-gone"}`, class.Authority, false, []reason.Reason{m, reason.FactsUnreadable}},
 	}
 	r := fixture()
 	walked := map[string]bool{}
 	for _, c := range calls {
 		row := Methods[c.method]
 		walked[c.method] = true
-		v := ClassOf(context.Background(), r, me, c.method, json.RawMessage(c.params))
+		v := ClassOf(context.Background(), r, me, c.method, json.RawMessage(c.params), class.Reading{})
 		if !v.Set.Has(row.Class) && row.Class != class.Plain || v.Max() < row.Class {
 			t.Errorf("%s %s lowered its row's %v: %+v", c.method, c.params, row.Class, v)
 		}
@@ -194,18 +214,54 @@ func TestClassifierReadErrorRaisesToAuthority(t *testing.T) {
 		}
 		r := fixture()
 		r.Err = readErr
-		v := ClassOf(context.Background(), r, me, method, params)
+		v := ClassOf(context.Background(), r, me, method, params, class.Reading{})
 		last := v.Reasons[len(v.Reasons)-1]
 		if v.Max() != class.Authority || v.Kind() != class.KindFloor || last != (class.Reason{Code: reason.FactsUnreadable, Detail: readErr.Error()}) {
 			t.Errorf("%s with a read error = %+v", method, v)
 		}
-		bad := ClassOf(context.Background(), fixture(), me, method, json.RawMessage(`[`))
+		bad := ClassOf(context.Background(), fixture(), me, method, json.RawMessage(`[`), class.Reading{})
 		if bad.Max() != class.Authority || bad.Reasons[len(bad.Reasons)-1].Code != reason.FactsUnreadable {
 			t.Errorf("%s with unreadable params = %+v", method, bad)
 		}
 	}
-	missing := ClassOf(context.Background(), fixture(), me, "run.inject", json.RawMessage(`{"run_id":"run-gone"}`))
+	missing := ClassOf(context.Background(), fixture(), me, "run.inject", json.RawMessage(`{"run_id":"run-gone"}`), class.Reading{})
 	if missing.Max() != class.Authority || missing.First().Detail != "run run-gone not found" {
 		t.Fatalf("a run that cannot be read = %+v", missing)
+	}
+}
+
+// A read that fails after a person-only fact was known keeps the mark, so
+// the floor still refuses everyone but a person.
+func TestReadErrorKeepsPersonOnly(t *testing.T) {
+	cases := []struct{ method, params string }{
+		{"run.input.respond", `{"run_id":"run-own","request_id":"sudo-gone","option_id":"y"}`},
+		{"run.input.respond", `{"run_id":"run-own","request_id":"carry-gone","option_id":"y"}`},
+		{"run.input.respond", `{"run_id":"run-own","request_id":"req-gone","option_id":"y","always":"session"}`},
+		{"question.answer", `{"question_id":"q-in-person-gone"}`},
+	}
+	for _, c := range cases {
+		v := ClassOf(context.Background(), fixture(), me, c.method, json.RawMessage(c.params), class.Reading{})
+		last := v.Reasons[len(v.Reasons)-1]
+		if !v.PersonOnly || v.Max() != class.Authority || last.Code != reason.FactsUnreadable {
+			t.Errorf("%s %s = %+v", c.method, c.params, v)
+		}
+		if r := class.Floor(class.ActorAssistantCard, "", class.Item{Kind: class.ItemQuestion, Verdict: v}, true); r == nil || !r.PersonOnly {
+			t.Errorf("%s %s: a card passed the floor: %+v", c.method, c.params, r)
+		}
+	}
+}
+
+func TestBringIsNeverLost(t *testing.T) {
+	bring := class.Reading{Bring: true, Why: "the session sounded unsure"}
+	for _, c := range []struct{ method, params string }{
+		{"question.answer", `{"question_id":"q-plain","option_id":"a"}`},
+		{"run.input.respond", `{"run_id":"run-own","request_id":"req-edit","option_id":"y"}`},
+		{"run.inject", `{"run_id":"run-own"}`},
+		{"run.teleport", `{}`},
+	} {
+		v := ClassOf(context.Background(), fixture(), me, c.method, json.RawMessage(c.params), bring)
+		if v.Kind() == class.Carried || !v.Set.Has(class.Irreversible) || !slices.Contains(v.Reasons, class.Reason{Code: reason.AssistantBring, Detail: bring.Why}) {
+			t.Errorf("%s with bring = %+v", c.method, v)
+		}
 	}
 }

@@ -117,7 +117,7 @@ func TestClassLeafBuildsOnMain(t *testing.T) {
 		func(Verdict, RunFacts, domain.MemberID, Reading) Verdict,
 		func(PermissionFacts, domain.MemberID, string, Reading) Verdict,
 		func(Verdict, CarryFacts, QuestionFacts, AnswerFacts) (bool, Reason),
-		func(Verdict, CarryFacts, QuestionFacts, string) bool,
+		func(CarryFacts, QuestionFacts, string, []Offer) bool,
 		reason.Reason,
 		Reader,
 		Carry,

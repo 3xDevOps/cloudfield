@@ -77,8 +77,12 @@ func targetNow(t RunFacts, member domain.MemberID, r Reading) Verdict {
 	if t.AdoptionNeeded {
 		v = v.Raise(Of(Teammate, Reason{Code: reason.NotAdopted}))
 	}
-	if r.Bring {
-		v = v.Raise(Of(Irreversible, Reason{Code: reason.AssistantBring, Detail: r.Why}))
+	return v.Raise(bring(r))
+}
+
+func bring(r Reading) Verdict {
+	if !r.Bring {
+		return Verdict{}
 	}
-	return v
+	return Of(Irreversible, Reason{Code: reason.AssistantBring, Detail: r.Why})
 }
