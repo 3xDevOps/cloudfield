@@ -114,6 +114,8 @@ type LinkResult struct {
 	Config Config
 	Conn   *Conn
 	Info   protocol.ServerInfoResult
+	// AddressUpgraded means the previous direct link gained its own server ID.
+	AddressUpgraded bool
 }
 
 const defaultSSHPort = "2222"
@@ -144,7 +146,7 @@ func linkConfig(cfg, prev Config, name string) Config {
 		cfg = prev
 	}
 	if cfg.ServerID == "" && prev.ServerID == "" && cfg.Addr == prev.Addr {
-		cfg.Repo = prev.Repo
+		cfg.Repo, cfg.Active, cfg.GUIServer = prev.Repo, prev.Active, prev.GUIServer
 	}
 	cfg.Links, cfg.Repos = prev.Links, prev.Repos
 	// A replaced default stays saved, named by its server id or address, so
@@ -264,7 +266,7 @@ func Link(ctx context.Context, opts LinkOptions, prev Config) (LinkResult, error
 	if cfg.ServerID == "" && prev.ServerID == "" && cfg.Addr != prev.Addr && prev.accepts(conn.hostKey) {
 		prev.Addr = cfg.Addr
 	}
-	return LinkResult{Config: linkConfig(cfg, prev, opts.Name), Conn: conn, Info: info}, nil
+	return LinkResult{Config: linkConfig(cfg, prev, opts.Name), Conn: conn, Info: info, AddressUpgraded: samePrev}, nil
 }
 
 // UpgradeRequired is the refusal a server whose release is newer than this

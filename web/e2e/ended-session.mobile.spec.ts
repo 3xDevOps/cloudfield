@@ -54,6 +54,21 @@ for (const status of ['completed', 'merged', 'abandoned', 'failed', 'interrupted
   })
 }
 
+test('the header Resume of an ended session keeps the bar’s padding above and below it at 390px, and a 44px touch target', async ({ page, aether }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const { url } = await plantEnded(page, aether, true, { status: 'abandoned' })
+  await page.goto(`${url}&run=run-ended-1&view=session`)
+  const header = page.locator('[data-slot="pane-header"]')
+  const resume = header.getByRole('button', { name: 'Resume', exact: true })
+  await expect(resume).toBeInViewport()
+  const bar = (await header.boundingBox())!
+  const drawn = (await resume.boundingBox())!
+  expect(drawn.y - bar.y).toBeGreaterThanOrEqual(6)
+  expect(bar.y + bar.height - (drawn.y + drawn.height)).toBeGreaterThanOrEqual(6)
+  const target = await resume.evaluate((button) => Number.parseFloat(getComputedStyle(button, '::after').height))
+  expect(target).toBe(44)
+})
+
 test.describe('a session closed from the phone header', () => {
   test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
   test.use({ colorScheme: 'dark' })

@@ -29,6 +29,8 @@ import type { RunRecord } from '@/store/runs'
 const tabViews = ['session', 'terminal', 'changes'] as const
 // A Standard session's agent runs only in its terminal, so its tabs lead with Terminal.
 const standardTabs: RunView[] = ['terminal', 'session', 'changes']
+// A drawn button keeps the 48px bar's padding above and below it; its touch target stays 44px tall.
+const barButton = 'relative coarse:h-9 coarse:after:absolute coarse:after:inset-x-0 coarse:after:top-1/2 coarse:after:h-11 coarse:after:-translate-y-1/2'
 
 /** A text field, the composer or the terminal's input, has focus on a touch screen with the keyboard up. */
 export function useKeyboardFold(): boolean {
@@ -108,8 +110,8 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
             {!keyboard && <RunLinearIssue run={run} compact className="coarse:h-auto coarse:px-0" />}
           </p>
         </div>
-        {beside && !keyboard && <Button size="sm" variant="secondary" disabled={beside.disabled} onClick={beside.act}>{beside.label}</Button>}
-        {primary && !keyboard && <Button size="sm" variant={asking && view === 'session' ? 'secondary' : 'primary'} disabled={primary.disabled} onClick={primary.act}>{primary.label}</Button>}
+        {beside && !keyboard && <Button size="sm" variant="secondary" className={barButton} disabled={beside.disabled} onClick={beside.act}>{beside.label}</Button>}
+        {primary && !keyboard && <Button size="sm" variant={asking && view === 'session' ? 'secondary' : 'primary'} className={barButton} disabled={primary.disabled} onClick={primary.act}>{primary.label}</Button>}
         <RunActions run={run} compact views={[...elsewhere, ...panels]} extra={extra} />
       </header>
       {account && !keyboard && <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 break-words pr-3 pb-1 pl-9 text-ui-sm text-muted coarse:pl-13">{account}{payer && <PerUseBadge title={payer.title} />}</p>}

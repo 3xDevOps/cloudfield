@@ -649,11 +649,13 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
               returnTo.current.focus()
             }}
             style={mobile ? undefined : { width: detailsWidth }}
+            // On a phone only Details scrolls, under the title and Close; what sticks inside it holds to that one scroller. Clipped, not
+            // hidden: a hidden overflow is still a scroller, which scrollIntoView would move the title and Close in.
+            className={mobile ? 'flex flex-col overflow-clip' : undefined}
           >
-            {/* The phone sheet scrolls itself; a second scroller here would hold what sticks inside Details. */}
             <div className={cn('flex min-h-0 flex-col gap-1 px-4 pt-4 max-md:p-0', !mobile && 'overflow-y-auto')}>
-              <DialogTitle>Session details</DialogTitle>
-              {details(false)}
+              <DialogTitle className={mobile ? 'border-b border-seam pb-3' : undefined}>Session details</DialogTitle>
+              {mobile ? <div className="-mx-4 min-h-0 overflow-y-auto px-4">{details(false)}</div> : details(false)}
             </div>
             {!mobile && <ResizeDetails width={detailsWidth} max={detailsMaxWidth} onResize={setRunDetailsWidth} className="left-0 coarse:w-4" />}
           </DialogContent>

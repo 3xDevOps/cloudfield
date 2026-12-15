@@ -57,7 +57,10 @@ export const editorTheme = EditorView.theme({
   '.cm-content': { padding: '8px 0', minHeight: '100%' },
   '.cm-line': { padding: '0 12px', lineHeight: '20px' },
   '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--text)' },
-  '.cm-gutters': { backgroundColor: 'transparent', border: 'none', color: 'var(--text-muted)' },
+  // Opaque, so text scrolled sideways under the line numbers does not show through them.
+  '.cm-gutters': { backgroundColor: 'var(--canvas)', border: 'none', color: 'var(--text-muted)' },
+  // Room between the numbers and the first glyph of text scrolled sideways, which would read as a stray character.
+  '.cm-lineNumbers .cm-gutterElement': { paddingRight: '8px' },
   '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--text)' },
   '.cm-activeLine': { backgroundColor: 'color-mix(in srgb, var(--hover) 60%, transparent)' },
   '.cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': { backgroundColor: 'var(--selection)' },
@@ -79,7 +82,8 @@ export const editorTheme = EditorView.theme({
 const markAt = StateEffect.define<number | null>()
 const lineMark = Decoration.line({ class: 'cm-marked-line' })
 
-/** The start of the line a link opened the file at. It follows edits. */
+/** The start of the line a link opened the file at. It follows edits. Like the caret's line, it is not marked while
+ * text on it is selected, which its background would hide. */
 const markedLine = StateField.define<number | null>({
   create: () => null,
   update(at, transaction) {
@@ -87,7 +91,13 @@ const markedLine = StateField.define<number | null>({
     return at === null ? null : transaction.newDoc.lineAt(transaction.changes.mapPos(at)).from
   },
   provide: (field) =>
-    EditorView.decorations.from(field, (at) => (at === null ? Decoration.none : Decoration.set(lineMark.range(at)))),
+    EditorView.decorations.compute([field, 'selection'], (state) => {
+      const at = state.field(field)
+      if (at === null) return Decoration.none
+      const line = state.doc.lineAt(at)
+      const selected = state.selection.ranges.some((range) => !range.empty && range.from <= line.to && range.to > line.from)
+      return selected ? Decoration.none : Decoration.set(lineMark.range(at))
+    }),
 })
 
 const caretLine = Decoration.line({ class: 'cm-activeLine' })
