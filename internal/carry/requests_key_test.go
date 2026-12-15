@@ -87,3 +87,29 @@ func TestRaiseShowsAWaitingRequestAgain(t *testing.T) {
 		t.Fatal("the waiting request raised again is not shown")
 	}
 }
+
+func TestALoginRequestComesBackWhenTheSessionNeedsTheLoginAgain(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	r := f.confined(t, f.owner.ID)
+	first, err := f.svc.RequestLogin(ctx, *r, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.svc.Decide(ctx, r.ID, first, false, person(f.owner)); err != nil {
+		t.Fatal(err)
+	}
+	if msgs := f.sessions.Messages(); len(msgs) != 1 || msgs[0].Text != "Ada did not connect GitHub now; your push waits until they do." {
+		t.Fatalf("messages %+v", msgs)
+	}
+	again, err := f.svc.RequestLogin(ctx, *r, nil)
+	if err != nil || again == first {
+		t.Fatalf("the next need of the login: %s %v", again, err)
+	}
+	if _, ok := f.sessions.Shown()[again]; !ok {
+		t.Fatal("the login request raised again is not shown")
+	}
+	if pushes := f.sessions.Pushes(); len(pushes) != 2 || pushes[1].ID != again || pushes[1].To != f.owner.ID {
+		t.Fatalf("pushes %+v", pushes)
+	}
+}
