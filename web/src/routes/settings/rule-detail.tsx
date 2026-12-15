@@ -4,7 +4,6 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
-import { ListRow } from '@/components/ui/list-row'
 import { Skeleton } from '@/components/ui/skeleton'
 import type { Api } from '@/lib/api'
 import { errorSentence } from '@/lib/format'
@@ -12,7 +11,6 @@ import type { MemberRule, MemberRuleRead } from '@/lib/member-rule-types'
 import type { MemoryEntry } from '@/lib/memory-types'
 import { useRunTitle } from '@/routes/settings/memory-caption'
 import { ForgetDialog, type ForgetTarget } from '@/routes/settings/memory-forget'
-import { VersionPatch } from '@/routes/settings/memory-history'
 import { day, ruleCaption, WaitingLine } from '@/routes/settings/rule-row'
 
 const stateWord = { active: 'Active', superseded: 'Superseded', retired: 'Retired', off: 'Off' } as const
@@ -29,26 +27,8 @@ async function ruleEntry(client: Api, rule: string): Promise<MemoryEntry> {
   throw new Error(`no memory entry holds the words of rule ${rule}`)
 }
 
-function Versions({ client, rule, chain }: { client: Api; rule: MemberRule; chain: MemberRule[] }) {
-  const [shown, setShown] = useState(chain.length - 1)
-  const [patch, setPatch] = useState<{ to: string; text: string } | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const from = chain[shown - 1]?.id
-  const to = chain[shown]?.id
-
-  useEffect(() => {
-    if (!from || !to) return
-    let live = true
-    setError(null)
-    client.assistantMemoryRule({ id: rule.id, from, to }).then(
-      (result) => live && setPatch({ to, text: result.patch ?? '' }),
-      (err: unknown) => live && setError(errorSentence(err)),
-    )
-    return () => {
-      live = false
-    }
-  }, [client, rule.id, from, to])
-
+/** Each wording of the rule, newest first. */
+function Versions({ rule, chain }: { rule: MemberRule; chain: MemberRule[] }) {
   return (
     <section aria-label={`History, ${chain.length} versions`} className="flex min-w-0 flex-col gap-2">
       {rule.from_preference && !rule.keeps_history && chain.length <= 1 && (
@@ -56,21 +36,12 @@ function Versions({ client, rule, chain }: { client: Api; rule: MemberRule; chai
       )}
       <ol className="flex min-w-0 flex-col divide-y divide-seam rounded-panel border border-seam">
         {chain.map((version, index) => ({ version, index })).reverse().map(({ version, index }) => (
-          <li key={version.id} className="flex min-w-0 flex-col gap-0.5 px-1 py-1">
-            <ListRow selected={index === shown} className="h-auto py-1 coarse:min-h-11 [&_span]:whitespace-normal" onClick={() => setShown(index)}>
-              {`Version ${index + 1} · ${day(version.created_at)} · ${stateWord[version.state]}`}
-            </ListRow>
-            <p className="px-2 text-ui break-words whitespace-pre-wrap text-text">{version.words}</p>
+          <li key={version.id} className="flex min-w-0 flex-col gap-0.5 px-3 py-2">
+            <p className="text-ui-sm text-muted">{`Version ${index + 1} · ${day(version.created_at)} · ${stateWord[version.state]}`}</p>
+            <p className="text-ui break-words whitespace-pre-wrap text-text">{version.words}</p>
           </li>
         ))}
       </ol>
-      {from && (
-        <div className="flex min-w-0 flex-col gap-2">
-          <h3 className="text-title text-text">{`Version ${shown} → ${shown + 1}`}</h3>
-          {error && <Callout tone="failed" role="alert">{error}</Callout>}
-          {patch?.to === to && <VersionPatch text={patch.text} />}
-        </div>
-      )}
     </section>
   )
 }
@@ -127,9 +98,9 @@ function DetailBody({ client, id, onForgotten }: { client: Api; id: string; onFo
         </span>
         <p className="text-ui-sm text-muted">{ruleCaption(rule, title)}</p>
         {rule.sentence && <p className="text-ui-sm text-text">{rule.held ? rule.sentence : `Enforced as: ${rule.sentence}`}</p>}
-        <WaitingLine waiting={rule.waiting} />
+        <WaitingLine rule={rule.id} />
       </div>
-      {!rule.held && <Versions key={rule.id} client={client} rule={rule} chain={chain} />}
+      {!rule.held && <Versions rule={rule} chain={chain} />}
       {!rule.held && rule.words !== '' && (
         <div className="flex min-w-0 flex-col gap-2">
           {forgetError && <Callout tone="failed" role="alert">{forgetError}</Callout>}

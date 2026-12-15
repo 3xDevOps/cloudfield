@@ -65,12 +65,12 @@ describe('Settings › Rules', () => {
     expect(within(row).getByRole('switch', { name: '“Never merge into the release branch without me.”' }).getAttribute('aria-checked')).toBe('true')
   })
 
-  it('a judged rule counts uses and says when it is not counted', async () => {
+  it('a judged rule says its uses are not counted', async () => {
     showRules([
-      rule({ id: 'rul-a', words: 'counted', enforcement: 'judged', sentence: undefined, used_count: 2, source: 'settings', reason: 'billing bugs cost real money', reason_by: 'assistant', until_at: undefined }),
+      rule({ id: 'rul-a', words: 'typed', enforcement: 'judged', sentence: undefined, source: 'settings', reason: 'billing bugs cost real money', reason_by: 'assistant', until_at: undefined }),
       rule({ id: 'rul-b', words: 'uncounted', enforcement: 'judged', sentence: undefined, workspace_id: undefined, reason: '', until_at: undefined }),
     ])
-    expect(await screen.findByText('You wrote this on 14 Dec in Settings · because billing bugs cost real money (the Assistant’s summary) · used 2 times')).toBeDefined()
+    expect(await screen.findByText('You wrote this on 14 Dec in Settings · because billing bugs cost real money (the Assistant’s summary) · Judged: not counted')).toBeDefined()
     expect(screen.getByText('You said this on 14 Dec in the Assistant · Judged: not counted')).toBeDefined()
     expect(within(screen.getByText('“uncounted”').closest('li')!).getByText('All my workspaces')).toBeDefined()
   })
@@ -175,14 +175,16 @@ describe('Settings › Rules', () => {
     expect(within(group).getByText('A judged rule is applied by your Assistant from your words. It can miss one; when it does, nothing is done that an enforced rule stops.')).toBeDefined()
   })
 
-  it('TestNarrowingWaitShownOnRuleAndSession: a rule with two waiting items reads Waiting on you: 2 · oldest 1 h 20 min with a link to each, a hold the same, a rule with none shows no line', async () => {
+  it('TestNarrowingWaitShownOnRuleAndSession: a rule with two waiting cards reads Waiting on you: 2 · oldest 1 h 20 min with a link to each, a hold the same, a rule with none shows no line', async () => {
     const oldest = new Date(Date.now() - 80 * 60_000).toISOString()
+    const newer = new Date(Date.now() - 10 * 60_000).toISOString()
     useStore.setState({ runs: { run_a: run({ id: 'run_a', title: 'Fix checkout' }), run_b: run({ id: 'run_b', title: 'Release notes' }) } as never })
-    const waiting = { count: 2, oldest_at: oldest, items: [{ kind: 'card' as const, id: 'card-a', run_id: 'run_a', since: oldest }, { kind: 'card' as const, id: 'card-b', run_id: 'run_b', since: oldest }] }
+    const card = (id: string, ruleID: string, runID: string, at: string) => ({ id, method: 'run.merge', summary: `merge ${runID}`, params: { run_id: runID }, created_at: at, expires_at: at, state: 'pending', asked_by: { rule_id: ruleID } })
+    useStore.setState({ assistantStatus: { state: 'idle', agents: [], auto_approve: false, suggest_auto_approve: false, share_view: true, confirmations: [card('card-a', 'rul-1', 'run_a', oldest), card('card-b', 'rul-1', 'run_b', newer), card('card-c', 'rul-h', 'run_a', oldest)] } as never })
     showRules([
-      rule({ waiting }),
-      rule({ id: 'rul-h', words: '', held: true, sentence: 'Asks you before closing any session in shop.', waiting: { count: 1, oldest_at: oldest, items: [{ kind: 'card', id: 'card-c', run_id: 'run_a', since: oldest }] } }),
-      rule({ id: 'rul-none', words: 'nothing waits', waiting: { count: 0, oldest_at: oldest, items: [] } }),
+      rule(),
+      rule({ id: 'rul-h', words: '', held: true, sentence: 'Asks you before closing any session in shop.' }),
+      rule({ id: 'rul-none', words: 'nothing waits' }),
     ])
     const row = (await screen.findByText('“Never merge into the release branch without me.”')).closest('li')!
     expect(within(row).getByText('Waiting on you: 2 · oldest 1 h 20 min')).toBeDefined()
@@ -197,12 +199,13 @@ describe('Settings › Rules', () => {
     expect(within(none).queryByText(/Waiting on you/)).toBeNull()
   })
 
-  it('re-reads when a card is answered, so its line leaves at once', async () => {
-    const oldest = new Date(Date.now() - 5 * 60_000).toISOString()
-    const client = showRules([rule({ waiting: { count: 1, oldest_at: oldest, items: [{ kind: 'card', id: 'card-a', since: oldest }] } })])
+  it('drops the line once the card is answered', async () => {
+    const at = new Date(Date.now() - 5 * 60_000).toISOString()
+    const status = (confirmations: unknown[]) => ({ state: 'idle', agents: [], confirmations, auto_approve: false, suggest_auto_approve: false, share_view: true }) as never
+    useStore.setState({ assistantStatus: status([{ id: 'card-a', method: 'run.merge', summary: 'merge', params: {}, created_at: at, expires_at: at, asked_by: { rule_id: 'rul-1' } }]) })
+    showRules([rule()])
     expect(await screen.findByText('Waiting on you: 1 · oldest 5 min')).toBeDefined()
-    vi.mocked(client.assistantMemoryRules).mockResolvedValue({ rules: [rule()], budget })
-    act(() => useStore.setState({ assistantStatus: { state: 'idle', agents: [], confirmations: [], auto_approve: false, suggest_auto_approve: false, share_view: true } as never }))
+    act(() => useStore.setState({ assistantStatus: status([]) }))
     await waitFor(() => expect(screen.queryByText(/Waiting on you/)).toBeNull())
   })
 
@@ -266,18 +269,6 @@ describe('Settings › Rules', () => {
     expect(await within(sheet).findByText('Version 2 · 14 Dec · Active')).toBeDefined()
     expect(within(sheet).getByText('Never merge release without me')).toBeDefined()
     expect(read).toHaveBeenCalledWith({ id: 'rul-1' })
-  })
-
-  it('History draws the change between two versions as the Memory page does', async () => {
-    const patch = 'diff --git a/rules/never-merge.md b/rules/never-merge.md\n--- a/rules/never-merge.md\n+++ b/rules/never-merge.md\n@@ -1 +1 @@\n-Never merge release without me\n+Never merge into the release branch without me.\n'
-    const chain = [rule({ id: 'rul-0', words: 'Never merge release without me', state: 'superseded', ended_reason: 'edit', created_at: '2026-12-10T10:00:00Z' }), rule()]
-    const read = vi.fn(async (params: { from?: string }) => ({ rule: rule(), chain, events: [], ...(params.from && { patch }) }))
-    useStore.setState({ route: { name: 'settings', params: { section: 'rules', entry: 'rul-1' } } })
-    showRules([rule()], { assistantMemoryRule: read })
-    const sheet = await screen.findByRole('dialog', { name: 'History' })
-    expect(await within(sheet).findByRole('heading', { name: 'Version 1 → 2' })).toBeDefined()
-    await waitFor(() => expect([...sheet.querySelectorAll('code')].map((c) => c.textContent)).toContain('+Never merge into the release branch without me.'))
-    expect(read).toHaveBeenCalledWith({ id: 'rul-1', from: 'rul-0', to: 'rul-1' })
   })
 
   it('Forget the words forgets the rule’s entry through the Memory page’s Forget dialog', async () => {

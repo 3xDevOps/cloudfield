@@ -169,8 +169,8 @@ func TestMemoryStateOnWrite(t *testing.T) {
 		if e.State != memstore.StateQuarantined || e.Confirmed {
 			t.Fatalf("a write at %s = %s confirmed %t, want quarantined, unconfirmed", level, e.State, e.Confirmed)
 		}
-		if _, err := db.GetMemoryEntry(ctx, a, e.ID, memstore.AudienceConversation("as-1")); !isNotFound(err) {
-			t.Fatalf("the conversation reads a quarantined entry: %v", err)
+		if _, err := db.GetMemoryEntry(ctx, a, e.ID, memstore.AudienceWake); !isNotFound(err) {
+			t.Fatalf("a wake reads a quarantined entry: %v", err)
 		}
 		kept, err := db.KeepQuarantined(ctx, a, e.ID, e.Version, "dev-a")
 		if err != nil || kept.State != memstore.StateActive || kept.Trust != level || kept.KeptAt.IsZero() {
@@ -274,7 +274,8 @@ func TestPathReuseCannotShareOrUndo(t *testing.T) {
 	if _, err := db.SetMemoryShare(ctx, a, first.ID, memstore.ShareShareable, first.Version, "dev-1"); !errors.As(err, &stale) {
 		t.Fatalf("share with the old id and version: %v", err)
 	}
-	if _, err := db.UndoMemoryWrite(ctx, a, first.ID, first.Version, "dev-1"); !errors.As(err, &stale) {
+	var undo *memstore.UndoError
+	if _, err := db.UndoMemoryWrite(ctx, a, first.ID, first.Version, "dev-1"); !errors.As(err, &undo) || !errors.Is(err, ErrConflict) {
 		t.Fatalf("undo with the old id and version: %v", err)
 	}
 	if got, _ := db.GetMemoryEntry(ctx, a, second.ID, memstore.AudiencePage); got.Share != memstore.ShareMine || got.Version != 1 {

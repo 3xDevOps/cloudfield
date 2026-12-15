@@ -67,18 +67,30 @@ func (s *Service) approver(m *member) func(context.Context, protocol.AssistantCo
 		turn := origin.ForGrant(entry != "")
 		d, derr := s.authority(ctx, grant.Call{Origin: turn, Member: m.id, Method: c.Method,
 			Params: c.Params, Confirmed: true, OtherMember: c.OtherMember})
+		d = s.privateReadGate(ctx, m, &c, d)
 		if derr != nil {
 			slog.Warn("assistant: no grant decision, so no grant passes the call", "member", m.id, "method", c.Method, "error", derr)
 		}
-		switch d.Kind {
-		case grant.Pass:
+		// The narrowing gate runs after the grant decision and before any
+		// gate that passes a call; a refusal stays a refusal.
+		var asked *narrowed
+		if d.Kind != grant.Refuse && c.PrivateRead == "" {
+			asked = s.narrowing(ctx, m, &c)
+		}
+		if asked != nil {
+			c.Rule = nil
+			c.AskedBy = &asked.AssistantAskedBy
+		}
+		switch {
+		case asked != nil:
+		case d.Kind == grant.Pass:
 			passed, err = s.approveByGrant(ctx, conv, m, c, turn, d, entry)
-		case grant.Rules:
+		case d.Kind == grant.Rules:
 			passed, err = s.approveByRule(ctx, conv, m, &c, entry)
 			if !passed && err == nil {
 				passed, err = s.autoApprove(ctx, conv, m, c, entry)
 			}
-		case grant.Refuse:
+		case d.Kind == grant.Refuse:
 			err = &protocol.Error{Code: protocol.CodeDenied, Message: c.Method + " was not run: " + d.Reason}
 		}
 		if passed {
@@ -89,11 +101,16 @@ func (s *Service) approver(m *member) func(context.Context, protocol.AssistantCo
 		if err == nil {
 			answer, generation, err = s.raise(ctx, m, &c, origin, origin.parks() || d.Kind == grant.Park)
 		}
+		if err == nil {
+			if cerr := s.countNarrowed(context.WithoutCancel(ctx), m, asked); cerr != nil {
+				slog.Warn("assistant: count a rule's match", "member", m.id, "rule", asked.RuleID, "error", cerr)
+			}
+		}
 		if err == nil && entry != "" {
 			// A card its turn's entry does not list cannot be found from it,
 			// so it does not stay open.
 			if err = s.cfg.Store.AddAssistantQueueCard(context.WithoutCancel(ctx), m.id, entry, c.ID); err != nil {
-				err = errors.Join(fmt.Errorf("record the card on its queued prompt: %w", err), s.withdraw(context.WithoutCancel(ctx), m, c.ID))
+				err = errors.Join(fmt.Errorf("record the card on its queued prompt: %w", err), s.withdraw(context.WithoutCancel(ctx), m, c.ID, errSessionEnded))
 			}
 		}
 		if err == nil && answer == nil {

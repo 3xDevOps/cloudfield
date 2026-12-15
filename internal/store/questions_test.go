@@ -79,10 +79,10 @@ func TestCloseQuestionHasOneWinner(t *testing.T) {
 		return &RunMessage{WorkspaceID: ws.ID, FromRun: run.ID, ToRun: run.ID, Body: key, CorrelationID: q.ID, IdempotencyKey: key}
 	}
 	now := time.Now().UTC()
-	if _, wrote, err := db.CloseQuestion(ctx, QuestionClose{ID: q.ID, To: "defaulted", At: now, Reply: reply("default")}); err != nil || wrote == nil || wrote.ToRun != run.ID {
+	if _, wrote, err := db.CloseQuestion(ctx, QuestionClose{ID: q.ID, To: "defaulted", Kind: "default", At: now, Reply: reply("default")}); err != nil || wrote == nil || wrote.ToRun != run.ID {
 		t.Fatalf("default = %+v, %v", wrote, err)
 	}
-	got, wrote, err := db.CloseQuestion(ctx, QuestionClose{ID: q.ID, To: "answered", Answer: "yes", AnsweredBy: m.ID, At: now, Reply: reply("answer")})
+	got, wrote, err := db.CloseQuestion(ctx, QuestionClose{ID: q.ID, To: "answered", Kind: "words", Answer: "yes", AnsweredBy: m.ID, At: now, Reply: reply("answer")})
 	if !errors.Is(err, ErrQuestionClosed) || wrote != nil || got.State != "defaulted" {
 		t.Fatalf("answer after the default = %+v, %+v, %v; want it to lose", got, wrote, err)
 	}
@@ -114,9 +114,10 @@ func TestQuestionChangesNeedTheSettingAndALiveRunForTheDefault(t *testing.T) {
 	if err := db.SetWorkspaceQuestions(ctx, ws.ID, false, ""); err != nil {
 		t.Fatal(err)
 	}
-	for _, to := range []string{"answered", "defaulted"} {
-		if _, _, err := db.CloseQuestion(ctx, QuestionClose{ID: q.ID, To: to, Answer: "yes", At: now}); !errors.Is(err, ErrQuestionsOff) {
-			t.Fatalf("%s with questions off = %v, want ErrQuestionsOff", to, err)
+	for _, c := range []QuestionClose{{To: "answered", Kind: "words", AnsweredBy: m.ID}, {To: "defaulted", Kind: "default"}} {
+		c.ID, c.Answer, c.At = q.ID, "yes", now
+		if _, _, err := db.CloseQuestion(ctx, c); !errors.Is(err, ErrQuestionsOff) {
+			t.Fatalf("%s with questions off = %v, want ErrQuestionsOff", c.To, err)
 		}
 	}
 	endRun(t, db, run.ID)
@@ -126,7 +127,7 @@ func TestQuestionChangesNeedTheSettingAndALiveRunForTheDefault(t *testing.T) {
 	if err := db.SetWorkspaceQuestions(ctx, ws.ID, true, ""); err != nil {
 		t.Fatal(err)
 	}
-	if got, _, err := db.CloseQuestion(ctx, QuestionClose{ID: q.ID, To: "defaulted", Answer: "yes", At: now}); !errors.Is(err, ErrQuestionClosed) || got.State != "open" {
+	if got, _, err := db.CloseQuestion(ctx, QuestionClose{ID: q.ID, To: "defaulted", Kind: "default", Answer: "yes", At: now}); !errors.Is(err, ErrQuestionClosed) || got.State != "open" {
 		t.Fatalf("default after the run ended = %+v, %v; want it refused and the question open", got, err)
 	}
 }
@@ -155,7 +156,7 @@ func TestAnswerOfAnEndedSubsessionGoesToItsAttachedParent(t *testing.T) {
 		mail := func(body string) *RunMessage {
 			return &RunMessage{WorkspaceID: ws.ID, FromRun: sub.ID, Body: body, CorrelationID: q.ID, IdempotencyKey: "question:" + q.ID + ":answered"}
 		}
-		_, wrote, err := db.CloseQuestion(ctx, QuestionClose{ID: q.ID, To: "answered", Answer: "a", AnsweredBy: m.ID, At: now,
+		_, wrote, err := db.CloseQuestion(ctx, QuestionClose{ID: q.ID, To: "answered", Kind: "words", Answer: "a", AnsweredBy: m.ID, At: now,
 			Reply: mail("to the asker"), ParentReply: mail("to the parent")})
 		switch {
 		case detached && !errors.Is(err, ErrQuestionNoReader):
@@ -177,7 +178,7 @@ func TestAnswerOfAnEndedSubsessionGoesToItsAttachedParent(t *testing.T) {
 		t.Fatal(err)
 	}
 	endRun(t, db, sub.ID)
-	if _, _, err := db.CloseQuestion(ctx, QuestionClose{ID: needs.ID, To: "answered", Answer: "eu-west", AnsweredBy: m.ID, At: now}); !errors.Is(err, ErrQuestionNoReader) {
+	if _, _, err := db.CloseQuestion(ctx, QuestionClose{ID: needs.ID, To: "answered", Kind: "words", Answer: "eu-west", AnsweredBy: m.ID, At: now}); !errors.Is(err, ErrQuestionNoReader) {
 		t.Fatalf("needs-input answer of an ended subsession = %v, want ErrQuestionNoReader", err)
 	}
 }
@@ -232,7 +233,7 @@ func TestReopenQuestionResolvesAgainstWhatHappenedMeanwhile(t *testing.T) {
 		return q
 	}
 	answer := func(q *Question) {
-		if _, _, err := db.CloseQuestion(ctx, QuestionClose{ID: q.ID, To: "answered", Answer: "eu-west", AnsweredBy: m.ID, At: now}); err != nil {
+		if _, _, err := db.CloseQuestion(ctx, QuestionClose{ID: q.ID, To: "answered", Kind: "words", Answer: "eu-west", AnsweredBy: m.ID, At: now}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -365,7 +366,7 @@ func TestClosedQuestionsPageTheLastClosedFirst(t *testing.T) {
 	closeAt := func(run domain.RunID, text string, at time.Duration) *Question {
 		t.Helper()
 		q := mustAsk(t, db, run, text)
-		if _, _, err := db.CloseQuestion(ctx, QuestionClose{ID: q.ID, To: "answered", Answer: "yes", AnsweredBy: m.ID, At: base.Add(at)}); err != nil {
+		if _, _, err := db.CloseQuestion(ctx, QuestionClose{ID: q.ID, To: "answered", Kind: "words", Answer: "yes", AnsweredBy: m.ID, At: base.Add(at)}); err != nil {
 			t.Fatal(err)
 		}
 		return q

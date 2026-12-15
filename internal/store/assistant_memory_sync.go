@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"strings"
 	"sync/atomic"
-	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/memstore"
@@ -17,6 +16,7 @@ import (
 type memorySettings struct {
 	on         atomic.Bool
 	purgeHooks []MemoryPurgeHook
+	holdChecks []MemoryHoldCheck
 }
 
 // SetAssistantMemory is -assistant-memory, set once before the server
@@ -208,29 +208,6 @@ func createPreferenceEntryTx(ctx context.Context, tx *sql.Tx, p Preference) erro
 	if _, err = tx.ExecContext(ctx, `UPDATE assistant_memory SET pref_origin = ?, erase_on_edit = ? WHERE member_id = ? AND id = ?`,
 		p.ID, !history, p.MemberID, e.ID); err != nil {
 		return fmt.Errorf("store: sync preference: %w", err)
-	}
-	return nil
-}
-
-// mirrorPreferenceTx writes a preference-origin entry's text, scope and
-// state back to its member_preferences row, found by the entry's
-// pref_origin, so switching off shows what the member last saw. A
-// retired or superseded entry is off.
-func mirrorPreferenceTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, entryID string) error {
-	e, err := getMemoryEntry(ctx, tx, member, `m.id = ?`, entryID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return entryNotFound(entryID)
-	}
-	if err != nil {
-		return fmt.Errorf("store: mirror preference: %w", err)
-	}
-	if e.PrefOrigin == "" {
-		return nil
-	}
-	if _, err = tx.ExecContext(ctx, `UPDATE member_preferences SET text = ?, workspace_id = NULLIF(?, ''), enabled = ?,
-		updated_at = max(updated_at + 1, ?) WHERE member_id = ? AND id = ?`,
-		e.Body, string(e.WorkspaceID), e.State == memstore.StateActive, time.Now().UnixMilli(), member, e.PrefOrigin); err != nil {
-		return fmt.Errorf("store: mirror preference: %w", err)
 	}
 	return nil
 }

@@ -30,5 +30,6 @@ export function memoryMethods(call: Call) {
     assistantMemoryQuarantineKeep: (params: MemoryChangeParams) => call<MemoryEntryResult>('assistant.memory.quarantine_keep', params),
     assistantMemoryQuarantineDrop: (params: MemoryChangeParams) => call<MemoryForgetResult>('assistant.memory.quarantine_drop', params),
     assistantMemorySearch: (params: MemorySearchParams) => call<MemorySearchResult>('assistant.memory.search', params),
+    assistantMemoryUndo: (params: { id: string; version: number }) => call<MemoryEntryResult>('assistant.memory.undo', params),
   }
 }

@@ -17,17 +17,6 @@ const writers: Record<string, string | undefined> & Record<MemoryWriter, string>
 
 export const versionLine = (v: MemoryVersion, now = new Date()) => `Version ${v.version} · ${memoryDate(v.created_at, now)} · ${writers[v.changed_by] ?? v.changed_by}`
 
-/** The server's unified diff between two versions, drawn as the Changes view draws a patch. Rules uses it for a rule's History. */
-export function VersionPatch({ text }: { text: string }) {
-  const file = useMemo(() => parsePatch(text)[0], [text])
-  if (!file) return null
-  return (
-    <div className="min-w-0 overflow-hidden rounded-panel border border-seam">
-      <FilePatch file={file} wrap wrapWords />
-    </div>
-  )
-}
-
 /** An entry's versions, newest first; choosing one shows what changed from the one before it, as the Changes view draws a patch. */
 export function EntryHistory({ client, entry, version, phone, onVersion, onBack }: {
   client: Api
@@ -69,6 +58,7 @@ export function EntryHistory({ client, entry, version, phone, onVersion, onBack 
     }
   }, [client, entry.id, shown, listOnly])
 
+  const file = useMemo(() => (patch && patch.version === shown ? parsePatch(patch.text)[0] : undefined), [patch, shown])
   const body = versions?.find((v) => v.version === shown)?.body
   const whole = mode === 'whole' || shown < 2
 
@@ -105,7 +95,11 @@ export function EntryHistory({ client, entry, version, phone, onVersion, onBack 
             <div className="min-w-0 flex-1">
               {whole
                 ? body !== undefined && <Markdown text={body} />
-                : patch?.version === shown && <VersionPatch text={patch.text} />}
+                : file && (
+                  <div className="min-w-0 overflow-hidden rounded-panel border border-seam">
+                    <FilePatch file={file} wrap wrapWords />
+                  </div>
+                )}
             </div>
           </div>
         </>

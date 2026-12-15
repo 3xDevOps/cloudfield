@@ -83,6 +83,9 @@ type AssistantStore interface {
 	// the agent, harness session, temporary flag and prompt keys, and returns
 	// the new generation.
 	ResetAssistantSession(ctx context.Context, member domain.MemberID) (int64, error)
+	// PrivateRead reports whether the member's current conversation read a
+	// private or private-touched memory entry.
+	PrivateRead(ctx context.Context, member domain.MemberID) (bool, error)
 	// HasAssistantPromptKey reports whether key was accepted in generation.
 	HasAssistantPromptKey(ctx context.Context, member domain.MemberID, generation int64, key string) (bool, error)
 	// AddAssistantPromptKey records key, keeping the newest MaxAssistantPromptKeys.

@@ -85,6 +85,9 @@ func (s *Service) grantRaised(ctx context.Context, member domain.MemberID, grant
 }
 
 func (s *Service) connectorCard(ctx context.Context, member domain.MemberID, c Card) (ConnectorCard, error) {
+	if c.PrivateRead != "" {
+		return ConnectorCard{Card: c, AetherOnly: true}, nil
+	}
 	text := c.FullText()
 	shows, err := s.showsPreference(ctx, member, c.shownValues())
 	if err != nil {
@@ -94,7 +97,7 @@ func (s *Service) connectorCard(ctx context.Context, member domain.MemberID, c C
 	// break could show a field the call does not send.
 	hidden := oneLine(c.Summary) != c.Summary ||
 		strings.ContainsFunc(text, func(r rune) bool { return r != '\n' && r != ' ' && !unicode.IsPrint(r) })
-	if c.Method == protocol.MethodAssistantForget || shows || hidden || utf8.RuneCountInString(text) > maxConnectorCard {
+	if c.Method == protocol.MethodAssistantForget || c.AskedBy != nil || shows || hidden || utf8.RuneCountInString(text) > maxConnectorCard {
 		return ConnectorCard{Card: c, AetherOnly: true}, nil
 	}
 	return ConnectorCard{Card: c, Text: text}, nil

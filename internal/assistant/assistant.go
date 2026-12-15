@@ -31,6 +31,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/memberevent"
 	"github.com/3xDevOps/cloudfield/internal/preference"
+	"github.com/3xDevOps/cloudfield/internal/present"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
@@ -74,6 +75,11 @@ type Config struct {
 	Preferences *preference.Service
 	// Memory is -assistant-memory: the Assistant keeps memory and rules.
 	Memory bool
+	// MemoryIndex is what MEMORY.md is rendered from; nil writes no MEMORY.md.
+	MemoryIndex MemoryIndex
+	// MemoryStore keeps the members' memory entries; the memory tools need
+	// it and Memory.
+	MemoryStore MemoryStore
 	// ConnectorScopes names the connector scopes, any one of which lets a
 	// connector call method; none for a method no connector may call.
 	ConnectorScopes func(method string) []string
@@ -87,6 +93,10 @@ type Config struct {
 	// Events records each failed card as its member's event; nil records
 	// none.
 	Events Events
+	// Rules are the members' rules the narrowing gate reads, and Snapshots
+	// what reads a session's changed paths for a path rule.
+	Rules     RuleGate
+	Snapshots RunSnapshots
 }
 
 // Events records a member's events. Satisfied by *memberevent.Recorder.
@@ -98,6 +108,7 @@ type Events interface {
 type Store interface {
 	store.AssistantStore
 	grant.Store
+	present.Store
 }
 
 // Host is the scheduler's side of the assistant: its container and the
@@ -134,12 +145,18 @@ type Service struct {
 
 	watches Watches
 	grants  *grant.Decider
+	// memory writes MEMORY.md; nil when Config.MemoryIndex is.
+	memory *memoryFiles
 }
 
 func New(cfg Config) *Service {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Service{cfg: cfg, ctx: ctx, cancel: cancel, members: make(map[domain.MemberID]*member),
+	s := &Service{cfg: cfg, ctx: ctx, cancel: cancel, members: make(map[domain.MemberID]*member),
 		grants: &grant.Decider{Store: cfg.Store, Scopes: cfg.ConnectorScopes, QuestionScopes: cfg.QuestionScopes, Now: time.Now}}
+	if cfg.MemoryIndex != nil {
+		s.memory = &memoryFiles{index: cfg.MemoryIndex, dir: cfg.Dir, switchOn: cfg.Memory, now: time.Now}
+	}
+	return s
 }
 
 type member struct {
@@ -164,9 +181,16 @@ type member struct {
 	// raising orders raising cards, so equal calls share one, and orders
 	// decisions with them, so a decision never lands mid-raise.
 	raising sync.Mutex
+	// switching holds one token, taken to turn the assistant on or off, so
+	// turning it on waits until a turn-off has stopped it.
+	switching chan struct{}
 	// settings orders changes to the member's settings with the calls they
 	// decide.
 	settings sync.Mutex
+	// mem is the memory tools' state of the conversation running.
+	mem memoryState
+	// rules counts the rule requests of the message running, under settings.
+	rules ruleTurn
 	// share orders turning view sharing off with the views it drops: a
 	// prompt holds it read-locked through its send.
 	share sync.RWMutex
@@ -223,8 +247,10 @@ type session struct {
 	// adapter, modelUnchecked before the first; model is under m.op.
 	defaultModel string
 	model        string
-	cancel       context.CancelFunc
-	ended        chan struct{}
+	// memory is this session's view of MEMORY.md, nil when it has none.
+	memory *memoryContext
+	cancel context.CancelFunc
+	ended  chan struct{}
 
 	stopOnce sync.Once
 	stopErr  error
@@ -235,7 +261,7 @@ func (s *Service) member(id domain.MemberID) *member {
 	defer s.mu.Unlock()
 	m := s.members[id]
 	if m == nil {
-		m = &member{id: id, changed: make(chan struct{}), watchers: make(map[chan struct{}]struct{}), attempts: make(map[string]*attempt)}
+		m = &member{id: id, switching: make(chan struct{}, 1), changed: make(chan struct{}), watchers: make(map[chan struct{}]struct{}), attempts: make(map[string]*attempt)}
 		m.confirms = newConfirmations(m.notify)
 		m.conv, m.endConv = context.WithCancel(context.Background())
 		s.members[id] = m
@@ -519,14 +545,9 @@ func (s *Service) open(ctx context.Context, m *member, agent string, row *store.
 	if err != nil {
 		return nil, fmt.Errorf("assistant: %w", err)
 	}
-	dir := scheduler.AssistantInstructionsDir(s.cfg.Dir, m.id)
-	if err = os.MkdirAll(dir, 0o755); err != nil {
-		return nil, fmt.Errorf("assistant: create the instructions directory: %w", err)
-	}
-	for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
-		if err = os.WriteFile(filepath.Join(dir, name), []byte(Instructions), 0o644); err != nil {
-			return nil, fmt.Errorf("assistant: write %s: %w", name, err)
-		}
+	memory, err := s.writeInstructions(ctx, m.id)
+	if err != nil {
+		return nil, err
 	}
 	sessCtx, cancel := context.WithCancel(s.ctx)
 	ln, err := s.listen(m.id)
@@ -545,7 +566,7 @@ func (s *Service) open(ctx context.Context, m *member, agent string, row *store.
 		cancel()
 		return nil, err
 	}
-	live.cancel = cancel
+	live.cancel, live.memory = cancel, memory
 	s.applyModel(ctx, m, live)
 	s.wg.Go(func() { s.watch(m, live) })
 	// The next turn's end starts its adapter in this container.
@@ -562,7 +583,7 @@ func (s *Service) open(ctx context.Context, m *member, agent string, row *store.
 // toolServer is the member's tool socket server, which also runs the calls
 // of cards approved after their call stopped waiting.
 func (s *Service) toolServer(m *member) *tools.Server {
-	srv := &tools.Server{Caller: grantGate{Caller: s.preferenceCaller(m, actionCaller{Caller: s.cfg.Caller(m.id), s: s, m: m}), s: s, m: m}, Confirm: s.approver(m), Member: string(m.id),
+	srv := &tools.Server{Caller: grantGate{Caller: s.memoryCaller(m, s.presentCaller(m, s.preferenceCaller(m, actionCaller{Caller: s.cfg.Caller(m.id), s: s, m: m}))), s: s, m: m}, Confirm: s.approver(m), Member: string(m.id),
 		View:      func() protocol.AssistantViewContextResult { return s.turnView(m) },
 		Delegates: func(ctx context.Context) (bool, error) { return s.cfg.Store.DelegateEngaged(ctx, m.id) }}
 	if s.watches != nil {
@@ -613,11 +634,15 @@ func (s *Service) openSession(ctx context.Context, m *member, agent string, laun
 	// The callback runs before Start returns; it learns its session then.
 	var own atomic.Pointer[acphost.Session]
 	profile, _ := harness.Lookup(agent)
+	mcpArgs := []string{"mcp", "--assistant"}
+	if s.cfg.Memory {
+		mcpArgs = append(mcpArgs, "--memory")
+	}
 	cfg := acphost.Config{
 		LogPath: s.logPath(m.id),
 		Cwd:     scheduler.AssistantCwd,
 		MCPServers: []acp.McpServer{{Stdio: &acp.McpServerStdio{
-			Name: "aether", Command: coordtransport.BinaryPath, Args: []string{"mcp", "--assistant"}, Env: []acp.EnvVariable{},
+			Name: "aether", Command: coordtransport.BinaryPath, Args: mcpArgs, Env: []acp.EnvVariable{},
 		}}},
 		SessionID:       resume,
 		ReplaceLost:     true,
@@ -810,7 +835,7 @@ func (s *Service) resetLocked(ctx context.Context, m *member) error {
 	if err = s.stopStale(ctx, m, row); err != nil {
 		return err
 	}
-	if err = s.withdrawAll(ctx, m); err != nil {
+	if err = s.withdrawAll(ctx, m, errSessionEnded); err != nil {
 		return err
 	}
 	if err = s.cfg.Host.DiscardAssistantState(ctx, m.id); err != nil {
@@ -945,6 +970,14 @@ func (s *Service) send(ctx context.Context, m *member, conv context.Context, gen
 	if err != nil {
 		return false, err
 	}
+	memNotes, restoreMemory, err := s.memoryNotes(ctx, m.id, live)
+	if err != nil {
+		restore()
+		return false, err
+	}
+	notes = append(notes, memNotes...)
+	restorePreferences := restore
+	restore = func() { restorePreferences(); restoreMemory() }
 	// A caller that left before the agent answered took the prompt as
 	// dispatched; the agent may still refuse it.
 	settled := make(chan struct{})

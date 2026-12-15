@@ -43,6 +43,8 @@ export interface AssistantConfirmation {
   defaults?: { applied?: string[]; skipped?: { field: string; reason: string }[] }
   /** The approval rule approving with always saves, in the server's wording; absent when the card cannot become one. */
   rule?: AssistantRuleOffer
+  /** The member's rule that made this call a card; its words are read when the card is served. */
+  asked_by?: { rule_id?: string; overflow?: boolean; error?: string; path_read?: boolean; words?: string; held?: boolean }
   /** Pending until decided; approved and running cards stay listed until their call's outcome is in the transcript. Absent from a server without durable cards. */
   state?: 'pending' | 'approved' | 'running'
   /** When an approved or running card was decided. */

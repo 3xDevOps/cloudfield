@@ -12,7 +12,7 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import type { Api } from '@/lib/api'
 import { errorSentence } from '@/lib/format'
-import type { MemberRule, MemberRuleScope, MemberRuleUntil, MemberRuleWaiting } from '@/lib/member-rule-types'
+import type { MemberRule, MemberRuleScope, MemberRuleUntil } from '@/lib/member-rule-types'
 import { cn } from '@/lib/utils'
 import { memoryDate, saidLine, untilEvent, useRunTitle } from '@/routes/settings/memory-caption'
 import { type Scope, ScopePills } from '@/routes/settings/memory-row'
@@ -25,9 +25,7 @@ const undoMs = 8000
 const times = (n: number, verb: string) => (n === 1 ? `${verb} once` : `${verb} ${n} times`)
 
 export function countPart(rule: MemberRule): string {
-  if (rule.enforcement === 'enforced') return times(rule.applied_count, 'applied')
-  if (rule.used_count === undefined) return 'Judged: not counted'
-  return rule.used_count === 0 ? 'not used' : times(rule.used_count, 'used')
+  return rule.enforcement === 'enforced' ? times(rule.applied_count, 'applied') : 'Judged: not counted'
 }
 
 function untilPart(rule: MemberRule, title: (id: string) => string): string | undefined {
@@ -56,25 +54,29 @@ export function waitAge(since: string, now = Date.now()): string {
   return `${Math.floor(hours / 24)} d`
 }
 
-/** Calls held now because of the rule, each linked, so nothing waits on the member unseen. */
-export function WaitingLine({ waiting }: { waiting?: MemberRuleWaiting }) {
+/** Cards held now because of the rule, each linked, so nothing waits on the member unseen. */
+export function WaitingLine({ rule }: { rule: string }) {
   const title = useRunTitle()
-  if (!waiting || waiting.count === 0) return null
+  const confirmations = useStore((s) => s.assistantStatus?.confirmations)
+  const cards = (confirmations ?? []).filter((c) => c.asked_by?.rule_id === rule && (c.state ?? 'pending') === 'pending')
+  if (cards.length === 0) return null
+  const oldest = cards.reduce((a, c) => (c.created_at < a ? c.created_at : a), cards[0].created_at)
   const openCard = (id: string) => {
     useStore.getState().setAssistantCard(id)
     useStore.getState().setAssistantOpen(true)
   }
   return (
     <Callout tone="needs-you" className="text-ui-sm">
-      <span className="font-medium">Waiting on you: {waiting.count} · oldest {waitAge(waiting.oldest_at)}</span>
-      {waiting.items.map((item) => (
-        <span key={item.id}>
-          {' · '}
-          {item.kind === 'card'
-            ? <Button variant="link" className="text-ui-sm" onClick={() => openCard(item.id)}>Card on {item.run_id ? title(item.run_id) : item.id}</Button>
-            : item.run_id && <Button variant="link" className="text-ui-sm" onClick={() => useStore.getState().navigate('run', { runId: item.run_id! })}>{title(item.run_id)}</Button>}
-        </span>
-      ))}
+      <span className="font-medium">Waiting on you: {cards.length} · oldest {waitAge(oldest)}</span>
+      {cards.map((card) => {
+        const run = (card.params as { run_id?: unknown } | null)?.run_id
+        return (
+          <span key={card.id}>
+            {' · '}
+            <Button variant="link" className="text-ui-sm" onClick={() => openCard(card.id)}>{typeof run === 'string' ? `Card on ${title(run)}` : card.summary}</Button>
+          </span>
+        )
+      })}
     </Callout>
   )
 }
@@ -305,7 +307,7 @@ export function RuleRow({ rule, actions, workspaceName, selectable, selected, on
             <Badges rule={rule} workspaceName={workspaceName} />
             <p id={captionID} className="text-ui-sm text-muted">{ruleCaption(rule, title)}</p>
             {rule.enforcement === 'enforced' && rule.sentence && !lapsed && <p className="text-ui-sm text-text">Enforced as: {rule.sentence}</p>}
-            <WaitingLine waiting={rule.waiting} />
+            <WaitingLine rule={rule.id} />
             {lapsed
               ? mode === 'keep'
                 ? <KeepLapsed rule={rule} actions={actions} onDone={() => setMode('view')} />
@@ -349,7 +351,7 @@ export function HoldRow({ rule, actions }: { rule: MemberRule; actions: RowActio
       <Badges rule={rule} />
       <p className="text-ui-sm text-text">{sentence}</p>
       <p className="text-ui-sm text-muted">{ruleCaption(rule, title)}</p>
-      <WaitingLine waiting={rule.waiting} />
+      <WaitingLine rule={rule.id} />
       <div className={cn('flex gap-2 pt-1', phone ? 'w-full [&>*]:flex-1' : 'justify-end')}>
         <Button size="sm" variant="secondary" aria-label={`Review restriction: ${sentence}`} onClick={() => onOpen(rule.id)}>Review</Button>
         <Button size="sm" variant="ghost" aria-label={`Lift restriction: ${sentence}`} onClick={() => setLifting(true)}>Lift…</Button>

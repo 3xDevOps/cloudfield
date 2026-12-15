@@ -221,6 +221,9 @@ func (c *preferenceCaller) remember(ctx context.Context, raw json.RawMessage) (a
 	if p.Text, err = quoted(msg.Text, p.Text); err != nil {
 		return nil, err
 	}
+	if err = c.legacySave(ctx, p.Replaces); err != nil {
+		return nil, err
+	}
 	var ws string
 	if p.WorkspaceScoped {
 		if v := promptView(msg.Context); v != nil {
@@ -503,7 +506,11 @@ func (s *Service) preferenceNotes(ctx context.Context, member domain.MemberID) (
 	changes := s.cfg.Preferences.TakeChanges(ctx, member)
 	notes := changes
 	if why != "" {
-		notes = append(slices.Clip(notes), "memory is off for this message: "+why+"; do not use or mention any preference you read earlier in this conversation")
+		note := "memory is off for this message: " + why + "; do not use or mention any preference you read earlier in this conversation"
+		if s.cfg.Memory {
+			note = memoryOffNote(why)
+		}
+		notes = append(slices.Clip(notes), note)
 	}
 	if len(notes) == 0 {
 		return nil, func() {}, nil

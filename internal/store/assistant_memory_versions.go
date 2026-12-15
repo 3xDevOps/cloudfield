@@ -56,9 +56,22 @@ func (d *DB) MemoryVersions(ctx context.Context, member domain.MemberID, id stri
 // UndoMemoryWrite undoes the change that made version of the entry: a
 // create is retired; any other change restores the version before it
 // whole, with that version's own author, trust, source, scope, until,
-// share and state. The person is recorded only as who changed it.
+// share and state. The person is recorded only as who changed it. Only
+// the latest change, within memstore.UndoWindow, is undone; Undo never
+// purges.
 func (d *DB) UndoMemoryWrite(ctx context.Context, member domain.MemberID, id string, version int, device string) (memstore.Entry, error) {
-	_, cur, err := d.changeMemoryEntry(ctx, member, id, version, func(tx *sql.Tx, e memstore.Entry) (memstore.Entry, string, error) {
+	refused := func(e memstore.Entry) error {
+		return &memoryError{err: &memstore.UndoError{Path: e.Path()}, is: ErrConflict}
+	}
+	old, cur, err := d.changeMemoryEntry(ctx, member, id, version, func(tx *sql.Tx, e memstore.Entry) (memstore.Entry, string, error) {
+		var at int64
+		if qerr := tx.QueryRowContext(ctx, `SELECT created_at FROM assistant_memory_versions WHERE entry_id = ? AND version = ?`,
+			id, version).Scan(&at); qerr != nil && !errors.Is(qerr, sql.ErrNoRows) {
+			return e, "", fmt.Errorf("store: undo memory write: %w", qerr)
+		}
+		if at == 0 || time.Since(msTime(at)) > memstore.UndoWindow {
+			return e, "", refused(e)
+		}
 		if version == 1 {
 			if e.State == memstore.StateRetired {
 				return e, "", entryStale(id)
@@ -106,13 +119,25 @@ func (d *DB) UndoMemoryWrite(ctx context.Context, member domain.MemberID, id str
 		}
 		return e, memstore.ChangeRestore, nil
 	}, memstore.ByPerson, device)
+	var stale *memstore.StaleError
+	if errors.As(err, &stale) {
+		return cur, refused(old)
+	}
 	return cur, err
 }
 
+// MemoryChangesSince is every version and purge of the member's entries
+// strictly after t, oldest first. A version carries the entry as it left
+// it: that version's author, body, state and scope.
 func (d *DB) MemoryChangesSince(ctx context.Context, member domain.MemberID, t time.Time) ([]memstore.Change, error) {
-	rows, err := d.db.QueryContext(ctx, `SELECT m.id, m.kind, m.slug, v.change, v.created_at
+	rows, err := d.db.QueryContext(ctx, `SELECT m.id, m.kind, m.slug, v.version, v.change, v.body, v.state, v.written_by,
+			v.trust, v.touched_private, COALESCE(v.workspace_id, ''), v.created_at
 		FROM assistant_memory_versions v JOIN assistant_memory m ON m.id = v.entry_id
-		WHERE m.member_id = ? AND v.created_at > ? ORDER BY v.created_at, m.id, v.version`, member, t.UnixMilli())
+		WHERE m.member_id = ?1 AND v.created_at > ?2
+		UNION ALL
+		SELECT entry_id, kind, '', 0, why, '', '', '', '', 0, '', purged_at
+		FROM assistant_memory_purges WHERE member_id = ?1 AND purged_at > ?2
+		ORDER BY 12, 1, 4`, member, t.UnixMilli())
 	if err != nil {
 		return nil, fmt.Errorf("store: memory changes: %w", err)
 	}
@@ -120,28 +145,39 @@ func (d *DB) MemoryChangesSince(ctx context.Context, member domain.MemberID, t t
 	var out []memstore.Change
 	for rows.Next() {
 		var (
-			c    memstore.Change
-			kind string
-			at   int64
+			c                      memstore.Change
+			kind, state, trust, ws string
+			at                     int64
 		)
-		if err = rows.Scan(&c.EntryID, &kind, &c.Slug, &c.Change, &at); err != nil {
+		e := &c.Entry
+		if err = rows.Scan(&e.ID, &kind, &e.Slug, &e.Version, &c.Change, &e.Body, &state, &e.WrittenBy,
+			&trust, &e.TouchedPrivate, &ws, &at); err != nil {
 			return nil, fmt.Errorf("store: memory changes: %w", err)
 		}
-		c.Kind, c.At = memstore.Kind(kind), msTime(at)
+		e.Member, e.Kind, e.State, e.Trust, e.WorkspaceID = member, memstore.Kind(kind), memstore.State(state), memstore.Level(trust), domain.WorkspaceID(ws)
+		c.At = msTime(at)
+		e.UpdatedAt = c.At
 		out = append(out, c)
 	}
 	return out, rows.Err()
 }
 
 // putRuleEntryTx writes the rules/ entry of rule ruleID in the caller's
-// transaction: a new entry, or a new version of the one the rule has.
-func putRuleEntryTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, ruleID string, w memstore.Write) (memstore.Entry, error) {
+// transaction: a new entry, or a new version of the one the rule has. A
+// new rule that replaces another by Edit names the old rule's entry in
+// supersedes, so its entry supersedes that one and Forget finds the chain.
+func putRuleEntryTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, ruleID, supersedes string, w memstore.Write) (memstore.Entry, error) {
 	w.Kind = memstore.KindRule
 	cur, err := getMemoryEntry(ctx, tx, member, `m.rule_id = ?`, ruleID)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		w.ExpectedVersion = 0
-		e, err := putMemoryEntryTx(ctx, tx, member, "", w)
+		var e memstore.Entry
+		if supersedes != "" {
+			_, e, err = supersedeMemoryEntryTx(ctx, tx, member, supersedes, w)
+		} else {
+			e, err = putMemoryEntryTx(ctx, tx, member, "", w)
+		}
 		if err != nil {
 			return e, err
 		}
@@ -153,9 +189,14 @@ func putRuleEntryTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, rul
 	case err != nil:
 		return memstore.Entry{}, fmt.Errorf("store: put rule entry: %w", err)
 	}
+	touched, err := touchedPrivateTx(ctx, tx, member, w)
+	if err != nil {
+		return memstore.Entry{}, err
+	}
 	next := cur
 	next.Body, next.Reason, next.ReasonBy, next.WorkspaceID = w.Body, w.Reason, w.ReasonBy, w.WorkspaceID
 	next.UntilAt, next.UntilEvent, next.SourceKind, next.SourceRef = w.UntilAt, w.UntilEvent, w.SourceKind, w.SourceRef
+	next.TouchedPrivate = cur.TouchedPrivate || touched
 	changedBy := w.ChangedBy
 	if changedBy == "" {
 		changedBy = w.WrittenBy

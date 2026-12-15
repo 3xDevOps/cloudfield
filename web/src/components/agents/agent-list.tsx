@@ -43,6 +43,7 @@ export function AgentList({
   onRun,
   onRemove,
   onSignIn,
+  signInOnly,
   settings,
   mode,
   summary,
@@ -64,6 +65,8 @@ export function AgentList({
   onRemove?: (agent: AgentInfo) => void
   /** Signs the agent's default login in, where it has a login command. */
   onSignIn?: (agent: AgentInfo) => void
+  /** Limits onSignIn to the agent of this name; the others keep Log in. */
+  signInOnly?: string
   /** The Agents page groups installed agents and puts their settings after the main action. */
   settings?: (agent: AgentInfo, runnable: boolean, recovery: ReactNode) => ReactNode
   mode?: (agent: AgentInfo) => ReactNode
@@ -96,7 +99,7 @@ export function AgentList({
         const runnable = available && onRun
         const removable = onRemove && (agent.source === 'member' || installed)
         const setup = canInstall || (installed && agent.source === 'shipped') ? onSetUp : undefined
-        const signIn = onSignIn && installed && agent.login_command ? onSignIn : undefined
+        const signIn = onSignIn && installed && agent.login_command && (!signInOnly || agent.name === signInOnly) ? onSignIn : undefined
         const signInWords = agent.login_problem ? 'Sign in again' : 'Sign in'
         const problem = installed && agent.login_problem
         const recover = runnable && signIn && problem

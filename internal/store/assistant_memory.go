@@ -148,13 +148,23 @@ func audienceFilter(a memstore.Audience) (string, error) {
 	return "", memstore.ErrNoAudience
 }
 
+// lookupFilter is audienceFilter for a read of one entry by id or path:
+// the conversation reads its quarantined entries one at a time, so the
+// Assistant can update its own, and never finds them in a list or search.
+func lookupFilter(a memstore.Audience) (string, error) {
+	if a.Kind == memstore.AudienceKindConversation {
+		return "1", nil
+	}
+	return audienceFilter(a)
+}
+
 func getMemoryEntry(ctx context.Context, q queryRower, member domain.MemberID, where string, args ...any) (memstore.Entry, error) {
 	return scanMemoryEntry(q.QueryRowContext(ctx,
 		`SELECT `+memoryColumns+` FROM assistant_memory m WHERE m.member_id = ? AND `+where, append([]any{member}, args...)...))
 }
 
 func (d *DB) GetMemoryEntry(ctx context.Context, member domain.MemberID, id string, a memstore.Audience) (memstore.Entry, error) {
-	filter, err := audienceFilter(a)
+	filter, err := lookupFilter(a)
 	if err != nil {
 		return memstore.Entry{}, err
 	}
@@ -165,13 +175,16 @@ func (d *DB) GetMemoryEntry(ctx context.Context, member domain.MemberID, id stri
 	if err != nil {
 		return memstore.Entry{}, fmt.Errorf("store: get memory entry: %w", err)
 	}
+	if err = d.markIfPrivate(ctx, member, a, e); err != nil {
+		return memstore.Entry{}, err
+	}
 	return e, nil
 }
 
 // GetMemoryEntryByPath returns the active entry at the path, or for the
-// page the quarantined one when no entry there is active.
+// page and the conversation the quarantined one when none there is active.
 func (d *DB) GetMemoryEntryByPath(ctx context.Context, member domain.MemberID, kind memstore.Kind, slug string, a memstore.Audience) (memstore.Entry, error) {
-	filter, err := audienceFilter(a)
+	filter, err := lookupFilter(a)
 	if err != nil {
 		return memstore.Entry{}, err
 	}
@@ -183,6 +196,9 @@ func (d *DB) GetMemoryEntryByPath(ctx context.Context, member domain.MemberID, k
 	}
 	if err != nil {
 		return memstore.Entry{}, fmt.Errorf("store: get memory entry: %w", err)
+	}
+	if err = d.markIfPrivate(ctx, member, a, e); err != nil {
+		return memstore.Entry{}, err
 	}
 	return e, nil
 }
@@ -234,6 +250,11 @@ func putMemoryEntryTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, i
 	if err := memstore.CheckWrite(w); err != nil {
 		return memstore.Entry{}, err
 	}
+	touched, err := touchedPrivateTx(ctx, tx, member, w)
+	if err != nil {
+		return memstore.Entry{}, err
+	}
+	w.TouchedPrivate = touched
 	state := w.State
 	if state == "" {
 		state = memstore.StateOnWrite(w.Trust)
@@ -322,9 +343,9 @@ func writeMemoryVersionTx(ctx context.Context, tx *sql.Tx, old, next memstore.En
 	if err != nil {
 		return memstore.Entry{}, fmt.Errorf("store: write memory version: %w", mapConstraint(err, ErrConflict))
 	}
-	if n, err := res.RowsAffected(); err != nil || n != 1 {
-		if err != nil {
-			return memstore.Entry{}, fmt.Errorf("store: write memory version: %w", err)
+	if n, rerr := res.RowsAffected(); rerr != nil || n != 1 {
+		if rerr != nil {
+			return memstore.Entry{}, fmt.Errorf("store: write memory version: %w", rerr)
 		}
 		return memstore.Entry{}, entryStale(old.ID)
 	}

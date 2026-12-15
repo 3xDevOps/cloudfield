@@ -3626,6 +3626,82 @@ ALTER TABLE workspaces ADD COLUMN branch_prefix TEXT;
 	`
 ALTER TABLE runs ADD COLUMN last_used_at INTEGER;
 `,
+	// v166: versioned questions (store/questions.go). question_versions
+	// keeps every version a question had, each under the idempotency key
+	// that asked it, so a retry compares against what that key asked and
+	// history shows replaced pictures. The answer columns record what a
+	// person or the deadline chose and the version chosen from; answer
+	// stays as it was for rows from before them. A default never names a
+	// person, and a person's answer is never a default. deadline_minutes is
+	// the duration asked, which a replacement may not change.
+	// question_keys holds the keys a repeated ask matched to an open
+	// question, against the version they matched.
+	`
+ALTER TABLE questions ADD COLUMN version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1);
+ALTER TABLE questions ADD COLUMN group_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE questions ADD COLUMN group_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE questions ADD COLUMN answer_kind TEXT NOT NULL DEFAULT ''
+	CHECK (answer_kind IN ('', 'option', 'words', 'default'))
+	CHECK (answer_kind <> 'default' OR (answered_by = '' AND answered_through = '' AND answered_device = '' AND state = 'defaulted'))
+	CHECK (answer_kind NOT IN ('option', 'words') OR answered_by <> '')
+	CHECK (state <> 'defaulted' OR answer_kind IN ('', 'default'));
+ALTER TABLE questions ADD COLUMN answer_option TEXT NOT NULL DEFAULT '';
+ALTER TABLE questions ADD COLUMN answer_words TEXT NOT NULL DEFAULT '';
+ALTER TABLE questions ADD COLUMN answer_version INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE questions ADD COLUMN answer_key TEXT NOT NULL DEFAULT '';
+ALTER TABLE questions ADD COLUMN deadline_minutes INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE question_versions (
+	question_id TEXT NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
+	version INTEGER NOT NULL CHECK (version >= 1),
+	run_id TEXT NOT NULL,
+	idempotency_key TEXT NOT NULL,
+	options TEXT NOT NULL,
+	asker_pick TEXT NOT NULL DEFAULT '',
+	asker_reason TEXT NOT NULL DEFAULT '',
+	created_at INTEGER NOT NULL,
+	PRIMARY KEY (question_id, version),
+	UNIQUE (run_id, idempotency_key)
+);
+INSERT INTO question_versions (question_id, version, run_id, idempotency_key, options, asker_pick, asker_reason, created_at)
+	SELECT id, 1, run_id, idempotency_key, options, asker_pick, asker_reason, created_at FROM questions;
+CREATE TABLE question_keys (
+	run_id TEXT NOT NULL,
+	idempotency_key TEXT NOT NULL,
+	question_id TEXT NOT NULL,
+	version INTEGER NOT NULL,
+	PRIMARY KEY (run_id, idempotency_key),
+	FOREIGN KEY (question_id, version) REFERENCES question_versions(question_id, version) ON DELETE CASCADE
+);
+`,
+	// v167: a person's request for new pictures for one version of a
+	// question (store/question_pictures_request.go). One request per
+	// version: pictures_requested_version names the version asked for,
+	// so a replacement, which raises version, shows none.
+	`
+ALTER TABLE questions ADD COLUMN pictures_requested_version INTEGER NOT NULL DEFAULT 0
+	CHECK (pictures_requested_version >= 0 AND pictures_requested_version <= version);
+ALTER TABLE questions ADD COLUMN pictures_requested_at INTEGER
+	CHECK ((pictures_requested_at IS NULL) = (pictures_requested_version = 0));
+ALTER TABLE questions ADD COLUMN pictures_requested_by TEXT NOT NULL DEFAULT ''
+	CHECK ((pictures_requested_by = '') = (pictures_requested_version = 0));
+ALTER TABLE questions ADD COLUMN pictures_requested_by_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE questions ADD COLUMN pictures_requested_key TEXT NOT NULL DEFAULT '';
+`,
+	// v168: the asking session's checkout as the server last saw it when an
+	// option with pictures was chosen, '' when it had not seen it recently,
+	// when it saw it, and whether a verified picture of that option showed
+	// another checkout (store/questions.go).
+	`
+ALTER TABLE questions ADD COLUMN answer_checkout TEXT NOT NULL DEFAULT '';
+ALTER TABLE questions ADD COLUMN answer_checkout_dirty INTEGER NOT NULL DEFAULT 0
+	CHECK (answer_checkout_dirty IN (0, 1))
+	CHECK (answer_checkout_dirty = 0 OR answer_checkout <> '');
+ALTER TABLE questions ADD COLUMN answer_out_of_date INTEGER NOT NULL DEFAULT 0
+	CHECK (answer_out_of_date IN (0, 1))
+	CHECK (answer_out_of_date = 0 OR (answer_kind = 'option' AND answer_checkout <> ''));
+ALTER TABLE questions ADD COLUMN answer_checkout_observed_at INTEGER
+	CHECK ((answer_checkout_observed_at IS NULL) = (answer_checkout = ''));
+`,
 	// Provisional (release M1, M-02): each member's Assistant memory
 	// (store/assistant_memory.go). Creates only; member_preferences stays
 	// the source of truth until -assistant-memory syncs it in.
@@ -3731,6 +3807,97 @@ CREATE TABLE assistant_memory_purges (
 ALTER TABLE assistant_settings ADD COLUMN memory_history INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE assistant_sessions ADD COLUMN private_read_session TEXT NOT NULL DEFAULT '';
 `,
+	// M-07 (provisional, numbered at the release's rebase): a member's
+	// rules (store/member_rules.go) and what happened to each, holding no
+	// words so a Forget clears words from member_rules alone. workspace_id
+	// and work_id have no foreign key: a deleted workspace's rule keeps its
+	// scope, unreached. Times are Unix nanoseconds.
+	`
+CREATE TABLE member_rules (
+	id               TEXT PRIMARY KEY,
+	member_id        TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	workspace_id     TEXT,
+	work_id          TEXT,
+	entry_id         TEXT UNIQUE,
+	words            TEXT NOT NULL CHECK (length(words) <= 500),
+	source           TEXT NOT NULL CHECK (source IN ('message', 'setup', 'settings', 'import')),
+	source_ref       TEXT NOT NULL DEFAULT '',
+	said_at          INTEGER NOT NULL,
+	reason           TEXT NOT NULL DEFAULT '' CHECK (length(reason) <= 300),
+	reason_by        TEXT NOT NULL DEFAULT '' CHECK (reason_by IN ('', 'person', 'assistant')),
+	until_at         INTEGER,
+	until_event      TEXT CHECK (until_event IS NULL OR until_event GLOB 'session_ended:*' OR until_event GLOB 'session_merged:*'),
+	direction        TEXT NOT NULL CHECK (direction IN ('narrow', 'widen')),
+	enforcement      TEXT NOT NULL CHECK (enforcement IN ('enforced', 'judged')),
+	predicate        TEXT CHECK (predicate IS NULL OR json_valid(predicate)),
+	state            TEXT NOT NULL CHECK (state IN ('active', 'superseded', 'retired', 'off')),
+	ended_reason     TEXT NOT NULL DEFAULT '' CHECK (ended_reason IN ('', 'edit', 'off', 'undo', 'lapsed', 'lifted', 'forgotten')),
+	held             INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1)),
+	left_out         INTEGER NOT NULL DEFAULT 0 CHECK (left_out IN (0, 1)),
+	supersedes       TEXT REFERENCES member_rules(id),
+	from_preference  INTEGER NOT NULL DEFAULT 0 CHECK (from_preference IN (0, 1)),
+	keeps_history    INTEGER NOT NULL DEFAULT 1 CHECK (keeps_history IN (0, 1)),
+	grant_id         TEXT,
+	grant_version    INTEGER,
+	confirmed_via    TEXT NOT NULL DEFAULT '',
+	confirmed_device TEXT NOT NULL DEFAULT '',
+	applied_count    INTEGER NOT NULL DEFAULT 0 CHECK (applied_count >= 0),
+	last_applied_at  INTEGER,
+	reviewed_at      INTEGER,
+	created_at       INTEGER NOT NULL,
+	changed_at       INTEGER NOT NULL,
+	CHECK (direction = 'narrow' OR enforcement = 'enforced'),
+	CHECK ((enforcement = 'enforced') = (predicate IS NOT NULL)),
+	CHECK (until_at IS NULL OR until_event IS NULL),
+	CHECK (direction = 'narrow' OR grant_id IS NOT NULL),
+	CHECK ((grant_id IS NULL) = (grant_version IS NULL)),
+	CHECK (held = 0 OR (direction = 'narrow' AND enforcement = 'enforced' AND words = '' AND reason = '' AND entry_id IS NULL)),
+	CHECK (held = 1 OR ended_reason = 'forgotten' OR (words <> '' AND entry_id IS NOT NULL)),
+	CHECK (CASE state WHEN 'active' THEN ended_reason = '' WHEN 'superseded' THEN ended_reason = 'edit'
+		WHEN 'off' THEN ended_reason = 'off' ELSE ended_reason IN ('undo', 'lapsed', 'lifted', 'forgotten') END),
+	FOREIGN KEY (grant_id, grant_version) REFERENCES delegate_grant_versions(grant_id, version) ON DELETE CASCADE
+);
+CREATE INDEX member_rules_gate ON member_rules(member_id, state, enforcement);
+CREATE INDEX member_rules_supersedes ON member_rules(supersedes);
+
+CREATE TABLE member_rule_events (
+	id        INTEGER PRIMARY KEY,
+	rule_id   TEXT NOT NULL REFERENCES member_rules(id) ON DELETE CASCADE,
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	kind      TEXT NOT NULL CHECK (kind IN ('saved', 'edited', 'off', 'on', 'undone', 'lapsed', 'held', 'lifted', 'dismissed')),
+	at        INTEGER NOT NULL,
+	via       TEXT NOT NULL,
+	device    TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX member_rule_events_rule ON member_rule_events(rule_id, id);
+`,
+	// Provisional (release M1, M-11a): the screens the Assistant asked to show its member
+	// (store/present.go). A refused row keeps its refusal for its key.
+	`
+CREATE TABLE present_requests (
+	id              TEXT PRIMARY KEY,
+	member_id       TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	workspace_id    TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+	kind            TEXT NOT NULL CHECK (kind IN ('recommend', 'decide', 'order', 'rule', 'open')),
+	idempotency_key TEXT NOT NULL CHECK (length(idempotency_key) BETWEEN 1 AND 128),
+	payload_hash    TEXT NOT NULL,
+	subject         TEXT NOT NULL,
+	reason          TEXT NOT NULL,
+	body            TEXT NOT NULL,
+	state           TEXT NOT NULL CHECK (state IN ('shown', 'parked', 'refused', 'withdrawn', 'closed')),
+	refusal         TEXT NOT NULL DEFAULT '',
+	refusal_limit   TEXT NOT NULL DEFAULT '',
+	question_id     TEXT,
+	origin          TEXT NOT NULL CHECK (origin IN ('conversation', 'wake')),
+	context_level   TEXT NOT NULL CHECK (context_level IN ('person', 'server', 'own', 'team', 'outside')),
+	item_seq        INTEGER,
+	created_at      INTEGER NOT NULL,
+	closed_at       INTEGER,
+	UNIQUE (member_id, idempotency_key),
+	CHECK ((state = 'refused') = (refusal <> ''))
+);
+CREATE INDEX idx_present_requests_hour ON present_requests(member_id, created_at);
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
@@ -3819,6 +3986,10 @@ func (e *newerSchemaError) Error() string {
 }
 
 func migrateOnce(db *sql.DB) error {
+	return migrateTo(db, len(migrations))
+}
+
+func migrateTo(db *sql.DB, target int) error {
 	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
 		version    INTEGER PRIMARY KEY,
 		applied_at INTEGER NOT NULL
@@ -3837,7 +4008,7 @@ func migrateOnce(db *sql.DB) error {
 		return fmt.Errorf("store: read database birth marker: %w", err)
 	}
 	existing := current > 0 && born == 0
-	for current < len(migrations) {
+	for current < target {
 		var err error
 		current, err = applyMigration(db, current+1, existing)
 		if err != nil {

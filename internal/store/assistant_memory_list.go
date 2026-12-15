@@ -46,9 +46,9 @@ func (d *DB) ListMemoryEntries(ctx context.Context, member domain.MemberID, q me
 	defer rows.Close() //nolint:errcheck // read-only iteration
 	var out []memstore.Entry
 	for rows.Next() {
-		e, err := scanMemoryEntry(rows)
-		if err != nil {
-			return nil, page, fmt.Errorf("store: list memory: %w", err)
+		e, serr := scanMemoryEntry(rows)
+		if serr != nil {
+			return nil, page, fmt.Errorf("store: list memory: %w", serr)
 		}
 		out = append(out, e)
 	}
@@ -57,6 +57,9 @@ func (d *DB) ListMemoryEntries(ctx context.Context, member domain.MemberID, q me
 	}
 	if offset+len(out) < page.Total {
 		page.Next = strconv.Itoa(offset + len(out))
+	}
+	if err = d.markIfPrivate(ctx, member, q.Audience, out...); err != nil {
+		return nil, memstore.Page{}, err
 	}
 	return out, page, nil
 }
@@ -155,9 +158,9 @@ func (d *DB) SearchAssistantMemory(ctx context.Context, member domain.MemberID, 
 	defer rows.Close() //nolint:errcheck // read-only iteration
 	var cands []memstore.Entry
 	for rows.Next() {
-		e, err := scanMemoryEntry(rows)
-		if err != nil {
-			return nil, fmt.Errorf("store: search memory: %w", err)
+		e, serr := scanMemoryEntry(rows)
+		if serr != nil {
+			return nil, fmt.Errorf("store: search memory: %w", serr)
 		}
 		cands = append(cands, e)
 	}
@@ -183,8 +186,12 @@ func (d *DB) SearchAssistantMemory(ctx context.Context, member domain.MemberID, 
 	for _, i := range order {
 		out = append(out, cands[i])
 	}
+	out = out[min(q.Offset, len(out)):]
 	if q.Limit > 0 && len(out) > q.Limit {
 		out = out[:q.Limit]
+	}
+	if err = d.markIfPrivate(ctx, member, q.Audience, out...); err != nil {
+		return nil, err
 	}
 	return out, nil
 }

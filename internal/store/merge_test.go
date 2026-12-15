@@ -41,6 +41,7 @@ var memberRefs = map[string]bool{
 	"run_children.owner_member_id":             true,
 	"questions.owner_member_id":                true,
 	"questions.answered_by":                    false,
+	"questions.pictures_requested_by":          true,
 	"side_questions.asker_member_id":           false,
 	"launch_intents.member_id":                 true,
 	"member_auto_allow.member_id":              false,
@@ -60,6 +61,11 @@ var memberRefs = map[string]bool{
 	"watch_pr_snapshots.member_id":             false,
 	"watches.wait_ended_by":                    false,
 	"member_preferences.member_id":             true,
+	"assistant_memory.member_id":               true,
+	"assistant_memory_purges.member_id":        true,
+	"member_rules.member_id":                   true,
+	"member_rule_events.member_id":             true,
+	"present_requests.member_id":               true,
 	"assistant_settings.member_id":             false,
 	"assistant_rules.member_id":                false,
 	"assistant_rules.account_member_id":        false,
@@ -122,11 +128,18 @@ var memberRefs = map[string]bool{
 // notMemberRefs are the columns a member-reference name pattern matches
 // that hold no member id.
 var notMemberRefs = map[string]string{
-	"member_merges.confirmed_by":         "describes the accepting connection",
-	"evidence_packets.publication_owner": "an enum, not a member",
-	"knowledge_items.superseded_by":      "an item id, not a member",
-	"memory.superseded_by":               "a note id, not a member",
-	"watches.owner_run_id":               "a run id, not a member",
+	"member_merges.confirmed_by":           "describes the accepting connection",
+	"evidence_packets.publication_owner":   "an enum, not a member",
+	"knowledge_items.superseded_by":        "an item id, not a member",
+	"assistant_memory.superseded_by":       "an entry id, not a member",
+	"assistant_memory.written_by":          "person, assistant or server, not a member",
+	"assistant_memory.reason_by":           "person or assistant, not a member",
+	"assistant_memory_versions.written_by": "person, assistant or server, not a member",
+	"assistant_memory_versions.reason_by":  "person or assistant, not a member",
+	"assistant_memory_versions.changed_by": "person, assistant or server, not a member",
+	"member_rules.reason_by":               "person or assistant, not a member",
+	"memory.superseded_by":                 "a note id, not a member",
+	"watches.owner_run_id":                 "a run id, not a member",
 }
 
 // TestMergeClassifiesEveryMemberColumn fails when a column that can hold a
@@ -254,6 +267,9 @@ func TestAcceptMergeMovesOngoingWorkAndKeepsHistory(t *testing.T) {
 	w := mustCreateWorkspace(t, db)
 	runB := mustCreateRun(t, db, w.ID, b.ID, domain.RunCompleted)
 	runC := mustCreateRun(t, db, w.ID, c.ID, domain.RunCompleted)
+	asked := mustAsk(t, db, runC.ID, "Which chart?")
+	mustExec(t, db, `UPDATE questions SET pictures_requested_version = 1, pictures_requested_at = 1, pictures_requested_by = ?, pictures_requested_by_name = 'Bo',
+		pictures_requested_key = 'k1' WHERE id = ?`, string(b.ID), asked.ID)
 	if err := db.PutChildSettings(ctx, c.ID, ChildSettings{Enabled: true, Off: domain.ChildChoicesOff{{Harness: "claude", Account: b.ID}, {Harness: "codex"}, {Harness: "claude", Account: a.ID}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -377,6 +393,9 @@ func TestAcceptMergeMovesOngoingWorkAndKeepsHistory(t *testing.T) {
 		if moved && n != 0 {
 			t.Errorf("%s still names the absorbed member in %d rows", ref, n)
 		}
+	}
+	if q, gerr := db.QuestionByID(ctx, asked.ID); gerr != nil || q.PicturesRequested == nil || q.PicturesRequested.By != a.ID || q.PicturesRequested.ByName != "Bo" {
+		t.Fatalf("Cy's question after the merge = %+v, %v; want its pictures request by the survivor, the name as it was", q, gerr)
 	}
 	var n int
 	mustScan(t, db, &n, `SELECT COUNT(*) FROM events WHERE actor_id = ?`, string(b.ID))

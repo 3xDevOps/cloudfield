@@ -14,7 +14,7 @@ import { enhancedRows } from '@/routes/run/session-view'
 import { useStore } from '@/store'
 import { assistantSessionID } from '@/store/assistant'
 import { loadOlderAssistant } from '@/store/assistant-stream'
-import type { SessionRow } from '@/store/session-rows'
+import { latestScreens, type SessionRow } from '@/store/session-rows'
 import type { AcpSession } from '@/store/sessions'
 import type { Route } from '@/store/ui'
 import { noAgents, turnExtras } from '@/store/subagents'
@@ -25,7 +25,7 @@ const bottomSlack = 24
 let kept: { conversation: string; cache: CacheSnapshot; offset: number; pinned: boolean } | null = null
 
 export function assistantRows(session: AcpSession) {
-  return enhancedRows(session.turns, session.live, turnExtras(noAgents, 0), null)
+  return latestScreens(enhancedRows(session.turns, session.live, turnExtras(noAgents, 0), null))
 }
 
 const noQueue: AssistantQueueEntry[] = []

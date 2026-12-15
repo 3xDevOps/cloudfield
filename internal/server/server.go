@@ -651,7 +651,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		StagingGitUnconfined: !cfg.GitView,
 		AssistantMemory:      cfg.AssistantMemory,
 	}
-	s.assistant = assistant.New(assistant.Config{
+	assistantCfg := assistant.Config{
 		Dir:             filepath.Join(cfg.DataDir, "assistant"),
 		Store:           s.db,
 		Runs:            s.sched,
@@ -663,11 +663,21 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		ConnectorScopes: sshd.ConnectorScopes,
 		QuestionScopes:  sshd.QuestionAnswerScopes,
 		Events:          memberevent.New(s.db),
+		Rules:           s.db,
+		Snapshots:       s.git,
 		ConnectorGrant: func(ctx context.Context, member domain.MemberID, id string) ([]string, error) {
 			return s.ssh.ConnectorGrantScopes(ctx, member, id)
 		},
-	})
+	}
+	if cfg.AssistantMemory {
+		memory := assistant.StoreMemory{DB: s.db}
+		assistantCfg.MemoryStore, assistantCfg.MemoryIndex = memory, memory
+		sshCfg.Services.MemberRules = s.db
+	}
+	s.assistant = assistant.New(assistantCfg)
 	sshCfg.Services.Assistant = s.assistant
+	sshCfg.RewriteMemoryFiles = s.assistant.RewriteMemoryFiles
+	sshCfg.RecordScreens = s.assistant.RecordScreens
 	sshCfg.Services.Disk = s.disk
 	sshCfg.Services.Preferences = preferences
 	sshCfg.EdgeReviewer = cfg.EdgeReviewer

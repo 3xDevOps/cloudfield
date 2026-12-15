@@ -16,21 +16,6 @@ export interface MemberRuleUntil {
   event?: { kind: 'session_ended' | 'session_merged'; session: string }
 }
 
-/** A call held now because of a rule: always an approval card in M. */
-export interface MemberRuleWaitingItem {
-  kind: 'card'
-  id: string
-  run_id?: string
-  workspace_id?: string
-  since: string
-}
-
-export interface MemberRuleWaiting {
-  count: number
-  oldest_at: string
-  items: MemberRuleWaitingItem[]
-}
-
 export interface MemberRule {
   id: string
   /** Empty on a held rule and after its words were forgotten. */
@@ -56,8 +41,6 @@ export interface MemberRule {
   /** Calls the server asked about because of an enforced rule. */
   applied_count: number
   last_applied_at?: string
-  /** A judged rule's uses from the record of rules used; absent while that record names none. */
-  used_count?: number
   state: MemberRuleState
   ended_reason: MemberRuleEndedReason
   /** Its end passed: retired with `ended_reason` `lapsed`. */
@@ -70,9 +53,6 @@ export interface MemberRule {
   keeps_history: boolean
   /** Rows in its supersede chain, itself included. */
   versions: number
-  /** Approval rule ids an enforced narrowing overrides. */
-  overrides?: string[]
-  waiting?: MemberRuleWaiting
   created_at: string
   changed_at: string
 }
@@ -98,12 +78,11 @@ export interface MemberRuleEvent {
   kind: 'saved' | 'edited' | 'off' | 'on' | 'undone' | 'lapsed' | 'held' | 'lifted' | 'dismissed'
   at: string
   via: string
+  device?: string
 }
 
 export interface MemberRuleReadParams {
   id: string
-  from?: string
-  to?: string
 }
 
 export interface MemberRuleRead {
@@ -111,13 +90,14 @@ export interface MemberRuleRead {
   /** The supersede chain both ways, oldest first, the rule itself included. */
   chain: MemberRule[]
   events: MemberRuleEvent[]
-  /** With `from` and `to`: a unified diff of the two versions' words. */
-  patch?: string
 }
 
-/** Typed on the page: always a judged narrowing. `merges` lists active judged rules the new one replaces. */
+/** Typed on the page: always a judged narrowing. `merges` lists active judged rules the new one replaces.
+ * From a rule chip: `request_id` and the `payload_hash` the chip showed save the parked request's stored body. */
 export interface MemberRuleAddParams {
-  words: string
+  words?: string
+  request_id?: string
+  payload_hash?: string
   reason?: string
   scope?: MemberRuleScope
   until?: MemberRuleUntil
@@ -131,6 +111,10 @@ export interface MemberRuleEditParams {
   reason?: string
   until?: MemberRuleUntil | null
   scope?: MemberRuleScope | null
+  /** A rule request whose validated nearest predicate makes the rule enforced. */
+  nearest_of?: string
+  /** Drops the predicate: the rule becomes judged. */
+  judged?: boolean
 }
 
 export interface MemberRuleStateParams {

@@ -154,6 +154,8 @@ func Run(ctx context.Context, args []string, cfg Config) (int, error) {
 		result, err = childCommand(ctx, cfg.Socket, args[1:], cfg.In, cfg.ErrOut)
 	case "branch":
 		result, err = branch(ctx, cfg.Socket, args[1:])
+	case "question":
+		result, err = question(ctx, cfg.Socket, args[1:])
 	default:
 		return fail(cfg.Out, protocol.CodeMethodNotFound, "unknown command: "+args[0])
 	}
@@ -177,6 +179,7 @@ Commands:
   ack         acknowledge the inbox batch you handled
   ask         ask any live session a durable question
   reply       answer a durable question
+  question    read a question you asked your owner and its answer
   report      record your state: an outcome, a question, or what you wait on
   branch      name this session's git branch after reading your first prompt
   memory      search and add team memory notes
@@ -255,6 +258,15 @@ it, your first turn ended (Cloudfield then names it after the session's
 title), it was pushed to a remote, a pull request or a subsession was
 started from it, or a member pulled it; a later call is refused with the
 reason.
+`,
+	"question": `usage: aether-internal question <question-id> --version <n>
+
+Read version <n> of a question you asked your owner, or one whose answer
+reached you as the parent of an ended subsession: its text, the options
+and pictures that version offered, and the answer given to it, with kind
+option, words or default. An answer in words is the person's text as
+written and names no option. Answer mail names this command when the
+chosen option's pictures do not fit the mail.
 `,
 	"reply": `usage: aether-internal reply --question-id <id> (--body <text> | --body-file <path>) [--idempotency-key <key>]
 
@@ -338,6 +350,34 @@ answered or defaulted is refused; its answer is in your inbox. A needs-input
 report's question is refused too: your next report closes it.
 `
 
+// askPicturesUsage follows askOwnerUsage where coord.status lists
+// protocol.CapabilityAskPictures.
+const askPicturesUsage = `
+usage: aether-internal ask --owner --question-file <path> [--replaces <question-id>] [--idempotency-key <key>]
+
+--question-file <path> names one question as JSON, the shape of one entry of
+report --questions-file: {"text", "options": [{"id", "label", "pictures":
+[{"packet_id", "artifact_id", "viewport", "caption", "alt"}]}], "pick",
+"reason", "default", "deadline_minutes", "urgency", "in_person", "group":
+{"id", "name"}}. A picture is a capture this session retained (artifact
+retain); viewport is desktop or phone; caption at most 256 bytes, alt at
+most 1 KiB, up to 4 per option. It replaces --body, --option and the other
+question flags. A field this command does not know is refused.
+--replaces <question-id> shows new pictures for your own open question: the
+same text, options and default, with new pictures, pick or reason, under a
+new --idempotency-key; leave deadline_minutes out to keep the deadline. The
+question keeps its id and stays open; its version goes up by one.
+`
+
+// reportPicturesUsage follows reportQuestionsUsage where coord.status
+// lists protocol.CapabilityAskPictures.
+const reportPicturesUsage = `Each question may also carry "group": {"id", "name"} and, per option,
+"pictures": [{"packet_id", "artifact_id", "viewport", "caption", "alt"}], as
+for ask --owner --question-file. A field report does not know is refused, and
+so is "replaces": new pictures for an open question go through
+ask --owner --question-file <path> --replaces <question-id>.
+`
+
 // reportQuestionsUsage follows report's usage where coord.status lists
 // protocol.CapabilityReportQuestions.
 const reportQuestionsUsage = `
@@ -353,21 +393,25 @@ ask --withdraw <question-id>.
 // optInUsage is the help a command has beyond today's where coord.status
 // on socket lists the capability for it; none when status is unavailable.
 func optInUsage(ctx context.Context, socket, command string) string {
-	add := map[string]struct{ capability, text string }{
-		"ask":    {protocol.CapabilityAskOwner, askOwnerUsage},
-		"report": {protocol.CapabilityReportQuestions, reportQuestionsUsage},
+	add := map[string][]struct{ capability, text string }{
+		"ask":    {{protocol.CapabilityAskOwner, askOwnerUsage}, {protocol.CapabilityAskPictures, askPicturesUsage}},
+		"report": {{protocol.CapabilityReportQuestions, reportQuestionsUsage}, {protocol.CapabilityAskPictures, reportPicturesUsage}},
 	}[command]
-	if add.text == "" {
+	if len(add) == 0 {
 		return ""
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	var status protocol.CoordStatusResult
 	if coordtransport.Call(ctx, socket, protocol.MethodCoordStatus, nil, &status) != nil ||
-		!slices.Contains(status.Capabilities, add.capability) {
+		!slices.Contains(status.Capabilities, add[0].capability) {
 		return ""
 	}
-	return add.text
+	text := add[0].text
+	if slices.Contains(status.Capabilities, add[1].capability) {
+		text += add[1].text
+	}
+	return text
 }
 
 // writeHelp writes command's usage and extra, naming the command name as
@@ -393,6 +437,29 @@ func writeHelp(out io.Writer, command, name, extra string) (int, error) {
 		return ExitFailure, fmt.Errorf("write help: %w", err)
 	}
 	return ExitOK, nil
+}
+
+func question(ctx context.Context, socket string, args []string) (protocol.QuestionAnswerRecord, error) {
+	fs := newFlags("question")
+	version := fs.Int("version", 0, "the question version to read")
+	id := ""
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		id, args = args[0], args[1:]
+	}
+	if err := parseFlags(fs, args); err != nil {
+		return protocol.QuestionAnswerRecord{}, err
+	}
+	if id == "" && fs.NArg() == 1 {
+		id = fs.Arg(0)
+	} else if fs.NArg() != 0 {
+		id = ""
+	}
+	if id == "" || *version < 1 {
+		return protocol.QuestionAnswerRecord{}, usageError("question requires one question id and --version from 1")
+	}
+	var out protocol.QuestionAnswerRecord
+	err := coordtransport.Call(ctx, socket, protocol.MethodCoordQuestion, protocol.CoordQuestionParams{QuestionID: id, Version: *version}, &out)
+	return out, err
 }
 
 func branch(ctx context.Context, socket string, args []string) (protocol.RunBranchNameResult, error) {
@@ -673,6 +740,8 @@ func ask(ctx context.Context, socket string, args []string, in io.Reader, errOut
 	deadline := fs.Duration("deadline", 0, "with --owner: when the default is taken, 5m to 24h (default 2h)")
 	urgency := fs.String("urgency", "", "with --owner: blocking, soon or fyi")
 	inPerson := fs.Bool("in-person", false, "with --owner: only a person in the Cloudfield app or CLI may answer")
+	questionFile := fs.String("question-file", "", "with --owner: one question as JSON, with pictures and a group")
+	replaces := fs.String("replaces", "", "with --owner: the id of your open question this ask shows new pictures for")
 	if err := parseFlags(fs, args); err != nil {
 		return protocol.CoordAskResult{}, err
 	}
@@ -684,10 +753,32 @@ func ask(ctx context.Context, socket string, args []string, in io.Reader, errOut
 		err := coordtransport.Call(ctx, socket, protocol.MethodCoordWithdraw, protocol.CoordWithdrawParams{QuestionID: *withdraw}, &out)
 		return out, err
 	}
+	var replacesSet bool
+	fs.Visit(func(f *flag.Flag) { replacesSet = replacesSet || f.Name == "replaces" })
+	switch {
+	case !*owner && (*questionFile != "" || replacesSet):
+		return protocol.CoordAskResult{}, usageError("--question-file and --replaces go with --owner")
+	case replacesSet && *replaces == "":
+		return protocol.CoordAskResult{}, usageError("--replaces takes the id of your open question")
+	}
 	target := to
 	if *owner {
 		if *to != "" {
 			return protocol.CoordAskResult{}, usageError("choose one of --to and --owner")
+		}
+		if *questionFile != "" {
+			q, qerr := questionFromFile(fs, *questionFile, in)
+			if qerr != nil {
+				return protocol.CoordAskResult{}, qerr
+			}
+			idempotencyKey, kerr := mutationKey("ask", *key, errOut)
+			if kerr != nil {
+				return protocol.CoordAskResult{}, kerr
+			}
+			var out protocol.CoordAskResult
+			err := coordtransport.Call(ctx, socket, protocol.MethodCoordAsk, protocol.CoordAskParams{To: protocol.CoordAskOwner, Body: q.Text,
+				IdempotencyKey: idempotencyKey, Replaces: *replaces, CoordQuestionChoice: q.CoordQuestionChoice}, &out)
+			return out, err
 		}
 		ownerTarget := protocol.CoordAskOwner
 		target = &ownerTarget
@@ -711,7 +802,7 @@ func ask(ctx context.Context, socket string, args []string, in io.Reader, errOut
 		if *deadline%time.Minute != 0 {
 			return protocol.CoordAskResult{}, usageError("--deadline is whole minutes, such as 30m or 2h")
 		}
-		p.To = protocol.CoordAskOwner
+		p.To, p.Replaces = protocol.CoordAskOwner, *replaces
 		p.CoordQuestionChoice = protocol.CoordQuestionChoice{Options: options, Pick: *pick, Reason: *reason, Default: *fallback,
 			DeadlineMinutes: int(*deadline / time.Minute), Urgency: *urgency, InPerson: *inPerson}
 		if err := protocol.ValidateQuestion(text, p.CoordQuestionChoice); err != nil {
@@ -810,15 +901,9 @@ func report(ctx context.Context, socket string, args []string, in io.Reader, err
 	}
 	var questions []protocol.CoordQuestion
 	if *questionsFile != "" {
-		if *questionsFile == "-" {
-			return protocol.CoordReportResult{}, usageError("report: questions are read from a file, not from standard input")
-		}
-		raw, rerr := resolveText("", *questionsFile, in, maxQuestionsFileBytes)
-		if rerr != nil {
-			return protocol.CoordReportResult{}, rerr
-		}
-		if uerr := json.Unmarshal([]byte(raw), &questions); uerr != nil {
-			return protocol.CoordReportResult{}, usageError("report: --questions-file: " + uerr.Error())
+		var qerr error
+		if questions, qerr = reportQuestions(*questionsFile, in); qerr != nil {
+			return protocol.CoordReportResult{}, qerr
 		}
 	}
 	idempotencyKey, err := mutationKey("report", *key, errOut)
@@ -832,10 +917,6 @@ func report(ctx context.Context, socket string, args []string, in io.Reader, err
 	}
 	return out, protocol.CheckReportBody(full, out)
 }
-
-// maxQuestionsFileBytes bounds report --questions-file: three questions at
-// their largest, with room for JSON escapes.
-const maxQuestionsFileBytes = 64 << 10
 
 type optionList []protocol.CoordQuestionOption
 
