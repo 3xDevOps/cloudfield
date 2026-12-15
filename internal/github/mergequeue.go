@@ -63,7 +63,7 @@ func (s *Service) MergeQueueState(ctx context.Context, token, repo string, numbe
 
 func (s *Service) mergeQueueState(ctx context.Context, token, repo string, number int) (*MergeQueue, error) {
 	owner, name, ok := strings.Cut(repo, "/")
-	if !ok || !validFullName(repo) || number <= 0 {
+	if !ok || !ValidFullName(repo) || number <= 0 {
 		return nil, errors.New("github: pull request must be an owner/name on github.com and a positive number")
 	}
 	query, err := json.Marshal(map[string]any{
