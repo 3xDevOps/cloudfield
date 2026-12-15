@@ -38,28 +38,37 @@ The Assistant does not:
 The tool `aether_workspace_admin` takes an `action` and `params`, the fields
 of the method the action calls:
 
-| Action | Method | Who may ask |
-|---|---|---|
-| `template_save` | `template.save` | A workspace admin |
-| `template_delete` | `template.delete` | A workspace admin |
-| `schedule_save` | `schedule.save` | A member who may launch; replacing another member's schedule needs a workspace admin |
-| `schedule_delete` | `schedule.delete` | The schedule's creator or a workspace admin |
-| `note_remove` | `memory.rm` with `id` | A member who may push; one team note at a time |
+| Action | Method | Who may ask | Button |
+|---|---|---|---|
+| `template_save` | `template.save` | A workspace admin | **Save template** |
+| `template_delete` | `template.delete` | A workspace admin | **Delete template** |
+| `schedule_save` | `schedule.save` | A member who may launch; replacing another member's schedule needs a workspace admin | **Save schedule** |
+| `schedule_delete` | `schedule.delete` | The schedule's creator or a workspace admin | **Stop schedule** |
+| `note_remove` | `memory.rm` with `id` | A member who may push; another member's own note needs a workspace admin | **Remove note** |
 
-A field the method does not take refuses the call before any card.
+A field the method does not take, and a call the method would refuse, such
+as an invalid mode or cron rule, are refused before any card.
+`note_remove` removes one note by `id`; to remove every note a session
+wrote, run `cloudfield memory rm --run <session>`.
 
-A schedule card shows when the schedule runs and its next run, the
-template's whole task, its agent, the workspace, and who may change the
-template. A schedule starts a session on its own at each time, with no
-further card, as you, and each run uses the template as it is saved at that
-run. Your role is read again at every run.
+A schedule card shows when the schedule runs and its next run in UTC, the
+task as each run sends it with the template's parameter defaults filled in,
+its agent, the workspace, and who may change the template. An `@every`
+schedule's first run is one interval after it is saved. A template with a
+parameter that has no default cannot be scheduled. A schedule starts a
+session on its own at each time, with no further card, as you, and each run
+uses the template as it is saved at that run. Your role is read again at
+every run.
 
-The template save and delete cards list the template's schedule and the
+The template save card shows each stored field it changes, before and
+after: the agent, the parameter defaults, the budget hint and the task's
+diff. The save and delete cards list the template's schedule and the
 member it runs as. Deleting a template deletes its schedule with it.
 
-A card reads its facts again when you approve it: the template's version,
-its schedule, your role in the workspace and a removed note's text. If one
-changed, nothing runs and the card names it.
+A card reads its facts again when you approve it: the template's version
+and budget hint, its schedule, your role in the workspace and a removed
+note's text. A template save or delete checks them again in the same step
+that writes. If one changed, nothing runs and the card names it.
 
 ## Sessions
 
