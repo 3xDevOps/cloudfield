@@ -84,6 +84,8 @@ type device struct {
 	// url is the dashboard path the last notification opens.
 	url    atomic.Value
 	answer atomic.Int32
+	// tries counts the messages sent to the push service, taken or not.
+	tries atomic.Int32
 	// While drop is set, the push service takes a message and drops the
 	// connection without answering.
 	drop atomic.Bool
@@ -214,6 +216,7 @@ func (h *harness) subscribe(member *domain.Member) *device {
 	d := &device{browser: newBrowser(h.t), received: make(chan notification, 8), release: make(chan struct{})}
 	d.answer.Store(http.StatusCreated)
 	d.service = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		d.tries.Add(1)
 		body, _ := io.ReadAll(r.Body)
 		if status := int(d.answer.Load()); status != http.StatusCreated {
 			http.Error(w, "unsubscribed", status)

@@ -62,16 +62,18 @@ func (s *Service) carrySeen(ctx context.Context, run domain.RunID, inputs []doma
 
 func isCarry(in domain.RunInputRequest) bool { return in.SessionID == domain.CarrySessionID }
 
-// startRepush is how long after a request to start a session was raised it
-// is pushed once more while it still waits.
+// startRepush is how long after a device first took a request to start a
+// session it is pushed once more while it still waits.
 const startRepush = 30 * time.Minute
 
 // carryPushed is what the watcher of a carry request pushed: to whom, with
-// which title, and how often, counted for a request to start a session.
+// which title, and, for a request to start a session, how often a device
+// took it and when one first did.
 type carryPushed struct {
 	to    domain.MemberID
 	title string
 	sent  int
+	first time.Time
 }
 
 // watchCarry pushes carry request id of run to the member it waits on once
@@ -113,9 +115,10 @@ func (s *Service) watchCarry(ctx context.Context, run domain.RunID, id string, s
 // pushCarry pushes waiting carry request in of run r once it is due, and
 // returns when to look again, nil for at the next signal. A request is
 // pushed when it is first seen and when its title changes; a request to
-// start a session once more startRepush after it was raised. The pushes of
-// a request to start a session are stored, so a restart pushes it no more
-// often.
+// start a session once more startRepush after a device first took it. A
+// push of a request to start a session counts only once a device took it,
+// and is tried again after retry until one does; its pushes are stored, so
+// a restart pushes it no more often.
 func (s *Service) pushCarry(ctx context.Context, r *domain.Run, in *domain.RunInputRequest, pushed *carryPushed) <-chan time.Time {
 	start, err := s.startRequest(ctx, in.ID)
 	if err != nil {
@@ -123,7 +126,7 @@ func (s *Service) pushCarry(ctx context.Context, r *domain.Run, in *domain.RunIn
 		return time.After(retry)
 	}
 	if start != nil && pushed.sent < start.Pushes {
-		pushed.to, pushed.title, pushed.sent = in.For, in.Title, start.Pushes
+		pushed.to, pushed.title, pushed.sent, pushed.first = in.For, in.Title, start.Pushes, start.FirstPushedAt
 	}
 	again := start != nil && pushed.sent == 1 && pushed.to != "" && in.Title == pushed.title
 	if pushed.to != "" && in.Title == pushed.title && !again {
@@ -134,8 +137,8 @@ func (s *Service) pushCarry(ctx context.Context, r *domain.Run, in *domain.RunIn
 		slog.Warn("push: read notification settings for a carry request; trying again later", "member", in.For, "error", err)
 		return time.After(retry)
 	}
-	if again && start.CreatedAt.Add(startRepush).After(at) {
-		at = start.CreatedAt.Add(startRepush)
+	if again && pushed.first.Add(startRepush).After(at) {
+		at = pushed.first.Add(startRepush)
 	}
 	if wait := at.Sub(s.now()); wait > 0 {
 		return time.After(wait)
@@ -153,18 +156,27 @@ func (s *Service) pushCarry(ctx context.Context, r *domain.Run, in *domain.RunIn
 	if failed(results, nil) {
 		slog.Warn("push: a carry request was not delivered", "member", in.For, "error", deviceErrors(results))
 	}
-	pushed.to, pushed.title = in.For, in.Title
 	if start == nil {
+		pushed.to, pushed.title = in.For, in.Title
 		return nil
 	}
+	if !slices.ContainsFunc(results, func(d DeviceResult) bool { return d.Status == DeviceDelivered }) {
+		slog.Warn("push: no device took a start request; trying again later", "run", r.ID, "request", in.ID, "in", retry)
+		return time.After(retry)
+	}
+	pushed.to, pushed.title = in.For, in.Title
 	pushed.sent++
-	if err = s.store.SetCarryRequestPushes(ctx, in.ID, pushed.sent); err != nil {
+	if pushed.sent == 1 {
+		pushed.first = s.now()
+	}
+	// A device took it: the count is kept though the service is closing.
+	if err = s.store.SetCarryRequestPushes(context.WithoutCancel(ctx), in.ID, pushed.sent, pushed.first); err != nil {
 		slog.Warn("push: record that a carry request was pushed", "run", r.ID, "request", in.ID, "error", err)
 	}
 	if pushed.sent > 1 {
 		return nil
 	}
-	return time.After(start.CreatedAt.Add(startRepush).Sub(s.now()))
+	return time.After(pushed.first.Add(startRepush).Sub(s.now()))
 }
 
 // startRequest is carry request id when it asks to start a session; nil

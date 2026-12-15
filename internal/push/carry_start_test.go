@@ -2,6 +2,7 @@ package push
 
 import (
 	"context"
+	"net/http"
 	"testing"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // carrySessions shows a carry request as the scheduler does: as the run's
@@ -128,4 +130,115 @@ func TestUnconfinedStartPushesOnceMoreAfterThirtyMinutes(t *testing.T) {
 	h.svc.Recheck(run.ID)
 	phone.expectNone(t, testQuiet)
 	pushes(2)
+}
+
+// startPushed expects d to be pushed the start request id titled title.
+func (d *device) startPushed(t *testing.T, id, title string) {
+	t.Helper()
+	select {
+	case got := <-d.received:
+		if got.Body != title || got.Answer == nil || got.Answer.Request != id {
+			t.Fatalf("push = %+v, want the request %s", got, id)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the request was not pushed")
+	}
+}
+
+// startPushes checks that start request id has want pushes stored, and a
+// first push time once it has one, and returns it.
+func (h *harness) startPushes(id string, want int) *store.CarryRequest {
+	h.t.Helper()
+	r, err := h.db.GetCarryRequest(h.ctx, id)
+	if err != nil || r.Pushes != want || r.FirstPushedAt.IsZero() != (want == 0) {
+		h.t.Fatalf("request %+v, %v; want %d pushes recorded", r, err, want)
+	}
+	return r
+}
+
+// tried waits until d's push service was sent n messages.
+func (d *device) tried(t *testing.T, n int32) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); d.tries.Load() < n; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the push service was sent %d messages, want %d", d.tries.Load(), n)
+		}
+	}
+}
+
+func TestUnconfinedStartCountsAPushOnlyOnceADeviceTookIt(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	phone.answer.Store(http.StatusInternalServerError)
+	run := h.run(h.ada, "Fix the login form", domain.LaunchACP)
+	id, title := h.heldStart(run)
+	phone.tried(t, 1)
+	phone.expectNone(t, testQuiet)
+	h.startPushes(id, 0)
+
+	h.clock.advance(20 * time.Minute)
+	h.restart(run.ID)
+	phone.tried(t, 2)
+	phone.expectNone(t, testQuiet)
+	h.startPushes(id, 0)
+
+	phone.answer.Store(http.StatusCreated)
+	before := h.clock.now()
+	h.svc.Recheck(run.ID)
+	phone.startPushed(t, id, title)
+	phone.expectNone(t, testQuiet)
+	if first := h.startPushes(id, 1).FirstPushedAt; first.Before(before) || first.After(h.clock.now()) {
+		t.Fatalf("first push at %v, want once the device took it, after %v", first, before)
+	}
+
+	h.clock.advance(startRepush - time.Minute)
+	h.restart(run.ID)
+	phone.expectNone(t, testQuiet)
+
+	h.clock.advance(time.Minute)
+	h.svc.Recheck(run.ID)
+	phone.startPushed(t, id, title)
+	phone.expectNone(t, testQuiet)
+	h.startPushes(id, 2)
+
+	h.restart(run.ID)
+	h.clock.advance(startRepush)
+	h.svc.Recheck(run.ID)
+	phone.expectNone(t, testQuiet)
+	h.startPushes(id, 2)
+}
+
+func TestUnconfinedStartPushesOnceMoreThirtyMinutesAfterADelayedFirstPush(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	quiet := h.clock.now().UTC().Truncate(time.Minute).Add(-time.Minute)
+	prefs, err := h.db.GetNotifyPrefs(h.ctx, h.ada.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefs.QuietStart, prefs.QuietEnd, prefs.QuietTZ = quiet.Format("15:04"), quiet.Add(time.Hour).Format("15:04"), "UTC"
+	if err = h.db.PutNotifyPrefs(h.ctx, h.ada.ID, prefs); err != nil {
+		t.Fatal(err)
+	}
+	run := h.run(h.ada, "Fix the login form", domain.LaunchACP)
+	id, title := h.heldStart(run)
+	phone.expectNone(t, testQuiet)
+
+	h.clock.advance(time.Hour)
+	h.svc.Recheck(run.ID)
+	phone.startPushed(t, id, title)
+	phone.expectNone(t, testQuiet)
+	h.startPushes(id, 1)
+
+	h.clock.advance(startRepush - time.Minute)
+	h.svc.Recheck(run.ID)
+	phone.expectNone(t, testQuiet)
+
+	h.clock.advance(time.Minute)
+	h.svc.Recheck(run.ID)
+	phone.startPushed(t, id, title)
+	phone.expectNone(t, testQuiet)
+	h.startPushes(id, 2)
 }

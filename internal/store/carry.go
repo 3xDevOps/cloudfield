@@ -147,8 +147,10 @@ type CarryRequest struct {
 	DecidedBy     domain.MemberID
 	DecidedDevice string
 	Result        string
-	// Pushes is how often a request to start a session was pushed.
-	Pushes int
+	// Pushes is how often a request to start a session was pushed, and
+	// FirstPushedAt when a device first took one; zero before.
+	Pushes        int
+	FirstPushedAt time.Time
 }
 
 func (d *DB) CarryTreeOwner(ctx context.Context, run domain.RunID) (domain.RunID, domain.MemberID, error) {
@@ -361,21 +363,24 @@ func (d *DB) InsertCarryRefusal(ctx context.Context, r *CarryRefusal) error {
 
 const carryRequestColumns = `id, run_id, workspace_id, kind, ref, old, new, pr_number,
 	repository, head, base, login, merge_method, state,
-	created_at, decided_at, decided_by, decided_device, result, pushes`
+	created_at, decided_at, decided_by, decided_device, result, pushes, first_pushed_at`
 
 func scanCarryRequest(row interface{ Scan(...any) error }) (*CarryRequest, error) {
 	var r CarryRequest
 	var created int64
-	var decided sql.NullInt64
+	var decided, first sql.NullInt64
 	var by, device sql.NullString
 	if err := row.Scan(&r.ID, &r.RunID, &r.WorkspaceID, &r.Kind, &r.Ref, &r.Old, &r.New, &r.PRNumber,
 		&r.Repository, &r.Head, &r.Base, &r.Login, &r.MergeMethod, &r.State,
-		&created, &decided, &by, &device, &r.Result, &r.Pushes); err != nil {
+		&created, &decided, &by, &device, &r.Result, &r.Pushes, &first); err != nil {
 		return nil, err
 	}
 	r.CreatedAt = time.Unix(0, created)
 	if decided.Valid {
 		r.DecidedAt = time.Unix(0, decided.Int64)
+	}
+	if first.Valid {
+		r.FirstPushedAt = time.Unix(0, first.Int64)
 	}
 	r.DecidedBy, r.DecidedDevice = domain.MemberID(by.String), device.String
 	return &r, nil
@@ -553,11 +558,13 @@ func (d *DB) ConsumeCarryStart(ctx context.Context, run domain.RunID, notBefore 
 	return id, nil
 }
 
-// SetCarryRequestPushes records that request id was pushed pushes times; a
-// count already that high stays.
-func (d *DB) SetCarryRequestPushes(ctx context.Context, id string, pushes int) error {
+// SetCarryRequestPushes records that request id was pushed pushes times,
+// the first at first; a count already that high stays, and so does a
+// first time already kept.
+func (d *DB) SetCarryRequestPushes(ctx context.Context, id string, pushes int, first time.Time) error {
 	if _, err := d.db.ExecContext(ctx,
-		`UPDATE carry_requests SET pushes = ? WHERE id = ? AND pushes < ?`, pushes, id, pushes); err != nil {
+		`UPDATE carry_requests SET pushes = ?1, first_pushed_at = COALESCE(first_pushed_at, ?2) WHERE id = ?3 AND pushes < ?1`,
+		pushes, first.UnixNano(), id); err != nil {
 		return fmt.Errorf("store: record the pushes of carry request %s: %w", id, err)
 	}
 	return nil
