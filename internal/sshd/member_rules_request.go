@@ -76,8 +76,13 @@ func (s *Server) rulesAddRequest(svc MemberRuleService, ctx context.Context, mem
 		return nil, err
 	}
 	wr := v.wire(r)
+	sentence := wr.Sentence
+	if body.Nearest != nil {
+		sentence = memberrule.Sentence(body.Nearest, memberrule.Scope{Workspace: string(r.Workspace), WorkID: string(r.WorkID),
+			UntilAt: r.UntilAt, UntilEvent: r.UntilEvent}, v.names)
+	}
 	if err = s.recordScreens(ctx, member, []protocol.Screen{present.Replaced(req, protocol.PresentShown, r.ID,
-		&protocol.ScreenRule{Words: wr.Words, Sentence: wr.Sentence, Enforcement: wr.Enforcement})}); err != nil {
+		&protocol.ScreenRule{Words: wr.Words, Sentence: sentence, Enforcement: wr.Enforcement})}); err != nil {
 		return nil, err
 	}
 	return protocol.MemberRuleResult{Rule: wr}, nil

@@ -28,6 +28,24 @@ describe('Add a rule', () => {
     expect(useStore.getState().assistantDraft).toBe('Make this an enforced rule: ask me before merging to main')
   })
 
+  it('pairs Add with the judged line and Ask for an enforced rule with the enforced line', async () => {
+    useStore.setState({ assistantStatus: assistantOn as never })
+    render(<RuleAdd client={fakeApi()} phone={false} onAdded={() => {}} />)
+    const judged = screen.getByText('Judged: your Assistant applies it and can miss one. Typed here, it is judged.')
+    const enforced = screen.getByText('Enforced: the server checks it every time.')
+    expect(screen.getByRole('button', { name: 'Add' }).nextElementSibling).toBe(judged)
+    expect(screen.getByRole('button', { name: 'Ask for an enforced rule' }).nextElementSibling).toBe(enforced)
+  })
+
+  it('on a phone puts the judged line over Add and the enforced line over Ask for an enforced rule', async () => {
+    useStore.setState({ assistantStatus: assistantOn as never })
+    render(<RuleAdd client={fakeApi()} phone onAdded={() => {}} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Add a rule…' }))
+    await screen.findByRole('dialog', { name: 'Add a rule' })
+    expect(screen.getByText('Judged: your Assistant applies it and can miss one. Typed here, it is judged.').nextElementSibling).toBe(screen.getByRole('button', { name: 'Add' }))
+    expect(screen.getByText('Enforced: the server checks it every time.').nextElementSibling).toBe(screen.getByRole('button', { name: 'Ask for an enforced rule' }))
+  })
+
   it('hides Ask for an enforced rule with the Assistant off, and still adds', async () => {
     useStore.setState({ assistantStatus: { ...assistantOn, use_assistant: false } as never })
     const add = vi.fn(async () => ({ rule: rule({ enforcement: 'judged', source: 'settings' }) }))
@@ -49,6 +67,12 @@ describe('Add a rule', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Add a rule' }), { target: { value: 'ask me first' } })
     await userEvent.click(screen.getByRole('button', { name: 'Add' }))
     expect((await screen.findByRole('alert')).textContent).toContain('You keep 200 rules; turn some off or remove them first.')
+  })
+
+  it('on a phone the docked bar takes up the page body\'s bottom padding, so it rests on the bottom edge', () => {
+    render(<RuleAdd client={fakeApi()} phone onAdded={() => {}} />)
+    const dock = document.getElementById('rule-add')!
+    expect(dock.className.split(' ')).toEqual(expect.arrayContaining(['sticky', 'bottom-0', '-mb-6']))
   })
 
   it('on a phone Add a rule… opens the add sheet', async () => {

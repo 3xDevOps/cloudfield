@@ -58,6 +58,17 @@ describe('ForgetDialog', () => {
     expect(line.compareDocumentPosition(within(dialog).getByRole('heading', { name: 'What goes' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
+  it('stacks Cancel above Forget for good on a phone', async () => {
+    open({})
+    const dialog = await screen.findByRole('alertdialog')
+    const cancel = within(dialog).getByRole('button', { name: 'Cancel' })
+    const forget = within(dialog).getByRole('button', { name: 'Forget for good' })
+    const footer = cancel.parentElement!
+    expect(forget.parentElement).toBe(footer)
+    expect(footer.className.split(' ')).toContain('max-sm:flex-col')
+    expect(cancel.compareDocumentPosition(forget) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
   it('drops a quarantined entry with Drop for good', async () => {
     open({ versions: 1 }, 'Drop')
     const dialog = await screen.findByRole('alertdialog', { name: 'Drop procedures/release-checklist.md?' })

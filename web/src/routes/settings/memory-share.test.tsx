@@ -14,6 +14,15 @@ describe('ShareControl', () => {
     expect(screen.getByRole('radio', { name: 'Mine' }).getAttribute('aria-checked')).toBe('true')
   })
 
+  it('dims only the radio of an unavailable option and keeps its explanation as legible as the others', () => {
+    render(<ShareControl entry={memoryEntry({ path: 'procedures/a.md', workspace_id: shop.id })} workspace="shop" lookups={false} readOnly={false} onShare={vi.fn()} />)
+    const unavailableLine = screen.getByText('Unavailable: only notes in Private are private. Write a new entry there.')
+    const availableLine = screen.getByText('You and your Assistant.')
+    expect(unavailableLine.className).toBe(availableLine.className)
+    for (let node: HTMLElement | null = unavailableLine; node; node = node.parentElement) expect(node.className).not.toMatch(/opacity/)
+    expect(screen.getByRole('radio', { name: 'Private' }).className).toContain('disabled:opacity-50')
+  })
+
   it('names why an entry cannot be shared', () => {
     const at = (over: Parameters<typeof memoryEntry>[0]) => unavailable(memoryEntry({ workspace_id: shop.id, ...over }), 'shareable')
     expect(at({ path: 'procedures/a.md', workspace_id: undefined })).toBe('applies to all your workspaces, so it cannot be shared.')

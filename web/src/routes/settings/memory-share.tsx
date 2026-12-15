@@ -68,7 +68,7 @@ export function ShareControl({ entry, workspace, lookups, readOnly, onShare }: {
           const reason = unavailable(entry, option)
           const line = `${id}-${option}`
           return (
-            <label key={option} className={cn('flex min-h-11 items-start gap-2.5 rounded-control px-2 py-1.5', reason ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:bg-hover')}>
+            <label key={option} className={cn('flex min-h-11 items-start gap-2.5 rounded-control px-2 py-1.5', reason ? 'cursor-not-allowed' : 'cursor-pointer hover:bg-hover')}>
               <Radio value={option} disabled={reason !== undefined} aria-labelledby={`${line}-name`} aria-describedby={line} className="mt-0.5" />
               <span className="flex min-w-0 flex-col">
                 <span id={`${line}-name`} className={cn('text-ui', reason ? 'text-muted' : 'text-text')}>{names[option]}</span>

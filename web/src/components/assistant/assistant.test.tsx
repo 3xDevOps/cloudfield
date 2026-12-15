@@ -942,7 +942,31 @@ describe('the approval card', () => {
     const reason = 'This conversation has read a private note, so I ask before I send anything.'
     assistantSocket().send({ status: status({ confirmations: [{ ...stop, private_read: reason }] }) })
     const card = await within(aside).findByRole('group', { name: `Approve this action? ${stop.summary}` })
-    expect(within(card).getByText(reason)).toBeDefined()
+    expect(within(card).getByText(reason, { exact: false })).toBeDefined()
+  })
+
+  it('Start fresh after the private-note reason runs the header\'s New conversation', async () => {
+    vi.mocked(api.assistantReset).mockResolvedValue(status())
+    const aside = await openPanel()
+    acpOpen()
+    const reason = 'This conversation has read a private note, so I ask before I send anything.'
+    assistantSocket().send({ status: status({ confirmations: [{ ...stop, private_read: reason }] }) })
+    const card = await within(aside).findByRole('group', { name: `Approve this action? ${stop.summary}` })
+    const startFresh = within(card).getByRole('button', { name: 'Start fresh' })
+    expect(startFresh.closest('p')?.textContent).toBe(`${reason} Start fresh`)
+
+    await userEvent.click(within(aside).getByRole('button', { name: 'New conversation' }))
+    const fromHeader = await screen.findByRole('alertdialog', { name: 'Start a new conversation?' })
+    const headerDialog = fromHeader.textContent
+    await userEvent.click(within(fromHeader).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+
+    await userEvent.click(startFresh)
+    const fromCard = await screen.findByRole('alertdialog', { name: 'Start a new conversation?' })
+    expect(fromCard.textContent).toBe(headerDialog)
+    expect(api.assistantReset).not.toHaveBeenCalled()
+    await userEvent.click(within(fromCard).getByRole('button', { name: 'Start new conversation' }))
+    await waitFor(() => expect(api.assistantReset).toHaveBeenCalledTimes(1))
   })
 })
 

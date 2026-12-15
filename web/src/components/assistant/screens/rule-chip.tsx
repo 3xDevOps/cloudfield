@@ -64,7 +64,10 @@ export function RuleChip({ screen }: { screen: SessionScreen }) {
         <p className="font-medium">{parkedLine(screen)}</p>
         {quote}
         {(enforcement === 'enforced' || enforcement === 'judged') && (
-          <span><Badge tone={enforcement === 'enforced' ? 'done' : 'neutral'}>{enforcement === 'enforced' ? 'Enforced' : 'Judged'}</Badge></span>
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <Badge tone={enforcement === 'enforced' ? 'done' : 'neutral'}>{enforcement === 'enforced' ? 'Enforced' : 'Judged'}</Badge>
+            {enforcement === 'judged' && <span className="text-ui-sm text-muted">I apply this myself and can miss it</span>}
+          </span>
         )}
         {sentence && <p className="text-ui-sm break-words text-muted"><RuleSentence text={sentence} /></p>}
         {failure}

@@ -97,6 +97,7 @@ test('Add a rule stays docked while scrolling and no Now bar shows', async ({ pa
   const rules = await openRules(page, member.url)
 
   const dock = rules.add.getByRole('button', { name: 'Add a rule…' })
+  await expect(rules.rule(lapsedWords)).toHaveCount(1)
   await expect(dock).toBeInViewport()
   const before = (await dock.boundingBox())!.y
   await rules.rule(lapsedWords).scrollIntoViewIfNeeded()

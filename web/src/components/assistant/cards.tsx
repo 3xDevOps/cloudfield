@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { createContext, useContext, useState } from 'react'
 import { toast } from 'sonner'
 import { originLabel } from '@/components/assistant/labels'
 import { isLaunch, launchTitle, useLaunchRows } from '@/components/assistant/launch-summary'
@@ -134,8 +134,12 @@ export function queuedHeading(count: number): string {
 // lists them (internal/grant/decide.go); no setting passes any other card.
 const skippable = new Set(['run.launch', 'run.inject', 'run.kill', 'env.save'])
 
+/** The Assistant panel's New conversation action; null outside a panel that offers it. */
+export const NewConversation = createContext<(() => void) | null>(null)
+
 export function ConfirmationCard({ confirmation }: { confirmation: AssistantConfirmation }) {
   const { busy, error, run } = useAction()
+  const startFresh = useContext(NewConversation)
   const { harness } = useAssistantAgent()
   const decide = (approve: boolean) => void run(approve ? 'approve' : 'decline', () => api.assistantConfirm(confirmation.id, approve))
   const rule = confirmation.rule
@@ -164,7 +168,12 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
       footer={pending && (
         // The dock scrolls the whole card: its actions come after every row they approve.
         <RequestFooter className="static">
-          {confirmation.private_read && <p className="text-ui-sm text-muted">{confirmation.private_read}</p>}
+          {confirmation.private_read && (
+            <p className="text-ui-sm text-muted">
+              {confirmation.private_read}
+              {startFresh && <>{' '}<Button variant="link" className="text-ui-sm" onClick={startFresh}>Start fresh</Button></>}
+            </p>
+          )}
           {confirmation.asked_by?.line && <p className="text-ui-sm text-muted">{confirmation.asked_by.line}</p>}
           <RequestActions>
             <RequestAction label={busy === 'decline' ? 'Declining…' : 'Decline'} disabled={busy !== null} onClick={() => decide(false)} />

@@ -137,6 +137,18 @@ describe('rule chip', () => {
     expect(screen.queryByText('**/migrations/**') !== null).toBe(withSentence)
   })
 
+  it('a waiting judged rule says beside its badge that the Assistant can miss it', () => {
+    render(<RuleChip screen={{ ...parked(), rule: { ...parked().rule!, enforcement: 'judged' } }} />)
+    const line = screen.getByText('I apply this myself and can miss it')
+    expect(line.previousElementSibling?.textContent).toBe('Judged')
+    expect(line.compareDocumentPosition(screen.getByRole('button', { name: 'Save rule' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('a waiting enforced rule does not say the Assistant can miss it', () => {
+    render(<RuleChip screen={parked()} />)
+    expect(screen.queryByText('I apply this myself and can miss it')).toBeNull()
+  })
+
   it('a waiting rule without an enforcement shows no badge', () => {
     render(<RuleChip screen={{ ...parked(), rule: { words, level: 'team', payload_hash: 'hash-1', parked_by: 'temporary' } }} />)
     expect(screen.queryByText('Enforced')).toBeNull()

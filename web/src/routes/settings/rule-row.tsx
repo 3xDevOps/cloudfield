@@ -187,8 +187,10 @@ function RuleEditor({ rule, actions, onDone }: { rule: MemberRule; actions: RowA
   const [scope, setScope] = useState<Scope>(rule.workspace_id ? 'workspace' : 'all')
   const { busy, error, run } = useWrite()
   const editor = useRef<HTMLDivElement>(null)
-  useEffect(() => editor.current?.scrollIntoView({ block: 'nearest' }), [])
-  const scopeChanged =scope !== (rule.workspace_id ? 'workspace' : 'all')
+  useEffect(() => {
+    editor.current?.scrollIntoView({ block: 'nearest' })
+  }, [])
+  const scopeChanged = scope !== (rule.workspace_id ? 'workspace' : 'all')
   const changed = words.trim() !== rule.words || reason.trim() !== (rule.reason ?? '') || untilTouched || scopeChanged
   const scopeTo: MemberRuleScope | null = scope === 'workspace' ? { workspace: rule.workspace_id ?? activeWorkspace } : null
   const save = () => run(async () => {

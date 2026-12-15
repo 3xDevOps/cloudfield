@@ -135,6 +135,15 @@ describe('Settings › Rules', () => {
     expect(scroll).toHaveBeenCalledWith({ block: 'nearest' })
   })
 
+  it('Cancel closes the editor where scrollIntoView answers with a promise', async () => {
+    showRules([rule()])
+    vi.mocked(Element.prototype.scrollIntoView).mockImplementationOnce(() => Promise.resolve() as unknown as void)
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(await screen.findByText('“Never merge into the release branch without me.”')).toBeDefined()
+    expect(screen.queryByRole('textbox', { name: 'Rule words' })).toBeNull()
+  })
+
   it('a server sentence sets its path globs as code on the row', async () => {
     showRules([rule({ sentence: 'I ask you first before I merge pull requests in shop whose changes touch `**/migrations/**`, until Mon 21 Dec.' })])
     const row = (await screen.findByText('“Never merge into the release branch without me.”')).closest('li')!
