@@ -91,6 +91,7 @@ const (
 	RefuseForgeUnreachable RefusalKind = "forge_unreachable"
 	RefuseNoLogin          RefusalKind = "no_login"
 	RefuseMail             RefusalKind = "mail"
+	RefuseMemory           RefusalKind = "memory"
 	RefuseMethod           RefusalKind = "method"
 )
 
@@ -222,8 +223,9 @@ func sessionName(run *domain.Run) string { return cmp.Or(run.Title, string(run.I
 // session tree, who may allow it. Except for a merge, a waiting request of
 // the same run, workspace, kind and ref is returned and shown again instead
 // of a second one, shown again only where it is not showing; a publish
-// request takes r's head, and a force push r's pair of commits, shown
-// again when either changed.
+// request takes r's head, which its item does not show. A force push of
+// another pair of commits withdraws the waiting one as replaced and is a
+// new request, waiting since the first.
 func (s *Service) Raise(ctx context.Context, r Request) (string, error) {
 	run, err := s.sessions.Run(ctx, r.RunID)
 	if err != nil {
@@ -240,23 +242,25 @@ func (s *Service) Raise(ctx context.Context, r Request) (string, error) {
 		waiting, err = s.store.WaitingCarryRequest(ctx, row)
 	}
 	switch {
-	case err == nil:
-		old, head := waiting.Old, cmp.Or(r.New, waiting.New)
-		if r.Kind == RequestForcePush {
-			old = r.Old
+	case err == nil && r.Kind == RequestForcePush && (r.Old != waiting.Old || r.New != waiting.New):
+		// An answer allows the pair its item showed: other commits are a
+		// new request, waiting since the first.
+		row.CreatedAt = waiting.CreatedAt
+		if err = s.store.WithdrawCarryRequest(ctx, waiting.ID, ResultReplaced, s.now()); err != nil && !errors.Is(err, store.ErrConflict) {
+			return "", fmt.Errorf("carry: raise %s: %w", r.Kind, err)
 		}
-		if old != waiting.Old || head != waiting.New {
-			if err = s.store.SetCarryRequestCommits(ctx, waiting.ID, old, head); err != nil {
+		if err = s.sessions.HideRequest(ctx, r.RunID, waiting.ID); err != nil {
+			return "", fmt.Errorf("carry: raise %s: %w", r.Kind, err)
+		}
+		if err = s.store.CreateCarryRequest(ctx, &row); err != nil {
+			return "", fmt.Errorf("carry: raise %s: %w", r.Kind, err)
+		}
+	case err == nil:
+		if r.New != "" && r.New != waiting.New {
+			if err = s.store.SetCarryRequestCommits(ctx, waiting.ID, waiting.Old, r.New); err != nil {
 				return "", fmt.Errorf("carry: raise %s: %w", r.Kind, err)
 			}
-			waiting.Old, waiting.New = old, head
-			// The person allows the pair the item names: a rewrite's item
-			// is shown again with the new one.
-			if r.Kind == RequestForcePush {
-				if err = s.sessions.HideRequest(ctx, r.RunID, waiting.ID); err != nil {
-					return "", fmt.Errorf("carry: raise %s: %w", r.Kind, err)
-				}
-			}
+			waiting.New = r.New
 		}
 		row = *waiting
 	case errors.Is(err, store.ErrNotFound):
@@ -346,6 +350,9 @@ func (s *Service) Decide(ctx context.Context, runID domain.RunID, id string, all
 	}
 	if err = s.store.DecideCarryRequest(ctx, id, string(state), by.Member, string(by.Device), s.now()); err != nil {
 		if errors.Is(err, store.ErrConflict) {
+			if now, getErr := s.store.GetCarryRequest(ctx, id); getErr == nil && now.Result == ResultReplaced {
+				return Request{}, refused(ErrNotWaiting, "%s: request %s was replaced by a newer request; answer that one", method, id)
+			}
 			return Request{}, refused(ErrNotWaiting, "%s: request %s no longer waits", method, id)
 		}
 		return Request{}, fmt.Errorf("carry: decide request %s: %w", id, err)
@@ -504,8 +511,11 @@ func (s *Service) LoginWorked(ctx context.Context, member domain.MemberID) error
 // Why merge requests are withdrawn by WithdrawMerges.
 const (
 	MergesMerged   = "merged"
-	MergesReplaced = "replaced"
+	MergesReplaced = ResultReplaced
 )
+
+// ResultReplaced is the result of a request withdrawn for a newer one.
+const ResultReplaced = "replaced"
 
 // WithdrawMerges withdraws run's waiting merge requests for pull request
 // number in repository, all but keep, because of result: MergesMerged when

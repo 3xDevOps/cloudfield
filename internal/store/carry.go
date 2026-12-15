@@ -44,6 +44,9 @@ type CarryStore interface {
 	// SetCarryRequestCommits sets the old and new commits a waiting
 	// request names.
 	SetCarryRequestCommits(ctx context.Context, id, old, head string) error
+	// WithdrawCarryRequest withdraws waiting request id with result, with
+	// the same errors as DecideCarryRequest.
+	WithdrawCarryRequest(ctx context.Context, id, result string, at time.Time) error
 	DecideCarryRequest(ctx context.Context, id, state string, by domain.MemberID, device string, at time.Time) error
 	FinishCarryRequest(ctx context.Context, id, from, to, result string) error
 	AllowedCarryRewrite(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, repository, ref, old, new string, notBefore time.Time) (string, error)
@@ -449,6 +452,19 @@ func (d *DB) DecideCarryRequest(ctx context.Context, id, state string, by domain
 	}
 	if err != nil {
 		return fmt.Errorf("store: decide carry request: %w", err)
+	}
+	return nil
+}
+
+func (d *DB) WithdrawCarryRequest(ctx context.Context, id, result string, at time.Time) error {
+	err := notFoundOnZeroRows(d.db.ExecContext(ctx,
+		`UPDATE carry_requests SET state = 'withdrawn', result = ?, decided_at = ? WHERE id = ? AND state = 'waiting'`,
+		result, at.UnixNano(), id))
+	if errors.Is(err, ErrNotFound) {
+		return d.carryRequestMissed(ctx, id)
+	}
+	if err != nil {
+		return fmt.Errorf("store: withdraw carry request: %w", err)
 	}
 	return nil
 }
