@@ -258,11 +258,11 @@ func (s *Server) dispatch(ctx context.Context, req protocol.Request) (json.RawMe
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
-	ended, rpcErr := s.resumesEnded(ctx, req)
+	asks, ended, rpcErr := s.pausesOrResumes(ctx, req)
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
-	if len(relay) > 0 || ended != "" {
+	if len(relay) > 0 || asks {
 		tier = tierConfirmed
 	}
 	result, rpcErr := s.run(ctx, req, tier)
@@ -276,23 +276,40 @@ func (s *Server) dispatch(ctx context.Context, req protocol.Request) (json.RawMe
 	return result, rpcErr
 }
 
-// resumesEnded is the session a run.resume would reopen, or "" for one that
-// is open. Reopening starts a sandbox on the member's login as a launch
-// does, so such a call is confirmed like run.relaunch.
-func (s *Server) resumesEnded(ctx context.Context, req protocol.Request) (string, *protocol.Error) {
-	if req.Method != protocol.MethodRunResume {
-		return "", nil
+// pausesOrResumes reports whether a run.pause or run.resume asks the member
+// first, and names the ended session a run.resume reopens. A call on
+// another member's session is confirmed like every other write on one. A
+// resume that reopens an ended session, or starts a new sandbox for an open
+// one that has none, starts it on the member's login as a
+// launch does, so it is confirmed like run.relaunch.
+func (s *Server) pausesOrResumes(ctx context.Context, req protocol.Request) (bool, string, *protocol.Error) {
+	if req.Method != protocol.MethodRunPause && req.Method != protocol.MethodRunResume {
+		return false, "", nil
 	}
 	p, err := protocol.DecodeParams[protocol.RunIDParams](req.Params)
 	if err != nil || p.RunID == "" {
-		return "", nil
+		return false, "", nil
 	}
 	params, _ := json.Marshal(p)
 	run, rpcErr := s.getRun(ctx, params)
-	if rpcErr != nil || !domain.RunStatus(run.Status).Terminal() {
-		return "", rpcErr
+	if rpcErr != nil {
+		return false, "", &protocol.Error{Code: rpcErr.Code, Message: req.Method + ": read session " + p.RunID + ": " + rpcErr.Message}
 	}
-	return run.ID, nil
+	if req.Method == protocol.MethodRunPause {
+		return run.MemberID != s.Member, "", nil
+	}
+	if domain.RunStatus(run.Status).Terminal() {
+		return true, run.ID, nil
+	}
+	return run.MemberID != s.Member || noSandbox(run), "", nil
+}
+
+// noSandbox reports an open session that has no sandbox or whose sandbox is
+// being released, so a resume starts a new one. A sandbox record lost to a
+// server restart reports none with no released_at.
+func noSandbox(run protocol.Run) bool {
+	sb := run.Sandbox
+	return sb != nil && (sb.State == protocol.SandboxReleasing || sb.State == protocol.SandboxNone)
 }
 
 // answersQuestions refuses question.answer to a member who does not use

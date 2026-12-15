@@ -223,6 +223,16 @@ export function useShareChoiceServer(): boolean {
   return useStore((s) => !!s.info?.features?.includes('logins-share-choice'))
 }
 
+/** Whether the member reaches workspaces only through a grant, so an empty list waits on the workspace owner or a super admin. */
+export function waitsForGrant(info: ServerInfo | null | undefined): boolean {
+  return info?.member.role === 'collaborator' && !!info.features?.includes(workspaceAccessFeature)
+}
+
+/** Whether live, not saved, state shows no workspace for a member who waits for a grant. */
+export function useWaitingForGrant(): boolean {
+  return useStore((s) => s.hydrated && s.staleSince === null && Object.keys(s.workspaces).length === 0 && waitsForGrant(s.info))
+}
+
 export function useIsSuperAdmin(): boolean {
   return useStore((s) => administersServer(s.info))
 }

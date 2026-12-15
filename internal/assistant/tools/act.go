@@ -17,7 +17,7 @@ type summarizer func(s *Server, ctx context.Context, req protocol.Request, c *pr
 
 var actSummaries = map[string]summarizer{
 	protocol.MethodRunRelaunch: resumeEnded,
-	protocol.MethodRunResume:   resumeEnded,
+	protocol.MethodRunResume:   resumeOpen,
 	protocol.MethodRunClose:    (*Server).summarizeClose,
 	protocol.MethodRunDiscard:  (*Server).summarizeDiscard,
 	protocol.MethodRunModeSwitch: runSummary(func(p protocol.RunModeSwitchParams, _ protocol.Run) string {
@@ -38,6 +38,9 @@ var actSummaries = map[string]summarizer{
 		}
 		return "Restore %s from the archive"
 	}),
+	protocol.MethodRunPause: runSummary(func(protocol.RunIDParams, protocol.Run) string {
+		return "Pause %s"
+	}),
 	protocol.MethodRunHandoff:        (*Server).summarizeHandoff,
 	protocol.MethodRunPRCreate:       (*Server).summarizePRCreate,
 	protocol.MethodRunPRMerge:        (*Server).summarizePRMerge,
@@ -50,7 +53,7 @@ var actSummaries = map[string]summarizer{
 }
 
 type runParams interface {
-	protocol.RunResumeParams | protocol.RunCloseParams | protocol.RunModeSwitchParams | protocol.RunProtectParams | protocol.RunArchiveParams
+	protocol.RunIDParams | protocol.RunResumeParams | protocol.RunCloseParams | protocol.RunModeSwitchParams | protocol.RunProtectParams | protocol.RunArchiveParams
 }
 
 // runSummary is the card of a method on one run: verb is what it does, with
@@ -74,9 +77,22 @@ func runSummary[P runParams](verb func(P, protocol.Run) string) summarizer {
 	}
 }
 
-// resumeEnded is the card of a run.resume that reopens an ended session,
-// and of run.relaunch, which is the same call.
-var resumeEnded = runSummary(func(p protocol.RunResumeParams, run protocol.Run) string {
+// resumeOpen is the card of run.resume, which on an ended session is the
+// card of run.relaunch.
+var resumeOpen = runSummary(func(p protocol.RunResumeParams, run protocol.Run) string {
+	switch {
+	case domain.RunStatus(run.Status).Terminal():
+		return endedVerb(p, run)
+	case noSandbox(run):
+		return "Resume %s in a new sandbox"
+	}
+	return "Resume %s"
+})
+
+// resumeEnded is the card of run.relaunch, which reopens an ended session.
+var resumeEnded = runSummary(endedVerb)
+
+func endedVerb(p protocol.RunResumeParams, run protocol.Run) string {
 	verb := "Resume ended %s"
 	if run.Mode == string(domain.LaunchHeadless) {
 		verb += " as a Standard session"
@@ -88,7 +104,7 @@ var resumeEnded = runSummary(func(p protocol.RunResumeParams, run protocol.Run) 
 		verb += fmt.Sprintf(" on the login %q", truncate(p.Login))
 	}
 	return verb
-})
+}
 
 var closeVerb = runSummary(func(p protocol.RunCloseParams, _ protocol.Run) string {
 	if p.Outcome == "merged" {
