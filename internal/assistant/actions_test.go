@@ -426,7 +426,7 @@ func TestApprovedReviewRunsOnlyOnTheReportItsCardShowed(t *testing.T) {
 	}{
 		{name: "retitled", later: `{"run":{"id":"run-2","member_id":"m2","workspace_id":"ws-1","title":"Docs: done","status":"completed","review":"ready","review_changed_at":"2026-12-15T04:00:00Z"}}`},
 		{name: "new report", later: `{"run":{"id":"run-2","member_id":"m2","workspace_id":"ws-1","title":"Docs","status":"running","review":"ready","review_changed_at":"2026-12-15T05:00:00Z"}}`,
-			refused: "success reported 15 Dec 05:00 UTC"},
+			refused: "success reported 15 Dec 05:00:00 UTC"},
 		{name: "new owner", later: `{"run":{"id":"run-2","member_id":"m3","workspace_id":"ws-1","title":"Docs","status":"completed","review":"ready","review_changed_at":"2026-12-15T04:00:00Z"}}`,
 			refused: `It now reads: Mark session run-2 ("Docs"), owned by m3,`},
 	} {
@@ -456,7 +456,7 @@ func TestApprovedReviewRunsOnlyOnTheReportItsCardShowed(t *testing.T) {
 				done <- coordtransport.Call(t.Context(), sock, protocol.MethodRunReview, protocol.RunReviewParams{RunID: "run-2", Action: protocol.RunReviewComplete}, nil)
 			}()
 			card := pendingCards(t, svc, m)[0]
-			if want := `Mark session run-2 ("Docs"), owned by Dana, complete, which closes it; success reported 15 Dec 04:00 UTC`; card.Summary != want {
+			if want := `Mark session run-2 ("Docs"), owned by Dana, complete, which closes it; success reported 15 Dec 04:00:00 UTC`; card.Summary != want {
 				t.Fatalf("card %q, want %q", card.Summary, want)
 			}
 			fake.later.Store(&tc.later)

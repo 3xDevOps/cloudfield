@@ -46,7 +46,7 @@ func (s *Server) summarizeReview(ctx context.Context, req protocol.Request, c *p
 	if run.Review == string(domain.ReviewReady) && run.ReviewChangedAt != nil {
 		reported := *run.ReviewChangedAt
 		if at, err := time.Parse(time.RFC3339, reported); err == nil {
-			reported = at.UTC().Format("2 Jan 15:04 UTC")
+			reported = at.UTC().Format("2 Jan 15:04:05 UTC")
 		}
 		c.Summary += "; success reported " + reported
 	}
