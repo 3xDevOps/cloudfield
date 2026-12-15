@@ -65,10 +65,16 @@ func dailyWorld(t *testing.T) (*cardWorld, *headFact) {
 // returns the card it raised and the call's outcome.
 func (w *cardWorld) callDaily(ctx context.Context) (protocol.AssistantConfirmation, <-chan error) {
 	w.t.Helper()
+	return w.callDailyMethod(ctx, testDaily)
+}
+
+// callDailyMethod is callDaily for method.
+func (w *cardWorld) callDailyMethod(ctx context.Context, method string) (protocol.AssistantConfirmation, <-chan error) {
+	w.t.Helper()
 	before := len(pendingIDs(w))
 	done := make(chan error, 1)
 	go func() {
-		done <- coordtransport.Call(ctx, w.sock, testDaily, json.RawMessage(dailyParams), nil)
+		done <- coordtransport.Call(ctx, w.sock, method, json.RawMessage(dailyParams), nil)
 	}()
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
 		cards, err := w.svc.openCards(w.t.Context(), w.member)

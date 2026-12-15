@@ -560,7 +560,7 @@ func (c actionCaller) record(conv context.Context, method string, a protocol.Ass
 	body := ""
 	if rpcErr != nil {
 		a.Outcome, a.Error, body = protocol.AssistantActionFailed, rpcErr.Message, rpcErr.Message
-	} else if refused := refusedIn(result); refused != "" {
+	} else if refused := failureIn(method, result); refused != "" {
 		a.Outcome, a.Error, body = protocol.AssistantActionFailed, refused, refused
 	} else {
 		a.Outcome, a.Result = protocol.AssistantActionSucceeded, created(result, a.Target)
@@ -572,6 +572,21 @@ func (c actionCaller) record(conv context.Context, method string, a protocol.Ass
 	if err := c.s.noteOutcome(conv, c.m, a, body); err != nil {
 		slog.Warn("assistant: record the action's outcome", "member", c.m.id, "method", method, "action", a.ID, "error", err)
 	}
+}
+
+// failureIn is the failure a successful call of method reports in its
+// result. A daily write that made something and then failed, as an import
+// whose mirror could not fetch, failed.
+func failureIn(method string, result json.RawMessage) string {
+	if tools.IsDaily(method) {
+		var r struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(result, &r) == nil && r.Error != "" {
+			return r.Error
+		}
+	}
+	return refusedIn(result)
 }
 
 // refusedIn is the failure a successful call reports in its result, as

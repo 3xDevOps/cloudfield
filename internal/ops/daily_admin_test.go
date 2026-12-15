@@ -31,10 +31,10 @@ func TestWorkspaceAdminActionsCallTheirMethod(t *testing.T) {
 // says part of it failed reports that failure, not that it was done.
 func TestWorkspaceAdminReportsAFailureAfterItsWrite(t *testing.T) {
 	f := newFake(t)
-	f.answers[protocol.MethodWorkspaceImport] = returns(map[string]any{"created": true, "error": "mirror: the source refused the fetch"})
-	text, _ := run(t, sessionControlTools(t, f), "aether_workspace_admin", map[string]any{"action": "workspace_import", "params": map[string]any{"name": "web"}})
-	if strings.HasPrefix(text, "Done") || !strings.Contains(text, "mirror: the source refused the fetch") {
-		t.Fatalf("text = %q, want the failure reported", text)
+	f.answers[protocol.MethodWorkspaceImport] = returns(map[string]any{"created": true, "workspace": map[string]any{"id": "ws-2"}, "error": "mirror: the source refused the fetch"})
+	text, _, failed := try(t, sessionControlTools(t, f), "aether_workspace_admin", map[string]any{"action": "workspace_import", "params": map[string]any{"name": "web"}})
+	if !failed || !strings.Contains(text, "did not finish: mirror: the source refused the fetch") || !strings.Contains(text, "ws-2") {
+		t.Fatalf("text = %q, failed %v; want a failed call naming the failure and what was made", text, failed)
 	}
 }
 

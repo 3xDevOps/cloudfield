@@ -53,6 +53,8 @@ func (f *actionServer) Call(_ context.Context, method string, params json.RawMes
 		}
 	case protocol.MethodRunKill:
 		return nil, &protocol.Error{Code: protocol.CodeConflict, Message: "session run-1 is not live: it finished at 12:04"}
+	case testDailyPartial:
+		return json.RawMessage(`{"created":true,"error":"mirror: the source refused the fetch"}`), nil
 	}
 	return json.RawMessage(`{}`), nil
 }

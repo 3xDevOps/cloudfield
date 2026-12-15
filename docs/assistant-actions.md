@@ -165,8 +165,10 @@ a delete check them again in the same step that writes. If one changed,
 nothing runs and the card names it.
 
 When an approved action's reply says part of it failed, such as an import
-whose workspace was made but whose mirror could not fetch, the Assistant
-reports `ACTION did not finish: ERROR`, not `Done`.
+whose workspace was made but whose mirror could not fetch, the call fails
+with `ACTION did not finish: ERROR. Its reply: REPLY`, and the card is
+recorded failed with that error, whether the call waited for your approval
+or the card ran after it stopped waiting.
 
 ## Your own settings
 
@@ -225,7 +227,7 @@ writes, so a grant or key replaced while the card waited is kept. If one
 changed, nothing runs and the card
 names it, for example `Nothing was run: Your grant changed after the card
 was made. It was version 1; it is now version 2.` A Linear key saved again
-as the disconnect runs is kept, and the Assistant reports
+as the disconnect runs is kept, and the call fails with
 `linear_disconnect did not finish: Nothing was removed: your saved Linear
 key changed while it was being removed.`
 
