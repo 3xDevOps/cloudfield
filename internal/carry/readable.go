@@ -3,6 +3,7 @@ package carry
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
@@ -219,14 +220,56 @@ func (v *Reads) WireReport(ctx context.Context, r *protocol.StoredReport) {
 	}
 }
 
-// WireMessage is WireRun on a message that forwards a report.
+// WireMessage is WireRun on a message: what its sending session wrote, a
+// report it forwards or any other mail, notice or provisional report.
 func (v *Reads) WireMessage(ctx context.Context, m *protocol.RunMessage) {
+	from := domain.RunID(m.FromRunID)
 	if m.Kind != protocol.CoordMessageKindReport {
+		m.Body, m.SummaryRedacted = v.Text(ctx, from, m.Body)
 		return
 	}
-	if m.Summary, m.SummaryRedacted = v.Text(ctx, domain.RunID(m.FromRunID), m.Summary); m.SummaryRedacted {
+	if m.Summary, m.SummaryRedacted = v.Text(ctx, from, m.Summary); m.SummaryRedacted {
 		m.Body, m.NextAction, m.ReportBody = m.Summary, "", ""
 	}
+}
+
+// WirePacket is WireRun on an evidence packet of a session whose parent is
+// parent: its objective is the session's task, and its next action, facts
+// and notes what the session wrote.
+func (v *Reads) WirePacket(ctx context.Context, p *protocol.EvidencePacket, parent domain.RunID) {
+	p.Objective, _ = v.Task(ctx, parent, p.Objective)
+	line := v.Line(ctx, domain.RunID(p.RunID))
+	if line == "" {
+		return
+	}
+	if p.NextAction != "" {
+		p.NextAction = line
+	}
+	if p.VerificationNotes != "" {
+		p.VerificationNotes = line
+	}
+	if len(p.UnresolvedFacts) > 0 {
+		p.UnresolvedFacts = []string{line}
+	}
+}
+
+// Inputs is run's pending inputs as reader reads them: a carried session's
+// request, whose title names the session, reads as Name.
+func (v *Reads) Inputs(ctx context.Context, run domain.RunID, inputs []domain.RunInputRequest) []domain.RunInputRequest {
+	name := ""
+	for i, in := range inputs {
+		if in.SessionID != domain.CarrySessionID || in.Title == "" {
+			continue
+		}
+		if name == "" {
+			if name = v.Name(ctx, run); name == "" {
+				return inputs
+			}
+			inputs = slices.Clone(inputs)
+		}
+		inputs[i].Title = name
+	}
+	return inputs
 }
 
 // DomainRun is WireRun on a run as the server holds it.
@@ -259,6 +302,21 @@ func (v *Reads) Event(ctx context.Context, ev events.Event) events.Event {
 			p.Title, p.TitleRedacted = title, true
 			ev.Payload = p
 		}
+	case events.RunInputPayload:
+		p.PendingInputs = v.Inputs(ctx, ev.RunID, p.PendingInputs)
+		ev.Payload = p
 	}
 	return ev
+}
+
+// ReadRun is run as member reads it (DomainRun on a copy).
+func (s *Service) ReadRun(ctx context.Context, member domain.MemberID, run *domain.Run) domain.Run {
+	read := *run
+	s.Reads(Viewer{Member: member}).DomainRun(ctx, &read)
+	return read
+}
+
+// LineFor is the line member reads in place of what run wrote (Line).
+func (s *Service) LineFor(ctx context.Context, member domain.MemberID, run domain.RunID) string {
+	return s.Reads(Viewer{Member: member}).Line(ctx, run)
 }

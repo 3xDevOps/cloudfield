@@ -542,7 +542,8 @@ func (s *Server) runGet(ctx context.Context, member domain.MemberID, params json
 // learned from the stream.
 func (s *Server) runSnapshot(ctx context.Context, member domain.MemberID, run *domain.Run) protocol.Run {
 	out := protocol.RunFromDomain(run)
-	s.cfg.Carry.Reads(carry.Viewer{Member: member}).WireRun(ctx, &out)
+	reads := s.cfg.Carry.Reads(carry.Viewer{Member: member})
+	reads.WireRun(ctx, &out)
 	out.AutoAllow, out.AutoAllowOff, out.AutoAllowLostBy = s.runAutoAllow(context.Background(), run)
 	if run.AccountLogin.Added() {
 		logins, err := s.cfg.Store.ListAgentLogins(context.Background(), run.AccountMember(), run.Harness)
@@ -581,7 +582,7 @@ func (s *Server) runSnapshot(ctx context.Context, member domain.MemberID, run *d
 		if l, ok := s.cfg.Runs.Liveness(run.ID); ok {
 			out.Liveness = protocol.RunLivenessFromDomain(l)
 		}
-		out.PendingInputs = s.cfg.Runs.PendingInputs(run.ID)
+		out.PendingInputs = reads.Inputs(ctx, run.ID, s.cfg.Runs.PendingInputs(run.ID))
 		// Only a request this record lists counts, and none while the
 		// session is paused, which needs nobody. A Background run has no
 		// terminal to answer a question in, so only its permission

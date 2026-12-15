@@ -41,6 +41,9 @@ func init() {
 		if d.Control != nil {
 			cfg.Control = d.Control
 		}
+		if d.SSH.Carry != nil {
+			cfg.Reader = d.SSH.Carry
+		}
 		svc, err := push.New(cfg)
 		if err != nil {
 			return nil, err

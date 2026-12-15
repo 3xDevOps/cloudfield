@@ -9,6 +9,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/carry/carrytest"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -71,5 +73,54 @@ func TestSessionReasonIsTextTheSessionWrote(t *testing.T) {
 		if got := carry.SessionReason(c.reason, c.activity); got != c.want {
 			t.Errorf("SessionReason(%q, %q) = %v, want %v", c.reason, c.activity, got, c.want)
 		}
+	}
+}
+
+func TestEveryCopyOfWhatACarriedSessionWroteReadsAsTheLine(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	root := f.run(t, f.owner.ID)
+	if _, err := f.db.AdoptCarriedTrees(ctx, f.owner.ID, []domain.RunID{root.ID}, "dev-test", f.now); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.SetRunTitle(ctx, root.ID, "ibex title"); err != nil {
+		t.Fatal(err)
+	}
+	root.Title = "ibex title"
+	if _, err := f.db.SetCarriedTree(ctx, store.CarryWrite{Member: f.owner.ID, Run: root.ID, To: store.CarriedTakenOver,
+		Source: store.CarrySourcePerson, Device: "dev-test", Version: 1, At: f.now}); err != nil {
+		t.Fatal(err)
+	}
+	line, name := fmt.Sprintf(carry.HiddenLine, "Ada"), fmt.Sprintf(carry.HiddenTitle, "Ada")
+	for _, c := range []struct {
+		who    string
+		reads  *carry.Reads
+		hidden bool
+	}{
+		{"another member", f.svc.Reads(carry.Viewer{Member: f.other.ID}), true},
+		{"the owner", f.svc.Reads(carry.Viewer{Member: f.owner.ID}), false},
+	} {
+		want := func(got, text, hidden string) {
+			t.Helper()
+			if c.hidden && got != hidden || !c.hidden && got != text {
+				t.Errorf("%s reads %q, want %q", c.who, got, map[bool]string{true: hidden, false: text}[c.hidden])
+			}
+		}
+		notice := protocol.RunMessage{FromRunID: string(root.ID), Kind: "message", Body: "ibex notice"}
+		c.reads.WireMessage(ctx, &notice)
+		want(notice.Body, "ibex notice", line)
+		packet := protocol.EvidencePacket{RunID: string(root.ID), Objective: "a task a person typed", NextAction: "ibex next",
+			UnresolvedFacts: []string{"ibex fact"}}
+		c.reads.WirePacket(ctx, &packet, "")
+		want(packet.Objective, "a task a person typed", "a task a person typed")
+		want(packet.NextAction, "ibex next", line)
+		want(packet.UnresolvedFacts[0], "ibex fact", line)
+		inputs := c.reads.Inputs(ctx, root.ID, []domain.RunInputRequest{{ID: "carry-1", SessionID: domain.CarrySessionID, Title: "Start ibex title?"}})
+		want(inputs[0].Title, "Start ibex title?", name)
+		ev := c.reads.Event(ctx, events.Event{RunID: root.ID, Payload: events.RunInputPayload{PendingInputs: []domain.RunInputRequest{
+			{ID: "carry-1", SessionID: domain.CarrySessionID, Title: "Start ibex title?"}}}})
+		want(ev.Payload.(events.RunInputPayload).PendingInputs[0].Title, "Start ibex title?", name)
+		read := f.svc.ReadRun(ctx, map[bool]domain.MemberID{true: f.other.ID, false: f.owner.ID}[c.hidden], root)
+		want(read.Title, root.Title, name)
 	}
 }

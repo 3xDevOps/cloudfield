@@ -69,9 +69,9 @@ type RunMessage struct {
 	// summary, and ReportBody that body where the request asked for it.
 	ReportBodyBytes int    `json:"report_body_bytes,omitempty"`
 	ReportBody      string `json:"report_body,omitempty"`
-	// SummaryRedacted marks a report of a carried session the caller does not
-	// read: Summary and Body are then the line that says who does, and the
-	// report's other text is left out.
+	// SummaryRedacted marks a message of a carried session the caller does
+	// not read: Body, and a report's Summary, are then the line that says
+	// who does, and a report's other text is left out.
 	SummaryRedacted bool `json:"summary_redacted,omitempty"`
 }
 
