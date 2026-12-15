@@ -20,7 +20,7 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Widening writer, store side | landed, in `2fc3f7960` | 0 | 2 done | 0 |
 | Setup: production wiring and rules half | `bf8df6de2` | 0 known | round 2 running | 2-3 |
 | Home view | `ed772b160` | 3 from the security pass, being fixed | rounds done; security pass done, its fixes next | 3-5 |
-| Carried sets and owner request | `019599923` | 0 known; 11 fixes still to be mutation-checked | rounds done; security pass running in two halves | 5-8 |
+| Carried sets and owner request | `019599923` | 5 from the security pass; 11 fixes to be mutation-checked | rounds and security pass done; its fixes next | 4-6 |
 
 Migrations on the release branch move behind main's at each merge of main. Main now holds
 v173 to v177; the grant store and setup follow by position, then the carried sets. They move behind W1's when it merges.
