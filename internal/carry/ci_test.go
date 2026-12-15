@@ -3,6 +3,7 @@ package carry
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -85,8 +86,8 @@ func (f *ciStoreFake) StateCarryRepoCI(_ context.Context, repository, stated str
 
 type treeFake map[string]string
 
-func (f treeFake) FilesTree(_ context.Context, _ domain.WorkspaceID, _ domain.RunID, ref, dir string) ([]gitengine.TreeEntry, error) {
-	if ref != "main" || dir != ".github/workflows" {
+func (f treeFake) TreeAt(_ context.Context, _ domain.WorkspaceID, commit, dir string) ([]gitengine.TreeEntry, error) {
+	if commit != "abc123" || dir != ".github/workflows" {
 		return nil, errors.New("unexpected tree read")
 	}
 	var entries []gitengine.TreeEntry
@@ -96,8 +97,57 @@ func (f treeFake) FilesTree(_ context.Context, _ domain.WorkspaceID, _ domain.Ru
 	return entries, nil
 }
 
-func (f treeFake) FilesRead(_ context.Context, _ domain.WorkspaceID, _ domain.RunID, _, path string, _ int) (gitengine.FileRead, error) {
+func (f treeFake) ReadAt(_ context.Context, _ domain.WorkspaceID, commit, path string, _ int) (gitengine.FileRead, error) {
+	if commit != "abc123" {
+		return gitengine.FileRead{}, errors.New("unexpected file read")
+	}
 	return gitengine.FileRead{Content: []byte(f[path[len(".github/workflows/"):]])}, nil
+}
+
+// commitTrees is a repository whose workflow files differ by commit.
+type commitTrees map[string]treeFake
+
+func (f commitTrees) TreeAt(ctx context.Context, ws domain.WorkspaceID, commit, dir string) ([]gitengine.TreeEntry, error) {
+	tree, ok := f[commit]
+	if !ok {
+		return nil, errors.New("no commit " + commit)
+	}
+	return tree.TreeAt(ctx, ws, "abc123", dir)
+}
+
+func (f commitTrees) ReadAt(ctx context.Context, ws domain.WorkspaceID, commit, path string, maxBytes int) (gitengine.FileRead, error) {
+	tree, ok := f[commit]
+	if !ok {
+		return gitengine.FileRead{}, errors.New("no commit " + commit)
+	}
+	return tree.ReadAt(ctx, ws, "abc123", path, maxBytes)
+}
+
+// TestCarryCIUsesPinnedBase: a start's mode comes from the workflow files at
+// the exact commit it starts from, whatever another start scanned.
+func TestCarryCIUsesPinnedBase(t *testing.T) {
+	clean, writes := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	st := &ciStoreFake{rows: map[string]store.CarryRepoCI{}}
+	ci := NewCI(st, commitTrees{clean: {"ci.yml": cleanWorkflow}, writes: {"ci.yml": "on: push\npermissions: write-all\n"}}, &readerFake{value: "read"})
+	if err := st.RecordCarryRepoRead(t.Context(), "acme/app", "read", "mem-1", time.Now(), ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		commit string
+		mode   Mode
+	}{{clean, ModeConfined}, {writes, ModeFallback}, {clean, ModeConfined}} {
+		mode, why, err := ci.CheckMode(t.Context(), "acme/app", "ws-1", step.commit, "mem-1")
+		if err != nil || mode != step.mode {
+			t.Fatalf("start at %s: %s, %s, %v; want %s", step.commit, mode, why, err, step.mode)
+		}
+		if row := st.rows["acme/app"]; row.BaseCommit != step.commit {
+			t.Fatalf("scan recorded at %s, want %s", row.BaseCommit, step.commit)
+		}
+	}
+	if _, _, err := ci.CheckMode(t.Context(), "acme/app", "ws-1", "main", "mem-1"); err == nil {
+		t.Fatal("a branch name was scanned in place of a commit")
+	}
+	ci.reads.Wait()
 }
 
 type readerFake struct {
