@@ -14,7 +14,6 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/envname"
@@ -72,8 +71,6 @@ type EnvironmentPlan struct {
 	Sudo      bool
 	// Confined is a carried session's sandbox that starts confined.
 	Confined bool
-	// confinement is what this start decided, kept once the sandbox exists.
-	confinement carry.Confinement
 	// Programs are the agent programs a session VM may load from disks of
 	// their own.
 	Programs []runtime.Program
@@ -197,22 +194,18 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 		pathValue = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 	}
 	env["PATH"] = localBin + ":" + pathValue
-	var conf carry.Confinement
-	if purpose == EnvironmentPurposeRun && run != nil && s.cfg.Carry != nil {
-		if conf, err = s.cfg.Carry.Confine(ctx, run, ws, carry.Facts{HasProxy: s.cfg.Egress != nil, DirLogin: func(ctx context.Context) (bool, error) {
-			return s.sharedDirLogin(ctx, run, member, profile)
-		}}); err != nil {
-			return nil, fmt.Errorf("scheduler: decide the session's confinement: %w", err)
-		}
+	var confined bool
+	if purpose == EnvironmentPurposeRun && run != nil {
+		confined = s.confinementOf(run.ID).Confined
 	}
 	plan := &EnvironmentPlan{
 		Image: image, ImageNotice: imageNotice, Env: env,
 		SetupScript: setupScript,
 		SecretEnv:   slices.DeleteFunc(slices.Sorted(maps.Keys(secrets)), ServerSets),
 		User:        user, Home: home,
-		Egress:   purpose == EnvironmentPurposeRun && (ws.Environment.Egress.On || isolated || conf.Confined),
-		Confined: conf.Confined, confinement: conf,
-		Sudo: purpose == EnvironmentPurposeTerminal || (run != nil && run.Permission == domain.PermissionRoot),
+		Egress:   purpose == EnvironmentPurposeRun && (ws.Environment.Egress.On || isolated || confined),
+		Confined: confined,
+		Sudo:     purpose == EnvironmentPurposeTerminal || (run != nil && run.Permission == domain.PermissionRoot),
 	}
 	var nestings map[string]string
 	if s.cfg.Homes != nil {

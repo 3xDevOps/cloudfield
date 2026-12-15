@@ -450,6 +450,9 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	if err != nil {
 		return err
 	}
+	if err = s.decideConfinement(ctx, entry, run, ws, home); err != nil {
+		return err
+	}
 	origins := map[domain.WorkspaceID]string{ws.ID: ws.Origin}
 	for _, extra := range run.Extras {
 		extraWS, wsErr := s.cfg.Store.GetWorkspace(ctx, extra.WorkspaceID)

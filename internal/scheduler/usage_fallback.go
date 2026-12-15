@@ -1121,6 +1121,9 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 		}
 		next.MemberID = move.run.MemberID
 	}
+	if err = s.decideConfinement(ctx, entry, &next, ws, home); err != nil {
+		return failed(err)
+	}
 	_, err = s.startSandbox(ctx, entry, &next, home, profile, argv, move, func() (*EnvironmentPlan, error) {
 		plan, planErr := s.runPlan(ctx, entry, &next, ws, home, profile)
 		if planErr != nil {

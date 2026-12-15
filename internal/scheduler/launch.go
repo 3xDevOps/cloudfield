@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/codexapp"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -536,6 +537,9 @@ type SetupFailure struct {
 func (e *SetupFailure) Error() string { return fmt.Sprintf("session %s failed: %s", e.run, e.reason) }
 
 func (s *Scheduler) provisionSteps(ctx context.Context, entry *supervised, run *domain.Run, ws *domain.Workspace, actor *domain.Member, argv []string, profile harness.Profile, named string) error {
+	if err := s.decideConfinement(ctx, entry, run, ws, actor); err != nil {
+		return err
+	}
 	checkout, branch, err := s.createCheckouts(ctx, run, ws, named)
 	if errors.Is(err, gitengine.ErrBranchName) {
 		return err
@@ -712,6 +716,39 @@ func (s *Scheduler) sharedDirLogin(ctx context.Context, run *domain.Run, member 
 	return slices.ContainsFunc(shared, func(l accountLogin) bool { return l.dir }), nil
 }
 
+// decideConfinement decides once per sandbox start whether run's sandbox
+// starts confined, and keeps the decision on entry for the plan and the
+// record.
+func (s *Scheduler) decideConfinement(ctx context.Context, entry *supervised, run *domain.Run, ws *domain.Workspace, member *domain.Member) error {
+	var conf carry.Confinement
+	if s.cfg.Carry != nil {
+		var err error
+		conf, err = s.cfg.Carry.Confine(ctx, run, ws, carry.Facts{HasProxy: s.cfg.Egress != nil, DirLogin: func(ctx context.Context) (bool, error) {
+			profile, _, err := s.launchProfile(ctx, member.ID, run.AccountMember(), run.Harness)
+			if err != nil {
+				return false, err
+			}
+			return s.sharedDirLogin(ctx, run, member, profile)
+		}})
+		if err != nil {
+			return fmt.Errorf("scheduler: decide the session's confinement: %w", err)
+		}
+	}
+	s.mu.Lock()
+	entry.confined = conf
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *Scheduler) confinementOf(id domain.RunID) carry.Confinement {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if entry := s.runs[id]; entry != nil {
+		return entry.confined
+	}
+	return carry.Confinement{}
+}
+
 func (s *Scheduler) runPlan(ctx context.Context, entry *supervised, run *domain.Run, ws *domain.Workspace, actor *domain.Member, profile harness.Profile) (*EnvironmentPlan, error) {
 	plan, err := s.BuildEnvironmentPlan(ctx, run, ws, actor, profile, EnvironmentPurposeRun)
 	if err != nil {
@@ -881,8 +918,11 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	}
 	if s.cfg.Carry != nil {
 		// Before the agent starts: the proxy and the endpoint read this row.
-		plan.confinement.Sandbox = cid
-		if err = s.cfg.Carry.Record(ctx, run.ID, plan.confinement); err != nil {
+		s.mu.Lock()
+		entry.confined.Sandbox = cid
+		conf := entry.confined
+		s.mu.Unlock()
+		if err = s.cfg.Carry.Record(ctx, run.ID, conf); err != nil {
 			return nil, s.failContainer(ctx, entry, cid, "record the session's confinement", err)
 		}
 	}

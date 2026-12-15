@@ -550,6 +550,9 @@ type supervised struct {
 	// egress is the workspace's egress control when the run launched; an
 	// account move keeps it, since turning it off applies to new runs only.
 	egress bool
+	// confined is what the current sandbox start decided for a carried
+	// session; mutated only under Scheduler.mu.
+	confined carry.Confinement
 	// Mutated only under Scheduler.mu. reason and activity are the row's
 	// since its last transition; cause is what chose activity and wait is
 	// the evidence behind the reported wait it shows.

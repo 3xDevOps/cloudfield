@@ -23,6 +23,7 @@ type fakeConfiner struct {
 	mu       sync.Mutex
 	on       bool
 	err      error
+	decided  int
 	recorded []carry.Confinement
 }
 
@@ -35,6 +36,7 @@ func (f *fakeConfiner) set(on bool, err error) {
 func (f *fakeConfiner) Confine(context.Context, *domain.Run, *domain.Workspace, carry.Facts) (carry.Confinement, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.decided++
 	if f.err != nil || !f.on {
 		return carry.Confinement{}, f.err
 	}
@@ -58,6 +60,12 @@ func (f *fakeConfiner) records() []carry.Confinement {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]carry.Confinement(nil), f.recorded...)
+}
+
+func (f *fakeConfiner) decisions() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.decided
 }
 
 type marksOf map[domain.RunID]bool
@@ -93,10 +101,28 @@ func carryPlanScheduler(t *testing.T, marks marksOf) (*Scheduler, *store.DB) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	return &Scheduler{cfg: Config{
+	return &Scheduler{runs: make(map[domain.RunID]*supervised), cfg: Config{
 		StandardImage: "standard:latest", Homes: homes, Store: db, StateDir: t.TempDir(),
 		Egress: fakeEgress{}, Carry: confinerOver(db, marks),
 	}}, db
+}
+
+// startPlan decides run's confinement as a sandbox start does, then plans
+// its sandbox.
+func startPlan(t *testing.T, s *Scheduler, run *domain.Run, ws *domain.Workspace, member *domain.Member) (*EnvironmentPlan, carry.Confinement) {
+	t.Helper()
+	entry := &supervised{runID: run.ID}
+	s.mu.Lock()
+	s.runs[run.ID] = entry
+	s.mu.Unlock()
+	if err := s.decideConfinement(t.Context(), entry, run, ws, member); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := s.BuildEnvironmentPlan(t.Context(), run, ws, member, harness.Profile{}, EnvironmentPurposeRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return plan, s.confinementOf(run.ID)
 }
 
 // TestUncarriedEnvironmentPlanUnchanged holds that a session with no mark
@@ -104,20 +130,14 @@ func carryPlanScheduler(t *testing.T, marks marksOf) (*Scheduler, *store.DB) {
 func TestUncarriedEnvironmentPlanUnchanged(t *testing.T) {
 	t.Parallel()
 	s, _ := carryPlanScheduler(t, nil)
-	bare := &Scheduler{cfg: s.cfg}
+	bare := &Scheduler{runs: make(map[domain.RunID]*supervised), cfg: s.cfg}
 	bare.cfg.Carry = nil
 	ws := &domain.Workspace{ID: "ws", Origin: "https://github.com/acme/app.git"}
 	member := &domain.Member{ID: "member"}
 	for _, permission := range []domain.Permission{domain.PermissionRoot, domain.PermissionDefault, domain.PermissionIsolated} {
 		run := &domain.Run{ID: domain.RunID("run-" + string(permission)), WorkspaceID: ws.ID, Permission: permission, Branch: "cloudfield/fix"}
-		want, err := bare.BuildEnvironmentPlan(t.Context(), run, ws, member, harness.Profile{}, EnvironmentPurposeRun)
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, err := s.BuildEnvironmentPlan(t.Context(), run, ws, member, harness.Profile{}, EnvironmentPurposeRun)
-		if err != nil {
-			t.Fatal(err)
-		}
+		want, _ := startPlan(t, bare, run, ws, member)
+		got, _ := startPlan(t, s, run, ws, member)
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("%s: plan with confinement wired in\n%+v\nwant\n%+v", permission, got, want)
 		}
@@ -129,12 +149,9 @@ func TestHostMachineSessionIsNotConfined(t *testing.T) {
 	s, _ := carryPlanScheduler(t, marksOf{"run-1": true})
 	ws := &domain.Workspace{ID: "ws"}
 	run := &domain.Run{ID: "run-1", WorkspaceID: ws.ID, Machine: "box-2", Branch: "cloudfield/fix", BaseBranch: "main"}
-	plan, err := s.BuildEnvironmentPlan(t.Context(), run, ws, &domain.Member{ID: "member"}, harness.Profile{}, EnvironmentPurposeRun)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if plan.Egress || plan.Confined || plan.confinement.Reason != carry.ReasonMachine {
-		t.Fatalf("egress %v, confinement %+v; want no egress and reason %q", plan.Egress, plan.confinement, carry.ReasonMachine)
+	plan, conf := startPlan(t, s, run, ws, &domain.Member{ID: "member"})
+	if plan.Egress || plan.Confined || conf.Reason != carry.ReasonMachine {
+		t.Fatalf("egress %v, confinement %+v; want no egress and reason %q", plan.Egress, conf, carry.ReasonMachine)
 	}
 }
 
@@ -149,12 +166,9 @@ func TestChildOfConfinedSessionIsConfined(t *testing.T) {
 	}
 	for _, owner := range []domain.MemberID{"member", "other-member"} {
 		child := &domain.Run{ID: domain.RunID("run-child-" + string(owner)), WorkspaceID: ws.ID, MemberID: owner, ParentRunID: "run-parent", Branch: "cloudfield/child", BaseBranch: "main"}
-		plan, err := s.BuildEnvironmentPlan(t.Context(), child, ws, &domain.Member{ID: owner}, harness.Profile{}, EnvironmentPurposeRun)
-		if err != nil {
-			t.Fatal(err)
-		}
+		plan, conf := startPlan(t, s, child, ws, &domain.Member{ID: owner})
 		if !plan.Egress || !plan.Confined {
-			t.Fatalf("child owned by %s: egress %v, confinement %+v; want confined behind the proxy", owner, plan.Egress, plan.confinement)
+			t.Fatalf("child owned by %s: egress %v, confinement %+v; want confined behind the proxy", owner, plan.Egress, conf)
 		}
 	}
 }
@@ -172,6 +186,9 @@ func TestConfinedStartForcesEgress(t *testing.T) {
 	}
 	if got := confiner.records(); len(got) != 1 || got[0].Confined || got[0].Reason != "" {
 		t.Fatalf("recorded %+v, want one zero decision", got)
+	}
+	if n := confiner.decisions(); n != 1 {
+		t.Fatalf("one start decided %d times, want once", n)
 	}
 	confiner.set(true, nil)
 	_, c := e.launchFake(t, "carried")
