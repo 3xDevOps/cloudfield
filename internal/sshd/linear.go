@@ -61,9 +61,11 @@ func init() {
 			return protocolLinearStatus(status), nil
 		})(s, ctx, member, raw)
 	})
-	registerGuarded(protocol.MethodLinearDisconnect, permissions.View, nil, linearMethod(func(svc LinearService, _ context.Context, m domain.MemberID, _ struct{}) (any, error) {
-		return struct{}{}, svc.Disconnect(m)
-	}))
+	registerGuarded(protocol.MethodLinearDisconnect, permissions.View, nil, func(s *Server, ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+		return linearMethod(func(svc LinearService, ctx context.Context, m domain.MemberID, _ struct{}) (any, error) {
+			return struct{}{}, s.linearDisconnect(ctx, svc, m, raw)
+		})(s, ctx, member, raw)
+	})
 	registerGuarded(protocol.MethodLinearTeams, permissions.View, nil, linearMethod(func(svc LinearService, ctx context.Context, m domain.MemberID, _ struct{}) (any, error) {
 		teams, err := svc.Teams(ctx, m)
 		out := protocol.LinearTeamsResult{Teams: make([]protocol.LinearTeam, 0, len(teams))}

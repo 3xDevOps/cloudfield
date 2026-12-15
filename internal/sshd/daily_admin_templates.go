@@ -37,6 +37,7 @@ const (
 // schedules.
 type adminCard struct {
 	member    domain.MemberID
+	actor     permissions.Actor
 	params    json.RawMessage
 	workspace domain.WorkspaceID
 	name      string
@@ -62,6 +63,14 @@ func (s *Server) dailyAdminCard(ctx context.Context, member domain.MemberID, raw
 
 // adminCardNow writes the card of call as member reads it now.
 func (s *Server) adminCardNow(ctx context.Context, member domain.MemberID, p protocol.DailyAdminCardParams) (protocol.DailyCard, *protocol.Error) {
+	card, perr := s.adminCardWrite(ctx, member, p)
+	if perr != nil {
+		return protocol.DailyCard{}, perr
+	}
+	return shownAdminCard(p.Method, card)
+}
+
+func (s *Server) adminCardWrite(ctx context.Context, member domain.MemberID, p protocol.DailyAdminCardParams) (protocol.DailyCard, *protocol.Error) {
 	switch p.Method {
 	case protocol.MethodTemplateSave:
 		return adminCardOf(s, ctx, member, p, permissions.WorkspaceAdmin, func(p protocol.TemplateSaveParams) string { return p.WorkspaceID }, s.templateSaveCard)
@@ -105,7 +114,7 @@ func adminCardOf[P any](s *Server, ctx context.Context, member domain.MemberID, 
 		return protocol.DailyCard{}, rpcError(err)
 	}
 	role, _ := actor.RoleIn(workspace)
-	a := &adminCard{member: member, workspace: workspace, name: ws.Name, role: string(role), params: call.Params}
+	a := &adminCard{member: member, actor: actor, workspace: workspace, name: ws.Name, role: string(role), params: call.Params}
 	if _, other := adminCards[call.Method]; call.Method != protocol.MethodMemoryRm && !other {
 		svc, terr := s.templates()
 		if terr != nil {

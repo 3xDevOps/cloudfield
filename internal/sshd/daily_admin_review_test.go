@@ -1,0 +1,303 @@
+package sshd
+
+import (
+	"encoding/json"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/linear/api"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/secretstore"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+// testToken is shaped like a GitHub token; it is not one.
+const testToken = "ghp_TESTONLYnotarealtoken0123456789abcd"
+
+// TestAdminCardsAlwaysEncodeLineArrays: a card's lines and facts are
+// arrays, never null, whatever the action shows.
+func TestAdminCardsAlwaysEncodeLineArrays(t *testing.T) {
+	t.Parallel()
+	keys := api.NewKeys(t.TempDir())
+	e := newTestEnv(t, func(c *Config) {
+		c.AssistantActions = true
+		c.Secrets = secretstore.New(t.TempDir())
+		c.Services.Mirrors = &mirrorRPCFake{}
+		c.Services.Linear = &api.Service{Keys: keys}
+	})
+	if err := keys.Put(e.member.ID, "key-1"); err != nil {
+		t.Fatal(err)
+	}
+	ws := string(e.ws.ID)
+	for method, params := range map[string]any{
+		protocol.MethodWorkspaceEnvironmentSet: protocol.WorkspaceEnvironmentSetParams{WorkspaceID: ws, Set: []protocol.WorkspaceVariable{{Name: "MODE", Value: "dev"}}},
+		protocol.MethodLinearDisconnect:        struct{}{},
+		protocol.MethodWorkspaceSettings:       protocol.WorkspaceSettingsParams{WorkspaceID: ws, Questions: new(false)},
+		protocol.MethodWorkspaceOrigin:         protocol.WorkspaceOriginParams{WorkspaceID: ws, Origin: "https://example.com/acme/web.git"},
+		protocol.MethodMemberColor:             protocol.MemberColorParams{Color: "#3cb44b"},
+		protocol.MethodWorkspaceAdd:            protocol.WorkspaceAddParams{Name: "web"},
+	} {
+		card := mustAdminCard(t, e, e.member.ID, method, params)
+		raw, err := json.Marshal(card)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), `"lines":null`) || strings.Contains(string(raw), `"facts":null`) {
+			t.Errorf("%s card = %s, want arrays", method, raw)
+		}
+	}
+}
+
+// TestAdminCardsNeverShowCredentials: no card shows text shaped like a
+// secret, an origin or source with a credential in it, or a source that
+// is not public.
+func TestAdminCardsNeverShowCredentials(t *testing.T) {
+	t.Parallel()
+	e := workspaceCardEnv(t)
+	ws := string(e.ws.ID)
+	withUser := "https://bob:hunter2pass@git.example.com/acme/web.git"
+	for what, c := range map[string]struct {
+		method string
+		params any
+	}{
+		"origin with a credential": {protocol.MethodWorkspaceOrigin, protocol.WorkspaceOriginParams{WorkspaceID: ws, Origin: withUser}},
+		"variable shaped like a token": {protocol.MethodWorkspaceEnvironmentSet,
+			protocol.WorkspaceEnvironmentSetParams{WorkspaceID: ws, Set: []protocol.WorkspaceVariable{{Name: "MODE", Value: testToken}}}},
+		"new workspace variable": {protocol.MethodWorkspaceAdd, protocol.WorkspaceAddParams{Name: "web", Environment: protocol.WorkspaceEnvironment{Variables: map[string]string{"MODE": testToken}}}},
+		"import source with a credential": {protocol.MethodWorkspaceImport,
+			protocol.WorkspaceImportParams{Name: "web", SourceURL: withUser, BaseBranch: "main", Auth: string(domain.MirrorAuthPublic)}},
+		"import source over ssh": {protocol.MethodWorkspaceImport,
+			protocol.WorkspaceImportParams{Name: "web", SourceURL: "ssh://git@example.com/acme/web.git", BaseBranch: "main", Auth: string(domain.MirrorAuthPublic)}},
+		"import origin with a credential": {protocol.MethodWorkspaceImport,
+			protocol.WorkspaceImportParams{Name: "web", SourceURL: "https://example.com/acme/web.git", BaseBranch: "main", Auth: string(domain.MirrorAuthPublic), Origin: withUser}},
+		"mirror source with a credential": {protocol.MethodWorkspaceMirrorConfigure,
+			protocol.WorkspaceMirrorConfigureParams{WorkspaceID: ws, SourceURL: withUser, Branch: "main", Auth: string(domain.MirrorAuthPublic)}},
+	} {
+		card, perr := adminCardFor(t, e, e.member.ID, c.method, c.params)
+		raw, _ := json.Marshal(card)
+		if perr == nil || strings.Contains(perr.Message, "hunter2pass") || strings.Contains(perr.Message, testToken) {
+			t.Errorf("%s: card = %s, %+v; want refused without the credential", what, raw, perr)
+		}
+	}
+	if err := e.db.SetWorkspaceOrigin(t.Context(), e.ws.ID, withUser); err != nil {
+		t.Fatal(err)
+	}
+	card, perr := adminCardFor(t, e, e.member.ID, protocol.MethodWorkspaceOrigin, protocol.WorkspaceOriginParams{WorkspaceID: ws, Origin: "https://git.example.com/acme/web.git"})
+	raw, _ := json.Marshal(card)
+	if perr == nil || strings.Contains(string(raw), "hunter2pass") || strings.Contains(perr.Message, "hunter2pass") {
+		t.Errorf("card replacing an origin with a credential = %s, %+v; want refused without it", raw, perr)
+	}
+}
+
+// TestAdminCardsRespectExtraRepoVisibility: a session in a workspace the
+// member does not reach is never named, titled or linked on a card or in
+// its refusal; a delete that would remove one is refused, counting them.
+func TestAdminCardsRespectExtraRepoVisibility(t *testing.T) {
+	t.Parallel()
+	e := newScopedTestEnv(t, func(c *Config) {
+		c.AssistantActions = true
+		c.Secrets = secretstore.New(t.TempDir())
+		c.Services.Mirrors = &mirrorRPCFake{}
+	})
+	_, ann := addMember(t, e, "Ann", domain.RoleAdmin, false)
+	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	a := &domain.Workspace{Name: "web", BaseBranch: "main", OwnerID: ann.ID}
+	if err := e.db.CreateWorkspace(t.Context(), a); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.GrantWorkspace(t.Context(), a.ID, bob.ID, ann.ID); err != nil {
+		t.Fatal(err)
+	}
+	session := func(member domain.MemberID, status domain.RunStatus, title string) *domain.Run {
+		r := &domain.Run{WorkspaceID: a.ID, MemberID: member, Task: title, Title: title, Harness: "claude", Mode: domain.LaunchTUI, Status: status,
+			Extras: []domain.RunRepo{{WorkspaceID: e.ws.ID, Name: "b", Path: "/repos/b", BaseBranch: "main"}}}
+		if err := e.db.CreateRun(t.Context(), r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	ended := session(e.member.ID, domain.RunCompleted, "Private title")
+	if err := e.db.RecordRunPullRequest(t.Context(), &store.RunPullRequest{RunID: ended.ID, Repository: "acme/private", Number: 7,
+		URL: "https://github.com/acme/private/pull/7", State: "open", ObservedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	hidden := func(what string, perr *protocol.Error, card protocol.DailyCard, runs ...*domain.Run) {
+		t.Helper()
+		raw, _ := json.Marshal(card)
+		text := string(raw)
+		if perr != nil {
+			text += perr.Message
+		}
+		for _, r := range runs {
+			for _, leak := range []string{string(r.ID), r.Title, "acme/private"} {
+				if strings.Contains(text, leak) {
+					t.Errorf("%s shows %q: %s", what, leak, text)
+				}
+			}
+		}
+	}
+	del := protocol.WorkspaceDeleteParams{WorkspaceID: string(a.ID)}
+	card, perr := adminCardFor(t, e, ann.ID, protocol.MethodWorkspaceDelete, del)
+	if want := "1 session of web is in a workspace you cannot see"; perr == nil || !strings.Contains(perr.Message, want) {
+		t.Errorf("delete card = %+v, want refused: %s", perr, want)
+	}
+	hidden("delete card", perr, card, ended)
+
+	live := session(bob.ID, domain.RunRunning, "Live private title")
+	card, perr = adminCardFor(t, e, ann.ID, protocol.MethodWorkspaceDelete, del)
+	if perr == nil {
+		t.Error("delete card with a live session made")
+	}
+	hidden("delete card with a live session", perr, card, ended, live)
+
+	card, perr = adminCardFor(t, e, ann.ID, protocol.MethodWorkspaceAccessRevoke, protocol.WorkspaceAccessRevokeParams{WorkspaceID: string(a.ID), MemberID: string(bob.ID)})
+	if perr == nil || !strings.Contains(perr.Message, "1 session in a workspace you cannot see") {
+		t.Errorf("access revoke card = %+v, want refused counting the hidden session", perr)
+	}
+	hidden("access revoke card", perr, card, live)
+}
+
+// TestDeletePreviewNeverWarmsMirror: making a delete card reads what the
+// server holds and never fetches the workspace's mirror.
+func TestDeletePreviewNeverWarmsMirror(t *testing.T) {
+	t.Parallel()
+	var fetched atomic.Int32
+	e := newTestEnv(t, func(c *Config) {
+		c.AssistantActions = true
+		c.Secrets = secretstore.New(t.TempDir())
+		c.Services.Mirrors = fetchingMirrors{&mirrorRPCFake{}, func() { fetched.Add(1) }}
+	})
+	w := &domain.Workspace{Name: "web", BaseBranch: "main", OwnerID: e.member.ID}
+	if err := e.db.CreateWorkspace(t.Context(), w); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.CreateRun(t.Context(), &domain.Run{WorkspaceID: w.ID, MemberID: e.member.ID, Task: "x", Title: "x", Harness: "claude", Mode: domain.LaunchTUI,
+		Status: domain.RunCompleted, Branch: "cf/x", BaseBranch: "main", BaseCommit: "aaaa", LastCommit: "bbbb", LastCommitAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	card := mustAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceDelete, protocol.WorkspaceDeleteParams{WorkspaceID: string(w.ID)})
+	if n := fetched.Load(); n != 0 {
+		t.Fatalf("the delete card fetched the mirror %d times", n)
+	}
+	if cardLine(card, "Unmerged work") == "" {
+		t.Errorf("card = %+v, want the unmerged work shown from what the server holds", card)
+	}
+}
+
+// TestDeleteCardTracksNotesAndRefusesSchedules: the delete card counts
+// and pins the team notes it deletes, and refuses what the deletion
+// itself refuses.
+func TestDeleteCardTracksNotesAndRefusesSchedules(t *testing.T) {
+	t.Parallel()
+	e, w, _ := deleteEnv(t)
+	note := func(title string) {
+		t.Helper()
+		m := &store.Memory{WorkspaceID: w.ID, Kind: store.MemoryConvention, Scope: store.MemoryScopeWorkspace, Source: store.MemoryFromMember,
+			Title: title, Body: title, AuthorID: e.member.ID}
+		if _, err := e.db.InsertMemory(t.Context(), m, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	note("use make")
+	params := protocol.WorkspaceDeleteParams{WorkspaceID: string(w.ID)}
+	card := mustAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceDelete, params)
+	if got := cardLine(card, "Also deleted"); !strings.Contains(got, "1 team notes") {
+		t.Fatalf("also deleted = %q, want the team notes counted", got)
+	}
+	note("run the linter")
+	if perr := runAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceDelete, params, card); perr == nil || perr.Code != protocol.CodeConflict {
+		t.Fatalf("delete after a note was added = %+v, want refused", perr)
+	}
+	if _, err := e.db.GetWorkspace(t.Context(), w.ID); err != nil {
+		t.Fatalf("workspace gone: %v", err)
+	}
+
+	s, _ := templateCardEnv(t)
+	_, perr := adminCardFor(t, s, s.member.ID, protocol.MethodWorkspaceDelete, protocol.WorkspaceDeleteParams{WorkspaceID: string(s.ws.ID)})
+	if perr == nil || !strings.Contains(perr.Message, "remove workspace schedules before deleting the workspace") {
+		t.Fatalf("delete card with a schedule = %+v, want the deletion's refusal", perr)
+	}
+}
+
+// TestRevocationsKeepReplacementGrantsAndKeys: a revocation from a card
+// removes only what the card showed; a key or access made again while the
+// card waited stays.
+func TestRevocationsKeepReplacementGrantsAndKeys(t *testing.T) {
+	t.Parallel()
+	keys := api.NewKeys(t.TempDir())
+	e := newTestEnv(t, func(c *Config) {
+		c.AssistantActions = true
+		c.Secrets = secretstore.New(t.TempDir())
+		c.Services.Mirrors = &mirrorRPCFake{}
+		c.Services.Linear = &api.Service{Keys: keys}
+	})
+	if err := keys.Put(e.member.ID, "key-1"); err != nil {
+		t.Fatal(err)
+	}
+	card := mustAdminCard(t, e, e.member.ID, protocol.MethodLinearDisconnect, struct{}{})
+	if err := keys.Put(e.member.ID, "key-2"); err != nil {
+		t.Fatal(err)
+	}
+	if perr := runAdminCard(t, e, e.member.ID, protocol.MethodLinearDisconnect, struct{}{}, card); perr == nil || perr.Code != protocol.CodeConflict {
+		t.Errorf("disconnect of a replaced key = %+v, want refused", perr)
+	}
+	if key, err := keys.Get(e.member.ID); err != nil || key != "key-2" {
+		t.Errorf("key = %q, %v; want the new key kept", key, err)
+	}
+	card = mustAdminCard(t, e, e.member.ID, protocol.MethodLinearDisconnect, struct{}{})
+	if perr := runAdminCard(t, e, e.member.ID, protocol.MethodLinearDisconnect, struct{}{}, card); perr != nil {
+		t.Fatalf("disconnect of the shown key: %v", perr)
+	}
+
+	asSuperAdmin(t, e)
+	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	if err := e.db.GrantWorkspace(t.Context(), e.ws.ID, bob.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	access := protocol.WorkspaceAccessRevokeParams{WorkspaceID: string(e.ws.ID), MemberID: string(bob.ID)}
+	card = mustAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceAccessRevoke, access)
+	if _, perr := e.srv.Local(e.member.ID).Call(t.Context(), protocol.MethodWorkspaceAccessRevoke, repoParams(t, access)); perr != nil {
+		t.Fatal(perr)
+	}
+	time.Sleep(10 * time.Millisecond)
+	if err := e.db.GrantWorkspace(t.Context(), e.ws.ID, bob.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if perr := runAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceAccessRevoke, access, card); perr == nil || perr.Code != protocol.CodeConflict {
+		t.Errorf("revoke of access granted again = %+v, want refused", perr)
+	}
+	grants, err := e.db.ListWorkspaceGrants(t.Context(), e.ws.ID)
+	if err != nil || len(grants) == 0 {
+		t.Errorf("grants = %v, %v; want Bob's new access kept", grants, err)
+	}
+}
+
+// TestCardsShowActualSettingsAndEnvironmentChanges: a card shows what the
+// call changes, including what it clears without naming it, and refuses a
+// call that names one variable twice.
+func TestCardsShowActualSettingsAndEnvironmentChanges(t *testing.T) {
+	t.Parallel()
+	e := workspaceCardEnv(t)
+	e.srv.cfg.Services.Watches = &fakePrefs{prefs: protocol.NotifyPrefs{Push: new(true), Level: protocol.NotifyAll,
+		QuietHours: &protocol.QuietHours{Start: "22:00", End: "07:00", TZ: "Europe/Berlin"}}}
+	card := mustAdminCard(t, e, e.member.ID, protocol.MethodNotifyPrefsSet, protocol.NotifyPrefs{Level: protocol.NotifyBlockers})
+	if got := cardLine(card, "Quiet hours"); got != "22:00 to 07:00 Europe/Berlin → none" {
+		t.Errorf("quiet hours line = %q, want the hours the change clears", got)
+	}
+	ws := string(e.ws.ID)
+	for _, p := range []protocol.WorkspaceEnvironmentSetParams{
+		{WorkspaceID: ws, Set: []protocol.WorkspaceVariable{{Name: "MODE", Value: "dev"}, {Name: "MODE", Value: "prod"}}},
+		{WorkspaceID: ws, Set: []protocol.WorkspaceVariable{{Name: "MODE", Value: "dev"}}, Unset: []string{"MODE"}},
+	} {
+		_, perr := adminCardFor(t, e, e.member.ID, protocol.MethodWorkspaceEnvironmentSet, p)
+		if perr == nil || !strings.Contains(perr.Message, "MODE is named more than once") {
+			t.Errorf("card for %+v = %+v, want refused", p, perr)
+		}
+		if perr := runAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceEnvironmentSet, p, anyCard); perr == nil || !strings.Contains(perr.Message, "MODE is named more than once") {
+			t.Errorf("call for %+v = %+v, want refused", p, perr)
+		}
+	}
+}

@@ -14,6 +14,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/egress"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/mirror"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
@@ -54,9 +55,48 @@ const (
 	publicOnly         = "auth %s: a GitHub or deploy-key source is set up only by you, by hand; the Assistant sets up public sources."
 	pushesHere         = "Sessions push here from their next push."
 	deleteOverCard     = "A delete card lists every session it deletes, and the %d sessions of %s do not fit on one. Delete %s from its page in the dashboard."
+	deleteHidden       = "%s in a workspace you cannot see, and a delete card lists every session it deletes. Delete %s from its page in the dashboard."
 	deleteLost         = "This deletes the workspace, its %d sessions, the work Cloudfield kept for them, its files, history and server repository. It cannot be undone. Members, their environments and the external repository stay."
 	accessLost         = "%s loses access to %s. Their sessions there must be ended first."
+	secretShown        = "%s: the card would show text shaped like a secret, so the Assistant cannot make this change. Make it yourself."
+	credentialRefused  = "%s may hold a credential, which no card shows; only you change it, by hand."
 )
+
+// shownAdminCard is card as the member is shown it: its lines and facts
+// arrays, and refused when any text it shows or pins is shaped like a
+// secret.
+func shownAdminCard(method string, card protocol.DailyCard) (protocol.DailyCard, *protocol.Error) {
+	if card.Lines == nil {
+		card.Lines = []protocol.DailyLine{}
+	}
+	if card.Facts == nil {
+		card.Facts = []protocol.DailyFact{}
+	}
+	shown := card
+	for _, f := range card.Facts {
+		shown.Lines = append(slices.Clone(shown.Lines), protocol.DailyLine{Label: f.Label, Value: f.Value})
+	}
+	if screenedCard(method, &shown) != nil {
+		return protocol.DailyCard{}, denied(fmt.Sprintf(secretShown, method))
+	}
+	return card, nil
+}
+
+// mayHoldCredential reports whether a git URL may carry a credential: a
+// user other than git, a password, a query or a fragment.
+func mayHoldCredential(raw string) bool {
+	if strings.ContainsAny(raw, "?#") {
+		return true
+	}
+	user, _, found := strings.Cut(raw, "@")
+	if !found {
+		return false
+	}
+	if _, after, ok := strings.Cut(user, "://"); ok {
+		user = after
+	}
+	return user != "git"
+}
 
 func workspaceCard[P any](capability permissions.Capability, workspaceOf func(P) string, write func(*Server, context.Context, *adminCard, P) (protocol.DailyCard, *protocol.Error)) adminCardWriter {
 	return func(s *Server, ctx context.Context, member domain.MemberID, call protocol.DailyAdminCardParams) (protocol.DailyCard, *protocol.Error) {
@@ -172,6 +212,9 @@ func (s *Server) originCard(ctx context.Context, a *adminCard, p protocol.Worksp
 	if err != nil {
 		return protocol.DailyCard{}, rpcError(err)
 	}
+	if mayHoldCredential(ws.Origin) || mayHoldCredential(p.Origin) {
+		return protocol.DailyCard{}, denied(fmt.Sprintf(credentialRefused, a.name+"'s origin"))
+	}
 	return protocol.DailyCard{Title: "Set " + a.name + "'s origin", Confirm: "Set origin", Warning: pushesHere,
 		Lines: []protocol.DailyLine{{Label: "Origin", Value: beforeAfter(cmp.Or(ws.Origin, "none"), cmp.Or(domain.NormalizeOrigin(p.Origin), "none"))}},
 		Facts: []protocol.DailyFact{{Name: "origin", Label: "Origin", Value: cmp.Or(ws.Origin, "none")}}}, nil
@@ -192,6 +235,13 @@ func environmentFromAssistant(p protocol.WorkspaceEnvironmentSetParams, secrets 
 	names := slices.Clone(p.Unset)
 	for _, v := range p.Set {
 		names = append(names, v.Name)
+	}
+	seen := map[string]bool{}
+	for _, name := range names {
+		if seen[name] {
+			return invalidParams(name + " is named more than once; a change names each variable once.")
+		}
+		seen[name] = true
 	}
 	for _, name := range names {
 		if _, secret := secrets[name]; secret {
@@ -297,12 +347,20 @@ func (s *Server) environmentCard(ctx context.Context, a *adminCard, p protocol.W
 	return card, nil
 }
 
-// sessionsFact pins the sessions of workspace and their states, which a
-// delete card counts.
-func (s *Server) sessionsFact(ctx context.Context, workspace domain.WorkspaceID) ([]*domain.Run, protocol.DailyFact, *protocol.Error) {
+type deletionCheck interface {
+	CheckWorkspaceDeletion(ctx context.Context, id domain.WorkspaceID) error
+}
+
+type workspaceNotes interface {
+	WorkspaceNotes(ctx context.Context, workspace domain.WorkspaceID) ([]string, error)
+}
+
+// deleteFacts pins the sessions of workspace and their states, and its
+// team notes, which a delete card counts.
+func (s *Server) deleteFacts(ctx context.Context, workspace domain.WorkspaceID) ([]*domain.Run, int, []protocol.DailyFact, *protocol.Error) {
 	runs, err := s.cfg.Store.ListRunsByWorkspace(ctx, workspace)
 	if err != nil {
-		return nil, protocol.DailyFact{}, rpcError(err)
+		return nil, 0, nil, rpcError(err)
 	}
 	slices.SortFunc(runs, func(a, b *domain.Run) int {
 		return cmp.Or(b.CreatedAt.Compare(a.CreatedAt), strings.Compare(string(a.ID), string(b.ID)))
@@ -311,11 +369,20 @@ func (s *Server) sessionsFact(ctx context.Context, workspace domain.WorkspaceID)
 	for _, r := range runs {
 		fmt.Fprintf(&states, "%s %s\n", r.ID, r.Status)
 	}
-	return runs, protocol.DailyFact{Name: "sessions", Label: "Sessions in the workspace", Value: fmt.Sprintf("%d (%s)", len(runs), sha256Hex([]byte(states.String()))[:12])}, nil
+	var notes []string
+	if ns, ok := s.cfg.Store.(workspaceNotes); ok {
+		if notes, err = ns.WorkspaceNotes(ctx, workspace); err != nil {
+			return nil, 0, nil, rpcError(err)
+		}
+	}
+	return runs, len(notes), []protocol.DailyFact{
+		{Name: "sessions", Label: "Sessions in the workspace", Value: fmt.Sprintf("%d (%s)", len(runs), sha256Hex([]byte(states.String()))[:12])},
+		{Name: "notes", Label: "Team notes in the workspace", Value: fmt.Sprintf("%d (%s)", len(notes), sha256Hex([]byte(strings.Join(notes, "\n")))[:12])},
+	}, nil
 }
 
 // dailyDelete holds a workspace.delete call of the Assistant, under the
-// deletion's locks, to the sessions its card counted.
+// deletion's locks, to the sessions and team notes its card counted.
 func (s *Server) dailyDelete(ctx context.Context, member domain.MemberID, params json.RawMessage, workspace domain.WorkspaceID) *protocol.Error {
 	if !fromAssistant(ctx) {
 		return nil
@@ -324,23 +391,37 @@ func (s *Server) dailyDelete(ctx context.Context, member domain.MemberID, params
 	if perr != nil {
 		return perr
 	}
-	_, now, perr := s.sessionsFact(ctx, workspace)
+	_, _, now, perr := s.deleteFacts(ctx, workspace)
 	if perr != nil {
 		return perr
 	}
-	was := slices.DeleteFunc(slices.Clone(shown.Facts), func(f protocol.DailyFact) bool { return f.Name != now.Name })
-	if len(was) == 0 {
-		return denied(protocol.MethodWorkspaceDelete + ": the approved card counted no sessions")
+	was := slices.DeleteFunc(slices.Clone(shown.Facts), func(f protocol.DailyFact) bool { return f.Name != "sessions" && f.Name != "notes" })
+	if len(was) != len(now) {
+		return denied(protocol.MethodWorkspaceDelete + ": the approved card counted no sessions or team notes")
 	}
-	return factsStill(was, []protocol.DailyFact{now})
+	return factsStill(was, now)
 }
 
 // deleteCard counts what a workspace deletion removes, and lists every
 // session with the work on it no branch the server knows is merged holds.
+// It refuses what the deletion refuses, and a session the member does not
+// reach, which no card shows.
 func (s *Server) deleteCard(ctx context.Context, a *adminCard, _ protocol.WorkspaceDeleteParams) (protocol.DailyCard, *protocol.Error) {
-	runs, fact, perr := s.sessionsFact(ctx, a.workspace)
+	if dc, ok := s.cfg.Store.(deletionCheck); ok {
+		if err := dc.CheckWorkspaceDeletion(ctx, a.workspace); err != nil {
+			return protocol.DailyCard{}, rpcError(err)
+		}
+	}
+	runs, notes, facts, perr := s.deleteFacts(ctx, a.workspace)
 	if perr != nil {
 		return protocol.DailyCard{}, perr
+	}
+	if hidden := len(slices.DeleteFunc(slices.Clone(runs), func(r *domain.Run) bool { return reachesRun(a.actor, r) })); hidden > 0 {
+		sessions := fmt.Sprintf("%d sessions of %s are", hidden, a.name)
+		if hidden == 1 {
+			sessions = fmt.Sprintf("1 session of %s is", a.name)
+		}
+		return protocol.DailyCard{}, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(deleteHidden, sessions, a.name)}
 	}
 	for _, r := range runs {
 		if !r.Status.Terminal() {
@@ -352,7 +433,7 @@ func (s *Server) deleteCard(ctx context.Context, a *adminCard, _ protocol.Worksp
 	if len(runs) >= protocol.DailyTableMaxRows {
 		return protocol.DailyCard{}, overCard
 	}
-	landed := context.WithValue(ctx, landedByKey{}, time.Now().Add(landedRequestBudget))
+	landed := context.WithValue(context.WithValue(ctx, landedByKey{}, time.Now().Add(landedRequestBudget)), fetchlessKey{}, true)
 	rows := [][]string{{"Session", "Title", "Unmerged work"}}
 	unmerged := 0
 	for _, r := range runs {
@@ -385,7 +466,7 @@ func (s *Server) deleteCard(ctx context.Context, a *adminCard, _ protocol.Worksp
 	if err != nil {
 		return protocol.DailyCard{}, rpcError(err)
 	}
-	also := fmt.Sprintf("%d templates, %d schedules, its team notes, the server repository, the mirror, %d secrets", templateCount, scheduleCount, len(secrets))
+	also := fmt.Sprintf("%d templates, %d schedules, %d team notes and knowledge items, the server repository, the mirror, %d secrets", templateCount, scheduleCount, notes, len(secrets))
 	if len(secrets) > 0 {
 		also += " (" + strings.Join(slices.Sorted(maps.Keys(secrets)), ", ") + ")"
 	}
@@ -414,7 +495,7 @@ func (s *Server) deleteCard(ctx context.Context, a *adminCard, _ protocol.Worksp
 	if len(runs) > 0 {
 		card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyTable, Label: "Sessions", Rows: rows}
 	}
-	card.Facts = []protocol.DailyFact{fact}
+	card.Facts = facts
 	if perr := protocol.ValidateDailyCard(protocol.MethodWorkspaceDelete, &card); perr != nil {
 		bare := card
 		bare.Body = nil
@@ -446,18 +527,31 @@ func (s *Server) accessRevokeCard(ctx context.Context, a *adminCard, p protocol.
 	if err != nil {
 		return protocol.DailyCard{}, rpcError(err)
 	}
-	if !slices.ContainsFunc(grants, func(g *domain.WorkspaceGrant) bool { return g.MemberID == id }) {
+	i := slices.IndexFunc(grants, func(g *domain.WorkspaceGrant) bool { return g.MemberID == id })
+	if i < 0 {
 		return protocol.DailyCard{}, &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf("%s has no access to %s to remove.", person, a.name)}
 	}
+	granted := grants[i].CreatedAt.UTC().Format(time.RFC3339Nano)
 	active, err := s.cfg.Store.ListActiveRuns(ctx)
 	if err != nil {
 		return protocol.DailyCard{}, rpcError(err)
 	}
 	var uses []string
+	hidden := 0
 	for _, r := range active {
 		if _, extra := r.ExtraRepo(a.workspace); (r.WorkspaceID == a.workspace || extra) && (r.MemberID == id || r.HomeMember() == id || r.AccountMember() == id) {
+			if !reachesRun(a.actor, r) {
+				hidden++
+				continue
+			}
 			uses = append(uses, "session "+string(r.ID))
 		}
+	}
+	switch {
+	case hidden == 1:
+		uses = append(uses, "1 session in a workspace you cannot see")
+	case hidden > 1:
+		uses = append(uses, fmt.Sprintf("%d sessions in workspaces you cannot see", hidden))
 	}
 	if ts, ok := s.cfg.Store.(store.TemplateStore); ok {
 		schedules, err := ts.ListSchedules(ctx, a.workspace)
@@ -475,7 +569,17 @@ func (s *Server) accessRevokeCard(ctx context.Context, a *adminCard, p protocol.
 	}
 	return protocol.DailyCard{Title: fmt.Sprintf("Remove %s from %s", person, a.name), Confirm: "Remove " + person, Keep: "Keep it", Warning: fmt.Sprintf(accessLost, person, a.name),
 		Lines: []protocol.DailyLine{{Label: "Member", Value: fmt.Sprintf("%s, %s", person, m.Role)}},
-		Facts: []protocol.DailyFact{{Name: "access", Label: "Their access", Value: "granted"}, {Name: "member_role", Label: "Their role", Value: string(m.Role)}}}, nil
+		Facts: []protocol.DailyFact{{Name: "access", Label: "Their access", Value: "granted " + granted}, {Name: "member_role", Label: "Their role", Value: string(m.Role)}}}, nil
+}
+
+// dailyAccessRevoke holds a workspace.access.revoke call of the Assistant,
+// under the locks a grant of access takes, to the access its card showed:
+// access granted again since is kept.
+func (s *Server) dailyAccessRevoke(ctx context.Context, member domain.MemberID, params json.RawMessage) *protocol.Error {
+	if !fromAssistant(ctx) {
+		return nil
+	}
+	return s.factsHold(ctx, member, protocol.MethodWorkspaceAccessRevoke, params)
 }
 
 // mirrorNow is workspace's mirror as one line, "none" when it has none.
@@ -548,12 +652,27 @@ func newEnvironmentFromAssistant(env protocol.WorkspaceEnvironment) *protocol.Er
 	return signInFromAssistant(slices.Sorted(maps.Keys(env.Variables)))
 }
 
+// publicSource refuses a source that is not a public HTTPS repository,
+// which needs no credential.
+func publicSource(raw string) *protocol.Error {
+	if mayHoldCredential(raw) {
+		return denied(fmt.Sprintf(credentialRefused, "The source"))
+	}
+	if _, err := mirror.CanonicalizeSource(raw, domain.MirrorAuthPublic, ""); err != nil {
+		return invalidParams(err.Error())
+	}
+	return nil
+}
+
 func (s *Server) mirrorConfigureCard(ctx context.Context, a *adminCard, p protocol.WorkspaceMirrorConfigureParams) (protocol.DailyCard, *protocol.Error) {
 	if p.SourceURL == "" || p.Branch == "" {
 		return protocol.DailyCard{}, invalidParams("source_url and branch are required")
 	}
 	if auth := domain.MirrorAuth(p.Auth); auth != domain.MirrorAuthPublic {
 		return protocol.DailyCard{}, denied(fmt.Sprintf(publicOnly, cmp.Or(p.Auth, `""`)))
+	}
+	if perr := publicSource(p.SourceURL); perr != nil {
+		return protocol.DailyCard{}, perr
 	}
 	line, _, perr := s.mirrorNow(ctx, a.workspace)
 	if perr != nil {
@@ -617,6 +736,12 @@ func (s *Server) workspaceImportCard(ctx context.Context, member domain.MemberID
 	}
 	if !domain.ValidOrigin(p.Origin) {
 		return protocol.DailyCard{}, invalidParams("origin must be empty or a git URL")
+	}
+	if perr = publicSource(p.SourceURL); perr != nil {
+		return protocol.DailyCard{}, perr
+	}
+	if mayHoldCredential(p.Origin) {
+		return protocol.DailyCard{}, denied(fmt.Sprintf(credentialRefused, "The origin"))
 	}
 	return s.newWorkspaceCard(ctx, member, call.Method, fmt.Sprintf("Import %s as a workspace", p.SourceURL), p.Environment,
 		protocol.DailyLine{Label: "Name", Value: p.Name}, protocol.DailyLine{Label: "Source", Value: p.SourceURL + " branch " + p.BaseBranch + ", public, no credential"},

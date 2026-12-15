@@ -145,7 +145,7 @@ func (s *Server) notifyCard(ctx context.Context, member domain.MemberID, p proto
 		{"Push", p.Push != nil, push(p.Push)},
 		{"Level", p.Level != "", p.Level},
 		{"Digest", p.Digest != nil, digest(p.Digest)},
-		{"Quiet hours", p.QuietHours != nil, quiet(p.QuietHours)},
+		{"Quiet hours", p.QuietHours != nil || quiet(now.QuietHours) != "none", quiet(p.QuietHours)},
 	} {
 		card.Facts = append(card.Facts, fact(strings.ToLower(strings.ReplaceAll(f.label, " ", "_")), f.label, before[i]))
 		if f.set {
@@ -257,14 +257,43 @@ func (s *Server) linearDisconnectCard(_ context.Context, member domain.MemberID,
 	if svc == nil {
 		return protocol.DailyCard{}, &protocol.Error{Code: protocol.CodeUnavailable, Message: "Linear is not configured on this server"}
 	}
-	if _, err := svc.Key(member); errors.Is(err, api.ErrNotConnected) {
+	key, err := svc.Key(member)
+	if errors.Is(err, api.ErrNotConnected) {
 		return protocol.DailyCard{}, &protocol.Error{Code: protocol.CodeNotFound, Message: "You have no Linear key saved."}
 	} else if err != nil {
 		return protocol.DailyCard{}, rpcError(err)
 	}
 	return protocol.DailyCard{Title: "Disconnect Linear", Confirm: "Disconnect", Keep: "Keep it",
 		Warning: "Cloudfield deletes the Linear key you saved.",
-		Facts:   []protocol.DailyFact{fact("linear", "Linear", "connected")}}, nil
+		Facts:   []protocol.DailyFact{linearKeyFact(key)}}, nil
+}
+
+func linearKeyFact(key string) protocol.DailyFact {
+	return fact("linear", "Your saved Linear key (SHA-256)", sha256Hex([]byte(key))[:12])
+}
+
+// linearDisconnect deletes member's saved Linear key. From the Assistant
+// it deletes only the key its approved card showed, compared as it
+// deletes: a key saved again since is kept.
+func (s *Server) linearDisconnect(ctx context.Context, svc LinearService, member domain.MemberID, params json.RawMessage) error {
+	if !fromAssistant(ctx) {
+		return svc.Disconnect(member)
+	}
+	shown, perr := s.approvedCard(ctx, member, protocol.MethodLinearDisconnect, params)
+	if perr != nil {
+		return perr
+	}
+	key, err := svc.Key(member)
+	if err != nil {
+		return err
+	}
+	if perr := factsStill(shown.Facts, []protocol.DailyFact{linearKeyFact(key)}); perr != nil {
+		return perr
+	}
+	if err := svc.DisconnectKey(member, key); err != nil {
+		return &protocol.Error{Code: protocol.CodeConflict, Message: "Nothing was run: your saved Linear key changed while it was being removed."}
+	}
+	return nil
 }
 
 func (s *Server) slackUnlinkCard(ctx context.Context, member domain.MemberID, _ struct{}) (protocol.DailyCard, *protocol.Error) {
@@ -370,4 +399,34 @@ func (s *Server) ruleRevokeCard(ctx context.Context, member domain.MemberID, p p
 	return protocol.DailyCard{Title: "Remove approval rule", Confirm: "Remove rule", Keep: "Keep it",
 		Lines: []protocol.DailyLine{line("Rule", r.Wording), line("Covers", r.Summary), line("Method", r.Key.Method)},
 		Facts: []protocol.DailyFact{fact("rule", "The rule", sha256Hex([]byte(r.ID+"\n"+r.Wording+"\n"+r.Summary)))}}, nil
+}
+
+type grantRevokerAt interface {
+	RevokeGrantAt(ctx context.Context, member domain.MemberID, workspace domain.WorkspaceID, version int, w store.GrantWriter) (*store.Grant, error)
+}
+
+// revokeGrant revokes member's grant in ws. From the Assistant it revokes
+// only the version its approved card showed, compared in the write: a
+// grant set again since is kept.
+func (s *Server) revokeGrant(ctx context.Context, member domain.MemberID, ws domain.WorkspaceID, params json.RawMessage) (*store.Grant, error) {
+	if !fromAssistant(ctx) {
+		return s.cfg.Store.RevokeGrant(ctx, member, ws, grantWriter(ctx, member))
+	}
+	shown, perr := s.approvedCard(ctx, member, protocol.MethodGrantRevoke, params)
+	if perr != nil {
+		return nil, perr
+	}
+	i := slices.IndexFunc(shown.Facts, func(f protocol.DailyFact) bool { return f.Name == "grant_version" })
+	var version int
+	if i < 0 {
+		return nil, denied(protocol.MethodGrantRevoke + ": the approved card showed no grant version")
+	}
+	if _, err := fmt.Sscanf(shown.Facts[i].Value, "version %d", &version); err != nil {
+		return nil, denied(protocol.MethodGrantRevoke + ": the approved card showed no grant version")
+	}
+	at, ok := s.cfg.Store.(grantRevokerAt)
+	if !ok {
+		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: protocol.MethodGrantRevoke + ": this server cannot revoke a grant at a version"}
+	}
+	return at.RevokeGrantAt(ctx, member, ws, version, grantWriter(ctx, member))
 }
