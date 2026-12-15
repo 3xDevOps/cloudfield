@@ -137,6 +137,17 @@ function Rows({ rows, label }: { rows: Row[]; label?: string }) {
   )
 }
 
+/** The label a card writes for what its action does, as a card that ran says it. */
+const pastLabels: Record<string, string> = {
+  'Frees': 'Freed',
+  'Keeps': 'Kept',
+  'Sessions it deletes': 'Sessions deleted',
+  'Also deletes': 'Also deleted',
+  'Files it removes': 'Files removed',
+  'Files it commits': 'Files committed',
+  'Commits it pushes': 'Commits pushed',
+}
+
 /** Whether a line shows the fact already: the same label, with the fact's value as the line's value or as the side a change starts from. */
 const shownBy = (fact: { label: string; value: string }, lines: { label: string; value: string }[]) =>
   lines.some((line) => line.label === fact.label && [fact.value, `${fact.value} (unchanged)`].includes(line.value.split(' → ')[0]!))
@@ -147,11 +158,12 @@ const shownBy = (fact: { label: string; value: string }, lines: { label: string;
  * lines and facts of a card that ran, which the server read before it did.
  */
 export function DailyCardBody({ daily, reason, before, waiting }: { daily: DailyCard; reason?: string; before?: boolean; waiting?: boolean }) {
-  const lines = daily.lines.map((row) => ({ ...row, fact: false }))
+  const said = (label: string) => (before ? pastLabels[label] ?? label : label)
+  const lines = daily.lines.map((row) => ({ ...row, label: said(row.label), fact: false }))
   const facts = daily.facts.filter((fact) => !shownBy(fact, daily.lines)).map((row) => ({ ...row, fact: true }))
   return (
     <>
-      {daily.body && <Input body={daily.body} />}
+      {daily.body && <Input body={{ ...daily.body, label: said(daily.body.label) }} />}
       {waiting && lines.length > 0 ? (
         <>
           <Rows rows={lines} />

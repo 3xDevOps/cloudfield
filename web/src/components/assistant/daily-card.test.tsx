@@ -328,6 +328,18 @@ describe('a daily card that no longer waits', () => {
     expect(screen.getByRole('region', { name: 'Before it ran' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Open session' })).toBeTruthy()
   })
+
+  it('says what a waiting card does in the present, and what a card that ran did in the past', () => {
+    const release = { title: 'Free the sandbox', body: undefined, lost: 'its running processes and terminals stop.', lines: [{ label: 'Frees', value: 'the sandbox' }, { label: 'Keeps', value: 'the session' }], facts: [] }
+    render(<ConfirmationCard confirmation={card(release)} />)
+    expect(screen.getByText('Frees')).toBeTruthy()
+    expect(screen.getByText('Cannot be undone: its running processes and terminals stop.')).toBeTruthy()
+    cleanup()
+    render(<DailyEndedCard card={card(release)} end={{ state: 'done', at: '2026-12-15T10:42:00Z' }} onDismiss={vi.fn()} />)
+    const before = screen.getByRole('region', { name: 'Before it ran' })
+    expect(within(before).getByText('Freed')).toBeTruthy()
+    expect(within(before).getByText('Kept')).toBeTruthy()
+  })
 })
 
 describe('a daily card in the transcript', () => {

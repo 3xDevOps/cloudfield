@@ -207,7 +207,7 @@ func TestDeleteCardTracksNotesAndRefusesSchedules(t *testing.T) {
 	note("use make")
 	params := protocol.WorkspaceDeleteParams{WorkspaceID: string(w.ID)}
 	card := mustAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceDelete, params)
-	if got := cardLine(card, "Also deleted"); !strings.Contains(got, "1 team notes") {
+	if got := cardLine(card, "Also deletes"); !strings.Contains(got, "1 team notes") {
 		t.Fatalf("also deleted = %q, want the team notes counted", got)
 	}
 	note("run the linter")

@@ -207,10 +207,10 @@ func releaseCard(s *Server, ctx context.Context, req protocol.Request, c *protoc
 	}
 	c.Params, _ = json.Marshal(protocol.RunReleaseParams{RunID: run.ID, Sandbox: run.Sandbox.Instance})
 	card.Title, card.Confirm = "Free the sandbox", "Free the sandbox"
-	card.Lost = "Its running processes and terminals stop."
+	card.Lost = "its running processes and terminals stop."
 	card.Lines = append(card.Lines,
-		protocol.DailyLine{Label: "Freed", Value: "the sandbox, its running processes and terminals"},
-		protocol.DailyLine{Label: "Kept", Value: "the session, its checkout, branch and conversation"},
+		protocol.DailyLine{Label: "Frees", Value: "the sandbox, its running processes and terminals"},
+		protocol.DailyLine{Label: "Keeps", Value: "the session, its checkout, branch and conversation"},
 		protocol.DailyLine{Label: "Then", Value: "Resume starts a new sandbox."})
 	return card, nil
 }
@@ -326,7 +326,7 @@ func conversationCard(s *Server, ctx context.Context, req protocol.Request, c *p
 	card.Title, card.Confirm = "Retry the conversation", "Retry"
 	if p.Action == protocol.RunConversationNew {
 		card.Title, card.Confirm, effect = "Start a new conversation", "Start a new conversation", "Replaces it with a new conversation that starts with a brief of the old one. The sandbox is not touched."
-		card.Lost = "The old conversation is replaced."
+		card.Lost = "the old conversation is replaced."
 	}
 	if standard {
 		effect = "Starts the agent in place of the shell in its terminal."

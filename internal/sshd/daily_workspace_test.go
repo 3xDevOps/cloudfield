@@ -460,7 +460,7 @@ func TestDeleteCardCountsSessionsAndUnmergedWork(t *testing.T) {
 	e, w, runs := deleteEnv(t)
 	card := mustAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceDelete, protocol.WorkspaceDeleteParams{WorkspaceID: string(w.ID)})
 	if card.Lines[0].Label != "Unmerged work" || card.Lines[0].Value != "2 sessions have work on no branch the server knows is merged." ||
-		cardLine(card, "Sessions deleted") != "3, all ended" || card.Confirm != "Delete web" || card.Keep != "Keep it" || !strings.Contains(card.Lost, "its 3 sessions") {
+		cardLine(card, "Sessions it deletes") != "3, all ended" || card.Confirm != "Delete web" || card.Keep != "Keep it" || !strings.Contains(card.Lost, "its 3 sessions") {
 		t.Fatalf("card = %+v", card)
 	}
 	if card.Body == nil || len(card.Body.Rows) != 4 {

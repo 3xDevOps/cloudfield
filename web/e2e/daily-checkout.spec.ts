@@ -23,10 +23,10 @@ const removeCard: Card = {
     title: 'Remove 3 files',
     target: { kind: 'run', id: runID, label },
     lines: [{ label: 'Session', value: 'yours' }],
-    body: { kind: 'text', label: 'Files removed', text: removed.map((p, i) => `${p}, ${[812, 1430, 2266][i]} bytes`).join('\n') },
+    body: { kind: 'text', label: 'Files it removes', text: removed.map((p, i) => `${p}, ${[812, 1430, 2266][i]} bytes`).join('\n') },
     facts: [{ name: 'files_sha256', label: 'SHA-256 of the listed files', value: '0d6e8f1a3c5b7d9e2f4a6c8e0b2d4f6a' }],
     confirm: 'Remove 3 files',
-    lost: "The files are deleted from the session's checkout, with any change not committed.",
+    lost: "the files are deleted from the session's checkout, with any change not committed.",
   },
 }
 
@@ -68,7 +68,7 @@ test('a remove card and its line in the conversation name every path', async ({ 
 
   const assistant = page.locator('#assistant')
   const waiting = assistant.getByRole('group', { name: `Approve this action? ${removeCard.summary}` })
-  const input = waiting.getByRole('region', { name: /^Files removed/ })
+  const input = waiting.getByRole('region', { name: /^Files it removes/ })
   for (const path of removed) await expect(input).toContainText(path)
   await expect(waiting).toContainText(`Cannot be undone: ${removeCard.daily.lost}`)
   await expect(assistant.getByRole('group', { name: `Removing ${removed.join(', ')} in session ${runID}. Waiting for your approval` })).toBeVisible()

@@ -272,7 +272,7 @@ func TestDailyEnvironmentResetRechecksMember(t *testing.T) {
 	e, _, _ := newEnvironmentEnv(t)
 	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
 	card := mustEnvCard(t, e, protocol.DailyEnvironmentParams{Action: protocol.DailyEnvironmentReset})
-	if card.Card.Lost != "Deletes the sandbox, unsaved changes and your saved image." {
+	if card.Card.Lost != "deletes the sandbox, unsaved changes and your saved image." {
 		t.Errorf("reset card lost = %q", card.Card.Lost)
 	}
 	if _, perr := runEnvCard(t, e, bob.ID, card); perr == nil || !strings.Contains(perr.Message, "Not run:") {

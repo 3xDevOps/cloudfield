@@ -23,7 +23,7 @@ const pushCard = (runID: string): Card => ({
       { label: 'Head', value: '7c41e0d' },
       { label: 'To', value: 'origin (example/shop), branch cloudfield/fix-login-redirect' },
     ],
-    body: { kind: 'table', label: 'Commits pushed', rows: [['Commit', 'Subject'], ['5e2b8d4', 'Limit next to same-origin paths'], ['7c41e0d', 'Skip the login page as a redirect target']] },
+    body: { kind: 'table', label: 'Commits it pushes', rows: [['Commit', 'Subject'], ['5e2b8d4', 'Limit next to same-origin paths'], ['7c41e0d', 'Skip the login page as a redirect target']] },
     facts: [
       { name: 'branch', label: 'Branch', value: 'cloudfield/fix-login-redirect' },
       { name: 'head', label: 'Head commit', value: '7c41e0d' },
@@ -59,7 +59,7 @@ test('a card raised while the dashboard is open joins Needs you at once, and its
   await expect(assistant.getByLabel(`From your notification: ${card.summary}. Approve or decline below.`)).toBeFocused()
   // One ring, on the card's own edge.
   expect(await assistant.getByLabel(`From your notification: ${card.summary}. Approve or decline below.`).evaluate((ring) => getComputedStyle(ring).outlineOffset)).toBe('-2px')
-  await expect(shown.getByRole('region', { name: /Commits pushed/ })).toContainText('Skip the login page as a redirect target')
+  await expect(shown.getByRole('region', { name: /Commits it pushes/ })).toContainText('Skip the login page as a redirect target')
   expect(loads).toBe(1)
 })
 

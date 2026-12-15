@@ -228,7 +228,7 @@ func (s *Server) terminalCard(ctx context.Context, member domain.MemberID, c *en
 	if secretscreen.Text(saved) != saved {
 		return cannotShow(environmentMethod)
 	}
-	c.card.Lost = "Deletes the sandbox, unsaved changes and your saved image."
+	c.card.Lost = "deletes the sandbox, unsaved changes and your saved image."
 	c.card.Facts = []protocol.DailyFact{{Name: "saved_image", Label: "Saved image", Value: saved}, {Name: "running", Label: "Running", Value: running}, container, generation}
 	return nil
 }

@@ -376,12 +376,12 @@ func (s *Server) removeCard(ctx context.Context, member domain.MemberID, c *chec
 	if len(pinned) == 1 {
 		c.card.Title, c.card.Confirm = titled("Remove", pinned[0].Path, "a file"), "Remove file"
 	}
-	c.card.Lost = "The files are deleted from the session's checkout, with any change not committed."
+	c.card.Lost = "the files are deleted from the session's checkout, with any change not committed."
 	list := strings.Join(listed, "\n")
 	if len(list) > protocol.DailyEditMaxDiffBytes {
 		return invalidParams(fmt.Sprintf("The list of files is %d KiB; a card shows at most 32 KiB. Remove fewer files at once.", (len(list)+1023)/1024))
 	}
-	c.card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyText, Label: "Files removed", Text: list}
+	c.card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyText, Label: "Files it removes", Text: list}
 	c.card.Facts = fileFacts(pinned)
 	return nil
 }
@@ -449,7 +449,7 @@ func (s *Server) commitCard(ctx context.Context, member domain.MemberID, c *chec
 	c.p.Pin.Files = pinned
 	c.card.Title, c.card.Confirm = titled("Commit to", state.Branch, "a branch"), "Commit"
 	c.card.Lines = append(c.card.Lines, protocol.DailyLine{Label: "Head", Value: shortSHA(state.Head)}, protocol.DailyLine{Label: "Message", Value: p.Message})
-	c.card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyTable, Label: "Files committed", Rows: rows}
+	c.card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyTable, Label: "Files it commits", Rows: rows}
 	c.card.Facts = append(headFacts(*c.p.Pin.Expected), fileFacts(pinned)...)
 	return nil
 }
@@ -501,7 +501,7 @@ func (s *Server) pushCard(ctx context.Context, member domain.MemberID, c *checko
 	c.card.Lines = append(c.card.Lines,
 		protocol.DailyLine{Label: "Head", Value: shortSHA(state.Head)},
 		protocol.DailyLine{Label: "To", Value: fmt.Sprintf("%s (%s), branch %s", p.Target.Remote, p.Target.Repository, p.Target.HeadBranch)})
-	c.card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyTable, Label: "Commits pushed", Rows: rows}
+	c.card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyTable, Label: "Commits it pushes", Rows: rows}
 	c.card.Facts = append(headFacts(*c.p.Pin.Expected), protocol.DailyFact{Name: "commits", Label: "Commits to push", Value: strings.Join(shorts, " ")})
 	return nil
 }

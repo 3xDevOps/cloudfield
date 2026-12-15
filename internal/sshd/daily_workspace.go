@@ -57,7 +57,7 @@ const (
 	pushesHere         = "Sessions push here from their next push."
 	deleteOverCard     = "A delete card lists every session it deletes, and the %d sessions of %s do not fit on one. Delete %s from its page in the dashboard."
 	deleteHidden       = "%s in a workspace you cannot see, and a delete card lists every session it deletes. Delete %s from its page in the dashboard."
-	deleteLost         = "This deletes the workspace, its %d sessions, the work Cloudfield kept for them, its files, history and server repository. It cannot be undone. Members, their environments and the external repository stay."
+	deleteLost         = "this deletes the workspace, its %d sessions, the work Cloudfield kept for them, its files, history and server repository. It cannot be undone. Members, their environments and the external repository stay."
 	accessLost         = "%s loses access to %s. Their sessions there must be ended first."
 	accessKept         = "%s keeps access to %s as a super admin; this removes only their grant."
 	secretShown        = "%s: the card would show text shaped like a secret, so the Assistant cannot make this change. Make it yourself."
@@ -579,8 +579,8 @@ func (s *Server) deleteCard(ctx context.Context, a *adminCard, _ protocol.Worksp
 		card.Lines = append(card.Lines, protocol.DailyLine{Label: "Unmerged work", Value: fmt.Sprintf("%d sessions have work on no branch the server knows is merged.", unmerged)})
 	}
 	card.Lines = append(card.Lines,
-		protocol.DailyLine{Label: "Sessions deleted", Value: fmt.Sprintf("%d, all ended", len(runs))},
-		protocol.DailyLine{Label: "Also deleted", Value: also},
+		protocol.DailyLine{Label: "Sessions it deletes", Value: fmt.Sprintf("%d, all ended", len(runs))},
+		protocol.DailyLine{Label: "Also deletes", Value: also},
 		protocol.DailyLine{Label: "Members who lose it", Value: strings.Join(people, ", ")})
 	if len(runs) > 0 {
 		card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyTable, Label: "Sessions", Rows: rows}
