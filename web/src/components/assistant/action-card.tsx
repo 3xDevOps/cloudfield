@@ -10,7 +10,7 @@ import { RelativeTime } from '@/components/ui/relative-time'
 import { ToolValue } from '@/components/ui/session-blocks'
 import { StatusDot, type Tone, toneClasses } from '@/components/ui/status-dot'
 import { api } from '@/lib/api'
-import { actionSummary, isKnownAction, launchLine, preferenceFacts, readNoun, readSummary, watchLine, type ActionNames, type ActionState, type ActionTarget, type AssistantAction } from '@/lib/assistant-actions'
+import { actionSummary, isKnownAction, launchLine, preferenceFacts, readNoun, readSummary, refusedAgain, watchLine, type ActionNames, type ActionState, type ActionTarget, type AssistantAction } from '@/lib/assistant-actions'
 import { message } from '@/lib/format'
 import { runLabel } from '@/lib/status'
 import { cn } from '@/lib/utils'
@@ -167,7 +167,7 @@ export function ActionCard({ action }: { action: AssistantAction }) {
   const known = isKnownAction(action.tool)
   const facts = launchLine(action, names) ?? watchLine(action)
   const preference = preferenceFacts(action)
-  const retry = action.state === 'failed' || action.state === 'declined' || action.state === 'expired' || action.state === 'unfinished'
+  const retry = (action.state === 'failed' || action.state === 'declined' || action.state === 'expired' || action.state === 'unfinished') && !refusedAgain(action.error)
   const link = action.target && !gone && (action.target.route || action.target.url) ? action.target : undefined
   const shownError = action.error && !quiet.has(action.state) ? action.error : undefined
   return (

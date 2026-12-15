@@ -3,6 +3,7 @@ import type { AssistantActionRecord, AssistantConfirmation } from '@/lib/assista
 import type { DailyCard } from '@/lib/daily-card'
 import { phrases, readTools, toolMethods, toolRows } from '@/lib/assistant-tools'
 import { record, text, type Phrase } from '@/lib/assistant-tools/row'
+import refusals from '@/lib/assistant-refusals.json'
 import { routeFromQuery } from '@/lib/url-state'
 import type { SessionToolCall } from '@/lib/session-types'
 import type { SessionRow, Turn } from '@/store/session-rows'
@@ -209,6 +210,15 @@ function recordApproval(saved: AssistantActionRecord): Approval | undefined {
 /** The error of a call that stopped waiting for its card, which then runs on the server if approved. */
 function stoppedWaiting(error: string | undefined): boolean {
   return !!error && (error.includes('the turn ended before the member answered') || error.includes('context canceled'))
+}
+
+/**
+ * Whether the same call would be refused again, so retrying it is no use: its error is `<method>: ` then one of the
+ * server's whole fixed refusal sentences, which a Go test holds equal to what the server sends.
+ */
+export function refusedAgain(error: string | undefined): boolean {
+  const said = /^[a-z_]+(?:\.[a-z_]+)+: (.*)$/s.exec(error ?? '')
+  return !!said && refusals.includes(said[1]!)
 }
 
 function actionOutcome(
