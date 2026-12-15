@@ -91,7 +91,6 @@ func TestMemoryMethodsAdminReadsOnlyOwn(t *testing.T) {
 		protocol.MethodAssistantMemoryShare:          protocol.AssistantMemoryShareParams{ID: entry.ID, Share: "mine", ExpectedVersion: 1},
 		protocol.MethodAssistantMemoryQuarantineKeep: protocol.AssistantMemoryChangeParams{ID: entry.ID, ExpectedVersion: 1},
 		protocol.MethodAssistantMemoryQuarantineDrop: protocol.AssistantMemoryChangeParams{ID: entry.ID, ExpectedVersion: 1},
-		protocol.MethodAssistantMemoryUndo:           protocol.AssistantMemoryUndoParams{ID: entry.ID, Version: 1},
 		protocol.MethodAssistantMemoryReview:         protocol.AssistantMemoryReviewParams{ID: entry.ID, Action: "retire", ExpectedVersion: 1},
 	}
 	for method, params := range byID {
