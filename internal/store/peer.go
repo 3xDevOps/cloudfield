@@ -44,7 +44,7 @@ func (s PeerStore) inTx(ctx context.Context, fn func(*sql.Tx) error) (err error)
 	if err = conn.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&prior); err != nil {
 		return err
 	}
-	wait := min(prior, max(0, time.Until(deadline).Milliseconds()), 250)
+	wait := min(prior, max(0, time.Until(deadline).Milliseconds()), 50)
 	defer func() {
 		if _, resetErr := conn.ExecContext(context.WithoutCancel(ctx), fmt.Sprintf("PRAGMA busy_timeout=%d", prior)); resetErr != nil {
 			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
@@ -54,9 +54,13 @@ func (s PeerStore) inTx(ctx context.Context, fn func(*sql.Tx) error) (err error)
 	if _, err = conn.ExecContext(ctx, fmt.Sprintf("PRAGMA busy_timeout=%d", wait)); err != nil {
 		return err
 	}
+	// Retry only acquisition. The transaction body must run at most once.
 	tx, err := conn.BeginTx(ctx, nil)
-	if isBusy(err) {
-		return peer.ErrUnavailable
+	for isBusy(err) {
+		if wait == 0 || ctx.Err() != nil || !time.Now().Before(deadline) {
+			return peer.ErrUnavailable
+		}
+		tx, err = conn.BeginTx(ctx, nil)
 	}
 	if err != nil {
 		return err

@@ -288,8 +288,10 @@ func TestPeerBusyWriterHonorsLookupDeadline(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > 2*time.Second || err != nil || got.State != "unavailable" || got.ExpiresAt != nil {
 		t.Fatalf("busy writer: %v in %v, %v", got, elapsed, err)
 	}
+	resultCtx, stop := context.WithTimeout(t.Context(), 250*time.Millisecond)
+	defer stop()
 	start = time.Now()
-	got, err = s.Result(t.Context(), r.Binding, "prq-test")
+	got, err = s.Result(resultCtx, r.Binding, "prq-test")
 	if elapsed := time.Since(start); elapsed > 2*time.Second || err != nil || got.State != "unavailable" || got.Answer != nil {
 		t.Fatalf("busy result: %v in %v, %v", got, elapsed, err)
 	}
@@ -299,5 +301,32 @@ func TestPeerBusyWriterHonorsLookupDeadline(t *testing.T) {
 	var requests int
 	if err = f.db.QueryRow("SELECT count(*) FROM peer_request").Scan(&requests); err != nil || requests != 0 {
 		t.Fatalf("requests after timeout: %d, %v", requests, err)
+	}
+}
+
+func TestPeerBusyFinishKeepsOneAnswer(t *testing.T) {
+	f := setup(t)
+	s := f.service()
+	f.run(t, "run-live", false)
+	r := f.request("owner_of", peer.Subject{Run: "run-live"})
+	released := make(chan error, 1)
+	s.Controller = func(context.Context, domain.RunID) (domain.MemberID, error) {
+		writer := f.tx(t, false)
+		time.AfterFunc(450*time.Millisecond, func() { released <- writer.Rollback() })
+		return f.owner, nil
+	}
+	got, err := s.Ask(t.Context(), r.Binding, r.Request)
+	select {
+	case releaseErr := <-released:
+		if releaseErr != nil {
+			t.Fatal(releaseErr)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("writer release deadline")
+	}
+	again, retryErr := s.Ask(t.Context(), r.Binding, r.Request)
+	if err != nil || retryErr != nil || got.ID != again.ID || got.Answer == nil || again.Answer == nil ||
+		got.State != "answered" || again.State != "answered" || string(got.Answer.Facts) != string(again.Answer.Facts) {
+		t.Fatalf("original %+v, %v, retry %+v, %v", got, err, again, retryErr)
 	}
 }
