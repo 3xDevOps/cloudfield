@@ -16,10 +16,11 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Grant store | landed, in `7a6950725` | 0 | 2 done | 0 |
 | Setup | landed, in `7a6950725` | 0 | 2 and design done | 0 |
 | Main merge (M1) | landed, `7a6950725` | 0 | none: a merge | 0 |
-| Setup rules and production wiring | `61bce4251` (wiring), rule writer not pushed | 0 | not reviewed | 3-4 |
-| Widening writer, store side | not pushed | 0 | not reviewed | 3-4 |
-| Home view | `9a9982bb3` | 3 | round 2 on the kept-checkout range, then the security pass | 4-6 |
-| Carried sets and owner request | `54acf30f9`, rework not pushed | 5 | read rule: rework, then round 2, then the security pass | 9-12 |
+| Setup rules, store side | `f12290719` | 14, triage owed | round 1 done by two readers | 4-6 |
+| Widening writer, store side | `8fe565455` | counted in the row above | round 1 done by two readers | with the row above |
+| Setup: production wiring and rules half | `fb92ab20c` | 0 | not reviewed; waits on the rule writer | 2-3 after it |
+| Home view | `1d3ab4d7f` | 10 on the kept-checkout reset, triage owed; earlier ranges 0 | round 1 of the reset done by two readers; round 2 of its fixes, then the security pass | 6-8 |
+| Carried sets and owner request | `54acf30f9`, rework not pushed | 5 fixed locally, in its landing run | read rule: round 2 next, then the security pass | 8-11 |
 
 Migrations on the release branch, by position: main v173 to v175, grant store
 v176, setup v177. They move behind W1's when it merges.
@@ -31,6 +32,7 @@ v176, setup v177. They move behind W1's when it merges.
 | 35 | in chat | in chat | waits on the owner |
 | 39 | in chat | in chat | open |
 | 43 | May `assistant-carry-answers` take effect on a server where the rules gate is not live? | No: carry answers takes effect only where the rules gate is live, and the server says so when the option is set. Until ruled, the setup screen shows "Ask me first about" only while the gate is live. | open |
+| 45 | in chat | in chat | open |
 | 44 | Where do a widening rule's classes live: a table beside the rule, or a field of the rule's predicate? | A table beside the rule, in this release's own migration; moved to the predicate before widenings ship if the rules' owner prefers it. | with the rules' owner |
 
 ## Wording awaiting a ruling
@@ -126,6 +128,19 @@ a ruling.
 66. `[!]` Show: "ceiling    v4 answer_routine (by <member id> 2026-12-20) answer.permissions, answer.questions, observe"
 67. `[!]` Show: "paused     workspace <id> since 2026-12-20 10:02 by <member id> via dashboard"
 68. `[!]` Pause: "paused workspace <id> since <time> by <member id> via cli: nothing is done alone until it is resumed"; resume: "resumed: the Assistants' grants apply again" or "not paused"
+
+### Kept checkout after a carried sandbox
+
+71. `[!]` Timeline note: "Removed from this session's git settings after its carried sandbox: <keys and paths>; and N more."
+72. `[!]` In that note: ".lfsconfig in the work tree differs from the base commit"
+73. `[!]` Guide: "The first start of a session as an ordinary session after a carried sandbox gives each checkout it keeps the `.git/config` a new checkout of the session gets [...] Nothing a carried session wrote there runs, or decides where git sends your credentials, in the ordinary session. A timeline note names the keys and paths removed, never their values." The whole paragraph is in `docs/security.md` on `cloudfield/c1b-home-view`; its list of what is removed will change with the round's fixes.
+74. Error: "guest: set up checkouts: the VM's helper did not reset the git settings of checkout <key>"
+
+### Setup, added since
+
+75. `[!]` Refusal: "assistant.setup.save: this server does not check Ask me first rules, so none can be saved"
+76. `[!]` Guide, end of the setup sentence: "and, where it checks your rules, what it always asks you first"
+77. Buttons: "All rules", "Cancel"
 
 ### Held push
 
