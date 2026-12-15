@@ -3626,6 +3626,12 @@ ALTER TABLE workspaces ADD COLUMN branch_prefix TEXT;
 	`
 ALTER TABLE runs ADD COLUMN last_used_at INTEGER;
 `,
+	// v166: the member's assistant conversation called a read behind
+	// assistant-access, which keeps a connector from asking in it whether
+	// the option is on or not (store/assistant.go); a reset clears it.
+	`
+ALTER TABLE assistant_sessions ADD COLUMN outside_read INTEGER NOT NULL DEFAULT 0;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

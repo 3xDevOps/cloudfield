@@ -133,6 +133,35 @@ func TestConnectorPromptIsRefusedOnAMarkedConversation(t *testing.T) {
 	w.until(e.ID, protocol.AssistantQueueDone)
 }
 
+// TestConnectorStaysRefusedWithAccessTurnedOff: a conversation that read
+// outside text keeps refusing a connector's prompt after the server
+// restarts with assistant-access off; a new one lets it.
+func TestConnectorStaysRefusedWithAccessTurnedOff(t *testing.T) {
+	w := newAccessQueueWorld(t)
+	member := w.running("k0", Door(protocol.AssistantDoorPhone))
+	if err := w.call(testRead); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.svc.Cancel(t.Context(), w.member); err != nil {
+		t.Fatal(err)
+	}
+	w.until(member.ID, protocol.AssistantQueueFailed)
+	w.crash()
+	w.access = false
+	w.start()
+	if _, err := w.svc.Prompt(t.Context(), w.member, "run echo hi", "k1", nil, chatGPT()); !errors.Is(err, ErrConversationRead) {
+		t.Fatalf("connector prompt on a marked conversation with access off = %v, want refused", err)
+	}
+	if _, err := w.svc.Reset(t.Context(), w.member); err != nil {
+		t.Fatal(err)
+	}
+	e, err := w.svc.Prompt(t.Context(), w.member, "run echo hi", "k2", nil, chatGPT())
+	if err != nil {
+		t.Fatalf("connector prompt in a new conversation = %v", err)
+	}
+	w.until(e.ID, protocol.AssistantQueueDone)
+}
+
 // TestConnectorPromptQueuedBeforeAReadIsRefusedWhenSent: a connector's
 // prompt queued behind the member's turn fails when its turn would start,
 // once that member turn read outside text.
