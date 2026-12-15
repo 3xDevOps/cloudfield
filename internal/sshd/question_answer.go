@@ -98,6 +98,9 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 	if perr != nil {
 		return nil, perr
 	}
+	if perr = s.dailyAnswerAuthority(ctx, member, raw, q); perr != nil {
+		return nil, perr
+	}
 	answer := store.QuestionAnswer{ID: q.ID, OptionID: p.OptionID, Text: p.Text, By: member, Device: connDevice(ctx)}
 	if perr = s.connectorQuestionRefusal(ctx, q, &answer); perr != nil {
 		return nil, perr

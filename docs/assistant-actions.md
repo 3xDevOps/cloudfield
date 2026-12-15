@@ -108,3 +108,84 @@ When the call runs, the server also refuses:
 - `run.republish` from the Assistant unless it is the call of a card you
   approved for that session:
   `run.republish: the Assistant runs this only from a card you approve in the Cloudfield app`.
+
+## Questions and launches
+
+These need the server options `assistant-access` and `assistant-actions`
+([assistant.md](assistant.md#what-it-does-on-a-card)).
+
+### Launch on a branch, with an effort or a tool-request choice
+
+With `assistant-actions` on, the Assistant's `aether_launch_session` also
+takes:
+
+| Field | Takes |
+|---|---|
+| `effort` | One of the agent's `effort_levels`, as `aether_launch_options` lists them |
+| `branch` | The session's branch name, used as typed, at most 200 bytes |
+| `permission_prompts` | `ask` or `allow`, for the tool requests of an Enhanced session |
+
+A launch that names `branch` or `permission_prompts` runs only from its
+card, after you tap **Approve**: no approval rule, grant or auto-approval
+passes it, and its card offers no **Always approve**. The card shows the
+branch, the effort, the choice and the whole task. For `allow` it reads
+"Always allow: Cloudfield answers this session's tool requests, and its
+subsessions', with allow once, without asking you" and warns "This session
+will run tools without asking you." A launch that names `effort` alone
+passes a rule whose key names the same effort, as before.
+
+The server refuses `login`, `limits` and `cached_base` from the Assistant:
+
+```text
+run.launch: login, limits and cached_base are not accepted from the Assistant; launch from the dashboard or `cfd session` to set them
+```
+
+An effort the agent does not list, and a branch over 200 bytes, are
+refused before any card:
+
+```text
+run.launch: effort max is not one of Claude Code's levels: low, medium, high
+run.launch: branch is 201 bytes; a branch name takes at most 200 bytes
+```
+
+Every other rule for a branch name is the server's when the launch runs;
+its refusal, such as a branch that already exists, is the card's outcome.
+
+### Answer a session's question
+
+With `assistant-actions` on, the Assistant answers a question that is open
+in Needs you on a card, whether or not you use grants. The card shows the
+question, the answer (an option as `id · label`, or the words whole), where
+the answer goes (the session's next prompt, its inbox, or the session it
+reports to) and that it is sent as your answer. A question that already took
+its default says the answer arrives late. **Send answer** runs it.
+
+The Assistant does not answer, even on a card:
+
+- a question for a person:
+  `question.answer: question <id> is for a person, so the Assistant cannot answer it, even on a card; open it in Needs you: <link>`.
+- a question on a session another member controls:
+  `question.answer: session <id> is <name>'s to answer now; ask them, or take control in the dashboard`.
+- words over 4096 bytes.
+
+If where the answer goes changed between the card and **Send answer**,
+nothing runs:
+`Nothing was run: Goes to changed after the card was made. It was <before>; it is now <after>.`
+
+### Follow up on a session
+
+The tool `aether_session_follow_up` takes an `action`; every action is a
+card you approve, and no approval rule, grant or auto-approval passes it.
+
+| Action | Takes | Calls | Button |
+|---|---|---|---|
+| `mark_reviewed` | `run_id`, `outcome` `complete`, `later` or `not-yet` | `run.review` | **Mark reviewed** |
+| `dismiss_question` | `question_id` of a question open in Needs you | `question.dismiss` | **Dismiss question** |
+| `side_ask` | `run_id`, `question` | `run.side.ask`, answered by the session's own agent | **Ask** |
+| `resolve_message` | `message_id`, `outcome` `done` or `deleted` | `run.room.resolve` | **Mark resolved** |
+| `take_back_message` | `message_id` of a message you posted | `run.room.take_back` | **Take back** |
+
+`mark_reviewed` with `complete` closes only a session whose reported
+success awaits review; any other is refused:
+`run.review complete: session <id> has no reported success awaiting review`.
+`run.side.ask` from the Assistant refuses `use_assistant`.

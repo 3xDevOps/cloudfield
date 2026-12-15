@@ -43,7 +43,8 @@ func TestDailyMethodsAreNotFoundWhileActionsAreOff(t *testing.T) {
 }
 
 // TestDailyMethodsAreConfirmed: with both options on, every method behind
-// assistant-actions is confirmed; an op calling one is marked Daily and
+// assistant-actions is confirmed; an op the assistant offers that calls one
+// is marked Daily and
 // Access, and a Daily op calls only those.
 func TestDailyMethodsAreConfirmed(t *testing.T) {
 	on := &Server{Access: true, Actions: true}
@@ -54,7 +55,7 @@ func TestDailyMethodsAreConfirmed(t *testing.T) {
 	}
 	for _, o := range ops.Ops {
 		daily := slices.ContainsFunc(o.Methods, func(m string) bool { return dailyMethods[m] })
-		if daily && (!o.Daily || !o.Access) {
+		if daily && o.Tier != ops.TierNone && (!o.Daily || !o.Access) {
 			t.Errorf("%s calls a method behind assistant-actions but is listed while it is off", o.Name)
 		}
 		if o.Daily && slices.ContainsFunc(o.Methods, func(m string) bool { return !dailyMethods[m] }) {

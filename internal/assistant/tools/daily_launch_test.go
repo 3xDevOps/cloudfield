@@ -1,0 +1,153 @@
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+)
+
+// agentsCaller answers agent.list with one agent and the rest as
+// fakeCaller does.
+type agentsCaller struct{ fakeCaller }
+
+func (c *agentsCaller) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
+	if method == protocol.MethodAgentList {
+		_, _ = c.fakeCaller.Call(ctx, method, params)
+		return json.RawMessage(`{"agents":[{"name":"claude","display_name":"Claude Code","effort_levels":["low","medium","high"]}]}`), nil
+	}
+	return c.fakeCaller.Call(ctx, method, params)
+}
+
+// dailyLaunchCard dispatches an Assistant run.launch with p on a server whose
+// assistant-actions option is actions, and returns the card it raised.
+func dailyLaunchCard(t *testing.T, actions bool, p protocol.RunLaunchParams) (*protocol.AssistantConfirmation, *protocol.Error, *agentsCaller) {
+	t.Helper()
+	fc := &agentsCaller{}
+	var card *protocol.AssistantConfirmation
+	s := &Server{Caller: fc, Member: "m1", Access: actions, Actions: actions, Confirm: func(_ context.Context, c protocol.AssistantConfirmation) error {
+		card = &c
+		return nil
+	}}
+	raw, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, perr, _ := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunLaunch, Params: raw})
+	return card, perr, fc
+}
+
+func ranLaunch(fc *agentsCaller) bool {
+	for _, m := range fc.called() {
+		if m == protocol.MethodRunLaunch {
+			return true
+		}
+	}
+	return false
+}
+
+// TestDailyLaunchRefusesLoginLimitsCachedBaseFromAssistant: with
+// assistant-actions on, a launch naming a login, limits or a cached base is
+// refused before any card.
+func TestDailyLaunchRefusesLoginLimitsCachedBaseFromAssistant(t *testing.T) {
+	want := "run.launch: login, limits and cached_base are not accepted from the Assistant; launch from the dashboard or `cfd session` to set them"
+	for _, p := range []protocol.RunLaunchParams{
+		{Login: "default"},
+		{Limits: &protocol.RunLimits{Pids: 10}},
+		{CachedBase: "0123456789abcdef0123456789abcdef01234567"},
+	} {
+		p.WorkspaceID, p.Harness, p.Task = "ws-1", "claude", "t"
+		card, perr, fc := dailyLaunchCard(t, true, p)
+		if perr == nil || perr.Code != protocol.CodeDenied || perr.Message != want || card != nil || ranLaunch(fc) {
+			t.Fatalf("launch %+v = %v, card %v; want %q before any card", p, perr, card, want)
+		}
+	}
+}
+
+// TestDailyLaunchCardRefusesUnknownEffort: an effort the agent does not
+// list is refused before any card, naming its levels.
+func TestDailyLaunchCardRefusesUnknownEffort(t *testing.T) {
+	card, perr, fc := dailyLaunchCard(t, true, protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Task: "t", Effort: "max"})
+	want := "run.launch: effort max is not one of Claude Code's levels: low, medium, high"
+	if perr == nil || perr.Code != protocol.CodeInvalidParams || perr.Message != want || card != nil || ranLaunch(fc) {
+		t.Fatalf("launch with effort max = %v, card %v; want %q", perr, card, want)
+	}
+	if card, perr, _ = dailyLaunchCard(t, true, protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Task: "t", Effort: "high"}); perr != nil || card == nil {
+		t.Fatalf("launch with effort high = %v, card %v", perr, card)
+	}
+}
+
+// TestDailyLaunchCardRefusesLongBranch: a branch over 200 bytes, or blank,
+// is refused before any card.
+func TestDailyLaunchCardRefusesLongBranch(t *testing.T) {
+	for branch, want := range map[string]string{
+		strings.Repeat("b", 201): "run.launch: branch is 201 bytes; a branch name takes at most 200 bytes",
+		"   ":                    "run.launch: branch is blank; leave it out to let the session name its branch",
+	} {
+		card, perr, fc := dailyLaunchCard(t, true, protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Task: "t", Branch: branch})
+		if perr == nil || perr.Code != protocol.CodeInvalidParams || perr.Message != want || card != nil || ranLaunch(fc) {
+			t.Fatalf("launch with branch %q = %v, card %v; want %q", branch, perr, card, want)
+		}
+	}
+	if card, perr, _ := dailyLaunchCard(t, true, protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Task: "t", Branch: strings.Repeat("b", 200)}); perr != nil || card == nil {
+		t.Fatalf("launch with a 200-byte branch = %v, card %v", perr, card)
+	}
+}
+
+// TestDailyLaunchCardSwitchOff: with assistant-actions off a launch's card
+// is the one it is without the option.
+func TestDailyLaunchCardSwitchOff(t *testing.T) {
+	p := protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Mode: "acp", NoFallback: true, Task: "fix it", Effort: "max", Limits: &protocol.RunLimits{Pids: 10}}
+	card, perr, _ := dailyLaunchCard(t, false, p)
+	if perr != nil || card == nil {
+		t.Fatalf("launch with the option off = %v, card %v", perr, card)
+	}
+	if want := `Launch claude (acp, effort max) in shop, no fallback: "fix it"`; card.Summary != want {
+		t.Fatalf("card = %q, want %q", card.Summary, want)
+	}
+	if card.Daily != nil {
+		t.Fatalf("card with the option off has a daily card: %+v", card.Daily)
+	}
+}
+
+// TestDailyLaunchCardShowsBranchEffortAndPromptsWhole: a launch naming
+// branch or permission_prompts shows each whole beside its effort and its
+// whole task, and says in plain words what Always allow does.
+func TestDailyLaunchCardShowsBranchEffortAndPromptsWhole(t *testing.T) {
+	task := "Fix the login flake\n\nSteps:\n1. reproduce " + strings.Repeat("x", 300)
+	branch := "fix/" + strings.Repeat("login-flake-", 16)
+	card, perr, _ := dailyLaunchCard(t, true, protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Mode: "acp", NoFallback: true, Task: task,
+		Effort: "high", Branch: branch, PermissionPrompts: protocol.PermissionPromptsAllow})
+	if perr != nil || card == nil || card.Daily == nil {
+		t.Fatalf("card-only launch = %v, card %+v", perr, card)
+	}
+	d := card.Daily
+	if d.Title != "Launch Claude Code in shop" || d.Body == nil || d.Body.Text != task || d.Body.Label != "Task" {
+		t.Fatalf("daily card = %+v", d)
+	}
+	want := []protocol.DailyLine{{Label: "Launch", Value: "Launch claude (acp, effort high) in shop, no fallback"}, {Label: "Effort", Value: "high"}, {Label: "Branch", Value: branch},
+		{Label: "Tool requests", Value: "Always allow: Cloudfield answers this session's tool requests, and its subsessions', with allow once, without asking you"}}
+	if len(d.Lines) != len(want) {
+		t.Fatalf("lines = %+v, want %+v", d.Lines, want)
+	}
+	for i := range want {
+		if d.Lines[i] != want[i] {
+			t.Fatalf("line %d = %+v, want %+v", i, d.Lines[i], want[i])
+		}
+	}
+	if d.Warning != "This session will run tools without asking you." || d.Confirm != "Launch" {
+		t.Fatalf("warning %q, confirm %q", d.Warning, d.Confirm)
+	}
+	if !strings.Contains(card.Summary, branch) || !strings.Contains(card.Summary, "tool requests always allowed") {
+		t.Fatalf("summary = %q", card.Summary)
+	}
+	card, perr, _ = dailyLaunchCard(t, true, protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Task: "t", PermissionPrompts: protocol.PermissionPromptsAsk})
+	if perr != nil || card.Daily == nil || card.Daily.Lines[len(card.Daily.Lines)-1].Value != "Ask me: tool requests in this session wait for you" {
+		t.Fatalf("ask launch = %v, card %+v", perr, card)
+	}
+	if card, perr, _ = dailyLaunchCard(t, true, protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Task: "t", Effort: "high"}); perr != nil || card.Daily != nil {
+		t.Fatalf("effort-only launch = %v, daily %+v", perr, card.Daily)
+	}
+}

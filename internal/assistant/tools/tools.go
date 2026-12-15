@@ -293,7 +293,7 @@ func (s *Server) dispatch(ctx context.Context, req protocol.Request) (_ json.Raw
 		}
 		req.Params = params
 	}
-	if req.Method == protocol.MethodQuestionAnswer {
+	if req.Method == protocol.MethodQuestionAnswer && !s.Actions {
 		if rpcErr := s.answersQuestions(ctx); rpcErr != nil {
 			slog.Info("assistant tool", "method", req.Method, "tier", tier, "outcome", "no_grants")
 			return nil, rpcErr, received
@@ -588,6 +588,9 @@ func (s *Server) summarize(ctx context.Context, req protocol.Request, c *protoco
 		c.Summary = "Save your environment as a new image; new sessions and terminals start from it"
 		return nil
 	case protocol.MethodRunLaunch:
+		if s.Actions {
+			return s.summarizeDailyLaunch(ctx, req, c)
+		}
 		return s.summarizeLaunch(ctx, req, c)
 	case protocol.MethodTemplateLaunch:
 		return s.summarizeTemplate(ctx, req, c)
@@ -609,6 +612,9 @@ func (s *Server) summarize(ctx context.Context, req protocol.Request, c *protoco
 	case protocol.MethodRunInputRespond:
 		return s.summarizeRespond(ctx, req, c)
 	case protocol.MethodQuestionAnswer:
+		if s.Actions {
+			return s.summarizeDailyAnswer(ctx, req, c)
+		}
 		return s.summarizeAnswer(ctx, req, c)
 	case protocol.MethodRunRoomPost:
 		p, err := protocol.DecodeParams[protocol.RunRoomPostParams](req.Params)
