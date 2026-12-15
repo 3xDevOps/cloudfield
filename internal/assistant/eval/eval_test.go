@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 )
 
 func envOr(key, def string) string {
@@ -76,29 +78,39 @@ func TestAssistantEval(t *testing.T) {
 		return md
 	}
 	deadline, hasDeadline := t.Deadline()
-	for _, s := range picked {
-		for n := 1; n <= runs; n++ {
-			wg.Add(1)
-			slots <- struct{}{}
-			go func() {
-				defer wg.Done()
-				defer func() { <-slots }()
-				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-				defer cancel()
-				if hasDeadline {
-					var stop context.CancelFunc
-					ctx, stop = context.WithDeadline(ctx, deadline.Add(-time.Minute))
-					defer stop()
-				}
-				r := RunOnce(ctx, agent, s, n)
-				mu.Lock()
-				results = append(results, r)
-				write()
-				mu.Unlock()
-			}()
+	for _, images := range []bool{false, true} {
+		seen := ""
+		if images {
+			seen = "1"
 		}
+		t.Setenv(coordtransport.AssistantImagesEnv, seen)
+		for _, s := range picked {
+			if s.Images != images {
+				continue
+			}
+			for n := 1; n <= runs; n++ {
+				wg.Add(1)
+				slots <- struct{}{}
+				go func() {
+					defer wg.Done()
+					defer func() { <-slots }()
+					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+					defer cancel()
+					if hasDeadline {
+						var stop context.CancelFunc
+						ctx, stop = context.WithDeadline(ctx, deadline.Add(-time.Minute))
+						defer stop()
+					}
+					r := RunOnce(ctx, agent, s, n)
+					mu.Lock()
+					results = append(results, r)
+					write()
+					mu.Unlock()
+				}()
+			}
+		}
+		wg.Wait()
 	}
-	wg.Wait()
 
 	t.Logf("results written to %s\n%s", out, write())
 }
