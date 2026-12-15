@@ -42,6 +42,11 @@ cfd gui --json        # print one JSON line, then keep serving
 cfd gui --server prod # serve a named link profile (cfd link --name)
 ```
 
+Run `cloudfield unlink prod` to remove the named link `prod` from this
+computer. It prints `Removed saved link "prod" from this computer.`
+The default link, other names, clones and server membership stay in place.
+If the dashboard was using that name, restart it to use the default link.
+
 A dashboard on a named `--port` keeps nothing in the browser (no saved
 snapshot, New session draft or terminal history), because another program can
 listen on that port later. Without `--port`, the gateway reports
