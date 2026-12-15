@@ -90,6 +90,10 @@ type Config struct {
 	// NoTailnetSignIn refuses sign-in by tailnet login while WhoIs still
 	// checks hosts.
 	NoTailnetSignIn bool
+	// TailnetNodeID is the server's own stable tailnet node ID, read once
+	// at startup; empty when unknown, which admits no tailnet dashboard
+	// request as a person at a device of theirs (PersonPresent).
+	TailnetNodeID string
 	// TailnetHostname is the server's MagicDNS name, discovered once at
 	// startup by the reachability package; empty when the server is not
 	// on a tailnet. Reported verbatim by server.info.

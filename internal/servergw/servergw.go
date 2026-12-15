@@ -91,15 +91,22 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *Gateway) member(r *http.Request) (*domain.Member, error) {
+	m, _, err := g.node(r)
+	return m, err
+}
+
+// node is the member behind r and the stable ID of the tailnet node it
+// came from.
+func (g *Gateway) node(r *http.Request) (*domain.Member, string, error) {
 	ctx, cancel := context.WithTimeout(r.Context(), identityTimeout)
 	defer cancel()
-	return g.ssh.TailnetMember(ctx, r.RemoteAddr)
+	return g.ssh.TailnetNode(ctx, r.RemoteAddr)
 }
 
 // authorize resolves every request afresh so revocation follows the tailnet
 // immediately, with no session to outlive it.
 func (g *Gateway) authorize(r *http.Request, _ bool) (webgate.Backend, *webgate.Refusal) {
-	m, err := g.member(r)
+	m, node, err := g.node(r)
 	var notMember *sshd.NotMemberError
 	if errors.As(err, &notMember) {
 		return nil, &webgate.Refusal{
@@ -125,7 +132,7 @@ func (g *Gateway) authorize(r *http.Request, _ bool) (webgate.Backend, *webgate.
 			},
 		}
 	}
-	return backend{local: g.ssh.Local(m.ID)}, nil
+	return backend{local: g.ssh.TailnetLocal(m.ID, node)}, nil
 }
 
 // Done is closed when every tailnet listener has died with an error.

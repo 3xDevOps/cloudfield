@@ -46,6 +46,8 @@ func NewTailscale(socketPath string) *Tailscale {
 
 // Node is what the local tailscaled reports about this machine.
 type Node struct {
+	// ID is the node's stable Tailscale node ID.
+	ID string
 	// DNSName is the MagicDNS name without its trailing dot.
 	DNSName string
 	// Addrs are the node's tailnet addresses, IPv4 and IPv6.
@@ -66,6 +68,7 @@ func (t *Tailscale) Self(ctx context.Context) (Node, error) {
 	}
 	var st struct {
 		Self struct {
+			ID           string
 			DNSName      string
 			TailscaleIPs []netip.Addr
 		}
@@ -84,7 +87,7 @@ func (t *Tailscale) Self(ctx context.Context) (Node, error) {
 	if tailnet == "" {
 		tailnet = st.MagicDNSSuffix
 	}
-	return Node{DNSName: name, Addrs: st.Self.TailscaleIPs, CertDomains: st.CertDomains, Tailnet: tailnet}, nil
+	return Node{ID: st.Self.ID, DNSName: name, Addrs: st.Self.TailscaleIPs, CertDomains: st.CertDomains, Tailnet: tailnet}, nil
 }
 
 // Certificate fetches the node's HTTPS certificate and key for domain

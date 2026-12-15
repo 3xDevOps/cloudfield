@@ -35,10 +35,6 @@ const (
 	maxRuleReason = 300
 )
 
-// personPresent reports whether the call behind ctx is a person at a
-// signed-in device: what ending or relaxing a rule needs.
-func personPresent(ctx context.Context) bool { return connDevice(ctx) != "" }
-
 func init() {
 	ruleMethod(protocol.MethodMemberRulesList, (*Server).rulesList)
 	ruleMethod(protocol.MethodMemberRulesRead, (*Server).rulesRead)
@@ -105,12 +101,11 @@ func ruleError(method string, err error) *protocol.Error {
 	return perr
 }
 
-func actorOf(ctx context.Context) store.RuleActor {
-	via := string(domain.ViaFrom(ctx))
-	if via == "" {
-		via = "cloudfield"
-	}
-	return store.RuleActor{Via: via, Device: string(connDevice(ctx))}
+// actorOf is who changed a rule: the device or tailnet node of the person
+// present, if any.
+func (s *Server) actorOf(ctx context.Context) store.RuleActor {
+	device, _ := s.PersonPresent(ctx)
+	return store.RuleActor{Via: "cloudfield", Device: device}
 }
 
 func (s *Server) rulesList(svc MemberRuleService, ctx context.Context, member domain.MemberID, p protocol.RulesListParams) (any, error) {
@@ -214,7 +209,7 @@ func (s *Server) typedRule(ctx context.Context, member domain.MemberID, words, r
 	case len([]rune(reason)) > maxRuleReason:
 		return store.RuleWrite{}, &memberrule.FieldError{Field: "reason", Reason: "is longer than 300 characters"}
 	}
-	w := store.RuleWrite{Member: member, Words: words, Source: "settings", SaidAt: now, Reason: reason, Actor: actorOf(ctx)}
+	w := store.RuleWrite{Member: member, Words: words, Source: "settings", SaidAt: now, Reason: reason, Actor: s.actorOf(ctx)}
 	if reason != "" {
 		w.ReasonBy = "person"
 	}
@@ -255,7 +250,7 @@ func (s *Server) rulesEdit(svc MemberRuleService, ctx context.Context, member do
 	if !svc.MemoryOn() {
 		return nil, errMemoryOff
 	}
-	if !personPresent(ctx) {
+	if _, ok := s.PersonPresent(ctx); !ok {
 		return nil, errNoDevice
 	}
 	old, err := svc.GetMemberRule(ctx, member, p.ID)
@@ -314,7 +309,7 @@ func (s *Server) rulesEdit(svc MemberRuleService, ctx context.Context, member do
 func (s *Server) rulesSetState(svc MemberRuleService, ctx context.Context, member domain.MemberID, p protocol.RulesSetStateParams) (any, error) {
 	switch p.State {
 	case "off":
-		if !personPresent(ctx) {
+		if _, ok := s.PersonPresent(ctx); !ok {
 			return nil, errNoDevice
 		}
 	case "active":
@@ -324,7 +319,7 @@ func (s *Server) rulesSetState(svc MemberRuleService, ctx context.Context, membe
 	default:
 		return nil, &memberrule.FieldError{Field: "state", Reason: p.State + " is not off or active"}
 	}
-	r, err := svc.SetMemberRuleState(ctx, member, p.ID, p.ExpectedChangedAt, p.State, actorOf(ctx), time.Now().UTC())
+	r, err := svc.SetMemberRuleState(ctx, member, p.ID, p.ExpectedChangedAt, p.State, s.actorOf(ctx), time.Now().UTC())
 	if err != nil {
 		return nil, err
 	}
@@ -335,10 +330,10 @@ func (s *Server) rulesUndo(svc MemberRuleService, ctx context.Context, member do
 	if !svc.MemoryOn() {
 		return nil, errMemoryOff
 	}
-	if !personPresent(ctx) {
+	if _, ok := s.PersonPresent(ctx); !ok {
 		return nil, errNoDevice
 	}
-	r, restored, err := svc.UndoMemberRule(ctx, member, p.ID, actorOf(ctx), time.Now().UTC())
+	r, restored, err := svc.UndoMemberRule(ctx, member, p.ID, s.actorOf(ctx), time.Now().UTC())
 	if err != nil {
 		return nil, err
 	}
@@ -352,10 +347,10 @@ func (s *Server) rulesUndo(svc MemberRuleService, ctx context.Context, member do
 }
 
 func (s *Server) rulesLiftHold(svc MemberRuleService, ctx context.Context, member domain.MemberID, p protocol.MemberRuleIDParams) (any, error) {
-	if !personPresent(ctx) {
+	if _, ok := s.PersonPresent(ctx); !ok {
 		return nil, errNoDevice
 	}
-	r, err := svc.LiftRuleHold(ctx, member, p.ID, actorOf(ctx))
+	r, err := svc.LiftRuleHold(ctx, member, p.ID, s.actorOf(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -366,10 +361,10 @@ func (s *Server) rulesRemove(svc MemberRuleService, ctx context.Context, member 
 	if !svc.MemoryOn() {
 		return nil, errMemoryOff
 	}
-	if !personPresent(ctx) {
+	if _, ok := s.PersonPresent(ctx); !ok {
 		return nil, errNoDevice
 	}
-	r, err := svc.RemoveLapsedRule(ctx, member, p.ID, actorOf(ctx), time.Now().UTC())
+	r, err := svc.RemoveLapsedRule(ctx, member, p.ID, s.actorOf(ctx), time.Now().UTC())
 	if err != nil {
 		return nil, err
 	}
