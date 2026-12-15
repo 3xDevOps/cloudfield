@@ -3701,6 +3701,11 @@ CREATE TABLE assistant_wakes (
 	cards TEXT NOT NULL DEFAULT '[]',
 	seen_at INTEGER,
 	attempt INTEGER NOT NULL DEFAULT 0,
+	claim_seq INTEGER NOT NULL DEFAULT 0,
+	stop_state TEXT NOT NULL DEFAULT '' CHECK (stop_state IN ('', 'cancelled', 'stopped')),
+	stop_reason TEXT NOT NULL DEFAULT '',
+	notice TEXT NOT NULL DEFAULT '',
+	noticed_at INTEGER,
 	CHECK ((state IN ('running', 'done', 'stopped')) = (sent_at IS NOT NULL) OR state IN ('cancelled', 'interrupted', 'failed'))
 );
 CREATE INDEX idx_assistant_wakes_member ON assistant_wakes(member_id, claimed_at);

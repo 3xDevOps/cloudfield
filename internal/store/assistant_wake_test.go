@@ -225,10 +225,10 @@ func TestWakeTransitionsAreConditional(t *testing.T) {
 	if err := f.db.RecordWakeExec(f.ctx, batch, 1, "exec-1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.db.MarkWakeSent(f.ctx, batch, 1, at, 512); err != nil {
+	if err := f.db.MarkWakeSent(f.ctx, batch, 1, at, 512, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.db.MarkWakeSent(f.ctx, batch, 1, at, 512); !errors.Is(err, ErrConflict) {
+	if err := f.db.MarkWakeSent(f.ctx, batch, 1, at, 512, ""); !errors.Is(err, ErrConflict) {
 		t.Fatalf("second MarkWakeSent = %v; want ErrConflict", err)
 	}
 	if err := f.db.RequeueWake(f.ctx, batch, 1); !errors.Is(err, ErrConflict) {
@@ -254,7 +254,7 @@ func TestWakeTransitionsAreConditional(t *testing.T) {
 	if err := f.db.RecordWakeExec(f.ctx, batch, 1, "exec-2"); !errors.Is(err, ErrConflict) {
 		t.Fatalf("exec on an ended wake = %v; want ErrConflict", err)
 	}
-	if _, _, err := f.db.NoteWakeCall(f.ctx, batch, WakeTry{Method: "run.inject", Outcome: WakeCallParked}, ""); !errors.Is(err, ErrConflict) {
+	if _, err := f.db.NoteWakeCall(f.ctx, batch, WakeTry{Method: "run.inject", Outcome: WakeCallParked}, ""); !errors.Is(err, ErrConflict) {
 		t.Fatalf("a call on an ended wake = %v; want ErrConflict", err)
 	}
 }
@@ -265,7 +265,7 @@ func TestWakeNotesCallsAndStreaks(t *testing.T) {
 	e := f.event(f.run, f.run.ID, "own")
 	f.closed()
 	batch := f.started(e)
-	if err := f.db.MarkWakeSent(f.ctx, batch, 1, wakeT0.Add(time.Hour), 1); err != nil {
+	if err := f.db.MarkWakeSent(f.ctx, batch, 1, wakeT0.Add(time.Hour), 1, ""); err != nil {
 		t.Fatal(err)
 	}
 	for i, c := range []struct {
@@ -278,9 +278,9 @@ func TestWakeNotesCallsAndStreaks(t *testing.T) {
 		{WakeCallRecorded, "", 0, 2},
 		{WakeCallParked, "card-2", 1, 3},
 	} {
-		row, total, err := f.db.NoteWakeCall(f.ctx, batch, WakeTry{Method: "run.inject", Outcome: c.outcome, Reason: "r"}, c.card)
-		if err != nil || row != c.row || total != c.total {
-			t.Fatalf("call %d = %d, %d, %v; want %d in a row, %d in all", i, row, total, err, c.row, c.total)
+		got, err := f.db.NoteWakeCall(f.ctx, batch, WakeTry{Method: "run.inject", Outcome: c.outcome, Reason: "r"}, c.card)
+		if err != nil || got.InRow != c.row || got.Total != c.total || got.Stopped != "" {
+			t.Fatalf("call %d = %+v, %v; want %d in a row, %d in all", i, got, err, c.row, c.total)
 		}
 	}
 	w := f.wake(batch)

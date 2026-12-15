@@ -29,11 +29,8 @@ const (
 	// TickEvery is how often the consumer looks for batches to wake.
 	TickEvery = 15 * time.Second
 	// Keep is how long ended wakes are kept.
-	Keep = 30 * 24 * time.Hour
-	// maxInRow and maxStopped end a wake whose calls needed the member.
-	maxInRow   = 3
-	maxStopped = 10
-	dueLimit   = 64
+	Keep     = 30 * 24 * time.Hour
+	dueLimit = 64
 )
 
 // How a one-off ended, in Result.Ended.
@@ -136,9 +133,9 @@ type Store interface {
 	StartWake(ctx context.Context, batch string, at time.Time, limit int) (store.WakeStart, error)
 	RequeueWake(ctx context.Context, batch string, attempt int) error
 	RecordWakeExec(ctx context.Context, batch string, attempt int, identity string) error
-	MarkWakeSent(ctx context.Context, batch string, attempt int, at time.Time, promptBytes int) error
+	MarkWakeSent(ctx context.Context, batch string, attempt int, at time.Time, promptBytes int, notice string) error
 	PlaceUnplacedEvents(ctx context.Context, at time.Time) error
-	NoteWakeCall(ctx context.Context, batch string, t store.WakeTry, card string) (int, int, error)
+	NoteWakeCall(ctx context.Context, batch string, t store.WakeTry, card string) (store.WakeCalls, error)
 	EndWake(ctx context.Context, batch string, at time.Time, e store.WakeEnd) (bool, error)
 	PruneWakes(ctx context.Context, before time.Time) (int64, error)
 	WakeState(ctx context.Context, member domain.MemberID, batch string) (*store.WakeState, error)
@@ -377,17 +374,12 @@ func (c *Consumer) Cancel(ctx context.Context, member domain.MemberID, cause err
 // calls in a row or 10 in the wake, stops it. It reports whether the wake
 // was stopped.
 func (c *Consumer) NoteCall(ctx context.Context, batch string, t store.WakeTry, card string) (bool, error) {
-	inRow, total, err := c.cfg.Store.NoteWakeCall(ctx, batch, t, card)
+	calls, err := c.cfg.Store.NoteWakeCall(ctx, batch, t, card)
 	if err != nil {
 		return false, fmt.Errorf("wake: note a call of %s: %w", batch, err)
 	}
-	reason := ""
-	switch {
-	case inRow >= maxInRow:
-		reason = fmt.Sprintf("stopped after %d steps in a row needed you", maxInRow)
-	case total >= maxStopped:
-		reason = fmt.Sprintf("stopped after %d steps needed you", maxStopped)
-	default:
+	reason := calls.Stopped
+	if reason == "" {
 		return false, nil
 	}
 	w, err := c.cfg.Store.GetWake(ctx, batch)

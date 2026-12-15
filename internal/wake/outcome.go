@@ -89,7 +89,7 @@ func (c *Consumer) wake(ctx context.Context, cand candidate) error {
 			if cause := context.Cause(ctx); cause != nil {
 				return cause
 			}
-			if serr := c.cfg.Store.MarkWakeSent(bg, batch, start.Attempt, c.cfg.Now(), len(prompt)); serr != nil {
+			if serr := c.cfg.Store.MarkWakeSent(bg, batch, start.Attempt, c.cfg.Now(), len(prompt), ""); serr != nil {
 				return serr
 			}
 			c.mu.Lock()

@@ -373,7 +373,7 @@ func (h *harness) leaveIn(state, exec, need string) string {
 			}
 			return h.db.RecordWakeExec(h.ctx, batch, 1, exec)
 		},
-		func() error { return h.db.MarkWakeSent(h.ctx, batch, 1, h.clock(), 10) },
+		func() error { return h.db.MarkWakeSent(h.ctx, batch, 1, h.clock(), 10, "") },
 		func() error {
 			_, err := h.db.EndWake(h.ctx, batch, h.clock(), store.WakeEnd{State: store.WakeDone, Ended: EndedDone, Unhandled: store.MemberEventInbox,
 				Handled: []string{need}})

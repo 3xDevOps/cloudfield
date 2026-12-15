@@ -256,7 +256,7 @@ func TestALateRequeueCannotUndoANewerStart(t *testing.T) {
 	if w := f.wake(e.BatchID); w.ExecIdentity != "exec-2" || f.charges() != 1 {
 		t.Fatalf("wake exec %q, charges %d; want exec-2 and one charge", w.ExecIdentity, f.charges())
 	}
-	if err = f.db.MarkWakeSent(f.ctx, e.BatchID, second.Attempt, at, 1); err != nil {
+	if err = f.db.MarkWakeSent(f.ctx, e.BatchID, second.Attempt, at, 1, ""); err != nil {
 		t.Fatal(err)
 	}
 }
