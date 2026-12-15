@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/secretscan"
@@ -95,7 +94,7 @@ func loginReason(root *os.Root, rel string) (reason.Reason, error) {
 			return reason.HomeLinks, nil
 		}
 	}
-	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := root.OpenFile(rel, os.O_RDONLY|openNoFollow, 0)
 	if err != nil {
 		return "", err
 	}
@@ -118,11 +117,6 @@ func loginReason(root *os.Root, rel string) (reason.Reason, error) {
 		return reason.AgentForgeLogin, nil
 	}
 	return "", nil
-}
-
-func hasOtherNames(info fs.FileInfo) bool {
-	st, ok := info.Sys().(*syscall.Stat_t)
-	return ok && st.Nlink > 1
 }
 
 // ClearForgeTokens sets empty, in env, the ForgeTokenVariables and every
