@@ -38,10 +38,20 @@ type Tree interface {
 
 // Layers is the tree an overlay shows: a path in Upper, else the one in
 // Lower. A whiteout in Upper, or a non-directory in Upper on the way to the
-// path, leaves the path absent.
-type Layers struct{ Upper, Lower *os.Root }
+// path, leaves the path absent. A path in Lowered, and anything under it,
+// is read in Lower.
+type Layers struct {
+	Upper, Lower *os.Root
+	Lowered      []string
+}
 
 func (l Layers) layer(name string) (*os.Root, error) {
+	clean := path.Clean(name)
+	for _, low := range l.Lowered {
+		if clean == low || strings.HasPrefix(clean, low+"/") {
+			return l.Lower, nil
+		}
+	}
 	info, err := l.Upper.Lstat(name)
 	switch {
 	case err == nil && info.Mode()&fs.ModeCharDevice != 0, errors.Is(err, syscall.ENOTDIR):
@@ -87,7 +97,18 @@ const MaxGitConfigSize = 4 << 20
 // MaxGitConfigSize, and a configuration path PlainPath refuses, is an
 // *Unreadable error.
 func GitConfigs(root Tree, start []string, tildeIsRoot bool) ([]string, error) {
-	var found []string
+	found, _, err := scanGitConfigs(root, start, tildeIsRoot)
+	return found, err
+}
+
+// CheckoutConfig is GitConfigs of a checkout's .git/config in root, and
+// whether those files also send a push or fetch elsewhere than the
+// remote's URL: a remote's push URL, or a URL rewrite.
+func CheckoutConfig(root Tree) (found []string, redirects bool, err error) {
+	return scanGitConfigs(root, []string{".git/config"}, false)
+}
+
+func scanGitConfigs(root Tree, start []string, tildeIsRoot bool) (found []string, redirects bool, err error) {
 	seen := map[string]bool{}
 	queue := slices.Clone(start)
 	for len(queue) > 0 {
@@ -97,47 +118,57 @@ func GitConfigs(root Tree, start []string, tildeIsRoot bool) ([]string, error) {
 			continue
 		}
 		if len(seen) == MaxGitConfigs {
-			return nil, &Unreadable{Path: rel, Why: "it is one git configuration include too many to read"}
+			return nil, false, &Unreadable{Path: rel, Why: "it is one git configuration include too many to read"}
 		}
 		seen[rel] = true
-		if err := PlainPath(root, rel); err != nil {
-			return nil, err
+		if err = PlainPath(root, rel); err != nil {
+			return nil, false, err
 		}
-		includes, secret, err := scanGitConfig(root, rel, tildeIsRoot)
-		if err != nil {
-			return nil, err
+		file, scanErr := scanGitConfig(root, rel, tildeIsRoot, !slices.Contains(start, rel))
+		if scanErr != nil {
+			return nil, false, scanErr
 		}
-		if secret {
+		if file.secret {
 			found = append(found, rel)
 		}
-		queue = append(queue, includes...)
+		redirects = redirects || file.redirects
+		queue = append(queue, file.includes...)
 	}
-	return found, nil
+	return found, redirects, nil
 }
 
-func scanGitConfig(root Tree, rel string, tildeIsRoot bool) (includes []string, secret bool, err error) {
+type gitConfigFile struct {
+	includes          []string
+	secret, redirects bool
+}
+
+func scanGitConfig(root Tree, rel string, tildeIsRoot, included bool) (gitConfigFile, error) {
 	f, err := root.Open(rel)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, false, nil
+		if included {
+			return gitConfigFile{}, &Unreadable{Path: rel, Why: "it is included and not there"}
+		}
+		return gitConfigFile{}, nil
 	}
 	if err != nil {
-		return nil, false, err
+		return gitConfigFile{}, err
 	}
 	defer func() { _ = f.Close() }()
 	data, err := io.ReadAll(io.LimitReader(f, MaxGitConfigSize+1))
 	if err != nil {
-		return nil, false, err
+		return gitConfigFile{}, err
 	}
 	if len(data) > MaxGitConfigSize {
-		return nil, false, &Unreadable{Path: rel, Why: "it is too large to read whole"}
+		return gitConfigFile{}, &Unreadable{Path: rel, Why: "it is too large to read whole"}
 	}
+	var file gitConfigFile
 	section := ""
 	lines := bufio.NewScanner(strings.NewReader(string(data)))
 	lines.Buffer(nil, MaxGitConfigSize+1)
 	for lines.Scan() {
 		line := strings.TrimSpace(lines.Text())
 		if userinfoPassword.MatchString(line) {
-			secret = true
+			file.secret = true
 		}
 		if header, rest, ok := strings.Cut(line, "]"); ok && strings.HasPrefix(line, "[") {
 			section, line = strings.ToLower(strings.TrimPrefix(header, "[")), strings.TrimSpace(rest)
@@ -146,24 +177,80 @@ func scanGitConfig(root Tree, rel string, tildeIsRoot bool) (includes []string, 
 		if !ok {
 			continue
 		}
-		key, value = strings.ToLower(strings.TrimSpace(key)), strings.Trim(strings.TrimSpace(value), `"`)
+		key = strings.ToLower(strings.TrimSpace(key))
+		value, parsed := gitValue(value)
 		switch {
-		case key == "helper" && !slices.Contains(gitHelpers, value):
-			secret = true
+		case key == "helper" && (!parsed || !slices.Contains(gitHelpers, value)):
+			file.secret = true
 		case key == "extraheader":
-			secret = true
+			file.secret = true
+		case key == "pushurl" && strings.HasPrefix(section, "remote"),
+			(key == "insteadof" || key == "pushinsteadof") && strings.HasPrefix(section, "url"):
+			file.redirects = true
 		case key == "path" && strings.HasPrefix(section, "include"):
+			if !parsed {
+				return gitConfigFile{}, &Unreadable{Path: rel, Why: "it has an include path that cannot be read"}
+			}
 			inc, ok := includedPath(rel, value, tildeIsRoot)
 			if !ok {
-				return nil, false, &Unreadable{Path: rel, Why: fmt.Sprintf("it includes %s, outside the tree", value)}
+				return gitConfigFile{}, &Unreadable{Path: rel, Why: fmt.Sprintf("it includes %s, outside the tree", value)}
 			}
-			includes = append(includes, inc)
+			file.includes = append(file.includes, inc)
 		}
 	}
 	if err := lines.Err(); err != nil {
-		return nil, false, err
+		return gitConfigFile{}, err
 	}
-	return includes, secret || len(secretscan.Scan(rel, data)) > 0, nil
+	file.secret = file.secret || len(secretscan.Scan(rel, data)) > 0
+	return file, nil
+}
+
+// gitValue reads a configuration value as git does: blanks outside quotes
+// are one space each and dropped at either end, double quotes are removed,
+// a backslash escape is applied, and a # or ; outside quotes starts a
+// comment. ok is false for a value git refuses or one that goes on to the
+// next line.
+func gitValue(raw string) (value string, ok bool) {
+	var b strings.Builder
+	quoted, spaces := false, 0
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if !quoted && (c == ' ' || c == '\t') {
+			if b.Len() > 0 {
+				spaces++
+			}
+			continue
+		}
+		if !quoted && (c == '#' || c == ';') {
+			break
+		}
+		b.WriteString(strings.Repeat(" ", spaces))
+		spaces = 0
+		switch c {
+		case '\\':
+			i++
+			if i == len(raw) {
+				return "", false
+			}
+			switch raw[i] {
+			case '\\', '"':
+				b.WriteByte(raw[i])
+			case 't':
+				b.WriteByte('\t')
+			case 'n':
+				b.WriteByte('\n')
+			case 'b':
+				b.WriteByte('\b')
+			default:
+				return "", false
+			}
+		case '"':
+			quoted = !quoted
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String(), !quoted
 }
 
 // gitHelpers are the credential helpers that keep no credential in the

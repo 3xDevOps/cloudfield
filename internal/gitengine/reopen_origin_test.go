@@ -127,4 +127,95 @@ func TestUncarriedReopenRestoresAnEndpointOrigin(t *testing.T) {
 			}
 		})
 	}
+	t.Run("VM", func(t *testing.T) {
+		e.cfg.VM = &VM{Disks: &fakeDisks{}}
+		defer func() { e.cfg.VM = nil }()
+		checkout, branch, err := e.CreateRunCheckoutAt(ctx, "ws1", "run-vm", fork, "main", domain.DefaultBranchPrefix, "a task", endpoint, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(filepath.Join(checkout, vmCheckoutDisk), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		run := domain.Run{ID: "run-vm", WorkspaceID: "ws1", Branch: branch, BaseBranch: "main", BaseCommit: fork}
+		if _, err = e.ReopenRunCheckout(ctx, &run, map[domain.WorkspaceID]string{"ws1": workspace}, false, false); err != nil {
+			t.Fatal(err)
+		}
+		if kept, err := e.KeptCheckoutOf(run.ID); err != nil || kept.Confined {
+			t.Fatalf("KeptCheckoutOf = %+v, %v; want the checkout no longer confined", kept, err)
+		}
+		if id, ok, err := e.VMCheckout(run.ID, 1000, 1000); err != nil || !ok || id.Origin != workspace {
+			t.Fatalf("VMCheckout = %+v, %v, %v; want origin %s", id, ok, err, workspace)
+		}
+	})
+}
+
+// A carried session's kept checkout given no origin, as an unconfined start
+// of a workspace with no upstream is, loses an origin at the endpoint, and
+// a VM checkout records whether its next boot is confined beside it.
+func TestVMEmptyOriginAcrossConfinementChanges(t *testing.T) {
+	const endpoint = "http://git.cloudfield.internal/ws1.git"
+	newRun := func(t *testing.T, vm bool) (*Engine, *domain.Run, string) {
+		e := newUnitEngine(t)
+		if vm {
+			e.cfg.VM = &VM{Disks: &fakeDisks{}}
+		}
+		repo, err := e.InitWorkspaceRepo(t.Context(), "ws1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		seedBareMain(t, e, "ws1")
+		fork := runCheckoutGit(t, repo, "rev-parse", "refs/heads/main")
+		checkout, branch, err := e.CreateRunCheckoutAt(t.Context(), "ws1", "run-kept", fork, "main", domain.DefaultBranchPrefix, "a task", endpoint, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if vm {
+			if err = os.WriteFile(filepath.Join(checkout, vmCheckoutDisk), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return e, &domain.Run{ID: "run-kept", WorkspaceID: "ws1", Branch: branch, BaseBranch: "main", BaseCommit: fork}, checkout
+	}
+	reopen := func(t *testing.T, e *Engine, run *domain.Run, origin string) {
+		t.Helper()
+		got, err := e.ReopenRunCheckout(t.Context(), run, map[domain.WorkspaceID]string{"ws1": origin}, false, true)
+		if err != nil || len(got) != 1 || got[0].How != ReopenReused {
+			t.Fatalf("ReopenRunCheckout = %+v, %v; want the checkout reused", got, err)
+		}
+	}
+
+	t.Run("VM", func(t *testing.T) {
+		e, run, _ := newRun(t, true)
+		if kept, err := e.KeptCheckoutOf(run.ID); err != nil || !kept.Confined {
+			t.Fatalf("KeptCheckoutOf = %+v, %v; want the checkout made confined", kept, err)
+		}
+		for _, step := range []struct {
+			given, want string
+			confined    bool
+		}{
+			{"", "", false},
+			{endpoint, endpoint, true},
+			{"https://git.example.test/acme/app.git", "https://git.example.test/acme/app.git", false},
+			{"", "https://git.example.test/acme/app.git", false},
+		} {
+			reopen(t, e, run, step.given)
+			kept, err := e.KeptCheckoutOf(run.ID)
+			if err != nil || !kept.Kept || !kept.VM || kept.Confined != step.confined {
+				t.Fatalf("given %q: KeptCheckoutOf = %+v, %v; want a VM checkout confined %v", step.given, kept, err, step.confined)
+			}
+			id, ok, err := e.VMCheckout(run.ID, 1000, 1000)
+			if err != nil || !ok || id.Origin != step.want {
+				t.Fatalf("given %q: VMCheckout = %+v, %v, %v; want origin %q", step.given, id, ok, err, step.want)
+			}
+		}
+	})
+
+	t.Run("host", func(t *testing.T) {
+		e, run, checkout := newRun(t, false)
+		reopen(t, e, run, "")
+		if remotes := runCheckoutGit(t, checkout, "remote"); remotes != "" {
+			t.Errorf("remotes after a reopen given no origin = %q, want none", remotes)
+		}
+	})
 }

@@ -121,7 +121,7 @@ func (e *Engine) reopenCheckout(ctx context.Context, r domain.RunRepo, last, ori
 	if e.cfg.VM != nil {
 		// The disk is cut over the base branch's prepared disk, which the
 		// server keeps, unless the base is another session's branch.
-		meta.VM, meta.Origin, meta.RecordsWatch, meta.Head, meta.Cut = true, origin, true, at, r.BaseCommit
+		meta.VM, meta.Origin, meta.Confined, meta.RecordsWatch, meta.Head, meta.Cut = true, origin, domain.CarriedOrigin(origin), true, at, r.BaseCommit
 		if !e.isSessionBranch(ctx, repo, r.BaseBranch) {
 			meta.Cut = cmp.Or(readRefBestEffort(ctx, e, repo, "refs/heads/"+r.BaseBranch), r.BaseCommit)
 		}
@@ -210,12 +210,12 @@ func (e *Engine) removeReopenStaging() {
 }
 
 // KeptRunCheckout is a session's checkout still on disk: its directory, and
-// for one on a VM disk the origin its VM sets.
+// for one on a VM disk whether its VM last started confined.
 type KeptRunCheckout struct {
-	Kept   bool
-	Path   string
-	VM     bool
-	Origin string
+	Kept     bool
+	Path     string
+	VM       bool
+	Confined bool
 }
 
 // KeptCheckoutOf reports key's checkout as a reopen would keep it.
@@ -230,7 +230,7 @@ func (e *Engine) KeptCheckoutOf(key domain.RunID) (KeptRunCheckout, error) {
 	}
 	out := KeptRunCheckout{Kept: true, Path: checkout}
 	if meta, err := e.readRunMeta(key); err == nil && meta.VM {
-		out.VM, out.Origin = true, meta.Origin
+		out.VM, out.Confined = true, meta.Confined
 	}
 	return out, nil
 }
@@ -259,20 +259,25 @@ func (e *Engine) ReoriginRunCheckout(ctx context.Context, run *domain.Run, origi
 }
 
 // reoriginKept gives a checkout a reopen keeps the origin it is given when
-// that origin or the checkout's own is the carried endpoint; any other kept
-// checkout keeps its origin. Of a session not carried, only a checkout
-// whose origin is the endpoint is changed, and one whose git configuration
-// names no endpoint runs no git. A VM checkout's origin is its metadata's,
-// which its VM applies at the next boot.
+// that origin or the checkout's own is the carried endpoint, and no origin
+// when it is given none; any other kept checkout keeps its origin. Of a
+// session not carried, only a checkout whose origin is the endpoint is
+// changed, and one whose git configuration names no endpoint runs no git.
+// A VM checkout's origin is its metadata's, which its VM applies at the
+// next boot, beside whether that boot is confined.
 func (e *Engine) reoriginKept(ctx context.Context, key domain.RunID, checkout, origin string, carried bool) error {
-	if origin == "" {
-		return nil
-	}
 	if meta, err := e.readRunMeta(key); err == nil && meta.VM {
-		if meta.Origin == origin || !domain.CarriedOrigin(origin) && !domain.CarriedOrigin(meta.Origin) {
+		if !carried && !domain.CarriedOrigin(meta.Origin) {
 			return nil
 		}
-		meta.Origin = origin
+		confined := domain.CarriedOrigin(origin)
+		if !confined && !domain.CarriedOrigin(meta.Origin) {
+			origin = meta.Origin
+		}
+		if meta.Origin == origin && meta.Confined == confined {
+			return nil
+		}
+		meta.Origin, meta.Confined = origin, confined
 		return e.writeRunMeta(key, meta)
 	}
 	if !carried {
@@ -286,6 +291,12 @@ func (e *Engine) reoriginKept(ctx context.Context, key domain.RunID, checkout, o
 		current = ""
 	}
 	if current == origin || !domain.CarriedOrigin(origin) && !domain.CarriedOrigin(current) {
+		return nil
+	}
+	if origin == "" {
+		if _, err = e.git(ctx, checkout, "remote", "remove", "origin"); err != nil {
+			return fmt.Errorf("gitengine: remove the origin of session %s: %w", key, err)
+		}
 		return nil
 	}
 	if _, err = e.git(ctx, checkout, "remote", "set-url", "origin", origin); err != nil {

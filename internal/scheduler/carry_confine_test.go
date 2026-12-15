@@ -29,6 +29,8 @@ type fakeConfiner struct {
 	decided  int
 	recorded []carry.Confinement
 	newest   map[domain.RunID]carry.Confinement
+	// sandboxErr fails Sandbox.
+	sandboxErr error
 }
 
 func (f *fakeConfiner) set(on bool, err error) {
@@ -75,6 +77,16 @@ func (f *fakeConfiner) EverMarked(_ context.Context, run domain.RunID) (bool, er
 	defer f.mu.Unlock()
 	_, ok := f.newest[run]
 	return ok, nil
+}
+
+func (f *fakeConfiner) Sandbox(_ context.Context, run domain.RunID) (carry.Confinement, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.sandboxErr != nil {
+		return carry.Confinement{}, false, f.sandboxErr
+	}
+	c := f.newest[run]
+	return c, c.Confined, nil
 }
 
 func (f *fakeConfiner) records() []carry.Confinement {

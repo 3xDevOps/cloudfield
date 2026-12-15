@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -408,6 +409,43 @@ func TestConfinedVMWakeKeepsTheCarriedCachePool(t *testing.T) {
 	}
 }
 
+// A server restart rebuilds a confined session's asleep sandbox from the
+// stored confinement, so its wake and cache use keep the carried pool.
+func TestConfinedVMWakeAfterRestartKeepsCarriedPool(t *testing.T) {
+	t.Parallel()
+	for name, unread := range map[string]bool{"stored row": false, "stored row unread": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			confiner := &fakeConfiner{}
+			confiner.set(true, nil)
+			e, _ := newACPEnv(t, func(cfg *Config) {
+				cfg.RunSleepAfter = time.Nanosecond
+				cfg.sleepAnyAgent = true
+				cfg.Egress = fakeEgress{"HTTPS_PROXY": "http://172.30.0.1:3128"}
+				cfg.Carry = confiner
+			})
+			run := e.launchACP(t, "say pong")
+			waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+			e.sleepRun(t, run.ID)
+			if !e.sched.sandboxConfined(run.ID) {
+				t.Fatal("the session did not start confined")
+			}
+			if unread {
+				confiner.mu.Lock()
+				confiner.sandboxErr = errors.New("made-up store failure")
+				confiner.mu.Unlock()
+			}
+			s2 := e.restartACP(t)
+			if !s2.sandboxConfined(run.ID) {
+				t.Fatal("the restart rebuilt the session's sandbox unconfined")
+			}
+			if got, want := s2.runCachePool(run.ID, e.ws.ID), memberhome.CarriedCachePool(e.ws.ID); got != want {
+				t.Errorf("cache pool after the restart = %s, want %s", got, want)
+			}
+		})
+	}
+}
+
 // A kept checkout whose own git configuration holds a credential, or a kept
 // VM disk whose VM last started unconfined, gives its next confined start
 // the reason checkout_credential.
@@ -435,9 +473,11 @@ func TestCarryReopenWithLocalGitAuthorization(t *testing.T) {
 		{"authorization header", gitengine.KeptRunCheckout{Kept: true, Path: checkout(plain + "[http \"https://github.com/\"]\n\textraHeader = AUTHORIZATION: basic bWFkZS11cDptYWRlLXVw\n")}, reason.CheckoutCredential},
 		{"URL with a password", gitengine.KeptRunCheckout{Kept: true, Path: checkout("[remote \"origin\"]\n\turl = https://made-up:made-up@github.com/example/project.git\n")}, reason.CheckoutCredential},
 		{"credential helper", gitengine.KeptRunCheckout{Kept: true, Path: checkout(plain + "[credential]\n\thelper = !made-up-helper\n")}, reason.CheckoutCredential},
+		{"push URL", gitengine.KeptRunCheckout{Kept: true, Path: checkout(plain + "[remote \"origin\"]\n\tpushurl = https://github.com/example/project.git\n")}, reason.CheckoutCredential},
+		{"URL rewrite", gitengine.KeptRunCheckout{Kept: true, Path: checkout(plain + "[url \"https://github.com/\"]\n\tpushInsteadOf = http://git.cloudfield.internal/\n")}, reason.CheckoutCredential},
 		{"include outside the repository", gitengine.KeptRunCheckout{Kept: true, Path: checkout(plain + "[include]\n\tpath = ~/made-up\n")}, reason.CheckoutCredential},
-		{"VM disk last started confined", gitengine.KeptRunCheckout{Kept: true, VM: true, Origin: carry.OriginURL(e.ws.ID)}, ""},
-		{"VM disk last started unconfined", gitengine.KeptRunCheckout{Kept: true, VM: true, Origin: "https://github.com/example/project.git"}, reason.CheckoutCredential},
+		{"VM disk last started confined", gitengine.KeptRunCheckout{Kept: true, VM: true, Confined: true}, ""},
+		{"VM disk last started unconfined", gitengine.KeptRunCheckout{Kept: true, VM: true}, reason.CheckoutCredential},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			run := &domain.Run{ID: domain.RunID("run-" + strings.ReplaceAll(tc.name, " ", "-")), WorkspaceID: e.ws.ID}

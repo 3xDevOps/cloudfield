@@ -1060,10 +1060,12 @@ starts confined, it holds no GitHub login:
 The session starts unconfined instead, with the reason `home_links`, when
 one of those paths is a symlink, lies under a symlink, or has a second hard
 link in your home, or a git configuration file includes one outside your
-home, more than 32 in all, or one larger than 4 MiB. It starts unconfined
-with the reason `checkout_credential` when a checkout it keeps holds a
-credential in its own `.git/config`, or is on a session VM disk that last
-ran unconfined.
+home, one that is missing or whose path git cannot parse, more than 32 in
+all, or one larger than 4 MiB. It starts unconfined with the reason
+`checkout_credential` when a checkout it keeps holds a credential in its
+own `.git/config`, sets a push URL or a URL rewrite there, has an include
+that cannot be read as above, or is on a session VM disk that last ran
+unconfined.
 
 ## Workspace secrets
 

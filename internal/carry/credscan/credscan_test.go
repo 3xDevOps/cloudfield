@@ -3,6 +3,7 @@ package credscan
 import (
 	"errors"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -71,6 +72,98 @@ func TestGitConfigsReadIncludesAndCredentials(t *testing.T) {
 			}
 			if err != nil || !slices.Equal(got, tc.want) {
 				t.Errorf("GitConfigs = %v, %v; want %v", got, err, tc.want)
+			}
+		})
+	}
+}
+
+// An include path is read as git reads it, comments and quoting included;
+// one that cannot be read, or names no file, is Unreadable.
+func TestGitConfigsIncludeWithTrailingComment(t *testing.T) {
+	header := "[http]\n\textraHeader = AUTHORIZATION: basic bWFkZS11cA==\n"
+	for _, root := range []struct {
+		name, config string
+		tildeIsRoot  bool
+	}{
+		{"home", ".gitconfig", true},
+		{"checkout", ".git/config", false},
+	} {
+		dir := path.Dir(root.config)
+		for name, tc := range map[string]struct {
+			include    string
+			want       []string
+			unreadable bool
+		}{
+			"hash comment":      {include: "work.inc # work", want: []string{path.Join(dir, "work.inc")}},
+			"semicolon comment": {include: "work.inc;work", want: []string{path.Join(dir, "work.inc")}},
+			"quoted":            {include: "\"work.inc\" # work", want: []string{path.Join(dir, "work.inc")}},
+			"open quote":        {include: "\"work.inc", unreadable: true},
+			"unknown escape":    {include: "work\\.inc", unreadable: true},
+			"next line":         {include: "work.inc \\", unreadable: true},
+			"missing file":      {include: "other.inc", unreadable: true},
+		} {
+			t.Run(root.name+"/"+name, func(t *testing.T) {
+				top := t.TempDir()
+				for rel, content := range map[string]string{
+					root.config:                "[include]\n\tpath = " + tc.include + "\n",
+					path.Join(dir, "work.inc"): header,
+				} {
+					if err := os.MkdirAll(filepath.Join(top, filepath.Dir(rel)), 0o755); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(filepath.Join(top, rel), []byte(content), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				tree, err := os.OpenRoot(top)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = tree.Close() }()
+				got, err := GitConfigs(tree, []string{root.config}, root.tildeIsRoot)
+				if tc.unreadable {
+					if _, ok := errors.AsType[*Unreadable](err); !ok {
+						t.Fatalf("GitConfigs = %v, %v; want unreadable", got, err)
+					}
+					return
+				}
+				if err != nil || !slices.Equal(got, tc.want) {
+					t.Errorf("GitConfigs = %v, %v; want %v", got, err, tc.want)
+				}
+			})
+		}
+	}
+}
+
+func TestCheckoutConfigRedirects(t *testing.T) {
+	for name, tc := range map[string]struct {
+		config    string
+		redirects bool
+	}{
+		"plain":                  {config: "[remote \"origin\"]\n\turl = https://example.invalid/made-up.git\n"},
+		"push URL":               {config: "[remote \"origin\"]\n\tpushUrl = https://example.invalid/other.git\n", redirects: true},
+		"URL rewrite":            {config: "[url \"https://example.invalid/\"]\n\tinsteadOf = http://git.cloudfield.internal/\n", redirects: true},
+		"push URL rewrite":       {config: "[url \"https://example.invalid/\"]\n\tpushInsteadOf = http://git.cloudfield.internal/\n", redirects: true},
+		"push URL in an include": {config: "[include]\n\tpath = more\n", redirects: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for rel, content := range map[string]string{".git/config": tc.config, ".git/more": "[remote \"origin\"]\n\tpushurl = https://example.invalid/other.git\n"} {
+				if err := os.WriteFile(filepath.Join(dir, rel), []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			root, err := os.OpenRoot(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = root.Close() }()
+			found, redirects, err := CheckoutConfig(root)
+			if err != nil || len(found) != 0 || redirects != tc.redirects {
+				t.Errorf("CheckoutConfig = %v, %v, %v; want no credential and redirects %v", found, redirects, err, tc.redirects)
 			}
 		})
 	}

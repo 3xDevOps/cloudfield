@@ -82,6 +82,9 @@ type Confiner interface {
 	Record(ctx context.Context, run domain.RunID, c carry.Confinement) error
 	Wanted(ctx context.Context, run *domain.Run) (bool, error)
 	EverMarked(ctx context.Context, run domain.RunID) (bool, error)
+	// Sandbox is the stored confinement of run's newest sandbox; ok is
+	// false for an unconfined one.
+	Sandbox(ctx context.Context, run domain.RunID) (c carry.Confinement, ok bool, err error)
 }
 
 type Config struct {
@@ -259,6 +262,9 @@ func defaultHarnesses() map[string]HarnessSpec {
 // Scheduler is the run lifecycle engine behind the sshd.RunController seam.
 type Scheduler struct {
 	setupStarts sync.Map // member whose cache lock is held to starting container ID
+	// recoveredConfined holds, while recovery installs a run, the stored
+	// confinement of its newest sandbox.
+	recoveredConfined sync.Map // domain.RunID to carry.Confinement
 
 	// owners serializes a handoff's transfer of a run with the first
 	// delivery of its launch's context pack (holdForLaunch). launchHolds

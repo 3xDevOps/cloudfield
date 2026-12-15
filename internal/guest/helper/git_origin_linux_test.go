@@ -36,3 +36,21 @@ func TestRecreatedVMResetsKeptOrigin(t *testing.T) {
 		}
 	}
 }
+
+// A boot given no origin removes an origin at the carried endpoint, and
+// keeps any other.
+func TestVMEmptyOriginAcrossConfinementChanges(t *testing.T) {
+	p := newGitPair(t, nil)
+	const endpoint = "http://git.cloudfield.internal/ws1.git"
+	p.boot(t, endpoint)
+	p.boot(t, "")
+	if got := runGit(t, p.checkout, "remote"); got != "" {
+		t.Fatalf("remotes after a boot given no origin = %q, want none", got)
+	}
+	p = newGitPair(t, nil)
+	p.boot(t, p.repo)
+	p.boot(t, "")
+	if got := runGit(t, p.checkout, "remote", "get-url", "origin"); got != p.repo {
+		t.Fatalf("origin after a boot given none = %q, want the session's %q", got, p.repo)
+	}
+}
