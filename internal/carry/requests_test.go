@@ -15,11 +15,11 @@ import (
 
 func TestRequestDecisions(t *testing.T) {
 	ctx := context.Background()
-	const ref = "refs/heads/fix-login-form"
+	const ref, repo = "refs/heads/fix-login-form", "acme/app"
 	raise := func(t *testing.T, f *fixture, r *domain.Run, kind carry.RequestKind) string {
 		t.Helper()
 		req := carry.Request{RunID: r.ID, WorkspaceID: f.ws.ID, Kind: kind, Ref: ref, Old: "o1", New: "n1",
-			PRNumber: 7, Base: "main", Repository: "acme/app", Head: "n1", Login: "ada-gh", MergeMethod: "squash", Rewritten: 2}
+			PRNumber: 7, Base: "main", Repository: repo, Head: "n1", Login: "ada-gh", MergeMethod: "squash", Rewritten: 2}
 		id, err := f.svc.Raise(ctx, req)
 		if err != nil {
 			t.Fatal(err)
@@ -40,7 +40,7 @@ func TestRequestDecisions(t *testing.T) {
 		if a != b || len(f.sessions.Pushes()) != 1 {
 			t.Fatalf("second raise made another request: %s %s pushes %v", a, b, f.sessions.Pushes())
 		}
-		if title := f.sessions.Shown()[a]; title != "Force-push fix-login-form to GitHub (2 commits rewritten)" {
+		if title := f.sessions.Shown()[a]; title != "Force-push fix-login-form to acme/app on GitHub (o1..n1, 2 commits rewritten)" {
 			t.Fatalf("title %q", title)
 		}
 	})
@@ -69,24 +69,24 @@ func TestRequestDecisions(t *testing.T) {
 		if notes := f.sessions.Notes(); len(notes) != 1 || notes[0].Text != "Ada allowed the force push of fix-login-form (o1..n1)." {
 			t.Fatalf("notes %+v", notes)
 		}
-		if ok, _ := f.svc.ForcePushAllowed(ctx, r.ID, f.ws.ID, ref, "o1", "other"); ok {
+		if ok, _ := f.svc.ForcePushAllowed(ctx, r.ID, f.ws.ID, repo, ref, "o1", "other"); ok {
 			t.Fatal("a rewrite to another commit passed")
 		}
 		for range 2 {
-			if ok, err := f.svc.ForcePushAllowed(ctx, r.ID, f.ws.ID, ref, "o1", "n1"); err != nil || !ok {
+			if ok, err := f.svc.ForcePushAllowed(ctx, r.ID, f.ws.ID, repo, ref, "o1", "n1"); err != nil || !ok {
 				t.Fatalf("allowed rewrite before it was pushed: %v %v", ok, err)
 			}
 		}
-		if err := f.svc.ForcePushed(ctx, r.ID, f.ws.ID, ref, "o1", "n1"); err != nil {
+		if err := f.svc.ForcePushed(ctx, r.ID, f.ws.ID, repo, ref, "o1", "n1"); err != nil {
 			t.Fatal(err)
 		}
 		if stored, gerr := f.svc.Get(ctx, id); gerr != nil || stored.State != carry.RequestDone || stored.Result != "pushed" {
 			t.Fatalf("pushed request: %+v %v", stored, gerr)
 		}
-		if ok, _ := f.svc.ForcePushAllowed(ctx, r.ID, f.ws.ID, ref, "o1", "n1"); ok {
+		if ok, _ := f.svc.ForcePushAllowed(ctx, r.ID, f.ws.ID, repo, ref, "o1", "n1"); ok {
 			t.Fatal("one allowance passed after it was pushed")
 		}
-		if err := f.svc.ForcePushed(ctx, r.ID, f.ws.ID, ref, "o1", "n1"); err == nil {
+		if err := f.svc.ForcePushed(ctx, r.ID, f.ws.ID, repo, ref, "o1", "n1"); err == nil {
 			t.Fatal("one allowance was pushed twice")
 		}
 		late := raise(t, f, r, carry.RequestForcePush)
@@ -94,7 +94,7 @@ func TestRequestDecisions(t *testing.T) {
 			t.Fatal(err)
 		}
 		f.now = f.now.Add(time.Hour + time.Second)
-		if ok, _ := f.svc.ForcePushAllowed(ctx, r.ID, f.ws.ID, ref, "o1", "n1"); ok {
+		if ok, _ := f.svc.ForcePushAllowed(ctx, r.ID, f.ws.ID, repo, ref, "o1", "n1"); ok {
 			t.Fatal("an allowance passed after the hour")
 		}
 	})
@@ -339,6 +339,14 @@ func TestCarriedMailRule(t *testing.T) {
 	if refused, err := f.svc.RefuseMail(ctx, confined.ID, plain.ID, method); err != nil || refused == "" {
 		t.Fatalf("after a takeover: refused %q err %v", refused, err)
 	}
+	// Both ends of a taken-over tree still run in sandboxes that started
+	// confined: mail between them passes either way.
+	f.marks.Mark(peer.ID, false)
+	for _, c := range [][2]domain.RunID{{confined.ID, peer.ID}, {peer.ID, confined.ID}} {
+		if refused, err := f.svc.RefuseMail(ctx, c[0], c[1], method); err != nil || refused != "" {
+			t.Fatalf("between confined sandboxes after a takeover: refused %q err %v", refused, err)
+		}
+	}
 }
 
 // changedMerger merges nothing: like the merger of a pull request whose head
@@ -355,4 +363,47 @@ func (m *changedMerger) MergePR(ctx context.Context, r carry.Request) (string, e
 		return "", err
 	}
 	return "", fmt.Errorf("merge #%d: %w", r.PRNumber, reason.ErrShownChanged)
+}
+
+// TestAmendWhileForcePushWaitsReplacesPair holds that a force push asked
+// for again with other commits while the first waits replaces the waiting
+// one: the same item shows the new commits and is pushed again once, and
+// allowing it allows only the new commits.
+func TestAmendWhileForcePushWaitsReplacesPair(t *testing.T) {
+	ctx := context.Background()
+	const ref = "refs/heads/fix-login-form"
+	f := newFixture(t)
+	r := f.confined(t, f.owner.ID)
+	ask := func(new string) string {
+		t.Helper()
+		id, err := f.svc.Raise(ctx, carry.Request{RunID: r.ID, WorkspaceID: f.ws.ID, Kind: carry.RequestForcePush,
+			Repository: "acme/app", Ref: ref, Old: "o1", New: new})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	first := ask("n1")
+	if again := ask("n2"); again != first {
+		t.Fatalf("amended force push made request %s beside %s", again, first)
+	}
+	ask("n2")
+	if title := f.sessions.Shown()[first]; title != "Force-push fix-login-form to acme/app on GitHub (o1..n2, history rewritten)" {
+		t.Fatalf("title %q", title)
+	}
+	if pushes := f.sessions.Pushes(); len(pushes) != 2 {
+		t.Fatalf("pushes %v, want the first and one for the new commits", pushes)
+	}
+	if stored, err := f.svc.Get(ctx, first); err != nil || stored.Old != "o1" || stored.New != "n2" {
+		t.Fatalf("stored %+v %v, want o1..n2", stored, err)
+	}
+	if _, err := f.svc.Decide(ctx, r.ID, first, true, person(f.owner)); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := f.svc.ForcePushAllowed(ctx, r.ID, f.ws.ID, "acme/app", ref, "o1", "n2"); err != nil || !ok {
+		t.Fatalf("the new commits: allowed %v %v", ok, err)
+	}
+	if ok, _ := f.svc.ForcePushAllowed(ctx, r.ID, f.ws.ID, "acme/app", ref, "o1", "n1"); ok {
+		t.Fatal("the replaced commits passed")
+	}
 }

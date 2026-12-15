@@ -10,7 +10,6 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -124,6 +123,9 @@ func (c *Confiner) Wanted(ctx context.Context, run *domain.Run) (bool, error) {
 	if marked || run.ParentRunID == "" {
 		return marked, nil
 	}
+	if ever, err := c.everMarked(ctx, run.ParentRunID); err != nil || !ever {
+		return false, err
+	}
 	return c.svc.Confined(ctx, run.ParentRunID)
 }
 
@@ -140,7 +142,8 @@ func (c *Confiner) checkCI(ctx context.Context, run *domain.Run, wss []*domain.W
 		return reason.CIUnknown, nil
 	}
 	for _, repo := range repos(run, wss) {
-		name := strings.ToLower(protocol.GitHubRemoteRepository(repo.ws.Origin))
+		name, _ := GitHubRepository(repo.ws.Origin)
+		name = strings.ToLower(name)
 		mode, why, err := c.ci.CheckMode(ctx, name, repo.ws.ID, repo.commit, owner)
 		if err != nil {
 			slog.Warn("carry: check a repository's GitHub Actions", "run", run.ID, "workspace", repo.ws.ID, "error", err)
@@ -173,6 +176,7 @@ func (c *Confiner) Confinable(ctx context.Context, run *domain.Run, wss []*domai
 			return reason.LFS, nil
 		}
 	}
+	owner, ownerErr := c.svc.Owner(ctx, run.ID)
 	for _, repo := range repos(run, wss) {
 		if repo.branch == "" {
 			continue
@@ -182,7 +186,10 @@ func (c *Confiner) Confinable(ctx context.Context, run *domain.Run, wss []*domai
 		}
 		// The endpoint checks the forge's default branch again at each push,
 		// so an unread one does not stop the start.
-		if def, err := c.forge.DefaultBranch(ctx, run.HomeMember(), repo.ws.Origin); err == nil && def == repo.branch {
+		if ownerErr != nil {
+			continue
+		}
+		if def, err := c.forge.DefaultBranch(ctx, owner, repo.ws.Origin); err == nil && def == repo.branch {
 			return reason.DefaultBranch, nil
 		}
 	}

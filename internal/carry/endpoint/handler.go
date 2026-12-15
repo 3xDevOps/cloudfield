@@ -27,13 +27,16 @@ import (
 // Carry is what the endpoint asks of the carry service.
 type Carry interface {
 	Sandbox(ctx context.Context, run domain.RunID) (carry.Confinement, bool, error)
-	ForcePushAllowed(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, ref, old, new string) (bool, error)
-	ForcePushed(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, ref, old, new string) error
+	ForcePushAllowed(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, repository, ref, old, new string) (bool, error)
+	ForcePushed(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, repository, ref, old, new string) error
 	Accepted(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, ref string) error
 	Raise(ctx context.Context, r carry.Request) (string, error)
 	RequestLogin(ctx context.Context, run domain.Run, cause error) (string, error)
 	Refuse(ctx context.Context, r carry.Refusal) (carry.Refusal, error)
 	LoginWorked(ctx context.Context, member domain.MemberID) error
+	// Owner is the owner of run's session tree, whose login every forge
+	// call of the run uses.
+	Owner(ctx context.Context, run domain.RunID) (domain.MemberID, error)
 }
 
 type Store interface {
@@ -101,6 +104,10 @@ type Handler struct {
 	startMu sync.Mutex
 	base    context.Context
 	socket  string
+
+	// openMu serializes opening a session repository, which may build it
+	// and writes its config, by a stripe of its path.
+	openMu [32]sync.Mutex
 
 	mu     sync.Mutex
 	slots  map[string]chan struct{}

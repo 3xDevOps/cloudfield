@@ -260,15 +260,16 @@ func (e *Engine) ReoriginRunCheckout(ctx context.Context, run *domain.Run, origi
 
 // reoriginKept gives a checkout a reopen keeps the origin it is given when
 // that origin or the checkout's own is the carried endpoint, and no origin
-// when it is given none; any other kept checkout keeps its origin, and a
-// session never carried runs nothing here. A VM checkout's origin is its
-// metadata's, which its VM applies at the next boot, beside whether that
-// boot is confined.
+// when it is given none; any other kept checkout keeps its origin. Of a
+// session not carried, only a checkout whose origin is the endpoint is
+// changed, and one whose git configuration names no endpoint runs no git.
+// A VM checkout's origin is its metadata's, which its VM applies at the
+// next boot, beside whether that boot is confined.
 func (e *Engine) reoriginKept(ctx context.Context, key domain.RunID, checkout, origin string, carried bool) error {
-	if !carried {
-		return nil
-	}
 	if meta, err := e.readRunMeta(key); err == nil && meta.VM {
+		if !carried && !domain.CarriedOrigin(meta.Origin) {
+			return nil
+		}
 		confined := domain.CarriedOrigin(origin)
 		if !confined && !domain.CarriedOrigin(meta.Origin) {
 			origin = meta.Origin
@@ -278,6 +279,12 @@ func (e *Engine) reoriginKept(ctx context.Context, key domain.RunID, checkout, o
 		}
 		meta.Origin, meta.Confined = origin, confined
 		return e.writeRunMeta(key, meta)
+	}
+	if !carried {
+		config, err := os.ReadFile(filepath.Join(checkout, ".git", "config"))
+		if err == nil && !strings.Contains(string(config), "http://"+domain.CarriedGitHost+"/") {
+			return nil
+		}
 	}
 	current, err := e.git(ctx, checkout, "remote", "get-url", "origin")
 	if err != nil {

@@ -112,3 +112,42 @@ func TestALoginRequestComesBackWhenTheSessionNeedsTheLoginAgain(t *testing.T) {
 		t.Fatalf("pushes %+v", pushes)
 	}
 }
+
+func TestAForcePushRequestTakesEachNewPair(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	r := f.confined(t, f.owner.ID)
+	rewrite := func(old, head string, rewritten int) string {
+		t.Helper()
+		id, err := f.svc.Raise(ctx, carry.Request{RunID: r.ID, WorkspaceID: f.ws.ID, Kind: carry.RequestForcePush,
+			Ref: "refs/heads/fix-login-form", Repository: "acme/app", Old: old, New: head, Rewritten: rewritten})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	id := rewrite("o1", "n1", 2)
+	for i, c := range []struct {
+		old, head string
+		rewritten int
+		pushes    int
+	}{
+		{"o1", "n2", 3, 2},
+		{"o2", "n2", 4, 3},
+		{"o2", "n2", 4, 3},
+	} {
+		if again := rewrite(c.old, c.head, c.rewritten); again != id {
+			t.Fatalf("step %d raised %s, want %s", i, again, id)
+		}
+		got, err := f.svc.Get(ctx, id)
+		if err != nil || got.Old != c.old || got.New != c.head || got.State != carry.RequestWaiting {
+			t.Fatalf("step %d: %+v %v, want waiting %s..%s", i, got, err, c.old, c.head)
+		}
+		if pushes := f.sessions.Pushes(); len(pushes) != c.pushes {
+			t.Fatalf("step %d: pushes %v, want %d", i, pushes, c.pushes)
+		}
+	}
+	if title := f.sessions.Shown()[id]; title != "Force-push fix-login-form to acme/app on GitHub (o2..n2, 4 commits rewritten)" {
+		t.Fatalf("title %q", title)
+	}
+}

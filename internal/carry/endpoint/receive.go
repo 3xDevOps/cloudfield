@@ -136,7 +136,11 @@ func (h *Handler) check(ctx context.Context, p *push, req hookRequest) hookResul
 	if err != nil {
 		return hookResult{Lines: []string{"cloudfield: look up the workspace: " + err.Error()}}
 	}
-	c := push1{h: h, run: run, ws: ws, repo: p.repo, req: req}
+	owner, err := h.cfg.Carry.Owner(ctx, run.ID)
+	if err != nil {
+		return hookResult{Lines: []string{"cloudfield: look up the owner of the session: " + err.Error()}}
+	}
+	c := push1{h: h, run: run, ws: ws, owner: owner, repo: p.repo, req: req}
 	c.branch, c.base, c.baseCommit = branchOf(run, ws.ID)
 	lines, v, err := c.decide(ctx)
 	if err != nil {
@@ -163,6 +167,7 @@ type push1 struct {
 	h                        *Handler
 	run                      *domain.Run
 	ws                       *domain.Workspace
+	owner                    domain.MemberID
 	repo                     string
 	req                      hookRequest
 	branch, base, baseCommit string
@@ -212,7 +217,7 @@ func (c *push1) decide(ctx context.Context) ([]string, *verdict, error) {
 	if c.branch == c.base {
 		return nil, refuse(carry.RefuseDefaultBranch, msgDefaultBranch(c.branch, c.repoName())), nil
 	}
-	fullName, onForge := githubRepo(c.ws.Origin)
+	fullName, onForge := carry.GitHubRepository(c.ws.Origin)
 	if !onForge {
 		return c.keep(ctx, cmd)
 	}
@@ -231,7 +236,7 @@ func (c *push1) descends(ctx context.Context, from string, cmd command) (*verdic
 		return nil, err
 	}
 	ref := "refs/heads/" + c.branch
-	allowed, err := c.h.cfg.Carry.ForcePushAllowed(ctx, c.run.ID, c.ws.ID, ref, from, cmd.New)
+	allowed, err := c.h.cfg.Carry.ForcePushAllowed(ctx, c.run.ID, c.ws.ID, c.repoName(), ref, from, cmd.New)
 	if err != nil {
 		return nil, err
 	}
@@ -243,7 +248,7 @@ func (c *push1) descends(ctx context.Context, from string, cmd command) (*verdic
 }
 
 func (c *push1) repoName() string {
-	if name, ok := githubRepo(c.ws.Origin); ok {
+	if name, ok := carry.GitHubRepository(c.ws.Origin); ok {
 		return name
 	}
 	return c.ws.Name
@@ -259,8 +264,8 @@ func (c *push1) sessionTip(ctx context.Context) (string, error) {
 // the forge's branch is expected at decides ancestry, the force-push
 // allowance, the workflow diff and the lease.
 func (c *push1) toForge(ctx context.Context, fullName string, cmd command) ([]string, *verdict, error) {
-	h, home := c.h, c.run.HomeMember()
-	token, _, err := h.cfg.Credentials.Credentials(ctx, home)
+	h := c.h
+	token, _, err := h.cfg.Credentials.Credentials(ctx, c.owner)
 	if err != nil {
 		return nil, c.askLogin(ctx, err), nil
 	}
@@ -287,10 +292,18 @@ func (c *push1) toForge(ctx context.Context, fullName string, cmd command) ([]st
 		return nil, refuse(carry.RefuseForgeUnreachable, msgUnreachable(err)), nil
 	}
 	// The forge's tip the forward is leased on: the server's own last
-	// forward, or what the forge has now of a branch named at launch.
+	// forward while the session repository holds it, or else what the forge
+	// has now, as for a branch named at launch or one whose last forward
+	// no repository held when the session repository was rebuilt.
 	expected := refs.branch
 	if forwarded {
-		expected = fwd.Head
+		held, herr := h.refTip(ctx, c.repo, fwd.Head)
+		if herr != nil {
+			return nil, nil, herr
+		}
+		if held != "" {
+			expected = fwd.Head
+		}
 	}
 	if v, derr := c.descends(ctx, expected, cmd); v != nil || derr != nil {
 		return nil, v, derr
@@ -357,7 +370,7 @@ func (c *push1) accepted(ctx context.Context, repository string, cmd command, li
 		return nil, nil, fmt.Errorf("record the forward: %w", err)
 	}
 	for _, old := range c.forced {
-		if err := h.cfg.Carry.ForcePushed(ctx, c.run.ID, c.ws.ID, "refs/heads/"+c.branch, old, cmd.New); err != nil {
+		if err := h.cfg.Carry.ForcePushed(ctx, c.run.ID, c.ws.ID, c.repoName(), "refs/heads/"+c.branch, old, cmd.New); err != nil {
 			lines = append(lines, "cloudfield: "+err.Error())
 		}
 	}
@@ -365,7 +378,7 @@ func (c *push1) accepted(ctx context.Context, repository string, cmd command, li
 		lines = append(lines, "cloudfield: "+err.Error())
 	}
 	if repository != "" {
-		if err := h.cfg.Carry.LoginWorked(ctx, c.run.HomeMember()); err != nil {
+		if err := h.cfg.Carry.LoginWorked(ctx, c.owner); err != nil {
 			lines = append(lines, "cloudfield: "+err.Error())
 		}
 	}
@@ -393,7 +406,7 @@ func (c *push1) namedAtLaunch() bool {
 func (c *push1) askRewrite(ctx context.Context, ref string, cmd command) *verdict {
 	line := msgRewrite(c.branch, c.memberName(ctx), cmd.Old, cmd.New)
 	n, _ := c.rewritten(ctx, cmd.Old, cmd.New)
-	r := carry.Request{RunID: c.run.ID, WorkspaceID: c.ws.ID, Kind: carry.RequestForcePush, Ref: ref, Old: cmd.Old, New: cmd.New, Base: c.base, Rewritten: n}
+	r := carry.Request{RunID: c.run.ID, WorkspaceID: c.ws.ID, Kind: carry.RequestForcePush, Repository: c.repoName(), Ref: ref, Old: cmd.Old, New: cmd.New, Base: c.base, Rewritten: n}
 	if _, err := c.h.cfg.Carry.Raise(ctx, r); err != nil {
 		return refuse(carry.RefuseRewrite, line, "cloudfield: raise the request: "+err.Error())
 	}
@@ -433,11 +446,10 @@ func (c *push1) raise(ctx context.Context, kind carry.RequestKind, cmd command) 
 }
 
 func (c *push1) memberName(ctx context.Context) string {
-	home := c.run.HomeMember()
-	if m, err := c.h.cfg.Store.GetMember(ctx, home); err == nil && m.DisplayName != "" {
+	if m, err := c.h.cfg.Store.GetMember(ctx, c.owner); err == nil && m.DisplayName != "" {
 		return m.DisplayName
 	}
-	return string(home)
+	return string(c.owner)
 }
 
 // ancestor reports whether old is an ancestor of new, with the push's

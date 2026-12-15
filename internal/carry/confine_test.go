@@ -264,7 +264,9 @@ func TestChildOfConfinedSessionIsWanted(t *testing.T) {
 	if wanted, err := f.conf.Wanted(ctx, child); err != nil || wanted {
 		t.Fatalf("child of a session with no sandbox row: wanted %v err %v", wanted, err)
 	}
-	f.start(t, parent.ID, "sbx-1", true, "")
+	if err := f.conf.Record(ctx, parent.ID, carry.Confinement{Confined: true, Sandbox: "sbx-1"}); err != nil {
+		t.Fatal(err)
+	}
 	if wanted, err := f.conf.Wanted(ctx, child); err != nil || !wanted {
 		t.Fatalf("child of a confined session: wanted %v err %v", wanted, err)
 	}
@@ -435,5 +437,61 @@ func TestOriginHost(t *testing.T) {
 		if got := carry.OriginHost(origin); got != want {
 			t.Errorf("OriginHost(%q) = %q, want %q", origin, got, want)
 		}
+	}
+}
+
+// TestCarryGitHub443OriginScans holds that an origin naming github.com
+// with its port reads as that repository in the GitHub Actions check.
+func TestCarryGitHub443OriginScans(t *testing.T) {
+	ctx := context.Background()
+	f, run := confineFixture(t)
+	const origin = "https://github.com:443/acme/app.git"
+	f.ws.Origin = origin
+	if err := f.db.SetWorkspaceOrigin(ctx, f.ws.ID, origin); err != nil {
+		t.Fatal(err)
+	}
+	f.conf = carry.NewConfiner(f.svc, f.db, lfsOf{}, defaultsOf{origin: "main"}, f.ci)
+	c, err := f.conf.Confine(ctx, run, f.ws, carry.Facts{HasProxy: true})
+	if err != nil || !c.Confined {
+		t.Fatalf("start: %+v %v", c, err)
+	}
+	if want := "acme/app|" + string(f.ws.ID) + "|c0ffee|" + string(f.owner.ID); len(f.ci.checked) == 0 || f.ci.checked[0] != want {
+		t.Fatalf("CI checks %q, want the first %q", f.ci.checked, want)
+	}
+}
+
+// ownerDefault answers the default branch of origin only to member.
+type ownerDefault struct {
+	member         domain.MemberID
+	origin, branch string
+}
+
+func (d ownerDefault) DefaultBranch(_ context.Context, member domain.MemberID, origin string) (string, error) {
+	if member != d.member || origin != d.origin {
+		return "", nil
+	}
+	return d.branch, nil
+}
+
+// TestDefaultBranchReadWithTreeOwnersLogin holds that the forge's default
+// branch is read with the login of the session tree's owner, not the
+// subsession's own member.
+func TestDefaultBranchReadWithTreeOwnersLogin(t *testing.T) {
+	ctx := context.Background()
+	f, root := confineFixture(t)
+	child := f.run(t, f.other.ID)
+	if _, _, err := f.db.ReserveChild(ctx, &domain.ChildReservation{
+		RunID: child.ID, ParentRunID: root.ID, RootRunID: root.ID, TreeKey: string(root.ID), WorkspaceID: f.ws.ID,
+		OwnerID: f.other.ID, AccountID: f.other.ID, Harness: "claude", Mode: domain.LaunchTUI,
+		Purpose: "p", Task: "t", IdempotencyKey: "k", RequestHash: "h",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	child.Branch, child.BaseBranch, child.BaseCommit = "trunk", "main", "c0ffee"
+	f.marks.Mark(child.ID, true)
+	f.conf = carry.NewConfiner(f.svc, f.db, lfsOf{}, ownerDefault{member: f.owner.ID, origin: appOrigin, branch: "trunk"}, f.ci)
+	c, err := f.conf.Confine(ctx, child, f.ws, carry.Facts{HasProxy: true})
+	if err != nil || c.Confined || c.Reason != reason.DefaultBranch {
+		t.Fatalf("child start on the forge's default branch: %+v %v, want fallback for %s", c, err, reason.DefaultBranch)
 	}
 }

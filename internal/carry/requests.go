@@ -178,14 +178,19 @@ func RequestTitle(r Request, session string) string {
 	branch := branchOf(r.Ref)
 	switch r.Kind {
 	case RequestForcePush:
-		if r.Rewritten > 0 {
-			return fmt.Sprintf("Force-push %s to GitHub (%d commits rewritten)", branch, r.Rewritten)
+		to := "GitHub"
+		if r.Repository != "" {
+			to = r.Repository + " on GitHub"
 		}
-		return fmt.Sprintf("Force-push %s to GitHub (history rewritten)", branch)
+		pair := short(r.Old) + ".." + short(r.New)
+		if r.Rewritten > 0 {
+			return fmt.Sprintf("Force-push %s to %s (%s, %d commits rewritten)", branch, to, pair, r.Rewritten)
+		}
+		return fmt.Sprintf("Force-push %s to %s (%s, history rewritten)", branch, to, pair)
 	case RequestMerge:
 		title := fmt.Sprintf("Merge %s#%d", r.Repository, r.PRNumber)
 		if r.Head != "" {
-			title += " at " + r.Head[:min(len(r.Head), 7)]
+			title += " at " + short(r.Head)
 		}
 		title += " into " + r.Base
 		var how []string
@@ -207,6 +212,8 @@ func RequestTitle(r Request, session string) string {
 	return fmt.Sprintf("Connect GitHub so %s can push %s", session, branch)
 }
 
+func short(commit string) string { return commit[:min(len(commit), 7)] }
+
 func branchOf(ref string) string { return strings.TrimPrefix(ref, "refs/heads/") }
 
 func sessionName(run *domain.Run) string { return cmp.Or(run.Title, string(run.ID)) }
@@ -215,7 +222,8 @@ func sessionName(run *domain.Run) string { return cmp.Or(run.Title, string(run.I
 // session tree, who may allow it. Except for a merge, a waiting request of
 // the same run, workspace, kind and ref is returned and shown again instead
 // of a second one, shown again only where it is not showing; a publish
-// request takes r's head.
+// request takes r's head, and a force push r's pair of commits, shown
+// again when either changed.
 func (s *Service) Raise(ctx context.Context, r Request) (string, error) {
 	run, err := s.sessions.Run(ctx, r.RunID)
 	if err != nil {
@@ -233,11 +241,22 @@ func (s *Service) Raise(ctx context.Context, r Request) (string, error) {
 	}
 	switch {
 	case err == nil:
-		if r.Kind == RequestPublish && r.New != "" && waiting.New != r.New {
-			if err = s.store.SetCarryRequestHead(ctx, waiting.ID, r.New); err != nil {
+		old, head := waiting.Old, cmp.Or(r.New, waiting.New)
+		if r.Kind == RequestForcePush {
+			old = r.Old
+		}
+		if old != waiting.Old || head != waiting.New {
+			if err = s.store.SetCarryRequestCommits(ctx, waiting.ID, old, head); err != nil {
 				return "", fmt.Errorf("carry: raise %s: %w", r.Kind, err)
 			}
-			waiting.New = r.New
+			waiting.Old, waiting.New = old, head
+			// The person allows the pair the item names: a rewrite's item
+			// is shown again with the new one.
+			if r.Kind == RequestForcePush {
+				if err = s.sessions.HideRequest(ctx, r.RunID, waiting.ID); err != nil {
+					return "", fmt.Errorf("carry: raise %s: %w", r.Kind, err)
+				}
+			}
 		}
 		row = *waiting
 	case errors.Is(err, store.ErrNotFound):
@@ -427,10 +446,10 @@ func (s *Service) mergeAllowed(ctx context.Context, r Request) (_ Request, messa
 	return r, message, why
 }
 
-// ForcePushAllowed reports whether a force push of ref from old to new was
-// allowed within the hour.
-func (s *Service) ForcePushAllowed(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, ref, old, new string) (bool, error) {
-	id, err := s.store.AllowedCarryRewrite(ctx, run, ws, ref, old, new, s.now().Add(-rewriteWindow))
+// ForcePushAllowed reports whether a force push of ref in repository from
+// old to new was allowed within the hour.
+func (s *Service) ForcePushAllowed(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, repository, ref, old, new string) (bool, error) {
+	id, err := s.store.AllowedCarryRewrite(ctx, run, ws, repository, ref, old, new, s.now().Add(-rewriteWindow))
 	if err != nil {
 		return false, fmt.Errorf("carry: read allowed force pushes: %w", err)
 	}
@@ -439,8 +458,8 @@ func (s *Service) ForcePushAllowed(ctx context.Context, run domain.RunID, ws dom
 
 // ForcePushed uses up the allowance of a force push of ref from old to new
 // once the push went through.
-func (s *Service) ForcePushed(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, ref, old, new string) error {
-	id, err := s.store.ConsumeCarryRewrite(ctx, run, ws, ref, old, new, s.now().Add(-rewriteWindow))
+func (s *Service) ForcePushed(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, repository, ref, old, new string) error {
+	id, err := s.store.ConsumeCarryRewrite(ctx, run, ws, repository, ref, old, new, s.now().Add(-rewriteWindow))
 	if err != nil {
 		return fmt.Errorf("carry: record the force push: %w", err)
 	}

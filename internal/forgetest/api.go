@@ -126,6 +126,10 @@ func (f *Forge) serveRepo(w http.ResponseWriter, r *http.Request, rp *repo, rest
 		f.serveBranch(w, rp, strings.Join(rest[1:], "/"))
 		return
 	}
+	if len(rest) >= 4 && rest[0] == "git" && rest[1] == "ref" && rest[2] == "heads" && r.Method == http.MethodGet {
+		f.serveRef(w, rp, "refs/heads/"+strings.Join(rest[3:], "/"))
+		return
+	}
 	if len(rest) == 3 && rest[0] == "commits" {
 		route = r.Method + " commits/{sha}/" + rest[2]
 	}
@@ -179,6 +183,17 @@ func (f *Forge) serveBranch(w http.ResponseWriter, rp *repo, branch string) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"name": branch, "protected": f.protected(rp, branch)})
+}
+
+// serveRef answers a ref and the commit it points at, or 404 when it does
+// not exist.
+func (f *Forge) serveRef(w http.ResponseWriter, rp *repo, ref string) {
+	sha := f.ref(rp, ref)
+	if sha == "" {
+		writeMessage(w, http.StatusNotFound, "Not Found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ref": ref, "object": map[string]any{"sha": sha, "type": "commit"}})
 }
 
 func (f *Forge) protected(rp *repo, branch string) bool {

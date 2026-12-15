@@ -146,17 +146,17 @@ func TestCarryTablesConstraints(t *testing.T) {
 	})
 
 	t.Run("requests", func(t *testing.T) {
-		push := CarryRequest{RunID: run.ID, WorkspaceID: ws.ID, Kind: "force_push", Ref: "refs/heads/b", Old: "o1", New: "n1", CreatedAt: at}
+		push := CarryRequest{RunID: run.ID, WorkspaceID: ws.ID, Kind: "force_push", Repository: "acme/app", Ref: "refs/heads/b", Old: "o1", New: "n1", CreatedAt: at}
 		if err := db.CreateCarryRequest(ctx, &push); err != nil {
 			t.Fatal(err)
 		}
 		if push.ID[:6] != "carry-" || push.State != "waiting" {
 			t.Fatalf("created %+v", push)
 		}
-		if got, err := db.WaitingCarryRequest(ctx, CarryRequest{RunID: run.ID, WorkspaceID: ws.ID, Kind: "force_push", Ref: "refs/heads/b"}); err != nil || got.ID != push.ID {
+		if got, err := db.WaitingCarryRequest(ctx, CarryRequest{RunID: run.ID, WorkspaceID: ws.ID, Kind: "force_push", Repository: "acme/app", Ref: "refs/heads/b"}); err != nil || got.ID != push.ID {
 			t.Fatalf("waiting: %+v %v", got, err)
 		}
-		if id, err := db.ConsumeCarryRewrite(ctx, run.ID, ws.ID, "refs/heads/b", "o1", "n1", at); err != nil || id != "" {
+		if id, err := db.ConsumeCarryRewrite(ctx, run.ID, ws.ID, "acme/app", "refs/heads/b", "o1", "n1", at); err != nil || id != "" {
 			t.Fatalf("consumed a waiting request: %q %v", id, err)
 		}
 		if err := db.DecideCarryRequest(ctx, push.ID, "allowed", owner.ID, "dev-1", at.Add(time.Minute)); err != nil {
@@ -168,24 +168,27 @@ func TestCarryTablesConstraints(t *testing.T) {
 		if err := db.DecideCarryRequest(ctx, "carry-missing", "denied", owner.ID, "dev-1", at); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("decide unknown: %v", err)
 		}
-		if id, _ := db.ConsumeCarryRewrite(ctx, run.ID, ws.ID, "refs/heads/b", "o1", "n2", at); id != "" {
+		if id, _ := db.ConsumeCarryRewrite(ctx, run.ID, ws.ID, "acme/app", "refs/heads/b", "o1", "n2", at); id != "" {
 			t.Fatal("consumed a rewrite naming another new")
 		}
-		if id, _ := db.ConsumeCarryRewrite(ctx, run.ID, ws.ID, "refs/heads/b", "o1", "n1", at.Add(2*time.Minute)); id != "" {
+		if id, _ := db.ConsumeCarryRewrite(ctx, run.ID, ws.ID, "acme/app", "refs/heads/b", "o1", "n1", at.Add(2*time.Minute)); id != "" {
 			t.Fatal("consumed a rewrite allowed before notBefore")
 		}
+		if id, _ := db.AllowedCarryRewrite(ctx, run.ID, ws.ID, "fork/app", "refs/heads/b", "o1", "n1", at); id != "" {
+			t.Fatal("a rewrite allowed for one repository reads as allowed for another")
+		}
 		for range 2 {
-			if id, err := db.AllowedCarryRewrite(ctx, run.ID, ws.ID, "refs/heads/b", "o1", "n1", at); err != nil || id != push.ID {
+			if id, err := db.AllowedCarryRewrite(ctx, run.ID, ws.ID, "acme/app", "refs/heads/b", "o1", "n1", at); err != nil || id != push.ID {
 				t.Fatalf("allowed: %q %v", id, err)
 			}
 		}
-		if id, err := db.ConsumeCarryRewrite(ctx, run.ID, ws.ID, "refs/heads/b", "o1", "n1", at); err != nil || id != push.ID {
+		if id, err := db.ConsumeCarryRewrite(ctx, run.ID, ws.ID, "acme/app", "refs/heads/b", "o1", "n1", at); err != nil || id != push.ID {
 			t.Fatalf("consume: %q %v", id, err)
 		}
-		if id, _ := db.AllowedCarryRewrite(ctx, run.ID, ws.ID, "refs/heads/b", "o1", "n1", at); id != "" {
+		if id, _ := db.AllowedCarryRewrite(ctx, run.ID, ws.ID, "acme/app", "refs/heads/b", "o1", "n1", at); id != "" {
 			t.Fatal("a consumed rewrite reads as allowed")
 		}
-		if id, _ := db.ConsumeCarryRewrite(ctx, run.ID, ws.ID, "refs/heads/b", "o1", "n1", at); id != "" {
+		if id, _ := db.ConsumeCarryRewrite(ctx, run.ID, ws.ID, "acme/app", "refs/heads/b", "o1", "n1", at); id != "" {
 			t.Fatal("consumed one allowance twice")
 		}
 

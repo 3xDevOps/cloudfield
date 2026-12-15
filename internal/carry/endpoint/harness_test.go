@@ -35,6 +35,7 @@ func TestMain(m *testing.M) {
 
 type fakeCarry struct {
 	mu       sync.Mutex
+	owner    domain.MemberID
 	confined map[domain.RunID]bool
 	allowed  map[string]bool
 	forced   []string
@@ -54,22 +55,24 @@ func (c *fakeCarry) Sandbox(_ context.Context, run domain.RunID) (carry.Confinem
 	return carry.Confinement{Confined: true, Sandbox: "sbx-1"}, true, nil
 }
 
-func (c *fakeCarry) allow(ref, old, new string) {
+// allow allows the force push of the session's branch in repository from
+// old to new.
+func (c *fakeCarry) allow(repository, old, new string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.allowed[ref+" "+old+" "+new] = true
+	c.allowed[repository+" refs/heads/"+testBranch+" "+old+" "+new] = true
 }
 
-func (c *fakeCarry) ForcePushAllowed(_ context.Context, _ domain.RunID, _ domain.WorkspaceID, ref, old, new string) (bool, error) {
+func (c *fakeCarry) ForcePushAllowed(_ context.Context, _ domain.RunID, _ domain.WorkspaceID, repository, ref, old, new string) (bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.allowed[ref+" "+old+" "+new], nil
+	return c.allowed[repository+" "+ref+" "+old+" "+new], nil
 }
 
-func (c *fakeCarry) ForcePushed(_ context.Context, _ domain.RunID, _ domain.WorkspaceID, ref, old, new string) error {
+func (c *fakeCarry) ForcePushed(_ context.Context, _ domain.RunID, _ domain.WorkspaceID, repository, ref, old, new string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	key := ref + " " + old + " " + new
+	key := repository + " " + ref + " " + old + " " + new
 	if !c.allowed[key] {
 		return fmt.Errorf("no allowed force push %s", key)
 	}
@@ -91,9 +94,17 @@ func (c *fakeCarry) Accepted(_ context.Context, _ domain.RunID, _ domain.Workspa
 	return nil
 }
 
+// Raise keeps one request per kind, workspace, repository and ref, as
+// carry.Service does: a second takes the first one's place and id.
 func (c *fakeCarry) Raise(_ context.Context, r carry.Request) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	for i, w := range c.requests {
+		if w.Kind == r.Kind && w.WorkspaceID == r.WorkspaceID && w.Repository == r.Repository && w.Ref == r.Ref {
+			c.requests[i] = r
+			return fmt.Sprintf("req-%d", i+1), nil
+		}
+	}
 	c.requests = append(c.requests, r)
 	return fmt.Sprintf("req-%d", len(c.requests)), nil
 }
@@ -117,6 +128,12 @@ func (c *fakeCarry) LoginWorked(_ context.Context, member domain.MemberID) error
 	defer c.mu.Unlock()
 	c.worked = append(c.worked, member)
 	return nil
+}
+
+func (c *fakeCarry) Owner(context.Context, domain.RunID) (domain.MemberID, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.owner, nil
 }
 
 func (c *fakeCarry) lastRefusal(t testing.TB) carry.Refusal {
@@ -213,11 +230,13 @@ type fakeCredentials struct {
 	mu    sync.Mutex
 	token string
 	err   error
+	read  []domain.MemberID
 }
 
-func (c *fakeCredentials) Credentials(context.Context, domain.MemberID) (string, github.Account, error) {
+func (c *fakeCredentials) Credentials(_ context.Context, member domain.MemberID) (string, github.Account, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.read = append(c.read, member)
 	return c.token, github.Account{ID: forgetest.UserID, Login: forgetest.Login}, c.err
 }
 
@@ -297,7 +316,7 @@ func newEnv(t testing.TB, opts envOptions) *env {
 		wss:      map[domain.WorkspaceID]domain.Workspace{testWS: {ID: testWS, Name: "app", Origin: origin}},
 		forwards: map[string]store.CarryForward{},
 	}
-	e.carry = &fakeCarry{confined: map[domain.RunID]bool{testRun: true}, allowed: map[string]bool{}}
+	e.carry = &fakeCarry{owner: run.MemberID, confined: map[domain.RunID]bool{testRun: true}, allowed: map[string]bool{}}
 	e.creds = &fakeCredentials{token: forgetest.Token}
 	e.bus = &fakeBus{}
 	e.repos = fakeRepos{testWS: e.wsRepo}

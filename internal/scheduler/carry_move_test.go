@@ -9,9 +9,9 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 )
 
-// An account move changes the checkouts' origin only when the sandbox it
-// leaves or the one it starts is confined.
-func TestAccountMoveReoriginsOnlyAcrossConfinement(t *testing.T) {
+// An account move gives the checkouts the origin of the sandbox it starts,
+// and says whether the session is carried.
+func TestAccountMoveGivesTheStartedSandboxsOrigin(t *testing.T) {
 	t.Parallel()
 	for _, confined := range []bool{false, true} {
 		name := "ordinary"
@@ -46,13 +46,13 @@ func TestAccountMoveReoriginsOnlyAcrossConfinement(t *testing.T) {
 			e.rt.byName(string(run.ID)).exitNow(1)
 			e.assertMovedToOwner(t, run.ID, notes)
 			e.git.mu.Lock()
-			calls, origins := e.git.reorigins, e.git.reopenOrigins
+			calls, origins, carried := e.git.reorigins, e.git.reopenOrigins, e.git.reopenCarried
 			e.git.mu.Unlock()
 			switch {
-			case !confined && calls != 0:
-				t.Errorf("an ordinary move re-pointed the checkouts %d times", calls)
-			case confined && (calls != 1 || origins[e.ws.ID] != carry.OriginURL(e.ws.ID)):
-				t.Errorf("a confined move: %d calls, origins %v; want one, at the endpoint", calls, origins)
+			case !confined && (calls != 1 || carried || origins[e.ws.ID] != e.ws.Origin):
+				t.Errorf("an ordinary move: %d calls, carried %v, origins %v; want one, not carried, at the workspace's origin", calls, carried, origins)
+			case confined && (calls != 1 || !carried || origins[e.ws.ID] != carry.OriginURL(e.ws.ID)):
+				t.Errorf("a confined move: %d calls, carried %v, origins %v; want one, carried, at the endpoint", calls, carried, origins)
 			}
 		})
 	}

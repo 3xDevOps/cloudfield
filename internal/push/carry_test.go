@@ -44,19 +44,16 @@ func TestEachCarryRequestIsPushedOnItsOwn(t *testing.T) {
 	changed(merge, publish)
 	phone.expect(t, notification{Title: "Fix the login form", Body: publish.Title, Run: string(run.ID)})
 	topic(publish.ID)
-	phone.expectNone(t, testQuiet)
 
 	// The person answers the second first: only its push is cleared.
 	changed(merge)
 	phone.expect(t, notification{Title: "Fix the login form", Body: clearedBody, Run: string(run.ID), Clear: true})
 	topic(publish.ID)
-	phone.expectNone(t, testQuiet)
 
 	changed()
 	phone.expect(t, notification{Title: "Fix the login form", Body: clearedBody, Run: string(run.ID), Clear: true})
 	topic(merge.ID)
-	phone.expectNone(t, testQuiet)
-	bobs.expectNone(t, testQuiet)
+	expectQuiet(t, phone, bobs)
 }
 
 func TestACarryRequestGoesToTheMemberItIsFor(t *testing.T) {
@@ -143,6 +140,68 @@ func TestACarryRequestStaysTheOwnersWhenControlChanges(t *testing.T) {
 	h.publish(run, events.RunInputPayload{PendingInputs: []domain.RunInputRequest{merge}})
 	phone.expect(t, notification{Title: "Fix the login form", Body: merge.Title, Run: string(run.ID)})
 	h.take(run, h.bob)
+	expectQuiet(t, phone, bobs)
+}
+
+// expectQuiet fails if any of devices is sent anything within one quiet
+// window.
+func expectQuiet(t *testing.T, devices ...*device) {
+	t.Helper()
+	time.Sleep(testQuiet)
+	for _, d := range devices {
+		select {
+		case got := <-d.received:
+			t.Fatalf("unexpected notification %+v", got)
+		default:
+		}
+	}
+}
+
+// A run with no carry request is read as it always was: only the run's
+// own read asks the scheduler for its state, whether it needs something
+// or nothing.
+func TestARunWithoutCarryRequestsIsReadOnlyByItsOwnRead(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	heard := &sink{heard: make(chan string, 64)}
+	h.sink = heard
+	h.start()
+	run := h.run(h.ada, "Upgrade the linter", domain.LaunchACP)
+	h.runs.set(run.ID, domain.RunInputRequest{ID: "p1", SessionID: "s1", Kind: "permission"})
+	h.publish(run, events.RunInputPayload{})
+	heard.expect(t, fmt.Sprintf("%s needs %q, answered by %q", run.ID, "Permission requested", "p1"))
+	h.runs.set(run.ID)
+	h.publish(run, events.RunInputPayload{})
+	heard.expect(t, string(run.ID)+" needs nothing")
+	h.runs.mu.Lock()
+	defer h.runs.mu.Unlock()
+	if len(h.runs.readers) == 0 {
+		t.Fatal("the run was never read")
+	}
+	for _, reader := range h.runs.readers {
+		if !strings.HasSuffix(reader, ".(*Service).readInputs") && !strings.HasSuffix(reader, ".(*Service).read") {
+			t.Fatalf("the scheduler was asked for the run's state by %s; readers %v", reader, h.runs.readers)
+		}
+	}
+}
+
+// A carry request that shows new words, such as a force push whose commits
+// changed while it waited, is pushed again once under its own topic.
+func TestACarryRequestWithNewWordsIsPushedAgainOnce(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	run := h.run(h.ada, "Fix the login form", domain.LaunchACP)
+	first := carryInput("carry-force", "Force-push fix-login-form to acme/app on GitHub (o1..n1, history rewritten)", h.ada.ID)
+	h.runs.set(run.ID, first)
+	h.publish(run, events.RunInputPayload{PendingInputs: []domain.RunInputRequest{first}})
+	phone.expect(t, notification{Title: "Fix the login form", Body: first.Title, Run: string(run.ID)})
+
+	next := carryInput("carry-force", "Force-push fix-login-form to acme/app on GitHub (o1..n2, history rewritten)", h.ada.ID)
+	for range 2 {
+		h.runs.set(run.ID, next)
+		h.publish(run, events.RunInputPayload{PendingInputs: []domain.RunInputRequest{next}})
+	}
+	phone.expect(t, notification{Title: "Fix the login form", Body: next.Title, Run: string(run.ID)})
 	phone.expectNone(t, testQuiet)
-	bobs.expectNone(t, testQuiet)
 }

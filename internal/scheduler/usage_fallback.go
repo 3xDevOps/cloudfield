@@ -1126,16 +1126,14 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 		s.finishStandard(ctx, entry, move, err)
 		return failed(err)
 	}
-	// Only a session that was or is carried can have a checkout whose
-	// origin a move changes.
 	carried := wasConfined
 	if !carried {
 		carried, err = s.checkoutCarried(ctx, run.ID)
 	}
-	if err == nil && carried {
+	if err == nil {
 		var origins map[domain.WorkspaceID]string
 		if origins, err = s.checkoutOrigins(ctx, &next, ws); err == nil {
-			err = s.cfg.Git.ReoriginRunCheckout(ctx, &next, origins, true)
+			err = s.cfg.Git.ReoriginRunCheckout(ctx, &next, origins, carried)
 		}
 	}
 	if err != nil {

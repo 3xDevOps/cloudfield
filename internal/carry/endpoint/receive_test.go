@@ -271,7 +271,7 @@ func TestEndpointAllowedForcePushReachesForge(t *testing.T) {
 	e.forwarded(t, e.base)
 	e.git(t, e.work, "checkout", "--quiet", "--orphan", "unrelated")
 	orphan := e.commit(t, "b.txt", "b")
-	e.carry.allow("refs/heads/"+testBranch, e.base, orphan)
+	e.carry.allow(e.fullName, e.base, orphan)
 	if out, err := e.push("--force", "origin", "HEAD:"+testBranch); err != nil {
 		t.Fatalf("allowed force push: %v\n%s", err, out)
 	}
@@ -393,12 +393,34 @@ func TestNamedExistingBranchRewriteRetry(t *testing.T) {
 	if raised := e.carry.raised(); len(raised) != 1 || raised[0].Old != theirs || raised[0].New != mine {
 		t.Fatalf("raised %+v, want one force-push request %s..%s", raised, theirs, mine)
 	}
-	e.carry.allow("refs/heads/"+testBranch, theirs, mine)
+	e.carry.allow(e.fullName, theirs, mine)
 	if out, err := e.push("--force", "origin", "HEAD:"+testBranch); err != nil {
 		t.Fatalf("allowed force push: %v\n%s", err, out)
 	}
 	if got := e.f.Ref(e.fullName, "refs/heads/"+testBranch); got != mine {
 		t.Fatalf("the forge's branch is %q, want %s", got, mine)
+	}
+}
+
+// TestLaunchRewriteAllowanceDoesNotFollowOrigin holds that a force push
+// allowed for one repository is no allowance for the workspace's
+// repository: the push is refused and asked for again, naming the
+// workspace's repository.
+func TestLaunchRewriteAllowanceDoesNotFollowOrigin(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, envOptions{launch: true})
+	theirs := e.forgeCommit(t, testBranch, map[string]string{"other.txt": "o"})
+	mine := e.commit(t, "a.txt", "a")
+	if out, err := e.push("origin", "HEAD:"+testBranch); err == nil {
+		t.Fatalf("a push that does not descend from the forge's tip went through\n%s", out)
+	}
+	e.carry.allow("fork/app", theirs, mine)
+	e.mustRefuse(t, carry.RefuseRewrite, "has been asked to allow this force push", "--force", "origin", "HEAD:"+testBranch)
+	if raised := e.carry.raised(); len(raised) != 1 || raised[0].Repository != e.fullName {
+		t.Fatalf("raised %+v, want one force-push request naming %s", raised, e.fullName)
+	}
+	if got := e.f.Ref(e.fullName, "refs/heads/"+testBranch); got != theirs {
+		t.Fatalf("the forge's branch is %q, want it kept at %s", got, theirs)
 	}
 }
 
@@ -410,7 +432,7 @@ func TestAllowedForcePushSurvivesUnreachableForge(t *testing.T) {
 	e.forwarded(t, e.base)
 	e.git(t, e.work, "checkout", "--quiet", "--orphan", "unrelated")
 	orphan := e.commit(t, "b.txt", "b")
-	e.carry.allow("refs/heads/"+testBranch, e.base, orphan)
+	e.carry.allow(e.fullName, e.base, orphan)
 	rules := "/repos/" + e.fullName + "/rules/branches/" + testBranch
 	e.f.Fail(http.MethodGet, rules, http.StatusBadGateway)
 	e.mustRefuse(t, carry.RefuseForgeUnreachable, "could not be read", "--force", "origin", "HEAD:"+testBranch)
@@ -651,5 +673,45 @@ func TestCarryOffLongDataDir(t *testing.T) {
 	}
 	if got := e.f.Ref(e.fullName, "refs/heads/"+testBranch); got != head {
 		t.Fatalf("the forge's branch is %q, want %s", got, head)
+	}
+}
+
+// TestCarriedForgeCallsUseTheTreeOwnersLogin holds that a push of a session
+// whose home member is not the owner of its session tree reads the forge,
+// forwards and records a working login with the tree owner's login.
+func TestCarriedForgeCallsUseTheTreeOwnersLogin(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, envOptions{})
+	e.store.mu.Lock()
+	run := e.store.runs[testRun]
+	run.HomeMemberID = "member-home"
+	e.store.runs[testRun] = run
+	e.store.mu.Unlock()
+	e.carry.mu.Lock()
+	e.carry.owner = "owner-1"
+	e.carry.mu.Unlock()
+	e.creds.mu.Lock()
+	e.creds.read = nil
+	e.creds.mu.Unlock()
+	e.commit(t, "a.txt", "a")
+	if out, err := e.push("origin", "HEAD:"+testBranch); err != nil || !strings.Contains(out, "forwarded "+testBranch) {
+		t.Fatalf("push = %v:\n%s", err, out)
+	}
+	e.creds.mu.Lock()
+	read := append([]domain.MemberID(nil), e.creds.read...)
+	e.creds.mu.Unlock()
+	if len(read) == 0 {
+		t.Fatal("the push read no forge login")
+	}
+	for _, m := range read {
+		if m != "owner-1" {
+			t.Fatalf("forge logins read for %v, want only the tree owner owner-1", read)
+		}
+	}
+	e.carry.mu.Lock()
+	worked := append([]domain.MemberID(nil), e.carry.worked...)
+	e.carry.mu.Unlock()
+	if len(worked) != 1 || worked[0] != "owner-1" {
+		t.Fatalf("working logins recorded for %v, want owner-1", worked)
 	}
 }
