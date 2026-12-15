@@ -11,6 +11,13 @@ in the product. Read the affected guides before changing code. Update them
 in the same pull request as any user-visible behavior, command or UI change.
 Link each new guide from the reader task it supports in `docs/README.md`.
 
+Write short task guides for people in `user-docs/`. Agents may propose
+edits when the steps on the default release change. A person must approve
+guide changes. Show one path, how to check the result and how to recover.
+Replace stale steps within the word cap in `user-docs/catalog.json`. Link
+to detail in `docs/`. Keep nightly instructions and internal terms out.
+Run `make public-audit` (requires Python 3) before review.
+
 Put new engineering notes, design records and contributor guides in
 [engineering/](engineering/README.md). Never put working notes in `docs/`.
 Edit shared guides at the path in the engineering index. Keep one copy.

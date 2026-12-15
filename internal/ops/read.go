@@ -599,12 +599,12 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 	var questions []attentionRow
 	for _, it := range items {
 		if it.RunID == r.ID && it.Kind == protocol.AttentionKindAsk {
-			questions = append(questions, attentionRowOf(it, l))
+			questions = append(questions, attentionRowOf(it, l, c.surface))
 			continue
 		}
 		if it.RunID == r.ID {
 			if it.Kind != protocol.AttentionKindReady {
-				row := attentionRowOf(it, l)
+				row := attentionRowOf(it, l, c.surface)
 				if it.Request == nil && it.Message == nil && len(reps) > 0 && reportCut(row.Untrusted.Reason, reps[0].Summary) {
 					row.Cut = wholeIn
 				}

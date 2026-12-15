@@ -3626,6 +3626,82 @@ ALTER TABLE workspaces ADD COLUMN branch_prefix TEXT;
 	`
 ALTER TABLE runs ADD COLUMN last_used_at INTEGER;
 `,
+	// v166: versioned questions (store/questions.go). question_versions
+	// keeps every version a question had, each under the idempotency key
+	// that asked it, so a retry compares against what that key asked and
+	// history shows replaced pictures. The answer columns record what a
+	// person or the deadline chose and the version chosen from; answer
+	// stays as it was for rows from before them. A default never names a
+	// person, and a person's answer is never a default. deadline_minutes is
+	// the duration asked, which a replacement may not change.
+	// question_keys holds the keys a repeated ask matched to an open
+	// question, against the version they matched.
+	`
+ALTER TABLE questions ADD COLUMN version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1);
+ALTER TABLE questions ADD COLUMN group_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE questions ADD COLUMN group_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE questions ADD COLUMN answer_kind TEXT NOT NULL DEFAULT ''
+	CHECK (answer_kind IN ('', 'option', 'words', 'default'))
+	CHECK (answer_kind <> 'default' OR (answered_by = '' AND answered_through = '' AND answered_device = '' AND state = 'defaulted'))
+	CHECK (answer_kind NOT IN ('option', 'words') OR answered_by <> '')
+	CHECK (state <> 'defaulted' OR answer_kind IN ('', 'default'));
+ALTER TABLE questions ADD COLUMN answer_option TEXT NOT NULL DEFAULT '';
+ALTER TABLE questions ADD COLUMN answer_words TEXT NOT NULL DEFAULT '';
+ALTER TABLE questions ADD COLUMN answer_version INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE questions ADD COLUMN answer_key TEXT NOT NULL DEFAULT '';
+ALTER TABLE questions ADD COLUMN deadline_minutes INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE question_versions (
+	question_id TEXT NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
+	version INTEGER NOT NULL CHECK (version >= 1),
+	run_id TEXT NOT NULL,
+	idempotency_key TEXT NOT NULL,
+	options TEXT NOT NULL,
+	asker_pick TEXT NOT NULL DEFAULT '',
+	asker_reason TEXT NOT NULL DEFAULT '',
+	created_at INTEGER NOT NULL,
+	PRIMARY KEY (question_id, version),
+	UNIQUE (run_id, idempotency_key)
+);
+INSERT INTO question_versions (question_id, version, run_id, idempotency_key, options, asker_pick, asker_reason, created_at)
+	SELECT id, 1, run_id, idempotency_key, options, asker_pick, asker_reason, created_at FROM questions;
+CREATE TABLE question_keys (
+	run_id TEXT NOT NULL,
+	idempotency_key TEXT NOT NULL,
+	question_id TEXT NOT NULL,
+	version INTEGER NOT NULL,
+	PRIMARY KEY (run_id, idempotency_key),
+	FOREIGN KEY (question_id, version) REFERENCES question_versions(question_id, version) ON DELETE CASCADE
+);
+`,
+	// v167: a person's request for new pictures for one version of a
+	// question (store/question_pictures_request.go). One request per
+	// version: pictures_requested_version names the version asked for,
+	// so a replacement, which raises version, shows none.
+	`
+ALTER TABLE questions ADD COLUMN pictures_requested_version INTEGER NOT NULL DEFAULT 0
+	CHECK (pictures_requested_version >= 0 AND pictures_requested_version <= version);
+ALTER TABLE questions ADD COLUMN pictures_requested_at INTEGER
+	CHECK ((pictures_requested_at IS NULL) = (pictures_requested_version = 0));
+ALTER TABLE questions ADD COLUMN pictures_requested_by TEXT NOT NULL DEFAULT ''
+	CHECK ((pictures_requested_by = '') = (pictures_requested_version = 0));
+ALTER TABLE questions ADD COLUMN pictures_requested_by_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE questions ADD COLUMN pictures_requested_key TEXT NOT NULL DEFAULT '';
+`,
+	// v168: the asking session's checkout as the server last saw it when an
+	// option with pictures was chosen, '' when it had not seen it recently,
+	// when it saw it, and whether a verified picture of that option showed
+	// another checkout (store/questions.go).
+	`
+ALTER TABLE questions ADD COLUMN answer_checkout TEXT NOT NULL DEFAULT '';
+ALTER TABLE questions ADD COLUMN answer_checkout_dirty INTEGER NOT NULL DEFAULT 0
+	CHECK (answer_checkout_dirty IN (0, 1))
+	CHECK (answer_checkout_dirty = 0 OR answer_checkout <> '');
+ALTER TABLE questions ADD COLUMN answer_out_of_date INTEGER NOT NULL DEFAULT 0
+	CHECK (answer_out_of_date IN (0, 1))
+	CHECK (answer_out_of_date = 0 OR (answer_kind = 'option' AND answer_checkout <> ''));
+ALTER TABLE questions ADD COLUMN answer_checkout_observed_at INTEGER
+	CHECK ((answer_checkout_observed_at IS NULL) = (answer_checkout = ''));
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
@@ -3714,6 +3790,10 @@ func (e *newerSchemaError) Error() string {
 }
 
 func migrateOnce(db *sql.DB) error {
+	return migrateTo(db, len(migrations))
+}
+
+func migrateTo(db *sql.DB, target int) error {
 	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
 		version    INTEGER PRIMARY KEY,
 		applied_at INTEGER NOT NULL
@@ -3732,7 +3812,7 @@ func migrateOnce(db *sql.DB) error {
 		return fmt.Errorf("store: read database birth marker: %w", err)
 	}
 	existing := current > 0 && born == 0
-	for current < len(migrations) {
+	for current < target {
 		var err error
 		current, err = applyMigration(db, current+1, existing)
 		if err != nil {

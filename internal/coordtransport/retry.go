@@ -68,7 +68,7 @@ func repeatable(method string, params json.RawMessage) bool {
 // are not here: each call writes a new capture artifact. memory.add is
 // not either: a repeat hits the note cap or reports the note replaced.
 var repeatableMethods = map[string]bool{
-	protocol.MethodCoordStatus: true, protocol.MethodCoordHookStatus: true, protocol.MethodCoordInbox: true,
+	protocol.MethodCoordStatus: true, protocol.MethodCoordHookStatus: true, protocol.MethodCoordInbox: true, protocol.MethodCoordQuestion: true,
 	protocol.MethodMemorySearch: true, protocol.MethodMemoryShow: true, protocol.MethodMemoryBrief: true,
 	protocol.MethodChildOptions: true, protocol.MethodChildList: true, protocol.MethodChildFetch: true,
 	protocol.MethodDevTerminalList: true, protocol.MethodDevTerminalOutput: true, protocol.MethodDevTerminalScreen: true,
