@@ -252,7 +252,7 @@ func (s *Service) UseSink(sink Sink) { s.sink = sink }
 // ctx bounds only the setup; the service runs until Close.
 func (s *Service) Start(ctx context.Context) error {
 	sub, err := s.bus.Subscribe(ctx, events.SubscribeOptions{Filter: events.Filter{Types: []events.Type{
-		events.TypeRunStatus, events.TypeRunInput, events.TypeRunOutcomeSeen,
+		events.TypeRunStatus, events.TypeRunInput, events.TypeRunOutcomeSeen, events.TypeRunFinishOpened,
 		events.TypeRunReview, events.TypeRunMode, events.TypeTimeline, events.TypeRunDeleted,
 		events.TypeRunArchived, events.TypeBudget, events.TypeAssistantCards, events.TypeRunQuestion, events.TypeRunController,
 	}}})

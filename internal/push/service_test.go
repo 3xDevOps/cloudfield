@@ -1145,6 +1145,55 @@ func TestAFailedReadDoesNotClearTheSink(t *testing.T) {
 
 // A subsession's failure is for its parent agent only: it is never pushed
 // or shown in the sink, whatever the parent does.
+// TestARefusedSubsessionIsClearedOnceOpenedOrArchived holds that a
+// subsession refused at launch, which only a carried session could run, is
+// pushed until the person opens or archives it.
+func TestARefusedSubsessionIsClearedOnceOpenedOrArchived(t *testing.T) {
+	t.Parallel()
+	refusal := domain.CarriedParentReasonPrefix + " and it cannot right now: a repository uses Git LFS. Fix that, or start a new session."
+	for name, settle := range map[string]func(h *harness, child *domain.Run){
+		"opened": func(h *harness, child *domain.Run) {
+			if _, err := h.db.ClearRunFinishUnopened(h.ctx, child.ID); err != nil {
+				h.t.Fatal(err)
+			}
+			h.publish(child, events.RunFinishOpenedPayload{})
+		},
+		"archived": func(h *harness, child *domain.Run) {
+			at := time.Now()
+			if _, err := h.db.SetRunArchived(h.ctx, child.ID, &at); err != nil {
+				h.t.Fatal(err)
+			}
+			h.publish(child, events.RunArchivedPayload{})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			h.level(h.ada, protocol.NotifyAll)
+			phone := h.subscribe(h.ada)
+			parent := h.run(h.ada, "Lead the migration", domain.LaunchACP)
+			reserved, _, err := h.db.ReserveChild(h.ctx, &domain.ChildReservation{
+				ParentRunID: parent.ID, RootRunID: parent.ID, TreeKey: string(parent.ID), WorkspaceID: h.ws.ID,
+				OwnerID: h.ada.ID, AccountID: h.ada.ID, Harness: "claude", Mode: domain.LaunchACP, Task: "Port the schema",
+				IdempotencyKey: "child", RequestHash: "child",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			child := &domain.Run{ID: reserved.RunID, WorkspaceID: h.ws.ID, MemberID: h.ada.ID, Task: "Port the schema", Harness: "claude",
+				Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning, ParentRunID: parent.ID}
+			if err = h.db.CreateRunWithID(h.ctx, child); err != nil {
+				t.Fatal(err)
+			}
+			h.status(child, domain.RunFailed, "", "provisioning: "+refusal)
+			phone.expect(t, notification{Title: "Port the schema", Body: refusal, Run: string(child.ID)})
+			phone.expectNone(t, testQuiet)
+			settle(h, child)
+			phone.expect(t, notification{Title: "Port the schema", Body: clearedBody, Run: string(child.ID), Clear: true})
+		})
+	}
+}
+
 func TestASubsessionOutcomeIsNeverPushed(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)

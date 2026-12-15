@@ -26,6 +26,8 @@ func TestNeedOf(t *testing.T) {
 	permission := []domain.RunInputRequest{{ID: "q1", SessionID: "s1", Kind: "question"}, {ID: "p1", SessionID: "s1", Kind: "permission"}}
 	waiting, needsYou := domain.ActivityWaiting, domain.ActivityNeedsYou
 	failedStatus := func(r *domain.Run) { r.Status = domain.RunFailed }
+	unopened := func(r *domain.Run) { r.FinishUnopened = true }
+	archived := func(r *domain.Run) { at := time.Now(); r.ArchivedAt = &at }
 	carriedOnly := domain.CarriedOnlyReasonPrefix + " It cannot right now: a repository uses Git LFS. Fix that, or start a new session."
 	carriedChild := domain.CarriedParentReasonPrefix + " and it cannot right now: a repository uses Git LFS. Fix that, or start a new session."
 
@@ -59,7 +61,9 @@ func TestNeedOf(t *testing.T) {
 		{name: "usage limit", run: parked(needsYou, "Usage limit reached on Ada's account; no fallback has usage left"), want: "Usage limit reached on Ada's account; no fallback has usage left"},
 		{name: "carried session cannot start", run: parked(needsYou, carriedOnly), want: carriedOnly},
 		{name: "carried subsession refused at wake", run: parked(needsYou, carriedChild), want: carriedChild},
-		{name: "carried subsession refused at launch", run: parked(domain.ActivityFailed, "provisioning: "+carriedChild, failedStatus), want: carriedChild},
+		{name: "carried subsession refused at launch", run: parked(domain.ActivityFailed, "provisioning: "+carriedChild, failedStatus, unopened), want: carriedChild},
+		{name: "carried subsession refused at launch, opened", run: parked(domain.ActivityFailed, "provisioning: "+carriedChild, failedStatus)},
+		{name: "carried subsession refused at launch, archived", run: parked(domain.ActivityFailed, "provisioning: "+carriedChild, failedStatus, unopened, archived)},
 		{name: "other launch failure", run: parked(domain.ActivityFailed, "provisioning: create checkout: exit status 128", failedStatus, unseen), want: "Failed, review the result"},
 		{name: "paused", run: parked(needsYou, "blocked: need the staging API key"), paused: true},
 		{name: "reported waiting", run: parked(domain.ActivityWaitingAgents, "waiting on 3 workers", enhanced)},
