@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/github"
 )
@@ -50,7 +51,7 @@ type Target struct {
 
 // ErrShownChanged is a merge refused because the pull request's head, base
 // or the login no longer is what the caller expected.
-var ErrShownChanged = errors.New("the pull request changed since the merge was asked for")
+var ErrShownChanged = reason.ErrShownChanged
 
 type PR struct {
 	Number                 int

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -16,15 +17,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const (
-	ReasonCIWrite    Reason = "ci_write"
-	ReasonCIUnparsed Reason = "ci_unparsed"
-	ReasonCIUnknown  Reason = "ci_unknown"
-)
-
 // unknownWorkflowDefault is the mode of a repository whose default GitHub
 // does not tell this server, with nothing stated and a clean scan; its
-// reason is ReasonCIUnknown either way. ModeFallback is the stricter rule.
+// reason is reason.CIUnknown either way. ModeFallback is the stricter rule.
 const unknownWorkflowDefault = ModeConfined
 
 const (
@@ -101,7 +96,7 @@ func (c *CI) Check(ctx context.Context, repository string, ws domain.WorkspaceID
 
 // CIMode is the mode and reason repository's GitHub Actions give its
 // carried sessions.
-func (c *CI) CIMode(ctx context.Context, repository string) (Mode, Reason, error) {
+func (c *CI) CIMode(ctx context.Context, repository string) (Mode, reason.Reason, error) {
 	if repository == "" {
 		return ModeConfined, "", nil
 	}
@@ -112,13 +107,13 @@ func (c *CI) CIMode(ctx context.Context, repository string) (Mode, Reason, error
 	if err != nil {
 		return ModeOff, "", err
 	}
-	mode, reason := ciMode(ci.Default, ci.Stated, ci.ExplicitWrite, ci.Unparsed)
-	return mode, reason, nil
+	mode, why := ciMode(ci.Default, ci.Stated, ci.ExplicitWrite, ci.Unparsed)
+	return mode, why, nil
 }
 
 // Fallback reports whether a GitHub repository of run, its own or an
 // extra's, keeps it in fallback mode, and why.
-func (c *CI) Fallback(ctx context.Context, run domain.RunID) (Reason, bool, error) {
+func (c *CI) Fallback(ctx context.Context, run domain.RunID) (reason.Reason, bool, error) {
 	r, err := c.store.GetRun(ctx, run)
 	if err != nil {
 		return "", false, err
@@ -132,12 +127,12 @@ func (c *CI) Fallback(ctx context.Context, run domain.RunID) (Reason, bool, erro
 		if err != nil {
 			return "", false, err
 		}
-		mode, reason, err := c.CIMode(ctx, strings.ToLower(protocol.GitHubRemoteRepository(workspace.Origin)))
+		mode, why, err := c.CIMode(ctx, strings.ToLower(protocol.GitHubRemoteRepository(workspace.Origin)))
 		if err != nil {
 			return "", false, err
 		}
 		if mode == ModeFallback {
-			return reason, true, nil
+			return why, true, nil
 		}
 	}
 	return "", false, nil
@@ -148,16 +143,16 @@ func (c *CI) State(ctx context.Context, repository, stated string, by domain.Mem
 	return c.store.StateCarryRepoCI(ctx, repository, stated, by, c.now())
 }
 
-func ciMode(read, stated string, explicitWrite, unparsed bool) (Mode, Reason) {
+func ciMode(read, stated string, explicitWrite, unparsed bool) (Mode, reason.Reason) {
 	switch {
 	case unparsed:
-		return ModeFallback, ReasonCIUnparsed
+		return ModeFallback, reason.CIUnparsed
 	case explicitWrite, read == "write", read != "read" && stated == "write":
-		return ModeFallback, ReasonCIWrite
+		return ModeFallback, reason.CIWrite
 	case read == "read", stated == "read":
 		return ModeConfined, ""
 	}
-	return unknownWorkflowDefault, ReasonCIUnknown
+	return unknownWorkflowDefault, reason.CIUnknown
 }
 
 func (c *CI) readInBackground(repository string, member domain.MemberID) {

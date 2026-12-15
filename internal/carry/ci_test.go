@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -116,8 +115,8 @@ const cleanWorkflow = "on: [push, pull_request]\npermissions:\n  contents: read\
 // GitHub origin.
 func TestRepoFallbackGateWalk(t *testing.T) {
 	type want struct {
-		mode   Mode
-		reason Reason
+		mode Mode
+		why  reason.Reason
 	}
 	walk := func(t *testing.T, files treeFake, read string, readErr error, stated string) (want, *ciStoreFake, *readerFake) {
 		t.Helper()
@@ -132,11 +131,11 @@ func TestRepoFallbackGateWalk(t *testing.T) {
 			t.Fatal(err)
 		}
 		ci.reads.Wait()
-		mode, reason, err := ci.CIMode(t.Context(), "acme/app")
+		mode, why, err := ci.CIMode(t.Context(), "acme/app")
 		if err != nil {
 			t.Fatal(err)
 		}
-		return want{mode, reason}, st, reader
+		return want{mode, why}, st, reader
 	}
 	clean := treeFake{"test.yml": cleanWorkflow}
 	for _, tc := range []struct {
@@ -147,20 +146,20 @@ func TestRepoFallbackGateWalk(t *testing.T) {
 		stated  string
 		want    want
 	}{
-		{"read write", clean, "write", nil, "", want{ModeFallback, ReasonCIWrite}},
-		{"read write over stated read", clean, "write", nil, "read", want{ModeFallback, ReasonCIWrite}},
+		{"read write", clean, "write", nil, "", want{ModeFallback, reason.CIWrite}},
+		{"read write over stated read", clean, "write", nil, "read", want{ModeFallback, reason.CIWrite}},
 		{"read read", clean, "read", nil, "", want{ModeConfined, ""}},
 		{"read read over stated write", clean, "read", nil, "write", want{ModeConfined, ""}},
-		{"unknown stated write", clean, "unknown", nil, "write", want{ModeFallback, ReasonCIWrite}},
+		{"unknown stated write", clean, "unknown", nil, "write", want{ModeFallback, reason.CIWrite}},
 		{"unknown stated read", clean, "unknown", nil, "read", want{ModeConfined, ""}},
-		{"unknown nothing stated", clean, "unknown", nil, "", want{unknownWorkflowDefault, ReasonCIUnknown}},
-		{"network error", clean, "", errors.New("github: API request failed"), "", want{unknownWorkflowDefault, ReasonCIUnknown}},
+		{"unknown nothing stated", clean, "unknown", nil, "", want{unknownWorkflowDefault, reason.CIUnknown}},
+		{"network error", clean, "", errors.New("github: API request failed"), "", want{unknownWorkflowDefault, reason.CIUnknown}},
 		{"no workflows", treeFake{}, "read", nil, "", want{ModeConfined, ""}},
-		{"push write-all", treeFake{"a.yml": "on: push\npermissions: write-all\n"}, "read", nil, "", want{ModeFallback, ReasonCIWrite}},
-		{"pull_request scope write", treeFake{"a.yaml": "on:\n  pull_request:\n    branches: [main]\npermissions:\n  contents: write\n"}, "read", nil, "", want{ModeFallback, ReasonCIWrite}},
-		{"pull_request_target job write", treeFake{"a.yml": "on: [pull_request_target]\njobs:\n  label:\n    permissions:\n      pull-requests: write\n"}, "read", nil, "read", want{ModeFallback, ReasonCIWrite}},
+		{"push write-all", treeFake{"a.yml": "on: push\npermissions: write-all\n"}, "read", nil, "", want{ModeFallback, reason.CIWrite}},
+		{"pull_request scope write", treeFake{"a.yaml": "on:\n  pull_request:\n    branches: [main]\npermissions:\n  contents: write\n"}, "read", nil, "", want{ModeFallback, reason.CIWrite}},
+		{"pull_request_target job write", treeFake{"a.yml": "on: [pull_request_target]\njobs:\n  label:\n    permissions:\n      pull-requests: write\n"}, "read", nil, "read", want{ModeFallback, reason.CIWrite}},
 		{"write on another trigger only", treeFake{"a.yml": "on: workflow_dispatch\npermissions: write-all\n"}, "read", nil, "", want{ModeConfined, ""}},
-		{"does not parse", treeFake{"a.yml": "on: [push\npermissions: {"}, "read", nil, "", want{ModeFallback, ReasonCIUnparsed}},
+		{"does not parse", treeFake{"a.yml": "on: [push\npermissions: {"}, "read", nil, "", want{ModeFallback, reason.CIUnparsed}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, st, reader := walk(t, tc.files, tc.read, tc.readErr, tc.stated)
@@ -204,8 +203,8 @@ func TestRepoFallbackGateWalk(t *testing.T) {
 
 	t.Run("not yet read", func(t *testing.T) {
 		ci := NewCI(&ciStoreFake{rows: map[string]store.CarryRepoCI{}}, clean, &readerFake{})
-		if mode, reason, err := ci.CIMode(t.Context(), "acme/app"); err != nil || mode != unknownWorkflowDefault || reason != ReasonCIUnknown {
-			t.Fatalf("not yet read: %s, %s, %v", mode, reason, err)
+		if mode, why, err := ci.CIMode(t.Context(), "acme/app"); err != nil || mode != unknownWorkflowDefault || why != reason.CIUnknown {
+			t.Fatalf("not yet read: %s, %s, %v", mode, why, err)
 		}
 	})
 
@@ -216,8 +215,8 @@ func TestRepoFallbackGateWalk(t *testing.T) {
 			t.Fatal(err)
 		}
 		ci.reads.Wait()
-		if mode, reason, err := ci.CIMode(t.Context(), ""); err != nil || mode != ModeConfined || reason != "" || reader.reads != 0 {
-			t.Fatalf("no origin: %s, %s, %v, reads %d", mode, reason, err, reader.reads)
+		if mode, why, err := ci.CIMode(t.Context(), ""); err != nil || mode != ModeConfined || why != "" || reader.reads != 0 {
+			t.Fatalf("no origin: %s, %s, %v, reads %d", mode, why, err, reader.reads)
 		}
 	})
 	t.Run("a run's extra repository", func(t *testing.T) {
@@ -234,14 +233,14 @@ func TestRepoFallbackGateWalk(t *testing.T) {
 		if err := st.RecordCarryRepoRead(t.Context(), "acme/lib", "read", "mem-1", time.Now(), ""); err != nil {
 			t.Fatal(err)
 		}
-		if reason, fallback, err := ci.Fallback(t.Context(), "run-1"); err != nil || fallback {
-			t.Fatalf("both read: %s, %v, %v", reason, fallback, err)
+		if why, fallback, err := ci.Fallback(t.Context(), "run-1"); err != nil || fallback {
+			t.Fatalf("both read: %s, %v, %v", why, fallback, err)
 		}
 		if err := st.RecordCarryRepoRead(t.Context(), "acme/lib", "write", "mem-1", time.Now(), ""); err != nil {
 			t.Fatal(err)
 		}
-		if reason, fallback, err := ci.Fallback(t.Context(), "run-1"); err != nil || !fallback || reason != ReasonCIWrite {
-			t.Fatalf("extra writes: %s, %v, %v", reason, fallback, err)
+		if why, fallback, err := ci.Fallback(t.Context(), "run-1"); err != nil || !fallback || why != reason.CIWrite {
+			t.Fatalf("extra writes: %s, %v, %v", why, fallback, err)
 		}
 		if _, _, err := ci.Fallback(t.Context(), "run-gone"); err == nil {
 			t.Fatal("an unreadable run gave an answer")
