@@ -41,9 +41,9 @@ func (s *Service) RefuseMail(ctx context.Context, run, to domain.RunID, method s
 	return refused, nil
 }
 
-// RefuseMemory refuses a team memory write by method from run when run's
-// sandbox started confined, a takeover since included: sessions that are
-// not confined read team memory. It returns the line run reads; "" lets it
+// RefuseMemory refuses a write by method to team memory or team knowledge
+// from run when run's sandbox started confined, a takeover since included:
+// sessions that are not confined read both. It returns the line run reads; "" lets it
 // pass. The refusal is recorded.
 func (s *Service) RefuseMemory(ctx context.Context, run domain.RunID, method string) (string, error) {
 	confined, err := s.Confined(ctx, run)

@@ -12,7 +12,7 @@ import (
 )
 
 // CarryMail refuses mail from a confined carried session to a session that
-// is not confined, and its team memory writes, returning the line the
+// is not confined, and its team memory and knowledge writes, returning the line the
 // sender reads. An empty to is the session's person. Confined reports
 // whether run's newest sandbox started confined, which coord.status answers
 // as carried.
@@ -29,7 +29,7 @@ func (s *Service) refuseCarriedMail(ctx context.Context, run domain.RunID, req p
 	}
 	var to domain.RunID
 	switch req.Method {
-	case protocol.MethodMemoryAdd:
+	case protocol.MethodMemoryAdd, protocol.MethodKnowledgeWrite, protocol.MethodKnowledgePropose:
 		refused, err := s.cfg.CarryMail.RefuseMemory(ctx, run, req.Method)
 		if err != nil {
 			return &protocol.Error{Code: protocol.CodeInternal, Message: err.Error()}

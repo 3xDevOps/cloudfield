@@ -343,7 +343,7 @@ func TestCarriedMailRule(t *testing.T) {
 	if err != nil || memory != "memory.add: a carried session writes no team memory; ask the person with cloudfield-internal ask" {
 		t.Fatalf("team memory from a confined sandbox: %q %v", memory, err)
 	}
-	if sunk := f.sink.Refusals(); len(sunk) != 2 || sunk[1].Kind != carry.RefuseMemory {
+	if sunk := f.sink.Refusals(); sunk[len(sunk)-1].Kind != carry.RefuseMemory || sunk[len(sunk)-1].Ref != "memory.add" {
 		t.Fatalf("memory refusal not recorded: %+v", sunk)
 	}
 	if memory, err = f.svc.RefuseMemory(ctx, plain.ID, "memory.add"); err != nil || memory != "" {

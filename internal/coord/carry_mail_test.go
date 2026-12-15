@@ -80,8 +80,14 @@ func TestCarriedMailGateWalk(t *testing.T) {
 	if err := h.dial(t, plain).Call(protocol.MethodCoordSend, sendParams(confined, "status?"), nil); err != nil {
 		t.Fatalf("send from an uncarried session: %v", err)
 	}
-	err = client.Call(protocol.MethodMemoryAdd, protocol.MemoryAddParams{Kind: "fact", Text: "the login form posts twice"}, nil)
-	wantRPCError(t, err, protocol.CodeDenied, protocol.MethodMemoryAdd+": a carried session writes no team memory; ask the person with cloudfield-internal ask")
+	for method, params := range map[string]any{
+		protocol.MethodMemoryAdd:        protocol.MemoryAddParams{Kind: "fact", Text: "the login form posts twice"},
+		protocol.MethodKnowledgeWrite:   protocol.KnowledgeWriteParams{Type: "rule", Text: "the login form posts twice"},
+		protocol.MethodKnowledgePropose: protocol.KnowledgeWriteParams{Type: "rule", Text: "the login form posts twice"},
+	} {
+		err = client.Call(method, params, nil)
+		wantRPCError(t, err, protocol.CodeDenied, method+": a carried session writes no team memory; ask the person with cloudfield-internal ask")
+	}
 	carried.mu.Lock()
 	defer carried.mu.Unlock()
 	want := []domain.RunID{plain, plain, plain, peer, "", confined}
