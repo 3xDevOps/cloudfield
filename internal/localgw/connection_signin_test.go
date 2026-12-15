@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -170,5 +171,20 @@ func TestConnectionLinkChangeShowsSafeRecovery(t *testing.T) {
 	}
 	if rec.Code == 200 || json.Unmarshal(rec.Body.Bytes(), &response) != nil || response.Error.Data.Detail != "The server changed. Reopen Settings to sign in." {
 		t.Fatalf("relink: %s", rec.Body.String())
+	}
+}
+
+func TestConnectionsOffHasNoListener(t *testing.T) {
+	useTempConfigDir(t)
+	g, err := New(Config{CLI: cli.Config{Addr: "test"}, Backend: &verbStubBackend{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = g.Close() }()
+	for verb := range signInHandlers {
+		rec := do(g, "POST", "/local/v1/"+verb, `{"gateway_link":"test|||"}`, true)
+		if slices.Contains(g.verbs, verb) || rec.Code != http.StatusNotFound || g.local.listener != nil || len(g.local.pickups) != 0 {
+			t.Errorf("expected inactive %s, status %d", verb, rec.Code)
+		}
 	}
 }

@@ -16,7 +16,7 @@ import (
 
 func init() {
 	registerService("connections", func(d Deps) (Service, error) {
-		if d.DataDir == "" || d.Runtime == nil {
+		if !d.Config.AssistantConnections || d.DataDir == "" || d.Runtime == nil {
 			return nil, nil
 		}
 		svc := &connectionRuntime{images: connection.NewStdio(d.Runtime, d.DataDir), reviewRequested: make(chan struct{}, 1)}

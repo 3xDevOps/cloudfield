@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -522,4 +523,31 @@ func TestConnectionSettingsEntryResolvesCurrentReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(admin, e.member.ID, false)
+}
+
+func TestConnectionsOffForEveryRole(t *testing.T) {
+	e := newTestEnv(t, nil)
+	for _, role := range []domain.Role{domain.RoleViewer, domain.RoleCollaborator, domain.RoleAdmin, domain.RoleSuperAdmin} {
+		t.Run(string(role), func(t *testing.T) {
+			_, m := addMember(t, e, string(role), role, false)
+			ctx := t.Context()
+			devices, err := e.db.ListDevices(ctx, m.ID)
+			if err != nil || len(devices) == 0 {
+				t.Fatalf("devices: %v", err)
+			}
+			ctx = context.WithValue(ctx, connIdentityKey{}, connIdentity{member: m.ID, device: devices[0].ID})
+			info, perr := e.srv.serverInfo(ctx, m.ID, nil)
+			if perr != nil || slices.Contains(info.(protocol.ServerInfoResult).Features, "assistant-connections") {
+				t.Fatalf("expected connections off for %s: %v", role, perr)
+			}
+			for method := range methodHandlers {
+				if !strings.HasPrefix(method, "connection.") {
+					continue
+				}
+				if _, perr := connectionRPC(t, e, ctx, m.ID, method, struct{}{}); perr == nil || perr.Code != protocol.CodeMethodNotFound {
+					t.Errorf("expected inactive %s for %s, got %v", method, role, perr)
+				}
+			}
+		})
+	}
 }

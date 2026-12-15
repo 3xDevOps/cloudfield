@@ -122,8 +122,12 @@ func (s *Server) connectionPerson(ctx context.Context, member domain.MemberID, t
 	return p, nil
 }
 
+func (s *Server) ConnectionSignInEnabled() bool {
+	return s.cfg.ConnectionSignIn != nil && s.cfg.ConnectionAccess != nil
+}
+
 func (s *Server) ConnectionReturn(ctx context.Context, member domain.MemberID, result protocol.ConnectionReturn) bool {
-	if s.cfg.ConnectionSignIn == nil || s.cfg.ConnectionAccess == nil || !s.cfg.ConnectionAccess(ctx, member) {
+	if !s.ConnectionSignInEnabled() || !s.cfg.ConnectionAccess(ctx, member) {
 		return false
 	}
 	person, ok := s.dashboardPerson(ctx, member)

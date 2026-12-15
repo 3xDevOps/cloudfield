@@ -159,7 +159,7 @@ func (g *Gateway) authorize(r *http.Request, _ bool) (webgate.Backend, *webgate.
 		}
 	}
 	b := backend{local: g.ssh.Local(m.ID)}
-	if r.TLS != nil {
+	if r.TLS != nil && g.ssh.ConnectionSignInEnabled() {
 		peer, origin := r.RemoteAddr, "https://"+r.Host
 		b.dashboard = func(ctx context.Context) context.Context {
 			return sshd.WithConnectionDashboard(ctx, m.ID, peer, origin)

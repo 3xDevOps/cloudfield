@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 	"testing/synctest"
@@ -92,7 +93,7 @@ func TestConnectionServicePurgesExpiredReviewText(t *testing.T) {
 					continue
 				}
 				ssh := &sshd.Config{}
-				svc, err := b.build(Deps{DataDir: dir, Store: db, Runtime: struct{ runtime.Runtime }{}, SSH: ssh})
+				svc, err := b.build(Deps{Config: Config{AssistantConnections: true}, DataDir: dir, Store: db, Runtime: struct{ runtime.Runtime }{}, SSH: ssh})
 				if err != nil || svc == nil {
 					t.Fatalf("build service: %v", err)
 				}
@@ -164,4 +165,23 @@ func TestConnectionProbeChecksAdmissionAndListsOneAccount(t *testing.T) {
 	if err != nil || len(tools) != 2 || tools[0].Name != "list_books" || tools[1].Name != "reserve_book" || catalog.Count("", "tools/list") != 1 {
 		t.Fatalf("tools: %+v %v", tools, err)
 	}
+}
+
+func TestConnectionsOptionDefaultsOff(t *testing.T) {
+	dir := t.TempDir()
+	ssh := &sshd.Config{}
+	for _, b := range serviceBuilders {
+		if b.name != "connections" {
+			continue
+		}
+		svc, err := b.build(Deps{DataDir: dir, Runtime: struct{ runtime.Runtime }{}, SSH: ssh})
+		if err != nil || svc != nil || ssh.Services.Connections != nil || ssh.ConnectionSignIn != nil || ssh.ConnectionAccess != nil {
+			t.Fatalf("expected no connection service or handlers, got %T, %v", svc, err)
+		}
+		if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+			t.Fatalf("expected an empty directory, got %v, %v", entries, err)
+		}
+		return
+	}
+	t.Fatal("expected a connections builder")
 }
