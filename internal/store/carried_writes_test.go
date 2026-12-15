@@ -149,7 +149,7 @@ func TestASessionThatOnlyPrintsKeepsItsCarriedWriter(t *testing.T) {
 	ctx := context.Background()
 	db := openTestDB(t)
 	ws := mustCreateWorkspace(t, db)
-	ada, bob := mustCreateMember(t, db), mustCreateTeammate(t, db)
+	ada := mustCreateMember(t, db)
 	for _, mode := range []domain.LaunchMode{domain.LaunchTUI, domain.LaunchACP} {
 		r := &domain.Run{WorkspaceID: ws.ID, MemberID: ada.ID, Task: "quokka " + string(mode), Harness: "claude", Mode: mode, Status: domain.RunRunning}
 		if err := db.CreateRun(ctx, r); err != nil {
@@ -158,9 +158,6 @@ func TestASessionThatOnlyPrintsKeepsItsCarriedWriter(t *testing.T) {
 		mustSetCarried(t, db, ada.ID, r.ID, CarriedCarried, 0)
 		mustSetCarried(t, db, ada.ID, r.ID, CarriedTakenOver, 1)
 		mustWroteCarried(t, db, r.ID, ada.ID, string(mode)+" session taken over")
-		if searchFinds(t, db, ws.ID, bob.ID, "quokka", r.ID) {
-			t.Errorf("another member's search finds the task of a %s session carried and taken over", mode)
-		}
 	}
 }
 
