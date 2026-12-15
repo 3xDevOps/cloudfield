@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -35,6 +36,7 @@ type fakeCarry struct {
 	mu       sync.Mutex
 	confined map[domain.RunID]bool
 	allowed  map[string]bool
+	forced   []string
 	requests []carry.Request
 	logins   []domain.Run
 	refusals []carry.Refusal
@@ -60,10 +62,25 @@ func (c *fakeCarry) allow(ref, old, new string) {
 func (c *fakeCarry) ForcePushAllowed(_ context.Context, _ domain.RunID, _ domain.WorkspaceID, ref, old, new string) (bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.allowed[ref+" "+old+" "+new], nil
+}
+
+func (c *fakeCarry) ForcePushed(_ context.Context, _ domain.RunID, _ domain.WorkspaceID, ref, old, new string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	key := ref + " " + old + " " + new
-	ok := c.allowed[key]
+	if !c.allowed[key] {
+		return fmt.Errorf("no allowed force push %s", key)
+	}
 	delete(c.allowed, key)
-	return ok, nil
+	c.forced = append(c.forced, key)
+	return nil
+}
+
+func (c *fakeCarry) forcePushed() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.forced)
 }
 
 func (c *fakeCarry) Accepted(_ context.Context, _ domain.RunID, _ domain.WorkspaceID, ref string) error {
@@ -402,7 +419,7 @@ func (e *env) forwarded(t testing.TB, head string) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	hostGit(t, e.f, e.wsRepo, "push", "--quiet", e.f.GitURL(e.fullName), head+":refs/heads/"+testBranch)
+	hostGit(t, e.f, e.work, "push", "--quiet", e.f.GitURL(e.fullName), head+":refs/heads/"+testBranch)
 }
 
 // forgeCommit commits files on the forge's branch as another person would,

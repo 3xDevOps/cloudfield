@@ -380,13 +380,26 @@ func (s *Service) mergeAllowed(ctx context.Context, r Request) (Request, string)
 }
 
 // ForcePushAllowed reports whether a force push of ref from old to new was
-// allowed within the hour, and uses that allowance up.
+// allowed within the hour.
 func (s *Service) ForcePushAllowed(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, ref, old, new string) (bool, error) {
-	id, err := s.store.ConsumeCarryRewrite(ctx, run, ws, ref, old, new, s.now().Add(-rewriteWindow))
+	id, err := s.store.AllowedCarryRewrite(ctx, run, ws, ref, old, new, s.now().Add(-rewriteWindow))
 	if err != nil {
 		return false, fmt.Errorf("carry: read allowed force pushes: %w", err)
 	}
 	return id != "", nil
+}
+
+// ForcePushed uses up the allowance of a force push of ref from old to new
+// once the push went through.
+func (s *Service) ForcePushed(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, ref, old, new string) error {
+	id, err := s.store.ConsumeCarryRewrite(ctx, run, ws, ref, old, new, s.now().Add(-rewriteWindow))
+	if err != nil {
+		return fmt.Errorf("carry: record the force push: %w", err)
+	}
+	if id == "" {
+		return fmt.Errorf("carry: the force push of %s from %s is no longer allowed", branchOf(ref), old)
+	}
+	return nil
 }
 
 // Accepted withdraws the force-push requests of ref that a push the

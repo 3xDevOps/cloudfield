@@ -165,8 +165,16 @@ func TestCarryTablesConstraints(t *testing.T) {
 		if id, _ := db.ConsumeCarryRewrite(ctx, run.ID, ws.ID, "refs/heads/b", "o1", "n1", at.Add(2*time.Minute)); id != "" {
 			t.Fatal("consumed a rewrite allowed before notBefore")
 		}
+		for range 2 {
+			if id, err := db.AllowedCarryRewrite(ctx, run.ID, ws.ID, "refs/heads/b", "o1", "n1", at); err != nil || id != push.ID {
+				t.Fatalf("allowed: %q %v", id, err)
+			}
+		}
 		if id, err := db.ConsumeCarryRewrite(ctx, run.ID, ws.ID, "refs/heads/b", "o1", "n1", at); err != nil || id != push.ID {
 			t.Fatalf("consume: %q %v", id, err)
+		}
+		if id, _ := db.AllowedCarryRewrite(ctx, run.ID, ws.ID, "refs/heads/b", "o1", "n1", at); id != "" {
+			t.Fatal("a consumed rewrite reads as allowed")
 		}
 		if id, _ := db.ConsumeCarryRewrite(ctx, run.ID, ws.ID, "refs/heads/b", "o1", "n1", at); id != "" {
 			t.Fatal("consumed one allowance twice")
