@@ -1,10 +1,12 @@
 package grant
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -122,6 +124,12 @@ type wakeItem struct {
 	lasting []string
 }
 
+// oneTime are the permission option kinds that decide only the request.
+var oneTime = []string{"allow_once", "reject_once"}
+
+// watchStates are the states a watch may be in.
+var watchStates = []string{protocol.WatchActive, protocol.WatchPaused, protocol.WatchError, protocol.WatchDone, protocol.WatchExpired}
+
 // wake is the wake door: the first check that applies decides. No call
 // passes; an answer on the member's own open item is Recorded, and what a
 // card could pass parks.
@@ -145,6 +153,7 @@ func (d *Doors) wake(ctx context.Context, c DoorCall) (DoorDecision, error) {
 	case slices.Contains(reversible, c.Method):
 		return refused("a turn your Assistant started on its own changes nothing without a card, and " + c.Method + " has none"), nil
 	}
+	answers := c.Method == protocol.MethodQuestionAnswer || c.Method == protocol.MethodRunInputRespond
 
 	var run *domain.Run
 	var item *wakeItem
@@ -152,7 +161,10 @@ func (d *Doors) wake(ctx context.Context, c DoorCall) (DoorDecision, error) {
 	var target string
 	switch c.Method {
 	case protocol.MethodQuestionAnswer:
-		p, _ := protocol.DecodeParams[protocol.QuestionAnswerParams](c.Params)
+		p, bad := params[protocol.QuestionAnswerParams](c)
+		if bad != nil {
+			return *bad, nil
+		}
 		q, qerr := d.Decider.Store.QuestionByID(ctx, p.QuestionID)
 		if errors.Is(qerr, store.ErrNotFound) {
 			return refused("question " + p.QuestionID + " is not your own"), nil
@@ -163,40 +175,44 @@ func (d *Doors) wake(ctx context.Context, c DoorCall) (DoorDecision, error) {
 		item = questionItem(q, true)
 		target = string(q.RunID)
 	case protocol.MethodRunLaunch:
-		p, _ := protocol.DecodeParams[protocol.RunLaunchParams](c.Params)
+		p, bad := params[protocol.RunLaunchParams](c)
+		if bad != nil {
+			return *bad, nil
+		}
 		if p.WorkspaceID == "" {
 			return refused("the call names no workspace of your own"), nil
 		}
-		if !ownAccounts(c.Member, p) {
+		if !ownAccounts(c.Member, p.AccountMemberID, p.FallbackAccountMemberIDs, p.NoFallback) {
 			return refused("the launch may move to an account that is not your own"), nil
 		}
 		workspaces = append(workspaces, domain.WorkspaceID(p.WorkspaceID))
 		for _, id := range p.ExtraWorkspaceIDs {
 			workspaces = append(workspaces, domain.WorkspaceID(id))
 		}
-		for _, ws := range workspaces {
-			owns, oerr := d.Facts.OwnsWorkspace(ctx, c.Member, ws)
-			if oerr != nil {
-				return readFault(oerr, "who owns "+string(ws))
-			}
-			if !owns {
-				return refused("workspace " + string(ws) + " is not your own"), nil
-			}
-		}
 	case protocol.MethodWatchDelete:
-		p, _ := protocol.DecodeParams[protocol.WatchIDParams](c.Params)
+		p, bad := params[protocol.WatchIDParams](c)
+		if bad != nil {
+			return *bad, nil
+		}
 		wt, werr := d.Facts.Watch(ctx, p.WatchID)
-		if errors.Is(werr, store.ErrNotFound) || werr == nil && (wt.MemberID != c.Member || wt.OwnerRunID != "" || wt.RunID == "") {
+		if errors.Is(werr, store.ErrNotFound) || werr == nil && (wt.MemberID != c.Member || wt.OwnerRunID != "" ||
+			wt.TargetKind != protocol.WatchTargetRun || wt.RunID == "" || !slices.Contains(watchStates, wt.State)) {
 			return refused("watch " + p.WatchID + " is not your own"), nil
 		}
 		if werr != nil {
 			return readFault(werr, "watch "+p.WatchID)
 		}
+		if wt.Held && wt.State != protocol.WatchDone && wt.State != protocol.WatchExpired {
+			return refused("watch " + p.WatchID + " is kept by your grant while it watches"), nil
+		}
 		target = string(wt.RunID)
 	default:
-		p, _ := protocol.DecodeParams[struct {
+		p, bad := params[struct {
 			RunID string `json:"run_id"`
-		}](c.Params)
+		}](c)
+		if bad != nil {
+			return *bad, nil
+		}
 		if p.RunID == "" {
 			return refused("the call names no session of your own"), nil
 		}
@@ -219,29 +235,29 @@ func (d *Doors) wake(ctx context.Context, c DoorCall) (DoorDecision, error) {
 	if c.OtherMember || run != nil && (run.MemberID != c.Member || run.AdoptionNeeded) {
 		return refused("session " + target + " is not your own"), nil
 	}
-	switch c.Method {
-	case protocol.MethodRunRoomPost:
-		p, _ := protocol.DecodeParams[protocol.RunRoomPostParams](c.Params)
-		if domain.WorkspaceID(p.WorkspaceID) != run.WorkspaceID {
-			return refused("the call does not name session " + target + "'s workspace"), nil
+	if refusal, ferr := d.targets(ctx, c, run); refusal != nil || ferr != nil {
+		return *refusal, ferr
+	}
+	if c.Method == protocol.MethodRunInputRespond {
+		p, bad := params[protocol.RunInputRespondParams](c)
+		if bad != nil {
+			return *bad, nil
 		}
-	case protocol.MethodRunPRMerge:
-		p, _ := protocol.DecodeParams[protocol.RunPRMergeParams](c.Params)
-		if p.Repository != "" || p.Number != 0 {
-			prs, perr := d.Facts.RunPullRequests(ctx, run.ID)
-			if perr != nil {
-				return readFault(perr, "the pull requests of session "+target)
-			}
-			if !slices.ContainsFunc(prs, func(pr *store.RunPullRequest) bool { return pr.Repository == p.Repository && pr.Number == p.Number }) {
-				return refused("the call does not name a pull request of session " + target), nil
-			}
-		}
-	case protocol.MethodRunInputRespond:
-		p, _ := protocol.DecodeParams[protocol.RunInputRespondParams](c.Params)
 		var refusal *DoorDecision
 		item, refusal, err = d.inputItem(ctx, run.ID, p.RequestID)
 		if refusal != nil || err != nil {
 			return *refusal, err
+		}
+	}
+	if !answers {
+		for _, ws := range workspaces {
+			owns, oerr := d.Facts.OwnsWorkspace(ctx, c.Member, ws)
+			if oerr != nil {
+				return readFault(oerr, "who owns "+string(ws))
+			}
+			if !owns {
+				return refused("workspace " + string(ws) + " is not your own"), nil
+			}
 		}
 	}
 
@@ -289,7 +305,7 @@ func (d *Doors) wake(ctx context.Context, c DoorCall) (DoorDecision, error) {
 		return refused(item.name + " is " + item.state + "; nothing to prepare"), nil
 	}
 	if c.Method == protocol.MethodRunInputRespond {
-		p, _ := protocol.DecodeParams[protocol.RunInputRespondParams](c.Params)
+		p, _ := params[protocol.RunInputRespondParams](c)
 		if p.Always != "" || len(p.Values) > 0 {
 			return refused(lastingText), nil
 		}
@@ -307,18 +323,104 @@ func (d *Doors) wake(ctx context.Context, c DoorCall) (DoorDecision, error) {
 	return DoorDecision{Decision: Decision{Kind: Recorded}, ItemKey: item.key}, nil
 }
 
+// targets checks what a call on the member's own run names besides the
+// run: a message only into a session that has not ended, a room post as a
+// comment in the session's workspace, a relaunch on the member's own
+// account, and a pull request of the session's own checkouts.
+func (d *Doors) targets(ctx context.Context, c DoorCall, run *domain.Run) (*DoorDecision, error) {
+	no := func(reason string) (*DoorDecision, error) {
+		dec := refused(reason)
+		return &dec, nil
+	}
+	switch c.Method {
+	case protocol.MethodRunInject:
+		if !run.Status.Valid() || run.Status.Terminal() {
+			return no("session " + string(run.ID) + " is " + string(run.Status) + "; nothing is sent to it")
+		}
+	case protocol.MethodRunRoomPost:
+		p, bad := params[protocol.RunRoomPostParams](c)
+		if bad != nil {
+			return bad, nil
+		}
+		if p.Kind != protocol.RoomMessageComment {
+			return no("a turn your Assistant started on its own posts only comments")
+		}
+		if domain.WorkspaceID(p.WorkspaceID) != run.WorkspaceID {
+			return no("the call does not name session " + string(run.ID) + "'s workspace")
+		}
+	case protocol.MethodRunRelaunch:
+		p, bad := params[protocol.RunResumeParams](c)
+		if bad != nil {
+			return bad, nil
+		}
+		account := cmp.Or(p.AccountMemberID, string(run.AccountMember()))
+		var order []string
+		for _, m := range run.Fallback.Order {
+			order = append(order, string(m))
+		}
+		if !ownAccounts(c.Member, account, order, run.Fallback.Disabled) {
+			return no("the session may reopen on an account that is not your own")
+		}
+	case protocol.MethodRunPRCreate, protocol.MethodRunPRMerge:
+		p, bad := params[struct {
+			Repo       string `json:"repo"`
+			Repository string `json:"repository"`
+			Number     int    `json:"number"`
+		}](c)
+		if bad != nil {
+			return bad, nil
+		}
+		checkout := domain.WorkspaceID(p.Repo)
+		if checkout == run.WorkspaceID {
+			checkout = ""
+		}
+		if _, ok := run.ExtraRepo(checkout); checkout != "" && !ok {
+			return no("repo " + p.Repo + " is not one of session " + string(run.ID) + "'s repos")
+		}
+		if c.Method == protocol.MethodRunPRCreate {
+			return nil, nil
+		}
+		prs, err := d.Facts.RunPullRequests(ctx, run.ID)
+		if err != nil {
+			dec, ferr := readFault(err, "the pull requests of session "+string(run.ID))
+			return &dec, ferr
+		}
+		prs = slices.DeleteFunc(prs, func(pr *store.RunPullRequest) bool { return pr.RepoWorkspace != checkout })
+		if p.Repository == "" && p.Number == 0 && len(prs) > 0 {
+			prs = prs[:1]
+		} else {
+			prs = slices.DeleteFunc(prs, func(pr *store.RunPullRequest) bool {
+				return !strings.EqualFold(pr.Repository, p.Repository) || pr.Number != p.Number
+			})
+		}
+		if len(prs) == 0 || !strings.EqualFold(prs[0].State, "open") {
+			return no("the call does not name an open pull request of session " + string(run.ID))
+		}
+	}
+	return nil, nil
+}
+
 // inputItem is request of run as the item a run.input.respond answers: an
 // input request, or else a question of run the call names by its id, which
-// the method does not answer.
+// the method does not answer. Of a permission request, only an option
+// whose id is offered once, as a one-time choice, may be picked.
 func (d *Doors) inputItem(ctx context.Context, run domain.RunID, request string) (*wakeItem, *DoorDecision, error) {
 	r, err := d.Facts.InputRequest(ctx, run, request)
 	if err == nil {
 		item := &wakeItem{key: "permission:" + string(run) + ":" + request, name: "request " + request,
 			state: r.State, fits: r.Kind == "permission"}
 		for _, o := range r.Options {
-			item.options = append(item.options, o.ID)
-			if slices.Contains(lasting, o.Kind) {
+			offers := 0
+			for _, other := range r.Options {
+				if other.ID == o.ID {
+					offers++
+				}
+			}
+			switch {
+			case slices.Contains(lasting, o.Kind):
 				item.lasting = append(item.lasting, o.ID)
+			case slices.Contains(oneTime, o.Kind) && offers == 1:
+				item.options = append(item.options, o.ID)
 			}
 		}
 		if item.fits {
@@ -350,27 +452,39 @@ func questionItem(q *store.Question, fits bool) *wakeItem {
 	return item
 }
 
-// ownAccounts reports whether launch p stays on member's own account: it
-// names no other account, and falls back to none or only to member's.
-func ownAccounts(member domain.MemberID, p protocol.RunLaunchParams) bool {
+// ownAccounts reports whether a launch on account with fallback stays on
+// member's own account: it names no other account, and falls back to none
+// or only to member's.
+func ownAccounts(member domain.MemberID, account string, fallback []string, noFallback bool) bool {
 	own := func(id string) bool { return id == string(member) }
-	if p.AccountMemberID != "" && !own(p.AccountMemberID) || slices.ContainsFunc(p.FallbackAccountMemberIDs, func(id string) bool { return !own(id) }) {
+	if account != "" && !own(account) || slices.ContainsFunc(fallback, func(id string) bool { return !own(id) }) {
 		return false
 	}
-	return p.NoFallback || len(p.FallbackAccountMemberIDs) > 0
+	return noFallback || len(fallback) > 0
 }
 
 // pickedOption is the option c's answer names, "" for an answer in words.
 func pickedOption(c DoorCall) string {
 	if c.Method == protocol.MethodRunInputRespond {
-		p, _ := protocol.DecodeParams[protocol.RunInputRespondParams](c.Params)
+		p, _ := params[protocol.RunInputRespondParams](c)
 		return p.OptionID
 	}
-	p, _ := protocol.DecodeParams[protocol.QuestionAnswerParams](c.Params)
+	p, _ := params[protocol.QuestionAnswerParams](c)
 	if p.Text != "" {
 		return ""
 	}
 	return p.OptionID
+}
+
+// params decodes c's parameters as T, or refuses a call whose parameters
+// do not decode.
+func params[T any](c DoorCall) (T, *DoorDecision) {
+	p, err := protocol.DecodeParams[T](c.Params)
+	if err != nil {
+		dec := refused("its parameters could not be read: " + err.Error())
+		return p, &dec
+	}
+	return p, nil
 }
 
 func refused(reason string) DoorDecision { return DoorDecision{Decision: refuse(reason)} }

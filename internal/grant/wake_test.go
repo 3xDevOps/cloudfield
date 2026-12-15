@@ -27,8 +27,9 @@ type fakeFacts struct {
 	owned    []domain.WorkspaceID
 	ownedErr error
 	watches  map[string]*store.Watch
-	prs      []*store.RunPullRequest
-	prsErr   error
+	// prs are the pull requests recorded for each run.
+	prs    map[domain.RunID][]*store.RunPullRequest
+	prsErr error
 }
 
 func (f *fakeFacts) OwnsWorkspace(_ context.Context, m domain.MemberID, ws domain.WorkspaceID) (bool, error) {
@@ -43,8 +44,8 @@ func (f *fakeFacts) Watch(_ context.Context, id string) (*store.Watch, error) {
 	return w, nil
 }
 
-func (f *fakeFacts) RunPullRequests(context.Context, domain.RunID) ([]*store.RunPullRequest, error) {
-	return f.prs, f.prsErr
+func (f *fakeFacts) RunPullRequests(_ context.Context, run domain.RunID) ([]*store.RunPullRequest, error) {
+	return f.prs[run], f.prsErr
 }
 
 func (f *fakeFacts) WakeState(context.Context, string) (string, error) { return f.state, f.stateErr }
@@ -115,6 +116,8 @@ type wakeFixture struct {
 // request req-1 in their session run-1.
 func wakeSetup() *wakeFixture {
 	f := covered()
+	f.run.Status = domain.RunRunning
+	f.run.Fallback.Disabled = true
 	f.authority.Grant.Capabilities = everything()
 	f.authority.Ceiling.Capabilities = everything()
 	s := &faultStore{fakeStore: f}
@@ -125,8 +128,11 @@ func wakeSetup() *wakeFixture {
 		}},
 	},
 		owned:   []domain.WorkspaceID{"ws-1", "ws-2"},
-		watches: map[string]*store.Watch{"w-1": {ID: "w-1", MemberID: "m1", RunID: "run-1"}},
-		prs:     []*store.RunPullRequest{{RunID: "run-1", Repository: "team/app", Number: 7}},
+		watches: map[string]*store.Watch{"w-1": {ID: "w-1", MemberID: "m1", TargetKind: protocol.WatchTargetRun, RunID: "run-1", State: protocol.WatchActive}},
+		prs: map[domain.RunID][]*store.RunPullRequest{
+			"run-1": {{RunID: "run-1", Repository: "team/app", Number: 7, State: "open"}},
+			"run-2": {{RunID: "run-2", Repository: "team/web", Number: 3, State: "open"}},
+		},
 	}
 	return &wakeFixture{store: s, facts: facts, doors: &Doors{
 		Decider: &Decider{Store: s, Scopes: scopes, QuestionScopes: questionScopes, Now: func() time.Time { return now }},
@@ -179,46 +185,75 @@ func (w *wakeFixture) wantRecorded(t *testing.T, c DoorCall, key string) {
 	}
 }
 
+// TestWakeCallNeverPassesInReleaseW holds every method the Assistant's
+// tools offer, listed here apart from the door's own tables.
 func TestWakeCallNeverPassesInReleaseW(t *testing.T) {
 	t.Parallel()
-	recorded := map[string]string{protocol.MethodQuestionAnswer: answer, protocol.MethodRunInputRespond: permissionAnswer}
-	parked := []string{
+	never := func(m string) string { return m + " is never done in a turn your Assistant started on its own" }
+	noRule := func(m string) string { return m + " has no rule for turns your Assistant starts on its own" }
+	noCard := func(m string) string {
+		return "a turn your Assistant started on its own changes nothing without a card, and " + m + " has none"
+	}
+	reads := []string{
+		protocol.MethodServerInfo, protocol.MethodRunList, protocol.MethodRunGet, protocol.MethodRunCloseCheck,
+		protocol.MethodRunACPHistory, protocol.MethodRunACPItem, protocol.MethodRunReportGet, protocol.MethodTerminalHistory,
+		protocol.MethodWorkspaceList, protocol.MethodWorkspaceGet, protocol.MethodWorkspaceTimeline, protocol.MethodAgentList,
+		protocol.MethodAgentModels, protocol.MethodAccountList, protocol.MethodTemplateList, protocol.MethodChangesList,
+		protocol.MethodRunChildren, protocol.MethodAccountUsage, protocol.MethodTerminalStatus, protocol.MethodAssistantDocs,
+		protocol.MethodAssistantViewContext, protocol.MethodMemorySearch, protocol.MethodAttentionList, protocol.MethodInsightsGet,
+		protocol.MethodCoordMessagesList, protocol.MethodRunRoomList, protocol.MethodRunGitLog, protocol.MethodRunGitDiff,
+		protocol.MethodRunEvidenceList, protocol.MethodRunPRStatus, protocol.MethodRunPRFeedback, protocol.MethodRunOverlaps,
+		protocol.MethodMemberList, protocol.MethodMemoryShow, protocol.MethodAssistantPreferences, protocol.MethodLaunchDefaultsGet,
+		protocol.MethodWatchList, protocol.MethodWatchGet,
+	}
+	type want struct {
+		kind   Kind
+		reason string
+	}
+	cases := map[string]want{
+		protocol.MethodQuestionAnswer:  {kind: Recorded},
+		protocol.MethodRunInputRespond: {kind: Recorded},
+		protocol.MethodMemoryAdd:       {Refuse, noRule(protocol.MethodMemoryAdd)},
+	}
+	for _, m := range reads {
+		cases[m] = want{Refuse, noRule(m)}
+	}
+	for _, m := range []string{
 		protocol.MethodRunInject, protocol.MethodRunRoomPost, protocol.MethodRunLaunch, protocol.MethodRunRelaunch,
 		protocol.MethodRunModeSwitch, protocol.MethodRunKill, protocol.MethodRunClose, protocol.MethodRunArchive,
 		protocol.MethodRunPRCreate, protocol.MethodRunPRMerge, protocol.MethodWatchDelete,
+	} {
+		cases[m] = want{kind: Park}
 	}
-	methods := append([]string{protocol.MethodRunList, protocol.MethodRunGet, protocol.MethodAttentionList}, restricted...)
-	methods = append(methods, ungranted...)
-	for m := range capabilities {
-		methods = append(methods, m)
+	for _, m := range []string{
+		protocol.MethodTemplateLaunch, protocol.MethodRunDiscard, protocol.MethodEnvSave, protocol.MethodRunProtect,
+		protocol.MethodRunHandoff, protocol.MethodRunAdopt, protocol.MethodMemoryPin, protocol.MethodMemoryUnpin,
+		protocol.MethodAssistantRemember, protocol.MethodAssistantForget, protocol.MethodLaunchDefaultsSet,
+	} {
+		cases[m] = want{Refuse, never(m)}
 	}
-	for _, m := range methods {
+	for _, m := range []string{protocol.MethodRunPause, protocol.MethodRunResume, protocol.MethodWatchCreate, protocol.MethodWatchUpdate} {
+		cases[m] = want{Refuse, noCard(m)}
+	}
+	for m, wanted := range cases {
 		w := wakeSetup()
-		params := `{"run_id":"run-1","workspace_id":"ws-1"}`
+		params := `{"run_id":"run-1","workspace_id":"ws-1","kind":"comment"}`
 		switch m {
 		case protocol.MethodRunLaunch:
 			params = `{"workspace_id":"ws-1","no_fallback":true}`
 		case protocol.MethodWatchDelete:
 			params = `{"watch_id":"w-1"}`
-		}
-		if p, ok := recorded[m]; ok {
-			params = p
+		case protocol.MethodQuestionAnswer:
+			params = answer
+		case protocol.MethodRunInputRespond:
+			params = permissionAnswer
 		}
 		d, err := w.decide(t, wakeCall(m, params))
 		if err != nil {
 			t.Fatalf("%s: %v", m, err)
 		}
-		want := Refuse
-		if _, ok := recorded[m]; ok {
-			want = Recorded
-		}
-		for _, p := range parked {
-			if p == m {
-				want = Park
-			}
-		}
-		if d.Kind != want {
-			t.Errorf("%s: got kind %d %q, want %d", m, d.Kind, d.Reason, want)
+		if d.Kind != wanted.kind || d.Kind == Refuse && d.Reason != wanted.reason {
+			t.Errorf("%s: got kind %d %q, want %d %q", m, d.Kind, d.Reason, wanted.kind, wanted.reason)
 		}
 	}
 }
@@ -500,29 +535,153 @@ func TestWakeWatchDeleteNeedsOwnWatchOnOwnSession(t *testing.T) {
 	w = wakeSetup()
 	w.store.run.MemberID = "m2"
 	w.wantRefused(t, del, "session run-1 is not your own")
+
+	for _, kind := range []string{protocol.WatchTargetPR, "", "repo"} {
+		w = wakeSetup()
+		w.facts.watches["w-1"].TargetKind = kind
+		w.facts.watches["w-1"].Repo, w.facts.watches["w-1"].Number = "other/repo", 9
+		w.wantRefused(t, del, "watch w-1 is not your own")
+	}
+	w = wakeSetup()
+	w.facts.watches["w-1"].State = ""
+	w.wantRefused(t, del, "watch w-1 is not your own")
+	w = wakeSetup()
+	w.facts.watches["w-1"].Held = true
+	w.wantRefused(t, del, "watch w-1 is kept by your grant while it watches")
+	w.facts.watches["w-1"].State = protocol.WatchDone
+	w.wantParked(t, del)
 }
 
 func TestWakeRoomPostNamesItsSessionsWorkspace(t *testing.T) {
 	t.Parallel()
 	w := wakeSetup()
 	const wrong = "the call does not name session run-1's workspace"
-	w.wantParked(t, wakeCall(protocol.MethodRunRoomPost, `{"run_id":"run-1","workspace_id":"ws-1"}`))
-	w.wantRefused(t, wakeCall(protocol.MethodRunRoomPost, `{"run_id":"run-1","workspace_id":"ws-2"}`), wrong)
-	w.wantRefused(t, wakeCall(protocol.MethodRunRoomPost, `{"run_id":"run-1"}`), wrong)
+	w.wantParked(t, wakeCall(protocol.MethodRunRoomPost, `{"run_id":"run-1","workspace_id":"ws-1","kind":"comment"}`))
+	w.wantRefused(t, wakeCall(protocol.MethodRunRoomPost, `{"run_id":"run-1","workspace_id":"ws-2","kind":"comment"}`), wrong)
+	w.wantRefused(t, wakeCall(protocol.MethodRunRoomPost, `{"run_id":"run-1","kind":"comment"}`), wrong)
+	for _, kind := range []string{"reply", "question", "steer_request", "system", ""} {
+		w.wantRefused(t, wakeCall(protocol.MethodRunRoomPost, `{"run_id":"run-1","workspace_id":"ws-1","kind":"`+kind+`","correlation_id":"q-1"}`),
+			"a turn your Assistant started on its own posts only comments")
+	}
+	w.facts.owned = []domain.WorkspaceID{"ws-2"}
+	w.wantRefused(t, wakeCall(protocol.MethodRunRoomPost, `{"run_id":"run-1","workspace_id":"ws-1","kind":"comment"}`), "workspace ws-1 is not your own")
 }
 
-func TestWakeMergeNamesItsSessionsPullRequest(t *testing.T) {
+func TestWakeMergeNamesAnOpenPullRequestOfItsSession(t *testing.T) {
 	t.Parallel()
+	const none = "the call does not name an open pull request of session run-1"
+	merge := func(params string) DoorCall { return wakeCall(protocol.MethodRunPRMerge, params) }
 	w := wakeSetup()
-	w.wantParked(t, wakeCall(protocol.MethodRunPRMerge, `{"run_id":"run-1"}`))
-	w.wantParked(t, wakeCall(protocol.MethodRunPRMerge, `{"run_id":"run-1","repository":"team/app","number":7}`))
-	w.wantRefused(t, wakeCall(protocol.MethodRunPRMerge, `{"run_id":"run-1","repository":"team/other","number":8}`),
-		"the call does not name a pull request of session run-1")
-	w.wantRefused(t, wakeCall(protocol.MethodRunPRMerge, `{"run_id":"run-1","repository":"team/app","number":8}`),
-		"the call does not name a pull request of session run-1")
+	w.wantParked(t, merge(`{"run_id":"run-1"}`))
+	w.wantParked(t, merge(`{"run_id":"run-1","repository":"team/app","number":7}`))
+	w.wantParked(t, merge(`{"run_id":"run-1","repository":"Team/App","number":7}`))
+	w.wantRefused(t, merge(`{"run_id":"run-1","repository":"team/other","number":7}`), none)
+	w.wantRefused(t, merge(`{"run_id":"run-1","repository":"team/app","number":8}`), none)
+	w.wantRefused(t, merge(`{"run_id":"run-1","repository":"team/web","number":3}`), none)
+
+	w.facts.prs["run-1"][0].State = "merged"
+	w.wantRefused(t, merge(`{"run_id":"run-1"}`), none)
+	w.wantRefused(t, merge(`{"run_id":"run-1","repository":"team/app","number":7}`), none)
+
+	w = wakeSetup()
+	w.facts.prs["run-1"] = nil
+	w.wantRefused(t, merge(`{"run_id":"run-1"}`), none)
+
+	w = wakeSetup()
+	w.store.run.Extras = []domain.RunRepo{{WorkspaceID: "ws-2"}}
+	w.facts.prs["run-1"] = []*store.RunPullRequest{{RunID: "run-1", RepoWorkspace: "ws-2", Repository: "team/lib", Number: 2, State: "open"}}
+	w.wantRefused(t, merge(`{"run_id":"run-1","repository":"team/lib","number":2}`), none)
+	w.wantParked(t, merge(`{"run_id":"run-1","repo":"ws-2","repository":"team/lib","number":2}`))
+	w.wantParked(t, merge(`{"run_id":"run-1","repo":"ws-2"}`))
+	for _, m := range []string{protocol.MethodRunPRMerge, protocol.MethodRunPRCreate} {
+		w.wantRefused(t, wakeCall(m, `{"run_id":"run-1","repo":"ws-9"}`), "repo ws-9 is not one of session run-1's repos")
+	}
+	w.wantParked(t, wakeCall(protocol.MethodRunPRCreate, `{"run_id":"run-1","repo":"ws-1"}`))
+
 	fault := errors.New("database is locked")
 	w.facts.prsErr = fault
-	if d, err := w.decide(t, wakeCall(protocol.MethodRunPRMerge, `{"run_id":"run-1","repository":"team/app","number":7}`)); !errors.Is(err, fault) || d.Kind != Refuse {
-		t.Fatalf("merge on a read fault: got %d %q %v, want Refuse", d.Kind, d.Reason, err)
+	for _, params := range []string{`{"run_id":"run-1"}`, `{"run_id":"run-1","repository":"team/app","number":7}`} {
+		if d, err := w.decide(t, merge(params)); !errors.Is(err, fault) || d.Kind != Refuse {
+			t.Fatalf("merge %s on a read fault: got %d %q %v, want Refuse", params, d.Kind, d.Reason, err)
+		}
+	}
+}
+
+func TestWakePermissionPickIsAOneTimeChoiceOfferedOnce(t *testing.T) {
+	t.Parallel()
+	respond := func(option string) DoorCall {
+		return wakeCall(protocol.MethodRunInputRespond, `{"run_id":"run-1","request_id":"req-1","option_id":"`+option+`"}`)
+	}
+	w := wakeSetup()
+	w.facts.requests["req-1"].Options = []InputOption{
+		{ID: "allow-once", Kind: "allow_once"}, {ID: "reject-once", Kind: "reject_once"},
+		{ID: "plain", Kind: ""}, {ID: "new", Kind: "allow_for_a_while"},
+		{ID: "x", Kind: "allow_once"}, {ID: "x", Kind: "reject_once"},
+	}
+	w.wantRecorded(t, respond("allow-once"), "permission:run-1:req-1")
+	w.wantRecorded(t, respond("reject-once"), "permission:run-1:req-1")
+	for _, option := range []string{"plain", "new", "x"} {
+		w.wantRefused(t, respond(option), option+" is not an option of permission request req-1 now")
+	}
+}
+
+func TestWakeRelaunchStaysOnOwnAccount(t *testing.T) {
+	t.Parallel()
+	const account = "the session may reopen on an account that is not your own"
+	relaunch := wakeCall(protocol.MethodRunRelaunch, `{"run_id":"run-1"}`)
+	w := wakeSetup()
+	w.store.run.Status = domain.RunCompleted
+	w.wantParked(t, relaunch)
+	w.store.run.AccountMemberID = "m2"
+	w.wantRefused(t, relaunch, account)
+	w.wantParked(t, wakeCall(protocol.MethodRunRelaunch, `{"run_id":"run-1","account_member_id":"m1"}`))
+
+	w = wakeSetup()
+	w.store.run.Fallback = domain.AccountFallback{Order: []domain.MemberID{"m1", "m2"}}
+	w.wantRefused(t, relaunch, account)
+	w.store.run.Fallback = domain.AccountFallback{}
+	w.wantRefused(t, relaunch, account)
+	w.store.run.Fallback = domain.AccountFallback{Order: []domain.MemberID{"m1"}}
+	w.wantParked(t, relaunch)
+	w.wantRefused(t, wakeCall(protocol.MethodRunRelaunch, `{"run_id":"run-1","account_member_id":"m2"}`), account)
+}
+
+func TestWakeInjectNeedsASessionThatHasNotEnded(t *testing.T) {
+	t.Parallel()
+	inject := wakeCall(protocol.MethodRunInject, `{"run_id":"run-1"}`)
+	w := wakeSetup()
+	w.wantParked(t, inject)
+	w.store.run.Status = domain.RunCompleted
+	w.wantRefused(t, inject, "session run-1 is completed; nothing is sent to it")
+	w.store.run.Status = "sleeping-ish"
+	w.wantRefused(t, inject, "session run-1 is sleeping-ish; nothing is sent to it")
+	w.wantParked(t, wakeCall(protocol.MethodRunArchive, `{"run_id":"run-1"}`))
+}
+
+func TestWakeCallOnOwnSessionNeedsItsWorkspacesOwned(t *testing.T) {
+	t.Parallel()
+	w := wakeSetup()
+	w.facts.owned = []domain.WorkspaceID{"ws-2"}
+	w.wantRefused(t, wakeCall(protocol.MethodRunInject, `{"run_id":"run-1"}`), "workspace ws-1 is not your own")
+	w.wantRecorded(t, wakeCall(protocol.MethodQuestionAnswer, answer), "question:q-1")
+	w = wakeSetup()
+	w.store.run.Extras = []domain.RunRepo{{WorkspaceID: "ws-3"}}
+	w.facts.owned = []domain.WorkspaceID{"ws-1"}
+	w.wantRefused(t, wakeCall(protocol.MethodRunKill, `{"run_id":"run-1"}`), "workspace ws-3 is not your own")
+}
+
+func TestWakeCallWithUnreadableParametersIsRefused(t *testing.T) {
+	t.Parallel()
+	w := wakeSetup()
+	for _, c := range []DoorCall{
+		wakeCall(protocol.MethodRunInputRespond, `{"run_id":"run-1","request_id":"req-1","option_id":"allow-once","always":true}`),
+		wakeCall(protocol.MethodQuestionAnswer, `{"question_id":7}`),
+		wakeCall(protocol.MethodRunInject, `{"run_id":["run-1"]}`),
+		wakeCall(protocol.MethodRunLaunch, `{"workspace_id":"ws-1","no_fallback":"yes"}`),
+	} {
+		d, err := w.decide(t, c)
+		if err != nil || d.Kind != Refuse || !strings.HasPrefix(d.Reason, "its parameters could not be read: ") || d.ItemKey != "" {
+			t.Errorf("%s %s: got %d %q %v, want a refusal of its parameters", c.Method, c.Params, d.Kind, d.Reason, err)
+		}
 	}
 }
