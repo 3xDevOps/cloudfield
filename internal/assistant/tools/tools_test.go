@@ -689,7 +689,8 @@ func TestTemplateLaunchRetryReplaysBeforeTheCard(t *testing.T) {
 	}, Follow: func(_ context.Context, run string) { followed = append(followed, run) }}
 	launch := func(p protocol.TemplateLaunchParams) (json.RawMessage, *protocol.Error) {
 		raw, _ := json.Marshal(p)
-		return s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodTemplateLaunch, Params: raw})
+		result, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodTemplateLaunch, Params: raw})
+		return result, perr
 	}
 	got, perr := launch(protocol.TemplateLaunchParams{WorkspaceID: "ws-1", Name: "triage", Params: map[string]string{"issue": "42"}, ExpectedVersion: "v0",
 		IdempotencyKey: "k-done"})

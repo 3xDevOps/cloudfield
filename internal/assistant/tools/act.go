@@ -3,6 +3,7 @@ package tools
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -48,8 +49,10 @@ var actSummaries = map[string]summarizer{
 	protocol.MethodMemoryPin:         (*Server).summarizeMemoryPin,
 	protocol.MethodMemoryUnpin:       (*Server).summarizeMemoryUnpin,
 	protocol.MethodAssistantForget:   (*Server).summarizeForget,
+	protocol.MethodAssistantRemember: (*Server).summarizeRemember,
 	protocol.MethodWatchDelete:       (*Server).summarizeWatchDelete,
 	protocol.MethodLaunchDefaultsSet: (*Server).summarizeLaunchDefaults,
+	protocol.MethodRunReview:         (*Server).summarizeReview,
 }
 
 type runParams interface {
@@ -377,6 +380,24 @@ func (s *Server) summarizeForget(ctx context.Context, req protocol.Request, c *p
 	return nil
 }
 
+// summarizeRemember shows the exact text an approved card saves, and the
+// workspace it saves it for.
+func (s *Server) summarizeRemember(_ context.Context, req protocol.Request, c *protocol.AssistantConfirmation) *protocol.Error {
+	p, err := protocol.DecodeParams[protocol.AssistantRememberCard](req.Params)
+	if err != nil || p.Text == "" {
+		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: req.Method + ": text is required"}
+	}
+	where := "for all workspaces"
+	if p.WorkspaceID != "" {
+		where = "for workspace " + p.WorkspaceID
+	}
+	c.Summary = fmt.Sprintf("Save your preference %s: %q", where, p.Text)
+	if p.Replaces != "" {
+		c.Summary += ", replacing preference " + p.Replaces
+	}
+	return nil
+}
+
 // summarizeLaunchDefaults spells out every choice the save replaces the
 // member's saved ones with, naming accounts by their owners.
 func (s *Server) summarizeLaunchDefaults(ctx context.Context, req protocol.Request, c *protocol.AssistantConfirmation) *protocol.Error {
@@ -438,4 +459,54 @@ func (s *Server) summarizeLaunchDefaults(ctx context.Context, req protocol.Reque
 	}
 	c.Summary = "Replace your saved launch choices: " + strings.Join(choices, "; ")
 	return nil
+}
+
+const unreadableWatch = "Watch (unreadable parameters)"
+
+// ReversibleSummary names a reversible call on run, owned by owner when
+// that is another member, as the conversation records it.
+func ReversibleSummary(method string, params json.RawMessage, run, owner string) string {
+	switch method {
+	case protocol.MethodWatchCreate:
+		p, err := protocol.DecodeParams[protocol.WatchCreateParams](params)
+		if err != nil {
+			return unreadableWatch
+		}
+		t := p.Target
+		var target string
+		switch {
+		case t.Kind == protocol.WatchTargetRun && t.RunID != "":
+			target = "session " + t.RunID
+		case t.Kind == protocol.WatchTargetPR && t.Repo != "":
+			target = fmt.Sprintf("pull request %s#%d", t.Repo, t.Number)
+		default:
+			raw, _ := json.Marshal(t)
+			target = "target " + string(raw)
+		}
+		conditions := "its default conditions"
+		if len(p.Conditions) > 0 {
+			conditions = strings.Join(p.Conditions, ", ")
+		}
+		return fmt.Sprintf("Watch %s for %s", target, conditions)
+	case protocol.MethodWatchUpdate:
+		p, err := protocol.DecodeParams[protocol.WatchUpdateParams](params)
+		if err != nil || p.WatchID == "" {
+			return unreadableWatch
+		}
+		switch {
+		case p.Paused == nil || len(p.Conditions) > 0 || p.ExpiresAt != "" || p.Label != nil:
+			return "Change watch " + p.WatchID
+		case *p.Paused:
+			return "Pause watch " + p.WatchID
+		}
+		return "Resume watch " + p.WatchID
+	}
+	verb := "Pause"
+	if method == protocol.MethodRunResume {
+		verb = "Resume"
+	}
+	if owner != "" {
+		return fmt.Sprintf("%s session %s, owned by %s", verb, run, owner)
+	}
+	return verb + " session " + run
 }

@@ -8,6 +8,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -50,6 +51,18 @@ type Release struct {
 	builds      map[string]selfupdate.Release
 	pointers    map[string][2][]byte
 	requests    map[string]int
+	notes       map[string]string
+}
+
+// notesPath is where GitHub's REST API answers a release by its tag, which
+// the fake serves under its own root.
+const notesPath = "/repos/" + selfupdate.Repo + "/releases/tags/"
+
+// SetNotes makes the REST release of tag answer with body as its notes.
+func (r *Release) SetNotes(tag, body string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.notes[tag] = body
 }
 
 // Serve starts a release host whose latest release is latest, publishing
@@ -89,6 +102,7 @@ func newRelease(latest string, assets map[string][]byte) *Release {
 		builds:      map[string]selfupdate.Release{},
 		pointers:    map[string][2][]byte{},
 		requests:    map[string]int{},
+		notes:       map[string]string{},
 	}
 }
 
@@ -203,6 +217,14 @@ func (r *Release) serveHTTP(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		http.Redirect(w, req, "/releases/tag/"+r.latest, http.StatusFound)
+	case strings.HasPrefix(path, notesPath):
+		notes, ok := r.notes[strings.TrimPrefix(path, notesPath)]
+		if !ok {
+			http.NotFound(w, req)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"body": notes})
 	case strings.HasPrefix(path, "/releases/tag/"):
 		w.WriteHeader(http.StatusOK)
 	case strings.HasPrefix(path, "/releases/download/"):

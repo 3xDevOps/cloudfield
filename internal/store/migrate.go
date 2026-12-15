@@ -3901,7 +3901,13 @@ CREATE TABLE connection_review_requests (
 );
 CREATE INDEX connection_requests_expiry ON connection_review_requests(expires_at);
 `,
-	// v171: a carried session's sandboxes and whether each was confined,
+	// v171: the member's assistant conversation called a read behind
+	// assistant-access, which keeps a connector from asking in it whether
+	// the option is on or not (store/assistant.go); a reset clears it.
+	`
+ALTER TABLE assistant_sessions ADD COLUMN outside_read INTEGER NOT NULL DEFAULT 0;
+`,
+	// v172: a carried session's sandboxes and whether each was confined,
 	// the lifts of a tree's merge floor, the branches the server forwarded,
 	// what the git endpoint and socket refused, the requests a carried
 	// session raises to its person (store/carry.go), and what GitHub

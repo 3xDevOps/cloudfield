@@ -18,6 +18,9 @@ const (
 	// MethodAssistantPreferenceShow reads one preference for the card of
 	// MethodAssistantForget. The tool socket refuses it.
 	MethodAssistantPreferenceShow = "assistant.preference.show"
+	// MethodAssistantRememberCheck resolves an assistant.remember for its
+	// card into an AssistantRememberCard. The tool socket refuses it.
+	MethodAssistantRememberCheck = "assistant.remember.check"
 )
 
 // Where a preference came from; the server sets it from the path that saved
@@ -127,4 +130,14 @@ type AssistantRememberParams struct {
 	Text            string `json:"text"`
 	WorkspaceScoped bool   `json:"workspace_scoped,omitempty"`
 	Replaces        string `json:"replaces,omitempty"`
+}
+
+// AssistantRememberCard is an assistant.remember as its card shows it and
+// its approved call saves it: Text is the member's own words it quotes,
+// cleared of secrets, from message MessageID, saved for WorkspaceID, or
+// for all workspaces when it is empty.
+type AssistantRememberCard struct {
+	AssistantRememberParams
+	WorkspaceID string `json:"workspace_id,omitempty"`
+	MessageID   string `json:"message_id,omitempty"`
 }

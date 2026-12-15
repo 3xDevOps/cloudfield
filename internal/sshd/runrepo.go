@@ -98,7 +98,45 @@ func (s *Server) runRepoAuthority(ctx context.Context, member domain.MemberID, r
 		return call, repoErr
 	}
 	account := run.AccountMember()
-	authorize := func(ctx context.Context, mutate bool) error {
+	authorize := s.runRepoAuthorize(member, run, repo, repoID)
+	if authorityErr := authorize(ctx, mutation); authorityErr != nil {
+		return call, authorityErr
+	}
+	if mutation {
+		s.cfg.Runs.NoteUse(run.ID)
+	}
+	execution, executionErr := s.cfg.Services.RunRepo.Execution(ctx, *run)
+	if executionErr != nil {
+		call.run, call.repo, call.account, call.home, call.authorize = *run, repo, account, run.HomeMember(), authorize
+		return call, executionErr
+	}
+	if repo.WorkspaceID != run.WorkspaceID {
+		extra, _ := run.ExtraRepo(repo.WorkspaceID)
+		execution.WorkDir = extra.Path
+	}
+	liveAuthorize := execution.Authorize
+	if liveAuthorize == nil {
+		return call, errors.New("session repository execution has no live authorization fence")
+	}
+	execution.Authorize = func(ctx context.Context, mutate bool) error {
+		if liveAuthorityErr := authorize(ctx, mutate); liveAuthorityErr != nil {
+			return liveAuthorityErr
+		}
+		return liveAuthorize(ctx, mutate)
+	}
+	owner, ownerErr := s.cfg.Store.GetMember(ctx, account)
+	if ownerErr != nil {
+		return call, ownerErr
+	}
+	return runRepoCall{run: *run, repo: repo, native: s.cfg.Services.RunRepo.Native(), execution: execution, account: account, accountName: owner.DisplayName}, nil
+}
+
+// runRepoAuthorize checks member's access to run and its repository repo,
+// named repoID, the session account still the one run has now, and the
+// share of its harness login; with mutate, Push and Steer too.
+func (s *Server) runRepoAuthorize(member domain.MemberID, run *domain.Run, repo domain.Run, repoID string) func(context.Context, bool) error {
+	account := run.AccountMember()
+	return func(ctx context.Context, mutate bool) error {
 		return s.lockAuthorization(func() error {
 			if memberErr := s.checkMember(ctx, member); memberErr != nil {
 				return memberErr
@@ -142,36 +180,6 @@ func (s *Server) runRepoAuthority(ctx context.Context, member domain.MemberID, r
 			return fallback.ResolveRunLogin(ctx, s.cfg.Store, member, current, nil)
 		})
 	}
-	if authorityErr := authorize(ctx, mutation); authorityErr != nil {
-		return call, authorityErr
-	}
-	if mutation {
-		s.cfg.Runs.NoteUse(run.ID)
-	}
-	execution, executionErr := s.cfg.Services.RunRepo.Execution(ctx, *run)
-	if executionErr != nil {
-		call.run, call.repo, call.account, call.home, call.authorize = *run, repo, account, run.HomeMember(), authorize
-		return call, executionErr
-	}
-	if repo.WorkspaceID != run.WorkspaceID {
-		extra, _ := run.ExtraRepo(repo.WorkspaceID)
-		execution.WorkDir = extra.Path
-	}
-	liveAuthorize := execution.Authorize
-	if liveAuthorize == nil {
-		return call, errors.New("session repository execution has no live authorization fence")
-	}
-	execution.Authorize = func(ctx context.Context, mutate bool) error {
-		if liveAuthorityErr := authorize(ctx, mutate); liveAuthorityErr != nil {
-			return liveAuthorityErr
-		}
-		return liveAuthorize(ctx, mutate)
-	}
-	owner, ownerErr := s.cfg.Store.GetMember(ctx, account)
-	if ownerErr != nil {
-		return call, ownerErr
-	}
-	return runRepoCall{run: *run, repo: repo, native: s.cfg.Services.RunRepo.Native(), execution: execution, account: account, accountName: owner.DisplayName}, nil
 }
 
 func repoView(run *domain.Run, repoID string) (domain.Run, error) {
@@ -229,6 +237,7 @@ func (s *Server) runGitStatus(ctx context.Context, member domain.MemberID, raw j
 	if err != nil {
 		return nil, rpcError(err)
 	}
+	call.execution.NoOptionalLocks = fromAssistant(ctx)
 	state, err := call.native.Status(ctx, call.execution)
 	result := protocol.RunGitStatusResult{Repo: p.Repo, Branch: state.Branch, Head: state.Head, Detached: state.Detached, Unborn: state.Unborn, Changes: state.Changes, AccountMemberID: string(call.account), AccountName: call.accountName, Remotes: []protocol.RunGitRemote{}}
 	if err == nil && !state.Unborn {
@@ -237,10 +246,26 @@ func (s *Server) runGitStatus(ctx context.Context, member domain.MemberID, raw j
 	if err == nil {
 		result.Remotes, result.Upstream, err = call.native.Remotes(ctx, call.execution, state.Branch)
 	}
+	// The assistant gets no command output, which the screen does not judge.
+	if err != nil && fromAssistant(ctx) {
+		var failed *runrepo.CommandError
+		switch {
+		case errors.Is(err, runrepo.ErrTruncated):
+			return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: protocol.MethodRunGitStatus + ": " + runrepo.ErrTruncated.Error()}
+		case errors.As(err, &failed):
+			return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf("%s: %s exited %d", protocol.MethodRunGitStatus, failed.Operation, failed.Output.ExitCode)}
+		}
+		return nil, rpcError(err)
+	}
 	if err != nil {
 		result.Output = runrepo.FailureOutput(result.Output, err)
 		result.Truncated = errors.Is(err, runrepo.ErrTruncated) || result.Output.Truncated
 		result.Error = repoError(err)
+		return result, nil
+	}
+	// The assistant's status reads the checkout only: the GitHub login
+	// lookup goes over the network, and the assistant receives no identity.
+	if fromAssistant(ctx) {
 		return result, nil
 	}
 	result.Identity, err = call.native.Identity(ctx, call.execution)

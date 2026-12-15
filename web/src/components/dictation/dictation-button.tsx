@@ -6,7 +6,7 @@ import { setDictationState, type DictationState } from '@/components/dictation/s
 import { dictationHints, insertTranscript, withoutTranscript } from '@/components/dictation/text'
 import { DictationVeil } from '@/components/dictation/veil'
 import { base64, encodeWav, maxSeconds, resampler } from '@/components/dictation/wav'
-import { LoaderCircle, Mic, Square } from '@/components/icons'
+import { LoaderCircle, Mic, Square, X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { api } from '@/lib/api'
 import { message } from '@/lib/format'
@@ -322,6 +322,21 @@ export function DictationButton({ textarea, onInsert, hints }: {
   const pill = 'mr-2 min-w-28 justify-center gap-2 px-3 tabular-nums coarse:min-w-32'
   return (
     <span ref={mine} data-dictation className="inline-flex shrink-0">
+      {phase.kind !== 'idle' && (
+        // On a touch screen the 44 px box is its own room in the row, with the cross at the pill's side.
+        <Button
+          type="button"
+          size="icon-sm"
+          variant="ghost"
+          label="Cancel dictation"
+          hint="Cancel dictation (Escape)"
+          className="self-center pointer-fine:mr-0.5 coarse:justify-end coarse:pr-px coarse:after:inset-0"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={cancel}
+        >
+          <X className="size-4" />
+        </Button>
+      )}
       {phase.kind === 'recording' ? (
         <Button type="button" size="pill" variant="danger" aria-label="Dictate" aria-pressed hint={`Stop dictation, Escape cancels. Stops by itself at ${clock(maxSeconds * 1000)}.`} className={cn(pill, 'touch-none select-none')} {...handlers}>
           <Square className="fill-current" aria-hidden />

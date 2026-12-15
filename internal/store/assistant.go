@@ -30,7 +30,10 @@ type AssistantSession struct {
 	// Temporary keeps the conversation from reading or saving preferences
 	// until a reset.
 	Temporary bool
-	UpdatedAt time.Time
+	// OutsideRead is set once the conversation called a read behind
+	// assistant-access, until a reset.
+	OutsideRead bool
+	UpdatedAt   time.Time
 }
 
 // AssistantSettings is a member's assistant settings and the state of the
@@ -80,8 +83,8 @@ type AssistantStore interface {
 	// still in generation and still records identity.
 	ClearAssistantExec(ctx context.Context, member domain.MemberID, generation int64, identity string) error
 	// ResetAssistantSession starts the member's next conversation: it clears
-	// the agent, harness session, temporary flag and prompt keys, and returns
-	// the new generation.
+	// the agent, harness session, temporary flag, outside read mark and
+	// prompt keys, and returns the new generation.
 	ResetAssistantSession(ctx context.Context, member domain.MemberID) (int64, error)
 	// HasAssistantPromptKey reports whether key was accepted in generation.
 	HasAssistantPromptKey(ctx context.Context, member domain.MemberID, generation int64, key string) (bool, error)
@@ -90,6 +93,9 @@ type AssistantStore interface {
 	// SetAssistantTemporary sets whether the member's current conversation
 	// is temporary.
 	SetAssistantTemporary(ctx context.Context, member domain.MemberID, temporary bool) error
+	// MarkAssistantOutsideRead records that the member's current
+	// conversation called a read behind assistant-access.
+	MarkAssistantOutsideRead(ctx context.Context, member domain.MemberID) error
 	// AssistantSettings returns the member's settings; when never set, the
 	// zero value but for ShareView and PreferencesEnabled, which are on.
 	AssistantSettings(ctx context.Context, member domain.MemberID) (AssistantSettings, error)
@@ -106,10 +112,10 @@ func (d *DB) GetAssistantSession(ctx context.Context, member domain.MemberID) (*
 	var session AssistantSession
 	var updatedAt int64
 	err := d.db.QueryRowContext(ctx,
-		`SELECT member_id, agent, harness_session_id, exec_identity, default_model, generation, temporary, updated_at
+		`SELECT member_id, agent, harness_session_id, exec_identity, default_model, generation, temporary, outside_read, updated_at
 		 FROM assistant_sessions WHERE member_id = ?`, member).
 		Scan(&session.MemberID, &session.Agent, &session.HarnessSessionID, &session.ExecIdentity, &session.DefaultModel, &session.Generation, &session.Temporary,
-			&updatedAt)
+			&session.OutsideRead, &updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -158,7 +164,7 @@ func (d *DB) ResetAssistantSession(ctx context.Context, member domain.MemberID) 
 		`INSERT INTO assistant_sessions (member_id, agent, harness_session_id, generation, updated_at)
 		 VALUES (?, '', '', 1, unixepoch())
 		 ON CONFLICT(member_id) DO UPDATE SET
-		   agent = '', harness_session_id = '', default_model = '', generation = generation + 1, temporary = 0, updated_at = excluded.updated_at
+		   agent = '', harness_session_id = '', default_model = '', generation = generation + 1, temporary = 0, outside_read = 0, updated_at = excluded.updated_at
 		 RETURNING generation`, member).Scan(&generation)
 	if err != nil {
 		return 0, fmt.Errorf("store: reset assistant session: %w", mapConstraint(err, ErrNotFound))
@@ -180,6 +186,18 @@ func (d *DB) SetAssistantTemporary(ctx context.Context, member domain.MemberID, 
 		member, temporary)
 	if err != nil {
 		return fmt.Errorf("store: set assistant temporary: %w", mapConstraint(err, ErrNotFound))
+	}
+	return nil
+}
+
+func (d *DB) MarkAssistantOutsideRead(ctx context.Context, member domain.MemberID) error {
+	_, err := d.db.ExecContext(ctx,
+		`INSERT INTO assistant_sessions (member_id, agent, harness_session_id, outside_read, updated_at)
+		 VALUES (?, '', '', 1, unixepoch())
+		 ON CONFLICT(member_id) DO UPDATE SET outside_read = 1, updated_at = excluded.updated_at`,
+		member)
+	if err != nil {
+		return fmt.Errorf("store: mark assistant outside read: %w", mapConstraint(err, ErrNotFound))
 	}
 	return nil
 }

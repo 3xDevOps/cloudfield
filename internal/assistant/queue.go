@@ -100,7 +100,11 @@ func (s *Service) Prompt(ctx context.Context, id domain.MemberID, text, key stri
 		}
 		return a.entry, nil
 	}
-	entry, err := s.enqueue(ctx, m, text, key, view, origin)
+	var entry Entry
+	err := s.refuseConnectorAsk(ctx, m, origin)
+	if err == nil {
+		entry, err = s.enqueue(ctx, m, text, key, view, origin)
+	}
 	m.mu.Lock()
 	behind := m.running != ""
 	m.mu.Unlock()
@@ -247,6 +251,9 @@ func (s *Service) dispatch(ctx context.Context, m *member, e store.AssistantQueu
 	if err != nil {
 		return false, err
 	}
+	if err = s.refuseConnectorAsk(ctx, m, origin); err != nil {
+		return false, err
+	}
 	conv := m.conversation()
 	if err = m.waitForNotes(ctx, conv); err != nil {
 		return false, err
@@ -266,6 +273,7 @@ func (m *member) sending(live *session) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.sentOn, m.sentAfter = live, turn
+	live.connector = live.connector || m.origin.Door == protocol.AssistantDoorConnector
 }
 
 // endEntry moves m's running entry id to state, and stops counting it as

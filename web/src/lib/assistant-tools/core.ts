@@ -97,7 +97,17 @@ export const core: Record<string, ToolRow> = {
     },
   },
   aether_close_session: { phrase: runVerb(['Close', 'Closed', 'Closing']) },
-  aether_mark_reviewed: { phrase: runVerb(['Mark', 'Marked', 'Marking'], ' reviewed') },
+  aether_mark_reviewed: {
+    methods: 'run.review',
+    phrase: {
+      verb: (a) => (a.input.action === 'later' ? ['Put off review of', 'Put off review of', 'Putting off review of'] : ['Mark', 'Marked', 'Marking']),
+      object: (a, n) => {
+        const name = runName(a, n)
+        const quoted = name ? `"${name}"` : 'the session'
+        return a.input.action === 'complete' ? `${quoted} complete` : a.input.action === 'not-yet' ? `${quoted} not finished` : a.input.action === 'later' ? quoted : `${quoted} reviewed`
+      },
+    },
+  },
   aether_my_preferences: { phrase: { verb: ['Read', 'Read', 'Reading'], object: () => 'your preferences' }, target: () => null },
 
   aether_list_sessions: { read: ['session list', 'session lists'] },

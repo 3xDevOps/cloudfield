@@ -83,13 +83,14 @@ var readOps = []Op{
 		offer(TierRead).calling(protocol.MethodWorkspaceList, protocol.MethodAgentList),
 	opOf("aether_list_sessions", "List sessions", ScopeRead, true, nextWorkspaces,
 		"Use this when the user asks what is happening or about their sessions; query finds one by what it works on."+untrustedRule, listRuns).
-		offer(TierRead).calling(protocol.MethodServerInfo, protocol.MethodWorkspaceList, protocol.MethodRunList, protocol.MethodAttentionList, protocol.MethodWorkspaceTimeline).
+		offer(TierRead).calling(protocol.MethodServerInfo, protocol.MethodWorkspaceList, protocol.MethodRunList, protocol.MethodAttentionList, protocol.MethodWorkspaceTimeline,
+		protocol.MethodMemberList).
 		defaultOn(Connector, "mine", true, "only sessions you launched; default true").
 		defaultOn(Assistant, "mine", false, "only sessions the member launched; default false, every session they can see"),
 	opOf("aether_get_session", "Get session", ScopeRead, true, nextRuns,
 		"Use this when the user asks about one session."+untrustedRule, getRun).
 		offer(TierRead).calling(protocol.MethodRunGet, protocol.MethodServerInfo, protocol.MethodAccountList, protocol.MethodAttentionList, protocol.MethodWorkspaceTimeline,
-		protocol.MethodRunPRStatus, protocol.MethodRunChildren, protocol.MethodRunPRFeedback, protocol.MethodRunRoomList),
+		protocol.MethodRunPRStatus, protocol.MethodRunChildren, protocol.MethodRunPRFeedback, protocol.MethodRunRoomList, protocol.MethodMemberList),
 	opOf("aether_session_history", "Read session history", ScopeRead, true, nextRuns,
 		"Use this when the user asks what a session said or did: its conversation or terminal, and reports."+untrustedRule, runHistory).
 		enum("view", viewReports, viewMessages).
@@ -99,7 +100,7 @@ var readOps = []Op{
 		offer(TierRead).calling(protocol.MethodServerInfo, protocol.MethodAttentionList, protocol.MethodWorkspaceTimeline),
 	opOf("aether_read_request", "Read a long request", ScopeRead, true, nextAttention,
 		"Use this when aether_decide_approval says a permission request is longer than shown: read every part to the user."+untrustedRule, readRequest).
-		calling(protocol.MethodAttentionList),
+		offer(TierRead).behindAccess().calling(protocol.MethodAttentionList, protocol.MethodAttentionRequest),
 	opOf("aether_activity_summary", "Activity summary", ScopeRead, true, "",
 		"Use this when the user asks what their agents did in a period."+untrustedRule, activitySummary).
 		enum("period", "today", "yesterday", "week").
@@ -176,6 +177,11 @@ type runRow struct {
 	Harness     string `json:"harness"`
 	CreatedAt   string `json:"created_at"`
 	URL         string `json:"url,omitempty"`
+	// OwnerID owns the session, ControllerID holds its control and
+	// LaunchedByID launched it.
+	OwnerID      string `json:"owner_id"`
+	ControllerID string `json:"controller_id,omitempty"`
+	LaunchedByID string `json:"launched_by_id,omitempty"`
 	// WaitingUntil holds the specs of the session's pending wait conditions.
 	WaitingUntil []string `json:"waiting_until,omitempty"`
 	Untrusted    *runText `json:"untrusted,omitempty"`
@@ -189,6 +195,11 @@ type runText struct {
 	LastReport string `json:"last_report,omitempty"`
 	// LastReportCut is set when last_report is shorter than the report.
 	LastReportCut bool `json:"last_report_cut,omitempty"`
+	// Owner, Controller and LaunchedBy are the display names of the row's
+	// members, on the assistant's surface while assistant-access is on.
+	Owner      string `json:"owner,omitempty"`
+	Controller string `json:"controller,omitempty"`
+	LaunchedBy string `json:"launched_by,omitempty"`
 }
 
 func runTitle(r protocol.Run) string {
@@ -197,7 +208,7 @@ func runTitle(r protocol.Run) string {
 
 func rowOf(r protocol.Run, l links, workspaces map[string]string) runRow {
 	row := runRow{ID: r.ID, State: r.Status, Activity: r.Activity, WorkspaceID: r.WorkspaceID, Workspace: workspaces[r.WorkspaceID],
-		Harness: r.Harness, CreatedAt: r.CreatedAt, URL: l.run(r.ID),
+		Harness: r.Harness, CreatedAt: r.CreatedAt, URL: l.run(r.ID), OwnerID: r.MemberID, ControllerID: r.ControllerMemberID, LaunchedByID: r.LaunchedBy,
 		Untrusted: &runText{Title: runTitle(r), Reason: clip(r.Reason, maxReport), Warning: clip(r.Warning, maxReport), Wait: clip(r.Wait.Text(time.Now()), maxReport)}}
 	for _, w := range r.WaitConditions {
 		if w.State == protocol.WaitPending {
@@ -205,6 +216,28 @@ func rowOf(r protocol.Run, l links, workspaces map[string]string) runRow {
 		}
 	}
 	return row
+}
+
+// memberNames are the display names of the members the caller sees, by
+// id, on the assistant's surface while assistant-access is on; nil
+// otherwise.
+func memberNames(ctx context.Context, c calls) (map[string]string, error) {
+	if c.surface != Assistant || !c.access {
+		return nil, nil
+	}
+	var res protocol.MemberListResult
+	if err := c.read(ctx, protocol.MethodMemberList, nil, &res); err != nil {
+		return nil, fmt.Errorf("read member names: %w", err)
+	}
+	names := make(map[string]string, len(res.Members))
+	for _, m := range res.Members {
+		names[m.ID] = clip(m.DisplayName, maxReport)
+	}
+	return names, nil
+}
+
+func (row *runRow) name(names map[string]string) {
+	row.Untrusted.Owner, row.Untrusted.Controller, row.Untrusted.LaunchedBy = names[row.OwnerID], names[row.ControllerID], names[row.LaunchedByID]
 }
 
 // waitText is the part of a wait condition that can carry GitHub's or
@@ -265,6 +298,10 @@ func listRuns(ctx context.Context, c calls, in connectorListRunsInput) (string, 
 			waiting[it.RunID] = attentionLabel(it)
 		}
 	}
+	people, err := memberNames(ctx, c)
+	if err != nil {
+		return "", nil, err
+	}
 	slices.SortStableFunc(res.Runs, func(a, b protocol.Run) int { return strings.Compare(b.CreatedAt, a.CreatedAt) })
 	rows, total := []runRow{}, 0
 	for _, r := range res.Runs {
@@ -279,6 +316,7 @@ func listRuns(ctx context.Context, c calls, in connectorListRunsInput) (string, 
 			continue
 		}
 		row := rowOf(r, l, names)
+		row.name(people)
 		row.NeedsYou = label
 		rows = append(rows, row)
 	}
@@ -467,7 +505,12 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 	if err != nil {
 		return "", nil, err
 	}
+	people, err := memberNames(ctx, c)
+	if err != nil {
+		return "", nil, err
+	}
 	row := rowOf(r, l, nil)
+	row.name(people)
 	untrusted := map[string]any{"run": row.Untrusted, "task": clip(r.Task, maxText)}
 	if r.ModelError != "" {
 		untrusted["model_error"] = clip(r.ModelError, maxReport)

@@ -202,6 +202,20 @@ func TestDevelopmentControlFrameLimits(t *testing.T) {
 	}
 }
 
+// assistant.remember shows a card only in a conversation that read outside
+// text, which needs assistant-access: without it the call waits as long as
+// any other.
+func TestRememberOutlastsACardOnlyWithAccess(t *testing.T) {
+	t.Setenv(AssistantAccessEnv, "")
+	if got := callTimeout(protocol.MethodAssistantRemember, nil); got != callDefaultTimeout {
+		t.Errorf("assistant.remember with access off times out after %s, want %s", got, callDefaultTimeout)
+	}
+	t.Setenv(AssistantAccessEnv, "1")
+	if got := callTimeout(protocol.MethodAssistantRemember, nil); got != callConfirmedTimeout {
+		t.Errorf("assistant.remember with access on times out after %s, want %s", got, callConfirmedTimeout)
+	}
+}
+
 // A method the assistant socket confirms waits as long as the member may
 // take to decide its card.
 func TestConfirmedMethodsOutlastTheirCard(t *testing.T) {

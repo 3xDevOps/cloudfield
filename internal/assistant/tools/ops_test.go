@@ -28,7 +28,7 @@ func TestOpsMethodsAreTiered(t *testing.T) {
 		}
 		count := map[string]int{}
 		for _, m := range o.Methods {
-			tier, ok := tiers[m]
+			tier, ok := (&Server{Access: true}).tier(m)
 			if !ok {
 				t.Errorf("%s calls %s, which has no tier", o.Name, m)
 			}
