@@ -25,7 +25,7 @@ func (h *Handler) serveFetch(w http.ResponseWriter, r *http.Request, run *domain
 		http.Error(w, "cloudfield: read the workspace repository: "+err.Error(), http.StatusBadGateway)
 		return
 	}
-	fullName, onForge := githubRepo(ws.Origin)
+	fullName, onForge := carry.GitHubRepository(ws.Origin)
 	if !onForge {
 		if ws.Origin == "" {
 			http.Error(w, fmt.Sprintf(msgNoOrigin, ws.ID), http.StatusForbidden)
@@ -65,7 +65,7 @@ func (h *Handler) servePublic(w http.ResponseWriter, r *http.Request, run *domai
 				return
 			}
 		}
-		if name, ok := githubRepo(own.Origin); ok && strings.EqualFold(name, fullName) {
+		if name, ok := carry.GitHubRepository(own.Origin); ok && strings.EqualFold(name, fullName) {
 			http.Error(w, fmt.Sprintf(msgOwnByPublic, fullName, carry.OriginURL(id)), http.StatusForbidden)
 			return
 		}

@@ -212,7 +212,7 @@ func (c *push1) decide(ctx context.Context) ([]string, *verdict, error) {
 	if c.branch == c.base {
 		return nil, refuse(carry.RefuseDefaultBranch, msgDefaultBranch(c.branch, c.repoName())), nil
 	}
-	fullName, onForge := githubRepo(c.ws.Origin)
+	fullName, onForge := carry.GitHubRepository(c.ws.Origin)
 	if !onForge {
 		return c.keep(ctx, cmd)
 	}
@@ -243,7 +243,7 @@ func (c *push1) descends(ctx context.Context, from string, cmd command) (*verdic
 }
 
 func (c *push1) repoName() string {
-	if name, ok := githubRepo(c.ws.Origin); ok {
+	if name, ok := carry.GitHubRepository(c.ws.Origin); ok {
 		return name
 	}
 	return c.ws.Name

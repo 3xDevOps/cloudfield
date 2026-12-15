@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/github"
 )
 
 // forgeHosts are the forge's hosts whatever a workspace's origin is.
@@ -46,4 +47,30 @@ func OriginHost(origin string) string {
 		}
 	}
 	return strings.TrimSuffix(strings.ToLower(host), ".")
+}
+
+// GitHubRepository is the owner/name of the github.com repository origin
+// names over https, as given, and whether it names one. Every carried
+// decision, check and forge call reads a workspace's repository with it.
+func GitHubRepository(origin string) (string, bool) {
+	origin = domain.NormalizeOrigin(strings.TrimSpace(origin))
+	rest, ok := strings.CutPrefix(origin, "https://")
+	if !ok {
+		return "", false
+	}
+	host, path, ok := strings.Cut(rest, "/")
+	if !ok {
+		return "", false
+	}
+	if _, h, found := strings.Cut(host, "@"); found {
+		host = h
+	}
+	if !strings.EqualFold(strings.TrimSuffix(host, ":443"), "github.com") {
+		return "", false
+	}
+	name := strings.TrimSuffix(strings.TrimSuffix(path, "/"), ".git")
+	if !github.ValidFullName(name) {
+		return "", false
+	}
+	return name, true
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -47,7 +48,8 @@ func (s *Server) carryCIState(ctx context.Context, member domain.MemberID, raw j
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	repository := strings.ToLower(protocol.GitHubRemoteRepository(workspace.Origin))
+	repository, _ := carry.GitHubRepository(workspace.Origin)
+	repository = strings.ToLower(repository)
 	if repository == "" || !strings.EqualFold(p.Repository, repository) {
 		return nil, invalidParams(method + ": " + p.Repository + " is not the GitHub repository of workspace " + workspace.Name)
 	}

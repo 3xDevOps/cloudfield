@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/github"
 	"github.com/3xDevOps/cloudfield/internal/shellquote"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -26,30 +26,6 @@ const (
 	// lockWait is how long a push waits for the session's push before it.
 	lockWait = 2 * time.Minute
 )
-
-// githubRepo is the owner/name of a github.com origin. Userinfo is dropped.
-func githubRepo(origin string) (string, bool) {
-	origin = domain.NormalizeOrigin(strings.TrimSpace(origin))
-	rest, ok := strings.CutPrefix(origin, "https://")
-	if !ok {
-		return "", false
-	}
-	host, path, ok := strings.Cut(rest, "/")
-	if !ok {
-		return "", false
-	}
-	if _, h, found := strings.Cut(host, "@"); found {
-		host = h
-	}
-	if !strings.EqualFold(strings.TrimSuffix(host, ":443"), "github.com") {
-		return "", false
-	}
-	name := strings.TrimSuffix(strings.TrimSuffix(path, "/"), ".git")
-	if !github.ValidFullName(name) {
-		return "", false
-	}
-	return name, true
-}
 
 // repoPath is the session's repository of ws.
 func (h *Handler) repoPath(run domain.RunID, ws domain.WorkspaceID) string {
@@ -98,7 +74,7 @@ func (h *Handler) ensureRepo(ctx context.Context, run *domain.Run, ws *domain.Wo
 			return "", err
 		}
 		if branch != "" {
-			fullName, _ := githubRepo(ws.Origin)
+			fullName, _ := carry.GitHubRepository(ws.Origin)
 			fwd, ok, ferr := h.lastForward(ctx, run.ID, ws.ID, branch, fullName)
 			if ferr != nil {
 				return "", ferr
@@ -137,7 +113,7 @@ func (h *Handler) lastForward(ctx context.Context, run domain.RunID, ws domain.W
 // created, never moved.
 func (h *Handler) seedLaunchBranch(ctx context.Context, run *domain.Run, ws *domain.Workspace, repo string) error {
 	branch, base, _ := branchOf(run, ws.ID)
-	fullName, onForge := githubRepo(ws.Origin)
+	fullName, onForge := carry.GitHubRepository(ws.Origin)
 	if branch == "" || !onForge || ws.ID != run.WorkspaceID || run.BranchSource != domain.BranchLaunch {
 		return nil
 	}

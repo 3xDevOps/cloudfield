@@ -326,7 +326,8 @@ func (s *Server) carryRepository(ctx context.Context, repo domain.Run) (string, 
 	if err != nil {
 		return "", err
 	}
-	repository := strings.ToLower(protocol.GitHubRemoteRepository(workspace.Origin))
+	repository, _ := carry.GitHubRepository(workspace.Origin)
+	repository = strings.ToLower(repository)
 	if repository == "" {
 		return "", errors.New("this repository has no GitHub origin, so a person publishes its branch")
 	}

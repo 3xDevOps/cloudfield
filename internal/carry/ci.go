@@ -12,7 +12,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"gopkg.in/yaml.v3"
 )
@@ -138,7 +137,8 @@ func (c *CI) Fallback(ctx context.Context, run domain.RunID) (reason.Reason, boo
 		if err != nil {
 			return "", false, err
 		}
-		mode, why, err := c.CIMode(ctx, strings.ToLower(protocol.GitHubRemoteRepository(workspace.Origin)))
+		name, _ := GitHubRepository(workspace.Origin)
+		mode, why, err := c.CIMode(ctx, strings.ToLower(name))
 		if err != nil {
 			return "", false, err
 		}

@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/github"
@@ -298,7 +299,7 @@ func (h *Handler) api(ctx context.Context, token, path string, dst any) (found b
 // DefaultBranch is the forge's default branch of origin read with member's
 // login; "" for an origin that is not on the forge.
 func (h *Handler) DefaultBranch(ctx context.Context, member domain.MemberID, origin string) (string, error) {
-	fullName, ok := githubRepo(origin)
+	fullName, ok := carry.GitHubRepository(origin)
 	if !ok {
 		return "", nil
 	}

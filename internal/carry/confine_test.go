@@ -437,3 +437,23 @@ func TestOriginHost(t *testing.T) {
 		}
 	}
 }
+
+// TestCarryGitHub443OriginScans holds that an origin naming github.com
+// with its port reads as that repository in the GitHub Actions check.
+func TestCarryGitHub443OriginScans(t *testing.T) {
+	ctx := context.Background()
+	f, run := confineFixture(t)
+	const origin = "https://github.com:443/acme/app.git"
+	f.ws.Origin = origin
+	if err := f.db.SetWorkspaceOrigin(ctx, f.ws.ID, origin); err != nil {
+		t.Fatal(err)
+	}
+	f.conf = carry.NewConfiner(f.svc, f.db, lfsOf{}, defaultsOf{origin: "main"}, f.ci)
+	c, err := f.conf.Confine(ctx, run, f.ws, carry.Facts{HasProxy: true})
+	if err != nil || !c.Confined {
+		t.Fatalf("start: %+v %v", c, err)
+	}
+	if want := "acme/app|" + string(f.ws.ID) + "|c0ffee|" + string(f.owner.ID); len(f.ci.checked) == 0 || f.ci.checked[0] != want {
+		t.Fatalf("CI checks %q, want the first %q", f.ci.checked, want)
+	}
+}

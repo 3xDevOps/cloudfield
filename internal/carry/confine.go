@@ -10,7 +10,6 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -143,7 +142,8 @@ func (c *Confiner) checkCI(ctx context.Context, run *domain.Run, wss []*domain.W
 		return reason.CIUnknown, nil
 	}
 	for _, repo := range repos(run, wss) {
-		name := strings.ToLower(protocol.GitHubRemoteRepository(repo.ws.Origin))
+		name, _ := GitHubRepository(repo.ws.Origin)
+		name = strings.ToLower(name)
 		mode, why, err := c.ci.CheckMode(ctx, name, repo.ws.ID, repo.commit, owner)
 		if err != nil {
 			slog.Warn("carry: check a repository's GitHub Actions", "run", run.ID, "workspace", repo.ws.ID, "error", err)

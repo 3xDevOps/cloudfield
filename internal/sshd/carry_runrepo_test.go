@@ -842,3 +842,21 @@ func TestCarryReadsRaiseLoginRequest(t *testing.T) {
 		t.Fatalf("run.pr.feedback without a login: %s, %+v", value, perr)
 	}
 }
+
+// TestCarryGitHub443OriginOpensPR holds that a workspace whose origin names
+// github.com with its port opens a carried pull request on that repository.
+func TestCarryGitHub443OriginOpensPR(t *testing.T) {
+	c := newCarryPREnv(t, true)
+	if err := c.store.SetWorkspaceOrigin(t.Context(), c.ws.ID, "https://github.com:443/acme/app.git"); err != nil {
+		t.Fatal(err)
+	}
+	c.carry.forwarded = carryHead
+	if _, perr := c.session(t, protocol.MethodCarryPRCreate, protocol.CarryPRCreateParams{Head: carryHead, Title: "Fix it", Body: "Text"}); perr != nil {
+		t.Fatalf("pr create: %+v", perr)
+	}
+	c.forge.mu.Lock()
+	defer c.forge.mu.Unlock()
+	if len(c.forge.targets) != 1 || c.forge.targets[0].Repository != "acme/app" {
+		t.Fatalf("pull requests opened on %+v, want one on acme/app", c.forge.targets)
+	}
+}
