@@ -172,12 +172,12 @@ func TestPeerQuoteSessionEndWithTeamOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.UpdateRunStatus(ctx, run.ID, domain.RunCompleted, "", "", nil, nil); err != nil {
+	if _, err = db.UpdateRunStatus(ctx, run.ID, domain.RunCompleted, "", "", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	resumeQuoteSession(t, db, run)
-	if n, err := db.ExpireMemory(ctx, time.Now()); err != nil || n != 0 {
-		t.Fatalf("expired = %d, %v", n, err)
+	if n, expiryErr := db.ExpireMemory(ctx, time.Now()); expiryErr != nil || n != 0 {
+		t.Fatalf("expired = %d, %v", n, expiryErr)
 	}
 	got, err := db.SharedMemoryEntries(ctx, owner, ws, memstore.SharedQuery{})
 	if err != nil || len(got) != 1 || got[0].ID != e.ID || got[0].Version != e.Version {

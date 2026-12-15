@@ -71,21 +71,21 @@ func TestTeamQuotesRequireContinuousWorkspaceAccess(t *testing.T) {
 			f.DB.memory.team.Store(false)
 			if tc.role {
 				for _, id := range []domain.MemberID{f.admin.Member, member} {
-					if _, err := f.DB.SetMemberRole(ctx, id, domain.RoleSuperAdmin, ""); err != nil {
+					if _, err = f.DB.SetMemberRole(ctx, id, domain.RoleSuperAdmin, ""); err != nil {
 						t.Fatal(err)
 					}
 				}
 			}
-			if err := f.DB.RevokeWorkspaceGrant(ctx, extra.ID, member, ""); err != nil {
+			if err = f.DB.RevokeWorkspaceGrant(ctx, extra.ID, member, ""); err != nil {
 				t.Fatal(err)
 			}
 			if tc.role {
 				f.count(t, "peer_answer", 1)
-				if _, err := f.DB.SetMemberRole(ctx, member, domain.RoleCollaborator, ""); err != nil {
+				if _, err = f.DB.SetMemberRole(ctx, member, domain.RoleCollaborator, ""); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if err := f.DB.GrantWorkspace(ctx, extra.ID, member, ""); err != nil {
+			if err = f.DB.GrantWorkspace(ctx, extra.ID, member, ""); err != nil {
 				t.Fatal(err)
 			}
 			f.count(t, "peer_answer", 0)
