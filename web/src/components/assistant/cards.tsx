@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { toast } from 'sonner'
+import { DailyCardBody, DailyOpen, DailySource, DailyWarning, dailyAction } from '@/components/assistant/daily-card'
 import { originLabel } from '@/components/assistant/labels'
 import { isLaunch, launchTitle, useLaunchRows } from '@/components/assistant/launch-summary'
 import { AssistantSettingsLink } from '@/components/assistant/suggestion'
@@ -13,6 +14,7 @@ import { RequestAction, RequestActions, RequestFooter } from '@/components/ui/re
 import { RequestRows, RequestSection } from '@/components/ui/request-section'
 import { api } from '@/lib/api'
 import type { AssistantConfirmation, AssistantQueueEntry } from '@/lib/assistant-types'
+import { dailyApproval } from '@/lib/daily-card'
 import { message } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useSecondsUntil } from '@/lib/hooks'
@@ -133,11 +135,14 @@ export function queuedHeading(count: number): string {
 export function ConfirmationCard({ confirmation }: { confirmation: AssistantConfirmation }) {
   const { busy, error, run } = useAction()
   const { harness } = useAssistantAgent()
-  const decide = (approve: boolean) => void run(approve ? 'approve' : 'decline', () => api.assistantConfirm(confirmation.id, approve))
+  const confirm = async (approve: boolean) => approve && confirmation.daily
+    ? api.assistantConfirm(confirmation.id, approve, await dailyApproval(confirmation.daily))
+    : api.assistantConfirm(confirmation.id, approve)
+  const decide = (approve: boolean) => void run(approve ? 'approve' : 'decline', () => confirm(approve))
   const rule = confirmation.rule
   const approveEverything = () => void run('everything', async () => {
     const identity = useStore.getState().identityKey
-    await api.assistantConfirm(confirmation.id, true)
+    await confirm(true)
     if (useStore.getState().identityKey === identity) useStore.getState().setAssistantConfirmAutoApprove(true)
   })
   const reason: [string, string][] = confirmation.reason ? [['Reason', confirmation.reason]] : []
@@ -149,22 +154,31 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
   const total = Date.parse(confirmation.expires_at) - Date.parse(confirmation.created_at)
   const pending = cardPending(confirmation)
   const origin = originLabel(confirmation.origin)
+  const daily = confirmation.daily
   return (
     <RequestCard
       aria-label={pending ? `Approve this action? ${confirmation.summary}` : `Approved, running: ${confirmation.summary}`}
       avatar={<IconTile aria-hidden><AgentGlyph agent={harness} className="size-4" /></IconTile>}
-      title={launch || confirmation.task ? launchTitle(confirmation) : confirmation.summary}
-      source={<><Code>{confirmation.method}</Code>{origin && <span className="text-ui-xs text-muted">{origin}</span>}</>}
+      title={daily ? daily.title : launch || confirmation.task ? launchTitle(confirmation) : confirmation.summary}
+      source={daily ? <DailySource method={confirmation.method} daily={daily} origin={origin} /> : <><Code>{confirmation.method}</Code>{origin && <span className="text-ui-xs text-muted">{origin}</span>}</>}
       meta={pending ? <>expires <RelativeTime at={confirmation.expires_at} /></> : undefined}
       timeBar={pending && remaining > 0 && total > 0 && <RequestTimeBar left={remaining * 1000} total={total} />}
       footer={pending && (
-        // The dock scrolls the whole card: its actions come after every row they approve.
-        <RequestFooter className="static">
-          <RequestActions>
-            <RequestAction label={busy === 'decline' ? 'Declining…' : 'Decline'} disabled={busy !== null} onClick={() => decide(false)} />
-            <RequestAction label={busy === 'approve' ? 'Approving…' : 'Approve'} variant="primary" disabled={busy !== null} onClick={() => decide(true)} />
+        // The dock scrolls the whole card: its actions come after every row they approve. A daily card's input
+        // scrolls inside it, so its actions stay pinned below.
+        <RequestFooter className={daily ? undefined : 'static'}>
+          {daily && <DailyWarning daily={daily} />}
+          <RequestActions extras={daily && <DailyOpen daily={daily} />}>
+            <RequestAction label={busy === 'decline' ? 'Declining…' : daily?.keep ?? 'Decline'} className={daily && dailyAction} disabled={busy !== null} onClick={() => decide(false)} />
+            <RequestAction
+              label={busy === 'approve' ? 'Approving…' : daily?.confirm ?? 'Approve'}
+              variant={daily?.lost ? 'danger' : 'primary'}
+              className={daily && dailyAction}
+              disabled={busy !== null}
+              onClick={() => decide(true)}
+            />
           </RequestActions>
-          {rule && (
+          {rule && !daily?.lost && (
             <div className="flex min-w-0 flex-col items-stretch gap-1.5">
               <p className="text-ui-xs text-muted">
                 {rule.suggested ? 'You approved this kind three times in a row. Or save a rule:' : 'Or save a rule:'}
@@ -197,7 +211,7 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
                 ? `${confirmation.other_owner}'s account pays for this launch, so this asks even with auto-approval on.`
                 : `${confirmation.other_owner} owns this session, so this asks even with auto-approval on.`}
             </p>
-          ) : !autoApprove && !rule && (
+          ) : !autoApprove && !rule && !daily && (
             <p className="text-ui-xs"><AssistantSettingsLink>Skip these cards…</AssistantSettingsLink></p>
           )}
         </RequestFooter>
@@ -208,7 +222,7 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
         </RequestFooter>
       )}
     >
-      {launch ? (
+      {daily ? <DailyCardBody daily={daily} reason={confirmation.reason} /> : launch ? (
         <RequestSection label="What starts">
           <dl className="flex min-w-0 flex-col text-ui-sm">
             {launch.map(([key, value]) => (

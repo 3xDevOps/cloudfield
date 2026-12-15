@@ -1,0 +1,344 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { ConfirmationCard } from '@/components/assistant/cards'
+import { DailyEndedCard } from '@/components/assistant/daily-card'
+import { AppShell } from '@/components/shell/app-shell'
+import type * as xtermHostModule from '@/components/xterm-host'
+import type * as apiModule from '@/lib/api'
+import { api } from '@/lib/api'
+import type { AssistantConfirmation } from '@/lib/assistant-types'
+import type { DailyBody, DailyCard } from '@/lib/daily-card'
+import { clockTime, formatBytes } from '@/lib/format'
+import type { AttentionItem } from '@/lib/types'
+import { asking, useAttention } from '@/routes/needs-you/attention'
+import { useStore } from '@/store'
+import { assistantWaiting } from '@/store/assistant'
+import { applyEvent, hydrate } from '@/store/sync'
+import { fakeApi, workspace } from '@/test/fixtures'
+import { atViewport } from '@/test/viewport'
+
+vi.mock('@/components/xterm-host', async (importOriginal) => {
+  const actual = await importOriginal<typeof xtermHostModule>()
+  return { ...actual, useXterm: (options?: Parameters<typeof actual.useXterm>[0]) => actual.useXterm({ ...options, enabled: false }) }
+})
+
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof apiModule>()
+  const { fakeApi } = await import('@/test/fixtures')
+  return { ...actual, api: fakeApi() }
+})
+
+Element.prototype.scrollIntoView = vi.fn()
+
+afterEach(() => cleanup())
+
+const created = '2026-12-15T10:41:00Z'
+const expires = '2099-12-15T10:51:00Z'
+
+const pushCard: DailyCard = {
+  title: 'Push 2 commits to cloudfield/fix-login-redirect',
+  target: { kind: 'run', id: 'run_push', label: 'fix-login-redirect · atlas' },
+  body: {
+    kind: 'table',
+    label: 'The 2 commits',
+    rows: [['Commit', 'Subject', 'Author'], ['5e2b8d4', 'Limit next to same-origin paths', 'Sam Rivera'], ['7c41e0d', 'Skip the login page as a redirect target', 'Sam Rivera']],
+  },
+  lines: [
+    { label: 'Command', value: 'git push origin 7c41e0d:refs/heads/cloudfield/fix-login-redirect' },
+    { label: 'Remote', value: 'origin → github.com/atlas-example/web' },
+  ],
+  facts: [{ name: 'head', label: 'Head pinned', value: '7c41e0d' }],
+  confirm: 'Push 2 commits',
+}
+
+function card(daily: Partial<DailyCard> = {}, extra: Partial<AssistantConfirmation> = {}): AssistantConfirmation & { daily: DailyCard } {
+  return {
+    id: 'card_1',
+    method: 'daily.checkout.change',
+    summary: `${pushCard.title}: ${pushCard.target.label}`,
+    params: { action: 'push', run_id: 'run_push' },
+    created_at: created,
+    expires_at: expires,
+    reason: 'The tests pass on 7c41e0d, and you asked to push when they pass.',
+    daily: { ...pushCard, ...daily },
+    ...extra,
+  }
+}
+
+const diffOf = (lines: number) => ['@@ -1,0 +1,' + lines + ' @@', ...Array.from({ length: lines }, (_, i) => `+line ${i + 1}`)].join('\n')
+
+function follows(later: HTMLElement, earlier: HTMLElement): boolean {
+  return (earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+}
+
+describe('daily card', () => {
+  it('title names action and target', () => {
+    render(<ConfirmationCard confirmation={card()} />)
+    const group = screen.getByRole('group', { name: /Push 2 commits to cloudfield\/fix-login-redirect/ })
+    expect(within(group).getByText('Push 2 commits to cloudfield/fix-login-redirect')).toBeTruthy()
+    expect(within(group).getByText('daily.checkout.change')).toBeTruthy()
+    expect(within(group).getByText('fix-login-redirect · atlas')).toBeTruthy()
+    // The daily payload replaces the param rows.
+    expect(within(group).queryByText('Details')).toBeNull()
+  })
+
+  it('input renders before facts and reason', () => {
+    render(<ConfirmationCard confirmation={card()} />)
+    const input = screen.getByRole('region', { name: /The 2 commits/ })
+    const line = screen.getByText('git push origin 7c41e0d:refs/heads/cloudfield/fix-login-redirect')
+    const fact = screen.getByText('Head pinned')
+    const reason = screen.getByText("Assistant's reason:")
+    expect(follows(line, input)).toBe(true)
+    expect(follows(fact, line)).toBe(true)
+    expect(follows(reason, fact)).toBe(true)
+  })
+
+  it('long input is whole and sized', () => {
+    const text = diffOf(1000)
+    render(<ConfirmationCard confirmation={card({ body: { kind: 'diff', label: 'The whole change', text } })} />)
+    const input = screen.getByRole('region', { name: /The whole change/ })
+    expect(within(input).getByText('line 1')).toBeTruthy()
+    expect(within(input).getByText('line 1000')).toBeTruthy()
+    expect(within(input).getByText(`+1000 −0 · 1001 lines · ${formatBytes(new TextEncoder().encode(text).length)} · whole`)).toBeTruthy()
+    expect(within(input).getByText('Scrolls inside the card. Nothing is cut.')).toBeTruthy()
+    expect(input.querySelector('.bg-diff-add-bg')).not.toBeNull()
+    // The buttons sit outside the box that scrolls.
+    const scroller = input.querySelector('[data-slot="daily-input"]')!
+    const approve = screen.getByRole('button', { name: 'Push 2 commits' })
+    expect(scroller.contains(approve)).toBe(false)
+  })
+
+  it.each([
+    ['text', { kind: 'text', label: 'Commit message', text: 'Limit next to same-origin paths\n\nThe login page is no redirect target.' }, '3 lines · 70 B · whole'],
+    ['command', { kind: 'command', label: 'What runs', text: 'git push origin 7c41e0d:refs/heads/cloudfield/fix-login-redirect' }, '1 line · 64 B · whole'],
+    ['table', pushCard.body!, '2 rows · whole'],
+  ] as [string, DailyBody, string][])('draws a %s body whole with its size', (_kind, body, size) => {
+    render(<ConfirmationCard confirmation={card({ body })} />)
+    const input = screen.getByRole('region', { name: new RegExp(body.label) })
+    expect(within(input).getByText(size)).toBeTruthy()
+    if (body.kind === 'table') {
+      expect(within(input).getByRole('columnheader', { name: 'Subject' })).toBeTruthy()
+      expect(within(input).getAllByRole('row')).toHaveLength(3)
+    } else {
+      expect(input.querySelector('[data-slot="daily-input"]')!.textContent).toBe(body.text)
+    }
+    if (body.kind === 'command') expect(within(input).getByRole('button', { name: 'Copy the command' })).toBeTruthy()
+  })
+
+  it('primary names action and object', () => {
+    render(<ConfirmationCard confirmation={card({ confirm: 'Stop the turn', keep: 'Keep it running' })} />)
+    expect(screen.getByRole('button', { name: 'Stop the turn' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Keep it running' })).toBeTruthy()
+    cleanup()
+    render(<ConfirmationCard confirmation={card()} />)
+    expect(screen.getByRole('button', { name: 'Decline' })).toBeTruthy()
+  })
+
+  it('approval names the digest of the card drawn', async () => {
+    const confirm = vi.spyOn(api, 'assistantConfirm').mockResolvedValue(undefined as never)
+    onTestFinished(() => confirm.mockRestore())
+    const shown = card()
+    render(<ConfirmationCard confirmation={shown} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Push 2 commits' }))
+    const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(shown.daily)))
+    const digest = Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('')
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith('card_1', true, { daily_digest: digest }))
+    expect(digest).toMatch(/^[0-9a-f]{64}$/)
+    cleanup()
+    confirm.mockClear()
+    render(<ConfirmationCard confirmation={card()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Decline' }))
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith('card_1', false))
+  })
+
+  it('irreversible card warns beside a danger button and offers no rule', () => {
+    const rule = { wording: 'Always approve pushes in fix-login-redirect' }
+    render(<ConfirmationCard confirmation={card({ confirm: 'Delete atlas-prototype', keep: 'Keep the workspace', lost: 'the workspace and its 23 sessions.' }, { rule } as Partial<AssistantConfirmation>)} />)
+    const warning = screen.getByText('Cannot be undone: the workspace and its 23 sessions.')
+    const primary = screen.getByRole('button', { name: 'Delete atlas-prototype' })
+    expect(follows(primary, warning)).toBe(true)
+    expect(primary.className).toMatch(/\bbg-state-failed\b/)
+    expect(screen.queryByText('Or save a rule:')).toBeNull()
+    expect(screen.queryByText('Approve everything from now on')).toBeNull()
+  })
+
+  it('rule row only on reversible cards', () => {
+    const rule = { wording: 'Always approve pushes in fix-login-redirect' }
+    render(<ConfirmationCard confirmation={card({}, { rule } as Partial<AssistantConfirmation>)} />)
+    expect(screen.getByText('Or save a rule:')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Always approve pushes in fix-login-redirect' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Approve everything from now on' })).toBeTruthy()
+  })
+
+  it('allow warning sits above the buttons', () => {
+    render(<ConfirmationCard confirmation={card({ confirm: 'Start fix-invoice-rounding', warning: 'Permission prompts: allow. The agent runs every command and edits any file in its sandbox without asking you.' })} />)
+    const warning = screen.getByText(/^Permission prompts: allow\./)
+    expect(follows(screen.getByRole('button', { name: 'Start fix-invoice-rounding' }), warning)).toBe(true)
+  })
+
+  it('spending card names the account', () => {
+    render(<ConfirmationCard confirmation={card({ lines: [{ label: 'Account', value: 'Yours: Claude Code login work · 41% of the 5-hour limit used, unchanged' }] })} />)
+    expect(screen.getByText('Account')).toBeTruthy()
+    expect(screen.getByText('Yours: Claude Code login work · 41% of the 5-hour limit used, unchanged')).toBeTruthy()
+  })
+
+  it('teammate card names the owner', () => {
+    render(<ConfirmationCard confirmation={card({ title: 'Wake Noor Haddad’s session search-reindex', confirm: 'Wake search-reindex' }, { other_member: true, other_owner: 'Noor Haddad' })} />)
+    expect(screen.getByText('Wake Noor Haddad’s session search-reindex')).toBeTruthy()
+    expect(screen.getByText('Noor Haddad owns this session, so this asks even with auto-approval on.')).toBeTruthy()
+  })
+
+  it('people lists are never cut', () => {
+    const people = Array.from({ length: 40 }, (_, i) => `Member ${i + 1}`)
+    const rows = [['Person', 'Role'], ...people.map((name) => [name, 'collaborator'])]
+    render(<ConfirmationCard confirmation={card({ lines: [{ label: 'Members', value: people.join(', ') }], body: { kind: 'table', label: 'Who loses access', rows } })} />)
+    expect(screen.getByText(people.join(', '))).toBeTruthy()
+    for (const name of people) expect(screen.getByRole('cell', { name })).toBeTruthy()
+    expect(screen.queryByText(/more$/)).toBeNull()
+  })
+
+  it('opens Open session from the action bar for a session card', () => {
+    useStore.setState({ route: { name: 'board', params: {} } })
+    render(<ConfirmationCard confirmation={card()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Open session' }))
+    expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_push' } })
+  })
+
+  it('keeps the buttons in a bar outside the scrolling input at 390 wide', () => {
+    atViewport(390, { pointer: 'coarse' })
+    render(<ConfirmationCard confirmation={card({ body: { kind: 'diff', label: 'The whole change', text: diffOf(1000) } })} />)
+    const bar = screen.getByRole('button', { name: 'Push 2 commits' }).closest('[data-slot="request-footer"]')!
+    expect(bar).not.toBeNull()
+    expect(bar.querySelector('[data-slot="daily-input"]')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Push 2 commits' }).className).toMatch(/min-h-11/)
+  })
+})
+
+describe('a daily card that no longer waits', () => {
+  const asOf = `As of ${clockTime(created)}, out of date.`
+
+  it('stale card: Ask again only when it can help', () => {
+    const askAgain = vi.fn()
+    const dismiss = vi.fn()
+    const end = { state: 'stale', why: 'The branch moved after this card was made.', detail: 'fix-login-redirect committed 9d0e6aa at 10:39, after the pinned head 7c41e0d. Nothing was pushed.' } as const
+    render(<DailyEndedCard confirmation={card()} end={end} onDismiss={dismiss} onAskAgain={askAgain} />)
+    expect(screen.getByText('Can no longer run.')).toBeTruthy()
+    expect(screen.getByText(end.why)).toBeTruthy()
+    expect(screen.getByText(asOf)).toBeTruthy()
+    expect(screen.getByText('can no longer run')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Ask again' }))
+    expect(askAgain).toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'Push 2 commits' })).toBeNull()
+    cleanup()
+    render(<DailyEndedCard confirmation={card()} end={end} onDismiss={dismiss} />)
+    expect(screen.queryByRole('button', { name: 'Ask again' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(dismiss).toHaveBeenCalled()
+  })
+
+  it('base branch push refused', () => {
+    const end = { state: 'stale', why: 'Pushes to main, the repository’s base branch, are refused.', detail: 'Push to the session’s branch and open a pull request instead. Nothing was pushed.' } as const
+    render(<DailyEndedCard confirmation={card({ title: 'Push 1 commit to main' })} end={end} onDismiss={vi.fn()} />)
+    expect(screen.getByText(end.why)).toBeTruthy()
+    expect(screen.getByText(end.detail)).toBeTruthy()
+    const bar = screen.getByRole('button', { name: 'Dismiss' }).closest('[data-slot="request-footer"]')!
+    expect(within(bar as HTMLElement).getAllByRole('button').map((button) => button.textContent)).toEqual(['Dismiss'])
+  })
+
+  it.each([
+    ['changed file stops the edit', 'The file changed after this card was made.', 'web/src/auth/redirect.ts is now blob 5c09d1f; the card was made on e41a0c7. Nothing was written.'],
+    ['version change stops the answer', 'You read version 2 · the question is now at version 3.', 'billing-export added option D at 10:40. Nothing was sent.'],
+  ])('%s', (_name, why, detail) => {
+    render(<DailyEndedCard confirmation={card()} end={{ state: 'stale', why, detail }} onDismiss={vi.fn()} onAskAgain={vi.fn()} />)
+    expect(screen.getByText(why)).toBeTruthy()
+    expect(screen.getByText(detail)).toBeTruthy()
+    expect(screen.getByText(asOf)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Ask again' })).toBeTruthy()
+  })
+
+  it('expired card offers Ask again', () => {
+    const askAgain = vi.fn()
+    render(<DailyEndedCard confirmation={card()} end={{ state: 'expired' }} onDismiss={vi.fn()} onAskAgain={askAgain} />)
+    expect(screen.getByText('Expired.')).toBeTruthy()
+    expect(screen.getByText('No answer in 10 minutes.')).toBeTruthy()
+    expect(screen.getByText('Asking again makes a new card from the current state.')).toBeTruthy()
+    expect(screen.getByText(`${asOf} Nothing ran.`)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Ask again' }))
+    expect(askAgain).toHaveBeenCalled()
+  })
+
+  it('done card says where and when it ran', () => {
+    const at = '2026-12-15T10:42:00Z'
+    render(<DailyEndedCard confirmation={card()} end={{ state: 'done', where: 'your phone', at, result: 'origin/cloudfield/fix-login-redirect is at 7c41e0d.' }} onDismiss={vi.fn()} />)
+    expect(screen.getByText(`Done on your phone · ${clockTime(at)}`)).toBeTruthy()
+    expect(screen.getByText('origin/cloudfield/fix-login-redirect is at 7c41e0d.')).toBeTruthy()
+    expect(screen.queryByText(asOf)).toBeNull()
+  })
+})
+
+describe('a waiting card in Needs you', () => {
+  const item: AttentionItem = {
+    kind: 'assistant_card', run_id: 'run_push', workspace_id: workspace.id, harness: 'claude',
+    title: 'Push 2 commits to cloudfield/fix-login-redirect', reason: 'fix-login-redirect · atlas', since: created,
+    card: { id: 'card_1', expires_at: expires },
+  }
+
+  const later: AttentionItem = { ...item, kind: 'some-later-kind' as AttentionItem['kind'], run_id: 'run_other', title: 'A later kind', reason: 'Waits for you', card: undefined }
+
+  async function showNeedsYou(width: number, first: AttentionItem[]) {
+    atViewport(width, width < 768 ? { pointer: 'coarse' } : {})
+    useStore.getState().setOnboarded(true)
+    await hydrate(useStore, fakeApi({ workspaceListFull: vi.fn(async () => [workspace]) }))
+    useStore.setState({
+      runs: {},
+      route: { name: 'needs-you', params: {} },
+      capabilities: { gateway: 'local', methods: ['*'], ws: ['events'], local: [] },
+      assistantOpen: false,
+      assistantCard: null,
+    })
+    const list = vi.spyOn(api, 'attentionList').mockResolvedValue({ items: first })
+    onTestFinished(() => {
+      list.mockRestore()
+      useAttention.setState({ items: null })
+    })
+    render(<AppShell />)
+    return list
+  }
+
+  it('a card raised while the page is open joins the list and the count without a reload', async () => {
+    const list = await showNeedsYou(390, [later])
+    const cards = within(await screen.findByRole('list', { name: 'Needs you' }))
+    expect(screen.getByRole('button', { name: 'Needs you, 1' })).toBeTruthy()
+    list.mockResolvedValue({ items: [item, later] })
+    await act(async () => void (await applyEvent(useStore, { id: 'e1', seq: 0, time: '', workspace_id: workspace.id, run_id: '', actor_id: '', type: 'assistant.card', payload: null })))
+    expect(await cards.findByRole('group', { name: 'Push 2 commits to cloudfield/fix-login-redirect' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Needs you, 2' })).toBeTruthy()
+  })
+
+  it('the desktop Needs you button counts a waiting card', async () => {
+    await showNeedsYou(1280, [item])
+    await screen.findByRole('list', { name: 'Needs you' })
+    expect(await screen.findByRole('button', { name: 'Needs you, 1 waiting' })).toBeTruthy()
+  })
+
+  it('Needs you row has one Open card button', async () => {
+    await showNeedsYou(390, [item, later])
+    const cards = within(await screen.findByRole('list', { name: 'Needs you' }))
+    const row = cards.getByRole('group', { name: 'Push 2 commits to cloudfield/fix-login-redirect' })
+    expect(within(row).getByText('fix-login-redirect · atlas')).toBeTruthy()
+    expect(within(row).getAllByRole('button').map((button) => button.textContent)).toEqual(['Open card'])
+    // A kind this dashboard does not know keeps today's row.
+    expect(cards.getByRole('group', { name: 'A later kind' })).toBeTruthy()
+    act(() => fireEvent.click(within(row).getByRole('button', { name: 'Open card' })))
+    expect(useStore.getState().assistantOpen).toBe(true)
+    expect(useStore.getState().assistantCard).toBe('card_1')
+  })
+
+  it('Now bar counts waiting cards only', () => {
+    const waiting = card()
+    const running = { ...card(), id: 'card_2', state: 'running' as const }
+    const approved = { ...card(), id: 'card_3', state: 'approved' as const }
+    expect(assistantWaiting({ assistantConfirmations: [waiting, running, approved], acpSessions: {} })).toBe(1)
+    expect(asking([item, { ...item, kind: 'ready' }])).toEqual([item])
+  })
+})

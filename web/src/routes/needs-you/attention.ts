@@ -144,6 +144,11 @@ export function useAskingCount(): number {
   return useAttention((s) => (s.items ? asking(s.items).length : 0)) + merges.length
 }
 
+/** The viewer's Assistant cards that wait: not sessions, so the session groups do not count them. */
+export function useWaitingCards(): number {
+  return useAttention((s) => s.items?.filter((item) => item.kind === 'assistant_card').length ?? 0)
+}
+
 /** Per workspace, what asks the viewer; null until the list loads. */
 export function askingByWorkspace(items: AttentionItem[] | null): Record<string, number> | undefined {
   if (!items) return undefined
@@ -247,7 +252,7 @@ export async function freshAttention(): Promise<boolean> {
 // the store does not hold changes only by its events, and a pull request changes an ended
 // session's words. A reconnect retries a failed read.
 const changeKey = (s: ReturnType<typeof useStore.getState>) => {
-  let key = `${s.identityKey}|${s.connection}|${s.roomEvents}|${s.questionEvents}`
+  let key = `${s.identityKey}|${s.connection}|${s.roomEvents}|${s.questionEvents}|${s.cardEvents}`
   for (const item of useAttention.getState().items ?? []) key += `|${item.run_id}:${s.openedSeq[item.run_id]}:${s.prSeq[item.run_id]}`
   for (const run of Object.values(s.runs)) {
     const messages = s.roomMessages[run.id]
