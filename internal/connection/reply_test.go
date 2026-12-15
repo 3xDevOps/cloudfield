@@ -24,6 +24,7 @@ type replyMessage struct {
 	Method string
 	ID     json.RawMessage
 	Result json.RawMessage
+	done   <-chan struct{}
 }
 
 func replyServer(t *testing.T, legacy bool, respond func(http.ResponseWriter, replyMessage) bool) *httptest.Server {
@@ -36,7 +37,7 @@ func replyServer(t *testing.T, legacy bool, respond func(http.ResponseWriter, re
 			t.Error(err)
 			return
 		}
-		var msg replyMessage
+		msg := replyMessage{done: r.Context().Done()}
 		if err = json.Unmarshal(body, &msg); err != nil {
 			t.Error(err)
 			return
@@ -129,6 +130,12 @@ func TestConnectionURLElicitationStopsEveryStage(t *testing.T) {
 	}
 }
 
+func sendSSEPing(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	fmt.Fprint(w, "event: message\ndata: "+`{"jsonrpc":"2.0","id":"check","method":"ping"}`+"\n\n")
+	w.(http.Flusher).Flush()
+}
+
 func TestConnectionSSEPingDuringCall(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -138,9 +145,7 @@ func TestConnectionSSEPingDuringCall(t *testing.T) {
 		switch msg.Method {
 		case "tools/call":
 			calls.Add(1)
-			w.Header().Set("Content-Type", "text/event-stream")
-			fmt.Fprint(w, "event: message\ndata: "+`{"jsonrpc":"2.0","id":"check","method":"ping"}`+"\n\n")
-			w.(http.Flusher).Flush()
+			sendSSEPing(w)
 			select {
 			case <-pong:
 				fmt.Fprintf(w, "event: message\ndata: "+`{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"posted"}]}}`+"\n\n", msg.ID)
@@ -186,5 +191,103 @@ func TestConnectionSSEElicitationRequiresInput(t *testing.T) {
 	result, err := s.Call(t.Context(), "comment", json.RawMessage("{}"))
 	if !errors.Is(err, connection.ErrInputRequired) || result.Outcome != "stopped" {
 		t.Fatalf("call = %+v, %v", result, err)
+	}
+}
+
+func TestConnectionCancelDuringSSEPingClosesPromptly(t *testing.T) {
+	received := make(chan struct{})
+	canceled := make(chan struct{})
+	release := make(chan struct{})
+	defer close(release)
+	srv := replyServer(t, true, func(w http.ResponseWriter, msg replyMessage) bool {
+		switch msg.Method {
+		case "tools/call":
+			sendSSEPing(w)
+			<-release
+		case "":
+			close(received)
+			select {
+			case <-msg.done:
+				close(canceled)
+			case <-release:
+				w.WriteHeader(http.StatusAccepted)
+			}
+		default:
+			return false
+		}
+		return true
+	})
+	s := open(t, srv, "blue")
+	list(t, s)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	finished := make(chan error, 1)
+	go func() {
+		_, err := s.Call(ctx, "comment", json.RawMessage("{}"))
+		_ = s.Close()
+		finished <- err
+	}()
+	select {
+	case <-received:
+		cancel()
+	case <-time.After(5 * time.Second):
+		t.Fatal("expected a ping response")
+	}
+	deadline := time.After(2 * time.Second)
+	select {
+	case err := <-finished:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("call = %v", err)
+		}
+	case <-deadline:
+		t.Fatal("expected cancellation to complete session close")
+	}
+	select {
+	case <-canceled:
+	case <-deadline:
+		t.Fatal("expected cancellation of the ping response POST")
+	}
+}
+
+func TestConnectionInitializePingPreservesStatus(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	recorded := make(chan struct{})
+	srv := replyServer(t, true, func(w http.ResponseWriter, msg replyMessage) bool {
+		switch msg.Method {
+		case "initialize":
+			sendSSEPing(w)
+			select {
+			case <-recorded:
+				fmt.Fprintf(w, "event: message\ndata: "+`{"jsonrpc":"2.0","id":%s,"error":{"code":%d,"message":"outside"}}`+"\n\n", msg.ID, mcp.CodeURLElicitationRequired)
+			case <-ctx.Done():
+				t.Error("expected a recorded ping response")
+			}
+		case "":
+			w.WriteHeader(http.StatusAccepted)
+		default:
+			return false
+		}
+		return true
+	})
+	client := *srv.Client()
+	base := client.Transport
+	client.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		res, err := base.RoundTrip(r)
+		if err == nil && res.StatusCode == http.StatusAccepted {
+			connection.RecordStatus(r.Context(), res.StatusCode)
+			close(recorded)
+		}
+		return res, err
+	})
+	s, err := connection.Open(ctx, &mcp.StreamableClientTransport{
+		Endpoint: srv.URL, HTTPClient: &client, DisableStandaloneSSE: true, MaxRetries: -1,
+	})
+	if s != nil {
+		_ = s.Close()
+	}
+	var e *connection.Error
+	if !errors.As(err, &e) || !errors.Is(err, connection.ErrInputRequired) || e.Stage != "open" || e.StatusCode != http.StatusOK {
+		t.Fatalf("expected initialization input request with HTTP 200, got %v", err)
 	}
 }

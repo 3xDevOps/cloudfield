@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -110,9 +111,11 @@ func Open(ctx context.Context, transport mcp.Transport) (*Session, error) {
 				version := req.GetSession().(*mcp.ClientSession).InitializeResult().ProtocolVersion
 				w.legacy.Store(&version)
 			}
+			ctx, cancel := context.WithCancel(ctx)
+			defer cancel()
 			res, err := next(ctx, method, req)
 			// Only protocol negotiation may continue from discovery to initialize.
-			if method == "server/discover" && err != nil && !discoveryFallback(int(op.status.Load()), err) {
+			if method == "server/discover" && err != nil && !w.discoveryFallback(int(op.status.Load()), err) {
 				stop = err
 			}
 			if page, ok := res.(*mcp.ListToolsResult); ok && slices.Contains(page.Tools, nil) {
@@ -233,7 +236,10 @@ func (s *Session) Call(ctx context.Context, name string, arguments json.RawMessa
 	return out, nil
 }
 
-func discoveryFallback(status int, err error) bool {
+func (w *wire) discoveryFallback(status int, err error) bool {
+	if status == http.StatusNotFound {
+		return w.methodNotFound.Load()
+	}
 	legacy := status == http.StatusBadRequest || status == http.StatusMethodNotAllowed
 	if !legacy && status != 0 && (status < 200 || status >= 300) {
 		return false
@@ -264,13 +270,19 @@ type reply struct {
 	InputRequests json.RawMessage   `json:"inputRequests"`
 }
 
+type wireCall struct {
+	id  jsonrpc.ID
+	ctx context.Context
+}
+
 type wire struct {
 	mcp.Connection
-	transport mcp.Transport
-	httpBase  http.RoundTripper
-	legacy    atomic.Pointer[string]
-	pending   atomic.Pointer[jsonrpc.Request]
-	reply     atomic.Pointer[reply]
+	transport      mcp.Transport
+	httpBase       http.RoundTripper
+	legacy         atomic.Pointer[string]
+	methodNotFound atomic.Bool
+	pending        atomic.Pointer[wireCall]
+	reply          atomic.Pointer[reply]
 }
 
 func (w *wire) Connect(ctx context.Context) (mcp.Connection, error) {
@@ -311,6 +323,19 @@ func (w *wire) RoundTrip(req *http.Request) (*http.Response, error) {
 	res, err := w.httpBase.RoundTrip(req)
 	if err == nil && req.Method == http.MethodPost {
 		RecordStatus(req.Context(), res.StatusCode)
+		// An initial discovery 404 can be a protocol reply. Only the
+		// matching method-not-found error permits legacy initialization.
+		if res.StatusCode == http.StatusNotFound && req.Header.Get("Mcp-Method") == "server/discover" {
+			call := w.pending.Load()
+			data, readErr := io.ReadAll(io.LimitReader(res.Body, (1<<20)+1))
+			if call != nil && readErr == nil && len(data) <= 1<<20 && json.Valid(data) {
+				msg, decodeErr := jsonrpc.DecodeMessage(data)
+				response, ok := msg.(*jsonrpc.Response)
+				var rpc *jsonrpc.Error
+				w.methodNotFound.Store(decodeErr == nil && ok && response.ID == call.id && len(response.Result) == 0 &&
+					errors.As(response.Error, &rpc) && rpc.Code == jsonrpc.CodeMethodNotFound)
+			}
+		}
 	}
 	return res, err
 }
@@ -322,17 +347,22 @@ func (w *wire) Write(ctx context.Context, msg jsonrpc.Message) error {
 		if r.Method == "notifications/cancelled" {
 			return nil
 		}
-		if !r.IsCall() {
-			return w.Connection.Write(ctx, msg)
+		RecordStatus(ctx, 0)
+		if r.IsCall() {
+			w.reply.Store(nil)
+			w.pending.Store(&wireCall{id: r.ID, ctx: ctx})
+			if r.Method == "tools/call" {
+				ctx.Value(operationKey{}).(*operation).dispatched.Store(true)
+			}
 		}
-		if op, ok := ctx.Value(operationKey{}).(*operation); ok {
-			op.status.Store(0)
+	} else if _, ok := msg.(*jsonrpc.Response); ok {
+		// Ping replies share the live call's deadline and have no status
+		// of their own to report to the caller.
+		call := w.pending.Load()
+		if call == nil {
+			return nil
 		}
-		w.reply.Store(nil)
-		w.pending.Store(r)
-		if r.Method == "tools/call" {
-			ctx.Value(operationKey{}).(*operation).dispatched.Store(true)
-		}
+		ctx = context.WithValue(call.ctx, operationKey{}, nil)
 	}
 	return w.Connection.Write(ctx, msg)
 }
@@ -350,7 +380,7 @@ func (w *wire) Read(ctx context.Context) (jsonrpc.Message, error) {
 	if !ok {
 		return msg, nil
 	}
-	if req == nil || r.ID != req.ID || !w.pending.CompareAndSwap(req, nil) {
+	if req == nil || r.ID != req.id || !w.pending.CompareAndSwap(req, nil) {
 		return nil, ErrTransport
 	}
 	if r.Error != nil {

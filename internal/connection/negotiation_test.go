@@ -154,3 +154,91 @@ func TestConnectionOpenKeepsNotificationStatus(t *testing.T) {
 		t.Fatalf("expected 401 and session close, got %v, closed=%v", err, closed.Load())
 	}
 }
+
+func TestConnectionDiscoveryMethodNotFoundHTTP404(t *testing.T) {
+	for _, tc := range []struct {
+		name, stage string
+		wantInit    int32
+	}{
+		{"method", "", 1},
+		{"endpoint", "open", 0},
+		{"otherID", "open", 0},
+		{"otherCode", "open", 0},
+		{"session", "list", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var initialized atomic.Int32
+			srv := replyServer(t, true, func(w http.ResponseWriter, msg replyMessage) bool {
+				switch msg.Method {
+				case "initialize":
+					initialized.Add(1)
+					return false
+				case "server/discover":
+					if tc.name == "endpoint" {
+						http.Error(w, "Not Found", http.StatusNotFound)
+						return true
+					}
+				case "tools/list":
+					if tc.stage != "list" {
+						return false
+					}
+				default:
+					return false
+				}
+				code := -32601
+				if tc.name == "otherID" {
+					msg.ID = json.RawMessage(`"other"`)
+				}
+				if tc.name == "otherCode" {
+					code = -32000
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusNotFound)
+				fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":%d,"message":"not found"}}`, msg.ID, code)
+				return true
+			})
+			s, err := connection.Open(t.Context(), &mcp.StreamableClientTransport{
+				Endpoint: srv.URL, HTTPClient: srv.Client(), DisableStandaloneSSE: true, MaxRetries: -1,
+			})
+			if s != nil {
+				defer s.Close()
+				var tools []connection.Tool
+				tools, err = s.List(t.Context())
+				if err == nil && len(tools) != 4 {
+					t.Fatalf("tools = %+v", tools)
+				}
+			}
+			if got := initialized.Load(); got != tc.wantInit {
+				t.Fatalf("initialize count = %d, want %d, error = %v", got, tc.wantInit, err)
+			}
+			if tc.stage == "" && s != nil && err == nil {
+				return
+			}
+			var e *connection.Error
+			if !errors.As(err, &e) || e.Stage != tc.stage || e.StatusCode != http.StatusNotFound {
+				t.Fatalf("stage = %q, got %v", tc.stage, err)
+			}
+		})
+	}
+}
+
+func TestConnectionOpenLostInitializedReplyHasNoStatus(t *testing.T) {
+	var sent atomic.Bool
+	srv := replyServer(t, true, func(w http.ResponseWriter, msg replyMessage) bool {
+		if msg.Method == "notifications/initialized" {
+			sent.Store(true)
+			panic(http.ErrAbortHandler)
+		}
+		return false
+	})
+	s, err := connection.Open(t.Context(), &mcp.StreamableClientTransport{
+		Endpoint: srv.URL, HTTPClient: srv.Client(), DisableStandaloneSSE: true, MaxRetries: -1,
+	})
+	if s != nil {
+		defer s.Close()
+	}
+	var e *connection.Error
+	if !sent.Load() || s != nil || !errors.As(err, &e) || e.Stage != "open" || e.StatusCode != 0 || !errors.Is(err, connection.ErrTransport) {
+		t.Fatalf("initialized sent = %v, open = %v", sent.Load(), err)
+	}
+}
