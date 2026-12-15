@@ -2,6 +2,7 @@ package secretscreen
 
 import (
 	"path"
+	"path/filepath"
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
@@ -50,6 +51,14 @@ func CredentialFile(p string) bool {
 		}
 	}
 	return false
+}
+
+// CredentialPath reports whether real, a file's path with every link in it
+// resolved, is a credential file by any of its parts, absolute or not. A
+// reader judges it besides the name the caller gave, which a link, or a
+// root that is one, can make innocent.
+func CredentialPath(real string) bool {
+	return CredentialFile(strings.TrimPrefix(path.Clean(filepath.ToSlash(real)), "/"))
 }
 
 func match(pattern, name string) bool {

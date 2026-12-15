@@ -2,9 +2,47 @@ package secretscreen
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+// TestCredentialPathJudgesTheResolvedPath: a file named innocently, under a
+// root that is a link to a credential folder or itself a link to a
+// credential file, passes the name rule but not the resolved path's.
+func TestCredentialPathJudgesTheResolvedPath(t *testing.T) {
+	home := t.TempDir()
+	repo := filepath.Join(home, "repo")
+	for _, dir := range []string{filepath.Join(home, ".config", "gh"), filepath.Join(home, ".ssh"), repo} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{filepath.Join(home, ".config", "gh", "hosts.yml"), filepath.Join(home, ".ssh", "config"),
+		filepath.Join(repo, ".env"), filepath.Join(repo, "README.md")} {
+		if err := os.WriteFile(f, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for link, target := range map[string]string{"work": filepath.Join("..", ".config", "gh"), "keys": filepath.Join("..", ".ssh"), "notes.md": ".env", "doc.md": "README.md"} {
+		if err := os.Symlink(target, filepath.Join(repo, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, refused := range map[string]bool{"work/hosts.yml": true, "keys/config": true, "notes.md": true, "doc.md": false} {
+		if CredentialFile(name) {
+			t.Fatalf("%s is refused by its name; the case needs a name that passes", name)
+		}
+		real, err := filepath.EvalSymlinks(filepath.Join(repo, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := CredentialPath(real); got != refused {
+			t.Errorf("CredentialPath(%s) for %s = %v, want %v", real, name, got, refused)
+		}
+	}
+}
 
 func screened(t *testing.T, s Shape, reply string) string {
 	t.Helper()
