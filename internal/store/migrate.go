@@ -4214,6 +4214,22 @@ UPDATE run_publish_refusals SET told_at = updated_at WHERE outcome = 'checkout-k
 	// v177: revoke saved Team answers in the transaction that changes
 	// their sources, including reads omitted from an answer's citations.
 	`
+CREATE INDEX peer_quote_session ON peer_request(json_extract(subject, '$.run_id'))
+	WHERE effective_kind IN ('decision','preference','why','prefers','doing') AND json_extract(subject, '$.run_id') IS NOT NULL;
+DROP VIEW peer_scope;
+CREATE VIEW peer_scope AS
+	SELECT id AS request_id, workspace_id FROM peer_request
+	UNION ALL
+	SELECT r.request_id, x.workspace_id FROM peer_read r JOIN run_repos x ON x.run_id = r.target
+	WHERE r.method IN ('run.list','run.get','workspace.timeline')
+	UNION ALL
+	SELECT p.id, x.workspace_id FROM peer_request p JOIN run_repos x ON x.run_id = json_extract(p.subject, '$.run_id')
+	WHERE p.effective_kind IN ('decision','preference','why','prefers','doing') AND json_extract(p.subject, '$.run_id') IS NOT NULL
+	UNION ALL
+	SELECT r.request_id, x.workspace_id FROM peer_read r
+	JOIN memory m ON m.id = r.target JOIN run_repos x ON x.run_id = m.run_id
+	WHERE r.method = 'memory.search' AND r.version <> '';
+
 CREATE TRIGGER peer_entry_changed AFTER UPDATE OF version, share ON assistant_memory
 WHEN OLD.share = 'shareable'
 BEGIN
