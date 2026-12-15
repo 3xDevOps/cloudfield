@@ -479,16 +479,30 @@ func (s *Service) LoginWorked(ctx context.Context, member domain.MemberID) error
 	return errors.Join(errs...)
 }
 
+// Why merge requests are withdrawn by WithdrawMerges.
+const (
+	MergesMerged   = "merged"
+	MergesReplaced = "replaced"
+)
+
 // WithdrawMerges withdraws run's waiting merge requests for pull request
-// number in repository, all but keep: the pull request was merged.
-func (s *Service) WithdrawMerges(ctx context.Context, run domain.RunID, repository string, number int, keep string) error {
-	gone, err := s.store.WithdrawCarryMerges(ctx, run, repository, number, keep, s.now())
+// number in repository, all but keep, because of result: MergesMerged when
+// the pull request was merged, MergesReplaced when a newer request stands.
+// The session is told of each.
+func (s *Service) WithdrawMerges(ctx context.Context, run domain.RunID, repository string, number int, keep, result string) error {
+	gone, err := s.store.WithdrawCarryMerges(ctx, run, repository, number, keep, result, s.now())
 	if err != nil {
 		return fmt.Errorf("carry: withdraw merge requests of %s#%d: %w", repository, number, err)
 	}
+	why := "#%d is merged"
+	if result == MergesReplaced {
+		why = "a newer request for #%d replaces it"
+	}
 	var errs []error
 	for _, r := range gone {
-		errs = append(errs, s.sessions.HideRequest(ctx, run, r.ID))
+		errs = append(errs,
+			s.sessions.HideRequest(ctx, run, r.ID),
+			s.sessions.Message(ctx, run, fmt.Sprintf("Merge request %s is withdrawn: "+why+".", r.ID, number), r.ID+":"+result))
 	}
 	return errors.Join(errs...)
 }
