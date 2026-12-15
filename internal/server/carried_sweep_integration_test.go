@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/coord"
@@ -426,6 +428,16 @@ var sweepSkipUnits = map[string]string{
 	protocol.MethodRunPRMerge:  "TestCarriedRepoResultsReachNoOutsider",
 }
 
+// sweepPersonReads are the methods whose answer about a session is the
+// same for every person who reaches it, called with the owner's member_id:
+// where the owner reads the canary in one, every person does.
+var sweepPersonReads = map[string]bool{
+	protocol.MethodRunGet: true, protocol.MethodRunChildren: true, protocol.MethodRunReportGet: true,
+	protocol.MethodCoordMessagesList: true, protocol.MethodRunEvidenceList: true, protocol.MethodRunEvidenceGet: true,
+	protocol.MethodRunEvidenceTranscript: true, protocol.MethodTerminalHistory: true, protocol.MethodRunACPHistory: true,
+	protocol.MethodRunACPItem: true, protocol.MethodWorkspaceTimeline: true, protocol.MethodChangesList: true,
+}
+
 // sessionTypes are the types that carry what a session wrote; Reads
 // gates each where a method answers with it.
 var sessionTypes = []reflect.Type{
@@ -533,21 +545,25 @@ func fillSweepStruct(v reflect.Value, values map[string]any) bool {
 	return run
 }
 
-// TestCarriedTextSweep plants one canary
-// word in everything a carried session writes, and every copy of it: its
-// agent's title, the task and purpose it gives a subsession, that
-// subsession's report and its evidence packet, a question to its owner with
-// its options' labels, a question that took its default, a subsession's
-// notice and provisional report, and its request to start; and in its
-// transcripts: its agent's activity detail,
-// its ACP history, its terminal output and the evidence transcript that
-// copies it. It
-// then calls every method of the control channel's registry as a member
-// who is not the tree's owner, a workspace admin who is not, and a member
-// who controls the session, reads the event stream with its history as each,
-// and reads the push the controller is sent: the canary is nowhere, while
-// carried and after the owner takes the tree over. The owner and a session
-// of the tree still read it.
+// TestCarriedTextSweep plants one canary word in everything a carried
+// session writes, and every copy of it: its agent's title, the task and
+// purpose it gives a subsession, that subsession's report and its evidence
+// packet, questions to its owner with their options' labels, one of which
+// took its default, a subsession's notice and provisional report, its
+// request to start, mail to sessions outside its tree, and its
+// transcripts: its agent's activity detail, its ACP history, its terminal
+// output and the evidence transcript that copies it. It then calls every
+// method of the control channel's registry, and reads the event stream
+// with its history, as each outsider twice. As a person (a member who is
+// not the tree's owner, a workspace admin who is not, and a member who
+// controls the session) the line is nowhere, and the canary is in every
+// read of sweepPersonReads where the owner reads it, in a search and in
+// the controller's push. As an agent (another member's Assistant, a
+// workspace admin's Assistant and another member's connector, and over
+// the tool socket another member's session and the owner's session
+// outside the tree) the canary is nowhere. Both hold while carried and
+// after the owner takes the tree over. The owner and a session of the
+// tree still read it.
 func TestCarriedTextSweep(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
@@ -559,6 +575,7 @@ func TestCarriedTextSweep(t *testing.T) {
 	const (
 		rootTask    = "carried root task typed by a person"
 		otherTask   = "an ordinary session outside the tree"
+		cyTask      = "another member's session"
 		branchWord  = "walrusbranch"
 		childTask   = branchWord + " words fill the branch name first, then quokkatask"
 		child2Task  = "second subsession waits on its owner now, then quokkatask2"
@@ -569,9 +586,10 @@ func TestCarriedTextSweep(t *testing.T) {
 		notice      = "quokkanotice which branch?"
 		provisional = "quokkaprovisional last words"
 		question    = "quokkaquestion: which way?"
+		mail        = "quokkamail for a teammate"
 	)
 	transcript := sweepCanary
-	for _, task := range []string{rootTask, otherTask, child2Task} {
+	for _, task := range []string{rootTask, otherTask, cyTask, child2Task} {
 		e.e2e(t).script(task, func(*e2eContainer) { <-release })
 	}
 	e.e2e(t).script(childTask, func(c *e2eContainer) {
@@ -579,6 +597,7 @@ func TestCarriedTextSweep(t *testing.T) {
 		<-release
 	})
 
+	keys := map[domain.MemberID]ssh.Signer{}
 	member := func(name string, role domain.Role) *domain.Member {
 		t.Helper()
 		_, key := writeClientKey(t)
@@ -589,6 +608,7 @@ func TestCarriedTextSweep(t *testing.T) {
 		if err := srv.srv.db.GrantWorkspace(ctx, e.ws.ID, m.ID, e.ada.id); err != nil {
 			t.Fatalf("grant %s the workspace: %v", name, err)
 		}
+		keys[m.ID] = key
 		return m
 	}
 	cy, di := member("Cy", domain.RoleCollaborator), member("Di", domain.RoleCollaborator)
@@ -607,10 +627,13 @@ func TestCarriedTextSweep(t *testing.T) {
 		t.Fatalf("child.settings: %v", err)
 	}
 
+	cyCtrl, _ := srv.control(t, keys[cy.ID])
 	root := e.launch(t, ada, rootTask, "fake")
 	other := e.launch(t, ada, otherTask, "fake")
+	cySession := e.launch(t, cyCtrl, cyTask, "fake")
 	rootSocket := waitCoordSocket(t, e.coordDir(root.ID))
 	otherSocket := waitCoordSocket(t, e.coordDir(other.ID))
+	cySocket := waitCoordSocket(t, e.coordDir(cySession.ID))
 	if _, err := srv.srv.db.AdoptCarriedTrees(ctx, e.ada.id, []domain.RunID{domain.RunID(root.ID)}, "dev-test", time.Now()); err != nil {
 		t.Fatalf("carry the root's tree: %v", err)
 	}
@@ -664,21 +687,30 @@ func TestCarriedTextSweep(t *testing.T) {
 	}
 	call(child2Socket, protocol.MethodCoordReport, protocol.CoordReportParams{Outcome: protocol.CoordOutcomeNeedsInput, Summary: notice,
 		IdempotencyKey: "sweep-needs-input"}, &protocol.CoordReportResult{})
-	var asked protocol.CoordAskResult
-	call(rootSocket, protocol.MethodCoordAsk, protocol.CoordAskParams{To: protocol.CoordAskOwner, Body: question, IdempotencyKey: "sweep-ask",
-		CoordQuestionChoice: protocol.CoordQuestionChoice{
-			Options: []protocol.CoordQuestionOption{{ID: "wait", Label: "quokkawait"}, {ID: "go", Label: "quokkago"}},
-			Default: "wait", DeadlineMinutes: protocol.CoordMaxQuestionDeadline, Urgency: protocol.QuestionUrgencyFYI,
+	// The root files its questions with a report: mail does not wake a
+	// fake agent, so it cannot ask with to owner.
+	var asked protocol.CoordReportResult
+	call(rootSocket, protocol.MethodCoordReport, protocol.CoordReportParams{Outcome: protocol.CoordOutcomeWaiting, Summary: "quokkawaiting on its subsessions",
+		IdempotencyKey: "sweep-questions", Questions: []protocol.CoordQuestion{
+			{Text: question, CoordQuestionChoice: protocol.CoordQuestionChoice{
+				Options: []protocol.CoordQuestionOption{{ID: "wait", Label: "quokkawait"}, {ID: "go", Label: "quokkago"}},
+				Default: "wait", DeadlineMinutes: protocol.CoordMaxQuestionDeadline, Urgency: protocol.QuestionUrgencyFYI,
+			}},
+			// A question that took its default: its controller reads that
+			// it went ahead on its default, its owner the default's label.
+			{Text: "which release?", CoordQuestionChoice: protocol.CoordQuestionChoice{
+				Options: []protocol.CoordQuestionOption{{ID: "later", Label: "quokkalater"}, {ID: "now", Label: "quokkanow"}},
+				Default: "later", DeadlineMinutes: protocol.CoordMaxQuestionDeadline, Urgency: protocol.QuestionUrgencyFYI,
+			}},
 		}}, &asked)
-	// A question that took its default: its controller reads that it went
-	// ahead on its default, its owner the default's label.
-	var defaulted protocol.CoordAskResult
-	call(rootSocket, protocol.MethodCoordAsk, protocol.CoordAskParams{To: protocol.CoordAskOwner, Body: "which release?", IdempotencyKey: "sweep-defaulted",
-		CoordQuestionChoice: protocol.CoordQuestionChoice{
-			Options: []protocol.CoordQuestionOption{{ID: "later", Label: "quokkalater"}, {ID: "now", Label: "quokkanow"}},
-			Default: "later", DeadlineMinutes: protocol.CoordMaxQuestionDeadline, Urgency: protocol.QuestionUrgencyFYI,
-		}}, &defaulted)
-	if _, _, err := srv.srv.db.CloseQuestion(ctx, store.QuestionClose{ID: defaulted.QuestionID, To: protocol.QuestionDefaulted, Answer: "later",
+	if len(asked.QuestionIDs) != 2 {
+		t.Fatalf("the root's report filed questions %v, want two", asked.QuestionIDs)
+	}
+	askedID, defaultedID := asked.QuestionIDs[0], asked.QuestionIDs[1]
+	for _, to := range []string{cySession.ID, other.ID} {
+		call(rootSocket, protocol.MethodCoordSend, protocol.CoordSendParams{ToRunID: to, Body: mail, IdempotencyKey: "sweep-mail-" + to}, &protocol.CoordSendResult{})
+	}
+	if _, _, err := srv.srv.db.CloseQuestion(ctx, store.QuestionClose{ID: defaultedID, To: protocol.QuestionDefaulted, Answer: "later",
 		Kind: protocol.AnswerKindDefault, OptionID: "later", At: time.Now()}); err != nil {
 		t.Fatalf("take the question's default: %v", err)
 	}
@@ -706,10 +738,12 @@ func TestCarriedTextSweep(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A method every call of which is refused for its params was never
-	// reached: its row in sweepParams needs fixing.
+	// A method every call of which a person makes is refused for its
+	// params was never reached: its row in sweepParams needs fixing.
 	badParams, handled := map[string]string{}, map[string]bool{}
-	local := func(m domain.MemberID, method string, params any) string {
+	// read calls method as client and returns what it reads, with whether
+	// the call was refused.
+	read := func(client *sshd.Local, person bool, method string, params any) (string, bool) {
 		t.Helper()
 		raw, err := json.Marshal(params)
 		if err != nil {
@@ -717,7 +751,7 @@ func TestCarriedTextSweep(t *testing.T) {
 		}
 		callCtx, callCancel := context.WithTimeout(ctx, 2*time.Second)
 		defer callCancel()
-		res, perr := srv.srv.ssh.Local(m).Call(callCtx, method, raw)
+		res, perr := client.Call(callCtx, method, raw)
 		out := string(res)
 		// An evidence transcript comes base64-encoded; the sweep reads it.
 		var transcribed protocol.RunEvidenceTranscriptResult
@@ -731,20 +765,27 @@ func TestCarriedTextSweep(t *testing.T) {
 		if perr != nil {
 			out += "\n" + perr.Message + "\n" + string(perr.Data)
 		}
-		if perr == nil || perr.Code != protocol.CodeInvalidParams {
+		switch {
+		case !person:
+		case perr == nil || perr.Code != protocol.CodeInvalidParams:
 			handled[method] = true
-		} else if !handled[method] {
+		case !handled[method]:
 			badParams[method] = perr.Message
 		}
+		return out, perr != nil
+	}
+	local := func(m domain.MemberID, method string, params any) string {
+		t.Helper()
+		out, _ := read(srv.srv.ssh.Local(m), true, method, params)
 		return out
 	}
-	drain := func(m domain.MemberID) string {
+	drainAs := func(client *sshd.Local) string {
 		t.Helper()
 		drainCtx, drainCancel := context.WithTimeout(ctx, 5*time.Second)
 		defer drainCancel()
-		stream, err := srv.srv.ssh.Local(m).Events(drainCtx, protocol.SubscribeRequest{WorkspaceID: string(e.ws.ID), Replay: true})
+		stream, err := client.Events(drainCtx, protocol.SubscribeRequest{WorkspaceID: string(e.ws.ID), Replay: true})
 		if err != nil {
-			t.Fatalf("events of %s: %v", m, err)
+			t.Fatalf("events: %v", err)
 		}
 		var buf bytes.Buffer
 		done := make(chan struct{})
@@ -757,6 +798,7 @@ func TestCarriedTextSweep(t *testing.T) {
 		<-done
 		return buf.String()
 	}
+	drain := func(m domain.MemberID) string { return drainAs(srv.srv.ssh.Local(m)) }
 
 	// The owner and the tree's sessions read every copy.
 	owner := map[string]string{
@@ -788,11 +830,11 @@ func TestCarriedTextSweep(t *testing.T) {
 		t.Fatalf("the controller's attention.list: %v", err)
 	}
 	if !slices.ContainsFunc(controlled.Defaulted, func(it protocol.AttentionItem) bool {
-		return it.Question != nil && it.Question.ID == defaulted.QuestionID && strings.HasPrefix(it.Reason, "Went ahead on its default: ")
+		return it.Question != nil && it.Question.ID == defaultedID && strings.HasPrefix(it.Reason, "Went ahead on its default: ")
 	}) {
 		t.Errorf("the controller does not read that the question went ahead on its default: %+v", controlled.Defaulted)
 	}
-	if !slices.ContainsFunc(controlled.Items, func(it protocol.AttentionItem) bool { return it.Question != nil && it.Question.ID == asked.QuestionID }) {
+	if !slices.ContainsFunc(controlled.Items, func(it protocol.AttentionItem) bool { return it.Question != nil && it.Question.ID == askedID }) {
 		t.Errorf("the controller does not list the question the sweep reads its labels in: %+v", controlled.Items)
 	}
 	for where, read := range map[string][2]string{
@@ -819,12 +861,9 @@ func TestCarriedTextSweep(t *testing.T) {
 	if text, _ := json.Marshal(status); !strings.Contains(string(text), "quokkatask") {
 		t.Errorf("the carried root does not read its subsession's task in coord.status: %s", text)
 	}
-	call(otherSocket, protocol.MethodCoordStatus, nil, &status)
-	if text, _ := json.Marshal(status); strings.Contains(strings.ToLower(string(text)), sweepCanary) {
-		t.Errorf("a session outside the tree reads a carried session's text in coord.status: %s", text)
-	}
 
-	// The question goes to the controller, whose push waits in their digest.
+	// The question goes to the controller, whose push, as written, waits
+	// in their digest.
 	var pushed []*store.DigestItem
 	for deadline := time.Now().Add(time.Minute); ; {
 		if pushed, err = srv.srv.db.ListDigestItems(ctx, di.ID); err != nil {
@@ -838,10 +877,10 @@ func TestCarriedTextSweep(t *testing.T) {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	for _, it := range pushed {
-		if strings.Contains(strings.ToLower(it.Title+"\n"+it.Body), sweepCanary) {
-			t.Errorf("the controller's push reads a carried session's text: title %q body %q", it.Title, it.Body)
-		}
+	if !slices.ContainsFunc(pushed, func(it *store.DigestItem) bool {
+		return it.RunID == domain.RunID(root.ID) && strings.Contains(it.Title+"\n"+it.Body, "quokkaquestion")
+	}) {
+		t.Errorf("the controller's push does not read the question as the session wrote it: %+v", pushed)
 	}
 
 	var packet string
@@ -849,14 +888,10 @@ func TestCarriedTextSweep(t *testing.T) {
 	if json.Unmarshal([]byte(owner["run.evidence.list"]), &packets) == nil && len(packets.Packets) > 0 {
 		packet = packets.Packets[0].ID
 	}
-	if read := local(e.ada.id, protocol.MethodRunEvidenceTranscript, protocol.RunEvidenceTranscriptParams{WorkspaceID: string(e.ws.ID),
-		PacketID: packet}); !strings.Contains(read, transcript+"terminal") {
-		t.Errorf("the owner does not read the transcript in run.evidence.transcript: %s", read)
+	if got := local(e.ada.id, protocol.MethodRunEvidenceTranscript, protocol.RunEvidenceTranscriptParams{WorkspaceID: string(e.ws.ID),
+		PacketID: packet}); !strings.Contains(got, transcript+"terminal") {
+		t.Errorf("the owner does not read the transcript in run.evidence.transcript: %s", got)
 	}
-	outsiders := []struct {
-		name string
-		id   domain.MemberID
-	}{{"another member", cy.ID}, {"a member who controls the session", di.ID}, {"a workspace admin who is not the owner", e.bo.id}}
 	registry := sshd.Methods()
 	for m := range sweepParams {
 		if !slices.Contains(registry, m) {
@@ -868,48 +903,128 @@ func TestCarriedTextSweep(t *testing.T) {
 			t.Errorf("sweepSkips names %s, which the registry does not serve", m)
 		}
 	}
+	for m := range sweepPersonReads {
+		if !slices.Contains(registry, m) {
+			t.Errorf("sweepPersonReads names %s, which the registry does not serve", m)
+		}
+	}
+	runs := []string{root.ID, child.RunID, child2.RunID}
+	paramsOf := func(method string, member domain.MemberID) []any {
+		var out []any
+		for _, run := range runs {
+			params, named := fillSweepParams(sweepParams[method], map[string]any{
+				"workspace_id": string(e.ws.ID), "run_id": run, "member_id": string(member), "query": "zebu",
+				"words": "zebu", "packet_id": packet, "report_id": reported.ReportID, "question_id": askedID,
+				"request_id": request, "answer_id": request, "any": true, "all": true, "limit": 50,
+				"idempotency_key": "sweep-" + method,
+			})
+			out = append(out, params)
+			if !named {
+				break
+			}
+		}
+		return out
+	}
+	// The owner's reads of sweepPersonReads, by method and session, which a
+	// person reads too.
+	ownerReads := map[string][]string{}
+	for method := range sweepPersonReads {
+		for _, params := range paramsOf(method, e.ada.id) {
+			ownerReads[method] = append(ownerReads[method], local(e.ada.id, method, params))
+		}
+	}
+	readers := []struct {
+		name   string
+		client *sshd.Local
+		member domain.MemberID
+		person bool
+		events bool
+	}{
+		{"another member", srv.srv.ssh.Local(cy.ID), cy.ID, true, true},
+		{"a member who controls the session", srv.srv.ssh.Local(di.ID), di.ID, true, true},
+		{"a workspace admin who is not the owner", srv.srv.ssh.Local(e.bo.id), e.bo.id, true, true},
+		{"another member's Assistant", srv.srv.ssh.AssistantLocal(cy.ID), cy.ID, false, true},
+		{"a workspace admin's Assistant", srv.srv.ssh.AssistantLocal(e.bo.id), e.bo.id, false, true},
+		{"another member's connector", srv.srv.ssh.ConnectorLocal(sshd.ConnectorGrant{Member: cy.ID}, "con-sweep", "ChatGPT",
+			[]string{sshd.ConnectorScopeRead, sshd.ConnectorScopeWrite, sshd.ConnectorScopeControl}), cy.ID, false, false},
+	}
 	var leaks []string
-	leaked := func(pass, who, where, text string) {
+	agentLeak := func(pass, who, where, text string) {
 		if strings.Contains(strings.ToLower(text), sweepCanary) {
 			leaks = append(leaks, fmt.Sprintf("%s: %s reads it in %s: %.300s", pass, who, where, text))
 		}
 	}
+	personRead := func(pass, who, where, text string) {
+		if strings.Contains(text, "own sessions' agents can read what a carried session writes") {
+			leaks = append(leaks, fmt.Sprintf("%s: %s, a person, reads the line in %s: %.300s", pass, who, where, text))
+		}
+	}
 	sweep := func(pass string) {
-		for _, o := range outsiders {
-			leaked(pass, o.name, "the event stream", drain(o.id))
+		for _, r := range readers {
+			if r.events {
+				stream := drainAs(r.client)
+				if r.person {
+					personRead(pass, r.name, "the event stream", stream)
+					if !strings.Contains(stream, "quokkareport") {
+						leaks = append(leaks, fmt.Sprintf("%s: %s, a person, does not read the report in the event stream", pass, r.name))
+					}
+				} else {
+					agentLeak(pass, r.name, "the event stream", stream)
+				}
+			}
 			for _, method := range registry {
 				if _, skip := sweepSkips[method]; skip {
 					continue
 				}
-				proto, ok := sweepParams[method]
-				if !ok {
+				if _, ok := sweepParams[method]; !ok {
 					t.Errorf("method %s has no row in sweepParams or sweepSkips", method)
 					continue
 				}
-				for _, run := range []string{root.ID, child.RunID, child2.RunID} {
-					params, named := fillSweepParams(proto, map[string]any{
-						"workspace_id": string(e.ws.ID), "run_id": run, "member_id": string(o.id), "query": "zebu",
-						"words": "zebu", "packet_id": packet, "report_id": reported.ReportID, "question_id": asked.QuestionID,
-						"request_id": request, "answer_id": request, "any": true, "all": true, "limit": 50,
-						"idempotency_key": "sweep-" + method,
-					})
-					leaked(pass, o.name, method+" on "+run, local(o.id, method, params))
-					if !named {
-						break
+				member := r.member
+				if r.person && sweepPersonReads[method] {
+					member = e.ada.id
+				}
+				for i, params := range paramsOf(method, member) {
+					text, refused := read(r.client, r.person, method, params)
+					where := method + " on " + runs[i]
+					if !r.person {
+						agentLeak(pass, r.name, where, text)
+						continue
+					}
+					personRead(pass, r.name, where, text)
+					if sweepPersonReads[method] && !refused && strings.Contains(ownerReads[method][i], sweepCanary) && !strings.Contains(text, sweepCanary) {
+						leaks = append(leaks, fmt.Sprintf("%s: %s, a person, does not read in %s what the owner reads: %.300s", pass, r.name, where, text))
 					}
 				}
 			}
-			// Search: the params above search by a word no session holds, so
-			// no reply echoes a canary; these search by the canary.
+			// Search: the params above search by a word no session holds;
+			// these search by the canary.
 			for q, run := range map[string]string{branchWord: child.RunID, "quokkatask": child.RunID, "quokkatitle": root.ID} {
 				var found protocol.RunListResult
-				text := local(o.id, protocol.MethodRunList, protocol.RunListParams{WorkspaceID: string(e.ws.ID), Query: q, Any: true})
+				text, _ := read(r.client, r.person, protocol.MethodRunList, protocol.RunListParams{WorkspaceID: string(e.ws.ID), Query: q, Any: true})
 				if err := json.Unmarshal([]byte(text), &found); err != nil {
-					t.Fatalf("%s: run.list by %q: %s", o.name, q, text)
+					t.Fatalf("%s: run.list by %q: %s", r.name, q, text)
 				}
-				if slices.ContainsFunc(found.Runs, func(r protocol.Run) bool { return r.ID == run }) {
-					leaks = append(leaks, fmt.Sprintf("%s: %s finds %s by %q in run.list", pass, o.name, run, q))
+				if finds := slices.ContainsFunc(found.Runs, func(f protocol.Run) bool { return f.ID == run }); finds != r.person {
+					leaks = append(leaks, fmt.Sprintf("%s: %s finds %s by %q in run.list = %v, want %v", pass, r.name, run, q, finds, r.person))
 				}
+			}
+		}
+		// Sessions outside the tree, another member's and the owner's own,
+		// read over their tool socket.
+		for who, socket := range map[string]string{"another member's session": cySocket, "the owner's session outside the tree": otherSocket} {
+			for _, m := range []struct {
+				method string
+				params any
+				out    any
+			}{
+				{protocol.MethodCoordStatus, nil, &protocol.CoordStatusResult{}},
+				{protocol.MethodCoordInbox, protocol.CoordInboxParams{}, &protocol.CoordInboxResult{}},
+				{protocol.MethodMemoryBrief, nil, &protocol.MemoryBriefResult{}},
+			} {
+				call(socket, m.method, m.params, m.out)
+				text, _ := json.Marshal(m.out)
+				agentLeak(pass, who, m.method, string(text))
 			}
 		}
 	}
