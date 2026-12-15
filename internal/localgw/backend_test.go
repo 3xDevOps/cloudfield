@@ -249,6 +249,8 @@ func TestSSHBackendTransportFailureRetryPolicy(t *testing.T) {
 		{name: "rules_undo_no_replay", method: protocol.MethodMemberRulesUndo, wantCalls: 1, wantError: true},
 		{name: "rules_lift_hold_no_replay", method: protocol.MethodMemberRulesLiftHold, wantCalls: 1, wantError: true},
 		{name: "rules_remove_no_replay", method: protocol.MethodMemberRulesRemove, wantCalls: 1, wantError: true},
+		{name: "peer_suggestions_once", method: protocol.MethodAssistantMemoryPeerSuggestions, wantCalls: 1, wantError: true},
+		{name: "peer_resolve_suggestion_once", method: protocol.MethodAssistantMemoryPeerResolveSuggestion, wantCalls: 1, wantError: true},
 		{name: "server_info_reconnects", method: protocol.MethodServerInfo, wantCalls: 2},
 		{name: "run_list_reconnects", method: protocol.MethodRunList, wantCalls: 2},
 	} {

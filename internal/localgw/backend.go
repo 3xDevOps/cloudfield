@@ -575,6 +575,10 @@ var noReplay = map[string]bool{
 	protocol.MethodMemberRulesUndo:               true,
 	protocol.MethodMemberRulesLiftHold:           true,
 	protocol.MethodMemberRulesRemove:             true,
+
+	protocol.MethodAssistantMemoryPeerSuggestions:       true,
+	protocol.MethodAssistantMemoryPeerResolveSuggestion: true,
+
 	// A replay after a write that landed answers that the preview changed.
 	protocol.MethodMemberImport: true,
 	// A replayed sign-ins import answers that the plan changed after it
