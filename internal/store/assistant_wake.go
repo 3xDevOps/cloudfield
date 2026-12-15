@@ -86,16 +86,20 @@ type WakeStart struct {
 	State   string
 }
 
-// WakeEnd is how a wake ends: its state and fields, and where each of its
-// woken events not in Handled goes: back to open after NotBefore with one
-// more attempt (the inbox past MaxWakeAttempts), the inbox, or over budget.
-// Refund removes its charge, unless its prompt was sent.
+// WakeEnd is how a wake ends: its state, one of the ended ones, and
+// fields, and where each of its woken events not in Handled goes: back to
+// open after NotBefore with one more attempt (the inbox past
+// MaxWakeAttempts), the inbox, or over budget. Refund removes its charge,
+// unless its prompt was sent. Attempt, when set, ends only that try of
+// the wake, and From, when set, only a wake in that state.
 type WakeEnd struct {
 	State, Ended, Reason, Error, Agent, Reply string
 	Unhandled                                 string
 	NotBefore                                 *time.Time
 	Handled                                   []string
 	Refund                                    bool
+	Attempt                                   int
+	From                                      string
 }
 
 // Why a member's wakes are held.
@@ -495,8 +499,11 @@ func (d *DB) NoteWakeCall(ctx context.Context, batch string, t WakeTry, card str
 }
 
 // EndWake ends batch's live wake as e says, and reports false, moving
-// nothing, when it was not live.
+// nothing, when it was not live, or not in e's Attempt or From.
 func (d *DB) EndWake(ctx context.Context, batch string, at time.Time, e WakeEnd) (bool, error) {
+	if slices.Contains([]string{WakeClaimed, WakeStarting, WakeRunning}, e.State) {
+		return false, fmt.Errorf("store: end wake %s: %q is not an ended state", batch, e.State)
+	}
 	when, err := encodeTime(at)
 	if err != nil {
 		return false, fmt.Errorf("store: end wake %s: %w", batch, err)
@@ -511,8 +518,9 @@ func (d *DB) EndWake(ctx context.Context, batch string, at time.Time, e WakeEnd)
 		var sent *int64
 		terr := tx.QueryRowContext(ctx, `UPDATE assistant_wakes SET state = ?, ended_at = ?, ended = ?, end_reason = ?, error = ?,
 				agent = CASE WHEN ? = '' THEN agent ELSE ? END, reply = ?
-			WHERE batch_id = ? AND state IN (?, ?, ?) RETURNING member_id, sent_at`,
-			e.State, when, e.Ended, e.Reason, e.Error, e.Agent, e.Agent, reply, batch, WakeClaimed, WakeStarting, WakeRunning).Scan(&member, &sent)
+			WHERE batch_id = ? AND state IN (?, ?, ?) AND (? = 0 OR attempt = ?) AND (? = '' OR state = ?) RETURNING member_id, sent_at`,
+			e.State, when, e.Ended, e.Reason, e.Error, e.Agent, e.Agent, reply, batch, WakeClaimed, WakeStarting, WakeRunning,
+			e.Attempt, e.Attempt, e.From, e.From).Scan(&member, &sent)
 		if errors.Is(terr, sql.ErrNoRows) {
 			return nil
 		}

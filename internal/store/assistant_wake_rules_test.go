@@ -256,8 +256,63 @@ func TestALateRequeueCannotUndoANewerStart(t *testing.T) {
 	if w := f.wake(e.BatchID); w.ExecIdentity != "exec-2" || f.charges() != 1 {
 		t.Fatalf("wake exec %q, charges %d; want exec-2 and one charge", w.ExecIdentity, f.charges())
 	}
+	if err = f.db.MarkWakeSent(f.ctx, e.BatchID, first.Attempt, at, 1); !errors.Is(err, ErrConflict) {
+		t.Fatalf("late send = %v; want ErrConflict", err)
+	}
+	if w := f.wake(e.BatchID); w.State != WakeStarting || w.SentAt != nil {
+		t.Fatalf("wake after a late send = %s, sent %v; want starting, unsent", w.State, w.SentAt)
+	}
 	if err = f.db.MarkWakeSent(f.ctx, e.BatchID, second.Attempt, at, 1); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A late end of an earlier try ends nothing, before the newer try sends
+// and after, and no end leaves a wake live.
+func TestALateEndCannotEndANewerTry(t *testing.T) {
+	t.Parallel()
+	f := newWakeStoreFixture(t)
+	e := f.event(f.run, f.run.ID, "own")
+	f.closed()
+	f.claim(e)
+	at := wakeT0.Add(time.Hour)
+	first, err := f.db.StartWake(f.ctx, e.BatchID, at, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = f.db.RequeueWake(f.ctx, e.BatchID, first.Attempt); err != nil {
+		t.Fatal(err)
+	}
+	second, err := f.db.StartWake(f.ctx, e.BatchID, at, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	late := WakeEnd{State: WakeFailed, Error: "exec failed", Unhandled: MemberEventOpen, Refund: true, Attempt: first.Attempt, From: WakeStarting}
+	for _, sent := range []bool{false, true} {
+		if sent {
+			if err = f.db.MarkWakeSent(f.ctx, e.BatchID, second.Attempt, at, 1); err != nil {
+				t.Fatal(err)
+			}
+			late.From = WakeRunning
+		}
+		if ended, err := f.db.EndWake(f.ctx, e.BatchID, at, late); err != nil || ended {
+			t.Fatalf("sent %v: late end = %v, %v; want nothing ended", sent, ended, err)
+		}
+		if w := f.wake(e.BatchID); w.EndedAt != nil || w.Attempt != second.Attempt || f.charges() != 1 {
+			t.Fatalf("sent %v: wake = %s, attempt %d, charges %d; want try %d live with one charge", sent, w.State, w.Attempt, f.charges(), second.Attempt)
+		}
+		if state, _, _ := f.state(e); state != MemberEventWoken {
+			t.Fatalf("sent %v: event = %s; want woken", sent, state)
+		}
+	}
+	if _, err = f.db.EndWake(f.ctx, e.BatchID, at, WakeEnd{State: WakeRunning}); err == nil {
+		t.Fatal("an end into a live state was accepted")
+	}
+	if w := f.wake(e.BatchID); w.State != WakeRunning || w.EndedAt != nil {
+		t.Fatalf("wake after an end into a live state = %s, ended %v; want running", w.State, w.EndedAt)
+	}
+	if ended, err := f.db.EndWake(f.ctx, e.BatchID, at, WakeEnd{State: WakeDone, Attempt: second.Attempt, From: WakeRunning}); err != nil || !ended {
+		t.Fatalf("end of the live try = %v, %v; want ended", ended, err)
 	}
 }
 
