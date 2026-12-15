@@ -90,10 +90,12 @@ type Confiner interface {
 
 // CarryStarts is the carry service's side of a start held to a carried
 // session: TakeStart uses up a start the owner allowed, RequestStart asks
-// them for one, WithdrawStarts withdraws the requests of a held start
+// them for one, RequestHeldStart asks for one when none was asked for a
+// held start, WithdrawStarts withdraws the requests of a held start
 // another start ended.
 type CarryStarts interface {
 	RequestStart(ctx context.Context, run domain.Run, why reason.Reason) (string, error)
+	RequestHeldStart(ctx context.Context, run domain.Run) error
 	TakeStart(ctx context.Context, run domain.RunID) (bool, error)
 	WithdrawStarts(ctx context.Context, run domain.RunID) error
 }

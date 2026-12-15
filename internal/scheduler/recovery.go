@@ -141,6 +141,7 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 		})
 	}
 	wg.Wait()
+	s.askHeld(ctx, active)
 	if len(active) > 0 {
 		slog.Info("scheduler: recovery: sessions done", "sessions", recovered.Load(), "took", time.Since(began).Round(time.Millisecond))
 	}

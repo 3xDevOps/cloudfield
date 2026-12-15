@@ -89,6 +89,23 @@ func (s *Scheduler) askToStart(ctx context.Context, id domain.RunID, why reason.
 	}
 }
 
+// askHeld asks the owner of each recovered session held for them to
+// start it, when the last server held it and did not ask.
+func (s *Scheduler) askHeld(ctx context.Context, runs []*domain.Run) {
+	starts := s.carryStarts()
+	if starts == nil {
+		return
+	}
+	for _, r := range runs {
+		if r.Status != domain.RunNeedsAttention || r.HeldForOwnerAt == nil || !domain.CarriedRefusal(r.Reason) {
+			continue
+		}
+		if err := starts.RequestHeldStart(ctx, *r); err != nil {
+			slog.Warn("scheduler: recovery: ask the owner to start a held session", "run", r.ID, "error", err)
+		}
+	}
+}
+
 // holdLaunch leaves a launched run whose start was held open with no
 // sandbox, needing attention with held as its start error, and reports
 // whether it did: a run being stopped is not held.

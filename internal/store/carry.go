@@ -61,6 +61,9 @@ type CarryStore interface {
 	// ConsumeCarryStart marks done run's oldest start request allowed at or
 	// after notBefore and returns its id, or "" when there is none.
 	ConsumeCarryStart(ctx context.Context, run domain.RunID, notBefore time.Time) (string, error)
+	// NewestCarryStart returns run's newest start request raised at or
+	// after since, in any state, or ErrNotFound.
+	NewestCarryStart(ctx context.Context, run domain.RunID, since time.Time) (*CarryRequest, error)
 	// WithdrawCarryStarts withdraws run's waiting and allowed start
 	// requests and returns them.
 	WithdrawCarryStarts(ctx context.Context, run domain.RunID, at time.Time) ([]CarryRequest, error)
@@ -556,6 +559,20 @@ func (d *DB) ConsumeCarryStart(ctx context.Context, run domain.RunID, notBefore 
 		return "", fmt.Errorf("store: consume carry start: %w", err)
 	}
 	return id, nil
+}
+
+func (d *DB) NewestCarryStart(ctx context.Context, run domain.RunID, since time.Time) (*CarryRequest, error) {
+	r, err := scanCarryRequest(d.db.QueryRowContext(ctx,
+		`SELECT `+carryRequestColumns+` FROM carry_requests
+		WHERE run_id = ? AND kind = 'unconfined_start' AND created_at >= ?
+		ORDER BY created_at DESC, rowid DESC LIMIT 1`, run, since.UnixNano()))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("store: read the newest carry start request: %w", err)
+	}
+	return r, nil
 }
 
 // SetCarryRequestPushes records that request id was pushed pushes times,

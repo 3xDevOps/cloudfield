@@ -8,6 +8,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // startWindow is how long an allowed start may be taken by a start of the
@@ -28,6 +29,28 @@ func (s *Service) SetStarter(st Starter) { s.starter = st }
 // their GitHub login. The session stays stopped while the request waits.
 func (s *Service) RequestStart(ctx context.Context, run domain.Run, why reason.Reason) (string, error) {
 	return s.Raise(ctx, Request{RunID: run.ID, WorkspaceID: run.WorkspaceID, Kind: RequestStart, Result: string(why)})
+}
+
+// RequestHeldStart raises the start request of run, held for its owner,
+// when none was raised for its held start: since its status last changed.
+func (s *Service) RequestHeldStart(ctx context.Context, run domain.Run) error {
+	why, ok := HeldReason(run.Reason)
+	if !ok {
+		return fmt.Errorf("carry: session %s holds no carried refusal", run.ID)
+	}
+	var since time.Time
+	if run.StatusChangedAt != nil {
+		since = *run.StatusChangedAt
+	}
+	_, err := s.store.NewestCarryStart(ctx, run.ID, since)
+	switch {
+	case err == nil:
+		return nil
+	case !errors.Is(err, store.ErrNotFound):
+		return fmt.Errorf("carry: read the start requests of %s: %w", run.ID, err)
+	}
+	_, err = s.RequestStart(ctx, run, why)
+	return err
 }
 
 // TakeStart reports whether a start of run may go ahead with its owner's
