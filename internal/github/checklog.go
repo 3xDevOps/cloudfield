@@ -62,7 +62,7 @@ func (e *CheckNotOnHeadError) Is(target error) bool { return target == ErrNotFou
 // member's own GitHub sign-in, read and verified again for this call, and
 // refuses it unless it is on the pull request's head. For a GitHub Actions
 // job it keeps the last tailBytes of the job's log. check runs before the
-// sign-in is read and before every request.
+// sign-in is read, before every request and after the log is read.
 func (s *Service) MemberCheckLog(ctx context.Context, member domain.MemberID, fullName string, number int, checkRunID int64, tailBytes int, check func(context.Context) error) (Account, CheckLog, error) {
 	if !validFullName(fullName) || number <= 0 || checkRunID <= 0 || tailBytes <= 0 {
 		return Account{}, CheckLog{}, errors.New("github: check log needs an owner/name on github.com, a positive number, check run id and tail")
@@ -147,6 +147,9 @@ func (s *Service) MemberCheckLog(ctx context.Context, member domain.MemberID, fu
 	}
 	l.Log, l.LogCut, err = s.logTail(ctx, location, tailBytes)
 	if err != nil {
+		return Account{}, CheckLog{}, err
+	}
+	if err = check(ctx); err != nil {
 		return Account{}, CheckLog{}, err
 	}
 	return account, l, nil

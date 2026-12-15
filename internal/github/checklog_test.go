@@ -1,6 +1,7 @@
 package github
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -185,6 +186,25 @@ func TestCheckLogTailStartsOnAWholeLine(t *testing.T) {
 	_, l, err := s.MemberCheckLog(t.Context(), "member-1", "acme/app", 7, 11, 64, pass)
 	if err != nil || l.Log != strings.Repeat("y\n", 22) || !l.LogCut {
 		t.Fatalf("tail of a log cut inside a token = %q, cut %t, %v; want only the whole lines before it", l.Log, l.LogCut, err)
+	}
+}
+
+// TestCheckLogChecksAuthorityAfterTheLog: authority the caller loses while
+// the log streams fails the read, and no log comes back.
+func TestCheckLogChecksAuthorityAfterTheLog(t *testing.T) {
+	s, _ := newTestService(t, nativeCredentials(), nil)
+	f := newLogGitHub(t, s)
+	f.log = "FAIL TestLogin\n"
+	denied := errors.New("permission denied")
+	check := func(context.Context) error {
+		if f.asked(logLocation) {
+			return denied
+		}
+		return nil
+	}
+	_, l, err := s.MemberCheckLog(t.Context(), "member-1", "acme/app", 7, 11, 1024, check)
+	if !errors.Is(err, denied) || l.Log != "" {
+		t.Fatalf("read whose authority ends during the log = %q, %v; want %v and no log", l.Log, err, denied)
 	}
 }
 
