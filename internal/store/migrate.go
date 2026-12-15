@@ -4029,8 +4029,9 @@ CREATE INDEX idx_carry_requests_run ON carry_requests(run_id, state);
 `,
 	// v174: the session trees a member carries, the needs whose push waits
 	// for what the Assistant may answer, the proposals to carry more,
-	// the sessions that wrote while carried and when a start of a session
-	// was first held for its owner, and why it was last held.
+	// the tree owner each session that wrote while carried wrote for, and
+	// when a start of a session was first held for its owner, and why it
+	// was last held.
 	`
 CREATE TABLE carried_trees (
 	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
@@ -4085,7 +4086,7 @@ CREATE TABLE carry_proposals (
 );
 CREATE INDEX idx_carry_proposals_member ON carry_proposals(member_id, created_at);
 CREATE UNIQUE INDEX idx_carry_proposals_open ON carry_proposals(member_id, key) WHERE state = 'shown';
-ALTER TABLE runs ADD COLUMN carried_writer INTEGER NOT NULL DEFAULT 0 CHECK (carried_writer IN (0, 1));
+ALTER TABLE runs ADD COLUMN carried_writer TEXT;
 ALTER TABLE runs ADD COLUMN held_for_owner_at INTEGER;
 ALTER TABLE runs ADD COLUMN held_reason TEXT NOT NULL DEFAULT '';
 `,

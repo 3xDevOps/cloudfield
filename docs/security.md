@@ -1139,10 +1139,11 @@ reads in its place: "Only <your name> and this session's own sessions'
 agents can read what a carried session writes." This covers its reports,
 status, the titles it sets, the tasks it gives subsessions, its questions,
 requests, mail and transcripts, and holds after the tree stops being
-carried. In the API the field holds that line and a `<field>_redacted`
-flag beside it is `true`; that agent's search skips the words, and its
-live streams are refused. A carried session writes no team memory note or
-knowledge item.
+carried. After a handoff the new owner reads that text in person, but
+only the first owner's agents read it. In the API the field holds that
+line and a `<field>_redacted` flag beside it is `true`; that agent's
+search skips the words, and its live streams are refused. A carried
+session writes no team memory note or knowledge item.
 
 ## Workspace secrets
 

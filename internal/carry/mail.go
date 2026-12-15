@@ -47,11 +47,11 @@ func (s *Service) RefuseMail(ctx context.Context, run, to domain.RunID, method s
 // read both. It returns the line run reads; "" lets it pass. The refusal
 // is recorded.
 func (s *Service) RefuseMemory(ctx context.Context, run domain.RunID, method string) (string, error) {
-	carried, err := s.store.WroteCarried(ctx, run)
+	owner, err := s.store.WroteCarried(ctx, run)
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", method, err)
 	}
-	if !carried {
+	if owner == "" {
 		return "", nil
 	}
 	refused := method + ": a carried session writes no team memory; ask the person with cloudfield-internal ask"

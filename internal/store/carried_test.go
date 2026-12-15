@@ -408,14 +408,14 @@ func TestAdoptCarriesOnlyLiveOwnRootsAllOrNothing(t *testing.T) {
 	}
 }
 
-func mustWroteCarried(t *testing.T, db *DB, run domain.RunID, want bool, what string) {
+func mustWroteCarried(t *testing.T, db *DB, run domain.RunID, want domain.MemberID, what string) {
 	t.Helper()
 	got, err := db.WroteCarried(context.Background(), run)
 	if err != nil {
 		t.Fatalf("%s: %v", what, err)
 	}
 	if got != want {
-		t.Fatalf("%s: wrote carried = %v, want %v", what, got, want)
+		t.Fatalf("%s: wrote carried for %q, want %q", what, got, want)
 	}
 }
 
@@ -450,8 +450,8 @@ func TestWhatACarriedSessionWroteStaysItsTreesAfterItsMarkChanges(t *testing.T) 
 	mustSetCarried(t, db, ada.ID, before.ID, CarriedTakenOver, 1)
 	mustSetCarried(t, db, ada.ID, root.ID, CarriedTakenOver, 1)
 	mustMarked(t, db, root.ID, false, "a root taken over")
-	mustWroteCarried(t, db, root.ID, true, "a root that wrote while carried, taken over")
-	mustWroteCarried(t, db, before.ID, false, "a root that wrote only before it was carried, taken over")
+	mustWroteCarried(t, db, root.ID, ada.ID, "a root that wrote while carried, taken over")
+	mustWroteCarried(t, db, before.ID, "", "a root that wrote only before it was carried, taken over")
 	if err := db.TransferRun(ctx, child.ID, bob.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -471,5 +471,14 @@ func TestWhatACarriedSessionWroteStaysItsTreesAfterItsMarkChanges(t *testing.T) 
 		if !searchFinds(t, db, ws.ID, ada.ID, c.word, c.run) {
 			t.Errorf("the tree's owner's search does not find %s", c.what)
 		}
+	}
+
+	// Handed off, the root's text stays with the owner it was written for.
+	if err := db.TransferRun(ctx, root.ID, bob.ID); err != nil {
+		t.Fatal(err)
+	}
+	mustWroteCarried(t, db, root.ID, ada.ID, "a root that wrote while carried, handed off")
+	if searchFinds(t, db, ws.ID, bob.ID, "narwhal", root.ID) || !searchFinds(t, db, ws.ID, ada.ID, "narwhal", root.ID) {
+		t.Error("after a handoff, want only the search of the owner the title was written for to find it")
 	}
 }

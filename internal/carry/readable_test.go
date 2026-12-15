@@ -16,8 +16,8 @@ import (
 
 type unreadableMarks struct{ store.CarryStore }
 
-func (unreadableMarks) WroteCarried(context.Context, domain.RunID) (bool, error) {
-	return false, errors.New("disk I/O error")
+func (unreadableMarks) WroteCarried(context.Context, domain.RunID) (domain.MemberID, error) {
+	return "", errors.New("disk I/O error")
 }
 
 func TestReadableByKind(t *testing.T) {
@@ -57,6 +57,28 @@ func TestReadableByKind(t *testing.T) {
 	}
 	if !unread.Readable(ctx, carry.Person(f.other.ID), outside.ID) {
 		t.Error("a failed read of the mark keeps the text from a person")
+	}
+
+	// Handed off, what the root wrote while carried stays its first
+	// owner's: the new owner reads it as a person, not through an agent.
+	if err := f.db.SetRunTitle(ctx, root.ID, "a title while carried"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.TransferRun(ctx, root.ID, f.other.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name   string
+		reader carry.Viewer
+		want   bool
+	}{
+		{"the owner it was written for, through their Assistant", carry.Viewer{Member: f.owner.ID}, true},
+		{"the new owner's Assistant", carry.Viewer{Member: f.other.ID}, false},
+		{"the new owner as a person", carry.Person(f.other.ID), true},
+	} {
+		if got := f.svc.Readable(ctx, c.reader, root.ID); got != c.want {
+			t.Errorf("after a handoff %s reads = %v, want %v", c.name, got, c.want)
+		}
 	}
 }
 

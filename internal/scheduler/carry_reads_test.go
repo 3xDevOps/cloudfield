@@ -174,7 +174,7 @@ func (c *carryCounted) CarriedAtLaunch(ctx context.Context, r *domain.Run) (bool
 	return c.Unscoped.CarriedAtLaunch(ctx, r)
 }
 
-func (c *carryCounted) WroteCarried(ctx context.Context, run domain.RunID) (bool, error) {
+func (c *carryCounted) WroteCarried(ctx context.Context, run domain.RunID) (domain.MemberID, error) {
 	c.count("WroteCarried")
 	return c.Unscoped.WroteCarried(ctx, run)
 }

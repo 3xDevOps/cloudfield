@@ -181,16 +181,16 @@ func (f RunFilter) wordArgs(word string) []any {
 }
 
 // hiddenFrom is whether what the run with id x wrote is hidden from the
-// agent of the member bound, as carry.Service.Readable reads it: x writes or wrote as a
-// carried session (DB.WroteCarried) and the member does not own its tree
-// (DB.CarryTreeOwner).
+// agent of the member bound, as carry.Service.Readable reads it: it wrote
+// for another tree owner (DB.WroteCarried).
 func hiddenFrom(x string) string {
 	root := `COALESCE((SELECT root_run_id FROM run_children WHERE run_id = ` + x + ` AND detached = 0), ` + x + `)`
-	return `(EXISTS (SELECT 1 FROM visible_runs w WHERE w.id = ` + x + ` AND (w.carried_writer = 1 OR EXISTS (
+	return `(SELECT COALESCE(w.carried_writer, CASE WHEN EXISTS (
 		SELECT 1 FROM carried_trees ct WHERE ct.root_run_id = ` + root + ` AND ct.member_id = w.member_id
 		AND COALESCE(NULLIF(w.home_member_id, ''), w.member_id) = w.member_id AND w.adoption_needed = 0
-		AND ct.state IN ('carried', 'ask_first'))))
-		AND COALESCE((SELECT COALESCE(NULLIF(o.home_member_id, ''), o.member_id) FROM visible_runs o WHERE o.id = ` + root + `), '') <> ?)`
+		AND ct.state IN ('carried', 'ask_first'))
+		THEN (SELECT COALESCE(NULLIF(o.home_member_id, ''), o.member_id) FROM visible_runs o WHERE o.id = ` + root + `) END)
+		FROM visible_runs w WHERE w.id = ` + x + `) <> ?`
 }
 
 // wordIn is whether a word is in title, task, branch and what else a

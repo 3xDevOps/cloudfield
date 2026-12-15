@@ -48,30 +48,37 @@ func Person(member domain.MemberID) Viewer {
 	return Viewer{Member: member, person: true}
 }
 
-// Readable reports whether reader may read what run wrote: a person
-// always; an agent unless run writes as a carried session or once did
-// (store WroteCarried), and then only the tree's owner's agents and the
-// sessions of the tree. A failed read answers false.
+// Readable reports whether reader may read what run wrote (readable).
 func (s *Service) Readable(ctx context.Context, reader Viewer, run domain.RunID) bool {
+	ok, _ := s.readable(ctx, reader, run)
+	return ok
+}
+
+// readable reports whether reader may read what run wrote: a person
+// always; an agent unless run writes as a carried session or once did
+// (store WroteCarried), and then only the agents of the tree owner it
+// wrote for, who it also returns, and the sessions of its tree. A failed
+// read answers false.
+func (s *Service) readable(ctx context.Context, reader Viewer, run domain.RunID) (bool, domain.MemberID) {
 	if s == nil || reader.person {
-		return true
+		return true, ""
 	}
-	marked, err := s.store.WroteCarried(ctx, run)
+	owner, err := s.store.WroteCarried(ctx, run)
 	if err != nil {
-		return false
+		return false, ""
 	}
-	if !marked {
-		return true
-	}
-	root, owner, err := s.store.CarryTreeOwner(ctx, run)
-	if err != nil {
-		return false
+	if owner == "" {
+		return true, ""
 	}
 	if reader.Run == "" {
-		return reader.Member == owner
+		return reader.Member == owner, owner
+	}
+	root, _, err := s.store.CarryTreeOwner(ctx, run)
+	if err != nil {
+		return false, owner
 	}
 	readerRoot, _, err := s.store.CarryTreeOwner(ctx, reader.Run)
-	return err == nil && readerRoot == root
+	return err == nil && readerRoot == root, owner
 }
 
 // SessionReason reports whether a session's status reason is text the
@@ -139,19 +146,18 @@ func (v *Reads) hidden(ctx context.Context, run domain.RunID) hiding {
 		return h
 	}
 	var h hiding
-	if !v.s.Readable(ctx, v.reader, run) {
-		h = hiding{hidden: true, owner: v.s.ownerName(ctx, run)}
+	if ok, owner := v.s.readable(ctx, v.reader, run); !ok {
+		h = hiding{hidden: true, owner: v.s.ownerName(ctx, owner)}
 	}
 	v.owners[run] = h
 	return h
 }
 
-func (s *Service) ownerName(ctx context.Context, run domain.RunID) string {
-	_, owner, err := s.store.CarryTreeOwner(ctx, run)
-	if err != nil || owner == "" || s.sessions == nil {
+func (s *Service) ownerName(ctx context.Context, owner domain.MemberID) string {
+	if owner == "" || s.sessions == nil {
 		return ""
 	}
-	if name, nerr := s.sessions.Name(ctx, owner); nerr == nil {
+	if name, err := s.sessions.Name(ctx, owner); err == nil {
 		return name
 	}
 	return ""

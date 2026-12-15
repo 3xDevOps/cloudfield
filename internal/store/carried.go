@@ -152,27 +152,34 @@ func (d *DB) Marked(ctx context.Context, run domain.RunID) (bool, error) {
 	return marked, nil
 }
 
-// WroteCarried reports whether what run writes is a carried session's: its
-// tree is carried now (Marked), or it wrote while carried, which stays so
-// whatever its tree's mark becomes.
-func (d *DB) WroteCarried(ctx context.Context, run domain.RunID) (bool, error) {
-	var carried bool
-	if err := d.db.QueryRowContext(ctx, `SELECT `+markedRun+` OR EXISTS (SELECT 1 FROM visible_runs WHERE id = ?1 AND carried_writer = 1)`,
-		run).Scan(&carried); err != nil {
-		return false, fmt.Errorf("store: read whether %s writes as a carried session: %w", run, err)
+// WroteCarried returns the member whose agents, with the sessions of its
+// tree, read what run writes: the tree owner it first wrote for while
+// carried, which stays whatever its tree's mark or owner becomes, else its
+// tree's owner while its tree is carried (Marked); "" when what run
+// writes is not a carried session's.
+func (d *DB) WroteCarried(ctx context.Context, run domain.RunID) (domain.MemberID, error) {
+	var owner domain.MemberID
+	if err := d.db.QueryRowContext(ctx, `SELECT COALESCE((SELECT carried_writer FROM visible_runs WHERE id = ?1),
+		CASE WHEN `+markedRun+` THEN (`+treeOwner+`) END, '')`, run).Scan(&owner); err != nil {
+		return "", fmt.Errorf("store: read whether %s writes as a carried session: %w", run, err)
 	}
-	return carried, nil
+	return owner, nil
 }
 
-// noteCarriedWrite records, as run writes, that it writes as a carried
-// session when it does: its tree is carried (Marked) or its newest sandbox
-// started confined. Every write of text a reader reads calls it in the
-// write's own transaction.
+// treeOwner is the owner of the tree of the run bound as ?1, as
+// CarryTreeOwner reads it.
+const treeOwner = `SELECT COALESCE(NULLIF(o.home_member_id, ''), o.member_id) FROM visible_runs o
+		WHERE o.id = COALESCE((SELECT root_run_id FROM run_children WHERE run_id = ?1 AND detached = 0), ?1)`
+
+// noteCarriedWrite records, as run writes, the owner of its tree when it
+// first writes as a carried session: its tree is carried (Marked) or its
+// newest sandbox started confined. Every write of text a reader reads
+// calls it in the write's own transaction.
 func noteCarriedWrite(ctx context.Context, q execer, run domain.RunID) error {
 	if run == "" {
 		return nil
 	}
-	if _, err := q.ExecContext(ctx, `UPDATE runs SET carried_writer = 1 WHERE id = ?1 AND carried_writer = 0 AND (`+markedRun+`
+	if _, err := q.ExecContext(ctx, `UPDATE runs SET carried_writer = (`+treeOwner+`) WHERE id = ?1 AND carried_writer IS NULL AND (`+markedRun+`
 		OR COALESCE((SELECT confined FROM carry_sandboxes WHERE run_id = ?1 ORDER BY started_at DESC, rowid DESC LIMIT 1), 0) = 1)`,
 		run); err != nil {
 		return fmt.Errorf("store: record that %s writes as a carried session: %w", run, err)
