@@ -86,7 +86,7 @@ func (s *Scheduler) clearGuestStoppedLocked(ctx context.Context, entry *supervis
 	if !strings.HasPrefix(entry.reason, domain.GuestStoppedReasonPrefix) {
 		return
 	}
-	if err := s.transitionLocked(ctx, entry.runID, entry.workspaceID, entry.status, domain.RunNeedsAttention, "", ""); err != nil {
+	if err := s.transitionLocked(ctx, entry.runID, entry.workspaceID, entry.status, domain.RunNeedsAttention, entry.askedReason(), ""); err != nil {
 		slog.Warn("scheduler: take a woken session off its stopped VM's reason", "run", entry.runID, "error", err)
 	}
 }

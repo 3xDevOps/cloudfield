@@ -530,6 +530,16 @@ func (e *supervised) asks() bool {
 	return strings.HasPrefix(e.idleReason, needsInputReasonPrefix)
 }
 
+// askedReason is the reason a session shows once the server's own reason
+// for it ends: the question its agent asked and nobody has answered, or none.
+// The caller must hold s.mu.
+func (e *supervised) askedReason() string {
+	if e.asks() {
+		return e.idleReason
+	}
+	return ""
+}
+
 // outcomeDue reports whether the turn the outcome belongs to ended. A
 // question shows once its turn ended even while background tasks run, since
 // they may run long after it. The caller must hold s.mu.
