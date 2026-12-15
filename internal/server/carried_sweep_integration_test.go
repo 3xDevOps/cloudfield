@@ -278,6 +278,15 @@ var sweepParams = map[string]any{
 	protocol.MethodTerminalStatus:          sweepIDs{},
 	protocol.MethodTerminalStop:            sweepIDs{},
 	protocol.MethodWatchCreate:             protocol.WatchCreateParams{},
+	protocol.MethodMemberRulesList:         protocol.RulesListParams{View: "all"},
+	protocol.MethodMemberRulesRead:         protocol.MemberRuleIDParams{ID: "rul-zebu"},
+	protocol.MethodMemberRulesRemove:       protocol.MemberRuleIDParams{ID: "rul-zebu"},
+	protocol.MethodMemberRulesUndo:         protocol.MemberRuleIDParams{ID: "rul-zebu"},
+	protocol.MethodMemberRulesLiftHold:     protocol.MemberRuleIDParams{ID: "rul-zebu"},
+	protocol.MethodMemberRulesAdd:          protocol.RulesAddParams{Words: "zebu rule"},
+	protocol.MethodMemberRulesEdit:         protocol.RulesEditParams{ID: "rul-zebu", ExpectedChangedAt: time.Unix(1, 0)},
+	protocol.MethodMemberRulesSetState:     protocol.RulesSetStateParams{ID: "rul-zebu", ExpectedChangedAt: time.Unix(1, 0), State: "paused"},
+	protocol.MethodAssistantMemoryEdit:     protocol.AssistantMemoryEditParams{Path: "notes/zebu.md", Body: "zebu"},
 	protocol.MethodWatchDelete:             protocol.WatchIDParams{},
 	protocol.MethodWatchGet:                protocol.WatchIDParams{},
 	protocol.MethodWatchList:               protocol.WatchListParams{},
@@ -1056,6 +1065,8 @@ func TestCarriedTextSweep(t *testing.T) {
 		protocol.MethodRunInputAnswer:        {"control_session_id": lease.SessionID, "control_generation": lease.Generation},
 		protocol.MethodRunACPCancel:          {"control_session_id": lease.SessionID, "control_generation": lease.Generation},
 		protocol.MethodRunACPSetOption:       {"control_session_id": lease.SessionID, "control_generation": lease.Generation},
+		protocol.MethodMemberRulesAdd:        {"request_id": "", "scope": &protocol.MemberRuleScope{SessionTree: root.ID}},
+		protocol.MethodAssistantMemoryEdit:   {"until": "session_ended:" + root.ID},
 	}
 	paramsOf := func(method string, member domain.MemberID) []any {
 		var out []any
