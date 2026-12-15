@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -31,6 +32,7 @@ const (
 	RequestMerge       RequestKind = "merge"
 	RequestGitHubLogin RequestKind = "github_login"
 	RequestPublish     RequestKind = "publish"
+	RequestProtected   RequestKind = "protected"
 )
 
 // RequestState is where a request stands.
@@ -182,6 +184,8 @@ func RequestTitle(r Request, session string) string {
 		return fmt.Sprintf("Merge #%d into %s", r.PRNumber, r.Base)
 	case RequestPublish:
 		return fmt.Sprintf("Publish %s: %s kept it here", branch, session)
+	case RequestProtected:
+		return fmt.Sprintf("Publish %s: GitHub protects it from %s's push", branch, session)
 	}
 	return fmt.Sprintf("Connect GitHub so %s can push %s", session, branch)
 }
@@ -269,7 +273,7 @@ func (s *Service) Decide(ctx context.Context, runID domain.RunID, id string, all
 		return Request{}, fmt.Errorf("carry: read session %s: %w", row.RunID, err)
 	}
 	if run.Status.Terminal() {
-		if err := s.WithdrawClosed(ctx, run.ID); err != nil {
+		if err = s.WithdrawClosed(ctx, run.ID); err != nil {
 			return Request{}, err
 		}
 		return Request{}, refused(ErrClosed, "session %s is closed, so its request was withdrawn", run.ID)
@@ -325,20 +329,23 @@ func (s *Service) decided(ctx context.Context, run *domain.Run, r Request, by do
 	case r.Kind == RequestMerge && allowed:
 		r, message = s.mergeAllowed(ctx, r)
 		note = fmt.Sprintf("%s merged #%d for this session.", name, r.PRNumber)
-		if r.State == RequestFailed {
+		switch r.State {
+		case RequestFailed:
 			note = fmt.Sprintf("%s allowed merging #%d; the merge failed: %s", name, r.PRNumber, r.Result)
+		case RequestWithdrawn:
+			note = fmt.Sprintf("%s allowed merging #%d; it changed after it was shown, so it waits for a new answer.", name, r.PRNumber)
 		}
 	case r.Kind == RequestMerge:
 		message = fmt.Sprintf("%s did not merge #%d; leave it for them to merge.", name, r.PRNumber)
 		note = message
-	case r.Kind == RequestPublish && allowed:
+	case (r.Kind == RequestPublish || r.Kind == RequestProtected) && allowed:
 		r.State, r.Result = RequestDone, "publishes it themselves"
 		if err := s.store.FinishCarryRequest(ctx, r.ID, string(RequestAllowed), string(r.State), r.Result); err != nil {
 			return r, fmt.Errorf("carry: finish request %s: %w", r.ID, err)
 		}
 		message = fmt.Sprintf("%s will publish %s themselves.", name, branch)
 		note = message
-	case r.Kind == RequestPublish:
+	case r.Kind == RequestPublish || r.Kind == RequestProtected:
 		message = fmt.Sprintf("%s is not publishing %s now; it stays in Cloudfield.", name, branch)
 		note = message
 	default:
@@ -353,7 +360,9 @@ func (s *Service) decided(ctx context.Context, run *domain.Run, r Request, by do
 func (s *Service) mergeAllowed(ctx context.Context, r Request) (Request, string) {
 	if s.merger == nil {
 		r.State, r.Result = RequestFailed, "this server cannot merge for a carried session"
-	} else if result, err := s.merger.MergePR(ctx, r); err != nil {
+	} else if result, err := s.merger.MergePR(ctx, r); errors.Is(err, reason.ErrShownChanged) {
+		r.State, r.Result = RequestWithdrawn, err.Error()
+	} else if err != nil {
 		r.State, r.Result = RequestFailed, err.Error()
 	} else {
 		r.State, r.Result = RequestDone, result
@@ -361,8 +370,11 @@ func (s *Service) mergeAllowed(ctx context.Context, r Request) (Request, string)
 	if err := s.store.FinishCarryRequest(ctx, r.ID, string(RequestAllowed), string(r.State), r.Result); err != nil {
 		r.Result += "; " + err.Error()
 	}
-	if r.State == RequestFailed {
+	switch r.State {
+	case RequestFailed:
 		return r, fmt.Sprintf("Merging #%d failed: %s", r.PRNumber, r.Result)
+	case RequestWithdrawn:
+		return r, fmt.Sprintf("#%d changed after it was shown, so it was not merged; it waits for a new answer.", r.PRNumber)
 	}
 	return r, fmt.Sprintf("#%d merged: %s", r.PRNumber, r.Result)
 }

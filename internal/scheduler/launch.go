@@ -14,6 +14,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/codexapp"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -721,14 +722,15 @@ func (s *Scheduler) sharedDirLogin(ctx context.Context, run *domain.Run, member 
 // starts confined, and keeps the decision on entry for the plan and the
 // record.
 func (s *Scheduler) decideConfinement(ctx context.Context, entry *supervised, run *domain.Run, ws *domain.Workspace, member *domain.Member) error {
-	if s.cfg.Carry == nil {
+	confiner := s.confiner()
+	if confiner == nil {
 		return nil
 	}
 	profile := sync.OnceValues(func() (harness.Profile, error) {
 		p, _, err := s.launchProfile(ctx, member.ID, run.AccountMember(), run.Harness)
 		return p, err
 	})
-	conf, err := s.cfg.Carry.Confine(ctx, run, ws, carry.Facts{
+	conf, err := confiner.Confine(ctx, run, ws, carry.Facts{
 		HasProxy: s.cfg.Egress != nil,
 		DirLogin: func(ctx context.Context) (bool, error) {
 			p, err := profile()
@@ -737,7 +739,7 @@ func (s *Scheduler) decideConfinement(ctx context.Context, entry *supervised, ru
 			}
 			return s.sharedDirLogin(ctx, run, member, p)
 		},
-		Home: func(context.Context) (carry.Reason, error) {
+		Home: func(context.Context) (reason.Reason, error) {
 			if s.cfg.Homes == nil {
 				return carry.HomeReason("", nil)
 			}
@@ -763,6 +765,19 @@ func (s *Scheduler) decideConfinement(ctx context.Context, entry *supervised, ru
 	entry.confined = conf
 	s.mu.Unlock()
 	return nil
+}
+
+// SetConfiner sets the confinement decision of carried sessions' sandboxes.
+func (s *Scheduler) SetConfiner(c Confiner) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cfg.Carry = c
+}
+
+func (s *Scheduler) confiner() Confiner {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cfg.Carry
 }
 
 func (s *Scheduler) confinementOf(id domain.RunID) carry.Confinement {
@@ -941,13 +956,13 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	if killed {
 		return nil, s.failContainer(ctx, entry, cid, "create container", errKillRequested)
 	}
-	if s.cfg.Carry != nil {
+	if confiner := s.confiner(); confiner != nil {
 		// Before the agent starts: the proxy and the endpoint read this row.
 		s.mu.Lock()
 		entry.confined.Sandbox = cid
 		conf := entry.confined
 		s.mu.Unlock()
-		if err = s.cfg.Carry.Record(ctx, run.ID, conf); err != nil {
+		if err = confiner.Record(ctx, run.ID, conf); err != nil {
 			return nil, s.failContainer(ctx, entry, cid, "record the session's confinement", err)
 		}
 	}

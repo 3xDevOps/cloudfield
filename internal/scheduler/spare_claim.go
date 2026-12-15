@@ -25,11 +25,11 @@ import (
 // ID: it gets errSpareMissed, and is launched again after AwaitSpare.
 func (s *Scheduler) claimFor(ctx context.Context, launch *domain.Run, reserved, parent domain.RunID, ws *domain.Workspace, actor *domain.Member, profile harness.Profile, opts domain.LaunchOptions) (*domain.Run, spareTarget, error) {
 	kind, spareable := spareTargetOf(launch, ws, opts, profile, parent != "")
-	if spareable && s.cfg.Carry != nil {
+	if confiner := s.confiner(); spareable && confiner != nil {
 		// Every spare's sandbox started unconfined.
 		child := *launch
 		child.ParentRunID = parent
-		wanted, err := s.cfg.Carry.Wanted(ctx, &child)
+		wanted, err := confiner.Wanted(ctx, &child)
 		if err != nil {
 			return nil, kind, fmt.Errorf("scheduler: decide the session's confinement: %w", err)
 		}

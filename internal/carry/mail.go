@@ -15,14 +15,14 @@ func (s *Service) RefuseMail(ctx context.Context, run, to domain.RunID, method s
 	if to == "" || to == run {
 		return "", nil
 	}
-	from, _, _, _, err := s.mode(ctx, run)
+	from, _, err := s.mode(ctx, run)
 	if err != nil {
 		return "", fmt.Errorf("%s: read the carry mode of %s: %w", method, run, err)
 	}
 	if from != ModeConfined {
 		return "", nil
 	}
-	target, _, _, _, err := s.mode(ctx, to)
+	target, _, err := s.mode(ctx, to)
 	if err != nil {
 		return "", fmt.Errorf("%s: read the carry mode of %s: %w", method, to, err)
 	}

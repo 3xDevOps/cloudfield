@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -37,10 +38,16 @@ const appOrigin = "https://github.com/acme/app.git"
 
 // confineFixture is a marked run of the fixture's owner on a GitHub
 // workspace with one extra repository on another host.
-func confineFixture(t *testing.T) (*fixture, *domain.Run) {
+// confineFix is a fixture with the confinement decision over its service.
+type confineFix struct {
+	*fixture
+	conf *carry.Confiner
+}
+
+func confineFixture(t *testing.T) (*confineFix, *domain.Run) {
 	t.Helper()
 	ctx := context.Background()
-	f := newFixture(t)
+	f := &confineFix{fixture: newFixture(t)}
 	f.ws.Origin = appOrigin
 	if err := f.db.SetWorkspaceOrigin(ctx, f.ws.ID, appOrigin); err != nil {
 		t.Fatal(err)
@@ -53,7 +60,7 @@ func confineFixture(t *testing.T) (*fixture, *domain.Run) {
 	run.Branch, run.BaseBranch, run.BaseCommit = "cloudfield/fix-login", "main", "c0ffee"
 	run.Extras = []domain.RunRepo{{WorkspaceID: lib.ID, Branch: "cloudfield/fix-login-lib", BaseBranch: "main", BaseCommit: "beef"}}
 	f.marks.Mark(run.ID, true)
-	f.svc.SetConfinement(f.db, lfsOf{}, defaultsOf{appOrigin: "main"})
+	f.conf = carry.NewConfiner(f.svc, f.db, lfsOf{}, defaultsOf{appOrigin: "main"})
 	return f, run
 }
 
@@ -65,7 +72,7 @@ func TestConfinementGateWalk(t *testing.T) {
 
 	t.Run("confined", func(t *testing.T) {
 		f, run := confineFixture(t)
-		c, err := f.svc.Confine(ctx, run, f.ws, start)
+		c, err := f.conf.Confine(ctx, run, f.ws, start)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -79,18 +86,18 @@ func TestConfinementGateWalk(t *testing.T) {
 		if c.Branches[run.WorkspaceID] != "cloudfield/fix-login" || c.Branches[run.Extras[0].WorkspaceID] != "cloudfield/fix-login-lib" {
 			t.Fatalf("branches %v", c.Branches)
 		}
-		if err = f.svc.Record(ctx, run.ID, c); err == nil {
+		if err = f.conf.Record(ctx, run.ID, c); err == nil {
 			t.Fatal("recorded a confinement with no sandbox")
 		}
 		c.Sandbox = "sbx-1"
-		if err = f.svc.Record(ctx, run.ID, c); err != nil {
+		if err = f.conf.Record(ctx, run.ID, c); err != nil {
 			t.Fatal(err)
 		}
 		row, err := f.db.NewestCarrySandbox(ctx, run.ID)
 		if err != nil || row.Sandbox != "sbx-1" || !row.Confined || row.Reason != "" || !row.StartedAt.Equal(f.now) {
 			t.Fatalf("recorded %+v err %v", row, err)
 		}
-		got, ok, err := f.svc.Sandbox(ctx, run.ID)
+		got, ok, err := f.conf.Sandbox(ctx, run.ID)
 		if err != nil || !ok || !got.Confined || !slices.Contains(got.Forge, "github.com") {
 			t.Fatalf("Sandbox: %+v ok %v err %v", got, ok, err)
 		}
@@ -98,31 +105,31 @@ func TestConfinementGateWalk(t *testing.T) {
 
 	reasons := []struct {
 		name  string
-		setup func(f *fixture, run *domain.Run, facts *carry.Facts)
-		want  carry.Reason
+		setup func(f *confineFix, run *domain.Run, facts *carry.Facts)
+		want  reason.Reason
 	}{
-		{"machine", func(_ *fixture, run *domain.Run, _ *carry.Facts) { run.Machine = "box-2" }, carry.ReasonMachine},
-		{"no_proxy", func(_ *fixture, _ *domain.Run, facts *carry.Facts) { facts.HasProxy = false }, carry.ReasonNoProxy},
-		{"lfs", func(f *fixture, run *domain.Run, _ *carry.Facts) {
-			f.svc.SetConfinement(f.db, lfsOf{string(run.Extras[0].WorkspaceID) + "@beef": true}, defaultsOf{})
-		}, carry.ReasonLFS},
-		{"default_branch base", func(_ *fixture, run *domain.Run, _ *carry.Facts) { run.Branch = "main" }, carry.ReasonDefaultBranch},
-		{"default_branch forge", func(f *fixture, _ *domain.Run, _ *carry.Facts) {
-			f.svc.SetConfinement(f.db, lfsOf{}, defaultsOf{appOrigin: "cloudfield/fix-login"})
-		}, carry.ReasonDefaultBranch},
-		{"account_dir_login", func(_ *fixture, _ *domain.Run, facts *carry.Facts) {
+		{"machine", func(_ *confineFix, run *domain.Run, _ *carry.Facts) { run.Machine = "box-2" }, reason.Machine},
+		{"no_proxy", func(_ *confineFix, _ *domain.Run, facts *carry.Facts) { facts.HasProxy = false }, reason.NoProxy},
+		{"lfs", func(f *confineFix, run *domain.Run, _ *carry.Facts) {
+			f.conf = carry.NewConfiner(f.svc, f.db, lfsOf{string(run.Extras[0].WorkspaceID) + "@beef": true}, defaultsOf{})
+		}, reason.LFS},
+		{"default_branch base", func(_ *confineFix, run *domain.Run, _ *carry.Facts) { run.Branch = "main" }, reason.DefaultBranch},
+		{"default_branch forge", func(f *confineFix, _ *domain.Run, _ *carry.Facts) {
+			f.conf = carry.NewConfiner(f.svc, f.db, lfsOf{}, defaultsOf{appOrigin: "cloudfield/fix-login"})
+		}, reason.DefaultBranch},
+		{"account_dir_login", func(_ *confineFix, _ *domain.Run, facts *carry.Facts) {
 			facts.DirLogin = func(context.Context) (bool, error) { return true, nil }
-		}, carry.ReasonAccountDirLogin},
-		{"home_links", func(_ *fixture, _ *domain.Run, facts *carry.Facts) {
-			facts.Home = func(context.Context) (carry.Reason, error) { return carry.ReasonHomeLinks, nil }
-		}, carry.ReasonHomeLinks},
+		}, reason.AccountDirLogin},
+		{"home_links", func(_ *confineFix, _ *domain.Run, facts *carry.Facts) {
+			facts.Home = func(context.Context) (reason.Reason, error) { return reason.HomeLinks, nil }
+		}, reason.HomeLinks},
 	}
 	for _, tc := range reasons {
 		t.Run(tc.name, func(t *testing.T) {
 			f, run := confineFixture(t)
 			facts := start
 			tc.setup(f, run, &facts)
-			c, err := f.svc.Confine(ctx, run, f.ws, facts)
+			c, err := f.conf.Confine(ctx, run, f.ws, facts)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -130,7 +137,7 @@ func TestConfinementGateWalk(t *testing.T) {
 				t.Fatalf("got %+v, want unconfined with reason %q", c, tc.want)
 			}
 			c.Sandbox = "sbx-1"
-			if err = f.svc.Record(ctx, run.ID, c); err != nil {
+			if err = f.conf.Record(ctx, run.ID, c); err != nil {
 				t.Fatal(err)
 			}
 			row, err := f.db.NewestCarrySandbox(ctx, run.ID)
@@ -141,7 +148,7 @@ func TestConfinementGateWalk(t *testing.T) {
 			if err != nil || mode != carry.ModeFallback || reason != tc.want {
 				t.Fatalf("mode %q reason %q err %v, want fallback with %q", mode, reason, err, tc.want)
 			}
-			if _, ok, err := f.svc.Sandbox(ctx, run.ID); err != nil || ok {
+			if _, ok, err := f.conf.Sandbox(ctx, run.ID); err != nil || ok {
 				t.Fatalf("Sandbox: ok %v err %v, want unconfined", ok, err)
 			}
 		})
@@ -151,7 +158,7 @@ func TestConfinementGateWalk(t *testing.T) {
 		f, run := confineFixture(t)
 		f.marks.Mark(run.ID, false)
 		dirAsked := false
-		c, err := f.svc.Confine(ctx, run, f.ws, carry.Facts{HasProxy: true, DirLogin: func(context.Context) (bool, error) {
+		c, err := f.conf.Confine(ctx, run, f.ws, carry.Facts{HasProxy: true, DirLogin: func(context.Context) (bool, error) {
 			dirAsked = true
 			return false, nil
 		}})
@@ -165,7 +172,7 @@ func TestConfinementGateWalk(t *testing.T) {
 			t.Fatal("an unmarked run's login was read")
 		}
 		c.Sandbox = "sbx-1"
-		if err = f.svc.Record(ctx, run.ID, c); err != nil {
+		if err = f.conf.Record(ctx, run.ID, c); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := f.db.NewestCarrySandbox(ctx, run.ID); !errors.Is(err, store.ErrNotFound) {
@@ -179,7 +186,7 @@ func TestConfinementGateWalk(t *testing.T) {
 	t.Run("mark unreadable", func(t *testing.T) {
 		f, run := confineFixture(t)
 		f.marks.Err = errors.New("database is locked")
-		if _, err := f.svc.Confine(ctx, run, f.ws, start); !errors.Is(err, f.marks.Err) {
+		if _, err := f.conf.Confine(ctx, run, f.ws, start); !errors.Is(err, f.marks.Err) {
 			t.Fatalf("got %v, want the store's error", err)
 		}
 	})
@@ -187,8 +194,8 @@ func TestConfinementGateWalk(t *testing.T) {
 	t.Run("workspace unreadable", func(t *testing.T) {
 		f, run := confineFixture(t)
 		read := errors.New("disk I/O error")
-		f.svc.SetConfinement(failingWorkspaces{read}, lfsOf{}, defaultsOf{})
-		if _, err := f.svc.Confine(ctx, run, f.ws, start); !errors.Is(err, read) {
+		f.conf = carry.NewConfiner(f.svc, failingWorkspaces{read}, lfsOf{}, defaultsOf{})
+		if _, err := f.conf.Confine(ctx, run, f.ws, start); !errors.Is(err, read) {
 			t.Fatalf("got %v, want the store's error", err)
 		}
 	})
@@ -202,15 +209,15 @@ func TestChildOfConfinedSessionIsWanted(t *testing.T) {
 	f, parent := confineFixture(t)
 	f.marks.Mark(parent.ID, false)
 	child := &domain.Run{ID: "run-child", WorkspaceID: parent.WorkspaceID, MemberID: f.other.ID, ParentRunID: parent.ID}
-	if wanted, err := f.svc.Wanted(ctx, child); err != nil || wanted {
+	if wanted, err := f.conf.Wanted(ctx, child); err != nil || wanted {
 		t.Fatalf("child of a session with no sandbox row: wanted %v err %v", wanted, err)
 	}
 	f.start(t, parent.ID, "sbx-1", true, "")
-	if wanted, err := f.svc.Wanted(ctx, child); err != nil || !wanted {
+	if wanted, err := f.conf.Wanted(ctx, child); err != nil || !wanted {
 		t.Fatalf("child of a confined session: wanted %v err %v", wanted, err)
 	}
-	f.start(t, parent.ID, "sbx-2", false, carry.ReasonMachine)
-	if wanted, err := f.svc.Wanted(ctx, child); err != nil || wanted {
+	f.start(t, parent.ID, "sbx-2", false, reason.Machine)
+	if wanted, err := f.conf.Wanted(ctx, child); err != nil || wanted {
 		t.Fatalf("child of a session whose newest sandbox is unconfined: wanted %v err %v", wanted, err)
 	}
 }

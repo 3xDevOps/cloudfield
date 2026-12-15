@@ -3680,7 +3680,7 @@ CREATE TABLE carry_requests (
 	id TEXT PRIMARY KEY,
 	run_id TEXT NOT NULL,
 	workspace_id TEXT NOT NULL,
-	kind TEXT NOT NULL CHECK (kind IN ('force_push', 'merge', 'github_login', 'publish')),
+	kind TEXT NOT NULL CHECK (kind IN ('force_push', 'merge', 'github_login', 'publish', 'protected')),
 	ref TEXT NOT NULL DEFAULT '',
 	old TEXT NOT NULL DEFAULT '',
 	new TEXT NOT NULL DEFAULT '',

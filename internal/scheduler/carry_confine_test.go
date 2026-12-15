@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
@@ -82,10 +83,8 @@ func (noForge) DefaultBranch(context.Context, domain.MemberID, string) (string, 
 	return "", nil
 }
 
-func confinerOver(db *store.DB, marks marksOf) *carry.Service {
-	svc := carry.NewService(db, marks, nil)
-	svc.SetConfinement(db, noLFS{}, noForge{})
-	return svc
+func confinerOver(db *store.DB, marks marksOf) *carry.Confiner {
+	return carry.NewConfiner(carry.NewService(db, marks, nil), db, noLFS{}, noForge{})
 }
 
 // carryPlanScheduler plans sessions with the real carry decision over a
@@ -150,8 +149,8 @@ func TestHostMachineSessionIsNotConfined(t *testing.T) {
 	ws := &domain.Workspace{ID: "ws"}
 	run := &domain.Run{ID: "run-1", WorkspaceID: ws.ID, Machine: "box-2", Branch: "cloudfield/fix", BaseBranch: "main"}
 	plan, conf := startPlan(t, s, run, ws, &domain.Member{ID: "member"})
-	if plan.Egress || plan.Confined || conf.Reason != carry.ReasonMachine {
-		t.Fatalf("egress %v, confinement %+v; want no egress and reason %q", plan.Egress, conf, carry.ReasonMachine)
+	if plan.Egress || plan.Confined || conf.Reason != reason.Machine {
+		t.Fatalf("egress %v, confinement %+v; want no egress and reason %q", plan.Egress, conf, reason.Machine)
 	}
 }
 

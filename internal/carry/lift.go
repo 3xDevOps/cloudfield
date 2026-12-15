@@ -6,13 +6,14 @@ import (
 	"fmt"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // The member methods that lift a tree's merge floor and end that lift.
 const (
-	MethodLift     = "carry.lift"
-	MethodLiftUndo = "carry.lift.undo"
+	MethodLift     = protocol.MethodCarryLift
+	MethodLiftUndo = protocol.MethodCarryLiftUndo
 )
 
 // Lift lets run's tree merge its own pull requests with its owner's GitHub
@@ -22,7 +23,7 @@ func (s *Service) Lift(ctx context.Context, run domain.RunID, by Caller) error {
 	if err != nil {
 		return err
 	}
-	mode, _, _, lifted, err := s.mode(ctx, run)
+	mode, lifted, err := s.mode(ctx, run)
 	if err != nil {
 		return fmt.Errorf("%s: %w", MethodLift, err)
 	}
@@ -82,13 +83,14 @@ func (s *Service) liftCheck(ctx context.Context, method string, run domain.RunID
 	return root, owner, nil
 }
 
-// mode reads run's mark and gives its mode.
-func (s *Service) mode(ctx context.Context, run domain.RunID) (Mode, Reason, bool, bool, error) {
+// mode reads run's mark and gives its mode and whether it may merge.
+func (s *Service) mode(ctx context.Context, run domain.RunID) (mode Mode, lifted bool, err error) {
 	carried, err := s.marks.Marked(ctx, run)
 	if err != nil {
-		return ModeOff, "", false, false, fmt.Errorf("carry: read the mark of %s: %w", run, err)
+		return ModeOff, false, fmt.Errorf("carry: read the mark of %s: %w", run, err)
 	}
-	return s.modeOf(ctx, run, carried)
+	mode, _, _, lifted, err = s.modeOf(ctx, run, carried)
+	return mode, lifted, err
 }
 
 // tellTree writes note on run's timeline and sends message to each confined
@@ -105,7 +107,7 @@ func (s *Service) tellTree(ctx context.Context, run, root domain.RunID, by domai
 	errs := []error{s.sessions.Note(ctx, run, by, fmt.Sprintf(note, name))}
 	stamp := s.now().UnixNano()
 	for _, member := range tree {
-		mode, _, _, _, err := s.mode(ctx, member)
+		mode, _, err := s.mode(ctx, member)
 		if err != nil {
 			errs = append(errs, err)
 			continue
