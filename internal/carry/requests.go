@@ -357,8 +357,10 @@ func (s *Service) Owner(ctx context.Context, run domain.RunID) (domain.MemberID,
 }
 
 // Decide answers request id for by. Only the owner of the session tree,
-// whose GitHub login the request uses, may allow; anyone the caller lets
-// steer the session may deny. A request of a closed session is withdrawn.
+// whose GitHub login the request uses, may allow, and only they answer a
+// request to start the session at all; anyone the caller lets steer the
+// session may deny another request. A request of a closed session is
+// withdrawn.
 func (s *Service) Decide(ctx context.Context, runID domain.RunID, id string, allow bool, by Caller) (Request, error) {
 	const method = "run.input.respond"
 	if !by.Person {
@@ -391,7 +393,7 @@ func (s *Service) Decide(ctx context.Context, runID domain.RunID, id string, all
 	if err != nil {
 		return Request{}, err
 	}
-	if allow && by.Member != owner {
+	if (allow || RequestKind(row.Kind) == RequestStart) && by.Member != owner {
 		name, nameErr := s.sessions.Name(ctx, owner)
 		if nameErr != nil {
 			return Request{}, fmt.Errorf("carry: read member %s: %w", owner, nameErr)

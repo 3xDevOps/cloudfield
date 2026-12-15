@@ -228,8 +228,15 @@ func TestCarryRequestReachesAuthorizedResponder(t *testing.T) {
 			if _, perr := c.srv.AssistantLocal(c.member.ID).Call(t.Context(), protocol.MethodRunInputRespond, raw); perr == nil {
 				t.Fatal("the Assistant answered a carried session's request")
 			}
-			if perr := respond(bob.ID, domain.SudoDeny); perr != nil {
-				t.Fatalf("the controller says not now: %v", perr)
+			denier := bob.ID
+			if kind == carry.RequestStart {
+				if perr := respond(bob.ID, domain.SudoDeny); perr == nil || perr.Code != protocol.CodeDenied {
+					t.Fatalf("the controller keeps the session stopped = %v, want CodeDenied", perr)
+				}
+				denier = c.member.ID
+			}
+			if perr := respond(denier, domain.SudoDeny); perr != nil {
+				t.Fatalf("%s says not now: %v", denier, perr)
 			}
 			if _, still := attentionItems(t, c.testEnv, c.member.ID, protocol.AttentionListParams{})[run]; still {
 				t.Fatal("a decided request still shows")
@@ -267,6 +274,78 @@ func TestCarryRequestReachesAuthorizedResponder(t *testing.T) {
 			t.Fatalf("items %v, want one each for %v", shown, ids)
 		}
 	})
+}
+
+// TestOnlyTheOwnerAnswersAStartRequest answers a request to start a carried
+// session on each path a person or a connector answers by: run.input.respond
+// from a signed-in device, the CLI on a device with no sign-in of its own, a
+// push action, which only keeps the session stopped, and a connector, which
+// answers for nobody. Only the tree's owner's answer goes through.
+func TestOnlyTheOwnerAnswersAStartRequest(t *testing.T) {
+	c := newLiftEnv(t)
+	run := c.run.ID
+	c.carried(t, run, true, "")
+	_, bob := addMember(t, c.testEnv, "Bob", domain.RoleCollaborator, false)
+	_, ann := addMember(t, c.testEnv, "Ann", domain.RoleAdmin, false)
+	if _, _, err := c.srv.cfg.Control.Acquire(string(run), string(bob.ID), "bob-tab", false); err != nil {
+		t.Fatal(err)
+	}
+	ctxOf := func(id connIdentity) func(domain.MemberID) context.Context {
+		return func(member domain.MemberID) context.Context {
+			id.member = member
+			return context.WithValue(t.Context(), connIdentityKey{}, id)
+		}
+	}
+	for _, path := range []struct {
+		name    string
+		ctx     func(domain.MemberID) context.Context
+		options []string
+		owner   bool
+	}{
+		{"run.input.respond", ctxOf(connIdentity{device: "dev-laptop"}), []string{domain.SudoAllow, domain.SudoDeny}, true},
+		{"the CLI on an unsigned device", ctxOf(connIdentity{}), []string{domain.SudoAllow, domain.SudoDeny}, true},
+		{"a push action", ctxOf(connIdentity{device: "dev-phone"}), []string{domain.SudoDeny}, true},
+		{"a connector", ctxOf(connIdentity{connector: "conn-1", device: "dev-1",
+			scopes: []string{ConnectorScopeRead, ConnectorScopeWrite, ConnectorScopeControl}}), []string{domain.SudoAllow, domain.SudoDeny}, false},
+	} {
+		t.Run(path.name, func(t *testing.T) {
+			for _, option := range path.options {
+				id, err := c.svc.RequestStart(t.Context(), *c.run, reason.Machine)
+				if err != nil {
+					t.Fatal(err)
+				}
+				answer := func(member domain.MemberID) *protocol.Error {
+					raw, _ := json.Marshal(protocol.RunInputRespondParams{RunID: string(run), RequestID: id, OptionID: option})
+					_, perr := c.srv.dispatch(path.ctx(member), member, protocol.MethodRunInputRespond, raw)
+					return perr
+				}
+				for _, who := range []*domain.Member{bob, ann} {
+					if perr := answer(who.ID); perr == nil || path.owner && perr.Code != protocol.CodeDenied {
+						t.Fatalf("%s answers %s = %v, want a refusal", who.DisplayName, option, perr)
+					}
+				}
+				perr := answer(c.member.ID)
+				switch {
+				case path.owner && perr != nil:
+					t.Fatalf("the owner answers %s: %v", option, perr)
+				case !path.owner && perr == nil:
+					t.Fatalf("the owner answers %s through %s, want a refusal", option, path.name)
+				}
+				row, err := c.db.GetCarryRequest(t.Context(), id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if answered := row.State != string(carry.RequestWaiting); answered != path.owner || answered && row.DecidedBy != c.member.ID {
+					t.Fatalf("request %+v after the answers, want it answered by the owner only on a path that answers", row)
+				}
+				if !path.owner {
+					if _, err = c.svc.Decide(t.Context(), run, id, false, carry.Caller{Member: c.member.ID, Device: "dev-laptop", Person: true}); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+		})
+	}
 }
 
 func TestCarryAttentionShowsBoundTarget(t *testing.T) {
