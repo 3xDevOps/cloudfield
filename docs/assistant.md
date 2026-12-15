@@ -503,6 +503,17 @@ session content; start a new conversation in Cloudfield to ask from <connector>`
 and a connector prompt already queued fails with that error when its turn
 comes.
 
+**Files** (`aether_session_files`): a directory's entries, a file, or every
+path, from a session's checkout or a workspace's base branch, and a session's
+branch, head, upstream branch and changed files. A file reads in pages of
+24 KiB, a directory in pages of 200 entries, and the path list in pages of 500.
+Git status gives no remote URL and no command output. Searching file contents
+and diffs are not offered.
+
+**Evidence** (`aether_session_evidence`): a session's evidence packets, then one
+packet's changed files, sources, capture details, expiry, objective,
+verification notes and open facts; not its patch or transcript.
+
 ## Approve an action
 
 An action that asks waits for you. The panel shows a card, **Approve this
