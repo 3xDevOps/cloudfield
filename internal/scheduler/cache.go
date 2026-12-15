@@ -201,8 +201,18 @@ func (s *Scheduler) CacheRetentions(ctx context.Context) (map[string]CacheRetent
 	return out, ownerErr
 }
 
-func (s *Scheduler) touchRunCache(member domain.MemberID) {
-	s.touchCache(member, memberhome.CachePoolRuns)
+// runCachePool is the pool of its member's caches run's sandbox uses: the
+// workspace's carried pool while the sandbox is confined, else the runs
+// pool. Every place that picks a run's pool goes through it.
+func (s *Scheduler) runCachePool(run domain.RunID, ws domain.WorkspaceID) string {
+	if s.sandboxConfined(run) {
+		return memberhome.CarriedCachePool(ws)
+	}
+	return memberhome.CachePoolRuns
+}
+
+func (s *Scheduler) touchRunCache(member domain.MemberID, run domain.RunID, ws domain.WorkspaceID) {
+	s.touchCache(member, s.runCachePool(run, ws))
 }
 func (s *Scheduler) touchTerminalCache(member domain.MemberID) {
 	s.touchCache(member, memberhome.CachePoolTerminal)
@@ -427,7 +437,10 @@ func (s *Scheduler) sweepCaches(ctx context.Context, pressure bool) {
 		if ctx.Err() != nil {
 			return
 		}
-		used := bytes[cacheKey(member, memberhome.CachePoolRuns)] + bytes[cacheKey(member, memberhome.CachePoolTerminal)]
+		var used uint64
+		for _, pool := range pools {
+			used += bytes[cacheKey(member, pool)]
+		}
 		excess := uint64(math.MaxUint64)
 		if !pressure {
 			if used <= memberCacheCap {

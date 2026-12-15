@@ -22,6 +22,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/adapter"
 	"github.com/3xDevOps/cloudfield/internal/assistant"
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
+	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/carry/endpoint"
 	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/connector"
 	"github.com/3xDevOps/cloudfield/internal/control"
@@ -254,6 +256,8 @@ type Server struct {
 	gitView   *gitengine.View
 	pty       *ptyhost.Host
 	sched     *scheduler.Scheduler
+	carry     *carry.Service
+	carryGit  *endpoint.Handler
 	disk      *storageGauge
 	signing   *signing.Service
 	assistant *assistant.Service
@@ -589,6 +593,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	}); err != nil {
 		return nil, err
 	}
+	s.carry = s.newCarry()
 	s.disk = newStorageGauge(Deps{DataDir: cfg.DataDir, Spares: s.db.WithSpares(), Runs: s.sched, Runtime: s.rt})
 	authMu := &ctxlock.Mutex{}
 	if s.evidence, err = evidence.New(evidence.Config{
@@ -627,6 +632,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		Git:             lazyGit{s.git},
 		PTY:             s.pty,
 		Runs:            s.sched,
+		Carry:           s.carry,
 		Recovered:       s.sched.RecoveryReady(),
 		Control:         s.control,
 		Homes:           homes,
@@ -695,6 +701,12 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		Assistant:  s.assistant,
 		Memory:     mem,
 	}); err != nil {
+		return nil, err
+	}
+	if err = s.wireCarry(&sshCfg); err != nil {
+		return nil, err
+	}
+	if err = s.wireCarryEndpoint(cfg, &sshCfg.Services); err != nil {
 		return nil, err
 	}
 	rooms := sshCfg.Services.Rooms
@@ -988,6 +1000,7 @@ func (s *Server) Run(ctx context.Context) error {
 	if err := s.startServices(ctx); err != nil {
 		return errors.Join(err, s.Close())
 	}
+	s.carryGit.Start(ctx)
 	// Before the Assistant resumes: a call it then makes is not one a
 	// restart cut off.
 	if _, err := s.db.UncertainDelegateActions(ctx, time.Now()); err != nil {
@@ -1090,6 +1103,7 @@ func (s *Server) Run(ctx context.Context) error {
 			slog.Warn("server: compact stored overlap events; the next start resumes", "error", err)
 		}
 	}()
+	wg.Go(func() { s.showCarryRequests(runCtx) })
 	wg.Add(1)
 	go func() {
 		defer wg.Done()

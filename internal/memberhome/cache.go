@@ -181,7 +181,11 @@ func (m *Manager) ReadCache(member domain.MemberID, pool string) (CacheInfo, err
 	return info, nil
 }
 
-// ListCaches lists both pools, including metadata-only retry markers, without
+// CarriedCachePool names the pool the confined sessions of one member in
+// workspace ws share, and no other sandbox mounts.
+func CarriedCachePool(ws domain.WorkspaceID) string { return disk.CarriedCachePrefix + string(ws) }
+
+// ListCaches lists every pool, including metadata-only retry markers, without
 // creating roots or refreshing activity. Unsafe entries remain explicit.
 func (m *Manager) ListCaches() ([]CacheInfo, error) {
 	members, err := cacheRootMembers(m.cacheRoot)
@@ -190,7 +194,11 @@ func (m *Manager) ListCaches() ([]CacheInfo, error) {
 	}
 	var result []CacheInfo
 	for _, member := range members {
-		for _, pool := range []string{CachePoolRuns, CachePoolTerminal} {
+		carried, err := m.carriedCachePools(member)
+		if err != nil {
+			result = append(result, CacheInfo{Member: member, Pool: disk.CarriedCachePrefix, MetadataError: "carried cache pools cannot be listed"})
+		}
+		for _, pool := range append([]string{CachePoolRuns, CachePoolTerminal}, carried...) {
 			info, err := m.ReadCache(member, pool)
 			if errors.Is(err, fs.ErrNotExist) {
 				continue
@@ -202,6 +210,28 @@ func (m *Manager) ListCaches() ([]CacheInfo, error) {
 		}
 	}
 	return result, nil
+}
+
+func (m *Manager) carriedCachePools(member domain.MemberID) ([]string, error) {
+	root, err := openManagedRoot(filepath.Join(m.cacheRoot, string(member)), false)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("memberhome: cannot inspect cache pools: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	entries, err := cacheDirectoryEntries(root)
+	if err != nil {
+		return nil, fmt.Errorf("memberhome: cannot inspect cache pools: %w", err)
+	}
+	var pools []string
+	for _, entry := range entries {
+		if name := entry.Name(); strings.HasPrefix(name, disk.CarriedCachePrefix) && disk.CachePoolName(name) {
+			pools = append(pools, name)
+		}
+	}
+	return pools, nil
 }
 
 // CacheMembers discovers durable retry owners from both roots, including
@@ -382,7 +412,7 @@ func (m *Manager) openCachePool(member domain.MemberID, pool string, create bool
 	if err := validateMemberID(string(member)); err != nil {
 		return nil, fmt.Errorf("memberhome: invalid cache member: %w", err)
 	}
-	if pool != CachePoolRuns && pool != CachePoolTerminal {
+	if !disk.CachePoolName(pool) {
 		return nil, fmt.Errorf("memberhome: invalid cache pool")
 	}
 	root, err := openManagedRoot(m.cacheRoot, create)

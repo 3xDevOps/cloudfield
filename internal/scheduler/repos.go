@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/mirror"
@@ -62,6 +63,7 @@ func (s *Scheduler) createCheckouts(ctx context.Context, run *domain.Run, ws *do
 	// On a server that is not root, sessions run as the server's own user, so
 	// isolated checkouts get their own object copy too.
 	copyObjects := run.Permission != domain.PermissionIsolated || serverUnprivileged
+	confined := s.sandboxConfined(run.ID)
 	errs := make([]error, 1+len(run.Extras))
 	var wg sync.WaitGroup
 	wg.Go(func() {
@@ -70,17 +72,17 @@ func (s *Scheduler) createCheckouts(ctx context.Context, run *domain.Run, ws *do
 			return
 		}
 		if named != "" {
-			checkout, branch, errs[0] = s.cfg.Git.CreateNamedRunCheckoutAt(ctx, ws.ID, run.ID, run.BaseCommit, run.BaseBranch, named, ws.Origin, copyObjects)
+			checkout, branch, errs[0] = s.cfg.Git.CreateNamedRunCheckoutAt(ctx, ws.ID, run.ID, run.BaseCommit, run.BaseBranch, named, carry.Origin(ws, confined), copyObjects)
 			return
 		}
-		checkout, branch, errs[0] = s.cfg.Git.CreateRunCheckoutAt(ctx, ws.ID, run.ID, run.BaseCommit, run.BaseBranch, ws.BranchPrefix, run.Task, ws.Origin, copyObjects)
+		checkout, branch, errs[0] = s.cfg.Git.CreateRunCheckoutAt(ctx, ws.ID, run.ID, run.BaseCommit, run.BaseBranch, ws.BranchPrefix, run.Task, carry.Origin(ws, confined), copyObjects)
 	})
 	for i := range run.Extras {
 		extra := &run.Extras[i]
 		wg.Go(func() {
 			extraWS, extraErr := s.cfg.Store.GetWorkspace(ctx, extra.WorkspaceID)
 			if extraErr == nil {
-				extra.Worktree, extra.Branch, extraErr = s.cfg.Git.CreateRunCheckoutAt(ctx, extra.WorkspaceID, extra.Key, extra.BaseCommit, extra.BaseBranch, extraWS.BranchPrefix, run.Task, extraWS.Origin, copyObjects)
+				extra.Worktree, extra.Branch, extraErr = s.cfg.Git.CreateRunCheckoutAt(ctx, extra.WorkspaceID, extra.Key, extra.BaseCommit, extra.BaseBranch, extraWS.BranchPrefix, run.Task, carry.Origin(extraWS, confined), copyObjects)
 			}
 			if extraErr != nil {
 				extraErr = fmt.Errorf("repo %q (workspace %s): %w", extra.Name, extra.WorkspaceID, extraErr)

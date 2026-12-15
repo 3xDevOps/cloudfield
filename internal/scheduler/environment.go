@@ -14,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/envname"
@@ -67,8 +68,15 @@ type EnvironmentPlan struct {
 	LoginID     domain.LoginID
 	// SecretEnv names the workspace secrets in Env.
 	SecretEnv []string
+	// Egress is OwnEgress or Confined; OwnEgress is the run's own egress
+	// control, from its workspace or an Isolated login.
 	Egress    bool
+	OwnEgress bool
 	Sudo      bool
+	// Confined is a carried session's sandbox started with no forge login
+	// in its view; Emptied names the variables set empty.
+	Confined bool
+	Emptied  []string
 	// Programs are the agent programs a session VM may load from disks of
 	// their own.
 	Programs []runtime.Program
@@ -161,6 +169,7 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 	}
 	user = sessionUser(user)
 	isolated := purpose == EnvironmentPurposeRun && run != nil && run.Permission == domain.PermissionIsolated
+	confined := purpose == EnvironmentPurposeRun && run != nil && s.sandboxConfined(run.ID)
 	var setupScript string
 	var secrets map[string]string
 	if ws != nil {
@@ -180,7 +189,7 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 		}
 	}
 	if run != nil {
-		if err := harness.MergeEnv(env, profile.ModelLaunchEnv(run.Model)); err != nil {
+		if err = harness.MergeEnv(env, profile.ModelLaunchEnv(run.Model)); err != nil {
 			return nil, fmt.Errorf("scheduler: apply the session's model over the workspace variables: %w", err)
 		}
 	}
@@ -197,25 +206,49 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 		SetupScript: setupScript,
 		SecretEnv:   slices.DeleteFunc(slices.Sorted(maps.Keys(secrets)), ServerSets),
 		User:        user, Home: home,
-		Egress: purpose == EnvironmentPurposeRun && (ws.Environment.Egress.On || isolated),
-		Sudo:   purpose == EnvironmentPurposeTerminal || (run != nil && run.Permission == domain.PermissionRoot),
+		Sudo: purpose == EnvironmentPurposeTerminal || (run != nil && run.Permission == domain.PermissionRoot),
+	}
+	plan.OwnEgress = purpose == EnvironmentPurposeRun && (ws.Environment.Egress.On || isolated)
+	plan.Egress = plan.OwnEgress || purpose == EnvironmentPurposeRun && confined
+	plan.Confined = confined
+	var agentLogins []string
+	if confined {
+		if agentLogins, err = profile.LoginPaths(); err != nil {
+			return nil, fmt.Errorf("scheduler: %w", err)
+		}
 	}
 	var nestings map[string]string
-	if s.cfg.Homes != nil {
+	if s.cfg.Homes == nil {
+		view, viewErr := carry.HomeView("", "", env, confined, agentLogins)
+		if viewErr != nil {
+			return nil, fmt.Errorf("scheduler: %w", viewErr)
+		}
+		plan.Emptied = view.Emptied
+		confineGitConfig(env, home, confined)
+	} else {
 		homePath, pathErr := s.cfg.Homes.Path(member.ID)
 		if pathErr != nil {
 			return nil, fmt.Errorf("scheduler: resolve member home: %w", pathErr)
 		}
 		homeMount := runtime.Mount{HostPath: homePath, ContainerPath: home}
-		if isolated {
+		upper := ""
+		if isolated || confined {
 			var overlayErr error
 			if homeMount.Overlay, overlayErr = s.ensureOverlay(run.ID, "home"); overlayErr != nil {
 				return nil, overlayErr
 			}
+			upper = s.homeUpper(run.ID)
 		}
+		view, viewErr := carry.HomeView(homePath, upper, env, confined, agentLogins)
+		if viewErr != nil {
+			return nil, fmt.Errorf("scheduler: %w", viewErr)
+		}
+		plan.Emptied = view.Emptied
+		confineGitConfig(env, home, confined)
+		homeMount.Hidden = strings.Join(view.Hidden, "\n")
 		plan.Mounts = append(plan.Mounts, homeMount)
 		var install []runtime.Mount
-		if isolated && !run.AccountLogin.Added() && (run.AccountMemberID == "" || run.AccountMemberID == member.ID) {
+		if (isolated || view.Overlay) && !run.AccountLogin.Added() && (run.AccountMemberID == "" || run.AccountMemberID == member.ID) {
 			logins, loginErr := ownLoginFiles(s.cfg.Homes, member.ID, profile, homePath, home)
 			if loginErr != nil {
 				return nil, loginErr
@@ -283,9 +316,13 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 			}
 			plan.Mounts = append(plan.Mounts, logins...)
 		}
-		pins, err := s.pinnedLogins(ctx, member.ID, homePath, home, plan.Mounts, isolated)
+		pins, err := s.pinnedLogins(ctx, member.ID, homePath, home, plan.Mounts, isolated || view.Overlay)
 		if err != nil {
 			return nil, err
+		}
+		if view.Overlay {
+			// A confined home writes through only the agent's own logins.
+			pins = slices.DeleteFunc(pins, func(m runtime.Mount) bool { return !slices.Contains(agentLogins, m.Subpath) })
 		}
 		plan.Mounts = append(plan.Mounts, pins...)
 		if purpose == EnvironmentPurposeRun && run != nil && s.sessionVMs() {
@@ -302,9 +339,9 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 				return nil, brokerErr
 			}
 			plan.Mounts = append(plan.Mounts, broker)
-			// An isolated session's writes stay in its overlay, so it does not
-			// share the home's omp plugins and sessions.
-			if !isolated {
+			// An isolated or confined session's writes stay in its overlay, so
+			// it does not share the home's omp plugins and sessions.
+			if !isolated && !view.Overlay {
 				shared, sharedErr := s.ompSharedMounts(member.ID, homePath, home)
 				if sharedErr != nil {
 					return nil, sharedErr
@@ -316,9 +353,12 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 		for _, m := range plan.Mounts[1:] {
 			nestings[m.ContainerPath] = home
 		}
-		pool := "runs"
-		if purpose != EnvironmentPurposeRun {
-			pool = "terminal"
+		pool := memberhome.CachePoolTerminal
+		if purpose == EnvironmentPurposeRun {
+			pool = memberhome.CachePoolRuns
+			if confined {
+				pool = s.runCachePool(run.ID, ws.ID)
+			}
 		}
 		// A sign-in gets no cache: its container is no cache pool's owner, so
 		// collection could remove a pool it mounted.
@@ -351,7 +391,8 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 		case purpose == EnvironmentPurposeLogin:
 		case purpose == EnvironmentPurposeTerminal:
 			scratch = terminalScratchName(member.ID)
-		case isolated:
+		case isolated || confined:
+			// Beside the home overlay's layers, never over them.
 			scratch = filepath.Join(string(run.ID), "tmp")
 		case run != nil && run.ID != "":
 			scratch = string(run.ID)
@@ -539,6 +580,9 @@ func (s *Scheduler) harnessEnvironment(ctx context.Context, run *domain.Run, pro
 	if err := harness.MergeEnv(env, profile.ModelLaunchEnv(model)); err != nil {
 		return nil, fmt.Errorf("scheduler: apply the session's model over the workspace variables: %w", err)
 	}
+	if _, err := carry.HomeView("", "", env, s.sandboxConfined(run.ID), nil); err != nil {
+		return nil, fmt.Errorf("scheduler: %w", err)
+	}
 	return env, nil
 }
 
@@ -699,6 +743,24 @@ func (s *Scheduler) loginMounts(ctx context.Context, launcher, account domain.Me
 		mounts = append(mounts, m)
 	}
 	return mounts, nil
+}
+
+// confineGitConfig points a confined sandbox's git at the home's own
+// .gitconfig, which holds the member's identity and signing settings: an
+// empty GIT_CONFIG_GLOBAL would leave git no global configuration at all.
+func confineGitConfig(env map[string]string, home string, confined bool) {
+	if confined {
+		env["GIT_CONFIG_GLOBAL"] = path.Join(home, ".gitconfig")
+	}
+}
+
+// sandboxConfined is the confinement decided for run's sandbox now
+// starting; a run the scheduler does not supervise is unconfined.
+func (s *Scheduler) sandboxConfined(run domain.RunID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry := s.runs[run]
+	return entry != nil && entry.confined.Confined
 }
 
 // pinned marks a login file mounted over its own path as MountPinned when

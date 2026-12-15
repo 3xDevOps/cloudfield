@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -82,7 +83,7 @@ func TestStartServesTheHomeFromAUnitOfItsOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got config
-	if err = json.Unmarshal(raw, &got); err != nil || got.MinFree != 1<<30 || !slices.Equal(got.Home.Shares, cfg.Shares) || got.Home.UID != 1000 {
+	if err = json.Unmarshal(raw, &got); err != nil || got.MinFree != 1<<30 || !reflect.DeepEqual(got.Home.Shares, cfg.Shares) || got.Home.UID != 1000 {
 		t.Errorf("config = %s, %v", raw, err)
 	}
 

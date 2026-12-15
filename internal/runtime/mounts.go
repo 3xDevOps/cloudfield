@@ -162,6 +162,9 @@ func ValidateMounts(mounts []Mount, policy MountPolicy) error {
 				return fmt.Errorf("runtime: mount %d: %w", i, err)
 			}
 		}
+		if err := validateHidden(m); err != nil {
+			return fmt.Errorf("runtime: mount %d: %w", i, err)
+		}
 		if worktreeHost != "" && (mounted == worktreeHost ||
 			withinHost(mounted, worktreeHost) || withinHost(worktreeHost, mounted)) {
 			return fmt.Errorf("runtime: mount %d: source %q collides with the worktree checkout %q", i, m.HostPath, policy.WorktreeHostPath)
