@@ -109,6 +109,16 @@ func connectionName(owner, instance string) string {
 	return "cloudfield-connection-" + owner + "-" + instance
 }
 
+// ConnectionCreateError requires a bounded instance lookup while the caller
+// retains its reservation. The create request can end before publication.
+type ConnectionCreateError struct {
+	Cause     error
+	Reconcile func(context.Context) error
+}
+
+func (e *ConnectionCreateError) Error() string { return e.Cause.Error() }
+func (e *ConnectionCreateError) Unwrap() error { return e.Cause }
+
 // StartConnection returns the attached stdio stream. Closing it removes the
 // container. A partial start reports removal separately from the start error.
 func (d *Docker) StartConnection(ctx context.Context, owner, id string) (io.ReadWriteCloser, error, error) {
@@ -143,15 +153,14 @@ func (d *Docker) StartConnection(ctx context.Context, owner, id string) (io.Read
 		if cerrdefs.IsInvalidArgument(err) || cerrdefs.IsNotFound(err) || cerrdefs.IsConflict(err) || cerrdefs.IsPermissionDenied(err) || cerrdefs.IsUnauthorized(err) {
 			return nil, startErr, nil
 		}
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-		defer cancel()
-		return nil, startErr, d.removeConnections(cleanup, owner, instance)
+		return nil, &ConnectionCreateError{
+			Cause: startErr,
+			Reconcile: func(lookup context.Context) error {
+				return d.removeConnections(lookup, owner, instance)
+			},
+		}, nil
 	}
-	remove := func() error {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-		defer cancel()
-		return d.Destroy(cleanup, ID(created.ID))
-	}
+	remove := func() error { return d.removeConnection(ctx, created.ID) }
 	if len(created.Warnings) != 0 {
 		return nil, fmt.Errorf("runtime: offline MCP container configuration: %s", strings.Join(created.Warnings, ", ")), remove()
 	}
@@ -215,15 +224,22 @@ func (d *Docker) SweepConnections(ctx context.Context, owner string) error {
 	return d.removeConnections(ctx, owner, "")
 }
 
+func (d *Docker) removeConnection(ctx context.Context, id string) error {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	return d.Destroy(cleanup, ID(id))
+}
+
 func (d *Docker) removeConnections(ctx context.Context, owner, instance string) error {
 	instanceFilter := labelConnectionInstance
 	if instance != "" {
 		instanceFilter += "=" + instance
 	}
 	filters := make(client.Filters).Add("label", labelManaged+"=true", labelConnectionOwner+"="+owner, instanceFilter)
-	for attempt := 0; ; attempt++ {
+	delay := 25 * time.Millisecond
+	for {
 		list, err := d.cli.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: filters})
-		if err != nil {
+		if err != nil && instance == "" {
 			return fmt.Errorf("runtime: list offline MCP containers: %w", err)
 		}
 		var result error
@@ -235,23 +251,19 @@ func (d *Docker) removeConnections(ctx context.Context, owner, instance string) 
 				tag == "" || instance != "" && tag != instance || !slices.Contains(c.Names, "/"+connectionName(owner, tag)) {
 				continue
 			}
-			err := d.Destroy(ctx, ID(c.ID))
 			if instance != "" {
-				return err
+				return d.removeConnection(ctx, c.ID)
 			}
-			result = errors.Join(result, err)
+			result = errors.Join(result, d.Destroy(ctx, ID(c.ID)))
 		}
 		if instance == "" {
 			return result
 		}
-		// The engine can publish a container after the create request ends.
-		if attempt == 4 {
-			return fmt.Errorf("runtime: could not confirm removal of %s", connectionName(owner, instance))
-		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(25 * time.Millisecond << attempt):
+			return fmt.Errorf("runtime: reconcile %s: %w", connectionName(owner, instance), errors.Join(ctx.Err(), err))
+		case <-time.After(delay):
+			delay = min(2*delay, time.Second)
 		}
 	}
 }

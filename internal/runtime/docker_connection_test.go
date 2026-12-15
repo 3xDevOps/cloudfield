@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
@@ -49,6 +50,13 @@ func connectionDocker(t *testing.T, handle http.HandlerFunc) *Docker {
 	return &Docker{cli: cli}
 }
 
+func TestConnectionStdioMissingSystemdSlice(t *testing.T) {
+	parent, err := connectionParent(t.TempDir(), "systemd", "2")
+	if parent != "" || !errors.Is(err, ErrConnectionDocker) || !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("parent %q, expected active slice check: %v", parent, err)
+	}
+}
+
 func TestConnectionStdioNoSwapParent(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "aether.slice", "aether-connections.slice")
@@ -59,7 +67,6 @@ func TestConnectionStdioNoSwapParent(t *testing.T) {
 		{"cgroupfs", "2", "", "/aether"},
 		{"cgroupfs", "1", "", ""},
 		{"other", "2", "", ""},
-		{"systemd", "2", "", ""},
 		{"systemd", "2", "max", ""},
 		{"systemd", "2", "4096", ""},
 		{"systemd", "2", "0", "aether-connections.slice"},
@@ -235,6 +242,8 @@ func TestConnectionStdioReconcilesCanceledCreate(t *testing.T) {
 		t.Run(outcome, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
+			lookup, stop := context.WithCancel(t.Context())
+			defer stop()
 			var pending atomic.Pointer[container.Summary]
 			var lists, removed atomic.Int32
 			d := connectionDocker(t, func(w http.ResponseWriter, r *http.Request) {
@@ -254,6 +263,9 @@ func TestConnectionStdioReconcilesCanceledCreate(t *testing.T) {
 					cancel()
 				case strings.HasSuffix(r.URL.Path, "/containers/json"):
 					if lists.Add(1) == 1 || outcome == "unconfirmed" {
+						if lists.Load() == 2 {
+							stop()
+						}
 						_, _ = io.WriteString(w, "[]")
 						return
 					}
@@ -267,13 +279,80 @@ func TestConnectionStdioReconcilesCanceledCreate(t *testing.T) {
 				}
 			})
 			stream, err, cleanup := d.StartConnection(ctx, "ours", connectionTestID)
-			if stream != nil || err == nil || lists.Load() < 2 {
-				t.Fatalf("start %v, reconciliation lists %d", err, lists.Load())
+			var uncertain *ConnectionCreateError
+			if stream != nil || !errors.As(err, &uncertain) || cleanup != nil {
+				t.Fatalf("start %v, cleanup %v", err, cleanup)
+			}
+			cleanup = uncertain.Reconcile(lookup)
+			if lists.Load() < 2 {
+				t.Fatalf("reconciliation lists %d", lists.Load())
 			}
 			if outcome == "published" && (cleanup != nil || removed.Load() != 1) ||
 				outcome == "unconfirmed" && (cleanup == nil || removed.Load() != 0) {
 				t.Fatalf("cleanup %v, removals %d", cleanup, removed.Load())
 			}
 		})
+	}
+}
+
+func TestConnectionStdioLateCreateAfterEmptyRetry(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	lookup, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
+	var pending atomic.Pointer[container.Summary]
+	var misses, removed atomic.Int32
+	var published atomic.Bool
+	ready := make(chan struct{})
+	d := connectionDocker(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/images/"+connectionTestID+"/json"):
+			_, _ = fmt.Fprintf(w, `{"Id":%q,"Config":{"Cmd":["/mcp"]}}`, connectionTestID)
+		case strings.HasSuffix(r.URL.Path, "/containers/create"):
+			var cfg container.Config
+			if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
+				t.Error(err)
+			}
+			pending.Store(&container.Summary{ID: "late", Names: []string{"/" + r.URL.Query().Get("name")}, Labels: cfg.Labels})
+			cancel()
+		case strings.HasSuffix(r.URL.Path, "/containers/json"):
+			if !strings.Contains(r.URL.Query().Get("filters"), labelConnectionInstance+"=") {
+				_, _ = io.WriteString(w, "[]")
+			} else if !published.Load() {
+				if misses.Add(1) == 5 {
+					close(ready)
+				}
+				_, _ = io.WriteString(w, "[]")
+			} else {
+				_ = json.NewEncoder(w).Encode([]*container.Summary{pending.Load()})
+			}
+		case r.Method == "DELETE" && strings.HasSuffix(r.URL.Path, "/containers/late") && r.URL.Query().Get("force") == "1":
+			removed.Add(1)
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Errorf("unexpected request: %s", r.URL)
+			http.NotFound(w, r)
+		}
+	})
+	_, err, _ := d.StartConnection(ctx, "ours", connectionTestID)
+	var uncertain *ConnectionCreateError
+	if !errors.As(err, &uncertain) {
+		t.Fatalf("start: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- uncertain.Reconcile(lookup) }()
+	select {
+	case <-ready:
+	case err := <-done:
+		t.Fatalf("expected instance lookup: %v", err)
+	case <-lookup.Done():
+		t.Fatal(lookup.Err())
+	}
+	if err := d.SweepConnections(lookup, "ours"); err != nil {
+		t.Fatal(err)
+	}
+	published.Store(true)
+	if err := <-done; err != nil || removed.Load() != 1 {
+		t.Fatalf("reconcile %v, removals %d", err, removed.Load())
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -32,6 +33,7 @@ var stdioID = "sha256:" + strings.Repeat("1", 64)
 type stdioFake struct {
 	starter   func(net.Conn)
 	starts    atomic.Int32
+	startErr  error
 	cleanup   error
 	closeWait <-chan struct{}
 }
@@ -61,6 +63,9 @@ func (f *stdioFake) StartConnection(_ context.Context, owner, id string) (io.Rea
 		return nil, errors.New("identity"), nil
 	}
 	f.starts.Add(1)
+	if f.startErr != nil {
+		return nil, f.startErr, nil
+	}
 	a, b := net.Pipe()
 	go func() {
 		defer func() { _ = b.Close() }()
@@ -650,4 +655,74 @@ func TestConnectionImagePickerWithoutLocalImages(t *testing.T) {
 		_, err := s.Images(t.Context(), &domain.Member{ID: "member", Role: domain.RoleCollaborator})
 		wantStdioError(t, err, "stdio_access")
 	}
+}
+
+func TestConnectionStdioReservesUntilCreateSettles(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		release := make(chan struct{})
+		f := &stdioFake{starter: func(net.Conn) {}, startErr: &runtime.ConnectionCreateError{
+			Cause: context.Canceled,
+			Reconcile: func(ctx context.Context) error {
+				if deadline, ok := ctx.Deadline(); !ok || deadline.Sub(start) != 30*time.Second {
+					t.Errorf("lookup deadline %v", deadline)
+				}
+				select {
+				case <-release:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			},
+		}}
+		s, _ := stdioFixture(t, f)
+		s.sweep = func(context.Context, string) error {
+			t.Error("sweep requires idle instance lookups")
+			return nil
+		}
+		run := func() (error, error) {
+			return s.Run(t.Context(), "a", stdioID, stdioAllowed, func(context.Context, mcp.Transport) error { return nil })
+		}
+		err, cleanup := run()
+		wantStdioError(t, err, "stdio_start")
+		if cleanup != nil || !time.Now().Equal(start) {
+			t.Fatalf("expected prompt start result, cleanup %v", cleanup)
+		}
+		synctest.Wait()
+		wantStdioError(t, s.Sweep(t.Context()), "stdio_capacity")
+		err, _ = run()
+		wantStdioError(t, err, "stdio_capacity")
+		close(release)
+		synctest.Wait()
+		f.startErr = nil
+		if err, cleanup := run(); err != nil || cleanup != nil || f.starts.Load() != 2 {
+			t.Fatalf("admission %v cleanup %v starts %d", err, cleanup, f.starts.Load())
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestConnectionStdioCompletedRetryErrorReachesOperator(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var logs bytes.Buffer
+		previous := slog.Default()
+		slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+		defer slog.SetDefault(previous)
+		removeErr := errors.New("remove result")
+		retryErr := errors.New("sweep result")
+		s, _ := stdioFixture(t, &stdioFake{starter: func(net.Conn) {}, cleanup: removeErr})
+		s.sweep = func(context.Context, string) error { return retryErr }
+		use := func(context.Context, mcp.Transport) error { return nil }
+		if err, cleanup := s.Run(t.Context(), "a", stdioID, stdioAllowed, use); err != nil || !errors.Is(cleanup, removeErr) {
+			t.Fatalf("operation %v cleanup %v", err, cleanup)
+		}
+		err, _ := s.Run(t.Context(), "a", stdioID, stdioAllowed, use)
+		wantStdioError(t, err, "stdio_capacity")
+		synctest.Wait()
+		if err := s.Close(); !errors.Is(err, retryErr) && !strings.Contains(logs.String(), retryErr.Error()) {
+			t.Fatalf("close %v, operator log %q", err, logs.String())
+		}
+	})
 }

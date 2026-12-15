@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -86,7 +87,6 @@ type Stdio struct {
 	retained       map[domain.MemberID]bool
 	sweeping       context.CancelFunc
 	startupPending bool
-	retryErr       error
 	closed         bool
 	wg             sync.WaitGroup
 	shutdownErr    error
@@ -127,14 +127,14 @@ func (s *Stdio) Sweep(ctx context.Context) error {
 		return stdioError("stdio_capacity", nil)
 	}
 	s.startupPending = true
-	run := s.reserveSweepLocked(ctx)
+	run := s.reserveSweepLocked(ctx, false)
 	s.mu.Unlock()
 	return run()
 }
 
 // A sweep covers the entire owner. Reserve the idle engine before
 // releasing the admission lock, including for background retries.
-func (s *Stdio) reserveSweepLocked(ctx context.Context) func() error {
+func (s *Stdio) reserveSweepLocked(ctx context.Context, background bool) func() error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	s.sweeping = cancel
 	s.wg.Add(1)
@@ -144,7 +144,6 @@ func (s *Stdio) reserveSweepLocked(ctx context.Context) func() error {
 		err := s.sweep(ctx, s.owner)
 		s.mu.Lock()
 		s.sweeping = nil
-		s.retryErr = err
 		if s.closed {
 			s.shutdownErr = errors.Join(s.shutdownErr, err)
 		}
@@ -153,6 +152,9 @@ func (s *Stdio) reserveSweepLocked(ctx context.Context) func() error {
 			s.startupPending = false
 		}
 		s.mu.Unlock()
+		if background && err != nil {
+			slog.Error("connections: sweep local containers", "error", err)
+		}
 		return err
 	}
 }
@@ -267,17 +269,16 @@ func (s *Stdio) Run(ctx context.Context, member domain.MemberID, imageID string,
 	}
 	if s.sweeping != nil || s.startupPending || s.active[member] != nil || s.retained[member] || len(s.active)+len(s.retained) >= 4 {
 		if s.sweeping == nil && len(s.active) == 0 && s.sweep != nil {
-			retry := s.reserveSweepLocked(context.WithoutCancel(ctx))
+			retry := s.reserveSweepLocked(context.WithoutCancel(ctx), true)
 			go retry()
 		}
-		cleanupErr = s.retryErr
 		s.mu.Unlock()
-		return stdioError("stdio_capacity", nil), cleanupErr
+		return stdioError("stdio_capacity", nil), nil
 	}
 	s.active[member] = cancel
 	s.wg.Add(1)
 	s.mu.Unlock()
-	defer func() {
+	finish := func(cleanupErr error) {
 		s.mu.Lock()
 		delete(s.active, member)
 		if cleanupErr != nil {
@@ -288,6 +289,23 @@ func (s *Stdio) Run(ctx context.Context, member domain.MemberID, imageID string,
 		}
 		s.mu.Unlock()
 		s.wg.Done()
+	}
+	var pending *runtime.ConnectionCreateError
+	defer func() {
+		if pending == nil {
+			finish(cleanupErr)
+			return
+		}
+		// Transfer this operation's slot and wait-group entry to the lookup.
+		go func() {
+			lookup, stop := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer stop()
+			err := pending.Reconcile(lookup)
+			if err != nil {
+				slog.Error("connections: reconcile local container", "error", err)
+			}
+			finish(err)
+		}()
 	}()
 	authorize := func() error {
 		err := check(ctx)
@@ -314,6 +332,7 @@ func (s *Stdio) Run(ctx context.Context, member domain.MemberID, imageID string,
 	}
 	stream, err, cleanup := s.docker.StartConnection(ctx, s.owner, imageID)
 	if err != nil {
+		pending, _ = errors.AsType[*runtime.ConnectionCreateError](err)
 		switch {
 		case ctx.Err() != nil:
 			return stdioCanceled(ctx), cleanup
