@@ -20,11 +20,15 @@ func (c *serverCards) Call(ctx context.Context, method string, params json.RawMe
 	switch method {
 	case protocol.MethodDailyCheckoutCard:
 		raw, _ := json.Marshal(protocol.DailyCheckoutCardResult{Params: c.pinned, Card: c.card})
-		c.fakeCaller.Call(ctx, method, params)
+		if _, perr := c.fakeCaller.Call(ctx, method, params); perr != nil {
+			return nil, perr
+		}
 		return raw, nil
 	case protocol.MethodDailyAdminCard:
 		raw, _ := json.Marshal(c.card)
-		c.fakeCaller.Call(ctx, method, params)
+		if _, perr := c.fakeCaller.Call(ctx, method, params); perr != nil {
+			return nil, perr
+		}
 		return raw, nil
 	}
 	return c.fakeCaller.Call(ctx, method, params)
