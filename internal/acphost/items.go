@@ -100,6 +100,9 @@ type Item struct {
 	// FollowUp marks a background item written while the agent owes the
 	// turn that reports back on a task that ended.
 	FollowUp bool `json:"follow_up,omitempty"`
+	// Conversation is set on the reset item that opens an Assistant
+	// conversation.
+	Conversation *protocol.AssistantConversationMark `json:"conversation,omitempty"`
 }
 
 // Message is one segment of a user message, assistant message, or thought.
@@ -455,7 +458,7 @@ func (it Item) Wire(limit int) (b []byte, truncated bool, err error) {
 		return b, true, err
 	}
 	brief := Item{Seq: it.Seq, Epoch: it.Epoch, Time: it.Time, Turn: it.Turn, Kind: it.Kind, Truncated: true,
-		Mode: cut.Mode, StopReason: cut.StopReason, PlanParentID: cut.PlanParentID, FollowUp: cut.FollowUp}
+		Mode: cut.Mode, StopReason: cut.StopReason, PlanParentID: cut.PlanParentID, FollowUp: cut.FollowUp, Conversation: cut.Conversation}
 	for _, t := range cut.Tasks {
 		brief.Tasks = append(brief.Tasks, Task{ID: t.ID, Type: t.Type, Holds: t.Holds})
 	}

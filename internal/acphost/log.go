@@ -81,6 +81,7 @@ type logRecord struct {
 	itemHeader
 	Mode       string         `json:"mode,omitempty"`
 	Checkpoint *logCheckpoint `json:"_acphost_checkpoint,omitempty"`
+	Continues  *logContinues  `json:"_acphost_continues,omitempty"`
 }
 
 // OpenLog opens or creates the item log. A torn final line is cut off; any
@@ -145,7 +146,12 @@ func (l *Log) indexSize(size int64) error {
 		if err := json.Unmarshal(line, &record); err != nil {
 			return fmt.Errorf("acphost: item log %s line at byte %d: %w", l.path, off, err)
 		}
-		if record.Checkpoint != nil {
+		if record.Continues != nil {
+			if off != 0 || record.Continues.Seq < 0 {
+				return fmt.Errorf("acphost: invalid item log continuation at byte %d", off)
+			}
+			l.last = itemHeader{Seq: record.Continues.Seq}
+		} else if record.Checkpoint != nil {
 			if off != 0 || record.Checkpoint.Last.Seq <= 0 {
 				return fmt.Errorf("acphost: invalid item log checkpoint at byte %d", off)
 			}

@@ -54,4 +54,7 @@ type ACPFrame struct {
 	Truncated bool            `json:"truncated,omitempty"`
 	Reset     bool            `json:"reset,omitempty"`
 	Epoch     int64           `json:"epoch,omitempty"`
+	// Level is the context level of the Assistant context an item came
+	// from; set on Assistant frames only.
+	Level string `json:"level,omitempty"`
 }
