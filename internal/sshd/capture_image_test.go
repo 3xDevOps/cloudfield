@@ -98,6 +98,8 @@ type captureTestService struct {
 	after    func()
 	reads    int
 	missing  error
+	// hookAt is the byte count after which after runs, 32 KiB when zero.
+	hookAt int
 	// atEnd, if set, answers a read past the image's end.
 	atEnd func() error
 }
@@ -124,7 +126,11 @@ func (d *captureTestService) OpenArtifact(ctx context.Context, run domain.Run, p
 		return protocol.DevArtifact{}, nil, d.missing
 	}
 	d.reads++
-	var r io.Reader = &hookReader{r: bytes.NewReader(d.data), at: 32 << 10, after: d.after}
+	at := 32 << 10
+	if d.hookAt != 0 {
+		at = d.hookAt
+	}
+	var r io.Reader = &hookReader{r: bytes.NewReader(d.data), at: at, after: d.after}
 	if d.atEnd != nil {
 		r = &endReader{r: r, atEnd: d.atEnd}
 	}
@@ -289,6 +295,7 @@ func TestCaptureImageReplyFitsTheBridge(t *testing.T) {
 func TestCaptureOverTheBoundIsRefusedWithItsMetadata(t *testing.T) {
 	e := newTestEnv(t, nil)
 	svc := installCapture(t, e, testPNG(t, 4, 4), 4, 4)
+	svc.hookAt = -1
 	for name, change := range map[string]func(){
 		"bytes": func() { svc.artifact.Bytes = protocol.MaxCaptureImageBytes + 1 },
 		"edge":  func() { svc.artifact.Width = protocol.MaxCaptureImageEdge + 1 },
