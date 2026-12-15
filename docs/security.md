@@ -1139,7 +1139,8 @@ member's session, Assistant or connector, reads this line instead: "Only
 <your name> and this session's own sessions' agents can read what a
 carried session writes." A title the session set reads as "<your
 name>'s carried session". The rule covers its reports, status, titles,
-subsession tasks, questions, requests, mail and transcripts. It holds
+subsession tasks, questions, requests, mail and transcripts. It also
+covers what the session wrote before its tree was carried. It holds
 after the tree stops being carried. After a handoff, the new owner reads
 the text in person, but only the first owner's agents read it. An agent
 that uses your teammate's signed-in CLI on their own machine reads as
