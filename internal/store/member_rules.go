@@ -80,7 +80,9 @@ type RuleActor struct {
 
 // RuleWrite saves a narrowing rule. A Predicate makes it enforced; without
 // one it is judged. The predicate is JSON the rules package validated. Supersedes with BaseChangedAt makes it the person's
-// Edit of that rule; Merges turns the listed judged rules off.
+// Edit of that rule; Merges turns the listed judged rules off. ownRule,
+// set only by a setup save, writes a rule of its own rather than returning
+// an identical one saved another way.
 type RuleWrite struct {
 	Member        domain.MemberID
 	Words         string
@@ -98,6 +100,7 @@ type RuleWrite struct {
 	BaseChangedAt time.Time
 	Merges        []string
 	Actor         RuleActor
+	ownRule       bool
 }
 
 // MemberRule is one row of member_rules.
@@ -311,7 +314,7 @@ func (d *DB) addMemberRuleTx(ctx context.Context, tx *sql.Tx, w RuleWrite) (*Mem
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM member_rules WHERE member_id = ? AND state = 'active'`, w.Member).Scan(&active); err != nil {
 		return nil, err
 	}
-	if w.Supersedes == "" {
+	if w.Supersedes == "" && !w.ownRule {
 		if same, err := identicalRule(ctx, tx, w, predicate); err != nil || same != nil {
 			return same, err
 		}
