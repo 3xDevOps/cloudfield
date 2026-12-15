@@ -806,7 +806,7 @@ func TestIntegrationAgentLoginDefaultOwnTab(t *testing.T) {
 	}
 	shown, code = ada.onTerminal(nil, "agent", "login", "claude")
 	t.Logf("$ cloudfield agent login claude   (six tabs open)\n%s", shown)
-	if code == 0 || !strings.HasSuffix(shown, ada.name()+": terminal: at most 6 tabs\n"+
+	if code == 0 || !strings.HasSuffix(shown, ada.name()+": at most 6 terminal tabs are open; close one and try again\n"+
 		"the sign-in runs in a terminal tab of its own, never in one already open. "+
 		ada.named("Close a tab other than main that you no longer need: cloudfield terminal status lists them; in cloudfield terminal --tab <name>, quit the program it runs, and if you are still in that tab, type exit at its shell prompt. Exiting main stops every tab. ")+
 		ada.named("Then run cloudfield agent login claude again\n")) {
@@ -872,7 +872,7 @@ func TestIntegrationAgentAddOwnTab(t *testing.T) {
 	}
 	shown, code = ada.onTerminal(nil, "agent", "add", "claude", "--enhanced")
 	t.Logf("$ cloudfield agent add claude --enhanced   (six tabs open)\n%s", shown)
-	if code == 0 || !strings.HasSuffix(shown, ada.name()+": terminal: at most 6 tabs\n"+
+	if code == 0 || !strings.HasSuffix(shown, ada.name()+": at most 6 terminal tabs are open; close one and try again\n"+
 		"the install runs in a terminal tab of its own, never in one already open. "+
 		ada.named("Close a tab other than main that you no longer need: cloudfield terminal status lists them; in cloudfield terminal --tab <name>, quit the program it runs, and if you are still in that tab, type exit at its shell prompt. Exiting main stops every tab. ")+
 		ada.named("Then run cloudfield agent add claude --enhanced again\n")) {

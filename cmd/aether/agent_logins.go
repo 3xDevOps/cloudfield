@@ -274,6 +274,8 @@ func followSignIn(out, errOut io.Writer, c *protocol.Client, agent, id string, o
 			err = describeTerminalEnd(copyRaw(stream, 0))
 		case ack.Code == protocol.CodeNotFound:
 			return errors.New(ack.Error)
+		case ack.Code == protocol.CodeUnavailable && ack.Error == terminalEndedRefusal:
+			err = errors.New("the sign-in's terminal ended")
 		case ack.Code == protocol.CodeUnavailable:
 			err = errors.New(ack.Error)
 		case ack.Code != 0 && ack.Code != protocol.CodeUnavailable:
@@ -312,6 +314,10 @@ func followSignIn(out, errOut io.Writer, c *protocol.Client, agent, id string, o
 		return settle(ended(nil))
 	}
 }
+
+// terminalEndedRefusal is the server's ptyhost.ErrSessionEnded, whose code
+// it shares with other refusals, so only its text tells it apart.
+const terminalEndedRefusal = "ptyhost: terminal ended"
 
 func stillStarting(agent, id string) error {
 	return fmt.Errorf("the sign-in of login %s is still starting after %v; open its terminal again with:\n  %s", id, signInRetryLimit, attachCommand(cli.SelfCommand(), agent, id))

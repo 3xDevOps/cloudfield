@@ -491,20 +491,26 @@ func lateResult(t *testing.T, release <-chan struct{}, login protocol.AgentLogin
 
 func TestFollowSignInWaitsForASignInThatIsEnding(t *testing.T) {
 	retryTimes(t, time.Millisecond, time.Minute)
-	release := make(chan struct{})
-	c := lateResult(t, release, protocol.AgentLogin{ID: "lgn-test1", Name: "work", Kind: "subscription", Plan: "max"})
-	time.AfterFunc(100*time.Millisecond, func() { close(release) })
-	var out, errOut bytes.Buffer
-	var opened atomic.Int32
-	ending := refusedTerminal(&opened, protocol.CodeUnavailable, "ptyhost: terminal ended")
-	if err := followSignIn(&out, &errOut, c, "claude", "lgn-test1", ending, noRedial(t)); err != nil {
-		t.Fatalf("followSignIn = %v; want it to wait for the result", err)
-	}
-	if got, want := errOut.String(), "ptyhost: terminal ended\nwaiting for the sign-in of login lgn-test1 to end; Ctrl-C stops waiting and leaves it running\n"; got != want {
-		t.Errorf("stderr = %q, want %q", got, want)
-	}
-	if out.String() != named(addedWork) || opened.Load() != 1 {
-		t.Errorf("opened %d times, stdout %q; want the added login after one open", opened.Load(), out.String())
+	// Another unavailable refusal keeps the server's words.
+	for refusal, shown := range map[string]string{
+		"ptyhost: terminal ended":          "the sign-in's terminal ended",
+		"ptyhost: no terminal for session": "ptyhost: no terminal for session",
+	} {
+		release := make(chan struct{})
+		c := lateResult(t, release, protocol.AgentLogin{ID: "lgn-test1", Name: "work", Kind: "subscription", Plan: "max"})
+		time.AfterFunc(100*time.Millisecond, func() { close(release) })
+		var out, errOut bytes.Buffer
+		var opened atomic.Int32
+		ending := refusedTerminal(&opened, protocol.CodeUnavailable, refusal)
+		if err := followSignIn(&out, &errOut, c, "claude", "lgn-test1", ending, noRedial(t)); err != nil {
+			t.Fatalf("followSignIn = %v; want it to wait for the result", err)
+		}
+		if got, want := errOut.String(), shown+"\nwaiting for the sign-in of login lgn-test1 to end; Ctrl-C stops waiting and leaves it running\n"; got != want {
+			t.Errorf("stderr = %q, want %q", got, want)
+		}
+		if out.String() != named(addedWork) || opened.Load() != 1 {
+			t.Errorf("opened %d times, stdout %q; want the added login after one open", opened.Load(), out.String())
+		}
 	}
 }
 
