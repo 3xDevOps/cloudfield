@@ -136,8 +136,8 @@ func HiddenHomePaths(homePath, upper string, agentLogins []string) ([]string, er
 
 // HomeReason is reason.HomeLinks when HiddenHomePaths finds a path of the
 // home at homePath, with upper, unreadable, or one of tokenFiles is, and
-// reason.HomeToken when one of tokenFiles sets a ForgeTokenVariables
-// variable or holds a forge token; such a home starts its sandbox
+// reason.HomeToken when one of tokenFiles sets one of tokenVariables or
+// holds a forge token; such a home starts its sandbox
 // unconfined. It is "" for a home that can be confined or for no home, and
 // an error when the home cannot be read.
 func HomeReason(homePath, upper string, agentLogins []string) (reason.Reason, error) {
@@ -171,13 +171,17 @@ var tokenFiles = []string{
 
 var errHomeToken = errors.New("a home file sets a forge token")
 
-// tokenAssignment matches a ForgeTokenVariables name given a value: NAME=v,
+// tokenVariables are the ForgeTokenVariables a token file must not set: all
+// but SSH_AUTH_SOCK.
+var tokenVariables = slices.DeleteFunc(slices.Clone(ForgeTokenVariables), func(name string) bool { return name == "SSH_AUTH_SOCK" })
+
+// tokenAssignment matches a tokenVariables name given a value: NAME=v,
 // NAME: v and "NAME": "v" in a shell, dotenv, JSON or TOML file, and fish's
 // set -x NAME v or csh's setenv NAME v.
-var tokenAssignment = regexp.MustCompile(`\b(?:` + strings.Join(ForgeTokenVariables, "|") + `)\b["']?[ \t]*[:=][ \t]*["']?[^"'\s,}-]|(?:\bset[ \t]+-\S*x\S*|\bsetenv)[ \t]+(?:` + strings.Join(ForgeTokenVariables, "|") + `)[ \t]+\S`)
+var tokenAssignment = regexp.MustCompile(`\b(?:` + strings.Join(tokenVariables, "|") + `)\b["']?[ \t]*[:=][ \t]*["']?[^"'\s,}-]|(?:\bset[ \t]+-\S*x\S*|\bsetenv)[ \t]+(?:` + strings.Join(tokenVariables, "|") + `)[ \t]+\S`)
 
 // scanTokenFiles is errHomeToken when one of tokenFiles, read in the view
-// the overlay over the home shows, sets one of ForgeTokenVariables or holds
+// the overlay over the home shows, sets one of tokenVariables or holds
 // a forge token, and a *credscan.Unreadable when one cannot be read whole
 // without following a symlink.
 func scanTokenFiles(homePath, upper string) error {

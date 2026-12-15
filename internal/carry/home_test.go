@@ -269,6 +269,7 @@ func TestHomeReasonForATokenInAKnownFile(t *testing.T) {
 		"MCP server token":       {files: map[string]string{".claude.json": mcp}, want: reason.HomeToken},
 		"written in the overlay": {upper: map[string]string{".profile": "export GITHUB_TOKEN=made-up\n"}, want: reason.HomeToken},
 		"emptied or only read":   {files: map[string]string{".bashrc": "export GH_TOKEN=\nexport GITHUB_TOKEN=\"\"\necho ${GH_TOKEN:-none}\nexport MY_GH_TOKEN=made-up\n"}},
+		"ssh-agent socket":       {files: map[string]string{".bashrc": "export SSH_AUTH_SOCK=\"$XDG_RUNTIME_DIR/ssh-agent.socket\"\n"}},
 		"npm registry token":     {files: map[string]string{".npmrc": "//registry.npmjs.org/:_authToken=made-up-npm\n"}},
 	} {
 		t.Run(name, func(t *testing.T) {

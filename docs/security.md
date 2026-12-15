@@ -1076,8 +1076,8 @@ unconfined.
 A session starts unconfined with the reason `home_token` when one of these
 files sets `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`,
 `GITHUB_ENTERPRISE_TOKEN`, `GH_HOST`, `GH_CONFIG_DIR`, `XDG_CONFIG_HOME`,
-`GIT_CONFIG_GLOBAL`, `GIT_ASKPASS`, `SSH_ASKPASS` or `SSH_AUTH_SOCK`, or
-holds a GitHub, GitLab or Bitbucket token: `~/.bashrc`, `~/.bash_profile`, `~/.bash_login`,
+`GIT_CONFIG_GLOBAL`, `GIT_ASKPASS` or `SSH_ASKPASS`, or holds a GitHub,
+GitLab or Bitbucket token: `~/.bashrc`, `~/.bash_profile`, `~/.bash_login`,
 `~/.profile`, `~/.zshenv`, `~/.zprofile`, `~/.zshrc`, `~/.zlogin`,
 `~/.config/fish/config.fish`, `~/.npmrc`, `~/.docker/config.json`,
 `~/.claude.json`, `~/.claude/settings.json`, `~/.codex/config.toml`,
