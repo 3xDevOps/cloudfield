@@ -825,14 +825,15 @@ func (s *Scheduler) checkoutOrigins(ctx context.Context, run *domain.Run, ws *do
 
 // viewReason is why run's sandbox cannot be given the confined view: its
 // member home at home, with what its earlier sandboxes left in the home
-// overlay (carry.HomeReason with reset), or a checkout it keeps
-// (checkoutReason).
-func (s *Scheduler) viewReason(run *domain.Run, home string, logins []string, reset bool) (reason.Reason, error) {
-	why, err := carry.HomeReason(home, s.homeUpper(run.ID), logins, reset)
+// overlay (carry.HomeReason with reset, which also names the home file), or
+// a checkout it keeps (checkoutReason).
+func (s *Scheduler) viewReason(run *domain.Run, home string, logins []string, reset bool) (reason.Reason, string, error) {
+	why, file, err := carry.HomeReason(home, s.homeUpper(run.ID), logins, reset)
 	if why != "" || err != nil {
-		return why, err
+		return why, file, err
 	}
-	return s.checkoutReason(run)
+	why, err = s.checkoutReason(run)
+	return why, "", err
 }
 
 // checkoutReason is reason.CheckoutCredential when a checkout of run that

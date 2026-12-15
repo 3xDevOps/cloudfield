@@ -143,24 +143,25 @@ func hiddenHomePaths(homePath, upper string, agentLogins []string, reset bool) (
 // home at homePath, with upper, unreadable, or one of tokenFiles is, and
 // reason.HomeToken when one of tokenFiles sets one of tokenVariables or
 // holds a forge token; such a home starts its sandbox
-// unconfined. It is "" for a home that can be confined or for no home, and
-// an error when the home cannot be read. reset is as openHome takes it:
+// unconfined. file is the path, relative to the home, that gave the reason.
+// The reason is "" for a home that can be confined or for no home, and the
+// error is set when the home cannot be read. reset is as openHome takes it:
 // false while a sandbox has the overlay mounted.
-func HomeReason(homePath, upper string, agentLogins []string, reset bool) (reason.Reason, error) {
+func HomeReason(homePath, upper string, agentLogins []string, reset bool) (why reason.Reason, file string, err error) {
 	if homePath == "" {
-		return "", nil
+		return "", "", nil
 	}
-	_, err := hiddenHomePaths(homePath, upper, agentLogins, reset)
+	_, err = hiddenHomePaths(homePath, upper, agentLogins, reset)
 	if err == nil {
 		err = scanTokenFiles(homePath, upper, reset)
 	}
-	if _, linked := errors.AsType[*credscan.Unreadable](err); linked {
-		return reason.HomeLinks, nil
+	if linked, ok := errors.AsType[*credscan.Unreadable](err); ok {
+		return reason.HomeLinks, linked.Path, nil
 	}
-	if errors.Is(err, errHomeToken) {
-		return reason.HomeToken, nil
+	if token, ok := errors.AsType[*homeTokenError](err); ok {
+		return reason.HomeToken, token.path, nil
 	}
-	return "", err
+	return "", "", err
 }
 
 // tokenFiles are the home files read for a forge token: shell startup
@@ -175,7 +176,11 @@ var tokenFiles = []string{
 	".gemini/settings.json", ".gemini/.env", ".copilot/mcp-config.json",
 }
 
-var errHomeToken = errors.New("a home file sets a forge token")
+// homeTokenError is the token file, relative to the home, that sets a forge
+// token variable or holds a forge token.
+type homeTokenError struct{ path string }
+
+func (e *homeTokenError) Error() string { return e.path + ": a home file sets a forge token" }
 
 // tokenVariables are the ForgeTokenVariables a token file must not set: all
 // but SSH_AUTH_SOCK.
@@ -186,7 +191,7 @@ var tokenVariables = slices.DeleteFunc(slices.Clone(ForgeTokenVariables), func(n
 // set -x NAME v or csh's setenv NAME v.
 var tokenAssignment = regexp.MustCompile(`\b(?:` + strings.Join(tokenVariables, "|") + `)\b["']?[ \t]*[:=][ \t]*["']?[^"'\s,}-]|(?:\bset[ \t]+-\S*x\S*|\bsetenv)[ \t]+(?:` + strings.Join(tokenVariables, "|") + `)[ \t]+\S`)
 
-// scanTokenFiles is errHomeToken when one of tokenFiles, read in the view
+// scanTokenFiles is a *homeTokenError when one of tokenFiles, read in the view
 // the overlay over the home shows, sets one of tokenVariables or holds
 // a forge token, and a *credscan.Unreadable when one cannot be read whole
 // without following a symlink.
@@ -208,7 +213,7 @@ func scanTokenFiles(homePath, upper string, reset bool) error {
 			return err
 		}
 		if tokenAssignment.Match(data) || forgeToken(string(data)) {
-			return fmt.Errorf("%s: %w", rel, errHomeToken)
+			return &homeTokenError{path: rel}
 		}
 	}
 	return nil
