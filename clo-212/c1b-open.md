@@ -152,6 +152,7 @@ a ruling.
 81b. `[!]` Guide: "A work tree of more than 1,048,576 files and directories fails the reset and the start with an error saying so, and the session stays stopped: start a new session from its branch. Work that was not pushed stays in the stopped session's checkout."
 82. `[!]` Guide, Codex in a carried session: "They reach Codex only in its launch's `developer_instructions` setting; each start removes the session's own `~/.codex/config.toml`, so what Codex saves there lasts until the next start."
 83. Guide, instructions table, Codex row: "In a carried session this setting alone carries them, after the same screen as an instruction file; the session's own `~/.codex/config.toml` holds none."
+93. `[!]` Guide, carried home list: "its agent's login files, written back to your home, so a token refresh is kept. The exceptions are files that a later session's agent reads as its environment, or that can name a command: Gemini's `~/.gemini/.env` is read-only, so a carried session cannot change it. Pi's `~/.pi/agent/auth.json` is a copy made at each start, so a token refresh in a carried Pi session does not reach your home, and you may need to sign in to Pi again. opencode's `~/.local/share/opencode/auth.json` is a copy made at each start, so a token refresh in a carried opencode session does not reach your home, and you may need to sign in to opencode again."
 
 ### Setup, added since
 
