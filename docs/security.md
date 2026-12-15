@@ -1148,11 +1148,8 @@ Its transcripts reach only you and the sessions of its tree as well. For
 everyone else, an agent activity's `detail` in the event stream and
 `workspace.timeline` holds the line, with no flag beside it;
 `run.evidence.transcript` returns the line as its data; and
-`terminal.history`, `run.acp.history`, `run.acp.item` and
-`run.conversation` are refused with the line as the error message. A member
-who controls the session but does not own its tree cannot start a new
-conversation on it, from **New conversation** or
-`cloudfield session conversation`; **Resume** still works.
+`terminal.history`, `run.acp.history` and `run.acp.item` are refused with
+the line as the error message.
 
 ## Workspace secrets
 

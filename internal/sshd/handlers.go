@@ -719,9 +719,6 @@ func (s *Server) runConversation(ctx context.Context, member domain.MemberID, pa
 	if p.Action != protocol.RunConversationRetry && p.Action != protocol.RunConversationNew {
 		return nil, invalidParams(`action must be "retry" or "new"`)
 	}
-	if perr = s.transcriptRefusal(ctx, member, domain.RunID(p.RunID)); perr != nil {
-		return nil, perr
-	}
 	if perr = s.admitAgentStart(ctx, member, domain.RunID(p.RunID), protocol.MethodRunConversation); perr != nil {
 		return nil, perr
 	}

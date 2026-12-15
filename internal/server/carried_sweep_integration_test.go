@@ -220,7 +220,6 @@ var sweepParams = map[string]any{
 	protocol.MethodRunChildrenAllow:         protocol.RunChildrenAllowParams{},
 	protocol.MethodRunClose:                 protocol.RunCloseParams{},
 	protocol.MethodRunCloseCheck:            protocol.RunCloseCheckParams{},
-	protocol.MethodRunConversation:          protocol.RunConversationParams{Action: protocol.RunConversationRetry},
 	protocol.MethodRunEvidenceGet:           protocol.RunEvidenceGetParams{},
 	protocol.MethodRunEvidenceList:          protocol.RunEvidenceListParams{},
 	protocol.MethodRunEvidencePatch:         protocol.RunEvidencePatchParams{},
@@ -317,6 +316,7 @@ var sweepSkips = map[string]string{}
 
 func init() {
 	for reason, methods := range map[string][]string{
+		"starts a new conversation on the session and returns no transcript text": {protocol.MethodRunConversation},
 		"deletes or moves what the sweep reads": {
 			protocol.MethodRunDelete, protocol.MethodRunDiscard, protocol.MethodWorkspaceDelete, protocol.MethodMemberRemove,
 			protocol.MethodMemberMergeStart, protocol.MethodMemberMergeAccept, protocol.MethodMemberMergePropose,
@@ -359,7 +359,7 @@ func init() {
 	}
 	if !carry.TranscriptsGated {
 		for _, m := range []string{protocol.MethodTerminalHistory, protocol.MethodRunACPHistory, protocol.MethodRunACPItem,
-			protocol.MethodRunConversation, protocol.MethodRunEvidenceTranscript} {
+			protocol.MethodRunEvidenceTranscript} {
 			sweepSkips[m] = "carry.TranscriptsGated is false: a carried session's transcripts read as they are"
 		}
 	}
