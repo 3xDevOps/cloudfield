@@ -1684,13 +1684,17 @@ item with `released_for` `disk` and the reason `Sandbox removed at its disk
 limit: <size> of <limit>`; only `run.resume` answers it. `kind` is one of
 `permission`, `question`, `queued-message`, `room-question`,
 `conversation`, `disconnected`,
-`blocked`, `needs-input`, `ready`, `failed`, `ended` or `ask`. `ask` is a
-question a session asked, one item per question beside the session's own
-item, listed only in a workspace with the questions setting on: each open
-question the caller answers, and each that took its default recently
-(`state` `defaulted`). It carries `question: {id, text, source, options,
-pick, reason, default, deadline, urgency, in_person, state, ended,
-to_parent, answers}`; answer an open one with `question.answer`.
+`blocked`, `needs-input`, `ready`, `failed`, `ended` or `ask`. `ask` is an
+open question a session asked the caller, one item per question beside the
+session's own item, listed only in a workspace with the questions setting
+on. It carries `question: {id, text, source, options, pick, reason,
+default, deadline, urgency, in_person, state, ended, to_parent, answers}`.
+`answers` is true when `question.answer` takes an answer now: while the
+session is live, or after it ended when the answer goes to its live parent
+(`to_parent`); otherwise `question.dismiss` closes it. Questions that took
+their default while nobody answered are not in `items` but in the result's
+`defaulted` array, as `ask` items with `state` `defaulted`, from the last
+24 hours or after `defaulted_since`.
 `conversation` is an
 Enhanced session whose agent did not restore its conversation (reason
 `Conversation not restored: <the agent's error>`), listed to its owner and
