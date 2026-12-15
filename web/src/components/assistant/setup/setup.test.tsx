@@ -339,6 +339,8 @@ describe('the setup questions against a server that keeps state', () => {
     expect(await within(aside).findByText(/Saved on your other device at .*: Answer the routine\. Ask me first about Database migrations\./)).toBeDefined()
     expect(within(aside).getByRole('region', { name: 'How I work' })).toBeDefined()
     expect(within(aside).getByRole('checkbox', { name: 'Database migrations' }).getAttribute('aria-checked')).toBe('true')
+    expect(within(aside).queryByRole('button', { name: 'Use defaults for now' })).toBeNull()
+    expect(within(aside).queryByText(/Until you choose/)).toBeNull()
     await userEvent.click(within(aside).getByRole('button', { name: 'Answer the routine for me' }))
     expect(await within(aside).findByText('Saved: Answer the routine. Ask me first about Database migrations.')).toBeDefined()
     expect(sentBases().at(-1)).toEqual(['answered', 2, 2])

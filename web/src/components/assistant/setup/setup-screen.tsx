@@ -26,6 +26,8 @@ export function SetupScreen({ form: opened, onDone, onBack, onForm = showSetupFo
   const [problem, setProblem] = useState<string | null>(null)
   const [conflict, setConflict] = useState<string | null>(null)
   const steps = form.steps
+  // Answers saved anywhere end first use: defaults no longer apply to them.
+  const firstUse = form.offer === 'form' && form.record?.outcome !== 'answered' && form.record?.outcome !== 'kept'
   const level = form.questions.find((q) => q.kind === 'level')?.options.find((o) => o.id === answers.level)
   const blocked = !level || level.cap?.disabled === true
 
@@ -64,7 +66,7 @@ export function SetupScreen({ form: opened, onDone, onBack, onForm = showSetupFo
         <h2 className="flex-1 text-ui font-semibold">How I work</h2>
         {onBack && <Button className="sm:hidden" variant="link" size="sm" aria-label="Back to the conversation" onClick={onBack}>Back</Button>}
       </div>
-      {form.offer === 'form' && (form.record?.outcome === 'defaults' || (form.record?.offers ?? 0) >= 2) && (
+      {firstUse && (form.record?.outcome === 'defaults' || (form.record?.offers ?? 0) >= 2) && (
         <p>You took the defaults last time. Want to choose?</p>
       )}
       {form.opening.map((line) => <p key={line}>{line}</p>)}
@@ -88,13 +90,13 @@ export function SetupScreen({ form: opened, onDone, onBack, onForm = showSetupFo
           <Button variant="primary" disabled={busy !== null || blocked} onClick={() => save('answered')}>
             {busy === 'save' ? 'Saving…' : primaryLabel(answers.level)}
           </Button>
-          {form.offer === 'form' && (
+          {firstUse && (
             <Button variant="secondary" disabled={busy !== null} onClick={() => save('defaults')}>
               {busy === 'defaults' ? 'Saving…' : 'Use defaults for now'}
             </Button>
           )}
         </div>
-        {form.offer === 'form' && (
+        {firstUse && (
           <p className="text-muted">Until you choose, I work as {levelName(form, form.prefill.level)}. Change this any time in Settings → Assistant → How I work.</p>
         )}
       </div>
